@@ -107,6 +107,25 @@ const financeRelated=new Set(["documents"])
 
 export const dynamic = "force-dynamic"
 
+// Preserve the same output on both the staff fast path and shared modules.
+function moduleHeading(title:string,intro:string,locale:keyof typeof ui){
+ const u=ui[locale]
+ return <>
+  <div className="flex flex-wrap items-center justify-between gap-3">
+   <Link prefetch={false} href="/portals/administration" className="text-sm font-semibold text-violet-400 hover:underline">← {u.back}</Link>
+  </div>
+  <header className="rounded-2xl border bg-card p-5 sm:p-7">
+   <p className="text-xs font-semibold uppercase tracking-wider text-violet-400">{u.section}</p>
+   <h1 className="mt-2 text-2xl font-bold tracking-tight sm:text-3xl">{title}</h1>
+   <p className="mt-3 max-w-3xl text-sm leading-6 text-muted-foreground">{intro}</p>
+  </header>
+ </>
+}
+
+function payrollSection(locale:keyof typeof ui,events:readonly {id:string;name:string}[]){
+ return <section className="space-y-3 rounded-2xl border bg-card p-5"><h2 className="text-lg font-semibold">{({nl:"Payroll-export van goedgekeurde uren",fr:"Export des heures approuvées pour la paie",en:"Approved hours for payroll export",de:"Genehmigte Stunden für Lohnexport"} as const)[locale]}</h2><p className="text-sm text-muted-foreground">{({nl:"Alleen afgesloten sessies van goedgekeurde of vergrendelde werkstaten. De export bevat geregistreerde tijd en pauzes; loon en wettelijke overuren worden niet berekend.",fr:"Uniquement les sessions closes des feuilles approuvées ou verrouillées. Temps et pauses enregistrés, sans calcul salarial ni heures supplémentaires légales.",en:"Closed sessions from approved or locked timesheets only. Exports recorded time and breaks; wages and statutory overtime are not calculated.",de:"Nur abgeschlossene Sitzungen genehmigter oder gesperrter Zeitnachweise. Erfasste Zeit und Pausen; keine Lohn- oder gesetzliche Überstundenberechnung."} as const)[locale]}</p><div className="flex flex-wrap gap-2">{events.map(event=><a key={event.id} href={`/api/administration/payroll/export?event=${event.id}`} className="rounded-lg border px-3 py-2 text-sm">{event.name} · CSV</a>)}</div></section>
+}
+
 export default async function AdministrationModulePage({params,searchParams}:{params:Promise<{slug:string}>;searchParams?:Promise<{event?:string;page?:string;status?:string;invoiceKind?:string;invoiceStatus?:string;invoicePage?:string;invoiceNumber?:string;invoiceFrom?:string;invoiceTo?:string;invoiceOverdue?:string;invoiceSort?:string;notificationPage?:string;create?:string}>}){
  const {slug}=await params
  const {event:requestedEvent,page:requestedPage,status:requestedCaseStatus,invoiceKind,invoiceStatus,invoicePage,invoiceNumber,invoiceFrom,invoiceTo,invoiceOverdue,invoiceSort,notificationPage,create:requestedCreate}=await (searchParams??Promise.resolve({event:undefined,page:undefined,status:undefined,invoiceKind:undefined,invoiceStatus:undefined,invoicePage:undefined,invoiceNumber:undefined,invoiceFrom:undefined,invoiceTo:undefined,invoiceOverdue:undefined,invoiceSort:undefined,notificationPage:undefined,create:undefined}))
@@ -122,6 +141,20 @@ export default async function AdministrationModulePage({params,searchParams}:{pa
  if(!current.realIsAdmin&&!current.isOwner){
   const {data,error}=await currentPortalAssignments()
   if(error||!canOpenPortal("administration",(data??[]) as PortalAssignment[],{approved:current.approved,blocked:current.account_blocked===true}))redirect("/portals")
+ }
+ // Staff only renders the payroll event links. Do not initialize finance dates,
+ // invoice filters, notification pagination or inventory aggregations for it.
+ if(slug==="staff"){
+  const intro=administrationWorkspaceIntro.staff
+  if(!intro)notFound()
+  const [locale,payrollEvents]=await Promise.all([
+   requestUiLocale(),
+   supabase.from("events").select("id,name").order("start_at",{ascending:false}).limit(100),
+  ])
+  return <main className="mx-auto w-full max-w-6xl space-y-6 p-4 sm:p-6">
+   {moduleHeading(adminModule.title[locale],intro[locale],locale)}
+   {payrollSection(locale,payrollEvents.data??[])}
+  </main>
  }
  const parsedPage=Number(requestedPage)
  const inventoryPage=typeof requestedPage==="string"&&/^[1-9][0-9]{0,3}$/.test(requestedPage)&&Number.isSafeInteger(parsedPage)?parsedPage:1
@@ -143,7 +176,7 @@ export default async function AdministrationModulePage({params,searchParams}:{pa
  const permitEventRows=slug==="permits"?await supabase.from("events").select("id,name,status,start_at").order("start_at",{ascending:false}).limit(50):null
  const marketingEventRows=slug==="marketing"?await supabase.from("events").select("id,name,status,start_at").order("start_at",{ascending:false}).limit(50):null
  const settingsAssignmentRows=slug==="settings"?await supabase.from("portal_role_assignments").select("id,user_id,portal,approved").eq("portal","administration").limit(50):null
- const workQueueEvents=["logistics","permits","tasks","staff"].includes(slug)?await supabase.from("events").select("id,name").order("start_at",{ascending:false}).limit(100):null
+ const workQueueEvents=["logistics","permits","tasks"].includes(slug)?await supabase.from("events").select("id,name").order("start_at",{ascending:false}).limit(100):null
  const automationRuns=slug==="automations"?await (supabase as unknown as SupabaseClient).from("admin_automation_runs").select("id,completed_at,delivered,error_code").order("completed_at",{ascending:false}).limit(20):null
  const automationTaskRows=slug==="automations"?await supabase.from("tasks").select("id,title,status").order("id",{ascending:false}).limit(50):null
  const reportTimesheetRows=slug==="reports"?await supabase.from("timesheets").select("id,status").limit(100):null
@@ -158,7 +191,7 @@ export default async function AdministrationModulePage({params,searchParams}:{pa
  const {from:invoiceFromFilter,to:invoiceToFilter}=invoiceDateRange(invoiceFrom,invoiceTo)
  const invoiceOverdueFilter=invoiceOverdue==="1"
  const invoiceSortFilter=invoiceSort==="due_desc"||invoiceSort==="issued_desc"||invoiceSort==="amount_desc"||invoiceSort==="amount_asc"?invoiceSort:"due_asc"
- const invoiceToday=new Intl.DateTimeFormat("en-CA",{timeZone:"Europe/Brussels",year:"numeric",month:"2-digit",day:"2-digit"}).format(new Date())
+ const invoiceToday=slug==="invoices"?new Intl.DateTimeFormat("en-CA",{timeZone:"Europe/Brussels",year:"numeric",month:"2-digit",day:"2-digit"}).format(new Date()):""
  const invoicePageNumber=Number(invoicePage)
  const currentInvoicePage=typeof invoicePage==="string"&&/^[1-9][0-9]{0,3}$/.test(invoicePage)&&Number.isSafeInteger(invoicePageNumber)?invoicePageNumber:1
  const invoicePageSize=50
@@ -214,14 +247,7 @@ export default async function AdministrationModulePage({params,searchParams}:{pa
  const intro=administrationWorkspaceIntro[slug]
  if(!intro)notFound()
  return <main className="mx-auto w-full max-w-6xl space-y-6 p-4 sm:p-6">
-  <div className="flex flex-wrap items-center justify-between gap-3">
-   <Link prefetch={false} href="/portals/administration" className="text-sm font-semibold text-violet-400 hover:underline">← {u.back}</Link>
-  </div>
-  <header className="rounded-2xl border bg-card p-5 sm:p-7">
-   <p className="text-xs font-semibold uppercase tracking-wider text-violet-400">{u.section}</p>
-   <h1 className="mt-2 text-2xl font-bold tracking-tight sm:text-3xl">{adminModule.title[locale]}</h1>
-   <p className="mt-3 max-w-3xl text-sm leading-6 text-muted-foreground">{intro[locale]}</p>
-  </header>
+  {moduleHeading(adminModule.title[locale],intro[locale],locale)}
   {["contracts","invoices","banking","ticketing","documents"].includes(slug)&&<ExternalServicesReadiness locale={locale} services={integrationServicesForWorkspace(slug,externalServicesReadiness(process.env))}/>} 
   {slug==="banking"&&pontoSetupAccess?.ok&&<PontoBankImport initialLocale={locale}/>}
   {slug==="invoices"&&<section className="rounded-2xl border bg-card p-5">
@@ -285,7 +311,6 @@ export default async function AdministrationModulePage({params,searchParams}:{pa
    {automationTaskRows?.error?<p role="alert" className="mt-3 text-sm text-muted-foreground">{({nl:"Taken konden niet worden geladen.",fr:"Impossible de charger les tâches.",en:"Unable to load tasks.",de:"Aufgaben konnten nicht geladen werden."} as const)[locale]}</p>:automationTaskRows?.data?.length?<ul className="mt-3 divide-y">{automationTaskRows.data.map(item=><li key={item.id} className="flex flex-wrap justify-between gap-2 py-3 text-sm"><span className="font-medium">{item.title}</span><span className="text-muted-foreground">{item.status}</span></li>)}</ul>:<p className="mt-3 text-sm text-muted-foreground">{({nl:"Geen taken gevonden.",fr:"Aucune tâche.",en:"No tasks found.",de:"Keine Aufgaben gefunden."} as const)[locale]}</p>}
    <p className="mt-3 text-xs text-muted-foreground">{({nl:"Gebruik dit takenoverzicht voor menselijke opvolging. De automatische deadlinecontrole en uitvoeringen staan hieronder.",fr:"Utilisez cette liste pour le suivi humain. Le contrôle automatique des échéances et les exécutions sont présentés ci-dessous.",en:"Use this task overview for human follow-up. Automatic deadline checks and execution history are shown below.",de:"Diese Aufgabenübersicht dient der menschlichen Nachverfolgung. Automatische Fristprüfungen und Ausführungen stehen unten."} as const)[locale]}</p>
   </section>}
-  {slug==="staff"&&<section className="space-y-3 rounded-2xl border bg-card p-5"><h2 className="text-lg font-semibold">{({nl:"Payroll-export van goedgekeurde uren",fr:"Export des heures approuvées pour la paie",en:"Approved hours for payroll export",de:"Genehmigte Stunden für Lohnexport"} as const)[locale]}</h2><p className="text-sm text-muted-foreground">{({nl:"Alleen afgesloten sessies van goedgekeurde of vergrendelde werkstaten. De export bevat geregistreerde tijd en pauzes; loon en wettelijke overuren worden niet berekend.",fr:"Uniquement les sessions closes des feuilles approuvées ou verrouillées. Temps et pauses enregistrés, sans calcul salarial ni heures supplémentaires légales.",en:"Closed sessions from approved or locked timesheets only. Exports recorded time and breaks; wages and statutory overtime are not calculated.",de:"Nur abgeschlossene Sitzungen genehmigter oder gesperrter Zeitnachweise. Erfasste Zeit und Pausen; keine Lohn- oder gesetzliche Überstundenberechnung."} as const)[locale]}</p><div className="flex flex-wrap gap-2">{(workQueueEvents?.data??[]).map(event=><a key={event.id} href={`/api/administration/payroll/export?event=${event.id}`} className="rounded-lg border px-3 py-2 text-sm">{event.name} · CSV</a>)}</div></section>}
   {slug==="automations"&&<section className="space-y-3 rounded-2xl border bg-card p-5"><h2 className="text-lg font-semibold">{({nl:"Automatische deadlineopvolging",fr:"Suivi automatique des échéances",en:"Automatic deadline tracking",de:"Automatische Fristüberwachung"} as const)[locale]}</h2><p className="text-sm text-muted-foreground">{({nl:"Openstaande dossiers worden elke minuut gecontroleerd. Administratie en Admin ontvangen per deadline één melding. Mislukte uitvoeringen blijven zichtbaar en worden bij de volgende controle opnieuw geprobeerd.",fr:"Les dossiers ouverts sont vérifiés chaque minute. L’Administration et l’Admin reçoivent une notification par échéance. Les échecs sont visibles et réessayés au contrôle suivant.",en:"Open cases are checked every minute. Administration and Admin receive one notification per deadline. Failed runs remain visible and retry on the next check.",de:"Offene Vorgänge werden jede Minute geprüft. Verwaltung und Admin erhalten eine Meldung pro Frist. Fehler bleiben sichtbar und werden bei der nächsten Prüfung erneut versucht."} as const)[locale]}</p>{automationRuns?.error?<p role="alert">{ui[locale].notAvailable}</p>:<ul className="divide-y">{(automationRuns?.data??[]).map(run=><li key={run.id} className="flex justify-between gap-2 py-2 text-sm"><span>{new Date(run.completed_at).toLocaleString(locale)}</span><span>{run.error_code?({nl:"Mislukt",fr:"Échec",en:"Failed",de:"Fehlgeschlagen"} as const)[locale]:`${run.delivered} ${({nl:"meldingen",fr:"notifications",en:"notifications",de:"Meldungen"} as const)[locale]}`}</span></li>)}</ul>}</section>}
   {slug==="reports"&&<section className="rounded-2xl border bg-card p-5">
    <h2 className="text-lg font-semibold">{({nl:"Werkstaten voor rapportage",fr:"Feuilles de temps pour rapports",en:"Timesheets for reporting",de:"Arbeitszeitnachweise für Berichte"} as const)[locale]}</h2>
