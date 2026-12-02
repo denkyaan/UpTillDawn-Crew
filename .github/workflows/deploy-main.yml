@@ -281,9 +281,9 @@ jobs:
         id: qa_transport
         timeout-minutes: 2
         run: node modern/scripts/main-source-live-smoke.mjs
-      # Only anonymous pre-rendered login captures overlap the signed lane.
-      # The transport guard, separate outcomes and all exact assertions remain.
-      - name: Compare original Main login — 48 screens and 160 interaction states
+      # Both signed lanes share one paced permit for legacy document reads.
+      # The transport guard and separate exact outcomes remain mandatory.
+      - name: Run parallel Main QA — exact login, 56 role and 44 deep comparisons
         id: qa_login
         if: ${{ !cancelled() && steps.qa_transport.outcome == 'success' }}
         timeout-minutes: 13
@@ -307,8 +307,14 @@ jobs:
       - name: Compare 44 deep original pages across seven real QA roles before any cutover
         id: qa_deep
         if: ${{ !cancelled() && steps.qa_transport.outcome == 'success' }}
-        timeout-minutes: 10
-        run: npm --prefix modern run browser:deep-qa
+        timeout-minutes: 1
+        env:
+          QA_DEEP_EXIT: ${{ steps.qa_login.outputs.deep_exit }}
+        run: |
+          if [ "$QA_DEEP_EXIT" != "0" ]; then
+            echo "::error::Signed deep Main QA failed or did not return a result."
+            exit 1
+          fi
       - name: Verify public write blockade for every one of the 163 original actions with two signed identities
         id: qa_actions
         if: ${{ !cancelled() && steps.qa_transport.outcome == 'success' }}
@@ -813,12 +819,9 @@ jobs:
       - name: Install dependencies
         run: npm ci --prefer-offline --no-audit --no-fund
 
-      - name: Run automated unit and integration tests
-        run: npm test
-
-      - name: Check TypeScript
-        run: npm run typecheck
-
+      # CI main's mandatory fast job already ran the root unit/integration,
+      # lint and typechecks for this exact push SHA. Keep all live smoke and
+      # candidate build checks below; do not replay the same root tests here.
       - name: Build main app Worker
         run: npm run build:cloudflare
 

@@ -6,7 +6,9 @@
 import {chromium} from 'playwright'
 import {mkdir} from 'node:fs/promises'
 import {resolve} from 'node:path'
+import {pacedLegacyRead} from './qa-legacy-pacing.mjs'
 
+const startedAt=Date.now()
 const original='https://uptilldawn-main.uptilldawn.workers.dev'
 const modern='https://uptilldawn-modern-main.uptilldawn.workers.dev'
 const database='https://npbjrtiolqperdgljnhi.supabase.co'
@@ -53,7 +55,7 @@ async function navigateOriginalWithRecovery(page,path){
  // The original Next SSR GET can transiently fail while Main-QA is healthy.
  // Only recover an idempotent source navigation, with bounded cooling.
  for(let attempt=0;attempt<3;attempt++){
-  const response=await page.goto(original+path,{waitUntil:'domcontentloaded',timeout:30000})
+  const response=await pacedLegacyRead(()=>page.goto(original+path,{waitUntil:'domcontentloaded',timeout:30000}))
   const status=response?.status()
   if(status!==502&&status!==503&&status!==504)return response
   if(attempt===2)return response
@@ -314,7 +316,7 @@ try{
   throw Error('DEEP_PARITY_MISMATCHES '+mismatches.length+' — cutover blocked')
  }
  if(signins!==7||validated!==EXPECTED)throw Error('DEEP_PARITY_INCOMPLETE')
- console.log(JSON.stringify({
+ console.log(JSON.stringify({elapsedMs:Date.now()-startedAt,
   deepRouteSourceControlComparisons:validated,authenticatedRoles:signins,legacyMainReadRecoveries:legacyRecoveries,
   comparedAgainstRealMain:true,writeActionsSubmitted:0,
   fullFunctionalParityVerified:false,mainCutoverAllowed:false,productionReady:false

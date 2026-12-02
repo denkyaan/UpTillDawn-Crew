@@ -26,8 +26,7 @@ test('full 56/44 parity remains a strict opt-in release gate; production is unto
  assert.ok(qa)
  for(const script of [
   'bash scripts/run-main-qa-browser-pair.sh',
-  'npm --prefix modern run sessions:qa',
-  'npm --prefix modern run browser:deep-qa'
+  'npm --prefix modern run sessions:qa'
  ])assert.ok(qa.includes(script),script)
  assert.ok(qa.includes('E2E_MAIN_QA_PASSWORD:'))
  assert.ok(qa.includes("VITE_MIGRATION_ALLOW_WRITES: 'false'"))
@@ -41,8 +40,25 @@ test('full 56/44 parity remains a strict opt-in release gate; production is unto
  const pair=readFileSync('scripts/run-main-qa-browser-pair.sh','utf8')
  assert.match(pair,/npm --prefix modern run login:visual-parity &/)
  assert.match(pair,/npm --prefix modern run browser:qa &/)
+ assert.match(pair,/npm --prefix modern run browser:deep-qa &/)
+ assert.match(qa,/QA_DEEP_EXIT:.*steps\.qa_login\.outputs\.deep_exit/)
  assert.ok(qa.includes('QA_SESSIONS_OUTCOME:'))
  assert.ok(qa.includes('QA_DEEP_OUTCOME:'))
  assert.ok(!qa.includes('|| true'))
  assert.ok(!workflow.includes('deploy-cloudflare.yml/dispatches'))
+})
+
+test('identical root validation is reused only for the exact successful Main push',()=>{
+ const deploy=sections.find(v=>v.startsWith('deploy:\n'))
+ const fast=readFileSync('.github/workflows/fast-change-validation.yml','utf8')
+ for(const command of ['npm test','npm run typecheck']){
+  assert.ok(fast.includes(command))
+  assert.ok(!deploy.includes('run: '+command))
+ }
+ assert.ok(trigger.includes('"${SOURCE_EVENT}" == push'))
+ assert.ok(trigger.includes('"${SOURCE_RESULT}" == success'))
+ assert.ok(trigger.includes('"${SOURCE_BRANCH}" == main'))
+ assert.ok(trigger.includes('"${SOURCE_SHA}" == "${current_sha}"'))
+ assert.ok(deploy.includes('Checkout exact validated commit'))
+ assert.ok(deploy.includes('Smoke test main app'))
 })
