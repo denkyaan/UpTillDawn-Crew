@@ -379,6 +379,23 @@ jobs:
           MAIN_WORKER_DEPLOYED_AT: ${{ needs.deploy.outputs.deployed_at }}
           MAIN_BROWSER_QA_RESULT: ${{ job.status }}
         run: node scripts/main-worker-outcomes.mjs
+      - name: Read current Main rollback version (metadata only)
+        id: rollback_target
+        if: ${{ !cancelled() && steps.qa_transport.outcome == 'success' }}
+        timeout-minutes: 1
+        env:
+          QA_VALIDATED_SHA: ${{ github.event.workflow_run.head_sha }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: node scripts/main-rollback-target.mjs
+      - name: Preserve exact Main rollback target observation
+        if: ${{ !cancelled() && steps.rollback_target.outcome == 'success' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: main-rollback-target
+          path: test-results/main-rollback-target/target.json
+          if-no-files-found: error
+          retention-days: 7
       - name: Pass exact same-run acceptance evidence to the final fixture job
         id: qa_evidence
         if: always()
