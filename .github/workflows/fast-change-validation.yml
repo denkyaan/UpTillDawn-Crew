@@ -119,6 +119,9 @@ jobs:
           npm --prefix modern run budget
           unset UPT_EXACT_MAIN_LOGIN_CSS_SHA
           npm --prefix modern run worker:standalone-check
+          if [[ "$GITHUB_HEAD_REF" == diagnostic/main-standalone-readonly-plan ]]; then
+            QA_VALIDATED_SHA="$(git rev-parse HEAD)" node modern/scripts/main-standalone-build-proof.mjs
+          fi
           # Compile a separate non-deployable production-shaped bundle without production secrets.
           if [[ "$GITHUB_HEAD_REF" == migration/* ]]; then
             npm --prefix modern run worker:production-rehearsal
