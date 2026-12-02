@@ -9,6 +9,7 @@ import {chromium} from 'playwright'
 import {Miniflare,convertV4MiniflareOptions} from 'miniflare'
 import {releaseTopology,assertRehearsalBuildScope} from '../scripts/standalone-release-plan.mjs'
 import {MAIN_ORIGIN,MAIN_QA_DATABASE} from '../src/api/runtime-scope.ts'
+import {proveOfflineChat} from './qa-local-offline-chat-browser.mjs'
 
 const db='http://127.0.0.1:54321',assets='http://127.0.0.1:4179'
 const fake='sb_publishable_loopback_rehearsal_only'
@@ -167,6 +168,11 @@ try {
    assert.equal(dispatchFailures,0)
    verdict.roles.push({role,destination,nativeAuth:true,signedRead:true,refreshPreserved:true})
    console.log('PASS isolated standalone browser login, refresh and role view '+role)
+   if(role==='staff'){
+    stage='staff-offline-chat-reconnect'
+    verdict.offlineChatReplayVerified=await proveOfflineChat(context,page,MAIN_ORIGIN)
+    console.log('PASS signed staff queued chat persisted once after browser reconnect in disposable QA')
+   }
   }catch(error){
    verdict.failures.push({role,stage,reason:error.name,dispatchFailures})
    console.error('FAIL isolated standalone browser '+role+' '+stage+' '+error.name+' dispatchFailures='+dispatchFailures)
@@ -182,5 +188,5 @@ try {
  preview.kill()
  mkdirSync(output,{recursive:true})
  writeFileSync(resolve(output,'standalone-browser.json'),JSON.stringify(verdict,null,2)+'\n')
- if(verdict.failures.length||verdict.roles.length!==cases.length||workerBackendRequests===0||unexpectedWorkerDestinations!==0)process.exitCode=1
+ if(verdict.failures.length||verdict.roles.length!==cases.length||workerBackendRequests===0||unexpectedWorkerDestinations!==0||verdict.offlineChatReplayVerified!==true)process.exitCode=1
 }
