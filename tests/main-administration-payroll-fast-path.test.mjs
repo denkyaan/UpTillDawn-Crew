@@ -19,7 +19,7 @@ function fixture({user=roles.right,canOpen=true,locale='nl',events=[{id:'sample-
  const query={select(fields){calls.push('select:'+fields);return query},order(col,options){calls.push('order:'+col+':'+options.ascending);return query},limit(n){calls.push('limit:'+n);return Promise.resolve({data:events})}}
  const modules={
   'react/jsx-runtime':{jsx,jsxs,Fragment},
-  'next/link':{__esModule:true,default:({prefetch,...props})=>jsx('a',props)},
+  'next/link':{__esModule:true,default:({prefetch,...props})=>{assert.equal(prefetch,false);return jsx('a',props)}},
   'next/navigation':{redirect,notFound:()=>{throw Error('NOT_FOUND')}},
   '@/lib/actions/auth':{getCurrentUser:async()=>user},
   '@/lib/server-locale':{requestUiLocale:async()=>locale},

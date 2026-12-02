@@ -10,7 +10,7 @@ test('operational administration modules link to their workflow without misleadi
  assert.ok(!source.includes('sections.map('))
  assert.ok(!source.includes('{u.pending}'))
  assert.ok(!source.includes('{t.phase}'))
- assert.ok(source.includes('{intro[locale]}'))
+ assert.match(source,/moduleHeading\(adminModule\.title\[locale\],intro\[locale\],locale\)/)
  for(const entry of administrationModules.filter(item=>!['dashboard','finance'].includes(item.slug))){
   for(const locale of ['nl','fr','en','de'])assert.ok(administrationWorkspaceIntro[entry.slug]?.[locale]?.length,entry.slug+' '+locale)
  }
