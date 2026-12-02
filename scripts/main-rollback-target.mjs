@@ -1,6 +1,6 @@
 // Identify the unchanged active Main target before a future cutover.
 // Read-only; no route, version or database mutations. Cloudflare API contract:
-// https://developers.cloudflare.com/workers/ci-cd/builds/api-reference/
+// https://developers.cloudflare.com/api/resources/workers/subresources/scripts/subresources/versions/methods/get/
 import {mkdir,writeFile} from 'node:fs/promises'
 import {fileURLToPath} from 'node:url'
 
@@ -14,13 +14,27 @@ function singleTarget(deployment){
  return {deploymentId:deployment.id,versionId:deployment.versions[0].version_id,percentage:100}
 }
 const same=(a,b)=>a.deploymentId===b.deploymentId&&a.versionId===b.versionId
+function verifyRetainedVersion(payload,versionId){
+ // Never export Cloudflare bindings, variable values, account fields,
+ // author information, URLs or response bodies to Actions artifacts/logs.
+ if(payload?.id!==versionId)throw Error('MAIN_ROLLBACK_VERSION_MISMATCH')
+ const script=payload.resources?.script
+ const etag=typeof script?.etag==='string'?script.etag.replace(/^"|"$/g,''):''
+ if(!/^[a-f0-9]{64}$/i.test(etag)||!Array.isArray(script?.handlers)||!script.handlers.includes('fetch'))
+  throw Error('MAIN_ROLLBACK_VERSION_CONTENT_UNVERIFIED')
+ const date=payload.resources?.script_runtime?.compatibility_date
+ if(typeof date!=='string'||!/^\d{4}-\d{2}-\d{2}(?:T[^ ]+)?$/.test(date)||!Number.isFinite(Date.parse(date)))
+  throw Error('MAIN_ROLLBACK_VERSION_RUNTIME_UNVERIFIED')
+ return {versionMetadataVerified:true,scriptEtag:etag.toLowerCase(),compatibilityDate:date.slice(0,10)}
+}
 
 export async function inspectMainRollbackTarget({account,token,expectedVersion,fetchImpl=fetch}){
  if(!/^[a-f0-9]{32}$/i.test(account??'')||typeof token!=='string'||!token||/[\s\x00-\x1f\x7f]/.test(token))
   throw Error('MAIN_ROLLBACK_READ_CREDENTIALS_INVALID')
  if(expectedVersion!==undefined&&!uuid.test(expectedVersion))
   throw Error('MAIN_ROLLBACK_EXPECTED_VERSION_INVALID')
- const listUrl='https://api.cloudflare.com/client/v4/accounts/'+account+'/workers/scripts/'+worker+'/deployments'
+ const api='https://api.cloudflare.com/client/v4/accounts/'+account+'/workers/scripts/'+worker
+ const listUrl=api+'/deployments'
  const get=async(url)=>{
   // No redirect carries the account authorization header off the fixed API.
   const response=await fetchImpl(url,{method:'GET',redirect:'error',signal:AbortSignal.timeout(8000),
@@ -33,9 +47,10 @@ export async function inspectMainRollbackTarget({account,token,expectedVersion,f
  const initial=singleTarget((await get(listUrl))?.deployments?.[0])
  if(expectedVersion&&initial.versionId!==expectedVersion)throw Error('MAIN_ROLLBACK_EXPECTED_VERSION_CHANGED')
  const detailed=singleTarget(await get(listUrl+'/'+initial.deploymentId))
+ const immutable=verifyRetainedVersion(await get(api+'/versions/'+initial.versionId),initial.versionId)
  const current=singleTarget((await get(listUrl))?.deployments?.[0])
  if(!same(initial,detailed)||!same(initial,current))throw Error('MAIN_ROLLBACK_CHANGED_DURING_READ')
- return {worker,...current,observedAt:new Date().toISOString(),readOnly:true,activeVersionIdentified:true,
+ return {worker,...current,...immutable,observedAt:new Date().toISOString(),readOnly:true,activeVersionIdentified:true,
   rollbackRehearsed:false,cutoverAuthorized:false,productionTouched:false}
 }
 
