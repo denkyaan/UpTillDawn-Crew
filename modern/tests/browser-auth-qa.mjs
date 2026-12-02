@@ -7,6 +7,7 @@ import {mkdir} from 'node:fs/promises'
 import {chromium} from 'playwright'
 import {createServerClient} from '@supabase/ssr'
 import {readPairForParity} from './qa-read-pair.mjs'
+import {pacedLegacyRead} from './qa-legacy-pacing.mjs'
 const startedAt=Date.now()
 const qa=new URL(process.env.E2E_MAIN_QA_BASE_URL||''),key=process.env.E2E_MAIN_QA_PUBLISHABLE_KEY||'',password=process.env.E2E_MAIN_QA_PASSWORD||''
 if(qa.origin!=='https://npbjrtiolqperdgljnhi.supabase.co'||qa.pathname!=='/'||qa.search||qa.hash)throw Error('QA_ONLY_ENDPOINT_REQUIRED')
@@ -77,7 +78,7 @@ async function readyBaseline(page,check=ready,response){
    // Repeated immediate SSR reloads can amplify a Worker resource failure.
    await new Promise(resolve=>setTimeout(resolve,6000*(attempt+1)))
    try{
-    response=await page.reload({waitUntil:'domcontentloaded',timeout:25000})
+    response=await pacedLegacyRead(()=>page.reload({waitUntil:'domcontentloaded',timeout:25000}))
     if(response&&response.status()>=500)
      console.error('LEGACY_MAIN_RELOAD_HTTP_'+response.status())
    }catch(reloadError){
@@ -179,7 +180,7 @@ try{
      // One scenario at a time: overlap its candidate read with the only
      // active original Main SSR read. Keep pacing between scenarios.
      await readPairForParity(async()=>{
-      const response=await a.goto(legacy+landing,{waitUntil:'domcontentloaded',timeout:30000})
+      const response=await pacedLegacyRead(()=>a.goto(legacy+landing,{waitUntil:'domcontentloaded',timeout:30000}))
       await readyBaseline(a,ready,response)
      },async()=>{
       const response=await b.goto(origin+landing,{waitUntil:'domcontentloaded',timeout:20000})
@@ -189,7 +190,7 @@ try{
      if(await b.locator('html').getAttribute('lang')!==language)throw Error('QA_LOCALE '+label)
      await compare(a,b,label);await menus(a,b,label)
      if(language==='nl'&&device.name==='desktop'){
-      await a.goto(legacy+'/maker-mode',{waitUntil:'domcontentloaded',timeout:30000})
+      await pacedLegacyRead(()=>a.goto(legacy+'/maker-mode',{waitUntil:'domcontentloaded',timeout:30000}))
       await readyBaseline(a,async source=>{
        await source.waitForURL('**/unauthorized',{timeout:20000})
        await source.getByRole('heading',{name:'Geen toegang',exact:true}).waitFor({timeout:18000})
@@ -271,7 +272,7 @@ try{
       if(!uid)throw Error('QA_WORKSPACE_IDENTITY_MISSING')
       for(const workspace of ['administration','promotion']){
        for(const [context,host]of [[original,legacy],[candidate,origin]])await context.addCookies([{name:'uptilldawn-last-workspace',value:encodeURIComponent(uid+':'+workspace),url:host,secure:host.startsWith('https:'),sameSite:'Lax'}])
-       await a.goto(legacy+'/',{waitUntil:'domcontentloaded',timeout:30000})
+       await pacedLegacyRead(()=>a.goto(legacy+'/',{waitUntil:'domcontentloaded',timeout:30000}))
        await a.waitForURL('**/portals/'+workspace,{timeout:20000});await readyBaseline(a)
        await b.goto(origin+'/',{waitUntil:'domcontentloaded',timeout:20000})
        await b.waitForURL('**/portals/'+workspace,{timeout:20000});await ready(b)
@@ -287,11 +288,9 @@ try{
       throw Error('QA_STOPPED_UNHEALTHY_LEGACY_MAIN_NO_FALSE_PARITY')
     }finally{
      await candidate.close();await original.close()
-     // Do not pile the next role/locale SSR request onto a cooling-off Worker.
-     // Source Main uses Next SSR on Cloudflare Free. Spread the 56 genuine
-     // independent SSR comparisons to avoid back-to-back CPU spikes; never
-     // suppress an error, skip a role or fabricate success.
-     await new Promise(resolve=>setTimeout(resolve,1600))
+     // In workflow runs the shared permit already paces starts across both
+     // browsers. Keep the original cooldown for standalone invocations.
+     if(!process.env.MAIN_QA_LEGACY_PACE_DIR)await new Promise(resolve=>setTimeout(resolve,1600))
     }
    }
   }catch(error){
