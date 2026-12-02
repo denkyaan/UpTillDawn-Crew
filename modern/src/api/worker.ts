@@ -615,22 +615,24 @@ app.post("/api/auth/account-action",c=>nativeMainAuthResponse(c.req.raw,c.env))
 app.get("/auth/callback",c=>nativeMainAuthResponse(c.req.raw,c.env))
 
 app.get("/api/v1/session",async c=>{
+ c.header("Cache-Control","private, no-store")
  const header=c.req.header("Authorization")||""
  const match=/^Bearer ([A-Za-z0-9._~+\/-]{30,8192})$/.exec(header)
  if(!match)return c.json({error:"authentication_required"},401)
  const url=c.env.SUPABASE_URL,key=c.env.SUPABASE_ANON_KEY
  if(!url||!key)return c.json({error:"service_unconfigured"},503)
- // ANON key only: never service-role. Each request uses its own verified token
- // for PostgREST RLS. Never cache a user-scoped Supabase client globally.
+ // PostgREST verifies this exact bearer and evaluates auth.uid() before
+ // returning the SECURITY INVOKER result. Anon has no EXECUTE privilege and
+ // the RPC takes no user argument. Do not separately call Auth/getClaims:
+ // on a cold isolate that can double outbound work for every concurrent user.
+ // No identity, token or response is shared across requests.
  const db=createClient(url,key,{global:{headers:{Authorization:"Bearer "+match[1]}},
   auth:{persistSession:false,autoRefreshToken:false,detectSessionInUrl:false}})
- const {data:verified,error:claimsError}=await db.auth.getClaims(match[1])
- if(claimsError||!verified?.claims?.sub)return c.json({error:"authentication_required"},401)
- const {data:rows,error}=await db.rpc("upt_current_session_context")
+ const {data:rows,error,status}=await db.rpc("upt_current_session_context")
+ if(status===401)return c.json({error:"authentication_required"},401)
  if(error)return c.json({error:"identity_unavailable"},503)
- const identity=parseIdentity(Array.isArray(rows)?rows[0]:null)
- if(!identity||identity.id!==verified.claims.sub||!isActive(identity))
-  return c.json({error:"access_denied"},403)
+ const identity=parseIdentity(Array.isArray(rows)&&rows.length===1?rows[0]:null)
+ if(!identity||!isActive(identity))return c.json({error:"access_denied"},403)
  return c.json({id:identity.id,role:identity.role,effectiveRole:identity.effective_role,owner:identity.is_owner})
 })
 
