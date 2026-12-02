@@ -38,7 +38,8 @@ test('rosters, workstates, personnel directory and payroll export use distinguis
  assert.match(nav,/slug==="timesheets"\?\(\{nl:"Werkstaten"/)
  assert.match(nav,/slug==="personnel"\?\(\{nl:"Personeelslijst"/)
  assert.match(modules,/\{"slug":"staff","title":\{"nl":"Loonexport"/)
- assert.match(detail,/slug==="staff"&&<section className="space-y-3 rounded-2xl border bg-card p-5"/)
+ assert.match(detail,/if\(slug==="staff"\)\{[\s\S]*?payrollSection\(locale,payrollEvents\.data\?\?\[\]\)/)
+ assert.match(detail,/function payrollSection[^\n]*\n return <section className="space-y-3 rounded-2xl border bg-card p-5"/)
  assert.doesNotMatch(detail,/\(slug==="staff"\|\|slug==="reports"\)/)
 })
 

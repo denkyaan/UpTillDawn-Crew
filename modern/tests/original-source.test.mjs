@@ -121,3 +121,15 @@ test('async original pages read their initial request cookies after client works
   assert.match(code,/cookies\((?:true|false), __sourceRequest\?\.cookies\)/)
  }
 })
+
+test('copied browser source follows its actual Main origin and configured database',()=>{
+ const appScope=clientSource('lib/god-mode-environments.ts')
+ const studio=clientSource('components/god-mode/god-studio.tsx')
+ // The configured Vite database drives both the browser client and the
+ // original God Mode environment labels. The temporary host is not baked in.
+ assert.match(appScope,/window\.location\.origin/)
+ assert.match(studio,/currentGodEnvironment\(import\.meta\.env\.VITE_SUPABASE_URL\)/)
+ assert.doesNotMatch(appScope,/uptilldawn-modern-main\.uptilldawn\.workers\.dev/)
+ assert.doesNotMatch(studio,/npbjrtiolqperdgljnhi\.supabase\.co/)
+ assert.doesNotMatch(studio,/process\.env\.NEXT_PUBLIC_SUPABASE_URL/)
+})

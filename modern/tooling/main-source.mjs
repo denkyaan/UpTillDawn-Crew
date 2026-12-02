@@ -82,8 +82,12 @@ export function clientSource(file){
     const name=node.name.text
     if(name==='NODE_ENV')return f.createStringLiteral('production')
     if(name.startsWith('NEXT_PUBLIC_')){
-     if(name==='NEXT_PUBLIC_SUPABASE_URL')return f.createStringLiteral('https://npbjrtiolqperdgljnhi.supabase.co')
-     if(name==='NEXT_PUBLIC_APP_URL')return f.createStringLiteral('https://uptilldawn-modern-main.uptilldawn.workers.dev')
+     // Only browser-transformed source uses these mappings. Server auth keeps
+     // its separate, exact-origin and database-verified runtime scope.
+     if(name==='NEXT_PUBLIC_SUPABASE_URL')return f.createPropertyAccessExpression(
+      f.createPropertyAccessExpression(f.createMetaProperty(ts.SyntaxKind.ImportKeyword,f.createIdentifier('meta')),'env'),'VITE_SUPABASE_URL')
+     if(name==='NEXT_PUBLIC_APP_URL')return f.createPropertyAccessExpression(
+      f.createPropertyAccessExpression(f.createIdentifier('window'),'location'),'origin')
      throw Error('Unmapped public environment variable: '+file+':'+name)
     }
     if(name==='UPT_E2E_SESSION_BRIDGE')return f.createIdentifier('undefined')
