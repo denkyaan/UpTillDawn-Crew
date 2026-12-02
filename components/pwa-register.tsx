@@ -23,6 +23,8 @@ export function PwaRegister(){
     let disposed=false
     let reloading=false
     let updateReloadPending=false
+    let activationRuntimeBusy=false
+    let reloadRuntimeBusy=false
     let activationRequested=false
     let waitingWorker:ServiceWorker|null=null
     let activeController=navigator.serviceWorker.controller
@@ -36,42 +38,53 @@ export function PwaRegister(){
     }
 
     const safelyActivateUpdate=async()=>{
-      if(disposed||activationRequested||!waitingWorker||!navigator.onLine)return
-      if(user?.id)await synchronize(user.id).catch(()=>{})
-      if(await hasPendingCrewData())return
-      activationRequested=true
-      waitingWorker.postMessage({type:"UPT_ACTIVATE_UPDATE"})
+      if(disposed||activationRequested||activationRuntimeBusy||reloadRuntimeBusy||!waitingWorker||!navigator.onLine)return
+      activationRuntimeBusy=true
+      try{
+        if(user?.id)await synchronize(user.id).catch(()=>{})
+        if(await hasPendingCrewData())return
+        if(disposed||!navigator.onLine||reloadRuntimeBusy)return
+        waitingWorker.postMessage({type:"UPT_ACTIVATE_UPDATE"})
+        activationRequested=true
+      }catch{}finally{activationRuntimeBusy=false}
     }
 
     const safelyReloadForUpdate=async()=>{
-      if(reloading||document.visibilityState!=="visible")return
-      if(freshnessRun)await freshnessRun.catch(()=>{})
-      if(disposed||reloading)return
-      if(user?.id&&navigator.onLine){
-        try{await synchronize(user.id)}catch{}
-      }
-      if(await hasPendingCrewData())return
-      reloading=true
-      window.location.reload()
+      if(disposed||reloading||reloadRuntimeBusy||!navigator.onLine||document.visibilityState!=="visible")return
+      reloadRuntimeBusy=true
+      try{
+        if(freshnessRun)await freshnessRun.catch(()=>{})
+        if(disposed||reloading)return
+        if(user?.id&&navigator.onLine)await synchronize(user.id).catch(()=>{})
+        if(await hasPendingCrewData())return
+        if(disposed||!navigator.onLine||document.visibilityState!=="visible")return
+        reloading=true
+        window.location.reload()
+      }catch{}finally{reloadRuntimeBusy=false}
     }
 
     const keepFresh=async({force=false}:{force?:boolean}={})=>{
-      if(disposed||reloading||updateReloadPending||!navigator.onLine)return
+      if(disposed||reloading||!navigator.onLine)return
+      if(updateReloadPending)return safelyReloadForUpdate()
       const now=Date.now()
       if(!force&&now-lastFreshAt<60_000)return
       if(freshnessRun)return freshnessRun
       freshnessRun=(async()=>{
-        try{
-          const registration=await navigator.serviceWorker.ready
-          await registration.update()
-          if(user?.id)await synchronize(user.id).catch(()=>{})
-          if(canUsePush&&supportsWebPush()&&Notification.permission==="granted"){
+        // Replaying crew work must not depend on registering or updating a worker.
+        if(user?.id)await synchronize(user.id).catch(()=>{})
+        if(disposed||reloading||updateReloadPending||!navigator.onLine)return
+        if(canUsePush&&supportsWebPush()&&Notification.permission==="granted"){
+          try{
             await enablePushNotifications({requestPermission:false})
             await refreshPushBadge()
-          }
-          router.refresh()
-          lastFreshAt=Date.now()
-        }catch{}
+          }catch{}
+        }
+        if(disposed||reloading||updateReloadPending)return
+        router.refresh()
+        lastFreshAt=Date.now()
+        // Do not block subsequent sync, reconnect or reload on serviceWorker.ready.
+        void navigator.serviceWorker.getRegistration()
+          .then(registration=>registration?.update()).catch(()=>{})
       })().finally(()=>{freshnessRun=null})
       return freshnessRun
     }
@@ -137,6 +150,8 @@ export function PwaRegister(){
       void safelyReloadForUpdate()
     }
     const onQueueChange=()=>{
+      // Synchronize emits this event in its own finally block. Do not replay again from that callback.
+      if(activationRuntimeBusy||reloadRuntimeBusy)return
       if(waitingWorker&&!activationRequested)void safelyActivateUpdate()
       if(updateReloadPending)void safelyReloadForUpdate()
     }
