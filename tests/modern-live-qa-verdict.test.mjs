@@ -19,7 +19,7 @@ test('only a valid exact SHA and six successful live QA stages can pass selected
  assert.equal(report.makerPositiveFlowVerified,false)
  assert.equal(report.businessWriteParityVerified,false)
 })
-test('each live test stage remains sequential, transport-gated, timed and independently evidenced without hiding failures',()=>{
+test('live stage outcomes stay ordered, transport-gated, timed and independently evidenced without hiding failures',()=>{
  const workflow=readFileSync('.github/workflows/deploy-main.yml','utf8')
  const section=workflow.split('  qa-modern-main-qa:')[1].split('  qa-native-admin-http:')[0]
  const stages=['qa_transport','qa_login','qa_roles','qa_sessions','qa_deep','qa_actions']

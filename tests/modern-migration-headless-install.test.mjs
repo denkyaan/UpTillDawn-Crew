@@ -18,6 +18,6 @@ test("fast CI installs only headless Chromium; authenticated QA remains a separa
  assert.ok(!modernQa.includes("--with-deps chromium"))
  assert.ok(!modernQa.includes("apt-get install"))
  assert.ok(!modernQa.includes("apt-get update"))
- assert.ok(modernQa.includes("npm --prefix modern run browser:qa"))
+ assert.ok(modernQa.includes("bash scripts/run-main-qa-browser-pair.sh"))
  assert.ok(modernQa.includes("npm --prefix modern run sessions:qa"))
 })
