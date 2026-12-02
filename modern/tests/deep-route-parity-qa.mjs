@@ -70,18 +70,25 @@ async function navigateOriginalWithRecovery(page,path){
 }
 
 async function ready(page){
- await page.waitForFunction(()=>{
+ // Two Chromium lanes can render concurrently. Timer polling tests DOM
+ // readiness rather than requiring animation frames in a background tab.
+ // The existing time budgets and exact parity assertions remain strict.
+ const wait=async(label,check,timeout)=>{
+  try{await page.waitForFunction(check,null,{timeout,polling:150})}
+  catch(error){if(error?.name==='TimeoutError')throw Error('DEEP_PARITY_READY_TIMEOUT_'+label);throw error}
+ }
+ await wait('APP_SHELL',()=>{
   const path=location.pathname
   if(/^\/(?:unauthorized|disabled|pending-approval|login)(?:\/|$)/.test(path))
    return !!document.querySelector('h1,[role="alert"]')
   return !!document.querySelector('[data-app-shell-ready="true"]')
- },null,{timeout:18000})
+ },18000)
  if(!/^\/(?:unauthorized|disabled|pending-approval|login)(?:\/|$)/.test(new URL(page.url()).pathname)){
-  await page.locator('[data-route-loading="true"]').waitFor({state:'detached',timeout:12000})
-  await page.waitForFunction(()=>{
+  await wait('ROUTE_LOADING',()=>!document.querySelector('[data-route-loading="true"]'),12000)
+  await wait('MAIN_CONTENT',()=>{
    const main=document.querySelector('main')
    return main&&main.getBoundingClientRect().height>0
-  },null,{timeout:12000})
+  },12000)
  }
  if(await page.locator('[data-app-error="true"]').count())
   throw Error('DEEP_PARITY_RENDER_ERROR')
@@ -261,7 +268,9 @@ try{
      }
      const expectedPath=new URL(a.url()).pathname
      stage='candidate-navigation'
-     await b.goto(modern+path,{waitUntil:'domcontentloaded',timeout:20000})
+     const document=await b.goto(modern+path,{waitUntil:'domcontentloaded',timeout:20000})
+     if(document?.status()!==200&&document?.status()!==304)
+      throw Error('DEEP_PARITY_CANDIDATE_HTTP_'+(document?.status()??0))
      // If the original page has redirected, the candidate MUST navigate
      // to the SAME final location. Never count a missing/blank redirect
      // or an unhydrated root as a passing screen.
@@ -279,7 +288,7 @@ try{
      // Report ALL independent failures in a single QA run, without leaking
      // response bodies, profile/incident data or credential-bearing URLs.
      const message=error instanceof Error?error.message.split('\n')[0]:'unknown'
-     const knownError=/^(?:DEEP_PARITY_MISMATCH .*|DEEP_PARITY_RENDER_ERROR|LEGACY_MAIN_HTTP_\d+|UNEXPECTED_ORIGINAL_INCIDENT_REDIRECT)$/
+     const knownError=/^(?:DEEP_PARITY_READY_TIMEOUT_[A-Z_]+|DEEP_PARITY_MISMATCH .*|DEEP_PARITY_RENDER_ERROR|DEEP_PARITY_CANDIDATE_HTTP_\d+|LEGACY_MAIN_HTTP_\d+|UNEXPECTED_ORIGINAL_INCIDENT_REDIRECT)$/
      const reason=(knownError.test(message)?message:
       'DEEP_PARITY_ROUTE_INCOMPLETE '+stage+' '+(error instanceof Error?error.name:'Error'))+
       (failedReadStatuses.length?' bridgeRead5xx='+failedReadStatuses.join(','):'')

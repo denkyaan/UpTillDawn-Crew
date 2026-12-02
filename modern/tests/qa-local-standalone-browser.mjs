@@ -1,11 +1,13 @@
-// Built candidate + real standalone Hono login. The real Main origin is
+// Built candidate + bundled standalone Hono Worker in local workerd. The Main origin is
 // virtual in Chromium: not a single request goes to Main or hosted Supabase.
 import assert from 'node:assert/strict'
 import {spawn,execFileSync} from 'node:child_process'
-import {mkdirSync,writeFileSync} from 'node:fs'
+import {mkdirSync,mkdtempSync,readFileSync,rmSync,writeFileSync} from 'node:fs'
+import {tmpdir} from 'node:os'
 import {resolve} from 'node:path'
 import {chromium} from 'playwright'
-import app from '../src/api/worker.ts'
+import {Miniflare,convertV4MiniflareOptions} from 'miniflare'
+import {releaseTopology,assertRehearsalBuildScope} from '../scripts/standalone-release-plan.mjs'
 import {MAIN_ORIGIN,MAIN_QA_DATABASE} from '../src/api/runtime-scope.ts'
 
 const db='http://127.0.0.1:54321',assets='http://127.0.0.1:4179'
@@ -19,8 +21,6 @@ assert.equal(process.env.VITE_SUPABASE_ANON_KEY,fake)
 assert.equal(process.env.VITE_MIGRATION_ALLOW_WRITES,'false')
 assert.equal(process.env.VITE_MIGRATION_SCANNING_ENABLED,'false')
 assert.ok(key&&key!==process.env.BOT_SERVICE_ROLE_KEY&&password.length>=24)
-const env={SUPABASE_URL:MAIN_QA_DATABASE,SUPABASE_ANON_KEY:fake,UPT_MIGRATION_RUNTIME_TARGET:'main-standalone',
- UPT_MIGRATION_NATIVE_AUTH_ENABLED:'true',UPT_MIGRATION_ALLOW_WRITES:'false'}
 const cases=[
  ['admin','bot-01-admin-nl','admin'],['responsible','bot-02-responsible-fr','responsible'],
  ['staff','bot-03-staff-en','staff'],['administration','bot-04-staff-de','administration'],
@@ -30,11 +30,12 @@ const cases=[
 const portCookie='sb-'+new URL(MAIN_QA_DATABASE).hostname.split('.')[0]+'-auth-token'
 const root=resolve(import.meta.dirname,'../..')
 const output=resolve(root,'test-results/phase-two-three-local-native')
-const verdict={scope:'local-chromium-built-release-profile-with-disposable-supabase',
+const verdict={scope:'local-chromium-compiled-workerd-with-disposable-supabase',
  validatedSha:execFileSync('git',['rev-parse','HEAD'],{encoding:'utf8'}).trim(),
  runId:process.env.GITHUB_RUN_ID||null,runAttempt:process.env.GITHUB_RUN_ATTEMPT||null,
  roles:[],failures:[],externalRequestsSent:0,deployedWorkerVerified:false}
 const originalFetch=globalThis.fetch
+let loopbackBackendRequests=0,workerBackendRequests=0,unexpectedWorkerDestinations=0
 function toIsolation(request){
  const url=new URL(request.url),headers=new Headers(request.headers)
  // A preflight carries the list of requested headers, not the key itself.
@@ -43,23 +44,60 @@ function toIsolation(request){
   headers.set('apikey',key)
   if(headers.get('authorization')==='Bearer '+fake)headers.set('authorization','Bearer '+key)
  }
+ loopbackBackendRequests++
  headers.delete('host');headers.delete('content-length')
  return originalFetch(new Request(db+url.pathname+url.search,{method:request.method,
   body:request.body,duplex:'half',headers,redirect:'error',signal:AbortSignal.timeout(8000)}))
-}
-globalThis.fetch=(input,init)=>{
- const request=new Request(input,init)
- if(new URL(request.url).origin!==MAIN_QA_DATABASE)throw Error('WORKER_EXTERNAL_NETWORK_BLOCKED')
- return toIsolation(request)
 }
 const staticAsset=request=>{
  const url=new URL(request.url)
  return originalFetch(assets+url.pathname+url.search,{signal:AbortSignal.timeout(8000),redirect:'error',
   headers:{Accept:request.headers.get('accept')??'*/*'}})
 }
+const modern=resolve(root,'modern')
+const config=JSON.parse(readFileSync(resolve(modern,'wrangler.main-qa.jsonc'),'utf8'))
+config.vars.SUPABASE_ANON_KEY=fake
+const profile=releaseTopology(config).main
+assertRehearsalBuildScope(profile,process.env)
+assert.ok(process.env.MINIFLARE_WORKERD_PATH,'COMPATIBLE_LOCAL_WORKERD_REQUIRED')
+const scratch=mkdtempSync(resolve(tmpdir(),'upt-standalone-browser-'))
+const wranglerFixture=resolve(modern,'.wrangler-browser-fixture.jsonc')
+async function localRuntime(){
+ writeFileSync(wranglerFixture,JSON.stringify(profile),{flag:'wx'})
+ try{
+  execFileSync(process.execPath,[resolve(modern,'node_modules/wrangler/bin/wrangler.js'),
+   'deploy','--dry-run','--config',wranglerFixture,'--outdir',scratch],{
+   cwd:modern,timeout:60000,env:{...process.env,WRANGLER_SEND_METRICS:'false'},stdio:'pipe'})
+ }catch{throw Error('STANDALONE_FIXTURE_DRY_RUN_FAILED')}
+ finally{rmSync(wranglerFixture,{force:true})}
+ return new Miniflare(convertV4MiniflareOptions({workers:[{
+  name:profile.name,modules:true,modulesRoot:scratch,scriptPath:resolve(scratch,'worker.js'),
+  compatibilityDate:profile.compatibility_date,compatibilityFlags:profile.compatibility_flags,
+  bindings:profile.vars,serviceBindings:{ASSETS:staticAsset},
+  outboundService:async request=>{
+   if(new URL(request.url).origin!==MAIN_QA_DATABASE){
+    unexpectedWorkerDestinations++
+    return Response.json({blocked:true},{status:503})
+   }
+   workerBackendRequests++
+   const options={method:request.method,headers:Object.fromEntries(request.headers)}
+   if(request.body)options.body=Buffer.from(await request.arrayBuffer())
+   return toIsolation(new Request(request.url,options))
+  }
+ }]}))
+}
+async function dispatchLocal(runtime,request){
+ const options={method:request.method,headers:Object.fromEntries(request.headers)}
+ if(request.body)options.body=Buffer.from(await request.arrayBuffer())
+ return runtime.dispatchFetch(request.url,options)
+}
 const preview=spawn(process.execPath,[resolve(root,'modern/node_modules/vite/bin/vite.js'),'preview','--host','127.0.0.1','--port','4179','--strictPort'],{cwd:resolve(root,'modern'),stdio:'ignore'})
-let browser
+let browser,runtime
 try {
+ runtime=await localRuntime()
+ const anonymous=await runtime.dispatchFetch(MAIN_ORIGIN+'/api/v1/session')
+ assert.equal(anonymous.status,401,'STANDALONE_ANONYMOUS_SESSION_GUARD')
+ verdict.bundleBooted=true
  let up=false
  for(let attempt=0;attempt<30&&!up;attempt++){
   up=await staticAsset(new Request(MAIN_ORIGIN+'/login/staff',{headers:{Accept:'text/html'}})).then(r=>r.ok,()=>false)
@@ -82,7 +120,7 @@ try {
      const useWorker=url.pathname.startsWith('/api/')||url.pathname==='/auth/callback'||
       url.pathname.startsWith('/portals/switch/')||url.pathname.startsWith('/portals/administration/modules/artists/')
      const response=url.origin===MAIN_QA_DATABASE?await toIsolation(req):
-      useWorker?await app.request(req,{}, {...env,ASSETS:{fetch:staticAsset}}):await staticAsset(req)
+      useWorker?await dispatchLocal(runtime,req):await staticAsset(req)
      if(url.origin===MAIN_ORIGIN&&url.pathname==='/api/auth/portal-login')authBackend=response.headers.get('x-uptilldawn-auth-runtime')
      if(url.origin===MAIN_ORIGIN&&url.pathname==='/api/migration/view-data'&&response.ok)readCount++
      const headers=Object.fromEntries(response.headers)
@@ -135,10 +173,14 @@ try {
   }finally{await context?.close()}
  }
 }finally{
- globalThis.fetch=originalFetch
  await browser?.close()
+ await runtime?.dispose()
+ rmSync(scratch,{recursive:true,force:true})
+ verdict.loopbackBackendRequests=loopbackBackendRequests
+ verdict.workerBackendRequests=workerBackendRequests
+ verdict.unexpectedWorkerDestinations=unexpectedWorkerDestinations
  preview.kill()
  mkdirSync(output,{recursive:true})
  writeFileSync(resolve(output,'standalone-browser.json'),JSON.stringify(verdict,null,2)+'\n')
- if(verdict.failures.length||verdict.roles.length!==cases.length)process.exitCode=1
+ if(verdict.failures.length||verdict.roles.length!==cases.length||workerBackendRequests===0||unexpectedWorkerDestinations!==0)process.exitCode=1
 }
