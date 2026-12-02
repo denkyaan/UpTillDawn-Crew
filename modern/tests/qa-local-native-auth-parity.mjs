@@ -184,7 +184,7 @@ try{
    report.recoveryCallbacks.push(await proveRecoveryCallback({origin,backend,dispatch,expectedRuntime:runtime}))
    console.log('PASS isolated recovery callback, password change and new login '+backend)
   }catch(error){
-   const reason=/^RECOVERY_[A-Z_]+$/.test(error?.message)?error.message:error.name
+   const reason=/^RECOVERY_[A-Z_0-9]+$/.test(error?.message)?error.message:error.name
    report.failures.push({label:'recovery-'+backend,reason})
    console.error('FAIL isolated recovery callback '+backend+' '+reason)
   }

@@ -20,6 +20,20 @@ const isAuth=name=>/^sb-[a-z0-9]+-auth-token(?:\.\d+)?$/i.test(name)
 const cookieHeader=jar=>[...jar].map(([name,value])=>name+'='+encodeURIComponent(value)).join('; ')
 const auth={persistSession:false,autoRefreshToken:false,detectSessionInUrl:false}
 const pwd=()=>randomUUID().replaceAll('-','')+'-Aa1!'
+function verifyDestination(response,origin,expected,{loopbackAlias=false}={}){
+ const location=response.headers.get('location')
+ if(![302,303,307,308].includes(response.status))throw Error('RECOVERY_CALLBACK_HTTP_'+response.status)
+ if(!location)throw Error('RECOVERY_CALLBACK_MISSING_LOCATION')
+ const target=new URL(location,origin)
+ // Next's local standalone server may construct NextRequest with localhost
+ // even on loopback 127.0.0.1. Tolerate only this exact local transport
+ // alias, not a different origin on the intended standalone release host.
+ if(target.origin!==origin&&!(loopbackAlias&&origin==='http://127.0.0.1:3000'&&target.origin==='http://localhost:3000'))
+  throw Error('RECOVERY_CALLBACK_ORIGIN_MISMATCH')
+ if(target.pathname+target.search!==expected||target.hash||target.username||target.password)
+  throw Error(target.pathname==='/forgot-password'?'RECOVERY_CALLBACK_REFUSED_TOKEN':'RECOVERY_CALLBACK_PATH_MISMATCH')
+}
+
 
 export async function proveRecoveryCallback({origin,backend,dispatch,expectedRuntime=null}){
  assert.equal(process.env.NEXT_PUBLIC_SUPABASE_URL,local)
@@ -50,14 +64,13 @@ export async function proveRecoveryCallback({origin,backend,dispatch,expectedRun
   callback.searchParams.set('token_hash',token)
   stage='consume-callback'
   const first=await dispatch(new Request(callback,{redirect:'manual'}))
-  assert.ok([302,303,307,308].includes(first.status))
-  assert.equal(first.headers.get('location'),origin+'/auth/reset-password')
+  verifyDestination(first,origin,'/auth/reset-password',{loopbackAlias:backend==='original'})
   if(expectedRuntime)assert.equal(first.headers.get('x-uptilldawn-auth-runtime'),expectedRuntime)
   setCookies(jar,first)
-  assert.ok([...jar.keys()].some(isAuth))
+  if(![...jar.keys()].some(isAuth))throw Error('RECOVERY_CALLBACK_SESSION_COOKIES_MISSING')
   stage='reject-replayed-token'
   const repeated=await dispatch(new Request(callback,{redirect:'manual'}))
-  assert.equal(repeated.headers.get('location'),origin+'/forgot-password?error=invalid_or_expired')
+  verifyDestination(repeated,origin,'/forgot-password?error=invalid_or_expired',{loopbackAlias:backend==='original'})
   assert.equal(repeated.headers.getSetCookie().some(line=>/^[^=]+-auth-token(?:\.\d+)?=[^;\s]+/.test(line)),false)
   stage='update-password'
   const fields=new FormData()
@@ -77,7 +90,10 @@ export async function proveRecoveryCallback({origin,backend,dispatch,expectedRun
   await publicClient.auth.signOut({scope:'local'})
   return {backend,ownFixture:true,tokenOneUse:true,passwordChanged:true,sessionCleared:true,
    newPasswordSignedIn:true,actualEmailDelivered:false,hostedCallbackVerified:false}
- }catch{throw Error('RECOVERY_FAILED_'+stage.toUpperCase().replaceAll('-','_'))}
+ }catch(error){
+  if(/^RECOVERY_CALLBACK_[A-Z_0-9]+$/.test(error?.message??''))throw error
+  throw Error('RECOVERY_FAILED_'+stage.toUpperCase().replaceAll('-','_'))
+ }
  finally{
   if(id){
    const deleted=await admin.auth.admin.deleteUser(id)
