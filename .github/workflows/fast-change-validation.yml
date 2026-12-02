@@ -463,6 +463,20 @@ jobs:
         env:
           NEXT_PUBLIC_APP_URL: http://127.0.0.1:3000
         run: node modern/tests/qa-local-native-auth-parity.mjs
+      - name: Verify the built standalone Main login and signed browser on the isolated database
+        if: ${{ !cancelled() && steps.local_browser_build.outcome == 'success' }}
+        timeout-minutes: 8
+        env:
+          VITE_SUPABASE_URL: https://npbjrtiolqperdgljnhi.supabase.co
+          VITE_SUPABASE_ANON_KEY: sb_publishable_loopback_rehearsal_only
+          VITE_MIGRATION_ALLOW_WRITES: 'false'
+          VITE_MIGRATION_SCANNING_ENABLED: 'false'
+        run: |
+          set -euo pipefail
+          test "$BOT_SUPABASE_URL" = "http://127.0.0.1:54321"
+          test "$NEXT_PUBLIC_SUPABASE_URL" = "http://127.0.0.1:54321"
+          npm --prefix modern run build
+          node modern/tests/qa-local-standalone-browser.mjs
       - name: Classify original local server failures without exposing log contents
         if: always()
         run: |
