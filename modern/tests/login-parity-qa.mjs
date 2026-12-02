@@ -6,6 +6,7 @@ import {chromium} from "playwright"
 import {mkdir,writeFile} from "node:fs/promises"
 import {resolve} from "node:path"
 import {stableLoginScreenshot} from "../tooling/stable-login-screenshot.mjs"
+const startedAt=Date.now()
 const baseline="https://uptilldawn-main.uptilldawn.workers.dev"
 const candidate="https://uptilldawn-modern-main.uptilldawn.workers.dev"
 const routes=["/login","/login/staff","/login/responsible",
@@ -90,7 +91,9 @@ async function visit(context,origin,path,lang,device){
   if(!["GET","HEAD"].includes(req.method()))unsafe.push(req.method()+" "+new URL(req.url()).pathname)
  })
  try{
- const response=await page.goto(origin+path,{waitUntil:"networkidle",timeout:25000})
+ // Load blocking assets, then use the exact hydration/font/image/frame
+ // assertions below; do not add a blanket network-idle delay to each page.
+ const response=await page.goto(origin+path,{waitUntil:"load",timeout:25000})
  if(response?.status()!==200)throw Error("LOGIN_HTTP_NOT_200 "+origin+path+" "+response?.status())
  if(path!=="/login")
   await page.locator('form[data-login-hydrated="true"]').waitFor({state:"attached",timeout:15000})
@@ -210,7 +213,7 @@ try{
   }
  }
  const exactCoverage=comparisons===48&&interactionComparisons===160&&failures.length===0
- const report={loginVisualParityVerified:exactCoverage,
+ const report={loginVisualParityVerified:exactCoverage,elapsedMs:Date.now()-startedAt,
   exactScreens:routes.length,locales:languages.length,devices:devices.length,
   screenshotPairs:comparisons,interactionScreenshotPairs:interactionComparisons,authenticationNotExercised:true,
   expectedScreenshotPairs:48,expectedInteractionScreenshotPairs:160,
