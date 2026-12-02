@@ -475,7 +475,9 @@ jobs:
           set -euo pipefail
           test "$BOT_SUPABASE_URL" = "http://127.0.0.1:54321"
           test "$NEXT_PUBLIC_SUPABASE_URL" = "http://127.0.0.1:54321"
-          npm --prefix modern run build
+          # The preceding Vite build already prepared sources and checked types.
+          # Re-bundle only to embed the distinct disposable release fixture key.
+          (cd modern && npm exec -- vite build)
           node modern/tests/qa-local-standalone-browser.mjs
       - name: Classify original local server failures without exposing log contents
         if: always()

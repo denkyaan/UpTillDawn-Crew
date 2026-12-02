@@ -15,6 +15,12 @@ test("production-shaped build is isolated, dry-run only, and does not rebuild Ma
  assert.doesNotMatch(fast,/npm run build:next/)
  assert.equal((isolated.match(/npm --prefix modern run build\n/g)||[]).length,1)
  assert.equal((isolated.match(/npm run build:next\n/g)||[]).length,1)
+ const standalone=isolated.split("Verify the built standalone Main login and signed browser on the isolated database")[1]?.split("- name:")[0]
+ assert.ok(standalone,"standalone fixture must be a distinct isolated step")
+ assert.match(standalone,/VITE_SUPABASE_ANON_KEY: sb_publishable_loopback_rehearsal_only/)
+ assert.match(standalone,/VITE_MIGRATION_ALLOW_WRITES: 'false'/)
+ assert.match(standalone,/npm exec -- vite build/)
+ assert.match(standalone,/node modern\/tests\/qa-local-standalone-browser\.mjs/)
  assert.match(isolated,/github.event_name == 'pull_request' && startsWith\(github.head_ref, 'migration\/phase-2-3-'\)/)
  assert.match(isolated,/test "\$BOT_SUPABASE_URL" = "http:\/\/127\.0\.0\.1:54321"/)
  assert.doesNotMatch(isolated,/wrangler deploy|release_production/)
