@@ -25,8 +25,7 @@ test('ordinary Main deploys publish candidate and smoke without replaying all fu
 test('full 56/44 parity remains a strict opt-in release gate; production is untouched',()=>{
  assert.ok(qa)
  for(const script of [
-  'npm --prefix modern run login:visual-parity',
-  'npm --prefix modern run browser:qa',
+  'bash scripts/run-main-qa-browser-pair.sh',
   'npm --prefix modern run sessions:qa',
   'npm --prefix modern run browser:deep-qa'
  ])assert.ok(qa.includes(script),script)
@@ -38,6 +37,10 @@ test('full 56/44 parity remains a strict opt-in release gate; production is unto
  assert.equal((qa.match(/steps\.qa_transport\.outcome == 'success'/g)||[]).length,5)
  assert.ok(qa.includes('node modern/scripts/qa-live-verdict.mjs'))
  assert.ok(qa.includes('QA_ROLES_OUTCOME:'))
+ assert.match(qa,/QA_ROLES_EXIT:.*steps\.qa_login\.outputs\.roles_exit/)
+ const pair=readFileSync('scripts/run-main-qa-browser-pair.sh','utf8')
+ assert.match(pair,/npm --prefix modern run login:visual-parity &/)
+ assert.match(pair,/npm --prefix modern run browser:qa &/)
  assert.ok(qa.includes('QA_SESSIONS_OUTCOME:'))
  assert.ok(qa.includes('QA_DEEP_OUTCOME:'))
  assert.ok(!qa.includes('|| true'))

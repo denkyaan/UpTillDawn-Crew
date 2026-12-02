@@ -281,19 +281,24 @@ jobs:
         id: qa_transport
         timeout-minutes: 2
         run: node modern/scripts/main-source-live-smoke.mjs
-      # Each stage is sequential, bounded and retains its real failure status.
-      # A failed visual comparison must not suppress signed session evidence.
-      # A failed transport safety guard blocks ALL subsequent live traffic.
+      # Only anonymous pre-rendered login captures overlap the signed lane.
+      # The transport guard, separate outcomes and all exact assertions remain.
       - name: Compare original Main login — 48 screens and 160 interaction states
         id: qa_login
         if: ${{ !cancelled() && steps.qa_transport.outcome == 'success' }}
-        timeout-minutes: 9
-        run: npm --prefix modern run login:visual-parity
+        timeout-minutes: 13
+        run: bash scripts/run-main-qa-browser-pair.sh
       - name: Verify seven real roles, four languages and two devices on LIVE modern Worker
         id: qa_roles
         if: ${{ !cancelled() && steps.qa_transport.outcome == 'success' }}
-        timeout-minutes: 12
-        run: npm --prefix modern run browser:qa
+        timeout-minutes: 1
+        env:
+          QA_ROLES_EXIT: ${{ steps.qa_login.outputs.roles_exit }}
+        run: |
+          if [ "$QA_ROLES_EXIT" != "0" ]; then
+            echo "::error::Signed Main browser QA failed or did not return a result."
+            exit 1
+          fi
       - name: Exercise 30 DISTINCT signed QA sessions through deployed Hono /api/v1/session
         id: qa_sessions
         if: ${{ !cancelled() && steps.qa_transport.outcome == 'success' }}
