@@ -6,6 +6,8 @@ import {resolve} from 'node:path'
 import {mkdir} from 'node:fs/promises'
 import {chromium} from 'playwright'
 import {createServerClient} from '@supabase/ssr'
+import {readPairForParity} from './qa-read-pair.mjs'
+const startedAt=Date.now()
 const qa=new URL(process.env.E2E_MAIN_QA_BASE_URL||''),key=process.env.E2E_MAIN_QA_PUBLISHABLE_KEY||'',password=process.env.E2E_MAIN_QA_PASSWORD||''
 if(qa.origin!=='https://npbjrtiolqperdgljnhi.supabase.co'||qa.pathname!=='/'||qa.search||qa.hash)throw Error('QA_ONLY_ENDPOINT_REQUIRED')
 if(!key.startsWith('sb_publishable_'))throw Error('QA_PUBLISHABLE_KEY_REQUIRED')
@@ -52,9 +54,10 @@ async function ready(page){
 // the failing read, with bounded cooling-off time to protect Workers Free.
 // If a fully hydrated original view cannot be read, keep the gate RED.
 let consecutiveLegacyFailures=0, exhaustedLegacyScenarios=0
-async function readyBaseline(page,check=ready){
+async function readyBaseline(page,check=ready,response){
  for(let attempt=0;attempt<3;attempt++){
   try{
+   if(response&&response.status()>=400)throw Error('LEGACY_MAIN_HTTP_'+response.status())
    await check(page)
    consecutiveLegacyFailures=0
    return
@@ -74,10 +77,11 @@ async function readyBaseline(page,check=ready){
    // Repeated immediate SSR reloads can amplify a Worker resource failure.
    await new Promise(resolve=>setTimeout(resolve,6000*(attempt+1)))
    try{
-    const response=await page.reload({waitUntil:'domcontentloaded',timeout:25000})
+    response=await page.reload({waitUntil:'domcontentloaded',timeout:25000})
     if(response&&response.status()>=500)
      console.error('LEGACY_MAIN_RELOAD_HTTP_'+response.status())
    }catch(reloadError){
+    response=undefined
     console.error('LEGACY_MAIN_RELOAD_FAILED '+(reloadError instanceof Error?reloadError.name:'unknown'))
    }
   }
@@ -172,9 +176,16 @@ try{
      const a=await original.newPage(),b=await candidate.newPage(),errors=[]
      observeNotices(a);observeNotices(b)
      b.on('pageerror',error=>errors.push(error.name))
-     // Sequential Main SSR requests respect the Free environment's limits.
-     await a.goto(legacy+landing,{waitUntil:'domcontentloaded',timeout:30000});await readyBaseline(a)
-     await b.goto(origin+landing,{waitUntil:'domcontentloaded',timeout:20000});await ready(b)
+     // One scenario at a time: overlap its candidate read with the only
+     // active original Main SSR read. Keep pacing between scenarios.
+     await readPairForParity(async()=>{
+      const response=await a.goto(legacy+landing,{waitUntil:'domcontentloaded',timeout:30000})
+      await readyBaseline(a,ready,response)
+     },async()=>{
+      const response=await b.goto(origin+landing,{waitUntil:'domcontentloaded',timeout:20000})
+      if(response&&response.status()>=400)throw Error('CANDIDATE_MAIN_HTTP_'+response.status())
+      await ready(b)
+     })
      if(await b.locator('html').getAttribute('lang')!==language)throw Error('QA_LOCALE '+label)
      await compare(a,b,label);await menus(a,b,label)
      if(language==='nl'&&device.name==='desktop'){
@@ -298,5 +309,5 @@ try{
  if(workspaceComparisons!==2)throw Error('QA_WORKSPACE_RESTORATION_INCOMPLETE')
  if(nativeReadComparisons!==8)throw Error('QA_NATIVE_SOURCE_READ_COVERAGE_INCOMPLETE')
  if(signins!==7||total!==56)throw Error('QA_INCOMPLETE_COVERAGE')
- console.log(JSON.stringify({validated:true,qaBots:7,actualBotSignins:signins,authenticatedBrowserScenarios:total,originalMainControlComparisons:total,expandedMenuComparisons:menuComparisons,workspaceRestorationComparisons:workspaceComparisons,nativeSourceReadComparisons:nativeReadComparisons,legacyMainReadRecoveries:baselineRecoveries,legacyMainRuntimeHealthy:baselineRecoveries===0,locales:4,deviceProfiles:2,formsSubmitted:false,fullVisualParityVerified:false,productionReady:false}))
+ console.log(JSON.stringify({validated:true,elapsedMs:Date.now()-startedAt,qaBots:7,actualBotSignins:signins,authenticatedBrowserScenarios:total,originalMainControlComparisons:total,expandedMenuComparisons:menuComparisons,workspaceRestorationComparisons:workspaceComparisons,nativeSourceReadComparisons:nativeReadComparisons,legacyMainReadRecoveries:baselineRecoveries,legacyMainRuntimeHealthy:baselineRecoveries===0,locales:4,deviceProfiles:2,formsSubmitted:false,fullVisualParityVerified:false,productionReady:false}))
 }finally{if(browser)await browser.close();preview?.kill('SIGTERM')}
