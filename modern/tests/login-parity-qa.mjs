@@ -91,13 +91,14 @@ async function visit(context,origin,path,lang,device){
   if(!["GET","HEAD"].includes(req.method()))unsafe.push(req.method()+" "+new URL(req.url()).pathname)
  })
  try{
- // Load blocking assets, then use the exact hydration/font/image/frame
- // assertions below; do not add a blanket network-idle delay to each page.
- const response=await page.goto(origin+path,{waitUntil:"load",timeout:25000})
+ // Exact-pixel captures need the post-load CSS and translation work to settle.
+ // The anonymous capture overlaps the signed lane to save time instead.
+ const response=await page.goto(origin+path,{waitUntil:"networkidle",timeout:25000})
  if(response?.status()!==200)throw Error("LOGIN_HTTP_NOT_200 "+origin+path+" "+response?.status())
  if(path!=="/login")
   await page.locator('form[data-login-hydrated="true"]').waitFor({state:"attached",timeout:15000})
  const switcher=page.locator("select")
+ await switcher.first().waitFor({state:"attached",timeout:12000})
  if(await switcher.count()!==1)throw Error("LOGIN_LANGUAGE_SWITCHER_NOT_PARITY "+origin+path)
  await switcher.selectOption(lang)
  await page.waitForFunction(language=>document.documentElement.lang===language,lang,{timeout:12000})

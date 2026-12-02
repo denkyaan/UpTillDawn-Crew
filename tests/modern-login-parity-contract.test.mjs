@@ -37,6 +37,8 @@ test("legacy login remains the only public Main entry until screenshot AND auth 
  const routes=read("modern/src/main.tsx")
  assert.ok(routes.includes("'/login'"))
  const harness=read("modern/tests/login-parity-qa.mjs")
+ assert.match(harness,/waitUntil:"networkidle"/)
+ assert.match(harness,/switcher\.first\(\)\.waitFor\(\{state:"attached"/)
  for(const fragment of [
   'https://uptilldawn-main.uptilldawn.workers.dev',
   'https://uptilldawn-modern-main.uptilldawn.workers.dev',
