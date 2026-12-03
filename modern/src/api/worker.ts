@@ -66,7 +66,9 @@ import {nativeSalesXlsx,nativeWorkSessionsXlsx} from "./native-original-xlsx-exp
 import {nativeOriginalProviderOAuth,nativeOriginalWeeztixOAuth} from "./native-original-provider-oauth.ts"
 import {nativePortalSwitchResponse,nativeFacebookEventResponse,nativeGeoapifyAutocompleteResponse} from "./native-standalone-routes.ts"
 
-type Bindings={SUPABASE_URL:string;SUPABASE_ANON_KEY:string;UPT_WEEZTIX_OAUTH_ORIGIN?:string;CONTRACT_ISSUER_EMAIL?:string;CLOUDFLARE_OBSERVABILITY_CONFIG?:string;AI?:NativeTranslationAI;UPT_MIGRATION_ALLOW_WRITES?:string;GEOAPIFY_API_KEY?:string;DOCUMENSO_API_KEY?:string;DOCUMENSO_BASE_URL?:string;CLOUDMERSIVE_OCR_API_KEY?:string;UPT_ENABLE_EXTERNAL_BRIEFING_AI?:string;OPENAI_API_KEY?:string;ASSETS?:{fetch:(request:Request)=>Promise<Response>}}&OAuthBindings&ScannerBindings&Omit<MainAuthBindings,"MAIN_AUTH">
+import {inactivePreviewDenial,type InactivePreviewEnvironment} from "./native-preview-read-only.ts"
+
+type Bindings={SUPABASE_URL:string;SUPABASE_ANON_KEY:string;UPT_WEEZTIX_OAUTH_ORIGIN?:string;CONTRACT_ISSUER_EMAIL?:string;CLOUDFLARE_OBSERVABILITY_CONFIG?:string;AI?:NativeTranslationAI;UPT_MIGRATION_ALLOW_WRITES?:string;GEOAPIFY_API_KEY?:string;DOCUMENSO_API_KEY?:string;DOCUMENSO_BASE_URL?:string;CLOUDMERSIVE_OCR_API_KEY?:string;UPT_ENABLE_EXTERNAL_BRIEFING_AI?:string;OPENAI_API_KEY?:string;ASSETS?:{fetch:(request:Request)=>Promise<Response>}}&OAuthBindings&ScannerBindings&Omit<MainAuthBindings,"MAIN_AUTH">&Pick<InactivePreviewEnvironment,"UPT_MIGRATION_INACTIVE_PREVIEW_READ_ONLY">
 const app=new Hono<{Bindings:Bindings}>()
 
 // If a future rename accidentally binds the former Main service to THIS
@@ -80,6 +82,8 @@ app.use("*",async(c,next)=>{
  if(c.env?.UPT_MIGRATION_RUNTIME_TARGET!==undefined&&
    (!runtimeForRequest(c.req.url,c.env)||!c.env.SUPABASE_ANON_KEY?.startsWith("sb_publishable_")))
   return c.json({error:"runtime_scope_denied"},503,{"Cache-Control":"private, no-store"})
+ const blocked=c.env?inactivePreviewDenial(c.req.raw,c.env):null
+ if(blocked)return blocked
  await next()
 })
 
@@ -95,6 +99,7 @@ app.use("/api/*",async(c,next)=>{
 
 app.get("/api/v1/health",c=>{
  c.header("X-UpTillDawn-Backend-Protocol","native-http-v1")
+ if(c.env.UPT_MIGRATION_INACTIVE_PREVIEW_READ_ONLY==="true")c.header("X-UpTillDawn-Preview-Policy","native-read-only-v1")
  // Public deployment readiness only. Do not invoke authentication, private
  // configuration, Supabase or mail to discover the visible Worker version.
  if(c.env.UPT_MIGRATION_NATIVE_AUTH_ENABLED==="true")

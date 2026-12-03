@@ -1,3 +1,4 @@
+import {sha256Bytes} from '../scripts/main-standalone-asset-evidence.mjs'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {planMainReadOnlyComparison} from '../scripts/main-standalone-readonly-plan.mjs'
@@ -9,9 +10,10 @@ const now=Date.parse('2026-12-02T22:00:00Z')
 const rollback={worker:p.mainExistingName,validatedSha:expectedSha,readOnly:true,activeVersionIdentified:true,
  versionMetadataVerified:true,productionTouched:false,percentage:100,observedAt:'2026-12-02T21:59:58Z',
  deploymentId:'11111111-1111-4111-8111-111111111111',versionId:'22222222-2222-4222-8222-222222222222',scriptEtag:'8'.repeat(64)}
+const assetManifest=[['index.html',sha256Bytes('root')],['assets/app.js',sha256Bytes('app')]]
 const candidate={validatedSha:expectedSha,runtimeTarget:'main-standalone',workerOrigin:p.mainOrigin,
  projectUrl:p.main.vars.SUPABASE_URL,legacyServiceBindings:0,publicWrites:false,oauth:false,scanning:false,emailCallbacks:false,
- dryRunOnly:true,published:false,bundleSha256:'7'.repeat(64),assetsSha256:'6'.repeat(64)}
+ dryRunOnly:true,published:false,bundleSha256:'7'.repeat(64),assetsSha256:sha256Bytes(JSON.stringify(assetManifest)),assetManifest}
 const buildEnv={VITE_SUPABASE_URL:p.main.vars.SUPABASE_URL,VITE_SUPABASE_ANON_KEY:p.main.vars.SUPABASE_ANON_KEY,
  VITE_MIGRATION_ALLOW_WRITES:'false',VITE_MIGRATION_SCANNING_ENABLED:'false'}
 const opts={expectedSha,rollback,candidate,buildEnv,now}
@@ -19,7 +21,7 @@ test('read-only comparison plan keeps default legacy traffic and cannot activate
  const r=planMainReadOnlyComparison(opts)
  assert.equal(r.worker,'uptilldawn-main')
  assert.equal(r.legacy.percentage,100)
- assert.deepEqual(r.candidate,{bundleSha256:candidate.bundleSha256,assetsSha256:candidate.assetsSha256,percentage:0,published:false,attached:false})
+ assert.deepEqual(r.candidate,{bundleSha256:candidate.bundleSha256,assetsSha256:candidate.assetsSha256,assetManifest,percentage:0,published:false,attached:false})
  assert.equal(r.allowCutover,false)
  assert.equal(r.trafficChanged,false)
  assert.equal(r.productionTouched,false)
@@ -38,4 +40,11 @@ test('refuse any candidate with wrong host, production data, live writes, mail o
   assert.throws(()=>planMainReadOnlyComparison({...opts,candidate:{...candidate,...bad}}),/ISOLATED_READ_ONLY_BUNDLE/)
  }
  assert.throws(()=>planMainReadOnlyComparison({...opts,buildEnv:{...buildEnv,VITE_MIGRATION_ALLOW_WRITES:'true'}}),/BUILD_SCOPE/)
+})
+
+test('rejects a detached or path-ambiguous artifact manifest',()=>{
+ for(const files of [[...assetManifest,['assets/../file.js','0'.repeat(64)]],[...assetManifest,assetManifest[0]],assetManifest.slice(1)]){
+  assert.throws(()=>planMainReadOnlyComparison({...opts,candidate:{...candidate,assetManifest:files,assetsSha256:sha256Bytes(JSON.stringify(files))}}),/ISOLATED_READ_ONLY_BUNDLE/)
+ }
+ assert.throws(()=>planMainReadOnlyComparison({...opts,candidate:{...candidate,assetsSha256:'1'.repeat(64)}}),/ISOLATED_READ_ONLY_BUNDLE/)
 })

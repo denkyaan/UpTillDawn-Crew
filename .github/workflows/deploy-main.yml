@@ -96,14 +96,14 @@ jobs:
       - name: Prepare original on-device OCR assets for the source candidate
         working-directory: modern
         run: node ../scripts/prepare-local-ocr.mjs
-      - name: Parallel candidate TS, contract, unit and API safety checks
+      - name: Check candidate RPC contract, unit cases and API safety
         shell: bash
         run: |
           set -euo pipefail
-          npm --prefix modern run check
           npm --prefix modern run api:test
           npm --prefix modern run rpc:contract
-      - name: Build static SPA and enforce Free-plan Worker budget
+      # The build runs the same TypeScript check before bundling.
+      - name: Type-check and build static SPA, then enforce Free-plan Worker budget
         env:
           UPT_EXACT_MAIN_LOGIN_CSS_SHA: ${{ github.event.workflow_run.head_sha }}
         shell: bash
@@ -134,6 +134,29 @@ jobs:
           echo "deployed_at=$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$GITHUB_OUTPUT"
       - name: Smoke test actual public static SPA, Hono API and denial rules
         run: node modern/scripts/main-qa-live-smoke.mjs
+      - name: Upload an inactive exact standalone Main version without traffic changes
+        if: needs.validate-trigger.outputs.modern_inactive_upload_eligible == 'true'
+        timeout-minutes: 5
+        env:
+          GH_TOKEN: ${{ github.token }}
+          QA_VALIDATED_SHA: ${{ github.event.workflow_run.head_sha }}
+          UPT_MAIN_INACTIVE_UPLOAD: '1'
+        run: |
+          set -euo pipefail
+          node scripts/main-rollback-target.mjs
+          npm --prefix modern run worker:standalone-check
+          node modern/scripts/main-standalone-build-proof.mjs
+          node modern/scripts/main-standalone-upload-only.mjs
+      - name: Preserve scoped inactive-version receipt for the exact run
+        if: needs.validate-trigger.outputs.modern_inactive_upload_eligible == 'true'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: main-standalone-inactive-upload
+          path: |
+            test-results/main-readonly-comparison/plan.json
+            test-results/main-readonly-comparison/upload-receipt.json
+          if-no-files-found: error
+          retention-days: 7
       - name: Report exactly what is deployed
         shell: bash
         run: |
@@ -712,6 +735,7 @@ jobs:
       qa_eligible: ${{ steps.check.outputs.qa_eligible }}
       modern_qa_eligible: ${{ steps.check.outputs.modern_qa_eligible }}
       native_admin_qa_eligible: ${{ steps.check.outputs.native_admin_qa_eligible }}
+      modern_inactive_upload_eligible: ${{ steps.check.outputs.modern_inactive_upload_eligible }}
     steps:
       - name: Explain deployment eligibility
         id: check
@@ -749,6 +773,12 @@ jobs:
             # Only a deliberate leading subject token may start full parity.
             # A token mentioned in the squash body is documentation, not intent.
             IFS= read -r commit_subject <<< "$commit_message"
+            # Upload-only proof is exclusive of cutover and ordinary deploys.
+            if [[ "$commit_subject" == '[main-native-inactive-upload]' || "$commit_subject" == '[main-native-inactive-upload] '* ]]; then
+              echo 'modern_inactive_upload_eligible=true' >> "$GITHUB_OUTPUT"
+            else
+              echo 'modern_inactive_upload_eligible=false' >> "$GITHUB_OUTPUT"
+            fi
             # One-commit opt-in for narrow live HTTP/browser QA; subject only.
             if [[ "$commit_subject" == '[native-admin-http-qa]' || "$commit_subject" == '[native-admin-http-qa] '* ]]; then
               echo 'native_admin_qa_eligible=true' >> "$GITHUB_OUTPUT"
