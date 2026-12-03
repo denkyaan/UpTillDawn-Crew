@@ -9,6 +9,7 @@ import {chromium} from 'playwright'
 import {createServerClient} from '@supabase/ssr'
 import {readPairForParity} from './qa-read-pair.mjs'
 import {pacedLegacyRead} from './qa-legacy-pacing.mjs'
+import {recordRoleTransport,roleTimeoutDom} from './qa-role-timeout-diagnostics.mjs'
 const startedAt=Date.now()
 const qa=new URL(process.env.E2E_MAIN_QA_BASE_URL||''),key=process.env.E2E_MAIN_QA_PUBLISHABLE_KEY||'',password=process.env.E2E_MAIN_QA_PASSWORD||''
 if(qa.origin!=='https://npbjrtiolqperdgljnhi.supabase.co'||qa.pathname!=='/'||qa.search||qa.hash)throw Error('QA_ONLY_ENDPOINT_REQUIRED')
@@ -185,17 +186,34 @@ try{
     try{
      const a=await original.newPage(),b=await candidate.newPage(),errors=[]
      observeNotices(a);observeNotices(b)
+     const origins={[new URL(legacy).origin]:'source',[new URL(origin).origin]:'candidate',[qa.origin]:'qa-auth'}
+     const sourceTransport=recordRoleTransport(a,origins),candidateTransport=recordRoleTransport(b,origins)
+     let sourceStep='navigate',candidateStep='navigate'
      b.on('pageerror',error=>errors.push(error.name))
      // One scenario at a time: overlap its candidate read with the only
      // active original Main SSR read. Keep pacing between scenarios.
-     await readPairForParity(async()=>{
-      const response=await pacedLegacyRead(()=>a.goto(legacy+landing,{waitUntil:'domcontentloaded',timeout:30000}))
-      await readyBaseline(a,ready,response)
-     },async()=>{
-      const response=await b.goto(origin+landing,{waitUntil:'domcontentloaded',timeout:20000})
-      if(response&&response.status()>=400)throw Error('CANDIDATE_MAIN_HTTP_'+response.status())
-      await ready(b)
-     })
+     try{
+      await readPairForParity(async()=>{
+       const response=await pacedLegacyRead(()=>a.goto(legacy+landing,{waitUntil:'domcontentloaded',timeout:30000}))
+       sourceStep='hydrate'
+       await readyBaseline(a,ready,response)
+       sourceStep='ready'
+      },async()=>{
+       const response=await b.goto(origin+landing,{waitUntil:'domcontentloaded',timeout:20000})
+       if(response&&response.status()>=400)throw Error('CANDIDATE_MAIN_HTTP_'+response.status())
+       candidateStep='hydrate'
+       await ready(b)
+       candidateStep='ready'
+      })
+     }catch(error){
+      const [sourceDom,candidateDom]=await Promise.all([a,b].map(page=>page.evaluate(roleTimeoutDom).catch(()=>null)))
+      console.error('ORIGINAL_SCENARIO_READINESS '+label+' '+JSON.stringify({
+       source:{stage:sourceStep,dom:sourceDom,transport:sourceTransport()},
+       candidate:{stage:candidateStep,dom:candidateDom,transport:candidateTransport()},
+       candidateScriptErrors:errors.length,
+      }))
+      throw error
+     }
      if(await b.locator('html').getAttribute('lang')!==language)throw Error('QA_LOCALE '+label)
      await compare(a,b,label);await menus(a,b,label)
      if(language==='nl'&&device.name==='desktop'){
