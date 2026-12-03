@@ -117,7 +117,7 @@ export async function inspectHostedStaffBrowser({browser,privateApp,run,attempt,
   }
   await verifyCurrentStaff(preNavigationCookies)
   const shell=page.locator('[data-app-shell-ready="true"]')
-  try{await shell.waitFor({timeout:15000})}
+  const waitForSignedShell=async(prefix='')=>{try{await shell.waitFor({timeout:15000})}
   catch{
    const savedNames=preNavigationCookies.map(({name})=>name)
    const flags=await page.evaluate(names=>({
@@ -125,15 +125,19 @@ export async function inspectHostedStaffBrowser({browser,privateApp,run,attempt,
     loading:!!document.querySelector('[data-route-loading="true"]'),
     browserStorage:names.every(name=>document.cookie.split(';').some(part=>part.trimStart().startsWith(name+'='))),
    }),savedNames).catch(()=>({domError:false,loading:false,browserStorage:null}))
-   check(false,hostedShellFailure({current:page.url(),cookiePresent:validateCookies(await authCookies()),
+   check(false,prefix+hostedShellFailure({current:page.url(),cookiePresent:validateCookies(await authCookies()),
     pageError:browserErrors>0,...flags,documentStatus,assetFailed,sessionStatus,clientContext,clientContextFailed,dispatchError:dispatchErrors>0}))
-  }
+  }}
+  await waitForSignedShell()
   const destination=new URL(page.url())
   check(destination.origin===MAIN_ORIGIN&&!/^\/(login|pending-approval|disabled|unauthorized)(\/|$)/.test(destination.pathname),'SIGNED_DESTINATION')
-  await step('REFRESH',async()=>{
-   await page.reload({waitUntil:'domcontentloaded',timeout:12000})
-   await shell.waitFor({timeout:15000})
-  })
+  // A real reload has to commit a document on the same origin. Do not
+  // wait twice on DOMContentLoaded as a proxy for the React shell.
+  documentStatus=null;assetFailed=false;sessionStatus=null;clientContext=null;clientContextFailed=false
+  const refreshedDocument=await step('REFRESH_NAVIGATION',()=>page.reload({waitUntil:'commit',timeout:12000}))
+  check(refreshedDocument?.status()===200,'REFRESH_DOCUMENT_HTTP')
+  check(validateCookies(await authCookies()),'REFRESH_COOKIE_MISSING')
+  await waitForSignedShell('REFRESH_')
   const refreshed=new URL(page.url())
   check(refreshed.origin===destination.origin&&refreshed.pathname===destination.pathname,'REFRESH_DESTINATION')
   const read=await step('SIGNED_READ',()=>page.evaluate(async()=>{
