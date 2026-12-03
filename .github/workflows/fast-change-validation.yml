@@ -24,6 +24,49 @@ permissions:
   actions: write
 
 jobs:
+  retire-temporary-main:
+    if: >-
+      ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' &&
+          github.repository == 'denkyaan/UpTillDawn-Crew' &&
+          startsWith(github.event.head_commit.message, '[main-retire-47181939318]') }}
+    permissions:
+      actions: read
+      contents: read
+    timeout-minutes: 5
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Checkout exact Main
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+      - name: Confirm the verified standalone Main deployment
+        shell: bash
+        run: |
+          set -euo pipefail
+          expected=0cee3ceae1754e1b5fd7ad1cbefe500565fe358e
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          gh api "/repos/$GITHUB_REPOSITORY/actions/runs/47181939318" | jq -e --arg sha "$expected" '.head_sha == $sha and .event == "push" and .conclusion == "success" and .head_branch == "main" and .head_repository.full_name == "denkyaan/UpTillDawn-Crew"' >/dev/null
+          git fetch --no-tags --depth=1 origin "$expected"
+          git diff --name-only "$expected" "$GITHUB_SHA" > /tmp/main-retirement-diff
+          test -s /tmp/main-retirement-diff
+          while IFS= read -r path; do
+            case "$path" in
+              .github/workflows/deploy-main.yml|.github/workflows/fast-change-validation.yml|modern/scripts/retire-temporary-main.mjs) ;;
+              *) echo 'Unexpected app change in the retirement-only revision.' >&2; exit 1 ;;
+            esac
+          done < /tmp/main-retirement-diff
+      - name: Set up Node
+        uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
+        with:
+          node-version: 24
+      - name: Remove only the retired stateless read-only Worker
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: node modern/scripts/retire-temporary-main.mjs
+
   publish-standalone-main:
     if: >-
       ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' &&
@@ -99,7 +142,7 @@ jobs:
 
   fast:
     # The one-time migration Deploy Main job verifies the existing green CI and identical app source.
-    if: ${{ !(github.event_name == 'push' && github.ref == 'refs/heads/main' && (startsWith(github.event.head_commit.message, '[main-cutover-47175673712]') || startsWith(github.event.head_commit.message, '[main-cutover-retry-47181301504]'))) }}
+    if: ${{ !(github.event_name == 'push' && github.ref == 'refs/heads/main' && (startsWith(github.event.head_commit.message, '[main-cutover-47175673712]') || startsWith(github.event.head_commit.message, '[main-cutover-retry-47181301504]') || startsWith(github.event.head_commit.message, '[main-retire-47181939318]'))) }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     env:
