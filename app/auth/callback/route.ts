@@ -46,20 +46,19 @@ export async function GET(request: NextRequest) {
     return NextResponse.redirect(new URL('/auth/reset-password', request.nextUrl.origin))
   }
 
-  const { data: { user } } = await supabase.auth.getUser()
-  if (user) {
-    const { data: profile } = await supabase
-      .from('profiles')
-      .select('approved,account_blocked')
-      .eq('id', user.id)
-      .single()
-
-    if (profile?.account_blocked) {
-      return NextResponse.redirect(new URL('/disabled', request.nextUrl.origin))
-    }
-    if (profile && !profile.approved) {
-      return NextResponse.redirect(new URL('/pending-approval', request.nextUrl.origin))
-    }
+  const { data: { user }, error: userError } = await supabase.auth.getUser()
+  if (userError || !user) {
+    return NextResponse.redirect(new URL('/verify-email', request.nextUrl.origin))
+  }
+  // Direct profile reads are intentionally restricted. Use the same signed,
+  // user-scoped profile lookup as portal sign-in, even before approval.
+  const { data: rows, error: profileError } = await supabase.rpc('upt_current_profile')
+  const profile = rows?.length === 1 && rows[0].id === user.id ? rows[0] : null
+  if (profile?.account_blocked === true) {
+    return NextResponse.redirect(new URL('/disabled', request.nextUrl.origin))
+  }
+  if (profileError || profile?.approved !== true) {
+    return NextResponse.redirect(new URL('/pending-approval', request.nextUrl.origin))
   }
 
   return NextResponse.redirect(new URL(requested, request.nextUrl.origin))

@@ -121,9 +121,15 @@ try {
     assignedFixture=assignedResponsibleFixture()
     assignedFixture.seed()
     assignedSeeded=true
-    stage='assigned-responsible-original'
-    await proveOriginalAssignedOperations(browser,assignedFixture,password)
-    verdict.assignedResponsibleOriginal=true
+    try{
+     await proveOriginalAssignedOperations(browser,assignedFixture,password)
+     verdict.assignedResponsibleOriginal=true
+     console.log('PASS isolated original assigned Responsible workplace and reopen')
+    }catch(error){
+     const reason=/^ASSIGNED_RESPONSIBLE_ORIGINAL_[A-Z_]{1,28}$/.test(error?.message??'')?error.message:'ASSIGNED_RESPONSIBLE_ORIGINAL_UNEXPECTED'
+     verdict.failures.push({role:'assigned-responsible-original',stage:'browser',reason})
+     console.error('FAIL isolated original assigned Responsible '+reason)
+    }
    }
    const mobile=role==='responsible-assigned-mobile'
    context=await browser.newContext({locale:'nl-BE',serviceWorkers:'block',
@@ -157,9 +163,10 @@ try {
    await page.locator('input[name="email"]').fill(id+'@bots.uptilldawn.test')
    await page.locator('input[name="password"]').fill(password)
    stage='submit'
+   const button=page.locator('form button[type="submit"]')
    const [login]=await Promise.all([
-    page.waitForResponse(r=>r.url()===MAIN_ORIGIN+'/api/auth/portal-login'&&r.request().method()==='POST'),
-    page.locator('form button[type="submit"]').click(),
+    page.waitForResponse(r=>r.url()===MAIN_ORIGIN+'/api/auth/portal-login'&&r.request().method()==='POST',{timeout:12000}),
+    mobile?button.tap({timeout:8000}):button.click({timeout:8000}),
    ])
    assert.equal(login.status(),200)
    assert.equal(authBackend,'native-original-source')
@@ -186,7 +193,7 @@ try {
    assert.equal(dispatchFailures,0)
    if(assigned){
     stage='assigned-responsible-operations'
-    assert.ok(assignedSeeded&&verdict.assignedResponsibleOriginal===true)
+    assert.ok(assignedSeeded)
     await assertAssignedOperations(page,MAIN_ORIGIN,assignedFixture)
     assert.equal(dispatchFailures,0,'ASSIGNED_RESPONSIBLE_DISPATCH_FAILURE')
     console.log('PASS isolated assigned Responsible workplace and reopen '+(mobile?'mobile':'desktop'))

@@ -5,72 +5,59 @@ var __export = (target, all) => {
     __defProp(target, name, { get: all[name], enumerable: true });
 };
 
-// app/api/auth/portal-login/route.ts
+// app/api/auth/admin-login/route.ts
 var route_exports = {};
 __export(route_exports, {
-  POST: () => POST,
-  dynamic: () => dynamic
+  POST: () => POST
 });
-import { NextResponse } from "./native-auth-context.ts";
+import { nativeEnvironment as __nativeEnvironment2 } from "./native-auth-context.ts";
 
-// lib/actions/auth.ts
-import { nativeEnvironment as __nativeEnvironment3 } from "./native-auth-context.ts";
-import { redirect } from "./native-auth-context.ts";
-import { cache as cache2 } from "./native-auth-context.ts";
-import { cookies as cookies3, headers } from "./native-auth-context.ts";
-
-// lib/supabase/crew-server.ts
-import { nativeEnvironment as __nativeEnvironment } from "./native-auth-context.ts";
-import { createServerClient } from "@supabase/ssr";
-import { cache } from "./native-auth-context.ts";
-import { cookies } from "./native-auth-context.ts";
-var createRequestClient = cache(async () => {
-  const cookieStore = await cookies();
-  return createServerClient(__nativeEnvironment().NEXT_PUBLIC_SUPABASE_URL, __nativeEnvironment().NEXT_PUBLIC_SUPABASE_ANON_KEY, {
-    cookies: {
-      getAll() {
-        return cookieStore.getAll();
-      },
-      setAll(cookiesToSet) {
-        try {
-          cookiesToSet.forEach(({ name, value, options }) => cookieStore.set(name, value, options));
-        } catch {
-        }
-      }
+// lib/request-origin.ts
+function requestHasSameOrigin(request) {
+  const origin = request.headers.get("origin");
+  if (!origin)
+    return false;
+  try {
+    const url = new URL(request.url);
+    if (url.protocol !== "http:" && url.protocol !== "https:")
+      return false;
+    const host = request.headers.get("host");
+    if (host !== null) {
+      if (!host || /[\s,\/\\@?#]/.test(host))
+        return false;
+      const expected = new URL(`${url.protocol}//${host}`);
+      return origin === expected.origin;
     }
-  });
-});
-async function createClient() {
-  return createRequestClient();
+    return origin === url.origin;
+  } catch {
+    return false;
+  }
+}
+function authRequestOrigin(request, configuredAppUrl) {
+  const origin = request.headers.get("origin");
+  const site = request.headers.get("sec-fetch-site");
+  if (!origin || site && site !== "same-origin" || !requestHasSameOrigin(request))
+    return null;
+  try {
+    if (origin === new URL(request.url).origin)
+      return origin;
+    if (!configuredAppUrl)
+      return null;
+    const configured = new URL(configuredAppUrl);
+    if (configured.username || configured.password || configured.pathname !== "/" || configured.search || configured.hash)
+      return null;
+    return origin === configured.origin ? origin : null;
+  } catch {
+    return null;
+  }
 }
 
-// lib/password-policy.ts
-var PASSWORD_MIN_LENGTH = 12;
-var LOWER = /[a-z]/;
-var UPPER = /[A-Z]/;
-var DIGIT = /[0-9]/;
-var SYMBOL = /[^A-Za-z0-9]/;
-function validatePassword(password) {
-  const issues = [];
-  if (password.length < PASSWORD_MIN_LENGTH)
-    issues.push(`minstens ${PASSWORD_MIN_LENGTH} tekens`);
-  if (!LOWER.test(password))
-    issues.push("een kleine letter");
-  if (!UPPER.test(password))
-    issues.push("een hoofdletter");
-  if (!DIGIT.test(password))
-    issues.push("een cijfer");
-  if (!SYMBOL.test(password))
-    issues.push("een symbool");
-  return { valid: issues.length === 0, issues };
-}
-function passwordPolicyMessage(password) {
-  const result = validatePassword(password);
-  return result.valid ? null : `Wachtwoord moet ${result.issues.join(", ")} bevatten.`;
-}
+// app/api/auth/admin-login/route.ts
+import { NextResponse } from "./native-auth-context.ts";
+import { createServerClient } from "@supabase/ssr";
 
 // lib/security-login-email.ts
-import { nativeEnvironment as __nativeEnvironment2 } from "./native-auth-context.ts";
+import { nativeEnvironment as __nativeEnvironment } from "./native-auth-context.ts";
 function escapeHtml(value) {
   return value.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;").replaceAll("'", "&#039;");
 }
@@ -121,13 +108,13 @@ function describeDevice(userAgent) {
   return { device, browser };
 }
 async function sendSecurityLoginEmail(event) {
-  const apiKey = __nativeEnvironment2().RESEND_API_KEY;
+  const apiKey = __nativeEnvironment().RESEND_API_KEY;
   if (!apiKey) {
     console.error("[security-email] RESEND_API_KEY ontbreekt");
     return false;
   }
-  const recipient = __nativeEnvironment2().SECURITY_ALERT_EMAIL || "steegmans.kyani@icloud.com";
-  const from = __nativeEnvironment2().SECURITY_FROM_EMAIL || "UpTillDawn Security <onboarding@resend.dev>";
+  const recipient = __nativeEnvironment().SECURITY_ALERT_EMAIL || "steegmans.kyani@icloud.com";
+  const from = __nativeEnvironment().SECURITY_FROM_EMAIL || "UpTillDawn Security <onboarding@resend.dev>";
   const now = /* @__PURE__ */ new Date();
   const timestamp = new Intl.DateTimeFormat("nl-BE", {
     timeZone: "Europe/Brussels",
@@ -213,20 +200,6 @@ async function sendSecurityLoginEmail(event) {
   }
 }
 
-// lib/save-success.ts
-import { revalidatePath as nextRevalidatePath } from "./native-auth-context.ts";
-import { cookies as cookies2 } from "./native-auth-context.ts";
-var SAVE_SUCCESS_COOKIE = "upt-save-success";
-async function markSaveSuccess(key = "saved") {
-  const store = await cookies2();
-  store.set(SAVE_SUCCESS_COOKIE, encodeURIComponent(key), {
-    path: "/",
-    sameSite: "lax",
-    secure: true,
-    maxAge: 60
-  });
-}
-
 // lib/maker-login.ts
 var MAKER_ACCOUNT_EMAIL = "steegmans.kyani@icloud.com";
 var MAKER_LOGIN_ALIAS = "maker@uptilldawn";
@@ -240,6 +213,290 @@ function isMakerLogin(value) {
 function resolveLoginEmail(value) {
   const login = normalizeLogin(value);
   return isMakerLogin(login) ? MAKER_ACCOUNT_EMAIL : login;
+}
+
+// lib/bounded-form-data.ts
+async function readBoundedFormData(request, maxBytes = 16384, allowUrlEncoded = false) {
+  const type = (request.headers.get("content-type") || "").trim();
+  const multipart = type.toLowerCase().startsWith("multipart/form-data;");
+  const encoded = allowUrlEncoded && /^application\/x-www-form-urlencoded(?:;\s*charset=utf-8)?$/i.test(type);
+  if (!multipart && !encoded)
+    throw new Error("invalid_form");
+  const declared = request.headers.get("content-length");
+  if (declared !== null) {
+    const length = Number(declared);
+    if (!Number.isSafeInteger(length) || length < 0)
+      throw new Error("invalid_form");
+    if (length > maxBytes)
+      throw new Error("too_large");
+  }
+  const reader = request.body?.getReader();
+  if (!reader)
+    throw new Error("invalid_form");
+  const chunks = [];
+  let total = 0;
+  try {
+    for (; ; ) {
+      const part = await reader.read();
+      if (part.done)
+        break;
+      total += part.value.byteLength;
+      if (total > maxBytes) {
+        await reader.cancel().catch(() => {
+        });
+        throw new Error("too_large");
+      }
+      chunks.push(part.value);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  const bytes = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  try {
+    return await new Request(request.url, {
+      method: "POST",
+      headers: { "content-type": type },
+      body: bytes
+    }).formData();
+  } catch {
+    throw new Error("invalid_form");
+  }
+}
+
+// app/api/auth/admin-login/route.ts
+function loginUrl(request, error) {
+  const url = new URL("/login/admin", authRequestOrigin(request, __nativeEnvironment2().NEXT_PUBLIC_APP_URL) ?? request.url);
+  if (error)
+    url.searchParams.set("error", error);
+  return url;
+}
+async function POST(request) {
+  const sessionResponse = new NextResponse();
+  const redirectWithSession = (url) => {
+    const response = NextResponse.redirect(url, 303);
+    for (const cookie of sessionResponse.cookies.getAll())
+      response.cookies.set(cookie);
+    response.headers.set("Cache-Control", "private, no-store");
+    return response;
+  };
+  let phase = "form";
+  const startedAt = Date.now();
+  let phaseStartedAt = startedAt;
+  const enterPhase = (next) => {
+    const now = Date.now();
+    console.info("[admin-login] phase timing", { phase, durationMs: now - phaseStartedAt });
+    phase = next;
+    phaseStartedAt = now;
+  };
+  const origin = authRequestOrigin(request, __nativeEnvironment2().NEXT_PUBLIC_APP_URL);
+  if (!origin)
+    return redirectWithSession(loginUrl(request, "Ongeldige aanvraag."));
+  let formData;
+  try {
+    formData = await readBoundedFormData(request, 16384, true);
+  } catch (error) {
+    return redirectWithSession(loginUrl(request, error instanceof Error && error.message === "too_large" ? "Aanvraag te groot." : "Ongeldig formulier."));
+  }
+  try {
+    const submittedLogin = String(formData.get("email") || "").trim().toLowerCase();
+    const password = String(formData.get("password") || "");
+    if (!submittedLogin || !password) {
+      return redirectWithSession(loginUrl(request, "E-mail en wachtwoord zijn verplicht."));
+    }
+    const email = resolveLoginEmail(submittedLogin);
+    enterPhase("supabase_client");
+    const supabase = createServerClient(__nativeEnvironment2().NEXT_PUBLIC_SUPABASE_URL, __nativeEnvironment2().NEXT_PUBLIC_SUPABASE_ANON_KEY, {
+      cookies: {
+        getAll() {
+          return request.cookies.getAll();
+        },
+        setAll(updates) {
+          for (const { name, value, options } of updates) {
+            request.cookies.set(name, value);
+            sessionResponse.cookies.set(name, value, options);
+          }
+        }
+      }
+    });
+    const ip = request.headers.get("cf-connecting-ip") || request.headers.get("x-forwarded-for")?.split(",")[0]?.trim() || request.headers.get("x-real-ip") || null;
+    const approximateLocation = [
+      request.headers.get("cf-ipcity"),
+      request.headers.get("cf-region"),
+      request.headers.get("cf-ipcountry")
+    ].filter(Boolean).join(", ") || null;
+    const latitude = request.headers.get("cf-iplatitude");
+    const longitude = request.headers.get("cf-iplongitude");
+    const userAgent = request.headers.get("user-agent");
+    const notify = async (outcome, reason) => {
+      const notificationStartedAt = Date.now();
+      const delivered = await sendSecurityLoginEmail({
+        outcome,
+        login: submittedLogin,
+        canonicalLogin: email,
+        portal: "admin",
+        ip: ip ?? void 0,
+        approximateLocation: approximateLocation ?? void 0,
+        latitude: latitude ?? void 0,
+        longitude: longitude ?? void 0,
+        userAgent: userAgent ?? void 0,
+        reason
+      }).catch(() => false);
+      console.info("[admin-login] security notification timing", {
+        outcome,
+        durationMs: Date.now() - notificationStartedAt,
+        delivered
+      });
+    };
+    enterPhase("password_auth");
+    const { data, error } = await supabase.auth.signInWithPassword({ email, password });
+    if (error || !data.user) {
+      enterPhase("failure_notification");
+      await notify("failure", "invalid_credentials");
+      return redirectWithSession(loginUrl(request, "Foute logingegevens of u heeft geen toegang tot deze rol."));
+    }
+    enterPhase("admin_access");
+    const [{ data: profileRows, error: profileError }, { data: isOwner }] = await Promise.all([
+      supabase.rpc("upt_current_profile"),
+      supabase.rpc("upt_current_is_owner")
+    ]);
+    const profile = profileRows?.[0] ?? null;
+    const hasAdminAccess = Boolean(isOwner === true || !profileError && profile?.approved === true && profile.role === "admin");
+    if (!hasAdminAccess) {
+      enterPhase("denied_notification");
+      await notify("denied", "wrong_portal");
+      await supabase.auth.signOut();
+      return redirectWithSession(loginUrl(request, "Foute logingegevens of u heeft geen toegang tot deze rol."));
+    }
+    enterPhase("role_mode");
+    const { data: roleMode, error: roleModeError } = await supabase.rpc("upt_set_admin_role_mode", {
+      p_role: "admin"
+    });
+    if (roleModeError || roleMode !== "admin") {
+      enterPhase("role_mode_notification");
+      await notify("denied", "role_mode_error");
+      await supabase.auth.signOut();
+      return redirectWithSession(loginUrl(request, "De beheerdermodus kon niet worden geactiveerd."));
+    }
+    enterPhase("success_audit");
+    try {
+      const { error: auditError } = await supabase.rpc("upt_admin_login_success", {
+        p_login: email,
+        p_ip: ip ?? void 0,
+        p_location: approximateLocation ?? void 0,
+        p_user_agent: userAgent ?? void 0
+      });
+      if (auditError) {
+        console.error("[admin-login] success audit rejected", { message: auditError.message });
+      }
+    } catch (auditError) {
+      console.error("[admin-login] success audit failed", {
+        message: auditError instanceof Error ? auditError.message : String(auditError)
+      });
+    }
+    enterPhase("success_notification");
+    try {
+      await notify("success", "login_success");
+    } catch (notifyError) {
+      console.error("[admin-login] success notification failed", {
+        message: notifyError instanceof Error ? notifyError.message : String(notifyError)
+      });
+    }
+    enterPhase("redirect");
+    const destination = isOwner === true ? new URL("/maker-mode?portal=admin", origin) : new URL("/admin", origin);
+    console.info("[admin-login] completed", { durationMs: Date.now() - startedAt, destination: isOwner === true ? "maker" : "admin" });
+    return redirectWithSession(destination);
+  } catch (error) {
+    console.error("[admin-login] unhandled failure", {
+      phase,
+      durationMs: Date.now() - startedAt,
+      message: error instanceof Error ? error.message : String(error)
+    });
+    return redirectWithSession(loginUrl(request, `Admin-login kon niet worden verwerkt (fase: ${phase}). Probeer opnieuw.`));
+  }
+}
+
+// app/api/auth/portal-login/route.ts
+var route_exports2 = {};
+__export(route_exports2, {
+  POST: () => POST2,
+  dynamic: () => dynamic
+});
+import { nativeEnvironment as __nativeEnvironment5 } from "./native-auth-context.ts";
+import { NextResponse as NextResponse2 } from "./native-auth-context.ts";
+
+// lib/actions/auth.ts
+import { nativeEnvironment as __nativeEnvironment4 } from "./native-auth-context.ts";
+import { redirect } from "./native-auth-context.ts";
+import { cache as cache2 } from "./native-auth-context.ts";
+import { cookies as cookies3, headers } from "./native-auth-context.ts";
+
+// lib/supabase/crew-server.ts
+import { nativeEnvironment as __nativeEnvironment3 } from "./native-auth-context.ts";
+import { createServerClient as createServerClient2 } from "@supabase/ssr";
+import { cache } from "./native-auth-context.ts";
+import { cookies } from "./native-auth-context.ts";
+var createRequestClient = cache(async () => {
+  const cookieStore = await cookies();
+  return createServerClient2(__nativeEnvironment3().NEXT_PUBLIC_SUPABASE_URL, __nativeEnvironment3().NEXT_PUBLIC_SUPABASE_ANON_KEY, {
+    cookies: {
+      getAll() {
+        return cookieStore.getAll();
+      },
+      setAll(cookiesToSet) {
+        try {
+          cookiesToSet.forEach(({ name, value, options }) => cookieStore.set(name, value, options));
+        } catch {
+        }
+      }
+    }
+  });
+});
+async function createClient() {
+  return createRequestClient();
+}
+
+// lib/password-policy.ts
+var PASSWORD_MIN_LENGTH = 12;
+var LOWER = /[a-z]/;
+var UPPER = /[A-Z]/;
+var DIGIT = /[0-9]/;
+var SYMBOL = /[^A-Za-z0-9]/;
+function validatePassword(password) {
+  const issues = [];
+  if (password.length < PASSWORD_MIN_LENGTH)
+    issues.push(`minstens ${PASSWORD_MIN_LENGTH} tekens`);
+  if (!LOWER.test(password))
+    issues.push("een kleine letter");
+  if (!UPPER.test(password))
+    issues.push("een hoofdletter");
+  if (!DIGIT.test(password))
+    issues.push("een cijfer");
+  if (!SYMBOL.test(password))
+    issues.push("een symbool");
+  return { valid: issues.length === 0, issues };
+}
+function passwordPolicyMessage(password) {
+  const result = validatePassword(password);
+  return result.valid ? null : `Wachtwoord moet ${result.issues.join(", ")} bevatten.`;
+}
+
+// lib/save-success.ts
+import { revalidatePath as nextRevalidatePath } from "./native-auth-context.ts";
+import { cookies as cookies2 } from "./native-auth-context.ts";
+var SAVE_SUCCESS_COOKIE = "upt-save-success";
+async function markSaveSuccess(key = "saved") {
+  const store = await cookies2();
+  store.set(SAVE_SUCCESS_COOKIE, encodeURIComponent(key), {
+    path: "/",
+    sameSite: "lax",
+    secure: true,
+    maxAge: 60
+  });
 }
 
 // lib/auth-callback-origin.ts
@@ -265,11 +522,11 @@ function extractName(email) {
   return local.split(".").map((part) => part.charAt(0).toUpperCase() + part.slice(1)).join(" ").slice(0, 200);
 }
 function appOrigin(requested = null) {
-  const alternate = __nativeEnvironment3().UPT_MIGRATION_EMAIL_CALLBACK_READY === "true" ? requested : null;
-  return authCallbackOrigin(__nativeEnvironment3().NEXT_PUBLIC_APP_URL, __nativeEnvironment3().NEXT_PUBLIC_SUPABASE_URL, alternate);
+  const alternate = __nativeEnvironment4().UPT_MIGRATION_EMAIL_CALLBACK_READY === "true" ? requested : null;
+  return authCallbackOrigin(__nativeEnvironment4().NEXT_PUBLIC_APP_URL, __nativeEnvironment4().NEXT_PUBLIC_SUPABASE_URL, alternate);
 }
 async function lookupIpLocation(ip) {
-  const apiKey = __nativeEnvironment3().GEOAPIFY_API_KEY;
+  const apiKey = __nativeEnvironment4().GEOAPIFY_API_KEY;
   if (!apiKey || !ip)
     return null;
   const controller = new AbortController();
@@ -500,7 +757,7 @@ async function signIn(formData) {
   }
   await notifySecurity("success", "login_success");
   const workspace = requestedPortal === "administration" || requestedPortal === "promotion" ? requestedPortal : requestedPortal === "admin" ? "admin" : "events";
-  (await cookies3()).set("uptilldawn-last-workspace", data.user.id + ":" + workspace, { path: "/", sameSite: "lax", secure: __nativeEnvironment3().NODE_ENV === "production", maxAge: 60 * 60 * 24 * 90 });
+  (await cookies3()).set("uptilldawn-last-workspace", data.user.id + ":" + workspace, { path: "/", sameSite: "lax", secure: __nativeEnvironment4().NODE_ENV === "production", maxAge: 60 * 60 * 24 * 90 });
   const redirectTo = isOwner === true ? requestedPortal === "promotion" || requestedPortal === "administration" ? "/portals/" + requestedPortal : `/maker-mode?portal=${requestedPortal}` : requestedPortal === "promotion" || requestedPortal === "administration" ? "/portals/" + requestedPortal : requestedPortal === "admin" ? "/admin" : "/";
   return { success: true, redirectTo };
 }
@@ -614,100 +871,14 @@ var getCurrentUser = cache2(async function getCurrentUser2() {
   };
 });
 
-// lib/bounded-form-data.ts
-async function readBoundedFormData(request, maxBytes = 16384) {
-  const type = request.headers.get("content-type") || "";
-  if (!type.toLowerCase().startsWith("multipart/form-data;"))
-    throw new Error("invalid_form");
-  const declared = request.headers.get("content-length");
-  if (declared !== null) {
-    const length = Number(declared);
-    if (!Number.isSafeInteger(length) || length < 0)
-      throw new Error("invalid_form");
-    if (length > maxBytes)
-      throw new Error("too_large");
-  }
-  const reader = request.body?.getReader();
-  if (!reader)
-    throw new Error("invalid_form");
-  const chunks = [];
-  let total = 0;
-  try {
-    for (; ; ) {
-      const part = await reader.read();
-      if (part.done)
-        break;
-      total += part.value.byteLength;
-      if (total > maxBytes) {
-        await reader.cancel().catch(() => {
-        });
-        throw new Error("too_large");
-      }
-      chunks.push(part.value);
-    }
-  } finally {
-    reader.releaseLock();
-  }
-  const bytes = new Uint8Array(total);
-  let offset = 0;
-  for (const chunk of chunks) {
-    bytes.set(chunk, offset);
-    offset += chunk.byteLength;
-  }
-  try {
-    return await new Request(request.url, {
-      method: "POST",
-      headers: { "content-type": type },
-      body: bytes
-    }).formData();
-  } catch {
-    throw new Error("invalid_form");
-  }
-}
-
 // app/api/auth/portal-login/route.ts
 var dynamic = "force-dynamic";
 var NO_STORE = { "Cache-Control": "private, no-store" };
 function reject(status, code) {
-  return NextResponse.json({ error: "Aanmelden kon niet worden verwerkt.", code }, { status, headers: NO_STORE });
+  return NextResponse2.json({ error: "Aanmelden kon niet worden verwerkt.", code }, { status, headers: NO_STORE });
 }
-/** Validate the browser origin against the HTTP host, including an internal Next.js URL. */
-function requestHasSameOrigin(request) {
- const origin=request.headers.get('origin')
- if(!origin)return false
- try{
-  const url=new URL(request.url)
-  if(url.protocol!=='http:'&&url.protocol!=='https:')return false
-  const host=request.headers.get('host')
-  if(host!==null){
-   if(!host||/[\s,\/\\@?#]/.test(host))return false
-   // Next.js can construct request.url with localhost while retaining the real Host.
-   // Forwarded headers are deliberately not used as an independent origin grant.
-   const expected=new URL(`${url.protocol}//${host}`)
-   return origin===expected.origin
-  }
-  return origin===url.origin
- }catch{return false}
-}
-
-/** Authenticate only an exact browser origin. A Next internal URL may differ
- * from the browser URL only when Host and configured app origin both agree.
- * Forwarded headers cannot grant access. */
-function authRequestOrigin(request, configuredAppUrl) {
- const origin=request.headers.get('origin')
- const site=request.headers.get('sec-fetch-site')
- if(!origin||(site&&site!=='same-origin')||!requestHasSameOrigin(request))return null
- try{
-  if(origin===new URL(request.url).origin)return origin
-  if(!configuredAppUrl)return null
-  const configured=new URL(configuredAppUrl)
-  if(configured.username||configured.password||configured.pathname!=='/'||configured.search||configured.hash)return null
-  return origin===configured.origin?origin:null
- }catch{return null}
-}
-
-async function POST(request) {
-  if (!authRequestOrigin(request, __nativeEnvironment3().NEXT_PUBLIC_APP_URL))
+async function POST2(request) {
+  if (!authRequestOrigin(request, __nativeEnvironment5().NEXT_PUBLIC_APP_URL))
     return reject(403, "invalid_origin");
   const contentType = request.headers.get("content-type") || "";
   if (!contentType.toLowerCase().startsWith("multipart/form-data;"))
@@ -730,29 +901,29 @@ async function POST(request) {
     if (username.length > 320 || password.length > 1024)
       return reject(413, "form_too_large");
     const result = await signIn(form);
-    return NextResponse.json(result, { headers: NO_STORE });
+    return NextResponse2.json(result, { headers: NO_STORE });
   } catch {
     return reject(503, "login_temporarily_unavailable");
   }
 }
 
 // app/api/auth/account-action/route.ts
-var route_exports2 = {};
-__export(route_exports2, {
-  POST: () => POST2,
+var route_exports3 = {};
+__export(route_exports3, {
+  POST: () => POST3,
   dynamic: () => dynamic2
 });
-import { nativeEnvironment as __nativeEnvironment4 } from "./native-auth-context.ts";
-import { NextResponse as NextResponse2 } from "./native-auth-context.ts";
+import { nativeEnvironment as __nativeEnvironment6 } from "./native-auth-context.ts";
+import { NextResponse as NextResponse3 } from "./native-auth-context.ts";
 import { isRedirectError } from "./native-auth-context.ts";
 var dynamic2 = "force-dynamic";
 var NO_STORE2 = { "Cache-Control": "private, no-store" };
 var actions = { signUp, forgotPassword, updatePassword, resendVerificationEmail };
 function reject2(status, code) {
-  return NextResponse2.json({ error: "De aanvraag kon niet worden verwerkt.", code }, { status, headers: NO_STORE2 });
+  return NextResponse3.json({ error: "De aanvraag kon niet worden verwerkt.", code }, { status, headers: NO_STORE2 });
 }
-async function POST2(request) {
-  if (!authRequestOrigin(request, __nativeEnvironment4().NEXT_PUBLIC_APP_URL))
+async function POST3(request) {
+  if (!authRequestOrigin(request, __nativeEnvironment6().NEXT_PUBLIC_APP_URL))
     return reject2(403, "invalid_origin");
   if (!(request.headers.get("content-type") || "").toLowerCase().startsWith("multipart/form-data;"))
     return reject2(415, "invalid_content_type");
@@ -768,7 +939,7 @@ async function POST2(request) {
   for (const [, value] of form)
     if (typeof value !== "string" || value.length > 2048)
       return reject2(413, "invalid_form");
-  if (form.get("_callback_origin") === "https://uptilldawn-modern-main.uptilldawn.workers.dev" && ["signUp", "forgotPassword", "resendVerificationEmail"].includes(action) && __nativeEnvironment4().UPT_MIGRATION_EMAIL_CALLBACK_READY !== "true")
+  if (form.get("_callback_origin") === "https://uptilldawn-modern-main.uptilldawn.workers.dev" && ["signUp", "forgotPassword", "resendVerificationEmail"].includes(action) && __nativeEnvironment6().UPT_MIGRATION_EMAIL_CALLBACK_READY !== "true")
     return reject2(503, "email_callback_not_verified");
   try {
     if (action === "signOut") {
@@ -778,20 +949,36 @@ async function POST2(request) {
         if (!isRedirectError(error))
           throw error;
       }
-      return NextResponse2.json({ success: true, redirectTo: "/login" }, { headers: NO_STORE2 });
+      return NextResponse3.json({ success: true, redirectTo: "/login" }, { headers: NO_STORE2 });
     }
-    return NextResponse2.json(await actions[action](form), { headers: NO_STORE2 });
+    return NextResponse3.json(await actions[action](form), { headers: NO_STORE2 });
   } catch {
     return reject2(503, "auth_temporarily_unavailable");
   }
 }
 
 // app/auth/callback/route.ts
-var route_exports3 = {};
-__export(route_exports3, {
+var route_exports4 = {};
+__export(route_exports4, {
   GET: () => GET
 });
-import { NextResponse as NextResponse3 } from "./native-auth-context.ts";
+import { NextResponse as NextResponse4 } from "./native-auth-context.ts";
+
+// lib/auth-return-path.ts
+function safeAuthReturnPath(value, origin) {
+  if (!value || !value.startsWith("/") || value.startsWith("//") || /[\\\u0000-\u0020\u007f]/.test(value))
+    return "/";
+  try {
+    const url = new URL(value, origin);
+    if (url.origin !== origin || url.username || url.password || url.pathname.startsWith("//"))
+      return "/";
+    return url.pathname + url.search + url.hash;
+  } catch {
+    return "/";
+  }
+}
+
+// app/auth/callback/route.ts
 var EMAIL_OTP_TYPES = /* @__PURE__ */ new Set([
   "email",
   "signup",
@@ -800,11 +987,6 @@ var EMAIL_OTP_TYPES = /* @__PURE__ */ new Set([
   "recovery",
   "email_change"
 ]);
-function safeInternalPath(value, fallback = "/") {
-  if (!value || !value.startsWith("/") || value.startsWith("//") || value.includes("\\"))
-    return fallback;
-  return value;
-}
 async function GET(request) {
   const params = request.nextUrl.searchParams;
   const supabase = await createClient();
@@ -822,41 +1004,47 @@ async function GET(request) {
   } else {
     error = true;
   }
-  const requested = safeInternalPath(params.get("next"));
+  const requested = safeAuthReturnPath(params.get("next"), request.nextUrl.origin);
   const isRecovery = type === "recovery" || params.get("next") === "/auth/reset-password";
   if (error) {
     const target = isRecovery ? "/forgot-password?error=invalid_or_expired" : "/verify-email?error=De%20link%20is%20ongeldig%20of%20verlopen.";
-    return NextResponse3.redirect(new URL(target, request.nextUrl.origin));
+    return NextResponse4.redirect(new URL(target, request.nextUrl.origin));
   }
   if (isRecovery) {
-    return NextResponse3.redirect(new URL("/auth/reset-password", request.nextUrl.origin));
+    return NextResponse4.redirect(new URL("/auth/reset-password", request.nextUrl.origin));
   }
-  const { data: { user } } = await supabase.auth.getUser();
-  if (user) {
-    const { data: profile } = await supabase.from("profiles").select("approved,account_blocked").eq("id", user.id).single();
-    if (profile?.account_blocked) {
-      return NextResponse3.redirect(new URL("/disabled", request.nextUrl.origin));
-    }
-    if (profile && !profile.approved) {
-      return NextResponse3.redirect(new URL("/pending-approval", request.nextUrl.origin));
-    }
+  const { data: { user }, error: userError } = await supabase.auth.getUser();
+  if (userError || !user) {
+    return NextResponse4.redirect(new URL("/verify-email", request.nextUrl.origin));
   }
-  return NextResponse3.redirect(new URL(requested, request.nextUrl.origin));
+  const { data: rows, error: profileError } = await supabase.rpc("upt_current_profile");
+  const profile = rows?.length === 1 && rows[0].id === user.id ? rows[0] : null;
+  if (profile?.account_blocked === true) {
+    return NextResponse4.redirect(new URL("/disabled", request.nextUrl.origin));
+  }
+  if (profileError || profile?.approved !== true) {
+    return NextResponse4.redirect(new URL("/pending-approval", request.nextUrl.origin));
+  }
+  return NextResponse4.redirect(new URL(requested, request.nextUrl.origin));
 }
 
 // <stdin>
 async function executeOriginalAuth(request) {
   const path = new URL(request.url).pathname;
-  if (path === "/api/auth/portal-login") {
+  if (path === "/api/auth/admin-login") {
     const handler = route_exports[request.method];
     return handler ? handler(request) : Response.json({ error: "method_not_allowed" }, { status: 405 });
   }
-  if (path === "/api/auth/account-action") {
+  if (path === "/api/auth/portal-login") {
     const handler = route_exports2[request.method];
     return handler ? handler(request) : Response.json({ error: "method_not_allowed" }, { status: 405 });
   }
-  if (path === "/auth/callback") {
+  if (path === "/api/auth/account-action") {
     const handler = route_exports3[request.method];
+    return handler ? handler(request) : Response.json({ error: "method_not_allowed" }, { status: 405 });
+  }
+  if (path === "/auth/callback") {
+    const handler = route_exports4[request.method];
     return handler ? handler(request) : Response.json({ error: "method_not_allowed" }, { status: 405 });
   }
   return Response.json({ error: "not_found" }, { status: 404 });

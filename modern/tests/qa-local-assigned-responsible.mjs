@@ -65,24 +65,31 @@ export async function assertAssignedOperations(page,origin,fixture){
 }
 export async function proveOriginalAssignedOperations(browser,fixture,password){
  const context=await browser.newContext({locale:'nl-BE',serviceWorkers:'block'})
+ let phase='ROUTE_SETUP'
  try{
   await context.routeWebSocket('**/*',socket=>socket.close())
   await context.route('**/*',route=>{
    const url=new URL(route.request().url())
    return [db,original].includes(url.origin)?route.continue():route.abort('blockedbyclient')
   })
+  phase='OPEN_FORM'
   const page=await context.newPage()
   assert.equal((await page.goto(original+'/login/responsible',{waitUntil:'domcontentloaded',timeout:12000}))?.status(),200)
   await page.locator('form[data-login-hydrated="true"]').waitFor()
   await page.locator('input[name="email"]').fill('bot-02-responsible-fr@bots.uptilldawn.test')
   await page.locator('input[name="password"]').fill(password)
+  phase='SUBMIT'
   const [response]=await Promise.all([
-   page.waitForResponse(r=>r.url()===original+'/api/auth/portal-login'&&r.request().method()==='POST'),
-   page.locator('form button[type="submit"]').click()
+   page.waitForResponse(r=>r.url()===original+'/api/auth/portal-login'&&r.request().method()==='POST',{timeout:12000}),
+   page.locator('form button[type="submit"]').click({timeout:8000})
   ])
   assert.equal(response.status(),200)
-  assert.equal((await response.json()).success,true)
+  // Chromium consumes the response during immediate full navigation. Prove
+  // signed access through the resulting page instead of reading it twice.
+  phase='SIGNED_REDIRECT'
   await page.waitForURL(u=>u.origin===original&&u.pathname==='/',{timeout:10000})
+  phase='ASSIGNED_OPERATIONS'
   await assertAssignedOperations(page,original,fixture)
- }finally{await context.close()}
+ }catch{throw Error('ASSIGNED_RESPONSIBLE_ORIGINAL_'+phase)}
+ finally{await context.close()}
 }

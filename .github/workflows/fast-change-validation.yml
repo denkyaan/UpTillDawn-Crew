@@ -208,6 +208,7 @@ jobs:
     timeout-minutes: 30
     env:
       PGURL: postgresql://postgres:postgres@127.0.0.1:54322/postgres
+      UPT_DISPOSABLE_SIGNUP_MAIL: ${{ (github.head_ref == 'migration/phase-2-3-local-signup-approval' || github.head_ref == 'migration/phase-2-3-assigned-responsible') && '1' || '0' }}
     steps:
       - name: Checkout
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
@@ -234,6 +235,32 @@ jobs:
           # Only the generated disposable local stack needs more Auth logins.
           # No remote Supabase configuration is altered.
           sed -i -E 's/^sign_in_sign_ups[[:space:]]*=.*/sign_in_sign_ups = 120/' supabase/config.toml
+          if [ "$UPT_DISPOSABLE_SIGNUP_MAIL" = 1 ]; then
+            python - <<'PYCONF'
+          from pathlib import Path
+          import re, tomllib
+          p=Path('supabase/config.toml')
+          raw=p.read_text()
+          def set_field(text, name, key, value):
+              pattern=rf"^\[{re.escape(name)}\]\s*$([\s\S]*?)(?=^\[|\Z)"
+              def fix(m):
+                  section, n=re.subn(rf"^{re.escape(key)}\s*=.*$", f"{key} = {value}",m[1],flags=re.M)
+                  if n!=1:
+                      raise SystemExit("Missing exact fixture config field")
+                  return f"[{name}]"+section
+              changed,n=re.subn(pattern,fix,text,flags=re.M)
+              if n!=1:
+                  raise SystemExit("Missing exact fixture config section")
+              return changed
+          raw=set_field(raw,'auth.email','enable_confirmations','true')
+          raw=set_field(raw,'auth','additional_redirect_urls','["http://127.0.0.1:3000/auth/callback","https://uptilldawn-main.uptilldawn.workers.dev/auth/callback"]')
+          raw+='\n[auth.email.template.confirmation]\nsubject = "Disposable local signup QA"\ncontent_path = "./supabase/templates/local-signup-confirmation.html"\n'
+          config=tomllib.loads(raw)
+          assert config['auth']['email']['enable_confirmations'] is True
+          assert not config['auth']['email'].get('smtp',{}).get('enabled',False)
+          p.write_text(raw)
+          PYCONF
+          fi
 
       - name: Start isolated Supabase stack
         run: |
@@ -251,7 +278,12 @@ jobs:
           # of freshly issued JWTs in v16.2 (PostgREST #5196).
           mkdir -p supabase/.temp
           printf '%s\n' 'v16.3' > supabase/.temp/rest-version
-          npx --yes supabase@2.117.0 start -x studio,imgproxy,inbucket,edge-runtime,logflare,vector,realtime
+          exclude=studio,imgproxy,edge-runtime,logflare,vector,realtime
+          if [ "$UPT_DISPOSABLE_SIGNUP_MAIL" != 1 ]; then exclude="$exclude,inbucket"; fi
+          npx --yes supabase@2.117.0 start -x "$exclude"
+          if [ "$UPT_DISPOSABLE_SIGNUP_MAIL" = 1 ]; then
+            curl --fail --silent --retry 5 --retry-connrefused http://127.0.0.1:54324/api/v1/messages >/dev/null
+          fi
           image="$(docker ps --filter 'name=^/supabase_rest_' --format '{{.Image}}')"
           case "$image" in
             public.ecr.aws/supabase/postgrest:v16.3|supabase/postgrest:v16.3)
