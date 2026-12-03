@@ -271,7 +271,7 @@ jobs:
         run: |
           npm ci --prefix modern --prefer-offline --no-audit --no-fund
           node modern/scripts/build-native-auth.mjs
-          node --test modern/tests/hosted-native-staff-proof.test.mjs modern/tests/hosted-native-staff-fixture.test.mjs modern/tests/hosted-native-qa-draft-boundary.test.mjs modern/tests/hosted-native-qa-draft-proof.test.mjs modern/tests/hosted-native-qa-recovery-proof.test.mjs modern/tests/hosted-native-browser-transport.test.mjs tests/main-private-binding-workflow.test.mjs
+          node --test modern/tests/hosted-native-browser-stage.test.mjs modern/tests/hosted-native-staff-proof.test.mjs modern/tests/hosted-native-staff-fixture.test.mjs modern/tests/hosted-native-qa-draft-boundary.test.mjs modern/tests/hosted-native-qa-draft-proof.test.mjs modern/tests/hosted-native-qa-recovery-proof.test.mjs modern/tests/hosted-native-browser-transport.test.mjs tests/main-private-binding-workflow.test.mjs
       - name: Build private Chromium smoke assets with the Main-only read-only profile
         if: needs.validate-trigger.outputs.modern_private_browser_eligible == 'true'
         env:
