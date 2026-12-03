@@ -156,3 +156,12 @@ test('standalone inactive preparation never starts either active deploy or expor
  assert.match(job,/path: test-results\/main-inactive-review\/result\.json/)
  assert.doesNotMatch(job,/path:.*(?:upload-receipt|before-private|target\.json)|deploy --|zero-percent-proof\.mjs/)
 })
+
+test('private cloud acceptance bundles owned writes, Head login and isolated rollback without publishing',()=>{
+ assert.deepEqual(runGate('[main-private-cloud-acceptance] exact'),['eligible=false','modern_private_draft_eligible=true','modern_private_runner_head_eligible=true','private_cutover_cloud_preflight=true'])
+ assert.deepEqual(runGate('[main-private-cloud-acceptance] PR','pull_request'),['eligible=false'])
+ const job=workflow.split('  qa-main-private-acceptance-summary:\n')[1].split('  validate-trigger:\n')[0]
+ assert.match(job,/bothActivePublishersSkipped:suppressed,cloudMakerVerified:false,mainCutoverAllowed:false/)
+ assert.match(job,/permissions: \{\}/)
+ assert.doesNotMatch(job,/CLOUDFLARE_API_TOKEN|SERVICE_KEY|deploy --/)
+})
