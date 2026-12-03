@@ -9,6 +9,27 @@ const neverReadExtras=new Set(['/rest/v1/rpc/upt_crew_directory','/rest/v1/rpc/u
  '/rest/v1/rpc/upt_chat_channel_summaries','/rest/v1/rpc/upt_chat_unread_total'])
 const fixtureTables=new Map([['/rest/v1/chat_channels','id'],['/rest/v1/chat_members','channel_id'],['/rest/v1/messages','channel_id']])
 const check=(condition,step)=>{if(!condition)throw Error('HOSTED_OFFLINE_BROWSER_'+step)}
+const stages=new Set(['CHECK_FIXTURE','ROUTE_SETUP','CHAT_NAVIGATION','CHAT_COMPOSER','GO_OFFLINE',
+ 'OFFLINE_SUBMIT','READ_QUEUE','CHECK_NOT_SENT','RECONNECT','CHECK_PERSISTED','RECONNECT_AGAIN','CHECK_NO_DUPLICATE'])
+export async function hostedOfflineBrowserStage(stage,operation){
+ check(stages.has(stage),'UNKNOWN_STAGE')
+ try{return await operation()}
+ catch(error){
+  if(/^HOSTED_OFFLINE_(?:BROWSER|FIXTURE)_[A-Z_]{1,60}$/.test(error?.message??''))throw error
+  throw Error('HOSTED_OFFLINE_BROWSER_'+stage)
+ }
+}
+const diagnostic=async(page,counts)=>{
+ const flags=await page.evaluate(()=>({
+  path:location.pathname==='/chat'?'chat':location.pathname.startsWith('/login')?'login':'other',
+  shell:Boolean(document.querySelector('[data-app-shell-ready="true"]')),
+  composer:Boolean(document.querySelector('textarea[maxlength="4000"]')),
+  send:Boolean(document.querySelector('[data-action="chat-send"]')),
+  appError:Boolean(document.querySelector('[data-app-error="true"]')),
+  online:navigator.onLine
+ })).catch(()=>({unavailable:true}))
+ console.log('MAIN_PRIVATE_RUNNER_OFFLINE_DIAGNOSTIC '+JSON.stringify({...flags,...counts}))
+}
 
 // Render the actual chat page without querying unrelated channels, message
 // history or directory details. Empty supplemental data is deliberate: this
@@ -26,13 +47,14 @@ export function offlineChatScopedRead(raw,method,fixture){
 }
 
 export async function proveHostedOfflineChat({context,page,token,service,fixture}){
- const noTrafficStart=await readHostedOfflineReplay(service,fixture)
+ const phase=hostedOfflineBrowserStage
+ const noTrafficStart=await phase('CHECK_FIXTURE',()=>readHostedOfflineReplay(service,fixture))
  check(!noTrafficStart.message&&!noTrafficStart.op,'FIXTURE_NOT_EMPTY')
  const guard=hostedOwnedOfflineReplayGuard({
   actor:{id:fixture.actorId,role:'staff',owner:false},channel:fixture.channel,marker:fixture.marker,token,
   lookupChannel:id=>inspectHostedOfflineChat(service,fixture,id)
  })
- let accepted=0
+ let accepted=0,denied=0,scopedChatReads=0
  const isReplay=url=>url.origin===MAIN_QA_DATABASE&&url.pathname===rpcPath
  const replay=async route=>{
   try{
@@ -42,7 +64,7 @@ export async function proveHostedOfflineChat({context,page,token,service,fixture
    const headers=new Headers(await r.allHeaders())
    if(headers.get('cookie')||headers.get('origin')!==MAIN_ORIGIN)return route.abort('blockedbyclient')
    const req=new Request(r.url(),{method:r.method(),headers,body:r.postDataBuffer()??undefined})
-   if(!await guard.permits(req))return route.abort('blockedbyclient')
+   if(!await guard.permits(req)){denied++;return route.abort('blockedbyclient')}
    accepted++
    await route.continue()
   }catch{await route.abort('failed').catch(()=>{})}
@@ -58,50 +80,65 @@ export async function proveHostedOfflineChat({context,page,token,service,fixture
    const scoped=offlineChatScopedRead(r.url(),r.method(),fixture)
    if(scoped.kind==='empty')return route.fulfill({status:200,contentType:'application/json',
     headers:{'Access-Control-Allow-Origin':MAIN_ORIGIN,'Vary':'Origin'},body:'[]'})
-   if(scoped.kind==='read')return route.continue({url:scoped.url})
+   if(scoped.kind==='read'){scopedChatReads++;return route.continue({url:scoped.url})}
    return route.abort('blockedbyclient')
   }catch{await route.abort('failed').catch(()=>{})}
  }
- await context.route(isReplay,replay)
- await context.route(isChatRead,chatReads)
+ let chatStatus=0,queuedCount=0
  try{
-  const open=await page.goto(MAIN_ORIGIN+'/chat?channel='+fixture.channel,{waitUntil:'domcontentloaded',timeout:15000})
-  check(open?.status()===200&&new URL(page.url()).pathname==='/chat','OPEN_CHAT')
+  await phase('ROUTE_SETUP',async()=>{await context.route(isReplay,replay);await context.route(isChatRead,chatReads)})
+  const open=await phase('CHAT_NAVIGATION',()=>page.goto(MAIN_ORIGIN+'/chat?channel='+fixture.channel,{waitUntil:'domcontentloaded',timeout:15000}))
+  chatStatus=open?.status()??0
+  check(chatStatus===200&&new URL(page.url()).pathname==='/chat','OPEN_CHAT')
   const input=page.locator('textarea[maxlength="4000"]')
-  await input.waitFor({state:'visible',timeout:15000})
-  await context.setOffline(true)
+  await phase('CHAT_COMPOSER',()=>input.waitFor({state:'visible',timeout:15000}))
+  console.log('MAIN_PRIVATE_RUNNER_OFFLINE_STAGE CHAT_OPEN')
+  await phase('GO_OFFLINE',()=>context.setOffline(true))
   check(await page.evaluate(()=>navigator.onLine)===false,'EXPECTED_OFFLINE')
-  await input.fill(fixture.marker)
-  await page.locator('[data-action="chat-send"]').click()
+  await phase('OFFLINE_SUBMIT',async()=>{
+   await input.fill(fixture.marker,{timeout:8000})
+   await page.locator('[data-action="chat-send"]').click({timeout:8000})
+  })
   let queued=[]
-  for(let i=0;i<35&&!queued.length;i++){
-   queued=await readOperationIds(page,fixture.marker,fixture.channel)
-   if(!queued.length)await delay(100)
-  }
+  await phase('READ_QUEUE',async()=>{
+   for(let i=0;i<35&&!queued.length;i++){
+    queued=await readOperationIds(page,fixture.marker,fixture.channel)
+    if(!queued.length)await delay(100)
+   }
+  })
+  queuedCount=queued.length
   check(queued.length===1,'EXPECTED_ONE_QUEUE_ITEM')
   guard.bindQueuedOperation(queued[0])
-  const unsent=await readHostedOfflineReplay(service,fixture)
+  const unsent=await phase('CHECK_NOT_SENT',()=>readHostedOfflineReplay(service,fixture))
   check(!unsent.message&&!unsent.op&&accepted===0,'WRITE_WHILE_OFFLINE')
-  await context.setOffline(false)
+  console.log('MAIN_PRIVATE_RUNNER_OFFLINE_STAGE QUEUE_CONFIRMED')
+  await phase('RECONNECT',()=>context.setOffline(false))
   const deadline=Date.now()+14000
   let persisted=false
-  while(Date.now()<deadline&&!persisted){
-   const {message,op}=await readHostedOfflineReplay(service,fixture)
-   persisted=Boolean(message&&op?.id===queued[0]&&op.result.id===message.id&&
-    (await readOperationIds(page,fixture.marker,fixture.channel)).length===0)
-   if(!persisted)await delay(400)
-  }
+  await phase('CHECK_PERSISTED',async()=>{
+   while(Date.now()<deadline&&!persisted){
+    const {message,op}=await readHostedOfflineReplay(service,fixture)
+    persisted=Boolean(message&&op?.id===queued[0]&&op.result.id===message.id&&
+     (await readOperationIds(page,fixture.marker,fixture.channel)).length===0)
+    if(!persisted)await delay(400)
+   }
+  })
   check(persisted&&accepted>=1,'NO_SIGNED_REPLAY')
-  await context.setOffline(true)
-  await context.setOffline(false)
+  console.log('MAIN_PRIVATE_RUNNER_OFFLINE_STAGE REPLAY_CONFIRMED')
+  await phase('RECONNECT_AGAIN',async()=>{await context.setOffline(true);await context.setOffline(false)})
   await delay(1100)
-  const after=await readHostedOfflineReplay(service,fixture)
-  check(after.message&&after.op?.id===queued[0]&&after.op.result.id===after.message.id&&
-   (await readOperationIds(page,fixture.marker,fixture.channel)).length===0,'SECOND_RECONNECT')
+  await phase('CHECK_NO_DUPLICATE',async()=>{
+   const after=await readHostedOfflineReplay(service,fixture)
+   check(after.message&&after.op?.id===queued[0]&&after.op.result.id===after.message.id&&
+    (await readOperationIds(page,fixture.marker,fixture.channel)).length===0,'SECOND_RECONNECT')
+  })
   return true
+ }catch(error){
+  await diagnostic(page,{chatStatus,queuedCount,accepted,denied,scopedChatReads})
+  throw error
  }finally{
-  await context.setOffline(false)
-  await context.unroute(isReplay,replay)
-  await context.unroute(isChatRead,chatReads)
+  await context.setOffline(false).catch(()=>{})
+  await context.unroute(isReplay,replay).catch(()=>{})
+  await context.unroute(isChatRead,chatReads).catch(()=>{})
  }
 }
