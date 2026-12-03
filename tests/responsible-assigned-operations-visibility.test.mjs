@@ -1,5 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import {readFileSync} from 'node:fs'
 import {getDefaultRoleUiRules,hasActiveResponsibleAssignment,ruleMatches,ruleUsable} from '../lib/role-ui.ts'
 
 const operations=role=>getDefaultRoleUiRules(role).find(rule=>rule.feature_key==='operations')
@@ -35,4 +36,14 @@ test('only an exact workplace assignment in the server event window counts',()=>
  assert.equal(hasActiveResponsibleAssignment([event],[{...own,event_id:'other'}],at('14:00:00')),false)
  assert.equal(hasActiveResponsibleAssignment([event],[{...own,workplace_id:''}],at('14:00:00')),false)
  assert.equal(hasActiveResponsibleAssignment([{...event,start_at:'invalid'}],[own],at('14:00:00')),false)
+})
+
+test('the assigned workplace regression checks the real non-translated title',()=>{
+ const source=readFileSync(new URL('../app/(app)/workplaces/page.tsx',import.meta.url),'utf8')
+ const browser=readFileSync(new URL('../modern/tests/qa-local-assigned-responsible.mjs',import.meta.url),'utf8')
+ assert.match(source,/<b data-workplace-name data-no-translate>\{workplace\.name\}<\/b>/)
+ assert.match(browser,/waitUntil:'commit'/)
+ assert.match(browser,/own\.locator\('\[data-workplace-name\]'\)/)
+ assert.match(browser,/title\.innerText\(\)\)\.trim\(\)===fixture\.assignedName/)
+ assert.match(browser,/await outside\.count\(\)===0/)
 })
