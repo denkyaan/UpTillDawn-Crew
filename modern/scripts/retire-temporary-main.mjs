@@ -66,11 +66,15 @@ async function retire(){
   bindings=settings?.bindings
  }
  requireMatch(Array.isArray(bindings),'TEMPORARY_ACTIVE_BINDINGS_UNAVAILABLE')
+ // A Worker framework exposes router methods on its default export. Those
+ // are not event entrypoints. Only actual runtime events may imply sources.
+ const nonHttpEvents=new Set(['queue','email','tail','trace','alarm','connect',
+  'webSocketMessage','webSocketClose','webSocketError','test'])
+ const observed=handlers.filter(x=>nonHttpEvents.has(x))
  console.log('MAIN_RETIRE_RUNTIME_SUMMARY '+JSON.stringify({
-  handlerCount:handlers.length,hasNonHttpHandler:handlers.some(x=>x!=='fetch'&&x!=='scheduled'),
-  bindingCount:bindings.length
+  handlerCount:handlers.length,nonHttpEvents:observed,bindingCount:bindings.length
  }))
- requireMatch(handlers.every(x=>x==='fetch'||x==='scheduled'),'TEMPORARY_HAS_NON_HTTP_TRIGGER')
+ requireMatch(observed.length===0,'TEMPORARY_HAS_NON_HTTP_TRIGGER')
  const vars=Object.fromEntries(bindings.filter(x=>x.type==='plain_text').map(x=>[x.name,x.text]))
  requireMatch(vars.UPT_MIGRATION_RUNTIME_TARGET==='main-qa'&&vars.UPT_MIGRATION_ALLOW_WRITES==='false'&&
   vars.SUPABASE_URL===writableMainReleaseProfile().config.vars.SUPABASE_URL&&
