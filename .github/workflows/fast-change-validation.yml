@@ -580,6 +580,15 @@ jobs:
           PARITY_STANDALONE: ${{ steps.parity_standalone.outcome }}
           PARITY_DESTROY: ${{ steps.parity_destroy.outcome }}
         run: node modern/tests/main-parity-bundle-report.mjs
+      - name: Report offline, Admin-Maker and rollback together without release permission
+        if: ${{ always() && github.head_ref == 'migration/phase-2-3-main-switch-checks' }}
+        env:
+          SWITCH_BROWSER: ${{ steps.parity_standalone.outcome }}
+          SWITCH_AUTH: ${{ steps.parity_auth_providers.outcome }}
+          SWITCH_RELEASE: ${{ steps.parity_rehearsal.outcome }}
+          SWITCH_ALIGNMENT: ${{ steps.parity_alignment.outcome }}
+          SWITCH_DESTROY: ${{ steps.parity_destroy.outcome }}
+        run: node modern/tests/main-switch-check-report.mjs
       - name: Upload local native action evidence
         if: always()
         uses: actions/upload-artifact@v4
