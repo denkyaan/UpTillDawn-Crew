@@ -32,7 +32,7 @@ export function planMainReadOnlyComparison({expectedSha,rollback,candidate,build
     !sha256.test(candidate.bundleSha256??'')||!parseMainStandaloneAssetEvidence(candidate.assetManifest,candidate.assetsSha256))
   throw Error('MAIN_READ_ONLY_PLAN_REQUIRES_ISOLATED_READ_ONLY_BUNDLE')
  return {validatedSha:expectedSha,origin:topology.mainOrigin,worker:topology.mainExistingName,
-  legacy:{deploymentId:rollback.deploymentId,versionId:rollback.versionId,codeHash:rollback.scriptEtag,percentage:100},
+  legacy:{deploymentId:rollback.deploymentId,versionId:rollback.versionId,codeHash:rollback.scriptEtag,percentage:100,observedAt:rollback.observedAt},
   candidate:{bundleSha256:candidate.bundleSha256,assetsSha256:candidate.assetsSha256,assetManifest:candidate.assetManifest,percentage:0,published:false,attached:false},
   recovery:{keepLegacyDefault:true,requireFreshLegacyReadbackBeforeAnyChange:true,
    staleEdgeOrWrongVersion:'stop-without-traffic-change'},

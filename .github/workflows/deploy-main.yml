@@ -157,6 +157,30 @@ jobs:
             test-results/main-readonly-comparison/upload-receipt.json
           if-no-files-found: error
           retention-days: 7
+      - name: Prove exact zero percent on a private unrouted disposable Worker
+        if: needs.validate-trigger.outputs.modern_zero_proof_eligible == 'true'
+        timeout-minutes: 5
+        env:
+          UPT_PRIVATE_ZERO_PERCENT_DRILL: 'true'
+        run: node scripts/main-private-zero-percent-drill.mjs
+      - name: Check standalone read-only Main with no user traffic, then detach candidate
+        if: needs.validate-trigger.outputs.modern_zero_proof_eligible == 'true'
+        timeout-minutes: 4
+        env:
+          GH_TOKEN: ${{ github.token }}
+          QA_VALIDATED_SHA: ${{ github.event.workflow_run.head_sha }}
+          UPT_MAIN_ZERO_PERCENT_PROOF: '1'
+        run: node modern/scripts/main-standalone-zero-percent-proof.mjs
+      - name: Preserve exact edge proof and restored Main deployment
+        if: needs.validate-trigger.outputs.modern_zero_proof_eligible == 'true'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: main-standalone-zero-percent-proof
+          path: |
+            test-results/main-private-zero-percent-drill/result.json
+            test-results/main-readonly-comparison/zero-percent-result.json
+          if-no-files-found: error
+          retention-days: 7
       - name: Report exactly what is deployed
         shell: bash
         run: |
@@ -736,6 +760,7 @@ jobs:
       modern_qa_eligible: ${{ steps.check.outputs.modern_qa_eligible }}
       native_admin_qa_eligible: ${{ steps.check.outputs.native_admin_qa_eligible }}
       modern_inactive_upload_eligible: ${{ steps.check.outputs.modern_inactive_upload_eligible }}
+      modern_zero_proof_eligible: ${{ steps.check.outputs.modern_zero_proof_eligible }}
     steps:
       - name: Explain deployment eligibility
         id: check
@@ -774,7 +799,10 @@ jobs:
             # A token mentioned in the squash body is documentation, not intent.
             IFS= read -r commit_subject <<< "$commit_message"
             # Upload-only proof is exclusive of cutover and ordinary deploys.
-            if [[ "$commit_subject" == '[main-native-inactive-upload]' || "$commit_subject" == '[main-native-inactive-upload] '* ]]; then
+            if [[ "$commit_subject" == '[main-native-zero-proof]' || "$commit_subject" == '[main-native-zero-proof] '* ]]; then
+              echo 'modern_inactive_upload_eligible=true' >> "$GITHUB_OUTPUT"
+              echo 'modern_zero_proof_eligible=true' >> "$GITHUB_OUTPUT"
+            elif [[ "$commit_subject" == '[main-native-inactive-upload]' || "$commit_subject" == '[main-native-inactive-upload] '* ]]; then
               echo 'modern_inactive_upload_eligible=true' >> "$GITHUB_OUTPUT"
             else
               echo 'modern_inactive_upload_eligible=false' >> "$GITHUB_OUTPUT"
