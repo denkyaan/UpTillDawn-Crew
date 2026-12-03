@@ -33,4 +33,5 @@ test('cloud preflight marker exits before either publishing job is eligible',()=
  const job=workflow.slice(workflow.indexOf('  qa-main-cutover-cloud-preflight:'),workflow.indexOf('\n  validate-trigger:'))
  assert.doesNotMatch(job,/needs: \[?deploy|wrangler deploy|workflow_dispatch/)
  assert.match(job,/private_cutover_cloud_preflight == 'true'/)
+ assert.ok(!job.includes('before.json')&&!job.includes('preflight/*.json'))
 })

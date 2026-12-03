@@ -1023,7 +1023,7 @@ jobs:
         with:
           name: main-cutover-cloud-preflight
           path: |
-            test-results/main-cutover-cloud-preflight/*.json
+            test-results/main-cutover-cloud-preflight/result.json
             test-results/main-private-rollback-drill/result.json
           if-no-files-found: warn
           retention-days: 7
