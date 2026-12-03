@@ -27,9 +27,10 @@ async function browserTranslate(text:string,targetLanguage:LiveTranslationLocale
   return translator.translate(text)
 }
 
-async function serverTranslate(text:string,targetLanguage:LiveTranslationLocale){
+async function serverTranslate(text:string,targetLanguage:LiveTranslationLocale,signal?:AbortSignal){
   const response=await fetch('/api/translate-chat',{
     method:'POST',
+    signal,
     headers:{'Content-Type':'application/json'},
     body:JSON.stringify({text,targetLanguage}),
   })
@@ -38,16 +39,17 @@ async function serverTranslate(text:string,targetLanguage:LiveTranslationLocale)
   return typeof data.translated==='string'&&data.translated.trim()?data.translated:null
 }
 
-export async function liveTranslateText(text:string,targetLanguage:LiveTranslationLocale){
+export async function liveTranslateText(text:string,targetLanguage:LiveTranslationLocale,signal?:AbortSignal){
   try{
     const translated=await browserTranslate(text,targetLanguage)
-    if(translated)return translated
+    if(translated&&!signal?.aborted)return translated
   }catch{
     // Fall back to the authenticated Workers AI endpoint.
   }
 
+  if(signal?.aborted)throw new Error('LIVE_TRANSLATION_UNAVAILABLE')
   try{
-    const translated=await serverTranslate(text,targetLanguage)
+    const translated=await serverTranslate(text,targetLanguage,signal)
     if(translated)return translated
   }catch{
     // The UI will show a localized unavailable message.

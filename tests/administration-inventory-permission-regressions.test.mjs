@@ -11,7 +11,7 @@ test('inventory preserves event search params and applies event scope to records
  assert.match(inventoryPage,/searchParams/)
  assert.match(inventoryPage,/AdministrationModulePage\(\{params:Promise\.resolve\(\{slug:"inventory"\}\),searchParams\}\)/)
  assert.match(modulePage,/const selectedEvent=slug==="inventory"/)
- assert.match(modulePage,/inventory_items"\)\.select\("id",\{count:"exact",head:true\}\)\.eq\("event_id",selectedEvent\)/)
+ assert.match(modulePage,/upt_administration_inventory_discrepancy_summary",selectedEvent\?\{p_event:selectedEvent\}:\{\},\{get:true\}/)
  assert.match(modulePage,/inventory_items"\)\.select\("id,name,missing_quantity,damaged_quantity,event_id"\)\.eq\("event_id",selectedEvent\)/)
  assert.match(modulePage,/inventory\?event=\$\{encodeURIComponent\(event\.id\)\}/)
  assert.match(browserTest,/browserDestination\(u\)===expectedClickedPath/)

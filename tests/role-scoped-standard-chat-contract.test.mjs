@@ -60,7 +60,7 @@ test('auto language follows the app and no checkbox or duplicate opt-in remains'
  const source=read('components/crew/chat-client.tsx')
  assert.match(source,/window\.addEventListener\('uptilldawn-language-applied',listener\)/)
  assert.match(source,/setTranslations\(\{\}\)/)
- assert.match(source,/liveTranslateText\(message\.body\|\|'',uiLocale\)/)
+ assert.match(source,/liveTranslateText\(text,uiLocale,signal\)/)
  assert.doesNotMatch(source,/uptilldawn-chat-auto-translate/)
  assert.doesNotMatch(source,/checked=\{autoTranslate\}/)
 })

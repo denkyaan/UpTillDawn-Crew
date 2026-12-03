@@ -1,11 +1,10 @@
-import {PromotionStaffList} from "@/components/promotion/promotion-staff-list"
+import {PromotionStaffDirectory} from "@/components/promotion/promotion-staff-list"
 import {redirect} from "next/navigation"
 import {getCurrentUser} from "@/lib/actions/auth"
 import {createClient} from "@/lib/supabase/crew-server"
 import {requestUiLocale} from "@/lib/server-locale"
 import {Users} from "lucide-react"
 import {signedDirectoryPhotoUrls} from "@/lib/crew/signed-directory-photo-urls"
-/* eslint-disable @next/next/no-img-element */
 
 export const dynamic="force-dynamic"
 type Member={id:string;full_name:string;profile_photo_url:string|null;portal_label:string}
@@ -33,6 +32,6 @@ export default async function PromotionStaff(){
  return <main className="mx-auto max-w-4xl space-y-6 p-4 sm:p-8">
  <header className="space-y-2"><h1 className="flex items-center gap-3 text-2xl font-bold"><Users className="h-6 w-6 text-violet-400"/>{copy[locale].heading}</h1></header>
  {error&&<p role="alert" className="rounded-xl border border-amber-500/50 p-4 text-sm">{copy[locale].empty}</p>}
- {groups.map(group=><section key={group.label} className="space-y-3"><h2 className="text-sm font-semibold uppercase tracking-wide text-muted-foreground">{group.label} · {group.items.length}</h2><PromotionStaffList members={group.items} photos={photos} locale={locale} empty={copy[locale].empty} userId={current.id}/></section>)}
+ <PromotionStaffDirectory key={current.id} groups={groups} photos={photos} locale={locale} empty={copy[locale].empty} userId={current.id}/>
  </main>
 }

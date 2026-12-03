@@ -9,7 +9,7 @@ import { ShiftHandoverPanel, type HandoverCandidate, type HandoverScope, type Ha
 
 export const dynamic='force-dynamic'
 
-export default async function Page({searchParams}:{searchParams?:Promise<{event?:string;workplace?:string;user?:string;focus?:string}>}){
+export default async function Page({searchParams}:{searchParams?:Promise<{event?:string;workplace?:string;user?:string;focus?:string;handover?:string}>}){
   const params=searchParams?await searchParams:{}
   const s=await createClient()
   const current=await getCurrentUser()
@@ -250,6 +250,7 @@ export default async function Page({searchParams}:{searchParams?:Promise<{event?
         scopes={handoverScopes}
         candidates={handoverCandidates}
         handovers={handovers}
+        focusHandoverId={params.handover}
       />
     </div>}
     <OperationsClient

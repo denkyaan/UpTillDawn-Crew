@@ -8,6 +8,7 @@ import {createClient} from '@/lib/supabase/crew-client'
 import {enqueue,enqueueChatPhoto} from '@/lib/crew-queue'
 import type {Database,Tables} from '@/types/crew-database'
 import {liveTranslateText,type LiveTranslationLocale} from '@/lib/browser-live-translation'
+import {chatTranslationKey,createChatTranslationQueue,rememberChatTranslation} from '@/lib/chat-translation-queue'
 import {translateRuntimeUi,translateSystemMessage} from '@/lib/ui-translation-runtime'
 
 type CrewMember=Database['public']['Functions']['upt_crew_directory']['Returns'][number]
@@ -19,6 +20,7 @@ type Attachment={url:string;mimeType:string|null}
 type ChannelCache={messages:Tables<'messages'>[];attachments:Record<string,Attachment[]>;replyTargets:Record<string,Tables<'messages'>>;hasMore:boolean}
 type MentionState={start:number;end:number;query:string}
 const EMPTY_PEOPLE:ChatPerson[]=[]
+const EMPTY_MESSAGES:Tables<'messages'>[]=[]
 const ACCEPT='image/jpeg,image/png,image/webp,video/mp4,video/webm,video/quicktime,application/pdf,text/plain,text/csv,application/vnd.openxmlformats-officedocument.wordprocessingml.document,application/vnd.openxmlformats-officedocument.presentationml.presentation,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
 
 function ChannelAvatar({src,size='lg'}:{src?:string;size?:'sm'|'lg'}){
@@ -89,6 +91,8 @@ export function ChatClient({channels,defaultChannelId,userId,crewDirectory,isAdm
   const [uiLocale,setUiLocale]=useState<LiveTranslationLocale>('nl')
   const [translations,setTranslations]=useState<Record<string,string>>({})
   const [translating,setTranslating]=useState<string|null>(null)
+  const [originalMessages,setOriginalMessages]=useState<Record<string,boolean>>({})
+  const translatedScopeRef=useRef("")
   const [replyTo,setReplyTo]=useState<Tables<'messages'>|null>(null)
   const [pendingDraftReplyId,setPendingDraftReplyId]=useState<string|null>(null)
   const [peopleByChannel,setPeopleByChannel]=useState<Record<string,ChatPerson[]>>({})
@@ -135,7 +139,9 @@ export function ChatClient({channels,defaultChannelId,userId,crewDirectory,isAdm
 
 
   const effectiveSelected=selected&&channels.some(channel=>channel.id===selected)?selected:defaultChannelId||channels[0]?.id||''
-  const current=cache[effectiveSelected]||{messages:[],attachments:{},replyTargets:{},hasMore:false}
+  const current=cache[effectiveSelected]||{messages:EMPTY_MESSAGES,attachments:{},replyTargets:{},hasMore:false}
+  const translationScope=JSON.stringify([userId,effectiveSelected])
+  const [translationQueue]=useState(()=>createChatTranslationQueue())
   const selectedChannel=channels.find(channel=>channel.id===effectiveSelected)
   const currentPeople=peopleByChannel[effectiveSelected]||EMPTY_PEOPLE
 
@@ -683,37 +689,44 @@ export function ChatClient({channels,defaultChannelId,userId,crewDirectory,isAdm
     setStatus('Meldingen bijgewerkt.')
   }
 
-  async function translateMessage(messageId:string,text:string){
-    if(!text.trim()||translating)return
-    setTranslating(messageId)
+  const scopedLocale=JSON.stringify([translationScope,uiLocale])
+  useEffect(()=>{
+    translatedScopeRef.current=scopedLocale
+    return()=>{
+      translatedScopeRef.current=''
+      translationQueue.replaceAutomatic([])
+    }
+  },[scopedLocale,translationQueue])
+
+  async function translateMessage(messageId:string,text:string,cached:string|undefined){
+    const originalKey=JSON.stringify([translationScope,messageId])
+    setOriginalMessages(previous=>rememberChatTranslation(previous,originalKey,false))
+    if(cached!==undefined||!text.trim()||translating)return
+    const key=chatTranslationKey(translationScope,uiLocale,messageId,text)
+    setTranslating(key)
     setStatus('')
     try{
-      const translated=await liveTranslateText(text,uiLocale)
-      setTranslations(previous=>({...previous,[messageId]:translated}))
+      const translated=await translationQueue.manual({key,run:signal=>liveTranslateText(text,uiLocale,signal),done:()=>{}})
+      if(translatedScopeRef.current===scopedLocale)setTranslations(previous=>rememberChatTranslation(previous,key,translated))
     }catch(error){
-      setStatus(error instanceof Error&&error.message==='LIVE_TRANSLATION_UNAVAILABLE'?'Live chatvertaling is niet beschikbaar op dit toestel.':'Bericht kon niet worden vertaald.')
-    }finally{setTranslating(null)}
+      if(translatedScopeRef.current===scopedLocale)setStatus(translateRuntimeUi(
+        error instanceof Error&&error.message==='LIVE_TRANSLATION_UNAVAILABLE'
+          ?'Live chatvertaling is niet beschikbaar op dit toestel.':'Bericht kon niet worden vertaald.',uiLocale))
+    }finally{setTranslating(currentKey=>currentKey===key?null:currentKey)}
   }
 
   useEffect(()=>{
-    if(!current.messages.length)return
-    let cancelled=false
-    const pending=current.messages.slice(-20).filter(message=>message.sender_id!==null&&message.sender_id!==userId&&!message.moderated_at&&message.body?.trim()&&!translations[message.id])
-    if(!pending.length)return
-    void (async()=>{
-      for(const message of pending){
-        if(cancelled)break
-        try{
-          const translated=await liveTranslateText(message.body||'',uiLocale)
-          if(!cancelled)setTranslations(previous=>({...previous,[message.id]:translated}))
-        }catch{
-          if(!cancelled)setStatus('Automatische chatvertaling kon niet volledig worden uitgevoerd.')
-          break
-        }
-      }
-    })()
-    return()=>{cancelled=true}
-  },[current.messages,translations,uiLocale,userId])
+    translationQueue.replaceAutomatic(current.messages.slice(-20).flatMap(message=>{
+      const text=message.body
+      if(message.sender_id===null||message.sender_id===userId||message.moderated_at||!text?.trim()
+        ||originalMessages[JSON.stringify([translationScope,message.id])])return []
+      const key=chatTranslationKey(translationScope,uiLocale,message.id,text)
+      return [{key,run:signal=>liveTranslateText(text,uiLocale,signal),done:(translated:string)=>{
+        if(translatedScopeRef.current===scopedLocale)setTranslations(previous=>
+          previous[key]===translated?previous:rememberChatTranslation(previous,key,translated))
+      }}]
+    }))
+  },[current.messages,originalMessages,scopedLocale,translationQueue,translationScope,uiLocale,userId])
 
   async function sendMessage(){
     const trimmed=body.trim()
@@ -895,7 +908,10 @@ export function ChatClient({channels,defaultChannelId,userId,crewDirectory,isAdm
         const photoUrl=isSystem?'/up-till-dawn-mark.webp':message.sender_id?profilePhotoUrls[message.sender_id]:undefined
         const timestampLocale=uiLocale==='fr'?'fr-BE':uiLocale==='en'?'en-GB':uiLocale==='de'?'de-DE':'nl-BE'
         const timestamp=selectedChannel.kind==='organization'?new Date(message.created_at).toLocaleString(timestampLocale):new Date(message.created_at).toLocaleTimeString(timestampLocale,{hour:'2-digit',minute:'2-digit'})
-        const translated=translations[message.id]
+        const originalKey=JSON.stringify([translationScope,message.id])
+        const translationKey=chatTranslationKey(translationScope,uiLocale,message.id,message.body||'')
+        const cachedTranslation=translations[translationKey]
+        const translated=originalMessages[originalKey]?undefined:cachedTranslation
         const displayBody=isSystem?translateSystemMessage(message.body||'',message.content,uiLocale):translated||message.body||''
         const replyTarget=message.reply_to_message_id?messageLookup.get(message.reply_to_message_id):undefined
         const replyText=replyTarget?.moderated_at
@@ -926,7 +942,9 @@ export function ChatClient({channels,defaultChannelId,userId,crewDirectory,isAdm
                 {isPinned&&<span className="inline-flex items-center gap-0.5 font-semibold"><Pin className="h-3 w-3"/>{translateRuntimeUi('Vastgepind',uiLocale)}</span>}
                 {mine&&selectedChannel.kind==='private'&&selectedChannel.name!=='Up Till Dawn · persoonlijk'&&<span className="inline-flex items-center gap-1 font-semibold">{peerRead&&privatePeerIds[selectedChannel.id]&&profilePhotoUrls[privatePeerIds[selectedChannel.id]]?<img src={profilePhotoUrls[privatePeerIds[selectedChannel.id]]} alt={privatePeerNames[selectedChannel.id]||''} className="h-5 w-5 rounded-full border object-cover"/>:null}{translateRuntimeUi(peerRead?'Gelezen':'Afgeleverd',uiLocale)}</span>}
                 {mine&&!moderated&&<button type="button" onClick={()=>void showReaders(message.id)} className="font-semibold underline">{translateRuntimeUi('Gelezen door',uiLocale)}</button>}
-                {!moderated&&!isSystem&&message.body&&<button type="button" disabled={translating===message.id} onClick={()=>translated?setTranslations(previous=>{const next={...previous};delete next[message.id];return next}):void translateMessage(message.id,message.body||'')} className="underline">{translated?'Origineel':translating===message.id?'Vertalen…':'Vertaal'}</button>}
+                {!moderated&&!isSystem&&message.body&&<button type="button" disabled={translating===translationKey} onClick={()=>translated!==undefined
+                  ?setOriginalMessages(previous=>rememberChatTranslation(previous,originalKey,true))
+                  :void translateMessage(message.id,message.body||'',cachedTranslation)} className="underline">{translateRuntimeUi(translated!==undefined?'Origineel':translating===translationKey?'Vertalen…':'Vertaal',uiLocale)}</button>}
                 {!moderated&&selectedChannel.name!=='Up Till Dawn · persoonlijk'&&<button type="button" onClick={()=>{setReplyTo(message);setPendingDraftReplyId(null);requestAnimationFrame(()=>textareaRef.current?.focus())}} className="font-semibold underline">{translateRuntimeUi('Antwoorden',uiLocale)}</button>}
                 {!moderated&&currentState?.can_pin&&<button type="button" onClick={()=>void togglePin(message.id,!isPinned)} className="font-semibold underline">{translateRuntimeUi(isPinned?'Pin verwijderen':'Vastpinnen',uiLocale)}</button>}
                 {isAdmin&&!moderated&&<button type="button" disabled={busy} onClick={()=>moderate(message.id)} className="underline">Modereer</button>}

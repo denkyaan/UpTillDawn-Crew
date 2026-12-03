@@ -194,7 +194,7 @@ WITH checks(name,required,passed) AS (
   UNION ALL
   SELECT 'main_tip_migration_in_history', false,
     EXISTS(SELECT 1 FROM supabase_migrations.schema_migrations
-      WHERE version='20261203200300')
+      WHERE version='20261203223600')
 )
 SELECT name,required,passed,
   CASE WHEN passed THEN 'PASS'

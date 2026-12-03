@@ -68,6 +68,10 @@ begin
  if upt_private.refresh_responsible_operational_automations()<>1 then raise exception 'handover access mismatch'; end if;
  if not exists (select 1 from upt_private.automation_deliveries where dedupe_key='handover-ready:00000000-0000-4000-8000-000000000021'
    and user_id='00000000-0000-4000-8000-000000000005') then raise exception 'wrong responsible handover recipient'; end if;
+ if not exists (select 1 from public.crew_notifications where kind='responsible_ops_watch'
+   and user_id='00000000-0000-4000-8000-000000000005'
+   and link='/operations?handover=00000000-0000-4000-8000-000000000021#handover-00000000-0000-4000-8000-000000000021') then
+   raise exception 'wrong exact handover link'; end if;
  if upt_private.refresh_responsible_operational_automations()<>0 then raise exception 'duplicate handover notice'; end if;
  if upt_administration_private.run_deadline_notifications()<>1 then raise exception 'administrative deadline recipient mismatch'; end if;
  if not exists (select 1 from public.crew_notifications where kind='administration_deadline'

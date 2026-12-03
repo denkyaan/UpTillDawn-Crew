@@ -1,6 +1,8 @@
 import {readFileSync} from "node:fs"
 import {pathToFileURL} from "node:url"
 import assert from "node:assert/strict"
+import {verifyDriverMileage} from "./qa-driver-mileage-fixture.mjs"
+import {verifyInventoryDiscrepancySummary} from "./qa-inventory-discrepancy-summary.mjs"
 import {verifyPayrollReadiness} from "./qa-payroll-readiness-fixture.mjs"
 
 // The runner uses in-memory PostgreSQL only. No database URL, provider key,
@@ -51,3 +53,6 @@ try{
 }finally{await db.close()}
 
 await verifyPayrollReadiness(modulePath)
+
+await verifyDriverMileage(modulePath)
+await verifyInventoryDiscrepancySummary(modulePath)

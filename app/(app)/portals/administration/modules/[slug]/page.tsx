@@ -1,3 +1,4 @@
+import {readAdministrationInventorySummary} from "@/lib/administration/inventory-discrepancy-summary"
 import {listPage} from "@/lib/list-query"
 import {DateInput} from "@/components/crew/date-input"
 import {markAllNotificationsRead} from "@/lib/actions/uptilldawn"
@@ -164,7 +165,10 @@ export default async function AdministrationModulePage({params,searchParams}:{pa
  const selectedEvent=slug==="inventory"&&typeof requestedEvent==="string"&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(requestedEvent)?requestedEvent:null
  const selectedInventoryEvent=selectedEvent&&!inventoryFilterEvents?.data?.some(event=>event.id===selectedEvent)?await supabase.from("events").select("id,name").eq("id",selectedEvent).maybeSingle():null
  const inventoryEventChoices=[...(inventoryFilterEvents?.data??[]),...(selectedInventoryEvent?.data?[selectedInventoryEvent.data]:[])]
- const inventoryCount=slug==="inventory" ? await (selectedEvent?supabase.from("inventory_items").select("id",{count:"exact",head:true}).eq("event_id",selectedEvent):supabase.from("inventory_items").select("id",{count:"exact",head:true})) : null
+ const inventorySummaryResponse=slug==="inventory"
+  ? await supabase.rpc("upt_administration_inventory_discrepancy_summary",selectedEvent?{p_event:selectedEvent}:{},{get:true})
+  : null
+ const inventorySummary=inventorySummaryResponse?.error?null:readAdministrationInventorySummary(inventorySummaryResponse?.data)
   const documentEventRows=slug==="documents"?await supabase.from("events").select("id,name").order("start_at",{ascending:false}).limit(100):null
  const documentEventId=slug==="documents"&&typeof requestedEvent==="string"&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(requestedEvent)&&documentEventRows?.data?.some(e=>e.id===requestedEvent)?requestedEvent:null
  const documentWorkplaceRows=documentEventId?await supabase.from("workplaces").select("id,name").eq("event_id",documentEventId).order("name"):null
@@ -212,31 +216,7 @@ export default async function AdministrationModulePage({params,searchParams}:{pa
   const liveRecords = slug==="inventory"
     ? await (selectedEvent?supabase.from("inventory_items").select("id,name,missing_quantity,damaged_quantity,event_id").eq("event_id",selectedEvent):supabase.from("inventory_items").select("id,name,missing_quantity,damaged_quantity,event_id")).order("id").range(inventoryStart,inventoryStart+inventoryPageSize-1)
     : null
- // Read every inventory row for accurate totals; never label partial results as complete.
- const summaryRows:{event_id:string|null;missing_quantity:number|null;damaged_quantity:number|null}[]=[]
- let summaryComplete=slug==="inventory"&&inventoryCount?.count!=null&&inventoryCount.count<=5000
- if(summaryComplete){
-  for(let offset=0;offset<(inventoryCount?.count??0);offset+=500){
-   const batch=await (selectedEvent?supabase.from("inventory_items").select("event_id,missing_quantity,damaged_quantity").eq("event_id",selectedEvent):supabase.from("inventory_items").select("event_id,missing_quantity,damaged_quantity")).order("id").range(offset,offset+499)
-   if(batch.error||!batch.data){summaryComplete=false;break}
-   summaryRows.push(...batch.data)
-   if(batch.data.length<Math.min(500,(inventoryCount?.count??0)-offset)){summaryComplete=false;break}
-  }
- }
- const inventorySummary=new Map<string,{missing:number;damaged:number;items:number}>()
- if(summaryComplete){
-  for(const record of summaryRows){
-   const eventKey=record.event_id??"__unassigned__"
-   const summary=inventorySummary.get(eventKey)??{missing:0,damaged:0,items:0}
-   summary.missing+=Number(record.missing_quantity??0)
-   summary.damaged+=Number(record.damaged_quantity??0)
-   summary.items+=1
-   inventorySummary.set(eventKey,summary)
-  }
- }
- const inventoryEventIds=slug==="inventory"
-  ? [...new Set([...(liveRecords?.data??[]).flatMap(record=>"event_id" in record&&record.event_id?[record.event_id]:[]),...[...inventorySummary.keys()].filter(id=>id!=="__unassigned__")])]
-  : []
+ const inventoryEventIds=[...new Set((liveRecords?.data??[]).flatMap(record=>record.event_id?[record.event_id]:[]))]
  const inventoryEvents=inventoryEventIds.length
   ? await supabase.from("events").select("id,name").in("id",inventoryEventIds)
   : null
@@ -455,13 +435,12 @@ export default async function AdministrationModulePage({params,searchParams}:{pa
     {inventoryEventChoices.map(event=><Link prefetch={false} key={event.id} href={`/portals/administration/modules/inventory?event=${encodeURIComponent(event.id)}`} aria-current={selectedEvent===event.id?"page":undefined} className={`rounded-lg border px-3 py-2 text-sm ${selectedEvent===event.id?"border-violet-500 font-semibold":"hover:border-violet-400"}`}>{event.name}</Link>)}
    </div>}
   </section>}
-  {slug==="inventory"&&inventoryCount?.error&&<p role="status" className="text-sm text-muted-foreground">{({nl:"Totaal aantal materialen niet beschikbaar.",fr:"Nombre total d’articles indisponible.",en:"Total item count unavailable.",de:"Gesamtanzahl der Artikel nicht verfügbar."} as const)[locale]}</p>}
-  {slug==="inventory"&&!summaryComplete&&!liveRecords?.error&&<p role="status" className="rounded-xl border p-3 text-sm text-muted-foreground">{({nl:"Volledige afwijkingstotalen zijn niet beschikbaar (meer dan 5.000 materialen of een onvolledige opvraging). De materialenlijst blijft bruikbaar.",fr:"Totaux complets indisponibles (plus de 5 000 articles ou lecture incomplète). La liste reste accessible.",en:"Complete discrepancy totals are unavailable (over 5,000 items or an incomplete query). The item list remains available.",de:"Vollständige Abweichungssummen nicht verfügbar (über 5.000 Artikel oder unvollständige Abfrage). Die Artikelliste bleibt verfügbar."} as const)[locale]}</p>}
-  {slug==="inventory"&&inventorySummary.size>0&&<section className="rounded-2xl border bg-card p-5">
+  {slug==="inventory"&&!inventorySummary&&!liveRecords?.error&&<p role="status" className="rounded-xl border p-3 text-sm text-muted-foreground">{({nl:"Afwijkingstotalen zijn tijdelijk niet beschikbaar. De materialenlijst blijft bruikbaar.",fr:"Les totaux des écarts sont temporairement indisponibles. La liste reste accessible.",en:"Discrepancy totals are temporarily unavailable. The item list remains available.",de:"Abweichungssummen sind vorübergehend nicht verfügbar. Die Artikelliste bleibt verfügbar."} as const)[locale]}</p>}
+  {slug==="inventory"&&!!inventorySummary?.groups.length&&<section className="rounded-2xl border bg-card p-5">
    <h2 className="text-lg font-semibold">{({nl:"Afwijkingen per evenement",fr:"Écarts par événement",en:"Discrepancies by event",de:"Abweichungen pro Veranstaltung"} as const)[locale]}</h2>
-   <div className="mt-3 space-y-2">{[...inventorySummary.entries()].map(([eventId,summary])=><div key={eventId} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border p-3 text-sm">
-    <span className="font-medium">{eventId==="__unassigned__"?({nl:"Niet aan evenement gekoppeld",fr:"Sans événement associé",en:"Not linked to an event",de:"Keiner Veranstaltung zugeordnet"} as const)[locale]:inventoryEvents?.error ? ({nl:"Evenementgegevens niet beschikbaar",fr:"Données événement indisponibles",en:"Event details unavailable",de:"Veranstaltungsdaten nicht verfügbar"} as const)[locale] : inventoryEventNames.get(eventId)??({nl:"Onbekend evenement",fr:"Événement inconnu",en:"Unknown event",de:"Unbekannte Veranstaltung"} as const)[locale]}</span>
-    <span className="text-xs text-muted-foreground">{({nl:"Materialen",fr:"Articles",en:"Items",de:"Artikel"} as const)[locale]}: {summary.items} · {({nl:"Ontbreekt",fr:"Manquant",en:"Missing",de:"Fehlt"} as const)[locale]}: {summary.missing} · {({nl:"Beschadigd",fr:"Endommagé",en:"Damaged",de:"Beschädigt"} as const)[locale]}: {summary.damaged}</span>
+   <div className="mt-3 space-y-2">{inventorySummary.groups.map(group=><div key={group.eventId??"__unassigned__"} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border p-3 text-sm">
+    <span className="font-medium">{group.eventId===null?({nl:"Niet aan evenement gekoppeld",fr:"Sans événement associé",en:"Not linked to an event",de:"Keiner Veranstaltung zugeordnet"} as const)[locale]:group.eventName??({nl:"Onbekend evenement",fr:"Événement inconnu",en:"Unknown event",de:"Unbekannte Veranstaltung"} as const)[locale]}</span>
+    <span className="text-xs text-muted-foreground">{({nl:"Materialen",fr:"Articles",en:"Items",de:"Artikel"} as const)[locale]}: {group.items} · {({nl:"Ontbreekt",fr:"Manquant",en:"Missing",de:"Fehlt"} as const)[locale]}: {group.missing} · {({nl:"Beschadigd",fr:"Endommagé",en:"Damaged",de:"Beschädigt"} as const)[locale]}: {group.damaged}</span>
    </div>)}</div>
   </section>}
   {liveRecords&&<section id="administration-live-records" className="scroll-mt-24 rounded-2xl border bg-card p-5">
@@ -471,10 +450,10 @@ export default async function AdministrationModulePage({params,searchParams}:{pa
     :<div className="mt-3 space-y-2">{liveRecords.data.map((record,index)=><div key={String(record.id??index)} className="flex items-center justify-between gap-3 rounded-lg border p-3 text-sm"><span className="min-w-0 truncate font-medium">{String(record.name ?? record.id)}{slug==="inventory"&&"event_id" in record&&record.event_id&&<span className="block text-xs font-normal text-muted-foreground">{({nl:"Evenement",fr:"Événement",en:"Event",de:"Veranstaltung"} as const)[locale]}: {inventoryEvents?.error ? ({nl:"Evenementgegevens niet beschikbaar",fr:"Données événement indisponibles",en:"Event details unavailable",de:"Veranstaltungsdaten nicht verfügbar"} as const)[locale] : inventoryEventNames.get(record.event_id)??({nl:"Onbekend evenement",fr:"Événement inconnu",en:"Unknown event",de:"Unbekannte Veranstaltung"} as const)[locale]}</span>}</span><span className="shrink-0 text-xs text-muted-foreground">{slug==="inventory" ? `${({nl:"Ontbreekt",fr:"Manquant",en:"Missing",de:"Fehlt"} as const)[locale]}: ${"missing_quantity" in record ? record.missing_quantity ?? 0 : 0} · ${({nl:"Beschadigd",fr:"Endommagé",en:"Damaged",de:"Beschädigt"} as const)[locale]}: ${"damaged_quantity" in record ? record.damaged_quantity ?? 0 : 0}` : String("status" in record ? record.status ?? "—" : "—")}</span></div>)}</div>}
   </section>}
   {slug==="inventory"&&liveRecords&&!liveRecords.error&&<nav aria-label={({nl:"Inventarispagina's",fr:"Pages d’inventaire",en:"Inventory pages",de:"Inventarseiten"} as const)[locale]} className="flex flex-wrap items-center justify-between gap-3 rounded-xl border p-3 text-sm">
-   <span>{({nl:"Pagina",fr:"Page",en:"Page",de:"Seite"} as const)[locale]} {inventoryPage}{inventoryCount?.count!=null?` · ${inventoryCount.count} ${({nl:"materialen",fr:"articles",en:"items",de:"Artikel"} as const)[locale]}`:""}</span>
+   <span>{({nl:"Pagina",fr:"Page",en:"Page",de:"Seite"} as const)[locale]} {inventoryPage}{inventorySummary?` · ${inventorySummary.totalItems} ${({nl:"materialen",fr:"articles",en:"items",de:"Artikel"} as const)[locale]}`:""}</span>
    <div className="flex gap-2">
     {inventoryPage>1&&<Link prefetch={false} className="rounded-lg border px-3 py-2" href={`/portals/administration/modules/inventory?page=${inventoryPage-1}${selectedEvent?`&event=${encodeURIComponent(selectedEvent)}`:""}`}>{({nl:"Vorige",fr:"Précédente",en:"Previous",de:"Zurück"} as const)[locale]}</Link>}
-    {(inventoryCount?.count!=null?inventoryPage*inventoryPageSize<inventoryCount.count:(liveRecords.data?.length??0)===inventoryPageSize)&&<Link prefetch={false} className="rounded-lg border px-3 py-2" href={`/portals/administration/modules/inventory?page=${inventoryPage+1}${selectedEvent?`&event=${encodeURIComponent(selectedEvent)}`:""}`}>{({nl:"Volgende",fr:"Suivante",en:"Next",de:"Weiter"} as const)[locale]}</Link>}
+    {(inventorySummary?BigInt(inventoryPage*inventoryPageSize)<BigInt(inventorySummary.totalItems):(liveRecords.data?.length??0)===inventoryPageSize)&&<Link prefetch={false} className="rounded-lg border px-3 py-2" href={`/portals/administration/modules/inventory?page=${inventoryPage+1}${selectedEvent?`&event=${encodeURIComponent(selectedEvent)}`:""}`}>{({nl:"Volgende",fr:"Suivante",en:"Next",de:"Weiter"} as const)[locale]}</Link>}
    </div>
   </nav>}
  </main>

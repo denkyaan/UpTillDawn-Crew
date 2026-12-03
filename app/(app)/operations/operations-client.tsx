@@ -7,6 +7,7 @@ import { enqueue } from '@/lib/crew-queue'
 import { saveOperationsSnapshot } from '@/lib/crew-offline-snapshot'
 import { nlStatus } from '@/lib/ui-nl'
 import type { Tables,Database } from '@/types/crew-database'
+import {addDriverFix,driverDistanceKm,measuredDriverKm,startDriverMileage,type DriverMileage} from '@/lib/operations/driver-mileage'
 import { lateMinutes, noShowGraceMinutes } from '@/lib/no-show-policy'
 import {findOperationalAlertApproval,operationalAlertFollowup,operationalAlertPhase} from '@/lib/operations-alert-followup'
 import {activeUiLocale,LANGUAGE_APPLIED_EVENT,type SupportedUiLocale} from '@/lib/locale-preferences'
@@ -212,49 +213,62 @@ function DriverBackstageDashboard({rows}:{rows:DriverDashboard[]}){
 function DriverControls({s,busy,run,activeSessionId,activeDriving,summary,tasks,eventPoint}:{s:ReturnType<typeof createClient>;busy:boolean;run:(fn:()=>Promise<void>)=>Promise<void>;activeSessionId:string;activeDriving:DriverSession|null;summary:DriverSummary|null;tasks:DriverTask[];eventPoint:{latitude:number;longitude:number}|null}){
  const [l,setL]=useState<SupportedUiLocale>("nl")
  const [taskId,setTaskId]=useState(activeDriving?.task_id||tasks.find(t=>t.status!=="completed")?.task_id||"")
- const [trackedKm,setTrackedKm]=useState(0),[nearEvent,setNearEvent]=useState(false)
- const last=useRef<{lat:number;lon:number}|null>(null)
+ const [measured,setMeasured]=useState<{rideId:string; km:number|undefined}|null>(null)
+ const [nearEvent,setNearEvent]=useState<{rideId:string; value:boolean}|null>(null)
+ const tracking=useRef<DriverMileage|null>(null)
+ const rideId=activeDriving?.id
+ const latitude=eventPoint?.latitude,longitude=eventPoint?.longitude
  const selected=tasks.find(task=>task.task_id===taskId)
  const tx=(nl:string,en:string,fr:string,de:string)=>({nl,en,fr,de}[l])
  useEffect(()=>{const fn=()=>setL(activeUiLocale());fn();addEventListener(LANGUAGE_APPLIED_EVENT,fn);return()=>removeEventListener(LANGUAGE_APPLIED_EVENT,fn)},[])
+ const fix=(pos:GeolocationPosition)=>({latitude:pos.coords.latitude,longitude:pos.coords.longitude,accuracy:pos.coords.accuracy,timestamp:pos.timestamp})
  useEffect(()=>{
-  if(!activeDriving||!navigator.geolocation)return
+  if(!rideId||!navigator.geolocation)return
+  const stopTracking=()=>{
+   const current=tracking.current
+   if(current?.rideId!==rideId)return
+   tracking.current={...current,complete:false}
+   setMeasured({rideId,km:undefined})
+  }
+  let enabled=true
   const id=navigator.geolocation.watchPosition(pos=>{
-   const next={lat:pos.coords.latitude,lon:pos.coords.longitude},prev=last.current
-   if(prev&&pos.coords.accuracy<=100){
-    const r=6371,dLat=(next.lat-prev.lat)*Math.PI/180,dLon=(next.lon-prev.lon)*Math.PI/180
-    const a=Math.sin(dLat/2)**2+Math.cos(prev.lat*Math.PI/180)*Math.cos(next.lat*Math.PI/180)*Math.sin(dLon/2)**2
-    const km=2*r*Math.asin(Math.sqrt(a))
-    if(km<2)setTrackedKm(v=>v+km)
+   if(!enabled)return
+   const next=fix(pos),current=tracking.current
+   if(current?.rideId===rideId){
+    tracking.current=addDriverFix(current,next)
+    setMeasured({rideId,km:measuredDriverKm(tracking.current,rideId)})
    }
-   if(eventPoint){const dLat=(next.lat-eventPoint.latitude)*Math.PI/180,dLon=(next.lon-eventPoint.longitude)*Math.PI/180;const a=Math.sin(dLat/2)**2+Math.cos(next.lat*Math.PI/180)*Math.cos(eventPoint.latitude*Math.PI/180)*Math.sin(dLon/2)**2;setNearEvent(2*6371*Math.asin(Math.sqrt(a))<=0.1)}
-   last.current=next
-  },()=>{}, {enableHighAccuracy:true,maximumAge:5000,timeout:15000})
-  return()=>navigator.geolocation.clearWatch(id)
- },[activeDriving,eventPoint])
+   if(latitude!==undefined&&longitude!==undefined){
+    setNearEvent({rideId,value:driverDistanceKm(next,{latitude,longitude})<=0.1})
+   }
+  },()=>{if(enabled)stopTracking()}, {enableHighAccuracy:true,maximumAge:5000,timeout:15000})
+  return()=>{enabled=false;navigator.geolocation.clearWatch(id)}
+ },[rideId,latitude,longitude])
  const locate=()=>new Promise<GeolocationPosition>((resolve,reject)=>navigator.geolocation.getCurrentPosition(resolve,reject,{enableHighAccuracy:true,timeout:12000,maximumAge:0}))
  async function setStatus(status:string,eta?:string){if(!selected)return;const {error}=await s.rpc("upt_driver_set_trip_status",{p_task:selected.task_id,p_status:status,p_eta:eta});if(error)throw error}
  async function startDriving(){
   if(!selected)return
   const pos=await locate()
-  const {error}=await s.rpc("upt_start_driving",{p_work_session:activeSessionId,p_task:selected.task_id,p_latitude:pos.coords.latitude,p_longitude:pos.coords.longitude,p_expected_km:selected.expected_km??undefined})
+  const {data:startedRideId,error}=await s.rpc("upt_start_driving",{p_work_session:activeSessionId,p_task:selected.task_id,p_latitude:pos.coords.latitude,p_longitude:pos.coords.longitude,p_expected_km:selected.expected_km??undefined})
   if(error)throw error
+  if(startedRideId)tracking.current=startDriverMileage(startedRideId,fix(pos))
   await setStatus("driving")
  }
  async function stopDriving(){
   if(!activeDriving)return
   const pos=await locate()
-  const fallback=(activeDriving.expected_km||selected?.expected_km||0)*2
-  const actual=trackedKm>0.1?Math.round(trackedKm*100)/100:fallback||undefined
+  const current=tracking.current
+  const actual=current?.rideId===activeDriving.id?measuredDriverKm(addDriverFix(current,fix(pos)),activeDriving.id):undefined
   const {error}=await s.rpc("upt_stop_driving",{p_driver_session:activeDriving.id,p_latitude:pos.coords.latitude,p_longitude:pos.coords.longitude,p_actual_km:actual})
   if(error)throw error
+  tracking.current=null
   if(selected)await setStatus("completed")
  }
  async function returning(){if(selected)await setStatus("returning")}
  return <div className="space-y-3 rounded-xl border border-violet-500/50 bg-violet-500/5 p-4">
   <div><p className="font-black">DRIVER</p><p className="text-sm text-muted-foreground">{activeDriving?tx("Rijtijd actief · eventtijd staat automatisch stil.","Driving time active · event time is automatically paused.","Temps de conduite actif · le temps événement est automatiquement suspendu.","Fahrzeit aktiv · Eventzeit wird automatisch pausiert."):tx("Eventtijd actief.","Event time active.","Temps événement actif.","Eventzeit aktiv.")}</p></div>
-  {summary&&<div className="grid grid-cols-3 gap-2 text-center text-sm"><div className="rounded-lg border p-2"><b>{formatDigital(summary.event_seconds)}</b><br/>{tx("Event","Event","Événement","Event")}</div><div className="rounded-lg border p-2"><b>{formatDigital(summary.driving_seconds)}</b><br/>Driving</div><div className="rounded-lg border p-2"><b>{Number(summary.total_km||0).toFixed(1)} km</b><br/>{tx("Kilometers","Kilometres","Kilomètres","Kilometer")}</div></div>}
+  {summary&&<div className="grid grid-cols-3 gap-2 text-center text-sm"><div className="rounded-lg border p-2"><b>{formatDigital(summary.event_seconds)}</b><br/>{tx("Event","Event","Événement","Event")}</div><div className="rounded-lg border p-2"><b>{formatDigital(summary.driving_seconds)}</b><br/>Driving</div><div className="rounded-lg border p-2"><b>{Number(summary.total_km||0).toFixed(1)} km</b><br/>{tx("Geregistreerde km","Recorded km","Km enregistrés","Erfasste km")}</div></div>}
   {!activeDriving&&<><select value={taskId} onChange={e=>setTaskId(e.target.value)} className="w-full rounded-lg border bg-background p-3"><option value="">{tx("Rit selecteren","Select trip","Sélectionner le trajet","Fahrt auswählen")}</option>{tasks.filter(task=>task.status!=="completed").map(task=><option key={task.task_id} value={task.task_id}>{task.direction==="pickup"?tx("Ophalen","Pick up","Prendre en charge","Abholen"):tx("Afzetten","Drop off","Déposer","Absetzen")} · {task.passenger_name} · {new Date(task.scheduled_at).toLocaleTimeString([], {hour:"2-digit",minute:"2-digit"})}</option>)}</select>{selected&&<div className="rounded-lg border p-3 text-sm"><p className="font-bold">{selected.passenger_name}</p><a href={`tel:${selected.passenger_phone}`} className="underline">{selected.passenger_phone}</a><p>{selected.address}</p><p>{tx("Geschatte rijtijd","Estimated drive","Trajet estimé","Geschätzte Fahrzeit")}: {selected.estimated_drive_minutes??"—"} min · {selected.expected_km?.toFixed(1)??"—"} km</p><a target="_blank" rel="noreferrer" href={`https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(selected.address)}`} className="mt-2 inline-block rounded-lg border px-3 py-2 font-bold">{tx("NAVIGEREN","NAVIGATE","NAVIGUER","NAVIGIEREN")}</a></div>}<button disabled={busy||!taskId} onClick={()=>run(startDriving)} className="w-full rounded-xl bg-violet-600 p-4 font-black text-white disabled:opacity-50">START DRIVING</button></>}
-  {activeDriving&&selected&&<div className="grid gap-2">{nearEvent&&selected.status==="returning"&&<p role="alert" className="rounded-lg border border-amber-500/50 bg-amber-500/10 p-3 font-semibold">{tx("Je bent terug binnen de eventzone. Stop Driving wanneer je effectief bent aangekomen.","You are back inside the event zone. Stop Driving once you have actually arrived.","Vous êtes de retour dans la zone de l’événement. Arrêtez Driving lorsque vous êtes réellement arrivé.","Du bist wieder in der Eventzone. Stoppe Driving, sobald du tatsächlich angekommen bist.")}</p>}<p className="text-sm font-semibold">{tx("GPS-kilometers deze rit","GPS kilometres this trip","Kilomètres GPS de ce trajet","GPS-Kilometer dieser Fahrt")}: {trackedKm.toFixed(2)} km</p>{selected.status==="driving"&&<button disabled={busy} onClick={()=>run(()=>setStatus("at_passenger"))} className="w-full rounded-xl border p-3 font-bold">{tx("AANGEKOMEN BIJ PERSOON","ARRIVED AT PERSON","ARRIVÉ CHEZ LA PERSONNE","BEI PERSON ANGEKOMMEN")}</button>}{selected.status==="at_passenger"&&<button disabled={busy} onClick={()=>run(returning)} className="w-full rounded-xl border p-3 font-bold">{tx("TERUGRIT STARTEN","START RETURN TRIP","DÉMARRER LE RETOUR","RÜCKFAHRT STARTEN")}</button>}{selected.status==="returning"&&<button disabled={busy} onClick={()=>run(stopDriving)} className="w-full rounded-xl bg-violet-600 p-4 font-black text-white">{tx("STOP DRIVING · TERUG OP EVENT","STOP DRIVING · BACK AT EVENT","STOP DRIVING · RETOUR À L’ÉVÉNEMENT","STOP DRIVING · ZURÜCK AM EVENT")}</button>}</div>}
+  {activeDriving&&selected&&<div className="grid gap-2">{nearEvent?.rideId===rideId&&nearEvent?.value&&selected.status==="returning"&&<p role="alert" className="rounded-lg border border-amber-500/50 bg-amber-500/10 p-3 font-semibold">{tx("Je bent terug binnen de eventzone. Stop Driving wanneer je effectief bent aangekomen.","You are back inside the event zone. Stop Driving once you have actually arrived.","Vous êtes de retour dans la zone de l’événement. Arrêtez Driving lorsque vous êtes réellement arrivé.","Du bist wieder in der Eventzone. Stoppe Driving, sobald du tatsächlich angekommen bist.")}</p>}<p className="text-sm font-semibold">{tx("GPS-kilometers deze rit","GPS kilometres this trip","Kilomètres GPS de ce trajet","GPS-Kilometer dieser Fahrt")}: {measured?.rideId===rideId&&measured?.km!==undefined?measured.km.toFixed(2)+" km":tx("niet gemeten","not measured","non mesuré","nicht gemessen")}</p>{selected.status==="driving"&&<button disabled={busy} onClick={()=>run(()=>setStatus("at_passenger"))} className="w-full rounded-xl border p-3 font-bold">{tx("AANGEKOMEN BIJ PERSOON","ARRIVED AT PERSON","ARRIVÉ CHEZ LA PERSONNE","BEI PERSON ANGEKOMMEN")}</button>}{selected.status==="at_passenger"&&<button disabled={busy} onClick={()=>run(returning)} className="w-full rounded-xl border p-3 font-bold">{tx("TERUGRIT STARTEN","START RETURN TRIP","DÉMARRER LE RETOUR","RÜCKFAHRT STARTEN")}</button>}{selected.status==="returning"&&<button disabled={busy} onClick={()=>run(stopDriving)} className="w-full rounded-xl bg-violet-600 p-4 font-black text-white">{tx("STOP DRIVING · TERUG OP EVENT","STOP DRIVING · BACK AT EVENT","STOP DRIVING · RETOUR À L’ÉVÉNEMENT","STOP DRIVING · ZURÜCK AM EVENT")}</button>}</div>}
  </div>
 }

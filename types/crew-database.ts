@@ -6699,6 +6699,10 @@ export type Database = {
         Returns: Json
       }
       upt_administration_finance_summary: { Args: never; Returns: Json }
+      upt_administration_inventory_discrepancy_summary: {
+        Args: { p_event?: string }
+        Returns: Json
+      }
       upt_administration_payroll_export_readiness: {
         Args: { p_event: string }
         Returns: Json

@@ -538,7 +538,7 @@ begin
    if upt_private.emit_automation_notification(
      'responsible_ops_watch','handover-ready:'||v_row.id::text,v_row.incoming_responsible_id,
      'Werkplekoverdracht wacht op jou','Een klaargezette overdracht wacht nog op jouw acceptatie.',
-     '/operations','responsible_ops_watch',
+     '/operations?handover='||v_row.id::text||'#handover-'||v_row.id::text,'responsible_ops_watch',
      jsonb_build_object('type','handover','eventId',v_row.event_id,'workplaceId',v_row.workplace_id,'handoverId',v_row.id)
    ) then v_created:=v_created+1; end if;
  end loop;
