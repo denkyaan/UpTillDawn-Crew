@@ -4,12 +4,11 @@
 import assert from 'node:assert/strict'
 import {mkdir,writeFile} from 'node:fs/promises'
 import {chromium} from 'playwright'
+import {mainAuditRequestAllowed} from './main-audit-readonly-transport.mjs'
 import {administrationNavigationGroups,administrationRoute} from '../lib/administration/navigation.ts'
 
 const BASE='https://uptilldawn-main.uptilldawn.workers.dev'
 const published=process.argv.includes('--standalone-readonly')
-const qaDatabase='https://npbjrtiolqperdgljnhi.supabase.co'
-const safeAppPosts=new Set(['/api/auth/portal-login','/api/auth/admin-login','/api/migration/view-data'])
 const configUrl=process.env.E2E_MAIN_QA_BASE_URL
 const password=process.env.E2E_MAIN_QA_PASSWORD
 if(configUrl!==BASE||!password||password.length<24)
@@ -346,15 +345,8 @@ try{
    const locale=locales[(index+i)%locales.length]
    const context=await browser.newContext({locale,viewport,reducedMotion:'reduce',
     serviceWorkers:published?'block':undefined})
-   if(published)await context.route('**/*',route=>{
-    const request=route.request()
-    const {origin,pathname}=new URL(request.url())
-    const method=request.method()
-    const read=method==='GET'||method==='HEAD'||method==='OPTIONS'
-    const allowed=(origin===BASE&&(read||method==='POST'&&safeAppPosts.has(pathname)))||
-     (origin===qaDatabase&&read)
-    return allowed?route.continue():route.abort('blockedbyclient')
-   })
+   if(published)await context.route('**/*',route=>mainAuditRequestAllowed(route.request())
+    ?route.continue():route.abort('blockedbyclient'))
    const page=await context.newPage()
    let auditStage='login-navigation'
    const browserErrors=[]
