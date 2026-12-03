@@ -1,3 +1,4 @@
+import {readRoleMenuTarget,visibleRoleMenuReady} from './browser-qa-menu-readiness.mjs'
 // Seven real QA identities. Compare the original Main controls/headings and
 // expanded menus with the same source on Vite, in all four locales/devices.
 // No form submissions or production endpoints. Session material stays in RAM.
@@ -127,7 +128,15 @@ async function menus(a,b,label){
  for(let i=0;i<count;i++){
   const original=buttons.nth(i),candidate=b.locator(selector).nth(i)
   if(!await original.isEnabled()||!await candidate.isEnabled())continue
-  await Promise.all([original.click(),candidate.click()]);await Promise.all([a.waitForTimeout(100),b.waitForTimeout(100)])
+  const [mainTarget,candidateTarget]=await Promise.all([readRoleMenuTarget(original),readRoleMenuTarget(candidate)])
+  if(JSON.stringify(mainTarget)!==JSON.stringify(candidateTarget))throw Error('ORIGINAL_ROLE_MENU_CONTROL_MISMATCH '+label+' '+i)
+  await Promise.all([original.click(),candidate.click()])
+  if(mainTarget){
+   // Wait for the actual selected tab or expanded mobile panel independently
+   // on each version, then run the same full fingerprint comparison.
+   await Promise.all([a.waitForFunction(visibleRoleMenuReady,mainTarget,{timeout:3500}),
+    b.waitForFunction(visibleRoleMenuReady,candidateTarget,{timeout:3500})])
+  }else await Promise.all([a.waitForTimeout(100),b.waitForTimeout(100)])
   await compare(a,b,label+'-menu-'+i);menuComparisons++
   if(label==='head_admin-nl-desktop'&&(await original.innerText()).includes('AI')&&await candidate.getAttribute('aria-expanded')==='true'){
    await b.evaluate(()=>window.dispatchEvent(new Event('upt-source-refresh')))
