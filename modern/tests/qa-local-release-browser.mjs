@@ -6,7 +6,7 @@ import assert from 'node:assert/strict'
 import {spawn,execFileSync} from 'node:child_process'
 import {resolve} from 'node:path'
 import {runRolePool,verifyExactCoverage} from './qa-role-pool.mjs'
-import {extraStaticByRole,extraStaticAliases} from './qa-extra-static-route-cases.mjs'
+import {extraStaticByRole,expectedExtraStaticAlias} from './qa-extra-static-route-cases.mjs'
 import {withDeadline} from './qa-browser-deadline.mjs'
 import {mayRetryOwnerLookup} from './qa-login-recovery.mjs'
 import {mkdirSync,writeFileSync} from 'node:fs'
@@ -64,13 +64,19 @@ if(extendedStatic){
  assert.equal(new Set(additions).size,33)
  const baseline=new Set(cases.flatMap(role=>role.paths))
  assert.ok(additions.every(path=>!baseline.has(path)),'EXTRA_STATIC_MUST_NOT_DUPLICATE_ORIGINAL_COMPARISONS')
- for(const role of cases)role.paths.push(...(extraStaticByRole[role.role]??[]))
+ for(const role of cases){
+  const paths=extraStaticByRole[role.role]??[]
+  // No previous navigation may change the saved workspace for the explicit
+  // Head-root case. Ordinary staff/responsible login landings are independent.
+  if(paths.includes('/'))role.paths.unshift('/')
+  role.paths.push(...paths.filter(path=>path!=='/'))
+ }
 }
 
 const devices=[{name:'desktop',viewport:{width:1440,height:900}},{name:'mobile',viewport:{width:390,height:844},isMobile:true,hasTouch:true}]
 const locales=['nl','fr','en','de']
 const rows=[],failures=[],loginChecks=[],loginTransientAttempts=[],blockedRoutes=new Set(),readRouteFailures=new Set()
-const exactAliases={...(extendedStatic?extraStaticAliases:{}),'/shifts':'/workplaces','/admin/management':'/admin','/admin/health':'/admin','/portals/administration/overview':'/portals/administration'}
+const exactAliases={'/shifts':'/workplaces','/admin/management':'/admin','/admin/health':'/admin','/portals/administration/overview':'/portals/administration'}
 const expectedHidden={responsible:['/workplaces','/shifts','/briefings'],staff:['/briefings']}
 const maker={role:'maker',portal:'admin',email:'bot-16-maker@bots.uptilldawn.test',paths:[]}
 const allRoles=[...cases,maker]
@@ -210,8 +216,9 @@ async function compare(a,b,path,meta,attempt=0){
   await ready(a,meta.language)
   const finalPath=new URL(a.url()).pathname
   // Verify the exact original source aliases, never accept arbitrary redirects.
-  if(exactAliases[path]&&finalPath!==exactAliases[path])throw Error('UNEXPECTED_ROUTE_SOURCE_ALIAS')
-  if(finalPath!==path&&finalPath!==exactAliases[path]&&!(path==='/incidents'&&finalPath==='/events'))throw Error('UNEXPECTED_ROUTE_SOURCE')
+  const alias=exactAliases[path]??(extendedStatic?expectedExtraStaticAlias(meta.role,meta.kind,path):undefined)
+  if(alias&&finalPath!==alias)throw Error('UNEXPECTED_ROUTE_SOURCE_ALIAS')
+  if(finalPath!==path&&finalPath!==alias&&!(path==='/incidents'&&finalPath==='/events'))throw Error('UNEXPECTED_ROUTE_SOURCE')
   phase='candidate'
   const rb=await limit('CANDIDATE_NAVIGATION',()=>b.goto(candidate+path,{waitUntil:'domcontentloaded',timeout:15000}),16000)
   if(!rb||rb.status()>=400)throw Error('CANDIDATE_HTTP_'+rb?.status())
@@ -249,7 +256,7 @@ async function compare(a,b,path,meta,attempt=0){
   if(phase==='candidate-ready'||phase==='source-ready'){
    const page=phase==='candidate-ready'?b:a
    const flags=await limit('READINESS_DIAGNOSTICS',()=>page.evaluate(()=>({shell:!!document.querySelector('[data-app-shell-ready="true"]'),loading:!!document.querySelector('[data-route-loading="true"]'),error:!!document.querySelector('[data-app-error="true"]'),main:!!document.querySelector('main'),lang:document.documentElement.lang,fonts:document.fonts.status})),3000).catch(()=>null)
-   console.error('LOCAL_BROWSER_READINESS_DETAIL '+JSON.stringify({role:meta.role,path,device:meta.device,phase,flags}))
+   console.error('LOCAL_BROWSER_READINESS_DETAIL '+JSON.stringify({role:meta.role,path,actualPath:new URL(page.url()).pathname,device:meta.device,phase,flags}))
   }
   record({...meta,stage:phase},error)
  }

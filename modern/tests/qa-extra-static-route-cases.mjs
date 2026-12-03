@@ -21,10 +21,11 @@ export const extraStaticByRole={
  promotion:['/portals/promotion']
 }
 export const extraStaticAliases={
- '/':'/admin',
  '/admin/management/leadership':'/personnel',
  '/admin/release':'/admin',
  '/portals/administration/contacts':'/portals/administration/counterparties',
+ '/portals/administration/modules/contacts':'/portals/administration/counterparties',
+ '/portals/administration/sales':'/portals/administration',
  '/portals/roles':'/personnel'
 }
 export const uncoveredDynamicProtectedRoutes=[
@@ -33,3 +34,12 @@ export const uncoveredDynamicProtectedRoutes=[
  '/portals/administration/modules/artists/:id/agreement/signing-check/:versionId',
  '/portals/administration/modules/invoices/:id','/portals/administration/modules/invoices/:id/peppol'
 ]
+
+export function expectedExtraStaticAlias(role,kind,path){
+ if(kind!=='deep')return undefined
+ // Root preserves the signed fixture's workspace. The Head's fresh paired
+ // context starts with its Admin login preference, not the Administration
+ // workspace selected by an earlier scenario. Staff roots are not this case.
+ if(role==='head_admin'&&path==='/')return '/admin'
+ return Object.hasOwn(extraStaticAliases,path)?extraStaticAliases[path]:undefined
+}
