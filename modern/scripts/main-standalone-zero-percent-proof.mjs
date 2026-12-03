@@ -21,7 +21,7 @@ const exact=(d,list)=>uuid.test(d?.id??'')&&d.strategy==='percentage'&&d.version
  list.every(v=>d.versions.some(x=>x.version_id===v.version_id&&x.percentage===v.percentage))
 
 export async function proveMainZeroPercent({plan,receipt,fixture,account,token,runId,runAttempt,verifyMainHead,fetchImpl=fetch,
- comparison=inspectMainReadOnlyCloudComparison,verifySigned,retrySleep=ms=>new Promise(r=>setTimeout(r,ms)),now=Date.now()}={}){
+ comparison=inspectMainReadOnlyCloudComparison,verifySigned,diagnose=()=>{},restoredEvidence=()=>{},retrySleep=ms=>new Promise(r=>setTimeout(r,ms)),now=Date.now()}={}){
  const t=releaseTopology(),worker=t.mainExistingName,origin=t.mainOrigin
  check(sha1.test(plan?.validatedSha??'')&&plan.worker===worker&&plan.origin===origin&&plan.deploymentPlanOnly===true&&
   plan.allowCutover===false&&plan.productionTouched===false&&uuid.test(plan.legacy?.versionId??'')&&
@@ -90,10 +90,17 @@ export async function proveMainZeroPercent({plan,receipt,fixture,account,token,r
   check(uuid.test(ownId??'')&&ownId!==baseline.deploymentId,'CREATE_RESPONSE')
   const visible=await observeChange(baseline.deploymentId)
   check(visible?.id===ownId&&exact(visible,pair),'NO_EXACT_100_0_READBACK')
-  for(let n=0;n<3;n++){
-   try{proof=await comparison({plan,receipt,account,token,fetchImpl});break}catch(error){
-    if(n===2||error?.message!=='MAIN_CLOUD_PREVIEW_DIRECT_EDGE_NOT_SELECTED')throw error
-    await retrySleep(1200)
+  // Asset and Worker routing may briefly propagate independently. Retry
+  // only bounded edge observations of this exact owned 100/0 deployment.
+  // Never weaken the sha256 requirement or accept stale bytes.
+  const retries=[1200,2400,4800]
+  const transient=new Set(['MAIN_CLOUD_PREVIEW_DIRECT_EDGE_NOT_SELECTED','MAIN_CLOUD_PREVIEW_LOGIN_HTML_HASH','MAIN_CLOUD_PREVIEW_LOGIN_ASSET_HASH'])
+  for(let n=0;n<=retries.length;n++){
+   try{proof=await comparison({plan,receipt,account,token,fetchImpl,diagnose});break}catch(error){
+    if(n===retries.length||!transient.has(error?.message))throw error
+    const observed=await current()
+    check(observed?.id===ownId&&exact(observed,pair),'SPLIT_CHANGED_DURING_TEST')
+    await retrySleep(retries[n])
    }
   }
   check(proof?.normalTrafficStayedOnLegacy===true&&proof?.separateVersionSelected===true&&
@@ -122,6 +129,8 @@ export async function proveMainZeroPercent({plan,receipt,fixture,account,token,r
    restored=final.deploymentId
    reattached=true
    await previewFlags()
+   restoredEvidence({validatedSha:plan.validatedSha,runId,runAttempt,originalRemainingAt100:true,
+    versionId:prior,restoredDeploymentId:restored,restoredContentHash:final.scriptEtag,productionTouched:false})
   }else if(nowDeployment?.id!==baseline.deploymentId)throw Error('MAIN_ZERO_PERCENT_EXTERNAL_DEPLOYMENT_UNTOUCHED')
  }
  check(reattached&&proof,'NO_VERIFIED_RESTORE')
@@ -153,7 +162,10 @@ if(process.argv[1]===fileURLToPath(import.meta.url)){
   }
   try{
    outcome=await proveMainZeroPercent({plan,receipt,fixture,account:process.env.CLOUDFLARE_ACCOUNT_ID,token:process.env.CLOUDFLARE_API_TOKEN,
-   runId,runAttempt,verifySigned:signedSessions?.read,verifyMainHead:expected=>{
+   runId,runAttempt,verifySigned:signedSessions?.read,
+   diagnose:event=>console.log('MAIN_ZERO_EDGE_DIGEST '+JSON.stringify(event)),
+   restoredEvidence:event=>console.log('MAIN_ZERO_PERCENT_BASELINE_RESTORED '+JSON.stringify(event)),
+   verifyMainHead:expected=>{
     const ref=execFileSync('gh',['api','/repos/denkyaan/UpTillDawn-Crew/git/ref/heads/main','--jq','.object.sha'],{cwd:root,encoding:'utf8',timeout:12000}).trim()
     check(ref===expected,'MAIN_ADVANCED')
    }})

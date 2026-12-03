@@ -29,7 +29,17 @@ async function readAssetBytes(response,cap){
  return Buffer.concat(chunks,size)
 }
 
-export async function inspectMainReadOnlyCloudComparison({plan,receipt,account,token,fetchImpl=fetch}={}){
+export async function inspectMainReadOnlyCloudComparison({plan,receipt,account,token,fetchImpl=fetch,diagnose=()=>{}}={}){
+ function verifyAsset(response,bytes,expected,kind){
+  const found=sha256Bytes(bytes)
+  if(found===expected)return
+  const age=response.headers.get('age')??'',status=response.headers.get('cf-cache-status')??''
+  const value=kind==='LOGIN_HTML'?new TextDecoder().decode(bytes):''
+  diagnose({kind,expected,found,bytes:bytes.length,status:response.status,edgeAge:/^\d{1,9}$/.test(age)?Number(age):null,
+   cacheStatus:/^[A-Z_]{1,24}$/.test(status)?status:null,
+   candidateShell:value.includes('id="root"'),legacyShell:value.includes('/_next/')})
+  throw Error('MAIN_CLOUD_PREVIEW_'+kind+'_HASH')
+ }
  const topology=releaseTopology(),worker=topology.mainExistingName,origin=topology.mainOrigin
  check(plan?.worker===worker&&plan.origin===origin&&plan.deploymentPlanOnly===true&&
   plan.allowCutover===false&&plan.productionTouched===false&&sha1.test(plan.validatedSha??'')&&
@@ -76,7 +86,7 @@ export async function inspectMainReadOnlyCloudComparison({plan,receipt,account,t
   'PREVIEW_BINDINGS_NOT_READ_ONLY')
  const override={'Cloudflare-Workers-Version-Overrides':worker+'="'+id+'"'}
  const get=(path,chosen=false)=>fetchImpl(origin+path,{method:'GET',redirect:'error',cache:'no-store',
-  signal:AbortSignal.timeout(8000),headers:chosen?override:{}})
+  signal:AbortSignal.timeout(8000),headers:chosen?{...override,'Cache-Control':'no-cache, no-store, max-age=0'}:{}})
  // Control-plane credentials are never forwarded to the public Main host.
  const baseline=await get('/api/v1/health')
  check([200,404].includes(baseline.status)&&baseline.headers.get('x-uptilldawn-auth-protocol')!=='native-direct-v1','DEFAULT_EDGE_NOT_LEGACY')
@@ -89,7 +99,7 @@ export async function inspectMainReadOnlyCloudComparison({plan,receipt,account,t
  const login=await get('/login',true)
  check(login.status===200&&(login.headers.get('content-type')??'').includes('text/html'),'LOGIN_DOCUMENT')
  const markup=await readAssetBytes(login,524288)
- check(sha256Bytes(markup)===files.get('index.html'),'LOGIN_HTML_HASH')
+ verifyAsset(login,markup,files.get('index.html'),'LOGIN_HTML')
  const mark=new TextDecoder().decode(markup)
  check(mark.includes('id="root"'),'LOGIN_SPA_SHELL')
  const assets=[...new Set(Array.from(mark.matchAll(/(?:src|href)="(\/assets\/[a-zA-Z0-9._-]+\.(?:js|css))"/g),m=>m[1]))]
@@ -100,7 +110,7 @@ export async function inspectMainReadOnlyCloudComparison({plan,receipt,account,t
   const downloaded=await get(asset,true)
   const type=downloaded.headers.get('content-type')??''
   check(downloaded.status===200&&(asset.endsWith('.css')?/^text\/css\b/:/(?:javascript|ecmascript)\b/).test(type),'LOGIN_ASSET_STATUS')
-  check(sha256Bytes(await readAssetBytes(downloaded,4*1024*1024))===checksum,'LOGIN_ASSET_HASH')
+  verifyAsset(downloaded,await readAssetBytes(downloaded,4*1024*1024),checksum,'LOGIN_ASSET')
  }
  const anonymous=await get('/api/v1/session',true)
  check(anonymous.status===401&&(await anonymous.json()).error==='authentication_required','ANONYMOUS_SESSION_ACCEPTED')
