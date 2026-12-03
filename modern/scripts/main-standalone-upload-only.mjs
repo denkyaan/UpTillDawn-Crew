@@ -144,7 +144,9 @@ if(process.argv[1]===fileURLToPath(import.meta.url)){
   mkdirSync(evidence,{recursive:true})
   writeFileSync(resolve(evidence,'upload-receipt.json'),JSON.stringify(result,null,2)+'\n',{mode:0o600})
   writeFileSync(resolve(evidence,'plan.json'),JSON.stringify(plan,null,2)+'\n',{mode:0o600})
-  console.log('MAIN_INACTIVE_VERSION_UPLOADED '+JSON.stringify(result))
+  if(process.env.UPT_MAIN_INACTIVE_REDACTED==='1')
+   console.log('MAIN_INACTIVE_VERSION_UPLOADED '+JSON.stringify({validatedSha:result.validatedSha,versionUploaded:true,attached:false,trafficChanged:false}))
+  else console.log('MAIN_INACTIVE_VERSION_UPLOADED '+JSON.stringify(result))
  }catch(error){
   console.error(typeof error?.message==='string'&&/^(MAIN_(INACTIVE_UPLOAD|ROLLBACK|READ_ONLY_PLAN)_[A-Z0-9_]+|REHEARSAL_BUILD_SCOPE_MISMATCH)$/.test(error.message)?error.message:'MAIN_INACTIVE_UPLOAD_UNAVAILABLE')
   process.exitCode=1
