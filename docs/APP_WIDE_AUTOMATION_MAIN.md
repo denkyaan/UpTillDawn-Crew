@@ -7,10 +7,10 @@ bewijs dat een actie op de huidige Main volgens planning loopt.
 | Werkstroom | Al aanwezig in broncode | Volgende concrete verbetering en grens |
 |---|---|---|
 | Registratie, rollen en twee rollen per account | Verificatie, wachtrij voor goedkeuring, reminders | Alleen geverifieerde en nog open aanvragen signaleren; geen automatische goedkeuring of rolwijziging. |
-| Admin: beschikbaarheid, planning en eventafsluiting | Bezettingscontrole, readiness en signaal wanneer afsluiten mogelijk is | Maak bij een afzegging een voorstel uit bevestigde beschikbaarheid, werkplekvoorkeur en overlap; admin beslist over definitieve toewijzing en afsluiting. |
+| Admin: beschikbaarheid, planning en eventafsluiting | Bezettingscontrole, bestaande wachtrij/vervanging, planningsvoorstellen, readiness en signaal wanneer afsluiten mogelijk is | Versterk de bestaande voorstellen: geen geblokkeerde kandidaten, respecteer wachtrij en voorkeur binnen de geldende prioriteit. Geen nieuwe automatische toewijzingsroute. |
 | Verantwoordelijke, briefings, incidenten en inventaris | Afgebakende taak-/incidentopvolging, checklist en overdracht | Koppel open uitzonderingen aan de bestaande werkplekoverdracht met een eigenaar; geen zelf afgevinkte checklist of automatisch opgelost incident. |
 | Personeel, QR, chauffeur, pauzes en uren | Afgebakende QR-acties, shiftherinneringen, pauze/no-show, ritreminders | Bied een ontbrekende registratie als uitzondering aan met de bekende tijdstempels. Geen locatie, gewerkte tijd of correctie verzinnen. |
-| Uren naar Administratie | Ingediende/afgekeurde/goedgekeurde staten en export van goedgekeurde uren | Maak ontbrekende, geblokkeerde en exportklare uren zichtbaar per event in de bestaande werkvoorraad. Goedkeuren, vergrendelen en betalen blijven afzonderlijke acties. |
+| Uren naar Administratie | Ingediende/afgekeurde/goedgekeurde staten, intakebericht en export van goedgekeurde uren | Maak ontbrekende, geblokkeerde en exportklare uren zichtbaar per event in de bestaande werkvoorraad. Goedkeuren, vergrendelen en betalen blijven afzonderlijke acties. |
 | Promotie, chat en bewijs | Meldingen bij toewijzing/wijziging; geverifieerd bewijs kan taak afronden; vertaling en leesstatus | Licht alleen werkelijk open opvolging uit. Geen social post publiceren, geen bewijs afleiden zonder review, geen dubbele herinnering. |
 | Administratie: boekhouding, documenten, contracten, voorraad en deadlines | Deadlines, document-/reconciliatiehulpmiddelen en werkvoorraad | Zet herkenning en matching om in controleerbare voorstellen. Geen factuur versturen, betaalopdracht uitvoeren, contract tekenen of definitief boeken. |
 | Scan, ticketing, merch, bar, tokens en bank | Interne QR-routes en reconciliatie; aparte providerconfiguratie | Automatiseer lokale validatie, herhaalscans en uitzonderingen. Geen echte leverancier, betaling of RFID-actie testen of aansturen zonder aparte opdracht. |
@@ -36,3 +36,10 @@ regel. De aparte jobs voor personeel, verantwoordelijkheden, administratie en
 andere functies blijven bestaan en mogen niet als geslaagd gelden omdat een
 andere job draaide. Geen wijzigingen aan rollen, levertijden, externe
 integraties, definitieve goedkeuringen, of de productiedatabase.
+
+Dezelfde bundel corrigeert de bestaande planningsvoorstellen: geblokkeerde
+accounts vallen af, al toegelaten leden worden eerst beoordeeld, en nieuwe
+deelnemers worden niet vóór oudere wachtenden voorgesteld. De voorkeur telt
+binnen de toegelaten groep. De bestaande automatische urenmelding opent nu
+direct de ingediende uren voor het juiste event, met de bestaande toegangsgrens.
+Geen betaal-, goedkeur- of toewijzingsactie wordt toegevoegd.

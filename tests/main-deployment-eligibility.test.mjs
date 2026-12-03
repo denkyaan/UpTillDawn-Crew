@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {readFileSync,mkdtempSync,writeFileSync,rmSync} from 'node:fs'
+import {existsSync,readFileSync,mkdtempSync,writeFileSync,rmSync} from 'node:fs'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import {spawnSync} from 'node:child_process'
@@ -15,6 +15,11 @@ assert.ok(run,'Deployment eligibility shell missing')
 const current='a'.repeat(40),older='b'.repeat(40)
 for(const scenario of [
  {name:'successful current push deploys',sha:current,result:'success',eligible:'true',exit:0},
+ {name:'ordinary standalone Main cannot recreate the retired Worker',sha:current,result:'success',eligible:'false',standalone:true,exit:0},
+ {name:'explicit standalone audit prefix enables read-only post-publish QA',sha:current,result:'success',eligible:'false',standalone:true,publishedAudit:true,commitMessage:'[main-audit-standalone] audit exact Main',exit:0},
+ {name:'standalone audit mentioned in prose is not an opt-in',sha:current,result:'success',eligible:'false',standalone:true,commitMessage:'docs: explain [main-audit-standalone]',exit:0},
+ {name:'failed folder lookup cannot fall back to publishing the retired Worker',sha:current,result:'success',listingError:true,eligible:'false',exit:1},
+ {name:'malformed folder lookup cannot fall back to publishing the retired Worker',sha:current,result:'success',listing:'not JSON',eligible:'false',exit:1},
  {name:'successful current push with explicit QA marker deploys and enables isolated QA',sha:current,result:'success',eligible:'true',qa:'true',commitMessage:'test(main): authorized QA [main-qa-e2e]',exit:0},
  {name:'successful current push with explicit modern release marker runs full parity',sha:current,result:'success',eligible:'true',modernQa:'true',commitMessage:'[modern-main-full-qa] test(main): cutover parity',exit:0},
  {name:'successful current push with both QA markers requests both QA gates',sha:current,result:'success',eligible:'true',qa:'true',modernQa:'true',commitMessage:'[modern-main-full-qa] test(main): complete QA [main-qa-e2e]',exit:0},
@@ -45,12 +50,23 @@ for(const scenario of [
 ])test('main eligibility: '+scenario.name,()=>{
  const dir=mkdtempSync(join(tmpdir(),'upt-main-eligibility-'))
  try{
-  writeFileSync(join(dir,'gh'),'#!/bin/bash\nif [[ "$*" == *".commit.message"* ]]; then printf \'%s\n\' "$CURRENT_MAIN_COMMIT_MESSAGE"; else printf \'%s\n\' "$CURRENT_MAIN_SHA"; fi\n',{mode:0o700})
+  writeFileSync(join(dir,'gh'),`#!/bin/bash
+if [[ "$*" == *"/contents/modern?"* ]]; then
+  [[ "$FAKE_LIST_ERROR" != '1' ]] || exit 78
+  printf '%s\n' "$FAKE_LIST"
+elif [[ "$*" == *".commit.message"* ]]; then
+  printf '%s\n' "$CURRENT_MAIN_COMMIT_MESSAGE"
+else
+  printf '%s\n' "$CURRENT_MAIN_SHA"
+fi
+`,{mode:0o700})
   const output=join(dir,'output')
-  const result=spawnSync('/bin/bash',['-euo','pipefail','-c',run],{encoding:'utf8',env:{...process.env,PATH:dir+':'+process.env.PATH,REPO:'test/repository',CURRENT_MAIN_SHA:current,CURRENT_MAIN_COMMIT_MESSAGE:scenario.commitMessage??'',SOURCE_SHA:scenario.sha,SOURCE_RESULT:scenario.result,SOURCE_EVENT:scenario.event??'push',SOURCE_BRANCH:scenario.branch??'main',GITHUB_OUTPUT:output}})
+  const result=spawnSync('/bin/bash',['-euo','pipefail','-c',run],{encoding:'utf8',env:{...process.env,PATH:dir+':'+process.env.PATH,REPO:'test/repository',CURRENT_MAIN_SHA:current,CURRENT_MAIN_COMMIT_MESSAGE:scenario.commitMessage??'',FAKE_LIST_ERROR:scenario.listingError?'1':'0',FAKE_LIST:scenario.listing??(scenario.standalone?'[{"name":"main-standalone.enabled","type":"file"}]':'[]'),SOURCE_SHA:scenario.sha,SOURCE_RESULT:scenario.result,SOURCE_EVENT:scenario.event??'push',SOURCE_BRANCH:scenario.branch??'main',GITHUB_OUTPUT:output}})
   assert.ifError(result.error)
   assert.equal(result.status,scenario.exit,result.stdout+result.stderr)
   const expected='eligible='+scenario.eligible+(scenario.eligible==='true'?'\nqa_eligible='+(scenario.qa??'false')+'\nmodern_inactive_upload_eligible='+(scenario.inactiveUpload??'false')+(scenario.zeroProof?'\nmodern_zero_proof_eligible=true':'')+(scenario.signedProof?'\nmodern_signed_zero_eligible=true':'')+'\nnative_admin_qa_eligible='+(scenario.nativeQa??'false')+'\nmodern_qa_eligible='+(scenario.modernQa??'false'):'')
-  assert.equal(readFileSync(output,'utf8').trim(),expected)
+  const actual=existsSync(output)?readFileSync(output,'utf8').trim():''
+  if(scenario.listingError||scenario.listing){assert.doesNotMatch(actual,/eligible=true/);return}
+  assert.equal(actual,expected+(scenario.standalone?'\nstandalone_eligible=true':'')+(scenario.publishedAudit?'\npublished_standalone_audit=true':''))
  }finally{rmSync(dir,{recursive:true,force:true})}
 })

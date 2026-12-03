@@ -41,6 +41,7 @@ export function WeeztixScannerPanel({eventName,eventId,workplaceId,canManage=fal
  const frame=useRef<number|null>(null)
  const lastDecode=useRef(0)
  const lastAttempt=useRef<{barcode:string;at:number}>({barcode:"",at:0})
+ const lastCameraCode=useRef("")
  const busy=useRef(false)
  const decoder=useRef<QRReader|null>(null)
  const mounted=useRef(true)
@@ -59,15 +60,17 @@ export function WeeztixScannerPanel({eventName,eventId,workplaceId,canManage=fal
   if(lastAttempt.current.barcode===code&&Date.now()-lastAttempt.current.at<3500)return
   lastAttempt.current={barcode:code,at:Date.now()}
   busy.current=true;setSending(true);setResult(null)
+  const controller=new AbortController()
+  const deadline=setTimeout(()=>controller.abort(),12000)
   try{
-   const res=await fetch("/api/weeztix/scan",{method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json"},body:JSON.stringify({eventId,workplaceId,barcode:code}),cache:"no-store"})
+   const res=await fetch("/api/weeztix/scan",{method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json"},body:JSON.stringify({eventId,workplaceId,barcode:code}),cache:"no-store",signal:controller.signal})
    const payload:unknown=await res.json().catch(()=>null)
    const data=payload&&typeof payload==="object"&&"code" in payload?payload as {code?:string;ok?:boolean}:null
    if(!mounted.current)return
    setResult({ok:res.ok&&data?.code==="admitted"&&data?.ok===true,code:data?.code||"provider_unavailable"})
    setBarcode("")
   }catch{if(mounted.current)setResult({ok:false,code:"provider_unavailable"})}
-  finally{busy.current=false;if(mounted.current)setSending(false)}
+  finally{clearTimeout(deadline);busy.current=false;if(mounted.current)setSending(false)}
  },[eventId,workplaceId])
  const tick=useCallback(()=>{
   function nextFrame(){
@@ -85,12 +88,21 @@ export function WeeztixScannerPanel({eventName,eventId,workplaceId,canManage=fal
    ctx.drawImage(v,0,0,width,height)
    const pixels=ctx.getImageData(0,0,width,height)
    const detected=qr(pixels.data,width,height,{inversionAttempts:"attemptBoth"})
-   if(detected?.data)void send(detected.data)
+   const code=detected?.data.trim()
+   if(!code||code===lastCameraCode.current)return
+   if(!validWeeztixBarcode(code)){
+    setResult({ok:false,code:"invalid_request"});return
+   }
+   // Holding the same ticket in frame is not an instruction to re-submit.
+   // Preserve the latch across missed frames and provider failures.
+   lastCameraCode.current=code
+   void send(code)
   }
   nextFrame()
  },[send])
  async function start(){
   if(cameraLoading||cameraActive)return
+  lastCameraCode.current=""
   setCameraLoading(true);setCameraProblem(false);setResult(null)
   try{
    decoder.current=await loadQrDecoder()

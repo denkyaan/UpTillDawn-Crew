@@ -39,12 +39,16 @@ test("production CI has no blanket push trigger",()=>{
  assert.doesNotMatch(productionCi,/\n\s+push:/)
 })
 
-test("Main CI is always fast; full isolated validation is exclusive to explicitly dispatched CI production",()=>{
+test("Routine Main push CI stays fast; isolated release QA is opt-in",()=>{
  assert.doesNotMatch(mainCi,/full-validation:/)
  assert.doesNotMatch(mainCi,/browser-acceptance:/)
  assert.doesNotMatch(mainCi,/uses: \.\/\.github\/workflows\/ci\.yml/)
  assert.doesNotMatch(mainCi,/\[full-ci\]|\[qa-main\]|\[release-production\]/)
- assert.match(mainCi,/jobs:\s*\n  fast:/)
+ assert.match(mainCi,/^  fast:\s*$/m)
+ const isolated=mainCi.split('\n  phase-two-three-local-acceptance:\n')[1]?.split('\n  release-production:')[0]
+ assert.ok(isolated)
+ assert.match(isolated,/github.event_name == 'pull_request' && startsWith\(github.head_ref, 'migration\/phase-2-3-'\)/)
+ assert.match(isolated,/github.event.pull_request.head.repo.full_name == github.repository/)
  assert.match(mainCi,/name: Parallel lint, typecheck and unit tests/)
  assert.match(mainCi,/npm audit --omit=dev --audit-level=high/)
  assert.match(productionCi,/workflow_dispatch:/)

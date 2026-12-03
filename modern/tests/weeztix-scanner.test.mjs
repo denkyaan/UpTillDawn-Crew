@@ -5,6 +5,7 @@ import app from "../src/api/worker.ts"
 import {scannerReady,scannerOrigin,validScanRequest,tokenResponse,scanWeeztix} from "../src/api/weeztix-scan.ts"
 import {sealOAuthToken} from "../src/api/provider-oauth.ts"
 import {isEntranceWorkplace,validWeeztixBarcode,scanCopy,scanNotice} from "../src/shared/weeztix-scan.ts"
+import {MAIN_ORIGIN,MAIN_QA_DATABASE,PRODUCTION_ORIGIN,PRODUCTION_DATABASE} from "../src/api/runtime-scope.ts"
 import {languages} from "../src/shared/i18n.ts"
 const origin="https://modern-candidate.invalid"
 const uid="11111111-1111-4111-8111-111111111111"
@@ -22,6 +23,24 @@ test("scanner authorization and URL scope default to off, exact HTTPS only",()=>
  assert.equal(scannerOrigin(env,"https://attacker.invalid/x"),null)
  assert.equal(scannerOrigin({...env,UPT_SCANNER_ORIGIN:"http://modern-candidate.invalid"},origin+"/x"),null)
  assert.equal(scannerOrigin({...env,UPT_SCANNER_ORIGIN:origin+"/redirect"},origin+"/x"),null)
+})
+test("writable standalone Main may omit the scanner-specific origin",()=>{
+ const main={UPT_MIGRATION_RUNTIME_TARGET:"main-standalone",SUPABASE_URL:MAIN_QA_DATABASE,
+  UPT_MIGRATION_NATIVE_AUTH_ENABLED:"true",UPT_MIGRATION_SCANNING_ENABLED:"true",
+  UPT_INTEGRATION_ENCRYPTION_KEY:key}
+ const url=MAIN_ORIGIN+"/api/weeztix/scan"
+ assert.equal(scannerOrigin(main,url),MAIN_ORIGIN)
+ assert.equal(scannerReady(main,url),true)
+ assert.equal(scannerReady({...main,UPT_MIGRATION_SCANNING_ENABLED:"false"},url),false)
+ assert.equal(scannerReady({...main,UPT_INTEGRATION_ENCRYPTION_KEY:undefined},url),false)
+ assert.equal(scannerOrigin(main,PRODUCTION_ORIGIN+"/api/weeztix/scan"),null)
+ for(const overrides of [
+  {SUPABASE_URL:PRODUCTION_DATABASE},{UPT_MIGRATION_NATIVE_AUTH_ENABLED:"false"},
+  {MAIN_AUTH_RUNTIME:{}},{UPT_SCANNER_ORIGIN:""},{UPT_SCANNER_ORIGIN:MAIN_ORIGIN+"/path"},
+  {UPT_SCANNER_ORIGIN:PRODUCTION_ORIGIN}
+ ])assert.equal(scannerOrigin({...main,...overrides},url),null)
+ const production={...main,UPT_MIGRATION_RUNTIME_TARGET:"production-standalone",SUPABASE_URL:PRODUCTION_DATABASE}
+ assert.equal(scannerOrigin(production,PRODUCTION_ORIGIN+"/api/weeztix/scan"),null)
 })
 test("strict QR/entrance scope does not mistake arbitrary QR or payment posts for tickets",()=>{
  for(const name of ["Inkom","Ticket scan","Entrance / Guestlist","Ticketcontrole","contrôle des billets"]){
