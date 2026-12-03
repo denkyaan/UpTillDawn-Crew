@@ -43,3 +43,14 @@ test('native Chromium CORS is only used for read requests to exact Main QA with 
  assert.equal(allow(MAIN_QA_DATABASE+'/rest/v1/profiles','GET',{headers:new Headers({Origin:MAIN_ORIGIN,Cookie:'app=not-forwarded'})}),false)
  assert.equal(allow(MAIN_QA_DATABASE+'/rest/v1/profiles','GET',{redirected:true}),false)
 })
+
+test('private browser reload requests require a fresh real document, not a 304 cache hit',async()=>{
+ const request=new Request(MAIN_ORIGIN+'/',{headers:{'Sec-Fetch-Dest':'document','If-None-Match':'"stale"',Cookie:'only=private'}})
+ const r=await forwardHostedBrowserRequest(request,{privateApp:{fetch:async req=>{
+  assert.equal(req.headers.get('if-none-match'),null)
+  assert.equal(req.headers.get('cookie'),'only=private')
+  return new Response('<html></html>',{headers:{'Content-Type':'text/html','Cache-Control':'max-age=600'}})
+ }}})
+ assert.equal(r.status,200)
+ assert.equal(r.headers['cache-control'],'no-store')
+})

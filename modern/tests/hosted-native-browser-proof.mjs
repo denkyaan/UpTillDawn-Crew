@@ -136,15 +136,14 @@ export async function inspectHostedStaffBrowser({browser,privateApp,run,attempt,
   documentStatus=null;assetFailed=false;sessionStatus=null;clientContext=null;clientContextFailed=false
   const beforeReload=await step('REFRESH_DOCUMENT_CLOCK',()=>page.evaluate(()=>performance.timeOrigin))
   check(Number.isFinite(beforeReload),'REFRESH_DOCUMENT_CLOCK')
-  // Playwright's remote reload RPC did not resolve on the synthetic Main
-  // binding. Ask Chromium's document to reload itself and prove the same
-  // navigation independently (new real document, HTTP 200, same URL).
-  const [refreshedDocument]=await step('REFRESH_NAVIGATION',()=>Promise.all([
-   page.waitForResponse(r=>r.request().isNavigationRequest()&&r.url()===destination.href,{timeout:15000}),
-   step('REFRESH_BROWSER_COMMAND',()=>page.evaluate(()=>{window.setTimeout(()=>window.location.reload(),50)}))
-  ]))
-  check(refreshedDocument?.status()===200,'REFRESH_DOCUMENT_HTTP')
-  await step('REFRESH_NEW_DOCUMENT',()=>page.waitForFunction(oldTime=>performance.timeOrigin>oldTime,beforeReload,{timeout:12000}))
+  // The remote Playwright response event can miss a Context-routed
+  // document. Check the actual binding response (recorded by the router),
+  // Chromium's independent document clock, and the same authenticated UI.
+  await step('REFRESH_BROWSER_COMMAND',()=>page.evaluate(()=>{
+   setTimeout(()=>window.location.reload(),50)
+  }))
+  await step('REFRESH_NEW_DOCUMENT',()=>page.waitForFunction(previous=>performance.timeOrigin>previous,beforeReload,{timeout:15000}))
+  check(documentStatus===200,'REFRESH_DOCUMENT_HTTP')
   check(validateCookies(await authCookies()),'REFRESH_COOKIE_MISSING')
   await waitForSignedShell('REFRESH_')
   const refreshed=new URL(page.url())

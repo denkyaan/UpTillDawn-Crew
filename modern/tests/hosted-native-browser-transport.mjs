@@ -25,6 +25,11 @@ export async function forwardHostedBrowserRequest(request,{privateApp,fetchQa=fe
  const destination=hostedBrowserRoute(request.url,request.method)
  if(destination==='deny')return null
  const headers=new Headers(request.headers)
+ // Chromium disables its ordinary HTTP cache during routing. Do not ask a
+ // private asset binding to supply a 304 with no browser cache to join it to.
+ const freshDocument=destination==='private-app'&&request.method==='GET'&&
+  (headers.get('sec-fetch-dest')==='document'||headers.get('sec-fetch-mode')==='navigate')
+ if(freshDocument)for(const name of ['if-none-match','if-modified-since','if-match','if-unmodified-since','if-range'])headers.delete(name)
  // The browser's app authentication cookie is only sent into the private
  // binding, never along to the external QA data transport.
  if(destination==='main-qa-read')headers.delete('cookie')
@@ -45,6 +50,7 @@ export async function forwardHostedBrowserRequest(request,{privateApp,fetchQa=fe
  check(!cookies.some(line=>/;\s*domain=/i.test(line)),'COOKIE_DOMAIN')
  const clampedHeaders=Object.fromEntries(result.headers)
  for(const name of ['set-cookie','content-encoding','content-length','transfer-encoding','connection'])delete clampedHeaders[name]
+ if(freshDocument)clampedHeaders['cache-control']='no-store'
  if(cookies.length&&destination==='private-app')clampedHeaders['set-cookie']=cookies.join('\n')
  return {status:result.status,headers:clampedHeaders,body:Buffer.from(await result.arrayBuffer())}
 }

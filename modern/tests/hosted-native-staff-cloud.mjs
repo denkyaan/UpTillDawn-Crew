@@ -175,11 +175,18 @@ try{
    check(def?.script_name===runner&&def.class_name===className,'WORKFLOW_REGISTRATION')
    step='instance'
    check((await statuses(wf+'/instances','POST',{instance_id:'staff-proof'}))?.id==='staff-proof','INSTANCE')
-   for(let i=0;i<(browserMode?50:36);i++){
+   for(let i=0;i<(browserMode?61:36);i++){
     const current=await statuses(inst)
     if(current?.status==='complete'){
      check(typeof current.output==='string'&&current.output.length<=1024,'EVIDENCE_SHAPE')
      let value=JSON.parse(current.output);if(typeof value==='string')value=JSON.parse(value)
+     if(browserMode&&value?.devices){
+      for(const device of ['DESKTOP','MOBILE']){
+       const verdict=value.devices[device]
+       if(verdict==='PASS'||/^HOSTED_NATIVE_BROWSER_[A-Z_]{1,60}$/.test(verdict??''))
+        console.log('MAIN_PRIVATE_BROWSER_DEVICE '+device+' '+verdict)
+      }
+     }
      if(typeof value?.failure==='string'&&/^HOSTED_NATIVE_(?:STAFF|DRAFT|RECOVERY|BROWSER)_[A-Z_]{1,60}$/.test(value.failure))throw Error(value.failure)
      check(Object.keys(value??{}).length===keys.length&&keys.every(key=>value[key]===true),'EVIDENCE')
      passed=true;break
