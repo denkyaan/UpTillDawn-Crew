@@ -6,11 +6,12 @@ import {allowHostedBrowserNativeRead,forwardHostedBrowserRequest,hostedBrowserRo
 
 const keyPrefix='sb-'+new URL(MAIN_QA_DATABASE).hostname.split('.')[0]+'-auth-token'
 const check=(x,tag)=>{if(!x)throw Error('HOSTED_NATIVE_BROWSER_'+tag)}
-export async function inspectHostedStaffBrowser({browser,privateApp,run,attempt,id,password,readIssuedToken,mobile=false,runnerReload=false,portal='staff'}){
+export async function inspectHostedStaffBrowser({browser,privateApp,run,attempt,id,password,readIssuedToken,mobile=false,runnerReload=false,portal='staff',afterSignedBrowser}){
  const spec=standalonePortal(portal)
  const email=hostedStaffFixtureEmail(run,attempt,portal)
  check(typeof password==='string'&&password.length>=32&&typeof readIssuedToken==='function'&&
   typeof id==='string'&&/^[-0-9a-f]{36}$/i.test(id),'FIXTURE')
+ check(afterSignedBrowser===undefined||typeof afterSignedBrowser==='function'&&runnerReload&&portal==='staff'&&!mobile,'EXTRA_SCOPE')
  const context=await step('CONTEXT',()=>browser.newContext({locale:'nl-BE',serviceWorkers:'block',
   viewport:mobile?{width:390,height:844}:{width:1440,height:900},isMobile:mobile,hasTouch:mobile}))
  let dispatchErrors=0,browserErrors=0,privateReads=0
@@ -135,6 +136,7 @@ export async function inspectHostedStaffBrowser({browser,privateApp,run,attempt,
    check(session.status===200,'SESSION_STATUS')
    const actor=await step('ACTOR',()=>session.json())
    check(actor?.id===id&&actor.role===spec.dbRole&&actor.effectiveRole==='staff'&&actor.owner===false,'EXACT_ACTOR')
+   return token
   }
   await verifyCurrentStaff(preNavigationCookies)
   const shell=page.locator('[data-app-shell-ready="true"]')
@@ -181,7 +183,8 @@ export async function inspectHostedStaffBrowser({browser,privateApp,run,attempt,
   check(read&&privateReads>0&&dispatchErrors===0&&browserErrors===0,'SIGNED_COOKIE_READ')
   const issued=await authCookies()
   check(validateCookies(issued),'BROWSER_COOKIE')
-  await verifyCurrentStaff(issued)
+  const token=await verifyCurrentStaff(issued)
+  if(afterSignedBrowser)await step('EXTRA_FUNCTIONAL_PROOF',()=>afterSignedBrowser({token,context,page}))
   const loggedOut=await step('LOGOUT',()=>page.evaluate(async()=>{
    const form=new FormData();form.set('_action','signOut')
    const response=await fetch('/api/auth/account-action',{method:'POST',body:form})

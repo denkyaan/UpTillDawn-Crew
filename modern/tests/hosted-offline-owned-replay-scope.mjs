@@ -40,6 +40,7 @@ export function hostedOwnedOfflineReplayGuard({actor,channel,marker,token,lookup
     value+=decoder.decode()
    }finally{stream.releaseLock()}
    body=JSON.parse(value)
+   if(JSON.stringify(body)!==value)return false
   }catch{return false}
   if(!body||Object.keys(body).sort().join(',')!==keys||
     body.p_operation!==observed||body.p_channel!==channel||body.p_body!==marker||

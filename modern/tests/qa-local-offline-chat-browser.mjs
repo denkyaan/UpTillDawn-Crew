@@ -23,8 +23,8 @@ function countMessage(body,operation){
  assert.match(result,/^\d+$/)
  return Number(result)
 }
-async function readOperationIds(page,body){
- return page.evaluate(async marker=>{
+export async function readOperationIds(page,body,channel=null){
+ return page.evaluate(async ({marker,channelId})=>{
   const db=await new Promise((resolve,reject)=>{
    const open=indexedDB.open('uptilldawn-operations',2)
    // An app without an actual queue does not pass by letting the test make one.
@@ -37,10 +37,10 @@ async function readOperationIds(page,body){
    return await new Promise((resolve,reject)=>{
     const rows=db.transaction('operations').objectStore('operations').getAll()
     rows.onerror=()=>reject(Error('OFFLINE_IDB_READ_FAILED'))
-    rows.onsuccess=()=>resolve(rows.result.filter(row=>row.type==='message'&&row?.payload?.body===marker).map(row=>row.id))
+    rows.onsuccess=()=>resolve(rows.result.filter(row=>row.type==='message'&&row?.payload?.body===marker&&(!channelId||row?.payload?.channel_id===channelId)).map(row=>row.id))
    })
   }finally{db.close()}
- },body)
+ },{marker:body,channelId:channel})
 }
 export async function proveOfflineChat(context,page,appOrigin){
  assert.equal(process.env.BOT_DB_URL,socket)

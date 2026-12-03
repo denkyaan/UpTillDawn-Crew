@@ -1,0 +1,54 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import {MAIN_QA_DATABASE} from '../src/api/runtime-scope.ts'
+import {hostedStaffFixture} from './hosted-native-staff-fixture.mjs'
+import {hostedOfflineChatFixture,cleanHostedOfflineChat,inspectHostedOfflineChat,readHostedOfflineReplay} from './hosted-offline-chat-fixture.mjs'
+import {offlineChatScopedRead} from './hosted-offline-chat-browser.mjs'
+const actor=hostedStaffFixture('123456','1','a'.repeat(40),'staff')
+const f=hostedOfflineChatFixture({actor,database:MAIN_QA_DATABASE,createdAt:'2026-12-03T13:00:00.000Z'})
+const msg='50000000-0000-4000-8000-000000000001',op='50000000-0000-4000-8000-000000000002'
+function service(extra=false){
+ const tables={
+  chat_channels:[{id:f.channel,kind:'private',name:'Up Till Dawn · persoonlijk',event_id:null,workplace_id:null,created_at:f.createdAt}],
+  chat_members:[{channel_id:f.channel,user_id:actor.id},...(extra?[{channel_id:f.channel,user_id:msg}]:[])],
+  messages:[{id:msg,channel_id:f.channel,user_id:actor.id,sender_id:actor.id,body:f.marker,
+   reply_to_message_id:null,mentioned_user_ids:[]}],
+  offline_operation_records:[{id:op,user_id:actor.id,status:'synced',operation_type:'chat_message_v2',
+   payload:{channel_id:f.channel,body:f.marker,reply_to_message_id:null,mention_ids:[]},result:{id:msg}}]
+ }
+ const deleted=[]
+ return {deleted,from(table){
+  const filters=[]
+  let remove=false
+  const query={
+   eq(key,value){filters.push(row=>key.endsWith('->>channel_id')?row.payload.channel_id===value:
+    key.endsWith('->>body')?row.payload.body===value:row[key]===value);return query},
+   limit(){return query},select(){return query},delete(){remove=true;return query},
+   then(resolve){const data=tables[table].filter(row=>filters.every(filter=>filter(row)))
+    if(remove){deleted.push(table);tables[table]=tables[table].filter(row=>!data.includes(row))}
+    return resolve({data,error:null})}
+  }
+  return query
+ }}
+}
+test('only exact owned Staff channel on exact QA, and dependency order is safe',async()=>{
+ assert.throws(()=>hostedOfflineChatFixture({actor:{...actor,id:msg},database:MAIN_QA_DATABASE,createdAt:f.createdAt}),/SCOPE/)
+ assert.throws(()=>hostedOfflineChatFixture({actor,database:'https://outside.invalid',createdAt:f.createdAt}),/SCOPE/)
+ const db=service()
+ assert.deepEqual((await inspectHostedOfflineChat(db,f,f.channel)).members,[actor.id])
+ assert.equal((await readHostedOfflineReplay(db,f)).op.id,op)
+ await cleanHostedOfflineChat(db,f)
+ assert.deepEqual(db.deleted,['offline_operation_records','messages','chat_members','chat_channels'])
+ await cleanHostedOfflineChat(db,f)
+ assert.equal(db.deleted.length,4)
+ const contaminated=service(true)
+ await assert.rejects(cleanHostedOfflineChat(contaminated,f),/CLEANUP_SCOPE/)
+ assert.deepEqual(contaminated.deleted,[])
+})
+test('actual chat loader only queries its own synthetic channel, no unrelated directory',()=>{
+ const a=offlineChatScopedRead(MAIN_QA_DATABASE+'/rest/v1/chat_channels?select=*','GET',f)
+ assert.equal(a.kind,'read')
+ assert.equal(new URL(a.url).searchParams.get('id'),'eq.'+f.channel)
+ assert.equal(offlineChatScopedRead(MAIN_QA_DATABASE+'/rest/v1/rpc/upt_crew_directory','POST',f).kind,'empty')
+ assert.equal(offlineChatScopedRead('https://outside.invalid/rest/v1/chat_channels','GET',f).kind,'deny')
+})

@@ -356,18 +356,19 @@ jobs:
 
   qa-private-runner-staff-browser:
     needs: validate-trigger
-    if: needs.validate-trigger.outputs.modern_private_runner_browser_eligible == 'true' || needs.validate-trigger.outputs.modern_private_runner_booking_eligible == 'true'
+    if: needs.validate-trigger.outputs.modern_private_runner_browser_eligible == 'true' || needs.validate-trigger.outputs.modern_private_runner_booking_eligible == 'true' || needs.validate-trigger.outputs.modern_private_runner_offline_eligible == 'true'
     strategy:
       fail-fast: false
       max-parallel: 2
       matrix:
-        portal: ${{ fromJSON(needs.validate-trigger.outputs.modern_private_runner_booking_eligible == 'true' && '["administration"]' || '["staff", "responsible", "promotion", "administration"]') }}
+        portal: ${{ fromJSON(needs.validate-trigger.outputs.modern_private_runner_booking_eligible == 'true' && '["administration"]' || needs.validate-trigger.outputs.modern_private_runner_offline_eligible == 'true' && '["staff"]' || '["staff", "responsible", "promotion", "administration"]') }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
     timeout-minutes: 10
     env:
       QA_RUNNER_BOOKING: ${{ needs.validate-trigger.outputs.modern_private_runner_booking_eligible }}
+      QA_RUNNER_OFFLINE: ${{ needs.validate-trigger.outputs.modern_private_runner_offline_eligible }}
       QA_RUNNER_PORTAL: ${{ matrix.portal }}
       QA_VALIDATED_SHA: ${{ github.event.workflow_run.head_sha }}
       MAIN_QA_URL: https://npbjrtiolqperdgljnhi.supabase.co
@@ -389,7 +390,7 @@ jobs:
         run: |
           set -euo pipefail
           npm ci --prefix modern --prefer-offline --no-audit --no-fund
-          node --test modern/tests/hosted-native-browser-stage.test.mjs tests/main-private-binding-workflow.test.mjs
+          node --test modern/tests/hosted-native-browser-stage.test.mjs modern/tests/hosted-offline-*.test.mjs tests/main-private-binding-workflow.test.mjs
           if [ "$QA_RUNNER_BOOKING" != true ]; then
             npm --prefix modern run build
             (cd modern && npx --no-install playwright install --with-deps chromium)
@@ -1045,6 +1046,7 @@ jobs:
       modern_private_recovery_eligible: ${{ steps.check.outputs.modern_private_recovery_eligible }}
       modern_private_browser_636_cleanup: ${{ steps.check.outputs.modern_private_browser_636_cleanup }}
       modern_private_runner_booking_eligible: ${{ steps.check.outputs.modern_private_runner_booking_eligible }}
+      modern_private_runner_offline_eligible: ${{ steps.check.outputs.modern_private_runner_offline_eligible }}
       modern_private_runner_browser_eligible: ${{ steps.check.outputs.modern_private_runner_browser_eligible }}
       modern_private_browser_eligible: ${{ steps.check.outputs.modern_private_browser_eligible }}
       modern_zero_proof_eligible: ${{ steps.check.outputs.modern_zero_proof_eligible }}
@@ -1084,6 +1086,12 @@ jobs:
               echo 'eligible=false' >> "$GITHUB_OUTPUT"
               echo 'modern_private_browser_636_cleanup=true' >> "$GITHUB_OUTPUT"
               echo 'Historical cleanup only. Do not execute a browser or publish either Main Worker.'
+              exit 0
+            fi
+            if [[ "$commit_subject" == '[main-native-private-runner-offline]' || "$commit_subject" == '[main-native-private-runner-offline] '* ]]; then
+              echo 'eligible=false' >> "$GITHUB_OUTPUT"
+              echo 'modern_private_runner_offline_eligible=true' >> "$GITHUB_OUTPUT"
+              echo 'Single-member private runner offline chat QA only. Do not publish either Main Worker.'
               exit 0
             fi
             if [[ "$commit_subject" == '[main-native-private-runner-booking]' || "$commit_subject" == '[main-native-private-runner-booking] '* ]]; then
