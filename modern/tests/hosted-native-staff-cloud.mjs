@@ -9,7 +9,14 @@ import {cleanHostedStaff,hostedStaffFixture,hostedStaffSecret,provisionHostedSta
 
 const env=process.env,modern=resolve(import.meta.dirname,'..')
 const check=(x,tag)=>{if(!x)throw Error('HOSTED_STAFF_CLOUD_'+tag)}
-const run=env.GITHUB_RUN_ID||'',attempt=env.GITHUB_RUN_ATTEMPT||'',sha=env.QA_VALIDATED_SHA||''
+const recover=process.argv.includes('--recover-browser-636-attempt-2')
+const checkoutSha=env.QA_VALIDATED_SHA||''
+const run=recover?'47070652344':env.GITHUB_RUN_ID||'',attempt=recover?'2':env.GITHUB_RUN_ATTEMPT||''
+const sha=recover?'dbd2c0a869e42d0015c48d91ef84774b6ae44d53':checkoutSha
+const safeTag=error=>{
+ const tag=String(error?.message??'')
+ return /^(HOSTED_STAFF_(CLOUD|FIXTURE)|HOSTED_NATIVE_(?:STAFF|DRAFT|RECOVERY|BROWSER))_[A-Z_0-9]{1,60}$/.test(tag)?tag:'UNEXPECTED'
+}
 const className='PrivateStaffAuthentication',terminal=['complete','errored','terminated']
 import {cleanHostedQaDraft} from './hosted-native-qa-draft-proof.mjs'
 import {qaDraftScope} from './hosted-native-qa-draft-boundary.mjs'
@@ -22,11 +29,12 @@ try{
   typeof env.CLOUDFLARE_API_TOKEN==='string'&&env.CLOUDFLARE_API_TOKEN.length>15&&
   typeof env.MAIN_QA_SERVICE_KEY==='string'&&env.MAIN_QA_SERVICE_KEY.length>25&&
   typeof env.RUNNER_TEMP==='string'&&env.RUNNER_TEMP.startsWith('/'),'SCOPE')
- check(execFileSync('git',['rev-parse','HEAD'],{encoding:'utf8'}).trim()===sha,'SHA')
+ check(execFileSync('git',['rev-parse','HEAD'],{encoding:'utf8'}).trim()===checkoutSha&&/^[a-f0-9]{40}$/.test(checkoutSha),'SHA')
  const portal=env.QA_HOSTED_PORTAL||'staff',draftMode=env.QA_PRIVATE_DRAFT==='true',recoveryMode=env.QA_PRIVATE_RECOVERY==='true',browserMode=env.QA_PRIVATE_BROWSER==='true'
  check(!browserMode||(!draftMode&&!recoveryMode&&portal==='staff'),'BROWSER_SCOPE')
  check(!recoveryMode||(!draftMode&&portal==='staff'),'RECOVERY_SCOPE')
  check(!draftMode||portal==='administration','DRAFT_ROLE')
+ check(!recover||(env.QA_RECOVER_BROWSER_636_ATTEMPT_2==='true'&&browserMode&&portal==='staff'&&!draftMode&&!recoveryMode),'EXACT_RECOVERY_SCOPE')
  const keys=browserMode?['desktopPrivateChromium','mobilePrivateChromium','standaloneFormBoth','signedRefreshBoth']:draftMode?[...resultKeys,'nativeDraftCreated','nativeDraftEdited','remainingUnpublished']:
   recoveryMode?[...resultKeys,'canonicalRecoveryCallback','tokenOneUse','passwordChanged','resetSessionCleared','oldPasswordRejected','newPasswordSignedIn']:resultKeys
  const fixture=hostedStaffFixture(run,attempt,sha,portal)
@@ -57,7 +65,10 @@ try{
   const receipt=JSON.parse(readFileSync(marker,'utf8'))
   check(receipt.tag===fixture.tag&&receipt.draftMode===draftMode&&receipt.recoveryMode===recoveryMode&&receipt.browserMode===browserMode,'CLEANUP_SCOPE')
   const failures=[]
-  const each=async(name,fun)=>{try{await fun()}catch{failures.push(name)}}
+  const each=async(name,fun)=>{
+   try{await fun()}
+   catch(error){failures.push(name);console.error('HOSTED_STAFF_CLEANUP_COMPONENT '+name+' '+safeTag(error))}
+  }
   await each('workflow',async()=>{
    const status=await statuses(wf)
    if(status!==null&&status.is_deleted!==1){
@@ -69,7 +80,7 @@ try{
     check(gone===null||gone.is_deleted===1,'WORKFLOW_CLEANUP')
    }
   })
-  for(const path of [runnerPath,appPath])await each('worker',async()=>{
+  for(const [name,path] of [['runner',runnerPath],['app',appPath]])await each(name,async()=>{
    await statuses(path,'DELETE')
    check(await statuses(path+'/settings')===null,'WORKER_CLEANUP')
   })
@@ -82,7 +93,30 @@ try{
   check(!failures.length,'CLEANUP_UNVERIFIED')
   console.log('MAIN_PRIVATE_STAFF_CLEANUP_CONFIRMED')
  }
- if(process.argv.includes('--cleanup')){
+ if(recover){
+  // This one-shot, historical mode can only address one previously
+  // created browser fixture. It has no path to deploy/provision/register.
+  step='historical-cleanup'
+  const historical=await statuses(wf).catch(()=>null)
+  if(historical?.script_name===runner&&historical.class_name===className){
+   const instance=await statuses(inst).catch(()=>null)
+   if(instance?.status==='complete'&&typeof instance.output==='string'&&instance.output.length<=1024){
+    try{
+     let value=JSON.parse(instance.output);if(typeof value==='string')value=JSON.parse(value)
+     if(/^HOSTED_NATIVE_BROWSER_[A-Z_]{1,60}$/.test(value?.failure??''))
+      console.log('MAIN_PRIVATE_HISTORICAL_BROWSER_FAILURE '+value.failure)
+     else if(keys.every(key=>value?.[key]===true))
+      console.log('MAIN_PRIVATE_HISTORICAL_BROWSER_ASSERTIONS_PASSED')
+    }catch{ /* No historical evidence is required for cleanup. */ }
+   }
+  }
+  writeFileSync(marker,JSON.stringify({tag:fixture.tag,draftMode,recoveryMode,browserMode}),{mode:0o600,flag:'wx'})
+  for(let i=0;i<3;i++){
+   try{await clean();break}
+   catch(error){if(i===2)throw error;await delay(2000)}
+  }
+  console.log('MAIN_PRIVATE_HISTORICAL_BROWSER_CLEANUP_CONFIRMED')
+ }else if(process.argv.includes('--cleanup')){
   if(existsSync(marker))await clean()
   else console.log('MAIN_PRIVATE_STAFF_CLEANUP_NO_FIXTURE_STARTED')
  }else{
@@ -106,7 +140,7 @@ try{
     check(reply.status===0,'WRANGLER_DEPLOY')
    }finally{rmSync(workerConfig,{force:true})}
   }
-  let passed,cleaned=false
+  let passed,cleaned=false,primaryError=false
   try{
    step='app'
    const cfg=browserMode?{...backend,main:'tests/hosted-native-browser-app.mjs',assets:profile.assets}:draftMode?{...backend,main:'tests/hosted-native-qa-draft-worker.mjs',vars:{...backend.vars,
@@ -154,7 +188,17 @@ try{
     await delay(2000)
    }
    check(passed,'TIMEOUT')
-  }finally{await clean();cleaned=true}
+  }catch(error){
+   primaryError=true
+   console.error('HOSTED_STAFF_QA_PRIMARY '+step+' '+safeTag(error))
+   throw error
+  }finally{
+   try{await clean();cleaned=true}
+   catch(error){
+    console.error('HOSTED_STAFF_QA_CLEANUP '+safeTag(error))
+    if(!primaryError)throw error
+   }
+  }
   const out=resolve(modern,'../test-results/private-staff-hosted/evidence.json')
   mkdirSync(resolve(out,'..'),{recursive:true})
   const result={sha,scope:browserMode?'hosted-private-chromium-staff-shell-only':draftMode?'hosted-private-owned-unpublished-draft-only':recoveryMode?'hosted-private-staff-password-recovery-no-email':'hosted-private-standalone-operational-auth-backend-only',portal,passed,cleaned,
@@ -168,7 +212,6 @@ try{
   console.log('MAIN_PRIVATE_STAFF_HOSTED_EVIDENCE '+JSON.stringify(result))
  }
 }catch(error){
- const tag=String(error?.message??'')
- console.error('HOSTED_STAFF_QA '+step+' '+(/^(HOSTED_STAFF_(CLOUD|FIXTURE)|HOSTED_NATIVE_(?:STAFF|DRAFT|RECOVERY|BROWSER))_[A-Z_0-9]{1,60}$/.test(tag)?tag:'UNEXPECTED'))
+ console.error('HOSTED_STAFF_QA '+step+' '+safeTag(error))
  process.exitCode=1
 }

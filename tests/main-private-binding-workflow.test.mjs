@@ -35,7 +35,7 @@ test('normal and full Main releases retain their original job gates',()=>{
  assert.ok(!normal.some(line=>line.startsWith('modern_private_binding_eligible=')))
  const full=runGate('[modern-main-full-qa] full unchanged')
  assert.ok(full.includes('eligible=true'));assert.ok(full.includes('modern_qa_eligible=true'))
- const job=workflow.split('  qa-private-binding-transport:\n')[1].split('\n  qa-private-staff-auth:')[0]
+ const job=workflow.split('  qa-private-binding-transport:\n')[1].split(/\n  [a-z][a-z0-9-]+:/)[0]
  assert.match(job,/needs: validate-trigger/)
  assert.match(job,/persist-credentials: false/)
  assert.match(job,/run: node scripts\/main-private-zero-percent-drill\.mjs/)
@@ -66,4 +66,23 @@ test('private Chromium optics keep both app publications disabled and add no pri
  assert.deepEqual(runGate('[main-native-private-browser] PR','pull_request'),['eligible=false'])
  const job=workflow.split('  qa-private-staff-auth:\n')[1].split('\n  # Exhaustive')[0]
  assert.match(job,/modern_private_browser_eligible[\s\S]*?VITE_MIGRATION_ALLOW_WRITES: 'false'/)
+})
+
+test('historical Browser cleanup targets one fixed attempt and cannot deploy either Main app',()=>{
+ const y=readFileSync(new URL('../.github/workflows/deploy-main.yml',import.meta.url),'utf8')
+ const script=readFileSync(new URL('../modern/tests/hosted-native-staff-cloud.mjs',import.meta.url),'utf8')
+ const marker=y.match(/if \[\[ "\$commit_subject" == '\[main-cleanup-private-browser-636-attempt-2\]'[^\n]*\n([\s\S]*?)\n\s*fi/)?.[1]
+ assert.deepEqual(runGate('[main-cleanup-private-browser-636-attempt-2] recovery'),['eligible=false','modern_private_browser_636_cleanup=true'])
+ assert.deepEqual(runGate('[main-cleanup-private-browser-636-attempt-2] PR','pull_request'),['eligible=false'])
+ assert.match(marker,/echo 'eligible=false'/)
+ assert.match(marker,/modern_private_browser_636_cleanup=true/)
+ assert.doesNotMatch(marker,/modern_private_browser_eligible=true/)
+ const job=y.split('  qa-recover-private-browser-636-attempt-2:')[1].split('  qa-private-staff-auth:')[0]
+ assert.match(job,/--recover-browser-636-attempt-2/)
+ assert.doesNotMatch(job,/deploy --|--publish|--dry-run/)
+ assert.match(script,/recover\?'47070652344'/)
+ assert.match(script,/attempt=recover\?'2'/)
+ const recovery=script.split(" if(recover){")[1].split(" }else if(process.argv.includes('--cleanup'))")[0]
+ assert.match(recovery,/await clean\(\)/)
+ assert.doesNotMatch(recovery,/deploy\(|provisionHostedStaff\(|statuses\(wf,'PUT'/)
 })
