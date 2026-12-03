@@ -214,7 +214,7 @@ jobs:
       - name: Install pinned Wrangler and verify the isolated fixture contract
         run: |
           npm ci --prefix modern --prefer-offline --no-audit --no-fund
-          node --test tests/main-private-binding-proof.test.mjs tests/main-private-zero-percent-drill.test.mjs
+          node --test tests/main-private-binding-proof.test.mjs tests/main-private-zero-percent-drill.test.mjs tests/main-private-workflow-transport.test.mjs
       - name: Recheck this exact Main SHA before creating any fixture
         shell: bash
         env:
@@ -228,7 +228,7 @@ jobs:
         timeout-minutes: 5
         env:
           UPT_PRIVATE_ZERO_PERCENT_DRILL: 'true'
-          UPT_PRIVATE_BINDING_DRILL: 'true'
+          UPT_PRIVATE_BINDING_DRILL: 'control-plane'
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
         run: node scripts/main-private-zero-percent-drill.mjs
