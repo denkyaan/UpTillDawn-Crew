@@ -146,3 +146,13 @@ test('existing Head QA proof opts in without app publishers or global logout',()
  assert.match(arm,/logout\?scope=local/)
  assert.doesNotMatch(arm,/provisionHostedStaff|cleanHostedStaff|scope=global/)
 })
+
+test('standalone inactive preparation never starts either active deploy or exports private receipts',()=>{
+ assert.deepEqual(runGate('[main-prepare-inactive-candidate] exact'),['eligible=false','private_inactive_candidate_eligible=true'])
+ assert.deepEqual(runGate('[main-prepare-inactive-candidate] PR','pull_request'),['eligible=false'])
+ const job=workflow.split('  qa-main-inactive-candidate:\n')[1].split('  qa-main-cutover-cloud-preflight:\n')[0]
+ assert.match(job,/main-inactive-review\.mjs before[\s\S]*?main-standalone-upload-only\.mjs[\s\S]*?main-inactive-review\.mjs after/)
+ assert.match(job,/UPT_MAIN_INACTIVE_REDACTED: '1'/)
+ assert.match(job,/path: test-results\/main-inactive-review\/result\.json/)
+ assert.doesNotMatch(job,/path:.*(?:upload-receipt|before-private|target\.json)|deploy --|zero-percent-proof\.mjs/)
+})
