@@ -124,6 +124,11 @@ try{
      try{
       const response=await fetch(new Request(u,{method:request.method,headers,body:request.body,duplex:'half',
        signal:AbortSignal.timeout(8000),redirect:'error'}))
+      if(offlineMode&&u.pathname==='/rest/v1/chat_channels'){
+       const body=await response.clone().json().catch(()=>null)
+       console.log('MAIN_PRIVATE_RUNNER_OFFLINE_CHANNEL_READ '+JSON.stringify({
+        status:response.status,oneExactChannel:Array.isArray(body)&&body.length===1&&body[0]?.id===offlineFixture.channel}))
+      }
       if(bookingRequest){
        const code=response.ok?null:(await response.clone().json().catch(()=>null))?.code
        const safeCode=typeof code==='string'&&/^(?:PGRST[0-9]{3}|[0-9]{2}[0-9A-Z]{3}|P0001)$/.test(code)?code:'UNCLASSIFIED'
@@ -197,7 +202,7 @@ try{
      await inspectHostedStaffBrowser({browser,privateApp:localApp,run,attempt,id:fixture.id,password,
       readIssuedToken,mobile,runnerReload:true,portal,
       afterSignedBrowser:offlineMode?async({context,page,token})=>
-       proveHostedOfflineChat({context,page,token,service:svc,fixture:offlineFixture}):undefined})
+       proveHostedOfflineChat({context,page,token,anonKey:profile.vars.SUPABASE_ANON_KEY,service:svc,fixture:offlineFixture}):undefined})
      results.push(true);console.log('MAIN_PRIVATE_RUNNER_STAFF_DEVICE '+phase+' PASS')
     }catch(error){results.push(false);console.log('MAIN_PRIVATE_RUNNER_STAFF_DEVICE '+phase+' '+tag(error))}
    }
