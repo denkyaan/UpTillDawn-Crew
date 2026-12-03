@@ -108,6 +108,7 @@ async function invokeStandalone(jar,id,args){
  receiveCookies(jar,result)
  return result.json()
 }
+const skipExternalIntegrations=process.env.UPT_LOCAL_SKIP_EXTERNAL_INTEGRATIONS==='1'
 const report={validatedSha:execFileSync('git',['rev-parse','HEAD'],{encoding:'utf8'}).trim(),runId:process.env.GITHUB_RUN_ID||null,runAttempt:process.env.GITHUB_RUN_ATTEMPT||null,scope:'local-original-next-vs-generated-and-standalone-worker-auth',roles:[],standalone:{roles:[],draftSaved:false,godModeEnteredAndRevoked:false},recoveryCallbacks:[],signupApproval:[],providerConsent:[],denials:[],failures:[],deployedWorkerVerified:false}
 async function verifyStandaloneSigned(role,{db,jar,user}){
  const scopedRead=await app.request(new Request(MAIN_ORIGIN+'/api/migration/view-data',{method:'POST',
@@ -125,9 +126,11 @@ async function verifyStandaloneSigned(role,{db,jar,user}){
   assert.ifError(row.error);assert.deepEqual(row.data,{name,created_by:user.id,status:'draft'})
   // Existing CI always destroys this disposable local DB and its fixtures.
   report.standalone.draftSaved=true
-  report.providerConsent=await proveProviderConsent({db,user,sessionCookie:cookieHeader(jar),
-   dispatch:(request,settings)=>app.request(request,{}, {...standaloneEnv,...settings})})
-  console.log('PASS isolated signed Administration consent, encrypted vault and disconnect for SumUp and Peppol; vendor responses synthetic')
+  if(!skipExternalIntegrations){
+   report.providerConsent=await proveProviderConsent({db,user,sessionCookie:cookieHeader(jar),
+    dispatch:(request,settings)=>app.request(request,{}, {...standaloneEnv,...settings})})
+   console.log('PASS isolated signed Administration consent, encrypted vault and disconnect for SumUp and Peppol; vendor responses synthetic')
+  }
  }
  if(role==='maker'){
   const enter=await invokeStandalone(jar,'lib/actions/god-mode.ts#enterGodModeFromMakerSession',[])
@@ -214,6 +217,6 @@ try{
  const dir=resolve(import.meta.dirname,'../../test-results/phase-two-three-local-native');mkdirSync(dir,{recursive:true})
  report.standalone.loopbackProjectRequests=remappedRequests
  writeFileSync(resolve(dir,'native-auth-parity.json'),JSON.stringify(report,null,2)+'\n')
- if(report.failures.length||report.roles.length!==8||report.denials.length!==3||report.standalone.roles.length!==8||!report.standalone.draftSaved||!report.standalone.godModeEnteredAndRevoked||!remappedRequests||report.recoveryCallbacks.length!==2||report.providerConsent.length!==2||
+ if(report.failures.length||report.roles.length!==8||report.denials.length!==3||report.standalone.roles.length!==8||!report.standalone.draftSaved||!report.standalone.godModeEnteredAndRevoked||!remappedRequests||report.recoveryCallbacks.length!==2||!skipExternalIntegrations&&report.providerConsent.length!==2||
   process.env.UPT_DISPOSABLE_SIGNUP_MAIL==='1'&&report.signupApproval.length!==2)process.exitCode=1
 }

@@ -127,15 +127,43 @@ export async function assertAssignedOperations(page,origin,fixture){
  const summary=page.locator('summary[data-assigned-workplace-id="'+fixture.assigned+'"]')
  const otherInput=page.locator('summary[data-assigned-workplace-id="'+fixture.other+'"]')
  let workplaceList=false
+ let workplaceStage='NAVIGATION',workplaceHttp=null
  try{
-  const open=await page.goto(origin+'/workplaces',{waitUntil:'domcontentloaded',timeout:12000})
-  const own=page.getByText(fixture.assignedName,{exact:true})
-  await own.first().waitFor({state:'visible',timeout:6000})
-  check(open?.status()===200&&new URL(page.url()).pathname==='/workplaces'&&
-   await page.getByText(fixture.otherName,{exact:true}).count()===0,'WORKPLACE_ROUTE_STATE')
+  // Wait only for document commitment, then independently for the actual
+  // signed content. Next can stream this route after DOMContentLoaded.
+  const open=await page.goto(origin+'/workplaces',{waitUntil:'commit',timeout:12000})
+  workplaceHttp=open?.status()??null
+  workplaceStage='SHELL'
+  await page.waitForURL(u=>u.origin===origin&&u.pathname==='/workplaces',{timeout:8500})
+  await page.locator('[data-app-shell-ready="true"]').filter({visible:true}).first().waitFor({state:'visible',timeout:8500})
+  workplaceStage='CARD'
+  const own=page.locator('article[id="workplace-'+fixture.assigned+'"]').filter({visible:true}).first()
+  const outside=page.locator('article[id="workplace-'+fixture.other+'"]')
+  await own.waitFor({state:'visible',timeout:10000})
+  workplaceStage='NAME'
+  const title=own.locator('[data-workplace-name]').filter({visible:true}).first()
+  await title.waitFor({state:'visible',timeout:8500})
+  // The protected marker watches only the user-defined title, which must
+  // not be rewritten by runtime translations or matched to another card.
+  check((await title.innerText()).trim()===fixture.assignedName,'WORKPLACE_TITLE')
+  workplaceStage='SCOPE'
+  check(await outside.count()===0,'WORKPLACE_SCOPE')
+  // Playwright's navigation handle may be null after a document handoff.
+  // If present, still reject any failed HTTP response; the signed shell,
+  // exact route, exact title and scope above are always mandatory.
+  check(workplaceHttp===null||workplaceHttp===200,'WORKPLACE_HTTP')
   workplaceList=true
   console.log('PASS isolated assigned workplace list')
- }catch{console.log('ASSIGNED_RESPONSIBLE_WORKPLACE_LIST_UNVERIFIED')}
+ }catch{
+  const diagnostic=await page.evaluate(({own,unrelated})=>({
+   workplaceRoute:location.pathname==='/workplaces',
+   shellReady:!!document.querySelector('[data-app-shell-ready="true"]'),
+   ownArticle:!!document.getElementById('workplace-'+own),
+   unrelatedArticle:!!document.getElementById('workplace-'+unrelated),
+   pageError:!!document.querySelector('[data-app-error="true"]'),
+  }),{own:fixture.assigned,unrelated:fixture.other}).catch(()=>({unavailable:true}))
+  console.log('ASSIGNED_RESPONSIBLE_WORKPLACE_LIST_UNVERIFIED '+JSON.stringify({stage:workplaceStage,http:workplaceHttp,...diagnostic}))
+ }
  const open=()=>page.goto(origin+'/operations',{waitUntil:'domcontentloaded',timeout:12000})
  let response
  try{response=await open();check(response?.status()===200,'OPERATIONS_HTTP')}

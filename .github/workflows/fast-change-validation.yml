@@ -208,7 +208,8 @@ jobs:
     timeout-minutes: 30
     env:
       PGURL: postgresql://postgres:postgres@127.0.0.1:54322/postgres
-      UPT_DISPOSABLE_SIGNUP_MAIL: ${{ (github.head_ref == 'migration/phase-2-3-local-signup-approval' || github.head_ref == 'migration/phase-2-3-assigned-responsible') && '1' || '0' }}
+      UPT_LOCAL_SKIP_EXTERNAL_INTEGRATIONS: ${{ github.head_ref == 'migration/phase-2-3-main-cutover-complete' && '1' || '0' }}
+      UPT_DISPOSABLE_SIGNUP_MAIL: ${{ github.head_ref == 'migration/phase-2-3-main-cutover-complete' && '1' || (github.head_ref == 'migration/phase-2-3-local-signup-approval' || github.head_ref == 'migration/phase-2-3-assigned-responsible') && '1' || '0' }}
     steps:
       - name: Checkout
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
@@ -500,10 +501,10 @@ jobs:
         if: ${{ !cancelled() && steps.local_browser_build.outcome == 'success' }}
         env:
           UPT_LOCAL_BROWSER_PARALLELISM: '3'
-          UPT_LOCAL_EXTEND_STATIC_ROUTES: ${{ github.head_ref == 'migration/phase-2-3-main-parity-bundle' && '1' || ((github.head_ref == 'migration/phase-2-3-static-screen-coverage' || (github.head_ref == 'migration/phase-2-3-dynamic-screen-coverage' || github.head_ref == 'migration/phase-2-3-fallback-screen-coverage')) && '1' || '0') }}
-          UPT_LOCAL_EXTEND_DYNAMIC_ROUTES: ${{ github.head_ref == 'migration/phase-2-3-main-parity-bundle' && '1' || ((github.head_ref == 'migration/phase-2-3-dynamic-screen-coverage' || github.head_ref == 'migration/phase-2-3-fallback-screen-coverage') && '1' || '0') }}
-          UPT_LOCAL_EXTEND_FALLBACK_ROUTES: ${{ github.head_ref == 'migration/phase-2-3-main-parity-bundle' && '1' || (github.head_ref == 'migration/phase-2-3-fallback-screen-coverage' && '1' || '0') }}
-          UPT_LOCAL_EXTEND_PUBLIC_ENTRY_ROUTES: ${{ github.head_ref == 'migration/phase-2-3-main-parity-bundle' && '1' || (github.head_ref == 'migration/phase-2-3-public-entry-coverage' && '1' || '0') }}
+          UPT_LOCAL_EXTEND_STATIC_ROUTES: ${{ github.head_ref == 'migration/phase-2-3-main-cutover-complete' && '1' || github.head_ref == 'migration/phase-2-3-main-parity-bundle' && '1' || ((github.head_ref == 'migration/phase-2-3-static-screen-coverage' || (github.head_ref == 'migration/phase-2-3-dynamic-screen-coverage' || github.head_ref == 'migration/phase-2-3-fallback-screen-coverage')) && '1' || '0') }}
+          UPT_LOCAL_EXTEND_DYNAMIC_ROUTES: ${{ github.head_ref == 'migration/phase-2-3-main-cutover-complete' && '1' || github.head_ref == 'migration/phase-2-3-main-parity-bundle' && '1' || ((github.head_ref == 'migration/phase-2-3-dynamic-screen-coverage' || github.head_ref == 'migration/phase-2-3-fallback-screen-coverage') && '1' || '0') }}
+          UPT_LOCAL_EXTEND_FALLBACK_ROUTES: ${{ github.head_ref == 'migration/phase-2-3-main-cutover-complete' && '1' || github.head_ref == 'migration/phase-2-3-main-parity-bundle' && '1' || (github.head_ref == 'migration/phase-2-3-fallback-screen-coverage' && '1' || '0') }}
+          UPT_LOCAL_EXTEND_PUBLIC_ENTRY_ROUTES: ${{ github.head_ref == 'migration/phase-2-3-main-cutover-complete' && '1' || github.head_ref == 'migration/phase-2-3-main-parity-bundle' && '1' || (github.head_ref == 'migration/phase-2-3-public-entry-coverage' && '1' || '0') }}
           NEXT_PUBLIC_APP_URL: http://127.0.0.1:3000
           VITE_SUPABASE_URL: http://127.0.0.1:54321
           VITE_MIGRATION_ALLOW_WRITES: 'false'
@@ -524,7 +525,7 @@ jobs:
         if: ${{ !cancelled() && steps.local_browser_build.outcome == 'success' }}
         timeout-minutes: 8
         env:
-          UPT_LOCAL_ASSIGNED_RESPONSIBLE_QA: ${{ github.head_ref == 'migration/phase-2-3-assigned-responsible' && '1' || '0' }}
+          UPT_LOCAL_ASSIGNED_RESPONSIBLE_QA: ${{ github.head_ref == 'migration/phase-2-3-main-cutover-complete' && '1' || github.head_ref == 'migration/phase-2-3-assigned-responsible' && '1' || '0' }}
           VITE_SUPABASE_URL: https://npbjrtiolqperdgljnhi.supabase.co
           VITE_SUPABASE_ANON_KEY: sb_publishable_loopback_rehearsal_only
           VITE_MIGRATION_ALLOW_WRITES: 'false'
@@ -570,7 +571,7 @@ jobs:
         if: always()
         run: npx --yes supabase@2.117.0 stop --no-backup
       - name: Assemble single Main parity evidence report without release permission
-        if: ${{ always() && github.head_ref == 'migration/phase-2-3-main-parity-bundle' }}
+        if: ${{ always() && (github.head_ref == 'migration/phase-2-3-main-parity-bundle' || github.head_ref == 'migration/phase-2-3-main-cutover-complete') }}
         env:
           PARITY_ACTIONS: ${{ steps.parity_actions.outcome }}
           PARITY_ALIGNMENT: ${{ steps.parity_alignment.outcome }}
@@ -579,6 +580,7 @@ jobs:
           PARITY_AUTH_PROVIDERS: ${{ steps.parity_auth_providers.outcome }}
           PARITY_STANDALONE: ${{ steps.parity_standalone.outcome }}
           PARITY_DESTROY: ${{ steps.parity_destroy.outcome }}
+          COMPLETE_MAIN_BUNDLE: ${{ github.head_ref == 'migration/phase-2-3-main-cutover-complete' && '1' || '0' }}
         run: node modern/tests/main-parity-bundle-report.mjs
       - name: Upload local native action evidence
         if: always()

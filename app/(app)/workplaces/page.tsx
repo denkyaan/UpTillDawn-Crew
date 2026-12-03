@@ -470,7 +470,7 @@ export default async function Page({searchParams}:{searchParams?:Promise<{event?
         return <article id={'workplace-'+workplace.id} key={workplace.id} className={'rounded-2xl border p-4 '+(selected?'border-violet-500/70 ring-1 ring-violet-500/20':'')}>
           <div className="flex items-start justify-between gap-3">
             <div>
-              <b>{workplace.name}</b>
+              <b data-workplace-name data-no-translate>{workplace.name}</b>
               <p className="text-sm text-muted-foreground">{workplace.events?.name}</p>
               <p className="mt-1 text-sm text-muted-foreground">{workplace.description||'Geen omschrijving toegevoegd.'}</p>
             </div>

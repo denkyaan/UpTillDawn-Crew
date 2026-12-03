@@ -1,5 +1,5 @@
 import {execFileSync} from 'node:child_process'
-import {mkdirSync,writeFileSync} from 'node:fs'
+import {mkdirSync,readFileSync,writeFileSync} from 'node:fs'
 import {fileURLToPath,pathToFileURL} from 'node:url'
 
 const localChecks={
@@ -7,7 +7,7 @@ const localChecks={
  databaseAlignmentRollback:'PARITY_ALIGNMENT',
  isolatedReleaseRehearsal:'PARITY_REHEARSAL',
  expandedScreensAndNavigation:'PARITY_SCREENS',
- roleLoginRecoveryAndSimulatedProviders:'PARITY_AUTH_PROVIDERS',
+ roleLoginAndRecovery:'PARITY_AUTH_PROVIDERS',
  standaloneBrowserAndOfflineFixture:'PARITY_STANDALONE',
  isolatedDatabaseDestroyed:'PARITY_DESTROY',
 }
@@ -26,12 +26,53 @@ export function assembleMainParityBundle({sha,run,attempt,outcomes}) {
  return {version:1,scope:'local-disposable-acceptance-only',sha,run,attempt,local,hosted,
   isolatedBundlePassed:Object.values(local).every(x=>x==='success'),mainCutoverAllowed:false}
 }
+export function includeExactCandidateEvidence(report,files){
+ const fresh=(artifact,scope)=>artifact?.validatedSha===report.sha&&artifact.runId===report.run&&
+  artifact.runAttempt===report.attempt&&artifact.scope===scope
+ const clean=(artifact,scope)=>fresh(artifact,scope)&&Array.isArray(artifact.failures)&&artifact.failures.length===0
+ const {actions,auth,browser,screens,rehearsal}=files
+ const actionScope='disposable-loopback-native-handlers-with-signed-users'
+ const positive=clean(actions,actionScope)&&Array.isArray(actions.operations)
+  ?new Set(actions.operations.filter(x=>x.outcome==='positive'&&x.persistenceVerified===true&&typeof x.id==='string').map(x=>x.id)).size:null
+ const authOk=clean(auth,'local-original-next-vs-generated-and-standalone-worker-auth')
+ const browserOk=clean(browser,'local-chromium-compiled-workerd-with-disposable-supabase')
+ const screensOk=clean(screens,'local-next-vite-browser-with-native-read-adapter')
+ const rehearsalOk=clean(rehearsal,'disposable-loopback')
+ return {...report,hosted:{...report.hosted,realDeliveryAndEligibleProviderSandboxes:'external-app-integrations-excluded'},
+ excludedFromCutover:['external-integrations-including-documenso'],exactCandidate:{
+  positiveWrites:{verified:positive,total:163},
+  browserComparisons:screensOk?{passed:screens.passed,expected:screens.expected}:null,
+  signupAndApproval:authOk&&auth.signupApproval?.length===2,
+  recovery:authOk&&auth.recoveryCallbacks?.length===2,
+  standaloneAdminAndMaker:authOk&&auth.standalone?.roles?.some(x=>x.role==='head-admin'&&x.outcome==='pass'&&x.owner===false)===true&&
+   auth.standalone?.roles?.some(x=>x.role==='maker'&&x.outcome==='pass'&&x.owner===true)===true&&auth.standalone?.godModeEnteredAndRevoked===true,
+  offlineReplay:fresh(browser,'local-chromium-compiled-workerd-with-disposable-supabase')&&browser.offlineChatReplayVerified===true,
+  assignedResponsible:browserOk&&browser.assignedResponsibleOriginal===true&&browser.assignedResponsibleCleanup===true&&
+   ['responsible-assigned-desktop','responsible-assigned-mobile'].every(role=>browser.roles?.some(x=>x.role===role&&x.assignedWorkplace===true)),
+  transactionalRollback:rehearsalOk&&rehearsal.checks?.transactionRollback?.originalRowHashRestored===true,
+  temporaryDatabaseDestroyed:report.local.isolatedDatabaseDestroyed==='success',
+ },notEstablishedByThisRun:[
+  'writable-standalone-cloudflare-with-existing-main-config',
+  'signed-maker-and-complete-workflows-on-the-real-edge',
+  'real-first-party-registration-and-recovery-delivery-if-needed',
+  'real-device-pwa-offline-and-peak-load',
+  'restore-proof-and-smoke-on-the-exact-final-candidate',
+ ],mainCutoverAllowed:false}
+}
 if(process.argv[1]&&pathToFileURL(process.argv[1]).href===import.meta.url){
  const sha=execFileSync('git',['rev-parse','HEAD'],{encoding:'utf8'}).trim()
- const report=assembleMainParityBundle({sha,run:process.env.GITHUB_RUN_ID,attempt:process.env.GITHUB_RUN_ATTEMPT,outcomes:process.env})
+ let report=assembleMainParityBundle({sha,run:process.env.GITHUB_RUN_ID,attempt:process.env.GITHUB_RUN_ATTEMPT,outcomes:process.env})
  const dir=fileURLToPath(new URL('../../test-results/phase-two-three-local-native/',import.meta.url))
+ if(process.env.COMPLETE_MAIN_BUNDLE==='1'){
+  const readFile=name=>{try{return JSON.parse(readFileSync(dir+'/'+name+'.json','utf8'))}catch{return null}}
+  report=includeExactCandidateEvidence(report,{actions:readFile('report'),auth:readFile('native-auth-parity'),
+   browser:readFile('standalone-browser'),screens:readFile('browser-parity'),rehearsal:readFile('release-rehearsal')})
+ }
  mkdirSync(dir,{recursive:true})
  writeFileSync(dir+'/main-parity-bundle.json',JSON.stringify(report,null,2)+'\n')
  console.log('MAIN_PARITY_BUNDLE '+JSON.stringify(report))
- if(!report.isolatedBundlePassed)process.exitCode=1
+ const candidate=report.exactCandidate
+ if(!report.isolatedBundlePassed||candidate&&(!candidate.positiveWrites.verified||!candidate.browserComparisons||
+  ['signupAndApproval','recovery','standaloneAdminAndMaker','offlineReplay','assignedResponsible','transactionalRollback',
+   'temporaryDatabaseDestroyed'].some(k=>candidate[k]!==true)))process.exitCode=1
 }
