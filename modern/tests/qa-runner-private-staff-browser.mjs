@@ -170,7 +170,9 @@ try{
     const u=new URL(request.url)
     fail(u.origin===MAIN_ORIGIN,'APP_SCOPE')
     if(!u.pathname.startsWith('/api/')){fail(!bookingMode,'BOOKING_HTTP_SCOPE');return asset(request)}
-    const options={method:request.method,headers:Object.fromEntries(request.headers)}
+    // Preserve the caller's redirect policy. Following the native 303 here
+    // consumes the login response before its host-only cookies are verified.
+    const options={method:request.method,headers:Object.fromEntries(request.headers),redirect:request.redirect}
     if(request.body)options.body=Buffer.from(await request.arrayBuffer())
     return worker.dispatchFetch(request.url,options)
    }}

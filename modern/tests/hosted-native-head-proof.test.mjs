@@ -33,6 +33,7 @@ test('read-only fixture check refuses a non-QA seat, role, or changed preview mo
 function setup({owner=false,readStatus=200}={}){
  const requests=[],ended=[]
  const options={expectedId:id,password:'synthetic QA password 24++',binding:{async fetch(req){
+  assert.equal(req.redirect,'manual')
   const u=new URL(req.url)
   assert.equal(u.origin,MAIN_ORIGIN)
   requests.push(u.pathname)

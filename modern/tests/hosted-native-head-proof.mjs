@@ -39,8 +39,11 @@ export async function inspectHostedNativeHead({binding,password,expectedId,readI
   {method,headers:{...headers,...extra},body,redirect:'manual'}))
  const form=new URLSearchParams({email,password})
  const auth=await req('/api/auth/admin-login','POST',{},form)
- check(auth.status===303&&auth.headers.get('x-uptilldawn-auth-runtime')==='native-original-source'&&
-  auth.headers.get('location')===MAIN_ORIGIN+'/admin'&&/\bno-store\b/.test(auth.headers.get('cache-control')??''),'NATIVE_ADMIN_FORM')
+ // Fixed statuses only: never print actual redirect URLs or login headers.
+ check(auth.status===303,auth.status===200?'ADMIN_FORM_REDIRECT_CONSUMED':'ADMIN_FORM_STATUS')
+ check(auth.headers.get('x-uptilldawn-auth-runtime')==='native-original-source','ADMIN_FORM_RUNTIME')
+ check(auth.headers.get('location')===MAIN_ORIGIN+'/admin','ADMIN_FORM_DESTINATION')
+ check(/\bno-store\b/.test(auth.headers.get('cache-control')??''),'ADMIN_FORM_CACHE')
  const cookie=sessionCookie(auth.headers)
  const token=await readIssuedToken(cookie)
  check(typeof token==='string'&&token.length<=8192&&jwt.test(token),'ISSUED_SESSION')
