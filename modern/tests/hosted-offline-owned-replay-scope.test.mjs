@@ -17,6 +17,12 @@ test('permits only the browser-observed own operation in the verified synthetic 
  assert.equal(await gate.permits(request()),false)
  gate.bindQueuedOperation(operation)
  assert.equal(await gate.permits(request()),true)
+ // Browser queue uses undefined, so the real SDK's JSON has no reply key.
+ const replayWithoutReply={...body,p_reply_to:undefined}
+ assert.equal(await gate.permits(request(replayWithoutReply)),true)
+ for(const required of ['p_operation','p_channel','p_body','p_mention_ids'])
+  assert.equal(await gate.permits(request({...replayWithoutReply,[required]:undefined})),false)
+ assert.equal(await gate.permits(request({...replayWithoutReply,extra:null})),false)
  for(const x of [{p_operation:channel},{p_channel:operation},{p_body:'other text'},
   {p_reply_to:operation},{p_mention_ids:[actor.id]},{unexpected:true},{p_body:'x'.repeat(800)}])
   assert.equal(await gate.permits(request({...body,...x})),false)

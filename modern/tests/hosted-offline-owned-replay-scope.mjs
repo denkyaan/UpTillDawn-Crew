@@ -3,7 +3,8 @@ import {MAIN_QA_DATABASE} from '../src/api/runtime-scope.ts'
 const path='/rest/v1/rpc/upt_send_chat_message_operation_v2'
 const uuid=/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i
 const tokenPattern=/^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/
-const keys='p_body,p_channel,p_mention_ids,p_operation,p_reply_to'
+const requiredKeys='p_body,p_channel,p_mention_ids,p_operation'
+const explicitNullReplyKeys=requiredKeys+',p_reply_to'
 export function hostedOfflineFixtureMarker(run,attempt){
  if(!/^\d{1,15}$/.test(run??'')||!/^\d{1,4}$/.test(attempt??''))throw Error('HOSTED_OFFLINE_FIXTURE_SCOPE')
  return 'Standalone offline Chat QA '+run+'-'+attempt
@@ -43,9 +44,13 @@ export function hostedOwnedOfflineReplayGuard({actor,peerId,channel,marker,token
    body=JSON.parse(value)
    if(JSON.stringify(body)!==value)return false
   }catch{return false}
-  if(!body||Object.keys(body).sort().join(',')!==keys||
+  // The actual queue sends undefined for no reply, which JSON omits.
+  // PostgREST/SQL treat that exact absent key as the default NULL.
+  if(!body||typeof body!=='object'||Array.isArray(body))return false
+  const bodyKeys=Object.keys(body).sort().join(',')
+  if((bodyKeys!==requiredKeys&&(bodyKeys!==explicitNullReplyKeys||body.p_reply_to!==null))||
     body.p_operation!==observed||body.p_channel!==channel||body.p_body!==marker||
-    body.p_reply_to!==null||!Array.isArray(body.p_mention_ids)||body.p_mention_ids.length!==0)return false
+    !Array.isArray(body.p_mention_ids)||body.p_mention_ids.length!==0)return false
   // Use a trusted runner-side exact channel+membership lookup. The browser
   // may submit only its own previously observed offline operation.
   const row=await lookupChannel(channel)
