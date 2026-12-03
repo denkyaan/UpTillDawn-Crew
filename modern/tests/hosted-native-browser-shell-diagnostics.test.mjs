@@ -1,0 +1,22 @@
+import {test} from 'node:test'
+import assert from 'node:assert/strict'
+import {MAIN_ORIGIN,MAIN_QA_DATABASE} from '../src/api/runtime-scope.ts'
+import {hostedStaffLoginDestination,hostedShellSignal,hostedShellFailure} from './hosted-native-browser-shell-diagnostics.mjs'
+test('a 200 is not enough: only the authorized Staff success response counts',()=>{
+ assert.equal(hostedStaffLoginDestination({success:true,redirectTo:'/'}),MAIN_ORIGIN+'/')
+ for(const body of [{error:'test'},{success:true,redirectTo:'/pending-approval'},{success:true,redirectTo:'//example.test/'}])
+  assert.equal(hostedStaffLoginDestination(body),null)
+})
+test('routing health labels contain no path, query, fixture or request body',()=>{
+ assert.equal(hostedShellSignal(MAIN_ORIGIN+'/login/staff','GET','document'),null)
+ assert.equal(hostedShellSignal(MAIN_ORIGIN+'/?private=fixture','GET','document'),'document')
+ assert.equal(hostedShellSignal(MAIN_ORIGIN+'/assets/example.js','GET','script'),'asset')
+ assert.equal(hostedShellSignal(MAIN_QA_DATABASE+'/rest/v1/rpc/upt_current_session_context','POST','fetch'),'session')
+ assert.equal(hostedShellSignal('https://example.test/a?token=redacted','GET','document'),null)
+ const base={current:MAIN_ORIGIN+'/',cookiePresent:true,documentStatus:200,sessionStatus:200}
+ for(const [delta,expected] of [
+  [{},'SHELL_HYDRATION'],[{cookiePresent:false},'SHELL_NO_BROWSER_COOKIE'],[{documentStatus:404},'SHELL_DOCUMENT_HTTP'],
+  [{assetFailed:true},'SHELL_ASSET_HTTP'],[{sessionStatus:403},'SHELL_SIGNED_DATABASE_HTTP'],[{pageError:true},'SHELL_CLIENT_ERROR'],
+  [{current:MAIN_ORIGIN+'/login?data=secret'},'SHELL_AUTH_REDIRECT'],[{dispatchError:true},'SHELL_TRANSPORT_ERROR'],
+ ])assert.equal(hostedShellFailure({...base,...delta}),expected)
+})
