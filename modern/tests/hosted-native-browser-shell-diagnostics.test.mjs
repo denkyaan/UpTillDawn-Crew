@@ -1,7 +1,7 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
 import {MAIN_ORIGIN,MAIN_QA_DATABASE} from '../src/api/runtime-scope.ts'
-import {hostedStaffLoginDestination,hostedShellSignal,hostedShellFailure} from './hosted-native-browser-shell-diagnostics.mjs'
+import {classifyHostedStaffLogin,hostedStaffLoginDestination,hostedShellSignal,hostedShellFailure} from './hosted-native-browser-shell-diagnostics.mjs'
 test('a 200 is not enough: only the authorized Staff success response counts',()=>{
  assert.equal(hostedStaffLoginDestination({success:true,redirectTo:'/'}),MAIN_ORIGIN+'/')
  for(const body of [{error:'test'},{success:true,redirectTo:'/pending-approval'},{success:true,redirectTo:'//example.test/'}])
@@ -19,4 +19,13 @@ test('routing health labels contain no path, query, fixture or request body',()=
   [{assetFailed:true},'SHELL_ASSET_HTTP'],[{sessionStatus:403},'SHELL_SIGNED_DATABASE_HTTP'],[{pageError:true},'SHELL_CLIENT_ERROR'],
   [{current:MAIN_ORIGIN+'/login?data=secret'},'SHELL_AUTH_REDIRECT'],[{dispatchError:true},'SHELL_TRANSPORT_ERROR'],
  ])assert.equal(hostedShellFailure({...base,...delta}),expected)
+})
+
+test('native form is classified from the private binding at fulfillment time',()=>{
+ const response=value=>({status:200,headers:{'x-uptilldawn-auth-runtime':'native-original-source'},body:Buffer.from(value)})
+ assert.equal(classifyHostedStaffLogin(response('{"success":true,"redirectTo":"/"}')),'FORM_ACCEPTED')
+ assert.equal(classifyHostedStaffLogin(response('{"error":"private text"}')),'FORM_RESULT')
+ assert.equal(classifyHostedStaffLogin(response('{invalid')),'FORM_BODY_INVALID')
+ assert.equal(classifyHostedStaffLogin(response('')),'FORM_BODY_SIZE')
+ assert.equal(classifyHostedStaffLogin({...response('{}'),headers:{}}),'FORM_WRONG_RUNTIME')
 })
