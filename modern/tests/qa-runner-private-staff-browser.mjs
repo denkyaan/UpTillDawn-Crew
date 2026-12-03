@@ -16,7 +16,7 @@ import {cleanHostedQaDraft,inspectHostedQaDraft} from './hosted-native-qa-draft-
 import {cleanHostedStaff,hostedStaffFixture,hostedStaffSecret,provisionHostedStaff} from './hosted-native-staff-fixture.mjs'
 
 const fail=(ok,tag)=>{if(!ok)throw Error('RUNNER_STAFF_BROWSER_'+tag)}
-const tag=e=>/^(?:RUNNER_STAFF_BROWSER|HOSTED_NATIVE_BROWSER|HOSTED_NATIVE_DRAFT|HOSTED_NATIVE_STAFF|HOSTED_STAFF_FIXTURE)_[A-Z_]{1,60}$/.test(e?.message??'')?e.message:'RUNNER_STAFF_BROWSER_UNEXPECTED'
+const tag=e=>/^(?:RUNNER_STAFF_BROWSER|HOSTED_NATIVE_BROWSER|HOSTED_NATIVE_DRAFT|HOSTED_NATIVE_STAFF|HOSTED_STAFF_FIXTURE)_[A-Z_0-9]{1,60}$/.test(e?.message??'')?e.message:'RUNNER_STAFF_BROWSER_UNEXPECTED'
 const env=process.env,modern=resolve(import.meta.dirname,'..')
 const {GITHUB_RUN_ID:run,GITHUB_RUN_ATTEMPT:attempt,QA_VALIDATED_SHA:sha}=env
 const portal=env.QA_RUNNER_PORTAL||'staff'
