@@ -208,6 +208,7 @@ jobs:
     timeout-minutes: 30
     env:
       PGURL: postgresql://postgres:postgres@127.0.0.1:54322/postgres
+      UPT_LOCAL_SKIP_EXTERNAL_INTEGRATIONS: ${{ github.head_ref == 'migration/phase-2-3-main-cutover-complete' && '1' || '0' }}
       UPT_DISPOSABLE_SIGNUP_MAIL: ${{ github.head_ref == 'migration/phase-2-3-main-cutover-complete' && '1' || (github.head_ref == 'migration/phase-2-3-local-signup-approval' || github.head_ref == 'migration/phase-2-3-assigned-responsible') && '1' || '0' }}
     steps:
       - name: Checkout

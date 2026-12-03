@@ -135,9 +135,11 @@ export async function assertAssignedOperations(page,origin,fixture){
   const own=page.locator('article[id="workplace-'+fixture.assigned+'"]')
   const outside=page.locator('article[id="workplace-'+fixture.other+'"]')
   await own.waitFor({state:'visible',timeout:14000})
-  const heading=own.locator('b').first()
+  // The original server can stream the card before its name is visible.
+  // Wait on that exact name within the correct card, not the first <b>.
+  const title=own.getByText(fixture.assignedName,{exact:true}).filter({visible:true}).first()
+  await title.waitFor({state:'visible',timeout:8500})
   check(open?.status()===200&&new URL(page.url()).pathname==='/workplaces'&&
-   await heading.isVisible()&&(await heading.textContent())?.trim()===fixture.assignedName&&
    await outside.count()===0,'WORKPLACE_ROUTE_STATE')
   workplaceList=true
   console.log('PASS isolated assigned workplace list')

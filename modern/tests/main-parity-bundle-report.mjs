@@ -7,7 +7,7 @@ const localChecks={
  databaseAlignmentRollback:'PARITY_ALIGNMENT',
  isolatedReleaseRehearsal:'PARITY_REHEARSAL',
  expandedScreensAndNavigation:'PARITY_SCREENS',
- roleLoginRecoveryAndSimulatedProviders:'PARITY_AUTH_PROVIDERS',
+ roleLoginAndRecovery:'PARITY_AUTH_PROVIDERS',
  standaloneBrowserAndOfflineFixture:'PARITY_STANDALONE',
  isolatedDatabaseDestroyed:'PARITY_DESTROY',
 }
@@ -38,7 +38,8 @@ export function includeExactCandidateEvidence(report,files){
  const browserOk=clean(browser,'local-chromium-compiled-workerd-with-disposable-supabase')
  const screensOk=clean(screens,'local-next-vite-browser-with-native-read-adapter')
  const rehearsalOk=clean(rehearsal,'disposable-loopback')
- return {...report,exactCandidate:{
+ return {...report,hosted:{...report.hosted,realDeliveryAndEligibleProviderSandboxes:'external-app-integrations-excluded'},
+ excludedFromCutover:['external-integrations-including-documenso'],exactCandidate:{
   positiveWrites:{verified:positive,total:163},
   browserComparisons:screensOk?{passed:screens.passed,expected:screens.expected}:null,
   signupAndApproval:authOk&&auth.signupApproval?.length===2,
@@ -53,7 +54,7 @@ export function includeExactCandidateEvidence(report,files){
  },notEstablishedByThisRun:[
   'writable-standalone-cloudflare-with-existing-main-config',
   'signed-maker-and-complete-workflows-on-the-real-edge',
-  'real-mail-provider-and-integration-callbacks',
+  'real-first-party-registration-and-recovery-delivery-if-needed',
   'real-device-pwa-offline-and-peak-load',
   'restore-proof-and-smoke-on-the-exact-final-candidate',
  ],mainCutoverAllowed:false}
