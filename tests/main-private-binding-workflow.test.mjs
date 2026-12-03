@@ -86,3 +86,16 @@ test('historical Browser cleanup targets one fixed attempt and cannot deploy eit
  assert.match(recovery,/await clean\(\)/)
  assert.doesNotMatch(recovery,/deploy\(|provisionHostedStaff\(|statuses\(wf,'PUT'/)
 })
+
+test('runner-native Chromium is private and does not publish or use Cloudflare credentials',()=>{
+ assert.deepEqual(runGate('[main-native-private-runner-browser] exact QA'),['eligible=false','modern_private_runner_browser_eligible=true'])
+ assert.deepEqual(runGate('[main-native-private-runner-browser] PR','pull_request'),['eligible=false'])
+ const job=workflow.split('  qa-private-runner-staff-browser:\n')[1].split('\n  # Exhaustive')[0]
+ assert.match(job,/qa-runner-private-staff-browser\.mjs --cleanup/)
+ assert.doesNotMatch(job,/CLOUDFLARE_API_TOKEN|wrangler deploy/)
+ const script=readFileSync(new URL('../modern/tests/qa-runner-private-staff-browser.mjs',import.meta.url),'utf8')
+ assert.match(script,/--host-resolver-rules=MAP \* ~NOTFOUND, EXCLUDE /)
+ assert.match(script,/cloudflareEdgeVerified:false,mainCutoverAllowed:false,productionTouched:false/)
+ assert.match(script,/delete env\.MAIN_QA_SERVICE_KEY/)
+ assert.match(script,/'--dry-run'/)
+})

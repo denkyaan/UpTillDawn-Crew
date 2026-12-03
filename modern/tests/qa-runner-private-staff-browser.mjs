@@ -1,0 +1,137 @@
+import {execFileSync,spawn} from 'node:child_process'
+import {existsSync,mkdtempSync,readFileSync,rmSync,writeFileSync} from 'node:fs'
+import {tmpdir} from 'node:os'
+import {resolve} from 'node:path'
+import {setTimeout as delay} from 'node:timers/promises'
+import {createClient} from '@supabase/supabase-js'
+import {createServerClient,parseCookieHeader} from '@supabase/ssr'
+import {Miniflare,convertV4MiniflareOptions} from 'miniflare'
+import {chromium} from 'playwright'
+import {assertRehearsalBuildScope,releaseTopology} from '../scripts/standalone-release-plan.mjs'
+import {MAIN_ORIGIN,MAIN_QA_DATABASE} from '../src/api/runtime-scope.ts'
+import {inspectHostedStaffBrowser} from './hosted-native-browser-proof.mjs'
+import {cleanHostedStaff,hostedStaffFixture,hostedStaffSecret,provisionHostedStaff} from './hosted-native-staff-fixture.mjs'
+
+const fail=(ok,tag)=>{if(!ok)throw Error('RUNNER_STAFF_BROWSER_'+tag)}
+const tag=e=>/^(?:RUNNER_STAFF_BROWSER|HOSTED_NATIVE_BROWSER|HOSTED_STAFF_FIXTURE)_[A-Z_]{1,60}$/.test(e?.message??'')?e.message:'RUNNER_STAFF_BROWSER_UNEXPECTED'
+const env=process.env,modern=resolve(import.meta.dirname,'..')
+const {GITHUB_RUN_ID:run,GITHUB_RUN_ATTEMPT:attempt,QA_VALIDATED_SHA:sha}=env
+const fixture=hostedStaffFixture(run,attempt,sha)
+const tmp=env.RUNNER_TEMP
+let phase='scope'
+try{
+ fail(env.UPT_PRIVATE_RUNNER_BROWSER==='1'&&env.GITHUB_ACTIONS==='true'&&env.GITHUB_REF==='refs/heads/main'&&
+  env.GITHUB_EVENT_NAME==='workflow_run'&&env.GITHUB_REPOSITORY==='denkyaan/UpTillDawn-Crew'&&
+  env.MAIN_QA_URL===MAIN_QA_DATABASE&&tmp?.startsWith('/')&&env.MAIN_QA_SERVICE_KEY?.length>25&&
+  execFileSync('git',['rev-parse','HEAD'],{encoding:'utf8'}).trim()===sha,'SCOPE')
+ const marker=resolve(tmp,'utd-runner-staff-'+run+'-'+attempt+'.json')
+ const svc=createClient(MAIN_QA_DATABASE,env.MAIN_QA_SERVICE_KEY,{
+  auth:{persistSession:false,autoRefreshToken:false,detectSessionInUrl:false},
+  global:{fetch:(input,init)=>fetch(input,{...init,signal:AbortSignal.timeout(6000),redirect:'error'})}
+ })
+ // The management credential is not inherited by Vite, Workerd or Chromium.
+ delete env.MAIN_QA_SERVICE_KEY
+ const cleanup=async()=>{
+  if(!existsSync(marker)){console.log('MAIN_PRIVATE_RUNNER_STAFF_NO_FIXTURE_STARTED');return}
+  fail(JSON.parse(readFileSync(marker,'utf8')).tag===fixture.tag,'CLEANUP_SCOPE')
+  for(let i=0;i<3;i++){
+   try{await cleanHostedStaff({database:MAIN_QA_DATABASE,service:svc,fixture});break}
+   catch(error){if(i===2)throw error;await delay(1000)}
+  }
+  console.log('MAIN_PRIVATE_RUNNER_STAFF_CLEANUP_CONFIRMED')
+ }
+ if(process.argv[2]==='--cleanup'){await cleanup()}
+ else{
+  phase='build'
+  const profile=releaseTopology().main
+  assertRehearsalBuildScope(profile,env)
+  fail(env.MINIFLARE_WORKERD_PATH&&existsSync(env.MINIFLARE_WORKERD_PATH),'WORKERD')
+  const scratch=mkdtempSync(resolve(tmpdir(),'utd-real-qa-runner-'))
+  const config=resolve(modern,'.runner-private-'+run+'-'+attempt+'.json')
+  const assets='http://127.0.0.1:4179'
+  // Vite is reachable only from this ephemeral CI runner. Browser requests
+  // to real Main are additionally blocked by its host resolver.
+  let preview,worker,browser,primary
+  try{
+   writeFileSync(config,JSON.stringify(profile),{flag:'wx'})
+   try{
+    execFileSync(process.execPath,[resolve(modern,'node_modules/wrangler/bin/wrangler.js'),
+     'deploy','--dry-run','--config',config,'--outdir',scratch],{
+     cwd:modern,timeout:65000,env:{...env,WRANGLER_SEND_METRICS:'false'},stdio:'pipe'})
+   }finally{rmSync(config,{force:true})}
+   preview=spawn(process.execPath,[resolve(modern,'node_modules/vite/bin/vite.js'),
+    'preview','--host','127.0.0.1','--port','4179','--strictPort'],{cwd:modern,stdio:'ignore'})
+   let staticsReady=false
+   for(let i=0;i<24;i++){
+    const response=await fetch(assets+'/login/staff',{signal:AbortSignal.timeout(1000),redirect:'error'}).catch(()=>null)
+    if(response?.ok){staticsReady=true;await response.body?.cancel();break}
+    await delay(250)
+   }
+   fail(staticsReady,'ASSETS')
+   const asset=request=>{
+    const url=new URL(request.url)
+    fail(url.origin===MAIN_ORIGIN&&request.method==='GET','ASSET_SCOPE')
+    return fetch(assets+url.pathname+url.search,{headers:{Accept:request.headers.get('accept')??'text/html'},
+     signal:AbortSignal.timeout(8000),redirect:'error'})
+   }
+   worker=new Miniflare(convertV4MiniflareOptions({workers:[{
+    name:profile.name,modules:true,modulesRoot:scratch,scriptPath:resolve(scratch,'worker.js'),
+    compatibilityDate:profile.compatibility_date,compatibilityFlags:profile.compatibility_flags,
+    bindings:profile.vars,serviceBindings:{ASSETS:asset},
+    outboundService:async request=>{
+     const u=new URL(request.url)
+     fail(u.origin===MAIN_QA_DATABASE,'WORKER_OUTBOUND_SCOPE')
+     const headers=new Headers(request.headers)
+     headers.delete('host');headers.delete('content-length')
+     return fetch(new Request(u,{method:request.method,headers,body:request.body,duplex:'half',
+      signal:AbortSignal.timeout(8000),redirect:'error'}))
+    }
+   }]}))
+   const localApp={fetch:async request=>{
+    const u=new URL(request.url)
+    fail(u.origin===MAIN_ORIGIN,'APP_SCOPE')
+    if(!u.pathname.startsWith('/api/'))return asset(request)
+    const options={method:request.method,headers:Object.fromEntries(request.headers)}
+    if(request.body)options.body=Buffer.from(await request.arrayBuffer())
+    return worker.dispatchFetch(request.url,options)
+   }}
+   phase='fixture'
+   const existing=await svc.auth.admin.getUserById(fixture.id)
+   fail(existing.error?.status===404&&!existing.data?.user,'FIXTURE_COLLISION')
+   writeFileSync(marker,JSON.stringify({tag:fixture.tag}),{mode:0o600,flag:'wx'})
+   const password=hostedStaffSecret()
+   await provisionHostedStaff({database:MAIN_QA_DATABASE,service:svc,fixture,password})
+   const readIssuedToken=async cookie=>{
+    const reader=createServerClient(MAIN_QA_DATABASE,profile.vars.SUPABASE_ANON_KEY,{
+     global:{fetch:async()=>{throw Error('RUNNER_STAFF_BROWSER_UNEXPECTED_REFRESH')}},
+     cookies:{getAll:()=>parseCookieHeader(cookie),setAll:()=>{}}
+    })
+    const {data,error}=await reader.auth.getSession()
+    fail(!error,'COOKIE_DECODE')
+    return data?.session?.access_token
+   }
+   phase='launch'
+   browser=await chromium.launch({args:['--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE '+new URL(MAIN_QA_DATABASE).hostname]})
+   const results=[]
+   for(const mobile of [false,true]){
+    phase=mobile?'mobile':'desktop'
+    try{
+     await inspectHostedStaffBrowser({browser,privateApp:localApp,run,attempt,id:fixture.id,password,
+      readIssuedToken,mobile,runnerReload:true})
+     results.push(true);console.log('MAIN_PRIVATE_RUNNER_STAFF_DEVICE '+phase+' PASS')
+    }catch(error){results.push(false);console.log('MAIN_PRIVATE_RUNNER_STAFF_DEVICE '+phase+' '+tag(error))}
+   }
+   fail(results.every(x=>x===true),'DEVICE')
+   console.log('MAIN_PRIVATE_RUNNER_STAFF_EVIDENCE '+JSON.stringify({sha,scope:'local-chromium-workerd-with-real-main-qa',
+    desktop:true,mobile:true,refreshBoth:true,cloudflareEdgeVerified:false,mainCutoverAllowed:false,productionTouched:false}))
+  }catch(error){primary=error;throw error}
+  finally{
+   await browser?.close().catch(()=>{});await worker?.dispose().catch(()=>{});preview?.kill()
+   rmSync(scratch,{recursive:true,force:true})
+   try{await cleanup()}catch(error){console.error('MAIN_PRIVATE_RUNNER_STAFF_CLEANUP_FAILED '+tag(error));if(!primary)throw error}
+  }
+ }
+}catch(error){
+ console.error('MAIN_PRIVATE_RUNNER_STAFF '+phase+' '+tag(error))
+ process.exitCode=1
+}
