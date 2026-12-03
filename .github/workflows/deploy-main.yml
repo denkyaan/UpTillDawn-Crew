@@ -1217,7 +1217,7 @@ jobs:
             IFS= read -r commit_subject <<< "$commit_message"
             if [[ "$commit_subject" == '[main-cutover-47175673712]' || "$commit_subject" == '[main-cutover-47175673712] '* ||
                   "$commit_subject" == '[main-cutover-retry-47181301504]' || "$commit_subject" == '[main-cutover-retry-47181301504] '* ||
-                  "$commit_subject" == '[main-retire-retry-47182761888]' || "$commit_subject" == '[main-retire-retry-47182761888] '* ]]; then
+                  "$commit_subject" == '[main-retire-verified-47183132181]' || "$commit_subject" == '[main-retire-verified-47183132181] '* ]]; then
               echo 'eligible=false' >> "$GITHUB_OUTPUT"
               echo 'Initial standalone release was handled by the dedicated publish job; never publish twice.'
               exit 0

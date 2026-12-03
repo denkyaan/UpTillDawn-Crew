@@ -28,7 +28,7 @@ jobs:
     if: >-
       ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' &&
           github.repository == 'denkyaan/UpTillDawn-Crew' &&
-          startsWith(github.event.head_commit.message, '[main-retire-retry-47182761888]') }}
+          startsWith(github.event.head_commit.message, '[main-retire-verified-47183132181]') }}
     permissions:
       actions: read
       contents: read
@@ -45,9 +45,9 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          expected=bb20764b567cfa18408fe19c437b2c4237ba90f1
+          expected=a049deb980fc56d616f9f2e2efa7708fa0b72392
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          gh api "/repos/$GITHUB_REPOSITORY/actions/runs/47182761888" | jq -e --arg sha "$expected" '.head_sha == $sha and .event == "push" and .conclusion == "failure" and .head_branch == "main" and .head_repository.full_name == "denkyaan/UpTillDawn-Crew"' >/dev/null
+          gh api "/repos/$GITHUB_REPOSITORY/actions/runs/47183132181" | jq -e --arg sha "$expected" '.head_sha == $sha and .event == "push" and .conclusion == "failure" and .head_branch == "main" and .head_repository.full_name == "denkyaan/UpTillDawn-Crew"' >/dev/null
           git fetch --no-tags --depth=1 origin "$expected"
           git diff --name-only "$expected" "$GITHUB_SHA" > /tmp/main-retirement-diff
           test -s /tmp/main-retirement-diff
@@ -57,7 +57,7 @@ jobs:
               *) echo 'Unexpected app change in the retirement-only revision.' >&2; exit 1 ;;
             esac
           done < /tmp/main-retirement-diff
-          gh api "/repos/$GITHUB_REPOSITORY/actions/runs/47182761888/jobs" | jq -e '
+          gh api "/repos/$GITHUB_REPOSITORY/actions/runs/47183132181/jobs" | jq -e '
             any(.jobs[]; .name == "retire-temporary-main" and
               any(.steps[]; .name == "Confirm the verified standalone Main deployment" and .conclusion == "success") and
               any(.steps[]; .name == "Remove only the retired stateless read-only Worker" and .conclusion == "failure"))' >/dev/null
@@ -146,7 +146,7 @@ jobs:
 
   fast:
     # The one-time migration Deploy Main job verifies the existing green CI and identical app source.
-    if: ${{ !(github.event_name == 'push' && github.ref == 'refs/heads/main' && (startsWith(github.event.head_commit.message, '[main-cutover-47175673712]') || startsWith(github.event.head_commit.message, '[main-cutover-retry-47181301504]') || startsWith(github.event.head_commit.message, '[main-retire-retry-47182761888]'))) }}
+    if: ${{ !(github.event_name == 'push' && github.ref == 'refs/heads/main' && (startsWith(github.event.head_commit.message, '[main-cutover-47175673712]') || startsWith(github.event.head_commit.message, '[main-cutover-retry-47181301504]') || startsWith(github.event.head_commit.message, '[main-retire-verified-47183132181]'))) }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     env:
