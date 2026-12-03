@@ -72,3 +72,11 @@ fi
   assert.equal(actual,expected+(scenario.auditOnly?'\npublished_standalone_audit_only=true':scenario.standalone?'\nstandalone_eligible=true':'')+(scenario.publishedAudit?'\npublished_standalone_audit=true':''))
  }finally{rmSync(dir,{recursive:true,force:true})}
 })
+
+test('one-time transition jobs no longer appear in CI, but canonical publication remains in Deploy main',()=>{
+ const ci=readFileSync(new URL('../.github/workflows/fast-change-validation.yml',import.meta.url),'utf8')
+ const deploy=readFileSync(new URL('../.github/workflows/deploy-main.yml',import.meta.url),'utf8')
+ assert.doesNotMatch(ci,/^  (retire-temporary-main|publish-standalone-main):/m)
+ assert.match(deploy,/^  publish-standalone-main:/m)
+ assert.match(deploy,/published-main-smoke\.mjs/)
+})

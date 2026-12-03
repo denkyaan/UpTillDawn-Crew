@@ -85,3 +85,12 @@ De vier oude losse contracttests vielen buiten de automatische
 `*.test.mjs`-selectie. De zeven unieke controles uit die bestanden zijn
 samengevoegd in `tests/administration-contract-workflow.test.mjs`, zodat ze
 voortaan ook in snelle CI draaien. De oude bestanden zijn verwijderd.
+
+## Opruiming van afgeronde overstapjobs
+
+CI Main verwijdert de eenmalige publicatie en het verwijdercommando voor de
+voormalige tijdelijke Main. Deploy Main verwijdert de historische recoveryjob
+voor één specifieke testpoging. Verouderde markers blijven onschadelijk en
+starten geen release. De normale publicatie naar bestaande Main, de vorige
+Worker-versie voor rollback en de ingebouwde publieke smokecheck blijven
+intact. Dit verandert geen app-data en start geen productieworkflow.
