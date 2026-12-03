@@ -3,6 +3,7 @@ import assert from "node:assert/strict"
 import app from "../src/api/worker.ts"
 import {nativeWeeztixSourceScan} from "../src/api/native-weeztix-original-scan.ts"
 import {sealOAuthToken} from "../src/api/provider-oauth.ts"
+import {MAIN_ORIGIN,MAIN_QA_DATABASE} from "../src/api/runtime-scope.ts"
 
 const origin="https://uptilldawn-modern-main.uptilldawn.workers.dev"
 const qa="https://npbjrtiolqperdgljnhi.supabase.co"
@@ -83,6 +84,25 @@ test("signed entrance-scoped SQL secret and real vendor 204 are the only admissi
   }])
   assert.equal(r.headers.get("cache-control"),"private, no-store")
  }finally{globalThis.fetch=old}
+})
+test("canonical standalone source scanner reaches signed scoped SQL with a synthetic ticket",async()=>{
+ const qr={UPT_MIGRATION_RUNTIME_TARGET:"main-standalone",SUPABASE_URL:MAIN_QA_DATABASE,
+  UPT_MIGRATION_NATIVE_AUTH_ENABLED:"true",UPT_MIGRATION_SCANNING_ENABLED:"true",
+  UPT_INTEGRATION_ENCRYPTION_KEY:key}
+ let calls=0
+ const fakeDb={rpc:async(name,args)=>{
+  calls++
+  assert.equal(name,"upt_weeztix_scan_secrets")
+  assert.deepEqual(args,{p_event_id:event,p_workplace_id:workplace})
+  return {data:{configured:false},error:null}
+ }}
+ const r=await nativeWeeztixSourceScan(fakeDb,identity,new Request(MAIN_ORIGIN+"/api/weeztix/scan",{
+  method:"POST",headers:{Origin:MAIN_ORIGIN,"Content-Type":"application/json"},
+  body:JSON.stringify(payload)
+ }),qr)
+ assert.equal(calls,1)
+ assert.equal(r.status,503)
+ assert.deepEqual(await r.json(),{ok:false,code:"not_configured"})
 })
 test("valid QR never admits if SQL denies entrance role or vendor rejects barcode",async()=>{
  const old=globalThis.fetch;let provider=0

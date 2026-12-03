@@ -2,6 +2,7 @@
 
 import { useEffect,useMemo } from "react"
 import { useRouter } from "next/navigation"
+import { installWorkplaceRefresh } from "@/lib/workplace-refresh"
 
 export type StaffWorkplacePerson={
   sessionId:string
@@ -14,10 +15,7 @@ export type StaffWorkplacePerson={
 export function StaffWorkplacePersonnel({people}:{people:StaffWorkplacePerson[]}){
   const router=useRouter()
 
-  useEffect(()=>{
-    const refresh=window.setInterval(()=>router.refresh(),15000)
-    return()=>window.clearInterval(refresh)
-  },[router])
+  useEffect(()=>installWorkplaceRefresh(()=>router.refresh()),[router])
 
   const groups=useMemo(()=>{
     const sorted=[...people].sort((a,b)=>

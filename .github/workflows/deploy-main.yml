@@ -91,6 +91,53 @@ jobs:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
         run: node modern/scripts/publish-main-writable-release.mjs
+      - name: Confirm public Main routes and session boundary
+        timeout-minutes: 1
+        run: node modern/scripts/published-main-smoke.mjs
+
+  qa-published-standalone-main:
+    needs: [validate-trigger, publish-standalone-main]
+    if: >-
+      ${{ github.repository == 'denkyaan/UpTillDawn-Crew' &&
+          github.ref == 'refs/heads/main' &&
+          needs.validate-trigger.outputs.published_standalone_audit == 'true' &&
+          needs.publish-standalone-main.result == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 16
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout the audited Main commit
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }}
+          persist-credentials: false
+      - name: Set up Node
+        uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
+        with:
+          node-version: 24
+          cache: npm
+      - name: Install browser QA dependencies
+        run: |
+          npm ci --prefer-offline --no-audit --no-fund
+          npm --prefix modern ci --prefer-offline --no-audit --no-fund
+          npx playwright install --with-deps chromium
+      - name: Check published switching and public layout in four languages
+        timeout-minutes: 4
+        run: node modern/tests/browser-smoke.mjs --published-main
+      - name: Check live login and read-only routing with the seven Main bot roles
+        env:
+          E2E_MAIN_QA_BASE_URL: https://uptilldawn-main.uptilldawn.workers.dev
+          E2E_MAIN_QA_PASSWORD: ${{ secrets.MAIN_QA_BOT_PASSWORD }}
+        run: node scripts/e2e-seven-main-bots.mjs --standalone-readonly
+      - name: Keep the Main audit verdict without signed screenshots
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: published-standalone-main-readonly-audit
+          path: test-results/seven-main-qa/report.json
+          if-no-files-found: ignore
+          retention-days: 5
 
   # Publish Main's private auth entrypoint before the Vite/React/Hono
   # Main-QA Worker that binds it, preserving the original Main UI.
@@ -1172,6 +1219,7 @@ jobs:
     outputs:
       eligible: ${{ steps.check.outputs.eligible }}
       standalone_eligible: ${{ steps.check.outputs.standalone_eligible }}
+      published_standalone_audit: ${{ steps.check.outputs.published_standalone_audit }}
       private_cutover_cloud_preflight: ${{ steps.check.outputs.private_cutover_cloud_preflight }}
       private_inactive_candidate_eligible: ${{ steps.check.outputs.private_inactive_candidate_eligible }}
       qa_eligible: ${{ steps.check.outputs.qa_eligible }}
@@ -1312,6 +1360,9 @@ jobs:
             if jq -e 'any(.[]; .name == "main-standalone.enabled" and .type == "file")' <<< "$modern_listing" >/dev/null; then
               echo 'eligible=false' >> "$GITHUB_OUTPUT"
               echo 'standalone_eligible=true' >> "$GITHUB_OUTPUT"
+              if [[ "$commit_subject" == '[main-audit-standalone]' || "$commit_subject" == '[main-audit-standalone] '* ]]; then
+                echo 'published_standalone_audit=true' >> "$GITHUB_OUTPUT"
+              fi
               echo 'Publish canonical writable Main only; never recreate modern QA.'
               exit 0
             fi

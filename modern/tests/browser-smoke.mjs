@@ -1,18 +1,20 @@
-// Candidate-only anonymous browser acceptance: 4 languages x mobile/desktop.
+// Anonymous browser acceptance: 4 languages x mobile/desktop.
+// --published-main observes only GET/HEAD requests on the canonical Main origin.
 // Does NOT impersonate real bots or claim authenticated portal parity.
 import {spawn} from "node:child_process"
 import {resolve} from "node:path"
 import {chromium} from "playwright"
 
 const root=resolve(import.meta.dirname,"../..")
-const origin="http://127.0.0.1:4175"
+const publishedMain=process.argv.includes("--published-main")
+const origin=publishedMain?"https://uptilldawn-main.uptilldawn.workers.dev":"http://127.0.0.1:4175"
 const languageLabels={nl:"Personeel",fr:"Personnel",en:"Staff",de:"Personal"}
 const responsibleLabels={nl:"Verantwoordelijke",fr:"Responsable",en:"Responsible",de:"Verantwortlicher"}
 const views=[
  {name:"desktop",viewport:{width:1440,height:900},isMobile:false},
  {name:"mobile",viewport:{width:390,height:844},isMobile:true,hasTouch:true},
 ]
-const preview=spawn(process.execPath,[resolve(root,"modern/node_modules/vite/bin/vite.js"),"preview","--host","127.0.0.1","--port","4175","--strictPort"],{
+const preview=publishedMain?null:spawn(process.execPath,[resolve(root,"modern/node_modules/vite/bin/vite.js"),"preview","--host","127.0.0.1","--port","4175","--strictPort"],{
  cwd:resolve(root,"modern"),stdio:"ignore"
 })
 let browser
@@ -20,7 +22,7 @@ let count=0
 try{
  let up=false
  for(let i=0;i<80;i++){
-  if(preview.exitCode!==null)throw Error("Preview server exited: "+preview.exitCode)
+  if(preview&&preview.exitCode!==null)throw Error("Preview server exited: "+preview.exitCode)
   try{
    const response=await fetch(origin+"/login",{signal:AbortSignal.timeout(1000)})
    if(response.ok){up=true;break}
@@ -28,18 +30,26 @@ try{
   await new Promise(resolve=>setTimeout(resolve,250))
  }
  if(!up)throw Error("Vite candidate preview not reachable")
- browser=await chromium.launch({headless:true})
+ browser=await chromium.launch({
+  headless:true,executablePath:process.env.UPT_TEST_CHROMIUM_PATH||undefined,
+  proxy:publishedMain&&process.env.UPT_TEST_BROWSER_PROXY?{server:process.env.UPT_TEST_BROWSER_PROXY}:undefined,
+ })
  for(const [language,label] of Object.entries(languageLabels)){
   for(const device of views){
    const context=await browser.newContext({
     viewport:device.viewport,isMobile:device.isMobile,
     hasTouch:device.hasTouch||false,locale:language,
+    serviceWorkers:publishedMain?"block":undefined,
    })
    try{
     await context.addInitScript(lang=>{
      localStorage.setItem("uptilldawn-modern-locale",lang)
     },language)
-    await context.route("**/*",route=>new URL(route.request().url()).origin===origin?route.continue():route.abort("blockedbyclient"))
+    await context.route("**/*",route=>{
+     const allowedOrigin=new URL(route.request().url()).origin===origin
+     const safeMethod=!publishedMain||["GET","HEAD"].includes(route.request().method())
+     return allowedOrigin&&safeMethod?route.continue():route.abort("blockedbyclient")
+    })
     const page=await context.newPage()
     const errors=[]
     page.on("pageerror",error=>errors.push(error.message))
@@ -126,7 +136,7 @@ try{
         throw Error("PORTAL_LOGIN_SCROLLS "+device.name+"/"+language+route)
     }
     await assertFixedPortalForm("/login/staff")
-    if(language==="nl"){
+    if(language==="nl"||publishedMain){
       for(const portal of ["responsible","promotion","admin","administration"]){
         await page.goto(origin+"/login/"+portal,{waitUntil:"domcontentloaded",timeout:15000})
         await assertFixedPortalForm("/login/"+portal)
@@ -155,12 +165,12 @@ try{
      throw Error("Anonymous access to maker diagnostics")
     if(errors.length)throw Error(device.name+"/"+language+" route errors: "+errors.join("; ").slice(0,500))
     count++
-    console.log("PASS candidate anonymous browser: "+language+" / "+device.name)
+    console.log("PASS "+(publishedMain?"published Main":"candidate")+" anonymous browser: "+language+" / "+device.name)
    }finally{await context.close()}
   }
  }
- console.log(JSON.stringify({anonymousBrowserScenarios:count,locales:4,deviceProfiles:2,authenticatedRoleScenarios:0,productionReady:false}))
+ console.log(JSON.stringify({publishedMain,anonymousBrowserScenarios:count,locales:4,deviceProfiles:2,authenticatedRoleScenarios:0,productionReady:false}))
 }finally{
  if(browser)await browser.close()
- preview.kill("SIGTERM")
+ preview?.kill("SIGTERM")
 }

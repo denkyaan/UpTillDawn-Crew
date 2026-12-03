@@ -24,7 +24,7 @@ assert.equal(process.env.VITE_SUPABASE_ANON_KEY,fake)
 const writableTest=process.env.UPT_LOCAL_WRITABLE_MAIN_QA==='1'
 assert.equal(process.env.VITE_MIGRATION_ALLOW_WRITES,String(writableTest))
 if(writableTest)assert.ok(process.env.GITHUB_ACTIONS==='true'&&process.env.GITHUB_EVENT_NAME==='pull_request'&&
- process.env.GITHUB_HEAD_REF==='migration/phase-2-3-writable-main-readiness','DISPOSABLE_WRITABLE_JOB_ONLY')
+ ['migration/phase-2-3-writable-main-readiness','migration/phase-2-3-post-cutover-main-audit'].includes(process.env.GITHUB_HEAD_REF),'DISPOSABLE_WRITABLE_JOB_ONLY')
 assert.equal(process.env.VITE_MIGRATION_SCANNING_ENABLED,'false')
 assert.ok(key&&key!==process.env.BOT_SERVICE_ROLE_KEY&&password.length>=24)
 const cases=[

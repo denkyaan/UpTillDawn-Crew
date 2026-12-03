@@ -1,11 +1,12 @@
 import {openOAuthToken,sealOAuthToken,validMasterKey} from "./provider-oauth.ts"
 import {validWeeztixBarcode,type ScanResult} from "../shared/weeztix-scan.ts"
+import {nativeRuntimeScope,type RuntimeEnvironment} from "./runtime-scope.ts"
 
 export type ScannerBindings={
  UPT_MIGRATION_SCANNING_ENABLED?:string
  UPT_SCANNER_ORIGIN?:string
  UPT_INTEGRATION_ENCRYPTION_KEY?:string
-}
+}&Partial<RuntimeEnvironment>
 export type RpcDb={
  rpc:(name:string,args:Record<string,unknown>)=>Promise<{data:unknown;error:unknown}>
 }
@@ -19,8 +20,16 @@ const scanEndpoint="https://api.weeztix.com/order/scanbarcode/"
 // forwarded hostname or unauthenticated local/test mode.
 export function scannerOrigin(env:ScannerBindings,url:string):string|null{
  try{
-  if(!env.UPT_SCANNER_ORIGIN)return null
-  const expected=new URL(env.UPT_SCANNER_ORIGIN),actual=new URL(url)
+  // Writable Main already declares its canonical origin, database, and
+  // standalone identity. Reuse that fixed topology if no scanner-specific
+  // origin was supplied; never derive trust from the incoming URL.
+  const mainStandalone=env.UPT_MIGRATION_RUNTIME_TARGET==="main-standalone"
+  const scoped=mainStandalone?nativeRuntimeScope({...env,SUPABASE_URL:env.SUPABASE_URL??""}):null
+  if(mainStandalone&&!scoped?.standalone)return null
+  const expectedOrigin=env.UPT_SCANNER_ORIGIN??scoped?.requestOrigin
+  if(!expectedOrigin)return null
+  const expected=new URL(expectedOrigin),actual=new URL(url)
+  if(scoped&&expected.origin!==scoped.requestOrigin)return null
   if(expected.protocol!=="https:"||expected.href!==expected.origin+"/"||
    expected.username||expected.password||expected.search||expected.hash||
    expected.origin!==actual.origin)return null
