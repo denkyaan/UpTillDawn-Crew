@@ -55,7 +55,7 @@ export class PrivateStaffAuthentication extends WorkflowEntrypoint {
     return JSON.stringify(proof)
    }catch(error){
     const tag=String(error?.message??'')
-    return JSON.stringify({failure:/^HOSTED_NATIVE_(?:STAFF|DRAFT|RECOVERY)_[A-Z_]{1,60}$/.test(tag)?tag:'HOSTED_NATIVE_STAFF_UNEXPECTED'})
+    return JSON.stringify({failure:/^HOSTED_NATIVE_(?:STAFF|DRAFT|RECOVERY)_[A-Z_0-9]{1,60}$/.test(tag)?tag:'HOSTED_NATIVE_STAFF_UNEXPECTED'})
    }
   })
  }
