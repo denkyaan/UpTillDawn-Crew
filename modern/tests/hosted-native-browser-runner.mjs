@@ -1,7 +1,7 @@
 import {WorkflowEntrypoint} from 'cloudflare:workers'
 import {launch} from '@cloudflare/playwright'
 import {createServerClient,parseCookieHeader} from '@supabase/ssr'
-import {MAIN_ORIGIN,MAIN_QA_DATABASE} from '../src/api/runtime-scope.ts'
+import {MAIN_QA_DATABASE} from '../src/api/runtime-scope.ts'
 import {inspectHostedStaffBrowser} from './hosted-native-browser-proof.mjs'
 export default {fetch:()=>new Response(null,{status:404})}
 // Same proven control-plane class name, only this browser-specific script
@@ -22,7 +22,8 @@ export class PrivateStaffAuthentication extends WorkflowEntrypoint {
      return data?.session?.access_token
     }
     browser=await launch(this.env.QA_BROWSER,{guardrails:{
-     allowedDomains:[new URL(MAIN_ORIGIN).hostname,new URL(MAIN_QA_DATABASE).hostname]
+     // Disallow public Main even if the request interceptor fails.
+     allowedDomains:[new URL(MAIN_QA_DATABASE).hostname]
     }})
     stage='DESKTOP'
     await inspectHostedStaffBrowser({browser,privateApp:this.env.STANDALONE,run,attempt,id,password,readIssuedToken})

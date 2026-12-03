@@ -1,7 +1,7 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
 import {MAIN_ORIGIN,MAIN_QA_DATABASE} from '../src/api/runtime-scope.ts'
-import {forwardHostedBrowserRequest,hostedBrowserRoute} from './hosted-native-browser-transport.mjs'
+import {allowHostedBrowserNativeRead,forwardHostedBrowserRequest,hostedBrowserRoute} from './hosted-native-browser-transport.mjs'
 test('canonical app requests go through the private binding, no fallback on failure',async()=>{
  const app=async req=>{
   assert.equal(req.url,MAIN_ORIGIN+'/api/auth/portal-login')
@@ -26,4 +26,20 @@ test('browser data goes only to fixed QA read endpoint without app cookies; unkn
   assert.equal(r.redirect,'manual');return Response.json({ok:true})
  }})
  assert.equal(response.status,200)
+})
+
+test('native Chromium CORS is only used for read requests to exact Main QA with no app cookies',()=>{
+ const headers=new Headers({Origin:MAIN_ORIGIN})
+ const allow=(url,method,overrides={})=>allowHostedBrowserNativeRead({url,method,headers, ...overrides})
+ assert.equal(allow(MAIN_QA_DATABASE+'/rest/v1/rpc/upt_current_session_context','POST'),true)
+ assert.equal(allow(MAIN_QA_DATABASE+'/rest/v1/rpc/upt_current_session_context','OPTIONS'),true)
+ assert.equal(allow(MAIN_QA_DATABASE+'/rest/v1/profiles','GET'),true)
+ assert.equal(allow(MAIN_QA_DATABASE+'/rest/v1/rpc/unknown','GET'),false)
+ assert.equal(allow(MAIN_QA_DATABASE+'/rest/v1/profiles','PATCH'),false)
+ assert.equal(allow(MAIN_QA_DATABASE+'/auth/v1/token','POST'),false)
+ assert.equal(allow(MAIN_ORIGIN+'/api/migration/view-data','POST'),false)
+ assert.equal(allow('https://example.test/rest/v1/profiles','GET'),false)
+ assert.equal(allow(MAIN_QA_DATABASE+'/rest/v1/profiles','GET',{headers:new Headers()}),false)
+ assert.equal(allow(MAIN_QA_DATABASE+'/rest/v1/profiles','GET',{headers:new Headers({Origin:MAIN_ORIGIN,Cookie:'app=not-forwarded'})}),false)
+ assert.equal(allow(MAIN_QA_DATABASE+'/rest/v1/profiles','GET',{redirected:true}),false)
 })

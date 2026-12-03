@@ -2,7 +2,7 @@ import {MAIN_ORIGIN,MAIN_QA_DATABASE} from '../src/api/runtime-scope.ts'
 import {hostedStaffFixtureEmail} from './hosted-native-staff-proof.mjs'
 import {classifyHostedClientContext,classifyHostedStaffLogin,expectedSessionCookieState,hostedShellSignal,hostedShellFailure} from './hosted-native-browser-shell-diagnostics.mjs'
 import {hostedBrowserStage as step} from './hosted-native-browser-stage.mjs'
-import {forwardHostedBrowserRequest} from './hosted-native-browser-transport.mjs'
+import {allowHostedBrowserNativeRead,forwardHostedBrowserRequest,hostedBrowserRoute} from './hosted-native-browser-transport.mjs'
 
 const keyPrefix='sb-'+new URL(MAIN_QA_DATABASE).hostname.split('.')[0]+'-auth-token'
 const check=(x,tag)=>{if(!x)throw Error('HOSTED_NATIVE_BROWSER_'+tag)}
@@ -30,7 +30,18 @@ export async function inspectHostedStaffBrowser({browser,privateApp,run,attempt,
   await step('ROUTES',()=>context.route('**/*',async route=>{
    try{
     const original=route.request()
-    const req=new Request(original.url(),{method:original.method(),headers:await original.allHeaders(),
+    const headers=new Headers(await original.allHeaders())
+    const destination=hostedBrowserRoute(original.url(),original.method())
+    if(destination==='main-qa-read'){
+     if(!allowHostedBrowserNativeRead({url:original.url(),method:original.method(),headers,redirected:!!original.redirectedFrom()})){
+      await route.abort('blockedbyclient');return
+     }
+     // Let Chromium itself perform HTTPS/CORS with the exact QA database.
+     // Main requests NEVER take this path; the guardrail blocks real Main.
+     await route.continue()
+     return
+    }
+    const req=new Request(original.url(),{method:original.method(),headers,
      body:original.postDataBuffer()??undefined,redirect:'manual'})
     const r=await forwardHostedBrowserRequest(req,{privateApp})
     // Inspect the binding response before fulfilling Chromium's request.
@@ -46,10 +57,6 @@ export async function inspectHostedStaffBrowser({browser,privateApp,run,attempt,
     const signal=hostedShellSignal(original.url(),original.method(),original.resourceType())
     if(signal==='document')documentStatus=r?.status??0
     if(signal==='asset'&&(!r||r.status>=400))assetFailed=true
-    if(signal==='session'){
-     sessionStatus=r?.status??0
-     clientContext=classifyHostedClientContext(req.headers.get('authorization'),r,id)
-    }
     if(!r){await route.abort('blockedbyclient');return}
     const u=new URL(original.url())
     if(u.origin===MAIN_ORIGIN&&u.pathname==='/api/migration/view-data'&&r.status===200)privateReads++
@@ -58,6 +65,16 @@ export async function inspectHostedStaffBrowser({browser,privateApp,run,attempt,
   }))
   const page=await step('PAGE',()=>context.newPage())
   page.on('pageerror',()=>browserErrors++)
+  page.on('response',async response=>{
+   const request=response.request()
+   if(hostedShellSignal(request.url(),request.method(),request.resourceType())!=='session')return
+   sessionStatus=response.status()
+   // Only reduce the real response to a label and never log browser payloads.
+   try{
+    const body=sessionStatus===200?await response.body():undefined
+    clientContext=classifyHostedClientContext(await request.headerValue('authorization'),{status:sessionStatus,body},id)
+   }catch{/* navigation can retire response bodies */}
+  })
   page.on('requestfailed',request=>{
    if(hostedShellSignal(request.url(),request.method(),request.resourceType())==='session')clientContextFailed=true
   })

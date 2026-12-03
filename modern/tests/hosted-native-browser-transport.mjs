@@ -11,9 +11,15 @@ export function hostedBrowserRoute(raw,method) {
  }
  if(u.origin!==MAIN_QA_DATABASE)return 'deny'
  if(method==='OPTIONS'&&/^(?:\/auth\/v1\/user|\/rest\/v1\/)/.test(u.pathname))return 'main-qa-read'
- if(method==='GET'&&(u.pathname==='/auth/v1/user'||u.pathname.startsWith('/rest/v1/')))return 'main-qa-read'
+ if(method==='GET'&&(u.pathname==='/auth/v1/user'||(u.pathname.startsWith('/rest/v1/')&&!u.pathname.startsWith('/rest/v1/rpc/'))))return 'main-qa-read'
  if(method==='POST'&&u.pathname.startsWith('/rest/v1/rpc/')&&signedReadRpcs.has(u.pathname.slice(13)))return 'main-qa-read'
  return 'deny'
+}
+// Do not synthesize CORS replies or send app cookies to the QA hostname.
+export function allowHostedBrowserNativeRead({url,method,headers,redirected}){
+ if(redirected||hostedBrowserRoute(url,method)!=='main-qa-read')return false
+ if(headers.get('cookie')||headers.get('origin')!==MAIN_ORIGIN)return false
+ return true
 }
 export async function forwardHostedBrowserRequest(request,{privateApp,fetchQa=fetch}){
  const destination=hostedBrowserRoute(request.url,request.method)
