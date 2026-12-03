@@ -29,3 +29,9 @@ test('exact canonical URL, real form body, manual redirect and independent cooki
  await assert.rejects(provePrivateBindingTransport(localBinding(await load('a'))),/PRIVATE_BINDING_HOSTED_FIXTURE_REDIRECT/)
  await assert.rejects(provePrivateBindingTransport({fetch:(url,opts)=>localBinding(b).fetch(url,{...opts,body:'different'})}),/PRIVATE_BINDING_HOSTED_FIXTURE_REDIRECT/)
 })
+
+test('safe diagnostics distinguish a modified form body from a missing response marker',async()=>{
+ const b=await load('b'),reports=[]
+ await assert.rejects(provePrivateBindingTransport({fetch:(url,opts)=>localBinding(b).fetch(url,{...opts,body:'different'})},r=>reports.push(r)),/HOSTED_FIXTURE_REDIRECT/)
+ assert.deepEqual(reports,[{status:404,fixtureReason:'body',expectedVersion:true,exactLocation:false,cookieCount:0,redirectFollowed:false}])
+})

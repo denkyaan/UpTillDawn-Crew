@@ -18,7 +18,7 @@ export function drillConfig({repository,runId,attempt}){
   compatibility_date:'2026-09-01',workers_dev:false,preview_urls:false,routes:[]})
 }
 
-export async function rehearse({repository,runId,attempt,account,token,apply,proveTransport,fetchImpl=fetch}){
+export async function rehearse({repository,runId,attempt,account,token,apply,proveTransport,afterVerifiedCleanup=()=>{},fetchImpl=fetch}){
  const config=drillConfig({repository,runId,attempt})
  checked(/^[a-f0-9]{32}$/i.test(account??'')&&typeof token==='string'&&token.length>15&&
   !/[\s\x00-\x1f\x7f]/.test(token),'CREDENTIALS')
@@ -81,6 +81,7 @@ export async function rehearse({repository,runId,attempt,account,token,apply,pro
   // DELETE is scoped to the unique, previously absent fixture only, no force.
   await request('','DELETE',true)
   checked(await request('/settings','GET',true)===null,'CLEANUP')
+  afterVerifiedCleanup()
  }
  return {...result,fixtureRemoved:true}
 }
@@ -101,13 +102,14 @@ if(process.argv[1]===fileURLToPath(import.meta.url)){
     const args=['deploy','--config',cfg]
     const result=spawnSync(process.execPath,[cli,...args],{cwd:dir,env:{...env,WRANGLER_SEND_METRICS:'false',CI:'true'},timeout:75000,stdio:'ignore'})
     checked(result.status===0,'WRANGLER_'+operation.toUpperCase())
-   },proveTransport:env.UPT_PRIVATE_BINDING_DRILL==='true'?async(config)=>{
+   },afterVerifiedCleanup:()=>console.log("MAIN_PRIVATE_TEST_CLEANUP_CONFIRMED"),
+   proveTransport:env.UPT_PRIVATE_BINDING_DRILL==='true'?async(config)=>{
     env.WRANGLER_SEND_METRICS='false'
     const cfg=resolve(dir,'remote-fixture.json')
     writeFileSync(cfg,JSON.stringify(remoteFixtureConfig(config.name)),{mode:0o600})
     const {getPlatformProxy}=createRequire(new URL('../modern/package.json',import.meta.url))('wrangler')
     const proxy=await getPlatformProxy({configPath:cfg,persist:false,remoteBindings:true})
-    try{return await provePrivateBindingTransport(proxy.env.DISPOSABLE)}
+    try{return await provePrivateBindingTransport(proxy.env.DISPOSABLE,evidence=>console.log("MAIN_PRIVATE_TRANSPORT_DIAGNOSTICS "+JSON.stringify(evidence)))}
     finally{await proxy.dispose()}
    }:undefined})
   const evidence=resolve(root,'test-results/main-private-zero-percent-drill/result.json')
