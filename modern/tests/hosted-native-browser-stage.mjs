@@ -1,0 +1,11 @@
+const stages=new Set(['CONTEXT','ROUTES','PAGE','NAVIGATION','FORM_HYDRATION','FORM_FILL','FORM_RESPONSE',
+ 'SHELL_HYDRATION','REFRESH','SIGNED_READ','BROWSER_COOKIE','COOKIE_DECODE','ACTOR','LOGOUT','CONTEXT_CLOSE'])
+export async function hostedBrowserStage(stage,operation){
+ if(!stages.has(stage))throw Error('HOSTED_NATIVE_BROWSER_UNKNOWN_STAGE')
+ try{return await operation()}
+ catch(error){
+  if(/^HOSTED_NATIVE_BROWSER_[A-Z_]{1,60}$/.test(error?.message??''))throw error
+  // Chromium errors can contain credential-bearing bodies or URLs.
+  throw Error('HOSTED_NATIVE_BROWSER_'+stage)
+ }
+}

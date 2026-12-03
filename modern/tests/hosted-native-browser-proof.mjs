@@ -1,5 +1,6 @@
 import {MAIN_ORIGIN,MAIN_QA_DATABASE} from '../src/api/runtime-scope.ts'
 import {hostedStaffFixtureEmail} from './hosted-native-staff-proof.mjs'
+import {hostedBrowserStage as step} from './hosted-native-browser-stage.mjs'
 import {forwardHostedBrowserRequest} from './hosted-native-browser-transport.mjs'
 
 const keyPrefix='sb-'+new URL(MAIN_QA_DATABASE).hostname.split('.')[0]+'-auth-token'
@@ -8,15 +9,16 @@ export async function inspectHostedStaffBrowser({browser,privateApp,run,attempt,
  const email=hostedStaffFixtureEmail(run,attempt)
  check(typeof password==='string'&&password.length>=32&&typeof readIssuedToken==='function'&&
   typeof id==='string'&&/^[-0-9a-f]{36}$/i.test(id),'FIXTURE')
- const context=await browser.newContext({locale:'nl-BE',serviceWorkers:'block',
-  viewport:mobile?{width:390,height:844}:{width:1440,height:900},isMobile:mobile,hasTouch:mobile})
+ const context=await step('CONTEXT',()=>browser.newContext({locale:'nl-BE',serviceWorkers:'block',
+  viewport:mobile?{width:390,height:844}:{width:1440,height:900},isMobile:mobile,hasTouch:mobile}))
  let dispatchErrors=0,browserErrors=0,privateReads=0
+ let proofFailed=false
  try{
   // Fail closed rather than let Chromium make an unobserved WebSocket
   // connection. Realtime behavior is outside this sign-in smoke.
   check(typeof context.routeWebSocket==='function','WEBSOCKET_GUARD')
-  await context.routeWebSocket('**/*',socket=>socket.close())
-  await context.route('**/*',async route=>{
+  await step('ROUTES',()=>context.routeWebSocket('**/*',socket=>socket.close()))
+  await step('ROUTES',()=>context.route('**/*',async route=>{
    try{
     const original=route.request()
     const req=new Request(original.url(),{method:original.method(),headers:await original.allHeaders(),
@@ -27,48 +29,51 @@ export async function inspectHostedStaffBrowser({browser,privateApp,run,attempt,
     if(u.origin===MAIN_ORIGIN&&u.pathname==='/api/migration/view-data'&&r.status===200)privateReads++
     await route.fulfill(r)
    }catch{dispatchErrors++;await route.abort('failed').catch(()=>{})}
-  })
-  const page=await context.newPage()
+  }))
+  const page=await step('PAGE',()=>context.newPage())
   page.on('pageerror',()=>browserErrors++)
-  await page.goto(MAIN_ORIGIN+'/login/staff',{waitUntil:'domcontentloaded',timeout:12000})
+  await step('NAVIGATION',()=>page.goto(MAIN_ORIGIN+'/login/staff',{waitUntil:'domcontentloaded',timeout:12000}))
   const form=page.locator('form[data-login-hydrated="true"]')
-  await form.waitFor({timeout:8000})
-  await form.locator('input[name="email"]').fill(email)
-  await form.locator('input[name="password"]').fill(password)
-  const [login]=await Promise.all([
+  await step('FORM_HYDRATION',()=>form.waitFor({timeout:8000}))
+  await step('FORM_FILL',()=>form.locator('input[name="email"]').fill(email))
+  await step('FORM_FILL',()=>form.locator('input[name="password"]').fill(password))
+  const [login]=await step('FORM_RESPONSE',()=>Promise.all([
    page.waitForResponse(r=>r.url()===MAIN_ORIGIN+'/api/auth/portal-login'&&r.request().method()==='POST',{timeout:12000}),
    form.locator('button[type="submit"]').click()
-  ])
+  ]))
   check(login.status()===200&&await login.headerValue('x-uptilldawn-auth-runtime')==='native-original-source','REAL_FORM')
   const shell=page.locator('[data-app-shell-ready="true"]')
-  await shell.waitFor({timeout:15000})
+  await step('SHELL_HYDRATION',()=>shell.waitFor({timeout:15000}))
   const destination=new URL(page.url())
   check(destination.origin===MAIN_ORIGIN&&!/^\/(login|pending-approval|disabled|unauthorized)(\/|$)/.test(destination.pathname),'SIGNED_DESTINATION')
-  await page.reload({waitUntil:'domcontentloaded',timeout:12000})
-  await shell.waitFor({timeout:15000})
+  await step('REFRESH',async()=>{
+   await page.reload({waitUntil:'domcontentloaded',timeout:12000})
+   await shell.waitFor({timeout:15000})
+  })
   const refreshed=new URL(page.url())
   check(refreshed.origin===destination.origin&&refreshed.pathname===destination.pathname,'REFRESH_DESTINATION')
-  const read=await page.evaluate(async()=>{
+  const read=await step('SIGNED_READ',()=>page.evaluate(async()=>{
    const r=await fetch('/api/migration/view-data',{method:'POST',headers:{'Content-Type':'application/json'},
     body:JSON.stringify({id:'portal-preference',args:[]})})
    return r.ok&&Object.hasOwn((await r.json()).value??{},'lastPortal')
-  })
+  }))
   check(read&&privateReads>0&&dispatchErrors===0&&browserErrors===0,'SIGNED_COOKIE_READ')
-  const issued=(await context.cookies(MAIN_ORIGIN)).filter(c=>c.name===keyPrefix||c.name.startsWith(keyPrefix+'.'))
+  const issued=(await step('BROWSER_COOKIE',()=>context.cookies(MAIN_ORIGIN))).filter(c=>c.name===keyPrefix||c.name.startsWith(keyPrefix+'.'))
   check(issued.length>0&&issued.length<=10&&issued.every(c=>c.domain===new URL(MAIN_ORIGIN).hostname),'BROWSER_COOKIE')
   const cookie=issued.map(x=>x.name+'='+encodeURIComponent(x.value)).join('; ')
-  const token=await readIssuedToken(cookie)
+  const token=await step('COOKIE_DECODE',()=>readIssuedToken(cookie))
   check(typeof token==='string'&&/^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/.test(token)&&token.length<=8192,'TOKEN_SHAPE')
   const session=await privateApp.fetch(new Request(MAIN_ORIGIN+'/api/v1/session',{headers:{Authorization:'Bearer '+token}}))
   check(session.status===200,'SESSION_STATUS')
   const actor=await session.json()
   check(actor?.id===id&&actor.role==='staff'&&actor.effectiveRole==='staff'&&actor.owner===false,'EXACT_ACTOR')
-  const loggedOut=await page.evaluate(async()=>{
+  const loggedOut=await step('LOGOUT',()=>page.evaluate(async()=>{
    const form=new FormData();form.set('_action','signOut')
    const response=await fetch('/api/auth/account-action',{method:'POST',body:form})
    return response.ok&&(await response.json()).success===true
-  })
+  }))
   check(loggedOut,'BROWSER_LOGOUT')
   return {realChromium:true,standaloneForm:true,browserCookie:true,signedRefresh:true,device:mobile?'mobile':'desktop'}
- }finally{await context.close()}
+ }catch(error){proofFailed=true;throw error}
+ finally{if(proofFailed)await context.close().catch(()=>{});else await step('CONTEXT_CLOSE',()=>context.close())}
 }
