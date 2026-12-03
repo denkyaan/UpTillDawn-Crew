@@ -53,9 +53,24 @@ async function retire(){
  requireMatch(!liveBindings.some(refersToTemporary)&&!priorBindings.some(refersToTemporary),'MAIN_DEPENDS_ON_TEMPORARY')
  requireMatch(!priorBindings.some(b=>b.name===ready&&(b.type!=='plain_text'||b.text!=='false')),'TEMPORARY_MAIL_CALLBACK_POSSIBLE')
  const {result:tm}=await metadata(tempPath+'/versions/'+tmp.versionId,'TEMPORARY_VERSION')
- const bindings=tm.resources?.bindings
- requireMatch(Array.isArray(bindings)&&tm.resources?.script.handlers?.length===1&&
-  tm.resources.script.handlers[0]==='fetch','TEMPORARY_HAS_UNKNOWN_RUNTIME')
+ let bindings=tm.resources?.bindings
+ const handlers=tm.resources?.script.handlers
+ requireMatch(Array.isArray(handlers)&&handlers.includes('fetch'),'TEMPORARY_NO_FETCH_HANDLER')
+ if(!Array.isArray(bindings)){
+  // Some old uploads expose bindings only in settings. That view is safe
+  // to use only when the latest uploaded version is also the active one.
+  const {result:versions}=await metadata(tempPath+'/versions','TEMPORARY_VERSIONS')
+  const latest=(Array.isArray(versions)?versions:versions?.items)?.[0]
+  requireMatch(latest?.id===tmp.versionId,'TEMPORARY_ACTIVE_BINDINGS_UNAVAILABLE')
+  const {result:settings}=await metadata(tempPath+'/settings','TEMPORARY_SETTINGS')
+  bindings=settings?.bindings
+ }
+ requireMatch(Array.isArray(bindings),'TEMPORARY_ACTIVE_BINDINGS_UNAVAILABLE')
+ console.log('MAIN_RETIRE_RUNTIME_SUMMARY '+JSON.stringify({
+  handlerCount:handlers.length,hasNonHttpHandler:handlers.some(x=>x!=='fetch'&&x!=='scheduled'),
+  bindingCount:bindings.length
+ }))
+ requireMatch(handlers.every(x=>x==='fetch'||x==='scheduled'),'TEMPORARY_HAS_NON_HTTP_TRIGGER')
  const vars=Object.fromEntries(bindings.filter(x=>x.type==='plain_text').map(x=>[x.name,x.text]))
  requireMatch(vars.UPT_MIGRATION_RUNTIME_TARGET==='main-qa'&&vars.UPT_MIGRATION_ALLOW_WRITES==='false'&&
   vars.SUPABASE_URL===writableMainReleaseProfile().config.vars.SUPABASE_URL&&
