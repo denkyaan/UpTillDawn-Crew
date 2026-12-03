@@ -30,6 +30,8 @@ for(const scenario of [
  {name:'inactive upload marker mentioned later cannot authorize upload',sha:current,result:'success',eligible:'true',commitMessage:'docs: describe [main-native-inactive-upload]',exit:0},
  {name:'inactive upload marker in merge body cannot authorize upload',sha:current,result:'success',eligible:'true',commitMessage:'docs: explain upload\n\nExample [main-native-inactive-upload]',exit:0},
  {name:'a failed CI cannot authorize upload even with exact marker',sha:current,result:'failure',eligible:'false',commitMessage:'[main-native-inactive-upload]',exit:1},
+ {name:'exact zero-percent proof marker uploads but never authorizes other release gates',sha:current,result:'success',eligible:'true',inactiveUpload:'true',zeroProof:true,commitMessage:'[main-native-zero-proof] zero traffic',exit:0},
+ {name:'a mention cannot authorize zero-percent proof',sha:current,result:'success',eligible:'true',commitMessage:'docs: explain [main-native-zero-proof]',exit:0},
  {name:'superseded success is skipped',sha:older,result:'success',eligible:'false',exit:0},
  {name:'superseded cancellation is skipped',sha:older,result:'cancelled',eligible:'false',exit:0},
  {name:'superseded failure is skipped',sha:older,result:'failure',eligible:'false',exit:0},
@@ -46,7 +48,7 @@ for(const scenario of [
   const result=spawnSync('/bin/bash',['-euo','pipefail','-c',run],{encoding:'utf8',env:{...process.env,PATH:dir+':'+process.env.PATH,REPO:'test/repository',CURRENT_MAIN_SHA:current,CURRENT_MAIN_COMMIT_MESSAGE:scenario.commitMessage??'',SOURCE_SHA:scenario.sha,SOURCE_RESULT:scenario.result,SOURCE_EVENT:scenario.event??'push',SOURCE_BRANCH:scenario.branch??'main',GITHUB_OUTPUT:output}})
   assert.ifError(result.error)
   assert.equal(result.status,scenario.exit,result.stdout+result.stderr)
-  const expected='eligible='+scenario.eligible+(scenario.eligible==='true'?'\nqa_eligible='+(scenario.qa??'false')+'\nmodern_inactive_upload_eligible='+(scenario.inactiveUpload??'false')+'\nnative_admin_qa_eligible='+(scenario.nativeQa??'false')+'\nmodern_qa_eligible='+(scenario.modernQa??'false'):'')
+  const expected='eligible='+scenario.eligible+(scenario.eligible==='true'?'\nqa_eligible='+(scenario.qa??'false')+'\nmodern_inactive_upload_eligible='+(scenario.inactiveUpload??'false')+(scenario.zeroProof?'\nmodern_zero_proof_eligible=true':'')+'\nnative_admin_qa_eligible='+(scenario.nativeQa??'false')+'\nmodern_qa_eligible='+(scenario.modernQa??'false'):'')
   assert.equal(readFileSync(output,'utf8').trim(),expected)
  }finally{rmSync(dir,{recursive:true,force:true})}
 })
