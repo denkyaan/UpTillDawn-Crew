@@ -4,7 +4,8 @@
 import {mkdir,writeFile} from 'node:fs/promises'
 import {fileURLToPath} from 'node:url'
 
-const worker='uptilldawn-main'
+const mainWorker='uptilldawn-main'
+const temporaryWorker='uptilldawn-modern-main'
 const uuid=/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i
 function singleTarget(deployment){
  if(!uuid.test(deployment?.id??'')||deployment?.strategy!=='percentage'||
@@ -28,7 +29,7 @@ function verifyRetainedVersion(payload,versionId){
  return {versionMetadataVerified:true,scriptEtag:etag.toLowerCase(),compatibilityDate:date.slice(0,10)}
 }
 
-export async function inspectMainRollbackTarget({account,token,expectedVersion,fetchImpl=fetch}){
+async function inspectRetainedWorker(worker,{account,token,expectedVersion,fetchImpl=fetch}){
  if(!/^[a-f0-9]{32}$/i.test(account??'')||typeof token!=='string'||!token||/[\s\x00-\x1f\x7f]/.test(token))
   throw Error('MAIN_ROLLBACK_READ_CREDENTIALS_INVALID')
  if(expectedVersion!==undefined&&!uuid.test(expectedVersion))
@@ -52,6 +53,13 @@ export async function inspectMainRollbackTarget({account,token,expectedVersion,f
  if(!same(initial,detailed)||!same(initial,current))throw Error('MAIN_ROLLBACK_CHANGED_DURING_READ')
  return {worker,...current,...immutable,observedAt:new Date().toISOString(),readOnly:true,activeVersionIdentified:true,
   rollbackRehearsed:false,cutoverAuthorized:false,productionTouched:false}
+}
+
+export function inspectMainRollbackTarget(options){
+ return inspectRetainedWorker(mainWorker,options)
+}
+export function inspectTemporaryMainTarget(options){
+ return inspectRetainedWorker(temporaryWorker,options)
 }
 
 if(process.argv[1]===fileURLToPath(import.meta.url)){
