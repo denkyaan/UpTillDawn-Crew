@@ -26,6 +26,7 @@ permissions:
 
 jobs:
   fast:
+    name: Snelle Main-controle
     runs-on: ubuntu-latest
     timeout-minutes: 15
     env:
@@ -212,6 +213,7 @@ jobs:
         run: npm audit --omit=dev --audit-level=high
   # Separate runner, same PR CI. Never runs for a Main push or production release.
   phase-two-three-local-acceptance:
+    name: Uitgebreide Main-eindtest
     needs: fast
     if: ${{ (github.event_name == 'pull_request' && startsWith(github.head_ref, 'migration/phase-2-3-') || github.event_name == 'pull_request' && github.head_ref == 'automation/main-cross-portal' && github.event.pull_request.draft == false) && github.event.pull_request.head.repo.full_name == github.repository }}
     permissions:
@@ -630,6 +632,7 @@ jobs:
           if-no-files-found: error
           retention-days: 5
   release-production:
+    name: Handmatige productievrijgave
     needs: fast
     # Only a manual, explicit release input may dispatch full CI production.
     # Ordinary Main pushes, pull requests and commit markers NEVER trigger production.
