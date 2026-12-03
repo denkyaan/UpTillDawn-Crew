@@ -214,7 +214,17 @@ export function LoginForm({
                 </button>
               </div>
             </div>
-            <button disabled={isPending} type="submit" className="flex h-12 w-full items-center justify-center gap-2 rounded-xl bg-white font-black text-black transition hover:bg-zinc-200 disabled:opacity-60">
+            <button disabled={isPending} type="submit" onPointerDown={event => {
+              // On touch, moving focus off the credential input before the
+              // click expands the keyboard-collapsed logo and shifts this
+              // button out from under the pointer. Preserve focus only
+              // during this gesture; native click/Enter still submit.
+              const active = event.currentTarget.ownerDocument.activeElement
+              if (event.pointerType === "touch" && active instanceof HTMLInputElement &&
+                  active.form === event.currentTarget.form && (active.name === "email" || active.name === "password")) {
+                event.preventDefault()
+              }
+            }} className="flex h-12 w-full items-center justify-center gap-2 rounded-xl bg-white font-black text-black transition hover:bg-zinc-200 disabled:opacity-60">
               {isPending ? <><Loader2 className="h-5 w-5 animate-spin" />Inloggen…</> : <>Inloggen<ArrowRight className="h-5 w-5" /></>}
             </button>
           </form>
