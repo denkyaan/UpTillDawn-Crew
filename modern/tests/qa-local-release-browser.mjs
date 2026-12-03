@@ -6,6 +6,7 @@ import assert from 'node:assert/strict'
 import {spawn,execFileSync} from 'node:child_process'
 import {resolve} from 'node:path'
 import {runRolePool,verifyExactCoverage} from './qa-role-pool.mjs'
+import {extraStaticByRole,extraStaticAliases} from './qa-extra-static-route-cases.mjs'
 import {withDeadline} from './qa-browser-deadline.mjs'
 import {mayRetryOwnerLookup} from './qa-login-recovery.mjs'
 import {mkdirSync,writeFileSync} from 'node:fs'
@@ -56,10 +57,20 @@ const cases=[
 
 assert.equal(cases.length,7)
 assert.equal(cases.reduce((n,c)=>n+c.paths.length,0),44)
+const extendedStatic=process.env.UPT_LOCAL_EXTEND_STATIC_ROUTES==='1'
+if(extendedStatic){
+ const additions=Object.values(extraStaticByRole).flat()
+ assert.equal(additions.length,33)
+ assert.equal(new Set(additions).size,33)
+ const baseline=new Set(cases.flatMap(role=>role.paths))
+ assert.ok(additions.every(path=>!baseline.has(path)),'EXTRA_STATIC_MUST_NOT_DUPLICATE_ORIGINAL_COMPARISONS')
+ for(const role of cases)role.paths.push(...(extraStaticByRole[role.role]??[]))
+}
+
 const devices=[{name:'desktop',viewport:{width:1440,height:900}},{name:'mobile',viewport:{width:390,height:844},isMobile:true,hasTouch:true}]
 const locales=['nl','fr','en','de']
 const rows=[],failures=[],loginChecks=[],loginTransientAttempts=[],blockedRoutes=new Set(),readRouteFailures=new Set()
-const exactAliases={'/shifts':'/workplaces','/admin/management':'/admin','/admin/health':'/admin','/portals/administration/overview':'/portals/administration'}
+const exactAliases={...(extendedStatic?extraStaticAliases:{}),'/shifts':'/workplaces','/admin/management':'/admin','/admin/health':'/admin','/portals/administration/overview':'/portals/administration'}
 const expectedHidden={responsible:['/workplaces','/shifts','/briefings'],staff:['/briefings']}
 const maker={role:'maker',portal:'admin',email:'bot-16-maker@bots.uptilldawn.test',paths:[]}
 const allRoles=[...cases,maker]
@@ -69,7 +80,7 @@ assert.equal(new Set(allRoles.map(r=>r.email)).size,8,'EACH_ROLE_REQUIRES_DISTIN
 const scenarioKey=x=>[x.role,x.kind,x.language,x.device,x.kind==='landing'?'landing':x.path].join('|')
 const planned=allRoles.flatMap(role=>role.role==='maker'?devices.map(d=>scenarioKey({role:role.role,kind:'maker-choice',language:'nl',device:d.name,path:'/maker-mode'})):[...locales.flatMap(language=>devices.map(d=>scenarioKey({role:role.role,kind:'landing',language,device:d.name}))),...devices.flatMap(d=>role.paths.map(path=>scenarioKey({role:role.role,kind:'deep',language:'nl',device:d.name,path})))])
 const plannedLogins=allRoles.flatMap(r=>['browser-form','original-http-session'].map(kind=>r.role+'|'+kind))
-assert.equal(planned.length,146);assert.equal(new Set(planned).size,146)
+assert.equal(planned.length,extendedStatic?212:146);assert.equal(new Set(planned).size,planned.length)
 const reportDir=resolve(root,'test-results/phase-two-three-local-native')
 mkdirSync(reportDir,{recursive:true})
 const binding={validatedSha:execFileSync('git',['rev-parse','HEAD'],{encoding:'utf8'}).trim(),runId:process.env.GITHUB_RUN_ID||null,runAttempt:process.env.GITHUB_RUN_ATTEMPT||null}
