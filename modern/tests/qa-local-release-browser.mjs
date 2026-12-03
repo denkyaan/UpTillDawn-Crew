@@ -231,11 +231,19 @@ async function compareFallback(a,b,path,device){
   const explanation=page.getByText('This page could not be found.',{exact:true})
   await limit('FALLBACK_VISUAL',()=>Promise.all([heading.waitFor({state:'visible'}),explanation.waitFor({state:'visible'})]),9500)
   if(page.url()!==origin+path)throw Error('UNEXPECTED_ROUTE_FALLBACK')
-  const state=await limit('FALLBACK_STATE',()=>heading.evaluate(e=>{
+  // The streamed Next fallback can replace its initial visible heading during
+  // hydration. Get a fresh connected, painted heading and all metadata within
+  // one DOM read; an empty style is not allowed as a parity result.
+  const snapshot=await limit('FALLBACK_STATE',()=>page.waitForFunction(()=>{
+   const headings=Array.from(document.querySelectorAll('h1')).filter(e=>e.textContent?.trim()==='404')
+   const e=headings.find(h=>h.isConnected&&h.getBoundingClientRect().width>0&&h.getBoundingClientRect().height>0)
+   if(!e)return false
    const style=getComputedStyle(e)
+   if(!style.fontSize||!style.color||style.visibility!=='visible')return false
    return {font:style.fontSize,color:style.color,robots:Array.from(document.querySelectorAll('meta[name=robots]')).some(x=>x.content.toLowerCase().includes('noindex')),
     mobileOverflow:document.documentElement.scrollWidth-document.documentElement.clientWidth>4}
-  }),4000)
+  },null,{timeout:5000,polling:150}),6000)
+  const state=await limit('FALLBACK_SNAPSHOT',()=>snapshot.jsonValue(),3000)
   return {...state,status:response.status()}
  }
  stage(meta.role,'fallback:'+device.name+':'+path)
@@ -258,10 +266,13 @@ async function compare(a,b,path,meta,attempt=0){
   const ra=await limit('SOURCE_NAVIGATION',()=>a.goto(source+path,{waitUntil:'domcontentloaded',timeout:15000}),16000)
   if(!ra||ra.status()>=400)throw Error('SOURCE_HTTP_'+ra?.status())
   phase='source-ready'
+  // The legacy Sales component can navigate via the root spinner before
+  // restoring the signed Administration workspace. Wait for the known exact
+  // destination, not any successful page at the intermediate URL.
+  const alias=exactAliases[path]??(extendedStatic?expectedExtraStaticAlias(meta.role,meta.kind,path):undefined)
+  if(alias)await limit('SOURCE_ALIAS_REDIRECT',()=>a.waitForURL(u=>u.pathname===alias,{timeout:8000}),9000)
   await ready(a,meta.language)
   const finalPath=new URL(a.url()).pathname
-  // Verify the exact original source aliases, never accept arbitrary redirects.
-  const alias=exactAliases[path]??(extendedStatic?expectedExtraStaticAlias(meta.role,meta.kind,path):undefined)
   if(alias&&finalPath!==alias)throw Error('UNEXPECTED_ROUTE_SOURCE_ALIAS')
   if(finalPath!==path&&finalPath!==alias&&!(path==='/incidents'&&finalPath==='/events'))throw Error('UNEXPECTED_ROUTE_SOURCE')
   phase='candidate'
