@@ -18,7 +18,10 @@ test("production-shaped build is isolated, dry-run only, and does not rebuild Ma
  const standalone=isolated.split("Verify the built standalone Main login and signed browser on the isolated database")[1]?.split("- name:")[0]
  assert.ok(standalone,"standalone fixture must be a distinct isolated step")
  assert.match(standalone,/VITE_SUPABASE_ANON_KEY: sb_publishable_loopback_rehearsal_only/)
- assert.match(standalone,/VITE_MIGRATION_ALLOW_WRITES: 'false'/)
+ assert.match(fast,/VITE_MIGRATION_ALLOW_WRITES: 'false'/)
+ assert.ok(isolated.split('\n    steps:')[0].includes("github.event.pull_request.head.repo.full_name == github.repository"), 'writable test must be restricted to same-repository pull requests')
+ assert.ok(standalone.includes("UPT_LOCAL_WRITABLE_MAIN_QA: ${{ github.head_ref == 'migration/phase-2-3-writable-main-readiness' && '1' || '0' }}"))
+ assert.ok(standalone.includes("VITE_MIGRATION_ALLOW_WRITES: ${{ github.head_ref == 'migration/phase-2-3-writable-main-readiness' && 'true' || 'false' }}"), 'write flag must default to false outside the disposable fixture')
  assert.match(standalone,/npm exec -- vite build/)
  assert.match(standalone,/node modern\/tests\/qa-local-standalone-browser\.mjs/)
  assert.match(isolated,/github.event_name == 'pull_request' && startsWith\(github.head_ref, 'migration\/phase-2-3-'\)/)
