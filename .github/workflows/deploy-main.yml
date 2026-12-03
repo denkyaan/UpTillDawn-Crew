@@ -356,18 +356,19 @@ jobs:
 
   qa-private-runner-staff-browser:
     needs: validate-trigger
-    if: needs.validate-trigger.outputs.modern_private_runner_browser_eligible == 'true' || needs.validate-trigger.outputs.modern_private_runner_booking_eligible == 'true' || needs.validate-trigger.outputs.modern_private_runner_offline_eligible == 'true'
+    if: needs.validate-trigger.outputs.modern_private_runner_browser_eligible == 'true' || needs.validate-trigger.outputs.modern_private_runner_booking_eligible == 'true' || needs.validate-trigger.outputs.modern_private_runner_offline_eligible == 'true' || needs.validate-trigger.outputs.modern_private_runner_head_eligible == 'true'
     strategy:
       fail-fast: false
       max-parallel: 2
       matrix:
-        portal: ${{ fromJSON(needs.validate-trigger.outputs.modern_private_runner_booking_eligible == 'true' && '["administration"]' || needs.validate-trigger.outputs.modern_private_runner_offline_eligible == 'true' && '["staff"]' || '["staff", "responsible", "promotion", "administration"]') }}
+        portal: ${{ fromJSON(needs.validate-trigger.outputs.modern_private_runner_booking_eligible == 'true' && '["administration"]' || (needs.validate-trigger.outputs.modern_private_runner_offline_eligible == 'true' || needs.validate-trigger.outputs.modern_private_runner_head_eligible == 'true') && '["staff"]' || '["staff", "responsible", "promotion", "administration"]') }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
     timeout-minutes: 10
     env:
       QA_RUNNER_BOOKING: ${{ needs.validate-trigger.outputs.modern_private_runner_booking_eligible }}
+      QA_RUNNER_HEAD: ${{ needs.validate-trigger.outputs.modern_private_runner_head_eligible }}
       QA_RUNNER_OFFLINE: ${{ needs.validate-trigger.outputs.modern_private_runner_offline_eligible }}
       QA_RUNNER_PORTAL: ${{ matrix.portal }}
       QA_VALIDATED_SHA: ${{ github.event.workflow_run.head_sha }}
@@ -390,10 +391,12 @@ jobs:
         run: |
           set -euo pipefail
           npm ci --prefix modern --prefer-offline --no-audit --no-fund
-          node --test modern/tests/hosted-native-browser-stage.test.mjs modern/tests/hosted-offline-*.test.mjs tests/main-private-binding-workflow.test.mjs
+          node --test modern/tests/hosted-native-browser-stage.test.mjs modern/tests/hosted-native-head-proof.test.mjs modern/tests/hosted-offline-*.test.mjs tests/main-private-binding-workflow.test.mjs
           if [ "$QA_RUNNER_BOOKING" != true ]; then
             npm --prefix modern run build
-            (cd modern && npx --no-install playwright install --with-deps chromium)
+            if [ "$QA_RUNNER_HEAD" != true ]; then
+              (cd modern && npx --no-install playwright install --with-deps chromium)
+            fi
           fi
           test_dir="$(mktemp -d)"
           npm install --prefix "$test_dir" --no-save --no-audit --no-fund workerd@1.20261201.1
@@ -405,6 +408,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           UPT_PRIVATE_RUNNER_BROWSER: '1'
+          MAIN_QA_HEAD_PROOF_PASSWORD: ${{ needs.validate-trigger.outputs.modern_private_runner_head_eligible == 'true' && secrets.MAIN_QA_BOT_PASSWORD || '' }}
           MAIN_QA_SERVICE_KEY: ${{ secrets.MAIN_QA_SUPABASE_SECRET_KEY }}
         run: |
           set -euo pipefail
@@ -412,7 +416,7 @@ jobs:
           test "$(gh api "/repos/${GITHUB_REPOSITORY}/git/ref/heads/main" --jq '.object.sha')" = "$QA_VALIDATED_SHA"
           node modern/tests/qa-runner-private-staff-browser.mjs
       - name: Independently verify removal of exact CI runner Staff fixture
-        if: ${{ always() && steps.runner_staff.outcome != 'skipped' }}
+        if: ${{ always() && steps.runner_staff.outcome != 'skipped' && needs.validate-trigger.outputs.modern_private_runner_head_eligible != 'true' }}
         timeout-minutes: 2
         env:
           UPT_PRIVATE_RUNNER_BROWSER: '1'
@@ -1046,6 +1050,7 @@ jobs:
       modern_private_recovery_eligible: ${{ steps.check.outputs.modern_private_recovery_eligible }}
       modern_private_browser_636_cleanup: ${{ steps.check.outputs.modern_private_browser_636_cleanup }}
       modern_private_runner_booking_eligible: ${{ steps.check.outputs.modern_private_runner_booking_eligible }}
+      modern_private_runner_head_eligible: ${{ steps.check.outputs.modern_private_runner_head_eligible }}
       modern_private_runner_offline_eligible: ${{ steps.check.outputs.modern_private_runner_offline_eligible }}
       modern_private_runner_browser_eligible: ${{ steps.check.outputs.modern_private_runner_browser_eligible }}
       modern_private_browser_eligible: ${{ steps.check.outputs.modern_private_browser_eligible }}
@@ -1086,6 +1091,12 @@ jobs:
               echo 'eligible=false' >> "$GITHUB_OUTPUT"
               echo 'modern_private_browser_636_cleanup=true' >> "$GITHUB_OUTPUT"
               echo 'Historical cleanup only. Do not execute a browser or publish either Main Worker.'
+              exit 0
+            fi
+            if [[ "$commit_subject" == '[main-native-private-runner-head]' || "$commit_subject" == '[main-native-private-runner-head] '* ]]; then
+              echo 'eligible=false' >> "$GITHUB_OUTPUT"
+              echo 'modern_private_runner_head_eligible=true' >> "$GITHUB_OUTPUT"
+              echo 'Verify existing approved Head QA login only. No app publisher.'
               exit 0
             fi
             if [[ "$commit_subject" == '[main-native-private-runner-offline]' || "$commit_subject" == '[main-native-private-runner-offline] '* ]]; then

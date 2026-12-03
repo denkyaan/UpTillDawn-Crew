@@ -21,7 +21,7 @@ export function hostedStaffFixtureEmail(run,attempt,portal='staff') {
  verify(/^\d{1,15}$/.test(run)&&/^\d{1,4}$/.test(attempt),'RUN_SCOPE')
  return 'e2e-main-standalone-'+run+'-'+attempt+'-'+portal+'@uptilldawn.test'
 }
-function sessionCookie(headers){
+export function sessionCookie(headers){
  const exact=new Set()
  const all=typeof headers.getSetCookie==='function'?headers.getSetCookie():headers.getAll('Set-Cookie')
  for(const line of all){

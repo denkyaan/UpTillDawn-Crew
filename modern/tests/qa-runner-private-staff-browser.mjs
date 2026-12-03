@@ -17,13 +17,16 @@ import {cleanHostedStaff,hostedStaffFixture,hostedStaffSecret,provisionHostedSta
 import {assertHostedOfflineChatAbsent,cleanHostedOfflineChat,createHostedOfflineChat,hostedOfflineChatFixture} from './hosted-offline-chat-fixture.mjs'
 import {offlineChatScopedRead,proveHostedOfflineChat} from './hosted-offline-chat-browser.mjs'
 
+import {headProofReadOnlyEnv,inspectHeadFixture,inspectHostedNativeHead} from './hosted-native-head-proof.mjs'
+
 const fail=(ok,tag)=>{if(!ok)throw Error('RUNNER_STAFF_BROWSER_'+tag)}
-const tag=e=>/^(?:RUNNER_STAFF_BROWSER|HOSTED_NATIVE_BROWSER|HOSTED_NATIVE_DRAFT|HOSTED_NATIVE_STAFF|HOSTED_STAFF_FIXTURE|HOSTED_OFFLINE_FIXTURE|HOSTED_OFFLINE_BROWSER)_[A-Z_0-9]{1,60}$/.test(e?.message??'')?e.message:'RUNNER_STAFF_BROWSER_UNEXPECTED'
+const tag=e=>/^(?:RUNNER_STAFF_BROWSER|HOSTED_NATIVE_HEAD|HOSTED_NATIVE_BROWSER|HOSTED_NATIVE_DRAFT|HOSTED_NATIVE_STAFF|HOSTED_STAFF_FIXTURE|HOSTED_OFFLINE_FIXTURE|HOSTED_OFFLINE_BROWSER)_[A-Z_0-9]{1,60}$/.test(e?.message??'')?e.message:'RUNNER_STAFF_BROWSER_UNEXPECTED'
 const env=process.env,modern=resolve(import.meta.dirname,'..')
 const {GITHUB_RUN_ID:run,GITHUB_RUN_ATTEMPT:attempt,QA_VALIDATED_SHA:sha}=env
 const portal=env.QA_RUNNER_PORTAL||'staff'
 const bookingMode=env.QA_RUNNER_BOOKING==='true'
 const offlineMode=env.QA_RUNNER_OFFLINE==='true'
+const headMode=env.QA_RUNNER_HEAD==='true'
 const fixture=hostedStaffFixture(run,attempt,sha,portal)
 const offlinePeer=offlineMode?hostedStaffFixture(run,attempt,sha,'staff','offline-peer'):null
 const tmp=env.RUNNER_TEMP
@@ -35,6 +38,10 @@ try{
   execFileSync('git',['rev-parse','HEAD'],{encoding:'utf8'}).trim()===sha,'SCOPE')
  fail(!bookingMode||portal==='administration','BOOKING_SCOPE')
  fail(!offlineMode||(!bookingMode&&portal==='staff'),'OFFLINE_SCOPE')
+ fail(!headMode||(!bookingMode&&!offlineMode&&portal==='staff'&&process.argv[2]===undefined),'HEAD_SCOPE')
+ const headPassword=env.MAIN_QA_HEAD_PROOF_PASSWORD
+ delete env.MAIN_QA_HEAD_PROOF_PASSWORD
+ if(headMode)fail(typeof headPassword==='string'&&headPassword.length>=24,'HEAD_CREDENTIAL')
  const marker=resolve(tmp,'utd-runner-'+portal+'-'+run+'-'+attempt+'.json')
  const fixtureScope=start=>qaDraftScope({run,attempt,userId:fixture.id,start})
  const offlineScope=createdAt=>hostedOfflineChatFixture({actor:fixture,peer:offlinePeer,database:MAIN_QA_DATABASE,createdAt})
@@ -65,6 +72,7 @@ try{
   phase='build'
   const profile=releaseTopology().main
   if(!bookingMode)assertRehearsalBuildScope(profile,env)
+  if(headMode)fail(headProofReadOnlyEnv(profile.vars),'HEAD_RUNTIME')
   const start=new Date(Date.now()+2*86400000).toISOString()
   const offlineCreatedAt=offlineMode?new Date().toISOString():undefined
   const offlineFixture=offlineMode?offlineScope(offlineCreatedAt):null
@@ -113,6 +121,13 @@ try{
     outboundService:async request=>{
      let u=new URL(request.url)
      fail(u.origin===MAIN_QA_DATABASE,'WORKER_OUTBOUND_SCOPE')
+     if(headMode&&!(
+      request.method==='POST'&&(
+       u.pathname==='/auth/v1/token'&&u.searchParams.get('grant_type')==='password'||
+       ['/rest/v1/rpc/upt_current_profile','/rest/v1/rpc/upt_current_is_owner','/rest/v1/rpc/upt_set_admin_role_mode',
+        '/rest/v1/rpc/upt_admin_login_success','/rest/v1/rpc/upt_current_session_context'].includes(u.pathname)&&!u.search
+      )||request.method==='GET'&&u.pathname==='/auth/v1/user'&&!u.search
+     ))return Response.json({blocked:true},{status:403})
      if(offlineMode){
       const scope=offlineChatScopedRead(u.href,request.method,offlineFixture)
       if(scope.kind==='empty')return Response.json([])
@@ -159,6 +174,30 @@ try{
     if(request.body)options.body=Buffer.from(await request.arrayBuffer())
     return worker.dispatchFetch(request.url,options)
    }}
+   const readIssuedToken=async cookie=>{
+    const reader=createServerClient(MAIN_QA_DATABASE,profile.vars.SUPABASE_ANON_KEY,{
+     global:{fetch:async()=>{throw Error('RUNNER_STAFF_BROWSER_UNEXPECTED_REFRESH')}},
+     cookies:{getAll:()=>parseCookieHeader(cookie),setAll:()=>{}}
+    })
+    const {data,error}=await reader.auth.getSession()
+    fail(!error,'COOKIE_DECODE')
+    return data?.session?.access_token
+   }
+   if(headMode){
+    phase='signed-head'
+    const expectedId=await inspectHeadFixture(svc)
+    const evidence=await inspectHostedNativeHead({binding:localApp,password:headPassword,expectedId,readIssuedToken,
+     verifyHeadUnchanged:async()=>await inspectHeadFixture(svc)===expectedId,
+     endOnlyThisSession:async token=>{
+      const response=await fetch(MAIN_QA_DATABASE+'/auth/v1/logout?scope=local',{method:'POST',
+       headers:{Authorization:'Bearer '+token,apikey:profile.vars.SUPABASE_ANON_KEY},signal:AbortSignal.timeout(6000),
+       redirect:'error'})
+      await response.body?.cancel()
+      return response.ok
+     }})
+    console.log('MAIN_PRIVATE_RUNNER_HEAD_EVIDENCE '+JSON.stringify({sha,...evidence,cloudflareEdgeVerified:false,
+     makerLoginVerified:false,mainCutoverAllowed:false,productionTouched:false}))
+   }else{
    phase='fixture'
    const existing=await svc.auth.admin.getUserById(fixture.id)
    fail(existing.error?.status===404&&!existing.data?.user,'FIXTURE_COLLISION')
@@ -173,15 +212,6 @@ try{
    if(offlineMode){
     await provisionHostedStaff({database:MAIN_QA_DATABASE,service:svc,fixture:offlinePeer,password:hostedStaffSecret()})
     await createHostedOfflineChat(svc,offlineFixture)
-   }
-   const readIssuedToken=async cookie=>{
-    const reader=createServerClient(MAIN_QA_DATABASE,profile.vars.SUPABASE_ANON_KEY,{
-     global:{fetch:async()=>{throw Error('RUNNER_STAFF_BROWSER_UNEXPECTED_REFRESH')}},
-     cookies:{getAll:()=>parseCookieHeader(cookie),setAll:()=>{}}
-    })
-    const {data,error}=await reader.auth.getSession()
-    fail(!error,'COOKIE_DECODE')
-    return data?.session?.access_token
    }
    if(bookingMode){
     phase='booking'
@@ -225,11 +255,12 @@ try{
    else console.log('MAIN_PRIVATE_RUNNER_STAFF_EVIDENCE '+JSON.stringify({sha,portal,scope:'local-chromium-workerd-with-real-main-qa',
     desktop:true,mobile:true,refreshBoth:true,cloudflareEdgeVerified:false,mainCutoverAllowed:false,productionTouched:false}))
    }
+   }
   }catch(error){primary=error;throw error}
   finally{
    await browser?.close().catch(()=>{});await worker?.dispose().catch(()=>{});preview?.kill()
    rmSync(scratch,{recursive:true,force:true})
-   try{await cleanup()}catch(error){console.error('MAIN_PRIVATE_RUNNER_STAFF_CLEANUP_FAILED '+tag(error));if(!primary)throw error}
+   try{if(!headMode)await cleanup()}catch(error){console.error('MAIN_PRIVATE_RUNNER_STAFF_CLEANUP_FAILED '+tag(error));if(!primary)throw error}
   }
  }
 }catch(error){
