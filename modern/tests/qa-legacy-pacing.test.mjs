@@ -4,7 +4,7 @@ import {mkdtemp,rm} from 'node:fs/promises'
 import {join} from 'node:path'
 import {tmpdir} from 'node:os'
 import {setTimeout as delay} from 'node:timers/promises'
-import {pacedLegacyRead} from './qa-legacy-pacing.mjs'
+import {pacedLegacyRead,waitForLegacyNavigation} from './qa-legacy-pacing.mjs'
 
 test('signed lanes serialize legacy navigation and hold a longer cooldown after 503',async()=>{
  const directory=await mkdtemp(join(tmpdir(),'upt-legacy-pace-'))
@@ -37,4 +37,14 @@ test('legacy errors propagate and release the permit for pending work',async()=>
   await assert.rejects(pacedLegacyRead(()=>{throw Error('legacy unavailable')},fixture),/legacy unavailable/)
   assert.equal((await pacedLegacyRead(async()=>({status:()=>200}),fixture)).status(),200)
  }finally{await rm(directory,{recursive:true,force:true})}
+})
+
+test('an early timer wake cannot start the next request before the ledger deadline',async()=>{
+ let current=10
+ const gaps=[]
+ await waitForLegacyNavigation(15,{now:()=>current,pause:async gap=>{
+  gaps.push(gap);current+=gap===5?4:gap
+ }})
+ assert.deepEqual(gaps,[5,1])
+ assert.equal(current,15)
 })

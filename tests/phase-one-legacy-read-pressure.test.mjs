@@ -11,7 +11,7 @@ test('home and administrative status links never schedule unnecessary Next SSR p
 })
 test('strict live comparison frees unused login documents and retains all comparisons',()=>{
  const roles=read('modern/tests/browser-auth-qa.mjs'),deep=read('modern/tests/deep-route-parity-qa.mjs')
- assert.ok(roles.includes('await page.close()'))
+ assert.match(roles,/finally\{[\s\S]*?await Promise\.all\(\[page\.close\(\),probe\.close\(\)\]\)/)
  assert.ok(deep.includes('await login.close()'))
  assert.ok(roles.includes('if(signins!==7||total!==56)'))
  assert.ok(deep.includes('if(signins!==7||validated!==EXPECTED)'))

@@ -29,7 +29,9 @@ test("candidate load gate proves thirty unique signed sessions, not thirty reuse
 test("real role QA reads routes under RLS in opt-in QA; fast Main and production remain untouched",()=>{
  const acceptance=read("modern/tests/browser-auth-qa.mjs")
  assert.ok(acceptance.includes('ORIGINAL_VIEW_RENDER_FAILED'))
- assert.ok(acceptance.includes("['/settings','/notifications','/events','/crew']"))
+ assert.ok(acceptance.includes('await visitReadProbeLanes('))
+ const probeLanes=read('modern/tests/qa-role-source-probe-lanes.mjs')
+ assert.ok(probeLanes.includes("['/settings','/notifications','/events','/crew']"))
  const fast=read(".github/workflows/fast-change-validation.yml")
  const deploy=read(".github/workflows/deploy-main.yml")
  assert.ok(!fast.includes("Candidate 30 independent signed QA sessions"))

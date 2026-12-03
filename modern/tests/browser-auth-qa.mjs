@@ -9,6 +9,7 @@ import {chromium} from 'playwright'
 import {createServerClient} from '@supabase/ssr'
 import {readPairForParity} from './qa-read-pair.mjs'
 import {pacedLegacyRead} from './qa-legacy-pacing.mjs'
+import {visitReadProbeLanes} from './qa-role-source-probe-lanes.mjs'
 import {recordRoleTransport,roleTimeoutDom} from './qa-role-timeout-diagnostics.mjs'
 const startedAt=Date.now()
 const qa=new URL(process.env.E2E_MAIN_QA_BASE_URL||''),key=process.env.E2E_MAIN_QA_PUBLISHABLE_KEY||'',password=process.env.E2E_MAIN_QA_PASSWORD||''
@@ -172,12 +173,17 @@ try{
    const probesStarted=performance.now()
    const landing=new URL(page.url()).pathname,state=await login.storageState()
    // Check ordinary source pages without mutations before device comparisons.
-   for(const path of ['/settings','/notifications','/events','/crew']){
-    await page.goto(origin+path,{waitUntil:'domcontentloaded',timeout:20000});await ready(page)
+   const probe=await login.newPage()
+   const visit=async(target,path)=>{
+    const response=await target.goto(origin+path,{waitUntil:'domcontentloaded',timeout:20000})
+    if(response&&response.status()>=400)throw Error('QA_READ_PROBE_HTTP_'+response.status())
+    await ready(target)
    }
-   // Stop the now-unused login/probe page's live badges, offline sync and
-   // realtime activity before the independent role comparisons.
-   await page.close()
+   try{await visitReadProbeLanes(path=>visit(page,path),path=>visit(probe,path))}
+   finally{
+    // Do not carry badge/sync/realtime work into the role comparison loop.
+    await Promise.all([page.close(),probe.close()])
+   }
    console.log('MAIN_QA_ROLE_SETUP_TIMING '+bot.role+' '+JSON.stringify({signInMs,sourcePageProbesMs:Math.round(performance.now()-probesStarted)}))
    for(const language of ['nl','fr','en','de'])for(const device of devices){
     const scenarioStarted=performance.now(),timings={}
@@ -250,8 +256,8 @@ try{
       // Two migrated READ endpoints must match the real authenticated Main,
       // including session-cookie handling and empty/error outcomes. Never
       // write business data or relax a response mismatch into a pass.
-      const sourcePush=await original.request.get(legacy+'/api/push/config')
-      const modernPush=await candidate.request.get(origin+'/api/push/config')
+      const [sourcePush,modernPush]=await readPairForParity(
+       ()=>original.request.get(legacy+'/api/push/config'),()=>candidate.request.get(origin+'/api/push/config'))
       const sourcePushBody=await sourcePush.json(),modernPushBody=await modernPush.json()
       if(sourcePush.status()!==modernPush.status()||
          JSON.stringify(sourcePushBody)!==JSON.stringify(modernPushBody))
@@ -280,8 +286,8 @@ try{
        '/api/administration/finance/summary/export',
        '/api/administration/ticketing/event-summary'
       ]){
-       const originalExport=await original.request.get(legacy+path)
-       const modernExport=await candidate.request.get(origin+path)
+       const [originalExport,modernExport]=await readPairForParity(
+        ()=>original.request.get(legacy+path),()=>candidate.request.get(origin+path))
        if(originalExport.status()!==200||modernExport.status()!==200||
           originalExport.status()!==modernExport.status()||
           originalExport.headers()['content-disposition']!==modernExport.headers()['content-disposition']||
@@ -300,8 +306,8 @@ try{
        ['/api/administration/provider-mappings',true],
        ['/api/administration/provider-transactions',true]
       ]){
-       const source=await original.request.get(legacy+path)
-       const native=await candidate.request.get(origin+path)
+       const [source,native]=await readPairForParity(
+        ()=>original.request.get(legacy+path),()=>candidate.request.get(origin+path))
        if(source.status()>=500||native.status()>=500||
           (positive&&source.status()!==200)||
           source.status()!==native.status()||
@@ -318,10 +324,14 @@ try{
       if(!uid)throw Error('QA_WORKSPACE_IDENTITY_MISSING')
       for(const workspace of ['administration','promotion']){
        for(const [context,host]of [[original,legacy],[candidate,origin]])await context.addCookies([{name:'uptilldawn-last-workspace',value:encodeURIComponent(uid+':'+workspace),url:host,secure:host.startsWith('https:'),sameSite:'Lax'}])
-       await pacedLegacyRead(()=>a.goto(legacy+'/',{waitUntil:'domcontentloaded',timeout:30000}))
-       await a.waitForURL('**/portals/'+workspace,{timeout:20000});await readyBaseline(a)
-       await b.goto(origin+'/',{waitUntil:'domcontentloaded',timeout:20000})
-       await b.waitForURL('**/portals/'+workspace,{timeout:20000});await ready(b)
+       await readPairForParity(async()=>{
+        const response=await pacedLegacyRead(()=>a.goto(legacy+'/',{waitUntil:'domcontentloaded',timeout:30000}))
+        await a.waitForURL('**/portals/'+workspace,{timeout:20000});await readyBaseline(a,ready,response)
+       },async()=>{
+        const response=await b.goto(origin+'/',{waitUntil:'domcontentloaded',timeout:20000})
+        if(response&&response.status()>=400)throw Error('CANDIDATE_MAIN_HTTP_'+response.status())
+        await b.waitForURL('**/portals/'+workspace,{timeout:20000});await ready(b)
+       })
        await compare(a,b,label+'-restore-'+workspace);workspaceComparisons++
       }
      }
