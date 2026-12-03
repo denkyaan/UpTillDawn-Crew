@@ -17,3 +17,10 @@ test('every stage the actual hosted browser probe calls is recognised before dep
  for(const name of new Set(used))
   assert.equal(await hostedBrowserStage(name,()=>name),name)
 })
+
+test('mobile uses genuine touch actionability, desktop keeps an ordinary click',()=>{
+ const source=readFileSync(new URL('./hosted-native-browser-proof.mjs',import.meta.url),'utf8')
+ assert.match(source,/mobile\?step\('MOBILE_FORM_TAP',\(\)=>submit\.tap\(\{timeout:8000\}\)\)/)
+ assert.match(source,/step\('DESKTOP_FORM_CLICK',\(\)=>submit\.click\(\{timeout:8000\}\)\)/)
+ assert.doesNotMatch(source,/force:\s*true|requestSubmit\(/)
+})

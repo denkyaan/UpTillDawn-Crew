@@ -83,10 +83,15 @@ export async function inspectHostedStaffBrowser({browser,privateApp,run,attempt,
   await step('FORM_HYDRATION',()=>form.waitFor({timeout:8000}))
   await step('FORM_FILL',()=>form.locator('input[name="email"]').fill(email))
   await step('FORM_FILL',()=>form.locator('input[name="password"]').fill(password))
-  const [login]=await step('FORM_POST_COMPLETES',()=>Promise.all([
-   page.waitForResponse(r=>r.url()===nativeFormUrl&&r.request().method()==='POST',{timeout:12000}),
-   form.locator('button[type="submit"]').click()
-  ]))
+  const submit=form.locator('button[type="submit"]')
+  await step('FORM_SUBMIT_VISIBLE',()=>submit.waitFor({state:'visible',timeout:8000}))
+  const [login]=await Promise.all([
+   step('FORM_POST_COMPLETES',()=>page.waitForResponse(r=>r.url()===nativeFormUrl&&r.request().method()==='POST',{timeout:12000})),
+   // On a touch device, exercise the real pointer type rather than a
+   // desktop click on a mobile viewport. Do not force or JS-submit the form.
+   mobile?step('MOBILE_FORM_TAP',()=>submit.tap({timeout:8000})):
+    step('DESKTOP_FORM_CLICK',()=>submit.click({timeout:8000}))
+  ])
   check(login.status()===200&&await login.headerValue('x-uptilldawn-auth-runtime')==='native-original-source','REAL_FORM')
   check(loginTransport.length===1,loginTransport.length===0?'FORM_TRANSPORT_MISSING':'FORM_DUPLICATE')
   check(loginTransport[0]==='FORM_ACCEPTED',loginTransport[0])
