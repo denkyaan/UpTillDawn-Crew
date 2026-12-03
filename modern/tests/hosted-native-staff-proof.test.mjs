@@ -8,7 +8,7 @@ const id='abcde123-aaaa-bbbb-cccc-aaaaaaaaaaaa'
 const issued='local-fake-session.local-fake-payload.local-fake-signature'
 const readIssuedToken=async value=>{assert.equal(value,cookie+'=test-only');return issued}
 const cookie='sb-'+new URL(MAIN_QA_DATABASE).hostname.split('.')[0]+'-auth-token.0'
-function fixture({wrong=false,domain=false,portal='staff',dbRole='staff',destination='/'}={}){
+function fixture({wrong=false,domain=false,portal='staff',dbRole='staff',destination='/',effectiveRole='staff'}={}){
  const visited=[]
  return {visited,fetch:async r=>{
   const url=new URL(r.url);visited.push(url.pathname);assert.equal(url.origin,MAIN_ORIGIN)
@@ -24,7 +24,7 @@ function fixture({wrong=false,domain=false,portal='staff',dbRole='staff',destina
   if(url.pathname==='/api/v1/session'){
    if(!r.headers.has('authorization'))return respond({},{status:401,headers})
    assert.equal(r.headers.get('authorization'),'Bearer '+issued)
-   return respond({id:wrong?'bad':id,role:dbRole,effectiveRole:null,owner:false},{headers})
+   return respond({id:wrong?'bad':id,role:dbRole,effectiveRole,owner:false},{headers})
   }
   assert.equal(r.headers.get('cookie'),cookie+'=test-only')
   if(url.pathname==='/api/migration/view-data')return respond({value:{lastPortal:null}},{headers})
@@ -42,7 +42,7 @@ test('exact Staff QA identity can carry the real form, session cookie and logout
 })
 
 test('not even a logout for an unexpected identity, foreign cookie or shared account address',async()=>{
- for(const [options,code] of [[{wrong:true},/EXPECTED_STAFF/],[{domain:true},/COOKIE_SHAPE/]]){
+ for(const [options,code] of [[{wrong:true},/EXPECTED_OPERATIONAL_IDENTITY/],[{domain:true},/COOKIE_SHAPE/]]){
   const binding=fixture(options)
   await assert.rejects(inspectHostedNativeStaff({binding,run,attempt,email,password,id,readIssuedToken}),code)
   assert.ok(!binding.visited.includes('/api/auth/account-action'))
@@ -62,4 +62,11 @@ test('all operational portals use the correct form and destination without tempo
  const binding=fixture()
  await assert.rejects(inspectHostedNativeStaff({binding,run,attempt,email,password,id,readIssuedToken,portal:'admin'}),/ROLE_SCOPE/)
  assert.equal(binding.visited.length,0)
+})
+
+test('an unassigned Responsible retains the canonical role but must not be elevated',async()=>{
+ const portal='responsible',binding=fixture({portal,dbRole:'responsible_lead',effectiveRole:'responsible_lead'})
+ await assert.rejects(inspectHostedNativeStaff({binding,run,attempt,email:hostedStaffFixtureEmail(run,attempt,portal),
+  password,id,readIssuedToken,portal}),/EXPECTED_UNASSIGNED_EFFECTIVE_STAFF/)
+ assert.ok(!binding.visited.includes('/api/auth/account-action'))
 })
