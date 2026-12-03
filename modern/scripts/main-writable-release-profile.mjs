@@ -48,7 +48,7 @@ export function verifyWritableMainBindings({previous,candidate,profile=writableM
   if(entry?.type!=='plain_text'||entry.text!==text)fail('RUNTIME_VARIABLE_MISMATCH')
  }
  for(const [name,entry] of old){
-  if(name==='MAIN_AUTH'||name==='MAIN_AUTH_RUNTIME'||Object.hasOwn(profile.config.vars,name))continue
+  if(['MAIN_AUTH','MAIN_AUTH_RUNTIME','UPT_MIGRATION_INACTIVE_PREVIEW_READ_ONLY'].includes(name)||Object.hasOwn(profile.config.vars,name))continue
   const retained=next.get(name)
   if(retained?.type!==entry.type)fail('CONFIG_NOT_RETAINED')
   if((entry.type==='plain_text'||entry.type==='json')&&

@@ -54,6 +54,23 @@ async function publish(){
  }
  const baseline=await inspectMainRollbackTarget({account,token})
  const prior=await control('/versions/'+baseline.versionId)
+ // Keep the live version's settings rather than inheriting the most recent
+ // inactive upload, which may include the rehearsal-only read barrier.
+ const rolloutVars=Object.create(null)
+ requireMatch(Array.isArray(prior.resources?.bindings),'LIVE_BINDINGS')
+ for(const binding of prior.resources.bindings){
+  const {name,type}=binding
+  if(Object.hasOwn(config.vars,name)||
+     ['MAIN_AUTH','MAIN_AUTH_RUNTIME','UPT_MIGRATION_INACTIVE_PREVIEW_READ_ONLY'].includes(name))continue
+  if(type==='plain_text'){
+   requireMatch(typeof binding.text==='string','LIVE_VAR_NOT_READABLE')
+   rolloutVars[name]=binding.text
+  }else if(type==='json'){
+   requireMatch(Object.hasOwn(binding,'json'),'LIVE_VAR_NOT_READABLE')
+   rolloutVars[name]=binding.json
+  }
+ }
+
  const subdomain=await control('/subdomain')
  requireMatch(subdomain?.enabled===true&&subdomain.previews_enabled===false,'PUBLIC_ROUTE_STATE')
  let versionId
@@ -66,10 +83,10 @@ async function publish(){
   const configPath=resolve(tmp,'wrangler.json')
   const wranglerOutput=resolve(tmp,'wrangler.jsonl')
   const {$schema,...rest}=config
-  writeFileSync(configPath,JSON.stringify({...rest,main:entry,assets:{...rest.assets,directory:dist}}),{mode:0o600})
+  writeFileSync(configPath,JSON.stringify({...rest,main:entry,vars:{...rolloutVars,...rest.vars},keep_vars:false,assets:{...rest.assets,directory:dist}}),{mode:0o600})
   requireCurrentMain()
   execFileSync(process.execPath,[resolve(modern,'node_modules/wrangler/bin/wrangler.js'),'versions','upload','--config',configPath,
-   '--no-bundle','--keep-vars','--tag','main-writable-'+sha.slice(0,12)],{cwd:modern,encoding:'utf8',timeout:150000,
+   '--no-bundle','--tag','main-writable-'+sha.slice(0,12)],{cwd:modern,encoding:'utf8',timeout:150000,
    maxBuffer:4*1024*1024,env:{...process.env,CI:'true',WRANGLER_SEND_METRICS:'false',WRANGLER_OUTPUT_FILE_PATH:wranglerOutput}})
   versionId=parseVersionUpload(readFileSync(wranglerOutput,'utf8'),config.name)
  }finally{rmSync(tmp,{recursive:true,force:true})}

@@ -1215,7 +1215,8 @@ jobs:
           if [[ "${SOURCE_EVENT}" == push && "${SOURCE_RESULT}" == success && "${SOURCE_BRANCH}" == main && -n "${SOURCE_SHA}" && "${SOURCE_SHA}" == "${current_sha}" ]]; then
             commit_message="$(gh api "/repos/$REPO/commits/main" --jq '.commit.message')"
             IFS= read -r commit_subject <<< "$commit_message"
-            if [[ "$commit_subject" == '[main-cutover-47175673712]' || "$commit_subject" == '[main-cutover-47175673712] '* ]]; then
+            if [[ "$commit_subject" == '[main-cutover-47175673712]' || "$commit_subject" == '[main-cutover-47175673712] '* ||
+                  "$commit_subject" == '[main-cutover-retry-47181301504]' || "$commit_subject" == '[main-cutover-retry-47181301504] '* ]]; then
               echo 'eligible=false' >> "$GITHUB_OUTPUT"
               echo 'Initial standalone release was handled by the dedicated publish job; never publish twice.'
               exit 0
