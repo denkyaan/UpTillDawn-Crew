@@ -452,7 +452,8 @@ jobs:
         if: ${{ !cancelled() && steps.local_browser_build.outcome == 'success' }}
         env:
           UPT_LOCAL_BROWSER_PARALLELISM: '3'
-          UPT_LOCAL_EXTEND_STATIC_ROUTES: ${{ github.head_ref == 'migration/phase-2-3-static-screen-coverage' && '1' || '0' }}
+          UPT_LOCAL_EXTEND_STATIC_ROUTES: ${{ (github.head_ref == 'migration/phase-2-3-static-screen-coverage' || github.head_ref == 'migration/phase-2-3-dynamic-screen-coverage') && '1' || '0' }}
+          UPT_LOCAL_EXTEND_DYNAMIC_ROUTES: ${{ github.head_ref == 'migration/phase-2-3-dynamic-screen-coverage' && '1' || '0' }}
           NEXT_PUBLIC_APP_URL: http://127.0.0.1:3000
           VITE_SUPABASE_URL: http://127.0.0.1:54321
           VITE_MIGRATION_ALLOW_WRITES: 'false'
