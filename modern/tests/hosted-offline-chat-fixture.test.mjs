@@ -59,3 +59,28 @@ test('browser timeouts use fixed stages and never include a signed request',asyn
  await assert.rejects(stage('CHECK_PERSISTED',()=>{throw Error('HOSTED_OFFLINE_FIXTURE_MESSAGE_OWNERSHIP')}),/HOSTED_OFFLINE_FIXTURE_MESSAGE_OWNERSHIP/)
  await assert.rejects(stage('unknown',()=>{}),/UNKNOWN_STAGE/)
 })
+
+test('browser gets only its real scoped chat read using the exact session and no cookies',async()=>{
+ const {deliverOwnedChatRead}=await import('./hosted-offline-chat-browser.mjs')
+ const token='sub.synthetic.chat',anonKey='publishable-fixture'
+ const headers=new Headers({Authorization:'Bearer '+token,apikey:anonKey,Origin:'https://uptilldawn-main.uptilldawn.workers.dev'})
+ const input={url:MAIN_QA_DATABASE+'/rest/v1/chat_channels?select=id',method:'GET',headers,token,anonKey,fixture:f}
+ let calls=0
+ const fetchImpl=async(url,args)=>{
+  calls++
+  assert.equal(new URL(url).searchParams.get('id'),'eq.'+f.channel)
+  assert.equal(args.method,'GET')
+  assert.equal(args.redirect,'error')
+  assert.equal(args.headers.get('authorization'),'Bearer '+token)
+  assert.equal(args.headers.has('cookie'),false)
+  return Response.json([{id:f.channel}])
+ }
+ const result=await deliverOwnedChatRead({...input,fetchImpl})
+ assert.equal(result.exactChannel,true)
+ assert.equal(JSON.parse(result.body)[0].id,f.channel)
+ assert.equal(await deliverOwnedChatRead({...input,method:'POST',fetchImpl}),null)
+ const wrong=new Headers(headers);wrong.set('Cookie','not-forwarded')
+ assert.equal(await deliverOwnedChatRead({...input,headers:wrong,fetchImpl}),null)
+ assert.equal(calls,1)
+ await assert.rejects(deliverOwnedChatRead({...input,fetchImpl:async()=>Response.json([{id:actor.id}])}),/CHANNEL_READ_SHAPE/)
+})
