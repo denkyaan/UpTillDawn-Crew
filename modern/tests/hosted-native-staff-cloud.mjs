@@ -23,11 +23,13 @@ try{
   typeof env.MAIN_QA_SERVICE_KEY==='string'&&env.MAIN_QA_SERVICE_KEY.length>25&&
   typeof env.RUNNER_TEMP==='string'&&env.RUNNER_TEMP.startsWith('/'),'SCOPE')
  check(execFileSync('git',['rev-parse','HEAD'],{encoding:'utf8'}).trim()===sha,'SHA')
- const portal=env.QA_HOSTED_PORTAL||'staff',draftMode=env.QA_PRIVATE_DRAFT==='true'
+ const portal=env.QA_HOSTED_PORTAL||'staff',draftMode=env.QA_PRIVATE_DRAFT==='true',recoveryMode=env.QA_PRIVATE_RECOVERY==='true'
+ check(!recoveryMode||(!draftMode&&portal==='staff'),'RECOVERY_SCOPE')
  check(!draftMode||portal==='administration','DRAFT_ROLE')
- const keys=draftMode?[...resultKeys,'nativeDraftCreated','nativeDraftEdited','remainingUnpublished']:resultKeys
+ const keys=draftMode?[...resultKeys,'nativeDraftCreated','nativeDraftEdited','remainingUnpublished']:
+  recoveryMode?[...resultKeys,'canonicalRecoveryCallback','tokenOneUse','passwordChanged','resetSessionCleared','oldPasswordRejected','newPasswordSignedIn']:resultKeys
  const fixture=hostedStaffFixture(run,attempt,sha,portal)
- const app='utd-private-'+(draftMode?'draft':portal)+'-'+run+'-'+attempt, runner=app+'-runner'
+ const app='utd-private-'+(draftMode?'draft':recoveryMode?'recovery':portal)+'-'+run+'-'+attempt, runner=app+'-runner'
  const marker=resolve(env.RUNNER_TEMP,app+'.json')
  const svc=createClient(MAIN_QA_DATABASE,env.MAIN_QA_SERVICE_KEY,{
   auth:{persistSession:false,autoRefreshToken:false,detectSessionInUrl:false},
@@ -52,7 +54,7 @@ try{
  }
  const clean=async()=>{
   const receipt=JSON.parse(readFileSync(marker,'utf8'))
-  check(receipt.tag===fixture.tag&&receipt.draftMode===draftMode,'CLEANUP_SCOPE')
+  check(receipt.tag===fixture.tag&&receipt.draftMode===draftMode&&receipt.recoveryMode===recoveryMode,'CLEANUP_SCOPE')
   const failures=[]
   const each=async(name,fun)=>{try{await fun()}catch{failures.push(name)}}
   await each('workflow',async()=>{
@@ -87,7 +89,7 @@ try{
   const inventory=await Promise.all([statuses(appPath+'/settings'),statuses(runnerPath+'/settings'),statuses(wf),svc.auth.admin.getUserById(fixture.id)])
   check(inventory.slice(0,3).every(x=>x===null)&&inventory[3].error?.status===404&&!inventory[3].data?.user,'COLLISION')
   const start=new Date(Date.now()+2*86400000).toISOString()
-  writeFileSync(marker,JSON.stringify({tag:fixture.tag,draftMode,start}),{mode:0o600,flag:'wx'})
+  writeFileSync(marker,JSON.stringify({tag:fixture.tag,draftMode,recoveryMode,start}),{mode:0o600,flag:'wx'})
   const password=hostedStaffSecret()
   const profile=releaseTopology().main
   const {assets:_unusedAssets,ai:_unusedAI,...backend}=profile
@@ -114,13 +116,25 @@ try{
    deploy({name:runner,main:'tests/hosted-native-staff-runner.mjs',compatibility_date:profile.compatibility_date,
     compatibility_flags:profile.compatibility_flags,workers_dev:false,preview_urls:false,routes:[],
     services:[{binding:'STANDALONE',service:app}],vars:{STAFF_ID:fixture.id,STAFF_RUN:run,
-     STAFF_ATTEMPT:attempt,QA_PORTAL:portal,QA_WRITE_DRAFT:String(draftMode),QA_START:start,QA_PUBLIC_KEY:profile.vars.SUPABASE_ANON_KEY}})
+     STAFF_ATTEMPT:attempt,QA_PORTAL:portal,QA_WRITE_DRAFT:String(draftMode),QA_RECOVERY_MODE:String(recoveryMode),QA_START:start,QA_PUBLIC_KEY:profile.vars.SUPABASE_ANON_KEY}})
    await noPublic(runnerPath)
    step='runner-secret'
    await statuses(runnerPath+'/secrets','PUT',{name:'QA_PASSWORD',type:'secret_text',text:password})
    await noPublic(runnerPath)
    step='provision'
    await provisionHostedStaff({database:MAIN_QA_DATABASE,service:svc,fixture,password})
+   if(recoveryMode){
+    step='recovery-token'
+    // generateLink does not send SMTP mail. Keep its one-use hash and the
+    // new QA password only in the short-lived private runner secret.
+    const link=await svc.auth.admin.generateLink({type:'recovery',email:fixture.email})
+    const recoverySecret=link.data?.properties?.hashed_token
+    check(!link.error&&link.data?.user?.id===fixture.id&&typeof recoverySecret==='string'&&
+     /^[A-Za-z0-9_-]{20,256}$/.test(recoverySecret),'RECOVERY_FIXTURE')
+    await statuses(runnerPath+'/secrets','PUT',{name:'QA_RECOVERY',type:'secret_text',
+     text:JSON.stringify({recoverySecret,newPassword:hostedStaffSecret()})})
+    await noPublic(runnerPath)
+   }
    step='register'
    const def=await statuses(wf,'PUT',{class_name:className,script_name:runner})
    check(def?.script_name===runner&&def.class_name===className,'WORKFLOW_REGISTRATION')
@@ -131,7 +145,7 @@ try{
     if(current?.status==='complete'){
      check(typeof current.output==='string'&&current.output.length<=1024,'EVIDENCE_SHAPE')
      let value=JSON.parse(current.output);if(typeof value==='string')value=JSON.parse(value)
-     if(typeof value?.failure==='string'&&/^HOSTED_NATIVE_(?:STAFF|DRAFT)_[A-Z_]{1,60}$/.test(value.failure))throw Error(value.failure)
+     if(typeof value?.failure==='string'&&/^HOSTED_NATIVE_(?:STAFF|DRAFT|RECOVERY)_[A-Z_]{1,60}$/.test(value.failure))throw Error(value.failure)
      check(Object.keys(value??{}).length===keys.length&&keys.every(key=>value[key]===true),'EVIDENCE')
      passed=true;break
     }
@@ -142,15 +156,17 @@ try{
   }finally{await clean();cleaned=true}
   const out=resolve(modern,'../test-results/private-staff-hosted/evidence.json')
   mkdirSync(resolve(out,'..'),{recursive:true})
-  const result={sha,scope:draftMode?'hosted-private-owned-unpublished-draft-only':'hosted-private-standalone-operational-auth-backend-only',portal,passed,cleaned,
+  const result={sha,scope:draftMode?'hosted-private-owned-unpublished-draft-only':recoveryMode?'hosted-private-staff-password-recovery-no-email':'hosted-private-standalone-operational-auth-backend-only',portal,passed,cleaned,
    nativeForm:true,exactPortalRole:true,signedCookieRead:true,logout:true,legacyBindingUsed:false,
    publicRoute:false,productionTouched:false,appCutoverAllowed:false,
-   ...(draftMode?{fixtureOnlyDraftCreatedAndRenamed:true,remainedUnpublished:true,draftIndependentlyRemoved:true}:{})}
+   ...(draftMode?{fixtureOnlyDraftCreatedAndRenamed:true,remainedUnpublished:true,draftIndependentlyRemoved:true}:{}),
+   ...(recoveryMode?{canonicalRecoveryCallback:true,tokenOneUse:true,passwordChanged:true,resetSessionCleared:true,
+    oldPasswordRejected:true,newPasswordSignedIn:true,actualEmailDelivered:false}:{})}
   writeFileSync(out,JSON.stringify(result,null,2)+'\n',{mode:0o600})
   console.log('MAIN_PRIVATE_STAFF_HOSTED_EVIDENCE '+JSON.stringify(result))
  }
 }catch(error){
  const tag=String(error?.message??'')
- console.error('HOSTED_STAFF_QA '+step+' '+(/^(HOSTED_STAFF_(CLOUD|FIXTURE)|HOSTED_NATIVE_(?:STAFF|DRAFT))_[A-Z_0-9]{1,60}$/.test(tag)?tag:'UNEXPECTED'))
+ console.error('HOSTED_STAFF_QA '+step+' '+(/^(HOSTED_STAFF_(CLOUD|FIXTURE)|HOSTED_NATIVE_(?:STAFF|DRAFT|RECOVERY))_[A-Z_0-9]{1,60}$/.test(tag)?tag:'UNEXPECTED'))
  process.exitCode=1
 }
