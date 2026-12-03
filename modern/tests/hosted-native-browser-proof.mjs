@@ -1,6 +1,6 @@
 import {MAIN_ORIGIN,MAIN_QA_DATABASE} from '../src/api/runtime-scope.ts'
 import {hostedStaffFixtureEmail} from './hosted-native-staff-proof.mjs'
-import {hostedStaffLoginDestination,hostedShellSignal,hostedShellFailure} from './hosted-native-browser-shell-diagnostics.mjs'
+import {classifyHostedStaffLogin,hostedShellSignal,hostedShellFailure} from './hosted-native-browser-shell-diagnostics.mjs'
 import {hostedBrowserStage as step} from './hosted-native-browser-stage.mjs'
 import {forwardHostedBrowserRequest} from './hosted-native-browser-transport.mjs'
 
@@ -14,6 +14,8 @@ export async function inspectHostedStaffBrowser({browser,privateApp,run,attempt,
   viewport:mobile?{width:390,height:844}:{width:1440,height:900},isMobile:mobile,hasTouch:mobile}))
  let dispatchErrors=0,browserErrors=0,privateReads=0
  let proofFailed=false,documentStatus=null,assetFailed=false,sessionStatus=null
+ const loginTransport=[]
+ const nativeFormUrl=MAIN_ORIGIN+'/api/auth/portal-login'
  const authCookies=async()=> (await step('BROWSER_COOKIE',()=>context.cookies(MAIN_ORIGIN)))
   .filter(c=>c.name===keyPrefix||c.name.startsWith(keyPrefix+'.'))
  const validateCookies=issued=>issued.length>0&&issued.length<=10&&issued.every(c=>
@@ -29,6 +31,13 @@ export async function inspectHostedStaffBrowser({browser,privateApp,run,attempt,
     const req=new Request(original.url(),{method:original.method(),headers:await original.allHeaders(),
      body:original.postDataBuffer()??undefined,redirect:'manual'})
     const r=await forwardHostedBrowserRequest(req,{privateApp})
+    // Inspect the binding response before fulfilling Chromium's request.
+    // The form immediately changes document on success; asking Chromium for
+    // its old response body after that navigation is not reliable.
+    if(original.url()===nativeFormUrl&&original.method()==='POST'){
+     if(loginTransport.length===1)loginTransport.push('FORM_DUPLICATE')
+     if(loginTransport.length===0)loginTransport.push(classifyHostedStaffLogin(r))
+    }
     const signal=hostedShellSignal(original.url(),original.method(),original.resourceType())
     if(signal==='document')documentStatus=r?.status??0
     if(signal==='asset'&&(!r||r.status>=400))assetFailed=true
@@ -46,16 +55,22 @@ export async function inspectHostedStaffBrowser({browser,privateApp,run,attempt,
   await step('FORM_HYDRATION',()=>form.waitFor({timeout:8000}))
   await step('FORM_FILL',()=>form.locator('input[name="email"]').fill(email))
   await step('FORM_FILL',()=>form.locator('input[name="password"]').fill(password))
-  const [login]=await step('FORM_RESPONSE',()=>Promise.all([
-   page.waitForResponse(r=>r.url()===MAIN_ORIGIN+'/api/auth/portal-login'&&r.request().method()==='POST',{timeout:12000}),
+  const [login]=await step('FORM_POST_COMPLETES',()=>Promise.all([
+   page.waitForResponse(r=>r.url()===nativeFormUrl&&r.request().method()==='POST',{timeout:12000}),
    form.locator('button[type="submit"]').click()
   ]))
   check(login.status()===200&&await login.headerValue('x-uptilldawn-auth-runtime')==='native-original-source','REAL_FORM')
-  const exactDestination=await step('FORM_RESPONSE',async()=>hostedStaffLoginDestination(await login.json()))
-  check(exactDestination!==null,'FORM_RESULT')
+  check(loginTransport.length===1,loginTransport.length===0?'FORM_TRANSPORT_MISSING':'FORM_DUPLICATE')
+  check(loginTransport[0]==='FORM_ACCEPTED',loginTransport[0])
   // Do not mistake HTTP 200 for a successful login or let a bounce back to
   // /login get misreported as an ordinary hydration wait.
-  const preNavigationCookies=await authCookies()
+  // A response notification can precede the cookie jar update in remote
+  // Chromium. Allow only a short bounded handoff; no cookie is injected.
+  let preNavigationCookies=await authCookies()
+  for(let i=0;i<8&&!validateCookies(preNavigationCookies);i++){
+   await new Promise(resolve=>setTimeout(resolve,250))
+   preNavigationCookies=await authCookies()
+  }
   check(validateCookies(preNavigationCookies),'COOKIE_AFTER_FORM')
   const shell=page.locator('[data-app-shell-ready="true"]')
   try{await shell.waitFor({timeout:15000})}

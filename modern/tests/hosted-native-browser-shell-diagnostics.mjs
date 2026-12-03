@@ -3,6 +3,16 @@ const authStates=new Set(['login','pending-approval','disabled','unauthorized'])
 export function hostedStaffLoginDestination(body){
  return body?.success===true&&body.redirectTo==='/' ? MAIN_ORIGIN+'/' : null
 }
+export function classifyHostedStaffLogin(result){
+ if(!result||result.status!==200||result.headers?.['x-uptilldawn-auth-runtime']!=='native-original-source')
+  return 'FORM_WRONG_RUNTIME'
+ if(!(result.body instanceof Uint8Array)||result.body.byteLength===0||result.body.byteLength>8192)
+  return 'FORM_BODY_SIZE'
+ let parsed
+ try{parsed=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(result.body))}
+ catch{return 'FORM_BODY_INVALID'}
+ return hostedStaffLoginDestination(parsed)!==null?'FORM_ACCEPTED':'FORM_RESULT'
+}
 export function hostedShellSignal(raw,method,resource){
  const u=new URL(raw)
  if(u.origin===MAIN_ORIGIN){
