@@ -27,6 +27,8 @@ const diagnostic=async(page,counts)=>{
   send:Boolean(document.querySelector('[data-action="chat-send"]')),
   appError:Boolean(document.querySelector('[data-app-error="true"]')),
   featureHidden:Boolean(document.querySelector('[data-feature-hidden="true"]')),
+  loadingChat:Boolean([...document.querySelectorAll('[role="status"]')].some(row=>
+   /Gesprekken laden|Loading conversations|Chargement des conversations|Gespräche werden geladen/.test(row.textContent??''))),
   emptyChat:Boolean(document.body?.textContent?.includes('Er zijn momenteel geen beschikbare chats.')),
   chatReadError:Boolean(document.body?.textContent?.includes('Gesprekken konden niet worden geladen.')),
   online:navigator.onLine
@@ -47,6 +49,30 @@ export function offlineChatScopedRead(raw,method,fixture){
   return {kind:'read',url:url.href}
  }
  return {kind:'normal'}
+}
+
+export async function deliverOwnedChatRead({url,method,headers,token,anonKey,fixture,fetchImpl=fetch}){
+ const scope=offlineChatScopedRead(url,method,fixture)
+ if(scope.kind!=='read'||headers.get('authorization')!=='Bearer '+token||
+    headers.get('apikey')!==anonKey||headers.get('cookie')||headers.get('origin')!==MAIN_ORIGIN)return null
+ // Preserve the actual authenticated REST result without rewriting a
+ // signed cross-origin request in Chromium.
+ const safe=new Headers({Authorization:'Bearer '+token,apikey:anonKey})
+ for(const name of ['accept','accept-profile','range','range-unit']){
+  if(headers.has(name))safe.set(name,headers.get(name))
+ }
+ const response=await fetchImpl(scope.url,{method:'GET',headers:safe,redirect:'error',signal:AbortSignal.timeout(6000)})
+ const path=new URL(scope.url).pathname
+ const body=await response.text()
+ let exactChannel=false
+ if(path==='/rest/v1/chat_channels'&&response.ok){
+  const found=JSON.parse(body)
+  check(Array.isArray(found)&&found.length<=1&&(found.length===0||found[0]?.id===fixture.channel),'CHANNEL_READ_SHAPE')
+  exactChannel=found.length===1
+ }
+ return {status:response.status,body,headers:{'Access-Control-Allow-Origin':MAIN_ORIGIN,'Vary':'Origin',
+  'Content-Type':response.headers.get('content-type')||'application/json','Cache-Control':'private, no-store'},
+  isChannelRead:path==='/rest/v1/chat_channels',exactChannel}
 }
 
 export async function proveHostedOfflineChat({context,page,token,anonKey,service,fixture}){
@@ -96,7 +122,14 @@ export async function proveHostedOfflineChat({context,page,token,anonKey,service
    const scoped=offlineChatScopedRead(r.url(),r.method(),fixture)
    if(scoped.kind==='empty')return route.fulfill({status:200,contentType:'application/json',
     headers:{'Access-Control-Allow-Origin':MAIN_ORIGIN,'Vary':'Origin'},body:'[]'})
-   if(scoped.kind==='read'){scopedChatReads++;return route.continue({url:scoped.url})}
+   if(scoped.kind==='read'){
+    const delivered=await deliverOwnedChatRead({url:r.url(),method:r.method(),headers,token,anonKey,fixture})
+    if(!delivered)return route.abort('blockedbyclient')
+    const {isChannelRead,exactChannel,...response}=delivered
+    scopedChatReads++
+    if(isChannelRead)console.log('MAIN_PRIVATE_RUNNER_OFFLINE_BROWSER_CHANNEL '+JSON.stringify({status:response.status,exactChannel}))
+    return route.fulfill(response)
+   }
    return route.abort('blockedbyclient')
   }catch{await route.abort('failed').catch(()=>{})}
  }
