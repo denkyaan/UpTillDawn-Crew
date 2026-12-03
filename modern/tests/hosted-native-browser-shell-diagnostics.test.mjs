@@ -29,3 +29,15 @@ test('native form is classified from the private binding at fulfillment time',()
  assert.equal(classifyHostedStaffLogin(response('')),'FORM_BODY_SIZE')
  assert.equal(classifyHostedStaffLogin({...response('{}'),headers:{}}),'FORM_WRONG_RUNTIME')
 })
+
+test('all issued chunks must reach the browser with identical values and remain readable',async()=>{
+ const {expectedSessionCookieState}=await import('./hosted-native-browser-shell-diagnostics.mjs')
+ const prefix='qa-auth-token',header=prefix+'.0=one; Path=/; Secure\n'+prefix+'.1=two; Path=/; Secure'
+ const issued=[{name:prefix+'.0',value:'one',httpOnly:false},{name:prefix+'.1',value:'two',httpOnly:false}]
+ assert.equal(expectedSessionCookieState(header,issued,prefix),'BROWSER_SESSION_COOKIE_MATCH')
+ assert.equal(expectedSessionCookieState(header,issued.slice(0,1),prefix),'BROWSER_SESSION_COOKIE_CHUNKS')
+ assert.equal(expectedSessionCookieState(header,[issued[0],{...issued[1],httpOnly:true}],prefix),'BROWSER_SESSION_COOKIE_NOT_READABLE')
+ assert.equal(expectedSessionCookieState(header,[issued[0],{...issued[1],value:'wrong'}],prefix),'BROWSER_SESSION_COOKIE_VALUE')
+ assert.equal(expectedSessionCookieState('other=value; Path=/',issued,prefix),'SERVER_SESSION_COOKIE_MISSING')
+ assert.equal(expectedSessionCookieState(prefix+'.0=wrong; Max-Age=0\n'+header,issued,prefix),'BROWSER_SESSION_COOKIE_MATCH')
+})
