@@ -28,6 +28,18 @@ export type RoleUiContext = {
   assignedWorkplaceRole: boolean
   eventActive: boolean
   shiftActive: boolean
+  activeResponsibleAssignment?: boolean
+}
+
+export function hasActiveResponsibleAssignment(
+  events: ReadonlyArray<{id:string;start_at:string;end_at:string;status?:string|null}>,
+  assignments: ReadonlyArray<{event_id:string;workplace_id:string}>,
+  now: number,
+) {
+  const assignedEvents=new Set(assignments.filter(row=>row.workplace_id).map(row=>row.event_id))
+  // Match the existing server-side effective Responsible time window.
+  return events.some(event=>assignedEvents.has(event.id)&&event.status!=="archived"
+    &&Date.parse(event.start_at)-3600000<=now&&Date.parse(event.end_at)>=now)
 }
 
 export function ruleMatches(
@@ -43,7 +55,11 @@ export function ruleMatches(
     case "assigned_event": return context.assignedEvent
     case "assigned_workplace_role": return context.assignedWorkplaceRole
     case "event_active": return context.eventActive
-    case "shift_active": return context.shiftActive
+    case "shift_active":
+      // Operations already scopes monitoring to the assigned workplace on
+      // the server. Do not treat this as a shift for any other feature.
+      return context.shiftActive||(rule.role==="responsible_lead"&&rule.feature_key==="operations"
+        &&context.activeResponsibleAssignment===true)
     case "never": return false
     default: return false
   }

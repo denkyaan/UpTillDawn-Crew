@@ -1,0 +1,38 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import {getDefaultRoleUiRules,hasActiveResponsibleAssignment,ruleMatches,ruleUsable} from '../lib/role-ui.ts'
+
+const operations=role=>getDefaultRoleUiRules(role).find(rule=>rule.feature_key==='operations')
+const outside={assignedEvent:false,assignedWorkplaceRole:false,eventActive:false,shiftActive:false}
+const assigned={...outside,assignedEvent:true,assignedWorkplaceRole:true,eventActive:true,activeResponsibleAssignment:true}
+
+test('assigned Responsible can reach operations without a personal shift',()=>{
+ const rule=operations('responsible_lead')
+ assert.equal(ruleMatches(rule,assigned),true)
+ assert.equal(ruleUsable(rule,assigned),true)
+})
+
+test('personal shift, explicit role rules and unrelated features are unchanged',()=>{
+ const rule=operations('responsible_lead')
+ assert.equal(ruleMatches(rule,outside),false)
+ assert.equal(ruleMatches(rule,{...outside,shiftActive:true}),true)
+ assert.equal(ruleMatches({...rule,visible:false},assigned),false)
+ assert.equal(ruleUsable({...rule,enabled:false},assigned),false)
+ assert.equal(ruleMatches({...rule,condition_key:'never'},assigned),false)
+ assert.equal(ruleMatches(operations('staff'),assigned),false)
+ assert.equal(ruleMatches(getDefaultRoleUiRules('responsible_lead').find(r=>r.feature_key==='tasks'),assigned),false)
+})
+
+test('only an exact workplace assignment in the server event window counts',()=>{
+ const event={id:'own',start_at:'2026-12-03T14:00:00Z',end_at:'2026-12-03T15:00:00Z',status:'active'}
+ const own={event_id:'own',workplace_id:'assigned'}
+ const at=(time)=>Date.parse('2026-12-03T'+time+'Z')
+ assert.equal(hasActiveResponsibleAssignment([event],[own],at('12:59:59')),false)
+ assert.equal(hasActiveResponsibleAssignment([event],[own],at('13:00:00')),true)
+ assert.equal(hasActiveResponsibleAssignment([event],[own],at('15:00:00')),true)
+ assert.equal(hasActiveResponsibleAssignment([event],[own],at('15:00:01')),false)
+ assert.equal(hasActiveResponsibleAssignment([{...event,status:'archived'}],[own],at('14:00:00')),false)
+ assert.equal(hasActiveResponsibleAssignment([event],[{...own,event_id:'other'}],at('14:00:00')),false)
+ assert.equal(hasActiveResponsibleAssignment([event],[{...own,workplace_id:''}],at('14:00:00')),false)
+ assert.equal(hasActiveResponsibleAssignment([{...event,start_at:'invalid'}],[own],at('14:00:00')),false)
+})
