@@ -11,6 +11,7 @@ import {isNativeAuthProject,nativeRuntimeScope,MAIN_ORIGIN,MAIN_QA_DATABASE} fro
 import app from '../src/api/worker.ts'
 import {encode} from '../../lib/migration/wire.ts'
 import {parseIdentity,isActive} from '../src/shared/identity.ts'
+import {proveProviderConsent} from './qa-local-native-provider-consent.mjs'
 const dbUrl='http://127.0.0.1:54321',source='http://127.0.0.1:3000',native='http://127.0.0.1:4176'
 const key=process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY||'',password=process.env.BOT_TEST_PASSWORD||''
 assert.equal(process.env.BOT_SUPABASE_URL,dbUrl)
@@ -105,7 +106,7 @@ async function invokeStandalone(jar,id,args){
  receiveCookies(jar,result)
  return result.json()
 }
-const report={validatedSha:execFileSync('git',['rev-parse','HEAD'],{encoding:'utf8'}).trim(),runId:process.env.GITHUB_RUN_ID||null,runAttempt:process.env.GITHUB_RUN_ATTEMPT||null,scope:'local-original-next-vs-generated-and-standalone-worker-auth',roles:[],standalone:{roles:[],draftSaved:false,godModeEnteredAndRevoked:false},denials:[],failures:[],deployedWorkerVerified:false}
+const report={validatedSha:execFileSync('git',['rev-parse','HEAD'],{encoding:'utf8'}).trim(),runId:process.env.GITHUB_RUN_ID||null,runAttempt:process.env.GITHUB_RUN_ATTEMPT||null,scope:'local-original-next-vs-generated-and-standalone-worker-auth',roles:[],standalone:{roles:[],draftSaved:false,godModeEnteredAndRevoked:false},providerConsent:[],denials:[],failures:[],deployedWorkerVerified:false}
 async function verifyStandaloneSigned(role,{db,jar,user}){
  const scopedRead=await app.request(new Request(MAIN_ORIGIN+'/api/migration/view-data',{method:'POST',
   headers:{Origin:MAIN_ORIGIN,'Sec-Fetch-Site':'same-origin',Cookie:cookieHeader(jar),'Content-Type':'application/json'},
@@ -122,6 +123,9 @@ async function verifyStandaloneSigned(role,{db,jar,user}){
   assert.ifError(row.error);assert.deepEqual(row.data,{name,created_by:user.id,status:'draft'})
   // Existing CI always destroys this disposable local DB and its fixtures.
   report.standalone.draftSaved=true
+  report.providerConsent=await proveProviderConsent({db,user,sessionCookie:cookieHeader(jar),
+   dispatch:(request,settings)=>app.request(request,{}, {...standaloneEnv,...settings})})
+  console.log('PASS isolated signed Administration consent, encrypted vault and disconnect for SumUp and Peppol; vendor responses synthetic')
  }
  if(role==='maker'){
   const enter=await invokeStandalone(jar,'lib/actions/god-mode.ts#enterGodModeFromMakerSession',[])
@@ -180,5 +184,5 @@ try{
  const dir=resolve(import.meta.dirname,'../../test-results/phase-two-three-local-native');mkdirSync(dir,{recursive:true})
  report.standalone.loopbackProjectRequests=remappedRequests
  writeFileSync(resolve(dir,'native-auth-parity.json'),JSON.stringify(report,null,2)+'\n')
- if(report.failures.length||report.roles.length!==8||report.denials.length!==3||report.standalone.roles.length!==8||!report.standalone.draftSaved||!report.standalone.godModeEnteredAndRevoked||!remappedRequests)process.exitCode=1
+ if(report.failures.length||report.roles.length!==8||report.denials.length!==3||report.standalone.roles.length!==8||!report.standalone.draftSaved||!report.standalone.godModeEnteredAndRevoked||!remappedRequests||report.providerConsent.length!==2)process.exitCode=1
 }
