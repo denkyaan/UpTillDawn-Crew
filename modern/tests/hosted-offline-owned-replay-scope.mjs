@@ -8,8 +8,9 @@ export function hostedOfflineFixtureMarker(run,attempt){
  if(!/^\d{1,15}$/.test(run??'')||!/^\d{1,4}$/.test(attempt??''))throw Error('HOSTED_OFFLINE_FIXTURE_SCOPE')
  return 'Standalone offline Chat QA '+run+'-'+attempt
 }
-export function hostedOwnedOfflineReplayGuard({actor,channel,marker,token,lookupChannel}){
- if(!uuid.test(actor?.id??'')||actor.role!=='staff'||actor.owner!==false||!uuid.test(channel??'')||
+export function hostedOwnedOfflineReplayGuard({actor,peerId,channel,marker,token,lookupChannel}){
+ if(!uuid.test(actor?.id??'')||actor.role!=='staff'||actor.owner!==false||!uuid.test(peerId??'')||
+    peerId===actor.id||!uuid.test(channel??'')||
     !/^Standalone offline Chat QA \d{1,15}-\d{1,4}$/.test(marker??'')||
     typeof token!=='string'||token.length>8192||!tokenPattern.test(token)||
     typeof lookupChannel!=='function')throw Error('HOSTED_OFFLINE_FIXTURE_SCOPE')
@@ -48,9 +49,9 @@ export function hostedOwnedOfflineReplayGuard({actor,channel,marker,token,lookup
   // Use a trusted runner-side exact channel+membership lookup. The browser
   // may submit only its own previously observed offline operation.
   const row=await lookupChannel(channel)
-  return row?.id===channel&&row.kind==='private'&&row.name==='Up Till Dawn · persoonlijk'&&
+  return row?.id===channel&&row.kind==='private'&&row.name===null&&
     row.event_id===null&&row.workplace_id===null&&Array.isArray(row.members)&&
-    row.members.length===1&&row.members[0]===actor.id
+    row.members.length===2&&row.members.includes(actor.id)&&row.members.includes(peerId)
  }
  return Object.freeze({bindQueuedOperation,permits})
 }

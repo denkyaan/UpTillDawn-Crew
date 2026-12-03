@@ -38,7 +38,7 @@ const diagnostic=async(page,counts)=>{
 
 // Render the actual chat page without querying unrelated channels, message
 // history or directory details. Empty supplemental data is deliberate: this
-// evidence concerns the one recipient-free channel and its real write only.
+// evidence concerns the one synthetic two-member channel and its real write only.
 export function offlineChatScopedRead(raw,method,fixture){
  const url=new URL(raw)
  if(url.origin!==MAIN_QA_DATABASE||url.username||url.password||url.hash)return {kind:'deny'}
@@ -87,13 +87,13 @@ export async function proveHostedOfflineChat({context,page,token,anonKey,service
  ]))
  check(!membership.error&&membership.data===true,'SIGNED_CHANNEL_POLICY')
  check(!channel.error&&channel.data?.id===fixture.channel&&channel.data.kind==='private'&&
-  channel.data.name==='Up Till Dawn · persoonlijk','SIGNED_CHANNEL_ROW')
+  channel.data.name===null,'SIGNED_CHANNEL_ROW')
  console.log('MAIN_PRIVATE_RUNNER_OFFLINE_STAGE SIGNED_OWN_CHANNEL_READ')
  const phase=hostedOfflineBrowserStage
  const noTrafficStart=await phase('CHECK_FIXTURE',()=>readHostedOfflineReplay(service,fixture))
  check(!noTrafficStart.message&&!noTrafficStart.op,'FIXTURE_NOT_EMPTY')
  const guard=hostedOwnedOfflineReplayGuard({
-  actor:{id:fixture.actorId,role:'staff',owner:false},channel:fixture.channel,marker:fixture.marker,token,
+  actor:{id:fixture.actorId,role:'staff',owner:false},peerId:fixture.peerId,channel:fixture.channel,marker:fixture.marker,token,
   lookupChannel:id=>inspectHostedOfflineChat(service,fixture,id)
  })
  let accepted=0,denied=0,scopedChatReads=0
@@ -136,20 +136,11 @@ export async function proveHostedOfflineChat({context,page,token,anonKey,service
  let chatStatus=0,queuedCount=0
  try{
   await phase('ROUTE_SETUP',async()=>{await context.route(isReplay,replay);await context.route(isChatRead,chatReads)})
-  const open=await phase('CHAT_NAVIGATION',()=>page.goto(MAIN_ORIGIN+'/chat?private=1&channel='+fixture.channel,{waitUntil:'domcontentloaded',timeout:15000}))
+  const open=await phase('CHAT_NAVIGATION',()=>page.goto(MAIN_ORIGIN+'/chat?channel='+fixture.channel,{waitUntil:'domcontentloaded',timeout:15000}))
   chatStatus=open?.status()??0
   check(chatStatus===200&&new URL(page.url()).pathname==='/chat','OPEN_CHAT')
   const input=page.locator('textarea[maxlength="4000"]')
-  await phase('CHAT_COMPOSER',async()=>{
-   try{await input.waitFor({state:'visible',timeout:7500})}
-   catch{
-    const personal=page.getByRole('button',{name:'Up Till Dawn · persoonlijk',exact:true})
-    if(await personal.count()===1&&await personal.isVisible()){
-     await personal.click({timeout:4000})
-     await input.waitFor({state:'visible',timeout:7500})
-    }else throw Error('HOSTED_OFFLINE_BROWSER_CHAT_COMPOSER')
-   }
-  })
+  await phase('CHAT_COMPOSER',()=>input.waitFor({state:'visible',timeout:13500}))
   console.log('MAIN_PRIVATE_RUNNER_OFFLINE_STAGE CHAT_OPEN')
   await phase('GO_OFFLINE',()=>context.setOffline(true))
   check(await page.evaluate(()=>navigator.onLine)===false,'EXPECTED_OFFLINE')
