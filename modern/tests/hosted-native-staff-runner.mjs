@@ -5,6 +5,7 @@ import {MAIN_QA_DATABASE} from '../src/api/runtime-scope.ts'
 import {inspectHostedNativeStaff,hostedStaffFixtureEmail} from './hosted-native-staff-proof.mjs'
 import {inspectHostedQaDraft} from './hosted-native-qa-draft-proof.mjs'
 import {qaDraftScope} from './hosted-native-qa-draft-boundary.mjs'
+import {inspectHostedQaRecovery} from './hosted-native-qa-recovery-proof.mjs'
 export default {fetch:()=>new Response(null,{status:404})}
 export class PrivateStaffAuthentication extends WorkflowEntrypoint {
  async run(_event,step){
@@ -21,6 +22,12 @@ export class PrivateStaffAuthentication extends WorkflowEntrypoint {
      const {data,error}=await client.auth.getSession()
      if(error)throw Error('HOSTED_NATIVE_STAFF_COOKIE_DECODE')
      return data?.session?.access_token
+    }
+    if(this.env.QA_RECOVERY_MODE==='true'){
+     if(portal!=='staff'||typeof this.env.QA_RECOVERY!=='string')throw Error('HOSTED_NATIVE_RECOVERY_SCOPE')
+     const {recoverySecret,newPassword}=JSON.parse(this.env.QA_RECOVERY)
+     return JSON.stringify(await inspectHostedQaRecovery({binding:this.env.STANDALONE,run,attempt,
+      id,password,recoverySecret,newPassword,readIssuedToken}))
     }
     const duringSigned=this.env.QA_WRITE_DRAFT==='true'?async({cookie,token})=>{
      if(portal!=='administration')throw Error('HOSTED_NATIVE_DRAFT_ROLE')
@@ -41,7 +48,7 @@ export class PrivateStaffAuthentication extends WorkflowEntrypoint {
     return JSON.stringify(proof)
    }catch(error){
     const tag=String(error?.message??'')
-    return JSON.stringify({failure:/^HOSTED_NATIVE_(?:STAFF|DRAFT)_[A-Z_]{1,60}$/.test(tag)?tag:'HOSTED_NATIVE_STAFF_UNEXPECTED'})
+    return JSON.stringify({failure:/^HOSTED_NATIVE_(?:STAFF|DRAFT|RECOVERY)_[A-Z_]{1,60}$/.test(tag)?tag:'HOSTED_NATIVE_STAFF_UNEXPECTED'})
    }
   })
  }

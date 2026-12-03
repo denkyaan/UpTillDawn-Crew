@@ -55,3 +55,8 @@ test('private draft proof skips both app publications and has one Administration
  const job=workflow.split('  qa-private-staff-auth:\n')[1].split('\n  # Exhaustive')[0]
  assert.match(job,/modern_private_draft_eligible[\s\S]*?fromJSON\([\s\S]*?\["administration"\]/)
 })
+
+test('private password recovery excludes live deploys and accepts only exact Main opts',()=>{
+ assert.deepEqual(runGate('[main-native-private-recovery] internal'),['eligible=false','modern_private_recovery_eligible=true'])
+ assert.deepEqual(runGate('[main-native-private-recovery] PR','pull_request'),['eligible=false'])
+})
