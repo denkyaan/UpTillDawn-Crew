@@ -98,10 +98,12 @@ jobs:
   qa-published-standalone-main:
     needs: [validate-trigger, publish-standalone-main]
     if: >-
-      ${{ github.repository == 'denkyaan/UpTillDawn-Crew' &&
+      ${{ !cancelled() && github.repository == 'denkyaan/UpTillDawn-Crew' &&
           github.ref == 'refs/heads/main' &&
-          needs.validate-trigger.outputs.published_standalone_audit == 'true' &&
-          needs.publish-standalone-main.result == 'success' }}
+          ((needs.validate-trigger.outputs.published_standalone_audit == 'true' &&
+            needs.publish-standalone-main.result == 'success') ||
+           (needs.validate-trigger.outputs.published_standalone_audit_only == 'true' &&
+            needs.publish-standalone-main.result == 'skipped')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 16
     permissions:
@@ -1220,6 +1222,7 @@ jobs:
       eligible: ${{ steps.check.outputs.eligible }}
       standalone_eligible: ${{ steps.check.outputs.standalone_eligible }}
       published_standalone_audit: ${{ steps.check.outputs.published_standalone_audit }}
+      published_standalone_audit_only: ${{ steps.check.outputs.published_standalone_audit_only }}
       private_cutover_cloud_preflight: ${{ steps.check.outputs.private_cutover_cloud_preflight }}
       private_inactive_candidate_eligible: ${{ steps.check.outputs.private_inactive_candidate_eligible }}
       qa_eligible: ${{ steps.check.outputs.qa_eligible }}
@@ -1357,6 +1360,16 @@ jobs:
             fi
             modern_listing="$(gh api "/repos/$REPO/contents/modern?ref=$SOURCE_SHA")" || exit 1
             jq -e 'type == "array"' <<< "$modern_listing" >/dev/null || exit 1
+            if [[ "$commit_subject" == '[main-audit-standalone-readonly]' || "$commit_subject" == '[main-audit-standalone-readonly] '* ]]; then
+              echo 'eligible=false' >> "$GITHUB_OUTPUT"
+              if ! jq -e 'any(.[]; .name == "main-standalone.enabled" and .type == "file")' <<< "$modern_listing" >/dev/null; then
+                echo 'Canonical standalone Main is required for read-only audit.'
+                exit 1
+              fi
+              echo 'published_standalone_audit_only=true' >> "$GITHUB_OUTPUT"
+              echo 'Run only the canonical Main read-only browser audit; do not publish any Worker.'
+              exit 0
+            fi
             if jq -e 'any(.[]; .name == "main-standalone.enabled" and .type == "file")' <<< "$modern_listing" >/dev/null; then
               echo 'eligible=false' >> "$GITHUB_OUTPUT"
               echo 'standalone_eligible=true' >> "$GITHUB_OUTPUT"

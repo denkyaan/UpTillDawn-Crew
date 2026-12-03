@@ -16,6 +16,8 @@ const current='a'.repeat(40),older='b'.repeat(40)
 for(const scenario of [
  {name:'successful current push deploys',sha:current,result:'success',eligible:'true',exit:0},
  {name:'ordinary standalone Main cannot recreate the retired Worker',sha:current,result:'success',eligible:'false',standalone:true,exit:0},
+ {name:'audit-only marker never grants deployment',sha:current,result:'success',eligible:'false',standalone:true,auditOnly:true,commitMessage:'[main-audit-standalone-readonly] audit existing live app',exit:0},
+ {name:'audit-only marker cannot start a publisher for legacy Main',sha:current,result:'success',eligible:'false',commitMessage:'[main-audit-standalone-readonly]',exit:1},
  {name:'explicit standalone audit prefix enables read-only post-publish QA',sha:current,result:'success',eligible:'false',standalone:true,publishedAudit:true,commitMessage:'[main-audit-standalone] audit exact Main',exit:0},
  {name:'standalone audit mentioned in prose is not an opt-in',sha:current,result:'success',eligible:'false',standalone:true,commitMessage:'docs: explain [main-audit-standalone]',exit:0},
  {name:'failed folder lookup cannot fall back to publishing the retired Worker',sha:current,result:'success',listingError:true,eligible:'false',exit:1},
@@ -67,6 +69,6 @@ fi
   const expected='eligible='+scenario.eligible+(scenario.eligible==='true'?'\nqa_eligible='+(scenario.qa??'false')+'\nmodern_inactive_upload_eligible='+(scenario.inactiveUpload??'false')+(scenario.zeroProof?'\nmodern_zero_proof_eligible=true':'')+(scenario.signedProof?'\nmodern_signed_zero_eligible=true':'')+'\nnative_admin_qa_eligible='+(scenario.nativeQa??'false')+'\nmodern_qa_eligible='+(scenario.modernQa??'false'):'')
   const actual=existsSync(output)?readFileSync(output,'utf8').trim():''
   if(scenario.listingError||scenario.listing){assert.doesNotMatch(actual,/eligible=true/);return}
-  assert.equal(actual,expected+(scenario.standalone?'\nstandalone_eligible=true':'')+(scenario.publishedAudit?'\npublished_standalone_audit=true':''))
+  assert.equal(actual,expected+(scenario.auditOnly?'\npublished_standalone_audit_only=true':scenario.standalone?'\nstandalone_eligible=true':'')+(scenario.publishedAudit?'\npublished_standalone_audit=true':''))
  }finally{rmSync(dir,{recursive:true,force:true})}
 })
