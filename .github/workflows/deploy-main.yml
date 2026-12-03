@@ -1095,6 +1095,38 @@ jobs:
           if-no-files-found: warn
           retention-days: 7
 
+  qa-main-private-acceptance-summary:
+    needs: [validate-trigger, qa-private-staff-auth, qa-private-runner-staff-browser, qa-main-cutover-cloud-preflight, deploy, deploy-modern-main-qa]
+    if: >-
+      ${{ always() && needs.validate-trigger.outputs.modern_private_draft_eligible == 'true' &&
+          needs.validate-trigger.outputs.modern_private_runner_head_eligible == 'true' &&
+          needs.validate-trigger.outputs.private_cutover_cloud_preflight == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    permissions: {}
+    env:
+      VALIDATED_SHA: ${{ github.event.workflow_run.head_sha }}
+      PRIVATE_CLOUD_WRITE: ${{ needs.qa-private-staff-auth.result }}
+      PRIVATE_HEAD_LOGIN: ${{ needs.qa-private-runner-staff-browser.result }}
+      CLOUD_ROLLBACK_REHEARSAL: ${{ needs.qa-main-cutover-cloud-preflight.result }}
+      MAIN_PUBLISHER: ${{ needs.deploy.result }}
+      TEMP_PUBLISHER: ${{ needs.deploy-modern-main-qa.result }}
+    steps:
+      - name: Record the full private acceptance bundle without allowing the switch
+        shell: bash
+        run: |
+          set -euo pipefail
+          node --input-type=module <<'JS'
+          const e=process.env
+          if(!/^[a-f0-9]{40}$/.test(e.VALIDATED_SHA??''))throw Error('UNVERIFIED_SHA')
+          const suppressed=e.MAIN_PUBLISHER==='skipped'&&e.TEMP_PUBLISHER==='skipped'
+          const result={sha:e.VALIDATED_SHA,privateCloudOwnedSave:e.PRIVATE_CLOUD_WRITE==='success',
+            privateHeadLogin:e.PRIVATE_HEAD_LOGIN==='success',isolatedCloudRollback:e.CLOUD_ROLLBACK_REHEARSAL==='success',
+            bothActivePublishersSkipped:suppressed,cloudMakerVerified:false,mainCutoverAllowed:false,productionTouched:false}
+          console.log('MAIN_PRIVATE_CLOUD_ACCEPTANCE '+JSON.stringify(result))
+          if(!result.privateCloudOwnedSave||!result.privateHeadLogin||!result.isolatedCloudRollback||!suppressed)process.exitCode=1
+          JS
+
   validate-trigger:
     if: github.event_name == 'workflow_run'
     runs-on: ubuntu-latest
@@ -1144,6 +1176,14 @@ jobs:
           if [[ "${SOURCE_EVENT}" == push && "${SOURCE_RESULT}" == success && "${SOURCE_BRANCH}" == main && -n "${SOURCE_SHA}" && "${SOURCE_SHA}" == "${current_sha}" ]]; then
             commit_message="$(gh api "/repos/$REPO/commits/main" --jq '.commit.message')"
             IFS= read -r commit_subject <<< "$commit_message"
+            if [[ "$commit_subject" == '[main-private-cloud-acceptance]' || "$commit_subject" == '[main-private-cloud-acceptance] '* ]]; then
+              echo 'eligible=false' >> "$GITHUB_OUTPUT"
+              echo 'modern_private_draft_eligible=true' >> "$GITHUB_OUTPUT"
+              echo 'modern_private_runner_head_eligible=true' >> "$GITHUB_OUTPUT"
+              echo 'private_cutover_cloud_preflight=true' >> "$GITHUB_OUTPUT"
+              echo 'Bundle private native sign-in, owned cloud writes and rollback preparation. Do not publish either active Main app.'
+              exit 0
+            fi
             if [[ "$commit_subject" == '[main-prepare-inactive-candidate]' || "$commit_subject" == '[main-prepare-inactive-candidate] '* ]]; then
               echo 'eligible=false' >> "$GITHUB_OUTPUT"
               echo 'private_inactive_candidate_eligible=true' >> "$GITHUB_OUTPUT"
