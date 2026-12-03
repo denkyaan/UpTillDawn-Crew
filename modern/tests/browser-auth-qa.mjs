@@ -157,6 +157,7 @@ try{
  for(const bot of bots){
   const login=await browser.newContext({locale:'nl-BE',viewport:devices[0].viewport})
   try{
+   const signInStarted=performance.now()
    const page=await login.newPage();let status=0,reads=0,nativeLogin=false;const readKinds={}
    page.on('request',request=>{const target=new URL(request.url());if(target.origin!==qa.origin)return;reads++;readKinds[target.pathname]=(readKinds[target.pathname]||0)+1;if(reads>400)void page.close()})
    page.on('pageerror',error=>console.error('QA_PAGE_ERROR '+bot.role+' '+error.name))
@@ -167,6 +168,8 @@ try{
    try{await ready(page)}catch(error){console.error('QA_READY_FAILURE '+bot.role+' '+(error instanceof Error?error.message.split('\n')[0]:'unknown')+' reads='+reads+' sources='+JSON.stringify(readKinds));throw Error('QA_LOGIN_NOT_READY '+bot.role+' HTTP='+status)}
    if(remote&&!nativeLogin)throw Error('QA_NON_NATIVE_AUTH '+bot.role)
    signins++
+   const signInMs=Math.round(performance.now()-signInStarted)
+   const probesStarted=performance.now()
    const landing=new URL(page.url()).pathname,state=await login.storageState()
    // Check ordinary source pages without mutations before device comparisons.
    for(const path of ['/settings','/notifications','/events','/crew']){
@@ -175,7 +178,10 @@ try{
    // Stop the now-unused login/probe page's live badges, offline sync and
    // realtime activity before the independent role comparisons.
    await page.close()
+   console.log('MAIN_QA_ROLE_SETUP_TIMING '+bot.role+' '+JSON.stringify({signInMs,sourcePageProbesMs:Math.round(performance.now()-probesStarted)}))
    for(const language of ['nl','fr','en','de'])for(const device of devices){
+    const scenarioStarted=performance.now(),timings={}
+    const begin=(stage)=>{const start=performance.now();return ()=>{timings[stage]=Math.round(performance.now()-start)}}
     const options={locale:language==='en'?'en-GB':language+'-BE',viewport:device.viewport,isMobile:device.isMobile,hasTouch:device.hasTouch}
     const candidate=await browser.newContext({...options,storageState:state})
     // Both hosts are the same fixed QA database. Reuse the exact signed test
@@ -192,17 +198,26 @@ try{
      b.on('pageerror',error=>errors.push(error.name))
      // One scenario at a time: overlap its candidate read with the only
      // active original Main SSR read. Keep pacing between scenarios.
+     const readyStarted=begin('pairedReadyMs')
      try{
       await readPairForParity(async()=>{
-       const response=await pacedLegacyRead(()=>a.goto(legacy+landing,{waitUntil:'domcontentloaded',timeout:30000}))
+       const sourceNavigateFinished=begin('sourcePacedNavigateMs')
+       let response
+       try{response=await pacedLegacyRead(()=>a.goto(legacy+landing,{waitUntil:'domcontentloaded',timeout:30000}))}
+       finally{sourceNavigateFinished()}
        sourceStep='hydrate'
-       await readyBaseline(a,ready,response)
+       const sourceHydrateFinished=begin('sourceHydrateMs')
+       try{await readyBaseline(a,ready,response)}finally{sourceHydrateFinished()}
        sourceStep='ready'
       },async()=>{
-       const response=await b.goto(origin+landing,{waitUntil:'domcontentloaded',timeout:20000})
+       const candidateNavigateFinished=begin('candidateNavigateMs')
+       let response
+       try{response=await b.goto(origin+landing,{waitUntil:'domcontentloaded',timeout:20000})}
+       finally{candidateNavigateFinished()}
        if(response&&response.status()>=400)throw Error('CANDIDATE_MAIN_HTTP_'+response.status())
        candidateStep='hydrate'
-       await ready(b)
+       const candidateHydrateFinished=begin('candidateHydrateMs')
+       try{await ready(b)}finally{candidateHydrateFinished()}
        candidateStep='ready'
       })
      }catch(error){
@@ -213,9 +228,13 @@ try{
        candidateScriptErrors:errors.length,
       }))
       throw error
-     }
+     }finally{readyStarted()}
      if(await b.locator('html').getAttribute('lang')!==language)throw Error('QA_LOCALE '+label)
-     await compare(a,b,label);await menus(a,b,label)
+     const compareFinished=begin('initialComparisonMs')
+     try{await compare(a,b,label)}finally{compareFinished()}
+     const menusFinished=begin('menusMs')
+     try{await menus(a,b,label)}finally{menusFinished()}
+     const extraFinished=begin('extraChecksMs')
      if(language==='nl'&&device.name==='desktop'){
       await pacedLegacyRead(()=>a.goto(legacy+'/maker-mode',{waitUntil:'domcontentloaded',timeout:30000}))
       await readyBaseline(a,async source=>{
@@ -306,6 +325,7 @@ try{
        await compare(a,b,label+'-restore-'+workspace);workspaceComparisons++
       }
      }
+     extraFinished()
      if(errors.length)throw Error('QA_JS_ERRORS '+label)
      total++;console.log('PASS original-source controls '+bot.role+' / '+language+' / '+device.name)
     }catch(error){
@@ -314,7 +334,10 @@ try{
      if(reason==='LEGACY_MAIN_BASELINE_UNAVAILABLE_CIRCUIT_OPEN')
       throw Error('QA_STOPPED_UNHEALTHY_LEGACY_MAIN_NO_FALSE_PARITY')
     }finally{
+     const closingFinished=begin('closeMs')
      await candidate.close();await original.close()
+     closingFinished()
+     console.log('MAIN_QA_ROLE_SCENARIO_TIMING '+label+' '+JSON.stringify({...timings,totalMs:Math.round(performance.now()-scenarioStarted)}))
      // In workflow runs the shared permit already paces starts across both
      // browsers. Keep the original cooldown for standalone invocations.
      if(!process.env.MAIN_QA_LEGACY_PACE_DIR)await new Promise(resolve=>setTimeout(resolve,1600))
