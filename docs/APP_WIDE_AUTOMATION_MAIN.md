@@ -43,3 +43,10 @@ deelnemers worden niet vóór oudere wachtenden voorgesteld. De voorkeur telt
 binnen de toegelaten groep. De bestaande automatische urenmelding opent nu
 direct de ingediende uren voor het juiste event, met de bestaande toegangsgrens.
 Geen betaal-, goedkeur- of toewijzingsactie wordt toegevoegd.
+
+Main-controle van alleen schema-informatie: de leesrechten voor Administratie
+waren aanwezig, maar de intakefunctie én trigger ontbraken. De migratie sluit
+die kloof door de juiste trigger alleen toe te voegen als deze ontbreekt.
+Een afwijkende bestaande trigger wordt niet overschreven. De test start
+zonder trigger, voert dezelfde migratie tweemaal uit en bewijst één melding
+voor de bevoegde ontvanger na indiening, zonder goedkeuring uit te voeren.

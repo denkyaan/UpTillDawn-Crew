@@ -44,8 +44,15 @@ begin
  end if;
 end $$;
 
-create trigger fixture_timesheet after insert or update of status on public.timesheets
- for each row execute function public.upt_notify_administration_timesheet();
+do $$
+begin
+ if (select count(*) from pg_catalog.pg_trigger t
+     where t.tgrelid='public.timesheets'::regclass and not t.tgisinternal
+       and t.tgfoid='public.upt_notify_administration_timesheet()'::regprocedure::oid
+       and t.tgenabled in ('O','A'))<>1 then
+  raise exception 'migration must attach one active intake trigger on a database without one';
+ end if;
+end $$;
 insert into public.portal_role_assignments values
  ('00000000-0000-4000-8000-000000000002','administration','administrative_staff',true,null),
  ('00000000-0000-4000-8000-000000000002','administration','administrative_staff',true,null),

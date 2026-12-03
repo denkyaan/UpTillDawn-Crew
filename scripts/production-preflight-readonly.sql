@@ -169,6 +169,13 @@ WITH checks(name,required,passed) AS (
       AND NOT has_function_privilege('authenticated',to_regprocedure('public.upt_notify_administration_timesheet()'),'EXECUTE')
       AND NOT has_function_privilege('anon',to_regprocedure('public.upt_notify_administration_timesheet()'),'EXECUTE')
     ,false)
+    AND EXISTS(
+      SELECT 1 FROM pg_catalog.pg_trigger t
+      WHERE t.tgrelid=to_regclass('public.timesheets')
+        AND t.tgname='upt_notify_administration_timesheet'
+        AND t.tgfoid=to_regprocedure('public.upt_notify_administration_timesheet()')
+        AND NOT t.tgisinternal AND t.tgenabled IN ('O','A') AND t.tgtype=21
+    )
     AND EXISTS(SELECT 1 FROM supabase_migrations.schema_migrations WHERE version='20261203195100')
     AND EXISTS(SELECT 1 FROM supabase_migrations.schema_migrations WHERE version='20261203200200')
   UNION ALL

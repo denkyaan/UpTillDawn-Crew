@@ -140,3 +140,34 @@ begin
 end $$;
 
 revoke execute on function public.upt_notify_administration_timesheet() from public, anon, authenticated;
+
+-- An older Main can have the timesheet read policy but not the original
+-- intake function or trigger. Install precisely this automation if absent.
+-- Never overwrite, re-enable, or duplicate an unexpected trigger.
+do $attach_timesheet_intake$
+declare
+ v_trigger pg_catalog.pg_trigger%rowtype;
+ v_status_attribute smallint;
+begin
+ select t.* into v_trigger
+ from pg_catalog.pg_trigger t
+ where t.tgrelid='public.timesheets'::regclass
+   and t.tgname='upt_notify_administration_timesheet'
+   and not t.tgisinternal;
+
+ if not found then
+  create trigger upt_notify_administration_timesheet after insert or update of status
+   on public.timesheets for each row execute function public.upt_notify_administration_timesheet();
+ else
+  select a.attnum into strict v_status_attribute
+  from pg_catalog.pg_attribute a where a.attrelid=v_trigger.tgrelid
+   and a.attname='status' and not a.attisdropped;
+  if v_trigger.tgfoid is distinct from 'public.upt_notify_administration_timesheet()'::regprocedure::oid
+     or v_trigger.tgtype<>21
+     or v_trigger.tgattr::text is distinct from v_status_attribute::text
+     or v_trigger.tgenabled not in ('O','A') then
+   raise exception 'Unexpected existing timesheet intake trigger';
+  end if;
+ end if;
+end
+$attach_timesheet_intake$;
