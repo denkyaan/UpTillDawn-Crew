@@ -428,7 +428,8 @@ jobs:
           npx playwright install --with-deps chromium
           npm run build:next
           npm --prefix modern run build
-          npm start -- --hostname 127.0.0.1 > /tmp/phase23-original-app.log 2>&1 &
+          UPT_LOCAL_AUTH_RPC_OBSERVER=1 NODE_OPTIONS="${NODE_OPTIONS:+$NODE_OPTIONS }--import=file://$PWD/modern/tests/qa-local-auth-rpc-observer.mjs" \
+            npm start -- --hostname 127.0.0.1 > /tmp/phase23-original-app.log 2>&1 &
           echo $! > /tmp/phase23-original-app.pid
           for i in {1..90}; do
             if curl --fail --silent http://127.0.0.1:3000/login/staff >/dev/null; then break; fi
@@ -501,6 +502,8 @@ jobs:
           const file='/tmp/phase23-original-app.log'
           if(existsSync(file)){
             const value=readFileSync(file,'utf8')
+            const safeRpcLines=value.split('\n').filter(line=>/^LOCAL_AUTH_RPC_OBSERVED (owner|profile) (?:0|[1-5][0-9]{2}) (?:[A-Z0-9]{5}|PGRST[0-9]{3}|ECONN(?:RESET|REFUSED)|ETIMEDOUT|UND_ERR_(?:CONNECT_TIMEOUT|HEADERS_TIMEOUT|SOCKET)|unclassified)$/.test(line))
+            for(const line of safeRpcLines.slice(-20))console.log(line)
             for(const [name,pattern] of [['fetch-failed',/fetch failed/gi],['session-error',/session.*(?:missing|invalid|error)/gi],['render-error',/UPT_[A-Z_]+_RENDER_FAILURE/g],['security-email-unconfigured',/RESEND_API_KEY ontbreekt/g],['request-origin',/invalid_origin|origin mismatch/gi],['server-error',/Error:/g]]){
               console.log('LOCAL_SERVER_DIAGNOSTIC '+name+'='+String((value.match(pattern)||[]).length))
             }
