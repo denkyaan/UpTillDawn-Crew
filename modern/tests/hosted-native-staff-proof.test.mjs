@@ -8,7 +8,7 @@ const id='abcde123-aaaa-bbbb-cccc-aaaaaaaaaaaa'
 const issued='local-fake-session.local-fake-payload.local-fake-signature'
 const readIssuedToken=async value=>{assert.equal(value,cookie+'=test-only');return issued}
 const cookie='sb-'+new URL(MAIN_QA_DATABASE).hostname.split('.')[0]+'-auth-token.0'
-function fixture({wrong=false,domain=false}={}){
+function fixture({wrong=false,domain=false,portal='staff',dbRole='staff',destination='/'}={}){
  const visited=[]
  return {visited,fetch:async r=>{
   const url=new URL(r.url);visited.push(url.pathname);assert.equal(url.origin,MAIN_ORIGIN)
@@ -17,14 +17,14 @@ function fixture({wrong=false,domain=false}={}){
   const headers={'cache-control':'private, no-store'}
   if(url.pathname==='/api/auth/portal-login'){
    const form=await r.formData()
-   assert.deepEqual(Object.fromEntries(form),{email,password,portal:'staff'})
-   return respond({success:true,redirectTo:'/'},{headers:{...headers,'x-uptilldawn-auth-runtime':'native-original-source',
+   assert.deepEqual(Object.fromEntries(form),{email:hostedStaffFixtureEmail(run,attempt,portal),password,portal})
+   return respond({success:true,redirectTo:destination},{headers:{...headers,'x-uptilldawn-auth-runtime':'native-original-source',
     'set-cookie':cookie+'=test-only; Path=/; Secure; SameSite=Lax'+(domain?'; Domain=example.com':'')}})
   }
   if(url.pathname==='/api/v1/session'){
    if(!r.headers.has('authorization'))return respond({},{status:401,headers})
    assert.equal(r.headers.get('authorization'),'Bearer '+issued)
-   return respond({id:wrong?'bad':id,role:'staff',effectiveRole:null,owner:false},{headers})
+   return respond({id:wrong?'bad':id,role:dbRole,effectiveRole:null,owner:false},{headers})
   }
   assert.equal(r.headers.get('cookie'),cookie+'=test-only')
   if(url.pathname==='/api/migration/view-data')return respond({value:{lastPortal:null}},{headers})
@@ -37,7 +37,7 @@ function fixture({wrong=false,domain=false}={}){
 test('exact Staff QA identity can carry the real form, session cookie and logout contracts',async()=>{
  const binding=fixture()
  assert.deepEqual(await inspectHostedNativeStaff({binding,run,attempt,email,password,id,readIssuedToken}),
-  {directForm:true,canonicalStaffRedirect:true,hostOnlySessionCookie:true,expectedStaffRead:true,nativeLogout:true})
+  {directForm:true,canonicalPortalRedirect:true,hostOnlySessionCookie:true,expectedPortalRead:true,nativeLogout:true})
  assert.deepEqual(binding.visited,['/api/v1/session','/api/auth/portal-login','/api/v1/session','/api/migration/view-data','/api/auth/account-action'])
 })
 
@@ -49,5 +49,17 @@ test('not even a logout for an unexpected identity, foreign cookie or shared acc
  }
  const binding=fixture()
  await assert.rejects(inspectHostedNativeStaff({binding,run,attempt,email:'e2e-staff@uptilldawn.test',password,id,readIssuedToken}),/FIXTURE/)
+ assert.equal(binding.visited.length,0)
+})
+
+test('all operational portals use the correct form and destination without temporary admin or Maker accounts',async()=>{
+ for(const [portal,dbRole,destination] of [['responsible','responsible_lead','/'],['promotion','staff','/portals/promotion'],
+  ['administration','staff','/portals/administration']]){
+  const binding=fixture({portal,dbRole,destination})
+  const proof=await inspectHostedNativeStaff({binding,run,attempt,email:hostedStaffFixtureEmail(run,attempt,portal),password,id,readIssuedToken,portal})
+  assert.equal(proof.canonicalPortalRedirect&&proof.expectedPortalRead,true)
+ }
+ const binding=fixture()
+ await assert.rejects(inspectHostedNativeStaff({binding,run,attempt,email,password,id,readIssuedToken,portal:'admin'}),/ROLE_SCOPE/)
  assert.equal(binding.visited.length,0)
 })

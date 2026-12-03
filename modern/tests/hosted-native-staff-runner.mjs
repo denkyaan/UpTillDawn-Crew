@@ -7,7 +7,7 @@ export class PrivateStaffAuthentication extends WorkflowEntrypoint {
  async run(_event,step){
   return step.do('private-staff-auth',{retries:{limit:0,delay:'1 second'},timeout:'35 seconds'},async()=>{
    try{
-    const {STAFF_RUN:run,STAFF_ATTEMPT:attempt,STAFF_ID:id,QA_PASSWORD:password,QA_PUBLIC_KEY:pub}=this.env
+    const {STAFF_RUN:run,STAFF_ATTEMPT:attempt,STAFF_ID:id,QA_PORTAL:portal,QA_PASSWORD:password,QA_PUBLIC_KEY:pub}=this.env
     const readIssuedToken=async cookie=>{
      // Only deserialize the current signed cookie here, and fail closed on
      // any refresh attempt. The app Worker verifies the token's identity.
@@ -20,7 +20,7 @@ export class PrivateStaffAuthentication extends WorkflowEntrypoint {
      return data?.session?.access_token
     }
     const proof=await inspectHostedNativeStaff({binding:this.env.STANDALONE,run,attempt,
-     id,password,email:hostedStaffFixtureEmail(run,attempt),readIssuedToken})
+     id,password,email:hostedStaffFixtureEmail(run,attempt,portal),readIssuedToken,portal})
     return JSON.stringify(proof)
    }catch(error){
     const tag=String(error?.message??'')

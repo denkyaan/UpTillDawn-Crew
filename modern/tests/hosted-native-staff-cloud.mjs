@@ -11,7 +11,7 @@ const env=process.env,modern=resolve(import.meta.dirname,'..')
 const check=(x,tag)=>{if(!x)throw Error('HOSTED_STAFF_CLOUD_'+tag)}
 const run=env.GITHUB_RUN_ID||'',attempt=env.GITHUB_RUN_ATTEMPT||'',sha=env.QA_VALIDATED_SHA||''
 const className='PrivateStaffAuthentication',terminal=['complete','errored','terminated']
-const resultKeys=['directForm','canonicalStaffRedirect','hostOnlySessionCookie','expectedStaffRead','nativeLogout']
+const resultKeys=['directForm','canonicalPortalRedirect','hostOnlySessionCookie','expectedPortalRead','nativeLogout']
 let step='scope'
 try{
  check(env.UPT_PRIVATE_STAFF_AUTH==='1'&&env.GITHUB_ACTIONS==='true'&&env.GITHUB_REF==='refs/heads/main'&&
@@ -21,8 +21,9 @@ try{
   typeof env.MAIN_QA_SERVICE_KEY==='string'&&env.MAIN_QA_SERVICE_KEY.length>25&&
   typeof env.RUNNER_TEMP==='string'&&env.RUNNER_TEMP.startsWith('/'),'SCOPE')
  check(execFileSync('git',['rev-parse','HEAD'],{encoding:'utf8'}).trim()===sha,'SHA')
- const fixture=hostedStaffFixture(run,attempt,sha)
- const app='utd-private-staff-'+run+'-'+attempt, runner=app+'-runner'
+ const portal=env.QA_HOSTED_PORTAL||'staff'
+ const fixture=hostedStaffFixture(run,attempt,sha,portal)
+ const app='utd-private-'+portal+'-'+run+'-'+attempt, runner=app+'-runner'
  const marker=resolve(env.RUNNER_TEMP,app+'.json')
  const svc=createClient(MAIN_QA_DATABASE,env.MAIN_QA_SERVICE_KEY,{
   auth:{persistSession:false,autoRefreshToken:false,detectSessionInUrl:false},
@@ -100,7 +101,7 @@ try{
    deploy({name:runner,main:'tests/hosted-native-staff-runner.mjs',compatibility_date:profile.compatibility_date,
     compatibility_flags:profile.compatibility_flags,workers_dev:false,preview_urls:false,routes:[],
     services:[{binding:'STANDALONE',service:app}],vars:{STAFF_ID:fixture.id,STAFF_RUN:run,
-     STAFF_ATTEMPT:attempt,QA_PUBLIC_KEY:profile.vars.SUPABASE_ANON_KEY}})
+     STAFF_ATTEMPT:attempt,QA_PORTAL:portal,QA_PUBLIC_KEY:profile.vars.SUPABASE_ANON_KEY}})
    await noPublic(runnerPath)
    step='runner-secret'
    await statuses(runnerPath+'/secrets','PUT',{name:'QA_PASSWORD',type:'secret_text',text:password})
@@ -128,8 +129,8 @@ try{
   }finally{await clean();cleaned=true}
   const out=resolve(modern,'../test-results/private-staff-hosted/evidence.json')
   mkdirSync(resolve(out,'..'),{recursive:true})
-  const result={sha,scope:'hosted-private-standalone-staff-auth-backend-only',passed,cleaned,
-   nativeForm:true,exactStaffRole:true,signedCookieRead:true,logout:true,legacyBindingUsed:false,
+  const result={sha,scope:'hosted-private-standalone-operational-auth-backend-only',portal,passed,cleaned,
+   nativeForm:true,exactPortalRole:true,signedCookieRead:true,logout:true,legacyBindingUsed:false,
    publicRoute:false,productionTouched:false,appCutoverAllowed:false}
   writeFileSync(out,JSON.stringify(result,null,2)+'\n',{mode:0o600})
   console.log('MAIN_PRIVATE_STAFF_HOSTED_EVIDENCE '+JSON.stringify(result))

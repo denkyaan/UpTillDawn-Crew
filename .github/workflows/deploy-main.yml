@@ -245,10 +245,17 @@ jobs:
     if: needs.validate-trigger.outputs.modern_private_staff_eligible == 'true'
     permissions:
       contents: read
+    strategy:
+      fail-fast: false
+      max-parallel: 1
+      matrix:
+        portal: [staff, responsible, promotion, administration]
     runs-on: ubuntu-latest
+    env:
+      QA_HOSTED_PORTAL: ${{ matrix.portal }}
     timeout-minutes: 12
     steps:
-      - name: Checkout exact Main SHA for isolated hosted Staff backend auth
+      - name: Checkout exact Main SHA for isolated hosted operational backend auth
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with:
           ref: ${{ github.event.workflow_run.head_sha }}
@@ -270,7 +277,7 @@ jobs:
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$QA_VALIDATED_SHA"
           test "$(gh api "/repos/${GITHUB_REPOSITORY}/git/ref/heads/main" --jq '.object.sha')" = "$QA_VALIDATED_SHA"
-      - name: Exercise actual standalone Staff login on a private Worker only
+      - name: Exercise actual standalone portal login on a private Worker only
         id: private_staff
         timeout-minutes: 6
         env:
@@ -295,7 +302,7 @@ jobs:
       - name: Preserve redacted hosted Staff backend proof
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: standalone-private-staff-hosted
+          name: standalone-private-auth-${{ matrix.portal }}
           path: test-results/private-staff-hosted/evidence.json
           if-no-files-found: error
           retention-days: 7
