@@ -143,7 +143,7 @@ export function ShiftHandoverPanel({
       )
       const options=candidates.filter(item=>item.eventId===scope.eventId&&item.workplaceId===scope.workplaceId)
       return <details key={scope.eventId+":"+scope.workplaceId} className="rounded-xl border p-3" open={Boolean(current)}>
-        <summary className="cursor-pointer font-semibold">{scope.eventName} · {scope.workplaceName}{current?" · "+(current.status==="ready"?"klaar":"concept"):""}</summary>
+        <summary data-assigned-workplace-id={scope.workplaceId} className="cursor-pointer font-semibold">{scope.eventName} · {scope.workplaceName}{current?" · "+(current.status==="ready"?"klaar":"concept"):""}</summary>
         <form action={saveShiftHandover} className="mt-3 grid gap-3">
           <input type="hidden" name="event_id" value={scope.eventId}/>
           <input type="hidden" name="workplace_id" value={scope.workplaceId}/>

@@ -11,6 +11,7 @@ import {isNativeAuthProject,nativeRuntimeScope,MAIN_ORIGIN,MAIN_QA_DATABASE} fro
 import app from '../src/api/worker.ts'
 import {encode} from '../../lib/migration/wire.ts'
 import {parseIdentity,isActive} from '../src/shared/identity.ts'
+import {proveLocalSignupApproval} from './qa-local-signup-approval.mjs'
 import {proveRecoveryCallback} from './qa-local-recovery-callback.mjs'
 import {proveProviderConsent} from './qa-local-native-provider-consent.mjs'
 const dbUrl='http://127.0.0.1:54321',source='http://127.0.0.1:3000',native='http://127.0.0.1:4176'
@@ -107,7 +108,7 @@ async function invokeStandalone(jar,id,args){
  receiveCookies(jar,result)
  return result.json()
 }
-const report={validatedSha:execFileSync('git',['rev-parse','HEAD'],{encoding:'utf8'}).trim(),runId:process.env.GITHUB_RUN_ID||null,runAttempt:process.env.GITHUB_RUN_ATTEMPT||null,scope:'local-original-next-vs-generated-and-standalone-worker-auth',roles:[],standalone:{roles:[],draftSaved:false,godModeEnteredAndRevoked:false},recoveryCallbacks:[],providerConsent:[],denials:[],failures:[],deployedWorkerVerified:false}
+const report={validatedSha:execFileSync('git',['rev-parse','HEAD'],{encoding:'utf8'}).trim(),runId:process.env.GITHUB_RUN_ID||null,runAttempt:process.env.GITHUB_RUN_ATTEMPT||null,scope:'local-original-next-vs-generated-and-standalone-worker-auth',roles:[],standalone:{roles:[],draftSaved:false,godModeEnteredAndRevoked:false},recoveryCallbacks:[],signupApproval:[],providerConsent:[],denials:[],failures:[],deployedWorkerVerified:false}
 async function verifyStandaloneSigned(role,{db,jar,user}){
  const scopedRead=await app.request(new Request(MAIN_ORIGIN+'/api/migration/view-data',{method:'POST',
   headers:{Origin:MAIN_ORIGIN,'Sec-Fetch-Site':'same-origin',Cookie:cookieHeader(jar),'Content-Type':'application/json'},
@@ -193,10 +194,26 @@ try{
    console.error('FAIL isolated recovery callback '+backend+' '+reason)
   }
  }
+ if(process.env.UPT_DISPOSABLE_SIGNUP_MAIL==='1'){
+  for(const [backend,origin,dispatch,runtime] of [
+   ['original',source,req=>fetchBefore(req,{redirect:'manual',signal:AbortSignal.timeout(10000)}),null],
+   ['standalone',MAIN_ORIGIN,req=>app.request(req,{}, {...standaloneEnv,UPT_MIGRATION_EMAIL_CALLBACK_READY:'true'}),'native-original-source']
+  ]){
+   try{
+    report.signupApproval.push(await proveLocalSignupApproval({origin,backend,dispatch,mailTransport:fetchBefore,expectedRuntime:runtime}))
+    console.log('PASS isolated signup, local mail, email confirmation and approval gate '+backend)
+   }catch(error){
+    const reason=/^SIGNUP_QA_[A-Z_0-9]+$/.test(error?.message)?error.message:error.name
+    report.failures.push({label:'signup-'+backend,reason})
+    console.error('FAIL isolated signup '+backend+' '+reason)
+   }
+  }
+ }
 }finally{
  globalThis.fetch=fetchBefore
  const dir=resolve(import.meta.dirname,'../../test-results/phase-two-three-local-native');mkdirSync(dir,{recursive:true})
  report.standalone.loopbackProjectRequests=remappedRequests
  writeFileSync(resolve(dir,'native-auth-parity.json'),JSON.stringify(report,null,2)+'\n')
- if(report.failures.length||report.roles.length!==8||report.denials.length!==3||report.standalone.roles.length!==8||!report.standalone.draftSaved||!report.standalone.godModeEnteredAndRevoked||!remappedRequests||report.recoveryCallbacks.length!==2||report.providerConsent.length!==2)process.exitCode=1
+ if(report.failures.length||report.roles.length!==8||report.denials.length!==3||report.standalone.roles.length!==8||!report.standalone.draftSaved||!report.standalone.godModeEnteredAndRevoked||!remappedRequests||report.recoveryCallbacks.length!==2||report.providerConsent.length!==2||
+  process.env.UPT_DISPOSABLE_SIGNUP_MAIL==='1'&&report.signupApproval.length!==2)process.exitCode=1
 }

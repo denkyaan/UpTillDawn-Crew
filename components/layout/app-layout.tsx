@@ -12,7 +12,7 @@ import { QueueStatus } from "@/components/crew/queue-status"
 import { createClient } from "@/lib/supabase/crew-client"
 import {boundedQueries} from "@/lib/administration/bounded-queries"
 import { useAuth } from "@/lib/providers"
-import { getDefaultRoleUiRules, ruleMatches, ruleUsable, type RoleUiContext, type RoleUiRule } from "@/lib/role-ui"
+import { getDefaultRoleUiRules, hasActiveResponsibleAssignment, ruleMatches, ruleUsable, type RoleUiContext, type RoleUiRule } from "@/lib/role-ui"
 import { AdminContextBar } from "@/components/admin/admin-context-bar"
 import { LANGUAGE_APPLIED_EVENT, activeUiLocale, type SupportedUiLocale } from "@/lib/locale-preferences"
 
@@ -228,7 +228,9 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
     )
     const shiftActive=(shifts||[]).some(s=>Date.parse(s.scheduled_start)<=now.getTime()&&Date.parse(s.scheduled_end)>=now.getTime())
     const assignedWorkplaceRole=(shifts||[]).length>0||(responsibleAssignments||[]).length>0
-    setContext({assignedEvent,assignedWorkplaceRole,eventActive,shiftActive})
+    const activeResponsibleAssignment=activeUiRole==="responsible_lead"&&
+      hasActiveResponsibleAssignment(eventRows,responsibleAssignments||[],now.getTime())
+    setContext({assignedEvent,assignedWorkplaceRole,eventActive,shiftActive,activeResponsibleAssignment})
 
     const activeShiftRows=(shifts||[]).filter(shift=>
       Date.parse(shift.scheduled_start)<=now.getTime()&&Date.parse(shift.scheduled_end)>=now.getTime()

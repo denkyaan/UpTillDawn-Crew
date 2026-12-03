@@ -10,6 +10,7 @@ import {Miniflare,convertV4MiniflareOptions} from 'miniflare'
 import {releaseTopology,assertRehearsalBuildScope} from '../scripts/standalone-release-plan.mjs'
 import {MAIN_ORIGIN,MAIN_QA_DATABASE} from '../src/api/runtime-scope.ts'
 import {proveOfflineChat} from './qa-local-offline-chat-browser.mjs'
+import {assignedResponsibleFixture,assertAssignedOperations,proveOriginalAssignedOperations} from './qa-local-assigned-responsible.mjs'
 
 const db='http://127.0.0.1:54321',assets='http://127.0.0.1:4179'
 const fake='sb_publishable_loopback_rehearsal_only'
@@ -28,6 +29,11 @@ const cases=[
  ['promotion','bot-05-staff-nl','promotion'],['left-hand','bot-06-staff-fr','administration'],
  ['right-hand','bot-07-staff-en','administration'],['maker','bot-16-maker','admin'],
 ]
+const assignedEnabled=process.env.UPT_LOCAL_ASSIGNED_RESPONSIBLE_QA==='1'
+if(assignedEnabled)cases.push(
+ ['responsible-assigned-desktop','bot-02-responsible-fr','responsible'],
+ ['responsible-assigned-mobile','bot-02-responsible-fr','responsible']
+)
 const portCookie='sb-'+new URL(MAIN_QA_DATABASE).hostname.split('.')[0]+'-auth-token'
 const root=resolve(import.meta.dirname,'../..')
 const output=resolve(root,'test-results/phase-two-three-local-native')
@@ -93,7 +99,7 @@ async function dispatchLocal(runtime,request){
  return runtime.dispatchFetch(request.url,options)
 }
 const preview=spawn(process.execPath,[resolve(root,'modern/node_modules/vite/bin/vite.js'),'preview','--host','127.0.0.1','--port','4179','--strictPort'],{cwd:resolve(root,'modern'),stdio:'ignore'})
-let browser,runtime
+let browser,runtime,assignedFixture,assignedSeeded=false
 try {
  runtime=await localRuntime()
  const anonymous=await runtime.dispatchFetch(MAIN_ORIGIN+'/api/v1/session')
@@ -105,11 +111,29 @@ try {
   if(!up)await new Promise(r=>setTimeout(r,200))
  }
  assert.ok(up,'STANDALONE_ASSETS_MISSING')
- browser=await chromium.launch({headless:true,args:['--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost']})
+ browser=await chromium.launch({headless:true,args:['--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost, EXCLUDE 127.0.0.1']})
  for(const [role,id,portal] of cases){
   let context,stage='setup',authBackend=null,readCount=0,dispatchFailures=0
   try{
-   context=await browser.newContext({locale:'nl-BE',serviceWorkers:'block'})
+   const assigned=role.startsWith('responsible-assigned-')
+   if(assigned&&!assignedSeeded){
+    stage='assigned-responsible-fixture'
+    assignedFixture=assignedResponsibleFixture()
+    assignedFixture.seed()
+    assignedSeeded=true
+    try{
+     await proveOriginalAssignedOperations(browser,assignedFixture,password)
+     verdict.assignedResponsibleOriginal=true
+     console.log('PASS isolated original assigned Responsible workplace and reopen')
+    }catch(error){
+     const reason=/^ASSIGNED_RESPONSIBLE_[A-Z_]{1,48}$/.test(error?.message??'')?error.message:'ASSIGNED_RESPONSIBLE_ORIGINAL_UNEXPECTED'
+     verdict.failures.push({role:'assigned-responsible-original',stage:'browser',reason})
+     console.error('FAIL isolated original assigned Responsible '+reason)
+    }
+   }
+   const mobile=role==='responsible-assigned-mobile'
+   context=await browser.newContext({locale:'nl-BE',serviceWorkers:'block',
+    ...(mobile?{viewport:{width:390,height:844},deviceScaleFactor:2,isMobile:true,hasTouch:true}:{})})
    context.setDefaultTimeout(7500)
    await context.routeWebSocket('**/*',socket=>socket.close())
    await context.route('**/*',async route=>{
@@ -139,9 +163,10 @@ try {
    await page.locator('input[name="email"]').fill(id+'@bots.uptilldawn.test')
    await page.locator('input[name="password"]').fill(password)
    stage='submit'
+   const button=page.locator('form button[type="submit"]')
    const [login]=await Promise.all([
-    page.waitForResponse(r=>r.url()===MAIN_ORIGIN+'/api/auth/portal-login'&&r.request().method()==='POST'),
-    page.locator('form button[type="submit"]').click(),
+    page.waitForResponse(r=>r.url()===MAIN_ORIGIN+'/api/auth/portal-login'&&r.request().method()==='POST',{timeout:12000}),
+    mobile?button.tap({timeout:8000}):button.click({timeout:8000}),
    ])
    assert.equal(login.status(),200)
    assert.equal(authBackend,'native-original-source')
@@ -166,7 +191,15 @@ try {
    assert.deepEqual(result,{status:200,saved:true})
    assert.ok(readCount>0)
    assert.equal(dispatchFailures,0)
-   verdict.roles.push({role,destination,nativeAuth:true,signedRead:true,refreshPreserved:true})
+   if(assigned){
+    stage='assigned-responsible-operations'
+    assert.ok(assignedSeeded)
+    await assertAssignedOperations(page,MAIN_ORIGIN,assignedFixture)
+    assert.equal(dispatchFailures,0,'ASSIGNED_RESPONSIBLE_DISPATCH_FAILURE')
+    console.log('PASS isolated assigned Responsible workplace and reopen '+(mobile?'mobile':'desktop'))
+   }
+   verdict.roles.push({role,destination,nativeAuth:true,signedRead:true,refreshPreserved:true,
+    ...(assigned?{assignedWorkplace:true}:{})})
    console.log('PASS isolated standalone browser login, refresh and role view '+role)
    if(role==='staff'){
     stage='staff-offline-chat-reconnect'
@@ -177,7 +210,7 @@ try {
    // Preserve only harness-defined labels, never a Playwright trace or a
    // URL/body that may contain a signed fixture user's credentials.
    const message=String(error?.message??'').split('\n')[0]
-   const reason=/^(?:FIXTURE_NEEDS_A_NEW_RUN|OFFLINE_CHAT_PAGE_UNAVAILABLE|CHROMIUM_EXPECTED_OFFLINE|EXPECTED_ONE_REAL_INDEXEDDB_OPERATION|MESSAGE_MUST_NOT_ARRIVE_OFFLINE|RECONNECT_MUST_PERSIST_ONE_SIGNED_MESSAGE|REPLAY_MUST_ACKNOWLEDGE_LOCAL_QUEUE|SECOND_RECONNECT_MUST_NOT_DUPLICATE_MESSAGE|OFFLINE_IDB_READ_FAILED)$/.test(message)?message:error.name
+   const reason=/^(?:FIXTURE_NEEDS_A_NEW_RUN|OFFLINE_CHAT_PAGE_UNAVAILABLE|CHROMIUM_EXPECTED_OFFLINE|EXPECTED_ONE_REAL_INDEXEDDB_OPERATION|MESSAGE_MUST_NOT_ARRIVE_OFFLINE|RECONNECT_MUST_PERSIST_ONE_SIGNED_MESSAGE|REPLAY_MUST_ACKNOWLEDGE_LOCAL_QUEUE|SECOND_RECONNECT_MUST_NOT_DUPLICATE_MESSAGE|OFFLINE_IDB_READ_FAILED|ASSIGNED_RESPONSIBLE_[A-Z_]{1,48})$/.test(message)?message:error.name
    verdict.failures.push({role,stage,reason,dispatchFailures})
    console.error('FAIL isolated standalone browser '+role+' '+stage+' '+reason+' dispatchFailures='+dispatchFailures)
   }finally{await context?.close()}
@@ -185,6 +218,10 @@ try {
 }finally{
  await browser?.close()
  await runtime?.dispose()
+ if(assignedFixture){
+  try{assignedFixture.cleanup();verdict.assignedResponsibleCleanup=true}
+  catch{verdict.failures.push({role:'assigned-responsible',stage:'cleanup',reason:'ASSIGNED_RESPONSIBLE_FIXTURE_CLEANUP'})}
+ }
  rmSync(scratch,{recursive:true,force:true})
  verdict.loopbackBackendRequests=loopbackBackendRequests
  verdict.workerBackendRequests=workerBackendRequests
@@ -192,5 +229,5 @@ try {
  preview.kill()
  mkdirSync(output,{recursive:true})
  writeFileSync(resolve(output,'standalone-browser.json'),JSON.stringify(verdict,null,2)+'\n')
- if(verdict.failures.length||verdict.roles.length!==cases.length||workerBackendRequests===0||unexpectedWorkerDestinations!==0||verdict.offlineChatReplayVerified!==true)process.exitCode=1
+ if(verdict.failures.length||verdict.roles.length!==cases.length||workerBackendRequests===0||unexpectedWorkerDestinations!==0||verdict.offlineChatReplayVerified!==true||(assignedEnabled&&verdict.assignedResponsibleCleanup!==true))process.exitCode=1
 }

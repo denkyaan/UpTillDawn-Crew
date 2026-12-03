@@ -130,3 +130,38 @@ test('native auth denies forged Host and cross-site requests before authenticati
   assert.equal((await nativeOriginalAuth(wrong,binding,key)).status,403)
  }
 })
+
+test('the verified email callback reads only the signed profile RPC before routing',async()=>{
+ const previous=globalThis.fetch
+ try{
+  for(const [profile,target] of [
+   [{id:uid,approved:false,account_blocked:false},'/pending-approval'],
+   [{id:uid,approved:true,account_blocked:false},'/portals/staff'],
+   [{id:uid,approved:true,account_blocked:true},'/disabled'],
+   [null,'/pending-approval']
+  ]){
+   const paths=[]
+   const user={id:uid,email:'fixture@example.invalid',app_metadata:{},user_metadata:{}}
+   globalThis.fetch=async(input,init)=>{
+    const req=new Request(input,init),url=new URL(req.url)
+    assert.equal(url.origin,MAIN_QA_PROJECT)
+    paths.push(url.pathname)
+    if(url.pathname==='/auth/v1/verify')return Response.json({
+     access_token:jwt,token_type:'bearer',refresh_token:'synthetic-refresh',
+     expires_in:3600,user
+    })
+    if(url.pathname==='/auth/v1/user')return Response.json(user)
+    if(url.pathname==='/rest/v1/rpc/upt_current_profile'){
+     assert.equal(req.headers.get('authorization'),'Bearer '+jwt)
+     return Response.json(profile?[profile]:[])
+    }
+    if(url.pathname==='/rest/v1/profiles')return Response.json({code:'42501'},{status:403})
+    throw Error('Unexpected non-fixture auth path')
+   }
+   const result=await nativeOriginalAuth(new Request(origin+'/auth/callback?token_hash=local-fixture-confirmation&type=signup&next=%2Fportals%2Fstaff'),binding,key)
+   assert.equal(new URL(result.headers.get('location')).pathname,target)
+   assert.ok(paths.includes('/rest/v1/rpc/upt_current_profile'))
+   assert.ok(!paths.includes('/rest/v1/profiles'))
+  }
+ }finally{globalThis.fetch=previous}
+})
