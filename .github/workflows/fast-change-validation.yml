@@ -28,7 +28,7 @@ jobs:
     if: >-
       ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' &&
           github.repository == 'denkyaan/UpTillDawn-Crew' &&
-          startsWith(github.event.head_commit.message, '[main-cutover-47175673712]') }}
+          (startsWith(github.event.head_commit.message, '[main-cutover-47175673712]') || startsWith(github.event.head_commit.message, '[main-cutover-retry-47181301504]')) }}
     permissions:
       actions: read
       contents: read
@@ -44,19 +44,32 @@ jobs:
           ref: ${{ env.QA_VALIDATED_SHA }}
           persist-credentials: false
       - name: Reuse the already validated Main migration on initial switch
+        env:
+          CUTOVER_SUBJECT: ${{ github.event.head_commit.message }}
         shell: bash
         run: |
           set -euo pipefail
-          expected=a925d525c817b7240705c90554f932e264a58576
-          run="$(gh api "/repos/$GITHUB_REPOSITORY/actions/runs/47175673712")"
-          jq -e --arg sha "$expected" '.head_sha == $sha and .event == "pull_request" and .conclusion == "success" and .head_branch == "migration/phase-2-3-writable-main-readiness" and .head_repository.full_name == "denkyaan/UpTillDawn-Crew"' <<< "$run" >/dev/null
+          if [[ "$CUTOVER_SUBJECT" == '[main-cutover-retry-47181301504]'* ]]; then
+            expected=fbc254863edc8e944417b18a4bd4d70538837b7f
+            run="$(gh api "/repos/$GITHUB_REPOSITORY/actions/runs/47181301504")"
+            jq -e --arg sha "$expected" '.head_sha == $sha and .event == "push" and .conclusion == "failure" and .head_branch == "main" and .head_repository.full_name == "denkyaan/UpTillDawn-Crew"' <<< "$run" >/dev/null
+            gh api "/repos/$GITHUB_REPOSITORY/actions/runs/47181301504/jobs" | jq -e '
+              any(.jobs[]; .name == "publish-standalone-main" and
+                any(.steps[]; .name == "Reuse the already validated Main migration on initial switch" and .conclusion == "success") and
+                any(.steps[]; .name == "Build the writable Main worker and static assets" and .conclusion == "success") and
+                any(.steps[]; .name == "Preserve the previous version and publish only to existing Main" and .conclusion == "failure"))' >/dev/null
+          else
+            expected=a925d525c817b7240705c90554f932e264a58576
+            run="$(gh api "/repos/$GITHUB_REPOSITORY/actions/runs/47175673712")"
+            jq -e --arg sha "$expected" '.head_sha == $sha and .event == "pull_request" and .conclusion == "success" and .head_branch == "migration/phase-2-3-writable-main-readiness" and .head_repository.full_name == "denkyaan/UpTillDawn-Crew"' <<< "$run" >/dev/null
+          fi
           install -m 0600 /dev/null /tmp/main-source-diff
           git fetch --no-tags --depth=1 origin "$expected"
           git diff --name-only "$expected" "$QA_VALIDATED_SHA" > /tmp/main-source-diff
           test -s /tmp/main-source-diff
           while IFS= read -r path; do
             case "$path" in
-              .github/workflows/deploy-main.yml|.github/workflows/fast-change-validation.yml|modern/main-standalone.enabled|modern/scripts/publish-main-writable-release.mjs) ;;
+              .github/workflows/deploy-main.yml|.github/workflows/fast-change-validation.yml|modern/main-standalone.enabled|modern/scripts/publish-main-writable-release.mjs|modern/scripts/main-writable-release-profile.mjs) ;;
               *) printf '%s\n' 'Refusing to release app source other than the version already validated.' >&2; exit 1 ;;
             esac
           done < /tmp/main-source-diff
@@ -72,6 +85,12 @@ jobs:
           npm ci --prefer-offline --no-audit --no-fund
       - name: Build the writable Main worker and static assets
         run: node modern/scripts/build-main-writable-release.mjs
+      - name: Reuse the exact bytes from the accepted Main build
+        if: startsWith(github.event.head_commit.message, '[main-cutover-retry-47181301504]')
+        run: >-
+          jq -e '.workerSha256 == "9d6b17238215645f0d4ce390a9c38c7908b31fb4d3565c300c6faed0b3ec2a28" and
+          .assetsSha256 == "1f448f87437a40ff20d2e6c7a0da138def1d57ca421f58024e0b0c8ba78f495e"'
+          test-results/main-writable-release/receipt.json > /dev/null
       - name: Preserve the previous version and publish only to existing Main
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
@@ -80,7 +99,7 @@ jobs:
 
   fast:
     # The one-time migration Deploy Main job verifies the existing green CI and identical app source.
-    if: ${{ !(github.event_name == 'push' && github.ref == 'refs/heads/main' && startsWith(github.event.head_commit.message, '[main-cutover-47175673712]')) }}
+    if: ${{ !(github.event_name == 'push' && github.ref == 'refs/heads/main' && (startsWith(github.event.head_commit.message, '[main-cutover-47175673712]') || startsWith(github.event.head_commit.message, '[main-cutover-retry-47181301504]'))) }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     env:
