@@ -126,7 +126,7 @@ try {
      verdict.assignedResponsibleOriginal=true
      console.log('PASS isolated original assigned Responsible workplace and reopen')
     }catch(error){
-     const reason=/^ASSIGNED_RESPONSIBLE_ORIGINAL_[A-Z_]{1,28}$/.test(error?.message??'')?error.message:'ASSIGNED_RESPONSIBLE_ORIGINAL_UNEXPECTED'
+     const reason=/^ASSIGNED_RESPONSIBLE_[A-Z_]{1,48}$/.test(error?.message??'')?error.message:'ASSIGNED_RESPONSIBLE_ORIGINAL_UNEXPECTED'
      verdict.failures.push({role:'assigned-responsible-original',stage:'browser',reason})
      console.error('FAIL isolated original assigned Responsible '+reason)
     }
@@ -210,7 +210,7 @@ try {
    // Preserve only harness-defined labels, never a Playwright trace or a
    // URL/body that may contain a signed fixture user's credentials.
    const message=String(error?.message??'').split('\n')[0]
-   const reason=/^(?:FIXTURE_NEEDS_A_NEW_RUN|OFFLINE_CHAT_PAGE_UNAVAILABLE|CHROMIUM_EXPECTED_OFFLINE|EXPECTED_ONE_REAL_INDEXEDDB_OPERATION|MESSAGE_MUST_NOT_ARRIVE_OFFLINE|RECONNECT_MUST_PERSIST_ONE_SIGNED_MESSAGE|REPLAY_MUST_ACKNOWLEDGE_LOCAL_QUEUE|SECOND_RECONNECT_MUST_NOT_DUPLICATE_MESSAGE|OFFLINE_IDB_READ_FAILED)$/.test(message)?message:error.name
+   const reason=/^(?:FIXTURE_NEEDS_A_NEW_RUN|OFFLINE_CHAT_PAGE_UNAVAILABLE|CHROMIUM_EXPECTED_OFFLINE|EXPECTED_ONE_REAL_INDEXEDDB_OPERATION|MESSAGE_MUST_NOT_ARRIVE_OFFLINE|RECONNECT_MUST_PERSIST_ONE_SIGNED_MESSAGE|REPLAY_MUST_ACKNOWLEDGE_LOCAL_QUEUE|SECOND_RECONNECT_MUST_NOT_DUPLICATE_MESSAGE|OFFLINE_IDB_READ_FAILED|ASSIGNED_RESPONSIBLE_[A-Z_]{1,48})$/.test(message)?message:error.name
    verdict.failures.push({role,stage,reason,dispatchFailures})
    console.error('FAIL isolated standalone browser '+role+' '+stage+' '+reason+' dispatchFailures='+dispatchFailures)
   }finally{await context?.close()}
