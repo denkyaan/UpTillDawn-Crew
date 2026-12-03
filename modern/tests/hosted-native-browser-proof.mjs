@@ -1,6 +1,6 @@
 import {MAIN_ORIGIN,MAIN_QA_DATABASE} from '../src/api/runtime-scope.ts'
 import {hostedStaffFixtureEmail} from './hosted-native-staff-proof.mjs'
-import {classifyHostedClientContext,classifyHostedStaffLogin,expectedSessionCookieState,hostedShellSignal,hostedShellFailure} from './hosted-native-browser-shell-diagnostics.mjs'
+import {classifyHostedFormStall,classifyHostedClientContext,classifyHostedStaffLogin,expectedSessionCookieState,hostedShellSignal,hostedShellFailure} from './hosted-native-browser-shell-diagnostics.mjs'
 import {hostedBrowserStage as step} from './hosted-native-browser-stage.mjs'
 import {allowHostedBrowserNativeRead,forwardHostedBrowserRequest,hostedBrowserRoute} from './hosted-native-browser-transport.mjs'
 
@@ -15,7 +15,7 @@ export async function inspectHostedStaffBrowser({browser,privateApp,run,attempt,
  let dispatchErrors=0,browserErrors=0,privateReads=0
  let proofFailed=false,documentStatus=null,assetFailed=false,sessionStatus=null
  const loginTransport=[]
- let sessionSetCookie=null
+ let sessionSetCookie=null,formRequestSeen=false,formFulfilled=false
  const nativeFormUrl=MAIN_ORIGIN+'/api/auth/portal-login'
  let clientContext=null,clientContextFailed=false
  const authCookies=async()=> (await step('BROWSER_COOKIE',()=>context.cookies(MAIN_ORIGIN)))
@@ -30,6 +30,8 @@ export async function inspectHostedStaffBrowser({browser,privateApp,run,attempt,
   await step('ROUTES',()=>context.route('**/*',async route=>{
    try{
     const original=route.request()
+    const isFormPost=original.url()===nativeFormUrl&&original.method()==='POST'
+    if(isFormPost)formRequestSeen=true
     const headers=new Headers(await original.allHeaders())
     const destination=hostedBrowserRoute(original.url(),original.method())
     if(destination==='main-qa-read'){
@@ -47,7 +49,7 @@ export async function inspectHostedStaffBrowser({browser,privateApp,run,attempt,
     // Inspect the binding response before fulfilling Chromium's request.
     // The form immediately changes document on success; asking Chromium for
     // its old response body after that navigation is not reliable.
-    if(original.url()===nativeFormUrl&&original.method()==='POST'){
+    if(isFormPost){
      if(loginTransport.length===1)loginTransport.push('FORM_DUPLICATE')
      if(loginTransport.length===0){
       loginTransport.push(classifyHostedStaffLogin(r))
@@ -61,6 +63,7 @@ export async function inspectHostedStaffBrowser({browser,privateApp,run,attempt,
     const u=new URL(original.url())
     if(u.origin===MAIN_ORIGIN&&u.pathname==='/api/migration/view-data'&&r.status===200)privateReads++
     await route.fulfill(r)
+    if(isFormPost)formFulfilled=true
    }catch{dispatchErrors++;await route.abort('failed').catch(()=>{})}
   }))
   const page=await step('PAGE',()=>context.newPage())
@@ -85,14 +88,25 @@ export async function inspectHostedStaffBrowser({browser,privateApp,run,attempt,
   await step('FORM_FILL',()=>form.locator('input[name="password"]').fill(password))
   const submit=form.locator('button[type="submit"]')
   await step('FORM_SUBMIT_VISIBLE',()=>submit.waitFor({state:'visible',timeout:8000}))
-  const [login]=await Promise.all([
-   step('FORM_POST_COMPLETES',()=>page.waitForResponse(r=>r.url()===nativeFormUrl&&r.request().method()==='POST',{timeout:12000})),
-   // On a touch device, exercise the real pointer type rather than a
-   // desktop click on a mobile viewport. Do not force or JS-submit the form.
-   mobile?step('MOBILE_FORM_TAP',()=>submit.tap({timeout:8000})):
-    step('DESKTOP_FORM_CLICK',()=>submit.click({timeout:8000}))
-  ])
-  check(login.status()===200&&await login.headerValue('x-uptilldawn-auth-runtime')==='native-original-source','REAL_FORM')
+  await step('FORM_PRESUBMIT',()=>form.evaluate((element,lengths)=>{
+   const email=element.querySelector('input[name="email"]'),password=element.querySelector('input[name="password"]')
+   if(email?.value.length!==lengths.email||password?.value.length!==lengths.password)throw Error('HOSTED_NATIVE_BROWSER_FORM_VALUES_LOST')
+   const flags={activation:false,invalid:false,submit:false}
+   Object.defineProperty(globalThis,'__uptQaStaffFormFlags',{value:flags,configurable:true})
+   element.addEventListener('click',event=>{if(event.target.closest('button[type="submit"]'))flags.activation=true},true)
+   element.addEventListener('invalid',()=>{flags.invalid=true},true)
+   element.addEventListener('submit',()=>{flags.submit=true},true)
+  },{email:email.length,password:password.length}))
+  // A fast navigation may dispose of Playwright's Response event. Observe
+  // the genuine browser POST, exact binding reply and fulfillment instead;
+  // no programmatic submission or fake response is allowed.
+  if(mobile)await step('MOBILE_FORM_TAP',()=>submit.tap({timeout:8000}))
+  else await step('DESKTOP_FORM_CLICK',()=>submit.click({timeout:8000}))
+  for(let i=0;i<60&&!formFulfilled;i++)await new Promise(resolve=>setTimeout(resolve,200))
+  if(!formFulfilled){
+   const flags=await page.evaluate(()=>globalThis.__uptQaStaffFormFlags??null).catch(()=>null)
+   check(false,classifyHostedFormStall({requestSeen:formRequestSeen,responseSeen:loginTransport.length>0,form:flags}))
+  }
   check(loginTransport.length===1,loginTransport.length===0?'FORM_TRANSPORT_MISSING':'FORM_DUPLICATE')
   check(loginTransport[0]==='FORM_ACCEPTED',loginTransport[0])
   // Do not mistake HTTP 200 for a successful login or let a bounce back to
