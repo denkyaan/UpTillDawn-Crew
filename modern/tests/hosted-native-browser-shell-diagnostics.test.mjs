@@ -58,3 +58,12 @@ test('browser auth redirects distinguish document storage, browser transport and
   [{clientContext:'matched'},'SHELL_REDIRECT_WITH_VALID_CONTEXT'],
  ])assert.equal(hostedShellFailure({...b,...delta}),label)
 })
+
+test('form stall distinguishes native validity and actual binding response delivery',async()=>{
+ const {classifyHostedFormStall}=await import('./hosted-native-browser-shell-diagnostics.mjs')
+ assert.equal(classifyHostedFormStall({form:{activation:true,invalid:true}}),'FORM_BROWSER_VALIDATION')
+ assert.equal(classifyHostedFormStall({form:{activation:true}}),'FORM_ACTIVATION_NO_SUBMIT')
+ assert.equal(classifyHostedFormStall({form:{submit:true}}),'FORM_SUBMIT_NO_REQUEST')
+ assert.equal(classifyHostedFormStall({requestSeen:true}),'FORM_REQUEST_NO_RESPONSE')
+ assert.equal(classifyHostedFormStall({requestSeen:true,responseSeen:true}),'FORM_RESPONSE_NOT_DELIVERED')
+})

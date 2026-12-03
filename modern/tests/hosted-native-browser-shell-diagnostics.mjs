@@ -75,3 +75,12 @@ export function hostedShellFailure({current,cookiePresent,pageError,loading,domE
  if(loading)return 'SHELL_STILL_LOADING'
  return 'SHELL_HYDRATION'
 }
+
+export function classifyHostedFormStall({requestSeen=false,responseSeen=false,form=null}){
+ if(responseSeen)return 'FORM_RESPONSE_NOT_DELIVERED'
+ if(requestSeen)return 'FORM_REQUEST_NO_RESPONSE'
+ if(form?.invalid)return 'FORM_BROWSER_VALIDATION'
+ if(form?.submit)return 'FORM_SUBMIT_NO_REQUEST'
+ if(form?.activation)return 'FORM_ACTIVATION_NO_SUBMIT'
+ return 'FORM_NOT_ACTIVATED'
+}
