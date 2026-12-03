@@ -35,9 +35,16 @@ test('normal and full Main releases retain their original job gates',()=>{
  assert.ok(!normal.some(line=>line.startsWith('modern_private_binding_eligible=')))
  const full=runGate('[modern-main-full-qa] full unchanged')
  assert.ok(full.includes('eligible=true'));assert.ok(full.includes('modern_qa_eligible=true'))
- const job=workflow.split('  qa-private-binding-transport:\n')[1].split('\n  # Exhaustive')[0]
+ const job=workflow.split('  qa-private-binding-transport:\n')[1].split('\n  qa-private-staff-auth:')[0]
  assert.match(job,/needs: validate-trigger/)
  assert.match(job,/persist-credentials: false/)
  assert.match(job,/run: node scripts\/main-private-zero-percent-drill\.mjs/)
  assert.doesNotMatch(job,/MAIN_QA_SUPABASE|SUPABASE_URL|npm run deploy|wrangler deploy/)
+})
+
+test('private Staff auth only runs on an exact opted-in Main SHA',()=>{
+ assert.deepEqual(runGate('[main-native-private-staff-auth] internal'),['eligible=false','modern_private_staff_eligible=true'])
+ assert.deepEqual(runGate('[main-native-private-staff-auth] old','push','main','b'.repeat(40)),['eligible=false'])
+ const normal=runGate('[modern-main-full-qa] normal\n[main-native-private-staff-auth]')
+ assert.ok(!normal.some(line=>line.startsWith('modern_private_staff_eligible=')))
 })
