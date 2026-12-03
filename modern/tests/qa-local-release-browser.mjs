@@ -82,6 +82,11 @@ if(extendedDynamic){
  for(const role of cases)role.paths.push(...(casesByRole[role.role]??[]))
 }
 
+// These are invalid slugs inside existing protected wildcard routes,
+// not substitutes for valid data-backed pages. Keep the 404 checks separate.
+const fallbackPaths=process.env.UPT_LOCAL_EXTEND_FALLBACK_ROUTES==='1'
+ ? ['/portals/qa-unlisted-portal','/portals/administration/modules/qa-unlisted-module'] : []
+if(fallbackPaths.length)assert.ok(extendedDynamic,'FALLBACK_REQUIRES_DYNAMIC_COVERAGE_BASE')
 const devices=[{name:'desktop',viewport:{width:1440,height:900}},{name:'mobile',viewport:{width:390,height:844},isMobile:true,hasTouch:true}]
 const locales=['nl','fr','en','de']
 const rows=[],failures=[],loginChecks=[],loginTransientAttempts=[],blockedRoutes=new Set(),readRouteFailures=new Set()
@@ -94,8 +99,9 @@ assert.ok(Number.isInteger(parallelism)&&parallelism>=1&&parallelism<=3,'LOCAL_B
 assert.equal(new Set(allRoles.map(r=>r.email)).size,8,'EACH_ROLE_REQUIRES_DISTINCT_ACCOUNT')
 const scenarioKey=x=>[x.role,x.kind,x.language,x.device,x.kind==='landing'?'landing':x.path].join('|')
 const planned=allRoles.flatMap(role=>role.role==='maker'?devices.map(d=>scenarioKey({role:role.role,kind:'maker-choice',language:'nl',device:d.name,path:'/maker-mode'})):[...locales.flatMap(language=>devices.map(d=>scenarioKey({role:role.role,kind:'landing',language,device:d.name}))),...devices.flatMap(d=>role.paths.map(path=>scenarioKey({role:role.role,kind:'deep',language:'nl',device:d.name,path})))])
+for(const device of devices)for(const path of fallbackPaths)planned.push(scenarioKey({role:'administration',kind:'fallback',language:'nl',device:device.name,path}))
 const plannedLogins=allRoles.flatMap(r=>['browser-form','original-http-session'].map(kind=>r.role+'|'+kind))
-assert.equal(planned.length,extendedDynamic?224:extendedStatic?212:146);assert.equal(new Set(planned).size,planned.length)
+assert.equal(planned.length,fallbackPaths.length?228:extendedDynamic?224:extendedStatic?212:146);assert.equal(new Set(planned).size,planned.length)
 const reportDir=resolve(root,'test-results/phase-two-three-local-native')
 mkdirSync(reportDir,{recursive:true})
 const binding={validatedSha:execFileSync('git',['rev-parse','HEAD'],{encoding:'utf8'}).trim(),runId:process.env.GITHUB_RUN_ID||null,runAttempt:process.env.GITHUB_RUN_ATTEMPT||null}
@@ -214,6 +220,36 @@ async function notificationSnapshot(page){
  if(rows.error||badge.error)throw Error('DEADLINE_NOTIFICATION_SNAPSHOT_UNAVAILABLE')
  return JSON.stringify({rows:rows.data,badge:badge.data})
 }
+async function compareFallback(a,b,path,device){
+ const meta={role:'administration',kind:'fallback',language:'nl',device:device.name,path}
+ const read=async(page,origin)=>{
+  const response=await limit('FALLBACK_NAVIGATION',()=>page.goto(origin+path,{waitUntil:'domcontentloaded',timeout:15000}),16000)
+  // Next can stream its 404 UI with status 200. Both statuses are recorded
+  // separately from the visible error, then compared exactly.
+  if(!response||![200,404].includes(response.status()))throw Error('PARITY_MISMATCH fallback-http-response')
+  const heading=page.getByRole('heading',{name:'404',exact:true})
+  const explanation=page.getByText('This page could not be found.',{exact:true})
+  await limit('FALLBACK_VISUAL',()=>Promise.all([heading.waitFor({state:'visible'}),explanation.waitFor({state:'visible'})]),9500)
+  if(page.url()!==origin+path)throw Error('UNEXPECTED_ROUTE_FALLBACK')
+  const state=await limit('FALLBACK_STATE',()=>heading.evaluate(e=>{
+   const style=getComputedStyle(e)
+   return {font:style.fontSize,color:style.color,robots:Array.from(document.querySelectorAll('meta[name=robots]')).some(x=>x.content.toLowerCase().includes('noindex')),
+    mobileOverflow:document.documentElement.scrollWidth-document.documentElement.clientWidth>4}
+  }),4000)
+  return {...state,status:response.status()}
+ }
+ stage(meta.role,'fallback:'+device.name+':'+path)
+ try{
+  const [expected,actual]=await Promise.all([read(a,source),read(b,candidate)])
+  const diff=Object.keys(expected).filter(key=>expected[key]!==actual[key])
+  if(diff.length){
+   console.error('LOCAL_BROWSER_FALLBACK_DETAIL '+JSON.stringify({device:device.name,path,expected,actual,diff}))
+   throw Error('PARITY_MISMATCH fallback-'+diff.join(','))
+  }
+  record({...meta,viewState:'not-found',httpStatus:expected.status,noindex:expected.robots})
+ }catch(error){record(meta,error)}
+}
+
 async function compare(a,b,path,meta,attempt=0){
  stage(meta.role,'compare:'+meta.kind+':'+meta.language+':'+meta.device+':'+path)
  let phase='source'
@@ -437,6 +473,7 @@ async function runRole(role){
   })
   for(const device of devices)await paired(state,'nl',device,async(a,b)=>{
    for(const path of role.paths)await compare(a,b,path,{role:role.role,kind:'deep',language:'nl',device:device.name,path})
+   if(role.role==='administration')for(const path of fallbackPaths)await compareFallback(a,b,path,device)
   })
  }catch(error){record({role:role.role,stage:'role-execution'},error)}
  finally{
