@@ -455,6 +455,7 @@ jobs:
           UPT_LOCAL_EXTEND_STATIC_ROUTES: ${{ (github.head_ref == 'migration/phase-2-3-static-screen-coverage' || (github.head_ref == 'migration/phase-2-3-dynamic-screen-coverage' || github.head_ref == 'migration/phase-2-3-fallback-screen-coverage')) && '1' || '0' }}
           UPT_LOCAL_EXTEND_DYNAMIC_ROUTES: ${{ (github.head_ref == 'migration/phase-2-3-dynamic-screen-coverage' || github.head_ref == 'migration/phase-2-3-fallback-screen-coverage') && '1' || '0' }}
           UPT_LOCAL_EXTEND_FALLBACK_ROUTES: ${{ github.head_ref == 'migration/phase-2-3-fallback-screen-coverage' && '1' || '0' }}
+          UPT_LOCAL_EXTEND_PUBLIC_ENTRY_ROUTES: ${{ github.head_ref == 'migration/phase-2-3-public-entry-coverage' && '1' || '0' }}
           NEXT_PUBLIC_APP_URL: http://127.0.0.1:3000
           VITE_SUPABASE_URL: http://127.0.0.1:54321
           VITE_MIGRATION_ALLOW_WRITES: 'false'

@@ -1,3 +1,4 @@
+import {anonymousEntryFingerprint,publicEntryCases,readyAnonymousEntry,samePublicEntryDestination} from './qa-local-public-entry-parity.mjs'
 // Local browser parity, using the actual Next source and built Vite UI.
 // The test-only read adapter invokes real native handlers with freshly
 // verified signed local cookies. It is NOT a deployed Worker or auth test.
@@ -492,6 +493,53 @@ async function runRole(role){
   console.log('LOCAL_BROWSER_ROLE_COMPLETE '+JSON.stringify({role:role.role,elapsedMs:Math.round(performance.now()-started),passed:rows.filter(x=>x.role===role.role).length,failed:failures.filter(x=>x.role===role.role).length,totalPassed:rows.length,expected:planned.length}))
  }
 }
+const publicEntryEnabled=process.env.UPT_LOCAL_EXTEND_PUBLIC_ENTRY_ROUTES==='1'
+if(publicEntryEnabled)assert.equal(publicEntryCases.length,16,'PUBLIC_ENTRY_COUNT')
+if(publicEntryEnabled)for(const flow of publicEntryCases)for(const language of locales)for(const device of devices)
+ planned.push(scenarioKey({role:'anonymous',kind:'public-entry',language,device:device.name,path:flow.id}))
+
+async function compareAnonymousEntry(a,b,flow,language,device){
+ const meta={role:'anonymous',kind:'public-entry',language,device:device.name,path:flow.id}
+ stage(meta.role,'public-entry:'+flow.id+':'+language+':'+device.name)
+ const captures=[{origin:source,page:a},{origin:candidate,page:b}]
+ try{
+  await Promise.all(captures.map(async({origin,page})=>{
+   const r=await limit('PUBLIC_ENTRY_NAVIGATION',()=>page.goto(origin+flow.path,{waitUntil:'domcontentloaded',timeout:15000}),16000)
+   if(!r||r.status()>=400)throw Error('UNEXPECTED_ROUTE_PUBLIC_ENTRY_HTTP_'+r?.status())
+   await limit('PUBLIC_ENTRY_DESTINATION',()=>page.waitForURL(u=>samePublicEntryDestination(u,origin,flow.destination),{timeout:8000}),9000)
+   await limit('PUBLIC_ENTRY_READY',()=>page.waitForFunction(readyAnonymousEntry,null,{timeout:10000,polling:150}),11000)
+  }))
+  const fingerprint=page=>limit('PUBLIC_ENTRY_FINGERPRINT',()=>page.evaluate(anonymousEntryFingerprint),4000)
+  let pair=await Promise.all([fingerprint(a),fingerprint(b)])
+  const stop=Date.now()+6000
+  while(JSON.stringify(pair[0])!==JSON.stringify(pair[1])&&Date.now()<stop){
+   await new Promise(r=>setTimeout(r,200))
+   pair=await Promise.all([fingerprint(a),fingerprint(b)])
+  }
+  const [expected,actual]=pair
+  if(!samePublicEntryDestination(a.url(),source,flow.destination)||!samePublicEntryDestination(b.url(),candidate,flow.destination))
+   throw Error('UNEXPECTED_ROUTE_PUBLIC_ENTRY_AFTER_RENDER')
+  if(!expected.headings.length||!actual.headings.length)throw Error('MISSING_CONTROL_PUBLIC_ENTRY')
+  if(device.name==='mobile'&&(expected.horizontalOverflow||actual.horizontalOverflow))throw Error('NO_MOBILE_OVERFLOW_PUBLIC_ENTRY')
+  const diff=Object.keys(expected).filter(k=>JSON.stringify(expected[k])!==JSON.stringify(actual[k]))
+  if(diff.length){
+   // Do not export the page body or any fixture value.
+   console.error('LOCAL_PUBLIC_ENTRY_DETAIL '+JSON.stringify({...meta,diff}))
+   throw Error('PARITY_MISMATCH public-entry-'+diff.join(','))
+  }
+  record({...meta,viewState:flow.path===flow.destination?'anonymous-screen':'anonymous-redirect'})
+ }catch(error){record(meta,error)}
+}
+
+async function runAnonymousEntries(){
+ if(!publicEntryEnabled)return
+ for(const language of locales)for(const device of devices)
+  await paired({cookies:[]},language,device,async(a,b)=>{
+   for(const flow of publicEntryCases)await compareAnonymousEntry(a,b,flow,language,device)
+  })
+ activeStages.delete('anonymous')
+}
+
 const started=performance.now()
 let poolResult=null
 function writeReport(){
@@ -527,6 +575,7 @@ try{
   // explicitly unverified if the overall job is interrupted.
   writeReport()
  })
+ await runAnonymousEntries()
 }finally{
  try{if(browser)await limit('BROWSER_CLOSE',()=>browser.close(),8000)}catch(error){failures.push({stage:'cleanup',reason:'DEADLINE_BROWSER_CLOSE'})}
  clearInterval(heartbeat);clearTimeout(watchdog);preview.kill('SIGTERM');globalThis.fetch=fetchBefore
