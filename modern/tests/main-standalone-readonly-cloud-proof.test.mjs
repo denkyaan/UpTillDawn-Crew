@@ -1,3 +1,4 @@
+import {INACTIVE_PREVIEW_FLAG} from '../src/api/native-preview-read-only.ts'
 import {sha256Bytes} from '../scripts/main-standalone-asset-evidence.mjs'
 import test from 'node:test'
 import assert from 'node:assert/strict'
@@ -33,7 +34,7 @@ function fixture({wrongSplit=false,wrongHost=false,writeFlag=false,legacyService
    const selected=url.pathname.split('/').at(-1)
    if(selected===legacy)return respond({id:legacy,resources:{script:{etag:h('c')}}})
    assert.equal(selected,candidate)
-   const vars={...t.main.vars}
+   const vars={...t.main.vars,[INACTIVE_PREVIEW_FLAG]:'true'}
    if(writeFlag)vars.UPT_MIGRATION_ALLOW_WRITES='true'
    if(wrongHost)vars.SUPABASE_URL=t.production.vars.SUPABASE_URL
    const bindings=Object.entries(vars).map(([name,text])=>({name,text,type:'plain_text'}))
@@ -47,7 +48,7 @@ function fixture({wrongSplit=false,wrongHost=false,writeFlag=false,legacyService
   if(!override)return new Response('Not found',{status:404})
   assert.equal(override,'uptilldawn-main="'+candidate+'"')
   if(url.pathname==='/api/v1/health')return Response.json({service:'uptilldawn-local-first-api'},
-   {headers:{'X-UpTillDawn-Auth-Protocol':wrongEdge?'main-auth-native-v1':'native-direct-v1','X-UpTillDawn-Backend-Protocol':'native-http-v1'}})
+   {headers:{'X-UpTillDawn-Auth-Protocol':wrongEdge?'main-auth-native-v1':'native-direct-v1','X-UpTillDawn-Backend-Protocol':'native-http-v1','X-UpTillDawn-Preview-Policy':'native-read-only-v1'}})
   if(url.pathname==='/login')return new Response(wrongHtml?html+' ':html,{headers:{'Content-Type':'text/html'}})
   if(url.pathname==='/assets/isolated.js')return new Response(wrongJs?'stale': 'fixture',{headers:{'Content-Type':'text/javascript'}})
   assert.equal(url.pathname,'/api/v1/session')

@@ -1,3 +1,4 @@
+import {INACTIVE_PREVIEW_FLAG} from '../src/api/native-preview-read-only.ts'
 // Upload exactly one inactive Main build. No route changes, preview alias,
 // percentage update, deployment, secret commands, or production destination.
 // https://developers.cloudflare.com/workers/wrangler/commands/workers/#versions-upload
@@ -73,7 +74,7 @@ export async function uploadInactiveMain({plan,account,token,runId,runAttempt,up
  const bindings=ver.resources?.bindings
  check(Array.isArray(bindings)&&!bindings.some(b=>['service','durable_object_namespace','r2_bucket','kv_namespace','d1'].includes(b.type)||
    ['MAIN_AUTH','MAIN_AUTH_RUNTIME'].includes(b.name)),'CANDIDATE_BOUND_TO_LEGACY_OR_STORAGE')
- check(Object.entries(topology.main.vars).every(([name,text])=>bindings.filter(b=>b.name===name).length===1&&
+ check(Object.entries({...topology.main.vars,[INACTIVE_PREVIEW_FLAG]:'true'}).every(([name,text])=>bindings.filter(b=>b.name===name).length===1&&
    bindings.some(b=>b.name===name&&b.type==='plain_text'&&b.text===text)),'CANDIDATE_SCOPE')
  const runtimeDate=ver.resources?.script_runtime?.compatibility_date
  check(typeof runtimeDate==='string'&&runtimeDate.slice(0,10)===topology.main.compatibility_date,'RUNTIME_COMPATIBILITY')
@@ -131,7 +132,7 @@ if(process.argv[1]===fileURLToPath(import.meta.url)){
      mkdirSync(isolated,{mode:0o700})
      const isolatedEntry=resolve(isolated,'worker.js')
      writeFileSync(isolatedEntry,workerBytes,{mode:0o600})
-     writeFileSync(configPath,JSON.stringify({...partial,name:worker,main:isolatedEntry,assets:{...profile.assets,directory:dist},workers_dev:true,preview_urls:false}),{mode:0o600})
+     writeFileSync(configPath,JSON.stringify({...partial,name:worker,main:isolatedEntry,vars:{...profile.vars,[INACTIVE_PREVIEW_FLAG]:'true'},assets:{...profile.assets,directory:dist},workers_dev:true,preview_urls:false}),{mode:0o600})
      try{
       execFileSync(process.execPath,[resolve(modern,'node_modules/wrangler/bin/wrangler.js'),'versions','upload','--config',configPath,
        '--no-bundle','--tag','main-inactive-'+sha.slice(0,12)],{cwd:modern,encoding:'utf8',timeout:150000,maxBuffer:4*1024*1024,

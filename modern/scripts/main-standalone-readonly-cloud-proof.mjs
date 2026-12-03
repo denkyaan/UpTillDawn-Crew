@@ -1,3 +1,4 @@
+import {INACTIVE_PREVIEW_FLAG} from '../src/api/native-preview-read-only.ts'
 // Read-only verification of an already-existing Main 100/0 comparison.
 // It never uploads a version, sets permissions, attaches a split, sends
 // an authenticated app request, or changes traffic.
@@ -69,7 +70,7 @@ export async function inspectMainReadOnlyCloudComparison({plan,receipt,account,t
   new Set(bindings.map(e=>e.name)).size===bindings.length,'PREVIEW_BINDING_INVENTORY')
  check(!bindings.some(x=>x.type==='service'||['MAIN_AUTH','MAIN_AUTH_RUNTIME'].includes(x.name)),'LEGACY_SERVICE_BINDING')
  const fixed={SUPABASE_URL:topology.main.vars.SUPABASE_URL,UPT_MIGRATION_RUNTIME_TARGET:'main-standalone',
-  UPT_MIGRATION_NATIVE_AUTH_ENABLED:'true',UPT_MIGRATION_ALLOW_WRITES:'false',
+  UPT_MIGRATION_NATIVE_AUTH_ENABLED:'true',UPT_MIGRATION_ALLOW_WRITES:'false',[INACTIVE_PREVIEW_FLAG]:'true',
   UPT_MIGRATION_OAUTH_ENABLED:'false',UPT_MIGRATION_SCANNING_ENABLED:'false',UPT_MIGRATION_EMAIL_CALLBACK_READY:'false'}
  check(Object.entries(fixed).every(([name,text])=>bindings.some(b=>b.name===name&&b.type==='plain_text'&&b.text===text)),
   'PREVIEW_BINDINGS_NOT_READ_ONLY')
@@ -83,6 +84,7 @@ export async function inspectMainReadOnlyCloudComparison({plan,receipt,account,t
  const health=await get('/api/v1/health',true)
  check(health.status===200&&health.headers.get('x-uptilldawn-auth-protocol')==='native-direct-v1'&&
   health.headers.get('x-uptilldawn-backend-protocol')==='native-http-v1'&&
+  health.headers.get('x-uptilldawn-preview-policy')==='native-read-only-v1'&&
   (await health.json()).service==='uptilldawn-local-first-api','DIRECT_EDGE_NOT_SELECTED')
  const login=await get('/login',true)
  check(login.status===200&&(login.headers.get('content-type')??'').includes('text/html'),'LOGIN_DOCUMENT')

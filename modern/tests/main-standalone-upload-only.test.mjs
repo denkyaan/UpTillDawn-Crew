@@ -1,3 +1,4 @@
+import {INACTIVE_PREVIEW_FLAG} from '../src/api/native-preview-read-only.ts'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {parseVersionUpload,uploadInactiveMain,verifyUploadArtifact} from '../scripts/main-standalone-upload-only.mjs'
@@ -26,7 +27,7 @@ function fixture({preview=false,changed=false,unsafe=false,wrongRole=false,uploa
   if(url.pathname.endsWith('/subdomain'))return success({enabled:true,previews_enabled:preview})
   const id=url.pathname.split('/').at(-1)
   assert.ok([legacy,inactive].includes(id),url.pathname)
-  const vars={...t.main.vars}
+  const vars={...t.main.vars,[INACTIVE_PREVIEW_FLAG]:'true'}
   if(wrongRole)vars.UPT_MIGRATION_NATIVE_AUTH_ENABLED='false'
   const bindings=Object.entries(vars).map(([name,text])=>({name,text,type:'plain_text'}))
   if(unsafe)bindings.push({name:'MAIN_AUTH_RUNTIME',type:'service'})
