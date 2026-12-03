@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {readdirSync,readFileSync} from 'node:fs'
 import {relative,resolve} from 'node:path'
-import {extraStaticByRole,extraStaticAliases,uncoveredDynamicProtectedRoutes} from '../modern/tests/qa-extra-static-route-cases.mjs'
+import {extraStaticByRole,extraStaticAliases,expectedExtraStaticAlias,uncoveredDynamicProtectedRoutes} from '../modern/tests/qa-extra-static-route-cases.mjs'
 
 test('the 33 additional static cases cover all formerly unlisted protected static pages',()=>{
  const root=resolve('app/(app)')
@@ -24,4 +24,12 @@ test('the 33 additional static cases cover all formerly unlisted protected stati
  assert.equal(uncoveredDynamicProtectedRoutes.length,8)
  assert.ok(Object.keys(extraStaticAliases).every(p=>extra.includes(p)))
  assert.equal(actual.length,81)
+})
+
+test('Head workspace preference does not reinterpret staff or responsible landings',()=>{
+ assert.equal(expectedExtraStaticAlias('staff','landing','/'),undefined)
+ assert.equal(expectedExtraStaticAlias('responsible','landing','/'),undefined)
+ assert.equal(expectedExtraStaticAlias('head_admin','deep','/'),'/admin')
+ assert.equal(expectedExtraStaticAlias('administration','deep','/portals/administration/modules/contacts'),'/portals/administration/counterparties')
+ assert.equal(expectedExtraStaticAlias('administration','deep','/portals/administration/sales'),'/portals/administration')
 })
