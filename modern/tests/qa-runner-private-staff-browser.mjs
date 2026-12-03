@@ -102,8 +102,21 @@ try{
      fail(u.origin===MAIN_QA_DATABASE,'WORKER_OUTBOUND_SCOPE')
      const headers=new Headers(request.headers)
      headers.delete('host');headers.delete('content-length')
-     return fetch(new Request(u,{method:request.method,headers,body:request.body,duplex:'half',
-      signal:AbortSignal.timeout(8000),redirect:'error'}))
+     const bookingRequest=bookingMode&&u.pathname==='/rest/v1/admin_artist_bookings'&&
+      ['GET','POST','PATCH'].includes(request.method)
+     try{
+      const response=await fetch(new Request(u,{method:request.method,headers,body:request.body,duplex:'half',
+       signal:AbortSignal.timeout(8000),redirect:'error'}))
+      if(bookingRequest){
+       const code=response.ok?null:(await response.clone().json().catch(()=>null))?.code
+       const safeCode=typeof code==='string'&&/^(?:PGRST[0-9]{3}|[0-9]{2}[0-9A-Z]{3}|P0001)$/.test(code)?code:'UNCLASSIFIED'
+       console.log('MAIN_PRIVATE_RUNNER_BOOKING_DB '+request.method+' '+response.status+(response.ok?'':' '+safeCode))
+      }
+      return response
+     }catch(error){
+      if(bookingRequest)console.log('MAIN_PRIVATE_RUNNER_BOOKING_DB '+request.method+' TRANSPORT_FAILURE')
+      throw error
+     }
     }
    }]}))
    const localApp={fetch:async request=>{

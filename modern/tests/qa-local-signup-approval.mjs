@@ -24,15 +24,25 @@ export function localSignupCallback(html,origin){
  }
  return null
 }
-const json=async path=>{
- const r=await fetch(mail+path,{redirect:'error',signal:AbortSignal.timeout(3000)})
- check(r.ok,'LOCAL_MAILBOX');return r.json()
+// Only the test harness owns this transport. The Worker stays under the
+// existing fetch guard and never gets a route to the mailbox.
+export function localSignupMailbox(transport){
+ return async function read(path){
+  const u=new URL(path,mail)
+  const search=u.pathname==='/api/v1/search'&&u.searchParams.size===1&&
+   /^to:local-signup-(?:original|standalone)-[a-f0-9-]{36}@bots\.uptilldawn\.test$/.test(u.searchParams.get('query')??'')
+  const message=/^\/api\/v1\/message\/[A-Za-z0-9_-]{6,128}$/.test(u.pathname)&&!u.search
+  check(u.origin===mail&&!u.username&&!u.password&&!u.hash&&(search||message),'MAIL_SCOPE')
+  const r=await transport(u,{method:'GET',redirect:'error',signal:AbortSignal.timeout(3000)})
+  check(r.ok,'LOCAL_MAILBOX');return r.json()
+ }
 }
-export async function proveLocalSignupApproval({origin,backend,dispatch,expectedRuntime=null}){
+export async function proveLocalSignupApproval({origin,backend,dispatch,mailTransport,expectedRuntime=null}){
  const env=process.env
  check(env.UPT_DISPOSABLE_SIGNUP_MAIL==='1'&&env.NEXT_PUBLIC_SUPABASE_URL===db&&env.BOT_SUPABASE_URL===db&&
   env.BOT_DB_URL==='postgresql://postgres:postgres@127.0.0.1:54322/postgres'&&
   (backend==='original'&&origin===original||backend==='standalone'&&origin===MAIN_ORIGIN),'SCOPE')
+ const json=localSignupMailbox(mailTransport)
  const service=env.BOT_SERVICE_ROLE_KEY,anon=env.NEXT_PUBLIC_SUPABASE_ANON_KEY
  check(service&&anon&&service!==anon,'KEY_SCOPE')
  const email='local-signup-'+backend+'-'+randomUUID()+'@bots.uptilldawn.test'

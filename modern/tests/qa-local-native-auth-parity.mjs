@@ -200,7 +200,7 @@ try{
    ['standalone',MAIN_ORIGIN,req=>app.request(req,{}, {...standaloneEnv,UPT_MIGRATION_EMAIL_CALLBACK_READY:'true'}),'native-original-source']
   ]){
    try{
-    report.signupApproval.push(await proveLocalSignupApproval({origin,backend,dispatch,expectedRuntime:runtime}))
+    report.signupApproval.push(await proveLocalSignupApproval({origin,backend,dispatch,mailTransport:fetchBefore,expectedRuntime:runtime}))
     console.log('PASS isolated signup, local mail, email confirmation and approval gate '+backend)
    }catch(error){
     const reason=/^SIGNUP_QA_[A-Z_0-9]+$/.test(error?.message)?error.message:error.name

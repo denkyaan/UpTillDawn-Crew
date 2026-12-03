@@ -1,7 +1,7 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
 import {MAIN_ORIGIN} from '../src/api/runtime-scope.ts'
-import {qaDraftScope,inspectQaDraftRequest,inspectQaBookingRequest,qaArtistName,qaBookingCreate,qaRider} from './hosted-native-qa-draft-boundary.mjs'
+import {qaDraftScope,inspectQaDraftRequest,inspectQaBookingRequest,qaArtistName,qaBookingCreate,qaBookingUpdate,qaRider} from './hosted-native-qa-draft-boundary.mjs'
 import {cleanHostedQaDraft,inspectHostedQaDraft} from './hosted-native-qa-draft-proof.mjs'
 const userId='40000000-0000-4000-8000-000000000001',id='40000000-0000-4000-8000-000000000002',cookie='fixture-cookie=value'
 const scope=qaDraftScope({run:'19',attempt:'1',userId,start:'2026-12-10T00:00:00.000Z'})
@@ -89,4 +89,11 @@ test('booking errors identify the actual stage, status and fixed source without 
  config.binding.fetch=async request=>request.headers.get('x-uptilldawn-action-hint')===qaBookingCreate?
   Response.json({error:'private_qa_scope_denied',private:'do not print'},{status:403}): original(request)
  await assert.rejects(inspectHostedQaDraft(config),{message:'HOSTED_NATIVE_DRAFT_BOOKING_CREATE_HTTP_403_SCOPE'})
+})
+
+test('native application update failure uses the machine code, not the display text',async()=>{
+ const config=fixture({books:true}),original=config.binding.fetch
+ config.binding.fetch=async request=>request.headers.get('x-uptilldawn-action-hint')===qaBookingUpdate?
+  Response.json({code:'action_failed',error:'Unrelated display text'},{status:422}):original(request)
+ await assert.rejects(inspectHostedQaDraft(config),{message:'HOSTED_NATIVE_DRAFT_BOOKING_UPDATE_HTTP_422_APP'})
 })
