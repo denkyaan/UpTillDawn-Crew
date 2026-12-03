@@ -57,7 +57,12 @@ export async function inspectHostedNativeStaff({binding,run,attempt,email,passwo
  const session=await req('/api/v1/session','GET',{...headers,Authorization:'Bearer '+token})
  verify(session.status===200&&/\bno-store\b/.test(session.headers.get('cache-control')??''),'SIGNED_SESSION')
  const actor=await session.json()
- verify(actor?.id===id&&actor.role===scope.dbRole&&(actor.effectiveRole===null||actor.effectiveRole===scope.dbRole)&&actor.owner===false,'EXPECTED_STAFF')
+ verify(actor?.id===id&&actor.role===scope.dbRole&&actor.owner===false,'EXPECTED_OPERATIONAL_IDENTITY')
+ // The orchestration creates no event or responsible assignment. The real
+ // time-bound policy must resolve an unassigned Responsible to Staff while
+ // keeping their real, canonical Responsible lead role. Do not waive this
+ // distinction or accept an unintended out-of-window escalation.
+ verify(actor.effectiveRole==='staff','EXPECTED_UNASSIGNED_EFFECTIVE_STAFF')
  const signedPage=await req('/api/migration/view-data','POST',{...headers,Cookie:cookie,'Content-Type':'application/json'},
   JSON.stringify({id:'portal-preference',args:[]}))
  verify(signedPage.status===200&&Object.hasOwn((await signedPage.json())?.value??{},'lastPortal'),'COOKIE_AUTHENTICATED_READ')
