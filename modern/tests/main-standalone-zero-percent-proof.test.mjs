@@ -121,3 +121,28 @@ test('a failed signed read does not leave the rehearsal attached',async()=>{
  assert.equal(x.calls.length,2)
  assert.equal(x.state().id,restored)
 })
+
+test('asset propagation retries require exact owned split and eventually exact successful proof',async()=>{
+ const x=fake()
+ let attempts=0
+ const observed=[],restoredEvents=[]
+ const outcome=await x.run({comparison:async()=>{
+  attempts++
+  assert.deepEqual(x.state().versions,pair)
+  if(attempts===1)throw Error('MAIN_CLOUD_PREVIEW_LOGIN_HTML_HASH')
+  return {normalTrafficStayedOnLegacy:true,separateVersionSelected:true,allowCutover:false,productionTouched:false}
+ },retrySleep:async ms=>observed.push(ms),restoredEvidence:event=>restoredEvents.push(event)})
+ assert.equal(outcome.zeroPercentChecked,true)
+ assert.equal(attempts,2)
+ assert.deepEqual(observed,[1200])
+ assert.equal(restoredEvents[0].originalRemainingAt100,true)
+})
+test('persistent wrong assets fail after the exact bounded retries but restore the verified baseline',async()=>{
+ const x=fake()
+ let attempts=0,receipt
+ await assert.rejects(x.run({comparison:async()=>{attempts++;throw Error('MAIN_CLOUD_PREVIEW_LOGIN_ASSET_HASH')},
+  restoredEvidence:proof=>{receipt=proof}}),/LOGIN_ASSET_HASH/)
+ assert.equal(attempts,4)
+ assert.equal(x.state().id,restored)
+ assert.equal(receipt.restoredContentHash,codeHash)
+})
