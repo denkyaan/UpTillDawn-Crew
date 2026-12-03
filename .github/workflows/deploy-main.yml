@@ -240,6 +240,66 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+  qa-private-staff-auth:
+    needs: validate-trigger
+    if: needs.validate-trigger.outputs.modern_private_staff_eligible == 'true'
+    permissions:
+      contents: read
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - name: Checkout exact Main SHA for isolated hosted Staff backend auth
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }}
+          persist-credentials: false
+      - name: Set up Node.js
+        uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444
+        with:
+          node-version: 24
+      - name: Build exact standalone authentication handlers and verify test scope
+        run: |
+          npm ci --prefix modern --prefer-offline --no-audit --no-fund
+          node modern/scripts/build-native-auth.mjs
+          node --test modern/tests/hosted-native-staff-proof.test.mjs modern/tests/hosted-native-staff-fixture.test.mjs tests/main-private-binding-workflow.test.mjs
+      - name: Recheck exact Main ref, no competing deploy
+        env:
+          GH_TOKEN: ${{ github.token }}
+          QA_VALIDATED_SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$QA_VALIDATED_SHA"
+          test "$(gh api "/repos/${GITHUB_REPOSITORY}/git/ref/heads/main" --jq '.object.sha')" = "$QA_VALIDATED_SHA"
+      - name: Exercise actual standalone Staff login on a private Worker only
+        id: private_staff
+        timeout-minutes: 6
+        env:
+          UPT_PRIVATE_STAFF_AUTH: '1'
+          QA_VALIDATED_SHA: ${{ github.event.workflow_run.head_sha }}
+          MAIN_QA_URL: https://npbjrtiolqperdgljnhi.supabase.co
+          MAIN_QA_SERVICE_KEY: ${{ secrets.MAIN_QA_SUPABASE_SECRET_KEY }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: node modern/tests/hosted-native-staff-cloud.mjs
+      - name: Independently confirm removal of exact run-owned QA user and private Workers
+        if: ${{ always() && steps.private_staff.outcome != 'skipped' }}
+        timeout-minutes: 2
+        env:
+          UPT_PRIVATE_STAFF_AUTH: '1'
+          QA_VALIDATED_SHA: ${{ github.event.workflow_run.head_sha }}
+          MAIN_QA_URL: https://npbjrtiolqperdgljnhi.supabase.co
+          MAIN_QA_SERVICE_KEY: ${{ secrets.MAIN_QA_SUPABASE_SECRET_KEY }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: node modern/tests/hosted-native-staff-cloud.mjs --cleanup
+      - name: Preserve redacted hosted Staff backend proof
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: standalone-private-staff-hosted
+          path: test-results/private-staff-hosted/evidence.json
+          if-no-files-found: error
+          retention-days: 7
+
   # Exhaustive, costly parity acceptance runs ONLY on explicitly marked Main
   # commits; normal Main publishes the candidate with a live smoke test.
   # A successful normal deployment is NOT evidence of full parity or cutover.
@@ -811,6 +871,7 @@ jobs:
       native_admin_qa_eligible: ${{ steps.check.outputs.native_admin_qa_eligible }}
       modern_inactive_upload_eligible: ${{ steps.check.outputs.modern_inactive_upload_eligible }}
       modern_private_binding_eligible: ${{ steps.check.outputs.modern_private_binding_eligible }}
+      modern_private_staff_eligible: ${{ steps.check.outputs.modern_private_staff_eligible }}
       modern_zero_proof_eligible: ${{ steps.check.outputs.modern_zero_proof_eligible }}
       modern_signed_zero_eligible: ${{ steps.check.outputs.modern_signed_zero_eligible }}
     steps:
@@ -838,6 +899,12 @@ jobs:
           if [[ "${SOURCE_EVENT}" == push && "${SOURCE_RESULT}" == success && "${SOURCE_BRANCH}" == main && -n "${SOURCE_SHA}" && "${SOURCE_SHA}" == "${current_sha}" ]]; then
             commit_message="$(gh api "/repos/$REPO/commits/main" --jq '.commit.message')"
             IFS= read -r commit_subject <<< "$commit_message"
+            if [[ "$commit_subject" == '[main-native-private-staff-auth]' || "$commit_subject" == '[main-native-private-staff-auth] '* ]]; then
+              echo 'eligible=false' >> "$GITHUB_OUTPUT"
+              echo 'modern_private_staff_eligible=true' >> "$GITHUB_OUTPUT"
+              echo 'Private Staff backend auth proof selected. Do not publish either Main Worker.'
+              exit 0
+            fi
             if [[ "$commit_subject" == '[main-native-private-binding-proof]' || "$commit_subject" == '[main-native-private-binding-proof] '* ]]; then
               echo 'eligible=false' >> "$GITHUB_OUTPUT"
               echo 'modern_private_binding_eligible=true' >> "$GITHUB_OUTPUT"
