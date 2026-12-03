@@ -40,8 +40,10 @@ try{
   "supabase/migrations/20261203200200_align_planning_and_timesheet_automation.sql",
   // Exact reapply must neither fail nor attach a second intake trigger.
   "supabase/migrations/20261203200200_align_planning_and_timesheet_automation.sql",
-  "tests/fixtures/automation-handoff/assertions.sql"])await db.exec(read(file))
+  "tests/fixtures/automation-handoff/assertions.sql",
+  "tests/fixtures/automation-handoff/reminders.sql"])await db.exec(read(file))
  const {rows}=await db.query("select count(*)::int as dirty from crew_notifications")
  assert.equal(rows[0].dirty,0,"handoff fixture did not roll back")
  console.log("PASS planning and staff/administration handoff: FIFO, preference, eligible accounts, no assignment or timesheet approval, one correctly scoped notice")
+ console.log("PASS registration and staff reminders: verified pending only; no blocked recipient, declined shift or completed assignment; no duplicate or auto-approval")
 }finally{await db.close()}

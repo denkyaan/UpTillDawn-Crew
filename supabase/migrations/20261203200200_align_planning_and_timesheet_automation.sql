@@ -171,3 +171,277 @@ begin
  end if;
 end
 $attach_timesheet_intake$;
+
+-- Reuse the shared notification path; do not extend permissions or create cron jobs.
+create or replace function upt_private.emit_automation_notification(
+  p_rule text,
+  p_dedupe text,
+  p_user uuid,
+  p_title text,
+  p_body text,
+  p_link text,
+  p_kind text,
+  p_context jsonb default '{}'::jsonb
+)
+returns boolean
+language plpgsql
+security definer
+set search_path='pg_catalog','public','upt_private'
+as $$
+declare v_id uuid;
+begin
+  if not upt_private.automation_enabled(p_rule,true) then return false; end if;
+
+  -- Opt out stale/unapproved recipients before consuming the dedupe key.
+  if not exists(
+    select 1 from public.profiles p where p.id=p_user and p.approved=true
+      and not coalesce(p.account_blocked,false)
+  ) then return false; end if;
+
+  insert into upt_private.automation_deliveries(automation_key,dedupe_key,user_id,context)
+  values(p_rule,p_dedupe,p_user,coalesce(p_context,'{}'::jsonb))
+  on conflict(automation_key,dedupe_key,user_id) do nothing
+  returning id into v_id;
+
+  if v_id is null then return false; end if;
+
+  insert into public.crew_notifications(user_id,title,body,link,kind)
+  values(p_user,p_title,p_body,p_link,p_kind);
+
+  update public.automation_rules
+  set last_run_at=now()
+  where automation_key=p_rule;
+
+  return true;
+end;
+$$;
+revoke all on function upt_private.emit_automation_notification(text,text,uuid,text,text,text,text,jsonb) from public,anon,authenticated;
+
+create or replace function upt_private.refresh_admin_workflow_automations()
+returns integer
+language plpgsql
+security definer
+set search_path='pg_catalog','public','upt_private','auth'
+as $$
+declare
+  v_row record;
+  v_admin record;
+  v_created integer:=0;
+  v_delay integer;
+  v_minutes integer;
+  v_stage integer;
+  v_blockers text[];
+begin
+  if upt_private.automation_enabled('account_approval_reminder',true) then
+    v_delay:=upt_private.automation_int('account_approval_reminder','delay_minutes',60);
+    for v_row in
+      select p.id,p.full_name
+      from public.profiles p
+      join auth.users au on au.id=p.id
+      where p.approved=false
+        and coalesce(p.account_blocked,false)=false
+        and au.email_confirmed_at<=now()-make_interval(mins=>v_delay)
+    loop
+      for v_admin in select p.id from public.profiles p where p.approved=true and public.upt_is_admin(p.id)
+      loop
+        if upt_private.emit_automation_notification(
+          'account_approval_reminder',
+          'approval:'||v_row.id::text||':'||to_char(current_date,'YYYY-MM-DD'),
+          v_admin.id,
+          'Account wacht op goedkeuring',
+          coalesce(v_row.full_name,'Nieuwe gebruiker')||' wacht nog op accountgoedkeuring.',
+          '/personnel?user='||v_row.id::text||'&focus=approval',
+          'account_approval_reminder',
+          jsonb_build_object('userId',v_row.id)
+        ) then v_created:=v_created+1; end if;
+      end loop;
+    end loop;
+  end if;
+
+  if upt_private.automation_enabled('event_readiness',true) then
+    for v_row in
+      select e.id,e.name,e.start_at
+      from public.events e
+      where e.status<>'archived'
+        and e.start_at>now()
+        and e.start_at<=now()+interval '72 hours'
+    loop
+      v_blockers:=array[]::text[];
+      if exists(
+        select 1 from public.workplaces w
+        where w.event_id=v_row.id and w.is_active=true
+          and not exists(select 1 from public.responsible_assignments ra where ra.event_id=v_row.id and ra.workplace_id=w.id)
+      ) then v_blockers:=array_append(v_blockers,'verantwoordelijke ontbreekt'); end if;
+
+      if exists(
+        select 1 from public.workplaces w
+        where w.event_id=v_row.id and w.is_active=true
+          and not exists(select 1 from public.briefings b where b.event_id=v_row.id and (b.workplace_id=w.id or b.workplace_id is null))
+      ) then v_blockers:=array_append(v_blockers,'briefing ontbreekt'); end if;
+
+      if exists(
+        select 1 from public.workplaces w
+        where w.event_id=v_row.id and w.is_active=true
+          and not exists(select 1 from public.operational_checklists c where c.event_id=v_row.id and c.workplace_id=w.id and c.kind='opening')
+      ) then v_blockers:=array_append(v_blockers,'openingchecklist ontbreekt'); end if;
+
+      if exists(
+        select 1
+        from public.workplaces w
+        where w.event_id=v_row.id and w.is_active=true and w.minimum_staff>0
+          and (
+            select count(distinct s.user_id)
+            from public.shifts s
+            where s.event_id=v_row.id and s.workplace_id=w.id
+              and s.status<>'cancelled'
+              and coalesce(s.response_status,'pending')<>'declined'
+              and s.scheduled_start<=(select end_at from public.events where id=v_row.id)
+              and s.scheduled_end>=v_row.start_at
+          )<w.minimum_staff
+      ) then v_blockers:=array_append(v_blockers,'personeelsdekking onder minimum'); end if;
+
+      if cardinality(v_blockers)>0 then
+        v_minutes:=greatest(0,floor(extract(epoch from(v_row.start_at-now()))/60)::integer);
+        v_stage:=case when v_minutes<=60 then 60 when v_minutes<=360 then 360 when v_minutes<=1440 then 1440 else 4320 end;
+        for v_admin in select p.id from public.profiles p where p.approved=true and public.upt_is_admin(p.id)
+        loop
+          if upt_private.emit_automation_notification(
+            'event_readiness',
+            'readiness:'||v_row.id::text||':'||v_stage::text,
+            v_admin.id,
+            'Event readiness vereist aandacht',
+            v_row.name||': '||array_to_string(v_blockers,', ')||'.',
+            '/events/'||v_row.id::text||'/command',
+            'event_readiness',
+            jsonb_build_object('eventId',v_row.id,'stageMinutes',v_stage,'blockers',v_blockers)
+          ) then v_created:=v_created+1; end if;
+        end loop;
+      end if;
+    end loop;
+  end if;
+
+  if upt_private.automation_enabled('event_close_ready',true) then
+    for v_row in
+      select e.id,e.name
+      from public.events e
+      where e.end_at<=now()
+        and e.status not in('closed','archived')
+        and not exists(select 1 from public.work_sessions ws where ws.event_id=e.id and ws.ended_at is null)
+        and not exists(select 1 from public.operational_checklists c where c.event_id=e.id and c.kind='closing' and c.status<>'completed')
+        and not exists(select 1 from public.incidents i where i.event_id=e.id and coalesce(i.status,'')<>'resolved' and i.resolved_at is null)
+        and not exists(select 1 from public.inventory_items i where i.event_id=e.id and i.is_active=true and (i.missing_quantity>0 or i.damaged_quantity>0))
+    loop
+      for v_admin in select p.id from public.profiles p where p.approved=true and public.upt_is_admin(p.id)
+      loop
+        if upt_private.emit_automation_notification(
+          'event_close_ready',
+          'close-ready:'||v_row.id::text,
+          v_admin.id,
+          'Evenement klaar om af te sluiten',
+          v_row.name||' heeft geen openstaande afsluitblokkades meer.',
+          '/events/'||v_row.id::text||'/command',
+          'event_close_ready',
+          jsonb_build_object('eventId',v_row.id)
+        ) then v_created:=v_created+1; end if;
+      end loop;
+    end loop;
+  end if;
+
+  if upt_private.automation_enabled('open_task_shift_reminder',true) then
+    v_delay:=upt_private.automation_int('open_task_shift_reminder','delay_minutes',30);
+    for v_row in
+      select distinct ta.id as assignment_id,ta.user_id,t.title,t.event_id,t.workplace_id,s.id as shift_id
+      from public.task_assignments ta
+      join public.tasks t on t.id=ta.task_id
+      join public.shifts s on s.user_id=ta.user_id and s.event_id=t.event_id
+        and (t.workplace_id is null or s.workplace_id=t.workplace_id)
+      where ta.status<>'COMPLETED'
+        and s.status<>'cancelled'
+        and coalesce(s.response_status,'pending')<>'declined'
+        and s.scheduled_start>now()
+        and s.scheduled_start<=now()+make_interval(mins=>v_delay)
+    loop
+      if upt_private.emit_automation_notification(
+        'open_task_shift_reminder',
+        'task-shift:'||v_row.assignment_id::text||':'||v_row.shift_id::text,
+        v_row.user_id,
+        'Open taak voor je shift',
+        'Nog open: '||v_row.title||'.',
+        '/tasks?event='||v_row.event_id::text||coalesce('&workplace='||v_row.workplace_id::text,''),
+        'task_shift_reminder',
+        jsonb_build_object('eventId',v_row.event_id,'workplaceId',v_row.workplace_id,'assignmentId',v_row.assignment_id,'shiftId',v_row.shift_id)
+      ) then v_created:=v_created+1; end if;
+    end loop;
+  end if;
+
+  return v_created;
+end;
+$$;
+revoke all on function upt_private.refresh_admin_workflow_automations() from public,anon,authenticated;
+
+create or replace function upt_private.refresh_staff_operational_automations()
+returns integer
+language plpgsql
+security definer
+set search_path='pg_catalog','public','upt_private'
+as $$
+declare v_row record; v_created integer:=0;
+begin
+ if not upt_private.automation_enabled('staff_ops_watch',true) then return 0; end if;
+
+ for v_row in
+   select distinct ta.user_id,t.id,t.event_id,t.workplace_id,t.title
+   from public.task_assignments ta
+   join public.tasks t on t.id=ta.task_id
+   join public.profiles p on p.id=ta.user_id and p.approved=true
+   join public.events e on e.id=t.event_id
+   where lower(coalesce(t.status,'')) not in('completed','cancelled')
+     and ta.status in('NOT STARTED','IN PROGRESS')
+     and now() between e.start_at and e.end_at
+     and coalesce(e.status,'')<>'archived'
+     and exists(
+       select 1 from public.shifts s
+       where s.user_id=ta.user_id and s.event_id=t.event_id
+         and s.status<>'cancelled'
+         and coalesce(s.response_status,'pending')<>'declined'
+         and (t.workplace_id is null or s.workplace_id=t.workplace_id)
+     )
+ loop
+   if upt_private.emit_automation_notification(
+     'staff_ops_watch','own-task:'||v_row.id::text,v_row.user_id,
+     'Je hebt een open taak',coalesce(nullif(v_row.title,''),'Bekijk je open taak.'),
+     '/tasks?event='||v_row.event_id::text,
+     'staff_ops_watch',
+     jsonb_build_object('type','own-task','eventId',v_row.event_id,'workplaceId',v_row.workplace_id,'taskId',v_row.id)
+   ) then v_created:=v_created+1; end if;
+ end loop;
+
+ for v_row in
+   select distinct s.user_id,s.id as shift_id,s.event_id,s.workplace_id,b.id as briefing_id
+   from public.shifts s
+   join public.profiles p on p.id=s.user_id and p.approved=true
+   join public.events e on e.id=s.event_id and coalesce(e.status,'')<>'archived'
+   join public.briefings b on b.event_id=s.event_id
+     and b.required=true and (b.workplace_id is null or b.workplace_id=s.workplace_id)
+   where s.status<>'cancelled'
+     and coalesce(s.response_status,'pending')<>'declined'
+     and s.scheduled_start>now() and s.scheduled_start<=now()+interval '2 hours'
+     and not exists(
+       select 1 from public.briefing_acknowledgements ba
+       where ba.briefing_id=b.id and ba.user_id=s.user_id and ba.version=b.version
+     )
+ loop
+   if upt_private.emit_automation_notification(
+     'staff_ops_watch','briefing:'||v_row.shift_id::text||':'||v_row.briefing_id::text,v_row.user_id,
+     'Briefing nog bevestigen','Lees en bevestig je verplichte briefing vóór je shift.',
+     '/briefings?event='||v_row.event_id::text,
+     'staff_ops_watch',
+     jsonb_build_object('type','briefing','eventId',v_row.event_id,'workplaceId',v_row.workplace_id,'shiftId',v_row.shift_id,'briefingId',v_row.briefing_id)
+   ) then v_created:=v_created+1; end if;
+ end loop;
+
+ return v_created;
+end;
+$$;
+
+revoke all on function upt_private.refresh_staff_operational_automations() from public,anon,authenticated;

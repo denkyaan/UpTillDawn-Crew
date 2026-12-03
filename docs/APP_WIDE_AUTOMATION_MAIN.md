@@ -50,3 +50,25 @@ die kloof door de juiste trigger alleen toe te voegen als deze ontbreekt.
 Een afwijkende bestaande trigger wordt niet overschreven. De test start
 zonder trigger, voert dezelfde migratie tweemaal uit en bewijst één melding
 voor de bevoegde ontvanger na indiening, zonder goedkeuring uit te voeren.
+
+
+## Testmoment en opruiming
+
+Tijdens de aanpassingen blijft deze PR een concept. Alleen de bestaande
+snelle CI draait: bronnen, lint, typen, unit- en contracttests, één lokale
+build en de kleine geïsoleerde PostgreSQL-fixtures. De uitgebreide job start
+pas bij **Ready for review** op dezelfde PR, na geslaagde snelle CI, en gebruikt
+de wegwerpdatabase en synthetische accounts. Hij publiceert niets en gebruikt
+geen echte provider. Pas bij een groene eindtest voor de ongewijzigde kandidaat
+is er sprake van gereedheid voor Main-uitrol. Productie staat los van deze PR.
+
+Opgeruimd: de tweede uitvoering van de shellsyntax-test in de lange job.
+Dezelfde test draait al in de verplichte snelle job waarop de lange job wacht.
+De unit- en SQL-tests die via patronen worden ingeladen, handmatige
+diagnostiek, en unieke controles voor rollen, QR en offline blijven behouden.
+
+De bestaande herinneringsstroom wacht op e-mailbevestiging vóór het
+Admin-verzoek, en onthoudt geen afleverpogingen naar geblokkeerde of
+niet-goedgekeurde ontvangers. Een voltooid taaklid of iemand die zijn shift
+afwees krijgt geen nieuw open-taaksignaal. Herhaling blijft veilig; deze
+aanpassing bevestigt geen accounts en sluit geen taken of incidenten.

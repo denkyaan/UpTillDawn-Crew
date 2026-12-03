@@ -20,8 +20,8 @@ test("production-shaped build is isolated, dry-run only, and does not rebuild Ma
  assert.match(standalone,/VITE_SUPABASE_ANON_KEY: sb_publishable_loopback_rehearsal_only/)
  assert.match(fast,/VITE_MIGRATION_ALLOW_WRITES: 'false'/)
  assert.ok(isolated.split('\n    steps:')[0].includes("github.event.pull_request.head.repo.full_name == github.repository"), 'writable test must be restricted to same-repository pull requests')
- assert.ok(standalone.includes("UPT_LOCAL_WRITABLE_MAIN_QA: ${{ (github.head_ref == 'migration/phase-2-3-writable-main-readiness' || github.head_ref == 'migration/phase-2-3-post-cutover-main-audit') && '1' || '0' }}"))
- assert.ok(standalone.includes("VITE_MIGRATION_ALLOW_WRITES: ${{ (github.head_ref == 'migration/phase-2-3-writable-main-readiness' || github.head_ref == 'migration/phase-2-3-post-cutover-main-audit') && 'true' || 'false' }}"), 'write flag must default to false outside the disposable fixture')
+ assert.ok(standalone.includes("UPT_LOCAL_WRITABLE_MAIN_QA: ${{ (github.head_ref == 'migration/phase-2-3-writable-main-readiness' || github.head_ref == 'migration/phase-2-3-post-cutover-main-audit' || github.head_ref == 'automation/main-cross-portal') && '1' || '0' }}"))
+ assert.ok(standalone.includes("VITE_MIGRATION_ALLOW_WRITES: ${{ (github.head_ref == 'migration/phase-2-3-writable-main-readiness' || github.head_ref == 'migration/phase-2-3-post-cutover-main-audit' || github.head_ref == 'automation/main-cross-portal') && 'true' || 'false' }}"), 'write flag must default to false outside the disposable fixture')
  assert.match(standalone,/npm exec -- vite build/)
  assert.match(standalone,/node modern\/tests\/qa-local-standalone-browser\.mjs/)
  assert.match(isolated,/github.event_name == 'pull_request' && startsWith\(github.head_ref, 'migration\/phase-2-3-'\)/)
@@ -34,4 +34,16 @@ test("production-shaped build is isolated, dry-run only, and does not rebuild Ma
  assert.ok(script.includes("rmSync(out,{recursive:true,force:true})"))
  assert.ok(read("modern/tests/browser-smoke.mjs").includes('route.abort("blockedbyclient")'))
  assert.equal(JSON.parse(read("modern/package.json")).scripts["worker:production-rehearsal"],"node scripts/production-build-rehearsal.mjs")
+})
+
+test("the app-wide draft receives fast CI but only the ready candidate gets disposable acceptance",()=>{
+ const ci=read(".github/workflows/fast-change-validation.yml")
+ assert.match(ci,/types: \[opened, synchronize, reopened, ready_for_review\]/)
+ const acceptance=ci.split("\n  phase-two-three-local-acceptance:\n")[1]?.split("\n    steps:")[0]
+ assert.ok(acceptance)
+ assert.match(acceptance,/github\.event_name == 'pull_request' && github\.head_ref == 'automation\/main-cross-portal' && github\.event\.pull_request\.draft == false/)
+ assert.match(acceptance,/&& github\.event\.pull_request\.head\.repo\.full_name == github\.repository/)
+ const fast=ci.split("\n  fast:\n")[1]?.split("\n  phase-two-three-local-acceptance:\n")[0]
+ assert.match(fast,/qa-app-wide-automation\.mjs/)
+ assert.doesNotMatch(fast,/github\.event\.pull_request\.draft/)
 })

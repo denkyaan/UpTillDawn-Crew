@@ -84,6 +84,28 @@ async function assertAllowed(page,path,validPaths=[path]){
  // A rendered heading distinguishes the real page from a transient authenticated
  // shell. A long-lived skeleton is a legitimate failed acceptance test.
  // Channel chat uses a composer, not an h1; empty chat uses a heading.
+ if(published){
+  // Wait on the actual protected-page outcome. A fixed shell, hidden first
+  // heading, React skeleton and login redirects are not successful pages.
+  await page.waitForFunction(({allowed,route})=>{
+   const visible=node=>node instanceof HTMLElement&&node.getClientRects().length>0
+    &&getComputedStyle(node).visibility!=='hidden'
+   if(!allowed.includes(location.pathname))return false
+   const shell=[...document.querySelectorAll('[data-app-shell-ready="true"]')].find(visible)
+   if(!shell||shell.querySelector('[data-route-loading="true"],[data-app-error="true"]'))return false
+   const actual=location.pathname
+   const selectors=actual==='/chat'?'section textarea,section h1,main h1'
+    :actual==='/tasks'?'[data-staff-tasks-hydrated="true"]'
+    :actual==='/portals/administration'?'[data-administration-overview-ready="true"] h1'
+    :'main h1,main h2,main [role="heading"]'
+   if(![...shell.querySelectorAll(selectors)].some(visible))return false
+   if(route==='/portals/administration'){
+    const rows=[...shell.querySelectorAll('[data-administration-overview-ready="true"] [data-administration-priority]')]
+    if(rows.length!==7||rows.some(row=>!visible(row)))return false
+   }
+   return true
+  },{allowed:validPaths,route:path},{timeout:12000})
+ }else{
  const ready=path==='/chat'?'section textarea, section h1'
   :path==='/portals/administration'?'[data-administration-overview-ready="true"] h1'
   :'h1,main h2'
@@ -102,6 +124,7 @@ async function assertAllowed(page,path,validPaths=[path]){
   const actions=page.locator('[data-administration-overview-ready="true"] [data-administration-priority]')
   await actions.first().waitFor({state:'visible',timeout:30000})
   assert.equal(await actions.count(),7,'Administration work pulse lacks its seven canonical actions')
+ }
  }
  const actual=new URL(page.url()).pathname
  assert.ok(validPaths.includes(actual),'Unexpected portal redirect: '+path+' → '+actual)

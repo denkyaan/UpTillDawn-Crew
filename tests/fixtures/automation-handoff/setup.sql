@@ -30,3 +30,21 @@ create table public.upt_audit_logs(actor_id uuid,action text,entity_type text,en
 create table public.portal_role_assignments(user_id uuid,portal text,role text,approved boolean,revoked_at timestamptz);
 create table public.crew_notifications(user_id uuid,title text,body text,link text,kind text);
 create table public.timesheets(id uuid primary key,event_id uuid,status text);
+
+-- Private scheduler and reminder prerequisites for the disposable regression.
+create schema upt_private;
+create table auth.users(id uuid primary key, created_at timestamptz, email_confirmed_at timestamptz);
+create table public.automation_rules(automation_key text primary key, enabled boolean, last_run_at timestamptz);
+create table upt_private.automation_deliveries(id uuid primary key default gen_random_uuid(),
+ automation_key text not null, dedupe_key text not null, user_id uuid not null, context jsonb,
+ unique(automation_key,dedupe_key,user_id));
+create function upt_private.automation_enabled(p_key text,p_default boolean)
+returns boolean language sql stable as $$
+ select coalesce((select enabled from public.automation_rules where automation_key=p_key),p_default)
+$$;
+create function upt_private.automation_int(text,text,integer)
+returns integer language sql stable as $$ select $3 $$;
+create table public.tasks(id uuid primary key,event_id uuid,workplace_id uuid,title text,status text);
+create table public.task_assignments(id uuid primary key,task_id uuid,user_id uuid,status text);
+create table public.briefings(id uuid primary key,event_id uuid,workplace_id uuid,required boolean,version int);
+create table public.briefing_acknowledgements(briefing_id uuid,user_id uuid,version int);
