@@ -355,7 +355,8 @@ begin
       join public.tasks t on t.id=ta.task_id
       join public.shifts s on s.user_id=ta.user_id and s.event_id=t.event_id
         and (t.workplace_id is null or s.workplace_id=t.workplace_id)
-      where ta.status<>'COMPLETED'
+      where ta.status in('NOT STARTED','IN PROGRESS')
+        and not t.promotion_only
         and s.status<>'cancelled'
         and coalesce(s.response_status,'pending')<>'declined'
         and s.scheduled_start>now()
@@ -396,6 +397,7 @@ begin
    join public.profiles p on p.id=ta.user_id and p.approved=true
    join public.events e on e.id=t.event_id
    where lower(coalesce(t.status,'')) not in('completed','cancelled')
+     and not t.promotion_only
      and ta.status in('NOT STARTED','IN PROGRESS')
      and now() between e.start_at and e.end_at
      and coalesce(e.status,'')<>'archived'
@@ -445,3 +447,131 @@ end;
 $$;
 
 revoke all on function upt_private.refresh_staff_operational_automations() from public,anon,authenticated;
+
+-- Recheck existing workplace access at reminder delivery, not only creation.
+create or replace function upt_private.refresh_responsible_operational_automations()
+returns integer
+language plpgsql
+security definer
+set search_path='pg_catalog','public','upt_private'
+as $$
+declare
+ v_row record;
+ v_lead record;
+ v_created integer:=0;
+begin
+ if not upt_private.automation_enabled('responsible_ops_watch',true) then return 0; end if;
+
+ for v_row in
+   select
+     i.id,
+     i.event_id,
+     i.workplace_id,
+     coalesce(nullif(i.message,''),nullif(i.description,''),'Open incident') as incident_text
+   from public.incidents i
+   join public.events e on e.id=i.event_id
+   where i.resolved_at is null
+     and lower(coalesce(i.status,''))<>'resolved'
+     and coalesce(e.status,'')<>'archived'
+     and now() between e.start_at and e.end_at
+     and i.workplace_id is not null
+ loop
+   for v_lead in
+     select distinct ra.user_id
+     from public.responsible_assignments ra
+     join public.profiles p on p.id=ra.user_id and p.approved=true
+     where ra.event_id=v_row.event_id and ra.workplace_id=v_row.workplace_id
+       and public.upt_is_responsible(ra.event_id,ra.workplace_id,ra.user_id)
+   loop
+     if upt_private.emit_automation_notification(
+       'responsible_ops_watch','incident:'||v_row.id::text,v_lead.user_id,
+       'Open incident op jouw werkplek',v_row.incident_text,
+       '/incidents?event='||v_row.event_id::text||'&workplace='||v_row.workplace_id::text,
+       'responsible_ops_watch',
+       jsonb_build_object('type','incident','eventId',v_row.event_id,'workplaceId',v_row.workplace_id,'incidentId',v_row.id)
+     ) then v_created:=v_created+1; end if;
+   end loop;
+ end loop;
+
+ for v_row in
+   select t.id,t.event_id,t.workplace_id,t.title
+   from public.tasks t
+   join public.events e on e.id=t.event_id
+   where t.workplace_id is not null
+     and lower(coalesce(t.status,'')) not in('completed','cancelled')
+     and coalesce(e.status,'')<>'archived'
+     and now() between e.start_at and e.end_at
+ loop
+   for v_lead in
+     select distinct ra.user_id
+     from public.responsible_assignments ra
+     join public.profiles p on p.id=ra.user_id and p.approved=true
+     where ra.event_id=v_row.event_id and ra.workplace_id=v_row.workplace_id
+       and public.upt_is_responsible(ra.event_id,ra.workplace_id,ra.user_id)
+   loop
+     if upt_private.emit_automation_notification(
+       'responsible_ops_watch','task-open:'||v_row.id::text,v_lead.user_id,
+       'Taak vraagt opvolging',coalesce(nullif(v_row.title,''),'Een open taak op jouw werkplek vraagt opvolging.'),
+       '/tasks?event='||v_row.event_id::text||'&workplace='||v_row.workplace_id::text,
+       'responsible_ops_watch',
+       jsonb_build_object('type','task-open','eventId',v_row.event_id,'workplaceId',v_row.workplace_id,'taskId',v_row.id)
+     ) then v_created:=v_created+1; end if;
+   end loop;
+ end loop;
+
+ for v_row in
+   select h.id,h.event_id,h.workplace_id,h.incoming_responsible_id
+   from upt_private.shift_handovers h
+   join public.events e on e.id=h.event_id
+   join public.profiles p on p.id=h.incoming_responsible_id and p.approved=true
+   where h.status='ready' and h.incoming_responsible_id is not null
+     and h.ready_at<=now()-interval '10 minutes'
+     and coalesce(e.status,'')<>'archived'
+     and public.upt_is_responsible(h.event_id,h.workplace_id,h.incoming_responsible_id)
+ loop
+   if upt_private.emit_automation_notification(
+     'responsible_ops_watch','handover-ready:'||v_row.id::text,v_row.incoming_responsible_id,
+     'Werkplekoverdracht wacht op jou','Een klaargezette overdracht wacht nog op jouw acceptatie.',
+     '/operations','responsible_ops_watch',
+     jsonb_build_object('type','handover','eventId',v_row.event_id,'workplaceId',v_row.workplace_id,'handoverId',v_row.id)
+   ) then v_created:=v_created+1; end if;
+ end loop;
+
+ return v_created;
+end;
+$$;
+
+revoke all on function upt_private.refresh_responsible_operational_automations() from public,anon,authenticated;
+
+
+-- Existing deadline schedule and dedupe key stay unchanged.
+create or replace function upt_administration_private.run_deadline_notifications()
+returns integer language plpgsql security definer set search_path='' as $$
+declare v_count integer:=0;v_row record;v_locale text;
+begin
+ begin
+  for v_row in
+   insert into public.admin_obligation_notifications(obligation_id,user_id,due_at)
+   select o.id,p.id,o.due_at from public.admin_operational_obligations o cross join public.profiles p
+   where o.status not in ('completed','cancelled') and o.due_at<=now() and p.approved and not coalesce(p.account_blocked,false)
+    and not exists(select 1 from public.admin_obligation_notifications n where n.obligation_id=o.id and n.user_id=p.id and n.due_at=o.due_at)
+    and (p.role='admin' or exists(select 1 from public.portal_role_assignments a where a.user_id=p.id and a.portal='administration' and a.role='administrative_staff' and a.approved and a.revoked_at is null))
+   order by o.due_at,o.id,p.id limit 500
+   on conflict do nothing returning obligation_id,user_id
+  loop
+   select locale into v_locale from public.push_subscriptions where user_id=v_row.user_id order by updated_at desc limit 1;
+   insert into public.crew_notifications(user_id,title,body,link,kind)
+   select v_row.user_id,
+    case v_locale when 'fr' then 'Échéance administrative' when 'en' then 'Administration deadline' when 'de' then 'Verwaltungsfrist' else 'Administratieve deadline' end,
+    o.title,'/portals/administration/modules/'||o.kind||'?case='||o.id::text||'#administration-work-queue','administration_deadline'
+   from public.admin_operational_obligations o where o.id=v_row.obligation_id;
+   v_count:=v_count+1;
+  end loop;
+  if v_count>0 then insert into public.admin_automation_runs(delivered) values(v_count);end if;
+ exception when others then
+  insert into public.admin_automation_runs(error_code) values(sqlstate);
+  return -1;
+ end;
+ return v_count;
+end $$;
+revoke all on function upt_administration_private.run_deadline_notifications() from public,anon,authenticated;

@@ -72,3 +72,10 @@ Admin-verzoek, en onthoudt geen afleverpogingen naar geblokkeerde of
 niet-goedgekeurde ontvangers. Een voltooid taaklid of iemand die zijn shift
 afwees krijgt geen nieuw open-taaksignaal. Herhaling blijft veilig; deze
 aanpassing bevestigt geen accounts en sluit geen taken of incidenten.
+
+Verantwoordelijke meldingen controleren opnieuw of iemand de toegewezen
+werkplek nog mag beheren en negeren gearchiveerde events. Promotietaken blijven
+in Promotie: de gewone personeelsplanner verstuurt daarvoor geen dubbel
+bericht. Deadlineberichten voor logistiek, vergunningen en taken openen het
+juiste dossier in de bestaande werkvoorraad, ook als het dossier verderop in
+de lijst staat. Geen goedkeuring, acceptatie of betaling wordt geautomatiseerd.

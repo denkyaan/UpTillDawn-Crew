@@ -44,7 +44,20 @@ returns boolean language sql stable as $$
 $$;
 create function upt_private.automation_int(text,text,integer)
 returns integer language sql stable as $$ select $3 $$;
-create table public.tasks(id uuid primary key,event_id uuid,workplace_id uuid,title text,status text);
+create table public.tasks(id uuid primary key,event_id uuid,workplace_id uuid,title text,status text,promotion_only boolean not null default false);
 create table public.task_assignments(id uuid primary key,task_id uuid,user_id uuid,status text);
 create table public.briefings(id uuid primary key,event_id uuid,workplace_id uuid,required boolean,version int);
 create table public.briefing_acknowledgements(briefing_id uuid,user_id uuid,version int);
+
+-- Isolated workplace and administrative scheduling contract.
+create table public.responsible_assignments(event_id uuid,workplace_id uuid,user_id uuid);
+create function public.upt_is_responsible(uuid,uuid,uuid) returns boolean language sql stable as $$
+ select exists(select 1 from public.responsible_assignments where event_id=$1 and workplace_id=$2 and user_id=$3)
+$$;
+create table public.incidents(id uuid,event_id uuid,workplace_id uuid,message text,description text,status text,resolved_at timestamptz);
+create table upt_private.shift_handovers(id uuid,event_id uuid,workplace_id uuid,incoming_responsible_id uuid,status text,ready_at timestamptz);
+create schema upt_administration_private;
+create table public.admin_operational_obligations(id uuid primary key,kind text,title text,due_at timestamptz,status text);
+create table public.admin_obligation_notifications(obligation_id uuid,user_id uuid,due_at timestamptz,primary key(obligation_id,user_id,due_at));
+create table public.admin_automation_runs(delivered int,error_code text);
+create table public.push_subscriptions(user_id uuid,locale text,updated_at timestamptz);

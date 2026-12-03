@@ -16,7 +16,7 @@ insert into auth.users values
  ('00000000-0000-4000-8000-000000000003',now()-interval '1 day',null),
  ('00000000-0000-4000-8000-000000000008',now()-interval '1 day',now());
 insert into public.events values ('00000000-0000-4000-8000-000000000010','active',now()-interval '1 hour',now()+interval '1 hour');
-insert into public.tasks values ('00000000-0000-4000-8000-000000000011','00000000-0000-4000-8000-000000000010',null,'Assigned task','active');
+insert into public.tasks(id,event_id,workplace_id,title,status) values ('00000000-0000-4000-8000-000000000011','00000000-0000-4000-8000-000000000010',null,'Assigned task','active');
 insert into public.shifts(id,event_id,user_id,status,response_status,scheduled_start,scheduled_end)
 select gen_random_uuid(),'00000000-0000-4000-8000-000000000010',id,'planned',
  case when full_name='Declined' then 'declined' else 'accepted' end,now()-interval '1 hour',now()+interval '1 hour'
@@ -25,6 +25,9 @@ insert into public.task_assignments
 select gen_random_uuid(),'00000000-0000-4000-8000-000000000011',id,
  case when full_name='Completed' then 'COMPLETED' else 'NOT STARTED' end
 from public.profiles where full_name in ('Blocked','Active','Declined','Completed');
+insert into public.tasks(id,event_id,title,status,promotion_only)
+ values('00000000-0000-4000-8000-000000000013','00000000-0000-4000-8000-000000000010','Promotion portal task','active',true);
+insert into public.task_assignments values(gen_random_uuid(),'00000000-0000-4000-8000-000000000013','00000000-0000-4000-8000-000000000005','NOT STARTED');
 do $check$
 begin
  if upt_private.refresh_admin_workflow_automations()<>1 then raise exception 'verified pending intake mismatch'; end if;
@@ -39,6 +42,38 @@ begin
  if upt_private.refresh_staff_operational_automations()<>0 then raise exception 'duplicate Staff reminder'; end if;
  if (select count(*) from upt_private.automation_deliveries)<>2 then raise exception 'ineligible recipient consumed dedupe'; end if;
  if (select count(*) from public.profiles where approved=false)<>3 then raise exception 'automation changed approval'; end if;
+end;
+$check$;
+-- A stale assignee's ready handover must not consume the delivery key.
+update public.automation_rules set enabled=false where automation_key='staff_ops_watch';
+insert into public.responsible_assignments values
+ ('00000000-0000-4000-8000-000000000010','00000000-0000-4000-8000-000000000012','00000000-0000-4000-8000-000000000005');
+insert into upt_private.shift_handovers values
+ ('00000000-0000-4000-8000-000000000021','00000000-0000-4000-8000-000000000010','00000000-0000-4000-8000-000000000012','00000000-0000-4000-8000-000000000005','ready',now()-interval '30 minutes'),
+ ('00000000-0000-4000-8000-000000000022','00000000-0000-4000-8000-000000000010','00000000-0000-4000-8000-000000000012','00000000-0000-4000-8000-000000000006','ready',now()-interval '30 minutes');
+insert into public.portal_role_assignments values
+ ('00000000-0000-4000-8000-000000000005','administration','administrative_staff',true,null),
+ ('00000000-0000-4000-8000-000000000006','administration','administrative_staff',true,now()),
+ ('00000000-0000-4000-8000-000000000004','administration','administrative_staff',true,null);
+insert into public.admin_operational_obligations values
+ ('00000000-0000-4000-8000-000000000031','permits','Overdue permit',now()-interval '1 hour','open'),
+ ('00000000-0000-4000-8000-000000000032','permits','Completed permit',now()-interval '1 hour','completed'),
+ ('00000000-0000-4000-8000-000000000033','permits','Future permit',now()+interval '1 hour','open');
+do $check$
+begin
+ if upt_private.refresh_responsible_operational_automations()<>1 then raise exception 'handover access mismatch'; end if;
+ if not exists (select 1 from upt_private.automation_deliveries where dedupe_key='handover-ready:00000000-0000-4000-8000-000000000021'
+   and user_id='00000000-0000-4000-8000-000000000005') then raise exception 'wrong responsible handover recipient'; end if;
+ if upt_private.refresh_responsible_operational_automations()<>0 then raise exception 'duplicate handover notice'; end if;
+ if upt_administration_private.run_deadline_notifications()<>1 then raise exception 'administrative deadline recipient mismatch'; end if;
+ if not exists (select 1 from public.crew_notifications where kind='administration_deadline'
+   and user_id='00000000-0000-4000-8000-000000000005'
+   and link='/portals/administration/modules/permits?case=00000000-0000-4000-8000-000000000031#administration-work-queue') then
+   raise exception 'administrative deadline did not link to the exact case';
+ end if;
+ if upt_administration_private.run_deadline_notifications()<>0 then raise exception 'duplicate deadline'; end if;
+ if not exists(select 1 from public.admin_operational_obligations where id='00000000-0000-4000-8000-000000000031' and status='open')
+  or (select count(*) from upt_private.shift_handovers where status='ready')<>2 then raise exception 'automation changed manual workflow status'; end if;
 end;
 $check$;
 rollback;
