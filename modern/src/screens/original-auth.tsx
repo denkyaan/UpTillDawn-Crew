@@ -66,6 +66,6 @@ export default function OriginalAuth(){
   return()=>{document.body.classList.remove("font-sans","antialiased")}
  },[])
  return <ThemeProvider attribute="class" defaultTheme="dark" enableSystem disableTransitionOnChange>
-  {hasExactAuthStyles(pathname)?<ExactAuthStyles pathname={pathname}/>:<FallbackAuthStyles/>}<AuthLayout>{screen}</AuthLayout><LocaleSync clientRendered/>
+  {hasExactAuthStyles(pathname)?<ExactAuthStyles pathname={pathname}/>:<FallbackAuthStyles/>}{pathname==="/auth/reset-password"?screen:<AuthLayout>{screen}</AuthLayout>}<LocaleSync clientRendered/>
  </ThemeProvider>
 }

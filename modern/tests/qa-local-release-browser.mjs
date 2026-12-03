@@ -505,9 +505,12 @@ async function compareAnonymousEntry(a,b,flow,language,device){
  try{
   await Promise.all(captures.map(async({origin,page})=>{
    const r=await limit('PUBLIC_ENTRY_NAVIGATION',()=>page.goto(origin+flow.path,{waitUntil:'domcontentloaded',timeout:15000}),16000)
-   if(!r||r.status()>=400)throw Error('UNEXPECTED_ROUTE_PUBLIC_ENTRY_HTTP_'+r?.status())
-   await limit('PUBLIC_ENTRY_DESTINATION',()=>page.waitForURL(u=>samePublicEntryDestination(u,origin,flow.destination),{timeout:8000}),9000)
-   await limit('PUBLIC_ENTRY_READY',()=>page.waitForFunction(readyAnonymousEntry,null,{timeout:10000,polling:150}),11000)
+   const side=origin===source?'SOURCE':'CANDIDATE'
+   if(!r||r.status()>=400)throw Error('UNEXPECTED_ROUTE_PUBLIC_ENTRY_HTTP_'+side+'_'+r?.status())
+   try{await limit('PUBLIC_ENTRY_DESTINATION',()=>page.waitForURL(u=>samePublicEntryDestination(u,origin,flow.destination),{timeout:8000}),9000)}
+   catch(error){if(error?.name==='TimeoutError')throw Error('UNEXPECTED_ROUTE_PUBLIC_ENTRY_DESTINATION_'+side);throw error}
+   try{await limit('PUBLIC_ENTRY_READY',()=>page.waitForFunction(readyAnonymousEntry,null,{timeout:10000,polling:150}),11000)}
+   catch(error){if(error?.name==='TimeoutError')throw Error('MISSING_CONTROL_PUBLIC_ENTRY_READY_'+side);throw error}
   }))
   const fingerprint=page=>limit('PUBLIC_ENTRY_FINGERPRINT',()=>page.evaluate(anonymousEntryFingerprint),4000)
   let pair=await Promise.all([fingerprint(a),fingerprint(b)])

@@ -13,7 +13,11 @@ test('anonymous public parity has sixteen exact display-only fixtures and no ext
   if(code)assert.equal(code,'local-display-only')
  }
  assert.equal(publicEntryCases.find(r=>r.id==='pending-anonymous').destination,'/login')
- assert.equal(publicEntryCases.find(r=>r.id==='maker-anonymous').destination,'/login/admin')
+ const sourceMiddleware=readFileSync('lib/supabase/middleware.ts','utf8')
+ assert.match(sourceMiddleware,/if \(!hasSessionCookie\) \{/)
+ assert.match(sourceMiddleware,/login\.pathname = '\/login'\s+login\.search = ''/)
+ const anonymousProtected=['maker-anonymous','god-login-alias','god-setup-alias','qr-anonymous','qr-link-anonymous']
+ for(const id of anonymousProtected)assert.equal(publicEntryCases.find(r=>r.id===id).destination,'/login')
 })
 test('real redirect parity requires exact original path and all query values on the same origin',()=>{
  assert.ok(samePublicEntryDestination(local+'/login?next=%2Fqr',local,'/login?next=/qr'))
@@ -31,4 +35,11 @@ test('opt-in public coverage accounts for every device and language and only nav
  const region=script.slice(script.indexOf('async function compareAnonymousEntry'),script.indexOf('const started=performance.now()\nlet poolResult=null'))
  assert.match(region,/page\.goto\(origin\+flow\.path/)
  assert.doesNotMatch(region,/\.submit\(|\.click\(|\.post\(/)
+})
+
+test('candidate keeps the original early anonymous redirect and root-only reset layout',()=>{
+ const candidate=readFileSync('modern/src/screens/original-application.tsx','utf8')
+ const auth=readFileSync('modern/src/screens/original-auth.tsx','utf8')
+ assert.match(candidate,/if\(auth.loading\)return <Loading\/>[\s\S]*?if\(!auth.user&&[\s\S]*?matchPath\('\/q\/:code',location.pathname\)\)\)return <Navigate to="\/login" replace\/>/)
+ assert.match(auth,/pathname==="\/auth\/reset-password"\?screen:<AuthLayout>\{screen\}<\/AuthLayout>/)
 })

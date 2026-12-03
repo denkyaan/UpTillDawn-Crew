@@ -1,6 +1,6 @@
 import {originalSearchParams} from '../compat/search-params'
 import {Component,Suspense,lazy,startTransition,useEffect,useMemo,useState,type ReactNode,type ComponentType} from 'react'
-import {Navigate,Route,Routes,useLocation,useParams} from 'react-router-dom'
+import {Navigate,Route,Routes,matchPath,useLocation,useParams} from 'react-router-dom'
 import {ThemeProvider} from 'next-themes'
 import {AuthProvider,useAuth} from 'main-source/lib/providers.tsx'
 import {AdminSelectionProvider} from 'main-source/lib/admin-selection-context.tsx'
@@ -52,6 +52,11 @@ function AuthenticatedRoutes(){
   return <Route key={path} path={path} element={node}/>
  })}<Route path="*" element={<AppLayout><NotFound/></AppLayout>}/></Routes>,[requestKey])
  if(auth.loading)return <Loading/>
+ // The original proxy redirects these protected entry URLs to /login and
+ // clears the query before a page runs for an anonymous visitor. Once a
+ // session exists, keep the page's original signed QR and Maker checks.
+ if(!auth.user&&(['/maker-mode','/god-mode','/god-mode/login','/god-mode/setup','/qr'].includes(location.pathname)||
+    matchPath('/q/:code',location.pathname)))return <Navigate to="/login" replace/>
  // The original /shifts source is an authenticated alias of /workplaces.
  // Resolve it at the router boundary BEFORE the asynchronous Next-source
  // AppLayout/Page Suspense wrappers. Redirecting only the nested route
@@ -67,8 +72,7 @@ function AuthenticatedRoutes(){
   return <Navigate to="/admin" replace/>
  if(auth.user&&location.pathname==='/portals/administration/overview')
   return <Navigate to="/portals/administration" replace/>
- // Each original layout/page owns its exact login, approval and Owner
- // redirect. A generic outer redirect would change QR and Maker entry flows.
+ // Signed and remaining routes retain their original per-page auth checks.
  const original=<OriginalRequest key={identityKey} revision={requestKey}><Boundary key={identityKey} revision={requestKey} reset={()=>setRevision(n=>n+1)}><Suspense fallback={<Loading/>}>{content}</Suspense></Boundary></OriginalRequest>
  // Original /incidents redirects non-admin users without a current shift or
  // work context to /events. Like /shifts, this redirect must resolve before

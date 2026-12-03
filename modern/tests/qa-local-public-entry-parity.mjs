@@ -12,11 +12,11 @@ export const publicEntryCases=Object.freeze([
  {id:'disabled-info',path:'/disabled'},
  {id:'access-denial-info',path:'/unauthorized'},
  {id:'pending-anonymous',path:'/pending-approval',destination:'/login'},
- {id:'maker-anonymous',path:'/maker-mode',destination:'/login/admin'},
- {id:'god-login-alias',path:'/god-mode/login',destination:'/login/admin'},
- {id:'god-setup-alias',path:'/god-mode/setup',destination:'/login/admin'},
- {id:'qr-anonymous',path:'/qr',destination:'/login?next=/qr'},
- {id:'qr-link-anonymous',path:'/q/qa-public-fixture',destination:'/login?next=/q/qa-public-fixture'}
+ {id:'maker-anonymous',path:'/maker-mode',destination:'/login'},
+ {id:'god-login-alias',path:'/god-mode/login',destination:'/login'},
+ {id:'god-setup-alias',path:'/god-mode/setup',destination:'/login'},
+ {id:'qr-anonymous',path:'/qr',destination:'/login'},
+ {id:'qr-link-anonymous',path:'/q/qa-public-fixture',destination:'/login'}
 ].map(e=>Object.freeze({...e,destination:e.destination??e.path})))
 const evaluatedURL=(origin,path)=>new URL(path,origin)
 export function samePublicEntryDestination(received,origin,path){
@@ -39,7 +39,7 @@ export function anonymousEntryFingerprint(){
   autoComplete:e.getAttribute('autocomplete'),placeholder:e.getAttribute('placeholder')})
  const appearance=e=>{const r=e.getBoundingClientRect(),s=getComputedStyle(e);const round=n=>Math.round(n/2)*2
   return {x:round(r.x),y:round(r.y),width:round(r.width),height:round(r.height),color:s.color,font:s.fontSize}}
- return {language:document.documentElement.lang.split('-')[0],title:document.title,
+ return {language:document.documentElement.lang.split('-')[0],title:document.title,authLayout:!!document.querySelector('.auth-layout'),
   headings:list('h1,h2',label),actions:list('a[href],button,input:not([type=hidden]),select',control),
   appearance:list('h1,h2,input:not([type=hidden])',appearance),
   horizontalOverflow:document.documentElement.scrollWidth-document.documentElement.clientWidth>4}
