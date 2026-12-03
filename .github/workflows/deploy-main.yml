@@ -1,9 +1,6 @@
 name: Deploy main
 
 on:
-  push:
-    branches: [main]
-    paths: [modern/main-standalone.enabled]
   workflow_run:
     workflows: ["CI main"]
     types: [completed]
@@ -61,16 +58,15 @@ jobs:
     needs: [validate-trigger]
     if: >-
       ${{ !cancelled() && github.repository == 'denkyaan/UpTillDawn-Crew' &&
-          github.ref == 'refs/heads/main' &&
-          ((github.event_name == 'push' && startsWith(github.event.head_commit.message, '[main-cutover-47175673712]')) ||
-           (github.event_name == 'workflow_run' && needs.validate-trigger.outputs.standalone_eligible == 'true')) }}
+          github.ref == 'refs/heads/main' && github.event_name == 'workflow_run' &&
+          needs.validate-trigger.outputs.standalone_eligible == 'true' }}
     permissions:
       actions: read
       contents: read
     runs-on: ubuntu-latest
     timeout-minutes: 10
     env:
-      QA_VALIDATED_SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
+      QA_VALIDATED_SHA: ${{ github.event.workflow_run.head_sha }}
       GH_TOKEN: ${{ github.token }}
     steps:
       - name: Checkout the exact release commit
@@ -78,24 +74,6 @@ jobs:
         with:
           ref: ${{ env.QA_VALIDATED_SHA }}
           persist-credentials: false
-      - name: Reuse the already validated Main migration on initial switch
-        if: github.event_name == 'push'
-        shell: bash
-        run: |
-          set -euo pipefail
-          expected=a925d525c817b7240705c90554f932e264a58576
-          run="$(gh api "/repos/$GITHUB_REPOSITORY/actions/runs/47175673712")"
-          jq -e --arg sha "$expected" '.head_sha == $sha and .event == "pull_request" and .conclusion == "success" and .head_branch == "migration/phase-2-3-writable-main-readiness" and .head_repository.full_name == "denkyaan/UpTillDawn-Crew"' <<< "$run" >/dev/null
-          install -m 0600 /dev/null /tmp/main-source-diff
-          git fetch --no-tags --depth=1 origin "$expected"
-          git diff --name-only "$expected" "$QA_VALIDATED_SHA" > /tmp/main-source-diff
-          test -s /tmp/main-source-diff
-          while IFS= read -r path; do
-            case "$path" in
-              .github/workflows/deploy-main.yml|.github/workflows/fast-change-validation.yml|modern/main-standalone.enabled|modern/scripts/publish-main-writable-release.mjs) ;;
-              *) printf '%s\n' 'Refusing to release app source other than the version already validated.' >&2; exit 1 ;;
-            esac
-          done < /tmp/main-source-diff
       - name: Set up Node
         uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
         with:
@@ -1237,6 +1215,11 @@ jobs:
           if [[ "${SOURCE_EVENT}" == push && "${SOURCE_RESULT}" == success && "${SOURCE_BRANCH}" == main && -n "${SOURCE_SHA}" && "${SOURCE_SHA}" == "${current_sha}" ]]; then
             commit_message="$(gh api "/repos/$REPO/commits/main" --jq '.commit.message')"
             IFS= read -r commit_subject <<< "$commit_message"
+            if [[ "$commit_subject" == '[main-cutover-47175673712]' || "$commit_subject" == '[main-cutover-47175673712] '* ]]; then
+              echo 'eligible=false' >> "$GITHUB_OUTPUT"
+              echo 'Initial standalone release was handled by the dedicated publish job; never publish twice.'
+              exit 0
+            fi
             if [[ "$commit_subject" == '[main-private-cloud-acceptance]' || "$commit_subject" == '[main-private-cloud-acceptance] '* ]]; then
               echo 'eligible=false' >> "$GITHUB_OUTPUT"
               echo 'modern_private_draft_eligible=true' >> "$GITHUB_OUTPUT"

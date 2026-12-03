@@ -17,7 +17,7 @@ const alignment=(before,after)=>before.versionId===after.versionId&&before.deplo
 async function publish(){
  const {GITHUB_EVENT_NAME:event,GITHUB_REF:ref,GITHUB_REPOSITORY:repo,QA_VALIDATED_SHA:sha,
   CLOUDFLARE_ACCOUNT_ID:account,CLOUDFLARE_API_TOKEN:token}=process.env
- requireMatch((event==='workflow_run'||event==='workflow_dispatch')&&ref==='refs/heads/main'&&repo==='denkyaan/UpTillDawn-Crew'&&
+ requireMatch((event==='workflow_run'||(event==='push'&&process.env.GITHUB_SHA===sha))&&ref==='refs/heads/main'&&repo==='denkyaan/UpTillDawn-Crew'&&
   /^[a-f0-9]{40}$/.test(sha??'')&&/^[a-f0-9]{32}$/i.test(account??'')&&
   typeof token==='string'&&token.length>15&&!/[\s\x00-\x1f\x7f]/.test(token),'SCOPE')
  function requireCurrentMain(){
