@@ -103,3 +103,21 @@ test('unexpected provider weight normalization fails acceptance and restores own
  assert.equal(x.calls.length,2)
  assert.equal(x.state().id,restored)
 })
+
+test('approved signed reads run only while exact 100/0 is verified and do not weaken restoration',async()=>{
+ const x=fake()
+ const result=await x.run({verifySigned:async (scope)=>{
+  assert.deepEqual(scope,{origin:t.mainOrigin,worker,version:inactive})
+  assert.deepEqual(x.state().versions,pair)
+  return {hostedSignedAccounts:7,distinctSessions:7,sourceRoleFlagsVerified:true,businessWrites:0,productionTouched:false}
+ }})
+ assert.equal(x.state().id,restored)
+ assert.equal(result.signedProof.hostedSignedAccounts,7)
+ assert.equal(result.mainCutoverPerformed,false)
+})
+test('a failed signed read does not leave the rehearsal attached',async()=>{
+ const x=fake()
+ await assert.rejects(x.run({verifySigned:async()=>{throw Error('QA read failed')}}),/QA read failed/)
+ assert.equal(x.calls.length,2)
+ assert.equal(x.state().id,restored)
+})
