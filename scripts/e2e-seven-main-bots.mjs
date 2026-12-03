@@ -7,6 +7,9 @@ import {chromium} from 'playwright'
 import {administrationNavigationGroups,administrationRoute} from '../lib/administration/navigation.ts'
 
 const BASE='https://uptilldawn-main.uptilldawn.workers.dev'
+const published=process.argv.includes('--standalone-readonly')
+const qaDatabase='https://npbjrtiolqperdgljnhi.supabase.co'
+const safeAppPosts=new Set(['/api/auth/portal-login','/api/auth/admin-login','/api/migration/view-data'])
 const configUrl=process.env.E2E_MAIN_QA_BASE_URL
 const password=process.env.E2E_MAIN_QA_PASSWORD
 if(configUrl!==BASE||!password||password.length<24)
@@ -38,9 +41,12 @@ function scrub(error){
 }
 async function recordFailure(page,role,locale,viewport,step,error){
  const name=[role,locale,viewport.width,step].join('-').replace(/[^a-z0-9_-]/gi,'-')
- const screenshot=dir+'/'+name+'.png'
- await page.screenshot({path:screenshot,fullPage:true,timeout:10000}).catch(()=>{})
- const issue={role,locale,viewport:viewport.width,step,description:scrub(error),screenshot}
+ // The canonical live account may see Main records. Do not retain screenshots,
+ // console strings or database error bodies in a public CI artifact.
+ const screenshot=published?undefined:dir+'/'+name+'.png'
+ if(screenshot)await page.screenshot({path:screenshot,fullPage:true,timeout:10000}).catch(()=>{})
+ const issue={role,locale,viewport:viewport.width,step,
+  description:published?(error?.name||'journey failed'):scrub(error),screenshot}
  errors.push(issue)
  console.error('FAIL '+JSON.stringify(issue))
 }
@@ -312,7 +318,17 @@ try{
    // Rotate locales across the independent sessions: all four are exercised,
    // while keeping opt-in Main QA fast and avoiding 56 redundant logins.
    const locale=locales[(index+i)%locales.length]
-   const context=await browser.newContext({locale,viewport,reducedMotion:'reduce'})
+   const context=await browser.newContext({locale,viewport,reducedMotion:'reduce',
+    serviceWorkers:published?'block':undefined})
+   if(published)await context.route('**/*',route=>{
+    const request=route.request()
+    const {origin,pathname}=new URL(request.url())
+    const method=request.method()
+    const read=method==='GET'||method==='HEAD'||method==='OPTIONS'
+    const allowed=(origin===BASE&&(read||method==='POST'&&safeAppPosts.has(pathname)))||
+     (origin===qaDatabase&&read)
+    return allowed?route.continue():route.abort('blockedbyclient')
+   })
    const page=await context.newPage()
    const browserErrors=[]
    page.on('pageerror',error=>browserErrors.push(scrub(error)))
@@ -384,7 +400,7 @@ try{
       mark(role.role,locale,viewport,'allowed',path)
      }catch(error){await recordFailure(page,role.role,locale,viewport,'allow-'+path,error)}
     }
-    if(role.role==='head_admin'||role.role==='administration'){
+    if((role.role==='head_admin'||role.role==='administration')&&!published){
      try{
       await assertAdministrationClickWorkflows(page,role.role,locale,viewport)
      }catch(error){
@@ -408,9 +424,9 @@ try{
 }finally{
  await browser.close()
  const report={
-  run_type:'explicit-main-only-browser-qa',
+  run_type:published?'published-main-readonly':'explicit-main-only-browser-qa',
   target:BASE,
-  scope:'14 separate sessions: 7 operational roles × 2 responsive viewports; locales rotated NL/FR/EN/DE; login, route access/denial plus real Administration category, subtab, event-draft and contract-create navigation (read-only)',
+  scope:published?'14 separate sessions: 7 operational roles × 2 responsive viewports; 4 locales rotated; signed login and protected navigation, no business writes or external integrations':'14 separate sessions: 7 operational roles × 2 responsive viewports; locales rotated NL/FR/EN/DE; login, route access/denial plus real Administration category, subtab, event-draft and contract-create navigation (read-only)',
   roles:roles.map(r=>r.role),locales,viewports,
   passed:results.length,failed:errors.length,results,errors,
   limitations:'Not Maker; not production; creation forms are inspected but never submitted; no actual event, contract, payment, notification, provider or destructive E2E. Login may write expected Supabase sessions and login audit.'
