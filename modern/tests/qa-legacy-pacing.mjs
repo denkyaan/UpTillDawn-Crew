@@ -2,6 +2,13 @@ import {mkdir,readFile,rmdir,writeFile} from 'node:fs/promises'
 import {join} from 'node:path'
 import {setTimeout as delay} from 'node:timers/promises'
 
+// Re-check the shared absolute deadline after every timer wake. Calculating
+// the gap from two separate clock reads can yield a short delay, and Node
+// timers need not wake exactly on the requested wall-clock boundary.
+export async function waitForLegacyNavigation(next,{now=Date.now,pause=delay}={}){
+ for(let remaining=next-now();remaining>0;remaining=next-now())await pause(remaining)
+}
+
 // The overlapping browser lanes share one permit for the legacy Worker.
 // Only primary signed document navigations use the permit; static assets
 // and candidate pages are not queued behind it.
@@ -24,7 +31,7 @@ export async function pacedLegacyRead(action,{directory=process.env.MAIN_QA_LEGA
    next=Number(await readFile(ledger,'utf8'))
    if(!Number.isSafeInteger(next)||next<0||next>Date.now()+permitTimeout)throw Error('LEGACY_MAIN_QA_INVALID_PACING_STATE')
   }catch(error){if(error?.code!=='ENOENT')throw error}
-  if(next>Date.now())await delay(next-Date.now())
+  await waitForLegacyNavigation(next)
   const start=Date.now()
   let failed=true
   try{
