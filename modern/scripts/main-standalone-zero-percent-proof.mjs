@@ -10,6 +10,7 @@ import {inspectMainRollbackTarget} from '../../scripts/main-rollback-target.mjs'
 import {inspectMainReadOnlyCloudComparison} from './main-standalone-readonly-cloud-proof.mjs'
 import {parseMainStandaloneAssetEvidence} from './main-standalone-asset-evidence.mjs'
 import {INACTIVE_PREVIEW_FLAG} from '../src/api/native-preview-read-only.ts'
+import {makeSignedMainPreviewSessions} from './main-standalone-signed-preview.mjs'
 
 const uuid=/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i
 const sha1=/^[a-f0-9]{40}$/
@@ -20,7 +21,7 @@ const exact=(d,list)=>uuid.test(d?.id??'')&&d.strategy==='percentage'&&d.version
  list.every(v=>d.versions.some(x=>x.version_id===v.version_id&&x.percentage===v.percentage))
 
 export async function proveMainZeroPercent({plan,receipt,fixture,account,token,runId,runAttempt,verifyMainHead,fetchImpl=fetch,
- comparison=inspectMainReadOnlyCloudComparison,retrySleep=ms=>new Promise(r=>setTimeout(r,ms)),now=Date.now()}={}){
+ comparison=inspectMainReadOnlyCloudComparison,verifySigned,retrySleep=ms=>new Promise(r=>setTimeout(r,ms)),now=Date.now()}={}){
  const t=releaseTopology(),worker=t.mainExistingName,origin=t.mainOrigin
  check(sha1.test(plan?.validatedSha??'')&&plan.worker===worker&&plan.origin===origin&&plan.deploymentPlanOnly===true&&
   plan.allowCutover===false&&plan.productionTouched===false&&uuid.test(plan.legacy?.versionId??'')&&
@@ -82,7 +83,7 @@ export async function proveMainZeroPercent({plan,receipt,fixture,account,token,r
  await verifyMainHead(plan.validatedSha)
  const before=await current()
  check(before?.id===baseline.deploymentId&&exact(before,keep),'BASELINE_CHANGED')
- let ownId,proof,reattached=false,restored
+ let ownId,proof,signedProof,reattached=false,restored
  try{
   const result=await request('/deployments',{strategy:'percentage',versions:pair,annotations:{'workers/message':tag}})
   ownId=result?.id
@@ -97,6 +98,13 @@ export async function proveMainZeroPercent({plan,receipt,fixture,account,token,r
   }
   check(proof?.normalTrafficStayedOnLegacy===true&&proof?.separateVersionSelected===true&&
    proof.allowCutover===false&&proof.productionTouched===false,'COMPARISON_INCOMPLETE')
+  if(verifySigned){
+   signedProof=await verifySigned({origin,worker,version:id})
+   check(signedProof?.hostedSignedAccounts===7&&signedProof.distinctSessions===7&&
+    signedProof.sourceRoleFlagsVerified===true&&signedProof.businessWrites===0&&signedProof.productionTouched===false,'SIGNED_COMPARISON_INCOMPLETE')
+   const signedDeployment=await current()
+   check(signedDeployment?.id===ownId&&exact(signedDeployment,pair),'SPLIT_CHANGED_DURING_SIGNED_READS')
+  }
  }finally{
   const nowDeployment=await observeChange(baseline.deploymentId)
   // If POST timed out after creation, only undo a tagged deployment with this
@@ -117,7 +125,7 @@ export async function proveMainZeroPercent({plan,receipt,fixture,account,token,r
   }else if(nowDeployment?.id!==baseline.deploymentId)throw Error('MAIN_ZERO_PERCENT_EXTERNAL_DEPLOYMENT_UNTOUCHED')
  }
  check(reattached&&proof,'NO_VERIFIED_RESTORE')
- return {...proof,runId,runAttempt,zeroPercentChecked:true,priorVersionRestored:prior,
+ return {...proof,...(signedProof?{signedProof}:{}),runId,runAttempt,zeroPercentChecked:true,priorVersionRestored:prior,
   detachedAtDeployment:restored,mainCutoverPerformed:false,productionTouched:false}
 }
 
@@ -133,15 +141,27 @@ if(process.argv[1]===fileURLToPath(import.meta.url)){
   check(plan.validatedSha===sha&&receipt.validatedSha===sha,'EXACT_MAIN_SHA')
   check(execFileSync('git',['rev-parse','HEAD'],{cwd:root,encoding:'utf8'}).trim()===sha,'CHECKOUT_SHA')
   const fixture=read('main-private-zero-percent-drill/result.json')
-  const outcome=await proveMainZeroPercent({plan,receipt,fixture,account:process.env.CLOUDFLARE_ACCOUNT_ID,token:process.env.CLOUDFLARE_API_TOKEN,
-   runId,runAttempt,verifyMainHead:expected=>{
+  let signedSessions,outcome
+  if(process.env.UPT_MAIN_SIGNED_PREVIEW_QA==='1'){
+   const {createClient}=await import('@supabase/supabase-js')
+   const profile=releaseTopology().main
+   check(process.env.VITE_SUPABASE_URL===profile.vars.SUPABASE_URL&&
+    process.env.VITE_SUPABASE_ANON_KEY===profile.vars.SUPABASE_ANON_KEY&&
+    process.env.VITE_MIGRATION_ALLOW_WRITES==='false','SIGNED_MAIN_QA_ENV')
+   signedSessions=await makeSignedMainPreviewSessions({database:profile.vars.SUPABASE_URL,publishableKey:profile.vars.SUPABASE_ANON_KEY,
+    password:process.env.MAIN_PREVIEW_QA_PASSWORD,createClient})
+  }
+  try{
+   outcome=await proveMainZeroPercent({plan,receipt,fixture,account:process.env.CLOUDFLARE_ACCOUNT_ID,token:process.env.CLOUDFLARE_API_TOKEN,
+   runId,runAttempt,verifySigned:signedSessions?.read,verifyMainHead:expected=>{
     const ref=execFileSync('gh',['api','/repos/denkyaan/UpTillDawn-Crew/git/ref/heads/main','--jq','.object.sha'],{cwd:root,encoding:'utf8',timeout:12000}).trim()
     check(ref===expected,'MAIN_ADVANCED')
    }})
+  }finally{await signedSessions?.close()}
   writeFileSync(new URL('test-results/main-readonly-comparison/zero-percent-result.json',root),JSON.stringify(outcome,null,2)+'\n',{mode:0o600})
   console.log('MAIN_NATIVE_ZERO_PERCENT_PROOF '+JSON.stringify(outcome))
  }catch(error){
-  console.error(typeof error?.message==='string'&&/^MAIN_(?:ZERO_PERCENT|CLOUD_PREVIEW|ROLLBACK)_[A-Z0-9_]+$/.test(error.message)?error.message:'MAIN_ZERO_PERCENT_UNAVAILABLE')
+  console.error(typeof error?.message==='string'&&/^MAIN_(?:ZERO_PERCENT|CLOUD_PREVIEW|ROLLBACK|SIGNED_PREVIEW)_[A-Z0-9_]+$/.test(error.message)?error.message:'MAIN_ZERO_PERCENT_UNAVAILABLE')
   process.exitCode=1
  }
 }

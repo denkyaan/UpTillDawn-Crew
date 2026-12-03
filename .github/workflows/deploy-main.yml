@@ -170,6 +170,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           QA_VALIDATED_SHA: ${{ github.event.workflow_run.head_sha }}
           UPT_MAIN_ZERO_PERCENT_PROOF: '1'
+          UPT_MAIN_SIGNED_PREVIEW_QA: ${{ needs.validate-trigger.outputs.modern_signed_zero_eligible == 'true' && '1' || '0' }}
+          MAIN_PREVIEW_QA_PASSWORD: ${{ needs.validate-trigger.outputs.modern_signed_zero_eligible == 'true' && secrets.MAIN_QA_BOT_PASSWORD || '' }}
         run: node modern/scripts/main-standalone-zero-percent-proof.mjs
       - name: Preserve exact edge proof and restored Main deployment
         if: needs.validate-trigger.outputs.modern_zero_proof_eligible == 'true'
@@ -761,6 +763,7 @@ jobs:
       native_admin_qa_eligible: ${{ steps.check.outputs.native_admin_qa_eligible }}
       modern_inactive_upload_eligible: ${{ steps.check.outputs.modern_inactive_upload_eligible }}
       modern_zero_proof_eligible: ${{ steps.check.outputs.modern_zero_proof_eligible }}
+      modern_signed_zero_eligible: ${{ steps.check.outputs.modern_signed_zero_eligible }}
     steps:
       - name: Explain deployment eligibility
         id: check
@@ -799,7 +802,11 @@ jobs:
             # A token mentioned in the squash body is documentation, not intent.
             IFS= read -r commit_subject <<< "$commit_message"
             # Upload-only proof is exclusive of cutover and ordinary deploys.
-            if [[ "$commit_subject" == '[main-native-zero-proof]' || "$commit_subject" == '[main-native-zero-proof] '* ]]; then
+            if [[ "$commit_subject" == '[main-native-signed-zero-proof]' || "$commit_subject" == '[main-native-signed-zero-proof] '* ]]; then
+              echo 'modern_inactive_upload_eligible=true' >> "$GITHUB_OUTPUT"
+              echo 'modern_zero_proof_eligible=true' >> "$GITHUB_OUTPUT"
+              echo 'modern_signed_zero_eligible=true' >> "$GITHUB_OUTPUT"
+            elif [[ "$commit_subject" == '[main-native-zero-proof]' || "$commit_subject" == '[main-native-zero-proof] '* ]]; then
               echo 'modern_inactive_upload_eligible=true' >> "$GITHUB_OUTPUT"
               echo 'modern_zero_proof_eligible=true' >> "$GITHUB_OUTPUT"
             elif [[ "$commit_subject" == '[main-native-inactive-upload]' || "$commit_subject" == '[main-native-inactive-upload] '* ]]; then
