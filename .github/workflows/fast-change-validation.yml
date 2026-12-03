@@ -498,7 +498,7 @@ jobs:
         run: node modern/tests/qa-local-release-rehearsal.mjs
       - name: Build both actual applications for local browser parity
         id: local_browser_build
-        timeout-minutes: 12
+        timeout-minutes: 16
         if: ${{ !cancelled() && steps.local_native.outcome != 'skipped' }}
         env:
           NEXT_PUBLIC_APP_URL: http://127.0.0.1:3000

@@ -1,6 +1,7 @@
 import {readFileSync} from "node:fs"
 import {pathToFileURL} from "node:url"
 import assert from "node:assert/strict"
+import {verifyPayrollReadiness} from "./qa-payroll-readiness-fixture.mjs"
 
 // The runner uses in-memory PostgreSQL only. No database URL, provider key,
 // or live connection is accepted.
@@ -48,3 +49,5 @@ try{
  console.log("PASS handover and administration deadlines: current workplace scope, active office access and exact case link")
  console.log("PASS registration and staff reminders: verified pending only; no blocked recipient, declined shift or completed assignment; no duplicate or auto-approval")
 }finally{await db.close()}
+
+await verifyPayrollReadiness(modulePath)
