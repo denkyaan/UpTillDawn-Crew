@@ -1,0 +1,57 @@
+import {MAIN_ORIGIN} from '../src/api/runtime-scope.ts'
+import {hostedStaffFixtureEmail} from './hosted-native-staff-proof.mjs'
+import {forwardHostedBrowserRequest} from './hosted-native-browser-transport.mjs'
+
+const check=(x,tag)=>{if(!x)throw Error('HOSTED_NATIVE_BROWSER_'+tag)}
+export async function inspectHostedStaffBrowser({browser,privateApp,run,attempt,password,mobile=false}){
+ const email=hostedStaffFixtureEmail(run,attempt)
+ check(typeof password==='string'&&password.length>=32,'FIXTURE')
+ const context=await browser.newContext({locale:'nl-BE',serviceWorkers:'block',
+  viewport:mobile?{width:390,height:844}:{width:1440,height:900},isMobile:mobile,hasTouch:mobile})
+ let dispatchErrors=0,browserErrors=0,privateReads=0
+ try{
+  // Fail closed rather than let Chromium make an unobserved WebSocket
+  // connection. Realtime behavior is outside this sign-in smoke.
+  check(typeof context.routeWebSocket==='function','WEBSOCKET_GUARD')
+  await context.routeWebSocket('**/*',socket=>socket.close())
+  await context.route('**/*',async route=>{
+   try{
+    const original=route.request()
+    const req=new Request(original.url(),{method:original.method(),headers:await original.allHeaders(),
+     body:original.postDataBuffer()??undefined,redirect:'manual'})
+    const r=await forwardHostedBrowserRequest(req,{privateApp})
+    if(!r){await route.abort('blockedbyclient');return}
+    const u=new URL(original.url())
+    if(u.origin===MAIN_ORIGIN&&u.pathname==='/api/migration/view-data'&&r.status===200)privateReads++
+    await route.fulfill(r)
+   }catch{dispatchErrors++;await route.abort('failed').catch(()=>{})}
+  })
+  const page=await context.newPage()
+  page.on('pageerror',()=>browserErrors++)
+  await page.goto(MAIN_ORIGIN+'/login/staff',{waitUntil:'domcontentloaded',timeout:12000})
+  const form=page.locator('form[data-login-hydrated="true"]')
+  await form.waitFor({timeout:8000})
+  await form.locator('input[name="email"]').fill(email)
+  await form.locator('input[name="password"]').fill(password)
+  const [login]=await Promise.all([
+   page.waitForResponse(r=>r.url()===MAIN_ORIGIN+'/api/auth/portal-login'&&r.request().method()==='POST',{timeout:12000}),
+   form.locator('button[type="submit"]').click()
+  ])
+  check(login.status()===200&&await login.headerValue('x-uptilldawn-auth-runtime')==='native-original-source','REAL_FORM')
+  const shell=page.locator('[data-app-shell-ready="true"]')
+  await shell.waitFor({timeout:15000})
+  const destination=new URL(page.url())
+  check(destination.origin===MAIN_ORIGIN&&!/^\/(login|pending-approval|disabled|unauthorized)(\/|$)/.test(destination.pathname),'SIGNED_DESTINATION')
+  await page.reload({waitUntil:'domcontentloaded',timeout:12000})
+  await shell.waitFor({timeout:15000})
+  const refreshed=new URL(page.url())
+  check(refreshed.origin===destination.origin&&refreshed.pathname===destination.pathname,'REFRESH_DESTINATION')
+  const read=await page.evaluate(async()=>{
+   const r=await fetch('/api/migration/view-data',{method:'POST',headers:{'Content-Type':'application/json'},
+    body:JSON.stringify({id:'portal-preference',args:[]})})
+   return r.ok&&Object.hasOwn((await r.json()).value??{},'lastPortal')
+  })
+  check(read&&privateReads>0&&dispatchErrors===0&&browserErrors===0,'SIGNED_COOKIE_READ')
+  return {realChromium:true,standaloneForm:true,browserCookie:true,signedRefresh:true,device:mobile?'mobile':'desktop'}
+ }finally{await context.close()}
+}
