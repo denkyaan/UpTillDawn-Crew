@@ -44,7 +44,7 @@ test('background AI analysis classifies errors without falsely claiming a verifi
   assert.match(source,/p_status:decision\.status/)
   assert.match(source,/p_maker_action_required:false/)
   assert.doesNotMatch(source,/makerActionRequired\s*\|\|\s*\['code','database','configuration','permission','data'\]/)
-  assert.match(source,/upt_finalize_error_report_ai/)
+  assert.match(source,/upt_finish_error_report_ai_attempt/)
   assert.doesNotMatch(source,/RESEND_API_KEY/)
   assert.match(source,/calibrateErrorDecision/)
   assert.doesNotMatch(source,/dispatchSelfHealing|ai-self-heal\\.yml/)

@@ -1,6 +1,7 @@
 import {readFileSync} from "node:fs"
 import {pathToFileURL} from "node:url"
 import assert from "node:assert/strict"
+import {verifyErrorAiAttemptLeases} from "./qa-error-ai-attempt-leases.mjs"
 import {verifyDriverMileage} from "./qa-driver-mileage-fixture.mjs"
 import {verifyInventoryDiscrepancySummary} from "./qa-inventory-discrepancy-summary.mjs"
 import {verifyPayrollReadiness} from "./qa-payroll-readiness-fixture.mjs"
@@ -56,3 +57,4 @@ await verifyPayrollReadiness(modulePath)
 
 await verifyDriverMileage(modulePath)
 await verifyInventoryDiscrepancySummary(modulePath)
+await verifyErrorAiAttemptLeases(modulePath)

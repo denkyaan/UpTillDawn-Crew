@@ -6893,6 +6893,7 @@ export type Database = {
         }[]
       }
       upt_chat_unread_total: { Args: never; Returns: number }
+      upt_claim_error_report_ai: { Args: { p_report: string }; Returns: string }
       upt_claim_marketplace_shift: {
         Args: { p_reason: string; p_shift: string }
         Returns: string
@@ -7214,6 +7215,22 @@ export type Database = {
           p_user_message: string
         }
         Returns: undefined
+      }
+      upt_finish_error_report_ai_attempt: {
+        Args: {
+          p_attempt: string
+          p_auto_action?: string
+          p_category: string
+          p_god_prompt?: string
+          p_maker_action?: string
+          p_maker_action_required?: boolean
+          p_report: string
+          p_severity: string
+          p_status: string
+          p_summary: string
+          p_user_message: string
+        }
+        Returns: boolean
       }
       upt_force_archive_event: {
         Args: { p_event: string; p_reason: string }

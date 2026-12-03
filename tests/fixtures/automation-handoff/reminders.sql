@@ -49,6 +49,14 @@ update public.automation_rules set enabled=false where automation_key='staff_ops
 update public.profiles set role='responsible_lead' where id in ('00000000-0000-4000-8000-000000000005','00000000-0000-4000-8000-000000000006');
 insert into public.responsible_assignments values
  ('00000000-0000-4000-8000-000000000010','00000000-0000-4000-8000-000000000012','00000000-0000-4000-8000-000000000005');
+insert into public.incidents(id,event_id,workplace_id,message,status,resolved_at) values
+ ('00000000-0000-4000-8000-000000000023','00000000-0000-4000-8000-000000000010','00000000-0000-4000-8000-000000000012','Scoped incident','open',null),
+ ('00000000-0000-4000-8000-000000000024','00000000-0000-4000-8000-000000000010','00000000-0000-4000-8000-000000000012','Already resolved','resolved',now()),
+ ('00000000-0000-4000-8000-000000000025','00000000-0000-4000-8000-000000000010','00000000-0000-4000-8000-000000000013','Other workplace','open',null);
+insert into public.tasks(id,event_id,workplace_id,title,status) values
+ ('00000000-0000-4000-8000-000000000026','00000000-0000-4000-8000-000000000010','00000000-0000-4000-8000-000000000012','Scoped task','active'),
+ ('00000000-0000-4000-8000-000000000027','00000000-0000-4000-8000-000000000010','00000000-0000-4000-8000-000000000012','Already completed','completed'),
+ ('00000000-0000-4000-8000-000000000028','00000000-0000-4000-8000-000000000010','00000000-0000-4000-8000-000000000013','Other workplace','active');
 insert into upt_private.shift_handovers values
  ('00000000-0000-4000-8000-000000000021','00000000-0000-4000-8000-000000000010','00000000-0000-4000-8000-000000000012','00000000-0000-4000-8000-000000000005','ready',now()-interval '30 minutes'),
  ('00000000-0000-4000-8000-000000000022','00000000-0000-4000-8000-000000000010','00000000-0000-4000-8000-000000000012','00000000-0000-4000-8000-000000000006','ready',now()-interval '30 minutes');
@@ -65,14 +73,24 @@ begin
  if auth.uid() is not null or public.upt_is_responsible(
    '00000000-0000-4000-8000-000000000010','00000000-0000-4000-8000-000000000012','00000000-0000-4000-8000-000000000005'
  ) then raise exception 'cron fixture must start without a signed identity'; end if;
- if upt_private.refresh_responsible_operational_automations()<>1 then raise exception 'handover access mismatch'; end if;
+ if upt_private.refresh_responsible_operational_automations()<>3 then raise exception 'responsible notice scope mismatch'; end if;
  if not exists (select 1 from upt_private.automation_deliveries where dedupe_key='handover-ready:00000000-0000-4000-8000-000000000021'
    and user_id='00000000-0000-4000-8000-000000000005') then raise exception 'wrong responsible handover recipient'; end if;
  if not exists (select 1 from public.crew_notifications where kind='responsible_ops_watch'
    and user_id='00000000-0000-4000-8000-000000000005'
    and link='/operations?handover=00000000-0000-4000-8000-000000000021#handover-00000000-0000-4000-8000-000000000021') then
    raise exception 'wrong exact handover link'; end if;
- if upt_private.refresh_responsible_operational_automations()<>0 then raise exception 'duplicate handover notice'; end if;
+ if not exists (select 1 from public.crew_notifications where kind='responsible_ops_watch'
+   and user_id='00000000-0000-4000-8000-000000000005'
+   and link='/incidents?event=00000000-0000-4000-8000-000000000010&workplace=00000000-0000-4000-8000-000000000012&incident=00000000-0000-4000-8000-000000000023#incident-00000000-0000-4000-8000-000000000023') then
+   raise exception 'wrong exact incident link'; end if;
+ if not exists (select 1 from public.crew_notifications where kind='responsible_ops_watch'
+   and user_id='00000000-0000-4000-8000-000000000005'
+   and link='/tasks?event=00000000-0000-4000-8000-000000000010&workplace=00000000-0000-4000-8000-000000000012&task=00000000-0000-4000-8000-000000000026#task-00000000-0000-4000-8000-000000000026') then
+   raise exception 'wrong exact task link'; end if;
+ if (select count(*) from public.crew_notifications where kind='responsible_ops_watch')<>3 then
+   raise exception 'unexpected responsible recipient or out-of-scope notice'; end if;
+ if upt_private.refresh_responsible_operational_automations()<>0 then raise exception 'duplicate responsible notice'; end if;
  if upt_administration_private.run_deadline_notifications()<>1 then raise exception 'administrative deadline recipient mismatch'; end if;
  if not exists (select 1 from public.crew_notifications where kind='administration_deadline'
    and user_id='00000000-0000-4000-8000-000000000005'

@@ -7,24 +7,29 @@ import ts from 'typescript'
 import {calibrateErrorDecision} from '../lib/error-ai-calibration.ts'
 
 const require=createRequire(import.meta.url)
-const source=readFileSync('lib/error-report-ai.ts','utf8')
-const compiled=ts.transpileModule(source,{compilerOptions:{
- module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022,
-}}).outputText
 const diagnostic=[]
-const context={
- exports:{},process:{env:{}},
- console:{error:(...args)=>diagnostic.push(args),info:(...args)=>diagnostic.push(args)},
- require(name){
-  if(name==='zod')return require('zod')
-  if(name==='@/lib/error-ai-calibration')return {calibrateErrorDecision}
-  throw Error('Unexpected module imported by Error-AI: '+name)
- },
- fetch(){throw Error('Unexpected external workflow dispatch')},
+function loadPipeline(path){
+ const source=readFileSync(path,'utf8')
+ const compiled=ts.transpileModule(source,{compilerOptions:{
+  module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022,
+ }}).outputText
+ const context={
+  exports:{},process:{env:{}},
+  console:{error:(...args)=>diagnostic.push(args),info:(...args)=>diagnostic.push(args)},
+  require(name){
+   if(name==='zod')return require('zod')
+   if(name==='@/lib/error-ai-calibration'||name==='../../../lib/error-ai-calibration.ts')return {calibrateErrorDecision}
+   throw Error('Unexpected module imported by Error-AI: '+name)
+  },
+  fetch(){throw Error('Unexpected external workflow dispatch')},
+ }
+ vm.runInNewContext(compiled,context,{filename:path})
+ assert.equal(typeof context.exports.processErrorReport,'function')
+ return context.exports.processErrorReport
 }
-vm.runInNewContext(compiled,context,{filename:'lib/error-report-ai.ts'})
-const processErrorReport=context.exports.processErrorReport
-assert.equal(typeof processErrorReport,'function')
+const processErrorReport=loadPipeline('lib/error-report-ai.ts')
+const nativeProcessErrorReport=loadPipeline('modern/src/api/native-error-ai.ts')
+const attempt='00000000-0000-4000-8000-00000000e2e2'
 
 function fixture(message='Unexpected error',options={}){
  const report={
@@ -36,8 +41,9 @@ function fixture(message='Unexpected error',options={}){
  const client={
   rpc:async(name,parameters)=>{
    calls.push({name,parameters})
-   if(name==='upt_start_error_report_ai')return {data:options.started??true,error:null}
-   return {data:null,error:null}
+   if(name==='upt_claim_error_report_ai')return {data:options.started===false?null:attempt,error:null}
+   if(name==='upt_finish_error_report_ai_attempt')return {data:options.finalized!==false,error:null}
+   throw Error('Unexpected RPC: '+name)
   },
   from:(table)=>{
    assert.equal(table,'user_error_reports')
@@ -57,7 +63,7 @@ const model=(overrides={})=>({
   ...overrides,
  },
 })
-const finalized=calls=>calls.findLast(x=>x.name==='upt_finalize_error_report_ai')?.parameters
+const finalized=calls=>calls.findLast(x=>x.name==='upt_finish_error_report_ai_attempt')?.parameters
 
 test('real Error-AI pipeline does not dispatch nonexistent self-heal workflow or falsely resolve issues',async()=>{
  const x=fixture('Unexpected exception')
@@ -129,4 +135,14 @@ test('already-claimed report is never analyzed or finalized twice',async()=>{
  await processErrorReport(x.client,x.report.id,{run:async()=>{invoked++;return model()}})
  assert.equal(invoked,0)
  assert.equal(finalized(x.calls),undefined)
+})
+
+test('both Workers echo the exact lease and do not retry an obsolete completion',async()=>{
+ for(const pipeline of [processErrorReport,nativeProcessErrorReport]){
+  const x=fixture('Unexpected unexpected',{finalized:false})
+  await pipeline(x.client,x.report.id,{run:async()=>model()})
+  assert.deepEqual(x.calls.map(v=>v.name),['upt_claim_error_report_ai','upt_finish_error_report_ai_attempt'])
+  assert.equal(finalized(x.calls).p_attempt,attempt)
+  assert.equal(finalized(x.calls).p_report,x.report.id)
+ }
 })

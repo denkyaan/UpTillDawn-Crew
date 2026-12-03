@@ -192,9 +192,21 @@ WITH checks(name,required,passed) AS (
     )
     AND EXISTS(SELECT 1 FROM supabase_migrations.schema_migrations WHERE version='20261203200300')
   UNION ALL
+  SELECT 'maker_error_attempt_lease_contract', true,
+    coalesce(
+      has_function_privilege('authenticated',to_regprocedure('public.upt_claim_error_report_ai(uuid)'),'EXECUTE')
+      AND has_function_privilege('authenticated',to_regprocedure('public.upt_finish_error_report_ai_attempt(uuid,uuid,text,text,text,text,text,text,boolean,text,text)'),'EXECUTE')
+      AND NOT has_function_privilege('anon',to_regprocedure('public.upt_claim_error_report_ai(uuid)'),'EXECUTE')
+      AND NOT has_function_privilege('anon',to_regprocedure('public.upt_finish_error_report_ai_attempt(uuid,uuid,text,text,text,text,text,text,boolean,text,text)'),'EXECUTE')
+      AND NOT has_function_privilege('authenticated',to_regprocedure('upt_private.escalate_stuck_error_reports()'),'EXECUTE'),
+      false
+    )
+    AND to_regclass('upt_private.error_report_ai_attempts') IS NOT NULL
+    AND EXISTS(SELECT 1 FROM supabase_migrations.schema_migrations WHERE version='20261203224500')
+  UNION ALL
   SELECT 'main_tip_migration_in_history', false,
     EXISTS(SELECT 1 FROM supabase_migrations.schema_migrations
-      WHERE version='20261203223600')
+      WHERE version='20261203224500')
 )
 SELECT name,required,passed,
   CASE WHEN passed THEN 'PASS'

@@ -488,7 +488,8 @@ begin
      if upt_private.emit_automation_notification(
        'responsible_ops_watch','incident:'||v_row.id::text,v_lead.user_id,
        'Open incident op jouw werkplek',v_row.incident_text,
-       '/incidents?event='||v_row.event_id::text||'&workplace='||v_row.workplace_id::text,
+       '/incidents?event='||v_row.event_id::text||'&workplace='||v_row.workplace_id::text
+         ||'&incident='||v_row.id::text||'#incident-'||v_row.id::text,
        'responsible_ops_watch',
        jsonb_build_object('type','incident','eventId',v_row.event_id,'workplaceId',v_row.workplace_id,'incidentId',v_row.id)
      ) then v_created:=v_created+1; end if;
@@ -514,7 +515,8 @@ begin
      if upt_private.emit_automation_notification(
        'responsible_ops_watch','task-open:'||v_row.id::text,v_lead.user_id,
        'Taak vraagt opvolging',coalesce(nullif(v_row.title,''),'Een open taak op jouw werkplek vraagt opvolging.'),
-       '/tasks?event='||v_row.event_id::text||'&workplace='||v_row.workplace_id::text,
+       '/tasks?event='||v_row.event_id::text||'&workplace='||v_row.workplace_id::text
+         ||'&task='||v_row.id::text||'#task-'||v_row.id::text,
        'responsible_ops_watch',
        jsonb_build_object('type','task-open','eventId',v_row.event_id,'workplaceId',v_row.workplace_id,'taskId',v_row.id)
      ) then v_created:=v_created+1; end if;
