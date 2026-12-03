@@ -492,6 +492,7 @@ jobs:
         if: ${{ !cancelled() && steps.local_browser_build.outcome == 'success' }}
         timeout-minutes: 8
         env:
+          UPT_LOCAL_ASSIGNED_RESPONSIBLE_QA: ${{ github.head_ref == 'migration/phase-2-3-assigned-responsible' && '1' || '0' }}
           VITE_SUPABASE_URL: https://npbjrtiolqperdgljnhi.supabase.co
           VITE_SUPABASE_ANON_KEY: sb_publishable_loopback_rehearsal_only
           VITE_MIGRATION_ALLOW_WRITES: 'false'
