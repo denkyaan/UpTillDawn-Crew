@@ -34,7 +34,7 @@ function sessionCookie(headers){
  // Never forward unrelated cookies into a signed session request.
  return all.map(row=>row.split(';',1)[0]).filter(pair=>exact.has(pair.slice(0,pair.indexOf('=')))).join('; ')
 }
-export async function inspectHostedNativeStaff({binding,run,attempt,email,password,id,readIssuedToken,portal='staff'}) {
+export async function inspectHostedNativeStaff({binding,run,attempt,email,password,id,readIssuedToken,portal='staff',duringSigned=null}) {
  const scope=standalonePortal(portal)
  verify(typeof binding?.fetch==='function'&&email===hostedStaffFixtureEmail(run,attempt,portal)&&uuid.test(id)&&
   typeof password==='string'&&password.length>=32&&typeof readIssuedToken==='function','FIXTURE')
@@ -66,11 +66,14 @@ export async function inspectHostedNativeStaff({binding,run,attempt,email,passwo
  const signedPage=await req('/api/migration/view-data','POST',{...headers,Cookie:cookie,'Content-Type':'application/json'},
   JSON.stringify({id:'portal-preference',args:[]}))
  verify(signedPage.status===200&&Object.hasOwn((await signedPage.json())?.value??{},'lastPortal'),'COOKIE_AUTHENTICATED_READ')
+ let writeProof=null,failed
+ try{if(duringSigned)writeProof=await duringSigned({cookie,token})}catch(error){failed=error}
  // Original signOut can revoke all sessions. Exact run-owned account only,
  // after the signed endpoint verifies it. A mismatch must never log out
  // some other identity. The caller separately cleans up our known QA user.
  const logout=new FormData();logout.set('_action','signOut')
  const ended=await req('/api/auth/account-action','POST',{...headers,Cookie:cookie},logout)
  verify(ended.status===200&&(await ended.json())?.success===true,'LOGOUT')
- return {directForm:true,canonicalPortalRedirect:true,hostOnlySessionCookie:true,expectedPortalRead:true,nativeLogout:true}
+ if(failed)throw failed
+ return {directForm:true,canonicalPortalRedirect:true,hostOnlySessionCookie:true,expectedPortalRead:true,nativeLogout:true,...writeProof}
 }
