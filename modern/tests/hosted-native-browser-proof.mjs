@@ -1,5 +1,6 @@
 import {MAIN_ORIGIN,MAIN_QA_DATABASE} from '../src/api/runtime-scope.ts'
 import {hostedStaffFixtureEmail} from './hosted-native-staff-proof.mjs'
+import {hostedStaffLoginDestination,hostedShellSignal,hostedShellFailure} from './hosted-native-browser-shell-diagnostics.mjs'
 import {hostedBrowserStage as step} from './hosted-native-browser-stage.mjs'
 import {forwardHostedBrowserRequest} from './hosted-native-browser-transport.mjs'
 
@@ -12,7 +13,11 @@ export async function inspectHostedStaffBrowser({browser,privateApp,run,attempt,
  const context=await step('CONTEXT',()=>browser.newContext({locale:'nl-BE',serviceWorkers:'block',
   viewport:mobile?{width:390,height:844}:{width:1440,height:900},isMobile:mobile,hasTouch:mobile}))
  let dispatchErrors=0,browserErrors=0,privateReads=0
- let proofFailed=false
+ let proofFailed=false,documentStatus=null,assetFailed=false,sessionStatus=null
+ const authCookies=async()=> (await step('BROWSER_COOKIE',()=>context.cookies(MAIN_ORIGIN)))
+  .filter(c=>c.name===keyPrefix||c.name.startsWith(keyPrefix+'.'))
+ const validateCookies=issued=>issued.length>0&&issued.length<=10&&issued.every(c=>
+  c.domain===new URL(MAIN_ORIGIN).hostname&&c.path==='/'&&Boolean(c.value))
  try{
   // Fail closed rather than let Chromium make an unobserved WebSocket
   // connection. Realtime behavior is outside this sign-in smoke.
@@ -24,6 +29,10 @@ export async function inspectHostedStaffBrowser({browser,privateApp,run,attempt,
     const req=new Request(original.url(),{method:original.method(),headers:await original.allHeaders(),
      body:original.postDataBuffer()??undefined,redirect:'manual'})
     const r=await forwardHostedBrowserRequest(req,{privateApp})
+    const signal=hostedShellSignal(original.url(),original.method(),original.resourceType())
+    if(signal==='document')documentStatus=r?.status??0
+    if(signal==='asset'&&(!r||r.status>=400))assetFailed=true
+    if(signal==='session')sessionStatus=r?.status??0
     if(!r){await route.abort('blockedbyclient');return}
     const u=new URL(original.url())
     if(u.origin===MAIN_ORIGIN&&u.pathname==='/api/migration/view-data'&&r.status===200)privateReads++
@@ -42,8 +51,22 @@ export async function inspectHostedStaffBrowser({browser,privateApp,run,attempt,
    form.locator('button[type="submit"]').click()
   ]))
   check(login.status()===200&&await login.headerValue('x-uptilldawn-auth-runtime')==='native-original-source','REAL_FORM')
+  const exactDestination=await step('FORM_RESPONSE',async()=>hostedStaffLoginDestination(await login.json()))
+  check(exactDestination!==null,'FORM_RESULT')
+  // Do not mistake HTTP 200 for a successful login or let a bounce back to
+  // /login get misreported as an ordinary hydration wait.
+  const preNavigationCookies=await authCookies()
+  check(validateCookies(preNavigationCookies),'COOKIE_AFTER_FORM')
   const shell=page.locator('[data-app-shell-ready="true"]')
-  await step('SHELL_HYDRATION',()=>shell.waitFor({timeout:15000}))
+  try{await shell.waitFor({timeout:15000})}
+  catch{
+   const flags=await page.evaluate(()=>({
+    domError:!!document.querySelector('[data-app-error="true"]'),
+    loading:!!document.querySelector('[data-route-loading="true"]'),
+   })).catch(()=>({domError:false,loading:false}))
+   check(false,hostedShellFailure({current:page.url(),cookiePresent:validateCookies(await authCookies()),
+    pageError:browserErrors>0,...flags,documentStatus,assetFailed,sessionStatus,dispatchError:dispatchErrors>0}))
+  }
   const destination=new URL(page.url())
   check(destination.origin===MAIN_ORIGIN&&!/^\/(login|pending-approval|disabled|unauthorized)(\/|$)/.test(destination.pathname),'SIGNED_DESTINATION')
   await step('REFRESH',async()=>{
@@ -58,8 +81,8 @@ export async function inspectHostedStaffBrowser({browser,privateApp,run,attempt,
    return r.ok&&Object.hasOwn((await r.json()).value??{},'lastPortal')
   }))
   check(read&&privateReads>0&&dispatchErrors===0&&browserErrors===0,'SIGNED_COOKIE_READ')
-  const issued=(await step('BROWSER_COOKIE',()=>context.cookies(MAIN_ORIGIN))).filter(c=>c.name===keyPrefix||c.name.startsWith(keyPrefix+'.'))
-  check(issued.length>0&&issued.length<=10&&issued.every(c=>c.domain===new URL(MAIN_ORIGIN).hostname),'BROWSER_COOKIE')
+  const issued=await authCookies()
+  check(validateCookies(issued),'BROWSER_COOKIE')
   const cookie=issued.map(x=>x.name+'='+encodeURIComponent(x.value)).join('; ')
   const token=await step('COOKIE_DECODE',()=>readIssuedToken(cookie))
   check(typeof token==='string'&&/^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/.test(token)&&token.length<=8192,'TOKEN_SHAPE')
