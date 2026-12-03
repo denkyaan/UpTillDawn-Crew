@@ -1,0 +1,43 @@
+import {test} from 'node:test'
+import assert from 'node:assert/strict'
+import {mkdtempSync,readFileSync,rmSync,writeFileSync} from 'node:fs'
+import {tmpdir} from 'node:os'
+import {join} from 'node:path'
+import {spawnSync} from 'node:child_process'
+
+const workflow=readFileSync(new URL('../.github/workflows/deploy-main.yml',import.meta.url),'utf8')
+const gate=workflow.split('      - name: Explain deployment eligibility')[1].split('        run: |\n')[1].split('\n  deploy:\n')[0]
+const sha='a'.repeat(40)
+function runGate(message,sourceEvent='push',sourceBranch='main',current=sha){
+ const dir=mkdtempSync(join(tmpdir(),'utd-validate-binding-'))
+ try{
+  writeFileSync(join(dir,'gh'),["#!/bin/sh",'case "$2" in', '  */commits/main) ;;', '  *) exit 99;;','esac',
+   'case "$4" in', '  .sha) printf "%s\\n" "$FAKE_CURRENT";;', '  .commit.message) printf "%s\\n" "$FAKE_SUBJECT";;', '  *) exit 99;;','esac'].join('\n'),{mode:0o700})
+  const output=join(dir,'output')
+  const result=spawnSync('bash',['-c',gate],{env:{PATH:dir+':'+process.env.PATH,GITHUB_OUTPUT:output,
+   SOURCE_SHA:sha,SOURCE_EVENT:sourceEvent,SOURCE_RESULT:'success',SOURCE_BRANCH:sourceBranch,REPO:'denkyaan/UpTillDawn-Crew',
+   FAKE_SUBJECT:message,FAKE_CURRENT:current},encoding:'utf8'})
+  assert.equal(result.status,0,result.stderr)
+  return readFileSync(output,'utf8').trim().split('\n')
+ }finally{rmSync(dir,{recursive:true,force:true})}
+}
+
+test('exact opt-in runs only the private inert proof and never sets Main eligible',()=>{
+ assert.deepEqual(runGate('[main-native-private-binding-proof] private proof'),['eligible=false','modern_private_binding_eligible=true'])
+ assert.deepEqual(runGate('[main-native-private-binding-proof] old ref','push','main','b'.repeat(40)),['eligible=false'])
+ assert.deepEqual(runGate('[main-native-private-binding-proof] PR','pull_request'),['eligible=false'])
+ assert.deepEqual(runGate('[main-native-private-binding-proof] branch','push','test'),['eligible=false'])
+})
+
+test('normal and full Main releases retain their original job gates',()=>{
+ const normal=runGate('Routine change\n\n[main-native-private-binding-proof]')
+ assert.ok(normal.includes('eligible=true'))
+ assert.ok(!normal.some(line=>line.startsWith('modern_private_binding_eligible=')))
+ const full=runGate('[modern-main-full-qa] full unchanged')
+ assert.ok(full.includes('eligible=true'));assert.ok(full.includes('modern_qa_eligible=true'))
+ const job=workflow.split('  qa-private-binding-transport:\n')[1].split('\n  # Exhaustive')[0]
+ assert.match(job,/needs: validate-trigger/)
+ assert.match(job,/persist-credentials: false/)
+ assert.match(job,/run: node scripts\/main-private-zero-percent-drill\.mjs/)
+ assert.doesNotMatch(job,/MAIN_QA_SUPABASE|SUPABASE_URL|npm run deploy|wrangler deploy/)
+})

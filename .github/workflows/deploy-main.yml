@@ -163,21 +163,6 @@ jobs:
         env:
           UPT_PRIVATE_ZERO_PERCENT_DRILL: 'true'
         run: node scripts/main-private-zero-percent-drill.mjs
-      - name: Prove canonical private Worker form transport without user traffic
-        if: needs.validate-trigger.outputs.modern_private_binding_eligible == 'true'
-        timeout-minutes: 5
-        env:
-          UPT_PRIVATE_ZERO_PERCENT_DRILL: 'true'
-          UPT_PRIVATE_BINDING_DRILL: 'true'
-        run: node scripts/main-private-zero-percent-drill.mjs
-      - name: Preserve inert private transport proof and exact fixture cleanup
-        if: needs.validate-trigger.outputs.modern_private_binding_eligible == 'true'
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        with:
-          name: main-private-binding-transport
-          path: test-results/main-private-zero-percent-drill/result.json
-          if-no-files-found: error
-          retention-days: 7
       - name: Check standalone read-only Main with no user traffic, then detach candidate
         if: needs.validate-trigger.outputs.modern_zero_proof_eligible == 'true'
         timeout-minutes: 4
@@ -206,6 +191,54 @@ jobs:
           echo "Existing Main app: https://uptilldawn-main.uptilldawn.workers.dev (unchanged)" >> "$GITHUB_STEP_SUMMARY"
           echo "Original actions retain Main authorization and RLS. Candidate /api/v1 scanning and OAuth remain OFF. Production untouched." >> "$GITHUB_STEP_SUMMARY"
           echo "A successful deployment proves static/Hono smoke only; full 56-scenario/44-route parity is NOT verified by this job and Main URL cutover stays BLOCKED." >> "$GITHUB_STEP_SUMMARY"
+
+  # Neither Main Worker needs to publish for an inert transport rehearsal.
+  # Keep this job's Cloudflare secrets scoped to the fixture step.
+  qa-private-binding-transport:
+    needs: validate-trigger
+    if: needs.validate-trigger.outputs.modern_private_binding_eligible == 'true'
+    permissions:
+      contents: read
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - name: Checkout exact validated Main revision for inert proof
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }}
+          persist-credentials: false
+      - name: Set up Node.js
+        uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
+        with:
+          node-version: 24
+      - name: Install pinned Wrangler and verify the isolated fixture contract
+        run: |
+          npm ci --prefix modern --prefer-offline --no-audit --no-fund
+          node --test tests/main-private-binding-proof.test.mjs tests/main-private-zero-percent-drill.test.mjs
+      - name: Recheck this exact Main SHA before creating any fixture
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          QA_VALIDATED_SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$QA_VALIDATED_SHA"
+          test "$(gh api "/repos/${GITHUB_REPOSITORY}/git/ref/heads/main" --jq '.object.sha')" = "$QA_VALIDATED_SHA"
+      - name: Prove canonical private Worker form transport without user traffic
+        timeout-minutes: 5
+        env:
+          UPT_PRIVATE_ZERO_PERCENT_DRILL: 'true'
+          UPT_PRIVATE_BINDING_DRILL: 'true'
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: node scripts/main-private-zero-percent-drill.mjs
+      - name: Preserve inert private transport proof and exact fixture cleanup
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: main-private-binding-transport
+          path: test-results/main-private-zero-percent-drill/result.json
+          if-no-files-found: error
+          retention-days: 7
 
   # Exhaustive, costly parity acceptance runs ONLY on explicitly marked Main
   # commits; normal Main publishes the candidate with a live smoke test.
@@ -803,11 +836,18 @@ jobs:
             exit 0
           fi
           if [[ "${SOURCE_EVENT}" == push && "${SOURCE_RESULT}" == success && "${SOURCE_BRANCH}" == main && -n "${SOURCE_SHA}" && "${SOURCE_SHA}" == "${current_sha}" ]]; then
+            commit_message="$(gh api "/repos/$REPO/commits/main" --jq '.commit.message')"
+            IFS= read -r commit_subject <<< "$commit_message"
+            if [[ "$commit_subject" == '[main-native-private-binding-proof]' || "$commit_subject" == '[main-native-private-binding-proof] '* ]]; then
+              echo 'eligible=false' >> "$GITHUB_OUTPUT"
+              echo 'modern_private_binding_eligible=true' >> "$GITHUB_OUTPUT"
+              echo 'Inert private binding proof selected. Do not publish either Main Worker.'
+              exit 0
+            fi
             echo 'eligible=true' >> "$GITHUB_OUTPUT"
             echo 'Main deployment is eligible.'
             # Explicit one-commit authorization for browser QA on Main only.
             # This does not run in the fast CI job or change production deploy.
-            commit_message="$(gh api "/repos/$REPO/commits/main" --jq '.commit.message')"
             if [[ "$commit_message" == *'[main-qa-e2e]'* ]]; then
               echo 'qa_eligible=true' >> "$GITHUB_OUTPUT"
               echo 'Explicit Main QA marker found; browser tests will run only after successful Main deploy.'
@@ -816,10 +856,6 @@ jobs:
             fi
             # Only a deliberate leading subject token may start full parity.
             # A token mentioned in the squash body is documentation, not intent.
-            IFS= read -r commit_subject <<< "$commit_message"
-            if [[ "$commit_subject" == '[main-native-private-binding-proof]' || "$commit_subject" == '[main-native-private-binding-proof] '* ]]; then
-              echo 'modern_private_binding_eligible=true' >> "$GITHUB_OUTPUT"
-            fi
             # Upload-only proof is exclusive of cutover and ordinary deploys.
             if [[ "$commit_subject" == '[main-native-signed-zero-proof]' || "$commit_subject" == '[main-native-signed-zero-proof] '* ]]; then
               echo 'modern_inactive_upload_eligible=true' >> "$GITHUB_OUTPUT"
