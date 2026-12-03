@@ -24,3 +24,10 @@ test('seed-dependent SQL suite dispatch and transactional assertion delimiters r
  assert.match(job,/END \$qa\$;/)
  assert.doesNotMatch(job,/DO \$ BEGIN|END \$;/)
 })
+
+test('only the disposable phase 2/3 stack pins the verified PostgREST fix',()=>{
+ const workflow=readFileSync('.github/workflows/fast-change-validation.yml','utf8')
+ const start=workflow.slice(workflow.indexOf('      - name: Start isolated Supabase stack'),workflow.indexOf('      - name: Replay every migration from zero'))
+ assert.match(start,/v16\.3' > supabase\/\.temp\/rest-version[\s\S]*?supabase@2\.117\.0 start/)
+ assert.match(start,/docker ps --filter 'name=\^\/supabase_rest_'[\s\S]*?Disposable PostgREST version pin was not applied/)
+})

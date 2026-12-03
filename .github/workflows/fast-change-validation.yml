@@ -247,7 +247,18 @@ jobs:
               exit 1
             fi
           done
+          # Only this disposable stack: v16.3 fixes intermittent rejection
+          # of freshly issued JWTs in v16.2 (PostgREST #5196).
+          mkdir -p supabase/.temp
+          printf '%s\n' 'v16.3' > supabase/.temp/rest-version
           npx --yes supabase@2.117.0 start -x studio,imgproxy,inbucket,edge-runtime,logflare,vector,realtime
+          image="$(docker ps --filter 'name=^/supabase_rest_' --format '{{.Image}}')"
+          case "$image" in
+            public.ecr.aws/supabase/postgrest:v16.3|supabase/postgrest:v16.3)
+              echo 'PASS: disposable PostgREST v16.3 is running'
+              ;;
+            *) echo '::error::Disposable PostgREST version pin was not applied'; exit 1 ;;
+          esac
 
       - name: Replay every migration from zero
         # Local Supabase startup can deadlock with background schema/catalog
@@ -428,7 +439,8 @@ jobs:
           npx playwright install --with-deps chromium
           npm run build:next
           npm --prefix modern run build
-          npm start -- --hostname 127.0.0.1 > /tmp/phase23-original-app.log 2>&1 &
+          UPT_LOCAL_AUTH_RPC_OBSERVER=1 NODE_OPTIONS="${NODE_OPTIONS:+$NODE_OPTIONS }--import=file://$PWD/modern/tests/qa-local-auth-rpc-observer.mjs" \
+            npm start -- --hostname 127.0.0.1 > /tmp/phase23-original-app.log 2>&1 &
           echo $! > /tmp/phase23-original-app.pid
           for i in {1..90}; do
             if curl --fail --silent http://127.0.0.1:3000/login/staff >/dev/null; then break; fi
@@ -455,6 +467,7 @@ jobs:
           UPT_LOCAL_EXTEND_STATIC_ROUTES: ${{ (github.head_ref == 'migration/phase-2-3-static-screen-coverage' || (github.head_ref == 'migration/phase-2-3-dynamic-screen-coverage' || github.head_ref == 'migration/phase-2-3-fallback-screen-coverage')) && '1' || '0' }}
           UPT_LOCAL_EXTEND_DYNAMIC_ROUTES: ${{ (github.head_ref == 'migration/phase-2-3-dynamic-screen-coverage' || github.head_ref == 'migration/phase-2-3-fallback-screen-coverage') && '1' || '0' }}
           UPT_LOCAL_EXTEND_FALLBACK_ROUTES: ${{ github.head_ref == 'migration/phase-2-3-fallback-screen-coverage' && '1' || '0' }}
+          UPT_LOCAL_EXTEND_PUBLIC_ENTRY_ROUTES: ${{ github.head_ref == 'migration/phase-2-3-public-entry-coverage' && '1' || '0' }}
           NEXT_PUBLIC_APP_URL: http://127.0.0.1:3000
           VITE_SUPABASE_URL: http://127.0.0.1:54321
           VITE_MIGRATION_ALLOW_WRITES: 'false'
@@ -500,6 +513,8 @@ jobs:
           const file='/tmp/phase23-original-app.log'
           if(existsSync(file)){
             const value=readFileSync(file,'utf8')
+            const safeRpcLines=value.split('\n').filter(line=>/^LOCAL_AUTH_RPC_OBSERVED (owner|profile) (?:0|[1-5][0-9]{2}) (?:[A-Z0-9]{5}|PGRST[0-9]{3}|ECONN(?:RESET|REFUSED)|ETIMEDOUT|UND_ERR_(?:CONNECT_TIMEOUT|HEADERS_TIMEOUT|SOCKET)|unclassified)$/.test(line))
+            for(const line of safeRpcLines.slice(-20))console.log(line)
             for(const [name,pattern] of [['fetch-failed',/fetch failed/gi],['session-error',/session.*(?:missing|invalid|error)/gi],['render-error',/UPT_[A-Z_]+_RENDER_FAILURE/g],['security-email-unconfigured',/RESEND_API_KEY ontbreekt/g],['request-origin',/invalid_origin|origin mismatch/gi],['server-error',/Error:/g]]){
               console.log('LOCAL_SERVER_DIAGNOSTIC '+name+'='+String((value.match(pattern)||[]).length))
             }
