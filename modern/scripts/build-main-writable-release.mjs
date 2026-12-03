@@ -1,0 +1,48 @@
+import {execFileSync} from 'node:child_process'
+import {lstatSync,mkdirSync,mkdtempSync,readdirSync,readFileSync,rmSync,writeFileSync} from 'node:fs'
+import {relative,resolve} from 'node:path'
+import {writableMainReleaseProfile} from './main-writable-release-profile.mjs'
+import {sha256Bytes,parseMainStandaloneAssetEvidence} from './main-standalone-asset-evidence.mjs'
+
+const modern=resolve(import.meta.dirname,'..')
+const root=resolve(modern,'..')
+const output=resolve(root,'test-results/main-writable-release')
+const sha=execFileSync('git',['rev-parse','HEAD'],{cwd:root,encoding:'utf8'}).trim()
+if(!/^[a-f0-9]{40}$/.test(sha)||process.env.QA_VALIDATED_SHA!==sha)throw Error('MAIN_WRITABLE_WRONG_SHA')
+if(process.env.GITHUB_ACTIONS==='true'&&
+   execFileSync('git',['status','--porcelain','--untracked-files=no'],{cwd:root,encoding:'utf8'}).trim())
+ throw Error('MAIN_WRITABLE_DIRTY_CHECKOUT')
+const {config,buildEnv}=writableMainReleaseProfile()
+const withoutCloudCredentials=Object.fromEntries(Object.entries(process.env)
+ .filter(([name])=>!name.startsWith('VITE_')&&!name.startsWith('CLOUDFLARE_')&&name!=='CF_API_TOKEN'))
+const env={...withoutCloudCredentials,...buildEnv,WRANGLER_SEND_METRICS:'false'}
+const tmp=mkdtempSync(resolve(modern,'.wrangler-standalone-writable-'))
+const dist=resolve(modern,'dist')
+function assets(dir){
+ return readdirSync(dir).sort().flatMap(name=>{
+  const path=resolve(dir,name),stat=lstatSync(path)
+  if(stat.isDirectory())return assets(path)
+  if(!stat.isFile()||stat.isSymbolicLink())throw Error('MAIN_WRITABLE_ASSET_TYPE')
+  return [[relative(dist,path),sha256Bytes(readFileSync(path))]]
+ })
+}
+try{
+ execFileSync('npm',['run','build'],{cwd:modern,env,stdio:'inherit',timeout:240000})
+ const file=resolve(tmp,'wrangler.json')
+ const entry=resolve(modern,config.main)
+ const concrete={...config,main:entry,assets:{...config.assets,directory:dist}}
+ writeFileSync(file,JSON.stringify(concrete),{mode:0o600})
+ execFileSync(process.execPath,[resolve(modern,'node_modules/wrangler/bin/wrangler.js'),
+  'deploy','--dry-run','--config',file,'--outdir',resolve(tmp,'bundle')],{cwd:modern,env,stdio:'inherit',timeout:90000})
+ const worker=readFileSync(resolve(tmp,'bundle/worker.js'))
+ const manifest=assets(dist), assetsSha256=sha256Bytes(JSON.stringify(manifest))
+ if(worker.length<1024||!manifest.some(([f])=>f==='index.html')||
+    !parseMainStandaloneAssetEvidence(manifest,assetsSha256))throw Error('MAIN_WRITABLE_ARTIFACT_INVALID')
+ mkdirSync(output,{recursive:true})
+ const receipt={validatedSha:sha,worker:config.name,standalone:true,writes:true,dryRunOnly:true,
+  versionUploaded:false,trafficChanged:false,configSha256:sha256Bytes(JSON.stringify(config)),
+  workerSha256:sha256Bytes(worker),assetsSha256,assetCount:manifest.length}
+ writeFileSync(resolve(output,'worker.js'),worker,{mode:0o600})
+ writeFileSync(resolve(output,'receipt.json'),JSON.stringify({...receipt,assetManifest:manifest},null,2)+'\n',{mode:0o600})
+ console.log('MAIN_WRITABLE_RELEASE_BUILD '+JSON.stringify(receipt))
+}finally{rmSync(tmp,{recursive:true,force:true})}

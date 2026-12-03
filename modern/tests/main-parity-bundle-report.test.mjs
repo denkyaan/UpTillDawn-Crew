@@ -30,3 +30,15 @@ test('the combined report never promotes stale evidence or allows cutover',async
  assert.equal(stale.mainCutoverAllowed,false)
  assert.ok(stale.notEstablishedByThisRun.length>0)
 })
+
+test('the writable browser build stays private and reports no release permission',async()=>{
+ const {readFileSync}=await import('node:fs')
+ const local=readFileSync(new URL('./qa-local-standalone-browser.mjs',import.meta.url),'utf8')
+ const workflow=readFileSync(new URL('../../.github/workflows/fast-change-validation.yml',import.meta.url),'utf8')
+ assert.match(local,/assert\.equal\(process\.env\.BOT_SUPABASE_URL,db\)/)
+ assert.match(local,/DISPOSABLE_WRITABLE_JOB_ONLY/)
+ assert.match(local,/profile=writableTest\?.*?UPT_MIGRATION_ALLOW_WRITES:'true'/)
+ assert.match(local,/unexpectedWorkerDestinations\+\+/)
+ assert.match(local,/proveWritableDraftFromForm\(page\)/)
+ assert.match(workflow,/UPT_LOCAL_WRITABLE_MAIN_QA:.*migration\/phase-2-3-writable-main-readiness/)
+})

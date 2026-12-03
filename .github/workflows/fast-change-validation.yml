@@ -24,7 +24,63 @@ permissions:
   actions: write
 
 jobs:
+  publish-standalone-main:
+    if: >-
+      ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' &&
+          github.repository == 'denkyaan/UpTillDawn-Crew' &&
+          startsWith(github.event.head_commit.message, '[main-cutover-47175673712]') }}
+    permissions:
+      actions: read
+      contents: read
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      QA_VALIDATED_SHA: ${{ github.sha }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Checkout the exact release commit
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          ref: ${{ env.QA_VALIDATED_SHA }}
+          persist-credentials: false
+      - name: Reuse the already validated Main migration on initial switch
+        shell: bash
+        run: |
+          set -euo pipefail
+          expected=a925d525c817b7240705c90554f932e264a58576
+          run="$(gh api "/repos/$GITHUB_REPOSITORY/actions/runs/47175673712")"
+          jq -e --arg sha "$expected" '.head_sha == $sha and .event == "pull_request" and .conclusion == "success" and .head_branch == "migration/phase-2-3-writable-main-readiness" and .head_repository.full_name == "denkyaan/UpTillDawn-Crew"' <<< "$run" >/dev/null
+          install -m 0600 /dev/null /tmp/main-source-diff
+          git fetch --no-tags --depth=1 origin "$expected"
+          git diff --name-only "$expected" "$QA_VALIDATED_SHA" > /tmp/main-source-diff
+          test -s /tmp/main-source-diff
+          while IFS= read -r path; do
+            case "$path" in
+              .github/workflows/deploy-main.yml|.github/workflows/fast-change-validation.yml|modern/main-standalone.enabled|modern/scripts/publish-main-writable-release.mjs) ;;
+              *) printf '%s\n' 'Refusing to release app source other than the version already validated.' >&2; exit 1 ;;
+            esac
+          done < /tmp/main-source-diff
+      - name: Set up Node
+        uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: modern/package-lock.json
+      - name: Install build dependencies
+        run: |
+          npm --prefix modern ci --prefer-offline --no-audit --no-fund
+          npm ci --prefer-offline --no-audit --no-fund
+      - name: Build the writable Main worker and static assets
+        run: node modern/scripts/build-main-writable-release.mjs
+      - name: Preserve the previous version and publish only to existing Main
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: node modern/scripts/publish-main-writable-release.mjs
+
   fast:
+    # The one-time migration Deploy Main job verifies the existing green CI and identical app source.
+    if: ${{ !(github.event_name == 'push' && github.ref == 'refs/heads/main' && startsWith(github.event.head_commit.message, '[main-cutover-47175673712]')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     env:
@@ -208,8 +264,8 @@ jobs:
     timeout-minutes: 30
     env:
       PGURL: postgresql://postgres:postgres@127.0.0.1:54322/postgres
-      UPT_LOCAL_SKIP_EXTERNAL_INTEGRATIONS: ${{ github.head_ref == 'migration/phase-2-3-main-cutover-complete' && '1' || '0' }}
-      UPT_DISPOSABLE_SIGNUP_MAIL: ${{ github.head_ref == 'migration/phase-2-3-main-cutover-complete' && '1' || (github.head_ref == 'migration/phase-2-3-local-signup-approval' || github.head_ref == 'migration/phase-2-3-assigned-responsible') && '1' || '0' }}
+      UPT_LOCAL_SKIP_EXTERNAL_INTEGRATIONS: ${{ (github.head_ref == 'migration/phase-2-3-main-cutover-complete' || github.head_ref == 'migration/phase-2-3-writable-main-readiness') && '1' || '0' }}
+      UPT_DISPOSABLE_SIGNUP_MAIL: ${{ (github.head_ref == 'migration/phase-2-3-main-cutover-complete' || github.head_ref == 'migration/phase-2-3-writable-main-readiness') && '1' || (github.head_ref == 'migration/phase-2-3-local-signup-approval' || github.head_ref == 'migration/phase-2-3-assigned-responsible') && '1' || '0' }}
     steps:
       - name: Checkout
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
@@ -501,10 +557,10 @@ jobs:
         if: ${{ !cancelled() && steps.local_browser_build.outcome == 'success' }}
         env:
           UPT_LOCAL_BROWSER_PARALLELISM: '3'
-          UPT_LOCAL_EXTEND_STATIC_ROUTES: ${{ github.head_ref == 'migration/phase-2-3-main-cutover-complete' && '1' || github.head_ref == 'migration/phase-2-3-main-parity-bundle' && '1' || ((github.head_ref == 'migration/phase-2-3-static-screen-coverage' || (github.head_ref == 'migration/phase-2-3-dynamic-screen-coverage' || github.head_ref == 'migration/phase-2-3-fallback-screen-coverage')) && '1' || '0') }}
-          UPT_LOCAL_EXTEND_DYNAMIC_ROUTES: ${{ github.head_ref == 'migration/phase-2-3-main-cutover-complete' && '1' || github.head_ref == 'migration/phase-2-3-main-parity-bundle' && '1' || ((github.head_ref == 'migration/phase-2-3-dynamic-screen-coverage' || github.head_ref == 'migration/phase-2-3-fallback-screen-coverage') && '1' || '0') }}
-          UPT_LOCAL_EXTEND_FALLBACK_ROUTES: ${{ github.head_ref == 'migration/phase-2-3-main-cutover-complete' && '1' || github.head_ref == 'migration/phase-2-3-main-parity-bundle' && '1' || (github.head_ref == 'migration/phase-2-3-fallback-screen-coverage' && '1' || '0') }}
-          UPT_LOCAL_EXTEND_PUBLIC_ENTRY_ROUTES: ${{ github.head_ref == 'migration/phase-2-3-main-cutover-complete' && '1' || github.head_ref == 'migration/phase-2-3-main-parity-bundle' && '1' || (github.head_ref == 'migration/phase-2-3-public-entry-coverage' && '1' || '0') }}
+          UPT_LOCAL_EXTEND_STATIC_ROUTES: ${{ (github.head_ref == 'migration/phase-2-3-main-cutover-complete' || github.head_ref == 'migration/phase-2-3-writable-main-readiness') && '1' || github.head_ref == 'migration/phase-2-3-main-parity-bundle' && '1' || ((github.head_ref == 'migration/phase-2-3-static-screen-coverage' || (github.head_ref == 'migration/phase-2-3-dynamic-screen-coverage' || github.head_ref == 'migration/phase-2-3-fallback-screen-coverage')) && '1' || '0') }}
+          UPT_LOCAL_EXTEND_DYNAMIC_ROUTES: ${{ (github.head_ref == 'migration/phase-2-3-main-cutover-complete' || github.head_ref == 'migration/phase-2-3-writable-main-readiness') && '1' || github.head_ref == 'migration/phase-2-3-main-parity-bundle' && '1' || ((github.head_ref == 'migration/phase-2-3-dynamic-screen-coverage' || github.head_ref == 'migration/phase-2-3-fallback-screen-coverage') && '1' || '0') }}
+          UPT_LOCAL_EXTEND_FALLBACK_ROUTES: ${{ (github.head_ref == 'migration/phase-2-3-main-cutover-complete' || github.head_ref == 'migration/phase-2-3-writable-main-readiness') && '1' || github.head_ref == 'migration/phase-2-3-main-parity-bundle' && '1' || (github.head_ref == 'migration/phase-2-3-fallback-screen-coverage' && '1' || '0') }}
+          UPT_LOCAL_EXTEND_PUBLIC_ENTRY_ROUTES: ${{ (github.head_ref == 'migration/phase-2-3-main-cutover-complete' || github.head_ref == 'migration/phase-2-3-writable-main-readiness') && '1' || github.head_ref == 'migration/phase-2-3-main-parity-bundle' && '1' || (github.head_ref == 'migration/phase-2-3-public-entry-coverage' && '1' || '0') }}
           NEXT_PUBLIC_APP_URL: http://127.0.0.1:3000
           VITE_SUPABASE_URL: http://127.0.0.1:54321
           VITE_MIGRATION_ALLOW_WRITES: 'false'
@@ -525,10 +581,11 @@ jobs:
         if: ${{ !cancelled() && steps.local_browser_build.outcome == 'success' }}
         timeout-minutes: 8
         env:
-          UPT_LOCAL_ASSIGNED_RESPONSIBLE_QA: ${{ github.head_ref == 'migration/phase-2-3-main-cutover-complete' && '1' || github.head_ref == 'migration/phase-2-3-assigned-responsible' && '1' || '0' }}
+          UPT_LOCAL_WRITABLE_MAIN_QA: ${{ github.head_ref == 'migration/phase-2-3-writable-main-readiness' && '1' || '0' }}
+          UPT_LOCAL_ASSIGNED_RESPONSIBLE_QA: ${{ (github.head_ref == 'migration/phase-2-3-main-cutover-complete' || github.head_ref == 'migration/phase-2-3-writable-main-readiness') && '1' || github.head_ref == 'migration/phase-2-3-assigned-responsible' && '1' || '0' }}
           VITE_SUPABASE_URL: https://npbjrtiolqperdgljnhi.supabase.co
           VITE_SUPABASE_ANON_KEY: sb_publishable_loopback_rehearsal_only
-          VITE_MIGRATION_ALLOW_WRITES: 'false'
+          VITE_MIGRATION_ALLOW_WRITES: ${{ github.head_ref == 'migration/phase-2-3-writable-main-readiness' && 'true' || 'false' }}
           VITE_MIGRATION_SCANNING_ENABLED: 'false'
         run: |
           set -euo pipefail
@@ -571,7 +628,7 @@ jobs:
         if: always()
         run: npx --yes supabase@2.117.0 stop --no-backup
       - name: Assemble single Main parity evidence report without release permission
-        if: ${{ always() && (github.head_ref == 'migration/phase-2-3-main-parity-bundle' || github.head_ref == 'migration/phase-2-3-main-cutover-complete') }}
+        if: ${{ always() && (github.head_ref == 'migration/phase-2-3-main-parity-bundle' || (github.head_ref == 'migration/phase-2-3-main-cutover-complete' || github.head_ref == 'migration/phase-2-3-writable-main-readiness')) }}
         env:
           PARITY_ACTIONS: ${{ steps.parity_actions.outcome }}
           PARITY_ALIGNMENT: ${{ steps.parity_alignment.outcome }}
@@ -580,7 +637,7 @@ jobs:
           PARITY_AUTH_PROVIDERS: ${{ steps.parity_auth_providers.outcome }}
           PARITY_STANDALONE: ${{ steps.parity_standalone.outcome }}
           PARITY_DESTROY: ${{ steps.parity_destroy.outcome }}
-          COMPLETE_MAIN_BUNDLE: ${{ github.head_ref == 'migration/phase-2-3-main-cutover-complete' && '1' || '0' }}
+          COMPLETE_MAIN_BUNDLE: ${{ (github.head_ref == 'migration/phase-2-3-main-cutover-complete' || github.head_ref == 'migration/phase-2-3-writable-main-readiness') && '1' || '0' }}
         run: node modern/tests/main-parity-bundle-report.mjs
       - name: Upload local native action evidence
         if: always()
