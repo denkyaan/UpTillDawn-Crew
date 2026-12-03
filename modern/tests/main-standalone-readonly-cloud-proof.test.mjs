@@ -1,3 +1,4 @@
+import {sha256Bytes} from '../scripts/main-standalone-asset-evidence.mjs'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {inspectMainReadOnlyCloudComparison} from '../scripts/main-standalone-readonly-cloud-proof.mjs'
@@ -7,12 +8,14 @@ const U=n=>String(n).repeat(8)+'-1111-4111-8111-111111111111'
 const legacy=U(1),candidate=U(2),id=U(3)
 const key='safe-synthetic-cloudflare-token'
 const h=(s,n=64)=>s.repeat(n)
+const html='<div id="root"></div><script src="/assets/isolated.js"></script>'
+const assetManifest=[['index.html',sha256Bytes(html)],['assets/isolated.js',sha256Bytes('fixture')]]
 const plan={worker:t.mainExistingName,origin:t.mainOrigin,deploymentPlanOnly:true,allowCutover:false,
  productionTouched:false,validatedSha:h('a',40),legacy:{versionId:legacy,codeHash:h('c'),percentage:100},
- candidate:{bundleSha256:h('d'),assetsSha256:h('e'),percentage:0}}
+ candidate:{bundleSha256:h('d'),assetsSha256:sha256Bytes(JSON.stringify(assetManifest)),assetManifest,percentage:0}}
 const receipt={worker:plan.worker,validatedSha:plan.validatedSha,candidateVersionId:candidate,
  bundleSha256:plan.candidate.bundleSha256,assetsSha256:plan.candidate.assetsSha256,cloudVersionHash:h('f')}
-function fixture({wrongSplit=false,wrongHost=false,writeFlag=false,legacyService=false,wrongEdge=false,drift=false}={}){
+function fixture({wrongSplit=false,wrongHost=false,writeFlag=false,legacyService=false,wrongEdge=false,drift=false,wrongHtml=false,wrongJs=false}={}){
  const edges=[],control=[]
  const fetchImpl=async(raw,input)=>{
   const url=new URL(raw)
@@ -45,8 +48,8 @@ function fixture({wrongSplit=false,wrongHost=false,writeFlag=false,legacyService
   assert.equal(override,'uptilldawn-main="'+candidate+'"')
   if(url.pathname==='/api/v1/health')return Response.json({service:'uptilldawn-local-first-api'},
    {headers:{'X-UpTillDawn-Auth-Protocol':wrongEdge?'main-auth-native-v1':'native-direct-v1','X-UpTillDawn-Backend-Protocol':'native-http-v1'}})
-  if(url.pathname==='/login')return new Response('<div id="root"></div><script src="/assets/isolated.js"></script>',{headers:{'Content-Type':'text/html'}})
-  if(url.pathname==='/assets/isolated.js')return new Response('fixture',{headers:{'Content-Type':'text/javascript'}})
+  if(url.pathname==='/login')return new Response(wrongHtml?html+' ':html,{headers:{'Content-Type':'text/html'}})
+  if(url.pathname==='/assets/isolated.js')return new Response(wrongJs?'stale': 'fixture',{headers:{'Content-Type':'text/javascript'}})
   assert.equal(url.pathname,'/api/v1/session')
   return Response.json({error:'authentication_required'},{status:401})
  }
@@ -75,4 +78,9 @@ test('refuses split other than 100/0 and all unsafe preview binding variants bef
 test('a stale edge or deployment drift cannot produce acceptance',async()=>{
  await assert.rejects(fixture({wrongEdge:true}).run(),/DIRECT_EDGE_NOT_SELECTED/)
  await assert.rejects(fixture({drift:true}).run(),/SPLIT_CHANGED_DURING_TEST/)
+})
+
+test('rejects a stale login shell or asset even when route and MIME are correct',async()=>{
+ await assert.rejects(fixture({wrongHtml:true}).run(),/LOGIN_HTML_HASH/)
+ await assert.rejects(fixture({wrongJs:true}).run(),/LOGIN_ASSET_HASH/)
 })
