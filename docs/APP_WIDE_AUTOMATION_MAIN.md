@@ -1,0 +1,38 @@
+# Automatisering over heel UpTillDawn Crew
+
+Scope: bestaande Main, alle rollen. De QR- en werkplekfix is een deelverbetering,
+niet het einde van deze opdracht. Code of een migratie in de repository is geen
+bewijs dat een actie op de huidige Main volgens planning loopt.
+
+| Werkstroom | Al aanwezig in broncode | Volgende concrete verbetering en grens |
+|---|---|---|
+| Registratie, rollen en twee rollen per account | Verificatie, wachtrij voor goedkeuring, reminders | Alleen geverifieerde en nog open aanvragen signaleren; geen automatische goedkeuring of rolwijziging. |
+| Admin: beschikbaarheid, planning en eventafsluiting | Bezettingscontrole, readiness en signaal wanneer afsluiten mogelijk is | Maak bij een afzegging een voorstel uit bevestigde beschikbaarheid, werkplekvoorkeur en overlap; admin beslist over definitieve toewijzing en afsluiting. |
+| Verantwoordelijke, briefings, incidenten en inventaris | Afgebakende taak-/incidentopvolging, checklist en overdracht | Koppel open uitzonderingen aan de bestaande werkplekoverdracht met een eigenaar; geen zelf afgevinkte checklist of automatisch opgelost incident. |
+| Personeel, QR, chauffeur, pauzes en uren | Afgebakende QR-acties, shiftherinneringen, pauze/no-show, ritreminders | Bied een ontbrekende registratie als uitzondering aan met de bekende tijdstempels. Geen locatie, gewerkte tijd of correctie verzinnen. |
+| Uren naar Administratie | Ingediende/afgekeurde/goedgekeurde staten en export van goedgekeurde uren | Maak ontbrekende, geblokkeerde en exportklare uren zichtbaar per event in de bestaande werkvoorraad. Goedkeuren, vergrendelen en betalen blijven afzonderlijke acties. |
+| Promotie, chat en bewijs | Meldingen bij toewijzing/wijziging; geverifieerd bewijs kan taak afronden; vertaling en leesstatus | Licht alleen werkelijk open opvolging uit. Geen social post publiceren, geen bewijs afleiden zonder review, geen dubbele herinnering. |
+| Administratie: boekhouding, documenten, contracten, voorraad en deadlines | Deadlines, document-/reconciliatiehulpmiddelen en werkvoorraad | Zet herkenning en matching om in controleerbare voorstellen. Geen factuur versturen, betaalopdracht uitvoeren, contract tekenen of definitief boeken. |
+| Scan, ticketing, merch, bar, tokens en bank | Interne QR-routes en reconciliatie; aparte providerconfiguratie | Automatiseer lokale validatie, herhaalscans en uitzonderingen. Geen echte leverancier, betaling of RFID-actie testen of aansturen zonder aparte opdracht. |
+| Maker/God Mode, meldingen, offline en betrouwbaarheid | Diagnostiek, audit, herstelvoorstellen, offline wachtrij en aparte jobs | Iedere geautomatiseerde stroom moet aantoonbaar draaien; een defecte controle mag andere controles niet stilleggen. Geen autonome productie-uitrol of destructief herstel. |
+
+## Basismeting
+
+- Per stroom: trigger, rol/rechten, verwachte automatische uitkomst en wat bewust
+  handmatig blijft. Stel ook vast wat gebeurt als er niets te doen valt.
+- Bij fout of herhaling: geen dubbele taak of melding; een relevante en
+  privacyveilige waarschuwing; herstel zonder eerdere successen terug te draaien.
+- Bewijs apart vastleggen: broncode, synthetische test, daadwerkelijk uitgevoerd
+  op Main. Externe koppelingen en fysieke apparaten staan apart.
+- Geen extra tabs of register van bestaande meldingen maken. Gebruik de bestaande
+  werklijsten en de bestaande automatiseringsweergave.
+
+## Eerste app-brede wijziging in voorbereiding
+
+Isoleer fouten in de centrale klus die shifts, pauzes, operationele signalen,
+incidenten, kwaliteits- en datawaarschuwingen, en admin-opvolging uitvoert.
+Werk per geslaagde stroom de controletijd bij in plaats van bij elke ingeschakelde
+regel. De aparte jobs voor personeel, verantwoordelijkheden, administratie en
+andere functies blijven bestaan en mogen niet als geslaagd gelden omdat een
+andere job draaide. Geen wijzigingen aan rollen, levertijden, externe
+integraties, definitieve goedkeuringen, of de productiedatabase.
