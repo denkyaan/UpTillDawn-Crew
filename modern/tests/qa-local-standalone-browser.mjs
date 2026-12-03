@@ -11,6 +11,7 @@ import {Miniflare,convertV4MiniflareOptions} from 'miniflare'
 import {releaseTopology,assertRehearsalBuildScope} from '../scripts/standalone-release-plan.mjs'
 import {MAIN_ORIGIN,MAIN_QA_DATABASE} from '../src/api/runtime-scope.ts'
 import {proveOfflineChat} from './qa-local-offline-chat-browser.mjs'
+import {isDisposableWritableBrowserJob} from './disposable-writable-browser-gate.mjs'
 import {assignedResponsibleFixture,assertAssignedOperations,proveOriginalAssignedOperations} from './qa-local-assigned-responsible.mjs'
 
 const db='http://127.0.0.1:54321',assets='http://127.0.0.1:4179'
@@ -23,8 +24,12 @@ assert.equal(process.env.VITE_SUPABASE_URL,MAIN_QA_DATABASE)
 assert.equal(process.env.VITE_SUPABASE_ANON_KEY,fake)
 const writableTest=process.env.UPT_LOCAL_WRITABLE_MAIN_QA==='1'
 assert.equal(process.env.VITE_MIGRATION_ALLOW_WRITES,String(writableTest))
-if(writableTest)assert.ok(process.env.GITHUB_ACTIONS==='true'&&process.env.GITHUB_EVENT_NAME==='pull_request'&&
- ['migration/phase-2-3-writable-main-readiness','migration/phase-2-3-post-cutover-main-audit'].includes(process.env.GITHUB_HEAD_REF),'DISPOSABLE_WRITABLE_JOB_ONLY')
+if(writableTest){
+ let event
+ try{event=JSON.parse(readFileSync(process.env.GITHUB_EVENT_PATH,'utf8'))}
+ catch{throw Error('DISPOSABLE_WRITABLE_JOB_EVENT_REQUIRED')}
+ assert.ok(isDisposableWritableBrowserJob(process.env,event),'DISPOSABLE_WRITABLE_JOB_ONLY')
+}
 assert.equal(process.env.VITE_MIGRATION_SCANNING_ENABLED,'false')
 assert.ok(key&&key!==process.env.BOT_SERVICE_ROLE_KEY&&password.length>=24)
 const cases=[
