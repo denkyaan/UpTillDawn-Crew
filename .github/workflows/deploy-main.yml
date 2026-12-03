@@ -1091,7 +1091,7 @@ jobs:
             if [[ "$commit_subject" == '[main-native-private-runner-offline]' || "$commit_subject" == '[main-native-private-runner-offline] '* ]]; then
               echo 'eligible=false' >> "$GITHUB_OUTPUT"
               echo 'modern_private_runner_offline_eligible=true' >> "$GITHUB_OUTPUT"
-              echo 'Single-member private runner offline chat QA only. Do not publish either Main Worker.'
+              echo 'Two-account private runner offline chat QA only. Do not publish either Main Worker.'
               exit 0
             fi
             if [[ "$commit_subject" == '[main-native-private-runner-booking]' || "$commit_subject" == '[main-native-private-runner-booking] '* ]]; then

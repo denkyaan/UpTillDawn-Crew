@@ -2,19 +2,22 @@ import {createHash,randomBytes} from 'node:crypto'
 import {MAIN_QA_DATABASE} from '../src/api/runtime-scope.ts'
 import {hostedStaffFixtureEmail,standalonePortal} from './hosted-native-staff-proof.mjs'
 const check=(x,tag)=>{if(!x)throw Error('HOSTED_STAFF_FIXTURE_'+tag)}
-export function hostedStaffFixture(run,attempt,sha,portal='staff') {
- const email=hostedStaffFixtureEmail(run,attempt,portal)
+export function hostedStaffFixture(run,attempt,sha,portal='staff',purpose='sign-in') {
+ check(purpose==='sign-in'||(purpose==='offline-peer'&&portal==='staff'),'PURPOSE')
+ const standardEmail=hostedStaffFixtureEmail(run,attempt,portal)
+ const email=purpose==='offline-peer'?standardEmail.replace('@','-offline-peer@'):standardEmail
+ const namespace=purpose==='offline-peer'?portal+'-offline-peer':portal
  check(/^[0-9a-f]{40}$/.test(sha),'SHA')
- const bytes=createHash('sha256').update('upt-standalone-'+portal+':'+run+':'+attempt+':'+sha).digest().subarray(0,16)
+ const bytes=createHash('sha256').update('upt-standalone-'+namespace+':'+run+':'+attempt+':'+sha).digest().subarray(0,16)
  bytes[6]=(bytes[6]&15)|64;bytes[8]=(bytes[8]&63)|128
  const hex=bytes.toString('hex'),id=[hex.slice(0,8),hex.slice(8,12),hex.slice(12,16),hex.slice(16,20),hex.slice(20)].join('-')
- return Object.freeze({id,email,run,attempt,sha,portal,tag:'standalone-'+portal+':'+run+':'+attempt+':'+sha})
+ return Object.freeze({id,email,run,attempt,sha,portal,purpose,tag:'standalone-'+namespace+':'+run+':'+attempt+':'+sha})
 }
 export function hostedStaffSecret(){return 'Ua9!'+randomBytes(32).toString('base64url')}
 const absent=response=>response.error?.status===404&&!response.data?.user
 const owned=(user,id,email,tag)=>user?.id===id&&user.email===email&&user.app_metadata?.upt_hosted_qa===tag
 function checkScope(database,fixture) {
- const expected=hostedStaffFixture(fixture?.run,fixture?.attempt,fixture?.sha,fixture?.portal)
+ const expected=hostedStaffFixture(fixture?.run,fixture?.attempt,fixture?.sha,fixture?.portal,fixture?.purpose)
  check(database===MAIN_QA_DATABASE&&['id','email','tag','portal'].every(key=>fixture[key]===expected[key]),'SCOPE')
 }
 export async function provisionHostedStaff({database,service,fixture,password}) {

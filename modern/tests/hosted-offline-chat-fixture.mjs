@@ -3,12 +3,14 @@ import {MAIN_QA_DATABASE} from '../src/api/runtime-scope.ts'
 import {hostedOfflineFixtureMarker} from './hosted-offline-owned-replay-scope.mjs'
 import {hostedStaffFixture} from './hosted-native-staff-fixture.mjs'
 
-const channelName='Up Till Dawn · persoonlijk'
 const uuid=/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i
 const check=(condition,step)=>{if(!condition)throw Error('HOSTED_OFFLINE_FIXTURE_'+step)}
-export function hostedOfflineChatFixture({actor,database,createdAt}){
+export function hostedOfflineChatFixture({actor,peer,database,createdAt}){
  const canonical=hostedStaffFixture(actor?.run,actor?.attempt,actor?.sha,'staff')
  check(database===MAIN_QA_DATABASE&&actor?.portal==='staff'&&canonical.id===actor.id&&canonical.tag===actor.tag,'SCOPE')
+ const canonicalPeer=hostedStaffFixture(actor.run,actor.attempt,actor.sha,'staff','offline-peer')
+ check(peer?.purpose==='offline-peer'&&canonicalPeer.id===peer.id&&canonicalPeer.tag===peer.tag&&
+  canonicalPeer.email===peer.email&&actor.id!==peer.id,'PEER_SCOPE')
  const date=new Date(createdAt)
  check(Number.isFinite(date.getTime())&&date.toISOString()===createdAt,'TIME')
  const bytes=createHash('sha256').update('upt-offline-channel:'+actor.tag).digest().subarray(0,16)
@@ -16,18 +18,20 @@ export function hostedOfflineChatFixture({actor,database,createdAt}){
  bytes[8]=(bytes[8]&63)|128
  const hex=bytes.toString('hex')
  const channel=[hex.slice(0,8),hex.slice(8,12),hex.slice(12,16),hex.slice(16,20),hex.slice(20)].join('-')
- return Object.freeze({channel,actorId:actor.id,marker:hostedOfflineFixtureMarker(actor.run,actor.attempt),createdAt})
+ return Object.freeze({channel,actorId:actor.id,peerId:peer.id,marker:hostedOfflineFixtureMarker(actor.run,actor.attempt),createdAt})
 }
 const columns='id,kind,name,event_id,workplace_id,created_at'
-const owned=(row,f)=>row?.id===f.channel&&row.kind==='private'&&row.name===channelName&&
+const owned=(row,f)=>row?.id===f.channel&&row.kind==='private'&&row.name===null&&
  row.event_id===null&&row.workplace_id===null&&Date.parse(row.created_at)===Date.parse(f.createdAt)
 const selectRows=async(query,step)=>{
  const {data,error}=await query
  check(!error&&Array.isArray(data),step)
  return data
 }
+const ownedMembers=(rows,f)=>new Set(rows.map(row=>row.user_id)).size===rows.length&&
+ rows.length<=2&&rows.every(row=>row.user_id===f.actorId||row.user_id===f.peerId)
 const readChannel=(service,f)=>selectRows(service.from('chat_channels').select(columns).eq('id',f.channel).limit(2),'CHANNEL_READ')
-const readMembers=(service,f)=>selectRows(service.from('chat_members').select('user_id').eq('channel_id',f.channel).limit(2),'MEMBERS_READ')
+const readMembers=(service,f)=>selectRows(service.from('chat_members').select('user_id').eq('channel_id',f.channel).limit(3),'MEMBERS_READ')
 export async function assertHostedOfflineChatAbsent(service,f){
  check((await readChannel(service,f)).length===0&&(await readMembers(service,f)).length===0,'CHANNEL_COLLISION')
 }
@@ -35,19 +39,17 @@ export async function createHostedOfflineChat(service,f){
  // Caller independently proves absence before writing its cleanup receipt.
  await assertHostedOfflineChatAbsent(service,f)
  const channels=await selectRows(service.from('chat_channels').insert({
-  id:f.channel,kind:'private',name:channelName,event_id:null,workplace_id:null,created_at:f.createdAt
+  id:f.channel,kind:'private',name:null,event_id:null,workplace_id:null,created_at:f.createdAt
  }).select(columns),'FIXTURE_CREATE')
  check(channels.length===1&&owned(channels[0],f),'FIXTURE_OWNERSHIP')
- const members=await selectRows(service.from('chat_members').insert({
-  channel_id:f.channel,user_id:f.actorId
- }).select('user_id'),'MEMBER_CREATE')
- check(members.length===1&&members[0].user_id===f.actorId,'MEMBER_OWNERSHIP')
+ const members=await selectRows(service.from('chat_members').insert([f.actorId,f.peerId].map(user_id=>({channel_id:f.channel,user_id}))).select('user_id'),'MEMBER_CREATE')
+ check(members.length===2&&ownedMembers(members,f),'MEMBER_OWNERSHIP')
 }
 export async function inspectHostedOfflineChat(service,f,id){
  check(id===f.channel,'CHANNEL_SCOPE')
  const [channels,members]=await Promise.all([readChannel(service,f),readMembers(service,f)])
  check(channels.length===1&&owned(channels[0],f),'FIXTURE_OWNERSHIP')
- check(members.length===1&&members[0].user_id===f.actorId,'MEMBER_OWNERSHIP')
+ check(members.length===2&&ownedMembers(members,f),'MEMBER_OWNERSHIP')
  return {...channels[0],members:members.map(x=>x.user_id)}
 }
 const readMessages=(service,f)=>selectRows(service.from('messages')
@@ -75,7 +77,7 @@ export async function cleanHostedOfflineChat(service,f){
   readChannel(service,f),readMembers(service,f),readHostedOfflineReplay(service,f)
  ])
  check(channels.length<=1&&(!channels.length||owned(channels[0],f))&&
-  members.length<=1&&(!members.length||members[0].user_id===f.actorId),'CLEANUP_SCOPE')
+  ownedMembers(members,f),'CLEANUP_SCOPE')
  if(replay.op){
   const removed=await selectRows(service.from('offline_operation_records').delete()
    .eq('id',replay.op.id).eq('user_id',f.actorId).eq('operation_type','chat_message_v2')
@@ -87,14 +89,14 @@ export async function cleanHostedOfflineChat(service,f){
    .eq('channel_id',f.channel).eq('sender_id',f.actorId).eq('body',f.marker).select('id'),'REMOVE_MESSAGE')
   check(removed.length===1&&removed[0].id===replay.message.id,'REMOVE_MESSAGE')
  }
- if(members.length){
+ for(const member of members){
   const removed=await selectRows(service.from('chat_members').delete()
-   .eq('channel_id',f.channel).eq('user_id',f.actorId).select('user_id'),'REMOVE_MEMBER')
-  check(removed.length===1&&removed[0].user_id===f.actorId,'REMOVE_MEMBER')
+   .eq('channel_id',f.channel).eq('user_id',member.user_id).select('user_id'),'REMOVE_MEMBER')
+  check(removed.length===1&&removed[0].user_id===member.user_id,'REMOVE_MEMBER')
  }
  if(channels.length){
   const removed=await selectRows(service.from('chat_channels').delete().eq('id',f.channel)
-   .eq('kind','private').eq('name',channelName).eq('created_at',f.createdAt).select('id'),'REMOVE_CHANNEL')
+   .eq('kind','private').is('name',null).eq('created_at',f.createdAt).select('id'),'REMOVE_CHANNEL')
   check(removed.length===1&&removed[0].id===f.channel,'REMOVE_CHANNEL')
  }
  await assertHostedOfflineChatAbsent(service,f)

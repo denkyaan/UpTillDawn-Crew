@@ -125,7 +125,7 @@ test('runner-native booking loads the actual Wrangler emitted entrypoint',()=>{
  assert.match(script,/scriptPath:compiled/)
 })
 
-test('runner-native offline proof selects one private Staff fixture and never publishes',()=>{
+test('runner-native offline proof selects a private synthetic Staff pair and never publishes',()=>{
  assert.deepEqual(runGate('[main-native-private-runner-offline] exact QA'),['eligible=false','modern_private_runner_offline_eligible=true'])
  assert.deepEqual(runGate('[main-native-private-runner-offline] PR','pull_request'),['eligible=false'])
  const job=workflow.split('  qa-private-runner-staff-browser:\n')[1].split('\n  # Exhaustive')[0]
@@ -133,5 +133,5 @@ test('runner-native offline proof selects one private Staff fixture and never pu
  assert.match(job,/VITE_MIGRATION_ALLOW_WRITES: 'false'/)
  const script=readFileSync(new URL('../modern/tests/qa-runner-private-staff-browser.mjs',import.meta.url),'utf8')
  assert.match(script,/!offlineMode\|\|\(!bookingMode&&portal==='staff'\)/)
- assert.match(script,/if\(offlineMode\)await cleanHostedOfflineChat/)
+ assert.match(script,/receipt\.offlinePeerTag===offlinePeer\.tag[\s\S]*?await cleanHostedOfflineChat[\s\S]*?await cleanHostedStaff\(\{database:MAIN_QA_DATABASE,service:svc,fixture:offlinePeer\}/)
 })

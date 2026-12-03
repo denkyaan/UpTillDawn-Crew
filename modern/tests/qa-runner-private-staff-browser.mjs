@@ -25,6 +25,7 @@ const portal=env.QA_RUNNER_PORTAL||'staff'
 const bookingMode=env.QA_RUNNER_BOOKING==='true'
 const offlineMode=env.QA_RUNNER_OFFLINE==='true'
 const fixture=hostedStaffFixture(run,attempt,sha,portal)
+const offlinePeer=offlineMode?hostedStaffFixture(run,attempt,sha,'staff','offline-peer'):null
 const tmp=env.RUNNER_TEMP
 let phase='scope'
 try{
@@ -36,7 +37,7 @@ try{
  fail(!offlineMode||(!bookingMode&&portal==='staff'),'OFFLINE_SCOPE')
  const marker=resolve(tmp,'utd-runner-'+portal+'-'+run+'-'+attempt+'.json')
  const fixtureScope=start=>qaDraftScope({run,attempt,userId:fixture.id,start})
- const offlineScope=createdAt=>hostedOfflineChatFixture({actor:fixture,database:MAIN_QA_DATABASE,createdAt})
+ const offlineScope=createdAt=>hostedOfflineChatFixture({actor:fixture,peer:offlinePeer,database:MAIN_QA_DATABASE,createdAt})
  const svc=createClient(MAIN_QA_DATABASE,env.MAIN_QA_SERVICE_KEY,{
   auth:{persistSession:false,autoRefreshToken:false,detectSessionInUrl:false},
   global:{fetch:(input,init)=>fetch(input,{...init,signal:AbortSignal.timeout(6000),redirect:'error'})}
@@ -48,7 +49,11 @@ try{
   const receipt=JSON.parse(readFileSync(marker,'utf8'))
   fail(receipt.tag===fixture.tag&&receipt.bookingMode===bookingMode&&Boolean(receipt.offlineMode)===offlineMode,'CLEANUP_SCOPE')
   if(bookingMode)await cleanHostedQaDraft(svc,fixtureScope(receipt.start))
-  if(offlineMode)await cleanHostedOfflineChat(svc,offlineScope(receipt.offlineCreatedAt))
+  if(offlineMode){
+   fail(receipt.offlinePeerTag===offlinePeer.tag,'PEER_CLEANUP_SCOPE')
+   await cleanHostedOfflineChat(svc,offlineScope(receipt.offlineCreatedAt))
+   await cleanHostedStaff({database:MAIN_QA_DATABASE,service:svc,fixture:offlinePeer})
+  }
   for(let i=0;i<3;i++){
    try{await cleanHostedStaff({database:MAIN_QA_DATABASE,service:svc,fixture});break}
    catch(error){if(i===2)throw error;await delay(1000)}
@@ -157,11 +162,18 @@ try{
    phase='fixture'
    const existing=await svc.auth.admin.getUserById(fixture.id)
    fail(existing.error?.status===404&&!existing.data?.user,'FIXTURE_COLLISION')
-   if(offlineMode)await assertHostedOfflineChatAbsent(svc,offlineFixture)
-   writeFileSync(marker,JSON.stringify({tag:fixture.tag,bookingMode,start,offlineMode,offlineCreatedAt}),{mode:0o600,flag:'wx'})
+   if(offlineMode){
+    const peer=await svc.auth.admin.getUserById(offlinePeer.id)
+    fail(peer.error?.status===404&&!peer.data?.user,'PEER_COLLISION')
+    await assertHostedOfflineChatAbsent(svc,offlineFixture)
+   }
+   writeFileSync(marker,JSON.stringify({tag:fixture.tag,bookingMode,start,offlineMode,offlineCreatedAt,offlinePeerTag:offlinePeer?.tag}),{mode:0o600,flag:'wx'})
    const password=hostedStaffSecret()
    await provisionHostedStaff({database:MAIN_QA_DATABASE,service:svc,fixture,password})
-   if(offlineMode)await createHostedOfflineChat(svc,offlineFixture)
+   if(offlineMode){
+    await provisionHostedStaff({database:MAIN_QA_DATABASE,service:svc,fixture:offlinePeer,password:hostedStaffSecret()})
+    await createHostedOfflineChat(svc,offlineFixture)
+   }
    const readIssuedToken=async cookie=>{
     const reader=createServerClient(MAIN_QA_DATABASE,profile.vars.SUPABASE_ANON_KEY,{
      global:{fetch:async()=>{throw Error('RUNNER_STAFF_BROWSER_UNEXPECTED_REFRESH')}},
@@ -208,7 +220,7 @@ try{
    }
    fail(results.every(x=>x===true),'DEVICE')
    if(offlineMode)console.log('MAIN_PRIVATE_RUNNER_OFFLINE_EVIDENCE '+JSON.stringify({sha,portal,
-    scope:'private-chromium-with-real-main-qa-single-member-fixture',queuedWhileOffline:true,exactlyOnceAfterReconnect:true,
+    scope:'private-chromium-with-real-main-qa-synthetic-private-pair',queuedWhileOffline:true,exactlyOnceAfterReconnect:true,
     queueCleared:true,secondReconnectNoDuplicate:true,cloudflareEdgeVerified:false,mainCutoverAllowed:false,productionTouched:false}))
    else console.log('MAIN_PRIVATE_RUNNER_STAFF_EVIDENCE '+JSON.stringify({sha,portal,scope:'local-chromium-workerd-with-real-main-qa',
     desktop:true,mobile:true,refreshBoth:true,cloudflareEdgeVerified:false,mainCutoverAllowed:false,productionTouched:false}))
