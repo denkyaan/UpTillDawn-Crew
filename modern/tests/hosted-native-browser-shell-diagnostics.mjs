@@ -1,9 +1,11 @@
 import {MAIN_ORIGIN,MAIN_QA_DATABASE} from '../src/api/runtime-scope.ts'
+import {standalonePortal} from './hosted-native-staff-proof.mjs'
 const authStates=new Set(['login','pending-approval','disabled','unauthorized'])
-export function hostedStaffLoginDestination(body){
- return body?.success===true&&body.redirectTo==='/' ? MAIN_ORIGIN+'/' : null
+export function hostedStaffLoginDestination(body,portal='staff'){
+ const path=standalonePortal(portal).redirect
+ return body?.success===true&&body.redirectTo===path ? MAIN_ORIGIN+path : null
 }
-export function classifyHostedStaffLogin(result){
+export function classifyHostedStaffLogin(result,portal='staff'){
  if(!result||result.status!==200||result.headers?.['x-uptilldawn-auth-runtime']!=='native-original-source')
   return 'FORM_WRONG_RUNTIME'
  if(!(result.body instanceof Uint8Array)||result.body.byteLength===0||result.body.byteLength>8192)
@@ -11,7 +13,7 @@ export function classifyHostedStaffLogin(result){
  let parsed
  try{parsed=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(result.body))}
  catch{return 'FORM_BODY_INVALID'}
- return hostedStaffLoginDestination(parsed)!==null?'FORM_ACCEPTED':'FORM_RESULT'
+ return hostedStaffLoginDestination(parsed,portal)!==null?'FORM_ACCEPTED':'FORM_RESULT'
 }
 // Compare only the names and values of the session chunks from this exact
 // isolated form, in memory. Report a label, never a cookie value or JWT.
@@ -43,14 +45,14 @@ export function hostedShellSignal(raw,method,resource){
  if(u.origin===MAIN_QA_DATABASE&&u.pathname==='/rest/v1/rpc/upt_current_session_context'&&method==='POST')return 'session'
  return null
 }
-export function classifyHostedClientContext(authorization,response,fixtureId){
+export function classifyHostedClientContext(authorization,response,fixtureId,portal='staff'){
  if(typeof authorization!=='string'||!/^Bearer [A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/i.test(authorization))return 'unsigned'
  if(!response||response.status!==200)return 'http'
  if(!(response.body instanceof Uint8Array)||response.body.byteLength>8192)return 'shape'
  try{
   const result=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(response.body))
   const row=Array.isArray(result)&&result.length===1?result[0]:null
-  return row?.id===fixtureId&&row.role==='staff'&&row.approved===true&&row.account_blocked===false&&row.is_owner===false
+  return row?.id===fixtureId&&row.role===standalonePortal(portal).dbRole&&row.approved===true&&row.account_blocked===false&&row.is_owner===false
    ?'matched':'identity'
  }catch{return 'shape'}
 }

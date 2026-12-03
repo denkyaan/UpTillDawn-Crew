@@ -99,3 +99,10 @@ test('runner-native Chromium is private and does not publish or use Cloudflare c
  assert.match(script,/delete env\.MAIN_QA_SERVICE_KEY/)
  assert.match(script,/'--dry-run'/)
 })
+
+test('the private browser matrix covers the four run-owned operational roles, never a real Admin or Maker seat',()=>{
+ const job=workflow.split('  qa-private-runner-staff-browser:\n')[1].split('\n  # Exhaustive')[0]
+ assert.match(job,/portal: \[staff, responsible, promotion, administration\]/)
+ assert.match(job,/fail-fast: false/)
+ assert.match(job,/max-parallel: 2/)
+})

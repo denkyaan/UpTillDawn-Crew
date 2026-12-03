@@ -16,7 +16,8 @@ const fail=(ok,tag)=>{if(!ok)throw Error('RUNNER_STAFF_BROWSER_'+tag)}
 const tag=e=>/^(?:RUNNER_STAFF_BROWSER|HOSTED_NATIVE_BROWSER|HOSTED_STAFF_FIXTURE)_[A-Z_]{1,60}$/.test(e?.message??'')?e.message:'RUNNER_STAFF_BROWSER_UNEXPECTED'
 const env=process.env,modern=resolve(import.meta.dirname,'..')
 const {GITHUB_RUN_ID:run,GITHUB_RUN_ATTEMPT:attempt,QA_VALIDATED_SHA:sha}=env
-const fixture=hostedStaffFixture(run,attempt,sha)
+const portal=env.QA_RUNNER_PORTAL||'staff'
+const fixture=hostedStaffFixture(run,attempt,sha,portal)
 const tmp=env.RUNNER_TEMP
 let phase='scope'
 try{
@@ -24,7 +25,7 @@ try{
   env.GITHUB_EVENT_NAME==='workflow_run'&&env.GITHUB_REPOSITORY==='denkyaan/UpTillDawn-Crew'&&
   env.MAIN_QA_URL===MAIN_QA_DATABASE&&tmp?.startsWith('/')&&env.MAIN_QA_SERVICE_KEY?.length>25&&
   execFileSync('git',['rev-parse','HEAD'],{encoding:'utf8'}).trim()===sha,'SCOPE')
- const marker=resolve(tmp,'utd-runner-staff-'+run+'-'+attempt+'.json')
+ const marker=resolve(tmp,'utd-runner-'+portal+'-'+run+'-'+attempt+'.json')
  const svc=createClient(MAIN_QA_DATABASE,env.MAIN_QA_SERVICE_KEY,{
   auth:{persistSession:false,autoRefreshToken:false,detectSessionInUrl:false},
   global:{fetch:(input,init)=>fetch(input,{...init,signal:AbortSignal.timeout(6000),redirect:'error'})}
@@ -117,12 +118,12 @@ try{
     phase=mobile?'mobile':'desktop'
     try{
      await inspectHostedStaffBrowser({browser,privateApp:localApp,run,attempt,id:fixture.id,password,
-      readIssuedToken,mobile,runnerReload:true})
+      readIssuedToken,mobile,runnerReload:true,portal})
      results.push(true);console.log('MAIN_PRIVATE_RUNNER_STAFF_DEVICE '+phase+' PASS')
     }catch(error){results.push(false);console.log('MAIN_PRIVATE_RUNNER_STAFF_DEVICE '+phase+' '+tag(error))}
    }
    fail(results.every(x=>x===true),'DEVICE')
-   console.log('MAIN_PRIVATE_RUNNER_STAFF_EVIDENCE '+JSON.stringify({sha,scope:'local-chromium-workerd-with-real-main-qa',
+   console.log('MAIN_PRIVATE_RUNNER_STAFF_EVIDENCE '+JSON.stringify({sha,portal,scope:'local-chromium-workerd-with-real-main-qa',
     desktop:true,mobile:true,refreshBoth:true,cloudflareEdgeVerified:false,mainCutoverAllowed:false,productionTouched:false}))
   }catch(error){primary=error;throw error}
   finally{

@@ -67,3 +67,15 @@ test('form stall distinguishes native validity and actual binding response deliv
  assert.equal(classifyHostedFormStall({requestSeen:true}),'FORM_REQUEST_NO_RESPONSE')
  assert.equal(classifyHostedFormStall({requestSeen:true,responseSeen:true}),'FORM_RESPONSE_NOT_DELIVERED')
 })
+
+test('private browser destinations and actual role remain exact for the four operational fixtures',()=>{
+ for(const [portal,path] of [['staff','/'],['responsible','/'],['promotion','/portals/promotion'],['administration','/portals/administration']]){
+  assert.equal(hostedStaffLoginDestination({success:true,redirectTo:path},portal),MAIN_ORIGIN+path)
+  assert.equal(hostedStaffLoginDestination({success:true,redirectTo:'/admin'},portal),null)
+ }
+ assert.throws(()=>hostedStaffLoginDestination({success:true,redirectTo:'/maker-mode'},'maker'),/ROLE_SCOPE/)
+ assert.throws(()=>hostedStaffLoginDestination({success:true,redirectTo:'/admin'},'admin'),/ROLE_SCOPE/)
+ const sample=role=>({status:200,body:Buffer.from(JSON.stringify([{id:'fixture',role,approved:true,account_blocked:false,is_owner:false}]))})
+ assert.equal(classifyHostedClientContext('Bearer aaa.bbb.ccc',sample('responsible_lead'),'fixture','responsible'),'matched')
+ assert.equal(classifyHostedClientContext('Bearer aaa.bbb.ccc',sample('staff'),'fixture','responsible'),'identity')
+})
