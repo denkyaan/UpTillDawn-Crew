@@ -83,3 +83,10 @@ test('cleanup verifies no booking children and deletes its own booking before th
   else{assert.equal(await cleanHostedQaDraft(service,scope),true);assert.deepEqual(removed,['admin_artist_bookings','events'])}
  }
 })
+
+test('booking errors identify the actual stage, status and fixed source without retaining the body',async()=>{
+ const config=fixture({books:true}),original=config.binding.fetch
+ config.binding.fetch=async request=>request.headers.get('x-uptilldawn-action-hint')===qaBookingCreate?
+  Response.json({error:'private_qa_scope_denied',private:'do not print'},{status:403}): original(request)
+ await assert.rejects(inspectHostedQaDraft(config),{message:'HOSTED_NATIVE_DRAFT_BOOKING_CREATE_HTTP_403_SCOPE'})
+})

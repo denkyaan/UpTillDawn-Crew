@@ -26,7 +26,14 @@ export async function inspectHostedQaDraft({binding,scope,cookie,lookupOwnedDraf
    method:'POST',redirect:'manual',headers:{Origin:MAIN_ORIGIN,'Sec-Fetch-Site':'same-origin',
     Cookie:cookie,'X-UpTillDawn-Action-Hint':action},body:qaBookingBody(scope,initial.id,id)
   }))
-  check(res.status===200,'BOOKING_HTTP')
+  const stage=action===qaBookingCreate?'BOOKING_CREATE':'BOOKING_UPDATE'
+  if(res.status!==200){
+   const code=(await res.json().catch(()=>null))?.error
+   // Keep HTTP status and fixed source categories only, never raw responses.
+   const source=code==='private_qa_scope_denied'?'SCOPE':code==='action_failed'?'APP':
+    code==='authentication_required'?'AUTH':'OTHER'
+   throw Error('HOSTED_NATIVE_DRAFT_'+stage+'_HTTP_'+res.status+'_'+source)
+  }
   const result=await res.json()
   check(result?.redirect==='/portals/administration/modules/artists'||result?.refresh===true,'BOOKING_RESULT')
  }
