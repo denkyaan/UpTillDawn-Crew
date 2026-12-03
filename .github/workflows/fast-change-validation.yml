@@ -333,15 +333,15 @@ jobs:
         run: npm audit --omit=dev --audit-level=high
   # Separate runner, same PR CI. Never runs for a Main push or production release.
   phase-two-three-local-acceptance:
-    if: ${{ github.event_name == 'pull_request' && startsWith(github.head_ref, 'migration/phase-2-3-') && github.event.pull_request.head.repo.full_name == github.repository }}
+    if: ${{ (github.event_name == 'pull_request' && startsWith(github.head_ref, 'migration/phase-2-3-') || github.event_name == 'pull_request' && github.head_ref == 'automation/main-cross-portal') && github.event.pull_request.head.repo.full_name == github.repository }}
     permissions:
       contents: read
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
       PGURL: postgresql://postgres:postgres@127.0.0.1:54322/postgres
-      UPT_LOCAL_SKIP_EXTERNAL_INTEGRATIONS: ${{ (github.head_ref == 'migration/phase-2-3-main-cutover-complete' || (github.head_ref == 'migration/phase-2-3-writable-main-readiness' || github.head_ref == 'migration/phase-2-3-post-cutover-main-audit')) && '1' || '0' }}
-      UPT_DISPOSABLE_SIGNUP_MAIL: ${{ (github.head_ref == 'migration/phase-2-3-main-cutover-complete' || (github.head_ref == 'migration/phase-2-3-writable-main-readiness' || github.head_ref == 'migration/phase-2-3-post-cutover-main-audit')) && '1' || (github.head_ref == 'migration/phase-2-3-local-signup-approval' || github.head_ref == 'migration/phase-2-3-assigned-responsible') && '1' || '0' }}
+      UPT_LOCAL_SKIP_EXTERNAL_INTEGRATIONS: ${{ (github.head_ref == 'migration/phase-2-3-main-cutover-complete' || github.head_ref == 'automation/main-cross-portal' || (github.head_ref == 'migration/phase-2-3-writable-main-readiness' || github.head_ref == 'migration/phase-2-3-post-cutover-main-audit')) && '1' || '0' }}
+      UPT_DISPOSABLE_SIGNUP_MAIL: ${{ (github.head_ref == 'migration/phase-2-3-main-cutover-complete' || github.head_ref == 'automation/main-cross-portal' || (github.head_ref == 'migration/phase-2-3-writable-main-readiness' || github.head_ref == 'migration/phase-2-3-post-cutover-main-audit')) && '1' || (github.head_ref == 'migration/phase-2-3-local-signup-approval' || github.head_ref == 'migration/phase-2-3-assigned-responsible') && '1' || '0' }}
     steps:
       - name: Checkout
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09

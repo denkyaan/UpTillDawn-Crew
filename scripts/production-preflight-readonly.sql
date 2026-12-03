@@ -162,9 +162,19 @@ WITH checks(name,required,passed) AS (
     coalesce(has_function_privilege('authenticated',to_regprocedure('public.upt_admin_set_responsible_assignment(uuid,uuid,boolean)'),'EXECUTE')
       AND NOT has_function_privilege('anon',to_regprocedure('public.upt_admin_set_responsible_assignment(uuid,uuid,boolean)'),'EXECUTE'),false)
   UNION ALL
+  SELECT 'automation_scheduler_and_timesheet_trigger_are_private', true,
+    coalesce(
+      NOT has_function_privilege('authenticated',to_regprocedure('upt_private.run_automation_cycle()'),'EXECUTE')
+      AND NOT has_function_privilege('anon',to_regprocedure('upt_private.run_automation_cycle()'),'EXECUTE')
+      AND NOT has_function_privilege('authenticated',to_regprocedure('public.upt_notify_administration_timesheet()'),'EXECUTE')
+      AND NOT has_function_privilege('anon',to_regprocedure('public.upt_notify_administration_timesheet()'),'EXECUTE')
+    ,false)
+    AND EXISTS(SELECT 1 FROM supabase_migrations.schema_migrations WHERE version='20261203195100')
+    AND EXISTS(SELECT 1 FROM supabase_migrations.schema_migrations WHERE version='20261203200200')
+  UNION ALL
   SELECT 'main_tip_migration_in_history', false,
     EXISTS(SELECT 1 FROM supabase_migrations.schema_migrations
-      WHERE version='20261126210000')
+      WHERE version='20261203200200')
 )
 SELECT name,required,passed,
   CASE WHEN passed THEN 'PASS'
