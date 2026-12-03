@@ -16,3 +16,17 @@ test('unobserved, cancelled, skipped or failed checks leave the bundle red',()=>
  }
  assert.throws(()=>assembleMainParityBundle({...binding,sha:'main',outcomes}),/MAIN_PARITY_BUNDLE_UNBOUND/)
 })
+
+test('the combined report never promotes stale evidence or allows cutover',async()=>{
+ const {includeExactCandidateEvidence}=await import('./main-parity-bundle-report.mjs')
+ const report={sha:'b'.repeat(40),run:'17',attempt:'1',local:{isolatedDatabaseDestroyed:'success'}}
+ const scoped={validatedSha:report.sha,runId:report.run,runAttempt:report.attempt,failures:[]}
+ const actions={...scoped,scope:'disposable-loopback-native-handlers-with-signed-users',
+  operations:[{id:'one',outcome:'positive',persistenceVerified:true},{id:'one',outcome:'positive',persistenceVerified:true},
+   {id:'two',outcome:'positive',persistenceVerified:false},{id:'three',outcome:'denied',persistenceVerified:true}]}
+ assert.deepEqual(includeExactCandidateEvidence(report,{actions}).exactCandidate.positiveWrites,{verified:1,total:163})
+ const stale=includeExactCandidateEvidence(report,{actions:{...actions,runAttempt:'2'}})
+ assert.equal(stale.exactCandidate.positiveWrites.verified,null)
+ assert.equal(stale.mainCutoverAllowed,false)
+ assert.ok(stale.notEstablishedByThisRun.length>0)
+})
