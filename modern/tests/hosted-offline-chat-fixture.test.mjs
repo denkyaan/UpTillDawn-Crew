@@ -52,3 +52,10 @@ test('actual chat loader only queries its own synthetic channel, no unrelated di
  assert.equal(offlineChatScopedRead(MAIN_QA_DATABASE+'/rest/v1/rpc/upt_crew_directory','POST',f).kind,'empty')
  assert.equal(offlineChatScopedRead('https://outside.invalid/rest/v1/chat_channels','GET',f).kind,'deny')
 })
+
+test('browser timeouts use fixed stages and never include a signed request',async()=>{
+ const {hostedOfflineBrowserStage:stage}=await import('./hosted-offline-chat-browser.mjs')
+ await assert.rejects(stage('CHAT_COMPOSER',()=>{throw Error('private body and session')}),/HOSTED_OFFLINE_BROWSER_CHAT_COMPOSER/)
+ await assert.rejects(stage('CHECK_PERSISTED',()=>{throw Error('HOSTED_OFFLINE_FIXTURE_MESSAGE_OWNERSHIP')}),/HOSTED_OFFLINE_FIXTURE_MESSAGE_OWNERSHIP/)
+ await assert.rejects(stage('unknown',()=>{}),/UNKNOWN_STAGE/)
+})
