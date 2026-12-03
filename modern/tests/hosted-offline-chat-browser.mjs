@@ -9,7 +9,7 @@ const neverReadExtras=new Set(['/rest/v1/rpc/upt_crew_directory','/rest/v1/rpc/u
  '/rest/v1/rpc/upt_chat_channel_summaries','/rest/v1/rpc/upt_chat_unread_total'])
 const fixtureTables=new Map([['/rest/v1/chat_channels','id'],['/rest/v1/chat_members','channel_id'],['/rest/v1/messages','channel_id']])
 const check=(condition,step)=>{if(!condition)throw Error('HOSTED_OFFLINE_BROWSER_'+step)}
-const stages=new Set(['CHECK_FIXTURE','ROUTE_SETUP','CHAT_NAVIGATION','CHAT_COMPOSER','GO_OFFLINE',
+const stages=new Set(['CHECK_FIXTURE','SIGNED_CHANNEL','ROUTE_SETUP','CHAT_NAVIGATION','CHAT_COMPOSER','GO_OFFLINE',
  'OFFLINE_SUBMIT','READ_QUEUE','CHECK_NOT_SENT','RECONNECT','CHECK_PERSISTED','RECONNECT_AGAIN','CHECK_NO_DUPLICATE'])
 export async function hostedOfflineBrowserStage(stage,operation){
  check(stages.has(stage),'UNKNOWN_STAGE')
@@ -26,6 +26,9 @@ const diagnostic=async(page,counts)=>{
   composer:Boolean(document.querySelector('textarea[maxlength="4000"]')),
   send:Boolean(document.querySelector('[data-action="chat-send"]')),
   appError:Boolean(document.querySelector('[data-app-error="true"]')),
+  featureHidden:Boolean(document.querySelector('[data-feature-hidden="true"]')),
+  emptyChat:Boolean(document.body?.textContent?.includes('Er zijn momenteel geen beschikbare chats.')),
+  chatReadError:Boolean(document.body?.textContent?.includes('Gesprekken konden niet worden geladen.')),
   online:navigator.onLine
  })).catch(()=>({unavailable:true}))
  console.log('MAIN_PRIVATE_RUNNER_OFFLINE_DIAGNOSTIC '+JSON.stringify({...flags,...counts}))
@@ -46,7 +49,20 @@ export function offlineChatScopedRead(raw,method,fixture){
  return {kind:'normal'}
 }
 
-export async function proveHostedOfflineChat({context,page,token,service,fixture}){
+export async function proveHostedOfflineChat({context,page,token,anonKey,service,fixture}){
+ check(anonKey?.startsWith('sb_publishable_'),'SIGNED_CHANNEL_KEY')
+ const {createClient}=await import('@supabase/supabase-js')
+ const own=createClient(MAIN_QA_DATABASE,anonKey,{global:{headers:{Authorization:'Bearer '+token},
+  fetch:(input,init)=>fetch(input,{...init,redirect:'error',signal:AbortSignal.timeout(6000)})},
+  auth:{persistSession:false,autoRefreshToken:false,detectSessionInUrl:false}})
+ const [membership,channel]=await hostedOfflineBrowserStage('SIGNED_CHANNEL',()=>Promise.all([
+  own.rpc('upt_can_read_channel',{p_channel:fixture.channel}),
+  own.from('chat_channels').select('id,name,kind').eq('id',fixture.channel).maybeSingle()
+ ]))
+ check(!membership.error&&membership.data===true,'SIGNED_CHANNEL_POLICY')
+ check(!channel.error&&channel.data?.id===fixture.channel&&channel.data.kind==='private'&&
+  channel.data.name==='Up Till Dawn · persoonlijk','SIGNED_CHANNEL_ROW')
+ console.log('MAIN_PRIVATE_RUNNER_OFFLINE_STAGE SIGNED_OWN_CHANNEL_READ')
  const phase=hostedOfflineBrowserStage
  const noTrafficStart=await phase('CHECK_FIXTURE',()=>readHostedOfflineReplay(service,fixture))
  check(!noTrafficStart.message&&!noTrafficStart.op,'FIXTURE_NOT_EMPTY')
@@ -87,11 +103,20 @@ export async function proveHostedOfflineChat({context,page,token,service,fixture
  let chatStatus=0,queuedCount=0
  try{
   await phase('ROUTE_SETUP',async()=>{await context.route(isReplay,replay);await context.route(isChatRead,chatReads)})
-  const open=await phase('CHAT_NAVIGATION',()=>page.goto(MAIN_ORIGIN+'/chat?channel='+fixture.channel,{waitUntil:'domcontentloaded',timeout:15000}))
+  const open=await phase('CHAT_NAVIGATION',()=>page.goto(MAIN_ORIGIN+'/chat?private=1&channel='+fixture.channel,{waitUntil:'domcontentloaded',timeout:15000}))
   chatStatus=open?.status()??0
   check(chatStatus===200&&new URL(page.url()).pathname==='/chat','OPEN_CHAT')
   const input=page.locator('textarea[maxlength="4000"]')
-  await phase('CHAT_COMPOSER',()=>input.waitFor({state:'visible',timeout:15000}))
+  await phase('CHAT_COMPOSER',async()=>{
+   try{await input.waitFor({state:'visible',timeout:7500})}
+   catch{
+    const personal=page.getByRole('button',{name:'Up Till Dawn · persoonlijk',exact:true})
+    if(await personal.count()===1&&await personal.isVisible()){
+     await personal.click({timeout:4000})
+     await input.waitFor({state:'visible',timeout:7500})
+    }else throw Error('HOSTED_OFFLINE_BROWSER_CHAT_COMPOSER')
+   }
+  })
   console.log('MAIN_PRIVATE_RUNNER_OFFLINE_STAGE CHAT_OPEN')
   await phase('GO_OFFLINE',()=>context.setOffline(true))
   check(await page.evaluate(()=>navigator.onLine)===false,'EXPECTED_OFFLINE')
