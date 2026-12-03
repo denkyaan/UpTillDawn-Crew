@@ -1,0 +1,34 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import {MAIN_QA_DATABASE} from '../src/api/runtime-scope.ts'
+import {hostedOfflineFixtureMarker,hostedOwnedOfflineReplayGuard} from './hosted-offline-owned-replay-scope.mjs'
+const actor={id:'40000000-0000-4000-8000-000000000001',role:'staff',owner:false}
+const channel='40000000-0000-4000-8000-000000000002',operation='40000000-0000-4000-8000-000000000003'
+const marker=hostedOfflineFixtureMarker('123456','1'),token='synthetic.cookie.for-test'
+const options={actor,channel,marker,token}
+const body={p_operation:operation,p_channel:channel,p_body:marker,p_reply_to:null,p_mention_ids:[]}
+const endpoint=MAIN_QA_DATABASE+'/rest/v1/rpc/upt_send_chat_message_operation_v2'
+const request=(payload=body,{url=endpoint,auth=token}={})=>new Request(url,{
+ method:'POST',headers:{Authorization:'Bearer '+auth,'Content-Type':'application/json'},body:JSON.stringify(payload)})
+const known={id:channel,kind:'private',name:'Up Till Dawn · persoonlijk',event_id:null,workplace_id:null,members:[actor.id]}
+test('permits only the browser-observed own operation in the verified recipient-free test chat',async()=>{
+ const gate=hostedOwnedOfflineReplayGuard({...options,lookupChannel:async id=>{assert.equal(id,channel);return known}})
+ assert.equal(await gate.permits(request()),false)
+ gate.bindQueuedOperation(operation)
+ assert.equal(await gate.permits(request()),true)
+ for(const x of [{p_operation:channel},{p_channel:operation},{p_body:'other text'},
+  {p_reply_to:operation},{p_mention_ids:[actor.id]},{unexpected:true},{p_body:'x'.repeat(800)}])
+  assert.equal(await gate.permits(request({...body,...x})),false)
+ assert.equal(await gate.permits(request(body,{auth:'some.other.session'})),false)
+ assert.equal(await gate.permits(request(body,{url:endpoint+'?other=1'})),false)
+ assert.throws(()=>gate.bindQueuedOperation(operation),/OPERATION_SCOPE/)
+})
+test('refuses any wrong or additional member, account owner, non-staff or malformed marker',async()=>{
+ for(const patch of [{members:[actor.id,operation]},{members:[operation]},{kind:'organization'},{event_id:operation},{name:'different'}]){
+  const gate=hostedOwnedOfflineReplayGuard({...options,lookupChannel:async()=>({...known,...patch})})
+  gate.bindQueuedOperation(operation)
+  assert.equal(await gate.permits(request()),false)
+ }
+ for(const patch of [{actor:{...actor,owner:true}},{actor:{...actor,role:'admin'}},{marker:'not-a-fixture'}])
+  assert.throws(()=>hostedOwnedOfflineReplayGuard({...options,...patch,lookupChannel:async()=>known}),/FIXTURE_SCOPE/)
+})
