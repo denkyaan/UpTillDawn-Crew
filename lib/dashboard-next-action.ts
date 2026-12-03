@@ -1,3 +1,10 @@
+// Dashboard events can remain visible to assigned crew for exactly 72 hours
+// after they end. An inclusive floor also retains every active/future event.
+export const DASHBOARD_EVENT_RETENTION_MS=3*24*60*60*1000
+export function dashboardEarliestEventEnd(nowMs:number):string{
+ return new Date(nowMs-DASHBOARD_EVENT_RETENTION_MS).toISOString()
+}
+
 // Deterministic next-best-action selection. Never writes times, approvals or attendance.
 export type DashboardShift={
   id:string

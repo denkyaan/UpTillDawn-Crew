@@ -9,7 +9,7 @@ import { ManagerOnly } from '@/components/auth/manager-only'
 import { AssignedEventOnly } from '@/components/auth/assigned-event-only'
 import { getCurrentUser } from '@/lib/actions/auth'
 import {requestUiLocale} from '@/lib/server-locale'
-import {dashboardNextAction,dashboardActionCopy} from '@/lib/dashboard-next-action'
+import {dashboardNextAction,dashboardActionCopy,DASHBOARD_EVENT_RETENTION_MS,dashboardEarliestEventEnd} from '@/lib/dashboard-next-action'
 import { ResponsibleLivePersonnel, type ResponsibleLivePerson } from '@/components/responsible/responsible-live-personnel'
 import { StaffWorkplacePersonnel, type StaffWorkplacePerson } from '@/components/crew/staff-workplace-personnel'
 
@@ -31,7 +31,9 @@ async function DashboardOverview({current}:{current:NonNullable<Awaited<ReturnTy
   const nowDate = new Date()
   const nowMs = nowDate.getTime()
   const [eventsResult, shiftsResult, incidentsResult, membershipsResult, responsibleAssignmentsResult] = await boundedQueries([
-    s.from('events').select('id,name,venue,start_at,end_at,status').neq('status','archived').order('start_at', { ascending: true }),
+    // Older rows cannot contribute to any of the dashboard's visible windows.
+    // Filter them before PostgREST materializes and sends them to the Worker.
+    s.from('events').select('id,name,venue,start_at,end_at,status').neq('status','archived').gte('end_at',dashboardEarliestEventEnd(nowMs)).order('start_at', { ascending: true }),
     s.from('shifts').select('id,workplace_id,event_id,scheduled_start,scheduled_end,response_status').eq('user_id', user.id).neq('status','cancelled').neq('response_status','declined').gte('scheduled_end',nowDate.toISOString()).order('scheduled_start', { ascending: true }),
     s.from('incidents').select('id,event_id,workplace_id').neq('status', 'resolved'),
     s.from('event_members').select('event_id,event_role').eq('user_id', user.id),
@@ -41,6 +43,7 @@ async function DashboardOverview({current}:{current:NonNullable<Awaited<ReturnTy
 
 
   const rawEvents = eventsResult.data || []
+  const eventById = new Map(rawEvents.map(event=>[event.id,event]))
   const shifts = shiftsResult.data || []
   const memberships = membershipsResult.data || []
   const activeEventIds = new Set(rawEvents.filter(event=>Date.parse(event.start_at)<=nowMs&&Date.parse(event.end_at)>=nowMs).map(event=>event.id))
@@ -54,14 +57,14 @@ async function DashboardOverview({current}:{current:NonNullable<Awaited<ReturnTy
   const events=rawEvents.filter(event=>{
     const end=Date.parse(event.end_at)
     const visibleWhileOpen=event.status!=='archived'&&nowMs<=end
-    const assigned=assignedEventIds.has(event.id)&&nowMs<=end+3*24*60*60*1000
+    const assigned=assignedEventIds.has(event.id)&&nowMs<=end+DASHBOARD_EVENT_RETENTION_MS
     return visibleWhileOpen||assigned
   })
   const hasEventAssignment = memberships.some(member => openEventIds.has(member.event_id))
     || shifts.some(shift=>Date.parse(shift.scheduled_end)>=nowMs)
     || (current.role==='responsible_lead'&&responsibleAssignments.some(row=>{
-      const event=rawEvents.find(item=>item.id===row.event_id)
-      return Boolean(event&&Date.parse(event.end_at)+3*24*60*60*1000>=nowMs)
+      const event=eventById.get(row.event_id)
+      return Boolean(event&&Date.parse(event.end_at)+DASHBOARD_EVENT_RETENTION_MS>=nowMs)
     }))
   const activeResponsibleAssignments=responsibleAssignments
     .filter(assignment=>activeEventIds.has(assignment.event_id))
