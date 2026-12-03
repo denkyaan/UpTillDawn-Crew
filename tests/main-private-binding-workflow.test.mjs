@@ -60,3 +60,10 @@ test('private password recovery excludes live deploys and accepts only exact Mai
  assert.deepEqual(runGate('[main-native-private-recovery] internal'),['eligible=false','modern_private_recovery_eligible=true'])
  assert.deepEqual(runGate('[main-native-private-recovery] PR','pull_request'),['eligible=false'])
 })
+
+test('private Chromium optics keep both app publications disabled and add no privileges',()=>{
+ assert.deepEqual(runGate('[main-native-private-browser] internal'),['eligible=false','modern_private_browser_eligible=true'])
+ assert.deepEqual(runGate('[main-native-private-browser] PR','pull_request'),['eligible=false'])
+ const job=workflow.split('  qa-private-staff-auth:\n')[1].split('\n  # Exhaustive')[0]
+ assert.match(job,/modern_private_browser_eligible[\s\S]*?VITE_MIGRATION_ALLOW_WRITES: 'false'/)
+})
