@@ -52,7 +52,10 @@ create table public.briefing_acknowledgements(briefing_id uuid,user_id uuid,vers
 -- Isolated workplace and administrative scheduling contract.
 create table public.responsible_assignments(event_id uuid,workplace_id uuid,user_id uuid);
 create function public.upt_is_responsible(uuid,uuid,uuid) returns boolean language sql stable as $$
- select exists(select 1 from public.responsible_assignments where event_id=$1 and workplace_id=$2 and user_id=$3)
+ select coalesce($3=auth.uid() and exists(select 1 from public.responsible_assignments where event_id=$1 and workplace_id=$2 and user_id=$3),false)
+$$;
+create function public.upt_effective_role(uuid) returns text language sql stable as $$
+ select case when p.approved then p.role else null end from public.profiles p where p.id=$1
 $$;
 create table public.incidents(id uuid,event_id uuid,workplace_id uuid,message text,description text,status text,resolved_at timestamptz);
 create table upt_private.shift_handovers(id uuid,event_id uuid,workplace_id uuid,incoming_responsible_id uuid,status text,ready_at timestamptz);

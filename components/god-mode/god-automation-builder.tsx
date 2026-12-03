@@ -1,8 +1,10 @@
 'use client'
 
-import { useEffect, useState } from 'react'
+import { useEffect, useState, useSyncExternalStore } from 'react'
 import type { AutomationAction, AutomationTrigger } from '@/lib/automation-engine'
 import { humanizeAppError } from '@/lib/client-error-message'
+import { makerAutomationHealth } from '@/lib/maker-automation-health'
+import { activeUiLocale, LANGUAGE_APPLIED_EVENT } from '@/lib/locale-preferences'
 
 const triggers: {value:AutomationTrigger;label:string}[] = [
   {value:'shift-starting',label:'Shift start binnenkort'},
@@ -25,11 +27,24 @@ const actions: {value:AutomationAction;label:string}[] = [
   {value:'escalate-incident',label:'Incident escaleren'},
 ]
 
+function subscribeLocale(listener:()=>void){
+ window.addEventListener(LANGUAGE_APPLIED_EVENT,listener)
+ return()=>window.removeEventListener(LANGUAGE_APPLIED_EVENT,listener)
+}
+const healthLabels={
+ nl:{disabled:'Uitgeschakeld',unchecked:'Nog geen geslaagde controle geregistreerd',unavailable:'Controlestatus niet beschikbaar',stale:'Laatst gemelde controle ouder dan 15 min',recent:'Recent gecontroleerd',loading:'Automatiseringen laden…',failed:'Automatiseringsstatus niet beschikbaar.',empty:'Geen bestaande automatiseringen.',enabled:'actief'},
+ fr:{disabled:'Désactivée',unchecked:'Aucun contrôle réussi enregistré',unavailable:'Statut du contrôle indisponible',stale:'Dernier contrôle signalé il y a plus de 15 min',recent:'Contrôlée récemment',loading:'Chargement des automatisations…',failed:'Statut des automatisations indisponible.',empty:'Aucune automatisation trouvée.',enabled:'actives'},
+ en:{disabled:'Disabled',unchecked:'No successful check recorded yet',unavailable:'Check status unavailable',stale:'Last reported check over 15 min ago',recent:'Checked recently',loading:'Loading automations…',failed:'Automation status unavailable.',empty:'No automations found.',enabled:'enabled'},
+ de:{disabled:'Deaktiviert',unchecked:'Noch keine erfolgreiche Prüfung erfasst',unavailable:'Prüfstatus nicht verfügbar',stale:'Letzte gemeldete Prüfung älter als 15 Min.',recent:'Kürzlich geprüft',loading:'Automatisierungen werden geladen…',failed:'Automatisierungsstatus nicht verfügbar.',empty:'Keine Automatisierungen vorhanden.',enabled:'aktiv'},
+} as const
+
 export function GodAutomationBuilder({
   onPrepareAi,
 }:{
   onPrepareAi:(prompt:string,file?:string,line?:number)=>void
 }) {
+  const locale=useSyncExternalStore(subscribeLocale,activeUiLocale,()=>'nl' as const)
+  const health=healthLabels[locale]
   const [name,setName]=useState('Nieuwe automatisatie')
   const [trigger,setTrigger]=useState<AutomationTrigger>('shift-starting')
   const [action,setAction]=useState<AutomationAction>('notify-user')
@@ -39,18 +54,21 @@ export function GodAutomationBuilder({
   const [condition,setCondition]=useState('')
   const [message,setMessage]=useState('')
   const [enabled,setEnabled]=useState(true)
-  const [existingRules,setExistingRules]=useState<Array<{automation_key:string;label:string;description:string;enabled:boolean}>>([])
+  const [existingRules,setExistingRules]=useState<Array<{automation_key:string;label:string;description:string;enabled:boolean;last_run_at?:string|null}>>([])
   const [loadingRules,setLoadingRules]=useState(true)
+  const [rulesUnavailable,setRulesUnavailable]=useState(false)
+  const [observedAt,setObservedAt]=useState<number|null>(null)
   const [ruleStatus,setRuleStatus]=useState('')
 
   useEffect(()=>{
     let active=true
     fetch('/api/god/automation-rules',{cache:'no-store'}).then(async response=>{
       const data=await response.json()
-      if(!response.ok)throw new Error(humanizeAppError(data.error||'Automatiseringen konden niet worden geladen.'))
-      if(active)setExistingRules(data.rules||[])
-    }).catch(()=>{}).finally(()=>{if(active)setLoadingRules(false)})
-    return()=>{active=false}
+      if(!response.ok||!Array.isArray(data.rules))throw new Error('Automation status unavailable')
+      if(active){setExistingRules(data.rules);setObservedAt(Date.now())}
+    }).catch(()=>{if(active)setRulesUnavailable(true)}).finally(()=>{if(active)setLoadingRules(false)})
+    const clock=window.setInterval(()=>{if(active)setObservedAt(Date.now())},30_000)
+    return()=>{active=false;window.clearInterval(clock)}
   },[])
 
   async function toggleRule(rule:{automation_key:string;enabled:boolean}){
@@ -116,9 +134,10 @@ export function GodAutomationBuilder({
 
       <section className="rounded-2xl border p-4">
         <p className="text-xs font-black uppercase tracking-wider text-violet-400">Bestaande automaties</p>
-        <p className="mt-2 text-sm text-muted-foreground">{loadingRules?'Automatiseringen laden…':existingRules.filter(rule=>rule.enabled).length+'/'+existingRules.length+' actief'}</p>
+        <p className="mt-2 text-sm text-muted-foreground">{loadingRules?health.loading:rulesUnavailable?health.failed:!existingRules.length?health.empty:existingRules.filter(rule=>rule.enabled).length+'/'+existingRules.length+' '+health.enabled}</p>
         <div className="mt-3 max-h-80 space-y-2 overflow-auto">{existingRules.map(rule=><article key={rule.automation_key} className="rounded-lg border p-3">
           <div className="flex items-start justify-between gap-2"><div><p className="text-sm font-bold">{rule.label}</p><p className="mt-1 text-xs text-muted-foreground">{rule.description}</p></div><span className="rounded-full border px-2 py-1 text-[10px] font-black">{rule.enabled?'ACTIEF':'UIT'}</span></div>
+          <p className="mt-2 text-xs text-muted-foreground">{health[makerAutomationHealth(rule.enabled,rule.last_run_at,observedAt??NaN)]}</p>
           <div className="mt-2 grid grid-cols-2 gap-2"><button type="button" onClick={()=>void toggleRule(rule)} className="rounded-lg border px-3 py-2 text-xs font-bold">{rule.enabled?'Uitschakelen':'Inschakelen'}</button><button type="button" onClick={()=>onPrepareAi('Pas de bestaande automation rule '+rule.automation_key+' aan. Behoud de bestaande automation-engine, auditlogging en autorisatie. Regel: '+rule.label+' — '+rule.description+'.','lib/automation-engine.ts',1)} className="rounded-lg border px-3 py-2 text-xs font-bold">Bewerken via AI</button></div>
         </article>)}</div>
         {ruleStatus&&<p role="status" className="mt-3 text-xs">{ruleStatus}</p>}

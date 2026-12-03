@@ -22,7 +22,7 @@ test("default finance OCR is local; no app key or upload endpoint is needed",()=
  const panel=read("components/administration/local-document-ocr-preview.tsx")
  const engine=read("lib/administration/local-document-ocr.ts")
  assert.match(page,/import LocalDocumentOcrPreview/)
- assert.equal((page.match(/<LocalDocumentOcrPreview locale=\{locale\}\/>/g)||[]).length,1)
+ assert.equal((page.match(/<LocalDocumentOcrPreview locale=\{locale\}(?:\s|\/>)/g)||[]).length,1)
  assert.doesNotMatch(page,/import CloudmersiveOcrPreview|<CloudmersiveOcrPreview/)
  assert.match(page,/<InvoiceLineCsvImport/)
  assert.match(panel,/recognizeLocally\(/)

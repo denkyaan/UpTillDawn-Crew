@@ -686,11 +686,11 @@ export default async function FinancePage({searchParams}:{searchParams:Promise<{
    {params.duplicate==='1' && <p role="status" className="mt-3 text-sm text-amber-500">{uploadLabels[locale].duplicate}</p>}
    {params.conflict==='1' && <p role="alert" className="mt-3 text-sm text-red-400">{({nl:'Dit concept is intussen gewijzigd. Controleer de nieuwste inhoud voordat je opnieuw opslaat of goedkeurt.',fr:'Ce brouillon a été modifié entre-temps. Vérifiez son contenu actuel avant de l’enregistrer ou de l’approuver.',en:'This draft has changed. Review the latest content before saving or approving it again.',de:'Dieser Entwurf wurde inzwischen geändert. Prüfe den aktuellen Inhalt, bevor du ihn erneut speicherst oder genehmigst.'} as const)[locale]}</p>}
   </section>
-  <LocalDocumentOcrPreview locale={locale}/>
+  <LocalDocumentOcrPreview locale={locale} invoices={(documents??[]).filter(d=>["purchase_invoice","sales_invoice"].includes(d.kind)&&d.status!=="void").map(d=>({id:d.id,reference:d.document_number}))}/>
   <InvoiceLineCsvImport locale={locale} drafts={(documents??[]).filter(d=>d.status==='draft'&&d.currency==='EUR'&&['sales_invoice','purchase_invoice'].includes(d.kind)).map(d=>({id:d.id,label:(d.document_number||d.id.slice(0,8))+' · '+translatedLabel(kindLabels[locale],d.kind)}))}/>
   <section className="rounded-2xl border bg-card p-5">
    {error ? <p role="alert">{t.error}</p> : !documents?.length ? <p className="text-muted-foreground">{t.empty}</p> :
-    <div className="space-y-3">{documents.map(d=><article key={d.id} className="flex flex-wrap items-center justify-between gap-2 border-b pb-3">
+    <div className="space-y-3">{documents.map(d=><article key={d.id} id={"finance-document-"+d.id} className="flex scroll-mt-24 flex-wrap items-center justify-between gap-2 border-b pb-3">
      <div><p className="font-semibold">{d.document_number || translatedLabel(kindLabels[locale],d.kind)}</p><p className="text-xs text-muted-foreground">{translatedLabel(kindLabels[locale],d.kind)} · {translatedLabel(statusLabels[locale],d.status)}{d.original_invoice_id&&<> · {({nl:'Factuur',fr:'Facture',en:'Invoice',de:'Rechnung'} as const)[locale]}: {documents?.find(invoice=>invoice.id===d.original_invoice_id)?.document_number||d.original_invoice_id}</>}</p></div>
      <div className="w-full space-y-2">
       {d.status==='draft'&&['sales_invoice','purchase_invoice'].includes(d.kind)&&(()=>{

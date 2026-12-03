@@ -94,3 +94,19 @@ voor één specifieke testpoging. Verouderde markers blijven onschadelijk en
 starten geen release. De normale publicatie naar bestaande Main, de vorige
 Worker-versie voor rollback en de ingebouwde publieke smokecheck blijven
 intact. Dit verandert geen app-data en start geen productieworkflow.
+
+De bestaande lokale OCR kan na herkenning een factuur voorstellen op basis
+van een expliciet factuurnummer. Er wordt alleen gezocht in de bestaande,
+geautoriseerde lijst op het scherm. Bij meerdere nummers of meerdere
+overeenkomsten kiest de gebruiker zelf. De koppeling is een navigatielink:
+ze activeert geen upload, boeking, ondertekening of wijziging.
+
+De bestaande operationele werkvoorraad toont bij een verouderd start- of
+stopsignaal meteen of er al een exacte, zichtbare aanvraag klaarstaat. De app
+doet geen aanwezigheids- of tijdcorrecties zelf. God Mode onderscheidt recente,
+verouderde en ontbrekende controles van een fout bij het ophalen.
+
+De werkstaten tonen exportgereedheid en blokkades voor het geselecteerde
+evenement. Dezelfde databankcontroles bewaken de download. De CSV krijgt
+UTC-tijdstempels in het formaat dat de bestaande export verwacht. Er wordt
+niet automatisch geëxporteerd, goedgekeurd of betaald.

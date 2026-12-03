@@ -1049,153 +1049,6 @@ jobs:
       - name: Classify Main Worker exceededCpu versus exceededMemory outcomes
         run: node scripts/main-worker-outcomes.mjs
 
-  qa-main-inactive-candidate:
-    name: Bouw Main-testversie zonder publicatie
-    needs: validate-trigger
-    if: needs.validate-trigger.outputs.private_inactive_candidate_eligible == 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    permissions:
-      contents: read
-    env:
-      QA_VALIDATED_SHA: ${{ github.event.workflow_run.head_sha }}
-      VITE_SUPABASE_URL: https://npbjrtiolqperdgljnhi.supabase.co
-      VITE_SUPABASE_ANON_KEY: sb_publishable_zStTw3n8wZ271PehDRDvGg_rs0JOy84
-      VITE_MIGRATION_ALLOW_WRITES: 'false'
-      VITE_MIGRATION_SCANNING_ENABLED: 'false'
-    steps:
-      - name: Checkout the exact CI validated Main commit
-        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
-        with:
-          ref: ${{ github.event.workflow_run.head_sha }}
-          persist-credentials: false
-      - name: Set up Node.js
-        uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444
-        with:
-          node-version: 24
-      - name: Build verify and freeze the exact standalone read-only candidate
-        run: |
-          set -euo pipefail
-          test "$(git rev-parse HEAD)" = "$QA_VALIDATED_SHA"
-          node --test tests/main-inactive-review.test.mjs tests/main-rollback-target.test.mjs tests/main-private-binding-workflow.test.mjs
-          npm ci --prefix modern --prefer-offline --no-audit --no-fund
-          npm --prefix modern run build
-          npm --prefix modern run worker:standalone-check
-          node modern/scripts/main-standalone-build-proof.mjs
-      - name: Verify the two active applications and retain the unused candidate
-        id: retain
-        timeout-minutes: 5
-        env:
-          GH_TOKEN: ${{ github.token }}
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-          UPT_MAIN_INACTIVE_UPLOAD: '1'
-          UPT_MAIN_INACTIVE_REDACTED: '1'
-        run: |
-          set -euo pipefail
-          test "$(gh api "/repos/${GITHUB_REPOSITORY}/git/ref/heads/main" --jq '.object.sha')" = "$QA_VALIDATED_SHA"
-          node scripts/main-inactive-review.mjs before
-          node modern/scripts/main-standalone-upload-only.mjs
-      - name: Confirm both active versions stayed at 100 percent and publish only summary flags
-        if: ${{ always() && steps.retain.outcome != 'skipped' }}
-        timeout-minutes: 2
-        env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-        run: node scripts/main-inactive-review.mjs after
-      - name: Retain redacted evidence without private version identifiers
-        if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        with:
-          name: main-inactive-candidate-evidence
-          path: test-results/main-inactive-review/result.json
-          if-no-files-found: warn
-          retention-days: 7
-
-  qa-main-cutover-cloud-preflight:
-    name: Controleer Main-rollback zonder publicatie
-    needs: validate-trigger
-    if: needs.validate-trigger.outputs.private_cutover_cloud_preflight == 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 8
-    permissions:
-      contents: read
-    env:
-      QA_VALIDATED_SHA: ${{ github.event.workflow_run.head_sha }}
-    steps:
-      - name: Checkout the exact trusted Main workflow revision
-        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
-        with:
-          ref: ${{ github.event.workflow_run.head_sha }}
-          persist-credentials: false
-      - name: Set up Node.js
-        uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444
-        with:
-          node-version: 24
-      - name: Validate fixture scope and install the pinned Worker CLI
-        run: |
-          node --test tests/main-rollback-target.test.mjs tests/main-private-rollback-drill.test.mjs tests/main-cutover-cloud-preflight.test.mjs
-          npm ci --prefix modern --prefer-offline --no-audit --no-fund
-      - name: Read current Main and temporary Main versions without changing either
-        env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-        run: node scripts/main-cutover-cloud-preflight.mjs before
-      - name: Verify rollback on an unrouted throwaway Worker and remove the fixture
-        env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-          UPT_PRIVATE_ROLLBACK_DRILL: 'true'
-        run: node scripts/main-private-rollback-drill.mjs
-      - name: Verify neither active app version changed
-        env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-        run: node scripts/main-cutover-cloud-preflight.mjs after
-      - name: Keep the cloud preflight in one private artifact
-        if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        with:
-          name: main-cutover-cloud-preflight
-          path: |
-            test-results/main-cutover-cloud-preflight/result.json
-            test-results/main-private-rollback-drill/result.json
-          if-no-files-found: warn
-          retention-days: 7
-
-  qa-main-private-acceptance-summary:
-    name: Vat privécontroles samen
-    needs: [validate-trigger, qa-private-staff-auth, qa-private-runner-staff-browser, qa-main-cutover-cloud-preflight, deploy, deploy-modern-main-qa]
-    if: >-
-      ${{ always() && needs.validate-trigger.outputs.modern_private_draft_eligible == 'true' &&
-          needs.validate-trigger.outputs.modern_private_runner_head_eligible == 'true' &&
-          needs.validate-trigger.outputs.private_cutover_cloud_preflight == 'true' }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 2
-    permissions: {}
-    env:
-      VALIDATED_SHA: ${{ github.event.workflow_run.head_sha }}
-      PRIVATE_CLOUD_WRITE: ${{ needs.qa-private-staff-auth.result }}
-      PRIVATE_HEAD_LOGIN: ${{ needs.qa-private-runner-staff-browser.result }}
-      CLOUD_ROLLBACK_REHEARSAL: ${{ needs.qa-main-cutover-cloud-preflight.result }}
-      MAIN_PUBLISHER: ${{ needs.deploy.result }}
-      TEMP_PUBLISHER: ${{ needs.deploy-modern-main-qa.result }}
-    steps:
-      - name: Record the full private acceptance bundle without allowing the switch
-        shell: bash
-        run: |
-          set -euo pipefail
-          node --input-type=module <<'JS'
-          const e=process.env
-          if(!/^[a-f0-9]{40}$/.test(e.VALIDATED_SHA??''))throw Error('UNVERIFIED_SHA')
-          const suppressed=e.MAIN_PUBLISHER==='skipped'&&e.TEMP_PUBLISHER==='skipped'
-          const result={sha:e.VALIDATED_SHA,privateCloudOwnedSave:e.PRIVATE_CLOUD_WRITE==='success',
-            privateHeadLogin:e.PRIVATE_HEAD_LOGIN==='success',isolatedCloudRollback:e.CLOUD_ROLLBACK_REHEARSAL==='success',
-            bothActivePublishersSkipped:suppressed,cloudMakerVerified:false,mainCutoverAllowed:false,productionTouched:false}
-          console.log('MAIN_PRIVATE_CLOUD_ACCEPTANCE '+JSON.stringify(result))
-          if(!result.privateCloudOwnedSave||!result.privateHeadLogin||!result.isolatedCloudRollback||!suppressed)process.exitCode=1
-          JS
-
   validate-trigger:
     name: Controleer of Main mag publiceren
     if: github.event_name == 'workflow_run'
@@ -1206,8 +1059,6 @@ jobs:
       standalone_eligible: ${{ steps.check.outputs.standalone_eligible }}
       published_standalone_audit: ${{ steps.check.outputs.published_standalone_audit }}
       published_standalone_audit_only: ${{ steps.check.outputs.published_standalone_audit_only }}
-      private_cutover_cloud_preflight: ${{ steps.check.outputs.private_cutover_cloud_preflight }}
-      private_inactive_candidate_eligible: ${{ steps.check.outputs.private_inactive_candidate_eligible }}
       qa_eligible: ${{ steps.check.outputs.qa_eligible }}
       modern_qa_eligible: ${{ steps.check.outputs.modern_qa_eligible }}
       native_admin_qa_eligible: ${{ steps.check.outputs.native_admin_qa_eligible }}
@@ -1257,22 +1108,17 @@ jobs:
             fi
             if [[ "$commit_subject" == '[main-private-cloud-acceptance]' || "$commit_subject" == '[main-private-cloud-acceptance] '* ]]; then
               echo 'eligible=false' >> "$GITHUB_OUTPUT"
-              echo 'modern_private_draft_eligible=true' >> "$GITHUB_OUTPUT"
-              echo 'modern_private_runner_head_eligible=true' >> "$GITHUB_OUTPUT"
-              echo 'private_cutover_cloud_preflight=true' >> "$GITHUB_OUTPUT"
-              echo 'Bundle private native sign-in, owned cloud writes and rollback preparation. Do not publish either active Main app.'
+              echo 'Completed temporary Main transition check; do not run or publish.'
               exit 0
             fi
             if [[ "$commit_subject" == '[main-prepare-inactive-candidate]' || "$commit_subject" == '[main-prepare-inactive-candidate] '* ]]; then
               echo 'eligible=false' >> "$GITHUB_OUTPUT"
-              echo 'private_inactive_candidate_eligible=true' >> "$GITHUB_OUTPUT"
-              echo 'Retain exact inactive read-only candidate without publishing either Main app.'
+              echo 'Completed temporary Main transition check; do not run or publish.'
               exit 0
             fi
             if [[ "$commit_subject" == '[main-cutover-cloud-preflight]' || "$commit_subject" == '[main-cutover-cloud-preflight] '* ]]; then
               echo 'eligible=false' >> "$GITHUB_OUTPUT"
-              echo 'private_cutover_cloud_preflight=true' >> "$GITHUB_OUTPUT"
-              echo 'Only cloud rollback preflight. Existing and temporary Main are read-only; neither is published.'
+              echo 'Completed temporary Main transition check; do not run or publish.'
               exit 0
             fi
             if [[ "$commit_subject" == '[main-cleanup-private-browser-636-attempt-2]' || "$commit_subject" == '[main-cleanup-private-browser-636-attempt-2] '* ]]; then

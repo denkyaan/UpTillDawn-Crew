@@ -135,21 +135,11 @@ test('existing Head QA proof opts in without app publishers or global logout',()
  assert.doesNotMatch(arm,/provisionHostedStaff|cleanHostedStaff|scope=global/)
 })
 
-test('standalone inactive preparation never starts either active deploy or exports private receipts',()=>{
- assert.deepEqual(runGate('[main-prepare-inactive-candidate] exact'),['eligible=false','private_inactive_candidate_eligible=true'])
- assert.deepEqual(runGate('[main-prepare-inactive-candidate] PR','pull_request'),['eligible=false'])
- const job=workflow.split('  qa-main-inactive-candidate:\n')[1].split('  qa-main-cutover-cloud-preflight:\n')[0]
- assert.match(job,/main-inactive-review\.mjs before[\s\S]*?main-standalone-upload-only\.mjs[\s\S]*?main-inactive-review\.mjs after/)
- assert.match(job,/UPT_MAIN_INACTIVE_REDACTED: '1'/)
- assert.match(job,/path: test-results\/main-inactive-review\/result\.json/)
- assert.doesNotMatch(job,/path:.*(?:upload-receipt|before-private|target\.json)|deploy --|zero-percent-proof\.mjs/)
-})
-
-test('private cloud acceptance bundles owned writes, Head login and isolated rollback without publishing',()=>{
- assert.deepEqual(runGate('[main-private-cloud-acceptance] exact'),['eligible=false','modern_private_draft_eligible=true','modern_private_runner_head_eligible=true','private_cutover_cloud_preflight=true'])
- assert.deepEqual(runGate('[main-private-cloud-acceptance] PR','pull_request'),['eligible=false'])
- const job=workflow.split('  qa-main-private-acceptance-summary:\n')[1].split('  validate-trigger:\n')[0]
- assert.match(job,/bothActivePublishersSkipped:suppressed,cloudMakerVerified:false,mainCutoverAllowed:false/)
- assert.match(job,/permissions: \{\}/)
- assert.doesNotMatch(job,/CLOUDFLARE_API_TOKEN|SERVICE_KEY|deploy --/)
+test('completed temporary Main transition markers cannot run or publish',()=>{
+ for(const marker of ['main-prepare-inactive-candidate','main-cutover-cloud-preflight','main-private-cloud-acceptance']){
+  assert.deepEqual(runGate('['+marker+'] exact'),['eligible=false'])
+  assert.deepEqual(runGate('['+marker+'] PR','pull_request'),['eligible=false'])
+ }
+ assert.doesNotMatch(workflow,/^  qa-main-(?:inactive-candidate|cutover-cloud-preflight|private-acceptance-summary):/m)
+ assert.match(workflow,/^  publish-standalone-main:/m)
 })

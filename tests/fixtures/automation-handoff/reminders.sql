@@ -46,6 +46,7 @@ end;
 $check$;
 -- A stale assignee's ready handover must not consume the delivery key.
 update public.automation_rules set enabled=false where automation_key='staff_ops_watch';
+update public.profiles set role='responsible_lead' where id in ('00000000-0000-4000-8000-000000000005','00000000-0000-4000-8000-000000000006');
 insert into public.responsible_assignments values
  ('00000000-0000-4000-8000-000000000010','00000000-0000-4000-8000-000000000012','00000000-0000-4000-8000-000000000005');
 insert into upt_private.shift_handovers values
@@ -61,6 +62,9 @@ insert into public.admin_operational_obligations values
  ('00000000-0000-4000-8000-000000000033','permits','Future permit',now()+interval '1 hour','open');
 do $check$
 begin
+ if auth.uid() is not null or public.upt_is_responsible(
+   '00000000-0000-4000-8000-000000000010','00000000-0000-4000-8000-000000000012','00000000-0000-4000-8000-000000000005'
+ ) then raise exception 'cron fixture must start without a signed identity'; end if;
  if upt_private.refresh_responsible_operational_automations()<>1 then raise exception 'handover access mismatch'; end if;
  if not exists (select 1 from upt_private.automation_deliveries where dedupe_key='handover-ready:00000000-0000-4000-8000-000000000021'
    and user_id='00000000-0000-4000-8000-000000000005') then raise exception 'wrong responsible handover recipient'; end if;

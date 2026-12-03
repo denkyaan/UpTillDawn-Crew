@@ -448,7 +448,9 @@ $$;
 
 revoke all on function upt_private.refresh_staff_operational_automations() from public,anon,authenticated;
 
--- Recheck existing workplace access at reminder delivery, not only creation.
+-- Cron has no signed caller. Select active recipients from trusted rows and
+-- the current role/window; never call the self-bound authorization RPC as a
+-- different user or introduce a second exposed identity-check function.
 create or replace function upt_private.refresh_responsible_operational_automations()
 returns integer
 language plpgsql
@@ -481,7 +483,7 @@ begin
      from public.responsible_assignments ra
      join public.profiles p on p.id=ra.user_id and p.approved=true
      where ra.event_id=v_row.event_id and ra.workplace_id=v_row.workplace_id
-       and public.upt_is_responsible(ra.event_id,ra.workplace_id,ra.user_id)
+       and public.upt_effective_role(ra.user_id)='responsible_lead'
    loop
      if upt_private.emit_automation_notification(
        'responsible_ops_watch','incident:'||v_row.id::text,v_lead.user_id,
@@ -507,7 +509,7 @@ begin
      from public.responsible_assignments ra
      join public.profiles p on p.id=ra.user_id and p.approved=true
      where ra.event_id=v_row.event_id and ra.workplace_id=v_row.workplace_id
-       and public.upt_is_responsible(ra.event_id,ra.workplace_id,ra.user_id)
+       and public.upt_effective_role(ra.user_id)='responsible_lead'
    loop
      if upt_private.emit_automation_notification(
        'responsible_ops_watch','task-open:'||v_row.id::text,v_lead.user_id,
@@ -527,7 +529,11 @@ begin
    where h.status='ready' and h.incoming_responsible_id is not null
      and h.ready_at<=now()-interval '10 minutes'
      and coalesce(e.status,'')<>'archived'
-     and public.upt_is_responsible(h.event_id,h.workplace_id,h.incoming_responsible_id)
+     and public.upt_effective_role(h.incoming_responsible_id)='responsible_lead'
+     and exists (
+       select 1 from public.responsible_assignments ra
+       where ra.event_id=h.event_id and ra.workplace_id=h.workplace_id and ra.user_id=h.incoming_responsible_id
+     )
  loop
    if upt_private.emit_automation_notification(
      'responsible_ops_watch','handover-ready:'||v_row.id::text,v_row.incoming_responsible_id,

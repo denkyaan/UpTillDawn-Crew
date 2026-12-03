@@ -1,5 +1,6 @@
 "use client"
 
+import {matchLocalInvoice,type LocalInvoiceCandidate} from "@/lib/administration/local-invoice-match"
 import {useRef,useState} from "react"
 import type {ChangeEvent} from "react"
 import {FileScan,Copy,CheckCheck,ShieldCheck} from "lucide-react"
@@ -62,7 +63,14 @@ const copy={
  }
 } as const
 
-export default function LocalDocumentOcrPreview({locale}:{locale:SupportedUiLocale}){
+const matchCopy={
+ nl:{heading:"Mogelijke factuur in de huidige lijst",check:"Controleer leverancier, factuurnummer en bedrag. Er is niets opgeslagen of gekoppeld.",ambiguous:"Niet eenduidig. Kies de factuur zelf.",missing:"Geen eenduidige overeenkomst in de huidige lijst."},
+ fr:{heading:"Facture possible dans la liste actuelle",check:"Vérifiez le fournisseur, le numéro et le montant. Rien n’a été enregistré ni associé.",ambiguous:"Correspondance ambiguë. Choisissez la facture vous-même.",missing:"Aucune correspondance certaine dans la liste actuelle."},
+ en:{heading:"Possible invoice in the current list",check:"Verify the supplier, reference and amount. Nothing was saved or linked.",ambiguous:"Multiple matches. Choose the invoice yourself.",missing:"No exact match in the current list."},
+ de:{heading:"Mögliche Rechnung in der aktuellen Liste",check:"Prüfe Lieferant, Rechnungsnummer und Betrag. Nichts wurde gespeichert oder verknüpft.",ambiguous:"Mehrdeutig. Wähle die Rechnung selbst.",missing:"Keine eindeutige Übereinstimmung in der aktuellen Liste."},
+} as const
+
+export default function LocalDocumentOcrPreview({locale,invoices=[]}:{locale:SupportedUiLocale;invoices?:readonly LocalInvoiceCandidate[]}){
  const t=copy[locale]
  const [file,setFile]=useState<File|null>(null)
  const [language,setLanguage]=useState<LocalOcrLang>("nld")
@@ -72,6 +80,8 @@ export default function LocalDocumentOcrPreview({locale}:{locale:SupportedUiLoca
  const [error,setError]=useState("")
  const [result,setResult]=useState<LocalOcrResult|null>(null)
  const [copied,setCopied]=useState(false)
+ const invoiceMatch=result?matchLocalInvoice(result.text,invoices):null
+ const matching=matchCopy[locale]
  const revision=useRef(0)
  function changeFile(event:ChangeEvent<HTMLInputElement>){
   revision.current+=1
@@ -116,6 +126,12 @@ export default function LocalDocumentOcrPreview({locale}:{locale:SupportedUiLoca
   {error&&<p role="alert" className="text-sm text-red-500">{error}</p>}
   {result&&<div className="space-y-2 rounded-xl border p-3">
    <div className="flex flex-wrap items-center justify-between gap-2"><strong className="text-sm">{t.result}</strong><span className="text-xs text-muted-foreground">{t.pages}: {result.pages}</span></div>
+   {invoiceMatch&&<div role="status" className="rounded-lg border p-2 text-xs">
+    {invoiceMatch.state==="suggestion"?<>
+     <p>{matching.heading}: <a href={"#finance-document-"+invoiceMatch.id} className="font-semibold underline" data-no-translate>{invoiceMatch.reference}</a></p>
+     <p className="text-muted-foreground">{matching.check}</p>
+    </>:<p className="text-muted-foreground">{invoiceMatch.state==="ambiguous"?matching.ambiguous:matching.missing}</p>}
+   </div>}
    <textarea readOnly data-no-translate aria-label={t.result} value={result.text} rows={10} className="w-full resize-y rounded-lg border bg-background p-3 text-xs"/>
    <button type="button" className="inline-flex items-center gap-2 rounded-lg border px-3 py-2 text-xs" onClick={()=>{void navigator.clipboard.writeText(result.text).then(()=>setCopied(true)).catch(()=>setCopied(false))}}>{copied?<CheckCheck className="h-4 w-4"/>:<Copy className="h-4 w-4"/>}{copied?t.copied:t.copy}</button>
   </div>}

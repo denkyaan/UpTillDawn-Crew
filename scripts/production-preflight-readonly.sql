@@ -179,9 +179,22 @@ WITH checks(name,required,passed) AS (
     AND EXISTS(SELECT 1 FROM supabase_migrations.schema_migrations WHERE version='20261203195100')
     AND EXISTS(SELECT 1 FROM supabase_migrations.schema_migrations WHERE version='20261203200200')
   UNION ALL
+  SELECT 'administration_payroll_readiness_contract', true,
+    coalesce(
+      has_function_privilege('authenticated',to_regprocedure('public.upt_administration_payroll_export_readiness(uuid)'),'EXECUTE')
+      AND NOT has_function_privilege('anon',to_regprocedure('public.upt_administration_payroll_export_readiness(uuid)'),'EXECUTE'),
+      false
+    )
+    AND EXISTS(
+      SELECT 1 FROM pg_catalog.pg_proc p
+      WHERE p.oid=to_regprocedure('public.upt_administration_payroll_export_readiness(uuid)')
+        AND p.provolatile='s' AND p.prorettype=to_regtype('jsonb')
+    )
+    AND EXISTS(SELECT 1 FROM supabase_migrations.schema_migrations WHERE version='20261203200300')
+  UNION ALL
   SELECT 'main_tip_migration_in_history', false,
     EXISTS(SELECT 1 FROM supabase_migrations.schema_migrations
-      WHERE version='20261203200200')
+      WHERE version='20261203200300')
 )
 SELECT name,required,passed,
   CASE WHEN passed THEN 'PASS'

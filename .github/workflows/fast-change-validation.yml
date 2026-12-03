@@ -496,6 +496,7 @@ jobs:
         run: node modern/tests/qa-local-release-rehearsal.mjs
       - name: Build both actual applications for local browser parity
         id: local_browser_build
+        timeout-minutes: 12
         if: ${{ !cancelled() && steps.local_native.outcome != 'skipped' }}
         env:
           NEXT_PUBLIC_APP_URL: http://127.0.0.1:3000
@@ -512,10 +513,19 @@ jobs:
           UPT_LOCAL_AUTH_RPC_OBSERVER=1 NODE_OPTIONS="${NODE_OPTIONS:+$NODE_OPTIONS }--import=file://$PWD/modern/tests/qa-local-auth-rpc-observer.mjs" \
             npm start -- --hostname 127.0.0.1 > /tmp/phase23-original-app.log 2>&1 &
           echo $! > /tmp/phase23-original-app.pid
-          for i in {1..90}; do
-            if curl --fail --silent http://127.0.0.1:3000/login/staff >/dev/null; then break; fi
+          original_ready=0
+          for i in {1..45}; do
+            if curl --fail --silent --max-time 2 http://127.0.0.1:3000/login/staff >/dev/null; then
+              original_ready=1
+              break
+            fi
+            if ! kill -0 "$(cat /tmp/phase23-original-app.pid)" 2>/dev/null; then break; fi
             sleep 1
           done
+          if [[ "$original_ready" != 1 ]]; then
+            echo "::error::The local comparison app did not become ready; the browser suite cannot start."
+            exit 1
+          fi
           node --input-type=module <<'NODE'
           import assert from 'node:assert/strict'
           const base='http://127.0.0.1:3000'
