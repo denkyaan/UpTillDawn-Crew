@@ -8,7 +8,11 @@ const candidate=sections.find(v=>v.startsWith('deploy-modern-main-qa:\n'))
 const trigger=sections.find(v=>v.startsWith('validate-trigger:\n'))
 test('ordinary Main deploys publish candidate and smoke without replaying all full browser cases',()=>{
  assert.ok(candidate)
- assert.ok(candidate.includes('npm --prefix modern run check'))
+ const scripts=JSON.parse(readFileSync('modern/package.json','utf8')).scripts
+ assert.match(scripts.check,/^tsc --noEmit -p tsconfig\.json$/)
+ assert.equal(scripts.build, scripts.check + ' && vite build')
+ assert.ok(!candidate.includes('npm --prefix modern run check'))
+ assert.ok(candidate.includes('npm --prefix modern run rpc:contract'))
  assert.ok(candidate.includes('npm --prefix modern run api:test'))
  assert.ok(candidate.includes('npm --prefix modern run build'))
  assert.ok(candidate.includes('npm --prefix modern run budget'))

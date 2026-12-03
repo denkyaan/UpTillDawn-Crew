@@ -96,14 +96,14 @@ jobs:
       - name: Prepare original on-device OCR assets for the source candidate
         working-directory: modern
         run: node ../scripts/prepare-local-ocr.mjs
-      - name: Parallel candidate TS, contract, unit and API safety checks
+      - name: Check candidate RPC contract, unit cases and API safety
         shell: bash
         run: |
           set -euo pipefail
-          npm --prefix modern run check
           npm --prefix modern run api:test
           npm --prefix modern run rpc:contract
-      - name: Build static SPA and enforce Free-plan Worker budget
+      # The build runs the same TypeScript check before bundling.
+      - name: Type-check and build static SPA, then enforce Free-plan Worker budget
         env:
           UPT_EXACT_MAIN_LOGIN_CSS_SHA: ${{ github.event.workflow_run.head_sha }}
         shell: bash
