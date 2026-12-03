@@ -117,3 +117,10 @@ test('runner-native booking proof selects only the owned Administration fixture 
  assert.match(script,/if\(bookingMode\)await cleanHostedQaDraft/)
  assert.match(script,/inspectHostedQaDraft\(\{binding:localApp/)
 })
+
+test('runner-native booking loads the actual Wrangler emitted entrypoint',()=>{
+ const script=readFileSync(new URL('../modern/tests/qa-runner-private-staff-browser.mjs',import.meta.url),'utf8')
+ assert.match(script,/basename\(bundle\.main\)\.replace/)
+ assert.match(script,/fail\(existsSync\(compiled\),'BUNDLE_ENTRY'\)/)
+ assert.match(script,/scriptPath:compiled/)
+})

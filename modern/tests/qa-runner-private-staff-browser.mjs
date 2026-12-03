@@ -1,7 +1,7 @@
 import {execFileSync,spawn} from 'node:child_process'
 import {existsSync,mkdtempSync,readFileSync,rmSync,writeFileSync} from 'node:fs'
 import {tmpdir} from 'node:os'
-import {resolve} from 'node:path'
+import {basename,resolve} from 'node:path'
 import {setTimeout as delay} from 'node:timers/promises'
 import {createClient} from '@supabase/supabase-js'
 import {createServerClient,parseCookieHeader} from '@supabase/ssr'
@@ -89,8 +89,12 @@ try{
     return fetch(assets+url.pathname+url.search,{headers:{Accept:request.headers.get('accept')??'text/html'},
      signal:AbortSignal.timeout(8000),redirect:'error'})
    }
+   // Wrangler dry-run uses the source entrypoint basename. The private
+   // draft Worker has a different filename than the ordinary app Worker.
+   const compiled=resolve(scratch,basename(bundle.main).replace(/\.[cm]?[jt]sx?$/i,'.js'))
+   fail(existsSync(compiled),'BUNDLE_ENTRY')
    worker=new Miniflare(convertV4MiniflareOptions({workers:[{
-    name:profile.name,modules:true,modulesRoot:scratch,scriptPath:resolve(scratch,'worker.js'),
+    name:profile.name,modules:true,modulesRoot:scratch,scriptPath:compiled,
     compatibilityDate:profile.compatibility_date,compatibilityFlags:profile.compatibility_flags,
     bindings:bundle.vars,...(bookingMode?{}:{serviceBindings:{ASSETS:asset}}),
     outboundService:async request=>{
