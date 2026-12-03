@@ -6,6 +6,7 @@ import assert from 'node:assert/strict'
 import {spawn,execFileSync} from 'node:child_process'
 import {resolve} from 'node:path'
 import {runRolePool,verifyExactCoverage} from './qa-role-pool.mjs'
+import {extraStaticByRole,expectedExtraStaticAlias} from './qa-extra-static-route-cases.mjs'
 import {withDeadline} from './qa-browser-deadline.mjs'
 import {mayRetryOwnerLookup} from './qa-login-recovery.mjs'
 import {mkdirSync,writeFileSync} from 'node:fs'
@@ -56,6 +57,22 @@ const cases=[
 
 assert.equal(cases.length,7)
 assert.equal(cases.reduce((n,c)=>n+c.paths.length,0),44)
+const extendedStatic=process.env.UPT_LOCAL_EXTEND_STATIC_ROUTES==='1'
+if(extendedStatic){
+ const additions=Object.values(extraStaticByRole).flat()
+ assert.equal(additions.length,33)
+ assert.equal(new Set(additions).size,33)
+ const baseline=new Set(cases.flatMap(role=>role.paths))
+ assert.ok(additions.every(path=>!baseline.has(path)),'EXTRA_STATIC_MUST_NOT_DUPLICATE_ORIGINAL_COMPARISONS')
+ for(const role of cases){
+  const paths=extraStaticByRole[role.role]??[]
+  // No previous navigation may change the saved workspace for the explicit
+  // Head-root case. Ordinary staff/responsible login landings are independent.
+  if(paths.includes('/'))role.paths.unshift('/')
+  role.paths.push(...paths.filter(path=>path!=='/'))
+ }
+}
+
 const devices=[{name:'desktop',viewport:{width:1440,height:900}},{name:'mobile',viewport:{width:390,height:844},isMobile:true,hasTouch:true}]
 const locales=['nl','fr','en','de']
 const rows=[],failures=[],loginChecks=[],loginTransientAttempts=[],blockedRoutes=new Set(),readRouteFailures=new Set()
@@ -69,7 +86,7 @@ assert.equal(new Set(allRoles.map(r=>r.email)).size,8,'EACH_ROLE_REQUIRES_DISTIN
 const scenarioKey=x=>[x.role,x.kind,x.language,x.device,x.kind==='landing'?'landing':x.path].join('|')
 const planned=allRoles.flatMap(role=>role.role==='maker'?devices.map(d=>scenarioKey({role:role.role,kind:'maker-choice',language:'nl',device:d.name,path:'/maker-mode'})):[...locales.flatMap(language=>devices.map(d=>scenarioKey({role:role.role,kind:'landing',language,device:d.name}))),...devices.flatMap(d=>role.paths.map(path=>scenarioKey({role:role.role,kind:'deep',language:'nl',device:d.name,path})))])
 const plannedLogins=allRoles.flatMap(r=>['browser-form','original-http-session'].map(kind=>r.role+'|'+kind))
-assert.equal(planned.length,146);assert.equal(new Set(planned).size,146)
+assert.equal(planned.length,extendedStatic?212:146);assert.equal(new Set(planned).size,planned.length)
 const reportDir=resolve(root,'test-results/phase-two-three-local-native')
 mkdirSync(reportDir,{recursive:true})
 const binding={validatedSha:execFileSync('git',['rev-parse','HEAD'],{encoding:'utf8'}).trim(),runId:process.env.GITHUB_RUN_ID||null,runAttempt:process.env.GITHUB_RUN_ATTEMPT||null}
@@ -199,8 +216,9 @@ async function compare(a,b,path,meta,attempt=0){
   await ready(a,meta.language)
   const finalPath=new URL(a.url()).pathname
   // Verify the exact original source aliases, never accept arbitrary redirects.
-  if(exactAliases[path]&&finalPath!==exactAliases[path])throw Error('UNEXPECTED_ROUTE_SOURCE_ALIAS')
-  if(finalPath!==path&&finalPath!==exactAliases[path]&&!(path==='/incidents'&&finalPath==='/events'))throw Error('UNEXPECTED_ROUTE_SOURCE')
+  const alias=exactAliases[path]??(extendedStatic?expectedExtraStaticAlias(meta.role,meta.kind,path):undefined)
+  if(alias&&finalPath!==alias)throw Error('UNEXPECTED_ROUTE_SOURCE_ALIAS')
+  if(finalPath!==path&&finalPath!==alias&&!(path==='/incidents'&&finalPath==='/events'))throw Error('UNEXPECTED_ROUTE_SOURCE')
   phase='candidate'
   const rb=await limit('CANDIDATE_NAVIGATION',()=>b.goto(candidate+path,{waitUntil:'domcontentloaded',timeout:15000}),16000)
   if(!rb||rb.status()>=400)throw Error('CANDIDATE_HTTP_'+rb?.status())
@@ -238,7 +256,7 @@ async function compare(a,b,path,meta,attempt=0){
   if(phase==='candidate-ready'||phase==='source-ready'){
    const page=phase==='candidate-ready'?b:a
    const flags=await limit('READINESS_DIAGNOSTICS',()=>page.evaluate(()=>({shell:!!document.querySelector('[data-app-shell-ready="true"]'),loading:!!document.querySelector('[data-route-loading="true"]'),error:!!document.querySelector('[data-app-error="true"]'),main:!!document.querySelector('main'),lang:document.documentElement.lang,fonts:document.fonts.status})),3000).catch(()=>null)
-   console.error('LOCAL_BROWSER_READINESS_DETAIL '+JSON.stringify({role:meta.role,path,device:meta.device,phase,flags}))
+   console.error('LOCAL_BROWSER_READINESS_DETAIL '+JSON.stringify({role:meta.role,path,actualPath:new URL(page.url()).pathname,device:meta.device,phase,flags}))
   }
   record({...meta,stage:phase},error)
  }

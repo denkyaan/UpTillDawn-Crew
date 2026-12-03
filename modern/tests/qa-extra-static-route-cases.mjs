@@ -1,0 +1,45 @@
+// Additional isolated browser routes, not part of the 44-case live load.
+// Each entry selects a fixture role and a single reviewed redirect, if any.
+// Dynamic and public/approval URLs use different fixtures and are not counted.
+export const extraStaticByRole={
+ head_admin:[
+  '/', '/admin/management/event-tasks','/admin/management/leadership',
+  '/admin/management/promotion-discipline','/admin/management/promotion-tasks',
+  '/admin/release','/audit','/exports','/guestlist','/operations','/personnel',
+  '/portals','/portals/roles','/sales','/portals/administration/promotion-discipline',
+ ],
+ administration:[
+  '/portals/administration','/portals/administration/chat','/portals/administration/contacts',
+  '/portals/administration/counterparties','/portals/administration/modules/ai',
+  '/portals/administration/modules/artists/new','/portals/administration/modules/contacts',
+  '/portals/administration/modules/logistics','/portals/administration/modules/marketing',
+  '/portals/administration/modules/notifications','/portals/administration/modules/permits',
+  '/portals/administration/modules/sponsors','/portals/administration/profile',
+  '/portals/administration/promotion-tasks','/portals/administration/sales',
+ ],
+ staff:['/chat','/onboarding'],
+ promotion:['/portals/promotion']
+}
+export const extraStaticAliases={
+ '/admin/management/leadership':'/personnel',
+ '/admin/release':'/admin',
+ '/portals/administration/contacts':'/portals/administration/counterparties',
+ '/portals/administration/modules/contacts':'/portals/administration/counterparties',
+ '/portals/administration/sales':'/portals/administration',
+ '/portals/roles':'/personnel'
+}
+export const uncoveredDynamicProtectedRoutes=[
+ '/events/:id/command','/portals/:portal','/portals/administration/modules/:slug',
+ '/portals/administration/modules/artists/:id','/portals/administration/modules/artists/:id/agreement',
+ '/portals/administration/modules/artists/:id/agreement/signing-check/:versionId',
+ '/portals/administration/modules/invoices/:id','/portals/administration/modules/invoices/:id/peppol'
+]
+
+export function expectedExtraStaticAlias(role,kind,path){
+ if(kind!=='deep')return undefined
+ // Root preserves the signed fixture's workspace. The Head's fresh paired
+ // context starts with its Admin login preference, not the Administration
+ // workspace selected by an earlier scenario. Staff roots are not this case.
+ if(role==='head_admin'&&path==='/')return '/admin'
+ return Object.hasOwn(extraStaticAliases,path)?extraStaticAliases[path]:undefined
+}
