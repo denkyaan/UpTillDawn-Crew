@@ -1,0 +1,56 @@
+import {MAIN_QA_DATABASE} from '../src/api/runtime-scope.ts'
+
+const path='/rest/v1/rpc/upt_send_chat_message_operation_v2'
+const uuid=/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i
+const tokenPattern=/^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/
+const keys='p_body,p_channel,p_mention_ids,p_operation,p_reply_to'
+export function hostedOfflineFixtureMarker(run,attempt){
+ if(!/^\d{1,15}$/.test(run??'')||!/^\d{1,4}$/.test(attempt??''))throw Error('HOSTED_OFFLINE_FIXTURE_SCOPE')
+ return 'Standalone offline Chat QA '+run+'-'+attempt
+}
+export function hostedOwnedOfflineReplayGuard({actor,channel,marker,token,lookupChannel}){
+ if(!uuid.test(actor?.id??'')||actor.role!=='staff'||actor.owner!==false||!uuid.test(channel??'')||
+    !/^Standalone offline Chat QA \d{1,15}-\d{1,4}$/.test(marker??'')||
+    typeof token!=='string'||token.length>8192||!tokenPattern.test(token)||
+    typeof lookupChannel!=='function')throw Error('HOSTED_OFFLINE_FIXTURE_SCOPE')
+ let observed=null
+ const bindQueuedOperation=id=>{
+  if(observed!==null||!uuid.test(id??''))throw Error('HOSTED_OFFLINE_OPERATION_SCOPE')
+  observed=id
+ }
+ async function permits(request){
+  const u=new URL(request.url)
+  if(!observed||u.origin!==MAIN_QA_DATABASE||u.pathname!==path||u.search||u.hash||
+     request.method!=='POST'||request.headers.get('authorization')!=='Bearer '+token||
+     !/^application\/json(?:;|$)/i.test(request.headers.get('content-type')??''))return false
+  let body
+  try{
+   const stream=request.clone().body?.getReader()
+   if(!stream)return false
+   const decoder=new TextDecoder('utf-8',{fatal:true})
+   let value='',size=0
+   try{
+    for(;;){
+     const result=await stream.read()
+     if(result.done)break
+     size+=result.value.byteLength
+     if(size>768){void stream.cancel().catch(()=>{});return false}
+     value+=decoder.decode(result.value,{stream:true})
+    }
+    value+=decoder.decode()
+   }finally{stream.releaseLock()}
+   body=JSON.parse(value)
+   if(JSON.stringify(body)!==value)return false
+  }catch{return false}
+  if(!body||Object.keys(body).sort().join(',')!==keys||
+    body.p_operation!==observed||body.p_channel!==channel||body.p_body!==marker||
+    body.p_reply_to!==null||!Array.isArray(body.p_mention_ids)||body.p_mention_ids.length!==0)return false
+  // Use a trusted runner-side exact channel+membership lookup. The browser
+  // may submit only its own previously observed offline operation.
+  const row=await lookupChannel(channel)
+  return row?.id===channel&&row.kind==='private'&&row.name==='Up Till Dawn · persoonlijk'&&
+    row.event_id===null&&row.workplace_id===null&&Array.isArray(row.members)&&
+    row.members.length===1&&row.members[0]===actor.id
+ }
+ return Object.freeze({bindQueuedOperation,permits})
+}

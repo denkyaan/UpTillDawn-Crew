@@ -14,13 +14,16 @@ import {inspectHostedNativeStaff} from './hosted-native-staff-proof.mjs'
 import {qaDraftScope} from './hosted-native-qa-draft-boundary.mjs'
 import {cleanHostedQaDraft,inspectHostedQaDraft} from './hosted-native-qa-draft-proof.mjs'
 import {cleanHostedStaff,hostedStaffFixture,hostedStaffSecret,provisionHostedStaff} from './hosted-native-staff-fixture.mjs'
+import {assertHostedOfflineChatAbsent,cleanHostedOfflineChat,createHostedOfflineChat,hostedOfflineChatFixture} from './hosted-offline-chat-fixture.mjs'
+import {offlineChatScopedRead,proveHostedOfflineChat} from './hosted-offline-chat-browser.mjs'
 
 const fail=(ok,tag)=>{if(!ok)throw Error('RUNNER_STAFF_BROWSER_'+tag)}
-const tag=e=>/^(?:RUNNER_STAFF_BROWSER|HOSTED_NATIVE_BROWSER|HOSTED_NATIVE_DRAFT|HOSTED_NATIVE_STAFF|HOSTED_STAFF_FIXTURE)_[A-Z_0-9]{1,60}$/.test(e?.message??'')?e.message:'RUNNER_STAFF_BROWSER_UNEXPECTED'
+const tag=e=>/^(?:RUNNER_STAFF_BROWSER|HOSTED_NATIVE_BROWSER|HOSTED_NATIVE_DRAFT|HOSTED_NATIVE_STAFF|HOSTED_STAFF_FIXTURE|HOSTED_OFFLINE_FIXTURE|HOSTED_OFFLINE_BROWSER)_[A-Z_0-9]{1,60}$/.test(e?.message??'')?e.message:'RUNNER_STAFF_BROWSER_UNEXPECTED'
 const env=process.env,modern=resolve(import.meta.dirname,'..')
 const {GITHUB_RUN_ID:run,GITHUB_RUN_ATTEMPT:attempt,QA_VALIDATED_SHA:sha}=env
 const portal=env.QA_RUNNER_PORTAL||'staff'
 const bookingMode=env.QA_RUNNER_BOOKING==='true'
+const offlineMode=env.QA_RUNNER_OFFLINE==='true'
 const fixture=hostedStaffFixture(run,attempt,sha,portal)
 const tmp=env.RUNNER_TEMP
 let phase='scope'
@@ -30,8 +33,10 @@ try{
   env.MAIN_QA_URL===MAIN_QA_DATABASE&&tmp?.startsWith('/')&&env.MAIN_QA_SERVICE_KEY?.length>25&&
   execFileSync('git',['rev-parse','HEAD'],{encoding:'utf8'}).trim()===sha,'SCOPE')
  fail(!bookingMode||portal==='administration','BOOKING_SCOPE')
+ fail(!offlineMode||(!bookingMode&&portal==='staff'),'OFFLINE_SCOPE')
  const marker=resolve(tmp,'utd-runner-'+portal+'-'+run+'-'+attempt+'.json')
  const fixtureScope=start=>qaDraftScope({run,attempt,userId:fixture.id,start})
+ const offlineScope=createdAt=>hostedOfflineChatFixture({actor:fixture,database:MAIN_QA_DATABASE,createdAt})
  const svc=createClient(MAIN_QA_DATABASE,env.MAIN_QA_SERVICE_KEY,{
   auth:{persistSession:false,autoRefreshToken:false,detectSessionInUrl:false},
   global:{fetch:(input,init)=>fetch(input,{...init,signal:AbortSignal.timeout(6000),redirect:'error'})}
@@ -41,8 +46,9 @@ try{
  const cleanup=async()=>{
   if(!existsSync(marker)){console.log('MAIN_PRIVATE_RUNNER_STAFF_NO_FIXTURE_STARTED');return}
   const receipt=JSON.parse(readFileSync(marker,'utf8'))
-  fail(receipt.tag===fixture.tag&&receipt.bookingMode===bookingMode,'CLEANUP_SCOPE')
+  fail(receipt.tag===fixture.tag&&receipt.bookingMode===bookingMode&&Boolean(receipt.offlineMode)===offlineMode,'CLEANUP_SCOPE')
   if(bookingMode)await cleanHostedQaDraft(svc,fixtureScope(receipt.start))
+  if(offlineMode)await cleanHostedOfflineChat(svc,offlineScope(receipt.offlineCreatedAt))
   for(let i=0;i<3;i++){
    try{await cleanHostedStaff({database:MAIN_QA_DATABASE,service:svc,fixture});break}
    catch(error){if(i===2)throw error;await delay(1000)}
@@ -55,6 +61,8 @@ try{
   const profile=releaseTopology().main
   if(!bookingMode)assertRehearsalBuildScope(profile,env)
   const start=new Date(Date.now()+2*86400000).toISOString()
+  const offlineCreatedAt=offlineMode?new Date().toISOString():undefined
+  const offlineFixture=offlineMode?offlineScope(offlineCreatedAt):null
   const {assets:_unusedAssets,ai:_unusedAI,...backend}=profile
   const bundle=bookingMode?{...backend,main:'tests/hosted-native-qa-draft-worker.mjs',vars:{...backend.vars,
    UPT_MIGRATION_ALLOW_WRITES:'true',QA_RUN:run,QA_ATTEMPT:attempt,QA_USER_ID:fixture.id,QA_START:start}}:profile
@@ -98,8 +106,17 @@ try{
     compatibilityDate:profile.compatibility_date,compatibilityFlags:profile.compatibility_flags,
     bindings:bundle.vars,...(bookingMode?{}:{serviceBindings:{ASSETS:asset}}),
     outboundService:async request=>{
-     const u=new URL(request.url)
+     let u=new URL(request.url)
      fail(u.origin===MAIN_QA_DATABASE,'WORKER_OUTBOUND_SCOPE')
+     if(offlineMode){
+      const scope=offlineChatScopedRead(u.href,request.method,offlineFixture)
+      if(scope.kind==='empty')return Response.json([])
+      if(scope.kind==='read')u=new URL(scope.url)
+      if(scope.kind==='deny')return Response.json({blocked:true},{status:403})
+      // Chat writes are sent only by Chromium via the separately bound guard.
+      if(u.pathname==='/rest/v1/rpc/upt_send_chat_message_operation_v2')
+       return Response.json({blocked:true},{status:403})
+     }
      const headers=new Headers(request.headers)
      headers.delete('host');headers.delete('content-length')
      const bookingRequest=bookingMode&&u.pathname==='/rest/v1/admin_artist_bookings'&&
@@ -135,9 +152,11 @@ try{
    phase='fixture'
    const existing=await svc.auth.admin.getUserById(fixture.id)
    fail(existing.error?.status===404&&!existing.data?.user,'FIXTURE_COLLISION')
-   writeFileSync(marker,JSON.stringify({tag:fixture.tag,bookingMode,start}),{mode:0o600,flag:'wx'})
+   if(offlineMode)await assertHostedOfflineChatAbsent(svc,offlineFixture)
+   writeFileSync(marker,JSON.stringify({tag:fixture.tag,bookingMode,start,offlineMode,offlineCreatedAt}),{mode:0o600,flag:'wx'})
    const password=hostedStaffSecret()
    await provisionHostedStaff({database:MAIN_QA_DATABASE,service:svc,fixture,password})
+   if(offlineMode)await createHostedOfflineChat(svc,offlineFixture)
    const readIssuedToken=async cookie=>{
     const reader=createServerClient(MAIN_QA_DATABASE,profile.vars.SUPABASE_ANON_KEY,{
      global:{fetch:async()=>{throw Error('RUNNER_STAFF_BROWSER_UNEXPECTED_REFRESH')}},
@@ -172,16 +191,21 @@ try{
    phase='launch'
    browser=await chromium.launch({args:['--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE '+new URL(MAIN_QA_DATABASE).hostname]})
    const results=[]
-   for(const mobile of [false,true]){
-    phase=mobile?'mobile':'desktop'
+   for(const mobile of offlineMode?[false]:[false,true]){
+    phase=offlineMode?'offline':mobile?'mobile':'desktop'
     try{
      await inspectHostedStaffBrowser({browser,privateApp:localApp,run,attempt,id:fixture.id,password,
-      readIssuedToken,mobile,runnerReload:true,portal})
+      readIssuedToken,mobile,runnerReload:true,portal,
+      afterSignedBrowser:offlineMode?async({context,page,token})=>
+       proveHostedOfflineChat({context,page,token,service:svc,fixture:offlineFixture}):undefined})
      results.push(true);console.log('MAIN_PRIVATE_RUNNER_STAFF_DEVICE '+phase+' PASS')
     }catch(error){results.push(false);console.log('MAIN_PRIVATE_RUNNER_STAFF_DEVICE '+phase+' '+tag(error))}
    }
    fail(results.every(x=>x===true),'DEVICE')
-   console.log('MAIN_PRIVATE_RUNNER_STAFF_EVIDENCE '+JSON.stringify({sha,portal,scope:'local-chromium-workerd-with-real-main-qa',
+   if(offlineMode)console.log('MAIN_PRIVATE_RUNNER_OFFLINE_EVIDENCE '+JSON.stringify({sha,portal,
+    scope:'private-chromium-with-real-main-qa-single-member-fixture',queuedWhileOffline:true,exactlyOnceAfterReconnect:true,
+    queueCleared:true,secondReconnectNoDuplicate:true,cloudflareEdgeVerified:false,mainCutoverAllowed:false,productionTouched:false}))
+   else console.log('MAIN_PRIVATE_RUNNER_STAFF_EVIDENCE '+JSON.stringify({sha,portal,scope:'local-chromium-workerd-with-real-main-qa',
     desktop:true,mobile:true,refreshBoth:true,cloudflareEdgeVerified:false,mainCutoverAllowed:false,productionTouched:false}))
    }
   }catch(error){primary=error;throw error}
