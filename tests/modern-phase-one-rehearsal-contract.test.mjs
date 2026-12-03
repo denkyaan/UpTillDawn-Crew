@@ -39,6 +39,8 @@ test("production-shaped build is isolated, dry-run only, and does not rebuild Ma
 test("the app-wide draft receives fast CI but only the ready candidate gets disposable acceptance",()=>{
  const ci=read(".github/workflows/fast-change-validation.yml")
  assert.match(ci,/types: \[opened, synchronize, reopened, ready_for_review\]/)
+ assert.match(ci,/group: fast-validation-\$\{\{ github\.ref \}\}\$\{\{ github\.event_name == 'pull_request' && github\.head_ref == 'automation\/main-cross-portal' && github\.event\.pull_request\.draft == true && '-draft'/)
+
  const acceptance=ci.split("\n  phase-two-three-local-acceptance:\n")[1]?.split("\n    steps:")[0]
  assert.ok(acceptance)
  assert.match(acceptance,/github\.event_name == 'pull_request' && github\.head_ref == 'automation\/main-cross-portal' && github\.event\.pull_request\.draft == false/)

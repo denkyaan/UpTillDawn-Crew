@@ -15,7 +15,9 @@ on:
         default: false
 
 concurrency:
-  group: fast-validation-${{ github.ref }}
+  # A newer app-wide draft may run fast without canceling the acceptance
+  # evidence already running on its reviewed predecessor.
+  group: fast-validation-${{ github.ref }}${{ github.event_name == 'pull_request' && github.head_ref == 'automation/main-cross-portal' && github.event.pull_request.draft == true && '-draft' || '' }}
   # Preserve in-flight isolated acceptance evidence when a newer phase PR
   # revision is queued; ordinary Main/other PR cancellation stays unchanged.
   cancel-in-progress: ${{ !(github.event_name == 'pull_request' && startsWith(github.head_ref, 'migration/phase-2-3-')) }}
