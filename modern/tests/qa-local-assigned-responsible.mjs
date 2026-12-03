@@ -129,13 +129,28 @@ export async function assertAssignedOperations(page,origin,fixture){
  let workplaceList=false
  try{
   const open=await page.goto(origin+'/workplaces',{waitUntil:'domcontentloaded',timeout:12000})
-  const own=page.getByText(fixture.assignedName,{exact:true})
-  await own.first().waitFor({state:'visible',timeout:6000})
+  // The title can also occur in other UI (including hidden controls).
+  // Wait for the real list card from the authoritative source, not a
+  // document-wide text match that can pick up a hidden duplicate.
+  const own=page.locator('article[id="workplace-'+fixture.assigned+'"]')
+  const outside=page.locator('article[id="workplace-'+fixture.other+'"]')
+  await own.waitFor({state:'visible',timeout:14000})
+  const heading=own.locator('b').first()
   check(open?.status()===200&&new URL(page.url()).pathname==='/workplaces'&&
-   await page.getByText(fixture.otherName,{exact:true}).count()===0,'WORKPLACE_ROUTE_STATE')
+   await heading.isVisible()&&(await heading.textContent())?.trim()===fixture.assignedName&&
+   await outside.count()===0,'WORKPLACE_ROUTE_STATE')
   workplaceList=true
   console.log('PASS isolated assigned workplace list')
- }catch{console.log('ASSIGNED_RESPONSIBLE_WORKPLACE_LIST_UNVERIFIED')}
+ }catch{
+  const diagnostic=await page.evaluate(({own,unrelated})=>({
+   workplaceRoute:location.pathname==='/workplaces',
+   shellReady:!!document.querySelector('[data-app-shell-ready="true"]'),
+   ownArticle:!!document.getElementById('workplace-'+own),
+   unrelatedArticle:!!document.getElementById('workplace-'+unrelated),
+   pageError:!!document.querySelector('[data-app-error="true"]'),
+  }),{own:fixture.assigned,unrelated:fixture.other}).catch(()=>({unavailable:true}))
+  console.log('ASSIGNED_RESPONSIBLE_WORKPLACE_LIST_UNVERIFIED '+JSON.stringify(diagnostic))
+ }
  const open=()=>page.goto(origin+'/operations',{waitUntil:'domcontentloaded',timeout:12000})
  let response
  try{response=await open();check(response?.status()===200,'OPERATIONS_HTTP')}

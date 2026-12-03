@@ -45,7 +45,9 @@ export function includeExactCandidateEvidence(report,files){
   recovery:authOk&&auth.recoveryCallbacks?.length===2,
   standaloneAdminAndMaker:authOk&&auth.standalone?.roles?.some(x=>x.role==='head-admin'&&x.outcome==='pass'&&x.owner===false)===true&&
    auth.standalone?.roles?.some(x=>x.role==='maker'&&x.outcome==='pass'&&x.owner===true)===true&&auth.standalone?.godModeEnteredAndRevoked===true,
-  offlineAndAssignedResponsible:browserOk&&browser.offlineChatReplayVerified===true&&browser.assignedResponsibleCleanup===true,
+  offlineReplay:fresh(browser,'local-chromium-compiled-workerd-with-disposable-supabase')&&browser.offlineChatReplayVerified===true,
+  assignedResponsible:browserOk&&browser.assignedResponsibleOriginal===true&&browser.assignedResponsibleCleanup===true&&
+   ['responsible-assigned-desktop','responsible-assigned-mobile'].every(role=>browser.roles?.some(x=>x.role===role&&x.assignedWorkplace===true)),
   transactionalRollback:rehearsalOk&&rehearsal.checks?.transactionRollback?.originalRowHashRestored===true,
   temporaryDatabaseDestroyed:report.local.isolatedDatabaseDestroyed==='success',
  },notEstablishedByThisRun:[
@@ -70,6 +72,6 @@ if(process.argv[1]&&pathToFileURL(process.argv[1]).href===import.meta.url){
  console.log('MAIN_PARITY_BUNDLE '+JSON.stringify(report))
  const candidate=report.exactCandidate
  if(!report.isolatedBundlePassed||candidate&&(!candidate.positiveWrites.verified||!candidate.browserComparisons||
-  ['signupAndApproval','recovery','standaloneAdminAndMaker','offlineAndAssignedResponsible','transactionalRollback',
+  ['signupAndApproval','recovery','standaloneAdminAndMaker','offlineReplay','assignedResponsible','transactionalRollback',
    'temporaryDatabaseDestroyed'].some(k=>candidate[k]!==true)))process.exitCode=1
 }
