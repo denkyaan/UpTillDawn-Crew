@@ -163,6 +163,21 @@ jobs:
         env:
           UPT_PRIVATE_ZERO_PERCENT_DRILL: 'true'
         run: node scripts/main-private-zero-percent-drill.mjs
+      - name: Prove canonical private Worker form transport without user traffic
+        if: needs.validate-trigger.outputs.modern_private_binding_eligible == 'true'
+        timeout-minutes: 5
+        env:
+          UPT_PRIVATE_ZERO_PERCENT_DRILL: 'true'
+          UPT_PRIVATE_BINDING_DRILL: 'true'
+        run: node scripts/main-private-zero-percent-drill.mjs
+      - name: Preserve inert private transport proof and exact fixture cleanup
+        if: needs.validate-trigger.outputs.modern_private_binding_eligible == 'true'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: main-private-binding-transport
+          path: test-results/main-private-zero-percent-drill/result.json
+          if-no-files-found: error
+          retention-days: 7
       - name: Check standalone read-only Main with no user traffic, then detach candidate
         if: needs.validate-trigger.outputs.modern_zero_proof_eligible == 'true'
         timeout-minutes: 4
@@ -762,6 +777,7 @@ jobs:
       modern_qa_eligible: ${{ steps.check.outputs.modern_qa_eligible }}
       native_admin_qa_eligible: ${{ steps.check.outputs.native_admin_qa_eligible }}
       modern_inactive_upload_eligible: ${{ steps.check.outputs.modern_inactive_upload_eligible }}
+      modern_private_binding_eligible: ${{ steps.check.outputs.modern_private_binding_eligible }}
       modern_zero_proof_eligible: ${{ steps.check.outputs.modern_zero_proof_eligible }}
       modern_signed_zero_eligible: ${{ steps.check.outputs.modern_signed_zero_eligible }}
     steps:
@@ -801,6 +817,9 @@ jobs:
             # Only a deliberate leading subject token may start full parity.
             # A token mentioned in the squash body is documentation, not intent.
             IFS= read -r commit_subject <<< "$commit_message"
+            if [[ "$commit_subject" == '[main-native-private-binding-proof]' || "$commit_subject" == '[main-native-private-binding-proof] '* ]]; then
+              echo 'modern_private_binding_eligible=true' >> "$GITHUB_OUTPUT"
+            fi
             # Upload-only proof is exclusive of cutover and ordinary deploys.
             if [[ "$commit_subject" == '[main-native-signed-zero-proof]' || "$commit_subject" == '[main-native-signed-zero-proof] '* ]]; then
               echo 'modern_inactive_upload_eligible=true' >> "$GITHUB_OUTPUT"
