@@ -13,6 +13,27 @@ export function classifyHostedStaffLogin(result){
  catch{return 'FORM_BODY_INVALID'}
  return hostedStaffLoginDestination(parsed)!==null?'FORM_ACCEPTED':'FORM_RESULT'
 }
+// Compare only the names and values of the session chunks from this exact
+// isolated form, in memory. Report a label, never a cookie value or JWT.
+export function expectedSessionCookieState(header,issued,prefix){
+ if(typeof header!=='string')return 'SERVER_SESSION_COOKIE_MISSING'
+ const expected=new Map()
+ for(const line of header.split('\n')){
+  const pair=line.split(';',1)[0],at=pair.indexOf('='),name=pair.slice(0,at)
+  if(at<1||(name!==prefix&&!name.startsWith(prefix+'.'))||/;\s*max-age=0(?:;|$)/i.test(line))continue
+  if(expected.has(name))return 'SERVER_SESSION_COOKIE_DUPLICATE'
+  try{expected.set(name,decodeURIComponent(pair.slice(at+1)))}catch{return 'SERVER_SESSION_COOKIE_MALFORMED'}
+ }
+ if(!expected.size)return 'SERVER_SESSION_COOKIE_MISSING'
+ const actual=new Map(issued.map(cookie=>[cookie.name,cookie]))
+ if(actual.size!==expected.size||[...expected.keys()].some(name=>!actual.has(name)))
+  return 'BROWSER_SESSION_COOKIE_CHUNKS'
+ for(const [name,value] of expected){
+  if(actual.get(name).value!==value)return 'BROWSER_SESSION_COOKIE_VALUE'
+  if(actual.get(name).httpOnly!==false)return 'BROWSER_SESSION_COOKIE_NOT_READABLE'
+ }
+ return 'BROWSER_SESSION_COOKIE_MATCH'
+}
 export function hostedShellSignal(raw,method,resource){
  const u=new URL(raw)
  if(u.origin===MAIN_ORIGIN){

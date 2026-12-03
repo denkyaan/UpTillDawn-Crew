@@ -1,6 +1,6 @@
 import {MAIN_ORIGIN,MAIN_QA_DATABASE} from '../src/api/runtime-scope.ts'
 import {hostedStaffFixtureEmail} from './hosted-native-staff-proof.mjs'
-import {classifyHostedStaffLogin,hostedShellSignal,hostedShellFailure} from './hosted-native-browser-shell-diagnostics.mjs'
+import {classifyHostedStaffLogin,expectedSessionCookieState,hostedShellSignal,hostedShellFailure} from './hosted-native-browser-shell-diagnostics.mjs'
 import {hostedBrowserStage as step} from './hosted-native-browser-stage.mjs'
 import {forwardHostedBrowserRequest} from './hosted-native-browser-transport.mjs'
 
@@ -15,6 +15,7 @@ export async function inspectHostedStaffBrowser({browser,privateApp,run,attempt,
  let dispatchErrors=0,browserErrors=0,privateReads=0
  let proofFailed=false,documentStatus=null,assetFailed=false,sessionStatus=null
  const loginTransport=[]
+ let sessionSetCookie=null
  const nativeFormUrl=MAIN_ORIGIN+'/api/auth/portal-login'
  const authCookies=async()=> (await step('BROWSER_COOKIE',()=>context.cookies(MAIN_ORIGIN)))
   .filter(c=>c.name===keyPrefix||c.name.startsWith(keyPrefix+'.'))
@@ -36,7 +37,10 @@ export async function inspectHostedStaffBrowser({browser,privateApp,run,attempt,
     // its old response body after that navigation is not reliable.
     if(original.url()===nativeFormUrl&&original.method()==='POST'){
      if(loginTransport.length===1)loginTransport.push('FORM_DUPLICATE')
-     if(loginTransport.length===0)loginTransport.push(classifyHostedStaffLogin(r))
+     if(loginTransport.length===0){
+      loginTransport.push(classifyHostedStaffLogin(r))
+      sessionSetCookie=r?.headers?.['set-cookie']??null
+     }
     }
     const signal=hostedShellSignal(original.url(),original.method(),original.resourceType())
     if(signal==='document')documentStatus=r?.status??0
@@ -72,6 +76,22 @@ export async function inspectHostedStaffBrowser({browser,privateApp,run,attempt,
    preNavigationCookies=await authCookies()
   }
   check(validateCookies(preNavigationCookies),'COOKIE_AFTER_FORM')
+  const exactCookie=expectedSessionCookieState(sessionSetCookie,preNavigationCookies,keyPrefix)
+  check(exactCookie==='BROWSER_SESSION_COOKIE_MATCH',exactCookie)
+  sessionSetCookie=null
+  // Independently decode and verify the actual browser-issued session before
+  // trusting any visual result; never copy it back into Chromium or allow a
+  // browser request to bypass its native cookie/auth flow.
+  const verifyCurrentStaff=async issued=>{
+   const cookie=issued.map(x=>x.name+'='+encodeURIComponent(x.value)).join('; ')
+   const token=await step('COOKIE_DECODE',()=>readIssuedToken(cookie))
+   check(typeof token==='string'&&/^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/.test(token)&&token.length<=8192,'TOKEN_SHAPE')
+   const session=await step('ACTOR',()=>privateApp.fetch(new Request(MAIN_ORIGIN+'/api/v1/session',{headers:{Authorization:'Bearer '+token}})))
+   check(session.status===200,'SESSION_STATUS')
+   const actor=await step('ACTOR',()=>session.json())
+   check(actor?.id===id&&actor.role==='staff'&&actor.effectiveRole==='staff'&&actor.owner===false,'EXACT_ACTOR')
+  }
+  await verifyCurrentStaff(preNavigationCookies)
   const shell=page.locator('[data-app-shell-ready="true"]')
   try{await shell.waitFor({timeout:15000})}
   catch{
@@ -98,13 +118,7 @@ export async function inspectHostedStaffBrowser({browser,privateApp,run,attempt,
   check(read&&privateReads>0&&dispatchErrors===0&&browserErrors===0,'SIGNED_COOKIE_READ')
   const issued=await authCookies()
   check(validateCookies(issued),'BROWSER_COOKIE')
-  const cookie=issued.map(x=>x.name+'='+encodeURIComponent(x.value)).join('; ')
-  const token=await step('COOKIE_DECODE',()=>readIssuedToken(cookie))
-  check(typeof token==='string'&&/^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/.test(token)&&token.length<=8192,'TOKEN_SHAPE')
-  const session=await privateApp.fetch(new Request(MAIN_ORIGIN+'/api/v1/session',{headers:{Authorization:'Bearer '+token}}))
-  check(session.status===200,'SESSION_STATUS')
-  const actor=await session.json()
-  check(actor?.id===id&&actor.role==='staff'&&actor.effectiveRole==='staff'&&actor.owner===false,'EXACT_ACTOR')
+  await verifyCurrentStaff(issued)
   const loggedOut=await step('LOGOUT',()=>page.evaluate(async()=>{
    const form=new FormData();form.set('_action','signOut')
    const response=await fetch('/api/auth/account-action',{method:'POST',body:form})
