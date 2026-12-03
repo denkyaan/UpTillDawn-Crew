@@ -28,7 +28,8 @@ export async function inspectHostedQaDraft({binding,scope,cookie,lookupOwnedDraf
   }))
   const stage=action===qaBookingCreate?'BOOKING_CREATE':'BOOKING_UPDATE'
   if(res.status!==200){
-   const code=(await res.json().catch(()=>null))?.error
+   const problem=await res.json().catch(()=>null)
+   const code=problem?.code??problem?.error
    // Keep HTTP status and fixed source categories only, never raw responses.
    const source=code==='private_qa_scope_denied'?'SCOPE':code==='action_failed'?'APP':
     code==='authentication_required'?'AUTH':'OTHER'
