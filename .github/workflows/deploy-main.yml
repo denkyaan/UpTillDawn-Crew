@@ -978,12 +978,63 @@ jobs:
       - name: Classify Main Worker exceededCpu versus exceededMemory outcomes
         run: node scripts/main-worker-outcomes.mjs
 
+  qa-main-cutover-cloud-preflight:
+    needs: validate-trigger
+    if: needs.validate-trigger.outputs.private_cutover_cloud_preflight == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    permissions:
+      contents: read
+    env:
+      QA_VALIDATED_SHA: ${{ github.event.workflow_run.head_sha }}
+    steps:
+      - name: Checkout the exact trusted Main workflow revision
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }}
+          persist-credentials: false
+      - name: Set up Node.js
+        uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444
+        with:
+          node-version: 24
+      - name: Validate fixture scope and install the pinned Worker CLI
+        run: |
+          node --test tests/main-rollback-target.test.mjs tests/main-private-rollback-drill.test.mjs tests/main-cutover-cloud-preflight.test.mjs
+          npm ci --prefix modern --prefer-offline --no-audit --no-fund
+      - name: Read current Main and temporary Main versions without changing either
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: node scripts/main-cutover-cloud-preflight.mjs before
+      - name: Verify rollback on an unrouted throwaway Worker and remove the fixture
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          UPT_PRIVATE_ROLLBACK_DRILL: 'true'
+        run: node scripts/main-private-rollback-drill.mjs
+      - name: Verify neither active app version changed
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: node scripts/main-cutover-cloud-preflight.mjs after
+      - name: Keep the cloud preflight in one private artifact
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: main-cutover-cloud-preflight
+          path: |
+            test-results/main-cutover-cloud-preflight/result.json
+            test-results/main-private-rollback-drill/result.json
+          if-no-files-found: warn
+          retention-days: 7
+
   validate-trigger:
     if: github.event_name == 'workflow_run'
     runs-on: ubuntu-latest
     timeout-minutes: 3
     outputs:
       eligible: ${{ steps.check.outputs.eligible }}
+      private_cutover_cloud_preflight: ${{ steps.check.outputs.private_cutover_cloud_preflight }}
       qa_eligible: ${{ steps.check.outputs.qa_eligible }}
       modern_qa_eligible: ${{ steps.check.outputs.modern_qa_eligible }}
       native_admin_qa_eligible: ${{ steps.check.outputs.native_admin_qa_eligible }}
@@ -1023,6 +1074,12 @@ jobs:
           if [[ "${SOURCE_EVENT}" == push && "${SOURCE_RESULT}" == success && "${SOURCE_BRANCH}" == main && -n "${SOURCE_SHA}" && "${SOURCE_SHA}" == "${current_sha}" ]]; then
             commit_message="$(gh api "/repos/$REPO/commits/main" --jq '.commit.message')"
             IFS= read -r commit_subject <<< "$commit_message"
+            if [[ "$commit_subject" == '[main-cutover-cloud-preflight]' || "$commit_subject" == '[main-cutover-cloud-preflight] '* ]]; then
+              echo 'eligible=false' >> "$GITHUB_OUTPUT"
+              echo 'private_cutover_cloud_preflight=true' >> "$GITHUB_OUTPUT"
+              echo 'Only cloud rollback preflight. Existing and temporary Main are read-only; neither is published.'
+              exit 0
+            fi
             if [[ "$commit_subject" == '[main-cleanup-private-browser-636-attempt-2]' || "$commit_subject" == '[main-cleanup-private-browser-636-attempt-2] '* ]]; then
               echo 'eligible=false' >> "$GITHUB_OUTPUT"
               echo 'modern_private_browser_636_cleanup=true' >> "$GITHUB_OUTPUT"
