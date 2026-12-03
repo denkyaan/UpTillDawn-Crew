@@ -135,3 +135,13 @@ test('runner-native offline proof selects a private synthetic Staff pair and nev
  assert.match(script,/!offlineMode\|\|\(!bookingMode&&portal==='staff'\)/)
  assert.match(script,/receipt\.offlinePeerTag===offlinePeer\.tag[\s\S]*?await cleanHostedOfflineChat[\s\S]*?await cleanHostedStaff\(\{database:MAIN_QA_DATABASE,service:svc,fixture:offlinePeer\}/)
 })
+
+test('existing Head QA proof opts in without app publishers or global logout',()=>{
+ assert.deepEqual(runGate('[main-native-private-runner-head] exact QA'),['eligible=false','modern_private_runner_head_eligible=true'])
+ assert.deepEqual(runGate('[main-native-private-runner-head] PR','pull_request'),['eligible=false'])
+ const script=readFileSync(new URL('../modern/tests/qa-runner-private-staff-browser.mjs',import.meta.url),'utf8')
+ const arm=script.split("phase='signed-head'")[1].split('}else{')[0]
+ assert.match(arm,/expectedId=await inspectHeadFixture/)
+ assert.match(arm,/logout\?scope=local/)
+ assert.doesNotMatch(arm,/provisionHostedStaff|cleanHostedStaff|scope=global/)
+})
