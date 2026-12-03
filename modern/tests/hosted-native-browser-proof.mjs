@@ -1,6 +1,6 @@
 import {MAIN_ORIGIN,MAIN_QA_DATABASE} from '../src/api/runtime-scope.ts'
 import {hostedStaffFixtureEmail} from './hosted-native-staff-proof.mjs'
-import {classifyHostedStaffLogin,expectedSessionCookieState,hostedShellSignal,hostedShellFailure} from './hosted-native-browser-shell-diagnostics.mjs'
+import {classifyHostedClientContext,classifyHostedStaffLogin,expectedSessionCookieState,hostedShellSignal,hostedShellFailure} from './hosted-native-browser-shell-diagnostics.mjs'
 import {hostedBrowserStage as step} from './hosted-native-browser-stage.mjs'
 import {forwardHostedBrowserRequest} from './hosted-native-browser-transport.mjs'
 
@@ -17,6 +17,7 @@ export async function inspectHostedStaffBrowser({browser,privateApp,run,attempt,
  const loginTransport=[]
  let sessionSetCookie=null
  const nativeFormUrl=MAIN_ORIGIN+'/api/auth/portal-login'
+ let clientContext=null,clientContextFailed=false
  const authCookies=async()=> (await step('BROWSER_COOKIE',()=>context.cookies(MAIN_ORIGIN)))
   .filter(c=>c.name===keyPrefix||c.name.startsWith(keyPrefix+'.'))
  const validateCookies=issued=>issued.length>0&&issued.length<=10&&issued.every(c=>
@@ -45,7 +46,10 @@ export async function inspectHostedStaffBrowser({browser,privateApp,run,attempt,
     const signal=hostedShellSignal(original.url(),original.method(),original.resourceType())
     if(signal==='document')documentStatus=r?.status??0
     if(signal==='asset'&&(!r||r.status>=400))assetFailed=true
-    if(signal==='session')sessionStatus=r?.status??0
+    if(signal==='session'){
+     sessionStatus=r?.status??0
+     clientContext=classifyHostedClientContext(req.headers.get('authorization'),r,id)
+    }
     if(!r){await route.abort('blockedbyclient');return}
     const u=new URL(original.url())
     if(u.origin===MAIN_ORIGIN&&u.pathname==='/api/migration/view-data'&&r.status===200)privateReads++
@@ -54,6 +58,9 @@ export async function inspectHostedStaffBrowser({browser,privateApp,run,attempt,
   }))
   const page=await step('PAGE',()=>context.newPage())
   page.on('pageerror',()=>browserErrors++)
+  page.on('requestfailed',request=>{
+   if(hostedShellSignal(request.url(),request.method(),request.resourceType())==='session')clientContextFailed=true
+  })
   await step('NAVIGATION',()=>page.goto(MAIN_ORIGIN+'/login/staff',{waitUntil:'domcontentloaded',timeout:12000}))
   const form=page.locator('form[data-login-hydrated="true"]')
   await step('FORM_HYDRATION',()=>form.waitFor({timeout:8000}))
@@ -95,12 +102,14 @@ export async function inspectHostedStaffBrowser({browser,privateApp,run,attempt,
   const shell=page.locator('[data-app-shell-ready="true"]')
   try{await shell.waitFor({timeout:15000})}
   catch{
-   const flags=await page.evaluate(()=>({
+   const savedNames=preNavigationCookies.map(({name})=>name)
+   const flags=await page.evaluate(names=>({
     domError:!!document.querySelector('[data-app-error="true"]'),
     loading:!!document.querySelector('[data-route-loading="true"]'),
-   })).catch(()=>({domError:false,loading:false}))
+    browserStorage:names.every(name=>document.cookie.split(';').some(part=>part.trimStart().startsWith(name+'='))),
+   }),savedNames).catch(()=>({domError:false,loading:false,browserStorage:null}))
    check(false,hostedShellFailure({current:page.url(),cookiePresent:validateCookies(await authCookies()),
-    pageError:browserErrors>0,...flags,documentStatus,assetFailed,sessionStatus,dispatchError:dispatchErrors>0}))
+    pageError:browserErrors>0,...flags,documentStatus,assetFailed,sessionStatus,clientContext,clientContextFailed,dispatchError:dispatchErrors>0}))
   }
   const destination=new URL(page.url())
   check(destination.origin===MAIN_ORIGIN&&!/^\/(login|pending-approval|disabled|unauthorized)(\/|$)/.test(destination.pathname),'SIGNED_DESTINATION')

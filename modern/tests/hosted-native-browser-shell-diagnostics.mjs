@@ -43,7 +43,18 @@ export function hostedShellSignal(raw,method,resource){
  if(u.origin===MAIN_QA_DATABASE&&u.pathname==='/rest/v1/rpc/upt_current_session_context'&&method==='POST')return 'session'
  return null
 }
-export function hostedShellFailure({current,cookiePresent,pageError,loading,domError,documentStatus,assetFailed,sessionStatus,dispatchError}){
+export function classifyHostedClientContext(authorization,response,fixtureId){
+ if(typeof authorization!=='string'||!/^Bearer [A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/i.test(authorization))return 'unsigned'
+ if(!response||response.status!==200)return 'http'
+ if(!(response.body instanceof Uint8Array)||response.body.byteLength>8192)return 'shape'
+ try{
+  const result=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(response.body))
+  const row=Array.isArray(result)&&result.length===1?result[0]:null
+  return row?.id===fixtureId&&row.role==='staff'&&row.approved===true&&row.account_blocked===false&&row.is_owner===false
+   ?'matched':'identity'
+ }catch{return 'shape'}
+}
+export function hostedShellFailure({current,cookiePresent,pageError,loading,domError,documentStatus,assetFailed,sessionStatus,dispatchError,browserStorage=null,clientContext=null,clientContextFailed=false}){
  const u=new URL(current)
  if(u.origin!==MAIN_ORIGIN)return 'SHELL_FOREIGN_ORIGIN'
  if(!cookiePresent)return 'SHELL_NO_BROWSER_COOKIE'
@@ -51,7 +62,15 @@ export function hostedShellFailure({current,cookiePresent,pageError,loading,domE
  if(assetFailed)return 'SHELL_ASSET_HTTP'
  if(sessionStatus!==null&&sessionStatus!==200)return 'SHELL_SIGNED_DATABASE_HTTP'
  if(domError||pageError)return 'SHELL_CLIENT_ERROR'
- if(authStates.has(u.pathname.split('/')[1]))return 'SHELL_AUTH_REDIRECT'
+ if(authStates.has(u.pathname.split('/')[1])){
+  if(browserStorage===false)return 'SHELL_DOCUMENT_COOKIE_MISSING'
+  if(clientContextFailed)return 'SHELL_CONTEXT_BROWSER_NETWORK'
+  if(clientContext==='unsigned')return 'SHELL_CONTEXT_NO_BEARER'
+  if(clientContext==='shape'||clientContext==='identity')return 'SHELL_CONTEXT_INVALID'
+  if(clientContext==='matched')return 'SHELL_REDIRECT_WITH_VALID_CONTEXT'
+  if(clientContext===null)return 'SHELL_CONTEXT_NOT_REQUESTED'
+  return 'SHELL_AUTH_REDIRECT'
+ }
  if(dispatchError)return 'SHELL_TRANSPORT_ERROR'
  if(loading)return 'SHELL_STILL_LOADING'
  return 'SHELL_HYDRATION'
