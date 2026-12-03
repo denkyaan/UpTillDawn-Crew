@@ -357,11 +357,17 @@ jobs:
   qa-private-runner-staff-browser:
     needs: validate-trigger
     if: needs.validate-trigger.outputs.modern_private_runner_browser_eligible == 'true'
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        portal: [staff, responsible, promotion, administration]
     runs-on: ubuntu-latest
     permissions:
       contents: read
     timeout-minutes: 10
     env:
+      QA_RUNNER_PORTAL: ${{ matrix.portal }}
       QA_VALIDATED_SHA: ${{ github.event.workflow_run.head_sha }}
       MAIN_QA_URL: https://npbjrtiolqperdgljnhi.supabase.co
       VITE_SUPABASE_URL: https://npbjrtiolqperdgljnhi.supabase.co

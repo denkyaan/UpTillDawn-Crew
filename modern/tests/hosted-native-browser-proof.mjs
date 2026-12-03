@@ -1,13 +1,14 @@
 import {MAIN_ORIGIN,MAIN_QA_DATABASE} from '../src/api/runtime-scope.ts'
-import {hostedStaffFixtureEmail} from './hosted-native-staff-proof.mjs'
+import {hostedStaffFixtureEmail,standalonePortal} from './hosted-native-staff-proof.mjs'
 import {classifyHostedFormStall,classifyHostedClientContext,classifyHostedStaffLogin,expectedSessionCookieState,hostedShellSignal,hostedShellFailure} from './hosted-native-browser-shell-diagnostics.mjs'
 import {hostedBrowserStage as step} from './hosted-native-browser-stage.mjs'
 import {allowHostedBrowserNativeRead,forwardHostedBrowserRequest,hostedBrowserRoute} from './hosted-native-browser-transport.mjs'
 
 const keyPrefix='sb-'+new URL(MAIN_QA_DATABASE).hostname.split('.')[0]+'-auth-token'
 const check=(x,tag)=>{if(!x)throw Error('HOSTED_NATIVE_BROWSER_'+tag)}
-export async function inspectHostedStaffBrowser({browser,privateApp,run,attempt,id,password,readIssuedToken,mobile=false,runnerReload=false}){
- const email=hostedStaffFixtureEmail(run,attempt)
+export async function inspectHostedStaffBrowser({browser,privateApp,run,attempt,id,password,readIssuedToken,mobile=false,runnerReload=false,portal='staff'}){
+ const spec=standalonePortal(portal)
+ const email=hostedStaffFixtureEmail(run,attempt,portal)
  check(typeof password==='string'&&password.length>=32&&typeof readIssuedToken==='function'&&
   typeof id==='string'&&/^[-0-9a-f]{36}$/i.test(id),'FIXTURE')
  const context=await step('CONTEXT',()=>browser.newContext({locale:'nl-BE',serviceWorkers:'block',
@@ -52,7 +53,7 @@ export async function inspectHostedStaffBrowser({browser,privateApp,run,attempt,
     if(isFormPost){
      if(loginTransport.length===1)loginTransport.push('FORM_DUPLICATE')
      if(loginTransport.length===0){
-      loginTransport.push(classifyHostedStaffLogin(r))
+      loginTransport.push(classifyHostedStaffLogin(r,portal))
       sessionSetCookie=r?.headers?.['set-cookie']??null
      }
     }
@@ -75,13 +76,13 @@ export async function inspectHostedStaffBrowser({browser,privateApp,run,attempt,
    // Only reduce the real response to a label and never log browser payloads.
    try{
     const body=sessionStatus===200?await response.body():undefined
-    clientContext=classifyHostedClientContext(await request.headerValue('authorization'),{status:sessionStatus,body},id)
+    clientContext=classifyHostedClientContext(await request.headerValue('authorization'),{status:sessionStatus,body},id,portal)
    }catch{/* navigation can retire response bodies */}
   })
   page.on('requestfailed',request=>{
    if(hostedShellSignal(request.url(),request.method(),request.resourceType())==='session')clientContextFailed=true
   })
-  await step('NAVIGATION',()=>page.goto(MAIN_ORIGIN+'/login/staff',{waitUntil:'domcontentloaded',timeout:12000}))
+  await step('NAVIGATION',()=>page.goto(MAIN_ORIGIN+'/login/'+portal,{waitUntil:'domcontentloaded',timeout:12000}))
   const form=page.locator('form[data-login-hydrated="true"]')
   await step('FORM_HYDRATION',()=>form.waitFor({timeout:8000}))
   await step('FORM_FILL',()=>form.locator('input[name="email"]').fill(email))
@@ -133,7 +134,7 @@ export async function inspectHostedStaffBrowser({browser,privateApp,run,attempt,
    const session=await step('ACTOR',()=>privateApp.fetch(new Request(MAIN_ORIGIN+'/api/v1/session',{headers:{Authorization:'Bearer '+token}})))
    check(session.status===200,'SESSION_STATUS')
    const actor=await step('ACTOR',()=>session.json())
-   check(actor?.id===id&&actor.role==='staff'&&actor.effectiveRole==='staff'&&actor.owner===false,'EXACT_ACTOR')
+   check(actor?.id===id&&actor.role===spec.dbRole&&actor.effectiveRole==='staff'&&actor.owner===false,'EXACT_ACTOR')
   }
   await verifyCurrentStaff(preNavigationCookies)
   const shell=page.locator('[data-app-shell-ready="true"]')
@@ -151,6 +152,7 @@ export async function inspectHostedStaffBrowser({browser,privateApp,run,attempt,
   await waitForSignedShell()
   const destination=new URL(page.url())
   check(destination.origin===MAIN_ORIGIN&&!/^\/(login|pending-approval|disabled|unauthorized)(\/|$)/.test(destination.pathname),'SIGNED_DESTINATION')
+  if(spec.grant)check(destination.pathname===spec.redirect||destination.pathname.startsWith(spec.redirect+'/'),'PORTAL_DESTINATION')
   // A real reload has to commit a document on the same origin. Do not
   // wait twice on DOMContentLoaded as a proxy for the React shell.
   documentStatus=null;assetFailed=false;sessionStatus=null;clientContext=null;clientContextFailed=false
