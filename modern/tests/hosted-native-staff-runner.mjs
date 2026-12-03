@@ -41,7 +41,14 @@ export class PrivateStaffAuthentication extends WorkflowEntrypoint {
       if(error)throw Error('HOSTED_NATIVE_DRAFT_LOOKUP')
       return data
      }
-     return inspectHostedQaDraft({binding:this.env.STANDALONE,scope,cookie,lookupOwnedDraft})
+     const lookupOwnedBooking=async where=>{
+      let query=client.from('admin_artist_bookings').select('id,event_id,created_by,status,artist_name,fee_amount,rider_notes,internal_notes,agency_contact_id')
+      for(const [field,value]of Object.entries(where))query=query.eq(field,value)
+      const {data,error}=await query.maybeSingle()
+      if(error)throw Error('HOSTED_NATIVE_DRAFT_BOOKING_LOOKUP')
+      return data
+     }
+     return inspectHostedQaDraft({binding:this.env.STANDALONE,scope,cookie,lookupOwnedDraft,lookupOwnedBooking})
     }:null
     const proof=await inspectHostedNativeStaff({binding:this.env.STANDALONE,run,attempt,
      id,password,email:hostedStaffFixtureEmail(run,attempt,portal),readIssuedToken,portal,duringSigned})

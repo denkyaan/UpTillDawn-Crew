@@ -5,7 +5,7 @@ import {sourceReadSession} from '../src/api/native-main-reads.ts'
 import {MAIN_ORIGIN,MAIN_QA_DATABASE} from '../src/api/runtime-scope.ts'
 import {readBoundedFormData} from '../../lib/bounded-form-data.ts'
 import {hostedStaffFixtureEmail} from './hosted-native-staff-proof.mjs'
-import {inspectQaDraftRequest,qaDraftScope} from './hosted-native-qa-draft-boundary.mjs'
+import {inspectQaBookingRequest,inspectQaDraftRequest,qaDraftScope} from './hosted-native-qa-draft-boundary.mjs'
 const deny=()=>Response.json({error:'private_qa_scope_denied'},{status:403,headers:{'Cache-Control':'private, no-store'}})
 export default {
  async fetch(request,env,ctx){
@@ -45,7 +45,15 @@ export default {
      if(error)throw Error('QA_DRAFT_FIXTURE_LOOKUP')
      return data
     }
-    if(!await inspectQaDraftRequest(request,scope,actor.identity,lookup))return deny()
+    const lookupBooking=async where=>{
+     let q=actor.db.from('admin_artist_bookings').select('id,event_id,created_by,status,artist_name')
+     for(const [field,value]of Object.entries(where))q=q.eq(field,value)
+     const {data,error}=await q.maybeSingle()
+     if(error)throw Error('QA_BOOKING_FIXTURE_LOOKUP')
+     return data
+    }
+    if(!await inspectQaDraftRequest(request,scope,actor.identity,lookup)&&
+       !await inspectQaBookingRequest(request,scope,actor.identity,lookup,lookupBooking))return deny()
    }
    return app.fetch(request,env,ctx)
   }catch{return deny()}

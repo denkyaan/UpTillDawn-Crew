@@ -46,3 +46,51 @@ export async function inspectQaDraftRequest(request,scope,verifiedActor,lookupOw
  const row=await lookupOwnedDraft({id:eventId,created_by:scope.userId})
  return row?.id===eventId&&row.created_by===scope.userId&&row.status==='draft'&&row.name===scope.name
 }
+
+export const qaBookingCreate='app/(app)/portals/administration/modules/artists/new/page.tsx#createBooking'
+export const qaBookingUpdate='app/(app)/portals/administration/modules/artists/[id]/page.tsx#updateBooking'
+export const qaArtistName=scope=>scope.name+' Artist'
+export const qaRider='Isolated QA rider only'
+const bookingFee='120'
+export function qaBookingBody(scope,eventId,bookingId){
+ const action=bookingId?qaBookingUpdate:qaBookingCreate
+ const inner=new FormData()
+ for(const [key,value]of Object.entries(bookingId?{id:bookingId,status:'negotiating',rider_notes:qaRider}:
+  {event_id:eventId,artist_name:qaArtistName(scope),fee_amount:bookingFee}))inner.set(key,value)
+ const form=new FormData()
+ form.set('_id',action);form.set('_args',JSON.stringify(encode([inner],form)))
+ return form
+}
+export async function inspectQaBookingRequest(request,scope,verifiedActor,lookupOwnedDraft,lookupOwnedBooking){
+ const u=new URL(request.url),action=request.headers.get('x-uptilldawn-action-hint')
+ if(u.origin!==MAIN_ORIGIN||u.pathname!=='/api/migration/actions'||u.search||
+  request.method!=='POST'||request.headers.get('origin')!==MAIN_ORIGIN||
+  ![qaBookingCreate,qaBookingUpdate].includes(action)||verifiedActor?.id!==scope.userId||
+  verifiedActor.role!=='staff'||verifiedActor.is_owner!==false)return false
+ let inner
+ try{
+  const form=await readBoundedFormData(request.clone(),4096)
+  if(Array.from(form.keys()).sort().join(',')!=='_args,_id'||form.get('_id')!==action)return false
+  const args=decode(JSON.parse(String(form.get('_args'))),form)
+  if(!Array.isArray(args)||args.length!==1||!(args[0]instanceof FormData))return false
+  inner=args[0]
+ }catch{return false}
+ let eventId
+ if(action===qaBookingCreate){
+  if(Array.from(inner.keys()).sort().join(',')!=='artist_name,event_id,fee_amount'||
+   inner.get('artist_name')!==qaArtistName(scope)||inner.get('fee_amount')!==bookingFee)return false
+  eventId=inner.get('event_id')
+  if(typeof eventId!=='string'||!uuid.test(eventId)||
+   await lookupOwnedBooking({event_id:eventId,created_by:scope.userId,artist_name:qaArtistName(scope)})!==null)return false
+ }else{
+  const id=inner.get('id')
+  if(Array.from(inner.keys()).sort().join(',')!=='id,rider_notes,status'||typeof id!=='string'||!uuid.test(id)||
+   inner.get('status')!=='negotiating'||inner.get('rider_notes')!==qaRider)return false
+  const row=await lookupOwnedBooking({id,created_by:scope.userId,artist_name:qaArtistName(scope)})
+  if(row?.id!==id||row.status!=='enquiry'||row.created_by!==scope.userId||row.artist_name!==qaArtistName(scope))return false
+  eventId=row.event_id
+ }
+ if(typeof eventId!=='string'||!uuid.test(eventId))return false
+ const event=await lookupOwnedDraft({id:eventId,created_by:scope.userId})
+ return event?.id===eventId&&event.created_by===scope.userId&&event.status==='draft'&&event.name===scope.edited
+}

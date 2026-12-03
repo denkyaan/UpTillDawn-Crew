@@ -35,7 +35,7 @@ try{
  check(!recoveryMode||(!draftMode&&portal==='staff'),'RECOVERY_SCOPE')
  check(!draftMode||portal==='administration','DRAFT_ROLE')
  check(!recover||(env.QA_RECOVER_BROWSER_636_ATTEMPT_2==='true'&&browserMode&&portal==='staff'&&!draftMode&&!recoveryMode),'EXACT_RECOVERY_SCOPE')
- const keys=browserMode?['desktopPrivateChromium','mobilePrivateChromium','standaloneFormBoth','signedRefreshBoth']:draftMode?[...resultKeys,'nativeDraftCreated','nativeDraftEdited','remainingUnpublished']:
+ const keys=browserMode?['desktopPrivateChromium','mobilePrivateChromium','standaloneFormBoth','signedRefreshBoth']:draftMode?[...resultKeys,'nativeDraftCreated','nativeDraftEdited','remainingUnpublished','nativeBookingCreated','nativeBookingNegotiated']:
   recoveryMode?[...resultKeys,'canonicalRecoveryCallback','tokenOneUse','passwordChanged','resetSessionCleared','oldPasswordRejected','newPasswordSignedIn']:resultKeys
  const fixture=hostedStaffFixture(run,attempt,sha,portal)
  const app='utd-private-'+(draftMode?'draft':recoveryMode?'recovery':browserMode?'browser':portal)+'-'+run+'-'+attempt, runner=app+'-runner'
@@ -212,7 +212,7 @@ try{
    nativeForm:true,exactPortalRole:true,signedCookieRead:true,logout:true,legacyBindingUsed:false,
    ...(browserMode?{desktopPrivateChromium:true,mobilePrivateChromium:true,signedRefreshBoth:true}:{}),
    publicRoute:false,productionTouched:false,appCutoverAllowed:false,
-   ...(draftMode?{fixtureOnlyDraftCreatedAndRenamed:true,remainedUnpublished:true,draftIndependentlyRemoved:true}:{}),
+   ...(draftMode?{fixtureOnlyDraftCreatedAndRenamed:true,fixtureOnlyBookingCreatedAndNegotiated:true,remainedUnpublished:true,draftAndBookingIndependentlyRemoved:true}:{}),
    ...(recoveryMode?{canonicalRecoveryCallback:true,tokenOneUse:true,passwordChanged:true,resetSessionCleared:true,
     oldPasswordRejected:true,newPasswordSignedIn:true,actualEmailDelivered:false}:{})}
   writeFileSync(out,JSON.stringify(result,null,2)+'\n',{mode:0o600})
