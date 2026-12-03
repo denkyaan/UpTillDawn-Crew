@@ -6,6 +6,8 @@ import {mkdtempSync,writeFileSync,mkdirSync,rmSync} from 'node:fs'
 import {resolve,dirname} from 'node:path'
 import {tmpdir} from 'node:os'
 import {fileURLToPath} from 'node:url'
+import {createRequire} from 'node:module'
+import {inertWorkerSource,provePrivateBindingTransport,remoteFixtureConfig} from './main-private-binding-proof.mjs'
 
 const uuid=/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i
 const repo='denkyaan/UpTillDawn-Crew'
@@ -16,7 +18,7 @@ export function drillConfig({repository,runId,attempt}){
   compatibility_date:'2026-09-01',workers_dev:false,preview_urls:false,routes:[]})
 }
 
-export async function rehearse({repository,runId,attempt,account,token,apply,fetchImpl=fetch}){
+export async function rehearse({repository,runId,attempt,account,token,apply,proveTransport,fetchImpl=fetch}){
  const config=drillConfig({repository,runId,attempt})
  checked(/^[a-f0-9]{32}$/i.test(account??'')&&typeof token==='string'&&token.length>15&&
   !/[\s\x00-\x1f\x7f]/.test(token),'CREDENTIALS')
@@ -58,6 +60,9 @@ export async function rehearse({repository,runId,attempt,account,token,apply,fet
   await noPublicTraffic()
   const current=await active(),b=await versionHash(current)
   checked(prior.id!==current.id&&prior.version!==current.version&&a!==b,'VERSIONS_NOT_DISTINCT')
+  const privateTransport=proveTransport?await proveTransport(config):undefined
+  if(proveTransport)checked(privateTransport?.distinctHostOnlyCookies===true,'PRIVATE_TRANSPORT')
+  await noPublicTraffic()
   // Some API schemas still say the minimum is 0.01%, even though the
   // documented version-override feature describes 0%. Confirm the actual
   // account and endpoint preserve literal 0 without risking any Main traffic.
@@ -70,7 +75,7 @@ export async function rehearse({repository,runId,attempt,account,token,apply,fet
   checked(await versionHash(prior)===a&&await versionHash(current)===b,'VERSION_DRIFT')
   result={scope:'private-unrouted-inert-cloudflare-worker',runId,attempt,twoDifferentVersions:true,
    literalZeroPercentAccepted:true,legacyPercentage:100,candidatePercentage:0,privateExposureVerified:true,
-   mainAndProductionUntouched:true,mainTrafficChanged:false}
+   mainAndProductionUntouched:true,mainTrafficChanged:false,...(privateTransport?{privateTransport}:{})}
 
  }finally{
   // DELETE is scoped to the unique, previously absent fixture only, no force.
@@ -92,17 +97,25 @@ if(process.argv[1]===fileURLToPath(import.meta.url)){
     const cfg=resolve(dir,'wrangler.json')
     writeFileSync(cfg,JSON.stringify(config))
     checked(operation==='deploy'&&(value==='a'||value==='b'),'SOURCE')
-    writeFileSync(resolve(dir,'index.mjs'),"export default {fetch(){return new Response('private zero percent fixture "+value+"')}}\n")
+    writeFileSync(resolve(dir,'index.mjs'),inertWorkerSource(value))
     const args=['deploy','--config',cfg]
     const result=spawnSync(process.execPath,[cli,...args],{cwd:dir,env:{...env,WRANGLER_SEND_METRICS:'false',CI:'true'},timeout:75000,stdio:'ignore'})
     checked(result.status===0,'WRANGLER_'+operation.toUpperCase())
-   }})
+   },proveTransport:env.UPT_PRIVATE_BINDING_DRILL==='true'?async(config)=>{
+    env.WRANGLER_SEND_METRICS='false'
+    const cfg=resolve(dir,'remote-fixture.json')
+    writeFileSync(cfg,JSON.stringify(remoteFixtureConfig(config.name)),{mode:0o600})
+    const {getPlatformProxy}=createRequire(new URL('../modern/package.json',import.meta.url))('wrangler')
+    const proxy=await getPlatformProxy({configPath:cfg,persist:false,remoteBindings:true})
+    try{return await provePrivateBindingTransport(proxy.env.DISPOSABLE)}
+    finally{await proxy.dispose()}
+   }:undefined})
   const evidence=resolve(root,'test-results/main-private-zero-percent-drill/result.json')
   mkdirSync(dirname(evidence),{recursive:true})
   writeFileSync(evidence,JSON.stringify(result,null,2)+'\n',{mode:0o600})
   console.log('MAIN_PRIVATE_ZERO_PERCENT_DRILL '+JSON.stringify(result))
  }catch(error){
-  console.error(typeof error?.message==='string'&&/^ZERO_PERCENT_DRILL_[A-Z0-9_]+$/.test(error.message)?error.message:'ZERO_PERCENT_DRILL_UNEXPECTED_FAILURE')
+  console.error(typeof error?.message==='string'&&/^(?:ZERO_PERCENT_DRILL|PRIVATE_BINDING)_[A-Z0-9_]+$/.test(error.message)?error.message:'ZERO_PERCENT_DRILL_UNEXPECTED_FAILURE')
   process.exitCode=1
  }finally{rmSync(dir,{recursive:true,force:true})}
 }

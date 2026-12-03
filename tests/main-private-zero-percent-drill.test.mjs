@@ -6,7 +6,7 @@ const repository='denkyaan/UpTillDawn-Crew',runId='101',attempt='1'
 const fixture=drillConfig({repository,runId,attempt})
 const uid=n=>String(n).repeat(8)+'-1111-4111-8111-111111111111'
 const prior=uid(1),inactive=uid(2)
-function fake({collision=false,normalize=false}={}){
+function fake({collision=false,normalize=false,proveTransport}={}){
  let state,exists=collision,deletes=0,applies=0
  const fetchImpl=async(raw,input)=>{
   const path=new URL(raw).pathname
@@ -33,7 +33,7 @@ function fake({collision=false,normalize=false}={}){
   applies++;exists=true
   state={id:uid(value==='a'?3:4),strategy:'percentage',versions:[{version_id:value==='a'?prior:inactive,percentage:100}]}
  }
- const run=()=>rehearse({repository,runId,attempt,account:'0'.repeat(32),token:'safe-synthetic-cloudflare-token',apply,fetchImpl})
+ const run=()=>rehearse({repository,runId,attempt,account:'0'.repeat(32),token:'safe-synthetic-cloudflare-token',apply,proveTransport,fetchImpl})
  return {run,deletes:()=>deletes,applies:()=>applies}
 }
 test('inert unique fixture confirms exact 0% and never becomes publicly routed',async()=>{
@@ -56,4 +56,10 @@ test('no change or deletion if the proposed fixture name already exists',async()
  await assert.rejects(x.run(),/NAME_COLLISION/)
  assert.equal(x.deletes(),0)
  assert.equal(x.applies(),0)
+})
+
+test('private transport failure still cleans up the fixture',async()=>{
+ const x=fake({proveTransport:async config=>{assert.equal(config.name,fixture.name);throw Error('BAD_REMOTE_TRANSPORT')}})
+ await assert.rejects(x.run(),/BAD_REMOTE_TRANSPORT/)
+ assert.equal(x.deletes(),1)
 })
