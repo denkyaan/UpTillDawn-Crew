@@ -247,7 +247,18 @@ jobs:
               exit 1
             fi
           done
+          # Only this disposable stack: v16.3 fixes intermittent rejection
+          # of freshly issued JWTs in v16.2 (PostgREST #5196).
+          mkdir -p supabase/.temp
+          printf '%s\n' 'v16.3' > supabase/.temp/rest-version
           npx --yes supabase@2.117.0 start -x studio,imgproxy,inbucket,edge-runtime,logflare,vector,realtime
+          image="$(docker ps --filter 'name=^/supabase_rest_' --format '{{.Image}}')"
+          case "$image" in
+            public.ecr.aws/supabase/postgrest:v16.3|supabase/postgrest:v16.3)
+              echo 'PASS: disposable PostgREST v16.3 is running'
+              ;;
+            *) echo '::error::Disposable PostgREST version pin was not applied'; exit 1 ;;
+          esac
 
       - name: Replay every migration from zero
         # Local Supabase startup can deadlock with background schema/catalog
