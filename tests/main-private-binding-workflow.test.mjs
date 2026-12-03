@@ -11,7 +11,7 @@ const sha='a'.repeat(40)
 function runGate(message,sourceEvent='push',sourceBranch='main',current=sha){
  const dir=mkdtempSync(join(tmpdir(),'utd-validate-binding-'))
  try{
-  writeFileSync(join(dir,'gh'),["#!/bin/sh",'case "$2" in', '  */commits/main) ;;', '  *) exit 99;;','esac',
+  writeFileSync(join(dir,'gh'),["#!/bin/sh",'case "$2" in', '  */contents/modern*) printf "[]\\n"; exit 0;;', '  */commits/main) ;;', '  *) exit 99;;','esac',
    'case "$4" in', '  .sha) printf "%s\\n" "$FAKE_CURRENT";;', '  .commit.message) printf "%s\\n" "$FAKE_SUBJECT";;', '  *) exit 99;;','esac'].join('\n'),{mode:0o700})
   const output=join(dir,'output')
   const result=spawnSync('bash',['-c',gate],{env:{PATH:dir+':'+process.env.PATH,GITHUB_OUTPUT:output,
