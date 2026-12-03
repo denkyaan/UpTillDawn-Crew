@@ -96,8 +96,9 @@ function exactLocalInput(plan,profile){
   return stat.isDirectory()?walk(file):[[relative(dist,file),sha256Bytes(readFileSync(file))]]
  })
  check(JSON.stringify(JSON.parse(readFileSync(resolve(modern,'.wrangler-standalone-main-preflight.jsonc'),'utf8')))===JSON.stringify(profile),'DRY_RUN_PROFILE_CHANGED')
- verifyUploadArtifact(plan,new Map(walk(dist)),readFileSync(workerPath))
- return {workerPath,dist}
+ const workerBytes=readFileSync(workerPath)
+ verifyUploadArtifact(plan,new Map(walk(dist)),workerBytes)
+ return {workerBytes,dist}
 }
 
 if(process.argv[1]===fileURLToPath(import.meta.url)){
@@ -117,13 +118,20 @@ if(process.argv[1]===fileURLToPath(import.meta.url)){
    runId,runAttempt,uploadVersion:worker=>{
     const ref=execFileSync('gh',['api','/repos/denkyaan/UpTillDawn-Crew/git/ref/heads/main','--jq','.object.sha'],{cwd:root,encoding:'utf8',timeout:12000}).trim()
     check(ref===sha,'MAIN_ADVANCED')
-    const {workerPath,dist}=exactLocalInput(plan,profile)
+    const {workerBytes,dist}=exactLocalInput(plan,profile)
     const tmp=mkdtempSync(resolve(process.env.RUNNER_TEMP??'/tmp','main-inactive-'))
     try{
      const configPath=resolve(tmp,'wrangler.json')
      const output=resolve(tmp,'wrangler.jsonl')
      const {$schema,...partial}=profile
-     writeFileSync(configPath,JSON.stringify({...partial,name:worker,main:workerPath,assets:{...profile.assets,directory:dist},workers_dev:true,preview_urls:false}),{mode:0o600})
+     // With --no-bundle Wrangler scans for additional modules next to
+     // the entry, even without imports. Do not send build maps, source
+     // files, application data, or modules outside the attested bundle.
+     const isolated=resolve(tmp,'bundle')
+     mkdirSync(isolated,{mode:0o700})
+     const isolatedEntry=resolve(isolated,'worker.js')
+     writeFileSync(isolatedEntry,workerBytes,{mode:0o600})
+     writeFileSync(configPath,JSON.stringify({...partial,name:worker,main:isolatedEntry,assets:{...profile.assets,directory:dist},workers_dev:true,preview_urls:false}),{mode:0o600})
      try{
       execFileSync(process.execPath,[resolve(modern,'node_modules/wrangler/bin/wrangler.js'),'versions','upload','--config',configPath,
        '--no-bundle','--tag','main-inactive-'+sha.slice(0,12)],{cwd:modern,encoding:'utf8',timeout:150000,maxBuffer:4*1024*1024,
