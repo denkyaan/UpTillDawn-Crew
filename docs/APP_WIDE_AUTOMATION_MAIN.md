@@ -79,3 +79,9 @@ in Promotie: de gewone personeelsplanner verstuurt daarvoor geen dubbel
 bericht. Deadlineberichten voor logistiek, vergunningen en taken openen het
 juiste dossier in de bestaande werkvoorraad, ook als het dossier verderop in
 de lijst staat. Geen goedkeuring, acceptatie of betaling wordt geautomatiseerd.
+
+
+De vier oude losse contracttests vielen buiten de automatische
+`*.test.mjs`-selectie. De zeven unieke controles uit die bestanden zijn
+samengevoegd in `tests/administration-contract-workflow.test.mjs`, zodat ze
+voortaan ook in snelle CI draaien. De oude bestanden zijn verwijderd.

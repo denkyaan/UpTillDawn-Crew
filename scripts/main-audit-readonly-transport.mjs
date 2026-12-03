@@ -15,7 +15,7 @@ const readonlyNoArgs=new Set([
  '/rest/v1/rpc/upt_promotion_directory',
  '/rest/v1/rpc/upt_administration_finance_summary',
 ])
-export function mainAuditRequestAllowed(request){
+export async function mainAuditRequestAllowed(request){
  const {origin,pathname,search}=new URL(request.url())
  const method=request.method()
  const read=method==='GET'||method==='HEAD'||method==='OPTIONS'
@@ -23,6 +23,6 @@ export function mainAuditRequestAllowed(request){
  if(origin!==database)return false
  if(read)return true
  if(method!=='POST'||search||!readonlyNoArgs.has(pathname))return false
- if(!/^Bearer [A-Za-z0-9._~+\/-]{30,8192}$/.test(request.headers().authorization??''))return false
+ if(!/^Bearer [A-Za-z0-9._~+\/-]{30,8192}$/.test((await request.headerValue('authorization'))??''))return false
  return (request.postData()??'').trim()==='{}'
 }

@@ -345,7 +345,7 @@ try{
    const locale=locales[(index+i)%locales.length]
    const context=await browser.newContext({locale,viewport,reducedMotion:'reduce',
     serviceWorkers:published?'block':undefined})
-   if(published)await context.route('**/*',route=>mainAuditRequestAllowed(route.request())
+   if(published)await context.route('**/*',async route=>await mainAuditRequestAllowed(route.request())
     ?route.continue():route.abort('blockedbyclient'))
    const page=await context.newPage()
    let auditStage='login-navigation'
