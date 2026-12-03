@@ -102,7 +102,18 @@ test('runner-native Chromium is private and does not publish or use Cloudflare c
 
 test('the private browser matrix covers the four run-owned operational roles, never a real Admin or Maker seat',()=>{
  const job=workflow.split('  qa-private-runner-staff-browser:\n')[1].split('\n  # Exhaustive')[0]
- assert.match(job,/portal: \[staff, responsible, promotion, administration\]/)
+ assert.match(job,/\["staff", "responsible", "promotion", "administration"\]/)
  assert.match(job,/fail-fast: false/)
  assert.match(job,/max-parallel: 2/)
+})
+
+test('runner-native booking proof selects only the owned Administration fixture and never publishes',()=>{
+ assert.deepEqual(runGate('[main-native-private-runner-booking] exact QA'),['eligible=false','modern_private_runner_booking_eligible=true'])
+ assert.deepEqual(runGate('[main-native-private-runner-booking] PR','pull_request'),['eligible=false'])
+ const job=workflow.split('  qa-private-runner-staff-browser:\n')[1].split('\n  # Exhaustive')[0]
+ assert.match(job,/modern_private_runner_booking_eligible[\s\S]*?\["administration"\]/)
+ const script=readFileSync(new URL('../modern/tests/qa-runner-private-staff-browser.mjs',import.meta.url),'utf8')
+ assert.match(script,/!bookingMode\|\|portal==='administration'/)
+ assert.match(script,/if\(bookingMode\)await cleanHostedQaDraft/)
+ assert.match(script,/inspectHostedQaDraft\(\{binding:localApp/)
 })

@@ -10,13 +10,17 @@ import {chromium} from 'playwright'
 import {assertRehearsalBuildScope,releaseTopology} from '../scripts/standalone-release-plan.mjs'
 import {MAIN_ORIGIN,MAIN_QA_DATABASE} from '../src/api/runtime-scope.ts'
 import {inspectHostedStaffBrowser} from './hosted-native-browser-proof.mjs'
+import {inspectHostedNativeStaff} from './hosted-native-staff-proof.mjs'
+import {qaDraftScope} from './hosted-native-qa-draft-boundary.mjs'
+import {cleanHostedQaDraft,inspectHostedQaDraft} from './hosted-native-qa-draft-proof.mjs'
 import {cleanHostedStaff,hostedStaffFixture,hostedStaffSecret,provisionHostedStaff} from './hosted-native-staff-fixture.mjs'
 
 const fail=(ok,tag)=>{if(!ok)throw Error('RUNNER_STAFF_BROWSER_'+tag)}
-const tag=e=>/^(?:RUNNER_STAFF_BROWSER|HOSTED_NATIVE_BROWSER|HOSTED_STAFF_FIXTURE)_[A-Z_]{1,60}$/.test(e?.message??'')?e.message:'RUNNER_STAFF_BROWSER_UNEXPECTED'
+const tag=e=>/^(?:RUNNER_STAFF_BROWSER|HOSTED_NATIVE_BROWSER|HOSTED_NATIVE_DRAFT|HOSTED_NATIVE_STAFF|HOSTED_STAFF_FIXTURE)_[A-Z_]{1,60}$/.test(e?.message??'')?e.message:'RUNNER_STAFF_BROWSER_UNEXPECTED'
 const env=process.env,modern=resolve(import.meta.dirname,'..')
 const {GITHUB_RUN_ID:run,GITHUB_RUN_ATTEMPT:attempt,QA_VALIDATED_SHA:sha}=env
 const portal=env.QA_RUNNER_PORTAL||'staff'
+const bookingMode=env.QA_RUNNER_BOOKING==='true'
 const fixture=hostedStaffFixture(run,attempt,sha,portal)
 const tmp=env.RUNNER_TEMP
 let phase='scope'
@@ -25,7 +29,9 @@ try{
   env.GITHUB_EVENT_NAME==='workflow_run'&&env.GITHUB_REPOSITORY==='denkyaan/UpTillDawn-Crew'&&
   env.MAIN_QA_URL===MAIN_QA_DATABASE&&tmp?.startsWith('/')&&env.MAIN_QA_SERVICE_KEY?.length>25&&
   execFileSync('git',['rev-parse','HEAD'],{encoding:'utf8'}).trim()===sha,'SCOPE')
+ fail(!bookingMode||portal==='administration','BOOKING_SCOPE')
  const marker=resolve(tmp,'utd-runner-'+portal+'-'+run+'-'+attempt+'.json')
+ const fixtureScope=start=>qaDraftScope({run,attempt,userId:fixture.id,start})
  const svc=createClient(MAIN_QA_DATABASE,env.MAIN_QA_SERVICE_KEY,{
   auth:{persistSession:false,autoRefreshToken:false,detectSessionInUrl:false},
   global:{fetch:(input,init)=>fetch(input,{...init,signal:AbortSignal.timeout(6000),redirect:'error'})}
@@ -34,7 +40,9 @@ try{
  delete env.MAIN_QA_SERVICE_KEY
  const cleanup=async()=>{
   if(!existsSync(marker)){console.log('MAIN_PRIVATE_RUNNER_STAFF_NO_FIXTURE_STARTED');return}
-  fail(JSON.parse(readFileSync(marker,'utf8')).tag===fixture.tag,'CLEANUP_SCOPE')
+  const receipt=JSON.parse(readFileSync(marker,'utf8'))
+  fail(receipt.tag===fixture.tag&&receipt.bookingMode===bookingMode,'CLEANUP_SCOPE')
+  if(bookingMode)await cleanHostedQaDraft(svc,fixtureScope(receipt.start))
   for(let i=0;i<3;i++){
    try{await cleanHostedStaff({database:MAIN_QA_DATABASE,service:svc,fixture});break}
    catch(error){if(i===2)throw error;await delay(1000)}
@@ -45,7 +53,11 @@ try{
  else{
   phase='build'
   const profile=releaseTopology().main
-  assertRehearsalBuildScope(profile,env)
+  if(!bookingMode)assertRehearsalBuildScope(profile,env)
+  const start=new Date(Date.now()+2*86400000).toISOString()
+  const {assets:_unusedAssets,ai:_unusedAI,...backend}=profile
+  const bundle=bookingMode?{...backend,main:'tests/hosted-native-qa-draft-worker.mjs',vars:{...backend.vars,
+   UPT_MIGRATION_ALLOW_WRITES:'true',QA_RUN:run,QA_ATTEMPT:attempt,QA_USER_ID:fixture.id,QA_START:start}}:profile
   fail(env.MINIFLARE_WORKERD_PATH&&existsSync(env.MINIFLARE_WORKERD_PATH),'WORKERD')
   const scratch=mkdtempSync(resolve(tmpdir(),'utd-real-qa-runner-'))
   const config=resolve(modern,'.runner-private-'+run+'-'+attempt+'.json')
@@ -54,12 +66,13 @@ try{
   // to real Main are additionally blocked by its host resolver.
   let preview,worker,browser,primary
   try{
-   writeFileSync(config,JSON.stringify(profile),{flag:'wx'})
+   writeFileSync(config,JSON.stringify(bundle),{flag:'wx'})
    try{
     execFileSync(process.execPath,[resolve(modern,'node_modules/wrangler/bin/wrangler.js'),
      'deploy','--dry-run','--config',config,'--outdir',scratch],{
      cwd:modern,timeout:65000,env:{...env,WRANGLER_SEND_METRICS:'false'},stdio:'pipe'})
    }finally{rmSync(config,{force:true})}
+   if(!bookingMode){
    preview=spawn(process.execPath,[resolve(modern,'node_modules/vite/bin/vite.js'),
     'preview','--host','127.0.0.1','--port','4179','--strictPort'],{cwd:modern,stdio:'ignore'})
    let staticsReady=false
@@ -69,6 +82,7 @@ try{
     await delay(250)
    }
    fail(staticsReady,'ASSETS')
+   }
    const asset=request=>{
     const url=new URL(request.url)
     fail(url.origin===MAIN_ORIGIN&&request.method==='GET','ASSET_SCOPE')
@@ -78,7 +92,7 @@ try{
    worker=new Miniflare(convertV4MiniflareOptions({workers:[{
     name:profile.name,modules:true,modulesRoot:scratch,scriptPath:resolve(scratch,'worker.js'),
     compatibilityDate:profile.compatibility_date,compatibilityFlags:profile.compatibility_flags,
-    bindings:profile.vars,serviceBindings:{ASSETS:asset},
+    bindings:bundle.vars,...(bookingMode?{}:{serviceBindings:{ASSETS:asset}}),
     outboundService:async request=>{
      const u=new URL(request.url)
      fail(u.origin===MAIN_QA_DATABASE,'WORKER_OUTBOUND_SCOPE')
@@ -91,7 +105,7 @@ try{
    const localApp={fetch:async request=>{
     const u=new URL(request.url)
     fail(u.origin===MAIN_ORIGIN,'APP_SCOPE')
-    if(!u.pathname.startsWith('/api/'))return asset(request)
+    if(!u.pathname.startsWith('/api/')){fail(!bookingMode,'BOOKING_HTTP_SCOPE');return asset(request)}
     const options={method:request.method,headers:Object.fromEntries(request.headers)}
     if(request.body)options.body=Buffer.from(await request.arrayBuffer())
     return worker.dispatchFetch(request.url,options)
@@ -99,7 +113,7 @@ try{
    phase='fixture'
    const existing=await svc.auth.admin.getUserById(fixture.id)
    fail(existing.error?.status===404&&!existing.data?.user,'FIXTURE_COLLISION')
-   writeFileSync(marker,JSON.stringify({tag:fixture.tag}),{mode:0o600,flag:'wx'})
+   writeFileSync(marker,JSON.stringify({tag:fixture.tag,bookingMode,start}),{mode:0o600,flag:'wx'})
    const password=hostedStaffSecret()
    await provisionHostedStaff({database:MAIN_QA_DATABASE,service:svc,fixture,password})
    const readIssuedToken=async cookie=>{
@@ -111,6 +125,28 @@ try{
     fail(!error,'COOKIE_DECODE')
     return data?.session?.access_token
    }
+   if(bookingMode){
+    phase='booking'
+    const scope=fixtureScope(start)
+    const result=await inspectHostedNativeStaff({binding:localApp,run,attempt,email:fixture.email,password,
+     id:fixture.id,readIssuedToken,portal,duringSigned:async({cookie,token})=>{
+      const actor=createClient(MAIN_QA_DATABASE,profile.vars.SUPABASE_ANON_KEY,{global:{headers:{Authorization:'Bearer '+token}},
+       auth:{persistSession:false,autoRefreshToken:false,detectSessionInUrl:false}})
+      const lookup=(table,columns)=>async where=>{
+       let query=actor.from(table).select(columns)
+       for(const [key,value]of Object.entries(where))query=query.eq(key,value)
+       const {data,error}=await query.maybeSingle()
+       fail(!error,'BOOKING_READ');return data
+      }
+      return inspectHostedQaDraft({binding:localApp,scope,cookie,
+       lookupOwnedDraft:lookup('events','id,created_by,status,name'),
+       lookupOwnedBooking:lookup('admin_artist_bookings','id,event_id,created_by,status,artist_name,fee_amount,rider_notes,internal_notes,agency_contact_id')})
+     }})
+    fail(result.nativeDraftCreated&&result.nativeDraftEdited&&result.remainingUnpublished&&result.nativeBookingCreated&&result.nativeBookingNegotiated,'BOOKING_EVIDENCE')
+    console.log('MAIN_PRIVATE_RUNNER_BOOKING_EVIDENCE '+JSON.stringify({sha,portal,scope:'local-workerd-with-real-main-qa',
+     ownedDraftCreatedAndRenamed:true,ownedBookingCreatedAndNegotiated:true,remainedUnpublished:true,
+     cloudflareEdgeVerified:false,mainCutoverAllowed:false,productionTouched:false}))
+   }else{
    phase='launch'
    browser=await chromium.launch({args:['--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE '+new URL(MAIN_QA_DATABASE).hostname]})
    const results=[]
@@ -125,6 +161,7 @@ try{
    fail(results.every(x=>x===true),'DEVICE')
    console.log('MAIN_PRIVATE_RUNNER_STAFF_EVIDENCE '+JSON.stringify({sha,portal,scope:'local-chromium-workerd-with-real-main-qa',
     desktop:true,mobile:true,refreshBoth:true,cloudflareEdgeVerified:false,mainCutoverAllowed:false,productionTouched:false}))
+   }
   }catch(error){primary=error;throw error}
   finally{
    await browser?.close().catch(()=>{});await worker?.dispose().catch(()=>{});preview?.kill()
