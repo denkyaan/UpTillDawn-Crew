@@ -110,7 +110,12 @@ try{
       if(bookingRequest){
        const code=response.ok?null:(await response.clone().json().catch(()=>null))?.code
        const safeCode=typeof code==='string'&&/^(?:PGRST[0-9]{3}|[0-9]{2}[0-9A-Z]{3}|P0001)$/.test(code)?code:'UNCLASSIFIED'
-       console.log('MAIN_PRIVATE_RUNNER_BOOKING_DB '+request.method+' '+response.status+(response.ok?'':' '+safeCode))
+       const reading=request.method==='GET'&&response.ok
+       const shape=reading?await response.clone().json().then(value=>
+        Array.isArray(value)?(value.length===1?'SINGLE_ARRAY':value.length===0?'EMPTY_ARRAY':'MANY_ARRAY'):
+        value&&typeof value==='object'?'OBJECT':'NON_ROW',()=> 'DECODE_FAILURE'):null
+       console.log('MAIN_PRIVATE_RUNNER_BOOKING_DB '+request.method+' '+response.status+
+        (response.ok?(shape?' '+shape:''):' '+safeCode))
       }
       return response
      }catch(error){

@@ -145,8 +145,8 @@ export async function finalAdminDetailsResponse(
      throw Error("Invalid booking")
     const {data:old,error}=await client.from("admin_artist_bookings")
      .select("id,status,internal_notes,agency_contact_id,performance_at,fee_amount")
-     .eq("id",booking).single()
-    if(error||!old)throw Error("Booking not found")
+     .eq("id",booking).maybeSingle()
+    if(error||old?.id!==booking)throw Error("Booking not found")
     const transitions:Record<string,string[]>={enquiry:["enquiry","negotiating","cancelled"],
      negotiating:["negotiating","confirmed","cancelled"],confirmed:["confirmed","cancelled"],cancelled:["cancelled"]}
     if(!transitions[old.status]?.includes(status))throw Error("Invalid status transition")
@@ -168,8 +168,8 @@ export async function finalAdminDetailsResponse(
      updated_at:new Date().toISOString()
     }).eq("id",booking).eq("status",old.status)
     q=old.internal_notes===null?q.is("internal_notes",null):q.eq("internal_notes",old.internal_notes)
-    const r=await q.select("id").single()
-    if(r.error||!r.data)throw Error("Concurrent booking change")
+    const r=await q.select("id").maybeSingle()
+    if(r.error||r.data?.id!==booking)throw Error("Concurrent booking change")
     return redirect(artists)
    }
    case "save":{
