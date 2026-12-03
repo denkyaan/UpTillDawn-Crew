@@ -2,6 +2,7 @@
 // metadata-only preflight and local transaction rollback. Not Cloudflare
 // runtime metrics, physical restore or Worker version rollback.
 import assert from 'node:assert/strict'
+import {requiredPreflightChecks} from './required-preflight-checks.mjs'
 import {createClient} from '@supabase/supabase-js'
 import {execFileSync} from 'node:child_process'
 import {readFileSync,mkdirSync,writeFileSync} from 'node:fs'
@@ -21,10 +22,8 @@ async function check(name,fn){try{report.checks[name]=await fn();console.log('PA
 try{
  await check('schemaPreflight',async()=>{
   const sql=readFileSync(resolve(root,'scripts/production-preflight-readonly.sql'),'utf8')
-  const rows=psql('BEGIN READ ONLY;\n'+sql+'\nROLLBACK;').split('\n').filter(x=>x.includes('|')).map(x=>{const [name,required,passed,verdict]=x.split('|');return {name,required:required==='t',passed:passed==='t',verdict}})
-  assert.equal(rows.filter(x=>x.required).length,24,'PREFLIGHT_REQUIRED_COUNT')
-  assert.ok(rows.every(x=>!x.required||x.passed),'PREFLIGHT_REQUIRED_FAILED '+rows.filter(x=>x.required&&!x.passed).map(x=>x.name).join(','))
-  return {required:24,passed:24,rows,productionVerified:false}
+  const {rows,required}=requiredPreflightChecks(sql,psql('BEGIN READ ONLY;\n'+sql+'\nROLLBACK;'))
+  return {required:required.length,passed:required.length,rows,productionVerified:false}
  })
  await check('transactionRollback',async()=>{
   const id='00000000-0000-4000-8000-00000000e2e1'

@@ -63,7 +63,10 @@ async function goto(page,path){
    throw Error('Cloudflare Worker 1102 resource exhaustion on '+path+' (CPU or memory); see Main Worker metrics')
   throw Error('Main Worker returned HTTP 503 on '+path+'; this is not a login or role denial')
  }
- await page.locator('body').waitFor({state:'visible',timeout:30000})
+ // The canonical SPA login is fixed to the viewport. Its form can be
+ // visible while the body legitimately has a zero-height layout box.
+ // Check attachment here; each journey checks its own visible UI below.
+ await page.locator('body').waitFor({state:published?'attached':'visible',timeout:30000})
  return response
 }
 function mark(role,locale,viewport,step,path){
@@ -330,15 +333,20 @@ try{
     return allowed?route.continue():route.abort('blockedbyclient')
    })
    const page=await context.newPage()
+   let auditStage='login-navigation'
    const browserErrors=[]
    page.on('pageerror',error=>browserErrors.push(scrub(error)))
    try{
     let signedIn=false
     for(let attempt=1;attempt<=2&&!signedIn;attempt++){
+     auditStage='login-navigation'
      await goto(page,'/login/'+role.login)
-     await page.locator('form[data-login-hydrated="true"]').waitFor({state:'attached',timeout})
-     await page.locator('#email').fill(role.email)
-     await page.locator('#password').fill(password)
+     auditStage='login-form'
+     const loginForm=page.locator('form[data-login-hydrated="true"]')
+     await loginForm.waitFor({state:published?'visible':'attached',timeout})
+     await loginForm.locator('#email').fill(role.email)
+     await loginForm.locator('#password').fill(password)
+     auditStage='login-submit'
      const alert=page.locator('[data-login-error-code]')
      try{
       // A failed Server Action can leave the form visible with a clear error.
@@ -348,7 +356,7 @@ try{
         .then(()=>({type:'redirect'})),
        alert.waitFor({state:'visible',timeout:40000}).then(()=>({type:'error'})),
       ])
-      await page.locator('button[type="submit"]').click()
+      await loginForm.locator('button[type="submit"]').click()
       const outcome=await outcomePromise
       if(outcome.type==='redirect'){
        signedIn=true
@@ -372,6 +380,7 @@ try{
     assert.ok(signedIn,'Login did not settle as authenticated')
     assert.ok(!new URL(page.url()).pathname.startsWith('/login'),'Login did not complete')
     // Never expose cookie values. Missing SSR cookies explain login loops.
+    auditStage='login-session'
     const cookieNames=(await context.cookies(BASE)).map(cookie=>cookie.name)
     assert.ok(cookieNames.some(name=>/^sb-[a-z0-9]+-auth-token(?:\.\d+)?$/i.test(name)),
      'Login redirect completed but browser has no Supabase SSR authentication cookie')
@@ -391,6 +400,7 @@ try{
       throw Error('Cloudflare Worker 1102 after login; verify Main CPU/memory outcomes')
      throw Error('App language mismatch after hydration: '+htmlLocale+' !== '+locale)
     }
+    auditStage='authenticated-routes'
     for(const path of role.allowed){
      try{
       // Without a live assignment, the Tasks route deliberately redirects
@@ -415,7 +425,7 @@ try{
     }
     if(browserErrors.length)throw Error('Browser runtime exceptions: '+browserErrors.slice(0,3).join('; '))
    }catch(error){
-    await recordFailure(page,role.role,locale,viewport,'login-or-runtime',error)
+    await recordFailure(page,role.role,locale,viewport,published?auditStage:'login-or-runtime',error)
    }finally{
     await context.close()
    }
