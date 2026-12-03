@@ -28,3 +28,18 @@ test('unrelated requests/actions, principals and repeated parameters do not reac
   assert.equal(await inspectQaDraftRequest(req,scope,a,impossible),false)
  }
 })
+
+test('managed bookings cannot escape the specific owned, edited, unpublished event',async()=>{
+ const {inspectQaBookingRequest,qaArtistName,qaBookingBody,qaBookingCreate,qaBookingUpdate}=await import('./hosted-native-qa-draft-boundary.mjs')
+ const bid='40000000-0000-4000-8000-000000000003'
+ const make=booking=>new Request(MAIN_ORIGIN+'/api/migration/actions',{method:'POST',
+  headers:{Origin:MAIN_ORIGIN,'X-UpTillDawn-Action-Hint':booking?qaBookingUpdate:qaBookingCreate},
+  body:qaBookingBody(scope,event,booking)})
+ const draft={id:event,created_by:id,status:'draft',name:scope.edited}
+ const booking={id:bid,event_id:event,created_by:id,status:'enquiry',artist_name:qaArtistName(scope)}
+ assert.equal(await inspectQaBookingRequest(make(),scope,actor,async()=>draft,async()=>null),true)
+ assert.equal(await inspectQaBookingRequest(make(bid),scope,actor,async()=>draft,async()=>booking),true)
+ assert.equal(await inspectQaBookingRequest(make(),scope,actor,async()=>({...draft,status:'published'}),async()=>null),false)
+ assert.equal(await inspectQaBookingRequest(make(bid),scope,actor,async()=>draft,async()=>({...booking,status:'confirmed'})),false)
+ assert.equal(await inspectQaBookingRequest(make(),scope,{...actor,is_owner:true},async()=>draft,async()=>null),false)
+})
