@@ -1,12 +1,15 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {readFile} from 'node:fs/promises'
+import {DASHBOARD_EVENT_RETENTION_MS,dashboardEarliestEventEnd} from '../lib/dashboard-next-action.ts'
 const read=p=>readFile(new URL('../'+p,import.meta.url),'utf8')
 
 test('setup and teardown assignments remain visible around the event boundary',async()=>{
  const [dashboard,workplaces]=await Promise.all([read('app/(app)/page.tsx'),read('app/(app)/workplaces/page.tsx')])
  assert.match(dashboard,/Date\.parse\(shift\.scheduled_end\)>=nowMs/)
- assert.match(dashboard,/end\+3\*24\*60\*60\*1000/)
+ assert.match(dashboard,/assignedEventIds\.has\(event\.id\)&&nowMs<=end\+DASHBOARD_EVENT_RETENTION_MS/)
+ assert.equal(DASHBOARD_EVENT_RETENTION_MS,72*60*60*1000)
+ assert.equal(dashboardEarliestEventEnd(Date.parse('2026-03-30T12:00:00Z')),'2026-03-27T12:00:00.000Z')
  assert.match(workplaces,/futureShiftEventIds/)
  assert.match(workplaces,/responsibleEventIds/)
 })
