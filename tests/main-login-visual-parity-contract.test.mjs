@@ -10,7 +10,8 @@ import {createHash} from "node:crypto"
 const baseline = {
  // 2026-11-25: narrowly scoped touch-focus repair; all other original bytes verified unchanged.
  // 2026-11-26: menu labels use the active locale synchronously; no geometry, styling or auth change.
- "components/auth/login-form.tsx":"d70ef64df97fcfed40082d452585a84d1a1f0acb",
+ // 2026-12-03: preserve credential focus only while touching submit; no style or auth change.
+ "components/auth/login-form.tsx":"ec34ed3bb2a73fd9d4f38b5f96ca6670c404a178",
  "app/(auth)/login/page.tsx":"28cc96ab2b86bf123e738ab6d321a01cfaec7df0",
  "app/(auth)/login/[portal]/page.tsx":"1778597f285f0f1b43bdecc6ba6454b6e9bd359b",
  "app/(auth)/login/admin/page.tsx":"ae74ccca116a733cc2a969c280fc587d4f9b1d7a",
@@ -123,4 +124,15 @@ test("role login menu owns the active-locale labels before deferred hydration tr
  assert.equal((form.match(/menuText\(portals\[key\]\.label\)/g)||[]).length,2)
  assert.ok(form.includes('menuText("Evenementen")'))
  assert.ok(form.includes('menuText("Promotie")'))
+})
+
+test('touching submit while editing credentials does not move the focused mobile login layout',()=>{
+ const form=readFileSync(new URL('../components/auth/login-form.tsx',import.meta.url),'utf8')
+ const submit=form.split('<button disabled={isPending} type="submit"')[1].split('className=')[0]
+ assert.match(submit,/onPointerDown=/)
+ assert.match(submit,/event\.pointerType === "touch"/)
+ assert.match(submit,/active\.form === event\.currentTarget\.form/)
+ assert.match(submit,/active\.name === "email" \|\| active\.name === "password"/)
+ assert.match(submit,/event\.preventDefault\(\)/)
+ assert.doesNotMatch(submit,/onClick=|requestSubmit\(|\.blur\(/)
 })

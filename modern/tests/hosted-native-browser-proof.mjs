@@ -91,12 +91,13 @@ export async function inspectHostedStaffBrowser({browser,privateApp,run,attempt,
   await step('FORM_PRESUBMIT',()=>form.evaluate((element,lengths)=>{
    const email=element.querySelector('input[name="email"]'),password=element.querySelector('input[name="password"]')
    if(email?.value.length!==lengths.email||password?.value.length!==lengths.password)throw Error('HOSTED_NATIVE_BROWSER_FORM_VALUES_LOST')
+   if(lengths.mobile&&document.activeElement!==password)throw Error('HOSTED_NATIVE_BROWSER_MOBILE_PASSWORD_NOT_FOCUSED')
    const flags={activation:false,invalid:false,submit:false}
    Object.defineProperty(globalThis,'__uptQaStaffFormFlags',{value:flags,configurable:true})
    element.addEventListener('click',event=>{if(event.target.closest('button[type="submit"]'))flags.activation=true},true)
    element.addEventListener('invalid',()=>{flags.invalid=true},true)
    element.addEventListener('submit',()=>{flags.submit=true},true)
-  },{email:email.length,password:password.length}))
+  },{email:email.length,password:password.length,mobile}))
   // A fast navigation may dispose of Playwright's Response event. Observe
   // the genuine browser POST, exact binding reply and fulfillment instead;
   // no programmatic submission or fake response is allowed.
