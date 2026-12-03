@@ -354,6 +354,61 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+  qa-private-runner-staff-browser:
+    needs: validate-trigger
+    if: needs.validate-trigger.outputs.modern_private_runner_browser_eligible == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    timeout-minutes: 10
+    env:
+      QA_VALIDATED_SHA: ${{ github.event.workflow_run.head_sha }}
+      MAIN_QA_URL: https://npbjrtiolqperdgljnhi.supabase.co
+      VITE_SUPABASE_URL: https://npbjrtiolqperdgljnhi.supabase.co
+      VITE_SUPABASE_ANON_KEY: sb_publishable_zStTw3n8wZ271PehDRDvGg_rs0JOy84
+      VITE_MIGRATION_ALLOW_WRITES: 'false'
+      VITE_MIGRATION_SCANNING_ENABLED: 'false'
+    steps:
+      - name: Checkout exact Main for isolated Chromium on CI runner
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }}
+          persist-credentials: false
+      - name: Set up Node.js
+        uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444
+        with:
+          node-version: 24
+      - name: Build exact app with local pinned browser and Workerd
+        run: |
+          set -euo pipefail
+          npm ci --prefix modern --prefer-offline --no-audit --no-fund
+          node --test modern/tests/hosted-native-browser-stage.test.mjs tests/main-private-binding-workflow.test.mjs
+          npm --prefix modern run build
+          (cd modern && npx --no-install playwright install --with-deps chromium)
+          test_dir="$(mktemp -d)"
+          npm install --prefix "$test_dir" --no-save --no-audit --no-fund workerd@1.20261201.1
+          test -x "$test_dir/node_modules/@cloudflare/workerd-linux-64/bin/workerd"
+          echo "MINIFLARE_WORKERD_PATH=$test_dir/node_modules/@cloudflare/workerd-linux-64/bin/workerd" >> "$GITHUB_ENV"
+      - name: Verify native local Chromium against the real dedicated QA identity
+        id: runner_staff
+        timeout-minutes: 5
+        env:
+          GH_TOKEN: ${{ github.token }}
+          UPT_PRIVATE_RUNNER_BROWSER: '1'
+          MAIN_QA_SERVICE_KEY: ${{ secrets.MAIN_QA_SUPABASE_SECRET_KEY }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$QA_VALIDATED_SHA"
+          test "$(gh api "/repos/${GITHUB_REPOSITORY}/git/ref/heads/main" --jq '.object.sha')" = "$QA_VALIDATED_SHA"
+          node modern/tests/qa-runner-private-staff-browser.mjs
+      - name: Independently verify removal of exact CI runner Staff fixture
+        if: ${{ always() && steps.runner_staff.outcome != 'skipped' }}
+        timeout-minutes: 2
+        env:
+          UPT_PRIVATE_RUNNER_BROWSER: '1'
+          MAIN_QA_SERVICE_KEY: ${{ secrets.MAIN_QA_SUPABASE_SECRET_KEY }}
+        run: node modern/tests/qa-runner-private-staff-browser.mjs --cleanup
+
   # Exhaustive, costly parity acceptance runs ONLY on explicitly marked Main
   # commits; normal Main publishes the candidate with a live smoke test.
   # A successful normal deployment is NOT evidence of full parity or cutover.
@@ -929,6 +984,7 @@ jobs:
       modern_private_draft_eligible: ${{ steps.check.outputs.modern_private_draft_eligible }}
       modern_private_recovery_eligible: ${{ steps.check.outputs.modern_private_recovery_eligible }}
       modern_private_browser_636_cleanup: ${{ steps.check.outputs.modern_private_browser_636_cleanup }}
+      modern_private_runner_browser_eligible: ${{ steps.check.outputs.modern_private_runner_browser_eligible }}
       modern_private_browser_eligible: ${{ steps.check.outputs.modern_private_browser_eligible }}
       modern_zero_proof_eligible: ${{ steps.check.outputs.modern_zero_proof_eligible }}
       modern_signed_zero_eligible: ${{ steps.check.outputs.modern_signed_zero_eligible }}
@@ -961,6 +1017,12 @@ jobs:
               echo 'eligible=false' >> "$GITHUB_OUTPUT"
               echo 'modern_private_browser_636_cleanup=true' >> "$GITHUB_OUTPUT"
               echo 'Historical cleanup only. Do not execute a browser or publish either Main Worker.'
+              exit 0
+            fi
+            if [[ "$commit_subject" == '[main-native-private-runner-browser]' || "$commit_subject" == '[main-native-private-runner-browser] '* ]]; then
+              echo 'eligible=false' >> "$GITHUB_OUTPUT"
+              echo 'modern_private_runner_browser_eligible=true' >> "$GITHUB_OUTPUT"
+              echo 'Runner-local browser only. Do not publish either Main Worker.'
               exit 0
             fi
             if [[ "$commit_subject" == '[main-native-private-browser]' || "$commit_subject" == '[main-native-private-browser] '* ]]; then

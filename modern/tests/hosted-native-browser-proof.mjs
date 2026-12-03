@@ -6,7 +6,7 @@ import {allowHostedBrowserNativeRead,forwardHostedBrowserRequest,hostedBrowserRo
 
 const keyPrefix='sb-'+new URL(MAIN_QA_DATABASE).hostname.split('.')[0]+'-auth-token'
 const check=(x,tag)=>{if(!x)throw Error('HOSTED_NATIVE_BROWSER_'+tag)}
-export async function inspectHostedStaffBrowser({browser,privateApp,run,attempt,id,password,readIssuedToken,mobile=false}){
+export async function inspectHostedStaffBrowser({browser,privateApp,run,attempt,id,password,readIssuedToken,mobile=false,runnerReload=false}){
  const email=hostedStaffFixtureEmail(run,attempt)
  check(typeof password==='string'&&password.length>=32&&typeof readIssuedToken==='function'&&
   typeof id==='string'&&/^[-0-9a-f]{36}$/i.test(id),'FIXTURE')
@@ -139,7 +139,10 @@ export async function inspectHostedStaffBrowser({browser,privateApp,run,attempt,
   // The remote Playwright response event can miss a Context-routed
   // document. Check the actual binding response (recorded by the router),
   // Chromium's independent document clock, and the same authenticated UI.
-  await step('REFRESH_BROWSER_COMMAND',()=>page.evaluate(()=>{
+  if(runnerReload){
+   const response=await step('REFRESH_NAVIGATION',()=>page.reload({waitUntil:'domcontentloaded',timeout:12000}))
+   check(response?.status()===200,'REFRESH_DOCUMENT_HTTP')
+  }else await step('REFRESH_BROWSER_COMMAND',()=>page.evaluate(()=>{
    setTimeout(()=>window.location.reload(),50)
   }))
   await step('REFRESH_NEW_DOCUMENT',()=>page.waitForFunction(previous=>performance.timeOrigin>previous,beforeReload,{timeout:15000}))
