@@ -25,6 +25,8 @@ permissions:
 
 jobs:
   fast:
+    # The one-time migration Deploy Main job verifies the existing green CI and identical app source.
+    if: ${{ !(github.event_name == 'push' && github.ref == 'refs/heads/main' && startsWith(github.event.head_commit.message, '[main-cutover-47175673712]')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     env:
