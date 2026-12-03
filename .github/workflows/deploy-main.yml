@@ -242,17 +242,18 @@ jobs:
 
   qa-private-staff-auth:
     needs: validate-trigger
-    if: needs.validate-trigger.outputs.modern_private_staff_eligible == 'true'
+    if: needs.validate-trigger.outputs.modern_private_staff_eligible == 'true' || needs.validate-trigger.outputs.modern_private_draft_eligible == 'true'
     permissions:
       contents: read
     strategy:
       fail-fast: false
       max-parallel: 1
       matrix:
-        portal: [staff, responsible, promotion, administration]
+        portal: ${{ fromJSON(needs.validate-trigger.outputs.modern_private_draft_eligible == 'true' && '["administration"]' || '["staff","responsible","promotion","administration"]') }}
     runs-on: ubuntu-latest
     env:
       QA_HOSTED_PORTAL: ${{ matrix.portal }}
+      QA_PRIVATE_DRAFT: ${{ needs.validate-trigger.outputs.modern_private_draft_eligible }}
     timeout-minutes: 12
     steps:
       - name: Checkout exact Main SHA for isolated hosted operational backend auth
@@ -268,7 +269,7 @@ jobs:
         run: |
           npm ci --prefix modern --prefer-offline --no-audit --no-fund
           node modern/scripts/build-native-auth.mjs
-          node --test modern/tests/hosted-native-staff-proof.test.mjs modern/tests/hosted-native-staff-fixture.test.mjs tests/main-private-binding-workflow.test.mjs
+          node --test modern/tests/hosted-native-staff-proof.test.mjs modern/tests/hosted-native-staff-fixture.test.mjs modern/tests/hosted-native-qa-draft-boundary.test.mjs modern/tests/hosted-native-qa-draft-proof.test.mjs tests/main-private-binding-workflow.test.mjs
       - name: Recheck exact Main ref, no competing deploy
         env:
           GH_TOKEN: ${{ github.token }}
@@ -879,6 +880,7 @@ jobs:
       modern_inactive_upload_eligible: ${{ steps.check.outputs.modern_inactive_upload_eligible }}
       modern_private_binding_eligible: ${{ steps.check.outputs.modern_private_binding_eligible }}
       modern_private_staff_eligible: ${{ steps.check.outputs.modern_private_staff_eligible }}
+      modern_private_draft_eligible: ${{ steps.check.outputs.modern_private_draft_eligible }}
       modern_zero_proof_eligible: ${{ steps.check.outputs.modern_zero_proof_eligible }}
       modern_signed_zero_eligible: ${{ steps.check.outputs.modern_signed_zero_eligible }}
     steps:
@@ -906,6 +908,12 @@ jobs:
           if [[ "${SOURCE_EVENT}" == push && "${SOURCE_RESULT}" == success && "${SOURCE_BRANCH}" == main && -n "${SOURCE_SHA}" && "${SOURCE_SHA}" == "${current_sha}" ]]; then
             commit_message="$(gh api "/repos/$REPO/commits/main" --jq '.commit.message')"
             IFS= read -r commit_subject <<< "$commit_message"
+            if [[ "$commit_subject" == '[main-native-private-draft]' || "$commit_subject" == '[main-native-private-draft] '* ]]; then
+              echo 'eligible=false' >> "$GITHUB_OUTPUT"
+              echo 'modern_private_draft_eligible=true' >> "$GITHUB_OUTPUT"
+              echo 'Private draft proof selected. Do not publish either Main Worker.'
+              exit 0
+            fi
             if [[ "$commit_subject" == '[main-native-private-staff-auth]' || "$commit_subject" == '[main-native-private-staff-auth] '* ]]; then
               echo 'eligible=false' >> "$GITHUB_OUTPUT"
               echo 'modern_private_staff_eligible=true' >> "$GITHUB_OUTPUT"

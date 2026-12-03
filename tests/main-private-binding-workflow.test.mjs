@@ -48,3 +48,10 @@ test('private Staff auth only runs on an exact opted-in Main SHA',()=>{
  const normal=runGate('[modern-main-full-qa] normal\n[main-native-private-staff-auth]')
  assert.ok(!normal.some(line=>line.startsWith('modern_private_staff_eligible=')))
 })
+
+test('private draft proof skips both app publications and has one Administration fixture',()=>{
+ assert.deepEqual(runGate('[main-native-private-draft] internal'),['eligible=false','modern_private_draft_eligible=true'])
+ assert.deepEqual(runGate('[main-native-private-draft] PR','pull_request'),['eligible=false'])
+ const job=workflow.split('  qa-private-staff-auth:\n')[1].split('\n  # Exhaustive')[0]
+ assert.match(job,/modern_private_draft_eligible[\s\S]*?fromJSON\([\s\S]*?\["administration"\]/)
+})

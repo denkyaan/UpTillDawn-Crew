@@ -1,7 +1,10 @@
 import {WorkflowEntrypoint} from 'cloudflare:workers'
 import {createServerClient,parseCookieHeader} from '@supabase/ssr'
+import {createClient} from '@supabase/supabase-js'
 import {MAIN_QA_DATABASE} from '../src/api/runtime-scope.ts'
 import {inspectHostedNativeStaff,hostedStaffFixtureEmail} from './hosted-native-staff-proof.mjs'
+import {inspectHostedQaDraft} from './hosted-native-qa-draft-proof.mjs'
+import {qaDraftScope} from './hosted-native-qa-draft-boundary.mjs'
 export default {fetch:()=>new Response(null,{status:404})}
 export class PrivateStaffAuthentication extends WorkflowEntrypoint {
  async run(_event,step){
@@ -19,12 +22,26 @@ export class PrivateStaffAuthentication extends WorkflowEntrypoint {
      if(error)throw Error('HOSTED_NATIVE_STAFF_COOKIE_DECODE')
      return data?.session?.access_token
     }
+    const duringSigned=this.env.QA_WRITE_DRAFT==='true'?async({cookie,token})=>{
+     if(portal!=='administration')throw Error('HOSTED_NATIVE_DRAFT_ROLE')
+     const scope=qaDraftScope({run,attempt,userId:id,start:this.env.QA_START})
+     const client=createClient(MAIN_QA_DATABASE,pub,{global:{headers:{Authorization:'Bearer '+token}},
+      auth:{persistSession:false,autoRefreshToken:false,detectSessionInUrl:false}})
+     const lookupOwnedDraft=async where=>{
+      let query=client.from('events').select('id,created_by,status,name')
+      for(const [field,value]of Object.entries(where))query=query.eq(field,value)
+      const {data,error}=await query.maybeSingle()
+      if(error)throw Error('HOSTED_NATIVE_DRAFT_LOOKUP')
+      return data
+     }
+     return inspectHostedQaDraft({binding:this.env.STANDALONE,scope,cookie,lookupOwnedDraft})
+    }:null
     const proof=await inspectHostedNativeStaff({binding:this.env.STANDALONE,run,attempt,
-     id,password,email:hostedStaffFixtureEmail(run,attempt,portal),readIssuedToken,portal})
+     id,password,email:hostedStaffFixtureEmail(run,attempt,portal),readIssuedToken,portal,duringSigned})
     return JSON.stringify(proof)
    }catch(error){
     const tag=String(error?.message??'')
-    return JSON.stringify({failure:/^HOSTED_NATIVE_STAFF_[A-Z_]{1,60}$/.test(tag)?tag:'HOSTED_NATIVE_STAFF_UNEXPECTED'})
+    return JSON.stringify({failure:/^HOSTED_NATIVE_(?:STAFF|DRAFT)_[A-Z_]{1,60}$/.test(tag)?tag:'HOSTED_NATIVE_STAFF_UNEXPECTED'})
    }
   })
  }

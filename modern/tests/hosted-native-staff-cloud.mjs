@@ -11,6 +11,8 @@ const env=process.env,modern=resolve(import.meta.dirname,'..')
 const check=(x,tag)=>{if(!x)throw Error('HOSTED_STAFF_CLOUD_'+tag)}
 const run=env.GITHUB_RUN_ID||'',attempt=env.GITHUB_RUN_ATTEMPT||'',sha=env.QA_VALIDATED_SHA||''
 const className='PrivateStaffAuthentication',terminal=['complete','errored','terminated']
+import {cleanHostedQaDraft} from './hosted-native-qa-draft-proof.mjs'
+import {qaDraftScope} from './hosted-native-qa-draft-boundary.mjs'
 const resultKeys=['directForm','canonicalPortalRedirect','hostOnlySessionCookie','expectedPortalRead','nativeLogout']
 let step='scope'
 try{
@@ -21,9 +23,11 @@ try{
   typeof env.MAIN_QA_SERVICE_KEY==='string'&&env.MAIN_QA_SERVICE_KEY.length>25&&
   typeof env.RUNNER_TEMP==='string'&&env.RUNNER_TEMP.startsWith('/'),'SCOPE')
  check(execFileSync('git',['rev-parse','HEAD'],{encoding:'utf8'}).trim()===sha,'SHA')
- const portal=env.QA_HOSTED_PORTAL||'staff'
+ const portal=env.QA_HOSTED_PORTAL||'staff',draftMode=env.QA_PRIVATE_DRAFT==='true'
+ check(!draftMode||portal==='administration','DRAFT_ROLE')
+ const keys=draftMode?[...resultKeys,'nativeDraftCreated','nativeDraftEdited','remainingUnpublished']:resultKeys
  const fixture=hostedStaffFixture(run,attempt,sha,portal)
- const app='utd-private-'+portal+'-'+run+'-'+attempt, runner=app+'-runner'
+ const app='utd-private-'+(draftMode?'draft':portal)+'-'+run+'-'+attempt, runner=app+'-runner'
  const marker=resolve(env.RUNNER_TEMP,app+'.json')
  const svc=createClient(MAIN_QA_DATABASE,env.MAIN_QA_SERVICE_KEY,{
   auth:{persistSession:false,autoRefreshToken:false,detectSessionInUrl:false},
@@ -47,7 +51,8 @@ try{
   check(flags?.enabled===false&&flags?.previews_enabled===false,'PUBLIC_ROUTE')
  }
  const clean=async()=>{
-  check(JSON.parse(readFileSync(marker,'utf8')).tag===fixture.tag,'CLEANUP_SCOPE')
+  const receipt=JSON.parse(readFileSync(marker,'utf8'))
+  check(receipt.tag===fixture.tag&&receipt.draftMode===draftMode,'CLEANUP_SCOPE')
   const failures=[]
   const each=async(name,fun)=>{try{await fun()}catch{failures.push(name)}}
   await each('workflow',async()=>{
@@ -65,7 +70,12 @@ try{
    await statuses(path,'DELETE')
    check(await statuses(path+'/settings')===null,'WORKER_CLEANUP')
   })
-  await each('identity',async()=>cleanHostedStaff({database:MAIN_QA_DATABASE,service:svc,fixture}))
+  let draftClean=!draftMode
+  if(draftMode)await each('draft',async()=>{
+   const scope=qaDraftScope({run,attempt,userId:fixture.id,start:receipt.start})
+   draftClean=await cleanHostedQaDraft(svc,scope)
+  })
+  if(draftClean)await each('identity',async()=>cleanHostedStaff({database:MAIN_QA_DATABASE,service:svc,fixture}))
   check(!failures.length,'CLEANUP_UNVERIFIED')
   console.log('MAIN_PRIVATE_STAFF_CLEANUP_CONFIRMED')
  }
@@ -76,7 +86,8 @@ try{
   step='preflight'
   const inventory=await Promise.all([statuses(appPath+'/settings'),statuses(runnerPath+'/settings'),statuses(wf),svc.auth.admin.getUserById(fixture.id)])
   check(inventory.slice(0,3).every(x=>x===null)&&inventory[3].error?.status===404&&!inventory[3].data?.user,'COLLISION')
-  writeFileSync(marker,JSON.stringify({tag:fixture.tag}),{mode:0o600,flag:'wx'})
+  const start=new Date(Date.now()+2*86400000).toISOString()
+  writeFileSync(marker,JSON.stringify({tag:fixture.tag,draftMode,start}),{mode:0o600,flag:'wx'})
   const password=hostedStaffSecret()
   const profile=releaseTopology().main
   const {assets:_unusedAssets,ai:_unusedAI,...backend}=profile
@@ -95,13 +106,15 @@ try{
   let passed,cleaned=false
   try{
    step='app'
-   deploy({...backend,name:app,routes:[]})
+   const cfg=draftMode?{...backend,main:'tests/hosted-native-qa-draft-worker.mjs',vars:{...backend.vars,
+    UPT_MIGRATION_ALLOW_WRITES:'true',QA_RUN:run,QA_ATTEMPT:attempt,QA_USER_ID:fixture.id,QA_START:start}}:backend
+   deploy({...cfg,name:app,routes:[]})
    await noPublic(appPath)
    step='runner'
    deploy({name:runner,main:'tests/hosted-native-staff-runner.mjs',compatibility_date:profile.compatibility_date,
     compatibility_flags:profile.compatibility_flags,workers_dev:false,preview_urls:false,routes:[],
     services:[{binding:'STANDALONE',service:app}],vars:{STAFF_ID:fixture.id,STAFF_RUN:run,
-     STAFF_ATTEMPT:attempt,QA_PORTAL:portal,QA_PUBLIC_KEY:profile.vars.SUPABASE_ANON_KEY}})
+     STAFF_ATTEMPT:attempt,QA_PORTAL:portal,QA_WRITE_DRAFT:String(draftMode),QA_START:start,QA_PUBLIC_KEY:profile.vars.SUPABASE_ANON_KEY}})
    await noPublic(runnerPath)
    step='runner-secret'
    await statuses(runnerPath+'/secrets','PUT',{name:'QA_PASSWORD',type:'secret_text',text:password})
@@ -118,8 +131,8 @@ try{
     if(current?.status==='complete'){
      check(typeof current.output==='string'&&current.output.length<=1024,'EVIDENCE_SHAPE')
      let value=JSON.parse(current.output);if(typeof value==='string')value=JSON.parse(value)
-     if(typeof value?.failure==='string'&&/^HOSTED_NATIVE_STAFF_[A-Z_]{1,60}$/.test(value.failure))throw Error(value.failure)
-     check(Object.keys(value??{}).length===resultKeys.length&&resultKeys.every(key=>value[key]===true),'EVIDENCE')
+     if(typeof value?.failure==='string'&&/^HOSTED_NATIVE_(?:STAFF|DRAFT)_[A-Z_]{1,60}$/.test(value.failure))throw Error(value.failure)
+     check(Object.keys(value??{}).length===keys.length&&keys.every(key=>value[key]===true),'EVIDENCE')
      passed=true;break
     }
     check(!terminal.includes(current?.status),'INSTANCE_FAILED')
@@ -129,14 +142,15 @@ try{
   }finally{await clean();cleaned=true}
   const out=resolve(modern,'../test-results/private-staff-hosted/evidence.json')
   mkdirSync(resolve(out,'..'),{recursive:true})
-  const result={sha,scope:'hosted-private-standalone-operational-auth-backend-only',portal,passed,cleaned,
+  const result={sha,scope:draftMode?'hosted-private-owned-unpublished-draft-only':'hosted-private-standalone-operational-auth-backend-only',portal,passed,cleaned,
    nativeForm:true,exactPortalRole:true,signedCookieRead:true,logout:true,legacyBindingUsed:false,
-   publicRoute:false,productionTouched:false,appCutoverAllowed:false}
+   publicRoute:false,productionTouched:false,appCutoverAllowed:false,
+   ...(draftMode?{fixtureOnlyDraftCreatedAndRenamed:true,remainedUnpublished:true,draftIndependentlyRemoved:true}:{})}
   writeFileSync(out,JSON.stringify(result,null,2)+'\n',{mode:0o600})
   console.log('MAIN_PRIVATE_STAFF_HOSTED_EVIDENCE '+JSON.stringify(result))
  }
 }catch(error){
  const tag=String(error?.message??'')
- console.error('HOSTED_STAFF_QA '+step+' '+(/^(HOSTED_STAFF_(CLOUD|FIXTURE)|HOSTED_NATIVE_STAFF)_[A-Z_0-9]{1,60}$/.test(tag)?tag:'UNEXPECTED'))
+ console.error('HOSTED_STAFF_QA '+step+' '+(/^(HOSTED_STAFF_(CLOUD|FIXTURE)|HOSTED_NATIVE_(?:STAFF|DRAFT))_[A-Z_0-9]{1,60}$/.test(tag)?tag:'UNEXPECTED'))
  process.exitCode=1
 }
