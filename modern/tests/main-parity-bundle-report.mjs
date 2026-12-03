@@ -49,11 +49,12 @@ export function includeExactCandidateEvidence(report,files){
   offlineReplay:fresh(browser,'local-chromium-compiled-workerd-with-disposable-supabase')&&browser.offlineChatReplayVerified===true,
   assignedResponsible:browserOk&&browser.assignedResponsibleOriginal===true&&browser.assignedResponsibleCleanup===true&&
    ['responsible-assigned-desktop','responsible-assigned-mobile'].every(role=>browser.roles?.some(x=>x.role===role&&x.assignedWorkplace===true)),
+  writableBrowserDraft:browserOk&&browser.writableBrowserDraft===true,
   transactionalRollback:rehearsalOk&&rehearsal.checks?.transactionRollback?.originalRowHashRestored===true,
   temporaryDatabaseDestroyed:report.local.isolatedDatabaseDestroyed==='success',
  },notEstablishedByThisRun:[
   'writable-standalone-cloudflare-with-existing-main-config',
-  'signed-maker-and-complete-workflows-on-the-real-edge',
+  'complete-internal-workflows-on-the-final-cloud-build',
   'real-first-party-registration-and-recovery-delivery-if-needed',
   'real-device-pwa-offline-and-peak-load',
   'restore-proof-and-smoke-on-the-exact-final-candidate',

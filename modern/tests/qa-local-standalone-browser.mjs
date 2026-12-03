@@ -4,6 +4,7 @@ import assert from 'node:assert/strict'
 import {spawn,execFileSync} from 'node:child_process'
 import {mkdirSync,mkdtempSync,readFileSync,rmSync,writeFileSync} from 'node:fs'
 import {tmpdir} from 'node:os'
+import {randomUUID} from 'node:crypto'
 import {resolve} from 'node:path'
 import {chromium} from 'playwright'
 import {Miniflare,convertV4MiniflareOptions} from 'miniflare'
@@ -20,7 +21,10 @@ assert.equal(process.env.BOT_DB_URL,'postgresql://postgres:postgres@127.0.0.1:54
 assert.equal(process.env.NEXT_PUBLIC_SUPABASE_URL,db)
 assert.equal(process.env.VITE_SUPABASE_URL,MAIN_QA_DATABASE)
 assert.equal(process.env.VITE_SUPABASE_ANON_KEY,fake)
-assert.equal(process.env.VITE_MIGRATION_ALLOW_WRITES,'false')
+const writableTest=process.env.UPT_LOCAL_WRITABLE_MAIN_QA==='1'
+assert.equal(process.env.VITE_MIGRATION_ALLOW_WRITES,String(writableTest))
+if(writableTest)assert.ok(process.env.GITHUB_ACTIONS==='true'&&process.env.GITHUB_EVENT_NAME==='pull_request'&&
+ process.env.GITHUB_HEAD_REF==='migration/phase-2-3-writable-main-readiness','DISPOSABLE_WRITABLE_JOB_ONLY')
 assert.equal(process.env.VITE_MIGRATION_SCANNING_ENABLED,'false')
 assert.ok(key&&key!==process.env.BOT_SERVICE_ROLE_KEY&&password.length>=24)
 const cases=[
@@ -64,8 +68,11 @@ const staticAsset=request=>{
 const modern=resolve(root,'modern')
 const config=JSON.parse(readFileSync(resolve(modern,'wrangler.main-qa.jsonc'),'utf8'))
 config.vars.SUPABASE_ANON_KEY=fake
-const profile=releaseTopology(config).main
-assertRehearsalBuildScope(profile,process.env)
+const readOnly=releaseTopology(config).main
+assertRehearsalBuildScope(readOnly,{...process.env,VITE_MIGRATION_ALLOW_WRITES:'false'})
+const profile=writableTest?{...readOnly,vars:{...readOnly.vars,UPT_MIGRATION_ALLOW_WRITES:'true'}}:readOnly
+// No live project URL/key, public listener or provider credentials makes
+// this write-enabled build available outside the disposable runner.
 assert.ok(process.env.MINIFLARE_WORKERD_PATH,'COMPATIBLE_LOCAL_WORKERD_REQUIRED')
 const scratch=mkdtempSync(resolve(tmpdir(),'upt-standalone-browser-'))
 const wranglerFixture=resolve(modern,'.wrangler-browser-fixture.jsonc')
@@ -92,6 +99,29 @@ async function localRuntime(){
    return toIsolation(new Request(request.url,options))
   }
  }]}))
+}
+async function proveWritableDraftFromForm(page){
+ const route='/portals/administration/modules/events'
+ const open=await page.goto(MAIN_ORIGIN+route+'?create=1',{waitUntil:'domcontentloaded',timeout:12000})
+ assert.equal(open?.status(),200,'WRITABLE_FORM_HTTP')
+ const form=page.locator('#administration-event-draft form')
+ await form.waitFor({state:'visible',timeout:12000})
+ const label='Private writable browser QA '+randomUUID()
+ assert.match(label,/^Private writable browser QA [a-f0-9-]{36}$/)
+ await form.locator('input[name="name"]').fill(label)
+ await form.locator('input[name="venue"]').fill('Disposable browser fixture')
+ await form.locator('input[type="datetime-local"]').nth(0).fill('2034-01-03T19:00')
+ await form.locator('input[type="datetime-local"]').nth(1).fill('2034-01-03T21:00')
+ const [response]=await Promise.all([
+  page.waitForResponse(r=>r.url()===MAIN_ORIGIN+'/api/migration/actions'&&r.request().method()==='POST'&&
+   r.request().headers()['x-uptilldawn-action-hint']==='app/(app)/portals/administration/modules/[slug]/page.tsx#saveAdministrationEventDraft',{timeout:12000}),
+  form.locator('button[type="submit"]').click({timeout:8000})])
+ assert.equal(response.status(),200,'WRITABLE_DRAFT_HTTP')
+ const persisted=execFileSync('psql',[process.env.BOT_DB_URL,'-X','-v','ON_ERROR_STOP=1','-At','-c',
+  "SELECT count(*) FROM public.events e JOIN auth.users u ON u.id=e.created_by WHERE e.name='"+label+
+   "' AND e.status='draft' AND u.email='bot-04-staff-de@bots.uptilldawn.test'"],{encoding:'utf8',timeout:9000}).trim()
+ assert.equal(persisted,'1','WRITABLE_DRAFT_PERSISTENCE')
+ return true
 }
 async function dispatchLocal(runtime,request){
  const options={method:request.method,headers:Object.fromEntries(request.headers)}
@@ -201,6 +231,11 @@ try {
    verdict.roles.push({role,destination,nativeAuth:true,signedRead:true,refreshPreserved:true,
     ...(assigned?{assignedWorkplace:true}:{})})
    console.log('PASS isolated standalone browser login, refresh and role view '+role)
+   if(role==='administration'&&writableTest){
+    stage='writable-standalone-draft-form'
+    verdict.writableBrowserDraft=await proveWritableDraftFromForm(page)
+    console.log('PASS isolated writable standalone browser draft persisted')
+   }
    if(role==='staff'){
     stage='staff-offline-chat-reconnect'
     verdict.offlineChatReplayVerified=await proveOfflineChat(context,page,MAIN_ORIGIN)
@@ -229,5 +264,5 @@ try {
  preview.kill()
  mkdirSync(output,{recursive:true})
  writeFileSync(resolve(output,'standalone-browser.json'),JSON.stringify(verdict,null,2)+'\n')
- if(verdict.failures.length||verdict.roles.length!==cases.length||workerBackendRequests===0||unexpectedWorkerDestinations!==0||verdict.offlineChatReplayVerified!==true||(assignedEnabled&&verdict.assignedResponsibleCleanup!==true))process.exitCode=1
+ if(verdict.failures.length||verdict.roles.length!==cases.length||workerBackendRequests===0||unexpectedWorkerDestinations!==0||verdict.offlineChatReplayVerified!==true||(assignedEnabled&&verdict.assignedResponsibleCleanup!==true)||(writableTest&&verdict.writableBrowserDraft!==true))process.exitCode=1
 }
