@@ -8,6 +8,7 @@ import {tmpdir} from 'node:os'
 import {fileURLToPath} from 'node:url'
 import {createRequire} from 'node:module'
 import {inertWorkerSource,provePrivateBindingTransport,remoteFixtureConfig} from './main-private-binding-proof.mjs'
+import {proveBindingViaWorkflow} from './main-private-workflow-transport.mjs'
 
 const uuid=/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i
 const repo='denkyaan/UpTillDawn-Crew'
@@ -103,7 +104,17 @@ if(process.argv[1]===fileURLToPath(import.meta.url)){
     const result=spawnSync(process.execPath,[cli,...args],{cwd:dir,env:{...env,WRANGLER_SEND_METRICS:'false',CI:'true'},timeout:75000,stdio:'ignore'})
     checked(result.status===0,'WRANGLER_'+operation.toUpperCase())
    },afterVerifiedCleanup:()=>console.log("MAIN_PRIVATE_TEST_CLEANUP_CONFIRMED"),
-   proveTransport:env.UPT_PRIVATE_BINDING_DRILL==='true'?async(config)=>{
+   proveTransport:env.UPT_PRIVATE_BINDING_DRILL==='control-plane'?async(config)=>proveBindingViaWorkflow({
+    fixture:config.name,account:env.CLOUDFLARE_ACCOUNT_ID,token:env.CLOUDFLARE_API_TOKEN,
+    apply:(worker,source)=>{
+     const cfg=resolve(dir,'private-runner.json')
+     writeFileSync(cfg,JSON.stringify(worker),{mode:0o600})
+     writeFileSync(resolve(dir,worker.main),source,{mode:0o600})
+     const deployed=spawnSync(process.execPath,[cli,'deploy','--config',cfg],{
+      cwd:dir,env:{...env,WRANGLER_SEND_METRICS:'false',CI:'true'},timeout:75000,stdio:'ignore'})
+     checked(deployed.status===0,'WORKFLOW_RUNNER_DEPLOY')
+    },report:evidence=>console.log("MAIN_PRIVATE_CONTROL_PLANE_EVIDENCE "+JSON.stringify(evidence))
+   }):env.UPT_PRIVATE_BINDING_DRILL==='true'?async(config)=>{
     env.WRANGLER_SEND_METRICS='false'
     const cfg=resolve(dir,'remote-fixture.json')
     writeFileSync(cfg,JSON.stringify(remoteFixtureConfig(config.name)),{mode:0o600})
@@ -117,7 +128,7 @@ if(process.argv[1]===fileURLToPath(import.meta.url)){
   writeFileSync(evidence,JSON.stringify(result,null,2)+'\n',{mode:0o600})
   console.log('MAIN_PRIVATE_ZERO_PERCENT_DRILL '+JSON.stringify(result))
  }catch(error){
-  console.error(typeof error?.message==='string'&&/^(?:ZERO_PERCENT_DRILL|PRIVATE_BINDING)_[A-Z0-9_]+$/.test(error.message)?error.message:'ZERO_PERCENT_DRILL_UNEXPECTED_FAILURE')
+  console.error(typeof error?.message==='string'&&/^(?:ZERO_PERCENT_DRILL|PRIVATE_BINDING|PRIVATE_WORKFLOW)_[A-Z0-9_]+$/.test(error.message)?error.message:'ZERO_PERCENT_DRILL_UNEXPECTED_FAILURE')
   process.exitCode=1
  }finally{rmSync(dir,{recursive:true,force:true})}
 }

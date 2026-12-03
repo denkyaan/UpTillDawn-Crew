@@ -8,6 +8,7 @@ const payload='flow=worker-transport-fixture'
 const location=MAIN_ORIGIN+'/login'
 const cookieA='fixture-a=one; Path=/; Secure; HttpOnly; SameSite=Lax'
 const cookieB='fixture-b=two; Path=/; Secure; HttpOnly; SameSite=Lax'
+export const privateFixtureContract=Object.freeze({url:MAIN_ORIGIN+path,origin:MAIN_ORIGIN,payload,location,cookies:Object.freeze([cookieA,cookieB])})
 const require=(value,code)=>{if(!value)throw Error('PRIVATE_BINDING_'+code)}
 
 export function remoteFixtureConfig(name) {
