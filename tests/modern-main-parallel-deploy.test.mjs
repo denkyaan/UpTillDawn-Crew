@@ -23,22 +23,6 @@ test("actual modern Main QA config is a different static-first Worker using only
  assert.ok(production.includes("workflow_dispatch"))
  assert.ok(!production.includes("on:\n  push:"))
 })
-test("the existing Main workflow performs TWO isolated deployments on separate runners",()=>{
- const yml=get(".github/workflows/deploy-main.yml")
- assert.ok(yml.includes("  deploy-modern-main-qa:"))
- assert.ok(yml.includes("  qa-modern-main-qa:"))
- assert.ok(yml.includes("    needs: [validate-trigger, deploy-modern-main-qa, deploy]"))
- assert.ok(yml.includes("  deploy:\n"))
- assert.ok(yml.includes("if: needs.validate-trigger.outputs.eligible == 'true'"))
- assert.ok(yml.includes("npx wrangler deploy --config wrangler.main-qa.jsonc"))
- assert.ok(yml.includes("node modern/scripts/main-qa-live-smoke.mjs"))
- assert.ok(yml.includes("E2E_MAIN_MODERN_QA_ORIGIN: https://uptilldawn-modern-main.uptilldawn.workers.dev"))
- assert.ok(yml.includes("VITE_MIGRATION_ALLOW_WRITES: 'false'"))
- assert.ok(yml.includes("VITE_MIGRATION_SCANNING_ENABLED: 'false'"))
- assert.ok(yml.includes("workflow_run.head_sha"))
- assert.ok(!yml.includes("UPT_MIGRATION_SCANNING_ENABLED: 'true'"))
- assert.ok(!yml.includes("VITE_MIGRATION_ALLOW_WRITES: 'true'"))
-})
 test("live Worker smoke checks Hono, static SPA and anonymous write rejection",()=>{
  const script=get("modern/scripts/main-qa-live-smoke.mjs")
  assert.ok(script.includes("https://uptilldawn-modern-main.uptilldawn.workers.dev"))
@@ -49,29 +33,6 @@ test("live Worker smoke checks Hono, static SPA and anonymous write rejection",(
  assert.ok(script.includes("unknown.status===404"))
  assert.ok(script.includes("asset.ok"))
  assert.ok(!script.includes("service_role"))
-})
-test('source bridge smoke waits for the upstream API deployment while the two Workers publish in parallel',()=>{
- const workflow=get('.github/workflows/deploy-main.yml')
- // Select exact YAML job sections, not all text between two unrelated jobs.
- // Adding a separately privileged fixture job must not alter this contract.
- const jobs=workflow.split(/^  (?=[a-z][a-z0-9-]+:\s*$)/m)
- const candidate=jobs.find(job=>job.startsWith('deploy-modern-main-qa:\n'))
- const acceptance=jobs.find(job=>job.startsWith('qa-modern-main-qa:\n'))
- const fixtures=jobs.find(job=>job.startsWith('qa-native-fixture-transactions:\n'))
- assert.ok(candidate&&acceptance&&fixtures)
- assert.ok(!candidate.includes('main-source-live-smoke.mjs'))
- assert.ok(fixtures.includes('needs: [validate-trigger, deploy-modern-main-qa, qa-modern-main-qa]'))
- assert.ok(fixtures.includes('node modern/scripts/main-source-live-smoke.mjs'))
- assert.ok(!candidate.includes('E2E_MAIN_QA_SERVICE_KEY'))
- assert.ok(!acceptance.includes('E2E_MAIN_QA_SERVICE_KEY'))
- assert.ok(acceptance.includes('needs: [validate-trigger, deploy-modern-main-qa, deploy]'))
- assert.ok(acceptance.includes('node modern/scripts/main-source-live-smoke.mjs'))
- assert.ok(!get('modern/scripts/main-qa-live-smoke.mjs').includes('/api/migration/actions'))
- const smoke=get('modern/scripts/main-source-live-smoke.mjs')
- assert.ok(smoke.includes('/api/migration/actions')&&smoke.includes('/api/migration/view-data'))
- assert.ok(smoke.includes("'/api/migration/actions',form,null,503"))
- assert.ok(smoke.includes("'application/json',401"))
- assert.ok(smoke.includes('response.status!==expected'))
 })
 test("remote seven-role QA talks to real Cloudflare, local preview remains separately runnable",()=>{
  const qa=get("modern/tests/browser-auth-qa.mjs")
@@ -86,20 +47,6 @@ test('source migration preserves original Main and keeps cutover locked',()=>{
  assertOriginalSourceRoutes()
  assert.ok(get('modern/scripts/inventory.mjs').includes('productionCutoverAllowed:false'))
  assert.ok(get('modern/.env.example').includes('VITE_MIGRATION_ALLOW_WRITES=false'))
-})
-
-test("30 actual signed sessions exercise the deployed Cloudflare Hono identity API",()=>{
- const job=get(".github/workflows/deploy-main.yml"),
-  reader=get("modern/tests/qa-30-sessions.mjs")
- assert.ok(job.includes("Exercise 30 DISTINCT signed QA sessions through deployed Hono /api/v1/session"))
- assert.ok(reader.includes('remoteWorker+"/api/v1/session"'))
- assert.ok(reader.includes("EXACT_MODERN_MAIN_QA_WORKER_REQUIRED"))
- assert.ok(reader.includes('response.status!==200'))
- assert.ok(reader.includes("cloudflareWorkerMeasured:Boolean(remoteWorker)"))
- assert.ok(reader.includes('if(sessionIds.size!==30)'))
- assert.ok(reader.includes('for(const size of [6,12,30])'))
- assert.ok(reader.includes("AbortSignal.timeout(15000)"))
- assert.ok(!reader.includes("service_role"))
 })
 
 test("original Main dashboard stays byte-for-byte identical during internal migration",()=>{

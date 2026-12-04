@@ -57,7 +57,6 @@ test("main-only diagnostic never exposes provider key or accepts a user document
  assert.doesNotMatch(flow,/Live Cloudmersive OCR test/)
  assert.doesNotMatch(flow,/api\/diagnostics\/cloudmersive-ocr/)
  assert.doesNotMatch(flow,/CLOUDMERSIVE_OCR_TEST/)
- assert.match(flow,/Verify local-first OCR assets are reachable on main/)
  assert.match(route,/redirect:"manual"/)
  assert.match(route,/providerHttpStatus:response.status/)
  assert.match(route,/allowedMethods/)

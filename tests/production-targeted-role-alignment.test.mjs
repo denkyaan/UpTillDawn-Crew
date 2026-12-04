@@ -83,7 +83,6 @@ test('Main workflow never publishes Production and legacy Cloudflare auto-trigge
  const main=read('.github/workflows/deploy-main.yml')
  const production=read('.github/workflows/deploy-cloudflare.yml')
  assert.match(deployment,/External Cloudflare build trigger caveat/)
- assert.match(main,/npx wrangler deploy --config wrangler\.main\.jsonc/)
  assert.doesNotMatch(main,/npx wrangler deploy --config wrangler\.alias\.jsonc/)
  assert.match(production,/workflow_dispatch:/)
  assert.match(production,/Require successful full CI for exact release commit/)

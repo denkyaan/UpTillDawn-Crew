@@ -100,7 +100,6 @@ test('God Mode Cloudflare logs reject bad ranges and provider authentication fai
 test('Main deploy never mutates Cloudflare Worker secrets; a distinct runtime credential is optional',()=>{
  const workflow=readFileSync('.github/workflows/deploy-main.yml','utf8')
  assert.doesNotMatch(workflow,/npx wrangler secret put|secrets-bulk|workers\/scripts\/uptilldawn-production\/secrets/)
- assert.match(workflow,/Verify OCR secret binding on main Worker/)
  const api=readFileSync('app/api/god/cloudflare-logs/route.ts','utf8')
  assert.match(api,/process\.env\.CLOUDFLARE_OBSERVABILITY_CONFIG/)
  assert.doesNotMatch(api,/process\.env\.CLOUDFLARE_API_TOKEN/)

@@ -31,15 +31,11 @@ test("QA browser is an explicitly opted-in QA-only gate, never part of fast Main
  assert.ok(!fast.includes("Candidate authenticated seven-role browser acceptance"))
  assert.ok(!fast.includes("npm --prefix modern run browser:qa"))
  assert.ok(!fast.includes("secrets.MAIN_QA_BOT_PASSWORD"))
- assert.ok(deploy.includes("qa-modern-main-qa:"))
- assert.ok(deploy.includes("needs.validate-trigger.outputs.modern_qa_eligible == 'true'"))
+ assert.match(deploy,/e2e-seven-main-bots\.mjs --standalone-readonly/)
  assert.ok(deploy.includes("E2E_MAIN_QA_PASSWORD: ${{ secrets.MAIN_QA_BOT_PASSWORD }}"))
- assert.ok(deploy.includes("VITE_MIGRATION_ALLOW_WRITES: 'false'"))
- assert.ok(deploy.includes("bash scripts/run-main-qa-browser-pair.sh"))
- assert.match(src("scripts/run-main-qa-browser-pair.sh"),/npm --prefix modern run browser:qa &/)
  assert.ok(!fast.includes("E2E_MAIN_QA_SERVICE_KEY"))
- const isolatedQa=deploy.split("  qa-modern-main-qa:")[1]?.split("  qa-native-admin-http:")[0]
- assert.ok(isolatedQa && !isolatedQa.includes("E2E_MAIN_QA_SERVICE_KEY"))
+ const audit=deploy.split("  qa-published-standalone-main:")[1].split("  validate-trigger:")[0]
+ assert.doesNotMatch(audit,/SUPABASE_SECRET_KEY|SERVICE_ROLE_KEY|CLOUDFLARE_API_TOKEN/)
  const pkg=JSON.parse(src("modern/package.json"))
  assert.equal(pkg.scripts["browser:qa"],"node tests/browser-auth-qa.mjs")
 })

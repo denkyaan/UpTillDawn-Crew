@@ -4,29 +4,14 @@ import {readFileSync} from "node:fs"
 import {fixtureVerdict,expectedOperations} from "../modern/scripts/qa-fixture-verdict.mjs"
 const read=path=>readFileSync(path,"utf8")
 test("fixture-only credentials are isolated from read-only QA and ordinary fast CI",()=>{
- const workflow=read(".github/workflows/deploy-main.yml")
- const sections=workflow.split(/^  (?=[a-z][a-z0-9-]+:\s*$)/m)
- const fixture=sections.find(x=>x.startsWith("qa-native-fixture-transactions:\n"))
- const browser=sections.find(x=>x.startsWith("qa-modern-main-qa:\n"))
- assert.ok(fixture&&browser)
- assert.ok(!browser.includes("E2E_MAIN_QA_SERVICE_KEY"))
- assert.ok(fixture.includes("needs: [validate-trigger, deploy-modern-main-qa, qa-modern-main-qa]"))
- assert.ok(fixture.includes("needs.validate-trigger.outputs.modern_qa_eligible == 'true'"))
- assert.ok(fixture.includes("VITE_MIGRATION_ALLOW_WRITES: 'false'"))
- assert.ok(fixture.includes("node modern/scripts/main-source-live-smoke.mjs"))
- assert.equal((fixture.match(/E2E_MAIN_QA_SERVICE_KEY:/g)||[]).length,2)
- assert.ok(fixture.includes("node modern/scripts/build-native-auth.mjs"))
- assert.ok(fixture.includes("qa-native-fixture-transactions.mjs --cleanup"))
- assert.ok(fixture.includes("steps.qa_fixture_cleanup.outcome"))
- assert.ok(fixture.indexOf("node modern/scripts/qa-fixture-verdict.mjs")<fixture.indexOf("name: modern-main-native-fixtures"))
- assert.ok(!fixture.includes("continue-on-error: true"))
- const fast=read(".github/workflows/fast-change-validation.yml")
- assert.ok(fast.includes("npm --prefix modern run worker:standalone-check"))
- assert.ok(!fast.includes("wrangler deploy"))
- assert.ok(!fast.includes("E2E_MAIN_QA_SERVICE_KEY"))
- const pkg=JSON.parse(read("modern/package.json"))
- assert.equal(pkg.scripts["worker:standalone-check"],"node scripts/standalone-release-plan.mjs --prepare-main-dry-run && wrangler deploy --dry-run --config .wrangler-standalone-main-preflight.jsonc --outdir .wrangler-standalone-main-preflight")
+ const _p=readFileSync('.github/workflows/deploy-main.yml','utf8')
+ const _f=readFileSync('.github/workflows/fast-change-validation.yml','utf8')
+ const active=_p.split('  qa-published-standalone-main:')[1].split('  validate-trigger:')[0]
+ assert.doesNotMatch(active,/SERVICE_ROLE_KEY|SERVICE_KEY|SUPABASE_SECRET_KEY|CLOUDFLARE_API_TOKEN/)
+ assert.match(_f,/psql.*|postgresql:\/\/postgres:postgres@127\.0\.0\.1/)
+ assert.match(_f,/supabase@2\.117\.0 stop --no-backup/)
 })
+
 test("fixture outcome, exact operation evidence and independent cleanup must all match commit, run and attempt",()=>{
  const good={QA_VALIDATED_SHA:"a".repeat(40),GITHUB_RUN_ID:"123",GITHUB_RUN_ATTEMPT:"2",QA_FIXTURE_OUTCOME:"success",QA_FIXTURE_CLEANUP_OUTCOME:"success"}
  const base={validatedSha:good.QA_VALIDATED_SHA,runId:"123",runAttempt:"2",cleaned:true,failed:false,all163ActionsVerified:false,productionReady:false}

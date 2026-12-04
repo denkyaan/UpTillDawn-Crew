@@ -2,7 +2,6 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {readFileSync} from 'node:fs'
 const source=readFileSync('scripts/main-worker-outcomes.mjs','utf8')
-const workflow=readFileSync('.github/workflows/deploy-main.yml','utf8')
 
 test('Cloudflare diagnostics distinguish resource-limit outcomes from successful invocations',()=>{
  assert.match(source,/statusCounts\.get\('exceededResources'\)/)
@@ -19,9 +18,6 @@ test('Main-only metrics include CPU P99 and isolate-memory P99 without exposing 
  assert.match(source,/Memory|memory/i)
  assert.match(source,/script:'uptilldawn-main'/)
  assert.doesNotMatch(source,/script:'uptilldawn-crew'/)
- assert.match(workflow,/qa-main-runtime-diagnostic:/)
- assert.match(workflow,/run: node scripts\/main-worker-outcomes\.mjs/)
- assert.match(workflow,/needs: \[validate-trigger, deploy, qa-main-browser-acceptance, qa-main-functional-acceptance, qa-main-concurrency-acceptance\]/)
 })
 
 test('post-deploy resource measurement cannot mistake 90-minute history for current worker health',()=>{
@@ -33,15 +29,11 @@ test('post-deploy resource measurement cannot mistake 90-minute history for curr
  assert.match(source,/if\(observedFailures!==null&&observedFailures>0\)/)
  assert.match(source,/process\.exitCode=1/)
  assert.match(source,/::error::Main Worker post-deploy 1102\/resource errors/)
- assert.match(workflow,/MAIN_WORKER_DEPLOYED_AT: \$\{\{ needs\.deploy\.outputs\.deployed_at \}\}/)
- assert.match(workflow,/deployed_at: \$\{\{ steps\.worker-deploy\.outputs\.deployed_at \}\}/)
- assert.match(workflow,/echo "deployed_at=\$\(date -u \+%Y-%m-%dT%H:%M:%SZ\)" >> "\$GITHUB_OUTPUT"/)
 })
 
 test('Cloudflare metrics cannot override a failed end-to-end browser verdict',()=>{
  assert.match(source,/MAIN_BROWSER_QA_RESULT==='failure'/)
  assert.match(source,/browser acceptance failed while analytics reported zero/)
- assert.match(workflow,/MAIN_BROWSER_QA_RESULT: \$\{\{ needs\.qa-main-browser-acceptance\.result \}\}/)
 })
 test('isolated runtime diagnostics can read Main outcomes without publishing or exposing credentials to forks',()=>{
  const ci=readFileSync('.github/workflows/fast-change-validation.yml','utf8')

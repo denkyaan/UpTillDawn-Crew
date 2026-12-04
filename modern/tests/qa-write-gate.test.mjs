@@ -81,7 +81,7 @@ test("explicitly enabled QA writes still reject unknown actions locally and neve
 test("deployed QA config cannot enable original Main writes without an explicit security review",()=>{
  const config=JSON.parse(readFileSync(new URL("../wrangler.main-qa.jsonc",import.meta.url),"utf8"))
  assert.equal(config.vars.UPT_MIGRATION_ALLOW_WRITES,"false")
- const workflow=readFileSync(new URL("../../.github/workflows/deploy-main.yml",import.meta.url),"utf8")
+ const workflow=readFileSync(new URL("../../.github/workflows/fast-change-validation.yml",import.meta.url),"utf8")
  assert.ok(workflow.includes("VITE_MIGRATION_ALLOW_WRITES: 'false'"))
  assert.ok(!workflow.includes("VITE_MIGRATION_ALLOW_WRITES: 'true'"))
 })

@@ -21,6 +21,7 @@ import NotFound from '../original/not-found'
 import {routes} from 'main-source/routes'
 import {OriginalRequest,originalRoutePromise} from '../original/runtime'
 import {IncidentAccessRedirect} from '../original/incident-access-redirect'
+import {godModeEntryRedirect} from '../shared/god-mode-entry'
 import styles from '../app.css?inline'
 
 const pages=routes.map(r=>({...r,Page:lazy(r.load)}))
@@ -55,7 +56,9 @@ function AuthenticatedRoutes(){
  // The original proxy redirects these protected entry URLs to /login and
  // clears the query before a page runs for an anonymous visitor. Once a
  // session exists, keep the page's original signed QR and Maker checks.
- if(!auth.user&&(['/maker-mode','/god-mode','/god-mode/login','/god-mode/setup','/qr'].includes(location.pathname)||
+ const godModeTarget=godModeEntryRedirect(location.pathname,{signedIn:!!auth.user,owner:auth.isOwner})
+ if(godModeTarget)return <Navigate to={godModeTarget} replace/>
+ if(!auth.user&&(['/maker-mode','/qr'].includes(location.pathname)||
     matchPath('/q/:code',location.pathname)))return <Navigate to="/login" replace/>
  // The original /shifts source is an authenticated alias of /workplaces.
  // Resolve it at the router boundary BEFORE the asynchronous Next-source

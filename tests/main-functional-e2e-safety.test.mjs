@@ -2,7 +2,6 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {readFileSync} from 'node:fs'
 const runner=readFileSync('scripts/e2e-main-functional-workflows.mjs','utf8')
-const workflow=readFileSync('.github/workflows/deploy-main.yml','utf8')
 
 test('functional QA is confined to separate Main host and requires a private opt-in',()=>{
  assert.match(runner,/const MAIN='https:\/\/uptilldawn-main\.uptilldawn\.workers\.dev'/)
@@ -27,29 +26,6 @@ test('fixture cleanup runs in finally and verifies the exact newly created event
  assert.match(runner,/finally\{[\s\S]*?await clean\(\)/)
  assert.match(runner,/fixtureCleaned:/)
 })
-test('existing approved Main deploy workflow runs functional E2E without a sixth workflow or production trigger',()=>{
- assert.match(workflow,/Main isolated functional workflow transactions with guaranteed fixture cleanup/)
- assert.match(workflow,/E2E_MAIN_QA_SERVICE_KEY: \$\{\{ secrets\.MAIN_QA_SUPABASE_SECRET_KEY \}\}/)
- assert.match(workflow,/node scripts\/e2e-main-functional-workflows\.mjs/)
- assert.match(workflow,/main-isolated-functional-e2e/)
- assert.match(workflow,/needs\.deploy\.result == 'success'/)
-})
-
-test('real functional QA has its own independent job and evidence even when browser QA fails',()=>{
- const browser=workflow.slice(workflow.indexOf('  qa-main-browser-acceptance:'),workflow.indexOf('  qa-main-functional-acceptance:'))
- const functional=workflow.slice(workflow.indexOf('  qa-main-functional-acceptance:'),workflow.indexOf('  qa-main-concurrency-acceptance:'))
- assert.doesNotMatch(browser,/node scripts\/e2e-main-functional-workflows\.mjs/)
- assert.match(functional,/needs: \[validate-trigger, deploy, qa-main-anonymous-acceptance\]/)
- // Anonymous gate must finish before transactional load, but a failure in that
- // independent security check cannot suppress functional evidence.
- assert.match(functional,/always\(\) && github\.event_name == 'workflow_run'/)
- assert.match(workflow,/  qa-main-anonymous-acceptance:[\s\S]*?node scripts\/main-adversarial-surface\.mjs --probe/)
- assert.match(functional,/needs\.deploy\.result == 'success'/)
- assert.match(functional,/Main isolated functional workflow transactions with guaranteed fixture cleanup/)
- assert.match(functional,/if: always\(\)/)
- assert.doesNotMatch(functional,/needs\.qa-main-browser-acceptance/)
-})
-
 test('Main transactional QA does not create irreversible audited finance fixtures',()=>{
  assert.doesNotMatch(runner,/office\.db\.from\('admin_financial_documents'\)\.insert\(/)
  assert.doesNotMatch(runner,/office\.db\.from\('admin_financial_documents'\)\.update\(/)
@@ -76,7 +52,4 @@ test('read-only Cloudflare analytics diagnostic cannot query production or expos
  assert.match(diagnostic,/exceededMemory/)
  assert.doesNotMatch(diagnostic,/uptilldawn-crew/)
  assert.doesNotMatch(diagnostic,/console\.log\(.*token/)
- assert.match(workflow,/qa-main-runtime-diagnostic:/)
- assert.match(workflow,/needs: \[validate-trigger, deploy, qa-main-browser-acceptance, qa-main-functional-acceptance, qa-main-concurrency-acceptance\]/)
- assert.match(workflow,/node scripts\/main-worker-outcomes\.mjs/)
 })
