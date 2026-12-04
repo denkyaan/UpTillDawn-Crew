@@ -20,7 +20,7 @@ export const dynamic='force-dynamic'
 
 const registerPracticeLabel={nl:'Kassa oefenen',en:'Practise checkout',fr:'Essayer la caisse',de:'Kasse ausprobieren'} as const
 
-export default async function GodModePage({searchParams}:{searchParams?:Promise<{practice?:string}>}={}){
+export default async function GodModePage(props:{searchParams?:Promise<{practice?:string}>}){
   const environment=requiredGodEnvironment(process.env.NEXT_PUBLIC_SUPABASE_URL)
   const locale=await requestUiLocale()
   const t=pageText[locale]
@@ -29,7 +29,7 @@ export default async function GodModePage({searchParams}:{searchParams?:Promise<
   const s=await createClient()
   const {data:valid}=await s.rpc('upt_god_session_valid',{p_token:token})
   if(valid!==true)redirect('/god-mode/login')
-  if((await searchParams)?.practice==='register'){
+  if((await props.searchParams)?.practice==='register'){
     if(environment.id!=='main')redirect('/god-mode')
     return <RegisterPractice locale={locale} backLabel="God Mode"/>
   }
