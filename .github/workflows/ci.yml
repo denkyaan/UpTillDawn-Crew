@@ -428,7 +428,16 @@ jobs:
           npm start > /tmp/uptilldawn-bot-app.log 2>&1 &
           echo $! > /tmp/uptilldawn-bot-app.pid
           for i in {1..60}; do
-            if curl --fail --silent http://127.0.0.1:3000/login/staff >/dev/null; then exit 0; fi
+            if curl --fail --silent http://127.0.0.1:3000/login/staff >/dev/null; then
+              for asset in sw.js offline-content.js offline.html offline-public.html; do
+                status="$(curl --silent --output /dev/null --write-out '%{http_code}' "http://127.0.0.1:3000/${asset}")"
+                if [ "$status" != "200" ]; then
+                  echo "::error::Public PWA asset /${asset} returned HTTP ${status}; expected 200 without redirects"
+                  exit 1
+                fi
+              done
+              exit 0
+            fi
             sleep 1
           done
           cat /tmp/uptilldawn-bot-app.log
@@ -464,20 +473,10 @@ jobs:
         run: node scripts/god-mode-maker-e2e.mjs
 
       - name: Run 15 concurrent authenticated browser bots
-        run: |
-          set -euo pipefail
-          for attempt in 1 2; do
-            if node scripts/15-bot-browser-test.mjs; then
-              exit 0
-            fi
-            if [ "$attempt" = "1" ]; then
-              echo "Browser bot run hit a transient failure; resetting isolated fixtures before one clean retry."
-              curl --fail --silent --retry 5 --retry-delay 2 http://127.0.0.1:3000/login/staff >/dev/null
-              npx --yes supabase@2.117.0 db reset --local
-              BOT_SUPABASE_URL="$BOT_SUPABASE_URL" BOT_SERVICE_ROLE_KEY="$BOT_SERVICE_ROLE_KEY" BOT_TEST_PASSWORD="$BOT_TEST_PASSWORD" node scripts/seed-15-bot-users.mjs
-            fi
-          done
-          exit 1
+        # These tests mutate disposable fixtures. Never retry by silently
+        # dropping the original Head, deputy, and Maker fixtures mid-job.
+        # Individual browser navigations still retry transient transport errors.
+        run: node scripts/15-bot-browser-test.mjs
 
       # Run the higher-signal transactional gate first. A broken finance,
       # ticketing or inventory workflow should fail before the expensive
