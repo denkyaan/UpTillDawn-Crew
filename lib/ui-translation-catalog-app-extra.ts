@@ -920,6 +920,7 @@ export const APP_EXTRA_TRANSLATIONS: Record<string,Row> = {
   "Open meldingen konden niet worden geladen.":{fr:"Les signalements en cours n'ont pas pu être chargés.",en:"Open incident reports could not be loaded.",de:"Offene Meldungen konnten nicht geladen werden."},
   "Diensten en pauzes konden niet volledig worden geladen.":{fr:"Les services et les pauses n'ont pas pu être chargés entièrement.",en:"Shifts and breaks could not be fully loaded.",de:"Schichten und Pausen konnten nicht vollständig geladen werden."},
   "status niet beschikbaar":{fr:"statut indisponible",en:"status unavailable",de:"Status nicht verfügbar"},
+  'Vernieuwen haalt alleen geregistreerde cijfers op, niet het huidige saldo of de actuele transacties van een terminal.':{fr:'Actualiser affiche uniquement les données enregistrées, pas le solde courant ni les opérations en cours d’un terminal.',en:'Refreshing only retrieves recorded figures, not a terminal’s current balance or live transactions.',de:'Beim Aktualisieren werden nur erfasste Daten geladen, nicht der aktuelle Saldo oder Live-Transaktionen eines Terminals.'},
 }
 
 const CANONICAL=new Map<string,string>()

@@ -3,7 +3,7 @@ Status: vastgelegde gebruikerseis; **geen werkende live-betaalkoppeling**. Deze 
 
 ## Operationele flows per werkpost
 De camera leest QR-codes; de provider bepaalt of het ticket, de afboeking of
-de opwaardering werkelijk is bevestigd. UpTillDawn houdt geen tweede wallet bij.
+de opwaardering werkelijk is bevestigd. In de EventPay-modus bouwt UpTillDawn geen extra eigen cashless-wallet naast EventPay.
 
 | Werkpost | QR en betaalwijze | Bewijs voordat de app afrondt |
 | --- | --- | --- |

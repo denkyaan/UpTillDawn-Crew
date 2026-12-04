@@ -14,6 +14,24 @@ financial references. Staff use their existing assigned workplace; there is
 one order flow and no duplicated navigation or inventory decrement.
 Weeztix stays authoritative for access tickets regardless of POS mode.
 
+## Confirmed workflow for the own mode
+- Tokens sells **paper vouchers** for cash or PayPal QR. Confirm the cash
+  or PayPal receipt once before logging the number of slips released.
+  Visitors hand slips over at the bar; the slips do not have to be scanned.
+- The bar has exactly three groups: **Softs**, **Strongs**, and **Food**.
+  Products are linked to the existing inventory item and priced in whole
+  vouchers. The bar records the number physically collected, and confirms
+  the order once. Issuance and order consumption are separate movements.
+- Merch accepts **cash or PayPal QR only**, not bar vouchers. Weeztix
+  remains authoritative at the entrance.
+- The dashboards distinguish paper remaining at Tokens, issued/outstanding,
+  collected at the bar, and lost/void adjustments with a reason. Beverage
+  stock is tracked per item/workplace. One confirmed bar order books voucher
+  collection and stock reduction together. A lost connection must not show
+  a false successful booking or trigger an automatic duplicate attempt.
+- One active mode per event. No use of EventPay balances or terminal IDs in
+  the own mode. No live activity is enabled by this document.
+
 ## Suggested minimum playable rollout
 
 1. Reuse workplace authorization, product/variant catalog and existing stock
