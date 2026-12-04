@@ -30,8 +30,9 @@ test('unassigned Staff can view Tasks landing without bypassing configured role 
 test('full shell must hydrate and loading fallback provides safe authenticated links',()=>{
  assert.match(shell,/data-app-shell-ready="true"/)
  assert.match(fallback,/data-shell-fallback-navigation="true"/)
- assert.match(fallback,/href="\/events"/)
- assert.match(fallback,/href="\/chat"/)
+ assert.match(fallback,/portalWorkspaceLinks\(usePathname\(\)\)/)
+ assert.match(fallback,/href=\{workspace.events\}/)
+ assert.match(fallback,/href=\{workspace.chat\}/)
  assert.match(browser,/data-app-shell-ready="true"/)
  assert.match(browser,/Worker exceeded resource limits/)
 })

@@ -15,7 +15,7 @@ export const extraStaticByRole={
   '/portals/administration/modules/logistics','/portals/administration/modules/marketing',
   '/portals/administration/modules/notifications','/portals/administration/modules/permits',
   '/portals/administration/modules/sponsors','/portals/administration/profile',
-  '/portals/administration/promotion-tasks','/portals/administration/sales',
+  '/portals/administration/promotion-tasks','/portals/administration/sales','/portals/administration/sync',
  ],
  staff:['/chat','/onboarding'],
  promotion:['/portals/promotion']

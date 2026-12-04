@@ -37,7 +37,7 @@ test('empty offline queues make ZERO Auth network requests, but existing writes 
  assert.match(queue,/const pending=await queued\(userId\);const uploads=await queuedUploads\(userId\);if\(!pending\.length&&!uploads\.length\)return;const s=createClient\(\)/)
  assert.match(queue,/ensureOfflineReplayOwner\(userId,authError\?null:user\?\.id,'operations'\)/)
  assert.match(queue,/ensureOfflineReplayOwner\(userId,authError\?null:user\?\.id,'uploads'\)/)
- assert.match(source('components/crew/queue-status.tsx'),/<Link prefetch=\{false\} href="\/sync"/)
+ assert.match(source('components/crew/queue-status.tsx'),/<Link prefetch=\{false\} href=\{syncHref\}/)
 })
 test('client auth uses one signed PostgREST session context and keeps maker/role security',()=>{
  assert.match(auth,/readContext\('upt_current_session_context'\)/)

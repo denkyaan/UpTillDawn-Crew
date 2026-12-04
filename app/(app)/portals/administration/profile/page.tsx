@@ -1,3 +1,4 @@
+import {AdministrationUnavailable} from "@/components/administration/administration-unavailable"
 import {redirect} from 'next/navigation'
 import {administrationAccess} from '@/lib/administration/access'
 import {requestUiLocale} from '@/lib/server-locale'
@@ -8,7 +9,10 @@ export const dynamic='force-dynamic'
 
 export default async function AdministrationProfile(){
  const access=await administrationAccess()
- if(!access.ok)redirect('/portals')
+ if(!access.ok){
+  if(access.status===503)return <AdministrationUnavailable locale={await requestUiLocale()}/>
+  redirect(access.status===401?'/login/administration':'/portals')
+ }
  const {db,user}=access
  const locale=await requestUiLocale()
  const t=({nl:{title:'Mijn profiel',language:'Taal',error:'Profiel kon niet worden geladen.'},fr:{title:'Mon profil',language:'Langue',error:'Impossible de charger le profil.'},en:{title:'My profile',language:'Language',error:'Unable to load profile.'},de:{title:'Mein Profil',language:'Sprache',error:'Profil konnte nicht geladen werden.'}} as const)[locale]

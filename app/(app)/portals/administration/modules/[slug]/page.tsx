@@ -1,3 +1,4 @@
+import {AdministrationUnavailable} from '@/components/administration/administration-unavailable'
 import {NotificationDismissButton} from "@/components/notification-dismiss-button"
 import {readAdministrationInventorySummary} from "@/lib/administration/inventory-discrepancy-summary"
 import {listPage} from "@/lib/list-query"
@@ -142,7 +143,8 @@ export default async function AdministrationModulePage({params,searchParams}:{pa
  // other roles need the additional portal assignment query; retain fail-closed access.
  if(!current.realIsAdmin&&!current.isOwner){
   const {data,error}=await currentPortalAssignments()
-  if(error||!canOpenPortal("administration",(data??[]) as PortalAssignment[],{approved:current.approved,blocked:current.account_blocked===true}))redirect("/portals")
+  if(error)return <AdministrationUnavailable locale={await requestUiLocale()}/>
+  if(!canOpenPortal("administration",(data??[]) as PortalAssignment[],{approved:current.approved,blocked:current.account_blocked===true}))redirect("/portals")
  }
  // Staff only renders the payroll event links. Do not initialize finance dates,
  // invoice filters, notification pagination or inventory aggregations for it.
@@ -373,8 +375,8 @@ export default async function AdministrationModulePage({params,searchParams}:{pa
     <form action={saveAdministrationEventDraft} className="mt-4 grid gap-3 sm:grid-cols-2">
      <label className="grid gap-1 text-sm font-semibold">{({nl:"Evenementnaam",fr:"Nom",en:"Event name",de:"Veranstaltungsname"} as const)[locale]}<input name="name" required minLength={3} maxLength={200} className="rounded-lg border bg-background p-3"/></label>
      <label className="grid gap-1 text-sm font-semibold">{({nl:"Locatie",fr:"Lieu",en:"Venue",de:"Ort"} as const)[locale]}<input name="venue" maxLength={200} className="rounded-lg border bg-background p-3"/></label>
-     <DateInput name="start_at"/>
-     <DateInput name="end_at"/>
+     <DateInput name="start_at" label={({nl:"Evenement begint",fr:"Début de l’événement",en:"Event starts",de:"Veranstaltungsbeginn"} as const)[locale]} required/>
+     <DateInput name="end_at" label={({nl:"Evenement eindigt",fr:"Fin de l’événement",en:"Event ends",de:"Veranstaltungsende"} as const)[locale]} required/>
      <button type="submit" className="rounded-xl bg-violet-600 px-4 py-3 font-bold text-white sm:col-span-2">{({nl:"Concept opslaan",fr:"Enregistrer le brouillon",en:"Save draft",de:"Entwurf speichern"} as const)[locale]}</button>
     </form>
    </details>
@@ -388,8 +390,8 @@ export default async function AdministrationModulePage({params,searchParams}:{pa
        <input type="hidden" name="event_id" value={item.id}/>
        <label className="grid gap-1 font-semibold">{({nl:"Evenementnaam",fr:"Nom",en:"Event name",de:"Veranstaltungsname"} as const)[locale]}<input name="name" required minLength={3} maxLength={200} defaultValue={item.name} className="rounded-lg border bg-background p-3"/></label>
        <label className="grid gap-1 font-semibold">{({nl:"Locatie",fr:"Lieu",en:"Venue",de:"Ort"} as const)[locale]}<input name="venue" maxLength={200} defaultValue={item.venue??""} className="rounded-lg border bg-background p-3"/></label>
-       <DateInput name="start_at" initial={item.start_at}/>
-       <DateInput name="end_at" initial={item.end_at}/>
+       <DateInput name="start_at" label={({nl:"Evenement begint",fr:"Début de l’événement",en:"Event starts",de:"Veranstaltungsbeginn"} as const)[locale]} initial={item.start_at} required/>
+       <DateInput name="end_at" label={({nl:"Evenement eindigt",fr:"Fin de l’événement",en:"Event ends",de:"Veranstaltungsende"} as const)[locale]} initial={item.end_at} required/>
        <button type="submit" className="rounded-lg bg-violet-600 px-4 py-2 font-bold text-white sm:col-span-2">{({nl:"Wijzigingen opslaan",fr:"Enregistrer",en:"Save changes",de:"Änderungen speichern"} as const)[locale]}</button>
       </form>
      </details>}

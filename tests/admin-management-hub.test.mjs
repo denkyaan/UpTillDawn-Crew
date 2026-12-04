@@ -32,5 +32,5 @@ test('Tasks is the only Admin navigation entry for event and promotion task modu
  const moderation=read('app/(app)/portals/administration/promotion-discipline/page.tsx')
  assert.ok(moderation.includes('actor.realIsAdmin'))
  const adminRoute=read('app/(app)/admin/management/promotion-discipline/page.tsx')
- assert.match(adminRoute,/export default PromotionDisciplinePage/)
+ assert.match(adminRoute,/<PromotionDisciplinePage entry="admin"\/>/)
 })

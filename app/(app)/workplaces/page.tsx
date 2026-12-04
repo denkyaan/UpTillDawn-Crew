@@ -1,3 +1,4 @@
+import {CatalogNumberField} from '@/components/crew/workplace-catalog-inventory'
 import { createClient } from '@/lib/supabase/crew-server'
 import { addWorkplace,assignResponsible,demoteResponsibleToStaff,updateWorkplace } from '@/lib/actions/uptilldawn'
 import { AdminOnly } from '@/components/auth/admin-only'
@@ -17,6 +18,14 @@ import { requestUiLocale } from '@/lib/server-locale'
 export const dynamic='force-dynamic'
 
 type Person={id:string;full_name:string|null;role?:string|null}
+function StaffingFields({prefix,minimum=0,target=0,maximum=null}:{prefix:string;minimum?:number;target?:number;maximum?:number|null}){
+ return <div className="grid gap-3 sm:grid-cols-2 2xl:grid-cols-3">
+  <CatalogNumberField id={prefix+'-minimum'} name="minimum_staff" label="Minimumbezetting" help="Hoeveel mensen er minstens nodig zijn. 0 betekent geen minimum." defaultValue={minimum}/>
+  <CatalogNumberField id={prefix+'-target'} name="target_staff" label="Doelbezetting" help="Het gewenste aantal mensen, minstens gelijk aan het minimum." defaultValue={target}/>
+  <CatalogNumberField id={prefix+'-maximum'} name="maximum_staff" label="Maximumbezetting" help="Hoogstens dit aantal, niet lager dan het doel. Laat leeg voor geen limiet." defaultValue={maximum??''}/>
+ </div>
+}
+
 
 export default async function Page({searchParams}:{searchParams?:Promise<{event?:string;workplace?:string}>}){
   const params=searchParams?await searchParams:{}
@@ -396,26 +405,22 @@ export default async function Page({searchParams}:{searchParams?:Promise<{event?
       <details className="rounded-2xl border p-4">
         <summary className="cursor-pointer font-semibold">Eigen / extra werkplek toevoegen</summary>
       <form action={addWorkplace} className="mt-3 grid gap-2 md:grid-cols-2">
-        <select name="event_id" required className="rounded-lg border bg-background p-3">
+        <label className="grid gap-1 text-sm font-semibold">Evenement<select name="event_id" required className="rounded-lg border bg-background p-3 font-normal">
           <option value="">Evenement…</option>
           {events.map(event=><option key={event.id} value={event.id}>{event.name}</option>)}
-        </select>
-        <input name="name" required maxLength={200} placeholder="Nieuwe werkplek" className="rounded-lg border bg-background p-3"/>
+        </select></label>
+        <label className="grid gap-1 text-sm font-semibold">Werkpleknaam<input name="name" required maxLength={200} className="rounded-lg border bg-background p-3 font-normal"/></label>
         <label className="grid gap-1 text-sm font-semibold">Omschrijving (optioneel)<input name="description" maxLength={1000} placeholder="Korte uitleg over deze werkplek" className="rounded-lg border bg-background p-3 font-normal"/><span className="text-xs font-normal text-muted-foreground">Beschrijf wat deze werkplek doet of waarvoor ze wordt gebruikt.</span></label>
         <details className="rounded-xl border p-3 md:col-span-2">
           <summary className="cursor-pointer font-semibold">Bezettingsregels (optioneel)</summary>
-          <div className="mt-3 grid gap-2 sm:grid-cols-3">
-            <label className="grid gap-1 text-sm">Minimum<input name="minimum_staff" type="number" min="0" max="10000" defaultValue="0" className="rounded-lg border bg-background p-2"/></label>
-            <label className="grid gap-1 text-sm">Doel<input name="target_staff" type="number" min="0" max="10000" defaultValue="0" className="rounded-lg border bg-background p-2"/></label>
-            <label className="grid gap-1 text-sm">Maximum<input name="maximum_staff" type="number" min="0" max="10000" placeholder="Geen limiet" className="rounded-lg border bg-background p-2"/></label>
-          </div>
+          <StaffingFields prefix="new-workplace"/>
           <p className="mt-2 text-xs text-muted-foreground">Minimum en doel gelden voor de evenementuren. Maximum wordt ook server-side afgedwongen bij nieuwe of gewijzigde diensten.</p>
         </details>
         <div className="md:col-span-2">
           <p className="mb-2 text-sm font-semibold">Standaard werkuren voor deze werkplek</p>
           <div className="grid gap-2 md:grid-cols-2">
-            <DateInput name="default_shift_start" required/>
-            <DateInput name="default_shift_end" required/>
+            <DateInput name="default_shift_start" label="Standaard startuur" required/>
+            <DateInput name="default_shift_end" label="Standaard einduur" required/>
           </div>
           <p className="mt-1 text-xs text-muted-foreground">Deze uren worden automatisch voorgesteld wanneer je personeel aan deze werkplek koppelt.</p>
         </div>
@@ -482,19 +487,15 @@ export default async function Page({searchParams}:{searchParams?:Promise<{event?
               <summary className="cursor-pointer font-semibold">Werkplek bewerken</summary>
               <form action={updateWorkplace} className="mt-3 grid gap-2">
                 <input type="hidden" name="workplace_id" value={workplace.id}/>
-                <input name="name" required maxLength={200} defaultValue={workplace.name} className="rounded-lg border bg-background p-2"/>
-                <textarea name="description" maxLength={1000} defaultValue={workplace.description||''} placeholder="Omschrijving (optioneel)" className="rounded-lg border bg-background p-2"/>
+                <label className="grid gap-1 text-sm font-semibold">Werkpleknaam<input name="name" required maxLength={200} defaultValue={workplace.name} className="rounded-lg border bg-background p-2 font-normal"/></label>
+                <label className="grid gap-1 text-sm font-semibold">Omschrijving (optioneel)<textarea name="description" maxLength={1000} defaultValue={workplace.description||''} className="rounded-lg border bg-background p-2 font-normal"/></label>
                 <input type="hidden" name="sort_order" value={workplace.sort_order}/>
                 <div className="grid gap-2 md:grid-cols-2">
                   <DateInput name="default_shift_start" label="Standaard startuur" initial={workplace.default_shift_start||undefined} required/>
                   <DateInput name="default_shift_end" label="Standaard einduur" initial={workplace.default_shift_end||undefined} required/>
                 </div>
                 <p className="text-xs text-muted-foreground">Nieuwe personeelsdiensten op deze werkplek nemen deze uren standaard over.</p>
-                                <div className="grid gap-2 sm:grid-cols-3">
-                  <label className="grid gap-1 text-sm">Minimum<input name="minimum_staff" type="number" min="0" max="10000" defaultValue={workplace.minimum_staff} className="rounded-lg border bg-background p-2"/></label>
-                  <label className="grid gap-1 text-sm">Doel<input name="target_staff" type="number" min="0" max="10000" defaultValue={workplace.target_staff} className="rounded-lg border bg-background p-2"/></label>
-                  <label className="grid gap-1 text-sm">Maximum<input name="maximum_staff" type="number" min="0" max="10000" defaultValue={workplace.maximum_staff??''} placeholder="Geen limiet" className="rounded-lg border bg-background p-2"/></label>
-                </div>
+                                <StaffingFields prefix={'edit-workplace-'+workplace.id} minimum={workplace.minimum_staff} target={workplace.target_staff} maximum={workplace.maximum_staff}/>
                 <label className="flex items-center gap-2 text-sm"><input name="is_active" type="checkbox" defaultChecked={workplace.is_active}/>Actief</label>
                 <button className="rounded-lg border px-3 py-2 font-semibold">WIJZIGINGEN OPSLAAN</button>
               </form>

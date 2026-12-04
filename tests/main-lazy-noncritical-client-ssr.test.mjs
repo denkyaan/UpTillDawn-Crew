@@ -21,7 +21,7 @@ test('Admin/Administration AI panels are loaded only after user opens them, not 
 
 test('the Admin selection bar stays out of the eager Staff shell',()=>{
  assert.match(shell,/const AdminContextBar = dynamic\(\(\) => import\("@\/components\/admin\/admin-context-bar"\)[^\n]+\{ssr:false\}/)
- assert.match(shell,/isAdmin&&<AdminContextBar\/>/)
+ assert.match(shell,/isAdmin&&!inDedicatedPortal&&<AdminContextBar\/>/)
 })
 
 test('Offline snapshot work remains mounted in authenticated App layout but does not block server rendering',()=>{

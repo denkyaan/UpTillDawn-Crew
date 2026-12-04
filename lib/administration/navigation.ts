@@ -16,6 +16,7 @@ export function administrationRoute(slug:string):string {
 }
 
 export function administrationCategoryForPath(pathname:string):string {
+ if(pathname==="/portals/administration/sync")return "management"
  if(pathname==="/portals/administration/modules/contacts"||pathname.startsWith("/portals/administration/modules/contacts/"))return "relations"
  if(pathname==="/portals/administration/promotion-tasks"||pathname.startsWith("/portals/administration/promotion-tasks/"))return "relations"
  if(pathname==="/portals/administration/counterparties"||pathname.startsWith("/portals/administration/counterparties/"))return "relations"

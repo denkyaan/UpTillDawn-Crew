@@ -9,5 +9,5 @@ test('promotion moderation actions require approved, unblocked admin',()=>{
 })
 test('promotion moderation rejects malformed UUIDs and preserves admin navigation',()=>{
  assert.equal(page.split('(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}').length-1,3)
- assert.ok(page.includes('href={actor.realIsAdmin||actor.isOwner?"/admin/management":"/portals/administration"}'))
+ assert.ok(page.includes('href={entry==="admin"?"/admin/management":"/portals/administration/modules/marketing"}'))
 })

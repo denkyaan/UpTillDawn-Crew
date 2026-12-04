@@ -1,6 +1,7 @@
 import 'server-only'
 import Link from 'next/link'
 import {redirect} from 'next/navigation'
+import {AdministrationUnavailable} from '@/components/administration/administration-unavailable'
 import {administrationAccess} from '@/lib/administration/access'
 import {getCurrentUser} from '@/lib/actions/auth'
 import {createClient} from '@/lib/supabase/crew-server'
@@ -36,7 +37,10 @@ type SalesView = 'admin' | 'administration'
 async function openSalesView(view:SalesView){
   if(view==='administration'){
     const access=await administrationAccess()
-    if(!access.ok)redirect('/portals')
+    if(!access.ok){
+      if(access.status===503)return null
+      redirect(access.status===401?'/login/administration':'/portals')
+    }
     return {current:access.user,db:access.db}
   }
   const current=await getCurrentUser()
@@ -51,7 +55,9 @@ export async function SalesReport({
   searchParams:Promise<{event?:string;workplace?:string;tab?:string;scope?:string}>
   view:SalesView
 }){
-  const {current,db:s}=await openSalesView(view)
+  const access=await openSalesView(view)
+  if(!access)return <AdministrationUnavailable locale={await requestUiLocale()}/>
+  const {current,db:s}=access
   const params=await searchParams
   const isAdmin=current.isAdmin===true
   const locale=await requestUiLocale()
