@@ -78,7 +78,7 @@ export function GlobalRegisterTemplate({locale}:{locale:Locale}){
 
  return <section className="space-y-3" data-global-register-template>
   <p>{copy.intro}</p>
-  <a className="inline-flex underline" href="/inventory">{copy.catalog}</a>
+  <a className="inline-flex underline" href="/portals/administration/modules/inventory?scope=standard">{copy.catalog}</a>
   <div className="flex flex-wrap gap-2">
    {(['bar','merch'] as const).map((id,i)=><button type="button" key={id} disabled={pending} aria-pressed={station===id}
     className="rounded border px-3 py-2 aria-pressed:border-violet-500 aria-pressed:font-bold" onClick={()=>setStation(id)}>{copy.stations[i]}</button>)}

@@ -1,3 +1,4 @@
+import {AdministrationUnavailable} from "@/components/administration/administration-unavailable"
 import Link from 'next/link'
 import {redirect} from 'next/navigation'
 import TimesheetsPage from '@/app/(app)/timesheets/page'
@@ -20,7 +21,10 @@ type Search={event?:string;user?:string;status?:string;page?:string;mode?:string
 
 export default async function AdministrationTimesheets({searchParams}:{searchParams:Promise<Search>}){
  const access=await administrationAccess()
- if(!access.ok)redirect('/portals')
+ if(!access.ok){
+  if(access.status===503)return <AdministrationUnavailable locale={await requestUiLocale()}/>
+  redirect(access.status===401?'/login/administration':'/portals')
+ }
  const params=await searchParams
  const {eventFilter,userFilter,statusFilter,page}=parseAdministrationTimesheetFilters(params)
  const canReview=Boolean(access.user.realIsAdmin||access.user.isOwner)

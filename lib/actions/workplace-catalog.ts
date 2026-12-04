@@ -37,6 +37,7 @@ async function syncFutureEvents(s:Awaited<ReturnType<typeof createClient>>){
 
 async function refresh(){
   await revalidatePath('/inventory')
+  await revalidatePath('/portals/administration/modules/inventory')
   await revalidatePath('/workplaces')
   await revalidatePath('/events')
 }

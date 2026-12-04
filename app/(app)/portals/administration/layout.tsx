@@ -1,3 +1,4 @@
+import {AdministrationUnavailable} from '@/components/administration/administration-unavailable'
 import { LazyAdministrationNavigation } from "@/components/administration/lazy-administration-navigation"
 import {requestUiLocale} from "@/lib/server-locale"
 import {getCurrentUser} from "@/lib/actions/auth"
@@ -11,11 +12,12 @@ export const dynamic="force-dynamic"
 
 export default async function AdministrationLayout({children}:{children:React.ReactNode}){
  const user=await getCurrentUser()
- if(!user)redirect("/login")
+ if(!user)redirect("/login/administration")
  if((!user.approved||user.account_blocked)&&!user.isOwner)redirect("/portals")
  if(!user.isOwner&&!user.realIsAdmin){
   const {data,error}=await currentPortalAssignments()
-  if(error||!canOpenPortal("administration",(data??[]) as PortalAssignment[],{approved:user.approved,blocked:user.account_blocked===true}))redirect("/portals")
+  if(error)return <AdministrationUnavailable locale={await requestUiLocale()}/>
+  if(!canOpenPortal("administration",(data??[]) as PortalAssignment[],{approved:user.approved,blocked:user.account_blocked===true}))redirect("/portals")
  }
  const locale=await requestUiLocale()
  const s=(await createClient()) as unknown as SupabaseClient
