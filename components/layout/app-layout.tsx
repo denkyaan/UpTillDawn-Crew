@@ -117,15 +117,16 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
     pathname.startsWith("/settings")?"settings":
     null
   const currentRule=currentFeature?ruleMap.get(currentFeature):undefined
-  // The essential workplace page must not report a denial while a signed
-  // assignment lookup is still pending. Explicit hidden rules still apply.
+  // Every Staff or Responsible feature gated on a workplace assignment
+  // must wait for signed context before displaying a denial. Explicit hidden
+  // rules and all server-side scope checks still apply.
   const workplaceContextKey=user?.id&&activeUiRole?user.id+":"+activeUiRole:null
-  const responsibleWorkplaceNeedsContext=Boolean(workplaceContextKey&&roleKey==="responsible_lead"&&
-    currentFeature==="workplaces"&&currentRule?.visible===true&&currentRule.condition_key==="assigned_workplace_role")
+  const workplaceRouteNeedsContext=Boolean(workplaceContextKey&&(roleKey==="staff"||roleKey==="responsible_lead")&&
+    currentRule?.visible===true&&currentRule.condition_key==="assigned_workplace_role")
   const verifiedWorkplaceAssignment=verifiedWorkplaceContext?.key===workplaceContextKey
     ? verifiedWorkplaceContext?.assigned : undefined
-  const workplaceContextPending=responsibleWorkplaceNeedsContext&&verifiedWorkplaceAssignment===undefined
-  const currentRouteContext=responsibleWorkplaceNeedsContext&&verifiedWorkplaceAssignment!==undefined
+  const workplaceContextPending=workplaceRouteNeedsContext&&verifiedWorkplaceAssignment===undefined
+  const currentRouteContext=workplaceRouteNeedsContext&&verifiedWorkplaceAssignment!==undefined
     ? {...effectiveContext,assignedWorkplaceRole:verifiedWorkplaceAssignment}:effectiveContext
   const rulesReady=!roleKey||effectiveRules.length>0
   const adminAlwaysRoute=Boolean(isAdmin&&(
