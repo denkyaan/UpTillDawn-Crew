@@ -127,24 +127,45 @@ async function proveOfficeAdminNavigation(page){
  const events=officeModule('events'),tasks=officeModule('tasks'),settings=officeModule('settings')
  const personnel=officeRoot+'/personnel',operations=officeRoot+'?view=operations'
  const entries=[
-  [officeRoot,operations,'a[href="'+officeModule('operations')+'"]',officeRoot],
-  [events,events+'?view=management','form#event-aanmaken',events],
-  [tasks,tasks+'?view=event-management','form[method="get"] select[name="event"]',tasks],
-  [settings,settings+'?platform=1','a[href="'+events+'?view=management"]',settings],
-  [personnel,personnel+'?view=approvals','nav a[aria-current="page"][href="'+personnel+'?view=approvals"]',personnel],
-  [personnel,personnel+'?view=management','nav a[aria-current="page"][href="'+personnel+'?view=management"]',personnel],
+  ['live-operations',officeRoot,operations,'main #actiecentrum',officeRoot],
+  ['events',events,events+'?view=management','form#event-aanmaken',events],
+  ['tasks',tasks,tasks+'?view=event-management','form[method="get"] select[name="event"]',tasks],
+  // Event creation is only linked when the platform has no events. Checking
+  // its persistent planning and template tools works with either fixture.
+  ['platform',settings,settings+'?platform=1','main form input[name="section"][value="workplaces"]',settings],
+  ['approvals',personnel,personnel+'?view=approvals','nav a[aria-current="page"][href="'+personnel+'?view=approvals"]',personnel],
+  ['accounts',personnel,personnel+'?view=management','nav a[aria-current="page"][href="'+personnel+'?view=management"]',personnel],
  ]
- for(const [entry,path,rendered,back] of entries){
-  assert.equal((await page.goto(MAIN_ORIGIN+entry,{waitUntil:'domcontentloaded',timeout:12000}))?.status(),200)
-  const link=page.locator('a[href="'+path+'"]:visible').first()
-  await link.click()
-  await page.waitForURL(MAIN_ORIGIN+path)
-  await page.locator(rendered).first().waitFor({state:'visible'})
-  assert.equal(await page.locator('[data-app-error="true"]').count(),0)
-  const returnLink=page.locator('a[href="'+back+'"]:visible').first()
-  await returnLink.click()
-  await page.waitForURL(MAIN_ORIGIN+back)
+ const failures=[]
+ for(const [name,entry,path,rendered,back] of entries){
+  let phase='open'
+  try{
+   assert.equal((await page.goto(MAIN_ORIGIN+entry,{waitUntil:'domcontentloaded',timeout:12000}))?.status(),200)
+   phase='entry-link'
+   const link=page.locator('a[href="'+path+'"]:visible').first()
+   await link.click()
+   phase='entry-url'
+   await page.waitForURL(MAIN_ORIGIN+path)
+   phase='render'
+   await page.locator(rendered).first().waitFor({state:'visible',timeout:12000})
+   assert.equal(await page.locator('[data-app-error="true"]').count(),0)
+   if(name==='live-operations'){
+    await page.locator('main a[href="'+officeModule('operations')+'"]:visible').first().waitFor({state:'visible'})
+   }
+   phase='return-link'
+   const returnLink=page.locator('a[href="'+back+'"]:visible').first()
+   await returnLink.click()
+   phase='return-url'
+   await page.waitForURL(MAIN_ORIGIN+back)
+   console.log('PASS isolated Administration navigation '+name)
+  }catch{
+   // Keep fixed test labels only. Still execute other independent paths.
+   failures.push(name+':'+phase)
+   console.error('FAIL isolated Administration navigation '+name+' '+phase)
+  }
  }
+ if(failures.length)throw Error('OFFICE_ADMIN_NAVIGATION_FAILED')
+
  return entries.length
 }
 
@@ -373,7 +394,7 @@ try {
    // Preserve only harness-defined labels, never a Playwright trace or a
    // URL/body that may contain a signed fixture user's credentials.
    const message=String(error?.message??'').split('\n')[0]
-   const reason=/^(?:FIXTURE_NEEDS_A_NEW_RUN|OFFLINE_CHAT_PAGE_UNAVAILABLE|CHROMIUM_EXPECTED_OFFLINE|EXPECTED_ONE_REAL_INDEXEDDB_OPERATION|MESSAGE_MUST_NOT_ARRIVE_OFFLINE|RECONNECT_MUST_PERSIST_ONE_SIGNED_MESSAGE|REPLAY_MUST_ACKNOWLEDGE_LOCAL_QUEUE|SECOND_RECONNECT_MUST_NOT_DUPLICATE_MESSAGE|OFFLINE_IDB_READ_FAILED|ASSIGNED_RESPONSIBLE_[A-Z_]{1,48})$/.test(message)?message:error.name
+   const reason=/^(?:FIXTURE_NEEDS_A_NEW_RUN|OFFLINE_CHAT_PAGE_UNAVAILABLE|CHROMIUM_EXPECTED_OFFLINE|EXPECTED_ONE_REAL_INDEXEDDB_OPERATION|MESSAGE_MUST_NOT_ARRIVE_OFFLINE|RECONNECT_MUST_PERSIST_ONE_SIGNED_MESSAGE|REPLAY_MUST_ACKNOWLEDGE_LOCAL_QUEUE|SECOND_RECONNECT_MUST_NOT_DUPLICATE_MESSAGE|OFFLINE_IDB_READ_FAILED|OFFICE_ADMIN_NAVIGATION_FAILED|ASSIGNED_RESPONSIBLE_[A-Z_]{1,48})$/.test(message)?message:error.name
    verdict.failures.push({role,stage,reason,dispatchFailures})
    console.error('FAIL isolated standalone browser '+role+' '+stage+' '+reason+' dispatchFailures='+dispatchFailures)
   }finally{await context?.close()}

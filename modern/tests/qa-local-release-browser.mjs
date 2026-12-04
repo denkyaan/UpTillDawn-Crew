@@ -102,7 +102,10 @@ const scenarioKey=x=>[x.role,x.kind,x.language,x.device,x.kind==='landing'?'land
 const planned=allRoles.flatMap(role=>role.role==='maker'?devices.map(d=>scenarioKey({role:role.role,kind:'maker-choice',language:'nl',device:d.name,path:'/maker-mode'})):[...locales.flatMap(language=>devices.map(d=>scenarioKey({role:role.role,kind:'landing',language,device:d.name}))),...devices.flatMap(d=>role.paths.map(path=>scenarioKey({role:role.role,kind:'deep',language:'nl',device:d.name,path})))])
 for(const device of devices)for(const path of fallbackPaths)planned.push(scenarioKey({role:'administration',kind:'fallback',language:'nl',device:device.name,path}))
 const plannedLogins=allRoles.flatMap(r=>['browser-form','original-http-session'].map(kind=>r.role+'|'+kind))
-assert.equal(planned.length,fallbackPaths.length?228:extendedDynamic?224:extendedStatic?212:146);assert.equal(new Set(planned).size,planned.length)
+// 146 original comparisons, plus desktop/mobile coverage of 39 signed
+// static paths, seven data-bound routes and two unknown-route outcomes.
+assert.equal(planned.length,146+(extendedStatic?78:0)+(extendedDynamic?14:0)+fallbackPaths.length*2)
+assert.equal(new Set(planned).size,planned.length)
 const reportDir=resolve(root,'test-results/phase-two-three-local-native')
 mkdirSync(reportDir,{recursive:true})
 const binding={validatedSha:execFileSync('git',['rev-parse','HEAD'],{encoding:'utf8'}).trim(),runId:process.env.GITHUB_RUN_ID||null,runAttempt:process.env.GITHUB_RUN_ATTEMPT||null}

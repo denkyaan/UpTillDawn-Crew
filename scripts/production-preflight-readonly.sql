@@ -55,14 +55,38 @@ WITH release_migrations(version,name) AS (
         'EXECUTE'), false)
   UNION ALL
   SELECT 'draft_rpc_checks_approval_and_revocation', true,
+    -- Earlier schemas guard the draft inline. Current Main delegates to
+    -- the signed central guard, which must still depend on both active
+    -- approval and the private, revocation-aware recipient lookup.
     coalesce(
-      position('account_blocked' IN pg_get_functiondef(
+      position('p_event_id' IN pg_get_functiondef(
         to_regprocedure('public.upt_administration_save_event_draft(uuid,text,timestamptz,timestamptz,text)'))) > 0
-      AND position('revoked_at' IN pg_get_functiondef(
-        to_regprocedure('public.upt_administration_save_event_draft(uuid,text,timestamptz,timestamptz,text)'))) > 0
-      AND position('p_event_id' IN pg_get_functiondef(
-        to_regprocedure('public.upt_administration_save_event_draft(uuid,text,timestamptz,timestamptz,text)'))) > 0,
-      false)
+      AND (
+        (position('account_blocked' IN pg_get_functiondef(
+          to_regprocedure('public.upt_administration_save_event_draft(uuid,text,timestamptz,timestamptz,text)'))) > 0
+         AND position('revoked_at' IN pg_get_functiondef(
+          to_regprocedure('public.upt_administration_save_event_draft(uuid,text,timestamptz,timestamptz,text)'))) > 0)
+        OR (
+          position('IF NOT (public.upt_is_admin(v_actor) OR public.upt_can_manage_administration()) THEN' IN pg_get_functiondef(
+            to_regprocedure('public.upt_administration_save_event_draft(uuid,text,timestamptz,timestamptz,text)'))) > 0
+          AND position('public.upt_is_approved() and (' IN pg_get_functiondef(
+            to_regprocedure('public.upt_can_manage_administration()'))) > 0
+          AND position('upt_private.administration_active_recipient' IN pg_get_functiondef(
+            to_regprocedure('public.upt_can_manage_administration()'))) > 0
+          AND position('account_blocked' IN pg_get_functiondef(to_regprocedure('public.upt_is_approved()'))) > 0
+          AND position('account_blocked' IN pg_get_functiondef(to_regprocedure('public.upt_is_admin(uuid)'))) > 0
+          AND position('p.approved is true' IN pg_get_functiondef(
+            to_regprocedure('upt_private.administration_active_recipient(uuid)'))) > 0
+          AND position('account_blocked' IN pg_get_functiondef(
+            to_regprocedure('upt_private.administration_active_recipient(uuid)'))) > 0
+          AND position('a.revoked_at is null' IN pg_get_functiondef(
+            to_regprocedure('upt_private.administration_active_recipient(uuid)'))) > 0
+          AND NOT has_function_privilege('authenticated',
+            to_regprocedure('upt_private.administration_active_recipient(uuid)'),'EXECUTE')
+          AND NOT has_function_privilege('anon',
+            to_regprocedure('upt_private.administration_active_recipient(uuid)'),'EXECUTE')
+        )
+      ), false)
   UNION ALL
   SELECT 'owner_mode_rejects_unauthenticated', true,
     coalesce(
