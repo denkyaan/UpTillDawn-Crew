@@ -12,6 +12,11 @@ if (!testPassword || !supabaseUrl || !serviceRoleKey || !anonKey) {
   process.exit(1)
 }
 
+const loopback=new Set(['127.0.0.1','localhost'])
+if(![baseUrl,supabaseUrl].every(value=>loopback.has(new URL(value).hostname))){
+  throw new Error('The 15-bot mutation suite requires a disposable local app and database')
+}
+
 const botCount = Number(process.env.BOT_COUNT || 15)
 if (![1, 3, 15].includes(botCount)) throw new Error('BOT_COUNT must be 1, 3 or 15')
 const roles = botCount === 1 ? [process.env.BOT_DEBUG_ROLE || 'admin'] : ['admin', 'responsible', ...Array(botCount - 2).fill('staff')]
@@ -358,8 +363,12 @@ try {
           waitUntil: 'networkidle',
           timeout: 45000,
         })
-        const briefingArticle = page.locator('article').filter({ hasText: 'E2E Entrance Briefing' }).first()
-        if (await briefingArticle.count() !== 1) throw new Error('briefing acknowledgement fixture missing')
+        const briefingArticle = page.locator('article').filter({ hasText: 'E2E Entrance Briefing' })
+        await briefingArticle.waitFor({state:'visible',timeout:20000}).catch(async error=>{
+          const body=(await page.locator('body').innerText()).replace(/\s+/g,' ').slice(0,550)
+          throw new Error(`briefing acknowledgement fixture not visible: ${body}; ${error.message}`)
+        })
+        if (await briefingArticle.count() !== 1) throw new Error('briefing acknowledgement fixture must be unique')
         const acknowledgeForm = briefingArticle.locator('form:has(input[name="id"][value="00000000-0000-4000-8000-00000000e2e3"])')
         if (await acknowledgeForm.count() !== 1) {
           const bodyText = (await briefingArticle.textContent()) || ''
@@ -378,9 +387,12 @@ try {
           throw new Error(`briefing acknowledgement server action failed with HTTP ${briefingResponse.status()}`)
         }
         await reloadWithTransientRetry(page,{ waitUntil: 'networkidle', timeout: 45000 })
-        const persistedBriefing = page.locator('article').filter({ hasText: 'E2E Entrance Briefing' }).first()
+        const persistedBriefing = page.locator('article').filter({ hasText: 'E2E Entrance Briefing' })
+        await persistedBriefing.waitFor({state:'visible',timeout:20000})
         const persistedAckForm = persistedBriefing.locator('form:has(input[name="id"][value="00000000-0000-4000-8000-00000000e2e3"])')
-        if (await persistedAckForm.count() !== 0) {
+        const ledger=await lifecycleAdmin.from('briefing_acknowledgements').select('briefing_id')
+          .eq('briefing_id','00000000-0000-4000-8000-00000000e2e3').eq('user_id',profile.data.id).eq('version',1).maybeSingle()
+        if (ledger.error||!ledger.data||await persistedAckForm.count() !== 0) {
           const bodyText = (await persistedBriefing.textContent()) || ''
           throw new Error(`briefing acknowledgement UI readback missing after reload: ${bodyText.slice(0, 240)}`)
         }
@@ -541,30 +553,6 @@ try {
     const emailAddress=`${bot}@bots.uptilldawn.test`
 
     await loginBrowserContext(context,{base:baseUrl,portal:role,email:emailAddress,password:testPassword})
-
-    // Lifecycle contexts are intentionally fresh and do not inherit the
-    // first-use tour state from the concurrent browser smoke contexts.
-    // These tests exercise operational UI, not onboarding, so mark the
-    // role-level first-use prompt as postponed before the first navigation.
-    if(!data.user?.id){
-      throw new Error(`lifecycle ${role} authenticated user id missing`)
-    }
-
-    const tourRole=role==='staff'
-      ? 'employee'
-      : role==='responsible'
-        ? 'responsible_lead'
-        : 'admin'
-
-    await page.addInitScript(({userId,tourRole})=>{
-      localStorage.setItem(
-        `uptilldawn-app-tour:${userId}:${tourRole}:v8`,
-        'postponed'
-      )
-    },{
-      userId:data.user.id,
-      tourRole,
-    })
 
     return {context,page}
   }
