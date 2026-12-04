@@ -1,6 +1,6 @@
 'use client'
 
-import { useCallback,useEffect,useState } from 'react'
+import { useEffect,useState } from 'react'
 import { createClient } from '@/lib/supabase/crew-client'
 
 type ErrorSource='boundary'|'runtime'|'promise'|'manual'|'api'
@@ -38,49 +38,67 @@ export function ErrorReportButton({
   const [reportId,setReportId]=useState<string|null>(null)
   const [report,setReport]=useState<ReportState|null>(null)
   const [message,setMessage]=useState('')
-  const refresh=useCallback(async(id:string)=>{
-    const response=await fetch('/api/error-reports?id='+encodeURIComponent(id),{cache:'no-store'})
-    const payload=await response.json().catch(()=>null) as {report?:ReportState;error?:string}|null
-    if(response.ok&&payload?.report){
-      setReport(payload.report)
-      if(payload.report.ai_user_message)setMessage(payload.report.ai_user_message)
-      if(isTerminal(payload.report.status))setBusy(false)
-    }
-  },[])
-
+  const terminal=report!==null&&isTerminal(report.status)
   useEffect(()=>{
-    if(!reportId)return
+    if(!reportId||terminal)return
     const s=createClient()
+    const stop=new AbortController()
+    let lastUpdated=''
+    let timer:number|undefined
+    const accept=(next:ReportState)=>{
+      if(stop.signal.aborted||next.id!==reportId||next.updated_at<lastUpdated)return
+      lastUpdated=next.updated_at
+      setReport(next)
+      if(next.ai_user_message)setMessage(next.ai_user_message)
+      if(isTerminal(next.status)){
+        setBusy(false)
+        stop.abort()
+      }
+    }
     const channel=s.channel('error-report:'+reportId)
       .on('postgres_changes',{
         event:'UPDATE',
         schema:'public',
         table:'user_error_reports',
         filter:'id=eq.'+reportId,
-      },payload=>{
-        const next=payload.new as ReportState
-        setReport(next)
-        if(next.ai_user_message)setMessage(next.ai_user_message)
-        if(isTerminal(next.status))setBusy(false)
-      })
+      },payload=>accept(payload.new as ReportState))
       .subscribe()
 
-    const timer=window.setInterval(()=>{
-      void refresh(reportId)
-    },2500)
-
+    const poll=async()=>{
+      if(stop.signal.aborted)return
+      try{
+        const response=await fetch('/api/error-reports?id='+encodeURIComponent(reportId),{
+          cache:'no-store',signal:stop.signal,
+        })
+        if(response.ok){
+          const payload=await response.json() as {report?:ReportState}
+          if(payload.report)accept(payload.report)
+        }
+      }catch{/* An unavailable status check must not report a new error. */}
+      if(!stop.signal.aborted)timer=window.setTimeout(()=>void poll(),4000)
+    }
+    timer=window.setTimeout(()=>void poll(),0)
+    const timeout=window.setTimeout(()=>{
+      if(stop.signal.aborted)return
+      stop.abort()
+      if(timer!==undefined)window.clearTimeout(timer)
+      void s.removeChannel(channel)
+      setBusy(false)
+      setMessage('Je fout is opgeslagen. De opvolging is nog niet beschikbaar.')
+    },45000)
     return()=>{
-      window.clearInterval(timer)
+      stop.abort()
+      window.clearTimeout(timeout)
+      if(timer!==undefined)window.clearTimeout(timer)
       void s.removeChannel(channel)
     }
-  },[reportId,refresh])
-
+  },[reportId,terminal])
 
   async function submit(){
     if(busy)return
     setBusy(true);setMessage('Fout wordt gemeld…');setReport(null);setReportId(null)
     try{
-      const route=window.location.pathname+window.location.search
+      const route=window.location.pathname
       const response=await fetch('/api/error-reports',{
         method:'POST',
         headers:{'Content-Type':'application/json'},
@@ -105,8 +123,7 @@ export function ErrorReportButton({
         return
       }
       setReportId(payload.id)
-      setMessage(payload.message||'Fout gemeld. De AI-assistent bekijkt dit nu op de achtergrond.')
-      void refresh(payload.id)
+      setMessage(payload.message||'Fout gemeld. Je kunt de opvolging hier bekijken.')
     }catch{
       setMessage('Foutrapport kon niet worden verzonden.')
       setBusy(false)

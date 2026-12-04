@@ -1,3 +1,4 @@
+import {errorReportPath} from '@/lib/error-ai-diagnostic-context'
 import { getCloudflareContext } from '@opennextjs/cloudflare'
 import { z } from 'zod'
 import { readStrictJson } from '@/lib/strict-json-body'
@@ -62,7 +63,7 @@ export async function POST(request:Request){
 
   const input=parsed.data
   const {data,error}=await s.rpc('upt_report_client_error',{
-    p_route:input.route,
+    p_route:errorReportPath(input.route),
     p_error_name:input.errorName,
     p_error_message:input.errorMessage,
     p_stack_trace:input.stackTrace||undefined,
@@ -71,8 +72,8 @@ export async function POST(request:Request){
   })
 
   if(error){
-    console.error('[error-report] opslaan mislukt',{code:error.code})
-    return Response.json({error:error.message||'Foutrapport kon niet worden opgeslagen.'},{status:400})
+    console.error('[error-report] opslaan mislukt')
+    return Response.json({error:'Foutrapport kon niet worden opgeslagen.'},{status:400})
   }
 
   const result=(data&&typeof data==='object'&&!Array.isArray(data)?data:{}) as {id?:unknown;deduplicated?:unknown}
@@ -92,14 +93,14 @@ export async function POST(request:Request){
     // Local/non-Workers execution still processes the report, only without a binding.
   }
 
-  const job=processErrorReport(s,id,ai)
+  const job=processErrorReport(s,id,ai).catch(()=>console.error('[error-report] background job failed'))
   if(waitUntil)waitUntil(job)
-  else void job.catch(error=>console.error('[error-report] background job failed',error))
+  else void job
 
   return Response.json({
     ok:true,
     id,
     deduplicated:result.deduplicated===true,
-    message:'Fout gemeld. De AI-assistent bekijkt dit nu op de achtergrond.',
+    message:'Fout gemeld. Je kunt de opvolging hier bekijken.',
   },{status:202,headers:{'Cache-Control':'no-store'}})
 }

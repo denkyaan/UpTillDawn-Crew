@@ -227,3 +227,25 @@ test("the God Mode chooser button accepts the exact empty browser form",async()=
  assert.equal((await megaMakerResponse(post(name,{bogus:"field"},{browserForm:true}),nonempty.db,action)).status,400)
  assert.deepEqual(nonempty.calls,[])
 })
+
+
+test("God Mode logout accepts the browser-form shape even if the session expired",async()=>{
+ const name="god-mode.ts#godModeLogout"
+ const result=await originalGodLogout(post(name,{}, {browserForm:true}),null)
+ assert.equal(result.status,200)
+ assert.equal((await result.json()).redirect,"/login/admin")
+ const cleared=result.headers.getSetCookie()
+ assert.equal(cleared.filter(value=>value.includes("Max-Age=0")).length,2)
+ const rejected=await originalGodLogout(post(name,{bogus:"field"},{browserForm:true}),null)
+ assert.equal(rejected.status,403)
+ assert.equal(rejected.headers.getSetCookie().length,0)
+})
+
+test("invalid shift role is rejected before any membership or shift write",async()=>{
+ const name="uptilldawn.ts#assignAvailableCrewShift"
+ const f=fixture()
+ const result=await megaCrewEventResponse(post(name,{event_id:event,user_id:target,
+  workplace_id:workplace,start,end,role_name:" ",shift_kind:"event"}),f.db,id(name))
+ assert.equal(result.status,422)
+ assert.equal(f.calls.some(([kind,rpc])=>kind==="insert"||rpc==="upt_create_shift"),false)
+})

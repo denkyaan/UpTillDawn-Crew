@@ -21,14 +21,14 @@ const mappings=[{
  enabled:true,created_at:"2026-11-22T11:00:00Z"
 }]
 function dbFixture({allow=true,permissionError=null,paymentsResult=payments,mappingsResult=mappings,
- paymentCount=paymentsResult.length,mappingError=null,paymentError=null}={}){
+ paymentCount=paymentsResult.length,mappingError=null,paymentError=null,pageResponse}={}){
  const calls=[]
  const query=(table)=>{
   const chain={
    select:(...args)=>{calls.push([table,"select",...args]);return chain},
    order:(...args)=>{calls.push([table,"order",...args]);return chain},
    range:(...args)=>{calls.push([table,"range",...args]);return Promise.resolve({
-    data:paymentsResult,error:paymentError,count:paymentCount
+    data:paymentsResult.slice(args[0],args[1]+1),error:paymentError,count:paymentCount, ...pageResponse?.(...args)
    })},
    limit:(...args)=>{calls.push([table,"limit",...args]);return Promise.resolve({
     data:mappingsResult,error:mappingError
@@ -69,7 +69,7 @@ test("provider reconciliation report and BOTH CSV variants retain source outputs
   const f=dbFixture()
   const response=await administrationReportResponse(f.db,"provider-transactions",origin+"/api/administration/provider-transactions"+query)
   assert.equal(response.status,200)
-  assert.ok(f.calls.some(x=>x[0]==="admin_provider_transactions"&&x[1]==="range"&&x[2]===0&&x[3]===5000))
+  assert.ok(f.calls.some(x=>x[0]==="admin_provider_transactions"&&x[1]==="range"&&x[2]===0&&x[3]===499))
   if(filename){
    assert.equal(response.headers.get("content-disposition"),filename)
    assert.equal(response.headers.get("content-type"),"text/csv; charset=utf-8")
@@ -111,6 +111,27 @@ test("malformed query, incomplete snapshot and invalid provider totals fail clos
  assert.equal(invalidResponse.status,503)
  assert.deepEqual(await invalidResponse.json(),{error:"invalid_reconciliation_data"})
 })
+test("provider reconciliation pages past a 1000-row cap and rejects incomplete or drifting exports",async()=>{
+ const rows=Array.from({length:1201},(_,i)=>({
+  ...payments[0],id:"aaaabbbb-cccc-dddd-eeee-"+String(i).padStart(12,"0"),
+  transaction_id:"transaction-"+i,sale_reference:"sale-"+i
+ }))
+ const full=dbFixture({paymentsResult:rows})
+ const complete=await administrationReportResponse(full.db,"provider-transactions",origin)
+ assert.equal(complete.status,200)
+ assert.equal((await complete.json()).transactionCount,1201)
+ assert.deepEqual(full.calls.filter(x=>x[1]==="range").map(x=>x.slice(2)),[[0,499],[500,999],[1000,1499]])
+ for(const change of [
+  offset=>offset===500?{count:1202}:{},
+  offset=>offset===500?{data:rows.slice(0,500)}:{},
+  offset=>offset===500?{data:rows.slice(500,900)}:{},
+ ]){
+  const failed=dbFixture({paymentsResult:rows,pageResponse:change})
+  const response=await administrationReportResponse(failed.db,"provider-transactions",origin+"?export=net")
+  assert.equal(response.status,503)
+  assert.equal(response.headers.get("content-disposition"),null)
+ }
+})
 test("both provider GET routes deny anonymous access and never forward to old Next",async()=>{
  let legacy=0
  const env={SUPABASE_URL:qa,SUPABASE_ANON_KEY:"sb_publishable_fixture",
@@ -131,7 +152,7 @@ test("both provider GET routes deny anonymous access and never forward to old Ne
 test("native provider report uses the exact source report serializers and query bounds",()=>{
  const source=readFileSync(new URL("../../app/api/administration/provider-transactions/route.ts",import.meta.url),"utf8")
  const native=readFileSync(new URL("../src/api/native-administration-reports.ts",import.meta.url),"utf8")
- for(const term of ["reportProviderTransactions(","salesReconciliationCsv(","salesReconciliationExceptionsCsv(",".range(0,5000)"]){
+ for(const term of ["reportProviderTransactions(","salesReconciliationCsv(","salesReconciliationExceptionsCsv(","readProviderTransactionSnapshot("]){
   assert.ok(source.includes(term)&&native.includes(term),term)
  }
  assert.ok(native.includes('upt_can_manage_administration'))

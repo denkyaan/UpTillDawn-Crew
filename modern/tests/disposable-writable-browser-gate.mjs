@@ -3,6 +3,7 @@ const branches=new Set([
  'migration/phase-2-3-writable-main-readiness',
  'migration/phase-2-3-post-cutover-main-audit',
  'automation/main-cross-portal',
+ 'automation/production-no-live-provider-probe',
 ])
 
 // Keep scope checks at the runner as well as in the workflow. This predicate
@@ -15,5 +16,5 @@ export function isDisposableWritableBrowserJob(env,event){
   env.GITHUB_REPOSITORY===repo&&branches.has(head)&&
   pull?.head?.repo?.full_name===repo&&pull?.base?.repo?.full_name===repo&&
   pull.head.ref===head&&pull.base.ref==='main'&&
-  (head!=='automation/main-cross-portal'||pull.draft===false)
+  (!head.startsWith('automation/')||pull.draft===false)
 }

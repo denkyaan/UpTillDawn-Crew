@@ -3,6 +3,7 @@
 // per request, before any RLS-protected table is queried.
 import type {SupabaseClient} from "@supabase/supabase-js"
 import {reportProviderTransactions} from "../../../lib/administration/provider-transaction-report.ts"
+import {readProviderTransactionSnapshot} from "../../../lib/administration/provider-transaction-snapshot.ts"
 import {salesReconciliationCsv,salesReconciliationExceptionsCsv} from "../../../lib/administration/sales-reconciliation-report.ts"
 
 export type AdminReportKind="provider-mappings"|"provider-transactions"
@@ -33,11 +34,8 @@ export async function administrationReportResponse(
   const format=new URL(requestUrl).searchParams.get("export")
   if(format!==null&&format!=="net"&&format!=="exceptions")
    return reply({error:"invalid_export"},400)
-  const {data,error,count}=await db.from("admin_provider_transactions")
-   .select("id,event_id,provider,transaction_id,category,sale_reference,status,amount_cents,currency,occurred_at",{count:"exact"})
-   .order("occurred_at",{ascending:false}).order("id",{ascending:false}).range(0,5000)
-  if(error||!data||count===null||count>5000||data.length!==count)
-   return reply({error:"reconciliation_unavailable_or_too_large"},503)
+  const data=await readProviderTransactionSnapshot(db)
+  if(!data)return reply({error:"reconciliation_unavailable_or_too_large"},503)
   let report:ReturnType<typeof reportProviderTransactions>
   try{report=reportProviderTransactions(data)}
   catch{return reply({error:"invalid_reconciliation_data"},503)}

@@ -35,3 +35,12 @@ test('the browser runtime still requires isolated transport, a fake hosted key a
   "return originalFetch(new Request(db+url.pathname+url.search",
  ])assert.ok(script.includes(boundary),boundary)
 })
+
+test('the exact combined candidate only unlocks its non-draft same-repo fixture',()=>{
+ const head='automation/production-no-live-provider-probe'
+ const env={GITHUB_ACTIONS:'true',GITHUB_EVENT_NAME:'pull_request',GITHUB_REPOSITORY:repo,GITHUB_HEAD_REF:head}
+ const pull_request={head:{ref:head,repo:{full_name:repo}},base:{ref:'main',repo:{full_name:repo}},draft:false}
+ assert.equal(isDisposableWritableBrowserJob(env,{pull_request}),true)
+ assert.equal(isDisposableWritableBrowserJob(env,{pull_request:{...pull_request,draft:true}}),false)
+ assert.equal(isDisposableWritableBrowserJob(env,{pull_request:{...pull_request,base:{ref:'production',repo:{full_name:repo}}}}),false)
+})

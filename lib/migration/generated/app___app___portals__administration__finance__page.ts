@@ -1,5 +1,6 @@
 // Generated from app/(app)/portals/administration/finance/page.tsx by modern/scripts/generate-original-actions.mjs. Do not edit.
 import "server-only"
+import { parseInvoiceLineForm } from "@/lib/administration/invoice-line-form";
 import { eligiblePaymentReminder, overdueCustomerInvoice, validReminderRecipient } from "@/lib/administration/payment-reminder-draft";
 import { financialAmountCents, totalFinancialCents, reconcileFinanceInvoice } from "@/lib/administration/finance-reconciliation";
 import type { SupabaseClient } from "@supabase/supabase-js";
@@ -159,23 +160,14 @@ export async function addInvoiceLine(formData: FormData) {
     'use server';
     const { supabase } = await requireAdministration();
     const documentId = String(formData.get('document_id') ?? '');
-    const description = String(formData.get('description') ?? '').trim();
-    const quantityRaw = String(formData.get('quantity') ?? '').trim();
-    const unitPriceRaw = String(formData.get('unit_price') ?? '').trim();
-    const vatRateRaw = String(formData.get('vat_rate') ?? '').trim();
-    // Reject empty, negative and non-decimal inputs before Number() can coerce them.
-    const validDecimal = (value: string) => /^(?:0|[1-9]\d{0,8})(?:\.\d{1,2})?$/.test(value);
-    if (!validDecimal(quantityRaw) || !validDecimal(unitPriceRaw) || !validDecimal(vatRateRaw))
-        redirect('/portals/administration/finance?error=1');
-    const quantity = Number(quantityRaw);
-    const unitPrice = Number(unitPriceRaw);
-    const vatRate = Number(vatRateRaw);
-    if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(documentId) || !description || description.length > 500 || ![quantity, unitPrice, vatRate].every(Number.isFinite) || quantity <= 0 || quantity > 100000 || unitPrice < 0 || unitPrice > 999999999 || vatRate < 0 || vatRate > 100)
+    const line = parseInvoiceLineForm(formData);
+    const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+    if (!uuid.test(documentId) || !line)
         redirect('/portals/administration/finance?error=1');
     const { data: document } = await supabase.from('admin_financial_documents').select('id,status').eq('id', documentId).single();
     if (!document || document.status !== 'draft')
         redirect('/portals/administration/finance?error=1');
-    const { error } = await supabase.from('admin_financial_lines').insert({ document_id: documentId, description, quantity, unit_price: unitPrice, vat_rate: vatRate });
+    const { error } = await supabase.from('admin_financial_lines').insert({ document_id: documentId, ...line });
     if (error)
         redirect('/portals/administration/finance?error=1');
     revalidatePath('/portals/administration/finance');
@@ -186,24 +178,14 @@ export async function updateInvoiceLine(formData: FormData) {
     const { supabase } = await requireAdministration();
     const documentId = String(formData.get('document_id') ?? '');
     const lineId = String(formData.get('line_id') ?? '');
-    const description = String(formData.get('description') ?? '').trim();
-    const quantityRaw = String(formData.get('quantity') ?? '').trim();
-    const unitPriceRaw = String(formData.get('unit_price') ?? '').trim();
-    const vatRateRaw = String(formData.get('vat_rate') ?? '').trim();
-    // Reject empty, negative and non-decimal inputs before Number() can coerce them.
-    const validDecimal = (value: string) => /^(?:0|[1-9]\d{0,8})(?:\.\d{1,2})?$/.test(value);
-    if (!validDecimal(quantityRaw) || !validDecimal(unitPriceRaw) || !validDecimal(vatRateRaw))
-        redirect('/portals/administration/finance?error=1');
-    const quantity = Number(quantityRaw);
-    const unitPrice = Number(unitPriceRaw);
-    const vatRate = Number(vatRateRaw);
+    const line = parseInvoiceLineForm(formData);
     const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-    if (!uuid.test(documentId) || !uuid.test(lineId) || !description || description.length > 500 || ![quantity, unitPrice, vatRate].every(Number.isFinite) || quantity <= 0 || quantity > 100000 || unitPrice < 0 || unitPrice > 999999999 || vatRate < 0 || vatRate > 100)
+    if (!uuid.test(documentId) || !uuid.test(lineId) || !line)
         redirect('/portals/administration/finance?error=1');
     const { data: document, error: lookupError } = await supabase.from('admin_financial_documents').select('status').eq('id', documentId).maybeSingle();
     if (lookupError || document?.status !== 'draft')
         redirect('/portals/administration/finance?error=1');
-    const { data, error } = await supabase.from('admin_financial_lines').update({ description, quantity, unit_price: unitPrice, vat_rate: vatRate }).eq('id', lineId).eq('document_id', documentId).select('id');
+    const { data, error } = await supabase.from('admin_financial_lines').update(line).eq('id', lineId).eq('document_id', documentId).select('id');
     if (error || data?.length !== 1)
         redirect('/portals/administration/finance?error=1');
     revalidatePath('/portals/administration/finance');

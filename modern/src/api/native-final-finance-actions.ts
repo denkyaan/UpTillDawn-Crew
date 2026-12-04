@@ -1,3 +1,4 @@
+import {parseInvoiceLineForm} from "../../../lib/administration/invoice-line-form.ts"
 // Source-exact finance actions — draft documents, counterparties, invoice lines,
 // settlement, reminder approvals, and signed storage attachments. The QA public
 // worker retains writes=false until explicit acceptance of every action.
@@ -81,12 +82,9 @@ function datesWithTerms(issue:string,terms:number){
  return due.toISOString().slice(0,10)
 }
 function line(fd:FormData){
- const d=str(fd,"description"),raw=[str(fd,"quantity"),str(fd,"unit_price"),str(fd,"vat_rate")]
- if(!d||d.length>500||raw.some(x=>!decimal.test(x)))throw Error("Invalid invoice line")
- const [quantity,unit_price,vat_rate]=raw.map(Number)
- if(quantity<=0||quantity>100000||unit_price>999999999||vat_rate>100)
-  throw Error("Invalid invoice line bounds")
- return {description:d,quantity,unit_price,vat_rate}
+ const values=parseInvoiceLineForm(fd)
+ if(!values)throw Error("Invalid invoice line")
+ return values
 }
 async function draft(db:MegaDb,doc:string,select="id,status"){
  const {data,error}=await db.from("admin_financial_documents").select(select)

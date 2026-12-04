@@ -1,3 +1,4 @@
+import {errorReportPath} from '../../../lib/error-ai-diagnostic-context.ts'
 // Native source-equivalent client error ingestion with AI diagnosis.
 // Caller MUST check signed sourceReadSession and QA mutation gate BEFORE RPC.
 // Original calibrated AI never claims automatic repair or resolves reports.
@@ -34,13 +35,13 @@ export async function nativeUserErrorReportPost(
  if(!parsed.success)return Response.json({error:"Ongeldig foutrapport."},{status:400})
  const input=parsed.data
  const {data,error}=await db.rpc("upt_report_client_error",{
-  p_route:input.route,p_error_name:input.errorName,
+  p_route:errorReportPath(input.route),p_error_name:input.errorName,
   p_error_message:input.errorMessage,
   p_stack_trace:input.stackTrace||undefined,
   p_source:input.source,p_client_context:input.clientContext
  })
  if(error)return Response.json({
-  error:error.message||"Foutrapport kon niet worden opgeslagen."
+  error:"Foutrapport kon niet worden opgeslagen."
  },{status:400})
  const result=(data&&typeof data==="object"&&!Array.isArray(data)?data:{}) as {
   id?:unknown;deduplicated?:unknown
@@ -50,13 +51,11 @@ export async function nativeUserErrorReportPost(
  // Under Workers, waitUntil keeps the isolated diagnostic analysis alive.
  // In local tests, record persistence still returns immediately without
  // pretending that a diagnostic job was scheduled or completed.
- const job=()=>processErrorReport(db,id,ai)
- if(waitUntil)waitUntil(job())
- else void job().catch(error=>console.error("[error-report] AI job failed",{
-  name:error instanceof Error?error.name:"unknown"
- }))
+ const job=processErrorReport(db,id,ai).catch(()=>console.error("[error-report] AI job failed"))
+ if(waitUntil)waitUntil(job)
+ else void job
  return Response.json({
   ok:true,id,deduplicated:result.deduplicated===true,
-  message:"Fout gemeld. De AI-assistent bekijkt dit nu op de achtergrond."
+  message:"Fout gemeld. Je kunt de opvolging hier bekijken."
  },{status:202,headers:{"Cache-Control":"no-store"}})
 }

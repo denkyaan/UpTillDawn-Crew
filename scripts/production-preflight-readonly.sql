@@ -14,7 +14,8 @@ WITH release_migrations(version,name) AS (
     ('20261203200200','align_planning_and_timesheet_automation'),
     ('20261203200300','administration_payroll_export_readiness'),
     ('20261203224500','error_report_ai_attempt_leases'),
-    ('20261204103500','notification_inbox_bulk_actions')
+    ('20261204103500','notification_inbox_bulk_actions'),
+    ('20261204104500','skip_draft_briefing_notices')
 ), installed_release_migrations(version) AS (
   SELECT required.version
   FROM release_migrations required
@@ -230,9 +231,19 @@ WITH release_migrations(version,name) AS (
       WHERE schemaname='public' AND tablename='crew_notifications'
         AND policyname='upt_notifications_visible_in_inbox' AND permissive='RESTRICTIVE' AND cmd='SELECT')
   UNION ALL
+  SELECT 'draft_briefings_do_not_notify', true,
+    coalesce(position($guard$e.status<>'draft'$guard$ IN pg_get_functiondef(
+      to_regprocedure('public.upt_notify_briefing_change()'))) > 0,false)
+    AND EXISTS (
+      SELECT 1 FROM pg_trigger t WHERE t.tgrelid=to_regclass('public.briefings')
+        AND t.tgname='upt_briefing_notify' AND t.tgenabled IN ('O','A')
+        AND t.tgfoid=to_regprocedure('public.upt_notify_briefing_change()') AND NOT t.tgisinternal
+    )
+    AND EXISTS (SELECT 1 FROM installed_release_migrations WHERE version='20261204104500')
+  UNION ALL
   SELECT 'main_tip_migration_in_history', false,
     EXISTS(SELECT 1 FROM installed_release_migrations
-      WHERE version='20261204103500')
+      WHERE version='20261204104500')
 )
 SELECT name,required,passed,
   CASE WHEN passed THEN 'PASS'

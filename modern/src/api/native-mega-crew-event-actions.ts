@@ -120,6 +120,7 @@ async function assignCrewShift(fd:FormData,db:any){
  const event=uuid(fd.get("event_id")),target=uuid(fd.get("user_id"))
  const workplace=uuid(fd.get("workplace_id"))
  const [start,end]=dates(fd,"start","end")
+ const roleName=title.parse(fd.get("role_name")||"Personeel")
  const kind=z.enum(["event","setup","breakdown"]).parse(fd.get("shift_kind")||"event")
  const [profile,availability,post,membership]=await Promise.all([
   db.rpc("upt_admin_profiles").select("id,approved,role").eq("id",target).single(),
@@ -144,7 +145,7 @@ async function assignCrewShift(fd:FormData,db:any){
   createdRole=eventRole
  }
  const {error}=await db.rpc("upt_create_shift",{
-  p_workplace:workplace,p_user:target,p_role_name:title.parse(fd.get("role_name")||"Personeel"),
+  p_workplace:workplace,p_user:target,p_role_name:roleName,
   p_start:start,p_end:end,p_overlap_allowed:fd.get("overlap_allowed")==="on",p_shift_kind:kind
  })
  if(error){

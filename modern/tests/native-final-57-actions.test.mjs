@@ -138,3 +138,21 @@ test("non-admin cannot approve roster or financial documents",async()=>{
   assert.equal(f.calls.some(x=>["insert","update","delete","upload"].includes(x[0])),false,id)
  }
 })
+
+test("native invoice draft saves exact line precision and rejects excess precision without mutation",async()=>{
+ const values={document_id:subject,line_id:event,description:"Measured amount",quantity:"1.234",unit_price:"0.0123",vat_rate:"21.12"}
+ for(const [name,verb] of [["addInvoiceLine","insert"],["updateInvoiceLine","update"]]){
+  const id=finalFinanceActionIds.find(x=>x.endsWith("#"+name))
+  const f=fixture()
+  const res=await finalFinanceResponse(post(id,values),f.db,id)
+  assert.equal(res.status,200)
+  assert.equal((await res.json()).redirect,"/portals/administration/finance")
+  const expected={description:values.description,quantity:1.234,unit_price:0.0123,vat_rate:21.12}
+  if(verb==="insert")expected.document_id=subject
+  assert.deepEqual(f.calls.filter(x=>x[0]===verb&&x[1]==="admin_financial_lines"),[[verb,"admin_financial_lines",expected]])
+  const bad=fixture()
+  const denied=await finalFinanceResponse(post(id,{...values,unit_price:"0.01234"}),bad.db,id)
+  assert.equal((await denied.json()).redirect,"/portals/administration/finance?error=1")
+  assert.equal(bad.calls.some(x=>x[0]===verb),false)
+ }
+})

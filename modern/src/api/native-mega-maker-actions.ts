@@ -44,7 +44,8 @@ async function parseUntrustedLogout(req:Request):Promise<boolean>{
   const raw=form.get("_args")
   if(typeof raw!=="string"||raw.length>1024*1024)return false
   const args=decode(JSON.parse(raw),form)
-  return Array.isArray(args)&&args.length===0
+  return Array.isArray(args)&&(args.length===0||
+   (args.length===1&&args[0] instanceof FormData&&!Array.from(args[0].keys()).length))
  }catch{return false}
 }
 export async function originalGodLogout(
