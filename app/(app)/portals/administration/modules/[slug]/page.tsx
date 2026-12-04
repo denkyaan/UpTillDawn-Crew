@@ -180,7 +180,12 @@ export default async function AdministrationModulePage({params,searchParams}:{pa
  const contractBookingRows=slug==="contracts"?await supabase.from("admin_artist_bookings").select("id,artist_name,status,performance_at").order("created_at",{ascending:false}).limit(50):null
  const permitEventRows=slug==="permits"?await supabase.from("events").select("id,name,status,start_at").order("start_at",{ascending:false}).limit(50):null
  const marketingEventRows=slug==="marketing"?await supabase.from("events").select("id,name,status,start_at").order("start_at",{ascending:false}).limit(50):null
- const settingsAssignmentRows=slug==="settings"?await supabase.from("portal_role_assignments").select("id,user_id,portal,approved").eq("portal","administration").limit(50):null
+ const settingsAssignmentRows=slug==="settings"?await supabase.from("portal_role_assignments").select("id,user_id,approved,revoked_at").eq("portal","administration").order("created_at",{ascending:false}).order("id").limit(50):null
+ const settingsUserIds=[...new Set((settingsAssignmentRows?.data??[]).map(row=>row.user_id))]
+ const settingsNames=settingsUserIds.length
+  ?await supabase.rpc("upt_visible_operational_profiles",undefined,{get:true}).select("id,full_name").in("id",settingsUserIds)
+  :null
+ const settingsUserNames=new Map((settingsNames?.data??[]).map(row=>[row.id,row.full_name]))
  const workQueueEvents=["logistics","permits","tasks"].includes(slug)?await supabase.from("events").select("id,name").order("start_at",{ascending:false}).limit(100):null
  const automationRuns=slug==="automations"?await (supabase as unknown as SupabaseClient).from("admin_automation_runs").select("id,completed_at,delivered,error_code").order("completed_at",{ascending:false}).limit(20):null
  const automationTaskRows=slug==="automations"?await supabase.from("tasks").select("id,title,status").order("id",{ascending:false}).limit(50):null
@@ -303,7 +308,7 @@ export default async function AdministrationModulePage({params,searchParams}:{pa
   </section>}
   {slug==="settings"&&<section className="rounded-2xl border bg-card p-5">
    <h2 className="text-lg font-semibold">{({nl:"Administratieve roltoewijzingen",fr:"Attributions des rôles administratifs",en:"Administration role assignments",de:"Verwaltungsrollenzuweisungen"} as const)[locale]}</h2>
-   {settingsAssignmentRows?.error?<p role="alert" className="mt-3 text-sm text-muted-foreground">{({nl:"Roltoewijzingen konden niet worden geladen.",fr:"Impossible de charger les rôles.",en:"Unable to load role assignments.",de:"Rollenzuweisungen konnten nicht geladen werden."} as const)[locale]}</p>:settingsAssignmentRows?.data?.length?<ul className="mt-3 divide-y">{settingsAssignmentRows.data.map(item=><li key={item.id} className="flex flex-wrap justify-between gap-2 py-3 text-sm"><span className="font-medium">{item.user_id}</span><span className="text-muted-foreground">{item.approved?({nl:"Goedgekeurd",fr:"Approuvé",en:"Approved",de:"Genehmigt"} as const)[locale]:({nl:"In afwachting",fr:"En attente",en:"Pending",de:"Ausstehend"} as const)[locale]}</span></li>)}</ul>:<p className="mt-3 text-sm text-muted-foreground">{({nl:"Geen roltoewijzingen gevonden.",fr:"Aucune attribution.",en:"No role assignments found.",de:"Keine Rollenzuweisungen gefunden."} as const)[locale]}</p>}
+   {settingsAssignmentRows?.error?<p role="alert" className="mt-3 text-sm text-muted-foreground">{({nl:"Roltoewijzingen konden niet worden geladen.",fr:"Impossible de charger les rôles.",en:"Unable to load role assignments.",de:"Rollenzuweisungen konnten nicht geladen werden."} as const)[locale]}</p>:settingsAssignmentRows?.data?.length?<ul className="mt-3 divide-y">{settingsAssignmentRows.data.map(item=><li key={item.id} className="flex flex-wrap justify-between gap-2 py-3 text-sm"><span className="font-medium">{settingsUserNames.get(item.user_id)||item.user_id}</span><span className="text-muted-foreground">{item.revoked_at?({nl:"Ingetrokken",fr:"Révoqué",en:"Revoked",de:"Widerrufen"} as const)[locale]:item.approved?({nl:"Goedgekeurd",fr:"Approuvé",en:"Approved",de:"Genehmigt"} as const)[locale]:({nl:"In afwachting",fr:"En attente",en:"Pending",de:"Ausstehend"} as const)[locale]}</span></li>)}</ul>:<p className="mt-3 text-sm text-muted-foreground">{({nl:"Geen roltoewijzingen gevonden.",fr:"Aucune attribution.",en:"No role assignments found.",de:"Keine Rollenzuweisungen gefunden."} as const)[locale]}</p>}
   </section>}
 
   {slug==="contracts"&&<section className="rounded-2xl border bg-card p-5">

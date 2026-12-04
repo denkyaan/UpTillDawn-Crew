@@ -30,7 +30,7 @@ async function assignPromotionTask(form:FormData){
  if(taskError||!target?.event_id)throw new Error("Only event tasks can be assigned through this workflow")
  const {data:membership,error:membershipError}=await db.from("event_members").select("user_id").eq("event_id",target.event_id).eq("user_id",user).maybeSingle()
  if(membershipError||!membership)throw new Error("User is not a member of this event")
- const {data:profile,error:profileError}=await db.from("profiles").select("id").eq("id",user).eq("approved",true).maybeSingle()
+ const {data:profile,error:profileError}=await db.rpc("upt_visible_operational_profiles",undefined,{get:true}).select("id").eq("id",user).eq("approved",true).maybeSingle()
  if(profileError||!profile)throw new Error("User is not an approved member")
  const {error}=await db.rpc("upt_assign_task",{p_task:task,p_user:user})
  if(error)throw new Error("Task assignment failed")
@@ -114,7 +114,7 @@ export default async function AdministrationPromotionTasks({searchParams,adminVi
  const profiles:Array<{id:string;full_name:string|null}>=[]
  let profilesError=false
  for(let offset=0;offset<memberIds.length;offset+=200){
-  const {data,error:batchError,count:profileTotal}=await db.from("profiles").select("id,full_name",{count:"exact"}).eq("approved",true).in("id",memberIds.slice(offset,offset+200))
+  const {data,error:batchError,count:profileTotal}=await db.rpc("upt_visible_operational_profiles",undefined,{get:true,count:"exact"}).select("id,full_name").eq("approved",true).in("id",memberIds.slice(offset,offset+200))
   if(batchError||profileTotal===null||profileTotal>(data?.length??0)){profilesError=true;break}
   profiles.push(...(data??[]))
  }

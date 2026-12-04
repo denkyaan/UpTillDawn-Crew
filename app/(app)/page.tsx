@@ -85,47 +85,36 @@ async function DashboardOverview({current}:{current:NonNullable<Awaited<ReturnTy
   let responsibleLiveError=false
   let staffLivePeople:StaffWorkplacePerson[]=[]
   let staffLiveError=false
-  const liveResult=await s.rpc('upt_manager_live_sessions')
-  if(liveResult.error){
-    responsibleLiveError=current.role==='responsible_lead'
-    staffLiveError=current.role==='staff'
-  }else{
-    const activeRows=liveResult.data||[]
-    const liveUserIds=[...new Set(activeRows.map(row=>row.user_id))]
-    const liveProfiles=liveUserIds.length
-      ? await s.from('profiles').select('id,full_name').in('id',liveUserIds)
+  if(current.role==='staff'){
+    const result=await s.rpc('upt_staff_workplace_live_status_visible',undefined,{get:true})
+    staffLiveError=Boolean(result.error)
+    const ownActiveWorkplaces=new Set(shifts.filter(shift=>Date.parse(shift.scheduled_start)<=nowMs&&Date.parse(shift.scheduled_end)>=nowMs).map(shift=>shift.workplace_id))
+    staffLivePeople=(result.data??[]).filter(row=>ownActiveWorkplaces.has(row.workplace_id)).map(row=>({
+      sessionId:row.session_id,
+      name:row.full_name||'Personeelslid',
+      workplaceId:row.workplace_id,
+      workplaceName:row.workplace_name||'Werkplek',
+      status:row.status==='PAUZE'?'PAUZE':'WERKT',
+    }))
+  }
+  if(current.role==='responsible_lead'&&activeResponsibleWorkplaces.size){
+    const liveResult=await s.rpc('upt_manager_live_sessions_with_names',undefined,{get:true})
+    responsibleLiveError=Boolean(liveResult.error)
+    const activeRows=liveResult.data??[]
+    const visible=activeRows.filter(row=>activeResponsibleWorkplaces.has(row.workplace_id))
+    const sessionIds=visible.map(row=>row.session_id)
+    const breaksResult=sessionIds.length
+      ? await s.from('break_sessions').select('work_session_id,started_at,ended_at').in('work_session_id',sessionIds).order('started_at')
       : {data:[],error:null}
-    const liveNames=new Map((liveProfiles.data||[]).map(profile=>[profile.id,profile.full_name||'Personeelslid']))
-    if(liveProfiles.error){
-      responsibleLiveError=current.role==='responsible_lead'
-      staffLiveError=current.role==='staff'
-    }
-    if(current.role==='responsible_lead'&&activeResponsibleWorkplaces.size){
-      const visible=activeRows.filter(row=>activeResponsibleWorkplaces.has(row.workplace_id))
-      const sessionIds=visible.map(row=>row.session_id)
-      const breaksResult=sessionIds.length
-        ? await s.from('break_sessions').select('work_session_id,started_at,ended_at').in('work_session_id',sessionIds).order('started_at')
-        : {data:[],error:null}
-      responsibleLiveError=Boolean(breaksResult.error)
-      if(!breaksResult.error)responsibleLivePeople=visible.map(row=>({
-        sessionId:row.session_id,
-        name:liveNames.get(row.user_id)||'Personeelslid',
-        workplaceId:row.workplace_id,
-        workplaceName:row.workplace_name||'Werkplek',
-        startedAt:row.started_at,
-        breaks:(breaksResult.data||[]).filter(item=>item.work_session_id===row.session_id).map(item=>({startedAt:item.started_at,endedAt:item.ended_at})),
-      }))
-    }
-    if(current.role==='staff'){
-      const ownWorkplaceIds=new Set(shifts.filter(shift=>Date.parse(shift.scheduled_start)<=nowMs&&Date.parse(shift.scheduled_end)>=nowMs).map(shift=>shift.workplace_id))
-      staffLivePeople=activeRows.filter(row=>row.user_id!==user.id&&ownWorkplaceIds.has(row.workplace_id)).map(row=>({
-        sessionId:row.session_id,
-        name:liveNames.get(row.user_id)||'Personeelslid',
-        workplaceId:row.workplace_id,
-        workplaceName:row.workplace_name||'Werkplek',
-        status:'WERKT',
-      }))
-    }
+    responsibleLiveError=responsibleLiveError||Boolean(breaksResult.error)
+    if(!responsibleLiveError)responsibleLivePeople=visible.map(row=>({
+      sessionId:row.session_id,
+      name:row.full_name||'Personeelslid',
+      workplaceId:row.workplace_id,
+      workplaceName:row.workplace_name||'Werkplek',
+      startedAt:row.started_at,
+      breaks:(breaksResult.data??[]).filter(item=>item.work_session_id===row.session_id).map(item=>({startedAt:item.started_at,endedAt:item.ended_at})),
+    }))
   }
 
   const overviewSources=[eventsResult,shiftsResult,incidentsResult,membershipsResult,responsibleAssignmentsResult]

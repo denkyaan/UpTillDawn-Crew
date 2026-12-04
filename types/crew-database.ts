@@ -7525,6 +7525,19 @@ export type Database = {
           workplace_name: string
         }[]
       }
+      upt_manager_live_sessions_with_names: {
+        Args: never
+        Returns: {
+          event_id: string
+          full_name: string
+          session_id: string
+          shift_id: string
+          started_at: string
+          user_id: string
+          workplace_id: string
+          workplace_name: string
+        }[]
+      }
       upt_mark_chat_read: { Args: { p_channel: string }; Returns: undefined }
       upt_mark_notification_read: {
         Args: { p_notification: string }
@@ -8183,6 +8196,17 @@ export type Database = {
           workplace_name: string
         }[]
       }
+      upt_staff_workplace_live_status_visible: {
+        Args: never
+        Returns: {
+          full_name: string
+          session_id: string
+          status: string
+          user_id: string
+          workplace_id: string
+          workplace_name: string
+        }[]
+      }
       upt_start_break: { Args: { p_work_session: string }; Returns: string }
       upt_start_driving: {
         Args: {
@@ -8342,6 +8366,19 @@ export type Database = {
           p_security_contact?: string
         }
         Returns: undefined
+      }
+      upt_visible_operational_profiles: {
+        Args: never
+        Returns: {
+          account_blocked: boolean
+          approved: boolean
+          full_name: string
+          id: string
+          phone_number: string
+          preferred_workplace_id: string
+          profile_photo_url: string
+          role: string
+        }[]
       }
       upt_weeztix_claim_refresh: {
         Args: { p_event_id: string; p_workplace_id: string }

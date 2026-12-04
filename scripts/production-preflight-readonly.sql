@@ -17,7 +17,8 @@ WITH release_migrations(version,name) AS (
     ('20261204103500','notification_inbox_bulk_actions'),
     ('20261204104500','skip_draft_briefing_notices'),
     ('20261204105800','atomic_available_crew_shift'),
-    ('20261204160500','chat_attachment_document_types')
+    ('20261204160500','chat_attachment_document_types'),
+    ('20261204172000','scope_operational_profile_reads')
 ), installed_release_migrations(version) AS (
   SELECT required.version
   FROM release_migrations required
@@ -269,9 +270,26 @@ WITH release_migrations(version,name) AS (
     )
     AND EXISTS (SELECT 1 FROM installed_release_migrations WHERE version='20261204105800')
   UNION ALL
+  SELECT 'scoped_profiles_and_portal_role_reads', true,
+    EXISTS (SELECT 1 FROM installed_release_migrations WHERE version='20261204172000')
+    AND NOT has_table_privilege('authenticated',to_regclass('public.profiles'),'SELECT')
+    AND NOT has_column_privilege('authenticated',to_regclass('public.profiles'),'national_register_number','SELECT')
+    AND coalesce(has_function_privilege('authenticated',to_regprocedure('public.upt_visible_operational_profiles()'),'EXECUTE')
+      AND NOT has_function_privilege('anon',to_regprocedure('public.upt_visible_operational_profiles()'),'EXECUTE')
+      AND has_function_privilege('authenticated',to_regprocedure('public.upt_manager_live_sessions_with_names()'),'EXECUTE')
+      AND NOT has_function_privilege('anon',to_regprocedure('public.upt_manager_live_sessions_with_names()'),'EXECUTE')
+      AND has_function_privilege('authenticated',to_regprocedure('public.upt_staff_workplace_live_status_visible()'),'EXECUTE')
+      AND NOT has_function_privilege('anon',to_regprocedure('public.upt_staff_workplace_live_status_visible()'),'EXECUTE'),false)
+    AND EXISTS (
+      SELECT 1 FROM pg_catalog.pg_policy p
+      WHERE p.polrelid=to_regclass('public.portal_role_assignments')
+        AND p.polname='portal_role_admin_read' AND p.polcmd='r'
+        AND pg_get_expr(p.polqual,p.polrelid) LIKE '%can_read_portal_role_directory%'
+    )
+  UNION ALL
   SELECT 'main_tip_migration_in_history', false,
     EXISTS(SELECT 1 FROM installed_release_migrations
-      WHERE version='20261204160500')
+      WHERE version='20261204172000')
 )
 SELECT name,required,passed,
   CASE WHEN passed THEN 'PASS'

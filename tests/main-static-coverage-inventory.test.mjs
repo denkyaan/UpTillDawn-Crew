@@ -31,5 +31,5 @@ test('Head workspace preference does not reinterpret staff or responsible landin
  assert.equal(expectedExtraStaticAlias('responsible','landing','/'),undefined)
  assert.equal(expectedExtraStaticAlias('head_admin','deep','/'),'/admin')
  assert.equal(expectedExtraStaticAlias('administration','deep','/portals/administration/modules/contacts'),'/portals/administration/counterparties')
- assert.equal(expectedExtraStaticAlias('administration','deep','/portals/administration/sales'),'/portals/administration')
+ assert.equal(expectedExtraStaticAlias('administration','deep','/portals/administration/sales'),undefined)
 })

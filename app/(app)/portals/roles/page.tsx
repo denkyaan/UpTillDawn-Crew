@@ -50,8 +50,8 @@ export default async function PortalRolesPage({searchParams}:{searchParams:Promi
  if (!canManage) query = query.eq('user_id', current.id)
  const {data,error,count}=await query.order('created_at',{ascending:false}).order('id',{ascending:false})
   .range(from,from+pageSize-1)
- let directoryQuery=db.from('profiles')
-  .select('id,full_name',{count:'exact'})
+ let directoryQuery=db.rpc('upt_visible_operational_profiles',undefined,{get:true,count:'exact'})
+  .select('id,full_name')
   .eq('approved',true).eq('account_blocked',false).neq('id',current.id)
  if(staffQuery){
   directoryQuery=/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(staffQuery)
@@ -66,7 +66,7 @@ export default async function PortalRolesPage({searchParams}:{searchParams:Promi
  const usersError=userDirectory.error
  const displayedUserIds=[...new Set((data??[]).map(row=>row.user_id))]
  const displayedProfiles=displayedUserIds.length
-  ?await db.from('profiles').select('id,full_name').in('id',displayedUserIds)
+  ?await db.rpc('upt_visible_operational_profiles',undefined,{get:true}).select('id,full_name').in('id',displayedUserIds)
   :{data:[],error:null}
  const names=new Map([...users,...(displayedProfiles.data??[])].map(user=>[user.id,user.full_name||user.id]))
  const href=(params:{page?:number;userPage?:number;q?:string})=>{

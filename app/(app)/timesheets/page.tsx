@@ -52,7 +52,7 @@ export default async function Page({searchParams,navigationBasePath='/timesheets
  const [{data:workRows},{data:driveRows},{data:profileRows}]=await Promise.all([
   s.from('work_sessions').select('id,user_id,started_at,ended_at').eq('event_id',eventId).in('user_id',visibleUserIds),
   s.from('driver_sessions').select('id,work_session_id,user_id,started_at,ended_at,actual_km,task_id').eq('event_id',eventId).in('user_id',visibleUserIds).order('started_at'),
-  s.from('profiles').select('id,full_name').in('id',visibleUserIds),
+  s.rpc('upt_visible_operational_profiles',undefined,{get:true}).select('id,full_name').in('id',visibleUserIds),
  ])
  const names:Record<string,string>=Object.fromEntries((profileRows||[]).filter((p):p is typeof p & {full_name:string}=>typeof p.full_name==='string'&&p.full_name.trim().length>0).map(p=>[p.id,p.full_name]))
  const driverTotals=[...new Set((driveRows||[]).map(d=>d.user_id))].map(userId=>{const sessions=(workRows||[]).filter(w=>w.user_id===userId);const drives=(driveRows||[]).filter(d=>d.user_id===userId);const totalSeconds=sessions.reduce((n,w)=>n+Math.max(0,(Date.parse(w.ended_at||new Date().toISOString())-Date.parse(w.started_at))/1000),0);const drivingSeconds=drives.reduce((n,d)=>n+Math.max(0,(Date.parse(d.ended_at||new Date().toISOString())-Date.parse(d.started_at))/1000),0);return {userId,name:(profileRows||[]).find(p=>p.id===userId)?.full_name||'Driver',eventSeconds:Math.max(0,totalSeconds-drivingSeconds),drivingSeconds,km:drives.reduce((n,d)=>n+Number(d.actual_km??0),0),unmeasured:drives.filter(d=>d.ended_at&&d.actual_km===null).length,rides:drives.length}})

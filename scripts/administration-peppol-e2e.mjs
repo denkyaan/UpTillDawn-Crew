@@ -44,6 +44,8 @@ let failure
 try{
  const office=await actor('bot-04-staff-de@bots.uptilldawn.test'),admin=await actor('bot-01-admin-nl@bots.uptilldawn.test'),staff=await actor('bot-03-staff-en@bots.uptilldawn.test')
  await gotoReady(office.page,base+'/portals/administration/modules/settings')
+ const roleReadError=office.page.getByRole('alert').filter({hasText:'Unable to load role assignments.'})
+ assert.equal(await roleReadError.count(),0,'Signed Administration settings must load portal role assignments')
  const region=office.page.getByRole('region',{name:'Your billing organization'})
  for(const [name,value]of Object.entries(fixture.seller))await region.locator(`input[name="${name}"]`).fill(value)
  await submit(office.page,region.getByRole('button',{name:'Save company details'}))

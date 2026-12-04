@@ -1,3 +1,4 @@
+import {canImportBriefing} from '../../../lib/briefing-session.ts'
 import type {SupabaseClient} from '@supabase/supabase-js'
 import {validateUploadSecurity} from '../../../lib/upload-security.ts'
 import {readBoundedFormData} from '../../../lib/bounded-form-data.ts'
@@ -15,11 +16,8 @@ export async function nativeOriginalBriefingAnalyze(
  env:{UPT_ENABLE_EXTERNAL_BRIEFING_AI?:string;OPENAI_API_KEY?:string}
 ){
  if(!sameOriginMutation(request))return Response.json({error:'forbidden'},{status:403})
- const user={id:actorId}
- const {data:profile}=await supabase.from('profiles').select('role,approved').eq('id',user.id).single()
- const {data:effectiveRole}=await supabase.rpc('upt_current_effective_role')
- const role=effectiveRole||profile?.role
- if(!profile?.approved||!['admin','responsible_lead'].includes(role||''))return Response.json({error:'Geen toegang.'},{status:403})
+ const session=await supabase.rpc('upt_current_session_context')
+ if(session.error||!canImportBriefing(actorId,session.data))return Response.json({error:'Geen toegang.'},{status:403})
  let formData:FormData
  try{formData=await readBoundedFormData(request,MAX_FILE_SIZE+131072)}
  catch{return Response.json({error:'Ongeldig of te groot briefingbestand.'},{status:413})}

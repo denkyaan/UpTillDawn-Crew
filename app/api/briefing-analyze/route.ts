@@ -1,3 +1,4 @@
+import {canImportBriefing} from '@/lib/briefing-session'
 import { NextResponse } from 'next/server'
 import { createClient } from '@/lib/supabase/crew-server'
 import { validateUploadSecurity } from '@/lib/upload-security'
@@ -12,10 +13,8 @@ export async function POST(request:Request){
  const supabase=await createClient()
  const {data:{user}}=await supabase.auth.getUser()
  if(!user)return NextResponse.json({error:'Niet ingelogd.'},{status:401})
- const {data:profile}=await supabase.from('profiles').select('role,approved').eq('id',user.id).single()
- const {data:effectiveRole}=await supabase.rpc('upt_current_effective_role')
- const role=effectiveRole||profile?.role
- if(!profile?.approved||!['admin','responsible_lead'].includes(role||''))return NextResponse.json({error:'Geen toegang.'},{status:403})
+ const session=await supabase.rpc('upt_current_session_context')
+ if(session.error||!canImportBriefing(user.id,session.data))return NextResponse.json({error:'Geen toegang.'},{status:403})
  const formData=await request.formData();const file=formData.get('file')
  if(!(file instanceof File))return NextResponse.json({error:'Geen bestand ontvangen.'},{status:400})
  if(file.size<=0||file.size>MAX_FILE_SIZE)return NextResponse.json({error:'Bestand is leeg of groter dan 20 MB.'},{status:400})
