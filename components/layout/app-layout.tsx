@@ -8,7 +8,6 @@ import { AppSidebar } from "@/components/layout/sidebar"
 import { Topbar } from "@/components/layout/topbar"
 import { MobileBottomNav } from "@/components/layout/mobile-nav"
 import { FloatingChatButton } from "@/components/layout/floating-chat-button"
-import { QueueStatus } from "@/components/crew/queue-status"
 import { createClient } from "@/lib/supabase/crew-client"
 import {boundedQueries} from "@/lib/administration/bounded-queries"
 import { useAuth } from "@/lib/providers"
@@ -21,6 +20,7 @@ import { LANGUAGE_APPLIED_EVENT, activeUiLocale, type SupportedUiLocale } from "
 const PlatformAiAssistant = dynamic(() => import("@/components/admin/platform-ai-assistant").then(m => m.PlatformAiAssistant), {ssr:false})
 const AdministrationAiChat = dynamic(() => import("@/components/administration/administration-ai-chat").then(m => m.AdministrationAiChat), {ssr:false})
 const AdminContextBar = dynamic(() => import("@/components/admin/admin-context-bar").then(m => m.AdminContextBar), {ssr:false})
+const QueueStatus = dynamic(() => import("@/components/crew/queue-status").then(m => m.QueueStatus), {ssr:false})
 
 function CountBadge({ count }: { count: number }) {
   if (count < 1) return null
