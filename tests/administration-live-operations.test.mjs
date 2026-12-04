@@ -48,3 +48,13 @@ test('Office logistics actions remain scoped to Office with safe focus arguments
  const noWorkplace=operationsAlertHref('administration',{...alert,kind:'inventory-low',workplace_id:null,user_id:null})
  assert.ok(!new URL(noWorkplace,'https://uptilldawn.invalid').searchParams.has('workplace'))
 })
+
+test('all five Office routes cache the page before creating a suspended shared renderer',()=>{
+ for(const route of ['briefings','guestlist','incidents','workplaces','operations']){
+  const file='app/(app)/portals/administration/modules/'+route+'/page.tsx'
+  const source=clientSource(file)
+  assert.ok(source.includes('__originalView('+JSON.stringify(file+'#'+(route==='operations'?'AdministrationOperations':'AdministrationOperation'))),route)
+  assert.match(source,route==='operations'?/const searchParams = Promise\.resolve\(\(await requested\) \?\? \{\}\)/:/const searchParams = Promise\.resolve\(await requested\)/,route)
+  assert.match(source,/render: \(\) => __loadOriginalView\(/,route)
+ }
+})
