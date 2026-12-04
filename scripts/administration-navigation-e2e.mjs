@@ -58,6 +58,14 @@ try{
       // The subtab drawer intentionally closes after navigation. Reopen the
       // category to inspect the active subtab instead of waiting on a hidden
       // and unmounted link.
+      if(slug==='sales'){
+       await page.locator('[data-sales-report]').waitFor({state:'visible'})
+       assert.equal(new URL(page.url()).pathname,target,'Sales must stay inside Administration')
+       if(role.name==='Administration'){
+        assert.equal(await page.locator('[data-sales-scope="assigned"]').count(),1,'Administration Sales must show its scoped access')
+        assert.equal(await page.locator('[data-tour="price-lists"]').count(),0,'Administration Sales must not show Admin price-list controls')
+       }
+      }
       assert.equal(await page.locator(`[data-administration-category="${category}"]`).getAttribute('aria-pressed'),'true',slug+' lost its category')
       assert.equal(await page.locator(`[data-administration-category="${category}"]`).getAttribute('aria-expanded'),'false',slug+' drawer did not close after navigation')
       await page.locator(`[data-administration-category="${category}"]`).click()

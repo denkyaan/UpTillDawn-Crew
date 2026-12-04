@@ -26,7 +26,7 @@ test('unknown counts, missing pages and oversized scopes are not presented as co
 })
 
 test('sales page scopes database reads before pagination and never displays incomplete totals',()=>{
-  const page=read('app/(app)/sales/page.tsx')
+  const page=read('components/sales/sales-report.tsx')
   assert.match(page,/\.eq\('event_id',selected\.id\)/)
   assert.match(page,/firstQuery\.eq\('workplace_id',selectedWorkplaceId\)/)
   assert.match(page,/pageQuery\.eq\('workplace_id',selectedWorkplaceId\)/)

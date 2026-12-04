@@ -65,7 +65,7 @@ test('merch and token sales are transactional inventory movements with payment m
 })
 
 test('sales page is income-only per event with merch and token totals',async()=>{
-  const page=await read('app/(app)/sales/page.tsx')
+  const page=await read('components/sales/sales-report.tsx')
   assert.match(page,/Totale netto-inkomsten/)
   assert.match(page,/Merchandise-inkomsten/)
   assert.match(page,/Token- en kassaverkoop/)
@@ -123,7 +123,7 @@ test('admin main dashboard exposes the AI assistant',async()=>{
 
 test('bar counter merch and token workplaces expose translated price-list input and upload',async()=>{
   const [page,workplaces,translations,actions]=await Promise.all([
-    read('app/(app)/sales/page.tsx'),
+    read('components/sales/sales-report.tsx'),
     read('app/(app)/workplaces/page.tsx'),
     read('lib/ui-translation-catalog-app-extra.ts'),
     read('lib/actions/uptilldawn.ts'),

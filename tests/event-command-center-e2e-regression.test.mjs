@@ -75,7 +75,7 @@ test('briefing owns workplace checklists while inventory and workplaces keep sep
     read('app/(app)/briefings/page.tsx'),
     read('app/(app)/inventory/page.tsx'),
     read('app/(app)/workplaces/page.tsx'),
-    read('app/(app)/sales/page.tsx'),
+    read('components/sales/sales-report.tsx'),
   ])
   assert.match(briefing,/OperationalChecklistPanel/)
   assert.doesNotMatch(inventory,/OperationalChecklistPanel/)
