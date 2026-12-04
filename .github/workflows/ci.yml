@@ -473,15 +473,16 @@ jobs:
         run: node scripts/god-mode-maker-e2e.mjs
 
       - name: Run 15 concurrent authenticated browser bots
+        id: crew-browser
         # These tests mutate disposable fixtures. Never retry by silently
         # dropping the original Head, deputy, and Maker fixtures mid-job.
         # Individual browser navigations still retry transient transport errors.
         run: node scripts/15-bot-browser-test.mjs
 
-      # Run the higher-signal transactional gate first. A broken finance,
-      # ticketing or inventory workflow should fail before the expensive
-      # read-only cross-portal browser inventory.
+      # Administration uses its own disposable data. Collect independent
+      # failures even when the crew suite fails; all steps remain required.
       - name: Transactional administration workflow E2E
+        if: ${{ !cancelled() && steps.application.outcome == 'success' }}
         env:
           # Only this disposable local E2E step may synthesize a clean scanner
           # verdict after asserting pending originals remain inaccessible.
@@ -489,6 +490,8 @@ jobs:
         run: node scripts/administration-completion-e2e.mjs
 
       - name: Full authenticated Administration browser E2E
+        id: office-browser
+        if: ${{ !cancelled() && steps.application.outcome == 'success' }}
         run: node scripts/administration-full-browser-e2e.mjs
       - name: Peppol approval and XML export browser E2E
         if: ${{ !cancelled() && steps.application.outcome == 'success' }}
@@ -516,6 +519,7 @@ jobs:
           retention-days: 7
 
       - name: Verify authenticated E2E interaction inventory
+        if: ${{ !cancelled() && steps.office-browser.outcome == 'success' }}
         shell: bash
         run: |
           set -euo pipefail
@@ -564,6 +568,7 @@ jobs:
           retention-days: 14
 
       - name: Full application surface inventory gate
+        if: ${{ !cancelled() && steps.application.outcome == 'success' }}
         run: |
           set -euo pipefail
           node --input-type=module <<'NODE'
@@ -600,6 +605,7 @@ jobs:
           NODE
 
       - name: Verify browser action persistence
+        if: ${{ !cancelled() && steps.crew-browser.outcome == 'success' }}
         run: |
           set -euo pipefail
           count="$(psql "$BOT_DB_URL" -v ON_ERROR_STOP=1 -Atc "SELECT count(*) FROM public.event_availability ea JOIN public.profiles p ON p.id=ea.user_id WHERE ea.event_id='00000000-0000-4000-8000-00000000e2e1'::uuid AND p.full_name='E2E STAFF 03' AND ea.response='can' AND ea.setup_available=true AND ea.breakdown_available=true;")"
@@ -649,7 +655,7 @@ jobs:
   dispatch-production-deploy:
     name: Dispatch verified production release
     needs: build
-    if: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' }}
+    if: ${{ needs.build.result == 'success' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-latest
     permissions:
       actions: write

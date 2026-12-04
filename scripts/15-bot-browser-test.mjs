@@ -505,10 +505,11 @@ try {
         if (await persistedTask.locator('[data-action="task-confirm"]').count() !== 0) throw new Error('task confirmation did not persist')
 
         await page.goto(`${baseUrl}/inventory?event=00000000-0000-4000-8000-00000000e2e1&workplace=00000000-0000-4000-8000-00000000e2e2`, {waitUntil:'networkidle',timeout:45000})
-        const inventoryCard = page.locator('[data-app-shell-ready="true"] section[id="inventory-00000000-0000-4000-8000-00000000e2e2"] article').filter({hasText:'E2E Radio'})
+        const inventoryScope = page.locator('[data-app-shell-ready="true"] section[id="inventory-00000000-0000-4000-8000-00000000e2e2"]')
+        const inventoryCard = inventoryScope.locator('article').filter({hasText:'E2E Radio'})
         await requireVisible(page, inventoryCard, 'inventory lifecycle fixture missing')
-        // Staff may inspect inventory, but condition reporting remains Responsible-only.
-        if (await inventoryCard.locator('[data-action="inventory-condition-opening"]').count() !== 0) throw new Error('staff unexpectedly received responsible inventory mutation control')
+        // The condition forms are siblings of the item cards, not inside them.
+        if (await inventoryScope.locator('[data-action^="inventory-condition-"]').count() !== 0) throw new Error('staff unexpectedly received responsible inventory mutation control')
 
         await page.goto(`${baseUrl}/chat?event=00000000-0000-4000-8000-00000000e2e1`, {waitUntil:'networkidle',timeout:45000})
         const chatInput = page.locator('textarea[placeholder]').last()
@@ -820,50 +821,75 @@ try {
       }
     }finally{await staffOps.context.close()}
 
-    // Responsible inventory opening + closing mutations.
-    const respInv=await loginLifecycle('responsible',1)
+    // Responsible inventory mutations and chat uploads have no shared write
+    // dependency. Collect failures from both on the same disposable fixture.
     try{
-      await respInv.page.goto(`${baseUrl}/inventory?event=00000000-0000-4000-8000-00000000e2e1&workplace=00000000-0000-4000-8000-00000000e2e2`,{waitUntil:'networkidle',timeout:45000})
-      for(const phase of ['opening','closing']){
-        const details=respInv.page.locator('details').filter({has:respInv.page.locator(`[data-action="inventory-condition-${phase}"]`)}).first()
-        if(await details.count()!==1)throw new Error(`Responsible inventory ${phase} section missing`)
-        await details.locator('summary').click()
-        const button=details.locator(`[data-action="inventory-condition-${phase}"]`).first()
-        const form=button.locator('xpath=ancestor::form[1]')
-        const condition=form.locator('select[name="condition"]')
-        await condition.waitFor({state:'visible',timeout:10000})
-        if(await condition.isDisabled())throw new Error(`Responsible inventory ${phase} control unexpectedly disabled`)
-        await condition.selectOption(phase==='opening'?'missing':'damaged')
-        await form.locator('input[name="quantity"]').fill('1')
-        await form.locator('input[name="notes"]').fill(`E2E ${phase} condition`)
-        const [conditionResponse] = await Promise.all([
-          respInv.page.waitForResponse(
-            r => r.request().method()==='POST' && r.url().includes('/inventory'),
-            {timeout:30000},
-          ),
-          button.click(),
-        ])
-        if (!conditionResponse.ok()) throw new Error(`Responsible inventory ${phase} submission failed HTTP ${conditionResponse.status()}`)
-        await respInv.page.waitForLoadState('networkidle',{timeout:45000}).catch(()=>{})
-        // A Server Action refresh replaces the rendered inventory tree. Re-open the
-        // closing section on the refreshed DOM instead of continuing on stale locators.
-        if (phase==='opening') {
-          await reloadWithTransientRetry(respInv.page,{waitUntil:'networkidle',timeout:45000})
+      const respInv=await loginLifecycle('responsible',1)
+      try{
+        const page=respInv.page
+        await gotoWithTransientRetry(page,`${baseUrl}/inventory?event=00000000-0000-4000-8000-00000000e2e1&workplace=00000000-0000-4000-8000-00000000e2e2`)
+        const section=page.locator('[data-app-shell-ready="true"] section[id="inventory-00000000-0000-4000-8000-00000000e2e2"]')
+        const itemId='00000000-0000-4000-8000-00000000e2e8'
+        for(const [phase,conditionValue,label] of [['opening','missing','OPSTART'],['closing','damaged','SLUITING']]){
+          const formSelector=`form:has(input[name="item_id"][value="${itemId}"]):has(input[name="phase"][value="${phase}"])`
+          const details=section.locator('details').filter({has:page.locator(formSelector)})
+          const summary=details.locator('summary')
+          await requireVisible(page,summary,`Responsible inventory ${phase} section missing`)
+          await summary.click()
+          const form=details.locator(formSelector)
+          const condition=form.locator('select[name="condition"]')
+          await requireVisible(page,condition,`Responsible inventory ${phase} form did not open`)
+          if(await condition.isDisabled())throw new Error(`Responsible inventory ${phase} control unexpectedly disabled`)
+          const notes=`E2E ${phase} condition`
+          await condition.selectOption(conditionValue)
+          await form.locator('input[name="quantity"]').fill('1')
+          await form.locator('input[name="notes"]').fill(notes)
+          const [response]=await Promise.all([
+            page.waitForResponse(r=>r.request().method()==='POST'&&new URL(r.url()).pathname==='/inventory',{timeout:30000}),
+            form.locator(`[data-action="inventory-condition-${phase}"]`).click(),
+          ])
+          if(!response.ok())throw new Error(`Responsible inventory ${phase} submission failed HTTP ${response.status()}`)
+          // A successful HTTP status alone does not prove a Server Action
+          // persisted. Check the exact item, phase, actor, and movement.
+          const persisted=await lifecycleAdmin.from('inventory_movements').select('id')
+            .eq('item_id',itemId).eq('actor_id',responsibleProfile.data.id).eq('movement_type',conditionValue)
+            .eq('quantity',1).eq('notes',`${label} · ${notes}`).single()
+          if(persisted.error||!persisted.data)throw new Error(`Responsible inventory ${phase} movement did not persist`)
+          if(phase==='opening')await reloadWithTransientRetry(page)
         }
-      }
-    }finally{await respInv.context.close()}
+        console.log('PASS Responsible opening and closing inventory movements persisted')
+      }finally{await respInv.context.close()}
+    }catch(error){failures.push(`responsible-inventory: ${error instanceof Error?error.message:String(error)}`)}
 
-    // Chat attachment path: select a real file and send it through the production queue.
-    const staffChat=await loginLifecycle('staff',2)
+    // Test the real attachment queue without releasing the media quarantine.
     try{
-      await staffChat.page.goto(`${baseUrl}/chat?event=00000000-0000-4000-8000-00000000e2e1`,{waitUntil:'networkidle',timeout:45000})
-      const fileInput=staffChat.page.locator('input[type="file"]').last()
-      await fileInput.setInputFiles({name:'e2e-lifecycle.txt',mimeType:'text/plain',buffer:Buffer.from('UpTillDawn E2E lifecycle attachment')})
-      const sendFile=staffChat.page.locator('[data-action="chat-send"]')
-      if(await sendFile.count()!==1)throw new Error('chat attachment send action missing')
-      await sendFile.click()
-      await staffChat.page.waitForTimeout(1800)
-    }finally{await staffChat.context.close()}
+      const staffChat=await loginLifecycle('staff',2)
+      try{
+        const page=staffChat.page
+        await gotoWithTransientRetry(page,`${baseUrl}/chat?event=00000000-0000-4000-8000-00000000e2e1`)
+        const shell=page.locator('[data-app-shell-ready="true"] #app-scroll')
+        const send=shell.locator('button[data-action="chat-send"]:visible')
+        await requireVisible(page,send,'chat attachment send action missing')
+        const caption='E2E lifecycle chat attachment'
+        await shell.locator('textarea[placeholder]:visible').last().fill(caption)
+        await shell.locator('input[type="file"]').last().setInputFiles({name:'e2e-lifecycle.txt',mimeType:'text/plain',buffer:Buffer.from('UpTillDawn E2E lifecycle attachment')})
+        const [response]=await Promise.all([
+          page.waitForResponse(r=>r.request().method()==='POST'&&new URL(r.url()).pathname.endsWith('/rpc/upt_send_chat_photo_message_operation_v2'),{timeout:30000}),
+          send.click(),
+        ])
+        if(!response.ok())throw new Error(`chat attachment could not be saved: HTTP ${response.status()}`)
+        const messageId=await response.json()
+        const channel=await lifecycleAdmin.from('chat_channels').select('id').eq('event_id','00000000-0000-4000-8000-00000000e2e1').eq('kind','event').single()
+        if(channel.error||!channel.data?.id)throw new Error('test event chat channel missing')
+        const message=await lifecycleAdmin.from('messages').select('id')
+          .eq('id',messageId).eq('sender_id',bot03Profile.data.id).eq('channel_id',channel.data.id).eq('body',caption).single()
+        if(message.error||!message.data)throw new Error('chat attachment message did not persist')
+        const attachment=await lifecycleAdmin.from('message_attachments').select('storage_path')
+          .eq('message_id',message.data.id).eq('mime_type','text/plain').single()
+        if(attachment.error||!attachment.data?.storage_path)throw new Error('chat attachment record did not persist')
+        console.log('PASS chat attachment queued and persisted without releasing media quarantine')
+      }finally{await staffChat.context.close()}
+    }catch(error){failures.push(`chat-attachment: ${error instanceof Error?error.message:String(error)}`)}
 
     // Negative permission: Staff must never receive Admin event-management controls.
     const staffDenied=await loginLifecycle('staff',2)
@@ -907,10 +933,10 @@ try {
 const retainedChat=await loginLifecycle('staff',2)
     try{
       await retainedChat.page.goto(`${baseUrl}/chat?event=00000000-0000-4000-8000-00000000e2e1`,{waitUntil:'networkidle',timeout:45000})
-      if(!(await retainedChat.page.getByText('E2E lifecycle chat message',{exact:true}).isVisible()))throw new Error('assigned Staff lost event chat immediately after event closure')
+      await requireVisible(retainedChat.page,retainedChat.page.locator('[data-app-shell-ready="true"] article').getByText('E2E lifecycle chat message',{exact:true}),'assigned Staff lost event chat immediately after event closure')
     }finally{await retainedChat.context.close()}
 
-    console.log('PASS full combined lifecycle: tasks + inventory + chat/upload + incidents + closure/chat retention + negative Staff permissions')
+    if(!failures.length)console.log('PASS full combined lifecycle: tasks + inventory + chat/upload + incidents + closure/chat retention + negative Staff permissions')
   }catch(error){
     failures.push(`cross-role-lifecycle: ${error instanceof Error?error.message:String(error)}`)
   }
