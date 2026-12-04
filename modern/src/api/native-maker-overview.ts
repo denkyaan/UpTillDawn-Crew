@@ -2,7 +2,7 @@
 // stays untouched; this candidate authenticates using both signed QA SSR and
 // private Maker session before accessing GitHub or Management APIs.
 import type {SupabaseClient} from "@supabase/supabase-js"
-import {makerGithubRead,makerBoundedJson} from "./native-maker-studio-reads.ts"
+import {makerPublicRepositoryReader,makerBoundedJson} from "./native-maker-studio-reads.ts"
 
 type Db=Pick<SupabaseClient,"rpc">
 type Target="main"|"production"
@@ -28,8 +28,8 @@ function summary(run:Run|null,currentSha:string|null){
   sha:run.head_sha,createdAt:run.created_at
  }:null
 }
-async function loadRuns(filename:string,key?:string):Promise<Run[]>{
- const data=await makerGithubRead("/actions/workflows/"+filename+"/runs?branch=main&per_page=40",key)
+async function loadRuns(filename:string,github:ReturnType<typeof makerPublicRepositoryReader>):Promise<Run[]>{
+ const data=await github.read("/actions/workflows/"+filename+"/runs?branch=main&per_page=40")
  const runs=(data as {workflow_runs?:unknown})?.workflow_runs
  if(!Array.isArray(runs))throw Error("bad_github_runs")
  return runs as Run[]
@@ -95,10 +95,11 @@ export async function nativeMakerOverviewResponse(
  const credential=credResult&&!credResult.error&&typeof credResult.data==="string"&&credResult.data?credResult.data:undefined
  const dbCredential=dbResult&&!dbResult.error&&typeof dbResult.data==="string"&&dbResult.data?dbResult.data:undefined
  const config=workflows[target]
+ const github=makerPublicRepositoryReader(credential)
  const [headResult,ciResult,deployResult,reportResult,schemaResult]=await Promise.allSettled([
-  makerGithubRead("/git/ref/heads/main",credential),
-  loadRuns(config.ci,credential),
-  loadRuns(config.deploy,credential),
+  github.read("/git/ref/heads/main"),
+  loadRuns(config.ci,github),
+  loadRuns(config.deploy,github),
   target==="main"?db.rpc("upt_god_error_reports",{p_token:token,p_limit:100}):
    dbCredential?prodErrors(dbCredential):Promise.resolve(null),
   target==="production"&&dbCredential?prodSchema(dbCredential):Promise.resolve(null)
@@ -127,7 +128,7 @@ export async function nativeMakerOverviewResponse(
  }
  return Response.json({
   repository,branch:"main",environment:target,
-  githubConnected:Boolean(credential),databaseConnected:Boolean(dbCredential),
+  githubConnected:Boolean(credential)&&!github.degraded,databaseConnected:Boolean(dbCredential),
   githubAvailable:mainHead!==null,head:relevantHead,mainHead,
   deployedSha:target==="main"?lastSuccessfulDeploy?.head_sha||null:null,
   productionReleaseShaVerified:false,

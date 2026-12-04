@@ -22,14 +22,16 @@ const words={
  de:['Tippen zum Hinzufügen. Halten oder Minus drücken, um eins zu entfernen.','Keine Produkte in diesem Menü.','Ausverkauft','Abbrechen','Abrechnen','Bon','Bons','Bestellung nicht verbucht. Erneut versuchen.','Barkasse','Abgerechnet','Gesamt','Weiter'],
 } as const
 
-function Tile({product,count,disabled,change,soldOut,price,helpId}:{
- product:RegisterTile; count:number; disabled:boolean; change:(delta:number)=>void; soldOut:string; price:string;helpId:string
+const quantityLabels={nl:'Aantal',en:'Quantity',fr:'Quantité',de:'Menge'} as const
+
+function Tile({product,count,disabled,change,soldOut,price,helpId,quantityLabel}:{
+ product:RegisterTile; count:number; disabled:boolean; change:(delta:number)=>void; soldOut:string; price:string;helpId:string;quantityLabel:string
 }){
  const press=useRef<BarTilePress|null>(null)
  const skipClick=useRef(false)
  const unavailable=product.available<1
  return <button type="button" className={styles.tile} data-selected={count>0} disabled={disabled||(!count&&unavailable)}
-  aria-label={`${product.name}, ${unavailable?soldOut:price}, ×${count}`} aria-describedby={helpId}
+  aria-label={[product.name,unavailable?soldOut:price,quantityLabel+': '+count].join(', ')} aria-describedby={helpId}
   onPointerDown={event=>{
    if(!event.isPrimary||event.button!==0)return
    skipClick.current=false
@@ -167,7 +169,7 @@ function TileRegister(props:RegisterProps){
   <p id={helpId} className={styles.help}>{help}</p>
   {visible.length?<div className={styles.grid}>{visible.map(product=><Tile key={product.id}
    product={product} count={basket.get(product.id)??0} disabled={pending}
-   change={delta=>change(product,delta)} price={price(product.price)} soldOut={soldOut} helpId={helpId}/>)}</div>:
+   change={delta=>change(product,delta)} price={price(product.price)} soldOut={soldOut} helpId={helpId} quantityLabel={quantityLabels[locale]}/>)}</div>:
    <p>{empty}</p>}
   <footer className={styles.actions}>
    {failed&&<p role="alert">{error}</p>}

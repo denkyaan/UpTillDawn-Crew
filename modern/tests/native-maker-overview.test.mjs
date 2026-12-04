@@ -140,3 +140,26 @@ test("Anonymous Hono overview never forwards to legacy Main",async()=>{
  assert.equal(r.status,401)
  assert.equal(proxied,0)
 })
+
+test("independent public overview reads recover concurrently from a denied token",async()=>{
+ const f=fixture({ghKey:"rejected-main-token"})
+ const {fake}=fakeGithubCalls()
+ const original=globalThis.fetch; const rejected=[]
+ globalThis.fetch=async (url,opts)=>{
+  if(opts.headers.Authorization){
+   rejected.push(String(url))
+   return Response.json({message:"Bad credentials"},{status:401})
+  }
+  return fake(url,opts)
+ }
+ try{
+  const response=await get(f)
+  assert.equal(response.status,200)
+  const body=await response.json()
+  assert.equal(body.mainHead,head)
+  assert.equal(body.ci.current,true)
+  assert.equal(body.deploy.current,true)
+  assert.equal(body.githubConnected,false)
+  assert.equal(rejected.length,3)
+ }finally{globalThis.fetch=original}
+})
