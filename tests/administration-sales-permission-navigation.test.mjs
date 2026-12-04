@@ -26,3 +26,11 @@ test('Administration Sales renders only scoped sales and does not grant Admin co
  assert.match(report,/\{isAdmin&&selected&&<PlatformAiAssistant/)
  assert.doesNotMatch(report,/service.role|createAdminClient/i)
 })
+
+test('the authoritative Main bundle adapts only the reviewed Sales report readiness read',()=>{
+ const source=read('modern/tooling/main-source.mjs')
+ assert.match(source,/browserSafeServerModules=new Set\(\[[^\]]*'components\/sales\/sales-report\.tsx'/)
+ assert.ok(source.includes("const workspace=file==='components/sales/sales-report.tsx'?f.createStringLiteral('sales')"))
+ assert.match(source,/Private server module blocked from candidate/)
+ assert.match(source,/Private environment variable blocked/)
+})

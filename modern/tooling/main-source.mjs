@@ -42,7 +42,7 @@ const adapters={
 }
 // These modules contain only ordinary signed-user/RLS reads and pure validation.
 // Every other server-only import fails the build instead of entering a browser.
-const browserSafeServerModules=new Set(['lib/administration/page-access.ts','lib/administration/access.ts','lib/administration/integration-management-access.ts','lib/administration/peppol-server.ts'])
+const browserSafeServerModules=new Set(['lib/administration/page-access.ts','lib/administration/access.ts','lib/administration/integration-management-access.ts','lib/administration/peppol-server.ts','components/sales/sales-report.tsx'])
 function target(spec,file){
  if(adapters[spec])return resolve(root,'modern',adapters[spec])
  if(spec.startsWith('@/')||spec.startsWith('.')){
@@ -74,7 +74,7 @@ export function clientSource(file){
    if(ts.isCallExpression(node)&&node.expression.kind===ts.SyntaxKind.ImportKeyword&&ts.isStringLiteral(node.arguments[0]))return f.updateCallExpression(node,node.expression,node.typeArguments,[f.createStringLiteral(target(node.arguments[0].text,file)),...node.arguments.slice(1)])
    if(ts.isCallExpression(node)&&ts.isIdentifier(node.expression)&&node.expression.text==='externalServicesReadiness'&&node.arguments[0]?.getText(ast)==='process.env'){
     usesRead=true
-    const workspace=file==='app/(app)/sales/page.tsx'?f.createStringLiteral('sales'):file==='app/(app)/portals/administration/modules/[slug]/page.tsx'?f.createIdentifier('slug'):null
+    const workspace=file==='components/sales/sales-report.tsx'?f.createStringLiteral('sales'):file==='app/(app)/portals/administration/modules/[slug]/page.tsx'?f.createIdentifier('slug'):null
     if(!workspace)throw Error('Unreviewed integration readiness context: '+file)
     return f.createAwaitExpression(f.createCallExpression(f.createIdentifier('__originalRead'),undefined,[f.createStringLiteral('external-services'),f.createArrayLiteralExpression([workspace])]))
    }
