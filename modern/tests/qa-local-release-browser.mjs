@@ -267,9 +267,8 @@ async function compare(a,b,path,meta,attempt=0){
   const ra=await limit('SOURCE_NAVIGATION',()=>a.goto(source+path,{waitUntil:'domcontentloaded',timeout:15000}),16000)
   if(!ra||ra.status()>=400)throw Error('SOURCE_HTTP_'+ra?.status())
   phase='source-ready'
-  // The legacy Sales component can navigate via the root spinner before
-  // restoring the signed Administration workspace. Wait for the known exact
-  // destination, not any successful page at the intermediate URL.
+  // A known route alias must settle at its reviewed destination. Direct
+  // Administration Sales now stays on its own scoped report route.
   const alias=exactAliases[path]??(extendedStatic?expectedExtraStaticAlias(meta.role,meta.kind,path):undefined)
   if(alias)await limit('SOURCE_ALIAS_REDIRECT',()=>a.waitForURL(u=>u.pathname===alias,{timeout:8000}),9000)
   await ready(a,meta.language)
@@ -282,6 +281,13 @@ async function compare(a,b,path,meta,attempt=0){
   if(finalPath!==path)await limit('CANDIDATE_REDIRECT',()=>b.waitForURL(u=>u.pathname===finalPath,{timeout:8000}),9000)
   phase='candidate-ready'
   await ready(b,meta.language)
+  if(meta.role==='administration'&&path==='/portals/administration/sales'){
+   // An identical empty shell or silent redirect is not a valid match.
+   await limit('ADMINISTRATION_SALES_CONTENT',()=>Promise.all([a,b].flatMap(page=>[
+    page.locator('[data-sales-report]:visible').waitFor({state:'visible'}),
+    page.locator('[data-sales-scope="assigned"]:visible').waitFor({state:'visible'}),
+   ])),9000)
+  }
   phase='comparison'
   let expected=await view(a),actual=await view(b),deadline=Date.now()+10000
   while(JSON.stringify(expected)!==JSON.stringify(actual)&&Date.now()<deadline){

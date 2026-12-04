@@ -25,7 +25,6 @@ export const extraStaticAliases={
  '/admin/release':'/admin',
  '/portals/administration/contacts':'/portals/administration/counterparties',
  '/portals/administration/modules/contacts':'/portals/administration/counterparties',
- '/portals/administration/sales':'/portals/administration',
  '/portals/roles':'/personnel'
 }
 export const uncoveredDynamicProtectedRoutes=[
