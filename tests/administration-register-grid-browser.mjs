@@ -3,14 +3,17 @@ import {createServer} from 'node:http'
 import {build} from 'esbuild'
 import {chromium} from 'playwright'
 
-const mode={bar:'bar',merch:'merch'}
-const stock={bar:['Cola','Water','Limonade'],merch:['T-shirt','Hoodie']}
+const mode={bar:'bar',merch:'merch',prebar:'bar'}
+const stock={bar:['Cola','Water','Limonade'],merch:['T-shirt','Hoodie'],prebar:['Oefenartikel']}
 const rows={bar:[
  {id:'cola',name:'Cola',menu:'softs',price:2,inventoryItemId:'bar-0'},
  {id:'water',name:'Water',menu:'softs',price:1,inventoryItemId:'bar-1'},
-],merch:[{id:'shirt',name:'T-shirt',menu:'t-shirts',price:2000,inventoryItemId:'merch-0'}]}
+],merch:[{id:'shirt',name:'T-shirt',menu:'t-shirts',price:2000,inventoryItemId:'merch-0'}],prebar:[]}
 const photos={}
 const writes=[]
+let assignment=null,stockReady=false
+const layoutWrites=[]
+const layoutReads=[]
 const fixture={
  name:'register-signed-fixture',
  setup(b){
@@ -36,10 +39,29 @@ const server=createServer(async(req,res)=>{
   for await(const chunk of req)body+=chunk
   const p=JSON.parse(body),workplace=p.p_workplace,station=mode[workplace]
   const reply=(data,error=null)=>{res.setHeader('content-type','application/json');res.end(JSON.stringify({data,error}))}
+  if(name==='upt_register_layout_library_list')return reply(p.p_station==='bar'?
+   [{id:'default-bar',name:'Weekendbar',isDefault:true},{id:'other-bar',name:'Zomerkassa',isDefault:false}]:[])
   if(p.p_event!=='test-event')return reply(null,'forbidden')
+  if(name==='upt_register_layout_event_assign'){
+   layoutWrites.push(p)
+   if(rows[workplace].length)return reply(null,'not-empty')
+   assignment={id:p.p_layout,name:p.p_layout==='other-bar'?'Zomerkassa':'Weekendbar',state:'pending',pending:[
+    {name:'Frisdrank',stockName:'Cola',state:'pending'},{name:'Flesje',stockName:'Water',state:'ambiguous'},
+   ]}
+   return reply(assignment)
+  }
+  if(name==='upt_register_layout_event_status'){
+   layoutReads.push(workplace)
+   if(workplace!=='prebar')return reply(null)
+   if(stockReady&&assignment?.state==='pending'){
+    assignment={...assignment,state:'copied',pending:[]}
+    rows.prebar=[{id:'copied',name:'Frisdrank',menu:'softs',price:2,inventoryItemId:'prebar-1'}]
+   }
+   return reply(assignment)
+  }
   if(name==='upt_own_register_admin_snapshot')return reply({
    mode:'own',station,canConfigure:false,canArchive:true,canEdit:true,hasDefault:false,
-   workplaces:[{id:'bar',name:'Bar'},{id:'merch',name:'Merch'}],
+   workplaces:[{id:'bar',name:'Bar'},{id:'merch',name:'Merch'},{id:'prebar',name:'Opstartbar'}],
    stock:(stock[workplace]??[]).map((name,i)=>({id:workplace+'-'+i,name})),
    tiles:(rows[workplace]??[]).map(t=>({color:null,description:'',...t,hasPhoto:Boolean(photos[t.id])})),
   })
@@ -125,5 +147,32 @@ try{
  await first.waitFor()
  assert.deepEqual(await mobileGrid.locator('button[data-selected]').evaluateAll(nodes=>nodes.map(b=>b.getAttribute('aria-label'))),['Water','Cola rood','Limonade'])
  assert.deepEqual(writes,['upt_own_register_admin_save_tile','upt_own_register_admin_save_tile','upt_own_register_admin_save_tile','upt_own_register_reorder'])
- console.log('Actual Administration editor component: desktop edit/photo/colour and Bar/Merch add; mobile long-press reorder and reload; no checkout, signed RPC fixture only.')
+ await desktop.getByLabel('Werkplek',{exact:true}).selectOption('prebar')
+ const picker=desktop.locator('[data-event-layout-picker]')
+ const layouts=picker.getByLabel('Kies een indeling')
+ await layouts.waitFor()
+ assert.equal(await layouts.inputValue(),'default-bar')
+ assert.equal(await picker.getByRole('link').getAttribute('href'),'/portals/administration/sales?tab=register&scope=template')
+ assert.deepEqual(layoutWrites,[])
+ await layouts.selectOption('other-bar')
+ await picker.getByRole('button',{name:'Indeling toepassen'}).click()
+ await picker.getByText('Wacht op voorraad.',{exact:false}).waitFor()
+ assert.deepEqual(layoutWrites,[{p_event:'test-event',p_workplace:'prebar',p_station:'bar',p_layout:'other-bar'}])
+ assert.equal(await picker.getByText(/Zomerkassa/).isVisible(),true)
+ assert.equal(await picker.getByText('Frisdrank → Cola · Voorraad ontbreekt').isVisible(),true)
+ assert.equal(await picker.getByText('Flesje → Water · Meerdere mogelijke artikelen').isVisible(),true)
+ await grid.getByRole('button',{name:'Tegel toevoegen',exact:true}).click()
+ await desktop.getByLabel('Naam',{exact:true}).fill('Mijn onbewaarde tegel')
+ stockReady=true
+ const reads=layoutReads.length
+ await desktop.evaluate(()=>window.dispatchEvent(new Event('focus')))
+ await picker.getByText('Indeling gekopieerd naar deze kassa.',{exact:false}).waitFor()
+ await grid.getByRole('button',{name:'Frisdrank',exact:true}).waitFor()
+ assert.equal(await desktop.getByLabel('Naam',{exact:true}).inputValue(),'Mijn onbewaarde tegel')
+ assert.equal(layoutReads.length,reads+1)
+ await desktop.evaluate(()=>window.dispatchEvent(new Event('focus')))
+ assert.equal(await picker.getByRole('button',{name:'Indeling toepassen'}).count(),0)
+ assert.equal(layoutReads.length,reads+1)
+
+ console.log('Actual Administration editor component: desktop edit/photo/colour and Bar/Merch add; mobile long-press reorder, pending-to-copied named layout with focus refresh preserving active tile draft; no checkout, signed RPC fixture only.')
 }finally{await browser?.close();await new Promise(resolve=>server.close(resolve))}

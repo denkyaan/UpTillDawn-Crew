@@ -94,21 +94,20 @@ async function providerResponse(url:string){
 export async function nativeGeoapifyAutocompleteResponse(
  db:SupabaseClient,request:Request,keySource:string|(()=>Promise<string>)
 ):Promise<Response>{
- // Signed profile approval and the original per-user SQL rate limiter run
- // before we inspect or serve any provider query.
+ // Validate approved identity and input before calling the per-user limiter or provider.
  const {data:approved,error:approvalError}=await db.rpc("upt_is_approved")
  if(approvalError||approved!==true)return forbidden()
- const {data:rate,error:rateError}=await db.rpc("upt_geoapify_rate_limit")
- if(rateError)return result({error:"Locatiezoeker tijdelijk niet beschikbaar."},503)
- const throttle=rate as {allowed?:boolean;retry_after?:number}|null
- if(throttle?.allowed!==true)return result({
-  error:"Te veel locatiezoekopdrachten. Probeer over enkele seconden opnieuw."
- },429,{"Retry-After":String(Math.max(1,Number(throttle?.retry_after)||60))})
  const u=new URL(request.url)
  const query=(u.searchParams.get("q")||"").trim()
  const lang=(u.searchParams.get("lang")||"nl").slice(0,2).toLowerCase()
  if(query.length<2)return result({results:[]})
  if(query.length>200)return result({error:"Zoekopdracht is te lang."},400)
+ const {data:rate,error:rateError}=await db.rpc("upt_geoapify_rate_limit")
+ if(rateError||!rate)return result({error:"Locatiezoeker tijdelijk niet beschikbaar."},503)
+ const throttle=rate as {allowed?:boolean;retry_after?:number}|null
+ if(throttle?.allowed!==true)return result({
+  error:"Te veel locatiezoekopdrachten. Probeer over enkele seconden opnieuw."
+ },429,{"Retry-After":String(Math.max(1,Number(throttle?.retry_after)||60))})
  let key:string
  try{key=typeof keySource==="string"?keySource:await keySource()}
  catch{return result({error:"Locatiezoeker tijdelijk niet beschikbaar."},503)}

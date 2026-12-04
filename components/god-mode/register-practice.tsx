@@ -104,7 +104,7 @@ export function RegisterPractice({locale,backLabel}:{locale:Locale;backLabel:str
    {active&&<button type="button" className={button} aria-pressed={panel==='merch'} onClick={()=>setPanel('merch')}>{merch}</button>}
    <button type="button" className={button} aria-pressed={panel==='admin'} onClick={()=>setPanel('admin')}>{admin}</button>
   </nav>
-  {active&&panel==='bar'&&<PaperBarRegister key={version} locale={locale} products={forBar} recordOrder={async order=>buy('bar',order.lines,order.collected)}/>}
+  {active&&panel==='bar'&&<PaperBarRegister key={version} cupPractice locale={locale} products={forBar} recordOrder={async order=>buy('bar',order.lines,order.collected)}/>}
   {active&&panel==='merch'&&<MerchTileRegister key={version} locale={locale} products={forMerch} recordOrder={async order=>buy('merch',order.lines,order.totalCents,order.tender)}/>}
   {panel==='admin'&&<RegisterCatalogEditor locale={locale} tiles={tiles.map(tile=>({...tile,imageSrc:images[tile.id]}))} inventory={inventory} saveTile={save}
    archiveTile={async id=>{setTiles(previous=>previous.filter(tile=>tile.id!==id));return true}}

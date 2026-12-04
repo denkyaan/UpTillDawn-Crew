@@ -200,3 +200,67 @@ test("every source & SQL POST is denied before authentication or legacy Next wor
  }
  assert.equal(proxy,0)
 })
+
+test("publish requires exact comparison evidence, and write-side token failure never retries anonymously",async()=>{
+ const fake=fixture();const original=globalThis.fetch;const seen=[]
+ try{
+  for(const behind_by of [undefined,-1,1,"0"]){
+   seen.length=0
+   globalThis.fetch=async (url,options)=>{
+    const path=new URL(String(url)).pathname
+    seen.push(options)
+    if(path.endsWith("/pulls/449"))return Response.json({
+     state:"open",head:{ref:"god-mode/preview",sha:a,repo:{full_name:"denkyaan/UpTillDawn-Crew"}},
+     base:{ref:"main"}
+    })
+    if(path.endsWith("/fast-change-validation.yml/runs"))return Response.json({
+     workflow_runs:[{id:1,head_branch:"god-mode/preview",head_sha:a,event:"pull_request",status:"completed",conclusion:"success"}]
+    })
+    if(path.includes("/compare/"))return Response.json({behind_by})
+    throw Error("Unexpected request")
+   }
+   assert.equal((await source(fake,{action:"publish",number:449,sha:a})).status,409)
+   assert.equal(seen.length,3)
+   assert.ok(seen.every(call=>!call.method||call.method==="GET"))
+  }
+  for(const status of [401,403,429]){
+   seen.length=0
+   globalThis.fetch=async (url,options)=>{
+    seen.push(options)
+    return Response.json({message:"private provider response"},{status})
+   }
+   const result=await source(fake,{action:"publish",number:449,sha:a})
+   assert.equal(result.status,status===401?403:status)
+   assert.equal(seen.length,1)
+   assert.match(seen[0].headers.Authorization,/^Bearer /)
+   assert.doesNotMatch(await result.text(),/private provider response/)
+  }
+ }finally{globalThis.fetch=original}
+})
+
+test("validated Maker Main publish reaches the exact synthetic merge only for the compared SHA",async()=>{
+ const f=fixture();const original=globalThis.fetch;const seen=[]
+ globalThis.fetch=async (url,options)=>{
+  const path=new URL(String(url)).pathname
+  seen.push([path,options])
+  if(path.endsWith("/pulls/449"))return Response.json({
+   state:"open",head:{ref:"god-mode/preview",sha:a,repo:{full_name:"denkyaan/UpTillDawn-Crew"}},
+   base:{ref:"main"}
+  })
+  if(path.endsWith("/fast-change-validation.yml/runs"))return Response.json({
+   workflow_runs:[{id:1,head_branch:"god-mode/preview",head_sha:a,event:"pull_request",status:"completed",conclusion:"success"}]
+  })
+  if(path.endsWith("/compare/main..."+a))return Response.json({behind_by:0})
+  if(path.endsWith("/pulls/449/merge"))return Response.json({merged:true,sha:b})
+  throw Error("Unexpected request")
+ }
+ try{
+  const result=await source(f,{action:"publish",number:449,sha:a})
+  assert.equal(result.status,200)
+  assert.equal((await result.json()).sha,b)
+  assert.equal(seen.length,4)
+  assert.ok(seen.every(([,options])=>options.headers.Authorization.startsWith("Bearer ")))
+  assert.equal(seen[3][1].method,"PUT")
+  assert.deepEqual(JSON.parse(seen[3][1].body),{sha:a,merge_method:"squash"})
+ }finally{globalThis.fetch=original}
+})

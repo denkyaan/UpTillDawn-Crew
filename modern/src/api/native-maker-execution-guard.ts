@@ -2,6 +2,7 @@
 // are not modified. Each route also has the outer signed SSR guard in Hono.
 import {parseCookieHeader} from "@supabase/ssr"
 import type {SupabaseClient} from "@supabase/supabase-js"
+import {GodGitHubError} from "../../../lib/god-github-read.ts"
 import {readStrictJson} from "../../../lib/strict-json-body.ts"
 
 const QA_DB="https://npbjrtiolqperdgljnhi.supabase.co"
@@ -12,7 +13,7 @@ export class MakerExecutionError extends Error{
  constructor(message:string,status=400){super(message);this.status=status}
 }
 export function makerError(error:unknown){
- if(error instanceof MakerExecutionError)return makerJson({error:error.message},error.status)
+ if(error instanceof MakerExecutionError || error instanceof GodGitHubError)return makerJson({error:error.message},error.status)
  return makerJson({error:"De actie kon niet worden voltooid. Vernieuw de status voordat je opnieuw opslaat."},503)
 }
 export async function makerAuthorization(

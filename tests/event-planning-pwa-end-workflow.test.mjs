@@ -17,7 +17,7 @@ test('event planning keeps Facebook import location suggestions and three-day se
  assert.match(fb,/humanizeAppError\(error\)/)
  assert.match(address,/\/api\/geocode\/autocomplete/)
  assert.match(address,/role="combobox"/)
- assert.match(address,/humanizeAppError\(fetchError\)/)
+ assert.match(address,/setError\(true\)/);assert.match(address,/labels\.unavailable/);assert.match(address,/controller\.signal\.aborted/)
  assert.match(actions,/shiftKind=z\.enum\(\['event','setup','breakdown'\]\)/)
  assert.match(migration,/v_event_start-interval '3 days'/)
  assert.match(migration,/v_event_end\+interval '3 days'/)

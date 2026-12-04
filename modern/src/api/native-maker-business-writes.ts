@@ -1,3 +1,4 @@
+import {GodGitHubError} from "../../../lib/god-github-read.ts"
 import {inspectMainPublications} from '../../../lib/main-publication-evidence.ts'
 // Original Maker Studio mutations, separated from the old Next runtime.
 // The Hono router enforces UPT_MIGRATION_ALLOW_WRITES before invoking this
@@ -167,9 +168,8 @@ export async function nativeMakerBusinessResponse(
   if(method==="report")return await errorReport(db,token,request)
   return await connection(db,token,request,method==="disconnect")
  }catch(error){
-  if(error instanceof SourceError)return reply({error:error.message},error.status)
-  // GitHub errors are intentionally generic rather than exposing tokens,
-  // provider data or Cloudflare HTTP response bodies.
+  if(error instanceof SourceError||error instanceof GodGitHubError)return reply({error:error.message},error.status)
+  // Never expose unknown provider response bodies or credentials.
   return reply({error:generic},500)
  }
 }

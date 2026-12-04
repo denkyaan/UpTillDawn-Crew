@@ -13,6 +13,8 @@ import {MAIN_ORIGIN,MAIN_QA_DATABASE} from '../src/api/runtime-scope.ts'
 import {proveOfflineChat} from './qa-local-offline-chat-browser.mjs'
 import {isDisposableWritableBrowserJob} from './disposable-writable-browser-gate.mjs'
 import {assignedResponsibleFixture,assertAssignedOperations,proveOriginalAssignedOperations} from './qa-local-assigned-responsible.mjs'
+import {createControlProbe} from '../../scripts/qa-control-browser-probe.mjs'
+import {exactSourceControlId} from '../../scripts/qa-control-ledger.mjs'
 
 const db='http://127.0.0.1:54321',assets='http://127.0.0.1:4179'
 const fake='sb_publishable_loopback_rehearsal_only'
@@ -50,6 +52,18 @@ const verdict={scope:'local-chromium-compiled-workerd-with-disposable-supabase',
  validatedSha:execFileSync('git',['rev-parse','HEAD'],{encoding:'utf8'}).trim(),
  runId:process.env.GITHUB_RUN_ID||null,runAttempt:process.env.GITHUB_RUN_ATTEMPT||null,
  roles:[],failures:[],externalRequestsSent:0,deployedWorkerVerified:false}
+const loginSource='components/auth/login-form.tsx'
+const loginControl={
+ email:exactSourceControlId(loginSource,'input',{id:'email'}),
+ password:exactSourceControlId(loginSource,'input',{id:'password'}),
+ reveal:exactSourceControlId(loginSource,'button',{type:'button'},'button','onPointerDown'),
+ reset:exactSourceControlId(loginSource,'Link',{href:'/forgot-password'}),
+ submit:exactSourceControlId(loginSource,'button',{type:'submit'}),
+}
+const controlProbe=verdict.runId&&verdict.runAttempt?createControlProbe({
+ reportPath:resolve(output,'browser-controls.json'),binding:{validatedSha:verdict.validatedSha,runId:verdict.runId,runAttempt:verdict.runAttempt},
+ origin:MAIN_ORIGIN,verifiedDisposable:true,virtualMain:{database:db,assets,interceptedDatabase:MAIN_QA_DATABASE,allRequestsIntercepted:true},
+}):null
 const originalFetch=globalThis.fetch
 let loopbackBackendRequests=0,workerBackendRequests=0,unexpectedWorkerDestinations=0
 function toIsolation(request){
@@ -195,19 +209,53 @@ try {
    stage='open-form'
    assert.equal((await page.goto(MAIN_ORIGIN+'/login/'+portal,{waitUntil:'domcontentloaded',timeout:12000}))?.status(),200)
    await page.locator('form[data-login-hydrated="true"]').waitFor()
-   await page.locator('input[name="email"]').fill(id+'@bots.uptilldawn.test')
-   await page.locator('input[name="password"]').fill(password)
+   const targetRole=({admin:'head_admin','left-hand':'left_hand','right-hand':'right_hand'})[role]??(assigned?'responsible':role)
+   const reportFields={page,role:targetRole,device:mobile?'mobile':'desktop',path:'/login/'+portal,
+    language:(await page.locator('html').getAttribute('lang')??'').slice(0,2).toLowerCase()}
+   const boundProbe=controlProbe&&['nl','fr','en','de'].includes(reportFields.language)
+   const withProbe=async(control,perform,expected)=>{
+    if(!boundProbe){await perform();assert.equal(await expected(),true);return}
+    await controlProbe({...reportFields,...control,assertEffect:async act=>{await act();return expected()}})
+   }
+   if(boundProbe&&!assigned&&role==='staff'){
+    const selector='form a[href="/forgot-password"]'
+    await withProbe({selector,controlId:loginControl.reset,kind:'link',interaction:'click',effect:'navigation'},
+     ()=>page.locator(selector).click(),async()=>{await page.waitForURL(MAIN_ORIGIN+'/forgot-password');return true})
+    await page.goto(MAIN_ORIGIN+'/login/'+portal,{waitUntil:'domcontentloaded',timeout:12000})
+    await page.locator('form[data-login-hydrated="true"]').waitFor()
+   }
+   for(const [name,value] of [['email',id+'@bots.uptilldawn.test'],['password',password]]){
+    const selector='input[name="'+name+'"]'
+    await withProbe({selector,controlId:loginControl[name],kind:'input',interaction:'fill',input:value,effect:'input-value'},
+     ()=>page.locator(selector).fill(value),async()=>await page.locator(selector).inputValue()===value)
+   }
+   if(boundProbe){
+    const selector='form button[type="button"]'
+    const interaction=mobile?'tap':'press'
+    const toggle=()=>mobile?page.locator(selector).tap():page.locator(selector).press('Space')
+    for(const type of ['text','password'])await withProbe({selector,controlId:loginControl.reveal,kind:'button',interaction,
+     key:mobile?null:'Space',effect:'toggle'},toggle,async()=>await page.locator('#password').getAttribute('type')===type)
+    await page.locator('#password').focus()
+   }
    stage='submit'
-   const button=page.locator('form button[type="submit"]')
-   const [login]=await Promise.all([
-    page.waitForResponse(r=>r.url()===MAIN_ORIGIN+'/api/auth/portal-login'&&r.request().method()==='POST',{timeout:12000}),
-    mobile?button.tap({timeout:8000}):button.click({timeout:8000}),
-   ])
-   assert.equal(login.status(),200)
-   assert.equal(authBackend,'native-original-source')
-   await page.waitForURL(u=>u.origin===MAIN_ORIGIN&&!/^\/(login|pending-approval|disabled|unauthorized)(\/|$)/.test(u.pathname),{timeout:10000})
+   const selector='form button[type="submit"]'
+   const button=page.locator(selector)
+   const action=()=>mobile?button.tap({timeout:8000}):button.click({timeout:8000})
+   const submitAndVerify=async act=>{
+    const [login]=await Promise.all([
+     page.waitForResponse(r=>r.url()===MAIN_ORIGIN+'/api/auth/portal-login'&&r.request().method()==='POST',{timeout:12000}),
+     act(),
+    ])
+    assert.equal(login.status(),200)
+    assert.equal(authBackend,'native-original-source')
+    await page.waitForURL(u=>u.origin===MAIN_ORIGIN&&!/^\/(login|pending-approval|disabled|unauthorized)(\/|$)/.test(u.pathname),{timeout:10000})
+    assert.equal(new URL(page.url()).pathname==='/maker-mode',role==='maker')
+    return true
+   }
+   if(boundProbe)await controlProbe({...reportFields,selector,controlId:loginControl.submit,kind:'button',
+    interaction:mobile?'tap':'click',effect:'navigation',assertEffect:submitAndVerify})
+   else await submitAndVerify(action)
    const destination=new URL(page.url()).pathname
-   assert.equal(destination==='/maker-mode',role==='maker')
    stage='render-signed-session'
    const jar=await context.cookies(MAIN_ORIGIN)
    assert.ok(jar.some(c=>(c.name===portCookie||c.name.startsWith(portCookie+'.'))&&c.value))

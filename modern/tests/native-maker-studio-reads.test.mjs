@@ -177,6 +177,7 @@ test("denied stored key falls back for public source only and leaves writes disc
   const data=await result.json()
   assert.equal(data.head,sha)
   assert.equal(data.connected,false)
+  assert.equal(data.credentialStored,true)
   assert.deepEqual(requests,[["/git/ref/heads/main","Bearer private-denied-key"],["/git/ref/heads/main",null],["/git/trees/"+sha+"?recursive=1",null]])
   assert.equal(JSON.stringify(data).includes("private-denied-key"),false)
  }finally{globalThis.fetch=original}

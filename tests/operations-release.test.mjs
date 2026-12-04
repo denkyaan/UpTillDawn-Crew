@@ -27,7 +27,7 @@ test('god mode publish and restore remain CI gated',async()=>{
  const route=await source('app/api/god/source/route.ts')
  assert.match(route,/action: z\.enum\(\['save','restore','publish'\]\)/)
  assert.match(route,/latest\.conclusion !== 'success'/)
- assert.match(route,/behind_by > 0/)
+ assert.match(route,/behind_by !== 0/)
  assert.match(route,/merge_method: 'squash'/)
 })
 
