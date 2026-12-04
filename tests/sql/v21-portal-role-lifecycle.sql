@@ -37,12 +37,27 @@ do $test$
 declare
  v_id uuid;
  v_count integer;
+ v_head_entitlements jsonb;
 begin
- -- Assign: pending, no entitlement.
+ -- The designated Head has their own derived Administration entitlement.
+ if not exists(select 1 from public.upt_my_portal_assignments()
+   where portal='administration' and approved and revoked_at is null) then
+  raise exception 'Head lacks their standard Administration entitlement';
+ end if;
+ select coalesce(jsonb_agg(to_jsonb(a) order by to_jsonb(a)), '[]'::jsonb)
+   into v_head_entitlements from public.upt_my_portal_assignments() a;
+
+ -- Assign: pending and scoped to the recipient, without changing Head's result.
  v_id:=public.upt_admin_set_portal_role('b9100000-0000-4000-8000-000000000002','promotion','promoter','assign');
- -- Recipient entitlement is checked below after switching to the recipient JWT.
- select count(*) into v_count from public.upt_my_portal_assignments();
- if v_count<>0 then raise exception 'Admin unexpectedly received another user grant'; end if;
+ if (select coalesce(jsonb_agg(to_jsonb(a) order by to_jsonb(a)), '[]'::jsonb)
+       from public.upt_my_portal_assignments() a) is distinct from v_head_entitlements then
+  raise exception 'Admin unexpectedly received another user grant';
+ end if;
+ perform set_config('request.jwt.claim.sub','b9100000-0000-4000-8000-000000000002',true);
+ select count(*) into v_count from public.upt_my_portal_assignments()
+ where portal='promotion' and role='promoter' and not approved and revoked_at is null;
+ if v_count<>1 then raise exception 'Pending grant was not scoped to the recipient'; end if;
+ perform set_config('request.jwt.claim.sub',(SELECT id::text FROM qa_portal_head),true);
 
  -- Approve: active and visible to recipient.
  perform public.upt_admin_set_portal_role('b9100000-0000-4000-8000-000000000002','promotion','promoter','approve');
