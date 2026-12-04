@@ -1,16 +1,41 @@
 # EventPay Belgium — cashless Bar, Merch en Tokens (functionele en technische specificatie)
-Status: vastgelegde gebruikerseis; **geen werkende live-betaalkoppeling**. Deze documentatie voegt geen productiesleutels, betaalacties of dubbele tabbladen toe. De betaalprovider is **EventPay BV, eventpay.be**, niet het gelijknamige Amerikaanse eventpay.com.
+Status: vastgelegde gebruikerseis; **geen werkende live-betaalkoppeling**. Deze documentatie voegt geen productiesleutels, betaalacties of dubbele tabbladen toe. De cashless leverancier is **EventPay BV, eventpay.be**. Betalingen via PayPal-QR zijn een aparte betaalstap en moeten worden gekoppeld aan de juiste kassatransactie.
 
-## Operationele uitgangssituatie
-UpTillDawn gebruikt EventPay-RFID-kaarten met een QR-code. De kaart kan worden opgeladen aan een Token-/oplaadpunt en wordt gebruikt om drank en merch te betalen. Bar en Merch hebben hun eigen productmenu. EventPay is de **enige gezaghebbende bron** voor kaarttegoeden, walletmutaties, betaalbevestigingen en refunds. UpTillDawn is verantwoordelijk voor de crewplanning, werkpost, bevoegdheden, voorraad, rapportage en veilige synchronisatie. Maak geen extra eigen cashless-wallet of dubbele betaalverwerking.
+## Operationele flows per werkpost
+De camera leest QR-codes; de provider bepaalt of het ticket, de afboeking of
+de opwaardering werkelijk is bevestigd. In de EventPay-modus bouwt UpTillDawn geen extra eigen cashless-wallet naast EventPay.
 
-## Bedieningsflows binnen de bestaande werkpost (geen nieuwe tab of snelkoppeling)
-1. **Bar:** personeel meldt zich aan bij de toegewezen Bar-/Toog-werkpost; RFID-kaart via de door EventPay ondersteunde terminal of QR via camera scannen; EventPay-kaart/context valideren; toon de aan het event gekoppelde drankenlijst; kies product, aantal en eventuele statiegeld/bekerwaarborg; toon totaal; expliciete betaalbevestiging via **officiële EventPay-methode**; alleen bij een bevestigde providertransactie bon/voorraadmutatie en omzetregistratie. Geen saldo of 'betaald' op basis van alleen een gelezen QR.
-2. **Merch:** zelfde flow, maar eigen productcatalogus, eventueel maat/kleur/variant; voorraad per variant; uitsluitend na bevestigde EventPay-transactie voorraad verlagen.
-3. **Tokens / opladen:** scan of lees de kaart op de ondersteunde terminal; toon beschikbare EventPay-top-up-mogelijkheden; kies bedrag, laat EventPay het opladen en geldverkeer uitvoeren; **toon nieuw EventPay-saldo pas na echte bevestiging**. Geen lokale saldoverhoging.
-4. Admin en Administratie kunnen binnen de **bestaande** event-/sales-/integratie-instellingen uitsluitend voor hun toegekende bevoegdheid het EventPay-event koppelen aan het UpTillDawn-event; menukaarten, prijzen, werkplekken, productvarianten, bekers en rapportage beheren. Geen duplicatie met andere modules.
-5. Personeel heeft uitsluitend toegang tot zijn ingeplande post. Verantwoordelijke heeft inzicht in eigen post en toegewezen team; een cross-event/cross-stand walletmutatie is verboden.
-6. Alle bestaande vier talen (NL/FR/EN/DE), GPS-/shift-/rolbevoegdheden en een werkbare camerafallback blijven verplicht.
+| Werkpost | QR en betaalwijze | Bewijs voordat de app afrondt |
+| --- | --- | --- |
+| Inkom | Camera leest het toegangsticket; Weeztix valideert. Aan de deur: cash of PayPal-QR. | Koppel bevestigde deurbetaling aan geldige Weeztix-tickets. Betalen is op zich geen toegangsvalidatie. |
+| Tokens | Camera leest de EventPay-kaart/wallet. Opladen met cash of PayPal-QR. | Toon nieuw saldo uitsluitend na geaccepteerde EventPay-opwaardering voor dat bedrag, event en die wallet. |
+| Bar | Camera leest de EventPay-QR; kies drank uit de bestaande barmenu's. Betaling uit EventPay-tegoed. | EventPay bevestigt de afboeking; verwerk verkoop en voorraad maar één keer. |
+| Merch | Verkoop via EventPay vanuit de bestaande merchcatalogus; PayPal-QR of cash. | Koppel de bevestigde betaling aan de EventPay-verkoop; verlaag voorraad per variant maar één keer. |
+
+Een toegewezen kassamedewerker kan ontvangen cash bevestigen via een
+toegestane kassaflow. PayPal-QR is een afzonderlijke betaalcode, nooit
+de Weeztix-ticketcode of de EventPay-walletcode. Voor automatische koppeling:
+gebruik een afzonderlijke betaalreferentie, verifieer de bevestiging met
+het exacte bedrag en vergelijk de bevestigde ontvangst met de EventPay- of
+Weeztix-order. Toon bij onzekerheid geen geslaagde betaling. Gebruik alleen
+de bestaande werkposten en integratie-instellingen, zonder extra tabs.
+
+## Fysieke EventPay-terminals
+- Koppel vaste en mobiele terminals aan een evenement en een werkpost. De
+  app en terminals volgen één EventPay-bron voor bevestigde verkopen,
+  opwaarderingen en terugbetalingen; de app verstuurt geen tweede boeking
+  voor een transactie die al op een terminal is uitgevoerd.
+- Gebruik een officiële, geverifieerde live feed indien ondersteund en
+  haal gemiste transacties geordend in na een herverbinding. Verwerk per
+  unieke EventPay-referentie maximaal één effectenreeks, ook bij dubbel,
+  verlaat of in gewijzigde volgorde afgeleverde berichten.
+- Toon duidelijk of de gegevens live, vertraagd of alleen uit CSV zijn.
+  Een recente geïmporteerde transactie bewijst geen actieve terminalsync.
+- Test met echte **testterminals** en proefkaarten, zonder echte betalingen:
+  terminalverkoop en appverkoop op hetzelfde event, gelijktijdige wijzigingen,
+  verkeerde werkpost, herhaling, netwerkuitval, herstel, refund en verschilrapport.
+  Vraag de leverancier welke identifiers, statusmeldingen, toegangsrechten
+  en live vertraging werkelijk ondersteund worden.
 
 ## Systeemgrenzen, geld en boekhouding
 - **Top-up is geen verkoop van consumpties** en mag **niet opnieuw als omzet worden opgeteld** bij latere bar/merch-betalingen. Financiële reconciliatie maakt onderscheid tussen opgeladen klanttegoed/verplichting, betaalde consumpties, terugbetalingen, chargebacks, vergoedingen en uitbetalingen door EventPay.

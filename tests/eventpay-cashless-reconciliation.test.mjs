@@ -5,7 +5,7 @@ import {validateProviderEventMappings,resolveProviderEvent} from '../lib/adminis
 import {validateProviderTransactionCsv} from '../lib/administration/provider-transaction-import.ts'
 import {reconcileExternalSales} from '../lib/administration/sales-channel-reconciliation.ts'
 import {buildSalesReconciliationReport,salesReconciliationCsv} from '../lib/administration/sales-reconciliation-report.ts'
-import {decodeProviderTransactions} from '../lib/administration/provider-transaction-report.ts'
+import {decodeProviderTransactions,eventPayRecordedCoverage} from '../lib/administration/provider-transaction-report.ts'
 
 const eventId='123e4567-e89b-42d3-a456-426614174000'
 const external='evt:cashless-2026'
@@ -103,4 +103,33 @@ test('database refuses mixed-provider category records and never enables in-app 
  assert.doesNotMatch(api,/wallet|topupCharge|paymentIntent/i)
  const settlement=read('app/api/administration/provider-settlements/route.ts')
  assert.match(settlement,/\.in\('provider',\['eventix','sumup'\]\)/)
+})
+
+test('EventPay records transaction time and import time independently for each event',()=>{
+ const otherEvent='323e4567-e89b-42d3-a456-426614174000'
+ const rows=[
+  {...stored('T1','topups','one',1000),occurred_at:'2026-11-12T10:00:00+01:00',imported_at:'2026-11-13T21:00:00Z'},
+  {...stored('T2','merch','two',2500),occurred_at:'2026-11-12T11:00:00+01:00',imported_at:'2026-11-12T12:00:00.123456+00:00'},
+  {...stored('T3','bar','three',500),event_id:otherEvent,occurred_at:'2026-11-11T22:00:00+01:00',imported_at:'2026-11-12T06:00:00Z'},
+  {...stored('T4','merch','four',3500),provider:'sumup',occurred_at:'2026-12-01T22:00:00Z',imported_at:'2026-12-02T06:00:00Z'}
+ ]
+ assert.deepEqual(eventPayRecordedCoverage(rows),[
+  {eventId,count:2,lastTransactionAt:'2026-11-12T10:00:00.000Z',lastRecordedAt:'2026-11-13T21:00:00.000Z'},
+  {eventId:otherEvent,count:1,lastTransactionAt:'2026-11-11T21:00:00.000Z',lastRecordedAt:'2026-11-12T06:00:00.000Z'}
+ ])
+ assert.deepEqual(eventPayRecordedCoverage([]),[])
+})
+test('missing import metadata does not invent a recent terminal or import timestamp',()=>{
+ const row=stored('T1','bar','one',200)
+ const other={...row,imported_at:'2026-11-13T10:00:00Z'}
+ assert.equal(eventPayRecordedCoverage([row,other])[0].lastRecordedAt,null)
+ assert.throws(()=>eventPayRecordedCoverage([{...row,occurred_at:'2026-01-02'}]),/Invalid EventPay/)
+ for(const path of ['app/api/administration/provider-transactions/route.ts','modern/src/api/native-administration-reports.ts']){
+  assert.ok(read(path).includes('eventPayRecordedCoverage:eventPayRecordedCoverage(data)'))
+ }
+ const workspace=read('components/administration/provider-transaction-workspace.tsx')
+ assert.match(workspace,/geen live terminalverbinding/)
+ assert.match(workspace,/loading\|\|failure\|\|busy/)
+ assert.match(workspace,/lastTransactionAt/)
+ assert.match(workspace,/lastRecordedAt/)
 })

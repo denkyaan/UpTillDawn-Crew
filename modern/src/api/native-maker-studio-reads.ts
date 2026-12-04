@@ -32,7 +32,11 @@ const reply=(data:unknown,status=200)=>Response.json(data,{status,headers:{
 }})
 class StudioError extends Error{
  status:number
- constructor(message:string,status=400){super(message);this.status=status}
+ readonly providerStatus?:number
+ readonly rateLimited:boolean
+ constructor(message:string,status=400,providerStatus?:number,rateLimited=false){
+  super(message);this.status=status;this.providerStatus=providerStatus;this.rateLimited=rateLimited
+ }
 }
 const generic="De actie kon niet worden voltooid. Vernieuw de status voordat je opnieuw opslaat."
 function invalidOrigin(request:Request){
@@ -50,7 +54,10 @@ async function godToken(db:Db,request:Request,cookies:string,env:Env){
  if(error||data!==true)throw new StudioError("God Mode sessie verlopen.",401)
  return token
 }
-function denied(status:number){
+function denied(response:Response){
+ const {status}=response
+ const rateLimited=status===429||response.headers.get("x-ratelimit-remaining")==="0"||response.headers.has("retry-after")
+ if(rateLimited)throw new StudioError("De GitHub-API-limiet is bereikt. Probeer straks opnieuw.",429,status,true)
  const messages:Record<number,string>={
  401:"De GitHub-sleutel is ongeldig of verlopen.",
  403:"GitHub weigert deze actie. Controleer de repositoryrechten en API-limiet.",
@@ -59,7 +66,7 @@ function denied(status:number){
  422:"GitHub kon de wijziging niet toepassen. Controleer de bestanden en branch."
  }
  throw new StudioError(messages[status]||"GitHub is tijdelijk niet beschikbaar ("+status+").",
-  status===401||status===403?403:409)
+  status===401||status===403?403:409,status)
 }
 export async function makerBoundedJson(response:Response,limit=6_000_000):Promise<unknown>{
  const length=response.headers.get("content-length")
@@ -94,8 +101,30 @@ export async function makerGithubRead(path:string,credential?:string){
   },
   cache:"no-store",redirect:"manual",signal:AbortSignal.timeout(20_000)
  })
- if(!response.ok)denied(response.status)
+ if(!response.ok)denied(response)
  return makerBoundedJson(response)
+}
+/**
+ * Optional public reads only, on the one configured public repository.
+ * Never use this wrapper from mutation or connection-validation code.
+ */
+export function makerPublicRepositoryReader(credential?:string){
+ let key=credential
+ let degraded=false
+ return {
+  get degraded(){return degraded},
+  async read(path:string){
+   const attemptedKey=key
+   try{return await makerGithubRead(path,attemptedKey)}
+   catch(error){
+    if(!attemptedKey||!(error instanceof StudioError)||error.rateLimited||
+       (error.providerStatus!==401&&error.providerStatus!==403))throw error
+    key=undefined
+    degraded=true
+    return makerGithubRead(path)
+   }
+  },
+ }
 }
 type Tree={sha:string;truncated?:boolean;tree:Array<{path:string;type:string;mode:string;sha:string;size?:number}>}
 const shaValue=(input:unknown)=>shaSchema.parse(input)
@@ -110,30 +139,30 @@ function textFromBase64(value:string){
 async function sourceRead(db:Db,token:string,request:Request){
  const {data:secret}=await db.rpc("upt_god_repository_secret",{p_token:token})
  const credential=typeof secret==="string"&&secret?secret:undefined
+ const github=makerPublicRepositoryReader(credential)
  const params=new URL(request.url).searchParams
  const action=params.get("action")||"tree"
  if(action==="tree"){
-  const head=shaValue((await makerGithubRead("/git/ref/heads/main",credential) as {object?:{sha?:string}}).object?.sha)
-  const tree=await makerGithubRead("/git/trees/"+head+"?recursive=1",credential) as Tree
+  const head=shaValue((await github.read("/git/ref/heads/main") as {object?:{sha?:string}}).object?.sha)
+  const tree=await github.read("/git/trees/"+head+"?recursive=1") as Tree
   if(!tree||!Array.isArray(tree.tree))throw new StudioError("De repository kon niet worden geladen.",503)
   if(tree.truncated)throw new StudioError("De repository is te groot om volledig te laden.",413)
-  return reply({head,connected:Boolean(credential),repository:STUDIO_REPOSITORY,
+  return reply({head,connected:Boolean(credential)&&!github.degraded,repository:STUDIO_REPOSITORY,
    files:tree.tree.filter(item=>item?.type==="blob"&&editablePath(item.path))})
  }
  if(action==="file"){
   let path:string,ref:string
   try{path=sourcePath.parse(params.get("path"));ref=shaSchema.parse(params.get("ref"))}
   catch{return reply({error:"Ongeldige bestandsaanvraag."},400)}
-  const data=await makerGithubRead("/contents/"+path.split("/").map(encodeURIComponent).join("/")+"?ref="+ref,
-   credential) as {content?:unknown;encoding?:unknown;sha?:unknown;size?:unknown}
+  const data=await github.read("/contents/"+path.split("/").map(encodeURIComponent).join("/")+"?ref="+ref) as {content?:unknown;encoding?:unknown;sha?:unknown;size?:unknown}
   if(typeof data.size!=="number"||data.size>MAX_SOURCE_BYTES||data.encoding!=="base64"||
      typeof data.content!=="string")throw new StudioError("Dit bestand is te groot voor de ingebouwde teksteditor.",413)
   return reply({path,sha:shaValue(data.sha),content:textFromBase64(data.content)})
  }
  if(action==="history"){
   const [commits,pulls]=await Promise.all([
-   makerGithubRead("/commits?sha=main&per_page=30",credential),
-   makerGithubRead("/pulls?state=open&per_page=100",credential)
+   github.read("/commits?sha=main&per_page=30"),
+   github.read("/pulls?state=open&per_page=100")
   ])
   if(!Array.isArray(commits)||!Array.isArray(pulls))
    throw new StudioError("De versiegeschiedenis kon niet worden geladen.",503)
@@ -148,7 +177,7 @@ async function sourceRead(db:Db,token:string,request:Request){
   let sha:string
   try{sha=shaValue(params.get("sha"))}
   catch{return reply({error:"Ongeldige bestandsaanvraag."},400)}
-  const data=await makerGithubRead("/actions/runs?head_sha="+sha+"&per_page=100",credential) as {workflow_runs?:unknown}
+  const data=await github.read("/actions/runs?head_sha="+sha+"&per_page=100") as {workflow_runs?:unknown}
   if(!Array.isArray(data?.workflow_runs))
    throw new StudioError("De CI-resultaten konden niet worden geladen.",503)
   const runs=data.workflow_runs.map((value:unknown)=>{

@@ -1,0 +1,184 @@
+import assert from 'node:assert/strict'
+import {createServer} from 'node:http'
+import {build} from 'esbuild'
+import {chromium} from 'playwright'
+
+const photo = 'data:image/svg+xml,%3Csvg xmlns="http://www.w3.org/2000/svg" width="100" height="100"%3E%3Cpath fill="%2356cfff" d="M25 25h50l-10 55H35z"/%3E%3C/svg%3E'
+const output = await build({stdin:{sourcefile:'paper-bar-fixture.tsx',resolveDir:process.cwd(),loader:'tsx',contents:`
+import {createRoot} from 'react-dom/client'
+import {PaperBarRegister,MerchTileRegister} from './components/crew/paper-bar-register'
+import {RegisterCatalogEditor} from './components/administration/register-catalog-editor'
+import {RegisterPractice} from './components/god-mode/register-practice'
+import {useState} from 'react'
+const catalog=[
+ {id:'cup',name:'Cup',menu:'softs',vouchers:1,available:4,imageSrc:${JSON.stringify(photo)}},
+ {id:'cola',name:'Cola',menu:'softs',vouchers:2,available:3},
+ {id:'water',name:'Water',menu:'softs',vouchers:1,available:0},
+ {id:'gin',name:'Gin',menu:'strongs',vouchers:3,available:1},
+ {id:'fries',name:'Frieten',menu:'food',vouchers:2,available:4},
+]
+window.orders=[]
+const query=new URLSearchParams(location.search)
+function Catalog(){
+ const [tiles,setTiles]=useState([])
+ return <RegisterCatalogEditor locale="nl" tiles={tiles} inventory={[{id:'one',name:'Zwart shirt'}]}
+ saveTile={async (id,input,photo)=>{
+  window.orders.push({id,input,photo:photo?.name??null})
+  const tile={...input,id:id??'tile-one'}
+  setTiles(id?tiles.map(item=>item.id===id?tile:item):[...tiles,tile])
+  return true
+ }} archiveTile={async id=>{setTiles(tiles.filter(tile=>tile.id!==id));return true}}/>
+}
+const root=createRoot(document.querySelector('#root'))
+if(query.get('screen')==='practice')root.render(<RegisterPractice locale="nl" backLabel="God Mode"/>)
+else if(query.get('screen')==='admin')root.render(<Catalog/>)
+else if(query.get('screen')==='merch')root.render(<MerchTileRegister locale="nl" products={[
+ {id:'shirt',name:'Shirt',menu:'t-shirts',priceCents:1238,available:4},
+ {id:'hoodie',name:'Hoodie',menu:'hoodies',priceCents:2495,available:2},
+ {id:'cap',name:'Cap',menu:'accessories',priceCents:1000,available:2},
+]} recordOrder={async order=>{window.orders.push(order);return true}}/>)
+else root.render(<PaperBarRegister products={catalog} locale={new URLSearchParams(location.search).get('locale')||'nl'} recordOrder={async order=>{
+ window.orders.push(order)
+ await new Promise(resolve=>setTimeout(resolve,300))
+ return window.orders.length>1
+}} />)
+`},jsx:'automatic',bundle:true,write:false,outfile:'fixture.js'})
+if(process.env.PAPER_REGISTER_BUILD_ONLY==='1'){console.log('Bar, merch and catalogue editor fixture bundled.');process.exit(0)}
+const assets=new Map(output.outputFiles.map(file=>[file.path.endsWith('.css')?'/fixture.css':'/fixture.js',file.contents]))
+const server=createServer((req,res)=>{
+ if(assets.has(req.url)){
+  res.setHeader('content-type',req.url.endsWith('.css')?'text/css':'text/javascript')
+  res.end(assets.get(req.url))
+ } else {
+  res.setHeader('content-type','text/html')
+  res.end('<!doctype html><meta name="viewport" content="width=device-width, initial-scale=1"><title>Barkassa test</title><link rel="stylesheet" href="/fixture.css"><style>body{background:#08090b;margin:0;font:16px system-ui}#root{max-width:48rem;margin:auto}</style><div id="root"></div><script src="/fixture.js"></script>')
+ }
+})
+await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve))
+const url=`http://127.0.0.1:${server.address().port}`
+let browser
+try {
+ browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||undefined,args:['--no-sandbox']})
+ const desktop=await browser.newPage({viewport:{width:1280,height:850}})
+ await desktop.goto(url)
+ const cup=desktop.getByRole('button',{name:/^Cup/})
+ const cola=desktop.getByRole('button',{name:/^Cola/})
+ await cup.click(); await cola.click(); await cola.click()
+ assert.equal(await desktop.locator('output').textContent(),'5 bonnetjes')
+ assert.equal(await cup.locator('img').evaluate(img=>img.complete&&img.naturalWidth>0),true)
+ await cola.hover();await desktop.mouse.down();await desktop.waitForTimeout(500);await desktop.mouse.up()
+ assert.equal(await desktop.locator('output').textContent(),'3 bonnetjes')
+ await cup.press('-')
+ assert.equal(await desktop.locator('output').textContent(),'2 bonnetjes')
+ assert.equal(await desktop.getByRole('button',{name:/^Water/}).isDisabled(),true)
+ await desktop.getByRole('button',{name:'Strongs'}).click()
+ await desktop.getByRole('button',{name:/^Gin/}).click()
+ await desktop.getByRole('button',{name:/^Gin/}).click()
+ await desktop.getByRole('button',{name:'Food'}).click()
+ await desktop.getByRole('button',{name:/^Frieten/}).click()
+ const checkout=desktop.getByRole('button',{name:'Afrekenen'})
+ assert.equal(await desktop.locator('output').textContent(),'7 bonnetjes')
+ await checkout.evaluate(b=>{b.click();b.click()})
+ await desktop.getByRole('alert').waitFor()
+ assert.equal(await desktop.evaluate(()=>window.orders.length),1)
+ assert.equal(await desktop.locator('output').textContent(),'7 bonnetjes')
+ await checkout.click()
+ const receipt=desktop.getByRole('heading',{name:'Afgerekend'})
+ await receipt.waitFor()
+ assert.equal(await desktop.getByRole('listitem').count(),3)
+ assert.deepEqual(await desktop.getByRole('listitem').allTextContents(),['1× Cola','1× Gin','1× Frieten'])
+ assert.equal(await desktop.getByText('7 bonnetjes',{exact:true}).isVisible(),true)
+ assert.equal(await checkout.count(),0)
+ await desktop.getByRole('button',{name:'Volgende'}).click()
+ assert.equal(await desktop.locator('output').textContent(),'0 bonnetjes')
+ assert.equal(await desktop.getByRole('button',{name:'Softs'}).getAttribute('aria-pressed'),'true')
+ assert.equal(await checkout.isDisabled(),true)
+ assert.deepEqual(await desktop.evaluate(()=>window.orders),Array(2).fill({collected:7,lines:[{productId:'cola',quantity:1},{productId:'gin',quantity:1},{productId:'fries',quantity:1}]}))
+ const mobile=await browser.newPage({viewport:{width:390,height:844},isMobile:true,hasTouch:true,deviceScaleFactor:1})
+ await mobile.goto(url)
+ const mobileCup=mobile.getByRole('button',{name:/^Cup/})
+ await mobileCup.tap();await mobileCup.tap()
+ const {x,y,width,height}=await mobileCup.boundingBox()
+ const touch=await mobile.context().newCDPSession(mobile)
+ const point={x:Math.round(x+width/2),y:Math.round(y+height/2)}
+ await touch.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[point]})
+ await mobile.waitForTimeout(525)
+ await touch.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]})
+ assert.equal(await mobile.locator('output').textContent(),'1 bonnetje')
+ await touch.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[point]})
+ await touch.send('Input.dispatchTouchEvent',{type:'touchCancel',touchPoints:[]})
+ assert.equal(await mobile.locator('output').textContent(),'1 bonnetje')
+ const tiles=await mobile.locator('button').filter({has:mobile.locator('span')}).evaluateAll(nodes=>nodes.map(node=>node.getBoundingClientRect().top))
+ assert.equal(tiles.length,3); assert.ok(tiles.every(top=>top===tiles[0]))
+ const bottomButton=await mobile.getByRole('button',{name:'Afrekenen'}).boundingBox()
+ assert.ok(bottomButton.y+bottomButton.height>=820)
+ if(process.env.PAPER_BAR_SCREENSHOT)await mobile.screenshot({path:process.env.PAPER_BAR_SCREENSHOT})
+ await mobile.getByRole('button',{name:'Afbreken'}).tap()
+ assert.equal(await mobile.locator('output').textContent(),'0 bonnetjes')
+ assert.equal(await mobile.evaluate(()=>window.orders.length),0)
+ for(const [locale,label] of [['fr','Encaisser'],['en','Checkout'],['de','Abrechnen']]){
+  await mobile.goto(url+'?locale='+locale)
+  assert.equal(await mobile.getByRole('button',{name:label}).isDisabled(),true)
+ }
+ await desktop.goto(url+'?screen=merch')
+ await desktop.getByRole('button',{name:/^Shirt/}).click()
+ assert.equal(await desktop.getByRole('button',{name:'Afrekenen'}).isDisabled(),true)
+ await desktop.getByRole('button',{name:'Hoodies'}).click()
+ await desktop.getByRole('button',{name:/^Hoodie,/}).click()
+ await desktop.getByRole('button',{name:'Accessoires'}).click()
+ await desktop.getByRole('button',{name:/^Cap/}).click()
+ await desktop.getByRole('button',{name:'Cash'}).click()
+ assert.match(await desktop.locator('output').textContent(),/47,35/)
+ await desktop.getByRole('button',{name:'PayPal-QR'}).click()
+ assert.match(await desktop.locator('output').textContent(),/47,33/)
+ await desktop.getByRole('button',{name:'Afrekenen'}).click()
+ await desktop.getByRole('heading',{name:'Afgerekend'}).waitFor()
+ const [merchOrder]=await desktop.evaluate(()=>window.orders)
+ assert.equal(merchOrder.tender,'paypal_qr')
+ assert.equal(merchOrder.totalCents,4733)
+ assert.equal(merchOrder.lines.length,3)
+ assert.equal('collected' in merchOrder,false)
+
+ await desktop.goto(url+'?screen=admin')
+ await desktop.getByRole('button',{name:'Tegel toevoegen'}).last().click()
+ await desktop.getByLabel('Naam').fill('Shirt')
+ await desktop.getByLabel('Tekst').fill('Zwart')
+ await desktop.getByLabel('Voorraadartikel').selectOption('one')
+ await desktop.getByLabel('Prijs (€)').fill('12,38')
+ await desktop.getByLabel('Foto uploaden').setInputFiles({name:'shirt.png',mimeType:'image/png',buffer:Buffer.from('fixture')})
+ await desktop.getByRole('button',{name:'Opslaan'}).click()
+ await desktop.getByRole('button',{name:'Bewerken'}).click()
+ await desktop.getByLabel('Naam').fill('Zwart shirt')
+ await desktop.getByRole('button',{name:'Opslaan'}).click()
+ await desktop.getByText('Zwart shirt',{exact:true}).waitFor()
+ await desktop.getByRole('button',{name:'Uit de kassa halen'}).click()
+ await desktop.getByRole('button',{name:'Verwijderen uit de kassa bevestigen'}).click()
+ await desktop.getByRole('button',{name:'Bewerken'}).waitFor({state:'detached'})
+ assert.deepEqual((await desktop.evaluate(()=>window.orders)).map(order=>[order.id,order.input.name,order.input.priceCents,order.photo]),[
+  [null,'Shirt',1238,'shirt.png'],['tile-one','Zwart shirt',1238,null],
+ ])
+ await mobile.goto(url+'?screen=practice')
+ assert.equal(await mobile.getByRole('button',{name:'Drank',exact:true}).count(),0)
+ assert.equal(await mobile.getByText('Dit is een oefenevenement.',{exact:false}).isVisible(),true)
+ await mobile.getByRole('button',{name:'Oefenshift starten'}).tap()
+ await mobile.getByRole('button',{name:'Geef 10 oefenbonnetjes uit'}).tap()
+ await mobile.getByRole('button',{name:/^Cola,/}).tap()
+ await mobile.getByRole('button',{name:/^Plat water,/}).tap()
+ await mobile.getByRole('button',{name:'Afrekenen'}).tap()
+ await mobile.getByRole('heading',{name:'Afgerekend'}).waitFor()
+ assert.equal(await mobile.getByText('3 bonnetjes',{exact:true}).isVisible(),true)
+ assert.equal(await mobile.getByText('Bonnetjes uitgegeven: 10 · Bonnetjes ingenomen: 3',{exact:true}).isVisible(),true)
+ await mobile.getByRole('button',{name:'Volgende'}).tap()
+ await mobile.getByRole('button',{name:'Merch',exact:true}).tap()
+ await mobile.getByRole('button',{name:/^Up Till Dawn T-shirt,/}).tap()
+ await mobile.getByRole('button',{name:'PayPal-QR'}).tap()
+ await mobile.getByRole('button',{name:'Afrekenen'}).tap()
+ await mobile.getByRole('heading',{name:'Afgerekend'}).waitFor()
+ assert.equal(await mobile.getByText('Bonnetjes uitgegeven: 10 · Bonnetjes ingenomen: 3',{exact:true}).isVisible(),true)
+ await mobile.getByRole('button',{name:'Oefenshift stoppen'}).tap()
+ assert.equal(await mobile.getByRole('button',{name:'Drank',exact:true}).count(),0)
+ console.log('Desktop: tiles, image, stock, click/hold/keyboard, mixed checkout, retry, duplicate lock; mobile: 3 columns, tap/hold/touch cancel, abort; 4 locales, merch tenders and catalogue editor and in-memory practice event passed.')
+} finally {
+ await browser?.close()
+ await new Promise(resolve=>server.close(resolve))
+}

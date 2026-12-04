@@ -1,16 +1,24 @@
 "use client"
 import {useEffect,useRef,useState,type ChangeEvent} from "react"
 import {validateProviderTransactionCsv} from "@/lib/administration/provider-transaction-import"
+import type {RecordedEventPayCoverage} from "@/lib/administration/provider-transaction-report"
 import type {SalesReconciliationReport} from "@/lib/administration/sales-reconciliation-report"
 import type {SupportedUiLocale} from "@/lib/locale-preferences"
+import {translateAppExtraUi} from "@/lib/ui-translation-catalog-app-extra"
 
 type Mapping={id:string;provider:"eventix"|"sumup"|"eventpay";external_event_id:string;event_id:string;enabled:boolean}
-type Overview={report:SalesReconciliationReport;transactionCount:number}
+type Overview={report:SalesReconciliationReport;transactionCount:number;eventPayRecordedCoverage:RecordedEventPayCoverage[]}
 const copy={
  nl:{title:"Providerbetalingen en terugbetalingen",walletLiability:"EventPay-kaartopladingen · prepaid verplichting, geen omzet",bar:"Bar",eventpayName:"EventPay",intro:"Importeer genormaliseerde Eventix/SumUp/EventPay-transacties via een actieve evenementkoppeling. Dit is een gecontroleerd providerregister, geen bankafschrift of boekhoudkundige betaling. Facturen, kassa en voorraad worden niet automatisch gewijzigd.",refresh:"Gegevens vernieuwen",mapping:"Actieve koppeling",file:"Transactie-CSV (max. 1 MB, 500 regels)",template:"CSV-sjabloon downloaden",emptyMapping:"Er zijn geen actieve evenementkoppelingen. Activeer eerst een koppeling onder Ticketing.",loading:"Transacties laden…",failed:"Transacties of koppelingen konden niet worden geladen. Controleer database en toegangsrechten.",invalid:"Ongeldig bestand. Controleer de regels en het externe evenement-ID.",valid:"Import gecontroleerd",rows:"Regels",paid:"Betaald volgens provider",refund:"Terugbetaald volgens provider",pending:"In behandeling",import:"Transacties registreren",busy:"Transacties opslaan…",saved:"Nieuwe transacties",skipped:"Bestaande regels overgeslagen",conflict:"Import geweigerd: koppeling gewijzigd of bestaande transactie heeft afwijkende gegevens. Geen gedeeltelijke import.",error:"Import mislukt; geen bevestigde opslag.",report:"Afstemming providertransacties",total:"Netto omzet volgens provider (zonder opladingen)",tx:"Transactiestatussen",events:"Per evenement",tickets:"Tickets",merch:"Merch",tokens:"Tokens",exceptions:"Uitzonderingen ter controle",unmatched:"Niet gematcht",conflicts:"Conflicten",duplicates:"Duplicaten",download:"Afstemming CSV",downloadExceptions:"Uitzonderingen CSV",noRecords:"Er zijn nog geen providertransacties opgeslagen.",limited:"Dit rapport verifieert geïmporteerde transacties onderling. Het bevestigt geen ontvangen bankuitbetalingen of automatisch geboekte omzet.",normalizedFormat:"EventPay: gebruik het genormaliseerde CSV-sjabloon na controle tegen het officiële transactieoverzicht. Geen ruwe kaartcodes of wallet-ID’s importeren. Bar en Merch zijn omzet; topups zijn tegoedverplichtingen. Dit start geen betalingen."},
  fr:{title:"Paiements et remboursements fournisseur",walletLiability:"Recharges EventPay · solde prépayé, pas du chiffre d’affaires",bar:"Bar",eventpayName:"EventPay",intro:"Importez les transactions normalisées Eventix/SumUp/EventPay via une association active. Il s’agit d’un registre de transactions, pas d’un relevé bancaire ni d’un paiement comptabilisé. Les factures, les caisses et le stock ne sont pas modifiés.",refresh:"Actualiser",mapping:"Association active",file:"CSV transactions (max. 1 Mo, 500 lignes)",template:"Télécharger le modèle CSV",emptyMapping:"Aucune association active. Activez d’abord une association dans Billetterie.",loading:"Chargement des transactions…",failed:"Transactions ou associations indisponibles. Vérifiez la base et vos droits.",invalid:"Fichier incorrect. Vérifiez les lignes et l’ID événement externe.",valid:"Import vérifié",rows:"Lignes",paid:"Payé selon le fournisseur",refund:"Remboursé selon le fournisseur",pending:"En attente",import:"Enregistrer les transactions",busy:"Enregistrement…",saved:"Nouvelles transactions",skipped:"Lignes existantes ignorées",conflict:"Import refusé : association modifiée ou transaction contradictoire. Aucun import partiel.",error:"Import échoué ; aucun enregistrement confirmé.",report:"Rapprochement fournisseur",total:"Ventes nettes selon le fournisseur (hors recharges)",tx:"Statuts des transactions",events:"Par événement",tickets:"Billets",merch:"Merch",tokens:"Jetons",exceptions:"Exceptions à vérifier",unmatched:"Non rapprochées",conflicts:"Conflits",duplicates:"Doublons",download:"CSV rapprochement",downloadExceptions:"CSV exceptions",noRecords:"Aucune transaction enregistrée.",limited:"Ce rapport compare les transactions importées entre elles. Il ne confirme aucun versement bancaire ni revenu comptabilisé automatiquement.",normalizedFormat:"EventPay : utilisez le modèle CSV normalisé après contrôle du relevé officiel. Ne téléversez aucun code de carte ni identifiant de wallet. Bar et Merch relèvent des ventes ; topups sont des avoirs prépayés. Aucun paiement n’est lancé."},
  en:{title:"Provider payments and refunds",walletLiability:"EventPay wallet top-ups · prepaid liability, not revenue",bar:"Bar",eventpayName:"EventPay",intro:"Import normalized Eventix/SumUp/EventPay transactions against an active event mapping. This is a provider transaction register, not a bank statement or posted accounting payment. It does not update invoices, checkout or inventory.",refresh:"Refresh data",mapping:"Active event mapping",file:"Transaction CSV (max 1 MB, 500 rows)",template:"Download CSV template",emptyMapping:"No active mappings. Enable an event mapping under Ticketing first.",loading:"Loading transactions…",failed:"Could not load transactions or mappings. Check database and access rights.",invalid:"Invalid file. Check rows and external event ID.",valid:"Import validated",rows:"Rows",paid:"Provider-reported paid",refund:"Provider-reported refunded",pending:"Pending",import:"Record transactions",busy:"Recording transactions…",saved:"New transactions",skipped:"Existing rows skipped",conflict:"Import rejected: mapping changed or stored transaction conflicts. No partial import.",error:"Import failed; no confirmed save.",report:"Provider transaction reconciliation",total:"Provider-reported sales net (excluding top-ups)",tx:"Transaction statuses",events:"By event",tickets:"Tickets",merch:"Merch",tokens:"Tokens",exceptions:"Exceptions for review",unmatched:"Unmatched",conflicts:"Conflicts",duplicates:"Duplicates",download:"Reconciliation CSV",downloadExceptions:"Exceptions CSV",noRecords:"No provider transactions stored yet.",limited:"This report compares imported transaction claims. It does not verify bank payouts or automatically post accounting revenue.",normalizedFormat:"EventPay: use the normalized CSV template after checking against the official provider statement. Never upload raw card codes or wallet IDs. Bar and Merch are sales; topups are prepaid liabilities. No payments are initiated."},
  de:{title:"Anbieterzahlungen und Rückerstattungen",walletLiability:"EventPay-Kartenaufladungen · Guthabenverbindlichkeit, kein Umsatz",bar:"Bar",eventpayName:"EventPay",intro:"Normierte Eventix/SumUp/EventPay-Transaktionen über eine aktive Eventzuordnung importieren. Dies ist ein Anbietertransaktionsregister, kein Kontoauszug oder eine verbuchte Zahlung. Rechnungen, Kasse und Bestand bleiben unverändert.",refresh:"Daten aktualisieren",mapping:"Aktive Eventzuordnung",file:"Transaktions-CSV (max. 1 MB, 500 Zeilen)",template:"CSV-Vorlage herunterladen",emptyMapping:"Keine aktiven Zuordnungen. Zuerst unter Ticketing eine Zuordnung aktivieren.",loading:"Transaktionen laden…",failed:"Transaktionen oder Zuordnungen nicht verfügbar. Datenbank und Berechtigungen prüfen.",invalid:"Ungültige Datei. Zeilen und externe Event-ID prüfen.",valid:"Import geprüft",rows:"Zeilen",paid:"Laut Anbieter bezahlt",refund:"Laut Anbieter erstattet",pending:"Ausstehend",import:"Transaktionen erfassen",busy:"Wird gespeichert…",saved:"Neue Transaktionen",skipped:"Vorhandene Zeilen übersprungen",conflict:"Import abgelehnt: Zuordnung geändert oder widersprüchliche Transaktion. Kein Teilimport.",error:"Import fehlgeschlagen; keine Speicherung bestätigt.",report:"Anbietertransaktionsabgleich",total:"Nettoverkauf laut Anbieter (ohne Aufladungen)",tx:"Transaktionsstatus",events:"Pro Event",tickets:"Tickets",merch:"Merch",tokens:"Ausgabemarken",exceptions:"Ausnahmen zur Prüfung",unmatched:"Nicht zugeordnet",conflicts:"Konflikte",duplicates:"Duplikate",download:"Abgleich CSV",downloadExceptions:"Ausnahmen CSV",noRecords:"Noch keine Anbietertransaktionen gespeichert.",limited:"Dieser Bericht gleicht importierte Transaktionsangaben ab. Er bestätigt keine Bankauszahlungen und keine automatische Umsatzbuchung.",normalizedFormat:"EventPay: normierte CSV-Vorlage nach Prüfung mit dem offiziellen Anbieterbericht verwenden. Keine Karten- oder Wallet-Kennungen hochladen. Bar und Merch sind Verkäufe; topups sind Guthabenverbindlichkeiten. Es werden keine Zahlungen ausgelöst."}
+} as const
+const eventPayCopy={
+ nl:{mode:"EventPay via CSV · geen live terminalverbinding",latest:"Meest recente transactie in de import",recorded:"Laatste nieuw geregistreerde regel",unknown:"Tijdstip onbekend",none:"Voor dit evenement zijn nog geen EventPay-transacties geïmporteerd."},
+ fr:{mode:"EventPay par CSV · terminaux non connectés en direct",latest:"Dernière transaction dans l’import",recorded:"Dernière ligne enregistrée",unknown:"Heure inconnue",none:"Aucune transaction EventPay n’a été importée pour cet événement."},
+ en:{mode:"EventPay via CSV · no live terminal connection",latest:"Most recent transaction in the import",recorded:"Last newly recorded row",unknown:"Time unknown",none:"No EventPay transactions have been imported for this event."},
+ de:{mode:"EventPay per CSV · keine Live-Terminalverbindung",latest:"Neueste Transaktion im Import",recorded:"Letzter neu erfasster Eintrag",unknown:"Zeit unbekannt",none:"Für dieses Event wurden noch keine EventPay-Transaktionen importiert."},
 } as const
 const uuid=/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i
 const external=/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,159}$/
@@ -29,6 +37,13 @@ async function readWorkspace(signal?:AbortSignal):Promise<{mappings:Mapping[];ov
  if(!overview.report||!Array.isArray(overview.report.events)
   ||!overview.report.exceptions||!overview.report.totals||!Number.isSafeInteger(overview.transactionCount))
   throw Error("Invalid report totals")
+ if(!Array.isArray(overview.eventPayRecordedCoverage)||overview.eventPayRecordedCoverage.some(row=>
+  !row||typeof row.eventId!=="string"||!uuid.test(row.eventId)||!Number.isSafeInteger(row.count)||row.count<1||
+  typeof row.lastTransactionAt!=="string"||!Number.isFinite(Date.parse(row.lastTransactionAt))||
+  (row.lastRecordedAt!==null&&(typeof row.lastRecordedAt!=="string"||!Number.isFinite(Date.parse(row.lastRecordedAt))))
+ ))throw Error("Invalid EventPay recording coverage")
+ if(new Set(overview.eventPayRecordedCoverage.map(row=>row.eventId)).size!==overview.eventPayRecordedCoverage.length)
+  throw Error("Duplicate EventPay event coverage")
  const mappings=(mappingsValue as {mappings:unknown[]}).mappings.filter((item):item is Mapping=>{
   if(!item||typeof item!=="object")return false
   const row=item as Record<string,unknown>
@@ -42,7 +57,7 @@ async function readWorkspace(signal?:AbortSignal):Promise<{mappings:Mapping[];ov
 }
 
 export default function ProviderTransactionWorkspace({locale,events}:{locale:SupportedUiLocale;events:{id:string;name:string}[]}){
- const t=copy[locale],revision=useRef(0)
+ const t=copy[locale],eventPay=eventPayCopy[locale],revision=useRef(0)
  const [mappings,setMappings]=useState<Mapping[]>([]),[mappingId,setMappingId]=useState("")
  const [overview,setOverview]=useState<Overview|null>(null)
  const [loading,setLoading]=useState(true),[failure,setFailure]=useState(false),[busy,setBusy]=useState(false)
@@ -69,6 +84,9 @@ export default function ProviderTransactionWorkspace({locale,events}:{locale:Sup
  const selected=mappings.find(m=>m.id===mappingId)??null
  const preview=selected&&csv!==null?validateProviderTransactionCsv(csv,selected.event_id,selected.external_event_id,500,selected.provider):null
  const money=(cents:number)=>new Intl.NumberFormat(locale,{style:"currency",currency:"EUR"}).format(cents/100)
+ const recorded=selected?.provider==="eventpay"
+  ?overview?.eventPayRecordedCoverage.find(row=>row.eventId===selected.event_id):null
+ const dateTime=(value:string)=>new Intl.DateTimeFormat(locale,{dateStyle:"short",timeStyle:"short",timeZone:"Europe/Brussels"}).format(new Date(value))
  const eventName=(id:string)=>events.find(e=>e.id===id)?.name??id
  function resetFile(){revision.current++;setFile(null);setCsv(null);setFeedback("")}
  async function chooseFile(event:ChangeEvent<HTMLInputElement>){
@@ -82,7 +100,7 @@ export default function ProviderTransactionWorkspace({locale,events}:{locale:Sup
   }catch{if(version===revision.current)setFeedback(t.invalid)}
  }
  async function save(){
-  if(busy||!selected||!file||!preview||preview.errors.length||!preview.rows.length)return
+  if(loading||failure||busy||!selected||!file||!preview||preview.errors.length||!preview.rows.length)return
   setBusy(true);setFeedback("")
   const form=new FormData()
   form.set("mappingId",selected.id);form.set("file",file)
@@ -118,11 +136,19 @@ export default function ProviderTransactionWorkspace({locale,events}:{locale:Sup
   <button type="button" disabled={loading||busy} onClick={()=>{resetFile();void reload()}} className="rounded-lg border px-3 py-2 text-sm disabled:opacity-50">{t.refresh}</button>
   {loading&&<p role="status">{t.loading}</p>}
   {failure&&<p role="alert" className="text-sm text-destructive">{t.failed}</p>}
-  {!loading&&selected&&<div className="space-y-3 rounded-xl border p-3">
+  {!loading&&!failure&&selected&&<div className="space-y-3 rounded-xl border p-3">
    <label className="grid gap-1 text-sm">{t.mapping}
     <select value={mappingId} disabled={busy} onChange={e=>{resetFile();setMappingId(e.target.value)}} className="w-full rounded-lg border bg-background p-2">
      {mappings.map(m=><option value={m.id} key={m.id}>{m.provider==="eventix"?"Eventix":m.provider==="eventpay"?t.eventpayName:"SumUp"} · {m.external_event_id} · {eventName(m.event_id)}</option>)}
     </select></label>
+   {selected.provider==="eventpay"&&<aside className="space-y-1 rounded-lg border p-3 text-sm" aria-label={eventPay.mode}>
+    <p className="font-semibold">{eventPay.mode}</p>
+    <p className="text-muted-foreground">{translateAppExtraUi("Vernieuwen haalt alleen geregistreerde cijfers op, niet het huidige saldo of de actuele transacties van een terminal.",locale)}</p>
+    {recorded?<dl className="space-y-1">
+     <div><dt className="inline">{eventPay.latest}: </dt><dd className="inline"><time dateTime={recorded.lastTransactionAt}>{dateTime(recorded.lastTransactionAt)}</time></dd></div>
+     <div><dt className="inline">{eventPay.recorded}: </dt><dd className="inline">{recorded.lastRecordedAt?<time dateTime={recorded.lastRecordedAt}>{dateTime(recorded.lastRecordedAt)}</time>:eventPay.unknown}</dd></div>
+    </dl>:<p>{eventPay.none}</p>}
+   </aside>}
    <label className="grid gap-1 text-sm">{t.file}
     <input key={mappingId} type="file" accept=".csv,text/csv" disabled={busy} onChange={chooseFile} className="max-w-full rounded-lg border p-2"/>
    </label>

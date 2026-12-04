@@ -159,3 +159,38 @@ test("anonymous native source and SQL requests never hit the old Main Worker",as
  }
  assert.equal(next,0)
 })
+
+test("denied stored key falls back for public source only and leaves writes disconnected",async()=>{
+ const f=fixture({repoSecret:"private-denied-key"})
+ const original=globalThis.fetch; const requests=[]
+ globalThis.fetch=async (url,options)=>{
+  const path=String(url).split("/denkyaan/UpTillDawn-Crew")[1]
+  requests.push([path,options.headers.Authorization||null])
+  if(options.headers.Authorization)return Response.json({message:"Resource not accessible"},{status:403,headers:{"X-RateLimit-Remaining":"100"}})
+  if(path==="/git/ref/heads/main")return Response.json({object:{sha}})
+  if(path==="/git/trees/"+sha+"?recursive=1")return Response.json({tree:[{path:"app/page.tsx",type:"blob",mode:"100644",sha}]})
+  throw Error("Unexpected read")
+ }
+ try{
+  const result=await call(f,"/api/god/source")
+  assert.equal(result.status,200)
+  const data=await result.json()
+  assert.equal(data.head,sha)
+  assert.equal(data.connected,false)
+  assert.deepEqual(requests,[["/git/ref/heads/main","Bearer private-denied-key"],["/git/ref/heads/main",null],["/git/trees/"+sha+"?recursive=1",null]])
+  assert.equal(JSON.stringify(data).includes("private-denied-key"),false)
+ }finally{globalThis.fetch=original}
+})
+test("explicit GitHub throttling is not retried through public access",async()=>{
+ const original=globalThis.fetch; let calls=0
+ globalThis.fetch=async()=>{
+  calls++
+  return Response.json({message:"rate-limited"},{status:403,headers:{"Retry-After":"60","X-RateLimit-Remaining":"0"}})
+ }
+ try{
+  const response=await call(fixture({repoSecret:"private-limited-key"}),"/api/god/source")
+  assert.equal(response.status,429)
+  assert.equal(calls,1)
+  assert.match((await response.json()).error,/API-limiet/)
+ }finally{globalThis.fetch=original}
+})
