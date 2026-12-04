@@ -13,7 +13,7 @@ test('only the canonical Administration Sales route uses the dedicated database 
  assert.match(navigation,/if\(\["personnel","chat","finance","rosters","promotion-discipline","timesheets","profile","sales"\]/)
  assert.match(admin,/<SalesReport searchParams=\{searchParams\} view="admin"/)
  assert.match(office,/<SalesReport searchParams=\{searchParams\} view="administration"/)
- assert.match(report,/if\(view==='administration'\)\{\s*const access=await administrationAccess\(\)\s*if\(!access\.ok\)redirect\('\/portals'\)\s*return \{current:access\.user,db:access\.db\}/)
+ assert.match(report,/if\(view==='administration'\)\{\s*const access=await administrationAccess\(\)\s*if\(!access\.ok\)\{\s*if\(access\.status===503\)return null\s*redirect\(access\.status===401\?'\/login\/administration':'\/portals'\)\s*\}\s*return \{current:access\.user,db:access\.db\}/)
  assert.match(report,/if\(!current\.isAdmin\)redirect\('\/'\)/)
  assert.match(access,/db\.rpc\("upt_can_manage_administration"\)/)
 })

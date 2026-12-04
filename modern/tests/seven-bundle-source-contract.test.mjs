@@ -59,9 +59,10 @@ test('all 64 original API routes and exact HTTP methods remain exposed only thro
  }
 })
 test('all original application routes, screens, roles and locale sources remain present',()=>{
- assert.equal(pageFiles.length,101,'Every original page change requires a fresh 1:1 parity review')
+ assert.equal(pageFiles.length,102,'Every original page change requires a fresh 1:1 parity review')
  const appPages=pageFiles.filter(f=>f.startsWith('app/(app)/'))
- assert.equal(appPages.length,81)
+ assert.equal(appPages.length,82)
+ assert.ok(pages.includes('app/(app)/portals/administration/sync/page.tsx'),'Administration sync must keep its portal shell')
  assert.ok(appPages.every(x=>pages.includes(x)),'Original Vite router must use every app page')
  for(const f of ['app/maker-mode/page.tsx','app/god-mode/page.tsx','app/god-mode/login/page.tsx',
    'app/god-mode/setup/page.tsx','app/qr/page.tsx','app/q/[code]/page.tsx'])

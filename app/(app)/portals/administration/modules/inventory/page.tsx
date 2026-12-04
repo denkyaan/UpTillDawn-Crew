@@ -25,7 +25,7 @@ type ModuleSearchParams = {
 
 export default async function Page({searchParams}:{searchParams:Promise<ModuleSearchParams>}){
  const params=await searchParams
- if(params.scope!=="standard")return AdministrationModulePage({params:Promise.resolve({slug:"inventory"}),searchParams:Promise.resolve(params)})
+ if(params.scope!=="standard")return AdministrationModulePage({params:Promise.resolve({slug:"inventory"}),searchParams})
  const access=await administrationAccess()
  if(!access.ok){
   if(access.status===503)return <AdministrationUnavailable locale={await requestUiLocale()}/>

@@ -20,7 +20,8 @@ test('legacy retries cap exhausted scenarios even when intervening reads recover
 test('administration module skips redundant signed Admin or Maker portal lookup only',()=>{
  const s=read('app/(app)/portals/administration/modules/[slug]/page.tsx').split('export default async function AdministrationModulePage')[1]
  assert.match(s,/if\(!current.realIsAdmin&&!current.isOwner\)\{\s*const \{data,error\}=await currentPortalAssignments\(\)/)
- assert.match(s,/if\(error\|\|!canOpenPortal\("administration"/)
+ assert.match(s,/if\(error\)return <AdministrationUnavailable/)
+ assert.match(s,/if\(!canOpenPortal\("administration"/)
  assert.match(s,/if\(\(!current.approved\|\|Boolean\(current.account_blocked\)\)&&!current.isOwner\)redirect/)
 })
 
@@ -28,7 +29,7 @@ test('administration overview alias avoids duplicate SSR while preserving protec
  const config=read('next.config.mjs')
  assert.match(config,/source: '\/portals\/administration\/overview', destination: '\/portals\/administration', permanent: false/)
  const layout=read('app/(app)/portals/administration/layout.tsx')
- assert.match(layout,/if\(!user\)redirect\("\/login"\)/)
+ assert.match(layout,/if\(!user\)redirect\("\/login\/administration"\)/)
  assert.match(layout,/await currentPortalAssignments\(\)/)
  const qa=read('modern/tests/deep-route-parity-qa.mjs')
  assert.match(qa,/stage='original-overview-redirect'/)
