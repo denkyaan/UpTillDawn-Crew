@@ -124,7 +124,7 @@ export function ProfileForm({
       <img src={photoUrl} alt="Profielfoto" className="max-h-72 w-full object-contain bg-black/20"/>
     </div>}
     <label className="block">Voor- en achternaam<input name="name" required maxLength={200} defaultValue={initial.full_name || ''} className="mt-1 block w-full rounded-xl border bg-background p-3"/></label>
-    {!isAdminProfile&&<AddressAutocomplete name="address" label="Adres" defaultValue={initial.home_address || ''} required/>}
+    {!isAdminProfile&&<AddressAutocomplete name="address" defaultValue={initial.home_address || ''} required/>}
     <label className="block">Telefoon<input name="phone" type="tel" required maxLength={40} defaultValue={initial.phone_number || ''} className="mt-1 block w-full rounded-xl border bg-background p-3"/></label>
     <label className="block min-w-0">Geboortedatum<input name="dob" type="date" required defaultValue={initial.date_of_birth || ''} className="mt-1 block w-full min-w-0 max-w-full rounded-xl border bg-background p-3"/></label>
     {!isAdminProfile&&<>

@@ -1282,7 +1282,7 @@ export async function createDriverTransportTask(fd:FormData){
  const guestlistRaw=String(fd.get('guestlist_entry_id')||'').trim()
  const guestlistEntryId=guestlistRaw?uuid.parse(guestlistRaw):undefined
  const passengerPhone=text.parse(fd.get('passenger_phone'))
- const address=text.parse(fd.get('address'))
+ const address=z.string().trim().min(1).max(500).parse(fd.get("address"))
  const scheduledAt=new Date(String(fd.get('scheduled_at')||''))
  if(Number.isNaN(scheduledAt.getTime()))throw new Error('Geef een geldig tijdstip.')
  const {data:shift,error:shiftError}=await s.from('shifts')

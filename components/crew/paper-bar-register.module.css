@@ -42,3 +42,7 @@
 .actions .tenders {margin:.3rem 0 .45rem}
 .actions .tenders button {background:#15171b;border-color:#545b70;color:#fff}
 .actions .tenders button[aria-pressed=true] {border-color:#56cfff;background:#56cfff;color:#08090b}
+.cupPractice {display:grid;gap:.3rem;margin:0;padding:.3rem .6rem .5rem;border:1px solid #49515d;border-radius:.65rem}
+.cupPractice legend {font-weight:800}
+.cupPractice div {display:flex;align-items:center;gap:.6rem;font-weight:800}
+.cupPractice button {min-width:44px;min-height:44px;border:1px solid #545b70;border-radius:.55rem;color:#fff;background:#222633}

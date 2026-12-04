@@ -3,20 +3,21 @@ import {createServer} from 'node:http'
 import {build} from 'esbuild'
 import {chromium} from 'playwright'
 
-const stock=[{id:'cola',name:'Bar · Cola'},{id:'water',name:'Bar · Water'},{id:'shirt',name:'Merch · Shirt'}]
-const stations={bar:{revision:null,tiles:[],photos:{}},merch:{revision:null,tiles:[],photos:{}}}
+const stores={bar:[],merch:[]}
 const writes=[]
-const fixture={name:'register-templates-fixture',setup(b){
+let sequence=0
+const fixture={name:'register-layouts-fixture',setup(b){
  b.onResolve({filter:/^@\/lib\/supabase\/crew-client$/},()=>({path:'test-rpc',namespace:'register'}))
  b.onLoad({filter:/.*/,namespace:'register'},()=>({contents:`export const createClient=()=>({rpc:async(name,body)=>
   (await fetch('/rpc/'+name,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(body)})).json()})`}))
 }}
-const {outputFiles}=await build({stdin:{sourcefile:'default-register-fixture.tsx',resolveDir:process.cwd(),loader:'tsx',contents:`
+const {outputFiles}=await build({stdin:{sourcefile:'register-layout-fixture.tsx',resolveDir:process.cwd(),loader:'tsx',contents:`
  import {createRoot} from 'react-dom/client'
  import {GlobalRegisterTemplate} from './components/administration/global-register-template'
  createRoot(document.querySelector('main')).render(<GlobalRegisterTemplate locale="nl"/>)
 `},jsx:'automatic',bundle:true,write:false,outfile:'fixture.js',plugins:[fixture]})
 const assets=new Map(outputFiles.map(file=>[file.path.endsWith('.css')?'/fixture.css':'/fixture.js',file.contents]))
+const header=({id,name,isDefault,revision})=>({id,name,isDefault,revision})
 const server=createServer(async(req,res)=>{
  if(assets.has(req.url)){
   res.setHeader('content-type',req.url.endsWith('.css')?'text/css':'text/javascript');res.end(assets.get(req.url));return
@@ -25,29 +26,25 @@ const server=createServer(async(req,res)=>{
   const name=req.url.slice(5)
   let body=''
   for await(const chunk of req)body+=chunk
-  const p=JSON.parse(body),station=stations[p.p_station]
+  const p=JSON.parse(body),station=stores[p.p_station]
+  const found=Object.values(stores).flat().find(x=>x.id===p.p_layout)
   const reply=(data,error=null)=>{res.setHeader('content-type','application/json');res.end(JSON.stringify({data,error}))}
-  if(!station||p.p_event!==undefined)return reply(null,{code:'invalid-scope'})
-  if(name==='upt_own_register_template_snapshot')return reply({revision:station.revision,stock,canArchive:false,stockLimited:false,
-   tiles:station.tiles.map(t=>({...t,hasPhoto:Boolean(station.photos[t.catalogItemId])}))})
-  if(name==='upt_own_register_template_photos')return reply(Object.fromEntries(p.p_items.filter(id=>station.photos[id]).map(id=>[id,station.photos[id]])))
-  if(name==='upt_own_register_template_edit'){
-   if(p.p_revision!==station.revision)return reply(null,{code:'40001'})
-   const change=p.p_change
-   writes.push([p.p_station,p.p_action])
-   if(p.p_action==='save'){
-    const {id,photo,...tile}=change
-    const index=station.tiles.findIndex(t=>t.catalogItemId===id)
-    if(index<0)station.tiles.push(tile);else station.tiles[index]=tile
-    if(photo)station.photos[tile.catalogItemId]=photo
-   }else if(p.p_action==='reorder'){
-    station.tiles=change.ids.map(id=>station.tiles.find(t=>t.catalogItemId===id))
-   }else if(p.p_action==='remove'){
-    station.tiles=station.tiles.filter(t=>t.catalogItemId!==change.id)
-    delete station.photos[change.id]
-   }
-   station.revision=String(writes.length)
-   return reply(null)
+  if(p.p_event!==undefined||p.p_inventory!==undefined)return reply(null,{code:'invalid-scope'})
+  if(name==='upt_register_layout_library_list')return reply(station.map(header))
+  if(name==='upt_register_layout_library_load')return reply({...header(found),station:found.station,tiles:found.tiles.map(({photo,...tile})=>({...tile,hasPhoto:Boolean(photo),matchState:tile.stockName==='Cola'?'matched':'pending'}))})
+  if(name==='upt_register_layout_library_photos')return reply(Object.fromEntries(found.tiles.filter(t=>p.p_items.includes(t.id)&&t.photo).map(t=>[t.id,t.photo])))
+  if(name==='upt_register_layout_library_save'){
+   if(found&&found.revision!==p.p_revision)return reply(null,{code:'40001'})
+   assert.ok(p.p_tiles.every(tile=>tile.inventoryItemId===undefined))
+   const data={id:found?.id??'layout-'+ ++sequence,name:p.p_name,station:p.p_station,isDefault:found?.isDefault??false,revision:(found?.revision??0)+1,
+    tiles:p.p_tiles.map(tile=>({...tile,photo:tile.photo??found?.tiles.find(t=>t.id===tile.id)?.photo}))}
+   if(found)station.splice(station.indexOf(found),1)
+   station.push(data);writes.push(['save',p.p_station,p.p_name,p.p_tiles.length])
+   return reply(header(data))
+  }
+  if(name==='upt_register_layout_library_pick_default'){
+   station.forEach(x=>{x.isDefault=x.id===p.p_layout})
+   writes.push(['default',p.p_station,found.name]);return reply(null)
   }
   return reply(null,{code:'unexpected'})
  }
@@ -62,13 +59,16 @@ try{
  const desktop=await browser.newPage({viewport:{width:1280,height:850}})
  await desktop.goto(url)
  const grid=desktop.locator('[data-admin-register-grid]')
+ const name=desktop.getByLabel('Naam van de indeling',{exact:true})
+ const save=desktop.getByRole('button',{name:'Indeling opslaan',exact:true})
  await grid.waitFor()
- async function add(id,label,price,photo=false){
+ async function add(label,price,photo=false){
   await grid.getByRole('button',{name:'Tegel toevoegen',exact:true}).click()
+  assert.equal(await desktop.getByRole('combobox',{name:'Voorraadartikel',exact:true}).count(),0)
   await desktop.getByLabel('Naam',{exact:true}).fill(label)
-  await desktop.getByLabel('Voorraadartikel',{exact:true}).selectOption(id)
   await desktop.getByLabel(price.includes(',')?'Prijs (€)':'Prijs (bonnetjes)',{exact:true}).fill(price)
   if(photo){
+   await desktop.getByLabel('Voorraadnaam voor later (optioneel)').fill('Cola')
    await desktop.getByLabel('Tegelkleur').fill('#cc3355')
    const png=await desktop.evaluate(()=>{
     const canvas=document.createElement('canvas');canvas.width=32;canvas.height=32
@@ -77,20 +77,43 @@ try{
    })
    await desktop.getByLabel('Foto uploaden').setInputFiles({name:'logo.png',mimeType:'image/png',buffer:Buffer.from(png,'base64')})
   }
-  await desktop.getByRole('button',{name:'Opslaan',exact:true}).click()
+  assert.equal(await save.isDisabled(),true)
+  await desktop.getByRole('button',{name:'Tegel klaarzetten',exact:true}).click()
   await grid.getByRole('button',{name:label,exact:true}).waitFor()
  }
- await add('cola','Cola met foto','2',true)
+ await name.fill('Weekendbar')
+ await add('Cola met foto','2',true)
+ await add('Water','1')
+ assert.deepEqual(writes,[])
+ await save.click()
+ await desktop.getByText('Indeling opgeslagen.',{exact:true}).waitFor()
+ const hdr=stores.bar[0]
+ assert.equal(hdr.tiles[0].stockName,'Cola')
+ assert.equal(hdr.tiles[1].stockName,undefined)
  const cola=grid.getByRole('button',{name:'Cola met foto',exact:true})
  assert.equal(await cola.evaluate(b=>b.style.getPropertyValue('--product-accent')),'#cc3355')
  await cola.locator('img').waitFor()
  assert.equal(await cola.locator('img').evaluate(i=>i.complete&&i.naturalWidth===32),true)
- await cola.click()
- assert.equal(await desktop.getByRole('button',{name:'Uit de kassa halen'}).count(),0)
- await desktop.getByRole('button',{name:'Annuleren',exact:true}).click()
- await add('water','Water','1')
+ await desktop.getByRole('button',{name:'Nieuwe indeling',exact:true}).click()
+ await name.fill('Zomerbar')
+ await save.click()
+ await desktop.getByText('Indeling opgeslagen.',{exact:true}).waitFor()
+ assert.equal(stores.bar.find(x=>x.name==='Zomerbar').tiles.length,0)
+ await desktop.getByRole('combobox',{name:'Opgeslagen indeling'}).selectOption(hdr.id)
+ await cola.waitFor()
+ await desktop.getByRole('button',{name:'Instellen als standaard'}).click()
+ await desktop.getByText('Standaardindeling ingesteld.',{exact:true}).waitFor()
+ assert.equal(stores.bar.find(x=>x.name==='Weekendbar').isDefault,true)
+
  await desktop.getByRole('button',{name:'Merch',exact:true}).click()
- await add('shirt','Shirt','14,95')
+ await grid.waitFor()
+ await name.fill('Merch najaar')
+ await add('Shirt','14,95')
+ await save.click()
+ await desktop.getByText('Indeling opgeslagen.',{exact:true}).waitFor()
+ assert.equal(stores.merch[0].tiles[0].price,1495)
+ assert.equal(stores.merch[0].isDefault,false)
+
  const mobile=await browser.newPage({viewport:{width:390,height:844},isMobile:true,hasTouch:true,deviceScaleFactor:1})
  await mobile.goto(url)
  const mobileGrid=mobile.locator('[data-admin-register-grid]')
@@ -103,10 +126,20 @@ try{
  await touch.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]})
  await mobileGrid.getByRole('button',{name:'Water',exact:true}).tap()
  await mobile.getByText('Tegels gerangschikt',{exact:true}).waitFor()
+ assert.equal(stores.bar.find(x=>x.id===hdr.id).tiles[0].name,'Cola met foto')
+ await mobile.getByRole('button',{name:'Indeling opslaan',exact:true}).tap()
+ await mobile.getByText('Indeling opgeslagen.',{exact:true}).waitFor()
  await mobile.reload()
  await first.waitFor()
  assert.deepEqual(await mobileGrid.locator('button[data-selected]').evaluateAll(nodes=>nodes.map(b=>b.getAttribute('aria-label'))),['Water','Cola met foto'])
  assert.equal(await mobile.getByRole('button',{name:'Afrekenen'}).count(),0)
- assert.deepEqual(writes,[['bar','save'],['bar','save'],['merch','save'],['bar','reorder']])
- console.log('Default register browser: no event needed, real desktop JPEG/colour/edit and both stations, mobile long-press reorder and reload. Fixture only.')
+ assert.deepEqual(writes,[['save','bar','Weekendbar',2],['save','bar','Zomerbar',0],['default','bar','Weekendbar'],['save','merch','Merch najaar',1],['save','bar','Weekendbar',2]])
+
+ stores.bar.find(x=>x.id===hdr.id).revision++
+ await mobile.getByLabel('Naam van de indeling',{exact:true}).fill('Mijn onbewaarde ontwerp')
+ await mobile.getByRole('button',{name:'Indeling opslaan',exact:true}).tap()
+ await mobile.getByRole('alert').getByText(/Iemand anders/).waitFor()
+ assert.equal(await mobile.getByLabel('Naam van de indeling',{exact:true}).inputValue(),'Mijn onbewaarde ontwerp')
+ assert.equal(stores.bar.find(x=>x.id===hdr.id).name,'Weekendbar')
+ console.log('Named register layout browser: no event or stock, explicit save, two named layouts, default, separate stations, JPEG/color, touch reorder, reload, stale draft retained.')
 }finally{await browser?.close();await new Promise(resolve=>server.close(resolve))}

@@ -1,7 +1,6 @@
 "use client"
 
 import { useEffect,useId,useState } from "react"
-import { humanizeAppError } from "@/lib/client-error-message"
 import {activeUiLocale,LANGUAGE_APPLIED_EVENT,type SupportedUiLocale} from "@/lib/locale-preferences"
 
 export type AddressSuggestion={
@@ -24,10 +23,14 @@ export function AddressAutocomplete({
   label,
   defaultValue,
   required=false,
+  maxLength=500,
+  suggestionValue="formatted",
   onSelect,
 }:{
   name:string
-  label:string
+  label?:string
+  maxLength?:number
+  suggestionValue?:"formatted"|"name"
   defaultValue?:string|null
   required?:boolean
   onSelect?:(suggestion:AddressSuggestion)=>void
@@ -41,16 +44,17 @@ export function AddressAutocomplete({
   const [lookupUnavailable,setLookupUnavailable]=useState(false)
   const [locale,setLocale]=useState<SupportedUiLocale>("nl")
   useEffect(()=>{const sync=()=>setLocale(activeUiLocale());sync();window.addEventListener(LANGUAGE_APPLIED_EVENT,sync);return()=>window.removeEventListener(LANGUAGE_APPLIED_EVENT,sync)},[])
+  const [edited,setEdited]=useState(false)
   const [active,setActive]=useState(-1)
   const [loading,setLoading]=useState(false)
-  const [error,setError]=useState("")
+  const [error,setError]=useState(false)
 
   useEffect(()=>{
-    if(!onlineLookup||!focused||value.trim().length<2||!navigator.onLine)return
+    if(!onlineLookup||!focused||!edited||value.trim().length<2||value.trim().length>200||!navigator.onLine)return
     const controller=new AbortController()
     const timer=window.setTimeout(async()=>{
       try{
-        setLoading(true);setError("")
+        setLoading(true);setError(false)
         const lang=locale
         const response=await fetch("/api/geocode/autocomplete?q="+encodeURIComponent(value.trim())+"&lang="+lang,{
           signal:controller.signal,headers:{Accept:"application/json"},
@@ -60,51 +64,52 @@ export function AddressAutocomplete({
         if(response.status===503&&payload.code==="lookup_unconfigured"){
           setSuggestions([]);setLoading(false);setOnlineLookup(false);setLookupUnavailable(true);return
         }
-        if(!response.ok){setSuggestions([]);setError(humanizeAppError(payload.error||"Adressen konden niet worden opgezocht."));return}
+        if(!response.ok){setSuggestions([]);setError(true);return}
         setSuggestions(payload.results||[]);setActive(-1)
       }catch(fetchError){
         if(controller.signal.aborted||(fetchError instanceof DOMException&&fetchError.name==="AbortError"))return
-        setSuggestions([]);setError(humanizeAppError(fetchError))
+        setSuggestions([]);setError(true)
       }finally{if(!controller.signal.aborted)setLoading(false)}
     },300)
     return()=>{window.clearTimeout(timer);controller.abort()}
-  },[focused,value,onlineLookup,locale])
+  },[focused,value,onlineLookup,locale,edited])
 
   function choose(item:AddressSuggestion){
-    setValue(item.formatted)
+    setValue((suggestionValue==="name"?(item.name||item.addressLine1||item.formatted):item.formatted).slice(0,maxLength))
+    setEdited(false)
     setSuggestions([])
     setActive(-1)
     setFocused(false)
-    setError("")
+    setError(false)
     onSelect?.(item)
   }
 
   const words={
-    nl:{opt:"Adres online opzoeken (optioneel)",placeholder:"Straat, huisnummer, postcode en gemeente",loading:"Adressen zoeken…",empty:"Geen adressen gevonden.",unavailable:"Online zoeken is niet beschikbaar. Vul het adres handmatig in."},
-    fr:{opt:"Rechercher une adresse en ligne (facultatif)",placeholder:"Rue, numéro, code postal et ville",loading:"Recherche d’adresses…",empty:"Aucune adresse trouvée.",unavailable:"La recherche en ligne est indisponible. Saisissez l’adresse manuellement."},
-    en:{opt:"Look up address online (optional)",placeholder:"Street, number, postal code and city",loading:"Searching addresses…",empty:"No addresses found.",unavailable:"Online lookup is unavailable. Enter the address manually."},
-    de:{opt:"Adresse online suchen (optional)",placeholder:"Straße, Hausnummer, Postleitzahl und Ort",loading:"Adressen werden gesucht…",empty:"Keine Adressen gefunden.",unavailable:"Die Online-Suche ist nicht verfügbar. Gib die Adresse manuell ein."}
+    nl:{fieldLabel:"Adres",venue:"Zoek locatie",opt:"Adres online opzoeken (optioneel)",placeholder:"Straat, huisnummer, postcode en gemeente",loading:"Adressen zoeken…",empty:"Geen adressen gevonden.",unavailable:"Online zoeken is niet beschikbaar. Vul het adres handmatig in."},
+    fr:{fieldLabel:"Adresse",venue:"Rechercher un lieu",opt:"Rechercher une adresse en ligne (facultatif)",placeholder:"Rue, numéro, code postal et ville",loading:"Recherche d’adresses…",empty:"Aucune adresse trouvée.",unavailable:"La recherche en ligne est indisponible. Saisissez l’adresse manuellement."},
+    en:{fieldLabel:"Address",venue:"Search venues",opt:"Look up address online (optional)",placeholder:"Street, number, postal code and city",loading:"Searching addresses…",empty:"No addresses found.",unavailable:"Online lookup is unavailable. Enter the address manually."},
+    de:{fieldLabel:"Adresse",venue:"Ort suchen",opt:"Adresse online suchen (optional)",placeholder:"Straße, Hausnummer, Postleitzahl und Ort",loading:"Adressen werden gesucht…",empty:"Keine Adressen gefunden.",unavailable:"Die Online-Suche ist nicht verfügbar. Gib die Adresse manuell ein."}
   } as const
   const labels=words[locale]
 
-  return <div className="relative block"><label htmlFor={id} className="block text-sm">{label}</label>
+  return <div className="relative block"><label htmlFor={id} className="block text-sm">{label??labels.fieldLabel}</label>
     <input
       id={id}
       name={name}
       required={required}
-      maxLength={500}
+      maxLength={maxLength}
       autoComplete="street-address"
       role="combobox"
       aria-autocomplete="list"
       aria-controls={listId}
       aria-expanded={onlineLookup&&focused&&suggestions.length>0}
+      aria-activedescendant={active>=0?listId+"-"+active:undefined}
       value={value}
       onFocus={()=>setFocused(true)}
       onBlur={()=>window.setTimeout(()=>{setFocused(false);setSuggestions([])},120)}
       onChange={e=>{
         const next=e.target.value
-        setValue(next);setActive(-1);setError("")
-        if(next.trim().length<2){setSuggestions([]);setLoading(false)}
+        setValue(next);setEdited(true);setActive(-1);setError(false);setSuggestions([]);setLoading(false)
       }}
       onKeyDown={e=>{
         if(!suggestions.length)return
@@ -113,15 +118,16 @@ export function AddressAutocomplete({
         else if(e.key==="Enter"&&active>=0){e.preventDefault();choose(suggestions[active])}
         else if(e.key==="Escape"){setSuggestions([]);setActive(-1)}
       }}
-      placeholder={labels.placeholder}
+      placeholder={suggestionValue==="name"?labels.venue:labels.placeholder}
       className="mt-1 block w-full rounded-xl border bg-background p-3"
     />
-    {!lookupUnavailable&&<label className="mt-1 flex flex-wrap items-center gap-2 text-xs text-muted-foreground"><input type="checkbox" checked={onlineLookup} onChange={event=>{setOnlineLookup(event.target.checked);setSuggestions([]);setError("");setLoading(false)}}/> {labels.opt}</label>}
+    {!lookupUnavailable&&<label className="mt-1 flex flex-wrap items-center gap-2 text-xs text-muted-foreground"><input type="checkbox" checked={onlineLookup} onChange={event=>{setOnlineLookup(event.target.checked);setEdited(false);setSuggestions([]);setError(false);setLoading(false)}}/> {labels.opt}</label>}
     {lookupUnavailable&&<p role="status" className="mt-1 text-xs text-muted-foreground">{labels.unavailable}</p>}
-    {onlineLookup&&focused&&<div id={listId} role="listbox" className="absolute z-40 mt-1 max-h-72 w-full overflow-y-auto rounded-xl border bg-background shadow-xl">
+    {onlineLookup&&focused&&edited&&value.trim().length>=2&&value.trim().length<=200&&<div id={listId} role="listbox" className="absolute z-40 mt-1 max-h-72 w-full overflow-y-auto rounded-xl border bg-background shadow-xl">
       {loading&&<p className="p-3 text-sm text-muted-foreground">{labels.loading}</p>}
       {!loading&&suggestions.map((item,index)=><button
         key={item.id}
+        id={listId+"-"+index}
         type="button"
         role="option"
         aria-selected={active===index}
@@ -133,7 +139,7 @@ export function AddressAutocomplete({
         <span className="block text-xs text-muted-foreground">{item.formatted}</span>
       </button>)}
       {!loading&&value.trim().length>=2&&!suggestions.length&&!error&&<p className="p-3 text-sm text-muted-foreground">{labels.empty}</p>}
-      {error&&<p className="p-3 text-sm text-red-500">{error}</p>}
+      {error&&<p className="p-3 text-sm text-red-500">{labels.unavailable}</p>}
     </div>}
   </div>
 }

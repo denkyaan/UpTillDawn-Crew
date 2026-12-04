@@ -1,6 +1,7 @@
 import { cookies } from 'next/headers'
 import { createClient } from '@/lib/supabase/crew-server'
 import { STUDIO_REPOSITORY } from '@/lib/god-studio'
+import { canReadPublicRepository, githubFailed, GodGitHubError, godBoundedJson, publicGodRepositoryReader, validGodGitHubPath } from '@/lib/god-github-read'
 
 export class StudioError extends Error {
   constructor(message: string, public status = 400) { super(message) }
@@ -27,7 +28,7 @@ export async function repositoryCredential(context: Awaited<ReturnType<typeof au
 }
 
 export async function github<T>(path: string, credential?: string, method = 'GET', body?: unknown): Promise<T> {
-  if ((path !== '' && !path.startsWith('/')) || path.includes('..') || /[\r\n]/.test(path)) throw new StudioError('Ongeldig repositorypad.')
+  if (!validGodGitHubPath(path)) throw new StudioError('Ongeldig repositorypad.')
   const response = await fetch(`https://api.github.com/repos/${STUDIO_REPOSITORY}${path}`, {
     method,
     headers: {
@@ -42,18 +43,17 @@ export async function github<T>(path: string, credential?: string, method = 'GET
     redirect: 'manual',
     signal: AbortSignal.timeout(25_000),
   })
-  if (!response.ok) {
-    const messages: Record<number,string> = {
-      401: 'De GitHub-sleutel is ongeldig of verlopen.',
-      403: 'GitHub weigert deze actie. Controleer de repositoryrechten en API-limiet.',
-      404: 'GitHub-bestand, workflow of toegangsrecht ontbreekt.',
-      409: 'De broncode is intussen gewijzigd. Laad de nieuwste versie.',
-      422: 'GitHub kon de wijziging niet toepassen. Controleer de bestanden en branch.',
-    }
-    throw new StudioError(messages[response.status] || `GitHub is tijdelijk niet beschikbaar (${response.status}).`, response.status === 401 || response.status === 403 ? 403 : 409)
-  }
+  if (!response.ok) githubFailed(response)
   if (response.status === 204) return undefined as T
-  return await response.json() as T
+  return await godBoundedJson(response) as T
+}
+
+export function studioPublicRepositoryReader(credential?: string) {
+  const reader = publicGodRepositoryReader(credential, (path, key) => github<unknown>(path, key), canReadPublicRepository)
+  return {
+    get degraded() { return reader.degraded },
+    async read<T>(path: string) { return await reader.read(path) as T },
+  }
 }
 
 export function studioResponse(payload: unknown, status = 200) {
@@ -61,7 +61,7 @@ export function studioResponse(payload: unknown, status = 200) {
 }
 
 export function studioFailure(error: unknown) {
-  if (error instanceof StudioError) return studioResponse({error: error.message}, error.status)
+  if (error instanceof StudioError || error instanceof GodGitHubError) return studioResponse({error: error.message}, error.status)
   return studioResponse({error: 'De actie kon niet worden voltooid. Vernieuw de status voordat je opnieuw opslaat.'}, 500)
 }
 

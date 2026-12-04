@@ -1,96 +1,216 @@
 'use client'
 
-import Link from 'next/link'
 import {useEffect,useRef,useState} from 'react'
 import {createClient} from '@/lib/supabase/crew-client'
-import {normalizeCatalogDraft,type CatalogStock,type CatalogTile} from '../../lib/venue/register-catalog'
+import {normalizeCatalogDraft,type CatalogTile} from '../../lib/venue/register-catalog'
 import {registerPhotoJpeg} from '../../lib/venue/register-photo'
 import {RegisterCatalogEditor} from './register-catalog-editor'
 
 const messages={
- nl:{stations:['Drank','Merch'],loading:'Standaardindeling laden…',failed:'Kon de standaardindeling niet laden.',reload:'Opnieuw laden',conflict:'Iemand anders heeft de indeling gewijzigd. Laad de laatste versie opnieuw.',intro:'Maak je standaardtegels klaar zonder evenement. De tegels gebruiken producten uit de standaardinventaris; bij een evenement pas je de indeling toe op een lege kassa met de gekoppelde voorraad. Bestaande kassa’s wijzigen niet.',catalog:'Standaardinventaris openen',limited:'De lijst toont maximaal 1.000 actieve artikelen.'},
- en:{stations:['Drinks','Merch'],loading:'Loading default layout…',failed:'Could not load the default layout.',reload:'Reload',conflict:'Someone else changed the layout. Reload the latest version.',intro:'Prepare your default tiles without an event. Tiles use items from the standard inventory. Apply the layout to an empty event register with matching stock. Existing registers are not changed.',catalog:'Open standard inventory',limited:'The list shows up to 1,000 active items.'},
- fr:{stations:['Boissons','Merch'],loading:'Chargement du modèle…',failed:'Impossible de charger le modèle.',reload:'Recharger',conflict:'Une autre personne a modifié le modèle. Rechargez la dernière version.',intro:'Préparez vos tuiles sans événement. Elles utilisent le catalogue de stock standard. Vous pouvez appliquer le modèle à une caisse vide dont le stock correspond. Les caisses existantes ne changent pas.',catalog:'Ouvrir le stock standard',limited:'La liste affiche au maximum 1 000 articles actifs.'},
- de:{stations:['Getränke','Merch'],loading:'Standardlayout wird geladen…',failed:'Standardlayout konnte nicht geladen werden.',reload:'Neu laden',conflict:'Jemand hat das Layout geändert. Lade die aktuelle Version neu.',intro:'Bereite deine Standardkacheln ohne Veranstaltung vor. Sie verwenden Artikel aus dem Standardbestand. Übernimm das Layout in eine leere Veranstaltungskasse mit passendem Bestand. Bestehende Kassen bleiben unverändert.',catalog:'Standardbestand öffnen',limited:'Die Liste zeigt bis zu 1.000 aktive Artikel.'},
+ nl:{stations:['Drank','Merch'],intro:'Maak, bewerk en bewaar meerdere standaardindelingen zonder evenement of voorraad. Voorraden koppel je pas later. Een nieuwe standaard verandert geen bestaande evenementkassa.',choose:'Opgeslagen indeling',new:'Nieuwe indeling',name:'Naam van de indeling',defaultLabel:'Standaard',pick:'Instellen als standaard',save:'Indeling opslaan',saved:'Indeling opgeslagen.',selected:'Standaardindeling ingesteld.',loading:'Indelingen laden…',failed:'Kon de indeling niet laden.',error:'Kon de wijziging niet opslaan. Je ontwerp blijft behouden.',conflict:'Iemand anders heeft de indeling gewijzigd. Vernieuw om de laatste versie te laden.',reload:'Opnieuw laden',discard:'Je hebt wijzigingen die nog niet zijn opgeslagen. Wil je die weggooien?',dirty:'Niet-opgeslagen wijzigingen',finish:'Rond eerst de tegelbewerking af of annuleer ze.',review:'Een evenement koppelt alleen artikelen die eenduidig overeenkomen. Controleer twijfelgevallen zelf.',matched:'Passend standaardartikel',ambiguous:'Meerdere mogelijke artikelen',unmatched:'Nog te koppelen',size:'Te veel nieuwe foto’s voor één opslag. Bewaar de indeling en voeg de foto’s daarna in kleinere groepen toe.'},
+ en:{stations:['Drinks','Merch'],intro:'Create, edit and save multiple layouts without an event or stock. Link stock later. A new default never changes existing event registers.',choose:'Saved layout',new:'New layout',name:'Layout name',defaultLabel:'Default',pick:'Set as default',save:'Save layout',saved:'Layout saved.',selected:'Default layout set.',loading:'Loading layouts…',failed:'Could not load the layout.',error:'Could not save the change. Your draft is retained.',conflict:'Someone else changed the layout. Reload to view the latest version.',reload:'Reload',discard:'There are unsaved changes. Discard them?',dirty:'Unsaved changes',finish:'Finish or cancel the current tile edit first.',review:'An event only links unambiguous product matches. Review uncertain matches yourself.',matched:'Matching standard item',ambiguous:'Multiple possible items',unmatched:'Still to link',size:'Too many new photos for one save. Save the layout and add the photos in smaller batches.'},
+ fr:{stations:['Boissons','Merch'],intro:'Créez, modifiez et enregistrez plusieurs modèles sans événement ni stock. Le stock sera lié plus tard. Le nouveau modèle par défaut ne modifie aucune caisse existante.',choose:'Modèle enregistré',new:'Nouveau modèle',name:'Nom du modèle',defaultLabel:'Par défaut',pick:'Définir par défaut',save:'Enregistrer le modèle',saved:'Modèle enregistré.',selected:'Modèle par défaut défini.',loading:'Chargement des modèles…',failed:'Impossible de charger le modèle.',error:'Impossible d’enregistrer la modification. Votre brouillon est conservé.',conflict:'Une autre personne a modifié le modèle. Rechargez la dernière version.',reload:'Recharger',discard:'Des modifications ne sont pas enregistrées. Les abandonner ?',dirty:'Modifications non enregistrées',finish:'Terminez ou annulez d’abord la modification de la tuile.',review:'Un événement ne lie que les produits correspondant sans ambiguïté. Vérifiez les cas incertains.',matched:'Article standard correspondant',ambiguous:'Plusieurs articles possibles',unmatched:'À lier',size:'Trop de nouvelles photos à enregistrer ensemble. Enregistrez le modèle et ajoutez les photos par petits groupes.'},
+ de:{stations:['Getränke','Merch'],intro:'Erstelle und bearbeite mehrere Vorlagen ohne Veranstaltung oder Bestand. Bestand kannst du später verknüpfen. Ein neuer Standard ändert keine bestehende Veranstaltungskasse.',choose:'Gespeicherte Vorlage',new:'Neue Vorlage',name:'Name der Vorlage',defaultLabel:'Standard',pick:'Als Standard festlegen',save:'Vorlage speichern',saved:'Vorlage gespeichert.',selected:'Standardvorlage festgelegt.',loading:'Vorlagen werden geladen…',failed:'Vorlage konnte nicht geladen werden.',error:'Änderung konnte nicht gespeichert werden. Dein Entwurf bleibt erhalten.',conflict:'Jemand hat die Vorlage geändert. Lade die aktuelle Version neu.',reload:'Neu laden',discard:'Du hast ungespeicherte Änderungen. Möchtest du sie verwerfen?',dirty:'Ungespeicherte Änderungen',finish:'Beende zuerst die Kachelbearbeitung oder brich sie ab.',review:'Eine Veranstaltung verknüpft nur eindeutige Treffer. Prüfe unsichere Treffer selbst.',matched:'Passender Standardartikel',ambiguous:'Mehrere mögliche Artikel',unmatched:'Noch zu verknüpfen',size:'Zu viele neue Fotos für einen Speichervorgang. Speichere die Vorlage und füge Fotos in kleinen Gruppen hinzu.'},
 } as const
 
 type Locale=keyof typeof messages
 type Station='bar'|'merch'
-type Row={catalogItemId:string;menu:string;label:string;description:string;color:string|null;price:number;hasPhoto:boolean}
-type Result={revision:string|null;stock:CatalogStock[];tiles:CatalogTile[];canArchive:boolean;stockLimited:boolean}
+type LayoutSummary={id:string;name:string;revision:number;isDefault:boolean}
+type MatchState='matched'|'pending'|'ambiguous'
+type LayoutTile=CatalogTile&{stockName?:string;photo?:string;matchState?:MatchState}
+type TileRow={id:string;name:string;stockName?:string|null;menu:string;description:string;color:string|null;price:number;hasPhoto:boolean;matchState?:MatchState}
+type LayoutDraft={key:string;id:string|null;name:string;revision:number|null;isDefault:boolean;tiles:LayoutTile[];dirty:boolean}
+type Library={station:Station;layouts:LayoutSummary[];draft:LayoutDraft}
+type Status='failed'|'error'|'conflict'|'saved'|'selected'|'size'
+const layoutStatus={failed:"failed", error:"error", size:"size", conflict:"conflict", saved:"saved", selected:"selected"} as const
 
-async function rpc(name:'upt_own_register_template_snapshot'|'upt_own_register_template_photos'|'upt_own_register_template_edit',args:Record<string,unknown>){
- return (createClient().rpc as unknown as (name:string,args:Record<string,unknown>)=>PromiseLike<{data:unknown;error:{code?:string}|null}>)(name,args)
+const layoutRpcs={
+ list:'upt_register_layout_library_list',
+ load:'upt_register_layout_library_load',
+ photos:'upt_register_layout_library_photos',
+ save:'upt_register_layout_library_save',
+ pick:'upt_register_layout_library_pick_default',
+} as const
+const blank=():LayoutDraft=>({key:crypto.randomUUID(),id:null,name:'',revision:null,isDefault:false,tiles:[],dirty:false})
+
+async function rpc(name:keyof typeof layoutRpcs,args:Record<string,unknown>){
+ return (createClient().rpc as unknown as (name:string,args:Record<string,unknown>)=>PromiseLike<{data:unknown;error:{code?:string}|null}>)(layoutRpcs[name],args)
 }
 
-async function load(station:Station):Promise<Result>{
- const response=await rpc('upt_own_register_template_snapshot',{p_station:station})
+async function list(station:Station):Promise<LayoutSummary[]>{
+ const response=await rpc('list',{p_station:station})
+ if(response.error||!Array.isArray(response.data))throw Error('layout library unavailable')
+ return response.data as LayoutSummary[]
+}
+
+async function load(id:string,station:Station):Promise<LayoutDraft>{
+ const response=await rpc('load',{p_layout:id})
  if(response.error||!response.data||typeof response.data!=='object')throw Error('template unavailable')
- const {revision,stock,tiles:rows,canArchive,stockLimited}=response.data as Omit<Result,'tiles'>&{tiles:Row[]}
- const ids=rows.filter(row=>row.hasPhoto).map(row=>row.catalogItemId)
+ const layout=response.data as LayoutSummary&{station:Station;tiles:TileRow[]}
+ if(layout.id!==id||layout.station!==station||!Array.isArray(layout.tiles))throw Error('layout scope mismatch')
+ const ids=layout.tiles.filter(row=>row.hasPhoto).map(row=>row.id)
  const pictures:Record<string,string>={}
  for(let offset=0;offset<ids.length;offset+=16){
-  const photo=await rpc('upt_own_register_template_photos',{p_station:station,p_items:ids.slice(offset,offset+16)})
+  const photo=await rpc('photos',{p_layout:id,p_items:ids.slice(offset,offset+16)})
   if(!photo.error&&photo.data&&typeof photo.data==='object'){
-   for(const [id,value] of Object.entries(photo.data)){
-    if(typeof value==='string'&&value.length<=87384&&/^[A-Za-z0-9+/]+={0,2}$/.test(value))pictures[id]='data:image/jpeg;base64,'+value
+   for(const [tile,value] of Object.entries(photo.data)){
+    if(typeof value==='string'&&value.length<=87384&&/^[A-Za-z0-9+/]+={0,2}$/.test(value))pictures[tile]='data:image/jpeg;base64,'+value
    }
   }
  }
- const tiles=rows.flatMap(row=>{
-  const parsed=normalizeCatalogDraft({station,menu:row.menu,name:row.label,description:row.description,inventoryItemId:row.catalogItemId,
+ const tiles=layout.tiles.map(row=>{
+  const parsed=normalizeCatalogDraft({station,menu:row.menu,name:row.name,description:row.description,inventoryItemId:row.id,
    color:row.color??undefined,price:station==='bar'?String(row.price):(row.price/100).toFixed(2)})
-  return parsed?[{...parsed,id:row.catalogItemId,imageSrc:pictures[row.catalogItemId]}]:[]
+  if(!parsed)throw Error('invalid saved tile') // Never silently remove a tile from a subsequent save.
+  return {...parsed,id:row.id,stockName:row.stockName??undefined,imageSrc:pictures[row.id],matchState:row.matchState} as LayoutTile
  })
- return {revision,stock,tiles,canArchive,stockLimited}
+ return {key:crypto.randomUUID(),id:layout.id,name:layout.name,revision:layout.revision,isDefault:layout.isDefault,tiles,dirty:false}
 }
 
 export function GlobalRegisterTemplate({locale}:{locale:Locale}){
  const [station,setStation]=useState<Station>('bar')
- const [state,setState]=useState<{station:Station;result?:Result;error?:'failed'|'conflict'}|null>(null)
+ const [library,setLibrary]=useState<Library|null>(null)
  const [refresh,setRefresh]=useState(0)
  const [pending,setPending]=useState(false)
+ const [editing,setEditing]=useState(false)
+ const [status,setStatus]=useState<Status|null>(null)
  const busy=useRef(false)
  const copy=messages[locale]
- const current=state?.station===station?state:undefined
- const result=current?.result
+ const current=library?.station===station?library:null
+ const draft=current?.draft
  useEffect(()=>{
   let active=true
-  void load(station).then(result=>{if(active)setState({station,result})})
-   .catch(()=>{if(active)setState({station,error:'failed'})})
+  void (async()=>{
+   try{
+    const layouts=await list(station)
+    const chosen=layouts.find(x=>x.isDefault)??layouts[0]
+    const initial=chosen?await load(chosen.id,station):blank()
+    if(active)setLibrary({station,layouts,draft:initial})
+   }catch{if(active)setStatus(layoutStatus.failed)}
+  })()
   return ()=>{active=false}
  },[station,refresh])
- function reload(){
-  setState(null);setRefresh(i=>i+1)
+ useEffect(()=>{
+  if(!draft?.dirty&&!editing)return
+  const warn=(event:BeforeUnloadEvent)=>{event.preventDefault();event.returnValue=true}
+  window.addEventListener('beforeunload',warn)
+  return ()=>window.removeEventListener('beforeunload',warn)
+ },[draft?.dirty,editing])
+ function canLeave(){return !busy.current&&(!(draft?.dirty||editing)||window.confirm(copy.discard))}
+ function switchStation(next:Station){
+  if(next===station||!canLeave())return
+  setLibrary(null);setStatus(null);setEditing(false);setStation(next)
  }
- async function mutate(action:'save'|'remove'|'reorder',change:()=>unknown|Promise<unknown>){
-  if(busy.current||!result||current?.error)return false
-  busy.current=true;setPending(true)
+ function reload(){
+  if(!canLeave())return
+  setLibrary(null);setStatus(null);setEditing(false);setRefresh(i=>i+1)
+ }
+ function update(key:string,change:(value:LayoutDraft)=>LayoutDraft){
+  setLibrary(prev=>prev?.draft.key===key?{...prev,draft:change(prev.draft)}:prev)
+ }
+ async function choose(id:string|null){
+  if((id!==null&&draft?.id===id)||!current||!canLeave())return
+  busy.current=true;setPending(true);setStatus(null)
   try{
-   const response=await rpc('upt_own_register_template_edit',{p_station:station,p_revision:result.revision,p_action:action,p_change:await change()})
-   if(response.error?.code==='40001'){setState({station,result,error:'conflict'});return false}
-   if(response.error)return false
-   try{setState({station,result:await load(station)})}
-   catch{setState({station,error:'failed'})}
-   return true
-  }catch{return false}
+   const next=id?await load(id,station):blank()
+   setEditing(false);setLibrary({...current,draft:next})
+  }catch{setStatus(layoutStatus.error)}
+  finally{busy.current=false;setPending(false)}
+ }
+ async function save(){
+  if(!current||!draft||busy.current||editing||status==='conflict'||!draft.name.trim())return
+  busy.current=true;setPending(true);setStatus(null)
+  try{
+   const payload={p_station:station,p_layout:draft.id,p_name:draft.name.trim(),p_revision:draft.revision,
+    p_tiles:draft.tiles.map(tile=>({id:tile.id,name:tile.name,...(tile.stockName?{stockName:tile.stockName}:{}),menu:tile.menu,
+     description:tile.description,color:tile.color??null,price:tile.station==='bar'?tile.voucherPrice:tile.priceCents,
+     ...(tile.photo?{photo:tile.photo}:{})}))}
+   if(new TextEncoder().encode(JSON.stringify(payload)).length>2*1024*1024){setStatus(layoutStatus.size);return}
+   const response=await rpc('save',payload)
+   if(response.error?.code==='40001'){setStatus(layoutStatus.conflict);return}
+   if(response.error||!response.data||typeof response.data!=='object')throw Error('layout not saved')
+   const saved=response.data as LayoutSummary
+   const layouts=current.layouts.filter(x=>x.id!==saved.id).map(x=>saved.isDefault?{...x,isDefault:false}:x)
+   const fallback={...draft,...saved,dirty:false,tiles:draft.tiles.map(tile=>({...tile,photo:undefined}))}
+   const verified=await load(saved.id,station).then(value=>({...value,key:draft.key})).catch(()=>fallback)
+   setLibrary({station,layouts:[...layouts,saved].sort((a,b)=>a.name.localeCompare(b.name,locale)),draft:verified})
+   setStatus(layoutStatus.saved)
+  }catch{setStatus(layoutStatus.error)}
+  finally{busy.current=false;setPending(false)}
+ }
+ async function pickDefault(){
+  if(!draft?.id||!current||draft.dirty||editing||draft.isDefault||busy.current)return
+  busy.current=true;setPending(true);setStatus(null)
+  try{
+   const response=await rpc('pick',{p_station:station,p_layout:draft.id})
+   if(response.error)throw Error('layout not set as default')
+   const layouts=await list(station)
+   const matching=layouts.find(x=>x.id===draft.id)
+   if(!matching?.isDefault)throw Error('default missing')
+   setLibrary({station,layouts,draft:{...draft,...matching}})
+   setStatus(layoutStatus.selected)
+  }catch{setStatus(layoutStatus.error)}
   finally{busy.current=false;setPending(false)}
  }
 
  return <section className="space-y-3" data-global-register-template>
-  <p>{copy.intro}</p>
-  <Link prefetch={false} className="inline-flex underline" href="/portals/administration/modules/inventory?scope=standard">{copy.catalog}</Link>
+  <p>{copy.intro}</p><p className="text-sm text-muted-foreground">{copy.review}</p>
   <div className="flex flex-wrap gap-2">
    {(['bar','merch'] as const).map((id,i)=><button type="button" key={id} disabled={pending} aria-pressed={station===id}
-    className="rounded border px-3 py-2 aria-pressed:border-violet-500 aria-pressed:font-bold" onClick={()=>setStation(id)}>{copy.stations[i]}</button>)}
+    className="rounded border px-3 py-2 aria-pressed:border-violet-500 aria-pressed:font-bold" onClick={()=>switchStation(id)}>{copy.stations[i]}</button>)}
   </div>
-  {current?.error?<div role="alert">{copy[current.error]} <button disabled={pending} type="button" className="underline" onClick={reload}>{copy.reload}</button></div>:
-   !result&&<p role="status">{copy.loading}</p>}
-  {result?.stockLimited&&<p role="status">{copy.limited}</p>}
-  {result&&<RegisterCatalogEditor canArchive={result.canArchive} key={station} station={station} locale={locale} tiles={result.tiles} inventory={result.stock} readOnly={Boolean(current?.error)}
-   gridOrder={(menu,ids)=>mutate('reorder',()=>({menu,ids}))}
-   archiveTile={id=>mutate('remove',()=>({id}))}
-   saveTile={(id,input,photo)=>mutate('save',async()=>({id,catalogItemId:input.inventoryItemId,menu:input.menu,label:input.name,description:input.description,
-    color:input.color??null,price:input.station==='bar'?input.voucherPrice:input.priceCents,photo:photo?await registerPhotoJpeg(photo):null}))}/>}
+  {status&&<div role={['saved','selected'].includes(status)?'status':'alert'}>{copy[status]} {['failed','conflict'].includes(status)&&
+   <button disabled={pending} type="button" className="underline" onClick={reload}>{copy.reload}</button>}</div>}
+  {!draft&&status!=='failed'&&<p role="status">{copy.loading}</p>}
+  {draft&&current&&<>
+   <div className="flex flex-wrap items-end gap-3">
+    <label className="grid gap-1">{copy.choose}<select aria-label={copy.choose} value={draft.id??''} disabled={pending} className="rounded border bg-background p-2"
+     onChange={event=>void choose(event.currentTarget.value||null)}>
+     <option value="">{copy.new}</option>
+     {current.layouts.map(layout=><option key={layout.id} value={layout.id}>{layout.name}{layout.isDefault?' · '+copy.defaultLabel:''}</option>)}
+    </select></label>
+    <button type="button" className="rounded border px-3 py-2" disabled={pending} onClick={()=>void choose(null)}>{copy.new}</button>
+    <label className="grid gap-1">{copy.name}<input value={draft.name} maxLength={80} disabled={pending} className="rounded border bg-background p-2"
+     onChange={event=>{const name=event.currentTarget.value;update(draft.key,d=>({...d,name,dirty:true}));if(status!=='conflict')setStatus(null)}}/></label>
+    {draft.id&&<button type="button" className="rounded border px-3 py-2" disabled={pending||editing||draft.dirty||draft.isDefault}
+     onClick={()=>void pickDefault()}>{draft.isDefault?copy.defaultLabel:copy.pick}</button>}
+   </div>
+   <div className="flex flex-wrap items-center gap-2">
+    <button type="button" className="rounded border border-violet-500 px-3 py-2 font-semibold" onClick={()=>void save()}
+     disabled={pending||editing||!draft.name.trim()||(!draft.dirty&&draft.id!==null)||status==='conflict'}>{copy.save}</button>
+    {draft.dirty&&<span>{copy.dirty}</span>}
+    {editing&&<span>{copy.finish}</span>}
+   </div>
+   {draft.tiles.some(tile=>tile.matchState)&&<p className="text-sm text-muted-foreground">
+    {copy.matched}: {draft.tiles.filter(tile=>tile.matchState==='matched').length} · {copy.ambiguous}: {draft.tiles.filter(tile=>tile.matchState==='ambiguous').length} · {copy.unmatched}: {draft.tiles.filter(tile=>tile.matchState!=='matched'&&tile.matchState!=='ambiguous').length}
+   </p>}
+   <RegisterCatalogEditor key={draft.key} station={station} locale={locale} tiles={draft.tiles} inventory={[]} stockIndependent readOnly={pending}
+    onDraftChange={setEditing} stockLookupName={id=>draft.tiles.find(tile=>tile.id===id)?.stockName}
+    gridOrder={async(menu,ids)=>{
+     const rows=draft.tiles.filter(tile=>tile.menu===menu)
+     const selected=ids.map(id=>rows.find(tile=>tile.id===id))
+     if(ids.length!==rows.length||new Set(ids).size!==ids.length||selected.some(tile=>!tile))return false
+     let index=0
+     update(draft.key,d=>({...d,dirty:true,tiles:d.tiles.map(tile=>tile.menu===menu?selected[index++]!:tile)}))
+     if(status!=='conflict')setStatus(null)
+     return true
+    }}
+    archiveTile={async id=>{
+     update(draft.key,d=>({...d,dirty:true,tiles:d.tiles.filter(tile=>tile.id!==id)}))
+     if(status!=='conflict')setStatus(null)
+     return true
+    }}
+    saveTile={async(id,input,file,stockName)=>{
+     const photo=file?await registerPhotoJpeg(file):undefined
+     if(!id&&draft.tiles.length>=150)return false
+     const tileId=id??crypto.randomUUID(),old=draft.tiles.find(tile=>tile.id===tileId)
+     const tile:LayoutTile={...input,inventoryItemId:tileId,id:tileId,stockName:stockName||undefined,photo:photo??old?.photo,
+      matchState:old?.name===input.name&&old.stockName===(stockName||undefined)?old.matchState:undefined,
+      imageSrc:photo?'data:image/jpeg;base64,'+photo:old?.imageSrc}
+     update(draft.key,d=>({...d,dirty:true,tiles:id?d.tiles.map(t=>t.id===id?tile:t):[...d.tiles,tile]}))
+     if(status!=='conflict')setStatus(null)
+     return true
+    }}/>
+  </>}
  </section>
 }

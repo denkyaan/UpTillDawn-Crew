@@ -3,6 +3,7 @@
 // The signed QA session AND the separate short-lived God Mode cookie are needed.
 import {parseCookieHeader} from "@supabase/ssr"
 import {z} from "zod"
+import {canReadPublicRepository,githubFailed,GodGitHubError,godBoundedJson,publicGodRepositoryReader,validGodGitHubPath} from "../../../lib/god-github-read.ts"
 import type {SupabaseClient} from "@supabase/supabase-js"
 // Exact, dependency-free copy of the original Maker source path contract.
 // Original lib/god-studio.ts imports Next-app dependency "zod" from the
@@ -31,12 +32,8 @@ const reply=(data:unknown,status=200)=>Response.json(data,{status,headers:{
  "Cache-Control":"no-store","X-Content-Type-Options":"nosniff"
 }})
 class StudioError extends Error{
- status:number
- readonly providerStatus?:number
- readonly rateLimited:boolean
- constructor(message:string,status=400,providerStatus?:number,rateLimited=false){
-  super(message);this.status=status;this.providerStatus=providerStatus;this.rateLimited=rateLimited
- }
+ readonly status:number
+ constructor(message:string,status=400){super(message);this.status=status}
 }
 const generic="De actie kon niet worden voltooid. Vernieuw de status voordat je opnieuw opslaat."
 function invalidOrigin(request:Request){
@@ -53,20 +50,6 @@ async function godToken(db:Db,request:Request,cookies:string,env:Env){
  const {data,error}=await db.rpc("upt_god_session_valid",{p_token:token})
  if(error||data!==true)throw new StudioError("God Mode sessie verlopen.",401)
  return token
-}
-function denied(response:Response){
- const {status}=response
- const rateLimited=status===429||response.headers.get("x-ratelimit-remaining")==="0"||response.headers.has("retry-after")
- if(rateLimited)throw new StudioError("De GitHub-API-limiet is bereikt. Probeer straks opnieuw.",429,status,true)
- const messages:Record<number,string>={
- 401:"De GitHub-sleutel is ongeldig of verlopen.",
- 403:"GitHub weigert deze actie. Controleer de repositoryrechten en API-limiet.",
- 404:"GitHub-bestand, workflow of toegangsrecht ontbreekt.",
- 409:"De broncode is intussen gewijzigd. Laad de nieuwste versie.",
- 422:"GitHub kon de wijziging niet toepassen. Controleer de bestanden en branch."
- }
- throw new StudioError(messages[status]||"GitHub is tijdelijk niet beschikbaar ("+status+").",
-  status===401||status===403?403:409,status)
 }
 export async function makerBoundedJson(response:Response,limit=6_000_000):Promise<unknown>{
  const length=response.headers.get("content-length")
@@ -90,7 +73,7 @@ export async function makerBoundedJson(response:Response,limit=6_000_000):Promis
 }
 export async function makerGithubRead(path:string,credential?:string){
  // The endpoint is a literal repository allowlist, never a user-supplied URL.
- if((path!==""&&!path.startsWith("/"))||path.includes("..")||/[\r\n]/.test(path))
+ if(!validGodGitHubPath(path))
   throw new StudioError("Ongeldig repositorypad.")
  const response=await fetch("https://api.github.com/repos/"+STUDIO_REPOSITORY+path,{
   headers:{
@@ -101,30 +84,15 @@ export async function makerGithubRead(path:string,credential?:string){
   },
   cache:"no-store",redirect:"manual",signal:AbortSignal.timeout(20_000)
  })
- if(!response.ok)denied(response)
- return makerBoundedJson(response)
+ if(!response.ok)githubFailed(response)
+ return godBoundedJson(response)
 }
 /**
  * Optional public reads only, on the one configured public repository.
  * Never use this wrapper from mutation or connection-validation code.
  */
 export function makerPublicRepositoryReader(credential?:string){
- let key=credential
- let degraded=false
- return {
-  get degraded(){return degraded},
-  async read(path:string){
-   const attemptedKey=key
-   try{return await makerGithubRead(path,attemptedKey)}
-   catch(error){
-    if(!attemptedKey||!(error instanceof StudioError)||error.rateLimited||
-       (error.providerStatus!==401&&error.providerStatus!==403))throw error
-    key=undefined
-    degraded=true
-    return makerGithubRead(path)
-   }
-  },
- }
+ return publicGodRepositoryReader(credential,makerGithubRead,canReadPublicRepository)
 }
 type Tree={sha:string;truncated?:boolean;tree:Array<{path:string;type:string;mode:string;sha:string;size?:number}>}
 const shaValue=(input:unknown)=>shaSchema.parse(input)
@@ -137,8 +105,8 @@ function textFromBase64(value:string){
  }catch{throw new StudioError("Het bronbestand kon niet veilig worden gelezen.",422)}
 }
 async function sourceRead(db:Db,token:string,request:Request){
- const {data:secret}=await db.rpc("upt_god_repository_secret",{p_token:token})
- const credential=typeof secret==="string"&&secret?secret:undefined
+ const {data:secret,error}=await db.rpc("upt_god_repository_secret",{p_token:token})
+ const credential=!error&&typeof secret==="string"&&secret?secret:undefined
  const github=makerPublicRepositoryReader(credential)
  const params=new URL(request.url).searchParams
  const action=params.get("action")||"tree"
@@ -147,7 +115,7 @@ async function sourceRead(db:Db,token:string,request:Request){
   const tree=await github.read("/git/trees/"+head+"?recursive=1") as Tree
   if(!tree||!Array.isArray(tree.tree))throw new StudioError("De repository kon niet worden geladen.",503)
   if(tree.truncated)throw new StudioError("De repository is te groot om volledig te laden.",413)
-  return reply({head,connected:Boolean(credential)&&!github.degraded,repository:STUDIO_REPOSITORY,
+  return reply({head,connected:Boolean(credential)&&!github.degraded,credentialStored:Boolean(credential),repository:STUDIO_REPOSITORY,
    files:tree.tree.filter(item=>item?.type==="blob"&&editablePath(item.path))})
  }
  if(action==="file"){
@@ -205,7 +173,7 @@ export async function nativeMakerStudioReadResponse(
    await sourceRead(db,token,request)
  }catch(error){
   return error instanceof z.ZodError?reply({error:"Ongeldige bestandsaanvraag."},400):
-   error instanceof StudioError?reply({error:error.message},error.status):
+   (error instanceof StudioError || error instanceof GodGitHubError)?reply({error:error.message},error.status):
    reply({error:generic},500)
  }
 }

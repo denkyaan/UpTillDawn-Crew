@@ -1,3 +1,4 @@
+import { AddressAutocomplete } from "@/components/crew/address-autocomplete"
 import {AdministrationUnavailable} from '@/components/administration/administration-unavailable'
 import {NotificationDismissButton} from "@/components/notification-dismiss-button"
 import {readAdministrationInventorySummary} from "@/lib/administration/inventory-discrepancy-summary"
@@ -374,7 +375,7 @@ export default async function AdministrationModulePage({params,searchParams}:{pa
     <p className="mt-3 text-sm text-muted-foreground">{({nl:"Administratie kan een concept aanmaken en aanpassen. Admin keurt het evenement definitief goed en publiceert het.",fr:"L'administration crée et modifie un brouillon. L'Admin valide et publie.",en:"Administration can draft and edit. Admin handles final approval and publication.",de:"Die Verwaltung kann Entwürfe erstellen und ändern. Admin gibt sie frei und veröffentlicht."} as const)[locale]}</p>
     <form action={saveAdministrationEventDraft} className="mt-4 grid gap-3 sm:grid-cols-2">
      <label className="grid gap-1 text-sm font-semibold">{({nl:"Evenementnaam",fr:"Nom",en:"Event name",de:"Veranstaltungsname"} as const)[locale]}<input name="name" required minLength={3} maxLength={200} className="rounded-lg border bg-background p-3"/></label>
-     <label className="grid gap-1 text-sm font-semibold">{({nl:"Locatie",fr:"Lieu",en:"Venue",de:"Ort"} as const)[locale]}<input name="venue" maxLength={200} className="rounded-lg border bg-background p-3"/></label>
+     <AddressAutocomplete name="venue" label={({nl:"Locatie",fr:"Lieu",en:"Venue",de:"Ort"} as const)[locale]} maxLength={200} suggestionValue="name"/>
      <DateInput name="start_at" label={({nl:"Evenement begint",fr:"Début de l’événement",en:"Event starts",de:"Veranstaltungsbeginn"} as const)[locale]} required/>
      <DateInput name="end_at" label={({nl:"Evenement eindigt",fr:"Fin de l’événement",en:"Event ends",de:"Veranstaltungsende"} as const)[locale]} required/>
      <button type="submit" className="rounded-xl bg-violet-600 px-4 py-3 font-bold text-white sm:col-span-2">{({nl:"Concept opslaan",fr:"Enregistrer le brouillon",en:"Save draft",de:"Entwurf speichern"} as const)[locale]}</button>
@@ -389,7 +390,7 @@ export default async function AdministrationModulePage({params,searchParams}:{pa
       <form action={saveAdministrationEventDraft} className="mt-3 grid gap-3 sm:grid-cols-2">
        <input type="hidden" name="event_id" value={item.id}/>
        <label className="grid gap-1 font-semibold">{({nl:"Evenementnaam",fr:"Nom",en:"Event name",de:"Veranstaltungsname"} as const)[locale]}<input name="name" required minLength={3} maxLength={200} defaultValue={item.name} className="rounded-lg border bg-background p-3"/></label>
-       <label className="grid gap-1 font-semibold">{({nl:"Locatie",fr:"Lieu",en:"Venue",de:"Ort"} as const)[locale]}<input name="venue" maxLength={200} defaultValue={item.venue??""} className="rounded-lg border bg-background p-3"/></label>
+       <AddressAutocomplete name="venue" label={({nl:"Locatie",fr:"Lieu",en:"Venue",de:"Ort"} as const)[locale]} maxLength={200} suggestionValue="name" defaultValue={item.venue??""}/>
        <DateInput name="start_at" label={({nl:"Evenement begint",fr:"Début de l’événement",en:"Event starts",de:"Veranstaltungsbeginn"} as const)[locale]} initial={item.start_at} required/>
        <DateInput name="end_at" label={({nl:"Evenement eindigt",fr:"Fin de l’événement",en:"Event ends",de:"Veranstaltungsende"} as const)[locale]} initial={item.end_at} required/>
        <button type="submit" className="rounded-lg bg-violet-600 px-4 py-2 font-bold text-white sm:col-span-2">{({nl:"Wijzigingen opslaan",fr:"Enregistrer",en:"Save changes",de:"Änderungen speichern"} as const)[locale]}</button>

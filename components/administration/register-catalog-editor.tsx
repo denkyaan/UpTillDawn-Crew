@@ -33,7 +33,12 @@ type TemplateActions={
  saveDefault:(station:'bar'|'merch')=>Promise<boolean>
  applyDefault:(station:'bar'|'merch')=>Promise<boolean>
 }
-type Draft={tileId:string|null;fields:CatalogDraft}
+const independentStockLabels={
+ nl:'Voorraadnaam voor later (optioneel)',en:'Stock name for later (optional)',
+ fr:'Nom du produit pour le stock (facultatif)',de:'Lagerartikelname für später (optional)',
+} as const
+const draftSaveLabels={nl:'Tegel klaarzetten',en:'Keep tile in draft',fr:'Garder la tuile en brouillon',de:'Kachel im Entwurf behalten'} as const
+type Draft={tileId:string|null;fields:CatalogDraft;stockName?:string}
 const initial=(station:CatalogDraft['station']):Draft=>({tileId:null,fields:{station,menu:station==='bar'?'softs':'t-shirts',name:'',description:'',inventoryItemId:'',price:''}})
 function openTile(tile:CatalogTile):Draft{
  const {station,menu,name,description,inventoryItemId}=tile
@@ -42,17 +47,20 @@ function openTile(tile:CatalogTile):Draft{
 
 /** Editor surface only. Authorized integration must upload through the approved
  * media pipeline and archive tiles without deleting stock or booking history. */
-export function RegisterCatalogEditor({locale,tiles,inventory,saveTile,archiveTile,templateActions,reorderTiles,station,readOnly=false,canArchive=true,gridOrder}:{
+export function RegisterCatalogEditor({locale,tiles,inventory,saveTile,archiveTile,templateActions,reorderTiles,station,readOnly=false,canArchive=true,gridOrder,stockIndependent=false,stockLookupName,onDraftChange}:{
  locale:keyof typeof labels
  tiles:readonly CatalogTile[]
  inventory:readonly CatalogStock[]
  gridOrder?:(menu:string,order:string[])=>Promise<boolean>
+ stockIndependent?:boolean
+ stockLookupName?:(id:string)=>string|undefined
+ onDraftChange?:(editing:boolean)=>void
  station?:CatalogDraft['station']
  readOnly?:boolean
  canArchive?:boolean
  templateActions?:TemplateActions
  reorderTiles?:(tileId:string,direction:-1|1)=>Promise<boolean>
- saveTile:(tileId:string|null,input:CatalogTileInput,photo:File|null)=>Promise<boolean>
+ saveTile:(tileId:string|null,input:CatalogTileInput,photo:File|null,stockName?:string)=>Promise<boolean>
  archiveTile:(tileId:string)=>Promise<boolean>
 }){
  const [draft,setDraft]=useState<Draft|null>(null)
@@ -79,7 +87,7 @@ export function RegisterCatalogEditor({locale,tiles,inventory,saveTile,archiveTi
  const availableStock=(station:CatalogDraft['station'],tileId:string|null)=>
   inventory.filter(item=>!tiles.some(tile=>tile.id!==tileId&&tile.station===station&&tile.inventoryItemId===item.id))
  function reset(next:Draft|null){
-  setDraft(next);setRemove(null);setPhoto(null);setPhotoState(null);setFailed(false)
+  setDraft(next);setRemove(null);setPhoto(null);setPhotoState(null);setFailed(false);onDraftChange?.(Boolean(next))
  }
  async function execute(action:()=>Promise<boolean>,close=true){
   if(pending)return
@@ -102,19 +110,21 @@ export function RegisterCatalogEditor({locale,tiles,inventory,saveTile,archiveTi
   ...draftPreview,id:draft.tileId??'unsaved-preview',imageSrc:previewPhoto||(draft.tileId?photoOf(draft.tileId):undefined),
  }:null
  const stations=station?[station]:['bar','merch'] as const
+ const canAdd=(s:CatalogDraft['station'])=>stockIndependent?tiles.length<150:availableStock(s,null).length>0
+ const editTile=(tile:CatalogTile)=>reset({...openTile(tile),stockName:stockIndependent?stockLookupName?.(tile.id):undefined})
  const previewTiles=pendingTile?(draft?.tileId?tiles.map(tile=>tile.id===pendingTile.id?pendingTile:tile):[...tiles,pendingTile]):tiles
  const draftStock=draft?availableStock(draft.fields.station,draft.tileId):[]
  return <section className="space-y-4 rounded-2xl border p-4">
   <h2 className="text-xl font-bold">{title}</h2>
   {station&&gridOrder&&<RegisterCatalogGrid station={station} tiles={tiles} locale={locale}
-   canAdd={availableStock(station,null).length>0} readOnly={readOnly} busy={pending}
-   add={menu=>{const next=initial(station);reset({...next,fields:{...next.fields,menu}})}} edit={tile=>reset(openTile(tile))}
+   canAdd={canAdd(station)} readOnly={readOnly} busy={pending}
+   add={menu=>{const next=initial(station);reset({...next,fields:{...next.fields,menu}})}} edit={editTile}
    reorder={(menu,order)=>gridOrder(menu,order)}/>}
   {failed&&<p role="alert">{error}</p>}
   {stations.map(station=><section key={station} className="space-y-2">
    <h3 className="font-semibold">{stationTitle(station)}</h3>
-   {!gridOrder&&!readOnly&&<button type="button" className="rounded border px-3 py-2" disabled={pending||!availableStock(station,null).length} onClick={()=>reset(initial(station))}>{add}</button>}
-   {!readOnly&&!availableStock(station,null).length&&<p className="text-sm text-muted-foreground">{noStock}</p>}
+   {!gridOrder&&!readOnly&&<button type="button" className="rounded border px-3 py-2" disabled={pending||!canAdd(station)} onClick={()=>reset(initial(station))}>{add}</button>}
+   {!readOnly&&!stockIndependent&&!availableStock(station,null).length&&<p className="text-sm text-muted-foreground">{noStock}</p>}
    {!readOnly&&templateActions&&<div className="flex flex-wrap gap-2">
     <button type="button" className="rounded border px-3 py-2" disabled={pending||!makeRegisterTemplate(station,tiles,inventory)}
      onClick={()=>void execute(()=>templateActions.saveDefault(station))}>{templates[locale][0]}</button>
@@ -129,7 +139,7 @@ export function RegisterCatalogEditor({locale,tiles,inventory,saveTile,archiveTi
      aria-label={[(direction<0?up:down),tile.name].join(', ')} className="rounded border px-3 py-2"
      disabled={pending||!shiftCatalogTile(tiles,tile.id,direction)}
      onClick={()=>void execute(()=>reorderTiles(tile.id,direction),false)}>{direction<0?'↑':'↓'}</button>)}
-    {!readOnly&&<button type="button" className="rounded border px-3 py-2" disabled={pending} onClick={()=>reset(openTile(tile))}>{edit}</button>}
+    {!readOnly&&<button type="button" className="rounded border px-3 py-2" disabled={pending} onClick={()=>editTile(tile)}>{edit}</button>}
     {!readOnly&&canArchive&&<button type="button" className="rounded border px-3 py-2" disabled={pending} onClick={()=>{reset(null);setRemove(tile.id)}}>{deleteLabel}</button>}
    </li>)}</ul>}
   </section>)}
@@ -140,9 +150,9 @@ export function RegisterCatalogEditor({locale,tiles,inventory,saveTile,archiveTi
   </div>}
   {draft&&<form ref={editor} onSubmit={event=>{
    event.preventDefault()
-   const input=normalizeCatalogDraft(draft.fields)
-   if(!input||!draftStock.some(item=>item.id===input.inventoryItemId)||!photoReady){setFailed(true);return}
-   void execute(()=>saveTile(draft.tileId,input,photo))
+   const input=normalizeCatalogDraft(stockIndependent?{...draft.fields,inventoryItemId:draft.tileId??'unlinked-template-tile'}:draft.fields)
+   if(!input||(!stockIndependent&&!draftStock.some(item=>item.id===input.inventoryItemId))||!photoReady){setFailed(true);return}
+   void execute(()=>saveTile(draft.tileId,input,photo,stockIndependent?draft.stockName?.trim():undefined))
   }}>
    <fieldset disabled={pending} className="grid gap-3">
     <legend>{stationTitle(draft.fields.station)}</legend>
@@ -151,9 +161,11 @@ export function RegisterCatalogEditor({locale,tiles,inventory,saveTile,archiveTi
     <label>{category}<select aria-label={category} required value={draft.fields.menu} onChange={event=>change('menu',event.currentTarget.value)}>
      {menus.map((menu,index)=><option key={menu} value={menu}>{menuNames[index]}</option>)}
     </select></label>
+    {stockIndependent?<label>{independentStockLabels[locale]}<input maxLength={120} value={draft.stockName??''}
+      onChange={event=>{const stockName=event.currentTarget.value;setDraft(current=>current?{...current,stockName}:null)}}/></label>:
     <label>{stock}<select aria-label={stock} required value={draft.fields.inventoryItemId} onChange={event=>change('inventoryItemId',event.currentTarget.value)}>
      <option value="">{stock}</option>{draftStock.map(item=><option key={item.id} value={item.id}>{item.name}</option>)}
-    </select></label>
+    </select></label>}
     <label>{draft.fields.station==='bar'?voucherPrice:cents}<input required inputMode={draft.fields.station==='bar'?'numeric':'decimal'} value={draft.fields.price} onChange={event=>change('price',event.currentTarget.value)}/></label>
     <label className="flex items-center gap-2">{colorLabel}<input type="color" value={draft.fields.color??'#727e94'} onChange={event=>change('color',event.currentTarget.value)}/></label>
     {(previewPhoto||(draft.tileId&&photoOf(draft.tileId)))&&
@@ -168,7 +180,7 @@ export function RegisterCatalogEditor({locale,tiles,inventory,saveTile,archiveTi
     {photo&&photoState?.file===photo&&!photoState.src&&<p role="alert">{photoError}</p>}
     <div className="flex flex-wrap gap-2">
      {gridOrder&&canArchive&&draft.tileId&&<button type="button" className="rounded border px-3 py-2" onClick={()=>{const id=draft.tileId;reset(null);setRemove(id)}}>{deleteLabel}</button>}
-     <button type="submit" className="rounded border px-3 py-2" disabled={!photoReady}>{save}</button>
+     <button type="submit" className="rounded border px-3 py-2" disabled={!photoReady}>{stockIndependent?draftSaveLabels[locale]:save}</button>
      <button type="button" className="rounded border px-3 py-2" onClick={()=>reset(null)}>{cancel}</button>
     </div>
    </fieldset>

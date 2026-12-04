@@ -16,7 +16,7 @@ test('slow-load navigation and sync details keep the exact Administration portal
  assert.match(file('components/crew/queue-status.tsx','utf8'),/href=\{syncHref\}/)
  assert.match(file('app/(app)/portals/administration/sync/page.tsx','utf8'),/export default SyncPage/)
 })
-test('promotion moderation returns to its source, and template stock stays in Administration',()=>{
+test('promotion moderation returns to its source, and standalone templates do not require stock or leave Administration',()=>{
  const page=file('app/(app)/portals/administration/promotion-discipline/page.tsx','utf8')
  const admin=file('app/(app)/admin/management/promotion-discipline/page.tsx','utf8')
  const template=file('components/administration/global-register-template.tsx','utf8')
@@ -24,7 +24,9 @@ test('promotion moderation returns to its source, and template stock stays in Ad
  assert.match(page,/entry="administration"/)
  assert.match(page,/entry==="admin"\?"\/admin\/management":"\/portals\/administration\/modules\/marketing"/)
  assert.match(admin,/<PromotionDisciplinePage entry="admin"\/>/)
- assert.match(template,/\/portals\/administration\/modules\/inventory\?scope=standard/)
+ assert.doesNotMatch(template,/\/portals\/administration\/modules\/inventory\?scope=standard/)
+ assert.match(template,/upt_register_layout_library_save/)
+ assert.match(template,/stockIndependent/)
  assert.match(catalogue,/access.user.realIsAdmin===true/)
  assert.match(catalogue,/<WorkplaceCatalogInventory/)
  assert.match(catalogue,/\/portals\/administration\/sales\?tab=register&scope=template/)

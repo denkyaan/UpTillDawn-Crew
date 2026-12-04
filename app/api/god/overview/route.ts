@@ -1,5 +1,5 @@
 import {inspectMainPublications} from '@/lib/main-publication-evidence'
-import {authorizeStudio,github,studioFailure,studioResponse} from '@/lib/god-studio-server'
+import {authorizeStudio,studioFailure,studioPublicRepositoryReader,studioResponse} from '@/lib/god-studio-server'
 
 type Target='main'|'production'
 type Run={
@@ -15,9 +15,9 @@ const workflows={
  main:{ci:'fast-change-validation.yml',deploy:'deploy-main.yml',ciEvent:'push',deployEvent:'workflow_run'},
  production:{ci:'ci.yml',deploy:'deploy-cloudflare.yml',ciEvent:'workflow_dispatch',deployEvent:'workflow_dispatch'},
 } as const
-async function loadRuns(path:string,credential?:string){
- const {workflow_runs}=await github<{workflow_runs:Run[]}>('/actions/workflows/'+path+'/runs?branch=main&per_page=40',credential)
- return workflow_runs
+async function loadRuns(path:string,reader:ReturnType<typeof studioPublicRepositoryReader>){
+ const result=await reader.read<{workflow_runs?:Run[]}>('/actions/workflows/'+path+'/runs?branch=main&per_page=40')
+ return Array.isArray(result?.workflow_runs)?result.workflow_runs:null
 }
 function newest(runs:Run[]|null,event:string){
  return runs?.filter(run=>run.event===event&&run.head_branch==='main')
@@ -83,21 +83,23 @@ export async function GET(request:Request){
   const credential=!secretError&&typeof secret==='string'&&secret?secret:undefined
   const {data:dbCredential}=await context.client.rpc('upt_god_database_secret',{p_token:context.token})
   const config=workflows[target]
+  const reader=studioPublicRepositoryReader(credential)
   const outcomes=await Promise.allSettled([
-   github<{object:{sha:string}}>('/git/ref/heads/main',credential),
-   loadRuns(config.ci,credential),
-   loadRuns(config.deploy,credential),
+   reader.read<{object?:{sha?:string}}>('/git/ref/heads/main'),
+   loadRuns(config.ci,reader),
+   loadRuns(config.deploy,reader),
    target==='main'
     ?context.client.rpc('upt_god_error_reports',{p_token:context.token,p_limit:100})
     :(typeof dbCredential==='string'&&dbCredential?productionErrorCounts(dbCredential):Promise.resolve(null)),
    target==='production'&&typeof dbCredential==='string'&&dbCredential
     ?releaseSchemaReadiness(dbCredential):Promise.resolve(null),
   ])
-  const mainHead=outcomes[0].status==='fulfilled'?outcomes[0].value.object.sha:null
+  const rawHead=outcomes[0].status==='fulfilled'?outcomes[0].value?.object?.sha:null
+  const mainHead=typeof rawHead==='string'&&/^[a-f0-9]{40}$/.test(rawHead)?rawHead:null
   const ciRuns=outcomes[1].status==='fulfilled'?outcomes[1].value:null
   const deployRuns=outcomes[2].status==='fulfilled'?outcomes[2].value:null
   const latestCi=newest(ciRuns,config.ciEvent)
-  const actualMain=target==='main'?await inspectMainPublications(deployRuns,path=>github(path,credential)):null
+  const actualMain=target==='main'?await inspectMainPublications(deployRuns,path=>reader.read(path)):null
   const latestDeploy=actualMain?actualMain.latest:newest(deployRuns,config.deployEvent)
   const lastSuccessfulDeploy=actualMain?actualMain.successful[0]??null:deployRuns?.filter(run=>run.event===config.deployEvent&&run.head_branch==='main'&&run.conclusion==='success').sort((a,b)=>b.id-a.id)[0]??null
   const relevantHead=target==='main'?mainHead:latestCi?.head_sha||lastSuccessfulDeploy?.head_sha||null
@@ -114,7 +116,7 @@ export async function GET(request:Request){
   }else if(outcomes[3].status==='fulfilled')reports=outcomes[3].value as typeof reports
   return studioResponse({
    repository:'denkyaan/UpTillDawn-Crew',branch:'main',environment:target,
-   githubConnected:Boolean(credential),databaseConnected:Boolean(dbCredential),githubAvailable:mainHead!==null,
+   githubConnected:Boolean(credential)&&!reader.degraded,databaseConnected:Boolean(dbCredential),githubAvailable:mainHead!==null,
    // A workflow_dispatch head_sha can differ from the explicitly pinned release_sha.
    // Never present it as the verified live production revision without deployment evidence.
    head:relevantHead,mainHead,deployedSha:target==='main'?lastSuccessfulDeploy?.head_sha||null:null,

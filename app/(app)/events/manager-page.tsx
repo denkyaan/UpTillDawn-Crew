@@ -164,8 +164,7 @@ export default async function Page({searchParams}:{searchParams?:Promise<{event?
           <input name="name" required maxLength={200} placeholder="Naam nieuw evenement" className={input}/>
           <DateInput name="start_at" required/>
           <DateInput name="end_at" required/>
-          <input name="venue" maxLength={200} placeholder="Locatie/venue (optioneel)" className={input}/>
-          <input name="address" maxLength={500} placeholder="Adres (optioneel)" className={input}/>
+          <GeoapifyPlaceFields withCoordinates={false}/>
           <button className="rounded-xl bg-violet-600 p-3 font-bold text-white">EVENT VAN TEMPLATE MAKEN</button>
         </form>
       </div>

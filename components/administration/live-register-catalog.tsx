@@ -1,6 +1,6 @@
 'use client'
 
-import {useEffect,useRef,useState} from 'react'
+import {useCallback,useEffect,useRef,useState} from 'react'
 import {createClient} from '@/lib/supabase/crew-client'
 import {normalizeCatalogDraft,type CatalogStock,type CatalogTile} from '../../lib/venue/register-catalog'
 import {registerPhotoJpeg} from '../../lib/venue/register-photo'
@@ -15,11 +15,12 @@ const messages={
 
 type Locale=keyof typeof messages
 type Station='bar'|'merch'
-type Snapshot={mode:'own'|'eventpay'|null;station:Station|null;canConfigure:boolean;canArchive:boolean;canEdit:boolean;hasDefault:boolean;
+type Snapshot={mode:'own'|'eventpay'|null;station:Station|null;canConfigure:boolean;canArchive:boolean;canEdit:boolean;
  workplaces:{id:string;name:string}[];stock:CatalogStock[];
  tiles:{id:string;name:string;description:string;inventoryItemId:string;menu:string;color:string|null;price:number;hasPhoto:boolean}[]}
 type RpcName='upt_own_register_admin_snapshot'|'upt_own_register_admin_photos'|'upt_own_register_admin_save_tile'|
- 'upt_own_register_configure'|'upt_own_register_archive_tile'|'upt_own_register_reorder'|'upt_own_register_save_template'|'upt_own_register_apply_template'
+ 'upt_own_register_configure'|'upt_own_register_archive_tile'|'upt_own_register_reorder'|
+ 'upt_register_layout_library_list'|'upt_register_layout_event_assign'|'upt_register_layout_event_status'|'upt_register_layout_event_recheck'
 type RpcArgs=Record<string,string|string[]|number|boolean|null>
 
 async function rpc(name:RpcName,args:RpcArgs):Promise<{data:unknown;error:unknown}>{
@@ -52,6 +53,110 @@ async function load(event:string,workplace:string):Promise<{snapshot:Snapshot;ti
  return {snapshot,tiles}
 }
 
+type SavedLayout={id:string;name:string;isDefault:boolean}
+type EventLayoutStatus={id:string;name?:string;state:'pending'|'copied'|'conflict';pending:{name:string;stockName:string|null;state:'pending'|'ambiguous'}[]}
+const templateHref='/portals/administration/sales?tab=register&scope=template'
+const layoutCopy={
+ nl:{heading:'Opgeslagen indeling toepassen',choose:'Kies een indeling',apply:'Indeling toepassen',library:'Standaardindelingen beheren',default:'standaard',loading:'Indelingen laden…',failed:'Kon de indeling niet laden of toepassen.',refresh:'Opnieuw controleren',empty:'Er zijn geen opgeslagen indelingen.',existing:'Deze kassa heeft al tegels. Een indeling overschrijft ze niet.',pending:'Wacht op voorraad. Zodra alle artikelen eenduidig overeenkomen, kopieert de app de gekozen indeling automatisch.',copied:'Indeling gekopieerd naar deze kassa.',conflict:'De kassa bevat intussen tegels of is niet meer beschikbaar. Niets is overschreven.',missing:'Voorraad ontbreekt',ambiguous:'Meerdere mogelijke artikelen'},
+ en:{heading:'Apply a saved layout',choose:'Choose a layout',apply:'Apply layout',library:'Manage default layouts',default:'default',loading:'Loading layouts…',failed:'Could not load or apply the layout.',refresh:'Check again',empty:'There are no saved layouts.',existing:'This register already has tiles. A layout will not overwrite them.',pending:'Waiting for stock. Once every product has an unambiguous match, the app copies the chosen layout automatically.',copied:'Layout copied to this register.',conflict:'This register now contains tiles or is no longer available. Nothing was overwritten.',missing:'Stock missing',ambiguous:'Multiple possible products'},
+ fr:{heading:'Appliquer un modèle enregistré',choose:'Choisir un modèle',apply:'Appliquer le modèle',library:'Gérer les modèles standards',default:'par défaut',loading:'Chargement des modèles…',failed:'Impossible de charger ou d’appliquer le modèle.',refresh:'Vérifier de nouveau',empty:'Aucun modèle enregistré.',existing:'Cette caisse contient déjà des tuiles. Le modèle ne les remplace pas.',pending:'En attente du stock. Dès que chaque produit correspond sans ambiguïté, l’application copie automatiquement le modèle choisi.',copied:'Modèle copié dans cette caisse.',conflict:'La caisse contient désormais des tuiles ou n’est plus disponible. Rien n’a été remplacé.',missing:'Stock manquant',ambiguous:'Plusieurs produits possibles'},
+ de:{heading:'Gespeicherte Vorlage anwenden',choose:'Vorlage auswählen',apply:'Vorlage anwenden',library:'Standardvorlagen verwalten',default:'Standard',loading:'Vorlagen werden geladen…',failed:'Vorlage konnte nicht geladen oder angewendet werden.',refresh:'Erneut prüfen',empty:'Keine gespeicherten Vorlagen.',existing:'Diese Kasse enthält bereits Kacheln. Eine Vorlage überschreibt sie nicht.',pending:'Warte auf Bestand. Sobald alle Artikel eindeutig passen, übernimmt die App die gewählte Vorlage automatisch.',copied:'Vorlage in diese Kasse kopiert.',conflict:'Die Kasse enthält inzwischen Kacheln oder ist nicht mehr verfügbar. Nichts wurde überschrieben.',missing:'Bestand fehlt',ambiguous:'Mehrere mögliche Artikel'},
+} as const
+
+function EventNamedLayouts({event,workplace,station,locale,canApply,hasTiles,blocked,onCopied}:{
+ event:string;workplace:string;station:Station;locale:Locale;canApply:boolean;hasTiles:boolean;blocked:boolean;onCopied:()=>void
+}){
+ const copy=layoutCopy[locale]
+ const [loaded,setLoaded]=useState(false)
+ const [layouts,setLayouts]=useState<SavedLayout[]>([])
+ const [choice,setChoice]=useState('')
+ const [assignment,setAssignment]=useState<EventLayoutStatus|null>(null)
+ const [report,setReport]=useState<'load'|'status'|'apply'|null>(null)
+ const [refresh,setRefresh]=useState(0)
+ const [writing,setWriting]=useState(false)
+ const request=useRef(false)
+ const last=useRef(0)
+ const mounted=useRef(false)
+ useEffect(()=>{
+  mounted.current=true
+  return ()=>{mounted.current=false}
+ },[])
+ const state=assignment?.state??null
+ useEffect(()=>{
+  let active=true
+  const scope={p_event:event,p_workplace:workplace,p_station:station}
+  void Promise.all([
+   rpc('upt_register_layout_library_list',{p_station:station}),
+   rpc('upt_register_layout_event_status',scope),
+  ]).then(([options,record])=>{
+   if(!active)return
+   if(options.error||record.error||!Array.isArray(options.data)){setReport('load');return}
+   const incoming=options.data as SavedLayout[]
+   setLayouts(incoming)
+   setChoice(previous=>incoming.some(item=>item.id===previous)?previous:incoming.find(item=>item.isDefault)?.id??'')
+   setAssignment(record.data as EventLayoutStatus|null)
+   setReport(null)
+  }).catch(()=>{if(active)setReport('load')})
+   .finally(()=>{if(active)setLoaded(true)})
+  return ()=>{active=false}
+ },[event,workplace,station,refresh])
+ const check=useCallback(async (manual:boolean)=>{
+  if(request.current||(!manual&&Date.now()-last.current<2000))return
+  request.current=true;last.current=Date.now()
+  try{
+   const result=await rpc(manual?'upt_register_layout_event_recheck':'upt_register_layout_event_status',{p_event:event,p_workplace:workplace,p_station:station})
+   if(result.error)throw Error('assignment not available')
+   const next=result.data as EventLayoutStatus|null
+   if(mounted.current){setAssignment(next);setReport(null)}
+  }catch{if(mounted.current)setReport('status')}
+  finally{request.current=false}
+ },[event,workplace,station])
+ useEffect(()=>{if(state==='copied'&&!hasTiles)onCopied()},[state,hasTiles,onCopied])
+ useEffect(()=>{
+  if(state!=='pending')return
+  const available=()=>{if(document.visibilityState==='visible')void check(false)}
+  window.addEventListener('focus',available)
+  document.addEventListener('visibilitychange',available)
+  return ()=>{
+   window.removeEventListener('focus',available)
+   document.removeEventListener('visibilitychange',available)
+  }
+ },[state,check])
+ async function assign(){
+  if(request.current||writing||blocked||!canApply||hasTiles||!choice||state==='pending')return
+  request.current=true;setWriting(true);setReport(null)
+  try{
+   const response=await rpc('upt_register_layout_event_assign',{p_event:event,p_workplace:workplace,p_station:station,p_layout:choice})
+   if(response.error||!response.data||typeof response.data!=='object')throw Error('layout not assigned')
+   const next=response.data as EventLayoutStatus
+   if(mounted.current)setAssignment(next)
+  }catch{if(mounted.current)setReport('apply')}
+  finally{request.current=false;if(mounted.current)setWriting(false)}
+ }
+ return <section className="space-y-2 rounded border p-3" data-event-layout-picker>
+  <div className="flex flex-wrap justify-between gap-2"><h3 className="font-semibold">{copy.heading}</h3>
+   <a className="underline" href={templateHref}>{copy.library}</a>
+  </div>
+  {!loaded&&!report&&<p role="status">{copy.loading}</p>}
+  {report&&<div role="alert">{copy.failed} <button type="button" className="underline" onClick={()=>report==='load'?setRefresh(i=>i+1):void check(true)}>{copy.refresh}</button></div>}
+  {hasTiles&&!assignment&&<p>{copy.existing}</p>}
+  {loaded&&!report&&!layouts.length&&<p>{copy.empty}</p>}
+  {canApply&&!hasTiles&&state!=='pending'&&state!=='copied'&&report!=='load'&&layouts.length>0&&<div className="flex flex-wrap items-end gap-2">
+   <label className="grid gap-1">{copy.choose}<select aria-label={copy.choose} value={choice} disabled={writing||blocked} className="rounded border bg-background p-2" onChange={event=>setChoice(event.currentTarget.value)}>
+    <option value="">{copy.choose}</option>
+    {layouts.map(layout=><option key={layout.id} value={layout.id}>{layout.name}{layout.isDefault?' · '+copy.default:''}</option>)}
+   </select></label>
+   <button type="button" className="rounded border px-3 py-2" disabled={!choice||writing||blocked} onClick={()=>void assign()}>{copy.apply}</button>
+  </div>}
+  {assignment&&<div className="space-y-1">
+   <p role="status">{assignment.name&&<b>{assignment.name}: </b>}{copy[assignment.state]}</p>
+   {state==='pending'&&<><ul className="list-inside list-disc">
+    {assignment.pending.map((item,index)=><li key={item.name+index}>{item.name}{item.stockName&&item.stockName!==item.name?' → '+item.stockName:''} · {item.state==='pending'?copy.missing:copy.ambiguous}</li>)}
+   </ul><button type="button" className="underline" onClick={()=>void check(true)}>{copy.refresh}</button></>}
+  </div>}
+ </section>
+}
+
 export function LiveRegisterCatalog({event,initialWorkplace,locale}:{event:string;initialWorkplace?:string;locale:Locale}){
  const [workplace,setWorkplace]=useState(initialWorkplace??'')
  const [state,setState]=useState<{workplace:string;result?:Awaited<ReturnType<typeof load>>;failed?:boolean}|null>(null)
@@ -59,11 +164,12 @@ export function LiveRegisterCatalog({event,initialWorkplace,locale}:{event:strin
  const [pending,setPending]=useState(false)
  const [saveError,setSaveError]=useState(false)
  const busy=useRef(false)
+ const refreshCopied=useCallback(()=>setRefresh(i=>i+1),[])
  const [title,stationLabel,choose,loading,failed,retry,unconfigured,eventpay,bar,merch,setup,dormant]=messages[locale]
  useEffect(()=>{
   let active=true
   void load(event,workplace).then(result=>{if(active)setState({workplace,result})})
-   .catch(()=>{if(active)setState({workplace,failed:true})})
+   .catch(()=>{if(active)setState(previous=>previous?.workplace===workplace&&previous.result?previous:{workplace,failed:true})})
   return ()=>{active=false}
  },[event,workplace,refresh])
  const result=state?.workplace===workplace?state.result:undefined
@@ -105,16 +211,17 @@ export function LiveRegisterCatalog({event,initialWorkplace,locale}:{event:strin
      </button>)}
     </>}
    </div>}
-   {result&&station&&<RegisterCatalogEditor key={workplace} station={station} tiles={result.tiles} inventory={result.snapshot.stock}
+   {result&&station&&<>
+    <EventNamedLayouts key={workplace+':'+station} event={event} workplace={workplace} station={station} locale={locale}
+      canApply={result.snapshot.canEdit} hasTiles={result.snapshot.tiles.length>0} blocked={pending} onCopied={refreshCopied}/>
+    <RegisterCatalogEditor key={workplace} station={station} tiles={result.tiles} inventory={result.snapshot.stock}
     readOnly={!result.snapshot.canEdit} canArchive={result.snapshot.canArchive} locale={locale}
     gridOrder={(menu,order)=>mutate('upt_own_register_reorder',{...scope,p_station:station,p_menu:menu,p_order:order})}
     saveTile={async(tile,input,photo)=>mutate('upt_own_register_admin_save_tile',{...scope,p_station:station,p_tile:tile,
      p_inventory:input.inventoryItemId,p_menu:input.menu,p_label:input.name,p_description:input.description,
      p_color:input.color??null,p_price:input.station==='bar'?input.voucherPrice:input.priceCents,
      p_photo_jpeg:photo?await registerPhotoJpeg(photo):null})}
-    archiveTile={tile=>mutate('upt_own_register_archive_tile',{...scope,p_station:station,p_tile:tile})}
-    templateActions={{defaults:{},canApplyDefault:()=>result.snapshot.hasDefault&&!result.tiles.length,
-     saveDefault:()=>mutate('upt_own_register_save_template',{...scope,p_station:station}),
-     applyDefault:()=>mutate('upt_own_register_apply_template',{...scope,p_station:station})}}/>}
+    archiveTile={tile=>mutate('upt_own_register_archive_tile',{...scope,p_station:station,p_tile:tile})}/>
+   </>}
  </section>
 }

@@ -22,7 +22,9 @@ WITH release_migrations(version,name) AS (
     ('20261204194000','admin_register_catalog'),
     ('20261204201500','admin_event_lifecycle_checklist'),
     ('20261204201700','admin_register_global_templates'),
-    ('20261204204200','administration_access_from_leadership')
+    ('20261204204200','administration_access_from_leadership'),
+    ('20261204205200','register_saved_layout_library'),
+    ('20261204205400','register_link_layout_to_event_stock')
 ), installed_release_migrations(version) AS (
   SELECT required.version
   FROM release_migrations required
@@ -345,9 +347,24 @@ WITH release_migrations(version,name) AS (
       AND position('upt_private.administration_active_recipient' IN pg_get_functiondef(
        to_regprocedure('public.upt_can_manage_administration()'))) > 0,false)
   UNION ALL
+  SELECT 'register_layout_library_and_scoped_stock_trigger', true,
+    EXISTS (SELECT 1 FROM installed_release_migrations WHERE version='20261204205200')
+    AND EXISTS (SELECT 1 FROM installed_release_migrations WHERE version='20261204205400')
+    AND coalesce(
+      has_function_privilege('authenticated',to_regprocedure('public.upt_register_layout_library_save(text,uuid,text,integer,jsonb)'),'EXECUTE')
+      AND NOT has_function_privilege('anon',to_regprocedure('public.upt_register_layout_library_save(text,uuid,text,integer,jsonb)'),'EXECUTE')
+      AND has_function_privilege('authenticated',to_regprocedure('public.upt_register_layout_event_assign(uuid,uuid,text,uuid)'),'EXECUTE')
+      AND NOT has_function_privilege('anon',to_regprocedure('public.upt_register_layout_event_assign(uuid,uuid,text,uuid)'),'EXECUTE')
+      AND NOT has_table_privilege('authenticated',to_regclass('upt_private.saved_register_layout_tiles'),'SELECT')
+      AND NOT has_table_privilege('authenticated',to_regclass('upt_private.event_register_layout_tiles'),'SELECT')
+      AND NOT has_function_privilege('authenticated',to_regprocedure('upt_private.reconcile_event_register_layout(uuid,uuid,text)'),'EXECUTE'),false)
+    AND exists(select 1 from pg_trigger where tgrelid=to_regclass('public.inventory_items')
+        and tgname='upt_event_register_stock_match' and tgenabled in('O','A')
+        and tgfoid=to_regprocedure('upt_private.on_event_register_stock_match()') and not tgisinternal)
+  UNION ALL
   SELECT 'main_tip_migration_in_history', false,
     EXISTS(SELECT 1 FROM installed_release_migrations
-      WHERE version='20261204204200')
+      WHERE version='20261204205400')
 )
 SELECT name,required,passed,
   CASE WHEN passed THEN 'PASS'

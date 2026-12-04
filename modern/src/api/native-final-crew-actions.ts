@@ -243,7 +243,7 @@ async function driver(fd:FormData,db:MegaDb,a:AuthContext,geoKeySource:string|((
  const direction=z.enum(["pickup","dropoff"]).parse(fd.get("direction"))
  const passenger=title.parse(fd.get("passenger_name"))
  const phone=title.parse(fd.get("passenger_phone"))
- const address=title.parse(fd.get("address"))
+ const address=z.string().trim().min(1).max(500).parse(fd.get("address"))
  const guest=String(fd.get("guestlist_entry_id")||"").trim()
  const scheduled=new Date(String(fd.get("scheduled_at")||""))
  if(!Number.isFinite(scheduled.getTime()))throw Error("Invalid trip date")
@@ -254,11 +254,13 @@ async function driver(fd:FormData,db:MegaDb,a:AuthContext,geoKeySource:string|((
   throw Error("Valid Driver shift required")
  let minutes:number,kilometers:number
  if(fd.get("use_online_route")==="on"){
-  const geoKey=typeof geoKeySource==="string"?geoKeySource:await geoKeySource()
   const ev=shift.events
+  const eventAddress=String(ev.address||"").trim()
+  if((ev.latitude==null||ev.longitude==null)&&!eventAddress)throw Error("Event address or coordinates required; enter a manual route instead")
+  const geoKey=typeof geoKeySource==="string"?geoKeySource:await geoKeySource()
   const start=ev.latitude!=null&&ev.longitude!=null
    ?{latitude:Number(ev.latitude),longitude:Number(ev.longitude)}
-   :await geoPoint(geoKey,String(ev.address||""))
+   :await geoPoint(geoKey,eventAddress)
   const end=await geoPoint(geoKey,address)
   const route=await routeEstimate(geoKey,start,end)
   minutes=route.minutes;kilometers=route.kilometers

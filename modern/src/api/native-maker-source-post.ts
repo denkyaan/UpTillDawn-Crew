@@ -1,9 +1,10 @@
+import {githubFailed,godBoundedJson} from "../../../lib/god-github-read.ts"
 // Original Maker source change proposals, history restore and CI-gated Main
 // publication. No Next/OpenNext or Node Buffer. The public QA write gate in
 // worker.ts denies every POST before user auth or external GitHub I/O.
 import {z} from "zod"
 import type {SupabaseClient} from "@supabase/supabase-js"
-import {makerGithubRead,makerEditablePath,makerBoundedJson}
+import {makerGithubRead,makerEditablePath}
  from "./native-maker-studio-reads.ts"
 import {makerAuthorization,makerRequestBody,makerJson,makerError,MakerExecutionError}
  from "./native-maker-execution-guard.ts"
@@ -43,12 +44,8 @@ async function githubMutation(url:string,credential:string,method:"POST"|"PUT",p
   body:JSON.stringify(payload),redirect:"manual",cache:"no-store",
   signal:AbortSignal.timeout(25_000)
  })
- if(!response.ok){
-  if([409,412,422].includes(response.status))
-   throw new MakerExecutionError("GitHub heeft een conflicterende versie geweigerd.",409)
-  throw new MakerExecutionError("GitHub kon het voorstel niet opslaan of samenvoegen.",503)
- }
- return makerBoundedJson(response,500_000)
+ if(!response.ok)githubFailed(response)
+ return godBoundedJson(response,500_000)
 }
 async function repositoryKey(db:Pick<SupabaseClient,"rpc">,token:string){
  const {data,error}=await db.rpc("upt_god_repository_secret",{p_token:token})
@@ -131,7 +128,7 @@ async function publish(key:string,number:number,headSha:string){
  if(!latest||latest.status!=="completed"||latest.conclusion!=="success")
   throw new MakerExecutionError("Publiceren kan pas nadat CI main voor precies deze voorstelversie is geslaagd.",409)
  const compare=await makerGithubRead("/compare/main..."+headSha,key) as {behind_by?:number}
- if(!Number.isInteger(compare.behind_by)||Number(compare.behind_by)>0)
+ if(compare.behind_by!==0)
   throw new MakerExecutionError("Main is intussen gewijzigd. Werk het voorstel bij op GitHub en laat de tests opnieuw lopen.",409)
  // The original source merges only into Main. Production workflows and
  // Production tags are never touched here.
