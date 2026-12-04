@@ -117,6 +117,7 @@
     "upt_is_approved",
     "upt_issue_inventory",
     "upt_lock_timesheet",
+    "upt_manage_own_notification_inbox",
     "upt_mark_chat_read",
     "upt_mark_notification_read",
     "upt_mark_own_profile_complete",

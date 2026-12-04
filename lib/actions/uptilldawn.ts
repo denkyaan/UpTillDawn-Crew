@@ -1,4 +1,6 @@
 'use server'
+
+import {notificationInboxIntent} from '@/lib/notification-inbox-intent'
 import { createClient } from '@/lib/supabase/crew-server'
 import { markSaveSuccess, revalidatePath } from '@/lib/save-success'
 import { redirect } from 'next/navigation'
@@ -1152,32 +1154,11 @@ export async function markNotificationRead(fd:FormData){
  await revalidatePath('/portals/administration/modules/notifications')
  await revalidatePath('/portals/promotion/notifications')
 }
-/** Mark the current user's notifications through the existing scoped RPC.
- * Use bounded concurrent batches, and a fixed cutoff so incoming notifications
- * never create an unbounded loop or get marked without the user's action. */
-export async function markAllNotificationsRead(){
+/** One signed, account-scoped statement for the entire inbox. */
+export async function markAllNotificationsRead(fd?:FormData){
  const s=await createClient()
- const {data:{user},error:authError}=await s.auth.getUser()
- if(authError||!user)throw new Error('Aanmelden vereist.')
- const cutoff=new Date().toISOString()
- for(;;){
-  const {data,error}=await s.from('crew_notifications')
-   .select('id').eq('user_id',user.id).is('read_at',null)
-   .lte('created_at',cutoff)
-   .order('created_at',{ascending:false}).order('id',{ascending:false})
-   .limit(50)
-  check(error)
-  if(!data?.length)break
-  // The database checks auth.uid() inside each RPC. Never grant browser UPDATE
-  // rights to the notifications table or accept another user's ID.
-  for(let offset=0;offset<data.length;offset+=5){
-   const results=await Promise.all(data.slice(offset,offset+5).map(row=>
-    s.rpc('upt_mark_notification_read',{p_notification:row.id})
-   ))
-   for(const result of results)check(result.error)
-  }
-  if(data.length<50)break
- }
+ const {error}=await s.rpc('upt_manage_own_notification_inbox',notificationInboxIntent(fd))
+ check(error)
  await revalidatePath('/notifications')
  await revalidatePath('/portals/administration/modules/notifications')
  await revalidatePath('/portals/promotion/notifications')

@@ -18,7 +18,7 @@ export default async function MakerModePage({
   if(isOwner!==true)redirect('/unauthorized')
 
   const params=await searchParams
-  const portal=params.portal==='staff'||params.portal==='responsible'||params.portal==='admin'
+  const portal=params.portal==='staff'||params.portal==='responsible'||params.portal==='admin'||params.portal==='promotion'||params.portal==='administration'
     ? params.portal
     : 'admin'
   return <main className="grid min-h-screen place-items-center bg-black p-5 text-white">

@@ -1,3 +1,4 @@
+import {notificationInboxIntent} from "../../../lib/notification-inbox-intent.ts"
 // Original inline event-task, promotion, roster and administration mutations.
 // These are selected by immutable source IDs; the Worker enforces the public
 // write-disable gate and the original signed database subject before dispatch.
@@ -60,29 +61,14 @@ async function photo(db:MegaDb,actor:string,file:File,type:"promotion"|"promotio
  chk(await db.storage.from("work-media").upload(path,file,{contentType:file.type,upsert:false}))
  return {path,hash}
 }
-async function markAll(db:MegaDb,a:AuthContext){
- const cutoff=new Date().toISOString()
- for(;;){
-  const {data,error}=await db.from("crew_notifications").select("id")
-   .eq("user_id",a.id).is("read_at",null).lte("created_at",cutoff)
-   .order("created_at",{ascending:false}).order("id",{ascending:false}).limit(50)
-  if(error)throw Error("Notification selection failed")
-  if(!data?.length)break
-  for(let i=0;i<data.length;i+=5){
-   const results=await Promise.all(data.slice(i,i+5).map((r:{id:string})=>
-    db.rpc("upt_mark_notification_read",{p_notification:uuid(r.id)})))
-   results.forEach(chk)
-  }
-  if(data.length<50)break
- }
-}
+
 export async function finalOperationsActionResponse(
  req:Request,db:NativeAdminActionDb,selected:FinalOperationsActionId
 ):Promise<Response>{
  const name=selected.split("#")[1],prefix=selected.split("#")[0]
  const hasPhoto=name==="registerReference"||name==="submitPromotionEvidence"
  const noForm=name==="markAllAdministrationNotificationsRead"
- const parsed=await parseMegaRequest(req,db,selected,noForm?-1:0,hasPhoto?12*1024*1024:64*1024)
+ const parsed=await parseMegaRequest(req,db,selected,noForm?-2:0,hasPhoto?12*1024*1024:64*1024)
  if(!parsed.ok)return parsed.response
  const {fd,actor,db:client}=parsed
  try{
@@ -254,7 +240,7 @@ export async function finalOperationsActionResponse(
     break
    }
    case "markAllAdministrationNotificationsRead":
-    await markAll(client,actor);break
+    chk(await client.rpc("upt_manage_own_notification_inbox",notificationInboxIntent(fd)));break
    default:return failure(404,"unknown_action")
   }
   return done()

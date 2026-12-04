@@ -31,7 +31,7 @@ export const option=(fd:FormData,key:string,max:number)=>
  String(fd.get(key)||"").trim().slice(0,max)||undefined
 export async function parseMegaRequest(
  req:Request,db:NativeAdminActionDb,id:string,
- formIndex:0|1|-1=0,maxBytes=64*1024
+ formIndex:0|1|-1|-2=0,maxBytes=64*1024
 ):Promise<{ok:true;fd:FormData;actor:AuthContext;db:MegaDb}|{ok:false;response:Response}>{
  const url=new URL(req.url),site=req.headers.get("sec-fetch-site")
  if(req.headers.get("origin")!==url.origin||(site&&site!=="same-origin"))
@@ -48,9 +48,14 @@ export async function parseMegaRequest(
  let args:unknown
  try{args=decode(JSON.parse(raw),body)}
  catch{return {ok:false,response:failure(400,"invalid_arguments")}}
- if(!Array.isArray(args)||args.length!==formIndex+1||
-    (formIndex>=0&&!(args[formIndex] instanceof FormData)))
-  return {ok:false,response:failure(400,"invalid_arguments")}
+ if(!Array.isArray(args))return {ok:false,response:failure(400,"invalid_arguments")}
+ const form=Array.isArray(args)&&args.length===1&&args[0] instanceof FormData?args[0]:null
+ // React passes an empty form even if the original server action has no args.
+ // Only inbox actions opt into the strictly parsed form payload (-2).
+ const valid=formIndex===-2?(args.length===0||form!==null):
+  formIndex===-1?(args.length===0||(form!==null&&!Array.from(form.keys()).length)):
+  args.length===formIndex+1&&args[formIndex] instanceof FormData
+ if(!valid)return {ok:false,response:failure(400,"invalid_arguments")}
  try{
   const {data:{user},error}=await db.auth.getUser()
   if(error||!user)return {ok:false,response:failure(401,"authentication_required")}
@@ -59,7 +64,7 @@ export async function parseMegaRequest(
   if(contextError||!actor||actor.id!==user.id||
    (!actor.approved&&!actor.is_owner)||(actor.account_blocked&&!actor.is_owner))
    return {ok:false,response:failure(422,"action_failed")}
-  return {ok:true,fd:formIndex>=0?args[formIndex] as FormData:new FormData(),
+  return {ok:true,fd:formIndex>=0?args[formIndex] as FormData:form??new FormData(),
    actor,db:db as MegaDb}
  }catch{return {ok:false,response:failure(422,"action_failed")}}
 }

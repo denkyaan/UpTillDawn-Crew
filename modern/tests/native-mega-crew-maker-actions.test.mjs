@@ -41,7 +41,7 @@ function post(name,values={},opts={}){
  const action=id(name)
  const args=name==="events.ts#archiveEventWithState"||name==="events.ts#restoreEventWithState"?
   [{error:null},fd]:
-  ["god-mode.ts#enterGodModeFromMakerSession","god-mode.ts#godModeLogout","god-mode.ts#returnToNormalAppFromGodMode"].includes(name)?
+  !opts.browserForm&&["god-mode.ts#enterGodModeFromMakerSession","god-mode.ts#godModeLogout","god-mode.ts#returnToNormalAppFromGodMode"].includes(name)?
    []:[fd]
  const body=new FormData()
  body.set("_id",opts.actualId??action)
@@ -193,4 +193,37 @@ test("public deployed Worker rejects all fifteen new actions before forwarding t
   assert.equal(r.status,503,name)
   assert.deepEqual(await r.json(),{error:"migration_writes_disabled"})
  }
+})
+
+
+test("Maker normal mode preserves all five authorized portals",async()=>{
+ const name="auth.ts#enterNormalAppFromMakerSession",action=id(name)
+ for(const [portal,role,path,workspace] of [
+  ["admin","admin","/admin","admin"],["staff","staff","/","events"],
+  ["responsible","responsible_lead","/","events"],["administration","admin","/portals/administration","administration"],
+  ["promotion","staff","/portals/promotion","promotion"],
+ ]){
+  const f=fixture({owner:true})
+  const response=await megaMakerResponse(post(name,{portal}),f.db,action)
+  assert.equal(response.status,200)
+  assert.equal((await response.json()).redirect,path)
+  assert.ok(decodeURIComponent(response.headers.get("set-cookie")).includes(user+":"+workspace))
+  assert.ok(f.calls.some(([kind,rpc,args])=>kind==="rpc"&&rpc==="upt_set_admin_role_mode"&&args.p_role===role))
+ }
+ const denied=fixture({owner:false})
+ const res=await megaMakerResponse(post(name,{portal:"administration"}),denied.db,action)
+ assert.equal((await res.json()).redirect,"/unauthorized")
+ assert.equal(denied.calls.some(([,rpc])=>rpc==="upt_set_admin_role_mode"),false)
+})
+
+
+test("the God Mode chooser button accepts the exact empty browser form",async()=>{
+ const name="god-mode.ts#enterGodModeFromMakerSession", action=id(name)
+ const f=fixture({owner:true})
+ const out=await megaMakerResponse(post(name,{}, {browserForm:true}),f.db,action)
+ assert.equal(out.status,200)
+ assert.equal((await out.json()).redirect,"/god-mode")
+ const nonempty=fixture({owner:true})
+ assert.equal((await megaMakerResponse(post(name,{bogus:"field"},{browserForm:true}),nonempty.db,action)).status,400)
+ assert.deepEqual(nonempty.calls,[])
 })

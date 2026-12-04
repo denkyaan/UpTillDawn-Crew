@@ -13,7 +13,8 @@ WITH release_migrations(version,name) AS (
     ('20261203195100','isolate_automation_cycle_failures'),
     ('20261203200200','align_planning_and_timesheet_automation'),
     ('20261203200300','administration_payroll_export_readiness'),
-    ('20261203224500','error_report_ai_attempt_leases')
+    ('20261203224500','error_report_ai_attempt_leases'),
+    ('20261204103500','notification_inbox_bulk_actions')
 ), installed_release_migrations(version) AS (
   SELECT required.version
   FROM release_migrations required
@@ -219,9 +220,19 @@ WITH release_migrations(version,name) AS (
     AND to_regclass('upt_private.error_report_ai_attempts') IS NOT NULL
     AND EXISTS(SELECT 1 FROM installed_release_migrations WHERE version='20261203224500')
   UNION ALL
+  SELECT 'signed_notification_inbox', true,
+    coalesce(
+      has_function_privilege('authenticated',to_regprocedure('public.upt_manage_own_notification_inbox(text,uuid)'),'EXECUTE')
+      AND NOT has_function_privilege('anon',to_regprocedure('public.upt_manage_own_notification_inbox(text,uuid)'),'EXECUTE'),
+      false
+    )
+    AND EXISTS (SELECT 1 FROM pg_policies
+      WHERE schemaname='public' AND tablename='crew_notifications'
+        AND policyname='upt_notifications_visible_in_inbox' AND permissive='RESTRICTIVE' AND cmd='SELECT')
+  UNION ALL
   SELECT 'main_tip_migration_in_history', false,
     EXISTS(SELECT 1 FROM installed_release_migrations
-      WHERE version='20261203224500')
+      WHERE version='20261204103500')
 )
 SELECT name,required,passed,
   CASE WHEN passed THEN 'PASS'

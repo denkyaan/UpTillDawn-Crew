@@ -663,7 +663,7 @@ try{
   await verified(crew('markAllNotificationsRead'),async()=>{
    // Add one extra unread own notification to guarantee >50 pending rows.
    sqlLocal("INSERT INTO public.crew_notifications(user_id,title,kind) VALUES ('"+staff.id+"'::uuid,'"+title+"','inventory')")
-   await invoke(megaOperationsResponse,staff,crew('markAllNotificationsRead'),{},{noForm:true})
+   await invoke(megaOperationsResponse,staff,crew('markAllNotificationsRead'),{})
    const rows=await read(staff.db.from('crew_notifications').select('id,read_at').eq('title',title),'ALL_NOTIFICATIONS')
    assert.equal(rows.length,52);assert.ok(rows.every(x=>x.read_at));assert.equal((await foreignRead()).read_at,null)
   })

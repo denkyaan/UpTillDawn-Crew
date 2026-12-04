@@ -109,7 +109,7 @@ test('native Maker sign-in keeps owner authority separate from the permanent sta
    }
    const result=await nativeOriginalAuth(request(undefined,{portal,email:'fixture@example.invalid',password:'synthetic-password'}),binding,key)
    assert.equal(result.status,200)
-   const destination=['promotion','administration'].includes(portal)?'/portals/'+portal:'/maker-mode?portal='+portal
+   const destination='/maker-mode?portal='+portal
    assert.deepEqual(await result.json(),{success:true,redirectTo:destination})
    assert.deepEqual(roles,[['admin','administration'].includes(portal)?'admin':portal==='responsible'?'responsible_lead':'staff'])
    assert.ok(result.headers.getSetCookie().some(c=>c.startsWith('sb-npbjrtiolqperdgljnhi-auth-token')))

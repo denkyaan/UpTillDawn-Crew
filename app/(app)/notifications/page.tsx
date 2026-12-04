@@ -1,3 +1,4 @@
+import {NotificationDismissButton} from "@/components/notification-dismiss-button"
 import {listPage} from "@/lib/list-query"
 import Link from 'next/link'
 import { createClient } from '@/lib/supabase/crew-server'
@@ -62,9 +63,12 @@ export default async function Page({searchParams}:{searchParams?:Promise<{page?:
       <Link prefetch={false} href={viewHref('unread')} aria-current={selectedView==='unread'?'page':undefined} className={`rounded-xl border px-4 py-2 text-sm font-semibold ${selectedView==='unread'?'border-violet-500 bg-violet-500/10':'hover:bg-muted/30'}`}>{labels.unread} ({badgeCount??0})</Link>
       <Link prefetch={false} href={viewHref('all')} aria-current={selectedView==='all'?'page':undefined} className={`rounded-xl border px-4 py-2 text-sm font-semibold ${selectedView==='all'?'border-violet-500 bg-violet-500/10':'hover:bg-muted/30'}`}>{labels.all}</Link>
     </nav>
-    {!error&&!badgeError&&(badgeCount??0)>0&&<form action={markAllNotificationsRead} className="flex justify-end">
+    {!error&&<div className="flex flex-wrap justify-end gap-2">
+    {!badgeError&&(badgeCount??0)>0&&<form action={markAllNotificationsRead}>
       <PendingSubmitButton pendingLabel={labels.clearing} className="rounded-lg border px-4 py-2 text-sm font-semibold">{labels.clearAll}</PendingSubmitButton>
     </form>}
+    {(visibleRows?.length??0)>0&&<NotificationDismissButton action={markAllNotificationsRead} locale={locale}/>}
+    </div>}
     {error ? <p role="alert">{translateRuntimeUi("Meldingen konden niet worden geladen.",locale)}</p> : !visibleRows?.length ? <p>{selectedView==='unread'?labels.empty:translateRuntimeUi("Geen meldingen.",locale)}</p> : visibleRows.map(n => {
       const safeLink=params.scope==='administration'?administrationNotificationHref(n.link):safeNotificationLink(n.link)
       return <article key={n.id} className={`rounded-xl border p-4 ${n.read_at ? '' : 'border-violet-500'}`}>
@@ -78,6 +82,7 @@ export default async function Page({searchParams}:{searchParams?:Promise<{page?:
         </div>
         <div className="mt-3 flex flex-wrap gap-2">
           {safeLink && <NotificationOpenLink href={safeLink} title={translateRuntimeUi("Opent direct in de juiste context",locale)} className="rounded-lg bg-violet-600 px-3 py-2 text-sm font-bold">{translateRuntimeUi("OPENEN",locale)}</NotificationOpenLink>}
+          <NotificationDismissButton action={markAllNotificationsRead} locale={locale} id={n.id}/>
           {!n.read_at && <form action={markNotificationRead}>
             <input type="hidden" name="notification_id" value={n.id}/>
             <button className="rounded-lg border px-3 py-2 text-sm">{translateRuntimeUi("Markeer gelezen",locale)}</button>

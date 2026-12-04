@@ -4,7 +4,7 @@ import {readFileSync} from 'node:fs'
 const source=readFileSync('app/(app)/portals/administration/modules/[slug]/page.tsx','utf8')
 test('notification bulk action checks unread records across every page',()=>{
  assert.ok(source.includes('const unreadNotificationCount=slug==="notifications"?await supabase.from("crew_notifications").select("id",{count:"exact",head:true})'))
- assert.ok(source.includes('.eq("user_id",current.id).is("read_at",null):null'))
+ assert.ok(source.includes('.eq("user_id",current.id).neq("kind","error_report").is("read_at",null):null'))
  assert.ok(source.includes('(unreadNotificationCount?.count??0)>0&&<form action={markAllAdministrationNotificationsRead}>'))
  assert.ok(!source.includes('{visibleNotifications.some(item=>!item.read_at)&&<form action={markAllAdministrationNotificationsRead}>'))
 })
@@ -25,7 +25,7 @@ test('single and bulk read refresh administration and shared notification inboxe
  const single=source.slice(source.indexOf('async function markAdministrationNotificationRead'),source.indexOf('async function markAllAdministrationNotificationsRead'))
  const bulk=source.slice(source.indexOf('async function markAllAdministrationNotificationsRead'),source.indexOf('const ui='))
  assert.match(single,/rpc\('upt_mark_notification_read'/)
- assert.match(bulk,/await markAllNotificationsRead\(\)/)
+ assert.match(bulk,/await markAllNotificationsRead\(formData\)/)
  assert.match(source,/import \{markAllNotificationsRead\}/)
 })
 
@@ -38,6 +38,6 @@ test('notification pagination does not expose next-page navigation on database e
 test('administration inbox pages are chronological with stable UUID tie-breaking',()=>{
  const query=source.match(/const notificationRows=slug==="notifications"[^\n]+/)
  assert.ok(query,'notification query exists')
- assert.ok(query[0].includes('.eq("user_id",current.id).order("created_at",{ascending:false}).order("id",{ascending:false})'))
+ assert.ok(query[0].includes('.eq("user_id",current.id).neq("kind","error_report").order("created_at",{ascending:false}).order("id",{ascending:false})'))
  assert.ok(query[0].includes('.range(notificationOffset,notificationOffset+notificationPageSize)'))
 })

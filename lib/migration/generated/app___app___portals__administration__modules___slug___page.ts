@@ -61,7 +61,7 @@ export async function markAdministrationNotificationRead(formData: FormData) {
     revalidatePath('/portals/administration/modules/notifications');
     revalidatePath('/notifications');
 }
-export async function markAllAdministrationNotificationsRead() {
+export async function markAllAdministrationNotificationsRead(formData?: FormData) {
     'use server';
     const current = await getCurrentUser();
     if (!current)
@@ -74,7 +74,7 @@ export async function markAllAdministrationNotificationsRead() {
         if (error || !canOpenPortal('administration', (data ?? []) as PortalAssignment[], { approved: current.approved, blocked: current.account_blocked === true }))
             redirect('/portals');
     }
-    await markAllNotificationsRead();
+    await markAllNotificationsRead(formData);
     revalidatePath('/portals/administration/modules/notifications');
     revalidatePath('/notifications');
 }

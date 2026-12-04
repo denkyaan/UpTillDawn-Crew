@@ -70,13 +70,14 @@ export async function megaMakerResponse(
   switch(selected){
    case "lib/actions/auth.ts#enterNormalAppFromMakerSession":{
     const portalRaw=String(fd.get("portal")||"admin").toLowerCase()
-    const portal=["admin","staff","responsible"].includes(portalRaw)?portalRaw:"admin"
-    const role=portal==="admin"?"admin":portal==="responsible"?"responsible_lead":"staff"
+    const portal=["admin","staff","responsible","administration","promotion"].includes(portalRaw)?portalRaw:"admin"
+    const assignedPortal=portal==="administration"||portal==="promotion"
+    const role=(portal==="admin"||portal==="administration")?"admin":portal==="responsible"?"responsible_lead":"staff"
     const {data:activated,error}=await client.rpc("upt_set_admin_role_mode",{p_role:role})
     if(error||activated!==role)
      return go("/maker-mode?portal="+portal+"&error=role-mode",[])
-    return go(portal==="admin"?"/admin":"/",
-     [wsCookie(actor.id,portal==="admin"?"admin":"events")])
+    return go(assignedPortal?"/portals/"+portal:portal==="admin"?"/admin":"/",
+     [wsCookie(actor.id,assignedPortal?portal:portal==="admin"?"admin":"events")])
    }
    case "lib/actions/god-mode.ts#enterGodModeFromMakerSession":{
     const {data:token,error}=await client.rpc("upt_god_login_owner")
