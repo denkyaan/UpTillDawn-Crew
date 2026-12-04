@@ -8,7 +8,6 @@ import { AppSidebar } from "@/components/layout/sidebar"
 import { Topbar } from "@/components/layout/topbar"
 import { MobileBottomNav } from "@/components/layout/mobile-nav"
 import { FloatingChatButton } from "@/components/layout/floating-chat-button"
-import { QueueStatus } from "@/components/crew/queue-status"
 import { createClient } from "@/lib/supabase/crew-client"
 import {boundedQueries} from "@/lib/administration/bounded-queries"
 import { useAuth } from "@/lib/providers"
@@ -21,6 +20,7 @@ import { LANGUAGE_APPLIED_EVENT, activeUiLocale, type SupportedUiLocale } from "
 const PlatformAiAssistant = dynamic(() => import("@/components/admin/platform-ai-assistant").then(m => m.PlatformAiAssistant), {ssr:false})
 const AdministrationAiChat = dynamic(() => import("@/components/administration/administration-ai-chat").then(m => m.AdministrationAiChat), {ssr:false})
 const AdminContextBar = dynamic(() => import("@/components/admin/admin-context-bar").then(m => m.AdminContextBar), {ssr:false})
+const QueueStatus = dynamic(() => import("@/components/crew/queue-status").then(m => m.QueueStatus), {ssr:false})
 
 function CountBadge({ count }: { count: number }) {
   if (count < 1) return null
@@ -64,6 +64,7 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
   const [notificationMissed,setNotificationMissed]=useState(0)
   const [notificationFeatureCounts,setNotificationFeatureCounts]=useState<Record<string,number>>({})
   const [context,setContext]=useState<RoleUiContext>(emptyContext)
+  const [verifiedWorkplaceContext,setVerifiedWorkplaceContext]=useState<{key:string;assigned:boolean}|null>(null)
   const [rules,setRules]=useState<RoleUiRule[]>([])
   const [adminAiOpen,setAdminAiOpen]=useState(false)
  const [navigationExpanded,setNavigationExpanded]=useState(false)
@@ -116,6 +117,16 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
     pathname.startsWith("/settings")?"settings":
     null
   const currentRule=currentFeature?ruleMap.get(currentFeature):undefined
+  // The essential workplace page must not report a denial while a signed
+  // assignment lookup is still pending. Explicit hidden rules still apply.
+  const workplaceContextKey=user?.id&&activeUiRole?user.id+":"+activeUiRole:null
+  const responsibleWorkplaceNeedsContext=Boolean(workplaceContextKey&&roleKey==="responsible_lead"&&
+    currentFeature==="workplaces"&&currentRule?.visible===true&&currentRule.condition_key==="assigned_workplace_role")
+  const verifiedWorkplaceAssignment=verifiedWorkplaceContext?.key===workplaceContextKey
+    ? verifiedWorkplaceContext?.assigned : undefined
+  const workplaceContextPending=responsibleWorkplaceNeedsContext&&verifiedWorkplaceAssignment===undefined
+  const currentRouteContext=responsibleWorkplaceNeedsContext&&verifiedWorkplaceAssignment!==undefined
+    ? {...effectiveContext,assignedWorkplaceRole:verifiedWorkplaceAssignment}:effectiveContext
   const rulesReady=!roleKey||effectiveRules.length>0
   const adminAlwaysRoute=Boolean(isAdmin&&(
     pathname.startsWith("/operations")
@@ -133,8 +144,8 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
     (roleKey==="staff"||roleKey==="responsible_lead")&&
     currentRule?.visible===true&&currentRule?.enabled===true&&
     currentRule?.condition_key==="shift_active")
-  const currentVisible=adminAlwaysRoute||taskLandingVisible||!currentFeature||!roleKey||!rulesReady||previewAll||ruleMatches(currentRule,effectiveContext,false)
-  const currentUsable=taskLandingVisible||previewAll||adminAlwaysRoute||!currentFeature||!roleKey||!rulesReady||ruleUsable(currentRule,effectiveContext,false)
+  const currentVisible=adminAlwaysRoute||taskLandingVisible||!currentFeature||!roleKey||!rulesReady||previewAll||ruleMatches(currentRule,currentRouteContext,false)
+  const currentUsable=taskLandingVisible||previewAll||adminAlwaysRoute||!currentFeature||!roleKey||!rulesReady||ruleUsable(currentRule,currentRouteContext,false)
   const contentLocked=Boolean(currentVisible&&!currentUsable)
 
   const refresh=useCallback(async(force=false)=>{
@@ -193,8 +204,8 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
     const [
       {data:events},
       {data:memberships},
-      {data:shifts},
-      {data:responsibleAssignments},
+      {data:shifts,error:shiftsError},
+      {data:responsibleAssignments,error:responsibleAssignmentsError},
       {data:chatUnreadTotal},
       {data:unreadNotifications},
     ]=await boundedQueries([
@@ -231,6 +242,9 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
     const activeResponsibleAssignment=activeUiRole==="responsible_lead"&&
       hasActiveResponsibleAssignment(eventRows,responsibleAssignments||[],now.getTime())
     setContext({assignedEvent,assignedWorkplaceRole,eventActive,shiftActive,activeResponsibleAssignment})
+    if(workplaceContextKey&&!shiftsError&&!responsibleAssignmentsError){
+      setVerifiedWorkplaceContext({key:workplaceContextKey,assigned:assignedWorkplaceRole})
+    }
 
     const activeShiftRows=(shifts||[]).filter(shift=>
       Date.parse(shift.scheduled_start)<=now.getTime()&&Date.parse(shift.scheduled_end)>=now.getTime()
@@ -280,14 +294,16 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
       setIncidentMissed(count??0)
     }else setIncidentMissed(0)
     }finally{refreshInFlight.current=false}
-  },[activeUiRole,pathname,supabase,user])
+  },[activeUiRole,pathname,supabase,user,workplaceContextKey])
 
   useEffect(()=>{
     // Stable user-specific jitter keeps simultaneous event logins from
     // issuing the entire dashboard badge-query burst in the same second.
     const seed=[...(user?.id||'')].reduce((h,c)=>((h*33+c.charCodeAt(0))>>>0),0)
     const safeRefresh=(force=false)=>void refresh(force).catch(()=>{})
-    const initial=window.setTimeout(()=>safeRefresh(),400+seed%6500)
+    // Loading an assigned workplace is user-facing, unlike a passive badge refresh.
+    const initial=window.setTimeout(()=>safeRefresh(workplaceContextPending),
+      workplaceContextPending?100+seed%700:400+seed%6500)
     const timer=window.setInterval(()=>safeRefresh(),pathname.startsWith("/portals/")?45_000+seed%8_000:30_000+seed%8_000)
     const focus=()=>safeRefresh()
     // Explicit chat-read action must still update the badge immediately.
@@ -300,7 +316,7 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
       window.removeEventListener("focus",focus)
       window.removeEventListener("uptilldawn-chat-read",chatRead)
     }
-  },[refresh,pathname,user?.id])
+  },[refresh,pathname,user?.id,workplaceContextPending])
 
   const showOverview=feature("overview",true)
   const showEvents=feature("events",true)
@@ -349,8 +365,8 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
       <div className="print:hidden"><Topbar notificationMissed={notificationMissed} adminAiAction={adminAiAction}/><QueueStatus/>{isAdmin&&<AdminContextBar/>}</div>
       <div id="app-scroll" className="flex-1 overflow-y-auto bg-background scroll-smooth print:overflow-visible">
         <main className="min-h-[calc(100dvh-theme(spacing.16)-theme(spacing.12))] pb-20 lg:pb-0 print:min-h-0 print:pb-0">
-          {!currentVisible&&!previewAll
-            ? <div data-feature-hidden="true" className="m-4 rounded-2xl border p-6 text-muted-foreground">Deze functie is verborgen voor jouw rol of huidige context.</div>
+          {(workplaceContextPending||!currentVisible)&&!previewAll
+            ? <div role={workplaceContextPending?"status":undefined} data-feature-hidden={!workplaceContextPending||undefined} className="m-4 rounded-2xl border p-6 text-muted-foreground">{workplaceContextPending?"LADEN…":"Deze functie is verborgen voor jouw rol of huidige context."}</div>
             : <>
                 {!currentUsable&&!previewAll&&<p className="m-3 rounded-xl border p-3 text-sm text-muted-foreground">Alleen-lezen: deze functie is zichtbaar, maar momenteel niet bruikbaar voor jouw rol.</p>}
                 <div inert={contentLocked&&!previewAll}>{children}</div>

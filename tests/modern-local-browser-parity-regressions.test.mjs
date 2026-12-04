@@ -15,7 +15,7 @@ test('local browser compares exact legacy redirect destinations and explicit rol
  assert.match(qa,/b\.waitForURL\(u=>u\.pathname===finalPath/)
  assert.match(qa,/expectedHidden\[meta.role\]\?\.includes\(path\)/)
  assert.match(qa,/expected\.featureHidden\.length!==1/)
- assert.match(read('components/layout/app-layout.tsx'),/data-feature-hidden="true"/)
+ assert.match(read('components/layout/app-layout.tsx'),/data-feature-hidden=\{!workplaceContextPending\|\|undefined\}/)
 })
 test('actual browser login proves navigation and verified signed cookies without racing the consumed response body',()=>{
  const qa=read('modern/tests/qa-local-release-browser.mjs')

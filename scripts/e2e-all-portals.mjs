@@ -144,7 +144,12 @@ try{
       try{
        const result=await settledRoute(page,pathname)
        if(role==='responsible'&&pathname==='/workplaces'){
-        assert.match(await page.locator('body').innerText(),/E2E Entrance/,'Assigned responsible workplace data did not load')
+        // A signed layout fetches assignment context before revealing the
+        // existing server-rendered, RLS-scoped workplace card.
+        const workplace=page.locator('[data-workplace-name]').filter({hasText:'E2E Entrance'})
+        await workplace.waitFor({state:'visible',timeout:20_000})
+        assert.equal(await workplace.count(),1,'Expected the assigned Responsible workplace')
+        assert.equal(await page.locator('[data-feature-hidden]').count(),0,'Assigned workplace rejected by shell')
        }
        await assertAppliedLocale(page,locale)
        records.push({...meta,step:'route',...result})
