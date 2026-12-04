@@ -62,15 +62,19 @@ function Tile({product,count,disabled,change,soldOut,price,helpId,quantityLabel}
    if(event.key==='-'&&!event.repeat){event.preventDefault();change(-1)}
   }}
   onContextMenu={event=>event.preventDefault()}>
-  <span className={styles.photo} aria-hidden="true">{product.imageSrc?
+  <RegisterTileFace product={product} price={unavailable?soldOut:price} count={count}/>
+ </button>
+}
+
+export function RegisterTileFace({product,price,count=0}:{product:Pick<RegisterTile,'name'|'menu'|'description'|'imageSrc'>;price:string;count?:number}){
+ return <>  <span className={styles.photo} aria-hidden="true">{product.imageSrc?
    // eslint-disable-next-line @next/next/no-img-element -- Catalogue images come from the authorized workpost model.
    <img alt="" src={product.imageSrc} draggable={false}/>:
    product.menu==='food'?'🍽️':merchMenus.some(menu=>menu===product.menu)?'🛍️':'🥤'}</span>
   {count>0&&<span className={styles.count} aria-hidden="true">{count}</span>}
   <span className={styles.name}>{product.name}</span>
-  <span className={styles.price}>{unavailable?soldOut:price}</span>
-  {product.description&&<span className={styles.price}>{product.description}</span>}
- </button>
+  <span className={styles.price}>{price}</span>
+  {product.description&&<span className={styles.price}>{product.description}</span>}</>
 }
 
 type Locale=keyof typeof words
