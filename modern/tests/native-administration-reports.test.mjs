@@ -74,8 +74,20 @@ test("provider reconciliation report and BOTH CSV variants retain source outputs
    assert.equal(response.headers.get("content-disposition"),filename)
    assert.equal(response.headers.get("content-type"),"text/csv; charset=utf-8")
    assert.equal(await bodyBytes(response),csv)
-  }else assert.deepEqual(await response.json(),{report:expected,transactionCount:1})
+  }else assert.deepEqual(await response.json(),{report:expected,transactionCount:1,eventPayRecordedCoverage:[]})
  }
+})
+test("EventPay import freshness respects signed report scope; no extra or live provider read",async()=>{
+ const one={...payments[0],provider:"eventpay",category:"topups",imported_at:"2026-11-23T12:34:56.123456+00:00"}
+ const f=dbFixture({paymentsResult:[one]})
+ const r=await administrationReportResponse(f.db,"provider-transactions",origin)
+ assert.equal(r.status,200)
+ assert.deepEqual((await r.json()).eventPayRecordedCoverage,[{
+  eventId:event,count:1,lastTransactionAt:"2026-11-22T11:00:00.000Z",
+  lastRecordedAt:"2026-11-23T12:34:56.123Z"
+ }])
+ assert.equal(f.calls.filter(x=>x[0]==="from").length,1)
+ assert.match(f.calls.find(x=>x[1]==="select")[2],/imported_at$/)
 })
 test("permission is reverified on every report request before reading any financial data",async()=>{
  for(const kind of ["provider-mappings","provider-transactions"]){

@@ -4,7 +4,7 @@ import type {ExternalPayment} from './sales-channel-reconciliation.ts'
 export type StoredProviderTransaction={
  id:string;event_id:string;provider:string;transaction_id:string;
  category:string;sale_reference:string|null;status:string;amount_cents:number|string;
- currency:string;occurred_at:string
+ currency:string;occurred_at:string;imported_at?:string
 }
 const uuid=/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i
 const external=/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,159}$/
@@ -49,4 +49,34 @@ export function decodeProviderTransactions(value:unknown):ExternalPayment[]{
 }
 export function reportProviderTransactions(value:unknown){
  return buildSalesReconciliationReport(decodeProviderTransactions(value))
+}
+
+
+// Derived only from the same authorized, complete transaction snapshot.
+// Neither a recent import nor refreshing the page proves a live terminal link.
+export type RecordedEventPayCoverage={
+ eventId:string;count:number;lastTransactionAt:string;lastRecordedAt:string|null
+}
+function recordedTimestamp(value:unknown){
+ if(typeof value!=='string'||value.length>40||
+    !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/.test(value))return null
+ const ms=Date.parse(value)
+ return Number.isFinite(ms)?new Date(ms).toISOString():null
+}
+export function eventPayRecordedCoverage(rows:readonly StoredProviderTransaction[]):RecordedEventPayCoverage[]{
+ const byEvent=new Map<string,RecordedEventPayCoverage>()
+ const incomplete=new Set<string>()
+ for(const row of rows){
+  if(row.provider!=='eventpay')continue
+  const at=recordedTimestamp(row.occurred_at)
+  if(!at||!uuid.test(row.event_id))throw Error('Invalid EventPay transaction timestamp or event')
+  const recorded=recordedTimestamp(row.imported_at)
+  if(!recorded)incomplete.add(row.event_id)
+  const existing=byEvent.get(row.event_id)
+  const lastTransactionAt=existing&&existing.lastTransactionAt>at?existing.lastTransactionAt:at
+  const lastRecordedAt=existing?.lastRecordedAt&&(!recorded||existing.lastRecordedAt>recorded)?existing.lastRecordedAt:recorded
+  byEvent.set(row.event_id,{eventId:row.event_id,count:(existing?.count??0)+1,lastTransactionAt,lastRecordedAt})
+ }
+ return [...byEvent.values()].map(row=>incomplete.has(row.eventId)?{...row,lastRecordedAt:null}:row)
+  .sort((a,b)=>a.eventId.localeCompare(b.eventId))
 }

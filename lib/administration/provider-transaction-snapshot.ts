@@ -2,7 +2,7 @@ import type {StoredProviderTransaction} from './provider-transaction-report.ts'
 
 const limit=5000
 const pageSize=500
-const fields='id,event_id,provider,transaction_id,category,sale_reference,status,amount_cents,currency,occurred_at'
+const fields='id,event_id,provider,transaction_id,category,sale_reference,status,amount_cents,currency,occurred_at,imported_at'
 type SnapshotPage={
  data:ReadonlyArray<{id:unknown}>|null
  error:unknown

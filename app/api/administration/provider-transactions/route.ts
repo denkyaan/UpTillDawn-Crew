@@ -2,7 +2,7 @@ import {NextResponse} from 'next/server'
 import type {SupabaseClient} from '@supabase/supabase-js'
 import {administrationAccess,sameOrigin} from '@/lib/administration/access'
 import {validateProviderTransactionCsv} from '@/lib/administration/provider-transaction-import'
-import {reportProviderTransactions} from '@/lib/administration/provider-transaction-report'
+import {eventPayRecordedCoverage,reportProviderTransactions} from '@/lib/administration/provider-transaction-report'
 import {readProviderTransactionSnapshot} from '@/lib/administration/provider-transaction-snapshot'
 import {salesReconciliationCsv,salesReconciliationExceptionsCsv} from '@/lib/administration/sales-reconciliation-report'
 
@@ -20,8 +20,10 @@ export async function GET(request:Request){
  const data=await readProviderTransactionSnapshot(dbClient(access.db))
  if(!data)return reply({error:'reconciliation_unavailable_or_too_large'},503)
  let report
- try{report=reportProviderTransactions(data)}catch{return reply({error:'invalid_reconciliation_data'},503)}
- if(!format)return reply({report,transactionCount:data.length})
+ try{
+  report=reportProviderTransactions(data)
+  if(!format)return reply({report,transactionCount:data.length,eventPayRecordedCoverage:eventPayRecordedCoverage(data)})
+ }catch{return reply({error:'invalid_reconciliation_data'},503)}
  const csv=format==='net'?salesReconciliationCsv(report):salesReconciliationExceptionsCsv(report)
  const filename=format==='net'?'provider-sales-reconciliation.csv':'provider-sales-exceptions.csv'
  return new NextResponse(csv,{headers:{

@@ -2,7 +2,7 @@
 // The original signed Supabase session and permission RPC are verified once
 // per request, before any RLS-protected table is queried.
 import type {SupabaseClient} from "@supabase/supabase-js"
-import {reportProviderTransactions} from "../../../lib/administration/provider-transaction-report.ts"
+import {eventPayRecordedCoverage,reportProviderTransactions} from "../../../lib/administration/provider-transaction-report.ts"
 import {readProviderTransactionSnapshot} from "../../../lib/administration/provider-transaction-snapshot.ts"
 import {salesReconciliationCsv,salesReconciliationExceptionsCsv} from "../../../lib/administration/sales-reconciliation-report.ts"
 
@@ -37,9 +37,10 @@ export async function administrationReportResponse(
   const data=await readProviderTransactionSnapshot(db)
   if(!data)return reply({error:"reconciliation_unavailable_or_too_large"},503)
   let report:ReturnType<typeof reportProviderTransactions>
-  try{report=reportProviderTransactions(data)}
-  catch{return reply({error:"invalid_reconciliation_data"},503)}
-  if(!format)return reply({report,transactionCount:data.length})
+  try{
+   report=reportProviderTransactions(data)
+   if(!format)return reply({report,transactionCount:data.length,eventPayRecordedCoverage:eventPayRecordedCoverage(data)})
+  }catch{return reply({error:"invalid_reconciliation_data"},503)}
   return format==="net"
    ?csv(salesReconciliationCsv(report),"provider-sales-reconciliation.csv")
    :csv(salesReconciliationExceptionsCsv(report),"provider-sales-exceptions.csv")
