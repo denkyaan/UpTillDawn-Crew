@@ -56,7 +56,7 @@ export async function GET() {
       allPages<Tables<'break_sessions'>>((from, to) => s.from('break_sessions').select('*').order('id').range(from, to)),
       allPages<Tables<'workplace_transitions'>>((from, to) => s.from('workplace_transitions').select('*').order('id').range(from, to)),
       allPages<Tables<'events'>>((from, to) => s.from('events').select('*').order('id').range(from, to)),
-      allPages<Pick<Tables<'profiles'>, 'id' | 'full_name'>>((from, to) => s.from('profiles').select('id,full_name').order('id').range(from, to)),
+      allPages<Pick<Tables<'profiles'>, 'id' | 'full_name'>>((from, to) => s.rpc('upt_visible_operational_profiles',undefined,{get:true}).select('id,full_name').order('id').range(from, to)),
       allPages<Tables<'shifts'>>((from, to) => s.from('shifts').select('*').order('id').range(from, to)),
       allPages<Pick<Tables<'workplaces'>, 'id' | 'name'>>((from, to) => s.from('workplaces').select('id,name').order('id').range(from, to)),
       allPages<Tables<'responsible_assignments'>>((from, to) => s.from('responsible_assignments').select('*').order('id').range(from, to)),

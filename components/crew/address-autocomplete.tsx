@@ -76,10 +76,10 @@ export function AddressAutocomplete({
   }
 
   const words={
-    nl:{opt:"Adres online opzoeken (optioneel)",manual:"Adres handmatig invoeren is gratis en werkt zonder adres-API",placeholder:"Straat, huisnummer, postcode en gemeente",loading:"Adressen zoeken…",empty:"Geen adressen gevonden."},
-    fr:{opt:"Rechercher une adresse en ligne (facultatif)",manual:"La saisie manuelle est gratuite et ne nécessite pas d’API d’adresses",placeholder:"Rue, numéro, code postal et ville",loading:"Recherche d’adresses…",empty:"Aucune adresse trouvée."},
-    en:{opt:"Look up address online (optional)",manual:"Manual entry is free and needs no address API",placeholder:"Street, number, postal code and city",loading:"Searching addresses…",empty:"No addresses found."},
-    de:{opt:"Adresse online suchen (optional)",manual:"Die manuelle Eingabe ist kostenlos und benötigt keine Adress-API",placeholder:"Straße, Hausnummer, Postleitzahl und Ort",loading:"Adressen werden gesucht…",empty:"Keine Adressen gefunden."}
+    nl:{opt:"Adres online opzoeken (optioneel)",placeholder:"Straat, huisnummer, postcode en gemeente",loading:"Adressen zoeken…",empty:"Geen adressen gevonden."},
+    fr:{opt:"Rechercher une adresse en ligne (facultatif)",placeholder:"Rue, numéro, code postal et ville",loading:"Recherche d’adresses…",empty:"Aucune adresse trouvée."},
+    en:{opt:"Look up address online (optional)",placeholder:"Street, number, postal code and city",loading:"Searching addresses…",empty:"No addresses found."},
+    de:{opt:"Adresse online suchen (optional)",placeholder:"Straße, Hausnummer, Postleitzahl und Ort",loading:"Adressen werden gesucht…",empty:"Keine Adressen gefunden."}
   } as const
   const labels=words[locale]
 
@@ -113,7 +113,6 @@ export function AddressAutocomplete({
       className="mt-1 block w-full rounded-xl border bg-background p-3"
     />
     <label className="mt-1 flex flex-wrap items-center gap-2 text-xs text-muted-foreground"><input type="checkbox" checked={onlineLookup} onChange={event=>{setOnlineLookup(event.target.checked);setSuggestions([]);setError("");setLoading(false)}}/> {labels.opt}</label>
-    {!onlineLookup&&<span className="block text-xs text-muted-foreground">{labels.manual}</span>}
     {onlineLookup&&focused&&<div id={listId} role="listbox" className="absolute z-40 mt-1 max-h-72 w-full overflow-y-auto rounded-xl border bg-background shadow-xl">
       {loading&&<p className="p-3 text-sm text-muted-foreground">{labels.loading}</p>}
       {!loading&&suggestions.map((item,index)=><button

@@ -1,0 +1,129 @@
+'use client'
+
+import {useState} from 'react'
+import {PaperBarRegister,MerchTileRegister,type BarTile,type MerchTile} from '../crew/paper-bar-register'
+import {RegisterCatalogEditor} from '../administration/register-catalog-editor'
+import {matchRegisterTemplate,makeRegisterTemplate,type CatalogTile,type CatalogTileInput,type RegisterTemplateLine} from '../../lib/venue/register-catalog'
+import {expectedTenderTotal} from '../../lib/venue/paper-register'
+
+const copy={
+ nl:['Kassa oefenen op Main','Dit is een oefenevenement. Geen echt geld, PayPal-verbinding of gedeelde voorraad.','Oefenshift starten','Oefenshift stoppen','Herbeginnen','Drank','Merch','Administratie','Bonnetjes uitgegeven','Bonnetjes ingenomen','Geef 10 oefenbonnetjes uit','Alles wordt in dit tabblad bijgehouden.'],
+ en:['Register practice on Main','This is a practice event. No real money, PayPal connection or shared stock.','Start practice shift','End practice shift','Start over','Drinks','Merch','Administration','Vouchers issued','Vouchers redeemed','Issue 10 practice vouchers','Everything stays in this tab.'],
+ fr:['Caisse d’essai sur Main','Événement d’essai. Pas de paiement réel, de connexion PayPal ou de stock partagé.','Démarrer le service d’essai','Arrêter le service d’essai','Recommencer','Boissons','Merch','Administration','Tickets distribués','Tickets utilisés','Distribuer 10 tickets d’essai','Tout reste dans cet onglet.'],
+ de:['Kasse auf Main ausprobieren','Testveranstaltung. Kein Echtgeld, keine PayPal-Verbindung und kein gemeinsamer Bestand.','Testschicht starten','Testschicht beenden','Neu beginnen','Getränke','Merch','Verwaltung','Bons ausgegeben','Bons eingelöst','10 Testbons ausgeben','Alles bleibt in diesem Tab.'],
+} as const
+type Locale=keyof typeof copy
+type Panel='bar'|'merch'|'admin'
+type Media=Record<string,string>
+const starterCatalog: CatalogTile[]=[
+ {id:'tile-cola',station:'bar',menu:'softs',name:'Cola',description:'',inventoryItemId:'stock-cola',voucherPrice:2},
+ {id:'tile-water',station:'bar',menu:'softs',name:'Plat water',description:'',inventoryItemId:'stock-water',voucherPrice:1},
+ {id:'tile-pils',station:'bar',menu:'strongs',name:'Pils',description:'',inventoryItemId:'stock-pils',voucherPrice:2},
+ {id:'tile-food',station:'bar',menu:'food',name:'Food',description:'',inventoryItemId:'stock-food',voucherPrice:4},
+ {id:'tile-shirt',station:'merch',menu:'t-shirts',name:'Up Till Dawn T-shirt',description:'',inventoryItemId:'stock-shirt',priceCents:2000},
+ {id:'tile-hoodie',station:'merch',menu:'hoodies',name:'Hoodie',description:'',inventoryItemId:'stock-hoodie',priceCents:3500},
+ {id:'tile-cap',station:'merch',menu:'accessories',name:'Cap',description:'',inventoryItemId:'stock-cap',priceCents:1200},
+]
+const inventory=starterCatalog.map(tile=>({id:tile.inventoryItemId,name:tile.name,catalogItemId:tile.inventoryItemId.replace('stock-','catalog-')}))
+const startStock=()=>Object.fromEntries(inventory.map((row,index)=>[row.id,12-index]))
+export function RegisterPractice({locale,backLabel}:{locale:Locale;backLabel:string}){
+ const [active,setActive]=useState(false)
+ const [panel,setPanel]=useState<Panel>('admin')
+ const [tiles,setTiles]=useState(starterCatalog)
+ const [stock,setStock]=useState(startStock)
+ const [issued,setIssued]=useState(0)
+ const [redeemed,setRedeemed]=useState(0)
+ const [images,setImages]=useState<Media>({})
+ const [templates,setTemplates]=useState<Partial<Record<'bar'|'merch',RegisterTemplateLine[]>>>({})
+ const [templateImages,setTemplateImages]=useState<Partial<Record<'bar'|'merch',Media>>>({})
+ const [version,setVersion]=useState(0)
+ const [title,warning,start,stop,reset,bar,merch,admin,out,incoming,issue,local]=copy[locale]
+ const button='rounded-xl border px-3 py-2 font-semibold aria-pressed:border-violet-500 aria-pressed:bg-violet-500/20'
+ function clear(){
+  setActive(false);setPanel('admin');setTiles(starterCatalog);setStock(startStock());setIssued(0)
+  setRedeemed(0);setImages({});setTemplates({});setTemplateImages({});setVersion(v=>v+1)
+ }
+ function buy(station:'bar'|'merch',lines:{productId:string;quantity:number}[],total:number,tender?:'cash'|'paypal_qr'){
+  if(!active)return false
+  let price=0
+  const quantities={...stock}
+  const seen=new Set<string>()
+  for(const line of lines){
+   const tile=tiles.find(row=>row.id===line.productId&&row.station===station)
+   if(!tile||seen.has(tile.inventoryItemId)||!Number.isSafeInteger(line.quantity)||line.quantity<1||quantities[tile.inventoryItemId]<line.quantity)return false
+   seen.add(tile.inventoryItemId)
+   quantities[tile.inventoryItemId]-=line.quantity
+   price+=line.quantity*(tile.station==='bar'?tile.voucherPrice:tile.priceCents)
+  }
+  if(!lines.length)return false
+  if(station==='bar'){
+   if(price!==total||total>issued-redeemed)return false
+   setRedeemed(value=>value+total)
+  }else if(!tender||expectedTenderTotal(price,tender)!==total)return false
+  setStock(quantities)
+  return true
+ }
+ async function save(tileId:string|null,input:CatalogTileInput,photo:File|null){
+  if(tiles.some(tile=>tile.id!==tileId&&tile.station===input.station&&tile.inventoryItemId===input.inventoryItemId))return false
+  const key=tileId??crypto.randomUUID()
+  if(photo){
+   try{
+    const img=await createImageBitmap(photo)
+    const canvas=document.createElement('canvas'),scale=Math.min(1,360/Math.max(img.height,img.width))
+    canvas.width=Math.max(1,Math.round(img.width*scale));canvas.height=Math.max(1,Math.round(img.height*scale))
+    const ctx=canvas.getContext('2d')
+    if(!ctx){img.close();return false}
+    ctx.drawImage(img,0,0,canvas.width,canvas.height);img.close()
+    setImages(value=>({...value,[key]:canvas.toDataURL('image/webp',.8)}))
+   }catch{return false}
+  }
+  setTiles(previous=>tileId?previous.map(tile=>tile.id===tileId?{id:key,...input}:tile):[...previous,{id:key,...input}])
+  return true
+ }
+ const forBar=tiles.flatMap((tile):BarTile[]=>tile.station==='bar'?[{
+  id:tile.id,name:tile.name,description:tile.description,menu:tile.menu,vouchers:tile.voucherPrice,
+  available:stock[tile.inventoryItemId]??0,imageSrc:images[tile.id],
+ }]:[])
+ const forMerch=tiles.flatMap((tile):MerchTile[]=>tile.station==='merch'?[{
+  id:tile.id,name:tile.name,description:tile.description,menu:tile.menu,priceCents:tile.priceCents,
+  available:stock[tile.inventoryItemId]??0,imageSrc:images[tile.id],
+ }]:[])
+ return <main className="mx-auto max-w-3xl space-y-4 p-3 md:p-6">
+  <a href="/god-mode" className={button}>{backLabel}</a>
+  <h1 className="text-2xl font-black">{title}</h1>
+  <p className="rounded-xl border border-amber-500 p-3"><strong>{warning}</strong> {local}</p>
+  <div className="flex flex-wrap gap-2">
+   <button className={button} type="button" onClick={()=>{setActive(!active);setPanel(active?'admin':'bar')}}>{active?stop:start}</button>
+   <button className={button} type="button" onClick={clear}>{reset}</button>
+   <button className={button} type="button" disabled={!active||issued>=1000} onClick={()=>setIssued(count=>Math.min(1000,count+10))}>{issue}</button>
+  </div>
+  <p aria-live="polite">{out}: {issued} · {incoming}: {redeemed}</p>
+  <nav className="flex flex-wrap gap-2" aria-label={title}>
+   {active&&<button type="button" className={button} aria-pressed={panel==='bar'} onClick={()=>setPanel('bar')}>{bar}</button>}
+   {active&&<button type="button" className={button} aria-pressed={panel==='merch'} onClick={()=>setPanel('merch')}>{merch}</button>}
+   <button type="button" className={button} aria-pressed={panel==='admin'} onClick={()=>setPanel('admin')}>{admin}</button>
+  </nav>
+  {active&&panel==='bar'&&<PaperBarRegister key={version} locale={locale} products={forBar} recordOrder={async order=>buy('bar',order.lines,order.collected)}/>}
+  {active&&panel==='merch'&&<MerchTileRegister key={version} locale={locale} products={forMerch} recordOrder={async order=>buy('merch',order.lines,order.totalCents,order.tender)}/>}
+  {panel==='admin'&&<RegisterCatalogEditor locale={locale} tiles={tiles.map(tile=>({...tile,imageSrc:images[tile.id]}))} inventory={inventory} saveTile={save}
+   archiveTile={async id=>{setTiles(previous=>previous.filter(tile=>tile.id!==id));return true}}
+   templateActions={{defaults:templates,saveDefault:async station=>{
+    const snapshot=makeRegisterTemplate(station,tiles,inventory)
+    if(!snapshot)return false
+    const photos:Media={}
+    for(const tile of tiles)if(tile.station===station&&images[tile.id])photos[tile.inventoryItemId]=images[tile.id]
+    setTemplates(current=>({...current,[station]:snapshot}));setTemplateImages(current=>({...current,[station]:photos}))
+    return true
+   },applyDefault:async station=>{
+    const rows=matchRegisterTemplate(station,templates[station]??[],tiles,inventory)
+    if(!rows)return false
+    const creates=rows.map(row=>({...row,id:crypto.randomUUID()}))
+    const photos:Media={}
+    for(const tile of creates){
+     const photo=templateImages[station]?.[tile.inventoryItemId]
+     if(photo)photos[tile.id]=photo
+    }
+    setImages(current=>({...current,...photos}));setTiles(previous=>[...previous,...creates]);return true
+   }}}/>}
+ </main>
+}

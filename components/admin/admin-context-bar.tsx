@@ -17,7 +17,7 @@ export function AdminContextBar(){
       const requests:Promise<void>[]=[]
       if(selection.eventId)requests.push((async()=>{const {data}=await s.from("events").select("name").eq("id",selection.eventId!).maybeSingle();if(data?.name)next.event=data.name})())
       if(selection.workplaceId)requests.push((async()=>{const {data}=await s.from("workplaces").select("name").eq("id",selection.workplaceId!).maybeSingle();if(data?.name)next.workplace=data.name})())
-      if(selection.userId)requests.push((async()=>{const {data}=await s.from("profiles").select("full_name").eq("id",selection.userId!).maybeSingle();if(data?.full_name)next.user=data.full_name})())
+      if(selection.userId)requests.push((async()=>{const {data}=await s.rpc("upt_visible_operational_profiles",undefined,{get:true}).select("full_name").eq("id",selection.userId!).maybeSingle();if(data?.full_name)next.user=data.full_name})())
       await Promise.all(requests)
       if(active)setNames(next)
     }

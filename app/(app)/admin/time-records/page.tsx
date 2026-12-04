@@ -45,7 +45,7 @@ export default async function Page() {
   ] = await Promise.all([
     breaksPromise,
     shiftsPromise,
-    s.from('profiles').select('id,full_name'),
+    s.rpc('upt_visible_operational_profiles',undefined,{get:true}).select('id,full_name'),
     s.from('events').select('id,name'),
     s.from('time_corrections').select('id,user_id,field_name,original_value,corrected_value,reason,corrected_at').order('corrected_at', { ascending: false }).limit(100),
   ])

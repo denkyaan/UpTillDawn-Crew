@@ -49,7 +49,7 @@ export default async function Page({searchParams}:{searchParams?:Promise<{event?
     ? await s.from('event_templates').select('id,name,sections,source_event_id,created_at').order('updated_at',{ascending:false})
     : {data:[],error:null}
   const peopleResult=user.isAdmin
-    ? await s.from('profiles').select('id,full_name,preferred_workplace_id').eq('approved',true).order('full_name')
+    ? await s.rpc('upt_visible_operational_profiles',undefined,{get:true}).select('id,full_name,preferred_workplace_id').eq('approved',true).order('full_name')
     : {data:[],error:null}
   const [workplacesResult,adminShiftsResult]=user.isAdmin
     ? await Promise.all([

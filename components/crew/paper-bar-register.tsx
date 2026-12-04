@@ -1,0 +1,185 @@
+'use client'
+
+import {useEffect,useId,useRef,useState} from 'react'
+import {barMenus,type BarMenu} from '../../lib/venue/paper-register'
+import {barTileQuantity,moveBarTilePress,releaseBarTilePress,type BarTilePress} from '../../lib/venue/bar-tile-gesture'
+import {merchLabels,merchMenus,merchTenderLabels,registerDisplayedTotal,type MerchMenu,type MerchTender} from '../../lib/venue/register-menu'
+import styles from './paper-bar-register.module.css'
+
+type TileBase={id:string;name:string;description?:string;available:number;imageSrc?:string}
+type RegisterMenu=BarMenu|MerchMenu
+type RegisterTile=TileBase&{menu:RegisterMenu;price:number}
+export type BarTile=TileBase&{menu:BarMenu;vouchers:number}
+export type MerchTile=TileBase&{menu:MerchMenu;priceCents:number}
+type Line={productId:string;quantity:number}
+export type BarOrder={lines:Line[];collected:number}
+export type MerchOrder={lines:Line[];tender:MerchTender;totalCents:number}
+type CompletedOrder={lines:(Line&{name:string})[];total:number;tender:MerchTender|null}
+const words={
+ nl:['Tik om toe te voegen. Houd ingedrukt of druk op min om er één weg te halen.','Geen producten in dit menu.','Uitverkocht','Afbreken','Afrekenen','bonnetje','bonnetjes','Bestelling niet geboekt. Probeer opnieuw.','Barkassa','Afgerekend','Totaal','Volgende'],
+ en:['Tap to add. Hold or press minus to remove one.','No products in this menu.','Sold out','Cancel','Checkout','voucher','vouchers','Order not recorded. Try again.','Bar register','Order recorded','Total','Next'],
+ fr:['Touchez pour ajouter. Maintenez ou appuyez sur moins pour en retirer un.','Aucun produit dans ce menu.','Épuisé','Annuler','Encaisser','ticket','tickets','Commande non enregistrée. Réessayez.','Caisse du bar','Commande encaissée','Total','Suivant'],
+ de:['Tippen zum Hinzufügen. Halten oder Minus drücken, um eins zu entfernen.','Keine Produkte in diesem Menü.','Ausverkauft','Abbrechen','Abrechnen','Bon','Bons','Bestellung nicht verbucht. Erneut versuchen.','Barkasse','Abgerechnet','Gesamt','Weiter'],
+} as const
+
+function Tile({product,count,disabled,change,soldOut,price,helpId}:{
+ product:RegisterTile; count:number; disabled:boolean; change:(delta:number)=>void; soldOut:string; price:string;helpId:string
+}){
+ const press=useRef<BarTilePress|null>(null)
+ const skipClick=useRef(false)
+ const unavailable=product.available<1
+ return <button type="button" className={styles.tile} data-selected={count>0} disabled={disabled||(!count&&unavailable)}
+  aria-label={`${product.name}, ${unavailable?soldOut:price}, ×${count}`} aria-describedby={helpId}
+  onPointerDown={event=>{
+   if(!event.isPrimary||event.button!==0)return
+   skipClick.current=false
+   press.current={id:event.pointerId,time:performance.now(),x:event.clientX,y:event.clientY,moved:false}
+  }}
+  onPointerMove={event=>{
+   press.current=moveBarTilePress(press.current,event.pointerId,event.clientX,event.clientY)
+  }}
+  onPointerCancel={event=>{
+   if(press.current?.id===event.pointerId){press.current=null;skipClick.current=true}
+  }}
+  onPointerUp={event=>{
+   const bounds=event.currentTarget.getBoundingClientRect()
+   const inside=event.clientX>=bounds.left&&event.clientX<=bounds.right&&event.clientY>=bounds.top&&event.clientY<=bounds.bottom
+   const action=releaseBarTilePress(press.current,event.pointerId,performance.now(),inside)
+   if(action==='unrelated')return
+   press.current=null
+   skipClick.current=action!=='tap'
+   if(action==='remove')change(-1)
+  }}
+  onClick={event=>{
+   if(event.detail>0&&skipClick.current)return
+   change(1)
+  }}
+  onKeyDown={event=>{
+   if(event.key==='-'&&!event.repeat){event.preventDefault();change(-1)}
+  }}
+  onContextMenu={event=>event.preventDefault()}>
+  <span className={styles.photo} aria-hidden="true">{product.imageSrc?
+   // eslint-disable-next-line @next/next/no-img-element -- Catalogue images come from the authorized workpost model.
+   <img alt="" src={product.imageSrc} draggable={false}/>:
+   product.menu==='food'?'🍽️':merchMenus.some(menu=>menu===product.menu)?'🛍️':'🥤'}</span>
+  {count>0&&<span className={styles.count} aria-hidden="true">{count}</span>}
+  <span className={styles.name}>{product.name}</span>
+  <span className={styles.price}>{unavailable?soldOut:price}</span>
+  {product.description&&<span className={styles.price}>{product.description}</span>}
+ </button>
+}
+
+type Locale=keyof typeof words
+type BarProps={products:readonly BarTile[];locale:Locale;recordOrder:(order:BarOrder)=>Promise<boolean>}
+type MerchProps={products:readonly MerchTile[];locale:Locale;recordOrder:(order:MerchOrder)=>Promise<boolean>}
+type RegisterProps={products:readonly RegisterTile[];locale:Locale}&(
+ {mode:'bar';recordOrder:BarProps['recordOrder']}|{mode:'merch';recordOrder:MerchProps['recordOrder']}
+)
+
+/** UI only: true means the server confirmed a persisted order, never merely a selected payment method. */
+export function PaperBarRegister({products,locale,recordOrder}:BarProps){
+ return <TileRegister mode="bar" products={products.map(product=>({...product,price:product.vouchers}))} locale={locale} recordOrder={recordOrder}/>
+}
+export function MerchTileRegister({products,locale,recordOrder}:MerchProps){
+ return <TileRegister mode="merch" products={products.map(product=>({...product,price:product.priceCents}))} locale={locale} recordOrder={recordOrder}/>
+}
+function TileRegister(props:RegisterProps){
+ const {mode,products,locale}=props
+ const menus=mode==='bar'?barMenus:merchMenus
+ const [menu,setMenu]=useState<RegisterMenu>(menus[0])
+ const [tender,setTender]=useState<MerchTender|null>(null)
+ const [basket,setBasket]=useState<ReadonlyMap<string,number>>(()=>new Map())
+ const [pending,setPending]=useState(false)
+ const [failed,setFailed]=useState(false)
+ const [completed,setCompleted]=useState<CompletedOrder|null>(null)
+ const busy=useRef(false)
+ const receiptHeading=useRef<HTMLHeadingElement>(null)
+ const firstMenu=useRef<HTMLButtonElement>(null)
+ const restoreMenuFocus=useRef(false)
+ useEffect(()=>{
+  if(completed)receiptHeading.current?.focus()
+  else if(restoreMenuFocus.current){restoreMenuFocus.current=false;firstMenu.current?.focus()}
+ },[completed])
+ const helpId=useId()
+ const [help,empty,soldOut,cancel,checkout,singular,plural,error,barTitle,recorded,totalLabel,next]=words[locale]
+ const title=mode==='bar'?barTitle:merchLabels[locale][4]
+ const labels=mode==='bar'?['Softs','Strongs','Food']:merchLabels[locale].slice(0,3)
+ const euros=new Intl.NumberFormat({nl:'nl-BE',fr:'fr-BE',en:'en-IE',de:'de-BE'}[locale],{style:'currency',currency:'EUR'})
+ const price=(number:number)=>mode==='merch'?euros.format(number/100):`${number} ${number===1?singular:plural}`
+ const lines=products.flatMap(product=>{
+  const quantity=basket.get(product.id)??0
+  return quantity>0?[{productId:product.id,name:product.name,quantity,price:product.price,available:product.available}]:[]
+ })
+ const total=lines.reduce((sum,line)=>sum+line.quantity*line.price,0)
+ const valid=lines.length===basket.size&&lines.every(line=>line.quantity<=line.available&&Number.isSafeInteger(line.price)&&line.price>0)
+ const safe=Number.isSafeInteger(total)&&total>0&&total<=1_000_000_000
+ const canPay=safe&&valid&&(mode==='bar'||tender!==null)
+ const displayedTotal=safe?registerDisplayedTotal(total,mode,tender):0
+ function change(product:RegisterTile,delta:number){
+  if(busy.current)return
+  setFailed(false)
+  setBasket(previous=>{
+   const current=previous.get(product.id)??0
+   const next=barTileQuantity(current,product.available,delta)
+   if(next===current)return previous
+   const copy=new Map(previous)
+   if(next===0)copy.delete(product.id)
+   else copy.set(product.id,next)
+   return copy
+  })
+ }
+ async function finish(){
+  if(!canPay||busy.current||completed)return
+  busy.current=true
+  setFailed(false)
+  setPending(true)
+  try {
+   const sale={total:displayedTotal,tender:mode==='merch'?tender:null,lines:lines.map(({productId,name,quantity})=>({productId,name,quantity}))}
+   const items=sale.lines.map(({productId,quantity})=>({productId,quantity}))
+   const saved=props.mode==='bar'?await props.recordOrder({collected:total,lines:items}):
+    tender!==null&&await props.recordOrder({tender,totalCents:displayedTotal,lines:items})
+   if(saved){
+    setBasket(new Map())
+    setCompleted(sale)
+   }else setFailed(true)
+  }catch{setFailed(true)}
+  finally{busy.current=false;setPending(false)}
+ }
+ if(completed)return <section className={styles.register} aria-labelledby={helpId}>
+  <h2 id={helpId} ref={receiptHeading} tabIndex={-1}>{recorded}</h2>
+  <ul className={styles.receipt}>{completed.lines.map(line=><li key={line.productId}>
+   <strong>{line.quantity}×</strong> {line.name}
+  </li>)}</ul>
+  {completed.tender&&<p>{merchTenderLabels[completed.tender]}</p>}
+  <p className={styles.receiptTotal}><strong>{totalLabel}</strong> <span>{price(completed.total)}</span></p>
+  <footer className={styles.actions}>
+   <button className={styles.next} type="button" onClick={()=>{restoreMenuFocus.current=true;setMenu(menus[0]);setTender(null);setCompleted(null)}}>{next}</button>
+  </footer>
+ </section>
+ const visible=products.filter(product=>product.menu===menu)
+ return <section className={styles.register} aria-label={title} aria-busy={pending}>
+  <div className={styles.menus} aria-label={title} role="group">
+   {menus.map((category,index)=><button type="button" key={category} data-menu={category} ref={index===0?firstMenu:undefined}
+    aria-pressed={menu===category} onClick={()=>setMenu(category)}>
+    {labels[index]}
+   </button>)}
+  </div>
+  <p id={helpId} className={styles.help}>{help}</p>
+  {visible.length?<div className={styles.grid}>{visible.map(product=><Tile key={product.id}
+   product={product} count={basket.get(product.id)??0} disabled={pending}
+   change={delta=>change(product,delta)} price={price(product.price)} soldOut={soldOut} helpId={helpId}/>)}</div>:
+   <p>{empty}</p>}
+  <footer className={styles.actions}>
+   {failed&&<p role="alert">{error}</p>}
+   {mode==='merch'&&basket.size>0&&<div className={styles.tenders} role="group" aria-label={merchLabels[locale][3]}>
+    {(['cash','paypal_qr'] as const).map(method=><button type="button" key={method} aria-pressed={tender===method}
+     disabled={pending} onClick={()=>{setTender(method);setFailed(false)}}>{merchTenderLabels[method]}</button>)}
+   </div>}
+   <output className={styles.total}>{price(displayedTotal)}</output>
+   <div>
+    <button type="button" disabled={!basket.size||pending} onClick={()=>{if(!busy.current){setBasket(new Map());setTender(null);setFailed(false)}}}>{cancel}</button>
+    <button type="button" disabled={!canPay||pending} onClick={()=>void finish()}>{checkout}</button>
+   </div>
+  </footer>
+ </section>
+}
