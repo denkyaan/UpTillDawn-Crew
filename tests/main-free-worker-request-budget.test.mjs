@@ -46,7 +46,7 @@ test('offline snapshots retain all sixteen datasets with a low-priority two-way 
  assert.match(offline,/if\(force\)writeTimestamp\(reconnectKey,now\)/)
  assert.match(offline,/releaseLease\(\)/)
  assert.match(offline,/writeTimestamp\(syncKey,lastSyncedAt\)/)
- assert.match(offline,/snapshotResults\.some\(result=>Boolean\(result\.error\)\)/)
+ assert.match(offline,/snapshotResults\.some\(\(result,index\)=>index!==4&&Boolean\(result\.error\)\)/)
  assert.match(offline,/10_000\+staggerMs/)
  assert.match(offline,/window\.clearTimeout\(initialSync\)/)
  for(const name of ['saveOfflineBriefings','saveOfflineTasks','saveOfflineEmergency','saveOfflineBrowseData','saveOfflineOperationalData','saveOfflineKnowledge','saveOfflineGuestlistAndSales','replaceOfflineDocuments'])

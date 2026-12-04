@@ -162,9 +162,51 @@ WITH checks(name,required,passed) AS (
     coalesce(has_function_privilege('authenticated',to_regprocedure('public.upt_admin_set_responsible_assignment(uuid,uuid,boolean)'),'EXECUTE')
       AND NOT has_function_privilege('anon',to_regprocedure('public.upt_admin_set_responsible_assignment(uuid,uuid,boolean)'),'EXECUTE'),false)
   UNION ALL
+  SELECT 'automation_scheduler_and_timesheet_trigger_are_private', true,
+    coalesce(
+      NOT has_function_privilege('authenticated',to_regprocedure('upt_private.run_automation_cycle()'),'EXECUTE')
+      AND NOT has_function_privilege('anon',to_regprocedure('upt_private.run_automation_cycle()'),'EXECUTE')
+      AND NOT has_function_privilege('authenticated',to_regprocedure('public.upt_notify_administration_timesheet()'),'EXECUTE')
+      AND NOT has_function_privilege('anon',to_regprocedure('public.upt_notify_administration_timesheet()'),'EXECUTE')
+    ,false)
+    AND EXISTS(
+      SELECT 1 FROM pg_catalog.pg_trigger t
+      WHERE t.tgrelid=to_regclass('public.timesheets')
+        AND t.tgname='upt_notify_administration_timesheet'
+        AND t.tgfoid=to_regprocedure('public.upt_notify_administration_timesheet()')
+        AND NOT t.tgisinternal AND t.tgenabled IN ('O','A') AND t.tgtype=21
+    )
+    AND EXISTS(SELECT 1 FROM supabase_migrations.schema_migrations WHERE version='20261203195100')
+    AND EXISTS(SELECT 1 FROM supabase_migrations.schema_migrations WHERE version='20261203200200')
+  UNION ALL
+  SELECT 'administration_payroll_readiness_contract', true,
+    coalesce(
+      has_function_privilege('authenticated',to_regprocedure('public.upt_administration_payroll_export_readiness(uuid)'),'EXECUTE')
+      AND NOT has_function_privilege('anon',to_regprocedure('public.upt_administration_payroll_export_readiness(uuid)'),'EXECUTE'),
+      false
+    )
+    AND EXISTS(
+      SELECT 1 FROM pg_catalog.pg_proc p
+      WHERE p.oid=to_regprocedure('public.upt_administration_payroll_export_readiness(uuid)')
+        AND p.provolatile='s' AND p.prorettype=to_regtype('jsonb')
+    )
+    AND EXISTS(SELECT 1 FROM supabase_migrations.schema_migrations WHERE version='20261203200300')
+  UNION ALL
+  SELECT 'maker_error_attempt_lease_contract', true,
+    coalesce(
+      has_function_privilege('authenticated',to_regprocedure('public.upt_claim_error_report_ai(uuid)'),'EXECUTE')
+      AND has_function_privilege('authenticated',to_regprocedure('public.upt_finish_error_report_ai_attempt(uuid,uuid,text,text,text,text,text,text,boolean,text,text)'),'EXECUTE')
+      AND NOT has_function_privilege('anon',to_regprocedure('public.upt_claim_error_report_ai(uuid)'),'EXECUTE')
+      AND NOT has_function_privilege('anon',to_regprocedure('public.upt_finish_error_report_ai_attempt(uuid,uuid,text,text,text,text,text,text,boolean,text,text)'),'EXECUTE')
+      AND NOT has_function_privilege('authenticated',to_regprocedure('upt_private.escalate_stuck_error_reports()'),'EXECUTE'),
+      false
+    )
+    AND to_regclass('upt_private.error_report_ai_attempts') IS NOT NULL
+    AND EXISTS(SELECT 1 FROM supabase_migrations.schema_migrations WHERE version='20261203224500')
+  UNION ALL
   SELECT 'main_tip_migration_in_history', false,
     EXISTS(SELECT 1 FROM supabase_migrations.schema_migrations
-      WHERE version='20261126210000')
+      WHERE version='20261203224500')
 )
 SELECT name,required,passed,
   CASE WHEN passed THEN 'PASS'

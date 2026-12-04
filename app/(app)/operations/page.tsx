@@ -1,6 +1,7 @@
 import Link from 'next/link'
 import { createClient } from '@/lib/supabase/crew-server'
 import { getCurrentUser } from '@/lib/actions/auth'
+import { visibleOperationsAlerts } from '@/lib/operations-alert-followup'
 import { redirect } from 'next/navigation'
 import OperationsClient from './operations-client'
 import type { Tables, Database } from '@/types/crew-database'
@@ -8,7 +9,7 @@ import { ShiftHandoverPanel, type HandoverCandidate, type HandoverScope, type Ha
 
 export const dynamic='force-dynamic'
 
-export default async function Page({searchParams}:{searchParams?:Promise<{event?:string;workplace?:string;user?:string;focus?:string}>}){
+export default async function Page({searchParams}:{searchParams?:Promise<{event?:string;workplace?:string;user?:string;focus?:string;handover?:string}>}){
   const params=searchParams?await searchParams:{}
   const s=await createClient()
   const current=await getCurrentUser()
@@ -249,6 +250,7 @@ export default async function Page({searchParams}:{searchParams?:Promise<{event?
         scopes={handoverScopes}
         candidates={handoverCandidates}
         handovers={handovers}
+        focusHandoverId={params.handover}
       />
     </div>}
     <OperationsClient
@@ -269,7 +271,7 @@ export default async function Page({searchParams}:{searchParams?:Promise<{event?
     liveBreaks={liveBreaks}
     crewDirectory={crewDirectory}
     timeReviews={timeReviews.data||[]}
-    operationalAlerts={operationalAlerts.data||[]}
+    operationalAlerts={visibleOperationsAlerts(operationalAlerts.data||[],isAdmin&&params.event&&candidateEventIds.includes(params.event)?params.event:null)}
     focusUserId={params.user||null}
     focusWorkplaceId={params.workplace||null}
     focusKind={params.focus||null}

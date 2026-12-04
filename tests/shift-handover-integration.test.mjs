@@ -98,3 +98,16 @@ test('handover acceptance remains restricted to ready status',()=>{
  const base={id:'h1',eventId:'e1',workplaceId:'w1',outgoingResponsibleId:'r1',incomingResponsibleId:'r2',openTaskIds:[],openIncidentIds:[],createdAt:0}
  for(const status of ['draft','accepted','invalid'])assert.equal(handoverCanBeAccepted({...base,status}),false,status)
 })
+
+test('Responsible reminder highlights only an incoming Ready handover already visible to the user', async () => {
+ const page=await readFile(new URL('../app/(app)/operations/page.tsx',import.meta.url),'utf8')
+ const panel=await readFile(new URL('../components/responsible/shift-handover-panel.tsx',import.meta.url),'utf8')
+ const route=await readFile(new URL('../modern/src/screens/original-application.tsx',import.meta.url),'utf8')
+ assert.match(route,/originalSearchParams\(location.search\)/)
+ assert.match(page,/focusHandoverId=\{params.handover\}/)
+ assert.match(panel,/row.incomingResponsibleId===userId&&row.status==="ready"/)
+ assert.match(panel,/incomingReady.some\(row=>row.id===focusHandoverId\)/)
+ assert.match(panel,/id=\{\x60handover-\$\{row.id\}\x60\}/)
+ assert.match(panel,/article\?\.scrollIntoView/)
+ assert.match(panel,/canAccept\(row\)&&<form action=\{acceptShiftHandover\}/)
+})

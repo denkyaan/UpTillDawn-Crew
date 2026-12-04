@@ -1,3 +1,6 @@
+import { ResponsibleNotificationFocus } from '@/components/responsible/responsible-notification-focus'
+import { findResponsibleNotificationTarget, notificationTargetId, responsibleNotificationUnavailable } from '@/lib/responsible-notification-target'
+import { requestUiLocale } from '@/lib/server-locale'
 import { createTask, removeTaskAssignment } from '@/lib/actions/uptilldawn'
 import { createClient } from '@/lib/supabase/crew-server'
 import { boundedQueries } from '@/lib/administration/bounded-queries'
@@ -19,7 +22,7 @@ import { InventoryPanel } from '@/components/crew/inventory-panel'
 type CrewOption = { id: string; full_name: string | null }
 type WorkplaceOption = { id: string; name: string; event_id: string; events: { name: string } | null }
 
-export default async function Page({searchParams}:{searchParams?:Promise<{event?:string;workplace?:string;user?:string}>}) {
+export default async function Page({searchParams}:{searchParams?:Promise<{event?:string;workplace?:string;user?:string;task?:string}>}) {
   const params=searchParams?await searchParams:{}
   const current = await getCurrentUser()
   if (!current) return null
@@ -106,9 +109,15 @@ export default async function Page({searchParams}:{searchParams?:Promise<{event?
       && Boolean(item.tasks?.event_id && activeShiftEventIds.has(item.tasks.event_id)),
     )
   }
+  const requestedTask=notificationTargetId(params.task)
+  const exactAssignment=findResponsibleNotificationTarget(visibleAssignments,requestedTask,params,item=>item.tasks)
+  const taskAnchor=!error&&exactAssignment&&requestedTask?'task-'+requestedTask:null
+  const unavailableCopy=params.task!==undefined&&!taskAnchor&&!error
+    ?responsibleNotificationUnavailable[await requestUiLocale()]
+    :null
   visibleAssignments=[...visibleAssignments].sort((a,b)=>{
     const score=(item:typeof visibleAssignments[number])=>Number(Boolean(params.user&&item.user_id===params.user))*4+Number(Boolean(params.workplace&&item.tasks?.workplace_id===params.workplace))*2+Number(Boolean(params.event&&item.tasks?.event_id===params.event))
-    return score(b)-score(a)
+    return Number(b===exactAssignment)-Number(a===exactAssignment)||score(b)-score(a)
   })
   const hasActiveAssignedEvent = (ownMemberships || []).some(member => activeEventIds.has(member.event_id))
 
@@ -254,6 +263,8 @@ export default async function Page({searchParams}:{searchParams?:Promise<{event?
       crewOptions={[]}
     />}
 
+    {taskAnchor&&<ResponsibleNotificationFocus anchor={taskAnchor}/>}
+    {unavailableCopy&&<p role="status" className="rounded-xl border p-3 text-sm text-muted-foreground">{unavailableCopy}</p>}
     {error
       ? <p>Taken konden niet worden geladen.</p>
       : !visibleAssignments.length
@@ -261,7 +272,8 @@ export default async function Page({searchParams}:{searchParams?:Promise<{event?
         : visibleAssignments.map(t => {
       const task = t.tasks
       const canManage = Boolean(manager && task)
-      const article = <article className="rounded-xl border p-4">
+      const focused=t===exactAssignment&&taskAnchor!==null
+      const article = <article id={focused?taskAnchor:undefined} tabIndex={focused?-1:undefined} className={'rounded-xl border p-4 '+(focused?'scroll-mt-24 border-violet-500/70 ring-1 ring-violet-500/20':'')}>
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div>
             <h2 className="font-bold">{task?.title}</h2>

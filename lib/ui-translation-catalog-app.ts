@@ -2,6 +2,7 @@ export type CatalogLocale = 'nl' | 'fr' | 'en' | 'de'
 type Row = { fr:string; en:string; de:string }
 
 export const APP_TRANSLATIONS: Record<string,Row> = {
+  "Loonexport voor dit evenement": { fr:"Export de paie pour cet événement", en:"Payroll export for this event", de:"Lohnexport für dieses Event" },
   // Synthetic QA identities: display labels, not immutable Supabase profile data.
   "E2E Hoofdadmin": { fr:"E2E Admin principal", en:"E2E Head Admin", de:"E2E Hauptadmin" },
   "E2E Linkerhand": { fr:"E2E Bras gauche", en:"E2E Left hand", de:"E2E Linke Hand" },

@@ -107,10 +107,11 @@ function deterministicFallback(report:{error_message:string;error_name:string|nu
   }
 }
 
-async function finalizeFailure(client:CrewClient,reportId:string){
+async function finalizeFailure(client:CrewClient,reportId:string,attempt:string){
   const summary='De achtergrond-AI kon dit foutrapport niet volledig analyseren.'
-  await client.rpc('upt_finalize_error_report_ai',{
+  await client.rpc('upt_finish_error_report_ai_attempt',{
     p_report:reportId,
+    p_attempt:attempt,
     p_status:'failed',
     p_category:'unknown',
     p_severity:'medium',
@@ -194,8 +195,8 @@ async function analyzeWithRetry(ai:ErrorAiBinding,report:{
 }
 
 export async function processErrorReport(client:CrewClient,reportId:string,ai:ErrorAiBinding|undefined){
-  const {data:started,error:startError}=await client.rpc('upt_start_error_report_ai',{p_report:reportId})
-  if(startError||started!==true)return
+  const {data:attempt,error:startError}=await client.rpc('upt_claim_error_report_ai',{p_report:reportId})
+  if(startError||typeof attempt!=='string'||!attempt)return
 
   const {data:report,error:reportError}=await client
     .from('user_error_reports')
@@ -207,13 +208,13 @@ export async function processErrorReport(client:CrewClient,reportId:string,ai:Er
     console.error('[error-ai] rapport lezen mislukt',{reportId,code:reportError?.code})
     // The claim was acquired before the read. Never strand it in 'processing'
     // when Supabase temporarily fails or the report disappears.
-    try{await finalizeFailure(client,reportId)}
+    try{await finalizeFailure(client,reportId,attempt)}
     catch(error){console.error('[error-ai] rapport kon niet als mislukt worden afgesloten',{reportId,message:error instanceof Error?error.message:'unknown'})}
     return
   }
 
   if(!ai){
-    await finalizeFailure(client,reportId)
+    await finalizeFailure(client,reportId,attempt)
     console.error('[error-ai] AI-binding ontbreekt; rapport blijft voor autonome technische opvolging bewaard',{reportId})
     return
   }
@@ -223,8 +224,9 @@ export async function processErrorReport(client:CrewClient,reportId:string,ai:Er
   try{
     const result=await analyzeWithRetry(ai,report)
     const decision=calibrateErrorDecision(report,result)
-    const {error:finalizeError}=await client.rpc('upt_finalize_error_report_ai',{
+    const {data:finalized,error:finalizeError}=await client.rpc('upt_finish_error_report_ai_attempt',{
       p_report:reportId,
+      p_attempt:attempt,
       p_status:decision.status,
       p_category:decision.category,
       p_severity:decision.severity,
@@ -236,6 +238,7 @@ export async function processErrorReport(client:CrewClient,reportId:string,ai:Er
       p_god_prompt:undefined,
     })
     if(finalizeError)throw new Error(finalizeError.message)
+    if(finalized!==true)return // The watchdog or a newer attempt owns this report now.
     // No workflow is dispatched here: the historical ai-self-heal/staging
     // workflow was retired. The failed status preserves the error in Maker
     // logs until a separately verified fix explicitly resolves it.
@@ -247,8 +250,9 @@ export async function processErrorReport(client:CrewClient,reportId:string,ai:Er
     // diagnosis. Never convert a failed analysis into a resolved issue.
     try{
       const fallback=calibrateErrorDecision(report,deterministicFallback(report))
-      const {error:finalizeError}=await client.rpc('upt_finalize_error_report_ai',{
+      const {error:finalizeError}=await client.rpc('upt_finish_error_report_ai_attempt',{
         p_report:reportId,
+        p_attempt:attempt,
         p_status:fallback.status,
         p_category:fallback.category,
         p_severity:fallback.severity,
@@ -262,7 +266,7 @@ export async function processErrorReport(client:CrewClient,reportId:string,ai:Er
       if(finalizeError)throw finalizeError
     }catch(finalizeError){
       console.error('[error-ai] fallback-escalatie mislukt',finalizeError instanceof Error?finalizeError.message:'unknown')
-      try{await finalizeFailure(client,reportId)}catch{}
+      try{await finalizeFailure(client,reportId,attempt)}catch{}
     }
   }
 }

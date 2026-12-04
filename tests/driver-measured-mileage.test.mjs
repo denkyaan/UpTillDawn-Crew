@@ -1,0 +1,40 @@
+import {readFileSync} from "node:fs"
+import test from "node:test"
+import assert from "node:assert/strict"
+import {addDriverFix,measuredDriverKm,startDriverMileage} from "../lib/operations/driver-mileage.ts"
+
+const first = {latitude:50.9,longitude:4.7,accuracy:6,timestamp:1000}
+const next = {...first,latitude:50.902,timestamp:11000}
+test("a fresh ride tracks distance only for its own identifier",()=>{
+ const track=addDriverFix(startDriverMileage("ride-1",first),next)
+ assert.equal(measuredDriverKm(track,"ride-1"),0.22)
+ assert.equal(measuredDriverKm(track,"ride-2"),undefined)
+ assert.equal(measuredDriverKm(null,"ride-1"),undefined)
+ assert.equal(measuredDriverKm(startDriverMileage("ride-2",first),"ride-2"),undefined)
+})
+test("a bad fix, long gap, or discontinuous jump cannot become a recorded trip",()=>{
+ for(const bad of [{accuracy:110},{latitude:51},{timestamp:150000}]){
+  const firstLeg=addDriverFix(startDriverMileage("ride-1",first),next)
+  const broken=addDriverFix(firstLeg,{...next,timestamp:22000,...bad})
+  assert.equal(measuredDriverKm(broken,"ride-1"),undefined)
+  assert.equal(measuredDriverKm(addDriverFix(broken,{...next,timestamp:23000}),"ride-1"),undefined)
+ }
+ const track=startDriverMileage("ride-1",first)
+ assert.equal(addDriverFix(track,{...next,timestamp:first.timestamp}),track)
+})
+test("stop path does not borrow estimates or a track from a previous browser mount",()=>{
+ const source=path=>readFileSync(new URL("../"+path,import.meta.url),"utf8")
+ const ops=source("app/(app)/operations/operations-client.tsx")
+ assert.match(ops,/tracking\.current=startDriverMileage\(startedRideId/)
+ assert.match(ops,/current\?\.rideId===activeDriving\.id\?measuredDriverKm/)
+ assert.doesNotMatch(ops,/const fallback=.*expected_km|p_actual_km:.*expected_km/)
+ const sql=source("supabase/migrations/20261203222500_driver_measured_mileage.sql")
+ assert.match(sql,/actual_km=p_actual_km/)
+ assert.match(sql,/sum\(ds\.actual_km\)/)
+ assert.match(sql,/user_id=auth\.uid\(\) and ended_at is null for update/)
+ assert.match(sql,/lower\(coalesce\(v_direction,''\)\)='pickup' and v_guestlist is not null/)
+ assert.doesNotMatch(sql,/coalesce\(p_actual_km|coalesce\(ds\.actual_km/)
+ const timesheets=source("app/(app)/timesheets/page.tsx")
+ assert.match(timesheets,/d\.ended_at&&d\.actual_km===null/)
+ assert.doesNotMatch(timesheets,/d\.actual_km\?\?d\.expected_km/)
+})

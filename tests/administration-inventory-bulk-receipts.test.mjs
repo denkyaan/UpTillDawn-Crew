@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {readFileSync} from 'node:fs'
-import {proposeExactInventoryReceipts} from '../lib/administration/inventory-receipt-matching.ts'
+import {inventoryReceiptRowsComplete,proposeExactInventoryReceipts} from '../lib/administration/inventory-receipt-matching.ts'
 
 const read=p=>readFileSync(new URL('../'+p,import.meta.url),'utf8')
 const invoice={id:'doc1',event_id:'event1'}
@@ -81,8 +81,10 @@ test('UI keeps individual inventory receipts and localized review-before-post in
  assert.match(page,/InventoryBulkReceipts/)
  assert.match(page,/InventoryReceipts/)
  assert.match(server,/proposeExactInventoryReceipts/)
- assert.match(server,/\.limit\(501\)/)
- assert.match(server,/\.limit\(1001\)/)
+ assert.match(server,/\.limit\(500\)/)
+ assert.match(server,/\.limit\(1000\)/)
+ assert.match(server,/\[lines,items,receipts\]\.every\(inventoryReceiptRowsComplete\)/)
+ assert.equal([...server.matchAll(/count:'exact'/g)].length,3)
  assert.match(server,/proposals\.slice\(0,50\)/)
  assert.match(form,/useActionState/)
  assert.match(form,/type="checkbox" name="confirm" value="yes" required/)
@@ -91,4 +93,15 @@ test('UI keeps individual inventory receipts and localized review-before-post in
   for(const locale of ['nl:','fr:','en:','de:'])
    assert.ok(code.includes(locale),locale)
  }
+})
+
+
+test('exact receipt counts detect a server response cap even at precisely 1000 rows',()=>{
+ const data=Array.from({length:1000},()=>({}))
+ assert.equal(inventoryReceiptRowsComplete({data,error:null,count:1000}),true)
+ assert.equal(inventoryReceiptRowsComplete({data,error:null,count:1001}),false)
+ assert.equal(inventoryReceiptRowsComplete({data,error:null,count:null}),false)
+ assert.equal(inventoryReceiptRowsComplete({data:[],error:null,count:0}),true)
+ assert.equal(inventoryReceiptRowsComplete({data:null,error:null,count:0}),false)
+ assert.equal(inventoryReceiptRowsComplete({data,error:{},count:1000}),false)
 })

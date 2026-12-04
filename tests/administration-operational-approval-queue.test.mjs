@@ -60,13 +60,16 @@ test('operational queue permits Head self-approval while rejecting forged or non
  assert.match(component,/row\.status==='submitted'&&access\.user\.realIsAdmin/)
 })
 
-test('all 3 dedicated pages actually forward status and page query parameters',()=>{
+test('all 3 dedicated pages actually forward status, page and case query parameters',()=>{
  assert.match(parent,/status:requestedCaseStatus/)
+ assert.match(parent,/case:requestedCase/)
+ assert.match(parent,/caseId=\{requestedCase\}/)
+ assert.match(component,/if\(focus\)query=query\.eq\('id',focus\)/)
  assert.match(parent,/statusFilter=\{requestedCaseStatus\}/)
  assert.match(parent,/page=\{listPage\(requestedPage,10000\)\}/)
  for(const slug of ['tasks','logistics','permits']){
   const wrapper=readFileSync('app/(app)/portals/administration/modules/'+slug+'/page.tsx','utf8')
-  assert.match(wrapper,/searchParams:Promise<\{page\?:string;status\?:string\}>/)
+  assert.match(wrapper,/searchParams:Promise<\{page\?:string;status\?:string;case\?:string\}>/)
   assert.match(wrapper,/AdministrationModulePage\(\{params:Promise\.resolve\(\{slug:/)
   assert.match(wrapper,/,searchParams\}\)/)
  }

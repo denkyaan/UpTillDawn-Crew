@@ -61,7 +61,7 @@ test('Cloudmersive OCR stays opt-in and is not called by the default finance scr
  const panel=read('components/administration/local-document-ocr-preview.tsx')
  const legacy=read('components/administration/cloudmersive-ocr-preview.tsx')
  assert.match(finance,/import LocalDocumentOcrPreview/)
- assert.equal((finance.match(/<LocalDocumentOcrPreview locale=\{locale\}\/>/g)||[]).length,1)
+ assert.equal((finance.match(/<LocalDocumentOcrPreview locale=\{locale\}(?:\s|\/>)/g)||[]).length,1)
  assert.doesNotMatch(finance,/import CloudmersiveOcrPreview|<CloudmersiveOcrPreview/)
  assert.match(finance,/<InvoiceLineCsvImport/)
  assert.match(panel,/recognizeLocally\(/)

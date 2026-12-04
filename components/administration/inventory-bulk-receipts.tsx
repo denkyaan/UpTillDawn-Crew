@@ -1,7 +1,7 @@
 import {randomUUID} from 'node:crypto'
 import type {SupabaseClient} from '@supabase/supabase-js'
 import {administrationAccess} from '@/lib/administration/access'
-import {proposeExactInventoryReceipts} from '@/lib/administration/inventory-receipt-matching'
+import {inventoryReceiptRowsComplete,proposeExactInventoryReceipts} from '@/lib/administration/inventory-receipt-matching'
 import {InventoryBulkReceiptForm} from '@/components/administration/inventory-bulk-receipt-form'
 import type {SupportedUiLocale} from '@/lib/locale-preferences'
 
@@ -25,31 +25,34 @@ export default async function InventoryBulkReceipts({locale}:{locale:SupportedUi
  if(invoices.error||!ids.length)return null
  const [lines,items]=await Promise.all([
   db.from('admin_financial_lines')
-   .select('id,document_id,description,quantity').in('document_id',ids).order('id').limit(501),
-  db.from('inventory_items').select('id,event_id,name')
+   .select('id,document_id,description,quantity',{count:'exact'}).in('document_id',ids).order('id').limit(500),
+  db.from('inventory_items').select('id,event_id,name',{count:'exact'})
    .in('event_id',[...new Set((invoices.data??[]).map(row=>row.event_id))])
-   .eq('is_active',true).order('name').limit(501),
+   .eq('is_active',true).order('name').limit(500),
  ])
  const lineIds=(lines.data??[]).map(row=>row.id)
  const receipts=lineIds.length?await db.from('admin_inventory_receipts')
-  .select('line_id,quantity').in('line_id',lineIds).limit(1001):
-  {data:[],error:null}
- const complete=!lines.error&&!items.error&&!receipts.error&&
-  (lines.data?.length??0)<501&&(items.data?.length??0)<501&&
-  (receipts.data?.length??0)<1001
+  .select('line_id,quantity',{count:'exact'}).in('line_id',lineIds).limit(1000):
+  {data:[],error:null,count:0}
+ // PostgREST may cap rows below our requested limit. Never propose a
+ // receipt unless the filtered inventory and its full history agree.
+ const complete=[lines,items,receipts].every(inventoryReceiptRowsComplete)
+ const completeReceipts=(receipts.data??[]).map(row=>({...row,quantity:Number(row.quantity)}))
+ const suggested=complete?(invoices.data??[]).flatMap(invoice=>{
+  const proposals=proposeExactInventoryReceipts(
+   {id:invoice.id,event_id:invoice.event_id},
+   (lines.data??[]).filter(row=>row.document_id===invoice.id)
+    .map(row=>({...row,quantity:Number(row.quantity)})),
+   (items.data??[]).filter(row=>row.event_id===invoice.event_id),
+   completeReceipts,
+  )
+  return proposals.length?[{invoice,proposals}]:[]
+ }):[]
  return <section className="space-y-4 rounded-2xl border border-violet-500/40 p-5">
   <div><h2 className="text-lg font-semibold">{t.heading}</h2>
    <p className="mt-1 text-sm text-muted-foreground">{t.intro}</p></div>
   {!complete?<p role="alert" className="text-sm">{t.unavailable}</p>:
-   (invoices.data??[]).map(invoice=>{
-    const proposals=proposeExactInventoryReceipts(
-     {id:invoice.id,event_id:invoice.event_id},
-     (lines.data??[]).filter(row=>row.document_id===invoice.id)
-      .map(row=>({...row,quantity:Number(row.quantity)})),
-     (items.data??[]).filter(row=>row.event_id===invoice.event_id),
-     (receipts.data??[]).map(row=>({...row,quantity:Number(row.quantity)})),
-    )
-    if(!proposals.length)return null
+   suggested.map(({invoice,proposals})=>{
     return <details key={invoice.id} className="rounded-xl border p-4">
      <summary className="cursor-pointer font-semibold">
       {t.from}: {invoice.document_number??invoice.id.slice(0,8)}
@@ -62,12 +65,6 @@ export default async function InventoryBulkReceipts({locale}:{locale:SupportedUi
      </div>
     </details>
    })}
-  {complete&&!(invoices.data??[]).some(invoice=>proposeExactInventoryReceipts(
-   {id:invoice.id,event_id:invoice.event_id},
-   (lines.data??[]).filter(row=>row.document_id===invoice.id)
-    .map(row=>({...row,quantity:Number(row.quantity)})),
-   (items.data??[]).filter(row=>row.event_id===invoice.event_id),
-   (receipts.data??[]).map(row=>({...row,quantity:Number(row.quantity)})),
-  ).length>0)&&<p className="text-sm text-muted-foreground">{t.none}</p>}
+  {complete&&suggested.length===0&&<p className="text-sm text-muted-foreground">{t.none}</p>}
  </section>
 }

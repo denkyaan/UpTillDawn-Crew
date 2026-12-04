@@ -4,12 +4,11 @@
 import assert from 'node:assert/strict'
 import {mkdir,writeFile} from 'node:fs/promises'
 import {chromium} from 'playwright'
+import {mainAuditRequestAllowed} from './main-audit-readonly-transport.mjs'
 import {administrationNavigationGroups,administrationRoute} from '../lib/administration/navigation.ts'
 
 const BASE='https://uptilldawn-main.uptilldawn.workers.dev'
 const published=process.argv.includes('--standalone-readonly')
-const qaDatabase='https://npbjrtiolqperdgljnhi.supabase.co'
-const safeAppPosts=new Set(['/api/auth/portal-login','/api/auth/admin-login','/api/migration/view-data'])
 const configUrl=process.env.E2E_MAIN_QA_BASE_URL
 const password=process.env.E2E_MAIN_QA_PASSWORD
 if(configUrl!==BASE||!password||password.length<24)
@@ -84,6 +83,28 @@ async function assertAllowed(page,path,validPaths=[path]){
  // A rendered heading distinguishes the real page from a transient authenticated
  // shell. A long-lived skeleton is a legitimate failed acceptance test.
  // Channel chat uses a composer, not an h1; empty chat uses a heading.
+ if(published){
+  // Wait on the actual protected-page outcome. A fixed shell, hidden first
+  // heading, React skeleton and login redirects are not successful pages.
+  await page.waitForFunction(({allowed,route})=>{
+   const visible=node=>node instanceof HTMLElement&&node.getClientRects().length>0
+    &&getComputedStyle(node).visibility!=='hidden'
+   if(!allowed.includes(location.pathname))return false
+   const shell=[...document.querySelectorAll('[data-app-shell-ready="true"]')].find(visible)
+   if(!shell||shell.querySelector('[data-route-loading="true"],[data-app-error="true"]'))return false
+   const actual=location.pathname
+   const selectors=actual==='/chat'?'section textarea,section h1,main h1'
+    :actual==='/tasks'?'[data-staff-tasks-hydrated="true"]'
+    :actual==='/portals/administration'?'[data-administration-overview-ready="true"] h1'
+    :'main h1,main h2,main [role="heading"]'
+   if(![...shell.querySelectorAll(selectors)].some(visible))return false
+   if(route==='/portals/administration'){
+    const rows=[...shell.querySelectorAll('[data-administration-overview-ready="true"] [data-administration-priority]')]
+    if(rows.length!==7||rows.some(row=>!visible(row)))return false
+   }
+   return true
+  },{allowed:validPaths,route:path},{timeout:12000})
+ }else{
  const ready=path==='/chat'?'section textarea, section h1'
   :path==='/portals/administration'?'[data-administration-overview-ready="true"] h1'
   :'h1,main h2'
@@ -102,6 +123,7 @@ async function assertAllowed(page,path,validPaths=[path]){
   const actions=page.locator('[data-administration-overview-ready="true"] [data-administration-priority]')
   await actions.first().waitFor({state:'visible',timeout:30000})
   assert.equal(await actions.count(),7,'Administration work pulse lacks its seven canonical actions')
+ }
  }
  const actual=new URL(page.url()).pathname
  assert.ok(validPaths.includes(actual),'Unexpected portal redirect: '+path+' → '+actual)
@@ -323,15 +345,8 @@ try{
    const locale=locales[(index+i)%locales.length]
    const context=await browser.newContext({locale,viewport,reducedMotion:'reduce',
     serviceWorkers:published?'block':undefined})
-   if(published)await context.route('**/*',route=>{
-    const request=route.request()
-    const {origin,pathname}=new URL(request.url())
-    const method=request.method()
-    const read=method==='GET'||method==='HEAD'||method==='OPTIONS'
-    const allowed=(origin===BASE&&(read||method==='POST'&&safeAppPosts.has(pathname)))||
-     (origin===qaDatabase&&read)
-    return allowed?route.continue():route.abort('blockedbyclient')
-   })
+   if(published)await context.route('**/*',async route=>await mainAuditRequestAllowed(route.request())
+    ?route.continue():route.abort('blockedbyclient'))
    const page=await context.newPage()
    let auditStage='login-navigation'
    const browserErrors=[]
