@@ -48,7 +48,8 @@ export async function GET(request:NextRequest){
     return NextResponse.json({results},{headers:{"Cache-Control":"no-store"}})
   }catch(error){
     const message=error instanceof Error?error.message:"Locaties konden niet worden opgezocht."
-    const status=message.includes("nog niet geconfigureerd")?503:502
-    return NextResponse.json({error:message},{status,headers:{"Cache-Control":"no-store"}})
+    const unavailable=message==="Locatiezoeker is nog niet geconfigureerd."
+    return NextResponse.json({error:message,...(unavailable?{code:"lookup_unconfigured"}:{})},
+      {status:unavailable?503:502,headers:{"Cache-Control":"no-store"}})
   }
 }

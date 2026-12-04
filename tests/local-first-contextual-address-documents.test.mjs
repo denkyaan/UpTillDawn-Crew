@@ -73,3 +73,16 @@ test("geoapify provides validated structured fields without client exposure of s
  assert.match(source,/process.env.GEOAPIFY_API_KEY/)
  assert.match(source,/country_code/)
 })
+
+test("unavailable online lookup leaves the profile address editable and date inputs fit the form",()=>{
+ const input=read("components/crew/address-autocomplete.tsx")
+ assert.match(input,/response\.status===503&&payload\.code==="lookup_unconfigured"/)
+ assert.match(input,/setOnlineLookup\(false\);setLookupUnavailable\(true\)/)
+ assert.match(input,/lookupUnavailable&&<p role="status"/)
+ assert.match(input,/const lang=locale/)
+ assert.match(input,/name=\{name\}/)
+ assert.doesNotMatch(input,/readOnly=\{lookupUnavailable\}|disabled=\{lookupUnavailable\}/)
+ assert.match(read("app/api/geocode/autocomplete/route.ts"),/code:"lookup_unconfigured"/)
+ assert.match(read("components/crew/profile-form.tsx"),/name="dob".*w-full min-w-0 max-w-full/)
+ assert.match(read("components/crew/date-input.tsx"),/w-full min-w-0 max-w-full/)
+})

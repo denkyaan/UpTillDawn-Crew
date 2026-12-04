@@ -38,6 +38,7 @@ export function AddressAutocomplete({
   const [focused,setFocused]=useState(false)
   const [suggestions,setSuggestions]=useState<AddressSuggestion[]>([])
   const [onlineLookup,setOnlineLookup]=useState(false)
+  const [lookupUnavailable,setLookupUnavailable]=useState(false)
   const [locale,setLocale]=useState<SupportedUiLocale>("nl")
   useEffect(()=>{const sync=()=>setLocale(activeUiLocale());sync();window.addEventListener(LANGUAGE_APPLIED_EVENT,sync);return()=>window.removeEventListener(LANGUAGE_APPLIED_EVENT,sync)},[])
   const [active,setActive]=useState(-1)
@@ -50,21 +51,24 @@ export function AddressAutocomplete({
     const timer=window.setTimeout(async()=>{
       try{
         setLoading(true);setError("")
-        const htmlLang=document.documentElement.lang.slice(0,2).toLowerCase()
-        const lang=["nl","fr","en"].includes(htmlLang)?htmlLang:"nl"
+        const lang=locale
         const response=await fetch("/api/geocode/autocomplete?q="+encodeURIComponent(value.trim())+"&lang="+lang,{
           signal:controller.signal,headers:{Accept:"application/json"},
         })
-        const payload=await response.json() as {results?:AddressSuggestion[];error?:string}
+        const payload=await response.json() as {results?:AddressSuggestion[];error?:string;code?:string}
+        if(controller.signal.aborted)return
+        if(response.status===503&&payload.code==="lookup_unconfigured"){
+          setSuggestions([]);setLoading(false);setOnlineLookup(false);setLookupUnavailable(true);return
+        }
         if(!response.ok){setSuggestions([]);setError(humanizeAppError(payload.error||"Adressen konden niet worden opgezocht."));return}
         setSuggestions(payload.results||[]);setActive(-1)
       }catch(fetchError){
-        if(fetchError instanceof DOMException&&fetchError.name==="AbortError")return
+        if(controller.signal.aborted||(fetchError instanceof DOMException&&fetchError.name==="AbortError"))return
         setSuggestions([]);setError(humanizeAppError(fetchError))
       }finally{if(!controller.signal.aborted)setLoading(false)}
     },300)
     return()=>{window.clearTimeout(timer);controller.abort()}
-  },[focused,value,onlineLookup])
+  },[focused,value,onlineLookup,locale])
 
   function choose(item:AddressSuggestion){
     setValue(item.formatted)
@@ -76,10 +80,10 @@ export function AddressAutocomplete({
   }
 
   const words={
-    nl:{opt:"Adres online opzoeken (optioneel)",placeholder:"Straat, huisnummer, postcode en gemeente",loading:"Adressen zoeken…",empty:"Geen adressen gevonden."},
-    fr:{opt:"Rechercher une adresse en ligne (facultatif)",placeholder:"Rue, numéro, code postal et ville",loading:"Recherche d’adresses…",empty:"Aucune adresse trouvée."},
-    en:{opt:"Look up address online (optional)",placeholder:"Street, number, postal code and city",loading:"Searching addresses…",empty:"No addresses found."},
-    de:{opt:"Adresse online suchen (optional)",placeholder:"Straße, Hausnummer, Postleitzahl und Ort",loading:"Adressen werden gesucht…",empty:"Keine Adressen gefunden."}
+    nl:{opt:"Adres online opzoeken (optioneel)",placeholder:"Straat, huisnummer, postcode en gemeente",loading:"Adressen zoeken…",empty:"Geen adressen gevonden.",unavailable:"Online zoeken is niet beschikbaar. Vul het adres handmatig in."},
+    fr:{opt:"Rechercher une adresse en ligne (facultatif)",placeholder:"Rue, numéro, code postal et ville",loading:"Recherche d’adresses…",empty:"Aucune adresse trouvée.",unavailable:"La recherche en ligne est indisponible. Saisissez l’adresse manuellement."},
+    en:{opt:"Look up address online (optional)",placeholder:"Street, number, postal code and city",loading:"Searching addresses…",empty:"No addresses found.",unavailable:"Online lookup is unavailable. Enter the address manually."},
+    de:{opt:"Adresse online suchen (optional)",placeholder:"Straße, Hausnummer, Postleitzahl und Ort",loading:"Adressen werden gesucht…",empty:"Keine Adressen gefunden.",unavailable:"Die Online-Suche ist nicht verfügbar. Gib die Adresse manuell ein."}
   } as const
   const labels=words[locale]
 
@@ -112,7 +116,8 @@ export function AddressAutocomplete({
       placeholder={labels.placeholder}
       className="mt-1 block w-full rounded-xl border bg-background p-3"
     />
-    <label className="mt-1 flex flex-wrap items-center gap-2 text-xs text-muted-foreground"><input type="checkbox" checked={onlineLookup} onChange={event=>{setOnlineLookup(event.target.checked);setSuggestions([]);setError("");setLoading(false)}}/> {labels.opt}</label>
+    {!lookupUnavailable&&<label className="mt-1 flex flex-wrap items-center gap-2 text-xs text-muted-foreground"><input type="checkbox" checked={onlineLookup} onChange={event=>{setOnlineLookup(event.target.checked);setSuggestions([]);setError("");setLoading(false)}}/> {labels.opt}</label>}
+    {lookupUnavailable&&<p role="status" className="mt-1 text-xs text-muted-foreground">{labels.unavailable}</p>}
     {onlineLookup&&focused&&<div id={listId} role="listbox" className="absolute z-40 mt-1 max-h-72 w-full overflow-y-auto rounded-xl border bg-background shadow-xl">
       {loading&&<p className="p-3 text-sm text-muted-foreground">{labels.loading}</p>}
       {!loading&&suggestions.map((item,index)=><button

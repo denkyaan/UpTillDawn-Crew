@@ -1,3 +1,4 @@
+import {inspectMainPublications} from '../../../lib/main-publication-evidence.ts'
 // Native read-only original Maker overview. The current original Main app
 // stays untouched; this candidate authenticates using both signed QA SSR and
 // private Maker session before accessing GitHub or Management APIs.
@@ -109,9 +110,9 @@ export async function nativeMakerOverviewResponse(
  const ciRuns=ciResult.status==="fulfilled"?ciResult.value:null
  const deployRuns=deployResult.status==="fulfilled"?deployResult.value:null
  const latestCi=newest(ciRuns,config.ciEvent)
- const latestDeploy=newest(deployRuns,config.deployEvent)
- const lastSuccessfulDeploy=deployRuns?.filter(x=>x.event===config.deployEvent&&
-  x.head_branch==="main"&&x.conclusion==="success").sort((a,b)=>b.id-a.id)[0]||null
+ const actualMain=target==="main"?await inspectMainPublications(deployRuns,path=>github.read(path)):null
+ const latestDeploy=actualMain?actualMain.latest:newest(deployRuns,config.deployEvent)
+ const lastSuccessfulDeploy=actualMain?actualMain.successful[0]??null:deployRuns?.filter(run=>run.event===config.deployEvent&&run.head_branch==='main'&&run.conclusion==='success').sort((a,b)=>b.id-a.id)[0]??null
  const relevantHead=target==="main"?mainHead:latestCi?.head_sha||lastSuccessfulDeploy?.head_sha||null
  let reports:{checked:number;open:number;needsMaker:number;failed:number}|null=null
  if(target==="main"&&reportResult.status==="fulfilled"){
@@ -134,6 +135,6 @@ export async function nativeMakerOverviewResponse(
   productionReleaseShaVerified:false,
   productionSchema:target==="production"&&schemaResult.status==="fulfilled"?schemaResult.value:null,
   ci:summary(latestCi,relevantHead),deploy:summary(latestDeploy,relevantHead),
-  reports,checks:{code:mainHead!==null,ci:ciRuns!==null,deploy:deployRuns!==null,reports:reports!==null}
+  reports,checks:{code:mainHead!==null,ci:ciRuns!==null,deploy:actualMain?actualMain.available:deployRuns!==null,reports:reports!==null}
  },{headers:{"Cache-Control":"no-store","X-Content-Type-Options":"nosniff"}})
 }

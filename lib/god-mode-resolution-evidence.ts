@@ -1,7 +1,7 @@
 /** A model recommendation or a green unit test is not a verified bug fix. */
 export type ReleaseTarget='main'|'production'
 export type ErrorReportEvidence={id:string;status:string;created_at:string}
-export type DeployEvidence={id:number;head_sha:string;status:string;conclusion:string|null;event:string;created_at:string;updated_at:string}
+export type DeployEvidence={id:number;head_sha:string;head_branch?:string;status:string;conclusion:string|null;event:string;created_at:string;updated_at:string}
 export type VerifiedClosure={ok:true;runId:number;sha:string;environment:ReleaseTarget}|{ok:false;reason:string}
 
 const SHA=/^[a-f0-9]{40}$/i
@@ -33,7 +33,7 @@ export function evaluateReleaseEvidence(input:{
  if(deployed.head_sha!==sha)
   return {ok:false,reason:'De opgegeven SHA is niet de laatst succesvol gedeployde versie.'}
  const deployedAt=Date.parse(deployed.updated_at)
- if(!Number.isFinite(deployedAt)||deployedAt<reported)
+ if(!Number.isFinite(deployedAt)||deployedAt<=reported)
   return {ok:false,reason:'De deployment is niet aantoonbaar nieuwer dan het foutrapport.'}
  return {ok:true,runId:deployed.id,sha,environment}
 }

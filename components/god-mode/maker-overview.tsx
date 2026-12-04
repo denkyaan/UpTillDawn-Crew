@@ -124,6 +124,7 @@ export function MakerOverview({navigate,environment}:{navigate:(tab:Destination)
   else if(environment==='production'&&state.productionReleaseShaVerified!==true)priority=t.productionUnverified
   else if(state.ci?.current&&state.ci.conclusion==='failure')priority=t.ciFailure
   else if((state.reports?.needsMaker||0)>0)priority=t.required
+  else if(environment==='main'&&(!state.checks.deploy||!state.deploy))priority=t.partial
   else if(environment==='main'&&state.head&&state.deployedSha!==state.head)priority=t.deployPending
   else if(state.ci?.current&&state.ci.conclusion==='success'&&(!state.deploy?.current||state.deploy.conclusion!=='success'))priority=t.deployPending
   else if(state.ci?.current&&state.ci.conclusion==='success'&&state.deploy?.current&&state.deploy.conclusion==='success'&&state.reports!==null)priority=t.allGood

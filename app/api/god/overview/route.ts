@@ -1,3 +1,4 @@
+import {inspectMainPublications} from '@/lib/main-publication-evidence'
 import {authorizeStudio,github,studioFailure,studioResponse} from '@/lib/god-studio-server'
 
 type Target='main'|'production'
@@ -96,9 +97,9 @@ export async function GET(request:Request){
   const ciRuns=outcomes[1].status==='fulfilled'?outcomes[1].value:null
   const deployRuns=outcomes[2].status==='fulfilled'?outcomes[2].value:null
   const latestCi=newest(ciRuns,config.ciEvent)
-  const latestDeploy=newest(deployRuns,config.deployEvent)
-  const lastSuccessfulDeploy=deployRuns?.filter(run=>run.event===config.deployEvent&&run.head_branch==='main'&&run.conclusion==='success')
-   .sort((a,b)=>b.id-a.id)[0]||null
+  const actualMain=target==='main'?await inspectMainPublications(deployRuns,path=>github(path,credential)):null
+  const latestDeploy=actualMain?actualMain.latest:newest(deployRuns,config.deployEvent)
+  const lastSuccessfulDeploy=actualMain?actualMain.successful[0]??null:deployRuns?.filter(run=>run.event===config.deployEvent&&run.head_branch==='main'&&run.conclusion==='success').sort((a,b)=>b.id-a.id)[0]??null
   const relevantHead=target==='main'?mainHead:latestCi?.head_sha||lastSuccessfulDeploy?.head_sha||null
   let reports:{checked:number;open:number;needsMaker:number;failed:number}|null=null
   if(target==='main'){
@@ -120,7 +121,7 @@ export async function GET(request:Request){
    productionReleaseShaVerified:false,
    productionSchema:target==='production'&&outcomes[4].status==='fulfilled'?outcomes[4].value:null,
    ci:summary(latestCi,relevantHead),deploy:summary(latestDeploy,relevantHead),
-   reports,checks:{code:mainHead!==null,ci:ciRuns!==null,deploy:deployRuns!==null,reports:reports!==null},
+   reports,checks:{code:mainHead!==null,ci:ciRuns!==null,deploy:actualMain?actualMain.available:deployRuns!==null,reports:reports!==null},
   })
  }catch(error){return studioFailure(error)}
 }

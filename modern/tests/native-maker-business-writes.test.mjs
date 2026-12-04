@@ -142,10 +142,15 @@ test("Maker report mark-working mutation uses the exact signed RPC",async()=>{
 test("Maker report closure requires latest successful Main deploy strictly newer than incident",async()=>{
  const original=globalThis.fetch
  const calls=[]
+ let auditOnly=false
  globalThis.fetch=async url=>{
   calls.push(String(url))
+  if(String(url).includes("/actions/runs/123/jobs?"))return Response.json({jobs:[
+   {run_id:123,name:"Publiceer Main",status:"completed",conclusion:auditOnly?"skipped":"success"},
+   {run_id:123,name:"Controleer Main met testaccounts",status:"completed",conclusion:"success"},
+  ]})
   return Response.json({workflow_runs:[
-   {id:123,head_sha:sha,status:"completed",conclusion:"success",event:"workflow_run",
+   {id:123,head_sha:sha,status:"completed",conclusion:"success",event:"workflow_run",head_branch:"main",
     created_at:"2026-11-22T12:00:00Z",updated_at:"2026-11-22T12:01:00Z"}
   ]})
  }
@@ -158,12 +163,17 @@ test("Maker report closure requires latest successful Main deploy strictly newer
   const end=f.calls.find(x=>x.name==="upt_god_error_report_resolve")
   assert.equal(end.args.p_report,uuid)
   assert.ok(end.args.p_note.includes("main deployment verified: "+sha))
-  assert.equal(calls.length,1)
+  assert.equal(calls.length,2)
   assert.ok(calls[0].includes("/actions/workflows/deploy-main.yml/runs?"))
   const stale=fixture({reports:[{id:uuid,status:"new",created_at:"2026-11-23T12:00:00Z"}]})
   const no=await run(stale,"report",request("/api/god/error-reports","POST",payload))
   assert.equal(no.status,409)
   assert.ok(!stale.calls.some(x=>x.name==="upt_god_error_report_resolve"))
+  auditOnly=true
+  const skipped=fixture()
+  assert.equal((await run(skipped,"report",request("/api/god/error-reports","POST",payload))).status,409)
+  assert.ok(!skipped.calls.some(x=>x.name==="upt_god_error_report_resolve"))
+
  }finally{globalThis.fetch=original}
 })
 test("GitHub connect validates exact repo push permission and never exposes repository token",async()=>{
