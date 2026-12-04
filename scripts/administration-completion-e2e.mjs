@@ -1,3 +1,4 @@
+import {loginBrowserContext} from './local-portal-login.mjs'
 import assert from 'node:assert/strict'
 import {readFile,mkdir,writeFile} from 'node:fs/promises'
 import {randomUUID} from 'node:crypto'
@@ -22,7 +23,7 @@ async function client(role){
  const email=fixture?.users.find(u=>u.role===role)?.email||known[role]
  const {data,error}=await c.auth.signInWithPassword({email,password})
  if(error||!data.session)throw Error(role+' authentication failed: '+error?.message)
- return {db:c,session:data.session,user:data.user}
+ return {db:c,role,email,user:data.user}
 }
 const [admin,office,staff,promo]=await Promise.all(['admin','administration','staff','promotion'].map(client))
 const ok=(name)=>{checks.push(name);console.log('PASS:',name)}
@@ -30,8 +31,7 @@ const one=async(query)=>{const {data,error}=await query.single();if(error)throw 
 async function browserContext(browser,account,locale='en'){
  const context=await browser.newContext({viewport:{width:390,height:844},locale,acceptDownloads:true,ignoreHTTPSErrors:process.env.PLAYWRIGHT_IGNORE_HTTPS_ERRORS==='1'})
  context.setDefaultTimeout(browserTimeoutMs)
- const response=await context.request.post(base+'/api/test-auth-session',{data:{access_token:account.session.access_token,refresh_token:account.session.refresh_token}})
- assert.equal(response.status(),200,'authenticated session bridge')
+ await loginBrowserContext(context,{base,portal:account.role,email:account.email,password})
  return context
 }
 let lastAction

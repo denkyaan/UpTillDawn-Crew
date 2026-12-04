@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import {assertPortalLoginResult,portalLoginRequest} from './local-portal-login.mjs'
 import {readFile,mkdir,writeFile} from 'node:fs/promises'
 import {randomUUID} from 'node:crypto'
 import {createClient} from '@supabase/supabase-js'
@@ -16,8 +17,10 @@ const one=async q=>{const {data,error}=await q.single();if(error)throw Error(err
 async function account(role){
  const db=createClient(url,key,{auth:{persistSession:false,autoRefreshToken:false}})
  const {data,error}=await db.auth.signInWithPassword({email:fixture?.users.find(u=>u.role===role)?.email||known[role],password});if(error)throw error
- const response=await fetch(base+'/api/test-auth-session',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({access_token:data.session.access_token,refresh_token:data.session.refresh_token})})
- assert.equal(response.status,200)
+ const {endpoint,origin,fields}=portalLoginRequest(base,role,data.user.email,password)
+ const form=new FormData();for(const [k,v] of Object.entries(fields))form.set(k,v)
+ const response=await fetch(endpoint,{method:'POST',headers:{origin,accept:'application/json'},body:form,redirect:'manual'})
+ await assertPortalLoginResult(response,role,origin)
  return {db,user:data.user,cookie:response.headers.getSetCookie().map(c=>c.split(';')[0]).join('; ')}
 }
 const [admin,office,staff,promo]=await Promise.all(['admin','administration','staff','promotion'].map(account))

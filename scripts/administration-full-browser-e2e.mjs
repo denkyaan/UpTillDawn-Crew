@@ -1,13 +1,13 @@
+import {loginBrowserContext} from './local-portal-login.mjs'
 import { chromium } from 'playwright'
 import { expectedPortalDestination, browserDestination } from './portal-e2e-route-contract.mjs'
-import { createClient } from '@supabase/supabase-js'
 import { mkdir, writeFile } from 'node:fs/promises'
 
 const base=process.env.BOT_TEST_BASE_URL||'http://127.0.0.1:3000'
 const url=process.env.BOT_SUPABASE_URL||process.env.NEXT_PUBLIC_SUPABASE_URL
 const anon=process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY
 const password=process.env.BOT_TEST_PASSWORD
-if(!url||!anon||!password)throw Error('Isolated browser E2E credentials missing')
+if(!url||!anon||!password||!['localhost','127.0.0.1'].includes(new URL(url).hostname))throw Error('Isolated browser E2E credentials missing')
 const roles=[
   {name:'admin',index:1,locale:'nl'},
   {name:'responsible',index:2,locale:'fr'},
@@ -40,16 +40,7 @@ try{
   const page=await context.newPage()
   const email=role.name==='administration'?'bot-04-staff-de@bots.uptilldawn.test':role.name==='promotion'?'bot-05-staff-nl@bots.uptilldawn.test':`bot-${String(role.index).padStart(2,'0')}-${role.name}-${role.locale}@bots.uptilldawn.test`
   try{
-   if(role.name==='admin'){
-    const response=await context.request.post(base+'/api/auth/admin-login',{form:{email,password},maxRedirects:0})
-    if(response.status()!==303)throw Error('admin login HTTP '+response.status())
-   }else{
-    const auth=createClient(url,anon,{auth:{persistSession:false,autoRefreshToken:false}})
-    const {data,error}=await auth.auth.signInWithPassword({email,password})
-    if(error||!data.session)throw Error('auth: '+(error?.message||'missing session'))
-    const response=await context.request.post(base+'/api/test-auth-session',{data:{access_token:data.session.access_token,refresh_token:data.session.refresh_token}})
-    if(!response.ok())throw Error('session bridge HTTP '+response.status())
-   }
+   await loginBrowserContext(context,{base,portal:role.name,email,password})
    const routes=role.name==='admin'?[...surfaces,...portals]:role.name==='administration'?portals.filter(route=>route.startsWith('/portals/administration')&&!route.includes('promotion-discipline')):role.name==='promotion'?portals.filter(route=>route.startsWith('/portals/promotion')):surfaces
    for(const route of routes){
     const errors=[]
