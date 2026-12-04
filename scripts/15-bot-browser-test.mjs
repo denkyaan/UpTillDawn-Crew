@@ -51,7 +51,7 @@ async function requireVisible(page, locator, label) {
   } catch (error) {
     const body = await page.locator('main').first().innerText({timeout:1500})
       .catch(() => page.locator('body').innerText({timeout:1500}).catch(() => '<unavailable>'))
-    throw new Error(`${label}: ${new URL(page.url()).pathname}; ${body.replace(/\s+/g,' ').slice(0,1200)}`, {cause:error})
+    throw new Error(`${label}: ${new URL(page.url()).pathname}; ${body.replace(/\s+/g,' ').slice(0,1200)}; ${String(error?.message||error).split('\n').slice(0,4).join(' ')}`, {cause:error})
   }
 }
 
@@ -505,11 +505,8 @@ try {
         if (await persistedTask.locator('[data-action="task-confirm"]').count() !== 0) throw new Error('task confirmation did not persist')
 
         await page.goto(`${baseUrl}/inventory?event=00000000-0000-4000-8000-00000000e2e1&workplace=00000000-0000-4000-8000-00000000e2e2`, {waitUntil:'networkidle',timeout:45000})
-        const inventoryCard = page.locator('article').filter({hasText:'E2E Radio'}).first()
-        if (await inventoryCard.count() !== 1) {
-          const pageText = (await page.locator('body').innerText()).replace(/\s+/g,' ').slice(0,1200)
-          throw new Error(`inventory lifecycle fixture missing; page=${pageText}`)
-        }
+        const inventoryCard = page.locator('[data-app-shell-ready="true"] section[id="inventory-00000000-0000-4000-8000-00000000e2e2"] article').filter({hasText:'E2E Radio'})
+        await requireVisible(page, inventoryCard, 'inventory lifecycle fixture missing')
         // Staff may inspect inventory, but condition reporting remains Responsible-only.
         if (await inventoryCard.locator('[data-action="inventory-condition-opening"]').count() !== 0) throw new Error('staff unexpectedly received responsible inventory mutation control')
 
@@ -642,13 +639,16 @@ try {
     if(latestCheckIn.error||!latestCheckIn.data?.user_id)throw new Error('approved browser check-in was not persisted')
     const active=await lifecycleAdmin.from('work_sessions').select('id').eq('user_id',latestCheckIn.data.user_id).eq('event_id','00000000-0000-4000-8000-00000000e2e1').is('ended_at',null)
     // Browser UI is the authority; the service-role read only asserts persistence.
-    if(active.error||!active.data?.length)throw new Error('approved browser check-in did not create an active work session')
-    // Work/break lifecycle through the Staff operations UI.
+    if(active.error||active.data?.length!==1)throw new Error('approved browser check-in did not create exactly one active work session')
+    const workSessionId=active.data[0].id
+    // Work/break lifecycle through the fully hydrated Staff operations UI.
     const staffWork=await loginLifecycle('staff',2)
     try{
-      await staffWork.page.goto(`${baseUrl}/operations?event=00000000-0000-4000-8000-00000000e2e1`,{waitUntil:'networkidle',timeout:45000})
-      const startBreak=staffWork.page.locator('[data-action="break-start"]')
-      const stopBreak=staffWork.page.locator('[data-action="break-stop"]')
+      const operationsUrl=`${baseUrl}/operations?event=00000000-0000-4000-8000-00000000e2e1`
+      await gotoWithTransientRetry(staffWork.page,operationsUrl)
+      const shell=staffWork.page.locator('[data-app-shell-ready="true"] #app-scroll')
+      const startBreak=shell.locator('button[data-action="break-start"]:visible')
+      const stopBreak=shell.locator('button[data-action="break-stop"]:visible')
       const assertBreak=async (action,button)=>{
         const [response]=await Promise.all([
           staffWork.page.waitForResponse(r=>r.request().method()==='POST'
@@ -660,11 +660,19 @@ try {
       }
       await requireVisible(staffWork.page,startBreak,'break-start action missing for active Staff work session')
       await assertBreak('start_break',startBreak)
-      await reloadWithTransientRetry(staffWork.page)
+      const started=await lifecycleAdmin.from('break_sessions').select('id').eq('work_session_id',workSessionId).is('ended_at',null).single()
+      if(started.error||!started.data?.id)throw new Error('break start did not persist for the approved work session')
+      // Let the action finish its own router.refresh() before another
+      // document navigation can interrupt it, then independently read back.
       await requireVisible(staffWork.page,stopBreak,'break-stop action missing after persisted break start')
-      await assertBreak('stop_break',stopBreak)
       await reloadWithTransientRetry(staffWork.page)
+      await requireVisible(staffWork.page,stopBreak,'persisted break missing after reload')
+      await assertBreak('stop_break',stopBreak)
+      const stopped=await lifecycleAdmin.from('break_sessions').select('ended_at').eq('id',started.data.id).single()
+      if(stopped.error||!stopped.data?.ended_at)throw new Error('break stop did not persist for the same break')
       await requireVisible(staffWork.page,startBreak,'work did not resume after persisted break stop')
+      await reloadWithTransientRetry(staffWork.page)
+      await requireVisible(staffWork.page,startBreak,'resumed work session missing after reload')
 
       await staffWork.page.goto(`${baseUrl}/qr`,{waitUntil:'networkidle',timeout:45000})
       const yesStop=staffWork.page.locator('[data-action="qr-contact-yes"]')

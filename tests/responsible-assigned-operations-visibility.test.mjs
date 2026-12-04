@@ -48,10 +48,15 @@ test('the assigned workplace regression checks the real non-translated title',()
  assert.match(browser,/await outside\.count\(\)===0/)
 })
 
-test('the Responsible workplace shell waits for signed context without treating pending or failed reads as denial',()=>{
+test('Staff and Responsible workplace-scoped routes wait for signed context without treating failed reads as denial',()=>{
  const layout=readFileSync(new URL('../components/layout/app-layout.tsx',import.meta.url),'utf8')
  const browser=readFileSync(new URL('../scripts/e2e-all-portals.mjs',import.meta.url),'utf8')
- assert.match(layout,/currentFeature==="workplaces"&&currentRule\?\.visible===true&&currentRule\.condition_key==="assigned_workplace_role"/)
+ assert.match(layout,/workplaceRouteNeedsContext=Boolean\(workplaceContextKey&&\(roleKey==="staff"\|\|roleKey==="responsible_lead"\)&&\s*currentRule\?\.visible===true&&currentRule\.condition_key==="assigned_workplace_role"/)
+ assert.doesNotMatch(layout,/currentFeature==="workplaces"&&currentRule\?\.visible/)
+ const crew=readFileSync(new URL('../scripts/15-bot-browser-test.mjs',import.meta.url),'utf8')
+ assert.match(crew,/await requireVisible\(page, inventoryCard, 'inventory lifecycle fixture missing'\)/)
+ assert.match(crew,/staff unexpectedly received responsible inventory mutation control/)
+ assert.match(crew,/break_sessions.*work_session_id/)
  assert.match(layout,/verifiedWorkplaceContext\?\.key===workplaceContextKey/)
  assert.match(layout,/if\(workplaceContextKey&&!shiftsError&&!responsibleAssignmentsError\)/)
  assert.ok(layout.includes('role={workplaceContextPending?"status":undefined} data-feature-hidden={!workplaceContextPending||undefined}'))
