@@ -7509,6 +7509,10 @@ export type Database = {
         Returns: Json
       }
       upt_lock_timesheet: { Args: { p_timesheet: string }; Returns: undefined }
+      upt_manage_own_notification_inbox: {
+        Args: { p_action: string; p_notification?: string }
+        Returns: number
+      }
       upt_manager_live_sessions: {
         Args: never
         Returns: {
@@ -7520,10 +7524,6 @@ export type Database = {
           workplace_id: string
           workplace_name: string
         }[]
-      }
-      upt_manage_own_notification_inbox: {
-        Args: { p_action: string; p_notification?: string }
-        Returns: number
       }
       upt_mark_chat_read: { Args: { p_channel: string }; Returns: undefined }
       upt_mark_notification_read: {
