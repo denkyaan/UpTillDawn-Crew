@@ -143,7 +143,7 @@ jobs:
           for file in tests/sql/*.sql; do
             # These suites require the dedicated users seeded later in this job.
             case "$file" in
-              tests/sql/owner-leadership-privacy.sql|tests/sql/administration-finance-integration.sql|tests/sql/administration-finance-rls.sql|tests/sql/administration-workflow-integration.sql|tests/sql/administration-peppol-integration.sql|tests/sql/15-bot-full-event.sql|tests/sql/qr-attendance-workflow.sql|tests/sql/operational-security.sql|tests/sql/chat-lifecycle.sql|tests/sql/queued-upload-security.sql|tests/sql/timesheet-lifecycle.sql|tests/sql/release-access-matrix.sql|tests/sql/privilege-matrix.sql|tests/sql/responsible-read-scope.sql|tests/sql/responsible-event-selection-guard.sql|tests/sql/offline-revocation-replay.sql|tests/sql/offline-time-dependencies.sql|tests/sql/new-feature-security.sql) continue ;;
+              tests/sql/owner-leadership-privacy.sql|tests/sql/administration-finance-integration.sql|tests/sql/administration-finance-rls.sql|tests/sql/administration-workflow-integration.sql|tests/sql/administration-peppol-integration.sql|tests/sql/15-bot-full-event.sql|tests/sql/qr-attendance-workflow.sql|tests/sql/operational-security.sql|tests/sql/chat-lifecycle.sql|tests/sql/queued-upload-security.sql|tests/sql/timesheet-lifecycle.sql|tests/sql/release-access-matrix.sql|tests/sql/privilege-matrix.sql|tests/sql/responsible-read-scope.sql|tests/sql/responsible-event-selection-guard.sql|tests/sql/offline-revocation-replay.sql|tests/sql/offline-time-dependencies.sql|tests/sql/new-feature-security.sql|tests/sql/administration-workflow-isolated-e2e.sql|tests/sql/event-command-financial-privacy.sql|tests/sql/main-administration-finance-head-acceptance.sql|tests/sql/main-seven-role-permission-matrix.sql|tests/sql/storage-security.sql|tests/sql/v21-portal-role-lifecycle.sql) continue ;;
             esac
             echo "::group::$file"
             psql "$PGURL" -v ON_ERROR_STOP=1 -f "$file"
@@ -217,49 +217,6 @@ jobs:
           fi
           echo "PASS: historical-data preservation verified, current schema ${actual_latest} restored for lifecycle security tests"
 
-      - name: Full event lifecycle release gate
-        env:
-          PGURL: postgresql://postgres:postgres@127.0.0.1:54322/postgres
-        run: |
-          set -euo pipefail
-          lifecycle_suites=(
-            tests/sql/15-bot-full-event.sql
-            tests/sql/qr-attendance-workflow.sql
-            tests/sql/operational-security.sql
-            tests/sql/chat-lifecycle.sql
-            tests/sql/queued-upload-security.sql
-            tests/sql/timesheet-lifecycle.sql
-            tests/sql/release-access-matrix.sql
-            tests/sql/privilege-matrix.sql
-            tests/sql/responsible-read-scope.sql
-            tests/sql/responsible-event-selection-guard.sql
-            tests/sql/offline-revocation-replay.sql
-            tests/sql/offline-time-dependencies.sql
-            tests/sql/storage-security.sql
-            tests/sql/new-feature-security.sql
-          )
-          for file in "${lifecycle_suites[@]}"; do
-            echo "::group::lifecycle ${file}"
-            psql "$PGURL" -v ON_ERROR_STOP=1 -f "$file"
-            echo "::endgroup::"
-          done
-          {
-            echo "## Full event lifecycle gate"
-            echo "- 15-actor event/workplace/shift/availability: PASS"
-            echo "- QR check-in/check-out + approval: PASS"
-            echo "- Timesheet submit/reject/resubmit/approve/lock + audit: PASS"
-            echo "- Briefing acknowledgement + governed break lifecycle: PASS"
-            echo "- Incident/offline security semantics: PASS"
-            echo "- Chat lifecycle + 3-day retention window: PASS"
-            echo "- Chat/incident attachment idempotency: PASS"
-            echo "- Staff/Admin/Responsible permission boundaries: PASS"
-            echo "- Responsible workplace isolation: PASS"
-            echo "- Unapproved/anonymous and revoked-access denial: PASS"
-            echo "- Offline replay/time dependency security: PASS"
-            echo "- Storage and new-feature security surfaces: PASS"
-          } >> "$GITHUB_STEP_SUMMARY"
-
-
       - name: Export isolated bot credentials
         run: |
           set -euo pipefail
@@ -285,7 +242,8 @@ jobs:
       - name: Prepare isolated authentication fixtures
         run: |
           set -euo pipefail
-          psql "$BOT_DB_URL" -v ON_ERROR_STOP=1 -c "DROP TRIGGER IF EXISTS on_auth_user_created ON auth.users;"
+          test "$BOT_SUPABASE_URL" = "http://127.0.0.1:54321"
+          test "$BOT_DB_URL" = "postgresql://postgres:postgres@127.0.0.1:54322/postgres"
           node scripts/seed-15-bot-users.mjs
           briefing_seed_count="$(psql "$BOT_DB_URL" -v ON_ERROR_STOP=1 -Atc "SELECT count(*) FROM public.briefing_acknowledgements ba JOIN auth.users u ON u.id=ba.user_id WHERE ba.briefing_id='00000000-0000-4000-8000-00000000e2e3'::uuid AND lower(u.email)=lower('bot-03-staff-en@bots.uptilldawn.test');")"
           test "$briefing_seed_count" = "0"
@@ -356,6 +314,37 @@ jobs:
           psql "$BOT_DB_URL" -v ON_ERROR_STOP=1 -c "insert into upt_private.app_owners(user_id) select id from auth.users where email='bot-16-maker@bots.uptilldawn.test'"
           psql "$BOT_DB_URL" -v ON_ERROR_STOP=1 -f tests/sql/owner-leadership-privacy.sql
 
+      - name: Establish the designated local Head and deputy identities
+        run: |
+          set -euo pipefail
+          test "$BOT_SUPABASE_URL" = "http://127.0.0.1:54321"
+          test "$BOT_DB_URL" = "postgresql://postgres:postgres@127.0.0.1:54322/postgres"
+          psql "$BOT_DB_URL" -v ON_ERROR_STOP=1 <<'SQL'
+          BEGIN;
+          SELECT set_config('request.jwt.claim.sub',(SELECT id::text FROM auth.users WHERE email='bot-16-maker@bots.uptilldawn.test'),true);
+          SELECT public.upt_leadership_assign('head',(SELECT id FROM auth.users WHERE email='bot-01-admin-nl@bots.uptilldawn.test'));
+          SELECT set_config('request.jwt.claim.sub',(SELECT id::text FROM auth.users WHERE email='bot-01-admin-nl@bots.uptilldawn.test'),true);
+          SELECT public.upt_leadership_assign('left_hand',(SELECT id FROM auth.users WHERE email='bot-06-staff-fr@bots.uptilldawn.test'));
+          SELECT public.upt_leadership_assign('right_hand',(SELECT id FROM auth.users WHERE email='bot-07-staff-en@bots.uptilldawn.test'));
+          DO $qa$ BEGIN
+            IF (SELECT count(*) FROM public.upt_organization_leadership)<>3 OR
+               (SELECT count(*) FROM public.profiles WHERE role='admin' AND approved AND NOT account_blocked)<>1 THEN
+              RAISE EXCEPTION 'Local single-Head setup incomplete';
+            END IF;
+          END $qa$;
+          COMMIT;
+          SQL
+
+      - name: Run Head-dependent Administration, role and storage suites
+        run: |
+          set -euo pipefail
+          test "$BOT_SUPABASE_URL" = "http://127.0.0.1:54321"
+          test "$BOT_DB_URL" = "postgresql://postgres:postgres@127.0.0.1:54322/postgres"
+          for suite in administration-workflow-isolated-e2e event-command-financial-privacy main-administration-finance-head-acceptance storage-security v21-portal-role-lifecycle; do
+            psql "$BOT_DB_URL" -v ON_ERROR_STOP=1 -f "tests/sql/$suite.sql"
+          done
+          psql "$BOT_DB_URL" -v ON_ERROR_STOP=1 -v PHASE23_LOCAL_ROLE_FIXTURES=1 -f tests/sql/main-seven-role-permission-matrix.sql
+
       - name: Run complete financial transaction and non-admin RLS integration suites
         shell: bash
         run: |
@@ -370,6 +359,48 @@ jobs:
           psql "$BOT_DB_URL" -v ON_ERROR_STOP=1 -v TEST_ADMIN_ID="$admin_id" -v TEST_STAFF_ID="$staff_id" -v TEST_OFFICE_ID="$office_id" -f tests/sql/administration-workflow-integration.sql
           psql "$BOT_DB_URL" -v ON_ERROR_STOP=1 -v TEST_ADMIN_ID="$admin_id" -v TEST_STAFF_ID="$staff_id" -v TEST_OFFICE_ID="$office_id" -f tests/sql/administration-peppol-integration.sql
           echo "PASS: financial invoice/payment/credit and non-admin RLS regression suites"
+
+      - name: Full event lifecycle release gate
+        env:
+          PGURL: postgresql://postgres:postgres@127.0.0.1:54322/postgres
+        run: |
+          set -euo pipefail
+          test "$BOT_DB_URL" = "$PGURL"
+          lifecycle_suites=(
+            tests/sql/15-bot-full-event.sql
+            tests/sql/qr-attendance-workflow.sql
+            tests/sql/operational-security.sql
+            tests/sql/chat-lifecycle.sql
+            tests/sql/queued-upload-security.sql
+            tests/sql/timesheet-lifecycle.sql
+            tests/sql/release-access-matrix.sql
+            tests/sql/privilege-matrix.sql
+            tests/sql/responsible-read-scope.sql
+            tests/sql/responsible-event-selection-guard.sql
+            tests/sql/offline-revocation-replay.sql
+            tests/sql/offline-time-dependencies.sql
+            tests/sql/new-feature-security.sql
+          )
+          for file in "${lifecycle_suites[@]}"; do
+            echo "::group::lifecycle ${file}"
+            psql "$PGURL" -v ON_ERROR_STOP=1 -f "$file"
+            echo "::endgroup::"
+          done
+          {
+            echo "## Full event lifecycle gate"
+            echo "- 15-actor event/workplace/shift/availability: PASS"
+            echo "- QR check-in/check-out + approval: PASS"
+            echo "- Timesheet submit/reject/resubmit/approve/lock + audit: PASS"
+            echo "- Briefing acknowledgement + governed break lifecycle: PASS"
+            echo "- Incident/offline security semantics: PASS"
+            echo "- Chat lifecycle + 3-day retention window: PASS"
+            echo "- Chat/incident attachment idempotency: PASS"
+            echo "- Staff/Admin/Responsible permission boundaries: PASS"
+            echo "- Responsible workplace isolation: PASS"
+            echo "- Unapproved/anonymous and revoked-access denial: PASS"
+            echo "- Offline replay/time dependency security: PASS"
+            echo "- Storage and new-feature security surfaces: PASS"
+          } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Cache Playwright Chromium
         id: chromium-cache
