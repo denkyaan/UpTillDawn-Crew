@@ -241,9 +241,7 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
     const assignedWorkplaceRole=(shifts||[]).length>0||(responsibleAssignments||[]).length>0
     const activeResponsibleAssignment=activeUiRole==="responsible_lead"&&
       hasActiveResponsibleAssignment(eventRows,responsibleAssignments||[],now.getTime())
-    setContext(previous=>({assignedEvent,
-      assignedWorkplaceRole:shiftsError||responsibleAssignmentsError?previous.assignedWorkplaceRole:assignedWorkplaceRole,
-      eventActive,shiftActive,activeResponsibleAssignment}))
+    setContext({assignedEvent,assignedWorkplaceRole,eventActive,shiftActive,activeResponsibleAssignment})
     if(workplaceContextKey&&!shiftsError&&!responsibleAssignmentsError){
       setVerifiedWorkplaceContext({key:workplaceContextKey,assigned:assignedWorkplaceRole})
     }
@@ -370,7 +368,7 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
       <div id="app-scroll" className="flex-1 overflow-y-auto bg-background scroll-smooth print:overflow-visible">
         <main className="min-h-[calc(100dvh-theme(spacing.16)-theme(spacing.12))] pb-20 lg:pb-0 print:min-h-0 print:pb-0">
           {workplaceContextPending
-            ? <p role="status" data-feature-context-pending="workplaces" className="m-4 rounded-2xl border p-6 text-muted-foreground">{{nl:"Werkplaatsen laden…",fr:"Chargement des postes…",en:"Loading workplaces…",de:"Arbeitsplätze werden geladen…" }[uiLocale]}</p>
+            ? <p role="status" data-feature-context-pending="workplaces" className="m-4 rounded-2xl border p-6 text-muted-foreground">Laden…</p>
             : !currentVisible&&!previewAll
             ? <div data-feature-hidden="true" className="m-4 rounded-2xl border p-6 text-muted-foreground">Deze functie is verborgen voor jouw rol of huidige context.</div>
             : <>
