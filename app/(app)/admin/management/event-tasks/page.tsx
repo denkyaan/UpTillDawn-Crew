@@ -71,7 +71,7 @@ export default async function AdminEventTasks({searchParams}:{searchParams:Promi
  const [{data:available,error:availabilityError},{data:members,error:membersError}]=selectedEvent?await Promise.all([db.from("event_availability").select("user_id").eq("event_id",selectedEvent).eq("response","can").limit(1001),db.from("event_members").select("user_id").eq("event_id",selectedEvent).limit(1001)]):[{data:[],error:null},{data:[],error:null}]
  const availableIds=new Set((available??[]).map(row=>row.user_id))
  const eligibleIds=[...new Set((members??[]).map(row=>row.user_id).filter(id=>availableIds.has(id)))]
- const {data:profiles,error:profilesError}=eligibleIds.length?await db.from("profiles").select("id,full_name").eq("approved",true).in("id",eligibleIds.slice(0,200)):{data:[],error:null}
+ const {data:profiles,error:profilesError}=eligibleIds.length?await db.rpc("upt_visible_operational_profiles",undefined,{get:true}).select("id,full_name").eq("approved",true).in("id",eligibleIds.slice(0,200)):{data:[],error:null}
  const eligible=(profiles??[])
  const directoryIncomplete=(available?.length??0)>1000||(members?.length??0)>1000||eligibleIds.length>200
  const taskIds=rows.map(row=>row.id)
@@ -80,7 +80,7 @@ export default async function AdminEventTasks({searchParams}:{searchParams:Promi
  const assignedByTask=new Map<string,typeof assignments>()
  for(const item of assignments??[]){const list=assignedByTask.get(item.task_id)??[];list.push(item);assignedByTask.set(item.task_id,list)}
  const assignmentUsers=[...new Set((assignments??[]).map(item=>item.user_id))]
- const {data:assignedProfiles,error:assignedProfilesError}=assignmentUsers.length?await db.from("profiles").select("id,full_name").in("id",assignmentUsers.slice(0,1000)):{data:[],error:null}
+ const {data:assignedProfiles,error:assignedProfilesError}=assignmentUsers.length?await db.rpc("upt_visible_operational_profiles",undefined,{get:true}).select("id,full_name").in("id",assignmentUsers.slice(0,1000)):{data:[],error:null}
  const assignedNames=new Map((assignedProfiles??[]).map(person=>[person.id,person.full_name]))
  const assignmentNamesIncomplete=assignmentUsers.length>1000
  const href=(p:number)=>"/admin/management/event-tasks?page="+p+(event?"&event="+encodeURIComponent(event):"")

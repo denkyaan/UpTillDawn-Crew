@@ -151,7 +151,7 @@ export default async function Page({searchParams}:{searchParams?:Promise<{event?
   if (isAdmin) {
     const [{ data: w }, { data: p }, { data: eventMembers }, { data: shiftRows }] = await Promise.all([
       s.from('workplaces').select('id,name,event_id,events(name)').eq('is_active', true).order('sort_order'),
-      s.from('profiles').select('id,full_name').eq('approved', true).order('full_name'),
+      s.rpc('upt_visible_operational_profiles',undefined,{get:true}).select('id,full_name').eq('approved', true).order('full_name'),
       s.from('event_members').select('event_id,user_id'),
       s.from('shifts').select('event_id,workplace_id,user_id').neq('status', 'cancelled'),
     ])

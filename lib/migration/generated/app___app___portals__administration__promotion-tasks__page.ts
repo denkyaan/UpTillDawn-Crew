@@ -21,7 +21,7 @@ export async function assignPromotionTask(form: FormData) {
     const { data: membership, error: membershipError } = await db.from("event_members").select("user_id").eq("event_id", target.event_id).eq("user_id", user).maybeSingle();
     if (membershipError || !membership)
         throw new Error("User is not a member of this event");
-    const { data: profile, error: profileError } = await db.from("profiles").select("id").eq("id", user).eq("approved", true).maybeSingle();
+    const { data: profile, error: profileError } = await db.rpc("upt_visible_operational_profiles", undefined, { get: true }).select("id").eq("id", user).eq("approved", true).maybeSingle();
     if (profileError || !profile)
         throw new Error("User is not an approved member");
     const { error } = await db.rpc("upt_assign_task", { p_task: task, p_user: user });

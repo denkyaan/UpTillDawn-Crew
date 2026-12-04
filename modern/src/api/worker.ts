@@ -1,3 +1,4 @@
+import {canImportBriefing} from '../../../lib/briefing-session.ts'
 import {Hono} from "hono"
 import {originalApiAllowed} from "./main-source.ts"
 import {sourceReadSession,attachSourceCookies,pushConfigResponse} from "./native-main-reads.ts"
@@ -518,13 +519,8 @@ app.post("/api/briefing-extract-media",async c=>{
   return c.json({error:"migration_writes_disabled"},503)
  const actor=await sourceReadSession(c.req.raw,c.env)
  if(!actor.ok)return c.json({error:"Niet ingelogd."},actor.status)
- const [profileResult,roleResult]=await Promise.all([
-  actor.db.from("profiles").select("role,approved").eq("id",actor.identity.id).single(),
-  actor.db.rpc("upt_current_effective_role")
- ])
- const role=roleResult.data||profileResult.data?.role
- if(profileResult.error||roleResult.error||!profileResult.data?.approved||
-    !["admin","responsible_lead"].includes(role||""))
+ const session=await actor.db.rpc("upt_current_session_context")
+ if(session.error||!canImportBriefing(actor.identity.id,session.data))
   return c.json({error:"Geen toegang."},403)
  return attachSourceCookies(await nativeBriefingMediaExtract(c.req.raw),actor)
 })

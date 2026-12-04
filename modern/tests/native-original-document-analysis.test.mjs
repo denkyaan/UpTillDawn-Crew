@@ -36,15 +36,13 @@ test("public QA blocks briefing and OCR before SQL, authentication or provider n
 })
 test("briefing document fallback requires original approved Admin/Responsible and defaults to local only",async()=>{
  const calls=[]
- const db={from:()=>({select:()=>({eq:()=>({single:async()=>({data:{role:"admin",approved:true},error:null})})})}),
-  rpc:async(name)=>{calls.push(name);return {data:"admin",error:null}}}
+ const db={rpc:async(name)=>{calls.push(name);return {data:[{id:uid,effective_role:"admin",approved:true,account_blocked:false}],error:null}}}
  const file=fileForm("briefing.txt","Sound check at 16h","text/plain")
  const disabled=await nativeOriginalBriefingAnalyze(req("/api/briefing-analyze",file),db,uid,{})
  assert.equal(disabled.status,503)
  assert.deepEqual(await disabled.json(),{error:"Externe AI-analyse staat uit. Gebruik de lokale briefingimport."})
- assert.deepEqual(calls,["upt_current_effective_role"])
- const noRole={from:()=>({select:()=>({eq:()=>({single:async()=>({data:{role:"staff",approved:true},error:null})})})}),
-  rpc:async()=>({data:"staff",error:null})}
+ assert.deepEqual(calls,["upt_current_session_context"])
+ const noRole={rpc:async()=>({data:[{id:uid,effective_role:"staff",approved:true,account_blocked:false}],error:null})}
  const denied=await nativeOriginalBriefingAnalyze(req("/api/briefing-analyze",fileForm("briefing.txt","Sound check","text/plain")),noRole,uid,
   {UPT_ENABLE_EXTERNAL_BRIEFING_AI:"true",OPENAI_API_KEY:"test"})
  assert.equal(denied.status,403)

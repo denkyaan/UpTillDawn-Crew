@@ -226,7 +226,7 @@ export default async function Page({searchParams}:{searchParams?:Promise<{event?
     }
 
     if(isAdmin){
-      const {data}=await s.from('profiles').select('id,full_name,phone_number,profile_photo_url').eq('approved',true)
+      const {data}=await s.rpc('upt_visible_operational_profiles',undefined,{get:true}).select('id,full_name,phone_number,profile_photo_url').eq('approved',true)
       crewDirectory=data||[]
     }else{
       const rows=await Promise.all(responsibleScope.map(assignment=>

@@ -39,13 +39,10 @@ export default async function PendingApprovalPage() {
 
   if (!user) redirect('/login')
 
-  const [{ data: profile }, { data: isOwner }] = await Promise.all([
-    supabase.from('profiles').select('approved,account_blocked').eq('id', user.id).single(),
-    supabase.rpc('upt_current_is_owner'),
-  ])
-
-  if (profile?.account_blocked) redirect('/disabled')
-  if (profile?.approved || isOwner === true) redirect('/')
+  const { data: rows, error } = await supabase.rpc('upt_current_session_context')
+  const profile = error ? null : rows?.find(row => row.id === user.id)
+  if (profile?.account_blocked && !profile.is_owner) redirect('/disabled')
+  if (profile?.approved || profile?.is_owner) redirect('/')
 
   const locale = await requestUiLocale()
   const copy = COPY[locale]

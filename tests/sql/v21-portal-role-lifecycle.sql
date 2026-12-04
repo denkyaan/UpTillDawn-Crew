@@ -65,7 +65,41 @@ begin
  select count(*) into v_count from public.upt_my_portal_assignments()
  where portal='administration' and role='administrative_staff' and approved and revoked_at is null;
  if v_count<>1 then raise exception 'Atomic approved grant not visible to recipient'; end if;
+
+ -- Exercise the same signed reads used by the Settings and portal roles UI,
+ -- not just the entitlement RPC or policy metadata.
+ select count(*) into v_count from public.portal_role_assignments
+ where id is not null and portal='administration'
+   and user_id='b9100000-0000-4000-8000-000000000003' and approved;
+ if v_count<>1 then raise exception 'Administration cannot read its own role row'; end if;
+ if exists(select from public.portal_role_assignments
+           where user_id='b9100000-0000-4000-8000-000000000002') then
+  raise exception 'Administration can read other portal role rows';
+ end if;
+ if exists(select from public.upt_visible_operational_profiles()
+           where id='b9100000-0000-4000-8000-000000000002') then
+  raise exception 'Administration scope was broadened';
+ end if;
+ if not exists(select from public.upt_visible_operational_profiles()
+           where id='b9100000-0000-4000-8000-000000000003' and approved) then
+  raise exception 'Administration cannot read its narrow own profile';
+ end if;
+ if has_column_privilege('authenticated','public.profiles','national_register_number','SELECT')
+   or has_table_privilege('authenticated','public.profiles','SELECT')
+   or has_function_privilege('anon','public.upt_visible_operational_profiles()','EXECUTE') then
+  raise exception 'Privileged profile data accidentally opened';
+ end if;
+
  perform set_config('request.jwt.claim.sub',(SELECT id::text FROM qa_portal_head),true);
+ if not exists(select from public.portal_role_assignments
+           where portal='administration' and approved
+             and user_id='b9100000-0000-4000-8000-000000000003') then
+  raise exception 'Head cannot read delegated Administration role';
+ end if;
+ if not exists(select from public.upt_visible_operational_profiles()
+           where id='b9100000-0000-4000-8000-000000000002' and approved) then
+  raise exception 'Head cannot read the operational directory';
+ end if;
  begin
    perform public.upt_admin_set_portal_role('b9100000-0000-4000-8000-000000000003','administration','administrative_staff','assign_approved');
    raise exception 'Duplicate active atomic grant unexpectedly succeeded';

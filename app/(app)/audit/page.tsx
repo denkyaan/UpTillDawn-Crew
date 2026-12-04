@@ -16,7 +16,7 @@ export default async function AuditPage(){
  const rows=data||[]
  const actorIds=[...new Set(rows.map(row=>row.actor_id).filter((id):id is string=>Boolean(id)))]
  const {data:profiles}=actorIds.length
-  ? await s.from('profiles').select('id,full_name').in('id',actorIds)
+  ? await s.rpc('upt_visible_operational_profiles',undefined,{get:true}).select('id,full_name').in('id',actorIds)
   : {data:[]}
  const names=new Map((profiles||[]).map(row=>[row.id,row.full_name||'Gebruiker']))
 

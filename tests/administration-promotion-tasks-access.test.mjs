@@ -63,7 +63,7 @@ test('administrators can revoke task assignments through existing authorized RPC
 
 test('promotion assignments use approved event-member picker instead of UUID entry',()=>{
  assert.ok(page.includes('db.from("event_members").select("event_id,user_id",{count:"exact"})'))
- assert.ok(page.includes('db.from("profiles").select("id,full_name",{count:"exact"}).eq("approved",true)'))
+ assert.ok(page.includes('db.rpc("upt_visible_operational_profiles",undefined,{get:true,count:"exact"}).select("id,full_name").eq("approved",true)'))
  assert.ok(page.includes('<select name="user_id" required'))
  assert.ok(page.includes('assignmentsByTask.get(task.id)??[]'))
  assert.ok(!page.includes('<input name="user_id" required pattern='))
@@ -98,7 +98,7 @@ test('promotion assignment server action rejects forged non-member or unapproved
  const action=page.slice(page.indexOf('async function assignPromotionTask('),page.indexOf('async function removePromotionAssignment('))
  assert.ok(action.includes('.from("event_members").select("user_id").eq("event_id",target.event_id).eq("user_id",user).maybeSingle()'))
  assert.ok(action.includes('if(membershipError||!membership)throw'))
- assert.ok(action.includes('.from("profiles").select("id").eq("id",user).eq("approved",true).maybeSingle()'))
+ assert.ok(action.includes('.rpc("upt_visible_operational_profiles",undefined,{get:true}).select("id").eq("id",user).eq("approved",true).maybeSingle()'))
  assert.ok(action.includes('if(profileError||!profile)throw'))
  assert.ok(action.indexOf('if(profileError||!profile)throw')<action.indexOf('db.rpc("upt_assign_task"'))
 })
@@ -130,7 +130,7 @@ test('promotion assignment removal cannot be used to revoke unrelated non-event 
 })
 
 test('approved profile directory fails closed if database returns a partial batch',()=>{
- assert.ok(page.includes('.select("id,full_name",{count:"exact"}).eq("approved",true).in("id",memberIds.slice(offset,offset+200))'))
+ assert.ok(page.includes('.rpc("upt_visible_operational_profiles",undefined,{get:true,count:"exact"}).select("id,full_name").eq("approved",true).in("id",memberIds.slice(offset,offset+200))'))
  assert.ok(page.includes('if(batchError||profileTotal===null||profileTotal>(data?.length??0)){profilesError=true;break}'))
  assert.ok(page.includes('!membersError&&!profilesError&&!memberListTruncated'))
 })
