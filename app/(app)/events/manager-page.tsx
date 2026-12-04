@@ -9,6 +9,7 @@ import { ContextLink } from '@/components/admin/context-link'
 import { EmergencyInformationPanel } from '@/components/crew/emergency-information-panel'
 import { EventDocumentsPanel } from '@/components/crew/event-documents-panel'
 import { nlStatus } from '@/lib/ui-nl'
+import { requestUiLocale } from '@/lib/server-locale'
 import { createClient } from '@/lib/supabase/crew-server'
 import { boundedQueries } from '@/lib/administration/bounded-queries'
 import { getCurrentUser } from '@/lib/actions/auth'
@@ -45,6 +46,7 @@ export default async function Page({searchParams}:{searchParams?:Promise<{event?
     s.from('responsible_assignments').select('event_id,workplace_id,workplaces(name,is_active)').eq('user_id',user.id),
     s.from('event_emergency_information').select('*'),
   ],3)
+  const checklistLabel=user.isAdmin?({nl:"Dossier & checklist",en:"Dossier & checklist",fr:"Dossier et checklist",de:"Dossier und Checkliste"})[await requestUiLocale()]:"COMMAND CENTER"
   const templateResult=user.isAdmin
     ? await s.from('event_templates').select('id,name,sections,source_event_id,created_at').order('updated_at',{ascending:false})
     : {data:[],error:null}
@@ -237,7 +239,7 @@ export default async function Page({searchParams}:{searchParams?:Promise<{event?
 
         <div className="space-y-4 border-t p-4">
           <div className="flex flex-wrap gap-2">
-            <ContextLink href={'/events/'+event.id+'/command'} context={{eventId:event.id}} className="inline-flex rounded-xl bg-violet-600 px-3 py-2 text-sm font-bold text-white">COMMAND CENTER</ContextLink>
+            <ContextLink href={'/events/'+event.id+'/command'} context={{eventId:event.id}} className="inline-flex rounded-xl bg-violet-600 px-3 py-2 text-sm font-bold text-white">{checklistLabel}</ContextLink>
             {user.isAdmin&&<ContextLink href="/briefings" context={{eventId:event.id,focus:'briefing'}} className="inline-flex rounded-xl border px-3 py-2 text-sm font-bold" title="Beheer briefing, bevestigingen en eventchecklists.">Briefing beheren</ContextLink>}
             <ContextLink href="/timesheets" context={{eventId:event.id}} className="inline-flex rounded-xl border px-3 py-2 text-sm font-bold">Werkstaten</ContextLink>
             {user.isAdmin&&<ContextLink href="/workplaces" context={{eventId:event.id}} className="inline-flex rounded-xl border px-3 py-2 text-sm font-bold" title="Open werkplaatsen, verantwoordelijken, personeel en shifts voor dit evenement.">Werkplaatsen & shifts</ContextLink>}

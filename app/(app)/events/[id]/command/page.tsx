@@ -5,6 +5,9 @@ import {createClient} from '@/lib/supabase/crew-server'
 import {closeEvent} from '@/lib/actions/events'
 import {ArchiveEventButton} from '@/components/events/archive-event-button'
 import {PlatformAiAssistant} from '@/components/admin/platform-ai-assistant'
+import {EventLifecyclePanel} from '@/components/events/event-lifecycle-panel'
+import {automaticEventSteps,type EventStep,type ManualConfirmation} from '@/lib/events/event-lifecycle-checklist'
+import {requestUiLocale} from '@/lib/server-locale'
 
 export const dynamic='force-dynamic'
 
@@ -52,11 +55,17 @@ export default async function EventCommandPage({params}:{params:Promise<{id:stri
  const current=await getCurrentUser()
  if(!current)redirect('/login')
  const s=await createClient()
- const [{data,error},{data:detailData},{data:alertRows},{data:workplaceRows}]=await Promise.all([
+ const isAdmin=current.isAdmin===true
+ const getLifecycle=s.rpc as unknown as (name:'upt_admin_event_lifecycle_get',args:{p_event:string})=>PromiseLike<{
+  data:Partial<Record<EventStep,ManualConfirmation>>|null;error:unknown
+ }>
+ const [{data,error},{data:detailData,error:detailError},{data:alertRows},{data:workplaceRows},manual,locale]=await Promise.all([
   s.rpc('upt_event_command_snapshot',{p_event:id}),
   s.rpc('upt_event_readiness_details',{p_event:id}),
   s.rpc('upt_operational_alerts'),
   s.from('workplaces').select('id,name').eq('event_id',id),
+  isAdmin?getLifecycle.call(s,'upt_admin_event_lifecycle_get',{p_event:id}):null,
+  isAdmin?requestUiLocale():'nl' as const,
  ])
  if(error||!data)redirect('/events')
  const snapshot=data as unknown as Snapshot
@@ -67,7 +76,6 @@ export default async function EventCommandPage({params}:{params:Promise<{id:stri
  const readiness=[r.responsiblesReady,r.staffingReady,r.briefingReady,r.openingReady,r.inventoryReady,r.noOpenIncidents]
  const readyCount=readiness.filter(Boolean).length
  const percent=Math.round(readyCount/readiness.length*100)
- const isAdmin=current.isAdmin===true
  const archived=snapshot.event.status==='archived'
  const closed=snapshot.event.status==='closed'||archived
  let postEvent:{plannedCrew:number;attendedCrew:number;workedMinutes:number;incidentCount:number}|null=null
@@ -122,6 +130,9 @@ export default async function EventCommandPage({params}:{params:Promise<{id:stri
    </div>
   </section>}
 
+  {isAdmin?<EventLifecyclePanel key={id} event={snapshot.event} locale={locale}
+   automatic={automaticEventSteps(snapshot,detailData&&!detailError?details:undefined)} initial={manual?.data??{}} unavailable={Boolean(manual?.error)}/>:
+  <>
   <section className="grid gap-3 lg:grid-cols-[1.4fr_1fr]">
    <article className="rounded-2xl border p-5">
     <div className="flex items-end justify-between gap-3">
@@ -148,8 +159,10 @@ export default async function EventCommandPage({params}:{params:Promise<{id:stri
    <Requirement label="Briefing" ok={r.briefingReady} detail={snapshot.briefing.required+' verplichte briefing(s)'} href={'/briefings?event='+id}/>
    <Requirement label="Openingschecklists" ok={r.openingReady} detail={snapshot.checklists.openingCompleted+'/'+snapshot.checklists.openingTotal+' afgerond'} href={'/briefings?event='+id}/>
    <Requirement label="Inventory" ok={r.inventoryReady} detail={snapshot.inventory.lowStock+' lage voorraad · '+snapshot.inventory.missing+' ontbreekt · '+snapshot.inventory.damaged+' kapot'} href={'/inventory?event='+id}/>
-   <Requirement label="Incidenten" ok={r.noOpenIncidents} detail={snapshot.operations.openIncidents+' open incident(en)'} href="/incidents"/>
+   <Requirement label="Incidenten" ok={r.noOpenIncidents} detail={snapshot.operations.openIncidents+' open incident(en)'} href={'/incidents?event='+encodeURIComponent(id)}/>
   </section>
+
+  </>}
 
   {(details.missingResponsibles.length>0||details.missingBriefings.length>0||details.missingOpeningChecklists.length>0)&&<section className="rounded-2xl border p-5">
    <h2 className="text-xl font-black">Nog te regelen per werkplek</h2>
