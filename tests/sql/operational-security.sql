@@ -3,9 +3,26 @@ BEGIN;
 CREATE TEMP TABLE upt_test_ids (name text primary key, id uuid default gen_random_uuid());
 INSERT INTO upt_test_ids(name) VALUES ('admin'),('staff'),('lead'),('other'),('pending'),('event'),('bar'),('ticket'),('shift'),('session1'),('session2'),('live_session'),('ticket_session'),('checkin'),('briefing');
 GRANT SELECT ON upt_test_ids TO authenticated,anon;
-INSERT INTO auth.users(id) SELECT id FROM upt_test_ids WHERE name IN ('admin','staff','lead','other','pending');
-UPDATE public.profiles SET approved=true,role=CASE WHEN id=(SELECT id FROM upt_test_ids WHERE name='admin') THEN 'admin' WHEN id=(SELECT id FROM upt_test_ids WHERE name='lead') THEN 'responsible_lead' ELSE 'staff' END
-WHERE id IN (SELECT id FROM upt_test_ids WHERE name IN ('admin','staff','lead','other'));
+
+-- Reuse the approved Head seeded by the isolated release workflow.
+UPDATE upt_test_ids
+SET id=(
+  SELECT l.user_id
+  FROM public.upt_organization_leadership l
+  JOIN public.profiles p ON p.id=l.user_id
+  WHERE l.slot='head' AND p.role='admin' AND p.approved
+    AND NOT coalesce(p.account_blocked,false)
+)
+WHERE name='admin';
+DO $head_fixture$ BEGIN
+  IF (SELECT id FROM upt_test_ids WHERE name='admin') IS NULL THEN
+    RAISE EXCEPTION 'Isolated release test requires an active designated Head';
+  END IF;
+END $head_fixture$;
+
+INSERT INTO auth.users(id) SELECT id FROM upt_test_ids WHERE name IN ('staff','lead','other','pending');
+UPDATE public.profiles SET approved=true,role=CASE WHEN id=(SELECT id FROM upt_test_ids WHERE name='lead') THEN 'responsible_lead' ELSE 'staff' END
+WHERE id IN (SELECT id FROM upt_test_ids WHERE name IN ('staff','lead','other'));
 INSERT INTO public.events(id,name,start_date,end_date,start_at,end_at,created_by) SELECT id,'Rollback test',now()-interval '1 day',now()+interval '1 day',now()-interval '1 day',now()+interval '1 day',(SELECT id FROM upt_test_ids WHERE name='admin') FROM upt_test_ids WHERE name='event';
 INSERT INTO public.workplaces(id,event_id,name) SELECT id,(SELECT id FROM upt_test_ids WHERE name='event'),name FROM upt_test_ids WHERE name IN ('bar','ticket');
 INSERT INTO public.event_members(event_id,user_id) SELECT (SELECT id FROM upt_test_ids WHERE name='event'),id FROM upt_test_ids WHERE name IN ('staff','lead','other','pending');

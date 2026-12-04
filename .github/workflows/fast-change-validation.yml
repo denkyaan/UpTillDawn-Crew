@@ -370,7 +370,7 @@ jobs:
           for file in tests/sql/*.sql; do
             # Self-contained synthetic users run before the sole Head is seeded.
             case "$file" in
-              tests/sql/owner-leadership-privacy.sql|tests/sql/administration-finance-integration.sql|tests/sql/administration-finance-rls.sql|tests/sql/administration-workflow-integration.sql|tests/sql/administration-peppol-integration.sql|tests/sql/main-seven-role-permission-matrix.sql|tests/sql/15-bot-full-event.sql|tests/sql/administration-workflow-isolated-e2e.sql|tests/sql/event-command-financial-privacy.sql|tests/sql/main-administration-finance-head-acceptance.sql|tests/sql/qr-attendance-workflow.sql|tests/sql/release-access-matrix.sql|tests/sql/storage-security.sql|tests/sql/timesheet-lifecycle.sql|tests/sql/v21-portal-role-lifecycle.sql) continue ;;
+              tests/sql/owner-leadership-privacy.sql|tests/sql/administration-finance-integration.sql|tests/sql/administration-finance-rls.sql|tests/sql/administration-workflow-integration.sql|tests/sql/administration-peppol-integration.sql|tests/sql/main-seven-role-permission-matrix.sql|tests/sql/15-bot-full-event.sql|tests/sql/administration-workflow-isolated-e2e.sql|tests/sql/event-command-financial-privacy.sql|tests/sql/main-administration-finance-head-acceptance.sql|tests/sql/qr-attendance-workflow.sql|tests/sql/release-access-matrix.sql|tests/sql/storage-security.sql|tests/sql/timesheet-lifecycle.sql|tests/sql/v21-portal-role-lifecycle.sql|tests/sql/operational-security.sql|tests/sql/responsible-event-selection-guard.sql|tests/sql/new-feature-security.sql) continue ;;
             esac
             echo "::group::$file"
             psql "$PGURL" -v ON_ERROR_STOP=1 -f "$file"
@@ -477,7 +477,7 @@ jobs:
           set -euo pipefail
           test "$BOT_SUPABASE_URL" = "http://127.0.0.1:54321"
           test "$BOT_DB_URL" = "$PGURL"
-          for suite in 15-bot-full-event administration-workflow-isolated-e2e event-command-financial-privacy main-administration-finance-head-acceptance qr-attendance-workflow release-access-matrix storage-security timesheet-lifecycle v21-portal-role-lifecycle; do
+          for suite in 15-bot-full-event administration-workflow-isolated-e2e event-command-financial-privacy main-administration-finance-head-acceptance qr-attendance-workflow release-access-matrix storage-security timesheet-lifecycle v21-portal-role-lifecycle operational-security responsible-event-selection-guard new-feature-security; do
             echo "::group::$suite"
             psql "$PGURL" -v ON_ERROR_STOP=1 -f "tests/sql/$suite.sql"
             echo "::endgroup::"

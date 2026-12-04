@@ -38,3 +38,23 @@ test('security audits remain active and build tooling resolves the reviewed patc
   for(const [path,pkg] of installed)assert.equal(pkg.version,version,path)
  }
 })
+
+test('lifecycle suites use the existing Head without creating or changing an Admin',()=>{
+ const main=readFileSync('.github/workflows/fast-change-validation.yml','utf8')
+ const earlyMain=main.split('- name: Run SQL regression suites')[1].split('- name: Verify generated database types')[0]
+ const lateMain=main.split('- name: Exercise actual local database RLS, offline replay and role lifecycles')[1].split('- name: Verify positive native actions')[0]
+ assert.ok(main.indexOf('- name: Establish the designated local Head')<
+   main.indexOf('- name: Exercise actual local database RLS'))
+ for(const name of ['operational-security','responsible-event-selection-guard','new-feature-security']){
+  const path='tests/sql/'+name+'.sql'
+  const sql=readFileSync(path,'utf8')
+  assert.match(sql,/FROM public\.upt_organization_leadership l/)
+  assert.match(sql,/WHERE l\.slot='head' AND p\.role='admin' AND p\.approved/)
+  assert.match(sql,/RAISE EXCEPTION 'Isolated release test requires an active designated Head'/)
+  const actors=sql.split('INSERT INTO auth.users')[1].split('INSERT INTO public.events')[0]
+  assert.doesNotMatch(actors,/'admin'/)
+  assert.ok(earlyMain.includes(path)&&lateMain.includes(name),name+' Main CI fixture order')
+  assert.ok(step('Run SQL regression suites').body.includes(path)&&step('Full event lifecycle release gate').body.includes(path),name+' production CI fixture order')
+  assert.match(sql,/ROLLBACK;\s*$/)
+ }
+})
