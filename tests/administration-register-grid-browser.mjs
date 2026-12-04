@@ -14,7 +14,7 @@ const writes=[]
 const fixture={
  name:'register-signed-fixture',
  setup(b){
-  b.onResolve({filter:/^\.\.\/\.\.\/lib\/supabase\/crew-client$/},()=>({path:'test-rpc',namespace:'register'}))
+  b.onResolve({filter:/^@\/lib\/supabase\/crew-client$/},()=>({path:'test-rpc',namespace:'register'}))
   b.onLoad({filter:/.*/,namespace:'register'},()=>({contents:`export const createClient=()=>({rpc:async(name,body)=>
    (await fetch('/rpc/'+name,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(body)})).json()
   })`}))
