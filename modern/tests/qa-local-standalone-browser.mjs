@@ -119,6 +119,35 @@ async function localRuntime(){
   }
  }]}))
 }
+const officeRoot='/portals/administration'
+const officeModule=slug=>officeRoot+'/modules/'+slug
+// Click the real entry links, not just HTTP routes, and prove that the shared
+// workspaces render within Office. Runs against signed disposable fixtures only.
+async function proveOfficeAdminNavigation(page){
+ const events=officeModule('events'),tasks=officeModule('tasks'),settings=officeModule('settings')
+ const personnel=officeRoot+'/personnel',operations=officeRoot+'?view=operations'
+ const entries=[
+  [officeRoot,operations,'a[href="'+officeModule('operations')+'"]',officeRoot],
+  [events,events+'?view=management','form#event-aanmaken',events],
+  [tasks,tasks+'?view=event-management','form[method="get"] select[name="event"]',tasks],
+  [settings,settings+'?platform=1','a[href="'+events+'?view=management"]',settings],
+  [personnel,personnel+'?view=approvals','nav a[aria-current="page"][href="'+personnel+'?view=approvals"]',personnel],
+  [personnel,personnel+'?view=management','nav a[aria-current="page"][href="'+personnel+'?view=management"]',personnel],
+ ]
+ for(const [entry,path,rendered,back] of entries){
+  assert.equal((await page.goto(MAIN_ORIGIN+entry,{waitUntil:'domcontentloaded',timeout:12000}))?.status(),200)
+  const link=page.locator('a[href="'+path+'"]:visible').first()
+  await link.click()
+  await page.waitForURL(MAIN_ORIGIN+path)
+  await page.locator(rendered).first().waitFor({state:'visible'})
+  assert.equal(await page.locator('[data-app-error="true"]').count(),0)
+  const returnLink=page.locator('a[href="'+back+'"]:visible').first()
+  await returnLink.click()
+  await page.waitForURL(MAIN_ORIGIN+back)
+ }
+ return entries.length
+}
+
 async function proveWritableDraftFromForm(page,report){
  const route='/portals/administration/modules/events'
  const open=await page.goto(MAIN_ORIGIN+route,{waitUntil:'domcontentloaded',timeout:12000})
@@ -325,6 +354,11 @@ try {
    verdict.roles.push({role,destination,nativeAuth:true,signedRead:true,refreshPreserved:true,
     ...(assigned?{assignedWorkplace:true}:{})})
    console.log('PASS isolated standalone browser login, refresh and role view '+role)
+   if(role==='admin'){
+    stage='office-admin-shared-navigation'
+    verdict.officeAdminNavigation=await proveOfficeAdminNavigation(page)
+    console.log('PASS isolated signed Administration shared Admin entry and return links '+verdict.officeAdminNavigation)
+   }
    if(role==='administration'&&writableTest){
     stage='writable-standalone-draft-form'
     verdict.writableBrowserDraft=await proveWritableDraftFromForm(page,{page,role:targetRole,device:mobile?"mobile":"desktop",language:reportFields.language})
