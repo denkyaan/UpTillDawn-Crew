@@ -14,7 +14,31 @@ await mkdir(output,{recursive:true})
 const browser=await chromium.launch({headless:true})
 const one=async query=>{const {data,error}=await query.single();if(error)throw error;return data}
 async function actor(email){const db=createClient(url,key,{auth:{persistSession:false,autoRefreshToken:false}});const {data,error}=await db.auth.signInWithPassword({email,password});if(error)throw error;const context=await browser.newContext({viewport:{width:390,height:844},locale:'en',acceptDownloads:true});await loginBrowserContext(context,{base,portal:email.startsWith('bot-03-')?'staff':'administration',email,password});return {db,context,user:data.user,page:await context.newPage()}}
-async function submit(page,button){const response=page.waitForResponse(r=>r.request().method()==='POST'&&new URL(r.url()).origin===new URL(base).origin&&Boolean(r.request().headers()['next-action']));const [result]=await Promise.all([response,button.click()]);assert.ok(result.status()<400);assert.ok(!result.headers()['x-action-redirect']?.includes('error'))}
+async function submit(page,button){
+ const route=new URL(page.url()), observed=[]
+ const inspect=request=>{
+  const target=new URL(request.url())
+  return request.method()==='POST'&&target.origin===route.origin&&target.pathname===route.pathname
+ }
+ const record=r=>{
+  if(inspect(r.request()))observed.push(`${r.request().resourceType()} HTTP ${r.status()}`)
+ }
+ page.on('response',record)
+ try{
+  // React can submit a server form through a fetch or a native document
+  // POST. Test the scoped submission and persisted result, not one header.
+  const response=page.waitForResponse(r=>inspect(r.request())&&(
+    Boolean(r.request().headers()['next-action'])||r.request().isNavigationRequest()
+  ))
+  const [result]=await Promise.all([response,button.click()])
+  assert.ok(result.status()<400,`Server form returned HTTP ${result.status()}`)
+  assert.ok(!result.headers()['x-action-redirect']?.includes('error'))
+  const redirect=result.headers().location
+  if(redirect)assert.notEqual(new URL(redirect,route).searchParams.get('billing'),'error')
+ }catch(error){
+  throw Error(`Form on ${route.pathname} failed (${observed.join(', ')||'no matching POST response'}): ${error.message}`,{cause:error})
+ }finally{page.off('response',record)}
+}
 const ok=message=>{checks.push(message);console.log('PASS:',message)}
 let failure
 try{
@@ -30,8 +54,17 @@ try{
  const forged=await office.db.from('admin_billing_profile').update({approved_by:office.user.id,approved_at:new Date().toISOString()}).eq('singleton',true);assert.equal(forged.error?.code,'42501')
  ok('Office saves company data through Settings and cannot approve it')
  await gotoReady(admin.page,base+'/portals/administration/modules/settings')
- await submit(admin.page,admin.page.getByRole('button',{name:'Approve company details (Admin)'}))
- await admin.page.getByRole('status').filter({hasText:'Approved company details'}).waitFor()
+ const adminRegion=admin.page.locator('[data-app-shell-ready="true"] #app-scroll').getByRole('region',{name:'Your billing organization'})
+ const approvalButton=adminRegion.getByRole('button',{name:'Approve company details (Admin)',exact:true})
+ // Use the active streamed form for precisely the revision Office saved.
+ await approvalButton.waitFor({state:'visible'})
+ await adminRegion.locator('form').filter({has:admin.page.getByRole('button',{name:'Approve company details (Admin)',exact:true})})
+   .locator(`input[name="version"][value="${company.updated_at}"]`).waitFor({state:'attached'})
+ await submit(admin.page,approvalButton)
+ await adminRegion.getByRole('status').filter({hasText:'Approved company details'}).waitFor()
+ const approved=await one(admin.db.from('admin_billing_profile').select('approved_by,approved_at'))
+ assert.equal(approved.approved_by,admin.user.id)
+ assert.ok(approved.approved_at)
  ok('Admin approves the saved company through the actual Settings form')
  const customer=await one(office.db.from('admin_counterparties').insert({...fixture.buyer,name:prefix+' Customer',kind:'customer'}).select('id'))
  const document=await one(office.db.from('admin_financial_documents').insert({kind:'sales_invoice',document_number:prefix,counterparty_id:customer.id,issue_date:'2026-10-30',due_date:'2026-11-13',buyer_reference:'TEST-PO',net_amount:0,tax_amount:0}).select('id'))
