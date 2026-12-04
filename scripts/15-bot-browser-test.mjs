@@ -862,24 +862,27 @@ try {
     }catch(error){failures.push(`responsible-inventory: ${error instanceof Error?error.message:String(error)}`)}
 
     // Test the real attachment queue without releasing the media quarantine.
-    try{
-      const staffChat=await loginLifecycle('staff',2)
+    const files=[
+      {name:'e2e-lifecycle.png',mimeType:'image/png',buffer:Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGNwaPgPAALDAcBv0mA2AAAAAElFTkSuQmCC','base64')},
+      {name:'e2e-lifecycle.txt',mimeType:'text/plain',buffer:Buffer.from('UpTillDawn E2E lifecycle attachment')},
+    ]
+    // Independent sessions give both attachment types a verdict on each run.
+    for(const file of files){
       try{
-        const page=staffChat.page
-        await gotoWithTransientRetry(page,`${baseUrl}/chat?event=00000000-0000-4000-8000-00000000e2e1`)
-        const shell=page.locator('[data-app-shell-ready="true"] #app-scroll')
-        const send=shell.locator('button[data-action="chat-send"]:visible')
-        const composer=shell.locator('form').filter({has:send})
-        await requireVisible(page,send,'chat attachment send action missing')
-        const channel=await lifecycleAdmin.from('chat_channels').select('id').eq('event_id','00000000-0000-4000-8000-00000000e2e1').eq('kind','event').single()
-        if(channel.error||!channel.data?.id)throw new Error('test event chat channel missing')
-        const files=[
-          {name:'e2e-lifecycle.png',mimeType:'image/png',buffer:Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGNwaPgPAALDAcBv0mA2AAAAAElFTkSuQmCC','base64')},
-          {name:'e2e-lifecycle.txt',mimeType:'text/plain',buffer:Buffer.from('UpTillDawn E2E lifecycle attachment')},
-        ]
-        for(const file of files){
+        const staffChat=await loginLifecycle('staff',2)
+        try{
+          const page=staffChat.page
+          await gotoWithTransientRetry(page,`${baseUrl}/chat?event=00000000-0000-4000-8000-00000000e2e1`)
+          const shell=page.locator('[data-app-shell-ready="true"] #app-scroll')
+          // A nested Playwright has locator is relative to each form. Anchor
+          // inside the form itself rather than reapplying the shell selector.
+          const composer=shell.locator('form:has(button[data-action="chat-send"])')
+          const send=composer.locator('button[data-action="chat-send"]')
+          await requireVisible(page,send,'chat attachment send action missing')
+          const channel=await lifecycleAdmin.from('chat_channels').select('id').eq('event_id','00000000-0000-4000-8000-00000000e2e1').eq('kind','event').single()
+          if(channel.error||!channel.data?.id)throw new Error('test event chat channel missing')
           const caption=`E2E lifecycle chat attachment ${file.name}`
-          await composer.locator('textarea').fill(caption)
+          await composer.locator('textarea').fill(caption,{timeout:10000})
           await composer.locator('input[type="file"]').setInputFiles(file)
           await requireVisible(page,shell.getByText(file.name,{exact:true}),'selected chat attachment did not appear in composer')
           const diagnostics=[]
@@ -914,9 +917,9 @@ try {
             throw new Error(`${file.mimeType} chat attachment did not remain in the isolated scan quarantine`)
           }
           console.log(`PASS ${file.mimeType} chat attachment queued and persisted without releasing media quarantine`)
-        }
-      }finally{await staffChat.context.close()}
-    }catch(error){failures.push(`chat-attachment: ${error instanceof Error?error.message:String(error)}`)}
+        }finally{await staffChat.context.close()}
+      }catch(error){failures.push(`chat-attachment (${file.mimeType}): ${error instanceof Error?error.message:String(error)}`)}
+    }
 
     // Negative permission: Staff must never receive Admin event-management controls.
     const staffDenied=await loginLifecycle('staff',2)
