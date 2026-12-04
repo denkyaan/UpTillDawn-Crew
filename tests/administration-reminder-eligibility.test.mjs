@@ -4,10 +4,10 @@ import {readFileSync} from 'node:fs'
 const page=readFileSync('app/(app)/portals/administration/finance/page.tsx','utf8')
 test('reminder creation validates overdue invoices against credit-adjusted balances',()=>{
  const action=page.slice(page.indexOf('async function createPaymentReminder('),page.indexOf('async function editPaymentReminderDraft('))
- assert.ok(action.includes("invoice.kind!=='sales_invoice'"))
- assert.ok(action.includes("invoice.due_date>=belgianToday()"))
- assert.ok(action.includes('outstanding===null||outstanding<=0.005'))
- assert.ok(action.includes('reminderOutstanding('))
- assert.ok(action.includes("!['approved','issued'].includes(invoice.status)"))
- 
+ const settlement=page.slice(page.indexOf('async function reminderOutstanding('),page.indexOf('function belgianToday('))
+ assert.match(settlement,/loadFinancialSettlement\(supabase,documentId\)/)
+ assert.match(action,/overdueCustomerInvoice\(invoice,today\)/)
+ assert.match(action,/await reminderOutstanding\(/)
+ assert.match(action,/eligiblePaymentReminder\(invoice,today,outstanding\?\?0\)/)
+ assert.ok(action.indexOf('await reminderOutstanding(')<action.indexOf(".from('admin_payment_reminders').insert"))
 })

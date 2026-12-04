@@ -1,5 +1,6 @@
 // Generated from app/(app)/portals/administration/finance/page.tsx by modern/scripts/generate-original-actions.mjs. Do not edit.
 import "server-only"
+import { eligiblePaymentReminder, overdueCustomerInvoice, validReminderRecipient } from "@/lib/administration/payment-reminder-draft";
 import { financialAmountCents, totalFinancialCents, reconcileFinanceInvoice } from "@/lib/administration/finance-reconciliation";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { randomUUID } from "node:crypto";
@@ -339,13 +340,14 @@ export async function createPaymentReminder(formData: FormData) {
     const subject = String(formData.get('subject') ?? '').trim();
     const body = String(formData.get('body') ?? '').trim();
     const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-    if (!uuid.test(documentId) || recipient.length < 3 || recipient.length > 320 || !recipient.includes('@') || subject.length < 1 || subject.length > 200 || body.length < 1 || body.length > 10000)
+    if (!uuid.test(documentId) || !validReminderRecipient(recipient) || subject.length < 1 || subject.length > 200 || body.length < 1 || body.length > 10000)
         redirect('/portals/administration/finance?error=1');
     const { data: invoice, error: invoiceError } = await supabase.from('admin_financial_documents').select('id,kind,status,gross_amount,due_date').eq('id', documentId).maybeSingle();
-    if (invoiceError || !invoice || invoice.kind !== 'sales_invoice' || !['approved', 'issued'].includes(invoice.status) || !invoice.due_date || invoice.due_date >= belgianToday())
+    const today = belgianToday();
+    if (invoiceError || !invoice || !overdueCustomerInvoice(invoice, today))
         redirect('/portals/administration/finance?error=1');
     const outstanding = await reminderOutstanding(supabase as unknown as SupabaseClient, documentId);
-    if (outstanding === null || outstanding <= 0.005)
+    if (!eligiblePaymentReminder(invoice, today, outstanding ?? 0))
         redirect('/portals/administration/finance?error=1');
     const { data: existing, error: lookupError } = await (supabase as unknown as SupabaseClient).from('admin_payment_reminders').select('reminder_number').eq('document_id', documentId).order('reminder_number', { ascending: false }).limit(1);
     if (lookupError)

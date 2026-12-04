@@ -22,3 +22,14 @@ test('real production configuration and exact-SHA gates are still enforced',()=>
   assert.match(deploy,/name: Prevent production rollback to an older validated commit/)
   assert.match(ci,/inputs\[release_sha\]=\$\{VALIDATED_SHA\}/)
 })
+
+test('official hosted migration names do not replace the live format and ACL checks',()=>{
+  const sql=readFileSync('scripts/production-preflight-readonly.sql','utf8')
+  assert.match(sql,/applied\.version=required\.version OR applied\.name=required\.name/)
+  for(const name of ['isolate_automation_cycle_failures','align_planning_and_timesheet_automation','administration_payroll_export_readiness','error_report_ai_attempt_leases'])
+    assert.ok(sql.includes(name))
+  assert.match(sql,/has_function_privilege\('authenticated',[\s\S]*?upt_claim_error_report_ai/)
+  assert.match(sql,/AND NOT has_function_privilege\('anon',to_regprocedure\('public\.upt_claim_error_report_ai/)
+  assert.match(sql,/t\.tgenabled IN \('O','A'\) AND t\.tgtype=21/)
+  assert.doesNotMatch(sql,/INSERT\s+INTO\s+supabase_migrations/i)
+})

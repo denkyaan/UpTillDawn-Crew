@@ -2,6 +2,7 @@
 // settlement, reminder approvals, and signed storage attachments. The QA public
 // worker retains writes=false until explicit acceptance of every action.
 import {financialAmountCents,totalFinancialCents,reconcileFinanceInvoice} from "../../../lib/administration/finance-reconciliation.ts"
+import {eligiblePaymentReminder,overdueCustomerInvoice,validReminderRecipient} from "../../../lib/administration/payment-reminder-draft.ts"
 import {safeUploadName,validateUploadSecurity} from "../../../lib/upload-security.ts"
 import type {NativeAdminActionDb} from "./native-admin-actions.ts"
 import {parseMegaRequest,approvedAdmin,uuid,done,redirect,failure,type MegaDb,type AuthContext} from "./native-mega-helpers.ts"
@@ -134,11 +135,10 @@ function revision(fd:FormData){
 async function remindable(db:MegaDb,id:string){
  const {data,error}=await db.from("admin_financial_documents")
   .select("kind,status,due_date,gross_amount").eq("id",id).maybeSingle()
- if(error||!data||data.kind!=="sales_invoice"||
-  !["approved","issued"].includes(data.status)||
-  !data.due_date||data.due_date>=todayBelgium())throw Error("Not overdue")
+ const today=todayBelgium()
+ if(error||!data||!overdueCustomerInvoice(data,today))throw Error("Not overdue")
  const amount=await outstanding(db,id)
- if(amount===null||amount<=0.005)throw Error("No unpaid balance")
+ if(!eligiblePaymentReminder(data,today,amount??0))throw Error("No unpaid balance")
 }
 export async function finalFinanceResponse(
  req:Request,db:NativeAdminActionDb,selected:FinalFinanceActionId
@@ -258,7 +258,7 @@ export async function finalFinanceResponse(
    case "createPaymentReminder":{
     const doc=uuid(fd.get("document_id")),recipient=str(fd,"recipient_email")
     const subject=str(fd,"subject"),body=str(fd,"body")
-    if(recipient.length<3||recipient.length>320||!recipient.includes("@")||
+    if(!validReminderRecipient(recipient)||
       !subject||subject.length>200||!body||body.length>10000)return error()
     await remindable(client,doc)
     const {data,error:lookupError}=await client.from("admin_payment_reminders")

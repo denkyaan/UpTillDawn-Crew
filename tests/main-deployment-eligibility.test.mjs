@@ -72,3 +72,23 @@ fi
   assert.equal(actual,expected+(scenario.auditOnly?'\npublished_standalone_audit_only=true':scenario.standalone?'\nstandalone_eligible=true':'')+(scenario.publishedAudit?'\npublished_standalone_audit=true':''))
  }finally{rmSync(dir,{recursive:true,force:true})}
 })
+
+test('one-time transition jobs no longer appear in CI, but canonical publication remains in Deploy main',()=>{
+ const ci=readFileSync(new URL('../.github/workflows/fast-change-validation.yml',import.meta.url),'utf8')
+ const deploy=readFileSync(new URL('../.github/workflows/deploy-main.yml',import.meta.url),'utf8')
+ assert.doesNotMatch(ci,/^  (retire-temporary-main|publish-standalone-main):/m)
+ assert.match(deploy,/^  publish-standalone-main:/m)
+ assert.match(deploy,/published-main-smoke\.mjs/)
+})
+
+test('CI and Deploy show the real Main job names without changing workflow links',()=>{
+ const ci=readFileSync(new URL('../.github/workflows/fast-change-validation.yml',import.meta.url),'utf8')
+ const deploy=readFileSync(new URL('../.github/workflows/deploy-main.yml',import.meta.url),'utf8')
+ assert.match(ci,/^name: CI main$/m)
+ assert.match(ci,/^  fast:\n    name: Snelle Main-controle$/m)
+ assert.match(ci,/^  phase-two-three-local-acceptance:\n    name: Uitgebreide Main-eindtest$/m)
+ assert.match(deploy,/^name: Deploy main$/m)
+ assert.match(deploy,/^    workflows: \["CI main"\]$/m)
+ assert.match(deploy,/^  publish-standalone-main:\n    name: Publiceer Main$/m)
+ assert.match(deploy,/^  qa-published-standalone-main:\n    name: Controleer Main met testaccounts$/m)
+})

@@ -81,15 +81,16 @@ test('event document UI is integrated in Events without a new navigation tab', a
 })
 
 test('critical documents are stored per user offline and cleared on logout', async () => {
-  const [snapshot,sync,offline,sw]=await Promise.all([
+  const [snapshot,sync,offline,sw,collector]=await Promise.all([
     readFile(new URL('../lib/crew-offline-snapshot.ts',import.meta.url),'utf8'),
     readFile(new URL('../components/crew/global-offline-content-sync.tsx',import.meta.url),'utf8'),
     readFile(new URL('../public/offline-content.js',import.meta.url),'utf8'),
     readFile(new URL('../public/sw.js',import.meta.url),'utf8'),
+    readFile(new URL('../lib/offline-critical-documents.ts',import.meta.url),'utf8'),
   ])
   assert.match(snapshot,/OfflineDocument/)
   assert.match(snapshot,/indexedDB\.open\('uptilldawn-offline-content',2\)/)
-  assert.match(sync,/key:userId\+'\:'\+row\.id/)
+  assert.match(collector,/key:userId\+":"\+row\.id/)
   assert.match(snapshot,/tx=content\.transaction\(\['content','documents'\],'readwrite'\)/)
   assert.match(sync,/event_documents/)
   assert.match(sync,/offline_critical/)

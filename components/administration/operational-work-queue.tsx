@@ -49,18 +49,20 @@ async function saveCase(form:FormData){
  }
  revalidatePath('/portals/administration/modules/'+kind)
 }
-export default async function OperationalWorkQueue({kind,locale,events,page=1,statusFilter='all'}:{kind:Kind;locale:SupportedUiLocale;events:{id:string;name:string}[];page?:number;statusFilter?:string}){
+export default async function OperationalWorkQueue({kind,locale,events,page=1,statusFilter='all',caseId}:{kind:Kind;locale:SupportedUiLocale;events:{id:string;name:string}[];page?:number;statusFilter?:string;caseId?:string}){
  const access=await administrationAccess()
  if(!access.ok)return null
  const t=copy[locale]
  const knownStatuses=['open','submitted','approved','rejected','completed','cancelled'] as const
- const status=knownStatuses.some(value=>value===statusFilter)?statusFilter:'all'
- const currentPage=Number.isSafeInteger(page)&&page>=1&&page<=10000?page:1
+ const focus=typeof caseId==='string'&&/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(caseId)?caseId:null
+ const status=!focus&&knownStatuses.some(value=>value===statusFilter)?statusFilter:'all'
+ const currentPage=!focus&&Number.isSafeInteger(page)&&page>=1&&page<=10000?page:1
  const pageSize=50
  const offset=(currentPage-1)*pageSize
  let query=(access.db as unknown as SupabaseClient).from('admin_operational_obligations')
   .select('id,title,details,due_at,status,review_note,created_by,updated_at',{count:'exact'}).eq('kind',kind)
- if(status!=='all')query=query.eq('status',status)
+ if(focus)query=query.eq('id',focus)
+ else if(status!=='all')query=query.eq('status',status)
  const {data,error,count}=await query.order('due_at',{ascending:true})
   .order('id',{ascending:true}).range(offset,offset+pageSize-1)
  const pageHref=(target:number,filter=status)=>'/portals/administration/modules/'+kind+'?'+new URLSearchParams({page:String(target),...(filter==='all'?{}:{status:filter})}).toString()
@@ -72,7 +74,7 @@ export default async function OperationalWorkQueue({kind,locale,events,page=1,st
    <label className="grid gap-1 text-sm">{t.details}<textarea name="details" maxLength={4000} className="rounded-lg border bg-background p-2"/></label>
    <button className="rounded-lg bg-violet-600 px-4 py-2 font-semibold text-white">{t.create}</button>
   </form>
-  <nav aria-label={t.filter} className="flex flex-wrap gap-2">{(['all',...knownStatuses] as const).map(value=><Link key={value} href={pageHref(1,value)} aria-current={status===value?'page':undefined} className={'rounded-lg border px-3 py-2 text-xs '+(status===value?'border-violet-500 font-semibold':'')}>{value==='all'?t.all:t[value]}</Link>)}</nav>
+  <nav aria-label={t.filter} className="flex flex-wrap gap-2">{(['all',...knownStatuses] as const).map(value=><Link key={value} href={pageHref(1,value)} aria-current={!focus&&status===value?'page':undefined} className={'rounded-lg border px-3 py-2 text-xs '+(status===value?'border-violet-500 font-semibold':'')}>{value==='all'?t.all:t[value]}</Link>)}</nav>
   {error?<p role="alert">{t.error}</p>:!data?.length?<p className="text-sm">{t.empty}</p>:<div className="space-y-3">{data.map(row=><article key={row.id} className="rounded-xl border p-3"><div className="flex justify-between gap-2"><strong>{row.title}</strong><span className="text-sm">{t[row.status as keyof typeof t]??row.status}</span></div><p className="mt-1 whitespace-pre-wrap text-sm">{row.details}</p><p className="mt-1 text-xs text-muted-foreground">{new Date(row.due_at).toLocaleDateString(locale,{timeZone:'Europe/Brussels'})}</p>{row.review_note&&<p className="mt-2 text-sm">{row.review_note}</p>}
    {['open','rejected'].includes(row.status)&&<details className="mt-3"><summary className="cursor-pointer text-sm text-violet-400">{t.edit}</summary><form action={saveCase} className="mt-2 grid gap-2"><input type="hidden" name="id" value={row.id}/><input type="hidden" name="kind" value={kind}/><input type="hidden" name="status" value={row.status}/><input type="hidden" name="updated_at" value={row.updated_at}/><label className="grid gap-1 text-sm">{t.name}<input required name="title" minLength={3} maxLength={180} defaultValue={row.title} className="rounded-lg border bg-background p-2"/></label><label className="grid gap-1 text-sm">{t.deadline}<input required type="date" name="deadline" defaultValue={new Intl.DateTimeFormat('en-CA',{timeZone:'Europe/Brussels',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date(row.due_at))} className="rounded-lg border bg-background p-2"/></label><label className="grid gap-1 text-sm">{t.details}<textarea name="details" maxLength={4000} defaultValue={row.details} className="rounded-lg border bg-background p-2"/></label><button name="action" value="edit" className="rounded-lg border px-3 py-2 text-sm">{t.save}</button></form></details>}
    <form action={saveCase} className="mt-3 flex flex-wrap gap-2"><input type="hidden" name="id" value={row.id}/><input type="hidden" name="kind" value={kind}/><input type="hidden" name="status" value={row.status}/><input type="hidden" name="updated_at" value={row.updated_at}/>

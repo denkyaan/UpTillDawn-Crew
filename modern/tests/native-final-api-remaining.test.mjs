@@ -177,7 +177,7 @@ test("native error report uses source schema and fails closed before SQL when no
   calls.push(name)
   if(name==="upt_is_approved")return {data:true,error:null}
   if(name==="upt_report_client_error")return {data:{id,deduplicated:true},error:null}
-  if(name==="upt_start_error_report_ai")return {data:false,error:null}
+  if(name==="upt_claim_error_report_ai")return {data:null,error:null}
   throw Error("unexpected "+name)
  }}
  const tasks=[]
@@ -190,7 +190,7 @@ test("native error report uses source schema and fails closed before SQL when no
  assert.equal(accepted.status,202)
  assert.equal((await accepted.json()).deduplicated,true)
  await Promise.all(tasks)
- assert.deepEqual(calls,["upt_is_approved","upt_report_client_error","upt_start_error_report_ai"])
+ assert.deepEqual(calls,["upt_is_approved","upt_report_client_error","upt_claim_error_report_ai"])
 })
 test("local briefing media uses original MIME contract and rejects unsafe Office content",async()=>{
  const regular=new FormData()

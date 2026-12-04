@@ -1,3 +1,5 @@
+import { ResponsibleNotificationFocus } from '@/components/responsible/responsible-notification-focus'
+import { findResponsibleNotificationTarget, notificationTargetId, responsibleNotificationUnavailable } from '@/lib/responsible-notification-target'
 import { createClient } from '@/lib/supabase/crew-server'
 import { IncidentForm } from '@/components/crew/incident-form'
 import { IncidentControls } from '@/components/crew/incident-controls'
@@ -13,7 +15,7 @@ function isVideo(path:string|null){
   return Boolean(path&&/\.(mp4|webm|mov)(?:$|\?)/i.test(path))
 }
 
-export default async function Page({searchParams}:{searchParams?:Promise<{event?:string;workplace?:string;user?:string;focus?:string}>}){
+export default async function Page({searchParams}:{searchParams?:Promise<{event?:string;workplace?:string;user?:string;focus?:string;incident?:string}>}){
   const params=searchParams?await searchParams:{}
   const locale=await requestUiLocale()
   const s=await createClient()
@@ -63,10 +65,17 @@ export default async function Page({searchParams}:{searchParams?:Promise<{event?
     if(isResponsible)return Boolean(incident.workplace_id&&responsiblePairs.has(`${incident.event_id}:${incident.workplace_id}`))
     return incident.reporter_id===user.id||incident.user_id===user.id
   })
+  const scopedFocus=(i:typeof visibleIncidents[number])=>Boolean(
+    (params.event&&i.event_id===params.event)||(params.workplace&&i.workplace_id===params.workplace)
+    ||(params.user&&(i.reporter_id===params.user||i.user_id===params.user)))
+  const requestedIncident=notificationTargetId(params.incident)
+  const exactIncident=findResponsibleNotificationTarget(visibleIncidents,requestedIncident,params,i=>i)
+  const incidentAnchor=!error&&exactIncident?'incident-'+exactIncident.id:null
   visibleIncidents=[...visibleIncidents].sort((a,b)=>{
     const score=(incident:typeof visibleIncidents[number])=>Number(Boolean(params.event&&incident.event_id===params.event))*4+Number(Boolean(params.workplace&&incident.workplace_id===params.workplace))*2+Number(Boolean(params.user&&(incident.reporter_id===params.user||incident.user_id===params.user)))
-    return score(b)-score(a)||Date.parse(b.created_at)-Date.parse(a.created_at)
+    return (Number(b===exactIncident)-Number(a===exactIncident))||score(b)-score(a)||Date.parse(b.created_at)-Date.parse(a.created_at)
   })
+  const legacyAnchor=!requestedIncident?visibleIncidents.find(scopedFocus)?.id:undefined
   const activeShift=activeShifts.find(shift=>shift.id===currentContext?.shift_id)||activeShifts[0]
   const contextMap=new Map(activeShifts.map(shift=>[
     `${shift.event_id}:${shift.workplace_id}`,
@@ -120,11 +129,16 @@ export default async function Page({searchParams}:{searchParams?:Promise<{event?
     />}
 
     <h2 className="text-xl font-bold">{manager?'Open help oproepen':'Mijn help oproepen'}</h2>
+    {incidentAnchor&&<ResponsibleNotificationFocus anchor={incidentAnchor}/>}
+    {!error&&params.incident!==undefined&&!incidentAnchor&&<p role="status" className="rounded-xl border p-3 text-sm text-muted-foreground">{responsibleNotificationUnavailable[locale]}</p>}
     {error
       ? <p>Meldingen konden niet worden geladen.</p>
       : !visibleIncidents.length
         ? <p className="text-muted-foreground">Geen help oproepen.</p>
-        : visibleIncidents.map(i=>{const focused=Boolean((params.event&&i.event_id===params.event)||(params.workplace&&i.workplace_id===params.workplace)||(params.user&&(i.reporter_id===params.user||i.user_id===params.user)));return <article id={focused?'help-focus':undefined} key={i.id} className={'rounded-xl border p-4 '+(focused?'border-violet-500/70 ring-1 ring-violet-500/20':'')}>
+        : visibleIncidents.map(i=>{
+          const focused=requestedIncident?i===exactIncident:scopedFocus(i)
+          const id=i.id===legacyAnchor?'help-focus':'incident-'+i.id
+          return <article id={id} tabIndex={i===exactIncident?-1:undefined} key={i.id} className={'scroll-mt-24 rounded-xl border p-4 '+(focused?'border-violet-500/70 ring-1 ring-violet-500/20':'')}>
             <div className="flex items-start justify-between gap-3">
               <p className="whitespace-pre-wrap">{i.message}</p>
               <div className="flex flex-wrap justify-end gap-2">

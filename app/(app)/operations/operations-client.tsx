@@ -7,7 +7,9 @@ import { enqueue } from '@/lib/crew-queue'
 import { saveOperationsSnapshot } from '@/lib/crew-offline-snapshot'
 import { nlStatus } from '@/lib/ui-nl'
 import type { Tables,Database } from '@/types/crew-database'
+import {addDriverFix,driverDistanceKm,measuredDriverKm,startDriverMileage,type DriverMileage} from '@/lib/operations/driver-mileage'
 import { lateMinutes, noShowGraceMinutes } from '@/lib/no-show-policy'
+import {findOperationalAlertApproval,operationalAlertFollowup,operationalAlertPhase} from '@/lib/operations-alert-followup'
 import {activeUiLocale,LANGUAGE_APPLIED_EVENT,type SupportedUiLocale} from '@/lib/locale-preferences'
 type Summary=Database['public']['Functions']['upt_work_session_time_summary']['Returns'][number]
 type CrewMember={id:string;full_name:string|null;phone_number:string|null;profile_photo_url:string|null}
@@ -21,6 +23,8 @@ type Props={userId:string;shifts:Tables<'shifts'>[];events:Tables<'events'>[];wo
 export default function OperationsClient(p:Props){
  const router=useRouter();const [busy,setBusy]=useState(false),[msg,setMsg]=useState(''),[rejectionReasons,setRejectionReasons]=useState<Record<string,string>>({}),[alertNow,setAlertNow]=useState(0)
  const s=useMemo(()=>createClient(),[])
+ const [followupLocale,setFollowupLocale]=useState<SupportedUiLocale>('nl')
+ useEffect(()=>{const apply=()=>setFollowupLocale(activeUiLocale());apply();window.addEventListener(LANGUAGE_APPLIED_EVENT,apply);return()=>window.removeEventListener(LANGUAGE_APPLIED_EVENT,apply)},[])
  useEffect(()=>{const first=window.setTimeout(()=>setAlertNow(Date.now()),0);return()=>window.clearTimeout(first)},[])
  useEffect(()=>{
   const refresh=()=>{if(navigator.onLine)router.refresh()}
@@ -100,16 +104,16 @@ export default function OperationsClient(p:Props){
  </article>})}</section>}
  {p.manager&&sortedAlerts.length>0&&<section className="space-y-3 rounded-2xl border border-amber-500/40 bg-amber-500/5 p-4" role="alert">
   <div className="flex flex-wrap items-center justify-between gap-2"><div><h2 className="text-xl font-bold">Operationele waarschuwingen</h2><p className="text-sm text-muted-foreground">Live bezetting · start/stop-controle · pauzecontrole · no-show vanaf {noShowGraceMinutes()} min</p></div><span className="rounded-full border px-3 py-1 text-xs font-bold">{sortedAlerts.length} OPEN</span></div>
-  {sortedAlerts.map(alert=><OperationalAlertCard key={alert.id} alert={alert} workplaces={p.workplaces} crewDirectory={p.crewDirectory} alertNow={alertNow} focused={alert.user_id===p.focusUserId||alert.workplace_id===p.focusWorkplaceId||alert.kind===p.focusKind}/>)}
+  {sortedAlerts.map(alert=><OperationalAlertCard key={alert.id} alert={alert} workplaces={p.workplaces} crewDirectory={p.crewDirectory} alertNow={alertNow} locale={followupLocale} approvalId={findOperationalAlertApproval(alert,approvals)?.id??null} focused={alert.user_id===p.focusUserId||alert.workplace_id===p.focusWorkplaceId||alert.kind===p.focusKind}/>)}
  </section>}
  {p.manager&&Boolean(p.driverDashboard?.length)&&<DriverBackstageDashboard rows={p.driverDashboard||[]}/>} 
  {p.manager&&<section className="space-y-3 rounded-2xl border p-4"><div className="flex items-center justify-between gap-3"><h2 className="text-xl font-bold">Actuele personeelstatus</h2><span className="text-sm text-muted-foreground">{p.liveSessions.length} actief</span></div>{!p.liveSessions.length&&<p className="text-muted-foreground">Momenteel is er geen zichtbaar personeel aan het werk.</p>}{p.liveSessions.map(ws=>{const crew=p.crewDirectory.find(m=>m.id===ws.user_id);const onBreak=p.liveBreaks.some(b=>b.work_session_id===ws.session_id&&!b.ended_at);return <article key={ws.session_id} className="rounded-xl border p-4"><div className="flex items-start justify-between gap-3"><div><p className="font-bold">{crew?.full_name||'Personeelslid'}</p><p className="text-sm text-muted-foreground">{ws.workplace_name||'Werkplek'} · gestart {new Date(ws.started_at).toLocaleTimeString('nl-BE',{hour:'2-digit',minute:'2-digit'})}</p>{crew?.phone_number&&<a className="text-sm underline" href={`tel:${crew.phone_number}`}>{crew.phone_number}</a>}</div><span className={`rounded-full px-3 py-1 text-xs font-bold ${onBreak?'bg-amber-500/20 text-amber-300':'bg-emerald-500/20 text-emerald-300'}`}>{onBreak?'PAUZE':'AAN HET WERK'}</span></div></article>})}</section>}
- {p.manager&&<section id="operations-approvals" className="space-y-3"><h2 className="text-xl font-bold">Goedkeuringen</h2>{!approvals.length&&<p className="rounded-xl border p-4 text-muted-foreground">Geen openstaande aanvragen.</p>}{approvals.map(request=>{const crew=p.crewDirectory.find(member=>member.id===request.user_id);const focused=request.user_id===p.focusUserId||request.workplace_id===p.focusWorkplaceId;return <article data-focus-match={focused?'true':'false'} key={request.id} className={'space-y-3 rounded-xl border p-4 '+(focused?'border-violet-500/70 ring-1 ring-violet-500/20':'')}><div><p className="font-bold">{request.kind==='in'?'Starturen':'Stopuren'} · {crew?.full_name||'Personeelslid'}</p><p className="text-sm text-muted-foreground">{p.workplaces.find(w=>w.id===request.workplace_id)?.name||'Werkplek'} · aangevraagd {new Date(request.requested_at).toLocaleString('nl-BE')}</p>{request.remote&&<span className="mt-2 inline-block rounded-full border px-2 py-1 text-xs font-bold">REMOTE</span>}{request.kind==='in'&&request.early_reason&&<p className="mt-2 rounded-lg border border-amber-500/40 p-3 text-sm">Reden vroegstart: {request.early_reason}</p>}</div><input value={rejectionReasons[request.id]||''} onChange={event=>setRejectionReasons(current=>({...current,[request.id]:event.target.value}))} maxLength={500} placeholder="Reden bij afwijzing (verplicht)" className="w-full rounded-lg border bg-background p-3"/><div className="flex flex-wrap gap-3"><button data-action={`${request.kind}-approve`} disabled={busy} className="rounded-lg bg-violet-600 p-3 font-bold text-white" onClick={()=>run(()=>decide(request.kind,request.id,true))}>GOEDKEUREN</button><button disabled={busy||!(rejectionReasons[request.id]||'').trim()} className="rounded-lg border p-3 font-bold disabled:opacity-50" onClick={()=>run(()=>decide(request.kind,request.id,false))}>AFWIJZEN</button></div></article>})}</section>}
+ {p.manager&&<section id="operations-approvals" className="space-y-3"><h2 className="text-xl font-bold">Goedkeuringen</h2>{!approvals.length&&<p className="rounded-xl border p-4 text-muted-foreground">Geen openstaande aanvragen.</p>}{approvals.map(request=>{const crew=p.crewDirectory.find(member=>member.id===request.user_id);const focused=request.user_id===p.focusUserId||request.workplace_id===p.focusWorkplaceId;return <article id={'operations-approval-'+request.id} data-focus-match={focused?'true':'false'} key={request.id} className={'space-y-3 rounded-xl border p-4 '+(focused?'border-violet-500/70 ring-1 ring-violet-500/20':'')}><div><p className="font-bold">{request.kind==='in'?'Starturen':'Stopuren'} · {crew?.full_name||'Personeelslid'}</p><p className="text-sm text-muted-foreground">{p.workplaces.find(w=>w.id===request.workplace_id)?.name||'Werkplek'} · aangevraagd {new Date(request.requested_at).toLocaleString('nl-BE')}</p>{request.remote&&<span className="mt-2 inline-block rounded-full border px-2 py-1 text-xs font-bold">REMOTE</span>}{request.kind==='in'&&request.early_reason&&<p className="mt-2 rounded-lg border border-amber-500/40 p-3 text-sm">Reden vroegstart: {request.early_reason}</p>}</div><input value={rejectionReasons[request.id]||''} onChange={event=>setRejectionReasons(current=>({...current,[request.id]:event.target.value}))} maxLength={500} placeholder="Reden bij afwijzing (verplicht)" className="w-full rounded-lg border bg-background p-3"/><div className="flex flex-wrap gap-3"><button data-action={`${request.kind}-approve`} disabled={busy} className="rounded-lg bg-violet-600 p-3 font-bold text-white" onClick={()=>run(()=>decide(request.kind,request.id,true))}>GOEDKEUREN</button><button disabled={busy||!(rejectionReasons[request.id]||'').trim()} className="rounded-lg border p-3 font-bold disabled:opacity-50" onClick={()=>run(()=>decide(request.kind,request.id,false))}>AFWIJZEN</button></div></article>})}</section>}
  {p.isAdmin&&<section className="space-y-3"><h2 className="text-xl font-bold">Tijdcorrectie — vroegstartcontrole</h2>{!p.timeReviews.length&&<p className="rounded-xl border p-4 text-muted-foreground">Geen vroegstarts te controleren.</p>}{p.timeReviews.map(review=><EarlyReviewControls key={review.id} review={review} name={p.crewDirectory.find(member=>member.id===review.user_id)?.full_name||'Personeelslid'}/>)}</section>}
  </main>
 }
 
-function OperationalAlertCard({alert,workplaces,crewDirectory,alertNow,focused=false}:{alert:OperationalAlert;workplaces:Tables<'workplaces'>[];crewDirectory:CrewMember[];alertNow:number;focused?:boolean}){
+function OperationalAlertCard({alert,workplaces,crewDirectory,alertNow,locale,approvalId,focused=false}:{alert:OperationalAlert;workplaces:Tables<'workplaces'>[];crewDirectory:CrewMember[];alertNow:number;locale:SupportedUiLocale;approvalId:string|null;focused?:boolean}){
  const workplace=workplaces.find(item=>item.id===alert.workplace_id)
  if(alert.kind==='understaffed')return <article data-focus-match={focused?'true':'false'} className={'rounded-xl border border-amber-500/50 bg-amber-500/5 p-4 '+(focused?'ring-1 ring-violet-500/40':'')}><div className="flex flex-wrap items-start justify-between gap-3"><div><p className="font-bold">{workplace?.name||'Werkplek'}</p><p className="text-sm text-muted-foreground">Actieve bezetting: {alert.active_staff??0}/{alert.minimum_staff??0} · minimum niet gehaald</p></div><span className="rounded-full bg-amber-500/20 px-3 py-1 text-xs font-black text-amber-600">ONDERBEZET</span></div></article>
 
@@ -130,17 +134,21 @@ function OperationalAlertCard({alert,workplaces,crewDirectory,alertNow,focused=f
  }
 
  const crew=crewDirectory.find(member=>member.id===alert.user_id)
+ const phase=operationalAlertPhase(alert.kind)
+ const followup=phase?operationalAlertFollowup(locale,phase,Boolean(approvalId)):null
+ const next=followup&&<p className="mt-2 text-sm text-muted-foreground">{followup.detail}{approvalId&&<> <a href={'#operations-approval-'+approvalId} className="font-semibold text-violet-400 underline">{followup.open}</a></>}</p>
+
  if(alert.kind==='shift-overrun'||alert.kind==='missing-checkout'||alert.kind==='long-break'){
   const severe=alert.kind==='missing-checkout'
   const label=alert.kind==='shift-overrun'?'UITLOOP':alert.kind==='missing-checkout'?'STOPUREN ONTBREKEN':'LANGE PAUZE'
   const detail=alert.kind==='long-break'
    ? `Pauze gebruikt: ${alert.observed_minutes??0} min · waarschuwingsgrens ${alert.threshold_minutes??70} min`
-   : `Geplande eindtijd ${new Date(alert.planned_end).toLocaleTimeString('nl-BE',{hour:'2-digit',minute:'2-digit'})} · ${alert.observed_minutes??0} min voorbij zonder stopaanvraag`
-  return <article data-focus-match={focused?'true':'false'} className={`rounded-xl border p-4 ${severe?'border-red-500/50 bg-red-500/5':'border-amber-500/50 bg-amber-500/5'} ${focused?'ring-1 ring-violet-500/40':''}`}><div className="flex flex-wrap items-start justify-between gap-3"><div><p className="font-bold">{crew?.full_name||'Personeelslid'} · {workplace?.name||'Werkplek'}</p><p className="text-sm text-muted-foreground">{detail}</p>{crew?.phone_number&&<a className="text-sm underline" href={`tel:${crew.phone_number}`}>{crew.phone_number}</a>}</div><span className={`rounded-full px-3 py-1 text-xs font-black ${severe?'bg-red-500/20 text-red-600':'bg-amber-500/20 text-amber-600'}`}>{label}</span></div></article>
+   : `Geplande eindtijd ${new Date(alert.planned_end).toLocaleTimeString('nl-BE',{hour:'2-digit',minute:'2-digit'})} · ${alert.observed_minutes??0} min voorbij${approvalId?'':' zonder stopaanvraag'}`
+  return <article data-focus-match={focused?'true':'false'} className={`rounded-xl border p-4 ${severe?'border-red-500/50 bg-red-500/5':'border-amber-500/50 bg-amber-500/5'} ${focused?'ring-1 ring-violet-500/40':''}`}><div className="flex flex-wrap items-start justify-between gap-3"><div><p className="font-bold">{crew?.full_name||'Personeelslid'} · {workplace?.name||'Werkplek'}</p><p className="text-sm text-muted-foreground">{detail}</p>{next}{crew?.phone_number&&<a className="text-sm underline" href={`tel:${crew.phone_number}`}>{crew.phone_number}</a>}</div><span className={`rounded-full px-3 py-1 text-xs font-black ${severe?'bg-red-500/20 text-red-600':'bg-amber-500/20 text-amber-600'}`}>{label}</span></div></article>
  }
 
  const minutes=lateMinutes({shiftStartsAt:new Date(alert.planned_start).getTime(),checkedInAt:null,excused:false},alertNow)
- return <article data-focus-match={focused?'true':'false'} className={`rounded-xl border p-4 ${alert.kind==='no-show'?'border-red-500/50 bg-red-500/5':'border-amber-500/40'} ${focused?'ring-1 ring-violet-500/40':''}`}><div className="flex flex-wrap items-start justify-between gap-3"><div><p className="font-bold">{crew?.full_name||'Personeelslid'} · {workplace?.name||'Werkplek'}</p><p className="text-sm text-muted-foreground">Gepland {new Date(alert.planned_start).toLocaleTimeString('nl-BE',{hour:'2-digit',minute:'2-digit'})} · {minutes} min zonder goedgekeurde start</p>{crew?.phone_number&&<a className="text-sm underline" href={`tel:${crew.phone_number}`}>{crew.phone_number}</a>}</div><span className={`rounded-full px-3 py-1 text-xs font-black ${alert.kind==='no-show'?'bg-red-500/20 text-red-600':'bg-amber-500/20 text-amber-600'}`}>{alert.kind==='no-show'?'NO-SHOW':'TE LAAT'}</span></div></article>
+ return <article data-focus-match={focused?'true':'false'} className={`rounded-xl border p-4 ${alert.kind==='no-show'?'border-red-500/50 bg-red-500/5':'border-amber-500/40'} ${focused?'ring-1 ring-violet-500/40':''}`}><div className="flex flex-wrap items-start justify-between gap-3"><div><p className="font-bold">{crew?.full_name||'Personeelslid'} · {workplace?.name||'Werkplek'}</p><p className="text-sm text-muted-foreground">Gepland {new Date(alert.planned_start).toLocaleTimeString('nl-BE',{hour:'2-digit',minute:'2-digit'})} · {minutes} min zonder goedgekeurde start</p>{next}{crew?.phone_number&&<a className="text-sm underline" href={`tel:${crew.phone_number}`}>{crew.phone_number}</a>}</div><span className={`rounded-full px-3 py-1 text-xs font-black ${alert.kind==='no-show'?'bg-red-500/20 text-red-600':'bg-amber-500/20 text-amber-600'}`}>{alert.kind==='no-show'?'NO-SHOW':'TE LAAT'}</span></div></article>
 }
 
 function EarlyReviewControls({review,name}:{review:Tables<'time_review_requests'>;name:string}){
@@ -205,49 +213,62 @@ function DriverBackstageDashboard({rows}:{rows:DriverDashboard[]}){
 function DriverControls({s,busy,run,activeSessionId,activeDriving,summary,tasks,eventPoint}:{s:ReturnType<typeof createClient>;busy:boolean;run:(fn:()=>Promise<void>)=>Promise<void>;activeSessionId:string;activeDriving:DriverSession|null;summary:DriverSummary|null;tasks:DriverTask[];eventPoint:{latitude:number;longitude:number}|null}){
  const [l,setL]=useState<SupportedUiLocale>("nl")
  const [taskId,setTaskId]=useState(activeDriving?.task_id||tasks.find(t=>t.status!=="completed")?.task_id||"")
- const [trackedKm,setTrackedKm]=useState(0),[nearEvent,setNearEvent]=useState(false)
- const last=useRef<{lat:number;lon:number}|null>(null)
+ const [measured,setMeasured]=useState<{rideId:string; km:number|undefined}|null>(null)
+ const [nearEvent,setNearEvent]=useState<{rideId:string; value:boolean}|null>(null)
+ const tracking=useRef<DriverMileage|null>(null)
+ const rideId=activeDriving?.id
+ const latitude=eventPoint?.latitude,longitude=eventPoint?.longitude
  const selected=tasks.find(task=>task.task_id===taskId)
  const tx=(nl:string,en:string,fr:string,de:string)=>({nl,en,fr,de}[l])
  useEffect(()=>{const fn=()=>setL(activeUiLocale());fn();addEventListener(LANGUAGE_APPLIED_EVENT,fn);return()=>removeEventListener(LANGUAGE_APPLIED_EVENT,fn)},[])
+ const fix=(pos:GeolocationPosition)=>({latitude:pos.coords.latitude,longitude:pos.coords.longitude,accuracy:pos.coords.accuracy,timestamp:pos.timestamp})
  useEffect(()=>{
-  if(!activeDriving||!navigator.geolocation)return
+  if(!rideId||!navigator.geolocation)return
+  const stopTracking=()=>{
+   const current=tracking.current
+   if(current?.rideId!==rideId)return
+   tracking.current={...current,complete:false}
+   setMeasured({rideId,km:undefined})
+  }
+  let enabled=true
   const id=navigator.geolocation.watchPosition(pos=>{
-   const next={lat:pos.coords.latitude,lon:pos.coords.longitude},prev=last.current
-   if(prev&&pos.coords.accuracy<=100){
-    const r=6371,dLat=(next.lat-prev.lat)*Math.PI/180,dLon=(next.lon-prev.lon)*Math.PI/180
-    const a=Math.sin(dLat/2)**2+Math.cos(prev.lat*Math.PI/180)*Math.cos(next.lat*Math.PI/180)*Math.sin(dLon/2)**2
-    const km=2*r*Math.asin(Math.sqrt(a))
-    if(km<2)setTrackedKm(v=>v+km)
+   if(!enabled)return
+   const next=fix(pos),current=tracking.current
+   if(current?.rideId===rideId){
+    tracking.current=addDriverFix(current,next)
+    setMeasured({rideId,km:measuredDriverKm(tracking.current,rideId)})
    }
-   if(eventPoint){const dLat=(next.lat-eventPoint.latitude)*Math.PI/180,dLon=(next.lon-eventPoint.longitude)*Math.PI/180;const a=Math.sin(dLat/2)**2+Math.cos(next.lat*Math.PI/180)*Math.cos(eventPoint.latitude*Math.PI/180)*Math.sin(dLon/2)**2;setNearEvent(2*6371*Math.asin(Math.sqrt(a))<=0.1)}
-   last.current=next
-  },()=>{}, {enableHighAccuracy:true,maximumAge:5000,timeout:15000})
-  return()=>navigator.geolocation.clearWatch(id)
- },[activeDriving,eventPoint])
+   if(latitude!==undefined&&longitude!==undefined){
+    setNearEvent({rideId,value:driverDistanceKm(next,{latitude,longitude})<=0.1})
+   }
+  },()=>{if(enabled)stopTracking()}, {enableHighAccuracy:true,maximumAge:5000,timeout:15000})
+  return()=>{enabled=false;navigator.geolocation.clearWatch(id)}
+ },[rideId,latitude,longitude])
  const locate=()=>new Promise<GeolocationPosition>((resolve,reject)=>navigator.geolocation.getCurrentPosition(resolve,reject,{enableHighAccuracy:true,timeout:12000,maximumAge:0}))
  async function setStatus(status:string,eta?:string){if(!selected)return;const {error}=await s.rpc("upt_driver_set_trip_status",{p_task:selected.task_id,p_status:status,p_eta:eta});if(error)throw error}
  async function startDriving(){
   if(!selected)return
   const pos=await locate()
-  const {error}=await s.rpc("upt_start_driving",{p_work_session:activeSessionId,p_task:selected.task_id,p_latitude:pos.coords.latitude,p_longitude:pos.coords.longitude,p_expected_km:selected.expected_km??undefined})
+  const {data:startedRideId,error}=await s.rpc("upt_start_driving",{p_work_session:activeSessionId,p_task:selected.task_id,p_latitude:pos.coords.latitude,p_longitude:pos.coords.longitude,p_expected_km:selected.expected_km??undefined})
   if(error)throw error
+  if(startedRideId)tracking.current=startDriverMileage(startedRideId,fix(pos))
   await setStatus("driving")
  }
  async function stopDriving(){
   if(!activeDriving)return
   const pos=await locate()
-  const fallback=(activeDriving.expected_km||selected?.expected_km||0)*2
-  const actual=trackedKm>0.1?Math.round(trackedKm*100)/100:fallback||undefined
+  const current=tracking.current
+  const actual=current?.rideId===activeDriving.id?measuredDriverKm(addDriverFix(current,fix(pos)),activeDriving.id):undefined
   const {error}=await s.rpc("upt_stop_driving",{p_driver_session:activeDriving.id,p_latitude:pos.coords.latitude,p_longitude:pos.coords.longitude,p_actual_km:actual})
   if(error)throw error
+  tracking.current=null
   if(selected)await setStatus("completed")
  }
  async function returning(){if(selected)await setStatus("returning")}
  return <div className="space-y-3 rounded-xl border border-violet-500/50 bg-violet-500/5 p-4">
   <div><p className="font-black">DRIVER</p><p className="text-sm text-muted-foreground">{activeDriving?tx("Rijtijd actief · eventtijd staat automatisch stil.","Driving time active · event time is automatically paused.","Temps de conduite actif · le temps événement est automatiquement suspendu.","Fahrzeit aktiv · Eventzeit wird automatisch pausiert."):tx("Eventtijd actief.","Event time active.","Temps événement actif.","Eventzeit aktiv.")}</p></div>
-  {summary&&<div className="grid grid-cols-3 gap-2 text-center text-sm"><div className="rounded-lg border p-2"><b>{formatDigital(summary.event_seconds)}</b><br/>{tx("Event","Event","Événement","Event")}</div><div className="rounded-lg border p-2"><b>{formatDigital(summary.driving_seconds)}</b><br/>Driving</div><div className="rounded-lg border p-2"><b>{Number(summary.total_km||0).toFixed(1)} km</b><br/>{tx("Kilometers","Kilometres","Kilomètres","Kilometer")}</div></div>}
+  {summary&&<div className="grid grid-cols-3 gap-2 text-center text-sm"><div className="rounded-lg border p-2"><b>{formatDigital(summary.event_seconds)}</b><br/>{tx("Event","Event","Événement","Event")}</div><div className="rounded-lg border p-2"><b>{formatDigital(summary.driving_seconds)}</b><br/>Driving</div><div className="rounded-lg border p-2"><b>{Number(summary.total_km||0).toFixed(1)} km</b><br/>{tx("Geregistreerde km","Recorded km","Km enregistrés","Erfasste km")}</div></div>}
   {!activeDriving&&<><select value={taskId} onChange={e=>setTaskId(e.target.value)} className="w-full rounded-lg border bg-background p-3"><option value="">{tx("Rit selecteren","Select trip","Sélectionner le trajet","Fahrt auswählen")}</option>{tasks.filter(task=>task.status!=="completed").map(task=><option key={task.task_id} value={task.task_id}>{task.direction==="pickup"?tx("Ophalen","Pick up","Prendre en charge","Abholen"):tx("Afzetten","Drop off","Déposer","Absetzen")} · {task.passenger_name} · {new Date(task.scheduled_at).toLocaleTimeString([], {hour:"2-digit",minute:"2-digit"})}</option>)}</select>{selected&&<div className="rounded-lg border p-3 text-sm"><p className="font-bold">{selected.passenger_name}</p><a href={`tel:${selected.passenger_phone}`} className="underline">{selected.passenger_phone}</a><p>{selected.address}</p><p>{tx("Geschatte rijtijd","Estimated drive","Trajet estimé","Geschätzte Fahrzeit")}: {selected.estimated_drive_minutes??"—"} min · {selected.expected_km?.toFixed(1)??"—"} km</p><a target="_blank" rel="noreferrer" href={`https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(selected.address)}`} className="mt-2 inline-block rounded-lg border px-3 py-2 font-bold">{tx("NAVIGEREN","NAVIGATE","NAVIGUER","NAVIGIEREN")}</a></div>}<button disabled={busy||!taskId} onClick={()=>run(startDriving)} className="w-full rounded-xl bg-violet-600 p-4 font-black text-white disabled:opacity-50">START DRIVING</button></>}
-  {activeDriving&&selected&&<div className="grid gap-2">{nearEvent&&selected.status==="returning"&&<p role="alert" className="rounded-lg border border-amber-500/50 bg-amber-500/10 p-3 font-semibold">{tx("Je bent terug binnen de eventzone. Stop Driving wanneer je effectief bent aangekomen.","You are back inside the event zone. Stop Driving once you have actually arrived.","Vous êtes de retour dans la zone de l’événement. Arrêtez Driving lorsque vous êtes réellement arrivé.","Du bist wieder in der Eventzone. Stoppe Driving, sobald du tatsächlich angekommen bist.")}</p>}<p className="text-sm font-semibold">{tx("GPS-kilometers deze rit","GPS kilometres this trip","Kilomètres GPS de ce trajet","GPS-Kilometer dieser Fahrt")}: {trackedKm.toFixed(2)} km</p>{selected.status==="driving"&&<button disabled={busy} onClick={()=>run(()=>setStatus("at_passenger"))} className="w-full rounded-xl border p-3 font-bold">{tx("AANGEKOMEN BIJ PERSOON","ARRIVED AT PERSON","ARRIVÉ CHEZ LA PERSONNE","BEI PERSON ANGEKOMMEN")}</button>}{selected.status==="at_passenger"&&<button disabled={busy} onClick={()=>run(returning)} className="w-full rounded-xl border p-3 font-bold">{tx("TERUGRIT STARTEN","START RETURN TRIP","DÉMARRER LE RETOUR","RÜCKFAHRT STARTEN")}</button>}{selected.status==="returning"&&<button disabled={busy} onClick={()=>run(stopDriving)} className="w-full rounded-xl bg-violet-600 p-4 font-black text-white">{tx("STOP DRIVING · TERUG OP EVENT","STOP DRIVING · BACK AT EVENT","STOP DRIVING · RETOUR À L’ÉVÉNEMENT","STOP DRIVING · ZURÜCK AM EVENT")}</button>}</div>}
+  {activeDriving&&selected&&<div className="grid gap-2">{nearEvent?.rideId===rideId&&nearEvent?.value&&selected.status==="returning"&&<p role="alert" className="rounded-lg border border-amber-500/50 bg-amber-500/10 p-3 font-semibold">{tx("Je bent terug binnen de eventzone. Stop Driving wanneer je effectief bent aangekomen.","You are back inside the event zone. Stop Driving once you have actually arrived.","Vous êtes de retour dans la zone de l’événement. Arrêtez Driving lorsque vous êtes réellement arrivé.","Du bist wieder in der Eventzone. Stoppe Driving, sobald du tatsächlich angekommen bist.")}</p>}<p className="text-sm font-semibold">{tx("GPS-kilometers deze rit","GPS kilometres this trip","Kilomètres GPS de ce trajet","GPS-Kilometer dieser Fahrt")}: {measured?.rideId===rideId&&measured?.km!==undefined?measured.km.toFixed(2)+" km":tx("niet gemeten","not measured","non mesuré","nicht gemessen")}</p>{selected.status==="driving"&&<button disabled={busy} onClick={()=>run(()=>setStatus("at_passenger"))} className="w-full rounded-xl border p-3 font-bold">{tx("AANGEKOMEN BIJ PERSOON","ARRIVED AT PERSON","ARRIVÉ CHEZ LA PERSONNE","BEI PERSON ANGEKOMMEN")}</button>}{selected.status==="at_passenger"&&<button disabled={busy} onClick={()=>run(returning)} className="w-full rounded-xl border p-3 font-bold">{tx("TERUGRIT STARTEN","START RETURN TRIP","DÉMARRER LE RETOUR","RÜCKFAHRT STARTEN")}</button>}{selected.status==="returning"&&<button disabled={busy} onClick={()=>run(stopDriving)} className="w-full rounded-xl bg-violet-600 p-4 font-black text-white">{tx("STOP DRIVING · TERUG OP EVENT","STOP DRIVING · BACK AT EVENT","STOP DRIVING · RETOUR À L’ÉVÉNEMENT","STOP DRIVING · ZURÜCK AM EVENT")}</button>}</div>}
  </div>
 }

@@ -48,3 +48,8 @@ export function proposeExactInventoryReceipts(
   }]
  })
 }
+
+/** A limited PostgREST response is usable for matching only when it is complete. */
+export function inventoryReceiptRowsComplete(result: {data: unknown; error: unknown; count: number | null}): boolean {
+ return !result.error && Array.isArray(result.data) && result.count === result.data.length
+}

@@ -3,13 +3,24 @@
 import {useEffect} from 'react'
 import {createClient} from '@/lib/supabase/crew-client'
 import {boundedQueries} from '@/lib/administration/bounded-queries'
-import {loadOfflineDocuments,replaceOfflineDocuments,saveOfflineBriefings,saveOfflineBrowseData,saveOfflineEmergency,saveOfflineOperationalData,saveOfflineTasks,saveOfflineKnowledge,saveOfflineGuestlistAndSales,type OfflineBriefing,type OfflineChecklist,type OfflineDocument,type OfflineEmergencyInfo,type OfflineEvent,type OfflineGuestlistEntry,type OfflineIncident,type OfflineInventoryIssue,type OfflineInventoryItem,type OfflineKnowledgeArticle,type OfflineSaleItem,type OfflineShift,type OfflineTask,type OfflineWorkplace} from '@/lib/crew-offline-snapshot'
+import {collectOfflineCriticalDocuments,offlineDocumentFailure} from '@/lib/offline-critical-documents'
+import {loadOfflineDocuments,replaceOfflineDocuments,saveOfflineBriefings,saveOfflineBrowseData,saveOfflineEmergency,saveOfflineOperationalData,saveOfflineTasks,saveOfflineKnowledge,saveOfflineGuestlistAndSales,type OfflineBriefing,type OfflineChecklist,type OfflineEmergencyInfo,type OfflineEvent,type OfflineGuestlistEntry,type OfflineIncident,type OfflineInventoryIssue,type OfflineInventoryItem,type OfflineKnowledgeArticle,type OfflineSaleItem,type OfflineShift,type OfflineTask,type OfflineWorkplace} from '@/lib/crew-offline-snapshot'
 
 export function GlobalOfflineContentSync({userId}:{userId:string}){
  useEffect(()=>{
   const s=createClient()
   let cancelled=false
   let syncing=false
+  let scopeInvalid=false
+  let documentRetryTimer:number|undefined
+  let documentRetriesLeft=0
+  const active=()=>!cancelled&&!scopeInvalid&&document.visibilityState==='visible'
+  const {data:{subscription:documentAuth}}=s.auth.onAuthStateChange((event,session)=>{
+   if(event==='SIGNED_OUT'||(session&&session.user.id!==userId)){
+    scopeInvalid=true
+    void replaceOfflineDocuments(userId,[]).catch(()=>{})
+   }
+  })
   // IndexedDB offline snapshots are shared between tabs in one browser
   // profile. Share ONLY per-user timing metadata (never private snapshot
   // content) so 4 tabs of one account do not repeat 16 RLS reads each.
@@ -61,8 +72,78 @@ export function GlobalOfflineContentSync({userId}:{userId:string}){
   // Stable per-user jitter prevents 30 phones opening/updating the app at an
   // event from running sixteen Supabase reads in the same second.
   const staggerMs=[...userId].reduce((hash,char)=>((hash*31+char.charCodeAt(0))>>>0),0)%48_000
+  const documentManifest=(signal:AbortSignal)=>s.from('event_documents')
+   .select('id,event_id,kind,title,description,file_name,mime_type,storage_path,updated_at,events(name)',{count:'exact'})
+   .eq('offline_critical',true).eq('is_active',true).order('updated_at',{ascending:false}).abortSignal(signal)
+  const syncDocuments=async(result:Awaited<ReturnType<typeof documentManifest>>)=>{
+   if(!active())return false
+   if(offlineDocumentFailure(result.error,result.status)==='denied'){
+    await replaceOfflineDocuments(userId,[])
+    return false
+   }
+   // A failed or partial manifest is not a new authorization decision.
+   // Preserve the prior snapshot unchanged on network/gateway failures;
+   // do not extend its freshness or attempt storage fallbacks.
+   if(result.error||!result.data||result.count!==result.data.length||
+      new Set(result.data.map(row=>row.id)).size!==result.data.length)return true
+   const before=await s.auth.getSession()
+   if(!active())return false
+   if(before.error){
+    if(offlineDocumentFailure(before.error)==='denied')await replaceOfflineDocuments(userId,[])
+    return offlineDocumentFailure(before.error)!=='denied'
+   }
+   if(before.data.session?.user.id!==userId){
+    await replaceOfflineDocuments(userId,[])
+    return false
+   }
+   const existing=await loadOfflineDocuments(userId)
+   const fileSignal=AbortSignal.timeout(25_000)
+   const reconciled=await collectOfflineCriticalDocuments(userId,result.data,existing,
+    path=>s.storage.from('work-media').download(path,{}, {signal:fileSignal,cache:'no-store'}),active)
+   if(!reconciled||!active())return false
+   const after=await s.auth.getSession()
+   if(!active())return false
+   if(after.error){
+    if(offlineDocumentFailure(after.error)==='denied')await replaceOfflineDocuments(userId,[])
+    return offlineDocumentFailure(after.error)!=='denied'
+   }
+   if(after.data.session?.user.id!==userId){
+    await replaceOfflineDocuments(userId,[])
+    return false
+   }
+   await replaceOfflineDocuments(userId,reconciled.documents)
+   return reconciled.stale
+  }
+  const scheduleDocumentRetry=()=>{
+   if(cancelled||scopeInvalid||documentRetryTimer!==undefined||documentRetriesLeft<1)return
+   documentRetryTimer=window.setTimeout(async()=>{
+    documentRetryTimer=undefined
+    documentRetriesLeft--
+    if(!active()||!navigator.onLine||syncing||!acquireLease()){
+     scheduleDocumentRetry()
+     return
+    }
+    syncing=true
+    let stale=true
+    try{stale=await syncDocuments(await documentManifest(AbortSignal.timeout(12_000)))}
+    catch{/* retain existing snapshot, without extending freshness */}
+    finally{syncing=false;releaseLease()}
+    if(stale)scheduleDocumentRetry()
+    else documentRetriesLeft=0
+   },60_000+staggerMs)
+  }
+  const updateDocumentRetry=(stale:boolean)=>{
+   if(stale){
+    if(documentRetryTimer===undefined)documentRetriesLeft=2
+    scheduleDocumentRetry()
+   }else{
+    if(documentRetryTimer!==undefined)window.clearTimeout(documentRetryTimer)
+    documentRetryTimer=undefined
+    documentRetriesLeft=0
+   }
+  }
   const syncOfflineContent=async({force=false}:{force?:boolean}={})=>{
-   if(cancelled||syncing||!navigator.onLine||document.visibilityState!=='visible')return
+   if(!active()||syncing||!navigator.onLine)return
    const now=Date.now()
    // Re-read shared timestamps on every attempt: another tab may have
    // completed a snapshot since this component was mounted.
@@ -88,7 +169,7 @@ export function GlobalOfflineContentSync({userId}:{userId:string}){
     s.from('personal_instructions').select('id,title,body,version,event_id').eq('user_id',userId).order('created_at',{ascending:false}).abortSignal(snapshotSignal),
     s.from('task_assignments').select('id,status,tasks(id,title,description,event_id,workplace_id)').eq('user_id',userId).order('created_at').abortSignal(snapshotSignal),
     s.from('event_emergency_information').select('event_id,emergency_number,first_aid_contact,security_contact,assembly_point,procedure,updated_at,events(name,address)').order('updated_at',{ascending:false}).abortSignal(snapshotSignal),
-    s.from('event_documents').select('id,event_id,kind,title,description,file_name,mime_type,storage_path,updated_at,events(name)').eq('offline_critical',true).eq('is_active',true).order('updated_at',{ascending:false}).abortSignal(snapshotSignal),
+    documentManifest(snapshotSignal),
     s.from('event_members').select('event_id,events(id,name,address,start_at,end_at,status)').eq('user_id',userId).abortSignal(snapshotSignal),
     s.from('workplaces').select('id,event_id,name,description').eq('is_active',true).order('sort_order').abortSignal(snapshotSignal),
     s.from('shifts').select('id,event_id,workplace_id,role_name,scheduled_start,scheduled_end,status,response_status').eq('user_id',userId).order('scheduled_start').abortSignal(snapshotSignal),
@@ -101,11 +182,14 @@ export function GlobalOfflineContentSync({userId}:{userId:string}){
     s.from('event_guestlist_entries').select('id,event_id,name,entry_type,spots_total,spots_checked_in,notes').eq('is_active',true).order('name').abortSignal(snapshotSignal),
     s.from('inventory_items').select('id,event_id,workplace_id,name,sale_category,sale_price_cents,available_quantity').eq('is_active',true).eq('sale_enabled',true).gt('available_quantity',0).order('name').abortSignal(snapshotSignal),
    ],2)
-   // An intermittent network/RLS error must NEVER overwrite working offline
-   // data with an empty snapshot. Retry at the next safe sync opportunity.
-   if(cancelled||document.visibilityState!=='visible'||
-      snapshotResults.some(result=>Boolean(result.error)))return
-   const [{data:briefings},{data:personal},{data:assignments},{data:emergency},{data:documents},{data:eventMemberships},{data:workplaces},{data:shifts},{data:incidents},{data:checklists},{data:checklistItems},{data:inventoryItems},{data:inventoryIssues},{data:knowledge},{data:guestlistRows},{data:saleRows}]=snapshotResults
+   if(!active())return
+   const documentSync=syncDocuments(snapshotResults[4]).then(updateDocumentRetry,()=>updateDocumentRetry(true))
+   // Keep the other snapshot datasets unchanged if one of their RLS reads failed.
+   if(snapshotResults.some((result,index)=>index!==4&&Boolean(result.error))){
+    await documentSync
+    return
+   }
+   const [{data:briefings},{data:personal},{data:assignments},{data:emergency},,{data:eventMemberships},{data:workplaces},{data:shifts},{data:incidents},{data:checklists},{data:checklistItems},{data:inventoryItems},{data:inventoryIssues},{data:knowledge},{data:guestlistRows},{data:saleRows}]=snapshotResults
    const briefingItems:OfflineBriefing[]=[
     ...(briefings||[]).map(row=>({...row,kind:'general' as const})),
     ...(personal||[]).map(row=>({...row,kind:'personal' as const})),
@@ -127,20 +211,7 @@ export function GlobalOfflineContentSync({userId}:{userId:string}){
    const knowledgeModels:OfflineKnowledgeArticle[]=(knowledge||[]).filter(row=>row.event_id===null||eventIds.has(row.event_id)).map(row=>({id:row.id,event_id:row.event_id,workplace_id:row.workplace_id,category:row.category,title:row.title,body:row.body,updated_at:row.updated_at}))
    const guestlistModels:OfflineGuestlistEntry[]=(guestlistRows||[]).filter(row=>eventIds.has(row.event_id)).map(row=>({id:row.id,event_id:row.event_id,name:row.name,entry_type:row.entry_type,spots_total:row.spots_total,spots_checked_in:row.spots_checked_in,notes:row.notes}))
    const saleModels:OfflineSaleItem[]=(saleRows||[]).filter(row=>eventIds.has(row.event_id)).map(row=>({id:row.id,event_id:row.event_id,workplace_id:row.workplace_id,name:row.name,sale_category:row.sale_category,sale_price_cents:row.sale_price_cents,available_quantity:row.available_quantity}))
-   const existingDocuments=await loadOfflineDocuments(userId)
-   const existingById=new Map(existingDocuments.map(document=>[document.id,document]))
-   const offlineDocuments:OfflineDocument[]=[]
-   for(const row of documents||[]){
-    const previous=existingById.get(row.id)
-    let blob=previous?.updated_at===row.updated_at&&previous.storage_path===row.storage_path?previous.blob:null
-    if(!blob){
-     const {data:file,error:fileError}=await s.storage.from('work-media').download(row.storage_path)
-     if(fileError||!file)continue
-     blob=file
-    }
-    offlineDocuments.push({key:userId+':'+row.id,userId,id:row.id,event_id:row.event_id,event_name:row.events?.name||'Evenement',kind:row.kind,title:row.title,description:row.description,file_name:row.file_name,mime_type:row.mime_type,storage_path:row.storage_path,updated_at:row.updated_at,blob})
-   }
-   await Promise.all([saveOfflineBriefings(userId,briefingItems),saveOfflineTasks(userId,taskItems),saveOfflineEmergency(userId,emergencyItems),saveOfflineBrowseData(userId,eventItems,workplaceItems,shiftItems),saveOfflineOperationalData(userId,incidentItems,checklistModels,inventoryModels,issueModels),saveOfflineKnowledge(userId,knowledgeModels),saveOfflineGuestlistAndSales(userId,guestlistModels,saleModels),replaceOfflineDocuments(userId,offlineDocuments)])
+   await Promise.all([saveOfflineBriefings(userId,briefingItems),saveOfflineTasks(userId,taskItems),saveOfflineEmergency(userId,emergencyItems),saveOfflineBrowseData(userId,eventItems,workplaceItems,shiftItems),saveOfflineOperationalData(userId,incidentItems,checklistModels,inventoryModels,issueModels),saveOfflineKnowledge(userId,knowledgeModels),saveOfflineGuestlistAndSales(userId,guestlistModels,saleModels),documentSync])
    lastSyncedAt=Date.now()
    writeTimestamp(syncKey,lastSyncedAt)
    }finally{
@@ -169,6 +240,8 @@ export function GlobalOfflineContentSync({userId}:{userId:string}){
   const timer=window.setInterval(()=>{if(document.visibilityState==='visible')void syncOfflineContent().catch(()=>{})},15*60*1000)
   return()=>{
    cancelled=true
+   documentAuth.unsubscribe()
+   if(documentRetryTimer!==undefined)window.clearTimeout(documentRetryTimer)
    window.clearTimeout(initialSync)
    if(reconnectTimer!==undefined)window.clearTimeout(reconnectTimer)
    window.removeEventListener('online',onOnline)

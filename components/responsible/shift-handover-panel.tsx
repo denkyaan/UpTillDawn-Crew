@@ -1,6 +1,7 @@
 "use client"
 
 import Link from "next/link"
+import { useEffect } from "react"
 import { acceptShiftHandover, saveShiftHandover } from "@/lib/actions/uptilldawn"
 import { handoverCanBeAccepted, type HandoverStatus } from "@/lib/shift-handover"
 import type { Json } from "@/types/crew-database"
@@ -92,14 +93,23 @@ export function ShiftHandoverPanel({
   scopes,
   candidates,
   handovers,
+  focusHandoverId,
 }:{
   userId:string
   scopes:HandoverScope[]
   candidates:HandoverCandidate[]
   handovers:HandoverView[]
+  focusHandoverId?:string
 }){
   const incomingReady=handovers.filter(row=>row.incomingResponsibleId===userId&&row.status==="ready")
   const accepted=handovers.filter(row=>row.status==="accepted").slice(0,3)
+  const focusAnchor=incomingReady.some(row=>row.id===focusHandoverId)?`handover-${focusHandoverId}`:null
+  useEffect(()=>{
+    if(!focusAnchor)return
+    const article=document.getElementById(focusAnchor)
+    article?.focus({preventScroll:true})
+    article?.scrollIntoView({block:"start"})
+  },[focusAnchor])
 
   return <section className="space-y-4 rounded-2xl border p-4">
     <div>
@@ -111,7 +121,7 @@ export function ShiftHandoverPanel({
       <h3 className="text-sm font-black uppercase tracking-wide text-violet-300">Te accepteren</h3>
       {incomingReady.map(row=>{
         const scope=scopes.find(item=>item.eventId===row.eventId&&item.workplaceId===row.workplaceId)
-        return <article key={row.id} className="space-y-3 rounded-xl border border-violet-500/40 bg-violet-500/5 p-4">
+        return <article key={row.id} id={`handover-${row.id}`} tabIndex={-1} className="scroll-mt-24 space-y-3 rounded-xl border border-violet-500/40 bg-violet-500/5 p-4">
           <div className="flex flex-wrap items-start justify-between gap-3">
             <div>
               <p className="font-bold">{scope?.eventName||"Evenement"} · {scope?.workplaceName||"Werkplek"}</p>
