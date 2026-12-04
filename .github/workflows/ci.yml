@@ -335,12 +335,12 @@ jobs:
           COMMIT;
           SQL
 
-      - name: Run Head-dependent Administration, role and storage suites
+      - name: Run Head-dependent Administration and role suites
         run: |
           set -euo pipefail
           test "$BOT_SUPABASE_URL" = "http://127.0.0.1:54321"
           test "$BOT_DB_URL" = "postgresql://postgres:postgres@127.0.0.1:54322/postgres"
-          for suite in administration-workflow-isolated-e2e event-command-financial-privacy main-administration-finance-head-acceptance storage-security v21-portal-role-lifecycle; do
+          for suite in administration-workflow-isolated-e2e event-command-financial-privacy main-administration-finance-head-acceptance v21-portal-role-lifecycle; do
             psql "$BOT_DB_URL" -v ON_ERROR_STOP=1 -f "tests/sql/$suite.sql"
           done
           psql "$BOT_DB_URL" -v ON_ERROR_STOP=1 -v PHASE23_LOCAL_ROLE_FIXTURES=1 -f tests/sql/main-seven-role-permission-matrix.sql
@@ -379,6 +379,7 @@ jobs:
             tests/sql/responsible-event-selection-guard.sql
             tests/sql/offline-revocation-replay.sql
             tests/sql/offline-time-dependencies.sql
+            tests/sql/storage-security.sql
             tests/sql/new-feature-security.sql
           )
           for file in "${lifecycle_suites[@]}"; do

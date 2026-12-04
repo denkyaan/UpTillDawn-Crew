@@ -13,12 +13,12 @@ test('each Head-dependent production SQL suite runs on the isolated DB only afte
  const early=step('Run SQL regression suites')
  const seed=step('Prepare isolated authentication fixtures')
  const head=step('Establish the designated local Head and deputy identities')
- const headDeps=step('Run Head-dependent Administration, role and storage suites')
+ const headDeps=step('Run Head-dependent Administration and role suites')
  const life=step('Full event lifecycle release gate')
  assert.ok(early.start<seed.start&&seed.start<head.start&&head.start<headDeps.start&&head.start<life.start)
  for(const name of ['administration-workflow-isolated-e2e','event-command-financial-privacy','main-administration-finance-head-acceptance','storage-security','v21-portal-role-lifecycle','main-seven-role-permission-matrix']){
   assert.ok(early.body.includes('tests/sql/'+name+'.sql'),name+' must not run early')
-  assert.ok(headDeps.body.includes(name),name+' must still run')
+  assert.ok((name==='storage-security'?life.body:headDeps.body).includes(name),name+' must still run')
  }
  assert.match(head.body,/upt_leadership_assign\('head'/)
  assert.match(head.body,/select count\(\*\) FROM public\.upt_organization_leadership/i)
