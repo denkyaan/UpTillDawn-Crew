@@ -54,7 +54,7 @@ test('the Responsible workplace shell waits for signed context without treating 
  assert.match(layout,/currentFeature==="workplaces"&&currentRule\?\.visible===true&&currentRule\.condition_key==="assigned_workplace_role"/)
  assert.match(layout,/verifiedWorkplaceContext\?\.key===workplaceContextKey/)
  assert.match(layout,/if\(workplaceContextKey&&!shiftsError&&!responsibleAssignmentsError\)/)
- assert.match(layout,/workplaceContextPending[\s\S]*data-feature-context-pending="workplaces"[\s\S]*data-feature-hidden="true"/)
+ assert.ok(layout.includes('role={workplaceContextPending?"status":undefined} data-feature-hidden={!workplaceContextPending||undefined}'))
  assert.match(layout,/ruleMatches\(currentRule,currentRouteContext,false\)/)
  assert.match(browser,/workplace\.waitFor\(\{state:'visible',timeout:20_000\}\)/)
  assert.match(browser,/Expected the assigned Responsible workplace/)

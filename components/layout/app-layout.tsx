@@ -304,7 +304,6 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
     // Loading an assigned workplace is user-facing, unlike a passive badge refresh.
     const initial=window.setTimeout(()=>safeRefresh(workplaceContextPending),
       workplaceContextPending?100+seed%700:400+seed%6500)
-    const assignmentRetry=workplaceContextPending?window.setTimeout(()=>safeRefresh(true),2500):undefined
     const timer=window.setInterval(()=>safeRefresh(),pathname.startsWith("/portals/")?45_000+seed%8_000:30_000+seed%8_000)
     const focus=()=>safeRefresh()
     // Explicit chat-read action must still update the badge immediately.
@@ -313,7 +312,6 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
     window.addEventListener("uptilldawn-chat-read",chatRead)
     return()=>{
       window.clearTimeout(initial)
-      window.clearTimeout(assignmentRetry)
       window.clearInterval(timer)
       window.removeEventListener("focus",focus)
       window.removeEventListener("uptilldawn-chat-read",chatRead)
@@ -367,10 +365,8 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
       <div className="print:hidden"><Topbar notificationMissed={notificationMissed} adminAiAction={adminAiAction}/><QueueStatus/>{isAdmin&&<AdminContextBar/>}</div>
       <div id="app-scroll" className="flex-1 overflow-y-auto bg-background scroll-smooth print:overflow-visible">
         <main className="min-h-[calc(100dvh-theme(spacing.16)-theme(spacing.12))] pb-20 lg:pb-0 print:min-h-0 print:pb-0">
-          {workplaceContextPending
-            ? <p role="status" data-feature-context-pending="workplaces" className="m-4 rounded-2xl border p-6 text-muted-foreground">LADEN…</p>
-            : !currentVisible&&!previewAll
-            ? <div data-feature-hidden="true" className="m-4 rounded-2xl border p-6 text-muted-foreground">Deze functie is verborgen voor jouw rol of huidige context.</div>
+          {(workplaceContextPending||!currentVisible)&&!previewAll
+            ? <div role={workplaceContextPending?"status":undefined} data-feature-hidden={!workplaceContextPending||undefined} className="m-4 rounded-2xl border p-6 text-muted-foreground">{workplaceContextPending?"LADEN…":"Deze functie is verborgen voor jouw rol of huidige context."}</div>
             : <>
                 {!currentUsable&&!previewAll&&<p className="m-3 rounded-xl border p-3 text-sm text-muted-foreground">Alleen-lezen: deze functie is zichtbaar, maar momenteel niet bruikbaar voor jouw rol.</p>}
                 <div inert={contentLocked&&!previewAll}>{children}</div>
