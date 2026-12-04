@@ -46,3 +46,6 @@
 .cupPractice legend {font-weight:800}
 .cupPractice div {display:flex;align-items:center;gap:.6rem;font-weight:800}
 .cupPractice button {min-width:44px;min-height:44px;border:1px solid #545b70;border-radius:.55rem;color:#fff;background:#222633}
+.voucherTotals {display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.3fr);gap:.15rem .6rem;margin:.25rem 0;text-align:left}
+.voucherTotals dt {font-size:.82rem;color:#c3c6cd}
+.voucherTotals dd {margin:0;text-align:right;font-weight:700;overflow-wrap:anywhere}

@@ -5,7 +5,7 @@ import {DASHBOARD_EVENT_RETENTION_MS,dashboardEarliestEventEnd} from '../lib/das
 const read=p=>readFile(new URL('../'+p,import.meta.url),'utf8')
 
 test('setup and teardown assignments remain visible around the event boundary',async()=>{
- const [dashboard,workplaces]=await Promise.all([read('app/(app)/page.tsx'),read('app/(app)/workplaces/page.tsx')])
+ const [dashboard,workplaces]=await Promise.all([read('app/(app)/page.tsx'),read('components/crew/workplace-workspace.tsx')])
  assert.match(dashboard,/Date\.parse\(shift\.scheduled_end\)>=nowMs/)
  assert.match(dashboard,/assignedEventIds\.has\(event\.id\)&&nowMs<=end\+DASHBOARD_EVENT_RETENTION_MS/)
  assert.equal(DASHBOARD_EVENT_RETENTION_MS,72*60*60*1000)

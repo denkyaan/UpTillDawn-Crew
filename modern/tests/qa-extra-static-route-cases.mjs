@@ -7,6 +7,8 @@ export const extraStaticByRole={
   '/admin/management/promotion-discipline','/admin/management/promotion-tasks',
   '/admin/release','/audit','/exports','/guestlist','/operations','/personnel',
   '/portals','/portals/roles','/sales','/portals/administration/promotion-discipline',
+  '/portals/administration/modules/briefings','/portals/administration/modules/guestlist',
+  '/portals/administration/modules/incidents','/portals/administration/modules/workplaces','/portals/administration/modules/operations',
  ],
  administration:[
   '/portals/administration','/portals/administration/chat','/portals/administration/contacts',
@@ -28,7 +30,7 @@ export const extraStaticAliases={
  '/portals/roles':'/personnel'
 }
 export const uncoveredDynamicProtectedRoutes=[
- '/events/:id/command','/portals/:portal','/portals/administration/modules/:slug',
+ '/events/:id/command','/portals/administration/modules/events/:id/command','/portals/:portal','/portals/administration/modules/:slug',
  '/portals/administration/modules/artists/:id','/portals/administration/modules/artists/:id/agreement',
  '/portals/administration/modules/artists/:id/agreement/signing-check/:versionId',
  '/portals/administration/modules/invoices/:id','/portals/administration/modules/invoices/:id/peppol'

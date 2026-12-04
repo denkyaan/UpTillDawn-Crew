@@ -27,7 +27,7 @@ test('manager live sessions are scoped by the current workplace', async () => {
 })
 
 test('operations and scoped root overview consume canonical manager live sessions', async () => {
-  const operations = await readFile(new URL('../app/(app)/operations/page.tsx', import.meta.url), 'utf8')
+  const operations = await readFile(new URL('../app/(app)/operations/operations-workspace.tsx', import.meta.url), 'utf8')
   const dashboard = await readFile(new URL('../app/(app)/page.tsx', import.meta.url), 'utf8')
   const client = await readFile(new URL('../app/(app)/operations/operations-client.tsx', import.meta.url), 'utf8')
 

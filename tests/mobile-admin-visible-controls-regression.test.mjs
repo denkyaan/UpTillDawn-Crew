@@ -21,7 +21,7 @@ test('iPhone uses a screen-bounded AI panel, two-column subtabs and compact cont
  assert.match(context,/overflow-x-auto whitespace-nowrap/)
 })
 test('role save failures stay inside form, including invalid deputy pairing',()=>{
- const [editor,action,personnel]=['components/admin/personnel-two-role-editor.tsx','lib/actions/personnel-dual-roles.ts','app/(app)/personnel/page.tsx'].map(read)
+ const [editor,action,personnel]=['components/admin/personnel-two-role-editor.tsx','lib/actions/personnel-dual-roles.ts','components/admin/personnel-approvals.tsx'].map(read)
  assert.match(editor,/useActionState\(savePersonnelRoleSlot,initialState\)/)
  assert.match(editor,/role="alert"/)
  assert.match(editor,/leadershipRoles\.includes\(one\)&&leadershipRoles\.includes\(two\)/)

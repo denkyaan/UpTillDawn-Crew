@@ -24,7 +24,8 @@ WITH release_migrations(version,name) AS (
     ('20261204201700','admin_register_global_templates'),
     ('20261204204200','administration_access_from_leadership'),
     ('20261204205200','register_saved_layout_library'),
-    ('20261204205400','register_link_layout_to_event_stock')
+    ('20261204205400','register_link_layout_to_event_stock'),
+    ('20261204214500','admin_paper_token_tariffs')
 ), installed_release_migrations(version) AS (
   SELECT required.version
   FROM release_migrations required
@@ -362,9 +363,20 @@ WITH release_migrations(version,name) AS (
         and tgname='upt_event_register_stock_match' and tgenabled in('O','A')
         and tgfoid=to_regprocedure('upt_private.on_event_register_stock_match()') and not tgisinternal)
   UNION ALL
+  SELECT 'paper_token_tariffs_are_scoped_and_checkout_dormant', true,
+    EXISTS (SELECT 1 FROM installed_release_migrations WHERE version='20261204214500')
+    AND coalesce(
+      has_function_privilege('authenticated',to_regprocedure('public.upt_admin_paper_token_tariff_get(uuid)'),'EXECUTE')
+      AND NOT has_function_privilege('anon',to_regprocedure('public.upt_admin_paper_token_tariff_get(uuid)'),'EXECUTE')
+      AND has_function_privilege('authenticated',to_regprocedure('public.upt_admin_paper_token_tariff_save(uuid,integer,integer,boolean,integer,integer[],integer)'),'EXECUTE')
+      AND NOT has_function_privilege('anon',to_regprocedure('public.upt_admin_paper_token_tariff_save(uuid,integer,integer,boolean,integer,integer[],integer)'),'EXECUTE')
+      AND NOT has_table_privilege('authenticated',to_regclass('upt_private.paper_token_tariffs'),'SELECT')
+      AND (SELECT relrowsecurity FROM pg_class WHERE oid=to_regclass('upt_private.paper_token_tariffs'))
+      AND to_regprocedure('public.upt_paper_bar_checkout(uuid,uuid,uuid,integer,jsonb)') IS NULL,false)
+  UNION ALL
   SELECT 'main_tip_migration_in_history', false,
     EXISTS(SELECT 1 FROM installed_release_migrations
-      WHERE version='20261204205400')
+      WHERE version='20261204214500')
 )
 SELECT name,required,passed,
   CASE WHEN passed THEN 'PASS'

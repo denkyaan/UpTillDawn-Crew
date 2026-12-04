@@ -1,6 +1,7 @@
 import {AdministrationUnavailable} from "@/components/administration/administration-unavailable"
 import Link from 'next/link'
 import {redirect} from 'next/navigation'
+import TimeRecordsPage from '@/app/(app)/admin/time-records/page'
 import TimesheetsPage from '@/app/(app)/timesheets/page'
 import {administrationAccess} from '@/lib/administration/access'
 import {parsePayrollReadiness} from '@/lib/administration/payroll-readiness'
@@ -29,6 +30,8 @@ export default async function AdministrationTimesheets({searchParams}:{searchPar
  const {eventFilter,userFilter,statusFilter,page}=parseAdministrationTimesheetFilters(params)
  const canReview=Boolean(access.user.realIsAdmin||access.user.isOwner)
  const locale=await requestUiLocale()
+ const canCorrect=canReview&&access.user.isAdmin&&!access.user.account_blocked
+ const correctionLabel=translateRuntimeUi('Tijdcorrecties',locale)
  const t=({
   nl:{title:'Werkstaten',empty:'Geen werkstaten beschikbaar.',summary:'Werkstaatstatussen op deze pagina',error:'Werkstaten konden niet worden geladen.',all:'Alle',filter:'Status filteren',total:'Totaal',page:'Pagina',previous:'Vorige',next:'Volgende',event:'Evenement',staff:'Medewerker',clearEvent:'Eventfilter wissen',clearStaff:'Medewerkerfilter wissen',clearAll:'Alle filters wissen',review:'Werkstaat beoordelen',back:'Terug naar werkstatenoverzicht',submitted:'Ingediend op',reviewed:'Beoordeeld op'},
   fr:{title:'Feuilles de temps',empty:'Aucune feuille disponible.',summary:'Statuts sur cette page',error:'Impossible de charger les feuilles de temps.',all:'Tous',filter:'Filtrer par statut',total:'Total',page:'Page',previous:'Précédent',next:'Suivant',event:'Événement',staff:'Membre du personnel',clearEvent:'Effacer le filtre événement',clearStaff:'Effacer le filtre personnel',clearAll:'Effacer tous les filtres',review:'Examiner la feuille de temps',back:'Retour à la liste des feuilles de temps',submitted:'Soumis le',reviewed:'Examiné le'},
@@ -46,6 +49,14 @@ export default async function AdministrationTimesheets({searchParams}:{searchPar
 
  // An Admin can enter the existing submit/review/lock workflow without leaving
  // the Administration portal; ordinary Administration users remain read-only.
+ if(canCorrect&&params.mode==='corrections'){
+  return <div className="space-y-3">
+   <div className="mx-auto max-w-6xl px-5 pt-5">
+    <Link href={href(null,1,eventFilter,null)} className="inline-flex rounded-lg border px-4 py-2 text-sm font-semibold">{t.back}</Link>
+   </div>
+   {await TimeRecordsPage()}
+  </div>
+ }
  if(canReview&&params.mode==='review'){
   return <div className="space-y-3">
    <div className="mx-auto max-w-5xl px-5 pt-5">
@@ -87,7 +98,10 @@ export default async function AdministrationTimesheets({searchParams}:{searchPar
  const formatCount=(value:number)=>value.toLocaleString(dateLocale)
 
  return <main className="mx-auto max-w-5xl space-y-4 p-5 pb-28">
-  <h1 className="text-2xl font-bold">{t.title}</h1>
+  <div className="flex flex-wrap items-center justify-between gap-2">
+   <h1 className="text-2xl font-bold">{t.title}</h1>
+   {canCorrect&&<Link prefetch={false} href="/portals/administration/timesheets?mode=corrections" className="rounded-lg border px-3 py-2 text-sm font-semibold">{correctionLabel}</Link>}
+  </div>
   <nav aria-label={t.filter} className="flex flex-wrap gap-2">
    {[null,...ADMINISTRATION_TIMESHEET_STATUSES].map(status=><Link key={status??'all'} href={href(status,1)} aria-current={status===statusFilter?'page':undefined} className={status===statusFilter?'rounded-lg bg-violet-600 px-3 py-2 text-sm font-semibold text-white':'rounded-lg border px-3 py-2 text-sm'}>{status?translateRuntimeUi(nlStatus(status),locale):t.all}</Link>)}
   </nav>

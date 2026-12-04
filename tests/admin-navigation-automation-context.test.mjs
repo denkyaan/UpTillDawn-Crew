@@ -10,8 +10,8 @@ test('admin primary navigation is consolidated while nested workflows remain rea
     read('components/layout/navigation-items.ts'),
     read('components/layout/app-layout.tsx'),
     read('app/(app)/settings/page.tsx'),
-    read('app/(app)/workplaces/page.tsx'),
-    read('app/(app)/operations/page.tsx'),
+    read('components/crew/workplace-workspace.tsx'),
+    read('app/(app)/operations/operations-workspace.tsx'),
   ])
 
   for(const pair of [
@@ -38,8 +38,8 @@ test('admin primary navigation is consolidated while nested workflows remain rea
   assert.doesNotMatch(settings,/\/operations#excel-export/)
   assert.match(settings,/href="\/audit" title="Auditlog"/)
   assert.match(settings,/\/admin\/platform#automatiseringen/)
-  assert.match(workplaces,/ContextLink href="\/inventory"/)
-  assert.match(workplaces,/ContextLink href="\/guestlist"/)
+  assert.match(workplaces,/ContextLink href=\{contextHref\("inventory"\)\}/)
+  assert.match(workplaces,/ContextLink href=\{contextHref\("guestlist"\)\}/)
   assert.match(operations,/Excel exporteren/)
 })
 
@@ -51,7 +51,7 @@ test('admin click context persists across related modules and action-center clic
     read('app/layout.tsx'),
     read('app/(app)/admin/page.tsx'),
     read('app/(app)/events/manager-page.tsx'),
-    read('app/(app)/workplaces/page.tsx'),
+    read('components/crew/workplace-workspace.tsx'),
     read('app/(app)/operations/operations-client.tsx'),
   ])
 
@@ -78,7 +78,7 @@ test('automation manager is persistent, configurable, audited and keeps destruct
     read('lib/automation-engine.ts'),
     read('supabase/migrations/20260929084633_persistent_admin_automation_engine.sql'),
     read('supabase/migrations/20260929085323_automation_rule_audit_rpc.sql'),
-    read('app/(app)/admin/platform/page.tsx'),
+    read('components/admin/platform-workspace.tsx'),
     read('lib/ui-field-help.ts'),
   ])
 

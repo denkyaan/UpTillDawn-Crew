@@ -6,6 +6,7 @@ import { FacebookEventField } from '@/components/events/facebook-event-field'
 import { ArchiveEventButton } from '@/components/events/archive-event-button'
 import { ArchiveCenter } from '@/components/events/archive-center'
 import { ContextLink } from '@/components/admin/context-link'
+import {eventCommandPath,eventCommandDestination,type EventCommandWorkspace} from '@/lib/events/event-command-navigation'
 import { EmergencyInformationPanel } from '@/components/crew/emergency-information-panel'
 import { EventDocumentsPanel } from '@/components/crew/event-documents-panel'
 import { nlStatus } from '@/lib/ui-nl'
@@ -25,10 +26,10 @@ import {
 
 const input='rounded-lg border bg-background p-3'
 
-export default async function Page({searchParams}:{searchParams?:Promise<{event?:string}>}){
+export default async function Page({searchParams,workspace='crew'}:{searchParams?:Promise<{event?:string}>;workspace?:EventCommandWorkspace}){
   const params=searchParams?await searchParams:{}
   const user=await getCurrentUser()
-  if(!user)return null
+  if(!user||(workspace==='administration'&&(!user.isAdmin||user.account_blocked)))return null
   // Keep full Admin/Responsible SSR and all actions unchanged. Staff does
   // not need the costly Manager/archival page tree in the Free Worker.
   const s=await createClient()
@@ -238,10 +239,10 @@ export default async function Page({searchParams}:{searchParams?:Promise<{event?
 
         <div className="space-y-4 border-t p-4">
           <div className="flex flex-wrap gap-2">
-            <ContextLink href={'/events/'+event.id+'/command'} context={{eventId:event.id}} className="inline-flex rounded-xl bg-violet-600 px-3 py-2 text-sm font-bold text-white">{checklistLabel}</ContextLink>
-            {user.isAdmin&&<ContextLink href="/briefings" context={{eventId:event.id,focus:'briefing'}} className="inline-flex rounded-xl border px-3 py-2 text-sm font-bold" title="Beheer briefing, bevestigingen en eventchecklists.">Briefing beheren</ContextLink>}
-            <ContextLink href="/timesheets" context={{eventId:event.id}} className="inline-flex rounded-xl border px-3 py-2 text-sm font-bold">Werkstaten</ContextLink>
-            {user.isAdmin&&<ContextLink href="/workplaces" context={{eventId:event.id}} className="inline-flex rounded-xl border px-3 py-2 text-sm font-bold" title="Open werkplaatsen, verantwoordelijken, personeel en shifts voor dit evenement.">Werkplaatsen & shifts</ContextLink>}
+            <ContextLink href={eventCommandPath(workspace,event.id)} context={{eventId:event.id}} className="inline-flex rounded-xl bg-violet-600 px-3 py-2 text-sm font-bold text-white">{checklistLabel}</ContextLink>
+            {user.isAdmin&&<ContextLink href={eventCommandDestination(workspace,'briefings')} context={{eventId:event.id,focus:'briefing'}} className="inline-flex rounded-xl border px-3 py-2 text-sm font-bold" title="Beheer briefing, bevestigingen en eventchecklists.">Briefing beheren</ContextLink>}
+            <ContextLink href={eventCommandDestination(workspace,'timesheets')} context={{eventId:event.id}} className="inline-flex rounded-xl border px-3 py-2 text-sm font-bold">Werkstaten</ContextLink>
+            {user.isAdmin&&<ContextLink href={eventCommandDestination(workspace,'workplaces')} context={{eventId:event.id}} className="inline-flex rounded-xl border px-3 py-2 text-sm font-bold" title="Open werkplaatsen, verantwoordelijken, personeel en shifts voor dit evenement.">Werkplaatsen & shifts</ContextLink>}
           </div>
           {!user.isAdmin&&assigned&&<Link prefetch={false} href={'/briefings?event='+encodeURIComponent(event.id)} className="inline-flex rounded-xl border px-3 py-2 text-sm font-bold">Briefing</Link>}
           <EmergencyInformationPanel
@@ -436,6 +437,6 @@ export default async function Page({searchParams}:{searchParams?:Promise<{event?
       </details>
     })}</div>
 
-    {user.isAdmin&&<AdminOnly><ArchiveCenter events={archivedEvents.map(event=>({id:event.id,name:event.name,venue:event.venue,address:event.address,startAt:event.start_at,endAt:event.end_at,archivedAt:event.archived_at,archivedByName:event.archived_by?peopleById.get(event.archived_by)?.full_name||null:null,archiveReason:event.archive_reason,preArchiveStatus:event.pre_archive_status}))}/></AdminOnly>}
+    {user.isAdmin&&<AdminOnly><ArchiveCenter workspace={workspace} events={archivedEvents.map(event=>({id:event.id,name:event.name,venue:event.venue,address:event.address,startAt:event.start_at,endAt:event.end_at,archivedAt:event.archived_at,archivedByName:event.archived_by?peopleById.get(event.archived_by)?.full_name||null:null,archiveReason:event.archive_reason,preArchiveStatus:event.pre_archive_status}))}/></AdminOnly>}
   </main>
 }

@@ -29,7 +29,7 @@ test("Admin and Administration reuse the same provider storage at domain-correct
  const admin=read("lib/admin-administration-navigation.ts")
  const modules=read("app/(app)/portals/administration/modules/[slug]/page.tsx")
  const sales=read("components/sales/sales-report.tsx")
- const platform=read("app/(app)/admin/platform/page.tsx")
+ const platform=read("components/admin/platform-workspace.tsx")
  const settings=read("app/(app)/portals/administration/modules/settings/page.tsx")
  for(const slug of ["contracts","invoices","banking","ticketing","documents"])
   assert.match(admin,new RegExp('slug:"'+slug+'"'))

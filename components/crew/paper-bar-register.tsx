@@ -5,6 +5,7 @@ import {reconcileBarCups} from '../../lib/venue/eco-cup-credit'
 import {barMenus,type BarMenu} from '../../lib/venue/paper-register'
 import {barTileQuantity,moveBarTilePress,releaseBarTilePress,type BarTilePress} from '../../lib/venue/bar-tile-gesture'
 import {merchLabels,merchMenus,merchTenderLabels,registerDisplayedTotal,type MerchMenu,type MerchTender} from '../../lib/venue/register-menu'
+import {barVoucherHalfUnits,voucherHandout} from '../../lib/venue/voucher-handout'
 import styles from './paper-bar-register.module.css'
 
 type TileBase={id:string;name:string;description?:string;color?:string;available:number;imageSrc?:string}
@@ -15,7 +16,7 @@ export type MerchTile=TileBase&{menu:MerchMenu;priceCents:number}
 type Line={productId:string;quantity:number}
 export type BarOrder={lines:Line[];collected:number}
 export type MerchOrder={lines:Line[];tender:MerchTender;totalCents:number}
-type CompletedOrder={lines:(Line&{name:string})[];total:number;tender:MerchTender|null;practiceCups?:number}
+type CompletedOrder={lines:(Line&{name:string})[];total:number;tender:MerchTender|null;practiceCups?:number;received?:number}
 const words={
  nl:['Tik om toe te voegen. Houd ingedrukt of druk op min om er één weg te halen.','Geen producten in dit menu.','Uitverkocht','Afbreken','Afrekenen','bonnetje','bonnetjes','Bestelling niet geboekt. Probeer opnieuw.','Barkassa','Afgerekend','Totaal','Volgende'],
  en:['Tap to add. Hold or press minus to remove one.','No products in this menu.','Sold out','Cancel','Checkout','voucher','vouchers','Order not recorded. Try again.','Bar register','Order recorded','Total','Next'],
@@ -28,6 +29,12 @@ const cupWords={
  en:['Cup','Add cup','Remove cup','One per drink that needs a cup. Mark how many cups or eco tokens were handed in. Practice prices do not change.'],
  fr:['Gobelet','Ajouter un gobelet','Retirer un gobelet','Un par boisson qui nécessite un gobelet. Indiquez les gobelets ou jetons éco rendus. Les prix de test restent identiques.'],
  de:['Becher','Becher hinzufügen','Becher abziehen','Einer pro Getränk mit Becherbedarf. Gib zurückgegebene Becher oder Öko-Token an. Die Testpreise bleiben unverändert.'],
+} as const
+const receiptWords={
+ nl:['Te betalen','Ontvangen voor deze bestelling','Totaal ontvangen in deze shift','1 bonnetje ontvangen','1 strip ontvangen','1 halve bon ontvangen','Ontvangen wissen','Het ontvangen bedrag moet gelijk zijn aan het verschuldigde bedrag.'],
+ en:['Due','Received for this order','Total received this shift','Receive 1 voucher','Receive 1 strip','Receive 1 half voucher','Clear received','The received amount must match the amount due.'],
+ fr:['À payer','Reçu pour cette commande','Total reçu pendant ce service','Recevoir 1 ticket','Recevoir 1 bande','Recevoir 1 demi-ticket','Effacer le montant reçu','Le montant reçu doit correspondre au montant dû.'],
+ de:['Zu zahlen','Für diese Bestellung erhalten','In dieser Schicht insgesamt erhalten','1 Bon annehmen','1 Streifen annehmen','1 halben Bon annehmen','Erhaltenen Betrag zurücksetzen','Der erhaltene Betrag muss dem fälligen Betrag entsprechen.'],
 } as const
 const quantityLabels={nl:'Aantal',en:'Quantity',fr:'Quantité',de:'Menge'} as const
 
@@ -85,15 +92,17 @@ export function RegisterTileFace({product,price,count=0}:{product:Pick<RegisterT
 }
 
 type Locale=keyof typeof words
-type BarProps={products:readonly BarTile[];locale:Locale;preview?:boolean;cupPractice?:boolean;recordOrder:(order:BarOrder)=>Promise<boolean>}
+type VoucherPolicy={vouchersPerStrip:number;allowHalf:boolean}
+type ReceiptProps={voucherPolicy?:VoucherPolicy;receivedShift?:number}
+type BarProps=ReceiptProps&{products:readonly BarTile[];locale:Locale;preview?:boolean;cupPractice?:boolean;recordOrder:(order:BarOrder)=>Promise<boolean>}
 type MerchProps={products:readonly MerchTile[];locale:Locale;preview?:boolean;recordOrder:(order:MerchOrder)=>Promise<boolean>}
 type RegisterProps={products:readonly RegisterTile[];locale:Locale;preview?:boolean}&(
- {mode:'bar';recordOrder:BarProps['recordOrder'];cupPractice?:boolean}|{mode:'merch';recordOrder:MerchProps['recordOrder']}
+ ({mode:'bar';recordOrder:BarProps['recordOrder'];cupPractice?:boolean}&ReceiptProps)|{mode:'merch';recordOrder:MerchProps['recordOrder']}
 )
 
 /** UI only: true means the server confirmed a persisted order, never merely a selected payment method. */
-export function PaperBarRegister({products,locale,recordOrder,preview,cupPractice}:BarProps){
- return <TileRegister mode="bar" products={products.map(product=>({...product,price:product.vouchers}))} locale={locale} recordOrder={recordOrder} preview={preview} cupPractice={cupPractice}/>
+export function PaperBarRegister({products,locale,recordOrder,preview,cupPractice,...receipt}:BarProps){
+ return <TileRegister mode="bar" products={products.map(product=>({...product,price:product.vouchers}))} locale={locale} recordOrder={recordOrder} preview={preview} cupPractice={cupPractice} {...receipt}/>
 }
 export function MerchTileRegister({products,locale,recordOrder,preview}:MerchProps){
  return <TileRegister mode="merch" products={products.map(product=>({...product,price:product.priceCents}))} locale={locale} recordOrder={recordOrder} preview={preview}/>
@@ -104,6 +113,7 @@ function TileRegister(props:RegisterProps){
  const [menu,setMenu]=useState<RegisterMenu>(menus[0])
  const [tender,setTender]=useState<MerchTender|null>(null)
  const [{basket,cups},setCart]=useState<{basket:ReadonlyMap<string,number>;cups:number}>(()=>({basket:new Map(),cups:0}))
+ const [receivedUnits,setReceivedUnits]=useState(0)
  const [pending,setPending]=useState(false)
  const [failed,setFailed]=useState(false)
  const [completed,setCompleted]=useState<CompletedOrder|null>(null)
@@ -116,20 +126,34 @@ function TileRegister(props:RegisterProps){
   else if(restoreMenuFocus.current){restoreMenuFocus.current=false;firstMenu.current?.focus()}
  },[completed])
  const helpId=useId()
- const [help,empty,soldOut,cancel,checkout,singular,plural,error,barTitle,recorded,totalLabel,next]=words[locale]
+ const [help,empty,soldOut,cancel,checkout,,,error,barTitle,recorded,totalLabel,next]=words[locale]
+ const [dueLabel,receivedLabel,shiftLabel,oneLabel,stripLabel,halfLabel,clearReceivedLabel,mismatch]=receiptWords[locale]
+ const voucherPolicy=props.mode==='bar'?props.voucherPolicy:undefined
+ const allowHalf=voucherPolicy?.allowHalf===true
+ const track=props.mode==='bar'&&!props.preview
+ const receivedShift=props.mode==='bar'?props.receivedShift:undefined
  const title=mode==='bar'?barTitle:merchLabels[locale][4]
  const labels=mode==='bar'?['Softs','Strongs','Food']:merchLabels[locale].slice(0,3)
  const euros=new Intl.NumberFormat({nl:'nl-BE',fr:'fr-BE',en:'en-IE',de:'de-BE'}[locale],{style:'currency',currency:'EUR'})
- const price=(number:number)=>mode==='merch'?euros.format(number/100):`${number} ${number===1?singular:plural}`
+ const price=(number:number)=>mode==='merch'?euros.format(number/100):voucherHandout(locale,number,voucherPolicy?.vouchersPerStrip)
  const lines=products.flatMap(product=>{
   const quantity=basket.get(product.id)??0
   return quantity>0?[{productId:product.id,name:product.name,quantity,price:product.price,available:product.available}]:[]
  })
- const total=lines.reduce((sum,line)=>sum+line.quantity*line.price,0)
- const valid=lines.length===basket.size&&lines.every(line=>line.quantity<=line.available&&Number.isSafeInteger(line.price)&&line.price>0)
- const safe=Number.isSafeInteger(total)&&total>0&&total<=1_000_000_000
- const canPay=!props.preview&&safe&&valid&&(mode==='bar'||tender!==null)
- const displayedTotal=safe?registerDisplayedTotal(total,mode,tender):0
+ const lineUnits=(n:number)=>mode==='bar'?barVoucherHalfUnits(n,allowHalf):Number.isSafeInteger(n)?n:null
+ const accountingTotal=lines.reduce((sum,line)=>sum+line.quantity*(lineUnits(line.price)??0),0)
+ const valid=lines.length===basket.size&&lines.every(line=>line.quantity<=line.available&&line.price>0&&lineUnits(line.price)!==null)
+ const total=mode==='bar'?accountingTotal/2:accountingTotal
+ const safe=Number.isSafeInteger(accountingTotal)&&total>0&&total<=1_000_000_000
+ const matched=!track||receivedUnits===accountingTotal
+ const canPay=!props.preview&&safe&&valid&&matched&&(mode==='bar'||tender!==null)
+ const displayedTotal=safe&&valid?registerDisplayedTotal(total,mode,tender):0
+ function receive(amount:number){
+  const units=lineUnits(amount)
+  if(!track||!basket.size||busy.current||units===null||units<=0)return
+  setFailed(false)
+  setReceivedUnits(previous=>previous+units<=2_000_000_000?previous+units:previous)
+ }
  const practice=props.mode==='bar'&&props.cupPractice===true
  const [cupLabel,addCup,removeCup,cupHelp]=cupWords[locale]
  const cupProducts=practice?products.map(p=>({id:p.id,kind:p.menu==='food'?'food' as const:'drink' as const,requiresCup:p.requiresCup})):[]
@@ -160,12 +184,13 @@ function TileRegister(props:RegisterProps){
   setFailed(false)
   setPending(true)
   try {
-   const sale={total:displayedTotal,tender:mode==='merch'?tender:null,lines:lines.map(({productId,name,quantity})=>({productId,name,quantity})),practiceCups:settledCups?.chargedCups}
+   const sale={total:displayedTotal,tender:mode==='merch'?tender:null,lines:lines.map(({productId,name,quantity})=>({productId,name,quantity})),practiceCups:settledCups?.chargedCups,received:track?receivedUnits/2:undefined}
    const items=sale.lines.map(({productId,quantity})=>({productId,quantity}))
-   const saved=props.mode==='bar'?await props.recordOrder({collected:total,lines:items}):
+   const saved=props.mode==='bar'?await props.recordOrder({collected:track?receivedUnits/2:total,lines:items}):
     tender!==null&&await props.recordOrder({tender,totalCents:displayedTotal,lines:items})
    if(saved){
     setCart({basket:new Map(),cups:0})
+    setReceivedUnits(0)
     setCompleted(sale)
    }else setFailed(true)
   }catch{setFailed(true)}
@@ -178,7 +203,9 @@ function TileRegister(props:RegisterProps){
   </li>)}</ul>
   {completed.practiceCups!==undefined&&<p>{cupLabel}: {completed.practiceCups}</p>}
   {completed.tender&&<p>{merchTenderLabels[completed.tender]}</p>}
-  <p className={styles.receiptTotal}><strong>{totalLabel}</strong> <span>{price(completed.total)}</span></p>
+  <p className={styles.receiptTotal}><strong>{track?dueLabel:totalLabel}</strong> <span>{price(completed.total)}</span></p>
+  {completed.received!==undefined&&<p className={styles.receiptTotal}><strong>{receivedLabel}</strong> <span data-bar-receipt-collected>{price(completed.received)}</span></p>}
+  {receivedShift!==undefined&&<p className={styles.receiptTotal}><strong>{shiftLabel}</strong> <span data-bar-shift-collected>{price(receivedShift)}</span></p>}
   <footer className={styles.actions}>
    <button className={styles.next} type="button" onClick={()=>{restoreMenuFocus.current=true;setMenu(menus[0]);setTender(null);setCompleted(null)}}>{next}</button>
   </footer>
@@ -205,15 +232,29 @@ function TileRegister(props:RegisterProps){
    </div>
    <p id={helpId+'-cup'} className={styles.help}>{cupHelp}</p>
   </fieldset>}
+  {track&&(basket.size>0||receivedUnits>0)&&<fieldset className={styles.cupPractice}>
+   <legend>{receivedLabel}</legend>
+   <div className="flex flex-wrap">
+    <button type="button" disabled={pending} aria-label={oneLabel} onClick={()=>receive(1)}>+ {price(1)}</button>
+    {voucherPolicy&&voucherPolicy.vouchersPerStrip>1&&<button type="button" disabled={pending} aria-label={stripLabel} onClick={()=>receive(voucherPolicy.vouchersPerStrip)}>+ {price(voucherPolicy.vouchersPerStrip)}</button>}
+    {allowHalf&&<button type="button" disabled={pending} aria-label={halfLabel} onClick={()=>receive(.5)}>+ {price(.5)}</button>}
+    <button type="button" disabled={pending||!receivedUnits} onClick={()=>{if(!busy.current){setReceivedUnits(0);setFailed(false)}}}>{clearReceivedLabel}</button>
+   </div>
+   {receivedUnits>0&&!matched&&<p className={styles.help}>{mismatch}</p>}
+  </fieldset>}
   <footer className={styles.actions}>
    {failed&&<p role="alert">{error}</p>}
    {mode==='merch'&&!props.preview&&basket.size>0&&<div className={styles.tenders} role="group" aria-label={merchLabels[locale][3]}>
     {(['cash','paypal_qr'] as const).map(method=><button type="button" key={method} aria-pressed={tender===method}
      disabled={pending} onClick={()=>{setTender(method);setFailed(false)}}>{merchTenderLabels[method]}</button>)}
    </div>}
-   <output className={styles.total}>{price(displayedTotal)}</output>
+   {track?<dl className={styles.voucherTotals} aria-live="polite">
+    <dt>{dueLabel}</dt><dd className={styles.total} data-bar-due>{price(displayedTotal)}</dd>
+    <dt>{receivedLabel}</dt><dd data-bar-collected>{price(receivedUnits/2)}</dd>
+    {receivedShift!==undefined&&<><dt>{shiftLabel}</dt><dd data-bar-shift-collected>{price(receivedShift)}</dd></>}
+   </dl>:<output className={styles.total}>{price(displayedTotal)}</output>}
    <div>
-    <button type="button" disabled={!basket.size||pending} onClick={()=>{if(!busy.current){setCart({basket:new Map(),cups:0});setTender(null);setFailed(false)}}}>{cancel}</button>
+    <button type="button" disabled={(!basket.size&&!receivedUnits)||pending} onClick={()=>{if(!busy.current){setCart({basket:new Map(),cups:0});setReceivedUnits(0);setTender(null);setFailed(false)}}}>{cancel}</button>
     <button type="button" disabled={!canPay||pending} onClick={()=>void finish()}>{checkout}</button>
    </div>
   </footer>

@@ -7,7 +7,7 @@ const read=path=>readFile(new URL('../'+path,import.meta.url),'utf8')
 test('event lifecycle command center connects templates readiness operations and post-event controls',async()=>{
   const [events,command,actions,migration]=await Promise.all([
     read('app/(app)/events/manager-page.tsx'),
-    read('app/(app)/events/[id]/command/page.tsx'),
+    read('components/events/event-command.tsx'),
     read('lib/actions/events.ts'),
     read('supabase/migrations/20260928211500_event_command_center_and_close_workflow.sql'),
   ])
@@ -74,7 +74,7 @@ test('briefing owns workplace checklists while inventory and workplaces keep sep
   const [briefing,inventory,workplaces,sales]=await Promise.all([
     read('app/(app)/briefings/page.tsx'),
     read('app/(app)/inventory/page.tsx'),
-    read('app/(app)/workplaces/page.tsx'),
+    read('components/crew/workplace-workspace.tsx'),
     read('components/sales/sales-report.tsx'),
   ])
   assert.match(briefing,/OperationalChecklistPanel/)

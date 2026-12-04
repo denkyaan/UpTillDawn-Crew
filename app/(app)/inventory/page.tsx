@@ -1,9 +1,11 @@
+import Link from 'next/link'
 import { redirect } from 'next/navigation'
 import { getCurrentUser } from '@/lib/actions/auth'
 import { createClient } from '@/lib/supabase/crew-server'
 import { EventDocumentsView, loadInventoryDocuments } from '@/components/crew/event-documents-panel'
 import { PlatformAiAssistant } from '@/components/admin/platform-ai-assistant'
 import { WorkplaceInventoryMaterials, type WorkplaceInventoryMaterial } from '@/components/crew/workplace-inventory-materials'
+import { requestUiLocale } from '@/lib/server-locale'
 import {
   WorkplaceCatalogInventory,
   type CatalogItem,
@@ -28,6 +30,7 @@ export default async function InventoryPage({searchParams}:{searchParams?:Promis
   const isResponsible=current.role==='responsible_lead'
   const isStaff=current.role==='staff'
   if(!isAdmin&&!isResponsible&&!isStaff)redirect('/')
+  const receiptLocale=isAdmin&&current.realIsAdmin?await requestUiLocale():null
 
   const s=await createClient()
 
@@ -143,6 +146,10 @@ export default async function InventoryPage({searchParams}:{searchParams?:Promis
           ? 'Beheer standaardwerkplekken vooraf en eventinventaris per werkplek.'
           : 'Bekijk de inventaris en informatie van je toegewezen werkplek.'}
       </p>
+      {receiptLocale&&<Link prefetch={false} href="/portals/administration/modules/inventory#inventory-receipts"
+        className="mt-3 inline-flex rounded-xl border px-3 py-2 text-sm font-semibold text-violet-400 focus-visible:outline focus-visible:outline-2">
+        {({nl:'Aankopen ontvangen in Administratie',fr:'Réceptionner les achats dans Administration',en:'Receive purchases in Administration',de:'Einkäufe in der Verwaltung übernehmen'} as const)[receiptLocale]}
+      </Link>}
     </div>
 
     {catalogLoadError&&<p className="rounded-2xl border border-amber-500/40 p-4 text-sm text-amber-600">Standaardinventaris kon tijdelijk niet volledig worden geladen. Vernieuw de pagina om opnieuw te proberen.</p>}

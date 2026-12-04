@@ -39,12 +39,13 @@ test('every concrete administration page retains a category, including existing 
 test('notification destinations preserve event and chat context within administration',()=>{
  assert.equal(administrationNotificationHref('/timesheets?event=123'),'/portals/administration/timesheets?event=123')
  assert.equal(administrationNotificationHref('/chat?channel=abc'),'/portals/administration/chat?channel=abc')
+ assert.equal(administrationNotificationHref('/operations?focus=late'),'/portals/administration/modules/operations?focus=late')
  assert.equal(administrationNotificationHref('/inventory?event=123#stock'),'/portals/administration/modules/inventory?event=123#stock')
  assert.equal(administrationNotificationHref('/portals/administration/finance?document=abc'),'/portals/administration/finance?document=abc')
 })
 
 test('unsafe and unsupported notification targets cannot open the personnel portal',()=>{
- for(const value of [null,'https://example.com','//example.com','/chat\n?channel=abc','/chat\t?channel=abc','/\\example.com','/\n/example.com/portals/administration/finance','/\t/example.com/portals/administration/finance','/operations','/events/123/command','/portals/promotion']){
+ for(const value of [null,'https://example.com','//example.com','/chat\n?channel=abc','/chat\t?channel=abc','/\\example.com','/\n/example.com/portals/administration/finance','/\t/example.com/portals/administration/finance','/operations/unknown','/events/123/command','/portals/promotion']){
   assert.equal(administrationNotificationHref(value),null,value)
  }
 })

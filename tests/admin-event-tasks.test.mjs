@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {readFileSync} from 'node:fs'
+import {asOfficeEventTasks,eventTasksHref,eventTasksUseOfficeContext} from '../lib/event-tasks-workspace.ts'
 const page=readFileSync('app/(app)/admin/management/event-tasks/page.tsx','utf8')
 const tasks=readFileSync('app/(app)/tasks/manager-page.tsx','utf8')
 test('admin event task overview enforces role and approval',()=>{
@@ -11,7 +12,7 @@ test('admin event task overview enforces role and approval',()=>{
  assert.ok(page.includes('requestedEvent&&!event'))
  assert.ok(page.includes('query=query.eq("event_id",event)'))
  assert.ok(page.includes('eventNames.get(task.event_id)'))
- assert.ok(page.includes('encodeURIComponent(event)'))
+ assert.ok(page.includes('eventTasksHref(office,p,event??undefined)'))
 })
 test('event task overview stays within admin and has all locales',()=>{
  assert.ok(tasks.includes('href="/admin/management/event-tasks"'))
@@ -73,4 +74,18 @@ test('task progress and completion confirmation are derived from persisted assig
  assert.ok(page.includes('item.confirmed_at'))
  assert.ok(page.includes('new Date(item.confirmed_at).toLocaleString(locale)'))
  assert.ok(page.includes('!assignmentError&&!assignmentOverflow'))
+})
+
+test('the existing task and personnel management views stay inside Administration without new authority',()=>{
+ const officePage=readFileSync('app/(app)/portals/administration/modules/tasks/page.tsx','utf8')
+ const peoplePage=readFileSync('app/(app)/portals/administration/personnel/page.tsx','utf8')
+ assert.match(officePage,/params.view===officeEventTasksView\)return <OfficeAdminOperation back="tasks" render=\{\(\)=>AdminEventTasks/)
+ assert.match(page,/name="view" value=\{officeEventTasksView\}/)
+ assert.match(page,/revalidatePath\(officeEventTasksPath\)/)
+ assert.equal(eventTasksUseOfficeContext({page:'1',view:'event-management',office:true}),false)
+ assert.equal(eventTasksUseOfficeContext(asOfficeEventTasks({page:'1'})),true)
+ assert.equal(eventTasksHref(false,2,'a&event=b'),'/admin/management/event-tasks?page=2&event=a%26event%3Db')
+ assert.equal(eventTasksHref(true,2,'a&event=b'),'/portals/administration/modules/tasks?view=event-management&page=2&event=a%26event%3Db')
+ assert.ok(peoplePage.indexOf('if(!user.isAdmin)return')<peoplePage.indexOf('management?<CrewManagementPage'))
+ assert.match(peoplePage,/base\+'\?view=management'/)
 })

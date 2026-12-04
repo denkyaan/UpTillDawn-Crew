@@ -36,7 +36,7 @@ test('staff defaults keep management surfaces inaccessible',async()=>{
 })
 
 test('staff workplace context excludes declined shifts while preserving teardown assignments',async()=>{
- const source=await read('app/(app)/workplaces/page.tsx')
+ const source=await read('components/crew/workplace-workspace.tsx')
  assert.match(source,/scheduled_start,scheduled_end/)
  assert.match(source,/futureShiftEventIds/)
  assert.match(source,/Date\.parse\(shift\.scheduled_end\)>=nowMs/)

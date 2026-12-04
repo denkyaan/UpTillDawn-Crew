@@ -23,7 +23,7 @@ test('authz backend outage is not mislabeled role denial; server pages remain au
  assert.doesNotMatch(middleware,/if \(error\) return redirectDenied\(/)
  assert.match(middleware,/status: 503/)
  assert.match(middleware,/supabaseResponse\.cookies\.getAll\(\)\.forEach/)
- assert.match(app,/getCurrentUser\(\);if\(!current\?\.isAdmin\) redirect\('\/'\)/)
+ assert.match(app,/getCurrentUser\(\);if\(!current\?\.isAdmin\) redirect\(office\?'\/portals\/administration':'\/'\)/)
  assert.match(finance,/async function requireAdministration\(\)/)
  assert.match(finance,/canOpenPortal\('administration'/)
  assert.doesNotMatch(middleware,/user_metadata|localStorage|sessionStorage/)

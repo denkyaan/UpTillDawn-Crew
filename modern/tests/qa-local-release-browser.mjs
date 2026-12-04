@@ -62,8 +62,8 @@ assert.equal(cases.reduce((n,c)=>n+c.paths.length,0),44)
 const extendedStatic=process.env.UPT_LOCAL_EXTEND_STATIC_ROUTES==='1'
 if(extendedStatic){
  const additions=Object.values(extraStaticByRole).flat()
- assert.equal(additions.length,34)
- assert.equal(new Set(additions).size,34)
+ assert.equal(additions.length,39)
+ assert.equal(new Set(additions).size,39)
  const baseline=new Set(cases.flatMap(role=>role.paths))
  assert.ok(additions.every(path=>!baseline.has(path)),'EXTRA_STATIC_MUST_NOT_DUPLICATE_ORIGINAL_COMPARISONS')
  for(const role of cases){
@@ -79,7 +79,7 @@ const extendedDynamic=process.env.UPT_LOCAL_EXTEND_DYNAMIC_ROUTES==='1'
 if(extendedDynamic){
  assert.ok(extendedStatic,'DYNAMIC_FIXTURES_REQUIRE_STATIC_COVERAGE_BASE')
  const casesByRole=readDynamicRouteFixtures(root)
- assert.equal(new Set(Object.values(casesByRole).flat()).size,6)
+ assert.equal(new Set(Object.values(casesByRole).flat()).size,7)
  for(const role of cases)role.paths.push(...(casesByRole[role.role]??[]))
 }
 

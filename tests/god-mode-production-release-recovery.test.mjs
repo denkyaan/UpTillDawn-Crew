@@ -14,9 +14,9 @@ test('non-owner Maker and God Mode requests fail closed before server component 
 })
 
 test('assigned responsible leads can open operations without a personal shift',()=>{
- const source=readFileSync('app/(app)/operations/page.tsx','utf8')
+ const source=readFileSync('app/(app)/operations/operations-workspace.tsx','utf8')
  assert.match(source,/const hasResponsibleAssignment=isResponsible&&responsibleEventRows\.length>0/)
- assert.match(source,/!personalWork&&!hasResponsibleAssignment&&!current\.isEditMode\)redirect\('\/events'\)/)
+ assert.match(source,/!personalWork&&!hasResponsibleAssignment&&!current\.isEditMode\)redirect\(operationsDestination\(workspace,'events'\)\)/)
 })
 
 test('historical production platform replay only tolerates the audited out-of-band Maker log migration',()=>{

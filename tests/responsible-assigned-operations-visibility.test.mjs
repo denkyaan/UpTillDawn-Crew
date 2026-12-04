@@ -39,7 +39,7 @@ test('only an exact workplace assignment in the server event window counts',()=>
 })
 
 test('the assigned workplace regression checks the real non-translated title',()=>{
- const source=readFileSync(new URL('../app/(app)/workplaces/page.tsx',import.meta.url),'utf8')
+ const source=readFileSync(new URL('../components/crew/workplace-workspace.tsx',import.meta.url),'utf8')
  const browser=readFileSync(new URL('../modern/tests/qa-local-assigned-responsible.mjs',import.meta.url),'utf8')
  assert.match(source,/<b data-workplace-name data-no-translate>\{workplace\.name\}<\/b>/)
  assert.match(browser,/waitUntil:'commit'/)

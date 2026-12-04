@@ -3,6 +3,7 @@ import type {SupabaseClient} from '@supabase/supabase-js'
 import {redirect} from 'next/navigation'
 import {revalidatePath} from 'next/cache'
 import {administrationAccess} from '@/lib/administration/access'
+import {InventoryReceiptFocus} from '@/components/administration/inventory-receipt-focus'
 import type {SupportedUiLocale} from '@/lib/locale-preferences'
 
 const copy={
@@ -28,7 +29,7 @@ export default async function InventoryReceipts({locale}:{locale:SupportedUiLoca
  const invoices=await db.from('admin_financial_documents').select('id,document_number,event_id').eq('kind','purchase_invoice').in('status',['approved','issued','paid']).not('event_id','is',null).order('created_at',{ascending:false}).limit(100)
  const ids=(invoices.data??[]).map(row=>row.id)
  const [lines,items]=ids.length?await Promise.all([db.from('admin_financial_lines').select('id,document_id,description,quantity').in('document_id',ids).order('id').limit(500),db.from('inventory_items').select('id,event_id,name').in('event_id',[...new Set((invoices.data??[]).map(row=>row.event_id))]).eq('is_active',true).order('name').limit(500)]):[{data:[],error:null},{data:[],error:null}]
- return <section className="space-y-3 rounded-2xl border bg-card p-5"><h2 className="text-lg font-semibold">{t.title}</h2><p className="text-sm text-muted-foreground">{t.intro}</p>
+ return <section id="inventory-receipts" tabIndex={-1} aria-labelledby="inventory-receipts-heading" className="scroll-mt-24 space-y-3 rounded-2xl border bg-card p-5"><InventoryReceiptFocus/><h2 id="inventory-receipts-heading" className="text-lg font-semibold">{t.title}</h2><p className="text-sm text-muted-foreground">{t.intro}</p>
   {invoices.error||lines.error||items.error?<p role="alert">{t.error}</p>:!ids.length?<p className="text-sm">{t.empty}</p>:<><p className="text-xs text-muted-foreground">{t.recent}</p>{(invoices.data??[]).map(invoice=><details key={invoice.id} className="rounded-lg border p-3"><summary className="cursor-pointer font-semibold">{invoice.document_number??invoice.id.slice(0,8)}</summary><div className="mt-3 space-y-3">{(lines.data??[]).filter(line=>line.document_id===invoice.id).map(line=>{
    const options=(items.data??[]).filter(item=>item.event_id===invoice.event_id)
    return <div key={line.id} className="rounded-lg border p-3"><p className="text-sm font-medium">{line.description} · {line.quantity}</p>{access.user.realIsAdmin&&(options.length?<form action={receive} className="mt-2 flex flex-wrap items-end gap-3"><input type="hidden" name="request" value={randomUUID()}/><input type="hidden" name="line" value={line.id}/><label className="grid gap-1 text-sm">{t.item}<select required name="item" className="rounded-lg border bg-background p-2">{options.map(item=><option key={item.id} value={item.id}>{item.name}</option>)}</select></label><label className="grid gap-1 text-sm">{t.quantity}<input required type="number" min={1} max={Math.min(100000,Math.floor(Number(line.quantity)))} defaultValue={1} name="quantity" className="w-28 rounded-lg border bg-background p-2"/></label><button className="rounded-lg bg-violet-600 px-3 py-2 text-sm font-semibold text-white">{t.receive}</button></form>:<p className="mt-2 text-sm text-muted-foreground">{t.noItems}</p>)}</div>

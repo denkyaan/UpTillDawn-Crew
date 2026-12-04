@@ -1,6 +1,7 @@
 'use server'
 
 import { revalidatePath } from '@/lib/save-success'
+import {platformEventTemplateDestination} from '@/lib/events/event-command-navigation'
 import { redirect } from 'next/navigation'
 import { z } from 'zod'
 import { createClient } from '@/lib/supabase/crew-server'
@@ -155,7 +156,7 @@ export async function applyEventTemplate(fd:FormData){
   })
   if(error)throw new Error(error.message)
   await refresh()
-  if(data)redirect('/events')
+  if(data)redirect(platformEventTemplateDestination(fd.get('platform_origin')))
 }
 
 export async function updateAssetMetadata(fd:FormData){

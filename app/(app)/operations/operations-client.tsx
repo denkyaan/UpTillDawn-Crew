@@ -10,6 +10,7 @@ import type { Tables,Database } from '@/types/crew-database'
 import {addDriverFix,driverDistanceKm,measuredDriverKm,startDriverMileage,type DriverMileage} from '@/lib/operations/driver-mileage'
 import { lateMinutes, noShowGraceMinutes } from '@/lib/no-show-policy'
 import {findOperationalAlertApproval,operationalAlertFollowup,operationalAlertPhase} from '@/lib/operations-alert-followup'
+import {operationsAlertHref,type OperationsWorkspaceKind} from '@/lib/operations/workspace-navigation'
 import {activeUiLocale,LANGUAGE_APPLIED_EVENT,type SupportedUiLocale} from '@/lib/locale-preferences'
 type Summary=Database['public']['Functions']['upt_work_session_time_summary']['Returns'][number]
 type CrewMember={id:string;full_name:string|null;phone_number:string|null;profile_photo_url:string|null}
@@ -19,7 +20,7 @@ type DriverSession={id:string;started_at:string;task_id:string|null;expected_km:
 type DriverTask={task_id:string;direction:string;passenger_name:string;passenger_phone:string;address:string;scheduled_at:string;estimated_drive_minutes:number|null;expected_km:number|null;status:string;eta_at:string|null;guestlist_entry_id:string|null}
 type DriverSummary={event_seconds:number;driving_seconds:number;total_km:number}
 type DriverDashboard=Database['public']['Functions']['upt_driver_dashboard']['Returns'][number]
-type Props={userId:string;shifts:Tables<'shifts'>[];events:Tables<'events'>[];workplaces:Tables<'workplaces'>[];activeSession:Tables<'work_sessions'>|null;activeBreak:Tables<'break_sessions'>|null;checkins:Tables<'check_ins'>[];checkouts:Tables<'check_outs'>[];manager:boolean;isAdmin:boolean;personalWork:boolean;summary:Summary|null;summaryAsOf:number;liveSessions:ManagerLiveSession[];liveBreaks:Tables<'break_sessions'>[];crewDirectory:CrewMember[];timeReviews:Tables<'time_review_requests'>[];operationalAlerts:OperationalAlert[];focusUserId?:string|null;focusWorkplaceId?:string|null;focusKind?:string|null;isDriverSession?:boolean;activeDriverSession?:DriverSession|null;driverSummary?:DriverSummary|null;driverTasks?:DriverTask[];driverDashboard?:DriverDashboard[];driverEventPoint?:{latitude:number;longitude:number}|null}
+type Props={workspace?:OperationsWorkspaceKind;userId:string;shifts:Tables<'shifts'>[];events:Tables<'events'>[];workplaces:Tables<'workplaces'>[];activeSession:Tables<'work_sessions'>|null;activeBreak:Tables<'break_sessions'>|null;checkins:Tables<'check_ins'>[];checkouts:Tables<'check_outs'>[];manager:boolean;isAdmin:boolean;personalWork:boolean;summary:Summary|null;summaryAsOf:number;liveSessions:ManagerLiveSession[];liveBreaks:Tables<'break_sessions'>[];crewDirectory:CrewMember[];timeReviews:Tables<'time_review_requests'>[];operationalAlerts:OperationalAlert[];focusUserId?:string|null;focusWorkplaceId?:string|null;focusKind?:string|null;isDriverSession?:boolean;activeDriverSession?:DriverSession|null;driverSummary?:DriverSummary|null;driverTasks?:DriverTask[];driverDashboard?:DriverDashboard[];driverEventPoint?:{latitude:number;longitude:number}|null}
 export default function OperationsClient(p:Props){
  const router=useRouter();const [busy,setBusy]=useState(false),[msg,setMsg]=useState(''),[rejectionReasons,setRejectionReasons]=useState<Record<string,string>>({}),[alertNow,setAlertNow]=useState(0)
  const s=useMemo(()=>createClient(),[])
@@ -104,7 +105,7 @@ export default function OperationsClient(p:Props){
  </article>})}</section>}
  {p.manager&&sortedAlerts.length>0&&<section className="space-y-3 rounded-2xl border border-amber-500/40 bg-amber-500/5 p-4" role="alert">
   <div className="flex flex-wrap items-center justify-between gap-2"><div><h2 className="text-xl font-bold">Operationele waarschuwingen</h2><p className="text-sm text-muted-foreground">Live bezetting · start/stop-controle · pauzecontrole · no-show vanaf {noShowGraceMinutes()} min</p></div><span className="rounded-full border px-3 py-1 text-xs font-bold">{sortedAlerts.length} OPEN</span></div>
-  {sortedAlerts.map(alert=><OperationalAlertCard key={alert.id} alert={alert} workplaces={p.workplaces} crewDirectory={p.crewDirectory} alertNow={alertNow} locale={followupLocale} approvalId={findOperationalAlertApproval(alert,approvals)?.id??null} focused={alert.user_id===p.focusUserId||alert.workplace_id===p.focusWorkplaceId||alert.kind===p.focusKind}/>)}
+  {sortedAlerts.map(alert=><OperationalAlertCard key={alert.id} workspace={p.workspace??'crew'} alert={alert} workplaces={p.workplaces} crewDirectory={p.crewDirectory} alertNow={alertNow} locale={followupLocale} approvalId={findOperationalAlertApproval(alert,approvals)?.id??null} focused={alert.user_id===p.focusUserId||alert.workplace_id===p.focusWorkplaceId||alert.kind===p.focusKind}/>)}
  </section>}
  {p.manager&&Boolean(p.driverDashboard?.length)&&<DriverBackstageDashboard rows={p.driverDashboard||[]}/>} 
  {p.manager&&<section className="space-y-3 rounded-2xl border p-4"><div className="flex items-center justify-between gap-3"><h2 className="text-xl font-bold">Actuele personeelstatus</h2><span className="text-sm text-muted-foreground">{p.liveSessions.length} actief</span></div>{!p.liveSessions.length&&<p className="text-muted-foreground">Momenteel is er geen zichtbaar personeel aan het werk.</p>}{p.liveSessions.map(ws=>{const crew=p.crewDirectory.find(m=>m.id===ws.user_id);const onBreak=p.liveBreaks.some(b=>b.work_session_id===ws.session_id&&!b.ended_at);return <article key={ws.session_id} className="rounded-xl border p-4"><div className="flex items-start justify-between gap-3"><div><p className="font-bold">{crew?.full_name||'Personeelslid'}</p><p className="text-sm text-muted-foreground">{ws.workplace_name||'Werkplek'} · gestart {new Date(ws.started_at).toLocaleTimeString('nl-BE',{hour:'2-digit',minute:'2-digit'})}</p>{crew?.phone_number&&<a className="text-sm underline" href={`tel:${crew.phone_number}`}>{crew.phone_number}</a>}</div><span className={`rounded-full px-3 py-1 text-xs font-bold ${onBreak?'bg-amber-500/20 text-amber-300':'bg-emerald-500/20 text-emerald-300'}`}>{onBreak?'PAUZE':'AAN HET WERK'}</span></div></article>})}</section>}
@@ -113,21 +114,21 @@ export default function OperationsClient(p:Props){
  </main>
 }
 
-function OperationalAlertCard({alert,workplaces,crewDirectory,alertNow,locale,approvalId,focused=false}:{alert:OperationalAlert;workplaces:Tables<'workplaces'>[];crewDirectory:CrewMember[];alertNow:number;locale:SupportedUiLocale;approvalId:string|null;focused?:boolean}){
+function OperationalAlertCard({workspace,alert,workplaces,crewDirectory,alertNow,locale,approvalId,focused=false}:{workspace:OperationsWorkspaceKind;alert:OperationalAlert;workplaces:Tables<'workplaces'>[];crewDirectory:CrewMember[];alertNow:number;locale:SupportedUiLocale;approvalId:string|null;focused?:boolean}){
  const workplace=workplaces.find(item=>item.id===alert.workplace_id)
  if(alert.kind==='understaffed')return <article data-focus-match={focused?'true':'false'} className={'rounded-xl border border-amber-500/50 bg-amber-500/5 p-4 '+(focused?'ring-1 ring-violet-500/40':'')}><div className="flex flex-wrap items-start justify-between gap-3"><div><p className="font-bold">{workplace?.name||'Werkplek'}</p><p className="text-sm text-muted-foreground">Actieve bezetting: {alert.active_staff??0}/{alert.minimum_staff??0} · minimum niet gehaald</p></div><span className="rounded-full bg-amber-500/20 px-3 py-1 text-xs font-black text-amber-600">ONDERBEZET</span></div></article>
 
  const intelligence={
-  'responsible-missing':{label:'VERANTWOORDELIJKE ONTBREEKT',detail:'Deze actieve werkplek heeft nog geen verantwoordelijke.',href:'/workplaces'},
-  'briefing-unread':{label:'BRIEFING OPEN',detail:'Een verplichte briefing is nog niet bevestigd vóór de aankomende shift.',href:'/briefings'},
-  'inventory-low':{label:'LAGE VOORRAAD',detail:'Materiaal op deze werkplek heeft het ingestelde minimum bereikt.',href:'/inventory'},
-  'checklist-overdue':{label:'CHECKLIST OPEN',detail:'Een operationele checklist is na het geplande moment nog niet afgerond.',href:'/briefings'},
+  'responsible-missing':{label:'VERANTWOORDELIJKE ONTBREEKT',detail:'Deze actieve werkplek heeft nog geen verantwoordelijke.'},
+  'briefing-unread':{label:'BRIEFING OPEN',detail:'Een verplichte briefing is nog niet bevestigd vóór de aankomende shift.'},
+  'inventory-low':{label:'LAGE VOORRAAD',detail:'Materiaal op deze werkplek heeft het ingestelde minimum bereikt.'},
+  'checklist-overdue':{label:'CHECKLIST OPEN',detail:'Een operationele checklist is na het geplande moment nog niet afgerond.'},
  }[alert.kind]
  if(intelligence){
-  const href=intelligence.href+'?event='+alert.event_id+'&workplace='+alert.workplace_id+(alert.user_id?'&user='+alert.user_id:'')+'&focus='+alert.kind
+  const href=operationsAlertHref(workspace,alert)
   return <article data-focus-match={focused?'true':'false'} className={'rounded-xl border border-amber-500/50 bg-amber-500/5 p-4 '+(focused?'ring-1 ring-violet-500/40':'')}>
    <div className="flex flex-wrap items-start justify-between gap-3">
-    <div><p className="font-bold">{workplace?.name||'Werkplek'}</p><p className="text-sm text-muted-foreground">{intelligence.detail}</p><Link href={href} className="mt-2 inline-block text-sm font-semibold text-violet-400 underline">Open juiste onderdeel</Link></div>
+    <div><p className="font-bold">{workplace?.name||'Werkplek'}</p><p className="text-sm text-muted-foreground">{intelligence.detail}</p>{href&&<Link href={href} className="mt-2 inline-block text-sm font-semibold text-violet-400 underline">Open juiste onderdeel</Link>}</div>
     <span className="rounded-full bg-amber-500/20 px-3 py-1 text-xs font-black text-amber-600">{intelligence.label}</span>
    </div>
   </article>

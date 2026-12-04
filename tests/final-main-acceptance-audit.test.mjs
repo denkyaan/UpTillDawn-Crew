@@ -48,7 +48,7 @@ test('CI main records static inventory and dispatches production only after expl
 })
 
 test('Admin existing platform UI shows real database drift/offline evidence without reintroducing staging',()=>{
- const platform=source('app/(app)/admin/platform/page.tsx')
+ const platform=source('components/admin/platform-workspace.tsx')
  const settings=source('app/(app)/settings/page.tsx')
  assert.match(platform,/rpc\('upt_admin_release_readiness_snapshot'\)/)
  assert.match(platform,/EXPECTED_DB_MIGRATION_VERSION/)

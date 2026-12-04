@@ -12,7 +12,7 @@ test("ticket input is bounded and rejects URL/HTML and control chars",()=>{
 
 test("native in-app scanner decodes local JS QR and never approves without authoritative server scan",()=>{
  const ui=read("components/crew/weeztix-scanner-panel.tsx")
- const page=read("app/(app)/workplaces/page.tsx")
+ const page=read("components/crew/workplace-workspace.tsx")
  for(const token of ['getUserMedia','jsqr-1.4.0.js','/api/weeztix/scan','playsInline','video.current.srcObject','cameraActive','result.ok','cache:"no-store"'])assert.ok(ui.includes(token),token)
  assert.match(ui,/res\.ok&&data\?\.code==="admitted"&&data\?\.ok===true/)
  assert.match(ui,/fetch\("\/api\/weeztix\/scan"/)

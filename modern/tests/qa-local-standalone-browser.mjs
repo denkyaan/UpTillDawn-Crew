@@ -119,29 +119,70 @@ async function localRuntime(){
   }
  }]}))
 }
-async function proveWritableDraftFromForm(page){
+async function proveWritableDraftFromForm(page,report){
  const route='/portals/administration/modules/events'
- const open=await page.goto(MAIN_ORIGIN+route+'?create=1',{waitUntil:'domcontentloaded',timeout:12000})
+ const open=await page.goto(MAIN_ORIGIN+route,{waitUntil:'domcontentloaded',timeout:12000})
  assert.equal(open?.status(),200,'WRITABLE_FORM_HTTP')
- const form=page.locator('#administration-event-draft form')
- await form.waitFor({state:'visible',timeout:12000})
+ const file='app/(app)/portals/administration/modules/[slug]/page.tsx'
+ const byAnchor=(tag,value)=>exactSourceControlId(file,tag,{'data-qa-control':value})
+ const controls=[
+  ['[data-qa-control="office-draft-name"]',byAnchor('input','office-draft-name')],
+  ['input[name="venue"]',exactSourceControlId('components/crew/address-autocomplete.tsx','input',{role:'combobox'})],
+  ['label:has(input[name="start_at"]) input[type="datetime-local"]',exactSourceControlId('components/crew/date-input.tsx','input',{type:'datetime-local'})],
+  ['label:has(input[name="end_at"]) input[type="datetime-local"]',exactSourceControlId('components/crew/date-input.tsx','input',{type:'datetime-local'})],
+ ]
+ const details=page.locator('#administration-event-draft')
+ const summary='[data-qa-control="office-draft-disclosure"]'
+ const form=details.locator('form')
+ const context={...report,path:route}
+ const run=async(spec,expected)=>{
+  if(controlProbe&&['nl','fr','en','de'].includes(context.language))return controlProbe({...context,...spec,assertEffect:expected})
+  const target=page.locator(spec.selector)
+  const invoke=()=>spec.interaction==='fill'?target.fill(spec.input):spec.interaction==='tap'?target.tap():target.click()
+  assert.equal(await expected(invoke),true)
+ }
+ await page.locator(summary).waitFor({state:'visible',timeout:12000})
+ assert.equal(await details.getAttribute('open'),null,'WRITABLE_DETAILS_INITIALLY_CLOSED')
+ await run({selector:summary,kind:'disclosure',controlId:byAnchor('summary','office-draft-disclosure'),
+  interaction:context.device==='mobile'?'tap':'click',effect:'toggle'},async invoke=>{
+  await invoke();return await form.isVisible()&&await details.getAttribute('open')!==null
+ })
  const label='Private writable browser QA '+randomUUID()
  assert.match(label,/^Private writable browser QA [a-f0-9-]{36}$/)
- await form.locator('input[name="name"]').fill(label)
- await form.locator('input[name="venue"]').fill('Disposable browser fixture')
- await form.locator('input[type="datetime-local"]').nth(0).fill('2034-01-03T19:00')
- await form.locator('input[type="datetime-local"]').nth(1).fill('2034-01-03T21:00')
- const [response]=await Promise.all([
-  page.waitForResponse(r=>r.url()===MAIN_ORIGIN+'/api/migration/actions'&&r.request().method()==='POST'&&
-   r.request().headers()['x-uptilldawn-action-hint']==='app/(app)/portals/administration/modules/[slug]/page.tsx#saveAdministrationEventDraft',{timeout:12000}),
-  form.locator('button[type="submit"]').click({timeout:8000})])
- assert.equal(response.status(),200,'WRITABLE_DRAFT_HTTP')
- const persisted=execFileSync('psql',[process.env.BOT_DB_URL,'-X','-v','ON_ERROR_STOP=1','-At','-c',
-  "SELECT count(*) FROM public.events e JOIN auth.users u ON u.id=e.created_by WHERE e.name='"+label+
-   "' AND e.status='draft' AND u.email='bot-04-staff-de@bots.uptilldawn.test'"],{encoding:'utf8',timeout:9000}).trim()
- assert.equal(persisted,'1','WRITABLE_DRAFT_PERSISTENCE')
+ const values=[label,'Disposable browser fixture','2034-01-03T19:00','2034-01-03T21:00']
+ for(let i=0;i<controls.length;i++){
+  const [selector,controlId]=controls[i]
+  await run({selector,controlId,kind:'input',interaction:'fill',input:values[i],effect:'input-value',instance:['event-name','venue','starts-at','ends-at'][i]},
+   async invoke=>{await invoke();return await page.locator(selector).inputValue()===values[i]})
+ }
+ // The runner already verified a loopback-only database, and the marker is a
+ // fresh UUID. Clean only this individual fixture, never a set of past drafts.
+ const sql=statement=>execFileSync('psql',[process.env.BOT_DB_URL,'-X','-v','ON_ERROR_STOP=1','-At','-c',statement],{encoding:'utf8',timeout:9000}).trim()
+ const scope="name='"+label+"' AND status='draft' AND created_by=(SELECT id FROM auth.users WHERE email='bot-04-staff-de@bots.uptilldawn.test')"
+ const count=()=>sql('SELECT count(*) FROM public.events WHERE '+scope)
+ assert.equal(count(),'0','DRAFT_FIXTURE_MUST_BE_NEW')
+ const fixture={owned:true,verifyPersisted:async()=>count()==='1',
+  cleanupAndVerify:async()=>{sql('DELETE FROM public.events WHERE '+scope);return count()==='0'}}
+ const selector='[data-qa-control="office-draft-save"]'
+ const effect=async invoke=>{
+  const [response]=await Promise.all([
+   page.waitForResponse(r=>r.url()===MAIN_ORIGIN+'/api/migration/actions'&&r.request().method()==='POST'&&
+    r.request().headers()['x-uptilldawn-action-hint']==='app/(app)/portals/administration/modules/[slug]/page.tsx#saveAdministrationEventDraft',{timeout:12000}),
+   invoke()])
+  return response.status()===200
+ }
+ if(controlProbe&&['nl','fr','en','de'].includes(context.language)){
+  await run({selector,kind:'button',controlId:byAnchor('button','office-draft-save'),effect:'persisted',fixture,
+   interaction:context.device==='mobile'?'tap':'click'},effect)
+ }else{
+  try {
+   await run({selector,interaction:context.device==='mobile'?'tap':'click'},effect)
+   assert.equal(await fixture.verifyPersisted(),true,'WRITABLE_DRAFT_PERSISTENCE')
+  }finally{assert.equal(await fixture.cleanupAndVerify(),true,'WRITABLE_DRAFT_CLEANUP')}
+ }
  return true
 }
+
 async function dispatchLocal(runtime,request){
  const options={method:request.method,headers:Object.fromEntries(request.headers)}
  if(request.body)options.body=Buffer.from(await request.arrayBuffer())
@@ -286,7 +327,7 @@ try {
    console.log('PASS isolated standalone browser login, refresh and role view '+role)
    if(role==='administration'&&writableTest){
     stage='writable-standalone-draft-form'
-    verdict.writableBrowserDraft=await proveWritableDraftFromForm(page)
+    verdict.writableBrowserDraft=await proveWritableDraftFromForm(page,{page,role:targetRole,device:mobile?"mobile":"desktop",language:reportFields.language})
     console.log('PASS isolated writable standalone browser draft persisted')
    }
    if(role==='staff'){

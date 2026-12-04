@@ -25,7 +25,7 @@ test('event planning keeps Facebook import location suggestions and three-day se
 
 test('workplace and shift planning remains one integrated operational surface',async()=>{
  const [workplaces,planner,legacy]=await Promise.all([
-  read('app/(app)/workplaces/page.tsx'),read('components/crew/workplace-shift-planner.tsx'),read('app/(app)/shifts/page.tsx')
+  read('components/crew/workplace-workspace.tsx'),read('components/crew/workplace-shift-planner.tsx'),read('app/(app)/shifts/page.tsx')
  ])
  assert.match(workplaces,/WorkplaceShiftPlanner/)
  assert.match(planner,/assignAvailableCrewShift/)

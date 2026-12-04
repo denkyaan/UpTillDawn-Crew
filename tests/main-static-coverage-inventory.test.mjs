@@ -4,7 +4,7 @@ import {readdirSync,readFileSync} from 'node:fs'
 import {relative,resolve} from 'node:path'
 import {extraStaticByRole,extraStaticAliases,expectedExtraStaticAlias,uncoveredDynamicProtectedRoutes} from '../modern/tests/qa-extra-static-route-cases.mjs'
 
-test('the 34 additional static cases cover all formerly unlisted protected static pages',()=>{
+test('the 39 additional static cases cover all formerly unlisted protected static pages',()=>{
  const root=resolve('app/(app)')
  function pages(dir){
   return readdirSync(dir,{withFileTypes:true}).flatMap(f=>{
@@ -20,10 +20,10 @@ test('the 34 additional static cases cover all formerly unlisted protected stati
  const extra=Object.values(extraStaticByRole).flat()
  const routes=new Set([...basePaths,...extra,...uncoveredDynamicProtectedRoutes])
  assert.deepEqual([...routes].sort(),actual.sort())
- assert.equal(extra.length,34)
- assert.equal(uncoveredDynamicProtectedRoutes.length,8)
+ assert.equal(extra.length,39)
+ assert.equal(uncoveredDynamicProtectedRoutes.length,9)
  assert.ok(Object.keys(extraStaticAliases).every(p=>extra.includes(p)))
- assert.equal(actual.length,82)
+ assert.equal(actual.length,88)
 })
 
 test('Head workspace preference does not reinterpret staff or responsible landings',()=>{

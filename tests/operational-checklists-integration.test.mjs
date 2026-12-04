@@ -92,7 +92,7 @@ test('checklist UI is integrated into staff Tasks and manager Briefing without n
     readFile(new URL('../components/crew/operational-checklists.tsx',import.meta.url),'utf8'),
     readFile(new URL('../app/(app)/tasks/manager-page.tsx',import.meta.url),'utf8'),
     readFile(new URL('../app/(app)/briefings/page.tsx',import.meta.url),'utf8'),
-    readFile(new URL('../app/(app)/workplaces/page.tsx',import.meta.url),'utf8'),
+    readFile(new URL('../components/crew/workplace-workspace.tsx',import.meta.url),'utf8'),
   ])
   for(const label of [
     'Operationele checklists',

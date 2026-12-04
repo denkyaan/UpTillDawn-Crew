@@ -94,10 +94,11 @@ export function buildControlLedger({binding,screens,interactive,actionMatrix}={}
   const route=routeFor(row.path)
   if(!route||!roles.includes(row.role)||!['desktop','mobile'].includes(row.device)||!['nl','fr','en','de'].includes(row.language)||!primitives.has(row.kind))continue
   if(row.outcome!=='pass'||row.assertionPassed!==true||!validInteractions.has(row.interaction)||!validEffects.has(row.effect))continue
+  if(row.instance!==undefined&&!/^[a-z][a-z0-9-]{0,47}$/.test(row.instance))continue
   const control=controls.get(row.controlId)
   if(!control||(!route.candidateIds.has(control.id)&&!control.file.startsWith('modern/src/'))||control.kind!==row.kind)continue
   if(row.effect==='persisted'&&(row.fixtureOwned!==true||row.persistenceVerified!==true||row.cleanupVerified!==true))continue
-  route.executed.push({id:control.id,role:row.role,device:row.device,language:row.language,interaction:row.interaction,effect:row.effect})
+  route.executed.push({id:control.id,role:row.role,device:row.device,language:row.language,interaction:row.interaction,effect:row.effect,...(row.instance?{instance:row.instance}:{})})
  }
  const evidence=routes.flatMap(r=>r.executed)
  const proved=new Set(evidence.map(e=>e.id))
@@ -114,7 +115,7 @@ export function buildControlLedger({binding,screens,interactive,actionMatrix}={}
    controlsByKind:byKind([...controls.values()]),
    unverifiedByKind:byKind([...controls.values()].filter(c=>!proved.has(c.id))),
    sourceControlsWithVerifiedInteraction:proved.size,sourceControlsWithoutVerifiedInteraction:controls.size-proved.size,
-   verifiedRouteRoleControlCases:new Set(routes.flatMap(r=>r.executed.map(e=>[r.route,e.id,e.role,e.device,e.language,e.interaction,e.effect].join('|')))).size,
+   verifiedRouteRoleControlCases:new Set(routes.flatMap(r=>r.executed.map(e=>[r.route,e.id,e.role,e.device,e.language,e.interaction,e.effect,e.instance??''].join('|')))).size,
    signedBackendActionsWithPersistence:backendCount},
   routes:routes.map(r=>({...r,candidateIds:[...r.candidateIds].sort(),roles:roles.map(role=>{
    const pageCases=r.pageObservations.filter(obs=>obs.role===role).length

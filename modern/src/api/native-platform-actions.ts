@@ -3,6 +3,7 @@
 // The original Next.js actions and all visible UI remain unmodified.
 // Do not use a client-declared role, service key or dynamic SQL function name.
 import {z} from "zod"
+import {platformEventTemplateDestination} from "../../../lib/events/event-command-navigation.ts"
 import {boundedMigrationForm} from "../../../lib/migration/bounded-form.ts"
 import {decode,encode} from "../../../lib/migration/wire.ts"
 import type {NativeAdminActionDb} from "./native-admin-actions.ts"
@@ -71,7 +72,7 @@ export function originalWaveTwoCommand(id:NativeWaveTwoActionId,fd:FormData):Com
     p_end:z.string().datetime({offset:true}).parse(fd.get("end_at")),
     p_venue:trimmed(fd,"venue",200),
     p_address:trimmed(fd,"address",500)
-   },redirectOnData:"/events"}
+   },redirectOnData:platformEventTemplateDestination(fd.get("platform_origin"))}
   case "lib/actions/platform.ts#restorePlatformConfiguration":
    return {rpc:"upt_restore_platform_configuration",args:{p_version:uuid.parse(fd.get("version_id"))}}
   case "lib/actions/platform.ts#saveAutomationRule":{

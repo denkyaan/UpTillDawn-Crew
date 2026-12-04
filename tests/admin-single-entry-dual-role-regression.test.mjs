@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import {readFileSync} from 'node:fs'
 const read=p=>readFileSync(new URL('../'+p,import.meta.url),'utf8')
 test('role assignment screen contains two separate form saves and optional second role',()=>{
- const page=read('app/(app)/personnel/page.tsx')
+ const page=read('components/admin/personnel-approvals.tsx')
  const component=read('components/admin/personnel-two-role-editor.tsx')
  const action=read('lib/actions/personnel-dual-roles.ts')
  assert.match(page,/PersonnelTwoRoleEditor/)

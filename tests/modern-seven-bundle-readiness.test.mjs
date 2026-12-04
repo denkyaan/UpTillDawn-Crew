@@ -21,7 +21,7 @@ test('one bundled release contract accounts for ALL seven migration domains with
  const ui=report.workstreams.find(x=>x.id==='ui').available
  const actions=report.workstreams.find(x=>x.id==='actions').available
  const e2e=report.workstreams.find(x=>x.id==='e2e').available
- assert.equal(ui.originalPages,102)
+ assert.equal(ui.originalPages,108)
  assert.equal(e2e.originalApis,64)
  assert.ok(actions.transportMapped>=163)
  assert.equal(report.exactActionRegistryMapped,true)

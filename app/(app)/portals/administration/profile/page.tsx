@@ -3,6 +3,7 @@ import {redirect} from 'next/navigation'
 import {administrationAccess} from '@/lib/administration/access'
 import {requestUiLocale} from '@/lib/server-locale'
 import {ProfileForm} from '@/components/crew/profile-form'
+import {PushNotificationSettings} from '@/components/push-notification-settings'
 import {LanguageSwitcher} from '@/components/language-switcher'
 
 export const dynamic='force-dynamic'
@@ -22,5 +23,6 @@ export default async function AdministrationProfile(){
  return <main className="mx-auto max-w-5xl space-y-5 p-5"><h1 className="text-2xl font-bold">{t.title}</h1>
   <section className="rounded-xl border p-4">{details.error||!profile?<p role="alert">{t.error}</p>:<ProfileForm id={user.id} initial={profile} photoUrl={photo?.data?.signedUrl} preferredWorkplaceId={preference.data||null} workplaceOptions={(options.data??[]).map(option=>({id:option.id,name:option.name}))} isAdminProfile={user.realRole==='admin'}/>}</section>
   <section className="rounded-xl border p-4"><h2 className="mb-3 text-xl font-bold">{t.language}</h2><LanguageSwitcher/></section>
+  <PushNotificationSettings/>
  </main>
 }

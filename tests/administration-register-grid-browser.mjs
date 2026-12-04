@@ -26,7 +26,7 @@ const fixture={
 const {outputFiles}=await build({stdin:{sourcefile:'signed-register-fixture.tsx',resolveDir:process.cwd(),loader:'tsx',contents:`
  import {createRoot} from 'react-dom/client'
  import {LiveRegisterCatalog} from './components/administration/live-register-catalog'
- createRoot(document.querySelector('main')).render(<LiveRegisterCatalog event="test-event" initialWorkplace="bar" locale="nl"/>)
+ createRoot(document.querySelector('main')).render(<LiveRegisterCatalog event="test-event" initialWorkplace="bar" locale="nl" workspace={new URLSearchParams(location.search).get("workspace")==="admin"?"admin":"administration"}/>)
 `},jsx:'automatic',bundle:true,write:false,outfile:'fixture.js',plugins:[fixture]})
 const assets=new Map(outputFiles.map(file=>[file.path.endsWith('.css')?'/fixture.css':'/fixture.js',file.contents]))
 const server=createServer(async(req,res)=>{
@@ -174,5 +174,13 @@ try{
  assert.equal(await picker.getByRole('button',{name:'Indeling toepassen'}).count(),0)
  assert.equal(layoutReads.length,reads+1)
 
+ const adminPage=await browser.newPage({viewport:{width:390,height:844},isMobile:true,hasTouch:true})
+ await adminPage.goto(url+'?workspace=admin')
+ const adminLibrary=adminPage.locator('[data-event-layout-picker]').getByRole('link')
+ await adminLibrary.waitFor()
+ assert.equal(await adminLibrary.getAttribute('href'),'/sales?tab=register&scope=template')
+ await Promise.all([adminPage.waitForURL(u=>u.pathname==='/sales'),adminLibrary.tap()])
+ assert.equal(new URL(adminPage.url()).pathname,'/sales')
+ await adminPage.close()
  console.log('Actual Administration editor component: desktop edit/photo/colour and Bar/Merch add; mobile long-press reorder, pending-to-copied named layout with focus refresh preserving active tile draft; no checkout, signed RPC fixture only.')
 }finally{await browser?.close();await new Promise(resolve=>server.close(resolve))}

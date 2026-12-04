@@ -65,7 +65,7 @@ test('QA name localization is only for synthetic labels and preserves ordinary n
  assert.equal(translateQaBotName(null,'fr'),'')
 })
 test('both personnel portals render catalogued QA names using requested locale',()=>{
- const admin=readFileSync('app/(app)/personnel/page.tsx','utf8')
+ const admin=readFileSync('components/admin/personnel-approvals.tsx','utf8')
  const staff=readFileSync('app/(app)/portals/administration/personnel/page.tsx','utf8')
  const administrationClient=readFileSync('components/administration/administration-personnel-client.tsx','utf8')
  const runtime=readFileSync('lib/ui-translation-runtime.ts','utf8')

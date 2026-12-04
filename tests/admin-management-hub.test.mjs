@@ -14,7 +14,7 @@ test('Admin overview exposes no duplicate shortcuts, AI widget or central manage
  assert.match(leadership,/redirect\('\/personnel'\)/)
 })
 test('Approvals owns the only leadership and personnel role selector',()=>{
- const approvals=read('app/(app)/personnel/page.tsx')
+ const approvals=read('components/admin/personnel-approvals.tsx')
  const crew=read('app/(app)/crew/page.tsx')
  const editor=read('components/admin/personnel-two-role-editor.tsx')
  assert.match(approvals,/PersonnelTwoRoleEditor/)

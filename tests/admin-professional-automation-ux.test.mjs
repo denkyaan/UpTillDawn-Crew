@@ -9,7 +9,7 @@ test('admin primary navigation stays consolidated and professional',async()=>{
     read('lib/role-ui.ts'),
     read('lib/ui-field-help.ts'),
     read('app/(app)/settings/page.tsx'),
-    read('app/(app)/personnel/page.tsx'),
+    read('components/admin/personnel-approvals.tsx'),
     read('app/(app)/crew/page.tsx'),
   ])
   for(const [key,label] of [
@@ -55,7 +55,7 @@ test('click context persists across modules and prefills the next relevant actio
     read('app/(app)/admin/page.tsx'),
     read('app/(app)/tasks/manager-page.tsx'),
     read('app/(app)/briefings/page.tsx'),
-    read('app/(app)/workplaces/page.tsx'),
+    read('components/crew/workplace-workspace.tsx'),
     read('app/(app)/chat/page.tsx'),
     read('components/sales/sales-report.tsx'),
     read('app/(app)/incidents/page.tsx'),
@@ -68,7 +68,7 @@ test('click context persists across modules and prefills the next relevant actio
   assert.match(tasks,/defaultWorkplaceId=\{params\.workplace/)
   assert.match(briefings,/defaultPersonId=\{params\.user/)
   assert.match(workplaces,/context=\{\{eventId:workplace\.event_id,workplaceId:workplace\.id,focus:'inventory'\}\}/)
-  assert.match(workplaces,/href="\/sales" context=\{\{eventId:workplace\.event_id,workplaceId:workplace\.id,focus:'sales'\}\}/)
+  assert.match(workplaces,/href=\{contextHref\("sales"\)\} context=\{\{eventId:workplace\.event_id,workplaceId:workplace\.id,focus:'sales'\}\}/)
   assert.match(chat,/params\.workplace/)
   assert.match(sales,/firstQuery\.eq\('workplace_id',selectedWorkplaceId\)/)
    assert.match(sales,/selectedWorkplaceId=workplaces\.find/)
@@ -109,7 +109,7 @@ test('admin overview uses a prioritized contextual action center',async()=>{
     read('components/admin/action-center.tsx'),
     read('lib/ui-translation-complete.ts'),
   ])
-  assert.match(page,/AdminActionCenter items=\{actionQueue\}/)
+  assert.match(page,/AdminActionCenter items=\{scopedActionQueue\}/)
   assert.match(page,/missing-checkout/)
   assert.match(page,/priority:/)
   assert.match(center,/critical:0,high:1,normal:2,info:3/)

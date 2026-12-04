@@ -4,6 +4,7 @@ import {useRef,useState} from 'react'
 import {createClient} from '@/lib/supabase/crew-client'
 import {eventSteps,lifecycleProgress,phases,suggestedLocalDay,type EventStep,type ManualConfirmation,type StepState} from '@/lib/events/event-lifecycle-checklist'
 import {phaseTitles,pickLifecycle,stepLabels,type LifecycleLocale} from '@/lib/events/event-lifecycle-copy'
+import {eventLifecycleDestination,type EventCommandWorkspace} from '@/lib/events/event-command-navigation'
 
 const ui={
  title:['Checklist van A tot Z','A–Z checklist','Checklist de A à Z','Checkliste von A bis Z'],
@@ -33,18 +34,11 @@ const ui={
  local:['Open onderdeel','Open section','Ouvrir la rubrique','Bereich öffnen'],
 } as const
 
-const paths:Partial<Record<EventStep,string>>={basics:'/events?event=',workplaces:'/workplaces?event=',leads:'/workplaces?event=',
- shifts:'/workplaces?event=',briefingPrepared:'/briefings?event=',guestlist:'/guestlist?event=',openingLists:'/briefings?event=',
- closingLists:'/briefings?event=',catalogueStock:'/portals/administration/sales?event=',timesheets:'/timesheets?event=',
- incidentHandover:'/incidents?event=',counts:'/inventory?event=',
- artistShortlist:'/portals/administration/modules/contracts?event=',artistAvailability:'/portals/administration/modules/contracts?event=',
- artistOffer:'/portals/administration/modules/contracts?event=',artistContract:'/portals/administration/modules/contracts?event='}
-
 type Confirmations=Partial<Record<EventStep,ManualConfirmation>>
 type Rpc=(name:'upt_admin_event_lifecycle_set',args:{p_event:string;p_step:EventStep;p_state:StepState})=>PromiseLike<{data:unknown;error:unknown}>
 
-export function EventLifecyclePanel({event,locale,automatic,initial,unavailable}:{event:{id:string;status:string;startAt:string;endAt:string};
- locale:LifecycleLocale;automatic:Partial<Record<EventStep,true>>;initial:Confirmations;unavailable:boolean}){
+export function EventLifecyclePanel({event,locale,automatic,initial,unavailable,workspace='crew'}:{event:{id:string;status:string;startAt:string;endAt:string};
+ locale:LifecycleLocale;automatic:Partial<Record<EventStep,true>>;initial:Confirmations;unavailable:boolean;workspace?:EventCommandWorkspace}){
  const [manual,setManual]=useState(initial)
  const [pending,setPending]=useState<EventStep|null>(null)
  const [result,setResult]=useState<{step:EventStep;message:'saved'|'failure'}|null>(null)
@@ -87,7 +81,7 @@ export function EventLifecyclePanel({event,locale,automatic,initial,unavailable}
     <ul className="divide-y border-t">
      {entries.map(x=>{
       const due=suggestedLocalDay(x.anchor==='end'?event.endAt:event.startAt,x.days)
-      const href=x.id==='defaultTiles'?'/portals/administration/sales?tab=register&scope=template':paths[x.id]?paths[x.id]+encodeURIComponent(event.id)+(x.id==='catalogueStock'?'&tab=register':''):null
+      const href=eventLifecycleDestination(workspace,x.id,event.id)
       const title=text(x.id)
       return <li id={'event-step-'+x.id} key={x.id} className="flex flex-wrap items-center justify-between gap-3 p-3 scroll-mt-24">
        <div className="min-w-0">

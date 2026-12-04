@@ -44,7 +44,7 @@ test('responsible assignment mutation rejects overlapping cross-workplace respon
 })
 
 test('workplace management surfaces responsible coverage health from scheduled shifts', async () => {
-  const source = await readFile(new URL('../app/(app)/workplaces/page.tsx', import.meta.url), 'utf8')
+  const source = await readFile(new URL('../components/crew/workplace-workspace.tsx', import.meta.url), 'utf8')
   assert.match(source, /responsibleCoverageGaps/)
   assert.match(source, /scheduled_start,scheduled_end/)
   assert.match(source, /DEKKING OK/)
