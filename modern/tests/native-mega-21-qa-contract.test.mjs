@@ -5,7 +5,6 @@ import {execFileSync} from "node:child_process"
 
 const file=new URL("./qa-native-mega-21-signed-http.mjs",import.meta.url)
 const qa=readFileSync(file,"utf8")
-const workflow=readFileSync(new URL("../../.github/workflows/deploy-main.yml",import.meta.url),"utf8")
 test("one opt-in suite covers 21 new original actions, in two signed bot contexts",()=>{
  execFileSync(process.execPath,["--check",file.pathname],{stdio:"pipe",timeout:12000})
  assert.ok(qa.includes("assert.equal(megaPeopleActionIds.length,11)"))
@@ -24,15 +23,4 @@ test("signed public QA is read-only; native in-process checks never perform targ
   "assert.equal(forwards,0)",
   "Never run a targetless insert or mark-all notification on live QA"
  ])assert.ok(qa.includes(guard),"Missing signed QA protection: "+guard)
- assert.ok(workflow.includes("needs.validate-trigger.outputs.native_admin_qa_eligible == 'true'"))
- assert.ok(workflow.includes("needs.deploy-modern-main-qa.result == 'success'"))
- for(const script of [
-  "qa-native-admin-signed-http.mjs",
-  "qa-native-wave-two-signed-http.mjs",
-  "qa-native-wave-three-signed-http.mjs",
-  "qa-native-wave-four-signed-http.mjs",
-  "qa-native-wave-five-signed-http.mjs",
-  "qa-native-wave-six-signed-http.mjs",
-  "qa-native-mega-21-signed-http.mjs"
- ])assert.ok(workflow.includes("node modern/tests/"+script),"Missing prior signed QA wave "+script)
 })

@@ -67,6 +67,5 @@ test("real QA writes remain disabled after the SQL-only rollback acceptance",()=
  assert.ok(worker.includes('sourceReadSession(c.req.raw,c.env)'))
  assert.ok(!worker.includes('UPT_MIGRATION_ALLOW_WRITES="true"'))
  const workflow=read(".github/workflows/deploy-main.yml")
- assert.ok(workflow.includes("VITE_MIGRATION_ALLOW_WRITES: 'false'"))
  assert.ok(!workflow.includes("VITE_MIGRATION_ALLOW_WRITES: 'true'"))
 })

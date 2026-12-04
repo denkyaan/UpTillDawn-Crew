@@ -43,13 +43,8 @@ test('live QA still fails closed on any mismatch, timeout, or unfinished route a
  assert.ok(file.includes('mainCutoverAllowed:false'))
  assert.ok(file.includes('fullFunctionalParityVerified:false'))
  assert.ok(file.includes("const layout=list('header,nav,main,main h1,main h2'"))
- const workflow=readFileSync(resolve(repo,'.github/workflows/deploy-main.yml'),'utf8')
- assert.ok(workflow.includes('Compare 44 deep original pages across seven real QA roles'))
- // The old fixed success sentence could not distinguish failed/skipped
- // deep comparisons from actual runtime acceptance.
- assert.ok(workflow.includes('id: qa_deep'))
- assert.ok(workflow.includes('QA_DEEP_OUTCOME: ${{ steps.qa_deep.outcome }}'))
- assert.ok(workflow.includes('node modern/scripts/qa-live-verdict.mjs'))
+ const workflow=readFileSync(resolve(repo,'.github/workflows/fast-change-validation.yml'),'utf8')
+ assert.ok(workflow.includes('node modern/tests/qa-local-release-browser.mjs'))
  assert.ok(file.includes('if(signins!==7||validated!==EXPECTED)'))
  const verdict=readFileSync(resolve(repo,'modern/scripts/qa-live-verdict.mjs'),'utf8')
  assert.ok(verdict.includes("['deep-routes','QA_DEEP_OUTCOME']"))

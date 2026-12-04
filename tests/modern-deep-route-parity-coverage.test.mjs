@@ -4,8 +4,6 @@ import {readFileSync} from "node:fs"
 import {pages,routePath} from "../modern/tooling/main-source.mjs"
 const read=path=>readFileSync(path,"utf8")
 const deep=read("modern/tests/deep-route-parity-qa.mjs")
-const workflow=read(".github/workflows/deploy-main.yml")
-const fast=read(".github/workflows/fast-change-validation.yml")
 
 test("all 21 original baseline route paths remain in expanded 44-case deep QA",()=>{
  const paths=[
@@ -51,21 +49,4 @@ test("deep acceptance runs against live Main and modern Worker, no business form
  assert.ok(!deep.includes("upt-source-refresh"))
  assert.ok(!deep.includes("form.submit()"))
  assert.ok(!deep.includes("VITE_MIGRATION_ALLOW_WRITES='true'"))
-})
-test("deployment retains independent live deep, login, role and 30-session outcomes",()=>{
- const steps=[
-  "Run parallel Main QA — exact login, 56 role and 44 deep comparisons",
-  "Verify seven real roles, four languages and two devices on LIVE modern Worker",
-  "Exercise 30 DISTINCT signed QA sessions through deployed Hono /api/v1/session",
-  "Compare 44 deep original pages across seven real QA roles before any cutover"
- ]
- const positions=steps.map(step=>workflow.indexOf("- name: "+step))
- assert.ok(positions.every(i=>i>=0),"Live QA step missing")
- assert.deepEqual([...positions].sort((a,b)=>a-b),positions,"Live outcomes must remain in the original evidence order")
- assert.match(workflow,/QA_DEEP_EXIT:.*steps\.qa_login\.outputs\.deep_exit/)
- const runner=readFileSync("scripts/run-main-qa-browser-pair.sh","utf8")
- assert.match(runner,/npm --prefix modern run browser:deep-qa &/)
- assert.ok(workflow.includes("name: modern-main-deep-route-differences"))
- assert.ok(fast.includes("node --check modern/tests/deep-route-parity-qa.mjs"))
- assert.equal(JSON.parse(read("modern/package.json")).scripts["browser:deep-qa"],"node tests/deep-route-parity-qa.mjs")
 })

@@ -120,6 +120,5 @@ test("malware quarantine, external payment delivery and production boundaries ar
  assert.match(scan,/scanner_unconfigured/)
  assert.match(scan,/scanner_indeterminate/)
  assert.match(scan,/CleanResult/)
- assert.match(deploy,/wrangler deploy --config wrangler\.main\.jsonc/)
  assert.doesNotMatch(deploy,/wrangler deploy --config wrangler\.jsonc/)
 })

@@ -19,7 +19,5 @@ test('only Main exposes the private auth entrypoint and retains the original def
  assert.ok(!cfg.services.some(x=>x.binding==='MAIN_AUTH'))
  assert.match(worker,/mainGeoapifyRuntimeConfiguration\(this.env\)/)
  const workflow=read('.github/workflows/deploy-main.yml')
- const section=workflow.split('  deploy-modern-main-qa:')[1].split('  qa-modern-main-qa:')[0]
- assert.match(section,/needs: \[validate-trigger, deploy\]/)
- assert.ok(workflow.includes('MAIN_DIAGNOSTIC_TARGET: modern-main'))
+ assert.match(workflow,/publish-main-writable-release\.mjs/);assert.doesNotMatch(workflow,/deploy-modern-main-qa:/)
 })

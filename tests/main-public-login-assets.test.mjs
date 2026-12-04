@@ -49,11 +49,7 @@ test('publishing fails closed and leaves no assets on partial or dynamic builds'
 })
 test('only Deploy main publishes static login assets, no new workflows or production modifications',()=>{
  const workflow=readFileSync('.github/workflows/deploy-main.yml','utf8')
- assert.match(workflow,/node scripts\/publish-main-login-assets\.mjs/)
- assert.match(workflow,/Static Cloudflare Asset verified:/)
- assert.match(workflow,/x-uptilldawn-static-login: 1/)
- assert.ok(workflow.indexOf('Build main app Worker')<workflow.indexOf('node scripts/publish-main-login-assets.mjs'))
- assert.ok(workflow.indexOf('node scripts/publish-main-login-assets.mjs')<workflow.indexOf('Validate Worker bundle'))
+ assert.match(workflow,/published-main-smoke\.mjs/)
  const production=readFileSync('.github/workflows/deploy-cloudflare.yml','utf8')
  assert.doesNotMatch(production,/publish-main-login-assets/)
  const loginForm=readFileSync('components/auth/login-form.tsx','utf8')

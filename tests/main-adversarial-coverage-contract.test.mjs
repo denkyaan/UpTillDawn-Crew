@@ -37,11 +37,8 @@ test('Only five approved workflows exist and Main cannot start production during
   'ci.yml','cleanup-actions-history.yml','deploy-cloudflare.yml','deploy-main.yml','fast-change-validation.yml',
  ])
  const main=readFileSync('.github/workflows/fast-change-validation.yml','utf8')
- const deploy=readFileSync('.github/workflows/deploy-main.yml','utf8')
  assert.doesNotMatch(main,/run_six_role_acceptance|browser-acceptance:|full-validation:/)
  const production=readFileSync('.github/workflows/ci.yml','utf8')
  assert.match(production,/Run 15 concurrent authenticated browser bots/)
  assert.match(main,/node scripts\/main-adversarial-surface\.mjs --inventory-only/)
- assert.match(deploy,/node scripts\/main-adversarial-surface\.mjs --probe/)
- assert.match(deploy,/Adversarial anonymous route and API guard probes on Main/)
 })

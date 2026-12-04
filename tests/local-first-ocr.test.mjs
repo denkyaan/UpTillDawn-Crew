@@ -59,7 +59,5 @@ test("local OCR ships pinned worker/WASM/PDF/language assets on same-origin and 
  assert.match(sw,/LOCAL_OCR_CACHE/)
  assert.match(sw,/url\.pathname\.startsWith\('\/vendor\/ocr\/'\)/)
  assert.match(sw,/cache\.put\(event\.request,response\.clone\(\)\)/)
- assert.match(deploy,/Verify self-hosted OCR assets built for main/)
- assert.match(deploy,/Verify local-first OCR assets are reachable on main/)
  assert.doesNotMatch(deploy,/Live Cloudmersive OCR test|api\/diagnostics\/cloudmersive-ocr/)
 })

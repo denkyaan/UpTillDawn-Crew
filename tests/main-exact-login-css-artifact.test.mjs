@@ -28,16 +28,9 @@ test('the exact ordered original CSS is exported without color conversion, HTML 
   assert.throws(()=>collectLoginCss(dir,sha),/RELATIVE_OR_EXTERNAL_URL/)
  }finally{rmSync(dir,{recursive:true,force:true})}
 })
-test('same-run Main public CSS manifest required for deployed candidate; local fallback and strict screenshot gate remain',()=>{
- const wf=readFileSync('.github/workflows/deploy-main.yml','utf8')
+test('exact login CSS inputs remain validated with an explicit local fallback',()=>{
  const vite=readFileSync('modern/vite.config.ts','utf8')
  const auth=readFileSync('modern/src/screens/original-auth.tsx','utf8')
- assert.match(wf,/node scripts\/export-main-login-css\.mjs/)
- assert.ok(wf.includes('MAIN_LOGIN_CSS_MANIFEST: ${{ needs.deploy.outputs.login_css_manifest }}'))
- assert.ok(wf.includes('login_css_manifest: ${{ steps.login-css-export.outputs.manifest }}'))
- assert.ok(wf.includes('node scripts/retrieve-main-login-css.mjs'))
- assert.ok(!wf.includes('Download exact original Main CSS'))
- assert.ok(wf.includes('UPT_EXACT_MAIN_LOGIN_CSS_SHA: ${{ github.event.workflow_run.head_sha }}'))
  assert.ok(vite.includes('EXACT_MAIN_LOGIN_CSS_SHA_MISMATCH'))
  assert.ok(vite.includes('EXACT_MAIN_LOGIN_CSS_INCOMPLETE'))
  const exact=readFileSync('modern/src/screens/exact-auth-styles.tsx','utf8')

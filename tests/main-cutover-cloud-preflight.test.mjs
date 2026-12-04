@@ -26,10 +26,7 @@ test('fail closed on changed traffic or version, wrong scope, or missing cleanup
  assert.throws(()=>validate(baseline,baseline,{...drill,attempt:'2'}),/DRILL_MISSING/)
 })
 test('cloud preflight marker exits before either publishing job is eligible',()=>{
- const workflow=readFileSync(new URL('../.github/workflows/deploy-main.yml',import.meta.url),'utf8')
- const marker=workflow.slice(workflow.indexOf("if [[ \"$commit_subject\" == '[main-cutover-cloud-preflight]'"))
- assert.ok(marker.indexOf("'eligible=false'")>=0&&marker.indexOf("'eligible=false'")<marker.indexOf('exit 0'))
- assert.ok(marker.indexOf('exit 0')<marker.indexOf("'eligible=true'"))
- assert.doesNotMatch(workflow,/^  qa-main-cutover-cloud-preflight:/m)
- assert.doesNotMatch(workflow,/^      private_cutover_cloud_preflight:/m)
+ const _p=readFileSync('.github/workflows/deploy-main.yml','utf8')
+ assert.doesNotMatch(_p,/qa-main-cutover-cloud-preflight|private_cutover_cloud_preflight/)
+ assert.match(_p,/publish-main-writable-release\.mjs/)
 })

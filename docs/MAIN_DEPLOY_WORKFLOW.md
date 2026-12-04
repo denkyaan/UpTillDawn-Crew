@@ -1,0 +1,17 @@
+# Deploy main: standalone only
+
+After a successful push CI for the exact current Main commit, Deploy main
+checks the canonical standalone marker, builds and publishes the existing Main
+Worker and checks its public routes. The publisher preserves and verifies the
+previous version as rollback. No legacy app, temporary Worker or production
+target is published. A missing marker fails closed, not back to the old setup.
+
+The optional read-only live check remains: a leading `[main-audit-standalone]`
+commit subject checks seven test-account roles after publication;
+`[main-audit-standalone-readonly]` checks the existing Main without publishing.
+The explicit manual action to manage Main test accounts also remains separate.
+
+The CI main isolated acceptance, not the deploy, retains the browser/locale,
+signed-action/persistence, QR, offline, rollback and concurrency suites. The
+older dual-Worker deploy and temporary QA jobs are retired. Existing workflow
+runs show the job graph they originally ran and are not rewritten.

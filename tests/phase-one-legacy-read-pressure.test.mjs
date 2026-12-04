@@ -17,7 +17,4 @@ test('strict live comparison frees unused login documents and retains all compar
  assert.ok(deep.includes('if(signins!==7||validated!==EXPECTED)'))
  assert.ok(deep.includes('DEEP_PARITY_MISMATCHES'))
  assert.ok(roles.includes('QA_ORIGINAL_COMPARISONS_FAILED'))
- const workflow=read('.github/workflows/deploy-main.yml')
- const diag=workflow.split('Report legacy Main runtime outcomes separately from new candidate health')[1].split('run: node scripts/main-worker-outcomes.mjs')[0]
- assert.ok(diag.includes('MAIN_WORKER_DEPLOYED_AT: ${{ needs.deploy.outputs.deployed_at }}'))
 })

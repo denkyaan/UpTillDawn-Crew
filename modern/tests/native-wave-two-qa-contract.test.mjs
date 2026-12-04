@@ -21,8 +21,4 @@ test("signed acceptance is fixed to QA only, refuses public write enablement, an
  assert.ok(source.includes('assert.equal(intentionallySkippedMutations,2)'))
  assert.ok(source.includes('assert.equal(sourceForwarding,0)'))
  assert.ok(source.includes('assert.equal(response.status(),503'))
- const workflow=readFileSync(new URL("../../.github/workflows/deploy-main.yml",import.meta.url),"utf8")
- assert.ok(workflow.includes('node modern/tests/qa-native-wave-two-signed-http.mjs'))
- assert.ok(workflow.includes("needs.validate-trigger.outputs.native_admin_qa_eligible == 'true'"))
- assert.ok(workflow.includes("needs.deploy-modern-main-qa.result == 'success'"))
 })

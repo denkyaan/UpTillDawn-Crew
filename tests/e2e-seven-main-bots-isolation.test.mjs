@@ -4,7 +4,6 @@ import {readFileSync} from 'node:fs'
 import {spawnSync} from 'node:child_process'
 const script='scripts/e2e-seven-main-bots.mjs'
 const source=readFileSync(script,'utf8')
-const workflow=readFileSync('.github/workflows/deploy-main.yml','utf8')
 
 test('Main role-browser acceptance is syntactically valid and covers all seven identities',()=>{
  const check=spawnSync(process.execPath,['--check',script],{encoding:'utf8'})
@@ -30,18 +29,6 @@ test('Browser QA is explicitly restricted to exact Main and secret, cannot run a
  assert.notEqual(denied.status,0)
  assert.match(denied.stderr,/restricted to the exact isolated Main URL/)
 })
-test('Browser QA is manually opted-in, separated from fast Main CI and production deployment',()=>{
- assert.match(workflow,/qa-main-browser-acceptance:/)
- assert.ok(workflow.includes('needs: [provision-qa-bots, validate-trigger, deploy, qa-main-functional-acceptance]'))
- assert.ok(workflow.includes('needs: [validate-trigger, deploy]'))
- assert.ok(workflow.includes('always() && ('))
- assert.match(workflow,/inputs\.provision_qa_bots == true/)
- assert.match(workflow,/secrets\.MAIN_QA_BOT_PASSWORD/)
- assert.match(workflow,/node scripts\/e2e-seven-main-bots\.mjs/)
- assert.match(workflow,/actions\/upload-artifact@v4/)
- assert.match(workflow,/if: github\.event_name == 'workflow_run'/)
-})
-
 test('denied-route acceptance waits for final RSC authorization and never mistakes loading skeleton for leaked access',()=>{
  assert.match(source,/page\.waitForURL\(target=>target\.pathname!==path/)
  assert.match(source,/No settled authorization denial/)
@@ -55,18 +42,6 @@ test('transient login failures include safe page error diagnostics rather than f
  assert.match(source,/Login navigation failed for/)
  assert.match(source,/locator\('\[data-login-error-code\]'\)/)
  assert.match(source,/throw Error\('Login navigation failed/)
-})
-
-test('explicit Main-only QA marker runs only after a successful fast CI and successful Main deployment',()=>{
- assert.match(workflow,/qa_eligible: \$\{\{ steps\.check\.outputs\.qa_eligible \}\}/)
- assert.match(workflow,/commit_message=.*gh api/)
- assert.match(workflow,/\[main-qa-e2e\]/)
- assert.match(workflow,/SOURCE_EVENT.*push/)
- assert.match(workflow,/SOURCE_RESULT.*success/)
- assert.match(workflow,/needs\.validate-trigger\.outputs\.qa_eligible == 'true'/)
- assert.match(workflow,/needs\.deploy\.result == 'success'/)
- assert.match(workflow,/always\(\)/)
- assert.doesNotMatch(readFileSync('.github/workflows/fast-change-validation.yml','utf8'),/main-qa-e2e/)
 })
 
 test('live browser navigation waits for document commit rather than stalled full-page load',()=>{
