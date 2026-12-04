@@ -18,7 +18,8 @@ WITH release_migrations(version,name) AS (
     ('20261204104500','skip_draft_briefing_notices'),
     ('20261204105800','atomic_available_crew_shift'),
     ('20261204160500','chat_attachment_document_types'),
-    ('20261204172000','scope_operational_profile_reads')
+    ('20261204172000','scope_operational_profile_reads'),
+    ('20261204194000','admin_register_catalog')
 ), installed_release_migrations(version) AS (
   SELECT required.version
   FROM release_migrations required
@@ -287,9 +288,24 @@ WITH release_migrations(version,name) AS (
         AND pg_get_expr(p.polqual,p.polrelid) LIKE '%can_read_portal_role_directory%'
     )
   UNION ALL
+  SELECT 'administration_register_catalog_is_signed_and_dormant', true,
+    EXISTS (SELECT 1 FROM installed_release_migrations WHERE version='20261204194000')
+    AND coalesce(
+      has_function_privilege('authenticated',to_regprocedure('public.upt_own_register_admin_snapshot(uuid,uuid)'),'EXECUTE')
+      AND NOT has_function_privilege('anon',to_regprocedure('public.upt_own_register_admin_snapshot(uuid,uuid)'),'EXECUTE')
+      AND has_function_privilege('authenticated',to_regprocedure('public.upt_own_register_admin_photos(uuid,uuid,uuid[])'),'EXECUTE')
+      AND NOT has_function_privilege('anon',to_regprocedure('public.upt_own_register_admin_photos(uuid,uuid,uuid[])'),'EXECUTE')
+      AND has_function_privilege('authenticated',to_regprocedure('public.upt_own_register_admin_save_tile(uuid,uuid,text,uuid,uuid,text,text,text,text,integer,text)'),'EXECUTE')
+      AND NOT has_function_privilege('anon',to_regprocedure('public.upt_own_register_admin_save_tile(uuid,uuid,text,uuid,uuid,text,text,text,text,integer,text)'),'EXECUTE')
+      AND NOT has_table_privilege('authenticated',to_regclass('upt_private.paper_register_bar_tiles'),'SELECT')
+      AND NOT has_table_privilege('authenticated',to_regclass('upt_private.own_register_merch_tiles'),'SELECT')
+      AND position('own_register_checkout_not_available' IN pg_get_functiondef(
+       to_regprocedure('public.upt_own_register_configure(uuid,uuid,text,text,boolean)'))) > 0
+      AND to_regprocedure('public.upt_paper_bar_checkout(uuid,uuid,uuid,integer,jsonb)') IS NULL,false)
+  UNION ALL
   SELECT 'main_tip_migration_in_history', false,
     EXISTS(SELECT 1 FROM installed_release_migrations
-      WHERE version='20261204172000')
+      WHERE version='20261204194000')
 )
 SELECT name,required,passed,
   CASE WHEN passed THEN 'PASS'
