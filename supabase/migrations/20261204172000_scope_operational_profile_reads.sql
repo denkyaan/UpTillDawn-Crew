@@ -50,7 +50,9 @@ as $$
         s.workplace_name,s.started_at,p.full_name
  from public.upt_manager_live_sessions() s
  left join public.profiles p on p.id=s.user_id and p.approved
- where not upt_private.is_app_owner(s.user_id)
+ where auth.uid() is not null
+   and public.upt_is_approved()
+   and not upt_private.is_app_owner(s.user_id)
  order by s.workplace_name,s.started_at,s.session_id;
 $$;
 revoke all on function public.upt_manager_live_sessions_with_names() from public, anon, authenticated;
@@ -64,7 +66,9 @@ language sql stable security definer set search_path = ''
 as $$
  select s.session_id,s.user_id,s.full_name,s.workplace_id,s.workplace_name,s.status
  from public.upt_staff_workplace_live_status() s
- where not upt_private.is_app_owner(s.user_id)
+ where auth.uid() is not null
+   and public.upt_is_approved()
+   and not upt_private.is_app_owner(s.user_id)
  order by s.workplace_name,s.full_name,s.session_id;
 $$;
 revoke all on function public.upt_staff_workplace_live_status_visible() from public, anon, authenticated;
