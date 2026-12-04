@@ -29,7 +29,9 @@ test('Main: low-priority offline snapshots are cohort-jittered away from foregro
 })
 
 test('Main: unread badges remain interactive, while start and periodic refresh are distributed by account',()=>{
- assert.match(shell,/const initial=window\.setTimeout\(\(\)=>safeRefresh\(\),400\+seed%6500\)/)
+ assert.match(shell,/workplaceContextPending\?100\+seed%700:400\+seed%6500/)
+ assert.match(shell,/workplaceContextPending=responsibleWorkplaceNeedsContext&&verifiedWorkplaceAssignment===undefined/)
+ assert.match(shell,/const assignmentRetry=workplaceContextPending\?window\.setTimeout\(\(\)=>safeRefresh\(true\),2500\):undefined/)
  assert.match(shell,/pathname\.startsWith\("\/portals\/"\)\?45_000\+seed%8_000:30_000\+seed%8_000/)
  assert.match(shell,/const focus=\(\)=>safeRefresh\(\)/)
  assert.match(shell,/const chatRead=\(\)=>safeRefresh\(true\)/)
