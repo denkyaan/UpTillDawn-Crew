@@ -3,6 +3,7 @@ import {redirect} from 'next/navigation'
 import {administrationAccess} from '@/lib/administration/access'
 import {getCurrentUser} from '@/lib/actions/auth'
 import {createClient} from '@/lib/supabase/crew-server'
+import {LiveRegisterCatalog} from '@/components/administration/live-register-catalog'
 import {PlatformAiAssistant} from '@/components/admin/platform-ai-assistant'
 import {requestUiLocale} from '@/lib/server-locale'
 import {integrationManagementAccess} from '@/lib/administration/integration-management-access'
@@ -45,7 +46,7 @@ async function openSalesView(view:SalesView){
 export async function SalesReport({
   searchParams,view,
 }:{
-  searchParams:Promise<{event?:string;workplace?:string}>
+  searchParams:Promise<{event?:string;workplace?:string;tab?:string}>
   view:SalesView
 }){
   const {current,db:s}=await openSalesView(view)
@@ -92,6 +93,38 @@ export async function SalesReport({
   }
 
   const selected=events.find(event=>event.id===params.event)||events[0]||null
+  const labels={
+    nl:['Verkopen','Kassategels','Evenement','Openen','Geen evenement beschikbaar.','Evenementen konden tijdelijk niet worden geladen.'],
+    en:['Sales','Register tiles','Event','Open','No event available.','Events could not be loaded.'],
+    fr:['Ventes','Tuiles de caisse','Événement','Ouvrir','Aucun événement disponible.','Impossible de charger les événements.'],
+    de:['Verkäufe','Kassenkacheln','Veranstaltung','Öffnen','Keine Veranstaltung verfügbar.','Veranstaltungen konnten nicht geladen werden.'],
+  }[locale]
+  const catalogueTab=view==='administration'&&params.tab==='register'
+  const salesHref=(register:boolean)=>{
+    const query=new URLSearchParams()
+    if(selected)query.set('event',selected.id)
+    if(register)query.set('tab','register')
+    return '/portals/administration/sales'+(query.size?'?'+query.toString():'')
+  }
+  const administrationTabs=view==='administration'&&<nav aria-label="Sales" className="flex flex-wrap gap-2">
+    {[false,true].map((register,index)=><a key={index} href={salesHref(register)} aria-current={catalogueTab===register?'page':undefined}
+      className="rounded border px-3 py-2 aria-[current=page]:border-violet-500 aria-[current=page]:font-bold">{labels[index]}</a>)}
+  </nav>
+
+  if(catalogueTab)return <main className="mx-auto max-w-7xl space-y-4 p-4 pb-28 md:p-8">
+    {administrationTabs}
+    <h1 className="text-3xl font-black">{labels[1]}</h1>
+    {eventLoadError&&<p role="alert">{labels[5]}</p>}
+    {events.length>0?<form method="get" className="flex flex-wrap items-end gap-2">
+      <input type="hidden" name="tab" value="register"/>
+      <label className="grid gap-1">{labels[2]}<select className="rounded border bg-background p-2" name="event" defaultValue={selected?.id}>
+        {events.map(event=><option key={event.id} value={event.id}>{event.name}</option>)}
+      </select></label>
+      <button className="rounded border px-3 py-2">{labels[3]}</button>
+    </form>:!eventLoadError&&<p>{labels[4]}</p>}
+    {selected&&<LiveRegisterCatalog key={selected.id} event={selected.id} locale={locale}/>}
+  </main>
+
 
   let transactions:Transaction[]=[]
   let transactionLoadError=false
@@ -173,6 +206,7 @@ export async function SalesReport({
   }
 
   return <main className="mx-auto max-w-7xl space-y-6 p-4 pb-28 md:p-8">
+    {administrationTabs}
     <header className="space-y-3">
       <div>
         <p className="text-xs font-black uppercase tracking-[.2em] text-violet-400">INKOMSTEN</p>

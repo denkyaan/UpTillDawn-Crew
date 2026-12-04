@@ -2,6 +2,7 @@
 
 import {useEffect,useRef,useState} from 'react'
 import {PaperBarRegister,MerchTileRegister} from '../crew/paper-bar-register'
+import {RegisterCatalogGrid} from './register-catalog-grid'
 import {registerPhotoPreview} from '../../lib/venue/register-photo'
 import {barMenus} from '../../lib/venue/paper-register'
 import {merchLabels,merchMenus} from '../../lib/venue/register-menu'
@@ -27,6 +28,7 @@ const controls={
 } as const
 const previewNoSale=async()=>false
 type TemplateActions={
+ canApplyDefault?:(station:'bar'|'merch')=>boolean
  defaults:Readonly<Partial<Record<'bar'|'merch',readonly RegisterTemplateLine[]>>>
  saveDefault:(station:'bar'|'merch')=>Promise<boolean>
  applyDefault:(station:'bar'|'merch')=>Promise<boolean>
@@ -40,10 +42,14 @@ function openTile(tile:CatalogTile):Draft{
 
 /** Editor surface only. Authorized integration must upload through the approved
  * media pipeline and archive tiles without deleting stock or booking history. */
-export function RegisterCatalogEditor({locale,tiles,inventory,saveTile,archiveTile,templateActions,reorderTiles}:{
+export function RegisterCatalogEditor({locale,tiles,inventory,saveTile,archiveTile,templateActions,reorderTiles,station,readOnly=false,canArchive=true,gridOrder}:{
  locale:keyof typeof labels
  tiles:readonly CatalogTile[]
  inventory:readonly CatalogStock[]
+ gridOrder?:(menu:string,order:string[])=>Promise<boolean>
+ station?:CatalogDraft['station']
+ readOnly?:boolean
+ canArchive?:boolean
  templateActions?:TemplateActions
  reorderTiles?:(tileId:string,direction:-1|1)=>Promise<boolean>
  saveTile:(tileId:string|null,input:CatalogTileInput,photo:File|null)=>Promise<boolean>
@@ -95,32 +101,37 @@ export function RegisterCatalogEditor({locale,tiles,inventory,saveTile,archiveTi
  const pendingTile:CatalogTile|null=draftPreview&&draft?{
   ...draftPreview,id:draft.tileId??'unsaved-preview',imageSrc:previewPhoto||(draft.tileId?photoOf(draft.tileId):undefined),
  }:null
+ const stations=station?[station]:['bar','merch'] as const
  const previewTiles=pendingTile?(draft?.tileId?tiles.map(tile=>tile.id===pendingTile.id?pendingTile:tile):[...tiles,pendingTile]):tiles
  const draftStock=draft?availableStock(draft.fields.station,draft.tileId):[]
  return <section className="space-y-4 rounded-2xl border p-4">
   <h2 className="text-xl font-bold">{title}</h2>
+  {station&&gridOrder&&<RegisterCatalogGrid station={station} tiles={tiles} locale={locale}
+   canAdd={availableStock(station,null).length>0} readOnly={readOnly} busy={pending}
+   add={menu=>{const next=initial(station);reset({...next,fields:{...next.fields,menu}})}} edit={tile=>reset(openTile(tile))}
+   reorder={(menu,order)=>gridOrder(menu,order)}/>}
   {failed&&<p role="alert">{error}</p>}
-  {(['bar','merch'] as const).map(station=><section key={station} className="space-y-2">
+  {stations.map(station=><section key={station} className="space-y-2">
    <h3 className="font-semibold">{stationTitle(station)}</h3>
-   <button type="button" className="rounded border px-3 py-2" disabled={pending||!availableStock(station,null).length} onClick={()=>reset(initial(station))}>{add}</button>
-   {!availableStock(station,null).length&&<p className="text-sm text-muted-foreground">{noStock}</p>}
-   {templateActions&&<div className="flex flex-wrap gap-2">
+   {!gridOrder&&!readOnly&&<button type="button" className="rounded border px-3 py-2" disabled={pending||!availableStock(station,null).length} onClick={()=>reset(initial(station))}>{add}</button>}
+   {!readOnly&&!availableStock(station,null).length&&<p className="text-sm text-muted-foreground">{noStock}</p>}
+   {!readOnly&&templateActions&&<div className="flex flex-wrap gap-2">
     <button type="button" className="rounded border px-3 py-2" disabled={pending||!makeRegisterTemplate(station,tiles,inventory)}
      onClick={()=>void execute(()=>templateActions.saveDefault(station))}>{templates[locale][0]}</button>
     <button type="button" className="rounded border px-3 py-2"
-     disabled={pending||!matchRegisterTemplate(station,templateActions.defaults[station]??[],tiles,inventory)}
+     disabled={pending||!(templateActions.canApplyDefault?.(station)??matchRegisterTemplate(station,templateActions.defaults[station]??[],tiles,inventory))}
      onClick={()=>void execute(()=>templateActions.applyDefault(station))}>{templates[locale][1]}</button>
     <p className="basis-full text-sm text-muted-foreground">{templates[locale][2]}</p>
    </div>}
-   <ul>{tiles.filter(tile=>tile.station===station).map(tile=><li key={tile.id} className="flex flex-wrap items-center gap-2 py-2">
+   {!gridOrder&&<ul>{tiles.filter(tile=>tile.station===station).map(tile=><li key={tile.id} className="flex flex-wrap items-center gap-2 py-2">
     <strong>{tile.name}</strong>
-    {reorderTiles&&([-1,1] as const).map(direction=><button type="button" key={direction}
+    {!readOnly&&reorderTiles&&([-1,1] as const).map(direction=><button type="button" key={direction}
      aria-label={[(direction<0?up:down),tile.name].join(', ')} className="rounded border px-3 py-2"
      disabled={pending||!shiftCatalogTile(tiles,tile.id,direction)}
      onClick={()=>void execute(()=>reorderTiles(tile.id,direction),false)}>{direction<0?'↑':'↓'}</button>)}
-    <button type="button" className="rounded border px-3 py-2" disabled={pending} onClick={()=>reset(openTile(tile))}>{edit}</button>
-    <button type="button" className="rounded border px-3 py-2" disabled={pending} onClick={()=>{reset(null);setRemove(tile.id)}}>{deleteLabel}</button>
-   </li>)}</ul>
+    {!readOnly&&<button type="button" className="rounded border px-3 py-2" disabled={pending} onClick={()=>reset(openTile(tile))}>{edit}</button>}
+    {!readOnly&&canArchive&&<button type="button" className="rounded border px-3 py-2" disabled={pending} onClick={()=>{reset(null);setRemove(tile.id)}}>{deleteLabel}</button>}
+   </li>)}</ul>}
   </section>)}
   {remove&&<div className="flex flex-wrap gap-2" role="group" aria-label={confirm}>
    <p>{tiles.find(tile=>tile.id===remove)?.name}</p>
@@ -137,10 +148,10 @@ export function RegisterCatalogEditor({locale,tiles,inventory,saveTile,archiveTi
     <legend>{stationTitle(draft.fields.station)}</legend>
     <label>{name}<input required maxLength={80} value={draft.fields.name} onChange={event=>change('name',event.currentTarget.value)}/></label>
     <label>{text}<textarea maxLength={200} value={draft.fields.description} onChange={event=>change('description',event.currentTarget.value)}/></label>
-    <label>{category}<select required value={draft.fields.menu} onChange={event=>change('menu',event.currentTarget.value)}>
+    <label>{category}<select aria-label={category} required value={draft.fields.menu} onChange={event=>change('menu',event.currentTarget.value)}>
      {menus.map((menu,index)=><option key={menu} value={menu}>{menuNames[index]}</option>)}
     </select></label>
-    <label>{stock}<select required value={draft.fields.inventoryItemId} onChange={event=>change('inventoryItemId',event.currentTarget.value)}>
+    <label>{stock}<select aria-label={stock} required value={draft.fields.inventoryItemId} onChange={event=>change('inventoryItemId',event.currentTarget.value)}>
      <option value="">{stock}</option>{draftStock.map(item=><option key={item.id} value={item.id}>{item.name}</option>)}
     </select></label>
     <label>{draft.fields.station==='bar'?voucherPrice:cents}<input required inputMode={draft.fields.station==='bar'?'numeric':'decimal'} value={draft.fields.price} onChange={event=>change('price',event.currentTarget.value)}/></label>
@@ -156,17 +167,18 @@ export function RegisterCatalogEditor({locale,tiles,inventory,saveTile,archiveTi
      }}/></label>
     {photo&&photoState?.file===photo&&!photoState.src&&<p role="alert">{photoError}</p>}
     <div className="flex flex-wrap gap-2">
+     {gridOrder&&canArchive&&draft.tileId&&<button type="button" className="rounded border px-3 py-2" onClick={()=>{const id=draft.tileId;reset(null);setRemove(id)}}>{deleteLabel}</button>}
      <button type="submit" className="rounded border px-3 py-2" disabled={!photoReady}>{save}</button>
      <button type="button" className="rounded border px-3 py-2" onClick={()=>reset(null)}>{cancel}</button>
     </div>
    </fieldset>
   </form>}
-  <section className="space-y-2 border-t pt-4">
+  {!gridOrder&&<section className="space-y-2 border-t pt-4">
    <h3 className="font-semibold">{previewLabel}</h3>
    <div className="flex gap-2">
-    {(['bar','merch'] as const).map((station,index)=><button type="button" key={station} aria-pressed={preview===station}
+    {stations.map(station=><button type="button" key={station} aria-pressed={preview===station}
      className="rounded border px-3 py-2" onClick={()=>setPreview(preview===station?null:station)}>
-     {[previewLabel,index===0?barPreview:merchPreview].join(' · ')}
+     {[previewLabel,station==='bar'?barPreview:merchPreview].join(' · ')}
     </button>)}
    </div>
    {preview&&<div aria-label={previewLabel} className="[--register-shell-offset:12rem]">
@@ -177,6 +189,6 @@ export function RegisterCatalogEditor({locale,tiles,inventory,saveTile,archiveTi
      previewTiles.flatMap(tile=>tile.station==='merch'?[{...tile,available:10}]:[])
     }/>}
    </div>}
-  </section>
+  </section>}
  </section>
 }
