@@ -6378,6 +6378,14 @@ export type Database = {
         }
         Returns: string
       }
+      upt_admin_event_lifecycle_get: {
+        Args: { p_event: string }
+        Returns: Json
+      }
+      upt_admin_event_lifecycle_set: {
+        Args: { p_event: string; p_state: string; p_step: string }
+        Returns: Json
+      }
       upt_admin_ignore_bank_statement: {
         Args: { p_reason: string; p_statement: string }
         Returns: Json
@@ -6427,6 +6435,22 @@ export type Database = {
           phone_number: string
           role: string
         }[]
+      }
+      upt_admin_paper_token_tariff_get: {
+        Args: { p_event: string }
+        Returns: Json
+      }
+      upt_admin_paper_token_tariff_save: {
+        Args: {
+          p_event: string
+          p_half: boolean
+          p_minimum: number
+          p_revision: number
+          p_strip: number
+          p_tiles: number[]
+          p_voucher: number
+        }
+        Returns: Json
       }
       upt_admin_pending_profiles: {
         Args: never
@@ -7624,6 +7648,99 @@ export type Database = {
           profile_photo_url: string
         }[]
       }
+      upt_own_register_admin_photos: {
+        Args: { p_event: string; p_tiles: string[]; p_workplace: string }
+        Returns: Json
+      }
+      upt_own_register_admin_save_tile: {
+        Args: {
+          p_color: string
+          p_description: string
+          p_event: string
+          p_inventory: string
+          p_label: string
+          p_menu: string
+          p_photo_jpeg?: string
+          p_price: number
+          p_station: string
+          p_tile: string
+          p_workplace: string
+        }
+        Returns: string
+      }
+      upt_own_register_admin_snapshot: {
+        Args: { p_event: string; p_workplace?: string }
+        Returns: Json
+      }
+      upt_own_register_apply_template: {
+        Args: { p_event: string; p_station: string; p_workplace: string }
+        Returns: number
+      }
+      upt_own_register_archive_tile: {
+        Args: {
+          p_event: string
+          p_station: string
+          p_tile: string
+          p_workplace: string
+        }
+        Returns: undefined
+      }
+      upt_own_register_configure: {
+        Args: {
+          p_enabled: boolean
+          p_event: string
+          p_mode: string
+          p_station: string
+          p_workplace: string
+        }
+        Returns: undefined
+      }
+      upt_own_register_reorder: {
+        Args: {
+          p_event: string
+          p_menu: string
+          p_order: string[]
+          p_station: string
+          p_workplace: string
+        }
+        Returns: undefined
+      }
+      upt_own_register_save_template: {
+        Args: { p_event: string; p_station: string; p_workplace: string }
+        Returns: number
+      }
+      upt_own_register_save_tile: {
+        Args: {
+          p_color: string
+          p_description: string
+          p_event: string
+          p_inventory: string
+          p_label: string
+          p_menu: string
+          p_price: number
+          p_station: string
+          p_tile: string
+          p_workplace: string
+        }
+        Returns: string
+      }
+      upt_own_register_template_edit: {
+        Args: {
+          p_action: string
+          p_change: Json
+          p_revision: string
+          p_station: string
+        }
+        Returns: undefined
+      }
+      upt_own_register_template_photos: {
+        Args: { p_items: string[]; p_station: string }
+        Returns: Json
+      }
+      upt_own_register_template_snapshot: {
+        Args: { p_station: string }
+        Returns: Json
+      }
       upt_own_workplace_preference: { Args: never; Returns: string }
       upt_prepare_artist_contract_signing: {
         Args: {
@@ -7720,6 +7837,49 @@ export type Database = {
         Returns: boolean
       }
       upt_recovery_readiness: { Args: never; Returns: Json }
+      upt_register_layout_event_assign: {
+        Args: {
+          p_event: string
+          p_layout: string
+          p_station: string
+          p_workplace: string
+        }
+        Returns: Json
+      }
+      upt_register_layout_event_recheck: {
+        Args: { p_event: string; p_station: string; p_workplace: string }
+        Returns: Json
+      }
+      upt_register_layout_event_status: {
+        Args: { p_event: string; p_station: string; p_workplace: string }
+        Returns: Json
+      }
+      upt_register_layout_library_list: {
+        Args: { p_station: string }
+        Returns: Json
+      }
+      upt_register_layout_library_load: {
+        Args: { p_layout: string }
+        Returns: Json
+      }
+      upt_register_layout_library_photos: {
+        Args: { p_items: string[]; p_layout: string }
+        Returns: Json
+      }
+      upt_register_layout_library_pick_default: {
+        Args: { p_layout: string; p_station: string }
+        Returns: undefined
+      }
+      upt_register_layout_library_save: {
+        Args: {
+          p_layout: string
+          p_name: string
+          p_revision: number
+          p_station: string
+          p_tiles: Json
+        }
+        Returns: Json
+      }
       upt_remove_operational_checklist_item: {
         Args: { p_item: string }
         Returns: undefined
