@@ -66,8 +66,17 @@ if(process.argv[1]&&pathToFileURL(process.argv[1]).href===import.meta.url){
  const dir=fileURLToPath(new URL('../../test-results/phase-two-three-local-native/',import.meta.url))
  if(process.env.COMPLETE_MAIN_BUNDLE==='1'){
   const readFile=name=>{try{return JSON.parse(readFileSync(dir+'/'+name+'.json','utf8'))}catch{return null}}
-  report=includeExactCandidateEvidence(report,{actions:readFile('report'),auth:readFile('native-auth-parity'),
-   browser:readFile('standalone-browser'),screens:readFile('browser-parity'),rehearsal:readFile('release-rehearsal')})
+  const actions=readFile('report'),screens=readFile('browser-parity')
+  report=includeExactCandidateEvidence(report,{actions,auth:readFile('native-auth-parity'),
+   browser:readFile('standalone-browser'),screens,rehearsal:readFile('release-rehearsal')})
+  const {buildAppWideInventory}=await import('./app-wide-coverage-inventory.mjs')
+  const inventory=buildAppWideInventory({binding:report,actions,screens,transport:readFile('all-actions')})
+  mkdirSync(dir,{recursive:true})
+  writeFileSync(dir+'/app-wide-coverage.json',JSON.stringify(inventory,null,2)+'\n')
+  console.log('APP_WIDE_COVERAGE '+JSON.stringify({counts:inventory.counts,browserGaps:inventory.pagesWithoutBoundBrowserObservation.length,
+   positiveActionGaps:inventory.actionsWithoutBoundPersistence.length,transportBound:inventory.transportArtifactObserved}))
+  if(inventory.apiManifestGaps.length||inventory.undeclaredApiIds.length||inventory.apiMethods.some(api=>api.implementation==='missing'))
+   process.exitCode=1
  }
  mkdirSync(dir,{recursive:true})
  writeFileSync(dir+'/main-parity-bundle.json',JSON.stringify(report,null,2)+'\n')

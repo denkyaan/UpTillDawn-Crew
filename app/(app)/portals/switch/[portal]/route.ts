@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server"
 import { getCurrentUser } from "@/lib/actions/auth"
 import { createClient } from "@/lib/supabase/crew-server"
-import { userVisiblePortals, type Portal, type PortalAssignment } from "@/lib/portal-access"
+import { resolveVisiblePortals, type Portal } from "@/lib/portal-access"
 
 const destinations: Record<Portal, string> = {
   events: "/",
@@ -27,15 +27,13 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
   if (!user) return redirectOnCurrentOrigin("/login")
   if (!Object.hasOwn(destinations, portal)) return redirectOnCurrentOrigin("/portals")
 
-  const { data, error } = await (await createClient()).rpc("upt_my_portal_assignments")
-  // An RPC failure must not grant delegated portal roles. Keep only established
-  // permanent Admin/Owner and event access when the assignment service fails.
-  const allowed = userVisiblePortals(error ? [] : (data ?? []) as PortalAssignment[], {
+  const allowed = await resolveVisiblePortals(async () =>
+    (await createClient()).rpc("upt_my_portal_assignments"), {
     approved: user.approved,
     blocked: user.account_blocked === true,
     isOwner: user.isOwner,
     realIsAdmin: user.realIsAdmin,
-    role: user.role,
+    role: user.realRole,
   })
 
   if (allowed.includes(portal as Portal)) {

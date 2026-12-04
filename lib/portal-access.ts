@@ -88,3 +88,28 @@ export function userVisiblePortals(
     (portal === "events" && legacyEventAccess),
   )
 }
+
+
+/** A failed assignment lookup never grants delegation or blocks ordinary
+ * access based on a verified permanent role. Reuse this on both runtimes. */
+export async function resolveVisiblePortals(
+  load: () => PromiseLike<{data:unknown;error:unknown}>,
+  identity: PortalIdentity,
+): Promise<Portal[]> {
+  if (identity.isOwner || !identity.approved || identity.blocked || identity.realIsAdmin)
+    return userVisiblePortals([], identity)
+  try {
+    const {data,error} = await load()
+    if (!error && Array.isArray(data)) {
+      // Ignore malformed results; never promote an unchecked truthy flag.
+      const assignments = data.filter((row): row is PortalAssignment =>
+        row !== null && typeof row === "object" &&
+        PORTALS.includes(row.portal) && typeof row.role === "string" &&
+        row.approved === true && row.revoked_at === null)
+      return userVisiblePortals(assignments, identity)
+    }
+  } catch {
+    // Network exceptions have the same effect as a returned assignment error.
+  }
+  return userVisiblePortals([], identity)
+}
