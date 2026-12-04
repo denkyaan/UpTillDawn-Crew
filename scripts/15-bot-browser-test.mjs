@@ -869,25 +869,52 @@ try {
         await gotoWithTransientRetry(page,`${baseUrl}/chat?event=00000000-0000-4000-8000-00000000e2e1`)
         const shell=page.locator('[data-app-shell-ready="true"] #app-scroll')
         const send=shell.locator('button[data-action="chat-send"]:visible')
+        const composer=shell.locator('form').filter({has:send})
         await requireVisible(page,send,'chat attachment send action missing')
-        const caption='E2E lifecycle chat attachment'
-        await shell.locator('textarea[placeholder]:visible').last().fill(caption)
-        await shell.locator('input[type="file"]').last().setInputFiles({name:'e2e-lifecycle.txt',mimeType:'text/plain',buffer:Buffer.from('UpTillDawn E2E lifecycle attachment')})
-        const [response]=await Promise.all([
-          page.waitForResponse(r=>r.request().method()==='POST'&&new URL(r.url()).pathname.endsWith('/rpc/upt_send_chat_photo_message_operation_v2'),{timeout:30000}),
-          send.click(),
-        ])
-        if(!response.ok())throw new Error(`chat attachment could not be saved: HTTP ${response.status()}`)
-        const messageId=await response.json()
         const channel=await lifecycleAdmin.from('chat_channels').select('id').eq('event_id','00000000-0000-4000-8000-00000000e2e1').eq('kind','event').single()
         if(channel.error||!channel.data?.id)throw new Error('test event chat channel missing')
-        const message=await lifecycleAdmin.from('messages').select('id')
-          .eq('id',messageId).eq('sender_id',bot03Profile.data.id).eq('channel_id',channel.data.id).eq('body',caption).single()
-        if(message.error||!message.data)throw new Error('chat attachment message did not persist')
-        const attachment=await lifecycleAdmin.from('message_attachments').select('storage_path')
-          .eq('message_id',message.data.id).eq('mime_type','text/plain').single()
-        if(attachment.error||!attachment.data?.storage_path)throw new Error('chat attachment record did not persist')
-        console.log('PASS chat attachment queued and persisted without releasing media quarantine')
+        const files=[
+          {name:'e2e-lifecycle.png',mimeType:'image/png',buffer:Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGNwaPgPAALDAcBv0mA2AAAAAElFTkSuQmCC','base64')},
+          {name:'e2e-lifecycle.txt',mimeType:'text/plain',buffer:Buffer.from('UpTillDawn E2E lifecycle attachment')},
+        ]
+        for(const file of files){
+          const caption=`E2E lifecycle chat attachment ${file.name}`
+          await composer.locator('textarea').fill(caption)
+          await composer.locator('input[type="file"]').setInputFiles(file)
+          await requireVisible(page,shell.getByText(file.name,{exact:true}),'selected chat attachment did not appear in composer')
+          const diagnostics=[]
+          const recordResponse=response=>{
+            if(response.request().method()!=='POST')return
+            const path=new URL(response.url()).pathname
+            if(path.includes('/storage/v1/object/chat-attachments/')||path.endsWith('/rpc/upt_send_chat_photo_message_operation_v2')){
+              diagnostics.push(`${path.includes('/storage/')?'Storage upload':'Chat save'} HTTP ${response.status()}`)
+            }
+          }
+          page.on('response',recordResponse)
+          let response
+          try{
+            ;[response]=await Promise.all([
+              page.waitForResponse(r=>r.request().method()==='POST'&&new URL(r.url()).pathname.endsWith('/rpc/upt_send_chat_photo_message_operation_v2'),{timeout:20000}),
+              send.click(),
+            ])
+          }catch(error){
+            throw new Error(`${file.mimeType}: ${diagnostics.join(', ')||'no attachment POST observed'}; ${error instanceof Error?error.message:String(error)}`)
+          }finally{page.off('response',recordResponse)}
+          if(!response.ok())throw new Error(`${file.mimeType}: chat attachment save returned HTTP ${response.status()}`)
+          const messageId=await response.json()
+          const message=await lifecycleAdmin.from('messages').select('id')
+            .eq('id',messageId).eq('sender_id',bot03Profile.data.id).eq('channel_id',channel.data.id).eq('body',caption).single()
+          if(message.error||!message.data)throw new Error(`${file.mimeType} chat attachment message did not persist`)
+          const attachment=await lifecycleAdmin.from('message_attachments').select('storage_path')
+            .eq('message_id',message.data.id).eq('mime_type',file.mimeType).single()
+          if(attachment.error||!attachment.data?.storage_path)throw new Error(`${file.mimeType} chat attachment record did not persist`)
+          const scan=await lifecycleAdmin.from('upload_security_scans').select('status')
+            .eq('bucket_id','chat-attachments').eq('storage_path',attachment.data.storage_path).single()
+          if(scan.error||!scan.data||!['pending','scanning','scan_failed'].includes(scan.data.status)){
+            throw new Error(`${file.mimeType} chat attachment did not remain in the isolated scan quarantine`)
+          }
+          console.log(`PASS ${file.mimeType} chat attachment queued and persisted without releasing media quarantine`)
+        }
       }finally{await staffChat.context.close()}
     }catch(error){failures.push(`chat-attachment: ${error instanceof Error?error.message:String(error)}`)}
 

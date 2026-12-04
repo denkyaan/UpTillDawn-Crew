@@ -2,6 +2,22 @@
 -- Synthetic fixtures only; the transaction is rolled back.
 BEGIN;
 
+DO $chat_attachment_types$
+BEGIN
+ IF NOT EXISTS (
+   SELECT 1 FROM storage.buckets
+   WHERE id='chat-attachments' AND NOT public AND file_size_limit=52428800
+     AND allowed_mime_types @> ARRAY[
+       'image/jpeg','image/png','image/webp','video/mp4','video/webm','video/quicktime',
+       'application/pdf','text/plain','text/csv',
+       'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+       'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+       'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+     ]::text[]
+     AND NOT ('application/octet-stream'=ANY(allowed_mime_types))
+ ) THEN RAISE EXCEPTION 'FAIL private chat attachments do not match supported media and documents'; END IF;
+END $chat_attachment_types$;
+
 CREATE TEMP TABLE upt_storage_ids(name text primary key, id uuid default gen_random_uuid());
 INSERT INTO upt_storage_ids(name) VALUES
 ('admin'),('staff'),('other'),('lead'),('outsider'),('event'),('bar'),('message'),('checkin'),('incident');
