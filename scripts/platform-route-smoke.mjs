@@ -1,4 +1,5 @@
 // Local app smoke test using five isolated accounts in the configured main test DB.
+import {loginBrowserContext} from './local-portal-login.mjs'
 import assert from 'node:assert/strict'
 import {readFile,mkdir,writeFile} from 'node:fs/promises'
 import {chromium} from 'playwright'
@@ -35,8 +36,7 @@ try{
   const context=await browser.newContext({viewport:{width:390,height:844},locale,ignoreHTTPSErrors:process.env.PLAYWRIGHT_IGNORE_HTTPS_ERRORS==='1'})
   context.setDefaultTimeout(browserTimeoutMs)
   try{
-   const response=await context.request.post(base+'/api/test-auth-session',{data:{access_token:data.session.access_token,refresh_token:data.session.refresh_token},timeout:browserTimeoutMs})
-   assert.equal(response.status(),200,user.role+' session bridge')
+   await loginBrowserContext(context,{base,portal:user.role,email:user.email,password:fixture.password})
    const pending=[...(locale===locales[user.role]?routes[user.role]:translatedRoutes[user.role])].filter(route=>!completed.has([user.role,locale,route].join('|')))
    await Promise.all(Array.from({length:concurrency},async()=>{
     const page=await context.newPage()

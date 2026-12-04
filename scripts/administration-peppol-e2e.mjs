@@ -1,3 +1,4 @@
+import {loginBrowserContext} from './local-portal-login.mjs'
 import assert from 'node:assert/strict'
 import {mkdir,writeFile,readFile} from 'node:fs/promises'
 import {randomUUID} from 'node:crypto'
@@ -12,7 +13,7 @@ const checks=[],prefix='QA-PEPPOL-'+randomUUID().slice(0,8),fixture=peppolInput(
 await mkdir(output,{recursive:true})
 const browser=await chromium.launch({headless:true})
 const one=async query=>{const {data,error}=await query.single();if(error)throw error;return data}
-async function actor(email){const db=createClient(url,key,{auth:{persistSession:false,autoRefreshToken:false}});const {data,error}=await db.auth.signInWithPassword({email,password});if(error)throw error;const context=await browser.newContext({viewport:{width:390,height:844},locale:'en',acceptDownloads:true});const response=await context.request.post(base+'/api/test-auth-session',{data:{access_token:data.session.access_token,refresh_token:data.session.refresh_token}});assert.equal(response.status(),200);return {db,context,user:data.user,page:await context.newPage()}}
+async function actor(email){const db=createClient(url,key,{auth:{persistSession:false,autoRefreshToken:false}});const {data,error}=await db.auth.signInWithPassword({email,password});if(error)throw error;const context=await browser.newContext({viewport:{width:390,height:844},locale:'en',acceptDownloads:true});await loginBrowserContext(context,{base,portal:email.startsWith('bot-03-')?'staff':'administration',email,password});return {db,context,user:data.user,page:await context.newPage()}}
 async function submit(page,button){const response=page.waitForResponse(r=>r.request().method()==='POST'&&new URL(r.url()).origin===new URL(base).origin&&Boolean(r.request().headers()['next-action']));const [result]=await Promise.all([response,button.click()]);assert.ok(result.status()<400);assert.ok(!result.headers()['x-action-redirect']?.includes('error'))}
 const ok=message=>{checks.push(message);console.log('PASS:',message)}
 let failure

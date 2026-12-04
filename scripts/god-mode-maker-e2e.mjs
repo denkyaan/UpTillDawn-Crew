@@ -1,9 +1,9 @@
 // Real Maker → God Mode journey on disposable, locally seeded Supabase.
 // Only read-only God API requests; session creation and logout are expected.
 // Never use this test on a remote Supabase project or deployed application.
+import {loginBrowserContext} from './local-portal-login.mjs'
 import assert from 'node:assert/strict'
 import {mkdir,writeFile} from 'node:fs/promises'
-import {createClient} from '@supabase/supabase-js'
 import {chromium} from 'playwright'
 
 const base=process.env.BOT_TEST_BASE_URL
@@ -21,14 +21,10 @@ const failures=[]
 const browser=await chromium.launch({headless:true})
 
 async function actor(email,viewport){
- const auth=createClient(supabase,anonKey,{auth:{persistSession:false,autoRefreshToken:false}})
- const {data,error}=await auth.auth.signInWithPassword({email,password})
- if(error||!data.session)throw Error('QA actor sign-in failed: '+(error?.message||'session missing'))
  const context=await browser.newContext({viewport,locale:'nl',reducedMotion:'reduce'})
- const response=await context.request.post(base+'/api/test-auth-session',{
-  data:{access_token:data.session.access_token,refresh_token:data.session.refresh_token},
- })
- assert.equal(response.status(),200,'Isolated session bridge must authenticate')
+ const portal=email.startsWith('bot-16-')?'admin':'staff'
+ const redirect=await loginBrowserContext(context,{base,portal,email,password})
+ if(portal==='admin')assert.equal(redirect.pathname,'/maker-mode','Maker login opens the mode picker')
  return {context,page:await context.newPage()}
 }
 function record(value){checks.push(value);console.log('PASS:',value)}

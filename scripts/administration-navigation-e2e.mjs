@@ -1,6 +1,6 @@
+import {loginBrowserContext} from './local-portal-login.mjs'
 import assert from 'node:assert/strict'
 import {mkdir,writeFile} from 'node:fs/promises'
-import {createClient} from '@supabase/supabase-js'
 import {chromium} from 'playwright'
 import {administrationNavigationGroups} from '../lib/administration/navigation.ts'
 
@@ -26,17 +26,13 @@ await mkdir('test-results/administration-navigation',{recursive:true})
 const browser=await chromium.launch({headless:true})
 try{
  for(const role of [{name:'Admin',email:'bot-01-admin-nl@bots.uptilldawn.test'},{name:'Administration',email:'bot-04-staff-de@bots.uptilldawn.test'}]){
-  const auth=createClient(url,key,{auth:{persistSession:false,autoRefreshToken:false}})
-  const {data,error}=await auth.auth.signInWithPassword({email:role.email,password})
-  if(error||!data.session)throw Error(role.name+' login failed: '+error?.message)
   for(const viewport of [{width:390,height:844},{width:1280,height:800}]){
    const context=await browser.newContext({viewport,locale:'en'})
    await context.addInitScript(()=>{localStorage.setItem('uptilldawn-admin-selection-v1',JSON.stringify({eventId:'00000000-0000-4000-8000-00000000e2e1',workplaceId:null,userId:null,shiftId:null,focus:null}));sessionStorage.setItem('uptilldawn-return-after-login','/events')})
    const page=await context.newPage(),errors=[]
    page.on('pageerror',error=>errors.push(error.message))
    try{
-    const session=await context.request.post(base+'/api/test-auth-session',{data:{access_token:data.session.access_token,refresh_token:data.session.refresh_token}})
-    assert.equal(session.status(),200)
+    await loginBrowserContext(context,{base,portal:'administration',email:role.email,password})
     const response=await page.goto(base+'/portals/administration',{waitUntil:'networkidle'})
     assert.equal(response.status(),200)
     for(const [category,slugs] of Object.entries(groups)){

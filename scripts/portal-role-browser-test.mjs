@@ -1,3 +1,4 @@
+import {loginBrowserContext} from './local-portal-login.mjs'
 import {chromium} from 'playwright'
 import {createClient} from '@supabase/supabase-js'
 
@@ -6,7 +7,7 @@ const url=process.env.BOT_SUPABASE_URL||process.env.NEXT_PUBLIC_SUPABASE_URL
 const key=process.env.BOT_SERVICE_ROLE_KEY
 const anon=process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY
 const password=process.env.BOT_TEST_PASSWORD
-if(!url||!key||!anon||!password)throw Error('Missing isolated E2E credentials')
+if(!url||!key||!anon||!password||!['localhost','127.0.0.1'].includes(new URL(url).hostname)||!['localhost','127.0.0.1'].includes(new URL(base).hostname))throw Error('Missing isolated E2E credentials')
 const admin=createClient(url,key,{auth:{persistSession:false,autoRefreshToken:false}})
 const cases=[
  {name:'administration',portal:'administration',role:'administrative_staff',allowed:'/portals/administration',denied:'/portals/promotion'},
@@ -26,13 +27,9 @@ try{
    if(approverError||!approver)throw Error('No approved admin fixture to authorize portal grants')
    const {error:grantError}=await admin.from('portal_role_assignments').insert({user_id:id,portal:entry.portal,role:entry.role,approved:true,approved_by:approver.id,approved_at:new Date().toISOString()})
    if(grantError)throw grantError
-   const client=createClient(url,anon,{auth:{persistSession:false,autoRefreshToken:false}})
-   const {data:session,error:loginError}=await client.auth.signInWithPassword({email,password})
-   if(loginError||!session.session)throw Error(`login ${entry.name}: ${loginError?.message}`)
    const context=await browser.newContext()
    try{
-    const bridge=await context.request.post(`${base}/api/test-auth-session`,{data:{access_token:session.session.access_token,refresh_token:session.session.refresh_token}})
-    if(!bridge.ok())throw Error(`session bridge HTTP ${bridge.status()}`)
+    await loginBrowserContext(context,{base,portal:entry.portal,email,password})
     const page=await context.newPage()
     for(const route of [entry.allowed,entry.denied]){
      const response=await page.goto(`${base}${route}`,{waitUntil:'domcontentloaded',timeout:45000})

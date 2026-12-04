@@ -1,3 +1,4 @@
+import {loginBrowserContext} from './local-portal-login.mjs'
 import { chromium } from 'playwright'
 import { createClient } from '@supabase/supabase-js'
 
@@ -200,34 +201,11 @@ try {
       await email.fill(emailAddress)
       await password.fill(testPassword)
 
-      // Authenticate all roles through the same BrowserContext request client.
-      // This shares the real session cookies with Playwright while avoiding
-      // concurrent client Server Action redirects becoming an SSR load test.
-      if (role === 'admin') {
-        const adminResponse = await context.request.post(`${baseUrl}/api/auth/admin-login`, {
-          form: { email: emailAddress, password: testPassword },
-          maxRedirects: 0,
-          timeout: 45000,
-        })
-        const location = adminResponse.headers().location || ''
-        const locationPath = location ? new URL(location, baseUrl).pathname : ''
-        if (adminResponse.status() !== 303 || locationPath !== '/admin') {
-          throw new Error(`admin login rejected: HTTP ${adminResponse.status()} -> ${location || 'no location'}`)
-        }
-      } else {
-        const directAuth=createClient(supabaseUrl,anonKey,{auth:{persistSession:false,autoRefreshToken:false}})
-        const {data:directSession,error:directAuthError}=await directAuth.auth.signInWithPassword({email:emailAddress,password:testPassword})
-        if(directAuthError||!directSession.session)throw new Error(`${role} direct auth failed: ${directAuthError?.message||'session missing'}`)
-        const loginResponse=await context.request.post(`${baseUrl}/api/test-auth-session`,{
-          data:{access_token:directSession.session.access_token,refresh_token:directSession.session.refresh_token},
-          timeout:30000,
-        })
-        if(!loginResponse.ok())throw new Error(`${role} test session bridge failed HTTP ${loginResponse.status()}`)
-        const bridgedCookies=await context.cookies(baseUrl)
-        if(!bridgedCookies.some(cookie=>cookie.name.startsWith('sb-')&&cookie.value))throw new Error(`${role} test session bridge returned no Supabase auth cookie`)
-        await gotoWithTransientRetry(page,`${baseUrl}/`)
-        await page.waitForFunction(() => document.readyState === 'interactive' || document.readyState === 'complete', null, { timeout: 45000 })
-      }
+      // Use the real server login with the same browser context cookies.
+      const login=await loginBrowserContext(context,{base:baseUrl,portal:role,email:emailAddress,password:testPassword})
+      const expectedPath=role==='admin'?'/admin':'/'
+      if(login.pathname!==expectedPath)throw new Error(role+' login returned an unexpected portal')
+      await gotoWithTransientRetry(page,login.href)
 
       // Confirm the seeded authenticated profile is available without tour state.
       const profile=await lifecycleAdmin.from('profiles').select('id').eq('full_name',expectedName).single()
@@ -562,40 +540,7 @@ try {
     const bot=`bot-${String(index+1).padStart(2,'0')}-${role}-${locale}`
     const emailAddress=`${bot}@bots.uptilldawn.test`
 
-    const auth=createClient(supabaseUrl,anonKey,{
-      auth:{
-        persistSession:false,
-        autoRefreshToken:false,
-      },
-    })
-
-    const {data,error}=await auth.auth.signInWithPassword({
-      email:emailAddress,
-      password:testPassword,
-    })
-
-    if(error||!data.session){
-      throw new Error(
-        `lifecycle ${role} authentication failed: ${error?.message||'session missing'}`
-      )
-    }
-
-    const response=await context.request.post(
-      `${baseUrl}/api/test-auth-session`,
-      {
-        data:{
-          access_token:data.session.access_token,
-          refresh_token:data.session.refresh_token,
-        },
-        timeout:30000,
-      }
-    )
-
-    if(!response.ok()){
-      throw new Error(
-        `lifecycle ${role} session bridge failed HTTP ${response.status()}`
-      )
-    }
+    await loginBrowserContext(context,{base:baseUrl,portal:role,email:emailAddress,password:testPassword})
 
     // Lifecycle contexts are intentionally fresh and do not inherit the
     // first-use tour state from the concurrent browser smoke contexts.
