@@ -41,7 +41,7 @@ function post(name,values={},opts={}){
  const action=id(name)
  const args=name==="events.ts#archiveEventWithState"||name==="events.ts#restoreEventWithState"?
   [{error:null},fd]:
-  ["god-mode.ts#enterGodModeFromMakerSession","god-mode.ts#godModeLogout","god-mode.ts#returnToNormalAppFromGodMode"].includes(name)?
+  !opts.browserForm&&["god-mode.ts#enterGodModeFromMakerSession","god-mode.ts#godModeLogout","god-mode.ts#returnToNormalAppFromGodMode"].includes(name)?
    []:[fd]
  const body=new FormData()
  body.set("_id",opts.actualId??action)
@@ -126,7 +126,7 @@ test("original 11 event/crew paths use signed DB role checks and source-specific
   assert.equal(r.status,200,name)
   assert.ok(f.calls.some(x=>x[0]==="rpc"&&x[1]==="upt_is_admin"),name)
   assert.ok(f.calls.some(x=>["insert","update","upsert","delete"].includes(x[0])||
-   x[0]==="rpc"&&["upt_archive_event","upt_restore_event","upt_force_archive_event","upt_create_shift","upt_admin_set_account","upt_admin_set_responsible_assignment"].includes(x[1])),name)
+   x[0]==="rpc"&&["upt_archive_event","upt_restore_event","upt_force_archive_event","upt_assign_available_crew_shift","upt_create_shift","upt_admin_set_account","upt_admin_set_responsible_assignment"].includes(x[1])),name)
  }
 })
 test("responsible assignment and demotion use exactly one atomic signed RPC and fail closed",async()=>{
@@ -193,4 +193,59 @@ test("public deployed Worker rejects all fifteen new actions before forwarding t
   assert.equal(r.status,503,name)
   assert.deepEqual(await r.json(),{error:"migration_writes_disabled"})
  }
+})
+
+
+test("Maker normal mode preserves all five authorized portals",async()=>{
+ const name="auth.ts#enterNormalAppFromMakerSession",action=id(name)
+ for(const [portal,role,path,workspace] of [
+  ["admin","admin","/admin","admin"],["staff","staff","/","events"],
+  ["responsible","responsible_lead","/","events"],["administration","admin","/portals/administration","administration"],
+  ["promotion","staff","/portals/promotion","promotion"],
+ ]){
+  const f=fixture({owner:true})
+  const response=await megaMakerResponse(post(name,{portal}),f.db,action)
+  assert.equal(response.status,200)
+  assert.equal((await response.json()).redirect,path)
+  assert.ok(decodeURIComponent(response.headers.get("set-cookie")).includes(user+":"+workspace))
+  assert.ok(f.calls.some(([kind,rpc,args])=>kind==="rpc"&&rpc==="upt_set_admin_role_mode"&&args.p_role===role))
+ }
+ const denied=fixture({owner:false})
+ const res=await megaMakerResponse(post(name,{portal:"administration"}),denied.db,action)
+ assert.equal((await res.json()).redirect,"/unauthorized")
+ assert.equal(denied.calls.some(([,rpc])=>rpc==="upt_set_admin_role_mode"),false)
+})
+
+
+test("the God Mode chooser button accepts the exact empty browser form",async()=>{
+ const name="god-mode.ts#enterGodModeFromMakerSession", action=id(name)
+ const f=fixture({owner:true})
+ const out=await megaMakerResponse(post(name,{}, {browserForm:true}),f.db,action)
+ assert.equal(out.status,200)
+ assert.equal((await out.json()).redirect,"/god-mode")
+ const nonempty=fixture({owner:true})
+ assert.equal((await megaMakerResponse(post(name,{bogus:"field"},{browserForm:true}),nonempty.db,action)).status,400)
+ assert.deepEqual(nonempty.calls,[])
+})
+
+
+test("God Mode logout accepts the browser-form shape even if the session expired",async()=>{
+ const name="god-mode.ts#godModeLogout"
+ const result=await originalGodLogout(post(name,{}, {browserForm:true}),null)
+ assert.equal(result.status,200)
+ assert.equal((await result.json()).redirect,"/login/admin")
+ const cleared=result.headers.getSetCookie()
+ assert.equal(cleared.filter(value=>value.includes("Max-Age=0")).length,2)
+ const rejected=await originalGodLogout(post(name,{bogus:"field"},{browserForm:true}),null)
+ assert.equal(rejected.status,403)
+ assert.equal(rejected.headers.getSetCookie().length,0)
+})
+
+test("invalid shift role is rejected before any membership or shift write",async()=>{
+ const name="uptilldawn.ts#assignAvailableCrewShift"
+ const f=fixture()
+ const result=await megaCrewEventResponse(post(name,{event_id:event,user_id:target,
+  workplace_id:workplace,start,end,role_name:" ",shift_kind:"event"}),f.db,id(name))
+ assert.equal(result.status,422)
+ assert.equal(f.calls.some(([kind,rpc])=>kind==="insert"||rpc==="upt_assign_available_crew_shift"),false)
 })

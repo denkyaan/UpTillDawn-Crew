@@ -1,3 +1,4 @@
+import {notificationInboxIntent} from "../../../lib/notification-inbox-intent.ts"
 // Wave seven B: ten direct-table and post-RPC original admin/crew operations.
 // Source UI and server-side flag stay unchanged; real Main-QA writes disabled.
 import {z} from "zod"
@@ -44,7 +45,7 @@ export async function megaOperationsResponse(
  req:Request,db:NativeAdminActionDb,selected:MegaOperationsActionId
 ):Promise<Response>{
  const isMarkAll=selected==="lib/actions/uptilldawn.ts#markAllNotificationsRead"
- const parsed=await parseMegaRequest(req,db,selected,isMarkAll?-1:0)
+ const parsed=await parseMegaRequest(req,db,selected,isMarkAll?-2:0)
  if(!parsed.ok)return parsed.response
  const {fd,actor,db:client}=parsed
  const id=selected.split("#")[1]
@@ -162,23 +163,8 @@ export async function megaOperationsResponse(
     return done()
    }
    case "markAllNotificationsRead":{
-    const cutoff=new Date().toISOString()
-    // Original signed-user-only query, stable cutoff and fixed 50x5 batches.
-    for(;;){
-     const {data,error}=await client.from("crew_notifications").select("id")
-      .eq("user_id",actor.id).is("read_at",null).lte("created_at",cutoff)
-      .order("created_at",{ascending:false}).order("id",{ascending:false}).limit(50)
-     if(error)throw Error("Notification query rejected")
-     if(!data?.length)break
-     for(let off=0;off<data.length;off+=5){
-      const batchRows=data.slice(off,off+5)
-      const results=await Promise.all(batchRows.map((row:{id:string})=>
-       client.rpc("upt_mark_notification_read",{p_notification:uuid(row.id)})
-      ))
-      if(results.some((r:{error:unknown})=>Boolean(r.error)))throw Error("Notification read rejected")
-     }
-     if(data.length<50)break
-    }
+    const {error}=await client.rpc("upt_manage_own_notification_inbox",notificationInboxIntent(fd))
+    if(error)throw Error("Notification update rejected")
     return done()
    }
    case "updateEvent":{

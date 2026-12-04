@@ -60,3 +60,40 @@ test('unchanged current bytes are not downloaded again; cancelled scope prevents
   async()=>{active=false;return ok},()=>active)
  assert.equal(cancelled,null)
 })
+
+for(const [relation,previous] of [
+ ['same',old('target')],
+ ['different-event',old('target',{event_id:'other'})],
+ ['different-storage',old('target',{storage_path:'event/other'})],
+ ['different-account',old('target',{userId:'other',key:'other:target'})],
+ ['no-cache',null],
+]){
+ for(const [delivery,payload] of [
+  ['success',ok],['timeout',{data:null,error:new DOMException('timeout','TimeoutError')}],
+  ['gateway',transient],['denied',{data:null,error:{status:403}}],
+  ['missing',{data:null,error:{status:404}}],['unknown',{data:null,error:new Error('bad response')}],
+ ]){
+  for(const staysActive of [true,false]){
+   test(`offline document matrix: ${relation} / ${delivery} / ${staysActive?'same-session':'session-changed'}`,async()=>{
+    let active=true
+    const resolved=await collectOfflineCriticalDocuments('crew',[row('target')],previous?[previous]:[],async()=>{
+     await Promise.resolve()
+     active=staysActive
+     return payload
+    },()=>active)
+    if(!staysActive){assert.equal(resolved,null);return}
+    const retry=delivery==='timeout'||delivery==='gateway'
+    assert.equal(resolved.stale,retry)
+    if(delivery==='success'){
+     assert.equal(resolved.documents.length,1)
+     assert.equal(resolved.documents[0].userId,'crew')
+     assert.equal(await resolved.documents[0].blob.text(),'fresh')
+    }else if(retry&&relation==='same'){
+     assert.deepEqual(resolved.documents,[previous])
+    }else{
+     assert.deepEqual(resolved.documents,[])
+    }
+   })
+  }
+ }
+}

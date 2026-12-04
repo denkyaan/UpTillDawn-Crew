@@ -172,11 +172,10 @@ if(!workerSource.includes('app.get("/api/push/config"')||
    !workerSource.includes('nativeGodPreviewRolePost')||
    !workerSource.includes('nativeGodRulesPost'))
  throw Error('Native Main source-read route contract changed')
-// Internal one-hop rejection stops runaway accidental recursion, but DOES NOT
-// make the original Main service independently available at cutover: every
-// remaining server action still requires an actual separate backend.
+// Keep rejecting outdated bridged requests at the receiving Worker. An
+// inactive generic forwarding implementation is not required for this guard.
 if(!workerSource.includes('main_backend_recursion_blocked')||
-   !readFileSync(resolve(repo,'modern/src/api/main-source.ts'),'utf8').includes('X-UpTillDawn-Main-Bridge'))
+   !workerSource.includes('c.req.header("x-uptilldawn-main-bridge")==="original-read-v1"'))
  throw Error('Main backend recursion guard missing')
 // The candidate's upstream Main service would refer to ITSELF if renamed to
 // uptilldawn-main. Cutover must first extract all original server handlers

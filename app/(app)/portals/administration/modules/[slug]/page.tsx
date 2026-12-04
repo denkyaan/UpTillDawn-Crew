@@ -1,3 +1,4 @@
+import {NotificationDismissButton} from "@/components/notification-dismiss-button"
 import {readAdministrationInventorySummary} from "@/lib/administration/inventory-discrepancy-summary"
 import {listPage} from "@/lib/list-query"
 import {DateInput} from "@/components/crew/date-input"
@@ -82,7 +83,7 @@ async function markAdministrationNotificationRead(formData:FormData){
  revalidatePath('/notifications')
 }
 
-async function markAllAdministrationNotificationsRead(){
+async function markAllAdministrationNotificationsRead(formData?:FormData){
  'use server'
  const current=await getCurrentUser()
  if(!current)redirect('/login')
@@ -92,7 +93,7 @@ async function markAllAdministrationNotificationsRead(){
   const {data,error}=await db.rpc('upt_my_portal_assignments')
   if(error||!canOpenPortal('administration',(data??[]) as PortalAssignment[],{approved:current.approved,blocked:current.account_blocked===true}))redirect('/portals')
  }
- await markAllNotificationsRead()
+ await markAllNotificationsRead(formData)
  revalidatePath('/portals/administration/modules/notifications')
  revalidatePath('/notifications')
 }
@@ -206,8 +207,8 @@ export default async function AdministrationModulePage({params,searchParams}:{pa
  const notificationPageNumber=listPage(notificationPage,99999)
  const notificationPageSize=50
  const notificationOffset=(notificationPageNumber-1)*notificationPageSize
- const notificationRows=slug==="notifications"?await supabase.from("crew_notifications").select("id,kind,link,read_at").eq("user_id",current.id).order("created_at",{ascending:false}).order("id",{ascending:false}).range(notificationOffset,notificationOffset+notificationPageSize):null
- const unreadNotificationCount=slug==="notifications"?await supabase.from("crew_notifications").select("id",{count:"exact",head:true}).eq("user_id",current.id).is("read_at",null):null
+ const notificationRows=slug==="notifications"?await supabase.from("crew_notifications").select("id,kind,link,read_at").eq("user_id",current.id).neq("kind","error_report").order("created_at",{ascending:false}).order("id",{ascending:false}).range(notificationOffset,notificationOffset+notificationPageSize):null
+ const unreadNotificationCount=slug==="notifications"?await supabase.from("crew_notifications").select("id",{count:"exact",head:true}).eq("user_id",current.id).neq("kind","error_report").is("read_at",null):null
  const notificationHasNext=!notificationRows?.error&&(notificationRows?.data?.length??0)>notificationPageSize
  const visibleNotifications=notificationRows?.error?[]:(notificationRows?.data?.slice(0,notificationPageSize)??[])
  const artistBookings=slug==="artists"?await supabase.from("admin_artist_bookings").select("id,artist_name,status,event_id,performance_at,fee_amount,currency,follow_up_at").order("created_at",{ascending:false}).limit(30):null
@@ -387,7 +388,7 @@ export default async function AdministrationModulePage({params,searchParams}:{pa
     </li>)}</ul>:<p className="mt-3 text-sm text-muted-foreground">{({nl:"Geen evenementen gevonden.",fr:"Aucun événement.",en:"No events found.",de:"Keine Veranstaltungen gefunden."} as const)[locale]}</p>}
   </section>}
   {slug==="notifications"&&<section id="administration-notifications" className="scroll-mt-24 rounded-2xl border bg-card p-5">
-   <div className="flex flex-wrap items-center justify-between gap-3"><h2 className="text-lg font-semibold">{({nl:"Mijn meldingen",fr:"Mes notifications",en:"My notifications",de:"Meine Benachrichtigungen"} as const)[locale]}</h2>{!notificationRows?.error&&!unreadNotificationCount?.error&&(unreadNotificationCount?.count??0)>0&&<form action={markAllAdministrationNotificationsRead}><button type="submit" className="rounded-lg border px-3 py-2 text-sm font-medium">{({nl:"Alle meldingen als gelezen markeren (ook andere pagina’s)",fr:"Marquer toutes les notifications comme lues (toutes les pages)",en:"Mark all notifications as read (all pages)",de:"Alle Benachrichtigungen als gelesen markieren (alle Seiten)"} as const)[locale]}</button></form>}</div>
+   <div className="flex flex-wrap items-center justify-between gap-3"><h2 className="text-lg font-semibold">{({nl:"Mijn meldingen",fr:"Mes notifications",en:"My notifications",de:"Meine Benachrichtigungen"} as const)[locale]}</h2>{!notificationRows?.error&&!unreadNotificationCount?.error&&(unreadNotificationCount?.count??0)>0&&<form action={markAllAdministrationNotificationsRead}><button type="submit" className="rounded-lg border px-3 py-2 text-sm font-medium">{({nl:"Alle meldingen als gelezen markeren (ook andere pagina’s)",fr:"Marquer toutes les notifications comme lues (toutes les pages)",en:"Mark all notifications as read (all pages)",de:"Alle Benachrichtigungen als gelesen markieren (alle Seiten)"} as const)[locale]}</button></form>}{!notificationRows?.error&&visibleNotifications.length>0&&<NotificationDismissButton action={markAllAdministrationNotificationsRead} locale={locale}/>}</div>
    {notificationRows?.error?<p role="alert" className="mt-3 text-sm text-muted-foreground">{({nl:"Meldingen konden niet worden geladen.",fr:"Impossible de charger les notifications.",en:"Unable to load notifications.",de:"Benachrichtigungen konnten nicht geladen werden."} as const)[locale]}</p>:visibleNotifications.length?<ul className="mt-3 divide-y">{visibleNotifications.map(item=><li key={item.id} className="flex flex-wrap items-center justify-between gap-3 py-3 text-sm"><div className="min-w-0"><span className="font-medium">{item.kind}</span>{administrationNotificationHref(item.link)&&<Link prefetch={false} href={administrationNotificationHref(item.link)!} className="ml-3 inline-flex rounded-lg border px-3 py-2 text-xs text-violet-400">{({nl:"Openen",fr:"Ouvrir",en:"Open",de:"Öffnen"} as const)[locale]}</Link>}</div><div className="flex items-center gap-3"><span className="text-xs text-muted-foreground">{item.read_at?({nl:"Gelezen",fr:"Lu",en:"Read",de:"Gelesen"} as const)[locale]:({nl:"Ongelezen",fr:"Non lu",en:"Unread",de:"Ungelesen"} as const)[locale]}</span>{!item.read_at&&<form action={markAdministrationNotificationRead}><input type="hidden" name="notification_id" value={item.id}/><button type="submit" className="rounded-lg border px-3 py-2 text-xs font-medium">{({nl:"Markeer gelezen",fr:"Marquer comme lu",en:"Mark read",de:"Als gelesen markieren"} as const)[locale]}</button></form>}</div></li>)}</ul>:<p className="mt-3 text-sm text-muted-foreground">{({nl:"Geen meldingen gevonden.",fr:"Aucune notification.",en:"No notifications found.",de:"Keine Benachrichtigungen gefunden."} as const)[locale]}</p>}
    {!notificationRows?.error&&(notificationPageNumber>1||notificationHasNext)&&<nav aria-label={({nl:"Meldingspagina’s",fr:"Pages des notifications",en:"Notification pages",de:"Benachrichtigungsseiten"} as const)[locale]} className="mt-4 flex items-center justify-between gap-3"><span className="text-sm">{({nl:"Pagina",fr:"Page",en:"Page",de:"Seite"} as const)[locale]} {notificationPageNumber}</span><div className="flex gap-2">{notificationPageNumber>1&&<Link prefetch={false} href={`/portals/administration/modules/notifications?notificationPage=${notificationPageNumber-1}`} className="rounded-lg border px-3 py-2 text-sm">{({nl:"Vorige",fr:"Précédent",en:"Previous",de:"Zurück"} as const)[locale]}</Link>}{notificationHasNext&&<Link prefetch={false} href={`/portals/administration/modules/notifications?notificationPage=${notificationPageNumber+1}`} className="rounded-lg border px-3 py-2 text-sm">{({nl:"Volgende",fr:"Suivant",en:"Next",de:"Weiter"} as const)[locale]}</Link>}</div></nav>}
    <p className="mt-4 text-xs text-muted-foreground">{({nl:"Meldingen zijn hierboven zichtbaar. Open een melding via de bijbehorende veilige doelpagina.",fr:"Les notifications sont affichées ci-dessus. Ouvrez leur destination autorisée.",en:"Notifications are listed above. Open their authorized destination when available.",de:"Benachrichtigungen stehen oben. Öffnen Sie bei Bedarf das zulässige Ziel."} as const)[locale]}</p>

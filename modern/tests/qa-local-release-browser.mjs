@@ -499,7 +499,7 @@ if(publicEntryEnabled)for(const flow of publicEntryCases)for(const language of l
  planned.push(scenarioKey({role:'anonymous',kind:'public-entry',language,device:device.name,path:flow.id}))
 
 async function compareAnonymousEntry(a,b,flow,language,device){
- const meta={role:'anonymous',kind:'public-entry',language,device:device.name,path:flow.id}
+ const meta={role:'anonymous',kind:'public-entry',language,device:device.name,path:flow.id,requestedPath:new URL(flow.path,source).pathname}
  stage(meta.role,'public-entry:'+flow.id+':'+language+':'+device.name)
  const captures=[{origin:source,page:a},{origin:candidate,page:b}]
  try{

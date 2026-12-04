@@ -432,6 +432,8 @@ export const APP_EXTRA_TRANSLATIONS: Record<string,Row> = {
   "✓ VERKOCHT ·": { fr:"✓ VENDU ·", en:"✓ SOLD ·", de:"✓ VERKAUFT ·" },
   "Wie is al aanwezig, wat moet backstage voorbereiden en hoe staan de sales?": { fr:"Qui est déjà présent, que doit préparer backstage et où en sont les ventes ?", en:"Who is already present, what should backstage prepare, and how are sales doing?", de:"Wer ist bereits da, was muss Backstage vorbereiten und wie laufen die Verkäufe?" },
   "Fout wordt gemeld…": { fr:"Signalement de l’erreur…", en:"Reporting error…", de:"Fehler wird gemeldet…" },
+  "Je fout is opgeslagen. De opvolging is nog niet beschikbaar.": { fr:"Votre erreur a été enregistrée. Le suivi n’est pas encore disponible.", en:"Your error was saved. The follow-up is not available yet.", de:"Dein Fehler wurde gespeichert. Der Status ist noch nicht verfügbar." },
+  "Fout gemeld. Je kunt de opvolging hier bekijken.": { fr:"Erreur signalée. Vous pouvez suivre son traitement ici.", en:"Error reported. You can follow its status here.", de:"Fehler gemeldet. Du kannst den Status hier verfolgen." },
   "Foutrapport kon niet worden verzonden.": { fr:"Le rapport d’erreur n’a pas pu être envoyé.", en:"The error report could not be sent.", de:"Der Fehlerbericht konnte nicht gesendet werden." },
   "Fout gemeld. De AI-assistent bekijkt dit nu op de achtergrond.": { fr:"Erreur signalée. L’assistant IA l’analyse maintenant en arrière-plan.", en:"Error reported. The AI assistant is now reviewing it in the background.", de:"Fehler gemeldet. Der KI-Assistent prüft ihn jetzt im Hintergrund." },
   "MELDEN…": { fr:"SIGNALEMENT…", en:"REPORTING…", de:"MELDEN…" },

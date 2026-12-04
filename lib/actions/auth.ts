@@ -297,7 +297,7 @@ export async function signIn(formData: FormData) {
         { path: '/', sameSite: 'lax', secure: process.env.NODE_ENV === 'production', maxAge: 60 * 60 * 24 * 90 })
 
     const redirectTo = isOwner === true
-        ? (requestedPortal === 'promotion' || requestedPortal === 'administration' ? '/portals/' + requestedPortal : `/maker-mode?portal=${requestedPortal}`)
+        ? `/maker-mode?portal=${requestedPortal}`
         : requestedPortal === 'promotion' || requestedPortal === 'administration'
             ? '/portals/' + requestedPortal
             : requestedPortal === 'admin'
@@ -380,7 +380,7 @@ export async function resendVerificationEmail(formData: FormData) {
 // ── Get Current User with Profile ────────────────────────────
 export async function enterNormalAppFromMakerSession(formData: FormData) {
     const requestedPortal = String(formData.get('portal') || 'admin').toLowerCase()
-    const portal = requestedPortal === 'staff' || requestedPortal === 'responsible' || requestedPortal === 'admin'
+    const portal = requestedPortal === 'staff' || requestedPortal === 'responsible' || requestedPortal === 'admin' || requestedPortal === 'promotion' || requestedPortal === 'administration'
         ? requestedPortal
         : 'admin'
 
@@ -391,15 +391,16 @@ export async function enterNormalAppFromMakerSession(formData: FormData) {
     const { data: isOwner, error: ownerError } = await supabase.rpc('upt_current_is_owner')
     if (ownerError || isOwner !== true) redirect('/unauthorized')
 
-    const roleMode = portal === 'admin' ? 'admin' : portal === 'responsible' ? 'responsible_lead' : 'staff'
+    const assignedPortal=portal==='administration'||portal==='promotion'
+    const roleMode = (portal === 'admin' || portal === 'administration') ? 'admin' : portal === 'responsible' ? 'responsible_lead' : 'staff'
     const { data: activatedRole, error: roleModeError } = await supabase.rpc('upt_set_admin_role_mode', { p_role: roleMode })
     if (roleModeError || activatedRole !== roleMode) {
         redirect(`/maker-mode?portal=${portal}&error=role-mode`)
     }
 
-    ;(await cookies()).set('uptilldawn-last-workspace',user.id+':'+(portal==='admin'?'admin':'events'),
+    ;(await cookies()).set('uptilldawn-last-workspace',user.id+':'+(assignedPortal?portal:portal==='admin'?'admin':'events'),
         {path:'/',sameSite:'lax',secure:process.env.NODE_ENV==='production',maxAge:60*60*24*90})
-    redirect(portal === 'admin' ? '/admin' : '/')
+    redirect(assignedPortal ? '/portals/'+portal : portal === 'admin' ? '/admin' : '/')
 }
 
 // The private Next middleware verifies the signed session before the page

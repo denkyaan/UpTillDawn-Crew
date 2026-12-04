@@ -41,7 +41,7 @@ test('portal chooser is explicit for multi-role accounts and all links update po
  assert.doesNotMatch(chooser,/portals\.length\s*>\s*1\s*&&\s*last/)
  assert.match(chooser,/href=\{'\/portals\/switch\/'\+portal\}/)
  assert.match(chooser,/userVisiblePortals\(/)
- assert.match(switchRoute,/userVisiblePortals\(/)
+ assert.match(switchRoute,/resolveVisiblePortals\(/)
  assert.match(switchRoute,/allowed\.includes\(portal as Portal\)/)
  assert.match(switchRoute,/response\.cookies\.set\("uptilldawn-last-portal"/)
  assert.doesNotMatch(switchRoute,/user\.isOwner\|\|allowed\.includes/)

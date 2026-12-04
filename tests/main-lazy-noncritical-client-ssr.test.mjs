@@ -11,10 +11,17 @@ test('Admin/Administration AI panels are loaded only after user opens them, not 
  assert.match(shell,/import dynamic from "next\/dynamic"/)
  assert.match(shell,/const PlatformAiAssistant = dynamic\(\(\) => import\("@\/components\/admin\/platform-ai-assistant"\)/)
  assert.match(shell,/const AdministrationAiChat = dynamic\(\(\) => import\("@\/components\/administration\/administration-ai-chat"\)/)
- assert.equal((shell.match(/\{ssr:false\}/g)||[]).length,2)
+ // Test the named client boundaries, not the count of other lazy features.
+ assert.match(shell,/const PlatformAiAssistant = [^\n]+\{ssr:false\}/)
+ assert.match(shell,/const AdministrationAiChat = [^\n]+\{ssr:false\}/)
  assert.match(shell,/adminAiOpen&&/)
  assert.match(shell,/<PlatformAiAssistant contextKey=/)
  assert.match(shell,/<AdministrationAiChat locale=/)
+})
+
+test('the Admin selection bar stays out of the eager Staff shell',()=>{
+ assert.match(shell,/const AdminContextBar = dynamic\(\(\) => import\("@\/components\/admin\/admin-context-bar"\)[^\n]+\{ssr:false\}/)
+ assert.match(shell,/isAdmin&&<AdminContextBar\/>/)
 })
 
 test('Offline snapshot work remains mounted in authenticated App layout but does not block server rendering',()=>{

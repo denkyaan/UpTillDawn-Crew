@@ -1,32 +1,41 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {readFileSync} from 'node:fs'
+import {notificationInboxIntent} from '../lib/notification-inbox-intent.ts'
 
 const actions=readFileSync('lib/actions/uptilldawn.ts','utf8')
 const notification=readFileSync('app/(app)/notifications/page.tsx','utf8')
 const administration=readFileSync('app/(app)/portals/administration/modules/[slug]/page.tsx','utf8')
+const migration=readFileSync('supabase/migrations/20261204103500_notification_inbox_bulk_actions.sql','utf8')
+const confirm=readFileSync('components/notification-dismiss-button.tsx','utf8')
 
-test('bulk-read uses scoped RPC and fixed snapshot, never broad table UPDATE',()=>{
- const start=actions.indexOf('export async function markAllNotificationsRead()')
- const end=actions.indexOf('export async function archiveEvent(',start)
- const body=actions.slice(start,end)
- assert.ok(start>0&&end>start)
- assert.match(body,/s\.auth\.getUser\(\)/)
- assert.match(body,/\.eq\('user_id',user\.id\)\.is\('read_at',null\)/)
- assert.match(body,/\.lte\('created_at',cutoff\)/)
- assert.match(body,/\.limit\(50\)/)
- assert.match(body,/offset\+=5/)
- assert.match(body,/rpc\('upt_mark_notification_read',\{p_notification:row\.id\}\)/)
- assert.match(body,/for\(const result of results\)check\(result\.error\)/)
- assert.doesNotMatch(body,/\.update\(|service_role|adminClient/)
+test('bulk-read uses one database statement on the signed caller and fixed snapshot',()=>{
+ const body=actions.slice(actions.indexOf('export async function markAllNotificationsRead('),actions.indexOf('export async function archiveEvent('))
+ assert.match(body,/s\.rpc\('upt_manage_own_notification_inbox',notificationInboxIntent\(fd\)\)/)
+ assert.doesNotMatch(body,/\.update\(|service_role|adminClient|for *\(/)
+ assert.match(migration,/v_user uuid:=auth\.uid\(\)/)
+ assert.match(migration,/n\.user_id=v_user and n\.dismissed_at is null and n\.created_at<=v_now/)
+ assert.match(migration,/v_now timestamptz:=statement_timestamp\(\)/)
+ assert.match(migration,/as restrictive for select to authenticated using \(dismissed_at is null\)/)
+ assert.doesNotMatch(migration,/\bDELETE FROM\b/i)
 })
-test('all three inbox routes refresh and provide one-click unread clearing',()=>{
+test('all inboxes keep refresh and require a second click before dismissing',()=>{
  for(const href of ['/notifications','/portals/administration/modules/notifications','/portals/promotion/notifications'])assert.ok(actions.includes("revalidatePath('"+href+"')"))
  assert.match(notification,/form action=\{markAllNotificationsRead\}/)
- assert.match(notification,/!error&&!badgeError&&\(badgeCount\?\?0\)>0/)
+ assert.match(notification,/NotificationDismissButton.*id=\{n\.id\}/)
  assert.match(notification,/PendingSubmitButton/)
  for(const text of ['alle pagina’s','toutes les pages','all pages','alle Seiten'])assert.ok(notification.includes(text),text)
- assert.match(administration,/await markAllNotificationsRead\(\)/)
- assert.match(administration,/db\.rpc\('upt_mark_notification_read',\{p_notification:id\}\)/)
- assert.doesNotMatch(administration,/from\('crew_notifications'\)\.update/)
+ assert.match(administration,/await markAllNotificationsRead\(formData\)/)
+ assert.match(confirm,/if\(!armed\)return <button type="button"/)
+ assert.match(confirm,/setArmed\(false\)/)
+})
+test('invalid actions, duplicate keys and missing confirmation are rejected',()=>{
+ const request=new FormData()
+ assert.deepEqual(notificationInboxIntent(request),{p_action:"read_all"})
+ request.set("notification_action","dismiss_all")
+ assert.throws(()=>notificationInboxIntent(request))
+ request.set("confirm","yes")
+ assert.deepEqual(notificationInboxIntent(request),{p_action:"dismiss_all"})
+ request.append("confirm","yes")
+ assert.throws(()=>notificationInboxIntent(request))
 })

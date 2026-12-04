@@ -17,8 +17,8 @@ test('maker normal app revalidates owner and role mode on the server before navi
   assert.match(auth,/export async function enterNormalAppFromMakerSession/)
   assert.match(auth,/upt_current_is_owner/)
   assert.match(auth,/upt_set_admin_role_mode/)
-  assert.match(auth,/portal === 'admin' \? 'admin' : portal === 'responsible' \? 'responsible_lead' : 'staff'/)
-  assert.match(auth,/redirect\(portal === 'admin' \? '\/admin' : '\/'\)/)
+  assert.match(auth,/\(portal === 'admin' \|\| portal === 'administration'\) \? 'admin' : portal === 'responsible' \? 'responsible_lead' : 'staff'/)
+  assert.match(auth,/redirect\(assignedPortal \? '\/portals\/'\+portal : portal === 'admin' \? '\/admin' : '\/'\)/)
 })
 
 test('maker bypass is resolved before ordinary account block gates on server and client',async()=>{

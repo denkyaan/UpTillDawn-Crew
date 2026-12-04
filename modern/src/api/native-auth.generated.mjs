@@ -758,7 +758,7 @@ async function signIn(formData) {
   await notifySecurity("success", "login_success");
   const workspace = requestedPortal === "administration" || requestedPortal === "promotion" ? requestedPortal : requestedPortal === "admin" ? "admin" : "events";
   (await cookies3()).set("uptilldawn-last-workspace", data.user.id + ":" + workspace, { path: "/", sameSite: "lax", secure: __nativeEnvironment4().NODE_ENV === "production", maxAge: 60 * 60 * 24 * 90 });
-  const redirectTo = isOwner === true ? requestedPortal === "promotion" || requestedPortal === "administration" ? "/portals/" + requestedPortal : `/maker-mode?portal=${requestedPortal}` : requestedPortal === "promotion" || requestedPortal === "administration" ? "/portals/" + requestedPortal : requestedPortal === "admin" ? "/admin" : "/";
+  const redirectTo = isOwner === true ? `/maker-mode?portal=${requestedPortal}` : requestedPortal === "promotion" || requestedPortal === "administration" ? "/portals/" + requestedPortal : requestedPortal === "admin" ? "/admin" : "/";
   return { success: true, redirectTo };
 }
 async function signOut() {

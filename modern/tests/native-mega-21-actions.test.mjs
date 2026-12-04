@@ -40,7 +40,7 @@ const operations=[
  ["uptilldawn.ts#reopenOperationalChecklistItem",{item_id:task},"upt_set_operational_checklist_item"],
  ["uptilldawn.ts#archiveEventDocument",{document_id:task},"upt_archive_event_document"],
  ["uptilldawn.ts#removeTaskAssignment",{assignment_id:task},"upt_remove_task_assignment"],
- ["uptilldawn.ts#markAllNotificationsRead",{},"crew_notifications"],
+ ["uptilldawn.ts#markAllNotificationsRead",{},"upt_manage_own_notification_inbox"],
  ["uptilldawn.ts#updateEvent",{
   event_id:event,name:"QA event",start_at:time,end_at:"2026-12-02T08:00:00+01:00",
   registration_deadline:time,radius:"100",max_joiners:"12"
@@ -54,8 +54,7 @@ function request(name,fields={},opts={}){
  for(const [key,v]of Object.entries(fields))
   if(Array.isArray(v))for(const item of v)fd.append(key,String(item))
   else fd.set(key,String(v))
- const args=name.endsWith("#markAllNotificationsRead")?[]:
-  stateful.has(name.split("#")[1])?[{error:null},fd]:[fd]
+ const args=stateful.has(name.split("#")[1])?[{error:null},fd]:[fd]
  const body=new FormData()
  body.set("_id",opts.actualId??action)
  body.set("_args",opts.raw??JSON.stringify(encode(opts.args??args,body)))
@@ -189,4 +188,22 @@ test("asset form uses only the audited RPC with exact arguments",async()=>{
  assert.equal(call[2].p_unit_cost_cents,350)
  assert.equal(call[2].p_notes,"note")
  assert.equal(f.calls.some(x=>x[0]==="update"&&x[1]==="inventory_items"),false)
+})
+
+
+test("real empty browser form reads exactly once; dismissal requires valid confirmation",async()=>{
+ const name="uptilldawn.ts#markAllNotificationsRead",action=id(name)
+ for(const [fields,expectedArgs] of [[{}, {p_action:"read_all"}],
+  [{notification_action:"dismiss_all",confirm:"yes"},{p_action:"dismiss_all"}],
+  [{notification_action:"dismiss_one",notification_id:target,confirm:"yes"},{p_action:"dismiss_one",p_notification:target}]]){
+  const f=fixture({role:"staff"})
+  assert.equal((await megaOperationsResponse(request(name,fields),f.db,action)).status,200)
+  assert.deepEqual(f.calls.filter(x=>x[1]==="upt_manage_own_notification_inbox"),[["rpc","upt_manage_own_notification_inbox",expectedArgs]])
+  assert.equal(f.calls.some(x=>x[0]==="from"),false)
+ }
+ for(const fields of [{notification_action:"dismiss_all"},{notification_action:"dismiss_all",confirm:"yes",user_id:target}]){
+  const f=fixture({role:"staff"})
+  assert.equal((await megaOperationsResponse(request(name,fields),f.db,action)).status,422)
+  assert.equal(f.calls.some(x=>x[1]==="upt_manage_own_notification_inbox"),false)
+ }
 })

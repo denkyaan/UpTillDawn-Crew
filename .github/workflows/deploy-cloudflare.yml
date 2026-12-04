@@ -7,6 +7,11 @@ on:
         description: 'Exact commit SHA with successful full CI production (optional; defaults to current main)'
         type: string
         required: false
+      verify_email_transport_live:
+        description: 'Opt in to sending a real email to verify the configured transport'
+        type: boolean
+        default: false
+        required: false
 
 concurrency:
   group: uptilldawn-production
@@ -181,7 +186,8 @@ jobs:
       - name: Public alias dry-run
         run: npx wrangler deploy --dry-run --config wrangler.alias.jsonc
 
-      - name: Verify login-alert email transport
+      - name: Verify login-alert email transport (explicit opt-in)
+        if: ${{ inputs.verify_email_transport_live == true }}
         shell: bash
         env:
           RESEND_API_KEY: ${{ secrets.RESEND_API_KEY }}
@@ -193,8 +199,7 @@ jobs:
           TO="${SECURITY_ALERT_EMAIL:-steegmans.kyani@icloud.com}"
           payload=$(FROM="$FROM" TO="$TO" node -e 'console.log(JSON.stringify({from:process.env.FROM,to:[process.env.TO],subject:"[UpTillDawn] Security mail transport test",text:"Automatische productietest van de login-alert e-mailtransportlaag."}))')
           http_code=$(curl -sS -o resend-response.json -w "%{http_code}" https://api.resend.com/emails             -H "Authorization: Bearer $RESEND_API_KEY"             -H "Content-Type: application/json"             -d "$payload")
-          cat resend-response.json
-          echo
+          rm -f resend-response.json
           if [ "$http_code" -lt 200 ] || [ "$http_code" -ge 300 ]; then
             echo "::error::Resend transport test failed with HTTP $http_code"
             exit 1

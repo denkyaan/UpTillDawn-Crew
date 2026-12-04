@@ -3,6 +3,7 @@ import type {SupabaseClient} from '@supabase/supabase-js'
 import {administrationAccess,sameOrigin} from '@/lib/administration/access'
 import {validateProviderTransactionCsv} from '@/lib/administration/provider-transaction-import'
 import {reportProviderTransactions} from '@/lib/administration/provider-transaction-report'
+import {readProviderTransactionSnapshot} from '@/lib/administration/provider-transaction-snapshot'
 import {salesReconciliationCsv,salesReconciliationExceptionsCsv} from '@/lib/administration/sales-reconciliation-report'
 
 export const dynamic='force-dynamic'
@@ -16,12 +17,8 @@ export async function GET(request:Request){
  if(!access.ok)return reply({error:'access_denied'},access.status)
  const format=new URL(request.url).searchParams.get('export')
  if(format!==null&&!['net','exceptions'].includes(format))return reply({error:'invalid_export'},400)
- const {data,error,count}=await dbClient(access.db)
-  .from('admin_provider_transactions')
-  .select('id,event_id,provider,transaction_id,category,sale_reference,status,amount_cents,currency,occurred_at',{count:'exact'})
-  .order('occurred_at',{ascending:false}).order('id',{ascending:false}).range(0,5000)
- if(error||!data||count===null||count>5000||data.length!==count)
-  return reply({error:'reconciliation_unavailable_or_too_large'},503)
+ const data=await readProviderTransactionSnapshot(dbClient(access.db))
+ if(!data)return reply({error:'reconciliation_unavailable_or_too_large'},503)
  let report
  try{report=reportProviderTransactions(data)}catch{return reply({error:'invalid_reconciliation_data'},503)}
  if(!format)return reply({report,transactionCount:data.length})

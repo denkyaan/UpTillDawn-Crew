@@ -440,7 +440,7 @@ export async function runRemainingDomains(c){
    assert.ok((await one(office.db.from('crew_notifications').select('read_at').eq('id',own[0].id),'OFFICE_READ')).read_at)
   })
   await verified(module('markAllAdministrationNotificationsRead'),async()=>{
-   await invoke(officeAction,office,module('markAllAdministrationNotificationsRead'),{},{noForm:true})
+   await invoke(officeAction,office,module('markAllAdministrationNotificationsRead'),{})
    const rows=await read(office.db.from('crew_notifications').select('read_at').eq('title',title),'OFFICE_READ_ALL')
    assert.equal(rows.length,52);assert.ok(rows.every(r=>r.read_at))
    assert.equal((await one(unrelated.db.from('crew_notifications').select('read_at').eq('id',foreign),'FOREIGN_OFFICE_NOTIFICATION')).read_at,null)

@@ -4,6 +4,7 @@ import {readFileSync} from 'node:fs'
 import {createRequire} from 'node:module'
 import vm from 'node:vm'
 import ts from 'typescript'
+import {boundedErrorAiCall,errorAiDiagnosticContext,errorReportPath} from '../lib/error-ai-diagnostic-context.ts'
 import {calibrateErrorDecision} from '../lib/error-ai-calibration.ts'
 
 const require=createRequire(import.meta.url)
@@ -18,6 +19,7 @@ function loadPipeline(path){
   console:{error:(...args)=>diagnostic.push(args),info:(...args)=>diagnostic.push(args)},
   require(name){
    if(name==='zod')return require('zod')
+   if(name.endsWith('error-ai-diagnostic-context')||name.endsWith('error-ai-diagnostic-context.ts'))return {boundedErrorAiCall,errorAiDiagnosticContext}
    if(name==='@/lib/error-ai-calibration'||name==='../../../lib/error-ai-calibration.ts')return {calibrateErrorDecision}
    throw Error('Unexpected module imported by Error-AI: '+name)
   },
@@ -145,4 +147,40 @@ test('both Workers echo the exact lease and do not retry an obsolete completion'
   assert.equal(finalized(x.calls).p_attempt,attempt)
   assert.equal(finalized(x.calls).p_report,x.report.id)
  }
+})
+
+test('original and native send finite diagnostic signals, not sensitive report content',async()=>{
+ for(const pipeline of [processErrorReport,nativeProcessErrorReport]){
+  const privateValue='qa_private_fixture_credential'
+  const f=fixture('database conflicting entry '+privateValue,{
+   route:'/finance?reference='+privateValue,stack_trace:privateValue,
+   client_context:{auth:privateValue},source:'runtime',
+  })
+  let captured
+  await pipeline(f.client,f.report.id,{run:async(_,x)=>{captured=x;return model()}})
+  const encoded=JSON.stringify(captured)
+  assert.ok(captured)
+  assert.ok(encoded.includes('database'))
+  assert.ok(!encoded.includes(privateValue))
+  assert.ok(!encoded.includes('/finance'))
+  await pipeline(f.client,f.report.id,{run:async()=>{throw Error(privateValue)}})
+  assert.ok(!JSON.stringify(diagnostic).includes(privateValue))
+ }
+})
+test('without an AI binding deterministic permission diagnosis stays unresolved',async()=>{
+ for(const pipeline of [processErrorReport,nativeProcessErrorReport]){
+  const f=fixture('permission denied for table profiles')
+  await pipeline(f.client,f.report.id,undefined)
+  const result=finalized(f.calls)
+  assert.equal(result.p_category,'permission')
+  assert.equal(result.p_status,'failed')
+  assert.equal(result.p_auto_action,'none')
+ }
+})
+
+test('path strips query and fragment, and slow diagnosis cannot wait indefinitely',async()=>{
+ assert.equal(errorReportPath('/login?next=redacted#fragment'),'/login')
+ assert.equal(errorReportPath('//example.test/path'),'/')
+ assert.equal(errorReportPath('https://example.test/'),'/')
+ await assert.rejects(boundedErrorAiCall(()=>new Promise(()=>{}),10),/ERROR_AI_TIMEOUT/)
 })

@@ -274,3 +274,22 @@ test("Maker role preview and rule edits require both independent God session and
  ),"uptilldawn-god-session=fixture-strong-token")
  assert.equal(noOwner.status,403)
 })
+
+test("error ingestion strips URL details and never sends database error text to browser",async()=>{
+ const secret="qa_private_reference"
+ let input
+ const db={rpc:async(name,args)=>{
+  if(name==="upt_is_approved")return {data:true,error:null}
+  assert.equal(name,"upt_report_client_error")
+  input=args
+  return {data:null,error:{message:secret}}
+ }}
+ const response=await nativeUserErrorReportPost(db,makeRequest(
+  "/api/error-reports","POST",JSON.stringify({
+   route:"/events?private="+secret+"#fragment",errorMessage:"Script error",source:"runtime"
+  })
+ ),undefined)
+ assert.equal(response.status,400)
+ assert.equal(input.p_route,"/events")
+ assert.equal((await response.json()).error,"Foutrapport kon niet worden opgeslagen.")
+})

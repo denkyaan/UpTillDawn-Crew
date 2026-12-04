@@ -20,5 +20,5 @@ test('Admin and Maker sign in using the same verified portal server action as ot
  assert.match(auth,/const hasPermanentAdminAccess = isOwner === true \|\| \(profile\.approved === true && role === 'admin'\)/)
  assert.match(auth,/requestedPortal === 'admin' \? hasPermanentAdminAccess/)
  assert.match(auth,/const redirectTo = isOwner === true/)
- assert.match(auth,/\? \(requestedPortal === 'promotion' \|\| requestedPortal === 'administration' \? '\/portals\/' \+ requestedPortal : `\/maker-mode\?portal=\$\{requestedPortal\}`\)/)
+ assert.match(auth,/const redirectTo = isOwner === true\s*\? `\/maker-mode\?portal=\$\{requestedPortal\}`/)
 })

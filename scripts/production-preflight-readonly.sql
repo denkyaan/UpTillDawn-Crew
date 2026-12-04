@@ -6,7 +6,25 @@
 -- PASS requires every required=true row to report passed=true. A release
 -- remains BLOCKED while a required row fails; historical migration versions
 -- are informational because production used reviewed alignment migrations.
-WITH checks(name,required,passed) AS (
+-- The official Management API records the migration name and assigns its own
+-- version. Name matching below never replaces the live signature/ACL checks.
+WITH release_migrations(version,name) AS (
+  VALUES
+    ('20261203195100','isolate_automation_cycle_failures'),
+    ('20261203200200','align_planning_and_timesheet_automation'),
+    ('20261203200300','administration_payroll_export_readiness'),
+    ('20261203224500','error_report_ai_attempt_leases'),
+    ('20261204103500','notification_inbox_bulk_actions'),
+    ('20261204104500','skip_draft_briefing_notices'),
+    ('20261204105800','atomic_available_crew_shift')
+), installed_release_migrations(version) AS (
+  SELECT required.version
+  FROM release_migrations required
+  WHERE EXISTS (
+    SELECT 1 FROM supabase_migrations.schema_migrations applied
+    WHERE applied.version=required.version OR applied.name=required.name
+  )
+), checks(name,required,passed) AS (
   SELECT 'administration_event_draft_rpc', true,
     to_regprocedure('public.upt_administration_save_event_draft(uuid,text,timestamptz,timestamptz,text)') IS NOT NULL
   UNION ALL
@@ -176,8 +194,8 @@ WITH checks(name,required,passed) AS (
         AND t.tgfoid=to_regprocedure('public.upt_notify_administration_timesheet()')
         AND NOT t.tgisinternal AND t.tgenabled IN ('O','A') AND t.tgtype=21
     )
-    AND EXISTS(SELECT 1 FROM supabase_migrations.schema_migrations WHERE version='20261203195100')
-    AND EXISTS(SELECT 1 FROM supabase_migrations.schema_migrations WHERE version='20261203200200')
+    AND EXISTS(SELECT 1 FROM installed_release_migrations WHERE version='20261203195100')
+    AND EXISTS(SELECT 1 FROM installed_release_migrations WHERE version='20261203200200')
   UNION ALL
   SELECT 'administration_payroll_readiness_contract', true,
     coalesce(
@@ -190,7 +208,7 @@ WITH checks(name,required,passed) AS (
       WHERE p.oid=to_regprocedure('public.upt_administration_payroll_export_readiness(uuid)')
         AND p.provolatile='s' AND p.prorettype=to_regtype('jsonb')
     )
-    AND EXISTS(SELECT 1 FROM supabase_migrations.schema_migrations WHERE version='20261203200300')
+    AND EXISTS(SELECT 1 FROM installed_release_migrations WHERE version='20261203200300')
   UNION ALL
   SELECT 'maker_error_attempt_lease_contract', true,
     coalesce(
@@ -202,11 +220,38 @@ WITH checks(name,required,passed) AS (
       false
     )
     AND to_regclass('upt_private.error_report_ai_attempts') IS NOT NULL
-    AND EXISTS(SELECT 1 FROM supabase_migrations.schema_migrations WHERE version='20261203224500')
+    AND EXISTS(SELECT 1 FROM installed_release_migrations WHERE version='20261203224500')
+  UNION ALL
+  SELECT 'signed_notification_inbox', true,
+    coalesce(
+      has_function_privilege('authenticated',to_regprocedure('public.upt_manage_own_notification_inbox(text,uuid)'),'EXECUTE')
+      AND NOT has_function_privilege('anon',to_regprocedure('public.upt_manage_own_notification_inbox(text,uuid)'),'EXECUTE'),
+      false
+    )
+    AND EXISTS (SELECT 1 FROM pg_policies
+      WHERE schemaname='public' AND tablename='crew_notifications'
+        AND policyname='upt_notifications_visible_in_inbox' AND permissive='RESTRICTIVE' AND cmd='SELECT')
+  UNION ALL
+  SELECT 'draft_briefings_do_not_notify', true,
+    coalesce(position($guard$e.status<>'draft'$guard$ IN pg_get_functiondef(
+      to_regprocedure('public.upt_notify_briefing_change()'))) > 0,false)
+    AND EXISTS (
+      SELECT 1 FROM pg_trigger t WHERE t.tgrelid=to_regclass('public.briefings')
+        AND t.tgname='upt_briefing_notify' AND t.tgenabled IN ('O','A')
+        AND t.tgfoid=to_regprocedure('public.upt_notify_briefing_change()') AND NOT t.tgisinternal
+    )
+    AND EXISTS (SELECT 1 FROM installed_release_migrations WHERE version='20261204104500')
+  UNION ALL
+  SELECT 'atomic_available_crew_shift_contract', true,
+    coalesce(
+      has_function_privilege('authenticated',to_regprocedure('public.upt_assign_available_crew_shift(uuid,uuid,uuid,text,timestamptz,timestamptz,boolean,text)'),'EXECUTE')
+      AND NOT has_function_privilege('anon',to_regprocedure('public.upt_assign_available_crew_shift(uuid,uuid,uuid,text,timestamptz,timestamptz,boolean,text)'),'EXECUTE'),false
+    )
+    AND EXISTS (SELECT 1 FROM installed_release_migrations WHERE version='20261204105800')
   UNION ALL
   SELECT 'main_tip_migration_in_history', false,
-    EXISTS(SELECT 1 FROM supabase_migrations.schema_migrations
-      WHERE version='20261203224500')
+    EXISTS(SELECT 1 FROM installed_release_migrations
+      WHERE version='20261204105800')
 )
 SELECT name,required,passed,
   CASE WHEN passed THEN 'PASS'

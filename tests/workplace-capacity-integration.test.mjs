@@ -38,8 +38,9 @@ test('workplace mutations persist validated capacity settings and shift actions 
   assert.match(source, /shiftMutationCheck/)
   assert.match(source, /Maximumbezetting/)
   assert.match(source, /revalidatePath\('\/workplaces'\)/)
-  assert.match(source, /createdMembershipRole/)
-  assert.match(source, /\.from\('event_members'\)[\s\S]*?\.delete\(\)/)
+  const availableShift=source.slice(source.indexOf('export async function assignAvailableCrewShift('),source.indexOf('export async function assignResponsible('))
+  assert.match(availableShift,/rpc\('upt_assign_available_crew_shift'/)
+  assert.doesNotMatch(availableShift,/\.from\('event_members'\)|\.delete\(/)
 })
 
 test('workplace UI integrates capacity configuration and scheduled coverage state', async () => {

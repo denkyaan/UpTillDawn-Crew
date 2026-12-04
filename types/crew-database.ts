@@ -2272,6 +2272,7 @@ export type Database = {
         Row: {
           body: string | null
           created_at: string
+          dismissed_at: string | null
           id: string
           kind: string
           link: string | null
@@ -2282,6 +2283,7 @@ export type Database = {
         Insert: {
           body?: string | null
           created_at?: string
+          dismissed_at?: string | null
           id?: string
           kind?: string
           link?: string | null
@@ -2292,6 +2294,7 @@ export type Database = {
         Update: {
           body?: string | null
           created_at?: string
+          dismissed_at?: string | null
           id?: string
           kind?: string
           link?: string | null
@@ -6787,6 +6790,19 @@ export type Database = {
         Args: { p_done: boolean; p_item: string }
         Returns: undefined
       }
+      upt_assign_available_crew_shift: {
+        Args: {
+          p_end: string
+          p_event: string
+          p_overlap_allowed?: boolean
+          p_role_name: string
+          p_shift_kind?: string
+          p_start: string
+          p_user: string
+          p_workplace: string
+        }
+        Returns: string
+      }
       upt_assign_task: {
         Args: { p_task: string; p_user: string }
         Returns: string
@@ -7493,6 +7509,10 @@ export type Database = {
         Returns: Json
       }
       upt_lock_timesheet: { Args: { p_timesheet: string }; Returns: undefined }
+      upt_manage_own_notification_inbox: {
+        Args: { p_action: string; p_notification?: string }
+        Returns: number
+      }
       upt_manager_live_sessions: {
         Args: never
         Returns: {

@@ -1,0 +1,53 @@
+# UpTillDawn: app-wide review and acceptance evidence
+
+This is a way to find regressions across the whole app, not an assertion that
+the app has no defects. Keep the distinction between source inventory, isolated
+checks and live acceptance.
+
+## What every round inspects
+
+- Source-derived inventory: every page template, API route and declared HTTP
+  method; all registered Main action IDs. The audit compares source declarations
+  with the generated list and the actual standalone Worker registrations. The
+  separate original QA-session endpoint is intentionally not exposed on the
+  standalone Worker.
+- Whole-project lint and TypeScript checks, including a standalone build with
+  the original project's dependencies unavailable. Budget checks measure the
+  gzip closure including static dependencies and CSS.
+- Complete existing local unit and native API suites. The portal switch suite
+  additionally checks all 18,432 combinations in its finite matrix (permanent
+  role, preview role, approval, blocked status, Maker, delegation statuses for
+  each portal and destination). It tests the real native handler with synthetic
+  data; it is not an end-to-end browser or live database test.
+- The one isolated end test exercises actual signed identities, loopback
+  PostgreSQL, persistence, browser comparisons, generated QR, offline replay,
+  rollback and cleanup. Action transport rejection and positive persistence
+  are attributed separately. No live external providers are contacted.
+
+The final CI artifact **app-wide-coverage.json** records each structural API
+registration, page cases observed, positive action evidence and remaining gaps.
+It only reads evidence with the same commit, run, attempt and expected scope.
+A matching denial, alias, or login redirect does not count as a successful
+authorized business journey. A native route registration does not prove its
+runtime result; this is intentionally listed separately.
+
+## Cross-module review checklist
+
+| Journey | Conditions to vary |
+| --- | --- |
+| Sign-up → approval → role(s) → portal → relaunch | Pending, blocked, expired and revoked; single and double assignments; Maker choice and preview; locale; desktop and mobile |
+| Event → availability → staffing → briefing → tasks | Draft/published/cancelled, assigned/unassigned, availability changed, overlapping or full shifts, notification retry |
+| Check-in/QR → hours → pause → timesheets → payroll | Valid/expired or repeated code, session change, overlap, missing timestamps, DST, totals/export without automatic approval |
+| Driver → Backstage → totals | Missing, zero and measured GPS; stop/retry; ownership; arrival deduplication |
+| Promotion and crew → chat and notifications → offline/reconnect | Membership loss or change, duplicate/replayed writes, untranslated text, failed delivery, account switching, archive/read |
+| Administration → documents/artists/finance/inventory | Draft vs approved, ordinary staff vs Admin boundaries, data missing or beyond pagination limits, consistency and rollback |
+| Maker → Error AI → unauthorized or failed review | Owner vs preview, provider disabled/fails, stale or concurrent workers, no automatic closure, stop polling after timeout |
+| Operational release | Exact built source, dependency isolation, deployment and rollback guards, Main vs production; no effect on production until its independent checks pass |
+
+Treat these as coverage goals, not as completed scenarios. A synthetic browser
+cannot prove physical camera/device behavior or deliverability, and isolated
+results cannot prove live deployment, production schema parity, or excluded
+external providers. For each confirmed bug, keep a regression case, re-run on
+the fixed code and repeat until two consecutive reviewed rounds find no new
+defect in the tested scope. This is a stopping criterion, not a guarantee about
+unbounded input values, action sequences or real networks.

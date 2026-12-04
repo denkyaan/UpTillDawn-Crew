@@ -1,0 +1,43 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import {readProviderTransactionSnapshot} from '../lib/administration/provider-transaction-snapshot.ts'
+
+function fixture(size, transforms={}){
+ const ranges=[]
+ const order=[]
+ const rows=Array.from({length:size},(_,i)=>({id:String(size-i)}))
+ return {ranges,order,rows,db:{from(table){
+  assert.equal(table,'admin_provider_transactions')
+  return {select(fields,opts){
+   assert.match(fields,/^id,event_id,/)
+   assert.deepEqual(opts,{count:'exact'})
+   return {order(column,{ascending}){
+    order.push([column,ascending])
+    return this
+   },async range(start,end){
+    ranges.push([start,end])
+    const page={data:rows.slice(start,end+1),count:size,error:null}
+    return transforms[start]?.(page)??page
+   }}
+  }}
+ }}}
+}
+for(const size of [0,1,499,500,501,1001,5000])test(`returns the full snapshot of ${size} rows`,async()=>{
+ const {db,ranges,order,rows}=fixture(size)
+ assert.deepEqual(await readProviderTransactionSnapshot(db),rows)
+ assert.deepEqual(ranges,Array.from({length:Math.max(1,Math.ceil(size/500))},(_,i)=>[i*500,i*500+499]))
+ assert.deepEqual(order,Array.from({length:ranges.length},()=>[['occurred_at',false],['id',false]]).flat())
+})
+test('refuses oversized or incomplete snapshots, duplicates and a drifting count',async()=>{
+ assert.equal(await readProviderTransactionSnapshot(fixture(5001).db),null)
+ for(const modify of [
+  p=>({...p,count:null}),
+  p=>({...p,count:p.count+1}),
+  p=>({...p,count:p.count-1}),
+  p=>({...p,data:p.data.slice(1)}),
+  p=>({...p,data:[{id:'501'}]}),
+  p=>({...p,data:[{id:null}]}),
+  p=>({...p,error:new Error('unavailable')}),
+  ()=>{throw new Error('unavailable')}
+ ])assert.equal(await readProviderTransactionSnapshot(fixture(501,{500:modify}).db),null)
+})

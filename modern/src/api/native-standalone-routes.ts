@@ -4,7 +4,7 @@
 // browser-selected roles, service-role key, cross-origin redirects or Next.
 import {serializeCookieHeader} from "@supabase/ssr"
 import type {SupabaseClient} from "@supabase/supabase-js"
-import {userVisiblePortals,type Portal,type PortalAssignment} from "../../../lib/portal-access.ts"
+import {resolveVisiblePortals,type Portal} from "../../../lib/portal-access.ts"
 import {fetchFacebookEventInfo} from "../../../lib/facebook-event.ts"
 import {readBoundedUpstreamJson} from "./native-bounded-upstream.ts"
 import type {VerifiedIdentity} from "../shared/identity.ts"
@@ -23,12 +23,7 @@ export async function nativePortalSwitchResponse(
  if(!Object.hasOwn(destinations,portal))return redirect("/portals")
  // Signed profile.role represents permanent role, never impersonated preview
  // role. DB assignment errors must never grant delegated portals.
- let assigned:PortalAssignment[]=[]
- try{
-  const {data,error}=await db.rpc("upt_my_portal_assignments")
-  if(!error&&Array.isArray(data))assigned=data as PortalAssignment[]
- }catch{}
- const allowed=userVisiblePortals(assigned,{
+ const allowed=await resolveVisiblePortals(()=>db.rpc("upt_my_portal_assignments"),{
   approved:identity.approved,blocked:identity.account_blocked,
   isOwner:identity.is_owner,
   realIsAdmin:identity.role==="admin",
