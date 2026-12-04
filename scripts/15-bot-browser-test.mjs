@@ -43,6 +43,18 @@ const dutchRuntimeLeakPatterns = [
   /\\b(?:wordt|worden|kunnen|kunt|jouw|deze|geen|alleen|alle|voor|van|met)\\s+(?:automatisch|personeel|werkplek|evenement|account|shift|uren|meldingen|resultaten)\\b/i,
 ]
 
+// Next can swap its streamed route body while the lazy shell hydrates.
+// Wait for the exact visible control, not a transient DOM count or network idle.
+async function requireVisible(page, locator, label) {
+  try {
+    await locator.waitFor({state:'visible', timeout:15000})
+  } catch (error) {
+    const body = await page.locator('main').first().innerText({timeout:1500})
+      .catch(() => page.locator('body').innerText({timeout:1500}).catch(() => '<unavailable>'))
+    throw new Error(`${label}: ${new URL(page.url()).pathname}; ${body.replace(/\s+/g,' ').slice(0,1200)}`, {cause:error})
+  }
+}
+
 async function reloadWithTransientRetry(page, options={}) {
   const url=page.url()
   let lastError
@@ -401,16 +413,18 @@ try {
           waitUntil: 'networkidle',
           timeout: 45000,
         })
-        const guest = page.locator('article').filter({ hasText: 'E2E Guest' }).first()
-        if (await guest.count() !== 1) throw new Error('guestlist action fixture missing')
-        const checkInButton = guest.locator('button[data-action="guestlist-check-in"]').first()
-        if (await checkInButton.count() !== 1) throw new Error('guestlist check-in action missing')
+        const guest = page.locator('article[id="artist-00000000-0000-4000-8000-00000000e2e5"]')
+        await requireVisible(page, guest.getByRole('heading', {name:'E2E Guest', exact:true}), 'guestlist action fixture missing')
+        const checkInButton = guest.locator('button[data-action="guestlist-check-in"]')
+        await requireVisible(page, checkInButton, 'guestlist check-in action missing')
         if (!(await checkInButton.isEnabled())) throw new Error('guestlist check-in action unexpectedly disabled')
-        // A server-rendered button can be visible/enabled before React has attached
-        // its onClick handler. Wait for hydration by proving a React-managed input responds.
+        // Prove the actual React search handler is attached: a non-matching
+        // query must hide this exact row before the matching query restores it.
         const guestSearch = page.locator('input[placeholder]').first()
+        await guestSearch.fill('UPT_NO_GUEST_MATCH_3835')
+        await guest.waitFor({state:'hidden',timeout:10000})
         await guestSearch.fill('E2E Guest')
-        await guest.getByText('E2E Guest', { exact: true }).waitFor({ state: 'visible', timeout: 10000 })
+        await requireVisible(page, guest, 'guestlist search did not restore the matching row')
         const guestlistTrace = []
         const recordRequest = request => {
           if (request.method() === 'POST') guestlistTrace.push(`REQ ${request.method()} ${request.url()}`)
@@ -458,10 +472,7 @@ try {
           throw new Error(`guestlist RPC succeeded but UI did not reach 1/2; rpc=${guestlistBody.slice(0, 240)} guest=${guestText.slice(0, 240)} page=${pageText.slice(-400)}`)
         }
         await reloadWithTransientRetry(page,{ waitUntil: 'networkidle', timeout: 45000 })
-        const persistedGuest = page.locator('article').filter({ hasText: 'E2E Guest' }).first()
-        if (!(await persistedGuest.getByText('1/2', { exact: true }).isVisible())) {
-          throw new Error('guestlist check-in did not persist after reload')
-        }
+        await requireVisible(page, guest.getByText('1/2', {exact:true}), 'guestlist check-in did not persist after reload')
 
         // Intake is complete. Advance only the isolated E2E event into its
         // operational phase so production availability/task gates stay intact.
@@ -474,10 +485,10 @@ try {
 
         // Continue the same staff browser through operational lifecycle surfaces.
         await page.goto(`${baseUrl}/tasks?event=00000000-0000-4000-8000-00000000e2e1&workplace=00000000-0000-4000-8000-00000000e2e2`, { waitUntil: 'networkidle', timeout: 45000 })
-        const taskCard = page.locator('article').filter({ hasText: 'E2E Entrance Task' }).first()
-        if (await taskCard.count() !== 1) throw new Error('task lifecycle fixture missing')
+        const taskCard = page.locator('article').filter({ hasText: 'E2E Entrance Task' })
+        await requireVisible(page, taskCard, 'task lifecycle fixture missing')
         const confirmTask = taskCard.locator('[data-action="task-confirm"]')
-        if (await confirmTask.count() !== 1) throw new Error('task confirmation action missing')
+        await requireVisible(page, confirmTask, 'task confirmation action missing')
         const [taskConfirmResponse] = await Promise.all([
           page.waitForResponse(
             r => r.request().method()==='POST' && r.url().includes('/rest/v1/rpc/upt_confirm_task_assignment'),
@@ -516,7 +527,7 @@ try {
 
         await page.goto(`${baseUrl}/incidents?event=00000000-0000-4000-8000-00000000e2e1&workplace=00000000-0000-4000-8000-00000000e2e2`, {waitUntil:'networkidle',timeout:45000})
         const incidentForm = page.locator('form').filter({has:page.locator('[data-action="incident-submit"]')}).first()
-        if (await incidentForm.count() !== 1) throw new Error('incident action form missing')
+        await requireVisible(page, incidentForm, 'incident action form missing')
         await incidentForm.locator('textarea[name="message"]').fill('E2E lifecycle incident')
         await incidentForm.locator('[data-action="incident-submit"]').click()
         await incidentForm.locator('[role="status"]').waitFor({state:'visible',timeout:15000})
@@ -637,16 +648,23 @@ try {
     try{
       await staffWork.page.goto(`${baseUrl}/operations?event=00000000-0000-4000-8000-00000000e2e1`,{waitUntil:'networkidle',timeout:45000})
       const startBreak=staffWork.page.locator('[data-action="break-start"]')
-      if(await startBreak.count()!==1)throw new Error('break-start action missing for active Staff work session')
-      await startBreak.click()
-      await staffWork.page.waitForTimeout(1200)
-      await reloadWithTransientRetry(staffWork.page,{waitUntil:'networkidle',timeout:45000})
       const stopBreak=staffWork.page.locator('[data-action="break-stop"]')
-      if(await stopBreak.count()!==1)throw new Error('break-stop action missing after break start')
-      await stopBreak.click()
-      await staffWork.page.waitForTimeout(1200)
-      await reloadWithTransientRetry(staffWork.page,{waitUntil:'networkidle',timeout:45000})
-      if(await staffWork.page.locator('[data-action="break-start"]').count()!==1)throw new Error('work did not resume after break stop')
+      const assertBreak=async (action,button)=>{
+        const [response]=await Promise.all([
+          staffWork.page.waitForResponse(r=>r.request().method()==='POST'
+            && r.url().endsWith('/rpc/upt_sync_operation') && r.request().postDataJSON()?.p_type===action,
+            {timeout:30000}),
+          button.click(),
+        ])
+        if(!response.ok())throw new Error(`${action} did not persist: HTTP ${response.status()}`)
+      }
+      await requireVisible(staffWork.page,startBreak,'break-start action missing for active Staff work session')
+      await assertBreak('start_break',startBreak)
+      await reloadWithTransientRetry(staffWork.page)
+      await requireVisible(staffWork.page,stopBreak,'break-stop action missing after persisted break start')
+      await assertBreak('stop_break',stopBreak)
+      await reloadWithTransientRetry(staffWork.page)
+      await requireVisible(staffWork.page,startBreak,'work did not resume after persisted break stop')
 
       await staffWork.page.goto(`${baseUrl}/qr`,{waitUntil:'networkidle',timeout:45000})
       const yesStop=staffWork.page.locator('[data-action="qr-contact-yes"]')
