@@ -7,20 +7,35 @@ INSERT INTO upt_new_ids(name) VALUES
 ('admin'),('staff'),('lead'),('other'),('event'),('bar'),('ticket');
 GRANT SELECT ON upt_new_ids TO authenticated, anon;
 
+-- Reuse the approved Head seeded by the isolated release workflow.
+UPDATE upt_new_ids
+SET id=(
+  SELECT l.user_id
+  FROM public.upt_organization_leadership l
+  JOIN public.profiles p ON p.id=l.user_id
+  WHERE l.slot='head' AND p.role='admin' AND p.approved
+    AND NOT coalesce(p.account_blocked,false)
+)
+WHERE name='admin';
+DO $head_fixture$ BEGIN
+  IF (SELECT id FROM upt_new_ids WHERE name='admin') IS NULL THEN
+    RAISE EXCEPTION 'Isolated release test requires an active designated Head';
+  END IF;
+END $head_fixture$;
+
 INSERT INTO auth.users(id,email)
 SELECT id, name || '@rollback.test'
 FROM upt_new_ids
-WHERE name IN ('admin','staff','lead','other');
+WHERE name IN ('staff','lead','other');
 
 UPDATE public.profiles
 SET approved=true,
     role=CASE
-      WHEN id=(SELECT id FROM upt_new_ids WHERE name='admin') THEN 'admin'
       WHEN id=(SELECT id FROM upt_new_ids WHERE name='lead') THEN 'responsible_lead'
       ELSE 'staff'
     END,
     profile_photo_url=id::text || '/rollback-profile.webp'
-WHERE id IN (SELECT id FROM upt_new_ids WHERE name IN ('admin','staff','lead','other'));
+WHERE id IN (SELECT id FROM upt_new_ids WHERE name IN ('staff','lead','other'));
 
 INSERT INTO public.events(id,name,start_date,end_date,start_at,end_at,created_by)
 SELECT id,'New feature rollback',now()-interval '1 hour',now()+interval '1 day',now()-interval '1 hour',now()+interval '1 day',(SELECT id FROM upt_new_ids WHERE name='admin')

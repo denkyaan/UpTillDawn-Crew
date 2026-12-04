@@ -5,18 +5,34 @@ CREATE TEMP TABLE guard_ids(name text primary key,id uuid default gen_random_uui
 INSERT INTO guard_ids(name) VALUES ('admin'),('selected_lead'),('unselected_lead'),('event'),('workplace');
 GRANT SELECT ON guard_ids TO authenticated;
 
+-- Reuse the approved Head seeded by the isolated release workflow.
+UPDATE guard_ids
+SET id=(
+  SELECT l.user_id
+  FROM public.upt_organization_leadership l
+  JOIN public.profiles p ON p.id=l.user_id
+  WHERE l.slot='head' AND p.role='admin' AND p.approved
+    AND NOT coalesce(p.account_blocked,false)
+)
+WHERE name='admin';
+DO $head_fixture$ BEGIN
+  IF (SELECT id FROM guard_ids WHERE name='admin') IS NULL THEN
+    RAISE EXCEPTION 'Isolated release test requires an active designated Head';
+  END IF;
+END $head_fixture$;
+
 INSERT INTO auth.users(id,email)
 SELECT id,name||'@responsible-guard.test'
 FROM guard_ids
-WHERE name IN ('admin','selected_lead','unselected_lead');
+WHERE name IN ('selected_lead','unselected_lead');
 
 UPDATE public.profiles p
 SET approved=true,
-    role=CASE WHEN i.name='admin' THEN 'admin' ELSE 'responsible_lead' END,
+    role='responsible_lead',
     full_name=initcap(replace(i.name,'_',' '))
 FROM guard_ids i
 WHERE p.id=i.id
-  AND i.name IN ('admin','selected_lead','unselected_lead');
+  AND i.name IN ('selected_lead','unselected_lead');
 
 INSERT INTO public.events(id,name,start_date,end_date,start_at,end_at,status,created_by)
 VALUES(
