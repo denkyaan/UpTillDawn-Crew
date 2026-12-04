@@ -1,9 +1,11 @@
 import 'server-only'
+import Link from 'next/link'
 import {redirect} from 'next/navigation'
 import {administrationAccess} from '@/lib/administration/access'
 import {getCurrentUser} from '@/lib/actions/auth'
 import {createClient} from '@/lib/supabase/crew-server'
 import {LiveRegisterCatalog} from '@/components/administration/live-register-catalog'
+import {GlobalRegisterTemplate} from '@/components/administration/global-register-template'
 import {PlatformAiAssistant} from '@/components/admin/platform-ai-assistant'
 import {requestUiLocale} from '@/lib/server-locale'
 import {integrationManagementAccess} from '@/lib/administration/integration-management-access'
@@ -46,13 +48,15 @@ async function openSalesView(view:SalesView){
 export async function SalesReport({
   searchParams,view,
 }:{
-  searchParams:Promise<{event?:string;workplace?:string;tab?:string}>
+  searchParams:Promise<{event?:string;workplace?:string;tab?:string;scope?:string}>
   view:SalesView
 }){
   const {current,db:s}=await openSalesView(view)
   const params=await searchParams
   const isAdmin=current.isAdmin===true
-  const [integrationAccess,locale]=await Promise.all([integrationManagementAccess(),requestUiLocale()])
+  const locale=await requestUiLocale()
+  const catalogueTab=view==='administration'&&params.tab==='register'
+  const templateRequested=catalogueTab&&params.scope==='template'
 
   const scopedNotice={
     nl:'Alleen verkopen binnen je bestaande toegangsrechten worden getoond. Dit is geen totaal voor het hele evenement.',
@@ -63,7 +67,7 @@ export async function SalesReport({
   let events:EventRow[]=[]
   let eventLoadError=false
 
-  if(isAdmin){
+  if(!templateRequested&&isAdmin){
     const {data,error}=await s
       .from('events')
       .select('id,name,status,start_at')
@@ -71,7 +75,7 @@ export async function SalesReport({
       .order('start_at',{ascending:false})
     eventLoadError=Boolean(error)
     events=(data||[]) as EventRow[]
-  }else{
+  }else if(!templateRequested){
     const [{data:members},{data:shifts}]=await Promise.all([
       s.from('event_members').select('event_id').eq('user_id',current.id),
       s.from('shifts').select('event_id').eq('user_id',current.id).neq('status','cancelled'),
@@ -99,7 +103,10 @@ export async function SalesReport({
     fr:['Ventes','Tuiles de caisse','Événement','Ouvrir','Aucun événement disponible.','Impossible de charger les événements.'],
     de:['Verkäufe','Kassenkacheln','Veranstaltung','Öffnen','Keine Veranstaltung verfügbar.','Veranstaltungen konnten nicht geladen werden.'],
   }[locale]
-  const catalogueTab=view==='administration'&&params.tab==='register'
+  const templatePane=catalogueTab&&(templateRequested||(!events.length&&!eventLoadError&&params.scope!=='event'))
+  const templateLabels={
+    nl:['Per evenement','Standaardindeling'],en:['Per event','Default layout'],fr:['Par événement','Modèle standard'],de:['Pro Veranstaltung','Standardlayout'],
+  }[locale]
   const salesHref=(register:boolean)=>{
     const query=new URLSearchParams()
     if(selected)query.set('event',selected.id)
@@ -114,18 +121,25 @@ export async function SalesReport({
   if(catalogueTab)return <main className="mx-auto max-w-7xl space-y-4 p-4 pb-28 md:p-8">
     {administrationTabs}
     <h1 className="text-3xl font-black">{labels[1]}</h1>
+    <nav aria-label={labels[1]} className="flex flex-wrap gap-2">
+      <a href={salesHref(true)+'&scope=event'} aria-current={!templatePane?'page':undefined} className="rounded border px-3 py-2 aria-[current=page]:border-violet-500">{templateLabels[0]}</a>
+      <Link prefetch={false} href="/portals/administration/sales?tab=register&scope=template" aria-current={templatePane?'page':undefined} className="rounded border px-3 py-2 aria-[current=page]:border-violet-500">{templateLabels[1]}</Link>
+    </nav>
+    {templatePane?<GlobalRegisterTemplate locale={locale}/>:<>
     {eventLoadError&&<p role="alert">{labels[5]}</p>}
     {events.length>0?<form method="get" className="flex flex-wrap items-end gap-2">
-      <input type="hidden" name="tab" value="register"/>
+      <input type="hidden" name="tab" value="register"/><input type="hidden" name="scope" value="event"/>
       <label className="grid gap-1">{labels[2]}<select className="rounded border bg-background p-2" name="event" defaultValue={selected?.id}>
         {events.map(event=><option key={event.id} value={event.id}>{event.name}</option>)}
       </select></label>
       <button className="rounded border px-3 py-2">{labels[3]}</button>
     </form>:!eventLoadError&&<p>{labels[4]}</p>}
     {selected&&<LiveRegisterCatalog key={selected.id} event={selected.id} locale={locale}/>}
+    </>}
   </main>
 
 
+  const integrationAccess=await integrationManagementAccess()
   let transactions:Transaction[]=[]
   let transactionLoadError=false
   let revenueRows:SalesRevenueRow[]=[]

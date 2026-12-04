@@ -50,8 +50,11 @@ async function createBooking(form:FormData){
  redirect(path)
 }
 export const dynamic="force-dynamic"
-export default async function NewArtistBooking({searchParams}:{searchParams?:Promise<{contract?:string}>}){
- const contractContext=(await searchParams)?.contract==='1'
+export default async function NewArtistBooking({searchParams}:{searchParams?:Promise<{contract?:string;event?:string}>}){
+ const params=await searchParams
+ const contractContext=params?.contract==='1'
+ const requestedEvent=typeof params?.event==='string'?params.event:null
+ const scope=requestedEvent&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(requestedEvent)?requestedEvent:null
  const db=await authorizedDb()
  const locale=await requestUiLocale()
  const l=({
@@ -60,20 +63,21 @@ export default async function NewArtistBooking({searchParams}:{searchParams?:Pro
   en: {title:"Add DJ booking",artist:"Artist / DJ",event:"Event",agency:"Agency (optional)",none:"No agency",date:"Performance (date and time)",fee:"Fee (EUR)",rider:"Rider / agreements",notes:"Internal notes",save:"Register enquiry",back:"Back to bookings",empty:"Create an event first.",migration:"Booking register unavailable. Check the database migration."},
   de: {title:"DJ-Buchung hinzufügen",artist:"Künstler / DJ",event:"Veranstaltung",agency:"Agentur (optional)",none:"Keine Agentur",date:"Auftritt (Datum und Uhrzeit)",fee:"Gage (EUR)",rider:"Rider / Vereinbarungen",notes:"Interne Notizen",save:"Anfrage erfassen",back:"Zurück zu Buchungen",empty:"Erstellen Sie zuerst eine Veranstaltung.",migration:"Buchungsregister nicht verfügbar. Prüfen Sie die Migration."}
  } as const)[locale]
+ const eventQuery=db.from("events").select("id,name")
  const [events,agencies,bookings]=await Promise.all([
-  db.from("events").select("id,name").order("start_at",{ascending:false}).limit(100),
+  requestedEvent&&!scope?{data:[],error:null}:scope?eventQuery.eq("id",scope).limit(1):eventQuery.order("start_at",{ascending:false}).limit(100),
   db.from("admin_counterparties").select("id,name").in("kind",["supplier","both"]).order("name").limit(100),
   db.from("admin_artist_bookings").select("id").limit(1)
  ])
  return <main className="mx-auto w-full max-w-3xl space-y-5 p-4 sm:p-6">
-  <Link href={path} className="text-sm font-semibold text-violet-400">← {l.back}</Link>
+  <Link href={scope?"/portals/administration/modules/contracts?event="+encodeURIComponent(scope):path} className="text-sm font-semibold text-violet-400">← {l.back}</Link>
   <h1 className="text-2xl font-bold">{contractContext?({nl:"Nieuw DJ-contract",fr:"Nouveau contrat DJ",en:"New DJ contract",de:"Neuer DJ-Vertrag"} as const)[locale]:l.title}</h1>
   {contractContext&&<p className="text-sm text-muted-foreground">{({nl:"Leg de boekingsgegevens vast. Daarna opent automatisch het contractconcept voor voorwaarden en goedkeuring.",fr:"Enregistrez la réservation, puis complétez le projet de contrat.",en:"Save the booking details, then complete the agreement draft for approval.",de:"Buchungsdaten speichern, danach den Vertragsentwurf vervollständigen."} as const)[locale]}</p>}
   {bookings.error?<p role="alert" className="rounded-xl border p-4">{l.migration}</p>:events.error||!events.data?.length?<p className="rounded-xl border p-4">{l.empty}</p>:
   <form action={createBooking} className="grid gap-4 rounded-2xl border bg-card p-5 sm:grid-cols-2">
    {contractContext&&<input type="hidden" name="contract_context" value="1"/>}
    <label className="text-sm font-semibold">{l.artist}<input required name="artist_name" maxLength={180} className="mt-1 w-full rounded-lg border bg-background p-3"/></label>
-   <label className="text-sm font-semibold">{l.event}<select required name="event_id" className="mt-1 w-full rounded-lg border bg-background p-3">{events.data.map(event=><option key={event.id} value={event.id}>{event.name}</option>)}</select></label>
+   <label className="text-sm font-semibold">{l.event}<select required name="event_id" defaultValue={scope??undefined} className="mt-1 w-full rounded-lg border bg-background p-3">{events.data.map(event=><option key={event.id} value={event.id}>{event.name}</option>)}</select></label>
    <label className="text-sm font-semibold">{l.agency}<select name="agency_contact_id" className="mt-1 w-full rounded-lg border bg-background p-3"><option value="">{l.none}</option>{(agencies.data??[]).map(agency=><option key={agency.id} value={agency.id}>{agency.name}</option>)}</select></label>
    <label className="text-sm font-semibold">{l.date}<input type="datetime-local" name="performance_at" className="mt-1 w-full rounded-lg border bg-background p-3"/></label>
    <label className="text-sm font-semibold">{l.fee}<input type="number" name="fee_amount" min="0" max="999999999" step="0.01" className="mt-1 w-full rounded-lg border bg-background p-3"/></label>

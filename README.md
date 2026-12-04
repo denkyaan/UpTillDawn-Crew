@@ -18,9 +18,13 @@ UpTillDawn Crew is de crewplanner voor de evenementen van UpTillDawn. Organisato
 | --- | --- |
 | [Productie](https://crew.uptilldawn.workers.dev) | De crew-app voor dagelijks gebruik. |
 | [Main](https://uptilldawn-main.uptilldawn.workers.dev) | Ontwikkeling en afgeschermde acceptatie. |
-| Tijdelijke Main | De lichtere versie wordt voorbereid als 1-op-1-vervanging. De bestaande Main is nog niet omgeschakeld. |
 
-Externe koppelingen worden, waar beschikbaar, per dienst ingesteld. Ze vallen buiten de huidige overstapproef naar Main.
+Externe koppelingen worden, waar beschikbaar, per dienst ingesteld. Main en productie worden apart gepubliceerd.
+
+### Evenementen voorbereiden op Main
+
+- **Evenementen → Dossier & checklist:** doorloop voorbereiding, eventdag en afsluiting. De app controleert alleen wat ze kan afleiden uit opgeslagen gegevens. De organisator bevestigt zelf onder meer artiestenafspraken, fysieke controles en toestemming om te openen.
+- **[Administratie → Sales → Kassategels → Standaardindeling](https://uptilldawn-main.uptilldawn.workers.dev/portals/administration/sales?tab=register&scope=template):** bereid Drank en Merch voor met producten uit de standaardinventaris, ook zonder evenement. Kopieer de indeling naar een lege evenementenkassa nadat de bijbehorende voorraad is gekoppeld. Wijzigingen aan de standaardindeling veranderen geen bestaande evenementen en activeren geen verkoop.
 
 ## Lokaal ontwikkelen
 

@@ -19,7 +19,9 @@ WITH release_migrations(version,name) AS (
     ('20261204105800','atomic_available_crew_shift'),
     ('20261204160500','chat_attachment_document_types'),
     ('20261204172000','scope_operational_profile_reads'),
-    ('20261204194000','admin_register_catalog')
+    ('20261204194000','admin_register_catalog'),
+    ('20261204201500','admin_event_lifecycle_checklist'),
+    ('20261204201700','admin_register_global_templates')
 ), installed_release_migrations(version) AS (
   SELECT required.version
   FROM release_migrations required
@@ -303,9 +305,35 @@ WITH release_migrations(version,name) AS (
        to_regprocedure('public.upt_own_register_configure(uuid,uuid,text,text,boolean)'))) > 0
       AND to_regprocedure('public.upt_paper_bar_checkout(uuid,uuid,uuid,integer,jsonb)') IS NULL,false)
   UNION ALL
+  SELECT 'admin_event_lifecycle_checklist_is_private', true,
+    EXISTS (SELECT 1 FROM installed_release_migrations WHERE version='20261204201500')
+    AND coalesce(
+      has_function_privilege('authenticated',to_regprocedure('public.upt_admin_event_lifecycle_get(uuid)'),'EXECUTE')
+      AND NOT has_function_privilege('anon',to_regprocedure('public.upt_admin_event_lifecycle_get(uuid)'),'EXECUTE')
+      AND has_function_privilege('authenticated',to_regprocedure('public.upt_admin_event_lifecycle_set(uuid,text,text)'),'EXECUTE')
+      AND NOT has_function_privilege('anon',to_regprocedure('public.upt_admin_event_lifecycle_set(uuid,text,text)'),'EXECUTE')
+      AND NOT has_table_privilege('authenticated',to_regclass('upt_private.admin_event_lifecycle_steps'),'SELECT')
+      AND (SELECT relrowsecurity FROM pg_class WHERE oid=to_regclass('upt_private.admin_event_lifecycle_steps')),false)
+    AND NOT EXISTS (
+      SELECT 1 FROM pg_class c, lateral aclexplode(c.relacl) entry
+      WHERE c.oid=to_regclass('upt_private.admin_event_lifecycle_steps')
+      AND entry.grantee IN (0,to_regrole('anon')::oid,to_regrole('authenticated')::oid)
+    )
+  UNION ALL
+  SELECT 'register_global_templates_use_signed_rpc_only', true,
+    EXISTS (SELECT 1 FROM installed_release_migrations WHERE version='20261204201700')
+    AND coalesce(
+      has_function_privilege('authenticated',to_regprocedure('public.upt_own_register_template_snapshot(text)'),'EXECUTE')
+      AND NOT has_function_privilege('anon',to_regprocedure('public.upt_own_register_template_snapshot(text)'),'EXECUTE')
+      AND has_function_privilege('authenticated',to_regprocedure('public.upt_own_register_template_photos(text,uuid[])'),'EXECUTE')
+      AND NOT has_function_privilege('anon',to_regprocedure('public.upt_own_register_template_photos(text,uuid[])'),'EXECUTE')
+      AND has_function_privilege('authenticated',to_regprocedure('public.upt_own_register_template_edit(text,text,text,jsonb)'),'EXECUTE')
+      AND NOT has_function_privilege('anon',to_regprocedure('public.upt_own_register_template_edit(text,text,text,jsonb)'),'EXECUTE')
+      AND NOT has_table_privilege('authenticated',to_regclass('upt_private.own_register_templates'),'SELECT'),false)
+  UNION ALL
   SELECT 'main_tip_migration_in_history', false,
     EXISTS(SELECT 1 FROM installed_release_migrations
-      WHERE version='20261204194000')
+      WHERE version='20261204201700')
 )
 SELECT name,required,passed,
   CASE WHEN passed THEN 'PASS'
