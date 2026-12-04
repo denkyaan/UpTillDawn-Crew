@@ -16,7 +16,8 @@ WITH release_migrations(version,name) AS (
     ('20261203224500','error_report_ai_attempt_leases'),
     ('20261204103500','notification_inbox_bulk_actions'),
     ('20261204104500','skip_draft_briefing_notices'),
-    ('20261204105800','atomic_available_crew_shift')
+    ('20261204105800','atomic_available_crew_shift'),
+    ('20261204160500','chat_attachment_document_types')
 ), installed_release_migrations(version) AS (
   SELECT required.version
   FROM release_migrations required
@@ -176,6 +177,25 @@ WITH release_migrations(version,name) AS (
         AND p.polwithcheck IS NOT NULL
     )
   UNION ALL
+  SELECT 'private_chat_attachment_types_and_quarantine', true,
+    EXISTS (SELECT 1 FROM installed_release_migrations WHERE version='20261204160500') AND
+    EXISTS(SELECT 1 FROM storage.buckets WHERE id='chat-attachments' AND NOT public
+      AND allowed_mime_types @> ARRAY[
+        'image/jpeg', 'image/png', 'image/webp', 'video/mp4', 'video/webm', 'video/quicktime',
+        'application/pdf', 'text/plain', 'text/csv',
+        'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+        'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+        'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+      ]::text[])
+    AND EXISTS (
+      SELECT 1 FROM pg_catalog.pg_policy p
+      WHERE p.polrelid=to_regclass('storage.objects')
+        AND p.polname='upt_all_operational_media_scans_required'
+        AND NOT p.polpermissive AND p.polcmd='r'
+        AND pg_get_expr(p.polqual,p.polrelid) LIKE '%chat-attachments%'
+        AND pg_get_expr(p.polqual,p.polrelid) LIKE '%storage_media_scan_is_clean%'
+    )
+  UNION ALL
   SELECT 'atomic_responsible_assignment_rpc', true,
     coalesce(has_function_privilege('authenticated',to_regprocedure('public.upt_admin_set_responsible_assignment(uuid,uuid,boolean)'),'EXECUTE')
       AND NOT has_function_privilege('anon',to_regprocedure('public.upt_admin_set_responsible_assignment(uuid,uuid,boolean)'),'EXECUTE'),false)
@@ -251,7 +271,7 @@ WITH release_migrations(version,name) AS (
   UNION ALL
   SELECT 'main_tip_migration_in_history', false,
     EXISTS(SELECT 1 FROM installed_release_migrations
-      WHERE version='20261204105800')
+      WHERE version='20261204160500')
 )
 SELECT name,required,passed,
   CASE WHEN passed THEN 'PASS'
