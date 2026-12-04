@@ -65,7 +65,6 @@ export function RegisterCatalogEditor({locale,tiles,inventory,saveTile,archiveTi
  },[photo])
  const [pending,setPending]=useState(false)
  const [failed,setFailed]=useState(false)
- const busy=useRef(false)
  const [title,add,edit,deleteLabel,name,text,category,stock,voucherPrice,cents,upload,save,cancel,confirm,error]=labels[locale]
  const [colorLabel,up,down,previewLabel,barPreview,merchPreview,previewNote,photoError,noStock]=controls[locale]
  const photoOf=(id:string)=>tiles.find(tile=>tile.id===id)?.imageSrc
@@ -77,11 +76,11 @@ export function RegisterCatalogEditor({locale,tiles,inventory,saveTile,archiveTi
   setDraft(next);setRemove(null);setPhoto(null);setPhotoState(null);setFailed(false)
  }
  async function execute(action:()=>Promise<boolean>,close=true){
-  if(busy.current)return
-  busy.current=true;setPending(true);setFailed(false)
+  if(pending)return
+  setPending(true);setFailed(false)
   try{if(await action()){if(close)reset(null)}else setFailed(true)}
   catch{setFailed(true)}
-  finally{busy.current=false;setPending(false)}
+  finally{setPending(false)}
  }
  const stationTitle=(station:CatalogDraft['station'])=>station==='bar'?'Bar':merchLabels[locale][4]
  const menus=draft?.fields.station==='bar'?barMenus:merchMenus
