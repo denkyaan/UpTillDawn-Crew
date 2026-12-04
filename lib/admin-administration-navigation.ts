@@ -11,6 +11,7 @@ export const adminAdministrationSubtabs=[
  {key:"admin-rosters",slug:"rosters",group:"events"},
  {key:"admin-permits",slug:"permits",group:"events"},
  {key:"admin-timesheets",slug:"timesheets",group:"work"},
+ {key:"admin-payroll",slug:"staff",group:"work"},
  {key:"admin-logistics",slug:"logistics",group:"work"},
  {key:"admin-promotion-tasks",slug:"promotion-tasks",group:"team"},
  {key:"admin-promotion-discipline",slug:"promotion-discipline",group:"team"},
@@ -23,6 +24,7 @@ export const adminAdministrationSubtabs=[
  {key:"admin-ticketing",slug:"ticketing",group:"manage"},
  {key:"admin-reports",slug:"reports",group:"manage"},
  {key:"admin-documents",slug:"documents",group:"manage"},
+ {key:"admin-automations",slug:"automations",group:"manage"},
 ] as const
 
 export const adminAdministrationGroupKeys={

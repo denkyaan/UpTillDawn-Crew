@@ -33,6 +33,8 @@ import {
   Ticket,
   ChartNoAxesColumn,
   FolderOpen,
+  UserRoundCheck,
+  Workflow,
 } from "lucide-react"
 
 export type NavigationItem = {
@@ -43,12 +45,13 @@ export type NavigationItem = {
   roles: string[]
 }
 
-const ADMIN_SUBTAB_ICONS:Record<string,LucideIcon>={
+const ADMIN_SUBTAB_ICONS:Record<(typeof adminAdministrationSubtabs)[number]["key"],LucideIcon>={
  "admin-artists":Music,
  "admin-contracts":FileSignature,
  "admin-rosters":CalendarClock,
  "admin-permits":ShieldCheck,
  "admin-timesheets":ClipboardCheck,
+ "admin-payroll":UserRoundCheck,
  "admin-logistics":Truck,
  "admin-promotion-tasks":ListChecks,
  "admin-promotion-discipline":ShieldBan,
@@ -61,6 +64,7 @@ const ADMIN_SUBTAB_ICONS:Record<string,LucideIcon>={
  "admin-ticketing":Ticket,
  "admin-reports":ChartNoAxesColumn,
  "admin-documents":FolderOpen,
+ "admin-automations":Workflow,
 }
 export const NAV_ITEMS: NavigationItem[] = [
   { key:"overview", href:"/", label:"Overzicht", icon:LayoutDashboard, roles:["employee","responsible_lead","admin"] },

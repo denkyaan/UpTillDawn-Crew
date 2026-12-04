@@ -1,6 +1,8 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {readFileSync} from 'node:fs'
+import {administrationModules} from '../lib/administration/modules.ts'
+import {administrationNavigationGroups,administrationRoute} from '../lib/administration/navigation.ts'
 const read=path=>readFileSync(new URL('../'+path,import.meta.url),'utf8')
 test('Administration, crew and promotion use the same mobile bottom-tab styling',()=>{
  const [administration,crew,promotion]=['components/administration/administration-navigation.tsx','components/layout/mobile-nav.tsx','components/promotion/promotion-bottom-nav.tsx'].map(read)
@@ -20,21 +22,37 @@ test('distinct Administration tools are assigned to existing Admin groups only o
  const nav=read('components/layout/mobile-nav.tsx')
  const sidebar=read('components/layout/sidebar.tsx')
  const entries=[...navigationConfig.matchAll(/\{key:"(admin-[^"]+)",slug:"([^"]+)",group:"([^"]+)"\}/g)]
- assert.equal(entries.length,17)
- assert.equal(new Set(entries.map(item=>item[1])).size,17)
- assert.equal(new Set(entries.map(item=>item[2])).size,17)
+ assert.equal(entries.length,19)
+ assert.equal(new Set(entries.map(item=>item[1])).size,entries.length)
+ assert.equal(new Set(entries.map(item=>item[2])).size,entries.length)
  for(const group of ['events','work','team','support','manage']){
   assert.ok(nav.includes('...adminAdministrationGroupKeys.'+group))
   assert.ok(sidebar.includes('...adminAdministrationGroupKeys.'+group))
  }
- for(const slug of ['artists','contracts','rosters','permits','timesheets','logistics','promotion-tasks','promotion-discipline','finance','invoices','banking','ticketing','reports','documents','counterparties','sponsors','marketing'])
+ for(const slug of ['artists','contracts','rosters','permits','timesheets','staff','logistics','promotion-tasks','promotion-discipline','finance','invoices','banking','ticketing','reports','documents','automations','counterparties','sponsors','marketing'])
   assert.ok(entries.some(item=>item[2]===slug),slug)
  assert.ok(!entries.some(item=>item[2]==='contacts'),'Contacts is a canonical alias only')
- for(const slug of ['events','tasks','sales','inventory','chat','settings','automations','ai','notifications','personnel'])
+ for(const slug of ['events','tasks','sales','inventory','chat','settings','ai','notifications','personnel'])
   assert.ok(!entries.some(item=>item[2]===slug),'duplicate '+slug)
  const navItems=read('components/layout/navigation-items.ts')
  assert.match(navItems,/\.\.\.adminAdministrationSubtabs\.map/)
  assert.match(navItems,/roles:\["admin"\]/)
+})
+test('payroll and automations share existing localized Administration destinations',()=>{
+ const navigationConfig=read('lib/admin-administration-navigation.ts')
+ const navItems=read('components/layout/navigation-items.ts')
+ const entries=[...navigationConfig.matchAll(/\{key:"(admin-[^"]+)",slug:"([^"]+)",group:"([^"]+)"\}/g)]
+ for(const [key,slug,adminGroup,administrationGroup,icon,titles] of [
+  ['admin-payroll','staff','work','planning','UserRoundCheck',{nl:'Loonexport',fr:'Export paie',en:'Payroll export',de:'Lohnexport'}],
+  ['admin-automations','automations','manage','management','Workflow',{nl:'Automatiseringen',fr:'Automatisations',en:'Automations',de:'Automatisierungen'}],
+ ]){
+  assert.deepEqual(entries.filter(entry=>entry[2]===slug).map(entry=>entry.slice(1)),[[key,slug,adminGroup]])
+  assert.match(navItems,new RegExp('"'+key+'":'+icon))
+  assert.deepEqual(administrationModules.find(module=>module.slug===slug)?.title,titles)
+  assert.deepEqual(administrationNavigationGroups.filter(group=>group.slugs.includes(slug)).map(group=>group.key),[administrationGroup])
+  assert.equal(administrationRoute(slug),'/portals/administration/modules/'+slug)
+ }
+ assert.match(navItems,/\{ key:"exports", href:"\/exports"/)
 })
 test('chat is lower and respects iOS safe area above bottom navigation',()=>{
  const chat=read('components/layout/floating-chat-button.tsx')

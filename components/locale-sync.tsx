@@ -95,14 +95,18 @@ export function LocaleSync({clientRendered=false}:{clientRendered?:boolean}={}) 
       persistUiLocale(locale, source)
       applying = true
       translateNode(document.body, locale)
-      const path = window.location.pathname
-      const portal = path.startsWith("/login/admin")
-        ? (locale === "fr" ? "Connexion administrateur" : locale === "en" ? "Administrator login" : locale === "de" ? "Administrator-Anmeldung" : "Beheerder inloggen")
-        : path.startsWith("/login/responsible")
-          ? (locale === "fr" ? "Connexion responsable" : locale === "en" ? "Responsible login" : locale === "de" ? "Verantwortlichen-Anmeldung" : "Verantwoordelijke inloggen")
-          : path.startsWith("/login")
-            ? (locale === "fr" ? "Connexion personnel" : locale === "en" ? "Staff login" : locale === "de" ? "Personal-Anmeldung" : "Personeel inloggen")
-            : (locale === "fr" ? "UP TILL DAWN Personnel" : locale === "en" ? "UP TILL DAWN Staff" : locale === "de" ? "UP TILL DAWN Personal" : "UP TILL DAWN Personeel")
+      const path = window.location.pathname.replace(/\/+$/,'')
+      const portal = path === "/login/administration"
+        ? (locale === "fr" ? "Connexion administration" : locale === "en" ? "Administration login" : locale === "de" ? "Verwaltung anmelden" : "Inloggen bij Administratie")
+        : path === "/login/admin"
+          ? (locale === "fr" ? "Connexion administrateur" : locale === "en" ? "Administrator login" : locale === "de" ? "Administrator-Anmeldung" : "Beheerder inloggen")
+          : path === "/login/responsible"
+            ? (locale === "fr" ? "Connexion responsable" : locale === "en" ? "Responsible login" : locale === "de" ? "Verantwortlichen-Anmeldung" : "Verantwoordelijke inloggen")
+            : path === "/login/promotion"
+              ? (locale === "fr" ? "Connexion promotion" : locale === "en" ? "Promotion login" : locale === "de" ? "Promotion-Anmeldung" : "Inloggen bij Promotie")
+              : path.startsWith("/login")
+                ? (locale === "fr" ? "Connexion personnel" : locale === "en" ? "Staff login" : locale === "de" ? "Personal-Anmeldung" : "Personeel inloggen")
+                : (locale === "fr" ? "UP TILL DAWN Personnel" : locale === "en" ? "UP TILL DAWN Staff" : locale === "de" ? "UP TILL DAWN Personal" : "UP TILL DAWN Personeel")
       document.title = path.startsWith("/login") ? `${portal} | UP TILL DAWN Crew` : portal
       const description = locale === "fr"
         ? "Gestion des équipes et du personnel pour les événements Up Till Dawn."

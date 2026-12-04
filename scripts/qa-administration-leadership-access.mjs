@@ -1,0 +1,113 @@
+import assert from 'node:assert/strict'
+import {readFile} from 'node:fs/promises'
+import {pathToFileURL} from 'node:url'
+import {resolveVisiblePortals} from '../lib/portal-access.ts'
+const {PGlite}=await import(process.argv[2]?pathToFileURL(process.argv[2]).href:'@electric-sql/pglite')
+const db=new PGlite()
+const uuid=n=>`00000000-0000-4000-8000-${String(n).padStart(12,'0')}`
+const [head,left,right,staff,office,owner,blocked,rep,legacy,chat,event]=Array.from({length:11},(_,i)=>uuid(i+1))
+const matrix={}
+const query=(text,params=[])=>db.query(text,params)
+const actor=async id=>{
+ await db.exec('reset role');await query("select set_config('qa.uid',$1,false)",[id??''])
+ await db.exec(id?'set role authenticated':'set role anon')
+}
+const entitlement=async()=>await query('select * from public.upt_my_portal_assignments()')
+const hasAccess=async()=>(await query('select public.upt_can_manage_administration() allowed')).rows[0].allowed
+const grantCount=async id=>Number((await query("select count(*) n from public.portal_role_assignments where user_id=$1 and portal='administration' and approved and revoked_at is null",[id])).rows[0].n)
+try{
+ await db.exec(`
+ create role anon;create role authenticated;
+ create schema auth;create schema upt_private;create schema upt_administration_private;
+ grant usage on schema auth,upt_private,upt_administration_private to authenticated,anon;
+ create function auth.uid() returns uuid language sql stable as $f$select nullif(current_setting('qa.uid',true),'')::uuid$f$;
+ create table profiles(id uuid primary key,role text,approved boolean,account_blocked boolean);
+ create table portal_role_assignments(user_id uuid,portal text,role text,approved boolean,approved_by uuid,approved_at timestamptz,revoked_at timestamptz,primary key(user_id,portal,role));
+ create table upt_organization_leadership(slot text primary key,user_id uuid unique,assigned_by uuid,assigned_at timestamptz default now(),managed_portal_grant boolean default false);
+ create table upt_personnel_role_slots(user_id uuid primary key,role_one text,role_two text,updated_by uuid,updated_at timestamptz default now());
+ create table upt_audit_logs(actor_id uuid,action text,entity_type text,entity_id uuid,metadata jsonb);
+ create table events(id uuid primary key default gen_random_uuid(),name text,venue text,start_at timestamptz,end_at timestamptz,start_date timestamptz,end_date timestamptz,status text,created_by uuid,updated_at timestamptz);
+ create table crew_notifications(user_id uuid,title text,body text,link text,kind text);
+ create table timesheets(id uuid primary key,event_id uuid,status text);
+ create table admin_obligation_notifications(obligation_id uuid,user_id uuid,due_at timestamptz,unique(obligation_id,user_id,due_at));
+ create table admin_operational_obligations(id uuid,title text,kind text,status text,due_at timestamptz);
+ create table admin_automation_runs(delivered integer,error_code text);
+ create table push_subscriptions(user_id uuid,locale text,updated_at timestamptz);
+ create table chat_channels(id uuid primary key,name text,kind text);
+ create table promotion_discipline(user_id uuid,permanently_blocked boolean,blocked_until timestamptz);
+ create function upt_private.is_app_owner(id uuid) returns boolean language sql stable as $f$select coalesce(id='${owner}',false)$f$;
+ create function public.upt_is_approved() returns boolean language sql stable security definer as $f$select exists(select 1 from public.profiles where id=auth.uid() and approved and not account_blocked)$f$;
+ create function public.upt_is_admin(uid uuid default auth.uid()) returns boolean language sql stable security definer as $f$select upt_private.is_app_owner(uid) or exists(select 1 from public.profiles where id=uid and approved and not account_blocked and role='admin')$f$;
+ insert into profiles values
+ ('${head}','admin',true,false),('${left}','staff',true,false),('${right}','responsible_lead',true,false),
+ ('${staff}','staff',true,false),('${office}','staff',true,false),('${owner}','staff',true,false),
+ ('${blocked}','staff',true,true),('${rep}','staff',true,false),('${legacy}','staff',true,false);
+ insert into upt_organization_leadership(slot,user_id,assigned_by) values('head','${head}','${head}'),('left_hand','${left}','${head}'),('right_hand','${right}','${head}');
+ insert into portal_role_assignments(user_id,portal,role,approved) values('${office}','administration','administrative_staff',true);
+ insert into chat_channels values('${chat}','Admin · Administratie','organization');
+ insert into events(id,name,status,created_by) values('${event}','Existing fixture','live','${head}');
+ `)
+ await db.exec(await readFile(new URL('../supabase/migrations/20261204204200_administration_access_from_leadership.sql',import.meta.url),'utf8'))
+ await db.exec('create trigger intake after insert or update on timesheets for each row execute function public.upt_notify_administration_timesheet()')
+ for(const [id,role] of [[head,'admin'],[left,'staff'],[right,'responsible_lead']]){
+  assert.equal(await grantCount(id),0,'no stored grant for leader')
+  await actor(id)
+  const rows=(await entitlement()).rows
+  assert.deepEqual(rows,[{portal:'administration',role:'administrative_staff',approved:true,revoked_at:null}])
+  assert.equal(await hasAccess(),true)
+  const allowed=await resolveVisiblePortals(async()=>({data:rows,error:null}),{approved:true,blocked:false,isOwner:false,realIsAdmin:role==='admin',role})
+  assert.ok(allowed.includes('administration'))
+  matrix[id===head?'head':id===left?'left':'right']={role,rows,allowed}
+  const permanent=(await query('select public.upt_is_admin() as admin')).rows[0].admin
+  assert.equal(permanent,id===head,'deputies never become permanent admin')
+  await assert.rejects(query('select upt_private.administration_leadership($1)',[id]),{code:'42501'})
+  await actor(null);await db.exec('reset role')
+  assert.equal((await query('select upt_private.chat_standard_allowed($1,$2) value',[chat,id])).rows[0].value,true)
+ }
+ for(const id of [staff,blocked]){
+  await actor(id);assert.equal(await hasAccess(),false);assert.deepEqual((await entitlement()).rows,[])
+ }
+ await actor(null);await assert.rejects(entitlement(),{code:'42501'})
+ await actor(left)
+ await assert.rejects(query("select public.upt_administration_save_event_draft($1,'Foreign draft',now(),now()+interval '1 day',null)",[event]),{code:'42501'})
+ const draft=(await query("select public.upt_administration_save_event_draft(null,'Deputy draft',now(),now()+interval '1 day',null) id")).rows[0].id
+ await actor(right)
+ await assert.rejects(query("select public.upt_administration_save_event_draft($1,'Other deputy draft',now(),now()+interval '1 day',null)",[draft]),{code:'42501'})
+ await assert.rejects(query("select public.upt_leadership_assign('left_hand',$1)",[right]),{code:'42501'})
+ await db.exec('reset role')
+ assert.equal((await query('select status from events where id=$1',[draft])).rows[0].status,'draft')
+ await query("insert into timesheets values($1,$2,'submitted')",[uuid(30),event])
+ await query("update timesheets set status='submitted' where id=$1",[uuid(30)])
+ const all=(await query("select user_id from crew_notifications where kind='timesheet' order by user_id")).rows.map(x=>x.user_id)
+ assert.deepEqual(all,[head,left,right,office])
+ await query("insert into admin_operational_obligations values($1,'Due fixture','tasks','open',now()-interval '1 day')",[uuid(31)])
+ assert.equal((await query('select upt_administration_private.run_deadline_notifications() n')).rows[0].n,4)
+ assert.equal((await query('select upt_administration_private.run_deadline_notifications() n')).rows[0].n,0)
+ await actor(head)
+ await query("select public.upt_admin_set_two_personnel_roles($1,'left_hand','staff',false)",[rep])
+ await db.exec('reset role')
+ assert.equal(await grantCount(rep),0)
+ await actor(rep);assert.equal(await hasAccess(),true)
+ await actor(left);assert.equal(await hasAccess(),false)
+ await actor(head)
+ await assert.rejects(query("select public.upt_admin_set_two_personnel_roles($1,'staff',null,false)",[head]),{code:'23514'})
+ await query("select public.upt_admin_set_two_personnel_roles($1,'staff',null,false)",[rep])
+ await actor(rep);assert.equal(await hasAccess(),false,'removing a deputy works with no secondary role')
+ await db.exec('reset role')
+ await query("update profiles set account_blocked=true where id=$1",[head])
+ await actor(head)
+ await assert.rejects(query("select public.upt_leadership_assign('left_hand',$1)",[rep]),{code:'42501'})
+ await db.exec('reset role')
+ await query("update profiles set account_blocked=false where id=$1",[head])
+ await actor(head)
+ await query("select public.upt_leadership_assign('right_hand',$1)",[office])
+ await query("select public.upt_leadership_assign('right_hand',null)")
+ await actor(office);assert.equal(await hasAccess(),true,'explicit grant remains after direct slot removal')
+ await db.exec('reset role')
+ await query("insert into portal_role_assignments(user_id,portal,role,approved) values($1,'administration','administrative_staff',true)",[legacy])
+ await query("insert into upt_organization_leadership(slot,user_id,managed_portal_grant) values('right_hand',$1,true)",[legacy])
+ await actor(head);await query("select public.upt_leadership_assign('right_hand',null)")
+ await actor(legacy);assert.equal(await hasAccess(),false,'legacy leadership-generated role is revoked when slot is removed')
+ if(process.argv.includes('--emit-matrix'))console.log('SIGNED_ADMIN_MATRIX '+JSON.stringify(matrix))
+ console.log('Leadership: no saved role needed for Head, Left or Right; signed portal access and draft, no cross-role admin, blocked/revoked access, explicit entitlement preserved, notifications once.')
+}finally{await db.close()}
