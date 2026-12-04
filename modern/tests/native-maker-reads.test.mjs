@@ -4,10 +4,8 @@ import app from "../src/api/worker.ts"
 import {
  makerReadResponse,godSourceReadResponse,userErrorReportReadResponse
 } from "../src/api/native-maker-reads.ts"
-import {forwardMainSource} from "../src/api/main-source.ts"
 
 const origin="https://uptilldawn-modern-main.uptilldawn.workers.dev"
-const upstream="https://uptilldawn-main.uptilldawn.workers.dev"
 const qa="https://npbjrtiolqperdgljnhi.supabase.co"
 const validId="aaaabbbb-cccc-4ddd-8eee-000000000001"
 const cookie="uptilldawn-god-session=maker-token"
@@ -165,25 +163,9 @@ test("the seven newly native GET and read DTO endpoints deny anonymous calls wit
  assert.equal(dto.status,401)
  assert.equal(legacy,0)
 })
-test("miswired Main service binding terminates at first bridge hop instead of recursively exhausting Workers Free",async()=>{
- let calls=0
- const env={SUPABASE_URL:qa,SUPABASE_ANON_KEY:"sb_publishable_test",
-  UPT_MIGRATION_ALLOW_WRITES:"true",
-  MAIN_AUTH:{fetch:async r=>{
-   calls++
-   assert.equal(new URL(r.url).origin,upstream)
-   assert.equal(r.headers.get("x-uptilldawn-main-bridge"),"original-read-v1")
-   // The future rebranded Main Hono would receive the marked service call.
-   return app.request(r,{},env)
-  }}
- }
- const request=new Request(origin+"/api/migration/actions",{
-  method:"POST",headers:{"Origin":origin,"Content-Type":"application/json"},body:"{}"
- })
- const result=await forwardMainSource(request,env)
- assert.equal(result.status,508)
- assert.deepEqual(await result.json(),{error:"main_backend_recursion_blocked"})
- assert.equal(calls,1)
+test("the standalone worker rejects a stale original bridge request before routing",async()=>{
+ const env={SUPABASE_URL:qa,SUPABASE_ANON_KEY:"sb_publishable_test"}
  const direct=await app.request(origin+"/api/v1/health",{headers:{"X-UpTillDawn-Main-Bridge":"original-read-v1"}},env)
  assert.equal(direct.status,508)
+ assert.deepEqual(await direct.json(),{error:"main_backend_recursion_blocked"})
 })
