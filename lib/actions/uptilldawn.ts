@@ -336,49 +336,10 @@ export async function assignAvailableCrewShift(fd:FormData){
  const [start,end]=dates(fd,'start','end')
  const roleName=text.parse(fd.get('role_name')||'Personeel')
  const shiftKind=z.enum(['event','setup','breakdown']).parse(fd.get('shift_kind')||'event')
- const [
-  {data:person,error:personError},
-  {data:availability,error:availabilityError},
-  {data:workplace,error:workplaceError},
-  {data:membership,error:membershipError},
- ]=await Promise.all([
-  s.rpc('upt_admin_profiles').select('id,approved,role').eq('id',userId).single(),
-  s.from('event_availability').select('response,setup_available,breakdown_available').eq('event_id',eventId).eq('user_id',userId).maybeSingle(),
-  s.from('workplaces').select('id,event_id,is_active').eq('id',workplaceId).single(),
-  s.from('event_members').select('user_id').eq('event_id',eventId).eq('user_id',userId).maybeSingle(),
- ])
- check(personError);check(availabilityError);check(workplaceError);check(membershipError)
- if(!person?.approved)throw new Error('Dit account is niet goedgekeurd.')
- const eligible=shiftKind==='event'
-  ? availability?.response==='can'
-  : shiftKind==='setup'
-    ? availability?.setup_available===true
-    : availability?.breakdown_available===true
- if(!eligible)throw new Error('Deze persoon heeft voor dit shift-type geen beschikbaarheid bevestigd.')
- if(!workplace||workplace.event_id!==eventId||!workplace.is_active)throw new Error('Selecteer een actieve werkplek van dit evenement.')
- let createdMembershipRole:string|null=null
- if(!membership){
-  const eventRole=person.role==='responsible_lead'?'responsible_lead':person.role==='admin'?'admin':'employee'
-  const {error:memberError}=await s.from('event_members').insert({event_id:eventId,user_id:userId,event_role:eventRole})
-  check(memberError)
-  createdMembershipRole=eventRole
- }
- const {error}=await s.rpc('upt_create_shift',{
-  p_workplace:workplaceId,
-  p_user:userId,
-  p_role_name:roleName,
-  p_start:start,
-  p_end:end,
-  p_overlap_allowed:fd.get('overlap_allowed')==='on',
-  p_shift_kind:shiftKind,
- })
- if(error&&createdMembershipRole){
-  await s.from('event_members')
-   .delete()
-   .eq('event_id',eventId)
-   .eq('user_id',userId)
-   .eq('event_role',createdMembershipRole)
- }
+ const {error}=await s.rpc('upt_assign_available_crew_shift',{
+  p_event:eventId,p_workplace:workplaceId,p_user:userId,p_role_name:roleName,
+  p_start:start,p_end:end,p_overlap_allowed:fd.get('overlap_allowed')==='on',p_shift_kind:shiftKind,
+ })
  shiftMutationCheck(error)
  await revalidatePath('/events');await revalidatePath('/shifts');await revalidatePath('/workplaces');await revalidatePath('/operations');await revalidatePath('/tasks');await revalidatePath('/briefings')
 }

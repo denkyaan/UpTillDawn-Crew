@@ -15,7 +15,8 @@ WITH release_migrations(version,name) AS (
     ('20261203200300','administration_payroll_export_readiness'),
     ('20261203224500','error_report_ai_attempt_leases'),
     ('20261204103500','notification_inbox_bulk_actions'),
-    ('20261204104500','skip_draft_briefing_notices')
+    ('20261204104500','skip_draft_briefing_notices'),
+    ('20261204105800','atomic_available_crew_shift')
 ), installed_release_migrations(version) AS (
   SELECT required.version
   FROM release_migrations required
@@ -241,9 +242,16 @@ WITH release_migrations(version,name) AS (
     )
     AND EXISTS (SELECT 1 FROM installed_release_migrations WHERE version='20261204104500')
   UNION ALL
+  SELECT 'atomic_available_crew_shift_contract', true,
+    coalesce(
+      has_function_privilege('authenticated',to_regprocedure('public.upt_assign_available_crew_shift(uuid,uuid,uuid,text,timestamptz,timestamptz,boolean,text)'),'EXECUTE')
+      AND NOT has_function_privilege('anon',to_regprocedure('public.upt_assign_available_crew_shift(uuid,uuid,uuid,text,timestamptz,timestamptz,boolean,text)'),'EXECUTE'),false
+    )
+    AND EXISTS (SELECT 1 FROM installed_release_migrations WHERE version='20261204105800')
+  UNION ALL
   SELECT 'main_tip_migration_in_history', false,
     EXISTS(SELECT 1 FROM installed_release_migrations
-      WHERE version='20261204104500')
+      WHERE version='20261204105800')
 )
 SELECT name,required,passed,
   CASE WHEN passed THEN 'PASS'

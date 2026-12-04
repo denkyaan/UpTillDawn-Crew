@@ -88,11 +88,13 @@ test('native auth denies missing portal rights and blocked accounts, and clears 
  }finally{globalThis.fetch=previous;console.error=originalError}
 })
 
-test('native Maker sign-in keeps owner authority separate from the permanent staff role across all five portals',async()=>{
+test('native Maker sign-in keeps owner authority separate from the permanent staff role across five portals, four languages and two device profiles',async()=>{
  const previous=globalThis.fetch,originalError=console.error
  console.error=(...args)=>{if(args[0]!=='[security-email] RESEND_API_KEY ontbreekt')originalError(...args)}
  try{
-  for(const portal of ['staff','responsible','admin','promotion','administration']){
+  for(const portal of ['staff','responsible','admin','promotion','administration'])
+  for(const locale of ['nl','fr','en','de'])
+  for(const device of ['mobile','desktop']){
    const roles=[]
    globalThis.fetch=async(input,init)=>{
     const req=new Request(input,init),url=new URL(req.url)
@@ -107,7 +109,11 @@ test('native Maker sign-in keeps owner authority separate from the permanent sta
     if(url.pathname.endsWith('/upt_admin_login_success'))return Response.json(true)
     throw Error('Unexpected Maker login request '+url.pathname)
    }
-   const result=await nativeOriginalAuth(request(undefined,{portal,email:'fixture@example.invalid',password:'synthetic-password'}),binding,key)
+   const login=request(undefined,{portal,email:'fixture@example.invalid',password:'synthetic-password'})
+   login.headers.set('Cookie','uptilldawn-language='+locale)
+   login.headers.set('Accept-Language',locale)
+   login.headers.set('User-Agent',device==='mobile'?'Synthetic iPhone Mobile':'Synthetic Desktop Browser')
+   const result=await nativeOriginalAuth(login,binding,key)
    assert.equal(result.status,200)
    const destination='/maker-mode?portal='+portal
    assert.deepEqual(await result.json(),{success:true,redirectTo:destination})

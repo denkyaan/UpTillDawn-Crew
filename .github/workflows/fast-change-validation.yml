@@ -74,6 +74,7 @@ jobs:
           node scripts/qa-app-wide-automation.mjs "$sandbox_dir/node_modules/@electric-sql/pglite/dist/index.js"
           node scripts/qa-notification-inbox-bulk.mjs "$sandbox_dir/node_modules/@electric-sql/pglite/dist/index.js"
           node scripts/qa-draft-briefing-notices.mjs "$sandbox_dir/node_modules/@electric-sql/pglite/dist/index.js"
+          node scripts/qa-available-crew-shift-matrix.mjs "$sandbox_dir/node_modules/@electric-sql/pglite/dist/index.js"
       - name: Parallel lint, typecheck and unit tests
         shell: bash
         run: |

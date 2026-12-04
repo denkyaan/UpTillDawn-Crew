@@ -43,6 +43,7 @@
     "upt_apply_planning_recommendation",
     "upt_archive_event",
     "upt_archive_event_document",
+    "upt_assign_available_crew_shift",
     "upt_assign_task",
     "upt_audit_export",
     "upt_can_manage_administration",

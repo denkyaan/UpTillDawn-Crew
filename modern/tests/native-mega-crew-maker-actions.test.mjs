@@ -126,7 +126,7 @@ test("original 11 event/crew paths use signed DB role checks and source-specific
   assert.equal(r.status,200,name)
   assert.ok(f.calls.some(x=>x[0]==="rpc"&&x[1]==="upt_is_admin"),name)
   assert.ok(f.calls.some(x=>["insert","update","upsert","delete"].includes(x[0])||
-   x[0]==="rpc"&&["upt_archive_event","upt_restore_event","upt_force_archive_event","upt_create_shift","upt_admin_set_account","upt_admin_set_responsible_assignment"].includes(x[1])),name)
+   x[0]==="rpc"&&["upt_archive_event","upt_restore_event","upt_force_archive_event","upt_assign_available_crew_shift","upt_create_shift","upt_admin_set_account","upt_admin_set_responsible_assignment"].includes(x[1])),name)
  }
 })
 test("responsible assignment and demotion use exactly one atomic signed RPC and fail closed",async()=>{
@@ -247,5 +247,5 @@ test("invalid shift role is rejected before any membership or shift write",async
  const result=await megaCrewEventResponse(post(name,{event_id:event,user_id:target,
   workplace_id:workplace,start,end,role_name:" ",shift_kind:"event"}),f.db,id(name))
  assert.equal(result.status,422)
- assert.equal(f.calls.some(([kind,rpc])=>kind==="insert"||rpc==="upt_create_shift"),false)
+ assert.equal(f.calls.some(([kind,rpc])=>kind==="insert"||rpc==="upt_assign_available_crew_shift"),false)
 })

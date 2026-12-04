@@ -122,37 +122,11 @@ async function assignCrewShift(fd:FormData,db:any){
  const [start,end]=dates(fd,"start","end")
  const roleName=title.parse(fd.get("role_name")||"Personeel")
  const kind=z.enum(["event","setup","breakdown"]).parse(fd.get("shift_kind")||"event")
- const [profile,availability,post,membership]=await Promise.all([
-  db.rpc("upt_admin_profiles").select("id,approved,role").eq("id",target).single(),
-  db.from("event_availability").select("response,setup_available,breakdown_available")
-   .eq("event_id",event).eq("user_id",target).maybeSingle(),
-  db.from("workplaces").select("id,event_id,is_active").eq("id",workplace).single(),
-  db.from("event_members").select("user_id").eq("event_id",event)
-   .eq("user_id",target).maybeSingle()
- ])
- if([profile,availability,post,membership].some(x=>x.error))throw Error("Membership lookup failed")
- const p=profile.data,a=availability.data,w=post.data
- if(!p?.approved||!(kind==="event"?a?.response==="can":
-  kind==="setup"?a?.setup_available===true:a?.breakdown_available===true))
-  throw Error("Person unavailable")
- if(!w?.is_active||w.event_id!==event)throw Error("Wrong workplace")
- let createdRole:string|null=null
- if(!membership.data){
-  const eventRole=memberRole(p.role)
-  requireValid(await db.from("event_members").insert({
-   event_id:event,user_id:target,event_role:eventRole
-  }))
-  createdRole=eventRole
- }
- const {error}=await db.rpc("upt_create_shift",{
-  p_workplace:workplace,p_user:target,p_role_name:roleName,
+ const {error}=await db.rpc("upt_assign_available_crew_shift",{
+  p_event:event,p_workplace:workplace,p_user:target,p_role_name:roleName,
   p_start:start,p_end:end,p_overlap_allowed:fd.get("overlap_allowed")==="on",p_shift_kind:kind
  })
- if(error){
-  if(createdRole)await db.from("event_members").delete().eq("event_id",event)
-   .eq("user_id",target).eq("event_role",createdRole)
-  throw Error("Shift creation failed")
- }
+ if(error)throw Error("Shift creation failed")
 }
 async function assignResponsible(fd:FormData,db:any){
  requireValid(await db.rpc("upt_admin_set_responsible_assignment",{
