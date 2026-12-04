@@ -3,7 +3,8 @@
 import {useState} from 'react'
 import {PaperBarRegister,MerchTileRegister,type BarTile,type MerchTile} from '../crew/paper-bar-register'
 import {RegisterCatalogEditor} from '../administration/register-catalog-editor'
-import {matchRegisterTemplate,makeRegisterTemplate,type CatalogTile,type CatalogTileInput,type RegisterTemplateLine} from '../../lib/venue/register-catalog'
+import {registerPhotoPreview} from '../../lib/venue/register-photo'
+import {matchRegisterTemplate,makeRegisterTemplate,shiftCatalogTile,type CatalogTile,type CatalogTileInput,type RegisterTemplateLine} from '../../lib/venue/register-catalog'
 import {expectedTenderTotal} from '../../lib/venue/paper-register'
 
 const copy={
@@ -24,8 +25,13 @@ const starterCatalog: CatalogTile[]=[
  {id:'tile-hoodie',station:'merch',menu:'hoodies',name:'Hoodie',description:'',inventoryItemId:'stock-hoodie',priceCents:3500},
  {id:'tile-cap',station:'merch',menu:'accessories',name:'Cap',description:'',inventoryItemId:'stock-cap',priceCents:1200},
 ]
-const inventory=starterCatalog.map(tile=>({id:tile.inventoryItemId,name:tile.name,catalogItemId:tile.inventoryItemId.replace('stock-','catalog-')}))
-const startStock=()=>Object.fromEntries(inventory.map((row,index)=>[row.id,12-index]))
+const inventory=[
+ ...starterCatalog.map(tile=>({id:tile.inventoryItemId,name:tile.name,catalogItemId:tile.inventoryItemId.replace('stock-','catalog-')})),
+ ...['Fanta','Sprite','Energy','Blond','Wrap','T-shirt XL','Hoodie M','Totebag','Sticker'].map((name,index)=>({
+  id:'extra-stock-'+index,name,catalogItemId:'extra-catalog-'+index,
+ })),
+]
+const startStock=()=>Object.fromEntries(inventory.map((row,index)=>[row.id,Math.max(3,12-index)]))
 export function RegisterPractice({locale,backLabel}:{locale:Locale;backLabel:string}){
  const [active,setActive]=useState(false)
  const [panel,setPanel]=useState<Panel>('admin')
@@ -68,24 +74,19 @@ export function RegisterPractice({locale,backLabel}:{locale:Locale;backLabel:str
   const key=tileId??crypto.randomUUID()
   if(photo){
    try{
-    const img=await createImageBitmap(photo)
-    const canvas=document.createElement('canvas'),scale=Math.min(1,360/Math.max(img.height,img.width))
-    canvas.width=Math.max(1,Math.round(img.width*scale));canvas.height=Math.max(1,Math.round(img.height*scale))
-    const ctx=canvas.getContext('2d')
-    if(!ctx){img.close();return false}
-    ctx.drawImage(img,0,0,canvas.width,canvas.height);img.close()
-    setImages(value=>({...value,[key]:canvas.toDataURL('image/webp',.8)}))
+    const preview=await registerPhotoPreview(photo)
+    setImages(value=>({...value,[key]:preview}))
    }catch{return false}
   }
   setTiles(previous=>tileId?previous.map(tile=>tile.id===tileId?{id:key,...input}:tile):[...previous,{id:key,...input}])
   return true
  }
  const forBar=tiles.flatMap((tile):BarTile[]=>tile.station==='bar'?[{
-  id:tile.id,name:tile.name,description:tile.description,menu:tile.menu,vouchers:tile.voucherPrice,
+  id:tile.id,name:tile.name,description:tile.description,color:tile.color,menu:tile.menu,vouchers:tile.voucherPrice,
   available:stock[tile.inventoryItemId]??0,imageSrc:images[tile.id],
  }]:[])
  const forMerch=tiles.flatMap((tile):MerchTile[]=>tile.station==='merch'?[{
-  id:tile.id,name:tile.name,description:tile.description,menu:tile.menu,priceCents:tile.priceCents,
+  id:tile.id,name:tile.name,description:tile.description,color:tile.color,menu:tile.menu,priceCents:tile.priceCents,
   available:stock[tile.inventoryItemId]??0,imageSrc:images[tile.id],
  }]:[])
  return <main className="mx-auto max-w-3xl space-y-4 p-3 md:p-6">
@@ -107,6 +108,12 @@ export function RegisterPractice({locale,backLabel}:{locale:Locale;backLabel:str
   {active&&panel==='merch'&&<MerchTileRegister key={version} locale={locale} products={forMerch} recordOrder={async order=>buy('merch',order.lines,order.totalCents,order.tender)}/>}
   {panel==='admin'&&<RegisterCatalogEditor locale={locale} tiles={tiles.map(tile=>({...tile,imageSrc:images[tile.id]}))} inventory={inventory} saveTile={save}
    archiveTile={async id=>{setTiles(previous=>previous.filter(tile=>tile.id!==id));return true}}
+   reorderTiles={async (id,direction)=>{
+    const next=shiftCatalogTile(tiles,id,direction)
+    if(!next)return false
+    setTiles(next)
+    return true
+   }}
    templateActions={{defaults:templates,saveDefault:async station=>{
     const snapshot=makeRegisterTemplate(station,tiles,inventory)
     if(!snapshot)return false

@@ -19,13 +19,13 @@ export function DateInput({ name, initial, required = true,label }: { name: stri
   },()=>0)
   const local=editedLocal??localDateInputValue(iso,offset)
 
-  return <label className="grid gap-1 text-sm">
+  return <label className="grid min-w-0 gap-1 text-sm">
     <span>{label??localDateInputLabel(name)} <span className="text-xs text-muted-foreground">Lokale tijd</span></span>
     <input
       type="datetime-local"
       required={required}
       value={local}
-      className="rounded-lg border bg-background p-3"
+      className="w-full min-w-0 max-w-full rounded-lg border bg-background p-3"
       onChange={e => {
         setEditedLocal(e.target.value)
         const date=new Date(e.target.value)

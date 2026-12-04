@@ -43,6 +43,9 @@ function fakeGithubCalls(){
    ]})
   if(path.includes("/actions/workflows/deploy-main.yml/"))
    return Response.json({workflow_runs:[make("workflow_run","Deploy main",head,900)]})
+  if(path.includes("/actions/runs/900/jobs?"))return Response.json({jobs:[
+   {run_id:900,name:"Publiceer Main",status:"completed",conclusion:"success"},
+  ]})
   if(path.includes("/actions/workflows/ci.yml/"))
    return Response.json({workflow_runs:[make("workflow_dispatch","CI production",before,800)]})
   if(path.includes("/actions/workflows/deploy-cloudflare.yml/"))
@@ -161,5 +164,29 @@ test("independent public overview reads recover concurrently from a denied token
   assert.equal(body.deploy.current,true)
   assert.equal(body.githubConnected,false)
   assert.equal(rejected.length,3)
+ }finally{globalThis.fetch=original}
+})
+
+
+test("successful audit-only Main run never claims the deployed SHA",async()=>{
+ const f=fixture(),{fake}=fakeGithubCalls()
+ const original=globalThis.fetch
+ globalThis.fetch=async (url,options)=>{
+  if(String(url).includes("/actions/workflows/deploy-main.yml/"))return Response.json({workflow_runs:[
+   {id:901,name:"Deploy main",event:"workflow_run",head_sha:before,head_branch:"main",status:"completed",conclusion:"success"},
+   {id:900,name:"Deploy main",event:"workflow_run",head_sha:head,head_branch:"main",status:"completed",conclusion:"success"},
+  ]})
+  if(String(url).includes("/actions/runs/901/jobs?"))return Response.json({jobs:[
+   {run_id:901,name:"Publiceer Main",status:"completed",conclusion:"skipped"},
+   {run_id:901,name:"Controleer Main met testaccounts",status:"completed",conclusion:"success"},
+  ]})
+  return fake(url,options)
+ }
+ try{
+  const result=await get(f)
+  assert.equal(result.status,200)
+  const data=await result.json()
+  assert.equal(data.deployedSha,head)
+  assert.equal(data.deploy.id,900)
  }finally{globalThis.fetch=original}
 })

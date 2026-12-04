@@ -112,7 +112,7 @@ export async function nativeGeoapifyAutocompleteResponse(
  let key:string
  try{key=typeof keySource==="string"?keySource:await keySource()}
  catch{return result({error:"Locatiezoeker tijdelijk niet beschikbaar."},503)}
- if(!key.trim())return result({error:"Locatiezoeker is nog niet geconfigureerd."},503)
+ if(!key.trim())return result({error:"Locatiezoeker is nog niet geconfigureerd.",code:"lookup_unconfigured"},503)
  const params=new URLSearchParams({
   text:query,format:"json",limit:"6",
   lang:["nl","fr","en","de"].includes(lang)?lang:"nl",

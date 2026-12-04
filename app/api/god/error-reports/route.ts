@@ -1,3 +1,4 @@
+import {inspectMainPublications} from '@/lib/main-publication-evidence'
 import { z } from 'zod'
 import { authorizeStudio, github, StudioError, studioBody, studioFailure, studioResponse } from '@/lib/god-studio-server'
 import {currentGodEnvironment} from '@/lib/god-mode-environments'
@@ -48,8 +49,10 @@ export async function POST(request:Request){
       const tag=await github<{object:{sha:string}}>('/git/ref/tags/production-current')
       productionCurrentSha=tag.object.sha
     }
+    const candidates=Array.isArray(data.workflow_runs)?data.workflow_runs:[]
+    const runs=environment==='main'?(await inspectMainPublications(candidates,path=>github(path))).successful:candidates
     const evidence=evaluateReleaseEvidence({
-      environment,sha:body.sha,report,runs:data.workflow_runs||[],productionCurrentSha,
+      environment,sha:body.sha,report,runs,productionCurrentSha,
     })
     if(!evidence.ok)throw new StudioError(evidence.reason,409)
     const note=body.note+' | '+environment+' deployment verified: '+evidence.sha+' / GitHub Actions #'+evidence.runId

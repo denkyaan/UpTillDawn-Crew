@@ -3,6 +3,7 @@ import {createServer} from 'node:http'
 import {build} from 'esbuild'
 import {chromium} from 'playwright'
 
+const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAEElEQVR4nGP4ryQIRAwQCgAlPgTJW9ynigAAAABJRU5ErkJggg==','base64')
 const photo = 'data:image/svg+xml,%3Csvg xmlns="http://www.w3.org/2000/svg" width="100" height="100"%3E%3Cpath fill="%2356cfff" d="M25 25h50l-10 55H35z"/%3E%3C/svg%3E'
 const output = await build({stdin:{sourcefile:'paper-bar-fixture.tsx',resolveDir:process.cwd(),loader:'tsx',contents:`
 import {createRoot} from 'react-dom/client'
@@ -145,7 +146,7 @@ try {
  await desktop.getByLabel('Tekst').fill('Zwart')
  await desktop.getByLabel('Voorraadartikel').selectOption('one')
  await desktop.getByLabel('Prijs (€)').fill('12,38')
- await desktop.getByLabel('Foto uploaden').setInputFiles({name:'shirt.png',mimeType:'image/png',buffer:Buffer.from('fixture')})
+ await desktop.getByLabel('Foto uploaden').setInputFiles({name:'shirt.png',mimeType:'image/png',buffer:png})
  await desktop.getByRole('button',{name:'Opslaan'}).click()
  await desktop.getByRole('button',{name:'Bewerken'}).click()
  await desktop.getByLabel('Naam').fill('Zwart shirt')
@@ -177,6 +178,33 @@ try {
  assert.equal(await mobile.getByText('Bonnetjes uitgegeven: 10 · Bonnetjes ingenomen: 3',{exact:true}).isVisible(),true)
  await mobile.getByRole('button',{name:'Oefenshift stoppen'}).tap()
  assert.equal(await mobile.getByRole('button',{name:'Drank',exact:true}).count(),0)
+ // Verify the exact Administration controls in the practice event on touch.
+ await mobile.getByRole('button',{name:'Tegel toevoegen',exact:true}).first().tap()
+ await mobile.getByLabel('Naam').fill('Fanta')
+ await mobile.getByLabel('Tekst').fill('Orange')
+ await mobile.getByLabel('Voorraadartikel').selectOption('extra-stock-0')
+ await mobile.getByLabel('Prijs (bonnetjes)').fill('2')
+ await mobile.getByLabel('Tegelkleur').fill('#aa55ff')
+ await mobile.getByLabel('Foto uploaden').setInputFiles({name:'fanta.png',mimeType:'image/png',buffer:png})
+ await mobile.getByRole('button',{name:'Kassapreview · Drank',exact:true}).tap()
+ const previewFanta=mobile.getByRole('button',{name:/^Fanta,/})
+ await previewFanta.locator('img').waitFor()
+ assert.equal(await previewFanta.locator('img').evaluate(img=>img.complete&&img.naturalWidth>0),true)
+ assert.equal(await previewFanta.evaluate(btn=>getComputedStyle(btn).borderTopColor),'rgb(170, 85, 255)')
+ await previewFanta.tap()
+ assert.equal(await mobile.getByRole('button',{name:'Afrekenen'}).isDisabled(),true)
+ await mobile.getByRole('button',{name:'Opslaan',exact:true}).tap()
+ await mobile.getByRole('button',{name:'Een plaats omhoog, Fanta',exact:true}).tap()
+ await mobile.getByRole('button',{name:'Een plaats omhoog, Fanta',exact:true}).tap()
+ const firstBarTile=await mobile.getByRole('button',{name:/^(Cola|Fanta|Plat water),/}).first().getAttribute('aria-label')
+ assert.match(firstBarTile,/^Fanta,/)
+ assert.equal(await previewFanta.locator('img').evaluate(img=>img.naturalWidth>0),true)
+ await mobile.getByRole('button',{name:'Oefenshift starten'}).tap()
+ const saved=mobile.getByRole('button',{name:/^Fanta,/})
+ await saved.waitFor()
+ assert.equal(await saved.evaluate(btn=>getComputedStyle(btn).borderTopColor),'rgb(170, 85, 255)')
+ assert.match(await mobile.getByRole('button',{name:/^(Cola|Fanta|Plat water),/}).first().getAttribute('aria-label'),/^Fanta,/)
+
  console.log('Desktop: tiles, image, stock, click/hold/keyboard, mixed checkout, retry, duplicate lock; mobile: 3 columns, tap/hold/touch cancel, abort; 4 locales, merch tenders and catalogue editor and in-memory practice event passed.')
 } finally {
  await browser?.close()

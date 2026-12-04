@@ -1,3 +1,4 @@
+import {inspectMainPublications} from '../../../lib/main-publication-evidence.ts'
 // Original Maker Studio mutations, separated from the old Next runtime.
 // The Hono router enforces UPT_MIGRATION_ALLOW_WRITES before invoking this
 // module. Every invocation revalidates the signed user's separate, short-lived
@@ -121,9 +122,10 @@ async function errorReport(db:SupabaseClient,token:string,request:Request){
  if(!found)throw new SourceError("Foutrapport niet meer gevonden. Vernieuw de lijst.",409)
  const raw=await makerGithubRead("/actions/workflows/deploy-main.yml/runs?per_page=50") as
   {workflow_runs?:DeployEvidence[]}
+ const published=await inspectMainPublications(Array.isArray(raw?.workflow_runs)?raw.workflow_runs:[],path=>makerGithubRead(path))
  const evidence=evaluateReleaseEvidence({
   environment:"main",sha:input.sha,report:found as ErrorReportEvidence,
-  runs:Array.isArray(raw?.workflow_runs)?raw.workflow_runs:[],
+  runs:published.successful,
   productionCurrentSha:null
  })
  if(!evidence.ok)throw new SourceError(evidence.reason,409)

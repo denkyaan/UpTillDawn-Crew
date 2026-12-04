@@ -156,3 +156,17 @@ test("public QA remains write-disabled and unauthenticated native routes never r
  const result=await app.request(origin+"/api/administration/finance/export",{},candidate)
  assert.equal(result.status,401)
 })
+
+test("unconfigured online address lookup reports its state without forwarding the address",async()=>{
+ const original=globalThis.fetch
+ let calls=0
+ globalThis.fetch=async()=>{calls++;throw Error("provider must not be called")}
+ try{
+  const actor={rpc:async name=>({data:name==="upt_is_approved"?true:{allowed:true},error:null})}
+  const response=await nativeGeoapifyAutocompleteResponse(actor,
+   new Request(origin+"/api/geocode/autocomplete?q=Example"),"")
+  assert.equal(response.status,503)
+  assert.equal((await response.json()).code,"lookup_unconfigured")
+  assert.equal(calls,0)
+ }finally{globalThis.fetch=original}
+})

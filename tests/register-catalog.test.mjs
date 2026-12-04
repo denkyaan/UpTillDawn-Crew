@@ -37,3 +37,23 @@ test('templates map to new event inventory, not stock, sales or media URLs from 
  assert.equal(matchRegisterTemplate('bar',template,[],next),null)
  assert.equal(makeRegisterTemplate('merch',[tile],[{...previous[0],catalogItemId:null}]),null)
 })
+
+test('tile colour is a validated RGB value and stays with the default template',async()=>{
+ const {makeRegisterTemplate,matchRegisterTemplate}=await import('../lib/venue/register-catalog.ts')
+ const input=normalizeCatalogDraft({...base,color:'#AA55FF'})
+ assert.equal(input.color,'#aa55ff')
+ assert.equal(normalizeCatalogDraft({...base,color:'url(example.invalid)'}),null)
+ const catalogue=[{id:'stock-1',catalogItemId:'catalog-shirt',name:'Shirt'}]
+ const template=makeRegisterTemplate('merch',[{id:'tile-A',...input}],catalogue)
+ assert.equal(template[0].color,'#aa55ff')
+ assert.equal(matchRegisterTemplate('merch',template,[],catalogue)[0].color,'#aa55ff')
+})
+test('reordering moves only neighbouring tiles within one menu',async()=>{
+ const {shiftCatalogTile}=await import('../lib/venue/register-catalog.ts')
+ const soft={station:'bar',menu:'softs'}
+ const original=[{...soft,id:'one'},{station:'bar',menu:'food',id:'food'},{...soft,id:'two'},{station:'merch',menu:'hoodies',id:'merch'}]
+ assert.deepEqual(shiftCatalogTile(original,'two',-1).map(x=>x.id),['two','food','one','merch'])
+ assert.equal(shiftCatalogTile(original,'one',-1),null)
+ assert.equal(shiftCatalogTile(original,'food',1),null)
+ assert.equal(shiftCatalogTile(original,'two',1),null)
+})

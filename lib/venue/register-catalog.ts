@@ -1,18 +1,20 @@
 import {barMenus,type BarMenu} from './paper-register.ts'
 import {merchMenus,type MerchMenu} from './register-menu.ts'
 
-type TileDescription={name:string;description:string;inventoryItemId:string}
+type TileDescription={name:string;description:string;inventoryItemId:string;color?:string}
 export type CatalogTileInput=TileDescription&(
  {station:'bar';menu:BarMenu;voucherPrice:number}|
  {station:'merch';menu:MerchMenu;priceCents:number}
 )
 
 export type CatalogTile=CatalogTileInput&{id:string;imageSrc?:string}
-export type CatalogDraft={station:'bar'|'merch';menu:string;name:string;description:string;inventoryItemId:string;price:string}
+export type CatalogDraft={station:'bar'|'merch';menu:string;name:string;description:string;inventoryItemId:string;price:string;color?:string}
 export function normalizeCatalogDraft(draft:CatalogDraft):CatalogTileInput|null{
  const name=draft.name.trim(),description=draft.description.trim(),inventoryItemId=draft.inventoryItemId.trim()
  if(!name||name.length>80||description.length>200||!inventoryItemId||inventoryItemId.length>100)return null
- const common={name,description,inventoryItemId}
+ const color=draft.color?.trim().toLowerCase()
+ if(color&&!/^#[a-f0-9]{6}$/.test(color))return null
+ const common={name,description,inventoryItemId,...(color?{color}:{})}
  const price=draft.price.trim()
  if(draft.station==='bar'){
   if(!barMenus.some(menu=>menu===draft.menu)||!/^\d{1,4}$/.test(price))return null
@@ -47,10 +49,10 @@ export function makeRegisterTemplate(station:'bar'|'merch',tiles:readonly Catalo
   const catalogItemId=refs.get(tile.inventoryItemId)
   if(!catalogItemId||used.has(catalogItemId))return null
   used.add(catalogItemId)
-  const {name,description}=tile
+  const {name,description,color}=tile
   lines.push(tile.station==='bar'?
-   {station:tile.station,menu:tile.menu,voucherPrice:tile.voucherPrice,name,description,catalogItemId}:
-   {station:tile.station,menu:tile.menu,priceCents:tile.priceCents,name,description,catalogItemId})
+   {station:tile.station,menu:tile.menu,voucherPrice:tile.voucherPrice,name,description,catalogItemId,...(color?{color}:{})}:
+   {station:tile.station,menu:tile.menu,priceCents:tile.priceCents,name,description,catalogItemId,...(color?{color}:{})})
  }
  return lines
 }
@@ -66,12 +68,26 @@ export function matchRegisterTemplate(station:'bar'|'merch',template:readonly Re
  for(const line of template){
   const ids=refs.get(line.catalogItemId)
   if(line.station!==station||!ids||ids.length!==1||used.has(ids[0]))return null
-  const {name,description}=line
-  const input=normalizeCatalogDraft({station,menu:line.menu,name,description,inventoryItemId:ids[0],
+  const {name,description,color}=line
+  const input=normalizeCatalogDraft({station,menu:line.menu,name,description,inventoryItemId:ids[0],color,
    price:line.station==='bar'?String(line.voucherPrice):(line.priceCents/100).toFixed(2)})
   if(!input)return null
   used.add(ids[0])
   lines.push(input)
  }
  return lines
+}
+
+
+/** Preserve other menus/stations when changing the order within one menu. */
+export function shiftCatalogTile(tiles:readonly CatalogTile[],id:string,direction:-1|1){
+ const from=tiles.findIndex(tile=>tile.id===id)
+ if(from<0)return null
+ const {station,menu}=tiles[from]
+ const inMenu=tiles.flatMap((tile,index)=>tile.station===station&&tile.menu===menu?[index]:[])
+ const to=inMenu[inMenu.indexOf(from)+direction]
+ if(to===undefined)return null
+ const next=[...tiles]
+ ;[next[from],next[to]]=[next[to],next[from]]
+ return next
 }

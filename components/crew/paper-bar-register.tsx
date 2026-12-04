@@ -1,12 +1,12 @@
 'use client'
 
-import {useEffect,useId,useRef,useState} from 'react'
+import {useEffect,useId,useRef,useState,type CSSProperties} from 'react'
 import {barMenus,type BarMenu} from '../../lib/venue/paper-register'
 import {barTileQuantity,moveBarTilePress,releaseBarTilePress,type BarTilePress} from '../../lib/venue/bar-tile-gesture'
 import {merchLabels,merchMenus,merchTenderLabels,registerDisplayedTotal,type MerchMenu,type MerchTender} from '../../lib/venue/register-menu'
 import styles from './paper-bar-register.module.css'
 
-type TileBase={id:string;name:string;description?:string;available:number;imageSrc?:string}
+type TileBase={id:string;name:string;description?:string;color?:string;available:number;imageSrc?:string}
 type RegisterMenu=BarMenu|MerchMenu
 type RegisterTile=TileBase&{menu:RegisterMenu;price:number}
 export type BarTile=TileBase&{menu:BarMenu;vouchers:number}
@@ -30,7 +30,9 @@ function Tile({product,count,disabled,change,soldOut,price,helpId,quantityLabel}
  const press=useRef<BarTilePress|null>(null)
  const skipClick=useRef(false)
  const unavailable=product.available<1
- return <button type="button" className={styles.tile} data-selected={count>0} disabled={disabled||(!count&&unavailable)}
+ const accent=product.color&&/^#[a-f0-9]{6}$/i.test(product.color)?product.color:undefined
+ const style=accent?{'--product-accent':accent} as CSSProperties:undefined
+ return <button type="button" className={styles.tile} style={style} data-selected={count>0} disabled={disabled||(!count&&unavailable)}
   aria-label={[product.name,unavailable?soldOut:price,quantityLabel+': '+count].join(', ')} aria-describedby={helpId}
   onPointerDown={event=>{
    if(!event.isPrimary||event.button!==0)return
@@ -72,18 +74,18 @@ function Tile({product,count,disabled,change,soldOut,price,helpId,quantityLabel}
 }
 
 type Locale=keyof typeof words
-type BarProps={products:readonly BarTile[];locale:Locale;recordOrder:(order:BarOrder)=>Promise<boolean>}
-type MerchProps={products:readonly MerchTile[];locale:Locale;recordOrder:(order:MerchOrder)=>Promise<boolean>}
-type RegisterProps={products:readonly RegisterTile[];locale:Locale}&(
+type BarProps={products:readonly BarTile[];locale:Locale;preview?:boolean;recordOrder:(order:BarOrder)=>Promise<boolean>}
+type MerchProps={products:readonly MerchTile[];locale:Locale;preview?:boolean;recordOrder:(order:MerchOrder)=>Promise<boolean>}
+type RegisterProps={products:readonly RegisterTile[];locale:Locale;preview?:boolean}&(
  {mode:'bar';recordOrder:BarProps['recordOrder']}|{mode:'merch';recordOrder:MerchProps['recordOrder']}
 )
 
 /** UI only: true means the server confirmed a persisted order, never merely a selected payment method. */
-export function PaperBarRegister({products,locale,recordOrder}:BarProps){
- return <TileRegister mode="bar" products={products.map(product=>({...product,price:product.vouchers}))} locale={locale} recordOrder={recordOrder}/>
+export function PaperBarRegister({products,locale,recordOrder,preview}:BarProps){
+ return <TileRegister mode="bar" products={products.map(product=>({...product,price:product.vouchers}))} locale={locale} recordOrder={recordOrder} preview={preview}/>
 }
-export function MerchTileRegister({products,locale,recordOrder}:MerchProps){
- return <TileRegister mode="merch" products={products.map(product=>({...product,price:product.priceCents}))} locale={locale} recordOrder={recordOrder}/>
+export function MerchTileRegister({products,locale,recordOrder,preview}:MerchProps){
+ return <TileRegister mode="merch" products={products.map(product=>({...product,price:product.priceCents}))} locale={locale} recordOrder={recordOrder} preview={preview}/>
 }
 function TileRegister(props:RegisterProps){
  const {mode,products,locale}=props
@@ -115,7 +117,7 @@ function TileRegister(props:RegisterProps){
  const total=lines.reduce((sum,line)=>sum+line.quantity*line.price,0)
  const valid=lines.length===basket.size&&lines.every(line=>line.quantity<=line.available&&Number.isSafeInteger(line.price)&&line.price>0)
  const safe=Number.isSafeInteger(total)&&total>0&&total<=1_000_000_000
- const canPay=safe&&valid&&(mode==='bar'||tender!==null)
+ const canPay=!props.preview&&safe&&valid&&(mode==='bar'||tender!==null)
  const displayedTotal=safe?registerDisplayedTotal(total,mode,tender):0
  function change(product:RegisterTile,delta:number){
   if(busy.current)return
@@ -173,7 +175,7 @@ function TileRegister(props:RegisterProps){
    <p>{empty}</p>}
   <footer className={styles.actions}>
    {failed&&<p role="alert">{error}</p>}
-   {mode==='merch'&&basket.size>0&&<div className={styles.tenders} role="group" aria-label={merchLabels[locale][3]}>
+   {mode==='merch'&&!props.preview&&basket.size>0&&<div className={styles.tenders} role="group" aria-label={merchLabels[locale][3]}>
     {(['cash','paypal_qr'] as const).map(method=><button type="button" key={method} aria-pressed={tender===method}
      disabled={pending} onClick={()=>{setTender(method);setFailed(false)}}>{merchTenderLabels[method]}</button>)}
    </div>}
