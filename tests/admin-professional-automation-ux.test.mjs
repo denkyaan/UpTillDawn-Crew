@@ -57,7 +57,7 @@ test('click context persists across modules and prefills the next relevant actio
     read('app/(app)/briefings/page.tsx'),
     read('app/(app)/workplaces/page.tsx'),
     read('app/(app)/chat/page.tsx'),
-    read('app/(app)/sales/page.tsx'),
+    read('components/sales/sales-report.tsx'),
     read('app/(app)/incidents/page.tsx'),
   ])
   for(const key of ['eventId','workplaceId','userId','shiftId','focus'])assert.ok(provider.includes(key))

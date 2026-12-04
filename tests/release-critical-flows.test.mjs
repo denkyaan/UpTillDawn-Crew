@@ -23,7 +23,7 @@ test('release keeps inventory, entrance/guestlist and sales production flows',as
     read('components/crew/inventory-panel.tsx'),
     read('components/crew/guestlist-entrance-client.tsx'),
     read('app/api/guestlist/import/route.ts'),
-    read('app/(app)/sales/page.tsx'),
+    read('components/sales/sales-report.tsx'),
   ])
   for(const label of ['RETOUR MELDEN','BEVESTIGEN','AFWIJZEN','TERUGGEVONDEN'])assert.ok(inventory.includes(label),label)
   assert.match(guestlist,/upt_guestlist_checkin/)

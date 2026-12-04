@@ -36,7 +36,7 @@ test("external connection dashboard never represents stored keys as a verified i
 test("setup guidance lives only in each owning workflow, not in Admin platform or general settings",()=>{
  const platform=read("app/(app)/admin/platform/page.tsx")
  const modules=read("app/(app)/portals/administration/modules/[slug]/page.tsx")
- const sales=read("app/(app)/sales/page.tsx")
+ const sales=read("components/sales/sales-report.tsx")
  const panel=read("components/admin/external-services-readiness.tsx")+read("lib/administration/external-services-view-data.ts")
  const helper=read("lib/administration/external-services-readiness.ts")
  const placement=read("lib/administration/integration-placement.ts")
