@@ -1,6 +1,6 @@
 "use client"
 
-import { useEffect, useId, useMemo, useState } from "react"
+import { useEffect, useId, useMemo, useRef, useState } from "react"
 import {activeUiLocale,LANGUAGE_APPLIED_EVENT,type SupportedUiLocale} from "@/lib/locale-preferences"
 
 
@@ -47,6 +47,8 @@ export function GeoapifyPlaceFields({
   const addressId=`${fieldId}-address`
   const venueListId=`${fieldId}-venue-list`
   const addressListId=`${fieldId}-address-list`
+  const blurTimer=useRef<number|undefined>(undefined)
+  useEffect(()=>()=>window.clearTimeout(blurTimer.current),[])
   const [venue,setVenue]=useState(defaultVenue||"")
   const [address,setAddress]=useState(defaultAddress||"")
   const [latitude,setLatitude]=useState(defaultLatitude?.toString()||"")
@@ -113,6 +115,7 @@ export function GeoapifyPlaceFields({
   }
 
   const focusField=(field:Field)=>{
+    window.clearTimeout(blurTimer.current)
     setFocused(field)
     setEdited(false)
     setLoading(false)
@@ -133,11 +136,15 @@ export function GeoapifyPlaceFields({
     setLoading(false)
   }
 
-  const blurField=(field:Field)=>{
-    window.setTimeout(()=>{
-      setFocused(current=>current===field?null:current)
+  const blurField=()=>{
+    window.clearTimeout(blurTimer.current)
+    blurTimer.current=window.setTimeout(()=>{
+      setFocused(null)
+      setEdited(false)
       setSuggestions([])
       setActiveIndex(-1)
+      setLoading(false)
+      setError(false)
     },120)
   }
 
@@ -171,10 +178,12 @@ export function GeoapifyPlaceFields({
 
   const suggestionList=(field:Field)=>{
     if(!onlineLookup||!edited||focused!==field||query.trim().length<2||query.trim().length>200)return null
-    return <div id={field==="venue"?venueListId:addressListId} className="absolute z-30 mt-1 max-h-72 w-full overflow-y-auto rounded-xl border bg-background shadow-xl" role="listbox">
+    const listId=field==="venue"?venueListId:addressListId
+    return <div id={listId} className="absolute z-30 mt-1 max-h-72 w-full overflow-y-auto rounded-xl border bg-background shadow-xl" role="listbox">
       {loading&&<p className="p-3 text-sm text-muted-foreground">{t.loading}</p>}
       {!loading&&suggestions.map((suggestion,index)=><button
         key={suggestion.id}
+        id={listId+"-"+index}
         type="button"
         role="option"
         aria-selected={activeIndex===index}
@@ -202,7 +211,7 @@ export function GeoapifyPlaceFields({
         value={venue}
         onChange={event=>editField("venue",event.target.value)}
         onFocus={()=>focusField("venue")}
-        onBlur={()=>blurField("venue")}
+        onBlur={blurField}
         onKeyDown={handleKeyDown}
         maxLength={200}
         placeholder={t.venueSearch}
@@ -211,6 +220,7 @@ export function GeoapifyPlaceFields({
         aria-autocomplete="list"
         aria-controls={venueListId}
         aria-expanded={focused==="venue"&&suggestions.length>0}
+        aria-activedescendant={focused==="venue"&&suggestions[activeIndex]?venueListId+"-"+activeIndex:undefined}
         className="rounded-lg border bg-background p-3"
       />
       {suggestionList("venue")}
@@ -223,7 +233,7 @@ export function GeoapifyPlaceFields({
         value={address}
         onChange={event=>editField("address",event.target.value)}
         onFocus={()=>focusField("address")}
-        onBlur={()=>blurField("address")}
+        onBlur={blurField}
         onKeyDown={handleKeyDown}
         maxLength={500}
         placeholder={t.addressSearch}
@@ -232,6 +242,7 @@ export function GeoapifyPlaceFields({
         aria-autocomplete="list"
         aria-controls={addressListId}
         aria-expanded={focused==="address"&&suggestions.length>0}
+        aria-activedescendant={focused==="address"&&suggestions[activeIndex]?addressListId+"-"+activeIndex:undefined}
         className="rounded-lg border bg-background p-3"
       />
       {suggestionList("address")}

@@ -15,9 +15,10 @@ function isVideo(path:string|null){
   return Boolean(path&&/\.(mp4|webm|mov)(?:$|\?)/i.test(path))
 }
 
-export default async function Page({searchParams}:{searchParams?:Promise<{event?:string;workplace?:string;user?:string;focus?:string;incident?:string}>}){
+export default async function Page({searchParams,officeHelp=false}:{searchParams?:Promise<{event?:string;workplace?:string;user?:string;focus?:string;incident?:string}>;officeHelp?:boolean}){
   const params=searchParams?await searchParams:{}
   const locale=await requestUiLocale()
+  const helpCopy=officeHelpCopy[locale]
   const s=await createClient()
   const current=await getCurrentUser()
   if(!current)return null
@@ -53,6 +54,7 @@ export default async function Page({searchParams}:{searchParams?:Promise<{event?
     : []
   const responsiblePairs=new Set(responsibleAssignments.map(row=>`${row.event_id}:${row.workplace_id}`))
 
+  if(officeHelp&&!isAdmin&&(!(events||[]).length||!activeShifts.length&&!currentContext))return <section className="mx-auto max-w-4xl space-y-3 p-4 md:p-8" data-no-translate><h1 className="text-2xl font-bold">{helpCopy.noShift}</h1><p role="status">{helpCopy.unavailable}</p></section>
   if(!isAdmin&&!activeShifts.length&&!currentContext)redirect('/events')
   if(!(events||[]).length){
     if(!isAdmin)redirect('/events')
@@ -106,7 +108,7 @@ export default async function Page({searchParams}:{searchParams?:Promise<{event?
   }))
 
   return <main className="mx-auto max-w-4xl space-y-5 p-4 pb-28 md:p-8">
-    <div><h1 className="text-3xl font-black">{manager?'Help':'Urgent melden'}</h1>{manager&&<p className="text-sm text-muted-foreground">Behandel hulpvragen en incidenten op urgentie. Niet erkende meldingen worden automatisch geëscaleerd en blijven volledig auditbaar.</p>}</div>
+    <div><h1 className="text-3xl font-black" data-no-translate={officeHelp||undefined}>{officeHelp?helpCopy.title:manager?'Help':'Urgent melden'}</h1>{manager&&<p className="text-sm text-muted-foreground">Behandel hulpvragen en incidenten op urgentie. Niet erkende meldingen worden automatisch geëscaleerd en blijven volledig auditbaar.</p>}</div>
     {emergencyEvent&&<EmergencyInformationPanel
       info={{
         eventId:emergencyEvent.id,
@@ -157,6 +159,13 @@ export default async function Page({searchParams}:{searchParams?:Promise<{event?
           </article>})}
   </main>
 }
+
+const officeHelpCopy={
+ nl:{title:'Hulp melden',noShift:'Geen actieve shift',unavailable:'Hulp melden is beschikbaar tijdens je shift bij een lopend evenement.'},
+ fr:{title:'Demander de l’aide',noShift:'Aucun service actif',unavailable:'Vous pouvez demander de l’aide pendant votre service à un événement en cours.'},
+ en:{title:'Request help',noShift:'No active shift',unavailable:'You can request help during your shift at an ongoing event.'},
+ de:{title:'Hilfe anfordern',noShift:'Keine aktive Schicht',unavailable:'Du kannst während deiner Schicht bei einer laufenden Veranstaltung Hilfe anfordern.'},
+} as const
 
 const mediaUnavailable={
  nl:'Incidentmedia wordt gecontroleerd of is niet beschikbaar.',
