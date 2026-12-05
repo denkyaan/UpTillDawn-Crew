@@ -23,6 +23,15 @@ export type ChecklistWorkplaceOption={
   label:string
 }
 
+async function checklistLabels<Row>(ids:string[],read:(chunk:string[])=>PromiseLike<{data:Row[]|null}>,deadline:AbortSignal){
+  const rows:Row[]=[]
+  for(let offset=0;offset<ids.length&&!deadline.aborted;offset+=100){
+    const {data}=await read(ids.slice(offset,offset+100))
+    if(data)rows.push(...data)
+  }
+  return rows
+}
+
 function kindLabel(kind:string){
   if(kind==='opening')return 'OPENING'
   if(kind==='closing')return 'SLUITING'
@@ -45,11 +54,15 @@ export async function OperationalChecklistPanel({
 }){
   const s=await createClient()
   const deadline=AbortSignal.timeout(7000)
+  // Read only allowed checklist rows before looking up related labels.
+  // PostgREST relationship embedding makes this read depend on both
+  // unrelated RLS joins even when there are no matching checklists.
+  const checklistQuery=s.from('operational_checklists')
+    .select('id,event_id,workplace_id,kind,title,description,status,completed_at,created_at')
+    .order('created_at',{ascending:false}).abortSignal(deadline)
+  if(kinds?.length)checklistQuery.in('kind',kinds)
   const [{data:checklists,error},{data:templates,error:templateError}]=await Promise.all([
-    s
-    .from('operational_checklists')
-    .select('id,event_id,workplace_id,kind,title,description,status,completed_at,created_at,events(name),workplaces(name)')
-    .order('created_at',{ascending:false}).abortSignal(deadline),
+    checklistQuery,
     s.from('operational_checklist_templates')
       .select('id,catalog_workplace_id,kind,title,description')
       .eq('is_active',true)
@@ -64,20 +77,20 @@ export async function OperationalChecklistPanel({
     </section>
   }
 
-  const {data:optionWorkplaceRows}=workplaceOptions.length
-    ? await s.from('workplaces').select('id,catalog_workplace_id').in('id',workplaceOptions.map(option=>option.id)).abortSignal(deadline)
-    : {data:[]}
-  const catalogByWorkplace=new Map((optionWorkplaceRows||[]).map(row=>[row.id,row.catalog_workplace_id]))
-
   const visibleChecklists=(checklists||[]).filter(row=>!kinds||kinds.includes(row.kind as ChecklistKind))
   const checklistIds=visibleChecklists.map(row=>row.id)
-  const {data:items,error:itemError}=checklistIds.length
-    ? await s
-        .from('checklist_items')
-        .select('id,checklist_id,label,required,requires_photo,sort_order,completed_at,completed_by,photo_path')
-        .in('checklist_id',checklistIds)
-        .order('sort_order').abortSignal(deadline)
-    : {data:[],error:null}
+  const eventIds=[...new Set(visibleChecklists.map(row=>row.event_id))]
+  const workplaceIds=[...new Set([...workplaceOptions.map(option=>option.id),...visibleChecklists.map(row=>row.workplace_id)])]
+  const [workplaceRows,eventRows,{data:items,error:itemError}]=await Promise.all([
+    checklistLabels(workplaceIds,ids=>s.from('workplaces').select('id,name,catalog_workplace_id').in('id',ids).abortSignal(deadline),deadline),
+    checklistLabels(eventIds,ids=>s.from('events').select('id,name').in('id',ids).abortSignal(deadline),deadline),
+    checklistIds.length?s.from('checklist_items')
+      .select('id,checklist_id,label,required,requires_photo,sort_order,completed_at,completed_by,photo_path')
+      .in('checklist_id',checklistIds)
+      .order('sort_order').abortSignal(deadline):{data:[],error:null},
+  ])
+  const workplacesById=new Map(workplaceRows.map(row=>[row.id,row]))
+  const eventsById=new Map(eventRows.map(row=>[row.id,row.name]))
 
   if(itemError){
     return <section data-operational-checklist-error="true" className="rounded-2xl border p-4">
@@ -105,7 +118,7 @@ export async function OperationalChecklistPanel({
           <select name="template_id" required className="rounded-lg border bg-background p-3">
             <option value="">Template…</option>
             {(templates||[])
-              .filter(template=>!template.catalog_workplace_id||template.catalog_workplace_id===catalogByWorkplace.get(option.id))
+              .filter(template=>!template.catalog_workplace_id||template.catalog_workplace_id===workplacesById.get(option.id)?.catalog_workplace_id)
               .map(template=><option key={template.id} value={template.id}>{template.title} · {kindLabel(template.kind)}</option>)}
           </select>
           <button className="rounded-lg bg-violet-600 px-4 py-3 font-bold text-white">TOEPASSEN</button>
@@ -159,7 +172,7 @@ export async function OperationalChecklistPanel({
                   <h3 className="font-bold">{checklist.title}</h3>
                   <span className="rounded-full border px-2 py-1 text-xs font-black">{kindLabel(checklist.kind)}</span>
                 </div>
-                <p className="text-sm text-muted-foreground">{checklist.events?.name||'Evenement'} · {checklist.workplaces?.name||'Werkplek'}</p>
+                <p className="text-sm text-muted-foreground">{eventsById.get(checklist.event_id)||'Evenement'} · {workplacesById.get(checklist.workplace_id)?.name||'Werkplek'}</p>
                 {checklist.description&&<p className="mt-1 whitespace-pre-wrap text-sm text-muted-foreground">{checklist.description}</p>}
               </div>
               <div className="text-right">
