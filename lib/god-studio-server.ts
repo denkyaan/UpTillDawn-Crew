@@ -52,7 +52,10 @@ export async function github<T>(path: string, credential?: string, method = 'GET
 
 export function studioManagedGitHubEnv():ManagedGodGitHubBindings {
   try {return getCloudflareContext().env as ManagedGodGitHubBindings}
-  catch {return process.env}
+  catch {
+    const {MAKER_GITHUB_APP_ID,MAKER_GITHUB_INSTALLATION_ID,MAKER_GITHUB_PRIVATE_KEY,MAKER_GITHUB_ENVIRONMENT}=process.env
+    return {MAKER_GITHUB_APP_ID,MAKER_GITHUB_INSTALLATION_ID,MAKER_GITHUB_PRIVATE_KEY,MAKER_GITHUB_ENVIRONMENT}
+  }
 }
 
 export function studioPublicRepositoryReader(credential?: string,allowFallback=true,failure:unknown=null) {
