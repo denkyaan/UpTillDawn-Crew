@@ -58,3 +58,9 @@ test('all five Office routes cache the page before creating a suspended shared r
   assert.match(source,/render: \(\) => __loadOriginalView\(/,route)
  }
 })
+
+test('briefings resolve the signed checklist panel within the loaded page',()=>{
+ const file='app/(app)/briefings/page.tsx'
+ assert.match(read(file),/const checklists=manager&&workplaces\.length>0\?await OperationalChecklistPanel\(/)
+ assert.match(clientSource(file),/await __loadOriginalView\(OperationalChecklistPanel,/)
+})

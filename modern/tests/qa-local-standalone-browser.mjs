@@ -398,6 +398,14 @@ try {
     stage='office-admin-shared-navigation'
     verdict.officeAdminNavigation=await proveOfficeAdminNavigation(page)
     console.log('PASS isolated signed Administration shared Admin entry and return links '+verdict.officeAdminNavigation)
+    stage='office-briefings-ready'
+    const briefings=MAIN_ORIGIN+officeModule('briefings')
+    assert.equal((await page.goto(briefings,{waitUntil:'domcontentloaded',timeout:12000}))?.status(),200)
+    await page.getByRole('heading',{name:'Briefing & checklists',exact:true}).waitFor({state:'visible',timeout:12000})
+    await page.getByRole('button',{name:'Instructie aanmaken',exact:true}).waitFor({state:'visible'})
+    assert.equal(page.url(),briefings)
+    assert.equal(await page.locator('[data-route-loading="true"],[data-app-error="true"]').count(),0)
+    console.log('PASS isolated signed Administration briefings management form renders in its own portal')
    }
    if(role==='administration'&&writableTest){
     stage='writable-standalone-draft-form'
