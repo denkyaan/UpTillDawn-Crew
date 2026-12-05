@@ -61,3 +61,62 @@ for(const shape of ['object','array','empty','multiple','wrong']){
   if(valid)assert.deepEqual(await response.json(),{redirect:'/portals/administration/modules/artists'})
  })
 }
+
+const revision='2026-12-05T10:00:00.123456+00:00'
+const selectedAgency='40000000-0000-4000-8000-000000000003'
+for(const scenario of ['complete','confirm','admin-required','agency-unavailable','not-a-supplier','stale','finalized','partial']){
+ test('draft booking details: '+scenario, async()=>{
+  const methods=[]
+  const status=scenario==='finalized'?'confirmed':'negotiating'
+  const rest=new PostgrestClient('http://127.0.0.1:18499/rest/v1',{fetch:async(url,request)=>{
+   const uri=new URL(url)
+   methods.push(uri.pathname.split('/').pop()+':'+request.method)
+   if(uri.pathname.endsWith('/admin_counterparties')){
+    assert.equal(uri.searchParams.get('id'),'eq.'+selectedAgency)
+    return Response.json(scenario==='agency-unavailable'?[]:{id:selectedAgency,kind:scenario==='not-a-supplier'?'customer':'supplier',email:'qa@example.invalid'})
+   }
+   assert.equal(uri.searchParams.get('id'),'eq.'+id)
+   if(request.method==='GET')return Response.json({id,status,internal_notes:null,agency_contact_id:null,performance_at:null,fee_amount:null,updated_at:revision})
+   assert.equal(uri.searchParams.get('updated_at'),'eq.'+revision)
+   assert.equal(uri.searchParams.get('status'),'eq.'+status)
+   const patch=JSON.parse(request.body)
+   assert.equal(patch.agency_contact_id,selectedAgency)
+   assert.equal(patch.performance_at,'2027-07-14T19:30:00.000Z')
+   assert.equal(patch.fee_amount,150.25)
+   assert.equal(patch.status,scenario==='confirm'?'confirmed':'negotiating')
+   return Response.json({id})
+  }})
+  const admin=scenario==='confirm'
+  const actorRole=admin?'admin':'staff'
+  const db={
+   auth:{getUser:async()=>({data:{user:{id:owner}},error:null})},
+   rpc:async(name)=>{
+    if(name==='upt_current_session_context')return {data:[{
+     id:owner,role:actorRole,approved:true,account_blocked:false,is_owner:false,effective_role:actorRole
+    }],error:null}
+    if(name==="upt_is_admin")return {data:admin,error:null}
+    assert.equal(name,'upt_my_portal_assignments')
+    return {data:[{portal:'administration',role:'administrative_staff',approved:true,revoked_at:null}],error:null}
+   },
+   from:rest.from.bind(rest)
+  }
+  const input={id,status:['confirm','admin-required','finalized'].includes(scenario)?'confirmed':status,agency_contact_id:selectedAgency,
+   performance_at:'2027-07-14T21:30:00+02:00',fee_amount:'150.25',booking_revision:scenario==='stale'?revision.replace('10:00','09:59'):revision}
+  if(scenario==='partial')delete input.performance_at
+  const fd=new FormData()
+  for(const [key,value] of Object.entries(input))fd.set(key,value)
+  const body=new FormData()
+  body.set('_id',action)
+  body.set('_args',JSON.stringify(encode([fd],body)))
+  const result=await finalAdminDetailsResponse(new Request(MAIN_ORIGIN+'/api/migration/actions',{method:'POST',
+   headers:{Origin:MAIN_ORIGIN,'Sec-Fetch-Site':'same-origin'},body}),db,action)
+  const valid=['complete','confirm'].includes(scenario)
+  assert.equal(result.status===200,valid)
+  assert.deepEqual(methods,scenario==='partial'?[]:[
+   'admin_artist_bookings:GET',
+   ...['complete','confirm','agency-unavailable','not-a-supplier'].includes(scenario)?['admin_counterparties:GET']:[],
+   ...valid?['admin_artist_bookings:PATCH']:[]
+  ])
+  if(valid)assert.deepEqual(await result.json(),{redirect:'/portals/administration/modules/artists/'+id})
+ })
+}

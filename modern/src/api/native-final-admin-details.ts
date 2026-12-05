@@ -1,5 +1,6 @@
 // Final native administrative inline actions — customer/supplier directory,
 // artist bookings, Peppol identity, billing approval, inventory and work queue.
+import {bookingDraftDetails,bookingPerformanceTime} from "../../../lib/administration/booking-performance-time.ts"
 import {administrationDeadline} from "../../../lib/administration/deadline.ts"
 import {normalizeEnterprise,peppolPartyIssues,peppolVatCategories} from "../../../lib/administration/peppol.ts"
 import type {NativeAdminActionDb} from "./native-admin-actions.ts"
@@ -116,10 +117,10 @@ export async function finalAdminDetailsResponse(
     const agency=str(fd,"agency_contact_id"),rider=str(fd,"rider_notes")
     const notes=str(fd,"internal_notes"),feeRaw=str(fd,"fee_amount")
     const fee=feeRaw?Number(feeRaw):null,performance=str(fd,"performance_at")
-    const date=performance?new Date(performance):null
+    const date=bookingPerformanceTime(performance)
     if(!artist||artist.length>180||rider.length>5000||notes.length>5000||
      (fee!==null&&(!Number.isFinite(fee)||fee<0||fee>999999999))||
-     (date&&!Number.isFinite(date.getTime())))throw Error("Invalid booking")
+     date===undefined)throw Error("Invalid booking")
     const {data:exists,error:e}=await client.from("events").select("id").eq("id",event).maybeSingle()
     if(e||!exists)throw Error("Event not found")
     if(agency){
@@ -130,7 +131,7 @@ export async function finalAdminDetailsResponse(
     const {data,error}=await client.from("admin_artist_bookings").insert({
      artist_name:artist,event_id:event,agency_contact_id:agency?uuid(agency):null,
      rider_notes:rider||null,internal_notes:notes||null,fee_amount:fee,
-     performance_at:date?.toISOString()??null,status:"enquiry",currency:"EUR"
+     performance_at:date,status:"enquiry",currency:"EUR"
     }).select("id").single()
     if(error||!data)throw Error("Booking failed")
     return redirect(fd.get("contract_context")==="1"?artists+"/"+uuid(data.id)+"/agreement":artists)
@@ -143,8 +144,10 @@ export async function finalAdminDetailsResponse(
      rider.length>5000||notesInput.length>5000||
      date&&(!Number.isFinite(date.getTime())||date.getTime()<Date.now()-60000))
      throw Error("Invalid booking")
+    const edit=bookingDraftDetails(fd)
+    if(edit===undefined)throw Error("Invalid booking details")
     const {data:old,error}=await client.from("admin_artist_bookings")
-     .select("id,status,internal_notes,agency_contact_id,performance_at,fee_amount")
+     .select("id,status,internal_notes,agency_contact_id,performance_at,fee_amount,updated_at")
      .eq("id",booking).maybeSingle()
     if(error||old?.id!==booking)throw Error("Booking not found")
     const transitions:Record<string,string[]>={enquiry:["enquiry","negotiating","cancelled"],
@@ -152,25 +155,30 @@ export async function finalAdminDetailsResponse(
     if(!transitions[old.status]?.includes(status))throw Error("Invalid status transition")
     if(status!==old.status&&(["confirmed","cancelled"].includes(status)||
       ["confirmed","cancelled"].includes(old.status)))await administrative(client,actor,true)
-    if(status==="confirmed"&&old.status!=="confirmed"){
-     if(!old.agency_contact_id||!old.performance_at||old.fee_amount===null)
-      throw Error("Incomplete booking")
+    if(edit&&(!["enquiry","negotiating"].includes(old.status)||edit.revision!==old.updated_at))throw Error("Concurrent booking change")
+    const details=edit?.values??old
+    const confirming=status==="confirmed"&&old.status!=="confirmed"
+    if(confirming&&(!details.agency_contact_id||!details.performance_at||details.fee_amount===null))throw Error("Incomplete booking")
+    if(details.agency_contact_id&&(confirming||edit&&details.agency_contact_id!==old.agency_contact_id)){
      const {data:agency,error:agencyError}=await client.from("admin_counterparties")
-      .select("id,email").eq("id",old.agency_contact_id).maybeSingle()
-     if(agencyError||!agency?.email||!emailValid(agency.email))throw Error("Valid agency email required")
+      .select("id,email,kind").eq("id",details.agency_contact_id).maybeSingle()
+     if(agencyError||agency?.id!==details.agency_contact_id||
+      (edit&&details.agency_contact_id!==old.agency_contact_id&&!["supplier","both"].includes(agency.kind))||
+      confirming&&(!agency.email||!emailValid(agency.email)))throw Error("Valid agency required")
     }
     const prior=(old.internal_notes??"").split("\n")
      .filter((v:string)=>/^\[\d{4}-\d{2}-\d{2}T.*\] \[(email_sent|reply_received|follow_up)\] \[[0-9a-f-]{36}\] /.test(v))
     const notes=[notesInput,...prior].filter(Boolean).join("\n")
     let q=client.from("admin_artist_bookings").update({
-     status,rider_notes:rider||null,internal_notes:notes||null,
+     ...edit?.values,status,rider_notes:rider||null,internal_notes:notes||null,
      follow_up_at:["confirmed","cancelled"].includes(status)?null:date?.toISOString()??null,
      updated_at:new Date().toISOString()
     }).eq("id",booking).eq("status",old.status)
+    if(edit)q=q.eq("updated_at",edit.revision)
     q=old.internal_notes===null?q.is("internal_notes",null):q.eq("internal_notes",old.internal_notes)
     const r=await q.select("id").maybeSingle()
     if(r.error||r.data?.id!==booking)throw Error("Concurrent booking change")
-    return redirect(artists)
+    return redirect(edit?artists+"/"+booking:artists)
    }
    case "save":{
     const values=Object.fromEntries(billingFields.map(k=>[k,str(fd,k)])) as Record<string,string>

@@ -1,6 +1,7 @@
 // Generated from app/(app)/portals/administration/modules/artists/[id]/page.tsx by modern/scripts/generate-original-actions.mjs. Do not edit.
 import "server-only"
 import { administrationPageAccess } from "@/lib/administration/page-access";
+import { bookingDraftDetails } from "@/lib/administration/booking-performance-time";
 import { revalidatePath } from "next/cache";
 import { notFound, redirect } from "next/navigation";
 import { getCurrentUser } from "@/lib/actions/auth";
@@ -53,7 +54,10 @@ export async function updateBooking(form: FormData) {
         throw new Error("Invalid follow-up date");
     if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id) || !["enquiry", "negotiating", "confirmed", "cancelled"].includes(status) || rider_notes.length > 5000 || internal_notes.length > 5000)
         throw new Error("Invalid booking update");
-    const { data: booking, error: readError } = await db.from("admin_artist_bookings").select("id,status,internal_notes,agency_contact_id,performance_at,fee_amount").eq("id", id).single();
+    const edit = bookingDraftDetails(form);
+    if (edit === undefined)
+        throw new Error("Invalid booking details");
+    const { data: booking, error: readError } = await db.from("admin_artist_bookings").select("id,status,internal_notes,agency_contact_id,performance_at,fee_amount,updated_at").eq("id", id).single();
     if (readError || !booking)
         notFound();
     const transitions: Record<string, string[]> = { enquiry: ["enquiry", "negotiating", "cancelled"], negotiating: ["negotiating", "confirmed", "cancelled"], confirmed: ["confirmed", "cancelled"], cancelled: ["cancelled"] };
@@ -61,19 +65,26 @@ export async function updateBooking(form: FormData) {
         throw new Error("Admin required");
     if (!transitions[booking.status]?.includes(status))
         throw new Error("Invalid booking status transition");
-    if (status === "confirmed" && booking.status !== "confirmed") {
-        if (!booking.agency_contact_id || !booking.performance_at || booking.fee_amount === null)
-            throw new Error("Complete the agency, performance date and agreed fee before confirming");
-        const { data: agency, error: agencyError } = await db.from("admin_counterparties").select("id,email").eq("id", booking.agency_contact_id).maybeSingle();
-        if (agencyError || !agency?.email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(agency.email))
-            throw new Error("A valid agency email is required before confirmation");
+    if (edit && (!["enquiry", "negotiating"].includes(booking.status) || edit.revision !== booking.updated_at))
+        throw new Error("Booking was already finalized or edited");
+    const details = edit?.values ?? booking;
+    const confirming = status === "confirmed" && booking.status !== "confirmed";
+    if (confirming && (!details.agency_contact_id || !details.performance_at || details.fee_amount === null))
+        throw new Error("Complete the agency, performance date and agreed fee before confirming");
+    if (details.agency_contact_id && (confirming || edit && details.agency_contact_id !== booking.agency_contact_id)) {
+        const { data: agency, error: agencyError } = await db.from("admin_counterparties").select("id,email,kind").eq("id", details.agency_contact_id).maybeSingle();
+        if (agencyError || agency?.id !== details.agency_contact_id || (edit && details.agency_contact_id !== booking.agency_contact_id && !["supplier", "both"].includes(agency.kind)) || confirming && (!agency.email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(agency.email)))
+            throw new Error("A valid agency is required");
     }
     const history = (booking.internal_notes ?? "").split("\n").filter(line => /^\[\d{4}-\d{2}-\d{2}T.*\] \[(email_sent|reply_received|follow_up)\] \[[0-9a-f-]{36}\] /.test(line));
     const notes = [internal_notes, ...history].filter(Boolean).join("\n");
-    const updateQuery = db.from("admin_artist_bookings").update({ status, rider_notes: rider_notes || null, internal_notes: notes || null, follow_up_at: ["confirmed", "cancelled"].includes(status) ? null : followUpDate?.toISOString() ?? null, updated_at: new Date().toISOString() }).eq("id", id).eq("status", booking.status);
+    let updateQuery = db.from("admin_artist_bookings").update({ ...edit?.values, status, rider_notes: rider_notes || null, internal_notes: notes || null, follow_up_at: ["confirmed", "cancelled"].includes(status) ? null : followUpDate?.toISOString() ?? null, updated_at: new Date().toISOString() }).eq("id", id).eq("status", booking.status);
+    if (edit)
+        updateQuery = updateQuery.eq("updated_at", edit.revision);
     const { error } = await (booking.internal_notes === null ? updateQuery.is("internal_notes", null) : updateQuery.eq("internal_notes", booking.internal_notes)).select("id").single();
     if (error)
         throw new Error("Booking update failed");
     revalidatePath(base);
-    redirect(base);
+    revalidatePath(`${base}/${id}`);
+    redirect(edit ? `${base}/${id}` : base);
 }
