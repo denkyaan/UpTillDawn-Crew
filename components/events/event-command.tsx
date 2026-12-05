@@ -6,7 +6,7 @@ import {CloseEventForm} from '@/components/events/close-event-form'
 import {ArchiveEventButton} from '@/components/events/archive-event-button'
 import {PlatformAiAssistant} from '@/components/admin/platform-ai-assistant'
 import {EventLifecyclePanel} from '@/components/events/event-lifecycle-panel'
-import {automaticEventSteps,type EventStep,type ManualConfirmation} from '@/lib/events/event-lifecycle-checklist'
+import {automaticEventSteps,closingChecklistEvidence,type EventStep,type ManualConfirmation} from '@/lib/events/event-lifecycle-checklist'
 import {requestUiLocale} from '@/lib/server-locale'
 import {AdministrationUnavailable} from '@/components/administration/administration-unavailable'
 import {completeEventReportRows,endReportCopy,mayRetryEventDossier,recordedGrossMinutes} from '@/lib/events/event-dossier-readiness'
@@ -85,6 +85,10 @@ export async function EventCommand({params,workspace='crew'}:{params:Promise<{id
  const readyCount=readiness.filter(Boolean).length
  const percent=Math.round(readyCount/readiness.length*100)
  const archived=snapshot.event.status==='archived'
+ const closing=isAdmin&&snapshot.event.ended===true?await Promise.all([
+  s.from('workplaces').select('id',{count:'exact'}).eq('event_id',id).eq('is_active',true),
+  s.from('operational_checklists').select('id,workplace_id,status',{count:'exact'}).eq('event_id',id).eq('kind','closing'),
+ ]).then(([posts,lists])=>closingChecklistEvidence(posts,lists,snapshot)):undefined
  const closed=snapshot.event.status==='closed'||archived
  let postEvent:{plannedCrew:number|null;attendedCrew:number|null;grossMinutes:number|null;hasOpenSession:boolean;incidentCount:number|null}|null=null
  if(isAdmin&&closed){
@@ -139,7 +143,7 @@ export async function EventCommand({params,workspace='crew'}:{params:Promise<{id
   </section>}
 
   {isAdmin?<EventLifecyclePanel key={id} event={snapshot.event} locale={locale} workspace={workspace}
-   automatic={automaticEventSteps(snapshot,detailData&&!detailError?details:undefined)} initial={manual?.data??{}} unavailable={Boolean(manual?.error)}/>:
+   automatic={automaticEventSteps(snapshot,detailData&&!detailError?details:undefined,closing)} initial={manual?.data??{}} unavailable={Boolean(manual?.error||!manual?.data||typeof manual.data!=='object'||Array.isArray(manual.data))}/>:
   <>
   <section className="grid gap-3 lg:grid-cols-[1.4fr_1fr]">
    <article className="rounded-2xl border p-5">

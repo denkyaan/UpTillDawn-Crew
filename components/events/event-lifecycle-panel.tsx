@@ -2,7 +2,7 @@
 
 import {useRef,useState} from 'react'
 import {createClient} from '@/lib/supabase/crew-client'
-import {eventSteps,lifecycleProgress,phases,suggestedLocalDay,type EventStep,type ManualConfirmation,type StepState} from '@/lib/events/event-lifecycle-checklist'
+import {eventSteps,lifecycleProgress,phases,suggestedLocalDay,type automaticEventSteps,type EventStep,type ManualConfirmation,type StepState} from '@/lib/events/event-lifecycle-checklist'
 import {phaseTitles,pickLifecycle,stepLabels,type LifecycleLocale} from '@/lib/events/event-lifecycle-copy'
 import type {EventCommandWorkspace} from '@/lib/events/event-command-navigation'
 import {eventLifecycleDestination} from '@/lib/events/event-lifecycle-navigation'
@@ -16,7 +16,9 @@ const ui={
  after:['Na het evenement','After the event','Après l’événement','Nach der Veranstaltung'],
  next:['Volgende stap','Next step','Prochaine étape','Nächster Schritt'],
  all:['Alle stappen zijn verwerkt.','All steps handled.','Toutes les étapes sont traitées.','Alle Schritte sind erledigt.'],
- auto:['Automatisch gecontroleerd','Checked automatically','Vérifié automatiquement','Automatisch geprüft'],
+ auto:['Automatische controle','Automatic check','Contrôle automatique','Automatische Prüfung'],
+ unknown:['Niet bevestigd','Unverified','Non confirmé','Nicht bestätigt'],
+ evidence:['Niet alle controles konden worden bevestigd. Vernieuw de pagina om opnieuw te controleren.','Not all checks could be confirmed. Refresh the page to check again.','Certains contrôles n’ont pas pu être confirmés. Actualisez la page pour réessayer.','Nicht alle Prüfungen konnten bestätigt werden. Lade die Seite für eine erneute Prüfung neu.'],
  manual:['Manuele bevestiging','Manual confirmation','Confirmation manuelle','Manuelle Bestätigung'],
  readOnly:['Alleen-lezen','Read only','Lecture seule','Schreibgeschützt'],
  open:['Open','Open','À faire','Offen'],
@@ -39,7 +41,7 @@ type Confirmations=Partial<Record<EventStep,ManualConfirmation>>
 type Rpc=(name:'upt_admin_event_lifecycle_set',args:{p_event:string;p_step:EventStep;p_state:StepState})=>PromiseLike<{data:unknown;error:unknown}>
 
 export function EventLifecyclePanel({event,locale,automatic,initial,unavailable,workspace='crew'}:{event:{id:string;status:string;startAt:string;endAt:string};
- locale:LifecycleLocale;automatic:Partial<Record<EventStep,true>>;initial:Confirmations;unavailable:boolean;workspace?:EventCommandWorkspace}){
+ locale:LifecycleLocale;automatic:ReturnType<typeof automaticEventSteps>;initial:Confirmations;unavailable:boolean;workspace?:EventCommandWorkspace}){
  const [manual,setManual]=useState(initial)
  const [pending,setPending]=useState<EventStep|null>(null)
  const [result,setResult]=useState<{step:EventStep;message:'saved'|'failure'}|null>(null)
@@ -47,7 +49,8 @@ export function EventLifecyclePanel({event,locale,automatic,initial,unavailable,
  const t=(key:keyof typeof ui)=>pickLifecycle(ui[key],locale)
  const text=(step:EventStep)=>pickLifecycle(stepLabels[step],locale)
  const viewOnly=event.status==='archived'||event.status==='cancelled'||unavailable
- const progress=lifecycleProgress(automatic,manual)
+ const progress=lifecycleProgress(automatic,manual,unavailable)
+ const unknown=progress.entries.some(x=>x.state==='unknown')
  const nextPhase=progress.next?eventSteps[progress.next].phase:null
  async function setStep(step:EventStep,state:StepState){
   if(viewOnly||busy.current||eventSteps[step].source!=='manual')return
@@ -62,10 +65,11 @@ export function EventLifecyclePanel({event,locale,automatic,initial,unavailable,
  return <section aria-labelledby="event-checklist-title" className="space-y-4 rounded-2xl border p-4 sm:p-5" data-event-lifecycle>
   <div className="flex flex-wrap justify-between gap-2">
    <h2 id="event-checklist-title" className="text-xl font-black">{t('title')}</h2>
-   <span className="font-bold">{progress.done}/{progress.total}{viewOnly?' · '+t('readOnly'):''}</span>
+   <span className="font-bold">{unknown?t('unknown'):progress.done+'/'+progress.total}{viewOnly?' · '+t('readOnly'):''}</span>
   </div>
   <p className="text-sm text-muted-foreground">{t('advisory')}</p>
   {unavailable&&<p role="alert">{t('unavailable')}</p>}
+  {progress.entries.some(x=>x.source==='automatic'&&x.state==='unknown')&&<p role="alert">{t('evidence')}</p>}
   {progress.next?<a href={'#event-step-'+progress.next} className="block rounded-xl border p-3 font-semibold">{t('next')}: {text(progress.next)}</a>:<p>{t('all')}</p>}
   {phases.map((phase,index)=>{
    const entries=progress.entries.filter(x=>x.phase===phase)
@@ -76,7 +80,7 @@ export function EventLifecyclePanel({event,locale,automatic,initial,unavailable,
     <details open={phase===nextPhase||undefined} className="rounded-xl border">
     <summary className="flex cursor-pointer flex-wrap items-center justify-between gap-2 p-3 font-semibold">
      <span>{index+1}. {pickLifecycle(phaseTitles[phase],locale)}</span>
-     <span className="text-sm">{applicable.filter(x=>x.state==='complete').length}/{applicable.length}</span>
+     <span className="text-sm">{applicable.some(x=>x.state==='unknown')?t('unknown'):applicable.filter(x=>x.state==='complete').length+'/'+applicable.length}</span>
     </summary>
     {phase==='artists'&&<p className="px-3 pb-3 text-sm text-muted-foreground">{t('perArtist')}</p>}
     <ul className="divide-y border-t">

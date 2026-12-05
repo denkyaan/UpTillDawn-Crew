@@ -28,6 +28,14 @@ try{
  const record={id:eventId,name:'Fictief evenement',status:'draft',startAt:'2035-01-01T10:00:00Z',endAt:'2035-01-01T12:00:00Z',ended:false,registrationDeadline:null,maxJoiners:null}
  const snapshot={event:record,staffing:{workplaces:0,responsibles:0,targetStaff:0,scheduledCrew:0,confirmedMembers:0,waitlist:0},briefing:{required:0,acknowledged:0},checklists:{openingTotal:0,openingCompleted:0,closingTotal:0,closingCompleted:0},inventory:{items:0,lowStock:0,missing:0,damaged:0,assets:0,consumables:0},operations:{openIncidents:0,activeSessions:0,guestlistEntries:0,guestSpots:0,guestCheckedIn:0},sales:{netCents:0,merchCents:0,tokenCents:0},readiness:{responsiblesReady:false,staffingReady:false,briefingReady:false,openingReady:false,inventoryReady:false,noOpenIncidents:true}}
  const labels={nl:'Kassategels',fr:'Tuiles de caisse',en:'Register tiles',de:'Kassenkacheln'}
+ const statuses={
+  nl:['Open','In orde','Niet bevestigd','Niet alle controles konden worden bevestigd'],
+  fr:['À faire','En ordre','Non confirmé','Certains contrôles n’ont pas pu être confirmés'],
+  en:['Open','Done','Unverified','Not all checks could be confirmed'],
+  de:['Offen','Erledigt','Nicht bestätigt','Nicht alle Prüfungen konnten bestätigt werden'],
+ }
+ const posts=[{id:'77aa86bc-306a-4f69-be21-2fcff7416421'},{id:'77aa86bc-306a-4f69-be21-2fcff7416422'}]
+
  for(const [locale,heading] of Object.entries(labels))for(const mobile of [false,true]){
   const ctx=await browser.newContext({locale,serviceWorkers:'block',viewport:{width:mobile?390:1280,height:844},isMobile:mobile,hasTouch:mobile})
   try{
@@ -48,11 +56,30 @@ try{
      catalogues++
      return r.fulfill({status:200,json:{mode:null,station:null,canConfigure:true,canArchive:true,canEdit:true,workplaces:[],stock:[],tiles:[]},headers})
     }
+    const checking=['partial-closing','unavailable-closing','complete-closing','unavailable-confirmations'].includes(stage)
+    if(checking&&key==='upt_admin_event_lifecycle_get'&&stage==='unavailable-confirmations')
+     return r.fulfill({status:503,json:{},headers:{...headers,'retry-after':'0','access-control-expose-headers':'Retry-After'}})
+    if(checking&&key==='workplaces'&&loc.searchParams.get('is_active')==='eq.true'){
+     assert.equal(loc.searchParams.get('event_id'),'eq.'+eventId)
+     return r.fulfill({status:200,json:posts,headers:{...headers,'content-range':'0-1/2','access-control-expose-headers':'Content-Range'}})
+    }
+    if(checking&&key==='operational_checklists'){
+     assert.equal(loc.searchParams.get('event_id'),'eq.'+eventId)
+     assert.equal(loc.searchParams.get('kind'),'eq.closing')
+     if(stage==='unavailable-closing')return r.fulfill({status:503,json:{},headers:{...headers,'retry-after':'0','access-control-expose-headers':'Retry-After'}})
+     return r.fulfill({status:200,json:[
+      {id:'c1',workplace_id:posts[0].id,status:'completed'},
+      {id:'c2',workplace_id:posts[stage==='partial-closing'?0:1].id,status:'completed'},
+     ],headers:{...headers,'content-range':'0-1/2','access-control-expose-headers':'Content-Range'}})
+    }
     let json=key==='upt_current_session_context'?[profile]:loc.pathname==='/auth/v1/user'?actor:
      key==='upt_is_admin'||key==='upt_can_manage_administration'?true:
      key==='upt_my_portal_assignments'?[{portal:'administration',role:'administrative_staff',approved:true,revoked_at:null}]:
      key==='upt_chat_unread_total'||key==='upt_notification_badge_count'?0:
-     key==='upt_event_command_snapshot'?snapshot:
+     key==='upt_event_command_snapshot'?(checking?{
+       ...snapshot,event:{...record,ended:true},staffing:{...snapshot.staffing,workplaces:2},
+       checklists:{...snapshot.checklists,closingTotal:2,closingCompleted:2},
+      }:snapshot):
      key==='upt_admin_event_lifecycle_get'?{}:
      key==='upt_event_readiness_details'?{missingResponsibles:[],missingBriefings:[],missingOpeningChecklists:[]}:
      key==='events'?[{id:eventId,name:record.name,status:record.status,created_by:actorId,start_at:record.startAt,end_at:record.endAt,venue:'Fictieve zaal'}]:[]
@@ -80,6 +107,38 @@ try{
     await read
     if(expectedStage==='catalogue')assert.equal(await page.locator('select[name="event"]').inputValue(),eventId)
     else await page.locator('nav a[aria-current="page"][href="/sales?tab=register&scope=template"]').waitFor()
+   }
+   const [open,done,unknown,warning]=statuses[locale]
+   for(const base of ['/events/','/portals/administration/modules/events/']){
+    const target=origin+base+eventId+'/command'
+    for(const [scenario,label] of [['partial-closing',open],['unavailable-closing',unknown],['complete-closing',done],['unavailable-confirmations',done]]){
+     stage=scenario
+     await page.goto(target,{waitUntil:'domcontentloaded'})
+     const panel=page.locator('[data-event-lifecycle]')
+     const row=panel.locator('#event-step-closingLists')
+     await row.waitFor({state:'attached'})
+     const section=panel.locator('details').filter({has:page.locator('#event-step-closingLists')})
+     if(await section.getAttribute('open')===null){
+      const summary=section.locator(':scope > summary')
+      await (mobile?summary.tap():summary.click())
+     }
+     await row.getByText(label,{exact:true}).waitFor()
+     if(scenario==='unavailable-closing'){
+      await panel.getByRole('alert').filter({hasText:warning}).waitFor()
+      assert.equal(await panel.locator(':scope > div:first-child > span').textContent(),unknown)
+     }
+     if(scenario==='unavailable-confirmations'){
+      const manual=panel.locator('#event-step-basics')
+      const details=panel.locator('details').filter({has:page.locator('#event-step-basics')})
+      if(await details.getAttribute('open')===null){
+       const summary=details.locator(':scope > summary')
+       await (mobile?summary.tap():summary.click())
+      }
+      await manual.getByText(unknown,{exact:true}).waitFor()
+      assert.equal(await manual.locator('select').count(),0)
+     }
+     assert.equal(page.url(),target)
+    }
    }
    assert.ok(layouts>0)
    assert.ok(catalogues>0)
