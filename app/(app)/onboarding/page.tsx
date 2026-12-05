@@ -1,3 +1,4 @@
+import {cache} from 'react'
 import Link from 'next/link'
 import {redirect} from 'next/navigation'
 import {getCurrentUser} from '@/lib/actions/auth'
@@ -7,6 +8,9 @@ import {completeEventOnboardingStep} from '@/lib/actions/onboarding'
 import {chooseOnboardingEvent} from '@/lib/events/onboarding-event'
 
 export const dynamic='force-dynamic'
+
+// Keep event selection stable within a server request, without sharing time across requests.
+const onboardingRequestTime=cache(() => Date.now())
 
 const stepKeys=['briefing','safety','map','workplace','responsible','inventory'] as const
 const translations={
@@ -40,7 +44,7 @@ export default async function OnboardingPage({searchParams}:{searchParams:Promis
   .select('id,name,start_at,end_at,status,onboarding_required')
   .in('id',eventIds).neq('status','archived').order('start_at')
  if(eventError)return shell(t.error)
- const selected=chooseOnboardingEvent(events??[],params.event,Date.now())
+ const selected=chooseOnboardingEvent(events??[],params.event,onboardingRequestTime())
  const result=selected?.onboarding_required
   ?await db.rpc('upt_event_onboarding_status',{p_event:selected.id})
   :null
