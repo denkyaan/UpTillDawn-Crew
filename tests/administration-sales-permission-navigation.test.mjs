@@ -22,8 +22,8 @@ test('Administration Sales renders only scoped sales and does not grant Admin co
  assert.match(report,/from\('event_members'\)\.select\('event_id'\)\.eq\('user_id',current\.id\)/)
  assert.match(report,/from\('sales_transactions'\)/)
  assert.match(report,/<p data-sales-scope="assigned"/)
- assert.match(report,/\{isAdmin&&selected&&<section[^>]*data-tour="price-lists"/)
- assert.match(report,/\{isAdmin&&selected&&<PlatformAiAssistant/)
+ assert.match(report,/\{isAdmin&&selected&&canShowSales&&<section[^>]*data-tour="price-lists"/)
+ assert.match(report,/\{isAdmin&&selected&&canShowSales&&<PlatformAiAssistant/)
  assert.doesNotMatch(report,/service.role|createAdminClient/i)
 })
 
