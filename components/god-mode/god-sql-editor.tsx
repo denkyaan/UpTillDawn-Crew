@@ -1,5 +1,5 @@
 'use client'
-import {useRef,useState,useSyncExternalStore} from 'react'
+import {useId,useRef,useState,useSyncExternalStore} from 'react'
 import {GOD_SQL_CHECKS,godSqlDiagnosticResult,type GodSqlCheck} from '@/lib/god-managed-sql'
 import { showSaveSuccess } from '@/lib/client-save-success'
 import { humanizeAppError } from '@/lib/client-error-message'
@@ -18,6 +18,14 @@ const localized={
  en:{main:'MAIN-TEST: inspect functions and automation. Production remains untouched.',production:'PRODUCTION: live database. SQL writes require your explicit confirmation; source-code rollback does not undo database changes.',approvalMain:'I reviewed this SQL and approve changing main-test.',approvalProduction:'I reviewed this SQL and approve changing the LIVE production database.',confirmation:'Type PRODUCTION to confirm this live database change',code:'PRODUCTION'},
  de:{main:'MAIN-TEST: Funktionen und Automationen prüfen. Produktion bleibt unverändert.',production:'PRODUKTION: Live-Datenbank. SQL-Schreibzugriffe erfordern deine ausdrückliche Bestätigung; ein Code-Rollback setzt Datenänderungen nicht zurück.',approvalMain:'Ich habe dieses SQL geprüft und bestätige die Änderung an main-test.',approvalProduction:'Ich habe dieses SQL geprüft und bestätige die Änderung an der LIVE-Datenbank.',confirmation:'Tippe PRODUCTION zur Bestätigung dieser Live-Änderung',code:'PRODUCTION'},
 } as const
+const editorCopy={
+ nl:{heading:'Logica, workflows en SQL',query:'SQL-opdracht',help:'Begin met alleen lezen. Controleer het resultaat en de gekozen omgeving voordat je iets wijzigt.',write:'Schrijven en structuurwijzigingen toestaan',busy:'Uitvoeren…',read:'Alleen lezen uitvoeren',apply:'Wijziging uitvoeren',failed:'Het resultaat kon niet worden opgehaald. Probeer opnieuw.',uncertain:'Het is niet zeker of de vorige wijziging uitgevoerd is. Controleer de database eerst met een leesopdracht. Herhaal de wijziging niet blind.',reviewed:'Ik heb de vorige wijziging gecontroleerd',storage:'Deze sessie kan een onbevestigde wijziging niet onthouden. Schrijven is niet gestart.',templates:['Workflowfuncties bekijken','Automatische triggers bekijken','Geplande automatiseringen bekijken','God Mode wijzigingenlog']},
+ fr:{heading:'Logique, workflows et SQL',query:'Requête SQL',help:'Commencez en lecture seule. Vérifiez le résultat et l’environnement sélectionné avant toute modification.',write:'Autoriser les écritures et les changements de structure',busy:'Exécution…',read:'Exécuter en lecture seule',apply:'Exécuter la modification',failed:'Le résultat n’a pas pu être récupéré. Réessayez.',uncertain:'La modification précédente a peut-être été appliquée. Vérifiez d’abord la base en lecture seule. Ne relancez pas la modification à l’aveugle.',reviewed:'J’ai vérifié la modification précédente',storage:'Cette session ne peut pas mémoriser une modification non confirmée. Aucune écriture lancée.',templates:['Voir les fonctions de workflow','Voir les déclencheurs automatiques','Voir les automatisations planifiées','Journal des modifications God Mode']},
+ en:{heading:'Logic, workflows and SQL',query:'SQL statement',help:'Start with a read-only query. Check the result and selected environment before making changes.',write:'Allow writes and schema changes',busy:'Running…',read:'Run read-only query',apply:'Apply change',failed:'The result could not be retrieved. Try again.',uncertain:'The previous change may have been applied. Check the database using a read-only query first. Do not retry the change blindly.',reviewed:'I checked the previous change',storage:'This session cannot remember an unconfirmed change. No write was started.',templates:['View workflow functions','View automatic triggers','View scheduled automations','God Mode change log']},
+ de:{heading:'Logik, Workflows und SQL',query:'SQL-Anweisung',help:'Beginne mit einer Leseabfrage. Prüfe das Ergebnis und die gewählte Umgebung, bevor du Änderungen vornimmst.',write:'Schreibzugriffe und Schemaänderungen zulassen',busy:'Wird ausgeführt…',read:'Leseabfrage ausführen',apply:'Änderung ausführen',failed:'Das Ergebnis konnte nicht abgerufen werden. Versuche es erneut.',uncertain:'Die vorherige Änderung wurde möglicherweise ausgeführt. Prüfe zuerst die Datenbank mit einer Leseabfrage. Wiederhole die Änderung nicht ungeprüft.',reviewed:'Ich habe die vorherige Änderung geprüft',storage:'Diese Sitzung kann keine unbestätigte Änderung speichern. Es wurde nichts ausgeführt.',templates:['Workflow-Funktionen anzeigen','Automatische Trigger anzeigen','Geplante Automationen anzeigen','God-Mode-Änderungsprotokoll']},
+} as const
+const writeMarkerEvent='uptilldawn:god-sql-write-marker'
+
 const diagnosticsCopy={
  nl:{heading:'Databasecontroles zonder sleutel',help:'Controleert alleen de database van dit portaal. Leest geen gegevens uit tabellen en wijzigt niets.',connection:'Verbinding controleren',schema:'Tabellen controleren',migrations:'Migraties bekijken',connected:'Verbinding bevestigd.',yes:'Aanwezig',no:'Ontbreekt',empty:'Geen migratieversies gevonden.',failed:'De controle is niet beschikbaar. Probeer opnieuw.'},
  fr:{heading:'Contrôles sans jeton',help:'Vérifie uniquement la base de ce portail, sans lire les données des tables ni rien modifier.',connection:'Vérifier la connexion',schema:'Vérifier les tables',migrations:'Voir les migrations',connected:'Connexion confirmée.',yes:'Présente',no:'Manquante',empty:'Aucune version de migration trouvée.',failed:'Contrôle indisponible. Réessayez.'},
@@ -63,6 +71,16 @@ export function GodSqlEditor({environment='main'}:{environment?:'main'|'producti
     ()=>'nl' as SupportedUiLocale,
   )
   const t=localized[locale]
+  const ui=editorCopy[locale]
+  const queryId=useId()
+  const helpId=useId()
+  const inFlight=useRef(false)
+  const marker='uptilldawn:god-sql-write-pending:'+environment
+  const pendingWrite=useSyncExternalStore(
+    notify=>{window.addEventListener(writeMarkerEvent,notify);return()=>window.removeEventListener(writeMarkerEvent,notify)},
+    ()=>{try{return sessionStorage.getItem(marker)==='1'}catch{return false}},
+    ()=>false,
+  )
   const inProduction=environment==='production'
   const [sql,setSql]=useState(templates[0].sql)
   const [write,setWrite]=useState(false)
@@ -70,17 +88,52 @@ export function GodSqlEditor({environment='main'}:{environment?:'main'|'producti
   const [productionConfirmation,setProductionConfirmation]=useState('')
   const [busy,setBusy]=useState(false)
   const [result,setResult]=useState('')
-  async function run(){
-    if(busy)return
-    setBusy(true);setResult('')
-    try{
-      const response=await fetch('/api/god/sql',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'query',query:sql,write,environment,...(write&&inProduction?{productionConfirmation}:{})})})
-      const data=await response.json()
-      if(!response.ok)throw new Error(humanizeAppError(data.error))
-      setResult(JSON.stringify(data.data,null,2));setConfirmed(false);setProductionConfirmation('')
-      if(write)showSaveSuccess()
-    }catch(error){setResult(humanizeAppError(error))}
-    finally{setBusy(false)}
+  const [failure,setFailure]=useState('')
+  function clearConfirmation(){setConfirmed(false);setProductionConfirmation('')}
+  function setMarker(pending:boolean){
+    if(pending)sessionStorage.setItem(marker,'1')
+    else sessionStorage.removeItem(marker)
+    window.dispatchEvent(new Event(writeMarkerEvent))
   }
-  return <section className="space-y-4"><h2 className="text-xl font-black">Logica, workflows & SQL</h2><p className="text-sm text-muted-foreground">{inProduction?t.production:t.main}</p><ManagedDatabaseChecks key={environment} locale={locale} environment={environment}/><div className="flex flex-wrap gap-2">{templates.map(t=><button key={t.name} onClick={()=>{setSql(t.sql);setConfirmed(false)}} className="rounded-xl border px-3 py-2 text-sm">{t.name}</button>)}</div><textarea aria-label="SQL-programmering" rows={22} value={sql} spellCheck={false} onChange={e=>{setSql(e.target.value);setConfirmed(false)}} className="w-full rounded-xl border bg-background p-3 font-mono text-sm"/><label className="flex items-center gap-2"><input type="checkbox" checked={write} onChange={e=>{setWrite(e.target.checked);setConfirmed(false);setProductionConfirmation('')}}/> Schrijven en structuurwijzigingen toestaan</label>{write&&<label className="flex items-start gap-2 rounded-xl border border-amber-500/50 p-3 text-sm"><input type="checkbox" checked={confirmed} onChange={e=>setConfirmed(e.target.checked)}/> {inProduction?t.approvalProduction:t.approvalMain}</label>}{write&&inProduction&&<label className="grid gap-1 rounded-xl border border-red-500/50 p-3 text-sm"><span>{t.confirmation}</span><input aria-label={t.confirmation} value={productionConfirmation} onChange={e=>setProductionConfirmation(e.target.value)} placeholder={t.code} className="rounded-lg border bg-background p-2 font-mono"/></label>}<button disabled={busy||!sql.trim()||(write&&!confirmed)||(write&&inProduction&&productionConfirmation!=='PRODUCTION')} onClick={()=>void run()} className="rounded-xl bg-violet-600 px-5 py-3 font-bold text-white disabled:opacity-50">{busy?'UITVOEREN…':write?'WIJZIGING UITVOEREN':'ALLEEN LEZEN UITVOEREN'}</button>{result&&<pre role="status" className="max-h-[60vh] overflow-auto rounded-xl border p-3 text-xs">{result}</pre>}</section>
+  async function run(){
+    if(inFlight.current||!sql.trim()||(write&&!confirmed)||(write&&inProduction&&productionConfirmation!=='PRODUCTION'))return
+    if(write){
+      try{
+        if(sessionStorage.getItem(marker)==='1')return
+        setMarker(true)
+      }catch{clearConfirmation();setFailure(ui.storage);return}
+    }
+    inFlight.current=true
+    setBusy(true);setResult('');setFailure('');clearConfirmation()
+    try{
+      const response=await fetch('/api/god/sql',{method:'POST',headers:{'Content-Type':'application/json'},
+        signal:AbortSignal.timeout(35_000),body:JSON.stringify({action:'query',query:sql,write,environment,...(write&&inProduction?{productionConfirmation}:{})})})
+      // These statuses are issued by the app before the SQL provider is called.
+      if(write&&[401,403,428].includes(response.status))setMarker(false)
+      const data=await response.json()
+      if(!response.ok){setFailure(typeof data?.error==='string'?humanizeAppError(data.error):ui.failed);return}
+      if(data?.environment!==environment||!Object.hasOwn(data,'data'))throw Error('unconfirmed SQL result')
+      if(write)setMarker(false)
+      setResult(JSON.stringify(data.data,null,2))
+      if(write)showSaveSuccess()
+    }catch{setFailure(ui.failed)}
+    finally{inFlight.current=false;setBusy(false)}
+  }
+  return <section className="space-y-4">
+    <h2 className="text-xl font-black">{ui.heading}</h2>
+    <p className="text-sm text-muted-foreground">{inProduction?t.production:t.main}</p>
+    <ManagedDatabaseChecks key={environment} locale={locale} environment={environment}/>
+    <div className="flex flex-wrap gap-2">{templates.map((template,index)=><button type="button" disabled={busy} key={template.name} onClick={()=>{setSql(template.sql);clearConfirmation()}} className="rounded-xl border px-3 py-2 text-sm">{ui.templates[index]}</button>)}</div>
+    <div className="grid gap-1">
+      <label htmlFor={queryId}>{ui.query}</label><span id={helpId} className="text-sm text-muted-foreground">{ui.help}</span>
+      <textarea id={queryId} aria-describedby={helpId} disabled={busy} rows={22} value={sql} spellCheck={false} onChange={e=>{setSql(e.target.value);clearConfirmation()}} className="w-full rounded-xl border bg-background p-3 font-mono text-sm"/>
+    </div>
+    <label className="flex items-center gap-2"><input type="checkbox" disabled={busy||(pendingWrite&&!write)} checked={write} onChange={e=>{setWrite(e.target.checked);clearConfirmation()}}/> {ui.write}</label>
+    {write&&<label className="flex items-start gap-2 rounded-xl border border-amber-500/50 p-3 text-sm"><input type="checkbox" disabled={busy||pendingWrite} checked={confirmed} onChange={e=>{setConfirmed(e.target.checked);setProductionConfirmation('')}}/> {inProduction?t.approvalProduction:t.approvalMain}</label>}
+    {write&&inProduction&&<label className="grid gap-1 rounded-xl border border-red-500/50 p-3 text-sm"><span>{t.confirmation}</span><input disabled={busy||pendingWrite} aria-label={t.confirmation} value={productionConfirmation} onChange={e=>setProductionConfirmation(e.target.value)} placeholder={t.code} className="rounded-lg border bg-background p-2 font-mono"/></label>}
+    {pendingWrite&&!busy&&<div className="space-y-2 rounded-xl border p-3"><p role="alert">{ui.uncertain}</p><button type="button" className="rounded-lg border px-3 py-2" onClick={()=>{try{setMarker(false);clearConfirmation();setWrite(false);setFailure('')}catch{setFailure(ui.storage)}}}>{ui.reviewed}</button></div>}
+    <button type="button" disabled={busy||!sql.trim()||(write&&(!confirmed||pendingWrite))||(write&&inProduction&&productionConfirmation!=='PRODUCTION')} onClick={()=>void run()} className="rounded-xl bg-violet-600 px-5 py-3 font-bold text-white disabled:opacity-50">{busy?ui.busy:write?ui.apply:ui.read}</button>
+    {failure&&<p role="alert">{failure}</p>}
+    {result&&<pre role="status" className="max-h-[60vh] overflow-auto rounded-xl border p-3 text-xs">{result}</pre>}
+  </section>
 }

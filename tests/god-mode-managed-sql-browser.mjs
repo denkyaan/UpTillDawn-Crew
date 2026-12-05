@@ -9,7 +9,7 @@ const {outputFiles}=await build({
  stdin:{contents:`
   import {createRoot} from 'react-dom/client'
   import {GodSqlEditor} from './components/god-mode/god-sql-editor'
-  createRoot(document.querySelector('main')).render(<GodSqlEditor environment="main"/>)
+  createRoot(document.querySelector('main')).render(<GodSqlEditor environment={new URLSearchParams(location.search).get('environment')==='production'?'production':'main'}/>)
  `,loader:'tsx',sourcefile:'managed-sql-browser.tsx',resolveDir:process.cwd()},
  bundle:true,jsx:'automatic',write:false,outfile:'fixture.js',
  define:{'process.env.NODE_ENV':'"development"'},
@@ -18,11 +18,25 @@ const {outputFiles}=await build({
  }}],
 })
 const bundle=outputFiles[0].contents
-let calls=[],fail=true
+let calls=[],posts=[],fail=true,writeResult='unconfirmed'
 const server=createServer((req,res)=>{
  if(req.url==='/fixture.js'){res.setHeader('content-type','text/javascript');return res.end(bundle)}
  const url=new URL(req.url,'http://127.0.0.1')
  if(url.pathname==='/api/god/sql'){
+  if(req.method==='POST'){
+   let body=''
+   req.on('data',chunk=>{body+=chunk})
+   return req.on('end',()=>{
+    const parsed=JSON.parse(body)
+    posts.push(parsed)
+    res.setHeader('content-type','application/json')
+    if(parsed.write&&writeResult==='timeout')return
+    if(parsed.write&&writeResult==='unconfirmed'){
+     res.statusCode=502;return res.end('{}')
+    }
+    res.end(JSON.stringify({environment:parsed.environment,data:[{fixture:1}]}))
+   })
+  }
   const action=url.searchParams.get('diagnostic')
   calls.push([req.method,action,url.searchParams.get('environment'),url.searchParams.size])
   res.setHeader('content-type','application/json')
@@ -45,6 +59,12 @@ const words={
  en:['Check connection','Check tables','View migrations','The check is unavailable','Connection verified','Missing'],
  de:['Verbindung prüfen','Tabellen prüfen','Migrationen ansehen','Die Prüfung ist nicht verfügbar','Verbindung bestätigt','Fehlt'],
 }
+const editors={
+ nl:['SQL-opdracht','Schrijven en structuurwijzigingen toestaan','Alleen lezen uitvoeren','Wijziging uitvoeren','Ik heb de vorige wijziging gecontroleerd'],
+ fr:['Requête SQL','Autoriser les écritures et les changements de structure','Exécuter en lecture seule','Exécuter la modification','J’ai vérifié la modification précédente'],
+ en:['SQL statement','Allow writes and schema changes','Run read-only query','Apply change','I checked the previous change'],
+ de:['SQL-Anweisung','Schreibzugriffe und Schemaänderungen zulassen','Leseabfrage ausführen','Änderung ausführen','Ich habe die vorherige Änderung geprüft'],
+}
 let browser
 try{
  browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||undefined,args:['--no-sandbox']})
@@ -63,7 +83,68 @@ try{
   await button(checks[2])
   await page.getByText('20261205140000',{exact:true}).waitFor()
   assert.deepEqual(calls,['connection','connection','schema','migrations'].map(check=>['GET',check,'main',2]))
+  const [query,write,read,apply,reviewed]=editors[locale]
+  const editor=page.getByRole('textbox',{name:query,exact:true})
+  const help=await editor.getAttribute('aria-describedby')
+  assert.ok(help&&(await page.locator('[id="'+help+'"]').textContent())?.trim())
+  posts=[];writeResult='unconfirmed'
+  await editor.fill('select 1 as fixture')
+  await page.getByRole('checkbox',{name:write,exact:true}).check()
+  const confirm=page.getByRole('checkbox').nth(1)
+  await confirm.check()
+  await button(apply)
+  await page.getByRole('button',{name:reviewed,exact:true}).waitFor()
+  assert.equal(await confirm.isChecked(),false)
+  assert.equal(await page.getByRole('button',{name:apply,exact:true}).isEnabled(),false)
+  assert.deepEqual(posts,[{action:'query',query:'select 1 as fixture',write:true,environment:'main'}])
+  await page.reload()
+  await page.getByRole('button',{name:reviewed,exact:true}).waitFor()
+  assert.equal(await page.getByRole('checkbox',{name:write,exact:true}).isEnabled(),false)
+  await editor.fill('select 1 as fixture')
+  await button(read)
+  await page.locator('pre').filter({hasText:'"fixture": 1'}).waitFor()
+  assert.equal(posts.at(-1).write,false)
+  await button(reviewed)
+  assert.equal(await page.getByRole('checkbox',{name:write,exact:true}).isEnabled(),true)
+  assert.equal(posts.length,2,'no automatic replay or approval request')
   await page.close()
   console.log('PASS tokenless database checks and retry',locale,mobile?'mobile':'desktop')
  }
+ const timeoutPage=await browser.newPage()
+ await timeoutPage.addInitScript(()=>{
+  const timeout=AbortSignal.timeout.bind(AbortSignal)
+  AbortSignal.timeout=ms=>timeout(ms===35000?240:ms)
+ })
+ await timeoutPage.goto('http://127.0.0.1:'+server.address().port+'/?locale=en')
+ posts=[];writeResult='timeout'
+ await timeoutPage.getByRole('checkbox',{name:'Allow writes and schema changes',exact:true}).check()
+ await timeoutPage.getByRole('checkbox').nth(1).check()
+ await timeoutPage.getByRole('button',{name:'Apply change',exact:true}).click()
+ await timeoutPage.getByRole('button',{name:'I checked the previous change',exact:true}).waitFor()
+ assert.equal(posts.length,1)
+ await timeoutPage.close()
+ console.log('PASS an actual browser timeout releases the controls without repeating the request')
+ const page=await browser.newPage()
+ await page.goto('http://127.0.0.1:'+server.address().port+'/?locale=en&environment=production')
+ const editor=page.getByRole('textbox',{name:'SQL statement',exact:true})
+ const approval=page.getByRole('checkbox').nth(1)
+ const code=page.getByRole('textbox',{name:'Type PRODUCTION to confirm this live database change'})
+ const apply=page.getByRole('button',{name:'Apply change',exact:true})
+ posts=[];writeResult='confirmed'
+ await page.getByRole('checkbox',{name:'Allow writes and schema changes',exact:true}).check()
+ await approval.check()
+ await code.fill('PRODUCTION')
+ await editor.fill('select 2 as fixture')
+ assert.equal(await approval.isChecked(),false)
+ assert.equal(await code.inputValue(),'')
+ assert.equal(await apply.isEnabled(),false)
+ await approval.check()
+ assert.equal(await apply.isEnabled(),false)
+ await code.fill('PRODUCTION');await apply.click()
+ await page.locator('pre').filter({hasText:'"fixture": 1'}).waitFor()
+ assert.deepEqual(posts,[{action:'query',query:'select 2 as fixture',write:true,environment:'production',productionConfirmation:'PRODUCTION'}])
+ assert.equal(await approval.isChecked(),false)
+ assert.equal(await code.inputValue(),'')
+ console.log('PASS production confirmation reset and successful mock write without replay')
+ await page.close()
 }finally{await browser?.close();await new Promise(r=>server.close(r))}

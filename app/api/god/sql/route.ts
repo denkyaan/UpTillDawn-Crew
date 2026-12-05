@@ -11,11 +11,14 @@ async function queryDatabase(credential:string,query:string,readOnly:boolean,tar
   method:'POST',headers:{Authorization:`Bearer ${credential}`,'Content-Type':'application/json'},
   body:JSON.stringify({query,read_only:readOnly}),cache:'no-store',redirect:'manual',signal:AbortSignal.timeout(30000),
  })
- const data=await response.json().catch(()=>null)
- if(!response.ok)throw new StudioError(response.status===401||response.status===403
-  ?'De Supabase-beheersleutel heeft geen databasebevoegdheid in deze omgeving.'
-  :`SQL mislukt: ${String(data?.message||data?.error||response.status).slice(0,1200)}`,400)
- return data as unknown
+ if(!response.ok){
+  const data=await response.json().catch(()=>null)
+  throw new StudioError(response.status===401||response.status===403
+   ?'De Supabase-beheersleutel heeft geen databasebevoegdheid in deze omgeving.'
+   :`SQL mislukt: ${String(data?.message||data?.error||response.status).slice(0,1200)}`,400)
+ }
+ try{return await response.json() as unknown}
+ catch{throw new StudioError('SQL-resultaat kon niet worden bevestigd.',502)}
 }
 export async function GET(request:Request){
  try{

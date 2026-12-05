@@ -6,7 +6,7 @@ import {build} from 'esbuild'
 
 test('Next Maker source and SQL metadata use local read-only access without extending writes',async()=>{
  const {outputFiles}=await build({
-  stdin:{contents:"export {GET,POST} from './app/api/god/source/route';export {GET as SQL} from './app/api/god/sql/route'",sourcefile:'maker-next-test.ts',resolveDir:process.cwd()},
+  stdin:{contents:"export {GET,POST} from './app/api/god/source/route';export {GET as SQL,POST as SQLPOST} from './app/api/god/sql/route'",sourcefile:'maker-next-test.ts',resolveDir:process.cwd()},
   bundle:true,platform:'node',format:'esm',write:false,
   plugins:[{name:'mock-signed-edges',setup(builder){
    const mocks=new Map([
@@ -19,7 +19,7 @@ test('Next Maker source and SQL metadata use local read-only access without exte
    builder.onResolve({filter:/^@\//},async args=>builder.resolve(resolve(process.cwd(),args.path.slice(2)),{kind:args.kind,resolveDir:process.cwd()}))
   }}],
  })
- const {GET,POST,SQL}=await import('data:text/javascript;base64,'+Buffer.from(outputFiles[0].contents).toString('base64'))
+ const {GET,POST,SQL,SQLPOST}=await import('data:text/javascript;base64,'+Buffer.from(outputFiles[0].contents).toString('base64'))
  const original=globalThis.fetch
  const previousUrl=process.env.NEXT_PUBLIC_SUPABASE_URL
  const sha='a'.repeat(40)
@@ -85,6 +85,21 @@ test('Next Maker source and SQL metadata use local read-only access without exte
   assert.equal(names.at(-1),'upt_god_sql_diagnostics')
   assert.ok(!names.includes('upt_god_database_secret'))
   assert.deepEqual(requests,[])
+  const priorRpc=globalThis.__makerRpc
+  globalThis.__makerRpc=async(name,body)=>name==='upt_god_database_secret'
+   ?{data:'test-fixture-management-token',error:null}:priorRpc(name,body)
+  const query=()=>SQLPOST(new Request('https://crew.uptilldawn.workers.dev/api/god/sql',{
+   method:'POST',body:JSON.stringify({action:'query',query:'select null',write:false,environment:'production'}),
+  }))
+  let valid=false
+  globalThis.fetch=async(url,options)=>{
+   assert.equal(url,'https://api.supabase.com/v1/projects/eakoavcieossazqzplke/database/query')
+   assert.equal(JSON.parse(options.body).read_only,true)
+   return valid?Response.json(null):new Response('<html>gateway</html>',{status:200})
+  }
+  assert.equal((await query()).status,502)
+  valid=true
+  assert.deepEqual(await (await query()).json(),{environment:'production',data:null})
  }finally{
   globalThis.fetch=original
   delete globalThis.__makerBindings
