@@ -65,7 +65,7 @@ try{
   /CREATE OR REPLACE FUNCTION public\.upt_confirm_workplace_transition[\s\S]+?\$function\$\s*;/))
  for(const name of ['20261204194000_admin_register_catalog','20261204214500_admin_paper_token_tariffs',
   '20261205185000_dormant_own_register_receipts','20261205192000_private_own_register_settlement',
-  '20261205195500_private_own_register_report'])await db.exec(await migration(name))
+  '20261205195500_private_own_register_report','20261205232000_admin_own_register_report_read'])await db.exec(await migration(name))
  const preflight=await readFile(new URL('./production-preflight-readonly.sql',import.meta.url),'utf8')
  const proof=extract(preflight,/SELECT 'own_register_receipt_foundation_is_private'[\s\S]+?(?=\s+UNION ALL)/)
  const measure=()=>single(`with installed_release_migrations as (select version from supabase_migrations.schema_migrations),
@@ -304,7 +304,33 @@ try{
  await verify(rollup('shift',event,ownMerch,session),{code:'42501'})
  await localActor(manager)
  assert.deepEqual(await rollup('event'),totals,'new shifts never reset historical event totals')
+ const adminAdapter=(evt=event,desk=null)=>single('select public.upt_own_register_admin_report($1,$2) value',[evt,desk])
+ const adminProof=extract(preflight,/SELECT 'own_register_admin_report_is_signed_read_only'[\s\S]+?(?=\s+UNION ALL)/)
+ const measureAdapter=()=>single(`with installed_release_migrations as (select version from supabase_migrations.schema_migrations),
+ checks(name,required,value) as (${adminProof}) select value from checks`)
+ assert.equal(await measureAdapter(),false)
+ await q("insert into supabase_migrations.schema_migrations values ('20261205232000','admin_own_register_report_read')")
+ assert.equal(await measureAdapter(),true)
+ for(const role of ['anon','service_role']){
+  await db.exec('set role '+role)
+  await verify(adminAdapter(),{code:'42501'})
+  await db.exec('reset role')
+ }
+ await localActor(assignedAdmin)
+ await db.exec('set role authenticated')
+ assert.deepEqual(await adminAdapter(),{status:'confirmed',report:totals})
+ assert.deepEqual(await adminAdapter(event,ownBar),{status:'confirmed',report:barReport})
+ await verify(adminAdapter(event,otherDesk),{code:'42501'})
+ await verify(adminAdapter(otherEvent),{code:'42501'})
  await localActor(staff)
+ await verify(adminAdapter(),{code:'42501'})
+ await localActor(manager)
+ assert.deepEqual(await adminAdapter(otherEvent),{status:'not_active'})
+ await db.exec('begin read only')
+ assert.deepEqual(await adminAdapter(),{status:'confirmed',report:totals})
+ await db.exec('commit;reset role')
+ await localActor(staff)
+ console.log('Signed own-register report adapter: administrator and scoped Office only; inactive, confirmed and denied responses differ.')
  console.log('Private dormant register reporting: exact event/workplace/current shift, booked cash separate from vouchers, read-only snapshot, no new grants.')
  assert.deepEqual(await lookup('merch',ownMerch,session,uuid(52)),rounded)
  await verify(book('merch',ownMerch,uuid(52),1240,[{tileId:shirtTile,quantity:1}]),{code:'42501'})

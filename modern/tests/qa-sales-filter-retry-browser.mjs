@@ -35,6 +35,14 @@ const words={
  fr:['Ce poste n’est pas disponible pour cet événement.','Impossible de charger les postes pour le moment.','Réessayer','Ouvrir l’événement entier','Impossible de charger toutes les ventes. Aucun total n’est affiché.','Aucune vente n’a encore été enregistrée dans cette vue.','Saisir une liste de prix','Indiquez un produit et un prix par ligne, par exemple Cola : 3,00 €.','Fichier de liste de prix','Choisissez une photo, un PDF, un fichier Office, un CSV ou un fichier texte.'],
  de:['Dieser Arbeitsplatz ist für die Veranstaltung nicht verfügbar.','Arbeitsplätze konnten vorübergehend nicht geladen werden.','Erneut versuchen','Gesamte Veranstaltung öffnen','Verkäufe konnten nicht vollständig geladen werden. Es wird keine Summe angezeigt.','Für diese Ansicht wurden noch keine Verkäufe erfasst.','Preisliste eingeben','Gib pro Zeile ein Produkt mit Preis ein, zum Beispiel Cola: 3,00 €.','Preislistendatei','Wähle ein Foto, eine PDF-, Office-, CSV- oder Textdatei.'],
 }
+const reportCopy={
+ nl:['Open eigen kassarapport','De eigen kassa is hier niet actief.','Rapport niet bevestigd.','Nog in omloop'],
+ en:['Open own register report','The own register is not active here.','Report not confirmed.','Still outstanding'],
+ fr:['Ouvrir le rapport de la caisse interne','La caisse interne n’est pas active ici.','Rapport non confirmé.','Encore en circulation'],
+ de:['Internen Kassenbericht öffnen','Die interne Kasse ist hier nicht aktiv.','Bericht nicht bestätigt.','Noch im Umlauf'],
+}
+const values=(receiptCount,originalCashSalesCents,bookedCashCents,issuedHalfUnits,redeemedHalfUnits)=>
+ ({receiptCount,originalCashSalesCents,bookedCashCents,issuedHalfUnits,redeemedHalfUnits})
 let browser
 try{
  browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||undefined,args:['--no-sandbox']})
@@ -47,7 +55,7 @@ try{
     await ctx.addCookies([{name:'sb-127-auth-token',value:'base64-'+encode(session),url:origin},
      {name:'uptilldawn-language',value:locale,url:origin},{name:'uptilldawn-language-source',value:'account',url:origin}])
     await ctx.routeWebSocket('**/*',ws=>ws.close())
-    let outage='',salesReads=[],documentReads=0,writes=[]
+    let outage='',salesReads=[],documentReads=0,writes=[],registerReads=[],reportMode='inactive'
     const headers={'access-control-allow-origin':origin,'access-control-allow-headers':'*','access-control-allow-methods':'GET,POST,HEAD,OPTIONS',
       'access-control-expose-headers':'Content-Range, Retry-After','retry-after':'0'}
     await ctx.route('**/*',async r=>{
@@ -56,6 +64,20 @@ try{
      if(url.origin!==database)return r.fulfill({status:404,body:'{}'})
      if(method==='OPTIONS')return r.fulfill({status:204,headers})
      if((method==='POST'||method==='PATCH'||method==='DELETE')&&!url.pathname.includes('/rpc/'))writes.push(key)
+     if(key==='upt_own_register_admin_report'){
+      const input=r.request().postDataJSON()
+      registerReads.push(input)
+      assert.equal(input.p_event,eventId)
+      assert.ok(input.p_workplace===null||input.p_workplace===workplace)
+      if(reportMode==='inactive')return r.fulfill({status:200,json:{status:'not_active'},headers})
+      const scoped=input.p_workplace!==null,empty=values(0,0,0,0,0),merch=values(1,1238,1240,0,0)
+      const report={source:'own-register-receipts',scope:scoped?'workplace':'event',
+       eventId:reportMode==='wrong-event'?archived:eventId,workplaceId:input.p_workplace,workSessionId:null,
+       ...(scoped?merch:values(3,2238,2240,10,8)),outstandingHalfUnits:scoped?null:2,
+       stations:{tokens:scoped?empty:values(1,1000,1000,10,0),bar:scoped?empty:values(1,0,0,0,8),merch},
+      }
+      return r.fulfill({status:200,json:{status:'confirmed',report},headers})
+     }
      const body=key==='upt_current_session_context'?[profile]:url.pathname==='/auth/v1/user'?actor:
       ['upt_is_admin','upt_is_approved','upt_can_manage_administration'].includes(key)?true:
       key==='upt_my_portal_assignments'?authz:key==='event_members'?[{event_id:eventId}]:
@@ -111,11 +133,33 @@ try{
       const describedBy=await field.getAttribute('aria-describedby')
       assert.equal(await page.locator('#'+describedBy).innerText(),hint)
      }
+     const panel=page.locator('[data-own-register-report]')
+     const [reportLink,inactive,unconfirmed,outstanding]=reportCopy[locale]
+     registerReads=[];reportMode='inactive'
+     await go(scoped)
+     await panel.getByRole('link',{name:reportLink,exact:true}).waitFor()
+     assert.equal(registerReads.length,0)
+     await click(panel.getByRole('link',{name:reportLink,exact:true}))
+     await panel.getByText(inactive,{exact:true}).waitFor()
+     assert.deepEqual(registerReads.at(-1),{p_event:eventId,p_workplace:workplace})
+     assert.equal(await panel.locator('dd').count(),0)
+     reportMode='confirmed'
+     await go(base+'&registerReport=1')
+     await panel.getByText(outstanding,{exact:true}).waitFor()
+     assert.deepEqual(registerReads.at(-1),{p_event:eventId,p_workplace:null})
+     const count=registerReads.length
+     await go(blocked+'&registerReport=1')
+     await page.getByText(badScope,{exact:false}).waitFor()
+     assert.equal(registerReads.length,count)
+     reportMode='wrong-event'
+     await go(scoped+'&registerReport=1')
+     await panel.getByRole('alert').getByText(unconfirmed,{exact:true}).waitFor()
+     assert.equal(await panel.locator('dd').count(),0)
      assert.deepEqual(writes,[])
      checked++
     }
    }finally{await ctx.close()}
   }
  }
- console.log(`Sales explicit scope, exact retry, true empty and linked input help: ${checked}/16 passed.`)
+ console.log(`Sales explicit scope, exact retry, linked help and own register report: ${checked}/16 passed.`)
 }finally{await browser?.close();await new Promise(r=>server.close(r))}

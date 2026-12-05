@@ -16,6 +16,8 @@ import {externalServicesReadiness} from '@/lib/administration/external-services-
 import {integrationServicesForWorkspace} from '@/lib/administration/integration-placement'
 import {ExternalServicesReadiness} from '@/components/admin/external-services-readiness'
 import {createPriceListDocument,createPriceListTextEntry,archiveEventDocument} from '@/lib/actions/uptilldawn'
+import {OwnRegisterTotals} from '@/components/sales/own-register-totals'
+import {parseOwnRegisterAdminReport} from '@/lib/sales/own-register-admin-report'
 import {MAX_REVENUE_TRANSACTIONS,revenueCoverageComplete,summarizeSalesRevenue,type SalesRevenueRow} from '@/lib/sales/revenue-summary'
 
 const salesEventId=/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i
@@ -55,7 +57,7 @@ async function openSalesView(view:SalesView){
 export async function SalesReport({
   searchParams,view,
 }:{
-  searchParams:Promise<{event?:string;workplace?:string;tab?:string;scope?:string}>
+  searchParams:Promise<{event?:string;workplace?:string;tab?:string;scope?:string;registerReport?:string}>
   view:SalesView
 }){
   const access=await openSalesView(view)
@@ -288,6 +290,14 @@ export async function SalesReport({
   const salesRetryHref=selected&&requestedWorkplace
     ?selectedEventHref+'&'+new URLSearchParams({workplace:requestedWorkplace}).toString():selectedEventHref
   const canShowSales=Boolean(selected&&!eventLoadError&&!workplaceLoadError&&!workplaceUnavailable)
+  const openOwnReport=params.registerReport==='1'
+  const ownReportHref=salesRetryHref+'&registerReport=1#own-register-report'
+  const reportRpc=s.rpc as unknown as (name:'upt_own_register_admin_report',args:{p_event:string;p_workplace:string|null})=>PromiseLike<{data:unknown;error:unknown}>
+  const report=openOwnReport&&selected&&canOpenCatalogue&&canShowSales
+    ?await reportRpc.call(s,'upt_own_register_admin_report',{p_event:selected.id,p_workplace:selectedWorkplaceId})
+    :null
+  const ownReport=report&&!report.error&&selected?parseOwnRegisterAdminReport(report.data,selected.id,selectedWorkplaceId):null
+
 
   return <main className="mx-auto max-w-7xl space-y-6 p-4 pb-28 md:p-8">
     {salesTabs}
@@ -313,6 +323,9 @@ export async function SalesReport({
       {workplaceLoadError&&<p role="alert">{salesCopy.scopeRetry} {(!workplaceRequested||requestedWorkplace)&&<a className="underline" href={salesRetryHref}>{salesCopy.retry}</a>}</p>}
       {workplaceUnavailable&&<p role="alert">{salesCopy.scopeUnavailable} <a className="underline" href={selectedEventHref}>{salesCopy.eventTotals}</a></p>}
     </header>
+
+    {selected&&canOpenCatalogue&&canShowSales&&<OwnRegisterTotals locale={locale} open={openOwnReport}
+      status={ownReport} workplace={selectedWorkplaceId!==null} retryHref={ownReportHref} closeHref={salesRetryHref}/>}
 
     {integrationAccess.ok&&<ExternalServicesReadiness locale={locale} services={integrationServicesForWorkspace('sales',externalServicesReadiness(process.env))}/>}
     {isAdmin&&selected&&canShowSales&&<PlatformAiAssistant eventId={selected.id} contextKey="sales" contextLabel={'Sales · '+selected.name}/>}

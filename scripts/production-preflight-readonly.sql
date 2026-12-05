@@ -32,7 +32,8 @@ WITH release_migrations(version,name) AS (
     ('20261205140000','owner_bound_god_sql_diagnostics'),
     ('20261205185000','dormant_own_register_receipts'),
     ('20261205192000','private_own_register_settlement'),
-    ('20261205195500','private_own_register_report')
+    ('20261205195500','private_own_register_report'),
+    ('20261205232000','admin_own_register_report_read')
 ), installed_release_migrations(version) AS (
   SELECT required.version
   FROM release_migrations required
@@ -482,9 +483,19 @@ WITH release_migrations(version,name) AS (
           WHERE has_function_privilege(subject.role_name,p.oid,'EXECUTE'))
       FROM pg_proc p WHERE p.oid=to_regprocedure('upt_private.own_register_report(text,uuid,uuid,uuid)')),false)
   UNION ALL
+  SELECT 'own_register_admin_report_is_signed_read_only', true,
+    EXISTS (SELECT 1 FROM installed_release_migrations WHERE version='20261205232000')
+    AND coalesce((
+      SELECT p.prosecdef AND p.provolatile='s' AND p.proconfig @> ARRAY['search_path=pg_catalog']::text[]
+        AND has_function_privilege('authenticated',p.oid,'EXECUTE')
+        AND NOT has_function_privilege('anon',p.oid,'EXECUTE')
+        AND NOT has_function_privilege('service_role',p.oid,'EXECUTE')
+        AND position('upt_private.own_register_assert_admin_event' in p.prosrc)>0
+      FROM pg_proc p WHERE p.oid=to_regprocedure('public.upt_own_register_admin_report(uuid,uuid)')),false)
+  UNION ALL
   SELECT 'main_tip_migration_in_history', false,
     EXISTS(SELECT 1 FROM installed_release_migrations
-      WHERE version='20261205195500')
+      WHERE version='20261205232000')
 )
 SELECT name,required,passed,
   CASE WHEN passed THEN 'PASS'

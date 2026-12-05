@@ -1,0 +1,24 @@
+import assert from 'node:assert/strict'
+import {test} from 'node:test'
+import {parseOwnRegisterAdminReport as parse} from '../lib/sales/own-register-admin-report.ts'
+
+const value=(receiptCount,originalCashSalesCents,bookedCashCents,issuedHalfUnits,redeemedHalfUnits)=>
+ ({receiptCount,originalCashSalesCents,bookedCashCents,issuedHalfUnits,redeemedHalfUnits})
+
+test('register revenue never mixes paper vouchers with booked cash or crosses scopes',()=>{
+ const record={source:'own-register-receipts',scope:'event',eventId:'one',workplaceId:null,workSessionId:null,
+  ...value(3,2238,2240,10,8),outstandingHalfUnits:2,stations:{
+   tokens:value(1,1000,1000,10,0),bar:value(1,0,0,0,8),merch:value(1,1238,1240,0,0)
+  }}
+ const wrapped={status:'confirmed',report:record}
+ assert.equal(parse(wrapped,'one',null)?.outstandingHalfUnits,2)
+ assert.equal(parse(wrapped,'two',null),null)
+ assert.equal(parse(wrapped,'one','workplace'),null)
+ assert.equal(parse({status:'not_active'},'one',null),'inactive')
+ assert.equal(parse({status:'confirmed',report:{...record,bookedCashCents:2238}},'one',null),null)
+ assert.equal(parse({status:'confirmed',report:{...record,outstandingHalfUnits:8}},'one',null),null)
+ const barOnly={...record,...record.stations.bar,scope:'workplace',workplaceId:'bar',outstandingHalfUnits:null,
+  stations:{tokens:value(0,0,0,0,0),bar:record.stations.bar,merch:value(0,0,0,0,0)}}
+ assert.equal(parse({status:'confirmed',report:barOnly},'one','bar')?.totals.redeemedHalfUnits,8)
+ assert.equal(parse({status:'confirmed',report:{...barOnly,outstandingHalfUnits:0}},'one','bar'),null)
+})
