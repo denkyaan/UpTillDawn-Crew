@@ -5,7 +5,7 @@ const events=readFileSync(new URL('../app/(app)/events/manager-page.tsx',import.
 const timesheets=readFileSync(new URL('../app/(app)/timesheets/page.tsx',import.meta.url),'utf8')
 const controls=readFileSync(new URL('../components/crew/timesheet-controls.tsx',import.meta.url),'utf8')
 test('event cards preserve selected event when opening timesheet workflow',()=>{
- assert.match(events,/<ContextLink href="\/timesheets" context=\{\{eventId:event\.id\}\}/)
+ assert.match(events,/<ContextLink href=\{eventCommandDestination\(workspace,'timesheets'\)\} context=\{\{eventId:event\.id\}\}/)
 })
 test('timesheets list admin events independently of own event membership',()=>{
  assert.match(timesheets,/current\.realIsAdmin\|\|current\.isOwner/)

@@ -44,7 +44,7 @@ test('private operational alert storage has explicit deny-all direct access', as
 })
 
 test('operations dashboard loads and renders scoped late and no-show alerts', async () => {
-  const page = await readFile(new URL('../app/(app)/operations/page.tsx', import.meta.url), 'utf8')
+  const page = await readFile(new URL('../app/(app)/operations/operations-workspace.tsx', import.meta.url), 'utf8')
   const client = await readFile(new URL('../app/(app)/operations/operations-client.tsx', import.meta.url), 'utf8')
 
   assert.match(page, /upt_operational_alerts/)

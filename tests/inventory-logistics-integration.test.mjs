@@ -83,7 +83,7 @@ test('inventory FK indexes cover workplace references', async () => {
 
 test('handover captures and exposes inventory state at ready time', async () => {
   const source=await readFile(new URL('../supabase/migrations/20260927110758_inventory_workplace_logistics.sql',import.meta.url),'utf8')
-  const page=await readFile(new URL('../app/(app)/operations/page.tsx',import.meta.url),'utf8')
+  const page=await readFile(new URL('../app/(app)/operations/operations-workspace.tsx',import.meta.url),'utf8')
   const panel=await readFile(new URL('../components/responsible/shift-handover-panel.tsx',import.meta.url),'utf8')
   assert.match(source,/add column if not exists inventory_snapshot jsonb/)
   assert.match(source,/capture_handover_inventory_snapshot/)
@@ -97,7 +97,7 @@ test('handover captures and exposes inventory state at ready time', async () => 
 test('inventory is integrated as a workplace-scoped navigation feature while retaining material workflows', async () => {
   const [tasks,workplaces,panel,roles,nav,inventoryPage]=await Promise.all([
     readFile(new URL('../app/(app)/tasks/manager-page.tsx',import.meta.url),'utf8'),
-    readFile(new URL('../app/(app)/workplaces/page.tsx',import.meta.url),'utf8'),
+    readFile(new URL('../components/crew/workplace-workspace.tsx',import.meta.url),'utf8'),
     readFile(new URL('../components/crew/inventory-panel.tsx',import.meta.url),'utf8'),
     readFile(new URL('../lib/role-ui.ts',import.meta.url),'utf8'),
     readFile(new URL('../components/layout/navigation-items.ts',import.meta.url),'utf8'),

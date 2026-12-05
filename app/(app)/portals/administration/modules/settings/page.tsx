@@ -1,10 +1,17 @@
 import AdministrationModulePage from "../[slug]/page"
+import AuditPage from "@/app/(app)/audit/page"
+import {OfficeAdminOperation} from "@/components/administration/office-admin-operation"
 import BillingProfile from '@/components/administration/billing-profile'
 
 export const dynamic = "force-dynamic"
 
-export default async function Page({searchParams}:{searchParams:Promise<{billing?:string}>}){
+export default async function Page({searchParams}:{searchParams:Promise<{billing?:string;audit?:string;platform?:string}>}){
  const params=await searchParams
+ if(params.platform==="1")return <OfficeAdminOperation back="settings" render={async()=>{
+  const {PlatformWorkspace}=await import('@/components/admin/platform-workspace')
+  return <PlatformWorkspace workspace="administration"/>
+ }}/>
+ if(params.audit==="1")return <OfficeAdminOperation back="settings" render={AuditPage}/>
  let stage="workspace"
  let workspace:Awaited<ReturnType<typeof AdministrationModulePage>>
  let billing:Awaited<ReturnType<typeof BillingProfile>>

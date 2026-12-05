@@ -96,7 +96,7 @@ export function RegisterCatalogEditor({locale,tiles,inventory,saveTile,archiveTi
   catch{setFailed(true)}
   finally{setPending(false)}
  }
- const stationTitle=(station:CatalogDraft['station'])=>station==='bar'?'Bar':merchLabels[locale][4]
+ const stationTitle=(station:CatalogDraft['station'])=>station==='bar'?barPreview:merchPreview
  const menus=draft?.fields.station==='bar'?barMenus:merchMenus
  const menuNames=draft?.fields.station==='bar'?['Softs','Strongs','Food']:merchLabels[locale]
  function change(key:keyof Omit<CatalogDraft,'station'>,value:string){
@@ -121,10 +121,13 @@ export function RegisterCatalogEditor({locale,tiles,inventory,saveTile,archiveTi
    add={menu=>{const next=initial(station);reset({...next,fields:{...next.fields,menu}})}} edit={editTile}
    reorder={(menu,order)=>gridOrder(menu,order)}/>}
   {failed&&<p role="alert">{error}</p>}
-  {stations.map(station=><section key={station} className="space-y-2">
-   <h3 className="font-semibold">{stationTitle(station)}</h3>
+  {stations.map(station=>{
+   const showStockHint=!readOnly&&!stockIndependent&&!availableStock(station,null).length
+   if(gridOrder&&!showStockHint&&(readOnly||!templateActions))return null
+   return <section key={station} className="space-y-2">
+   {!gridOrder&&<h3 className="font-semibold">{stationTitle(station)}</h3>}
    {!gridOrder&&!readOnly&&<button type="button" className="rounded border px-3 py-2" disabled={pending||!canAdd(station)} onClick={()=>reset(initial(station))}>{add}</button>}
-   {!readOnly&&!stockIndependent&&!availableStock(station,null).length&&<p className="text-sm text-muted-foreground">{noStock}</p>}
+   {showStockHint&&<p className="text-sm text-muted-foreground">{noStock}</p>}
    {!readOnly&&templateActions&&<div className="flex flex-wrap gap-2">
     <button type="button" className="rounded border px-3 py-2" disabled={pending||!makeRegisterTemplate(station,tiles,inventory)}
      onClick={()=>void execute(()=>templateActions.saveDefault(station))}>{templates[locale][0]}</button>
@@ -142,7 +145,7 @@ export function RegisterCatalogEditor({locale,tiles,inventory,saveTile,archiveTi
     {!readOnly&&<button type="button" className="rounded border px-3 py-2" disabled={pending} onClick={()=>editTile(tile)}>{edit}</button>}
     {!readOnly&&canArchive&&<button type="button" className="rounded border px-3 py-2" disabled={pending} onClick={()=>{reset(null);setRemove(tile.id)}}>{deleteLabel}</button>}
    </li>)}</ul>}
-  </section>)}
+  </section>})}
   {remove&&<div className="flex flex-wrap gap-2" role="group" aria-label={confirm}>
    <p>{tiles.find(tile=>tile.id===remove)?.name}</p>
    <button type="button" className="rounded border px-3 py-2" disabled={pending} onClick={()=>void execute(()=>archiveTile(remove))}>{confirm}</button>

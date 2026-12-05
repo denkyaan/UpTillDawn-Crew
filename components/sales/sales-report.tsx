@@ -6,6 +6,7 @@ import {administrationAccess} from '@/lib/administration/access'
 import {getCurrentUser} from '@/lib/actions/auth'
 import {createClient} from '@/lib/supabase/crew-server'
 import {LiveRegisterCatalog} from '@/components/administration/live-register-catalog'
+import {PaperTokenSettingsWorkspace} from '@/components/administration/paper-token-settings-workspace'
 import {GlobalRegisterTemplate} from '@/components/administration/global-register-template'
 import {PlatformAiAssistant} from '@/components/admin/platform-ai-assistant'
 import {requestUiLocale} from '@/lib/server-locale'
@@ -61,7 +62,11 @@ export async function SalesReport({
   const params=await searchParams
   const isAdmin=current.isAdmin===true
   const locale=await requestUiLocale()
-  const catalogueTab=view==='administration'&&params.tab==='register'
+  const salesBase=view==='admin'?'/sales':'/portals/administration/sales'
+  const canOpenCatalogue=view==='administration'||Boolean(isAdmin&&!current.account_blocked&&(current.realIsAdmin&&current.approved||current.isOwner))
+  const catalogueTab=canOpenCatalogue&&params.tab==='register'
+  const tokensTab=canOpenCatalogue&&params.tab==='tokens'
+  const templateHref=salesBase+'?tab=register&scope=template'
   const templateRequested=catalogueTab&&params.scope==='template'
 
   const scopedNotice={
@@ -113,23 +118,39 @@ export async function SalesReport({
   const templateLabels={
     nl:['Per evenement','Standaardindeling'],en:['Per event','Default layout'],fr:['Par événement','Modèle standard'],de:['Pro Veranstaltung','Standardlayout'],
   }[locale]
-  const salesHref=(register:boolean)=>{
+  const tokensLabel={nl:'Tokens',en:'Tokens',fr:'Jetons',de:'Token'} as const
+  const salesHref=(tab:'sales'|'register'|'tokens')=>{
     const query=new URLSearchParams()
     if(selected)query.set('event',selected.id)
-    if(register)query.set('tab','register')
-    return '/portals/administration/sales'+(query.size?'?'+query.toString():'')
+    if(tab!=='sales')query.set('tab',tab)
+    return salesBase+(query.size?'?'+query.toString():'')
   }
-  const administrationTabs=view==='administration'&&<nav aria-label="Sales" className="flex flex-wrap gap-2">
-    {[false,true].map((register,index)=><a key={index} href={salesHref(register)} aria-current={catalogueTab===register?'page':undefined}
-      className="rounded border px-3 py-2 aria-[current=page]:border-violet-500 aria-[current=page]:font-bold">{labels[index]}</a>)}
+  const activeTab=catalogueTab?'register':tokensTab?'tokens':'sales'
+  const salesTabs=canOpenCatalogue&&<nav aria-label={labels[0]} className="flex flex-wrap gap-2">
+    {(['sales','register','tokens'] as const).map((tab,index)=><Link prefetch={false} key={tab} href={salesHref(tab)} aria-current={activeTab===tab?'page':undefined}
+      className="rounded border px-3 py-2 aria-[current=page]:border-violet-500 aria-[current=page]:font-bold">{index===2?tokensLabel[locale]:labels[index]}</Link>)}
   </nav>
 
+  if(tokensTab)return <main className="mx-auto max-w-7xl space-y-4 p-4 pb-28 md:p-8">
+    {salesTabs}
+    <h1 className="text-3xl font-black">{tokensLabel[locale]}</h1>
+    {eventLoadError&&<p role="alert">{labels[5]}</p>}
+    {events.length>0?<form method="get" className="flex flex-wrap items-end gap-2">
+      <input type="hidden" name="tab" value="tokens"/>
+      <label className="grid gap-1">{labels[2]}<select className="rounded border bg-background p-2" name="event" defaultValue={selected?.id}>
+        {events.map(event=><option key={event.id} value={event.id}>{event.name}</option>)}
+      </select></label>
+      <button className="rounded border px-3 py-2">{labels[3]}</button>
+    </form>:!eventLoadError&&<p>{labels[4]}</p>}
+    {selected&&<PaperTokenSettingsWorkspace key={selected.id} event={selected.id} locale={locale}/>}
+  </main>
+
   if(catalogueTab)return <main className="mx-auto max-w-7xl space-y-4 p-4 pb-28 md:p-8">
-    {administrationTabs}
+    {salesTabs}
     <h1 className="text-3xl font-black">{labels[1]}</h1>
     <nav aria-label={labels[1]} className="flex flex-wrap gap-2">
-      <a href={salesHref(true)+'&scope=event'} aria-current={!templatePane?'page':undefined} className="rounded border px-3 py-2 aria-[current=page]:border-violet-500">{templateLabels[0]}</a>
-      <Link prefetch={false} href="/portals/administration/sales?tab=register&scope=template" aria-current={templatePane?'page':undefined} className="rounded border px-3 py-2 aria-[current=page]:border-violet-500">{templateLabels[1]}</Link>
+      <a href={salesHref('register')+'&scope=event'} aria-current={!templatePane?'page':undefined} className="rounded border px-3 py-2 aria-[current=page]:border-violet-500">{templateLabels[0]}</a>
+      <Link prefetch={false} href={templateHref} aria-current={templatePane?'page':undefined} className="rounded border px-3 py-2 aria-[current=page]:border-violet-500">{templateLabels[1]}</Link>
     </nav>
     {templatePane?<GlobalRegisterTemplate locale={locale}/>:<>
     {eventLoadError&&<p role="alert">{labels[5]}</p>}
@@ -140,7 +161,7 @@ export async function SalesReport({
       </select></label>
       <button className="rounded border px-3 py-2">{labels[3]}</button>
     </form>:!eventLoadError&&<p>{labels[4]}</p>}
-    {selected&&<LiveRegisterCatalog key={selected.id} event={selected.id} locale={locale}/>}
+    {selected&&<LiveRegisterCatalog key={selected.id} event={selected.id} locale={locale} workspace={view}/>}
     </>}
   </main>
 
@@ -226,7 +247,7 @@ export async function SalesReport({
   }
 
   return <main className="mx-auto max-w-7xl space-y-6 p-4 pb-28 md:p-8">
-    {administrationTabs}
+    {salesTabs}
     <header className="space-y-3">
       <div>
         <p className="text-xs font-black uppercase tracking-[.2em] text-violet-400">INKOMSTEN</p>

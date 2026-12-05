@@ -55,7 +55,8 @@ async function load(event:string,workplace:string):Promise<{snapshot:Snapshot;ti
 
 type SavedLayout={id:string;name:string;isDefault:boolean}
 type EventLayoutStatus={id:string;name?:string;state:'pending'|'copied'|'conflict';pending:{name:string;stockName:string|null;state:'pending'|'ambiguous'}[]}
-const templateHref='/portals/administration/sales?tab=register&scope=template'
+type RegisterWorkspace='admin'|'administration'
+const templatePath=(workspace:RegisterWorkspace)=>workspace==='admin'?'/sales?tab=register&scope=template':'/portals/administration/sales?tab=register&scope=template'
 const layoutCopy={
  nl:{heading:'Opgeslagen indeling toepassen',choose:'Kies een indeling',apply:'Indeling toepassen',library:'Standaardindelingen beheren',default:'standaard',loading:'Indelingen laden…',failed:'Kon de indeling niet laden of toepassen.',refresh:'Opnieuw controleren',empty:'Er zijn geen opgeslagen indelingen.',existing:'Deze kassa heeft al tegels. Een indeling overschrijft ze niet.',pending:'Wacht op voorraad. Zodra alle artikelen eenduidig overeenkomen, kopieert de app de gekozen indeling automatisch.',copied:'Indeling gekopieerd naar deze kassa.',conflict:'De kassa bevat intussen tegels of is niet meer beschikbaar. Niets is overschreven.',missing:'Voorraad ontbreekt',ambiguous:'Meerdere mogelijke artikelen'},
  en:{heading:'Apply a saved layout',choose:'Choose a layout',apply:'Apply layout',library:'Manage default layouts',default:'default',loading:'Loading layouts…',failed:'Could not load or apply the layout.',refresh:'Check again',empty:'There are no saved layouts.',existing:'This register already has tiles. A layout will not overwrite them.',pending:'Waiting for stock. Once every product has an unambiguous match, the app copies the chosen layout automatically.',copied:'Layout copied to this register.',conflict:'This register now contains tiles or is no longer available. Nothing was overwritten.',missing:'Stock missing',ambiguous:'Multiple possible products'},
@@ -63,8 +64,8 @@ const layoutCopy={
  de:{heading:'Gespeicherte Vorlage anwenden',choose:'Vorlage auswählen',apply:'Vorlage anwenden',library:'Standardvorlagen verwalten',default:'Standard',loading:'Vorlagen werden geladen…',failed:'Vorlage konnte nicht geladen oder angewendet werden.',refresh:'Erneut prüfen',empty:'Keine gespeicherten Vorlagen.',existing:'Diese Kasse enthält bereits Kacheln. Eine Vorlage überschreibt sie nicht.',pending:'Warte auf Bestand. Sobald alle Artikel eindeutig passen, übernimmt die App die gewählte Vorlage automatisch.',copied:'Vorlage in diese Kasse kopiert.',conflict:'Die Kasse enthält inzwischen Kacheln oder ist nicht mehr verfügbar. Nichts wurde überschrieben.',missing:'Bestand fehlt',ambiguous:'Mehrere mögliche Artikel'},
 } as const
 
-function EventNamedLayouts({event,workplace,station,locale,canApply,hasTiles,blocked,onCopied}:{
- event:string;workplace:string;station:Station;locale:Locale;canApply:boolean;hasTiles:boolean;blocked:boolean;onCopied:()=>void
+function EventNamedLayouts({event,workplace,station,locale,canApply,hasTiles,blocked,onCopied,workspace}:{
+ event:string;workplace:string;station:Station;locale:Locale;canApply:boolean;hasTiles:boolean;blocked:boolean;onCopied:()=>void;workspace:RegisterWorkspace
 }){
  const copy=layoutCopy[locale]
  const [loaded,setLoaded]=useState(false)
@@ -135,7 +136,7 @@ function EventNamedLayouts({event,workplace,station,locale,canApply,hasTiles,blo
  }
  return <section className="space-y-2 rounded border p-3" data-event-layout-picker>
   <div className="flex flex-wrap justify-between gap-2"><h3 className="font-semibold">{copy.heading}</h3>
-   <a className="underline" href={templateHref}>{copy.library}</a>
+   <a className="underline" href={templatePath(workspace)}>{copy.library}</a>
   </div>
   {!loaded&&!report&&<p role="status">{copy.loading}</p>}
   {report&&<div role="alert">{copy.failed} <button type="button" className="underline" onClick={()=>report==='load'?setRefresh(i=>i+1):void check(true)}>{copy.refresh}</button></div>}
@@ -157,7 +158,7 @@ function EventNamedLayouts({event,workplace,station,locale,canApply,hasTiles,blo
  </section>
 }
 
-export function LiveRegisterCatalog({event,initialWorkplace,locale}:{event:string;initialWorkplace?:string;locale:Locale}){
+export function LiveRegisterCatalog({event,initialWorkplace,locale,workspace='administration'}:{event:string;initialWorkplace?:string;locale:Locale;workspace?:RegisterWorkspace}){
  const [workplace,setWorkplace]=useState(initialWorkplace??'')
  const [state,setState]=useState<{workplace:string;result?:Awaited<ReturnType<typeof load>>;failed?:boolean}|null>(null)
  const [refresh,setRefresh]=useState(0)
@@ -213,7 +214,7 @@ export function LiveRegisterCatalog({event,initialWorkplace,locale}:{event:strin
    </div>}
    {result&&station&&<>
     <EventNamedLayouts key={workplace+':'+station} event={event} workplace={workplace} station={station} locale={locale}
-      canApply={result.snapshot.canEdit} hasTiles={result.snapshot.tiles.length>0} blocked={pending} onCopied={refreshCopied}/>
+      canApply={result.snapshot.canEdit} hasTiles={result.snapshot.tiles.length>0} blocked={pending} onCopied={refreshCopied} workspace={workspace}/>
     <RegisterCatalogEditor key={workplace} station={station} tiles={result.tiles} inventory={result.snapshot.stock}
     readOnly={!result.snapshot.canEdit} canArchive={result.snapshot.canArchive} locale={locale}
     gridOrder={(menu,order)=>mutate('upt_own_register_reorder',{...scope,p_station:station,p_menu:menu,p_order:order})}

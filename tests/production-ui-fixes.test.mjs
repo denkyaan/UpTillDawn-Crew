@@ -22,7 +22,7 @@ test('new events inherit master workplaces and inventory',async()=>{
 })
 
 test('approvals and approved personnel are split into focused admin workflows',async()=>{
-  const approvals=await read('app/(app)/personnel/page.tsx')
+  const approvals=await read('components/admin/personnel-approvals.tsx')
   const crew=await read('app/(app)/crew/page.tsx')
   const deleteButton=await read('components/admin/personnel-delete-button.tsx')
   const personnel=await read('lib/actions/personnel.ts')
@@ -41,7 +41,7 @@ test('approvals and approved personnel are split into focused admin workflows',a
 })
 
 test('platform management degrades per module instead of blanking the page',async()=>{
-  const page=await read('app/(app)/admin/platform/page.tsx')
+  const page=await read('components/admin/platform-workspace.tsx')
   assert.match(page,/Platformbeheer/)
   assert.match(page,/loadProblems/)
   assert.match(page,/upt_admin_personnel_details_v2/)

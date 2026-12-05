@@ -92,7 +92,7 @@ test('checklist UI is integrated into staff Tasks and manager Briefing without n
     readFile(new URL('../components/crew/operational-checklists.tsx',import.meta.url),'utf8'),
     readFile(new URL('../app/(app)/tasks/manager-page.tsx',import.meta.url),'utf8'),
     readFile(new URL('../app/(app)/briefings/page.tsx',import.meta.url),'utf8'),
-    readFile(new URL('../app/(app)/workplaces/page.tsx',import.meta.url),'utf8'),
+    readFile(new URL('../components/crew/workplace-workspace.tsx',import.meta.url),'utf8'),
   ])
   for(const label of [
     'Operationele checklists',
@@ -105,6 +105,8 @@ test('checklist UI is integrated into staff Tasks and manager Briefing without n
     'CHECKLIST HEROPENEN',
   ])assert.ok(panel.includes(label),label)
   assert.match(tasks,/!manager&&<OperationalChecklistPanel/)
-  assert.match(briefing,/manager&&workplaces\.length>0&&<OperationalChecklistPanel/)
+  assert.match(briefing,/manager&&checklistOptions\.length>0&&<div data-briefing-checklists="true">/)
+  assert.match(briefing,/<Suspense fallback=.*data-briefing-checklists-pending=/)
+  assert.match(briefing,/<OperationalChecklistPanel userId=\{user.id\} canManage=\{manager\} canClose=\{manager\} workplaceOptions=\{checklistOptions\}/)
   assert.doesNotMatch(workplaces,/OperationalChecklistPanel/)
 })

@@ -108,6 +108,26 @@ try{
  await query("insert into upt_organization_leadership(slot,user_id,managed_portal_grant) values('right_hand',$1,true)",[legacy])
  await actor(head);await query("select public.upt_leadership_assign('right_hand',null)")
  await actor(legacy);assert.equal(await hasAccess(),false,'legacy leadership-generated role is revoked when slot is removed')
+ // Re-run the exact CI lifecycle SQL with the original profile guard and
+ // synthetic auth profile provisioning, entirely inside disposable PGlite.
+ await db.exec(`reset role;
+  select set_config('qa.uid','',false);
+  truncate public.upt_organization_leadership,public.portal_role_assignments,public.profiles;
+  create table auth.users(id uuid primary key,email text);
+  create or replace function auth.uid() returns uuid language sql stable as $f$
+   select nullif(current_setting('request.jwt.claim.sub',true),'')::uuid
+  $f$;
+  create function auth.qa_provision_profile() returns trigger language plpgsql as $f$
+  begin insert into public.profiles values(new.id,'staff',false,false);return new;end $f$;
+  create trigger qa_provision_profile after insert on auth.users for each row execute function auth.qa_provision_profile();`)
+ const original=await readFile(new URL('../supabase/migrations/20261109112256_single_head_and_two_deputies.sql',import.meta.url),'utf8')
+ const profileGuard=original.split('create or replace function upt_private.guard_single_head_profile()')[1]?.split('-- Explicit appointment interface')[0]
+ assert.ok(profileGuard?.includes('create trigger upt_single_head_profile_gate'))
+ await db.exec('create or replace function upt_private.guard_single_head_profile()'+profileGuard)
+ const sql=await readFile(new URL('../tests/sql/single_head_leadership_lifecycle.sql',import.meta.url),'utf8')
+ const checks=await db.exec(sql)
+ assert.ok(checks.some(r=>r.rows?.[0]?.result?.startsWith('PASS: one Head')))
+ assert.equal((await query('select count(*)::int as n from auth.users')).rows[0].n,0,'lifecycle fixture must roll back')
  if(process.argv.includes('--emit-matrix'))console.log('SIGNED_ADMIN_MATRIX '+JSON.stringify(matrix))
  console.log('Leadership: no saved role needed for Head, Left or Right; signed portal access and draft, no cross-role admin, blocked/revoked access, explicit entitlement preserved, notifications once.')
 }finally{await db.close()}

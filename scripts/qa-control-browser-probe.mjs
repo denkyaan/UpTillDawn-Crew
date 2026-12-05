@@ -28,16 +28,17 @@ export function createControlProbe({reportPath,binding,origin,verifiedDisposable
   renameSync(tmp,reportPath)
  }
  return async function verify({page,controlId,kind,role,device,language,path,selector,interaction,input=null,key=null,touchAction=null,
-   effect,assertEffect,fixture=null,timeout=5000}){
+   effect,assertEffect,fixture=null,instance=null,timeout=5000}){
   assert.ok(supportedRoles.has(role)&&['mobile','desktop'].includes(device)&&['nl','fr','en','de'].includes(language))
   assert.ok(/^[-/_().[\]\w]+:\d+:\d+:(button|link|input|form|disclosure|keyboard|menu-item|tab|pointer-gesture)$/.test(controlId)&&controlId.endsWith(':'+kind))
   assert.ok(interactions[kind]?.includes(interaction)&&testTactics.has(effect))
+  assert.ok(instance===null||/^[a-z][a-z0-9-]{0,47}$/.test(instance),'Only static non-identifying control instances are allowed')
   assert.ok(typeof assertEffect==='function'&&typeof selector==='string'&&selector.length>0)
   assert.ok(path.startsWith('/')&&!path.startsWith('//')&&new URL(path,origin).origin===origin)
   assert.ok(new URL(page.url()).origin===origin&&new URL(page.url()).pathname===new URL(path,origin).pathname,'Wrong app route')
   if(interaction==='press')assert.ok(permittedKeys.has(key),'Unreviewed keyboard action')
   if(effect==='persisted')assert.ok(fixture&&fixture.owned===true&&typeof fixture.verifyPersisted==='function'&&typeof fixture.cleanupAndVerify==='function','Write actions require disposable owned fixtures')
-  const row={controlId,kind,role,device,language,path:new URL(path,origin).pathname,interaction,effect,outcome:'failed',assertionPassed:false}
+  const row={controlId,kind,role,device,language,path:new URL(path,origin).pathname,interaction,effect,...(instance===null?{}:{instance}),outcome:'failed',assertionPassed:false}
   try{
    const target=page.locator(selector)
    assert.equal(await target.count(),1,'The control selector must match exactly one element')

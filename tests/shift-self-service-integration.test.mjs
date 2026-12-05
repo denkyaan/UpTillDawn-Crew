@@ -34,7 +34,7 @@ test('shift actions integrate accept decline and admin reassignment', async () =
 
 test('merged workplace shift UI exposes response state refusal and controlled reassignment', async () => {
   const [page,planner] = await Promise.all([
-    readFile(new URL('../app/(app)/workplaces/page.tsx', import.meta.url), 'utf8'),
+    readFile(new URL('../components/crew/workplace-workspace.tsx', import.meta.url), 'utf8'),
     readFile(new URL('../components/crew/workplace-shift-planner.tsx', import.meta.url), 'utf8'),
   ])
   for (const label of ['WACHT OP REACTIE','SHIFT GEWEIGERD','ALSNOCH BEVESTIGEN','DIENST WEIGEREN','HERPLAN DIENST']) {
@@ -47,7 +47,7 @@ test('merged workplace shift UI exposes response state refusal and controlled re
 })
 
 test('declined shifts are excluded from staffing coverage', async () => {
-  const source = await readFile(new URL('../app/(app)/workplaces/page.tsx', import.meta.url), 'utf8')
+  const source = await readFile(new URL('../components/crew/workplace-workspace.tsx', import.meta.url), 'utf8')
   assert.match(source, /neq\('response_status','declined'\)/)
 })
 

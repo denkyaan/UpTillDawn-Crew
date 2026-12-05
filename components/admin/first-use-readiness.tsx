@@ -1,6 +1,7 @@
 "use client"
 
 import Link from "next/link"
+import {adminDashboardHref} from "@/lib/admin-dashboard-workspace"
 import {useEffect,useState} from "react"
 import {CalendarDays,CheckCircle2,ClipboardList,LifeBuoy,Users,Warehouse} from "lucide-react"
 import {
@@ -13,6 +14,7 @@ import {
 type Props={
   pendingApprovals:number
   approvedCrew:number
+  office?:boolean
 }
 
 const COPY={
@@ -114,7 +116,7 @@ const STEPS=[
   {icon:LifeBuoy,headingKey:"helpTitle",bodyKey:"helpBody",actionKey:"helpAction",href:"/help"},
 ] as const
 
-export function FirstUseReadiness({pendingApprovals,approvedCrew}:Props){
+export function FirstUseReadiness({pendingApprovals,approvedCrew,office=false}:Props){
   const [locale,setLocale]=useState<SupportedUiLocale>("nl")
 
   useEffect(()=>{
@@ -144,7 +146,10 @@ export function FirstUseReadiness({pendingApprovals,approvedCrew}:Props){
     </p>
 
     <div className="grid gap-3 lg:grid-cols-2">
-      {STEPS.map(({icon:Icon,headingKey,bodyKey,actionKey,href},index)=><article key={href} className={`rounded-2xl border p-4 ${index===0?"border-violet-500/50":""}`}>
+      {STEPS.map(({icon:Icon,headingKey,bodyKey,actionKey,href},index)=>{
+        const destination=adminDashboardHref(office,href)
+        if(!destination)return null
+        return <article key={href} className={`rounded-2xl border p-4 ${index===0?"border-violet-500/50":""}`}>
         <div className="flex gap-3">
           <span className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-muted"><Icon className="h-4 w-4"/></span>
           <div>
@@ -152,8 +157,8 @@ export function FirstUseReadiness({pendingApprovals,approvedCrew}:Props){
             <p className="mt-1 text-sm leading-6 text-muted-foreground">{t[bodyKey]}</p>
           </div>
         </div>
-        <Link href={href} className={`mt-4 inline-flex rounded-xl px-4 py-2 text-sm font-black ${index===0?"bg-violet-600 text-white":"border"}`}>{t[actionKey]}</Link>
-      </article>)}
+        <Link prefetch={false} href={destination} className={`mt-4 inline-flex rounded-xl px-4 py-2 text-sm font-black ${index===0?"bg-violet-600 text-white":"border"}`}>{t[actionKey]}</Link>
+      </article>})}
     </div>
   </section>
 }

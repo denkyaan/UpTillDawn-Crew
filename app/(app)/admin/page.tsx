@@ -1,3 +1,5 @@
+import {adminDashboardHref,usesOfficeDashboard,type DashboardSearch} from '@/lib/admin-dashboard-workspace'
+import {eventCommandPath} from '@/lib/events/event-command-navigation'
 import { dashboardTimestamp } from '@/lib/admin-dashboard-timing'
 import { boundedQueries } from '@/lib/administration/bounded-queries'
 import { redirect } from 'next/navigation'
@@ -19,9 +21,11 @@ function Stat({href,label,value,detail}:{href?:string;label:string;value:number|
  return href?<Link href={href} className={cls} aria-label={label+": "+(value===null?"status niet beschikbaar":value)}>{content}</Link>:<div className={cls}>{content}</div>
 }
 
-export default async function Page(){
+export default async function Page({searchParams}:{searchParams?:Promise<DashboardSearch>}={}){
+ const office=usesOfficeDashboard(searchParams?await searchParams:{})
+ const href=(path:string)=>adminDashboardHref(office,path)
  const dashboardStartedAt=dashboardTimestamp()
- const current=await getCurrentUser();if(!current?.isAdmin) redirect('/')
+ const current=await getCurrentUser();if(!current?.isAdmin) redirect(office?'/portals/administration':'/')
  const authDurationMs=dashboardTimestamp()-dashboardStartedAt
  const s=await createClient();const now=new Date();const nowMs=now.getTime();const soon=new Date(nowMs+60*60*1000)
  const queriesStartedAt=dashboardTimestamp()
@@ -142,24 +146,28 @@ export default async function Page(){
    priority:'high' as const,
   }]:[]),
  ]
+ const scopedActionQueue=office?actionQueue.flatMap(item=>{
+  const destination=href(item.href)
+  return destination?[{...item,href:destination}]:[]
+ }):actionQueue
  return <main className="mx-auto max-w-7xl space-y-7 p-4 pb-28 md:p-8"><RealtimeRefresh/><div className="flex flex-wrap items-end justify-between gap-3"><div><p className="text-xs font-bold tracking-[.2em] text-violet-400">UP TILL DAWN BEHEER</p><h1 className="text-3xl font-black">Operationeel command center</h1><p className="text-muted-foreground">Realtime serverstatus voor personeel, goedkeuringen, help oproepen, taken en synchronisatie.</p></div></div>
- {showFirstUse&&<FirstUseReadiness pendingApprovals={pendingProfileRows.length} approvedCrew={profileRows.length}/>}
+ {showFirstUse&&<FirstUseReadiness office={office} pendingApprovals={pendingProfileRows.length} approvedCrew={profileRows.length}/>}
  {failedOverviewSources>0&&<p role="status" className="rounded-xl border border-amber-500/50 p-3 text-sm text-muted-foreground">Een deel van de realtime beheergegevens is tijdelijk niet beschikbaar. De beschikbare onderdelen blijven bruikbaar.</p>}
- <AdminActionCenter items={actionQueue}/>
+ <AdminActionCenter items={scopedActionQueue}/>
  <section className="space-y-3 rounded-2xl border p-4">
   <div className="flex items-center justify-between gap-3"><div><h2 className="text-xl font-bold">Event command centers</h2><p className="text-sm text-muted-foreground">Lopende en eerstvolgende evenementen met directe toegang tot readiness, briefing, inventory, guestlist en sales.</p></div></div>
   <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
    {events.error?<p role="status" className="text-sm text-amber-500">Evenementgegevens zijn tijdelijk niet beschikbaar.</p>:!eventRows.length?<p className="text-sm text-muted-foreground">Geen lopende of toekomstige evenementen.</p>:null}
    {eventRows.filter(event=>Date.parse(event.end_at)>=nowMs).slice(0,6).map(event=>{
     const live=Date.parse(event.start_at)<=nowMs&&Date.parse(event.end_at)>=nowMs
-    return <ContextLink key={event.id} href={'/events/'+event.id+'/command'} context={{eventId:event.id}} className="rounded-xl border p-4 hover:border-violet-500/60">
+    return <ContextLink key={event.id} href={eventCommandPath(office?'administration':'crew',event.id)} context={{eventId:event.id}} className="rounded-xl border p-4 hover:border-violet-500/60">
      <div className="flex items-start justify-between gap-3"><div><p className="font-black">{event.name}</p><p className="text-xs text-muted-foreground">{new Date(event.start_at).toLocaleString('nl-BE')}</p></div><span className={`rounded-full border px-2 py-1 text-xs font-black ${live?'border-emerald-500/50 text-emerald-500':'text-muted-foreground'}`}>{live?'LOPEND':'VOLGEND'}</span></div>
      <p className="mt-3 text-sm font-semibold text-violet-400">Open command center →</p>
     </ContextLink>
    })}
   </div>
  </section>
- <section className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4"><Stat href="/admin#actiecentrum" label="Acties met prioriteit" value={failedOverviewSources>0?null:actionQueue.filter(item=>item.priority==='critical'||item.priority==='high').length} detail="Kritieke en hoge acties in het actiecentrum"/><Stat href="/events" label="Actieve evenementen" value={events.error?null:activeEvents.length} detail={String(eventRows.length)+' niet gearchiveerd'}/><Stat href="/operations" label="Aan het werk" value={sessions.error?null:sessionRows.length} detail={String(activeBreakRows.length)+' op pauze'}/><Stat href="/operations" label="Wachtende werkurengoedkeuringen" value={pendingIns.error||pendingOuts.error?null:inRows.length+outRows.length} detail={String(inRows.length)+' inklokverzoek · '+String(outRows.length)+' uitklokverzoek'}/><Stat href="/personnel" label="Nieuwe accountgoedkeuringen" value={pendingProfiles.error?null:pendingProfileRows.length}/><Stat href="/incidents" label="Open help oproepen" value={incidents.error?null:incidentRows.length}/><Stat href="/operations" label="Ontbrekende inklokacties" value={shifts.error||approvedChecks.error||profiles.error?null:missing.length} detail="Dienst actief of binnen 60 min"/><Stat href="/tasks" label="Open taaktoewijzingen" value={assignments.error?null:openAssignmentCount}/><Stat href="/crew" label="Goedgekeurd personeel" value={profiles.error?null:profileRows.length}/></section>
+ <section className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4"><Stat href={href('/admin#actiecentrum')} label="Acties met prioriteit" value={failedOverviewSources>0?null:actionQueue.filter(item=>item.priority==='critical'||item.priority==='high').length} detail="Kritieke en hoge acties in het actiecentrum"/><Stat href={href('/events')} label="Actieve evenementen" value={events.error?null:activeEvents.length} detail={String(eventRows.length)+' niet gearchiveerd'}/><Stat href={href('/operations')} label="Aan het werk" value={sessions.error?null:sessionRows.length} detail={String(activeBreakRows.length)+' op pauze'}/><Stat href={href('/operations')} label="Wachtende werkurengoedkeuringen" value={pendingIns.error||pendingOuts.error?null:inRows.length+outRows.length} detail={String(inRows.length)+' inklokverzoek · '+String(outRows.length)+' uitklokverzoek'}/><Stat href={href('/personnel')} label="Nieuwe accountgoedkeuringen" value={pendingProfiles.error?null:pendingProfileRows.length}/><Stat href={href('/incidents')} label="Open help oproepen" value={incidents.error?null:incidentRows.length}/><Stat href={href('/operations')} label="Ontbrekende inklokacties" value={shifts.error||approvedChecks.error||profiles.error?null:missing.length} detail="Dienst actief of binnen 60 min"/><Stat href={href('/tasks')} label="Open taaktoewijzingen" value={assignments.error?null:openAssignmentCount}/><Stat href={href('/crew')} label="Goedgekeurd personeel" value={profiles.error?null:profileRows.length}/></section>
  <section className="grid gap-5 lg:grid-cols-2"><div className="space-y-3 rounded-2xl border p-4"><div className="flex items-center justify-between"><h2 className="text-xl font-bold">Actief personeel</h2><span className="text-sm text-muted-foreground">{activePersonnel.length} actief</span></div>{sessions.error||profiles.error||shifts.error?<p role="status" className="text-sm text-amber-500">Status van actief personeel niet volledig beschikbaar.</p>:<AdminActivePersonnel people={activePersonnel}/>}</div></section>
  <section className="grid gap-5 lg:grid-cols-2"><div className="space-y-3 rounded-2xl border p-4"><div className="flex items-center justify-between"><h2 className="text-xl font-bold">Open help oproepen</h2></div>{incidents.error?<p role="status" className="text-sm text-amber-500">Open meldingen konden niet worden geladen.</p>:!incidentRows.length?<p className="text-muted-foreground">Geen open help oproepen.</p>:null}{incidentRows.slice(0,6).map(x=><article key={x.id} className="rounded-xl border p-3"><p className="font-semibold">{x.message}</p><p className="text-xs text-muted-foreground">{eventMap.get(x.event_id||'')?.name||'Evenement'} · {new Date(x.created_at).toLocaleString('nl-BE')} · {nlStatus(x.status)}</p></article>)}</div><div className="space-y-3 rounded-2xl border p-4"><div className="flex items-center justify-between gap-3"><h2 className="text-xl font-bold">Lopende diensten & pauzes</h2><span className="text-sm text-muted-foreground">{activeShiftRows.length} lopend</span></div>{shifts.error||profiles.error||sessions.error||sessionBreaks.error?<p role="status" className="text-sm text-amber-500">Diensten en pauzes konden niet volledig worden geladen.</p>:<AdminRunningShifts shifts={activeShiftRows}/>}</div></section></main>
 }

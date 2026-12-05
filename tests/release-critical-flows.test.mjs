@@ -35,7 +35,7 @@ test('release keeps inventory, entrance/guestlist and sales production flows',as
 
 test('release keeps workplace and shifts integrated instead of duplicated',async()=>{
   const [page,planner,legacy]=await Promise.all([
-    read('app/(app)/workplaces/page.tsx'),
+    read('components/crew/workplace-workspace.tsx'),
     read('components/crew/workplace-shift-planner.tsx'),
     read('app/(app)/shifts/page.tsx'),
   ])

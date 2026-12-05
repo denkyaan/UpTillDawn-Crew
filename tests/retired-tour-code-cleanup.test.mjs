@@ -36,7 +36,7 @@ test('real operational event preparation stays available',async()=>{
   const [onboarding,briefings,workplaces]=await Promise.all([
     readFile('app/(app)/onboarding/page.tsx','utf8'),
     readFile('app/(app)/briefings/page.tsx','utf8'),
-    readFile('app/(app)/workplaces/page.tsx','utf8'),
+    readFile('components/crew/workplace-workspace.tsx','utf8'),
   ])
   assert.match(onboarding,/completeEventOnboardingStep/)
   assert.match(briefings,/acknowledgeBriefing/)

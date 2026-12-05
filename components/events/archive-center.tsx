@@ -2,6 +2,7 @@
 
 import Link from "next/link"
 import { useActionState, useMemo, useRef, useState } from "react"
+import {eventCommandPath,type EventCommandWorkspace} from "@/lib/events/event-command-navigation"
 import { restoreEventWithState, type EventLifecycleActionState } from "@/lib/actions/events"
 
 export type ArchivedEventSummary={
@@ -34,7 +35,7 @@ function RestoreButton({event}:{event:ArchivedEventSummary}){
   </>
 }
 
-export function ArchiveCenter({events}:{events:ArchivedEventSummary[]}){
+export function ArchiveCenter({events,workspace="crew",focusedEventId}:{events:ArchivedEventSummary[];workspace?:EventCommandWorkspace;focusedEventId?:string}){
   const [query,setQuery]=useState("")
   const filtered=useMemo(()=>{
     const needle=query.trim().toLocaleLowerCase()
@@ -48,10 +49,10 @@ export function ArchiveCenter({events}:{events:ArchivedEventSummary[]}){
     </div>
     <input type="search" value={query} onChange={event=>setQuery(event.target.value)} placeholder="Zoek op naam, locatie of datum…" className="w-full rounded-xl border bg-background p-3"/>
     {!filtered.length?<p className="rounded-xl border border-dashed p-4 text-sm text-muted-foreground">Geen gearchiveerde evenementen gevonden.</p>:<div className="grid gap-3">
-      {filtered.map(event=><article key={event.id} className="rounded-xl border p-4">
+      {filtered.map(event=><article key={event.id} data-archived-event-id={event.id} className={event.id===focusedEventId?"rounded-xl border border-violet-500/70 p-4":"rounded-xl border p-4"}>
         <div className="flex flex-wrap items-start justify-between gap-3"><div><h3 className="text-lg font-black">{event.name}</h3><p className="text-sm text-muted-foreground">{new Date(event.startAt).toLocaleString('nl-BE')} → {new Date(event.endAt).toLocaleString('nl-BE')}</p>{(event.venue||event.address)&&<p className="text-sm text-muted-foreground">{event.venue||event.address}</p>}</div><span className="rounded-full border px-3 py-1 text-xs font-black">Gearchiveerd</span></div>
         <div className="mt-3 grid gap-2 text-sm md:grid-cols-2"><p><b>Gearchiveerd op:</b> {event.archivedAt?new Date(event.archivedAt).toLocaleString('nl-BE'):'Onbekend'}</p><p><b>Door:</b> {event.archivedByName||'Onbekend'}</p><p><b>Vorige status:</b> {event.preArchiveStatus||'Onbekend'}</p>{event.archiveReason&&<p><b>Reden:</b> {event.archiveReason}</p>}</div>
-        <div className="mt-4 flex flex-wrap gap-2"><Link href={'/events/'+event.id+'/command'} className="rounded-xl border px-3 py-2 text-sm font-bold">Historische gegevens bekijken</Link><RestoreButton event={event}/></div>
+        <div className="mt-4 flex flex-wrap gap-2"><Link prefetch={false} href={eventCommandPath(workspace,event.id)} className="rounded-xl border px-3 py-2 text-sm font-bold">Historische gegevens bekijken</Link><RestoreButton event={event}/></div>
       </article>)}
     </div>}
   </section>

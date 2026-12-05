@@ -16,8 +16,26 @@ export async function markSaveSuccess(key:SaveSuccessKey='saved'){
   })
 }
 
+const administrationViews:Readonly<Record<string,string>>={
+ '/events':'/portals/administration/modules/events',
+ '/operations':'/portals/administration/modules/operations',
+ '/admin/platform':'/portals/administration/modules/settings',
+ '/tasks':'/portals/administration/modules/tasks',
+ '/crew':'/portals/administration/personnel',
+ '/personnel':'/portals/administration/personnel',
+ '/workplaces':'/portals/administration/modules/workplaces',
+ '/briefings':'/portals/administration/modules/briefings',
+ '/guestlist':'/portals/administration/modules/guestlist',
+ '/incidents':'/portals/administration/modules/incidents',
+ '/inventory':'/portals/administration/modules/inventory',
+ '/sales':'/portals/administration/sales',
+ '/timesheets':'/portals/administration/timesheets',
+}
+
 export async function revalidatePath(path:string,type?:'layout'|'page'){
   if(type)nextRevalidatePath(path,type)
   else nextRevalidatePath(path)
+  const office=administrationViews[path]
+  if(office)nextRevalidatePath(office)
   await markSaveSuccess()
 }

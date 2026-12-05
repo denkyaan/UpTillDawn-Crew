@@ -63,9 +63,9 @@ function request(name,fields={},opts={}){
    "Sec-Fetch-Site":opts.site??"same-origin","X-UpTillDawn-Action-Hint":action},body
  })
 }
-function fixture({role="admin",approved=true,blocked=false,owner=false,auth=true,error=null}={}){
+function fixture({role="admin",effectiveRole=role,approved=true,blocked=false,owner=false,auth=true,error=null}={}){
  const calls=[]
- const actor={id:user,role,approved,account_blocked:blocked,is_owner:owner,effective_role:role}
+ const actor={id:user,role,approved,account_blocked:blocked,is_owner:owner,effective_role:effectiveRole}
  function query(table){
   const q={
    select:()=>q,eq:()=>q,neq:()=>q,is:()=>q,lte:()=>q,
@@ -205,5 +205,28 @@ test("real empty browser form reads exactly once; dismissal requires valid confi
   const f=fixture({role:"staff"})
   assert.equal((await megaOperationsResponse(request(name,fields),f.db,action)).status,422)
   assert.equal(f.calls.some(x=>x[1]==="upt_manage_own_notification_inbox"),false)
+ }
+})
+
+test("personnel writes preserve the Administration destination without broadening the actor scope",async()=>{
+ for(const [name,fields,rpc] of people.filter(([name])=>name.endsWith("#approvePersonnelAccount")||name.endsWith("#savePersonnelRoleSlot"))){
+  const authorized=fixture()
+  const finish=await megaPeopleResponse(request(name,{...fields,personnel_origin:"administration"}),authorized.db,id(name))
+  assert.equal(finish.status,200)
+  const {redirect:destination}=await finish.json()
+  const u=new URL(destination,origin)
+  assert.equal(u.pathname,"/portals/administration/personnel")
+  assert.equal(u.searchParams.get("view"),"approvals")
+  assert.equal(authorized.calls.filter(x=>x[0]==="rpc"&&x[1]===rpc).length,1)
+  for(const scope of [{role:"staff"},{role:"admin",effectiveRole:"staff"}]){
+   const denied=fixture(scope)
+   const result=await megaPeopleResponse(request(name,{...fields,personnel_origin:"administration"}),denied.db,id(name))
+   assert.equal(result.status,422)
+   assert.equal(denied.calls.filter(x=>x[0]==="rpc"&&x[1]===rpc).length,0)
+  }
+  const fallback=fixture()
+  const result=await megaPeopleResponse(request(name,{...fields,personnel_origin:"https://fixture.invalid/outside"}),fallback.db,id(name))
+  assert.equal(result.status,200)
+  assert.equal(new URL((await result.json()).redirect,origin).pathname,"/personnel")
  }
 })

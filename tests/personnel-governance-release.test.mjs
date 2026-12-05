@@ -5,7 +5,7 @@ const read=p=>readFile(new URL('../'+p,import.meta.url),'utf8')
 
 test('personnel management keeps approval role block delete and self-lockout controls',async()=>{
  const [approval,crew,actions,button]=await Promise.all([
-  read('app/(app)/personnel/page.tsx'),read('app/(app)/crew/page.tsx'),
+  read('components/admin/personnel-approvals.tsx'),read('app/(app)/crew/page.tsx'),
   read('lib/actions/personnel.ts'),read('components/admin/personnel-delete-button.tsx'),
  ])
  assert.match(approval,/approvePersonnelAccount/)
@@ -34,7 +34,7 @@ test('database guards keep Maker undeletable unblockable and approved',async()=>
 
 test('approved personnel have exactly one Role 1 and optional Role 2 editor under Approvals',async()=>{
  const editor=await read('components/admin/personnel-two-role-editor.tsx')
- const approvals=await read('app/(app)/personnel/page.tsx')
+ const approvals=await read('components/admin/personnel-approvals.tsx')
  const crew=await read('app/(app)/crew/page.tsx')
  assert.match(approvals,/PersonnelTwoRoleEditor/)
  assert.match(editor,/name="role_one"/)

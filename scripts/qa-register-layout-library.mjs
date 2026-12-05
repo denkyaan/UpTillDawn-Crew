@@ -41,9 +41,36 @@ try{
  create table workplace_catalog_items(id uuid primary key,catalog_workplace_id uuid,name text,is_active boolean);
  grant usage on schema auth,upt_private to authenticated,anon;
  `)
- for(const version of ['20261204194000_admin_register_catalog','20261204201700_admin_register_global_templates','20261204205200_register_saved_layout_library','20261204205400_register_link_layout_to_event_stock']){
+ for(const version of ['20261204194000_admin_register_catalog','20261204201700_admin_register_global_templates','20261204205200_register_saved_layout_library','20261204205400_register_link_layout_to_event_stock','20261204214500_admin_paper_token_tariffs']){
   await db.exec(await readFile(new URL('../supabase/migrations/'+version+'.sql',import.meta.url),'utf8'))
  }
+ // Execute the same signed delegation audit as the full migration replay.
+ const fullGate=await readFile(new URL('../tests/sql/security-definer-surface.sql',import.meta.url),'utf8')
+ const registerGate=fullGate.split('DO $surface$')[0]
+ assert.ok(registerGate.includes('$register_guards$;'))
+ const passGate=async()=>{await db.exec(registerGate);await db.exec('rollback')}
+ const rejectGate=async (patch,original,pattern)=>{
+  await db.exec(patch)
+  await assert.rejects(db.exec(registerGate),{message:pattern})
+  await db.exec('rollback')
+  await db.exec(original)
+ }
+ await passGate()
+ await rejectGate(
+  'grant execute on function upt_private.own_register_assert_admin_event(uuid) to authenticated',
+  'revoke execute on function upt_private.own_register_assert_admin_event(uuid) from authenticated',
+  /register authorization helper is missing, callable by clients, or unscoped/
+ )
+ const signature='public.upt_admin_paper_token_tariff_get(uuid)'
+ const getDefinition=(await query('select pg_get_functiondef($1::regprocedure) as sql',[signature])).rows[0].sql
+ assert.ok(getDefinition.includes('perform upt_private.own_register_assert_admin_event(p_event);'))
+ await rejectGate(
+  getDefinition.replace('perform upt_private.own_register_assert_admin_event(p_event);',
+   "perform 1; -- perform upt_private.own_register_assert_admin_event(p_event);"),
+  getDefinition,
+  /register RPC must enforce its exact scope before touching data/
+ )
+ await passGate()
  await role(null)
  await assert.rejects(list('bar'),{code:'42501'})
  await role(staff)

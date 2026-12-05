@@ -24,7 +24,8 @@ WITH release_migrations(version,name) AS (
     ('20261204201700','admin_register_global_templates'),
     ('20261204204200','administration_access_from_leadership'),
     ('20261204205200','register_saved_layout_library'),
-    ('20261204205400','register_link_layout_to_event_stock')
+    ('20261204205400','register_link_layout_to_event_stock'),
+    ('20261204214500','admin_paper_token_tariffs')
 ), installed_release_migrations(version) AS (
   SELECT required.version
   FROM release_migrations required
@@ -54,14 +55,38 @@ WITH release_migrations(version,name) AS (
         'EXECUTE'), false)
   UNION ALL
   SELECT 'draft_rpc_checks_approval_and_revocation', true,
+    -- Earlier schemas guard the draft inline. Current Main delegates to
+    -- the signed central guard, which must still depend on both active
+    -- approval and the private, revocation-aware recipient lookup.
     coalesce(
-      position('account_blocked' IN pg_get_functiondef(
+      position('p_event_id' IN pg_get_functiondef(
         to_regprocedure('public.upt_administration_save_event_draft(uuid,text,timestamptz,timestamptz,text)'))) > 0
-      AND position('revoked_at' IN pg_get_functiondef(
-        to_regprocedure('public.upt_administration_save_event_draft(uuid,text,timestamptz,timestamptz,text)'))) > 0
-      AND position('p_event_id' IN pg_get_functiondef(
-        to_regprocedure('public.upt_administration_save_event_draft(uuid,text,timestamptz,timestamptz,text)'))) > 0,
-      false)
+      AND (
+        (position('account_blocked' IN pg_get_functiondef(
+          to_regprocedure('public.upt_administration_save_event_draft(uuid,text,timestamptz,timestamptz,text)'))) > 0
+         AND position('revoked_at' IN pg_get_functiondef(
+          to_regprocedure('public.upt_administration_save_event_draft(uuid,text,timestamptz,timestamptz,text)'))) > 0)
+        OR (
+          position('IF NOT (public.upt_is_admin(v_actor) OR public.upt_can_manage_administration()) THEN' IN pg_get_functiondef(
+            to_regprocedure('public.upt_administration_save_event_draft(uuid,text,timestamptz,timestamptz,text)'))) > 0
+          AND position('public.upt_is_approved() and (' IN pg_get_functiondef(
+            to_regprocedure('public.upt_can_manage_administration()'))) > 0
+          AND position('upt_private.administration_active_recipient' IN pg_get_functiondef(
+            to_regprocedure('public.upt_can_manage_administration()'))) > 0
+          AND position('account_blocked' IN pg_get_functiondef(to_regprocedure('public.upt_is_approved()'))) > 0
+          AND position('account_blocked' IN pg_get_functiondef(to_regprocedure('public.upt_is_admin(uuid)'))) > 0
+          AND position('p.approved is true' IN pg_get_functiondef(
+            to_regprocedure('upt_private.administration_active_recipient(uuid)'))) > 0
+          AND position('account_blocked' IN pg_get_functiondef(
+            to_regprocedure('upt_private.administration_active_recipient(uuid)'))) > 0
+          AND position('a.revoked_at is null' IN pg_get_functiondef(
+            to_regprocedure('upt_private.administration_active_recipient(uuid)'))) > 0
+          AND NOT has_function_privilege('authenticated',
+            to_regprocedure('upt_private.administration_active_recipient(uuid)'),'EXECUTE')
+          AND NOT has_function_privilege('anon',
+            to_regprocedure('upt_private.administration_active_recipient(uuid)'),'EXECUTE')
+        )
+      ), false)
   UNION ALL
   SELECT 'owner_mode_rejects_unauthenticated', true,
     coalesce(
@@ -362,9 +387,20 @@ WITH release_migrations(version,name) AS (
         and tgname='upt_event_register_stock_match' and tgenabled in('O','A')
         and tgfoid=to_regprocedure('upt_private.on_event_register_stock_match()') and not tgisinternal)
   UNION ALL
+  SELECT 'paper_token_tariffs_are_scoped_and_checkout_dormant', true,
+    EXISTS (SELECT 1 FROM installed_release_migrations WHERE version='20261204214500')
+    AND coalesce(
+      has_function_privilege('authenticated',to_regprocedure('public.upt_admin_paper_token_tariff_get(uuid)'),'EXECUTE')
+      AND NOT has_function_privilege('anon',to_regprocedure('public.upt_admin_paper_token_tariff_get(uuid)'),'EXECUTE')
+      AND has_function_privilege('authenticated',to_regprocedure('public.upt_admin_paper_token_tariff_save(uuid,integer,integer,boolean,integer,integer[],integer)'),'EXECUTE')
+      AND NOT has_function_privilege('anon',to_regprocedure('public.upt_admin_paper_token_tariff_save(uuid,integer,integer,boolean,integer,integer[],integer)'),'EXECUTE')
+      AND NOT has_table_privilege('authenticated',to_regclass('upt_private.paper_token_tariffs'),'SELECT')
+      AND (SELECT relrowsecurity FROM pg_class WHERE oid=to_regclass('upt_private.paper_token_tariffs'))
+      AND to_regprocedure('public.upt_paper_bar_checkout(uuid,uuid,uuid,integer,jsonb)') IS NULL,false)
+  UNION ALL
   SELECT 'main_tip_migration_in_history', false,
     EXISTS(SELECT 1 FROM installed_release_migrations
-      WHERE version='20261204205400')
+      WHERE version='20261204214500')
 )
 SELECT name,required,passed,
   CASE WHEN passed THEN 'PASS'

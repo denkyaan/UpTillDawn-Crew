@@ -1,3 +1,4 @@
+import { Suspense } from 'react'
 import { createClient } from '@/lib/supabase/crew-server'
 import { getCurrentUser } from '@/lib/actions/auth'
 import { ManagerOnly } from '@/components/auth/manager-only'
@@ -10,6 +11,8 @@ import { ChecklistTemplatePanel } from '@/components/crew/checklist-template-pan
 import { PlatformAiAssistant } from '@/components/admin/platform-ai-assistant'
 import type { Tables } from '@/types/crew-database'
 import { RoleGuideBriefing } from '@/components/crew/role-guide-briefing'
+import { signedWorkMedia } from '@/lib/crew/signed-work-media'
+import { requestUiLocale } from '@/lib/server-locale'
 
 function MediaInput(){return <label className="grid gap-1 text-sm">Foto&apos;s of video&apos;s<input name="photos" type="file" accept="image/jpeg,image/png,image/webp,video/mp4,video/webm,video/quicktime" multiple className="rounded-lg border bg-background p-2"/><span className="text-xs text-muted-foreground">Maximaal 5 bestanden per instructie. Foto maximaal 10 MB, video maximaal 50 MB.</span></label>}
 function PhotoGallery({rows,urls}:{rows:Tables<'work_attachments'>[];urls:Map<string,string>}){
@@ -97,24 +100,29 @@ export default async function Page({searchParams}:{searchParams?:Promise<{event?
  }))
  const attachments:Tables<'work_attachments'>[]=[];const briefingIds=visibleBriefs.map(item=>item.id),personalIds=visiblePersonal.map(item=>item.id)
  if(briefingIds.length){const {data}=await s.from('work_attachments').select('*').in('briefing_id',briefingIds).order('created_at');attachments.push(...(data||[]))}if(personalIds.length){const {data}=await s.from('work_attachments').select('*').in('personal_instruction_id',personalIds).order('created_at');attachments.push(...(data||[]))}
- const photoUrls=new Map<string,string>();await Promise.all(attachments.map(async attachment=>{const {data}=await s.storage.from('work-media').createSignedUrl(attachment.storage_path,300);if(data?.signedUrl)photoUrls.set(attachment.storage_path,data.signedUrl)}));const briefingPhotos=(id:string)=>attachments.filter(item=>item.briefing_id===id),instructionPhotos=(id:string)=>attachments.filter(item=>item.personal_instruction_id===id)
- return <main className="space-y-5 p-4 md:p-8"><div><h1 className="text-3xl font-black">Briefing & checklists</h1>{isResponsible&&<p className="text-sm text-muted-foreground">Je kunt instructies voorbereiden voor evenementen waaraan je als verantwoordelijke bent toegewezen.</p>}<StaffUnavailableMessage available={hasOpenAssignedEvent}><p className="mt-3 rounded-xl border p-4 text-muted-foreground">Instructies worden zichtbaar zodra je aan een evenement bent toegevoegd.</p></StaffUnavailableMessage></div>
+ const signedAttachments=signedWorkMedia(attachments.map(attachment=>attachment.storage_path),(paths,seconds)=>s.storage.from('work-media').createSignedUrls(paths,seconds))
+ const briefingPhotos=(id:string)=>attachments.filter(item=>item.briefing_id===id),instructionPhotos=(id:string)=>attachments.filter(item=>item.personal_instruction_id===id)
+ const checklistOptions=manager?workplaces.map(workplace=>({
+  id:workplace.id,
+  eventId:workplace.event_id,
+  label:`${eventNames.get(workplace.event_id)||'Evenement'} — ${workplace.name}`,
+ })):[]
+ const [photoUrls,locale]=await Promise.all([signedAttachments,requestUiLocale()])
+ const checklistLoading={
+  nl:'Operationele checklists laden…',fr:'Chargement des listes de contrôle opérationnelles…',
+  en:'Loading operational checklists…',de:'Operative Checklisten werden geladen…',
+ }[locale]
+ return <main data-briefing-workspace="true" className="space-y-5 p-4 md:p-8"><div><h1 className="text-3xl font-black">Briefing & checklists</h1>{isResponsible&&<p className="text-sm text-muted-foreground">Je kunt instructies voorbereiden voor evenementen waaraan je als verantwoordelijke bent toegewezen.</p>}<StaffUnavailableMessage available={hasOpenAssignedEvent}><p className="mt-3 rounded-xl border p-4 text-muted-foreground">Instructies worden zichtbaar zodra je aan een evenement bent toegevoegd.</p></StaffUnavailableMessage></div>
  <RoleGuideBriefing role={user.role}/>
  {isAdmin&&<PlatformAiAssistant eventId={defaultEventId||undefined} contextKey="briefing" contextLabel="Briefing & checklists"/>}
- {manager&&(isAdmin||events.length>0)&&<ManagerOnly><div className="grid gap-4 lg:grid-cols-2"><form action={createBriefing} className="grid gap-3 rounded-xl border p-4"><h2 className="font-bold">Nieuwe algemene instructie</h2><AssignmentScopeFields events={events} workplaces={workplaces} people={people} memberships={memberships} isAdmin={isAdmin} showEventSelect requirePerson={false} workplaceRequired={false} defaultEventId={defaultEventId} defaultWorkplaceId={params.workplace||''}/><BriefingAnalysisFields eventName={eventNames.get(defaultEventId)} eventContexts={eventContexts} workplaceContexts={workplaceContexts}/><MediaInput/><button className="rounded-xl bg-violet-600 p-3">Instructie aanmaken</button></form>
+ {manager&&(isAdmin||events.length>0)&&<ManagerOnly><div className="grid gap-4 lg:grid-cols-2"><form action={createBriefing} className="grid gap-3 rounded-xl border p-4"><h2 className="font-bold">Nieuwe algemene instructie</h2><AssignmentScopeFields events={events} workplaces={workplaces} people={people} memberships={memberships} isAdmin={isAdmin} showEventSelect requirePerson={false} workplaceRequired={false} defaultEventId={defaultEventId} defaultWorkplaceId={params.workplace||''}/><BriefingAnalysisFields eventName={eventNames.get(defaultEventId)} eventContexts={eventContexts} workplaceContexts={workplaceContexts}/><MediaInput/><button data-briefing-create="true" className="rounded-xl bg-violet-600 p-3">Instructie aanmaken</button></form>
  <form action={createPersonalInstruction} className="grid gap-3 rounded-xl border border-violet-500 p-4"><h2 className="font-bold">Persoonlijke instructie</h2><AssignmentScopeFields events={events} workplaces={workplaces} people={people} memberships={memberships} isAdmin={isAdmin} showEventSelect workplaceRequired={false} defaultEventId={defaultEventId} defaultWorkplaceId={params.workplace||''} defaultPersonId={params.user||''}/><BriefingAnalysisFields bodyPlaceholder="Persoonlijke instructie" eventContexts={eventContexts} workplaceContexts={workplaceContexts}/><MediaInput/><button className="rounded-xl bg-violet-600 p-3">Instructie toewijzen</button></form></div></ManagerOnly>}
  {manager&&<ChecklistTemplatePanel workplaces={templateWorkplaces} templates={templateOptions}/>}
- {manager&&workplaces.length>0&&<OperationalChecklistPanel
-  userId={user.id}
-  canManage={manager}
-  canClose={manager}
-  workplaceOptions={workplaces.map(workplace=>({
-   id:workplace.id,
-   eventId:workplace.event_id,
-   label:`${events.find(event=>event.id===workplace.event_id)?.name||'Evenement'} — ${workplace.name}`,
-  }))}
-  kinds={['opening','closing','safety','custom']}
-/>}
+ {manager&&checklistOptions.length>0&&<div data-briefing-checklists="true">
+  <Suspense fallback={<p role="status" data-briefing-checklists-pending="true" className="rounded-2xl border p-4 text-sm text-muted-foreground">{checklistLoading}</p>}>
+   <OperationalChecklistPanel userId={user.id} canManage={manager} canClose={manager} workplaceOptions={checklistOptions} kinds={['opening','closing','safety','custom']}/>
+  </Suspense>
+ </div>}
  {error&&<p>Instructies konden niet worden geladen.</p>}{!manager&&assignedEventIds.size>0&&!hasStaffInstruction&&<p className="rounded-xl border p-4 text-muted-foreground">Nog geen instructies voor jouw evenement.</p>}
  {visibleBriefs.map(briefing=><StaffAvailability key={briefing.id} available={staffCanReadBriefing(briefing)}><article className="space-y-3 rounded-xl border p-4"><h2 className="text-xl font-bold">{briefing.title} · v{briefing.version}</h2><p className="whitespace-pre-wrap">{briefing.body}</p><PhotoGallery rows={briefingPhotos(briefing.id)} urls={photoUrls}/>{manager?<ManagerOnly><form action={updateBriefing} className="grid gap-2 border-t pt-3"><input type="hidden" name="id" value={briefing.id}/><input name="title" defaultValue={briefing.title} required className="border bg-background p-2"/><textarea name="body" defaultValue={briefing.body} required className="border bg-background p-2"/><MediaInput/><button className="rounded-lg border p-2">Wijzig instructie + nieuwe bevestiging</button></form></ManagerOnly>:acks?.some(ack=>ack.briefing_id===briefing.id&&ack.version===briefing.version)?<p>INSTRUCTIE GELEZEN</p>:<form action={acknowledgeBriefing}><input type="hidden" name="id" value={briefing.id}/><button className="rounded-xl border p-3">INSTRUCTIE GELEZEN</button></form>}</article></StaffAvailability>)}
  {visiblePersonal.map(instruction=><StaffAvailability key={instruction.id} available={staffCanReadInstruction(instruction)}><article className="space-y-3 rounded-xl border border-violet-500 p-4"><h2 className="text-xl font-bold">Persoonlijk: {instruction.title} · v{instruction.version}</h2><p className="whitespace-pre-wrap">{instruction.body}</p><PhotoGallery rows={instructionPhotos(instruction.id)} urls={photoUrls}/>{manager?<ManagerOnly><form action={updatePersonalInstruction} className="grid gap-2 border-t pt-3"><input type="hidden" name="id" value={instruction.id}/><input name="title" defaultValue={instruction.title} required className="border bg-background p-2"/><textarea name="body" defaultValue={instruction.body} required className="border bg-background p-2"/><MediaInput/><button className="rounded-lg border p-2">Wijzig instructie + nieuwe bevestiging</button></form></ManagerOnly>:packs?.some(ack=>ack.instruction_id===instruction.id&&ack.version===instruction.version)?<p>Gelezen</p>:<form action={acknowledgeInstruction}><input type="hidden" name="id" value={instruction.id}/><button className="rounded-xl border p-3">Gelezen bevestigen</button></form>}</article></StaffAvailability>)}</main>

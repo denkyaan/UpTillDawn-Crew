@@ -62,8 +62,8 @@ assert.equal(cases.reduce((n,c)=>n+c.paths.length,0),44)
 const extendedStatic=process.env.UPT_LOCAL_EXTEND_STATIC_ROUTES==='1'
 if(extendedStatic){
  const additions=Object.values(extraStaticByRole).flat()
- assert.equal(additions.length,34)
- assert.equal(new Set(additions).size,34)
+ assert.equal(additions.length,39)
+ assert.equal(new Set(additions).size,39)
  const baseline=new Set(cases.flatMap(role=>role.paths))
  assert.ok(additions.every(path=>!baseline.has(path)),'EXTRA_STATIC_MUST_NOT_DUPLICATE_ORIGINAL_COMPARISONS')
  for(const role of cases){
@@ -79,7 +79,7 @@ const extendedDynamic=process.env.UPT_LOCAL_EXTEND_DYNAMIC_ROUTES==='1'
 if(extendedDynamic){
  assert.ok(extendedStatic,'DYNAMIC_FIXTURES_REQUIRE_STATIC_COVERAGE_BASE')
  const casesByRole=readDynamicRouteFixtures(root)
- assert.equal(new Set(Object.values(casesByRole).flat()).size,6)
+ assert.equal(new Set(Object.values(casesByRole).flat()).size,7)
  for(const role of cases)role.paths.push(...(casesByRole[role.role]??[]))
 }
 
@@ -102,7 +102,10 @@ const scenarioKey=x=>[x.role,x.kind,x.language,x.device,x.kind==='landing'?'land
 const planned=allRoles.flatMap(role=>role.role==='maker'?devices.map(d=>scenarioKey({role:role.role,kind:'maker-choice',language:'nl',device:d.name,path:'/maker-mode'})):[...locales.flatMap(language=>devices.map(d=>scenarioKey({role:role.role,kind:'landing',language,device:d.name}))),...devices.flatMap(d=>role.paths.map(path=>scenarioKey({role:role.role,kind:'deep',language:'nl',device:d.name,path})))])
 for(const device of devices)for(const path of fallbackPaths)planned.push(scenarioKey({role:'administration',kind:'fallback',language:'nl',device:device.name,path}))
 const plannedLogins=allRoles.flatMap(r=>['browser-form','original-http-session'].map(kind=>r.role+'|'+kind))
-assert.equal(planned.length,fallbackPaths.length?228:extendedDynamic?224:extendedStatic?212:146);assert.equal(new Set(planned).size,planned.length)
+// 146 original comparisons, plus desktop/mobile coverage of 39 signed
+// static paths, seven data-bound routes and two unknown-route outcomes.
+assert.equal(planned.length,146+(extendedStatic?78:0)+(extendedDynamic?14:0)+fallbackPaths.length*2)
+assert.equal(new Set(planned).size,planned.length)
 const reportDir=resolve(root,'test-results/phase-two-three-local-native')
 mkdirSync(reportDir,{recursive:true})
 const binding={validatedSha:execFileSync('git',['rev-parse','HEAD'],{encoding:'utf8'}).trim(),runId:process.env.GITHUB_RUN_ID||null,runAttempt:process.env.GITHUB_RUN_ATTEMPT||null}
@@ -187,6 +190,14 @@ async function ready(page,language){
  await poll('LOCALE_READINESS',()=>page.waitForFunction(lang=>document.documentElement.lang.split('-')[0]===lang,language,{timeout:6000,polling:150}),7000)
  await poll('FONT_READINESS',()=>page.waitForFunction(()=>document.fonts.status==='loaded',null,{timeout:4000,polling:150}),5000)
 }
+async function readyOfficeBriefing(page){
+ const form='[data-briefing-workspace="true"] form button[data-briefing-create="true"]:enabled'
+ await limit('OFFICE_BRIEFING_FORM',()=>page.locator(form).waitFor({state:'visible',timeout:11000}),12000)
+ // Do not count the usable form alone as complete parity: the seeded
+ // operational checklist section must also load, without its error state.
+ await limit('OFFICE_BRIEFING_CHECKLISTS',()=>page.locator('[data-briefing-checklists="true"] [data-operational-checklist-ready="true"]').waitFor({state:'visible',timeout:10000}),11000)
+ assert.equal(await page.locator('[data-briefing-checklists-pending],[data-operational-checklist-error]').count(),0,'APP_RENDER_ERROR_OFFICE_BRIEFING_CHECKLIST')
+}
 async function view(page){
  return limit('VIEW_FINGERPRINT',()=>page.evaluate(()=>{
   const clean=value=>(value||'').replace(/\s+/g,' ').replace(/\b\d+\b/g,'#').trim()
@@ -262,6 +273,36 @@ async function compareFallback(a,b,path,device){
 async function compare(a,b,path,meta,attempt=0){
  stage(meta.role,'compare:'+meta.kind+':'+meta.language+':'+meta.device+':'+path)
  let phase='source'
+ // If this exact route stalls, record unfinished *classes* of isolated
+ // requests. Never log query strings, media paths, payloads or credentials.
+ const pending=new Map(),attempted=new Map(),checklistResponses=[],checklistHttpErrors=[]
+ const trace=path==='/portals/administration/modules/briefings'
+ const observe=request=>{
+  const url=new URL(request.url())
+  if(url.origin!==dbUrl)return
+  const label=url.pathname.startsWith('/storage/v1/')?'storage':url.pathname.match(/^\/rest\/v1\/(?:rpc\/)?([a-z0-9_]+)$/)?.[1]
+  if(!label)return
+  pending.set(request,label);attempted.set(label,(attempted.get(label)??0)+1)
+ }
+ const settled=request=>pending.delete(request)
+ const checklistResources=new Set(['operational_checklists','operational_checklist_templates','checklist_items'])
+ const reportResponse=response=>{
+  const label=pending.get(response.request())
+  if(!checklistResources.has(label))return
+  const status=response.status()
+  const row={label,status}
+  checklistResponses.push(row)
+  if(status>=400)checklistHttpErrors.push({response,row})
+ }
+ const reportFailure=request=>{
+  const label=pending.get(request)
+  if(checklistResources.has(label)){
+   const error=request.failure()?.errorText
+   checklistResponses.push({label,status:0,error:/^net::ERR_[A-Z_]+$/.test(error??'')?error:'request_failed'})
+  }
+  settled(request)
+ }
+ if(trace){b.on('request',observe);b.on('response',reportResponse);b.on('requestfinished',settled);b.on('requestfailed',reportFailure)}
  try{
   const snapshot=path==='/notifications'?await notificationSnapshot(a):null
   const ra=await limit('SOURCE_NAVIGATION',()=>a.goto(source+path,{waitUntil:'domcontentloaded',timeout:15000}),16000)
@@ -272,6 +313,7 @@ async function compare(a,b,path,meta,attempt=0){
   const alias=exactAliases[path]??(extendedStatic?expectedExtraStaticAlias(meta.role,meta.kind,path):undefined)
   if(alias)await limit('SOURCE_ALIAS_REDIRECT',()=>a.waitForURL(u=>u.pathname===alias,{timeout:8000}),9000)
   await ready(a,meta.language)
+  if(trace)await readyOfficeBriefing(a)
   const finalPath=new URL(a.url()).pathname
   if(alias&&finalPath!==alias)throw Error('UNEXPECTED_ROUTE_SOURCE_ALIAS')
   if(finalPath!==path&&finalPath!==alias&&!(path==='/incidents'&&finalPath==='/events'))throw Error('UNEXPECTED_ROUTE_SOURCE')
@@ -281,6 +323,7 @@ async function compare(a,b,path,meta,attempt=0){
   if(finalPath!==path)await limit('CANDIDATE_REDIRECT',()=>b.waitForURL(u=>u.pathname===finalPath,{timeout:8000}),9000)
   phase='candidate-ready'
   await ready(b,meta.language)
+  if(trace)await readyOfficeBriefing(b)
   if(meta.role==='administration'&&path==='/portals/administration/sales'){
    // An identical empty shell or silent redirect is not a valid match.
    await limit('ADMINISTRATION_SALES_CONTENT',()=>Promise.all([a,b].flatMap(page=>[
@@ -318,10 +361,21 @@ async function compare(a,b,path,meta,attempt=0){
  }catch(error){
   if(phase==='candidate-ready'||phase==='source-ready'){
    const page=phase==='candidate-ready'?b:a
-   const flags=await limit('READINESS_DIAGNOSTICS',()=>page.evaluate(()=>({shell:!!document.querySelector('[data-app-shell-ready="true"]'),loading:!!document.querySelector('[data-route-loading="true"]'),error:!!document.querySelector('[data-app-error="true"]'),main:!!document.querySelector('main'),lang:document.documentElement.lang,fonts:document.fonts.status})),3000).catch(()=>null)
+   const flags=await limit('READINESS_DIAGNOSTICS',()=>page.evaluate(()=>({shell:!!document.querySelector('[data-app-shell-ready="true"]'),loading:!!document.querySelector('[data-route-loading="true"]'),error:!!document.querySelector('[data-app-error="true"]'),main:!!document.querySelector('main'),briefingForm:!!document.querySelector('[data-briefing-create]'),briefingChecklistPending:!!document.querySelector('[data-briefing-checklists-pending]'),briefingChecklistError:!!document.querySelector('[data-operational-checklist-error]'),lang:document.documentElement.lang,fonts:document.fonts.status})),3000).catch(()=>null)
    console.error('LOCAL_BROWSER_READINESS_DETAIL '+JSON.stringify({role:meta.role,path,actualPath:new URL(page.url()).pathname,device:meta.device,phase,flags}))
   }
+  if(trace&&phase==='candidate-ready'){
+   const inFlight={}
+   for(const label of pending.values())inFlight[label]=(inFlight[label]??0)+1
+   await Promise.all(checklistHttpErrors.map(async({response,row})=>{
+    const payload=await limit('CHECKLIST_ERROR_CODE',()=>response.json(),1000).catch(()=>null)
+    if(typeof payload?.code==='string'&&/^(?:PGRST[0-9]{3}|[0-9A-Z]{5})$/.test(payload.code))row.code=payload.code
+   }))
+   console.error('LOCAL_OFFICE_BRIEFING_REQUESTS '+JSON.stringify({device:meta.device,attempted:Object.fromEntries(attempted),inFlight,checklistResponses}))
+  }
   record({...meta,stage:phase},error)
+ }finally{
+  if(trace){b.off('request',observe);b.off('response',reportResponse);b.off('requestfinished',settled);b.off('requestfailed',reportFailure)}
  }
 }
 // Verify the real original login HTTP transport independently of the browser

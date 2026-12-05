@@ -1,3 +1,5 @@
+import {eventCommandPath} from '../events/event-command-navigation.ts'
+
 export const administrationNavigationGroups = [
  {key:"overview",title:{nl:"Overzicht",fr:"Aperçu",en:"Overview",de:"Übersicht"},slugs:["dashboard"]},
  {key:"planning",title:{nl:"Planning",fr:"Planification",en:"Planning",de:"Planung"},slugs:["events","artists","contracts","tasks","rosters","timesheets","staff"]},
@@ -15,7 +17,10 @@ export function administrationRoute(slug:string):string {
  return "/portals/administration/modules/"+slug
 }
 
+const administrationOperations=['briefings','guestlist','incidents','workplaces','operations'].map(administrationRoute)
+
 export function administrationCategoryForPath(pathname:string):string {
+ if(administrationOperations.includes(pathname))return "operations"
  if(pathname==="/portals/administration/sync")return "management"
  if(pathname==="/portals/administration/modules/contacts"||pathname.startsWith("/portals/administration/modules/contacts/"))return "relations"
  if(pathname==="/portals/administration/promotion-tasks"||pathname.startsWith("/portals/administration/promotion-tasks/"))return "relations"
@@ -54,7 +59,7 @@ export function administrationNotificationHref(value:string|null):string|null {
  if(url.pathname.startsWith("/portals/administration/invoices/"))return administrationRoute("invoices")+url.search+url.hash
  if(url.pathname.startsWith("/portals/administration/modules/invoices/"))return administrationRoute("invoices")+url.search+url.hash
  if(url.pathname==="/portals/administration")return url.pathname+url.search+url.hash
- const knownRoutes=administrationNavigationGroups.flatMap(group=>group.slugs.map(administrationRoute))
+ const knownRoutes=[...administrationOperations,...administrationNavigationGroups.flatMap(group=>group.slugs.map(administrationRoute))]
  if(knownRoutes.some(route=>route!=="/portals/administration"&&url.pathname===route))
   return url.pathname+url.search+url.hash
  // Only artists and invoices expose record detail pages; other module subpaths lead to 404.
@@ -62,10 +67,13 @@ export function administrationNotificationHref(value:string|null):string|null {
  const uuid="[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
  const artistDetail=new RegExp("^"+artistBase+"/"+uuid+"(?:/agreement(?:/signing-check/"+uuid+")?)?$","i")
  if(artistDetail.test(url.pathname))return url.pathname+url.search+url.hash
+ const eventCommand=new RegExp("^/(?:portals/administration/modules/)?events/("+uuid+")/command$","i").exec(url.pathname)
+ if(eventCommand)return eventCommandPath("administration",eventCommand[1])+url.search+url.hash
  // Invoice Peppol links are handled above, before the legacy invoice fallback.
  // Other portal URLs must never be followed from an administration notification.
  if(url.pathname.startsWith("/portals/"))return null
  const routes:Record<string,string>={
+  "/briefings":administrationRoute("briefings"),"/guestlist":administrationRoute("guestlist"),"/incidents":administrationRoute("incidents"),"/workplaces":administrationRoute("workplaces"),"/operations":administrationRoute("operations"),
   "/notifications":administrationRoute("notifications"),"/settings":administrationRoute("profile"),
   "/tasks":administrationRoute("tasks"),"/chat":administrationRoute("chat"),
   "/timesheets":administrationRoute("timesheets"),"/inventory":administrationRoute("inventory"),

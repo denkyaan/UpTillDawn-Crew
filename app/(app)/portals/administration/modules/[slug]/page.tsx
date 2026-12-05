@@ -1,3 +1,5 @@
+import {eventTasksHref} from '@/lib/event-tasks-workspace'
+import {eventCommandPath,eventManagementPath} from '@/lib/events/event-command-navigation'
 import { AddressAutocomplete } from "@/components/crew/address-autocomplete"
 import {AdministrationUnavailable} from '@/components/administration/administration-unavailable'
 import {NotificationDismissButton} from "@/components/notification-dismiss-button"
@@ -147,6 +149,7 @@ export default async function AdministrationModulePage({params,searchParams}:{pa
   if(error)return <AdministrationUnavailable locale={await requestUiLocale()}/>
   if(!canOpenPortal("administration",(data??[]) as PortalAssignment[],{approved:current.approved,blocked:current.account_blocked===true}))redirect("/portals")
  }
+ const canUseAdminTools=current.role==='admin'&&!current.account_blocked&&(current.realIsAdmin&&current.approved||current.isOwner)
  // Staff only renders the payroll event links. Do not initialize finance dates,
  // invoice filters, notification pagination or inventory aggregations for it.
  if(slug==="staff"){
@@ -159,6 +162,7 @@ export default async function AdministrationModulePage({params,searchParams}:{pa
   return <main className="mx-auto w-full max-w-6xl space-y-6 p-4 sm:p-6">
    {moduleHeading(adminModule.title[locale],intro[locale],locale)}
    {payrollSection(locale,payrollEvents.data??[])}
+   {canUseAdminTools&&<a href="/api/uptilldawn/export" className="inline-flex rounded-lg border px-4 py-2 text-sm font-semibold">{({nl:'Uren exporteren (Excel)',fr:'Exporter les heures (Excel)',en:'Export work hours (Excel)',de:'Arbeitsstunden exportieren (Excel)'} as const)[locale]}</a>}
   </main>
  }
  const parsedPage=Number(requestedPage)
@@ -314,6 +318,9 @@ export default async function AdministrationModulePage({params,searchParams}:{pa
    {(slug==="permits"?permitEventRows:marketingEventRows)?.error?<p role="alert" className="mt-3 text-sm text-muted-foreground">{({nl:"Evenementen konden niet worden geladen.",fr:"Impossible de charger les événements.",en:"Unable to load events.",de:"Veranstaltungen konnten nicht geladen werden."} as const)[locale]}</p>:(slug==="permits"?permitEventRows:marketingEventRows)?.data?.length?<ul className="mt-3 divide-y">{(slug==="permits"?permitEventRows:marketingEventRows)?.data?.map(item=><li key={item.id} className="flex flex-wrap justify-between gap-2 py-3 text-sm"><span className="font-medium">{item.name}</span><span className="text-muted-foreground">{item.status}</span></li>)}</ul>:<p className="mt-3 text-sm text-muted-foreground">{({nl:"Geen evenementen gevonden.",fr:"Aucun événement.",en:"No events found.",de:"Keine Veranstaltungen gefunden."} as const)[locale]}</p>}
   </section>}
   {slug==="settings"&&<section className="rounded-2xl border bg-card p-5">
+   {canUseAdminTools&&<Link prefetch={false} href="/portals/administration/modules/settings?platform=1" className="mb-3 inline-flex rounded-lg border px-3 py-2 text-sm font-semibold">{({nl:'Platformbeheer',fr:'Gestion de la plateforme',en:'Platform management',de:'Plattformverwaltung'} as const)[locale]}</Link>}
+   {canUseAdminTools&&<Link prefetch={false} href="/portals/administration/modules/settings?audit=1" className="mb-3 inline-flex rounded-lg border px-3 py-2 text-sm font-semibold">{({nl:'Wijzigingslog',fr:'Journal des modifications',en:'Change log',de:'Änderungsprotokoll'} as const)[locale]}</Link>}
+
    <h2 className="text-lg font-semibold">{({nl:"Administratieve roltoewijzingen",fr:"Attributions des rôles administratifs",en:"Administration role assignments",de:"Verwaltungsrollenzuweisungen"} as const)[locale]}</h2>
    {settingsAssignmentRows?.error?<p role="alert" className="mt-3 text-sm text-muted-foreground">{({nl:"Roltoewijzingen konden niet worden geladen.",fr:"Impossible de charger les rôles.",en:"Unable to load role assignments.",de:"Rollenzuweisungen konnten nicht geladen werden."} as const)[locale]}</p>:settingsAssignmentRows?.data?.length?<ul className="mt-3 divide-y">{settingsAssignmentRows.data.map(item=><li key={item.id} className="flex flex-wrap justify-between gap-2 py-3 text-sm"><span className="font-medium">{settingsUserNames.get(item.user_id)||item.user_id}</span><span className="text-muted-foreground">{item.revoked_at?({nl:"Ingetrokken",fr:"Révoqué",en:"Revoked",de:"Widerrufen"} as const)[locale]:item.approved?({nl:"Goedgekeurd",fr:"Approuvé",en:"Approved",de:"Genehmigt"} as const)[locale]:({nl:"In afwachting",fr:"En attente",en:"Pending",de:"Ausstehend"} as const)[locale]}</span></li>)}</ul>:<p className="mt-3 text-sm text-muted-foreground">{({nl:"Geen roltoewijzingen gevonden.",fr:"Aucune attribution.",en:"No role assignments found.",de:"Keine Rollenzuweisungen gefunden."} as const)[locale]}</p>}
   </section>}
@@ -339,6 +346,15 @@ export default async function AdministrationModulePage({params,searchParams}:{pa
    {ticketEventRows?.error?<p role="alert" className="mt-3 text-sm text-muted-foreground">{({nl:"Evenementen konden niet worden geladen.",fr:"Impossible de charger les événements.",en:"Unable to load events.",de:"Veranstaltungen konnten nicht geladen werden."} as const)[locale]}</p>:ticketEventRows?.data?.length?<ul className="mt-3 divide-y">{ticketEventRows.data.map(item=><li key={item.id} className="flex flex-wrap justify-between gap-2 py-3 text-sm"><span className="font-medium">{item.name}</span><span className="text-muted-foreground">{item.status}</span></li>)}</ul>:<p className="mt-3 text-sm text-muted-foreground">{({nl:"Geen evenementen gevonden.",fr:"Aucun événement.",en:"No events found.",de:"Keine Veranstaltungen gefunden."} as const)[locale]}</p>}
   </section>}
   {slug==="logistics"&&<section className="rounded-2xl border bg-card p-5">
+   {canUseAdminTools&&<nav className="mb-3 flex flex-wrap gap-2">
+    {([
+      ['operations',{nl:'Live werkuren en goedkeuringen',fr:'Heures en direct et validations',en:'Live work hours and approvals',de:'Live-Arbeitszeiten und Freigaben'}],
+      ['workplaces',{nl:'Werkplekken en shifts',fr:'Postes et services',en:'Workplaces and shifts',de:'Arbeitsplätze und Schichten'}],
+      ['briefings',{nl:'Briefings',fr:'Briefings',en:'Briefings',de:'Briefings'}],
+      ['guestlist',{nl:'Inkom en gastenlijst',fr:'Entrée et liste d’invités',en:'Entrance and guest list',de:'Einlass und Gästeliste'}],
+      ['incidents',{nl:'Incidenten',fr:'Incidents',en:'Incidents',de:'Vorfälle'}],
+    ] as const).map(([key,title])=><Link prefetch={false} key={key} href={'/portals/administration/modules/'+key} className="rounded-lg border px-3 py-2 text-sm font-semibold">{title[locale]}</Link>)}
+   </nav>}
    <h2 className="text-lg font-semibold">{({nl:"Inventarisbewegingen",fr:"Mouvements de stock",en:"Inventory movements",de:"Lagerbewegungen"} as const)[locale]}</h2>
    {movementRows?.error?<p role="alert" className="mt-3 text-sm text-muted-foreground">{({nl:"Bewegingen konden niet worden geladen.",fr:"Impossible de charger les mouvements.",en:"Unable to load movements.",de:"Bewegungen konnten nicht geladen werden."} as const)[locale]}</p>:movementRows?.data?.length?<p className="mt-3 text-sm">{movementRows.data.length} {({nl:"recente bewegingen beschikbaar",fr:"mouvements récents disponibles",en:"recent movements available",de:"aktuelle Bewegungen verfügbar"} as const)[locale]}</p>:<p className="mt-3 text-sm text-muted-foreground">{({nl:"Geen inventarisbewegingen gevonden.",fr:"Aucun mouvement de stock.",en:"No inventory movements found.",de:"Keine Lagerbewegungen gefunden."} as const)[locale]}</p>}
    <Link prefetch={false} href="/portals/administration/modules/inventory" className="mt-4 inline-flex rounded-lg border px-4 py-2 text-sm font-semibold">{({nl:"Inventaris openen",fr:"Ouvrir le stock",en:"Open inventory",de:"Inventar öffnen"} as const)[locale]}</Link>
@@ -365,26 +381,29 @@ export default async function AdministrationModulePage({params,searchParams}:{pa
    <Link prefetch={false} href="/portals/administration/finance" className="mt-4 inline-flex rounded-lg border px-4 py-2 text-sm font-semibold">{({nl:"Documenten en betalingen beheren",fr:"Gérer documents et paiements",en:"Manage documents and payments",de:"Dokumente und Zahlungen verwalten"} as const)[locale]}</Link>
   </section>}
   {slug==="tasks"&&<section className="rounded-2xl border bg-card p-5">
+   {canUseAdminTools&&<Link prefetch={false} href={eventTasksHref(true)} className="mb-3 inline-flex rounded-lg border px-3 py-2 text-sm font-semibold">{({nl:'Evenementtaken beheren',fr:'Gérer les tâches événementielles',en:'Manage event tasks',de:'Veranstaltungsaufgaben verwalten'} as const)[locale]}</Link>}
    <h2 className="text-lg font-semibold">{({nl:"Actuele taken",fr:"Tâches actuelles",en:"Current tasks",de:"Aktuelle Aufgaben"} as const)[locale]}</h2>
    {taskRows?.error?<p role="alert" className="mt-3 text-sm text-muted-foreground">{({nl:"Taken konden niet worden geladen.",fr:"Impossible de charger les tâches.",en:"Unable to load tasks.",de:"Aufgaben konnten nicht geladen werden."} as const)[locale]}</p>:taskRows?.data?.length?<ul className="mt-3 divide-y">{taskRows.data.map(item=><li key={item.id} className="flex flex-wrap justify-between gap-2 py-3 text-sm"><span className="font-medium">{item.title}</span><span className="text-muted-foreground">{item.status}</span></li>)}</ul>:<p className="mt-3 text-sm text-muted-foreground">{({nl:"Geen taken gevonden.",fr:"Aucune tâche.",en:"No tasks found.",de:"Keine Aufgaben gefunden."} as const)[locale]}</p>}
    <Link prefetch={false} href="#administration-work-queue" className="mt-4 inline-flex rounded-lg border px-4 py-2 text-sm font-semibold">{({nl:"Taken beheren",fr:"Gérer les tâches",en:"Manage tasks",de:"Aufgaben verwalten"} as const)[locale]}</Link>
   </section>}
   {slug==="events"&&<section className="rounded-2xl border bg-card p-5">
+   {canUseAdminTools&&<Link prefetch={false} href="/portals/administration/modules/events?view=management" className="mb-3 inline-flex rounded-lg border px-3 py-2 text-sm font-semibold">{({nl:'Volledig evenementbeheer',fr:'Gestion complète des événements',en:'Full event management',de:'Vollständige Veranstaltungsverwaltung'} as const)[locale]}</Link>}
    <details className="mb-5 rounded-xl border border-violet-500/50 p-4" id="administration-event-draft" open={requestedCreate==="1"}>
-    <summary className="cursor-pointer text-base font-bold text-violet-400">{({nl:"Nieuw evenement aanmaken",fr:"Créer un événement",en:"Create event",de:"Veranstaltung erstellen"} as const)[locale]}</summary>
+    <summary data-qa-control="office-draft-disclosure" className="cursor-pointer text-base font-bold text-violet-400">{({nl:"Nieuw evenement aanmaken",fr:"Créer un événement",en:"Create event",de:"Veranstaltung erstellen"} as const)[locale]}</summary>
     <p className="mt-3 text-sm text-muted-foreground">{({nl:"Administratie kan een concept aanmaken en aanpassen. Admin keurt het evenement definitief goed en publiceert het.",fr:"L'administration crée et modifie un brouillon. L'Admin valide et publie.",en:"Administration can draft and edit. Admin handles final approval and publication.",de:"Die Verwaltung kann Entwürfe erstellen und ändern. Admin gibt sie frei und veröffentlicht."} as const)[locale]}</p>
     <form action={saveAdministrationEventDraft} className="mt-4 grid gap-3 sm:grid-cols-2">
-     <label className="grid gap-1 text-sm font-semibold">{({nl:"Evenementnaam",fr:"Nom",en:"Event name",de:"Veranstaltungsname"} as const)[locale]}<input name="name" required minLength={3} maxLength={200} className="rounded-lg border bg-background p-3"/></label>
+     <label className="grid gap-1 text-sm font-semibold">{({nl:"Evenementnaam",fr:"Nom",en:"Event name",de:"Veranstaltungsname"} as const)[locale]}<input data-qa-control="office-draft-name" name="name" required minLength={3} maxLength={200} className="rounded-lg border bg-background p-3"/></label>
      <AddressAutocomplete name="venue" label={({nl:"Locatie",fr:"Lieu",en:"Venue",de:"Ort"} as const)[locale]} maxLength={200} suggestionValue="name"/>
      <DateInput name="start_at" label={({nl:"Evenement begint",fr:"Début de l’événement",en:"Event starts",de:"Veranstaltungsbeginn"} as const)[locale]} required/>
      <DateInput name="end_at" label={({nl:"Evenement eindigt",fr:"Fin de l’événement",en:"Event ends",de:"Veranstaltungsende"} as const)[locale]} required/>
-     <button type="submit" className="rounded-xl bg-violet-600 px-4 py-3 font-bold text-white sm:col-span-2">{({nl:"Concept opslaan",fr:"Enregistrer le brouillon",en:"Save draft",de:"Entwurf speichern"} as const)[locale]}</button>
+     <button data-qa-control="office-draft-save" type="submit" className="rounded-xl bg-violet-600 px-4 py-3 font-bold text-white sm:col-span-2">{({nl:"Concept opslaan",fr:"Enregistrer le brouillon",en:"Save draft",de:"Entwurf speichern"} as const)[locale]}</button>
     </form>
    </details>
    <h2 className="text-lg font-semibold">{({nl:"Evenementenregister",fr:"Registre des événements",en:"Event register",de:"Veranstaltungsregister"} as const)[locale]}</h2>
    {eventRows?.error?<p role="alert" className="mt-3 text-sm text-muted-foreground">{({nl:"Evenementen konden niet worden geladen.",fr:"Impossible de charger les événements.",en:"Unable to load events.",de:"Veranstaltungen konnten nicht geladen werden."} as const)[locale]}</p>:eventRows?.data?.length?<ul className="mt-3 divide-y">{eventRows.data.map(item=><li key={item.id} className="space-y-2 py-3 text-sm">
      <div className="flex flex-wrap justify-between gap-2"><span className="font-medium">{item.name}</span><span className="text-muted-foreground">{item.status}</span></div>
      <p className="text-xs text-muted-foreground">{item.venue||"—"} · {new Date(item.start_at).toLocaleString(locale==="nl"?"nl-BE":locale==="fr"?"fr-BE":locale==="de"?"de-DE":"en-GB")}</p>
+     {canUseAdminTools&&<Link prefetch={false} href={eventCommandPath('administration',item.id)} className="inline-flex rounded-lg border px-3 py-2 text-sm font-semibold">{({nl:'Dossier en checklist',fr:'Dossier et liste de contrôle',en:'Event dossier and checklist',de:'Veranstaltungsakte und Checkliste'} as const)[locale]}</Link>}
      {item.status==="draft"&&(item.created_by===current.id||current.isOwner||current.realIsAdmin)&&<details className="rounded-lg border p-3">
       <summary className="cursor-pointer font-semibold text-violet-400">{({nl:"Concept aanpassen",fr:"Modifier le brouillon",en:"Edit draft",de:"Entwurf bearbeiten"} as const)[locale]}</summary>
       <form action={saveAdministrationEventDraft} className="mt-3 grid gap-3 sm:grid-cols-2">
@@ -396,7 +415,7 @@ export default async function AdministrationModulePage({params,searchParams}:{pa
        <button type="submit" className="rounded-lg bg-violet-600 px-4 py-2 font-bold text-white sm:col-span-2">{({nl:"Wijzigingen opslaan",fr:"Enregistrer",en:"Save changes",de:"Änderungen speichern"} as const)[locale]}</button>
       </form>
      </details>}
-     {(current.isOwner||current.realIsAdmin)&&<Link prefetch={false} href={`/events?event=${item.id}`} className="inline-block text-xs font-semibold text-violet-400">{({nl:"Beheer en publicatie via Admin",fr:"Gestion et publication via Admin",en:"Manage and publish in Admin",de:"Verwaltung und Veröffentlichung in Admin"} as const)[locale]}</Link>}
+     {canUseAdminTools&&<Link prefetch={false} href={eventManagementPath('administration',item.id)} data-office-event-state={item.status==='archived'?'archived':'active'} className="inline-block text-xs font-semibold text-violet-400">{({nl:"Evenement beheren",fr:"Gérer l’événement",en:"Manage event",de:"Veranstaltung verwalten"} as const)[locale]}</Link>}
     </li>)}</ul>:<p className="mt-3 text-sm text-muted-foreground">{({nl:"Geen evenementen gevonden.",fr:"Aucun événement.",en:"No events found.",de:"Keine Veranstaltungen gefunden."} as const)[locale]}</p>}
   </section>}
   {slug==="notifications"&&<section id="administration-notifications" className="scroll-mt-24 rounded-2xl border bg-card p-5">

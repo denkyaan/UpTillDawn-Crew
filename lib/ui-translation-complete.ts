@@ -309,6 +309,7 @@ const ROWS: Record<string, Row> = {
   'Kies je modus': { fr: 'Choisissez votre mode', en: 'Choose your mode', de: 'Wähle deinen Modus' },
   'Je bent aangemeld als maker. Kies of je de gewone app wilt gebruiken of God Mode wilt openen.': { fr: 'Vous êtes connecté comme maker. Choisissez si vous souhaitez utiliser l’application normale ou ouvrir God Mode.', en: 'You are signed in as maker. Choose whether to use the normal app or open God Mode.', de: 'Du bist als Maker angemeldet. Wähle, ob du die normale App verwenden oder God Mode öffnen möchtest.' },
   'God Mode kon niet worden gestart. Probeer opnieuw.': { fr: 'God Mode n’a pas pu être démarré. Réessayez.', en: 'God Mode could not be started. Try again.', de: 'God Mode konnte nicht gestartet werden. Versuche es erneut.' },
+  'Het gekozen portaal kon niet worden geopend. Probeer opnieuw.': { fr: 'Impossible d’ouvrir le portail sélectionné. Réessayez.', en: 'Could not open the selected portal. Try again.', de: 'Das gewählte Portal konnte nicht geöffnet werden. Versuche es erneut.' },
   'Normale app': { fr: 'Application normale', en: 'Normal app', de: 'Normale App' },
   'Ga verder in het gekozen portaal.': { fr: 'Continuez dans le portail choisi.', en: 'Continue in the selected portal.', de: 'Im ausgewählten Portal fortfahren.' },
   'Open App Studio met volledige makerrechten.': { fr: 'Ouvrez App Studio avec tous les droits maker.', en: 'Open App Studio with full maker permissions.', de: 'App Studio mit vollständigen Maker-Rechten öffnen.' },

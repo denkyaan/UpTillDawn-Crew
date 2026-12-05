@@ -9,7 +9,7 @@ test('event archive lifecycle is recoverable and absent from active surfaces',as
     read('components/events/archive-event-button.tsx'),
     read('components/events/archive-center.tsx'),
     read('lib/actions/events.ts'),
-    read('app/(app)/events/[id]/command/page.tsx'),
+    read('components/events/event-command.tsx'),
     read('app/(app)/inventory/page.tsx'),
     read('app/(app)/tasks/manager-page.tsx'),
     read('app/(app)/briefings/page.tsx'),

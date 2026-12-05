@@ -1,5 +1,7 @@
 'use server'
 
+import {getCurrentUser} from '@/lib/actions/auth'
+import {ADMINISTRATION_PERSONNEL_PATH,isAdministrationPersonnelAction,personnelActionReturn} from '@/lib/personnel-workspace'
 import {notificationInboxIntent} from '@/lib/notification-inbox-intent'
 import { createClient } from '@/lib/supabase/crew-server'
 import { markSaveSuccess, revalidatePath } from '@/lib/save-success'
@@ -603,6 +605,8 @@ export async function cancelShift(fd:FormData){
  check(error);await revalidatePath('/shifts');await revalidatePath('/workplaces');await revalidatePath('/operations')
 }
 export async function approvePersonnelAccount(fd:FormData){
+ const origin=fd.get('personnel_origin')
+ if(isAdministrationPersonnelAction(origin)&&!(await getCurrentUser())?.isAdmin)throw new Error('Geen toegang.')
  const {s,user}=await adminClient()
  const id=uuid.parse(fd.get('user_id'))
  const role=z.enum(['responsible_lead','staff']).parse(fd.get('role')||'staff')
@@ -613,9 +617,10 @@ export async function approvePersonnelAccount(fd:FormData){
  check(profileGateError)
  const {data:next}=await s.rpc('upt_admin_pending_profiles').select('id').neq('id',id).order('updated_at').limit(1).maybeSingle()
  await revalidatePath('/personnel')
+ await revalidatePath(ADMINISTRATION_PERSONNEL_PATH)
  await revalidatePath('/crew')
  await revalidatePath('/notifications')
- redirect(next?.id?'/personnel?feedback=approved&user='+next.id+'&focus=approval':'/personnel?feedback=approved')
+ redirect(personnelActionReturn(origin,'approved',next?.id))
 }
 
 export async function setAccountStatus(fd:FormData){

@@ -5,7 +5,7 @@ import {externalServicesReadiness} from "../lib/administration/external-services
 const read=path=>readFileSync(new URL("../"+path,import.meta.url),"utf8")
 
 test("Admin and Administration open the same secured provider setup at each actual workflow",()=>{
- const platform=read("app/(app)/admin/platform/page.tsx")
+ const platform=read("components/admin/platform-workspace.tsx")
  const administration=read("app/(app)/portals/administration/modules/[slug]/page.tsx")
  const sales=read("components/sales/sales-report.tsx")
  const adminNavigation=read("lib/admin-administration-navigation.ts")

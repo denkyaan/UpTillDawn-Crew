@@ -14,7 +14,9 @@ const fixture={name:'register-layouts-fixture',setup(b){
 const {outputFiles}=await build({stdin:{sourcefile:'register-layout-fixture.tsx',resolveDir:process.cwd(),loader:'tsx',contents:`
  import {createRoot} from 'react-dom/client'
  import {GlobalRegisterTemplate} from './components/administration/global-register-template'
- createRoot(document.querySelector('main')).render(<GlobalRegisterTemplate locale="nl"/>)
+ const requested=new URLSearchParams(location.search).get('locale')
+ const locale=requested==='en'||requested==='fr'||requested==='de'?requested:'nl'
+ createRoot(document.querySelector('main')).render(<GlobalRegisterTemplate locale={locale}/>)
 `},jsx:'automatic',bundle:true,write:false,outfile:'fixture.js',plugins:[fixture]})
 const assets=new Map(outputFiles.map(file=>[file.path.endsWith('.css')?'/fixture.css':'/fixture.js',file.contents]))
 const header=({id,name,isDefault,revision})=>({id,name,isDefault,revision})
@@ -141,5 +143,21 @@ try{
  await mobile.getByRole('alert').getByText(/Iemand anders/).waitFor()
  assert.equal(await mobile.getByLabel('Naam van de indeling',{exact:true}).inputValue(),'Mijn onbewaarde ontwerp')
  assert.equal(stores.bar.find(x=>x.id===hdr.id).name,'Weekendbar')
+ // The former duplicate "Bar" heading became "Cash" under the Main English translation.
+ for(const [locale,drinks,addTile] of [
+  ['nl','Drank','Tegel toevoegen'],['en','Drinks','Add tile'],
+  ['fr','Boissons','Ajouter une tuile'],['de','Getränke','Kachel hinzufügen'],
+ ]){
+  await mobile.goto(url+'?locale='+locale)
+  await mobile.locator('[data-admin-register-grid]').waitFor()
+  assert.equal(await mobile.locator('h3').count(),0,locale)
+  assert.equal(await mobile.getByText('Cash',{exact:true}).count(),0,locale)
+  assert.equal(await mobile.getByText('Bar',{exact:true}).count(),0,locale)
+  await mobile.getByRole('button',{name:drinks,exact:true}).waitFor()
+  const addControl=mobile.getByRole('button',{name:addTile,exact:true})
+  await addControl.tap()
+  await mobile.locator('legend').waitFor()
+  assert.equal(await mobile.locator('legend').textContent(),drinks,locale)
+ }
  console.log('Named register layout browser: no event or stock, explicit save, two named layouts, default, separate stations, JPEG/color, touch reorder, reload, stale draft retained.')
 }finally{await browser?.close();await new Promise(resolve=>server.close(resolve))}

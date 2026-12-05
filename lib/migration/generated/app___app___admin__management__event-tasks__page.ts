@@ -3,6 +3,7 @@ import "server-only"
 import { revalidatePath } from "next/cache";
 import { getCurrentUser } from "@/lib/actions/auth";
 import { createClient } from "@/lib/supabase/crew-server";
+import { officeEventTasksPath } from "@/lib/event-tasks-workspace";
 const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 export async function updateAssignment(form: FormData) {
     "use server";
@@ -25,6 +26,7 @@ export async function updateAssignment(form: FormData) {
     if (error)
         throw new Error("Task assignment update failed");
     revalidatePath("/admin/management/event-tasks");
+    revalidatePath(officeEventTasksPath);
     revalidatePath("/tasks");
 }
 export async function editEventTask(form: FormData) {
@@ -42,5 +44,6 @@ export async function editEventTask(form: FormData) {
     if (error)
         throw new Error("Task update failed");
     revalidatePath("/admin/management/event-tasks");
+    revalidatePath(officeEventTasksPath);
     revalidatePath("/tasks");
 }

@@ -1,9 +1,51 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {readFileSync} from 'node:fs'
-const page=readFileSync(new URL('../app/(app)/events/[id]/command/page.tsx',import.meta.url),'utf8')
-test('command center keeps event scope across staffing and timesheets',()=>{
- assert.match(page,/href=\{"\/workplaces\?event="\+encodeURIComponent\(id\)\}/)
- assert.match(page,/href=\{'\/timesheets\?event='\+id\}/)
- assert.doesNotMatch(page,/href="\/shifts"/)
+import {eventCommandDestination,eventCommandPath,eventLifecycleDestination} from '../lib/events/event-command-navigation.ts'
+import {eventSteps} from '../lib/events/event-lifecycle-checklist.ts'
+import {pages,routePath,clientSource} from '../modern/tooling/main-source.mjs'
+
+const read=path=>readFileSync(new URL('../'+path,import.meta.url),'utf8')
+const eventId='33fa1d46-53af-4b6e-8893-e582211a41bc'
+const original='app/(app)/events/[id]/command/page.tsx'
+const office='app/(app)/portals/administration/modules/events/[id]/command/page.tsx'
+const shared='components/events/event-command.tsx'
+
+test('both event command routes render the same signed source and keep the original mutations',()=>{
+ assert.match(read(original),/<EventCommand params=\{params\}\/>/)
+ assert.match(read(office),/<EventCommand params=\{params\} workspace="administration"\/>/)
+ const page=read(shared)
+ assert.match(page,/const current=await getCurrentUser\(\)/)
+ assert.match(page,/const isAdmin=current\.isAdmin===true/)
+ assert.match(page,/s\.rpc\('upt_event_command_snapshot',\{p_event:id\}\)/)
+ assert.match(page,/if\(error\|\|!data\)redirect\(events\)/)
+ assert.match(page,/{isAdmin&&!archived&&<section[\s\S]*?<form action=\{closeEvent\}/)
+ assert.match(page,/from '@\/lib\/actions\/events'/)
+ assert.match(page,/workspace=\{workspace\}/)
+ assert.match(read('components/events/event-lifecycle-panel.tsx'),/upt_admin_event_lifecycle_set/)
+ assert.ok(pages.includes(office),'native route catalogue must register the Office entry')
+ assert.equal(routePath(office),'/portals/administration/modules/events/:id/command')
+ assert.match(clientSource(office),/workspace: "administration"/)
+ assert.match(clientSource(shared),/__originalView\("components\/events\/event-command\.tsx#EventCommand"/)
+})
+
+test('command center keeps event scope and does not send Office users to Admin',()=>{
+ assert.equal(eventCommandPath('crew',eventId),'/events/'+eventId+'/command')
+ assert.equal(eventCommandPath('administration',eventId),'/portals/administration/modules/events/'+eventId+'/command')
+ assert.equal(eventCommandDestination('crew','workplaces',eventId),'/workplaces?event='+eventId)
+ assert.equal(eventCommandDestination('crew','timesheets',eventId),'/timesheets?event='+eventId)
+ assert.equal(eventCommandDestination('administration','events'),'/portals/administration/modules/events')
+ for(const destination of ['briefings','timesheets','inventory','guestlist','incidents','sales','workplaces']){
+  const href=eventCommandDestination('administration',destination,eventId)
+  assert.ok(href.startsWith('/portals/administration/'),href)
+  assert.equal(new URL(href,'https://uptilldawn.invalid').searchParams.get('event'),eventId)
+ }
+ for(const step of Object.keys(eventSteps)){
+  const href=eventLifecycleDestination('administration',step,eventId)
+  if(href)assert.ok(href.startsWith('/portals/administration/'),step+' '+href)
+ }
+ assert.equal(eventLifecycleDestination('administration','catalogueStock',eventId),'/portals/administration/sales?event='+eventId+'&tab=register')
+ assert.equal(eventLifecycleDestination('administration','defaultTiles',eventId),'/portals/administration/sales?tab=register&scope=template')
+ assert.equal(eventLifecycleDestination('administration','workplaces',eventId),'/portals/administration/modules/workplaces?event='+eventId)
+ assert.equal(eventCommandDestination('administration','timesheets','a&event=other'),'/portals/administration/timesheets?event=a%26event%3Dother')
 })

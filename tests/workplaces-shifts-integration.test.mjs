@@ -4,7 +4,7 @@ import {readFile} from 'node:fs/promises'
 
 test('workplaces is the single integrated workplace and shift surface',async()=>{
   const [page,planner,legacyRoute,nav,actions]=await Promise.all([
-    readFile(new URL('../app/(app)/workplaces/page.tsx',import.meta.url),'utf8'),
+    readFile(new URL('../components/crew/workplace-workspace.tsx',import.meta.url),'utf8'),
     readFile(new URL('../components/crew/workplace-shift-planner.tsx',import.meta.url),'utf8'),
     readFile(new URL('../app/(app)/shifts/page.tsx',import.meta.url),'utf8'),
     readFile(new URL('../components/layout/navigation-items.ts',import.meta.url),'utf8'),

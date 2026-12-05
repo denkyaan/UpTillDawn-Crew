@@ -23,7 +23,7 @@ function conflict(one:AssignableRole,two:AssignableRole|null){
  return false
 }
 const initialState:RoleSaveState={error:null}
-export function PersonnelTwoRoleEditor({userId,roleOne,roleTwo,locale}:{userId:string;roleOne:AssignableRole;roleTwo:AssignableRole|null;locale:SupportedUiLocale}){
+export function PersonnelTwoRoleEditor({userId,roleOne,roleTwo,locale,origin='admin'}:{userId:string;roleOne:AssignableRole;roleTwo:AssignableRole|null;locale:SupportedUiLocale;origin?:'admin'|'administration'}){
  const t=roleLabels[locale]
  const [one,setOne]=useState<AssignableRole>(roleOne)
  const [two,setTwo]=useState<AssignableRole|'none'>(roleTwo??'none')
@@ -34,6 +34,7 @@ export function PersonnelTwoRoleEditor({userId,roleOne,roleTwo,locale}:{userId:s
   <div className="grid gap-3 md:grid-cols-2">
    <form action={firstAction} className="grid content-start gap-2 rounded-lg border p-3">
     <input type="hidden" name="user_id" value={userId}/>
+    <input type="hidden" name="personnel_origin" value={origin}/>
     <input type="hidden" name="role_two" value={roleTwo??'none'}/>
     <input type="hidden" name="save_slot" value="1"/>
     <label className="grid gap-1 text-sm font-semibold">{t.first}
@@ -47,6 +48,7 @@ export function PersonnelTwoRoleEditor({userId,roleOne,roleTwo,locale}:{userId:s
    </form>
    <form action={secondAction} className="grid content-start gap-2 rounded-lg border p-3">
     <input type="hidden" name="user_id" value={userId}/>
+    <input type="hidden" name="personnel_origin" value={origin}/>
     <input type="hidden" name="role_one" value={roleOne}/>
     <input type="hidden" name="save_slot" value="2"/>
     <label className="grid gap-1 text-sm font-semibold">{t.second}

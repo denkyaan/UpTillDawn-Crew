@@ -146,3 +146,15 @@ test("deployed QA denies all 11 new original action IDs even with forged browser
   assert.deepEqual(await response.json(),{error:"migration_writes_disabled"})
  }
 })
+
+test("template application returns to the Office only for the fixed, known workspace",()=>{
+ const id="lib/actions/platform.ts#applyEventTemplate"
+ const [,,rpc,args]=cases.find(row=>row[0].endsWith("#applyEventTemplate"))
+ const form=fd({template_id:item,name:"Office event",start_at:stamp,end_at:"2026-11-24T23:30:00+01:00"})
+ form.set("platform_origin","administration")
+ assert.equal(originalWaveTwoCommand(id,form).redirectOnData,"/portals/administration/modules/events?view=management")
+ form.set("platform_origin","https://example.invalid/")
+ assert.equal(originalWaveTwoCommand(id,form).redirectOnData,"/events")
+ assert.equal(originalWaveTwoCommand(id,form).rpc,rpc)
+ assert.equal(originalWaveTwoCommand(id,form).args.p_template,args.p_template)
+})

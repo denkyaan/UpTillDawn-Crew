@@ -2,6 +2,8 @@
 
 import {useState} from 'react'
 import {PaperBarRegister,MerchTileRegister,type BarTile,type MerchTile} from '../crew/paper-bar-register'
+import {PaperTokenSettingsForm} from '../administration/paper-token-settings-form'
+import type {TokenSettings} from '../../lib/venue/paper-token-register'
 import {RegisterCatalogEditor} from '../administration/register-catalog-editor'
 import {registerPhotoPreview} from '../../lib/venue/register-photo'
 import {matchRegisterTemplate,makeRegisterTemplate,shiftCatalogTile,type CatalogTile,type CatalogTileInput,type RegisterTemplateLine} from '../../lib/venue/register-catalog'
@@ -42,12 +44,13 @@ export function RegisterPractice({locale,backLabel}:{locale:Locale;backLabel:str
  const [images,setImages]=useState<Media>({})
  const [templates,setTemplates]=useState<Partial<Record<'bar'|'merch',RegisterTemplateLine[]>>>({})
  const [templateImages,setTemplateImages]=useState<Partial<Record<'bar'|'merch',Media>>>({})
+ const [tokenSettings,setTokenSettings]=useState<TokenSettings>()
  const [version,setVersion]=useState(0)
  const [title,warning,start,stop,reset,bar,merch,admin,out,incoming,issue,local]=copy[locale]
  const button='rounded-xl border px-3 py-2 font-semibold aria-pressed:border-violet-500 aria-pressed:bg-violet-500/20'
  function clear(){
   setActive(false);setPanel('admin');setTiles(starterCatalog);setStock(startStock());setIssued(0)
-  setRedeemed(0);setImages({});setTemplates({});setTemplateImages({});setVersion(v=>v+1)
+  setRedeemed(0);setTokenSettings(undefined);setImages({});setTemplates({});setTemplateImages({});setVersion(v=>v+1)
  }
  function buy(station:'bar'|'merch',lines:{productId:string;quantity:number}[],total:number,tender?:'cash'|'paypal_qr'){
   if(!active)return false
@@ -104,9 +107,9 @@ export function RegisterPractice({locale,backLabel}:{locale:Locale;backLabel:str
    {active&&<button type="button" className={button} aria-pressed={panel==='merch'} onClick={()=>setPanel('merch')}>{merch}</button>}
    <button type="button" className={button} aria-pressed={panel==='admin'} onClick={()=>setPanel('admin')}>{admin}</button>
   </nav>
-  {active&&panel==='bar'&&<PaperBarRegister key={version} cupPractice locale={locale} products={forBar} recordOrder={async order=>buy('bar',order.lines,order.collected)}/>}
+  {active&&panel==='bar'&&<PaperBarRegister key={version} cupPractice voucherPolicy={tokenSettings} receivedShift={redeemed} locale={locale} products={forBar} recordOrder={async order=>buy('bar',order.lines,order.collected)}/>}
   {active&&panel==='merch'&&<MerchTileRegister key={version} locale={locale} products={forMerch} recordOrder={async order=>buy('merch',order.lines,order.totalCents,order.tender)}/>}
-  {panel==='admin'&&<RegisterCatalogEditor locale={locale} tiles={tiles.map(tile=>({...tile,imageSrc:images[tile.id]}))} inventory={inventory} saveTile={save}
+  {panel==='admin'&&<><RegisterCatalogEditor locale={locale} tiles={tiles.map(tile=>({...tile,imageSrc:images[tile.id]}))} inventory={inventory} saveTile={save}
    archiveTile={async id=>{setTiles(previous=>previous.filter(tile=>tile.id!==id));return true}}
    reorderTiles={async (id,direction)=>{
     const next=shiftCatalogTile(tiles,id,direction)
@@ -131,6 +134,8 @@ export function RegisterPractice({locale,backLabel}:{locale:Locale;backLabel:str
      if(photo)photos[tile.id]=photo
     }
     setImages(current=>({...current,...photos}));setTiles(previous=>[...previous,...creates]);return true
-   }}}/>}
+   }}}/>
+   <PaperTokenSettingsForm saved={tokenSettings} locked={issued>0} locale={locale} saveSettings={async settings=>{setTokenSettings(settings);return true}}/>
+  </>}
  </main>
 }

@@ -38,7 +38,7 @@ export function readDynamicRouteFixtures(root){
  const artist='/portals/administration/modules/artists/'+booking
  const doc='/portals/administration/modules/invoices/'+invoice
  return {
-  head_admin:['/events/'+event+'/command'],
+  head_admin:['/events/'+event+'/command','/portals/administration/modules/events/'+event+'/command'],
   administration:[artist,artist+'/agreement',artist+'/agreement/signing-check/'+version,doc,doc+'/peppol']
  }
 }

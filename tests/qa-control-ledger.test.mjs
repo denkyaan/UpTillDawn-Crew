@@ -63,3 +63,22 @@ test('probe performs named action, requires observed effect, guards writes and r
   assert.deepEqual(JSON.parse(readFileSync(reportPath,'utf8')).rows.map(r=>r.outcome),['failed','pass','failed'])
  }finally{rmSync(folder,{recursive:true,force:true})}
 })
+
+test('Office draft controls are bound to their real route and reused date fields are distinct scenarios',()=>{
+ const file='app/(app)/portals/administration/modules/[slug]/page.tsx'
+ const widgets=[
+  exactSourceControlId(file,'summary',{'data-qa-control':'office-draft-disclosure'}),
+  exactSourceControlId(file,'input',{'data-qa-control':'office-draft-name'}),
+  exactSourceControlId(file,'button',{'data-qa-control':'office-draft-save'}),
+  exactSourceControlId('components/crew/address-autocomplete.tsx','input',{role:'combobox'}),
+  exactSourceControlId('components/crew/date-input.tsx','input',{type:'datetime-local'}),
+ ]
+ const path='/portals/administration/modules/events'
+ assert.ok(widgets.every(id=>noClicks.routes.find(r=>r.route===path).candidateIds.includes(id)))
+ const date={...scenario,path,controlId:widgets[4],role:'administration',kind:'input',interaction:'fill',effect:'input-value'}
+ const actual=buildControlLedger({binding,interactive:artifact([
+  {...date,instance:'starts-at'},{...date,instance:'ends-at'},{...date,instance:'email@example.com'},
+ ])})
+ assert.equal(actual.counts.sourceControlsWithVerifiedInteraction,1)
+ assert.equal(actual.counts.verifiedRouteRoleControlCases,2)
+})

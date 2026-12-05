@@ -62,7 +62,7 @@ test('handover workflow is audited and uses existing notification delivery', asy
 })
 
 test('responsible operations integrates handover candidates, history and actions', async () => {
-  const page = await readFile(new URL('../app/(app)/operations/page.tsx', import.meta.url), 'utf8')
+  const page = await readFile(new URL('../app/(app)/operations/operations-workspace.tsx', import.meta.url), 'utf8')
   const actions = await readFile(new URL('../lib/actions/uptilldawn.ts', import.meta.url), 'utf8')
   const panel = await readFile(new URL('../components/responsible/shift-handover-panel.tsx', import.meta.url), 'utf8')
 
@@ -100,7 +100,7 @@ test('handover acceptance remains restricted to ready status',()=>{
 })
 
 test('Responsible reminder highlights only an incoming Ready handover already visible to the user', async () => {
- const page=await readFile(new URL('../app/(app)/operations/page.tsx',import.meta.url),'utf8')
+ const page=await readFile(new URL('../app/(app)/operations/operations-workspace.tsx',import.meta.url),'utf8')
  const panel=await readFile(new URL('../components/responsible/shift-handover-panel.tsx',import.meta.url),'utf8')
  const route=await readFile(new URL('../modern/src/screens/original-application.tsx',import.meta.url),'utf8')
  assert.match(route,/originalSearchParams\(location.search\)/)

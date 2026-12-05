@@ -44,7 +44,7 @@ test('workplace mutations persist validated capacity settings and shift actions 
 })
 
 test('workplace UI integrates capacity configuration and scheduled coverage state', async () => {
-  const source = await readFile(new URL('../app/(app)/workplaces/page.tsx', import.meta.url), 'utf8')
+  const source = await readFile(new URL('../components/crew/workplace-workspace.tsx', import.meta.url), 'utf8')
   assert.match(source, /Bezettingsregels/)
   assert.match(source, /Bezettingsplanning/)
   assert.match(source, /coverageWindows/)

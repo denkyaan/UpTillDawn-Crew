@@ -1,6 +1,7 @@
 // Wave seven A: eleven exact original crew-account/promotion/receipt actions.
 // No UI changes. The public Worker blocks all mutations before this module.
 import {z} from "zod"
+import {isAdministrationPersonnelAction,personnelActionReturn} from "../../../lib/personnel-workspace.ts"
 import type {NativeAdminActionDb} from "./native-admin-actions.ts"
 import {parseMegaRequest,hasAdminRole,approvedAdmin,uuid,option,done,redirect,failure} from "./native-mega-helpers.ts"
 
@@ -81,6 +82,9 @@ export async function megaPeopleResponse(req:Request,db:NativeAdminActionDb,sele
  // temporary staff-preview UI mode. The Maker is kept separate from Head Admin.
  if(!hasAdminRole(actor))return failure(422,"action_failed")
  const id=selected.split("#")[1]
+ const personnelOrigin=fd.get("personnel_origin")
+ const roleMode=["admin","staff","responsible_lead"].includes(actor.effective_role??"")?actor.effective_role:actor.role
+ if((id==="savePersonnelRoleSlot"||id==="approvePersonnelAccount")&&isAdministrationPersonnelAction(personnelOrigin)&&roleMode!=="admin")return failure(422,"action_failed")
  try{
   switch(id){
    case "createPromotionTask":{
@@ -168,7 +172,7 @@ export async function megaPeopleResponse(req:Request,db:NativeAdminActionDb,sele
        code==="22023"?"Deze rolcombinatie is niet toegestaan of vereist extra bevestiging.":
        "Rolwijziging niet uitgevoerd."})
      }
-     return redirect("/personnel?feedback=roles_saved&user="+target)
+     return redirect(personnelActionReturn(personnelOrigin,"roles_saved",target))
     }catch{return done({error:"Ongeldige rolkeuze. Controleer de velden."})}
    }
    case "setPersonnelBlock":{
@@ -205,9 +209,7 @@ export async function megaPeopleResponse(req:Request,db:NativeAdminActionDb,sele
     const {data:pending}=await client.rpc("upt_admin_pending_profiles")
     // The RPC itself returns the safe pending projection in updated_at order.
     const next=Array.isArray(pending)?pending.find(row=>typeof row?.id==="string"&&row.id!==target):null
-    return redirect(next?.id?
-     "/personnel?feedback=approved&user="+next.id+"&focus=approval":
-     "/personnel?feedback=approved")
+    return redirect(personnelActionReturn(personnelOrigin,"approved",next?.id))
    }
    case "setAccountStatus":{
     let feedback="role_saved"

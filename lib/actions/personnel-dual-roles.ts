@@ -4,6 +4,7 @@ import {redirect} from 'next/navigation'
 import {z} from 'zod'
 import {createClient} from '@/lib/supabase/crew-server'
 import {getCurrentUser} from '@/lib/actions/auth'
+import {ADMINISTRATION_PERSONNEL_PATH,isAdministrationPersonnelAction,personnelActionReturn} from '@/lib/personnel-workspace'
 
 export type RoleSaveState={error:string|null}
 const uuid=z.string().uuid()
@@ -11,7 +12,8 @@ const role=z.enum(['staff','responsible_lead','promotion','administration','head
 const leadership=new Set(['head','left_hand','right_hand'])
 export async function savePersonnelRoleSlot(_state:RoleSaveState,form:FormData):Promise<RoleSaveState>{
  const actor=await getCurrentUser()
- if(!actor||!actor.realIsAdmin||!actor.approved||actor.account_blocked)return {error:'Je hebt geen toestemming om rollen te wijzigen.'}
+ const origin=form.get('personnel_origin')
+ if(!actor||!actor.realIsAdmin||!actor.approved||actor.account_blocked||(isAdministrationPersonnelAction(origin)&&!actor.isAdmin))return {error:'Je hebt geen toestemming om rollen te wijzigen.'}
  const id=uuid.safeParse(form.get('user_id'))
  const first=role.safeParse(form.get('role_one'))
  const rawTwo=String(form.get('role_two')??'')
@@ -39,9 +41,10 @@ export async function savePersonnelRoleSlot(_state:RoleSaveState,form:FormData):
    'Rolwijziging niet uitgevoerd.'}
  }
  revalidatePath('/personnel')
+ revalidatePath(ADMINISTRATION_PERSONNEL_PATH)
  revalidatePath('/crew')
  revalidatePath('/portals')
  revalidatePath('/portals/administration')
  revalidatePath('/admin')
- redirect('/personnel?feedback=roles_saved&user='+user)
+ redirect(personnelActionReturn(origin,'roles_saved',user))
 }

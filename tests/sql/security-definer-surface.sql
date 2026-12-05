@@ -6,6 +6,74 @@
 
 BEGIN;
 
+-- Verify the private authorization boundaries themselves before recognizing
+-- exact delegated entry points. Signature, scope and first executed call
+-- are checked; a similarly named helper or a mention in a comment cannot pass.
+CREATE TEMP TABLE register_verified_delegates (rpc regprocedure PRIMARY KEY) ON COMMIT DROP;
+
+DO $register_guards$
+DECLARE
+  guard_signature text;
+  guard_oid regprocedure;
+  guard_body text;
+  entry record;
+  entry_oid regprocedure;
+  entry_body text;
+BEGIN
+  FOREACH guard_signature IN ARRAY ARRAY[
+    'upt_private.own_register_assert_admin_event(uuid)',
+    'upt_private.own_register_assert_template_access(text)'
+  ] LOOP
+    guard_oid := to_regprocedure(guard_signature);
+    SELECT regexp_replace(p.prosrc, '[[:space:]]+', ' ', 'g')
+      INTO guard_body
+      FROM pg_proc p
+      WHERE p.oid=guard_oid AND p.prosecdef
+        AND EXISTS (SELECT 1 FROM unnest(p.proconfig) setting WHERE setting LIKE 'search_path=pg_catalog%');
+
+    IF guard_body IS NULL
+       OR has_function_privilege('public', guard_oid, 'EXECUTE')
+       OR has_function_privilege('anon', guard_oid, 'EXECUTE')
+       OR has_function_privilege('authenticated', guard_oid, 'EXECUTE')
+       OR guard_body NOT LIKE '%if auth.uid() is null or public.upt_is_approved() is not true or public.upt_can_manage_administration() is not true then raise exception %42501%'
+       OR (guard_signature LIKE '%admin_event%' AND (
+         guard_body NOT LIKE '%e.id=p_event and e.status<>%archived%'
+         OR guard_body NOT LIKE '%public.upt_is_admin() is true%'
+         OR guard_body NOT LIKE '%m.event_id=e.id and m.user_id=auth.uid()%'
+         OR guard_body NOT LIKE '%s.event_id=e.id and s.user_id=auth.uid()%'
+         OR guard_body NOT LIKE '%then raise exception %own_register_event_scope%42501%'
+       ))
+    THEN
+      RAISE EXCEPTION 'FAIL: register authorization helper is missing, callable by clients, or unscoped: %', guard_signature;
+    END IF;
+  END LOOP;
+
+  FOR entry IN SELECT * FROM (VALUES
+    ('public.upt_admin_paper_token_tariff_get(uuid)', 'own_register_assert_admin_event(p_event)'),
+    ('public.upt_own_register_admin_photos(uuid,uuid,uuid[])', 'own_register_assert_admin_event(p_event)'),
+    ('public.upt_own_register_admin_save_tile(uuid,uuid,text,uuid,uuid,text,text,text,text,integer,text)', 'own_register_assert_admin_event(p_event)'),
+    ('public.upt_register_layout_event_recheck(uuid,uuid,text)', 'own_register_assert_admin_event(p_event)'),
+    ('public.upt_register_layout_event_status(uuid,uuid,text)', 'own_register_assert_admin_event(p_event)'),
+    ('public.upt_own_register_template_photos(text,uuid[])', 'own_register_assert_template_access(p_station)'),
+    ('public.upt_register_layout_library_list(text)', 'own_register_assert_template_access(p_station)'),
+    ('public.upt_register_layout_library_load(uuid)', 'own_register_assert_template_access(''bar'')'),
+    ('public.upt_register_layout_library_photos(uuid,uuid[])', 'own_register_assert_template_access(''bar'')'),
+    ('public.upt_register_layout_library_pick_default(text,uuid)', 'own_register_assert_template_access(p_station)')
+  ) AS delegated(signature, guard_call) LOOP
+    entry_oid := to_regprocedure(entry.signature);
+    SELECT regexp_replace(regexp_replace(p.prosrc, '--[^
+]*', '', 'g'), '[[:space:]]+', ' ', 'g')
+      INTO entry_body FROM pg_proc p WHERE p.oid=entry_oid;
+    IF entry_body IS NULL
+       OR strpos(split_part(entry_body, 'begin ', 2), 'perform upt_private.' || entry.guard_call || ';') <> 1
+    THEN
+      RAISE EXCEPTION 'FAIL: register RPC must enforce its exact scope before touching data: %', entry.signature;
+    END IF;
+    INSERT INTO register_verified_delegates VALUES (entry_oid);
+  END LOOP;
+END
+$register_guards$;
+
 DO $surface$
 DECLARE
   v_count integer;
@@ -85,7 +153,8 @@ BEGIN
     -- Delegated authorization is valid only for these explicit internal
     -- workflow boundaries whose callees enforce caller identity/scope.
     AND position('upt_respond_shift' in pg_get_functiondef(p.oid)) = 0
-    AND position('inventory_can_view' in pg_get_functiondef(p.oid)) = 0;
+    AND position('inventory_can_view' in pg_get_functiondef(p.oid)) = 0
+    AND NOT EXISTS (SELECT 1 FROM register_verified_delegates d WHERE d.rpc=p.oid);
   IF v_unauthorized_rpc_list IS NOT NULL THEN
     RAISE EXCEPTION 'FAIL: authenticated Uptilldawn SECURITY DEFINER entry point lacks an explicit authorization primitive: %', v_unauthorized_rpc_list;
   END IF;

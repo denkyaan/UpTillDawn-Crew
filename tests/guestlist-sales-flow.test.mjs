@@ -124,7 +124,7 @@ test('admin main dashboard exposes the AI assistant',async()=>{
 test('bar counter merch and token workplaces expose translated price-list input and upload',async()=>{
   const [page,workplaces,translations,actions]=await Promise.all([
     read('components/sales/sales-report.tsx'),
-    read('app/(app)/workplaces/page.tsx'),
+    read('components/crew/workplace-workspace.tsx'),
     read('lib/ui-translation-catalog-app-extra.ts'),
     read('lib/actions/uptilldawn.ts'),
   ])
