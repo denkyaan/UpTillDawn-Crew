@@ -6,7 +6,7 @@ import {LANGUAGE_APPLIED_EVENT,initialUiLocale,parseUiLocale,type SupportedUiLoc
 type Destination='ai'|'builder'|'versions'|'connections'|'logs'
 type Run={id:number;name:string;status:string;conclusion:string|null;url:string;current:boolean;sha:string;createdAt:string}
 type Overview={
- branch:string;environment:string;githubConnected:boolean;githubAvailable:boolean;head:string|null;deployedSha:string|null;mainHead:string|null;
+ branch:string;environment:string;githubConnected:boolean;githubAvailable:boolean;githubRetryAt?:number|null;head:string|null;deployedSha:string|null;mainHead:string|null;
  ci:Run|null;deploy:Run|null;productionReleaseShaVerified?:boolean;productionSchema:{ready:boolean;missing:string[];checked:number}|null;
  reports:{checked:number;open:number;needsMaker:number;failed:number}|null;
  checks:{code:boolean;ci:boolean;deploy:boolean;reports:boolean}
@@ -86,6 +86,13 @@ const dictionary={
   environment:'Main-Test · Produktion bleibt getrennt'},
 } as const
 
+const gitHubRetryNotice={
+ nl:'De GitHub-API beperkt aanvragen. Probeer opnieuw vanaf',
+ fr:'L’API GitHub limite les requêtes. Réessayez à partir de',
+ en:'The GitHub API is limiting requests. Retry after',
+ de:'Die GitHub-API begrenzt Anfragen. Versuche es erneut ab',
+} as const
+
 export function MakerOverview({navigate,environment}:{navigate:(tab:Destination)=>void;environment:'main'|'production'}){
  const locale=useSyncExternalStore(
   notify=>{window.addEventListener(LANGUAGE_APPLIED_EVENT,notify);return()=>window.removeEventListener(LANGUAGE_APPLIED_EVENT,notify)},
@@ -143,6 +150,7 @@ export function MakerOverview({navigate,environment}:{navigate:(tab:Destination)
    <button type="button" disabled={loading} onClick={()=>{setLoading(true);setSerial(x=>x+1)}} className="rounded-xl border px-4 py-2 text-sm font-bold disabled:opacity-60">{t.refresh}</button>
   </div>
   {loading&&<p role="status" className="text-sm">{t.loading}</p>}
+  {state?.githubRetryAt&&<p role="status" className="rounded-xl border border-amber-500/40 p-3 text-sm">{gitHubRetryNotice[locale]} {new Intl.DateTimeFormat(locale,{dateStyle:'short',timeStyle:'short'}).format(state.githubRetryAt)}.</p>}
   {error&&<p role="alert" className="rounded-xl border border-red-500/50 p-3 text-sm">{t.error}</p>}
   <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
    {[

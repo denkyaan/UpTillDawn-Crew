@@ -3,7 +3,7 @@
 // The signed QA session AND the separate short-lived God Mode cookie are needed.
 import {parseCookieHeader} from "@supabase/ssr"
 import {z} from "zod"
-import {canReadPublicRepository,githubFailed,GodGitHubError,godBoundedJson,publicGodRepositoryReader,validGodGitHubPath} from "../../../lib/god-github-read.ts"
+import {canReadPublicRepository,githubRetryHeaders,godGitHubRequest,GodGitHubError,godBoundedJson,publicGodRepositoryReader,validGodGitHubPath} from "../../../lib/god-github-read.ts"
 import type {SupabaseClient} from "@supabase/supabase-js"
 // Exact, dependency-free copy of the original Maker source path contract.
 // Original lib/god-studio.ts imports Next-app dependency "zod" from the
@@ -28,8 +28,8 @@ export type NativeMakerStudioPath="/api/god/source"|"/api/god/sql"|"/api/god/ove
 type Db=Pick<SupabaseClient,"rpc">
 type Env={SUPABASE_URL:string}
 const QA_DATABASE="https://npbjrtiolqperdgljnhi.supabase.co"
-const reply=(data:unknown,status=200)=>Response.json(data,{status,headers:{
- "Cache-Control":"no-store","X-Content-Type-Options":"nosniff"
+const reply=(data:unknown,status=200,headers:Record<string,string>={})=>Response.json(data,{status,headers:{
+ "Cache-Control":"no-store","X-Content-Type-Options":"nosniff",...headers
 }})
 class StudioError extends Error{
  readonly status:number
@@ -75,7 +75,7 @@ export async function makerGithubRead(path:string,credential?:string){
  // The endpoint is a literal repository allowlist, never a user-supplied URL.
  if(!validGodGitHubPath(path))
   throw new StudioError("Ongeldig repositorypad.")
- const response=await fetch("https://api.github.com/repos/"+STUDIO_REPOSITORY+path,{
+ const response=await godGitHubRequest(credential,()=>fetch("https://api.github.com/repos/"+STUDIO_REPOSITORY+path,{
   headers:{
    Accept:"application/vnd.github+json",
    "X-GitHub-Api-Version":"2022-11-28",
@@ -83,8 +83,7 @@ export async function makerGithubRead(path:string,credential?:string){
    ...(credential?{Authorization:"Bearer "+credential}:{})
   },
   cache:"no-store",redirect:"manual",signal:AbortSignal.timeout(20_000)
- })
- if(!response.ok)githubFailed(response)
+ }))
  return godBoundedJson(response)
 }
 /**
@@ -110,6 +109,10 @@ async function sourceRead(db:Db,token:string,request:Request){
  const github=makerPublicRepositoryReader(credential)
  const params=new URL(request.url).searchParams
  const action=params.get("action")||"tree"
+ if(action==="connection-status"){
+  if(error)throw new StudioError("De GitHub-koppeling kon niet worden gecontroleerd.",503)
+  return reply({credentialStored:Boolean(credential)})
+ }
  if(action==="tree"){
   const head=shaValue((await github.read("/git/ref/heads/main") as {object?:{sha?:string}}).object?.sha)
   const tree=await github.read("/git/trees/"+head+"?recursive=1") as Tree
@@ -173,7 +176,7 @@ export async function nativeMakerStudioReadResponse(
    await sourceRead(db,token,request)
  }catch(error){
   return error instanceof z.ZodError?reply({error:"Ongeldige bestandsaanvraag."},400):
-   (error instanceof StudioError || error instanceof GodGitHubError)?reply({error:error.message},error.status):
+   (error instanceof StudioError || error instanceof GodGitHubError)?reply({error:error.message},error.status,githubRetryHeaders(error)):
    reply({error:generic},500)
  }
 }

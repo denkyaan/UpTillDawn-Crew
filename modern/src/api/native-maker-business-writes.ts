@@ -1,4 +1,4 @@
-import {GodGitHubError} from "../../../lib/god-github-read.ts"
+import {GodGitHubError,githubRetryHeaders} from "../../../lib/god-github-read.ts"
 import {inspectMainPublications} from '../../../lib/main-publication-evidence.ts'
 // Original Maker Studio mutations, separated from the old Next runtime.
 // The Hono router enforces UPT_MIGRATION_ALLOW_WRITES before invoking this
@@ -16,8 +16,8 @@ import {godRequestCrossSite} from "./native-maker-reads.ts"
 export type MakerBusinessMethod="automation"|"data"|"report"|"connect"|"disconnect"
 const QA_URL="https://npbjrtiolqperdgljnhi.supabase.co"
 const REPOSITORY="denkyaan/UpTillDawn-Crew"
-const reply=(payload:unknown,status=200)=>Response.json(payload,{status,headers:{
- "Cache-Control":"no-store","X-Content-Type-Options":"nosniff"
+const reply=(payload:unknown,status=200,headers:Record<string,string>={})=>Response.json(payload,{status,headers:{
+ "Cache-Control":"no-store","X-Content-Type-Options":"nosniff",...headers
 }})
 const generic="De actie kon niet worden voltooid. Vernieuw de status voordat je opnieuw opslaat."
 class SourceError extends Error{
@@ -168,7 +168,7 @@ export async function nativeMakerBusinessResponse(
   if(method==="report")return await errorReport(db,token,request)
   return await connection(db,token,request,method==="disconnect")
  }catch(error){
-  if(error instanceof SourceError||error instanceof GodGitHubError)return reply({error:error.message},error.status)
+  if(error instanceof SourceError||error instanceof GodGitHubError)return reply({error:error.message},error.status,githubRetryHeaders(error))
   // Never expose unknown provider response bodies or credentials.
   return reply({error:generic},500)
  }

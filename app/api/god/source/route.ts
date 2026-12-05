@@ -20,6 +20,10 @@ export async function GET(request: Request) {
     const reader = studioPublicRepositoryReader(key)
     const params = new URL(request.url).searchParams
     const action = params.get('action') || 'tree'
+    if (action === 'connection-status') {
+      if (secretError) throw new StudioError('De GitHub-koppeling kon niet worden gecontroleerd.', 503)
+      return studioResponse({credentialStored: Boolean(key)})
+    }
     if (action === 'tree') {
       const head = shaSchema.parse((await reader.read<{object?: {sha?: string}}>('/git/ref/heads/main')).object?.sha)
       const tree = await reader.read<GitTree>(`/git/trees/${head}?recursive=1`)

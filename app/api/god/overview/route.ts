@@ -116,7 +116,7 @@ export async function GET(request:Request){
   }else if(outcomes[3].status==='fulfilled')reports=outcomes[3].value as typeof reports
   return studioResponse({
    repository:'denkyaan/UpTillDawn-Crew',branch:'main',environment:target,
-   githubConnected:Boolean(credential)&&!reader.degraded,databaseConnected:Boolean(dbCredential),githubAvailable:mainHead!==null,
+   githubConnected:Boolean(credential)&&!reader.degraded,githubRetryAt:reader.retryAt,databaseConnected:Boolean(dbCredential),githubAvailable:mainHead!==null,
    // A workflow_dispatch head_sha can differ from the explicitly pinned release_sha.
    // Never present it as the verified live production revision without deployment evidence.
    head:relevantHead,mainHead,deployedSha:target==='main'?lastSuccessfulDeploy?.head_sha||null:null,

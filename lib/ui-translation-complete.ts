@@ -410,6 +410,7 @@ const ROWS: Record<string, Row> = {
   'GitHub kon de wijziging niet toepassen. Controleer de bestanden en branch.': { fr: 'GitHub n’a pas pu appliquer la modification. Vérifiez les fichiers et la branche.', en: 'GitHub could not apply the change. Check the files and branch.', de: 'GitHub konnte die Änderung nicht anwenden. Prüfe die Dateien und den Branch.' },
   'GitHub-resultaat is te groot.': { fr: 'Le résultat GitHub est trop volumineux.', en: 'The GitHub result is too large.', de: 'Das GitHub-Ergebnis ist zu groß.' },
   'GitHub gaf geen bruikbaar antwoord.': { fr: 'GitHub n’a pas renvoyé de réponse exploitable.', en: 'GitHub did not return a usable response.', de: 'GitHub hat keine brauchbare Antwort geliefert.' },
+  'De GitHub-koppeling kon niet worden gecontroleerd.': { fr: 'Impossible de vérifier la connexion GitHub.', en: 'The GitHub connection could not be checked.', de: 'Die GitHub-Verbindung konnte nicht geprüft werden.' },
   'GitHub koppelen': { fr: 'Connecter GitHub', en: 'Connect GitHub', de: 'GitHub verbinden' },
   'Ontkoppelen': { fr: 'Déconnecter', en: 'Disconnect', de: 'Trennen' },
   'Supabase-toegang instellen': { fr: 'Configurer l’accès Supabase', en: 'Configure Supabase access', de: 'Supabase-Zugriff einrichten' },

@@ -202,7 +202,7 @@ test("every source & SQL POST is denied before authentication or legacy Next wor
 })
 
 test("publish requires exact comparison evidence, and write-side token failure never retries anonymously",async()=>{
- const fake=fixture();const original=globalThis.fetch;const seen=[]
+ const fake=fixture({secret:"fixture-comparison-failure-key"});const original=globalThis.fetch;const seen=[]
  try{
   for(const behind_by of [undefined,-1,1,"0"]){
    seen.length=0

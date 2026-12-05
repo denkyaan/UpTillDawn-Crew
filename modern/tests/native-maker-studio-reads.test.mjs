@@ -8,12 +8,12 @@ const qa="https://npbjrtiolqperdgljnhi.supabase.co"
 const cookie="uptilldawn-god-session=test-god-session"
 const sha="a".repeat(40)
 const req=(route,headers={})=>new Request(origin+route,{headers})
-function fixture({session=true,repoSecret=null,dbSecret=null}={}){
+function fixture({session=true,repoSecret=null,repoError=null,dbSecret=null}={}){
  const calls=[]
  const db={rpc:async(name,args)=>{
   calls.push([name,args])
   if(name==="upt_god_session_valid")return {data:session,error:null}
-  if(name==="upt_god_repository_secret")return {data:repoSecret,error:null}
+  if(name==="upt_god_repository_secret")return {data:repoSecret,error:repoError}
   if(name==="upt_god_database_secret")return {data:dbSecret,error:null}
   throw Error("Unexpected Maker RPC: "+name)
  }}
@@ -193,5 +193,52 @@ test("explicit GitHub throttling is not retried through public access",async()=>
   assert.equal(response.status,429)
   assert.equal(calls,1)
   assert.match((await response.json()).error,/API-limiet/)
+ }finally{globalThis.fetch=original}
+})
+
+test("local GitHub connection status remains available on provider outage and never exposes the secret",async()=>{
+ const original=globalThis.fetch
+ let providerCalls=0
+ globalThis.fetch=async()=>{
+  providerCalls++
+  return Response.json({message:"provider unavailable"},{status:429})
+ }
+ try{
+  const path="/api/god/source?action=connection-status"
+  const stored=fixture({repoSecret:"synthetic-private-stored-key"})
+  assert.equal((await call(stored,"/api/god/source")).status,429)
+  const response=await call(stored,path)
+  assert.equal(response.status,200)
+  assert.equal(response.headers.get("cache-control"),"no-store")
+  assert.deepEqual(await response.json(),{credentialStored:true})
+  const absent=await call(fixture(),path)
+  assert.deepEqual(await absent.json(),{credentialStored:false})
+  const dbFailure=await call(fixture({repoError:{message:"private db detail"}}),path)
+  assert.equal(dbFailure.status,503)
+  assert.doesNotMatch(await dbFailure.text(),/private db detail/)
+  assert.equal((await call(fixture({session:false}),path)).status,401)
+  assert.equal((await call(fixture(),path,"")).status,401)
+  assert.equal(providerCalls,1)
+ }finally{globalThis.fetch=original}
+})
+
+test("message-only secondary limitation does not retry and keeps local connection controls available",async()=>{
+ const original=globalThis.fetch
+ const fake=fixture({repoSecret:"fixture-secondary-limit-key"})
+ const requests=[]
+ globalThis.fetch=async (url,options)=>{
+  requests.push([String(url),options.headers.Authorization])
+  return Response.json({message:"You have exceeded a secondary rate limit; internal detail"},{status:403})
+ }
+ try{
+  for(let i=0;i<2;i++){
+   const response=await call(fake,"/api/god/source")
+   assert.equal(response.status,429)
+   assert.match(response.headers.get("retry-after"),/^(59|60)$/)
+   assert.doesNotMatch(await response.text(),/internal detail/)
+  }
+  assert.equal(requests.length,1)
+  assert.ok(requests[0][1].startsWith("Bearer "))
+  assert.deepEqual(await (await call(fake,"/api/god/source?action=connection-status")).json(),{credentialStored:true})
  }finally{globalThis.fetch=original}
 })

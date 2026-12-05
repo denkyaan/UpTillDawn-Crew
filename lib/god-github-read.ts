@@ -7,16 +7,25 @@ export function publicGodRepositoryReader<T>(
 ) {
  let key = credential
  let degraded = false
+ let retryAt: number | null = null
+ async function request(path: string, credential?: string) {
+  try { return await fetchRead(path, credential) }
+  catch (error) {
+   if (error instanceof GodGitHubError && error.retryAt !== undefined) retryAt = Math.max(retryAt ?? 0, error.retryAt)
+   throw error
+  }
+ }
  return {
   get degraded() { return degraded },
+  get retryAt() { return retryAt },
   async read(path: string) {
    const attempted = key
-   try { return await fetchRead(path, attempted) }
+   try { return await request(path, attempted) }
    catch (error) {
     if (!attempted || !canRetry(error)) throw error
     key = undefined
     degraded = true
-    return fetchRead(path)
+    return request(path)
    }
   },
  }
@@ -38,18 +47,86 @@ export class GodGitHubError extends Error {
  readonly status: number
  readonly providerStatus: number
  readonly rateLimited: boolean
- constructor(message: string, status: number, providerStatus: number, rateLimited = false) {
+ readonly retryAt: number | undefined
+ constructor(message: string, status: number, providerStatus: number, rateLimited = false, retryAt?: number) {
   super(message)
   this.status = status
   this.providerStatus = providerStatus
   this.rateLimited = rateLimited
+  this.retryAt = retryAt
  }
 }
 
-export function githubFailed(response: Response): never {
+const cooldowns = new Map<string, number>()
+
+function rateLimitError(status: number, retryAt: number) {
+ return new GodGitHubError('De GitHub-API-limiet is bereikt. Probeer straks opnieuw.', 429, status, true, retryAt)
+}
+
+export function githubRetrySeconds(error: unknown, now = Date.now()) {
+ return error instanceof GodGitHubError && error.retryAt !== undefined
+  ? Math.max(1, Math.ceil((error.retryAt - now) / 1000)) : null
+}
+
+async function gitHubBucket(credential?: string) {
+ if (!credential) return 'anonymous'
+ const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(credential))
+ return Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join('')
+}
+
+export function githubRetryHeaders(error: unknown): Record<string, string> {
+ const wait = githubRetrySeconds(error)
+ return wait === null ? {} : {'Retry-After': String(wait)}
+}
+
+export async function godGitHubRequest(credential: string | undefined, send: () => Promise<Response>) {
+ const bucket = await gitHubBucket(credential)
+ const until = cooldowns.get(bucket)
+ if (until !== undefined) {
+  if (until > Date.now()) throw rateLimitError(429, until)
+  cooldowns.delete(bucket)
+ }
+ const response = await send()
+ if (response.ok) return response
+ try { await githubFailed(response) }
+ catch (error) {
+  if (error instanceof GodGitHubError && error.retryAt !== undefined) {
+   for (const [key, expires] of cooldowns) if (expires <= Date.now()) cooldowns.delete(key)
+   const prior = cooldowns.get(bucket)
+   if (prior === undefined && cooldowns.size >= 32) {
+    const oldest = cooldowns.keys().next().value
+    if (oldest !== undefined) cooldowns.delete(oldest)
+   }
+   cooldowns.set(bucket, Math.max(prior ?? 0, error.retryAt))
+  }
+  throw error
+ }
+ throw new Error('Unreachable GitHub status')
+}
+
+export async function githubFailed(response: Response, now = Date.now()): Promise<never> {
  const {status} = response
- if (githubRateLimited(response)) throw new GodGitHubError(
-  'De GitHub-API-limiet is bereikt. Probeer straks opnieuw.', 429, status, true)
+ let limited = githubRateLimited(response)
+ if (status === 403 && !limited) {
+  try {
+   // GitHub may omit both limit headers on a secondary 403. Read only a
+   // bounded JSON message to distinguish throttling from a permission error.
+   const data = await godBoundedJson(response, 8_192) as {message?: unknown} | null
+   limited = typeof data?.message === 'string' && /(?:secondary rate limit|API rate limit exceeded|abuse detection)/i.test(data.message)
+  } catch { /* No recognizable GitHub throttle message. */ }
+ } else {
+  void response.body?.cancel().catch(() => {})
+ }
+ if (limited) {
+  const wait = response.headers.get('retry-after')?.trim()
+  const seconds = wait && /^\d{1,9}$/.test(wait) ? Number(wait) : -1
+  const retryTime = seconds >= 0 ? now + seconds * 1000 : wait ? Date.parse(wait) : NaN
+  const reset = response.headers.get('x-ratelimit-reset')?.trim()
+  const resetTime = response.headers.get('x-ratelimit-remaining') === '0' && reset && /^\d{1,12}$/.test(reset)
+   ? Number(reset) * 1000 : NaN
+  const known = Math.max(Number.isFinite(retryTime) ? retryTime : 0, Number.isFinite(resetTime) ? resetTime : 0)
+  throw rateLimitError(status, known > now ? known : now + 60_000)
+ }
  const messages: Record<number, string> = {
   401: 'De GitHub-sleutel is ongeldig of verlopen.',
   403: 'GitHub weigert deze actie. Controleer de repositoryrechten.',

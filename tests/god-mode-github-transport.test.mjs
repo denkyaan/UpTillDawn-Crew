@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {canReadPublicRepository,godBoundedJson,githubFailed,publicGodRepositoryReader,validGodGitHubPath} from '../lib/god-github-read.ts'
+import {canReadPublicRepository,godBoundedJson,godGitHubRequest,githubFailed,githubRetrySeconds,publicGodRepositoryReader,validGodGitHubPath} from '../lib/god-github-read.ts'
 import {translateCompleteUi} from '../lib/ui-translation-complete.ts'
 
 test('both God Mode runtimes accept only the literal Main pinned compare exception',()=>{
@@ -16,7 +16,7 @@ test('public repo fallback is scoped to a request and bypasses only unusable cre
   const calls=[]
   const reader=publicGodRepositoryReader('fake-key',async(path,key)=>{
    calls.push([path,key])
-   if(key)githubFailed(new Response(null,{status}))
+   if(key)await githubFailed(new Response(null,{status}))
    return path
   },canReadPublicRepository)
   assert.equal(await reader.read('/public-first'),'/public-first')
@@ -33,7 +33,7 @@ test('public repo fallback never converts limits or upstream outages into missin
   let requests=0
   const reader=publicGodRepositoryReader('fake-key',async()=>{
    requests++
-   githubFailed(new Response('provider detail kept private',{status,headers}))
+   await githubFailed(new Response('provider detail kept private',{status,headers}))
   },canReadPublicRepository)
   await assert.rejects(reader.read('/public'),error=>error.status===expected&&!error.message.includes('provider detail'))
   assert.equal(requests,1)
@@ -50,4 +50,31 @@ test('bounded provider responses reject oversized or malformed payloads with loc
   assert.equal(translateCompleteUi(text,'nl'),text)
   assert.equal(new Set(['nl','fr','en','de'].map(locale=>translateCompleteUi(text,locale))).size,4)
  }
+})
+
+test('secondary limit 403 with only a message does not fall back, and uses the documented default minimum wait', async()=>{
+ const now=1_800_000_000_000
+ await assert.rejects(githubFailed(Response.json({
+  message:'You have exceeded a secondary rate limit. Please wait a few minutes before you try again.'
+ },{status:403,headers:{'X-RateLimit-Remaining':'91'}}),now),error=>
+  error.status===429 && !canReadPublicRepository(error) && githubRetrySeconds(error,now)===60
+ )
+})
+test('cooldown honors both provider timers without affecting a different credential bucket', async()=>{
+ const now=Date.now()
+ const reset=Math.ceil(now/1000)+135
+ const requests=[]
+ const send=async()=>{
+  requests.push(1)
+  return Response.json({message:'provider-only details'},{status:403,headers:{
+   'X-RateLimit-Remaining':'0','X-RateLimit-Reset':String(reset),'Retry-After':'60'
+  }})
+ }
+ for(let secondTry=0;secondTry<=1;secondTry++){
+  await assert.rejects(godGitHubRequest('fixture-limited-key',send),error=>
+   error.retryAt===reset*1000 && error.status===429 && !error.message.includes('provider-only')
+  )
+ }
+ assert.equal(requests.length,1)
+ assert.equal((await godGitHubRequest('fixture-independent-key',async()=>Response.json({ok:true}))).status,200)
 })

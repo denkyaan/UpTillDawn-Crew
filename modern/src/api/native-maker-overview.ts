@@ -129,7 +129,7 @@ export async function nativeMakerOverviewResponse(
  }
  return Response.json({
   repository,branch:"main",environment:target,
-  githubConnected:Boolean(credential)&&!github.degraded,databaseConnected:Boolean(dbCredential),
+  githubConnected:Boolean(credential)&&!github.degraded,githubRetryAt:github.retryAt,databaseConnected:Boolean(dbCredential),
   githubAvailable:mainHead!==null,head:relevantHead,mainHead,
   deployedSha:target==="main"?lastSuccessfulDeploy?.head_sha||null:null,
   productionReleaseShaVerified:false,

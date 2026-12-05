@@ -108,7 +108,7 @@ export default async function Page({searchParams,officeHelp=false}:{searchParams
   }))
 
   return <main className="mx-auto max-w-4xl space-y-5 p-4 pb-28 md:p-8">
-    <div><h1 className="text-3xl font-black" data-no-translate={officeHelp||undefined}>{officeHelp?helpCopy.title:manager?'Help':'Urgent melden'}</h1>{manager&&<p className="text-sm text-muted-foreground">Behandel hulpvragen en incidenten op urgentie. Niet erkende meldingen worden automatisch geëscaleerd en blijven volledig auditbaar.</p>}</div>
+    <div><h1 className="text-3xl font-black" data-no-translate={officeHelp||undefined}>{officeHelp?helpCopy.heading:manager?'Help':'Urgent melden'}</h1>{manager&&<p className="text-sm text-muted-foreground">Behandel hulpvragen en incidenten op urgentie. Niet erkende meldingen worden automatisch geëscaleerd en blijven volledig auditbaar.</p>}</div>
     {emergencyEvent&&<EmergencyInformationPanel
       info={{
         eventId:emergencyEvent.id,
@@ -161,10 +161,10 @@ export default async function Page({searchParams,officeHelp=false}:{searchParams
 }
 
 const officeHelpCopy={
- nl:{title:'Hulp melden',noShift:'Geen actieve shift',unavailable:'Hulp melden is beschikbaar tijdens je shift bij een lopend evenement.'},
- fr:{title:'Demander de l’aide',noShift:'Aucun service actif',unavailable:'Vous pouvez demander de l’aide pendant votre service à un événement en cours.'},
- en:{title:'Request help',noShift:'No active shift',unavailable:'You can request help during your shift at an ongoing event.'},
- de:{title:'Hilfe anfordern',noShift:'Keine aktive Schicht',unavailable:'Du kannst während deiner Schicht bei einer laufenden Veranstaltung Hilfe anfordern.'},
+ nl:{heading:'Hulp melden',noShift:'Geen actieve shift',unavailable:'Hulp melden is beschikbaar tijdens je shift bij een lopend evenement.'},
+ fr:{heading:'Demander de l’aide',noShift:'Aucun service actif',unavailable:'Vous pouvez demander de l’aide pendant votre service à un événement en cours.'},
+ en:{heading:'Request help',noShift:'No active shift',unavailable:'You can request help during your shift at an ongoing event.'},
+ de:{heading:'Hilfe anfordern',noShift:'Keine aktive Schicht',unavailable:'Du kannst während deiner Schicht bei einer laufenden Veranstaltung Hilfe anfordern.'},
 } as const
 
 const mediaUnavailable={
