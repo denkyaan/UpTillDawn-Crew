@@ -140,9 +140,9 @@ try{
  browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||undefined,args:['--no-sandbox']})
  const copies={
   nl:['Kies je modus','Normale app','Het gekozen portaal'],
-  fr:['Choisissez votre mode','Application standard','Impossible d’ouvrir le portail'],
-  en:['Choose your mode','Standard app','Could not open the selected portal'],
-  de:['Modus wählen','Standard-App','Das gewählte Portal'],
+  fr:['Choisissez votre mode','Application normale','Impossible d’ouvrir le portail'],
+  en:['Choose your mode','Normal app','Could not open the selected portal'],
+  de:['Wähle deinen Modus','Normale App','Das gewählte Portal'],
  }
  for(const [language,[heading,normal,error]] of Object.entries(copies)){
   const mobile=language==='fr'||language==='de'
