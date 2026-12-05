@@ -265,6 +265,19 @@ async function compareFallback(a,b,path,device){
 async function compare(a,b,path,meta,attempt=0){
  stage(meta.role,'compare:'+meta.kind+':'+meta.language+':'+meta.device+':'+path)
  let phase='source'
+ // If this exact route stalls, record unfinished *classes* of isolated
+ // requests. Never log query strings, media paths, payloads or credentials.
+ const pending=new Map(),attempted=new Map()
+ const trace=path==='/portals/administration/modules/briefings'
+ const observe=request=>{
+  const url=new URL(request.url())
+  if(url.origin!==dbUrl)return
+  const label=url.pathname.startsWith('/storage/v1/')?'storage':url.pathname.match(/^\/rest\/v1\/(?:rpc\/)?([a-z0-9_]+)$/)?.[1]
+  if(!label)return
+  pending.set(request,label);attempted.set(label,(attempted.get(label)??0)+1)
+ }
+ const settled=request=>pending.delete(request)
+ if(trace){b.on('request',observe);b.on('requestfinished',settled);b.on('requestfailed',settled)}
  try{
   const snapshot=path==='/notifications'?await notificationSnapshot(a):null
   const ra=await limit('SOURCE_NAVIGATION',()=>a.goto(source+path,{waitUntil:'domcontentloaded',timeout:15000}),16000)
@@ -324,7 +337,14 @@ async function compare(a,b,path,meta,attempt=0){
    const flags=await limit('READINESS_DIAGNOSTICS',()=>page.evaluate(()=>({shell:!!document.querySelector('[data-app-shell-ready="true"]'),loading:!!document.querySelector('[data-route-loading="true"]'),error:!!document.querySelector('[data-app-error="true"]'),main:!!document.querySelector('main'),lang:document.documentElement.lang,fonts:document.fonts.status})),3000).catch(()=>null)
    console.error('LOCAL_BROWSER_READINESS_DETAIL '+JSON.stringify({role:meta.role,path,actualPath:new URL(page.url()).pathname,device:meta.device,phase,flags}))
   }
+  if(trace&&phase==='candidate-ready'){
+   const inFlight={}
+   for(const label of pending.values())inFlight[label]=(inFlight[label]??0)+1
+   console.error('LOCAL_OFFICE_BRIEFING_REQUESTS '+JSON.stringify({device:meta.device,attempted:Object.fromEntries(attempted),inFlight}))
+  }
   record({...meta,stage:phase},error)
+ }finally{
+  if(trace){b.off('request',observe);b.off('requestfinished',settled);b.off('requestfailed',settled)}
  }
 }
 // Verify the real original login HTTP transport independently of the browser

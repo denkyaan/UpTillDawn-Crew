@@ -16,7 +16,8 @@ test('Office Admin operations preserve original authorization and destinations',
  assert.ok(guard.indexOf('redirect(target.path)')<guard.indexOf('{await render()}'))
  for(const slug of ['briefings','guestlist','incidents','workplaces']){
   const source=read(modulePath+slug+'/page.tsx')
-  assert.match(source,/<OfficeAdminOperation render=/)
+  if(slug==='briefings')assert.match(source,/await OfficeAdminOperation\(\{render:/)
+  else assert.match(source,/<OfficeAdminOperation render=/)
   const canonical='/portals/administration/modules/'+slug
   assert.equal(administrationCategoryForPath(canonical),'operations')
   assert.equal(administrationNotificationHref('/'+slug+'?event='+uuid),canonical+'?event='+uuid)

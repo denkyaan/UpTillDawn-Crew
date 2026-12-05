@@ -56,11 +56,13 @@ test('all five Office routes cache the page before creating a suspended shared r
   assert.ok(source.includes('__originalView('+JSON.stringify(file+'#'+(route==='operations'?'AdministrationOperations':'AdministrationOperation'))),route)
   assert.match(source,route==='operations'?/const searchParams = Promise\.resolve\(\(await requested\) \?\? \{\}\)/:/const searchParams = Promise\.resolve\(await requested\)/,route)
   assert.match(source,/render: \(\) => __loadOriginalView\(/,route)
+  if(route==='briefings')assert.match(source,/await __loadOriginalView\(OfficeAdminOperation,/)
  }
 })
 
 test('briefings resolve the signed checklist panel within the loaded page',()=>{
  const file='app/(app)/briefings/page.tsx'
- assert.match(read(file),/const checklists=manager&&workplaces\.length>0\?await OperationalChecklistPanel\(/)
- assert.match(clientSource(file),/await __loadOriginalView\(OperationalChecklistPanel,/)
+ assert.match(read(file),/const pendingChecklists=manager&&workplaces\.length>0\?OperationalChecklistPanel\(/)
+ assert.match(clientSource(file),/\? __loadOriginalView\(OperationalChecklistPanel,/)
+ assert.match(clientSource(file),/await Promise\.all\(\[signedAttachments, pendingChecklists\]\)/)
 })

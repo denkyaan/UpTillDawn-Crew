@@ -132,6 +132,7 @@ async function proveOfficeAdminNavigation(page){
   ['tasks',tasks,tasks+'?view=event-management','form[method="get"] select[name="event"]',tasks],
   // Event creation is only linked when the platform has no events. Checking
   // its persistent planning and template tools works with either fixture.
+  ['briefings',officeModule('logistics'),officeModule('briefings'),'[data-briefing-workspace="true"] form button[data-briefing-create="true"]',officeModule('logistics')],
   ['platform',settings,settings+'?platform=1','main form input[name="section"][value="workplaces"]',settings],
   ['approvals',personnel,personnel+'?view=approvals','nav a[aria-current="page"][href="'+personnel+'?view=approvals"]',personnel],
   ['accounts',personnel,personnel+'?view=management','nav a[aria-current="page"][href="'+personnel+'?view=management"]',personnel],
@@ -149,6 +150,11 @@ async function proveOfficeAdminNavigation(page){
    phase='render'
    await page.locator(rendered).first().waitFor({state:'visible',timeout:12000})
    assert.equal(await page.locator('[data-app-error="true"]').count(),0)
+   if(name==='briefings'){
+    assert.equal(await page.locator('[data-route-loading="true"]').count(),0)
+    assert.ok(await page.locator(rendered).isEnabled())
+    console.log('PASS isolated signed Administration briefings management form renders in its own portal')
+   }
    if(name==='live-operations'){
     await page.locator('main a[href="'+officeModule('operations')+'"]:visible').first().waitFor({state:'visible'})
    }
@@ -161,16 +167,25 @@ async function proveOfficeAdminNavigation(page){
     // The full manager link above doesn't prove the per-event link stays in
     // Administration or opens the corresponding event. Click a seeded row.
     phase='event-row-link'
-    const rowLink=page.locator('a[href^="'+events+'?view=management&event="]:visible').first()
+    const rowLink=page.locator('a[data-office-event-state="active"][href^="'+events+'?view=management&event="]:visible').first()
     await rowLink.waitFor({state:'visible',timeout:12000})
     const href=await rowLink.getAttribute('href')
     const eventId=new URL(href,MAIN_ORIGIN).searchParams.get('event')
     assert.match(eventId??'',/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i)
     assert.equal(href,events+'?view=management&event='+eventId)
     await rowLink.click()
-    phase='event-row-target'
+    phase='event-row-url'
     await page.waitForURL(MAIN_ORIGIN+href)
-    await page.locator('details[open] a[href="'+events+'/'+eventId+'/command"]:visible').first().waitFor({state:'visible',timeout:12000})
+    phase='event-row-focused-editor'
+    const command=events+'/'+eventId+'/command'
+    // ContextLink may carry the selected event and other permitted context
+    // in the query. Verify the matched row and dossier path, not a bare href.
+    const dossier=page.locator('details[open] a:visible').and(page.locator('a[href="'+command+'"], a[href^="'+command+'?"]')).first()
+    await dossier.waitFor({state:'visible',timeout:12000})
+    const target=new URL((await dossier.getAttribute('href'))??'',MAIN_ORIGIN)
+    assert.equal(target.origin,MAIN_ORIGIN)
+    assert.equal(target.pathname,command)
+    assert.ok(!target.searchParams.has('event')||target.searchParams.get('event')===eventId)
     assert.equal(await page.locator('[data-app-error="true"]').count(),0)
     await page.locator('a[href="'+back+'"]:visible').first().click()
     await page.waitForURL(MAIN_ORIGIN+back)
@@ -398,14 +413,7 @@ try {
     stage='office-admin-shared-navigation'
     verdict.officeAdminNavigation=await proveOfficeAdminNavigation(page)
     console.log('PASS isolated signed Administration shared Admin entry and return links '+verdict.officeAdminNavigation)
-    stage='office-briefings-ready'
-    const briefings=MAIN_ORIGIN+officeModule('briefings')
-    assert.equal((await page.goto(briefings,{waitUntil:'domcontentloaded',timeout:12000}))?.status(),200)
-    await page.getByRole('heading',{name:'Briefing & checklists',exact:true}).waitFor({state:'visible',timeout:12000})
-    await page.getByRole('button',{name:'Instructie aanmaken',exact:true}).waitFor({state:'visible'})
-    assert.equal(page.url(),briefings)
-    assert.equal(await page.locator('[data-route-loading="true"],[data-app-error="true"]').count(),0)
-    console.log('PASS isolated signed Administration briefings management form renders in its own portal')
+
    }
    if(role==='administration'&&writableTest){
     stage='writable-standalone-draft-form'

@@ -1,3 +1,4 @@
+import { signedWorkMedia } from '@/lib/crew/signed-work-media'
 import { createClient } from '@/lib/supabase/crew-server'
 import {
   addOperationalChecklistItem,
@@ -84,13 +85,8 @@ export async function OperationalChecklistPanel({
     </section>
   }
 
-  const photoUrls=new Map<string,string>()
-  await Promise.all((items||[]).filter(item=>item.photo_path).map(async item=>{
-    const path=item.photo_path
-    if(!path)return
-    const {data}=await s.storage.from('work-media').createSignedUrl(path,300)
-    if(data?.signedUrl)photoUrls.set(path,data.signedUrl)
-  }))
+  const photoUrls=await signedWorkMedia((items||[]).flatMap(item=>item.photo_path?[item.photo_path]:[]),
+    (paths,seconds)=>s.storage.from('work-media').createSignedUrls(paths,seconds))
 
   return <section className="space-y-4 rounded-2xl border p-4">
     <div>

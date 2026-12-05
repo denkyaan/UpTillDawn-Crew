@@ -105,7 +105,8 @@ test('checklist UI is integrated into staff Tasks and manager Briefing without n
     'CHECKLIST HEROPENEN',
   ])assert.ok(panel.includes(label),label)
   assert.match(tasks,/!manager&&<OperationalChecklistPanel/)
-  assert.match(briefing,/manager&&workplaces\.length>0\?await OperationalChecklistPanel\(/)
+  assert.match(briefing,/manager&&workplaces\.length>0\?OperationalChecklistPanel\(/)
+  assert.match(briefing,/await Promise\.all\(\[signedAttachments,pendingChecklists\]\)/)
   assert.match(briefing,/\{checklists\}/)
   assert.doesNotMatch(workplaces,/OperationalChecklistPanel/)
 })

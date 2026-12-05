@@ -65,7 +65,7 @@ export default async function Page({searchParams,workspace='crew'}:{searchParams
   const events=eventsResult.data||[]
   const people=peopleResult.data||[]
   const activeEvents=events.filter(event=>event.status!=='archived')
-  const archivedEvents=events.filter(event=>event.status==='archived').sort((a,b)=>Date.parse(b.archived_at||b.end_at)-Date.parse(a.archived_at||a.end_at))
+  const archivedEvents=events.filter(event=>event.status==='archived').sort((a,b)=>Number(b.id===params.event)-Number(a.id===params.event)||Date.parse(b.archived_at||b.end_at)-Date.parse(a.archived_at||a.end_at))
   const workplaces=workplacesResult.data||[]
   const adminShifts=adminShiftsResult.data||[]
   const memberships=membershipResult.data||[]
@@ -117,12 +117,16 @@ export default async function Page({searchParams,workspace='crew'}:{searchParams
   const peopleById=new Map(people.map(person=>[person.id,person]))
   const emergencyByEvent=new Map((emergencyResult.data||[]).map(row=>[row.event_id,row]))
 
+  const focusedArchiveId=archivedEvents.find(event=>event.id===params.event)?.id
+  const archiveCenter=user.isAdmin?<AdminOnly><ArchiveCenter workspace={workspace} focusedEventId={focusedArchiveId} events={archivedEvents.map(event=>({id:event.id,name:event.name,venue:event.venue,address:event.address,startAt:event.start_at,endAt:event.end_at,archivedAt:event.archived_at,archivedByName:event.archived_by?peopleById.get(event.archived_by)?.full_name||null:null,archiveReason:event.archive_reason,preArchiveStatus:event.pre_archive_status}))}/></AdminOnly>:null
+
   return <main id="eventbeheer" className="scroll-mt-24 space-y-6 p-4 md:p-8">
     <div>
       <h1 className="text-3xl font-black">Evenementen</h1>
       <p className="text-sm text-muted-foreground">Beheer de volledige eventlevenscyclus: planning, briefing, readiness, documenten, afsluiting en archief. Klik op een evenement om de context mee te nemen naar andere modules.</p>
     </div>
 
+    {focusedArchiveId&&archiveCenter}
     {user.isAdmin&&<AdminOnly><form id="event-aanmaken" action={createEvent} className="grid scroll-mt-24 gap-3 rounded-2xl border p-4">
       <FacebookEventField/>
       <div className="rounded-xl border p-3">
@@ -437,6 +441,6 @@ export default async function Page({searchParams,workspace='crew'}:{searchParams
       </details>
     })}</div>
 
-    {user.isAdmin&&<AdminOnly><ArchiveCenter workspace={workspace} events={archivedEvents.map(event=>({id:event.id,name:event.name,venue:event.venue,address:event.address,startAt:event.start_at,endAt:event.end_at,archivedAt:event.archived_at,archivedByName:event.archived_by?peopleById.get(event.archived_by)?.full_name||null:null,archiveReason:event.archive_reason,preArchiveStatus:event.pre_archive_status}))}/></AdminOnly>}
+    {!focusedArchiveId&&archiveCenter}
   </main>
 }
