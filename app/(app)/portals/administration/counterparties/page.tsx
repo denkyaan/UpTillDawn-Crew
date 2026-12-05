@@ -1,10 +1,9 @@
+import {administrationPageAccess} from "@/lib/administration/page-access"
+import {AdministrationUnavailable} from "@/components/administration/administration-unavailable"
 import {listPage,escapeLikeSearch} from "@/lib/list-query"
 import Link from 'next/link'
 import { redirect } from 'next/navigation'
 import { revalidatePath } from 'next/cache'
-import { getCurrentUser } from '@/lib/actions/auth'
-import { createClient } from '@/lib/supabase/crew-server'
-import { canOpenPortal, type PortalAssignment } from '@/lib/portal-access'
 import { requestUiLocale } from '@/lib/server-locale'
 import {BillingAddressFields} from "@/components/administration/billing-address-fields"
 
@@ -15,16 +14,13 @@ const translations = {
  de:{title:'Kunden und Lieferanten',new:'Neuer Kontakt',name:'Name',kind:'Typ',customer:'Kunde',supplier:'Lieferant',both:'Beides',vat:'USt-IdNr.',enterprise:'Unternehmensnummer',email:'E-Mail',save:'Speichern',search:'Kontakte suchen',searchButton:'Suchen',allKinds:'Alle Typen',previous:'Zurück',next:'Weiter',page:'Seite',clear:'Filter löschen',edit:'Kontakt bearbeiten',update:'Änderungen speichern',empty:'Noch keine Kontakte.',error:'Speichern oder Laden fehlgeschlagen.',back:'Verwaltung'},
 } as const
 
-async function authorizedClient() {
- const user = await getCurrentUser()
- if (!user) redirect('/login')
- if ((!user.approved || Boolean(user.account_blocked)) && !user.isOwner) redirect('/portals')
- const db = await createClient()
- if (!user.realIsAdmin && !user.isOwner) {
-  const {data,error} = await db.rpc('upt_my_portal_assignments')
-  if (error || !canOpenPortal('administration',(data ?? []) as PortalAssignment[],{approved:user.approved,blocked:user.account_blocked===true})) redirect('/portals')
+async function authorizedClient(){
+ const access=await administrationPageAccess()
+ if(!access.ok){
+  if(access.status===503)throw Error("Administration access temporarily unavailable")
+  redirect(access.status===401?"/login/administration":"/portals")
  }
- return db
+ return access.db
 }
 
 function checkedBillingAddress(fd:FormData){
@@ -83,7 +79,12 @@ async function updateCounterparty(formData:FormData) {
 
 export const dynamic = 'force-dynamic'
 export default async function CounterpartiesPage({searchParams}:{searchParams:Promise<{error?:string;edit?:string;q?:string;kind?:string;page?:string}>}) {
- const db = await authorizedClient()
+ const access=await administrationPageAccess()
+ if(!access.ok){
+  if(access.status===503)return <AdministrationUnavailable locale={await requestUiLocale()}/>
+  redirect(access.status===401?"/login/administration":"/portals")
+ }
+ const {db}=access
  const locale = await requestUiLocale()
  const t = translations[locale]
  const params = await searchParams

@@ -562,6 +562,34 @@ jobs:
           set -euo pipefail
           export VITE_SUPABASE_ANON_KEY="$NEXT_PUBLIC_SUPABASE_ANON_KEY"
           node modern/tests/qa-local-release-browser.mjs
+      - name: Verify localized controls and transient recovery with synthetic browser data
+        if: ${{ !cancelled() && github.head_ref == 'automation/main-cross-portal' && steps.local_browser_build.outcome == 'success' }}
+        timeout-minutes: 5
+        env:
+          UPT_UI_FIXTURE_DB_ORIGIN: http://127.0.0.1:54321
+        run: |
+          set -uo pipefail
+          test "$BOT_SUPABASE_URL" = "$UPT_UI_FIXTURE_DB_ORIGIN" || exit 1
+          node modern/tests/qa-role-navigation-languages-browser.mjs > /tmp/upt-role-controls.log 2>&1 & roles=$!
+          node modern/tests/qa-office-transient-access-browser.mjs > /tmp/upt-office-controls.log 2>&1 & office=$!
+          node modern/tests/qa-local-error-report-browser.mjs > /tmp/upt-error-ai-controls.log 2>&1 & errors=$!
+          failed=0
+          for entry in "role:$roles" "office:$office" "error-ai:$errors"; do
+            name="${entry%%:*}"
+            if ! wait "${entry#*:}"; then failed=1; fi
+            cat "/tmp/upt-$name-controls.log"
+          done
+          exit "$failed"
+      - name: Exercise Maker mode choice and inbox controls using only fixture data
+        if: ${{ !cancelled() && github.head_ref == 'automation/main-cross-portal' && steps.local_browser_build.outcome == 'success' }}
+        timeout-minutes: 3
+        run: |
+          set -euo pipefail
+          test "$BOT_SUPABASE_URL" = "http://127.0.0.1:54321"
+          sandbox_dir="$(mktemp -d)"
+          trap 'rm -rf -- "$sandbox_dir"' EXIT
+          npm install --prefix "$sandbox_dir" --no-save --ignore-scripts --no-audit --no-fund @electric-sql/pglite@0.6.1
+          node tests/maker-notification-browser.mjs "$sandbox_dir/node_modules/@electric-sql/pglite/dist/index.js"
       - name: Verify the shipped QR camera with generated codes only
         if: ${{ !cancelled() && (github.head_ref == 'feature/administration-shared-workspaces-paper-vouchers' || (github.head_ref == 'automation/main-cross-portal' || github.head_ref == 'automation/production-no-live-provider-probe') || github.head_ref == 'migration/phase-2-3-post-cutover-main-audit') && steps.local_browser_build.outcome == 'success' }}
         timeout-minutes: 2

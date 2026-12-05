@@ -6,6 +6,8 @@ import { getCurrentUser } from "@/lib/actions/auth";
 import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
 import { canOpenPortal, type PortalAssignment } from "@/lib/portal-access";
+class PromotionAccessUnavailable extends Error {
+}
 async function requirePromotionAccess() {
     const user = await getCurrentUser();
     if (!user)
@@ -15,7 +17,9 @@ async function requirePromotionAccess() {
     const db = await createClient();
     if (!user.isOwner && !user.realIsAdmin) {
         const { data, error } = await db.rpc("upt_my_portal_assignments");
-        if (error || !canOpenPortal("promotion", (data ?? []) as PortalAssignment[], { approved: user.approved, blocked: user.account_blocked === true }))
+        if (error)
+            throw new PromotionAccessUnavailable("Promotion access temporarily unavailable");
+        if (!canOpenPortal("promotion", (data ?? []) as PortalAssignment[], { approved: user.approved, blocked: user.account_blocked === true }))
             throw new Error("Promotion access denied");
     }
     return { user, db };

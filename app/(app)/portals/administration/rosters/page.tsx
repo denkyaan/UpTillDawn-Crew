@@ -1,22 +1,18 @@
+import {administrationPageAccess} from "@/lib/administration/page-access"
+import {AdministrationUnavailable} from "@/components/administration/administration-unavailable"
 import type { SupabaseClient } from "@supabase/supabase-js"
 import { revalidatePath } from "next/cache"
 import { redirect } from "next/navigation"
-import { getCurrentUser } from "@/lib/actions/auth"
-import { createClient } from "@/lib/supabase/crew-server"
-import { canOpenPortal, type PortalAssignment } from "@/lib/portal-access"
 import { requestUiLocale } from "@/lib/server-locale"
 import { parseBrusselsRosterTime } from "@/lib/administration/roster-local-time"
 const route="/portals/administration/rosters"
 async function context(){
- const user=await getCurrentUser()
- if(!user)redirect("/login")
- if((!user.approved||user.account_blocked)&&!user.isOwner)redirect("/portals")
- const db=await createClient()
- if(!user.realIsAdmin&&!user.isOwner){
-  const {data,error}=await db.rpc("upt_my_portal_assignments")
-  if(error||!canOpenPortal("administration",(data??[]) as PortalAssignment[],{approved:user.approved,blocked:Boolean(user.account_blocked)}))redirect("/portals")
+ const access=await administrationPageAccess()
+ if(!access.ok){
+  if(access.status===503)throw Error("Administration access temporarily unavailable")
+  redirect(access.status===401?"/login/administration":"/portals")
  }
- return {db,user}
+ return {db:access.db,user:access.user}
 }
 async function createProposal(form:FormData){
  "use server"
@@ -90,7 +86,12 @@ async function changeStatus(form:FormData){
 }
 export const dynamic="force-dynamic"
 export default async function RostersPage(){
- const {db,user}=await context()
+ const access=await administrationPageAccess()
+ if(!access.ok){
+  if(access.status===503)return <AdministrationUnavailable locale={await requestUiLocale()}/>
+  redirect(access.status===401?"/login/administration":"/portals")
+ }
+ const {db,user}=access
  const locale=await requestUiLocale()
  const l=({
  nl:{newHeading:"Nieuwe shift voorstellen",newIntro:"Kies een goedgekeurd evenementlid en een werkpost voor dit evenement. Na voorlegging kan een andere Admin de nieuwe shift aanmaken.",staff:"Medewerker",workplace:"Werkpost",roleName:"Functie",shiftKind:"Type shift",overlap:"Overlap toestaan (alleen na Admin-goedkeuring)",planNew:"Nieuwe shift als ontwerp koppelen",newLinked:"Nieuwe shift voorbereid",newCreated:"Nieuwe shift aangemaakt",noNewCandidates:"Er is geen goedgekeurd evenementlid of actieve werkpost beschikbaar.",kindEvent:"Evenement",kindSetup:"Opbouw",kindBreakdown:"Afbouw",zone:"Tijden in België (Europe/Brussels). Tijdens de omschakeling naar zomer- of wintertijd zijn ontbrekende of dubbelzinnige uren niet toegestaan.",heading:"Administratieve werkroosters",intro:"Stel een nieuwe shift voor of wijzig een bestaande. Een andere Admin keurt goed; pas daarna wordt de shift afzonderlijk toegepast.",title:"Titel",event:"Evenement",start:"Begin",end:"Einde",details:"Toelichting",create:"Ontwerp maken",submit:"Voorleggen aan Admin",approve:"Goedkeuren",reject:"Afwijzen",note:"Reden bij afwijzing",empty:"Nog geen voorstellen",error:"Gegevens niet beschikbaar",draft:"Ontwerp",submitted:"Ingediend",approved:"Goedgekeurd",rejected:"Afgewezen",target:"Shift koppelen",linked:"Gekoppelde shift",chooseShift:"Kies een toekomstige, niet-uitgevoerde shift",noShifts:"Geen beschikbare toekomstige shifts voor dit evenement. Maak eerst een shift aan via de Admin-planning.",mustLink:"Koppel eerst een beschikbare shift voordat je het rooster ter goedkeuring indient.",shiftsError:"De beschikbare shifts konden niet worden geladen.",apply:"Toepassen op shift",applied:"Toegepast"},

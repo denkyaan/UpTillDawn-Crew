@@ -1,11 +1,13 @@
 'use client'
 
-import { useEffect,useState } from 'react'
+import { useEffect,useRef,useState } from 'react'
 import { createClient } from '@/lib/supabase/crew-client'
 
 type ErrorSource='boundary'|'runtime'|'promise'|'manual'|'api'
 const TERMINAL_STATUSES=new Set(['auto_resolved','needs_maker','resolved','failed','dismissed'])
 const isTerminal=(status:string)=>TERMINAL_STATUSES.has(status)
+const reportUuid=/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i
+const submissionTimeoutMs=10000
 
 type ReportState={
   id:string
@@ -38,6 +40,8 @@ export function ErrorReportButton({
   const [reportId,setReportId]=useState<string|null>(null)
   const [report,setReport]=useState<ReportState|null>(null)
   const [message,setMessage]=useState('')
+  const submitting=useRef<AbortController|null>(null)
+  useEffect(()=>()=>{submitting.current?.abort();submitting.current=null},[])
   const terminal=report!==null&&isTerminal(report.status)
   useEffect(()=>{
     if(!reportId||terminal)return
@@ -95,12 +99,16 @@ export function ErrorReportButton({
   },[reportId,terminal])
 
   async function submit(){
-    if(busy)return
+    if(busy||submitting.current)return
+    const request=new AbortController()
+    submitting.current=request
+    const timeout=window.setTimeout(()=>request.abort(),submissionTimeoutMs)
     setBusy(true);setMessage('Fout wordt gemeld…');setReport(null);setReportId(null)
     try{
       const route=window.location.pathname
       const response=await fetch('/api/error-reports',{
         method:'POST',
+        signal:request.signal,
         headers:{'Content-Type':'application/json'},
         body:JSON.stringify({
           route,
@@ -117,7 +125,9 @@ export function ErrorReportButton({
         }),
       })
       const payload=await response.json().catch(()=>null) as {id?:string;message?:string;error?:string}|null
-      if(!response.ok||!payload?.id){
+      if(submitting.current!==request)return
+      if(request.signal.aborted)throw new Error('ERROR_REPORT_SUBMIT_TIMEOUT')
+      if(!response.ok||typeof payload?.id!=='string'||!reportUuid.test(payload.id)){
         setMessage(payload?.error||'Foutrapport kon niet worden verzonden.')
         setBusy(false)
         return
@@ -125,8 +135,14 @@ export function ErrorReportButton({
       setReportId(payload.id)
       setMessage(payload.message||'Fout gemeld. Je kunt de opvolging hier bekijken.')
     }catch{
-      setMessage('Foutrapport kon niet worden verzonden.')
+      if(submitting.current!==request)return
+      setMessage(request.signal.aborted
+        ?'Geen bevestiging van het foutrapport. Je kunt opnieuw proberen.'
+        :'Foutrapport kon niet worden verzonden.')
       setBusy(false)
+    }finally{
+      window.clearTimeout(timeout)
+      if(submitting.current===request)submitting.current=null
     }
   }
 
@@ -138,17 +154,17 @@ export function ErrorReportButton({
     <button
       type="button"
       onClick={()=>void submit()}
-      disabled={busy&&!report?.status}
+      disabled={busy}
       className={compact
         ? 'rounded-lg border border-amber-500/50 px-3 py-2 text-sm font-bold'
         : 'rounded-xl border border-amber-500/50 px-4 py-3 font-bold'}
     >
-      {busy&&!report?'MELDEN…':reportId?'OPNIEUW MELDEN':'FOUT MELDEN'}
+      {busy&&!reportId?'MELDEN…':busy?'OPVOLGING LADEN…':reportId?'OPNIEUW MELDEN':'FOUT MELDEN'}
     </button>
 
-    {message&&<div className="rounded-xl border p-3 text-sm">
+    {message&&<div role="status" className="rounded-xl border p-3 text-sm">
       <p className="whitespace-pre-wrap">{message}</p>
-      {report?.maker_action_required&&<p className="mt-2 font-semibold text-amber-500">De maker is automatisch op de hoogte gebracht.</p>}
+      {report?.maker_action_required&&<p className="mt-2 font-semibold text-amber-500">Voor dit rapport is nog een handmatige controle nodig.</p>}
       {canApply&&<button
         type="button"
         onClick={()=>{

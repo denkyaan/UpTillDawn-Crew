@@ -1,3 +1,4 @@
+import {PromotionUnavailable} from "@/components/promotion/promotion-unavailable"
 import {listPage} from "@/lib/list-query"
 import {PendingSubmitButton} from "@/components/ui/pending-submit-button"
 import {PromotionPublicationLinks} from "@/components/promotion/promotion-publication-links"
@@ -16,6 +17,7 @@ const labels={
  en:{title:"Promotion tasks",intro:"Review your assigned promotion work, including tasks outside events.",empty:"No promotion tasks assigned.",error:"Tasks are currently unavailable.",status:"Status",start:"Start",complete:"Complete",history:"Task history",back:"Back to promotion"},
  de:{title:"Promotionaufgaben",intro:"Deine zugewiesenen Promotionaufgaben, auch außerhalb von Events.",empty:"Keine Promotionaufgaben zugewiesen.",error:"Aufgaben derzeit nicht verfügbar.",status:"Status",start:"Starten",complete:"Abschließen",history:"Aufgabenverlauf",back:"Zurück zur Promotion"},
 } as const
+class PromotionAccessUnavailable extends Error {}
 async function requirePromotionAccess(){
  const user=await getCurrentUser()
  if(!user)redirect("/login")
@@ -23,7 +25,8 @@ async function requirePromotionAccess(){
  const db=await createClient()
  if(!user.isOwner&&!user.realIsAdmin){
   const {data,error}=await db.rpc("upt_my_portal_assignments")
-  if(error||!canOpenPortal("promotion",(data??[]) as PortalAssignment[],{approved:user.approved,blocked:user.account_blocked===true}))throw new Error("Promotion access denied")
+  if(error)throw new PromotionAccessUnavailable("Promotion access temporarily unavailable")
+  if(!canOpenPortal("promotion",(data??[]) as PortalAssignment[],{approved:user.approved,blocked:user.account_blocked===true}))throw new Error("Promotion access denied")
  }
  return {user,db}
 }
@@ -74,8 +77,13 @@ async function submitPromotionEvidence(formData:FormData){
  revalidatePath("/portals/promotion/tasks")
 }
 export default async function PromotionTasks({searchParams}:{searchParams:Promise<{page?:string}>}){
- const {user,db}=await requirePromotionAccess()
  const locale=await requestUiLocale()
+ const access=await requirePromotionAccess().catch((error:unknown)=>{
+  if(error instanceof PromotionAccessUnavailable)return null
+  throw error
+ })
+ if(!access)return <PromotionUnavailable locale={locale}/>
+ const {user,db}=access
  const t=labels[locale]
  const {data:promotionBlocked,error:promotionBlockError}=await db.rpc("upt_promotion_is_blocked" as never)
  // Fail closed when the restriction check cannot be completed.
@@ -104,7 +112,7 @@ export default async function PromotionTasks({searchParams}:{searchParams:Promis
  for(const entry of evidenceRows){const history=evidenceByAssignment.get(entry.assignment_id)??[];history.push(entry);evidenceByAssignment.set(entry.assignment_id,history)}
  return <main className="mx-auto max-w-4xl space-y-5 p-4 sm:p-6">
   <Link href="/portals/promotion" className="text-sm text-violet-400">← {t.back}</Link>
-  <header><h1 className="text-2xl font-bold">{t.title}</h1><p className="mt-2 text-sm text-muted-foreground">{t.intro}</p></header>
+  <header data-no-translate><h1 className="text-2xl font-bold">{t.title}</h1><p className="mt-2 text-sm text-muted-foreground">{t.intro}</p></header>
   <p className="text-xs text-muted-foreground">{({nl:"Pagina",fr:"Page",en:"Page",de:"Seite"} as const)[locale]} {page}</p>
   {evidenceRows.length===1000&&<p role="status" className="rounded-lg border p-3 text-sm">{({nl:"Enkel de 1000 recentste bewijsindieningen voor deze takenpagina worden getoond.",fr:"Seuls les 1000 derniers dépôts de preuves pour cette page de tâches sont affichés.",en:"Only the 1000 most recent evidence submissions for this task page are shown.",de:"Nur die 1000 neuesten Nachweise für diese Aufgabenseite werden angezeigt."} as const)[locale]}</p>}
   {evidenceError&&<p role="alert" className="rounded-lg border border-amber-500 p-3 text-sm">{({nl:"Bewijsstatussen konden niet geladen worden. Controleer je indieningen later opnieuw.",fr:"Les statuts des preuves sont indisponibles. Réessayez plus tard.",en:"Evidence statuses are unavailable. Check your submissions again later.",de:"Nachweisstatus nicht verfügbar. Bitte später erneut prüfen."} as const)[locale]}</p>}

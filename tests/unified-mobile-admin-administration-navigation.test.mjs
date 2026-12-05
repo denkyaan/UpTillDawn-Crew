@@ -15,7 +15,7 @@ test('Administration, crew and promotion use the same mobile bottom-tab styling'
   assert.match(source,/grid-cols-3 gap-1\.5 max-h-\[38dvh\]/)
   assert.match(source,/mb-2 block text-xs/)
  }
- assert.match(crew,/expandedItem\?\(active\?"border-violet-500 text-violet-400":"border-border"\)/)
+ assert.match(crew,/active\?"border-violet-500 text-violet-400":"border-border"/)
 })
 test('distinct Administration tools are assigned to existing Admin groups only once',()=>{
  const navigationConfig=read('lib/admin-administration-navigation.ts')

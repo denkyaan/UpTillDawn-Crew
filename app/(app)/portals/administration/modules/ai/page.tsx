@@ -1,20 +1,18 @@
+import {administrationPageAccess} from "@/lib/administration/page-access"
+import {AdministrationUnavailable} from "@/components/administration/administration-unavailable"
 import {redirect} from "next/navigation"
-import {getCurrentUser} from "@/lib/actions/auth"
-import {createClient} from "@/lib/supabase/crew-server"
-import {canOpenPortal,type PortalAssignment} from "@/lib/portal-access"
 import {requestUiLocale} from "@/lib/server-locale"
 import {AdministrationAiChat} from "@/components/administration/administration-ai-chat"
 import {PlatformAiAssistant} from "@/components/admin/platform-ai-assistant"
 
 export const dynamic="force-dynamic"
 export default async function AdministrationAiPage({searchParams}:{searchParams:Promise<{bookingId?:string}>}){
- const user=await getCurrentUser()
- if(!user)redirect("/login")
- if((!user.approved||user.account_blocked)&&!user.isOwner)redirect("/portals")
- const db=await createClient()
- const {data,error}=await db.rpc("upt_my_portal_assignments")
- if(error&&!user.isAdmin&&!user.isOwner)redirect("/portals")
- if(!user.isAdmin&&!user.isOwner&&!canOpenPortal("administration",(data??[]) as PortalAssignment[],{approved:user.approved,blocked:user.account_blocked===true}))redirect("/portals")
+ const access=await administrationPageAccess("effective")
+ if(!access.ok){
+  if(access.status===503)return <AdministrationUnavailable locale={await requestUiLocale()}/>
+  redirect(access.status===401?"/login/administration":"/portals")
+ }
+ const {db,user}=access
  const {bookingId}=await searchParams
  const initialBookingId=bookingId&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(bookingId)?bookingId:undefined
  const locale=await requestUiLocale()

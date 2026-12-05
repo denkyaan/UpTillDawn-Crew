@@ -16,6 +16,7 @@ type Kind='logistics'|'permits'|'tasks'
 async function saveCase(form:FormData){
  'use server'
  const access=await administrationAccess()
+ if(!access.ok&&access.status===503)throw Error('Administration access temporarily unavailable')
  if(!access.ok)redirect('/portals')
  const kind=String(form.get('kind')) as Kind
  if(!['logistics','permits','tasks'].includes(kind))throw Error('Invalid case type')

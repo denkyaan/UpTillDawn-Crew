@@ -1,22 +1,20 @@
+import {administrationPageAccess} from "@/lib/administration/page-access"
+import {AdministrationUnavailable} from "@/components/administration/administration-unavailable"
 import {invoiceStatusLabels,isClosedInvoice,isOverdueInvoice} from "@/lib/administration/invoice-status"
 import Link from "next/link"
 import {notFound,redirect} from "next/navigation"
-import {getCurrentUser} from "@/lib/actions/auth"
-import {createClient} from "@/lib/supabase/crew-server"
-import {canOpenPortal,type PortalAssignment} from "@/lib/portal-access"
 import {requestUiLocale} from "@/lib/server-locale"
 import {reconcileFinanceInvoice} from "@/lib/administration/finance-reconciliation"
 
 export default async function InvoiceDetails({params}:{params:Promise<{id:string}>}){
  const {id}=await params
  if(!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id))notFound()
- const current=await getCurrentUser()
- if(!current)redirect("/login")
- if((!current.approved||Boolean(current.account_blocked))&&!current.isOwner)redirect("/portals")
- const supabase=await createClient()
- const {data:assignments,error:accessError}=await supabase.rpc("upt_my_portal_assignments")
- if(accessError&&!current.isAdmin&&!current.isOwner)redirect("/portals")
- if(!current.isAdmin&&!current.isOwner&&!canOpenPortal("administration",(assignments??[]) as PortalAssignment[],{approved:current.approved,blocked:current.account_blocked===true}))redirect("/portals")
+ const access=await administrationPageAccess("effective")
+ if(!access.ok){
+  if(access.status===503)return <AdministrationUnavailable locale={await requestUiLocale()}/>
+  redirect(access.status===401?"/login/administration":"/portals")
+ }
+ const {db:supabase}=access
  const {data:doc,error}=await supabase.from("admin_financial_documents").select("id,kind,status,document_number,issue_date,due_date,currency,net_amount,tax_amount,gross_amount,notes,original_invoice_id").eq("id",id).in("kind",["sales_invoice","purchase_invoice"]).maybeSingle()
  if(error||!doc)notFound()
  const [{data:payments,error:paymentsError,count:paymentCount},{data:reminders,error:remindersError,count:reminderTotal}]=await Promise.all([

@@ -51,6 +51,7 @@ function loadPage(path,db){
   '@/lib/administration/invoice-status':{invoiceStatuses,invoiceStatusLabels,isOverdueInvoice},
   '@/lib/administration/workflow-links':{administrationWorkflowHref:()=>null},
   '@/lib/portal-access':{canOpenPortal:()=>true},
+  '@/lib/administration/page-access':{administrationPageAccess:async()=>({ok:true,db,user})},
   '@/lib/administration/invoice-filter-validation':{invoiceDateRange:()=>({from:'',to:''})},
   '@/lib/administration/navigation':{administrationNotificationHref:value=>value},
   'next/navigation':{redirect:path=>{throw Error('Unexpected redirect '+path)},notFound:()=>{throw Error('Unexpected 404')}},

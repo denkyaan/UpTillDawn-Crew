@@ -1,22 +1,18 @@
+import {administrationPageAccess} from "@/lib/administration/page-access"
+import {AdministrationUnavailable} from "@/components/administration/administration-unavailable"
 import Link from "next/link"
 import { revalidatePath } from "next/cache"
 import { redirect } from "next/navigation"
-import { getCurrentUser } from "@/lib/actions/auth"
-import { createClient } from "@/lib/supabase/crew-server"
-import { canOpenPortal, type PortalAssignment } from "@/lib/portal-access"
 import { requestUiLocale } from "@/lib/server-locale"
 
 const path="/portals/administration/modules/artists"
 async function authorizedDb(){
- const user=await getCurrentUser()
- if(!user)redirect("/login")
- if((!user.approved||user.account_blocked)&&!user.isOwner)redirect("/portals")
- const db=await createClient()
- if(!user.isAdmin&&!user.isOwner){
-  const {data,error}=await db.rpc("upt_my_portal_assignments")
-  if(error||!canOpenPortal("administration",(data??[]) as PortalAssignment[],{approved:user.approved,blocked:Boolean(user.account_blocked)}))redirect("/portals")
+ const access=await administrationPageAccess("effective")
+ if(!access.ok){
+  if(access.status===503)throw Error("Administration access temporarily unavailable")
+  redirect(access.status===401?"/login/administration":"/portals")
  }
- return db
+ return access.db
 }
 async function createBooking(form:FormData){
  "use server"
@@ -55,7 +51,12 @@ export default async function NewArtistBooking({searchParams}:{searchParams?:Pro
  const contractContext=params?.contract==='1'
  const requestedEvent=typeof params?.event==='string'?params.event:null
  const scope=requestedEvent&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(requestedEvent)?requestedEvent:null
- const db=await authorizedDb()
+ const access=await administrationPageAccess("effective")
+ if(!access.ok){
+  if(access.status===503)return <AdministrationUnavailable locale={await requestUiLocale()}/>
+  redirect(access.status===401?"/login/administration":"/portals")
+ }
+ const {db}=access
  const locale=await requestUiLocale()
  const l=({
   nl: {title:"DJ-boeking toevoegen",artist:"Artiest / DJ",event:"Evenement",agency:"Agentschap (optioneel)",none:"Geen agentschap",date:"Optreden (datum en uur)",fee:"Vergoeding (EUR)",rider:"Rider / afspraken",notes:"Interne notities",save:"Aanvraag registreren",back:"Terug naar boekingen",empty:"Maak eerst een evenement aan.",migration:"Boekingsregister niet beschikbaar. Controleer de databasemigratie."},

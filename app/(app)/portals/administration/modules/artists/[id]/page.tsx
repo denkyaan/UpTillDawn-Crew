@@ -1,22 +1,19 @@
+import {administrationPageAccess} from "@/lib/administration/page-access"
+import {AdministrationUnavailable} from "@/components/administration/administration-unavailable"
 import Link from "next/link"
 import { revalidatePath } from "next/cache"
 import { notFound, redirect } from "next/navigation"
 import { getCurrentUser } from "@/lib/actions/auth"
-import { createClient } from "@/lib/supabase/crew-server"
-import { canOpenPortal, type PortalAssignment } from "@/lib/portal-access"
 import { requestUiLocale } from "@/lib/server-locale"
 
 const base="/portals/administration/modules/artists"
 async function access(){
- const user=await getCurrentUser()
- if(!user)redirect("/login")
- if((!user.approved||user.account_blocked)&&!user.isOwner)redirect("/portals")
- const db=await createClient()
- if(!user.isAdmin&&!user.isOwner){
-  const {data,error}=await db.rpc("upt_my_portal_assignments")
-  if(error||!canOpenPortal("administration",(data??[]) as PortalAssignment[],{approved:user.approved,blocked:Boolean(user.account_blocked)}))redirect("/portals")
+ const pageAccess=await administrationPageAccess("effective")
+ if(!pageAccess.ok){
+  if(pageAccess.status===503)throw Error("Administration access temporarily unavailable")
+  redirect(pageAccess.status===401?"/login/administration":"/portals")
  }
- return db
+ return pageAccess.db
 }
 async function recordCommunication(form:FormData){
  "use server"
@@ -74,7 +71,12 @@ export const dynamic="force-dynamic"
 export default async function BookingDetail({params}:{params:Promise<{id:string}>}){
  const {id}=await params
  if(!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id))notFound()
- const db=await access()
+ const pageAccess=await administrationPageAccess("effective")
+ if(!pageAccess.ok){
+  if(pageAccess.status===503)return <AdministrationUnavailable locale={await requestUiLocale()}/>
+  redirect(pageAccess.status===401?"/login/administration":"/portals")
+ }
+ const {db}=pageAccess
  const operator=await getCurrentUser()
  const {data:booking,error}=await db.from("admin_artist_bookings").select("id,artist_name,status,rider_notes,internal_notes,event_id,agency_contact_id,performance_at,fee_amount,currency,follow_up_at").eq("id",id).single()
  if(error||!booking)notFound()

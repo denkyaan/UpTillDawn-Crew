@@ -16,6 +16,7 @@ test('background errors remain compact until the user opens the report',()=>{
     require(name){
       if(name==='react')return {
         useState(initial){const i=cursor++;if(!(i in states))states[i]=typeof initial==='function'?initial():initial;return [states[i],value=>{states[i]=value}]},
+        useRef(initial){const i=cursor++;if(!(i in states))states[i]={current:initial};return states[i]},
         useEffect(fn){if(!mounted)fn()},
       }
       if(name==='react/jsx-runtime')return {jsx,jsxs:jsx}
@@ -42,6 +43,16 @@ test('background errors remain compact until the user opens the report',()=>{
   button.props.onClick();render()
   assert.equal(nodes(tree).filter(node=>node.type==='section').length,1)
   assert.equal(nodes(tree).find(node=>node.type==='report-submit').props.errorMessage,'A background operation failed')
+  listeners.get('error')({message:'A distinct error while the report is open'})
+  render()
+  assert.equal(nodes(tree).find(node=>node.type==='report-submit').props.errorMessage,'A background operation failed')
   nodes(tree).find(node=>node.type==='button'&&node.props['aria-label']).props.onClick()
   assert.equal(render(),null)
+  locale='de';listeners.get('language')()
+  listeners.get('error')({message:'A new error after closing'})
+  render()
+  button=nodes(tree).find(node=>node.type==='button')
+  assert.equal(button.props.children,'Fehler melden')
+  button.props.onClick();render()
+  assert.equal(nodes(tree).find(node=>node.type==='report-submit').props.errorMessage,'A new error after closing')
 })

@@ -1,3 +1,4 @@
+import {officeDraftControls as draft} from './office-draft-controls.mjs'
 // Built candidate + bundled standalone Hono Worker in local workerd. The Main origin is
 // virtual in Chromium: not a single request goes to Main or hosted Supabase.
 import assert from 'node:assert/strict'
@@ -121,9 +122,34 @@ async function localRuntime(){
 }
 const officeRoot='/portals/administration'
 const officeModule=slug=>officeRoot+'/modules/'+slug
+const officeContent='app/(app)/portals/administration/modules/[slug]/page.tsx'
+const officePeople='app/(app)/portals/administration/personnel/page.tsx'
+const officeLinkAnchors={
+ 'live-operations':['app/(app)/portals/[portal]/page.tsx','office-operations-open'],
+ events:[officeContent,'office-events-open'],
+ tasks:[officeContent,'office-event-tasks-open'],
+ briefings:[officeContent,'office-logistics-workspace'],
+ platform:[officeContent,'office-platform-open'],
+ approvals:[officePeople,'office-personnel-approvals'],
+ accounts:[officePeople,'office-personnel-management'],
+ 'event-row':[officeContent,'office-event-row'],
+}
+const officeLinkIds=Object.fromEntries(Object.entries(officeLinkAnchors).map(([name,[file,anchor]])=>[
+ name,exactSourceControlId(file,'Link',{'data-qa-control':anchor})
+]))
 // Click the real entry links, not just HTTP routes, and prove that the shared
 // workspaces render within Office. Runs against signed disposable fixtures only.
-async function proveOfficeAdminNavigation(page){
+async function proveOfficeAdminNavigation(page,report){
+ const navigate=async(name,entry,selector,test)=>{
+  const interaction=report.device==='mobile'?'tap':'click'
+  await page.locator(selector).waitFor({state:'visible',timeout:12000})
+  if(controlProbe&&['nl','fr','en','de'].includes(report.language)){
+   await controlProbe({...report,page,path:entry,selector,controlId:officeLinkIds[name],kind:'link',interaction,effect:'navigation',instance:name,assertEffect:async act=>{await act();await test();return true}})
+  }else{
+   await page.locator(selector)[interaction]()
+   await test()
+  }
+ }
  const events=officeModule('events'),tasks=officeModule('tasks'),settings=officeModule('settings')
  const personnel=officeRoot+'/personnel',operations=officeRoot+'?view=operations'
  const entries=[
@@ -143,23 +169,24 @@ async function proveOfficeAdminNavigation(page){
   try{
    assert.equal((await page.goto(MAIN_ORIGIN+entry,{waitUntil:'domcontentloaded',timeout:12000}))?.status(),200)
    phase='entry-link'
-   const link=page.locator('a[href="'+path+'"]:visible').first()
-   await link.click()
-   phase='entry-url'
-   await page.waitForURL(MAIN_ORIGIN+path)
-   phase='render'
-   await page.locator(rendered).first().waitFor({state:'visible',timeout:12000})
-   assert.equal(await page.locator('[data-app-error="true"]').count(),0)
-   if(name==='briefings'){
-    assert.equal(await page.locator('[data-route-loading="true"]').count(),0)
-    assert.ok(await page.locator(rendered).isEnabled())
-    await page.locator('[data-briefing-checklists="true"] [data-operational-checklist-ready="true"]').waitFor({state:'visible',timeout:11000})
-    assert.equal(await page.locator('[data-briefing-checklists-pending],[data-operational-checklist-error]').count(),0)
-    console.log('PASS isolated signed Administration briefings management form and checklists render in their own portal')
-   }
-   if(name==='live-operations'){
-    await page.locator('main a[href="'+officeModule('operations')+'"]:visible').first().waitFor({state:'visible'})
-   }
+   const selector='a[data-qa-control="'+officeLinkAnchors[name][1]+'"][href="'+path+'"]:visible'
+   await navigate(name,entry,selector,async()=>{
+    phase='entry-url'
+    await page.waitForURL(MAIN_ORIGIN+path)
+    phase='render'
+    await page.locator(rendered).first().waitFor({state:'visible',timeout:12000})
+    assert.equal(await page.locator('[data-app-error="true"]').count(),0)
+    if(name==='briefings'){
+     assert.equal(await page.locator('[data-route-loading="true"]').count(),0)
+     assert.ok(await page.locator(rendered).isEnabled())
+     await page.locator('[data-briefing-checklists="true"] [data-operational-checklist-ready="true"]').waitFor({state:'visible',timeout:11000})
+     assert.equal(await page.locator('[data-briefing-checklists-pending],[data-operational-checklist-error]').count(),0)
+     console.log('PASS isolated signed Administration briefings management form and checklists render in their own portal')
+    }
+    if(name==='live-operations'){
+     await page.locator('main a[href="'+officeModule('operations')+'"]:visible').first().waitFor({state:'visible'})
+    }
+   })
    phase='return-link'
    const returnLink=page.locator('a[href="'+back+'"]:visible').first()
    await returnLink.click()
@@ -175,20 +202,22 @@ async function proveOfficeAdminNavigation(page){
     const eventId=new URL(href,MAIN_ORIGIN).searchParams.get('event')
     assert.match(eventId??'',/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i)
     assert.equal(href,events+'?view=management&event='+eventId)
-    await rowLink.click()
-    phase='event-row-url'
-    await page.waitForURL(MAIN_ORIGIN+href)
-    phase='event-row-focused-editor'
-    const command=events+'/'+eventId+'/command'
-    // ContextLink may carry the selected event and other permitted context
-    // in the query. Verify the matched row and dossier path, not a bare href.
-    const dossier=page.locator('details[open] a:visible').and(page.locator('a[href="'+command+'"], a[href^="'+command+'?"]')).first()
-    await dossier.waitFor({state:'visible',timeout:12000})
-    const target=new URL((await dossier.getAttribute('href'))??'',MAIN_ORIGIN)
-    assert.equal(target.origin,MAIN_ORIGIN)
-    assert.equal(target.pathname,command)
-    assert.ok(!target.searchParams.has('event')||target.searchParams.get('event')===eventId)
-    assert.equal(await page.locator('[data-app-error="true"]').count(),0)
+    const rowSelector='a[data-qa-control="office-event-row"][data-office-event-state="active"][href="'+href+'"]:visible'
+    await navigate('event-row',back,rowSelector,async()=>{
+     phase='event-row-url'
+     await page.waitForURL(MAIN_ORIGIN+href)
+     phase='event-row-focused-editor'
+     const command=events+'/'+eventId+'/command'
+     // ContextLink may carry the selected event and other permitted context
+     // in the query. Verify the matched row and dossier path, not a bare href.
+     const dossier=page.locator('details[open] a:visible').and(page.locator('a[href="'+command+'"], a[href^="'+command+'?"]')).first()
+     await dossier.waitFor({state:'visible',timeout:12000})
+     const target=new URL((await dossier.getAttribute('href'))??'',MAIN_ORIGIN)
+     assert.equal(target.origin,MAIN_ORIGIN)
+     assert.equal(target.pathname,command)
+     assert.ok(!target.searchParams.has('event')||target.searchParams.get('event')===eventId)
+     assert.equal(await page.locator('[data-app-error="true"]').count(),0)
+    })
     await page.locator('a[href="'+back+'"]:visible').first().click()
     await page.waitForURL(MAIN_ORIGIN+back)
     console.log('PASS isolated signed Administration event row stays in its editor')
@@ -211,15 +240,15 @@ async function proveWritableDraftFromForm(page,report){
  assert.equal(open?.status(),200,'WRITABLE_FORM_HTTP')
  const file='app/(app)/portals/administration/modules/[slug]/page.tsx'
  const byAnchor=(tag,value)=>exactSourceControlId(file,tag,{'data-qa-control':value})
+ const details=page.locator(draft.details)
+ const summary=draft.summary
+ const form=page.locator(draft.form)
  const controls=[
-  ['[data-qa-control="office-draft-name"]',byAnchor('input','office-draft-name')],
-  ['input[name="venue"]',exactSourceControlId('components/crew/address-autocomplete.tsx','input',{role:'combobox'})],
-  ['label:has(input[name="start_at"]) input[type="datetime-local"]',exactSourceControlId('components/crew/date-input.tsx','input',{type:'datetime-local'})],
-  ['label:has(input[name="end_at"]) input[type="datetime-local"]',exactSourceControlId('components/crew/date-input.tsx','input',{type:'datetime-local'})],
+  [draft.name,byAnchor('input','office-draft-name')],
+  [draft.venue,exactSourceControlId('components/crew/address-autocomplete.tsx','input',{role:'combobox'})],
+  [draft.starts,exactSourceControlId('components/crew/date-input.tsx','input',{type:'datetime-local'})],
+  [draft.ends,exactSourceControlId('components/crew/date-input.tsx','input',{type:'datetime-local'})],
  ]
- const details=page.locator('#administration-event-draft')
- const summary='[data-qa-control="office-draft-disclosure"]'
- const form=details.locator('form')
  const context={...report,path:route}
  const run=async(spec,expected)=>{
   if(controlProbe&&['nl','fr','en','de'].includes(context.language))return controlProbe({...context,...spec,assertEffect:expected})
@@ -233,23 +262,33 @@ async function proveWritableDraftFromForm(page,report){
   interaction:context.device==='mobile'?'tap':'click',effect:'toggle'},async invoke=>{
   await invoke();return await form.isVisible()&&await details.getAttribute('open')!==null
  })
+ assert.equal(await form.count(),1,'WRITABLE_DRAFT_CREATE_FORM_UNIQUE')
  const label='Private writable browser QA '+randomUUID()
  assert.match(label,/^Private writable browser QA [a-f0-9-]{36}$/)
  const values=[label,'Disposable browser fixture','2034-01-03T19:00','2034-01-03T21:00']
+ const stages=['event-name','venue','starts-at','ends-at']
  for(let i=0;i<controls.length;i++){
   const [selector,controlId]=controls[i]
-  await run({selector,controlId,kind:'input',interaction:'fill',input:values[i],effect:'input-value',instance:['event-name','venue','starts-at','ends-at'][i]},
-   async invoke=>{await invoke();return await page.locator(selector).inputValue()===values[i]})
+  try{
+   await run({selector,controlId,kind:'input',interaction:'fill',input:values[i],effect:'input-value',instance:stages[i]},
+    async invoke=>{await invoke();return await page.locator(selector).inputValue()===values[i]})
+  }catch{throw Error('WRITABLE_DRAFT_FIELD_'+stages[i].replaceAll('-','_').toUpperCase())}
  }
+ const expectedDates=await form.evaluate((node,[start,end])=>{
+  const data=new FormData(node)
+  return [start,end].map((date,index)=>({expected:new Date(date).toISOString(),submitted:data.get(index===0?'start_at':'end_at')}))
+ },values.slice(2))
+ assert.ok(expectedDates.every(({expected,submitted})=>expected===submitted&&/^2034-01-03T\d{2}:00:00\.000Z$/.test(expected)),'WRITABLE_DRAFT_DATE_SERIALIZATION')
  // The runner already verified a loopback-only database, and the marker is a
  // fresh UUID. Clean only this individual fixture, never a set of past drafts.
  const sql=statement=>execFileSync('psql',[process.env.BOT_DB_URL,'-X','-v','ON_ERROR_STOP=1','-At','-c',statement],{encoding:'utf8',timeout:9000}).trim()
  const scope="name='"+label+"' AND status='draft' AND created_by=(SELECT id FROM auth.users WHERE email='bot-04-staff-de@bots.uptilldawn.test')"
  const count=()=>sql('SELECT count(*) FROM public.events WHERE '+scope)
  assert.equal(count(),'0','DRAFT_FIXTURE_MUST_BE_NEW')
- const fixture={owned:true,verifyPersisted:async()=>count()==='1',
+ const savedFields=" AND venue='Disposable browser fixture' AND start_at='"+expectedDates[0].expected+"'::timestamptz AND end_at='"+expectedDates[1].expected+"'::timestamptz"
+ const fixture={owned:true,verifyPersisted:async()=>count()==='1'&&sql('SELECT count(*) FROM public.events WHERE '+scope+savedFields)==='1',
   cleanupAndVerify:async()=>{sql('DELETE FROM public.events WHERE '+scope);return count()==='0'}}
- const selector='[data-qa-control="office-draft-save"]'
+ const selector=draft.save
  const effect=async invoke=>{
   const [response]=await Promise.all([
    page.waitForResponse(r=>r.url()===MAIN_ORIGIN+'/api/migration/actions'&&r.request().method()==='POST'&&
@@ -308,7 +347,7 @@ try {
     }
    }
    const mobile=role==='responsible-assigned-mobile'
-   context=await browser.newContext({locale:'nl-BE',serviceWorkers:'block',
+   context=await browser.newContext({locale:'nl-BE',timezoneId:'Europe/Brussels',serviceWorkers:'block',
     ...(mobile?{viewport:{width:390,height:844},deviceScaleFactor:2,isMobile:true,hasTouch:true}:{})})
    context.setDefaultTimeout(7500)
    await context.routeWebSocket('**/*',socket=>socket.close())
@@ -413,7 +452,7 @@ try {
    console.log('PASS isolated standalone browser login, refresh and role view '+role)
    if(role==='admin'){
     stage='office-admin-shared-navigation'
-    verdict.officeAdminNavigation=await proveOfficeAdminNavigation(page)
+    verdict.officeAdminNavigation=await proveOfficeAdminNavigation(page,{role:targetRole,device:reportFields.device,language:(await page.locator('html').getAttribute('lang')??'').slice(0,2).toLowerCase()})
     console.log('PASS isolated signed Administration shared Admin entry and return links '+verdict.officeAdminNavigation)
 
    }
@@ -431,7 +470,7 @@ try {
    // Preserve only harness-defined labels, never a Playwright trace or a
    // URL/body that may contain a signed fixture user's credentials.
    const message=String(error?.message??'').split('\n')[0]
-   const reason=/^(?:FIXTURE_NEEDS_A_NEW_RUN|OFFLINE_CHAT_PAGE_UNAVAILABLE|CHROMIUM_EXPECTED_OFFLINE|EXPECTED_ONE_REAL_INDEXEDDB_OPERATION|MESSAGE_MUST_NOT_ARRIVE_OFFLINE|RECONNECT_MUST_PERSIST_ONE_SIGNED_MESSAGE|REPLAY_MUST_ACKNOWLEDGE_LOCAL_QUEUE|SECOND_RECONNECT_MUST_NOT_DUPLICATE_MESSAGE|OFFLINE_IDB_READ_FAILED|OFFICE_ADMIN_NAVIGATION_FAILED|ASSIGNED_RESPONSIBLE_[A-Z_]{1,48})$/.test(message)?message:error.name
+   const reason=/^(?:FIXTURE_NEEDS_A_NEW_RUN|OFFLINE_CHAT_PAGE_UNAVAILABLE|CHROMIUM_EXPECTED_OFFLINE|EXPECTED_ONE_REAL_INDEXEDDB_OPERATION|MESSAGE_MUST_NOT_ARRIVE_OFFLINE|RECONNECT_MUST_PERSIST_ONE_SIGNED_MESSAGE|REPLAY_MUST_ACKNOWLEDGE_LOCAL_QUEUE|SECOND_RECONNECT_MUST_NOT_DUPLICATE_MESSAGE|OFFLINE_IDB_READ_FAILED|OFFICE_ADMIN_NAVIGATION_FAILED|WRITABLE_DRAFT_FIELD_(?:EVENT_NAME|VENUE|STARTS_AT|ENDS_AT)|WRITABLE_DRAFT_(?:CREATE_FORM_UNIQUE|DATE_SERIALIZATION|PERSISTENCE|CLEANUP)|ASSIGNED_RESPONSIBLE_[A-Z_]{1,48})$/.test(message)?message:error.name
    verdict.failures.push({role,stage,reason,dispatchFailures})
    console.error('FAIL isolated standalone browser '+role+' '+stage+' '+reason+' dispatchFailures='+dispatchFailures)
   }finally{await context?.close()}

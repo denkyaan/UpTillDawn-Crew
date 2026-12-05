@@ -83,7 +83,7 @@ test("Main finance read: redundant middleware RPCs skipped ONLY on safe GET, aut
  assert.match(administration,/!canOpenPortal\("administration"/)
  assert.match(finance,/async function requireAdministration\(\)/)
  assert.match(finance,/!canOpenPortal\('administration'/)
- assert.match(finance,/const \{supabase,isAdmin\} = await requireAdministration\(\)/)
+ assert.match(finance,/const access=await financeAccess\(\)\s+const locale = await requestUiLocale\(\)\s+if\(!access\)return <AdministrationUnavailable locale=\{locale\}\/>/)
 })
 
 test("Main: staff UI labels remain in all 4 supported languages",()=>{

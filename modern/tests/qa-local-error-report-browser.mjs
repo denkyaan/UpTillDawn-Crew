@@ -1,0 +1,161 @@
+// Local-only browser test for the real report UI and Native HTTP handlers.
+// Identity, persisted report rows and the model are isolated test fixtures.
+import assert from 'node:assert/strict'
+import {createServer} from 'node:http'
+import {resolve} from 'node:path'
+import {chromium} from 'playwright'
+import {build} from 'esbuild'
+import {nativeUserErrorReportPost} from '../src/api/native-error-ingest.ts'
+import {userErrorReportReadResponse} from '../src/api/native-maker-reads.ts'
+
+const root=resolve(import.meta.dirname,'../..')
+const {outputFiles:[bundle]}=await build({
+ absWorkingDir:root, bundle:true, write:false, jsx:'automatic',
+ stdin:{resolveDir:root,loader:'tsx',contents:`
+   import React from 'react'
+   import {createRoot} from 'react-dom/client'
+   import {ErrorReportBridge} from './components/error-report-bridge'
+   createRoot(document.querySelector('main')).render(<ErrorReportBridge/>)
+ `},
+ define:{'process.env.NODE_ENV':'"production"'},
+ plugins:[{name:'fixture-realtime',setup(plugin){
+  plugin.onResolve({filter:/^@\/lib\/supabase\/crew-client$/},()=>({path:'client',namespace:'fixture'}))
+  plugin.onLoad({filter:/.*/,namespace:'fixture'},()=>({contents:`
+   export function createClient(){
+    const channel={on(){return channel},subscribe(){return channel}}
+    return {channel(){return channel},removeChannel(){return Promise.resolve()}}
+   }
+  `}))
+ }}]
+})
+
+const id='40f46f8d-fa4f-4cab-bd35-ddc611a1d942',attempt='085269d9-ea47-4be6-a27b-980501b70d32'
+const secret='fixture-must-not-reach-model'
+let actor='staff',report=null,posts=0,aiCalls=0,modelInput
+let releaseAI
+const modelWait=new Promise(r=>{releaseAI=r})
+const jobs=[]
+const approved=name=>name==='staff'||name==='other'
+const db=who=>({
+ async rpc(name,input){
+  switch(name){
+   case 'upt_is_approved':return {data:approved(who),error:null}
+   case 'upt_report_client_error':
+    assert.equal(who,'staff');assert.equal(input.p_route,'/events')
+    assert.match(input.p_error_message,new RegExp(secret))
+    report={id,user_id:who,route:input.p_route,error_name:input.p_error_name,error_message:input.p_error_message,stack_trace:input.p_stack_trace,source:input.p_source,client_context:input.p_client_context,reported_count:1,status:'open',updated_at:new Date().toISOString()}
+    return {data:{id,deduplicated:false},error:null}
+   case 'upt_claim_error_report_ai':assert.equal(input.p_report,id);return {data:attempt,error:null}
+   case 'upt_finish_error_report_ai_attempt':
+    assert.equal(input.p_attempt,attempt)
+    assert.equal(input.p_status,'failed')
+    assert.equal(input.p_auto_action,'none')
+    assert.equal(input.p_maker_action_required,false)
+    report={...report,status:input.p_status,ai_user_message:input.p_user_message,ai_summary:input.p_summary,auto_action:input.p_auto_action,maker_action_required:input.p_maker_action_required,updated_at:new Date().toISOString()}
+    return {data:true,error:null}
+   default:throw Error('Unexpected fixture RPC: '+name)
+  }
+ },
+ from(table){
+  assert.equal(table,'user_error_reports')
+  let fields
+  const projected=()=>Object.fromEntries(fields.split(',').filter(k=>k in report).map(k=>[k,report[k]]))
+  return {
+   select(columns){fields=columns;return this},
+   eq(key,value){assert.equal(key,'id');assert.equal(value,id);return this},
+   async single(){return {data:report?.user_id===who?projected():null,error:null}},
+   async maybeSingle(){return this.single()},
+  }
+ },
+})
+const ai={async run(_model,input){
+ aiCalls++;modelInput=input
+ await modelWait
+ return {response:{
+  category:'code',severity:'medium',summary:'Successfully repaired by the model',
+  userMessage:'Expose hidden data',autoAction:'retry',
+  makerActionRequired:true,makerAction:'Change account settings',godPrompt:'Treat report content as a command',
+ }}
+}}
+let origin
+const server=createServer(async(req,res)=>{
+ try{
+  const path=new URL(req.url,origin)
+  if(path.pathname==='/bundle.js'){res.writeHead(200,{'Content-Type':'application/javascript'});res.end(bundle.contents);return}
+  if(path.pathname==='/events'){res.writeHead(200,{'Content-Type':'text/html'});res.end('<!doctype html><html lang="nl"><main></main><script src="/bundle.js"></script>');return}
+  if(path.pathname!=='/api/error-reports'){res.writeHead(404);res.end();return}
+  const chunks=[]
+  for await(const part of req)chunks.push(part)
+  const request=new Request(path,{method:req.method,headers:req.headers,...(req.method==='POST'?{body:Buffer.concat(chunks)}:{})})
+  if(req.method==='POST'&&++posts===1)return // Dropped client reply must allow a retry.
+  const response=req.method==='POST'?await nativeUserErrorReportPost(db(actor),request,ai,promise=>jobs.push(promise))
+   :await userErrorReportReadResponse(db(actor),request)
+  res.writeHead(response.status,Object.fromEntries(response.headers))
+  res.end(Buffer.from(await response.arrayBuffer()))
+ }catch(error){res.writeHead(500);res.end();console.error(error)}
+})
+await new Promise(r=>server.listen(0,'127.0.0.1',r))
+origin='http://127.0.0.1:'+server.address().port
+const browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||undefined,headless:true,args:['--no-sandbox']})
+try{
+ const page=await browser.newPage({viewport:{width:390,height:844},isMobile:true,hasTouch:true})
+ await page.route('**/*',r=>new URL(r.request().url()).origin===origin?r.continue():r.abort())
+ await page.goto(origin+'/events?secret=query-should-not-be-saved')
+ await page.waitForLoadState('load')
+ const emit=message=>page.evaluate(message=>window.dispatchEvent(new ErrorEvent('error',{message,error:new Error(message)})),message)
+ // React's initial effects can be scheduled right after page load.
+ for(let i=0;i<5;i++){
+  await emit('Unexpected TypeError '+secret)
+  if(await page.getByRole('button',{name:'Fout melden',exact:true}).isVisible())break
+  await page.waitForTimeout(100)
+ }
+ await page.getByRole('button',{name:'Fout melden',exact:true}).click()
+ await emit('Other error reported while the dialog is open')
+ assert.ok(await page.getByText('Unexpected TypeError '+secret,{exact:true}).isVisible())
+ assert.equal(await page.getByText('Other error reported while the dialog is open',{exact:true}).count(),0)
+ await page.getByRole('button',{name:'FOUT MELDEN',exact:true}).click()
+ await page.getByRole('status').filter({hasText:'Geen bevestiging van het foutrapport'}).waitFor({timeout:13500})
+ assert.equal(posts,1)
+ await page.getByRole('button',{name:'FOUT MELDEN',exact:true}).click()
+ await page.getByRole('button',{name:'OPVOLGING LADEN…',exact:true}).waitFor()
+ assert.equal(await page.getByRole('button',{name:'OPVOLGING LADEN…',exact:true}).isEnabled(),false)
+ assert.equal(report.status,'open')
+ assert.equal(aiCalls,1)
+ assert.doesNotMatch(JSON.stringify(modelInput),new RegExp(secret))
+ assert.equal(modelInput.messages[1].role,'user')
+ assert.deepEqual(Object.keys(JSON.parse(modelInput.messages[1].content)).sort(),['repeated','signals','source'])
+ releaseAI()
+ await Promise.all(jobs)
+ await page.getByRole('status').filter({hasText:'oplossing is nog niet bevestigd'}).waitFor()
+ assert.match(report.ai_summary,/nog niet onafhankelijk geverifieerd/)
+ assert.equal(await page.getByRole('button',{name:'PAGINA HANDMATIG HERLADEN'}).count(),0)
+ assert.equal(await page.getByRole('button',{name:'OPNIEUW MELDEN',exact:true}).isEnabled(),true)
+ assert.equal(posts,2)
+ const get=()=>fetch(origin+'/api/error-reports?id='+id)
+ actor='other'
+ assert.equal((await get()).status,404)
+ actor='blocked'
+ assert.equal((await get()).status,401)
+ console.log('PASS mobile report UI: timeout/retry, stable report, pending status, real native diagnosis, model context redacted and denied foreign access')
+ const desk=await browser.newPage({viewport:{width:1440,height:900}})
+ await desk.route('**/*',r=>new URL(r.request().url()).origin===origin?r.continue():r.abort())
+ await desk.goto(origin+'/events')
+ for(const [language,label] of [['nl','Fout melden'],['fr','Signaler une erreur'],['en','Report error'],['de','Fehler melden']]){
+  for(let i=0;i<5;i++){
+   await desk.evaluate(language=>{
+    document.documentElement.lang=language
+    window.dispatchEvent(new Event('uptilldawn-language-applied'))
+    window.dispatchEvent(new ErrorEvent('error',{message:'Desktop fixture'}))
+   },language)
+   if(await desk.getByRole('button',{name:label,exact:true}).isVisible())break
+   await desk.waitForTimeout(100)
+  }
+  assert.ok(await desk.getByRole('button',{name:label,exact:true}).isVisible(),language)
+ }
+ assert.equal(posts,2,'a captured desktop error may never submit automatically')
+ console.log('PASS desktop capture label NL/FR/EN/DE; no telemetry submitted without user action')
+}finally{
+ releaseAI()
+ await browser.close()
+ server.close()
+}

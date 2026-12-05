@@ -13,7 +13,7 @@ import { getCurrentUser } from "@/lib/actions/auth";
 import { createClient } from "@/lib/supabase/crew-server";
 import { canOpenPortal, type PortalAssignment } from "@/lib/portal-access";
 import { currentPortalAssignments } from "@/lib/portal-access-server";
-async function requireAdministration() {
+async function financeAccess() {
     const current = await getCurrentUser();
     if (!current)
         redirect('/login');
@@ -24,12 +24,20 @@ async function requireAdministration() {
     // Privileged accounts skip it; all other users remain fail-closed.
     if (!current.realIsAdmin && !current.isOwner) {
         const { data, error } = await currentPortalAssignments();
-        if (error || !canOpenPortal('administration', (data ?? []) as PortalAssignment[], {
+        if (error)
+            return null;
+        if (!canOpenPortal('administration', (data ?? []) as PortalAssignment[], {
             approved: current.approved, blocked: current.account_blocked === true,
         }))
             redirect('/portals');
     }
     return { supabase, isAdmin: current.realIsAdmin || current.isOwner };
+}
+async function requireAdministration() {
+    const access = await financeAccess();
+    if (!access)
+        throw Error('Administration access temporarily unavailable');
+    return access;
 }
 export async function createCounterparty(formData: FormData) {
     'use server';

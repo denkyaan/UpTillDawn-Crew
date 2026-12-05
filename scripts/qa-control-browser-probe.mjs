@@ -8,6 +8,7 @@ const interactions={button:['click','tap','press','long-press'],link:['click','t
  form:['submit','press'],disclosure:['click','tap','press'],keyboard:['press'],
  'menu-item':['click','tap','press','long-press'],tab:['click','tap','press'],'pointer-gesture':['long-press']}
 const testTactics=new Set(['navigation','toggle','validation','persisted','authorization-denied','download','input-value'])
+export const isValidControlInteraction=(kind,interaction)=>Object.hasOwn(interactions,kind)&&interactions[kind].includes(interaction)
 const permittedKeys=new Set(['Enter','Space','Escape','Tab','Shift+Tab','ArrowDown','ArrowUp','ArrowLeft','ArrowRight'])
 const isExactLocal=origin=>/^http:\/\/(?:127\.0\.0\.1|localhost):[1-9]\d{0,4}$/.test(origin)
 /** Call on a real Playwright page whose network is already isolated. Loopback
@@ -31,7 +32,7 @@ export function createControlProbe({reportPath,binding,origin,verifiedDisposable
    effect,assertEffect,fixture=null,instance=null,timeout=5000}){
   assert.ok(supportedRoles.has(role)&&['mobile','desktop'].includes(device)&&['nl','fr','en','de'].includes(language))
   assert.ok(/^[-/_().[\]\w]+:\d+:\d+:(button|link|input|form|disclosure|keyboard|menu-item|tab|pointer-gesture)$/.test(controlId)&&controlId.endsWith(':'+kind))
-  assert.ok(interactions[kind]?.includes(interaction)&&testTactics.has(effect))
+  assert.ok(isValidControlInteraction(kind,interaction)&&testTactics.has(effect))
   assert.ok(instance===null||/^[a-z][a-z0-9-]{0,47}$/.test(instance),'Only static non-identifying control instances are allowed')
   assert.ok(typeof assertEffect==='function'&&typeof selector==='string'&&selector.length>0)
   assert.ok(path.startsWith('/')&&!path.startsWith('//')&&new URL(path,origin).origin===origin)
@@ -43,6 +44,7 @@ export function createControlProbe({reportPath,binding,origin,verifiedDisposable
    const target=page.locator(selector)
    assert.equal(await target.count(),1,'The control selector must match exactly one element')
    assert.ok(await target.isVisible(),'No hidden controls')
+   assert.ok(await target.isEnabled(),'Disabled controls cannot provide positive interaction evidence')
    const perform=async()=>{
     if(interaction==='press')return target.press(key,{timeout})
     if(interaction==='fill')return target.fill(input,{timeout})

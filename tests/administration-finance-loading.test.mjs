@@ -10,14 +10,14 @@ import {boundedQueries} from '../lib/administration/bounded-queries.ts'
 const require=createRequire(import.meta.url)
 const source=readFileSync('app/(app)/portals/administration/finance/page.tsx','utf8')
 function financePage(db){
- const constants=source.slice(source.indexOf('const copy ='),source.indexOf('async function requireAdministration('))
+ const constants=source.slice(source.indexOf('const copy ='),source.indexOf('async function financeAccess('))
  const page=source.slice(source.indexOf('export default async function FinancePage('))
  const compiled=ts.transpileModule(constants+page,{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.CommonJS,jsx:ts.JsxEmit.ReactJSX}}).outputText
  const exported={}
  const actions=Object.fromEntries([...source.matchAll(/async function (\w+)\(/g)].map(match=>[match[1],()=>null]))
  runInNewContext(compiled,{
   ...actions,exports:exported,require,boundedQueries,
-  requireAdministration:async()=>({supabase:db,isAdmin:true}),requestUiLocale:async()=> 'en',
+  financeAccess:async()=>({supabase:db,isAdmin:true}),requestUiLocale:async()=> 'en',
   Link:()=>null,PeppolDocumentFields:()=>null,InvoiceLineCsvImport:()=>null,CloudmersiveOcrPreview:()=>null,LocalDocumentOcrPreview:()=>null,BillingAddressFields:()=>null,peppolFieldLabels,localeIndex,
  })
  return exported.default

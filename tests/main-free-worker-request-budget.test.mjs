@@ -23,7 +23,7 @@ test('portal assignment cache is per React request, never cross-user or RLS bypa
  assert.match(administration,/!canOpenPortal\("administration"/)
  assert.match(finance,/!current\.realIsAdmin && !current\.isOwner/)
  assert.match(finance,/!canOpenPortal\('administration'/)
- assert.match(finance,/if\(error\|\|!canOpenPortal/)
+ assert.match(finance,/if\(error\)return null\s+if\(!canOpenPortal/)
 })
 
 test('portal chooser skips extra membership query for already verified owner and admin',()=>{

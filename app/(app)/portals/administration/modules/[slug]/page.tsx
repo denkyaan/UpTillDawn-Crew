@@ -49,7 +49,8 @@ async function saveAdministrationEventDraft(formData:FormData){
  const db=await createClient()
  if(!current.realIsAdmin&&!current.isOwner){
   const {data,error}=await db.rpc('upt_my_portal_assignments')
-  if(error||!canOpenPortal('administration',(data??[]) as PortalAssignment[],{approved:current.approved,blocked:Boolean(current.account_blocked)}))redirect('/portals')
+  if(error)throw Error('Administration access temporarily unavailable')
+  if(!canOpenPortal('administration',(data??[]) as PortalAssignment[],{approved:current.approved,blocked:Boolean(current.account_blocked)}))redirect('/portals')
  }
  const value=(key:string)=>String(formData.get(key)??'').trim()
  const name=value('name'),venue=value('venue')
@@ -77,7 +78,8 @@ async function markAdministrationNotificationRead(formData:FormData){
  const db=await createClient()
  if(!current.isOwner&&!current.realIsAdmin){
   const {data,error}=await db.rpc('upt_my_portal_assignments')
-  if(error||!canOpenPortal('administration',(data??[]) as PortalAssignment[],{approved:current.approved,blocked:current.account_blocked===true}))redirect('/portals')
+  if(error)throw Error('Administration access temporarily unavailable')
+  if(!canOpenPortal('administration',(data??[]) as PortalAssignment[],{approved:current.approved,blocked:current.account_blocked===true}))redirect('/portals')
  }
  const id=String(formData.get('notification_id')??'')
  if(!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id))return
@@ -95,7 +97,8 @@ async function markAllAdministrationNotificationsRead(formData?:FormData){
  const db=await createClient()
  if(!current.isOwner&&!current.realIsAdmin){
   const {data,error}=await db.rpc('upt_my_portal_assignments')
-  if(error||!canOpenPortal('administration',(data??[]) as PortalAssignment[],{approved:current.approved,blocked:current.account_blocked===true}))redirect('/portals')
+  if(error)throw Error('Administration access temporarily unavailable')
+  if(!canOpenPortal('administration',(data??[]) as PortalAssignment[],{approved:current.approved,blocked:current.account_blocked===true}))redirect('/portals')
  }
  await markAllNotificationsRead(formData)
  revalidatePath('/portals/administration/modules/notifications')
@@ -318,7 +321,7 @@ export default async function AdministrationModulePage({params,searchParams}:{pa
    {(slug==="permits"?permitEventRows:marketingEventRows)?.error?<p role="alert" className="mt-3 text-sm text-muted-foreground">{({nl:"Evenementen konden niet worden geladen.",fr:"Impossible de charger les événements.",en:"Unable to load events.",de:"Veranstaltungen konnten nicht geladen werden."} as const)[locale]}</p>:(slug==="permits"?permitEventRows:marketingEventRows)?.data?.length?<ul className="mt-3 divide-y">{(slug==="permits"?permitEventRows:marketingEventRows)?.data?.map(item=><li key={item.id} className="flex flex-wrap justify-between gap-2 py-3 text-sm"><span className="font-medium">{item.name}</span><span className="text-muted-foreground">{item.status}</span></li>)}</ul>:<p className="mt-3 text-sm text-muted-foreground">{({nl:"Geen evenementen gevonden.",fr:"Aucun événement.",en:"No events found.",de:"Keine Veranstaltungen gefunden."} as const)[locale]}</p>}
   </section>}
   {slug==="settings"&&<section className="rounded-2xl border bg-card p-5">
-   {canUseAdminTools&&<Link prefetch={false} href="/portals/administration/modules/settings?platform=1" className="mb-3 inline-flex rounded-lg border px-3 py-2 text-sm font-semibold">{({nl:'Platformbeheer',fr:'Gestion de la plateforme',en:'Platform management',de:'Plattformverwaltung'} as const)[locale]}</Link>}
+   {canUseAdminTools&&<Link prefetch={false} href="/portals/administration/modules/settings?platform=1" data-qa-control="office-platform-open" className="mb-3 inline-flex rounded-lg border px-3 py-2 text-sm font-semibold">{({nl:'Platformbeheer',fr:'Gestion de la plateforme',en:'Platform management',de:'Plattformverwaltung'} as const)[locale]}</Link>}
    {canUseAdminTools&&<Link prefetch={false} href="/portals/administration/modules/settings?audit=1" className="mb-3 inline-flex rounded-lg border px-3 py-2 text-sm font-semibold">{({nl:'Wijzigingslog',fr:'Journal des modifications',en:'Change log',de:'Änderungsprotokoll'} as const)[locale]}</Link>}
 
    <h2 className="text-lg font-semibold">{({nl:"Administratieve roltoewijzingen",fr:"Attributions des rôles administratifs",en:"Administration role assignments",de:"Verwaltungsrollenzuweisungen"} as const)[locale]}</h2>
@@ -353,7 +356,7 @@ export default async function AdministrationModulePage({params,searchParams}:{pa
       ['briefings',{nl:'Briefings',fr:'Briefings',en:'Briefings',de:'Briefings'}],
       ['guestlist',{nl:'Inkom en gastenlijst',fr:'Entrée et liste d’invités',en:'Entrance and guest list',de:'Einlass und Gästeliste'}],
       ['incidents',{nl:'Incidenten',fr:'Incidents',en:'Incidents',de:'Vorfälle'}],
-    ] as const).map(([key,title])=><Link prefetch={false} key={key} href={'/portals/administration/modules/'+key} className="rounded-lg border px-3 py-2 text-sm font-semibold">{title[locale]}</Link>)}
+    ] as const).map(([key,title])=><Link prefetch={false} key={key} data-qa-control="office-logistics-workspace" href={'/portals/administration/modules/'+key} className="rounded-lg border px-3 py-2 text-sm font-semibold">{title[locale]}</Link>)}
    </nav>}
    <h2 className="text-lg font-semibold">{({nl:"Inventarisbewegingen",fr:"Mouvements de stock",en:"Inventory movements",de:"Lagerbewegungen"} as const)[locale]}</h2>
    {movementRows?.error?<p role="alert" className="mt-3 text-sm text-muted-foreground">{({nl:"Bewegingen konden niet worden geladen.",fr:"Impossible de charger les mouvements.",en:"Unable to load movements.",de:"Bewegungen konnten nicht geladen werden."} as const)[locale]}</p>:movementRows?.data?.length?<p className="mt-3 text-sm">{movementRows.data.length} {({nl:"recente bewegingen beschikbaar",fr:"mouvements récents disponibles",en:"recent movements available",de:"aktuelle Bewegungen verfügbar"} as const)[locale]}</p>:<p className="mt-3 text-sm text-muted-foreground">{({nl:"Geen inventarisbewegingen gevonden.",fr:"Aucun mouvement de stock.",en:"No inventory movements found.",de:"Keine Lagerbewegungen gefunden."} as const)[locale]}</p>}
@@ -381,13 +384,13 @@ export default async function AdministrationModulePage({params,searchParams}:{pa
    <Link prefetch={false} href="/portals/administration/finance" className="mt-4 inline-flex rounded-lg border px-4 py-2 text-sm font-semibold">{({nl:"Documenten en betalingen beheren",fr:"Gérer documents et paiements",en:"Manage documents and payments",de:"Dokumente und Zahlungen verwalten"} as const)[locale]}</Link>
   </section>}
   {slug==="tasks"&&<section className="rounded-2xl border bg-card p-5">
-   {canUseAdminTools&&<Link prefetch={false} href={eventTasksHref(true)} className="mb-3 inline-flex rounded-lg border px-3 py-2 text-sm font-semibold">{({nl:'Evenementtaken beheren',fr:'Gérer les tâches événementielles',en:'Manage event tasks',de:'Veranstaltungsaufgaben verwalten'} as const)[locale]}</Link>}
+   {canUseAdminTools&&<Link prefetch={false} href={eventTasksHref(true)} data-qa-control="office-event-tasks-open" className="mb-3 inline-flex rounded-lg border px-3 py-2 text-sm font-semibold">{({nl:'Evenementtaken beheren',fr:'Gérer les tâches événementielles',en:'Manage event tasks',de:'Veranstaltungsaufgaben verwalten'} as const)[locale]}</Link>}
    <h2 className="text-lg font-semibold">{({nl:"Actuele taken",fr:"Tâches actuelles",en:"Current tasks",de:"Aktuelle Aufgaben"} as const)[locale]}</h2>
    {taskRows?.error?<p role="alert" className="mt-3 text-sm text-muted-foreground">{({nl:"Taken konden niet worden geladen.",fr:"Impossible de charger les tâches.",en:"Unable to load tasks.",de:"Aufgaben konnten nicht geladen werden."} as const)[locale]}</p>:taskRows?.data?.length?<ul className="mt-3 divide-y">{taskRows.data.map(item=><li key={item.id} className="flex flex-wrap justify-between gap-2 py-3 text-sm"><span className="font-medium">{item.title}</span><span className="text-muted-foreground">{item.status}</span></li>)}</ul>:<p className="mt-3 text-sm text-muted-foreground">{({nl:"Geen taken gevonden.",fr:"Aucune tâche.",en:"No tasks found.",de:"Keine Aufgaben gefunden."} as const)[locale]}</p>}
    <Link prefetch={false} href="#administration-work-queue" className="mt-4 inline-flex rounded-lg border px-4 py-2 text-sm font-semibold">{({nl:"Taken beheren",fr:"Gérer les tâches",en:"Manage tasks",de:"Aufgaben verwalten"} as const)[locale]}</Link>
   </section>}
   {slug==="events"&&<section className="rounded-2xl border bg-card p-5">
-   {canUseAdminTools&&<Link prefetch={false} href="/portals/administration/modules/events?view=management" className="mb-3 inline-flex rounded-lg border px-3 py-2 text-sm font-semibold">{({nl:'Volledig evenementbeheer',fr:'Gestion complète des événements',en:'Full event management',de:'Vollständige Veranstaltungsverwaltung'} as const)[locale]}</Link>}
+   {canUseAdminTools&&<Link prefetch={false} href="/portals/administration/modules/events?view=management" data-qa-control="office-events-open" className="mb-3 inline-flex rounded-lg border px-3 py-2 text-sm font-semibold">{({nl:'Volledig evenementbeheer',fr:'Gestion complète des événements',en:'Full event management',de:'Vollständige Veranstaltungsverwaltung'} as const)[locale]}</Link>}
    <details className="mb-5 rounded-xl border border-violet-500/50 p-4" id="administration-event-draft" open={requestedCreate==="1"}>
     <summary data-qa-control="office-draft-disclosure" className="cursor-pointer text-base font-bold text-violet-400">{({nl:"Nieuw evenement aanmaken",fr:"Créer un événement",en:"Create event",de:"Veranstaltung erstellen"} as const)[locale]}</summary>
     <p className="mt-3 text-sm text-muted-foreground">{({nl:"Administratie kan een concept aanmaken en aanpassen. Admin keurt het evenement definitief goed en publiceert het.",fr:"L'administration crée et modifie un brouillon. L'Admin valide et publie.",en:"Administration can draft and edit. Admin handles final approval and publication.",de:"Die Verwaltung kann Entwürfe erstellen und ändern. Admin gibt sie frei und veröffentlicht."} as const)[locale]}</p>
@@ -415,7 +418,7 @@ export default async function AdministrationModulePage({params,searchParams}:{pa
        <button type="submit" className="rounded-lg bg-violet-600 px-4 py-2 font-bold text-white sm:col-span-2">{({nl:"Wijzigingen opslaan",fr:"Enregistrer",en:"Save changes",de:"Änderungen speichern"} as const)[locale]}</button>
       </form>
      </details>}
-     {canUseAdminTools&&<Link prefetch={false} href={eventManagementPath('administration',item.id)} data-office-event-state={item.status==='archived'?'archived':'active'} className="inline-block text-xs font-semibold text-violet-400">{({nl:"Evenement beheren",fr:"Gérer l’événement",en:"Manage event",de:"Veranstaltung verwalten"} as const)[locale]}</Link>}
+     {canUseAdminTools&&<Link prefetch={false} href={eventManagementPath('administration',item.id)} data-qa-control="office-event-row" data-office-event-state={item.status==='archived'?'archived':'active'} className="inline-block text-xs font-semibold text-violet-400">{({nl:"Evenement beheren",fr:"Gérer l’événement",en:"Manage event",de:"Veranstaltung verwalten"} as const)[locale]}</Link>}
     </li>)}</ul>:<p className="mt-3 text-sm text-muted-foreground">{({nl:"Geen evenementen gevonden.",fr:"Aucun événement.",en:"No events found.",de:"Keine Veranstaltungen gefunden."} as const)[locale]}</p>}
   </section>}
   {slug==="notifications"&&<section id="administration-notifications" className="scroll-mt-24 rounded-2xl border bg-card p-5">

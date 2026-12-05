@@ -1,24 +1,17 @@
 // Generated from app/(app)/portals/administration/counterparties/page.tsx by modern/scripts/generate-original-actions.mjs. Do not edit.
 import "server-only"
+import { administrationPageAccess } from "@/lib/administration/page-access";
 import { listPage } from "@/lib/list-query";
 import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
-import { getCurrentUser } from "@/lib/actions/auth";
-import { createClient } from "@/lib/supabase/crew-server";
-import { canOpenPortal, type PortalAssignment } from "@/lib/portal-access";
 async function authorizedClient() {
-    const user = await getCurrentUser();
-    if (!user)
-        redirect('/login');
-    if ((!user.approved || Boolean(user.account_blocked)) && !user.isOwner)
-        redirect('/portals');
-    const db = await createClient();
-    if (!user.realIsAdmin && !user.isOwner) {
-        const { data, error } = await db.rpc('upt_my_portal_assignments');
-        if (error || !canOpenPortal('administration', (data ?? []) as PortalAssignment[], { approved: user.approved, blocked: user.account_blocked === true }))
-            redirect('/portals');
+    const access = await administrationPageAccess();
+    if (!access.ok) {
+        if (access.status === 503)
+            throw Error("Administration access temporarily unavailable");
+        redirect(access.status === 401 ? "/login/administration" : "/portals");
     }
-    return db;
+    return access.db;
 }
 function checkedBillingAddress(fd: FormData) {
     const street_address = String(fd.get('street_address') ?? '').trim();

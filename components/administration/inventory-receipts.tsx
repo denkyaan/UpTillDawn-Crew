@@ -15,6 +15,7 @@ const copy={
 async function receive(form:FormData){
  'use server'
  const access=await administrationAccess()
+ if(!access.ok&&access.status===503)throw Error('Administration access temporarily unavailable')
  if(!access.ok||!access.user.realIsAdmin)redirect('/portals')
  const line=String(form.get('line')??''),item=String(form.get('item')??''),request=String(form.get('request')??''),quantity=Number(form.get('quantity'))
  if(![line,item,request].every(s=>/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(s))||!Number.isInteger(quantity)||quantity<1||quantity>100000)throw Error('Invalid receipt')

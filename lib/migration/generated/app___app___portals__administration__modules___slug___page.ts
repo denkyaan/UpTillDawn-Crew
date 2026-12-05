@@ -18,7 +18,9 @@ export async function saveAdministrationEventDraft(formData: FormData) {
     const db = await createClient();
     if (!current.realIsAdmin && !current.isOwner) {
         const { data, error } = await db.rpc('upt_my_portal_assignments');
-        if (error || !canOpenPortal('administration', (data ?? []) as PortalAssignment[], { approved: current.approved, blocked: Boolean(current.account_blocked) }))
+        if (error)
+            throw Error('Administration access temporarily unavailable');
+        if (!canOpenPortal('administration', (data ?? []) as PortalAssignment[], { approved: current.approved, blocked: Boolean(current.account_blocked) }))
             redirect('/portals');
     }
     const value = (key: string) => String(formData.get(key) ?? '').trim();
@@ -49,7 +51,9 @@ export async function markAdministrationNotificationRead(formData: FormData) {
     const db = await createClient();
     if (!current.isOwner && !current.realIsAdmin) {
         const { data, error } = await db.rpc('upt_my_portal_assignments');
-        if (error || !canOpenPortal('administration', (data ?? []) as PortalAssignment[], { approved: current.approved, blocked: current.account_blocked === true }))
+        if (error)
+            throw Error('Administration access temporarily unavailable');
+        if (!canOpenPortal('administration', (data ?? []) as PortalAssignment[], { approved: current.approved, blocked: current.account_blocked === true }))
             redirect('/portals');
     }
     const id = String(formData.get('notification_id') ?? '');
@@ -71,7 +75,9 @@ export async function markAllAdministrationNotificationsRead(formData?: FormData
     const db = await createClient();
     if (!current.isOwner && !current.realIsAdmin) {
         const { data, error } = await db.rpc('upt_my_portal_assignments');
-        if (error || !canOpenPortal('administration', (data ?? []) as PortalAssignment[], { approved: current.approved, blocked: current.account_blocked === true }))
+        if (error)
+            throw Error('Administration access temporarily unavailable');
+        if (!canOpenPortal('administration', (data ?? []) as PortalAssignment[], { approved: current.approved, blocked: current.account_blocked === true }))
             redirect('/portals');
     }
     await markAllNotificationsRead(formData);

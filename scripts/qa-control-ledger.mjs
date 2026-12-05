@@ -3,6 +3,8 @@ import {dirname,relative,resolve} from 'node:path'
 import {fileURLToPath} from 'node:url'
 import {filesBelow,parse,root,routePath,sourceFile,ts} from '../modern/tooling/main-source.mjs'
 
+import {isValidControlInteraction} from './qa-control-browser-probe.mjs'
+
 const roles=['anonymous','head_admin','left_hand','right_hand','responsible','staff','administration','promotion','maker']
 const tagKinds={button:'button',Button:'button',a:'link',Link:'link',input:'input',select:'input',textarea:'input',form:'form',summary:'disclosure'}
 const lineAt=(ast,index)=>{const a=ast.getLineAndCharacterOfPosition(index);return [a.line+1,a.character+1]}
@@ -88,12 +90,11 @@ export function buildControlLedger({binding,screens,interactive,actionMatrix}={}
  const actionBound=artifactMatches(actionMatrix,binding,'disposable-loopback-native-handlers-with-signed-users')
  const backendCount=actionBound?new Set((actionMatrix.operations??[]).filter(r=>r.outcome==='positive'&&r.persistenceVerified===true).map(r=>r.id)).size:0
  const clickBound=artifactMatches(interactive,binding,'disposable-loopback-browser-user-controls')
- const validInteractions=new Set(['click','tap','submit','press','fill','select','check','long-press'])
  const validEffects=new Set(['navigation','toggle','validation','persisted','authorization-denied','download','input-value'])
  if(clickBound)for(const row of interactive.rows??[]){
   const route=routeFor(row.path)
   if(!route||!roles.includes(row.role)||!['desktop','mobile'].includes(row.device)||!['nl','fr','en','de'].includes(row.language)||!primitives.has(row.kind))continue
-  if(row.outcome!=='pass'||row.assertionPassed!==true||!validInteractions.has(row.interaction)||!validEffects.has(row.effect))continue
+  if(row.outcome!=='pass'||row.assertionPassed!==true||!isValidControlInteraction(row.kind,row.interaction)||(row.interaction==='long-press'&&row.device!=='mobile')||!validEffects.has(row.effect))continue
   if(row.instance!==undefined&&!/^[a-z][a-z0-9-]{0,47}$/.test(row.instance))continue
   const control=controls.get(row.controlId)
   if(!control||(!route.candidateIds.has(control.id)&&!control.file.startsWith('modern/src/'))||control.kind!==row.kind)continue
