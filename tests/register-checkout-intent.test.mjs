@@ -1,0 +1,116 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import {createRegisterCheckoutHandoff,prepareRegisterCheckout,registerPendingKey} from '../lib/venue/register-checkout-intent.ts'
+
+const id=n=>'f0000000-0000-4000-8000-'+String(n).padStart(12,'0')
+const scope=(station='tokens',workSessionId=id(3))=>({station,eventId:id(1),workplaceId:id(2),workSessionId})
+const order={
+ tokens:{station:'tokens',tariffRevision:2,receivedCents:1000,tiles:[{amountCents:500,quantity:2}]},
+ bar:{station:'bar',receivedHalfUnits:9,receivedHalfPieces:1,tiles:[{tileId:id(8),quantity:3}]},
+ merch:{station:'merch',receivedCents:4500,tiles:[{tileId:id(7),quantity:2},{tileId:id(6),quantity:1}]},
+}
+const ref=(role,session=id(3))=>({...scope(role,session),requestId:id(4)})
+const receipt=(role,session=id(3),receiptId=id(5))=>({...ref(role,session),receiptId})
+const no=()=>Promise.resolve({status:'absent'})
+function fake(){
+ const map=new Map(),held=new Set()
+ const storage={getItem:k=>map.get(k)??null,setItem:(k,v)=>map.set(k,v),removeItem:k=>map.delete(k)}
+ const locks={async request(k,_opts,fn){
+  if(held.has(k))return fn(null)
+  held.add(k)
+  try{return await fn({name:k})}finally{held.delete(k)}
+ }}
+ return {map,storage,locks}
+}
+const handoff=(state,c,transport,extra={})=>createRegisterCheckoutHandoff({actorId:id(9),scope:c,...state,
+ transport,randomId:()=>id(4),timeout:100,...extra})
+
+test('strict intent preserves manual tender and canonical tiles without accepting client totals or other tender types',()=>{
+ assert.deepEqual(prepareRegisterCheckout(scope(),id(4),order.tokens),{...ref('tokens'),...order.tokens})
+ assert.deepEqual(prepareRegisterCheckout(scope('bar'),id(4),order.bar),{...ref('bar'),...order.bar})
+ assert.deepEqual(prepareRegisterCheckout(scope('merch'),id(4),order.merch).tiles,[...order.merch.tiles].reverse())
+ for(const invalid of [{...order.tokens,quantity:10},{...order.tokens,provider:'PayPal'},
+  {...order.tokens,receivedCents:1.02},{...order.tokens,tiles:[order.tokens.tiles[0],order.tokens.tiles[0]]},
+  {...order.tokens,tiles:[{...order.tokens.tiles[0],stockId:id(20)}]}])
+  assert.equal(prepareRegisterCheckout(scope(),id(4),invalid),null)
+ for(const invalid of [{...order.bar,receivedHalfPieces:2},{...order.bar,receivedHalfUnits:9.1},
+  {...order.bar,receivedHalfPieces:10},{...order.bar,receivedCents:1200}])
+  assert.equal(prepareRegisterCheckout(scope('bar'),id(4),invalid),null)
+ assert.equal(prepareRegisterCheckout(scope(),id(4),order.merch),null)
+ assert.equal(prepareRegisterCheckout(scope(),'',order.tokens),null)
+ assert.equal(prepareRegisterCheckout({...scope(),workSessionId:id(3).replace('f','F')},id(4),order.tokens),null)
+})
+
+for(const role of Object.keys(order)){
+ test(role+' lost reply, cross-shift recovery and renewed signed read without replay',async()=>{
+  const state=fake(),calls=[]
+  const sender=handoff(state,scope(role),{
+   checkout:async intent=>{calls.push(['checkout',intent]);throw Error('response lost after server commit')},
+   receipt:no,
+  })
+  assert.equal((await sender.submit(order[role],false)).status,'bad_input')
+  assert.equal(state.map.size,0)
+  assert.equal((await sender.submit(order[role],true)).status,'unverified')
+  assert.equal(calls.length,1)
+  assert.equal(calls[0][1].workSessionId,id(3))
+  const old=scope(role),fresh=scope(role,id(11))
+  assert.equal(registerPendingKey(id(9),old),registerPendingKey(id(9),fresh))
+  assert.notEqual(registerPendingKey(id(12),fresh),registerPendingKey(id(9),fresh))
+  assert.deepEqual(JSON.parse([...state.map.values()][0]),{v:1,reference:ref(role),receiptId:null})
+  const next=handoff(state,fresh,{checkout:async x=>{calls.push(['unexpected',x]);return {status:'absent'}},
+   receipt:async reference=>{calls.push(['receipt',reference]);return {status:'found',receipt:receipt(role)}}})
+  assert.equal((await next.submit(order[role],true)).status,'pending')
+  assert.equal(await next.dismiss(id(55)),false)
+  assert.deepEqual(await next.recover(),{status:'confirmed',receipt:receipt(role)})
+  assert.equal(await next.dismiss(id(5)),true)
+  assert.deepEqual(calls.map(x=>x[0]),['checkout','receipt','receipt','receipt'])
+  assert.deepEqual(calls.slice(1).map(x=>x[1]),[ref(role),ref(role),ref(role)])
+  assert.equal(state.map.size,0)
+  assert.equal((await next.recover()).status,'empty')
+ })
+}
+
+test('absent, wrong shift/cashier scope, or replaced receipt never releases unknown payment',async()=>{
+ const state=fake(),c=scope(),key=registerPendingKey(id(9),c),calls=[]
+ let answer={status:'absent'}
+ const operation=handoff(state,c,{checkout:async()=>{calls.push('post');return answer},
+  receipt:async pinned=>{calls.push(pinned);return answer}})
+ assert.equal((await operation.submit(order.tokens,true)).status,'unverified')
+ assert.equal((await operation.recover()).status,'unverified')
+ assert.equal(await operation.dismiss(id(5)),false)
+ assert.ok(state.map.has(key))
+ for(const wrong of [{...receipt('tokens'),eventId:id(100)},{...receipt('tokens'),requestId:id(100)},
+  receipt('bar'),receipt('tokens',id(100)),{...receipt('tokens'),workplaceId:id(110)},{...receipt('tokens'),receiptId:''}]){
+  answer={status:'found',receipt:wrong}
+  assert.equal((await operation.recover()).status,'unverified')
+ }
+ answer={status:'found',receipt:receipt('tokens')}
+ assert.equal((await operation.recover()).status,'confirmed')
+ answer={status:'found',receipt:receipt('tokens',id(3),id(24))}
+ assert.equal((await operation.recover()).status,'unverified')
+ assert.equal(await operation.dismiss(id(5)),false)
+ assert.equal(calls.filter(x=>x==='post').length,1)
+ const other=handoff(state,c,{checkout:no,receipt:no},{actorId:id(100)})
+ assert.equal((await other.recover()).status,'empty')
+})
+
+test('unavailable storage, missing browser lock and cross-tab attempts yield no extra writes',async()=>{
+ const state=fake(),c=scope(),transport={checkout:async()=>++posts&&{status:'absent'},receipt:no}
+ let posts=0
+ const denied=handoff(state,c,transport,{storage:{...state.storage,setItem(){throw Error('quota')}}})
+ const noLock=handoff(state,c,transport,{locks:undefined})
+ assert.equal((await denied.submit(order.tokens,true)).status,'unavailable')
+ assert.equal((await noLock.submit(order.tokens,true)).status,'unavailable')
+ assert.equal(posts,0)
+ let complete
+ let signal
+ const slow=handoff(state,c,{checkout:(_payload,a)=>new Promise(resolve=>{complete=resolve;signal=a}),receipt:no},{timeout:10})
+ const other=handoff(state,c,transport)
+ const first=slow.submit(order.tokens,true)
+ assert.equal((await other.submit(order.tokens,true)).status,'busy')
+ assert.equal((await first).status,'unverified')
+ assert.equal(signal.aborted,true)
+ complete({status:'found',receipt:receipt('tokens')})
+ assert.equal((await other.submit(order.tokens,true)).status,'pending')
+ assert.equal(posts,0)
+})
