@@ -26,6 +26,7 @@ import {finalAdminDetailsResponse} from '../src/api/native-final-admin-details.t
 const path='/portals/administration/modules/artists/new'
 const action='app/(app)/portals/administration/modules/artists/new/page.tsx#createBooking'
 const detailAction='app/(app)/portals/administration/modules/artists/[id]/page.tsx#updateBooking'
+const overdue='2001-02-02T13:34:12.123456+00:00'
 const agency='635fed14-00f9-4add-ae55-000000000103', revision='2026-12-05T10:00:00.123456+00:00'
 const missing='635fed14-00f9-4add-ae55-000000000101',booking='635fed14-00f9-4add-ae55-000000000102'
 const copy={
@@ -43,7 +44,7 @@ try {
    await ctx.addCookies([{name:'sb-127-auth-token',value:'base64-'+encode(session),url:origin},{name:'uptilldawn-language',value:locale,url:origin},{name:'uptilldawn-language-source',value:'account',url:origin}])
    await ctx.routeWebSocket('**/*',ws=>ws.close())
    let writes=0, dependents=0, temporary=false
-   let bookingRow={id:booking,status:'negotiating',artist_name:'QA booking',internal_notes:null,rider_notes:null,event_id:eventId,agency_contact_id:null,performance_at:null,fee_amount:null,currency:'EUR',follow_up_at:null,updated_at:revision}
+   let bookingRow={id:booking,status:'negotiating',artist_name:'QA booking',internal_notes:null,rider_notes:null,event_id:eventId,agency_contact_id:null,performance_at:null,fee_amount:null,currency:'EUR',follow_up_at:overdue,updated_at:revision}
    const partner={id:agency,name:'QA agency',email:'qa@example.invalid',kind:'supplier'}
    const assignments=[{portal:'administration',role:'administrative_staff',approved:true,revoked_at:null}]
    const rpc=async(key)=>{
@@ -71,6 +72,7 @@ try {
         assert.deepEqual(conditions,{id:booking,status:'negotiating',updated_at:revision,internal_notes:null})
         assert.equal(row.performance_at,'2030-07-12T19:30:00.000Z')
         assert.equal(row.agency_contact_id,agency);assert.equal(row.fee_amount,150.25)
+        assert.ok(!('follow_up_at' in row),'unrelated save must not overwrite an overdue reminder')
         bookingRow={...bookingRow,...row};writes++;return {data:{id:booking},error:null}
        }}}
       }
@@ -140,6 +142,11 @@ try {
    const description=await fee.getAttribute('aria-describedby')
    assert.ok(description)
    assert.match(await page.locator('#'+description).innerText(),/150/)
+   const follow=detail.locator('[name=follow_up_at]')
+   assert.equal(await follow.inputValue(),'2001-02-02T13:34')
+   const followHint=await follow.getAttribute('aria-describedby')
+   assert.ok(followHint)
+   assert.match(await page.locator('#'+followHint).innerText(),/UTC/)
    await detail.locator('[name=agency_contact_id]').selectOption(agency)
    await detail.locator('input[type=datetime-local]').first().fill('2030-07-12T21:30')
    await fee.fill('150.25')
@@ -154,7 +161,9 @@ try {
    assert.equal(await fee.inputValue(),'150.25')
    assert.equal(await detail.locator('[name=agency_contact_id]').inputValue(),agency)
    assert.equal(bookingRow.performance_at,'2030-07-12T19:30:00.000Z')
-   console.log(JSON.stringify({locale,mobile,unavailableAndRetry:true,invalidClockBlocked:true,exactUtcSaved:true,incompleteDraftCompleted:true}))
+   assert.equal(await follow.inputValue(),'2001-02-02T13:34')
+   assert.equal(bookingRow.follow_up_at,overdue)
+   console.log(JSON.stringify({locale,mobile,unavailableAndRetry:true,invalidClockBlocked:true,exactUtcSaved:true,incompleteDraftCompleted:true,overdueReminderPreserved:true}))
   }finally{await ctx.close()}
  }
 }finally{await browser?.close();await new Promise(r=>server.close(r))}

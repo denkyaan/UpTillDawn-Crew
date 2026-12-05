@@ -21,3 +21,17 @@ export function bookingDraftDetails(form:FormData){
     performanceAt===undefined||amount&&!/^\d{1,9}(?:\.\d{1,2})?$/.test(amount)||!bookingPerformanceTime(revision))return undefined
  return {revision,values:{agency_contact_id:agency||null,performance_at:performanceAt,fee_amount:amount?Number(amount):null}}
 }
+
+/** The existing follow-up field displays UTC to the minute. Do not rewrite an unchanged timestamp. */
+export function bookingFollowUpUpdate(raw:FormDataEntryValue|null,current:string|null,now:number,closed:boolean):{follow_up_at?:string|null}|undefined{
+ if(closed)return {follow_up_at:null}
+ if(raw===null)return {}
+ if(typeof raw!=='string')return undefined
+ const value=raw.trim()
+ if(!value)return current?{follow_up_at:null}:{}
+ if(!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(value))return undefined
+ const parsed=bookingPerformanceTime(value+'Z'), existing=current&&bookingPerformanceTime(current)
+ if(!parsed)return undefined
+ if(existing?.slice(0,16)===value)return {}
+ return Date.parse(parsed)<now-60000?undefined:{follow_up_at:parsed}
+}

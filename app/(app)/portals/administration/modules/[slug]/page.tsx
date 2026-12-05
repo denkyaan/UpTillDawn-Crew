@@ -1,3 +1,4 @@
+import {ArtistContractRoster} from "@/components/administration/artist-contract-roster"
 import {eventTasksHref} from '@/lib/event-tasks-workspace'
 import {eventCommandPath,eventManagementPath} from '@/lib/events/event-command-navigation'
 import { AddressAutocomplete } from "@/components/crew/address-autocomplete"
@@ -202,11 +203,6 @@ export default async function AdministrationModulePage({params,searchParams}:{pa
  const counterpartyRows=slug==="sponsors"?await supabase.from("admin_counterparties").select("id,name,kind").order("name",{ascending:true}).limit(100):null
  const movementRows=slug==="logistics"?await supabase.from("inventory_movements").select("*").limit(50):null
  const ticketEventRows=slug==="ticketing"?await supabase.from("events").select("id,name,status,start_at").order("start_at",{ascending:false,nullsFirst:false}).order("id",{ascending:true}).limit(50):null
- const requestedContractEvent=slug==="contracts"&&typeof requestedEvent==="string"?requestedEvent:null
- const contractEventId=requestedContractEvent&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(requestedContractEvent)?requestedContractEvent:null
- const contractQuery=slug==="contracts"?supabase.from("admin_artist_bookings").select("id,artist_name,status,performance_at"):null
- const contractBookingRows=contractQuery&&(!requestedContractEvent||contractEventId)
-  ?await (contractEventId?contractQuery.eq("event_id",contractEventId):contractQuery).order("created_at",{ascending:false}).limit(50):null
  const permitEventRows=slug==="permits"?await supabase.from("events").select("id,name,status,start_at").order("start_at",{ascending:false}).limit(50):null
  const marketingEventRows=slug==="marketing"?await supabase.from("events").select("id,name,status,start_at").order("start_at",{ascending:false}).limit(50):null
  const settingsAssignmentRows=slug==="settings"?await supabase.from("portal_role_assignments").select("id,user_id,approved,revoked_at").eq("portal","administration").order("created_at",{ascending:false}).order("id").limit(50):null
@@ -352,14 +348,10 @@ export default async function AdministrationModulePage({params,searchParams}:{pa
    {settingsAssignmentRows?.error?<p role="alert" className="mt-3 text-sm text-muted-foreground">{({nl:"Roltoewijzingen konden niet worden geladen.",fr:"Impossible de charger les rôles.",en:"Unable to load role assignments.",de:"Rollenzuweisungen konnten nicht geladen werden."} as const)[locale]}</p>:settingsAssignmentRows?.data?.length?<ul className="mt-3 divide-y">{settingsAssignmentRows.data.map(item=><li key={item.id} className="flex flex-wrap justify-between gap-2 py-3 text-sm"><span className="font-medium">{settingsUserNames.get(item.user_id)||item.user_id}</span><span className="text-muted-foreground">{item.revoked_at?({nl:"Ingetrokken",fr:"Révoqué",en:"Revoked",de:"Widerrufen"} as const)[locale]:item.approved?({nl:"Goedgekeurd",fr:"Approuvé",en:"Approved",de:"Genehmigt"} as const)[locale]:({nl:"In afwachting",fr:"En attente",en:"Pending",de:"Ausstehend"} as const)[locale]}</span></li>)}</ul>:<p className="mt-3 text-sm text-muted-foreground">{({nl:"Geen roltoewijzingen gevonden.",fr:"Aucune attribution.",en:"No role assignments found.",de:"Keine Rollenzuweisungen gefunden."} as const)[locale]}</p>}
   </section>}
 
-  {slug==="contracts"&&<section className="rounded-2xl border bg-card p-5">
-   <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
-    <p className="text-sm text-muted-foreground">{({nl:"Beheer je DJ-contracten vanuit het bestaande boekings- en goedkeuringsproces.",fr:"Gérez les contrats DJ dans le processus de réservation et de validation existant.",en:"Manage DJ contracts through the existing booking and approval workflow.",de:"Verwalten Sie DJ-Verträge im bestehenden Buchungs- und Freigabeprozess."} as const)[locale]}</p>
-    <Link prefetch={false} href={"/portals/administration/modules/artists/new?contract=1"+(contractEventId?"&event="+encodeURIComponent(contractEventId):"")} className="inline-flex rounded-xl bg-violet-600 px-4 py-2 text-sm font-bold text-white">{({nl:"Nieuw contract opstellen",fr:"Créer un contrat",en:"Create contract",de:"Vertrag erstellen"} as const)[locale]}</Link>
-   </div>
-   <h2 className="text-lg font-semibold">{({nl:"Artiesten en contractdossiers",fr:"Artistes et dossiers contractuels",en:"Artists and contract cases",de:"Künstler und Vertragsakten"} as const)[locale]}</h2>
-   {(requestedContractEvent&&!contractEventId)||contractBookingRows?.error?<p role="alert" className="mt-3 text-sm text-muted-foreground">{({nl:"Contractdossiers konden niet worden geladen.",fr:"Impossible de charger les dossiers.",en:"Unable to load contract cases.",de:"Vertragsakten konnten nicht geladen werden."} as const)[locale]}</p>:contractBookingRows?.data?.length?<ul className="mt-3 divide-y">{contractBookingRows.data.map(item=><li key={item.id} className="flex flex-wrap items-center justify-between gap-2 py-3 text-sm"><Link prefetch={false} href={`/portals/administration/modules/artists/${item.id}/agreement`} className="font-semibold text-violet-400 hover:underline">{item.artist_name}</Link><span className="text-muted-foreground">{item.status}</span></li>)}</ul>:<p className="mt-3 text-sm text-muted-foreground">{({nl:"Geen contractdossiers gevonden.",fr:"Aucun dossier contractuel.",en:"No contract cases found.",de:"Keine Vertragsakten gefunden."} as const)[locale]}</p>}
-  </section>}
+  {slug==="contracts"&&<ArtistContractRoster db={supabase} locale={locale} requestedEvent={requestedEvent}
+   clearHref="/portals/administration/modules/contracts"
+   createHref={eventId=>"/portals/administration/modules/artists/new?contract=1"+(eventId?"&event="+encodeURIComponent(eventId):"")}
+   agreementHref={bookingId=>`/portals/administration/modules/artists/${bookingId}/agreement`}/>}
   {["logistics","permits","tasks"].includes(slug)&&<OperationalWorkQueue kind={slug as "logistics"|"permits"|"tasks"} locale={locale} events={workQueueEvents?.data??[]} page={listPage(requestedPage,10000)} statusFilter={requestedCaseStatus} caseId={requestedCase}/>}
   {slug==="inventory"&&<InventoryBulkReceipts locale={locale}/>}
   {slug==="inventory"&&<InventoryReceipts locale={locale}/>}

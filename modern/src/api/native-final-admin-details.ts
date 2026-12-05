@@ -1,6 +1,6 @@
 // Final native administrative inline actions — customer/supplier directory,
 // artist bookings, Peppol identity, billing approval, inventory and work queue.
-import {bookingDraftDetails,bookingPerformanceTime} from "../../../lib/administration/booking-performance-time.ts"
+import {bookingDraftDetails,bookingFollowUpUpdate,bookingPerformanceTime} from "../../../lib/administration/booking-performance-time.ts"
 import {administrationDeadline} from "../../../lib/administration/deadline.ts"
 import {normalizeEnterprise,peppolPartyIssues,peppolVatCategories} from "../../../lib/administration/peppol.ts"
 import type {NativeAdminActionDb} from "./native-admin-actions.ts"
@@ -138,16 +138,13 @@ export async function finalAdminDetailsResponse(
    }
    case "updateBooking":{
     const booking=uuid(fd.get("id")),status=str(fd,"status")
-    const rider=str(fd,"rider_notes"),notesInput=str(fd,"internal_notes"),follow=str(fd,"follow_up_at")
-    const date=follow?new Date(follow+"Z"):null
-    if(!["enquiry","negotiating","confirmed","cancelled"].includes(status)||
-     rider.length>5000||notesInput.length>5000||
-     date&&(!Number.isFinite(date.getTime())||date.getTime()<Date.now()-60000))
+    const rider=str(fd,"rider_notes"),notesInput=str(fd,"internal_notes")
+    if(!["enquiry","negotiating","confirmed","cancelled"].includes(status)||rider.length>5000||notesInput.length>5000)
      throw Error("Invalid booking")
     const edit=bookingDraftDetails(fd)
     if(edit===undefined)throw Error("Invalid booking details")
     const {data:old,error}=await client.from("admin_artist_bookings")
-     .select("id,status,internal_notes,agency_contact_id,performance_at,fee_amount,updated_at")
+     .select("id,status,internal_notes,agency_contact_id,performance_at,fee_amount,updated_at,follow_up_at")
      .eq("id",booking).maybeSingle()
     if(error||old?.id!==booking)throw Error("Booking not found")
     const transitions:Record<string,string[]>={enquiry:["enquiry","negotiating","cancelled"],
@@ -156,6 +153,9 @@ export async function finalAdminDetailsResponse(
     if(status!==old.status&&(["confirmed","cancelled"].includes(status)||
       ["confirmed","cancelled"].includes(old.status)))await administrative(client,actor,true)
     if(edit&&(!["enquiry","negotiating"].includes(old.status)||edit.revision!==old.updated_at))throw Error("Concurrent booking change")
+    const closed=["confirmed","cancelled"].includes(status)
+    const followUp=bookingFollowUpUpdate(fd.get("follow_up_at"),old.follow_up_at,Date.now(),closed)
+    if(!followUp)throw Error("Invalid follow-up date")
     const details=edit?.values??old
     const confirming=status==="confirmed"&&old.status!=="confirmed"
     if(confirming&&(!details.agency_contact_id||!details.performance_at||details.fee_amount===null))throw Error("Incomplete booking")
@@ -171,10 +171,11 @@ export async function finalAdminDetailsResponse(
     const notes=[notesInput,...prior].filter(Boolean).join("\n")
     let q=client.from("admin_artist_bookings").update({
      ...edit?.values,status,rider_notes:rider||null,internal_notes:notes||null,
-     follow_up_at:["confirmed","cancelled"].includes(status)?null:date?.toISOString()??null,
+     ...followUp,
      updated_at:new Date().toISOString()
     }).eq("id",booking).eq("status",old.status)
     if(edit)q=q.eq("updated_at",edit.revision)
+    else if("follow_up_at" in followUp&&!closed)q=old.follow_up_at===null?q.is("follow_up_at",null):q.eq("follow_up_at",old.follow_up_at)
     q=old.internal_notes===null?q.is("internal_notes",null):q.eq("internal_notes",old.internal_notes)
     const r=await q.select("id").maybeSingle()
     if(r.error||r.data?.id!==booking)throw Error("Concurrent booking change")

@@ -63,8 +63,9 @@ for(const shape of ['object','array','empty','multiple','wrong']){
 }
 
 const revision='2026-12-05T10:00:00.123456+00:00'
+const overdue='2001-02-02T13:34:12.123456+00:00'
 const selectedAgency='40000000-0000-4000-8000-000000000003'
-for(const scenario of ['complete','confirm','admin-required','agency-unavailable','not-a-supplier','stale','finalized','partial']){
+for(const scenario of ['complete','confirm','admin-required','agency-unavailable','not-a-supplier','stale','finalized','partial','overdue-unchanged','overdue-moved','overdue-cleared','overdue-omitted','overdue-moved-to-future']){
  test('draft booking details: '+scenario, async()=>{
   const methods=[]
   const status=scenario==='finalized'?'confirmed':'negotiating'
@@ -76,7 +77,7 @@ for(const scenario of ['complete','confirm','admin-required','agency-unavailable
     return Response.json(scenario==='agency-unavailable'?[]:{id:selectedAgency,kind:scenario==='not-a-supplier'?'customer':'supplier',email:'qa@example.invalid'})
    }
    assert.equal(uri.searchParams.get('id'),'eq.'+id)
-   if(request.method==='GET')return Response.json({id,status,internal_notes:null,agency_contact_id:null,performance_at:null,fee_amount:null,updated_at:revision})
+   if(request.method==='GET')return Response.json({id,status,internal_notes:null,agency_contact_id:null,performance_at:null,fee_amount:null,updated_at:revision,follow_up_at:scenario.startsWith('overdue-')?overdue:null})
    assert.equal(uri.searchParams.get('updated_at'),'eq.'+revision)
    assert.equal(uri.searchParams.get('status'),'eq.'+status)
    const patch=JSON.parse(request.body)
@@ -84,6 +85,9 @@ for(const scenario of ['complete','confirm','admin-required','agency-unavailable
    assert.equal(patch.performance_at,'2027-07-14T19:30:00.000Z')
    assert.equal(patch.fee_amount,150.25)
    assert.equal(patch.status,scenario==='confirm'?'confirmed':'negotiating')
+   if(['overdue-unchanged','overdue-omitted'].includes(scenario))assert.ok(!('follow_up_at' in patch))
+   if(scenario==='overdue-cleared')assert.equal(patch.follow_up_at,null)
+   if(scenario==='overdue-moved-to-future')assert.equal(patch.follow_up_at,'2090-02-02T13:34:00.000Z')
    return Response.json({id})
   }})
   const admin=scenario==='confirm'
@@ -103,6 +107,10 @@ for(const scenario of ['complete','confirm','admin-required','agency-unavailable
   const input={id,status:['confirm','admin-required','finalized'].includes(scenario)?'confirmed':status,agency_contact_id:selectedAgency,
    performance_at:'2027-07-14T21:30:00+02:00',fee_amount:'150.25',booking_revision:scenario==='stale'?revision.replace('10:00','09:59'):revision}
   if(scenario==='partial')delete input.performance_at
+  if(scenario==='overdue-unchanged')input.follow_up_at='2001-02-02T13:34'
+  if(scenario==='overdue-moved')input.follow_up_at='2001-02-03T13:34'
+  if(scenario==='overdue-cleared')input.follow_up_at=''
+  if(scenario==='overdue-moved-to-future')input.follow_up_at='2090-02-02T13:34'
   const fd=new FormData()
   for(const [key,value] of Object.entries(input))fd.set(key,value)
   const body=new FormData()
@@ -110,11 +118,11 @@ for(const scenario of ['complete','confirm','admin-required','agency-unavailable
   body.set('_args',JSON.stringify(encode([fd],body)))
   const result=await finalAdminDetailsResponse(new Request(MAIN_ORIGIN+'/api/migration/actions',{method:'POST',
    headers:{Origin:MAIN_ORIGIN,'Sec-Fetch-Site':'same-origin'},body}),db,action)
-  const valid=['complete','confirm'].includes(scenario)
+  const valid=['complete','confirm','overdue-unchanged','overdue-cleared','overdue-omitted','overdue-moved-to-future'].includes(scenario)
   assert.equal(result.status===200,valid)
   assert.deepEqual(methods,scenario==='partial'?[]:[
    'admin_artist_bookings:GET',
-   ...['complete','confirm','agency-unavailable','not-a-supplier'].includes(scenario)?['admin_counterparties:GET']:[],
+   ...(valid||['agency-unavailable','not-a-supplier'].includes(scenario))?['admin_counterparties:GET']:[],
    ...valid?['admin_artist_bookings:PATCH']:[]
   ])
   if(valid)assert.deepEqual(await result.json(),{redirect:'/portals/administration/modules/artists/'+id})
