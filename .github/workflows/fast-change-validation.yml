@@ -76,6 +76,7 @@ jobs:
           node scripts/qa-draft-briefing-notices.mjs "$sandbox_dir/node_modules/@electric-sql/pglite/dist/index.js"
           node scripts/qa-available-crew-shift-matrix.mjs "$sandbox_dir/node_modules/@electric-sql/pglite/dist/index.js"
           node scripts/qa-promotion-assignment-scope.mjs "$sandbox_dir/node_modules/@electric-sql/pglite/dist/index.js"
+          node scripts/qa-managed-god-sql-diagnostics.mjs "$sandbox_dir/node_modules/@electric-sql/pglite/dist/index.js"
       - name: Parallel lint, typecheck and unit tests
         shell: bash
         run: |
@@ -592,6 +593,8 @@ jobs:
           npm install --prefix "$sandbox_dir" --no-save --ignore-scripts --no-audit --no-fund @electric-sql/pglite@0.6.1
           node tests/maker-notification-browser.mjs "$sandbox_dir/node_modules/@electric-sql/pglite/dist/index.js"
           node tests/god-mode-github-controls-browser.mjs
+          node tests/god-mode-production-baseline-browser.mjs
+          node tests/god-mode-managed-sql-browser.mjs
           node tests/driver-trip-recovery-browser.mjs
           node tests/paper-bar-register-browser.mjs
           node scripts/qa-role-automation-check-health.mjs "$sandbox_dir/node_modules/@electric-sql/pglite/dist/index.js"

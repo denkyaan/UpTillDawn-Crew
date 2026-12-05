@@ -4,9 +4,9 @@ import {generateKeyPairSync} from 'node:crypto'
 import {resolve} from 'node:path'
 import {build} from 'esbuild'
 
-test('Next source path uses managed read-only auth, and an existing source POST cannot use it to write',async()=>{
+test('Next Maker source and SQL metadata use local read-only access without extending writes',async()=>{
  const {outputFiles}=await build({
-  stdin:{contents:"export {GET,POST} from './app/api/god/source/route'",sourcefile:'maker-next-test.ts',resolveDir:process.cwd()},
+  stdin:{contents:"export {GET,POST} from './app/api/god/source/route';export {GET as SQL} from './app/api/god/sql/route'",sourcefile:'maker-next-test.ts',resolveDir:process.cwd()},
   bundle:true,platform:'node',format:'esm',write:false,
   plugins:[{name:'mock-signed-edges',setup(builder){
    const mocks=new Map([
@@ -19,7 +19,7 @@ test('Next source path uses managed read-only auth, and an existing source POST 
    builder.onResolve({filter:/^@\//},async args=>builder.resolve(resolve(process.cwd(),args.path.slice(2)),{kind:args.kind,resolveDir:process.cwd()}))
   }}],
  })
- const {GET,POST}=await import('data:text/javascript;base64,'+Buffer.from(outputFiles[0].contents).toString('base64'))
+ const {GET,POST,SQL}=await import('data:text/javascript;base64,'+Buffer.from(outputFiles[0].contents).toString('base64'))
  const original=globalThis.fetch
  const previousUrl=process.env.NEXT_PUBLIC_SUPABASE_URL
  const sha='a'.repeat(40)
@@ -31,6 +31,10 @@ test('Next source path uses managed read-only auth, and an existing source POST 
  globalThis.__makerRpc=async(name,body)=>{
   names.push(name)
   assert.equal(body.p_token,'good-cookie')
+  if(name==='upt_god_sql_diagnostics'){
+   assert.equal(body.p_check,'connection')
+   return {data:{ok:true,mode:'managed-diagnostics',readOnly:true,neverReturn:'secret'},error:null}
+  }
   return {data:name==='upt_god_session_valid',error:null}
  }
  globalThis.fetch=async (url,options)=>{
@@ -70,6 +74,17 @@ test('Next source path uses managed read-only auth, and an existing source POST 
   assert.deepEqual(requests,[])
   assert.ok(names.includes('upt_god_session_valid'))
   assert.ok(names.includes('upt_god_repository_secret'))
+  const sql=suffix=>new Request('https://crew.uptilldawn.workers.dev/api/god/sql'+suffix)
+  names.length=0
+  assert.equal((await SQL(sql('?diagnostic=connection&environment=main'))).status,403)
+  assert.equal((await SQL(sql('?diagnostic=malformed&environment=production'))).status,400)
+  assert.deepEqual(names,['upt_god_session_valid','upt_god_session_valid'])
+  const diagnostics=await SQL(sql('?diagnostic=connection&environment=production'))
+  assert.equal(diagnostics.status,200)
+  assert.deepEqual(await diagnostics.json(),{environment:'production',diagnostic:{ok:true,mode:'managed-diagnostics',readOnly:true}})
+  assert.equal(names.at(-1),'upt_god_sql_diagnostics')
+  assert.ok(!names.includes('upt_god_database_secret'))
+  assert.deepEqual(requests,[])
  }finally{
   globalThis.fetch=original
   delete globalThis.__makerBindings

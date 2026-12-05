@@ -8,13 +8,14 @@ const qa="https://npbjrtiolqperdgljnhi.supabase.co"
 const cookie="uptilldawn-god-session=test-god-session"
 const sha="a".repeat(40)
 const req=(route,headers={})=>new Request(origin+route,{headers})
-function fixture({session=true,repoSecret=null,repoError=null,dbSecret=null}={}){
+function fixture({session=true,repoSecret=null,repoError=null,dbSecret=null,diagnostic=null}={}){
  const calls=[]
  const db={rpc:async(name,args)=>{
   calls.push([name,args])
   if(name==="upt_god_session_valid")return {data:session,error:null}
   if(name==="upt_god_repository_secret")return {data:repoSecret,error:repoError}
   if(name==="upt_god_database_secret")return {data:dbSecret,error:null}
+  if(name==="upt_god_sql_diagnostics")return {data:diagnostic,error:null}
   throw Error("Unexpected Maker RPC: "+name)
  }}
  return {db,calls}
@@ -304,4 +305,22 @@ test("signed Maker reads share one scoped installation; unsupported actions do n
   assert.equal(reads,8)
   assert.equal(mints,1)
  }finally{globalThis.fetch=original}
+})
+
+test("signed SQL diagnostics are bound to project and allow-list; never read a management key",async()=>{
+ const sql="/api/god/sql?"
+ const trusted={ok:true,mode:"managed-diagnostics",readOnly:true,secret:"must not be serialized"}
+ const actor=fixture({diagnostic:trusted})
+ const scopes=["diagnostic=query&environment=main","diagnostic=connection&environment=main&query=foo",
+  "diagnostic=connection&diagnostic=schema&environment=main","diagnostic=connection&environment=main&environment=main"]
+ for(const invalid of scopes)assert.equal((await call(actor,sql+invalid)).status,400)
+ assert.equal((await call(actor,sql+"diagnostic=connection&environment=production")).status,403)
+ assert.equal((await call(fixture({session:false,diagnostic:trusted}),sql+"diagnostic=connection&environment=main")).status,401)
+ assert.ok(actor.calls.every(([name])=>name==="upt_god_session_valid"))
+ const response=await call(actor,sql+"diagnostic=connection&environment=main")
+ assert.equal(response.status,200)
+ assert.deepEqual(await response.json(),{environment:"main",diagnostic:{ok:true,mode:"managed-diagnostics",readOnly:true}})
+ assert.equal(response.headers.get("cache-control"),"no-store")
+ assert.deepEqual(actor.calls.at(-1),["upt_god_sql_diagnostics",{p_token:"test-god-session",p_check:"connection"}])
+ assert.equal((await call(fixture({diagnostic:{...trusted,readOnly:false}}),sql+"diagnostic=connection&environment=main")).status,503)
 })

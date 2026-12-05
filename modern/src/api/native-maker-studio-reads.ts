@@ -1,3 +1,4 @@
+import {godSqlDiagnosticRequest,godSqlDiagnosticResult} from '../../../lib/god-managed-sql.ts'
 import {godRepositoryReadCredential,managedGodGitHubSetup,type ManagedGodGitHubBindings} from '../../../lib/god-managed-github-read.ts'
 import {ManagedGodGitHubError} from '../../../lib/god-github-installation.ts'
 // Original read-only Maker Studio endpoints without an expensive Next/SSR hop.
@@ -170,7 +171,16 @@ async function sourceRead(db:Db,token:string,request:Request,env:Env){
  }
  throw new StudioError("Onbekende actie.")
 }
-async function sqlRead(db:Db,token:string){
+async function sqlRead(db:Db,token:string,request:Request){
+ const selection=godSqlDiagnosticRequest(new URL(request.url).searchParams,"main")
+ if(selection.kind==="invalid")throw new StudioError("Ongeldige databasecontrole.",400)
+ if(selection.kind==="other-environment")throw new StudioError("Meld aan in de gekozen omgeving.",403)
+ if(selection.kind==="diagnostic"){
+  const {data,error}=await db.rpc("upt_god_sql_diagnostics",{p_token:token,p_check:selection.check})
+  const diagnostic=error?null:godSqlDiagnosticResult(data,selection.check)
+  if(!diagnostic)throw new StudioError("Databasecontrole tijdelijk niet beschikbaar.",503)
+  return reply({environment:"main",diagnostic:{...diagnostic,mode:"managed-diagnostics",readOnly:true}})
+ }
  const {data,error}=await db.rpc("upt_god_database_secret",{p_token:token})
  if(error)throw new StudioError("Databasekoppeling niet beschikbaar.",503)
  // Same original read DTO, no query execution and no private value in response.
@@ -181,7 +191,7 @@ export async function nativeMakerStudioReadResponse(
 ):Promise<Response>{
  try{
   const token=await godToken(db,request,cookies,env)
-  return path==="/api/god/sql"?await sqlRead(db,token):
+  return path==="/api/god/sql"?await sqlRead(db,token,request):
    path==="/api/god/overview"?await nativeMakerOverviewResponse(db,token,request,env):
    await sourceRead(db,token,request,env)
  }catch(error){

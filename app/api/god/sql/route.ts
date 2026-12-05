@@ -1,3 +1,4 @@
+import {godSqlDiagnosticRequest,godSqlDiagnosticResult} from '@/lib/god-managed-sql'
 import {z} from 'zod'
 import {authorizeStudio,studioBody,studioFailure,studioResponse,StudioError} from '@/lib/god-studio-server'
 import {GOD_ENVIRONMENTS,requiredGodEnvironment} from '@/lib/god-mode-environments'
@@ -20,6 +21,15 @@ export async function GET(request:Request){
  try{
   const project=requiredGodEnvironment(process.env.NEXT_PUBLIC_SUPABASE_URL)
   const {client,token}=await authorizeStudio(request)
+  const selection=godSqlDiagnosticRequest(new URL(request.url).searchParams,project.id)
+  if(selection.kind==='invalid')throw new StudioError('Ongeldige databasecontrole.',400)
+  if(selection.kind==='other-environment')throw new StudioError('Meld aan in de gekozen omgeving.',403)
+  if(selection.kind==='diagnostic'){
+   const {data,error}=await client.rpc('upt_god_sql_diagnostics',{p_token:token,p_check:selection.check})
+   const diagnostic=error?null:godSqlDiagnosticResult(data,selection.check)
+   if(!diagnostic)throw new StudioError('Databasecontrole tijdelijk niet beschikbaar.',503)
+   return studioResponse({environment:project.id,diagnostic:{...diagnostic,mode:'managed-diagnostics',readOnly:true}})
+  }
   const {data,error}=await client.rpc('upt_god_database_secret',{p_token:token})
   if(error)throw new StudioError('Databasekoppeling niet beschikbaar.',503)
   return studioResponse({connected:Boolean(data),environment:project.id,environments:['main','production']})

@@ -7330,6 +7330,7 @@ export type Database = {
         Returns: undefined
       }
       upt_god_database_secret: { Args: { p_token: string }; Returns: string }
+      upt_god_sql_diagnostics: { Args: { p_token: string; p_check: string }; Returns: Json }
       upt_god_error_report_mark_working: {
         Args: { p_report: string; p_token: string }
         Returns: undefined

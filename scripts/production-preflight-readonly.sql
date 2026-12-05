@@ -28,7 +28,8 @@ WITH release_migrations(version,name) AS (
     ('20261204214500','admin_paper_token_tariffs'),
     ('20261205084500','record_role_watcher_successful_checks'),
     ('20261205122900','event_onboarding_current_briefings'),
-    ('20261205131000','distinguish_new_promotion_task_assignments')
+    ('20261205131000','distinguish_new_promotion_task_assignments'),
+    ('20261205140000','owner_bound_god_sql_diagnostics')
 ), installed_release_migrations(version) AS (
   SELECT required.version
   FROM release_migrations required
@@ -431,9 +432,19 @@ WITH release_migrations(version,name) AS (
       LEFT JOIN pg_proc p ON p.oid=required.oid
     ),false)
   UNION ALL
+  SELECT 'maker_sql_diagnostics_are_owner_bound', true,
+    EXISTS (SELECT 1 FROM installed_release_migrations WHERE version='20261205140000')
+    AND coalesce((
+      SELECT p.prosecdef AND p.provolatile='s' AND p.proconfig @> ARRAY['search_path=pg_catalog']::text[]
+        AND has_function_privilege('authenticated',p.oid,'EXECUTE')
+        AND NOT has_function_privilege('anon',p.oid,'EXECUTE')
+        AND position('upt_private.god_session_valid' in p.prosrc)>0
+      FROM pg_proc p WHERE p.oid=to_regprocedure('public.upt_god_sql_diagnostics(text,text)')
+    ),false)
+  UNION ALL
   SELECT 'main_tip_migration_in_history', false,
     EXISTS(SELECT 1 FROM installed_release_migrations
-      WHERE version='20261205131000')
+      WHERE version='20261205140000')
 )
 SELECT name,required,passed,
   CASE WHEN passed THEN 'PASS'

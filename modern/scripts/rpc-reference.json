@@ -93,6 +93,7 @@
     "upt_god_database_connect",
     "upt_god_database_disconnect",
     "upt_god_database_secret",
+    "upt_god_sql_diagnostics",
     "upt_god_error_report_mark_working",
     "upt_god_error_report_resolve",
     "upt_god_error_reports",
