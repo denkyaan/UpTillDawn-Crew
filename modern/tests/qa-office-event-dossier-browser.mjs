@@ -3,6 +3,7 @@ import {createServer} from 'node:http'
 import {readFile} from 'node:fs/promises'
 import {join,resolve} from 'node:path'
 import {chromium} from 'playwright'
+import {decode} from '../../lib/migration/wire.ts'
 
 const port=55413, origin='http://127.0.0.1:'+port, database='http://127.0.0.1:54321'
 assert.equal(process.env.BOT_SUPABASE_URL,database,'DISPOSABLE_CI_DATABASE_REQUIRED')
@@ -33,28 +34,47 @@ try{
   en:['Administration temporarily unavailable','Try again','Post-event report','Unavailable'],
   de:['Verwaltung vorübergehend nicht verfügbar','Erneut versuchen','Veranstaltungsbericht','Nicht verfügbar'],
  }
+ const closeText={
+  nl:['Geforceerd afsluiten','Reden voor geforceerd afsluiten','Evenement afsluiten','Status opnieuw laden'],
+  fr:['Forcer la clôture','Motif de la clôture forcée','Clôturer l’événement','Recharger le statut'],
+  en:['Force closure','Reason for forced closure','Close event','Reload event status'],
+  de:['Abschluss erzwingen','Grund für den erzwungenen Abschluss','Veranstaltung abschließen','Status neu laden'],
+ }
  for(const [locale,[temporary,retry,reportTitle,unknown]] of Object.entries(labels))for(const mobile of [false,true]){
   const ctx=await browser.newContext({locale,serviceWorkers:'block',viewport:{width:mobile?390:1280,height:844},isMobile:mobile,hasTouch:mobile})
   try{
    await ctx.addCookies([{name:'sb-127-auth-token',value:'base64-'+encode(session),url:origin},{name:'uptilldawn-language',value:locale,url:origin},{name:'uptilldawn-language-source',value:'account',url:origin}])
    await ctx.routeWebSocket('**/*',ws=>ws.close())
-   let stage='snapshot-down',writes=0,reportReads=new Set()
+   let stage='snapshot-down',writes=0,closeRequests=0,reportReads=new Set()
    const headers={'access-control-allow-origin':origin,'access-control-allow-headers':'*','access-control-allow-methods':'GET,POST,HEAD,OPTIONS'}
    await ctx.route('**/*',async r=>{
     const loc=new URL(r.request().url()), method=r.request().method(), key=loc.pathname.split('/').at(-1)
     if(loc.origin===origin&&!loc.pathname.startsWith('/api'))return r.continue()
+    if(method==='POST'&&loc.pathname==='/api/migration/actions'&&r.request().headers()['x-uptilldawn-action-hint']==='lib/actions/events.ts#closeEvent'){
+     closeRequests++
+     const body=await new Response(r.request().postDataBuffer(),{headers:{'content-type':r.request().headers()['content-type']}}).formData()
+     assert.equal(body.get('_id'),'lib/actions/events.ts#closeEvent')
+     const [fields]=decode(JSON.parse(body.get('_args')),body)
+     assert.equal(fields.get('event_id'),eventId)
+     assert.equal(fields.get('force'),'on')
+     assert.equal(fields.get('reason'),'Fictieve sluitreden')
+     if(stage==='close-rejected')return r.fulfill({status:422,json:{error:'PRIVATE fixture value must not be shown'}})
+     assert.equal(stage,'close-success')
+     stage='verified-empty'
+     return r.fulfill({status:200,json:{value:['undefined'],refresh:true}})
+    }
     if(method==='POST'&&(loc.pathname==='/api/migration/actions'||key==='upt_admin_event_lifecycle_set'))writes++
     if(loc.origin!==database)return r.fulfill({status:404,json:{}})
     if(method==='OPTIONS')return r.fulfill({status:204,headers})
     if(key==='upt_event_command_snapshot'){
-     if(stage==='snapshot-down')return r.fulfill({status:503,json:{code:'PGRST000',message:'fixture snapshot interrupted'},headers})
+     if(stage==='snapshot-down')return r.fulfill({status:503,json:{code:'PGRST000',message:'fixture snapshot interrupted'},headers:{...headers,'retry-after':'0','access-control-expose-headers':'Retry-After'}})
      if(stage==='denied')return r.fulfill({status:403,json:{code:'42501',message:'fixture denied'},headers})
-     return r.fulfill({status:200,json:snapshot,headers})
+     return r.fulfill({status:200,json:stage.startsWith('close-')?{...snapshot,event:{...record,status:'end',ended:true}}:snapshot,headers})
     }
     const reportSource=['shifts','work_sessions','incidents'].includes(key)&&loc.searchParams.get('event_id')==='eq.'+eventId
     if(reportSource){
      reportReads.add(key)
-     if(stage==='report-down')return r.fulfill({status:503,json:{code:'PGRST000',message:'fixture report interrupted'},headers})
+     if(stage==='report-down')return r.fulfill({status:503,json:{code:'PGRST000',message:'fixture report interrupted'},headers:{...headers,'retry-after':'0','access-control-expose-headers':'Retry-After'}})
      const responseHeaders={...headers,'access-control-expose-headers':'content-range','content-range':stage==='truncated'&&key==='work_sessions'?'0-0/2':stage==='truncated'&&key==='incidents'?'0-3/4':'*/0'}
      if(method==='HEAD')return r.fulfill({status:200,headers:responseHeaders})
      const json=stage==='truncated'&&key==='work_sessions'?[{user_id:actorId,started_at:record.startAt,ended_at:record.endAt}]:[]
@@ -95,13 +115,54 @@ try{
    await panel.getByRole('heading',{name:reportTitle,exact:true}).waitFor()
    assert.equal(await panel.getByRole('status').count(),0)
    assert.deepEqual((await panel.locator('b').allTextContents()).slice(0,4).map(v=>v.match(/\d+/g)),[['0'],['0'],['0','0'],['0']])
+   const closePanel=page.locator('[data-event-close]')
+   assert.equal(await closePanel.count(),0,'already closed events cannot be closed again')
+   assert.equal(await page.locator('dialog form input[name="event_id"][value="'+eventId+'"]').count(),1)
+   const [forceText,reasonText,submitText,checkText]=closeText[locale]
+   const tap=target=>mobile?target.tap():target.click()
+   stage='close-rejected'
+   await page.reload()
+   await closePanel.waitFor()
+   const force=closePanel.getByRole('checkbox',{name:forceText,exact:true})
+   const reason=closePanel.getByRole('textbox',{name:reasonText,exact:true})
+   const submit=closePanel.getByRole('button',{name:submitText,exact:true})
+   assert.equal(await reason.count(),0)
+   await tap(force)
+   await reason.waitFor()
+   const helpId=await reason.getAttribute('aria-describedby')
+   assert.ok(helpId)
+   assert.ok((await closePanel.locator('[id='+JSON.stringify(helpId)+']').textContent()).includes('5'))
+   assert.equal(await submit.isEnabled(),false)
+   await reason.fill('    x   ')
+   assert.equal(await submit.isEnabled(),false)
+   assert.equal(closeRequests,0)
+   await reason.fill('Fictieve sluitreden')
+   await tap(submit)
+   const alert=closePanel.getByRole('alert')
+   await alert.waitFor()
+   assert.doesNotMatch(await alert.textContent(),/PRIVATE/)
+   assert.equal(await reason.inputValue(),'Fictieve sluitreden')
+   assert.equal(await submit.isEnabled(),false,'ambiguous response cannot be resubmitted without rechecking status')
+   assert.equal(page.url(),path)
+   assert.equal(closeRequests,1)
+   stage='close-success'
+   await tap(closePanel.getByRole('button',{name:checkText,exact:true}))
+   await closePanel.waitFor()
+   assert.equal(closeRequests,1,'status reload only reads')
+   await tap(force)
+   await reason.fill('Fictieve sluitreden')
+   await tap(submit)
+   await panel.waitFor()
+   assert.equal(await closePanel.count(),0)
+   assert.equal(closeRequests,2)
+   assert.equal(page.url(),path)
    stage='denied'
    reportReads.clear()
    await page.reload()
    await page.waitForURL(origin+'/portals/administration/modules/events')
    assert.equal(reportReads.size,0,'confirmed denial must not start end-report reads')
    assert.equal(writes,0)
-   console.log('PASS Office exact dossier retry, denied guard, unknown vs zero end report',locale,mobile?'mobile':'desktop')
+   console.log('PASS Office dossier retry, report unknown vs zero, manual close and clean recovery',locale,mobile?'mobile':'desktop')
   }finally{await ctx.close()}
  }
 }finally{await browser?.close();await new Promise(r=>server.close(r))}

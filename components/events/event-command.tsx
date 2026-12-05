@@ -2,7 +2,7 @@ import Link from 'next/link'
 import {redirect} from 'next/navigation'
 import {getCurrentUser} from '@/lib/actions/auth'
 import {createClient} from '@/lib/supabase/crew-server'
-import {closeEvent} from '@/lib/actions/events'
+import {CloseEventForm} from '@/components/events/close-event-form'
 import {ArchiveEventButton} from '@/components/events/archive-event-button'
 import {PlatformAiAssistant} from '@/components/admin/platform-ai-assistant'
 import {EventLifecyclePanel} from '@/components/events/event-lifecycle-panel'
@@ -201,15 +201,7 @@ export async function EventCommand({params,workspace='crew'}:{params:Promise<{id
    </div>
   </section>}
 
-  {isAdmin&&!archived&&<section className="space-y-3 rounded-2xl border border-amber-500/30 p-5">
-   <div><h2 className="text-xl font-black">Post-event afsluiting</h2><p className="text-sm text-muted-foreground">Sluit pas af wanneer werkuren, sluitchecklists, incidenten en inventory-afwijkingen verwerkt zijn.</p></div>
-   <form action={closeEvent} className="grid gap-2 md:grid-cols-[auto_1fr_auto]">
-    <input type="hidden" name="event_id" value={id}/>
-    <label className="flex items-center gap-2 rounded-xl border px-3"><input type="checkbox" name="force"/> Geforceerd afsluiten</label>
-    <input name="reason" maxLength={1000} placeholder="Reden alleen nodig bij geforceerd afsluiten" className="rounded-xl border bg-background p-3"/>
-    <button className="rounded-xl bg-violet-600 px-4 py-3 font-bold text-white">EVENT AFSLUITEN</button>
-   </form>
-   {snapshot.event.status==='closed'&&<ArchiveEventButton eventId={id} eventName={snapshot.event.name} eventStatus={snapshot.event.status}/>}
-  </section>}
+  {isAdmin&&!closed&&<CloseEventForm key={id} eventId={id} locale={locale}/>}
+  {isAdmin&&snapshot.event.status==='closed'&&<ArchiveEventButton eventId={id} eventName={snapshot.event.name} eventStatus={snapshot.event.status}/>}
  </main>
 }

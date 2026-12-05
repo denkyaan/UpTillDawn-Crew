@@ -43,7 +43,7 @@ test('final acceptance covers tasks inventory guestlist sales incidents and real
 
 test('final acceptance covers post-event closure archive and retained operational controls',async()=>{
   const [command,actions,archive]=await Promise.all([read('components/events/event-command.tsx'),read('lib/actions/events.ts'),read('components/events/archive-center.tsx')])
-  assert.match(command,/Post-event afsluiting/)
+  assert.match(command,/isAdmin&&!closed&&<CloseEventForm/)
   assert.match(actions,/upt_close_event/)
   assert.match(actions,/upt_archive_event/)
   assert.match(archive,/archive/i)

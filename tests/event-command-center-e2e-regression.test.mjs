@@ -19,7 +19,7 @@ test('event lifecycle command center connects templates readiness operations and
   for(const requirement of ['Verantwoordelijken','Bezetting','Briefing','Openingschecklists','Inventory','Incidenten']){
     assert.ok(command.includes(requirement),requirement)
   }
-  assert.match(command,/Post-event afsluiting/)
+  assert.match(command,/isAdmin&&!closed&&<CloseEventForm/)
   assert.match(actions,/upt_close_event/)
   assert.match(actions,/upt_archive_event/)
   assert.match(migration,/readiness/)
