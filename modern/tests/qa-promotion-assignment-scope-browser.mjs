@@ -1,0 +1,87 @@
+import assert from 'node:assert/strict'
+import {createServer} from 'node:http'
+import {readFile} from 'node:fs/promises'
+import {join,resolve} from 'node:path'
+import {chromium} from 'playwright'
+
+const port=55435, origin='http://127.0.0.1:'+port, database='http://127.0.0.1:54321'
+assert.equal(process.env.BOT_SUPABASE_URL,database,'DISPOSABLE_CI_DATABASE_REQUIRED')
+const root=resolve(process.env.QA_OFFICE_STATIC_ROOT||new URL('../dist',import.meta.url).pathname)
+
+const actorId='8bf9ce34-a2c7-4a1f-bfff-76b309e31be4', eventId='77aa86bc-306a-4f69-be21-2fcff741642d'
+const actor={id:actorId,email:'office@example.invalid',aud:'authenticated',role:'authenticated',app_metadata:{},user_metadata:{},identities:[],created_at:'2026-01-01T00:00:00Z'}
+const profile={id:actorId,role:'staff',effective_role:'staff',approved:true,account_blocked:false,is_owner:false,full_name:'Fictieve medewerker',email:actor.email,verified_email:actor.email}
+const encode=o=>Buffer.from(JSON.stringify(o)).toString('base64url')
+const expires_at=Math.floor(Date.now()/1000)+3600
+const session={access_token:encode({alg:'HS256'})+'.'+encode({sub:actorId,exp:expires_at,role:'authenticated',aal:'aal1'})+'.fixture',token_type:'bearer',refresh_token:'fixture-refresh',expires_at,expires_in:3600,user:actor}
+const server=createServer(async(req,res)=>{
+ const {pathname}=new URL(req.url,origin)
+ const asset=pathname.startsWith('/assets/')||pathname.includes('.')?pathname:'/index.html'
+ const types={js:'application/javascript',css:'text/css',html:'text/html',json:'application/json'}
+ try{res.setHeader('content-type',types[asset.split('.').at(-1)]||'application/octet-stream');res.end(await readFile(join(root,asset)))}
+ catch{res.statusCode=404;res.end()}
+})
+await new Promise(r=>server.listen(port,'127.0.0.1',r))
+const copies={
+ nl:['Promotietaken','Oudere evenementopdracht: type nog niet bevestigd','Oudere open opdrachten zonder bevestigd type','Openstaande opdrachten'],
+ fr:['Tâches promotionnelles','Ancienne mission événementielle : type non confirmé','Anciennes missions ouvertes sans type confirmé','Missions en cours'],
+ en:['Promotion tasks','Earlier event assignment: type not confirmed','Earlier open assignments with an unconfirmed type','Open assignments'],
+ de:['Promotionaufgaben','Älterer Veranstaltungsauftrag: Typ nicht bestätigt','Ältere offene Aufträge ohne bestätigten Typ','Offene Aufgaben'],
+}
+const path=origin+'/portals/promotion/tasks', home=origin+'/portals/promotion'
+const fixtures=[
+ {id:'72bc7c55-3b08-49dc-bcf2-bcceaa4c80d8',portal_scope:'promotion',status:'NOT STARTED',title:'QA confirmed event promo',event:eventId},
+ {id:'82bc7c55-3b08-49dc-bcf2-bcceaa4c80d8',portal_scope:'event_operations',status:'NOT STARTED',title:'QA crew task',event:eventId},
+ {id:'92bc7c55-3b08-49dc-bcf2-bcceaa4c80d8',portal_scope:null,status:'IN PROGRESS',title:'QA older event work',event:eventId},
+ {id:'a2bc7c55-3b08-49dc-bcf2-bcceaa4c80d8',portal_scope:null,status:'IN PROGRESS',title:'QA known general promo',event:null},
+].map(x=>({...x,confirmed_at:null,created_at:'2026-01-01T10:00:00Z',tasks:{id:x.id,title:x.title,description:'',event_id:x.event,updated_at:'2026-01-01T10:00:00Z',promotion_only:x.event===null}}))
+let browser
+try{
+ browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||undefined,args:['--no-sandbox']})
+ for(const [locale,words] of Object.entries(copies))for(const mobile of [false,true]){
+  const ctx=await browser.newContext({locale,serviceWorkers:'block',viewport:{width:mobile?390:1280,height:844},isMobile:mobile,hasTouch:mobile})
+  try{
+   await ctx.addCookies([{name:'sb-127-auth-token',value:'base64-'+encode(session),url:origin},{name:'uptilldawn-language',value:locale,url:origin},{name:'uptilldawn-language-source',value:'account',url:origin}])
+   await ctx.routeWebSocket('**/*',ws=>ws.close())
+   let summary=0,lists=0,writes=0
+   await ctx.route('**/*',async r=>{
+    const loc=new URL(r.request().url()), method=r.request().method(), key=loc.pathname.split('/').at(-1)
+    if(loc.origin===origin&&!loc.pathname.startsWith('/api'))return r.continue()
+    if(loc.origin!==database)return r.fulfill({status:404,json:{}})
+    const headers={'access-control-allow-origin':origin,'access-control-allow-headers':'*','access-control-allow-methods':'GET,POST,HEAD,OPTIONS'}
+    if(method==='OPTIONS')return r.fulfill({status:204,headers})
+    if(key==='task_assignments'){
+     assert.equal(method,'GET');assert.equal(loc.searchParams.get('user_id'),'eq.'+actorId)
+     assert.equal(loc.searchParams.get('or'),'(portal_scope.is.null,portal_scope.eq.promotion)')
+     assert.match(loc.searchParams.get('select'),/tasks!inner/)
+     lists++
+    }
+    if(key==='upt_my_promotion_assignment_summary')summary++
+    if(key==='upt_start_promotion_task'||key==='upt_submit_promotion_evidence')writes++
+    let json=key==='upt_current_session_context'?[profile]:loc.pathname==='/auth/v1/user'?actor:
+     key==='upt_is_admin'?false:key==='upt_promotion_is_blocked'?false:
+     key==='upt_my_portal_assignments'?[{portal:'promotion',role:'promoter',approved:true,revoked_at:null},{portal:'administration',role:'administrative_staff',approved:true,revoked_at:null}]:
+     key==='upt_chat_unread_total'||key==='upt_notification_badge_count'?0:
+     key==='upt_my_promotion_assignment_summary'?[{not_started:1,in_progress:1,unclassified:1}]:
+     key==='task_assignments'?fixtures.filter(x=>x.portal_scope!=='event_operations'):[]
+    if((r.request().headers().accept||'').includes('application/vnd.pgrst.object')&&Array.isArray(json))json=json[0]??null
+    return r.fulfill({status:200,json,headers})
+   })
+   const page=await ctx.newPage();page.setDefaultTimeout(7500)
+   await page.goto(home,{waitUntil:'domcontentloaded'})
+   await page.getByText(words[2]+': 1',{exact:true}).waitFor()
+   const count=page.getByRole('region',{name:words[3],exact:true})
+   assert.equal(await count.getByText('2',{exact:true}).count(),1)
+   await page.locator('a[href="/portals/promotion/tasks"]').last().click()
+   await page.waitForURL(path)
+   await page.getByRole('heading',{name:words[0],exact:true}).waitFor()
+   for(const name of ['QA confirmed event promo','QA older event work','QA known general promo'])await page.getByRole('heading',{name,exact:true}).waitFor()
+   assert.equal(await page.getByRole('heading',{name:'QA crew task',exact:true}).count(),0)
+   assert.equal(await page.getByText(words[1],{exact:true}).count(),1)
+   assert.equal(await page.locator('form input[name=assignment_id]').count(),3)
+   assert.ok(summary>0&&lists>0)
+   assert.equal(writes,0)
+   console.log(JSON.stringify({locale,mobile,scopedList:true,knownGeneral:true,legacyClearlySeparate:true,countsExcludeCrew:true}))
+  }finally{await ctx.close()}
+ }
+}finally{await browser?.close();await new Promise(r=>server.close(r))}

@@ -5,8 +5,8 @@ import {readFileSync} from "node:fs"
 const file=p=>readFileSync(p,"utf8")
 const metadata=JSON.parse(file("modern/scripts/rpc-reference.json"))
 test("all candidate RPCs are review-allowlisted without live credentials",()=>{
- assert.equal(metadata.requiredPublicRpcNames.length,185)
- assert.equal(new Set(metadata.requiredPublicRpcNames).size,185)
+ assert.equal(metadata.requiredPublicRpcNames.length,187)
+ assert.equal(new Set(metadata.requiredPublicRpcNames).size,187)
  assert.ok(metadata.requiredPublicRpcNames.includes('upt_update_inventory_asset_form'))
  for(const rpc of ['upt_admin_pending_profiles','upt_admin_profiles'])
   assert.ok(metadata.requiredPublicRpcNames.includes(rpc),'Existing Admin-only personnel read must be explicitly reviewed: '+rpc)
@@ -40,7 +40,7 @@ test("all candidate RPCs are review-allowlisted without live credentials",()=>{
   'upt_duplicate_event','upt_archive_event','upt_create_operational_checklist',
   'upt_sync_workplace_catalog_to_event'])
   assert.ok(metadata.requiredPublicRpcNames.includes(name),'Catalog/event SQL procedure not audited: '+name)
- for(const name of ['upt_admin_create_promotion_task','upt_admin_assign_promotion_task',
+ for(const name of ['upt_admin_assign_event_promotion_task','upt_admin_classify_event_task_assignment','upt_admin_create_promotion_task','upt_admin_assign_promotion_task',
   'upt_admin_update_promotion_task','upt_remove_task_assignment','upt_admin_receive_inventory_batch',
   'upt_admin_set_portal_role','upt_admin_set_two_personnel_roles','upt_admin_set_personnel_block',
   'upt_admin_set_account','upt_require_first_profile','upt_archive_event_document',
@@ -52,7 +52,7 @@ test("all candidate RPCs are review-allowlisted without live credentials",()=>{
  for(const rpc of ['upt_push_public_key','upt_notification_badge_count'])
   assert.ok(metadata.requiredPublicRpcNames.includes(rpc),'Original push read RPC needs an explicit native migration review: '+rpc)
  const out=JSON.parse(execFileSync(process.execPath,["modern/scripts/rpc-contract.mjs"],{encoding:"utf8"}))
- assert.equal(out.sourceRpcCount,185)
+ assert.equal(out.sourceRpcCount,187)
  assert.deepEqual(out.unreviewedRpc,[])
  assert.deepEqual(out.noLongerReferenced,[])
  assert.equal(out.liveDatabaseVerifiedInCi,false)

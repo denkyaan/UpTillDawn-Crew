@@ -8,7 +8,7 @@ test("promotion overview separates pending from active work using exact counts",
  assert.match(home,/const notStarted=/)
  assert.match(home,/const inProgress=/)
  assert.match(home,/const open=notStarted\+inProgress/)
- assert.match(home,/count:"exact",head:true/)
+ assert.match(home,/upt_my_promotion_assignment_summary/)
  assert.doesNotMatch(home,/countIsPartial/)
  for(const label of ["Nog te starten","À commencer","Not started","Noch nicht begonnen"])assert.ok(home.includes(label))
 })

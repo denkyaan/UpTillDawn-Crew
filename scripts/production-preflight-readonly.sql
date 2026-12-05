@@ -27,7 +27,8 @@ WITH release_migrations(version,name) AS (
     ('20261204205400','register_link_layout_to_event_stock'),
     ('20261204214500','admin_paper_token_tariffs'),
     ('20261205084500','record_role_watcher_successful_checks'),
-    ('20261205122900','event_onboarding_current_briefings')
+    ('20261205122900','event_onboarding_current_briefings'),
+    ('20261205131000','distinguish_new_promotion_task_assignments')
 ), installed_release_migrations(version) AS (
   SELECT required.version
   FROM release_migrations required
@@ -412,9 +413,27 @@ WITH release_migrations(version,name) AS (
       NOT has_function_privilege('authenticated',to_regprocedure('upt_private.event_onboarding_current_steps(uuid,uuid)'),'EXECUTE')
       AND NOT has_function_privilege('anon',to_regprocedure('upt_private.event_onboarding_current_steps(uuid,uuid)'),'EXECUTE'),false)
   UNION ALL
+  SELECT 'promotion_assignment_scope_is_installed', true,
+    EXISTS (SELECT 1 FROM installed_release_migrations WHERE version='20261205131000')
+    AND EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid=to_regclass('public.task_assignments')
+      AND attname='portal_scope' AND NOT attisdropped)
+    AND EXISTS (SELECT 1 FROM pg_trigger WHERE tgrelid=to_regclass('public.task_assignments')
+      AND tgname='upt_task_assignment_portal_scope' AND NOT tgisinternal AND tgenabled IN ('O','A'))
+    AND coalesce((
+      SELECT bool_and(
+        NOT p.prosecdef AND has_function_privilege('authenticated',p.oid,'EXECUTE')
+        AND NOT has_function_privilege('anon',p.oid,'EXECUTE'))
+        AND count(p.oid)=3
+      FROM (VALUES
+        (to_regprocedure('public.upt_admin_assign_event_promotion_task(uuid,uuid)')),
+        (to_regprocedure('public.upt_admin_classify_event_task_assignment(uuid,text)')),
+        (to_regprocedure('public.upt_my_promotion_assignment_summary()'))) required(oid)
+      LEFT JOIN pg_proc p ON p.oid=required.oid
+    ),false)
+  UNION ALL
   SELECT 'main_tip_migration_in_history', false,
     EXISTS(SELECT 1 FROM installed_release_migrations
-      WHERE version='20261205122900')
+      WHERE version='20261205131000')
 )
 SELECT name,required,passed,
   CASE WHEN passed THEN 'PASS'

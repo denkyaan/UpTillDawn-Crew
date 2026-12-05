@@ -102,6 +102,12 @@ export async function finalOperationsActionResponse(
     break
    }
    case "assignPromotionTask":{
+    if(fd.get("operation")==="classify"){
+     const scope=str(fd,"portal_scope")
+     if(!["promotion","event_operations"].includes(scope))throw Error("Invalid work scope")
+     chk(await client.rpc("upt_admin_classify_event_task_assignment",{p_assignment:uuid(fd.get("assignment_id")),p_scope:scope}))
+     break
+    }
     const task=uuid(fd.get("task_id")),user=uuid(fd.get("user_id"))
     const {data:t,error:te}=await client.from("tasks").select("id,event_id").eq("id",task).maybeSingle()
     if(te||!t?.event_id)throw Error("Only event promotion tasks")
@@ -110,13 +116,13 @@ export async function finalOperationsActionResponse(
      (client.rpc("upt_admin_profiles") as unknown as {select:(columns:string)=>{eq:(column:string,value:string)=>{eq:(column:string,value:boolean)=>{maybeSingle:()=>Promise<{data:{id:string}|null;error:unknown}>}}}}).select("id").eq("id",user).eq("approved",true).maybeSingle()
     ])
     if(member.error||profile.error||!member.data||!profile.data)throw Error("Approved event member required")
-    chk(await client.rpc("upt_assign_task",{p_task:task,p_user:user}))
+    chk(await client.rpc("upt_admin_assign_event_promotion_task",{p_task:task,p_user:user}))
     break
    }
    case "removePromotionAssignment":{
     const assignment=uuid(fd.get("assignment_id"))
-    const {data,error}=await client.from("task_assignments").select("task_id").eq("id",assignment).maybeSingle()
-    if(error||!data)throw Error("Assignment missing")
+    const {data,error}=await client.from("task_assignments").select("task_id,portal_scope").eq("id",assignment).maybeSingle()
+    if(error||!data||data.portal_scope==="event_operations")throw Error("Promotion assignment missing")
     const task=await client.from("tasks").select("id,event_id,promotion_only").eq("id",data.task_id).maybeSingle()
     if(task.error||!task.data)throw Error("Task missing")
     // Source delegates general promotion tasks to the original general RPC.
@@ -154,8 +160,8 @@ export async function finalOperationsActionResponse(
     const {data:blocked,error:blockError}=await client.rpc("upt_promotion_is_blocked")
     if(blockError||blocked)throw Error("Promotion blocked")
     const {data:assignment,error}=await client.from("task_assignments")
-     .select("id,status,confirmed_at").eq("id",id).eq("user_id",actor.id).maybeSingle()
-    if(error||!assignment)throw Error("Assignment not owned")
+     .select("id,status,confirmed_at,portal_scope").eq("id",id).eq("user_id",actor.id).maybeSingle()
+    if(error||!assignment||assignment.portal_scope==="event_operations")throw Error("Promotion assignment not owned")
     if(name==="changePromotionTaskStatus"){
      if(fd.get("status")!=="IN PROGRESS"||
        !(assignment.status==="NOT STARTED"||assignment.status==="IN PROGRESS"&&assignment.confirmed_at===null))
