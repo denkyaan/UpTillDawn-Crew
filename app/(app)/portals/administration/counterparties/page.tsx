@@ -14,6 +14,26 @@ const translations = {
  de:{title:'Kunden und Lieferanten',new:'Neuer Kontakt',name:'Name',kind:'Typ',customer:'Kunde',supplier:'Lieferant',both:'Beides',vat:'USt-IdNr.',enterprise:'Unternehmensnummer',email:'E-Mail',save:'Speichern',search:'Kontakte suchen',searchButton:'Suchen',allKinds:'Alle Typen',previous:'Zurück',next:'Weiter',page:'Seite',clear:'Filter löschen',edit:'Kontakt bearbeiten',update:'Änderungen speichern',empty:'Noch keine Kontakte.',error:'Speichern oder Laden fehlgeschlagen.',back:'Verwaltung'},
 } as const
 
+const numberHints={
+ nl:{vat:'Optioneel. Gebruik het btw-nummer met landcode, bijvoorbeeld BE 0xxx.xxx.xxx.',enterprise:'Optioneel. Gebruik het registratienummer van de onderneming, bijvoorbeeld 0xxx.xxx.xxx in België.'},
+ en:{vat:'Optional. Use the VAT number with its country prefix, for example BE 0xxx.xxx.xxx.',enterprise:'Optional. Use the company registration number, for example 0xxx.xxx.xxx in Belgium.'},
+ fr:{vat:'Facultatif. Indiquez le numéro de TVA avec le préfixe du pays, par exemple BE 0xxx.xxx.xxx.',enterprise:'Facultatif. Indiquez le numéro d’immatriculation de l’entreprise, par exemple 0xxx.xxx.xxx en Belgique.'},
+ de:{vat:'Optional. Gib die USt-IdNr. mit Länderpräfix an, z. B. BE 0xxx.xxx.xxx.',enterprise:'Optional. Gib die Registrierungsnummer des Unternehmens an, z. B. 0xxx.xxx.xxx in Belgien.'},
+} as const
+
+function CounterpartyNumberFields({locale,mode,values}:{locale:keyof typeof translations;mode:'create'|'edit';values?:{vat_number:string|null;enterprise_number:string|null}}){
+ const t=translations[locale],hint=numberHints[locale]
+ return <>{(['vat','enterprise'] as const).map(key=>{
+  const id='counterparty-'+mode+'-'+key
+  const name=key==='vat'?'vat_number':'enterprise_number'
+  return <div key={key} className="text-sm">
+   <label htmlFor={id}>{t[key]}</label>
+   <input id={id} name={name} maxLength={40} defaultValue={values?.[name]??''} aria-describedby={id+'-hint'} className="mt-1 block w-full rounded-lg border bg-background p-3"/>
+   <p id={id+'-hint'} className="mt-1 text-muted-foreground">{hint[key]}</p>
+  </div>
+ })}</>
+}
+
 async function authorizedClient(){
  const access=await administrationPageAccess()
  if(!access.ok){
@@ -120,8 +140,7 @@ export default async function CounterpartiesPage({searchParams}:{searchParams:Pr
    <form action={addCounterparty} className="grid gap-3 sm:grid-cols-2">
     <label className="text-sm">{t.name}<input required name="name" maxLength={200} className="mt-1 block w-full rounded-lg border bg-background p-3"/></label>
     <label className="text-sm">{t.kind}<select name="kind" className="mt-1 block w-full rounded-lg border bg-background p-3"><option value="customer">{t.customer}</option><option value="supplier">{t.supplier}</option><option value="both">{t.both}</option></select></label>
-    <label className="text-sm">{t.vat}<input name="vat_number" maxLength={40} className="mt-1 block w-full rounded-lg border bg-background p-3"/></label>
-    <label className="text-sm">{t.enterprise}<input name="enterprise_number" maxLength={40} className="mt-1 block w-full rounded-lg border bg-background p-3"/></label>
+    <CounterpartyNumberFields locale={locale} mode="create"/>
     <label className="text-sm sm:col-span-2">{t.email}<input type="email" name="email" maxLength={254} className="mt-1 block w-full rounded-lg border bg-background p-3"/></label>
     <BillingAddressFields locale={locale}/>
     <button className="rounded-lg bg-violet-600 p-3 font-semibold text-white">{t.save}</button>
@@ -136,8 +155,7 @@ export default async function CounterpartiesPage({searchParams}:{searchParams:Pr
     <input type="hidden" name="return_q" value={query}/><input type="hidden" name="return_kind" value={kindFilter}/><input type="hidden" name="return_page" value={page}/>
     <label className="text-sm">{t.name}<input required name="name" maxLength={200} defaultValue={selected.data.name} className="mt-1 block w-full rounded-lg border bg-background p-3"/></label>
     <label className="text-sm">{t.kind}<select name="kind" defaultValue={selected.data.kind} className="mt-1 block w-full rounded-lg border bg-background p-3"><option value="customer">{t.customer}</option><option value="supplier">{t.supplier}</option><option value="both">{t.both}</option></select></label>
-    <label className="text-sm">{t.vat}<input name="vat_number" maxLength={40} defaultValue={selected.data.vat_number??''} className="mt-1 block w-full rounded-lg border bg-background p-3"/></label>
-    <label className="text-sm">{t.enterprise}<input name="enterprise_number" maxLength={40} defaultValue={selected.data.enterprise_number??''} className="mt-1 block w-full rounded-lg border bg-background p-3"/></label>
+    <CounterpartyNumberFields locale={locale} mode="edit" values={selected.data}/>
     <label className="text-sm sm:col-span-2">{t.email}<input type="email" name="email" maxLength={254} defaultValue={selected.data.email??''} className="mt-1 block w-full rounded-lg border bg-background p-3"/></label>
     <BillingAddressFields locale={locale} defaults={{street_address:selected.data.street_address,postal_code:selected.data.postal_code,city:selected.data.city,country_code:selected.data.country_code}}/>
     <button className="rounded-lg bg-violet-600 p-3 font-semibold text-white">{t.update}</button>

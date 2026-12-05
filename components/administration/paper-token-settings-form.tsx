@@ -1,6 +1,6 @@
 'use client'
 
-import {useEffect,useMemo,useRef,useState} from 'react'
+import {useEffect,useId,useMemo,useRef,useState} from 'react'
 import {maxTokenTiles,inspectTokenSettings,standardTokenAmounts,standardTokenMinimum,type TokenSettings} from '../../lib/venue/paper-token-register'
 
 type Locale='nl'|'en'|'fr'|'de'
@@ -18,6 +18,12 @@ const unreachableCopy={
 } as const
 const asInput=(cents:number)=>(cents/100).toFixed(2)
 const stripLabels={nl:'Bonnetjes per strip',en:'Vouchers per strip',fr:'Tickets par bande',de:'Bons pro Streifen'} as const
+const fieldHints={
+ nl:{strip:'Bijvoorbeeld: vul 5 in als één papieren strip 5 bonnetjes telt. Dit verandert de prijs per bonnetje niet.',minimum:'Bedrag dat iemand minimaal in één aankoop betaalt. Bijvoorbeeld: bij €10 kan een bestelling van €5 niet worden afgerekend.'},
+ en:{strip:'For example, enter 5 if one paper strip holds 5 vouchers. This does not change the price per voucher.',minimum:'The lowest amount someone can pay in one purchase. For example, with a €10 minimum, a €5 order cannot be checked out.'},
+ fr:{strip:'Par exemple, saisissez 5 si une bande de papier contient 5 tickets. Cela ne change pas le prix par ticket.',minimum:'Montant minimum pour un achat. Par exemple, avec un minimum de 10 €, une commande de 5 € ne peut pas être payée.'},
+ de:{strip:'Gib z. B. 5 ein, wenn ein Papierstreifen 5 Bons enthält. Der Preis pro Bon ändert sich dadurch nicht.',minimum:'Niedrigster Betrag pro Einkauf. Bei einem Mindestbetrag von 10 € kann z. B. eine Bestellung über 5 € nicht bezahlt werden.'},
+} as const
 const halfLabels={
  nl:['Halve bonnetjes toestaan bij Drank','Tokens verkoopt alleen hele bonnetjes.'],
  en:['Allow half vouchers at the bar','The token desk still sells only whole vouchers.'],
@@ -35,6 +41,7 @@ type SaveState='idle'|'pending'|'saved'|'invalid'|'failed'
 export function PaperTokenSettingsForm({saved,locale,locked=false,saveBlocked=false,saveSettings,onDraft}:{
  saved?:TokenSettings;locale:Locale;locked?:boolean;saveBlocked?:boolean;saveSettings:(settings:TokenSettings)=>Promise<boolean|'conflict'>;onDraft?:(settings:TokenSettings|null)=>void
 }){
+ const hintId=useId()
  const [voucher,setVoucher]=useState(saved?asInput(saved.voucherCents):'')
  const [allowHalf,setAllowHalf]=useState(saved?.allowHalf??false)
  const [strip,setStrip]=useState(saved?String(saved.vouchersPerStrip):'')
@@ -73,12 +80,14 @@ export function PaperTokenSettingsForm({saved,locale,locked=false,saveBlocked=fa
   <h2 className="font-bold">{title}</h2>
   <fieldset disabled={locked||result==='pending'} className="space-y-2">
    <label className="block">{priceLabel}<input inputMode="decimal" required maxLength={7} value={voucher} onChange={event=>change(setVoucher,event.currentTarget.value)} className="mt-1 block w-full rounded border p-2"/></label>
-   <label className="block">{stripLabels[locale]}<input inputMode="numeric" required maxLength={4} value={strip} onChange={event=>change(setStrip,event.currentTarget.value)} className="mt-1 block w-full rounded border p-2"/></label>
+   <label className="block">{stripLabels[locale]}<input inputMode="numeric" required maxLength={4} value={strip} aria-describedby={hintId+'-strip'} onChange={event=>change(setStrip,event.currentTarget.value)} className="mt-1 block w-full rounded border p-2"/></label>
+   <p id={hintId+'-strip'} className="text-sm text-muted-foreground">{fieldHints[locale].strip}</p>
    <div className="space-y-1">
     <label className="flex items-center gap-2"><input type="checkbox" checked={allowHalf} onChange={event=>{setAllowHalf(event.currentTarget.checked);setResult('idle')}}/>{halfLabels[locale][0]}</label>
     {allowHalf&&<p className="text-sm">{halfLabels[locale][1]}</p>}
    </div>
-   <label className="block">{minLabel}<input inputMode="decimal" required maxLength={7} value={minimum} onChange={event=>change(setMinimum,event.currentTarget.value)} className="mt-1 block w-full rounded border p-2"/></label>
+   <label className="block">{minLabel}<input inputMode="decimal" required maxLength={7} value={minimum} aria-describedby={hintId+'-minimum'} onChange={event=>change(setMinimum,event.currentTarget.value)} className="mt-1 block w-full rounded border p-2"/></label>
+   <p id={hintId+'-minimum'} className="text-sm text-muted-foreground">{fieldHints[locale].minimum}</p>
    <fieldset className="grid grid-cols-1 gap-2 sm:grid-cols-2"><legend>{tileGroup}</legend>
     {amounts.map((amount,index)=><div key={index} className="rounded border p-2">
      <label className="block">{tileLabel} {index+1}<input required maxLength={7} inputMode="decimal" value={amount} className="mt-1 block w-full rounded border p-2"

@@ -1,3 +1,4 @@
+import {administrationDraftReturnPath} from "../../../lib/administration/event-draft-return.ts"
 import {notificationInboxIntent} from "../../../lib/notification-inbox-intent.ts"
 // Original inline event-task, promotion, roster and administration mutations.
 // These are selected by immutable source IDs; the Worker enforces the public
@@ -228,11 +229,12 @@ export async function finalOperationsActionResponse(
     if(name.length<3||name.length>200||venue.length>200||!rawStart||!rawEnd||
       !Number.isFinite(start.getTime())||!Number.isFinite(end.getTime())||
       end.getTime()<=start.getTime())throw Error("Invalid event draft")
-    chk(await client.rpc("upt_administration_save_event_draft",{
+    const draftResult=await client.rpc("upt_administration_save_event_draft",{
      p_event_id:event?uuid(event):null,p_name:name,p_start_at:start.toISOString(),
      p_end_at:end.toISOString(),p_venue:venue||null
-    }))
-    return Response.json({redirect:"/portals/administration/modules/events"},{headers:{"Cache-Control":"private, no-store"}})
+    })
+    chk(draftResult)
+    return Response.json({redirect:administrationDraftReturnPath(draftResult.data)},{headers:{"Cache-Control":"private, no-store"}})
    }
    case "markAdministrationNotificationRead":{
     const raw=str(fd,"notification_id")
