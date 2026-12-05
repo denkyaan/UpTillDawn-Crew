@@ -36,7 +36,7 @@ else if(query.get('screen')==='half')root.render(<PaperBarRegister locale="nl" v
  receivedShift={5} products={[{id:'sample',name:'Voorbeeld',menu:'softs',vouchers:7.5,available:4}]}
  recordOrder={async order=>{window.orders.push(order);return true}}/>)
 else if(query.get('screen')==='admin')root.render(<Catalog/>)
-else if(query.get('screen')==='merch')root.render(<MerchTileRegister locale="nl" products={[
+else if(query.get('screen')==='merch')root.render(<MerchTileRegister locale={query.get('locale')||'nl'} products={[
  {id:'shirt',name:'Shirt',menu:'t-shirts',priceCents:1238,available:4},
  {id:'hoodie',name:'Hoodie',menu:'hoodies',priceCents:2495,available:2},
  {id:'cap',name:'Cap',menu:'accessories',priceCents:1000,available:2},
@@ -146,6 +146,45 @@ try {
  assert.equal(merchOrder.totalCents,4733)
  assert.equal(merchOrder.lines.length,3)
  assert.equal('collected' in merchOrder,false)
+
+ const merchCashLabels={
+  nl:['Afrekenen','Afgerekend','Volgende','Totaal vóór afronding','Contant na afronding','nl-BE'],
+  fr:['Encaisser','Commande encaissée','Suivant','Total avant arrondi','Espèces après arrondi','fr-BE'],
+  en:['Checkout','Order recorded','Next','Total before rounding','Cash after rounding','en-IE'],
+  de:['Abrechnen','Abgerechnet','Weiter','Gesamt vor Rundung','Barbetrag nach Rundung','de-BE'],
+ }
+ for(const [locale,[finish,recorded,next,original,rounded,currency]] of Object.entries(merchCashLabels))for(const mobileMode of [false,true]){
+  const page=mobileMode?mobile:desktop
+  const activate=target=>mobileMode?target.tap():target.click()
+  const euro=cents=>new Intl.NumberFormat(currency,{style:'currency',currency:'EUR'}).format(cents/100)
+  await page.goto(url+'?screen=merch&locale='+locale)
+  await activate(page.getByRole('button',{name:/^Shirt,/}))
+  await activate(page.getByRole('button',{name:'Cash',exact:true}))
+  const cash=page.locator('[data-merch-matching-cash]')
+  assert.equal(await cash.count(),1,'cash originally showed only the adjusted amount')
+  assert.deepEqual(await cash.locator('dt').allTextContents(),[original,rounded])
+  assert.equal(await cash.locator('[data-merch-unrounded]').textContent(),euro(1238))
+  assert.equal(await cash.locator('[data-merch-rounded]').textContent(),euro(1240))
+  await activate(page.getByRole('button',{name:'PayPal-QR',exact:true}))
+  assert.equal(await cash.count(),0)
+  assert.equal(await page.locator('output').textContent(),euro(1238),'do not round PayPal QR')
+  await activate(page.getByRole('button',{name:'Cash',exact:true}))
+  await activate(page.getByRole('button',{name:finish,exact:true}))
+  await page.getByRole('heading',{name:recorded,exact:true}).waitFor()
+  const slip=page.locator('[data-merch-receipt-cash]')
+  assert.deepEqual(await slip.locator('dt').allTextContents(),[original,rounded])
+  assert.equal(await slip.locator('[data-merch-unrounded]').textContent(),euro(1238))
+  assert.equal(await slip.locator('[data-merch-rounded]').textContent(),euro(1240))
+  assert.equal(await page.evaluate(()=>window.orders[0].totalCents),1240)
+  await activate(page.getByRole('button',{name:next,exact:true}))
+  await activate(page.getByRole('button',{name:/^Shirt,/}))
+  await activate(page.getByRole('button',{name:/^Shirt,/}))
+  await activate(page.getByRole('button',{name:'Cash',exact:true}))
+  assert.equal(await cash.locator('[data-merch-unrounded]').textContent(),euro(2476))
+  assert.equal(await cash.locator('[data-merch-rounded]').textContent(),euro(2475))
+  assert.equal(await page.locator('[data-merch-receipt-cash]').count(),0)
+  console.log('PASS isolated Merch cash before and after rounding, PayPal unchanged',locale,mobileMode?'mobile':'desktop')
+ }
 
  await desktop.goto(url+'?screen=admin')
  await desktop.getByRole('button',{name:'Tegel toevoegen'}).last().click()

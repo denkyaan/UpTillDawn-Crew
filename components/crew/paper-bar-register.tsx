@@ -16,7 +16,7 @@ export type MerchTile=TileBase&{menu:MerchMenu;priceCents:number}
 type Line={productId:string;quantity:number}
 export type BarOrder={lines:Line[];collected:number}
 export type MerchOrder={lines:Line[];tender:MerchTender;totalCents:number}
-type CompletedOrder={lines:(Line&{name:string})[];total:number;tender:MerchTender|null;practiceCups?:number;received?:number}
+type CompletedOrder={lines:(Line&{name:string})[];total:number;tender:MerchTender|null;cashGrossCents?:number;practiceCups?:number;received?:number}
 const words={
  nl:['Tik om toe te voegen. Houd ingedrukt of druk op min om er één weg te halen.','Geen producten in dit menu.','Uitverkocht','Afbreken','Afrekenen','bonnetje','bonnetjes','Bestelling niet geboekt. Probeer opnieuw.','Barkassa','Afgerekend','Totaal','Volgende'],
  en:['Tap to add. Hold or press minus to remove one.','No products in this menu.','Sold out','Cancel','Checkout','voucher','vouchers','Order not recorded. Try again.','Bar register','Order recorded','Total','Next'],
@@ -41,6 +41,12 @@ const practiceShortage={
  en:'Not enough practice vouchers are in circulation. Issue more at Tokens first, or reduce this order.',
  fr:'Il n’y a pas assez de tickets d’essai en circulation. Distribuez-en d’abord via Jetons ou réduisez cette commande.',
  de:'Es sind nicht genug Testbons im Umlauf. Gib zuerst mehr bei Token aus oder verkleinere diese Bestellung.',
+} as const
+const cashTotals={
+ nl:['Totaal vóór afronding','Contant na afronding'],
+ en:['Total before rounding','Cash after rounding'],
+ fr:['Total avant arrondi','Espèces après arrondi'],
+ de:['Gesamt vor Rundung','Barbetrag nach Rundung'],
 } as const
 const quantityLabels={nl:'Aantal',en:'Quantity',fr:'Quantité',de:'Menge'} as const
 
@@ -157,6 +163,8 @@ function TileRegister(props:RegisterProps){
  const shortage=practiceStock!==undefined&&safe&&valid&&total>practiceStock
  const canPay=!props.preview&&safe&&valid&&matched&&!shortage&&(mode==='bar'||tender!==null)
  const displayedTotal=safe&&valid?registerDisplayedTotal(total,mode,tender):0
+ const cashGrossCents=mode==='merch'&&tender==='cash'&&safe&&valid&&total!==displayedTotal?total:undefined
+ const [grossLabel,cashLabel]=cashTotals[locale]
  function receive(amount:number){
   const units=lineUnits(amount)
   if(!track||!basket.size||busy.current||units===null||units<=0)return
@@ -193,7 +201,7 @@ function TileRegister(props:RegisterProps){
   setFailed(false)
   setPending(true)
   try {
-   const sale={total:displayedTotal,tender:mode==='merch'?tender:null,lines:lines.map(({productId,name,quantity})=>({productId,name,quantity})),practiceCups:settledCups?.chargedCups,received:track?receivedUnits/2:undefined}
+   const sale={total:displayedTotal,tender:mode==='merch'?tender:null,cashGrossCents,lines:lines.map(({productId,name,quantity})=>({productId,name,quantity})),practiceCups:settledCups?.chargedCups,received:track?receivedUnits/2:undefined}
    const items=sale.lines.map(({productId,quantity})=>({productId,quantity}))
    const saved=props.mode==='bar'?await props.recordOrder({collected:track?receivedUnits/2:total,lines:items}):
     tender!==null&&await props.recordOrder({tender,totalCents:displayedTotal,lines:items})
@@ -212,7 +220,10 @@ function TileRegister(props:RegisterProps){
   </li>)}</ul>
   {completed.practiceCups!==undefined&&<p>{cupLabel}: {completed.practiceCups}</p>}
   {completed.tender&&<p>{merchTenderLabels[completed.tender]}</p>}
-  <p className={styles.receiptTotal}><strong>{track?dueLabel:totalLabel}</strong> <span>{price(completed.total)}</span></p>
+  {completed.cashGrossCents!==undefined?<dl className={styles.voucherTotals} data-merch-receipt-cash>
+   <dt>{grossLabel}</dt><dd data-merch-unrounded>{price(completed.cashGrossCents)}</dd>
+   <dt>{cashLabel}</dt><dd className={styles.total} data-merch-rounded>{price(completed.total)}</dd>
+  </dl>:<p className={styles.receiptTotal}><strong>{track?dueLabel:totalLabel}</strong> <span>{price(completed.total)}</span></p>}
   {completed.received!==undefined&&<p className={styles.receiptTotal}><strong>{receivedLabel}</strong> <span data-bar-receipt-collected>{price(completed.received)}</span></p>}
   {receivedShift!==undefined&&<p className={styles.receiptTotal}><strong>{shiftLabel}</strong> <span data-bar-shift-collected>{price(receivedShift)}</span></p>}
   <footer className={styles.actions}>
@@ -262,6 +273,9 @@ function TileRegister(props:RegisterProps){
     <dt>{dueLabel}</dt><dd className={styles.total} data-bar-due>{price(displayedTotal)}</dd>
     <dt>{receivedLabel}</dt><dd data-bar-collected>{price(receivedUnits/2)}</dd>
     {receivedShift!==undefined&&<><dt>{shiftLabel}</dt><dd data-bar-shift-collected>{price(receivedShift)}</dd></>}
+   </dl>:cashGrossCents!==undefined?<dl className={styles.voucherTotals} aria-live="polite" data-merch-matching-cash>
+    <dt>{grossLabel}</dt><dd data-merch-unrounded>{price(cashGrossCents)}</dd>
+    <dt>{cashLabel}</dt><dd><output className={styles.total} data-merch-rounded>{price(displayedTotal)}</output></dd>
    </dl>:<output className={styles.total}>{price(displayedTotal)}</output>}
    <div>
     <button type="button" disabled={(!basket.size&&!receivedUnits)||pending} onClick={()=>{if(!busy.current){setCart({basket:new Map(),cups:0});setReceivedUnits(0);setTender(null);setFailed(false)}}}>{cancel}</button>
