@@ -42,7 +42,7 @@ const stubs={
  export async function createClient(){
   const fixture=await fetch('/fixture/state').then(r=>r.json())
   return {auth:{getUser:async()=>({data:{user:fixture.user?{id:fixture.user}:null}})},
-   rpc:async name=>name==='upt_current_is_owner'?{data:fixture.owner}:{data:fixture.badge,error:fixture.badgeError?{code:'TEST_BADGE_UNAVAILABLE'}:null},
+   rpc:async name=>name==='upt_current_is_owner'?{data:fixture.owner}:{data:fixture.badgeError?null:fixture.badge,error:fixture.badgeError?{code:'TEST_BADGE_UNAVAILABLE'}:null},
    from:()=>{
     let unread=false,projection='full',limit=0
     const filtered=()=>unread?fixture.rows.filter(r=>!r.read_at):projection==='read_at'?[...fixture.rows].sort((a,b)=>Number(Boolean(a.read_at))-Number(Boolean(b.read_at))):fixture.rows
@@ -55,7 +55,7 @@ const stubs={
  '@/lib/actions/god-mode':`export async function enterGodModeFromMakerSession(fd){const r=await fetch('/fixture/choice/god',{method:'POST',body:fd});location.assign((await r.json()).next)}`,
  '@/lib/actions/auth':`export async function enterNormalAppFromMakerSession(fd){const r=await fetch('/fixture/choice/normal',{method:'POST',body:fd});location.assign((await r.json()).next)}`,
  '@/lib/actions/uptilldawn':`export async function markAllNotificationsRead(fd){const r=await fetch('/fixture/inbox',{method:'POST',body:fd});if(!r.ok)throw Error('fixture inbox action rejected');window.dispatchEvent(new Event('fixture-inbox-refresh'))} export async function markNotificationRead(){throw Error('not part of this fixture')}`,
- '@/components/notification-badge-sync':`export function NotificationBadgeSync(){return null}`,
+ '@/components/notification-badge-sync':`export function NotificationBadgeSync({count}){return <span hidden data-fixture-badge={count}/>}`,
  '@/components/admin/notification-open-link':`export function NotificationOpenLink(props){return <a {...props}/>}`,
 }
 const plugin={name:'isolated-maker-inbox-transport',setup(b){
@@ -144,10 +144,12 @@ try{
   en:['Choose your mode','Normal app','Could not open the selected portal'],
   de:['Wähle deinen Modus','Normale App','Das gewählte Portal'],
  }
- for(const [language,[heading,normal,error]] of Object.entries(copies)){
-  const mobile=language==='fr'||language==='de'
+ for(const [language,[heading,normal,error]] of Object.entries(copies))for(const device of ['desktop','mobile']){
+  const mobile=device==='mobile'
   const context=await browser.newContext({locale:language,viewport:mobile?{width:390,height:844}:{width:1280,height:850},isMobile:mobile,hasTouch:mobile})
   try{
+   await context.route('**/*',route=>new URL(route.request().url()).origin===url?route.continue():route.abort())
+   await context.routeWebSocket('**/*',socket=>socket.close())
    await context.addCookies([{name:'qa_language',value:language,url}])
    const page=await context.newPage()
    await page.goto(url+'/login/admin')
@@ -169,19 +171,27 @@ try{
    await page.waitForURL('**/portals/administration')
   }finally{await context.close()}
  }
- assert.deepEqual(posted,['god','normal','god','normal','god','normal','god','normal'])
+ assert.deepEqual(posted,Array.from({length:8},()=>['god','normal']).flat())
  const context=await browser.newContext({viewport:{width:390,height:844},isMobile:true,hasTouch:true})
  try{
+  await context.route('**/*',route=>new URL(route.request().url()).origin===url?route.continue():route.abort())
+  await context.routeWebSocket('**/*',socket=>socket.close())
   await context.addCookies([{name:'qa_language',value:'nl',url},{name:'qa_actor',value:'staff',url}])
   const page=await context.newPage()
   await page.goto(url+'/maker-mode')
   await page.waitForURL('**/unauthorized')
-  forceBadgeError=true
   const inbox='/portals/administration/modules/notifications'
   const mark=page.getByRole('button',{name:/Alles als gelezen/})
+  await page.goto(url+inbox+'?scope=administration')
+  await visible(page.getByRole('link',{name:'Ongelezen (52)',exact:true}))
+  assert.equal(await page.locator('[data-fixture-badge="52"]').count(),1)
+  forceBadgeError=true
   await page.goto(url+inbox+'?scope=administration&page=9')
   await visible(mark)
   assert.equal(await page.locator('main article').count(),0)
+  await visible(page.getByText('Geen meldingen op deze pagina.',{exact:true}))
+  assert.equal(await page.getByRole('link',{name:'Ongelezen (0)',exact:true}).count(),0,'a failed count may not say zero')
+  assert.equal(await page.locator('[data-fixture-badge]').count(),0,'a failed count may not clear the app badge')
   await page.goto(url+inbox+'?scope=administration')
   await visible(mark)
   assert.equal(await page.locator('main article').count(),50)
@@ -197,13 +207,16 @@ try{
   await page.getByRole('button',{name:'Verwijderen bevestigen',exact:true}).tap()
   await page.getByRole('button',{name:'Alle meldingen verwijderen',exact:true}).waitFor({state:'hidden',timeout:6000})
   assert.equal(new URL(page.url()).pathname,inbox)
+  forceBadgeError=false
   for(const path of ['/notifications','/portals/promotion/notifications',inbox]){
    await page.goto(url+path+'?view=all')
    await visible(page.getByText('Geen meldingen.',{exact:true}))
+   await visible(page.getByRole('link',{name:'Ongelezen (0)',exact:true}))
+   assert.equal(await page.locator('[data-fixture-badge="0"]').count(),1,'a confirmed empty inbox clears the badge')
   }
  }finally{await context.close()}
  assert.deepEqual(posted.slice(-2),['read_all','dismiss_all'])
  const {rows:[result]}=await db.query("select count(*)::int as total,count(*) filter(where user_id=$1 and kind='briefing' and read_at is not null and dismissed_at is not null)::int as hidden,count(*) filter(where id=$2 and dismissed_at is null)::int as protected,count(*) filter(where user_id=$3 and read_at is null and dismissed_at is null)::int as untouched from crew_notifications",[staff,protectedId,maker])
  assert.deepEqual(result,{total:oldCount+2,hidden:oldCount,protected:1,untouched:1})
- console.log('PASS isolated Chromium: Maker choice and both buttons in four languages; notification read-all and confirmed inbox removal across pages, 52 retained records, other actor and protected error unaffected.')
+ console.log('PASS isolated Chromium: Maker choice and both buttons in four languages on desktop and mobile; notification read-all and confirmed inbox removal across pages, 52 retained records, other actor and protected error unaffected.')
 }finally{await browser?.close();await new Promise(resolve=>server.close(resolve));await db.close()}

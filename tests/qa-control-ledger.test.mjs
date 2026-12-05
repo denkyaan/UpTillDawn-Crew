@@ -36,7 +36,8 @@ test('inventory includes all known control kinds, does not turn a rendered page 
 })
 
 test('counts one exact browser control case only; refuses wrong binding, unknown id and non-owned write',()=>{
- const interactive=artifact([scenario,scenario,{...scenario,controlId:'unknown'},{...scenario,effect:'persisted',persistenceVerified:true}])
+ const interactive=artifact([scenario,scenario,{...scenario,controlId:'unknown'},{...scenario,effect:'persisted',persistenceVerified:true},
+  {...scenario,interaction:'fill'},{...scenario,interaction:'long-press'}])
  const report=buildControlLedger({binding,interactive})
  assert.equal(report.counts.sourceControlsWithVerifiedInteraction,1)
  assert.equal(report.counts.verifiedRouteRoleControlCases,1)
@@ -46,8 +47,8 @@ test('counts one exact browser control case only; refuses wrong binding, unknown
 test('probe performs named action, requires observed effect, guards writes and records failed proof/cleanup',async()=>{
  const folder=mkdtempSync(join(tmpdir(),'qa-controller-'))
  const origin='http://127.0.0.1:4179',reportPath=join(folder,'proof.json')
- let clicks=0,cleaned=0
- const page={url:()=>origin+'/login/staff',locator:()=>({count:async()=>1,isVisible:async()=>true,click:async()=>{clicks++}})}
+ let clicks=0,cleaned=0,enabled=true
+ const page={url:()=>origin+'/login/staff',locator:()=>({count:async()=>1,isVisible:async()=>true,isEnabled:async()=>enabled,click:async()=>{clicks++}})}
  try{
   assert.throws(()=>createControlProbe({origin:'https://example.com',binding,reportPath,verifiedDisposable:true}),/loopback/)
   const probe=createControlProbe({origin,binding,reportPath,verifiedDisposable:true})
@@ -58,9 +59,11 @@ test('probe performs named action, requires observed effect, guards writes and r
   assert.equal(success.outcome,'pass')
   await assert.rejects(probe({...request,effect:'persisted',assertEffect:async perform=>{await perform();return true},
    fixture:{owned:true,verifyPersisted:async()=>true,cleanupAndVerify:async()=>{cleaned++;return false}}}),/cleanup/)
+  enabled=false
+  await assert.rejects(probe({...request,assertEffect:async perform=>{await perform();return true}}),/Disabled controls/)
   assert.equal(clicks,2)
   assert.equal(cleaned,1)
-  assert.deepEqual(JSON.parse(readFileSync(reportPath,'utf8')).rows.map(r=>r.outcome),['failed','pass','failed'])
+  assert.deepEqual(JSON.parse(readFileSync(reportPath,'utf8')).rows.map(r=>r.outcome),['failed','pass','failed','failed'])
  }finally{rmSync(folder,{recursive:true,force:true})}
 })
 

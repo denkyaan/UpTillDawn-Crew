@@ -580,6 +580,16 @@ jobs:
             cat "/tmp/upt-$name-controls.log"
           done
           exit "$failed"
+      - name: Exercise Maker mode choice and inbox controls using only fixture data
+        if: ${{ !cancelled() && github.head_ref == 'automation/main-cross-portal' && steps.local_browser_build.outcome == 'success' }}
+        timeout-minutes: 3
+        run: |
+          set -euo pipefail
+          test "$BOT_SUPABASE_URL" = "http://127.0.0.1:54321"
+          sandbox_dir="$(mktemp -d)"
+          trap 'rm -rf -- "$sandbox_dir"' EXIT
+          npm install --prefix "$sandbox_dir" --no-save --ignore-scripts --no-audit --no-fund @electric-sql/pglite@0.6.1
+          node tests/maker-notification-browser.mjs "$sandbox_dir/node_modules/@electric-sql/pglite/dist/index.js"
       - name: Verify the shipped QR camera with generated codes only
         if: ${{ !cancelled() && (github.head_ref == 'feature/administration-shared-workspaces-paper-vouchers' || (github.head_ref == 'automation/main-cross-portal' || github.head_ref == 'automation/production-no-live-provider-probe') || github.head_ref == 'migration/phase-2-3-post-cutover-main-audit') && steps.local_browser_build.outcome == 'success' }}
         timeout-minutes: 2

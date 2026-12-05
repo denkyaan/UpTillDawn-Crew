@@ -27,7 +27,7 @@ await new Promise(r=>server.listen(55320,'127.0.0.1',r))
 let browser
 try {
 browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||undefined,args:['--no-sandbox']})
-const paths=['rosters','counterparties','finance','modules/ai','modules/artists/new','modules/artists/'+eventId,'modules/artists/'+eventId+'/agreement','modules/invoices/'+eventId]
+const paths=process.argv.includes('--inbox-only')?[]:['rosters','counterparties','finance','modules/ai','modules/artists/new','modules/artists/'+eventId,'modules/artists/'+eventId+'/agreement','modules/invoices/'+eventId]
 const titles={nl:'Administratie tijdelijk niet beschikbaar',fr:'Administration temporairement indisponible',en:'Administration temporarily unavailable',de:'Verwaltung vorübergehend nicht verfügbar'}
 for(const [locale,title] of Object.entries(titles))for(const mobile of [false,true])for(const path of paths){
  const ctx=await browser.newContext({locale:locale==='en'?'en-GB':locale+'-BE',serviceWorkers:'block',...(mobile?{viewport:{width:390,height:844},hasTouch:true,isMobile:true}:{})})
@@ -57,6 +57,69 @@ for(const [locale,title] of Object.entries(titles))for(const mobile of [false,tr
   assert.equal(protectedReads,0,'protected content must not load before the detail-page check')
   assert.equal(await page.locator('main[ data-no-translate ] [role="alert"] a').count(),1)
   console.log('PASS',locale,mobile?'mobile':'desktop',path,reads)
+ }finally{await ctx.close()}
+}
+const inboxLabels={
+ nl:['Alles als gelezen (alle pagina’s)','Alle meldingen verwijderen','Annuleren','Ongelezen'],
+ fr:['Tout marquer comme lu (toutes les pages)','Supprimer toutes les notifications','Annuler','Non lues'],
+ en:['Mark all as read (all pages)','Remove all notifications','Cancel','Unread'],
+ de:['Alle als gelesen markieren (alle Seiten)','Alle Mitteilungen entfernen','Abbrechen','Ungelesen'],
+}
+for(const [locale,[readAll,removeAll,cancel,unreadLabel]] of Object.entries(inboxLabels))for(const mobile of [false,true]){
+ const ctx=await browser.newContext({locale,serviceWorkers:'block',viewport:{width:mobile?390:1280,height:844},isMobile:mobile,hasTouch:mobile})
+ try{
+  await ctx.addCookies([{name:'sb-127-auth-token',value:'base64-'+encode(session),url:origin},{name:'uptilldawn-language',value:locale,url:origin},{name:'uptilldawn-language-source',value:'account',url:origin}])
+  await ctx.routeWebSocket('**/*',ws=>ws.close())
+  let boxes=0,samples=0,writes=0,unread=true,validCount=false
+  const requests=[]
+  const headers={'access-control-allow-origin':origin,'access-control-allow-headers':'*','access-control-allow-methods':'GET,POST,HEAD,OPTIONS'}
+  await ctx.route('**/*',async r=>{
+   const loc=new URL(r.request().url()),method=r.request().method(),key=loc.pathname.split('/').at(-1)
+   if(loc.origin===origin&&!loc.pathname.startsWith('/api'))return r.continue()
+   if(method==='POST'&&(loc.pathname.startsWith('/api/')||key==='upt_manage_own_notification_inbox'))writes++
+   if(loc.origin!==database)return r.fulfill({status:404,body:'{}'})
+   if(method==='OPTIONS')return r.fulfill({status:204,headers})
+   requests.push([method,key,loc.searchParams.get('select')])
+   const officeInbox=key==='crew_notifications'&&loc.searchParams.get('kind')==='neq.error_report'
+   if(key==='upt_notification_badge_count')return r.fulfill({status:validCount?200:503,json:validCount?Number(unread):{code:'PGRST000',message:'fixture badge temporarily unavailable'},headers})
+   let json=key==='upt_current_session_context'?[profile]:loc.pathname==='/auth/v1/user'?actor:key==='upt_can_manage_administration'?true:
+    key==='upt_my_portal_assignments'?[{portal:'administration',role:'administrative_staff',approved:true,revoked_at:null}]:[]
+   if(officeInbox){
+    assert.equal(loc.searchParams.get('user_id'),'eq.'+id)
+    assert.equal(loc.searchParams.get('kind'),'neq.error_report')
+    const row={id:eventId,title:'Fixture notification',body:null,kind:'briefing',link:null,created_at:'2026-01-01T10:00:00Z',read_at:unread?null:'2026-01-01T10:00:00Z'}
+    if(loc.searchParams.get('select')==='read_at'){samples++;json=[{read_at:row.read_at}]}
+    else{boxes++;json=Number(loc.searchParams.get('offset'))>0?[]:[row]}
+   }
+   if((r.request().headers().accept||'').includes('application/vnd.pgrst.object')&&Array.isArray(json))json=json[0]??null
+   return r.fulfill({status:200,json,headers})
+  })
+  const page=await ctx.newPage(),path=origin+'/portals/administration/modules/notifications'
+  page.setDefaultTimeout(7500)
+  const read=page.getByRole('button',{name:readAll,exact:true})
+  const remove=page.getByRole('button',{name:removeAll,exact:true})
+  const tap=target=>mobile?target.tap():target.click()
+  await page.goto(path)
+  await remove.waitFor().catch(async error=>{console.error({boxes,samples,requests,url:page.url(),body:(await page.locator('body').innerText()).slice(0,2000)});throw error})
+  await page.getByRole('link',{name:unreadLabel,exact:true}).waitFor()
+  assert.equal(await read.isVisible(),true,'an unavailable count must not hide an action for a visible unread item')
+  await page.goto(path+'?page=9&scope=administration')
+  await remove.waitFor()
+  assert.equal(await read.isVisible(),true,'an out-of-range page must not hide actions for existing unread items')
+  assert.equal(await page.getByText('Fixture notification',{exact:true}).count(),0)
+  await tap(remove)
+  await tap(page.getByRole('button',{name:cancel,exact:true}))
+  await remove.waitFor()
+  assert.equal(writes,0,'cancel may not start an inbox write')
+  unread=false
+  validCount=true
+  await page.goto(path+'?page=9&scope=administration')
+  await remove.waitFor()
+  await page.getByRole('link',{name:unreadLabel+' (0)',exact:true}).waitFor()
+  assert.equal(await read.count(),0,'confirmed zero unread must hide the mark-all control')
+  assert.equal(page.url(),path+'?page=9&scope=administration')
+  assert.ok(samples>=2&&boxes>=3)
+  console.log('PASS Office inbox recovery',locale,mobile?'mobile':'desktop')
  }finally{await ctx.close()}
 }
 }finally{await browser?.close();server.close()}

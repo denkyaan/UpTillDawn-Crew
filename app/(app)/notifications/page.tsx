@@ -53,25 +53,28 @@ export default async function Page({searchParams}:{searchParams?:Promise<{page?:
       .neq('kind','error_report').order('read_at',{ascending:true,nullsFirst:true}).limit(1).maybeSingle()).data
     : null
   const inboxHasRows=hasVisibleRows||Boolean(inboxSample)
-  const canMarkAllRead=(!badgeError&&(badgeCount??0)>0)||visibleUnread||inboxSample?.read_at===null
+  // A transient count failure is not an empty inbox. Preserve the existing
+  // device badge until a successful signed count is available again.
+  const unreadCount=badgeError?null:badgeCount??0
+  const canMarkAllRead=(unreadCount??0)>0||visibleUnread||inboxSample?.read_at===null
   const scope=params.scope==='administration'?'administration':params.scope==='promotion'?'promotion':null
   const prefix=scope==='administration'?'/portals/administration/modules/notifications':scope==='promotion'?'/portals/promotion/notifications':'/notifications'
   const scopedSuffix=scope?'&scope='+scope:''
   const pageHref=(target:number)=>prefix+'?page='+target+'&view='+selectedView+scopedSuffix
   const viewHref=(view:'unread'|'all')=>prefix+'?view='+view+scopedSuffix
   const labels={
-    nl:{unread:'Ongelezen',all:'Alle meldingen',empty:'Geen ongelezen meldingen.',clearAll:'Alles als gelezen (alle pagina’s)',clearing:'Verwerken…'},
-    fr:{unread:'Non lues',all:'Toutes les notifications',empty:'Aucune notification non lue.',clearAll:'Tout marquer comme lu (toutes les pages)',clearing:'Traitement…'},
-    en:{unread:'Unread',all:'All notifications',empty:'No unread notifications.',clearAll:'Mark all as read (all pages)',clearing:'Processing…'},
-    de:{unread:'Ungelesen',all:'Alle Mitteilungen',empty:'Keine ungelesenen Mitteilungen.',clearAll:'Alle als gelesen markieren (alle Seiten)',clearing:'Wird verarbeitet…'},
+    nl:{unread:'Ongelezen',all:'Alle meldingen',empty:'Geen ongelezen meldingen.',emptyPage:'Geen meldingen op deze pagina.',clearAll:'Alles als gelezen (alle pagina’s)',clearing:'Verwerken…'},
+    fr:{unread:'Non lues',all:'Toutes les notifications',empty:'Aucune notification non lue.',emptyPage:'Aucune notification sur cette page.',clearAll:'Tout marquer comme lu (toutes les pages)',clearing:'Traitement…'},
+    en:{unread:'Unread',all:'All notifications',empty:'No unread notifications.',emptyPage:'No notifications on this page.',clearAll:'Mark all as read (all pages)',clearing:'Processing…'},
+    de:{unread:'Ungelesen',all:'Alle Mitteilungen',empty:'Keine ungelesenen Mitteilungen.',emptyPage:'Keine Mitteilungen auf dieser Seite.',clearAll:'Alle als gelesen markieren (alle Seiten)',clearing:'Wird verarbeitet…'},
   }[locale]
   if(badgeError)console.error('[Notifications] badge count',badgeError.code)
 
   return <main className="space-y-4 p-4 md:p-8">
-    <NotificationBadgeSync count={badgeCount??0}/>
+    {unreadCount!==null&&<NotificationBadgeSync count={unreadCount}/>}
     <h1 className="text-3xl font-black">{translateRuntimeUi("Meldingen",locale)}</h1>
     <nav aria-label={translateRuntimeUi("Meldingen",locale)} className="flex flex-wrap gap-2">
-      <Link prefetch={false} href={viewHref('unread')} aria-current={selectedView==='unread'?'page':undefined} className={`rounded-xl border px-4 py-2 text-sm font-semibold ${selectedView==='unread'?'border-violet-500 bg-violet-500/10':'hover:bg-muted/30'}`}>{labels.unread} ({badgeCount??0})</Link>
+      <Link prefetch={false} href={viewHref('unread')} aria-current={selectedView==='unread'?'page':undefined} className={`rounded-xl border px-4 py-2 text-sm font-semibold ${selectedView==='unread'?'border-violet-500 bg-violet-500/10':'hover:bg-muted/30'}`}>{labels.unread}{unreadCount!==null?` (${unreadCount})`:''}</Link>
       <Link prefetch={false} href={viewHref('all')} aria-current={selectedView==='all'?'page':undefined} className={`rounded-xl border px-4 py-2 text-sm font-semibold ${selectedView==='all'?'border-violet-500 bg-violet-500/10':'hover:bg-muted/30'}`}>{labels.all}</Link>
     </nav>
     {!error&&<div className="flex flex-wrap justify-end gap-2">
@@ -80,7 +83,7 @@ export default async function Page({searchParams}:{searchParams?:Promise<{page?:
     </form>}
     {inboxHasRows&&<NotificationDismissButton action={markAllNotificationsRead} locale={locale}/>}
     </div>}
-    {error ? <p role="alert">{translateRuntimeUi("Meldingen konden niet worden geladen.",locale)}</p> : !visibleRows?.length ? <p>{selectedView==='unread'?labels.empty:translateRuntimeUi("Geen meldingen.",locale)}</p> : visibleRows.map(n => {
+    {error ? <p role="alert">{translateRuntimeUi("Meldingen konden niet worden geladen.",locale)}</p> : !visibleRows?.length ? <p>{page>1?labels.emptyPage:selectedView==='unread'?labels.empty:translateRuntimeUi("Geen meldingen.",locale)}</p> : visibleRows.map(n => {
       const safeLink=params.scope==='administration'?administrationNotificationHref(n.link):safeNotificationLink(n.link)
       return <article key={n.id} className={`rounded-xl border p-4 ${n.read_at ? '' : 'border-violet-500'}`}>
         <div className="flex flex-wrap items-start justify-between gap-3">
