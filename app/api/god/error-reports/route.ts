@@ -1,8 +1,7 @@
-import {inspectMainPublications} from '@/lib/main-publication-evidence'
 import { z } from 'zod'
-import { authorizeStudio, github, StudioError, studioBody, studioFailure, studioResponse } from '@/lib/god-studio-server'
+import { authorizeStudio, StudioError, studioBody, studioFailure, studioPublicRepositoryReader, studioResponse } from '@/lib/god-studio-server'
 import {currentGodEnvironment} from '@/lib/god-mode-environments'
-import {evaluateReleaseEvidence,type DeployEvidence,type ErrorReportEvidence} from '@/lib/god-mode-resolution-evidence'
+import {evaluateReleaseEvidence,IncidentReleaseReadError,readIncidentDeploymentEvidence,type ErrorReportEvidence} from '@/lib/god-mode-resolution-evidence'
 
 const postSchema=z.discriminatedUnion('action',[
   z.object({action:z.literal('mark_working'),reportId:z.string().uuid()}).strict(),
@@ -42,18 +41,11 @@ export async function POST(request:Request){
       return Boolean(value&&typeof value==='object'&&'id' in value&&(value as {id:unknown}).id===body.reportId)
     }) as ErrorReportEvidence|undefined
     if(!report)throw new StudioError('Foutrapport niet meer gevonden. Vernieuw de lijst.',409)
-    const workflow=environment==='main'?'deploy-main.yml':'deploy-cloudflare.yml'
-    const data=await github<{workflow_runs:DeployEvidence[]}>(`/actions/workflows/${workflow}/runs?per_page=50`)
-    let productionCurrentSha:string|null=null
-    if(environment==='production'){
-      const tag=await github<{object:{sha:string}}>('/git/ref/tags/production-current')
-      productionCurrentSha=tag.object.sha
-    }
-    const candidates=Array.isArray(data.workflow_runs)?data.workflow_runs:[]
-    const runs=environment==='main'?(await inspectMainPublications(candidates,path=>github(path))).successful:candidates
-    const evidence=evaluateReleaseEvidence({
-      environment,sha:body.sha,report,runs,productionCurrentSha,
-    })
+    const {data:secret,error:secretError}=await context.client.rpc('upt_god_repository_secret',{p_token:context.token})
+    if(secretError)throw new IncidentReleaseReadError()
+    const reader=studioPublicRepositoryReader(typeof secret==='string'&&secret?secret:undefined)
+    const release=await readIncidentDeploymentEvidence(environment,path=>reader.read(path))
+    const evidence=evaluateReleaseEvidence({environment,sha:body.sha,report,...release})
     if(!evidence.ok)throw new StudioError(evidence.reason,409)
     const note=body.note+' | '+environment+' deployment verified: '+evidence.sha+' / GitHub Actions #'+evidence.runId
     const {error}=await context.client.rpc('upt_god_error_report_resolve',{
@@ -64,6 +56,7 @@ export async function POST(request:Request){
     if(error)throw new StudioError('Foutrapport kon niet worden afgesloten. Vernieuw de status.',409)
     return studioResponse({ok:true,evidence:{sha:evidence.sha,runId:evidence.runId,environment}})
   }catch(error){
+    if(error instanceof IncidentReleaseReadError)return studioResponse({error:error.message},503)
     if(error instanceof z.ZodError)return studioResponse({error:error.issues[0]?.message||'Ongeldige aanvraag.'},400)
     return studioFailure(error)
   }

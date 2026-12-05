@@ -22,12 +22,53 @@ export function tokenEurosToCents(value:string):number|null{
  return integerAmount(cents)?cents:null
 }
 const validStripSize=(size:unknown):size is number=>typeof size==='number'&&Number.isSafeInteger(size)&&size>=1&&size<=1000
-export function normalizeTokenSettings(voucher:string,minimum:string,amounts:readonly string[],strip:string,allowHalf=false):TokenSettings|null{
+function gcd(first:number,second:number):number{
+ while(second!==0){const next=first%second;first=second;second=next}
+ return first
+}
+
+/** Every positive denomination can be tapped repeatedly. Look for an exact
+ * whole-voucher amount between the configured minimum and checkout ceiling.
+ * GCD scaling shrinks the search, and the common one-denomination witness
+ * needs neither a table nor a scan of all possible tap combinations. */
+function hasWholeVoucherPurchase(voucherCents:number,minimumCents:number,amounts:readonly number[]):boolean{
+ let divisor=0
+ for(const value of amounts){
+  divisor=gcd(divisor,value)
+  const common=value/gcd(value,voucherCents)*voucherCents
+  if(Math.ceil(minimumCents/common)*common<=maxOrderCents)return true
+ }
+ const cap=Math.floor(maxOrderCents/divisor)
+ const step=voucherCents/gcd(voucherCents,divisor)
+ const first=Math.ceil(minimumCents/(divisor*step))*step
+ if(first>cap)return false
+ const denominations=amounts.map(value=>value/divisor).sort((a,b)=>a-b)
+ const reachable=new Uint8Array(cap+1)
+ reachable[0]=1
+ for(let amount=0;amount<=cap;amount++){
+  if(reachable[amount]===0)continue
+  if(amount>=first&&amount%step===0)return true
+  for(const denomination of denominations){
+   const next=amount+denomination
+   if(next>cap)break
+   reachable[next]=1
+  }
+ }
+ return false
+}
+
+export function inspectTokenSettings(voucher:string,minimum:string,amounts:readonly string[],strip:string,allowHalf=false):
+ {status:'invalid'|'unreachable'}|{status:'ready';settings:TokenSettings}{
  const vouchersPerStrip=/^[1-9][0-9]{0,3}$/.test(strip.trim())?Number(strip.trim()):null
  const voucherCents=tokenEurosToCents(voucher),minimumCents=tokenEurosToCents(minimum)
  const parsedAmounts=amounts.map(tokenEurosToCents)
- if(!validStripSize(vouchersPerStrip)||voucherCents===null||minimumCents===null||!validTokenAmounts(parsedAmounts))return null
- return {voucherCents,vouchersPerStrip,allowHalf,minimumCents,amounts:parsedAmounts}
+ if(typeof allowHalf!=='boolean'||!validStripSize(vouchersPerStrip)||voucherCents===null||minimumCents===null||!validTokenAmounts(parsedAmounts))return {status:'invalid'}
+ if(!hasWholeVoucherPurchase(voucherCents,minimumCents,parsedAmounts))return {status:'unreachable'}
+ return {status:'ready',settings:{voucherCents,vouchersPerStrip,allowHalf,minimumCents,amounts:parsedAmounts}}
+}
+export function normalizeTokenSettings(voucher:string,minimum:string,amounts:readonly string[],strip:string,allowHalf=false):TokenSettings|null{
+ const result=inspectTokenSettings(voucher,minimum,amounts,strip,allowHalf)
+ return result.status==='ready'?result.settings:null
 }
 export function tokenQuote(settings:TokenSettings,basket:TokenBasket){
  const {voucherCents,vouchersPerStrip,allowHalf,minimumCents,amounts}=settings

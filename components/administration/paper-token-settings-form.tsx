@@ -1,7 +1,7 @@
 'use client'
 
 import {useEffect,useMemo,useRef,useState} from 'react'
-import {maxTokenTiles,normalizeTokenSettings,standardTokenAmounts,standardTokenMinimum,type TokenSettings} from '../../lib/venue/paper-token-register'
+import {maxTokenTiles,inspectTokenSettings,standardTokenAmounts,standardTokenMinimum,type TokenSettings} from '../../lib/venue/paper-token-register'
 
 type Locale='nl'|'en'|'fr'|'de'
 const wording={
@@ -9,6 +9,12 @@ const wording={
  en:['Token settings','Price per voucher (€)','Minimum purchase (€)','Amounts per tile (€)','Tile','Save settings','Saved.','Enter valid amounts and choose different tile values.','Could not save. Your input is retained.','Checkout requires a whole number of vouchers.'],
  fr:['Paramètres des jetons','Prix par ticket (€)','Achat minimum (€)','Montants des tuiles (€)','Tuile','Enregistrer les paramètres','Enregistré.','Saisissez des montants valides et choisissez des valeurs différentes.','Enregistrement impossible. Votre saisie est conservée.','L’achat doit correspondre à un nombre entier de tickets.'],
  de:['Token-Einstellungen','Preis pro Bon (€)','Mindestkauf (€)','Kachelbeträge (€)','Kachel','Einstellungen speichern','Gespeichert.','Gib gültige Beträge ein und wähle unterschiedliche Kachelwerte.','Speichern fehlgeschlagen. Deine Eingaben bleiben erhalten.','An der Kasse ist eine ganze Anzahl Bons erforderlich.'],
+} as const
+const unreachableCopy={
+ nl:'Met deze tegelbedragen is geen aankoop in hele bonnetjes mogelijk binnen het bestelbereik. Pas de bonprijs, het minimum of de tegels aan.',
+ en:'These tiles cannot buy a whole number of vouchers within the order limits. Change the voucher price, minimum or tile amounts.',
+ fr:'Ces tuiles ne permettent aucun achat en tickets entiers dans les limites de commande. Modifiez le prix du ticket, le minimum ou les montants.',
+ de:'Diese Kachelbeträge ermöglichen innerhalb der Bestellgrenzen keinen Kauf ganzer Bons. Passe Bonpreis, Mindestbetrag oder Kachelwerte an.',
 } as const
 const asInput=(cents:number)=>(cents/100).toFixed(2)
 const stripLabels={nl:'Bonnetjes per strip',en:'Vouchers per strip',fr:'Tickets par bande',de:'Bons pro Streifen'} as const
@@ -26,8 +32,8 @@ const tileWords={
 } as const
 type SaveState='idle'|'pending'|'saved'|'invalid'|'failed'
 
-export function PaperTokenSettingsForm({saved,locale,locked=false,saveSettings,onDraft}:{
- saved?:TokenSettings;locale:Locale;locked?:boolean;saveSettings:(settings:TokenSettings)=>Promise<boolean>;onDraft?:(settings:TokenSettings|null)=>void
+export function PaperTokenSettingsForm({saved,locale,locked=false,saveBlocked=false,saveSettings,onDraft}:{
+ saved?:TokenSettings;locale:Locale;locked?:boolean;saveBlocked?:boolean;saveSettings:(settings:TokenSettings)=>Promise<boolean|'conflict'>;onDraft?:(settings:TokenSettings|null)=>void
 }){
  const [voucher,setVoucher]=useState(saved?asInput(saved.voucherCents):'')
  const [allowHalf,setAllowHalf]=useState(saved?.allowHalf??false)
@@ -38,7 +44,9 @@ export function PaperTokenSettingsForm({saved,locale,locked=false,saveSettings,o
  const busy=useRef(false)
  const [title,priceLabel,minLabel,tileGroup,tileLabel,save,savedLabel,invalid,failed,tips]=wording[locale]
  const [add,remove,earlier,later,previewNote]=tileWords[locale]
- const next=useMemo(()=>normalizeTokenSettings(voucher,minimum,amounts,strip,allowHalf),[voucher,minimum,amounts,strip,allowHalf])
+ const validation=useMemo(()=>inspectTokenSettings(voucher,minimum,amounts,strip,allowHalf),[voucher,minimum,amounts,strip,allowHalf])
+ const next=validation.status==='ready'?validation.settings:null
+ const unreachable=validation.status==='unreachable'
  useEffect(()=>{onDraft?.(next)},[next,onDraft])
  function changeAmounts(update:(previous:string[])=>string[]){
   setAmounts(update);setResult('idle')
@@ -54,10 +62,10 @@ export function PaperTokenSettingsForm({saved,locale,locked=false,saveSettings,o
  }
  const change=(setter:(n:string)=>void,value:string)=>{setter(value);setResult('idle')}
  async function submit(){
-  if(locked||busy.current)return
+  if(locked||saveBlocked||unreachable||busy.current)return
   if(!next){setResult('invalid');return}
   busy.current=true;setResult('pending')
-  try{setResult(await saveSettings(next)?'saved':'failed')}
+  try{const saved=await saveSettings(next);setResult(saved==='conflict'?'idle':saved?'saved':'failed')}
   catch{setResult('failed')}
   finally{busy.current=false}
  }
@@ -85,7 +93,8 @@ export function PaperTokenSettingsForm({saved,locale,locked=false,saveSettings,o
    </fieldset>
    <p>{previewNote}</p>
    <p>{tips}</p>
-   <button type="submit" className="rounded border px-3 py-2">{save}</button>
+   {unreachable&&<p role="alert">{unreachableCopy[locale]}</p>}
+   <button type="submit" className="rounded border px-3 py-2" disabled={saveBlocked||unreachable}>{save}</button>
   </fieldset>
   {result==='saved'&&<p role="status">{savedLabel}</p>}
   {result==='invalid'||result==='failed'?<p role="alert">{result==='invalid'?invalid:failed}</p>:null}

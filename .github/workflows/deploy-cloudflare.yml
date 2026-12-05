@@ -110,6 +110,14 @@ jobs:
           node-version: 24
           cache: npm
 
+      - name: Install PostgreSQL client for production metadata checks
+        run: command -v psql || (sudo apt-get update && sudo apt-get install -y postgresql-client)
+
+      - name: Require 38 or more exact live Production checks before any change
+        env:
+          PRODUCTION_PREFLIGHT_DATABASE_URL: ${{ secrets.PRODUCTION_PREFLIGHT_DATABASE_URL }}
+        run: node scripts/verify-production-live-preflight.mjs
+
       - name: Verify production administration schema before release
         run: node scripts/production-schema-contract.mjs
 
@@ -285,7 +293,7 @@ jobs:
             exit 1
           fi
 
-      - name: Record successfully verified production release
+      - name: Record successfully verified production release ${{ inputs.release_sha || github.sha }}
         env:
           GH_TOKEN: ${{ github.token }}
         shell: bash

@@ -41,8 +41,8 @@ const stepDestination:Partial<Record<EventStep,Destination>>={
 const contractSteps:readonly EventStep[]=['artistShortlist','artistAvailability','artistOffer','artistContract']
 
 export function eventLifecycleDestination(workspace:EventCommandWorkspace,step:EventStep,eventId:string){
- if(step==='defaultTiles')return paths.administration.sales+'?tab=register&scope=template'
- if(step==='catalogueStock')return eventCommandDestination('administration','sales',eventId)+'&tab=register'
+ if(step==='defaultTiles')return paths[workspace].sales+'?tab=register&scope=template'
+ if(step==='catalogueStock')return eventCommandDestination(workspace,'sales',eventId)+'&tab=register'
  if(contractSteps.includes(step))return '/portals/administration/modules/contracts?event='+encodeURIComponent(eventId)
  const destination=stepDestination[step]
  return destination?eventCommandDestination(workspace,destination,eventId):null

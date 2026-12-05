@@ -411,6 +411,8 @@ const ROWS: Record<string, Row> = {
   'GitHub-resultaat is te groot.': { fr: 'Le résultat GitHub est trop volumineux.', en: 'The GitHub result is too large.', de: 'Das GitHub-Ergebnis ist zu groß.' },
   'GitHub gaf geen bruikbaar antwoord.': { fr: 'GitHub n’a pas renvoyé de réponse exploitable.', en: 'GitHub did not return a usable response.', de: 'GitHub hat keine brauchbare Antwort geliefert.' },
   'De GitHub-koppeling kon niet worden gecontroleerd.': { fr: 'Impossible de vérifier la connexion GitHub.', en: 'The GitHub connection could not be checked.', de: 'Die GitHub-Verbindung konnte nicht geprüft werden.' },
+  'Deploymentbewijs is tijdelijk niet controleerbaar. Het foutrapport blijft open.': { fr: 'La preuve du déploiement est temporairement invérifiable. Le rapport d’erreur reste ouvert.', en: 'Deployment evidence cannot be verified right now. The error report stays open.', de: 'Der Bereitstellungsnachweis kann momentan nicht geprüft werden. Der Fehlerbericht bleibt offen.' },
+  'Foutrapport kon niet worden bijgewerkt.': { fr: 'Impossible de mettre à jour le rapport d’erreur.', en: 'The error report could not be updated.', de: 'Der Fehlerbericht konnte nicht aktualisiert werden.' },
   'GitHub koppelen': { fr: 'Connecter GitHub', en: 'Connect GitHub', de: 'GitHub verbinden' },
   'Ontkoppelen': { fr: 'Déconnecter', en: 'Disconnect', de: 'Trennen' },
   'Supabase-toegang instellen': { fr: 'Configurer l’accès Supabase', en: 'Configure Supabase access', de: 'Supabase-Zugriff einrichten' },

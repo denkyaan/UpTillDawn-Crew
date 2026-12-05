@@ -368,8 +368,10 @@ export function GodStudio(){
     </section>:<>
     {tab==='overview'&&<MakerOverview key={environment} environment={environment} navigate={destination=>{setTab(destination);if(destination==='versions')void action(loadHistory)}}/>}
     {tab==='logs'&&<MakerLogs environment={environment} onDiagnose={(reportId,prompt)=>{
-      setSelectedErrorReport(environment==='main'?reportId:null)
-      setTextAiPrompt(prompt)
+      if(environment===localEnvironment){
+        setSelectedErrorReport(reportId)
+        setTextAiPrompt(prompt)
+      }
       setTab('ai')
     }}/>}
     {tab==='builder'&&<GodVisualBuilder onOpenSource={(file,line)=>void open(file,line)} onPrepareAi={prepareAiFromBuilder}/>}

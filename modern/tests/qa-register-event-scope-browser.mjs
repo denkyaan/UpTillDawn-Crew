@@ -1,0 +1,163 @@
+// Exact built Main candidate with synthetic signed roles and loopback RPCs only.
+// No credentials, real records, payments or hosted mutations.
+import assert from 'node:assert/strict'
+import {createServer} from 'node:http'
+import {fileURLToPath} from 'node:url'
+import {readFile} from 'node:fs/promises'
+import {chromium} from 'playwright'
+
+const origin='http://127.0.0.1:55320'
+const database=process.env.UPT_UI_FIXTURE_DB_ORIGIN||'http://127.0.0.1:55321'
+assert.ok(['http://127.0.0.1:55321','http://127.0.0.1:54321'].includes(database))
+if(database.endsWith(':54321'))assert.equal(process.env.BOT_SUPABASE_URL,database,'DISPOSABLE_CI_DATABASE_REQUIRED')
+const id='41c1d478-d738-4648-8824-f9ccf21ca701',eventId='d4e22682-f91f-4d6e-85ea-677123ef9161'
+const archived='0bcf6112-51f7-4e98-b6e7-6e9a1f2cfa0d',expires=Math.floor(Date.now()/1000)+3600
+const actor={id,email:'head@example.invalid',aud:'authenticated',role:'authenticated',app_metadata:{},user_metadata:{},identities:[],created_at:'2026-01-01T00:00:00Z'}
+const profile={id,role:'staff',effective_role:'staff',approved:true,account_blocked:false,is_owner:false,full_name:'Fictieve beheerder',email:actor.email,verified_email:actor.email}
+const encode=o=>Buffer.from(JSON.stringify(o)).toString('base64url')
+const session={access_token:encode({alg:'HS256'})+'.'+encode({sub:id,exp:expires,role:'authenticated',aal:'aal1'})+'.fixture',
+ token_type:'bearer',refresh_token:'fixture-refresh',expires_at:expires,expires_in:3600,user:actor}
+const root=fileURLToPath(new URL('../dist',import.meta.url))
+const server=createServer(async(req,res)=>{
+ const {pathname}=new URL(req.url,origin)
+ const file=pathname.startsWith('/assets/')||pathname.includes('.')?pathname:'/index.html'
+ const types={js:'application/javascript',css:'text/css',html:'text/html',json:'application/json'}
+ try{res.setHeader('content-type',types[file.split('.').at(-1)]||'application/octet-stream');res.end(await readFile(root+file))}
+ catch{res.statusCode=404;res.end()}
+})
+await new Promise(r=>server.listen(55320,'127.0.0.1',r))
+const authz=[{portal:'administration',role:'administrative_staff',approved:true,revoked_at:null}]
+const event={id:eventId,name:'Synthetic visible event',status:'draft',start_at:'2034-01-03T19:00:00Z'}
+const defaultSettings={vouchersPerStrip:5,allowHalf:false,minimumCents:1000,amounts:[200,500,1000,2000,5000]}
+const wording={
+ nl:['Het gekozen evenement is niet beschikbaar. Kies zelf een ander evenement.','Prijs per bonnetje (€)','Instellingen opslaan','Laad opgeslagen instellingen','Behoud mijn concept','Neem opgeslagen instellingen over','Opgeslagen.','De nieuwere versie kon niet worden geladen. Je invoer is behouden.'],
+ en:['The selected event is unavailable. Choose another event.','Price per voucher (€)','Save settings','Load saved settings','Keep my draft','Use saved settings','Saved.','The newer version could not be loaded. Your draft is retained.'],
+ fr:['L’événement sélectionné est indisponible. Choisissez un autre événement.','Prix par ticket (€)','Enregistrer les paramètres','Charger les paramètres enregistrés','Garder mon brouillon','Utiliser les paramètres enregistrés','Enregistré.','La version plus récente n’a pas pu être chargée. Votre brouillon est conservé.'],
+ de:['Die gewählte Veranstaltung ist nicht verfügbar. Wähle eine andere Veranstaltung.','Preis pro Bon (€)','Einstellungen speichern','Gespeicherte Einstellungen laden','Meinen Entwurf behalten','Gespeicherte Einstellungen übernehmen','Gespeichert.','Die neuere Version konnte nicht geladen werden. Dein Entwurf bleibt erhalten.'],
+}
+let browser
+try{
+ browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||undefined,args:['--no-sandbox']})
+ for(const [locale,[unavailable,priceLabel,saveLabel,loadLabel,keepLabel,useLabel,savedLabel,loadFailed]] of Object.entries(wording)){
+  for(const mobile of [false,true]){
+   const ctx=await browser.newContext({locale:locale==='en'?'en-IE':locale+'-BE',serviceWorkers:'block',
+    viewport:{width:mobile?390:1280,height:844},isMobile:mobile,hasTouch:mobile})
+   try{
+    await ctx.addCookies([{name:'sb-127-auth-token',value:'base64-'+encode(session),url:origin},
+     {name:'uptilldawn-language',value:locale,url:origin},{name:'uptilldawn-language-source',value:'account',url:origin}])
+    await ctx.routeWebSocket('**/*',ws=>ws.close())
+    const headers={'access-control-allow-origin':origin,'access-control-allow-headers':'*','access-control-allow-methods':'GET,POST,HEAD,OPTIONS'}
+    let revision=1,voucherCents=200,failRead=false,mode=null,locked=false
+    const requests=[],saves=[],readRequests=[]
+    await ctx.route('**/*',async r=>{
+     const url=new URL(r.request().url()),method=r.request().method(),key=url.pathname.split('/').at(-1)
+     if(url.origin===origin&&!url.pathname.startsWith('/api'))return r.continue()
+     if(url.origin!==database)return r.fulfill({status:404,body:'{}'})
+     if(method==='OPTIONS')return r.fulfill({status:204,headers})
+     const args=method==='POST'?r.request().postDataJSON():null
+     requests.push({key,method,args,params:url.searchParams})
+     const tariff=()=>({settings:mode==='eventpay'?null:{...defaultSettings,voucherCents},revision,locked,reason:mode})
+     let status=200,json=key==='upt_current_session_context'?[profile]:url.pathname==='/auth/v1/user'?actor:
+      key==='upt_can_manage_administration'?true:key==='upt_my_portal_assignments'?authz:key==='event_members'?[{event_id:eventId}]:
+      key==='events'?[event]:key==='upt_own_register_admin_snapshot'?{workplaces:[],tiles:[],stock:[],mode:null,station:null}:[],
+      contentRange
+     if(key==='upt_admin_paper_token_tariff_get'){
+      readRequests.push(args)
+      if(failRead){status=503;json={code:'PGRST000',message:'fixture unavailable'}}
+      else json=tariff()
+     }
+     if(key==='upt_admin_paper_token_tariff_save'){
+      saves.push(args)
+      if(args.p_revision!==revision){status=409;json={code:'40001',message:'paper_tokens_tariff_conflict'}}
+      else {voucherCents=args.p_voucher;revision++;json=tariff()}
+     }
+     if(key==='sales_transactions')contentRange='*/0'
+     if((r.request().headers().accept||'').includes('application/vnd.pgrst.object')&&Array.isArray(json))json=json[0]??null
+     return r.fulfill({status,json,headers:contentRange?{...headers,'content-range':contentRange}:headers})
+    })
+    const page=await ctx.newPage(),path=origin+'/portals/administration/sales'
+    page.setDefaultTimeout(7500)
+    const go=url=>page.goto(url,{waitUntil:'domcontentloaded'})
+    const click=button=>mobile?button.tap():button.click()
+    const button=name=>page.getByRole('button',{name,exact:true})
+    const tariffField=page.getByLabel(priceLabel,{exact:true})
+    const save=button(saveLabel)
+    const read=button(loadLabel)
+    for(const [suffix,control] of [['tab=tokens','[data-token-settings]'],['tab=register&scope=event','[data-live-register-catalog]'],['tab=sales','[data-tour="price-lists"]']]){
+     const start=requests.length
+     const target=path+'?'+suffix+'&event='+archived
+     await go(target)
+     await page.getByText(unavailable,{exact:true}).waitFor()
+     assert.equal(page.url(),target)
+     assert.equal(await page.locator('select[name=event]').inputValue(),'')
+     assert.equal(await page.locator(control).count(),0)
+     assert.deepEqual(requests.slice(start).filter(row=>['sales_transactions','upt_admin_paper_token_tariff_get',
+      'upt_own_register_admin_snapshot','event_documents','workplaces'].includes(row.key)),[],'no data read for any fallback event')
+    }
+
+    // The operator must explicitly select an available event, with no silent write.
+    await go(path+'?tab=tokens&event='+archived)
+    await page.getByText(unavailable,{exact:true}).waitFor()
+    const selector=page.locator('select[name=event]')
+    await selector.selectOption(eventId)
+    await click(page.locator('form').filter({has:selector}).getByRole('button'))
+    await tariffField.waitFor()
+    assert.equal(new URL(page.url()).searchParams.get('event'),eventId)
+    assert.equal(readRequests.at(-1).p_event,eventId)
+    assert.equal(saves.length,0)
+
+    // Competing admin changes the tariff after the current form was opened.
+    await tariffField.fill('3.00')
+    revision=2;voucherCents=400
+    await click(save)
+    await read.waitFor()
+    assert.equal(await save.isDisabled(),true)
+    assert.equal(await tariffField.inputValue(),'3.00')
+    assert.deepEqual(saves.map(row=>row.p_revision),[1])
+    failRead=true
+    await click(read)
+    await page.getByText(loadFailed,{exact:true}).waitFor()
+    assert.equal(await save.isDisabled(),true)
+    assert.equal(await tariffField.inputValue(),'3.00')
+    failRead=false
+    await click(read)
+    await button(keepLabel).waitFor()
+    assert.match(await page.locator('dl').filter({has:page.locator('dt')}).first().innerText(),/4[,.]00|4\s?€/u)
+    assert.deepEqual(saves.map(row=>row.p_revision),[1],'viewing latest never writes')
+    await click(button(keepLabel))
+    assert.equal(await tariffField.inputValue(),'3.00')
+    assert.deepEqual(saves.map(row=>row.p_revision),[1],'keeping draft never writes')
+    await click(save)
+    await page.getByText(savedLabel,{exact:true}).waitFor()
+    assert.deepEqual(saves.map(row=>[row.p_revision,row.p_voucher,row.p_event]),[[1,300,eventId],[2,300,eventId]])
+
+    if(locale==='nl'&&!mobile||locale==='fr'&&mobile){
+     await tariffField.fill('5.00')
+     revision=4;voucherCents=600
+     await click(save)
+     await read.waitFor()
+     await click(read)
+     await button(useLabel).waitFor()
+     await click(button(useLabel))
+     assert.equal(await tariffField.inputValue(),'6.00')
+     assert.deepEqual(saves.map(row=>row.p_revision),[1,2,3],'using saved settings cancels the draft without a fourth write')
+    }
+    if(locale==='en'&&mobile){
+     await tariffField.fill('5.00')
+     revision=4;mode='eventpay';locked=true
+     await click(save)
+     await read.waitFor()
+     await click(read)
+     await button(useLabel).waitFor()
+     assert.equal(await button(keepLabel).count(),0)
+     assert.equal(await save.isDisabled(),true)
+     assert.equal(await tariffField.inputValue(),'5.00','locked latest revision stays read-only until explicit discard')
+     await click(button(useLabel))
+     await page.locator('[data-token-settings]').waitFor({state:'detached'})
+     assert.deepEqual(saves.map(row=>row.p_revision),[1,2,3],'adopting EventPay never writes')
+    }
+    console.log('PASS isolated signed cash settings stale event and tariff revision',locale,mobile?'mobile':'desktop')
+   }finally{await ctx.close()}
+  }
+ }
+}finally{await browser?.close();await new Promise(r=>server.close(r))}

@@ -1,5 +1,4 @@
 import {GodGitHubError,githubRetryHeaders} from "../../../lib/god-github-read.ts"
-import {inspectMainPublications} from '../../../lib/main-publication-evidence.ts'
 // Original Maker Studio mutations, separated from the old Next runtime.
 // The Hono router enforces UPT_MIGRATION_ALLOW_WRITES before invoking this
 // module. Every invocation revalidates the signed user's separate, short-lived
@@ -8,9 +7,9 @@ import type {SupabaseClient} from "@supabase/supabase-js"
 import {parseCookieHeader} from "@supabase/ssr"
 import {z} from "zod"
 import {readStrictJson} from "../../../lib/strict-json-body.ts"
-import {evaluateReleaseEvidence,type DeployEvidence,type ErrorReportEvidence}
+import {evaluateReleaseEvidence,IncidentReleaseReadError,readIncidentDeploymentEvidence,type ErrorReportEvidence}
  from "../../../lib/god-mode-resolution-evidence.ts"
-import {makerGithubRead} from "./native-maker-studio-reads.ts"
+import {makerGithubRead,makerPublicRepositoryReader} from "./native-maker-studio-reads.ts"
 import {godRequestCrossSite} from "./native-maker-reads.ts"
 
 export type MakerBusinessMethod="automation"|"data"|"report"|"connect"|"disconnect"
@@ -121,13 +120,12 @@ async function errorReport(db:SupabaseClient,token:string,request:Request){
  const found=Array.isArray(reports)?reports.find(x=>x&&typeof x==="object"&&
   (x as {id?:unknown}).id===input.reportId):undefined
  if(!found)throw new SourceError("Foutrapport niet meer gevonden. Vernieuw de lijst.",409)
- const raw=await makerGithubRead("/actions/workflows/deploy-main.yml/runs?per_page=50") as
-  {workflow_runs?:DeployEvidence[]}
- const published=await inspectMainPublications(Array.isArray(raw?.workflow_runs)?raw.workflow_runs:[],path=>makerGithubRead(path))
+ const {data:secret,error:secretError}=await db.rpc("upt_god_repository_secret",{p_token:token})
+ if(secretError)throw new IncidentReleaseReadError()
+ const reader=makerPublicRepositoryReader(typeof secret==="string"&&secret?secret:undefined)
+ const release=await readIncidentDeploymentEvidence("main",path=>reader.read(path))
  const evidence=evaluateReleaseEvidence({
-  environment:"main",sha:input.sha,report:found as ErrorReportEvidence,
-  runs:published.successful,
-  productionCurrentSha:null
+  environment:"main",sha:input.sha,report:found as ErrorReportEvidence,...release
  })
  if(!evidence.ok)throw new SourceError(evidence.reason,409)
  const note=input.note+" | main deployment verified: "+evidence.sha+
@@ -168,6 +166,7 @@ export async function nativeMakerBusinessResponse(
   if(method==="report")return await errorReport(db,token,request)
   return await connection(db,token,request,method==="disconnect")
  }catch(error){
+  if(error instanceof IncidentReleaseReadError)return reply({error:error.message},503)
   if(error instanceof SourceError||error instanceof GodGitHubError)return reply({error:error.message},error.status,githubRetryHeaders(error))
   // Never expose unknown provider response bodies or credentials.
   return reply({error:generic},500)

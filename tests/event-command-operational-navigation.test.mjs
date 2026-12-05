@@ -49,3 +49,12 @@ test('command center keeps event scope and does not send Office users to Admin',
  assert.equal(eventLifecycleDestination('administration','workplaces',eventId),'/portals/administration/modules/workplaces?event='+eventId)
  assert.equal(eventCommandDestination('administration','timesheets','a&event=other'),'/portals/administration/timesheets?event=a%26event%3Dother')
 })
+
+test('Admin checklist register links keep the available Admin surface and exact event scope',()=>{
+ assert.equal(eventLifecycleDestination('crew','defaultTiles',eventId),'/sales?tab=register&scope=template')
+ assert.equal(eventLifecycleDestination('crew','catalogueStock',eventId),'/sales?event='+eventId+'&tab=register')
+ const sales=read('app/(app)/sales/page.tsx')
+ assert.match(sales,/<SalesReport searchParams=\{searchParams\} view="admin"\/>/)
+ const shared=read('components/sales/sales-report.tsx')
+ assert.match(shared,/if\(!current.isAdmin\)redirect/)
+})

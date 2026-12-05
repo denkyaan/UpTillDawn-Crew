@@ -25,7 +25,9 @@ WITH release_migrations(version,name) AS (
     ('20261204204200','administration_access_from_leadership'),
     ('20261204205200','register_saved_layout_library'),
     ('20261204205400','register_link_layout_to_event_stock'),
-    ('20261204214500','admin_paper_token_tariffs')
+    ('20261204214500','admin_paper_token_tariffs'),
+    ('20261205084500','record_role_watcher_successful_checks'),
+    ('20261205122900','event_onboarding_current_briefings')
 ), installed_release_migrations(version) AS (
   SELECT required.version
   FROM release_migrations required
@@ -398,9 +400,21 @@ WITH release_migrations(version,name) AS (
       AND (SELECT relrowsecurity FROM pg_class WHERE oid=to_regclass('upt_private.paper_token_tariffs'))
       AND to_regprocedure('public.upt_paper_bar_checkout(uuid,uuid,uuid,integer,jsonb)') IS NULL,false)
   UNION ALL
+  SELECT 'role_watcher_health_checks_are_private', true,
+    EXISTS (SELECT 1 FROM installed_release_migrations WHERE version='20261205084500')
+    AND coalesce(
+      NOT has_function_privilege('authenticated',to_regprocedure('upt_private.check_role_operational_automation(text)'),'EXECUTE')
+      AND NOT has_function_privilege('anon',to_regprocedure('upt_private.check_role_operational_automation(text)'),'EXECUTE'),false)
+  UNION ALL
+  SELECT 'event_onboarding_requires_current_briefings', true,
+    EXISTS (SELECT 1 FROM installed_release_migrations WHERE version='20261205122900')
+    AND coalesce(
+      NOT has_function_privilege('authenticated',to_regprocedure('upt_private.event_onboarding_current_steps(uuid,uuid)'),'EXECUTE')
+      AND NOT has_function_privilege('anon',to_regprocedure('upt_private.event_onboarding_current_steps(uuid,uuid)'),'EXECUTE'),false)
+  UNION ALL
   SELECT 'main_tip_migration_in_history', false,
     EXISTS(SELECT 1 FROM installed_release_migrations
-      WHERE version='20261204214500')
+      WHERE version='20261205122900')
 )
 SELECT name,required,passed,
   CASE WHEN passed THEN 'PASS'

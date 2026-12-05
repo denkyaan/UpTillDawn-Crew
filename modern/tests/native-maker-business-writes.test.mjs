@@ -15,13 +15,14 @@ function request(path,method="POST",body=null,headers={}){
  return new Request(origin+path,{method,headers:h,
   ...(body===null?{}:{body:JSON.stringify(body)})})
 }
-function fixture({session=true,owner=true,changeError=null,reports=[{id:uuid,status:"new",created_at:date}]}={}){
+function fixture({session=true,owner=true,changeError=null,repoSecret=null,repoError=null,reports=[{id:uuid,status:"new",created_at:date}]}={}){
  const calls=[]
  const db={
   rpc:async(name,args)=>{
    calls.push({name,args})
    if(name==="upt_god_session_valid")return {data:session,error:null}
    if(name==="upt_current_is_owner")return {data:owner,error:null}
+   if(name==="upt_god_repository_secret")return {data:repoSecret,error:repoError}
    if(name==="upt_god_error_reports")return {data:reports,error:null}
    if(name==="upt_god_repository_connect"||name==="upt_god_repository_disconnect"||
       name==="upt_save_automation_rule"||name==="upt_god_data_mutate"||
@@ -143,8 +144,8 @@ test("Maker report closure requires latest successful Main deploy strictly newer
  const original=globalThis.fetch
  const calls=[]
  let auditOnly=false
- globalThis.fetch=async url=>{
-  calls.push(String(url))
+ globalThis.fetch=async (url,options)=>{
+  calls.push({url:String(url),auth:options.headers.Authorization})
   if(String(url).includes("/actions/runs/123/jobs?"))return Response.json({jobs:[
    {run_id:123,name:"Publiceer Main",status:"completed",conclusion:auditOnly?"skipped":"success"},
    {run_id:123,name:"Controleer Main met testaccounts",status:"completed",conclusion:"success"},
@@ -155,7 +156,7 @@ test("Maker report closure requires latest successful Main deploy strictly newer
   ]})
  }
  try{
-  const f=fixture()
+  const f=fixture({repoSecret:"synthetic-maker-evidence-read-key"})
   const payload={action:"resolve",reportId:uuid,note:"De root cause is bevestigd en de flow is opnieuw getest.",sha}
   const r=await run(f,"report",request("/api/god/error-reports","POST",payload))
   assert.equal(r.status,200)
@@ -164,7 +165,9 @@ test("Maker report closure requires latest successful Main deploy strictly newer
   assert.equal(end.args.p_report,uuid)
   assert.ok(end.args.p_note.includes("main deployment verified: "+sha))
   assert.equal(calls.length,2)
-  assert.ok(calls[0].includes("/actions/workflows/deploy-main.yml/runs?"))
+  assert.ok(calls[0].url.includes("/actions/workflows/deploy-main.yml/runs?"))
+  assert.ok(calls.every(call=>call.auth==="Bearer synthetic-maker-evidence-read-key"))
+  assert.doesNotMatch(JSON.stringify(end),/synthetic-maker-evidence-read-key/)
   const stale=fixture({reports:[{id:uuid,status:"new",created_at:"2026-11-23T12:00:00Z"}]})
   const no=await run(stale,"report",request("/api/god/error-reports","POST",payload))
   assert.equal(no.status,409)
@@ -174,6 +177,51 @@ test("Maker report closure requires latest successful Main deploy strictly newer
   assert.equal((await run(skipped,"report",request("/api/god/error-reports","POST",payload))).status,409)
   assert.ok(!skipped.calls.some(x=>x.name==="upt_god_error_report_resolve"))
 
+ }finally{globalThis.fetch=original}
+})
+test("Maker incident evidence is read-only and unavailable evidence cannot close the report",async()=>{
+ const original=globalThis.fetch
+ let scenario="repository-read-failed"
+ const calls=[]
+ globalThis.fetch=async (url,init)=>{
+  const path=new URL(String(url)).pathname
+  calls.push({path,auth:init.headers.Authorization,method:init.method??"GET"})
+  if(scenario==="expired-key"&&init.headers.Authorization)return Response.json({message:"private provider detail"},{status:401})
+  if(scenario==="unavailable-list")return Response.json({internal:"private"}, {status:200})
+  if(path.endsWith("/runs/123/jobs")){
+   if(scenario==="limited-jobs")return Response.json({message:"secondary rate limit, private detail"},{status:403,headers:{"Retry-After":"120"}})
+   if(scenario==="unavailable-jobs")return Response.json({jobs:[]})
+   return Response.json({jobs:[{run_id:123,name:"Publiceer Main",status:"completed",conclusion:"success"}]})
+  }
+  return Response.json({workflow_runs:[{id:123,head_sha:sha,head_branch:"main",event:"workflow_run",
+    status:"completed",conclusion:"success",created_at:"2026-11-22T12:00:00Z",updated_at:"2026-11-22T12:01:00Z"}]})
+ }
+ const payload={action:"resolve",reportId:uuid,note:"De oorzaak is bevestigd en de flow is opnieuw getest.",sha}
+ const req=()=>request("/api/god/error-reports","POST",payload)
+ try{
+  for(const [caseName,expected] of [
+   ["repository-read-failed",503],["limited-jobs",429],
+   ["unavailable-list",503],["unavailable-jobs",503],["expired-key",200],
+  ]){
+   scenario=caseName
+   calls.length=0
+   const f=fixture({repoSecret:"fixture-evidence-"+caseName,repoError:caseName==="repository-read-failed"?{message:"private"}:null})
+   const response=await run(f,"report",req())
+   assert.equal(response.status,expected,caseName)
+   assert.doesNotMatch(await response.text(),/private|fixture-evidence-/)
+   assert.ok(calls.every(call=>call.method==="GET"))
+   assert.equal(f.calls.some(x=>x.name==="upt_god_error_report_resolve"),expected===200)
+   if(caseName==="repository-read-failed")assert.equal(calls.length,0)
+   if(caseName==="limited-jobs"){
+    assert.equal(response.headers.get("retry-after"),"120")
+    assert.equal(calls.length,2)
+    assert.ok(calls.every(call=>call.auth))
+    calls.length=0
+    assert.equal((await run(f,"report",req())).status,429)
+    assert.equal(calls.length,0,"warm cooldown blocks repeated requests")
+   }
+   if(caseName==="expired-key")assert.deepEqual(calls.map(call=>!!call.auth),[true,false,false])
+  }
  }finally{globalThis.fetch=original}
 })
 test("GitHub connect validates exact repo push permission and never exposes repository token",async()=>{

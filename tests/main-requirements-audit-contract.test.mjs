@@ -30,7 +30,7 @@ test('do not misrepresent EventPay statement import as real RFID/QR checkout',()
 test('seven distinct persistent role bots and live 6-role sessions are not certified by source-only fixtures',()=>{
  const audit=inspectRequirements()
  assert.equal(audit.requirements.find(x=>x.id==='seven-role-bots')?.status,'not-demonstrated-by-existing-fixtures')
- assert.equal(audit.requirements.find(x=>x.id==='six-role-live-qa')?.status,'blocked-on-main-qa-credentials')
+ assert.equal(audit.requirements.find(x=>x.id==='six-role-live-qa')?.status,'requires-bound-live-main-run-evidence')
  const stress=readFileSync('scripts/seed-15-bot-users.mjs','utf8')
  assert.match(stress,/const roles = \['admin', 'responsible', \.\.\.Array\(13\)\.fill\('staff'\)\]/)
  const six=readFileSync('scripts/e2e-all-portals.mjs','utf8')

@@ -17,6 +17,7 @@ import {ExternalServicesReadiness} from '@/components/admin/external-services-re
 import {createPriceListDocument,createPriceListTextEntry,archiveEventDocument} from '@/lib/actions/uptilldawn'
 import {MAX_REVENUE_TRANSACTIONS,revenueCoverageComplete,summarizeSalesRevenue,type SalesRevenueRow} from '@/lib/sales/revenue-summary'
 
+const salesEventId=/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i
 const money=(cents:number)=>new Intl.NumberFormat('nl-BE',{style:'currency',currency:'EUR'}).format(cents/100)
 
 type EventRow={id:string;name:string;status:string;start_at:string}
@@ -87,13 +88,14 @@ export async function SalesReport({
     eventLoadError=Boolean(error)
     events=(data||[]) as EventRow[]
   }else if(!templateRequested){
-    const [{data:members},{data:shifts}]=await Promise.all([
+    const [membersResult,shiftsResult]=await Promise.all([
       s.from('event_members').select('event_id').eq('user_id',current.id),
       s.from('shifts').select('event_id').eq('user_id',current.id).neq('status','cancelled'),
     ])
+    eventLoadError=Boolean(membersResult.error||shiftsResult.error)
     const ids=[...new Set([
-      ...(members||[]).map(row=>row.event_id),
-      ...(shifts||[]).map(row=>row.event_id),
+      ...(membersResult.data||[]).map(row=>row.event_id),
+      ...(shiftsResult.data||[]).map(row=>row.event_id),
     ])]
     if(ids.length){
       const {data,error}=await s
@@ -102,19 +104,32 @@ export async function SalesReport({
         .in('id',ids)
         .neq('status','archived')
         .order('start_at',{ascending:false})
-      eventLoadError=Boolean(error)
+      eventLoadError ||= Boolean(error)
       events=(data||[]) as EventRow[]
     }
   }
 
-  const selected=events.find(event=>event.id===params.event)||events[0]||null
+  // An explicit URL may be stale, inaccessible, archived, or malformed.
+  // Never substitute another event in an editable catalogue or revenue view.
+  const eventRequested=params.event!==undefined
+  const requestedEvent=typeof params.event==='string'&&salesEventId.test(params.event)?params.event.toLowerCase():null
+  const selected=eventRequested?events.find(event=>event.id===requestedEvent)??null:events[0]??null
+  const unavailableEvent=!templateRequested&&eventRequested&&!selected&&!eventLoadError
+  const eventPrompt={
+    nl:['Het gekozen evenement is niet beschikbaar. Kies zelf een ander evenement.','Kies een evenement'],
+    en:['The selected event is unavailable. Choose another event.','Choose an event'],
+    fr:['L’événement sélectionné est indisponible. Choisissez un autre événement.','Choisissez un événement'],
+    de:['Die gewählte Veranstaltung ist nicht verfügbar. Wähle eine andere Veranstaltung.','Veranstaltung wählen'],
+  }[locale]
+  const eventOptions=<><option value="" disabled>{eventPrompt[1]}</option>
+    {events.map(event=><option key={event.id} value={event.id}>{event.name}</option>)}</>
   const labels={
     nl:['Verkopen','Kassategels','Evenement','Openen','Geen evenement beschikbaar.','Evenementen konden tijdelijk niet worden geladen.'],
     en:['Sales','Register tiles','Event','Open','No event available.','Events could not be loaded.'],
     fr:['Ventes','Tuiles de caisse','Événement','Ouvrir','Aucun événement disponible.','Impossible de charger les événements.'],
     de:['Verkäufe','Kassenkacheln','Veranstaltung','Öffnen','Keine Veranstaltung verfügbar.','Veranstaltungen konnten nicht geladen werden.'],
   }[locale]
-  const templatePane=catalogueTab&&(templateRequested||(!events.length&&!eventLoadError&&params.scope!=='event'))
+  const templatePane=catalogueTab&&(templateRequested||(!eventRequested&&!events.length&&!eventLoadError&&params.scope!=='event'))
   const templateLabels={
     nl:['Per evenement','Standaardindeling'],en:['Per event','Default layout'],fr:['Par événement','Modèle standard'],de:['Pro Veranstaltung','Standardlayout'],
   }[locale]
@@ -122,6 +137,7 @@ export async function SalesReport({
   const salesHref=(tab:'sales'|'register'|'tokens')=>{
     const query=new URLSearchParams()
     if(selected)query.set('event',selected.id)
+    else if(eventRequested)query.set('event',requestedEvent??'')
     if(tab!=='sales')query.set('tab',tab)
     return salesBase+(query.size?'?'+query.toString():'')
   }
@@ -135,13 +151,14 @@ export async function SalesReport({
     {salesTabs}
     <h1 className="text-3xl font-black">{tokensLabel[locale]}</h1>
     {eventLoadError&&<p role="alert">{labels[5]}</p>}
+    {unavailableEvent&&<p role="alert">{eventPrompt[0]}</p>}
     {events.length>0?<form method="get" className="flex flex-wrap items-end gap-2">
       <input type="hidden" name="tab" value="tokens"/>
-      <label className="grid gap-1">{labels[2]}<select className="rounded border bg-background p-2" name="event" defaultValue={selected?.id}>
-        {events.map(event=><option key={event.id} value={event.id}>{event.name}</option>)}
+      <label className="grid gap-1">{labels[2]}<select key={selected?.id??'unselected'} className="rounded border bg-background p-2" name="event" defaultValue={selected?.id??''} required>
+        {eventOptions}
       </select></label>
       <button className="rounded border px-3 py-2">{labels[3]}</button>
-    </form>:!eventLoadError&&<p>{labels[4]}</p>}
+    </form>:!eventLoadError&&!unavailableEvent&&<p>{labels[4]}</p>}
     {selected&&<PaperTokenSettingsWorkspace key={selected.id} event={selected.id} locale={locale}/>}
   </main>
 
@@ -154,13 +171,14 @@ export async function SalesReport({
     </nav>
     {templatePane?<GlobalRegisterTemplate locale={locale}/>:<>
     {eventLoadError&&<p role="alert">{labels[5]}</p>}
+    {unavailableEvent&&<p role="alert">{eventPrompt[0]}</p>}
     {events.length>0?<form method="get" className="flex flex-wrap items-end gap-2">
       <input type="hidden" name="tab" value="register"/><input type="hidden" name="scope" value="event"/>
-      <label className="grid gap-1">{labels[2]}<select className="rounded border bg-background p-2" name="event" defaultValue={selected?.id}>
-        {events.map(event=><option key={event.id} value={event.id}>{event.name}</option>)}
+      <label className="grid gap-1">{labels[2]}<select key={selected?.id??'unselected'} className="rounded border bg-background p-2" name="event" defaultValue={selected?.id??''} required>
+        {eventOptions}
       </select></label>
       <button className="rounded border px-3 py-2">{labels[3]}</button>
-    </form>:!eventLoadError&&<p>{labels[4]}</p>}
+    </form>:!eventLoadError&&!unavailableEvent&&<p>{labels[4]}</p>}
     {selected&&<LiveRegisterCatalog key={selected.id} event={selected.id} locale={locale} workspace={view}/>}
     </>}
   </main>
@@ -256,12 +274,13 @@ export async function SalesReport({
       </div>
 
       {!isAdmin&&<p data-sales-scope="assigned" className="text-sm text-muted-foreground">{scopedNotice[locale]}</p>}
-      {eventLoadError&&<p className="rounded-xl border border-amber-500/40 p-3 text-sm text-amber-600">Evenementen konden tijdelijk niet volledig worden geladen.</p>}
+      {eventLoadError&&<p role="alert" className="rounded-xl border border-amber-500/40 p-3 text-sm text-amber-600">{labels[5]}</p>}
+      {unavailableEvent&&<p role="alert">{eventPrompt[0]}</p>}
 
       <form method="get" className="flex flex-col gap-2 sm:flex-row">
-        <select name="event" defaultValue={selected?.id||''} className="min-w-0 flex-1 rounded-xl border bg-background p-3">
-          <option value="" disabled>Evenement…</option>
-          {events.map(event=><option key={event.id} value={event.id}>{event.name}</option>)}
+        <select key={selected?.id??'unselected'} name="event" aria-label={labels[2]} defaultValue={selected?.id??''}
+          required className="min-w-0 flex-1 rounded-xl border bg-background p-3">
+          {eventOptions}
         </select>
         {selectedWorkplaceId&&<input type="hidden" name="workplace" value={selectedWorkplaceId}/>}<button className="rounded-xl border px-4 py-3 font-bold">EVENEMENT OPENEN</button>
       </form>
@@ -301,7 +320,7 @@ export async function SalesReport({
     </section>}
 
     {!selected
-      ? <p className="rounded-2xl border p-5 text-muted-foreground">Geen evenement beschikbaar.</p>
+      ? (!eventLoadError&&!unavailableEvent&&<p className="rounded-2xl border p-5 text-muted-foreground">{labels[4]}</p>)
       : <>
         <section className="grid gap-3 md:grid-cols-3">
           <article className="rounded-2xl border p-5">
