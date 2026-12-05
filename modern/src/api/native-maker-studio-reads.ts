@@ -1,3 +1,5 @@
+import {godRepositoryReadCredential,managedGodGitHubSetup,type ManagedGodGitHubBindings} from '../../../lib/god-managed-github-read.ts'
+import {ManagedGodGitHubError} from '../../../lib/god-github-installation.ts'
 // Original read-only Maker Studio endpoints without an expensive Next/SSR hop.
 // Never expose private GitHub or Supabase Management credentials to the browser.
 // The signed QA session AND the separate short-lived God Mode cookie are needed.
@@ -26,7 +28,7 @@ import {nativeMakerOverviewResponse} from "./native-maker-overview.ts"
 
 export type NativeMakerStudioPath="/api/god/source"|"/api/god/sql"|"/api/god/overview"
 type Db=Pick<SupabaseClient,"rpc">
-type Env={SUPABASE_URL:string}
+type Env={SUPABASE_URL:string}&ManagedGodGitHubBindings
 const QA_DATABASE="https://npbjrtiolqperdgljnhi.supabase.co"
 const reply=(data:unknown,status=200,headers:Record<string,string>={})=>Response.json(data,{status,headers:{
  "Cache-Control":"no-store","X-Content-Type-Options":"nosniff",...headers
@@ -90,8 +92,9 @@ export async function makerGithubRead(path:string,credential?:string){
  * Optional public reads only, on the one configured public repository.
  * Never use this wrapper from mutation or connection-validation code.
  */
-export function makerPublicRepositoryReader(credential?:string){
- return publicGodRepositoryReader(credential,makerGithubRead,canReadPublicRepository)
+export function makerPublicRepositoryReader(credential?:string,allowFallback=true,failure:unknown=null){
+ return publicGodRepositoryReader(credential,async (path,key)=>{if(failure)throw failure;return makerGithubRead(path,key)},
+  error=>allowFallback&&canReadPublicRepository(error))
 }
 type Tree={sha:string;truncated?:boolean;tree:Array<{path:string;type:string;mode:string;sha:string;size?:number}>}
 const shaValue=(input:unknown)=>shaSchema.parse(input)
@@ -103,34 +106,40 @@ function textFromBase64(value:string){
   return new TextDecoder("utf-8",{fatal:true}).decode(bytes)
  }catch{throw new StudioError("Het bronbestand kon niet veilig worden gelezen.",422)}
 }
-async function sourceRead(db:Db,token:string,request:Request){
+async function sourceRead(db:Db,token:string,request:Request,env:Env){
  const {data:secret,error}=await db.rpc("upt_god_repository_secret",{p_token:token})
  const credential=!error&&typeof secret==="string"&&secret?secret:undefined
- const github=makerPublicRepositoryReader(credential)
  const params=new URL(request.url).searchParams
  const action=params.get("action")||"tree"
  if(action==="connection-status"){
   if(error)throw new StudioError("De GitHub-koppeling kon niet worden gecontroleerd.",503)
-  return reply({credentialStored:Boolean(credential)})
+  return reply({credentialStored:Boolean(credential),...(managedGodGitHubSetup(env)?{managedReadConfigured:true}:{})})
+ }
+ const sourceReader=async()=>{
+  const resolved=await godRepositoryReadCredential(credential,env,env.SUPABASE_URL)
+  return {github:makerPublicRepositoryReader(resolved.credential,!resolved.managed),managed:resolved.managed}
  }
  if(action==="tree"){
+  const {github,managed}=await sourceReader()
   const head=shaValue((await github.read("/git/ref/heads/main") as {object?:{sha?:string}}).object?.sha)
   const tree=await github.read("/git/trees/"+head+"?recursive=1") as Tree
   if(!tree||!Array.isArray(tree.tree))throw new StudioError("De repository kon niet worden geladen.",503)
   if(tree.truncated)throw new StudioError("De repository is te groot om volledig te laden.",413)
-  return reply({head,connected:Boolean(credential)&&!github.degraded,credentialStored:Boolean(credential),repository:STUDIO_REPOSITORY,
+  return reply({head,connected:Boolean(credential)&&!github.degraded,credentialStored:Boolean(credential),managedReadConnected:managed&&!github.degraded,repository:STUDIO_REPOSITORY,
    files:tree.tree.filter(item=>item?.type==="blob"&&editablePath(item.path))})
  }
  if(action==="file"){
   let path:string,ref:string
   try{path=sourcePath.parse(params.get("path"));ref=shaSchema.parse(params.get("ref"))}
   catch{return reply({error:"Ongeldige bestandsaanvraag."},400)}
+  const {github}=await sourceReader()
   const data=await github.read("/contents/"+path.split("/").map(encodeURIComponent).join("/")+"?ref="+ref) as {content?:unknown;encoding?:unknown;sha?:unknown;size?:unknown}
   if(typeof data.size!=="number"||data.size>MAX_SOURCE_BYTES||data.encoding!=="base64"||
      typeof data.content!=="string")throw new StudioError("Dit bestand is te groot voor de ingebouwde teksteditor.",413)
   return reply({path,sha:shaValue(data.sha),content:textFromBase64(data.content)})
  }
  if(action==="history"){
+  const {github}=await sourceReader()
   const [commits,pulls]=await Promise.all([
    github.read("/commits?sha=main&per_page=30"),
    github.read("/pulls?state=open&per_page=100")
@@ -148,6 +157,7 @@ async function sourceRead(db:Db,token:string,request:Request){
   let sha:string
   try{sha=shaValue(params.get("sha"))}
   catch{return reply({error:"Ongeldige bestandsaanvraag."},400)}
+  const {github}=await sourceReader()
   const data=await github.read("/actions/runs?head_sha="+sha+"&per_page=100") as {workflow_runs?:unknown}
   if(!Array.isArray(data?.workflow_runs))
    throw new StudioError("De CI-resultaten konden niet worden geladen.",503)
@@ -172,9 +182,10 @@ export async function nativeMakerStudioReadResponse(
  try{
   const token=await godToken(db,request,cookies,env)
   return path==="/api/god/sql"?await sqlRead(db,token):
-   path==="/api/god/overview"?await nativeMakerOverviewResponse(db,token,request):
-   await sourceRead(db,token,request)
+   path==="/api/god/overview"?await nativeMakerOverviewResponse(db,token,request,env):
+   await sourceRead(db,token,request,env)
  }catch(error){
+  if(error instanceof ManagedGodGitHubError)return reply({error:error.message},503)
   return error instanceof z.ZodError?reply({error:"Ongeldige bestandsaanvraag."},400):
    (error instanceof StudioError || error instanceof GodGitHubError)?reply({error:error.message},error.status,githubRetryHeaders(error)):
    reply({error:generic},500)

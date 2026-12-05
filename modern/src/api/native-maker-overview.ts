@@ -1,3 +1,5 @@
+import {godOverviewReadCredential,type ManagedGodGitHubBindings} from '../../../lib/god-managed-github-read.ts'
+import {godSchemaBaselineQuery,parseGodSchemaBaseline} from '../../../lib/god-schema-baseline.ts'
 import {inspectMainPublications} from '../../../lib/main-publication-evidence.ts'
 // Native read-only original Maker overview. The current original Main app
 // stays untouched; this candidate authenticates using both signed QA SSR and
@@ -36,25 +38,6 @@ async function loadRuns(filename:string,github:ReturnType<typeof makerPublicRepo
  return runs as Run[]
 }
 const countSql="select count(*)::integer as checked,count(*) filter (where status not in ('resolved','auto_resolved'))::integer as open,count(*) filter (where status='needs_maker' or maker_action_required is true)::integer as needs_maker,count(*) filter (where status='failed')::integer as failed from (select status,maker_action_required from public.user_error_reports order by created_at desc limit 100) recent"
-const expected=[
- "tasks:promotion_only","portal_role_assignments:approved",
- "admin_counterparties:id","admin_financial_documents:id",
- "admin_financial_lines:id","admin_payment_reminders:id",
- "admin_financial_payments:id","admin_operational_obligations:id",
- "admin_inventory_receipts:id","admin_ticket_sales:id",
- "admin_provider_event_mappings:id",
- "admin_provider_transactions:transaction_id",
- "admin_bank_statement_transactions:payment_reference",
- "admin_financial_line_imports:source_sha256",
- "admin_provider_bank_settlements:approved_by",
- "admin_provider_bank_settlement_items:provider_transaction_id",
- "upt_organization_leadership:managed_portal_grant",
- "upt_personnel_role_slots:role_two"
-] as const
-const schemaSql="with req(tab,col) as (values "+expected.map(e=>{
- const [table,column]=e.split(":");return "('"+table+"','"+column+"')"
-}).join(",")+") select tab,col from req where not exists (select 1 from information_schema.columns c where c.table_schema='public' and c.table_name=req.tab and c.column_name=req.col) order by tab"
-
 async function management(secret:string,sql:string):Promise<unknown|null>{
  try{
   const response=await fetch("https://api.supabase.com/v1/projects/"+project+"/database/query",{
@@ -75,16 +58,11 @@ async function prodErrors(secret:string){
   needsMaker:Number(row.needs_maker)||0,failed:Number(row.failed)||0}
 }
 async function prodSchema(secret:string){
- const data=await management(secret,schemaSql)
- if(!Array.isArray(data))return null
- const missing=data.filter(row=>row&&typeof row==="object"&&
-  typeof (row as {tab?:unknown}).tab==="string"&&typeof (row as {col?:unknown}).col==="string")
-  .map(row=>{const r=row as {tab:string;col:string};return r.tab+":"+r.col})
- return {ready:missing.length===0,missing,checked:expected.length}
+ return parseGodSchemaBaseline(await management(secret,godSchemaBaselineQuery))
 }
 
 export async function nativeMakerOverviewResponse(
- db:Db,token:string,request:Request
+ db:Db,token:string,request:Request,env:ManagedGodGitHubBindings&{SUPABASE_URL:string}
 ):Promise<Response>{
  const target:Target=new URL(request.url).searchParams.get("environment")==="production"?"production":"main"
  const [repositoryKey,databaseKey]=await Promise.allSettled([
@@ -96,7 +74,8 @@ export async function nativeMakerOverviewResponse(
  const credential=credResult&&!credResult.error&&typeof credResult.data==="string"&&credResult.data?credResult.data:undefined
  const dbCredential=dbResult&&!dbResult.error&&typeof dbResult.data==="string"&&dbResult.data?dbResult.data:undefined
  const config=workflows[target]
- const github=makerPublicRepositoryReader(credential)
+ const resolved=await godOverviewReadCredential(credential,env,env.SUPABASE_URL)
+ const github=makerPublicRepositoryReader(resolved.credential,!resolved.managed,resolved.failure)
  const [headResult,ciResult,deployResult,reportResult,schemaResult]=await Promise.allSettled([
   github.read("/git/ref/heads/main"),
   loadRuns(config.ci,github),
@@ -130,7 +109,7 @@ export async function nativeMakerOverviewResponse(
  return Response.json({
   repository,branch:"main",environment:target,
   githubConnected:Boolean(credential)&&!github.degraded,githubRetryAt:github.retryAt,databaseConnected:Boolean(dbCredential),
-  githubAvailable:mainHead!==null,head:relevantHead,mainHead,
+  githubAvailable:mainHead!==null,managedReadConnected:resolved.managed&&mainHead!==null,head:relevantHead,mainHead,
   deployedSha:target==="main"?lastSuccessfulDeploy?.head_sha||null:null,
   productionReleaseShaVerified:false,
   productionSchema:target==="production"&&schemaResult.status==="fulfilled"?schemaResult.value:null,

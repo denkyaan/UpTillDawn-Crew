@@ -1,3 +1,6 @@
+import {getCloudflareContext} from '@opennextjs/cloudflare'
+import type {ManagedGodGitHubBindings} from '@/lib/god-managed-github-read'
+import {ManagedGodGitHubError} from '@/lib/god-github-installation'
 import { cookies } from 'next/headers'
 import { createClient } from '@/lib/supabase/crew-server'
 import { STUDIO_REPOSITORY } from '@/lib/god-studio'
@@ -47,8 +50,14 @@ export async function github<T>(path: string, credential?: string, method = 'GET
   return await godBoundedJson(response) as T
 }
 
-export function studioPublicRepositoryReader(credential?: string) {
-  const reader = publicGodRepositoryReader(credential, (path, key) => github<unknown>(path, key), canReadPublicRepository)
+export function studioManagedGitHubEnv():ManagedGodGitHubBindings {
+  try {return getCloudflareContext().env as ManagedGodGitHubBindings}
+  catch {return process.env}
+}
+
+export function studioPublicRepositoryReader(credential?: string,allowFallback=true,failure:unknown=null) {
+  const reader = publicGodRepositoryReader(credential, async (path, key) => {if(failure)throw failure;return github<unknown>(path,key)},
+    error=>allowFallback&&canReadPublicRepository(error))
   return {
     get degraded() { return reader.degraded },
     get retryAt() { return reader.retryAt },
@@ -61,6 +70,7 @@ export function studioResponse(payload: unknown, status = 200, headers: Record<s
 }
 
 export function studioFailure(error: unknown) {
+  if (error instanceof ManagedGodGitHubError) return studioResponse({error:error.message},503)
   if (error instanceof StudioError || error instanceof GodGitHubError) return studioResponse({error: error.message}, error.status, githubRetryHeaders(error))
   return studioResponse({error: 'De actie kon niet worden voltooid. Vernieuw de status voordat je opnieuw opslaat.'}, 500)
 }

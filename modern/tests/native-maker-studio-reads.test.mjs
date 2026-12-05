@@ -242,3 +242,66 @@ test("message-only secondary limitation does not retry and keeps local connectio
   assert.deepEqual(await (await call(fake,"/api/god/source?action=connection-status")).json(),{credentialStored:true})
  }finally{globalThis.fetch=original}
 })
+
+test("signed Maker reads share one scoped installation; unsupported actions do not mint",async()=>{
+ const {generateKeyPairSync}=await import("node:crypto")
+ const key=generateKeyPairSync("rsa",{modulusLength:2048}).privateKey.export({format:"pem",type:"pkcs8"})
+ const env={SUPABASE_URL:qa,MAKER_GITHUB_APP_ID:"12",MAKER_GITHUB_INSTALLATION_ID:"981",MAKER_GITHUB_PRIVATE_KEY:key,MAKER_GITHUB_ENVIRONMENT:"main"}
+ const temporary="synthetic-github-installation-token"
+ const root="https://api.github.com/repos/denkyaan/UpTillDawn-Crew"
+ const original=globalThis.fetch
+ let mints=0,reads=0,deny=false
+ globalThis.fetch=async (url,options)=>{
+  if(url==="https://api.github.com/app/installations/981/access_tokens"){
+   mints++
+   assert.equal(options.method,"POST")
+   assert.deepEqual(JSON.parse(options.body),{repository_ids:[1380916685],
+    permissions:{contents:"read",pull_requests:"read",actions:"read"}})
+   return Response.json({token:temporary,expires_at:new Date(Date.now()+3600000).toISOString(),
+    permissions:{contents:"read",pull_requests:"read",actions:"read",metadata:"read"},
+    repositories:[{id:1380916685,full_name:"denkyaan/UpTillDawn-Crew"}]})
+  }
+  assert.ok(url.startsWith(root))
+  assert.equal(options.headers.Authorization,"Bearer "+temporary)
+  assert.equal(options.method,undefined)
+  reads++
+  if(deny)return Response.json({message:"Resource not accessible"},{status:403})
+  if(url.includes("/git/ref/heads/main"))return Response.json({object:{sha}})
+  if(url.includes("/git/trees/"))return Response.json({tree:[]})
+  if(url.includes("/actions/workflows/"))return Response.json({workflow_runs:[]})
+  throw Error("unexpected request")
+ }
+ try{
+  const path="/api/god/source"
+  const f=fixture()
+  assert.equal((await call(fixture({session:false}),path,cookie,env)).status,401)
+  assert.equal((await call(f,path,cookie,env,{Origin:"https://other.invalid"})).status,403)
+  assert.equal((await call(f,path+"?action=file&path=..&ref=bad",cookie,env)).status,400)
+  assert.equal((await call(f,path+"?action=unknown",cookie,env)).status,400)
+  const status=await call(f,path+"?action=connection-status",cookie,env)
+  assert.deepEqual(await status.json(),{credentialStored:false,managedReadConfigured:true})
+  const wrongStage=await call(f,path,cookie,{...env,MAKER_GITHUB_ENVIRONMENT:"production"})
+  assert.equal(wrongStage.status,503)
+  assert.equal(mints,0)
+  assert.equal(reads,0)
+  const [a,b]=await Promise.all([call(f,path,cookie,env),call(f,path,cookie,env)])
+  for(const response of [a,b]){
+   assert.equal(response.status,200)
+   const result=await response.json()
+   assert.equal(result.managedReadConnected,true)
+   assert.equal(result.connected,false)
+   assert.equal(result.credentialStored,false)
+   assert.ok(!JSON.stringify(result).includes(temporary))
+  }
+  const overview=await call(f,"/api/god/overview",cookie,env)
+  const summary=await overview.json()
+  assert.equal(summary.managedReadConnected,true)
+  assert.equal(summary.githubConnected,false)
+  assert.equal(mints,1)
+  assert.equal(reads,7)
+  deny=true
+  assert.equal((await call(f,path,cookie,env)).status,403)
+  assert.equal(reads,8)
+  assert.equal(mints,1)
+ }finally{globalThis.fetch=original}
+})

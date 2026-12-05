@@ -20,15 +20,17 @@ const {outputFiles}=await build({
  }}],
 })
 const bundle=outputFiles.find(file=>file.path.endsWith('.js')).contents
-let stored=false,statusReads=0,sourceReads=0,disconnects=0
+let stored=false,managedMode="off",statusReads=0,sourceReads=0,disconnects=0
 const server=createServer((req,res)=>{
  const url=new URL(req.url,'http://127.0.0.1')
  if(url.pathname==='/fixture.js'){res.setHeader('content-type','text/javascript');return res.end(bundle)}
  if(url.pathname.startsWith('/api/')){
   const json=(value,code=200)=>{res.statusCode=code;res.setHeader('content-type','application/json');return res.end(JSON.stringify(value))}
   if(url.pathname==='/api/god/source'){
-   if(url.searchParams.get('action')==='connection-status'){statusReads++;return json({credentialStored:stored})}
-   sourceReads++;return json({error:'GitHub API-limiet bereikt.',code:'github_rate_limited',retryAfter:60},429)
+   if(url.searchParams.get('action')==='connection-status'){statusReads++;return json({credentialStored:stored,managedReadConfigured:managedMode!=='off'})}
+   sourceReads++
+   if(managedMode==='on')return json({head:'a'.repeat(40),files:[],connected:false,credentialStored:false,managedReadConnected:true})
+   return json({error:'GitHub API-limiet bereikt.',code:'github_rate_limited',retryAfter:60},429)
   }
   if(url.pathname==='/api/god/sql')return json({connected:false})
   if(url.pathname==='/api/god/error-reports')return json({reports:[]})
@@ -40,6 +42,12 @@ const server=createServer((req,res)=>{
 })
 await new Promise(r=>server.listen(0,'127.0.0.1',r))
 const words={nl:['Geavanceerd','Koppelingen'],en:['Advanced','Connections'],fr:['Avancé','Connexions'],de:['Erweitert','Verbindungen']}
+const managedWords={
+ nl:['De server leest GitHub','De beheerde verbinding is ingesteld'],
+ en:['The server reads GitHub','The managed connection is configured'],
+ fr:['Le serveur lit GitHub','La connexion gérée est configurée'],
+ de:['Der Server liest GitHub','Die verwaltete Verbindung ist eingerichtet'],
+}
 let browser
 try{
  browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||undefined,args:['--no-sandbox']})
@@ -48,8 +56,8 @@ try{
   page.setDefaultTimeout(5000)
   page.on('pageerror',error=>console.error('fixture page error:',error.message))
   const tap=target=>mobile?target.tap():target.click()
-  for(const initial of [true,false]){
-   stored=initial
+  for(const [initial,mode] of [[true,"off"],[false,"off"],[false,"on"],[false,"unavailable"]]){
+   stored=initial;managedMode=mode
    const before=[statusReads,sourceReads,disconnects]
    await page.goto('http://127.0.0.1:'+server.address().port+'/?locale='+locale)
    await tap(page.getByRole('button',{name:advanced,exact:true}))
@@ -58,11 +66,12 @@ try{
    else await tap(page.getByRole('button',{name:connections,exact:true}))
    const unlink=page.getByRole('button',{name:/^(Ontkoppelen|Disconnect|Déconnecter|Trennen)$/,exact:true}).first()
    await unlink.waitFor()
+   if(mode!=="off")await page.getByText(managedWords[locale][mode==="on"?0:1],{exact:false}).waitFor()
    if(initial){await tap(unlink);await page.waitForFunction(()=>[...document.querySelectorAll('button')].find(x=>x.textContent==='Ontkoppelen')?.disabled)}
    else assert.equal(await unlink.isDisabled(),true)
    assert.deepEqual([statusReads,sourceReads,disconnects],[before[0]+1,before[1]+1,before[2]+Number(initial)],'no repeated provider load')
   }
   await page.close()
-  console.log('PASS God Mode GitHub stored/missing status and disconnect on limit',locale,mobile?'mobile':'desktop')
+  console.log('PASS God Mode GitHub managed read, unavailable, stored, missing and disconnect',locale,mobile?'mobile':'desktop')
  }
 }finally{await browser?.close();await new Promise(r=>server.close(r))}

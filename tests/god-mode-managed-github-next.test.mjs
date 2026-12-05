@@ -1,0 +1,81 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import {generateKeyPairSync} from 'node:crypto'
+import {resolve} from 'node:path'
+import {build} from 'esbuild'
+
+test('Next source path uses managed read-only auth, and an existing source POST cannot use it to write',async()=>{
+ const {outputFiles}=await build({
+  stdin:{contents:"export {GET,POST} from './app/api/god/source/route'",sourcefile:'maker-next-test.ts',resolveDir:process.cwd()},
+  bundle:true,platform:'node',format:'esm',write:false,
+  plugins:[{name:'mock-signed-edges',setup(builder){
+   const mocks=new Map([
+    ['next/headers','export const cookies=async()=>({get:()=>globalThis.__makerCookie ? {value:globalThis.__makerCookie} : undefined})'],
+    ['@/lib/supabase/crew-server','export const createClient=async()=>({rpc:async(name,body)=>globalThis.__makerRpc(name,body)})'],
+    ['@opennextjs/cloudflare','export const getCloudflareContext=()=>({env:globalThis.__makerBindings})'],
+   ])
+   builder.onResolve({filter:/^(next\/headers|@\/lib\/supabase\/crew-server|@opennextjs\/cloudflare)$/},args=>({path:args.path,namespace:'maker-test-runtime'}))
+   builder.onLoad({filter:/.*/,namespace:'maker-test-runtime'},args=>({contents:mocks.get(args.path)}))
+   builder.onResolve({filter:/^@\//},async args=>builder.resolve(resolve(process.cwd(),args.path.slice(2)),{kind:args.kind,resolveDir:process.cwd()}))
+  }}],
+ })
+ const {GET,POST}=await import('data:text/javascript;base64,'+Buffer.from(outputFiles[0].contents).toString('base64'))
+ const original=globalThis.fetch
+ const previousUrl=process.env.NEXT_PUBLIC_SUPABASE_URL
+ const sha='a'.repeat(40)
+ const request=(suffix='',options)=>new Request('https://crew.uptilldawn.workers.dev/api/god/source'+suffix,options)
+ const names=[]
+ let requests=[]
+ globalThis.__makerBindings={MAKER_GITHUB_ENVIRONMENT:'production',MAKER_GITHUB_APP_ID:'12',MAKER_GITHUB_INSTALLATION_ID:'982',
+  MAKER_GITHUB_PRIVATE_KEY:generateKeyPairSync('rsa',{modulusLength:2048}).privateKey.export({format:'pem',type:'pkcs8'})}
+ globalThis.__makerRpc=async(name,body)=>{
+  names.push(name)
+  assert.equal(body.p_token,'good-cookie')
+  return {data:name==='upt_god_session_valid',error:null}
+ }
+ globalThis.fetch=async (url,options)=>{
+  requests.push([url,options.method])
+  if(url.endsWith('/982/access_tokens'))return Response.json({
+   token:'synthetic-managed-next-token',expires_at:new Date(Date.now()+3600000).toISOString(),
+   permissions:{contents:'read',pull_requests:'read',actions:'read'},repositories:[{id:1380916685,full_name:'denkyaan/UpTillDawn-Crew'}]
+  })
+  assert.equal(options.headers.Authorization,'Bearer synthetic-managed-next-token')
+  assert.equal(options.method,'GET')
+  if(url.includes('/git/ref/'))return Response.json({object:{sha}})
+  return Response.json({tree:[]})
+ }
+ try{
+  process.env.NEXT_PUBLIC_SUPABASE_URL='https://eakoavcieossazqzplke.supabase.co'
+  assert.equal((await GET(request())).status,401)
+  globalThis.__makerCookie='good-cookie'
+  assert.equal((await GET(request('',{headers:{Origin:'https://outside.invalid'}}))).status,403)
+  assert.equal((await GET(request('?action=file&path=bad&ref=bad'))).status,400)
+  const status=await GET(request('?action=connection-status'))
+  assert.deepEqual(await status.json(),{credentialStored:false,managedReadConfigured:true})
+  assert.equal(requests.length,0)
+  process.env.NEXT_PUBLIC_SUPABASE_URL='https://npbjrtiolqperdgljnhi.supabase.co'
+  assert.equal((await GET(request())).status,503)
+  assert.equal(requests.length,0)
+  process.env.NEXT_PUBLIC_SUPABASE_URL='https://eakoavcieossazqzplke.supabase.co'
+  const response=await GET(request())
+  assert.equal(response.status,200)
+  const read=await response.json()
+  assert.equal(read.managedReadConnected,true)
+  assert.equal(read.connected,false)
+  assert.ok(!JSON.stringify(read).includes('synthetic-managed-next-token'))
+  assert.deepEqual(requests.map(x=>x[1]),['POST','GET','GET'])
+  requests=[]
+  const write=await POST(request('',{method:'POST',body:'{"action":"save"}'}))
+  assert.equal(write.status,428)
+  assert.deepEqual(requests,[])
+  assert.ok(names.includes('upt_god_session_valid'))
+  assert.ok(names.includes('upt_god_repository_secret'))
+ }finally{
+  globalThis.fetch=original
+  delete globalThis.__makerBindings
+  delete globalThis.__makerRpc
+  delete globalThis.__makerCookie
+  if(previousUrl===undefined)delete process.env.NEXT_PUBLIC_SUPABASE_URL
+  else process.env.NEXT_PUBLIC_SUPABASE_URL=previousUrl
+ }
+})
