@@ -75,9 +75,18 @@ try{
     if(reportSource){
      reportReads.add(key)
      if(stage==='report-down')return r.fulfill({status:503,json:{code:'PGRST000',message:'fixture report interrupted'},headers:{...headers,'retry-after':'0','access-control-expose-headers':'Retry-After'}})
-     const responseHeaders={...headers,'access-control-expose-headers':'content-range','content-range':stage==='truncated'&&key==='work_sessions'?'0-0/2':stage==='truncated'&&key==='incidents'?'0-3/4':'*/0'}
+     let count=0,json=[]
+     if(stage==='truncated'&&key==='work_sessions'){
+      count=2;json=[{user_id:actorId,started_at:record.startAt,ended_at:record.endAt}]
+     }
+     if(stage==='truncated'&&key==='incidents')count=4
+     if(key==='work_sessions'&&(stage==='open-session'||stage==='gross-total')){
+      count=2
+      json=[{user_id:actorId,started_at:'2025-01-01T10:00:00Z',ended_at:'2025-01-01T10:00:29Z'},
+       {user_id:actorId,started_at:'2025-01-01T11:00:00Z',ended_at:stage==='open-session'?null:'2025-01-01T11:00:29Z'}]
+     }
+     const responseHeaders={...headers,'access-control-expose-headers':'content-range','content-range':count?`0-${Math.max(0,method==='HEAD'?count-1:json.length-1)}/${count}`:'*/0'}
      if(method==='HEAD')return r.fulfill({status:200,headers:responseHeaders})
-     const json=stage==='truncated'&&key==='work_sessions'?[{user_id:actorId,started_at:record.startAt,ended_at:record.endAt}]:[]
      return r.fulfill({status:200,json,headers:responseHeaders})
     }
     let json=key==='upt_current_session_context'?[profile]:loc.pathname==='/auth/v1/user'?actor:
@@ -115,6 +124,20 @@ try{
    await panel.getByRole('heading',{name:reportTitle,exact:true}).waitFor()
    assert.equal(await panel.getByRole('status').count(),0)
    assert.deepEqual((await panel.locator('b').allTextContents()).slice(0,4).map(v=>v.match(/\d+/g)),[['0'],['0'],['0','0'],['0']])
+   const time=panel.locator('[data-event-report-time]')
+   const netNotes={nl:'Inclusief pauzes.',fr:'Pauses comprises.',en:'Includes breaks.',de:'Einschließlich Pausen.'}
+   stage='open-session'
+   await page.reload()
+   await time.getByRole('status').waitFor()
+   assert.equal(await time.locator('b').textContent(),unknown)
+   assert.ok((await time.textContent()).includes(netNotes[locale]))
+   assert.deepEqual((await panel.locator('b').allTextContents()).slice(0,2),['0','1'],'open sessions still count for attendance')
+   stage='gross-total'
+   await page.reload()
+   await time.locator('b').waitFor()
+   assert.deepEqual((await time.locator('b').textContent()).match(/\d+/g),['0','1'],'round total 58 seconds once, not every separate 29-second session')
+   assert.equal(await time.getByRole('status').count(),0)
+   assert.equal(await panel.getByRole('status').count(),0)
    const closePanel=page.locator('[data-event-close]')
    assert.equal(await closePanel.count(),0,'already closed events cannot be closed again')
    assert.equal(await page.locator('dialog form input[name="event_id"][value="'+eventId+'"]').count(),1)

@@ -9,7 +9,7 @@ import {EventLifecyclePanel} from '@/components/events/event-lifecycle-panel'
 import {automaticEventSteps,type EventStep,type ManualConfirmation} from '@/lib/events/event-lifecycle-checklist'
 import {requestUiLocale} from '@/lib/server-locale'
 import {AdministrationUnavailable} from '@/components/administration/administration-unavailable'
-import {completeEventReportRows,endReportCopy,mayRetryEventDossier,reportedWorkMinutes} from '@/lib/events/event-dossier-readiness'
+import {completeEventReportRows,endReportCopy,mayRetryEventDossier,recordedGrossMinutes} from '@/lib/events/event-dossier-readiness'
 import {eventCommandDestination,type EventCommandWorkspace} from '@/lib/events/event-command-navigation'
 
 type ReadinessDetails={
@@ -86,7 +86,7 @@ export async function EventCommand({params,workspace='crew'}:{params:Promise<{id
  const percent=Math.round(readyCount/readiness.length*100)
  const archived=snapshot.event.status==='archived'
  const closed=snapshot.event.status==='closed'||archived
- let postEvent:{plannedCrew:number|null;attendedCrew:number|null;workedMinutes:number|null;incidentCount:number|null}|null=null
+ let postEvent:{plannedCrew:number|null;attendedCrew:number|null;grossMinutes:number|null;hasOpenSession:boolean;incidentCount:number|null}|null=null
  if(isAdmin&&closed){
   const [plannedRead,sessionsRead,incidentsRead]=await Promise.all([
    s.from('shifts').select('user_id',{count:'exact'}).eq('event_id',id).neq('status','cancelled').neq('response_status','declined'),
@@ -98,7 +98,8 @@ export async function EventCommand({params,workspace='crew'}:{params:Promise<{id
   const incidentCount=incidentsRead.error||!Number.isSafeInteger(incidentsRead.count)||incidentsRead.count===null||incidentsRead.count<0?null:incidentsRead.count
   postEvent={plannedCrew:planned?new Set(planned.map(row=>row.user_id)).size:null,
    attendedCrew:sessions?new Set(sessions.map(row=>row.user_id)).size:null,
-   workedMinutes:sessions?reportedWorkMinutes(sessions):null,incidentCount}
+   grossMinutes:sessions?recordedGrossMinutes(sessions):null,
+   hasOpenSession:sessions?.some(row=>row.ended_at===null)??false,incidentCount}
  }
 
  return <main className="mx-auto max-w-7xl space-y-6 p-4 pb-28 md:p-8">
@@ -191,11 +192,11 @@ export async function EventCommand({params,workspace='crew'}:{params:Promise<{id
 
   {isAdmin&&postEvent&&<section className="rounded-2xl border p-5" data-event-end-report data-no-translate>
    <div><h2 className="text-xl font-black">{reportCopy.title}</h2><p className="text-sm text-muted-foreground">{reportCopy.summary}</p></div>
-   {Object.values(postEvent).includes(null)&&<p role="status" className="mt-3 text-sm text-muted-foreground">{reportCopy.incomplete}</p>}
+   {([postEvent.plannedCrew,postEvent.attendedCrew,postEvent.incidentCount].includes(null)||(postEvent.grossMinutes===null&&!postEvent.hasOpenSession))&&<p role="status" className="mt-3 text-sm text-muted-foreground">{reportCopy.incomplete}</p>}
    <div className="mt-4 grid gap-3 sm:grid-cols-2 xl:grid-cols-5">
     <div className="rounded-xl border p-3"><b>{postEvent.plannedCrew??reportCopy.unknown}</b><p className="text-xs text-muted-foreground">{reportCopy.planned}</p></div>
     <div className="rounded-xl border p-3"><b>{postEvent.attendedCrew??reportCopy.unknown}</b><p className="text-xs text-muted-foreground">{reportCopy.attended}</p></div>
-    <div className="rounded-xl border p-3"><b>{postEvent.workedMinutes===null?reportCopy.unknown:`${Math.floor(postEvent.workedMinutes/60)} ${reportCopy.hours} ${postEvent.workedMinutes%60} ${reportCopy.minutes}`}</b><p className="text-xs text-muted-foreground">{reportCopy.time}</p></div>
+    <div className="rounded-xl border p-3" data-event-report-time><b>{postEvent.grossMinutes===null?reportCopy.unknown:`${Math.floor(postEvent.grossMinutes/60)} ${reportCopy.hours} ${postEvent.grossMinutes%60} ${reportCopy.minutes}`}</b><p className="text-xs text-muted-foreground">{reportCopy.time}</p><p className="mt-1 text-xs text-muted-foreground">{reportCopy.timeHelp}</p>{postEvent.hasOpenSession&&<p role="status" className="mt-1 text-xs text-muted-foreground">{reportCopy.timeOpen}</p>}</div>
     <div className="rounded-xl border p-3"><b>{postEvent.incidentCount??reportCopy.unknown}</b><p className="text-xs text-muted-foreground">{reportCopy.incidents}</p></div>
     <div className="rounded-xl border p-3"><b>{money(snapshot.sales.netCents)}</b><p className="text-xs text-muted-foreground">{reportCopy.sales}</p></div>
    </div>

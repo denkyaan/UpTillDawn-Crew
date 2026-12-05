@@ -1,8 +1,8 @@
 export const endReportCopy={
- nl:{title:'Post-event rapport',summary:'Automatische samenvatting na afsluiten.',planned:'Gepland',attended:'Aanwezig geweest',time:'Geregistreerde werktijd',incidents:'Incidenten',sales:'Netto-inkomsten',unknown:'Niet beschikbaar',incomplete:'Een deel van het rapport is niet beschikbaar. Vernieuw de pagina om opnieuw te proberen.',hours:'u',minutes:'m'},
- fr:{title:'Rapport après événement',summary:'Synthèse automatique après la clôture.',planned:'Prévus',attended:'Présents',time:'Temps de travail enregistré',incidents:'Incidents',sales:'Recettes nettes',unknown:'Indisponible',incomplete:'Une partie du rapport est indisponible. Actualisez la page pour réessayer.',hours:'h',minutes:'min'},
- en:{title:'Post-event report',summary:'Automatic summary after event closure.',planned:'Scheduled',attended:'Attended',time:'Recorded work time',incidents:'Incidents',sales:'Net revenue',unknown:'Unavailable',incomplete:'Part of this report is unavailable. Refresh the page to try again.',hours:'h',minutes:'m'},
- de:{title:'Veranstaltungsbericht',summary:'Automatische Zusammenfassung nach Abschluss.',planned:'Eingeplant',attended:'Anwesend',time:'Erfasste Arbeitszeit',incidents:'Vorfälle',sales:'Nettoeinnahmen',unknown:'Nicht verfügbar',incomplete:'Ein Teil des Berichts ist nicht verfügbar. Lade die Seite erneut.',hours:'Std.',minutes:'Min.'},
+ nl:{title:'Post-event rapport',summary:'Automatische samenvatting na afsluiten.',planned:'Gepland',attended:'Aanwezig geweest',time:'Brutoduur werksessies',timeHelp:'Inclusief pauzes. Bekijk de werkstaten voor de netto-uren.',timeOpen:'Niet volledig: er loopt nog een werksessie.',incidents:'Incidenten',sales:'Netto-inkomsten',unknown:'Niet beschikbaar',incomplete:'Een deel van het rapport is niet beschikbaar. Vernieuw de pagina om opnieuw te proberen.',hours:'u',minutes:'m'},
+ fr:{title:'Rapport après événement',summary:'Synthèse automatique après la clôture.',planned:'Prévus',attended:'Présents',time:'Durée brute des sessions',timeHelp:'Pauses comprises. Consultez les relevés pour les heures nettes.',timeOpen:'Total incomplet : une session de travail est encore ouverte.',incidents:'Incidents',sales:'Recettes nettes',unknown:'Indisponible',incomplete:'Une partie du rapport est indisponible. Actualisez la page pour réessayer.',hours:'h',minutes:'min'},
+ en:{title:'Post-event report',summary:'Automatic summary after event closure.',planned:'Scheduled',attended:'Attended',time:'Gross session time',timeHelp:'Includes breaks. See timesheets for net hours.',timeOpen:'Incomplete: a work session is still open.',incidents:'Incidents',sales:'Net revenue',unknown:'Unavailable',incomplete:'Part of this report is unavailable. Refresh the page to try again.',hours:'h',minutes:'m'},
+ de:{title:'Veranstaltungsbericht',summary:'Automatische Zusammenfassung nach Abschluss.',planned:'Eingeplant',attended:'Anwesend',time:'Bruttodauer der Arbeitssitzungen',timeHelp:'Einschließlich Pausen. Die Nettozeit steht im Arbeitszeitnachweis.',timeOpen:'Unvollständig: Eine Arbeitssitzung ist noch offen.',incidents:'Vorfälle',sales:'Nettoeinnahmen',unknown:'Nicht verfügbar',incomplete:'Ein Teil des Berichts ist nicht verfügbar. Lade die Seite erneut.',hours:'Std.',minutes:'Min.'},
 } as const
 
 /** A confirmed denial is not a transient service failure. Unknown read errors
@@ -17,13 +17,14 @@ export function completeEventReportRows<T>(result:{data:readonly T[]|null;count:
  return result.data
 }
 
-export function reportedWorkMinutes(sessions:readonly {started_at:string;ended_at:string|null}[]):number|null{
- let minutes=0
+export function recordedGrossMinutes(sessions:readonly {started_at:string;ended_at:string|null}[]):number|null{
+ let elapsed=0
  for(const session of sessions){
-  if(!session.ended_at)continue
+  if(session.ended_at===null)return null
   const difference=Date.parse(session.ended_at)-Date.parse(session.started_at)
-  if(!Number.isFinite(difference)||difference<0)return null
-  minutes+=Math.round(difference/60000)
+  if(!Number.isSafeInteger(difference)||difference<0)return null
+  elapsed+=difference
+  if(!Number.isSafeInteger(elapsed))return null
  }
- return minutes
+ return Math.round(elapsed/60000)
 }
