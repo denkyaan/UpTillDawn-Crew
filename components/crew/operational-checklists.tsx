@@ -44,27 +44,28 @@ export async function OperationalChecklistPanel({
   canClose?:boolean
 }){
   const s=await createClient()
+  const deadline=AbortSignal.timeout(7000)
   const [{data:checklists,error},{data:templates,error:templateError}]=await Promise.all([
     s
     .from('operational_checklists')
     .select('id,event_id,workplace_id,kind,title,description,status,completed_at,created_at,events(name),workplaces(name)')
-    .order('created_at',{ascending:false}),
+    .order('created_at',{ascending:false}).abortSignal(deadline),
     s.from('operational_checklist_templates')
       .select('id,catalog_workplace_id,kind,title,description')
       .eq('is_active',true)
       .order('kind')
-      .order('title'),
+      .order('title').abortSignal(deadline),
   ])
 
   if(error){
-    return <section className="rounded-2xl border p-4">
+    return <section data-operational-checklist-error="true" className="rounded-2xl border p-4">
       <h2 className="text-xl font-black">Operationele checklists</h2>
       <p className="mt-2 text-sm text-muted-foreground">Checklists konden niet worden geladen.</p>
     </section>
   }
 
   const {data:optionWorkplaceRows}=workplaceOptions.length
-    ? await s.from('workplaces').select('id,catalog_workplace_id').in('id',workplaceOptions.map(option=>option.id))
+    ? await s.from('workplaces').select('id,catalog_workplace_id').in('id',workplaceOptions.map(option=>option.id)).abortSignal(deadline)
     : {data:[]}
   const catalogByWorkplace=new Map((optionWorkplaceRows||[]).map(row=>[row.id,row.catalog_workplace_id]))
 
@@ -75,11 +76,11 @@ export async function OperationalChecklistPanel({
         .from('checklist_items')
         .select('id,checklist_id,label,required,requires_photo,sort_order,completed_at,completed_by,photo_path')
         .in('checklist_id',checklistIds)
-        .order('sort_order')
+        .order('sort_order').abortSignal(deadline)
     : {data:[],error:null}
 
   if(itemError){
-    return <section className="rounded-2xl border p-4">
+    return <section data-operational-checklist-error="true" className="rounded-2xl border p-4">
       <h2 className="text-xl font-black">Operationele checklists</h2>
       <p className="mt-2 text-sm text-muted-foreground">Checklistpunten konden niet worden geladen.</p>
     </section>
@@ -88,7 +89,7 @@ export async function OperationalChecklistPanel({
   const photoUrls=await signedWorkMedia((items||[]).flatMap(item=>item.photo_path?[item.photo_path]:[]),
     (paths,seconds)=>s.storage.from('work-media').createSignedUrls(paths,seconds))
 
-  return <section className="space-y-4 rounded-2xl border p-4">
+  return <section data-operational-checklist-ready="true" className="space-y-4 rounded-2xl border p-4">
     <div>
       <h2 className="text-xl font-black">Operationele checklists</h2>
       <p className="text-sm text-muted-foreground">Opening, sluiting en veiligheid per werkplek. Verplichte punten blokkeren afsluiten totdat ze volledig zijn uitgevoerd.</p>

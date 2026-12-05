@@ -190,6 +190,14 @@ async function ready(page,language){
  await poll('LOCALE_READINESS',()=>page.waitForFunction(lang=>document.documentElement.lang.split('-')[0]===lang,language,{timeout:6000,polling:150}),7000)
  await poll('FONT_READINESS',()=>page.waitForFunction(()=>document.fonts.status==='loaded',null,{timeout:4000,polling:150}),5000)
 }
+async function readyOfficeBriefing(page){
+ const form='[data-briefing-workspace="true"] form button[data-briefing-create="true"]:enabled'
+ await limit('OFFICE_BRIEFING_FORM',()=>page.locator(form).waitFor({state:'visible',timeout:11000}),12000)
+ // Do not count the usable form alone as complete parity: the seeded
+ // operational checklist section must also load, without its error state.
+ await limit('OFFICE_BRIEFING_CHECKLISTS',()=>page.locator('[data-briefing-checklists="true"] [data-operational-checklist-ready="true"]').waitFor({state:'visible',timeout:10000}),11000)
+ assert.equal(await page.locator('[data-briefing-checklists-pending],[data-operational-checklist-error]').count(),0,'APP_RENDER_ERROR_OFFICE_BRIEFING_CHECKLIST')
+}
 async function view(page){
  return limit('VIEW_FINGERPRINT',()=>page.evaluate(()=>{
   const clean=value=>(value||'').replace(/\s+/g,' ').replace(/\b\d+\b/g,'#').trim()
@@ -288,6 +296,7 @@ async function compare(a,b,path,meta,attempt=0){
   const alias=exactAliases[path]??(extendedStatic?expectedExtraStaticAlias(meta.role,meta.kind,path):undefined)
   if(alias)await limit('SOURCE_ALIAS_REDIRECT',()=>a.waitForURL(u=>u.pathname===alias,{timeout:8000}),9000)
   await ready(a,meta.language)
+  if(trace)await readyOfficeBriefing(a)
   const finalPath=new URL(a.url()).pathname
   if(alias&&finalPath!==alias)throw Error('UNEXPECTED_ROUTE_SOURCE_ALIAS')
   if(finalPath!==path&&finalPath!==alias&&!(path==='/incidents'&&finalPath==='/events'))throw Error('UNEXPECTED_ROUTE_SOURCE')
@@ -297,6 +306,7 @@ async function compare(a,b,path,meta,attempt=0){
   if(finalPath!==path)await limit('CANDIDATE_REDIRECT',()=>b.waitForURL(u=>u.pathname===finalPath,{timeout:8000}),9000)
   phase='candidate-ready'
   await ready(b,meta.language)
+  if(trace)await readyOfficeBriefing(b)
   if(meta.role==='administration'&&path==='/portals/administration/sales'){
    // An identical empty shell or silent redirect is not a valid match.
    await limit('ADMINISTRATION_SALES_CONTENT',()=>Promise.all([a,b].flatMap(page=>[
@@ -334,7 +344,7 @@ async function compare(a,b,path,meta,attempt=0){
  }catch(error){
   if(phase==='candidate-ready'||phase==='source-ready'){
    const page=phase==='candidate-ready'?b:a
-   const flags=await limit('READINESS_DIAGNOSTICS',()=>page.evaluate(()=>({shell:!!document.querySelector('[data-app-shell-ready="true"]'),loading:!!document.querySelector('[data-route-loading="true"]'),error:!!document.querySelector('[data-app-error="true"]'),main:!!document.querySelector('main'),lang:document.documentElement.lang,fonts:document.fonts.status})),3000).catch(()=>null)
+   const flags=await limit('READINESS_DIAGNOSTICS',()=>page.evaluate(()=>({shell:!!document.querySelector('[data-app-shell-ready="true"]'),loading:!!document.querySelector('[data-route-loading="true"]'),error:!!document.querySelector('[data-app-error="true"]'),main:!!document.querySelector('main'),briefingForm:!!document.querySelector('[data-briefing-create]'),briefingChecklistPending:!!document.querySelector('[data-briefing-checklists-pending]'),briefingChecklistError:!!document.querySelector('[data-operational-checklist-error]'),lang:document.documentElement.lang,fonts:document.fonts.status})),3000).catch(()=>null)
    console.error('LOCAL_BROWSER_READINESS_DETAIL '+JSON.stringify({role:meta.role,path,actualPath:new URL(page.url()).pathname,device:meta.device,phase,flags}))
   }
   if(trace&&phase==='candidate-ready'){

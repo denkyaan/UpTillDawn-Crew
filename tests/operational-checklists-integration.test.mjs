@@ -105,8 +105,8 @@ test('checklist UI is integrated into staff Tasks and manager Briefing without n
     'CHECKLIST HEROPENEN',
   ])assert.ok(panel.includes(label),label)
   assert.match(tasks,/!manager&&<OperationalChecklistPanel/)
-  assert.match(briefing,/manager&&workplaces\.length>0\?OperationalChecklistPanel\(/)
-  assert.match(briefing,/await Promise\.all\(\[signedAttachments,pendingChecklists\]\)/)
-  assert.match(briefing,/\{checklists\}/)
+  assert.match(briefing,/manager&&checklistOptions\.length>0&&<div data-briefing-checklists="true">/)
+  assert.match(briefing,/<Suspense fallback=.*data-briefing-checklists-pending=/)
+  assert.match(briefing,/<OperationalChecklistPanel userId=\{user.id\} canManage=\{manager\} canClose=\{manager\} workplaceOptions=\{checklistOptions\}/)
   assert.doesNotMatch(workplaces,/OperationalChecklistPanel/)
 })

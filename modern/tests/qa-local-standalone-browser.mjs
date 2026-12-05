@@ -153,7 +153,9 @@ async function proveOfficeAdminNavigation(page){
    if(name==='briefings'){
     assert.equal(await page.locator('[data-route-loading="true"]').count(),0)
     assert.ok(await page.locator(rendered).isEnabled())
-    console.log('PASS isolated signed Administration briefings management form renders in its own portal')
+    await page.locator('[data-briefing-checklists="true"] [data-operational-checklist-ready="true"]').waitFor({state:'visible',timeout:11000})
+    assert.equal(await page.locator('[data-briefing-checklists-pending],[data-operational-checklist-error]').count(),0)
+    console.log('PASS isolated signed Administration briefings management form and checklists render in their own portal')
    }
    if(name==='live-operations'){
     await page.locator('main a[href="'+officeModule('operations')+'"]:visible').first().waitFor({state:'visible'})

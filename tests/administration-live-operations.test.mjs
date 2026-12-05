@@ -60,9 +60,11 @@ test('all five Office routes cache the page before creating a suspended shared r
  }
 })
 
-test('briefings resolve the signed checklist panel within the loaded page',()=>{
+test('briefing instructions and signed operational checklists have independent load states',()=>{
  const file='app/(app)/briefings/page.tsx'
- assert.match(read(file),/const pendingChecklists=manager&&workplaces\.length>0\?OperationalChecklistPanel\(/)
- assert.match(clientSource(file),/\? __loadOriginalView\(OperationalChecklistPanel,/)
- assert.match(clientSource(file),/await Promise\.all\(\[signedAttachments, pendingChecklists\]\)/)
+ assert.match(read(file),/data-briefing-workspace="true"/)
+ assert.match(read(file),/manager&&checklistOptions\.length>0&&<div data-briefing-checklists="true">/)
+ assert.match(clientSource(file),/jsx\)\(Suspense|_jsx\(Suspense/)
+ assert.match(clientSource(file),/jsx\)\(OperationalChecklistPanel|_jsx\(OperationalChecklistPanel/)
+ assert.match(read('components/crew/operational-checklists.tsx'),/AbortSignal\.timeout\(7000\)/)
 })
