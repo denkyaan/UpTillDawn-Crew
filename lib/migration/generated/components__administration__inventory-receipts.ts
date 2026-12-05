@@ -7,6 +7,8 @@ import { administrationAccess } from "@/lib/administration/access";
 export async function receive(form: FormData) {
     'use server';
     const access = await administrationAccess();
+    if (!access.ok && access.status === 503)
+        throw Error('Administration access temporarily unavailable');
     if (!access.ok || !access.user.realIsAdmin)
         redirect('/portals');
     const line = String(form.get('line') ?? ''), item = String(form.get('item') ?? ''), request = String(form.get('request') ?? ''), quantity = Number(form.get('quantity'));

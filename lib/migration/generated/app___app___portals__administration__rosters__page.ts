@@ -1,26 +1,19 @@
 // Generated from app/(app)/portals/administration/rosters/page.tsx by modern/scripts/generate-original-actions.mjs. Do not edit.
 import "server-only"
+import { administrationPageAccess } from "@/lib/administration/page-access";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
-import { getCurrentUser } from "@/lib/actions/auth";
-import { createClient } from "@/lib/supabase/crew-server";
-import { canOpenPortal, type PortalAssignment } from "@/lib/portal-access";
 import { parseBrusselsRosterTime } from "@/lib/administration/roster-local-time";
 const route = "/portals/administration/rosters";
 async function context() {
-    const user = await getCurrentUser();
-    if (!user)
-        redirect("/login");
-    if ((!user.approved || user.account_blocked) && !user.isOwner)
-        redirect("/portals");
-    const db = await createClient();
-    if (!user.realIsAdmin && !user.isOwner) {
-        const { data, error } = await db.rpc("upt_my_portal_assignments");
-        if (error || !canOpenPortal("administration", (data ?? []) as PortalAssignment[], { approved: user.approved, blocked: Boolean(user.account_blocked) }))
-            redirect("/portals");
+    const access = await administrationPageAccess();
+    if (!access.ok) {
+        if (access.status === 503)
+            throw Error("Administration access temporarily unavailable");
+        redirect(access.status === 401 ? "/login/administration" : "/portals");
     }
-    return { db, user };
+    return { db: access.db, user: access.user };
 }
 export async function createProposal(form: FormData) {
     "use server";

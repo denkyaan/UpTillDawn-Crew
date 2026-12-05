@@ -19,9 +19,11 @@ test('linked invoice directions remain valid after role changes',()=>{
 
 const counterparties=readFileSync('app/(app)/portals/administration/counterparties/page.tsx','utf8')
 test('counterparty actions enforce the same account and portal gates as administration layout',()=>{
- assert.ok(counterparties.includes('!user.approved || Boolean(user.account_blocked)'))
- assert.ok(counterparties.includes('!user.realIsAdmin && !user.isOwner'))
- assert.ok(counterparties.includes("canOpenPortal('administration'"))
+ const access=readFileSync('lib/administration/page-access.ts','utf8')
+ assert.match(counterparties,/async function authorizedClient\(\)\s*\{\s*const access=await administrationPageAccess\(\)/)
+ assert.ok(access.includes('!user.approved||user.account_blocked'))
+ assert.ok(access.includes('user.realIsAdmin||user.isOwner'))
+ assert.ok(access.includes("canOpenPortal('administration'"))
  assert.ok(counterparties.includes('async function updateCounterparty'))
 })
 test('counterparty creation rejects oversized input rather than silently truncating it',()=>{

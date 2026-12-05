@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect,useState } from 'react'
+import { useEffect,useRef,useState } from 'react'
 import {activeUiLocale,LANGUAGE_APPLIED_EVENT} from '@/lib/locale-preferences'
 import { ErrorReportButton } from '@/components/error-report-button'
 
@@ -13,6 +13,7 @@ type CapturedError={
 
 export function ErrorReportBridge(){
   const [open,setOpen]=useState(false)
+  const activeCapture=useRef(false)
   const [expanded,setExpanded]=useState(false)
   const [locale,setLocale]=useState<'nl'|'en'|'fr'|'de'>('nl')
   const [captured,setCaptured]=useState<CapturedError|null>(null)
@@ -22,6 +23,7 @@ export function ErrorReportBridge(){
     queueMicrotask(applyLocale)
     window.addEventListener(LANGUAGE_APPLIED_EVENT,applyLocale)
     const onError=(event:ErrorEvent)=>{
+      if(activeCapture.current)return
       const error=event.error instanceof Error?event.error:null
       const message=(error?.message||event.message||'Onbekende runtimefout').trim()
       if(!message)return
@@ -34,6 +36,7 @@ export function ErrorReportBridge(){
       setOpen(true)
     }
     const onRejection=(event:PromiseRejectionEvent)=>{
+      if(activeCapture.current)return
       const error=event.reason instanceof Error?event.reason:null
       const message=(error?.message||String(event.reason||'Onbekende fout in achtergrondactie')).trim()
       if(!message)return
@@ -58,14 +61,14 @@ export function ErrorReportBridge(){
 
   const label={nl:'Fout melden',en:'Report error',fr:'Signaler une erreur',de:'Fehler melden'}[locale]
   return <div className="pointer-events-none fixed top-16 right-4 z-[90] max-w-[calc(100vw-2rem)]">
-    {!expanded?<button type="button" onClick={()=>setExpanded(true)} aria-expanded={false} data-no-translate className="pointer-events-auto rounded-lg border border-amber-500/50 bg-background/95 px-3 py-2 text-xs font-bold">{label}</button>:<div className="pointer-events-auto max-h-[70dvh] overflow-y-auto">
+    {!expanded?<button type="button" onClick={()=>{activeCapture.current=true;setExpanded(true)}} aria-expanded={false} data-no-translate className="pointer-events-auto rounded-lg border border-amber-500/50 bg-background/95 px-3 py-2 text-xs font-bold">{label}</button>:<div className="pointer-events-auto max-h-[70dvh] overflow-y-auto">
       <section className="w-[min(360px,calc(100vw-2rem))] space-y-3 rounded-2xl border bg-background/95 p-4 shadow-2xl backdrop-blur">
           <div className="flex items-start justify-between gap-3">
             <div>
               <h2 className="font-black">Fout melden</h2>
-              <p className="text-xs text-muted-foreground">De AI-assistent analyseert het rapport op de achtergrond. Als makeractie nodig is, krijgt de maker automatisch een melding.</p>
+              <p className="text-xs text-muted-foreground">De AI-assistent helpt het rapport te beoordelen. Een diagnose betekent niet dat de fout is opgelost.</p>
             </div>
-            <button type="button" aria-label="Foutrapport sluiten" data-no-translate onClick={()=>{setOpen(false);setExpanded(false);setCaptured(null)}} className="rounded-lg border px-2 py-1">×</button>
+            <button type="button" aria-label="Foutrapport sluiten" data-no-translate onClick={()=>{activeCapture.current=false;setOpen(false);setExpanded(false);setCaptured(null)}} className="rounded-lg border px-2 py-1">×</button>
           </div>
 
           <div className="rounded-xl border border-amber-500/30 p-3 text-sm">

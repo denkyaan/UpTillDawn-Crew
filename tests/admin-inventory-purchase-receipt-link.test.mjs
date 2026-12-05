@@ -27,7 +27,7 @@ test('the existing, signed receipt panel can receive focus after Main route navi
 })
 
 test('opening the purchase panel is independent of permission to post a receipt',()=>{
- assert.match(receipt,/const access=await administrationAccess\(\)\s+if\(!access\.ok\|\|!access\.user\.realIsAdmin\)redirect/)
+ assert.match(receipt,/const access=await administrationAccess\(\)\s+if\(!access\.ok&&access\.status===503\)throw Error\('Administration access temporarily unavailable'\)\s+if\(!access\.ok\|\|!access\.user\.realIsAdmin\)redirect/)
  assert.equal([...receipt.matchAll(/\.rpc\('upt_receive_invoice_inventory'/g)].length,1)
  assert.match(receipt,/item\.event_id===invoice\.event_id/)
  assert.match(receipt,/<form action=\{receive\}/)

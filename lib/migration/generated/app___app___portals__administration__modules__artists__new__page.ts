@@ -1,24 +1,17 @@
 // Generated from app/(app)/portals/administration/modules/artists/new/page.tsx by modern/scripts/generate-original-actions.mjs. Do not edit.
 import "server-only"
+import { administrationPageAccess } from "@/lib/administration/page-access";
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
-import { getCurrentUser } from "@/lib/actions/auth";
-import { createClient } from "@/lib/supabase/crew-server";
-import { canOpenPortal, type PortalAssignment } from "@/lib/portal-access";
 const path = "/portals/administration/modules/artists";
 async function authorizedDb() {
-    const user = await getCurrentUser();
-    if (!user)
-        redirect("/login");
-    if ((!user.approved || user.account_blocked) && !user.isOwner)
-        redirect("/portals");
-    const db = await createClient();
-    if (!user.isAdmin && !user.isOwner) {
-        const { data, error } = await db.rpc("upt_my_portal_assignments");
-        if (error || !canOpenPortal("administration", (data ?? []) as PortalAssignment[], { approved: user.approved, blocked: Boolean(user.account_blocked) }))
-            redirect("/portals");
+    const access = await administrationPageAccess("effective");
+    if (!access.ok) {
+        if (access.status === 503)
+            throw Error("Administration access temporarily unavailable");
+        redirect(access.status === 401 ? "/login/administration" : "/portals");
     }
-    return db;
+    return access.db;
 }
 export async function createBooking(form: FormData) {
     "use server";

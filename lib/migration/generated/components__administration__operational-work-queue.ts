@@ -9,6 +9,8 @@ type Kind = 'logistics' | 'permits' | 'tasks';
 export async function saveCase(form: FormData) {
     'use server';
     const access = await administrationAccess();
+    if (!access.ok && access.status === 503)
+        throw Error('Administration access temporarily unavailable');
     if (!access.ok)
         redirect('/portals');
     const kind = String(form.get('kind')) as Kind;

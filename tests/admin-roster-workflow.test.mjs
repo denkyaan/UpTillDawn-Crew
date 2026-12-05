@@ -15,8 +15,10 @@ test('administrative rosters enforce admin review and immutable decision transit
 })
 test('roster UI requires authentication and uses server-only review actions',async()=>{
  const source=await readFile(page,'utf8')
- assert.match(source,/getCurrentUser\(\)/)
- assert.match(source,/canOpenPortal\("administration"/)
+ const access=await readFile(new URL('../lib/administration/page-access.ts',import.meta.url),'utf8')
+ assert.match(source,/await administrationPageAccess\(\)/)
+ assert.match(access,/getCurrentUser\(\)/)
+ assert.match(access,/canOpenPortal\('administration'/)
  assert.match(source,/upt_admin_roster_create/)
  assert.match(source,/upt_admin_roster_submit/)
  assert.match(source,/upt_admin_roster_review/)

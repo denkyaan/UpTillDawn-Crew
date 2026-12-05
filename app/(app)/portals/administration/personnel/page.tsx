@@ -28,8 +28,8 @@ export default async function AdministrationPersonnel({searchParams}:{searchPara
  return <>
   <nav aria-label={labels[1]} className="mx-auto flex max-w-6xl flex-wrap gap-2 px-4 pt-4 md:px-8">
    <Link prefetch={false} href={base} aria-current={approvals||management?undefined:'page'} className="rounded-lg border px-3 py-2">{labels[0]}</Link>
-   <Link prefetch={false} href={base+'?view=approvals'} aria-current={approvals?'page':undefined} className="rounded-lg border px-3 py-2">{labels[1]}</Link>
-   <Link prefetch={false} href={base+'?view=management'} aria-current={management?'page':undefined} className="rounded-lg border px-3 py-2">{labels[2]}</Link>
+   <Link prefetch={false} data-qa-control="office-personnel-approvals" href={base+'?view=approvals'} aria-current={approvals?'page':undefined} className="rounded-lg border px-3 py-2">{labels[1]}</Link>
+   <Link prefetch={false} data-qa-control="office-personnel-management" href={base+'?view=management'} aria-current={management?'page':undefined} className="rounded-lg border px-3 py-2">{labels[2]}</Link>
   </nav>
   {approvals?<PersonnelApprovals params={params} origin="administration"/>:
    management?<CrewManagementPage searchParams={Promise.resolve({user:params.user})}/>:

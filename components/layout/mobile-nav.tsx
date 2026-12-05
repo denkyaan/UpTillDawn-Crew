@@ -1,6 +1,6 @@
 "use client"
 
-import { useEffect, useState } from "react"
+import { useEffect, useRef, useState } from "react"
 import Link from "next/link"
 import { usePathname, useRouter } from "next/navigation"
 import { LayoutDashboard, CalendarDays, Clock3, Users, MessageCircle, Settings } from "lucide-react"
@@ -43,6 +43,7 @@ export function MobileBottomNav({
 }) {
  const pathname=usePathname()
  const router=useRouter()
+ const navRef=useRef<HTMLElement>(null)
  const [selectedGroup,setSelectedGroup]=useState<{key:string;pathname:string}|null>(null)
  const [uiLocale,setUiLocale]=useState<SupportedUiLocale>("nl")
  const {roles,isAdmin}=useAuth()
@@ -74,7 +75,7 @@ export function MobileBottomNav({
    return Math.max(activityCount,notificationFeatureCounts[key]??0)
  }
 
- const NavItem=({item,expandedItem=false}:{item:NavigationItem;expandedItem?:boolean})=>{
+ const renderNavItem=(item:NavigationItem)=>{
    const href=hrefFor(item)
    const active=isActive(item)
    const Icon=item.icon
@@ -83,33 +84,27 @@ export function MobileBottomNav({
    const help=featureHelp(item.key,label)
    return <Link
     prefetch={false}
+    key={item.key}
     data-layout-key={item.key}
     href={href}
     title={help.description}
     aria-description={help.description}
     aria-current={active?"page":undefined}
     onClick={()=>setSelectedGroup({key:"home",pathname})}
-    className={cn(
-      expandedItem
-        ?"flex min-w-0 flex-col items-center justify-center gap-1 rounded-lg border px-1 py-2 text-center text-[11px]"
-        :"flex min-w-0 flex-1 flex-col items-center justify-center gap-1 rounded-lg px-1 py-1.5 text-[9px] font-semibold",
-      expandedItem?(active?"border-violet-500 text-violet-400":"border-border"):(active?"bg-violet-500/10 text-violet-400":"text-muted-foreground"),
-    )}
+    className={cn("flex min-w-0 flex-col items-center justify-center gap-1 rounded-lg border px-1 py-2 text-center text-[11px]",active?"border-violet-500 text-violet-400":"border-border")}
    >
     <span className="relative shrink-0">
-     <Icon className={expandedItem?"h-4 w-4":"h-5 w-5"}/>
+     <Icon className="h-4 w-4"/>
      {count>0&&<span className="absolute -right-3 -top-3 flex h-5 min-w-5 items-center justify-center rounded-full bg-red-600 px-1 text-[10px] font-black leading-none text-white shadow ring-2 ring-card">{count>99?"99+":count}</span>}
     </span>
-    {expandedItem
-      ? <span className="w-full min-w-0"><span className="block whitespace-normal break-words leading-snug">{label}</span></span>
-      : <span className="min-w-0 max-w-full break-words text-center leading-tight">{label}</span>}
+    <span className="w-full min-w-0"><span className="block whitespace-normal break-words leading-snug">{label}</span></span>
    </Link>
  }
 
 
  const groupedNavigation=[
   {key:"home",icon:LayoutDashboard,labels:{nl:"Home",fr:"Accueil",en:"Home",de:"Start"},keys:["overview"]},
-  {key:"events",icon:CalendarDays,labels:{nl:"Events",fr:"Événements",en:"Events",de:"Events"},keys:["events","briefings","guestlist",...adminAdministrationGroupKeys.events]},
+  {key:"events",icon:CalendarDays,labels:{nl:"Evenementen",fr:"Événements",en:"Events",de:"Veranstaltungen"},keys:["events","briefings","guestlist",...adminAdministrationGroupKeys.events]},
   {key:"work",icon:Clock3,labels:{nl:"Werk",fr:"Travail",en:"Work",de:"Arbeit"},keys:["operations","workplaces","tasks","inventory","sales","exports",...adminAdministrationGroupKeys.work]},
   {key:"team",icon:Users,labels:{nl:"Team",fr:"Équipe",en:"Team",de:"Team"},keys:["crew","personnel",...adminAdministrationGroupKeys.team]},
   {key:"support",icon:MessageCircle,labels:{nl:"Contact",fr:"Contact",en:"Contact",de:"Kontakt"},keys:["chat","incidents","help",...adminAdministrationGroupKeys.support]},
@@ -126,16 +121,22 @@ export function MobileBottomNav({
  const priority=new Map(contextualKeys.map((key,index)=>[key,index]))
  const selectedEntries=[...(availableGroups.find(group=>group.key===activeGroup)?.entries??[])]
   .sort((a,b)=>(priority.get(a.key)??999)-(priority.get(b.key)??999))
- useEffect(()=>{const onKey=(event:KeyboardEvent)=>{if(event.key==="Escape")setSelectedGroup({key:"home",pathname})};window.addEventListener("keydown",onKey);return()=>window.removeEventListener("keydown",onKey)},[pathname])
+ useEffect(()=>{const onKey=(event:KeyboardEvent)=>{
+  if(event.key==="Escape"&&activeGroup!=="home"){
+   const nav=navRef.current
+   if(nav?.contains(document.activeElement))nav.querySelector<HTMLButtonElement>(`[data-role-category="${activeGroup}"]`)?.focus()
+   setSelectedGroup({key:"home",pathname})
+  }
+ };window.addEventListener("keydown",onKey);return()=>window.removeEventListener("keydown",onKey)},[activeGroup,pathname])
  useEffect(()=>{window.dispatchEvent(new CustomEvent("uptilldawn-navigation-expanded",{detail:{open:activeGroup!=="home"}}));return()=>{window.dispatchEvent(new CustomEvent("uptilldawn-navigation-expanded",{detail:{open:false}}))}},[activeGroup])
  useEffect(()=>{const dismiss=()=>setSelectedGroup({key:"home",pathname});window.addEventListener("uptilldawn-navigation-dismiss",dismiss);return()=>window.removeEventListener("uptilldawn-navigation-dismiss",dismiss)},[pathname])
- return <nav aria-label={{nl:"Mobiele navigatie",en:"Mobile navigation",fr:"Navigation mobile",de:"Mobile Navigation"}[uiLocale]} className="fixed inset-x-0 bottom-0 z-50 min-h-14 border-t border-border bg-card pb-[env(safe-area-inset-bottom)] lg:hidden">
+ return <nav ref={navRef} aria-label={{nl:"Mobiele navigatie",en:"Mobile navigation",fr:"Navigation mobile",de:"Mobile Navigation"}[uiLocale]} className="fixed inset-x-0 bottom-0 z-50 min-h-14 border-t border-border bg-card pb-[env(safe-area-inset-bottom)] lg:hidden">
   {activeGroup!=="home"&&<div id="role-navigation-subtabs" role="region" aria-label={{nl:"Subnavigatie",fr:"Sous-navigation",en:"Subnavigation",de:"Unternavigation"}[uiLocale]} className="border-b bg-card p-2">
    <strong className="mb-2 block text-xs">{availableGroups.find(group=>group.key===activeGroup)?.labels[uiLocale]}</strong>
-   <div className="grid grid-cols-3 gap-1.5 max-h-[38dvh] overflow-x-hidden overflow-y-auto overscroll-contain">{selectedEntries.map(item=><NavItem key={item.key} item={item} expandedItem/>)}</div>
+   <div className="grid grid-cols-3 gap-1.5 max-h-[38dvh] overflow-x-hidden overflow-y-auto overscroll-contain">{selectedEntries.map(renderNavItem)}</div>
   </div>}
   <div className="grid gap-0.5 px-1 py-2" style={{gridTemplateColumns:`repeat(${availableGroups.length},minmax(0,1fr))`}}>
-   {availableGroups.map(group=>{const Icon=group.icon;const active=activeGroup===group.key||(activeGroup==="home"&&currentGroup===group.key);return <button type="button" key={group.key} data-role-category={group.key} aria-pressed={active} aria-label={group.labels[uiLocale]} aria-expanded={group.key==="home"?undefined:activeGroup===group.key} aria-controls={group.key==="home"||activeGroup!==group.key?undefined:"role-navigation-subtabs"} onClick={()=>{if(group.key==="home"){setSelectedGroup(null);router.push(isAdmin?"/admin":"/");return}setSelectedGroup(previous=>({key:previous?.pathname===pathname&&previous.key===group.key?"home":group.key,pathname}))}} className={cn("flex min-w-0 flex-col items-center justify-center gap-1 rounded-lg px-0.5 py-2 text-[10px]",active?"bg-violet-500/15 text-violet-400":"text-muted-foreground")}><Icon className="h-5 w-5"/><span className="w-full min-w-0 break-words text-center leading-tight">{group.labels[uiLocale]}</span></button>})}
+   {availableGroups.map(group=>{const Icon=group.icon;const active=activeGroup===group.key||(activeGroup==="home"&&currentGroup===group.key);return <button type="button" key={group.key} data-role-category={group.key} data-no-translate aria-pressed={active} aria-label={group.labels[uiLocale]} aria-expanded={group.key==="home"?undefined:activeGroup===group.key} aria-controls={group.key==="home"||activeGroup!==group.key?undefined:"role-navigation-subtabs"} onClick={()=>{if(group.key==="home"){setSelectedGroup(null);router.push(isAdmin?"/admin":"/");return}setSelectedGroup(previous=>({key:previous?.pathname===pathname&&previous.key===group.key?"home":group.key,pathname}))}} className={cn("flex min-w-0 flex-col items-center justify-center gap-1 rounded-lg px-0.5 py-2 text-[10px]",active?"bg-violet-500/15 text-violet-400":"text-muted-foreground")}><Icon className="h-5 w-5"/><span className="w-full min-w-0 break-words text-center leading-tight">{group.labels[uiLocale]}</span></button>})}
   </div>
  </nav>
 

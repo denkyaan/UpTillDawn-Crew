@@ -45,7 +45,7 @@ export default async function PortalPage({ params }: { params: Promise<{ portal:
   // six-category navigation. The home page is a compact read-only work pulse.
   if (portal === 'administration') return <>
    {current.isAdmin&&!current.account_blocked&&<div className="mx-auto max-w-6xl px-4 pt-4 md:px-8">
-    <Link prefetch={false} href="/portals/administration?view=operations" className="rounded-lg border px-3 py-2 text-sm font-semibold">{({nl:'Live operationeel overzicht',fr:'Aperçu opérationnel en direct',en:'Live operations overview',de:'Operative Live-Übersicht'} as const)[locale]}</Link>
+    <Link prefetch={false} data-qa-control="office-operations-open" href="/portals/administration?view=operations" className="rounded-lg border px-3 py-2 text-sm font-semibold">{({nl:'Live operationeel overzicht',fr:'Aperçu opérationnel en direct',en:'Live operations overview',de:'Operative Live-Übersicht'} as const)[locale]}</Link>
    </div>}
    <LazyAdministrationOverviewDashboard locale={locale} currentUserId={current.id} admin={Boolean(current.realIsAdmin||current.isOwner)} />
   </>

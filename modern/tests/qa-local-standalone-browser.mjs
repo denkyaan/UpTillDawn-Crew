@@ -121,9 +121,34 @@ async function localRuntime(){
 }
 const officeRoot='/portals/administration'
 const officeModule=slug=>officeRoot+'/modules/'+slug
+const officeContent='app/(app)/portals/administration/modules/[slug]/page.tsx'
+const officePeople='app/(app)/portals/administration/personnel/page.tsx'
+const officeLinkAnchors={
+ 'live-operations':['app/(app)/portals/[portal]/page.tsx','office-operations-open'],
+ events:[officeContent,'office-events-open'],
+ tasks:[officeContent,'office-event-tasks-open'],
+ briefings:[officeContent,'office-logistics-workspace'],
+ platform:[officeContent,'office-platform-open'],
+ approvals:[officePeople,'office-personnel-approvals'],
+ accounts:[officePeople,'office-personnel-management'],
+ 'event-row':[officeContent,'office-event-row'],
+}
+const officeLinkIds=Object.fromEntries(Object.entries(officeLinkAnchors).map(([name,[file,anchor]])=>[
+ name,exactSourceControlId(file,'Link',{'data-qa-control':anchor})
+]))
 // Click the real entry links, not just HTTP routes, and prove that the shared
 // workspaces render within Office. Runs against signed disposable fixtures only.
-async function proveOfficeAdminNavigation(page){
+async function proveOfficeAdminNavigation(page,report){
+ const navigate=async(name,entry,selector,test)=>{
+  const interaction=report.device==='mobile'?'tap':'click'
+  await page.locator(selector).waitFor({state:'visible',timeout:12000})
+  if(controlProbe&&['nl','fr','en','de'].includes(report.language)){
+   await controlProbe({...report,page,path:entry,selector,controlId:officeLinkIds[name],kind:'link',interaction,effect:'navigation',instance:name,assertEffect:async act=>{await act();await test();return true}})
+  }else{
+   await page.locator(selector)[interaction]()
+   await test()
+  }
+ }
  const events=officeModule('events'),tasks=officeModule('tasks'),settings=officeModule('settings')
  const personnel=officeRoot+'/personnel',operations=officeRoot+'?view=operations'
  const entries=[
@@ -143,23 +168,24 @@ async function proveOfficeAdminNavigation(page){
   try{
    assert.equal((await page.goto(MAIN_ORIGIN+entry,{waitUntil:'domcontentloaded',timeout:12000}))?.status(),200)
    phase='entry-link'
-   const link=page.locator('a[href="'+path+'"]:visible').first()
-   await link.click()
-   phase='entry-url'
-   await page.waitForURL(MAIN_ORIGIN+path)
-   phase='render'
-   await page.locator(rendered).first().waitFor({state:'visible',timeout:12000})
-   assert.equal(await page.locator('[data-app-error="true"]').count(),0)
-   if(name==='briefings'){
-    assert.equal(await page.locator('[data-route-loading="true"]').count(),0)
-    assert.ok(await page.locator(rendered).isEnabled())
-    await page.locator('[data-briefing-checklists="true"] [data-operational-checklist-ready="true"]').waitFor({state:'visible',timeout:11000})
-    assert.equal(await page.locator('[data-briefing-checklists-pending],[data-operational-checklist-error]').count(),0)
-    console.log('PASS isolated signed Administration briefings management form and checklists render in their own portal')
-   }
-   if(name==='live-operations'){
-    await page.locator('main a[href="'+officeModule('operations')+'"]:visible').first().waitFor({state:'visible'})
-   }
+   const selector='a[data-qa-control="'+officeLinkAnchors[name][1]+'"][href="'+path+'"]:visible'
+   await navigate(name,entry,selector,async()=>{
+    phase='entry-url'
+    await page.waitForURL(MAIN_ORIGIN+path)
+    phase='render'
+    await page.locator(rendered).first().waitFor({state:'visible',timeout:12000})
+    assert.equal(await page.locator('[data-app-error="true"]').count(),0)
+    if(name==='briefings'){
+     assert.equal(await page.locator('[data-route-loading="true"]').count(),0)
+     assert.ok(await page.locator(rendered).isEnabled())
+     await page.locator('[data-briefing-checklists="true"] [data-operational-checklist-ready="true"]').waitFor({state:'visible',timeout:11000})
+     assert.equal(await page.locator('[data-briefing-checklists-pending],[data-operational-checklist-error]').count(),0)
+     console.log('PASS isolated signed Administration briefings management form and checklists render in their own portal')
+    }
+    if(name==='live-operations'){
+     await page.locator('main a[href="'+officeModule('operations')+'"]:visible').first().waitFor({state:'visible'})
+    }
+   })
    phase='return-link'
    const returnLink=page.locator('a[href="'+back+'"]:visible').first()
    await returnLink.click()
@@ -175,20 +201,22 @@ async function proveOfficeAdminNavigation(page){
     const eventId=new URL(href,MAIN_ORIGIN).searchParams.get('event')
     assert.match(eventId??'',/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i)
     assert.equal(href,events+'?view=management&event='+eventId)
-    await rowLink.click()
-    phase='event-row-url'
-    await page.waitForURL(MAIN_ORIGIN+href)
-    phase='event-row-focused-editor'
-    const command=events+'/'+eventId+'/command'
-    // ContextLink may carry the selected event and other permitted context
-    // in the query. Verify the matched row and dossier path, not a bare href.
-    const dossier=page.locator('details[open] a:visible').and(page.locator('a[href="'+command+'"], a[href^="'+command+'?"]')).first()
-    await dossier.waitFor({state:'visible',timeout:12000})
-    const target=new URL((await dossier.getAttribute('href'))??'',MAIN_ORIGIN)
-    assert.equal(target.origin,MAIN_ORIGIN)
-    assert.equal(target.pathname,command)
-    assert.ok(!target.searchParams.has('event')||target.searchParams.get('event')===eventId)
-    assert.equal(await page.locator('[data-app-error="true"]').count(),0)
+    const rowSelector='a[data-qa-control="office-event-row"][data-office-event-state="active"][href="'+href+'"]:visible'
+    await navigate('event-row',back,rowSelector,async()=>{
+     phase='event-row-url'
+     await page.waitForURL(MAIN_ORIGIN+href)
+     phase='event-row-focused-editor'
+     const command=events+'/'+eventId+'/command'
+     // ContextLink may carry the selected event and other permitted context
+     // in the query. Verify the matched row and dossier path, not a bare href.
+     const dossier=page.locator('details[open] a:visible').and(page.locator('a[href="'+command+'"], a[href^="'+command+'?"]')).first()
+     await dossier.waitFor({state:'visible',timeout:12000})
+     const target=new URL((await dossier.getAttribute('href'))??'',MAIN_ORIGIN)
+     assert.equal(target.origin,MAIN_ORIGIN)
+     assert.equal(target.pathname,command)
+     assert.ok(!target.searchParams.has('event')||target.searchParams.get('event')===eventId)
+     assert.equal(await page.locator('[data-app-error="true"]').count(),0)
+    })
     await page.locator('a[href="'+back+'"]:visible').first().click()
     await page.waitForURL(MAIN_ORIGIN+back)
     console.log('PASS isolated signed Administration event row stays in its editor')
@@ -413,7 +441,7 @@ try {
    console.log('PASS isolated standalone browser login, refresh and role view '+role)
    if(role==='admin'){
     stage='office-admin-shared-navigation'
-    verdict.officeAdminNavigation=await proveOfficeAdminNavigation(page)
+    verdict.officeAdminNavigation=await proveOfficeAdminNavigation(page,{role:targetRole,device:reportFields.device,language:(await page.locator('html').getAttribute('lang')??'').slice(0,2).toLowerCase()})
     console.log('PASS isolated signed Administration shared Admin entry and return links '+verdict.officeAdminNavigation)
 
    }

@@ -18,7 +18,8 @@ export async function GET(request:Request,{params}:{params:Promise<{id:string;ve
  const db=await createClient()
  if(!user.isAdmin&&!user.isOwner){
   const {data,error}=await db.rpc("upt_my_portal_assignments")
-  if(error||!canOpenPortal("administration",(data??[]) as PortalAssignment[],{approved:user.approved,blocked:Boolean(user.account_blocked)}))redirect("/portals")
+  if(error)return Response.json({error:"access_unavailable"},{status:503,headers:{"Cache-Control":"private, no-store"}})
+  if(!canOpenPortal("administration",(data??[]) as PortalAssignment[],{approved:user.approved,blocked:Boolean(user.account_blocked)}))redirect("/portals")
  }
  const {data:version,error}=await db.from("admin_artist_agreement_versions")
   .select("id,version_number,approved_at").eq("id",versionId).eq("booking_id",id).maybeSingle()

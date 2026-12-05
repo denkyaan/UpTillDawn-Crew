@@ -1,3 +1,4 @@
+import {AdministrationUnavailable} from "@/components/administration/administration-unavailable"
 import Link from "next/link"
 import { revalidatePath } from "next/cache"
 import { notFound, redirect } from "next/navigation"
@@ -20,7 +21,8 @@ async function saveTerms(form:FormData){
  const db=await createClient()
  if(!user.isAdmin&&!user.isOwner){
   const {data,error}=await db.rpc("upt_my_portal_assignments")
-  if(error||!canOpenPortal("administration",(data??[]) as PortalAssignment[],{approved:user.approved,blocked:Boolean(user.account_blocked)}))redirect("/portals")
+  if(error)throw Error("Administration access temporarily unavailable")
+  if(!canOpenPortal("administration",(data??[]) as PortalAssignment[],{approved:user.approved,blocked:Boolean(user.account_blocked)}))redirect("/portals")
  }
  const fields=["agreement_payment_terms","agreement_cancellation_terms","agreement_liability_terms","agreement_governing_law"] as const
  const values=Object.fromEntries(fields.map(field=>[field,String(form.get(field)??"").trim()||null]))
@@ -40,7 +42,8 @@ async function snapshotAgreement(form:FormData){
  const db=await createClient()
  if(!user.isAdmin&&!user.isOwner){
   const {data,error}=await db.rpc("upt_my_portal_assignments")
-  if(error||!canOpenPortal("administration",(data??[]) as PortalAssignment[],{approved:user.approved,blocked:Boolean(user.account_blocked)}))redirect("/portals")
+  if(error)throw Error("Administration access temporarily unavailable")
+  if(!canOpenPortal("administration",(data??[]) as PortalAssignment[],{approved:user.approved,blocked:Boolean(user.account_blocked)}))redirect("/portals")
  }
  const {data:booking,error}=await db.from("admin_artist_bookings").select("id,artist_name,status,event_id,agency_contact_id,performance_at,fee_amount,currency,rider_notes,agreement_payment_terms,agreement_cancellation_terms,agreement_liability_terms,agreement_governing_law").eq("id",id).single()
  if(error||!booking||booking.status==="cancelled")throw new Error("Agreement unavailable")
@@ -73,7 +76,8 @@ async function approveAgreement(form:FormData){
  const db=await createClient()
  if(!user.isAdmin&&!user.isOwner){
   const {data,error}=await db.rpc("upt_my_portal_assignments")
-  if(error||!canOpenPortal("administration",(data??[]) as PortalAssignment[],{approved:user.approved,blocked:Boolean(user.account_blocked)}))redirect("/portals")
+  if(error)throw Error("Administration access temporarily unavailable")
+  if(!canOpenPortal("administration",(data??[]) as PortalAssignment[],{approved:user.approved,blocked:Boolean(user.account_blocked)}))redirect("/portals")
  }
  const {data:version,error:readError}=await db.from("admin_artist_agreement_versions").select("id,created_by,approved_at").eq("id",versionId).eq("booking_id",id).maybeSingle()
  if(readError||!version||version.approved_at||version.created_by===user.id)throw new Error("Approval requires a different authorized user")
@@ -95,7 +99,8 @@ async function prepareSignature(form:FormData){
  const db=await createClient()
  if(!user.isAdmin&&!user.isOwner){
   const {data,error}=await db.rpc("upt_my_portal_assignments")
-  if(error||!canOpenPortal("administration",(data??[]) as PortalAssignment[],{approved:user.approved,blocked:Boolean(user.account_blocked)}))redirect("/portals")
+  if(error)throw Error("Administration access temporarily unavailable")
+  if(!canOpenPortal("administration",(data??[]) as PortalAssignment[],{approved:user.approved,blocked:Boolean(user.account_blocked)}))redirect("/portals")
  }
  const {data:version,error:versionError}=await db.from("admin_artist_agreement_versions").select("id,version_number,approved_at").eq("id",versionId).eq("booking_id",id).maybeSingle()
  if(versionError||!version?.approved_at||!Number.isSafeInteger(version.version_number)||version.version_number<1)throw new Error("Approved agreement version required")
@@ -122,7 +127,8 @@ async function cancelSignaturePreparation(form:FormData){
  const db=await createClient()
  if(!user.isAdmin&&!user.isOwner){
   const {data,error}=await db.rpc("upt_my_portal_assignments")
-  if(error||!canOpenPortal("administration",(data??[]) as PortalAssignment[],{approved:user.approved,blocked:Boolean(user.account_blocked)}))redirect("/portals")
+  if(error)throw Error("Administration access temporarily unavailable")
+  if(!canOpenPortal("administration",(data??[]) as PortalAssignment[],{approved:user.approved,blocked:Boolean(user.account_blocked)}))redirect("/portals")
  }
  const {data:request,error:requestError}=await db.from("admin_artist_agreement_signature_requests").select("id,agreement_version_id,status").eq("id",requestId).maybeSingle()
  if(requestError||!request||request.status!=="prepared")throw new Error("Preparation unavailable")
@@ -146,7 +152,8 @@ async function refreshSigning(form:FormData){
  const db=await createClient()
  if(!user.isAdmin&&!user.isOwner){
   const {data,error}=await db.rpc("upt_my_portal_assignments")
-  if(error||!canOpenPortal("administration",(data??[]) as PortalAssignment[],{approved:user.approved,blocked:Boolean(user.account_blocked)}))redirect("/portals")
+  if(error)throw Error("Administration access temporarily unavailable")
+  if(!canOpenPortal("administration",(data??[]) as PortalAssignment[],{approved:user.approved,blocked:Boolean(user.account_blocked)}))redirect("/portals")
  }
  const {data:approved}=await db.from("admin_artist_agreement_versions").select("id")
   .eq("id",versionId).eq("booking_id",bookingId).eq("version_number",version)
@@ -166,7 +173,8 @@ export default async function AgreementDraft({params}:{params:Promise<{id:string
  const db=await createClient()
  if(!user.isAdmin&&!user.isOwner){
   const {data,error}=await db.rpc("upt_my_portal_assignments")
-  if(error||!canOpenPortal("administration",(data??[]) as PortalAssignment[],{approved:user.approved,blocked:Boolean(user.account_blocked)}))redirect("/portals")
+  if(error)return <AdministrationUnavailable locale={await requestUiLocale()}/>
+  if(!canOpenPortal("administration",(data??[]) as PortalAssignment[],{approved:user.approved,blocked:Boolean(user.account_blocked)}))redirect("/portals")
  }
  const {data:booking,error}=await db.from("admin_artist_bookings").select("id,artist_name,status,event_id,agency_contact_id,performance_at,fee_amount,currency,rider_notes,agreement_payment_terms,agreement_cancellation_terms,agreement_liability_terms,agreement_governing_law").eq("id",id).single()
  if(error||!booking)notFound()

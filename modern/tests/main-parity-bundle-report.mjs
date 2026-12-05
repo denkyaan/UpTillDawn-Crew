@@ -71,8 +71,22 @@ if(process.argv[1]&&pathToFileURL(process.argv[1]).href===import.meta.url){
    browser:readFile('standalone-browser'),screens,rehearsal:readFile('release-rehearsal')})
   const {buildAppWideInventory}=await import('./app-wide-coverage-inventory.mjs')
   const inventory=buildAppWideInventory({binding:report,actions,screens,transport:readFile('all-actions')})
+  const {buildControlLedger}=await import('../../scripts/qa-control-ledger.mjs')
+  const controls=buildControlLedger({binding:{
+   validatedSha:sha,runId:process.env.GITHUB_RUN_ID,runAttempt:process.env.GITHUB_RUN_ATTEMPT,
+  },screens,actionMatrix:actions,interactive:readFile('browser-controls')})
   mkdirSync(dir,{recursive:true})
   writeFileSync(dir+'/app-wide-coverage.json',JSON.stringify(inventory,null,2)+'\n')
+  writeFileSync(dir+'/control-ledger.json',JSON.stringify(controls,null,2)+'\n')
+  // Counts distinguish direct clicks from page views/server action proof.
+  // Never interpret these counts as complete interactive or release readiness.
+  const verifiedOfficeLinks=new Set(controls.routes.flatMap(route=>route.executed
+   .filter(row=>row.role==='head_admin'&&row.effect==='navigation'&&route.route.startsWith('/portals/administration'))
+   .map(row=>row.instance)))
+  const expectedOfficeLinks=['live-operations','events','tasks','briefings','platform','approvals','accounts','event-row']
+  const missingOfficeLinks=expectedOfficeLinks.filter(instance=>!verifiedOfficeLinks.has(instance))
+  console.log('APP_WIDE_CONTROL_EVIDENCE '+JSON.stringify({counts:controls.counts,artifacts:controls.artifactStatus,missingOfficeLinks}))
+  if(missingOfficeLinks.length)process.exitCode=1
   console.log('APP_WIDE_COVERAGE '+JSON.stringify({counts:inventory.counts,browserGaps:inventory.pagesWithoutBoundBrowserObservation.length,
    positiveActionGaps:inventory.actionsWithoutBoundPersistence.length,transportBound:inventory.transportArtifactObserved}))
   if(inventory.apiManifestGaps.length||inventory.undeclaredApiIds.length||inventory.apiMethods.some(api=>api.implementation==='missing'))

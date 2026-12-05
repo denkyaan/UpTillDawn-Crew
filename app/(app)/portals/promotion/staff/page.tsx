@@ -30,7 +30,7 @@ export default async function PromotionStaff(){
  )
  const groups=[{label:copy[locale].promotion,items:rows.filter(x=>x.portal_label==="promotion")},{label:copy[locale].other,items:rows.filter(x=>x.portal_label==="events")}]
  return <main className="mx-auto max-w-4xl space-y-6 p-4 sm:p-8">
- <header className="space-y-2"><h1 className="flex items-center gap-3 text-2xl font-bold"><Users className="h-6 w-6 text-violet-400"/>{copy[locale].heading}</h1></header>
+ <header data-no-translate className="space-y-2"><h1 className="flex items-center gap-3 text-2xl font-bold"><Users className="h-6 w-6 text-violet-400"/>{copy[locale].heading}</h1></header>
  {error&&<p role="alert" className="rounded-xl border border-amber-500/50 p-4 text-sm">{copy[locale].empty}</p>}
  <PromotionStaffDirectory key={current.id} groups={groups} photos={photos} locale={locale} empty={copy[locale].empty} userId={current.id}/>
  </main>

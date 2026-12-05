@@ -13,7 +13,10 @@ test('incident reports and help centre remain separate and unambiguous in both l
  }
 })
 test('mobile subtab titles wrap instead of being truncated',()=>{
- assert.match(mobile,/max-w-full break-words text-center leading-tight/)
+ const subtab=mobile.slice(mobile.indexOf('const renderNavItem='),mobile.indexOf('const groupedNavigation='))
+ assert.match(subtab,/w-full min-w-0/)
+ assert.match(subtab,/whitespace-normal break-words leading-snug/)
+ assert.doesNotMatch(subtab,/truncate/)
 })
 test('desktop category selection resets to the route category after navigation',()=>{
  assert.match(desktop,/selectedGroup\?\.pathname===pathname/)

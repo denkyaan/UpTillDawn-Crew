@@ -82,3 +82,25 @@ test('Office draft controls are bound to their real route and reused date fields
  assert.equal(actual.counts.sourceControlsWithVerifiedInteraction,1)
  assert.equal(actual.counts.verifiedRouteRoleControlCases,2)
 })
+
+test('all eight signed Office navigation proofs map to unique source controls on the route clicked',()=>{
+ const modules='app/(app)/portals/administration/modules/[slug]/page.tsx'
+ const personnel='app/(app)/portals/administration/personnel/page.tsx'
+ const map=[
+  ['app/(app)/portals/[portal]/page.tsx','office-operations-open',''],
+  [modules,'office-events-open','/modules/events'],
+  [modules,'office-event-tasks-open','/modules/tasks'],
+  [modules,'office-logistics-workspace','/modules/logistics'],
+  [modules,'office-platform-open','/modules/settings'],
+  [personnel,'office-personnel-approvals','/personnel'],
+  [personnel,'office-personnel-management','/personnel'],
+  [modules,'office-event-row','/modules/events'],
+ ]
+ const ids=map.map(([file,anchor])=>exactSourceControlId(file,'Link',{'data-qa-control':anchor}))
+ assert.equal(new Set(ids).size,map.length)
+ for(const [index,[,,suffix]] of map.entries()){
+  const exact='/portals/administration'+suffix
+  const allowed=noClicks.routes.find(r=>r.route===exact)??noClicks.routes.find(r=>r.route==='/portals/administration/modules/:slug')
+  assert.ok(allowed?.candidateIds.includes(ids[index]),exact+' '+ids[index])
+ }
+})

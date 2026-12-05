@@ -1,3 +1,4 @@
+import {AdministrationUnavailable} from "@/components/administration/administration-unavailable"
 import {parseInvoiceLineForm} from '@/lib/administration/invoice-line-form'
 import {eligiblePaymentReminder,overdueCustomerInvoice,paymentReminderDraft,validReminderRecipient} from "@/lib/administration/payment-reminder-draft"
 import {BillingAddressFields} from "@/components/administration/billing-address-fields"
@@ -65,7 +66,7 @@ function translatedLabel<T extends string>(labels:Record<string,T>,value:string)
 }
 
 
-async function requireAdministration() {
+async function financeAccess() {
  const current = await getCurrentUser()
  if (!current) redirect('/login')
  if ((!current.approved || Boolean(current.account_blocked)) && !current.isOwner) redirect('/portals')
@@ -74,11 +75,18 @@ async function requireAdministration() {
  // Privileged accounts skip it; all other users remain fail-closed.
  if (!current.realIsAdmin && !current.isOwner) {
    const {data,error}=await currentPortalAssignments()
-   if(error||!canOpenPortal('administration',(data??[]) as PortalAssignment[],{
+   if(error)return null
+   if(!canOpenPortal('administration',(data??[]) as PortalAssignment[],{
      approved:current.approved,blocked:current.account_blocked===true,
    })) redirect('/portals')
  }
  return {supabase,isAdmin:current.realIsAdmin || current.isOwner}
+}
+
+async function requireAdministration() {
+ const access=await financeAccess()
+ if(!access)throw Error('Administration access temporarily unavailable')
+ return access
 }
 
 async function createCounterparty(formData:FormData) {
@@ -552,8 +560,10 @@ async function uploadFinancialAttachment(formData:FormData) {
 
 export const dynamic = 'force-dynamic'
 export default async function FinancePage({searchParams}:{searchParams:Promise<{error?:string;conflict?:string;duplicate?:string}>}) {
- const {supabase,isAdmin} = await requireAdministration()
+ const access=await financeAccess()
  const locale = await requestUiLocale()
+ if(!access)return <AdministrationUnavailable locale={locale}/>
+ const {supabase,isAdmin}=access
  const t = copy[locale]
  const params = await searchParams
  // These independent finance reads use a budget of three simultaneous requests.

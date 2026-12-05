@@ -1,0 +1,97 @@
+import {test} from 'node:test'
+import assert from 'node:assert/strict'
+import {readFileSync} from 'node:fs'
+import {runInNewContext} from 'node:vm'
+import ts from 'typescript'
+
+const uuid='00000000-0000-4000-8000-000000000001'
+const profile={id:uuid,approved:true,account_blocked:false,isOwner:false,realIsAdmin:false}
+const grant={portal:'administration',role:'administrative_staff',approved:true,revoked_at:null}
+const modulePath='app/(app)/portals/administration/modules/[slug]/page.tsx'
+const receiptPath='components/administration/inventory-receipts.tsx'
+const queuePath='components/administration/operational-work-queue.tsx'
+function extract(path,name,{status=503,admin=false}={}){
+ const effects=[]
+ const user={...profile,realIsAdmin:admin}
+ const db={
+  rpc:async (id,input)=>{
+   if(id==='upt_my_portal_assignments'){
+    return status===503?{error:{code:'PGRST000'}}:{data:status===403?[]:[grant],error:null}
+   }
+   effects.push(['rpc',id,JSON.parse(JSON.stringify(input))]);return {error:null}
+  },
+  from:table=>({insert:async row=>{effects.push(['insert',table,row.kind]);return {error:null}}}),
+ }
+ const exports={}
+ const bindings={
+  '@/lib/actions/auth':{getCurrentUser:async()=>user},
+  '@/lib/supabase/crew-server':{createClient:async()=>db},
+  '@/lib/portal-access':{canOpenPortal:(_portal,rows)=>rows.some(row=>row===grant)},
+  '@/lib/administration/access':{administrationAccess:async()=>status===200?{ok:true,db,user}:{ok:false,status}},
+  '@/lib/administration/deadline':{administrationDeadline:()=>null},
+  '@/lib/actions/uptilldawn':{markAllNotificationsRead:async()=>effects.push(['bulk'])},
+  'next/cache':{revalidatePath:path=>effects.push(['revalidate',path])},
+  'next/navigation':{redirect:path=>{throw Error('REDIRECT:'+path)}},
+ }
+ const source=readFileSync(path,'utf8')+'\nexport { '+name+' }\n'
+ const js=ts.transpileModule(source,{compilerOptions:{target:ts.ScriptTarget.ES2022,jsx:ts.JsxEmit.ReactJSX,module:ts.ModuleKind.CommonJS}}).outputText
+ runInNewContext(js,{exports,require:id=>bindings[id]??{},FormData})
+ return {run:exports[name],effects}
+}
+const form=fields=>{
+ const result=new FormData()
+ for(const [key,value] of Object.entries(fields))result.set(key,value)
+ return result
+}
+const cases=[
+ [modulePath,'saveAdministrationEventDraft',{name:'Private draft',start_at:'2026-12-05T10:00:00Z',end_at:'2026-12-05T11:00:00Z'}],
+ [modulePath,'markAdministrationNotificationRead',{notification_id:uuid}],
+ [modulePath,'markAllAdministrationNotificationsRead',{}],
+ [receiptPath,'receive',{line:uuid,item:uuid,request:uuid,quantity:'2'}],
+ [queuePath,'saveCase',{kind:'logistics',title:'Private case'}],
+]
+for(const [path,name,input] of cases){
+ test(name+' distinguishes transient authorization from denial, without writes or navigation on transient failure',async()=>{
+  for(const [status,message] of [[503,'Administration access temporarily unavailable'],[403,'REDIRECT:/portals']]){
+   const {run,effects}=extract(path,name,{status})
+   await assert.rejects(run(form(input)),{message})
+   assert.deepEqual(effects,[])
+  }
+ })
+}
+test('inventory receipt still requires a real Admin and keeps the original bounded signed RPC',async()=>{
+ const denied=extract(receiptPath,'receive',{status:200})
+ await assert.rejects(denied.run(form(cases[3][2])),{message:'REDIRECT:/portals'})
+ assert.deepEqual(denied.effects,[])
+ const allowed=extract(receiptPath,'receive',{status:200,admin:true})
+ await assert.rejects(allowed.run(form({...cases[3][2],quantity:'100001'})),{message:'Invalid receipt'})
+ assert.deepEqual(allowed.effects,[])
+ await allowed.run(form(cases[3][2]))
+ assert.deepEqual(allowed.effects,[['rpc','upt_receive_invoice_inventory',{p_request:uuid,p_line:uuid,p_item:uuid,p_quantity:2}],['revalidate','/portals/administration/modules/inventory']])
+})
+test('authorized event draft and operations case still write only via existing scoped paths',async()=>{
+ const draft=extract(modulePath,'saveAdministrationEventDraft',{status:200})
+ await assert.rejects(draft.run(form(cases[0][2])),{message:'REDIRECT:/portals/administration/modules/events'})
+ assert.equal(draft.effects.filter(x=>x[0]==='rpc').length,1)
+ assert.equal(draft.effects[0][1],'upt_administration_save_event_draft')
+ const queue=extract(queuePath,'saveCase',{status:200})
+ await assert.rejects(queue.run(form({kind:'logistics',id:uuid,action:'approved'})),{message:'Admin required'})
+ assert.deepEqual(queue.effects,[])
+ await queue.run(form(cases[4][2]))
+ assert.deepEqual(queue.effects,[['insert','admin_operational_obligations','logistics'],['revalidate','/portals/administration/modules/logistics']])
+})
+test('authorized Office notification buttons keep single-record and bulk effects distinct',async()=>{
+ const one=extract(modulePath,'markAdministrationNotificationRead',{status:200})
+ await one.run(form({notification_id:'bad'}))
+ assert.deepEqual(one.effects,[])
+ await one.run(form({notification_id:uuid}))
+ assert.deepEqual(one.effects,[
+  ['rpc','upt_mark_notification_read',{p_notification:uuid}],
+  ['revalidate','/portals/administration/modules/notifications'],['revalidate','/notifications'],
+ ])
+ const all=extract(modulePath,'markAllAdministrationNotificationsRead',{status:200})
+ await all.run(form({}))
+ assert.deepEqual(all.effects,[
+  ['bulk'],['revalidate','/portals/administration/modules/notifications'],['revalidate','/notifications'],
+ ])
+})
