@@ -134,3 +134,11 @@ test('approved profile directory fails closed if database returns a partial batc
  assert.ok(page.includes('if(batchError||profileTotal===null||profileTotal>(data?.length??0)){profilesError=true;break}'))
  assert.ok(page.includes('!membersError&&!profilesError&&!memberListTruncated'))
 })
+
+test('promotion lists use only the signed event-name lookup for references on the current page',()=>{
+ assert.ok(page.includes('rows.map(task=>task.event_id)'))
+ assert.ok(page.includes('db.from("events").select("id,name").in("id",eventIds)'))
+ assert.ok(page.includes('eventNames.get(task.event_id)??t.eventUnavailable'))
+ assert.ok(!page.includes('${t.event}: ${task.event_id}'))
+ assert.ok(page.includes('adminView?t.backAdmin:t.back'))
+})
