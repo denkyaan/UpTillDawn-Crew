@@ -2,6 +2,7 @@ import {NextResponse} from 'next/server'
 import ExcelJS from 'exceljs'
 import {z} from 'zod'
 import {createClient} from '@/lib/supabase/crew-server'
+import {readSalesExportPages} from '@/lib/venue/sales-export-pages'
 
 export const runtime='nodejs'
 export const dynamic='force-dynamic'
@@ -28,22 +29,19 @@ export async function GET(request:Request){
   const eventId=z.string().uuid().safeParse(new URL(request.url).searchParams.get('event'))
   if(!eventId.success)return new NextResponse('Ongeldig evenement.',{status:400})
 
-  const [eventResult,transactionsResult,registersResult,workplacesResult,peopleResult]=await Promise.all([
+  const sales=await Promise.all([
     s.from('events').select('id,name,start_at,end_at').eq('id',eventId.data).single(),
-    s.from('sales_transactions').select('*').eq('event_id',eventId.data).order('created_at'),
-    s.from('sales_registers').select('*').eq('event_id',eventId.data),
-    s.from('workplaces').select('id,name').eq('event_id',eventId.data),
+    readSalesExportPages((from,to)=>s.from('sales_transactions').select('*',{count:'exact'}).eq('event_id',eventId.data).order('created_at').order('id').range(from,to),row=>row?.id),
+    readSalesExportPages((from,to)=>s.from('sales_registers').select('*',{count:'exact'}).eq('event_id',eventId.data).order('workplace_id').range(from,to),row=>row?.workplace_id),
+    readSalesExportPages((from,to)=>s.from('workplaces').select('id,name',{count:'exact'}).eq('event_id',eventId.data).order('id').range(from,to),row=>row?.id),
     s.rpc('upt_admin_personnel_details_v2'),
-  ])
-  if(eventResult.error||transactionsResult.error||registersResult.error||workplacesResult.error||peopleResult.error){
-    return new NextResponse('Salesexport kon niet volledig worden geladen.',{status:503})
+  ]).catch(()=>null)
+  if(!sales||sales[0].error||!sales[0].data||sales[4].error||!Array.isArray(sales[4].data)){
+    return new NextResponse('Salesexport kon niet volledig worden geladen.',{status:503,headers:{'Cache-Control':'private, no-store'}})
   }
-
-  const event=eventResult.data
-  const transactions=transactionsResult.data||[]
-  const registers=registersResult.data||[]
-  const workplaces=workplacesResult.data||[]
-  const people=peopleResult.data||[]
+  const [,transactions,registers,workplaces]=sales
+  const event=sales[0].data
+  const people=sales[4].data
   const workplaceName=new Map(workplaces.map(row=>[row.id,row.name]))
   const personName=new Map(people.map(row=>[row.id,row.full_name||row.email||'Personeelslid']))
   const sign=(tx:{transaction_type:string})=>tx.transaction_type==='refund'?-1:1

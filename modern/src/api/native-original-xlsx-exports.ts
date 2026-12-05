@@ -3,6 +3,7 @@
 // calculation and audit are preserved. All reads remain user/RLS scoped.
 import type {SupabaseClient} from "@supabase/supabase-js"
 import {allocateTime,type TimeSession,type TimeBreak,type Transition} from "../../../lib/crew-time.ts"
+import {readSalesExportPages} from "../../../lib/venue/sales-export-pages.ts"
 import {buildXlsx,type Cell,type Sheet} from "./worker-xlsx.ts"
 
 type Row=Record<string,unknown>
@@ -56,19 +57,22 @@ export async function nativeSalesXlsx(db:SupabaseClient,request:Request,userId:s
  if(!await authorizedAdmin(db,userId))return fail("Geen toegang.",403)
  const eventId=new URL(request.url).searchParams.get("event")
  if(!eventId||!uuid.test(eventId))return fail("Ongeldig evenement.",400)
- const tracker={total:0}
+ const salePages=(table:string,selection:string,order:"id"|"created_at"|"workplace_id")=>readSalesExportPages<Row>((from,to)=>{
+  const query=db.from(table).select(selection,{count:"exact"}).eq("event_id",eventId).order(order)
+  return (order==="created_at"?query.order("id"):query).range(from,to) as unknown as PromiseLike<{data:Row[]|null,error:unknown,count:number|null}>
+ },row=>row?.[order==="workplace_id"?"workplace_id":"id"])
  let event:Row,tx:Row[],registers:Row[],workplaces:Row[],people:Row[]
  try{
   const results=await Promise.all([
    db.from("events").select("id,name,start_at,end_at").eq("id",eventId).single(),
-   pages(db,"sales_transactions","*","created_at",tracker,eventId),
-   pages(db,"sales_registers","*","id",tracker,eventId),
-   pages(db,"workplaces","id,name","id",tracker,eventId),
+   salePages("sales_transactions","*","created_at"),
+   salePages("sales_registers","*","workplace_id"),
+   salePages("workplaces","id,name","id"),
    db.rpc("upt_admin_personnel_details_v2")
   ])
   const [evt,transactions,cash,posts,personResult]=results
   if(evt.error||!evt.data||personResult.error||!Array.isArray(personResult.data))throw Error("data_unavailable")
-  if(personResult.data.length>MAX_TABLE_ROWS)throw Error("source_too_large")
+  if(personResult.data.length>MAX_TABLE_ROWS||transactions.length+cash.length+posts.length>MAX_SOURCE_ROWS)throw Error("source_too_large")
   event=evt.data as Row;tx=transactions;registers=cash;workplaces=posts;people=personResult.data as Row[]
  }catch{return fail("Salesexport kon niet volledig worden geladen.",503)}
  const names=new Map(workplaces.map(row=>[str(row.id),str(row.name)]))

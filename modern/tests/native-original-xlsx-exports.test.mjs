@@ -38,7 +38,8 @@ function fakeDb(overrides={}){
    if(name==="upt_is_approved"||name==="upt_is_admin")return {data:!overrides.denied,error:null}
    return {data:null,error:null}},
   from:(table)=>{calls.push("from:"+table)
-   const query={eq:()=>query,order:()=>query,range:async()=>({data:result(table),error:null}),
+   const ordered=[]
+   const query={eq:()=>query,order:(column)=>{ordered.push(column);return query},range:async(from,to)=>table==="sales_registers"&&ordered.join()!=="workplace_id"?{data:null,error:{code:"42703"},count:null}:overrides.page?.(table,from,to,result(table))??({data:result(table).slice(from,to+1),count:result(table).length,error:null}),
     single:async()=>({data:result(table)[0]??null,error:null})}
    return {select:()=>query}
   }
@@ -79,7 +80,7 @@ test("native sales returns the original two XLSX sheets with refunds, cash, and 
    {id:"b",created_at:now,workplace_id:"post",product_name:"Cap",sale_category:"token",
     transaction_type:"refund",quantity:1,unit_price_cents:200,total_cents:200,
     payment_method:"card",notes:""}
-  ],sales_registers:[{id:"a",workplace_id:"post",opening_cash_cents:500}],
+  ],sales_registers:[{event_id:eventId,workplace_id:"post",opening_cash_cents:500}],
   workplaces:[{id:"post",name:"Bar"}]
  }})
  const res=await nativeSalesXlsx(db,new Request(origin+"/api/uptilldawn/sales-export?event="+eventId),eventId)
@@ -94,7 +95,31 @@ test("native sales returns the original two XLSX sheets with refunds, cash, and 
  assert.match(tx,/<v>-2<\/v>/)
  assert.match(sums,/Samenvatting|Netto omzet/)
  assert.match(sums,/<v>8<\/v>/)
+ assert.match(sums,/<c r="D12" s="1"><v>15<\/v><\/c>/)
  assert.ok(db.calls.includes("upt_is_admin"))
+})
+test("sales export includes transactions above the PostgREST cap and keeps net revenue exact",async()=>{
+ const rows=Array.from({length:1001},(_,i)=>({id:String(i),created_at:now,workplace_id:"post",product_name:"Same timestamp "+i,
+  sale_category:"token",transaction_type:"sale",quantity:1,unit_price_cents:200,total_cents:200,payment_method:"cash"}))
+ const input=new Request(origin+"/api/uptilldawn/sales-export?event="+eventId)
+ const tables={events:[{id:eventId,name:"Large event",start_at:now,end_at:now}],sales_transactions:rows}
+ const response=await nativeSalesXlsx(fakeDb({tables}),input,eventId)
+ assert.equal(response.status,200)
+ const entries=parts(new Uint8Array(await response.arrayBuffer()))
+ assert.match(entries.get("xl/worksheets/sheet1.xml").content,/Same timestamp 1000/)
+ assert.match(entries.get("xl/worksheets/sheet2.xml").content,/<v>2002<\/v>/)
+ for(const badPage of [
+  ()=>({data:[],count:null,error:null}),
+  ()=>({data:[],count:1001,error:null}),
+  ()=>({data:[],count:1002,error:null}),
+  ()=>({data:[rows[10]],count:1001,error:null}),
+  ()=>({data:null,count:1001,error:{code:"503"}}),
+ ]){
+  const failed=await nativeSalesXlsx(fakeDb({tables,page:(table,from)=>table==="sales_transactions"&&from===1000?badPage():undefined}),input,eventId)
+  assert.equal(failed.status,503)
+  assert.equal(failed.headers.get("cache-control"),"private, no-store")
+  assert.equal(failed.headers.get("content-disposition"),null)
+ }
 })
 test("sales rejects unauthenticated admin grants and malformed event ids before table reads",async()=>{
  const denied=fakeDb({denied:true})
