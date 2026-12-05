@@ -31,7 +31,8 @@ WITH release_migrations(version,name) AS (
     ('20261205131000','distinguish_new_promotion_task_assignments'),
     ('20261205140000','owner_bound_god_sql_diagnostics'),
     ('20261205185000','dormant_own_register_receipts'),
-    ('20261205192000','private_own_register_settlement')
+    ('20261205192000','private_own_register_settlement'),
+    ('20261205195500','private_own_register_report')
 ), installed_release_migrations(version) AS (
   SELECT required.version
   FROM release_migrations required
@@ -473,9 +474,17 @@ WITH release_migrations(version,name) AS (
           WHERE has_function_privilege(subject.role_name,p.oid,'EXECUTE'))
       FROM pg_proc p WHERE p.oid=to_regprocedure('upt_private.settle_own_register_checkout(text,uuid,uuid,uuid,uuid,integer,jsonb,integer,integer)')),false)
   UNION ALL
+  SELECT 'own_register_report_remains_private', true,
+    EXISTS (SELECT 1 FROM installed_release_migrations WHERE version='20261205195500')
+    AND coalesce((
+      SELECT p.prosecdef AND p.provolatile='s' AND p.proconfig @> ARRAY['search_path=pg_catalog']::text[]
+        AND NOT EXISTS (SELECT 1 FROM (VALUES ('anon'),('authenticated'),('service_role')) AS subject(role_name)
+          WHERE has_function_privilege(subject.role_name,p.oid,'EXECUTE'))
+      FROM pg_proc p WHERE p.oid=to_regprocedure('upt_private.own_register_report(text,uuid,uuid,uuid)')),false)
+  UNION ALL
   SELECT 'main_tip_migration_in_history', false,
     EXISTS(SELECT 1 FROM installed_release_migrations
-      WHERE version='20261205192000')
+      WHERE version='20261205195500')
 )
 SELECT name,required,passed,
   CASE WHEN passed THEN 'PASS'

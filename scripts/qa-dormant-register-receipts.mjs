@@ -6,6 +6,7 @@ const {PGlite}=await import(process.argv[2]?pathToFileURL(process.argv[2]).href:
 const db=new PGlite()
 const uuid=n=>`f0400000-0000-4000-8000-${String(n).padStart(12,'0')}`
 const [staff,manager,another,event,ownTokens,ownBar,ownMerch,origShift,barShift,merchShift,session,otherEvent,otherDesk,preEvent,preDesk]=Array.from({length:15},(_,i)=>uuid(i+1))
+const assignedAdmin=uuid(60)
 const q=db.query.bind(db)
 const single=async(sql,args)=>(await q(sql,args)).rows[0]?.value
 const localActor=id=>q("select set_config('qa.uid',$1,false)",[id??''])
@@ -27,7 +28,7 @@ try{
  create function auth.uid() returns uuid language sql stable as $f$select nullif(current_setting('qa.uid',true),'')::uuid$f$;
  create function upt_private.is_app_owner(uuid) returns boolean language sql stable as $f$select false$f$;
  create table public.profiles (id uuid primary key,approved boolean,account_blocked boolean);
- create function public.upt_can_manage_administration() returns boolean language sql stable as $f$select auth.uid()='${manager}'$f$;
+ create function public.upt_can_manage_administration() returns boolean language sql stable as $f$select auth.uid() in ('${manager}','${assignedAdmin}')$f$;
  create function public.upt_is_admin() returns boolean language sql stable as $f$select auth.uid()='${manager}'$f$;
  create table public.events(id uuid primary key,status text,start_at timestamptz,end_at timestamptz);
  create table public.workplaces(id uuid primary key,event_id uuid,is_active boolean,name text);
@@ -45,7 +46,7 @@ try{
  grant usage on schema auth,upt_private to authenticated,anon,service_role;
  alter default privileges in schema upt_private grant select,insert,update,delete on tables to service_role;
  alter default privileges in schema upt_private grant execute on functions to service_role;
- insert into profiles values ('${staff}',true,false),('${another}',true,false),('${manager}',true,false);
+ insert into profiles values ('${staff}',true,false),('${another}',true,false),('${manager}',true,false),('${assignedAdmin}',true,false);
  insert into events values ('${event}','live',now()-interval '1 hour',now()+interval '1 hour'),
  ('${otherEvent}','live',now()-interval '1 hour',now()+interval '1 hour'),
  ('${preEvent}','draft',now()+interval '1 day',now()+interval '2 days');
@@ -63,7 +64,8 @@ try{
  await db.exec(extract(await migration('20260922210724_uptilldawn_operational_security'),
   /CREATE OR REPLACE FUNCTION public\.upt_confirm_workplace_transition[\s\S]+?\$function\$\s*;/))
  for(const name of ['20261204194000_admin_register_catalog','20261204214500_admin_paper_token_tariffs',
-  '20261205185000_dormant_own_register_receipts','20261205192000_private_own_register_settlement'])await db.exec(await migration(name))
+  '20261205185000_dormant_own_register_receipts','20261205192000_private_own_register_settlement',
+  '20261205195500_private_own_register_report'])await db.exec(await migration(name))
  const preflight=await readFile(new URL('./production-preflight-readonly.sql',import.meta.url),'utf8')
  const proof=extract(preflight,/SELECT 'own_register_receipt_foundation_is_private'[\s\S]+?(?=\s+UNION ALL)/)
  const measure=()=>single(`with installed_release_migrations as (select version from supabase_migrations.schema_migrations),
@@ -233,7 +235,77 @@ try{
  const report=await single(`select jsonb_build_object('orders',count(*),'cash',sum(cash_cents),'whole',sum(issued_vouchers),
   'halfSpent',sum(redeemed_half_units)) value from upt_private.own_register_receipts where event_id=$1`,[event])
  assert.deepEqual(report,{orders:4,cash:4475,whole:5,halfSpent:8})
+ const rollup=(scope,target=event,desk=null,sid=null)=>single(
+  'select upt_private.own_register_report($1,$2,$3,$4) value',[scope,target,desk,sid])
+ const reportPreflight=extract(preflight,/SELECT 'own_register_report_remains_private'[\s\S]+?(?=\s+UNION ALL)/)
+ const reportMeasure=()=>single(`with installed_release_migrations as (select version from supabase_migrations.schema_migrations),
+ checks(name,required,value) as (${reportPreflight}) select value from checks`)
+ assert.equal(await reportMeasure(),false)
+ await q("insert into supabase_migrations.schema_migrations values ('20261205195500','private_own_register_report')")
+ assert.equal(await reportMeasure(),true)
+ await db.exec('grant execute on function upt_private.own_register_report(text,uuid,uuid,uuid) to service_role')
+ assert.equal(await reportMeasure(),false)
+ await db.exec('revoke execute on function upt_private.own_register_report(text,uuid,uuid,uuid) from service_role')
+ assert.equal(await reportMeasure(),true)
+ for(const role of ['authenticated','anon','service_role']){
+  await db.exec('set role '+role)
+  await verify(rollup('shift',event,ownMerch,session),{code:'42501'})
+  await db.exec('reset role')
+ }
+ await verify(rollup('event'),{code:'42501'})
+ await verify(rollup('workplace',event,ownMerch),{code:'42501'})
+ await verify(rollup('shift',event,ownBar,session),{code:'42501'})
+ await verify(rollup('shift',event,ownMerch,uuid(61)),{code:'42501'})
+ await db.exec('begin read only')
+ const shiftReport=await rollup('shift',event,ownMerch,session)
+ await db.exec('commit')
+ assert.equal(shiftReport.receiptCount,2)
+ assert.equal(shiftReport.bookedCashCents,3475)
+ assert.equal(shiftReport.outstandingHalfUnits,null)
+ assert.equal(shiftReport.stations.tokens.receiptCount,0)
+ await localActor(assignedAdmin)
+ await verify(rollup('event'),{code:'42501'})
+ await q('insert into public.event_members values ($1,$2)',[event,assignedAdmin])
+ assert.equal((await rollup('event')).receiptCount,4)
+ await verify(rollup('event',otherEvent),{code:'42501'})
+ await localActor(manager)
+ const totals=await rollup('event')
+ assert.equal(totals.receiptCount,4)
+ assert.equal(totals.originalCashSalesCents,4473)
+ assert.equal(totals.bookedCashCents,4475)
+ assert.equal(totals.cashRoundingDeltaCents,2)
+ assert.equal(totals.issuedHalfUnits,10)
+ assert.equal(totals.redeemedHalfUnits,8)
+ assert.equal(totals.outstandingHalfUnits,2)
+ assert.equal(totals.stations.bar.bookedCashCents,0)
+ assert.equal(totals.stations.tokens.bookedCashCents,1000)
+ assert.equal(totals.stations.merch.bookedCashCents,3475)
+ const barReport=await rollup('workplace',event,ownBar)
+ assert.equal(barReport.receiptCount,1)
+ assert.equal(barReport.bookedCashCents,0)
+ assert.equal(barReport.redeemedHalfUnits,8)
+ assert.equal(barReport.outstandingHalfUnits,null,'a bar sub-total cannot imply net event vouchers')
+ await verify(rollup('workplace',event,otherDesk),{code:'42501'})
+ await verify(rollup('workplace'),{code:'42501'})
+ await verify(rollup('event',event,ownMerch),{code:'42501'})
+ await verify(rollup('event',otherEvent),{code:'42501'})
+ await verify(rollup(null),{code:'42501'})
+ await localActor(null)
+ await verify(rollup('event'),{code:'42501'})
+ await localActor(staff)
+ await q("update public.profiles set account_blocked=true where id=$1",[staff])
+ await verify(rollup('shift',event,ownMerch,session),{code:'42501'})
+ await q("update public.profiles set account_blocked=false where id=$1",[staff])
  await q("update public.work_sessions set status='completed',ended_at=now() where id=$1",[session])
+ await verify(rollup('shift',event,ownMerch,session),{code:'42501'})
+ await q("insert into public.work_sessions values ($1,$2,$3,$4,'active',now(),null)",[uuid(61),staff,event,merchShift])
+ assert.equal((await rollup('shift',event,ownMerch,uuid(61))).receiptCount,0)
+ assert.equal((await rollup('shift',event,ownMerch,uuid(61))).bookedCashCents,0)
+ await verify(rollup('shift',event,ownMerch,session),{code:'42501'})
+ await localActor(manager)
+ assert.deepEqual(await rollup('event'),totals,'new shifts never reset historical event totals')
+ await localActor(staff)
+ console.log('Private dormant register reporting: exact event/workplace/current shift, booked cash separate from vouchers, read-only snapshot, no new grants.')
  assert.deepEqual(await lookup('merch',ownMerch,session,uuid(52)),rounded)
  await verify(book('merch',ownMerch,uuid(52),1240,[{tileId:shirtTile,quantity:1}]),{code:'42501'})
  console.log('Private dormant register settlement: all three stations use stored prices, atomic stock and receipt, strict cash rounding, and recoverable original shift without replay.')
