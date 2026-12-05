@@ -5,7 +5,7 @@ import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import {inspectProductionWorker} from '../scripts/inspect-production-worker.mjs'
 
-test('production Worker inspection sees actual nested JS and rejects empty or known broken output',()=>{
+test('production Worker inspection requires a real embedded preview-props loader branch',()=>{
  const dir=mkdtempSync(join(tmpdir(),'upt-worker-inspect-'))
  try{
   const nested=join(dir,'js')
@@ -17,12 +17,14 @@ test('production Worker inspection sees actual nested JS and rejects empty or kn
   assert.throws(()=>inspectProductionWorker(dir),/Empty production Worker/)
   writeFileSync(entry,'export default {}')
   const bundle=join(nested,'render.mjs')
-  writeFileSync(bundle,'export default {}')
+  const fake='previewModeId:"fixture",previewModeSigningKey:"fixture",previewModeEncryptionKey:"fixture"'
+  const broken='function loadManifest(path){ throw new Error("Unexpected loadManifest(" + path); }'
+  writeFileSync(bundle,broken+'\n// if (path.endsWith("/server/preview-props.json")) return {'+fake+'};')
+  assert.throws(()=>inspectProductionWorker(dir),/no verified embedded preview-props handler/)
+  writeFileSync(bundle,'function loadManifest(path){ if(path.endsWith("/server/preview-props.json")) return {previewModeId:"fixture"}; }')
+  assert.throws(()=>inspectProductionWorker(dir),/no verified embedded preview-props handler/)
+  writeFileSync(bundle,'function loadManifest(path){ if(path.endsWith("/server/preview-props.json")) return {'+fake+'}; throw new Error("Unexpected loadManifest(" + path); }')
   assert.equal(inspectProductionWorker(dir),2)
-  for(const marker of ['Unexpected loadManifest(', 'preview-props.json','getPreviewProps']){
-   writeFileSync(bundle,'const marker='+JSON.stringify(marker))
-   assert.throws(()=>inspectProductionWorker(dir),/Known incompatible Next manifest loader found: js\/render.mjs/)
-  }
  }finally{rmSync(dir,{recursive:true,force:true})}
 })
 test('production builds and inspects the actual Wrangler output once before changes',()=>{
