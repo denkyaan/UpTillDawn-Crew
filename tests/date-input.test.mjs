@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {localDateInputValue,localDateInputLabel} from '../lib/date-input.ts'
+import {enteredLocalDateIso,localDateInputValue,localDateInputLabel,localDateInputMessages,repeatedLocalDateIso} from '../lib/date-input.ts'
 import {readFileSync} from 'node:fs'
 import {createRequire} from 'node:module'
 import {runInNewContext} from 'node:vm'
@@ -28,10 +28,41 @@ test('registration deadlines have their own field label',()=>{
  assert.equal(localDateInputLabel('start_at'),'Begin')
 })
 
+test('a clock-forward gap cannot silently store a different local starting time',()=>{
+ const original=process.env.TZ
+ try{
+  process.env.TZ='Europe/Brussels'
+  assert.equal(enteredLocalDateIso('2026-03-29T01:59'),'2026-03-29T00:59:00.000Z')
+  assert.equal(enteredLocalDateIso('2026-03-29T02:30'),'')
+  assert.equal(enteredLocalDateIso('2026-03-29T03:00'),'2026-03-29T01:00:00.000Z')
+  assert.equal(enteredLocalDateIso('2026-02-31T12:00'),'')
+  process.env.TZ='Australia/Lord_Howe'
+  assert.equal(enteredLocalDateIso('2026-10-04T02:15'),'')
+  assert.equal(enteredLocalDateIso('2026-10-04T02:30'),'2026-10-03T15:30:00.000Z')
+ }finally{if(original===undefined)delete process.env.TZ;else process.env.TZ=original}
+})
+test('a clock-back fold offers only exact additional instants, including half-hour shifts',()=>{
+ const original=process.env.TZ
+ try{
+  for(const [zone,local,earlier,later] of [
+   ['Europe/Brussels','2026-10-25T02:30','2026-10-25T00:30:00.000Z','2026-10-25T01:30:00.000Z'],
+   ['Australia/Lord_Howe','2026-04-05T01:45','2026-04-04T14:45:00.000Z','2026-04-04T15:15:00.000Z'],
+  ]){
+   process.env.TZ=zone
+   assert.equal(enteredLocalDateIso(local),earlier)
+   assert.equal(repeatedLocalDateIso(local,earlier),later)
+   assert.equal(repeatedLocalDateIso('2026-12-01T22:30',enteredLocalDateIso('2026-12-01T22:30')),'')
+  }
+ }finally{if(original===undefined)delete process.env.TZ;else process.env.TZ=original}
+})
+test('date validation copy is explicit in the four app languages',()=>{
+ assert.equal(new Set(['nl-BE','fr-BE','en','de-DE'].map(language=>localDateInputMessages(language)[0])).size,4)
+ assert.match(localDateInputMessages('FR-BE')[0],/fuseau horaire/)
+})
 test('server rendering is independent of the server time zone and retains the stored UTC value',()=>{
  const compiled=ts.transpileModule(readFileSync('components/crew/date-input.tsx','utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022,jsx:ts.JsxEmit.ReactJSX}}).outputText
  const exported={exports:{}},require=createRequire(import.meta.url)
- runInNewContext(compiled,{module:exported,exports:exported.exports,Date,require:name=>name==='@/lib/date-input'?{localDateInputValue,localDateInputLabel}:require(name)})
+ runInNewContext(compiled,{module:exported,exports:exported.exports,Date,require:name=>name==='@/lib/date-input'?{enteredLocalDateIso,localDateInputValue,localDateInputLabel,localDateInputMessages,repeatedLocalDateIso}:require(name)})
  const original=process.env.TZ,instant='2026-07-04T18:15:00.000Z'
  try{
   const output=[]

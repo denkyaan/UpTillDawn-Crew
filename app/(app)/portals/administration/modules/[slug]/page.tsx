@@ -173,10 +173,13 @@ export default async function AdministrationModulePage({params,searchParams}:{pa
  const inventoryPageSize=100
  const inventoryStart=(inventoryPage-1)*inventoryPageSize
  const inventoryFilterEvents=slug==="inventory" ? await supabase.from("events").select("id,name").order("start_at",{ascending:false}).limit(100) : null
- const selectedEvent=slug==="inventory"&&typeof requestedEvent==="string"&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(requestedEvent)?requestedEvent:null
- const selectedInventoryEvent=selectedEvent&&!inventoryFilterEvents?.data?.some(event=>event.id===selectedEvent)?await supabase.from("events").select("id,name").eq("id",selectedEvent).maybeSingle():null
- const inventoryEventChoices=[...(inventoryFilterEvents?.data??[]),...(selectedInventoryEvent?.data?[selectedInventoryEvent.data]:[])]
- const inventorySummaryResponse=slug==="inventory"
+ const candidateEvent=slug==="inventory"&&typeof requestedEvent==="string"&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(requestedEvent)?requestedEvent.toLowerCase():null
+ const listedEvent=candidateEvent?inventoryFilterEvents?.data?.find(event=>event.id===candidateEvent):null
+ const olderEvent=candidateEvent&&!listedEvent?await supabase.from("events").select("id,name").eq("id",candidateEvent).maybeSingle():null
+ const selectedEvent=listedEvent?.id??olderEvent?.data?.id??null
+ const inventoryScopeUnavailable=slug==="inventory"&&Boolean(requestedEvent)&&!selectedEvent
+ const inventoryEventChoices=[...(inventoryFilterEvents?.data??[]),...(olderEvent?.data?[olderEvent.data]:[])]
+ const inventorySummaryResponse=slug==="inventory"&&!inventoryScopeUnavailable
   ? await supabase.rpc("upt_administration_inventory_discrepancy_summary",selectedEvent?{p_event:selectedEvent}:{},{get:true})
   : null
  const inventorySummary=inventorySummaryResponse?.error?null:readAdministrationInventorySummary(inventorySummaryResponse?.data)
@@ -233,7 +236,7 @@ export default async function AdministrationModulePage({params,searchParams}:{pa
  const artistBookings=slug==="artists"?await supabase.from("admin_artist_bookings").select("id,artist_name,status,event_id,performance_at,fee_amount,currency,follow_up_at").order("created_at",{ascending:false}).limit(30):null
  const artistFollowUps=slug==="artists"?await supabase.from("admin_artist_bookings").select("id,artist_name,status,follow_up_at").not("follow_up_at","is",null).in("status",["enquiry","negotiating"]).order("follow_up_at",{ascending:true}).limit(100):null
  const artistNow=new Date().getTime()
-  const liveRecords = slug==="inventory"
+  const liveRecords = slug==="inventory"&&!inventoryScopeUnavailable
     ? await (selectedEvent?supabase.from("inventory_items").select("id,name,missing_quantity,damaged_quantity,event_id").eq("event_id",selectedEvent):supabase.from("inventory_items").select("id,name,missing_quantity,damaged_quantity,event_id")).order("id").range(inventoryStart,inventoryStart+inventoryPageSize-1)
     : null
  const inventoryEventIds=[...new Set((liveRecords?.data??[]).flatMap(record=>record.event_id?[record.event_id]:[]))]
@@ -461,16 +464,18 @@ export default async function AdministrationModulePage({params,searchParams}:{pa
     {(current.realIsAdmin||current.isOwner)&&<Link prefetch={false} href="/portals/administration/promotion-discipline" className="rounded-lg border px-4 py-2 text-sm font-semibold hover:border-violet-400">{({nl:"Strikes en blokkeringen",fr:"Avertissements et blocages",en:"Strikes and restrictions",de:"Verwarnungen und Sperren"} as const)[locale]}</Link>}
    </div>
   </section>}
-  {slug==="inventory"&&requestedEvent&&!selectedEvent&&<p role="status" className="rounded-xl border border-amber-500/40 bg-amber-500/10 p-4 text-sm">{inventoryFilterEvents?.error?({nl:"De evenementenfilter is tijdelijk niet beschikbaar. Alle toegankelijke materialen worden getoond.",fr:"Le filtre d’événements est temporairement indisponible. Tous les articles accessibles sont affichés.",en:"The event filter is temporarily unavailable. All accessible items are shown.",de:"Der Veranstaltungsfilter ist vorübergehend nicht verfügbar. Alle zugänglichen Artikel werden angezeigt."} as const)[locale]:({nl:"Dit evenement is niet beschikbaar. Alle toegankelijke materialen worden getoond.",fr:"Cet événement est indisponible. Tous les articles accessibles sont affichés.",en:"This event is unavailable. All accessible items are shown.",de:"Diese Veranstaltung ist nicht verfügbar. Alle zugänglichen Artikel werden angezeigt."} as const)[locale]}</p>}
+  {inventoryScopeUnavailable&&<p role="status" data-inventory-scope-unavailable="true" className="rounded-xl border p-4 text-sm">
+   {({nl:"Dit evenement is niet beschikbaar. Kies een ander evenement of open alle materialen.",fr:"Cet événement n’est pas disponible. Choisissez un autre événement ou ouvrez tous les articles.",en:"This event is unavailable. Choose another event or open all items.",de:"Diese Veranstaltung ist nicht verfügbar. Wähle eine andere Veranstaltung oder öffne alle Artikel."} as const)[locale]}
+  </p>}
   {slug==="inventory"&&<section className="rounded-2xl border bg-card p-5">
    <h2 className="text-lg font-semibold">{({nl:"Filter op evenement",fr:"Filtrer par événement",en:"Filter by event",de:"Nach Veranstaltung filtern"} as const)[locale]}</h2>
-   {inventoryFilterEvents?.error?<p className="mt-2 text-sm text-muted-foreground">{({nl:"Evenementen konden niet worden geladen.",fr:"Impossible de charger les événements.",en:"Events could not be loaded.",de:"Veranstaltungen konnten nicht geladen werden."} as const)[locale]}</p>
-   :<div className="mt-3 flex flex-wrap gap-2">
-    <Link prefetch={false} href="/portals/administration/modules/inventory" aria-current={!selectedEvent?"page":undefined} className={`rounded-lg border px-3 py-2 text-sm ${!selectedEvent?"border-violet-500 font-semibold":"hover:border-violet-400"}`}>{({nl:"Alle evenementen",fr:"Tous les événements",en:"All events",de:"Alle Veranstaltungen"} as const)[locale]}</Link>
+   {inventoryFilterEvents?.error&&<p className="mt-2 text-sm text-muted-foreground">{({nl:"Evenementen konden niet worden geladen.",fr:"Impossible de charger les événements.",en:"Events could not be loaded.",de:"Veranstaltungen konnten nicht geladen werden."} as const)[locale]}</p>}
+   <div className="mt-3 flex flex-wrap gap-2">
+    <Link prefetch={false} href="/portals/administration/modules/inventory" aria-current={!selectedEvent&&!inventoryScopeUnavailable?"page":undefined} className={`rounded-lg border px-3 py-2 text-sm ${!selectedEvent&&!inventoryScopeUnavailable?"border-violet-500 font-semibold":"hover:border-violet-400"}`}>{({nl:"Alle evenementen",fr:"Tous les événements",en:"All events",de:"Alle Veranstaltungen"} as const)[locale]}</Link>
     {inventoryEventChoices.map(event=><Link prefetch={false} key={event.id} href={`/portals/administration/modules/inventory?event=${encodeURIComponent(event.id)}`} aria-current={selectedEvent===event.id?"page":undefined} className={`rounded-lg border px-3 py-2 text-sm ${selectedEvent===event.id?"border-violet-500 font-semibold":"hover:border-violet-400"}`}>{event.name}</Link>)}
-   </div>}
+   </div>
   </section>}
-  {slug==="inventory"&&!inventorySummary&&!liveRecords?.error&&<p role="status" className="rounded-xl border p-3 text-sm text-muted-foreground">{({nl:"Afwijkingstotalen zijn tijdelijk niet beschikbaar. De materialenlijst blijft bruikbaar.",fr:"Les totaux des écarts sont temporairement indisponibles. La liste reste accessible.",en:"Discrepancy totals are temporarily unavailable. The item list remains available.",de:"Abweichungssummen sind vorübergehend nicht verfügbar. Die Artikelliste bleibt verfügbar."} as const)[locale]}</p>}
+  {slug==="inventory"&&!inventoryScopeUnavailable&&!inventorySummary&&!liveRecords?.error&&<p role="status" className="rounded-xl border p-3 text-sm text-muted-foreground">{({nl:"Afwijkingstotalen zijn tijdelijk niet beschikbaar. De materialenlijst blijft bruikbaar.",fr:"Les totaux des écarts sont temporairement indisponibles. La liste reste accessible.",en:"Discrepancy totals are temporarily unavailable. The item list remains available.",de:"Abweichungssummen sind vorübergehend nicht verfügbar. Die Artikelliste bleibt verfügbar."} as const)[locale]}</p>}
   {slug==="inventory"&&!!inventorySummary?.groups.length&&<section className="rounded-2xl border bg-card p-5">
    <h2 className="text-lg font-semibold">{({nl:"Afwijkingen per evenement",fr:"Écarts par événement",en:"Discrepancies by event",de:"Abweichungen pro Veranstaltung"} as const)[locale]}</h2>
    <div className="mt-3 space-y-2">{inventorySummary.groups.map(group=><div key={group.eventId??"__unassigned__"} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border p-3 text-sm">
