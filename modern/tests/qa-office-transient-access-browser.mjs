@@ -1,3 +1,4 @@
+import {officeDraftControls as draft} from './office-draft-controls.mjs'
 // Run against the locally built Main candidate with VITE_SUPABASE_URL set to
 // http://127.0.0.1:55321 and a synthetic publishable key. All DB requests are
 // intercepted so no credentials, live Supabase, mutation, or provider is used.
@@ -27,7 +28,8 @@ await new Promise(r=>server.listen(55320,'127.0.0.1',r))
 let browser
 try {
 browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||undefined,args:['--no-sandbox']})
-const paths=process.argv.includes('--inbox-only')?[]:['rosters','counterparties','finance','modules/ai','modules/artists/new','modules/artists/'+eventId,'modules/artists/'+eventId+'/agreement','modules/invoices/'+eventId]
+const draftOnly=process.argv.includes('--draft-only')
+const paths=draftOnly||process.argv.includes('--inbox-only')?[]:['rosters','counterparties','finance','modules/ai','modules/artists/new','modules/artists/'+eventId,'modules/artists/'+eventId+'/agreement','modules/invoices/'+eventId]
 const titles={nl:'Administratie tijdelijk niet beschikbaar',fr:'Administration temporairement indisponible',en:'Administration temporarily unavailable',de:'Verwaltung vorübergehend nicht verfügbar'}
 for(const [locale,title] of Object.entries(titles))for(const mobile of [false,true])for(const path of paths){
  const ctx=await browser.newContext({locale:locale==='en'?'en-GB':locale+'-BE',serviceWorkers:'block',...(mobile?{viewport:{width:390,height:844},hasTouch:true,isMobile:true}:{})})
@@ -65,7 +67,7 @@ const inboxLabels={
  en:['Mark all as read (all pages)','Remove all notifications','Cancel','Unread'],
  de:['Alle als gelesen markieren (alle Seiten)','Alle Mitteilungen entfernen','Abbrechen','Ungelesen'],
 }
-for(const [locale,[readAll,removeAll,cancel,unreadLabel]] of Object.entries(inboxLabels))for(const mobile of [false,true]){
+for(const [locale,[readAll,removeAll,cancel,unreadLabel]] of draftOnly?[]:Object.entries(inboxLabels))for(const mobile of [false,true]){
  const ctx=await browser.newContext({locale,serviceWorkers:'block',viewport:{width:mobile?390:1280,height:844},isMobile:mobile,hasTouch:mobile})
  try{
   await ctx.addCookies([{name:'sb-127-auth-token',value:'base64-'+encode(session),url:origin},{name:'uptilldawn-language',value:locale,url:origin},{name:'uptilldawn-language-source',value:'account',url:origin}])
@@ -120,6 +122,51 @@ for(const [locale,[readAll,removeAll,cancel,unreadLabel]] of Object.entries(inbo
   assert.equal(page.url(),path+'?page=9&scope=administration')
   assert.ok(samples>=2&&boxes>=3)
   console.log('PASS Office inbox recovery',locale,mobile?'mobile':'desktop')
+ }finally{await ctx.close()}
+}
+
+for(const mobile of [false,true]){
+ const ctx=await browser.newContext({locale:'de-DE',timezoneId:'Europe/Brussels',serviceWorkers:'block',viewport:{width:mobile?390:1280,height:844},isMobile:mobile,hasTouch:mobile})
+ try{
+  await ctx.addCookies([{name:'sb-127-auth-token',value:'base64-'+encode(session),url:origin},{name:'uptilldawn-language',value:'de',url:origin},{name:'uptilldawn-language-source',value:'account',url:origin}])
+  await ctx.routeWebSocket('**/*',ws=>ws.close())
+  const headers={'access-control-allow-origin':origin,'access-control-allow-headers':'*','access-control-allow-methods':'GET,POST,HEAD,OPTIONS'}
+  const oldDraft={id:eventId,name:'Existing synthetic draft',status:'draft',start_at:'2034-01-03T14:00:00Z',end_at:'2034-01-03T15:00:00Z',venue:'Existing hall',created_by:id}
+  let actionPosts=0,geocodes=0
+  await ctx.route('**/*',async r=>{
+   const url=new URL(r.request().url()),method=r.request().method(),key=url.pathname.split('/').at(-1)
+   if(url.origin===origin&&!url.pathname.startsWith('/api'))return r.continue()
+   if(url.origin===origin&&url.pathname==='/api/geocode/autocomplete')geocodes++
+   if(url.origin===origin&&url.pathname==='/api/migration/actions'&&method==='POST')actionPosts++
+   if(url.origin!==database)return r.fulfill({status:404,json:{}})
+   if(method==='OPTIONS')return r.fulfill({status:204,headers})
+   let json=key==='upt_current_session_context'?[profile]:url.pathname==='/auth/v1/user'?actor:key==='upt_can_manage_administration'?true:
+    key==='upt_my_portal_assignments'?[{portal:'administration',role:'administrative_staff',approved:true,revoked_at:null}]:key==='events'?[oldDraft]:[]
+   if((r.request().headers().accept||'').includes('application/vnd.pgrst.object')&&Array.isArray(json))json=json[0]??null
+   return r.fulfill({status:200,json,headers})
+  })
+  const page=await ctx.newPage(),path=origin+'/portals/administration/modules/events'
+  await page.goto(path)
+  await page.getByText(oldDraft.name,{exact:true}).waitFor()
+  const disclosure=page.locator(draft.summary)
+  await (mobile?disclosure.tap():disclosure.click())
+  assert.equal(await page.locator('input[name="venue"]').count(),2,'reproduce ambiguous document-wide selector')
+  assert.equal(await page.locator(draft.form).count(),1)
+  for(const [selector,value] of [[draft.name,'New synthetic draft'],[draft.venue,'New hall'],[draft.starts,'2034-01-03T19:00'],[draft.ends,'2034-01-03T21:00']]){
+   const field=page.locator(selector)
+   assert.equal(await field.count(),1)
+   assert.ok(await field.isEnabled())
+   await field.fill(value)
+   assert.equal(await field.inputValue(),value)
+  }
+  const input=await page.locator(draft.form).evaluate(node=>Object.fromEntries(new FormData(node)))
+  for(const [key,value] of Object.entries({name:'New synthetic draft',venue:'New hall',start_at:'2034-01-03T18:00:00.000Z',end_at:'2034-01-03T20:00:00.000Z'}))assert.equal(input[key],value)
+  assert.ok(!input.event_id,'create must not update the existing fixture')
+  assert.equal(await page.locator('input[name="venue"]').last().inputValue(),oldDraft.venue)
+  assert.ok(await page.locator(draft.save).isEnabled())
+  assert.equal(actionPosts+geocodes,0)
+  assert.equal(page.url(),path)
+  console.log('PASS isolated signed draft controls with existing editable draft',mobile?'mobile':'desktop')
  }finally{await ctx.close()}
 }
 }finally{await browser?.close();server.close()}
