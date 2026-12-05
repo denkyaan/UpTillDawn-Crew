@@ -31,7 +31,7 @@ function Catalog(){
  }} archiveTile={async id=>{setTiles(tiles.filter(tile=>tile.id!==id));return true}}/>
 }
 const root=createRoot(document.querySelector('#root'))
-if(query.get('screen')==='practice')root.render(<RegisterPractice locale="nl" backLabel="God Mode"/>)
+if(query.get('screen')==='practice')root.render(<RegisterPractice locale={query.get('locale')||'nl'} backLabel="God Mode"/>)
 else if(query.get('screen')==='half')root.render(<PaperBarRegister locale="nl" voucherPolicy={{vouchersPerStrip:5,allowHalf:true}}
  receivedShift={5} products={[{id:'sample',name:'Voorbeeld',menu:'softs',vouchers:7.5,available:4}]}
  recordOrder={async order=>{window.orders.push(order);return true}}/>)
@@ -185,11 +185,12 @@ try {
  assert.equal(await markCup.isDisabled(),true)
  for(let i=0;i<3;i++)await practiceCola.tap()
  assert.equal(await cupCount.textContent(),'0','drinks never add cups')
- for(let i=0;i<4;i++)await markCup.tap()
+ for(let i=0;i<3;i++)await markCup.tap()
+ assert.equal(await markCup.isDisabled(),true,'the cup control explains and disables its cap')
  assert.equal(await cupCount.textContent(),'3','one per eligible drink')
  await mobile.getByRole('button',{name:'Food',exact:true}).tap()
  await mobile.getByRole('button',{name:/^Food,/}).tap()
- await markCup.tap()
+ assert.equal(await markCup.isDisabled(),true)
  assert.equal(await cupCount.textContent(),'3','food does not add eligibility')
  await mobile.getByRole('button',{name:'Softs',exact:true}).tap()
  await practiceCola.press('-')
@@ -254,6 +255,17 @@ try {
  assert.match(await mobile.getByRole('button',{name:/^(Cola|Fanta|Plat water),/}).first().getAttribute('aria-label'),/^Fanta,/)
 
 
+ await mobile.getByRole('button',{name:'Softs',exact:true}).tap()
+ const practiceStripCola=mobile.getByRole('button',{name:/^Cola,/})
+ await practiceStripCola.tap();await practiceStripCola.tap()
+ await mobile.getByRole('button',{name:/^Plat water,/}).tap()
+ assert.equal(await mobile.locator('[data-bar-due]').textContent(),'1 strip')
+ await mobile.getByRole('button',{name:'1 strip ontvangen',exact:true}).tap()
+ await mobile.getByRole('button',{name:'Afrekenen',exact:true}).tap()
+ await mobile.getByRole('heading',{name:'Afgerekend'}).waitFor()
+ assert.equal(await mobile.locator('[data-bar-shift-collected]').textContent(),'1 strip')
+ assert.equal(await mobile.getByText('Bonnetjes uitgegeven: 10 · Bonnetjes ingenomen: 8',{exact:true}).isVisible(),true)
+
  await mobile.goto(url+'?screen=half')
  await mobile.getByRole('button',{name:/^Voorbeeld,/}).tap()
  const due=mobile.locator('[data-bar-due]'),received=mobile.locator('[data-bar-collected]')
@@ -272,6 +284,32 @@ try {
  await pay.tap()
  assert.equal(await mobile.locator('[data-bar-receipt-collected]').textContent(),'1 strip + 2 bonnetjes + 1 halve bon')
  assert.deepEqual(await mobile.evaluate(()=>window.orders),[{collected:7.5,lines:[{productId:'sample',quantity:1}]}])
+ const practiceLabels={
+  nl:['Oefenshift starten','Drank','1 strip ontvangen','1 bonnetje ontvangen','Afrekenen','Beker toevoegen','Afbreken','Er zijn niet genoeg oefenbonnen in omloop.'],
+  en:['Start practice shift','Drinks','Receive 1 strip','Receive 1 voucher','Checkout','Add cup','Cancel','Not enough practice vouchers are in circulation.'],
+  fr:['Démarrer le service d’essai','Boissons','Recevoir 1 bande','Recevoir 1 ticket','Encaisser','Ajouter un gobelet','Annuler','Il n’y a pas assez de tickets d’essai en circulation.'],
+  de:['Testschicht starten','Getränke','1 Streifen annehmen','1 Bon annehmen','Abrechnen','Becher hinzufügen','Abbrechen','Es sind nicht genug Testbons im Umlauf.'],
+ }
+ for(const [locale,[start,drinks,strip,receiveOne,checkout,addCup,cancel,notice]] of Object.entries(practiceLabels)){
+  for(const [page,touch] of [[desktop,false],[mobile,true]]){
+   const click=button=>touch?button.tap():button.click()
+   const button=name=>page.getByRole('button',{name,exact:true})
+   await page.goto(url+'?screen=practice&locale='+locale)
+   await click(button(start));await click(button(drinks))
+   const cola=page.getByRole('button',{name:/^Cola,/})
+   await click(cola)
+   await click(button(addCup))
+   assert.equal(await button(addCup).isDisabled(),true)
+   assert.equal(await button(strip).isVisible(),true,'Drank uses the same default strip as Tokens')
+   const held=page.getByText(notice,{exact:false})
+   assert.equal(await held.isVisible(),true)
+   await click(button(receiveOne));await click(button(receiveOne))
+   assert.equal(await button(checkout).isDisabled(),true,'matching hand-count is not proof of issued vouchers')
+   assert.equal(await page.getByRole('alert').count(),0)
+   await click(button(cancel))
+   assert.equal(await held.count(),0)
+  }
+ }
  console.log('Desktop: tiles, image, stock, click/hold/keyboard, mixed checkout, retry, duplicate lock; mobile: 3 columns, tap/hold/touch cancel, abort; 4 locales, merch tenders and catalogue editor and in-memory practice event passed.')
 } finally {
  await browser?.close()

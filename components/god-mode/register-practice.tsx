@@ -49,6 +49,7 @@ export function RegisterPractice({locale,backLabel}:{locale:Locale;backLabel:str
  const [templates,setTemplates]=useState<Partial<Record<'bar'|'merch',RegisterTemplateLine[]>>>({})
  const [templateImages,setTemplateImages]=useState<Partial<Record<'bar'|'merch',Media>>>({})
  const [tokenSettings,setTokenSettings]=useState<TokenSettings>()
+ const tariff=tokenSettings??practiceTariff
  const issuedNow=useRef(0)
  const [version,setVersion]=useState(0)
  const [title,warning,start,stop,reset,bar,merch,admin,out,incoming,local]=copy[locale]
@@ -113,11 +114,11 @@ export function RegisterPractice({locale,backLabel}:{locale:Locale;backLabel:str
    {active&&<button type="button" className={button} aria-pressed={panel==='merch'} onClick={()=>setPanel('merch')}>{merch}</button>}
    <button type="button" className={button} aria-pressed={panel==='admin'} onClick={()=>setPanel('admin')}>{admin}</button>
   </nav>
-  {active&&panel==='tokens'&&<PaperTokenPractice settings={tokenSettings??practiceTariff} locale={locale} recordPracticeHandout={count=>{
+  {active&&panel==='tokens'&&<PaperTokenPractice settings={tariff} locale={locale} recordPracticeHandout={count=>{
    if(!active||!Number.isSafeInteger(count)||count<=0||issuedNow.current+count>1000)return false
    issuedNow.current+=count;setIssued(issuedNow.current);return true
   }}/>}
-  {active&&panel==='bar'&&<PaperBarRegister key={version} cupPractice voucherPolicy={tokenSettings} receivedShift={shiftRedeemed} locale={locale} products={forBar} recordOrder={async order=>buy('bar',order.lines,order.collected)}/>}
+  {active&&panel==='bar'&&<PaperBarRegister key={version} cupPractice voucherPolicy={tariff} availablePracticeVouchers={issued-redeemed} receivedShift={shiftRedeemed} locale={locale} products={forBar} recordOrder={async order=>buy('bar',order.lines,order.collected)}/>}
   {active&&panel==='merch'&&<MerchTileRegister key={version} locale={locale} products={forMerch} recordOrder={async order=>buy('merch',order.lines,order.totalCents,order.tender)}/>}
   {panel==='admin'&&<><RegisterCatalogEditor locale={locale} tiles={tiles.map(tile=>({...tile,imageSrc:images[tile.id]}))} inventory={inventory} saveTile={save}
    archiveTile={async id=>{setTiles(previous=>previous.filter(tile=>tile.id!==id));return true}}
