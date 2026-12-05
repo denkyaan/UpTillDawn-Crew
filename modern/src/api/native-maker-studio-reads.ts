@@ -1,5 +1,5 @@
 import {godSqlDiagnosticRequest,godSqlDiagnosticResult} from '../../../lib/god-managed-sql.ts'
-import {godRepositoryReadCredential,managedGodGitHubSetup,type ManagedGodGitHubBindings} from '../../../lib/god-managed-github-read.ts'
+import {godRepositoryReadCredential,managedGodGitHubStatus,type ManagedGodGitHubBindings} from '../../../lib/god-managed-github-read.ts'
 import {ManagedGodGitHubError} from '../../../lib/god-github-installation.ts'
 // Original read-only Maker Studio endpoints without an expensive Next/SSR hop.
 // Never expose private GitHub or Supabase Management credentials to the browser.
@@ -114,7 +114,7 @@ async function sourceRead(db:Db,token:string,request:Request,env:Env){
  const action=params.get("action")||"tree"
  if(action==="connection-status"){
   if(error)throw new StudioError("De GitHub-koppeling kon niet worden gecontroleerd.",503)
-  return reply({credentialStored:Boolean(credential),...(managedGodGitHubSetup(env)?{managedReadConfigured:true}:{})})
+  return reply({credentialStored:Boolean(credential),managedReadStatus:managedGodGitHubStatus(env,env.SUPABASE_URL)})
  }
  const sourceReader=async()=>{
   const resolved=await godRepositoryReadCredential(credential,env,env.SUPABASE_URL)

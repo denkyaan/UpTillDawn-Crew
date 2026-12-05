@@ -211,9 +211,9 @@ test("local GitHub connection status remains available on provider outage and ne
   const response=await call(stored,path)
   assert.equal(response.status,200)
   assert.equal(response.headers.get("cache-control"),"no-store")
-  assert.deepEqual(await response.json(),{credentialStored:true})
+  assert.deepEqual(await response.json(),{credentialStored:true,managedReadStatus:'not-configured'})
   const absent=await call(fixture(),path)
-  assert.deepEqual(await absent.json(),{credentialStored:false})
+  assert.deepEqual(await absent.json(),{credentialStored:false,managedReadStatus:'not-configured'})
   const dbFailure=await call(fixture({repoError:{message:"private db detail"}}),path)
   assert.equal(dbFailure.status,503)
   assert.doesNotMatch(await dbFailure.text(),/private db detail/)
@@ -240,7 +240,7 @@ test("message-only secondary limitation does not retry and keeps local connectio
   }
   assert.equal(requests.length,1)
   assert.ok(requests[0][1].startsWith("Bearer "))
-  assert.deepEqual(await (await call(fake,"/api/god/source?action=connection-status")).json(),{credentialStored:true})
+  assert.deepEqual(await (await call(fake,"/api/god/source?action=connection-status")).json(),{credentialStored:true,managedReadStatus:'not-configured'})
  }finally{globalThis.fetch=original}
 })
 
@@ -280,7 +280,12 @@ test("signed Maker reads share one scoped installation; unsupported actions do n
   assert.equal((await call(f,path+"?action=file&path=..&ref=bad",cookie,env)).status,400)
   assert.equal((await call(f,path+"?action=unknown",cookie,env)).status,400)
   const status=await call(f,path+"?action=connection-status",cookie,env)
-  assert.deepEqual(await status.json(),{credentialStored:false,managedReadConfigured:true})
+  assert.deepEqual(await status.json(),{credentialStored:false,managedReadStatus:'configured'})
+  const partial={...env,MAKER_GITHUB_PRIVATE_KEY:undefined}
+  assert.deepEqual(await (await call(f,path+"?action=connection-status",cookie,partial)).json(),{credentialStored:false,managedReadStatus:'invalid'})
+  const wrongEnvironment={...env,MAKER_GITHUB_ENVIRONMENT:'production'}
+  assert.deepEqual(await (await call(f,path+"?action=connection-status",cookie,wrongEnvironment)).json(),{credentialStored:false,managedReadStatus:'invalid'})
+
   const wrongStage=await call(f,path,cookie,{...env,MAKER_GITHUB_ENVIRONMENT:"production"})
   assert.equal(wrongStage.status,503)
   assert.equal(mints,0)

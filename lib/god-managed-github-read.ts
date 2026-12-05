@@ -13,6 +13,14 @@ export function managedGodGitHubSetup(env:ManagedGodGitHubBindings){
  return Boolean(env.MAKER_GITHUB_APP_ID||env.MAKER_GITHUB_INSTALLATION_ID||env.MAKER_GITHUB_PRIVATE_KEY||env.MAKER_GITHUB_ENVIRONMENT)
 }
 
+export function managedGodGitHubStatus(env:ManagedGodGitHubBindings,database:string|undefined){
+ if(!managedGodGitHubSetup(env))return 'not-configured'
+ const stage=env.MAKER_GITHUB_ENVIRONMENT
+ if((stage!=='main'&&stage!=='production')||database!==GOD_ENVIRONMENTS[stage].supabaseUrl)return 'invalid'
+ try{return managedGodGitHubConfig(env)?'configured':'invalid'}
+ catch{return 'invalid'}
+}
+
 async function managedToken(env:ManagedGodGitHubBindings,database:string|undefined){
  if(!managedGodGitHubSetup(env))return undefined
  const stage=env.MAKER_GITHUB_ENVIRONMENT

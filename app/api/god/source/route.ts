@@ -1,4 +1,4 @@
-import {godRepositoryReadCredential,managedGodGitHubSetup} from '@/lib/god-managed-github-read'
+import {godRepositoryReadCredential,managedGodGitHubStatus} from '@/lib/god-managed-github-read'
 import { z } from 'zod'
 import { Buffer } from 'node:buffer'
 import { authorizeStudio, github, repositoryCredential, StudioError, studioBody, studioFailure, studioManagedGitHubEnv, studioPublicRepositoryReader, studioResponse } from '@/lib/god-studio-server'
@@ -23,7 +23,7 @@ export async function GET(request: Request) {
     const action = params.get('action') || 'tree'
     if (action === 'connection-status') {
       if (secretError) throw new StudioError('De GitHub-koppeling kon niet worden gecontroleerd.', 503)
-      return studioResponse({credentialStored:Boolean(key),...(managedGodGitHubSetup(env)?{managedReadConfigured:true}:{})})
+      return studioResponse({credentialStored:Boolean(key),managedReadStatus:managedGodGitHubStatus(env,process.env.NEXT_PUBLIC_SUPABASE_URL)})
     }
     const sourceReader=async()=>{
       const resolved=await godRepositoryReadCredential(key,env,process.env.NEXT_PUBLIC_SUPABASE_URL)

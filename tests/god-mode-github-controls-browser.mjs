@@ -27,9 +27,10 @@ const server=createServer((req,res)=>{
  if(url.pathname.startsWith('/api/')){
   const json=(value,code=200)=>{res.statusCode=code;res.setHeader('content-type','application/json');return res.end(JSON.stringify(value))}
   if(url.pathname==='/api/god/source'){
-   if(url.searchParams.get('action')==='connection-status'){statusReads++;return json({credentialStored:stored,managedReadConfigured:managedMode!=='off'})}
+   if(url.searchParams.get('action')==='connection-status'){statusReads++;return json({credentialStored:stored,managedReadStatus:managedMode==='off'?'not-configured':managedMode==='invalid'?'invalid':'configured'})}
    sourceReads++
    if(managedMode==='on')return json({head:'a'.repeat(40),files:[],connected:false,credentialStored:false,managedReadConnected:true})
+   if(managedMode==='unavailable'||managedMode==='invalid')return json({error:'GitHub tijdelijk niet beschikbaar.'},503)
    return json({error:'GitHub API-limiet bereikt.',code:'github_rate_limited',retryAfter:60},429)
   }
   if(url.pathname==='/api/god/sql')return json({connected:false})
@@ -48,6 +49,12 @@ const managedWords={
  fr:['Le serveur lit GitHub','La connexion gérée est configurée'],
  de:['Der Server liest GitHub','Die verwaltete Verbindung ist eingerichtet'],
 }
+const statusWords={
+ nl:['GitHub-status opnieuw controleren','De GitHub-instelling op de server is onvolledig','GitHub kon tijdelijk niet worden gelezen.','GitHub beperkt de aanvragen.','Op deze server is geen beheerde GitHub-leestoegang ingesteld.'],
+ en:['Check GitHub status again','The server’s GitHub configuration is incomplete','GitHub reads are temporarily unavailable.','GitHub is limiting requests.','Managed GitHub reads are not configured on this server.'],
+ fr:['Revérifier le statut GitHub','La configuration GitHub du serveur est incomplète','La lecture de GitHub est temporairement indisponible.','GitHub limite les requêtes.','L’accès géré à GitHub n’est pas configuré sur ce serveur.'],
+ de:['GitHub-Status erneut prüfen','Die GitHub-Einrichtung des Servers ist unvollständig','GitHub kann vorübergehend nicht gelesen werden.','GitHub begrenzt die Anfragen.','Auf diesem Server ist kein verwalteter GitHub-Lesezugriff eingerichtet.'],
+}
 let browser
 try{
  browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||undefined,args:['--no-sandbox']})
@@ -56,7 +63,7 @@ try{
   page.setDefaultTimeout(5000)
   page.on('pageerror',error=>console.error('fixture page error:',error.message))
   const tap=target=>mobile?target.tap():target.click()
-  for(const [initial,mode] of [[true,"off"],[false,"off"],[false,"on"],[false,"unavailable"]]){
+  for(const [initial,mode] of [[true,"off"],[false,"off"],[false,"on"],[false,"unavailable"],[false,"invalid"]]){
    stored=initial;managedMode=mode
    const before=[statusReads,sourceReads,disconnects]
    await page.goto('http://127.0.0.1:'+server.address().port+'/?locale='+locale)
@@ -66,10 +73,25 @@ try{
    else await tap(page.getByRole('button',{name:connections,exact:true}))
    const unlink=page.getByRole('button',{name:/^(Ontkoppelen|Disconnect|Déconnecter|Trennen)$/,exact:true}).first()
    await unlink.waitFor()
-   if(mode!=="off")await page.getByText(managedWords[locale][mode==="on"?0:1],{exact:false}).waitFor()
+   const [again,invalid,unavailable,limited,absent]=statusWords[locale]
+   if(mode==="off"){
+    await page.getByText(absent,{exact:true}).waitFor()
+    await page.getByText(limited,{exact:false}).waitFor()
+   }else if(mode==="invalid"){
+    await page.getByText(invalid,{exact:false}).waitFor()
+   }else{
+    await page.getByText(managedWords[locale][mode==="on"?0:1],{exact:false}).waitFor()
+   }
+   if(mode==="unavailable"||mode==="invalid")await page.getByText(unavailable,{exact:true}).waitFor()
+   if(mode==="invalid"){
+    managedMode='on'
+    await tap(page.getByRole('button',{name:again,exact:true}))
+    await page.getByText(managedWords[locale][0],{exact:false}).waitFor()
+    assert.equal(await page.getByText(unavailable,{exact:true}).count(),0)
+   }
    if(initial){await tap(unlink);await page.waitForFunction(()=>[...document.querySelectorAll('button')].find(x=>x.textContent==='Ontkoppelen')?.disabled)}
    else assert.equal(await unlink.isDisabled(),true)
-   assert.deepEqual([statusReads,sourceReads,disconnects],[before[0]+1,before[1]+1,before[2]+Number(initial)],'no repeated provider load')
+   assert.deepEqual([statusReads,sourceReads,disconnects],[before[0]+1+Number(mode==='invalid'),before[1]+1+Number(mode==='invalid'),before[2]+Number(initial)],'no repeated provider load')
   }
   await page.close()
   console.log('PASS God Mode GitHub managed read, unavailable, stored, missing and disconnect',locale,mobile?'mobile':'desktop')

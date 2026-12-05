@@ -55,10 +55,19 @@ test('Next Maker source and SQL metadata use local read-only access without exte
   assert.equal((await GET(request('',{headers:{Origin:'https://outside.invalid'}}))).status,403)
   assert.equal((await GET(request('?action=file&path=bad&ref=bad'))).status,400)
   const status=await GET(request('?action=connection-status'))
-  assert.deepEqual(await status.json(),{credentialStored:false,managedReadConfigured:true})
+  assert.deepEqual(await status.json(),{credentialStored:false,managedReadStatus:'configured'})
+  const bindings=globalThis.__makerBindings
+  globalThis.__makerBindings={MAKER_GITHUB_APP_ID:'12',MAKER_GITHUB_ENVIRONMENT:'production'}
+  assert.deepEqual(await (await GET(request('?action=connection-status'))).json(),{credentialStored:false,managedReadStatus:'invalid'})
+  globalThis.__makerBindings={}
+  assert.deepEqual(await (await GET(request('?action=connection-status'))).json(),{credentialStored:false,managedReadStatus:'not-configured'})
+  globalThis.__makerBindings=bindings
+
   assert.equal(requests.length,0)
   process.env.NEXT_PUBLIC_SUPABASE_URL='https://npbjrtiolqperdgljnhi.supabase.co'
   assert.equal((await GET(request())).status,503)
+  assert.deepEqual(await (await GET(request('?action=connection-status'))).json(),{credentialStored:false,managedReadStatus:'invalid'})
+
   assert.equal(requests.length,0)
   process.env.NEXT_PUBLIC_SUPABASE_URL='https://eakoavcieossazqzplke.supabase.co'
   const response=await GET(request())
