@@ -48,6 +48,7 @@ jobs:
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           ref: ${{ env.RELEASE_SHA }}
+          fetch-depth: 0
 
       - name: Verify release source
         shell: bash
@@ -57,6 +58,18 @@ jobs:
           # Release the exact CI-validated snapshot even when main advances.
           # Later main commits cannot alter this checkout or its CI result.
           echo "Production release requested for validated snapshot $RELEASE_SHA."
+
+      - name: Verify release ancestry before any production change
+        shell: bash
+        env:
+          DISPATCH_MAIN_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          # Use the gate from the dispatch Main commit, not an older release checkout.
+          gate="$(mktemp)"
+          trap 'rm -f "$gate"' EXIT
+          git show "$DISPATCH_MAIN_SHA:scripts/verify-production-release-ancestry.sh" > "$gate"
+          bash "$gate" "$RELEASE_SHA" "$DISPATCH_MAIN_SHA"
 
       - name: Require successful full CI for exact release commit
         env:
@@ -141,47 +154,14 @@ jobs:
       - name: Build Cloudflare Worker
         run: npm run build:cloudflare
 
-      - name: Deployment dry-run
-        run: npx wrangler deploy --dry-run
-
-      - name: Inspect final Wrangler bundle before production deployment
+      - name: Dry-run and inspect final Wrangler bundle before production deployment
         shell: bash
         run: |
           set -euo pipefail
-          mkdir -p /tmp/upt-worker-inspection
-          npx wrangler deploy --dry-run --outdir /tmp/upt-worker-inspection
-          node <<'NODE'
-          const fs=require('node:fs');
-          const path=require('node:path');
-          const root='/tmp/upt-worker-inspection';
-          const files=[];
-          function walk(dir) {
-            for(const entry of fs.readdirSync(dir,{withFileTypes:true})){
-              const p=path.join(dir,entry.name);
-              if(entry.isDirectory())walk(p);
-              else if(/\\.(?:js|mjs|cjs)$/.test(entry.name))files.push(p);
-            }
-          }
-          walk(root);
-          let found=false;
-          for(const file of files){
-            const source=fs.readFileSync(file,'utf8');
-            for(const token of ['Unexpected loadManifest(', 'preview-props.json', 'getPreviewProps']){
-              const at=source.indexOf(token);
-              if(at<0)continue;
-              found=true;
-              console.log('FINAL_WORKER_MANIFEST',file,token,'offset',at);
-              console.log(source.slice(Math.max(0,at-350),at+550));
-            }
-          }
-          if(!found)console.log('No matching manifest strings in final dry-run bundle');
-          // The production stack already confirms this loader crashes on startup.
-          // Never replace the last working deployment with a known-broken bundle.
-          if(found){
-            console.error('BLOCKED: final Worker still contains the known failing preview-props manifest loader. Resolve adapter compatibility before production deployment.');
-            process.exitCode=1;
-          }
-          NODE
+          bundle_dir="$(mktemp -d)"
+          trap 'rm -rf "$bundle_dir"' EXIT
+          npx wrangler deploy --dry-run --outdir "$bundle_dir"
+          node scripts/inspect-production-worker.mjs "$bundle_dir"
 
       - name: Public alias dry-run
         run: npx wrangler deploy --dry-run --config wrangler.alias.jsonc
@@ -251,20 +231,6 @@ jobs:
           fi
           if [ -n "${TRANSLATION_API_KEY:-}" ]; then
             printf '%s' "$TRANSLATION_API_KEY" | npx wrangler secret put TRANSLATION_API_KEY
-          fi
-
-      - name: Prevent production rollback to an older validated commit
-        shell: bash
-        run: |
-          set -euo pipefail
-          git fetch --no-tags origin "+refs/tags/production-current:refs/tags/production-current" 2>/dev/null || true
-          if git rev-parse -q --verify refs/tags/production-current >/dev/null; then
-            git fetch --unshallow origin 2>/dev/null || git fetch origin
-            deployed_sha="$(git rev-parse refs/tags/production-current^{commit})"
-            if ! git merge-base --is-ancestor "$deployed_sha" "$RELEASE_SHA"; then
-              echo "::error::Refusing rollback or divergent release: production-current=$deployed_sha candidate=$RELEASE_SHA"
-              exit 1
-            fi
           fi
 
       - name: Deploy production Worker
