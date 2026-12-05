@@ -157,6 +157,25 @@ async function proveOfficeAdminNavigation(page){
    await returnLink.click()
    phase='return-url'
    await page.waitForURL(MAIN_ORIGIN+back)
+   if(name==='events'){
+    // The full manager link above doesn't prove the per-event link stays in
+    // Administration or opens the corresponding event. Click a seeded row.
+    phase='event-row-link'
+    const rowLink=page.locator('a[href^="'+events+'?view=management&event="]:visible').first()
+    await rowLink.waitFor({state:'visible',timeout:12000})
+    const href=await rowLink.getAttribute('href')
+    const eventId=new URL(href,MAIN_ORIGIN).searchParams.get('event')
+    assert.match(eventId??'',/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i)
+    assert.equal(href,events+'?view=management&event='+eventId)
+    await rowLink.click()
+    phase='event-row-target'
+    await page.waitForURL(MAIN_ORIGIN+href)
+    await page.locator('details[open] a[href="'+events+'/'+eventId+'/command"]:visible').first().waitFor({state:'visible',timeout:12000})
+    assert.equal(await page.locator('[data-app-error="true"]').count(),0)
+    await page.locator('a[href="'+back+'"]:visible').first().click()
+    await page.waitForURL(MAIN_ORIGIN+back)
+    console.log('PASS isolated signed Administration event row stays in its editor')
+   }
    console.log('PASS isolated Administration navigation '+name)
   }catch{
    // Keep fixed test labels only. Still execute other independent paths.

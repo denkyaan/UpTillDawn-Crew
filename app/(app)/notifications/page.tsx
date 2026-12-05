@@ -43,6 +43,17 @@ export default async function Page({searchParams}:{searchParams?:Promise<{page?:
 
   const hasNext=(data?.length??0)>pageSize
   const visibleRows=data?.slice(0,pageSize)
+  // An empty Unread page does not mean the inbox is empty. Keep the
+  // remove-all action reachable immediately after the user marks everything
+  // read, and when they open an out-of-range page. RLS hides dismissed rows.
+  const hasVisibleRows=Boolean(visibleRows?.length)
+  const visibleUnread=Boolean(visibleRows?.some(row=>!row.read_at))
+  const inboxSample=!error&&(!hasVisibleRows||(badgeError&&!visibleUnread))
+    ? (await s.from('crew_notifications').select('read_at').eq('user_id',user.id)
+      .neq('kind','error_report').order('read_at',{ascending:true,nullsFirst:true}).limit(1).maybeSingle()).data
+    : null
+  const inboxHasRows=hasVisibleRows||Boolean(inboxSample)
+  const canMarkAllRead=(!badgeError&&(badgeCount??0)>0)||visibleUnread||inboxSample?.read_at===null
   const scope=params.scope==='administration'?'administration':params.scope==='promotion'?'promotion':null
   const prefix=scope==='administration'?'/portals/administration/modules/notifications':scope==='promotion'?'/portals/promotion/notifications':'/notifications'
   const scopedSuffix=scope?'&scope='+scope:''
@@ -64,10 +75,10 @@ export default async function Page({searchParams}:{searchParams?:Promise<{page?:
       <Link prefetch={false} href={viewHref('all')} aria-current={selectedView==='all'?'page':undefined} className={`rounded-xl border px-4 py-2 text-sm font-semibold ${selectedView==='all'?'border-violet-500 bg-violet-500/10':'hover:bg-muted/30'}`}>{labels.all}</Link>
     </nav>
     {!error&&<div className="flex flex-wrap justify-end gap-2">
-    {!badgeError&&(badgeCount??0)>0&&<form action={markAllNotificationsRead}>
+    {canMarkAllRead&&<form action={markAllNotificationsRead}>
       <PendingSubmitButton pendingLabel={labels.clearing} className="rounded-lg border px-4 py-2 text-sm font-semibold">{labels.clearAll}</PendingSubmitButton>
     </form>}
-    {(visibleRows?.length??0)>0&&<NotificationDismissButton action={markAllNotificationsRead} locale={locale}/>}
+    {inboxHasRows&&<NotificationDismissButton action={markAllNotificationsRead} locale={locale}/>}
     </div>}
     {error ? <p role="alert">{translateRuntimeUi("Meldingen konden niet worden geladen.",locale)}</p> : !visibleRows?.length ? <p>{selectedView==='unread'?labels.empty:translateRuntimeUi("Geen meldingen.",locale)}</p> : visibleRows.map(n => {
       const safeLink=params.scope==='administration'?administrationNotificationHref(n.link):safeNotificationLink(n.link)

@@ -21,6 +21,14 @@ export function eventCommandDestination(workspace:EventCommandWorkspace,destinat
  return path+(eventId?'?event='+encodeURIComponent(eventId):'')
 }
 
+/** Preserve the active portal and focus the selected event in its shared editor. */
+export function eventManagementPath(workspace:EventCommandWorkspace,eventId:string){
+ const params=new URLSearchParams()
+ if(workspace==='administration')params.set('view','management')
+ params.set('event',eventId)
+ return paths[workspace].events+'?'+params.toString()
+}
+
 export function eventCommandPath(workspace:EventCommandWorkspace,eventId:string){
  return paths[workspace].events+'/'+encodeURIComponent(eventId)+'/command'
 }

@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import {readFileSync} from 'node:fs'
 import {administrationCategoryForPath,administrationNotificationHref} from '../lib/administration/navigation.ts'
 
+import {eventManagementPath} from '../lib/events/event-command-navigation.ts'
 import {adminDashboardHref, officeDashboardSearch, usesOfficeDashboard} from '../lib/admin-dashboard-workspace.ts'
 const read=file=>readFileSync(new URL('../'+file,import.meta.url),'utf8')
 const modulePath='app/(app)/portals/administration/modules/'
@@ -83,4 +84,15 @@ test('Office dashboard links cannot escape to an Admin or invented dynamic route
  assert.equal(adminDashboardHref(true,'/unknown'),undefined)
  assert.equal(adminDashboardHref(true,'//example.invalid'),undefined)
  assert.equal(adminDashboardHref(false,'/operations'),'/operations')
+})
+
+test('Administration event rows open their exact editor rather than the Admin portal',()=>{
+ const modules=read(modulePath+'[slug]/page.tsx')
+ assert.match(modules,/canUseAdminTools&&<Link prefetch=\{false\} href=\{eventManagementPath\('administration',item.id\)\}/)
+ assert.ok(!modules.includes('/events?event='))
+ assert.equal(eventManagementPath('administration',uuid),'/portals/administration/modules/events?view=management&event='+uuid)
+ assert.equal(eventManagementPath('crew',uuid),'/events?event='+uuid)
+ const injected=new URL(eventManagementPath('administration','&view=elsewhere'), 'https://uptilldawn.invalid')
+ assert.deepEqual(Object.fromEntries(injected.searchParams),{view:'management',event:'&view=elsewhere'})
+ assert.match(read('app/(app)/admin/management/event-tasks/page.tsx'),/redirect\(office\?officeEventTasksPath:"\/"\)/)
 })

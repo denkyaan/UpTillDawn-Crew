@@ -59,12 +59,12 @@ async function editEventTask(form:FormData){
  revalidatePath("/tasks")
 }
 export default async function AdminEventTasks({searchParams}:{searchParams:Promise<{page?:string;event?:string}>}){
- const actor=await getCurrentUser()
- if(!actor?.isAdmin||(!actor.approved&&!actor.isOwner)||actor.account_blocked&&!actor.isOwner)redirect("/")
- const locale=await requestUiLocale()
- const t=copy[locale]
  const params=await searchParams
  const office=eventTasksUseOfficeContext(params)
+ const actor=await getCurrentUser()
+ if(!actor?.isAdmin||(!actor.approved&&!actor.isOwner)||actor.account_blocked&&!actor.isOwner)redirect(office?officeEventTasksPath:"/")
+ const locale=await requestUiLocale()
+ const t=copy[locale]
  const page=typeof params.page==="string"&&/^[1-9]\d{0,3}$/.test(params.page)?Number(params.page):1
  const db=await createClient()
  const {data:events,error:eventsError}=await db.from("events").select("id,name").order("start_at",{ascending:false}).limit(300)
