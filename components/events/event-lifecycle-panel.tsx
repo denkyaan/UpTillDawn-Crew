@@ -4,7 +4,8 @@ import {useRef,useState} from 'react'
 import {createClient} from '@/lib/supabase/crew-client'
 import {eventSteps,lifecycleProgress,phases,suggestedLocalDay,type EventStep,type ManualConfirmation,type StepState} from '@/lib/events/event-lifecycle-checklist'
 import {phaseTitles,pickLifecycle,stepLabels,type LifecycleLocale} from '@/lib/events/event-lifecycle-copy'
-import {eventLifecycleDestination,type EventCommandWorkspace} from '@/lib/events/event-command-navigation'
+import type {EventCommandWorkspace} from '@/lib/events/event-command-navigation'
+import {eventLifecycleDestination} from '@/lib/events/event-lifecycle-navigation'
 
 const ui={
  title:['Checklist van A tot Z','A–Z checklist','Checklist de A à Z','Checkliste von A bis Z'],

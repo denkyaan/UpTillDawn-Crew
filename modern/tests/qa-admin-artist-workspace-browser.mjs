@@ -1,0 +1,172 @@
+import assert from 'node:assert/strict'
+import {createServer} from 'node:http'
+import {readFile} from 'node:fs/promises'
+import {join,resolve} from 'node:path'
+import {chromium} from 'playwright'
+
+const port=55431, origin='http://127.0.0.1:'+port, database='http://127.0.0.1:54321'
+assert.equal(process.env.BOT_SUPABASE_URL,database,'DISPOSABLE_CI_DATABASE_REQUIRED')
+const root=resolve(process.env.QA_OFFICE_STATIC_ROOT||new URL('../dist',import.meta.url).pathname)
+
+const actorId='8bf9ce34-a2c7-4a1f-bfff-76b309e31be4', eventId='77aa86bc-306a-4f69-be21-2fcff741642d'
+const actor={id:actorId,email:'office@example.invalid',aud:'authenticated',role:'authenticated',app_metadata:{},user_metadata:{},identities:[],created_at:'2026-01-01T00:00:00Z'}
+const profile={id:actorId,role:'admin',effective_role:'admin',approved:true,account_blocked:false,is_owner:false,full_name:'Fictieve medewerker',email:actor.email,verified_email:actor.email}
+const encode=o=>Buffer.from(JSON.stringify(o)).toString('base64url')
+const expires_at=Math.floor(Date.now()/1000)+3600
+const session={access_token:encode({alg:'HS256'})+'.'+encode({sub:actorId,exp:expires_at,role:'authenticated',aal:'aal1'})+'.fixture',token_type:'bearer',refresh_token:'fixture-refresh',expires_at,expires_in:3600,user:actor}
+const server=createServer(async(req,res)=>{
+ const {pathname}=new URL(req.url,origin)
+ const asset=pathname.startsWith('/assets/')||pathname.includes('.')?pathname:'/index.html'
+ const types={js:'application/javascript',css:'text/css',html:'text/html',json:'application/json'}
+ try{res.setHeader('content-type',types[asset.split('.').at(-1)]||'application/octet-stream');res.end(await readFile(join(root,asset)))}
+ catch{res.statusCode=404;res.end()}
+})
+await new Promise(r=>server.listen(port,'127.0.0.1',r))
+import {finalAdminDetailsResponse} from '../src/api/native-final-admin-details.ts'
+import {finalAgreementsResponse} from '../src/api/native-final-agreements-actions.ts'
+let browser
+try {
+ browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||undefined,args:['--no-sandbox']})
+ const record={id:eventId,name:'Fictief evenement',status:'draft',startAt:'2035-01-01T10:00:00Z',endAt:'2035-01-01T12:00:00Z',ended:false,registrationDeadline:null,maxJoiners:null}
+ const snapshot={event:record,staffing:{workplaces:0,responsibles:0,targetStaff:0,scheduledCrew:0,confirmedMembers:0,waitlist:0},briefing:{required:0,acknowledged:0},checklists:{openingTotal:0,openingCompleted:0,closingTotal:0,closingCompleted:0},inventory:{items:0,lowStock:0,missing:0,damaged:0,assets:0,consumables:0},operations:{openIncidents:0,activeSessions:0,guestlistEntries:0,guestSpots:0,guestCheckedIn:0},sales:{netCents:0,merchCents:0,tokenCents:0},readiness:{responsiblesReady:false,staffingReady:false,briefingReady:false,openingReady:false,inventoryReady:false,noOpenIncidents:true}}
+ const bookingId='b452994d-64ce-4861-bd1f-44d0dfc29791'
+ const foreign='e7253bbc-eedc-4c62-9cd9-a4ca2cee8a08', version='d23526bc-fd6a-4b6c-b703-210227d243eb'
+ const create='app/(app)/portals/administration/modules/artists/new/page.tsx#createBooking'
+ const terms='app/(app)/portals/administration/modules/artists/[id]/agreement/page.tsx#saveTerms'
+ const path='/events/'+eventId+'/command'
+ const view=(stage,id=bookingId)=>path+'?artists='+stage+(['booking','agreement','notes','contacts','signing'].includes(stage)?'&booking='+id:'')+(stage==='signing'?'&version='+version:'')
+ const stages=['artistShortlist','artistAvailability','artistOffer','artistContract']
+ const chapter={
+  nl:['Artiesten en contractdossiers','Nieuw DJ-contract','Concept boekingsafspraak','Interne boekingsnotities wijzigen','Controle vóór ondertekening'],
+  fr:['Artistes et dossiers contractuels','Nouveau contrat DJ','Projet d’accord de réservation','Modifier les notes internes','Contrôle avant signature'],
+  en:['Artists and contract cases','New DJ contract','Booking agreement draft','Edit internal booking notes','Pre-signing checks'],
+  de:['Künstler und Vertragsakten','Neuer DJ-Vertrag','Entwurf der Buchungsvereinbarung','Interne Buchungsnotizen ändern','Prüfung vor Unterzeichnung'],
+ }
+ for(const [locale,words] of Object.entries(chapter))for(const mobile of [false,true]){
+  const ctx=await browser.newContext({locale,serviceWorkers:'block',viewport:{width:mobile?390:1280,height:844},isMobile:mobile,hasTouch:mobile})
+  try{
+   await ctx.addCookies([{name:'sb-127-auth-token',value:'base64-'+encode(session),url:origin},{name:'uptilldawn-language',value:locale,url:origin},{name:'uptilldawn-language-source',value:'account',url:origin}])
+   await ctx.routeWebSocket('**/*',ws=>ws.close())
+   let inserts=0,updates=0,leadReads=0,outsideNavigations=0,protectedReads=0,allowed=true
+   const book={id:bookingId,artist_name:'QA Artist',event_id:eventId,agency_contact_id:null,fee_amount:null,performance_at:null,status:'enquiry',currency:'EUR',internal_notes:null,updated_at:'2026-12-05T12:23:00Z'}
+   const fakeDb={
+    auth:{getUser:async()=>({data:{user:actor},error:null})},
+    rpc:async key=>key==='upt_current_session_context'?{data:[profile],error:null}:key==='upt_is_admin'?{data:true,error:null}:{data:[],error:null},
+    from(table){
+     const conditions={}
+     const q={
+      select(){return q},
+      eq(k,v){conditions[k]=v;return q},
+      in(){return q},
+      maybeSingle:async()=>{
+       if(table==='events'){assert.equal(conditions.id,eventId);return {data:{id:eventId},error:null}}
+       assert.deepEqual(conditions,{id:bookingId,event_id:eventId})
+       if(q.updating)updates++
+       return {data:{id:bookingId,event_id:eventId},error:null}
+      },
+      insert(value){assert.equal(value.event_id,eventId);assert.equal(value.status,'enquiry');inserts++;return q},
+      single:async()=>({data:{id:bookingId},error:null}),
+      update(value){assert.equal(value.agreement_payment_terms,'QA payment terms');q.updating=true;return q}
+     }
+     return q
+    }
+   }
+   await ctx.route('**/*',async r=>{
+    const loc=new URL(r.request().url()), method=r.request().method(), key=loc.pathname.split('/').at(-1)
+    if(r.request().isNavigationRequest()&&loc.pathname.startsWith('/portals/administration'))outsideNavigations++
+    if(loc.origin===origin&&!loc.pathname.startsWith('/api'))return r.continue()
+    if(loc.origin===origin&&loc.pathname==='/api/migration/view-data'&&method==='POST'){
+     const key=r.request().postDataJSON().id
+     return r.fulfill({status:200,json:{value:key==='artist-signing-preflight'?{status:null,reasons:['dispatch_disabled']}:key.includes('connection')?{configured:false,healthy:false}:false}})
+    }
+    if(loc.origin===origin&&loc.pathname==='/api/migration/actions'&&method==='POST'){
+     const action=r.request().headers()['x-uptilldawn-action-hint']
+     assert.ok([create,terms].includes(action),action)
+     const req=new Request(loc,{method,headers:r.request().headers(),body:r.request().postDataBuffer()})
+     const reply=await (action===create?finalAdminDetailsResponse(req,fakeDb,action):finalAgreementsResponse(req,fakeDb,action))
+     return r.fulfill({status:reply.status,body:await reply.text(),headers:{'content-type':reply.headers.get('content-type')}})
+    }
+    if(loc.origin===origin&&loc.pathname==='/api/administration/assistant/booking-notes'){
+     assert.equal(method,'GET');assert.equal(loc.searchParams.get('bookingId'),bookingId)
+     return r.fulfill({status:200,json:{booking:book,audit:[]}})
+    }
+    if(loc.origin!==database)return r.fulfill({status:404,json:{}})
+    const headers={'access-control-allow-origin':origin,'access-control-allow-headers':'*','access-control-allow-methods':'GET,POST,HEAD,OPTIONS'}
+    if(method==='OPTIONS')return r.fulfill({status:204,headers})
+    const id=loc.searchParams.get('id'),event=loc.searchParams.get('event_id')
+    if(key==='admin_artist_bookings'||key==='events')protectedReads++
+    if(key==='admin_artist_bookings'&&id==='eq.'+foreign){assert.equal(event,'eq.'+eventId);leadReads++}
+    let json=key==='upt_current_session_context'?[allowed?profile:{...profile,role:'staff',effective_role:'staff'}]:loc.pathname==='/auth/v1/user'?actor:
+     key==='upt_is_admin'||key==='upt_can_manage_administration'?allowed:
+     key==='upt_my_portal_assignments'?[{portal:'administration',role:'administrative_staff',approved:true,revoked_at:null}]:
+     key==='upt_chat_unread_total'||key==='upt_notification_badge_count'?0:
+     key==='upt_event_command_snapshot'?snapshot:
+     key==='upt_admin_event_lifecycle_get'?{}:
+     key==='upt_event_readiness_details'?{missingResponsibles:[],missingBriefings:[],missingOpeningChecklists:[]}:
+     key==='events'?[{id:eventId,name:record.name,status:record.status,created_by:actorId,start_at:record.startAt,end_at:record.endAt,venue:'Fictieve zaal'}]:
+     key==='admin_artist_bookings'&&id!=='eq.'+foreign?[book]:
+     key==='admin_artist_agreement_versions'?[{id:version,version_number:1,created_at:'2026-12-05T10:00:00Z',approved_at:'2026-12-05T11:00:00Z',created_by:actorId,snapshot:{}}]:[]
+    if((r.request().headers().accept||'').includes('application/vnd.pgrst.object')&&Array.isArray(json)){
+     if(!json.length)return r.fulfill({status:406,json:{code:'PGRST116',details:'The result contains 0 rows'},headers})
+     json=json[0]
+    }
+    return r.fulfill({status:200,json,headers})
+   })
+   const page=await ctx.newPage();page.setDefaultTimeout(7500)
+   const click=locator=>mobile?locator.tap():locator.click()
+   for(const step of stages){
+    await page.goto(origin+path,{waitUntil:'domcontentloaded'})
+    const link=page.locator('#event-step-'+step+' a')
+    await link.waitFor({state:'attached'})
+    assert.equal(await link.getAttribute('href'),view('list'))
+    const details=page.locator('details').filter({has:link})
+    if(await details.getAttribute('open')===null)await click(details.locator(':scope > summary'))
+    await click(link)
+    await page.waitForURL(origin+view('list'))
+    await page.getByRole('heading',{name:words[0],exact:true}).waitFor()
+   }
+   await click(page.locator('a[href="'+view('new')+'"]'))
+   await page.getByRole('heading',{name:words[1],exact:true}).waitFor()
+   await page.locator('[name=artist_name]').fill('QA Artist')
+   const created=page.waitForResponse(r=>r.request().headers()['x-uptilldawn-action-hint']===create)
+   await click(page.locator('form').filter({has:page.locator('[name=artist_name]')}).getByRole('button'))
+   assert.equal((await created).status(),200)
+   await page.waitForURL(origin+view('agreement'))
+   await page.getByRole('heading',{name:words[2],exact:true}).waitFor()
+   const payment=page.locator('[name=agreement_payment_terms]')
+   await payment.fill('QA payment terms')
+   const saved=page.waitForResponse(r=>r.request().headers()['x-uptilldawn-action-hint']===terms)
+   await click(page.locator('form').filter({has:payment}).getByRole('button'))
+   assert.equal((await saved).status(),200)
+   await click(page.locator('a[href="'+view('signing')+'"]'))
+   await page.getByRole('heading',{name:words[4],exact:true}).waitFor()
+   await click(page.locator('a[href="'+view('agreement')+'"]'))
+   await page.getByRole('heading',{name:words[2],exact:true}).waitFor()
+   await click(page.locator('a[href="'+view('booking')+'"]').first())
+   await click(page.locator('a[href="'+view('notes')+'"]'))
+   await page.getByRole('heading',{name:words[3],exact:true}).waitFor()
+   assert.equal(await page.locator('input[maxlength="36"]').count(),0)
+   await click(page.locator('a[href="'+view('booking')+'"]'))
+   await click(page.locator('a[href="'+view('contacts')+'"]'))
+   await page.locator('form[role=search]').waitFor()
+   assert.equal(await page.locator('form[role=search] input[name=artists]').inputValue(),'contacts')
+   await click(page.locator('a[href="'+view('booking')+'"]'))
+   const rejected=page.waitForResponse(r=>r.url().includes('/admin_artist_bookings?')&&new URL(r.url()).searchParams.get('id')==='eq.'+foreign)
+   await page.goto(origin+view('agreement',foreign),{waitUntil:'domcontentloaded'})
+   await rejected
+   assert.equal(await page.getByRole('heading',{name:words[2],exact:true}).count(),0)
+   assert.equal(leadReads,1)
+   assert.equal(inserts,1);assert.equal(updates,1);assert.equal(outsideNavigations,0)
+   if(locale==='nl'&&!mobile){
+    allowed=false
+    const before=protectedReads
+    const sessionRead=page.waitForResponse(r=>r.url().endsWith('/upt_current_session_context'))
+    await page.goto(origin+view('list'),{waitUntil:'domcontentloaded'})
+    await sessionRead
+    await page.locator('main').getByText(/404|niet gevonden|not found/i).first().waitFor()
+    assert.equal(protectedReads,before)
+   }
+   console.log(JSON.stringify({locale,mobile,checked:stages.length,scopedCreateTerms:true,signingReadOnly:true,contactsAndNotes:true,foreignDenied:true}))
+  }finally{await ctx.close()}
+ }
+}finally{await browser?.close();await new Promise(r=>server.close(r))}

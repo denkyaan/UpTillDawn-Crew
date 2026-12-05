@@ -1,3 +1,4 @@
+import {eventArtistFormEvent,eventArtistId,eventArtistContextField,eventArtistWorkspacePath} from "@/lib/events/event-artist-workspace"
 import {AdministrationUnavailable} from "@/components/administration/administration-unavailable"
 import Link from "next/link"
 import { revalidatePath } from "next/cache"
@@ -11,6 +12,14 @@ import { refreshContractSigningStatus } from "@/lib/administration/contract-sign
 import { createApprovedArtistVersionVerifier, type ApprovedArtistVersionReader } from "@/lib/administration/contract-approval-verifier"
 
 export const dynamic="force-dynamic"
+async function verifiedAdminEvent(form:FormData,db:Awaited<ReturnType<typeof createClient>>,user:NonNullable<Awaited<ReturnType<typeof getCurrentUser>>>,bookingId:string){
+ const event=eventArtistFormEvent(form)
+ if(!event)return null
+ if(!user.realIsAdmin&&!user.isOwner)throw new Error("Admin event workspace required")
+ const {data,error}=await db.from("admin_artist_bookings").select("id,event_id").eq("id",bookingId).eq("event_id",event).maybeSingle()
+ if(error||data?.id!==bookingId||data.event_id!==event)throw new Error("Booking not found in this event")
+ return event
+}
 async function saveTerms(form:FormData){
  "use server"
  const id=String(form.get("id")??"")
@@ -24,13 +33,15 @@ async function saveTerms(form:FormData){
   if(error)throw Error("Administration access temporarily unavailable")
   if(!canOpenPortal("administration",(data??[]) as PortalAssignment[],{approved:user.approved,blocked:Boolean(user.account_blocked)}))redirect("/portals")
  }
+ const adminEvent=await verifiedAdminEvent(form,db,user,id)
  const fields=["agreement_payment_terms","agreement_cancellation_terms","agreement_liability_terms","agreement_governing_law"] as const
  const values=Object.fromEntries(fields.map(field=>[field,String(form.get(field)??"").trim()||null]))
  if(Object.values(values).some(value=>value!==null&&value.length>3000))throw new Error("Agreement condition is too long")
- const {data,error}=await db.from("admin_artist_bookings").update({...values,updated_at:new Date().toISOString()}).eq("id",id).in("status",["enquiry","negotiating"]).select("id").maybeSingle()
+ const update=db.from("admin_artist_bookings").update({...values,updated_at:new Date().toISOString()}).eq("id",id).in("status",["enquiry","negotiating"])
+ const {data,error}=await (adminEvent?update.eq("event_id",adminEvent):update).select("id").maybeSingle()
  if(error||!data)throw new Error("Agreement terms cannot be changed for this booking")
  revalidatePath(base+"/"+id+"/agreement")
- redirect(base+"/"+id+"/agreement")
+ redirect(adminEvent?eventArtistWorkspacePath(adminEvent,{view:"agreement",bookingId:id}):base+"/"+id+"/agreement")
 }
 async function snapshotAgreement(form:FormData){
  "use server"
@@ -45,7 +56,9 @@ async function snapshotAgreement(form:FormData){
   if(error)throw Error("Administration access temporarily unavailable")
   if(!canOpenPortal("administration",(data??[]) as PortalAssignment[],{approved:user.approved,blocked:Boolean(user.account_blocked)}))redirect("/portals")
  }
- const {data:booking,error}=await db.from("admin_artist_bookings").select("id,artist_name,status,event_id,agency_contact_id,performance_at,fee_amount,currency,rider_notes,agreement_payment_terms,agreement_cancellation_terms,agreement_liability_terms,agreement_governing_law").eq("id",id).single()
+ const adminEvent=await verifiedAdminEvent(form,db,user,id)
+ const bookingQuery=db.from("admin_artist_bookings").select("id,artist_name,status,event_id,agency_contact_id,performance_at,fee_amount,currency,rider_notes,agreement_payment_terms,agreement_cancellation_terms,agreement_liability_terms,agreement_governing_law").eq("id",id)
+ const {data:booking,error}=await (adminEvent?bookingQuery.eq("event_id",adminEvent):bookingQuery).single()
  if(error||!booking||booking.status==="cancelled")throw new Error("Agreement unavailable")
  if(!booking.artist_name?.trim()||!booking.agency_contact_id||!booking.performance_at||booking.fee_amount===null||!Number.isFinite(booking.fee_amount)||booking.fee_amount<0||!booking.currency||!booking.rider_notes?.trim()||!booking.agreement_payment_terms||!booking.agreement_cancellation_terms||!booking.agreement_liability_terms||!booking.agreement_governing_law)throw new Error("Complete agreement terms first")
  const {data:agency,error:agencyError}=await db.from("admin_counterparties").select("name,email").eq("id",booking.agency_contact_id).maybeSingle()
@@ -61,7 +74,7 @@ async function snapshotAgreement(form:FormData){
  const {error:insertError}=await db.from("admin_artist_agreement_versions").insert({booking_id:id,version_number:nextVersion,snapshot})
  if(insertError)throw new Error("Agreement version could not be saved; retry if another user created a version")
  revalidatePath(base+"/"+id+"/agreement")
- redirect(base+"/"+id+"/agreement")
+ redirect(adminEvent?eventArtistWorkspacePath(adminEvent,{view:"agreement",bookingId:id}):base+"/"+id+"/agreement")
 }
 async function approveAgreement(form:FormData){
  "use server"
@@ -79,12 +92,13 @@ async function approveAgreement(form:FormData){
   if(error)throw Error("Administration access temporarily unavailable")
   if(!canOpenPortal("administration",(data??[]) as PortalAssignment[],{approved:user.approved,blocked:Boolean(user.account_blocked)}))redirect("/portals")
  }
+ const adminEvent=await verifiedAdminEvent(form,db,user,id)
  const {data:version,error:readError}=await db.from("admin_artist_agreement_versions").select("id,created_by,approved_at").eq("id",versionId).eq("booking_id",id).maybeSingle()
  if(readError||!version||version.approved_at||version.created_by===user.id)throw new Error("Approval requires a different authorized user")
  const {data,error}=await db.from("admin_artist_agreement_versions").update({approved_by:user.id,approved_at:new Date().toISOString()}).eq("id",versionId).eq("booking_id",id).is("approved_at",null).select("id").maybeSingle()
  if(error||!data)throw new Error("Agreement approval was not saved")
  revalidatePath(base+"/"+id+"/agreement")
- redirect(base+"/"+id+"/agreement")
+ redirect(adminEvent?eventArtistWorkspacePath(adminEvent,{view:"agreement",bookingId:id}):base+"/"+id+"/agreement")
 }
 async function prepareSignature(form:FormData){
  "use server"
@@ -102,6 +116,7 @@ async function prepareSignature(form:FormData){
   if(error)throw Error("Administration access temporarily unavailable")
   if(!canOpenPortal("administration",(data??[]) as PortalAssignment[],{approved:user.approved,blocked:Boolean(user.account_blocked)}))redirect("/portals")
  }
+ const adminEvent=await verifiedAdminEvent(form,db,user,id)
  const {data:version,error:versionError}=await db.from("admin_artist_agreement_versions").select("id,version_number,approved_at").eq("id",versionId).eq("booking_id",id).maybeSingle()
  if(versionError||!version?.approved_at||!Number.isSafeInteger(version.version_number)||version.version_number<1)throw new Error("Approved agreement version required")
  const approvalVerified=await createApprovedArtistVersionVerifier(db as unknown as ApprovedArtistVersionReader)({documentType:"artist",documentId:versionId,version:version.version_number,approvedAt:version.approved_at})
@@ -114,7 +129,7 @@ async function prepareSignature(form:FormData){
  const {error}=await db.from("admin_artist_agreement_signature_requests").insert({agreement_version_id:versionId,recipient_email:email})
  if(error)throw new Error("Unable to prepare signature")
  revalidatePath(base+"/"+id+"/agreement")
- redirect(base+"/"+id+"/agreement")
+ redirect(adminEvent?eventArtistWorkspacePath(adminEvent,{view:"agreement",bookingId:id}):base+"/"+id+"/agreement")
 }
 async function cancelSignaturePreparation(form:FormData){
  "use server"
@@ -130,6 +145,7 @@ async function cancelSignaturePreparation(form:FormData){
   if(error)throw Error("Administration access temporarily unavailable")
   if(!canOpenPortal("administration",(data??[]) as PortalAssignment[],{approved:user.approved,blocked:Boolean(user.account_blocked)}))redirect("/portals")
  }
+ const adminEvent=await verifiedAdminEvent(form,db,user,id)
  const {data:request,error:requestError}=await db.from("admin_artist_agreement_signature_requests").select("id,agreement_version_id,status").eq("id",requestId).maybeSingle()
  if(requestError||!request||request.status!=="prepared")throw new Error("Preparation unavailable")
  const {data:version,error:versionError}=await db.from("admin_artist_agreement_versions").select("id").eq("id",request.agreement_version_id).eq("booking_id",id).maybeSingle()
@@ -137,7 +153,7 @@ async function cancelSignaturePreparation(form:FormData){
  const {data,error}=await db.rpc("upt_cancel_artist_signature_preparation",{p_request_id:requestId})
  if(error||!data)throw new Error("Preparation could not be cancelled")
  revalidatePath(base+"/"+id+"/agreement")
- redirect(base+"/"+id+"/agreement")
+ redirect(adminEvent?eventArtistWorkspacePath(adminEvent,{view:"agreement",bookingId:id}):base+"/"+id+"/agreement")
 }
 async function refreshSigning(form:FormData){
  "use server"
@@ -155,28 +171,32 @@ async function refreshSigning(form:FormData){
   if(error)throw Error("Administration access temporarily unavailable")
   if(!canOpenPortal("administration",(data??[]) as PortalAssignment[],{approved:user.approved,blocked:Boolean(user.account_blocked)}))redirect("/portals")
  }
+ const adminEvent=await verifiedAdminEvent(form,db,user,bookingId)
  const {data:approved}=await db.from("admin_artist_agreement_versions").select("id")
   .eq("id",versionId).eq("booking_id",bookingId).eq("version_number",version)
   .not("approved_at","is",null).maybeSingle()
  if(!approved)throw new Error("Approved agreement version required")
  await refreshContractSigningStatus({documentType:"artist",documentId:versionId,version})
  revalidatePath(base+"/"+bookingId+"/agreement")
- redirect(base+"/"+bookingId+"/agreement")
+ redirect(adminEvent?eventArtistWorkspacePath(adminEvent,{view:"agreement",bookingId:bookingId}):base+"/"+bookingId+"/agreement")
 }
 const base="/portals/administration/modules/artists"
-export default async function AgreementDraft({params}:{params:Promise<{id:string}>}){
- const {id}=await params
+export default async function AgreementDraft({params}:{params:Promise<{id:string;adminArtistEvent?:string}>}){
+ const {id,adminArtistEvent}=await params
+ const adminEvent=eventArtistId(adminArtistEvent)
  if(!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id))notFound()
  const user=await getCurrentUser()
  if(!user)redirect("/login")
  if((!user.approved||user.account_blocked)&&!user.isOwner)redirect("/portals")
+ if(adminEvent&&!user.realIsAdmin&&!user.isOwner)notFound()
  const db=await createClient()
  if(!user.isAdmin&&!user.isOwner){
   const {data,error}=await db.rpc("upt_my_portal_assignments")
   if(error)return <AdministrationUnavailable locale={await requestUiLocale()}/>
   if(!canOpenPortal("administration",(data??[]) as PortalAssignment[],{approved:user.approved,blocked:Boolean(user.account_blocked)}))redirect("/portals")
  }
- const {data:booking,error}=await db.from("admin_artist_bookings").select("id,artist_name,status,event_id,agency_contact_id,performance_at,fee_amount,currency,rider_notes,agreement_payment_terms,agreement_cancellation_terms,agreement_liability_terms,agreement_governing_law").eq("id",id).single()
+ const bookingQuery=db.from("admin_artist_bookings").select("id,artist_name,status,event_id,agency_contact_id,performance_at,fee_amount,currency,rider_notes,agreement_payment_terms,agreement_cancellation_terms,agreement_liability_terms,agreement_governing_law").eq("id",id)
+ const {data:booking,error}=await (adminEvent?bookingQuery.eq("event_id",adminEvent):bookingQuery).single()
  if(error||!booking)notFound()
  const [eventResult,agencyResult]=await Promise.all([
   db.from("events").select("name,start_at").eq("id",booking.event_id).maybeSingle(),
@@ -211,7 +231,7 @@ export default async function AgreementDraft({params}:{params:Promise<{id:string
  ].filter(Boolean).map(String)
  const date=booking.performance_at?new Intl.DateTimeFormat(({nl:"nl-BE",fr:"fr-BE",en:"en-GB",de:"de-DE"} as const)[locale],{dateStyle:"full",timeStyle:"short",timeZone:"Europe/Brussels"}).format(new Date(booking.performance_at)):copy.missing
  return <main className="mx-auto w-full max-w-3xl space-y-5 p-4 sm:p-6">
-  <Link href={`${base}/${booking.id}`} className="text-sm font-semibold text-violet-400">← {copy.back}</Link>
+  <Link href={adminEvent?eventArtistWorkspacePath(adminEvent,{view:"booking",bookingId:booking.id}):`${base}/${booking.id}`} className="text-sm font-semibold text-violet-400">← {copy.back}</Link>
   <h1 className="text-2xl font-bold">{copy.title}</h1>
   <p role="status" className="rounded-xl border p-4 text-sm">{copy.warning}</p>
   <dl className="grid gap-3 rounded-2xl border bg-card p-5 text-sm">
@@ -229,10 +249,10 @@ export default async function AgreementDraft({params}:{params:Promise<{id:string
   <section className="space-y-3 rounded-2xl border p-5">
    <h2 className="font-semibold">{({nl:"Contractcontrole",fr:"Vérification du contrat",en:"Contract review",de:"Vertragsprüfung"} as const)[locale]}</h2>
    <p className="text-sm text-muted-foreground">{({nl:"Leg vóór verzending schriftelijk vast: betaaltermijn, annuleringsregeling, technische rider, aansprakelijkheid en toepasselijk recht. Laat beide partijen de definitieve versie goedkeuren.",fr:"Avant tout envoi, précisez par écrit les délais de paiement, l’annulation, le rider technique, la responsabilité et le droit applicable. Faites approuver la version finale par les deux parties.",en:"Before sending, document payment terms, cancellation, technical rider, liability and governing law in writing. Obtain both parties’ approval of the final version.",de:"Vor dem Versand Zahlungsfristen, Stornierung, technischen Rider, Haftung und anwendbares Recht schriftlich festhalten. Die endgültige Fassung von beiden Parteien genehmigen lassen."} as const)[locale]}</p>
-   <Link href={`${base}/${booking.id}`} className="inline-flex rounded-xl border px-4 py-3 text-sm font-semibold">{copy.back}</Link>
+   <Link href={adminEvent?eventArtistWorkspacePath(adminEvent,{view:"booking",bookingId:booking.id}):`${base}/${booking.id}`} className="inline-flex rounded-xl border px-4 py-3 text-sm font-semibold">{copy.back}</Link>
   </section>
   <form action={saveTerms} className="grid gap-3 rounded-2xl border p-5">
-   <input type="hidden" name="id" value={booking.id}/>
+   <input type="hidden" name="id" value={booking.id}/>{adminEvent&&<input type="hidden" name={eventArtistContextField} value={adminEvent}/>}
    <h2 className="font-semibold">{copy.terms}</h2>
    {([
     ["agreement_payment_terms",{nl:"Betalingsvoorwaarden",fr:"Conditions de paiement",en:"Payment terms",de:"Zahlungsbedingungen"}[locale],booking.agreement_payment_terms],
@@ -244,8 +264,8 @@ export default async function AgreementDraft({params}:{params:Promise<{id:string
   </form>
   <section className="space-y-3 rounded-2xl border p-5">
    <h2 className="font-semibold">{({nl:"Contractversies",fr:"Versions du contrat",en:"Agreement versions",de:"Vertragsversionen"} as const)[locale]}</h2>
-   {missingFields.length===0&&booking.status!=="cancelled"&&<form action={snapshotAgreement}><input type="hidden" name="id" value={booking.id}/><button className="rounded-xl border px-4 py-3 text-sm font-semibold">{({nl:"Nieuwe conceptversie vastleggen",fr:"Enregistrer une version du projet",en:"Save new draft version",de:"Neue Entwurfsversion speichern"} as const)[locale]}</button></form>}
-   <ol className="space-y-2 text-sm">{(versions??[]).map(version=><li key={version.id} className="rounded-lg border p-3"><strong>{version.version_number}</strong> · {new Intl.DateTimeFormat(({nl:"nl-BE",fr:"fr-BE",en:"en-GB",de:"de-DE"} as const)[locale],{dateStyle:"medium",timeStyle:"short"}).format(new Date(version.created_at))}{version.approved_at?<span className="ml-2">{({nl:"Intern goedgekeurd",fr:"Approuvé en interne",en:"Internally approved",de:"Intern genehmigt"} as const)[locale]}</span>:version.created_by!==user.id&&(user.realIsAdmin||user.isOwner)?<form action={approveAgreement} className="mt-2"><input type="hidden" name="id" value={booking.id}/><input type="hidden" name="version_id" value={version.id}/><button className="rounded-lg border px-3 py-2 font-semibold">{({nl:"Intern goedkeuren",fr:"Approuver en interne",en:"Approve internally",de:"Intern genehmigen"} as const)[locale]}</button></form>:<span className="ml-2">{({nl:"Wacht op tweede goedkeurder",fr:"En attente d'un autre approbateur",en:"Awaiting another approver",de:"Wartet auf zweite Freigabe"} as const)[locale]}</span>}{version.approved_at&&<Link href={base+"/"+booking.id+"/agreement/signing-check/"+version.id} className="mt-2 mr-2 inline-block rounded-lg border px-3 py-2">{({nl:"Ondertekencontrole",fr:"Contrôle de signature",en:"Signing checks",de:"Signaturprüfung"} as const)[locale]}</Link>}
+   {missingFields.length===0&&booking.status!=="cancelled"&&<form action={snapshotAgreement}><input type="hidden" name="id" value={booking.id}/>{adminEvent&&<input type="hidden" name={eventArtistContextField} value={adminEvent}/>}<button className="rounded-xl border px-4 py-3 text-sm font-semibold">{({nl:"Nieuwe conceptversie vastleggen",fr:"Enregistrer une version du projet",en:"Save new draft version",de:"Neue Entwurfsversion speichern"} as const)[locale]}</button></form>}
+   <ol className="space-y-2 text-sm">{(versions??[]).map(version=><li key={version.id} className="rounded-lg border p-3"><strong>{version.version_number}</strong> · {new Intl.DateTimeFormat(({nl:"nl-BE",fr:"fr-BE",en:"en-GB",de:"de-DE"} as const)[locale],{dateStyle:"medium",timeStyle:"short"}).format(new Date(version.created_at))}{version.approved_at?<span className="ml-2">{({nl:"Intern goedgekeurd",fr:"Approuvé en interne",en:"Internally approved",de:"Intern genehmigt"} as const)[locale]}</span>:version.created_by!==user.id&&(user.realIsAdmin||user.isOwner)?<form action={approveAgreement} className="mt-2"><input type="hidden" name="id" value={booking.id}/>{adminEvent&&<input type="hidden" name={eventArtistContextField} value={adminEvent}/>}<input type="hidden" name="version_id" value={version.id}/><button className="rounded-lg border px-3 py-2 font-semibold">{({nl:"Intern goedkeuren",fr:"Approuver en interne",en:"Approve internally",de:"Intern genehmigen"} as const)[locale]}</button></form>:<span className="ml-2">{({nl:"Wacht op tweede goedkeurder",fr:"En attente d'un autre approbateur",en:"Awaiting another approver",de:"Wartet auf zweite Freigabe"} as const)[locale]}</span>}{version.approved_at&&<Link href={adminEvent?eventArtistWorkspacePath(adminEvent,{view:"signing",bookingId:booking.id,versionId:version.id}):base+"/"+booking.id+"/agreement/signing-check/"+version.id} className="mt-2 mr-2 inline-block rounded-lg border px-3 py-2">{({nl:"Ondertekencontrole",fr:"Contrôle de signature",en:"Signing checks",de:"Signaturprüfung"} as const)[locale]}</Link>}
    {version.approved_at&&<a className="mt-2 inline-block rounded-lg border px-3 py-2" href={base+"/"+booking.id+"/agreement/print/"+version.id} target="_blank" rel="noopener noreferrer">{({nl:"Afdrukvoorbeeld",fr:"Aperçu imprimable",en:"Print preview",de:"Druckvorschau"} as const)[locale]}</a>}<details className="mt-2"><summary className="cursor-pointer">{({nl:"Opgeslagen inhoud bekijken",fr:"Voir le contenu enregistré",en:"View saved content",de:"Gespeicherten Inhalt ansehen"} as const)[locale]}</summary><pre className="mt-2 overflow-x-auto whitespace-pre-wrap break-words text-xs">{JSON.stringify(version.snapshot,null,2)}</pre></details></li>)}</ol>
   </section>
   <section className="space-y-3 rounded-2xl border p-5">
@@ -254,20 +274,20 @@ export default async function AgreementDraft({params}:{params:Promise<{id:string
    {!canDispatch&&<p className="text-sm text-muted-foreground">{({nl:"Automatisch verzenden is nog uitgeschakeld.",fr:"L'envoi automatique est encore désactivé.",en:"Automatic sending is still disabled.",de:"Automatischer Versand ist noch deaktiviert."} as const)[locale]}</p>}
 
    <p className="text-sm">{({nl:"Enkel intern goedgekeurde versies. Dit registreert een voorbereiding en verstuurt nog geen uitnodiging.",fr:"Versions approuvées uniquement. Cette étape prépare une demande sans envoyer d’invitation.",en:"Approved versions only. This records a preparation and does not send an invitation.",de:"Nur genehmigte Versionen. Dies erfasst eine Vorbereitung und versendet keine Einladung."} as const)[locale]}</p>
-   {(versions??[]).filter(version=>Boolean(version.approved_at)).map(version=><form key={version.id} action={prepareSignature} className="flex flex-wrap items-end gap-2 rounded-lg border p-3"><input type="hidden" name="id" value={booking.id}/><input type="hidden" name="version_id" value={version.id}/><label className="flex-1 text-sm">{({nl:"Ontvanger",fr:"Destinataire",en:"Recipient",de:"Empfänger"} as const)[locale]} · {version.version_number}<input type="email" name="recipient_email" required maxLength={320} defaultValue={agencyResult.data?.email??""} className="mt-1 w-full rounded-lg border bg-background p-2"/></label><button className="rounded-lg border px-3 py-2 text-sm font-semibold">{({nl:"Voorbereiden",fr:"Préparer",en:"Prepare",de:"Vorbereiten"} as const)[locale]}</button></form>)}
+   {(versions??[]).filter(version=>Boolean(version.approved_at)).map(version=><form key={version.id} action={prepareSignature} className="flex flex-wrap items-end gap-2 rounded-lg border p-3"><input type="hidden" name="id" value={booking.id}/>{adminEvent&&<input type="hidden" name={eventArtistContextField} value={adminEvent}/>}<input type="hidden" name="version_id" value={version.id}/><label className="flex-1 text-sm">{({nl:"Ontvanger",fr:"Destinataire",en:"Recipient",de:"Empfänger"} as const)[locale]} · {version.version_number}<input type="email" name="recipient_email" required maxLength={320} defaultValue={agencyResult.data?.email??""} className="mt-1 w-full rounded-lg border bg-background p-2"/></label><button className="rounded-lg border px-3 py-2 text-sm font-semibold">{({nl:"Voorbereiden",fr:"Préparer",en:"Prepare",de:"Vorbereiten"} as const)[locale]}</button></form>)}
    <div className="space-y-2 text-sm" aria-label={({nl:"Ondertekenstatus Documenso",fr:"Statut de signature Documenso",en:"Documenso signing status",de:"Documenso-Signaturstatus"} as const)[locale]}>
     {signingRows.map(record=><div key={record.document_id} className="rounded-lg border p-3">
      <p className="font-semibold">{({nl:"Ondertekenstatus",fr:"État de signature",en:"Signing status",de:"Signaturstatus"} as const)[locale]} · v{record.document_version}: {record.status}</p>
      <p className="text-muted-foreground">{record.signed_pdf_path?({nl:"Ondertekend document gearchiveerd",fr:"Document signé archivé",en:"Signed document archived",de:"Signiertes Dokument archiviert"} as const)[locale]:({nl:"Nog geen ondertekend document in archief",fr:"Aucun document signé archivé",en:"No signed document archived yet",de:"Noch kein signiertes Dokument archiviert"} as const)[locale]}</p>
      {record.envelope_id&&<form action={refreshSigning} className="mt-2">
-      <input type="hidden" name="booking_id" value={booking.id}/>
+      <input type="hidden" name="booking_id" value={booking.id}/>{adminEvent&&<input type="hidden" name={eventArtistContextField} value={adminEvent}/>}
       <input type="hidden" name="version_id" value={record.document_id}/>
       <input type="hidden" name="version" value={record.document_version}/>
       <button className="rounded-lg border px-3 py-2 font-semibold">{({nl:"Status vernieuwen",fr:"Actualiser le statut",en:"Refresh status",de:"Status aktualisieren"} as const)[locale]}</button>
      </form>}
     </div>)}
    </div>
-   <ul className="space-y-1 text-sm">{(signatureRequests??[]).map(request=><li key={request.id} className="rounded-lg border p-2">{request.recipient_email} · {new Date(request.created_at).toLocaleDateString()} · {request.status==="cancelled"?({nl:"Geannuleerd",fr:"Annulé",en:"Cancelled",de:"Storniert"} as const)[locale]:({nl:"Voorbereid",fr:"Préparé",en:"Prepared",de:"Vorbereitet"} as const)[locale]}{request.status==="prepared"&&<form action={cancelSignaturePreparation} className="mt-2"><input type="hidden" name="id" value={booking.id}/><input type="hidden" name="request_id" value={request.id}/><button className="rounded-lg border px-3 py-2">{({nl:"Voorbereiding annuleren",fr:"Annuler la préparation",en:"Cancel preparation",de:"Vorbereitung stornieren"} as const)[locale]}</button></form>}</li>)}</ul>
+   <ul className="space-y-1 text-sm">{(signatureRequests??[]).map(request=><li key={request.id} className="rounded-lg border p-2">{request.recipient_email} · {new Date(request.created_at).toLocaleDateString()} · {request.status==="cancelled"?({nl:"Geannuleerd",fr:"Annulé",en:"Cancelled",de:"Storniert"} as const)[locale]:({nl:"Voorbereid",fr:"Préparé",en:"Prepared",de:"Vorbereitet"} as const)[locale]}{request.status==="prepared"&&<form action={cancelSignaturePreparation} className="mt-2"><input type="hidden" name="id" value={booking.id}/>{adminEvent&&<input type="hidden" name={eventArtistContextField} value={adminEvent}/>}<input type="hidden" name="request_id" value={request.id}/><button className="rounded-lg border px-3 py-2">{({nl:"Voorbereiding annuleren",fr:"Annuler la préparation",en:"Cancel preparation",de:"Vorbereitung stornieren"} as const)[locale]}</button></form>}</li>)}</ul>
   </section>
   <p className="text-sm text-muted-foreground">{copy.noSend}</p>
  </main>

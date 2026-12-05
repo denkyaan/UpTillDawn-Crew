@@ -1,3 +1,6 @@
+import {eventArtistId,eventArtistWorkspacePath} from "@/lib/events/event-artist-workspace"
+import {getCurrentUser} from "@/lib/actions/auth"
+import {createClient} from "@/lib/supabase/crew-server"
 import Link from "next/link"
 import {notFound} from "next/navigation"
 import {requestUiLocale} from "@/lib/server-locale"
@@ -8,10 +11,18 @@ const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
 /** Read-only operator screen. No server action can send a contract here. */
 export default async function SigningPreflightPage({params}:{
- params:Promise<{id:string;versionId:string}>
+ params:Promise<{id:string;versionId:string;adminArtistEvent?:string}>
 }){
- const {id,versionId}=await params
+ const {id,versionId,adminArtistEvent}=await params
+ const adminEvent=eventArtistId(adminArtistEvent)
  if(!uuid.test(id)||!uuid.test(versionId))notFound()
+ if(adminEvent){
+  const user=await getCurrentUser()
+  if(!user?.isOwner&&(!user?.realIsAdmin||!user.approved||user.account_blocked))notFound()
+  const db=await createClient()
+  const {data,error}=await db.from("admin_artist_bookings").select("id,event_id").eq("id",id).eq("event_id",adminEvent).maybeSingle()
+  if(error||data?.id!==id||data.event_id!==adminEvent)notFound()
+ }
  const locale=await requestUiLocale()
  const words: Record<string,string>=({
   nl:{heading:"Controle vóór ondertekening",back:"Terug naar contract",blocked:"Verzending is nog geblokkeerd.",state:"Ondertekenstatus",missing:"Nog geen status",reasons:"Nog op te lossen",approval_missing:"Interne goedkeuring ontbreekt",signing_request_missing:"Ondertekenverzoek ontbreekt",envelope_missing:"Documenso-document ontbreekt",not_draft:"Contract staat niet meer op concept",dispatch_disabled:"Verzenden is nog niet geactiveerd",archive_verification_required:"Goedgekeurde PDF en archiefbewijs moeten nog worden gecontroleerd"},
@@ -21,7 +32,7 @@ export default async function SigningPreflightPage({params}:{
  } as const)[locale]
  const result=await getArtistSigningDispatchPreflight({bookingId:id,agreementVersionId:versionId})
  return <main className="mx-auto w-full max-w-2xl space-y-4 p-5">
-  <Link href={"/portals/administration/modules/artists/"+id+"/agreement"} className="text-violet-400">{words.back}</Link>
+  <Link href={adminEvent?eventArtistWorkspacePath(adminEvent,{view:"agreement",bookingId:id}):"/portals/administration/modules/artists/"+id+"/agreement"} className="text-violet-400">{words.back}</Link>
   <h1 className="text-2xl font-bold">{words.heading}</h1>
   <p role="status" className="rounded-xl border p-4">{words.blocked}</p>
   <p>{words.state}: {result.status??words.missing}</p>

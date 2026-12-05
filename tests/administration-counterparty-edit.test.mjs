@@ -20,7 +20,8 @@ test('linked invoice directions remain valid after role changes',()=>{
 const counterparties=readFileSync('app/(app)/portals/administration/counterparties/page.tsx','utf8')
 test('counterparty actions enforce the same account and portal gates as administration layout',()=>{
  const access=readFileSync('lib/administration/page-access.ts','utf8')
- assert.match(counterparties,/async function authorizedClient\(\)\s*\{\s*const access=await administrationPageAccess\(\)/)
+ assert.match(counterparties,/async function authorizedClient\(scope:[^\n]*\)\s*\{\s*const access=await administrationPageAccess\(\)/)
+ assert.ok(counterparties.includes(".eq('id',scope.bookingId).eq('event_id',scope.eventId)"))
  assert.ok(access.includes('!user.approved||user.account_blocked'))
  assert.ok(access.includes('user.realIsAdmin||user.isOwner'))
  assert.ok(access.includes("canOpenPortal('administration'"))
@@ -82,10 +83,10 @@ test('counterparty edit lookup failures are visible rather than silently hidden'
 })
 
 test('counterparty edits return to the same filtered page after saving or validation failure',()=>{
- assert.ok(counterparties.includes('function counterpartyReturnPath(formData:FormData)'))
+ assert.ok(counterparties.includes('function counterpartyReturnPath(formData:FormData,scope:'))
  for(const name of ['return_q','return_kind','return_page'])assert.ok(counterparties.includes('name="'+name+'"'))
  const action=counterparties.slice(counterparties.indexOf('async function updateCounterparty'),counterparties.indexOf('export const dynamic'))
- assert.ok(action.includes('const returnPath=counterpartyReturnPath(formData)'))
+ assert.ok(action.includes('const returnPath=counterpartyReturnPath(formData,scope)'))
  assert.ok(action.includes('redirect(returnPath)'))
  assert.ok(action.includes("redirect(returnPath+(returnPath.includes('?')?'&':'?')+'error=1')"))
  assert.ok(counterparties.includes("['customer','supplier','both'].includes(kind)"))

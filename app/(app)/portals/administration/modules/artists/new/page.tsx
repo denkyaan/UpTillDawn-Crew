@@ -2,25 +2,29 @@ import {administrationPageAccess} from "@/lib/administration/page-access"
 import {AdministrationUnavailable} from "@/components/administration/administration-unavailable"
 import Link from "next/link"
 import {DateInput} from "@/components/crew/date-input"
+import {eventArtistFormEvent,eventArtistId,eventArtistContextField,eventArtistWorkspacePath} from "@/lib/events/event-artist-workspace"
 import {bookingPerformanceTime} from "@/lib/administration/booking-performance-time"
 import { revalidatePath } from "next/cache"
 import { redirect } from "next/navigation"
 import { requestUiLocale } from "@/lib/server-locale"
 
 const path="/portals/administration/modules/artists"
-async function authorizedDb(){
+async function authorizedDb(adminEvent:string|null){
  const access=await administrationPageAccess("effective")
  if(!access.ok){
   if(access.status===503)throw Error("Administration access temporarily unavailable")
   redirect(access.status===401?"/login/administration":"/portals")
  }
+ if(adminEvent&&!access.user.realIsAdmin&&!access.user.isOwner)throw new Error("Admin event workspace required")
  return access.db
 }
 async function createBooking(form:FormData){
  "use server"
- const db=await authorizedDb()
+ const adminEvent=eventArtistFormEvent(form)
+ const db=await authorizedDb(adminEvent)
  const artist_name=String(form.get("artist_name")??"").trim()
- const event_id=String(form.get("event_id")??"")
+ const event_id=eventArtistId(form.get("event_id"))
+ if(!event_id||adminEvent&&adminEvent!==event_id)throw new Error("Event unavailable")
  const agency_contact_id=String(form.get("agency_contact_id")??"")
  const rider_notes=String(form.get("rider_notes")??"").trim()
  const internal_notes=String(form.get("internal_notes")??"").trim()
@@ -28,9 +32,9 @@ async function createBooking(form:FormData){
  const fee_amount=rawFee===""?null:Number(rawFee)
  const performance=String(form.get("performance_at")??"")
  const performanceDate=bookingPerformanceTime(performance)
- if(!artist_name||artist_name.length>180||!/^[0-9a-f-]{36}$/i.test(event_id)||rider_notes.length>5000||internal_notes.length>5000||agency_contact_id&&!/^[0-9a-f-]{36}$/i.test(agency_contact_id)||fee_amount!==null&&(!Number.isFinite(fee_amount)||fee_amount<0||fee_amount>999999999)||performanceDate===undefined)throw new Error("Invalid booking details")
- const {data:event}=await db.from("events").select("id").eq("id",event_id).maybeSingle()
- if(!event)throw new Error("Event unavailable")
+ if(!artist_name||artist_name.length>180||rider_notes.length>5000||internal_notes.length>5000||agency_contact_id&&!/^[0-9a-f-]{36}$/i.test(agency_contact_id)||fee_amount!==null&&(!Number.isFinite(fee_amount)||fee_amount<0||fee_amount>999999999)||performanceDate===undefined)throw new Error("Invalid booking details")
+ const {data:event,error:eventError}=await db.from("events").select("id").eq("id",event_id).maybeSingle()
+ if(eventError||event?.id!==event_id)throw new Error("Event unavailable")
  if(agency_contact_id){
   const {data:agency}=await db.from("admin_counterparties").select("id").eq("id",agency_contact_id).maybeSingle()
   if(!agency)throw new Error("Agency unavailable")
@@ -44,20 +48,24 @@ async function createBooking(form:FormData){
  if(error||!booking)throw new Error("Booking could not be saved")
  revalidatePath(path)
  revalidatePath("/portals/administration/modules/contracts")
+ if(adminEvent)redirect(eventArtistWorkspacePath(adminEvent,{view:"agreement",bookingId:booking.id}))
  if(form.get("contract_context")==="1")redirect(path+"/"+booking.id+"/agreement")
  redirect(path)
 }
 export const dynamic="force-dynamic"
-export default async function NewArtistBooking({searchParams}:{searchParams?:Promise<{contract?:string;event?:string}>}){
+export default async function NewArtistBooking({params:routeParams,searchParams}:{params?:Promise<{adminArtistEvent?:string}>;searchParams?:Promise<{contract?:string;event?:string}>}){
  const params=await searchParams
- const contractContext=params?.contract==='1'
- const requestedEvent=typeof params?.event==='string'?params.event:null
- const scope=requestedEvent&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(requestedEvent)?requestedEvent:null
+ const route=await routeParams
+ const adminEvent=eventArtistId(route?.adminArtistEvent)
+ const contractContext=!!adminEvent||params?.contract==='1'
+ const requestedEvent=adminEvent??(typeof params?.event==='string'?params.event:null)
+ const scope=eventArtistId(requestedEvent)
  const access=await administrationPageAccess("effective")
  if(!access.ok){
   if(access.status===503)return <AdministrationUnavailable locale={await requestUiLocale()}/>
   redirect(access.status===401?"/login/administration":"/portals")
  }
+ if(adminEvent&&!access.user.realIsAdmin&&!access.user.isOwner)redirect("/events")
  const {db}=access
  const locale=await requestUiLocale()
  const l=({
@@ -80,13 +88,14 @@ export default async function NewArtistBooking({searchParams}:{searchParams?:Pro
  ]):[null,null]
  const temporary=Boolean(events.error||agencies?.error||bookings?.error)
  return <main className="mx-auto w-full max-w-3xl space-y-5 p-4 sm:p-6">
-  <Link href={scope?"/portals/administration/modules/contracts?event="+encodeURIComponent(scope):path} className="text-sm font-semibold text-violet-400">← {l.back}</Link>
+  <Link href={adminEvent?eventArtistWorkspacePath(adminEvent,{view:"list"}):scope?"/portals/administration/modules/contracts?event="+encodeURIComponent(scope):path} className="text-sm font-semibold text-violet-400">← {l.back}</Link>
   <h1 className="text-2xl font-bold">{contractContext?({nl:"Nieuw DJ-contract",fr:"Nouveau contrat DJ",en:"New DJ contract",de:"Neuer DJ-Vertrag"} as const)[locale]:l.title}</h1>
   {contractContext&&<p className="text-sm text-muted-foreground">{({nl:"Leg de boekingsgegevens vast. Daarna opent automatisch het contractconcept voor voorwaarden en goedkeuring.",fr:"Enregistrez la réservation, puis complétez le projet de contrat.",en:"Save the booking details, then complete the agreement draft for approval.",de:"Buchungsdaten speichern, danach den Vertragsentwurf vervollständigen."} as const)[locale]}</p>}
   {temporary?<div role="alert" className="space-y-2 rounded-xl border p-4"><p>{recovery.temporary}</p><a href="" className="font-semibold text-violet-400">{recovery.retry}</a></div>:
-  !events.data?.length?requestedEvent?<div role="status" className="space-y-2 rounded-xl border p-4"><p>{recovery.unavailable}</p><Link href={path+"/new"+(contractContext?"?contract=1":"")} className="font-semibold text-violet-400">{recovery.choose}</Link></div>:<p className="rounded-xl border p-4">{l.empty}</p>:
+  !events.data?.length?requestedEvent?<div role="status" className="space-y-2 rounded-xl border p-4"><p>{recovery.unavailable}</p><Link href={adminEvent?"/events":path+"/new"+(contractContext?"?contract=1":"")} className="font-semibold text-violet-400">{recovery.choose}</Link></div>:<p className="rounded-xl border p-4">{l.empty}</p>:
   <form action={createBooking} className="grid gap-4 rounded-2xl border bg-card p-5 sm:grid-cols-2">
    {contractContext&&<input type="hidden" name="contract_context" value="1"/>}
+   {adminEvent&&<input type="hidden" name={eventArtistContextField} value={adminEvent}/>}
    <label className="text-sm font-semibold">{l.artist}<input required name="artist_name" maxLength={180} className="mt-1 w-full rounded-lg border bg-background p-3"/></label>
    <label className="text-sm font-semibold">{l.event}<select required name="event_id" defaultValue={scope??undefined} className="mt-1 w-full rounded-lg border bg-background p-3">{events.data.map(event=><option key={event.id} value={event.id}>{event.name}</option>)}</select></label>
    <label className="text-sm font-semibold">{l.agency}<select name="agency_contact_id" className="mt-1 w-full rounded-lg border bg-background p-3"><option value="">{l.none}</option>{(agencies?.data??[]).map(agency=><option key={agency.id} value={agency.id}>{agency.name}</option>)}</select></label>

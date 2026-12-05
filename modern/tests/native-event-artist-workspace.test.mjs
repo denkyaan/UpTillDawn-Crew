@@ -1,0 +1,135 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import {encode} from '../../lib/migration/wire.ts'
+import {eventArtistFormEvent,eventArtistId,eventArtistWorkspacePath,eventArtistWorkspaceSelection} from '../../lib/events/event-artist-workspace.ts'
+import {finalAdminDetailsResponse} from '../src/api/native-final-admin-details.ts'
+import {MAIN_ORIGIN} from '../src/api/runtime-scope.ts'
+
+const event='13cfba2c-e2b4-40a8-962a-0c8735f7c3d8', other='44eb1535-2563-4329-b311-2d18aa292edf'
+const booking='4339414c-9d8e-40a8-949a-93c22adb9fec', actor='5d2d7ee4-2747-477b-9ff7-68c68bebc885'
+const create='app/(app)/portals/administration/modules/artists/new/page.tsx#createBooking'
+
+test('artist navigation stays at the exact Admin event and denies invalid explicit routes',()=>{
+ assert.equal(eventArtistId(event.toUpperCase()),event)
+ assert.equal(eventArtistWorkspacePath(event,{view:'agreement',bookingId:booking}),'/events/'+event+'/command?artists=agreement&booking='+booking)
+ assert.deepEqual(eventArtistWorkspaceSelection({artists:'agreement',booking}),{view:'agreement',bookingId:booking})
+ assert.deepEqual(eventArtistWorkspaceSelection({artists:'signing',booking,version:other}),{view:'signing',bookingId:booking,versionId:other})
+ assert.equal(eventArtistWorkspaceSelection(undefined),null)
+ for(const params of [{artists:['list','list']},{artists:'agreement',booking:['same','different']},{artists:'agreement',booking:'https://example.invalid'},{artists:'list',booking},{artists:'new',version:other},{artists:'signing',booking}])
+  assert.equal(eventArtistWorkspaceSelection(params),false)
+ assert.throws(()=>eventArtistWorkspacePath('https://example.invalid',{view:'list'}))
+ const form=new FormData()
+ assert.equal(eventArtistFormEvent(form),null)
+ form.append('admin_artist_event',event);form.append('admin_artist_event',event)
+ assert.throws(()=>eventArtistFormEvent(form))
+})
+
+for(const variant of ['admin','owner','ordinary-office','unsigned-admin','wrong-event','hidden-event','wrong-event-response','duplicate','legacy-office']){
+ test('signed creation in Admin artist workspace: '+variant,async()=>{
+  const scope=variant==='wrong-event'?other:event
+  const role=['ordinary-office','legacy-office','owner'].includes(variant)?'staff':'admin'
+  const is_owner=variant==='owner'
+  const checks=[]
+  const db={
+   auth:{getUser:async()=>({data:{user:{id:actor}},error:null})},
+   rpc:async(name)=>{
+    if(name==='upt_current_session_context')return {data:[{
+     id:actor,approved:true,account_blocked:false,is_owner,role,effective_role:role
+    }],error:null}
+    if(name==='upt_is_admin')return {data:variant!=='unsigned-admin',error:null}
+    assert.equal(name,'upt_my_portal_assignments')
+    return {data:[{portal:'administration',role:'administrative_staff',approved:true,revoked_at:null}],error:null}
+   },
+   from(table){
+    checks.push(table)
+    if(table==='events')return {select:()=>({eq:(name,id)=>({maybeSingle:async()=>{
+     assert.equal(name,'id');assert.equal(id,event)
+     return {data:variant==='hidden-event'?null:{id:variant==='wrong-event-response'?other:event},error:null}
+    }})})}
+    if(table==='admin_artist_bookings')return {insert:row=>({select:()=>({single:async()=>{
+     assert.equal(row.event_id,event);assert.equal(row.status,'enquiry')
+     return {data:{id:booking},error:null}
+    }})})}
+    throw Error('unexpected relation '+table)
+   }
+  }
+  const fd=new FormData()
+  for(const [k,v] of Object.entries({artist_name:'Synthetic',event_id:event.toUpperCase(),contract_context:'1'}))fd.set(k,v)
+  if(variant!=='legacy-office')fd.set('admin_artist_event',scope)
+  if(variant==='duplicate')fd.append('admin_artist_event',scope)
+  const body=new FormData();body.set('_id',create);body.set('_args',JSON.stringify(encode([fd],body)))
+  const reply=await finalAdminDetailsResponse(new Request(MAIN_ORIGIN+'/api/migration/actions',{method:'POST',
+   headers:{Origin:MAIN_ORIGIN,'Sec-Fetch-Site':'same-origin'},body}),db,create)
+  const valid=['admin','owner','legacy-office'].includes(variant)
+  assert.equal(reply.status,valid?200:422)
+  assert.deepEqual(checks,valid?['events','admin_artist_bookings']:['hidden-event','wrong-event-response'].includes(variant)?['events']:[])
+  if(valid)assert.deepEqual(await reply.json(),{redirect:variant==='legacy-office'?'/portals/administration/modules/artists/'+booking+'/agreement':'/events/'+event+'/command?artists=agreement&booking='+booking})
+ })
+}
+
+const {finalAgreementsResponse,finalAgreementsActionIds}=await import('../src/api/native-final-agreements-actions.ts')
+for(const action of finalAgreementsActionIds)test('foreign event never reaches the contract operation: '+action.split('#')[1],async()=>{
+ const reads=[]
+ const db={
+  auth:{getUser:async()=>({data:{user:{id:actor}},error:null})},
+  rpc:async name=>name==='upt_current_session_context'?{data:[{id:actor,approved:true,account_blocked:false,is_owner:false,role:'admin',effective_role:'admin'}],error:null}:{data:true,error:null},
+  from(table){
+   reads.push(table)
+   const predicates=[]
+   const query={select:()=>query,eq:(key,value)=>{predicates.push([key,value]);return query},
+    maybeSingle:async()=>{assert.deepEqual(predicates,[['id',booking],['event_id',other]]);return {data:{id:booking,event_id:event},error:null}}}
+   return query
+  }
+ }
+ const fd=new FormData()
+ for(const [k,v] of Object.entries({id:booking,booking_id:booking,version_id:event,request_id:event,version:'1',recipient_email:'fixture@example.invalid',admin_artist_event:other}))fd.set(k,v)
+ const body=new FormData();body.set('_id',action);body.set('_args',JSON.stringify(encode([fd],body)))
+ const result=await finalAgreementsResponse(new Request(MAIN_ORIGIN+'/api/migration/actions',{method:'POST',
+  headers:{Origin:MAIN_ORIGIN,'Sec-Fetch-Site':'same-origin'},body}),db,action)
+ assert.equal(result.status,422)
+ assert.deepEqual(reads,['admin_artist_bookings'])
+})
+
+for(const [action,formValues,fromExpected,success] of [
+ ['recordCommunication',{id:booking,kind:'email_sent',details:'QA communication noted'},['admin_artist_bookings','admin_artist_booking_communications'],'booking'],
+ ['updateBooking',{id:booking,status:'negotiating',rider_notes:'QA rider'},['admin_artist_bookings','admin_artist_bookings'],'booking'],
+ ['addCounterparty',{name:'QA contact',kind:'supplier',admin_artist_booking:booking},['admin_artist_bookings','admin_counterparties'],'contacts'],
+ ['updateCounterparty',{id:other,name:'QA contact',kind:'supplier',admin_artist_booking:booking,return_q:'QA contact',return_kind:'supplier',return_page:'2'},['admin_artist_bookings','admin_counterparties'],'contacts'],
+])for(const valid of [true,false]){
+ test('Admin event scope for '+action+' ('+(valid?'allowed':'denied')+')',async()=>{
+  const uid=valid?event:other
+  const tables=[]
+  const db={
+   auth:{getUser:async()=>({data:{user:{id:actor}},error:null})},
+   rpc:async name=>name==='upt_current_session_context'?{data:[{id:actor,approved:true,account_blocked:false,is_owner:false,role:'admin',effective_role:'admin'}],error:null}:{data:true,error:null},
+   from(table){
+    tables.push(table)
+    const conditions={}
+    const checked=async()=>{
+     if(table==='admin_artist_bookings'){
+      assert.equal(conditions.id,booking);assert.equal(conditions.event_id,uid)
+      if(!valid)return {data:null,error:null}
+      return {data:{id:booking,event_id:event,status:'enquiry',internal_notes:null,follow_up_at:null},error:null}
+     }
+     assert.equal(table,'admin_counterparties')
+     assert.equal(conditions.id,other)
+     return {data:{id:other},error:null}
+    }
+    const query={select:()=>query,eq:(key,value)=>{conditions[key]=value;return query},
+     is:()=>query,maybeSingle:checked,single:checked,update:()=>query,insert:async()=>({data:null,error:null})}
+    return query
+   }
+  }
+  const route=success==='contacts'?'counterparties':'modules/artists/[id]'
+  const endpoint='app/(app)/portals/administration/'+route+'/page.tsx#'+action
+  const fd=new FormData()
+  for(const [k,v] of Object.entries({...formValues,admin_artist_event:uid}))fd.set(k,v)
+  const body=new FormData();body.set('_id',endpoint);body.set('_args',JSON.stringify(encode([fd],body)))
+  const result=await finalAdminDetailsResponse(new Request(MAIN_ORIGIN+'/api/migration/actions',{method:'POST',
+   headers:{Origin:MAIN_ORIGIN,'Sec-Fetch-Site':'same-origin'},body}),db,endpoint)
+  assert.equal(result.status,valid?200:422)
+  assert.deepEqual(tables,valid?fromExpected:['admin_artist_bookings'])
+  if(valid)assert.deepEqual(await result.json(),{redirect:'/events/'+event+'/command?artists='+success+'&booking='+booking+
+   (action==='updateCounterparty'?'&q=QA+contact&kind=supplier&page=2':'')})
+ })
+}

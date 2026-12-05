@@ -1,7 +1,8 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {readFileSync} from 'node:fs'
-import {eventCommandDestination,eventCommandPath,eventLifecycleDestination} from '../lib/events/event-command-navigation.ts'
+import {eventCommandDestination,eventCommandPath} from '../lib/events/event-command-navigation.ts'
+import {eventLifecycleDestination} from '../lib/events/event-lifecycle-navigation.ts'
 import {eventSteps} from '../lib/events/event-lifecycle-checklist.ts'
 import {pages,routePath,clientSource} from '../modern/tooling/main-source.mjs'
 
@@ -57,4 +58,12 @@ test('Admin checklist register links keep the available Admin surface and exact 
  assert.match(sales,/<SalesReport searchParams=\{searchParams\} view="admin"\/>/)
  const shared=read('components/sales/sales-report.tsx')
  assert.match(shared,/if\(!current.isAdmin\)redirect/)
+})
+
+test('all four artist checklist links preserve the exact event and Admin workspace',()=>{
+ for(const step of ['artistShortlist','artistAvailability','artistOffer','artistContract']){
+  assert.equal(eventLifecycleDestination('crew',step,eventId),'/events/'+eventId+'/command?artists=list')
+  assert.equal(eventLifecycleDestination('crew',step,'https://example.invalid'),null)
+  assert.equal(eventLifecycleDestination('administration',step,eventId),'/portals/administration/modules/contracts?event='+eventId)
+ }
 })

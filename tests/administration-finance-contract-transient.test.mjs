@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import {readFileSync} from 'node:fs'
 import {runInNewContext} from 'node:vm'
 import ts from 'typescript'
+import * as artistWorkspace from '../lib/events/event-artist-workspace.ts'
 
 const root='app/(app)/portals/administration/'
 const uuid='00000000-0000-4000-8000-000000000001'
@@ -21,6 +22,7 @@ function extract(path,grants=transient,role=staff,additionalExport=''){
  }
  const unavailable=()=>null
  const bindings={
+  '@/lib/events/event-artist-workspace':artistWorkspace,
   '@/lib/actions/auth':{getCurrentUser:async()=>role},
   '@/lib/supabase/crew-server':{createClient:async()=>db},
   '@/lib/portal-access-server':{currentPortalAssignments:async()=>grants},

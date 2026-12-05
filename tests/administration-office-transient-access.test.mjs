@@ -1,6 +1,7 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
 import {readFileSync} from 'node:fs'
+import * as artistWorkspace from '../lib/events/event-artist-workspace.ts'
 
 const routeRoot='app/(app)/portals/administration/'
 const read=p=>readFileSync(new URL('../'+p,import.meta.url),'utf8')
@@ -44,6 +45,7 @@ test('Next Office mutations fail closed on temporary access errors without redir
     assert.equal(actualRole,role)
     return access
    }}
+   if(name==='@/lib/events/event-artist-workspace')return artistWorkspace
    if(name==='next/navigation')return {redirect(){assert.fail('transient error navigated away')}}
    return {}
   }})
