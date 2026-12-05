@@ -38,7 +38,10 @@ try{
  create table public.workplace_transitions(id uuid primary key default gen_random_uuid(),work_session_id uuid,user_id uuid,
   from_workplace_id uuid,to_workplace_id uuid,transitioned_at timestamptz,confirmed_at timestamptz);
  create table public.upt_audit_logs(actor_id uuid,action text,entity_type text,entity_id uuid,metadata jsonb);
- create table public.inventory_items(id uuid primary key,event_id uuid,workplace_id uuid,is_active boolean,catalog_item_id uuid,name text,available_quantity integer);
+ create table public.inventory_items(id uuid primary key,event_id uuid,workplace_id uuid,is_active boolean,catalog_item_id uuid,name text,available_quantity integer,total_quantity integer,updated_at timestamptz not null default now());
+ create table public.inventory_movements(id uuid primary key default gen_random_uuid(),item_id uuid not null,event_id uuid not null,
+  workplace_id uuid not null,actor_id uuid not null,movement_type text not null check(movement_type='sold'),
+  quantity integer not null check(quantity>0),notes text);
  grant usage on schema auth,upt_private to authenticated,anon,service_role;
  alter default privileges in schema upt_private grant select,insert,update,delete on tables to service_role;
  alter default privileges in schema upt_private grant execute on functions to service_role;
@@ -60,7 +63,7 @@ try{
  await db.exec(extract(await migration('20260922210724_uptilldawn_operational_security'),
   /CREATE OR REPLACE FUNCTION public\.upt_confirm_workplace_transition[\s\S]+?\$function\$\s*;/))
  for(const name of ['20261204194000_admin_register_catalog','20261204214500_admin_paper_token_tariffs',
-  '20261205185000_dormant_own_register_receipts'])await db.exec(await migration(name))
+  '20261205185000_dormant_own_register_receipts','20261205192000_private_own_register_settlement'])await db.exec(await migration(name))
  const preflight=await readFile(new URL('./production-preflight-readonly.sql',import.meta.url),'utf8')
  const proof=extract(preflight,/SELECT 'own_register_receipt_foundation_is_private'[\s\S]+?(?=\s+UNION ALL)/)
  const measure=()=>single(`with installed_release_migrations as (select version from supabase_migrations.schema_migrations),
@@ -151,4 +154,88 @@ try{
  assert.equal(await single("select count(*)::int value from pg_proc where pronamespace='public'::regnamespace and proname in ('upt_own_register_lock_operator','upt_own_register_receipt_for_operator','upt_paper_bar_checkout')"),0)
  assert.equal(await single('select count(*)::int value from public.inventory_items'),0)
  console.log('Private dormant register storage: exact signed workplace transfers, no app grants, cash/bonnetjes constraints, receipts survive shift end, release preflight rejects exposure.')
+ // Test all three actual candidate-only writer paths using synthetic rows.
+ const lines=x=>JSON.stringify(x)
+ const book=(station,desk,request,received,tiles,revision=null,halves=null)=>single(
+  'select upt_private.settle_own_register_checkout($1,$2,$3,$4,$5,$6,$7::jsonb,$8,$9) value',
+  [station,event,desk,session,request,received,lines(tiles),revision,halves])
+ const verify=assert.rejects
+ const writerPreflight=extract(preflight,/SELECT 'own_register_settlement_remains_private'[\s\S]+?(?=\s+UNION ALL)/)
+ const writerMeasure=()=>single(`with installed_release_migrations as (select version from supabase_migrations.schema_migrations),
+ checks(name,required,value) as (${writerPreflight}) select value from checks`)
+ assert.equal(await writerMeasure(),false)
+ await q("insert into supabase_migrations.schema_migrations values ('20261205192000','private_own_register_settlement')")
+ assert.equal(await writerMeasure(),true)
+ for(const role of ['authenticated','anon','service_role']){
+  await db.exec('set role '+role)
+  await verify(book('tokens',ownTokens,uuid(50),1000,[{amountCents:1000,quantity:1}],1),{code:'42501'})
+  await db.exec('reset role')
+ }
+ await q("update public.profiles set account_blocked=false where id=$1",[staff])
+ await q("update public.work_sessions set ended_at=null,status='active' where id=$1",[session])
+ await q("update public.shifts set response_status='accepted' where id=$1",[barShift])
+ await q('delete from upt_private.own_register_receipts where event_id=$1',[event])
+ // A fixture owner can prepare compatible stock/cash, never through an app account.
+ const cola=uuid(41),shirt=uuid(42),hat=uuid(43),colaTile=uuid(44),shirtTile=uuid(45),hatTile=uuid(46),foreignTile=uuid(47)
+ await q('insert into public.inventory_items(id,event_id,workplace_id,is_active,name,available_quantity,total_quantity) values ($1,$2,$3,true,$4,3,3),($5,$2,$6,true,$7,2,2),($8,$2,$6,true,$9,1,1)',
+  [cola,event,ownBar,'Cola',shirt,ownMerch,'Shirt',hat,'Hat'])
+ await q("insert into upt_private.paper_register_bar_tiles(id,event_id,workplace_id,inventory_item_id,menu,label,voucher_price) values ($1,$2,$3,$4,'softs','Cola',2)",[colaTile,event,ownBar,cola])
+ await q("insert into upt_private.own_register_merch_tiles(id,event_id,workplace_id,inventory_item_id,menu,label,price_cents) values ($1,$2,$3,$4,'t-shirts','Shirt',1238),($5,$2,$3,$6,'accessories','Hat',997)",[shirtTile,event,ownMerch,shirt,hatTile,hat])
+ await q('select public.upt_confirm_workplace_transition($1,$2)',[session,ownTokens])
+ const token=[{amountCents:500,quantity:2}],refId=uuid(50)
+ await verify(book('tokens',ownTokens,refId,1000,token,2),{code:'40001',message:'own_register_tariff_changed'})
+ await verify(book('tokens',ownTokens,refId,1200,[{amountCents:300,quantity:4}],1),{code:'22023',message:'own_register_unknown_amount'})
+ assert.equal(await single('select paper_issued value from upt_private.paper_register_events where event_id=$1',[event]),0)
+ const issued=await book('tokens',ownTokens,refId,1000,token,1)
+ assert.equal(issued.issuedVouchers,5)
+ assert.equal(issued.tariffRevision,1);assert.equal(issued.vouchersPerStrip,5)
+ assert.equal(issued.strips,1);assert.equal(issued.looseVouchers,0)
+ assert.equal(issued.cashCents,1000)
+ assert.deepEqual(await book('tokens',ownTokens,refId,1000,token,1),issued)
+ await verify(book('tokens',ownTokens,refId,1000,[{amountCents:1000,quantity:1}],1),{code:'22023',message:'own_register_conflicting_request'})
+ assert.equal(await single('select paper_issued value from upt_private.paper_register_events where event_id=$1',[event]),5)
+ await q('select public.upt_confirm_workplace_transition($1,$2)',[session,ownBar])
+ const bar=[{tileId:colaTile,quantity:2}]
+ await verify(book('tokens',ownTokens,uuid(51),1000,token,1),{code:'42501'})
+ await verify(book('bar',ownBar,refId,7,bar,null,1),{code:'22023',message:'own_register_tender_mismatch'})
+ assert.equal(await single('select available_quantity value from public.inventory_items where id=$1',[cola]),3)
+ assert.equal(await single('select count(*)::int value from public.inventory_movements'),0)
+ const drank=await book('bar',ownBar,refId,8,bar,null,2)
+ assert.equal(drank.redeemedHalfUnits,8)
+ assert.equal(drank.cashCents,0)
+ assert.deepEqual(await book('bar',ownBar,refId,8,bar,null,2),drank)
+ assert.equal((await lookup('bar',ownBar,session,refId)).receiptId,drank.receiptId)
+ await verify(book('bar',ownBar,uuid(51),4,[{tileId:colaTile,quantity:1}],null,0),{code:'22023',message:'own_register_vouchers_unavailable'})
+ await q('select public.upt_confirm_workplace_transition($1,$2)',[session,ownMerch])
+ const sold=[{tileId:shirtTile,quantity:1},{tileId:hatTile,quantity:1}]
+ const bounds=()=>single('select jsonb_agg(available_quantity order by id) value from public.inventory_items')
+ assert.deepEqual(await bounds(),[1,2,1])
+ await verify(book('merch',ownMerch,refId,2235,[sold[0],{tileId:foreignTile,quantity:1}]),{code:'22023',message:'own_register_unknown_product'})
+ await verify(book('merch',ownMerch,refId,2000,sold),{code:'22023',message:'own_register_tender_mismatch'})
+ assert.deepEqual(await bounds(),[1,2,1],'rejected late totals roll back ALL inventory movement')
+ const soldReceipt=await book('merch',ownMerch,refId,2235,sold)
+ assert.equal(soldReceipt.originalCents,2235)
+ assert.deepEqual(await book('merch',ownMerch,refId,2235,[...sold].reverse()),soldReceipt)
+ assert.deepEqual(await bounds(),[1,1,0])
+ await verify(book('merch',ownMerch,uuid(51),1240,[{tileId:hatTile,quantity:1}]),{code:'22023',message:'own_register_stock_unavailable'})
+ const rounded=await book('merch',ownMerch,uuid(52),1240,[{tileId:shirtTile,quantity:1}])
+ assert.equal(rounded.originalCents,1238);assert.equal(rounded.cashCents,1240)
+ assert.deepEqual(await single('select operation_lines value from upt_private.own_register_receipts where id=$1',[rounded.receiptId]),
+  [{tileId:shirtTile,label:'Shirt',quantity:1,unitCents:1238}])
+ assert.equal(await single('select count(*)::int value from public.inventory_movements where notes=$1',['Eigen kassa · '+rounded.receiptId]),1)
+ assert.deepEqual(rounded.lines,[{tileId:shirtTile,label:'Shirt',quantity:1,unitCents:1238}])
+ await q("update upt_private.own_register_merch_tiles set label='Nieuwe naam',price_cents=1455 where id=$1",[shirtTile])
+ assert.deepEqual(await lookup('merch',ownMerch,session,uuid(52)),rounded)
+
+
+ assert.equal(await single('select count(*)::int value from public.inventory_movements'),4)
+ await verify(book('merch',ownMerch,uuid(52),1240,[{tileId:shirtTile,quantity:2}]),{code:'22023',message:'own_register_conflicting_request'})
+ const report=await single(`select jsonb_build_object('orders',count(*),'cash',sum(cash_cents),'whole',sum(issued_vouchers),
+  'halfSpent',sum(redeemed_half_units)) value from upt_private.own_register_receipts where event_id=$1`,[event])
+ assert.deepEqual(report,{orders:4,cash:4475,whole:5,halfSpent:8})
+ await q("update public.work_sessions set status='completed',ended_at=now() where id=$1",[session])
+ assert.deepEqual(await lookup('merch',ownMerch,session,uuid(52)),rounded)
+ await verify(book('merch',ownMerch,uuid(52),1240,[{tileId:shirtTile,quantity:1}]),{code:'42501'})
+ console.log('Private dormant register settlement: all three stations use stored prices, atomic stock and receipt, strict cash rounding, and recoverable original shift without replay.')
+
 }finally{await db.close()}
