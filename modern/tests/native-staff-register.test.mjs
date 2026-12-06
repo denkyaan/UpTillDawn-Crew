@@ -1,0 +1,73 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import {testEnvironment,withSignedStaffWorker} from './staff-register-http-fixture.mjs'
+
+const id=n=>'10000000-0000-4000-8000-'+String(n).padStart(12,'0')
+const staff={id:id(42),role:'staff',effective_role:'staff',is_owner:false,approved:true,account_blocked:false}
+const scope={station:'tokens',eventId:id(1),workplaceId:id(2),workSessionId:id(3)}
+const ref={...scope,requestId:id(4)}
+const receipt={...ref,receiptId:id(5),tariffRevision:1,lines:[{amountCents:500,quantity:2}],originalCents:1000,cashCents:1000,
+ issuedVouchers:5,vouchersPerStrip:5,strips:1,looseVouchers:0,redeemedHalfUnits:0}
+const order={...ref,tariffRevision:1,receivedCents:1000,tiles:[{amountCents:500,quantity:2}]}
+
+test('the real native cashier route is closed before session lookup by default and outside its exact configured runtime',async()=>{
+ await withSignedStaffWorker({actor:staff.id,lookupIdentity:()=>[staff],replayRpc:()=>scope},async ({call,calls})=>{
+  for(const {env,origin,status} of [
+   {env:{...testEnvironment,UPT_STAFF_REGISTER_HTTP_ENABLED:undefined},status:404},
+   {env:{...testEnvironment,UPT_STAFF_REGISTER_RUNTIME:undefined},status:404},
+   {env:{...testEnvironment,UPT_STAFF_REGISTER_RUNTIME:'production'},status:404},
+   {env:{...testEnvironment,UPT_MIGRATION_ALLOW_WRITES:'false'},status:404},
+   {env:{...testEnvironment,UPT_MIGRATION_RUNTIME_TARGET:'main-qa'},origin:'https://uptilldawn-modern-main.uptilldawn.workers.dev',status:404},
+   {env:testEnvironment,origin:'https://www.example.invalid',status:503},
+  ]){
+   const response=await call('active-register',{env,origin})
+   assert.equal(response.status,status)
+   assert.equal(response.headers.get('cache-control'),'private, no-store')
+  }
+  assert.deepEqual(calls,[])
+ })
+})
+
+test('normal staff cookie authority cannot be substituted with role flags or elevated previews',async()=>{
+ let identity=null
+ await withSignedStaffWorker({actor:staff.id,lookupIdentity:()=>identity?[identity]:[],replayRpc:()=>scope},async ({call,calls})=>{
+  const noSession=await call('active-register',{cookies:'role=staff',extra:{Authorization:'Bearer fixture'}})
+  assert.equal(noSession.status,401)
+  assert.deepEqual(calls,[])
+  const crossOrigin=await call('checkout',{body:order,extra:{Origin:'https://other.invalid'}})
+  assert.equal(crossOrigin.status,403)
+  assert.deepEqual(calls,[])
+  for(const fields of [null,{role:'admin'},{role:'responsible_lead'},{is_owner:true},{approved:false},{account_blocked:true},{effective_role:'admin'}]){
+   identity=fields?{...staff,...fields}:null
+   assert.equal((await call('active-register')).status,401)
+  }
+  assert.deepEqual(calls,Array(7).fill('/rest/v1/rpc/upt_current_session_context'))
+ })
+})
+
+test('the real native route dispatches only once, recovers exact receipt with the same signed employee, and does not widen scope',async()=>{
+ const commands=[]
+ let saved=null
+ await withSignedStaffWorker({actor:staff.id,lookupIdentity:()=>[staff],replayRpc:args=>{
+  commands.push(args)
+  if(args.p_command==='discover')return scope
+  if(args.p_command==='checkout'){saved=receipt;throw new TypeError('lost commit response')}
+  if(args.p_command==='catalogue')throw Error('wrong work assignment')
+  if(args.p_command==='receipt')return {receipt:saved,closure:null}
+  throw Error('unexpected command')
+ }},async ({call,calls})=>{
+  assert.deepEqual(await (await call('active-register')).json(),scope)
+  const mismatch=await call('catalogue?'+new URLSearchParams({...scope,workplaceId:id(99)}))
+  assert.equal(mismatch.status,503)
+  const forged=await call('checkout',{body:{...order,actorId:id(97)}})
+  assert.equal(forged.status,400)
+  const response=await call('checkout',{body:order})
+  assert.equal(response.status,503)
+  assert.deepEqual(await response.json(),{status:'unavailable'})
+  assert.deepEqual(await (await call('receipt?'+new URLSearchParams(ref))).json(),{status:'found',receipt})
+  assert.deepEqual(commands.map(x=>x.p_command),['discover','catalogue','checkout','receipt'])
+  assert.deepEqual(commands[2],{p_command:'checkout',p_station:'tokens',p_event:scope.eventId,p_workplace:scope.workplaceId,
+   p_session:scope.workSessionId,p_request:ref.requestId,p_received:1000,p_tiles:order.tiles,p_tariff:1})
+  assert.equal(calls.filter(x=>x.endsWith('/upt_own_register_staff_transport')).length,4)
+ })
+})

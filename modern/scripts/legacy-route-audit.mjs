@@ -68,6 +68,7 @@ const inherited=original.flatMap(item=>item.methods.map(method=>{
  if(m){
   delivery="native"
   if(m.path==="/api/geocode/autocomplete")delivery="native-provider-config"
+  if(m.path==="/api/crew/register/:command")delivery="native-staff-register-config"
   if(m.path.startsWith("/api/auth/")||m.path==="/auth/callback")delivery="native-auth-config"
  }
  if(item.pattern==="/api/test-auth-session")delivery="intentionally-denied"
@@ -75,7 +76,7 @@ const inherited=original.flatMap(item=>item.methods.map(method=>{
 }))
 const pending=inherited.filter(x=>x.delivery!=="native"&&x.delivery!=="intentionally-denied")
 const migrated=inherited.filter(x=>x.delivery==="native")
-const configDependent=pending.filter(x=>x.delivery==="native-provider-config"||x.delivery==="native-auth-config")
+const configDependent=pending.filter(x=>x.delivery==="native-provider-config"||x.delivery==="native-auth-config"||x.delivery==="native-staff-register-config")
 const httpFallback=pending.filter(x=>x.delivery==="legacy-proxy")
 if(workerText.includes("forwardMainSource(")||workerText.includes("forwardMainAuth("))
  throw Error("Legacy HTTP forwarding remains reachable from the Worker")

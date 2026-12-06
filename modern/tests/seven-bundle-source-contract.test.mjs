@@ -38,8 +38,8 @@ function pattern(file){
 }
 const apiFiles=filesBelow('app').filter(file=>/\/route\.tsx?$/.test(file)).sort()
 const pageFiles=filesBelow('app').filter(file=>/\/page\.tsx?$/.test(file))
-test('all 64 original API routes and exact HTTP methods remain exposed only through the committed allowlist',()=>{
- assert.equal(apiFiles.length,64,'Source API inventory changed: review every new/removed original endpoint')
+test('all 65 original API routes and exact HTTP methods remain exposed only through the committed allowlist',()=>{
+ assert.equal(apiFiles.length,65,'Source API inventory changed: review every new/removed original endpoint')
  assert.equal(originalMainRoutes.length,apiFiles.length,
   'The lightweight Worker cannot silently omit or add original Main API routes')
  const seen=new Set()

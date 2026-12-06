@@ -26,7 +26,7 @@ function signed(request){return new Request(request.url,{method:request.method,
 const dbNone={from:()=>{throw Error("No DB access before bounded validation")},
  rpc:async()=>{throw Error("No RPC access before bounded validation")}}
 test("64 original API route/method contracts tracked and explicit legacy routes cannot be misreported as finished",()=>{
- assert.equal(report.originalSourceRoutes,64)
+ assert.equal(report.originalSourceRoutes,65)
  assert.equal(report.allOriginalPairsAccountedFor,true)
  assert.ok(report.originalMethodPairs>=64)
  assert.ok(report.nativeMethodPairs>=25)

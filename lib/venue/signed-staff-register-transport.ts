@@ -15,7 +15,7 @@ type StaffRegisterCommand=
  | (Reference & {p_command:'receipt'})
  | (Reference & {p_command:'close';p_tender_clear:true})
  | (Reference & {p_command:'checkout';p_received:number;p_tiles:unknown;p_tariff?:number;p_half_pieces?:number})
-type RegisterRpc=(name:typeof STAFF_REGISTER_RPC,args:StaffRegisterCommand)=>
+export type StaffRegisterRpc=(name:typeof STAFF_REGISTER_RPC,args:StaffRegisterCommand)=>
  PromiseLike<{data:unknown;error:unknown}>
 
 const record=(value:unknown):value is Record<string,unknown>=>!!value&&typeof value==='object'&&!Array.isArray(value)
@@ -36,7 +36,7 @@ export function staffRegisterCloseResult(value:unknown){
 /** For the caller's signed employee client only. The SQL migration grants no
  * execute permission and the switch remains off. Responses need the separately
  * validated HTTP boundary. Errors must not become confirmed missing receipts. */
-export function signedStaffRegisterTransport(rpc:RegisterRpc):StaffRegisterBackend{
+export function signedStaffRegisterTransport(rpc:StaffRegisterRpc):StaffRegisterBackend{
  const dispatch=async(args:StaffRegisterCommand)=>{
   const reply=await rpc(STAFF_REGISTER_RPC,args)
   if(!reply||reply.error!==null||!Object.hasOwn(reply,'data'))throw new Error('Staff register unavailable')

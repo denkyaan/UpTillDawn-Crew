@@ -215,6 +215,13 @@ export const originalMainRoutes=[
   ]
  },
  {
+  "pattern": "/api/crew/register/[^/]+",
+  "methods": [
+   "GET",
+   "POST"
+  ]
+ },
+ {
   "pattern": "/api/diagnostics/cloudmersive-ocr",
   "methods": [
    "POST"

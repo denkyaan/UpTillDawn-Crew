@@ -99,17 +99,19 @@ test("Geoapify rejects oversized streamed, malformed and invalid UTF8 responses 
   }
  }finally{globalThis.fetch=original}
 })
-test("all original HTTP routes are native or explicitly denied; five private config dependencies still block independent cutover",()=>{
+test("all original HTTP routes are native or explicitly denied; seven private config dependencies still block independent cutover",()=>{
  assert.deepEqual([...report.pending].sort(),[
   "GET /api/geocode/autocomplete [native-provider-config]",
+  "GET /api/crew/register/[^/]+ [native-staff-register-config]",
+  "POST /api/crew/register/[^/]+ [native-staff-register-config]",
   "GET /auth/callback [native-auth-config]",
   "POST /api/auth/account-action [native-auth-config]",
   "POST /api/auth/admin-login [native-auth-config]",
   "POST /api/auth/portal-login [native-auth-config]"
  ].sort())
- assert.equal(report.nativeHttpMethodPairs,83)
+ assert.equal(report.nativeHttpMethodPairs,85)
  assert.equal(report.legacyHttpMethodPairs,0)
- assert.equal(report.configurationDependentMethodPairs,5)
+ assert.equal(report.configurationDependentMethodPairs,7)
  assert.equal(report.allOriginalPairsAccountedFor,true)
  assert.equal(report.fullCutoverAllowed,false)
 })

@@ -300,6 +300,42 @@ try{
  await q("update public.profiles set role='admin' where id=$1",[staff])
  await verify(asSignedTransport('authenticated',{p_command:'discover'}),{code:'42501',message:'own_register_transport_unavailable'})
  await q("update public.profiles set role='staff' where id=$1",[staff])
+ // Optional end-to-end Worker HTTP proof. Only this fixture binds the
+ // verified synthetic Supabase request to the disposable signed transaction.
+ const httpFixture=process.env.UPT_DISPOSABLE_STAFF_SIGNED_HTTP==='1'?
+  await import('../modern/tests/staff-register-http-fixture.mjs'):null
+ async function throughNativeHttp(station,desk,requestId,body){
+  if(!httpFixture)return book(station,desk,requestId,
+   station==='bar'?body.receivedHalfUnits:body.receivedCents,body.tiles,body.tariffRevision??null,body.receivedHalfPieces??null)
+  let original=null,checkoutCalls=0
+  const scope=scopeFor(station,desk)
+  const ref={...scope,requestId}
+  await httpFixture.withSignedStaffWorker({actor:staff,
+   lookupIdentity:()=>[{id:staff,role:'staff',effective_role:'staff',approved:true,account_blocked:false,is_owner:false}],
+   replayRpc:async args=>{
+    const result=await asSignedTransport('authenticated',args)
+    if(args.p_command==='checkout'){checkoutCalls++;original=result;throw new TypeError('SQL committed; response lost')}
+    return result
+   },
+  },async({call})=>{
+   assert.deepEqual(await (await call('active-register')).json(),scope)
+   const scoped=await call('catalogue?'+new URLSearchParams(scope))
+   assert.equal(scoped.status,200)
+   assert.ok(readOperatorCatalogue(scope,await scoped.json()))
+   const denied=await call('catalogue?'+new URLSearchParams({...scope,workplaceId:otherDesk}))
+   assert.equal(denied.status,503)
+   const lost=await call('checkout',{body:{...ref,...body}})
+   assert.equal(lost.status,503)
+   assert.deepEqual(await lost.json(),{status:'unavailable'})
+   assert.ok(original?.receiptId)
+   const recovered=await call('receipt?'+new URLSearchParams(ref))
+   assert.equal(recovered.status,200)
+   assert.deepEqual(await recovered.json(),{status:'found',receipt:original})
+   assert.equal(checkoutCalls,1)
+  })
+  console.log('Staff register native HTTP → signed PostgreSQL, exact checkout and receipt: '+station)
+  return original
+ }
  const liveScope={p_station:'tokens',p_event:event,p_workplace:ownTokens,p_session:session}
  assert.deepEqual(await signedTransportBackend.discover(),scopeFor('tokens',ownTokens))
  await verify(asSignedTransport('authenticated',{p_command:'discover',...liveScope}),
@@ -352,7 +388,7 @@ try{
  await verify(book('tokens',ownTokens,refId,1000,token,2),{code:'40001',message:'own_register_tariff_changed'})
  await verify(book('tokens',ownTokens,refId,1200,[{amountCents:300,quantity:4}],1),{code:'22023',message:'own_register_unknown_amount'})
  assert.equal(await single('select paper_issued value from upt_private.paper_register_events where event_id=$1',[event]),0)
- const issued=await book('tokens',ownTokens,refId,1000,token,1)
+ const issued=await throughNativeHttp('tokens',ownTokens,refId,{receivedCents:1000,tiles:token,tariffRevision:1})
  assert.equal(issued.issuedVouchers,5)
  assert.equal(issued.tariffRevision,1);assert.equal(issued.vouchersPerStrip,5)
  assert.equal(issued.strips,1);assert.equal(issued.looseVouchers,0)
@@ -478,7 +514,7 @@ try{
     'movements',(select count(*) from public.inventory_movements)) value`,[cola]),
   })
  }
- const drank=await book('bar',ownBar,refId,8,bar,null,2)
+ const drank=await throughNativeHttp('bar',ownBar,refId,{receivedHalfUnits:8,receivedHalfPieces:2,tiles:bar})
  assert.equal(drank.redeemedHalfUnits,8)
  assert.equal(drank.receivedHalfPieces,2)
  assert.equal(drank.cashCents,0)
@@ -536,7 +572,7 @@ try{
  assert.deepEqual((await catalogue('merch',ownMerch)).tiles.map(tile=>tile.available),[1,0])
  console.log('Private operator catalogue: Tokens → Drank → Merch reuses the actual shift scope, prices and fresh stock; no app grants or side effects.')
  await verify(book('merch',ownMerch,uuid(51),1240,[{tileId:hatTile,quantity:1}]),{code:'22023',message:'own_register_stock_unavailable'})
- const rounded=await book('merch',ownMerch,uuid(52),1240,[{tileId:shirtTile,quantity:1}])
+ const rounded=await throughNativeHttp('merch',ownMerch,uuid(52),{receivedCents:1240,tiles:[{tileId:shirtTile,quantity:1}]})
  assert.equal(rounded.originalCents,1238);assert.equal(rounded.cashCents,1240)
  assert.deepEqual(await single('select operation_lines value from upt_private.own_register_receipts where id=$1',[rounded.receiptId]),
   [{tileId:shirtTile,label:'Shirt',quantity:1,unitCents:1238}])

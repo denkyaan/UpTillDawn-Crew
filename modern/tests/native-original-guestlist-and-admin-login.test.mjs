@@ -21,8 +21,8 @@ function db(approved=true,admin=true){
   throw Error("unexpected SQL "+name)
  }}
 }
-test("source guestlist route is truly native and retains all 64 source API routes",()=>{
- assert.equal(report.originalSourceRoutes,64)
+test("source guestlist route is truly native and retains all 65 source API routes",()=>{
+ assert.equal(report.originalSourceRoutes,65)
  assert.ok(!report.pending.some(x=>x.includes("guestlist/import")))
  assert.equal(report.allOriginalPairsAccountedFor,true)
  assert.equal(report.fullCutoverAllowed,false)
