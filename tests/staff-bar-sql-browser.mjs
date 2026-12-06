@@ -320,16 +320,29 @@ export async function exerciseStaffRegisterBrowser({actorId,scope,privateBackend
      assert.deepEqual(await inspect(),before)
      calls=[]
     }
-    const firstReads=appRoot?['discover','discover']:['discover','discover','discover']
-    failDiscovery=!ordinary
+    const firstReads=appRoot&&!ordinary?['discover','discover']:['discover','discover','discover']
+    failDiscovery=true
     const readsBefore=nextReads.length
     await open(pageUrl)
     if(ordinary){
+     const discoveryError=page.locator('[data-staff-app-register-discovery-error]')
+     await discoveryError.getByRole('status').waitFor()
+     assert.equal(await register().count(),0)
+     assert.deepEqual(calls,['discover'],'initial discovery failure exposes no checkout or automatic retry')
+     const retryText={nl:'Proefkassa opnieuw controleren',en:'Check test register again',fr:'Revérifier la caisse de test',de:'Testkasse erneut prüfen'}[locale]
+     await activate(discoveryError.getByRole('button',{name:retryText,exact:true}))
      await register().waitFor()
+     assert.equal(await discoveryError.count(),0)
+     assert.deepEqual(calls,['discover','discover'],'only a read is retried in the same context')
+     assert.deepEqual(await inspect(),before)
      assert.equal(await button(checkout).count(),0,'register actions stay closed until the tab is opened')
      const notice=page.locator('[data-staff-rehearsal-notice]')
      await notice.waitFor()
      assert.match(await notice.textContent(),{nl:/Proefkassa.*geen echt geld/,en:/test register.*real money/,fr:/Caisse de test.*argent réel/,de:/Testkasse.*echtes Geld/}[locale])
+     if(process.env.UPT_DISPOSABLE_STAFF_DISCOVERY_ONLY==='1'){
+      console.log('Staff '+station+' signed Workplaces: manual initial retry, confirmed tab, no checkout',locale,mobile?'mobile':'desktop')
+      continue
+     }
      failSummary=locale==='nl'&&!mobile
      await activate(button(ordinaryName))
      if(locale==='nl'&&!mobile){
