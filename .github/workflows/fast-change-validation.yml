@@ -675,6 +675,12 @@ jobs:
           PARITY_DESTROY: ${{ steps.parity_destroy.outcome }}
           COMPLETE_MAIN_BUNDLE: ${{ (github.head_ref == 'migration/phase-2-3-main-cutover-complete' || (github.head_ref == 'migration/phase-2-3-writable-main-readiness' || github.head_ref == 'migration/phase-2-3-post-cutover-main-audit' || ((github.head_ref == 'automation/main-cross-portal' || (github.event.pull_request.number == 580 && github.head_ref == 'automation/production-release-guard')) || github.head_ref == 'automation/production-no-live-provider-probe'))) && '1' || '0' }}
         run: node modern/tests/main-parity-bundle-report.mjs
+      - name: Record compact exact-commit evidence for retention before Cleanup
+        if: ${{ success() && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.number == 580 && github.head_ref == 'automation/production-release-guard' }}
+        run: |
+          set -euo pipefail
+          evidence=test-results/phase-two-three-local-native
+          node modern/tests/isolated-release-receipt.mjs "$evidence" "$evidence/isolated-release-receipt.json"
       - name: Upload local native action evidence
         if: ${{ always() && steps.isolate_db_start.outcome == 'success' && steps.local_native.outcome != 'skipped' && steps.local_native.outcome != '' }}
         uses: actions/upload-artifact@v4
