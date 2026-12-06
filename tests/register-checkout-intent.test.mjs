@@ -114,3 +114,26 @@ test('unavailable storage, missing browser lock and cross-tab attempts yield no 
  assert.equal((await other.submit(order.tokens,true)).status,'pending')
  assert.equal(posts,0)
 })
+
+test('Bar recovery shows only the exact persisted, fully reconcilable order details',async()=>{
+ const state=fake()
+ const line={tileId:id(8),label:'Cola',quantity:1,unitHalfUnits:4}
+ let envelope={...receipt('bar'),redeemedHalfUnits:4,lines:[line]}
+ const transport={checkout:no,receipt:async()=>({status:'found',receipt:envelope})}
+ const register=handoff(state,scope('bar'),transport)
+ assert.equal((await register.submit(order.bar,true)).status,'unverified')
+ let recovered=await register.recover()
+ assert.deepEqual(recovered.receipt.barSummary,{receivedHalfUnits:4,lines:[line]})
+ for(const detail of [
+  {redeemedHalfUnits:3,lines:[line]},
+  {redeemedHalfUnits:4,lines:[{...line,label:''}]},
+  {redeemedHalfUnits:8,lines:[line,line]},
+  {redeemedHalfUnits:4,lines:[{...line,inventoryId:id(80)}]},
+ ]){
+  envelope={...receipt('bar'),...detail}
+  recovered=await register.recover()
+  assert.equal(recovered.receipt.receiptId,id(5),'valid reference stays recoverable')
+  assert.equal(recovered.receipt.barSummary,undefined,'bad totals never appear on the slip')
+ }
+ assert.equal(await register.dismiss(id(5)),true)
+})

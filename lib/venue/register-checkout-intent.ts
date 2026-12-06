@@ -13,12 +13,14 @@ export type RegisterOrder=
  |{station:'bar';receivedHalfUnits:number;receivedHalfPieces:number;tiles:ProductLine[]}
  |{station:'merch';receivedCents:number;tiles:ProductLine[]}
 export type CheckoutIntent=CheckoutReference&RegisterOrder
-export type RegisterReceipt=CheckoutReference&{receiptId:string}
+export type RegisterReceipt=CheckoutReference&{receiptId:string;barSummary?:{
+ receivedHalfUnits:number;lines:{tileId:string;label:string;quantity:number;unitHalfUnits:number}[]
+}}
 export type RegisterCheckoutResult=
  |{status:'confirmed';receipt:RegisterReceipt}
  |{status:'empty'|'busy'|'unavailable'|'unverified'|'pending'|'bad_input'}
 type Reply={status:'found';receipt:unknown}|{status:'absent'|'unavailable'}
-type Transport={
+export type RegisterCheckoutTransport={
  checkout:(intent:CheckoutIntent,signal:AbortSignal)=>Promise<Reply>;
  receipt:(ref:CheckoutReference,signal:AbortSignal)=>Promise<Reply>;
 }
@@ -35,6 +37,19 @@ const keys=(value:Record<string,unknown>,known:readonly string[])=>Object.keys(v
 function identity(value:unknown):CheckoutReference|null{
  if(!row(value)||!station(value.station)||!uuid(value.eventId)||!uuid(value.workplaceId)||!uuid(value.workSessionId)||!uuid(value.requestId))return null
  return {station:value.station,eventId:value.eventId,workplaceId:value.workplaceId,workSessionId:value.workSessionId,requestId:value.requestId}
+}
+function barReceiptSummary(value:Record<string,unknown>):RegisterReceipt['barSummary']{
+ if(!whole(value.redeemedHalfUnits,1,200_000)||!Array.isArray(value.lines)||value.lines.length<1||value.lines.length>100)return
+ const lines:NonNullable<RegisterReceipt['barSummary']>['lines']=[]
+ for(const item of value.lines){
+  if(!row(item)||!keys(item,['tileId','label','quantity','unitHalfUnits'])||!uuid(item.tileId)||
+   typeof item.label!=='string'||!item.label.trim()||item.label.length>160||
+   !whole(item.quantity,1,1000)||!whole(item.unitHalfUnits,1,19_998))return
+  lines.push({tileId:item.tileId,label:item.label,quantity:item.quantity,unitHalfUnits:item.unitHalfUnits})
+ }
+ if(new Set(lines.map(line=>line.tileId)).size!==lines.length||
+  lines.reduce((total,line)=>total+line.quantity*line.unitHalfUnits,0)!==value.redeemedHalfUnits)return
+ return {receivedHalfUnits:value.redeemedHalfUnits,lines}
 }
 const sameDesk=(a:CheckoutScope,b:CheckoutScope)=>a.station===b.station&&a.eventId===b.eventId&&a.workplaceId===b.workplaceId
 const sameOrder=(a:CheckoutReference,b:CheckoutReference)=>sameDesk(a,b)&&a.workSessionId===b.workSessionId&&a.requestId===b.requestId
@@ -85,7 +100,7 @@ export function prepareRegisterCheckout(scope:CheckoutScope,requestId:string,inp
 /** For manual handoffs only: never silently resubmit after an unknown outcome.
  * Store only the reference, not the tender, product choice, or customer data. */
 export function createRegisterCheckoutHandoff({actorId,scope,storage,locks,transport,randomId=()=>crypto.randomUUID(),timeout=8_000}:{
- actorId:string;scope:CheckoutScope;storage:RegisterStorage;locks?:RegisterLocks;transport:Transport;randomId?:()=>string;timeout?:number;
+ actorId:string;scope:CheckoutScope;storage:RegisterStorage;locks?:RegisterLocks;transport:RegisterCheckoutTransport;randomId?:()=>string;timeout?:number;
 }){
  const context={...scope}
  const key=registerPendingKey(actorId,context)
@@ -124,7 +139,8 @@ export function createRegisterCheckoutHandoff({actorId,scope,storage,locks,trans
   if(reply?.status!=='found'||!row(reply.receipt)||!uuid(reply.receipt.receiptId))return passive('unverified')
   const actual=identity(reply.receipt)
   if(!actual||!sameOrder(actual,pending.reference)||(pending.receiptId&&reply.receipt.receiptId!==pending.receiptId))return passive('unverified')
-  const receipt={...actual,receiptId:reply.receipt.receiptId}
+  const barSummary=actual.station==='bar'?barReceiptSummary(reply.receipt):undefined
+  const receipt={...actual,receiptId:reply.receipt.receiptId,...(barSummary?{barSummary}:{})}
   try{persist({...pending,receiptId:receipt.receiptId})}catch{/* Keep the original write-ahead reference. */}
   return {status:'confirmed',receipt}
  }

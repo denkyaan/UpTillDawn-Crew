@@ -256,6 +256,38 @@ try{
  await verify(book('bar',ownBar,refId,7,bar,null,1),{code:'22023',message:'own_register_tender_mismatch'})
  assert.equal(await single('select available_quantity value from public.inventory_items where id=$1',[cola]),3)
  assert.equal(await single('select count(*)::int value from public.inventory_movements'),0)
+ if(process.env.UPT_DISPOSABLE_STAFF_BAR_BROWSER==='1'){
+  const {exerciseStaffBarBrowser}=await import('../tests/staff-bar-sql-browser.mjs')
+  await exerciseStaffBarBrowser({actorId:staff,scope:{station:'bar',eventId:event,workplaceId:ownBar,workSessionId:session},
+   catalogue:()=>catalogue('bar',ownBar),
+   book:intent=>book('bar',ownBar,intent.requestId,intent.receivedHalfUnits,intent.tiles,null,intent.receivedHalfPieces),
+   lookup:(workSession,request)=>lookup('bar',ownBar,workSession,request),
+   resetCase:async receipt=>{
+    // This fixture owns the disposable database. Delete only the exact
+    // synthetic movement and receipt proved by the browser; never use this
+    // as a live return, stock correction or refund.
+    await db.exec('begin')
+    try{
+     const reference=[receipt.receiptId,receipt.requestId,event,ownBar,session,staff]
+     const row=await single(`delete from upt_private.own_register_receipts
+      where id=$1 and request_id=$2 and event_id=$3 and workplace_id=$4 and work_session_id=$5 and operator_id=$6
+      and station='bar' and cash_cents=0 and redeemed_half_units=4 returning id value`,reference)
+     assert.equal(row,receipt.receiptId)
+     const movement=await single(`delete from public.inventory_movements where notes=$1 and item_id=$2 and event_id=$3
+      and workplace_id=$4 and actor_id=$5 and movement_type='sold' and quantity=1 returning id value`,
+      ['Eigen kassa · '+receipt.receiptId,cola,event,ownBar,staff])
+     assert.ok(movement)
+     assert.equal(await single(`update public.inventory_items set available_quantity=3,total_quantity=3
+      where id=$1 and event_id=$2 and workplace_id=$3 and available_quantity=2 and total_quantity=2 returning id value`,[cola,event,ownBar]),cola)
+     await db.exec('commit')
+    }catch(error){await db.exec('rollback');throw error}
+   },
+   inspect:()=>single(`select jsonb_build_object(
+    'stock',(select available_quantity from public.inventory_items where id=$1),
+    'receipts',(select count(*) from upt_private.own_register_receipts),
+    'movements',(select count(*) from public.inventory_movements)) value`,[cola]),
+  })
+ }
  const drank=await book('bar',ownBar,refId,8,bar,null,2)
  assert.equal(drank.redeemedHalfUnits,8)
  assert.equal(drank.cashCents,0)
