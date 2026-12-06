@@ -4,7 +4,7 @@ import {useEffect,useMemo,useState,useSyncExternalStore} from 'react'
 import {LANGUAGE_APPLIED_EVENT,initialUiLocale,parseUiLocale,type SupportedUiLocale} from '@/lib/locale-preferences'
 import {makerIncidentPrompt} from '@/lib/god-mode-error-triage'
 
-type ErrorLog={id:string;error_name:string|null;error_message:string;route:string;status:string;ai_severity:string|null;maker_action_required:boolean;reported_count:number;created_at:string;updated_at:string}
+type ErrorLog={id:string;error_name?:string|null;error_message:string;route:string;status:string;created_at:string}
 type RecoveryLog={id:string;check_type:string;status:string;checked_at:string}
 type AuditLog={id:string;action:string;entity_type:string;created_at:string}
 type Snapshot={errors:ErrorLog[];recovery:RecoveryLog[];audit:AuditLog[]}
@@ -17,26 +17,47 @@ const dictionary={
   errors:'Appfouten',recovery:'Zelfherstel en controles',audit:'Wijzigingsaudit',search:'Zoeken in logs…',
   empty:'Geen registraties gevonden voor dit filter.',detail:'Details',timestamp:'Tijdstip',status:'Status',route:'Pagina',count:'Aantal meldingen',
   diagnose:'Onderzoek met AI',note:'Supabase-platformlogs tonen maximaal het laatste uur via de beveiligde beheerverbinding. Cloudflare-runtime­logs zijn via een afzonderlijk Observability-token beschikbaar; GitHub Actions-logs staan onder Versies & CI.',
-  limited:'Laatste 100 per bron',all:'Alle bronnen',platform:'Supabase-platform',cloudflare:'Cloudflare Worker',cloudflareUnavailable:'Cloudflare-runtime-logs niet beschikbaar:',platformUnavailable:'Platformlogs niet beschikbaar:'},
+  limited:'Laatste 100 per bron',all:'Alle bronnen',platform:'Supabase-platform',cloudflare:'Cloudflare Worker',cloudflareUnavailable:'Cloudflare-runtime-logs niet beschikbaar.',platformUnavailable:'Platformlogs niet beschikbaar.'},
  fr:{productionIntro:'Erreurs, contrôles de récupération et audit de production. Lecture seule ; une connexion autorisée est nécessaire.',heading:'Journaux applicatifs et système',intro:'Erreurs, récupération et audit enregistrés sur main-test. Aucune donnée de production.',
   refresh:'Actualiser',loading:'Chargement des journaux…',error:'Journaux indisponibles. Vérifiez la connexion de la base.',
   errors:'Erreurs de l’app',recovery:'Récupération et contrôles',audit:'Audit des modifications',search:'Rechercher dans les journaux…',
   empty:'Aucun résultat pour ce filtre.',detail:'Détails',timestamp:'Date',status:'État',route:'Page',count:'Nombre de signalements',
   diagnose:'Analyser avec IA',note:'Les journaux de plateforme Supabase couvrent la dernière heure via une connexion autorisée. Les journaux Cloudflare nécessitent un jeton Observability distinct ; GitHub Actions reste disponible sous Versions et CI.',
-  limited:'100 derniers par source',all:'Toutes les sources',platform:'Plateforme Supabase',cloudflare:'Worker Cloudflare',cloudflareUnavailable:'Journaux d’exécution Cloudflare indisponibles :',platformUnavailable:'Journaux de plateforme indisponibles :'},
+  limited:'100 derniers par source',all:'Toutes les sources',platform:'Plateforme Supabase',cloudflare:'Worker Cloudflare',cloudflareUnavailable:'Journaux d’exécution Cloudflare indisponibles.',platformUnavailable:'Journaux de plateforme indisponibles.'},
  en:{productionIntro:'Recorded production errors, recovery checks and audit events. Read only; an authorized production database connection is required.',heading:'App and system logs',intro:'Recorded main-test errors, recovery checks and audit events. No production data.',
   refresh:'Refresh',loading:'Loading logs…',error:'Logs unavailable. Check the database connection.',
   errors:'App errors',recovery:'Recovery and checks',audit:'Change audit',search:'Search logs…',
   empty:'No entries match this filter.',detail:'Details',timestamp:'Timestamp',status:'Status',route:'Page',count:'Report count',
   diagnose:'Diagnose with AI',note:'Supabase platform logs cover up to the last hour through an authorized connection. Cloudflare runtime logs require a separate Observability token; see Versions & CI for GitHub Actions logs.',
-  limited:'Latest 100 per source',all:'All sources',platform:'Supabase platform',cloudflare:'Cloudflare Worker',cloudflareUnavailable:'Cloudflare runtime logs unavailable:',platformUnavailable:'Platform logs unavailable:'},
+  limited:'Latest 100 per source',all:'All sources',platform:'Supabase platform',cloudflare:'Cloudflare Worker',cloudflareUnavailable:'Cloudflare runtime logs unavailable.',platformUnavailable:'Platform logs unavailable.'},
  de:{productionIntro:'Gespeicherte Produktionsfehler, Wiederherstellungsprüfungen und Auditereignisse. Nur lesbar; ein berechtigter Datenbankzugang ist erforderlich.',heading:'App- und Systemprotokolle',intro:'Gespeicherte Fehler-, Reparatur- und Auditereignisse der Main-Testumgebung. Keine Produktionsdaten.',
   refresh:'Aktualisieren',loading:'Protokolle werden geladen…',error:'Protokolle sind nicht verfügbar. Prüfe die Datenbankverbindung.',
   errors:'App-Fehler',recovery:'Wiederherstellung und Prüfungen',audit:'Änderungsaudit',search:'Protokolle durchsuchen…',
   empty:'Keine passenden Einträge.',detail:'Details',timestamp:'Zeitpunkt',status:'Status',route:'Seite',count:'Anzahl Meldungen',
   diagnose:'Mit KI analysieren',note:'Supabase-Plattformprotokolle zeigen die letzte Stunde über eine autorisierte Verbindung. Cloudflare-Laufzeitprotokolle erfordern ein separates Observability-Token; GitHub Actions unter Versionen & CI.',
-  limited:'Letzte 100 je Quelle',all:'Alle Quellen',platform:'Supabase-Plattform',cloudflare:'Cloudflare Worker',cloudflareUnavailable:'Cloudflare-Laufzeitprotokolle nicht verfügbar:',platformUnavailable:'Plattformprotokolle nicht verfügbar:'},
+  limited:'Letzte 100 je Quelle',all:'Alle Quellen',platform:'Supabase-Plattform',cloudflare:'Cloudflare Worker',cloudflareUnavailable:'Cloudflare-Laufzeitprotokolle nicht verfügbar.',platformUnavailable:'Plattformprotokolle nicht verfügbar.'},
 } as const
+
+const record=(value:unknown):value is Record<string,unknown>=>Boolean(value)&&typeof value==='object'&&!Array.isArray(value)
+const rowsMatch=(value:unknown,keys:readonly string[],dateKey:string):value is Record<string,unknown>[]=>Array.isArray(value)&&value.length<=100&&
+ value.every(row=>record(row)&&keys.every(key=>typeof row[key]==='string')&&
+  typeof row[dateKey]==='string'&&Number.isFinite(Date.parse(row[dateKey])))
+
+const validSnapshot=(value:unknown):value is Snapshot=>record(value)&&
+ rowsMatch(value.errors,['id','error_message','route','status','created_at'],'created_at')&&
+ value.errors.every(row=>row.error_name===undefined||row.error_name===null||typeof row.error_name==='string')&&
+ rowsMatch(value.recovery,['id','check_type','status','checked_at'],'checked_at')&&
+ rowsMatch(value.audit,['id','action','entity_type','created_at'],'created_at')
+const validPlatformLogs=(value:unknown):value is PlatformLog[]=>rowsMatch(value,['timestamp','source','message'],'timestamp')
+
+const signalFor=(controller:AbortController)=>AbortSignal.any([controller.signal,AbortSignal.timeout(25_000)])
+
+async function logPayload(response:Response,environment:'main'|'production'){
+ if(!response.ok)throw Error('Logs unavailable')
+ const json:unknown=await response.json()
+ if(!record(json)||json.environment!==environment)throw Error('Unconfirmed log environment')
+ return json.logs
+}
 
 export function MakerLogs({onDiagnose,environment}:{onDiagnose:(id:string,prompt:string)=>void;environment:'main'|'production'}){
  const locale=useSyncExternalStore(
@@ -47,9 +68,9 @@ export function MakerLogs({onDiagnose,environment}:{onDiagnose:(id:string,prompt
  const t=dictionary[locale]
  const [snapshotState,setSnapshot]=useState<{environment:'main'|'production';rows:Snapshot}|null>(null)
  const [platformState,setPlatformLogs]=useState<{environment:'main'|'production';logs:PlatformLog[]}|null>(null)
- const [platformError,setPlatformError]=useState('')
+ const [platformError,setPlatformError]=useState(false)
  const [cloudflareState,setCloudflareLogs]=useState<{environment:'main'|'production';logs:PlatformLog[]}|null>(null)
- const [cloudflareError,setCloudflareError]=useState('')
+ const [cloudflareError,setCloudflareError]=useState(false)
  const [loading,setLoading]=useState(true)
  const [error,setError]=useState(false)
  const [generation,setGeneration]=useState(0)
@@ -58,44 +79,59 @@ export function MakerLogs({onDiagnose,environment}:{onDiagnose:(id:string,prompt
  const snapshot=snapshotState?.environment===environment?snapshotState.rows:null
  const platformLogs=platformState?.environment===environment?platformState.logs:EMPTY_PLATFORM_LOGS
  const cloudflareLogs=cloudflareState?.environment===environment?cloudflareState.logs:EMPTY_PLATFORM_LOGS
+ const counts={
+  errors:snapshot?.errors.length,recovery:snapshot?.recovery.length,audit:snapshot?.audit.length,
+  platform:platformState?.environment===environment?platformLogs.length:undefined,
+  cloudflare:cloudflareState?.environment===environment?cloudflareLogs.length:undefined,
+ }
+ const platformPending=!platformState&&!platformError
+ const cloudflarePending=!cloudflareState&&!cloudflareError
+ const relevantPending=source==='platform'?platformPending:source==='cloudflare'?cloudflarePending:
+  source==='all'?loading||platformPending||cloudflarePending:loading
+ const relevantError=source==='platform'?platformError:source==='cloudflare'?cloudflareError:
+  source==='all'?error||platformError||cloudflareError:error
  useEffect(()=>{
   const controller=new AbortController()
-  fetch('/api/god/platform-logs?environment='+environment+'&limit=100',{signal:controller.signal,cache:'no-store'})
+  fetch('/api/god/platform-logs?environment='+environment+'&limit=100',{signal:signalFor(controller),cache:'no-store'})
    .then(async response=>{
-    const json=await response.json() as {logs?:PlatformLog[];error?:string}
-    if(!response.ok)throw Error(json.error||'Platform logs unavailable')
-    return Array.isArray(json.logs)?json.logs:[]
+    const value=await logPayload(response,environment)
+    if(!validPlatformLogs(value))throw Error('Unconfirmed platform logs')
+    return value
    })
-   .then(logs=>{if(!controller.signal.aborted){setPlatformLogs({environment,logs});setPlatformError('')}})
-   .catch(error=>{if(!controller.signal.aborted){setPlatformLogs({environment,logs:[]});setPlatformError(error instanceof Error?error.message:'Platform logs unavailable')}})
+   .then(logs=>{if(!controller.signal.aborted){setPlatformLogs({environment,logs});setPlatformError(false)}})
+   .catch(()=>{if(!controller.signal.aborted){setPlatformLogs(null);setPlatformError(true)}})
   return()=>controller.abort()
  },[generation,environment])
  useEffect(()=>{
   const controller=new AbortController()
-  fetch('/api/god/cloudflare-logs?environment='+environment+'&limit=100',{signal:controller.signal,cache:'no-store'})
+  fetch('/api/god/cloudflare-logs?environment='+environment+'&limit=100',{signal:signalFor(controller),cache:'no-store'})
    .then(async response=>{
-    const json=await response.json() as {logs?:PlatformLog[];error?:string}
-    if(!response.ok)throw Error(json.error||'Cloudflare runtime logs unavailable')
-    return Array.isArray(json.logs)?json.logs:[]
+    const value=await logPayload(response,environment)
+    if(!validPlatformLogs(value))throw Error('Unconfirmed Cloudflare logs')
+    return value
    })
-   .then(logs=>{if(!controller.signal.aborted){setCloudflareLogs({environment,logs});setCloudflareError('')}})
-   .catch(err=>{if(!controller.signal.aborted){setCloudflareLogs({environment,logs:[]});setCloudflareError(err instanceof Error?err.message:'Cloudflare runtime logs unavailable')}})
+   .then(logs=>{if(!controller.signal.aborted){setCloudflareLogs({environment,logs});setCloudflareError(false)}})
+   .catch(()=>{if(!controller.signal.aborted){setCloudflareLogs(null);setCloudflareError(true)}})
   return()=>controller.abort()
  },[generation,environment])
  useEffect(()=>{
   const controller=new AbortController()
-  fetch('/api/god/logs?environment='+environment+'&limit=100',{signal:controller.signal,cache:'no-store'})
+  fetch('/api/god/logs?environment='+environment+'&limit=100',{signal:signalFor(controller),cache:'no-store'})
    .then(async response=>{
-    if(!response.ok)throw Error('Logs unavailable')
-    const json=await response.json() as {logs?:Partial<Snapshot>}
-    if(!json.logs)throw Error('No logs')
-    return {errors:json.logs.errors||[],recovery:json.logs.recovery||[],audit:json.logs.audit||[]}
+    const value=await logPayload(response,environment)
+    if(!validSnapshot(value))throw Error('Unconfirmed logs')
+    return value
    })
    .then(rows=>{if(!controller.signal.aborted){setSnapshot({environment,rows});setError(false)}})
-   .catch(()=>{if(!controller.signal.aborted)setError(true)})
+   .catch(()=>{if(!controller.signal.aborted){setSnapshot(null);setError(true)}})
    .finally(()=>{if(!controller.signal.aborted)setLoading(false)})
   return()=>controller.abort()
  },[generation,environment])
+ const refresh=()=>{
+  setLoading(true);setError(false);setSnapshot(null)
+  setPlatformLogs(null);setPlatformError(false);setCloudflareLogs(null);setCloudflareError(false)
+  setGeneration(x=>x+1)
+ }
  const rows=useMemo(()=>{
   const all=[
    ...(snapshot?.errors||[]).map(r=>({key:r.id,kind:'errors' as const,date:r.created_at,heading:r.error_name||'Application error',message:r.error_message,detail:r.route,level:r.status,report:r})),
@@ -112,20 +148,20 @@ export function MakerLogs({onDiagnose,environment}:{onDiagnose:(id:string,prompt
  return <section className="space-y-4">
   <div className="flex flex-wrap items-start justify-between gap-3">
    <div><h2 className="text-2xl font-black">{t.heading}</h2><p className="mt-1 text-sm text-muted-foreground">{environment==='production'?t.productionIntro:t.intro}</p></div>
-   <button type="button" disabled={loading} onClick={()=>{setLoading(true);setGeneration(x=>x+1)}} className="rounded-xl border px-4 py-2 text-sm font-bold disabled:opacity-50">{t.refresh}</button>
+   <button type="button" disabled={loading||platformPending||cloudflarePending} onClick={refresh} className="rounded-xl border px-4 py-2 text-sm font-bold disabled:opacity-50">{t.refresh}</button>
   </div>
   <div className="grid gap-2 sm:grid-cols-6">
    {(['all','errors','recovery','audit','platform','cloudflare'] as const).map(kind=>
     <button type="button" key={kind} aria-pressed={source===kind} onClick={()=>setSource(kind)} className={'rounded-xl border p-3 text-sm font-bold '+(source===kind?'bg-violet-600 text-white':'hover:border-violet-400')}>
-     {kind==='all'?t.all:t[kind]}{kind!=='all'&&snapshot?' · '+(kind==='platform'?platformLogs.length:kind==='cloudflare'?cloudflareLogs.length:snapshot[kind].length):''}
+     {kind==='all'?t.all:t[kind]}{kind!=='all'&&counts[kind]!==undefined?' · '+counts[kind]:''}
     </button>)}
   </div>
   <input aria-label={t.search} placeholder={t.search} value={search} onChange={e=>setSearch(e.target.value)} className="w-full rounded-xl border bg-background p-3"/>
-  {loading&&<p role="status" className="text-sm">{t.loading}</p>}
+  {relevantPending&&<p role="status" className="text-sm">{t.loading}</p>}
   {error&&<p role="alert" className="rounded-xl border border-red-500/40 p-3 text-sm">{t.error}</p>}
-  {platformError&&<p role="status" className="rounded-xl border border-amber-500/40 p-3 text-sm">{t.platformUnavailable} {platformError}</p>}
-  {cloudflareError&&<p role="status" className="rounded-xl border border-amber-500/40 p-3 text-sm">{t.cloudflareUnavailable} {cloudflareError}</p>}
-  {!loading&&!error&&!rows.length&&<p className="rounded-xl border border-dashed p-4 text-sm">{t.empty}</p>}
+  {platformError&&<p role="status" className="rounded-xl border border-amber-500/40 p-3 text-sm">{t.platformUnavailable}</p>}
+  {cloudflareError&&<p role="status" className="rounded-xl border border-amber-500/40 p-3 text-sm">{t.cloudflareUnavailable}</p>}
+  {!relevantPending&&!relevantError&&!rows.length&&<p className="rounded-xl border border-dashed p-4 text-sm">{t.empty}</p>}
   <div className="space-y-2">
    {rows.map(item=><article key={item.kind+'-'+item.key} className="rounded-xl border p-3">
     <div className="flex flex-wrap items-start justify-between gap-3">

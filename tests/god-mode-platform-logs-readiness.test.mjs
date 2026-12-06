@@ -21,7 +21,7 @@ test('All four Maker locales can filter Supabase logs independently of stored ap
  const component=await read('components/god-mode/maker-logs.tsx')
  for(const l of ['nl','fr','en','de'])assert.ok(component.includes(' '+l+':{'),'missing '+l)
  assert.match(component,/platformLogs\.map/)
- assert.match(component,/kind==='platform'/)
+ assert.match(component,/source==='platform'\?platformPending/)
  assert.match(component,/platformUnavailable/)
  assert.match(component,/environment='\+environment/)
  assert.match(component,/platform-logs\?environment=/)

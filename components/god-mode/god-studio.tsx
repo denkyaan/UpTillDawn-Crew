@@ -435,7 +435,7 @@ export function GodStudio(){
       <p className="mt-2 text-sm text-muted-foreground">{t.warning}</p>
     </section>:<>
     {tab==='overview'&&<MakerOverview key={environment} environment={environment} navigate={destination=>{setTab(destination);if(destination==='versions')void action(loadHistory)}}/>}
-    {tab==='logs'&&<MakerLogs environment={environment} onDiagnose={(reportId,prompt)=>{
+    {tab==='logs'&&<MakerLogs key={environment} environment={environment} onDiagnose={(reportId,prompt)=>{
       if(environment===localEnvironment){
         if(reportId)selectErrorReport(reportId,prompt)
         else{detachErrorReport();setTextAiPrompt(prompt);setTextAiResult(null)}

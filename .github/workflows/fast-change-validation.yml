@@ -597,6 +597,7 @@ jobs:
           node tests/maker-notification-browser.mjs "$sandbox_dir/node_modules/@electric-sql/pglite/dist/index.js"
           node tests/god-mode-github-controls-browser.mjs
           node tests/god-mode-error-report-selection-browser.mjs
+          node tests/god-mode-observability-browser.mjs
           node tests/god-mode-production-baseline-browser.mjs
           node tests/god-mode-managed-sql-browser.mjs
           node tests/driver-trip-recovery-browser.mjs

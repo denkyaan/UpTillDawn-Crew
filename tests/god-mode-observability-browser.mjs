@@ -1,0 +1,90 @@
+import assert from 'node:assert/strict'
+import {createServer} from 'node:http'
+import {resolve} from 'node:path'
+import {build} from 'esbuild'
+import {chromium} from 'playwright'
+
+const {outputFiles}=await build({
+ stdin:{contents:`
+  import {createRoot} from 'react-dom/client'
+  import {MakerLogs} from './components/god-mode/maker-logs'
+  createRoot(document.querySelector('main')).render(<MakerLogs environment="main" onDiagnose={()=>{}}/>)
+ `,loader:'tsx',sourcefile:'maker-observability-browser.tsx',resolveDir:process.cwd()},
+ bundle:true,jsx:'automatic',write:false,outfile:'fixture.js',
+ define:{'process.env.NODE_ENV':'"development"'},
+ plugins:[{name:'resolve-original-app-alias',setup(builder){
+  builder.onResolve({filter:/^@\//},async args=>builder.resolve(resolve(process.cwd(),args.path.slice(2)),{kind:args.kind,resolveDir:process.cwd()}))
+ }}],
+})
+const bundle=outputFiles[0].contents
+let stage='timeout',requests=[]
+const stored={errors:[],recovery:[],audit:[]}
+const sample=(message)=>({timestamp:'2026-01-02T03:04:05Z',source:'Fictieve bron',message})
+const server=createServer((req,res)=>{
+ const url=new URL(req.url,'http://127.0.0.1')
+ if(url.pathname==='/fixture.js'){res.setHeader('content-type','application/javascript');return res.end(bundle)}
+ if(url.pathname.startsWith('/api/')){
+  requests.push([req.method,url.pathname,url.searchParams.get('environment')])
+  const send=body=>{res.setHeader('content-type','application/json');return res.end(JSON.stringify(body))}
+  if(url.pathname==='/api/god/logs'){
+   if(stage==='timeout')return
+   return send({environment:'main',logs:stored})
+  }
+  if(url.pathname==='/api/god/platform-logs')
+   return send({environment:'main',logs:stage==='empty'?[]:[sample('Bevestigde fictieve Supabase-regel')]})
+  if(url.pathname==='/api/god/cloudflare-logs')
+   return send(stage==='timeout'?{environment:'main',logs:{error:'Fictieve ongeldige JSON'}}:
+    stage==='different'?{environment:'production',logs:[sample('Verkeerde omgeving mag nooit zichtbaar zijn')]}:
+     {environment:'main',logs:[]})
+  res.writeHead(404);return res.end()
+ }
+ const locale=['nl','fr','en','de'].includes(url.searchParams.get('locale'))?url.searchParams.get('locale'):'nl'
+ res.setHeader('content-type','text/html');res.end('<!doctype html><html lang="'+locale+'"><meta name="viewport" content="width=device-width, initial-scale=1"><main></main><script src="/fixture.js"></script>')
+})
+await new Promise(r=>server.listen(0,'127.0.0.1',r))
+const words={
+ nl:['Vernieuwen','Cloudflare-runtime-logs niet beschikbaar','Geen registraties gevonden voor dit filter.'],
+ fr:['Actualiser','Journaux d’exécution Cloudflare indisponibles','Aucun résultat pour ce filtre.'],
+ en:['Refresh','Cloudflare runtime logs unavailable','No entries match this filter.'],
+ de:['Aktualisieren','Cloudflare-Laufzeitprotokolle nicht verfügbar','Keine passenden Einträge.'],
+}
+let browser
+try{
+ browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||undefined,args:['--no-sandbox']})
+ for(const [locale,[refresh,cloudUnavailable,empty]] of Object.entries(words))for(const mobile of [false,true]){
+  stage='timeout';requests=[]
+  const page=await browser.newPage({viewport:mobile?{width:390,height:844}:{width:1280,height:960},hasTouch:mobile,isMobile:mobile})
+  try{
+   page.setDefaultTimeout(5000)
+   await page.addInitScript(()=>{
+    const realTimeout=AbortSignal.timeout.bind(AbortSignal)
+    AbortSignal.timeout=ms=>realTimeout(ms===25_000?400:ms)
+   })
+   await page.goto('http://127.0.0.1:'+server.address().port+'/?locale='+locale)
+   const action=page.getByRole('button',{name:refresh,exact:true})
+   const button=label=>page.getByRole('button',{name:new RegExp('^'+label)})
+   const tap=target=>mobile?target.tap():target.click()
+   await page.getByText('Bevestigde fictieve Supabase-regel',{exact:true}).waitFor()
+   await page.getByRole('alert').waitFor()
+   await page.getByText(cloudUnavailable,{exact:false}).waitFor()
+   await tap(button('Cloudflare Worker|^Worker Cloudflare'))
+   assert.equal(await page.getByText(empty,{exact:true}).count(),0)
+   assert.equal(await page.getByText('Bevestigde fictieve Supabase-regel',{exact:true}).count(),0)
+   assert.deepEqual(requests.map(([method])=>method),['GET','GET','GET'])
+   stage='different'
+   await tap(action)
+   await action.and(page.locator('button:not([disabled])')).waitFor()
+   await page.getByText(cloudUnavailable,{exact:false}).waitFor()
+   assert.equal(await page.getByText('Verkeerde omgeving mag nooit zichtbaar zijn',{exact:true}).count(),0)
+   assert.equal(await page.getByText(empty,{exact:true}).count(),0)
+   stage='empty'
+   await tap(action)
+   await page.getByText(empty,{exact:true}).waitFor()
+   assert.equal(await page.getByText(cloudUnavailable,{exact:false}).count(),0)
+   assert.equal(requests.length,9)
+   assert.ok(requests.every(([method,path,environment])=>method==='GET'&&environment==='main'&&
+    ['/api/god/logs','/api/god/platform-logs','/api/god/cloudflare-logs'].includes(path)))
+   console.log('PASS Maker logs: timeout, independent sources, wrong environment, confirmed empty and retry',locale,mobile?'mobile':'desktop')
+  }finally{await page.close()}
+ }
+}finally{await browser?.close();server.closeAllConnections();await new Promise(r=>server.close(r))}
