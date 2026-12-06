@@ -13,6 +13,7 @@ export async function rehearseCandidateMigrationBatch({db,migration,preflight,ev
   ['20261205195500','private_own_register_report','own_register_report_remains_private'],
   ['20261205232000','admin_own_register_report_read','own_register_admin_report_is_signed_read_only'],
   ['20261206000600','private_own_register_correction_evidence','own_register_correction_evidence_is_private'],
+  ['20261206080600','private_own_register_operator_catalogue','own_register_operator_catalogue_is_private'],
  ]
  const query=db.query.bind(db)
  const get=async(sql,params)=> (await query(sql,params)).rows
@@ -150,6 +151,6 @@ export async function rehearseCandidateMigrationBatch({db,migration,preflight,ev
   }finally{await db.exec('rollback to savepoint candidate_batch')}
   assert.deepEqual(await snapshot(),before,'aborted batch must restore schema, ACLs, jobs, migration history and old rows exactly')
   assert.ok((await verdicts()).every(r=>r?.passed===false),'rollback must remove all new release contracts')
-  console.log('Candidate transaction: nine exact migration files applied together; 9/9 scoped contracts passed; original definitions, ACLs, cron, history and rows restored on rollback.')
+  console.log(`Candidate transaction: ${others.length} exact migration files applied together; ${others.length}/${others.length} scoped contracts passed; original definitions, ACLs, cron, history and rows restored on rollback.`)
  }finally{await db.exec('rollback')}
 }

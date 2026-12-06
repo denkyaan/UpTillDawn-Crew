@@ -36,6 +36,7 @@ const productionRequiredContracts=Object.freeze([
  'maker_sql_diagnostics_are_owner_bound',
  'own_register_admin_report_is_signed_read_only',
  'own_register_correction_evidence_is_private',
+ 'own_register_operator_catalogue_is_private',
  'own_register_receipt_foundation_is_private',
  'own_register_report_remains_private',
  'own_register_settlement_remains_private',

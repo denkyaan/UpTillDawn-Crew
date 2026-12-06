@@ -21,6 +21,7 @@
     "20261205192000_private_own_register_settlement.sql": "d08a872d0c9775ba5ccd6e34b23c381aae09137eaee32f2499af0820eb49608c",
     "20261205195500_private_own_register_report.sql": "fb8834a17144be3e8890bd599bacb1684ef98ec8fdda341357b837341f4190eb",
     "20261205232000_admin_own_register_report_read.sql": "925c3eb5c02364e402b3d82dbe05616ec2b7fdbeb142352024c7b9c1a19ed489",
-    "20261206000600_private_own_register_correction_evidence.sql": "7bbe06b3389d6f4501f3592acdc46845f3fceb27db5a5bee2bbd694fe2803442"
+    "20261206000600_private_own_register_correction_evidence.sql": "7bbe06b3389d6f4501f3592acdc46845f3fceb27db5a5bee2bbd694fe2803442",
+    "20261206080600_private_own_register_operator_catalogue.sql": "7194dfa8278f990a830f60706202485d0dbbf9ed475233604cd45f8fd1dfb614"
   }
 }

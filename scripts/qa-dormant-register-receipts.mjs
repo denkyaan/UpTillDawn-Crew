@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import {readFile} from 'node:fs/promises'
 import {pathToFileURL} from 'node:url'
 import {rehearseCandidateMigrationBatch} from './qa-candidate-migration-rollback.mjs'
+import {readOperatorCatalogue} from '../lib/venue/operator-register-catalogue.ts'
 
 const {PGlite}=await import(process.argv[2]?pathToFileURL(process.argv[2]).href:'@electric-sql/pglite')
 const db=new PGlite()
@@ -75,7 +76,8 @@ try{
  await rehearseCandidateMigrationBatch({db,migration,preflight,event,staff,manager,localActor})
  for(const name of ['20261205185000_dormant_own_register_receipts','20261205192000_private_own_register_settlement',
   '20261205195500_private_own_register_report','20261205232000_admin_own_register_report_read',
-  '20261206000600_private_own_register_correction_evidence'])await db.exec(await migration(name))
+  '20261206000600_private_own_register_correction_evidence',
+  '20261206080600_private_own_register_operator_catalogue'])await db.exec(await migration(name))
  const measurePreflight=async name=>(await q(preflight)).rows.find(row=>row.name===name)?.passed
  const measure=()=>measurePreflight('own_register_receipt_foundation_is_private')
  assert.equal(await measure(),false,'release requires an actual migration record')
@@ -190,6 +192,35 @@ try{
  await q("insert into upt_private.paper_register_bar_tiles(id,event_id,workplace_id,inventory_item_id,menu,label,voucher_price) values ($1,$2,$3,$4,'softs','Cola',2)",[colaTile,event,ownBar,cola])
  await q("insert into upt_private.own_register_merch_tiles(id,event_id,workplace_id,inventory_item_id,menu,label,price_cents) values ($1,$2,$3,$4,'t-shirts','Shirt',1238),($5,$2,$3,$6,'accessories','Hat',997)",[shirtTile,event,ownMerch,shirt,hatTile,hat])
  await q('select public.upt_confirm_workplace_transition($1,$2)',[session,ownTokens])
+ const catalogue=async(station,desk,targetEvent=event,nextSession=session)=>{
+  const raw=await single('select upt_private.own_register_operator_catalogue($1,$2,$3,$4) value',[station,targetEvent,desk,nextSession])
+  const parsed=readOperatorCatalogue({station,eventId:targetEvent,workplaceId:desk,workSessionId:nextSession},raw)
+  assert.ok(parsed,'the client adapter accepts only the confirmed exact database shape')
+  return parsed
+ }
+ const catalogPreflight=()=>measurePreflight('own_register_operator_catalogue_is_private')
+ assert.equal(await catalogPreflight(),false,'the source requires migration provenance')
+ await q("insert into supabase_migrations.schema_migrations(version,name) values ('20261206080600','private_own_register_operator_catalogue')")
+ assert.equal(await catalogPreflight(),true)
+ await db.exec('grant execute on function upt_private.own_register_operator_catalogue(text,uuid,uuid,uuid) to authenticated')
+ assert.equal(await catalogPreflight(),false,'release gate detects an accidental grant')
+ await db.exec('revoke execute on function upt_private.own_register_operator_catalogue(text,uuid,uuid,uuid) from authenticated')
+ assert.equal(await catalogPreflight(),true)
+ for(const role of ['authenticated','anon','service_role']){
+  await db.exec('set role '+role)
+  await verify(catalogue('tokens',ownTokens),{code:'42501'})
+  await db.exec('reset role')
+ }
+ await verify(catalogue('bar',ownBar),{code:'42501'})
+ await verify(catalogue('tokens',ownTokens,event,uuid(100)),{code:'42501'})
+ await verify(catalogue('tokens',otherDesk,otherEvent),{code:'42501'})
+ await localActor(another)
+ await verify(catalogue('tokens',ownTokens),{code:'42501'})
+ await localActor(staff)
+ assert.deepEqual(await catalogue('tokens',ownTokens),{station:'tokens',eventId:event,workplaceId:ownTokens,workSessionId:session,
+  tariff:{voucherCents:200,vouchersPerStrip:5,minimumCents:1000,amounts:[200,500,1000],revision:1},tiles:[]})
+ assert.equal(await single('select count(*)::int value from public.inventory_movements'),0)
+ assert.equal(await single('select count(*)::int value from upt_private.own_register_receipts'),0)
  const token=[{amountCents:500,quantity:2}],refId=uuid(50)
  await verify(book('tokens',ownTokens,refId,1000,token,2),{code:'40001',message:'own_register_tariff_changed'})
  await verify(book('tokens',ownTokens,refId,1200,[{amountCents:300,quantity:4}],1),{code:'22023',message:'own_register_unknown_amount'})
@@ -203,6 +234,23 @@ try{
  await verify(book('tokens',ownTokens,refId,1000,[{amountCents:1000,quantity:1}],1),{code:'22023',message:'own_register_conflicting_request'})
  assert.equal(await single('select paper_issued value from upt_private.paper_register_events where event_id=$1',[event]),5)
  await q('select public.upt_confirm_workplace_transition($1,$2)',[session,ownBar])
+ await verify(catalogue('tokens',ownTokens),{code:'42501'},'previous desk becomes inaccessible immediately after signed transition')
+ const barCatalogue=await catalogue('bar',ownBar)
+ assert.deepEqual(barCatalogue,{station:'bar',eventId:event,workplaceId:ownBar,workSessionId:session,
+  tariff:{allowHalf:true,vouchersPerStrip:5},tiles:[{id:colaTile,name:'Cola',menu:'softs',color:null,price:2,available:3}]})
+ await q('update public.inventory_items set workplace_id=$2 where id=$1',[cola,ownMerch])
+ assert.equal((await catalogue('bar',ownBar)).tiles[0].available,0,'a foreign stock association is never projected')
+ await q('update public.inventory_items set workplace_id=$2 where id=$1',[cola,ownBar])
+ await db.exec('begin')
+ try{
+  await q(`with stock as (
+   insert into public.inventory_items(id,event_id,workplace_id,is_active,name,available_quantity,total_quantity)
+   select gen_random_uuid(),$1,$2,true,'Fixture cap '||n,1,1 from generate_series(1,100) n returning id,name
+  ) insert into upt_private.paper_register_bar_tiles(event_id,workplace_id,inventory_item_id,menu,label,voucher_price)
+  select $1,$2,id,'softs',name,1 from stock`,[event,ownBar])
+  await verify(catalogue('bar',ownBar),{code:'22023',message:'own_register_catalogue_too_large'})
+ }finally{await db.exec('rollback')}
+ assert.deepEqual(await catalogue('bar',ownBar),barCatalogue,'failed oversized request cannot affect original tiles')
  const bar=[{tileId:colaTile,quantity:2}]
  await verify(book('tokens',ownTokens,uuid(51),1000,token,1),{code:'42501'})
  await verify(book('bar',ownBar,refId,7,bar,null,1),{code:'22023',message:'own_register_tender_mismatch'})
@@ -215,6 +263,12 @@ try{
  assert.equal((await lookup('bar',ownBar,session,refId)).receiptId,drank.receiptId)
  await verify(book('bar',ownBar,uuid(51),4,[{tileId:colaTile,quantity:1}],null,0),{code:'22023',message:'own_register_vouchers_unavailable'})
  await q('select public.upt_confirm_workplace_transition($1,$2)',[session,ownMerch])
+ await verify(catalogue('bar',ownBar),{code:'42501'})
+ assert.deepEqual(await catalogue('merch',ownMerch),{station:'merch',eventId:event,workplaceId:ownMerch,workSessionId:session,
+  tariff:null,tiles:[
+   {id:shirtTile,name:'Shirt',menu:'t-shirts',color:null,price:1238,available:2},
+   {id:hatTile,name:'Hat',menu:'accessories',color:null,price:997,available:1},
+  ]})
  const sold=[{tileId:shirtTile,quantity:1},{tileId:hatTile,quantity:1}]
  const bounds=()=>single('select jsonb_agg(available_quantity order by id) value from public.inventory_items')
  assert.deepEqual(await bounds(),[1,2,1])
@@ -225,6 +279,8 @@ try{
  assert.equal(soldReceipt.originalCents,2235)
  assert.deepEqual(await book('merch',ownMerch,refId,2235,[...sold].reverse()),soldReceipt)
  assert.deepEqual(await bounds(),[1,1,0])
+ assert.deepEqual((await catalogue('merch',ownMerch)).tiles.map(tile=>tile.available),[1,0])
+ console.log('Private operator catalogue: Tokens → Drank → Merch reuses the actual shift scope, prices and fresh stock; no app grants or side effects.')
  await verify(book('merch',ownMerch,uuid(51),1240,[{tileId:hatTile,quantity:1}]),{code:'22023',message:'own_register_stock_unavailable'})
  const rounded=await book('merch',ownMerch,uuid(52),1240,[{tileId:shirtTile,quantity:1}])
  assert.equal(rounded.originalCents,1238);assert.equal(rounded.cashCents,1240)
