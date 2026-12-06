@@ -13,7 +13,7 @@ const copy={
 } as const
 type Props={actorId:string;workplaceId:string;eventId:string;locale:keyof typeof copy;
  discover:(signal:AbortSignal)=>Promise<unknown>;loadCatalogue:(scope:CheckoutScope,signal:AbortSignal)=>Promise<unknown>;
- transport:RegisterCheckoutTransport;loadShift?:(scope:CheckoutScope,signal:AbortSignal)=>Promise<unknown>}
+ transport:RegisterCheckoutTransport;recheckHost?:()=>void;loadShift?:(scope:CheckoutScope,signal:AbortSignal)=>Promise<unknown>}
 
 /** A signed host supplies a read-only, no-arguments discovery operation. No
  * request is allowed to nominate an operator, alternate card or station. */
@@ -21,7 +21,7 @@ export function StaffWorkplaceRegister(props:Props){
  return <RegisterEntry key={[props.actorId,props.eventId,props.workplaceId].join(':')} {...props}/>
 }
 
-function RegisterEntry({actorId,workplaceId,eventId,locale,discover,loadCatalogue,transport,loadShift}:Props){
+function RegisterEntry({actorId,workplaceId,eventId,locale,discover,loadCatalogue,transport,loadShift,recheckHost}:Props){
  const [entry,setEntry]=useState<ReturnType<typeof readCurrentOperatorRegister>|{status:'checking'}>({status:'checking'})
  const active=useRef<AbortController|null>(null)
  const [title,checking,inactive,different,unavailable,recheck]=copy[locale]
@@ -56,7 +56,7 @@ function RegisterEntry({actorId,workplaceId,eventId,locale,discover,loadCatalogu
    <p role={entry.status==='unavailable'?'alert':'status'} data-staff-register-entry={entry.status}>
     {entry.status==='inactive'?inactive:entry.status==='different-workplace'?different:unavailable}
    </p>
-   <button type="button" onClick={()=>{setEntry({status:'checking'});void check()}}>{recheck}</button>
+   <button type="button" onClick={()=>{if(recheckHost)recheckHost();else{setEntry({status:'checking'});void check()}}}>{recheck}</button>
   </>}
  </section>
 }

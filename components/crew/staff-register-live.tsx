@@ -116,10 +116,18 @@ function Entry({actorId,cards,locale}:Props){
  },[])
  const verifyOpening=async(signal:AbortSignal)=>{
   if(!scope)return null
-  const current=matchCard(cards,await discover(signal))
+  const raw=await discover(signal)
+  const current=readCurrentOperatorRegister(scope,raw)
+  if(current.status==='unavailable')throw new Error('Unconfirmed register')
+  if(current.status!=='ready')return raw
   // A transfer between showing the tab and opening it must not enter the
   // previously advertised station or silently enter the replacement.
-  return current&&scopeKey(current)===scopeKey(scope)?current:null
+  return scopeKey(current.scope)===scopeKey(scope)?current.scope:null
+ }
+ const recheckHost=()=>{
+  // The inner register has not opened. Retire the stale advertised scope;
+  // even a new verified shift requires selecting its own tab explicitly.
+  setOpened(false);setScope(null);retryDiscovery.current?.()
  }
  return <div ref={host} hidden={!scope&&!discoveryUnavailable}>
   {discoveryUnavailable&&<div data-staff-app-register-discovery-error className="space-y-2 rounded-xl border p-4">
@@ -132,6 +140,6 @@ function Entry({actorId,cards,locale}:Props){
   <button type="button" aria-expanded={opened} onClick={()=>setOpened(value=>!value)}
    className="rounded-md border px-3 py-2 font-semibold">{names[locale][scope.station]}</button>
   {opened&&<StaffWorkplaceRegister actorId={actorId} eventId={scope.eventId} workplaceId={scope.workplaceId}
-   locale={locale} discover={verifyOpening} loadCatalogue={catalogue} loadShift={shiftSummary} transport={transport}/>}
+   locale={locale} discover={verifyOpening} recheckHost={recheckHost} loadCatalogue={catalogue} loadShift={shiftSummary} transport={transport}/>}
  </section>}</div>
 }

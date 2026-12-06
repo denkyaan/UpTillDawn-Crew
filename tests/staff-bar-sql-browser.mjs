@@ -100,7 +100,7 @@ export async function exerciseStaffRegisterBrowser({actorId,scope,privateBackend
   res.end(JSON.stringify(supabaseFixture(u,req.headers.accept)))
  }):null
  let calls=[],lastIntent=null,badReceiptReads=0,failDiscovery=false,skipBooking=false
- let discoveryOverride=undefined,failSummary=false
+ let discoveryOverride=undefined,failSummary=false,malformedDiscovery=false
  let boundary
  const sameDesk=ref=>['station','eventId','workplaceId'].every(k=>ref[k]===scope[k])
  const exactScope=ref=>sameDesk(ref)&&ref.workSessionId===scope.workSessionId
@@ -241,6 +241,10 @@ export async function exerciseStaffRegisterBrowser({actorId,scope,privateBackend
        method:request.method(),headers,redirect:'manual',
        ...(request.postDataBuffer()?{body:request.postDataBuffer()}:{}),
       })
+      if(malformedDiscovery&&u.pathname===apiPrefix+'/active-register'&&response.ok){
+       malformedDiscovery=false
+       return route.fulfill({status:200,contentType:'application/json',body:JSON.stringify({station:scope.station})})
+      }
       return route.fulfill({status:response.status,headers:Object.fromEntries(response.headers),
        body:Buffer.from(await response.arrayBuffer())})
      }
@@ -310,13 +314,29 @@ export async function exerciseStaffRegisterBrowser({actorId,scope,privateBackend
      await open(pageUrl)
      assert.equal(await (await noShift).json(),null)
      assert.equal(await register().count(),0,'no active assignment has no clickable cash tab')
+     calls=[]
+    }
+    if(ordinary){
+     // The first GET is a previous advertisement; opening and retrying get
+     // the ordinary authoritative shift from the disposable database.
+     discoveryOverride={...scope,workSessionId:'ff000000-0000-4000-8000-000000000001'}
      await open(pageUrl)
      await register().waitFor()
-     discoveryOverride={...scope,workSessionId:'ff000000-0000-4000-8000-000000000001'}
      await activate(button(ordinaryName))
      await page.locator('[data-staff-register-entry="inactive"]').waitFor()
      assert.equal(await button(checkout).count(),0,'a shift change between showing and opening a tab cannot use it')
-     assert.deepEqual(calls,['discover','discover','discover'])
+     const recoveryLabel={nl:'Opnieuw controleren',en:'Check again',fr:'Vérifier à nouveau',de:'Erneut prüfen'}[locale]
+     await activate(button(recoveryLabel))
+     await button(ordinaryName).and(register().locator('[aria-expanded="false"]')).waitFor()
+     assert.equal(await page.locator('[data-staff-register-entry]').count(),0,'the refreshed tab is closed pending an explicit open')
+     assert.deepEqual(calls,['discover','discover','discover'],'switching the advertised shift only reads the signed context')
+     malformedDiscovery=true
+     await activate(button(ordinaryName))
+     await page.locator('[data-staff-register-entry="unavailable"]').waitFor()
+     assert.equal(await button(checkout).count(),0,'malformed opening status does not establish a station')
+     await activate(button(recoveryLabel))
+     await button(ordinaryName).and(register().locator('[aria-expanded="false"]')).waitFor()
+     assert.deepEqual(calls,['discover','discover','discover','discover','discover'],'recovery after a malformed reply only reads')
      assert.deepEqual(await inspect(),before)
      calls=[]
     }
@@ -340,7 +360,7 @@ export async function exerciseStaffRegisterBrowser({actorId,scope,privateBackend
      await notice.waitFor()
      assert.match(await notice.textContent(),{nl:/Proefkassa.*geen echt geld/,en:/test register.*real money/,fr:/Caisse de test.*argent réel/,de:/Testkasse.*echtes Geld/}[locale])
      if(process.env.UPT_DISPOSABLE_STAFF_DISCOVERY_ONLY==='1'){
-      console.log('Staff '+station+' signed Workplaces: manual initial retry, confirmed tab, no checkout',locale,mobile?'mobile':'desktop')
+      console.log('Staff '+station+' signed Workplaces: shift change recovery, manual initial retry, confirmed tab, no checkout',locale,mobile?'mobile':'desktop')
       continue
      }
      failSummary=locale==='nl'&&!mobile
