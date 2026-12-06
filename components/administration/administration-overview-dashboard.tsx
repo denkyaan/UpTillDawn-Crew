@@ -42,10 +42,24 @@ async function loadOverviewData(db:ReturnType<typeof createClient>,currentUserId
 
  return {hours,inventory,contracts,financial,rosters,notifications,events,draftDocuments,automationRuns,labels}
 }
+const retryCopy={
+ nl:["Opnieuw laden","Statussen opnieuw laden…"],
+ fr:["Recharger","Rechargement des statuts…"],
+ en:["Reload","Reloading statuses…"],
+ de:["Neu laden","Status wird neu geladen…"],
+} as const
+const countUnavailable=({count,error}:{count:number|null;error:unknown})=>
+ Boolean(error)||count===null||!Number.isSafeInteger(count)||count<0
+
 export function AdministrationOverviewDashboard({locale,currentUserId,admin}:{locale:SupportedUiLocale;currentUserId:string;admin:boolean}){
  const db=useMemo(()=>createClient(),[])
  const [snapshot,setSnapshot]=useState<Awaited<ReturnType<typeof loadOverviewData>>|null>(null)
  const [loadFailed,setLoadFailed]=useState(false)
+ const [attempt,setAttempt]=useState(0)
+ const [refreshing,setRefreshing]=useState(false)
+ const [retryLabel,refreshLabel]=retryCopy[locale]
+ const reload=()=>{setRefreshing(true);setLoadFailed(false);setAttempt(value=>value+1)}
+ const retryButton=<button type="button" className="rounded-lg border px-3 py-2 text-sm" disabled={refreshing} onClick={reload}>{retryLabel}</button>
  useEffect(()=>{
   let active=true
   // The PostgREST abort signal alone is not a guaranteed UI deadline when
@@ -58,10 +72,11 @@ export function AdministrationOverviewDashboard({locale,currentUserId,admin}:{lo
   void Promise.race([loadOverviewData(db,currentUserId).catch(()=>null),hardStop]).then(result=>{
    if(!active)return
    if(result){setSnapshot(result);setLoadFailed(false)}
-   else setLoadFailed(true)
+   else {setSnapshot(null);setLoadFailed(true)}
+   setRefreshing(false)
   })
   return()=>{active=false}
- },[db,currentUserId])
+ },[db,currentUserId,attempt])
  // Even during a slow RLS read, give users their existing seven real workflow
  // destinations. Never invent zero counts or claim fresh data while loading.
  if(!snapshot){
@@ -80,6 +95,7 @@ export function AdministrationOverviewDashboard({locale,currentUserId,admin}:{lo
    <header className="space-y-1"><h1 className="text-2xl font-bold">{t.title}</h1><p className="text-sm text-muted-foreground">{t.intro}</p></header>
    <p role="status" className="text-sm text-muted-foreground">{loadFailed?t.error:
     ({nl:"Actuele statussen laden…",fr:"Chargement des statuts…",en:"Loading live statuses…",de:"Live-Status werden geladen…"} as const)[locale]}</p>
+   {loadFailed&&retryButton}
    <section aria-label={t.intro} className="grid gap-2 md:grid-cols-2">
     {fallback.map(item=><Link prefetch={false} key={item.id} href={item.href} data-administration-priority={item.id}
       className="flex items-center justify-between gap-3 rounded-xl border p-4">
@@ -100,7 +116,7 @@ export function AdministrationOverviewDashboard({locale,currentUserId,admin}:{lo
    title:"Administratief werkcentrum",intro:"Evenementen, personeel, financiën en opvolging in één helder overzicht.",
    events:"Evenementenplanning",eventsLink:"Planning bekijken",noEvents:"Er zijn nog geen toekomstige evenementen ingepland.",
    overview:"Operationele status",allClear:"Er zijn momenteel geen openstaande dossiers die opvolging vragen.",needsReview:"Dossiers vragen opvolging in de onderstaande werkstromen.",
-   noData:"Sommige gegevens konden niet worden opgehaald; open het onderdeel om de status te controleren.",
+   noData:"Sommige statussen konden niet worden bevestigd. Laad het overzicht opnieuw of open het onderdeel.",
    people:"Personeel & planning",money:"Financiën & contracten",operations:"Operaties & automatisering",
    timesheets:"Ingediende werkstaten",rosters:"Roosters ter goedkeuring",financial:"Financiële documenten",contracts:"DJ-contracten & boekingen",
    inventory:"Inventarisafwijkingen",notifications:"Ongelezen meldingen",automation:"Automatische controles",
@@ -114,7 +130,7 @@ export function AdministrationOverviewDashboard({locale,currentUserId,admin}:{lo
    title:"Centre de travail administratif",intro:"Événements, personnel, finances et suivi en un seul aperçu clair.",
    events:"Calendrier des événements",eventsLink:"Voir la planification",noEvents:"Aucun événement futur n'est encore planifié.",
    overview:"État opérationnel",allClear:"Aucun dossier en attente de traitement pour le moment.",needsReview:"Des dossiers doivent être traités dans les sections ci-dessous.",
-   noData:"Certaines données sont indisponibles ; ouvrez la section pour contrôler leur état.",
+   noData:"Certains statuts n’ont pas pu être confirmés. Rechargez l’aperçu ou ouvrez la section concernée.",
    people:"Personnel et planification",money:"Finances et contrats",operations:"Opérations et automatisations",
    timesheets:"Feuilles de temps soumises",rosters:"Plannings à approuver",financial:"Documents financiers",contracts:"Contrats et réservations DJ",
    inventory:"Écarts d'inventaire",notifications:"Notifications non lues",automation:"Contrôles automatiques",
@@ -128,7 +144,7 @@ export function AdministrationOverviewDashboard({locale,currentUserId,admin}:{lo
    title:"Administration work center",intro:"Events, crew, finances and follow-ups in one clear overview.",
    events:"Event schedule",eventsLink:"View planning",noEvents:"No upcoming events are scheduled yet.",
    overview:"Operational status",allClear:"There are currently no cases awaiting attention.",needsReview:"Items require attention in the workstreams below.",
-   noData:"Some data could not be loaded. Open the relevant section to check its status.",
+   noData:"Some statuses could not be verified. Reload the overview or open the relevant section.",
    people:"Crew & planning",money:"Finance & contracts",operations:"Operations & automation",
    timesheets:"Submitted timesheets",rosters:"Rosters awaiting approval",financial:"Financial documents",contracts:"DJ contracts & bookings",
    inventory:"Inventory discrepancies",notifications:"Unread notifications",automation:"Automated checks",
@@ -142,7 +158,7 @@ export function AdministrationOverviewDashboard({locale,currentUserId,admin}:{lo
    title:"Verwaltungsübersicht",intro:"Veranstaltungen, Personal, Finanzen und Nachverfolgung auf einen Blick.",
    events:"Veranstaltungsplanung",eventsLink:"Planung öffnen",noEvents:"Es sind noch keine kommenden Veranstaltungen geplant.",
    overview:"Betriebsstatus",allClear:"Zurzeit sind keine Vorgänge zur Bearbeitung offen.",needsReview:"In den folgenden Bereichen müssen Vorgänge bearbeitet werden.",
-   noData:"Einige Daten konnten nicht geladen werden. Prüfen Sie den betreffenden Bereich.",
+   noData:"Einige Status konnten nicht bestätigt werden. Laden Sie die Übersicht neu oder öffnen Sie den betreffenden Bereich.",
    people:"Personal & Planung",money:"Finanzen & Verträge",operations:"Betrieb & Automatisierung",
    timesheets:"Eingereichte Stundenzettel",rosters:"Dienstpläne zur Genehmigung",financial:"Finanzdokumente",contracts:"DJ-Verträge & Buchungen",
    inventory:"Bestandsabweichungen",notifications:"Ungelesene Meldungen",automation:"Automatische Prüfungen",
@@ -155,23 +171,26 @@ export function AdministrationOverviewDashboard({locale,currentUserId,admin}:{lo
  }[locale]
  const automationRun=automationRuns.data?.[0]??null
  const automationError=Boolean(automationRuns.error||automationRun?.error_code)
- const financialPending=financial.error||draftDocuments.error?null:(financial.count??0)+(draftDocuments.count??0)
- const pendingItems=[hours.count,rosters.count,contracts.count,financialPending,inventory.count,notifications.count]
- const hasDataError=Boolean(hours.error||inventory.error||contracts.error||financial.error||draftDocuments.error||rosters.error||notifications.error||events.error||labels?.error||automationRuns.error)
+ const financialUnverified=countUnavailable(financial)||countUnavailable(draftDocuments)
+ const counts=[hours,rosters,contracts,inventory,notifications]
+ const financialPending=financialUnverified||financial.count===null||draftDocuments.count===null
+  ?null:financial.count+draftDocuments.count
+ const pendingItems=[...counts.map(entry=>countUnavailable(entry)?null:entry.count),financialPending]
+ const hasDataError=Boolean(hours.error||inventory.error||contracts.error||financial.error||draftDocuments.error||rosters.error||notifications.error||events.error||labels?.error||automationRuns.error||counts.some(countUnavailable)||financialUnverified)
  const needsAttention=pendingItems.some(value=>(value??0)>0)||Boolean(automationRun?.error_code)
  const upcomingEvents=events.error?[]:(events.data??[]).slice(0,3)
  const priorityItems=[
-  {id:"timesheets",group:"people",label:w.timesheets,href:"/portals/administration/timesheets",count:hours.count,error:hours.error,
+  {id:"timesheets",group:"people",label:w.timesheets,href:"/portals/administration/timesheets",count:hours.count,error:countUnavailable(hours),
    detail:hours.data?.length?(hours.data.slice(0,2).map(row=>(staffNames.get(row.user_id)||t.staff)+" · "+(eventNames.get(row.event_id)||t.event)).join("; ")):w.hoursOkay},
-  {id:"rosters",group:"people",label:w.rosters,href:"/portals/administration/rosters",count:rosters.count,error:rosters.error,detail:w.planningOkay},
-  {id:"contracts",group:"money",label:w.contracts,href:"/portals/administration/modules/contracts",count:contracts.count,error:contracts.error,
+  {id:"rosters",group:"people",label:w.rosters,href:"/portals/administration/rosters",count:rosters.count,error:countUnavailable(rosters),detail:w.planningOkay},
+  {id:"contracts",group:"money",label:w.contracts,href:"/portals/administration/modules/contracts",count:contracts.count,error:countUnavailable(contracts),
    detail:contracts.data?.length?contracts.data.slice(0,2).map(row=>row.artist_name).join("; "):w.contractsOkay},
-  {id:"finance",group:"money",label:w.financial,href:"/portals/administration/finance",count:financialPending,error:financial.error||draftDocuments.error,
+  {id:"finance",group:"money",label:w.financial,href:"/portals/administration/finance",count:financialPending,error:financialUnverified,
    detail:financialPending===0?w.financeOkay:
     (draftDocuments.count??0)+" "+w.draft+" · "+(financial.count??0)+" "+w.inProgress},
-  {id:"inventory",group:"operations",label:w.inventory,href:"/portals/administration/modules/inventory",count:inventory.count,error:inventory.error,
+  {id:"inventory",group:"operations",label:w.inventory,href:"/portals/administration/modules/inventory",count:inventory.count,error:countUnavailable(inventory),
    detail:inventory.data?.length?inventory.data.slice(0,2).map(item=>item.name+" ("+t.missing+": "+(item.missing_quantity??0)+", "+t.damaged+": "+(item.damaged_quantity??0)+")").join("; "):w.stockOkay},
-  {id:"notifications",group:"operations",label:w.notifications,href:"/portals/administration/modules/notifications",count:notifications.count,error:notifications.error,detail:w.noticesOkay},
+  {id:"notifications",group:"operations",label:w.notifications,href:"/portals/administration/modules/notifications",count:notifications.count,error:countUnavailable(notifications),detail:w.noticesOkay},
   {id:"automations",group:"operations",label:w.automation,href:"/portals/administration/modules/automations",
    count:automationRun?.error_code?1:0,error:automationRuns.error,
    detail:!automationRun?w.noRun:(automationError?w.runFailed:w.runOkay)+" · "+formatDate(automationRun.completed_at)},
@@ -182,7 +201,8 @@ export function AdministrationOverviewDashboard({locale,currentUserId,admin}:{lo
    <h1 className="text-2xl font-bold tracking-tight sm:text-3xl">{w.title}</h1>
    <p className="text-sm leading-6 text-muted-foreground">{w.intro}</p>
   </header>
-  {hasDataError&&<p role="alert" className="rounded-xl border border-amber-600/50 px-4 py-3 text-sm">{w.noData}</p>}
+  {hasDataError&&<><p role="alert" className="rounded-xl border border-amber-600/50 px-4 py-3 text-sm">{w.noData}</p>
+   <div className="flex items-center gap-2">{retryButton}{refreshing&&<span role="status">{refreshLabel}</span>}</div></>}
   <section aria-label={w.events} className="rounded-2xl border bg-card p-4 sm:p-5">
    <div className="flex items-center justify-between gap-3">
     <h2 className="text-lg font-bold">{w.events}</h2>
