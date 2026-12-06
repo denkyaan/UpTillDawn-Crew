@@ -31,8 +31,12 @@ export async function exerciseStaffRegisterBrowser({actorId,scope,privateBackend
  if(nextOrigin&&!/^http:\/\/127\.0\.0\.1:[1-9]\d{3,4}$/.test(nextOrigin))throw Error('Next fixture requires a literal loopback origin')
  const appRoot=process.env.UPT_DISPOSABLE_STAFF_APP_ROOT||nextOrigin
  if(nextOrigin&&process.env.UPT_DISPOSABLE_STAFF_APP_ROOT)throw Error('Choose exactly one app fixture')
- const apiPrefix=appRoot?'/api/uptilldawn/staff-register-rehearsal':''
- const authOrigin='http://127.0.0.1:54321'
+ const ordinary=process.env.UPT_DISPOSABLE_STAFF_SIGNED_UI==='1'
+ if(ordinary&&(!appRoot||nextOrigin))throw Error('Choose a compiled native UI for the signed staff fixture')
+ const mockOrigin='https://uptilldawn-main.uptilldawn.workers.dev'
+ const apiPrefix=ordinary?'/api/crew/register':appRoot?'/api/uptilldawn/staff-register-rehearsal':''
+ const authOrigin=ordinary?'https://npbjrtiolqperdgljnhi.supabase.co':'http://127.0.0.1:54321'
+ const cookieName=ordinary?'sb-npbjrtiolqperdgljnhi-auth-token':'sb-127-auth-token'
  const fixtureUser={id:actorId,email:'register@example.invalid',aud:'authenticated',role:'authenticated',app_metadata:{},user_metadata:{},identities:[],created_at:'2026-01-01T00:00:00Z'}
  const encode=o=>Buffer.from(JSON.stringify(o)).toString('base64url')
  const expires_at=Math.floor(Date.now()/1000)+3600
@@ -63,7 +67,7 @@ export async function exerciseStaffRegisterBrowser({actorId,scope,privateBackend
  `},jsx:'automatic',bundle:true,write:false,outfile:'fixture.js'})
  const assets=new Map(compiled?.outputFiles.map(f=>[f.path.endsWith('.css')?'/fixture.css':'/fixture.js',f.contents]))
  const nonce=randomUUID()
- const signedCookie='sb-127-auth-token=base64-'+encode(authSession)
+ const signedCookie=cookieName+'=base64-'+encode(authSession)
  function supabaseFixture(u,accept){
   const name=u.pathname.split('/').at(-1)
   const shift={id:scope.workSessionId,event_id:scope.eventId,workplace_id:scope.workplaceId,user_id:actorId,status:'active',role_name:'Crew',
@@ -95,6 +99,7 @@ export async function exerciseStaffRegisterBrowser({actorId,scope,privateBackend
   res.end(JSON.stringify(supabaseFixture(u,req.headers.accept)))
  }):null
  let calls=[],lastIntent=null,badReceiptReads=0,failDiscovery=false,skipBooking=false
+ let discoveryOverride=undefined
  let boundary
  const sameDesk=ref=>['station','eventId','workplaceId'].every(k=>ref[k]===scope[k])
  const exactScope=ref=>sameDesk(ref)&&ref.workSessionId===scope.workSessionId
@@ -102,6 +107,7 @@ export async function exerciseStaffRegisterBrowser({actorId,scope,privateBackend
   async discover(){
    calls.push('discover')
    if(failDiscovery){failDiscovery=false;throw Error('Fixture discovery unavailable')}
+   if(discoveryOverride!==undefined){const result=discoveryOverride;discoveryOverride=undefined;return result}
    return privateBackend.discover()
   },
   async catalogue(ref){
@@ -169,7 +175,7 @@ export async function exerciseStaffRegisterBrowser({actorId,scope,privateBackend
   }
   try{
    const method=req.method
-   const response=await boundary(new Request(new URL(req.url,origin),{method,headers:req.headers,
+   const response=await boundary(new Request(new URL(req.url,ordinary?mockOrigin:origin),{method,headers:req.headers,
     ...(method==='POST'?{body:Readable.toWeb(req),duplex:'half'}:{})}))
    res.writeHead(response.status,Object.fromEntries(response.headers))
    res.end(await response.text())
@@ -177,8 +183,8 @@ export async function exerciseStaffRegisterBrowser({actorId,scope,privateBackend
  })
  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve))
  const origin='http://127.0.0.1:'+server.address().port
- const url=origin
- boundary=staffRegisterRequest({origin,prefix:apiPrefix,authorize:async request=>{
+ const url=ordinary?mockOrigin:origin
+ boundary=staffRegisterRequest({origin:url,prefix:apiPrefix,authorize:async request=>{
   const cookies=new Set(request.headers.get('cookie')?.split(/;\s*/)??[])
   return cookies.has('staff_register_fixture='+nonce)&&(!appRoot||cookies.has(signedCookie))?backend:null
  }})
@@ -191,10 +197,10 @@ export async function exerciseStaffRegisterBrowser({actorId,scope,privateBackend
    assert.equal(new URL(blocked.headers.get('location'),url).pathname,'/login')
    assert.deepEqual(nextReads,[])
   }
-  assert.equal((await fetch(url+apiPrefix+'/active-register')).status,401)
+  assert.equal((await fetch(origin+apiPrefix+'/active-register')).status,401)
   const beforeWrongDesk=await inspect()
   const wrongDesk='ff000000-0000-4000-8000-000000000001'
-  const otherCatalogue=await fetch(url+apiPrefix+'/catalogue?'+new URLSearchParams({...scope,workplaceId:wrongDesk}),{
+  const otherCatalogue=await fetch(origin+apiPrefix+'/catalogue?'+new URLSearchParams({...scope,workplaceId:wrongDesk}),{
    headers:{Cookie:'staff_register_fixture='+nonce+(appRoot?'; '+signedCookie:'')},
   })
   assert.equal(otherCatalogue.status,503,'the actual SQL guard refuses a different desk even with the signed fixture session')
@@ -213,13 +219,25 @@ export async function exerciseStaffRegisterBrowser({actorId,scope,privateBackend
    try{
     context=await browser.newContext({locale,viewport:{width:mobile?390:1280,height:844},isMobile:mobile,hasTouch:mobile,serviceWorkers:'block'})
     await context.addCookies([{name:'staff_register_fixture',value:nonce,url},...(appRoot?[
-     {name:'sb-127-auth-token',value:'base64-'+encode(authSession),url},
+     {name:cookieName,value:'base64-'+encode(authSession),url},
      {name:'uptilldawn-language',value:locale,url},{name:'uptilldawn-language-source',value:'account',url},
     ]:[])])
     if(appRoot)await context.routeWebSocket('**/*',ws=>ws.close())
     await context.route('**/*',async route=>{
      const u=new URL(route.request().url())
-     if(u.origin===url)return route.continue()
+     if(u.origin===url){
+      if(!ordinary)return route.continue()
+      // Fulfill the real compiled origin on loopback only. No requests are
+      // sent to Main or its actual Supabase instance.
+      const request=route.request()
+      const headers=await request.allHeaders()
+      const response=await fetch(origin+u.pathname+u.search,{
+       method:request.method(),headers,redirect:'manual',
+       ...(request.postDataBuffer()?{body:request.postDataBuffer()}:{}),
+      })
+      return route.fulfill({status:response.status,headers:Object.fromEntries(response.headers),
+       body:Buffer.from(await response.arrayBuffer())})
+     }
      if(!appRoot||u.origin!==authOrigin)return route.abort()
      const headers={'access-control-allow-origin':url,'access-control-allow-headers':'*','access-control-allow-methods':'GET,POST,HEAD,OPTIONS'}
      if(route.request().method()==='OPTIONS')return route.fulfill({status:204,headers})
@@ -232,8 +250,12 @@ export async function exerciseStaffRegisterBrowser({actorId,scope,privateBackend
      return p
     }
     let page=await createPage()
-    const pageUrl=url+'/workplaces?locale='+locale+(appRoot?'&register=rehearsal&event='+scope.eventId+'&workplace='+scope.workplaceId:'')
-    const register=()=>appRoot?page.locator('[data-staff-app-rehearsal]'):page
+    const pageUrl=url+'/workplaces?locale='+locale+(appRoot?(ordinary?'':'&register=rehearsal')+
+     '&event='+scope.eventId+'&workplace='+scope.workplaceId:'')
+    const registerMarker=ordinary?'[data-staff-app-register]':'[data-staff-app-rehearsal]'
+    const register=()=>appRoot?page.locator(registerMarker):page
+    const ordinaryName=tokens?{nl:'Tokens',en:'Tokens',fr:'Jetons',de:'Wertmarken'}[locale]:
+     merch?'Merch':{nl:'Drank',en:'Drinks',fr:'Boissons',de:'Getränke'}[locale]
     const button=name=>register().getByRole('button',{name,exact:true})
     const alert=()=>register().getByRole('alert')
     const open=location=>page.goto(location,{waitUntil:'domcontentloaded'})
@@ -246,38 +268,63 @@ export async function exerciseStaffRegisterBrowser({actorId,scope,privateBackend
       console.error('Staff app fixture route state:',new URL(page.url()).pathname,(await page.locator('body').innerText()).slice(0,320))
       throw error
      })
-     assert.equal(await page.locator('[data-staff-app-rehearsal]').count(),0)
+     assert.equal(await page.locator(registerMarker).count(),0)
      assert.equal(await button(checkout).count(),0)
      assert.deepEqual(calls,[],'an unassigned card does not mount or read the rehearsal')
-     await open(pageUrl.replace('&register=rehearsal',''))
-     await page.locator('article[id="workplace-'+scope.workplaceId+'"]').waitFor()
-     assert.equal(await page.locator('[data-staff-app-rehearsal]').count(),0,'normal signed work list is unchanged')
-     assert.deepEqual(calls,[])
+     if(!ordinary){
+      await open(pageUrl.replace('&register=rehearsal',''))
+      await page.locator('article[id="workplace-'+scope.workplaceId+'"]').waitFor()
+      assert.equal(await page.locator(registerMarker).count(),0,'normal signed work list is unchanged')
+      assert.deepEqual(calls,[])
+     }
     }else{
      await open(pageUrl+'&other=1')
      await page.locator('[data-staff-register-entry="different-workplace"]').waitFor()
      assert.equal(await button(checkout).count(),0)
      assert.deepEqual(calls,['discover'],'viewing a stale workpost never opens an unrelated sale')
     }
+    if(ordinary&&locale==='nl'&&!mobile){
+     discoveryOverride=null
+     const noShift=page.waitForResponse(r=>new URL(r.url()).pathname===apiPrefix+'/active-register')
+     await open(pageUrl)
+     assert.equal(await (await noShift).json(),null)
+     assert.equal(await register().count(),0,'no active assignment has no clickable cash tab')
+     await open(pageUrl)
+     await register().waitFor()
+     discoveryOverride={...scope,workSessionId:'ff000000-0000-4000-8000-000000000001'}
+     await activate(button(ordinaryName))
+     await page.locator('[data-staff-register-entry="inactive"]').waitFor()
+     assert.equal(await button(checkout).count(),0,'a shift change between showing and opening a tab cannot use it')
+     assert.deepEqual(calls,['discover','discover','discover'])
+     assert.deepEqual(await inspect(),before)
+     calls=[]
+    }
     const firstReads=appRoot?['discover','discover']:['discover','discover','discover']
-    failDiscovery=true
+    failDiscovery=!ordinary
     const readsBefore=nextReads.length
     await open(pageUrl)
-    await page.locator('[data-staff-register-entry="unavailable"]').waitFor().catch(async error=>{
-     if(nextSupabase)console.error('Next fixture state:',(await page.locator('body').innerText()).slice(0,1700),nextReads.slice(readsBefore),calls,
-      'marker:',await page.locator('[data-staff-app-rehearsal]').count())
-     throw error
-    })
-    if(nextSupabase){
-     const requests=nextReads.slice(readsBefore)
-     for(const p of ['/rest/v1/rpc/upt_current_session_context','/rest/v1/shifts','/rest/v1/workplaces'])
-      assert.ok(requests.includes(p),'Next SSR authenticated read: '+p)
-     assert.deepEqual(calls,['discover'],'the fallback must not start a second discovery')
-     assert.equal(await page.locator('[data-shell-hydrating] [data-staff-app-rehearsal]').count(),0)
+    if(ordinary){
+     await register().waitFor()
+     assert.equal(await button(checkout).count(),0,'register actions stay closed until the tab is opened')
+     await activate(button(ordinaryName))
+    }else{
+     await page.locator('[data-staff-register-entry="unavailable"]').waitFor().catch(async error=>{
+      if(nextSupabase)console.error('Next fixture state:',(await page.locator('body').innerText()).slice(0,1700),nextReads.slice(readsBefore),calls,
+       'marker:',await page.locator('[data-staff-app-rehearsal]').count())
+      throw error
+     })
+     if(nextSupabase){
+      const requests=nextReads.slice(readsBefore)
+      for(const p of ['/rest/v1/rpc/upt_current_session_context','/rest/v1/shifts','/rest/v1/workplaces'])
+       assert.ok(requests.includes(p),'Next SSR authenticated read: '+p)
+      assert.deepEqual(calls,['discover'],'the fallback must not start a second discovery')
+      assert.equal(await page.locator('[data-shell-hydrating] [data-staff-app-rehearsal]').count(),0)
+     }
+     if(appRoot)await page.locator('[data-app-shell-ready] [data-workplace-context-ready="true"] [data-staff-app-rehearsal]').waitFor()
+     assert.equal(await button(checkout).count(),0)
+     await activate(button(retry))
     }
-    if(appRoot)await page.locator('[data-app-shell-ready] [data-workplace-context-ready="true"] [data-staff-app-rehearsal]').waitFor()
-    assert.equal(await button(checkout).count(),0)
-    await activate(button(retry))
+    const reopenReads=ordinary?['discover','discover']:['discover']
     const tile=()=>tokens?page.getByRole('button',{name:/^(?:€\s*5[.,]00|5[.,]00\s*€),/}):page.getByRole('button',{name:merch?/^Shirt,/:/^Cola,/})
     if(tokens){
      await activate(tile())
@@ -320,6 +367,7 @@ export async function exerciseStaffRegisterBrowser({actorId,scope,privateBackend
     await page.close()
     page=await createPage()
     await open(pageUrl)
+    if(ordinary)await activate(button(ordinaryName))
     await alert().waitFor().catch(async error=>{
      if(nextSupabase)console.error('Next missing receipt alert:',calls,(await page.locator('body').innerText()).slice(0,2000))
      throw error
@@ -347,7 +395,7 @@ export async function exerciseStaffRegisterBrowser({actorId,scope,privateBackend
      assert.match(await output.textContent(),/^2 /)
      assert.equal((await page.locator('[data-staff-bar-half-pieces]').textContent()).trim(),'2')
     }
-    assert.deepEqual(calls,[...firstReads,'catalogue','checkout','discover','receipt','receipt'],'reopen reads the committed receipt without a sale')
+    assert.deepEqual(calls,[...firstReads,'catalogue','checkout',...reopenReads,'receipt','receipt'],'reopen reads the committed receipt without a sale')
     if(tokens||merch){
      badReceiptReads=1
      await activate(button(next))
@@ -358,7 +406,7 @@ export async function exerciseStaffRegisterBrowser({actorId,scope,privateBackend
     }
     await activate(button(next))
     await tile().waitFor()
-    assert.deepEqual(calls,[...firstReads,'catalogue','checkout','discover','receipt','receipt',...(tokens||merch?['receipt','receipt']:[]),'receipt','catalogue'])
+    assert.deepEqual(calls,[...firstReads,'catalogue','checkout',...reopenReads,'receipt','receipt',...(tokens||merch?['receipt','receipt']:[]),'receipt','catalogue'])
     assert.deepEqual(await inspect(),after)
     if(closeUnbooked){
      calls=[];skipBooking=true
@@ -377,18 +425,19 @@ export async function exerciseStaffRegisterBrowser({actorId,scope,privateBackend
      assert.deepEqual(calls,['checkout','receipt','close'])
      assert.equal(await page.locator('[data-staff-attempt="closed"]').count(),0,'lost close reply is not proof')
      await page.reload({waitUntil:'domcontentloaded'})
+     if(ordinary)await activate(button(ordinaryName))
      await page.locator('[data-staff-attempt="closed"]').waitFor()
      assert.equal(await page.locator('[data-staff-token-receipt]').count(),0)
      await activate(button(next));await tile().waitFor()
      await assert.rejects(book(lastIntent),{code:'22023',message:'own_register_attempt_closed_unbooked'})
-     assert.deepEqual(calls,['checkout','receipt','close','discover','receipt','receipt','catalogue'])
+     assert.deepEqual(calls,['checkout','receipt','close',...reopenReads,'receipt','receipt','catalogue'])
      assert.deepEqual(await inspect(),after,'closing never issues vouchers or changes stock')
      console.log('Staff Tokens browser: explicit physical check, no booking, lost close response recovered safely',locale,mobile?'mobile':'desktop')
     }
     await context.close()
     await resetCase(committed)
     assert.deepEqual(await inspect(),before,'remove only this exact synthetic order after committed receipt proof')
-    console.log('Staff '+(tokens?'Tokens':merch?'Merch':'Bar')+(appRoot?' real /workplaces app':'')+' browser + disposable SQL: signed discovery, no cross-workplace fallback, one checkout after a lost reply',locale,mobile?'mobile':'desktop')
+    console.log('Staff '+(tokens?'Tokens':merch?'Merch':'Bar')+(ordinary?' normal /workplaces app':appRoot?' real /workplaces app':'')+' browser + disposable SQL: signed discovery, no cross-workplace fallback, one checkout after a lost reply',locale,mobile?'mobile':'desktop')
    }finally{await context?.close()}
   }
  }finally{await browser?.close();nextSupabase?.closeAllConnections();if(nextSupabase?.listening)await new Promise(resolve=>nextSupabase.close(resolve));await new Promise(resolve=>server.close(resolve))}

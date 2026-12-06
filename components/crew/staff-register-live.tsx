@@ -1,0 +1,102 @@
+'use client'
+
+import {useEffect,useRef,useState} from 'react'
+import {StaffWorkplaceRegister} from './staff-workplace-register'
+import {readCurrentOperatorRegister} from '../../lib/venue/current-operator-register'
+import {GOD_ENVIRONMENTS} from '../../lib/god-mode-environments'
+import type {CheckoutScope,RegisterCheckoutTransport} from '../../lib/venue/register-checkout-intent'
+import type {VoucherLocale} from '../../lib/venue/voucher-handout'
+
+const names={
+ nl:{tokens:'Tokens',bar:'Drank',merch:'Merch'},
+ en:{tokens:'Tokens',bar:'Drinks',merch:'Merch'},
+ fr:{tokens:'Jetons',bar:'Boissons',merch:'Merch'},
+ de:{tokens:'Wertmarken',bar:'Getränke',merch:'Merch'},
+} as const
+const prefix='/api/crew/register/'
+const supportsRegister=()=>typeof window!=='undefined'&&
+ (window.location.origin===GOD_ENVIRONMENTS.main.origin||window.location.origin===GOD_ENVIRONMENTS.production.origin)
+
+async function request(path:string,signal:AbortSignal,body?:unknown){
+ if(!supportsRegister())throw new Error('Staff register unavailable')
+ const response=await fetch(prefix+path,{signal,credentials:'same-origin',cache:'no-store',redirect:'error',
+  ...(body===undefined?{}:{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)})})
+ if(!response.ok||response.headers.get('content-type')?.split(';')[0].trim().toLowerCase()!=='application/json')
+  throw new Error('Staff register unavailable')
+ return response.json()
+}
+const discover=(signal:AbortSignal)=>request('active-register',signal)
+const catalogue=(scope:CheckoutScope,signal:AbortSignal)=>request('catalogue?'+new URLSearchParams(scope),signal)
+const transport:RegisterCheckoutTransport={
+ checkout:(intent,signal)=>request('checkout',signal,intent),
+ receipt:(ref,signal)=>request('receipt?'+new URLSearchParams(ref),signal),
+ closeUnbooked:(ref,tenderClear,signal)=>request('close-unbooked',signal,{ref,tenderClear}),
+}
+type Card=Pick<CheckoutScope,'eventId'|'workplaceId'>
+type Props={actorId:string;cards:Card[];locale:VoucherLocale}
+
+function matchCard(cards:Card[],data:unknown){
+ for(const card of cards){
+  const found=readCurrentOperatorRegister(card,data)
+  if(found.status==='ready')return found.scope
+ }
+ return null
+}
+const scopeKey=({eventId,workplaceId,workSessionId,station}:CheckoutScope)=>
+ [eventId,workplaceId,workSessionId,station].join(':')
+
+/** No tab is shown until the ordinary signed API verifies an active register
+ * belonging to a card this employee can currently see. No fixture fallbacks. */
+export default function StaffRegisterLive(props:Props){
+ const key=props.cards.map(card=>card.eventId+':'+card.workplaceId).sort().join(',')
+ return <Entry key={props.actorId+':'+key} {...props}/>
+}
+function Entry({actorId,cards,locale}:Props){
+ const host=useRef<HTMLDivElement>(null)
+ const [scope,setScope]=useState<CheckoutScope|null>(null)
+ const [opened,setOpened]=useState(false)
+ useEffect(()=>{
+  if(!supportsRegister())return
+  const marker=host.current
+  const shell=marker?.closest('[data-app-shell-ready="true"]')
+  const container=marker?.closest('[data-workplace-context-ready]')
+  if(!shell||!container)return
+  let active:AbortController|null=null
+  let mounted=true
+  function confirm(){
+   if(!mounted)return
+   if(container?.getAttribute('data-workplace-context-ready')!=='true'){
+    active?.abort();active=null
+    setScope(null);setOpened(false)
+    return
+   }
+   if(active)return
+   const controller=new AbortController()
+   active=controller
+   const timer=setTimeout(()=>controller.abort(),8000)
+   void discover(controller.signal).then(result=>{
+    if(!controller.signal.aborted)setScope(matchCard(cards,result))
+   }).catch(()=>{}).finally(()=>clearTimeout(timer))
+  }
+  const observer=new MutationObserver(confirm)
+  observer.observe(container,{attributes:true,attributeFilter:['data-workplace-context-ready']})
+  queueMicrotask(()=>{if(host.current===marker)confirm()})
+  return ()=>{mounted=false;observer.disconnect();active?.abort()}
+ // The entry is remounted only when the signed actor/card list changes.
+ // eslint-disable-next-line react-hooks/exhaustive-deps
+ },[])
+ const verifyOpening=async(signal:AbortSignal)=>{
+  if(!scope)return null
+  const current=matchCard(cards,await discover(signal))
+  // A transfer between showing the tab and opening it must not enter the
+  // previously advertised station or silently enter the replacement.
+  return current&&scopeKey(current)===scopeKey(scope)?current:null
+ }
+ return <div ref={host} hidden={!scope}>{scope&&<section aria-label={names[locale][scope.station]} data-staff-app-register={scope.station}
+  className="space-y-3 rounded-xl border p-4">
+  <button type="button" aria-expanded={opened} onClick={()=>setOpened(value=>!value)}
+   className="rounded-md border px-3 py-2 font-semibold">{names[locale][scope.station]}</button>
+  {opened&&<StaffWorkplaceRegister actorId={actorId} eventId={scope.eventId} workplaceId={scope.workplaceId}
+   locale={locale} discover={verifyOpening} loadCatalogue={catalogue} transport={transport}/>}
+ </section>}</div>
+}
