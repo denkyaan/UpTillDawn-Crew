@@ -51,6 +51,12 @@ const simulationNotice={
  fr:'Les tickets de test comptent uniquement dans ce service d’essai. Aucun vrai paiement ni ticket délivré.',
  de:'Testbons zählen nur in dieser Testschicht. Keine echte Zahlung oder Ausgabe.',
 } as const
+const stillNeeded={
+ nl:(amount:string)=>`Voeg nog minstens ${amount} toe om het minimumbedrag te bereiken.`,
+ en:(amount:string)=>`Add at least ${amount} more to reach the minimum purchase.`,
+ fr:(amount:string)=>`Ajoutez au moins ${amount} pour atteindre le montant minimum.`,
+ de:(amount:string)=>`Füge noch mindestens ${amount} hinzu, um den Mindestbetrag zu erreichen.`,
+} as const
 const simulationRejected={
  nl:'De oefenkassa heeft deze uitgifte niet verwerkt.',
  en:'The practice register did not record this handout.',
@@ -75,6 +81,9 @@ function PracticeBasket({settings,locale,recordPracticeHandout}:{settings:TokenS
  const displayNotice=recordPracticeHandout?simulationNotice[locale]:notice
  const quote=tokenQuote(settings,basket)
  const handOut=voucherHandout(locale,quote.vouchers,settings.vouchersPerStrip)
+ const purchaseHint=quote.status==='below-minimum'&&quote.totalCents>0
+  ?stillNeeded[locale](euro(settings.minimumCents-quote.totalCents))
+  :null
  function resetBasket(){
   setPreview(null);setFailed(false);confirmedBasket.current=false
   setBasket(tokenBasketFor(settings.amounts))
@@ -100,8 +109,9 @@ function PracticeBasket({settings,locale,recordPracticeHandout}:{settings:TokenS
   <div role="status">
    <p>{total}: <output data-token-total>{euro(quote.totalCents)}</output></p>
    <p>{vouchers}: <output data-token-vouchers>{handOut}</output></p>
+   {purchaseHint&&<p data-token-minimum-needed>{purchaseHint}</p>}
   </div>
-  {quote.status==='not-divisible'&&<p role="alert">{remainder}</p>}
+  {quote.status==='not-divisible'&&<p role="alert" data-token-whole-only>{remainder}</p>}
   <div className="flex flex-wrap gap-2">
    <button type="button" className="rounded border px-3 py-2" onClick={resetBasket}>{clear}</button>
    <button type="button" className="rounded border px-3 py-2 disabled:opacity-50" disabled={quote.status!=='ready'} onClick={checkOut}>{checkout}</button>

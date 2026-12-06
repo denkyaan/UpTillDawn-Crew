@@ -323,6 +323,42 @@ try {
  await pay.tap()
  assert.equal(await mobile.locator('[data-bar-receipt-collected]').textContent(),'1 strip + 2 bonnetjes + 1 halve bon')
  assert.deepEqual(await mobile.evaluate(()=>window.orders),[{collected:7.5,lines:[{productId:'sample',quantity:1}]}])
+ const tokenLabels={
+  nl:['Oefenshift starten','Oefenafrekening','Aantal','Voeg nog minstens','geheel aantal bonnetjes','1 strip'],
+  en:['Start practice shift','Practice checkout','Quantity','Add at least','whole number of vouchers','1 strip'],
+  fr:['Démarrer le service d’essai','Caisse de test','Quantité','Ajoutez au moins','nombre entier de tickets','1 bande'],
+  de:['Testschicht starten','Testkasse','Menge','Füge noch mindestens','ganze Anzahl Bons','1 Streifen'],
+ }
+ for(const [locale,[start,confirm,quantity,needed,whole,strip]] of Object.entries(tokenLabels)){
+  for(const [page,touch] of [[desktop,false],[mobile,true]]){
+   const click=button=>touch?button.tap():button.click()
+   await page.goto(url+'?screen=practice&locale='+locale)
+   await click(page.getByRole('button',{name:start,exact:true}))
+   const button=page.getByRole('button',{name:confirm,exact:true})
+   const tile=amount=>page.getByRole('button',{name:new RegExp(`(?:^|[^0-9])${amount}[,.]00.*${quantity}`)})
+   const minimum=page.locator('[data-token-minimum-needed]')
+   const wholeOnly=page.locator('[data-token-whole-only]')
+   assert.equal(await minimum.count(),0,'no warning on an empty order')
+   assert.equal(await tile(1).count(),0,'no €1 tile')
+   await click(tile(5))
+   await minimum.waitFor()
+   const remaining=await minimum.textContent()
+   assert.ok(remaining.includes(needed)&&/5[,.]00/.test(remaining),`localized amount due: ${locale} ${remaining}`)
+   assert.equal(await button.isDisabled(),true,'€5 is below the minimum')
+   await click(tile(10))
+   assert.equal(await minimum.count(),0)
+   assert.ok((await wholeOnly.textContent()).includes(whole),`€15 cannot buy whole €2 vouchers: ${locale}`)
+   assert.equal(await button.isDisabled(),true,'no fractional issuance')
+   await tile(5).press('-')
+   assert.equal(await wholeOnly.count(),0)
+   assert.equal(await button.isEnabled(),true)
+   assert.equal(await page.locator('[data-token-vouchers]').textContent(),strip)
+   await click(button)
+   assert.ok((await page.locator('[data-token-practice-receipt]').textContent()).startsWith(strip))
+   assert.equal(await button.isDisabled(),true)
+  }
+ }
+ console.log('Tokens: minimum and whole-voucher recovery, four languages × mobile and desktop.')
  const practiceLabels={
   nl:['Oefenshift starten','Drank','1 strip ontvangen','1 bonnetje ontvangen','Afrekenen','Beker toevoegen','Afbreken','Er zijn niet genoeg oefenbonnen in omloop.'],
   en:['Start practice shift','Drinks','Receive 1 strip','Receive 1 voucher','Checkout','Add cup','Cancel','Not enough practice vouchers are in circulation.'],
