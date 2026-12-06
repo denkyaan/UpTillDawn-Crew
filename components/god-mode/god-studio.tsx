@@ -1,7 +1,7 @@
 'use client'
 
 import dynamic from 'next/dynamic'
-import {useEffect,useRef,useState,useSyncExternalStore} from 'react'
+import {useCallback,useEffect,useRef,useState,useSyncExternalStore} from 'react'
 import {GodModeEditor} from './god-mode-editor'
 import {GodVisualBuilder} from './god-visual-builder'
 import {GodAutomationBuilder} from './god-automation-builder'
@@ -151,6 +151,8 @@ export function GodStudio(){
   const [errorReports,setErrorReports]=useState<RecoveryReport[]>([])
   const [errorReportsStatus,setErrorReportsStatus]=useState<'loading'|'ready'|'error'>('loading')
   const [selectedErrorReport,setSelectedErrorReport]=useState<string|null>(null)
+  const incidentIntent=useRef(false)
+  const incidentRead=useRef(0)
   const [verifyReportId,setVerifyReportId]=useState<string|null>(null)
   const [verifiedReleaseSha,setVerifiedReleaseSha]=useState('')
   const [verificationNote,setVerificationNote]=useState('')
@@ -217,24 +219,37 @@ export function GodStudio(){
     void api<{connected:boolean}>('/api/god/sql').then(data=>{if(active)setDatabaseConnected(data.connected)}).catch(()=>{})
     return()=>{active=false}
   },[])
-  useEffect(()=>{
-    let active=true
-    void api<{reports:RecoveryReport[]}>('/api/god/error-reports?limit=60')
-      .then(data=>{
-        if(!active)return
-        setErrorReports(pendingMakerIncidents(data.reports))
-        setErrorReportsStatus('ready')
-        const requested=new URLSearchParams(window.location.search).get('error-report')
-        if(!requested)return
-        const report=data.reports.find(item=>item.id===requested)
-        if(!report)return
-        setSelectedErrorReport(report.id)
-        setTextAiPrompt(current=>current||recoveryPrompt(report))
-        setTab('ai')
-      })
-      .catch(()=>{if(active)setErrorReportsStatus('error')})
-    return()=>{active=false}
+  const readErrorReports=useCallback((cancel?:AbortSignal)=>{
+    const read=++incidentRead.current
+    const timeout=AbortSignal.timeout(15_000)
+    const signal=cancel?AbortSignal.any([cancel,timeout]):timeout
+    const isCurrent=()=>!cancel?.aborted&&read===incidentRead.current
+    return api<{reports:RecoveryReport[]}>('/api/god/error-reports?limit=60',undefined,'GET',signal).then(data=>{
+      if(!isCurrent())return
+      const pending=pendingMakerIncidents(data.reports)
+      setErrorReports(pending)
+      setErrorReportsStatus('ready')
+      // A notification URL offers one initial selection. List refreshes
+      // must never replace a Maker's chosen incident or their draft prompt.
+      if(incidentIntent.current)return
+      incidentIntent.current=true
+      const requested=new URLSearchParams(window.location.search).get('error-report')
+      const report=pending.find(item=>item.id===requested)
+      if(!report)return
+      setSelectedErrorReport(report.id)
+      setTextAiPrompt(makerIncidentPrompt(report))
+      setTab('ai')
+    }).catch(error=>{
+      if(!isCurrent())return
+      setErrorReportsStatus('error')
+      throw error
+    })
   },[])
+  useEffect(()=>{
+    const controller=new AbortController()
+    void readErrorReports(controller.signal).catch(()=>{})
+    return()=>controller.abort()
+  },[readErrorReports])
   useEffect(()=>{if(!changes.length)return;const guard=(event:BeforeUnloadEvent)=>{event.preventDefault()};window.addEventListener('beforeunload',guard);return()=>window.removeEventListener('beforeunload',guard)},[changes.length])
 
   async function open(file:string,targetLine=1){
@@ -285,31 +300,22 @@ export function GodStudio(){
     setDrafts(current=>({...current,...Object.fromEntries(aiReply.changes.map(c=>[c.path,c.content]))}));setAiReply(null);setMessage('AI-voorstel in je concept gezet. Controleer de verschillen voordat je opslaat.')
   }
 
-  function recoveryPrompt(report:RecoveryReport){
-    return makerIncidentPrompt(report)
-  }
-
   async function loadErrorReports(){
     setErrorReportsStatus('loading')
-    try{
-      const data=await api<{reports:RecoveryReport[]}>('/api/god/error-reports?limit=60')
-      setErrorReports(pendingMakerIncidents(data.reports))
-      setErrorReportsStatus('ready')
-    if(typeof window!=='undefined'){
-      const requested=new URLSearchParams(window.location.search).get('error-report')
-      if(requested){
-        const report=data.reports.find(item=>item.id===requested)
-        if(report){
-          setSelectedErrorReport(report.id)
-          setTextAiPrompt(current=>current||recoveryPrompt(report))
-          setTab('ai')
-        }
-      }
-    }
-    }catch(error){
-      setErrorReportsStatus('error')
-      throw error
-    }
+    await readErrorReports()
+  }
+
+  function selectErrorReport(id:string,prompt:string){
+    incidentIntent.current=true
+    setSelectedErrorReport(id)
+    setTextAiPrompt(prompt)
+    setTextAiResult(null)
+  }
+
+  function detachErrorReport(clearPrompt=false){
+    incidentIntent.current=true
+    setSelectedErrorReport(null)
+    if(clearPrompt&&selectedErrorReport){setTextAiPrompt('');setTextAiResult(null)}
   }
 
   async function executeTextAi(){
@@ -336,7 +342,7 @@ export function GodStudio(){
     setTextAiResult(result)
     if(result.changes[0])setPath(result.changes[0].path)
     await load()
-    if(selectedErrorReport)await loadErrorReports()
+    if(selectedErrorReport)await loadErrorReports().catch(()=>{})
     setMessage('AI tekstuitvoering is als concept klaargezet. Controleer de wijzigingen en publiceer pas na geslaagde tests.')
   }
 
@@ -346,9 +352,10 @@ export function GodStudio(){
     const result=await api<{evidence:{runId:number;sha:string;environment:string}}>('/api/god/error-reports',{
       action:'resolve',reportId,sha:verifiedReleaseSha.trim().toLowerCase(),note:verificationNote.trim(),
     })
-    if(selectedErrorReport===reportId)setSelectedErrorReport(null)
+    setErrorReports(current=>current.filter(report=>report.id!==reportId))
+    if(selectedErrorReport===reportId)detachErrorReport(true)
     setVerifyReportId(null);setVerifiedReleaseSha('');setVerificationNote('')
-    await loadErrorReports()
+    await loadErrorReports().catch(()=>{})
     setMessage('Herstel bevestigd met deploymentbewijs (#'+result.evidence.runId+'). Het rapport is afgesloten.')
   }
   function inspectFrame(frame:HTMLIFrameElement){
@@ -379,7 +386,7 @@ export function GodStudio(){
   return <div className="space-y-4">
     <nav aria-label="God Mode gereedschappen" className="min-w-0 space-y-3 rounded-2xl border p-3">
       <div className="flex flex-wrap gap-2">
-        {(['main','production'] as const).map(target=><button key={target} type="button" aria-pressed={environment===target} onClick={()=>{setEnvironment(target);setSelectedErrorReport(null);setTab('overview')}} className={'rounded-xl border px-4 py-2 text-sm font-black '+(environment===target?'border-amber-500 bg-amber-500/15':'hover:border-violet-500')}>{t[target]}</button>)}
+        {(['main','production'] as const).map(target=><button key={target} type="button" aria-pressed={environment===target} onClick={()=>{setEnvironment(target);detachErrorReport(true);setTab('overview')}} className={'rounded-xl border px-4 py-2 text-sm font-black '+(environment===target?'border-amber-500 bg-amber-500/15':'hover:border-violet-500')}>{t[target]}</button>)}
         <a href={GOD_ENVIRONMENTS[environment].origin+'/god-mode'} target="_blank" rel="noopener noreferrer" className="ml-auto rounded-xl border border-violet-500/50 px-3 py-2 text-xs font-bold text-violet-400">{environmentLinks[locale]}</a>
       </div>
       <div className="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap" aria-label={t.studio}>{(Object.keys(sections) as Section[]).map(section=><button key={section} type="button" aria-pressed={(sections[section] as readonly string[]).includes(tab)} onClick={()=>{const destination=sections[section][0] as Tab;setTab(destination);if(destination==='versions')void action(loadHistory)}} className={'min-w-0 rounded-xl px-3 py-3 text-sm font-bold leading-snug sm:px-4 '+((sections[section] as readonly string[]).includes(tab)?'bg-violet-600 text-white':'border hover:bg-muted')}>{t[section]}</button>)}</div>
@@ -401,8 +408,8 @@ export function GodStudio(){
     {tab==='overview'&&<MakerOverview key={environment} environment={environment} navigate={destination=>{setTab(destination);if(destination==='versions')void action(loadHistory)}}/>}
     {tab==='logs'&&<MakerLogs environment={environment} onDiagnose={(reportId,prompt)=>{
       if(environment===localEnvironment){
-        setSelectedErrorReport(reportId)
-        setTextAiPrompt(prompt)
+        if(reportId)selectErrorReport(reportId,prompt)
+        else{detachErrorReport();setTextAiPrompt(prompt);setTextAiResult(null)}
       }
       setTab('ai')
     }}/>}
@@ -415,12 +422,12 @@ export function GodStudio(){
         </div>
         {selectedErrorReport&&<div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-500/40 p-3 text-sm">
           <span>Foutrapport gekoppeld: {selectedErrorReport.slice(0,8)}</span>
-          <button type="button" onClick={()=>setSelectedErrorReport(null)} className="rounded-lg border px-3 py-2">Loskoppelen</button>
+          <button type="button" disabled={busy} onClick={()=>detachErrorReport()} className="rounded-lg border px-3 py-2">Loskoppelen</button>
         </div>}
         <textarea
           aria-label="AI tekstuitvoering opdracht"
           value={textAiPrompt}
-          onChange={event=>setTextAiPrompt(event.target.value)}
+          onChange={event=>{incidentIntent.current=true;setTextAiPrompt(event.target.value)}}
           rows={7}
           maxLength={8000}
           placeholder="Bijvoorbeeld: voeg bij elke foutmelding een rapportageknop toe en laat de achtergrond-AI de oorzaak analyseren."
@@ -461,10 +468,8 @@ export function GodStudio(){
           {report.ai_summary&&<p className="text-sm"><b>AI-diagnose:</b> {report.ai_summary}</p>}
           {report.maker_action&&<p className="rounded-lg border border-amber-500/30 p-3 text-sm"><b>Makeractie:</b> {report.maker_action}</p>}
           <div className="flex flex-wrap gap-2">
-            <button type="button" onClick={()=>{
-              setSelectedErrorReport(report.id)
-              setTextAiPrompt(recoveryPrompt(report))
-              setTextAiResult(null)
+            <button type="button" disabled={busy} onClick={()=>{
+              selectErrorReport(report.id,makerIncidentPrompt(report))
               window.scrollTo({top:0,behavior:'smooth'})
             }} className="rounded-lg bg-violet-600 px-3 py-2 text-sm font-bold text-white">AI OPLOSSEN</button>
             <button type="button" aria-expanded={verifyReportId===report.id} disabled={busy} onClick={()=>{setVerifyReportId(id=>id===report.id?null:report.id);setVerifiedReleaseSha('');setVerificationNote('')}} className="rounded-lg border px-3 py-2 text-sm font-bold">HERSTEL CONTROLEREN</button>

@@ -84,7 +84,7 @@ test('Maker publication loader preserves production pinned SHA mismatch as unver
 test('Maker opens a linked log diagnosis only in its own signed environment and surfaces write failure',()=>{
  const ui=readFileSync('components/god-mode/god-studio.tsx','utf8')
  const api=readFileSync('app/api/god/text-execution/route.ts','utf8')
- assert.match(ui,/<MakerLogs environment=\{environment\} onDiagnose=\{\(reportId,prompt\)=>\{\s*if\(environment===localEnvironment\)\{\s*setSelectedErrorReport\(reportId\)\s*setTextAiPrompt\(prompt\)\s*\}/)
+ assert.match(ui,/<MakerLogs environment=\{environment\} onDiagnose=\{\(reportId,prompt\)=>\{\s*if\(environment===localEnvironment\)\{\s*if\(reportId\)selectErrorReport\(reportId,prompt\)/)
  assert.match(api,/const \{error\}=await context\.client\.rpc\('upt_god_error_report_mark_working',[\s\S]*?if\(error\)throw new StudioError\('Foutrapport kon niet worden bijgewerkt\.',503\)/)
 })
 
