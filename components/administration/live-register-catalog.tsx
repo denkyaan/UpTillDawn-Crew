@@ -58,10 +58,10 @@ type EventLayoutStatus={id:string;name?:string;state:'pending'|'copied'|'conflic
 type RegisterWorkspace='admin'|'administration'
 const templatePath=(workspace:RegisterWorkspace)=>workspace==='admin'?'/sales?tab=register&scope=template':'/portals/administration/sales?tab=register&scope=template'
 const layoutCopy={
- nl:{heading:'Opgeslagen indeling toepassen',choose:'Kies een indeling',apply:'Indeling toepassen',library:'Standaardindelingen beheren',default:'standaard',loading:'Indelingen laden…',failed:'Kon de indeling niet laden of toepassen.',refresh:'Opnieuw controleren',empty:'Er zijn geen opgeslagen indelingen.',existing:'Deze kassa heeft al tegels. Een indeling overschrijft ze niet.',pending:'Wacht op voorraad. Zodra alle artikelen eenduidig overeenkomen, kopieert de app de gekozen indeling automatisch.',copied:'Indeling gekopieerd naar deze kassa.',conflict:'De kassa bevat intussen tegels of is niet meer beschikbaar. Niets is overschreven.',missing:'Voorraad ontbreekt',ambiguous:'Meerdere mogelijke artikelen'},
- en:{heading:'Apply a saved layout',choose:'Choose a layout',apply:'Apply layout',library:'Manage default layouts',default:'default',loading:'Loading layouts…',failed:'Could not load or apply the layout.',refresh:'Check again',empty:'There are no saved layouts.',existing:'This register already has tiles. A layout will not overwrite them.',pending:'Waiting for stock. Once every product has an unambiguous match, the app copies the chosen layout automatically.',copied:'Layout copied to this register.',conflict:'This register now contains tiles or is no longer available. Nothing was overwritten.',missing:'Stock missing',ambiguous:'Multiple possible products'},
- fr:{heading:'Appliquer un modèle enregistré',choose:'Choisir un modèle',apply:'Appliquer le modèle',library:'Gérer les modèles standards',default:'par défaut',loading:'Chargement des modèles…',failed:'Impossible de charger ou d’appliquer le modèle.',refresh:'Vérifier de nouveau',empty:'Aucun modèle enregistré.',existing:'Cette caisse contient déjà des tuiles. Le modèle ne les remplace pas.',pending:'En attente du stock. Dès que chaque produit correspond sans ambiguïté, l’application copie automatiquement le modèle choisi.',copied:'Modèle copié dans cette caisse.',conflict:'La caisse contient désormais des tuiles ou n’est plus disponible. Rien n’a été remplacé.',missing:'Stock manquant',ambiguous:'Plusieurs produits possibles'},
- de:{heading:'Gespeicherte Vorlage anwenden',choose:'Vorlage auswählen',apply:'Vorlage anwenden',library:'Standardvorlagen verwalten',default:'Standard',loading:'Vorlagen werden geladen…',failed:'Vorlage konnte nicht geladen oder angewendet werden.',refresh:'Erneut prüfen',empty:'Keine gespeicherten Vorlagen.',existing:'Diese Kasse enthält bereits Kacheln. Eine Vorlage überschreibt sie nicht.',pending:'Warte auf Bestand. Sobald alle Artikel eindeutig passen, übernimmt die App die gewählte Vorlage automatisch.',copied:'Vorlage in diese Kasse kopiert.',conflict:'Die Kasse enthält inzwischen Kacheln oder ist nicht mehr verfügbar. Nichts wurde überschrieben.',missing:'Bestand fehlt',ambiguous:'Mehrere mögliche Artikel'},
+ nl:{heading:'Opgeslagen indeling toepassen',choose:'Kies een indeling',apply:'Indeling toepassen',library:'Standaardindelingen beheren',default:'standaard',loading:'Indelingen laden…',failed:'Kon de indeling niet laden of toepassen.',refresh:'Opnieuw controleren',reconcile:'Voorraad opnieuw koppelen',empty:'Er zijn geen opgeslagen indelingen.',existing:'Deze kassa heeft al tegels. Een indeling overschrijft ze niet.',pending:'Wacht op voorraad. Zodra alle artikelen eenduidig overeenkomen, kopieert de app de gekozen indeling automatisch.',copied:'Indeling gekopieerd naar deze kassa.',conflict:'De kassa bevat intussen tegels of is niet meer beschikbaar. Niets is overschreven.',missing:'Voorraad ontbreekt',ambiguous:'Meerdere mogelijke artikelen'},
+ en:{heading:'Apply a saved layout',choose:'Choose a layout',apply:'Apply layout',library:'Manage default layouts',default:'default',loading:'Loading layouts…',failed:'Could not load or apply the layout.',refresh:'Check again',reconcile:'Match stock again',empty:'There are no saved layouts.',existing:'This register already has tiles. A layout will not overwrite them.',pending:'Waiting for stock. Once every product has an unambiguous match, the app copies the chosen layout automatically.',copied:'Layout copied to this register.',conflict:'This register now contains tiles or is no longer available. Nothing was overwritten.',missing:'Stock missing',ambiguous:'Multiple possible products'},
+ fr:{heading:'Appliquer un modèle enregistré',choose:'Choisir un modèle',apply:'Appliquer le modèle',library:'Gérer les modèles standards',default:'par défaut',loading:'Chargement des modèles…',failed:'Impossible de charger ou d’appliquer le modèle.',refresh:'Vérifier de nouveau',reconcile:'Rapprocher le stock',empty:'Aucun modèle enregistré.',existing:'Cette caisse contient déjà des tuiles. Le modèle ne les remplace pas.',pending:'En attente du stock. Dès que chaque produit correspond sans ambiguïté, l’application copie automatiquement le modèle choisi.',copied:'Modèle copié dans cette caisse.',conflict:'La caisse contient désormais des tuiles ou n’est plus disponible. Rien n’a été remplacé.',missing:'Stock manquant',ambiguous:'Plusieurs produits possibles'},
+ de:{heading:'Gespeicherte Vorlage anwenden',choose:'Vorlage auswählen',apply:'Vorlage anwenden',library:'Standardvorlagen verwalten',default:'Standard',loading:'Vorlagen werden geladen…',failed:'Vorlage konnte nicht geladen oder angewendet werden.',refresh:'Erneut prüfen',reconcile:'Bestand erneut zuordnen',empty:'Keine gespeicherten Vorlagen.',existing:'Diese Kasse enthält bereits Kacheln. Eine Vorlage überschreibt sie nicht.',pending:'Warte auf Bestand. Sobald alle Artikel eindeutig passen, übernimmt die App die gewählte Vorlage automatisch.',copied:'Vorlage in diese Kasse kopiert.',conflict:'Die Kasse enthält inzwischen Kacheln oder ist nicht mehr verfügbar. Nichts wurde überschrieben.',missing:'Bestand fehlt',ambiguous:'Mehrere mögliche Artikel'},
 } as const
 
 function EventNamedLayouts({event,workplace,station,locale,canApply,hasTiles,blocked,onCopied,workspace}:{
@@ -101,11 +101,11 @@ function EventNamedLayouts({event,workplace,station,locale,canApply,hasTiles,blo
    .finally(()=>{if(active)setLoaded(true)})
   return ()=>{active=false}
  },[event,workplace,station,refresh])
- const check=useCallback(async (manual:boolean)=>{
+ const check=useCallback(async (manual:boolean,reconcile=false)=>{
   if(request.current||(!manual&&Date.now()-last.current<2000))return
   request.current=true;last.current=Date.now()
   try{
-   const result=await rpc(manual?'upt_register_layout_event_recheck':'upt_register_layout_event_status',{p_event:event,p_workplace:workplace,p_station:station})
+   const result=await rpc(reconcile?'upt_register_layout_event_recheck':'upt_register_layout_event_status',{p_event:event,p_workplace:workplace,p_station:station})
    if(result.error)throw Error('assignment not available')
    const next=result.data as EventLayoutStatus|null
    if(mounted.current){setAssignment(next);setReport(null)}
@@ -124,7 +124,7 @@ function EventNamedLayouts({event,workplace,station,locale,canApply,hasTiles,blo
   }
  },[state,check])
  async function assign(){
-  if(request.current||writing||blocked||!canApply||hasTiles||!choice||state==='pending')return
+  if(request.current||writing||blocked||report||!canApply||hasTiles||!choice||state==='pending'||state==='copied')return
   request.current=true;setWriting(true);setReport(null)
   try{
    const response=await rpc('upt_register_layout_event_assign',{p_event:event,p_workplace:workplace,p_station:station,p_layout:choice})
@@ -142,7 +142,7 @@ function EventNamedLayouts({event,workplace,station,locale,canApply,hasTiles,blo
   {report&&<div role="alert">{copy.failed} <button type="button" className="underline" onClick={()=>report==='load'?setRefresh(i=>i+1):void check(true)}>{copy.refresh}</button></div>}
   {hasTiles&&!assignment&&<p>{copy.existing}</p>}
   {loaded&&!report&&!layouts.length&&<p>{copy.empty}</p>}
-  {canApply&&!hasTiles&&state!=='pending'&&state!=='copied'&&report!=='load'&&layouts.length>0&&<div className="flex flex-wrap items-end gap-2">
+  {canApply&&!hasTiles&&state!=='pending'&&state!=='copied'&&!report&&layouts.length>0&&<div className="flex flex-wrap items-end gap-2">
    <label className="grid gap-1">{copy.choose}<select aria-label={copy.choose} value={choice} disabled={writing||blocked} className="rounded border bg-background p-2" onChange={event=>setChoice(event.currentTarget.value)}>
     <option value="">{copy.choose}</option>
     {layouts.map(layout=><option key={layout.id} value={layout.id}>{layout.name}{layout.isDefault?' · '+copy.default:''}</option>)}
@@ -153,7 +153,7 @@ function EventNamedLayouts({event,workplace,station,locale,canApply,hasTiles,blo
    <p role="status">{assignment.name&&<b>{assignment.name}: </b>}{copy[assignment.state]}</p>
    {state==='pending'&&<><ul className="list-inside list-disc">
     {assignment.pending.map((item,index)=><li key={item.name+index}>{item.name}{item.stockName&&item.stockName!==item.name?' → '+item.stockName:''} · {item.state==='pending'?copy.missing:copy.ambiguous}</li>)}
-   </ul><button type="button" className="underline" onClick={()=>void check(true)}>{copy.refresh}</button></>}
+   </ul>{!report&&<button type="button" className="underline" onClick={()=>void check(true,true)}>{copy.reconcile}</button>}</>}
   </div>}
  </section>
 }

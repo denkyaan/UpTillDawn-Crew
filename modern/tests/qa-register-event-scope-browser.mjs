@@ -35,6 +35,13 @@ const wording={
  fr:['L’événement sélectionné est indisponible. Choisissez un autre événement.','Prix par ticket (€)','Enregistrer les paramètres','Charger les paramètres enregistrés','Garder mon brouillon','Utiliser les paramètres enregistrés','Enregistré.','La version plus récente n’a pas pu être chargée. Votre brouillon est conservé.'],
  de:['Die gewählte Veranstaltung ist nicht verfügbar. Wähle eine andere Veranstaltung.','Preis pro Bon (€)','Einstellungen speichern','Gespeicherte Einstellungen laden','Meinen Entwurf behalten','Gespeicherte Einstellungen übernehmen','Gespeichert.','Die neuere Version konnte nicht geladen werden. Dein Entwurf bleibt erhalten.'],
 }
+const workplace='c3da1df0-9ba7-4eaf-92d0-f050092c479c',layout='a13a1df0-9ba7-4eaf-92d0-f050092c479c'
+const layouts={
+ nl:['Werkplek','Indeling toepassen','Opnieuw controleren','Voorraad opnieuw koppelen','Kon de indeling niet laden of toepassen.'],
+ en:['Workplace','Apply layout','Check again','Match stock again','Could not load or apply the layout.'],
+ fr:['Poste de travail','Appliquer le modèle','Vérifier de nouveau','Rapprocher le stock','Impossible de charger ou d’appliquer le modèle.'],
+ de:['Arbeitsplatz','Vorlage anwenden','Erneut prüfen','Bestand erneut zuordnen','Vorlage konnte nicht geladen oder angewendet werden.'],
+}
 let browser
 try{
  browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||undefined,args:['--no-sandbox']})
@@ -49,6 +56,7 @@ try{
     const headers={'access-control-allow-origin':origin,'access-control-allow-headers':'*','access-control-allow-methods':'GET,POST,HEAD,OPTIONS'}
     let revision=1,voucherCents=200,failRead=false,mode=null,locked=false
     const requests=[],saves=[],readRequests=[]
+    let assigned=null;const layoutCalls=[]
     await ctx.route('**/*',async r=>{
      const url=new URL(r.request().url()),method=r.request().method(),key=url.pathname.split('/').at(-1)
      if(url.origin===origin&&!url.pathname.startsWith('/api'))return r.continue()
@@ -61,6 +69,18 @@ try{
       key==='upt_can_manage_administration'?true:key==='upt_my_portal_assignments'?authz:key==='event_members'?[{event_id:eventId}]:
       key==='events'?[event]:key==='upt_own_register_admin_snapshot'?{workplaces:[],tiles:[],stock:[],mode:null,station:null}:[],
       contentRange
+     if(key==='upt_own_register_admin_snapshot'){
+      json={workplaces:[{id:workplace,name:'Synthetic bar'}],tiles:[],stock:[],mode:'own',
+       station:args?.p_workplace===workplace?'bar':null,canConfigure:false,canArchive:true,canEdit:true}
+     }
+     if(key==='upt_register_layout_library_list')json=[{id:layout,name:'Synthetic layout',isDefault:true}]
+     if(key==='upt_register_layout_event_status'||key==='upt_register_layout_event_recheck'||key==='upt_register_layout_event_assign'){
+      layoutCalls.push({key,args})
+      if(key==='upt_register_layout_event_assign'){
+       assigned={id:layout,name:'Synthetic layout',state:'pending',pending:[{name:'Water',stockName:null,state:'pending'}]}
+       status=503;json={code:'PGRST000',message:'fixture lost acknowledgement'}
+      } else json=assigned
+     }
      if(key==='upt_admin_paper_token_tariff_get'){
       readRequests.push(args)
       if(failRead){status=503;json={code:'PGRST000',message:'fixture unavailable'}}
@@ -156,7 +176,24 @@ try{
      await page.locator('[data-token-settings]').waitFor({state:'detached'})
      assert.deepEqual(saves.map(row=>row.p_revision),[1,2,3],'adopting EventPay never writes')
     }
-    console.log('PASS isolated signed cash settings stale event and tariff revision',locale,mobile?'mobile':'desktop')
+    const [workLabel,applyLabel,checkLabel,reconcileLabel,applyFailed]=layouts[locale]
+    await go(path+'?tab=register&scope=event&event='+eventId)
+    await page.getByLabel(workLabel,{exact:true}).selectOption(workplace)
+    const apply=button(applyLabel),check=button(checkLabel)
+    await click(apply)
+    await page.getByText(applyFailed,{exact:false}).waitFor()
+    assert.equal(await apply.count(),0,'no write while assignment is unconfirmed')
+    const afterUnknown=layoutCalls.length
+    await click(check)
+    await page.getByText('Synthetic layout:',{exact:false}).waitFor()
+    assert.deepEqual(layoutCalls.slice(afterUnknown).map(({key})=>key),['upt_register_layout_event_status'],'retry only reads the committed status')
+    assert.equal(await apply.count(),0)
+    await Promise.all([page.waitForResponse(response=>response.url().endsWith('/upt_register_layout_event_recheck')),click(button(reconcileLabel))])
+    assert.deepEqual(layoutCalls.filter(x=>x.key==='upt_register_layout_event_assign').map(x=>x.args),
+     [{p_event:eventId,p_workplace:workplace,p_station:'bar',p_layout:layout}])
+    assert.deepEqual(layoutCalls.filter(x=>x.key==='upt_register_layout_event_recheck').map(x=>x.args),
+     [{p_event:eventId,p_workplace:workplace,p_station:'bar'}],'only the explicit pending action may reconcile')
+    console.log('PASS isolated signed cash settings stale event, tariff revision and layout recovery',locale,mobile?'mobile':'desktop')
    }finally{await ctx.close()}
   }
  }
