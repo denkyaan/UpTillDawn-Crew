@@ -33,7 +33,8 @@ WITH release_migrations(version,name) AS (
     ('20261205185000','dormant_own_register_receipts'),
     ('20261205192000','private_own_register_settlement'),
     ('20261205195500','private_own_register_report'),
-    ('20261205232000','admin_own_register_report_read')
+    ('20261205232000','admin_own_register_report_read'),
+    ('20261206000600','private_own_register_correction_evidence')
 ), installed_release_migrations(version) AS (
   SELECT required.version
   FROM release_migrations required
@@ -493,9 +494,28 @@ WITH release_migrations(version,name) AS (
         AND position('upt_private.own_register_assert_admin_event' in p.prosrc)>0
       FROM pg_proc p WHERE p.oid=to_regprocedure('public.upt_own_register_admin_report(uuid,uuid)')),false)
   UNION ALL
+  SELECT 'own_register_correction_evidence_is_private', true,
+    EXISTS (SELECT 1 FROM installed_release_migrations WHERE version='20261206000600')
+    AND coalesce((
+      SELECT c.relrowsecurity AND NOT EXISTS (
+        SELECT 1 FROM (VALUES ('anon'),('authenticated'),('service_role')) AS subject(role_name)
+        CROSS JOIN LATERAL aclexplode(coalesce(c.relacl,acldefault('r',c.relowner))) AS privilege
+        WHERE CASE WHEN privilege.grantee=0 THEN true
+                   ELSE pg_has_role(subject.role_name,privilege.grantee,'USAGE') END)
+      FROM pg_class c WHERE c.oid=to_regclass('upt_private.own_register_correction_evidence')),false)
+    AND coalesce((
+      SELECT count(p.oid)=2 AND bool_and(p.prosecdef AND p.provolatile=required.volatility
+        AND p.proconfig @> ARRAY['search_path=pg_catalog']::text[]
+        AND NOT EXISTS (SELECT 1 FROM (VALUES ('anon'),('authenticated'),('service_role')) AS subject(role_name)
+          WHERE has_function_privilege(subject.role_name,p.oid,'EXECUTE')))
+      FROM (VALUES
+        (to_regprocedure('upt_private.own_register_request_correction(uuid,uuid,uuid,uuid,text)'),'v'::"char"),
+        (to_regprocedure('upt_private.own_register_correction_review(uuid,uuid,uuid)'),'s'::"char")
+      ) required(oid,volatility) LEFT JOIN pg_proc p ON p.oid=required.oid),false)
+  UNION ALL
   SELECT 'main_tip_migration_in_history', false,
     EXISTS(SELECT 1 FROM installed_release_migrations
-      WHERE version='20261205232000')
+      WHERE version='20261206000600')
 )
 SELECT name,required,passed,
   CASE WHEN passed THEN 'PASS'
