@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import {readFile} from 'node:fs/promises'
 import {pathToFileURL} from 'node:url'
+import {rehearseCandidateMigrationBatch} from './qa-candidate-migration-rollback.mjs'
 
 const {PGlite}=await import(process.argv[2]?pathToFileURL(process.argv[2]).href:'@electric-sql/pglite')
 const db=new PGlite()
@@ -69,11 +70,12 @@ try{
   /create or replace function upt_private\.current_session_workplace[\s\S]+?from public,anon,authenticated;/))
  await db.exec(extract(await migration('20260922210724_uptilldawn_operational_security'),
   /CREATE OR REPLACE FUNCTION public\.upt_confirm_workplace_transition[\s\S]+?\$function\$\s*;/))
- for(const name of ['20261204194000_admin_register_catalog','20261204214500_admin_paper_token_tariffs',
-  '20261205185000_dormant_own_register_receipts','20261205192000_private_own_register_settlement',
+ for(const name of ['20261204194000_admin_register_catalog','20261204214500_admin_paper_token_tariffs'])await db.exec(await migration(name))
+ const preflight=await readFile(new URL('./production-preflight-readonly.sql',import.meta.url),'utf8')
+ await rehearseCandidateMigrationBatch({db,migration,preflight,event,staff,manager,localActor})
+ for(const name of ['20261205185000_dormant_own_register_receipts','20261205192000_private_own_register_settlement',
   '20261205195500_private_own_register_report','20261205232000_admin_own_register_report_read',
   '20261206000600_private_own_register_correction_evidence'])await db.exec(await migration(name))
- const preflight=await readFile(new URL('./production-preflight-readonly.sql',import.meta.url),'utf8')
  const measurePreflight=async name=>(await q(preflight)).rows.find(row=>row.name===name)?.passed
  const measure=()=>measurePreflight('own_register_receipt_foundation_is_private')
  assert.equal(await measure(),false,'release requires an actual migration record')
