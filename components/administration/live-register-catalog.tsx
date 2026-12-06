@@ -20,7 +20,7 @@ type Snapshot={mode:'own'|'eventpay'|null;station:Station|null;canConfigure:bool
  tiles:{id:string;name:string;description:string;inventoryItemId:string;menu:string;color:string|null;price:number;hasPhoto:boolean}[]}
 type RpcName='upt_own_register_admin_snapshot'|'upt_own_register_admin_photos'|'upt_own_register_admin_save_tile'|
  'upt_own_register_configure'|'upt_own_register_archive_tile'|'upt_own_register_reorder'|
- 'upt_register_layout_library_list'|'upt_register_layout_event_assign'|'upt_register_layout_event_status'|'upt_register_layout_event_recheck'
+ 'upt_register_layout_library_list'|'upt_register_layout_event_assign'|'upt_register_layout_event_change_pending'|'upt_register_layout_event_status'|'upt_register_layout_event_recheck'
 type RpcArgs=Record<string,string|string[]|number|boolean|null>
 
 async function rpc(name:RpcName,args:RpcArgs):Promise<{data:unknown;error:unknown}>{
@@ -76,13 +76,15 @@ async function load(event:string,workplace:string):Promise<CatalogueResult>{
 }
 
 type SavedLayout={id:string;name:string;isDefault:boolean}
-type EventLayoutStatus={id:string;name:string;state:'pending'|'copied'|'conflict';pending:{name:string;stockName:string|null;state:'pending'|'ambiguous'}[]}
+type EventLayoutStatus={id:string;generation?:string;name:string;state:'pending'|'copied'|'conflict';pending:{name:string;stockName:string|null;state:'pending'|'ambiguous'}[]}
+const layoutGeneration=/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i
 const layoutRecord=(value:unknown):value is Record<string,unknown>=>typeof value==='object'&&value!==null&&!Array.isArray(value)
 function readLayoutStatus(value:unknown):EventLayoutStatus|null{
  // Only an explicit SQL null confirms there is no selection. A truncated
  // success response cannot make a pending selection replaceable.
  if(value===null)return null
  if(!layoutRecord(value)||typeof value.id!=='string'||!value.id||typeof value.name!=='string'||
+  (value.generation!==undefined&&(typeof value.generation!=='string'||!layoutGeneration.test(value.generation)))||
   (value.state!=='pending'&&value.state!=='copied'&&value.state!=='conflict')||
   !Array.isArray(value.pending)||!value.pending.every(item=>layoutRecord(item)&&typeof item.name==='string'&&
    (item.stockName===null||typeof item.stockName==='string')&&(item.state==='pending'||item.state==='ambiguous'))||
@@ -98,10 +100,18 @@ const layoutCopy={
  de:{heading:'Gespeicherte Vorlage anwenden',choose:'Vorlage auswählen',apply:'Vorlage anwenden',library:'Standardvorlagen verwalten',default:'Standard',loading:'Vorlagen werden geladen…',failed:'Vorlage konnte nicht geladen oder angewendet werden.',refresh:'Erneut prüfen',reconcile:'Bestand erneut zuordnen',empty:'Keine gespeicherten Vorlagen.',existing:'Diese Kasse enthält bereits Kacheln. Eine Vorlage überschreibt sie nicht.',pending:'Warte auf Bestand. Sobald alle Artikel eindeutig passen, übernimmt die App die gewählte Vorlage automatisch.',copied:'Vorlage in diese Kasse kopiert.',conflict:'Die Kasse enthält inzwischen Kacheln oder ist nicht mehr verfügbar. Nichts wurde überschrieben.',missing:'Bestand fehlt',ambiguous:'Mehrere mögliche Artikel'},
 } as const
 
+const pendingLayoutCopy={
+ nl:['Wachtende indeling vervangen','Wachtende indeling annuleren','Hiermee annuleer je alleen de wachtende keuze; bestaande tegels en voorraad blijven staan.','Annulering bevestigen','Terug'],
+ en:['Replace waiting layout','Cancel waiting layout','This cancels only the waiting choice. Existing tiles and stock stay unchanged.','Confirm cancellation','Back'],
+ fr:['Remplacer le modèle en attente','Annuler le modèle en attente','Seul le modèle en attente sera annulé. Les tuiles existantes et le stock ne changent pas.','Confirmer l’annulation','Retour'],
+ de:['Wartende Vorlage ersetzen','Wartende Vorlage stornieren','Nur die wartende Auswahl wird storniert. Vorhandene Kacheln und der Bestand bleiben unverändert.','Stornierung bestätigen','Zurück'],
+} as const
+
 function EventNamedLayouts({event,workplace,station,locale,canApply,hasTiles,blocked,onCopied,workspace}:{
  event:string;workplace:string;station:Station;locale:Locale;canApply:boolean;hasTiles:boolean;blocked:boolean;onCopied:()=>void;workspace:RegisterWorkspace
 }){
  const copy=layoutCopy[locale]
+ const [replacePending,cancelPending,cancelHint,confirmCancel,back]=pendingLayoutCopy[locale]
  const [loaded,setLoaded]=useState(false)
  const [layouts,setLayouts]=useState<SavedLayout[]>([])
  const [choice,setChoice]=useState('')
@@ -109,6 +119,7 @@ function EventNamedLayouts({event,workplace,station,locale,canApply,hasTiles,blo
  const [report,setReport]=useState<'load'|'status'|'apply'|null>(null)
  const [refresh,setRefresh]=useState(0)
  const [writing,setWriting]=useState(false)
+ const [cancelGeneration,setCancelGeneration]=useState<string|null>(null)
  const request=useRef(false)
  const last=useRef(0)
  const mounted=useRef(false)
@@ -117,6 +128,9 @@ function EventNamedLayouts({event,workplace,station,locale,canApply,hasTiles,blo
   return ()=>{mounted.current=false}
  },[])
  const state=assignment?.state??null
+ const pendingGeneration=state==='pending'?assignment?.generation:undefined
+ const canChangePending=Boolean(pendingGeneration&&canApply&&!hasTiles&&!report)
+ const confirmingCancel=Boolean(pendingGeneration&&cancelGeneration===pendingGeneration)
  useEffect(()=>{
   let active=true
   const scope={p_event:event,p_workplace:workplace,p_station:station}
@@ -137,7 +151,7 @@ function EventNamedLayouts({event,workplace,station,locale,canApply,hasTiles,blo
   return ()=>{active=false}
  },[event,workplace,station,refresh])
  const check=useCallback(async (manual:boolean,reconcile=false)=>{
-  if(request.current||(!manual&&Date.now()-last.current<2000))return
+  if(request.current||(reconcile&&blocked)||(!manual&&Date.now()-last.current<2000))return
   request.current=true;last.current=Date.now()
   try{
    const result=await rpc(reconcile?'upt_register_layout_event_recheck':'upt_register_layout_event_status',{p_event:event,p_workplace:workplace,p_station:station})
@@ -146,7 +160,7 @@ function EventNamedLayouts({event,workplace,station,locale,canApply,hasTiles,blo
    if(mounted.current){setAssignment(next);setReport(null)}
   }catch{if(mounted.current)setReport('status')}
   finally{request.current=false}
- },[event,workplace,station])
+ },[event,workplace,station,blocked])
  useEffect(()=>{if(state==='copied'&&!hasTiles)onCopied()},[state,hasTiles,onCopied])
  useEffect(()=>{
   if(state!=='pending')return
@@ -170,7 +184,29 @@ function EventNamedLayouts({event,workplace,station,locale,canApply,hasTiles,blo
   }catch{if(mounted.current)setReport('apply')}
   finally{request.current=false;if(mounted.current)setWriting(false)}
  }
- return <section className="space-y-2 rounded border p-3" data-event-layout-picker>
+ async function changePending(layout:string|null){
+  if(request.current||writing||blocked||!canChangePending||!pendingGeneration||
+   (layout===null&&!confirmingCancel)||(layout!==null&&(!layout||layout===assignment?.id)))return
+  request.current=true;setWriting(true);setCancelGeneration(null)
+  try{
+   const response=await rpc('upt_register_layout_event_change_pending',{p_event:event,p_workplace:workplace,p_station:station,
+    p_generation:pendingGeneration,p_layout:layout})
+   if(response.error)throw Error('layout change not confirmed')
+   const next=readLayoutStatus(response.data)
+   if(layout===null?next!==null:(!next||next.id!==layout||!next.generation||next.generation===pendingGeneration))throw Error('unexpected layout confirmation')
+   if(mounted.current){setAssignment(next);setReport(null)}
+  }catch{if(mounted.current)setReport('status')}
+  finally{request.current=false;if(mounted.current)setWriting(false)}
+ }
+ const chooseLayout=(pending:boolean)=><label className="grid gap-1">{copy.choose}
+  <select aria-label={copy.choose} value={pending&&choice===assignment?.id?'':choice} disabled={writing||blocked} className="rounded border bg-background p-2"
+   onChange={event=>setChoice(event.currentTarget.value)}>
+   <option value="">{copy.choose}</option>
+   {layouts.filter(layout=>!pending||layout.id!==assignment?.id).map(layout=><option key={layout.id} value={layout.id}>
+    {layout.name}{layout.isDefault?' · '+copy.default:''}
+   </option>)}
+  </select></label>
+ return <section className="space-y-2 rounded border p-3" data-event-layout-picker data-no-translate>
   <div className="flex flex-wrap justify-between gap-2"><h3 className="font-semibold">{copy.heading}</h3>
    <a className="underline" href={templatePath(workspace)}>{copy.library}</a>
   </div>
@@ -179,17 +215,27 @@ function EventNamedLayouts({event,workplace,station,locale,canApply,hasTiles,blo
   {hasTiles&&!assignment&&<p>{copy.existing}</p>}
   {loaded&&!report&&!layouts.length&&<p>{copy.empty}</p>}
   {canApply&&!hasTiles&&state!=='pending'&&state!=='copied'&&!report&&layouts.length>0&&<div className="flex flex-wrap items-end gap-2">
-   <label className="grid gap-1">{copy.choose}<select aria-label={copy.choose} value={choice} disabled={writing||blocked} className="rounded border bg-background p-2" onChange={event=>setChoice(event.currentTarget.value)}>
-    <option value="">{copy.choose}</option>
-    {layouts.map(layout=><option key={layout.id} value={layout.id}>{layout.name}{layout.isDefault?' · '+copy.default:''}</option>)}
-   </select></label>
+   {chooseLayout(false)}
    <button type="button" className="rounded border px-3 py-2" disabled={!choice||writing||blocked} onClick={()=>void assign()}>{copy.apply}</button>
   </div>}
   {assignment&&<div className="space-y-1">
    <p role="status">{assignment.name&&<b>{assignment.name}: </b>}{copy[assignment.state]}</p>
    {state==='pending'&&<><ul className="list-inside list-disc">
     {assignment.pending.map((item,index)=><li key={item.name+index}>{item.name}{item.stockName&&item.stockName!==item.name?' → '+item.stockName:''} · {item.state==='pending'?copy.missing:copy.ambiguous}</li>)}
-   </ul>{!report&&<button type="button" className="underline" onClick={()=>void check(true,true)}>{copy.reconcile}</button>}</>}
+   </ul>{!report&&!confirmingCancel&&<button type="button" className="underline" disabled={writing||blocked} onClick={()=>void check(true,true)}>{copy.reconcile}</button>}
+   {canChangePending&&(confirmingCancel?<div className="space-y-1">
+    <p>{cancelHint}</p>
+    <div className="flex flex-wrap gap-2">
+     <button type="button" disabled={writing||blocked} className="rounded border px-3 py-2" onClick={()=>void changePending(null)}>{confirmCancel}</button>
+     <button type="button" disabled={writing||blocked} className="underline" onClick={()=>setCancelGeneration(null)}>{back}</button>
+    </div>
+   </div>:<div className="flex flex-wrap items-end gap-2">
+    {layouts.some(layout=>layout.id!==assignment.id)&&<>{chooseLayout(true)}
+     <button type="button" className="rounded border px-3 py-2" disabled={!choice||choice===assignment.id||writing||blocked}
+      onClick={()=>void changePending(choice)}>{replacePending}</button></>}
+    <button type="button" className="rounded border px-3 py-2" disabled={writing||blocked}
+     onClick={()=>setCancelGeneration(pendingGeneration??null)}>{cancelPending}</button>
+   </div>)}</>}
   </div>}
  </section>
 }

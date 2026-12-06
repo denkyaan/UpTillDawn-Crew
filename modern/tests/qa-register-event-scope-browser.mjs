@@ -36,6 +36,15 @@ const wording={
  de:['Die gewählte Veranstaltung ist nicht verfügbar. Wähle eine andere Veranstaltung.','Preis pro Bon (€)','Einstellungen speichern','Gespeicherte Einstellungen laden','Meinen Entwurf behalten','Gespeicherte Einstellungen übernehmen','Gespeichert.','Die neuere Version konnte nicht geladen werden. Dein Entwurf bleibt erhalten.'],
 }
 const workplace='c3da1df0-9ba7-4eaf-92d0-f050092c479c',layout='a13a1df0-9ba7-4eaf-92d0-f050092c479c'
+const alternative='a13a1df0-9ba7-4eaf-92d0-f050092c479d'
+const generation='6be7114d-db40-4bfe-bcda-ef0547918ba0'
+const nextGeneration='6be7114d-db40-4bfe-bcda-ef0547918ba1'
+const pendingLabels={
+ nl:['Kies een indeling','Wachtende indeling vervangen','Wachtende indeling annuleren','Annulering bevestigen','Terug'],
+ en:['Choose a layout','Replace waiting layout','Cancel waiting layout','Confirm cancellation','Back'],
+ fr:['Choisir un modèle','Remplacer le modèle en attente','Annuler le modèle en attente','Confirmer l’annulation','Retour'],
+ de:['Vorlage auswählen','Wartende Vorlage ersetzen','Wartende Vorlage stornieren','Stornierung bestätigen','Zurück'],
+}
 const failedDesk='be14826b-35df-4b6a-9c52-2f19d7206260'
 const loadCatalogMessages={
  nl:['Kon de kassa niet laden.','Opnieuw proberen'],
@@ -98,12 +107,21 @@ try{
       else if(photoMode==='wrong')json={[otherTile]:image}
       else json={[photoTile]:image}
      }
-     if(key==='upt_register_layout_library_list')json=[{id:layout,name:'Synthetic layout',isDefault:true}]
-     if(key==='upt_register_layout_event_status'||key==='upt_register_layout_event_recheck'||key==='upt_register_layout_event_assign'){
+     if(key==='upt_register_layout_library_list')json=[{id:layout,name:'Synthetic layout',isDefault:true},{id:alternative,name:'Replacement',isDefault:false}]
+     if(key==='upt_register_layout_event_status'||key==='upt_register_layout_event_recheck'||key==='upt_register_layout_event_assign'||key==='upt_register_layout_event_change_pending'){
       layoutCalls.push({key,args})
       if(key==='upt_register_layout_event_assign'){
-       assigned={id:layout,name:'Synthetic layout',state:'pending',pending:[{name:'Water',stockName:null,state:'pending'}]}
+       assigned={id:layout,generation,name:'Synthetic layout',state:'pending',pending:[{name:'Water',stockName:null,state:'pending'}]}
        status=503;json={code:'PGRST000',message:'fixture lost acknowledgement'}
+      } else if(key==='upt_register_layout_event_change_pending'){
+       assert.equal(args.p_generation,assigned?.generation)
+       if(args.p_layout===alternative){
+        assigned={id:alternative,generation:nextGeneration,name:'Replacement',state:'pending',
+         pending:[{name:'Lemonade',stockName:null,state:'pending'}]}
+        status=503;json={code:'PGRST000',message:'fixture lost replacement acknowledgement'}
+       }else{
+        assert.equal(args.p_layout,null);assigned=null;json=null
+       }
       } else json=key==='upt_register_layout_event_status'&&partialLayoutStatus!==null?partialLayoutStatus:assigned
      }
      if(key==='upt_admin_paper_token_tariff_get'){
@@ -250,6 +268,35 @@ try{
      [{p_event:eventId,p_workplace:workplace,p_station:'bar',p_layout:layout}])
     assert.deepEqual(layoutCalls.filter(x=>x.key==='upt_register_layout_event_recheck').map(x=>x.args),
      [{p_event:eventId,p_workplace:workplace,p_station:'bar'}],'only the explicit pending action may reconcile')
+    const [savedLayoutLabel,replaceLabel,cancelLabel,confirmLabel,backLabel]=pendingLabels[locale]
+    const picker=catalog.locator('[data-event-layout-picker]')
+    const chooseLayout=picker.getByLabel(savedLayoutLabel,{exact:true})
+    const replace=picker.getByRole('button',{name:replaceLabel,exact:true})
+    const cancel=picker.getByRole('button',{name:cancelLabel,exact:true})
+    assert.equal(await replace.isDisabled(),true,'an explicit different choice is mandatory')
+    await chooseLayout.selectOption(alternative)
+    await click(replace)
+    await picker.getByRole('alert').waitFor()
+    assert.equal(await replace.count(),0,'lost reply blocks repeating the write')
+    assert.equal(await cancel.count(),0)
+    const recoveryStart=layoutCalls.length
+    await click(check)
+    await picker.getByText('Replacement:',{exact:false}).waitFor()
+    assert.deepEqual(layoutCalls.slice(recoveryStart).map(x=>x.key),['upt_register_layout_event_status'])
+    const confirmation=picker.getByRole('button',{name:confirmLabel,exact:true})
+    const pendingWrites=()=>layoutCalls.filter(x=>x.key==='upt_register_layout_event_change_pending').map(x=>x.args)
+    await click(cancel)
+    await confirmation.waitFor()
+    await click(picker.getByRole('button',{name:backLabel,exact:true}))
+    assert.equal(pendingWrites().length,1,'back does not cancel the stored choice')
+    await click(cancel)
+    await click(confirmation)
+    await apply.waitFor()
+    assert.equal(await cancel.count(),0)
+    assert.deepEqual(pendingWrites(),[
+     {p_event:eventId,p_workplace:workplace,p_station:'bar',p_generation:generation,p_layout:alternative},
+     {p_event:eventId,p_workplace:workplace,p_station:'bar',p_generation:nextGeneration,p_layout:null},
+    ])
     showPhotos=true
     await go(registerUrl)
     await chooseWork.selectOption(workplace)

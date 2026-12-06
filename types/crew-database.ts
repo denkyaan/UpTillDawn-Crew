@@ -7886,6 +7886,16 @@ export type Database = {
         }
         Returns: Json
       }
+      upt_register_layout_event_change_pending: {
+        Args: {
+          p_event: string
+          p_generation: string
+          p_layout: string
+          p_station: string
+          p_workplace: string
+        }
+        Returns: Json
+      }
       upt_register_layout_event_recheck: {
         Args: { p_event: string; p_station: string; p_workplace: string }
         Returns: Json

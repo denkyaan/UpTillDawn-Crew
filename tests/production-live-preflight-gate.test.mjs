@@ -29,7 +29,7 @@ test('the exact full live check binds the same release before secret updates and
   return 'ROLE_GUARD|t\n'+completeRows.join('\n')+'\n'
  }})
  assert.equal(report.passed,completeRows.length)
- assert.equal(report.passed,49)
+ assert.equal(report.passed,50)
  assert.equal(report.release,exact)
  assert.doesNotMatch(JSON.stringify(report),new RegExp(secret))
 })
@@ -48,7 +48,7 @@ test('production gate denies missing access, incomplete/failed gates and connect
 
 
 test('the SQL cannot omit, downgrade or replace a required contract even with a matching all-green transcript',()=>{
- const name='paper_eco_cup_tariff_is_scoped'
+ const name='pending_register_layout_is_generation_bound'
  const other='own_register_admin_report_is_signed_read_only'
  assert.ok(completeRows.includes(name+'|t|t|PASS'))
  const without=completeRows.filter(row=>!row.startsWith(name+'|'))

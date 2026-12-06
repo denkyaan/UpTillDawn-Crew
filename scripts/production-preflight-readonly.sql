@@ -36,7 +36,8 @@ WITH release_migrations(version,name) AS (
     ('20261205232000','admin_own_register_report_read'),
     ('20261206000600','private_own_register_correction_evidence'),
     ('20261206080600','private_own_register_operator_catalogue'),
-    ('20261206174800','admin_eco_cup_tariff')
+    ('20261206174800','admin_eco_cup_tariff'),
+    ('20261206222800','register_pending_layout_selection')
 ), installed_release_migrations(version) AS (
   SELECT required.version
   FROM release_migrations required
@@ -622,9 +623,27 @@ WITH release_migrations(version,name) AS (
       WHERE c.conrelid=(SELECT object_oid FROM private_relations WHERE relation_name='paper_token_tariffs')
         AND c.conname='paper_token_eco_cup_exact' AND c.contype='c' AND c.convalidated)
   UNION ALL
+  SELECT 'pending_register_layout_is_generation_bound', true,
+    EXISTS (SELECT 1 FROM installed_release_migrations WHERE version='20261206222800')
+    AND coalesce((
+      SELECT p.prosecdef AND p.provolatile='v' AND p.proconfig @> ARRAY['search_path=pg_catalog']::text[]
+        AND position('upt_private.own_register_lock_catalogue(p_event,p_workplace,p_station)' in p.prosrc)>0
+        AND position('locked.generation<>p_generation' in p.prosrc)>0
+        AND position('locked.state<>''pending''' in p.prosrc)>0
+        AND has_function_privilege('authenticated',p.oid,'EXECUTE')
+        AND NOT has_function_privilege('anon',p.oid,'EXECUTE')
+        AND NOT has_function_privilege('service_role',p.oid,'EXECUTE')
+      FROM pg_proc p WHERE p.oid=to_regprocedure(
+        'public.upt_register_layout_event_change_pending(uuid,uuid,text,uuid,uuid)')),false)
+    AND EXISTS (SELECT 1 FROM pg_attribute a WHERE a.attrelid=(SELECT object_oid FROM private_relations
+      WHERE relation_name='event_register_layout_selections') AND a.attname='generation'
+      AND a.atttypid='uuid'::regtype AND a.attnotnull AND a.atthasdef AND NOT a.attisdropped)
+    AND coalesce(position('existing=''pending''' in pg_get_functiondef(
+      to_regprocedure('public.upt_register_layout_event_assign(uuid,uuid,text,uuid)'))) > 0,false)
+  UNION ALL
   SELECT 'main_tip_migration_in_history', false,
     EXISTS(SELECT 1 FROM installed_release_migrations
-      WHERE version='20261206174800')
+      WHERE version='20261206222800')
 )
 SELECT name,required,passed,
   CASE WHEN passed THEN 'PASS'

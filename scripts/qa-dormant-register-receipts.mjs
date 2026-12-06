@@ -76,7 +76,8 @@ try{
   /create or replace function upt_private\.current_session_workplace[\s\S]+?from public,anon,authenticated;/))
  await db.exec(extract(await migration('20260922210724_uptilldawn_operational_security'),
   /CREATE OR REPLACE FUNCTION public\.upt_confirm_workplace_transition[\s\S]+?\$function\$\s*;/))
- for(const name of ['20261204194000_admin_register_catalog','20261204214500_admin_paper_token_tariffs'])await db.exec(await migration(name))
+ for(const name of ['20261204194000_admin_register_catalog','20261204201700_admin_register_global_templates',
+  '20261204205200_register_saved_layout_library','20261204205400_register_link_layout_to_event_stock','20261204214500_admin_paper_token_tariffs'])await db.exec(await migration(name))
  const preflight=await readFile(new URL('./production-preflight-readonly.sql',import.meta.url),'utf8')
  await rehearseCandidateMigrationBatch({db,migration,preflight,event,staff,manager,localActor})
  for(const name of ['20261205185000_dormant_own_register_receipts','20261205192000_private_own_register_settlement',
