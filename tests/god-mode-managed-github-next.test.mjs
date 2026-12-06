@@ -6,7 +6,7 @@ import {build} from 'esbuild'
 
 test('Next Maker source and SQL metadata use local read-only access without extending writes',async()=>{
  const {outputFiles}=await build({
-  stdin:{contents:"export {GET,POST} from './app/api/god/source/route';export {GET as SQL,POST as SQLPOST} from './app/api/god/sql/route';export {POST as ERRORPOST} from './app/api/god/error-reports/route'",sourcefile:'maker-next-test.ts',resolveDir:process.cwd()},
+  stdin:{contents:"export {GET,POST} from './app/api/god/source/route';export {GET as SQL,POST as SQLPOST} from './app/api/god/sql/route';export {POST as ERRORPOST} from './app/api/god/error-reports/route';export {POST as TEXT} from './app/api/god/text-execution/route'",sourcefile:'maker-next-test.ts',resolveDir:process.cwd()},
   bundle:true,platform:'node',format:'esm',write:false,
   plugins:[{name:'mock-signed-edges',setup(builder){
    const mocks=new Map([
@@ -19,7 +19,7 @@ test('Next Maker source and SQL metadata use local read-only access without exte
    builder.onResolve({filter:/^@\//},async args=>builder.resolve(resolve(process.cwd(),args.path.slice(2)),{kind:args.kind,resolveDir:process.cwd()}))
   }}],
  })
- const {GET,POST,SQL,SQLPOST,ERRORPOST}=await import('data:text/javascript;base64,'+Buffer.from(outputFiles[0].contents).toString('base64'))
+ const {GET,POST,SQL,SQLPOST,ERRORPOST,TEXT}=await import('data:text/javascript;base64,'+Buffer.from(outputFiles[0].contents).toString('base64'))
  const original=globalThis.fetch
  const previousUrl=process.env.NEXT_PUBLIC_SUPABASE_URL
  const sha='a'.repeat(40)
@@ -81,6 +81,42 @@ test('Next Maker source and SQL metadata use local read-only access without exte
   const write=await POST(request('',{method:'POST',body:'{"action":"save"}'}))
   assert.equal(write.status,428)
   assert.deepEqual(requests,[])
+  const draftFile='app/layout.tsx',baseSource='export const title = "Fixture"'
+  const modelReads=[],sourceReads=[]
+  const draftPrior=globalThis.__makerRpc
+  globalThis.__makerRpc=async(name,args)=>{
+   if(name==='upt_god_repository_secret')assert.fail('an installed read-only App must not fetch the stale personal key for a draft')
+   return draftPrior(name,args)
+  }
+  globalThis.__makerBindings={...bindings,AI:{async run(_model,input){
+   modelReads.push(input)
+   return modelReads.length===1?{response:{answer:'Fictieve bron gekozen',paths:[draftFile]}}:
+    {response:{title:'Fictief concept',answer:'Niet gepubliceerd',changes:[{path:draftFile,content:'export const title = "New"'}]}}
+  }}}
+  globalThis.fetch=async (url,options)=>{
+   assert.equal(options.method,'GET','source proposal must not write to GitHub')
+   assert.equal(options.headers.Authorization,'Bearer synthetic-managed-next-token')
+   sourceReads.push(url)
+   if(url.includes('/git/ref/'))return Response.json({object:{sha}})
+   if(url.includes('/git/trees/'))return Response.json({tree:[{type:'blob',path:draftFile}]})
+   return Response.json({content:Buffer.from(baseSource).toString('base64'),encoding:'base64',size:Buffer.byteLength(baseSource),sha})
+  }
+  const draft=await TEXT(new Request('https://crew.uptilldawn.workers.dev/api/god/text-execution',{
+   method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({message:'Pas de titel in layout aan.'})
+  }))
+  assert.equal(draft.status,200)
+  const proposed=await draft.json()
+  assert.equal(proposed.base,sha)
+  assert.deepEqual(proposed.selectedFiles,[draftFile])
+  assert.equal(modelReads.length,2)
+  assert.equal((await (await GET(request('?action=file&purpose=proposal&path=app/layout.tsx&ref='+sha))).json()).content,baseSource)
+  assert.equal((await (await GET(request('?purpose=proposal&ref='+sha))).json()).head,sha)
+  assert.equal(sourceReads.length,5)
+  assert.equal(sourceReads.filter(url=>url.includes('/git/ref/')).length,1,'review does not overwrite the draft base with a fresh Main head')
+  assert.equal((await GET(request('?purpose=proposal&ref=invalid'))).status,400)
+  assert.equal(sourceReads.length,5)
+  globalThis.__makerBindings=bindings
+  globalThis.__makerRpc=draftPrior
   assert.ok(names.includes('upt_god_session_valid'))
   assert.ok(names.includes('upt_god_repository_secret'))
   const sql=suffix=>new Request('https://crew.uptilldawn.workers.dev/api/god/sql'+suffix)

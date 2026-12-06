@@ -4,6 +4,8 @@
 // from that revision instead of bundling a large legacy index into the Worker.
 import type {SupabaseClient} from "@supabase/supabase-js"
 import {z} from "zod"
+import {godProposalReadCredential,type ManagedGodGitHubBindings} from "../../../lib/god-managed-github-read.ts"
+import {ManagedGodGitHubError} from "../../../lib/god-github-installation.ts"
 import {makerGithubRead,makerEditablePath} from "./native-maker-studio-reads.ts"
 import {makerAuthorization,makerRequestBody,makerJson,makerError,MakerExecutionError,
  parseModelReply,type MakerAI} from "./native-maker-execution-guard.ts"
@@ -113,13 +115,13 @@ async function keyFor(db:Db,token:string){
  return data
 }
 export async function nativeMakerTextExecution(
- db:Db,request:Request,cookies:string,env:{SUPABASE_URL:string},ai?:MakerAI
+ db:Db,request:Request,cookies:string,env:ManagedGodGitHubBindings&{SUPABASE_URL:string},ai?:MakerAI
 ):Promise<Response>{
  try{
   const token=await makerAuthorization(db,request,cookies,env)
   const body=requestSchema.safeParse(await makerRequestBody(request,16_384))
   if(!body.success)return makerJson({error:"Ongeldige AI-opdracht."},400)
-  const credential=await keyFor(db,token)
+  const {credential}=await godProposalReadCredential(()=>keyFor(db,token),env,env.SUPABASE_URL)
   const version=await makerGithubRead("/git/ref/heads/main",credential) as
    {object?:{sha?:unknown}}
   const parsedHead=headSchema.safeParse(version?.object?.sha)
@@ -230,6 +232,7 @@ export async function nativeMakerTextExecution(
    changes:result.data.changes,selectedFiles:files.map(x=>x.path),
    sourceSelection:chosen.data.answer})
  }catch(error){
+  if(error instanceof ManagedGodGitHubError)return makerJson({error:error.message},503)
   return makerError(error)
  }
 }

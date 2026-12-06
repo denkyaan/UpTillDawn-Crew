@@ -21,17 +21,36 @@ const {outputFiles}=await build({
 })
 const bundle=outputFiles.find(file=>file.path.endsWith('.js')).contents
 let stored=false,managedMode="off",statusReads=0,sourceReads=0,disconnects=0
-const server=createServer((req,res)=>{
+const proposalCalls=[]
+const server=createServer(async(req,res)=>{
  const url=new URL(req.url,'http://127.0.0.1')
  if(url.pathname==='/fixture.js'){res.setHeader('content-type','text/javascript');return res.end(bundle)}
  if(url.pathname.startsWith('/api/')){
   const json=(value,code=200)=>{res.statusCode=code;res.setHeader('content-type','application/json');return res.end(JSON.stringify(value))}
   if(url.pathname==='/api/god/source'){
    if(url.searchParams.get('action')==='connection-status'){statusReads++;return json({credentialStored:stored,managedReadStatus:managedMode==='off'?'not-configured':managedMode==='invalid'?'invalid':'configured'})}
+   if(url.searchParams.get('purpose')==='proposal'){
+    proposalCalls.push('read:'+String(url.searchParams.get('action')||'tree'))
+    if(url.searchParams.get('action')==='file'){
+     assert.equal(url.searchParams.get('path'),'app/layout.tsx')
+     assert.equal(url.searchParams.get('ref'),'a'.repeat(40))
+     return json({content:'export const title = "Fixture"'})
+    }
+    assert.equal(url.searchParams.get('ref'),'a'.repeat(40),'refresh is pinned to the original draft, not a newer Main')
+    return json({head:'a'.repeat(40),files:[{path:'app/layout.tsx',size:28}],connected:false,credentialStored:false,managedReadConnected:true})
+   }
    sourceReads++
    if(managedMode==='on')return json({head:'a'.repeat(40),files:[],connected:false,credentialStored:false,managedReadConnected:true})
    if(managedMode==='unavailable'||managedMode==='invalid')return json({error:'GitHub tijdelijk niet beschikbaar.'},503)
    return json({error:'GitHub API-limiet bereikt.',code:'github_rate_limited',retryAfter:60},429)
+  }
+  if(url.pathname==='/api/god/text-execution'){
+   assert.equal(req.method,'POST')
+   let raw='';for await(const data of req)raw+=data
+   assert.deepEqual(JSON.parse(raw),{message:'Testvoorstel zonder publicatie'})
+   proposalCalls.push('draft')
+   return json({base:'a'.repeat(40),title:'Fictief concept',answer:'Niet gepubliceerd',
+    changes:[{path:'app/layout.tsx',content:'export const title = "New"'}],selectedFiles:['app/layout.tsx']})
   }
   if(url.pathname==='/api/god/sql')return json({connected:false})
   if(url.pathname==='/api/god/error-reports')return json({reports:[]})
@@ -93,7 +112,27 @@ try{
    else assert.equal(await unlink.isDisabled(),true)
    assert.deepEqual([statusReads,sourceReads,disconnects],[before[0]+1+Number(mode==='invalid'),before[1]+1+Number(mode==='invalid'),before[2]+Number(initial)],'no repeated provider load')
   }
+  const [recovery,field,execute]={
+   nl:['AI & herstel','AI tekstuitvoering opdracht','AI OPDRACHT UITVOEREN'],
+   en:['AI & recovery','AI change request','Run AI request'],
+   fr:['IA & réparation','Demande de modification pour l’IA','Exécuter la demande IA'],
+   de:['KI & Reparatur','KI-Änderungsauftrag','KI-Auftrag ausführen'],
+  }[locale]
+  for(const withStale of [false,true]){
+   stored=withStale;managedMode=withStale?'unavailable':'on'
+   proposalCalls.length=0
+   await page.goto('http://127.0.0.1:'+server.address().port+'/?locale='+locale)
+   await tap(page.getByRole('button',{name:recovery,exact:true}))
+   await page.getByRole('textbox',{name:field,exact:true}).fill('Testvoorstel zonder publicatie')
+   await tap(page.getByRole('button',{name:execute,exact:true}))
+   await page.getByText('Fictief concept',{exact:true}).waitFor()
+   await page.waitForFunction(()=>document.body.textContent.includes('AI tekstuitvoering is als concept klaargezet'))
+   assert.deepEqual(proposalCalls,['draft','read:file','read:tree'])
+   await tap(page.getByRole('button',{name:'CONCEPT CONTROLEREN',exact:true}))
+   assert.equal(await page.getByRole('button',{name:'Concept opslaan & tests starten',exact:true}).isDisabled(),true,
+    'the read-only installation never unlocks GitHub writes')
+  }
   await page.close()
-  console.log('PASS God Mode GitHub managed read, unavailable, stored, missing and disconnect',locale,mobile?'mobile':'desktop')
+  console.log('PASS God Mode GitHub managed draft and read, unavailable, stored, missing and disconnect',locale,mobile?'mobile':'desktop')
  }
 }finally{await browser?.close();await new Promise(r=>server.close(r))}

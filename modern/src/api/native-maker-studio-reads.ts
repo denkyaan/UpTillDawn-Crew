@@ -1,5 +1,5 @@
 import {godSqlDiagnosticRequest,godSqlDiagnosticResult} from '../../../lib/god-managed-sql.ts'
-import {godRepositoryReadCredential,managedGodGitHubStatus,type ManagedGodGitHubBindings} from '../../../lib/god-managed-github-read.ts'
+import {godProposalReadCredential,godRepositoryReadCredential,managedGodGitHubStatus,type ManagedGodGitHubBindings} from '../../../lib/god-managed-github-read.ts'
 import {ManagedGodGitHubError} from '../../../lib/god-github-installation.ts'
 // Original read-only Maker Studio endpoints without an expensive Next/SSR hop.
 // Never expose private GitHub or Supabase Management credentials to the browser.
@@ -108,21 +108,31 @@ function textFromBase64(value:string){
  }catch{throw new StudioError("Het bronbestand kon niet veilig worden gelezen.",422)}
 }
 async function sourceRead(db:Db,token:string,request:Request,env:Env){
- const {data:secret,error}=await db.rpc("upt_god_repository_secret",{p_token:token})
- const credential=!error&&typeof secret==="string"&&secret?secret:undefined
  const params=new URL(request.url).searchParams
  const action=params.get("action")||"tree"
+ const proposalRead=params.get("purpose")==="proposal"&&(action==="tree"||action==="file")
+ const readPersonal=()=>db.rpc("upt_god_repository_secret",{p_token:token})
+ const {data:secret,error}=proposalRead?{data:null,error:null}:await readPersonal()
+ const credential=!error&&typeof secret==="string"&&secret?secret:undefined
  if(action==="connection-status"){
   if(error)throw new StudioError("De GitHub-koppeling kon niet worden gecontroleerd.",503)
   return reply({credentialStored:Boolean(credential),managedReadStatus:managedGodGitHubStatus(env,env.SUPABASE_URL)})
  }
  const sourceReader=async()=>{
-  const resolved=await godRepositoryReadCredential(credential,env,env.SUPABASE_URL)
-  return {github:makerPublicRepositoryReader(resolved.credential,!resolved.managed),managed:resolved.managed}
+  const resolved=proposalRead?await godProposalReadCredential(async()=>{
+   const {data,error}=await readPersonal()
+   if(error||typeof data!=="string"||!data)throw new StudioError("Koppel eerst GitHub in God Mode.",428)
+   return data
+  },env,env.SUPABASE_URL):await godRepositoryReadCredential(credential,env,env.SUPABASE_URL)
+  return {github:makerPublicRepositoryReader(resolved.credential,!proposalRead&&!resolved.managed),managed:resolved.managed}
  }
  if(action==="tree"){
+  let pinned:string|null=null
+  if(proposalRead&&params.has("ref")){
+   try{pinned=shaValue(params.get("ref"))}catch{return reply({error:"Ongeldige bronversie."},400)}
+  }
   const {github,managed}=await sourceReader()
-  const head=shaValue((await github.read("/git/ref/heads/main") as {object?:{sha?:string}}).object?.sha)
+  const head=pinned??shaValue((await github.read("/git/ref/heads/main") as {object?:{sha?:string}}).object?.sha)
   const tree=await github.read("/git/trees/"+head+"?recursive=1") as Tree
   if(!tree||!Array.isArray(tree.tree))throw new StudioError("De repository kon niet worden geladen.",503)
   if(tree.truncated)throw new StudioError("De repository is te groot om volledig te laden.",413)

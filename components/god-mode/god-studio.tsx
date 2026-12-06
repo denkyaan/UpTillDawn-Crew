@@ -46,6 +46,12 @@ const managedGitHubCopy={
  en:{on:'The server reads GitHub without a personal token. Write access is separate.',pending:'The managed connection is configured, but reading has not been verified yet.',invalid:'The server’s GitHub configuration is incomplete or belongs to another environment.',absent:'Managed GitHub reads are not configured on this server.',unavailable:'GitHub reads are temporarily unavailable.',limited:'GitHub is limiting requests. Try again later.',check:'Check GitHub status again'},
  de:{on:'Der Server liest GitHub ohne persönliches Token. Schreibzugriff wird separat verwaltet.',pending:'Die verwaltete Verbindung ist eingerichtet, der Lesezugriff ist noch nicht bestätigt.',invalid:'Die GitHub-Einrichtung des Servers ist unvollständig oder gehört zu einer anderen Umgebung.',absent:'Auf diesem Server ist kein verwalteter GitHub-Lesezugriff eingerichtet.',unavailable:'GitHub kann vorübergehend nicht gelesen werden.',limited:'GitHub begrenzt die Anfragen. Versuche es später erneut.',check:'GitHub-Status erneut prüfen'},
 } as const
+const proposalReadCopy={
+ nl:['De AI heeft GitHub-leestoegang nodig om een concept te maken. Controleer de leesstatus bij Koppelingen.','AI tekstuitvoering opdracht','AI OPDRACHT UITVOEREN','AI maakt een concept…','Beschrijf de wijziging. De AI maakt een concept; niets wordt gepubliceerd.'],
+ fr:['L’IA doit pouvoir lire GitHub pour créer un brouillon. Vérifiez le statut de lecture dans Connexions.','Demande de modification pour l’IA','Exécuter la demande IA','L’IA prépare un brouillon…','Décrivez la modification. L’IA prépare un brouillon ; rien n’est publié.'],
+ en:['AI needs GitHub read access to create a draft. Check read status in Connections.','AI change request','Run AI request','AI is preparing a draft…','Describe the change. AI prepares a draft; nothing is published.'],
+ de:['Die KI benötigt GitHub-Lesezugriff für einen Entwurf. Prüfe den Lesestatus unter Verbindungen.','KI-Änderungsauftrag','KI-Auftrag ausführen','Die KI erstellt einen Entwurf…','Beschreibe die Änderung. Die KI erstellt einen Entwurf; nichts wird veröffentlicht.'],
+} as const
 type GitHubSetup='not-configured'|'invalid'|'configured'
 type GitHubStatus={credentialStored:boolean;managedReadStatus?:GitHubSetup}
 class MakerRequestError extends Error{
@@ -134,6 +140,7 @@ export function GodStudio(){
   const [githubChecks,setGitHubChecks]=useState(0)
   const [githubChecking,setGitHubChecking]=useState(true)
   const githubCredentialVersion=useRef(0)
+  const proposalBase=useRef<string|null>(null)
   const [databaseConnected,setDatabaseConnected]=useState(false)
   const [path,setPath]=useState('')
   const [line,setLine]=useState(1)
@@ -171,6 +178,7 @@ export function GodStudio(){
   const uploadRef=useRef<HTMLInputElement>(null)
   const changes=Object.entries(drafts).filter(([file,content])=>content===null||!files.some(f=>f.path===file)||content!==originals[file]).map(([file,content])=>({path:file,content}))
   const value=drafts[path]===null?'':drafts[path]??originals[path]??''
+  useEffect(()=>{if(changes.length===0)proposalBase.current=null},[changes.length])
 
   async function action(task:()=>Promise<void>){
     if(busy)return
@@ -178,10 +186,11 @@ export function GodStudio(){
     try{await task()}catch(error){setMessage(humanizeAppError(error))}
     finally{setBusy(false)}
   }
+  const proposalReadReady=managedGitHubRead||managedGitHubSetup==='configured'||connected&&managedGitHubSetup!=='invalid'
   async function load(){
     const version=githubCredentialVersion.current
     const data=await api<SourceTree>('/api/god/source')
-    setBase(data.head);setFiles(data.files)
+    if(!proposalBase.current){setBase(data.head);setFiles(data.files)}
     if(version===githubCredentialVersion.current){
       setConnected(data.connected);setGithubCredentialDenied(data.credentialStored&&!data.connected)
       setManagedGitHubRead(data.managedReadConnected===true);setGitHubReadFailure(null)
@@ -201,7 +210,7 @@ export function GodStudio(){
     const checkProvider=api<SourceTree>('/api/god/source',undefined,'GET',signal).then(data=>{
       if(!credentialUnchanged())return
       if(!/^[a-f0-9]{40}$/i.test(data.head)||!Array.isArray(data.files))throw Error('unconfirmed source')
-      setBase(data.head);setFiles(data.files)
+      if(!proposalBase.current){setBase(data.head);setFiles(data.files)}
       setConnected(data.connected===true);setGithubCredentialDenied(data.credentialStored&&!data.connected)
       setManagedGitHubRead(data.managedReadConnected===true)
       setGitHubReadFailure(null)
@@ -257,7 +266,10 @@ export function GodStudio(){
     setPath(file);setLine(targetLine);setTab('source');setMessage('')
     if(originals[file]!==undefined||drafts[file]!==undefined)return
     try{
-      const data=await api<{content:string}>(`/api/god/source?action=file&path=${encodeURIComponent(file)}&ref=${base}`)
+      const sourceBase=base
+      const purpose=proposalBase.current?'&purpose=proposal':''
+      const data=await api<{content:string}>(`/api/god/source?action=file${purpose}&path=${encodeURIComponent(file)}&ref=${sourceBase}`)
+      if(proposalBase.current&&proposalBase.current!==sourceBase)return
       setOriginals(current=>({...current,[file]:data.content}))
       if(requestId.current===id)setLine(targetLine)
     }catch(error){if(requestId.current===id)setMessage(error instanceof Error?humanizeAppError(error):'Bestand openen mislukt.')}
@@ -282,6 +294,7 @@ export function GodStudio(){
   }
   async function save(){
     const result=await api<{proposal:Proposal}>('/api/god/source',{action:'save',base,title,changes})
+    proposalBase.current=null
     setProposal(result.proposal);setDrafts({});setTab('versions');setMessage('Codevoorstel opgeslagen. GitHub voert de tests uit. De live app is nog niet gewijzigd.')
     await loadHistory()
   }
@@ -328,20 +341,25 @@ export function GodStudio(){
       ...(selectedErrorReport?{errorReportId:selectedErrorReport}:{}),
     })
 
+    if(!/^[a-f0-9]{40}$/.test(result.base))throw new Error('De bronversie van het concept is niet bevestigd.')
     const selected=new Set(result.selectedFiles)
     const existingChanges=result.changes.filter(change=>selected.has(change.path))
     const loaded=await Promise.all(existingChanges.map(async change=>{
-      const data=await api<{content:string}>(`/api/god/source?action=file&path=${encodeURIComponent(change.path)}&ref=${result.base}`)
+      const data=await api<{content:string}>(`/api/god/source?action=file&purpose=proposal&path=${encodeURIComponent(change.path)}&ref=${result.base}`)
       return [change.path,data.content] as const
     }))
 
+    const tree=await api<SourceTree>('/api/god/source?purpose=proposal&ref='+result.base)
+    if(tree.head!==result.base||!Array.isArray(tree.files))throw new Error('De bronversie van het concept is niet bevestigd.')
+    const originalFiles=Object.fromEntries(loaded)
+    if(result.changes.some(change=>change.content!==originalFiles[change.path]))proposalBase.current=result.base
     setBase(result.base)
-    setOriginals(current=>({...current,...Object.fromEntries(loaded)}))
-    setDrafts(current=>({...current,...Object.fromEntries(result.changes.map(change=>[change.path,change.content]))}))
+    setFiles(tree.files)
+    setOriginals(originalFiles)
+    setDrafts(Object.fromEntries(result.changes.map(change=>[change.path,change.content])))
     setTitle(result.title)
     setTextAiResult(result)
     if(result.changes[0])setPath(result.changes[0].path)
-    await load()
     if(selectedErrorReport)await loadErrorReports().catch(()=>{})
     setMessage('AI tekstuitvoering is als concept klaargezet. Controleer de wijzigingen en publiceer pas na geslaagde tests.')
   }
@@ -417,15 +435,15 @@ export function GodStudio(){
     {tab==='ai'&&<section className="space-y-5">
       <div className="space-y-3 rounded-2xl border border-violet-500/40 bg-violet-500/5 p-4">
         <div>
-          <h2 className="text-xl font-black">AI tekstuitvoering</h2>
-          <p className="text-sm text-muted-foreground">Beschrijf in gewone taal wat er aan de app moet veranderen. De AI zoekt zelf de relevante bronbestanden, voert de wijziging uit in een concept en zet niets rechtstreeks live.</p>
+          <h2 className="text-xl font-black">{tabNames[locale].ai}</h2>
+          <p className="text-sm text-muted-foreground">{proposalReadCopy[locale][4]}</p>
         </div>
         {selectedErrorReport&&<div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-500/40 p-3 text-sm">
           <span>Foutrapport gekoppeld: {selectedErrorReport.slice(0,8)}</span>
           <button type="button" disabled={busy} onClick={()=>detachErrorReport()} className="rounded-lg border px-3 py-2">Loskoppelen</button>
         </div>}
         <textarea
-          aria-label="AI tekstuitvoering opdracht"
+          aria-label={proposalReadCopy[locale][1]}
           value={textAiPrompt}
           onChange={event=>{incidentIntent.current=true;setTextAiPrompt(event.target.value)}}
           rows={7}
@@ -435,11 +453,11 @@ export function GodStudio(){
         />
         <button
           type="button"
-          disabled={busy||!textAiPrompt.trim()||changes.length>0||!connected}
+          disabled={busy||!textAiPrompt.trim()||changes.length>0||!proposalReadReady}
           onClick={()=>void action(executeTextAi)}
           className="w-full rounded-xl bg-violet-600 p-3 font-black text-white disabled:opacity-50"
-        >{busy?'AI VOERT UIT…':'AI OPDRACHT UITVOEREN'}</button>
-        {!connected&&<p className="text-sm text-muted-foreground">Koppel GitHub onder Koppelingen zodat de AI de actuele broncode kan lezen.</p>}
+        >{busy?proposalReadCopy[locale][3]:proposalReadCopy[locale][2]}</button>
+        {!proposalReadReady&&<p className="text-sm text-muted-foreground">{proposalReadCopy[locale][0]}</p>}
         {changes.length>0&&<p className="text-sm text-amber-500">Er staan al conceptwijzigingen klaar. Rond die eerst af voordat je een nieuwe tekstuitvoering start.</p>}
         {textAiResult&&<div className="space-y-3 rounded-xl border bg-background p-4">
           <div><b>{textAiResult.title}</b><p className="mt-1 whitespace-pre-wrap text-sm">{textAiResult.answer}</p></div>

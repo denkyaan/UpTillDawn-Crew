@@ -1,5 +1,6 @@
 import test from "node:test"
 import assert from "node:assert/strict"
+import {generateKeyPairSync} from "node:crypto"
 import app from "../src/api/worker.ts"
 import {nativeMakerTextExecution} from "../src/api/native-maker-text-execution.ts"
 
@@ -97,6 +98,39 @@ test("Maker natural text generates only a reviewable source proposal for exactly
   assert.deepEqual(f.calls.map(x=>x.name),[
    "upt_god_session_valid","upt_god_repository_secret"
   ])
+ }finally{n.restore()}
+})
+test("managed Maker text draft never checks the saved personal key or falls back anonymously",async()=>{
+ const f=makeDb({credential:"stale-fixture-personal-key"})
+ const n=network()
+ const fixtureFetch=globalThis.fetch
+ let mint=0,deny=false
+ const env={SUPABASE_URL:qa,MAKER_GITHUB_ENVIRONMENT:'main',MAKER_GITHUB_APP_ID:'20',
+  MAKER_GITHUB_INSTALLATION_ID:'1841',MAKER_GITHUB_PRIVATE_KEY:generateKeyPairSync('rsa',{modulusLength:2048}).privateKey.export({format:'pem',type:'pkcs8'})}
+ globalThis.fetch=async(url,init)=>{
+  if(String(url).endsWith('/1841/access_tokens')){
+   mint++
+   return Response.json({token:'synthetic-managed-draft-token',expires_at:new Date(Date.now()+3600000).toISOString(),
+    permissions:{contents:'read',pull_requests:'read',actions:'read'},repositories:[{id:1380916685,full_name:'denkyaan/UpTillDawn-Crew'}]})
+  }
+  assert.equal(init.headers.Authorization,'Bearer synthetic-managed-draft-token')
+  if(deny){n.seen.push({url,authorization:init.headers.Authorization});return Response.json({}, {status:401})}
+  return fixtureFetch(url,init)
+ }
+ try{
+  const result=await call(f,{message:'Pas Admin layout aan'},aiEngine(),token,env)
+  assert.equal(result.status,200)
+  assert.deepEqual((await result.json()).selectedFiles,[file])
+  assert.equal(mint,1)
+  assert.equal(n.seen.length,4)
+  assert.deepEqual(f.calls.map(x=>x.name),['upt_god_session_valid'])
+  deny=true;n.seen.length=0
+  assert.equal((await call(f,{message:'Pas Admin layout aan'},aiEngine(),token,env)).status,403)
+  assert.equal(n.seen.length,1)
+  n.seen.length=0
+  assert.equal((await call(f,{message:'Pas Admin layout aan'},aiEngine(),token,{...env,MAKER_GITHUB_ENVIRONMENT:'production'})).status,503)
+  assert.deepEqual(n.seen,[])
+  assert.ok(!f.calls.some(row=>row.name==='upt_god_repository_secret'))
  }finally{n.restore()}
 })
 test("unreviewed existing file and historical SQL migration proposals are rejected before touching error reports",async()=>{

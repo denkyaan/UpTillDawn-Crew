@@ -67,7 +67,11 @@ try{
   const tap=target=>mobile?target.tap():target.click()
   const visit=async mode=>{readMode=mode;await page.goto('http://127.0.0.1:'+server.address().port+'/?locale='+locale+'&error-report='+ids[0])}
   const link=id=>page.getByText('Foutrapport gekoppeld: '+id.slice(0,8),{exact:true})
-  const prompt=page.getByRole('textbox',{name:'AI tekstuitvoering opdracht'})
+  const [promptName,executeName]={
+   nl:['AI tekstuitvoering opdracht','AI OPDRACHT UITVOEREN'],en:['AI change request','Run AI request'],
+   fr:['Demande de modification pour l’IA','Exécuter la demande IA'],de:['KI-Änderungsauftrag','KI-Auftrag ausführen'],
+  }[locale]
+  const prompt=page.getByRole('textbox',{name:promptName})
   const refresh=async()=>{
    const before=reportReads
    await tap(page.getByRole('button',{name:'Vernieuwen',exact:true}))
@@ -84,7 +88,7 @@ try{
   assert.equal(await link(ids[0]).count(),0,'refresh must not rebind the prompt to the stale notification link')
   await link(ids[1]).waitFor()
   const before=posts.length
-  await tap(page.getByRole('button',{name:'AI OPDRACHT UITVOEREN',exact:true}))
+  await tap(page.getByRole('button',{name:executeName,exact:true}))
   await page.getByText('Fixture only',{exact:true}).waitFor()
   assert.deepEqual(posts.slice(before),[{message:'Explicit direction about incident B only',errorReportId:ids[1]}])
   await tap(page.getByRole('button',{name:'Loskoppelen',exact:true}))

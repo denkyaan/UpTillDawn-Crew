@@ -1,3 +1,4 @@
+import {godProposalReadCredential} from '@/lib/god-managed-github-read'
 import { Buffer } from 'node:buffer'
 import { getCloudflareContext } from '@opennextjs/cloudflare'
 import { z } from 'zod'
@@ -16,6 +17,7 @@ import {
   StudioError,
   studioBody,
   studioFailure,
+  studioManagedGitHubEnv,
   studioResponse,
 } from '@/lib/god-studio-server'
 
@@ -138,8 +140,9 @@ function migrationPrefix(){
 export async function POST(request:Request){
   try{
     const context=await authorizeStudio(request)
-    const key=await repositoryCredential(context)
     const body=requestSchema.parse(await studioBody(request))
+    const {credential:key}=await godProposalReadCredential(()=>repositoryCredential(context),
+      studioManagedGitHubEnv(),process.env.NEXT_PUBLIC_SUPABASE_URL)
     const head=await currentHead(key)
     const tree=await github<GitTree>(`/git/trees/${head}?recursive=1`,key)
     if(tree.truncated)throw new StudioError('De repositorylijst is onvolledig. Vernieuw de GitHub-koppeling.',409)

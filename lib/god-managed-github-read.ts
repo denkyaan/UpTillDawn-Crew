@@ -48,6 +48,17 @@ export async function godRepositoryReadCredential(
  return {credential,managed:Boolean(credential)}
 }
 
+/** Draft proposals and their source context only read. Prefer the fixed
+ * installation here even when a personal write credential is stored. */
+export async function godProposalReadCredential(
+ readPersonal:()=>Promise<string>,env:ManagedGodGitHubBindings,database:string|undefined,
+){
+ if(!managedGodGitHubSetup(env))return {credential:await readPersonal(),managed:false}
+ const credential=await managedToken(env,database)
+ if(!credential)throw new ManagedGodGitHubError()
+ return {credential,managed:true}
+}
+
 /** Keep other Maker overview sections visible when the provider is unavailable.
  * A provisioned installation that fails cannot silently become anonymous. */
 export async function godOverviewReadCredential(
