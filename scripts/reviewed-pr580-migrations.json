@@ -1,0 +1,26 @@
+{
+  "contract": "pr-580-migration-review-v1",
+  "productionBaseline": "ded8a1d38e0d85f11a65d94eef8c3d1e1921ad6d",
+  "mainBaseline": "0e5f72215644f65278514ac675b2d097983a0c56",
+  "productionAlignment": {
+    "20261204172000_scope_operational_profile_reads.sql": "1e5ccca7ca23252405c45d3f3b3adc4c130759d4312f7b14632f059c8f411565",
+    "20261204194000_admin_register_catalog.sql": "f2a6d176fb0dc5c586a13b540b362b91ccfc940696d6c27418e9e9b12d7a7074",
+    "20261204201500_admin_event_lifecycle_checklist.sql": "64618e3c4843f540e58269ab0622c6e728a48834fb132892860be86297b0631f",
+    "20261204201700_admin_register_global_templates.sql": "0e137dfe72a3c36793d81e9a374b24217fd982ad908a9a7793718e2ed51e8aed",
+    "20261204204200_administration_access_from_leadership.sql": "dcdad76b29f58759f46f4739c6ad2ab2dfc1ccb49b0cd19113fc5e33f28d94d4",
+    "20261204205200_register_saved_layout_library.sql": "cf542bf613b86f28240ef5a0d46235c6f469519168592f7a5654d4993ed73b8e",
+    "20261204205400_register_link_layout_to_event_stock.sql": "dc3fba08b1ddf51995bb6be6f004475c1afdc9fce37d000124cf8f34e51503e2",
+    "20261204214500_admin_paper_token_tariffs.sql": "04cd14c7c68fcd992f0625eb0a7a94f33c379487dcd9553ea68940141b7115c2"
+  },
+  "candidateAdditions": {
+    "20261205084500_record_role_watcher_successful_checks.sql": "bdd7bad6c5bd0333a987d1c3f07ccd73906bced69e8d6cfabc624d69c2135098",
+    "20261205122900_event_onboarding_current_briefings.sql": "4f24eacb7be92b0da9114f0b4d7796239190c3a52c3e3624cd61dad932db547a",
+    "20261205131000_distinguish_new_promotion_task_assignments.sql": "68deb099fe7cd49a4be10d0fc0ca4cf422f2afa278e4ead9f4504661c1f969b1",
+    "20261205140000_owner_bound_god_sql_diagnostics.sql": "362c1ac0f7d74cb8bc097ff721e87f4f9355291a5467fcd6a45c5b2e970fb241",
+    "20261205185000_dormant_own_register_receipts.sql": "e592d4a6077d78126fc163c00457c18f6b6a6f80287fbdca9ee6142287a9a548",
+    "20261205192000_private_own_register_settlement.sql": "d08a872d0c9775ba5ccd6e34b23c381aae09137eaee32f2499af0820eb49608c",
+    "20261205195500_private_own_register_report.sql": "fb8834a17144be3e8890bd599bacb1684ef98ec8fdda341357b837341f4190eb",
+    "20261205232000_admin_own_register_report_read.sql": "925c3eb5c02364e402b3d82dbe05616ec2b7fdbeb142352024c7b9c1a19ed489",
+    "20261206000600_private_own_register_correction_evidence.sql": "7bbe06b3389d6f4501f3592acdc46845f3fceb27db5a5bee2bbd694fe2803442"
+  }
+}
