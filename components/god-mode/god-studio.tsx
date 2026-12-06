@@ -40,12 +40,29 @@ const tabNames:Record<SupportedUiLocale,Record<Tab,string>>={
  en:{overview:"Overview",ai:"AI execution",logs:"System logs",builder:"Live Builder",source:"Programming",elements:"Buttons and components",versions:"Versions and releases",automations:"Automations",data:"Data",sql:"Logic and workflows",roles:"Roles and navigation",connections:"Connections"},
  de:{overview:"Übersicht",ai:"KI-Ausführung",logs:"Systemprotokolle",builder:"Visueller Editor",source:"Programmierung",elements:"Schaltflächen und Komponenten",versions:"Versionen und Freigabe",automations:"Automatisierungen",data:"Daten",sql:"Logik und Abläufe",roles:"Rollen und Navigation",connections:"Verbindungen"},
 }
-type SourceTree={head:string;connected:boolean;credentialStored:boolean;files:SourceEntry[]}
+const managedGitHubCopy={
+ nl:{on:'De server leest GitHub zonder persoonlijk token. Schrijftoegang staat hier los van.',pending:'De beheerde verbinding is ingesteld, maar lezen is nog niet bevestigd.',invalid:'De GitHub-instelling op de server is onvolledig of hoort bij een andere omgeving.',absent:'Op deze server is geen beheerde GitHub-leestoegang ingesteld.',unavailable:'GitHub kon tijdelijk niet worden gelezen.',limited:'GitHub beperkt de aanvragen. Probeer het later opnieuw.',check:'GitHub-status opnieuw controleren'},
+ fr:{on:'Le serveur lit GitHub sans jeton personnel. L’accès en écriture reste distinct.',pending:'La connexion gérée est configurée, mais la lecture n’est pas encore vérifiée.',invalid:'La configuration GitHub du serveur est incomplète ou vise un autre environnement.',absent:'L’accès géré à GitHub n’est pas configuré sur ce serveur.',unavailable:'La lecture de GitHub est temporairement indisponible.',limited:'GitHub limite les requêtes. Réessayez plus tard.',check:'Revérifier le statut GitHub'},
+ en:{on:'The server reads GitHub without a personal token. Write access is separate.',pending:'The managed connection is configured, but reading has not been verified yet.',invalid:'The server’s GitHub configuration is incomplete or belongs to another environment.',absent:'Managed GitHub reads are not configured on this server.',unavailable:'GitHub reads are temporarily unavailable.',limited:'GitHub is limiting requests. Try again later.',check:'Check GitHub status again'},
+ de:{on:'Der Server liest GitHub ohne persönliches Token. Schreibzugriff wird separat verwaltet.',pending:'Die verwaltete Verbindung ist eingerichtet, der Lesezugriff ist noch nicht bestätigt.',invalid:'Die GitHub-Einrichtung des Servers ist unvollständig oder gehört zu einer anderen Umgebung.',absent:'Auf diesem Server ist kein verwalteter GitHub-Lesezugriff eingerichtet.',unavailable:'GitHub kann vorübergehend nicht gelesen werden.',limited:'GitHub begrenzt die Anfragen. Versuche es später erneut.',check:'GitHub-Status erneut prüfen'},
+} as const
+type GitHubSetup='not-configured'|'invalid'|'configured'
+type GitHubStatus={credentialStored:boolean;managedReadStatus?:GitHubSetup}
+class MakerRequestError extends Error{
+ constructor(message:string,readonly status:number){super(message)}
+}
+type SourceTree={head:string;connected:boolean;credentialStored:boolean;managedReadConnected?:boolean;files:SourceEntry[]}
 const rejectedGitHubKey={
  nl:'De opgeslagen GitHub-sleutel heeft geen toegang. Lezen kan nog via de publieke repository. Vervang of ontkoppel de sleutel.',
  fr:'Le jeton GitHub enregistré n’a pas accès. La lecture reste possible via le dépôt public. Remplacez ou déconnectez le jeton.',
  en:'The saved GitHub token was denied. Reads still work through the public repository. Replace or disconnect the token.',
  de:'Der gespeicherte GitHub-Token hat keinen Zugriff. Lesen ist weiterhin über das öffentliche Repository möglich. Ersetze oder trenne den Token.',
+} as const
+const githubStatusCopy={
+ nl:{linked:'gekoppeld',unlinked:'niet gekoppeld',unknown:'status niet bevestigd',unverified:'Er is een GitHub-sleutel opgeslagen. De toegang kon nog niet worden gecontroleerd. Je kunt de sleutel wel vervangen of ontkoppelen.'},
+ fr:{linked:'connecté',unlinked:'non connecté',unknown:'statut non confirmé',unverified:'Un jeton GitHub est enregistré. Son accès n’a pas encore pu être vérifié. Vous pouvez toutefois le remplacer ou le déconnecter.'},
+ en:{linked:'linked',unlinked:'not linked',unknown:'status unconfirmed',unverified:'A GitHub token is saved. Its access could not yet be verified. You can still replace or disconnect it.'},
+ de:{linked:'verbunden',unlinked:'nicht verbunden',unknown:'Status nicht bestätigt',unverified:'Ein GitHub-Token ist gespeichert. Sein Zugriff konnte noch nicht geprüft werden. Du kannst ihn trotzdem ersetzen oder trennen.'},
 } as const
 type Proposal={number:number;url:string;sha:string;branch:string}
 type Commit={sha:string;html_url:string;commit:{message:string;author:{date:string}}}
@@ -89,10 +106,10 @@ function reportStatusLabel(status:string){
   return status
 }
 
-async function api<T>(url:string,body?:unknown,method=body?'POST':'GET'):Promise<T>{
-  const response=await fetch(url,{method,cache:'no-store',...(body?{headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}:{})})
+async function api<T>(url:string,body?:unknown,method=body?'POST':'GET',signal?:AbortSignal):Promise<T>{
+  const response=await fetch(url,{method,cache:'no-store',signal,...(body?{headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}:{})})
   const data=await response.json()
-  if(!response.ok)throw new Error(humanizeAppError(data.error||'De actie is mislukt.'))
+  if(!response.ok)throw new MakerRequestError(humanizeAppError(data.error||'De actie is mislukt.'),response.status)
   return data as T
 }
 
@@ -109,7 +126,14 @@ export function GodStudio(){
   const [files,setFiles]=useState<SourceEntry[]>([])
   const [base,setBase]=useState('')
   const [connected,setConnected]=useState(false)
-  const [githubCredentialStored,setGithubCredentialStored]=useState(false)
+  const [githubCredentialStored,setGithubCredentialStored]=useState<boolean|null>(null)
+  const [githubCredentialDenied,setGithubCredentialDenied]=useState(false)
+  const [managedGitHubRead,setManagedGitHubRead]=useState(false)
+  const [managedGitHubSetup,setManagedGitHubSetup]=useState<GitHubSetup|null>(null)
+  const [githubReadFailure,setGitHubReadFailure]=useState<'limited'|'unavailable'|null>(null)
+  const [githubChecks,setGitHubChecks]=useState(0)
+  const [githubChecking,setGitHubChecking]=useState(true)
+  const githubCredentialVersion=useRef(0)
   const [databaseConnected,setDatabaseConnected]=useState(false)
   const [path,setPath]=useState('')
   const [line,setLine]=useState(1)
@@ -153,10 +177,46 @@ export function GodStudio(){
     finally{setBusy(false)}
   }
   async function load(){
+    const version=githubCredentialVersion.current
     const data=await api<SourceTree>('/api/god/source')
-    setBase(data.head);setConnected(data.connected);setGithubCredentialStored(data.credentialStored);setFiles(data.files)
+    setBase(data.head);setFiles(data.files)
+    if(version===githubCredentialVersion.current){
+      setConnected(data.connected);setGithubCredentialDenied(data.credentialStored&&!data.connected)
+      setManagedGitHubRead(data.managedReadConnected===true);setGitHubReadFailure(null)
+    }
   }
-  useEffect(()=>{let active=true;void api<SourceTree>('/api/god/source').then(data=>{if(active){setBase(data.head);setConnected(data.connected);setGithubCredentialStored(data.credentialStored);setFiles(data.files)}}).catch(error=>{if(active)setMessage(humanizeAppError(error))});void api<{connected:boolean}>('/api/god/sql').then(data=>{if(active)setDatabaseConnected(data.connected)}).catch(()=>{});return()=>{active=false}},[])
+  useEffect(()=>{
+    const controller=new AbortController()
+    const signal=AbortSignal.any([controller.signal,AbortSignal.timeout(25_000)])
+    const version=githubCredentialVersion.current
+    const credentialUnchanged=()=>!controller.signal.aborted&&version===githubCredentialVersion.current
+    const checkLocal=api<GitHubStatus>('/api/god/source?action=connection-status',undefined,'GET',signal)
+      .then(data=>{
+        if(!credentialUnchanged())return
+        setGithubCredentialStored(typeof data.credentialStored==='boolean'?data.credentialStored:null)
+        setManagedGitHubSetup(data.managedReadStatus==='configured'||data.managedReadStatus==='not-configured'||data.managedReadStatus==='invalid'?data.managedReadStatus:null)
+      }).catch(()=>{if(credentialUnchanged()){setGithubCredentialStored(null);setManagedGitHubSetup(null)}})
+    const checkProvider=api<SourceTree>('/api/god/source',undefined,'GET',signal).then(data=>{
+      if(!credentialUnchanged())return
+      if(!/^[a-f0-9]{40}$/i.test(data.head)||!Array.isArray(data.files))throw Error('unconfirmed source')
+      setBase(data.head);setFiles(data.files)
+      setConnected(data.connected===true);setGithubCredentialDenied(data.credentialStored&&!data.connected)
+      setManagedGitHubRead(data.managedReadConnected===true)
+      setGitHubReadFailure(null)
+    }).catch(error=>{
+      if(!credentialUnchanged())return
+      setConnected(false);setGithubCredentialDenied(false);setManagedGitHubRead(false)
+      setGitHubReadFailure(error instanceof MakerRequestError&&error.status===429?'limited':'unavailable')
+      setMessage(humanizeAppError(error))
+    })
+    void Promise.all([checkLocal,checkProvider]).finally(()=>{if(!controller.signal.aborted)setGitHubChecking(false)})
+    return()=>controller.abort()
+  },[githubChecks])
+  useEffect(()=>{
+    let active=true
+    void api<{connected:boolean}>('/api/god/sql').then(data=>{if(active)setDatabaseConnected(data.connected)}).catch(()=>{})
+    return()=>{active=false}
+  },[])
   useEffect(()=>{
     let active=true
     void api<{reports:RecoveryReport[]}>('/api/god/error-reports?limit=60')
@@ -340,8 +400,10 @@ export function GodStudio(){
     </section>:<>
     {tab==='overview'&&<MakerOverview key={environment} environment={environment} navigate={destination=>{setTab(destination);if(destination==='versions')void action(loadHistory)}}/>}
     {tab==='logs'&&<MakerLogs environment={environment} onDiagnose={(reportId,prompt)=>{
-      setSelectedErrorReport(environment==='main'?reportId:null)
-      setTextAiPrompt(prompt)
+      if(environment===localEnvironment){
+        setSelectedErrorReport(reportId)
+        setTextAiPrompt(prompt)
+      }
       setTab('ai')
     }}/>}
     {tab==='builder'&&<GodVisualBuilder onOpenSource={(file,line)=>void open(file,line)} onPrepareAi={prepareAiFromBuilder}/>}
@@ -432,7 +494,7 @@ export function GodStudio(){
     {tab==='sql'&&<GodSqlEditor key={environment} environment={environment}/>}
     {tab==='roles'&&<GodModeEditor/>}
     {tab==='versions'&&<section className="space-y-4"><h2 className="text-xl font-black">Versies, tests & publicatie</h2><p className="text-sm text-muted-foreground">Concept → automatische tests → publiceren op main → Cloudflare-build. Bij een mislukte build blijft de vorige appversie live. Databasewijzigingen staan los van broncodeherstel.</p><button disabled={busy} onClick={()=>void action(loadHistory)} className="rounded-xl border px-4 py-2">Status vernieuwen</button>{proposal&&<a href={proposal.url} target="_blank" rel="noreferrer" className="block text-violet-400 underline">Laatst opgeslagen voorstel #{proposal.number}</a>}{pulls.map(p=><article key={p.number} className="space-y-3 rounded-xl border p-4"><a href={p.html_url} target="_blank" rel="noreferrer" className="font-bold underline">#{p.number} {p.title}</a><p className="font-mono text-xs">{p.head.sha.slice(0,8)}</p><div className="flex flex-wrap gap-2"><button disabled={busy} onClick={()=>void action(async()=>{const data=await api<{runs:Run[]}>(`/api/god/source?action=checks&sha=${p.head.sha}`);setRuns(data.runs);setMessage(data.runs.length?'Teststatus geladen.':'Tests zijn nog niet gestart. Controleer de Actions-koppeling op GitHub.')})} className="rounded-xl border px-4 py-2">Tests bekijken</button><button disabled={busy||!connected} onClick={()=>void action(async()=>{const data=await api<{notice:string}>('/api/god/source',{action:'publish',number:p.number,sha:p.head.sha});setMessage(data.notice);await loadHistory();await load()})} className="rounded-xl bg-violet-600 px-4 py-2 font-bold text-white disabled:opacity-50">Geteste versie publiceren</button></div></article>)}{runs.map(r=><a key={r.id} href={r.html_url} target="_blank" rel="noreferrer" className="block rounded-xl border p-3 text-sm">{r.name}: {r.conclusion||r.status} · log openen</a>)}<h3 className="pt-3 font-black">Broncodegeschiedenis</h3>{history.map(c=><article key={c.sha} className="flex flex-wrap items-center justify-between gap-3 rounded-xl border p-3"><div><a href={c.html_url} target="_blank" rel="noreferrer" className="text-sm font-bold underline">{c.commit.message.split('\n')[0]}</a><p className="text-xs text-muted-foreground">{c.sha.slice(0,8)} · {new Date(c.commit.author.date).toLocaleString('nl-BE')}</p></div><button disabled={busy||!connected} onClick={()=>setRestore(c.sha)} className="rounded border px-3 py-2 text-xs">Herstelvoorstel</button></article>)}{restore&&<div className="space-y-2 rounded-xl border border-amber-500 p-4"><p>Broncode naar {restore.slice(0,8)} herstellen? Dit maakt een nieuw voorstel dat eerst getest moet worden. Gegevens worden niet teruggezet.</p><button disabled={busy} onClick={()=>void action(async()=>{const data=await api<{proposal:Proposal}>('/api/god/source',{action:'restore',target:restore,base});setProposal(data.proposal);setRestore('');await loadHistory()})} className="rounded bg-violet-600 px-4 py-2 text-white">Herstelvoorstel maken</button><button onClick={()=>setRestore('')} className="ml-2 rounded border px-4 py-2">Annuleren</button></div>}</section>}
-    {tab==='connections'&&<section className="space-y-5"><h2 className="text-xl font-black">Schrijftoegang koppelen</h2><p className="text-sm text-muted-foreground">De app heeft eigen toegangsrechten nodig. Sleutels worden versleuteld bewaard en alleen op de server gebruikt. De chatkoppelingen worden niet automatisch aan de website doorgegeven.</p><div className="space-y-3 rounded-xl border p-4"><h3 className="font-bold">GitHub · {connected?'gekoppeld':'nog niet gekoppeld'}</h3>{githubCredentialStored&&!connected&&<p role="status" className="text-sm text-amber-600 dark:text-amber-400">{rejectedGitHubKey[locale]}</p>}<p className="text-sm">Maak een fine-grained token voor uitsluitend UpTillDawn-Crew, met Contents, Pull requests, Actions en Workflows op read/write.</p><a href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noreferrer" className="block text-sm text-violet-400 underline">GitHub-toegang instellen</a><input aria-label="GitHub-toegangssleutel" type="password" autoComplete="off" value={credential} onChange={e=>setCredential(e.target.value)} placeholder="GitHub-token" className="w-full rounded-xl border bg-background p-3"/><div className="flex gap-2"><button disabled={busy||!credential} onClick={()=>void action(async()=>{await api('/api/god/connection',{credential});setCredential('');setConnected(true);setGithubCredentialStored(true);setMessage('GitHub gekoppeld.')})} className="rounded-xl bg-violet-600 px-4 py-2 text-white">GitHub koppelen</button><button disabled={busy||!githubCredentialStored} onClick={()=>void action(async()=>{await api('/api/god/connection',undefined,'DELETE');setConnected(false);setGithubCredentialStored(false)})} className="rounded-xl border px-4 py-2">Ontkoppelen</button></div></div><div className="space-y-3 rounded-xl border p-4"><h3 className="font-bold">SQL-werkruimte · {databaseConnected?'gekoppeld':'nog niet gekoppeld'}</h3><p className="text-sm">Gebruik een Supabase Management API-token met databasebevoegdheid voor dit project. Gewone gegevensbewerking werkt al met je God Mode-sessie.</p><a href="https://supabase.com/dashboard/account/tokens" target="_blank" rel="noreferrer" className="block text-sm text-violet-400 underline">Supabase-toegang instellen</a><input aria-label="Supabase Management API-sleutel" type="password" autoComplete="off" value={databaseKey} onChange={e=>setDatabaseKey(e.target.value)} placeholder="Supabase Management API-token" className="w-full rounded-xl border bg-background p-3"/><div className="flex gap-2"><button disabled={busy||!databaseKey} onClick={()=>void action(async()=>{await api('/api/god/sql',{action:'connect',credential:databaseKey});setDatabaseKey('');setDatabaseConnected(true);setMessage('SQL-werkruimte gekoppeld.')})} className="rounded-xl bg-violet-600 px-4 py-2 text-white">SQL koppelen</button><button disabled={busy||!databaseConnected} onClick={()=>void action(async()=>{await api('/api/god/sql',{action:'disconnect'});setDatabaseConnected(false)})} className="rounded-xl border px-4 py-2">Ontkoppelen</button></div></div></section>}
+    {tab==='connections'&&<section className="space-y-5"><h2 className="text-xl font-black">Schrijftoegang koppelen</h2><p className="text-sm text-muted-foreground">De app heeft eigen toegangsrechten nodig. Sleutels worden versleuteld bewaard en alleen op de server gebruikt. De chatkoppelingen worden niet automatisch aan de website doorgegeven.</p><div className="space-y-3 rounded-xl border p-4"><h3 className="font-bold">GitHub · {connected?githubStatusCopy[locale].linked:githubCredentialStored===false?githubStatusCopy[locale].unlinked:githubStatusCopy[locale].unknown}</h3>{githubCredentialStored&&!connected&&<p role="status" className="text-sm text-amber-600 dark:text-amber-400">{githubCredentialDenied?rejectedGitHubKey[locale]:githubStatusCopy[locale].unverified}</p>}{(managedGitHubRead||!connected&&managedGitHubSetup)&&<p role="status" className="text-sm">{managedGitHubCopy[locale][managedGitHubRead?'on':managedGitHubSetup==='configured'?'pending':managedGitHubSetup==='invalid'?'invalid':'absent']}</p>}{githubReadFailure&&<p role="status" className="text-sm">{managedGitHubCopy[locale][githubReadFailure]}</p>}<button type="button" disabled={githubChecking||busy} onClick={()=>{setMessage('');setGitHubChecking(true);setGitHubChecks(n=>n+1)}} className="rounded border px-3 py-2 text-sm">{managedGitHubCopy[locale].check}</button><a href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noreferrer" className="block text-sm text-violet-400 underline">GitHub-toegang instellen</a><input aria-label="GitHub-toegangssleutel" type="password" autoComplete="off" value={credential} onChange={e=>setCredential(e.target.value)} placeholder="GitHub-token" className="w-full rounded-xl border bg-background p-3"/><div className="flex gap-2"><button disabled={busy||!credential} onClick={()=>void action(async()=>{await api('/api/god/connection',{credential});githubCredentialVersion.current++;setCredential('');setConnected(true);setGithubCredentialDenied(false);setGithubCredentialStored(true);setMessage('GitHub gekoppeld.')})} className="rounded-xl bg-violet-600 px-4 py-2 text-white">GitHub koppelen</button><button disabled={busy||!githubCredentialStored} onClick={()=>void action(async()=>{await api('/api/god/connection',undefined,'DELETE');githubCredentialVersion.current++;setConnected(false);setGithubCredentialDenied(false);setGithubCredentialStored(false)})} className="rounded-xl border px-4 py-2">Ontkoppelen</button></div></div><div className="space-y-3 rounded-xl border p-4"><h3 className="font-bold">SQL-werkruimte · {databaseConnected?'gekoppeld':'nog niet gekoppeld'}</h3><p className="text-sm">Gebruik een Supabase Management API-token met databasebevoegdheid voor dit project. Gewone gegevensbewerking werkt al met je God Mode-sessie.</p><a href="https://supabase.com/dashboard/account/tokens" target="_blank" rel="noreferrer" className="block text-sm text-violet-400 underline">Supabase-toegang instellen</a><input aria-label="Supabase Management API-sleutel" type="password" autoComplete="off" value={databaseKey} onChange={e=>setDatabaseKey(e.target.value)} placeholder="Supabase Management API-token" className="w-full rounded-xl border bg-background p-3"/><div className="flex gap-2"><button disabled={busy||!databaseKey} onClick={()=>void action(async()=>{await api('/api/god/sql',{action:'connect',credential:databaseKey});setDatabaseKey('');setDatabaseConnected(true);setMessage('SQL-werkruimte gekoppeld.')})} className="rounded-xl bg-violet-600 px-4 py-2 text-white">SQL koppelen</button><button disabled={busy||!databaseConnected} onClick={()=>void action(async()=>{await api('/api/god/sql',{action:'disconnect'});setDatabaseConnected(false)})} className="rounded-xl border px-4 py-2">Ontkoppelen</button></div></div></section>}
     </>}
   </div>
 }

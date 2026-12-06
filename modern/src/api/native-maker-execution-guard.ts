@@ -2,18 +2,18 @@
 // are not modified. Each route also has the outer signed SSR guard in Hono.
 import {parseCookieHeader} from "@supabase/ssr"
 import type {SupabaseClient} from "@supabase/supabase-js"
-import {GodGitHubError} from "../../../lib/god-github-read.ts"
+import {GodGitHubError,githubRetryHeaders} from "../../../lib/god-github-read.ts"
 import {readStrictJson} from "../../../lib/strict-json-body.ts"
 
 const QA_DB="https://npbjrtiolqperdgljnhi.supabase.co"
 const headers={"Cache-Control":"private, no-store","X-Content-Type-Options":"nosniff"} as const
-export const makerJson=(data:unknown,status=200)=>Response.json(data,{status,headers})
+export const makerJson=(data:unknown,status=200,extra:Record<string,string>={})=>Response.json(data,{status,headers:{...headers,...extra}})
 export class MakerExecutionError extends Error{
  readonly status:number
  constructor(message:string,status=400){super(message);this.status=status}
 }
 export function makerError(error:unknown){
- if(error instanceof MakerExecutionError || error instanceof GodGitHubError)return makerJson({error:error.message},error.status)
+ if(error instanceof MakerExecutionError || error instanceof GodGitHubError)return makerJson({error:error.message},error.status,githubRetryHeaders(error))
  return makerJson({error:"De actie kon niet worden voltooid. Vernieuw de status voordat je opnieuw opslaat."},503)
 }
 export async function makerAuthorization(

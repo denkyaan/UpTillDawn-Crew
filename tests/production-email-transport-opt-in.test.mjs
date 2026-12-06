@@ -19,7 +19,7 @@ test('real production configuration and exact-SHA gates are still enforced',()=>
   assert.match(deploy,/for name in [^\n]*RESEND_API_KEY/)
   assert.match(deploy,/name: Verify production administration schema before release/)
   assert.match(deploy,/name: Require successful full CI for exact release commit/)
-  assert.match(deploy,/name: Prevent production rollback to an older validated commit/)
+  assert.match(deploy,/name: Verify release ancestry before any production change/)
   assert.match(ci,/inputs\[release_sha\]=\$\{VALIDATED_SHA\}/)
 })
 

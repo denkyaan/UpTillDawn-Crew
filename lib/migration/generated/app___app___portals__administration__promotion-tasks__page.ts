@@ -9,6 +9,22 @@ export async function assignPromotionTask(form: FormData) {
     const actor = await getCurrentUser();
     if (!actor || (!actor.realIsAdmin && !actor.isOwner) || (!actor.approved && !actor.isOwner) || (actor.account_blocked && !actor.isOwner))
         throw new Error("Admin authorization required");
+    if (form.get("operation") === "classify") {
+        const assignment = String(form.get("assignment_id") ?? "");
+        const scope = String(form.get("portal_scope") ?? "");
+        if (!/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(assignment) || !["promotion", "event_operations"].includes(scope))
+            throw new Error("Invalid task classification");
+        const db = await createClient();
+        const { error } = await db.rpc("upt_admin_classify_event_task_assignment", { p_assignment: assignment, p_scope: scope });
+        if (error)
+            throw new Error("Task classification failed");
+        revalidatePath("/portals/administration/promotion-tasks");
+        revalidatePath("/admin/management/promotion-tasks");
+        revalidatePath("/portals/promotion/tasks");
+        revalidatePath("/portals/promotion");
+        revalidatePath("/tasks");
+        return;
+    }
     const task = String(form.get("task_id") ?? "");
     const user = String(form.get("user_id") ?? "");
     const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
@@ -24,7 +40,7 @@ export async function assignPromotionTask(form: FormData) {
     const { data: profile, error: profileError } = await db.rpc("upt_visible_operational_profiles", undefined, { get: true }).select("id").eq("id", user).eq("approved", true).maybeSingle();
     if (profileError || !profile)
         throw new Error("User is not an approved member");
-    const { error } = await db.rpc("upt_assign_task", { p_task: task, p_user: user });
+    const { error } = await db.rpc("upt_admin_assign_event_promotion_task", { p_task: task, p_user: user });
     if (error)
         throw new Error("Task assignment failed");
     revalidatePath("/portals/administration/promotion-tasks");
@@ -39,9 +55,9 @@ export async function removePromotionAssignment(form: FormData) {
     if (!/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(id))
         throw new Error("Invalid assignment");
     const db = await createClient();
-    const { data: assignment, error: lookupError } = await db.from("task_assignments").select("task_id").eq("id", id).maybeSingle();
-    if (lookupError || !assignment)
-        throw new Error("Assignment not found");
+    const { data: assignment, error: lookupError } = await db.from("task_assignments").select("task_id,portal_scope").eq("id", id).maybeSingle();
+    if (lookupError || !assignment || assignment.portal_scope === "event_operations")
+        throw new Error("Promotion assignment not found");
     const { data: eventTask, error: taskLookupError } = await db.from("tasks").select("id,event_id").eq("id", assignment.task_id).maybeSingle();
     if (!taskLookupError && eventTask && eventTask.event_id === null) {
         await removeGeneralPromotionAssignment(form);

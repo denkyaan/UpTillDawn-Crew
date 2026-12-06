@@ -1,0 +1,37 @@
+/** Blank optional time is null; malformed or timezone-less input is undefined. */
+export function bookingPerformanceTime(raw:string):string|null|undefined{
+ const value=raw.trim()
+ if(!value)return null
+ const match=/^(\d{4}-\d{2}-\d{2})T(?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d(?:\.\d{1,6})?)?(?:Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)$/.exec(value)
+ if(!match)return undefined
+ const calendar=new Date(match[1]+'T00:00:00Z'),instant=new Date(value)
+ if(!Number.isFinite(calendar.getTime())||calendar.toISOString().slice(0,10)!==match[1]||!Number.isFinite(instant.getTime()))return undefined
+ return instant.toISOString()
+}
+
+/** Details can be supplied only as one complete draft edit. Omission preserves old action clients. */
+export function bookingDraftDetails(form:FormData){
+ const names=['agency_contact_id','performance_at','fee_amount','booking_revision'] as const
+ if(names.every(name=>!form.has(name)))return null
+ const [agency,performance,fee,revision]=names.map(name=>form.get(name))
+ if(typeof agency!=='string'||typeof performance!=='string'||typeof fee!=='string'||typeof revision!=='string')return undefined
+ const performanceAt=bookingPerformanceTime(performance)
+ const amount=fee.trim()
+ if(agency&&!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(agency)||
+    performanceAt===undefined||amount&&!/^\d{1,9}(?:\.\d{1,2})?$/.test(amount)||!bookingPerformanceTime(revision))return undefined
+ return {revision,values:{agency_contact_id:agency||null,performance_at:performanceAt,fee_amount:amount?Number(amount):null}}
+}
+
+/** The existing follow-up field displays UTC to the minute. Do not rewrite an unchanged timestamp. */
+export function bookingFollowUpUpdate(raw:FormDataEntryValue|null,current:string|null,now:number,closed:boolean):{follow_up_at?:string|null}|undefined{
+ if(closed)return {follow_up_at:null}
+ if(raw===null)return {}
+ if(typeof raw!=='string')return undefined
+ const value=raw.trim()
+ if(!value)return current?{follow_up_at:null}:{}
+ if(!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(value))return undefined
+ const parsed=bookingPerformanceTime(value+'Z'), existing=current&&bookingPerformanceTime(current)
+ if(!parsed)return undefined
+ if(existing?.slice(0,16)===value)return {}
+ return Date.parse(parsed)<now-60000?undefined:{follow_up_at:parsed}
+}

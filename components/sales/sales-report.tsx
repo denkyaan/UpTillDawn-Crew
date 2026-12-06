@@ -10,13 +10,17 @@ import {PaperTokenSettingsWorkspace} from '@/components/administration/paper-tok
 import {GlobalRegisterTemplate} from '@/components/administration/global-register-template'
 import {PlatformAiAssistant} from '@/components/admin/platform-ai-assistant'
 import {requestUiLocale} from '@/lib/server-locale'
+import {translateAppExtraUi} from '@/lib/ui-translation-catalog-app-extra'
 import {integrationManagementAccess} from '@/lib/administration/integration-management-access'
 import {externalServicesReadiness} from '@/lib/administration/external-services-readiness'
 import {integrationServicesForWorkspace} from '@/lib/administration/integration-placement'
 import {ExternalServicesReadiness} from '@/components/admin/external-services-readiness'
 import {createPriceListDocument,createPriceListTextEntry,archiveEventDocument} from '@/lib/actions/uptilldawn'
+import {OwnRegisterTotals} from '@/components/sales/own-register-totals'
+import {parseOwnRegisterAdminReport} from '@/lib/sales/own-register-admin-report'
 import {MAX_REVENUE_TRANSACTIONS,revenueCoverageComplete,summarizeSalesRevenue,type SalesRevenueRow} from '@/lib/sales/revenue-summary'
 
+const salesEventId=/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i
 const money=(cents:number)=>new Intl.NumberFormat('nl-BE',{style:'currency',currency:'EUR'}).format(cents/100)
 
 type EventRow={id:string;name:string;status:string;start_at:string}
@@ -53,7 +57,7 @@ async function openSalesView(view:SalesView){
 export async function SalesReport({
   searchParams,view,
 }:{
-  searchParams:Promise<{event?:string;workplace?:string;tab?:string;scope?:string}>
+  searchParams:Promise<{event?:string;workplace?:string;tab?:string;scope?:string;registerReport?:string}>
   view:SalesView
 }){
   const access=await openSalesView(view)
@@ -87,13 +91,14 @@ export async function SalesReport({
     eventLoadError=Boolean(error)
     events=(data||[]) as EventRow[]
   }else if(!templateRequested){
-    const [{data:members},{data:shifts}]=await Promise.all([
+    const [membersResult,shiftsResult]=await Promise.all([
       s.from('event_members').select('event_id').eq('user_id',current.id),
       s.from('shifts').select('event_id').eq('user_id',current.id).neq('status','cancelled'),
     ])
+    eventLoadError=Boolean(membersResult.error||shiftsResult.error)
     const ids=[...new Set([
-      ...(members||[]).map(row=>row.event_id),
-      ...(shifts||[]).map(row=>row.event_id),
+      ...(membersResult.data||[]).map(row=>row.event_id),
+      ...(shiftsResult.data||[]).map(row=>row.event_id),
     ])]
     if(ids.length){
       const {data,error}=await s
@@ -102,19 +107,32 @@ export async function SalesReport({
         .in('id',ids)
         .neq('status','archived')
         .order('start_at',{ascending:false})
-      eventLoadError=Boolean(error)
+      eventLoadError ||= Boolean(error)
       events=(data||[]) as EventRow[]
     }
   }
 
-  const selected=events.find(event=>event.id===params.event)||events[0]||null
+  // An explicit URL may be stale, inaccessible, archived, or malformed.
+  // Never substitute another event in an editable catalogue or revenue view.
+  const eventRequested=params.event!==undefined
+  const requestedEvent=typeof params.event==='string'&&salesEventId.test(params.event)?params.event.toLowerCase():null
+  const selected=eventRequested?events.find(event=>event.id===requestedEvent)??null:events[0]??null
+  const unavailableEvent=!templateRequested&&eventRequested&&!selected&&!eventLoadError
+  const eventPrompt={
+    nl:['Het gekozen evenement is niet beschikbaar. Kies zelf een ander evenement.','Kies een evenement'],
+    en:['The selected event is unavailable. Choose another event.','Choose an event'],
+    fr:['L’événement sélectionné est indisponible. Choisissez un autre événement.','Choisissez un événement'],
+    de:['Die gewählte Veranstaltung ist nicht verfügbar. Wähle eine andere Veranstaltung.','Veranstaltung wählen'],
+  }[locale]
+  const eventOptions=<><option value="" disabled>{eventPrompt[1]}</option>
+    {events.map(event=><option key={event.id} value={event.id}>{event.name}</option>)}</>
   const labels={
     nl:['Verkopen','Kassategels','Evenement','Openen','Geen evenement beschikbaar.','Evenementen konden tijdelijk niet worden geladen.'],
     en:['Sales','Register tiles','Event','Open','No event available.','Events could not be loaded.'],
     fr:['Ventes','Tuiles de caisse','Événement','Ouvrir','Aucun événement disponible.','Impossible de charger les événements.'],
     de:['Verkäufe','Kassenkacheln','Veranstaltung','Öffnen','Keine Veranstaltung verfügbar.','Veranstaltungen konnten nicht geladen werden.'],
   }[locale]
-  const templatePane=catalogueTab&&(templateRequested||(!events.length&&!eventLoadError&&params.scope!=='event'))
+  const templatePane=catalogueTab&&(templateRequested||(!eventRequested&&!events.length&&!eventLoadError&&params.scope!=='event'))
   const templateLabels={
     nl:['Per evenement','Standaardindeling'],en:['Per event','Default layout'],fr:['Par événement','Modèle standard'],de:['Pro Veranstaltung','Standardlayout'],
   }[locale]
@@ -122,6 +140,7 @@ export async function SalesReport({
   const salesHref=(tab:'sales'|'register'|'tokens')=>{
     const query=new URLSearchParams()
     if(selected)query.set('event',selected.id)
+    else if(eventRequested)query.set('event',requestedEvent??'')
     if(tab!=='sales')query.set('tab',tab)
     return salesBase+(query.size?'?'+query.toString():'')
   }
@@ -135,13 +154,14 @@ export async function SalesReport({
     {salesTabs}
     <h1 className="text-3xl font-black">{tokensLabel[locale]}</h1>
     {eventLoadError&&<p role="alert">{labels[5]}</p>}
+    {unavailableEvent&&<p role="alert">{eventPrompt[0]}</p>}
     {events.length>0?<form method="get" className="flex flex-wrap items-end gap-2">
       <input type="hidden" name="tab" value="tokens"/>
-      <label className="grid gap-1">{labels[2]}<select className="rounded border bg-background p-2" name="event" defaultValue={selected?.id}>
-        {events.map(event=><option key={event.id} value={event.id}>{event.name}</option>)}
+      <label className="grid gap-1">{labels[2]}<select key={selected?.id??'unselected'} className="rounded border bg-background p-2" name="event" defaultValue={selected?.id??''} required>
+        {eventOptions}
       </select></label>
       <button className="rounded border px-3 py-2">{labels[3]}</button>
-    </form>:!eventLoadError&&<p>{labels[4]}</p>}
+    </form>:!eventLoadError&&!unavailableEvent&&<p>{labels[4]}</p>}
     {selected&&<PaperTokenSettingsWorkspace key={selected.id} event={selected.id} locale={locale}/>}
   </main>
 
@@ -154,13 +174,14 @@ export async function SalesReport({
     </nav>
     {templatePane?<GlobalRegisterTemplate locale={locale}/>:<>
     {eventLoadError&&<p role="alert">{labels[5]}</p>}
+    {unavailableEvent&&<p role="alert">{eventPrompt[0]}</p>}
     {events.length>0?<form method="get" className="flex flex-wrap items-end gap-2">
       <input type="hidden" name="tab" value="register"/><input type="hidden" name="scope" value="event"/>
-      <label className="grid gap-1">{labels[2]}<select className="rounded border bg-background p-2" name="event" defaultValue={selected?.id}>
-        {events.map(event=><option key={event.id} value={event.id}>{event.name}</option>)}
+      <label className="grid gap-1">{labels[2]}<select key={selected?.id??'unselected'} className="rounded border bg-background p-2" name="event" defaultValue={selected?.id??''} required>
+        {eventOptions}
       </select></label>
       <button className="rounded border px-3 py-2">{labels[3]}</button>
-    </form>:!eventLoadError&&<p>{labels[4]}</p>}
+    </form>:!eventLoadError&&!unavailableEvent&&<p>{labels[4]}</p>}
     {selected&&<LiveRegisterCatalog key={selected.id} event={selected.id} locale={locale} workspace={view}/>}
     </>}
   </main>
@@ -172,71 +193,78 @@ export async function SalesReport({
   let revenueRows:SalesRevenueRow[]=[]
   let revenueComplete=false
   let transactionCount:number|null=null
+  const workplaceRequested=params.workplace!==undefined
+  const requestedWorkplace=typeof params.workplace==='string'&&salesEventId.test(params.workplace)?params.workplace.toLowerCase():null
+  let workplaceUnavailable=false
+  let workplaceLoadError=false
   let selectedWorkplaceId:string|null=null
   let workplaceNames=new Map<string,string>()
   let salesWorkplaces:Array<{id:string;name:string}>=[]
   let priceLists:Array<{id:string;workplace_id:string|null;title:string;file_name:string;storage_path:string}>=[]
   const priceListUrls=new Map<string,string>()
 
-  if(selected){
+  if(selected&&!eventLoadError){
     // Resolve the workplace against the selected event BEFORE querying sales.
     // A stale workplace ID from another event must never produce a false €0 overview.
     const workplaceResult=await s.from('workplaces')
       .select('id,name')
       .eq('event_id',selected.id)
       .eq('is_active',true)
-    transactionLoadError=Boolean(workplaceResult.error)
+    workplaceLoadError=Boolean(workplaceResult.error)
     const workplaces=workplaceResult.data||[]
-    selectedWorkplaceId=workplaces.find(row=>row.id===params.workplace)?.id??null
+    selectedWorkplaceId=workplaces.find(row=>row.id===requestedWorkplace)?.id??null
+    workplaceUnavailable=workplaceRequested&&!workplaceLoadError&&!selectedWorkplaceId
     salesWorkplaces=workplaces.filter(row=>/bar|toog|counter|comptoir|theke|merch|token|jeton/i.test(row.name))
     if(selectedWorkplaceId)salesWorkplaces=salesWorkplaces.filter(row=>row.id===selectedWorkplaceId)
     workplaceNames=new Map(workplaces.map(row=>[row.id,row.name]))
 
-    // Filter in PostgreSQL BEFORE pagination, never after taking the first 1000
-    // event-wide rows. Count is exact under the caller's existing RLS policies.
-    const firstQuery=s.from('sales_transactions')
-      .select('id,event_id,workplace_id,transaction_type,product_name,sale_category,quantity,total_cents,payment_method,created_at',{count:'exact'})
-      .eq('event_id',selected.id)
-      .order('created_at',{ascending:false}).order('id',{ascending:false})
-      .range(0,999)
-    const firstPage=await (selectedWorkplaceId?firstQuery.eq('workplace_id',selectedWorkplaceId):firstQuery)
-    transactionLoadError ||= Boolean(firstPage.error)
-    transactions=(firstPage.data||[]) as Transaction[]
-    transactionCount=firstPage.count
-    revenueRows=[...transactions]
-    const seenTransactionIds=new Set(transactions.map(row=>row.id))
-    if(seenTransactionIds.size!==transactions.length)transactionLoadError=true
+    if(!workplaceUnavailable&&!workplaceLoadError){
+      // Filter in PostgreSQL BEFORE pagination, never after taking the first 1000
+      // event-wide rows. Count is exact under the caller's existing RLS policies.
+      const firstQuery=s.from('sales_transactions')
+        .select('id,event_id,workplace_id,transaction_type,product_name,sale_category,quantity,total_cents,payment_method,created_at',{count:'exact'})
+        .eq('event_id',selected.id)
+        .order('created_at',{ascending:false}).order('id',{ascending:false})
+        .range(0,999)
+      const firstPage=await (selectedWorkplaceId?firstQuery.eq('workplace_id',selectedWorkplaceId):firstQuery)
+      transactionLoadError ||= Boolean(firstPage.error)
+      transactions=(firstPage.data||[]) as Transaction[]
+      transactionCount=firstPage.count
+      revenueRows=[...transactions]
+      const seenTransactionIds=new Set(transactions.map(row=>row.id))
+      if(seenTransactionIds.size!==transactions.length)transactionLoadError=true
 
-    // The visible transaction list remains bounded. Fetch only the narrow
-    // accounting columns for the remaining pages so totals are not silently
-    // limited to the last 1000 entries. Fail closed on errors or huge datasets:
-    // a missing total is safer than publishing a partial amount as "total".
-    if(!transactionLoadError&&transactionCount!==null&&
-       transactionCount>transactions.length&&transactionCount<=MAX_REVENUE_TRANSACTIONS){
-      for(let offset=1000;offset<transactionCount;offset+=1000){
-        const pageQuery=s.from('sales_transactions')
-          .select('id,transaction_type,total_cents,payment_method,sale_category')
-          .eq('event_id',selected.id)
-          .order('created_at',{ascending:false}).order('id',{ascending:false})
-          .range(offset,Math.min(offset+999,transactionCount-1))
-        const next=await (selectedWorkplaceId?pageQuery.eq('workplace_id',selectedWorkplaceId):pageQuery)
-        const expected=Math.min(1000,transactionCount-offset)
-        if(next.error||!next.data||next.data.length!==expected||
-           next.data.some(row=>seenTransactionIds.has(row.id))){
-          // Offset pagination can repeat rows when concurrent inserts occur.
-          transactionLoadError=true
-          break
+      // The visible transaction list remains bounded. Fetch only the narrow
+      // accounting columns for the remaining pages so totals are not silently
+      // limited to the last 1000 entries. Fail closed on errors or huge datasets:
+      // a missing total is safer than publishing a partial amount as "total".
+      if(!transactionLoadError&&transactionCount!==null&&
+         transactionCount>transactions.length&&transactionCount<=MAX_REVENUE_TRANSACTIONS){
+        for(let offset=1000;offset<transactionCount;offset+=1000){
+          const pageQuery=s.from('sales_transactions')
+            .select('id,transaction_type,total_cents,payment_method,sale_category',{count:'exact'})
+            .eq('event_id',selected.id)
+            .order('created_at',{ascending:false}).order('id',{ascending:false})
+            .range(offset,Math.min(offset+999,transactionCount-1))
+          const next=await (selectedWorkplaceId?pageQuery.eq('workplace_id',selectedWorkplaceId):pageQuery)
+          const expected=Math.min(1000,transactionCount-offset)
+          if(next.error||!next.data||next.count!==transactionCount||next.data.length!==expected||
+             next.data.some(row=>seenTransactionIds.has(row.id))){
+            // Offset pagination can repeat rows when concurrent inserts occur.
+            transactionLoadError=true
+            break
+          }
+          for(const row of next.data)seenTransactionIds.add(row.id)
+          revenueRows.push(...next.data)
         }
-        for(const row of next.data)seenTransactionIds.add(row.id)
-        revenueRows.push(...next.data)
       }
-    }
-    revenueComplete=!transactionLoadError&&revenueCoverageComplete(transactionCount,revenueRows.length)
+      revenueComplete=!transactionLoadError&&revenueCoverageComplete(transactionCount,revenueRows.length)
 
-    if(isAdmin&&salesWorkplaces.length){
-      const {data:docs}=await s.from('event_documents').select('id,workplace_id,title,file_name,storage_path').eq('event_id',selected.id).eq('kind','technical').eq('is_active',true).like('title','Prijslijst ·%').in('workplace_id',salesWorkplaces.map(row=>row.id)).order('created_at',{ascending:false})
-      priceLists=(docs||[]) as typeof priceLists
-      await Promise.all(priceLists.map(async doc=>{const {data:signed}=await s.storage.from('work-media').createSignedUrl(doc.storage_path,600);if(signed?.signedUrl)priceListUrls.set(doc.id,signed.signedUrl)}))
+      if(isAdmin&&salesWorkplaces.length){
+        const {data:docs}=await s.from('event_documents').select('id,workplace_id,title,file_name,storage_path').eq('event_id',selected.id).eq('kind','technical').eq('is_active',true).like('title','Prijslijst ·%').in('workplace_id',salesWorkplaces.map(row=>row.id)).order('created_at',{ascending:false})
+        priceLists=(docs||[]) as typeof priceLists
+        await Promise.all(priceLists.map(async doc=>{const {data:signed}=await s.storage.from('work-media').createSignedUrl(doc.storage_path,600);if(signed?.signedUrl)priceListUrls.set(doc.id,signed.signedUrl)}))
+      }
     }
   }
 
@@ -245,6 +273,31 @@ export async function SalesReport({
     try{revenueTotals=summarizeSalesRevenue(revenueRows)}
     catch{transactionLoadError=true;revenueComplete=false}
   }
+
+  const salesCopy={
+    nl:{scopeUnavailable:'Deze werkplek is niet beschikbaar voor dit evenement.',scopeRetry:'Werkplekken konden tijdelijk niet worden geladen.',retry:'Opnieuw proberen',eventTotals:'Open het volledige evenement',scopeHelp:'Open het gekozen evenement zonder werkplekfilter.',transactionsRetry:'Verkopen konden tijdelijk niet volledig worden geladen. Er wordt geen totaal getoond.',unknown:'Het volledige aantal verkopen kon niet worden bevestigd. Er wordt geen totaal getoond.',large:'Er zijn te veel transacties om hier een volledig totaal te berekenen.',empty:'Nog geen verkopen geregistreerd binnen dit overzicht.'},
+    en:{scopeUnavailable:'This workplace is not available for this event.',scopeRetry:'Workplaces could not be loaded.',retry:'Try again',eventTotals:'Open the entire event',scopeHelp:'Open the selected event without a workplace filter.',transactionsRetry:'Sales could not be loaded in full. No total is shown.',unknown:'The full sales count could not be confirmed. No total is shown.',large:'There are too many transactions to calculate a complete total here.',empty:'No sales have been recorded in this view yet.'},
+    fr:{scopeUnavailable:'Ce poste n’est pas disponible pour cet événement.',scopeRetry:'Impossible de charger les postes pour le moment.',retry:'Réessayer',eventTotals:'Ouvrir l’événement entier',scopeHelp:'Ouvre l’événement sélectionné sans filtrer par poste.',transactionsRetry:'Impossible de charger toutes les ventes. Aucun total n’est affiché.',unknown:'Le nombre total de ventes n’a pas pu être confirmé. Aucun total n’est affiché.',large:'Il y a trop de transactions pour calculer un total complet ici.',empty:'Aucune vente n’a encore été enregistrée dans cette vue.'},
+    de:{scopeUnavailable:'Dieser Arbeitsplatz ist für die Veranstaltung nicht verfügbar.',scopeRetry:'Arbeitsplätze konnten vorübergehend nicht geladen werden.',retry:'Erneut versuchen',eventTotals:'Gesamte Veranstaltung öffnen',scopeHelp:'Öffnet die ausgewählte Veranstaltung ohne Arbeitsplatzfilter.',transactionsRetry:'Verkäufe konnten nicht vollständig geladen werden. Es wird keine Summe angezeigt.',unknown:'Die vollständige Anzahl der Verkäufe ist nicht bestätigt. Es wird keine Summe angezeigt.',large:'Es gibt zu viele Transaktionen, um hier eine vollständige Summe zu berechnen.',empty:'Für diese Ansicht wurden noch keine Verkäufe erfasst.'},
+  }[locale]
+  const priceListCopy={
+    nl:{intro:'Bewaar prijslijsten voor dit evenement bij de juiste werkplek: Bar / Toog, Merch of Tokens.',empty:'Dit evenement heeft geen beschikbare verkoopwerkplek.',text:'Prijslijst invoeren',textHelp:'Eén product en prijs per regel, bijvoorbeeld Cola: €3,00.',save:'Ingevoerde prijslijst opslaan',or:'Of upload een bestand',file:'Prijslijstbestand',fileHelp:'Kies een foto, PDF, Office-bestand, CSV of tekstbestand.',upload:'Prijslijst uploaden',open:'Openen',remove:'Verwijderen'},
+    en:{intro:'Save price lists under the correct workplace for this event: Bar, Merch or Tokens.',empty:'This event has no available sales workplace.',text:'Enter a price list',textHelp:'Use one product and price per line, for example Cola: €3.00.',save:'Save entered price list',or:'Or upload a file',file:'Price list file',fileHelp:'Choose a photo, PDF, Office file, CSV or text file.',upload:'Upload price list',open:'Open',remove:'Remove'},
+    fr:{intro:'Enregistrez les listes de prix au bon poste de cet événement : bar, produits dérivés ou jetons.',empty:'Cet événement n’a aucun poste de vente disponible.',text:'Saisir une liste de prix',textHelp:'Indiquez un produit et un prix par ligne, par exemple Cola : 3,00 €.',save:'Enregistrer la liste saisie',or:'Ou importer un fichier',file:'Fichier de liste de prix',fileHelp:'Choisissez une photo, un PDF, un fichier Office, un CSV ou un fichier texte.',upload:'Importer la liste de prix',open:'Ouvrir',remove:'Supprimer'},
+    de:{intro:'Speichere Preislisten beim richtigen Arbeitsplatz dieser Veranstaltung: Bar, Merch oder Token.',empty:'Für diese Veranstaltung gibt es keinen verfügbaren Verkaufsplatz.',text:'Preisliste eingeben',textHelp:'Gib pro Zeile ein Produkt mit Preis ein, zum Beispiel Cola: 3,00 €.',save:'Eingegebene Preisliste speichern',or:'Oder eine Datei hochladen',file:'Preislistendatei',fileHelp:'Wähle ein Foto, eine PDF-, Office-, CSV- oder Textdatei.',upload:'Preisliste hochladen',open:'Öffnen',remove:'Entfernen'},
+  }[locale]
+  const selectedEventHref=selected?salesBase+'?'+new URLSearchParams({event:selected.id}).toString():salesBase
+  const salesRetryHref=selected&&requestedWorkplace
+    ?selectedEventHref+'&'+new URLSearchParams({workplace:requestedWorkplace}).toString():selectedEventHref
+  const canShowSales=Boolean(selected&&!eventLoadError&&!workplaceLoadError&&!workplaceUnavailable)
+  const openOwnReport=params.registerReport==='1'
+  const ownReportHref=salesRetryHref+'&registerReport=1#own-register-report'
+  const reportRpc=s.rpc as unknown as (name:'upt_own_register_admin_report',args:{p_event:string;p_workplace:string|null})=>PromiseLike<{data:unknown;error:unknown}>
+  const report=openOwnReport&&selected&&canOpenCatalogue&&canShowSales
+    ?await reportRpc.call(s,'upt_own_register_admin_report',{p_event:selected.id,p_workplace:selectedWorkplaceId})
+    :null
+  const ownReport=report&&!report.error&&selected?parseOwnRegisterAdminReport(report.data,selected.id,selectedWorkplaceId):null
+
 
   return <main className="mx-auto max-w-7xl space-y-6 p-4 pb-28 md:p-8">
     {salesTabs}
@@ -256,23 +309,30 @@ export async function SalesReport({
       </div>
 
       {!isAdmin&&<p data-sales-scope="assigned" className="text-sm text-muted-foreground">{scopedNotice[locale]}</p>}
-      {eventLoadError&&<p className="rounded-xl border border-amber-500/40 p-3 text-sm text-amber-600">Evenementen konden tijdelijk niet volledig worden geladen.</p>}
+      {eventLoadError&&<p role="alert" className="rounded-xl border border-amber-500/40 p-3 text-sm text-amber-600">{labels[5]}</p>}
+      {unavailableEvent&&<p role="alert">{eventPrompt[0]}</p>}
 
       <form method="get" className="flex flex-col gap-2 sm:flex-row">
-        <select name="event" defaultValue={selected?.id||''} className="min-w-0 flex-1 rounded-xl border bg-background p-3">
-          <option value="" disabled>Evenement…</option>
-          {events.map(event=><option key={event.id} value={event.id}>{event.name}</option>)}
+        <select key={selected?.id??'unselected'} name="event" aria-label={labels[2]} defaultValue={selected?.id??''}
+          required className="min-w-0 flex-1 rounded-xl border bg-background p-3">
+          {eventOptions}
         </select>
-        {selectedWorkplaceId&&<input type="hidden" name="workplace" value={selectedWorkplaceId}/>}<button className="rounded-xl border px-4 py-3 font-bold">EVENEMENT OPENEN</button>
+        <button aria-describedby="sales-open-event-help" className="rounded-xl border px-4 py-3 font-bold">{labels[3]}</button>
       </form>
+      <p id="sales-open-event-help" className="text-sm text-muted-foreground">{salesCopy.scopeHelp}</p>
+      {workplaceLoadError&&<p role="alert">{salesCopy.scopeRetry} {(!workplaceRequested||requestedWorkplace)&&<a className="underline" href={salesRetryHref}>{salesCopy.retry}</a>}</p>}
+      {workplaceUnavailable&&<p role="alert">{salesCopy.scopeUnavailable} <a className="underline" href={selectedEventHref}>{salesCopy.eventTotals}</a></p>}
     </header>
 
-    {integrationAccess.ok&&<ExternalServicesReadiness locale={locale} services={integrationServicesForWorkspace('sales',externalServicesReadiness(process.env))}/>}
-    {isAdmin&&selected&&<PlatformAiAssistant eventId={selected.id} contextKey="sales" contextLabel={'Sales · '+selected.name}/>}
+    {selected&&canOpenCatalogue&&canShowSales&&<OwnRegisterTotals locale={locale} open={openOwnReport}
+      status={ownReport} workplace={selectedWorkplaceId!==null} retryHref={ownReportHref} closeHref={salesRetryHref}/>}
 
-    {isAdmin&&selected&&<section className="space-y-4 rounded-2xl border border-violet-500/30 p-4" data-tour="price-lists">
-      <div><h2 className="text-xl font-black">Prijslijsten</h2><p className="text-sm text-muted-foreground">Voer per Bar / Toog, Merch of Tokens de actuele prijzen in, of upload een foto of bestand. De prijslijst is gekoppeld aan het evenement en de werkplek.</p></div>
-      {!salesWorkplaces.length&&<p className="rounded-xl border border-dashed p-3 text-sm text-muted-foreground">Geen Bar / Toog-, Merch- of Tokenswerkplek gevonden voor dit evenement.</p>}
+    {integrationAccess.ok&&<ExternalServicesReadiness locale={locale} services={integrationServicesForWorkspace('sales',externalServicesReadiness(process.env))}/>}
+    {isAdmin&&selected&&canShowSales&&<PlatformAiAssistant eventId={selected.id} contextKey="sales" contextLabel={'Sales · '+selected.name}/>}
+
+    {isAdmin&&selected&&canShowSales&&<section className="space-y-4 rounded-2xl border border-violet-500/30 p-4" data-tour="price-lists">
+      <div><h2 className="text-xl font-black">{translateAppExtraUi('Prijslijsten',locale)}</h2><p className="text-sm text-muted-foreground">{priceListCopy.intro}</p></div>
+      {!salesWorkplaces.length&&<p className="rounded-xl border border-dashed p-3 text-sm text-muted-foreground">{priceListCopy.empty}</p>}
       <div className="grid gap-3 lg:grid-cols-3">{salesWorkplaces.map(workplace=>{
         const docs=priceLists.filter(doc=>doc.workplace_id===workplace.id)
         return <article key={workplace.id} className="space-y-3 rounded-xl border p-3">
@@ -282,27 +342,30 @@ export async function SalesReport({
               <input type="hidden" name="event_id" value={selected.id}/>
               <input type="hidden" name="workplace_id" value={workplace.id}/>
               <input type="hidden" name="workplace_name" value={workplace.name}/>
-              <label className="text-xs font-black uppercase tracking-wide text-muted-foreground">Prijslijst invoeren</label>
-              <textarea name="price_list_text" required maxLength={12000} rows={6} placeholder={"Voorbeeld:\nCola — €3,00\nWater — €2,50"} className="rounded-lg border bg-background p-3"/>
-              <button className="rounded-lg border border-violet-500 px-3 py-2 font-bold">INGEVOERDE PRIJSLIJST OPSLAAN</button>
+              <label htmlFor={'sales-price-text-'+workplace.id} className="text-xs font-black uppercase tracking-wide text-muted-foreground">{priceListCopy.text}</label>
+              <p id={'sales-price-text-help-'+workplace.id} className="text-sm text-muted-foreground">{priceListCopy.textHelp}</p>
+              <textarea id={'sales-price-text-'+workplace.id} aria-describedby={'sales-price-text-help-'+workplace.id} name="price_list_text" required maxLength={12000} rows={6} className="rounded-lg border bg-background p-3"/>
+              <button className="rounded-lg border border-violet-500 px-3 py-2 font-bold">{priceListCopy.save}</button>
             </form>
-            <div className="text-center text-xs font-black uppercase text-muted-foreground">of upload een foto of bestand</div>
+            <div className="text-center text-xs font-black uppercase text-muted-foreground">{priceListCopy.or}</div>
             <form action={createPriceListDocument} className="grid gap-2">
               <input type="hidden" name="event_id" value={selected.id}/>
               <input type="hidden" name="workplace_id" value={workplace.id}/>
               <input type="hidden" name="workplace_name" value={workplace.name}/>
-              <input name="document" type="file" required accept=".pdf,.docx,.pptx,.xlsx,.txt,.csv,.jpg,.jpeg,.png,.webp,application/pdf,text/plain,text/csv,image/jpeg,image/png,image/webp" className="rounded-lg border bg-background p-2"/>
-              <button className="rounded-lg bg-violet-600 px-3 py-2 font-bold text-white">PRIJSLIJST UPLOADEN</button>
+              <label htmlFor={'sales-price-file-'+workplace.id} className="text-xs font-black uppercase tracking-wide text-muted-foreground">{priceListCopy.file}</label>
+              <p id={'sales-price-file-help-'+workplace.id} className="text-sm text-muted-foreground">{priceListCopy.fileHelp}</p>
+              <input id={'sales-price-file-'+workplace.id} aria-describedby={'sales-price-file-help-'+workplace.id} name="document" type="file" required accept=".pdf,.docx,.pptx,.xlsx,.txt,.csv,.jpg,.jpeg,.png,.webp,application/pdf,text/plain,text/csv,image/jpeg,image/png,image/webp" className="rounded-lg border bg-background p-2"/>
+              <button className="rounded-lg bg-violet-600 px-3 py-2 font-bold text-white">{priceListCopy.upload}</button>
             </form>
           </div>
-          {docs.length>0&&<div className="space-y-2">{docs.map(doc=><div key={doc.id} className="flex items-center justify-between gap-2 rounded-lg border p-2 text-sm"><span className="min-w-0 truncate">{doc.file_name}</span><div className="flex gap-1">{priceListUrls.get(doc.id)&&<a href={priceListUrls.get(doc.id)} target="_blank" rel="noreferrer" className="rounded border px-2 py-1 font-bold">OPENEN</a>}<form action={archiveEventDocument}><input type="hidden" name="document_id" value={doc.id}/><button className="rounded border px-2 py-1 font-bold">VERWIJDEREN</button></form></div></div>)}</div>}
+          {docs.length>0&&<div className="space-y-2">{docs.map(doc=><div key={doc.id} className="flex items-center justify-between gap-2 rounded-lg border p-2 text-sm"><span className="min-w-0 truncate">{doc.file_name}</span><div className="flex gap-1">{priceListUrls.get(doc.id)&&<a href={priceListUrls.get(doc.id)} target="_blank" rel="noreferrer" className="rounded border px-2 py-1 font-bold">{priceListCopy.open}</a>}<form action={archiveEventDocument}><input type="hidden" name="document_id" value={doc.id}/><button className="rounded border px-2 py-1 font-bold">{priceListCopy.remove}</button></form></div></div>)}</div>}
         </article>
       })}</div>
     </section>}
 
     {!selected
-      ? <p className="rounded-2xl border p-5 text-muted-foreground">Geen evenement beschikbaar.</p>
-      : <>
+      ? (!eventLoadError&&!unavailableEvent&&<p className="rounded-2xl border p-5 text-muted-foreground">{labels[4]}</p>)
+      : canShowSales&&<>
         <section className="grid gap-3 md:grid-cols-3">
           <article className="rounded-2xl border p-5">
             <p className="text-xs font-black uppercase tracking-wider text-muted-foreground">Evenement</p>
@@ -333,12 +396,11 @@ export async function SalesReport({
             <span className="rounded-full border px-3 py-2 text-sm font-bold">{transactionCount===null?transactions.length:transactions.length===transactionCount?transactionCount:`${transactions.length} van ${transactionCount}`} transacties{transactionCount!==null&&transactionCount>transactions.length?' (laatste)':''}</span>
           </div>
 
-          {transactionLoadError&&<p className="mt-3 rounded-xl border border-amber-500/40 p-3 text-sm text-amber-600">Transacties konden tijdelijk niet volledig worden geladen.</p>}
-          {!transactionLoadError&&!revenueComplete&&<p className="mt-3 rounded-xl border border-amber-500/40 p-3 text-sm text-amber-600">Er zijn te veel transacties om de volledige omzet hier veilig te berekenen. Daarom worden geen onvolledige totalen getoond.</p>}
-          {params.workplace&&!selectedWorkplaceId&&<p className="mt-3 text-sm text-muted-foreground">De vorige werkplekfilter hoort niet bij dit evenement; het volledige evenement wordt getoond.</p>}
+          {transactionLoadError&&<p role="alert" className="mt-3 rounded-xl border border-amber-500/40 p-3 text-sm text-amber-600">{salesCopy.transactionsRetry} <a className="underline" href={salesRetryHref}>{salesCopy.retry}</a></p>}
+          {!transactionLoadError&&!revenueComplete&&<p role="status" className="mt-3 rounded-xl border border-amber-500/40 p-3 text-sm text-amber-600">{transactionCount!==null&&transactionCount>MAX_REVENUE_TRANSACTIONS?salesCopy.large:salesCopy.unknown}</p>}
 
           {!transactions.length
-            ? <p className="mt-4 rounded-xl border border-dashed p-4 text-sm text-muted-foreground">Nog geen inkomsten geregistreerd voor dit evenement.</p>
+            ? (revenueComplete&&<p className="mt-4 rounded-xl border border-dashed p-4 text-sm text-muted-foreground">{salesCopy.empty}</p>)
             : <div className="mt-4 overflow-x-auto">
                 <table className="w-full min-w-[720px] text-left text-sm">
                   <thead>

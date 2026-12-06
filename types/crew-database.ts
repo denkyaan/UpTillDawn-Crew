@@ -5138,6 +5138,7 @@ export type Database = {
           confirmed_at: string | null
           created_at: string
           id: string
+          portal_scope: string | null
           status: string
           task_id: string
           updated_at: string
@@ -5148,6 +5149,7 @@ export type Database = {
           confirmed_at?: string | null
           created_at?: string
           id?: string
+          portal_scope?: string | null
           status?: string
           task_id: string
           updated_at?: string
@@ -5158,6 +5160,7 @@ export type Database = {
           confirmed_at?: string | null
           created_at?: string
           id?: string
+          portal_scope?: string | null
           status?: string
           task_id?: string
           updated_at?: string
@@ -6355,6 +6358,18 @@ export type Database = {
         }
         Returns: string
       }
+      upt_admin_classify_event_task_assignment: {
+        Args: { p_assignment: string; p_scope: string }
+        Returns: string
+      }
+      upt_admin_assign_event_promotion_task: {
+        Args: { p_task: string; p_user: string }
+        Returns: string
+      }
+      upt_my_promotion_assignment_summary: {
+        Args: never
+        Returns: { not_started: number; in_progress: number; unclassified: number }[]
+      }
       upt_admin_assign_promotion_task: {
         Args: { p_task: string; p_user: string }
         Returns: string
@@ -7315,6 +7330,7 @@ export type Database = {
         Returns: undefined
       }
       upt_god_database_secret: { Args: { p_token: string }; Returns: string }
+      upt_god_sql_diagnostics: { Args: { p_token: string; p_check: string }; Returns: Json }
       upt_god_error_report_mark_working: {
         Args: { p_report: string; p_token: string }
         Returns: undefined

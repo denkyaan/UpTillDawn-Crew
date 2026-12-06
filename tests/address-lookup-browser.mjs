@@ -9,10 +9,12 @@ const {outputFiles}=await build({
  import {createRoot} from "react-dom/client"
  import {GeoapifyPlaceFields} from "./components/events/geoapify-place-fields"
  import {AddressAutocomplete} from "./components/crew/address-autocomplete"
+ import {BillingAddressFields} from "./components/administration/billing-address-fields"
  createRoot(document.querySelector("main")).render(<>
  <form id="event"><GeoapifyPlaceFields defaultVenue="Named Hall" defaultAddress="Existing private address" defaultLatitude={50} defaultLongitude={4}/></form>
  <form id="template"><GeoapifyPlaceFields withCoordinates={false}/></form>
  <form id="profile"><AddressAutocomplete name="address" defaultValue="Existing home"/></form>
+ <form id="billing"><BillingAddressFields locale={document.documentElement.lang} defaults={{street_address:"Private billing address",postal_code:"9000",city:"Existing city",country_code:"BE"}}/></form>
  </>)
  `},
  jsx:"automatic",bundle:true,write:false,
@@ -26,9 +28,9 @@ const server=createServer((req,res)=>{
   writes.push([q,url.searchParams.get("lang")])
   res.setHeader("content-type","application/json")
   if(q==="Unavailable"){res.statusCode=503;return res.end(JSON.stringify({code:"lookup_unconfigured"}))}
-  return res.end(JSON.stringify({results:[{id:"fixture",name:"Provider Venue",addressLine1:"Fixture street",formatted:"Fixture street 3, 1000",latitude:50.8,longitude:4.3}]}))
+  return res.end(JSON.stringify({results:[{id:"fixture",name:"Provider Venue",addressLine1:"Fixture street",formatted:"Fixture street 3, 1000",latitude:50.8,longitude:4.3,streetAddress:"Fixture street 3",city:"Fixture City",countryCode:"BE"}]}))
  }
- res.setHeader("content-type","text/html");res.end('<!doctype html><html lang="de"><meta name="viewport" content="width=device-width, initial-scale=1"><main></main><script src="/fixture.js"></script>')
+ res.setHeader("content-type","text/html");res.end('<!doctype html><html lang="'+(["nl","fr","en","de"].includes(url.searchParams.get("lang"))?url.searchParams.get("lang"):"de")+'"><meta name="viewport" content="width=device-width, initial-scale=1"><main></main><script src="/fixture.js"></script>')
 })
 await new Promise(resolve=>server.listen(0,"127.0.0.1",resolve))
 let browser
@@ -67,10 +69,65 @@ try{
  await home.tap()
  await page.waitForTimeout(360)
  assert.ok(!writes.some(([q])=>q.includes("Existing")))
+ // Changing focus twice in the same gesture must not let an old blur
+ // cancel a new search (including switching back with a keyboard).
+ await home.evaluate(input=>{input.blur();input.focus()})
  await home.fill("Neue Wohnung")
+ await profile.getByRole("option").waitFor({timeout:2000})
  await profile.getByRole("option").tap()
  assert.equal(await value(profile,"address"),"Fixture street 3, 1000")
- console.log("German touch and keyboard location lookup, no saved address leak, venue retained, manual fallback and event template persistence: OK")
+ await page.close()
+ const labelByLocale={
+  nl:["Locatie","Adres","Adres opzoeken (optioneel)"],
+  fr:["Lieu","Adresse","Rechercher une adresse (facultatif)"],
+  en:["Venue","Address","Look up address (optional)"],
+  de:["Ort","Adresse","Adresse suchen (optional)"],
+ }
+ for(const [lang,[venueLabel,addressLabel,billingLabel]] of Object.entries(labelByLocale)){
+  for(const mobile of [false,true]){
+   const page=await browser.newPage({viewport:mobile?{width:390,height:844}:{width:1280,height:900},isMobile:mobile,hasTouch:mobile})
+   await page.goto("http://127.0.0.1:"+server.address().port+"?lang="+lang)
+   const profile=page.locator("#profile"), event=page.locator("#event"), billing=page.locator("#billing")
+   const place=event.getByRole("combobox",{name:venueLabel,exact:true})
+   const address=event.getByRole("combobox",{name:addressLabel,exact:true})
+   const profileAddress=profile.getByRole("combobox",{name:addressLabel,exact:true})
+   const billingAddress=billing.getByRole("combobox",{name:billingLabel,exact:true})
+   for(const form of [event,profile,billing])await form.getByRole("checkbox").check()
+   await address.focus()
+   await address.evaluate(input=>{input.blur();input.focus()})
+   await address.fill("Event search "+lang)
+   const eventOption=event.getByRole("option")
+   await eventOption.waitFor({timeout:2000})
+   await address.press("ArrowDown")
+   assert.equal(await address.getAttribute("aria-activedescendant"),await eventOption.getAttribute("id"))
+   await address.press("Enter")
+   assert.equal(await value(event,"venue"),"Named Hall")
+   assert.equal(await value(event,"address"),"Fixture street 3, 1000")
+   assert.equal(await value(event,"latitude"),"50.8")
+   await place.focus()
+   await place.evaluate(input=>{input.blur();input.focus()})
+   await place.fill("Venue search "+lang)
+   await eventOption.waitFor({timeout:2000})
+   if(mobile)await eventOption.tap();else await eventOption.click()
+   assert.equal(await value(event,"venue"),"Provider Venue")
+   for(const [form,input,query] of [[profile,profileAddress,"Profile search "],[billing,billingAddress,"Billing search "]]){
+    await input.focus()
+    await input.evaluate(node=>{node.blur();node.focus()})
+    await input.fill(query+lang)
+    const result=form.getByRole("option")
+    await result.waitFor({timeout:2000})
+    if(mobile)await result.tap();else await result.click()
+   }
+   assert.equal(await value(profile,"address"),"Fixture street 3, 1000")
+   assert.equal(await value(billing,"street_address"),"Fixture street 3")
+   assert.equal(await value(billing,"postal_code"),"9000")
+   assert.equal(await value(billing,"city"),"Fixture City")
+   assert.deepEqual(writes.slice(-4),["Event search ","Venue search ","Profile search ","Billing search "].map(q=>[q+lang,lang]))
+   await page.close()
+   console.log("PASS location focus recovery and keyboard/pointer selection",lang,mobile?"mobile":"desktop")
+  }
+ }
+ console.log("Eight localized device scenarios and existing German manual fallback, template persistence and no saved-address lookup passed.")
 }finally{
  await browser?.close()
  await new Promise(resolve=>server.close(resolve))

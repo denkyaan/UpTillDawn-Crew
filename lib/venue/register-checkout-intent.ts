@@ -1,0 +1,162 @@
+/**
+ * Register transport contract. Not an active checkout or authorization
+ * boundary. A future server must independently bind these identifiers to
+ * the signed actor, lock the exact session, and derive all prices under lock.
+ */
+export type RegisterStation='tokens'|'bar'|'merch'
+export type CheckoutScope={station:RegisterStation;eventId:string;workplaceId:string;workSessionId:string}
+export type CheckoutReference=CheckoutScope&{requestId:string}
+type CashLine={amountCents:number;quantity:number}
+type ProductLine={tileId:string;quantity:number}
+export type RegisterOrder=
+ |{station:'tokens';tariffRevision:number;receivedCents:number;tiles:CashLine[]}
+ |{station:'bar';receivedHalfUnits:number;receivedHalfPieces:number;tiles:ProductLine[]}
+ |{station:'merch';receivedCents:number;tiles:ProductLine[]}
+export type CheckoutIntent=CheckoutReference&RegisterOrder
+export type RegisterReceipt=CheckoutReference&{receiptId:string}
+export type RegisterCheckoutResult=
+ |{status:'confirmed';receipt:RegisterReceipt}
+ |{status:'empty'|'busy'|'unavailable'|'unverified'|'pending'|'bad_input'}
+type Reply={status:'found';receipt:unknown}|{status:'absent'|'unavailable'}
+type Transport={
+ checkout:(intent:CheckoutIntent,signal:AbortSignal)=>Promise<Reply>;
+ receipt:(ref:CheckoutReference,signal:AbortSignal)=>Promise<Reply>;
+}
+type RegisterStorage=Pick<Storage,'getItem'|'setItem'|'removeItem'>
+type RegisterLocks=Pick<LockManager,'request'>
+type PinnedCheckout={v:1;reference:CheckoutReference;receiptId:string|null}
+const uuid=(value:unknown):value is string=>typeof value==='string'&&/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(value)
+const station=(value:unknown):value is RegisterStation=>value==='tokens'||value==='bar'||value==='merch'
+const whole=(v:unknown,min:number,max:number):v is number=>typeof v==='number'&&Number.isSafeInteger(v)&&v>=min&&v<=max
+const row=(value:unknown):value is Record<string,unknown>=>Boolean(value)&&typeof value==='object'&&!Array.isArray(value)
+const passive=(status:Exclude<RegisterCheckoutResult['status'],'confirmed'>):RegisterCheckoutResult=>({status})
+const keys=(value:Record<string,unknown>,known:readonly string[])=>Object.keys(value).length===known.length&&known.every(k=>Object.hasOwn(value,k))
+
+function identity(value:unknown):CheckoutReference|null{
+ if(!row(value)||!station(value.station)||!uuid(value.eventId)||!uuid(value.workplaceId)||!uuid(value.workSessionId)||!uuid(value.requestId))return null
+ return {station:value.station,eventId:value.eventId,workplaceId:value.workplaceId,workSessionId:value.workSessionId,requestId:value.requestId}
+}
+const sameDesk=(a:CheckoutScope,b:CheckoutScope)=>a.station===b.station&&a.eventId===b.eventId&&a.workplaceId===b.workplaceId
+const sameOrder=(a:CheckoutReference,b:CheckoutReference)=>sameDesk(a,b)&&a.workSessionId===b.workSessionId&&a.requestId===b.requestId
+
+export function registerPendingKey(actorId:string,scope:CheckoutScope){
+ if(!uuid(actorId)||!station(scope.station)||!uuid(scope.eventId)||!uuid(scope.workplaceId)||!uuid(scope.workSessionId))
+  throw Error('Invalid register scope')
+ // Deliberately persists across a shift change at the same desk for receipt
+ // recovery only. The original session is immutable inside the reference.
+ return ['upt-register-intent-v1',actorId,scope.station,scope.eventId,scope.workplaceId].join(':')
+}
+
+export function prepareRegisterCheckout(scope:CheckoutScope,requestId:string,input:unknown):CheckoutIntent|null{
+ const ref=identity({...scope,requestId})
+ if(!ref||!row(input)||input.station!==ref.station||!Array.isArray(input.tiles))return null
+ if(input.tiles.length<1||input.tiles.length>(ref.station==='tokens'?12:100))return null
+ if(ref.station==='tokens'){
+  if(!keys(input,['station','tariffRevision','receivedCents','tiles'])||
+    !whole(input.tariffRevision,1,2147483647)||!whole(input.receivedCents,1,5_000_000))return null
+  const lines:CashLine[]=[]
+  for(const item of input.tiles){
+   if(!row(item)||!keys(item,['amountCents','quantity'])||!whole(item.amountCents,1,500_000)||!whole(item.quantity,1,999))return null
+   lines.push({amountCents:item.amountCents,quantity:item.quantity})
+  }
+  if(new Set(lines.map(x=>x.amountCents)).size!==lines.length)return null
+  // The actual server must verify cash rounding and the configured full-voucher
+  // price. The received amount is independent of the selected denomination sum.
+  return {...ref,station:'tokens',tariffRevision:input.tariffRevision,receivedCents:input.receivedCents,
+   tiles:lines.sort((a,b)=>a.amountCents-b.amountCents)}
+ }
+ const lines:ProductLine[]=[]
+ for(const item of input.tiles){
+  if(!row(item)||!keys(item,['tileId','quantity'])||!uuid(item.tileId)||!whole(item.quantity,1,1000))return null
+  lines.push({tileId:item.tileId,quantity:item.quantity})
+ }
+ if(new Set(lines.map(x=>x.tileId)).size!==lines.length)return null
+ lines.sort((a,b)=>a.tileId.localeCompare(b.tileId))
+ if(ref.station==='bar'){
+  if(!keys(input,['station','receivedHalfUnits','receivedHalfPieces','tiles'])||
+   !whole(input.receivedHalfUnits,1,200_000)||!whole(input.receivedHalfPieces,0,input.receivedHalfUnits)||
+   (input.receivedHalfUnits-input.receivedHalfPieces)%2!==0)return null
+  return {...ref,station:'bar',receivedHalfUnits:input.receivedHalfUnits,receivedHalfPieces:input.receivedHalfPieces,tiles:lines}
+ }
+ if(!keys(input,['station','receivedCents','tiles'])||!whole(input.receivedCents,1,5_000_000))return null
+ return {...ref,station:'merch',receivedCents:input.receivedCents,tiles:lines}
+}
+
+/** For manual handoffs only: never silently resubmit after an unknown outcome.
+ * Store only the reference, not the tender, product choice, or customer data. */
+export function createRegisterCheckoutHandoff({actorId,scope,storage,locks,transport,randomId=()=>crypto.randomUUID(),timeout=8_000}:{
+ actorId:string;scope:CheckoutScope;storage:RegisterStorage;locks?:RegisterLocks;transport:Transport;randomId?:()=>string;timeout?:number;
+}){
+ const context={...scope}
+ const key=registerPendingKey(actorId,context)
+ if(!whole(timeout,1,30_000))throw Error('Invalid register timeout')
+ let busy=false
+ const pinned=():PinnedCheckout|null=>{
+  const raw=storage.getItem(key)
+  if(raw===null)return null
+  const value:unknown=JSON.parse(raw)
+  if(!row(value)||value.v!==1||!keys(value,['v','reference','receiptId'])||!(value.receiptId===null||uuid(value.receiptId)))throw Error('Corrupt register reference')
+  if(!row(value.reference)||!keys(value.reference,['station','eventId','workplaceId','workSessionId','requestId']))throw Error('Corrupt register scope')
+  const reference=identity(value.reference)
+  if(!reference||!sameDesk(reference,context))throw Error('Mismatched register scope')
+  return {v:1,reference,receiptId:value.receiptId}
+ }
+ const persist=(pending:PinnedCheckout)=>storage.setItem(key,JSON.stringify(pending))
+ async function locked(operation:()=>Promise<RegisterCheckoutResult>):Promise<RegisterCheckoutResult>{
+  if(!locks)return passive('unavailable')
+  if(busy)return passive('busy')
+  busy=true
+  try{return await locks.request(key,{ifAvailable:true},held=>held?operation():Promise.resolve(passive('busy')))}
+  catch{return passive('unavailable')}
+  finally{busy=false}
+ }
+ async function bounded(operation:(signal:AbortSignal)=>Promise<Reply>):Promise<Reply|null>{
+  const controller=new AbortController()
+  let timer:ReturnType<typeof setTimeout>|undefined
+  try{
+   return await Promise.race([operation(controller.signal),new Promise<null>(resolve=>{
+    timer=setTimeout(()=>{resolve(null);controller.abort()},timeout)
+   })])
+  }catch{return null}
+  finally{clearTimeout(timer)}
+ }
+ function confirm(reply:Reply|null,pending:PinnedCheckout):RegisterCheckoutResult{
+  if(reply?.status!=='found'||!row(reply.receipt)||!uuid(reply.receipt.receiptId))return passive('unverified')
+  const actual=identity(reply.receipt)
+  if(!actual||!sameOrder(actual,pending.reference)||(pending.receiptId&&reply.receipt.receiptId!==pending.receiptId))return passive('unverified')
+  const receipt={...actual,receiptId:reply.receipt.receiptId}
+  try{persist({...pending,receiptId:receipt.receiptId})}catch{/* Keep the original write-ahead reference. */}
+  return {status:'confirmed',receipt}
+ }
+ return {
+  submit(input:unknown,manualConfirmation:boolean):Promise<RegisterCheckoutResult>{
+   return locked(async()=>{
+    if(manualConfirmation!==true)return passive('bad_input')
+    if(pinned())return passive('pending')
+    const intent=prepareRegisterCheckout(context,randomId(),input)
+    if(!intent)return passive('bad_input')
+    const reference=identity(intent)
+    if(!reference)return passive('bad_input')
+    const pending:PinnedCheckout={v:1,reference,receiptId:null}
+    persist(pending) // If storage fails, no network mutation can follow.
+    return confirm(await bounded(signal=>transport.checkout(intent,signal)),pending)
+   })
+  },
+  recover():Promise<RegisterCheckoutResult>{
+   return locked(async()=>{
+    const pending=pinned()
+    return pending?confirm(await bounded(signal=>transport.receipt(pending.reference,signal)),pending):passive('empty')
+   })
+  },
+  dismiss(verifiedReceiptId:string):Promise<boolean>{
+   return locked(async()=>{
+    const pending=pinned()
+    if(!pending||!uuid(verifiedReceiptId)||(pending.receiptId&&pending.receiptId!==verifiedReceiptId))return passive('pending')
+    const result=confirm(await bounded(signal=>transport.receipt(pending.reference,signal)),pending)
+    if(result.status!=='confirmed'||result.receipt.receiptId!==verifiedReceiptId)return passive('unverified')
+    storage.removeItem(key)
+    return result
+   }).then(result=>result.status==='confirmed')
+  },
+ }
+}

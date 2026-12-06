@@ -1,0 +1,64 @@
+/** Server-only optional credentials. Existing write gates never call this module. */
+import {GOD_ENVIRONMENTS,type GodEnvironment} from './god-mode-environments.ts'
+import {managedGodGitHubConfig,managedGodGitHubInstallation,ManagedGodGitHubError} from './god-github-installation.ts'
+import {githubRetrySeconds,GodGitHubError} from './god-github-read.ts'
+
+export type ManagedGodGitHubBindings=Partial<Record<
+ 'MAKER_GITHUB_APP_ID'|'MAKER_GITHUB_INSTALLATION_ID'|'MAKER_GITHUB_PRIVATE_KEY'|'MAKER_GITHUB_ENVIRONMENT',string
+>>
+type CacheEntry={config:NonNullable<ReturnType<typeof managedGodGitHubConfig>>;token:()=>Promise<string>}
+const services=new Map<GodEnvironment,CacheEntry>()
+
+export function managedGodGitHubSetup(env:ManagedGodGitHubBindings){
+ return Boolean(env.MAKER_GITHUB_APP_ID||env.MAKER_GITHUB_INSTALLATION_ID||env.MAKER_GITHUB_PRIVATE_KEY||env.MAKER_GITHUB_ENVIRONMENT)
+}
+
+export function managedGodGitHubStatus(env:ManagedGodGitHubBindings,database:string|undefined){
+ if(!managedGodGitHubSetup(env))return 'not-configured'
+ const stage=env.MAKER_GITHUB_ENVIRONMENT
+ if((stage!=='main'&&stage!=='production')||database!==GOD_ENVIRONMENTS[stage].supabaseUrl)return 'invalid'
+ try{return managedGodGitHubConfig(env)?'configured':'invalid'}
+ catch{return 'invalid'}
+}
+
+async function managedToken(env:ManagedGodGitHubBindings,database:string|undefined){
+ if(!managedGodGitHubSetup(env))return undefined
+ const stage=env.MAKER_GITHUB_ENVIRONMENT
+ if((stage!=='main'&&stage!=='production')||database!==GOD_ENVIRONMENTS[stage].supabaseUrl)
+  throw new ManagedGodGitHubError()
+ const config=managedGodGitHubConfig(env)
+ if(!config)throw new ManagedGodGitHubError()
+ let service=services.get(stage)
+ if(!service||service.config.appId!==config.appId||service.config.installationId!==config.installationId||
+    service.config.privateKey!==config.privateKey){
+  service={config,token:managedGodGitHubInstallation(config)}
+  services.set(stage,service)
+ }
+ return service.token()
+}
+
+/** Ordinary reads prefer an explicitly linked key for compatibility; the installed
+ * read connection is used when there is no linked key. No managed credential is
+ * returned from a write resolver or serialized in an HTTP response. */
+export async function godRepositoryReadCredential(
+ linked:string|undefined,env:ManagedGodGitHubBindings,database:string|undefined,
+){
+ if(linked)return {credential:linked,managed:false}
+ const credential=await managedToken(env,database)
+ return {credential,managed:Boolean(credential)}
+}
+
+/** Keep other Maker overview sections visible when the provider is unavailable.
+ * A provisioned installation that fails cannot silently become anonymous. */
+export async function godOverviewReadCredential(
+ linked:string|undefined,env:ManagedGodGitHubBindings,database:string|undefined,
+){
+ try{
+  return {...await godRepositoryReadCredential(linked,env,database),failure:null}
+ }catch(error){
+  if(error instanceof ManagedGodGitHubError||
+   (error instanceof GodGitHubError&&githubRetrySeconds(error)!==null))
+   return {credential:undefined,managed:false,failure:error}
+  throw error
+ }
+}

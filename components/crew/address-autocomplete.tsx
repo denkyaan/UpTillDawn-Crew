@@ -1,6 +1,6 @@
 "use client"
 
-import { useEffect,useId,useState } from "react"
+import { useEffect,useId,useRef,useState } from "react"
 import {activeUiLocale,LANGUAGE_APPLIED_EVENT,type SupportedUiLocale} from "@/lib/locale-preferences"
 
 export type AddressSuggestion={
@@ -37,6 +37,8 @@ export function AddressAutocomplete({
 }){
   const id=useId()
   const listId=id+"-list"
+  const blurTimer=useRef<number|undefined>(undefined)
+  useEffect(()=>()=>window.clearTimeout(blurTimer.current),[])
   const [value,setValue]=useState(defaultValue||"")
   const [focused,setFocused]=useState(false)
   const [suggestions,setSuggestions]=useState<AddressSuggestion[]>([])
@@ -103,10 +105,20 @@ export function AddressAutocomplete({
       aria-autocomplete="list"
       aria-controls={listId}
       aria-expanded={onlineLookup&&focused&&suggestions.length>0}
-      aria-activedescendant={active>=0?listId+"-"+active:undefined}
+      aria-activedescendant={onlineLookup&&focused&&suggestions[active]?listId+"-"+active:undefined}
       value={value}
-      onFocus={()=>setFocused(true)}
-      onBlur={()=>window.setTimeout(()=>{setFocused(false);setSuggestions([])},120)}
+      onFocus={()=>{
+        // A delayed blur keeps touch/click selection usable. It must not
+        // close a newly focused list or abort its debounced lookup.
+        window.clearTimeout(blurTimer.current)
+        setFocused(true)
+      }}
+      onBlur={()=>{
+        window.clearTimeout(blurTimer.current)
+        blurTimer.current=window.setTimeout(()=>{
+          setFocused(false);setEdited(false);setSuggestions([]);setActive(-1);setLoading(false);setError(false)
+        },120)
+      }}
       onChange={e=>{
         const next=e.target.value
         setValue(next);setEdited(true);setActive(-1);setError(false);setSuggestions([]);setLoading(false)

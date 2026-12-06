@@ -20,8 +20,8 @@ test("production-shaped build is isolated, dry-run only, and does not rebuild Ma
  assert.match(standalone,/VITE_SUPABASE_ANON_KEY: sb_publishable_loopback_rehearsal_only/)
  assert.match(fast,/VITE_MIGRATION_ALLOW_WRITES: 'false'/)
  assert.ok(isolated.split('\n    steps:')[0].includes("github.event.pull_request.head.repo.full_name == github.repository"), 'writable test must be restricted to same-repository pull requests')
- assert.ok(standalone.includes("UPT_LOCAL_WRITABLE_MAIN_QA: ${{ (github.head_ref == 'migration/phase-2-3-writable-main-readiness' || github.head_ref == 'migration/phase-2-3-post-cutover-main-audit' || (github.head_ref == 'automation/main-cross-portal' || github.head_ref == 'automation/production-no-live-provider-probe')) && '1' || '0' }}"))
- assert.ok(standalone.includes("VITE_MIGRATION_ALLOW_WRITES: ${{ (github.head_ref == 'migration/phase-2-3-writable-main-readiness' || github.head_ref == 'migration/phase-2-3-post-cutover-main-audit' || (github.head_ref == 'automation/main-cross-portal' || github.head_ref == 'automation/production-no-live-provider-probe')) && 'true' || 'false' }}"), 'write flag must default to false outside the disposable fixture')
+ assert.ok(standalone.includes("UPT_LOCAL_WRITABLE_MAIN_QA: ${{ (github.head_ref == 'migration/phase-2-3-writable-main-readiness' || github.head_ref == 'migration/phase-2-3-post-cutover-main-audit' || ((github.head_ref == 'automation/main-cross-portal' || (github.event.pull_request.number == 580 && github.head_ref == 'automation/production-release-guard')) || github.head_ref == 'automation/production-no-live-provider-probe')) && '1' || '0' }}"))
+ assert.ok(standalone.includes("VITE_MIGRATION_ALLOW_WRITES: ${{ (github.head_ref == 'migration/phase-2-3-writable-main-readiness' || github.head_ref == 'migration/phase-2-3-post-cutover-main-audit' || ((github.head_ref == 'automation/main-cross-portal' || (github.event.pull_request.number == 580 && github.head_ref == 'automation/production-release-guard')) || github.head_ref == 'automation/production-no-live-provider-probe')) && 'true' || 'false' }}"), 'write flag must default to false outside the disposable fixture')
  assert.match(standalone,/npm exec -- vite build/)
  assert.match(standalone,/node modern\/tests\/qa-local-standalone-browser\.mjs/)
  assert.match(isolated,/github.event_name == 'pull_request' && startsWith\(github.head_ref, 'migration\/phase-2-3-'\)/)
@@ -39,7 +39,7 @@ test("production-shaped build is isolated, dry-run only, and does not rebuild Ma
 test("the app-wide draft receives fast CI but only the ready candidate gets disposable acceptance",()=>{
  const ci=read(".github/workflows/fast-change-validation.yml")
  assert.match(ci,/types: \[opened, synchronize, reopened, ready_for_review\]/)
- const approvedBranches="(github.head_ref == 'automation/main-cross-portal' || github.head_ref == 'automation/production-no-live-provider-probe')"
+ const approvedBranches="((github.head_ref == 'automation/main-cross-portal' || (github.event.pull_request.number == 580 && github.head_ref == 'automation/production-release-guard')) || github.head_ref == 'automation/production-no-live-provider-probe')"
  assert.ok(ci.includes("github.event_name == 'pull_request' && "+approvedBranches+" && github.event.pull_request.draft == true && '-draft'"))
 
  const acceptance=ci.split("\n  phase-two-three-local-acceptance:\n")[1]?.split("\n    steps:")[0]

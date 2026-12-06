@@ -45,27 +45,56 @@ function TokenAmountTile({amount,count,quantity,helpId,change}:{
  </button>
 }
 
+const simulationNotice={
+ nl:'Oefenbonnetjes tellen alleen mee in deze oefenshift. Geen echte betaling of uitgifte.',
+ en:'Practice vouchers count only in this practice shift. No real payment or issuance.',
+ fr:'Les tickets de test comptent uniquement dans ce service d’essai. Aucun vrai paiement ni ticket délivré.',
+ de:'Testbons zählen nur in dieser Testschicht. Keine echte Zahlung oder Ausgabe.',
+} as const
+const simulationRejected={
+ nl:'De oefenkassa heeft deze uitgifte niet verwerkt.',
+ en:'The practice register did not record this handout.',
+ fr:'La caisse de test n’a pas enregistré cette distribution.',
+ de:'Die Testkasse hat diese Ausgabe nicht erfasst.',
+} as const
+
 /** Isolated rehearsal only. No tender capture, payment acknowledgement or issuance endpoint. */
-export function PaperTokenPractice({settings,locale}:{settings:TokenSettings;locale:Locale}){
+export function PaperTokenPractice({settings,locale,recordPracticeHandout}:{settings:TokenSettings;locale:Locale;recordPracticeHandout?:(vouchers:number)=>boolean}){
  const config=[settings.voucherCents,settings.vouchersPerStrip,settings.allowHalf,settings.minimumCents,...settings.amounts].join(':')
- return <PracticeBasket key={config} settings={settings} locale={locale}/>
+ return <PracticeBasket key={config} settings={settings} locale={locale} recordPracticeHandout={recordPracticeHandout}/>
 }
-function PracticeBasket({settings,locale}:{settings:TokenSettings;locale:Locale}){
+function PracticeBasket({settings,locale,recordPracticeHandout}:{settings:TokenSettings;locale:Locale;recordPracticeHandout?:(vouchers:number)=>boolean}){
  const [basket,setBasket]=useState(()=>tokenBasketFor(settings.amounts))
- const [preview,setPreview]=useState(false)
+ const [preview,setPreview]=useState<string|null>(null)
+ const [failed,setFailed]=useState(false)
+ const confirmedBasket=useRef(false)
  const helpId=useId()
  const [title,help,total,vouchers,minimum,remainder,clear,quantity,checkout,notice]=labels[locale]
  const euros=new Intl.NumberFormat({nl:'nl-BE',fr:'fr-BE',en:'en-IE',de:'de-BE'}[locale],{style:'currency',currency:'EUR',minimumFractionDigits:2})
  const euro=(n:number)=>euros.format(n/100)
+ const displayNotice=recordPracticeHandout?simulationNotice[locale]:notice
  const quote=tokenQuote(settings,basket)
  const handOut=voucherHandout(locale,quote.vouchers,settings.vouchersPerStrip)
+ function resetBasket(){
+  setPreview(null);setFailed(false);confirmedBasket.current=false
+  setBasket(tokenBasketFor(settings.amounts))
+ }
+ function checkOut(){
+  if(quote.status!=='ready'||confirmedBasket.current)return
+  if(recordPracticeHandout&&!recordPracticeHandout(quote.vouchers)){setFailed(true);return}
+  if(recordPracticeHandout){
+   confirmedBasket.current=true
+   setBasket(tokenBasketFor(settings.amounts))
+  }
+  setFailed(false);setPreview(handOut)
+ }
  return <section className="space-y-3 rounded-xl border p-4" aria-label={title} data-token-register>
   <h2 className="font-bold">{title}</h2>
-  <p>{notice}</p>
+  <p>{displayNotice}</p>
   <p id={helpId}>{help}</p>
   <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
    {settings.amounts.map((amount,index)=><TokenAmountTile key={amount} amount={euro(amount)} count={basket[index]}
-    quantity={quantity} helpId={helpId} change={delta=>{setPreview(false);setBasket(b=>changeTokenBasket(settings,b,index,delta))}}/>)}
+    quantity={quantity} helpId={helpId} change={delta=>{setPreview(null);setFailed(false);confirmedBasket.current=false;setBasket(b=>changeTokenBasket(settings,b,index,delta))}}/>)}
   </div>
   <p>{minimum}: {euro(settings.minimumCents)}</p>
   <div role="status">
@@ -74,9 +103,10 @@ function PracticeBasket({settings,locale}:{settings:TokenSettings;locale:Locale}
   </div>
   {quote.status==='not-divisible'&&<p role="alert">{remainder}</p>}
   <div className="flex flex-wrap gap-2">
-   <button type="button" className="rounded border px-3 py-2" onClick={()=>{setPreview(false);setBasket(tokenBasketFor(settings.amounts))}}>{clear}</button>
-   <button type="button" className="rounded border px-3 py-2 disabled:opacity-50" disabled={quote.status!=='ready'} onClick={()=>{if(quote.status==='ready')setPreview(true)}}>{checkout}</button>
+   <button type="button" className="rounded border px-3 py-2" onClick={resetBasket}>{clear}</button>
+   <button type="button" className="rounded border px-3 py-2 disabled:opacity-50" disabled={quote.status!=='ready'} onClick={checkOut}>{checkout}</button>
   </div>
-  {preview&&quote.status==='ready'&&<p role="status" data-token-practice-receipt>{handOut}. {notice}</p>}
+  {failed&&<p role="alert">{simulationRejected[locale]}</p>}
+  {preview&&<p role="status" data-token-practice-receipt>{preview}. {displayNotice}</p>}
  </section>
 }

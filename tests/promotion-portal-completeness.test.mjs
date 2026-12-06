@@ -9,7 +9,7 @@ test('promotion overview exposes chat and tasks in four languages',()=>{
  assert.match(home,/href="\/portals\/promotion\/chats"/)
  assert.match(home,/href="\/portals\/promotion\/tasks"/)
  assert.match(home,/upt_promotion_is_blocked/)
- assert.match(home,/task_assignments/)
+ assert.match(home,/upt_my_promotion_assignment_summary/)
 })
 test('promotion evidence status uses localized labels',()=>{
  assert.match(tasks,/status in evidenceStatusLabels\[locale\]/)

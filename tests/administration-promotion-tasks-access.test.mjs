@@ -22,7 +22,7 @@ test('administration promotion tasks support filtered stable pagination',()=>{
 })
 
 test('promotion task overview exposes instructions and event scope in four languages',()=>{
- assert.ok(page.includes('.select("id,title,description,event_id,created_at,updated_at,promotion_only")'))
+ assert.ok(page.includes('.select("id,title,description,event_id,workplace_id,created_at,updated_at,promotion_only")'))
  assert.ok(page.includes('task.description&&'))
  assert.ok(page.includes('task.event_id?'))
  for(const label of ['Algemene taak','Tâche générale','General task','Allgemeine Aufgabe'])assert.ok(page.includes(label))
@@ -38,7 +38,7 @@ test('promotion task scope filters are database-side and survive pagination',()=
 
 test('promotion task assignment totals are scoped to admin-visible rows',()=>{
  assert.ok(page.includes('(actor.realIsAdmin||actor.isOwner)&&taskIds.length'))
- assert.ok(page.includes('db.from("task_assignments").select("id,task_id,user_id,status,confirmed_at",{count:"exact"}).in("task_id",taskIds)'))
+ assert.ok(page.includes('db.from("task_assignments").select("id,task_id,user_id,status,confirmed_at,portal_scope",{count:"exact"}).in("task_id",taskIds)'))
  assert.ok(page.includes('(actor.realIsAdmin||actor.isOwner)&&!assignmentError'))
  assert.ok(page.includes('assignmentCounts.get(task.id)??0'))
  for(const label of ['Toewijzingen','Affectations','Assignments','Zuweisungen'])assert.ok(page.includes(label))
@@ -48,7 +48,7 @@ test('promotion task assignment uses admin-only audited RPC and requires event s
  assert.ok(page.includes('async function assignPromotionTask(form:FormData)'))
  assert.ok(page.includes('!actor.realIsAdmin&&!actor.isOwner'))
  assert.ok(page.includes('!target?.event_id'))
- assert.ok(page.includes('db.rpc("upt_assign_task",{p_task:task,p_user:user})'))
+ assert.ok(page.includes('db.rpc("upt_admin_assign_event_promotion_task",{p_task:task,p_user:user})'))
  assert.ok(page.includes('action={assignPromotionTask}'))
  for(const label of ['Medewerker toewijzen','Affecter un membre','Assign staff member','Mitarbeiter zuweisen'])assert.ok(page.includes(label))
 })
@@ -73,7 +73,7 @@ test('promotion assignments use approved event-member picker instead of UUID ent
 test('assignment management shows member names and refuses incomplete member directories',()=>{
  assert.ok(page.includes('names.get(assignment.user_id)??assignment.user_id'))
  assert.ok(page.includes('if(offset===9000)memberListTruncated=true'))
- assert.ok(page.includes('!memberListTruncated&&!assignmentError&&!assignmentOverflow&&<form'))
+ assert.ok(page.includes('!memberListTruncated&&!assignmentError&&!assignmentOverflow&&!promotionMembersIncomplete&&(!task.workplace_id||!workplaceEligibilityUnavailable)&&<form'))
  assert.ok(page.includes('membersError||profilesError||memberListTruncated'))
 })
 
@@ -86,9 +86,9 @@ test('event membership and profile lookup support bounded server-side batches',(
 })
 
 test('promotion assignment controls fail closed on incomplete result sets',()=>{
- assert.ok(page.includes('.select("id,task_id,user_id,status,confirmed_at",{count:"exact"}).in("task_id",taskIds).limit(1000)'))
+ assert.ok(page.includes('.select("id,task_id,user_id,status,confirmed_at,portal_scope",{count:"exact"}).in("task_id",taskIds).limit(1000)'))
  assert.ok(page.includes('const assignmentOverflow=assignmentTotal===null||assignmentTotal>(assignments?.length??0)'))
- assert.ok(page.includes('!assignmentError&&!assignmentOverflow&&<form'))
+ assert.ok(page.includes('!assignmentError&&!assignmentOverflow&&!promotionMembersIncomplete&&(!task.workplace_id||!workplaceEligibilityUnavailable)&&<form'))
  assert.ok(page.includes('!assignmentError&&!assignmentOverflow&&<section'))
  assert.ok(page.includes('assignmentError||assignmentOverflow'))
  assert.ok(page.includes('"/tasks":"/portals/administration/modules/marketing"'))
@@ -100,7 +100,7 @@ test('promotion assignment server action rejects forged non-member or unapproved
  assert.ok(action.includes('if(membershipError||!membership)throw'))
  assert.ok(action.includes('.rpc("upt_visible_operational_profiles",undefined,{get:true}).select("id").eq("id",user).eq("approved",true).maybeSingle()'))
  assert.ok(action.includes('if(profileError||!profile)throw'))
- assert.ok(action.indexOf('if(profileError||!profile)throw')<action.indexOf('db.rpc("upt_assign_task"'))
+ assert.ok(action.indexOf('if(profileError||!profile)throw')<action.indexOf('db.rpc("upt_admin_assign_event_promotion_task"'))
 })
 
 test('promotion task server actions apply the same owner exception as admin page access',()=>{
@@ -123,7 +123,7 @@ test('event membership paging compares exact count before reporting overflow',()
 
 test('promotion assignment removal cannot be used to revoke unrelated non-event tasks',()=>{
  const action=page.slice(page.indexOf('async function removePromotionAssignment('),page.indexOf('export default async function AdministrationPromotionTasks('))
- assert.ok(action.includes('db.from("task_assignments").select("task_id").eq("id",id).maybeSingle()'))
+ assert.ok(action.includes('db.from("task_assignments").select("task_id,portal_scope").eq("id",id).maybeSingle()'))
  assert.ok(action.includes('db.from("tasks").select("id,event_id").eq("id",assignment.task_id).maybeSingle()'))
  assert.ok(action.includes('if(taskLookupError||!eventTask?.event_id)throw'))
  assert.ok(action.indexOf('if(taskLookupError||!eventTask?.event_id)throw')<action.indexOf('db.rpc("upt_remove_task_assignment"'))
@@ -141,4 +141,13 @@ test('promotion lists use only the signed event-name lookup for references on th
  assert.ok(page.includes('eventNames.get(task.event_id)??t.eventUnavailable'))
  assert.ok(!page.includes('${t.event}: ${task.event_id}'))
  assert.ok(page.includes('adminView?t.backAdmin:t.back'))
+})
+
+test('event-promotion assignment controls keep already classified regular work off the promotion queue',()=>{
+ assert.ok(page.includes('visiblePromotionAssignments=(assignments??[]).filter(assignment=>assignment.portal_scope!=="event_operations")'))
+ assert.ok(page.includes('promotionUserIds.has(member.id)'))
+ assert.ok(page.includes('assignment.portal_scope==="event_operations"'))
+ assert.ok(page.includes('assignment.portal_scope===null'))
+ assert.ok(page.includes('upt_admin_classify_event_task_assignment'))
+ assert.ok(page.includes('name="portal_scope" required'))
 })

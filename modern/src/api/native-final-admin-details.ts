@@ -1,5 +1,7 @@
+import {eventArtistContactFormScope,eventArtistFormEvent,eventArtistId,eventArtistWorkspacePath} from "../../../lib/events/event-artist-workspace.ts"
 // Final native administrative inline actions — customer/supplier directory,
 // artist bookings, Peppol identity, billing approval, inventory and work queue.
+import {bookingDraftDetails,bookingFollowUpUpdate,bookingPerformanceTime} from "../../../lib/administration/booking-performance-time.ts"
 import {administrationDeadline} from "../../../lib/administration/deadline.ts"
 import {normalizeEnterprise,peppolPartyIssues,peppolVatCategories} from "../../../lib/administration/peppol.ts"
 import type {NativeAdminActionDb} from "./native-admin-actions.ts"
@@ -58,14 +60,15 @@ function counterparty(fd:FormData){
 const artists="/portals/administration/modules/artists"
 const settings="/portals/administration/modules/settings"
 const finance="/portals/administration/finance"
-function counterpartyReturn(fd:FormData){
+function counterpartyReturn(fd:FormData,scope:ReturnType<typeof eventArtistContactFormScope>){
  const q=str(fd,"return_q").slice(0,100),kind=str(fd,"return_kind")
  const raw=Number.parseInt(str(fd,"return_page"),10)
  const page=Number.isFinite(raw)?Math.max(1,Math.min(raw,100000)):1
  const params=new URLSearchParams({...(q?{q}:{}),
   ...(["customer","supplier","both"].includes(kind)?{kind}:{}),
   ...(page>1?{page:String(page)}:{})})
- return "/portals/administration/counterparties"+(params.size?"?"+params:"")
+ const target=scope?eventArtistWorkspacePath(scope.eventId,{view:"contacts",bookingId:scope.bookingId}):"/portals/administration/counterparties"
+ return target+(params.size?(scope?"&":"?")+params:"")
 }
 const billingFields=["name","street_address","postal_code","city","country_code",
  "enterprise_number","vat_number","tax_registration","peppol_endpoint","iban"] as const
@@ -88,6 +91,12 @@ export async function finalAdminDetailsResponse(
   switch(id){
    case "addCounterparty":
    case "updateCounterparty":{
+    const scope=eventArtistContactFormScope(fd)
+    if(scope){
+     await administrative(client,actor,true)
+     const {data,error}=await client.from("admin_artist_bookings").select("id,event_id").eq("id",scope.bookingId).eq("event_id",scope.eventId).maybeSingle()
+     if(error||data?.id!==scope.bookingId||data.event_id!==scope.eventId)throw Error("Booking not found in this event")
+    }
     const fields=counterparty(fd)
     if(id==="addCounterparty")chk(await client.from("admin_counterparties").insert(fields))
     else{
@@ -95,33 +104,41 @@ export async function finalAdminDetailsResponse(
       .select("id").maybeSingle()
      if(r.error||!r.data)throw Error("Counterparty update rejected")
     }
-    return redirect(id==="addCounterparty"?"/portals/administration/counterparties":counterpartyReturn(fd))
+    return redirect(id==="addCounterparty"?(scope?eventArtistWorkspacePath(scope.eventId,{view:"contacts",bookingId:scope.bookingId}):"/portals/administration/counterparties"):counterpartyReturn(fd,scope))
    }
    case "recordCommunication":{
+    const adminEvent=eventArtistFormEvent(fd)
+    if(adminEvent)await administrative(client,actor,true)
     const booking=uuid(fd.get("id")),kind=str(fd,"kind"),details=str(fd,"details")
     if(!["email_sent","reply_received","follow_up"].includes(kind)||details.length<3||details.length>1500)
      throw Error("Invalid communication")
-    const {data,error}=await client.from("admin_artist_bookings").select("id").eq("id",booking).single()
+    const bookingQuery=client.from("admin_artist_bookings").select("id").eq("id",booking)
+    const {data,error}=await (adminEvent?bookingQuery.eq("event_id",adminEvent):bookingQuery).single()
     if(error||!data)throw Error("Booking not found")
     chk(await client.from("admin_artist_booking_communications").insert({
      booking_id:booking,kind,details
     }))
-    if(kind==="follow_up")chk(await client.from("admin_artist_bookings")
-     .update({follow_up_at:null,updated_at:new Date().toISOString()})
-     .eq("id",booking).in("status",["enquiry","negotiating"]))
-    return redirect(artists+"/"+booking)
+    if(kind==="follow_up"){
+     const clear=client.from("admin_artist_bookings").update({follow_up_at:null,updated_at:new Date().toISOString()})
+      .eq("id",booking).in("status",["enquiry","negotiating"])
+     chk(await (adminEvent?clear.eq("event_id",adminEvent):clear))
+    }
+    return redirect(adminEvent?eventArtistWorkspacePath(adminEvent,{view:"booking",bookingId:booking}):artists+"/"+booking)
    }
    case "createBooking":{
-    const artist=str(fd,"artist_name"),event=uuid(fd.get("event_id"))
+    const adminEvent=eventArtistFormEvent(fd),event=eventArtistId(fd.get("event_id"))
+    if(!event||adminEvent&&adminEvent!==event)throw Error("Event not found")
+    if(adminEvent)await administrative(client,actor,true)
+    const artist=str(fd,"artist_name")
     const agency=str(fd,"agency_contact_id"),rider=str(fd,"rider_notes")
     const notes=str(fd,"internal_notes"),feeRaw=str(fd,"fee_amount")
     const fee=feeRaw?Number(feeRaw):null,performance=str(fd,"performance_at")
-    const date=performance?new Date(performance):null
+    const date=bookingPerformanceTime(performance)
     if(!artist||artist.length>180||rider.length>5000||notes.length>5000||
      (fee!==null&&(!Number.isFinite(fee)||fee<0||fee>999999999))||
-     (date&&!Number.isFinite(date.getTime())))throw Error("Invalid booking")
+     date===undefined)throw Error("Invalid booking")
     const {data:exists,error:e}=await client.from("events").select("id").eq("id",event).maybeSingle()
-    if(e||!exists)throw Error("Event not found")
+    if(e||exists?.id!==event)throw Error("Event not found")
     if(agency){
      const {data}=await client.from("admin_counterparties").select("id")
       .eq("id",uuid(agency)).maybeSingle()
@@ -130,47 +147,59 @@ export async function finalAdminDetailsResponse(
     const {data,error}=await client.from("admin_artist_bookings").insert({
      artist_name:artist,event_id:event,agency_contact_id:agency?uuid(agency):null,
      rider_notes:rider||null,internal_notes:notes||null,fee_amount:fee,
-     performance_at:date?.toISOString()??null,status:"enquiry",currency:"EUR"
+     performance_at:date,status:"enquiry",currency:"EUR"
     }).select("id").single()
     if(error||!data)throw Error("Booking failed")
+    if(adminEvent)return redirect(eventArtistWorkspacePath(adminEvent,{view:"agreement",bookingId:uuid(data.id)}))
     return redirect(fd.get("contract_context")==="1"?artists+"/"+uuid(data.id)+"/agreement":artists)
    }
    case "updateBooking":{
+    const adminEvent=eventArtistFormEvent(fd)
+    if(adminEvent)await administrative(client,actor,true)
     const booking=uuid(fd.get("id")),status=str(fd,"status")
-    const rider=str(fd,"rider_notes"),notesInput=str(fd,"internal_notes"),follow=str(fd,"follow_up_at")
-    const date=follow?new Date(follow+"Z"):null
-    if(!["enquiry","negotiating","confirmed","cancelled"].includes(status)||
-     rider.length>5000||notesInput.length>5000||
-     date&&(!Number.isFinite(date.getTime())||date.getTime()<Date.now()-60000))
+    const rider=str(fd,"rider_notes"),notesInput=str(fd,"internal_notes")
+    if(!["enquiry","negotiating","confirmed","cancelled"].includes(status)||rider.length>5000||notesInput.length>5000)
      throw Error("Invalid booking")
-    const {data:old,error}=await client.from("admin_artist_bookings")
-     .select("id,status,internal_notes,agency_contact_id,performance_at,fee_amount")
-     .eq("id",booking).maybeSingle()
+    const edit=bookingDraftDetails(fd)
+    if(edit===undefined)throw Error("Invalid booking details")
+    const bookingQuery=client.from("admin_artist_bookings")
+     .select("id,status,internal_notes,agency_contact_id,performance_at,fee_amount,updated_at,follow_up_at").eq("id",booking)
+    const {data:old,error}=await (adminEvent?bookingQuery.eq("event_id",adminEvent):bookingQuery).maybeSingle()
     if(error||old?.id!==booking)throw Error("Booking not found")
     const transitions:Record<string,string[]>={enquiry:["enquiry","negotiating","cancelled"],
      negotiating:["negotiating","confirmed","cancelled"],confirmed:["confirmed","cancelled"],cancelled:["cancelled"]}
     if(!transitions[old.status]?.includes(status))throw Error("Invalid status transition")
     if(status!==old.status&&(["confirmed","cancelled"].includes(status)||
       ["confirmed","cancelled"].includes(old.status)))await administrative(client,actor,true)
-    if(status==="confirmed"&&old.status!=="confirmed"){
-     if(!old.agency_contact_id||!old.performance_at||old.fee_amount===null)
-      throw Error("Incomplete booking")
+    if(edit&&(!["enquiry","negotiating"].includes(old.status)||edit.revision!==old.updated_at))throw Error("Concurrent booking change")
+    const closed=["confirmed","cancelled"].includes(status)
+    const followUp=bookingFollowUpUpdate(fd.get("follow_up_at"),old.follow_up_at,Date.now(),closed)
+    if(!followUp)throw Error("Invalid follow-up date")
+    const details=edit?.values??old
+    const confirming=status==="confirmed"&&old.status!=="confirmed"
+    if(confirming&&(!details.agency_contact_id||!details.performance_at||details.fee_amount===null))throw Error("Incomplete booking")
+    if(details.agency_contact_id&&(confirming||edit&&details.agency_contact_id!==old.agency_contact_id)){
      const {data:agency,error:agencyError}=await client.from("admin_counterparties")
-      .select("id,email").eq("id",old.agency_contact_id).maybeSingle()
-     if(agencyError||!agency?.email||!emailValid(agency.email))throw Error("Valid agency email required")
+      .select("id,email,kind").eq("id",details.agency_contact_id).maybeSingle()
+     if(agencyError||agency?.id!==details.agency_contact_id||
+      (edit&&details.agency_contact_id!==old.agency_contact_id&&!["supplier","both"].includes(agency.kind))||
+      confirming&&(!agency.email||!emailValid(agency.email)))throw Error("Valid agency required")
     }
     const prior=(old.internal_notes??"").split("\n")
      .filter((v:string)=>/^\[\d{4}-\d{2}-\d{2}T.*\] \[(email_sent|reply_received|follow_up)\] \[[0-9a-f-]{36}\] /.test(v))
     const notes=[notesInput,...prior].filter(Boolean).join("\n")
     let q=client.from("admin_artist_bookings").update({
-     status,rider_notes:rider||null,internal_notes:notes||null,
-     follow_up_at:["confirmed","cancelled"].includes(status)?null:date?.toISOString()??null,
+     ...edit?.values,status,rider_notes:rider||null,internal_notes:notes||null,
+     ...followUp,
      updated_at:new Date().toISOString()
     }).eq("id",booking).eq("status",old.status)
+    if(adminEvent)q=q.eq("event_id",adminEvent)
+    if(edit)q=q.eq("updated_at",edit.revision)
+    else if("follow_up_at" in followUp&&!closed)q=old.follow_up_at===null?q.is("follow_up_at",null):q.eq("follow_up_at",old.follow_up_at)
     q=old.internal_notes===null?q.is("internal_notes",null):q.eq("internal_notes",old.internal_notes)
     const r=await q.select("id").maybeSingle()
     if(r.error||r.data?.id!==booking)throw Error("Concurrent booking change")
-    return redirect(artists)
+    return redirect(adminEvent?eventArtistWorkspacePath(adminEvent,{view:"booking",bookingId:booking}):edit?artists+"/"+booking:artists)
    }
    case "save":{
     const values=Object.fromEntries(billingFields.map(k=>[k,str(fd,k)])) as Record<string,string>

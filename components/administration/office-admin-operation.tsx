@@ -15,7 +15,7 @@ const returnArea={
 /** Reuse the Admin surface only after independently enforcing both portals'
  * permissions. The shared screen and its existing signed RPCs still check
  * their original access; this presentation wrapper grants nothing. */
-export async function OfficeAdminOperation({render,back='logistics'}:{render:()=>Promise<React.ReactNode>;back?:keyof typeof returnArea}){
+export async function OfficeAdminOperation({render,back='logistics',existingCrewHelp=false}:{render:()=>Promise<React.ReactNode>;back?:keyof typeof returnArea;existingCrewHelp?:boolean}){
  const access=await administrationAccess()
  const locale=await requestUiLocale()
  if(!access.ok){
@@ -24,7 +24,9 @@ export async function OfficeAdminOperation({render,back='logistics'}:{render:()=
  }
  const current=access.user
  const target=returnArea[back]
- if(current.role!=='admin'||current.account_blocked||!(current.realIsAdmin&&current.approved||current.isOwner))redirect(target.path)
+ // The Office HELP entry embeds only the existing shift-scoped crew incident
+ // screen. Other shared operations still require the original Admin gate.
+ if(!existingCrewHelp&&(current.role!=='admin'||current.account_blocked||!(current.realIsAdmin&&current.approved||current.isOwner)))redirect(target.path)
  return <div className="space-y-2">
   <div className="mx-auto max-w-6xl px-5 pt-4">
    <Link prefetch={false} href={target.path} className="text-sm font-semibold text-violet-400">{target.text[locale]}</Link>

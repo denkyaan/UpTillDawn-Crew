@@ -2,31 +2,20 @@ import Link from 'next/link'
 import {redirect} from 'next/navigation'
 import {getCurrentUser} from '@/lib/actions/auth'
 import {createClient} from '@/lib/supabase/crew-server'
-import {closeEvent} from '@/lib/actions/events'
+import {CloseEventForm} from '@/components/events/close-event-form'
 import {ArchiveEventButton} from '@/components/events/archive-event-button'
 import {PlatformAiAssistant} from '@/components/admin/platform-ai-assistant'
 import {EventLifecyclePanel} from '@/components/events/event-lifecycle-panel'
-import {automaticEventSteps,type EventStep,type ManualConfirmation} from '@/lib/events/event-lifecycle-checklist'
+import {automaticEventSteps,closingChecklistEvidence,type EventStep,type ManualConfirmation} from '@/lib/events/event-lifecycle-checklist'
 import {requestUiLocale} from '@/lib/server-locale'
-import {eventCommandDestination,type EventCommandWorkspace} from '@/lib/events/event-command-navigation'
+import {AdministrationUnavailable} from '@/components/administration/administration-unavailable'
+import {completeEventReportRows,endReportCopy,eventAlertCopy,exactOperationalAlerts,mayRetryEventDossier,recordedGrossMinutes} from '@/lib/events/event-dossier-readiness'
+import {eventCommandDestination,eventCommandPath,type EventCommandWorkspace} from '@/lib/events/event-command-navigation'
 
 type ReadinessDetails={
  missingResponsibles:Array<{workplaceId:string;name:string}>
  missingBriefings:Array<{workplaceId:string;name:string}>
  missingOpeningChecklists:Array<{workplaceId:string;name:string}>
-}
-
-type OperationalAlert={
- id:string
- event_id:string
- workplace_id:string|null
- user_id:string|null
- kind:string
- detected_at:string
- active_staff:number|null
- minimum_staff:number|null
- observed_minutes:number|null
- threshold_minutes:number|null
 }
 
 type Snapshot={
@@ -60,42 +49,50 @@ export async function EventCommand({params,workspace='crew'}:{params:Promise<{id
  const workplaces=eventCommandDestination(workspace,'workplaces',id)
  const s=await createClient()
  const isAdmin=current.isAdmin===true
+ const readsAlerts=isAdmin||current.role==='responsible_lead'
  const getLifecycle=s.rpc as unknown as (name:'upt_admin_event_lifecycle_get',args:{p_event:string})=>PromiseLike<{
   data:Partial<Record<EventStep,ManualConfirmation>>|null;error:unknown
  }>
- const [{data,error},{data:detailData,error:detailError},{data:alertRows},{data:workplaceRows},manual,locale]=await Promise.all([
+ const [{data,error},{data:detailData,error:detailError},alertRead,{data:workplaceRows},manual,locale]=await Promise.all([
   s.rpc('upt_event_command_snapshot',{p_event:id}),
   s.rpc('upt_event_readiness_details',{p_event:id}),
-  s.rpc('upt_operational_alerts'),
+  readsAlerts?s.rpc('upt_operational_alerts',undefined,{get:true,count:'exact'}).eq('event_id',id):null,
   s.from('workplaces').select('id,name').eq('event_id',id),
   isAdmin?getLifecycle.call(s,'upt_admin_event_lifecycle_get',{p_event:id}):null,
-  isAdmin?requestUiLocale():'nl' as const,
+  readsAlerts||workspace==='administration'?requestUiLocale():'nl' as const,
  ])
+ if(error&&workspace==='administration'&&mayRetryEventDossier(error))return <AdministrationUnavailable locale={locale}/>
  if(error||!data)redirect(events)
+ const reportCopy=endReportCopy[locale]
  const snapshot=data as unknown as Snapshot
  const details=(detailData||{missingResponsibles:[],missingBriefings:[],missingOpeningChecklists:[]}) as unknown as ReadinessDetails
- const alerts=((alertRows||[]) as OperationalAlert[]).filter(alert=>alert.event_id===id)
+ const alerts=alertRead?exactOperationalAlerts(alertRead,id):null
+ const alertCopy=eventAlertCopy[locale]
  const workplaceNames=new Map((workplaceRows||[]).map(row=>[row.id,row.name]))
  const r=snapshot.readiness
  const readiness=[r.responsiblesReady,r.staffingReady,r.briefingReady,r.openingReady,r.inventoryReady,r.noOpenIncidents]
  const readyCount=readiness.filter(Boolean).length
  const percent=Math.round(readyCount/readiness.length*100)
  const archived=snapshot.event.status==='archived'
+ const closing=isAdmin&&snapshot.event.ended===true?await Promise.all([
+  s.from('workplaces').select('id',{count:'exact'}).eq('event_id',id).eq('is_active',true),
+  s.from('operational_checklists').select('id,workplace_id,status',{count:'exact'}).eq('event_id',id).eq('kind','closing'),
+ ]).then(([posts,lists])=>closingChecklistEvidence(posts,lists,snapshot)):undefined
  const closed=snapshot.event.status==='closed'||archived
- let postEvent:{plannedCrew:number;attendedCrew:number;workedMinutes:number;incidentCount:number}|null=null
+ let postEvent:{plannedCrew:number|null;attendedCrew:number|null;grossMinutes:number|null;hasOpenSession:boolean;incidentCount:number|null}|null=null
  if(isAdmin&&closed){
-  const [{data:planned},{data:sessions},{data:incidentRows}]=await Promise.all([
-   s.from('shifts').select('user_id').eq('event_id',id).neq('status','cancelled').neq('response_status','declined'),
-   s.from('work_sessions').select('user_id,started_at,ended_at').eq('event_id',id),
-   s.from('incidents').select('id').eq('event_id',id),
+  const [plannedRead,sessionsRead,incidentsRead]=await Promise.all([
+   s.from('shifts').select('user_id',{count:'exact'}).eq('event_id',id).neq('status','cancelled').neq('response_status','declined'),
+   s.from('work_sessions').select('user_id,started_at,ended_at',{count:'exact'}).eq('event_id',id),
+   s.from('incidents').select('id',{count:'exact',head:true}).eq('event_id',id),
   ])
-  const plannedCrew=new Set((planned||[]).map(row=>row.user_id)).size
-  const attendedCrew=new Set((sessions||[]).map(row=>row.user_id)).size
-  const workedMinutes=(sessions||[]).reduce((sum,row)=>{
-   if(!row.ended_at)return sum
-   return sum+Math.max(0,Math.round((Date.parse(row.ended_at)-Date.parse(row.started_at))/60000))
-  },0)
-  postEvent={plannedCrew,attendedCrew,workedMinutes,incidentCount:(incidentRows||[]).length}
+  const planned=completeEventReportRows(plannedRead)
+  const sessions=completeEventReportRows(sessionsRead)
+  const incidentCount=incidentsRead.error||!Number.isSafeInteger(incidentsRead.count)||incidentsRead.count===null||incidentsRead.count<0?null:incidentsRead.count
+  postEvent={plannedCrew:planned?new Set(planned.map(row=>row.user_id)).size:null,
+   attendedCrew:sessions?new Set(sessions.map(row=>row.user_id)).size:null,
+   grossMinutes:sessions?recordedGrossMinutes(sessions):null,
+   hasOpenSession:sessions?.some(row=>row.ended_at===null)??false,incidentCount}
  }
 
  return <main className="mx-auto max-w-7xl space-y-6 p-4 pb-28 md:p-8">
@@ -116,7 +113,12 @@ export async function EventCommand({params,workspace='crew'}:{params:Promise<{id
    </div>
   </header>
 
-  {alerts.length>0&&<section className="rounded-2xl border border-amber-500/40 p-5">
+  {readsAlerts&&alerts===null&&<section data-event-alerts="unverified" data-no-translate className="rounded-2xl border border-amber-500/40 p-5">
+   <h2 className="text-xl font-black">{alertCopy.title}</h2>
+   <p role="status" className="text-sm text-muted-foreground">{alertCopy.unavailable}</p>
+   <a className="mt-2 inline-flex rounded-lg border px-3 py-2 font-semibold" href={eventCommandPath(workspace,id)}>{alertCopy.retry}</a>
+  </section>}
+  {alerts&&alerts.length>0&&<section data-event-alerts="verified" className="rounded-2xl border border-amber-500/40 p-5">
    <div className="flex flex-wrap items-center justify-between gap-3">
     <div><h2 className="text-xl font-black">Operationele anomalieën</h2><p className="text-sm text-muted-foreground">Actieve signalen die momenteel aandacht vragen.</p></div>
     <span className="rounded-full border border-amber-500/50 px-3 py-1 text-xs font-black text-amber-500">{alerts.length} ACTIEF</span>
@@ -128,14 +130,14 @@ export async function EventCommand({params,workspace='crew'}:{params:Promise<{id
       <span className="text-xs text-muted-foreground">{new Date(alert.detected_at).toLocaleString('nl-BE')}</span>
      </div>
      {alert.workplace_id&&<p className="text-sm text-muted-foreground">{workplaceNames.get(alert.workplace_id)||'Werkplek'}</p>}
-     {alert.active_staff!==null&&<p className="mt-1 text-sm">Bezetting: {alert.active_staff}/{alert.minimum_staff??0}</p>}
-     {alert.observed_minutes!==null&&<p className="mt-1 text-sm">{alert.observed_minutes} min gemeten · grens {alert.threshold_minutes??0} min</p>}
+     {alert.active_staff!==null&&<p className="mt-1 text-sm">Bezetting: {alert.active_staff}/{alert.minimum_staff??<span data-no-translate>{alertCopy.unknown}</span>}</p>}
+     {alert.observed_minutes!==null&&<p className="mt-1 text-sm">{alert.observed_minutes} min gemeten · grens {alert.threshold_minutes===null?<span data-no-translate>{alertCopy.unknown}</span>:`${alert.threshold_minutes} min`}</p>}
     </article>)}
    </div>
   </section>}
 
   {isAdmin?<EventLifecyclePanel key={id} event={snapshot.event} locale={locale} workspace={workspace}
-   automatic={automaticEventSteps(snapshot,detailData&&!detailError?details:undefined)} initial={manual?.data??{}} unavailable={Boolean(manual?.error)}/>:
+   automatic={automaticEventSteps(snapshot,detailData&&!detailError?details:undefined,closing)} initial={manual?.data??{}} unavailable={Boolean(manual?.error||!manual?.data||typeof manual.data!=='object'||Array.isArray(manual.data))}/>:
   <>
   <section className="grid gap-3 lg:grid-cols-[1.4fr_1fr]">
    <article className="rounded-2xl border p-5">
@@ -186,26 +188,19 @@ export async function EventCommand({params,workspace='crew'}:{params:Promise<{id
 
   {isAdmin&&!archived&&<PlatformAiAssistant eventId={id} contextLabel={snapshot.event.name}/>}
 
-  {isAdmin&&postEvent&&<section className="rounded-2xl border p-5">
-   <div><h2 className="text-xl font-black">Post-event rapport</h2><p className="text-sm text-muted-foreground">Automatische samenvatting na afsluiten.</p></div>
+  {isAdmin&&postEvent&&<section className="rounded-2xl border p-5" data-event-end-report data-no-translate>
+   <div><h2 className="text-xl font-black">{reportCopy.title}</h2><p className="text-sm text-muted-foreground">{reportCopy.summary}</p></div>
+   {([postEvent.plannedCrew,postEvent.attendedCrew,postEvent.incidentCount].includes(null)||(postEvent.grossMinutes===null&&!postEvent.hasOpenSession))&&<p role="status" className="mt-3 text-sm text-muted-foreground">{reportCopy.incomplete}</p>}
    <div className="mt-4 grid gap-3 sm:grid-cols-2 xl:grid-cols-5">
-    <div className="rounded-xl border p-3"><b>{postEvent.plannedCrew}</b><p className="text-xs text-muted-foreground">gepland</p></div>
-    <div className="rounded-xl border p-3"><b>{postEvent.attendedCrew}</b><p className="text-xs text-muted-foreground">aanwezig geweest</p></div>
-    <div className="rounded-xl border p-3"><b>{Math.floor(postEvent.workedMinutes/60)}u {postEvent.workedMinutes%60}m</b><p className="text-xs text-muted-foreground">geregistreerde werktijd</p></div>
-    <div className="rounded-xl border p-3"><b>{postEvent.incidentCount}</b><p className="text-xs text-muted-foreground">incidenten</p></div>
-    <div className="rounded-xl border p-3"><b>{money(snapshot.sales.netCents)}</b><p className="text-xs text-muted-foreground">netto-inkomsten</p></div>
+    <div className="rounded-xl border p-3"><b>{postEvent.plannedCrew??reportCopy.unknown}</b><p className="text-xs text-muted-foreground">{reportCopy.planned}</p></div>
+    <div className="rounded-xl border p-3"><b>{postEvent.attendedCrew??reportCopy.unknown}</b><p className="text-xs text-muted-foreground">{reportCopy.attended}</p></div>
+    <div className="rounded-xl border p-3" data-event-report-time><b>{postEvent.grossMinutes===null?reportCopy.unknown:`${Math.floor(postEvent.grossMinutes/60)} ${reportCopy.hours} ${postEvent.grossMinutes%60} ${reportCopy.minutes}`}</b><p className="text-xs text-muted-foreground">{reportCopy.time}</p><p className="mt-1 text-xs text-muted-foreground">{reportCopy.timeHelp}</p>{postEvent.hasOpenSession&&<p role="status" className="mt-1 text-xs text-muted-foreground">{reportCopy.timeOpen}</p>}</div>
+    <div className="rounded-xl border p-3"><b>{postEvent.incidentCount??reportCopy.unknown}</b><p className="text-xs text-muted-foreground">{reportCopy.incidents}</p></div>
+    <div className="rounded-xl border p-3"><b>{money(snapshot.sales.netCents)}</b><p className="text-xs text-muted-foreground">{reportCopy.sales}</p></div>
    </div>
   </section>}
 
-  {isAdmin&&!archived&&<section className="space-y-3 rounded-2xl border border-amber-500/30 p-5">
-   <div><h2 className="text-xl font-black">Post-event afsluiting</h2><p className="text-sm text-muted-foreground">Sluit pas af wanneer werkuren, sluitchecklists, incidenten en inventory-afwijkingen verwerkt zijn.</p></div>
-   <form action={closeEvent} className="grid gap-2 md:grid-cols-[auto_1fr_auto]">
-    <input type="hidden" name="event_id" value={id}/>
-    <label className="flex items-center gap-2 rounded-xl border px-3"><input type="checkbox" name="force"/> Geforceerd afsluiten</label>
-    <input name="reason" maxLength={1000} placeholder="Reden alleen nodig bij geforceerd afsluiten" className="rounded-xl border bg-background p-3"/>
-    <button className="rounded-xl bg-violet-600 px-4 py-3 font-bold text-white">EVENT AFSLUITEN</button>
-   </form>
-   {snapshot.event.status==='closed'&&<ArchiveEventButton eventId={id} eventName={snapshot.event.name} eventStatus={snapshot.event.status}/>}
-  </section>}
+  {isAdmin&&!closed&&<CloseEventForm key={id} eventId={id} locale={locale}/>}
+  {isAdmin&&snapshot.event.status==='closed'&&<ArchiveEventButton eventId={id} eventName={snapshot.event.name} eventStatus={snapshot.event.status}/>}
  </main>
 }

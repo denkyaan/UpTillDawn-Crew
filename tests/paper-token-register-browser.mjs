@@ -143,6 +143,27 @@ try{
  await tile('16.00').tap()
  assert.equal(await count(),'2 vouchers')
 
+ const priorWrites=writes.length
+ await settings.getByRole('button',{name:'Remove tile · Tile 1',exact:true}).tap()
+ await settings.getByRole('button',{name:'Remove tile · Tile 3',exact:true}).tap()
+ await unit.fill('5.01')
+ await settings.getByRole('alert').getByText(/These tiles cannot buy a whole number of vouchers/).waitFor()
+ assert.equal(await save.isDisabled(),true)
+ assert.equal(await reg.count(),0,'unreachable settings cannot preview checkout')
+ await settings.evaluate(form=>form.requestSubmit())
+ assert.equal(writes.length,priorWrites,'unreachable settings cannot save even via explicit form submit')
+ assert.equal(await unit.inputValue(),'5.01')
+ await unit.fill('2.50')
+ await settings.getByRole('alert').waitFor({state:'detached'})
+ assert.equal(await save.isEnabled(),true)
+ await save.tap()
+ await settings.getByText('Saved.',{exact:true}).waitFor()
+ assert.deepEqual(writes.at(-1),[250,5,true,1000,[1000,2000,5000]])
+ await tile('10.00').tap();await tile('20.00').tap()
+ assert.equal(await total(),'€30.00')
+ assert.equal(await count(),'2 strips + 2 vouchers')
+ assert.equal(await checkout.isEnabled(),true)
+
 
  console.log('Mobile Tokens: Administration form defaults and changes, touch add/hold, keyboard minus, minimum and exact voucher count; no payment or issuance.')
 }finally{await browser?.close();await new Promise(resolve=>server.close(resolve))}

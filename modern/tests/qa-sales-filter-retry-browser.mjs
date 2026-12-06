@@ -1,0 +1,165 @@
+// Exact built Main candidate with synthetic signed roles and loopback RPCs only.
+// No credentials, real records, payments or hosted mutations.
+import assert from 'node:assert/strict'
+import {createServer} from 'node:http'
+import {fileURLToPath} from 'node:url'
+import {readFile} from 'node:fs/promises'
+import {chromium} from 'playwright'
+
+const origin='http://127.0.0.1:55324'
+const database=process.env.UPT_UI_FIXTURE_DB_ORIGIN||'http://127.0.0.1:55325'
+assert.ok(['http://127.0.0.1:55325','http://127.0.0.1:54321'].includes(database))
+if(database.endsWith(':54321'))assert.equal(process.env.BOT_SUPABASE_URL,database,'DISPOSABLE_CI_DATABASE_REQUIRED')
+const id='41c1d478-d738-4648-8824-f9ccf21ca701',eventId='d4e22682-f91f-4d6e-85ea-677123ef9161'
+const archived='0bcf6112-51f7-4e98-b6e7-6e9a1f2cfa0d',expires=Math.floor(Date.now()/1000)+3600
+const actor={id,email:'head@example.invalid',aud:'authenticated',role:'authenticated',app_metadata:{},user_metadata:{},identities:[],created_at:'2026-01-01T00:00:00Z'}
+const profile={id,role:'admin',effective_role:'admin',approved:true,account_blocked:false,is_owner:false,full_name:'Fictieve beheerder',email:actor.email,verified_email:actor.email}
+const encode=o=>Buffer.from(JSON.stringify(o)).toString('base64url')
+const session={access_token:encode({alg:'HS256'})+'.'+encode({sub:id,exp:expires,role:'authenticated',aal:'aal1'})+'.fixture',
+ token_type:'bearer',refresh_token:'fixture-refresh',expires_at:expires,expires_in:3600,user:actor}
+const root=process.env.QA_OFFICE_STATIC_ROOT||fileURLToPath(new URL('../dist',import.meta.url))
+const server=createServer(async(req,res)=>{
+ const {pathname}=new URL(req.url,origin)
+ const file=pathname.startsWith('/assets/')||pathname.includes('.')?pathname:'/index.html'
+ const types={js:'application/javascript',css:'text/css',html:'text/html',json:'application/json'}
+ try{res.setHeader('content-type',types[file.split('.').at(-1)]||'application/octet-stream');res.end(await readFile(root+file))}
+ catch{res.statusCode=404;res.end()}
+})
+await new Promise(r=>server.listen(55324,"127.0.0.1",r))
+const authz=[{portal:'administration',role:'administrative_staff',approved:true,revoked_at:null}]
+const event={id:eventId,name:'Synthetic visible event',status:'draft',start_at:'2034-01-03T19:00:00Z'}
+const workplace='84359cfb-67c5-4579-8994-efc8b7b589c8'
+const words={
+ nl:['Deze werkplek is niet beschikbaar voor dit evenement.','Werkplekken konden tijdelijk niet worden geladen.','Opnieuw proberen','Open het volledige evenement','Verkopen konden tijdelijk niet volledig worden geladen. Er wordt geen totaal getoond.','Nog geen verkopen geregistreerd binnen dit overzicht.','Prijslijst invoeren','Eén product en prijs per regel, bijvoorbeeld Cola: €3,00.','Prijslijstbestand','Kies een foto, PDF, Office-bestand, CSV of tekstbestand.'],
+ en:['This workplace is not available for this event.','Workplaces could not be loaded.','Try again','Open the entire event','Sales could not be loaded in full. No total is shown.','No sales have been recorded in this view yet.','Enter a price list','Use one product and price per line, for example Cola: €3.00.','Price list file','Choose a photo, PDF, Office file, CSV or text file.'],
+ fr:['Ce poste n’est pas disponible pour cet événement.','Impossible de charger les postes pour le moment.','Réessayer','Ouvrir l’événement entier','Impossible de charger toutes les ventes. Aucun total n’est affiché.','Aucune vente n’a encore été enregistrée dans cette vue.','Saisir une liste de prix','Indiquez un produit et un prix par ligne, par exemple Cola : 3,00 €.','Fichier de liste de prix','Choisissez une photo, un PDF, un fichier Office, un CSV ou un fichier texte.'],
+ de:['Dieser Arbeitsplatz ist für die Veranstaltung nicht verfügbar.','Arbeitsplätze konnten vorübergehend nicht geladen werden.','Erneut versuchen','Gesamte Veranstaltung öffnen','Verkäufe konnten nicht vollständig geladen werden. Es wird keine Summe angezeigt.','Für diese Ansicht wurden noch keine Verkäufe erfasst.','Preisliste eingeben','Gib pro Zeile ein Produkt mit Preis ein, zum Beispiel Cola: 3,00 €.','Preislistendatei','Wähle ein Foto, eine PDF-, Office-, CSV- oder Textdatei.'],
+}
+const reportCopy={
+ nl:['Open eigen kassarapport','De eigen kassa is hier niet actief.','Rapport niet bevestigd.','Nog in omloop'],
+ en:['Open own register report','The own register is not active here.','Report not confirmed.','Still outstanding'],
+ fr:['Ouvrir le rapport de la caisse interne','La caisse interne n’est pas active ici.','Rapport non confirmé.','Encore en circulation'],
+ de:['Internen Kassenbericht öffnen','Die interne Kasse ist hier nicht aktiv.','Bericht nicht bestätigt.','Noch im Umlauf'],
+}
+const values=(receiptCount,originalCashSalesCents,bookedCashCents,issuedHalfUnits,redeemedHalfUnits)=>
+ ({receiptCount,originalCashSalesCents,bookedCashCents,issuedHalfUnits,redeemedHalfUnits})
+let browser
+try{
+ browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||undefined,args:['--no-sandbox']})
+ let checked=0
+ for(const [locale,[badScope,scopeError,retry,allEvent,salesError,empty,textLabel,textHelp,fileLabel,fileHelp]] of Object.entries(words)){
+  for(const mobile of [false,true]){
+   const ctx=await browser.newContext({locale:locale==='en'?'en-IE':locale+'-BE',serviceWorkers:'block',
+    viewport:{width:mobile?390:1280,height:844},isMobile:mobile,hasTouch:mobile})
+   try{
+    await ctx.addCookies([{name:'sb-127-auth-token',value:'base64-'+encode(session),url:origin},
+     {name:'uptilldawn-language',value:locale,url:origin},{name:'uptilldawn-language-source',value:'account',url:origin}])
+    await ctx.routeWebSocket('**/*',ws=>ws.close())
+    let outage='',salesReads=[],documentReads=0,writes=[],registerReads=[],reportMode='inactive'
+    const headers={'access-control-allow-origin':origin,'access-control-allow-headers':'*','access-control-allow-methods':'GET,POST,HEAD,OPTIONS',
+      'access-control-expose-headers':'Content-Range, Retry-After','retry-after':'0'}
+    await ctx.route('**/*',async r=>{
+     const url=new URL(r.request().url()),method=r.request().method(),key=url.pathname.split('/').at(-1)
+     if(url.origin===origin&&!url.pathname.startsWith('/api'))return r.continue()
+     if(url.origin!==database)return r.fulfill({status:404,body:'{}'})
+     if(method==='OPTIONS')return r.fulfill({status:204,headers})
+     if((method==='POST'||method==='PATCH'||method==='DELETE')&&!url.pathname.includes('/rpc/'))writes.push(key)
+     if(key==='upt_own_register_admin_report'){
+      const input=r.request().postDataJSON()
+      registerReads.push(input)
+      assert.equal(input.p_event,eventId)
+      assert.ok(input.p_workplace===null||input.p_workplace===workplace)
+      if(reportMode==='inactive')return r.fulfill({status:200,json:{status:'not_active'},headers})
+      const scoped=input.p_workplace!==null,empty=values(0,0,0,0,0),merch=values(1,1238,1240,0,0)
+      const report={source:'own-register-receipts',scope:scoped?'workplace':'event',
+       eventId:reportMode==='wrong-event'?archived:eventId,workplaceId:input.p_workplace,workSessionId:null,
+       ...(scoped?merch:values(3,2238,2240,10,8)),outstandingHalfUnits:scoped?null:2,
+       stations:{tokens:scoped?empty:values(1,1000,1000,10,0),bar:scoped?empty:values(1,0,0,0,8),merch},
+      }
+      return r.fulfill({status:200,json:{status:'confirmed',report},headers})
+     }
+     const body=key==='upt_current_session_context'?[profile]:url.pathname==='/auth/v1/user'?actor:
+      ['upt_is_admin','upt_is_approved','upt_can_manage_administration'].includes(key)?true:
+      key==='upt_my_portal_assignments'?authz:key==='event_members'?[{event_id:eventId}]:
+      key==='events'?[event]:key==='workplaces'?[{id:workplace,name:'Merch'}]:[]
+     if(key==='event_documents')documentReads++
+     if(key==='sales_transactions')salesReads.push([url.searchParams.get('event_id'),url.searchParams.get('workplace_id')])
+     if(outage==='places'&&key==='workplaces'||outage==='sales'&&key==='sales_transactions'){
+      return r.fulfill({status:503,json:{code:'PGRST000',message:'fixture unavailable'},headers})
+     }
+     const single=(r.request().headers().accept||'').includes('application/vnd.pgrst.object')
+     return r.fulfill({status:200,json:single&&Array.isArray(body)?body[0]??null:body,
+      headers:key==='sales_transactions'?{...headers,'content-range':'*/0'}:headers})
+    })
+    const page=await ctx.newPage()
+    page.setDefaultTimeout(7500)
+    const go=url=>page.goto(url,{waitUntil:'domcontentloaded'})
+    const click=control=>mobile?control.tap():control.click()
+    for(const portal of ['/sales','/portals/administration/sales']){
+     const base=origin+portal+'?event='+eventId
+     const blocked=base+'&workplace='+archived
+     const scoped=base+'&workplace='+workplace
+     salesReads=[];documentReads=0;outage=''
+     await go(blocked)
+     await page.getByText(badScope,{exact:false}).waitFor()
+     assert.equal(page.url(),blocked)
+     assert.equal(salesReads.length,0);assert.equal(documentReads,0)
+     await click(page.getByRole('link',{name:allEvent,exact:true}))
+     await page.getByText(empty,{exact:true}).waitFor()
+     assert.equal(page.url(),base)
+     assert.deepEqual(salesReads.at(-1),['eq.'+eventId,null])
+     let readsBefore=salesReads.length
+     await go(scoped+'&workplace='+archived)
+     await page.getByText(badScope,{exact:false}).waitFor()
+     assert.equal(salesReads.length,readsBefore)
+     outage='places'
+     await go(scoped)
+     await page.getByText(scopeError,{exact:false}).waitFor()
+     assert.equal(salesReads.length,readsBefore)
+     outage='sales'
+     await click(page.getByRole('link',{name:retry,exact:true}))
+     await page.getByText(salesError,{exact:false}).waitFor()
+     assert.equal(page.url(),scoped)
+     assert.equal(await page.getByText(empty,{exact:true}).count(),0)
+     assert.deepEqual(salesReads.at(-1),['eq.'+eventId,'eq.'+workplace])
+     outage=''
+     await click(page.getByRole('link',{name:retry,exact:true}))
+     await page.getByText(empty,{exact:true}).waitFor()
+     assert.equal(page.url(),scoped)
+     assert.deepEqual(salesReads.at(-1),['eq.'+eventId,'eq.'+workplace])
+     for(const [label,hint] of [[textLabel,textHelp],[fileLabel,fileHelp]]){
+      const field=page.getByLabel(label,{exact:true})
+      await field.waitFor()
+      const describedBy=await field.getAttribute('aria-describedby')
+      assert.equal(await page.locator('#'+describedBy).innerText(),hint)
+     }
+     const panel=page.locator('[data-own-register-report]')
+     const [reportLink,inactive,unconfirmed,outstanding]=reportCopy[locale]
+     registerReads=[];reportMode='inactive'
+     await go(scoped)
+     await panel.getByRole('link',{name:reportLink,exact:true}).waitFor()
+     assert.equal(registerReads.length,0)
+     await click(panel.getByRole('link',{name:reportLink,exact:true}))
+     await panel.getByText(inactive,{exact:true}).waitFor()
+     assert.deepEqual(registerReads.at(-1),{p_event:eventId,p_workplace:workplace})
+     assert.equal(await panel.locator('dd').count(),0)
+     reportMode='confirmed'
+     await go(base+'&registerReport=1')
+     await panel.getByText(outstanding,{exact:true}).waitFor()
+     assert.deepEqual(registerReads.at(-1),{p_event:eventId,p_workplace:null})
+     const count=registerReads.length
+     await go(blocked+'&registerReport=1')
+     await page.getByText(badScope,{exact:false}).waitFor()
+     assert.equal(registerReads.length,count)
+     reportMode='wrong-event'
+     await go(scoped+'&registerReport=1')
+     await panel.getByRole('alert').getByText(unconfirmed,{exact:true}).waitFor()
+     assert.equal(await panel.locator('dd').count(),0)
+     assert.deepEqual(writes,[])
+     checked++
+    }
+   }finally{await ctx.close()}
+  }
+ }
+ console.log(`Sales explicit scope, exact retry, linked help and own register report: ${checked}/16 passed.`)
+}finally{await browser?.close();await new Promise(r=>server.close(r))}

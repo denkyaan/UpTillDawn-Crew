@@ -1,3 +1,4 @@
+import {eventArtistContactFormScope,eventArtistId,eventArtistWorkspacePath,eventArtistContextField} from "@/lib/events/event-artist-workspace"
 import {administrationPageAccess} from "@/lib/administration/page-access"
 import {AdministrationUnavailable} from "@/components/administration/administration-unavailable"
 import {listPage,escapeLikeSearch} from "@/lib/list-query"
@@ -14,11 +15,36 @@ const translations = {
  de:{title:'Kunden und Lieferanten',new:'Neuer Kontakt',name:'Name',kind:'Typ',customer:'Kunde',supplier:'Lieferant',both:'Beides',vat:'USt-IdNr.',enterprise:'Unternehmensnummer',email:'E-Mail',save:'Speichern',search:'Kontakte suchen',searchButton:'Suchen',allKinds:'Alle Typen',previous:'Zurück',next:'Weiter',page:'Seite',clear:'Filter löschen',edit:'Kontakt bearbeiten',update:'Änderungen speichern',empty:'Noch keine Kontakte.',error:'Speichern oder Laden fehlgeschlagen.',back:'Verwaltung'},
 } as const
 
-async function authorizedClient(){
+const numberHints={
+ nl:{vat:'Optioneel. Gebruik het btw-nummer met landcode, bijvoorbeeld BE 0xxx.xxx.xxx.',enterprise:'Optioneel. Gebruik het registratienummer van de onderneming, bijvoorbeeld 0xxx.xxx.xxx in België.'},
+ en:{vat:'Optional. Use the VAT number with its country prefix, for example BE 0xxx.xxx.xxx.',enterprise:'Optional. Use the company registration number, for example 0xxx.xxx.xxx in Belgium.'},
+ fr:{vat:'Facultatif. Indiquez le numéro de TVA avec le préfixe du pays, par exemple BE 0xxx.xxx.xxx.',enterprise:'Facultatif. Indiquez le numéro d’immatriculation de l’entreprise, par exemple 0xxx.xxx.xxx en Belgique.'},
+ de:{vat:'Optional. Gib die USt-IdNr. mit Länderpräfix an, z. B. BE 0xxx.xxx.xxx.',enterprise:'Optional. Gib die Registrierungsnummer des Unternehmens an, z. B. 0xxx.xxx.xxx in Belgien.'},
+} as const
+
+function CounterpartyNumberFields({locale,mode,values}:{locale:keyof typeof translations;mode:'create'|'edit';values?:{vat_number:string|null;enterprise_number:string|null}}){
+ const t=translations[locale],hint=numberHints[locale]
+ return <>{(['vat','enterprise'] as const).map(key=>{
+  const id='counterparty-'+mode+'-'+key
+  const name=key==='vat'?'vat_number':'enterprise_number'
+  return <div key={key} className="text-sm">
+   <label htmlFor={id}>{t[key]}</label>
+   <input id={id} name={name} maxLength={40} defaultValue={values?.[name]??''} aria-describedby={id+'-hint'} className="mt-1 block w-full rounded-lg border bg-background p-3"/>
+   <p id={id+'-hint'} className="mt-1 text-muted-foreground">{hint[key]}</p>
+  </div>
+ })}</>
+}
+
+async function authorizedClient(scope:ReturnType<typeof eventArtistContactFormScope>){
  const access=await administrationPageAccess()
  if(!access.ok){
   if(access.status===503)throw Error("Administration access temporarily unavailable")
   redirect(access.status===401?"/login/administration":"/portals")
+ }
+ if(scope){
+  if(!access.user.realIsAdmin&&!access.user.isOwner)throw new Error("Admin event workspace required")
+  const {data,error}=await access.db.from('admin_artist_bookings').select('id,event_id').eq('id',scope.bookingId).eq('event_id',scope.eventId).maybeSingle()
+  if(error||data?.id!==scope.bookingId||data.event_id!==scope.eventId)throw new Error("Booking not found in this event")
  }
  return access.db
 }
@@ -33,35 +59,40 @@ function checkedBillingAddress(fd:FormData){
 }
 async function addCounterparty(formData:FormData) {
  'use server'
- const db = await authorizedClient()
+ const scope=eventArtistContactFormScope(formData)
+ const db = await authorizedClient(scope)
+ const target=scope?eventArtistWorkspacePath(scope.eventId,{view:"contacts",bookingId:scope.bookingId}):"/portals/administration/counterparties"
+ const onError=target+(scope?"&":"?")+"error=1"
  const name = String(formData.get('name') ?? '').trim()
  const kind = String(formData.get('kind') ?? '')
  const vat_number = String(formData.get('vat_number') ?? '').trim()
  const enterprise_number = String(formData.get('enterprise_number') ?? '').trim()
  const email = String(formData.get('email') ?? '').trim()
  const billing=checkedBillingAddress(formData)
- if (!billing)redirect('/portals/administration/counterparties?error=1')
- if (!name || name.length>200 || vat_number.length>40 || enterprise_number.length>40 || email.length>254 || !['customer','supplier','both'].includes(kind) || (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))) redirect('/portals/administration/counterparties?error=1')
+ if (!billing)redirect(onError)
+ if (!name || name.length>200 || vat_number.length>40 || enterprise_number.length>40 || email.length>254 || !['customer','supplier','both'].includes(kind) || (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))) redirect(onError)
  const {error} = await db.from('admin_counterparties').insert({name,kind,vat_number:vat_number||null,enterprise_number:enterprise_number||null,email:email||null,...billing})
- if (error) redirect('/portals/administration/counterparties?error=1')
+ if (error) redirect(onError)
  revalidatePath('/portals/administration/counterparties')
- redirect('/portals/administration/counterparties')
+ redirect(target)
 }
 
 
-function counterpartyReturnPath(formData:FormData){
+function counterpartyReturnPath(formData:FormData,scope:ReturnType<typeof eventArtistContactFormScope>){
  const q=String(formData.get('return_q')??'').trim().slice(0,100)
  const kind=String(formData.get('return_kind')??'')
  const rawPage=String(formData.get('return_page')??'')
  const page=listPage(rawPage,100000)
  const params=new URLSearchParams({...(q?{q}:{}),...(['customer','supplier','both'].includes(kind)?{kind}:{}),...(page>1?{page:String(page)}:{})})
- return '/portals/administration/counterparties'+(params.size?'?'+params.toString():'')
+ const target=scope?eventArtistWorkspacePath(scope.eventId,{view:'contacts',bookingId:scope.bookingId}):'/portals/administration/counterparties'
+ return target+(params.size?(scope?'&':'?')+params.toString():'')
 }
 
 async function updateCounterparty(formData:FormData) {
  'use server'
- const db = await authorizedClient()
- const returnPath=counterpartyReturnPath(formData)
+ const scope=eventArtistContactFormScope(formData)
+ const db = await authorizedClient(scope)
+ const returnPath=counterpartyReturnPath(formData,scope)
  const id = String(formData.get('id') ?? '')
  const name = String(formData.get('name') ?? '').trim()
  const kind = String(formData.get('kind') ?? '')
@@ -78,12 +109,18 @@ async function updateCounterparty(formData:FormData) {
 }
 
 export const dynamic = 'force-dynamic'
-export default async function CounterpartiesPage({searchParams}:{searchParams:Promise<{error?:string;edit?:string;q?:string;kind?:string;page?:string}>}) {
+export default async function CounterpartiesPage({params:actorScope,searchParams}:{params?:Promise<{adminArtistEvent?:string;artistBooking?:string}>;searchParams:Promise<{error?:string;edit?:string;q?:string;kind?:string;page?:string}>}) {
  const access=await administrationPageAccess()
  if(!access.ok){
   if(access.status===503)return <AdministrationUnavailable locale={await requestUiLocale()}/>
   redirect(access.status===401?"/login/administration":"/portals")
  }
+ const scoped=await actorScope
+ const event=eventArtistId(scoped?.adminArtistEvent),booking=eventArtistId(scoped?.artistBooking)
+ const scope=event&&booking?{event,booking}:null
+ if(scope&&!access.user.realIsAdmin&&!access.user.isOwner)redirect('/events')
+ const root=scope?eventArtistWorkspacePath(scope.event,{view:'contacts',bookingId:scope.booking}):'/portals/administration/counterparties'
+ const context=scope?<><input type="hidden" name={eventArtistContextField} value={scope.event}/><input type="hidden" name="admin_artist_booking" value={scope.booking}/></>:null
  const {db}=access
  const locale = await requestUiLocale()
  const t = translations[locale]
@@ -101,27 +138,28 @@ export default async function CounterpartiesPage({searchParams}:{searchParams:Pr
  const {data,error}=await listQuery.order('name').order('id').range(offset,offset+pageSize)
  const hasNext=(data?.length??0)>pageSize
  const rows=data?.slice(0,pageSize)
- const pageHref=(target:number)=>'/portals/administration/counterparties?'+new URLSearchParams({...(query?{q:query}:{}),...(kindFilter?{kind:kindFilter}:{}),page:String(target)}).toString()
- const editHref=(id:string)=>'/portals/administration/counterparties?'+new URLSearchParams({...(query?{q:query}:{}),...(kindFilter?{kind:kindFilter}:{}),...(page>1?{page:String(page)}:{}),edit:id}).toString()
+ const pageHref=(target:number)=>root+(scope?'&':'?')+new URLSearchParams({...(query?{q:query}:{}),...(kindFilter?{kind:kindFilter}:{}),page:String(target)}).toString()
+ const editHref=(id:string)=>root+(scope?'&':'?')+new URLSearchParams({...(query?{q:query}:{}),...(kindFilter?{kind:kindFilter}:{}),...(page>1?{page:String(page)}:{}),edit:id}).toString()
  const selectedId=typeof params.edit==='string'&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(params.edit)?params.edit:null
  const selected=selectedId?await db.from('admin_counterparties').select('id,name,kind,vat_number,enterprise_number,email,street_address,postal_code,city,country_code').eq('id',selectedId).maybeSingle():null
  const selectedError=Boolean(selectedId&&selected?.error)
  return <main className="mx-auto max-w-5xl space-y-6 p-4 pb-28 md:p-8">
-  <Link href="/portals/administration" className="text-violet-400">← {t.back}</Link>
+  <Link href={scope?eventArtistWorkspacePath(scope.event,{view:"booking",bookingId:scope.booking}):"/portals/administration"} className="text-violet-400">← {scope?({nl:'Terug naar boeking',fr:'Retour à la réservation',en:'Back to booking',de:'Zurück zur Buchung'} as const)[locale]:t.back}</Link>
   <h1 className="text-3xl font-bold">{t.title}</h1>
-  <form method="get" action="/portals/administration/counterparties" role="search" className="flex flex-wrap items-end gap-3 rounded-2xl border bg-card p-4">
+  <form method="get" action={scope?`/events/${scope.event}/command`:root} role="search" className="flex flex-wrap items-end gap-3 rounded-2xl border bg-card p-4">
+   {scope&&<><input type="hidden" name="artists" value="contacts"/><input type="hidden" name="booking" value={scope.booking}/></>}
    <label className="min-w-0 flex-1 text-sm">{t.search}<input type="search" name="q" maxLength={100} defaultValue={query} className="mt-1 block w-full rounded-lg border bg-background p-3"/></label>
    <label className="text-sm">{t.kind}<select name="kind" defaultValue={kindFilter} className="mt-1 block rounded-lg border bg-background p-3"><option value="">{t.allKinds}</option><option value="customer">{t.customer}</option><option value="supplier">{t.supplier}</option><option value="both">{t.both}</option></select></label>
    <button type="submit" className="rounded-lg bg-violet-600 px-4 py-3 font-semibold text-white">{t.searchButton}</button>
-   {(query||kindFilter)&&<Link href="/portals/administration/counterparties" className="rounded-lg border px-4 py-3 text-sm">{t.clear}</Link>}
+   {(query||kindFilter)&&<Link href={root} className="rounded-lg border px-4 py-3 text-sm">{t.clear}</Link>}
   </form>
   <section className="rounded-2xl border bg-card p-5">
    <h2 className="mb-4 font-semibold">{t.new}</h2>
    <form action={addCounterparty} className="grid gap-3 sm:grid-cols-2">
+    {context}
     <label className="text-sm">{t.name}<input required name="name" maxLength={200} className="mt-1 block w-full rounded-lg border bg-background p-3"/></label>
     <label className="text-sm">{t.kind}<select name="kind" className="mt-1 block w-full rounded-lg border bg-background p-3"><option value="customer">{t.customer}</option><option value="supplier">{t.supplier}</option><option value="both">{t.both}</option></select></label>
-    <label className="text-sm">{t.vat}<input name="vat_number" maxLength={40} className="mt-1 block w-full rounded-lg border bg-background p-3"/></label>
-    <label className="text-sm">{t.enterprise}<input name="enterprise_number" maxLength={40} className="mt-1 block w-full rounded-lg border bg-background p-3"/></label>
+    <CounterpartyNumberFields locale={locale} mode="create"/>
     <label className="text-sm sm:col-span-2">{t.email}<input type="email" name="email" maxLength={254} className="mt-1 block w-full rounded-lg border bg-background p-3"/></label>
     <BillingAddressFields locale={locale}/>
     <button className="rounded-lg bg-violet-600 p-3 font-semibold text-white">{t.save}</button>
@@ -132,12 +170,12 @@ export default async function CounterpartiesPage({searchParams}:{searchParams:Pr
   {selected?.data&&<section className="rounded-2xl border bg-card p-5">
    <h2 className="mb-4 font-semibold">{t.edit}: {selected.data.name}</h2>
    <form action={updateCounterparty} className="grid gap-3 sm:grid-cols-2">
+    {context}
     <input type="hidden" name="id" value={selected.data.id}/>
     <input type="hidden" name="return_q" value={query}/><input type="hidden" name="return_kind" value={kindFilter}/><input type="hidden" name="return_page" value={page}/>
     <label className="text-sm">{t.name}<input required name="name" maxLength={200} defaultValue={selected.data.name} className="mt-1 block w-full rounded-lg border bg-background p-3"/></label>
     <label className="text-sm">{t.kind}<select name="kind" defaultValue={selected.data.kind} className="mt-1 block w-full rounded-lg border bg-background p-3"><option value="customer">{t.customer}</option><option value="supplier">{t.supplier}</option><option value="both">{t.both}</option></select></label>
-    <label className="text-sm">{t.vat}<input name="vat_number" maxLength={40} defaultValue={selected.data.vat_number??''} className="mt-1 block w-full rounded-lg border bg-background p-3"/></label>
-    <label className="text-sm">{t.enterprise}<input name="enterprise_number" maxLength={40} defaultValue={selected.data.enterprise_number??''} className="mt-1 block w-full rounded-lg border bg-background p-3"/></label>
+    <CounterpartyNumberFields locale={locale} mode="edit" values={selected.data}/>
     <label className="text-sm sm:col-span-2">{t.email}<input type="email" name="email" maxLength={254} defaultValue={selected.data.email??''} className="mt-1 block w-full rounded-lg border bg-background p-3"/></label>
     <BillingAddressFields locale={locale} defaults={{street_address:selected.data.street_address,postal_code:selected.data.postal_code,city:selected.data.city,country_code:selected.data.country_code}}/>
     <button className="rounded-lg bg-violet-600 p-3 font-semibold text-white">{t.update}</button>

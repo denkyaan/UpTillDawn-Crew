@@ -1,5 +1,3 @@
-import type {EventStep} from './event-lifecycle-checklist'
-
 export type EventCommandWorkspace='crew'|'administration'
 
 const paths={
@@ -31,21 +29,6 @@ export function eventManagementPath(workspace:EventCommandWorkspace,eventId:stri
 
 export function eventCommandPath(workspace:EventCommandWorkspace,eventId:string){
  return paths[workspace].events+'/'+encodeURIComponent(eventId)+'/command'
-}
-
-const stepDestination:Partial<Record<EventStep,Destination>>={
- basics:'events',workplaces:'workplaces',leads:'workplaces',shifts:'workplaces',
- briefingPrepared:'briefings',guestlist:'guestlist',openingLists:'briefings',closingLists:'briefings',
- timesheets:'timesheets',incidentHandover:'incidents',counts:'inventory',
-}
-const contractSteps:readonly EventStep[]=['artistShortlist','artistAvailability','artistOffer','artistContract']
-
-export function eventLifecycleDestination(workspace:EventCommandWorkspace,step:EventStep,eventId:string){
- if(step==='defaultTiles')return paths.administration.sales+'?tab=register&scope=template'
- if(step==='catalogueStock')return eventCommandDestination('administration','sales',eventId)+'&tab=register'
- if(contractSteps.includes(step))return '/portals/administration/modules/contracts?event='+encodeURIComponent(eventId)
- const destination=stepDestination[step]
- return destination?eventCommandDestination(workspace,destination,eventId):null
 }
 
 /** One fixed in-portal destination, never a caller-provided URL. */

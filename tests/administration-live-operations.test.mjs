@@ -54,7 +54,10 @@ test('all five Office routes cache the page before creating a suspended shared r
   const file='app/(app)/portals/administration/modules/'+route+'/page.tsx'
   const source=clientSource(file)
   assert.ok(source.includes('__originalView('+JSON.stringify(file+'#'+(route==='operations'?'AdministrationOperations':'AdministrationOperation'))),route)
-  assert.match(source,route==='operations'?/const searchParams = Promise\.resolve\(\(await requested\) \?\? \{\}\)/:/const searchParams = Promise\.resolve\(await requested\)/,route)
+  if(route==='incidents'){
+   assert.match(source,/const params = await requested;\s*const searchParams = Promise\.resolve\(params\)/)
+   assert.match(source,/params\.help === ["']1["']/)
+  }else assert.match(source,route==='operations'?/const searchParams = Promise\.resolve\(\(await requested\) \?\? \{\}\)/:/const searchParams = Promise\.resolve\(await requested\)/,route)
   assert.match(source,/render: \(\) => __loadOriginalView\(/,route)
   if(route==='briefings')assert.match(source,/await __loadOriginalView\(OfficeAdminOperation,/)
  }

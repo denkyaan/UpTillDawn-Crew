@@ -237,10 +237,11 @@ export async function POST(request:Request){
     }
 
     if(body.errorReportId){
-      await context.client.rpc('upt_god_error_report_mark_working',{
+      const {error}=await context.client.rpc('upt_god_error_report_mark_working',{
         p_token:context.token,
         p_report:body.errorReportId,
       })
+      if(error)throw new StudioError('Foutrapport kon niet worden bijgewerkt.',503)
     }
 
     return studioResponse({

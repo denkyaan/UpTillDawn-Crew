@@ -1,0 +1,61 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import {encode} from '../../lib/migration/wire.ts'
+import {finalOperationsActionResponse} from '../src/api/native-final-operations-actions.ts'
+import {MAIN_ORIGIN} from '../src/api/runtime-scope.ts'
+
+const person='02a29b08-f5b3-4f40-8ae4-c0d8c652a063', assignment='12a29b08-f5b3-4f40-8ae4-c0d8c652a063'
+const adminSource='app/(app)/portals/administration/promotion-tasks/page.tsx#'
+const memberSource='app/(app)/portals/promotion/tasks/page.tsx#'
+function request(action,input){
+ const form=new FormData()
+ for(const [key,value] of Object.entries(input))form.set(key,value)
+ const body=new FormData()
+ body.set('_id',action);body.set('_args',JSON.stringify(encode([form],body)))
+ return new Request(MAIN_ORIGIN+'/api/migration/actions',{method:'POST',
+  headers:{Origin:MAIN_ORIGIN,'Sec-Fetch-Site':'same-origin'},body})
+}
+for(const [role,choice,code] of [['admin','promotion',200],['admin','event_operations',200],['admin','unknown',422],['staff','promotion',422]]){
+ test('review of unidentified promotion assignment is validated and Admin-only: '+role+' '+choice,async()=>{
+  const writes=[]
+  const db={
+   auth:{getUser:async()=>({data:{user:{id:person}},error:null})},
+   rpc:async(name,params)=>{
+    if(name==='upt_current_session_context')return {data:[{id:person,role,effective_role:role,approved:true,account_blocked:false,is_owner:false}],error:null}
+    if(name==='upt_is_admin')return {data:role==='admin',error:null}
+    writes.push({name,params})
+    return {data:assignment,error:null}
+   },
+   from:()=>assert.fail('unexpected data read'),
+  }
+  const action=adminSource+'assignPromotionTask'
+  const response=await finalOperationsActionResponse(request(action,{operation:'classify',assignment_id:assignment,portal_scope:choice}),db,action)
+  assert.equal(response.status,code)
+  assert.deepEqual(writes,code===200?[{name:'upt_admin_classify_event_task_assignment',params:{p_assignment:assignment,p_scope:choice}}]:[])
+ })
+}
+for(const operation of ['changePromotionTaskStatus','submitPromotionEvidence'])test('regular operations assignment cannot be processed by '+operation,async()=>{
+ const writes=[]
+ const db={
+  auth:{getUser:async()=>({data:{user:{id:person}},error:null})},
+  rpc:async(name,params)=>{
+   if(name==='upt_current_session_context')return {data:[{id:person,role:'staff',effective_role:'staff',approved:true,account_blocked:false,is_owner:false}],error:null}
+   if(name==='upt_my_portal_assignments')return {data:[{portal:'promotion',role:'promoter',approved:true,revoked_at:null}],error:null}
+   if(name==='upt_promotion_is_blocked')return {data:false,error:null}
+   writes.push({name,params})
+   return {data:assignment,error:null}
+  },
+  from(relation){
+   const filters={}
+   assert.equal(relation,'task_assignments')
+   const q={select:()=>q,eq:(name,value)=>{filters[name]=value;return q},
+    maybeSingle:async()=>{assert.deepEqual(filters,{id:assignment,user_id:person});return {data:{id:assignment,status:'IN PROGRESS',confirmed_at:null,portal_scope:'event_operations'},error:null}}}
+   return q
+  },
+  storage:{from:()=>assert.fail('ordinary assignment must not open storage')},
+ }
+ const action=memberSource+operation
+ const response=await finalOperationsActionResponse(request(action,{assignment_id:assignment,status:'IN PROGRESS'}),db,action)
+ assert.equal(response.status,422)
+ assert.deepEqual(writes,[])
+})

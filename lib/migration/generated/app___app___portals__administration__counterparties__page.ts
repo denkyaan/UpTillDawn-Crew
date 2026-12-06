@@ -1,15 +1,23 @@
 // Generated from app/(app)/portals/administration/counterparties/page.tsx by modern/scripts/generate-original-actions.mjs. Do not edit.
 import "server-only"
+import { eventArtistContactFormScope, eventArtistWorkspacePath } from "@/lib/events/event-artist-workspace";
 import { administrationPageAccess } from "@/lib/administration/page-access";
 import { listPage } from "@/lib/list-query";
 import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
-async function authorizedClient() {
+async function authorizedClient(scope: ReturnType<typeof eventArtistContactFormScope>) {
     const access = await administrationPageAccess();
     if (!access.ok) {
         if (access.status === 503)
             throw Error("Administration access temporarily unavailable");
         redirect(access.status === 401 ? "/login/administration" : "/portals");
+    }
+    if (scope) {
+        if (!access.user.realIsAdmin && !access.user.isOwner)
+            throw new Error("Admin event workspace required");
+        const { data, error } = await access.db.from('admin_artist_bookings').select('id,event_id').eq('id', scope.bookingId).eq('event_id', scope.eventId).maybeSingle();
+        if (error || data?.id !== scope.bookingId || data.event_id !== scope.eventId)
+            throw new Error("Booking not found in this event");
     }
     return access.db;
 }
@@ -24,7 +32,10 @@ function checkedBillingAddress(fd: FormData) {
 }
 export async function addCounterparty(formData: FormData) {
     'use server';
-    const db = await authorizedClient();
+    const scope = eventArtistContactFormScope(formData);
+    const db = await authorizedClient(scope);
+    const target = scope ? eventArtistWorkspacePath(scope.eventId, { view: "contacts", bookingId: scope.bookingId }) : "/portals/administration/counterparties";
+    const onError = target + (scope ? "&" : "?") + "error=1";
     const name = String(formData.get('name') ?? '').trim();
     const kind = String(formData.get('kind') ?? '');
     const vat_number = String(formData.get('vat_number') ?? '').trim();
@@ -32,27 +43,29 @@ export async function addCounterparty(formData: FormData) {
     const email = String(formData.get('email') ?? '').trim();
     const billing = checkedBillingAddress(formData);
     if (!billing)
-        redirect('/portals/administration/counterparties?error=1');
+        redirect(onError);
     if (!name || name.length > 200 || vat_number.length > 40 || enterprise_number.length > 40 || email.length > 254 || !['customer', 'supplier', 'both'].includes(kind) || (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)))
-        redirect('/portals/administration/counterparties?error=1');
+        redirect(onError);
     const { error } = await db.from('admin_counterparties').insert({ name, kind, vat_number: vat_number || null, enterprise_number: enterprise_number || null, email: email || null, ...billing });
     if (error)
-        redirect('/portals/administration/counterparties?error=1');
+        redirect(onError);
     revalidatePath('/portals/administration/counterparties');
-    redirect('/portals/administration/counterparties');
+    redirect(target);
 }
-function counterpartyReturnPath(formData: FormData) {
+function counterpartyReturnPath(formData: FormData, scope: ReturnType<typeof eventArtistContactFormScope>) {
     const q = String(formData.get('return_q') ?? '').trim().slice(0, 100);
     const kind = String(formData.get('return_kind') ?? '');
     const rawPage = String(formData.get('return_page') ?? '');
     const page = listPage(rawPage, 100000);
     const params = new URLSearchParams({ ...(q ? { q } : {}), ...(['customer', 'supplier', 'both'].includes(kind) ? { kind } : {}), ...(page > 1 ? { page: String(page) } : {}) });
-    return '/portals/administration/counterparties' + (params.size ? '?' + params.toString() : '');
+    const target = scope ? eventArtistWorkspacePath(scope.eventId, { view: 'contacts', bookingId: scope.bookingId }) : '/portals/administration/counterparties';
+    return target + (params.size ? (scope ? '&' : '?') + params.toString() : '');
 }
 export async function updateCounterparty(formData: FormData) {
     'use server';
-    const db = await authorizedClient();
-    const returnPath = counterpartyReturnPath(formData);
+    const scope = eventArtistContactFormScope(formData);
+    const db = await authorizedClient(scope);
+    const returnPath = counterpartyReturnPath(formData, scope);
     const id = String(formData.get('id') ?? '');
     const name = String(formData.get('name') ?? '').trim();
     const kind = String(formData.get('kind') ?? '');

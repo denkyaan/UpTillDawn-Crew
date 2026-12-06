@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {readFileSync} from 'node:fs'
+import {chooseOnboardingEvent} from '../lib/events/onboarding-event.ts'
 
 const read=path=>readFileSync(new URL('../'+path,import.meta.url),'utf8')
 
@@ -24,7 +25,7 @@ test('preparation data failures are not treated as empty events or successful re
  assert.match(page,/role="alert"/)
  assert.match(page,/selected\.onboarding_required&&!statusUnavailable/)
  assert.match(page,/disabled=\{completed\.size!==stepKeys\.length\}/)
- assert.match(page,/aria-current=\{event\.id===selected\.id\?'page':undefined\}/)
+ assert.match(page,/aria-current=\{event\.id===selected\?\.id\?'page':undefined\}/)
 })
 
 test('event preparation is available in all four required locales with consistent dates',()=>{
@@ -34,4 +35,15 @@ test('event preparation is available in all four required locales with consisten
  assert.match(page,/Europe\/Brussels/)
  assert.match(page,/t\[key\]/)
  assert.match(page,/t\.optional/)
+})
+
+test('onboarding defaults to a running assignment and then the next assignment, never implicitly to history',()=>{
+ const now=Date.parse('2026-12-05T12:00:00Z')
+ const event=(id,start,end,status='published')=>({id,start_at:'2026-12-05T'+start+':00Z',end_at:'2026-12-05T'+end+':00Z',status})
+ const ended=event('past','08:00','12:00'),active=event('ongoing','11:30','13:00')
+ const imminent=event('next','12:30','14:00'),later=event('later','14:00','16:00'),cancelled=event('cancelled','10:00','16:00','cancelled')
+ assert.equal(chooseOnboardingEvent([later,ended,cancelled,imminent,active],undefined,now),active)
+ assert.equal(chooseOnboardingEvent([later,ended,cancelled,imminent],'not-assigned',now),imminent)
+ assert.equal(chooseOnboardingEvent([imminent,ended],'past',now),ended)
+ assert.equal(chooseOnboardingEvent([ended,cancelled],undefined,now),undefined)
 })

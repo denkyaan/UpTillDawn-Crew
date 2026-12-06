@@ -1,5 +1,6 @@
 import test from "node:test"
 import assert from "node:assert/strict"
+import {GOD_SCHEMA_BASELINE} from "../../lib/god-schema-baseline.ts"
 import app from "../src/api/worker.ts"
 import {nativeMakerStudioReadResponse} from "../src/api/native-maker-studio-reads.ts"
 
@@ -26,7 +27,7 @@ function fixture({session=true,ghKey=null,dbKey=null,reportError=null}={}){
 function get(f,path="/api/god/overview",headers={}){
  return nativeMakerStudioReadResponse(f.db,request(path,headers),cookie,{SUPABASE_URL:qa},"/api/god/overview")
 }
-function fakeGithubCalls(){
+function fakeGithubCalls({baseline}={}){
  const seen=[]
  const make=(event,workflow,sha,id,status="completed",conclusion="success")=>({
   id, name:workflow, event,head_sha:sha,head_branch:"main",
@@ -53,7 +54,10 @@ function fakeGithubCalls(){
   if(path.includes("api.supabase.com")){
    const b=JSON.parse(options.body)
    assert.equal(b.read_only,true)
-   if(b.query.includes("information_schema.columns"))return Response.json([{tab:"admin_financial_documents",col:"id"}])
+   if(b.query.includes("information_schema.columns"))return Response.json(baseline??GOD_SCHEMA_BASELINE.map(key=>{
+    const [tab,col]=key.split(":")
+    return {tab,col,present:key!=="admin_financial_documents:id"}
+   }))
    return Response.json([{checked:8,open:3,needs_maker:1,failed:1}])
   }
   throw Error("Unknown external source "+path)
@@ -188,5 +192,25 @@ test("successful audit-only Main run never claims the deployed SHA",async()=>{
   const data=await result.json()
   assert.equal(data.deployedSha,head)
   assert.equal(data.deploy.id,900)
+ }finally{globalThis.fetch=original}
+})
+
+test("incomplete or malformed catalog evidence never reports production schema readiness",async()=>{
+ const original=globalThis.fetch
+ try{
+  const valid=GOD_SCHEMA_BASELINE.map(key=>{const [tab,col]=key.split(":");return {tab,col,present:true}})
+  for(const [baseline,expected] of [
+   [valid,{ready:true,missing:[],checked:18}],
+   [[],null],
+   [[{tab:"wrong",col:"missing"}],null],
+   [[...valid.slice(1),valid[1]],null],
+   [[...valid.slice(1),{...valid[0],present:"true"}],null],
+  ]){
+   globalThis.fetch=fakeGithubCalls({baseline}).fake
+   const response=await get(fixture({dbKey:"private-db-key"}),"/api/god/overview?environment=production")
+   const body=await response.json()
+   assert.deepEqual(body.productionSchema,expected)
+   assert.equal(body.productionReleaseShaVerified,false)
+  }
  }finally{globalThis.fetch=original}
 })

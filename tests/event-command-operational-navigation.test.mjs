@@ -1,7 +1,8 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {readFileSync} from 'node:fs'
-import {eventCommandDestination,eventCommandPath,eventLifecycleDestination} from '../lib/events/event-command-navigation.ts'
+import {eventCommandDestination,eventCommandPath} from '../lib/events/event-command-navigation.ts'
+import {eventLifecycleDestination} from '../lib/events/event-lifecycle-navigation.ts'
 import {eventSteps} from '../lib/events/event-lifecycle-checklist.ts'
 import {pages,routePath,clientSource} from '../modern/tooling/main-source.mjs'
 
@@ -19,8 +20,12 @@ test('both event command routes render the same signed source and keep the origi
  assert.match(page,/const isAdmin=current\.isAdmin===true/)
  assert.match(page,/s\.rpc\('upt_event_command_snapshot',\{p_event:id\}\)/)
  assert.match(page,/if\(error\|\|!data\)redirect\(events\)/)
- assert.match(page,/{isAdmin&&!archived&&<section[\s\S]*?<form action=\{closeEvent\}/)
- assert.match(page,/from '@\/lib\/actions\/events'/)
+ assert.match(page,/{isAdmin&&!closed&&<CloseEventForm key=\{id\} eventId=\{id\} locale=\{locale\}/)
+ const form=read('components/events/close-event-form.tsx')
+ assert.match(form,/from '@\/lib\/actions\/events'/)
+ assert.match(form,/Post-event afsluiting/)
+ assert.match(form,/await closeEvent\(body\)/)
+ assert.match(form,/aria-describedby=\{descriptionId\}/)
  assert.match(page,/workspace=\{workspace\}/)
  assert.match(read('components/events/event-lifecycle-panel.tsx'),/upt_admin_event_lifecycle_set/)
  assert.ok(pages.includes(office),'native route catalogue must register the Office entry')
@@ -48,4 +53,21 @@ test('command center keeps event scope and does not send Office users to Admin',
  assert.equal(eventLifecycleDestination('administration','defaultTiles',eventId),'/portals/administration/sales?tab=register&scope=template')
  assert.equal(eventLifecycleDestination('administration','workplaces',eventId),'/portals/administration/modules/workplaces?event='+eventId)
  assert.equal(eventCommandDestination('administration','timesheets','a&event=other'),'/portals/administration/timesheets?event=a%26event%3Dother')
+})
+
+test('Admin checklist register links keep the available Admin surface and exact event scope',()=>{
+ assert.equal(eventLifecycleDestination('crew','defaultTiles',eventId),'/sales?tab=register&scope=template')
+ assert.equal(eventLifecycleDestination('crew','catalogueStock',eventId),'/sales?event='+eventId+'&tab=register')
+ const sales=read('app/(app)/sales/page.tsx')
+ assert.match(sales,/<SalesReport searchParams=\{searchParams\} view="admin"\/>/)
+ const shared=read('components/sales/sales-report.tsx')
+ assert.match(shared,/if\(!current.isAdmin\)redirect/)
+})
+
+test('all four artist checklist links preserve the exact event and Admin workspace',()=>{
+ for(const step of ['artistShortlist','artistAvailability','artistOffer','artistContract']){
+  assert.equal(eventLifecycleDestination('crew',step,eventId),'/events/'+eventId+'/command?artists=list')
+  assert.equal(eventLifecycleDestination('crew',step,'https://example.invalid'),null)
+  assert.equal(eventLifecycleDestination('administration',step,eventId),'/portals/administration/modules/contracts?event='+eventId)
+ }
 })

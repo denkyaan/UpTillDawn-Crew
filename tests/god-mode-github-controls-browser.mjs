@@ -1,0 +1,99 @@
+import assert from 'node:assert/strict'
+import {createServer} from 'node:http'
+import {build} from 'esbuild'
+import {chromium} from 'playwright'
+import {resolve} from 'node:path'
+
+const {outputFiles}=await build({
+ stdin:{sourcefile:'god-studio-browser-fixture.tsx',resolveDir:process.cwd(),loader:'tsx',contents:`
+  import {createRoot} from 'react-dom/client'
+  import {GodStudio} from './components/god-mode/god-studio'
+  createRoot(document.querySelector('main')).render(<GodStudio/>)
+ `},
+ define:{'process.env.NEXT_PUBLIC_SUPABASE_URL':'"http://127.0.0.1:54321"','process.env.NODE_ENV':'"development"'},
+ bundle:true,jsx:'automatic',write:false,outfile:'fixture.js',
+ plugins:[{name:'mock-unrelated-maker-panels',setup(builder){
+  const paths=/^(next\/dynamic|\.\/(god-mode-editor|god-visual-builder|god-automation-builder|god-data-editor|god-sql-editor|maker-overview|maker-logs|code-editor))$/
+  builder.onResolve({filter:paths},args=>({path:args.path,namespace:'unused-panel'}))
+  builder.onLoad({filter:/.*/,namespace:'unused-panel'},args=>({contents:args.path==='next/dynamic'?'export default ()=>()=>null':'export default function Placeholder(){return null}; export {Placeholder as GodModeEditor, Placeholder as GodVisualBuilder, Placeholder as GodAutomationBuilder, Placeholder as GodDataEditor, Placeholder as GodSqlEditor, Placeholder as MakerOverview, Placeholder as MakerLogs};',loader:'js'}))
+  builder.onResolve({filter:/^@\//},async args=>builder.resolve(resolve(process.cwd(),args.path.slice(2)),{kind:args.kind,resolveDir:process.cwd()}))
+ }}],
+})
+const bundle=outputFiles.find(file=>file.path.endsWith('.js')).contents
+let stored=false,managedMode="off",statusReads=0,sourceReads=0,disconnects=0
+const server=createServer((req,res)=>{
+ const url=new URL(req.url,'http://127.0.0.1')
+ if(url.pathname==='/fixture.js'){res.setHeader('content-type','text/javascript');return res.end(bundle)}
+ if(url.pathname.startsWith('/api/')){
+  const json=(value,code=200)=>{res.statusCode=code;res.setHeader('content-type','application/json');return res.end(JSON.stringify(value))}
+  if(url.pathname==='/api/god/source'){
+   if(url.searchParams.get('action')==='connection-status'){statusReads++;return json({credentialStored:stored,managedReadStatus:managedMode==='off'?'not-configured':managedMode==='invalid'?'invalid':'configured'})}
+   sourceReads++
+   if(managedMode==='on')return json({head:'a'.repeat(40),files:[],connected:false,credentialStored:false,managedReadConnected:true})
+   if(managedMode==='unavailable'||managedMode==='invalid')return json({error:'GitHub tijdelijk niet beschikbaar.'},503)
+   return json({error:'GitHub API-limiet bereikt.',code:'github_rate_limited',retryAfter:60},429)
+  }
+  if(url.pathname==='/api/god/sql')return json({connected:false})
+  if(url.pathname==='/api/god/error-reports')return json({reports:[]})
+  if(url.pathname==='/api/god/connection'){assert.equal(req.method,'DELETE');disconnects++;stored=false;return json({ok:true})}
+  return json({error:'unexpected fixture route'},404)
+ }
+ const locale=['nl','en','fr','de'].includes(url.searchParams.get('locale'))?url.searchParams.get('locale'):'nl'
+ res.setHeader('content-type','text/html');res.end('<!doctype html><html lang="'+locale+'"><meta name="viewport" content="width=device-width, initial-scale=1"><style>@media(max-width:639px){.hidden{display:none}}@media(min-width:640px){.sm\\:hidden{display:none}}</style><main></main><script>window.process={env:{}}</script><script src="/fixture.js"></script>')
+})
+await new Promise(r=>server.listen(0,'127.0.0.1',r))
+const words={nl:['Geavanceerd','Koppelingen'],en:['Advanced','Connections'],fr:['Avancé','Connexions'],de:['Erweitert','Verbindungen']}
+const managedWords={
+ nl:['De server leest GitHub','De beheerde verbinding is ingesteld'],
+ en:['The server reads GitHub','The managed connection is configured'],
+ fr:['Le serveur lit GitHub','La connexion gérée est configurée'],
+ de:['Der Server liest GitHub','Die verwaltete Verbindung ist eingerichtet'],
+}
+const statusWords={
+ nl:['GitHub-status opnieuw controleren','De GitHub-instelling op de server is onvolledig','GitHub kon tijdelijk niet worden gelezen.','GitHub beperkt de aanvragen.','Op deze server is geen beheerde GitHub-leestoegang ingesteld.'],
+ en:['Check GitHub status again','The server’s GitHub configuration is incomplete','GitHub reads are temporarily unavailable.','GitHub is limiting requests.','Managed GitHub reads are not configured on this server.'],
+ fr:['Revérifier le statut GitHub','La configuration GitHub du serveur est incomplète','La lecture de GitHub est temporairement indisponible.','GitHub limite les requêtes.','L’accès géré à GitHub n’est pas configuré sur ce serveur.'],
+ de:['GitHub-Status erneut prüfen','Die GitHub-Einrichtung des Servers ist unvollständig','GitHub kann vorübergehend nicht gelesen werden.','GitHub begrenzt die Anfragen.','Auf diesem Server ist kein verwalteter GitHub-Lesezugriff eingerichtet.'],
+}
+let browser
+try{
+ browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||undefined,args:['--no-sandbox']})
+ for(const [locale,[advanced,connections]] of Object.entries(words))for(const mobile of [false,true]){
+  const page=await browser.newPage({viewport:mobile?{width:390,height:844}:{width:1280,height:960},hasTouch:mobile,isMobile:mobile})
+  page.setDefaultTimeout(5000)
+  page.on('pageerror',error=>console.error('fixture page error:',error.message))
+  const tap=target=>mobile?target.tap():target.click()
+  for(const [initial,mode] of [[true,"off"],[false,"off"],[false,"on"],[false,"unavailable"],[false,"invalid"]]){
+   stored=initial;managedMode=mode
+   const before=[statusReads,sourceReads,disconnects]
+   await page.goto('http://127.0.0.1:'+server.address().port+'/?locale='+locale)
+   await tap(page.getByRole('button',{name:advanced,exact:true}))
+   // Both controls are intentionally rendered; choose the appropriate user entry.
+   if(mobile)await page.getByRole('combobox',{name:advanced,exact:true}).selectOption('connections')
+   else await tap(page.getByRole('button',{name:connections,exact:true}))
+   const unlink=page.getByRole('button',{name:/^(Ontkoppelen|Disconnect|Déconnecter|Trennen)$/,exact:true}).first()
+   await unlink.waitFor()
+   const [again,invalid,unavailable,limited,absent]=statusWords[locale]
+   if(mode==="off"){
+    await page.getByText(absent,{exact:true}).waitFor()
+    await page.getByText(limited,{exact:false}).waitFor()
+   }else if(mode==="invalid"){
+    await page.getByText(invalid,{exact:false}).waitFor()
+   }else{
+    await page.getByText(managedWords[locale][mode==="on"?0:1],{exact:false}).waitFor()
+   }
+   if(mode==="unavailable"||mode==="invalid")await page.getByText(unavailable,{exact:true}).waitFor()
+   if(mode==="invalid"){
+    managedMode='on'
+    await tap(page.getByRole('button',{name:again,exact:true}))
+    await page.getByText(managedWords[locale][0],{exact:false}).waitFor()
+    assert.equal(await page.getByText(unavailable,{exact:true}).count(),0)
+   }
+   if(initial){await tap(unlink);await page.waitForFunction(()=>[...document.querySelectorAll('button')].find(x=>x.textContent==='Ontkoppelen')?.disabled)}
+   else assert.equal(await unlink.isDisabled(),true)
+   assert.deepEqual([statusReads,sourceReads,disconnects],[before[0]+1+Number(mode==='invalid'),before[1]+1+Number(mode==='invalid'),before[2]+Number(initial)],'no repeated provider load')
+  }
+  await page.close()
+  console.log('PASS God Mode GitHub managed read, unavailable, stored, missing and disconnect',locale,mobile?'mobile':'desktop')
+ }
+}finally{await browser?.close();await new Promise(r=>server.close(r))}

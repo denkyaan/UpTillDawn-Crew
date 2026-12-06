@@ -1,0 +1,394 @@
+import assert from 'node:assert/strict'
+import {readFile} from 'node:fs/promises'
+import {pathToFileURL} from 'node:url'
+
+const {PGlite}=await import(process.argv[2]?pathToFileURL(process.argv[2]).href:'@electric-sql/pglite')
+const db=new PGlite()
+const uuid=n=>`f0400000-0000-4000-8000-${String(n).padStart(12,'0')}`
+const [staff,manager,another,event,ownTokens,ownBar,ownMerch,origShift,barShift,merchShift,session,otherEvent,otherDesk,preEvent,preDesk]=Array.from({length:15},(_,i)=>uuid(i+1))
+const assignedAdmin=uuid(60)
+const q=db.query.bind(db)
+const single=async(sql,args)=>(await q(sql,args)).rows[0]?.value
+const localActor=id=>q("select set_config('qa.uid',$1,false)",[id??''])
+const guard=(station='tokens',desk=ownTokens,targetEvent=event,nextSession=session)=>
+ single('select upt_private.own_register_lock_operator($1,$2,$3,$4) value',[station,targetEvent,desk,nextSession])
+const lookup=(station='tokens',desk=ownTokens,nextSession=session,request=uuid(29))=>
+ single('select upt_private.own_register_receipt_for_operator($1,$2,$3,$4,$5) value',[station,event,desk,nextSession,request])
+const migration=name=>readFile(new URL('../supabase/migrations/'+name+'.sql',import.meta.url),'utf8')
+const extract=(source,pattern)=>{
+ const result=pattern.exec(source)?.[0]
+ assert.ok(result,'canonical prior SQL missing')
+ return result
+}
+try{
+ await db.exec(`
+ create role anon; create role authenticated; create role service_role;
+ create schema auth; create schema upt_private; create schema supabase_migrations;
+ create table supabase_migrations.schema_migrations(version text primary key,name text);
+ create function auth.uid() returns uuid language sql stable as $f$select nullif(current_setting('qa.uid',true),'')::uuid$f$;
+ create function upt_private.is_app_owner(uuid) returns boolean language sql stable as $f$select false$f$;
+ create table public.profiles (id uuid primary key,approved boolean,account_blocked boolean);
+ create function public.upt_can_manage_administration() returns boolean language sql stable as $f$select auth.uid() in ('${manager}','${assignedAdmin}')$f$;
+ create function public.upt_is_admin() returns boolean language sql stable as $f$select auth.uid()='${manager}'$f$;
+ create table public.events(id uuid primary key,status text,start_at timestamptz,end_at timestamptz);
+ create table public.workplaces(id uuid primary key,event_id uuid,is_active boolean,name text);
+ create table public.shifts(id uuid primary key,user_id uuid,event_id uuid,workplace_id uuid,status text,response_status text,
+  shift_kind text,scheduled_start timestamptz,scheduled_end timestamptz);
+ create table public.event_members(event_id uuid,user_id uuid);
+ create table public.work_sessions(id uuid primary key,user_id uuid,event_id uuid,shift_id uuid,status text,started_at timestamptz,ended_at timestamptz);
+ create table public.workplace_transitions(id uuid primary key default gen_random_uuid(),work_session_id uuid,user_id uuid,
+  from_workplace_id uuid,to_workplace_id uuid,transitioned_at timestamptz,confirmed_at timestamptz);
+ create table public.upt_audit_logs(actor_id uuid,action text,entity_type text,entity_id uuid,metadata jsonb);
+ create table public.inventory_items(id uuid primary key,event_id uuid,workplace_id uuid,is_active boolean,catalog_item_id uuid,name text,available_quantity integer,total_quantity integer,updated_at timestamptz not null default now());
+ create table public.inventory_movements(id uuid primary key default gen_random_uuid(),item_id uuid not null,event_id uuid not null,
+  workplace_id uuid not null,actor_id uuid not null,movement_type text not null check(movement_type='sold'),
+  quantity integer not null check(quantity>0),notes text);
+ grant usage on schema auth,upt_private to authenticated,anon,service_role;
+ alter default privileges in schema upt_private grant select,insert,update,delete on tables to service_role;
+ alter default privileges in schema upt_private grant execute on functions to service_role;
+ insert into profiles values ('${staff}',true,false),('${another}',true,false),('${manager}',true,false),('${assignedAdmin}',true,false);
+ insert into events values ('${event}','live',now()-interval '1 hour',now()+interval '1 hour'),
+ ('${otherEvent}','live',now()-interval '1 hour',now()+interval '1 hour'),
+ ('${preEvent}','draft',now()+interval '1 day',now()+interval '2 days');
+ insert into workplaces values ('${ownTokens}','${event}',true,'01'),('${ownBar}','${event}',true,'02'),
+ ('${ownMerch}','${event}',true,'03'),('${otherDesk}','${otherEvent}',true,'04'),('${preDesk}','${preEvent}',true,'05');
+ insert into shifts values
+ ('${origShift}','${staff}','${event}','${ownTokens}','active','accepted','event',now()-interval '1 hour',now()+interval '1 hour'),
+ ('${barShift}','${staff}','${event}','${ownBar}','scheduled','accepted','event',now()-interval '1 hour',now()+interval '1 hour'),
+ ('${merchShift}','${staff}','${event}','${ownMerch}','confirmed','accepted','event',now()-interval '1 hour',now()+interval '1 hour');
+ insert into work_sessions values ('${session}','${staff}','${event}','${origShift}','active',now()-interval '10 minutes',null);
+ `)
+ await db.exec(await migration('20261118095730_deny_blocked_in_central_approval_guard'))
+ await db.exec(extract(await migration('20260927091501_canonical_live_workplace_status'),
+  /create or replace function upt_private\.current_session_workplace[\s\S]+?from public,anon,authenticated;/))
+ await db.exec(extract(await migration('20260922210724_uptilldawn_operational_security'),
+  /CREATE OR REPLACE FUNCTION public\.upt_confirm_workplace_transition[\s\S]+?\$function\$\s*;/))
+ for(const name of ['20261204194000_admin_register_catalog','20261204214500_admin_paper_token_tariffs',
+  '20261205185000_dormant_own_register_receipts','20261205192000_private_own_register_settlement',
+  '20261205195500_private_own_register_report','20261205232000_admin_own_register_report_read',
+  '20261206000600_private_own_register_correction_evidence'])await db.exec(await migration(name))
+ const preflight=await readFile(new URL('./production-preflight-readonly.sql',import.meta.url),'utf8')
+ const proof=extract(preflight,/SELECT 'own_register_receipt_foundation_is_private'[\s\S]+?(?=\s+UNION ALL)/)
+ const measure=()=>single(`with installed_release_migrations as (select version from supabase_migrations.schema_migrations),
+ checks(name,required,value) as (${proof}) select value from checks`)
+ assert.equal(await measure(),false,'release requires an actual migration record')
+ await q("insert into supabase_migrations.schema_migrations values ('20261205185000','dormant_own_register_receipts')")
+ assert.equal(await measure(),true)
+ await db.exec('grant select on upt_private.own_register_receipts to service_role')
+ assert.equal(await measure(),false,'preflight detects accidental service role grants')
+ await db.exec('revoke select on upt_private.own_register_receipts from service_role')
+ await db.exec('create role fixture_register_writer; grant fixture_register_writer to authenticated; grant insert on upt_private.own_register_receipts to fixture_register_writer')
+ assert.equal(await measure(),false,'preflight also detects a write-only inherited grant')
+ await db.exec('revoke fixture_register_writer from authenticated; drop owned by fixture_register_writer; drop role fixture_register_writer')
+
+ await db.exec('grant execute on function upt_private.own_register_receipt_for_operator(text,uuid,uuid,uuid,uuid) to authenticated')
+ assert.equal(await measure(),false,'preflight detects accidentally exposed recovery helper')
+ await db.exec('revoke execute on function upt_private.own_register_receipt_for_operator(text,uuid,uuid,uuid,uuid) from authenticated')
+ assert.equal(await measure(),true)
+ assert.equal(await single('select count(*)::int value from upt_private.own_register_receipts'),0)
+ for(const role of ['authenticated','anon','service_role']){
+  await db.exec('set role '+role)
+  await assert.rejects(guard(),{code:'42501'})
+  await assert.rejects(lookup(),{code:'42501'})
+  await assert.rejects(q('select id from upt_private.own_register_receipts'),{code:'42501'})
+  await db.exec('reset role')
+ }
+ await localActor(manager)
+ await assert.rejects(q("select public.upt_own_register_configure($1,$2,'own','bar',true)",[preEvent,preDesk]),{message:'own_register_checkout_not_available'})
+ await assert.rejects(guard(),{code:'42501'})
+ await localActor(staff)
+ await assert.rejects(guard(),{code:'42501'})
+ await q("insert into upt_private.paper_register_events(event_id,mode) values ($1,'own'),($2,'eventpay')",[event,otherEvent])
+ await q('insert into upt_private.paper_token_tariffs values ($1,200,5,true,1000,ARRAY[200,500,1000],1,$2,now())',[event,manager])
+ await q('insert into upt_private.own_register_token_desks(event_id,workplace_id) values ($1,$2),($3,$4)',[event,ownTokens,otherEvent,otherDesk])
+ await q('insert into upt_private.paper_register_bars values ($1,$2,false)',[event,ownBar])
+ await q('insert into upt_private.own_register_merch_desks values ($1,$2,false)',[event,ownMerch])
+ await assert.rejects(guard(),{code:'42501'})
+ // Enable only synthetic rows by trusted fixture owner, not through an app role.
+ await db.exec('update upt_private.own_register_token_desks set enabled=true;update upt_private.paper_register_bars set enabled=true;update upt_private.own_register_merch_desks set enabled=true')
+ assert.equal(await guard(),staff)
+ await assert.rejects(guard('tokens',otherDesk,otherEvent),{code:'42501'})
+ await assert.rejects(guard('bar',ownBar),{code:'42501'})
+ await q('insert into upt_private.paper_register_bars values ($1,$2,false)',[event,ownTokens])
+ await assert.rejects(guard(),{code:'42501'})
+ await q('delete from upt_private.paper_register_bars where workplace_id=$1',[ownTokens])
+ await q("insert into public.work_sessions values ($1,$2,$3,$4,'active',now(),null)",[uuid(28),staff,event,origShift])
+ await assert.rejects(guard(),{code:'42501'})
+ await q('delete from public.work_sessions where id=$1',[uuid(28)])
+
+ const seed=(station,desk,request,owed,cash,issued,used)=>single(`insert into upt_private.own_register_receipts
+  (event_id,workplace_id,work_session_id,operator_id,station,request_id,original_cents,cash_cents,issued_vouchers,redeemed_half_units,operation_lines)
+  values($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,'[{"quantity":1}]') returning id value`,
+  [event,desk,session,staff,station,request,owed,cash,issued,used])
+ const request=uuid(29)
+ await seed('tokens',ownTokens,request,1000,1000,5,0)
+ await assert.rejects(seed('tokens',ownTokens,request,1000,1000,5,0),{code:'23505'})
+ await assert.rejects(seed('bar',ownBar,request,100,100,0,9),{code:'23514'})
+ const barReceipt=await seed('bar',ownBar,request,0,0,0,9)
+ await assert.rejects(seed('merch',ownMerch,request,1238,1238,0,0),{code:'23514'})
+ await assert.rejects(seed('merch',ownMerch,request,4,0,0,0),{code:'23514'})
+ const merchReceipt=await seed('merch',ownMerch,request,1238,1240,0,0)
+ await q('select public.upt_confirm_workplace_transition($1,$2)',[session,ownBar])
+ await assert.rejects(guard(),{code:'42501'})
+ assert.equal(await guard('bar',ownBar),staff)
+ await q("update public.shifts set response_status='declined' where id=$1",[barShift])
+ await assert.rejects(guard('bar',ownBar),{code:'42501'})
+ await q('update public.workplaces set is_active=false where id=$1',[ownMerch])
+ await q('select public.upt_confirm_workplace_transition($1,$2)',[session,ownMerch])
+ await assert.rejects(guard('merch',ownMerch),{code:'42501'})
+ await q('update public.workplaces set is_active=true where id=$1',[ownMerch])
+ assert.equal(await guard('merch',ownMerch),staff)
+ const saved=await lookup('merch',ownMerch)
+ assert.equal(saved.receiptId,merchReceipt)
+ assert.equal(saved.originalCents,1238)
+ assert.equal(saved.cashCents,1240)
+ assert.equal((await lookup('bar',ownBar)).receiptId,barReceipt)
+ assert.equal(await lookup('bar',ownBar,uuid(100)),null)
+ await q("update public.work_sessions set ended_at=now(),status='completed' where id=$1",[session])
+ await assert.rejects(guard('merch',ownMerch),{code:'42501'})
+ assert.deepEqual(await lookup('merch',ownMerch),saved,'read after end of original shift, no new booking')
+ await localActor(manager)
+ assert.equal(await lookup('merch',ownMerch),null)
+ await localActor(another)
+ assert.equal(await lookup('merch',ownMerch),null)
+ await localActor(staff)
+ await q('update public.profiles set account_blocked=true where id=$1',[staff])
+ assert.equal(await lookup('merch',ownMerch),null)
+ assert.equal(await single("select count(*)::int value from pg_proc where pronamespace='public'::regnamespace and proname in ('upt_own_register_lock_operator','upt_own_register_receipt_for_operator','upt_paper_bar_checkout')"),0)
+ assert.equal(await single('select count(*)::int value from public.inventory_items'),0)
+ console.log('Private dormant register storage: exact signed workplace transfers, no app grants, cash/bonnetjes constraints, receipts survive shift end, release preflight rejects exposure.')
+ // Test all three actual candidate-only writer paths using synthetic rows.
+ const lines=x=>JSON.stringify(x)
+ const book=(station,desk,request,received,tiles,revision=null,halves=null)=>single(
+  'select upt_private.settle_own_register_checkout($1,$2,$3,$4,$5,$6,$7::jsonb,$8,$9) value',
+  [station,event,desk,session,request,received,lines(tiles),revision,halves])
+ const verify=assert.rejects
+ const writerPreflight=extract(preflight,/SELECT 'own_register_settlement_remains_private'[\s\S]+?(?=\s+UNION ALL)/)
+ const writerMeasure=()=>single(`with installed_release_migrations as (select version from supabase_migrations.schema_migrations),
+ checks(name,required,value) as (${writerPreflight}) select value from checks`)
+ assert.equal(await writerMeasure(),false)
+ await q("insert into supabase_migrations.schema_migrations values ('20261205192000','private_own_register_settlement')")
+ assert.equal(await writerMeasure(),true)
+ for(const role of ['authenticated','anon','service_role']){
+  await db.exec('set role '+role)
+  await verify(book('tokens',ownTokens,uuid(50),1000,[{amountCents:1000,quantity:1}],1),{code:'42501'})
+  await db.exec('reset role')
+ }
+ await q("update public.profiles set account_blocked=false where id=$1",[staff])
+ await q("update public.work_sessions set ended_at=null,status='active' where id=$1",[session])
+ await q("update public.shifts set response_status='accepted' where id=$1",[barShift])
+ await q('delete from upt_private.own_register_receipts where event_id=$1',[event])
+ // A fixture owner can prepare compatible stock/cash, never through an app account.
+ const cola=uuid(41),shirt=uuid(42),hat=uuid(43),colaTile=uuid(44),shirtTile=uuid(45),hatTile=uuid(46),foreignTile=uuid(47)
+ await q('insert into public.inventory_items(id,event_id,workplace_id,is_active,name,available_quantity,total_quantity) values ($1,$2,$3,true,$4,3,3),($5,$2,$6,true,$7,2,2),($8,$2,$6,true,$9,1,1)',
+  [cola,event,ownBar,'Cola',shirt,ownMerch,'Shirt',hat,'Hat'])
+ await q("insert into upt_private.paper_register_bar_tiles(id,event_id,workplace_id,inventory_item_id,menu,label,voucher_price) values ($1,$2,$3,$4,'softs','Cola',2)",[colaTile,event,ownBar,cola])
+ await q("insert into upt_private.own_register_merch_tiles(id,event_id,workplace_id,inventory_item_id,menu,label,price_cents) values ($1,$2,$3,$4,'t-shirts','Shirt',1238),($5,$2,$3,$6,'accessories','Hat',997)",[shirtTile,event,ownMerch,shirt,hatTile,hat])
+ await q('select public.upt_confirm_workplace_transition($1,$2)',[session,ownTokens])
+ const token=[{amountCents:500,quantity:2}],refId=uuid(50)
+ await verify(book('tokens',ownTokens,refId,1000,token,2),{code:'40001',message:'own_register_tariff_changed'})
+ await verify(book('tokens',ownTokens,refId,1200,[{amountCents:300,quantity:4}],1),{code:'22023',message:'own_register_unknown_amount'})
+ assert.equal(await single('select paper_issued value from upt_private.paper_register_events where event_id=$1',[event]),0)
+ const issued=await book('tokens',ownTokens,refId,1000,token,1)
+ assert.equal(issued.issuedVouchers,5)
+ assert.equal(issued.tariffRevision,1);assert.equal(issued.vouchersPerStrip,5)
+ assert.equal(issued.strips,1);assert.equal(issued.looseVouchers,0)
+ assert.equal(issued.cashCents,1000)
+ assert.deepEqual(await book('tokens',ownTokens,refId,1000,token,1),issued)
+ await verify(book('tokens',ownTokens,refId,1000,[{amountCents:1000,quantity:1}],1),{code:'22023',message:'own_register_conflicting_request'})
+ assert.equal(await single('select paper_issued value from upt_private.paper_register_events where event_id=$1',[event]),5)
+ await q('select public.upt_confirm_workplace_transition($1,$2)',[session,ownBar])
+ const bar=[{tileId:colaTile,quantity:2}]
+ await verify(book('tokens',ownTokens,uuid(51),1000,token,1),{code:'42501'})
+ await verify(book('bar',ownBar,refId,7,bar,null,1),{code:'22023',message:'own_register_tender_mismatch'})
+ assert.equal(await single('select available_quantity value from public.inventory_items where id=$1',[cola]),3)
+ assert.equal(await single('select count(*)::int value from public.inventory_movements'),0)
+ const drank=await book('bar',ownBar,refId,8,bar,null,2)
+ assert.equal(drank.redeemedHalfUnits,8)
+ assert.equal(drank.cashCents,0)
+ assert.deepEqual(await book('bar',ownBar,refId,8,bar,null,2),drank)
+ assert.equal((await lookup('bar',ownBar,session,refId)).receiptId,drank.receiptId)
+ await verify(book('bar',ownBar,uuid(51),4,[{tileId:colaTile,quantity:1}],null,0),{code:'22023',message:'own_register_vouchers_unavailable'})
+ await q('select public.upt_confirm_workplace_transition($1,$2)',[session,ownMerch])
+ const sold=[{tileId:shirtTile,quantity:1},{tileId:hatTile,quantity:1}]
+ const bounds=()=>single('select jsonb_agg(available_quantity order by id) value from public.inventory_items')
+ assert.deepEqual(await bounds(),[1,2,1])
+ await verify(book('merch',ownMerch,refId,2235,[sold[0],{tileId:foreignTile,quantity:1}]),{code:'22023',message:'own_register_unknown_product'})
+ await verify(book('merch',ownMerch,refId,2000,sold),{code:'22023',message:'own_register_tender_mismatch'})
+ assert.deepEqual(await bounds(),[1,2,1],'rejected late totals roll back ALL inventory movement')
+ const soldReceipt=await book('merch',ownMerch,refId,2235,sold)
+ assert.equal(soldReceipt.originalCents,2235)
+ assert.deepEqual(await book('merch',ownMerch,refId,2235,[...sold].reverse()),soldReceipt)
+ assert.deepEqual(await bounds(),[1,1,0])
+ await verify(book('merch',ownMerch,uuid(51),1240,[{tileId:hatTile,quantity:1}]),{code:'22023',message:'own_register_stock_unavailable'})
+ const rounded=await book('merch',ownMerch,uuid(52),1240,[{tileId:shirtTile,quantity:1}])
+ assert.equal(rounded.originalCents,1238);assert.equal(rounded.cashCents,1240)
+ assert.deepEqual(await single('select operation_lines value from upt_private.own_register_receipts where id=$1',[rounded.receiptId]),
+  [{tileId:shirtTile,label:'Shirt',quantity:1,unitCents:1238}])
+ assert.equal(await single('select count(*)::int value from public.inventory_movements where notes=$1',['Eigen kassa · '+rounded.receiptId]),1)
+ assert.deepEqual(rounded.lines,[{tileId:shirtTile,label:'Shirt',quantity:1,unitCents:1238}])
+ await q("update upt_private.own_register_merch_tiles set label='Nieuwe naam',price_cents=1455 where id=$1",[shirtTile])
+ assert.deepEqual(await lookup('merch',ownMerch,session,uuid(52)),rounded)
+
+
+ assert.equal(await single('select count(*)::int value from public.inventory_movements'),4)
+ await verify(book('merch',ownMerch,uuid(52),1240,[{tileId:shirtTile,quantity:2}]),{code:'22023',message:'own_register_conflicting_request'})
+ const report=await single(`select jsonb_build_object('orders',count(*),'cash',sum(cash_cents),'whole',sum(issued_vouchers),
+  'halfSpent',sum(redeemed_half_units)) value from upt_private.own_register_receipts where event_id=$1`,[event])
+ assert.deepEqual(report,{orders:4,cash:4475,whole:5,halfSpent:8})
+ const rollup=(scope,target=event,desk=null,sid=null)=>single(
+  'select upt_private.own_register_report($1,$2,$3,$4) value',[scope,target,desk,sid])
+ const reportPreflight=extract(preflight,/SELECT 'own_register_report_remains_private'[\s\S]+?(?=\s+UNION ALL)/)
+ const reportMeasure=()=>single(`with installed_release_migrations as (select version from supabase_migrations.schema_migrations),
+ checks(name,required,value) as (${reportPreflight}) select value from checks`)
+ assert.equal(await reportMeasure(),false)
+ await q("insert into supabase_migrations.schema_migrations values ('20261205195500','private_own_register_report')")
+ assert.equal(await reportMeasure(),true)
+ await db.exec('grant execute on function upt_private.own_register_report(text,uuid,uuid,uuid) to service_role')
+ assert.equal(await reportMeasure(),false)
+ await db.exec('revoke execute on function upt_private.own_register_report(text,uuid,uuid,uuid) from service_role')
+ assert.equal(await reportMeasure(),true)
+ for(const role of ['authenticated','anon','service_role']){
+  await db.exec('set role '+role)
+  await verify(rollup('shift',event,ownMerch,session),{code:'42501'})
+  await db.exec('reset role')
+ }
+ await verify(rollup('event'),{code:'42501'})
+ await verify(rollup('workplace',event,ownMerch),{code:'42501'})
+ await verify(rollup('shift',event,ownBar,session),{code:'42501'})
+ await verify(rollup('shift',event,ownMerch,uuid(61)),{code:'42501'})
+ await db.exec('begin read only')
+ const shiftReport=await rollup('shift',event,ownMerch,session)
+ await db.exec('commit')
+ assert.equal(shiftReport.receiptCount,2)
+ assert.equal(shiftReport.bookedCashCents,3475)
+ assert.equal(shiftReport.outstandingHalfUnits,null)
+ assert.equal(shiftReport.stations.tokens.receiptCount,0)
+ await localActor(assignedAdmin)
+ await verify(rollup('event'),{code:'42501'})
+ await q('insert into public.event_members values ($1,$2)',[event,assignedAdmin])
+ assert.equal((await rollup('event')).receiptCount,4)
+ await verify(rollup('event',otherEvent),{code:'42501'})
+ await localActor(manager)
+ const totals=await rollup('event')
+ assert.equal(totals.receiptCount,4)
+ assert.equal(totals.originalCashSalesCents,4473)
+ assert.equal(totals.bookedCashCents,4475)
+ assert.equal(totals.cashRoundingDeltaCents,2)
+ assert.equal(totals.issuedHalfUnits,10)
+ assert.equal(totals.redeemedHalfUnits,8)
+ assert.equal(totals.outstandingHalfUnits,2)
+ assert.equal(totals.stations.bar.bookedCashCents,0)
+ assert.equal(totals.stations.tokens.bookedCashCents,1000)
+ assert.equal(totals.stations.merch.bookedCashCents,3475)
+ const barReport=await rollup('workplace',event,ownBar)
+ assert.equal(barReport.receiptCount,1)
+ assert.equal(barReport.bookedCashCents,0)
+ assert.equal(barReport.redeemedHalfUnits,8)
+ assert.equal(barReport.outstandingHalfUnits,null,'a bar sub-total cannot imply net event vouchers')
+ await verify(rollup('workplace',event,otherDesk),{code:'42501'})
+ await verify(rollup('workplace'),{code:'42501'})
+ await verify(rollup('event',event,ownMerch),{code:'42501'})
+ await verify(rollup('event',otherEvent),{code:'42501'})
+ await verify(rollup(null),{code:'42501'})
+ await localActor(null)
+ await verify(rollup('event'),{code:'42501'})
+ await localActor(staff)
+ await q("update public.profiles set account_blocked=true where id=$1",[staff])
+ await verify(rollup('shift',event,ownMerch,session),{code:'42501'})
+ await q("update public.profiles set account_blocked=false where id=$1",[staff])
+ await q("update public.work_sessions set status='completed',ended_at=now() where id=$1",[session])
+ await verify(rollup('shift',event,ownMerch,session),{code:'42501'})
+ await q("insert into public.work_sessions values ($1,$2,$3,$4,'active',now(),null)",[uuid(61),staff,event,merchShift])
+ assert.equal((await rollup('shift',event,ownMerch,uuid(61))).receiptCount,0)
+ assert.equal((await rollup('shift',event,ownMerch,uuid(61))).bookedCashCents,0)
+ await verify(rollup('shift',event,ownMerch,session),{code:'42501'})
+ await localActor(manager)
+ assert.deepEqual(await rollup('event'),totals,'new shifts never reset historical event totals')
+ const adminAdapter=(evt=event,desk=null)=>single('select public.upt_own_register_admin_report($1,$2) value',[evt,desk])
+ const adminProof=extract(preflight,/SELECT 'own_register_admin_report_is_signed_read_only'[\s\S]+?(?=\s+UNION ALL)/)
+ const measureAdapter=()=>single(`with installed_release_migrations as (select version from supabase_migrations.schema_migrations),
+ checks(name,required,value) as (${adminProof}) select value from checks`)
+ assert.equal(await measureAdapter(),false)
+ await q("insert into supabase_migrations.schema_migrations values ('20261205232000','admin_own_register_report_read')")
+ assert.equal(await measureAdapter(),true)
+ for(const role of ['anon','service_role']){
+  await db.exec('set role '+role)
+  await verify(adminAdapter(),{code:'42501'})
+  await db.exec('reset role')
+ }
+ await localActor(assignedAdmin)
+ await db.exec('set role authenticated')
+ assert.deepEqual(await adminAdapter(),{status:'confirmed',report:totals})
+ assert.deepEqual(await adminAdapter(event,ownBar),{status:'confirmed',report:barReport})
+ await verify(adminAdapter(event,otherDesk),{code:'42501'})
+ await verify(adminAdapter(otherEvent),{code:'42501'})
+ await localActor(staff)
+ await verify(adminAdapter(),{code:'42501'})
+ await localActor(manager)
+ assert.deepEqual(await adminAdapter(otherEvent),{status:'not_active'})
+ await db.exec('begin read only')
+ assert.deepEqual(await adminAdapter(),{status:'confirmed',report:totals})
+ await db.exec('commit;reset role')
+ const review=(receipt=rounded.receiptId,desk=ownMerch,evt=event)=>single(
+  'select upt_private.own_register_correction_review($1,$2,$3) value',[evt,desk,receipt])
+ const flag=(request=uuid(81),reason='wrong_items',receipt=rounded.receiptId,desk=ownMerch,evt=event)=>single(
+  'select upt_private.own_register_request_correction($1,$2,$3,$4,$5) value',[evt,desk,receipt,request,reason])
+ const correctionProof=extract(preflight,/SELECT 'own_register_correction_evidence_is_private'[\s\S]+?(?=\s+UNION ALL)/)
+ const measureCorrection=()=>single(`with installed_release_migrations as (select version from supabase_migrations.schema_migrations),
+ checks(name,required,value) as (${correctionProof}) select value from checks`)
+ assert.equal(await measureCorrection(),false)
+ await q("insert into supabase_migrations.schema_migrations values ('20261206000600','private_own_register_correction_evidence')")
+ assert.equal(await measureCorrection(),true)
+ await db.exec('grant execute on function upt_private.own_register_correction_review(uuid,uuid,uuid) to authenticated')
+ assert.equal(await measureCorrection(),false)
+ await db.exec('revoke execute on function upt_private.own_register_correction_review(uuid,uuid,uuid) from authenticated')
+ assert.equal(await measureCorrection(),true)
+ for(const role of ['anon','authenticated','service_role']){
+  await db.exec('set role '+role)
+  await verify(flag(),{code:'42501'})
+  await verify(review(),{code:'42501'})
+  await verify(q('select id from upt_private.own_register_correction_evidence'),{code:'42501'})
+  await db.exec('reset role')
+ }
+ await localActor(staff)
+ await verify(flag(),{code:'42501'})
+ await verify(review(),{code:'42501'})
+ await localActor(assignedAdmin)
+ await verify(flag(uuid(81),'wrong_items',rounded.receiptId,otherDesk),{code:'42501'})
+ await verify(flag(uuid(81),'wrong_items',rounded.receiptId,ownMerch,otherEvent),{code:'42501'})
+ await verify(flag(uuid(81),'money_refunded'),{code:'22023'})
+ assert.equal(await review(),null)
+ const invBefore=await bounds()
+ const history=()=>single('select jsonb_agg(to_jsonb(o) order by o.id) value from upt_private.own_register_receipts o')
+ const historyBefore=await history()
+ const caseRecord=await flag()
+ assert.equal(caseRecord.receiptId,rounded.receiptId)
+ assert.equal(caseRecord.status,'awaiting-manual-review')
+ assert.deepEqual(await review(),caseRecord)
+ assert.deepEqual(await flag(),caseRecord)
+ assert.equal(Object.hasOwn(caseRecord,'requestedBy'),false)
+ assert.equal(await review(rounded.receiptId,ownBar),null)
+ await verify(flag(uuid(82)),{code:'23505'})
+ await verify(flag(uuid(81),'wrong_tender'),{code:'23505'})
+ await verify(flag(uuid(81),'wrong_items',soldReceipt.receiptId),{code:'23505'})
+ await localActor(manager)
+ await verify(flag(),{code:'23505'})
+ await q("update public.profiles set account_blocked=true where id=$1",[manager])
+ await verify(flag(),{code:'42501'})
+ await verify(review(),{code:'42501'})
+ await q("update public.profiles set account_blocked=false where id=$1",[manager])
+ assert.deepEqual(await history(),historyBefore)
+ assert.deepEqual(await bounds(),invBefore)
+ assert.deepEqual(await rollup('event'),totals)
+ assert.equal(await single('select count(*)::int value from public.inventory_movements'),4)
+ assert.equal(await single('select count(*)::int value from upt_private.own_register_correction_evidence'),1)
+ await localActor(staff)
+ console.log('Private register correction evidence: exact receipt and signed role, immutable single case, no cash, vouchers or stock changed.')
+ console.log('Signed own-register report adapter: administrator and scoped Office only; inactive, confirmed and denied responses differ.')
+ console.log('Private dormant register reporting: exact event/workplace/current shift, booked cash separate from vouchers, read-only snapshot, no new grants.')
+ assert.deepEqual(await lookup('merch',ownMerch,session,uuid(52)),rounded)
+ await verify(book('merch',ownMerch,uuid(52),1240,[{tileId:shirtTile,quantity:1}]),{code:'42501'})
+ console.log('Private dormant register settlement: all three stations use stored prices, atomic stock and receipt, strict cash rounding, and recoverable original shift without replay.')
+
+}finally{await db.close()}

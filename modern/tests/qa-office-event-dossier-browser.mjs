@@ -1,0 +1,244 @@
+import assert from 'node:assert/strict'
+import {createServer} from 'node:http'
+import {readFile} from 'node:fs/promises'
+import {join,resolve} from 'node:path'
+import {chromium} from 'playwright'
+import {decode} from '../../lib/migration/wire.ts'
+
+const port=55413, origin='http://127.0.0.1:'+port, database='http://127.0.0.1:54321'
+assert.equal(process.env.BOT_SUPABASE_URL,database,'DISPOSABLE_CI_DATABASE_REQUIRED')
+const root=resolve(process.env.QA_OFFICE_STATIC_ROOT||new URL('../dist',import.meta.url).pathname)
+
+const actorId='8bf9ce34-a2c7-4a1f-bfff-76b309e31be4', eventId='77aa86bc-306a-4f69-be21-2fcff741642d'
+const actor={id:actorId,email:'office@example.invalid',aud:'authenticated',role:'authenticated',app_metadata:{},user_metadata:{},identities:[],created_at:'2026-01-01T00:00:00Z'}
+const profile={id:actorId,role:'admin',effective_role:'admin',approved:true,account_blocked:false,is_owner:false,full_name:'Fictieve medewerker',email:actor.email,verified_email:actor.email}
+const encode=o=>Buffer.from(JSON.stringify(o)).toString('base64url')
+const expires_at=Math.floor(Date.now()/1000)+3600
+const session={access_token:encode({alg:'HS256'})+'.'+encode({sub:actorId,exp:expires_at,role:'authenticated',aal:'aal1'})+'.fixture',token_type:'bearer',refresh_token:'fixture-refresh',expires_at,expires_in:3600,user:actor}
+const server=createServer(async(req,res)=>{
+ const {pathname}=new URL(req.url,origin)
+ const asset=pathname.startsWith('/assets/')||pathname.includes('.')?pathname:'/index.html'
+ const types={js:'application/javascript',css:'text/css',html:'text/html',json:'application/json'}
+ try{res.setHeader('content-type',types[asset.split('.').at(-1)]||'application/octet-stream');res.end(await readFile(join(root,asset)))}
+ catch{res.statusCode=404;res.end()}
+})
+await new Promise(r=>server.listen(port,'127.0.0.1',r))
+let browser
+try{
+ browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||undefined,args:['--no-sandbox']})
+ const record={id:eventId,name:'Fictief evenement',status:'closed',startAt:'2025-01-01T10:00:00Z',endAt:'2025-01-01T12:00:00Z',ended:true,registrationDeadline:null,maxJoiners:null}
+ const snapshot={event:record,staffing:{workplaces:0,responsibles:0,targetStaff:0,scheduledCrew:0,confirmedMembers:0,waitlist:0},briefing:{required:0,acknowledged:0},checklists:{openingTotal:0,openingCompleted:0,closingTotal:0,closingCompleted:0},inventory:{items:0,lowStock:0,missing:0,damaged:0,assets:0,consumables:0},operations:{openIncidents:0,activeSessions:0,guestlistEntries:0,guestSpots:0,guestCheckedIn:0},sales:{netCents:0,merchCents:0,tokenCents:0},readiness:{responsiblesReady:false,staffingReady:false,briefingReady:false,openingReady:false,inventoryReady:false,noOpenIncidents:true}}
+ const labels={
+  nl:['Administratie tijdelijk niet beschikbaar','Opnieuw proberen','Post-event rapport','Niet beschikbaar'],
+  fr:['Administration temporairement indisponible','Réessayer','Rapport après événement','Indisponible'],
+  en:['Administration temporarily unavailable','Try again','Post-event report','Unavailable'],
+  de:['Verwaltung vorübergehend nicht verfügbar','Erneut versuchen','Veranstaltungsbericht','Nicht verfügbar'],
+ }
+ const closeText={
+  nl:['Geforceerd afsluiten','Reden voor geforceerd afsluiten','Evenement afsluiten','Status opnieuw laden'],
+  fr:['Forcer la clôture','Motif de la clôture forcée','Clôturer l’événement','Recharger le statut'],
+  en:['Force closure','Reason for forced closure','Close event','Reload event status'],
+  de:['Abschluss erzwingen','Grund für den erzwungenen Abschluss','Veranstaltung abschließen','Status neu laden'],
+ }
+ for(const [locale,[temporary,retry,reportTitle,unknown]] of Object.entries(labels))for(const mobile of [false,true]){
+  const ctx=await browser.newContext({locale,serviceWorkers:'block',viewport:{width:mobile?390:1280,height:844},isMobile:mobile,hasTouch:mobile})
+  try{
+   await ctx.addCookies([{name:'sb-127-auth-token',value:'base64-'+encode(session),url:origin},{name:'uptilldawn-language',value:locale,url:origin},{name:'uptilldawn-language-source',value:'account',url:origin}])
+   await ctx.routeWebSocket('**/*',ws=>ws.close())
+   let stage='snapshot-down',writes=0,closeRequests=0,reportReads=new Set(),alertRole='admin',alertReads=0
+   const headers={'access-control-allow-origin':origin,'access-control-allow-headers':'*','access-control-allow-methods':'GET,POST,HEAD,OPTIONS'}
+   await ctx.route('**/*',async r=>{
+    const loc=new URL(r.request().url()), method=r.request().method(), key=loc.pathname.split('/').at(-1)
+    if(loc.origin===origin&&!loc.pathname.startsWith('/api'))return r.continue()
+    if(method==='POST'&&loc.pathname==='/api/migration/actions'&&r.request().headers()['x-uptilldawn-action-hint']==='lib/actions/events.ts#closeEvent'){
+     closeRequests++
+     const body=await new Response(r.request().postDataBuffer(),{headers:{'content-type':r.request().headers()['content-type']}}).formData()
+     assert.equal(body.get('_id'),'lib/actions/events.ts#closeEvent')
+     const [fields]=decode(JSON.parse(body.get('_args')),body)
+     assert.equal(fields.get('event_id'),eventId)
+     assert.equal(fields.get('force'),'on')
+     assert.equal(fields.get('reason'),'Fictieve sluitreden')
+     if(stage==='close-rejected')return r.fulfill({status:422,json:{error:'PRIVATE fixture value must not be shown'}})
+     assert.equal(stage,'close-success')
+     stage='verified-empty'
+     return r.fulfill({status:200,json:{value:['undefined'],refresh:true}})
+    }
+    if(method==='POST'&&(loc.pathname==='/api/migration/actions'||key==='upt_admin_event_lifecycle_set'))writes++
+    if(loc.origin!==database)return r.fulfill({status:404,json:{}})
+    if(method==='OPTIONS')return r.fulfill({status:204,headers})
+    if(key==='upt_event_command_snapshot'){
+     if(stage==='snapshot-down')return r.fulfill({status:503,json:{code:'PGRST000',message:'fixture snapshot interrupted'},headers:{...headers,'retry-after':'0','access-control-expose-headers':'Retry-After'}})
+     if(stage==='denied')return r.fulfill({status:403,json:{code:'42501',message:'fixture denied'},headers})
+     return r.fulfill({status:200,json:stage.startsWith('close-')?{...snapshot,event:{...record,status:'end',ended:true}}:snapshot,headers})
+    }
+    if(key==='upt_operational_alerts'){
+     alertReads++
+     assert.ok(['admin','responsible_lead'].includes(alertRole))
+     assert.equal(method,'GET')
+     assert.equal(loc.searchParams.get('event_id'),'eq.'+eventId)
+     assert.match(r.request().headers().prefer,/count=exact/)
+     const alert={id:'65a4977a-4b9b-4373-b97c-ff16936e3064',event_id:eventId,kind:'understaffed',
+      detected_at:record.startAt,workplace_id:null,active_staff:2,minimum_staff:null,observed_minutes:null,threshold_minutes:null}
+     if(stage==='alerts-down')return r.fulfill({status:503,json:{code:'PGRST000',message:'PRIVATE diagnostic'},headers:{...headers,'retry-after':'0','access-control-expose-headers':'Retry-After'}})
+     const rows=stage==='alerts-ready'||stage==='alerts-partial'?[alert]:
+      stage==='alerts-foreign'?[{...alert,event_id:'696dc3a6-d4a7-4292-9eef-f9200dcad539'}]:[]
+     const count=stage==='alerts-partial'?2:rows.length
+     return r.fulfill({status:200,json:rows,headers:{...headers,'access-control-expose-headers':'content-range','content-range':count?`0-0/${count}`:'*/0'}})
+    }
+    const reportSource=['shifts','work_sessions','incidents'].includes(key)&&loc.searchParams.get('event_id')==='eq.'+eventId
+    if(reportSource){
+     reportReads.add(key)
+     if(stage==='report-down')return r.fulfill({status:503,json:{code:'PGRST000',message:'fixture report interrupted'},headers:{...headers,'retry-after':'0','access-control-expose-headers':'Retry-After'}})
+     let count=0,json=[]
+     if(stage==='truncated'&&key==='work_sessions'){
+      count=2;json=[{user_id:actorId,started_at:record.startAt,ended_at:record.endAt}]
+     }
+     if(stage==='truncated'&&key==='incidents')count=4
+     if(key==='work_sessions'&&(stage==='open-session'||stage==='gross-total')){
+      count=2
+      json=[{user_id:actorId,started_at:'2025-01-01T10:00:00Z',ended_at:'2025-01-01T10:00:29Z'},
+       {user_id:actorId,started_at:'2025-01-01T11:00:00Z',ended_at:stage==='open-session'?null:'2025-01-01T11:00:29Z'}]
+     }
+     const responseHeaders={...headers,'access-control-expose-headers':'content-range','content-range':count?`0-${Math.max(0,method==='HEAD'?count-1:json.length-1)}/${count}`:'*/0'}
+     if(method==='HEAD')return r.fulfill({status:200,headers:responseHeaders})
+     return r.fulfill({status:200,json,headers:responseHeaders})
+    }
+    let json=key==='upt_current_session_context'?[{...profile,role:alertRole,effective_role:alertRole}]:loc.pathname==='/auth/v1/user'?actor:
+     key==='upt_is_admin'||key==='upt_can_manage_administration'?alertRole==='admin':
+     key==='upt_my_portal_assignments'?[{portal:'administration',role:'administrative_staff',approved:true,revoked_at:null}]:
+     key==='upt_chat_unread_total'||key==='upt_notification_badge_count'?0:
+     key==='upt_admin_event_lifecycle_get'?{}:
+     key==='upt_event_readiness_details'?{missingResponsibles:[],missingBriefings:[],missingOpeningChecklists:[]}:
+     key==='events'?[{id:eventId,name:record.name,status:record.status,created_by:actorId,start_at:record.startAt,end_at:record.endAt,venue:'Fictieve zaal'}]:[]
+    if((r.request().headers().accept||'').includes('application/vnd.pgrst.object')&&Array.isArray(json))json=json[0]??null
+    return r.fulfill({status:200,json,headers})
+   })
+   const page=await ctx.newPage(),path=origin+'/portals/administration/modules/events/'+eventId+'/command'
+   page.setDefaultTimeout(15000)
+   await page.goto(path,{waitUntil:'domcontentloaded'})
+   await page.getByRole('heading',{name:temporary,exact:true}).waitFor()
+   assert.equal(page.url(),path)
+   assert.equal(reportReads.size,0,'temporary snapshot outage may not start end-report reads')
+   const retryLink=page.getByRole('link',{name:retry,exact:true})
+   stage='report-down'
+   await (mobile?retryLink.tap():retryLink.click())
+   const panel=page.locator('[data-event-end-report]')
+   await panel.getByRole('heading',{name:reportTitle,exact:true}).waitFor()
+   await panel.getByRole('status').waitFor()
+   assert.equal(page.url(),path)
+   assert.deepEqual((await panel.locator('b').allTextContents()).slice(0,4),[unknown,unknown,unknown,unknown])
+   assert.deepEqual([...reportReads].sort(),['incidents','shifts','work_sessions'])
+   stage='truncated'
+   await page.reload()
+   await panel.getByRole('status').waitFor()
+   const partial=(await panel.locator('b').allTextContents()).slice(0,4)
+   assert.deepEqual(partial,['0',unknown,unknown,'4'])
+   stage='verified-empty'
+   await page.reload()
+   await panel.getByRole('heading',{name:reportTitle,exact:true}).waitFor()
+   assert.equal(await panel.getByRole('status').count(),0)
+   assert.deepEqual((await panel.locator('b').allTextContents()).slice(0,4).map(v=>v.match(/\d+/g)),[['0'],['0'],['0','0'],['0']])
+   const time=panel.locator('[data-event-report-time]')
+   const netNotes={nl:'Inclusief pauzes.',fr:'Pauses comprises.',en:'Includes breaks.',de:'Einschließlich Pausen.'}
+   stage='open-session'
+   await page.reload()
+   await time.getByRole('status').waitFor()
+   assert.equal(await time.locator('b').textContent(),unknown)
+   assert.ok((await time.textContent()).includes(netNotes[locale]))
+   assert.deepEqual((await panel.locator('b').allTextContents()).slice(0,2),['0','1'],'open sessions still count for attendance')
+   stage='gross-total'
+   await page.reload()
+   await time.locator('b').waitFor()
+   assert.deepEqual((await time.locator('b').textContent()).match(/\d+/g),['0','1'],'round total 58 seconds once, not every separate 29-second session')
+   assert.equal(await time.getByRole('status').count(),0)
+   assert.equal(await panel.getByRole('status').count(),0)
+   const alerts=page.locator('[data-event-alerts]')
+   const copy={nl:['Meldingen opnieuw laden','Niet bevestigd'],fr:['Recharger les alertes','Non confirmé'],
+    en:['Reload alerts','Not confirmed'],de:['Meldungen neu laden','Nicht bestätigt']}[locale]
+   for(const eventPath of [path,origin+'/events/'+eventId+'/command']){
+    stage='alerts-down'
+    await page.goto(eventPath,{waitUntil:'domcontentloaded'})
+    await alerts.getByRole('status').waitFor()
+    assert.doesNotMatch(await alerts.textContent(),/PRIVATE/)
+    stage='alerts-ready'
+    const reloadAlerts=alerts.getByRole('link',{name:copy[0],exact:true})
+    await (mobile?reloadAlerts.tap():reloadAlerts.click())
+    await page.locator('[data-event-alerts="verified"]').waitFor()
+    assert.equal(page.url(),eventPath)
+    assert.ok((await alerts.textContent()).includes(copy[1]),'missing threshold must not display zero')
+    assert.doesNotMatch(await alerts.textContent(),/2\s*\/\s*0/)
+    for(const broken of ['alerts-partial','alerts-foreign']){
+     stage=broken
+     await page.reload()
+     await alerts.getByRole('status').waitFor()
+     assert.equal(await alerts.locator('article').count(),0)
+    }
+    stage='verified-empty'
+    await page.reload()
+    await page.getByRole('heading',{name:record.name,exact:true}).waitFor()
+    assert.equal(await alerts.count(),0,'only a confirmed empty query may suppress alerts')
+   }
+   await page.goto(path,{waitUntil:'domcontentloaded'})
+   await panel.waitFor()
+   const closePanel=page.locator('[data-event-close]')
+   assert.equal(await closePanel.count(),0,'already closed events cannot be closed again')
+   assert.equal(await page.locator('dialog form input[name="event_id"][value="'+eventId+'"]').count(),1)
+   const [forceText,reasonText,submitText,checkText]=closeText[locale]
+   const tap=target=>mobile?target.tap():target.click()
+   stage='close-rejected'
+   await page.reload()
+   await closePanel.waitFor()
+   const force=closePanel.getByRole('checkbox',{name:forceText,exact:true})
+   const reason=closePanel.getByRole('textbox',{name:reasonText,exact:true})
+   const submit=closePanel.getByRole('button',{name:submitText,exact:true})
+   assert.equal(await reason.count(),0)
+   await tap(force)
+   await reason.waitFor()
+   const helpId=await reason.getAttribute('aria-describedby')
+   assert.ok(helpId)
+   assert.ok((await closePanel.locator('[id='+JSON.stringify(helpId)+']').textContent()).includes('5'))
+   assert.equal(await submit.isEnabled(),false)
+   await reason.fill('    x   ')
+   assert.equal(await submit.isEnabled(),false)
+   assert.equal(closeRequests,0)
+   await reason.fill('Fictieve sluitreden')
+   await tap(submit)
+   const alert=closePanel.getByRole('alert')
+   await alert.waitFor()
+   assert.doesNotMatch(await alert.textContent(),/PRIVATE/)
+   assert.equal(await reason.inputValue(),'Fictieve sluitreden')
+   assert.equal(await submit.isEnabled(),false,'ambiguous response cannot be resubmitted without rechecking status')
+   assert.equal(page.url(),path)
+   assert.equal(closeRequests,1)
+   stage='close-success'
+   await tap(closePanel.getByRole('button',{name:checkText,exact:true}))
+   await closePanel.waitFor()
+   assert.equal(closeRequests,1,'status reload only reads')
+   await tap(force)
+   await reason.fill('Fictieve sluitreden')
+   await tap(submit)
+   await panel.waitFor()
+   assert.equal(await closePanel.count(),0)
+   assert.equal(closeRequests,2)
+   assert.equal(page.url(),path)
+   stage='denied'
+   reportReads.clear()
+   await page.reload()
+   await page.waitForURL(origin+'/portals/administration/modules/events')
+   assert.equal(reportReads.size,0,'confirmed denial must not start end-report reads')
+   assert.equal(writes,0)
+   stage='alerts-ready'
+   alertRole='responsible_lead'
+   await page.goto(origin+'/events/'+eventId+'/command',{waitUntil:'domcontentloaded'})
+   await page.locator('[data-event-alerts="verified"]').waitFor()
+   assert.equal(await page.locator('[data-event-end-report]').count(),0)
+   alertRole='staff'
+   const previousReads=alertReads
+   await page.reload()
+   await page.getByRole('heading',{name:record.name,exact:true}).waitFor()
+   assert.equal(alertReads,previousReads,'staff must not query the operational alerts RPC')
+   assert.equal(await alerts.count(),0)
+   console.log('PASS Office / Admin / Responsible alerts and incident-free read retry; staff receives no alerts',locale,mobile?'mobile':'desktop')
+  }finally{await ctx.close()}
+ }
+}finally{await browser?.close();await new Promise(r=>server.close(r))}

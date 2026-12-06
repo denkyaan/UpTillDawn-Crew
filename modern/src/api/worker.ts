@@ -1,3 +1,4 @@
+import type {ManagedGodGitHubBindings} from '../../../lib/god-managed-github-read.ts'
 import {canImportBriefing} from '../../../lib/briefing-session.ts'
 import {Hono} from "hono"
 import {originalApiAllowed} from "./main-source.ts"
@@ -69,7 +70,7 @@ import {nativePortalSwitchResponse,nativeFacebookEventResponse,nativeGeoapifyAut
 
 import {inactivePreviewDenial,type InactivePreviewEnvironment} from "./native-preview-read-only.ts"
 
-type Bindings={SUPABASE_URL:string;SUPABASE_ANON_KEY:string;UPT_WEEZTIX_OAUTH_ORIGIN?:string;CONTRACT_ISSUER_EMAIL?:string;CLOUDFLARE_OBSERVABILITY_CONFIG?:string;AI?:NativeTranslationAI;UPT_MIGRATION_ALLOW_WRITES?:string;GEOAPIFY_API_KEY?:string;DOCUMENSO_API_KEY?:string;DOCUMENSO_BASE_URL?:string;CLOUDMERSIVE_OCR_API_KEY?:string;UPT_ENABLE_EXTERNAL_BRIEFING_AI?:string;OPENAI_API_KEY?:string;ASSETS?:{fetch:(request:Request)=>Promise<Response>}}&OAuthBindings&ScannerBindings&Omit<MainAuthBindings,"MAIN_AUTH">&Pick<InactivePreviewEnvironment,"UPT_MIGRATION_INACTIVE_PREVIEW_READ_ONLY">
+type Bindings={SUPABASE_URL:string;SUPABASE_ANON_KEY:string;UPT_WEEZTIX_OAUTH_ORIGIN?:string;CONTRACT_ISSUER_EMAIL?:string;CLOUDFLARE_OBSERVABILITY_CONFIG?:string;AI?:NativeTranslationAI;UPT_MIGRATION_ALLOW_WRITES?:string;GEOAPIFY_API_KEY?:string;DOCUMENSO_API_KEY?:string;DOCUMENSO_BASE_URL?:string;CLOUDMERSIVE_OCR_API_KEY?:string;UPT_ENABLE_EXTERNAL_BRIEFING_AI?:string;OPENAI_API_KEY?:string;ASSETS?:{fetch:(request:Request)=>Promise<Response>}}&ManagedGodGitHubBindings&OAuthBindings&ScannerBindings&Omit<MainAuthBindings,"MAIN_AUTH">&Pick<InactivePreviewEnvironment,"UPT_MIGRATION_INACTIVE_PREVIEW_READ_ONLY">
 const app=new Hono<{Bindings:Bindings}>()
 
 // If a future rename accidentally binds the former Main service to THIS

@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import {readFileSync} from 'node:fs'
 import {runInNewContext} from 'node:vm'
 import ts from 'typescript'
+import {administrationDraftReturnPath} from '../lib/administration/event-draft-return.ts'
 
 const uuid='00000000-0000-4000-8000-000000000001'
 const profile={id:uuid,approved:true,account_blocked:false,isOwner:false,realIsAdmin:false}
@@ -18,7 +19,7 @@ function extract(path,name,{status=503,admin=false}={}){
    if(id==='upt_my_portal_assignments'){
     return status===503?{error:{code:'PGRST000'}}:{data:status===403?[]:[grant],error:null}
    }
-   effects.push(['rpc',id,JSON.parse(JSON.stringify(input))]);return {error:null}
+   effects.push(['rpc',id,JSON.parse(JSON.stringify(input))]);return {data:id==='upt_administration_save_event_draft'?uuid:null,error:null}
   },
   from:table=>({insert:async row=>{effects.push(['insert',table,row.kind]);return {error:null}}}),
  }
@@ -28,6 +29,7 @@ function extract(path,name,{status=503,admin=false}={}){
   '@/lib/supabase/crew-server':{createClient:async()=>db},
   '@/lib/portal-access':{canOpenPortal:(_portal,rows)=>rows.some(row=>row===grant)},
   '@/lib/administration/access':{administrationAccess:async()=>status===200?{ok:true,db,user}:{ok:false,status}},
+  '@/lib/administration/event-draft-return':{administrationDraftReturnPath},
   '@/lib/administration/deadline':{administrationDeadline:()=>null},
   '@/lib/actions/uptilldawn':{markAllNotificationsRead:async()=>effects.push(['bulk'])},
   'next/cache':{revalidatePath:path=>effects.push(['revalidate',path])},
@@ -71,7 +73,7 @@ test('inventory receipt still requires a real Admin and keeps the original bound
 })
 test('authorized event draft and operations case still write only via existing scoped paths',async()=>{
  const draft=extract(modulePath,'saveAdministrationEventDraft',{status:200})
- await assert.rejects(draft.run(form(cases[0][2])),{message:'REDIRECT:/portals/administration/modules/events'})
+ await assert.rejects(draft.run(form(cases[0][2])),{message:'REDIRECT:/portals/administration/modules/events?draft='+uuid})
  assert.equal(draft.effects.filter(x=>x[0]==='rpc').length,1)
  assert.equal(draft.effects[0][1],'upt_administration_save_event_draft')
  const queue=extract(queuePath,'saveCase',{status:200})

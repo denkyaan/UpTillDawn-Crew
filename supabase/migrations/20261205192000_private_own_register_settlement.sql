@@ -1,0 +1,170 @@
+-- Dormant internal settlement. No public RPC, role grant, activation, real
+-- payment integration, or changes to existing events during migration.
+alter table upt_private.own_register_receipts
+ add column checkout_intent jsonb check(checkout_intent is null or (jsonb_typeof(checkout_intent)='object' and pg_column_size(checkout_intent)<=32768)),
+ add column token_strip_size integer check(token_strip_size is null or (station='tokens' and token_strip_size between 1 and 1000)),
+ add column token_revision integer check(token_revision is null or (station='tokens' and token_revision>0));
+comment on column upt_private.own_register_receipts.checkout_intent is
+ 'Immutable normalized request, for exact replay comparison. No payment account or customer details.';
+
+create function upt_private.settle_own_register_checkout(
+ p_station text,p_event uuid,p_workplace uuid,p_session uuid,p_request uuid,p_received integer,p_tiles jsonb,
+ p_revision integer default null,p_half_pieces integer default null)
+returns jsonb language plpgsql volatile security definer set search_path=pg_catalog
+as $settle$
+declare
+ actor uuid;
+ prior upt_private.own_register_receipts%rowtype;
+ tariff upt_private.paper_token_tariffs%rowtype;
+ stock public.inventory_items%rowtype;
+ element jsonb;
+ canonical jsonb;
+ intent jsonb;
+ booked_lines jsonb:='[]'::jsonb;
+ tile record;
+ units integer;
+ seen bigint;
+ gross bigint:=0;
+ rounded bigint:=0;
+ used bigint:=0;
+ issued bigint:=0;
+ already_issued bigint;
+ already_used bigint;
+ legacy_issued integer;
+ receipt_id uuid:=gen_random_uuid();
+begin
+ actor:=upt_private.own_register_lock_operator(p_station,p_event,p_workplace,p_session);
+ if p_request is null or p_received is null or p_received<1 or p_received>5000000
+  or jsonb_typeof(p_tiles) is distinct from 'array' or pg_column_size(p_tiles)>25000 then
+  raise exception 'own_register_bad_order' using errcode='22023';
+ end if;
+ if jsonb_array_length(p_tiles) not between 1 and (case when p_station='tokens' then 12 else 100 end) then
+  raise exception 'own_register_bad_order' using errcode='22023';
+ end if;
+ if (p_station='tokens' and (p_revision is null or p_revision<1 or p_half_pieces is not null))
+  or (p_station='bar' and (p_revision is not null or p_half_pieces is null or p_received>200000
+      or p_half_pieces not between 0 and p_received or (p_received-p_half_pieces)%2<>0))
+  or (p_station='merch' and (p_revision is not null or p_half_pieces is not null)) then
+  raise exception 'own_register_bad_order' using errcode='22023';
+ end if;
+ for element in select value from jsonb_array_elements(p_tiles) loop
+  if jsonb_typeof(element) is distinct from 'object' or jsonb_typeof(element->'quantity') is distinct from 'number'
+    or coalesce(element->>'quantity','') !~ '^[1-9][0-9]{0,3}$' then
+   raise exception 'own_register_bad_order_line' using errcode='22023';
+  end if;
+  if p_station='tokens' then
+   if element-'quantity'-'amountCents'<>'{}'::jsonb or jsonb_typeof(element->'amountCents') is distinct from 'number'
+    or coalesce(element->>'amountCents','') !~ '^[1-9][0-9]{0,5}$'
+    or (element->>'quantity')::integer>999 then raise exception 'own_register_bad_order_line' using errcode='22023';end if;
+  else
+   if element-'quantity'-'tileId'<>'{}'::jsonb or jsonb_typeof(element->'tileId') is distinct from 'string'
+    or coalesce(element->>'tileId','') !~ '^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$'
+    or (element->>'quantity')::integer>1000 then raise exception 'own_register_bad_order_line' using errcode='22023';end if;
+  end if;
+ end loop;
+ if p_station='tokens' then
+  select jsonb_agg(a order by (a->>'amountCents')::integer),count(distinct (a->>'amountCents')::integer)
+   into canonical,seen from jsonb_array_elements(p_tiles) a;
+ else
+  select jsonb_agg(a order by (a->>'tileId')::uuid),count(distinct (a->>'tileId')::uuid)
+   into canonical,seen from jsonb_array_elements(p_tiles) a;
+ end if;
+ if seen<>jsonb_array_length(p_tiles) then raise exception 'own_register_duplicate_tile' using errcode='22023';end if;
+ intent:=jsonb_build_object('tiles',canonical,'received',p_received,'revision',p_revision,'halfPieces',p_half_pieces);
+
+ -- The same per-event lock guards register configuration and prior receipts.
+ select * into prior from upt_private.own_register_receipts r where r.event_id=p_event and r.station=p_station and r.request_id=p_request;
+ if found then
+  if (prior.operator_id,prior.workplace_id,prior.work_session_id,prior.checkout_intent)
+   is distinct from (actor,p_workplace,p_session,intent) then raise exception 'own_register_conflicting_request' using errcode='22023';end if;
+  return upt_private.own_register_receipt_for_operator(p_station,p_event,p_workplace,p_session,p_request);
+ end if;
+ if p_station in ('tokens','bar') then
+  select t.* into tariff from upt_private.paper_token_tariffs t where t.event_id=p_event for share;
+  if not found then raise exception 'own_register_tariff_unavailable' using errcode='22023';end if;
+  select r.paper_issued into legacy_issued from upt_private.paper_register_events r where r.event_id=p_event and r.paper_collected=0;
+  select coalesce(sum(r.issued_vouchers),0),coalesce(sum(r.redeemed_half_units),0) into already_issued,already_used
+   from upt_private.own_register_receipts r where r.event_id=p_event;
+  if legacy_issued is distinct from already_issued or already_used>2*already_issued then
+   raise exception 'own_register_ledger_needs_review' using errcode='22023';
+  end if;
+ end if;
+
+ if p_station='tokens' then
+  if tariff.revision<>p_revision then raise exception 'own_register_tariff_changed' using errcode='40001';end if;
+  if exists(select 1 from jsonb_array_elements(canonical) a where not ((a->>'amountCents')::integer=any(tariff.tile_amounts))) then
+   raise exception 'own_register_unknown_amount' using errcode='22023';
+  end if;
+  select sum((a->>'amountCents')::bigint*(a->>'quantity')::integer) into gross from jsonb_array_elements(canonical) a;
+  if gross not between tariff.minimum_cents and 5000000 or gross%tariff.voucher_cents<>0 or gross/tariff.voucher_cents not between 1 and 1000 then
+   raise exception 'own_register_whole_vouchers_required' using errcode='22023';
+  end if;
+  issued:=gross/tariff.voucher_cents;
+  rounded:=case when gross>5 then ((gross+2)/5)*5 else gross end;
+  if p_received<>rounded or already_issued+issued>2147483647 then raise exception 'own_register_tender_mismatch' using errcode='22023';end if;
+  booked_lines:=canonical;
+  update upt_private.paper_register_events set paper_issued=paper_issued+issued::integer where event_id=p_event;
+ else
+  if p_station='bar' and (not tariff.allow_half and p_half_pieces<>0 or already_used+p_received>2*already_issued) then
+   raise exception 'own_register_vouchers_unavailable' using errcode='22023';
+  end if;
+  for element in select value from jsonb_array_elements(canonical) loop
+   units:=(element->>'quantity')::integer;
+   select c.item_id,c.label,c.price into tile from (
+    select b.inventory_item_id item_id,b.label,b.voucher_price price from upt_private.paper_register_bar_tiles b
+     where p_station='bar' and b.id=(element->>'tileId')::uuid and b.event_id=p_event and b.workplace_id=p_workplace and b.archived_at is null
+    union all
+    select m.inventory_item_id,m.label,m.price_cents from upt_private.own_register_merch_tiles m
+     where p_station='merch' and m.id=(element->>'tileId')::uuid and m.event_id=p_event and m.workplace_id=p_workplace and m.archived_at is null
+   ) c;
+   if not found then raise exception 'own_register_unknown_product' using errcode='22023';end if;
+   select i.* into stock from public.inventory_items i where i.id=tile.item_id and i.event_id=p_event
+    and i.workplace_id=p_workplace and i.is_active for update;
+   if not found or stock.available_quantity<units or stock.total_quantity<units then
+    raise exception 'own_register_stock_unavailable' using errcode='22023';
+   end if;
+   if p_station='bar' then used:=used+2*units::bigint*tile.price;
+   else gross:=gross+units::bigint*tile.price;end if;
+   booked_lines:=booked_lines||jsonb_build_array(jsonb_build_object('tileId',element->>'tileId','label',tile.label,'quantity',units,
+    case when p_station='bar' then 'unitHalfUnits' else 'unitCents' end,
+    case when p_station='bar' then 2*tile.price else tile.price end));
+   update public.inventory_items set available_quantity=available_quantity-units,total_quantity=total_quantity-units,updated_at=clock_timestamp()
+    where id=stock.id and event_id=p_event and workplace_id=p_workplace;
+   insert into public.inventory_movements(item_id,event_id,workplace_id,actor_id,movement_type,quantity,notes)
+    values (stock.id,p_event,p_workplace,actor,'sold',units,'Eigen kassa · '||receipt_id::text);
+  end loop;
+  if p_station='bar' and used<>p_received then raise exception 'own_register_tender_mismatch' using errcode='22023';end if;
+  if p_station='merch' then
+   rounded:=case when gross>5 then ((gross+2)/5)*5 else gross end;
+   if gross not between 1 and 5000000 or p_received<>rounded then raise exception 'own_register_tender_mismatch' using errcode='22023';end if;
+  end if;
+ end if;
+
+ -- No mirror write to legacy sales: it cannot represent non-monetary Bar or
+ -- order-wide cash rounding. Reporting must reconcile these receipts separately.
+ insert into upt_private.own_register_receipts(id,event_id,workplace_id,work_session_id,operator_id,station,request_id,
+  original_cents,cash_cents,issued_vouchers,redeemed_half_units,operation_lines,checkout_intent,token_strip_size,token_revision)
+ values (receipt_id,p_event,p_workplace,p_session,actor,p_station,p_request,gross::integer,rounded::integer,issued::integer,used::integer,booked_lines,intent,
+  case when p_station='tokens' then tariff.vouchers_per_strip end,case when p_station='tokens' then tariff.revision end);
+ return upt_private.own_register_receipt_for_operator(p_station,p_event,p_workplace,p_session,p_request);
+end
+$settle$;
+revoke all on function upt_private.settle_own_register_checkout(text,uuid,uuid,uuid,uuid,integer,jsonb,integer,integer)
+ from public,anon,authenticated,service_role;
+
+-- Historical receipt reconstruction never reads mutable names or prices from stock.
+create or replace function upt_private.own_register_receipt_for_operator(p_station text,p_event uuid,p_workplace uuid,p_session uuid,p_request uuid)
+returns jsonb language sql stable security definer set search_path=pg_catalog
+as $receipt$
+ select jsonb_strip_nulls(jsonb_build_object('receiptId',o.id,'station',o.station,'eventId',o.event_id,
+  'workplaceId',o.workplace_id,'workSessionId',o.work_session_id,'requestId',o.request_id,
+  'originalCents',o.original_cents,'cashCents',o.cash_cents,'issuedVouchers',o.issued_vouchers,
+  'redeemedHalfUnits',o.redeemed_half_units,'recordedAt',o.recorded_at,'lines',o.operation_lines,
+  'tariffRevision',o.token_revision,'vouchersPerStrip',o.token_strip_size,
+  'strips',o.issued_vouchers/o.token_strip_size,'looseVouchers',o.issued_vouchers%o.token_strip_size))
+ from upt_private.own_register_receipts o
+ where auth.uid() is not null and public.upt_is_approved() is true and o.operator_id=auth.uid()
+  and o.station=p_station and o.event_id=p_event and o.workplace_id=p_workplace
+  and o.work_session_id=p_session and o.request_id=p_request;
+$receipt$;
+revoke all on function upt_private.own_register_receipt_for_operator(text,uuid,uuid,uuid,uuid) from public,anon,authenticated,service_role;

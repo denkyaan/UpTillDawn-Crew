@@ -44,3 +44,15 @@ test('the exact combined candidate only unlocks its non-draft same-repo fixture'
  assert.equal(isDisposableWritableBrowserJob(env,{pull_request:{...pull_request,draft:true}}),false)
  assert.equal(isDisposableWritableBrowserJob(env,{pull_request:{...pull_request,base:{ref:'production',repo:{full_name:repo}}}}),false)
 })
+
+test('the exact #580 same-repository candidate is bound in both workflow and local browser gate',()=>{
+ const head='automation/production-release-guard'
+ const e={...env,GITHUB_HEAD_REF:head}
+ const accepted=event(head,false)
+ accepted.pull_request.number=580
+ assert.equal(isDisposableWritableBrowserJob(e,accepted),true)
+ for(const rejected of [{...accepted.pull_request,number:579},{...accepted.pull_request,draft:true},
+  {...accepted.pull_request,head:{ref:head,repo:{full_name:'fork/UpTillDawn-Crew'}}}]){
+  assert.equal(isDisposableWritableBrowserJob(e,{pull_request:rejected}),false)
+ }
+})

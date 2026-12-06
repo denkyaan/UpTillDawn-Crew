@@ -1,7 +1,10 @@
+import {getCloudflareContext} from '@opennextjs/cloudflare'
+import type {ManagedGodGitHubBindings} from '@/lib/god-managed-github-read'
+import {ManagedGodGitHubError} from '@/lib/god-github-installation'
 import { cookies } from 'next/headers'
 import { createClient } from '@/lib/supabase/crew-server'
 import { STUDIO_REPOSITORY } from '@/lib/god-studio'
-import { canReadPublicRepository, githubFailed, GodGitHubError, godBoundedJson, publicGodRepositoryReader, validGodGitHubPath } from '@/lib/god-github-read'
+import { canReadPublicRepository, githubRetryHeaders, godGitHubRequest, GodGitHubError, godBoundedJson, publicGodRepositoryReader, validGodGitHubPath } from '@/lib/god-github-read'
 
 export class StudioError extends Error {
   constructor(message: string, public status = 400) { super(message) }
@@ -29,7 +32,7 @@ export async function repositoryCredential(context: Awaited<ReturnType<typeof au
 
 export async function github<T>(path: string, credential?: string, method = 'GET', body?: unknown): Promise<T> {
   if (!validGodGitHubPath(path)) throw new StudioError('Ongeldig repositorypad.')
-  const response = await fetch(`https://api.github.com/repos/${STUDIO_REPOSITORY}${path}`, {
+  const response = await godGitHubRequest(credential, () => fetch(`https://api.github.com/repos/${STUDIO_REPOSITORY}${path}`, {
     method,
     headers: {
       Accept: 'application/vnd.github+json',
@@ -42,26 +45,36 @@ export async function github<T>(path: string, credential?: string, method = 'GET
     cache: 'no-store',
     redirect: 'manual',
     signal: AbortSignal.timeout(25_000),
-  })
-  if (!response.ok) githubFailed(response)
+  }))
   if (response.status === 204) return undefined as T
   return await godBoundedJson(response) as T
 }
 
-export function studioPublicRepositoryReader(credential?: string) {
-  const reader = publicGodRepositoryReader(credential, (path, key) => github<unknown>(path, key), canReadPublicRepository)
+export function studioManagedGitHubEnv():ManagedGodGitHubBindings {
+  try {return getCloudflareContext().env as ManagedGodGitHubBindings}
+  catch {
+    const {MAKER_GITHUB_APP_ID,MAKER_GITHUB_INSTALLATION_ID,MAKER_GITHUB_PRIVATE_KEY,MAKER_GITHUB_ENVIRONMENT}=process.env
+    return {MAKER_GITHUB_APP_ID,MAKER_GITHUB_INSTALLATION_ID,MAKER_GITHUB_PRIVATE_KEY,MAKER_GITHUB_ENVIRONMENT}
+  }
+}
+
+export function studioPublicRepositoryReader(credential?: string,allowFallback=true,failure:unknown=null) {
+  const reader = publicGodRepositoryReader(credential, async (path, key) => {if(failure)throw failure;return github<unknown>(path,key)},
+    error=>allowFallback&&canReadPublicRepository(error))
   return {
     get degraded() { return reader.degraded },
+    get retryAt() { return reader.retryAt },
     async read<T>(path: string) { return await reader.read(path) as T },
   }
 }
 
-export function studioResponse(payload: unknown, status = 200) {
-  return Response.json(payload, {status, headers: {'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff'}})
+export function studioResponse(payload: unknown, status = 200, headers: Record<string, string> = {}) {
+  return Response.json(payload, {status, headers: {'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', ...headers}})
 }
 
 export function studioFailure(error: unknown) {
-  if (error instanceof StudioError || error instanceof GodGitHubError) return studioResponse({error: error.message}, error.status)
+  if (error instanceof ManagedGodGitHubError) return studioResponse({error:error.message},503)
+  if (error instanceof StudioError || error instanceof GodGitHubError) return studioResponse({error: error.message}, error.status, githubRetryHeaders(error))
   return studioResponse({error: 'De actie kon niet worden voltooid. Vernieuw de status voordat je opnieuw opslaat.'}, 500)
 }
 

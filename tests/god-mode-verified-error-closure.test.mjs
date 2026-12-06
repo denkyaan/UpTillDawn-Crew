@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {readFileSync} from 'node:fs'
-import {evaluateReleaseEvidence} from '../lib/god-mode-resolution-evidence.ts'
+import {evaluateReleaseEvidence,readIncidentDeploymentEvidence} from '../lib/god-mode-resolution-evidence.ts'
 
 const SHA_A='a'.repeat(40)
 const SHA_B='b'.repeat(40)
@@ -42,13 +42,13 @@ test('God Mode: reject invalid SHAs and already resolved reports',()=>{
 })
 
 test('God Mode: production requires independently confirmed live tag and production deploy',()=>{
- const candidate={environment:'production',sha:SHA_B,report,runs:[run(SHA_B,'production')],productionCurrentSha:SHA_B}
+ const candidate={environment:'production',sha:SHA_B,report,runs:[{...run(SHA_A,'production'),published_sha:SHA_B}],productionCurrentSha:SHA_B}
  assert.deepEqual(evaluateReleaseEvidence(candidate),{ok:true,runId:12345,sha:SHA_B,environment:'production'})
  for(const override of [
   {productionCurrentSha:SHA_A},
   {productionCurrentSha:null},
   {runs:[run(SHA_B,'main')]},
-  {runs:[run(SHA_B,'production','2026-11-11T10:30:00.000Z')]},
+  {runs:[{...run(SHA_B,'production','2026-11-11T10:30:00.000Z'),published_sha:SHA_B}]},
  ]){
   assert.equal(evaluateReleaseEvidence({...candidate,...override}).ok,false)
  }
@@ -68,4 +68,44 @@ test('God Mode: resolving a report requires a real manually entered retest and v
  assert.match(ui,/BEVESTIG GECONTROLEERD HERSTEL/)
  assert.doesNotMatch(ui,/Maker heeft de gemelde fout na controle als opgelost gemarkeerd/)
  assert.doesNotMatch(ui,/OPGELOST MARKEREN/)
+})
+
+test('Maker publication loader preserves production pinned SHA mismatch as unverified, not closed',async()=>{
+ const paths=[]
+ const evidence=await readIncidentDeploymentEvidence('production',async path=>{
+  paths.push(path)
+  if(path.endsWith('/production-current'))return {object:{sha:SHA_A}}
+  if(path.includes('/jobs'))return {jobs:[{name:'deploy',run_id:12345,status:'completed',conclusion:'success',steps:[]}]}
+  return {workflow_runs:[{...run(SHA_B,'production'),head_branch:'main'}]}
+ })
+ assert.equal(evaluateReleaseEvidence({environment:'production',sha:SHA_A,report,...evidence}).ok,false)
+ assert.deepEqual(paths,['/actions/workflows/deploy-cloudflare.yml/runs?per_page=50','/git/ref/tags/production-current','/actions/runs/12345/jobs?per_page=30'])
+})
+test('Maker opens a linked log diagnosis only in its own signed environment and surfaces write failure',()=>{
+ const ui=readFileSync('components/god-mode/god-studio.tsx','utf8')
+ const api=readFileSync('app/api/god/text-execution/route.ts','utf8')
+ assert.match(ui,/<MakerLogs environment=\{environment\} onDiagnose=\{\(reportId,prompt\)=>\{\s*if\(environment===localEnvironment\)\{\s*setSelectedErrorReport\(reportId\)\s*setTextAiPrompt\(prompt\)\s*\}/)
+ assert.match(api,/const \{error\}=await context\.client\.rpc\('upt_god_error_report_mark_working',[\s\S]*?if\(error\)throw new StudioError\('Foutrapport kon niet worden bijgewerkt\.',503\)/)
+})
+
+test('verified production release is bound to the exact successful workflow step, not dispatch SHA or tag only',async()=>{
+ const step={name:'Record successfully verified production release '+SHA_A,status:'completed',conclusion:'success'}
+ const job={name:'deploy',run_id:12345,status:'completed',conclusion:'success',steps:[step]}
+ const read=async jobs=>readIncidentDeploymentEvidence('production',async path=>{
+  if(path.endsWith('/production-current'))return {object:{sha:SHA_A}}
+  if(path.includes('/jobs'))return {jobs}
+  return {workflow_runs:[{...run(SHA_B,'production'),head_branch:'main'}]}
+ })
+ const decision=async jobs=>evaluateReleaseEvidence({environment:'production',sha:SHA_A,report,...await read(jobs)})
+ assert.deepEqual(await decision([job]),{ok:true,runId:12345,sha:SHA_A,environment:'production'})
+ for(const wrong of [
+  {...job,run_id:99999},{...job,conclusion:'failure'},{...job,steps:[{...step,conclusion:'skipped'}]},
+  {...job,steps:[{...step,name:'Record successfully verified production release '+SHA_B}]},
+  {...job,steps:[step,step]},
+ ])assert.equal((await decision([wrong])).ok,false)
+ const workflow=readFileSync('.github/workflows/deploy-cloudflare.yml','utf8')
+ const smoke=workflow.indexOf('Production public-surface smoke')
+ const proof=workflow.indexOf('Record successfully verified production release')
+ assert.ok(smoke>0&&proof>smoke)
+ assert.match(workflow.slice(proof,proof+150),/\$\{\{ inputs\.release_sha \|\| github\.sha \}\}/)
 })
