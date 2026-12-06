@@ -389,9 +389,10 @@ try{
  }
  const drank=await book('bar',ownBar,refId,8,bar,null,2)
  assert.equal(drank.redeemedHalfUnits,8)
+ assert.equal(drank.receivedHalfPieces,2)
  assert.equal(drank.cashCents,0)
  assert.deepEqual(await book('bar',ownBar,refId,8,bar,null,2),drank)
- assert.equal((await lookup('bar',ownBar,session,refId)).receiptId,drank.receiptId)
+ assert.deepEqual(await lookup('bar',ownBar,session,refId),drank)
  await verify(book('bar',ownBar,uuid(51),4,[{tileId:colaTile,quantity:1}],null,0),{code:'22023',message:'own_register_vouchers_unavailable'})
  await q('select public.upt_confirm_workplace_transition($1,$2)',[session,ownMerch])
  await verify(catalogue('bar',ownBar),{code:'42501'})

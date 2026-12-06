@@ -13,6 +13,13 @@ const copy={
  de:['Getränkekasse','Kasse wird geprüft…','Die Kasse dieses Arbeitsplatzes konnte nicht bestätigt werden.','Die vorige Buchung ist unbestätigt. Prüfe den Beleg, ohne erneut abzurechnen.','Erneut prüfen','Buchung erfasst','Beleg','Nächste Bestellung','Insgesamt erhalten'],
 } as const
 
+const physicalHalves={
+ nl:['Ingeleverde halve bonnen','Niet bewaard op deze bon'],
+ en:['Physical half vouchers received','Not stored on this receipt'],
+ fr:['Demi-tickets physiques reçus','Non conservé sur ce reçu'],
+ de:['Physische halbe Bons erhalten','Auf diesem Beleg nicht gespeichert'],
+} as const
+
 /** Shared operator view. An authorized host must supply exact signed scope
  * and its own transport; this module exposes no server or payment operation. */
 export function StaffBarCheckout(props:Props){
@@ -45,6 +52,9 @@ function BarSession(props:Props){
    {state.receipt.barSummary&&<>
     <ul data-staff-bar-lines>{state.receipt.barSummary.lines.map(line=><li key={line.tileId}>{line.quantity}× {line.label}</li>)}</ul>
     <p>{totalLabel}: <output data-staff-bar-total>{voucherHandout(locale,state.receipt.barSummary.receivedHalfUnits/2)}</output></p>
+    <p>{physicalHalves[locale][0]}: <output data-staff-bar-half-pieces>
+     {state.receipt.barSummary.receivedHalfPieces??physicalHalves[locale][1]}
+    </output></p>
    </>}
    <button type="button" disabled={busy} onClick={()=>void nextOrder()}>{next}</button></>}
  </section>

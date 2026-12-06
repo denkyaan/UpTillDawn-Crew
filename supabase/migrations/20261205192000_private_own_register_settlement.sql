@@ -183,6 +183,7 @@ as $receipt$
   'workplaceId',o.workplace_id,'workSessionId',o.work_session_id,'requestId',o.request_id,
   'originalCents',o.original_cents,'cashCents',o.cash_cents,'issuedVouchers',o.issued_vouchers,
   'redeemedHalfUnits',o.redeemed_half_units,'recordedAt',o.recorded_at,'lines',o.operation_lines,
+  'receivedHalfPieces',case when o.station='bar' then o.checkout_intent->'halfPieces' end,
   'tariffRevision',o.token_revision,'vouchersPerStrip',o.token_strip_size,
   'strips',o.issued_vouchers/o.token_strip_size,'looseVouchers',o.issued_vouchers%o.token_strip_size))
  from upt_private.own_register_receipts o

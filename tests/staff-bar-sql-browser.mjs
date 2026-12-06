@@ -117,7 +117,7 @@ export async function exerciseStaffRegisterBrowser({actorId,scope,discover,catal
     const workSession=url.searchParams.get(appRoot?'workSessionId':'session')
     const requestId=url.searchParams.get(appRoot?'requestId':'request')
     const row=await lookup(workSession,requestId)
-    if(row&&badReceiptReads>0){badReceiptReads--;return json(200,{status:'found',receipt:{...row,...(tokens?{looseVouchers:999}:merch?{cashCents:1238}:{redeemedHalfUnits:1})}})}
+    if(row&&badReceiptReads>0){badReceiptReads--;return json(200,{status:'found',receipt:{...row,...(tokens?{looseVouchers:999}:merch?{cashCents:1238}:{receivedHalfPieces:3})}})}
     if(row)return json(200,{status:'found',receipt:row})
     const closure=await lookupUnbooked?.(workSession,requestId)
     return json(200,closure?{status:'closed-unbooked',closure}:{status:'absent'})
@@ -260,6 +260,7 @@ export async function exerciseStaffRegisterBrowser({actorId,scope,discover,catal
     }else{
      assert.deepEqual(await page.locator('[data-staff-bar-lines] li').allTextContents(),['1× Cola'])
      assert.match(await output.textContent(),/^2 /)
+     assert.equal((await page.locator('[data-staff-bar-half-pieces]').textContent()).trim(),'2')
     }
     assert.deepEqual(calls,[...firstReads,'catalogue','checkout','discover','receipt','receipt'],'reopen reads the committed receipt without a sale')
     if(tokens||merch){

@@ -16,7 +16,7 @@ export type RegisterOrder=
  |{station:'merch';receivedCents:number;tiles:ProductLine[]}
 export type CheckoutIntent=CheckoutReference&RegisterOrder
 export type RegisterReceipt=CheckoutReference&{receiptId:string;barSummary?:{
- receivedHalfUnits:number;lines:{tileId:string;label:string;quantity:number;unitHalfUnits:number}[]
+ receivedHalfUnits:number;receivedHalfPieces?:number;lines:{tileId:string;label:string;quantity:number;unitHalfUnits:number}[]
 };tokenSummary?:{grossCents:number;cashCents:number;vouchers:number;vouchersPerStrip:number};merchSummary?:{grossCents:number;cashCents:number;lines:{tileId:string;label:string;quantity:number;unitCents:number}[]}}
 export type RegisterCheckoutResult=
  |{status:'confirmed';receipt:RegisterReceipt}
@@ -44,6 +44,9 @@ function identity(value:unknown):CheckoutReference|null{
 }
 function barReceiptSummary(value:Record<string,unknown>):RegisterReceipt['barSummary']{
  if(!whole(value.redeemedHalfUnits,1,200_000)||!Array.isArray(value.lines)||value.lines.length<1||value.lines.length>100)return
+ const pieces=value.receivedHalfPieces
+ // Historical receipts may predate composition evidence; absence is not zero.
+ if(pieces!==undefined&&(!whole(pieces,0,value.redeemedHalfUnits)||(value.redeemedHalfUnits-pieces)%2!==0))return
  const lines:NonNullable<RegisterReceipt['barSummary']>['lines']=[]
  for(const item of value.lines){
   if(!row(item)||!keys(item,['tileId','label','quantity','unitHalfUnits'])||!uuid(item.tileId)||
@@ -53,7 +56,7 @@ function barReceiptSummary(value:Record<string,unknown>):RegisterReceipt['barSum
  }
  if(new Set(lines.map(line=>line.tileId)).size!==lines.length||
   lines.reduce((total,line)=>total+line.quantity*line.unitHalfUnits,0)!==value.redeemedHalfUnits)return
- return {receivedHalfUnits:value.redeemedHalfUnits,lines}
+ return {receivedHalfUnits:value.redeemedHalfUnits,...(pieces===undefined?{}:{receivedHalfPieces:pieces}),lines}
 }
 function tokenReceiptSummary(value:Record<string,unknown>):RegisterReceipt['tokenSummary']{
  const {originalCents:grossCents,cashCents,issuedVouchers:vouchers,vouchersPerStrip,strips,looseVouchers,lines}=value

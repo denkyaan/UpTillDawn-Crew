@@ -138,6 +138,24 @@ test('Bar recovery shows only the exact persisted, fully reconcilable order deta
  assert.equal(await register.dismiss(id(5)),true)
 })
 
+test('Bar reconstructs only the stored physical half-voucher count',async()=>{
+ const state=fake()
+ const line={tileId:id(8),label:'Cola',quantity:1,unitHalfUnits:4}
+ const base={...receipt('bar'),redeemedHalfUnits:4,lines:[line]}
+ let envelope=base
+ const register=handoff(state,scope('bar'),{checkout:no,receipt:async()=>({status:'found',receipt:envelope})})
+ assert.equal((await register.submit(order.bar,true)).status,'unverified')
+ assert.equal((await register.recover()).receipt.barSummary.receivedHalfPieces,undefined)
+ for(const known of [0,2,4]){
+  envelope={...base,receivedHalfPieces:known}
+  assert.equal((await register.recover()).receipt.barSummary.receivedHalfPieces,known)
+ }
+ for(const invalid of [-2,1,6,'2',null]){
+  envelope={...base,receivedHalfPieces:invalid}
+  assert.equal((await register.recover()).receipt.barSummary,undefined)
+  assert.equal(await register.dismiss(id(5),r=>Boolean(r.barSummary)),false)
+ }
+})
 test('Merch cash receipt reconciles the rounded amount and immutable lines before Next',async()=>{
  const state=fake()
  const line={tileId:id(8),label:'Shirt',quantity:1,unitCents:1238}
