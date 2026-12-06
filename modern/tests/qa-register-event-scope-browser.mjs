@@ -17,7 +17,7 @@ const profile={id,role:'staff',effective_role:'staff',approved:true,account_bloc
 const encode=o=>Buffer.from(JSON.stringify(o)).toString('base64url')
 const session={access_token:encode({alg:'HS256'})+'.'+encode({sub:id,exp:expires,role:'authenticated',aal:'aal1'})+'.fixture',
  token_type:'bearer',refresh_token:'fixture-refresh',expires_at:expires,expires_in:3600,user:actor}
-const root=fileURLToPath(new URL('../dist',import.meta.url))
+const root=process.env.QA_OFFICE_STATIC_ROOT||fileURLToPath(new URL('../dist',import.meta.url))
 const server=createServer(async(req,res)=>{
  const {pathname}=new URL(req.url,origin)
  const file=pathname.startsWith('/assets/')||pathname.includes('.')?pathname:'/index.html'
@@ -36,6 +36,13 @@ const wording={
  de:['Die gewählte Veranstaltung ist nicht verfügbar. Wähle eine andere Veranstaltung.','Preis pro Bon (€)','Einstellungen speichern','Gespeicherte Einstellungen laden','Meinen Entwurf behalten','Gespeicherte Einstellungen übernehmen','Gespeichert.','Die neuere Version konnte nicht geladen werden. Dein Entwurf bleibt erhalten.'],
 }
 const workplace='c3da1df0-9ba7-4eaf-92d0-f050092c479c',layout='a13a1df0-9ba7-4eaf-92d0-f050092c479c'
+const failedDesk='be14826b-35df-4b6a-9c52-2f19d7206260'
+const loadCatalogMessages={
+ nl:['Kon de kassa niet laden.','Opnieuw proberen'],
+ en:['Could not load the register.','Retry'],
+ fr:['Impossible de charger la caisse.','Réessayer'],
+ de:['Kasse konnte nicht geladen werden.','Erneut versuchen'],
+}
 const layouts={
  nl:['Werkplek','Indeling toepassen','Opnieuw controleren','Voorraad opnieuw koppelen','Kon de indeling niet laden of toepassen.'],
  en:['Workplace','Apply layout','Check again','Match stock again','Could not load or apply the layout.'],
@@ -70,8 +77,9 @@ try{
       key==='events'?[event]:key==='upt_own_register_admin_snapshot'?{workplaces:[],tiles:[],stock:[],mode:null,station:null}:[],
       contentRange
      if(key==='upt_own_register_admin_snapshot'){
-      json={workplaces:[{id:workplace,name:'Synthetic bar'}],tiles:[],stock:[],mode:'own',
+      json={workplaces:[{id:workplace,name:'Synthetic bar'},{id:failedDesk,name:'Unavailable desk'}],tiles:[],stock:[],mode:'own',
        station:args?.p_workplace===workplace?'bar':null,canConfigure:false,canArchive:true,canEdit:true}
+      if(args?.p_workplace===failedDesk){status=503;json={code:'PGRST000',message:'fixture catalogue unavailable'}}
      }
      if(key==='upt_register_layout_library_list')json=[{id:layout,name:'Synthetic layout',isDefault:true}]
      if(key==='upt_register_layout_event_status'||key==='upt_register_layout_event_recheck'||key==='upt_register_layout_event_assign'){
@@ -93,7 +101,7 @@ try{
      }
      if(key==='sales_transactions')contentRange='*/0'
      if((r.request().headers().accept||'').includes('application/vnd.pgrst.object')&&Array.isArray(json))json=json[0]??null
-     return r.fulfill({status,json,headers:contentRange?{...headers,'content-range':contentRange}:headers})
+     return r.fulfill({status,json,headers:{...headers,...(contentRange?{'content-range':contentRange}:{}),...(status===503?{'retry-after':'0','access-control-expose-headers':'Retry-After'}:{})}})
     })
     const page=await ctx.newPage(),path=origin+'/portals/administration/sales'
     page.setDefaultTimeout(7500)
@@ -177,8 +185,27 @@ try{
      assert.deepEqual(saves.map(row=>row.p_revision),[1,2,3],'adopting EventPay never writes')
     }
     const [workLabel,applyLabel,checkLabel,reconcileLabel,applyFailed]=layouts[locale]
-    await go(path+'?tab=register&scope=event&event='+eventId)
-    await page.getByLabel(workLabel,{exact:true}).selectOption(workplace)
+    const registerUrl=path+'?tab=register&scope=event&event='+eventId
+    await go(registerUrl)
+    const catalog=page.locator('[data-live-register-catalog]')
+    const chooseWork=catalog.getByLabel(workLabel,{exact:true})
+    const [catalogFailed,retryCatalog]=loadCatalogMessages[locale]
+    await chooseWork.selectOption(failedDesk)
+    await catalog.getByRole('alert').getByText(catalogFailed,{exact:false}).waitFor()
+    assert.equal(page.url(),registerUrl)
+    assert.equal(await chooseWork.inputValue(),failedDesk)
+    assert.deepEqual(await chooseWork.locator('option').evaluateAll(nodes=>nodes.map(node=>node.value)),['',workplace,failedDesk])
+    assert.equal((await catalog.locator('[data-admin-register-grid]').filter({visible:true}).count()),0)
+    // Retrying reads only the selected workplace. The healthy workplace is
+    // still selectable even after a second failure, without a write/reload.
+    const retryStart=requests.length
+    await Promise.all([page.waitForResponse(response=>response.url().endsWith('/upt_own_register_admin_snapshot')),
+     click(catalog.getByRole('button',{name:retryCatalog,exact:true}))])
+    assert.deepEqual(requests.slice(retryStart).filter(x=>x.key==='upt_own_register_admin_snapshot').map(x=>x.args),
+     [{p_event:eventId,p_workplace:failedDesk}])
+    assert.deepEqual(layoutCalls,[])
+    await chooseWork.selectOption(workplace)
+    assert.equal(await catalog.getByRole('alert').count(),0)
     const apply=button(applyLabel),check=button(checkLabel)
     await click(apply)
     await page.getByText(applyFailed,{exact:false}).waitFor()

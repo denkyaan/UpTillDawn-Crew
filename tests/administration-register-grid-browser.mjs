@@ -11,7 +11,7 @@ const rows={bar:[
 ],merch:[{id:'shirt',name:'T-shirt',menu:'t-shirts',price:2000,inventoryItemId:'merch-0'}],prebar:[]}
 const photos={}
 const writes=[]
-let assignment=null,stockReady=false
+let assignment=null,stockReady=false,failedWorkplace=null,partialWorkplace=null
 const layoutWrites=[]
 const layoutReads=[]
 const fixture={
@@ -59,6 +59,8 @@ const server=createServer(async(req,res)=>{
    }
    return reply(assignment)
   }
+  if(name==='upt_own_register_admin_snapshot'&&failedWorkplace&&workplace===failedWorkplace)return reply(null,'fixture unavailable')
+  if(name==='upt_own_register_admin_snapshot'&&partialWorkplace&&workplace===partialWorkplace)return reply({tiles:[],stock:[]})
   if(name==='upt_own_register_admin_snapshot')return reply({
    mode:'own',station,canConfigure:false,canArchive:true,canEdit:true,hasDefault:false,
    workplaces:[{id:'bar',name:'Bar'},{id:'merch',name:'Merch'},{id:'prebar',name:'Opstartbar'}],
@@ -96,6 +98,28 @@ try{
  await grid.waitFor()
  assert.equal(await desktop.getByRole('button',{name:'Afrekenen'}).count(),0)
  assert.equal(await desktop.getByRole('listitem').count(),0)
+ // The active dropdown stays a way out of a failed desk, not a dead end.
+ const work=desktop.getByLabel('Werkplek',{exact:true})
+ failedWorkplace='merch'
+ await work.selectOption('merch')
+ await desktop.getByRole('alert').getByText('Kon de kassa niet laden.',{exact:false}).waitFor()
+ assert.equal(await grid.count(),0,'failed desk never displays the previous desk tiles')
+ assert.deepEqual(await work.locator('option').evaluateAll(nodes=>nodes.map(node=>node.value)),['','bar','merch','prebar'])
+ assert.equal(await work.inputValue(),'merch')
+ assert.deepEqual(writes,[])
+ await work.selectOption('bar')
+ await grid.waitFor()
+ failedWorkplace=null
+ partialWorkplace='merch'
+ await work.selectOption('merch')
+ await desktop.getByRole('alert').getByText('Kon de kassa niet laden.',{exact:false}).waitFor()
+ assert.deepEqual(await work.locator('option').evaluateAll(nodes=>nodes.map(node=>node.value)),['','bar','merch','prebar'])
+ partialWorkplace=null
+ await desktop.getByRole('button',{name:'Opnieuw proberen',exact:true}).click()
+ await grid.getByRole('button',{name:'T-shirt',exact:true}).waitFor()
+ assert.deepEqual(writes,[])
+ await work.selectOption('bar')
+ await grid.getByRole('button',{name:'Cola',exact:true}).waitFor()
  await grid.getByRole('button',{name:'Cola',exact:true}).click()
  assert.equal(await desktop.getByLabel('Naam',{exact:true}).inputValue(),'Cola')
  await desktop.getByLabel('Naam',{exact:true}).fill('Cola rood')
@@ -164,11 +188,20 @@ try{
  await grid.getByRole('button',{name:'Tegel toevoegen',exact:true}).click()
  await desktop.getByLabel('Naam',{exact:true}).fill('Mijn onbewaarde tegel')
  stockReady=true
+ failedWorkplace='prebar'
  const reads=layoutReads.length
  await desktop.evaluate(()=>window.dispatchEvent(new Event('focus')))
+ const refreshError=desktop.getByRole('alert').getByText('Kon de kassa niet laden.',{exact:false})
+ await refreshError.waitFor()
+ assert.equal(await grid.isVisible(),false,'previous tiles cannot be edited until scope is confirmed')
+ assert.deepEqual(await work.locator('option').evaluateAll(nodes=>nodes.map(node=>node.value)),['','bar','merch','prebar'])
+ assert.equal(await desktop.getByRole('button',{name:'Opslaan',exact:true}).count(),0)
+ failedWorkplace=null
+ await desktop.getByRole('button',{name:'Opnieuw proberen',exact:true}).click()
  await picker.getByText('Indeling gekopieerd naar deze kassa.',{exact:false}).waitFor()
  await grid.getByRole('button',{name:'Frisdrank',exact:true}).waitFor()
  assert.equal(await desktop.getByLabel('Naam',{exact:true}).inputValue(),'Mijn onbewaarde tegel')
+ assert.equal(layoutWrites.length,1,'recovering a read never reapplies the layout')
  assert.equal(layoutReads.length,reads+1)
  await desktop.evaluate(()=>window.dispatchEvent(new Event('focus')))
  assert.equal(await picker.getByRole('button',{name:'Indeling toepassen'}).count(),0)

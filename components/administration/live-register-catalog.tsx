@@ -33,6 +33,8 @@ async function load(event:string,workplace:string):Promise<{snapshot:Snapshot;ti
  const response=await rpc('upt_own_register_admin_snapshot',scope)
  if(response.error||!response.data||typeof response.data!=='object')throw Error('catalogue unavailable')
  const snapshot=response.data as Snapshot
+ if(!Array.isArray(snapshot.workplaces)||!snapshot.workplaces.every(item=>item&&typeof item.id==='string'&&typeof item.name==='string'))
+  throw Error('workplaces unavailable')
  const photoIds=snapshot.tiles.filter(row=>row.hasPhoto).map(row=>row.id)
  const photos:Record<string,string>={}
  // Bounded batches avoid oversized responses and browser connection bursts.
@@ -175,6 +177,7 @@ function EventNamedLayouts({event,workplace,station,locale,canApply,hasTiles,blo
 export function LiveRegisterCatalog({event,initialWorkplace,locale,workspace='administration'}:{event:string;initialWorkplace?:string;locale:Locale;workspace?:RegisterWorkspace}){
  const [workplace,setWorkplace]=useState(initialWorkplace??'')
  const [state,setState]=useState<{workplace:string;result?:Awaited<ReturnType<typeof load>>;failed?:boolean}|null>(null)
+ const [choices,setChoices]=useState<{event:string;workplaces:Snapshot['workplaces']}|null>(null)
  const [refresh,setRefresh]=useState(0)
  const [pending,setPending]=useState(false)
  const [saveError,setSaveError]=useState(false)
@@ -183,23 +186,33 @@ export function LiveRegisterCatalog({event,initialWorkplace,locale,workspace='ad
  const [title,stationLabel,choose,loading,failed,retry,unconfigured,eventpay,bar,merch,setup,dormant]=messages[locale]
  useEffect(()=>{
   let active=true
-  void load(event,workplace).then(result=>{if(active)setState({workplace,result})})
-   .catch(()=>{if(active)setState(previous=>previous?.workplace===workplace&&previous.result?previous:{workplace,failed:true})})
+  void load(event,workplace).then(result=>{
+   if(!active)return
+   setChoices({event,workplaces:result.snapshot.workplaces})
+   setState({workplace,result})
+  }).catch(()=>{
+   if(active)setState(previous=>previous?.workplace===workplace&&previous.result?{...previous,failed:true}:{workplace,failed:true})
+  })
   return ()=>{active=false}
  },[event,workplace,refresh])
  const result=state?.workplace===workplace?state.result:undefined
- const options=state?.result?.snapshot.workplaces??[]
+ // A failed catalogue read says nothing about the known workplace choices.
+ const options=choices?.event===event?choices.workplaces:[]
+ const loadFailed=Boolean(state?.workplace===workplace&&state.failed)
  const current=Boolean(workplace&&result)
  const station=result?.snapshot.station
  const scope={p_event:event,p_workplace:workplace}
  async function mutate(name:RpcName,args:RpcArgs){
-  if(busy.current)return false
+  if(busy.current||loadFailed||!result)return false
   busy.current=true;setPending(true);setSaveError(false)
   try{
    const response=await rpc(name,args)
    if(response.error){setSaveError(true);return false}
-   try{setState({workplace,result:await load(event,workplace)})}
-   catch{setState({workplace,failed:true})}
+   try{
+    const next=await load(event,workplace)
+    setChoices({event,workplaces:next.snapshot.workplaces})
+    setState({workplace,result:next})
+   }catch{setState(previous=>previous?.workplace===workplace?{...previous,failed:true}:{workplace,failed:true})}
    return true
   }catch{setSaveError(true);return false}
   finally{busy.current=false;setPending(false)}
@@ -211,12 +224,12 @@ export function LiveRegisterCatalog({event,initialWorkplace,locale,workspace='ad
     <option value="">{choose}</option>
     {options.map(w=><option key={w.id} value={w.id}>{w.name}</option>)}
    </select></label>
-   {state?.workplace===workplace&&state.failed?
-    <div role="alert">{failed} <button type="button" onClick={()=>{setState(null);setRefresh(i=>i+1)}}>{retry}</button></div>:
+   {loadFailed?
+    <div role="alert">{failed} <button type="button" onClick={()=>setRefresh(i=>i+1)}>{retry}</button></div>:
     !result&&<p role="status">{loading}</p>}
    {saveError&&<p role="alert">{failed}</p>}
-   {result?.snapshot.mode==='eventpay'&&<p>{eventpay}</p>}
-   {current&&!station&&result?.snapshot.mode!=='eventpay'&&<div className="space-y-2">
+   {!loadFailed&&result?.snapshot.mode==='eventpay'&&<p>{eventpay}</p>}
+   {!loadFailed&&current&&!station&&result?.snapshot.mode!=='eventpay'&&<div className="space-y-2">
     <p>{unconfigured}</p>
     {result?.snapshot.canConfigure&&<>
      <p>{dormant}</p>
@@ -226,7 +239,7 @@ export function LiveRegisterCatalog({event,initialWorkplace,locale,workspace='ad
      </button>)}
     </>}
    </div>}
-   {result&&station&&<>
+   {result&&station&&<div className="space-y-3" hidden={loadFailed} inert={loadFailed}>
     <EventNamedLayouts key={workplace+':'+station} event={event} workplace={workplace} station={station} locale={locale}
       canApply={result.snapshot.canEdit} hasTiles={result.snapshot.tiles.length>0} blocked={pending} onCopied={refreshCopied} workspace={workspace}/>
     <RegisterCatalogEditor key={workplace} station={station} tiles={result.tiles} inventory={result.snapshot.stock}
@@ -237,6 +250,6 @@ export function LiveRegisterCatalog({event,initialWorkplace,locale,workspace='ad
      p_color:input.color??null,p_price:input.station==='bar'?input.voucherPrice:input.priceCents,
      p_photo_jpeg:photo?await registerPhotoJpeg(photo):null})}
     archiveTile={tile=>mutate('upt_own_register_archive_tile',{...scope,p_station:station,p_tile:tile})}/>
-   </>}
+   </div>}
  </section>
 }
