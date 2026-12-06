@@ -39,6 +39,8 @@ test('command center keeps event scope and does not send Office users to Admin',
  assert.equal(eventCommandPath('administration',eventId),'/portals/administration/modules/events/'+eventId+'/command')
  assert.equal(eventCommandDestination('crew','workplaces',eventId),'/workplaces?event='+eventId)
  assert.equal(eventCommandDestination('crew','timesheets',eventId),'/timesheets?event='+eventId)
+ assert.equal(eventCommandDestination('crew','incidents',eventId),'/incidents?event='+eventId+'&scope=dossier')
+ assert.equal(eventLifecycleDestination('administration','incidentHandover',eventId),'/portals/administration/modules/incidents?event='+eventId+'&scope=dossier')
  assert.equal(eventCommandDestination('administration','events'),'/portals/administration/modules/events')
  for(const destination of ['briefings','timesheets','inventory','guestlist','incidents','sales','workplaces']){
   const href=eventCommandDestination('administration',destination,eventId)

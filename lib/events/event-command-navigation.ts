@@ -16,7 +16,7 @@ type Destination=keyof typeof paths.crew
 
 export function eventCommandDestination(workspace:EventCommandWorkspace,destination:Destination,eventId?:string){
  const path=paths[workspace][destination]
- return path+(eventId?'?event='+encodeURIComponent(eventId):'')
+ return path+(eventId?'?event='+encodeURIComponent(eventId)+(destination==='incidents'?'&scope=dossier':''):'')
 }
 
 /** Preserve the active portal and focus the selected event in its shared editor. */
