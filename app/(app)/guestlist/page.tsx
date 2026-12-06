@@ -6,10 +6,14 @@ import {GuestlistEntranceClient,type GuestlistEntry} from '@/components/crew/gue
 import {BackstageArtistChecklist,type ArtistChecklistRow} from '@/components/crew/backstage-artist-checklist'
 import {GuestlistImportForm} from '@/components/crew/guestlist-import-form'
 import {PlatformAiAssistant} from '@/components/admin/platform-ai-assistant'
+import {requestUiLocale} from '@/lib/server-locale'
+import {guestlistScopeCopy} from '@/lib/events/guestlist-scope-copy'
 
 export const dynamic='force-dynamic'
 
 type EventRow={id:string;name:string;status:string;start_at:string;end_at:string}
+
+const eventIdPattern=/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i
 
 export default async function GuestlistPage({
   searchParams,
@@ -39,6 +43,7 @@ export default async function GuestlistPage({
       s.from('responsible_assignments').select('event_id').eq('user_id',current.id),
       s.from('event_members').select('event_id').eq('user_id',current.id),
     ])
+    eventLoadError=Boolean(shiftResult.error||responsibleResult.error||memberResult.error)
     ownShifts=(shiftResult.data||[]) as typeof ownShifts
     ownResponsible=(responsibleResult.data||[]) as typeof ownResponsible
     const ids=[...new Set([
@@ -48,16 +53,28 @@ export default async function GuestlistPage({
     ])]
     if(ids.length){
       const {data,error}=await s.from('events').select('id,name,status,start_at,end_at').in('id',ids).neq('status','archived').order('start_at')
-      eventLoadError=Boolean(error)
+      eventLoadError=eventLoadError||Boolean(error)
       events=(data||[]) as EventRow[]
     }
   }
 
-  const selected=events.find(event=>event.id===params.event)||events[0]||null
+  // Opening a link is not permission to move the operator to a different guest list.
+  const eventRequested=params.event!==undefined
+  const requestedEvent=typeof params.event==='string'&&eventIdPattern.test(params.event)?params.event.toLowerCase():null
+  const selected=eventLoadError?null:eventRequested?events.find(event=>event.id===requestedEvent)??null:events[0]??null
   if(!selected){
-    return <main className="space-y-4 p-4 pb-28 md:p-8">
-      <h1 className="text-3xl font-black">Inkom & Guestlist</h1>
-      <p className="rounded-2xl border p-4 text-muted-foreground">Geen toegewezen evenement met guestlist beschikbaar.</p>
+    const copy=guestlistScopeCopy[await requestUiLocale()]
+    return <main className="space-y-4 p-4 pb-28 md:p-8" data-guestlist-event-unavailable data-no-translate>
+      <h1 className="text-3xl font-black">{copy.title}</h1>
+      <p role="status" className="rounded-2xl border p-4 text-muted-foreground">{eventLoadError?copy.failed:eventRequested?copy.unavailable:copy.empty}</p>
+      {eventLoadError?<a href="" className="inline-flex rounded-xl border px-4 py-3 font-bold">{copy.retry}</a>:
+       events.length>0&&<form method="get" className="flex flex-col gap-2 sm:flex-row">
+        <select name="event" aria-label={copy.choose} defaultValue="" required className="min-w-0 flex-1 rounded-xl border bg-background p-3">
+          <option value="" disabled>{copy.choose}</option>
+          {events.map(event=><option key={event.id} value={event.id}>{event.name}</option>)}
+        </select>
+        <button className="rounded-xl border px-4 py-3 font-bold">{copy.open}</button>
+       </form>}
     </main>
   }
 
@@ -102,7 +119,6 @@ export default async function GuestlistPage({
   }
 
   return <main className="mx-auto max-w-6xl space-y-6 p-4 pb-28 md:p-8">
-    {eventLoadError&&<p className="rounded-2xl border border-amber-500/40 p-4 text-sm text-amber-600">Evenementen konden tijdelijk niet volledig worden geladen.</p>}
     {guestlistLoadError&&<p className="rounded-2xl border border-amber-500/40 p-4 text-sm text-amber-600">Guestlist kon tijdelijk niet volledig worden geladen. De pagina blijft beschikbaar zodat je opnieuw kunt proberen.</p>}
     {backstageLoadError&&<p className="rounded-2xl border border-amber-500/40 p-4 text-sm text-amber-600">Backstage-checklist kon tijdelijk niet volledig worden geladen.</p>}
 
@@ -117,7 +133,7 @@ export default async function GuestlistPage({
         <select name="event" defaultValue={selected.id} className="min-w-0 flex-1 rounded-xl border bg-background p-3">
           {events.map(event=><option key={event.id} value={event.id}>{event.name}</option>)}
         </select>
-        {params.workplace&&<input type="hidden" name="workplace" value={params.workplace}/>}<button className="rounded-xl border px-4 py-3 font-bold">EVENEMENT OPENEN</button>
+        <button className="rounded-xl border px-4 py-3 font-bold">EVENEMENT OPENEN</button>
       </form>
     </header>
 
