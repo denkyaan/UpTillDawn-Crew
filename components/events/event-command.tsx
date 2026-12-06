@@ -9,26 +9,13 @@ import {EventLifecyclePanel} from '@/components/events/event-lifecycle-panel'
 import {automaticEventSteps,closingChecklistEvidence,type EventStep,type ManualConfirmation} from '@/lib/events/event-lifecycle-checklist'
 import {requestUiLocale} from '@/lib/server-locale'
 import {AdministrationUnavailable} from '@/components/administration/administration-unavailable'
-import {completeEventReportRows,endReportCopy,mayRetryEventDossier,recordedGrossMinutes} from '@/lib/events/event-dossier-readiness'
-import {eventCommandDestination,type EventCommandWorkspace} from '@/lib/events/event-command-navigation'
+import {completeEventReportRows,endReportCopy,eventAlertCopy,exactOperationalAlerts,mayRetryEventDossier,recordedGrossMinutes} from '@/lib/events/event-dossier-readiness'
+import {eventCommandDestination,eventCommandPath,type EventCommandWorkspace} from '@/lib/events/event-command-navigation'
 
 type ReadinessDetails={
  missingResponsibles:Array<{workplaceId:string;name:string}>
  missingBriefings:Array<{workplaceId:string;name:string}>
  missingOpeningChecklists:Array<{workplaceId:string;name:string}>
-}
-
-type OperationalAlert={
- id:string
- event_id:string
- workplace_id:string|null
- user_id:string|null
- kind:string
- detected_at:string
- active_staff:number|null
- minimum_staff:number|null
- observed_minutes:number|null
- threshold_minutes:number|null
 }
 
 type Snapshot={
@@ -62,23 +49,25 @@ export async function EventCommand({params,workspace='crew'}:{params:Promise<{id
  const workplaces=eventCommandDestination(workspace,'workplaces',id)
  const s=await createClient()
  const isAdmin=current.isAdmin===true
+ const readsAlerts=isAdmin||current.role==='responsible_lead'
  const getLifecycle=s.rpc as unknown as (name:'upt_admin_event_lifecycle_get',args:{p_event:string})=>PromiseLike<{
   data:Partial<Record<EventStep,ManualConfirmation>>|null;error:unknown
  }>
- const [{data,error},{data:detailData,error:detailError},{data:alertRows},{data:workplaceRows},manual,locale]=await Promise.all([
+ const [{data,error},{data:detailData,error:detailError},alertRead,{data:workplaceRows},manual,locale]=await Promise.all([
   s.rpc('upt_event_command_snapshot',{p_event:id}),
   s.rpc('upt_event_readiness_details',{p_event:id}),
-  s.rpc('upt_operational_alerts'),
+  readsAlerts?s.rpc('upt_operational_alerts',undefined,{get:true,count:'exact'}).eq('event_id',id):null,
   s.from('workplaces').select('id,name').eq('event_id',id),
   isAdmin?getLifecycle.call(s,'upt_admin_event_lifecycle_get',{p_event:id}):null,
-  isAdmin||workspace==='administration'?requestUiLocale():'nl' as const,
+  readsAlerts||workspace==='administration'?requestUiLocale():'nl' as const,
  ])
  if(error&&workspace==='administration'&&mayRetryEventDossier(error))return <AdministrationUnavailable locale={locale}/>
  if(error||!data)redirect(events)
  const reportCopy=endReportCopy[locale]
  const snapshot=data as unknown as Snapshot
  const details=(detailData||{missingResponsibles:[],missingBriefings:[],missingOpeningChecklists:[]}) as unknown as ReadinessDetails
- const alerts=((alertRows||[]) as OperationalAlert[]).filter(alert=>alert.event_id===id)
+ const alerts=alertRead?exactOperationalAlerts(alertRead,id):null
+ const alertCopy=eventAlertCopy[locale]
  const workplaceNames=new Map((workplaceRows||[]).map(row=>[row.id,row.name]))
  const r=snapshot.readiness
  const readiness=[r.responsiblesReady,r.staffingReady,r.briefingReady,r.openingReady,r.inventoryReady,r.noOpenIncidents]
@@ -124,7 +113,12 @@ export async function EventCommand({params,workspace='crew'}:{params:Promise<{id
    </div>
   </header>
 
-  {alerts.length>0&&<section className="rounded-2xl border border-amber-500/40 p-5">
+  {readsAlerts&&alerts===null&&<section data-event-alerts="unverified" data-no-translate className="rounded-2xl border border-amber-500/40 p-5">
+   <h2 className="text-xl font-black">{alertCopy.title}</h2>
+   <p role="status" className="text-sm text-muted-foreground">{alertCopy.unavailable}</p>
+   <a className="mt-2 inline-flex rounded-lg border px-3 py-2 font-semibold" href={eventCommandPath(workspace,id)}>{alertCopy.retry}</a>
+  </section>}
+  {alerts&&alerts.length>0&&<section data-event-alerts="verified" className="rounded-2xl border border-amber-500/40 p-5">
    <div className="flex flex-wrap items-center justify-between gap-3">
     <div><h2 className="text-xl font-black">Operationele anomalieën</h2><p className="text-sm text-muted-foreground">Actieve signalen die momenteel aandacht vragen.</p></div>
     <span className="rounded-full border border-amber-500/50 px-3 py-1 text-xs font-black text-amber-500">{alerts.length} ACTIEF</span>
@@ -136,8 +130,8 @@ export async function EventCommand({params,workspace='crew'}:{params:Promise<{id
       <span className="text-xs text-muted-foreground">{new Date(alert.detected_at).toLocaleString('nl-BE')}</span>
      </div>
      {alert.workplace_id&&<p className="text-sm text-muted-foreground">{workplaceNames.get(alert.workplace_id)||'Werkplek'}</p>}
-     {alert.active_staff!==null&&<p className="mt-1 text-sm">Bezetting: {alert.active_staff}/{alert.minimum_staff??0}</p>}
-     {alert.observed_minutes!==null&&<p className="mt-1 text-sm">{alert.observed_minutes} min gemeten · grens {alert.threshold_minutes??0} min</p>}
+     {alert.active_staff!==null&&<p className="mt-1 text-sm">Bezetting: {alert.active_staff}/{alert.minimum_staff??<span data-no-translate>{alertCopy.unknown}</span>}</p>}
+     {alert.observed_minutes!==null&&<p className="mt-1 text-sm">{alert.observed_minutes} min gemeten · grens {alert.threshold_minutes===null?<span data-no-translate>{alertCopy.unknown}</span>:`${alert.threshold_minutes} min`}</p>}
     </article>)}
    </div>
   </section>}

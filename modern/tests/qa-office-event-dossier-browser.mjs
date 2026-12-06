@@ -45,7 +45,7 @@ try{
   try{
    await ctx.addCookies([{name:'sb-127-auth-token',value:'base64-'+encode(session),url:origin},{name:'uptilldawn-language',value:locale,url:origin},{name:'uptilldawn-language-source',value:'account',url:origin}])
    await ctx.routeWebSocket('**/*',ws=>ws.close())
-   let stage='snapshot-down',writes=0,closeRequests=0,reportReads=new Set()
+   let stage='snapshot-down',writes=0,closeRequests=0,reportReads=new Set(),alertRole='admin',alertReads=0
    const headers={'access-control-allow-origin':origin,'access-control-allow-headers':'*','access-control-allow-methods':'GET,POST,HEAD,OPTIONS'}
    await ctx.route('**/*',async r=>{
     const loc=new URL(r.request().url()), method=r.request().method(), key=loc.pathname.split('/').at(-1)
@@ -71,6 +71,20 @@ try{
      if(stage==='denied')return r.fulfill({status:403,json:{code:'42501',message:'fixture denied'},headers})
      return r.fulfill({status:200,json:stage.startsWith('close-')?{...snapshot,event:{...record,status:'end',ended:true}}:snapshot,headers})
     }
+    if(key==='upt_operational_alerts'){
+     alertReads++
+     assert.ok(['admin','responsible_lead'].includes(alertRole))
+     assert.equal(method,'GET')
+     assert.equal(loc.searchParams.get('event_id'),'eq.'+eventId)
+     assert.match(r.request().headers().prefer,/count=exact/)
+     const alert={id:'65a4977a-4b9b-4373-b97c-ff16936e3064',event_id:eventId,kind:'understaffed',
+      detected_at:record.startAt,workplace_id:null,active_staff:2,minimum_staff:null,observed_minutes:null,threshold_minutes:null}
+     if(stage==='alerts-down')return r.fulfill({status:503,json:{code:'PGRST000',message:'PRIVATE diagnostic'},headers:{...headers,'retry-after':'0','access-control-expose-headers':'Retry-After'}})
+     const rows=stage==='alerts-ready'||stage==='alerts-partial'?[alert]:
+      stage==='alerts-foreign'?[{...alert,event_id:'696dc3a6-d4a7-4292-9eef-f9200dcad539'}]:[]
+     const count=stage==='alerts-partial'?2:rows.length
+     return r.fulfill({status:200,json:rows,headers:{...headers,'access-control-expose-headers':'content-range','content-range':count?`0-0/${count}`:'*/0'}})
+    }
     const reportSource=['shifts','work_sessions','incidents'].includes(key)&&loc.searchParams.get('event_id')==='eq.'+eventId
     if(reportSource){
      reportReads.add(key)
@@ -89,8 +103,8 @@ try{
      if(method==='HEAD')return r.fulfill({status:200,headers:responseHeaders})
      return r.fulfill({status:200,json,headers:responseHeaders})
     }
-    let json=key==='upt_current_session_context'?[profile]:loc.pathname==='/auth/v1/user'?actor:
-     key==='upt_is_admin'||key==='upt_can_manage_administration'?true:
+    let json=key==='upt_current_session_context'?[{...profile,role:alertRole,effective_role:alertRole}]:loc.pathname==='/auth/v1/user'?actor:
+     key==='upt_is_admin'||key==='upt_can_manage_administration'?alertRole==='admin':
      key==='upt_my_portal_assignments'?[{portal:'administration',role:'administrative_staff',approved:true,revoked_at:null}]:
      key==='upt_chat_unread_total'||key==='upt_notification_badge_count'?0:
      key==='upt_admin_event_lifecycle_get'?{}:
@@ -138,6 +152,34 @@ try{
    assert.deepEqual((await time.locator('b').textContent()).match(/\d+/g),['0','1'],'round total 58 seconds once, not every separate 29-second session')
    assert.equal(await time.getByRole('status').count(),0)
    assert.equal(await panel.getByRole('status').count(),0)
+   const alerts=page.locator('[data-event-alerts]')
+   const copy={nl:['Meldingen opnieuw laden','Niet bevestigd'],fr:['Recharger les alertes','Non confirmé'],
+    en:['Reload alerts','Not confirmed'],de:['Meldungen neu laden','Nicht bestätigt']}[locale]
+   for(const eventPath of [path,origin+'/events/'+eventId+'/command']){
+    stage='alerts-down'
+    await page.goto(eventPath,{waitUntil:'domcontentloaded'})
+    await alerts.getByRole('status').waitFor()
+    assert.doesNotMatch(await alerts.textContent(),/PRIVATE/)
+    stage='alerts-ready'
+    const reloadAlerts=alerts.getByRole('link',{name:copy[0],exact:true})
+    await (mobile?reloadAlerts.tap():reloadAlerts.click())
+    await page.locator('[data-event-alerts="verified"]').waitFor()
+    assert.equal(page.url(),eventPath)
+    assert.ok((await alerts.textContent()).includes(copy[1]),'missing threshold must not display zero')
+    assert.doesNotMatch(await alerts.textContent(),/2\s*\/\s*0/)
+    for(const broken of ['alerts-partial','alerts-foreign']){
+     stage=broken
+     await page.reload()
+     await alerts.getByRole('status').waitFor()
+     assert.equal(await alerts.locator('article').count(),0)
+    }
+    stage='verified-empty'
+    await page.reload()
+    await page.getByRole('heading',{name:record.name,exact:true}).waitFor()
+    assert.equal(await alerts.count(),0,'only a confirmed empty query may suppress alerts')
+   }
+   await page.goto(path,{waitUntil:'domcontentloaded'})
+   await panel.waitFor()
    const closePanel=page.locator('[data-event-close]')
    assert.equal(await closePanel.count(),0,'already closed events cannot be closed again')
    assert.equal(await page.locator('dialog form input[name="event_id"][value="'+eventId+'"]').count(),1)
@@ -185,7 +227,18 @@ try{
    await page.waitForURL(origin+'/portals/administration/modules/events')
    assert.equal(reportReads.size,0,'confirmed denial must not start end-report reads')
    assert.equal(writes,0)
-   console.log('PASS Office dossier retry, report unknown vs zero, manual close and clean recovery',locale,mobile?'mobile':'desktop')
+   stage='alerts-ready'
+   alertRole='responsible_lead'
+   await page.goto(origin+'/events/'+eventId+'/command',{waitUntil:'domcontentloaded'})
+   await page.locator('[data-event-alerts="verified"]').waitFor()
+   assert.equal(await page.locator('[data-event-end-report]').count(),0)
+   alertRole='staff'
+   const previousReads=alertReads
+   await page.reload()
+   await page.getByRole('heading',{name:record.name,exact:true}).waitFor()
+   assert.equal(alertReads,previousReads,'staff must not query the operational alerts RPC')
+   assert.equal(await alerts.count(),0)
+   console.log('PASS Office / Admin / Responsible alerts and incident-free read retry; staff receives no alerts',locale,mobile?'mobile':'desktop')
   }finally{await ctx.close()}
  }
 }finally{await browser?.close();await new Promise(r=>server.close(r))}

@@ -28,3 +28,23 @@ export function recordedGrossMinutes(sessions:readonly {started_at:string;ended_
  }
  return Math.round(elapsed/60000)
 }
+
+export function exactOperationalAlerts<T extends {id:string;event_id:string}>(
+ result:{data:readonly T[]|null;count:number|null;error:unknown},eventId:string,
+):readonly T[]|null{
+ const rows=completeEventReportRows(result)
+ const seen=new Set<string>()
+ if(!rows)return null
+ for(const row of rows){
+  if(!row||row.event_id!==eventId||typeof row.id!=='string'||!row.id||seen.has(row.id))return null
+  seen.add(row.id)
+ }
+ return rows
+}
+
+export const eventAlertCopy={
+ nl:{title:'Operationele anomalieën',unavailable:'De meldingen voor dit evenement konden niet volledig gecontroleerd worden.',retry:'Meldingen opnieuw laden',unknown:'Niet bevestigd'},
+ fr:{title:'Anomalies opérationnelles',unavailable:'Les alertes de cet événement n’ont pas pu être vérifiées intégralement.',retry:'Recharger les alertes',unknown:'Non confirmé'},
+ en:{title:'Operational anomalies',unavailable:'The alerts for this event could not be fully verified.',retry:'Reload alerts',unknown:'Not confirmed'},
+ de:{title:'Operative Anomalien',unavailable:'Die Meldungen für diese Veranstaltung konnten nicht vollständig geprüft werden.',retry:'Meldungen neu laden',unknown:'Nicht bestätigt'},
+} as const
