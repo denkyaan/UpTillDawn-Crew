@@ -13,7 +13,7 @@ const {outputFiles}=await build({
  define:{'process.env.NEXT_PUBLIC_SUPABASE_URL':'"http://127.0.0.1:54321"','process.env.NODE_ENV':'"development"'},
  bundle:true,jsx:'automatic',write:false,outfile:'fixture.js',
  plugins:[{name:'isolate-unrelated-maker-panels',setup(builder){
-  const paths=/^(next\/dynamic|\.\/(god-mode-editor|god-visual-builder|god-automation-builder|god-data-editor|god-sql-editor|maker-overview|maker-logs|code-editor))$/
+  const paths=/^(next\/dynamic|\.\/(god-mode-editor|god-visual-builder|god-automation-builder|god-data-editor|maker-overview|maker-logs|code-editor))$/
   builder.onResolve({filter:paths},args=>({path:args.path,namespace:'unused-panel'}))
   builder.onLoad({filter:/.*/,namespace:'unused-panel'},args=>({contents:args.path==='next/dynamic'?'export default ()=>()=>null':'export default function Placeholder(){return null}; export {Placeholder as GodModeEditor, Placeholder as GodVisualBuilder, Placeholder as GodAutomationBuilder, Placeholder as GodDataEditor, Placeholder as GodSqlEditor, Placeholder as MakerOverview, Placeholder as MakerLogs};',loader:'js'}))
   builder.onResolve({filter:/^@\//},async args=>builder.resolve(resolve(process.cwd(),args.path.slice(2)),{kind:args.kind,resolveDir:process.cwd()}))

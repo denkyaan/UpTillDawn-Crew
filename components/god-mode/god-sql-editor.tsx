@@ -33,7 +33,7 @@ const diagnosticsCopy={
  de:{heading:'Datenbankprüfung ohne Token',help:'Prüft nur die Datenbank dieses Portals. Liest keine Tabelleninhalte und ändert nichts.',connection:'Verbindung prüfen',schema:'Tabellen prüfen',migrations:'Migrationen ansehen',connected:'Verbindung bestätigt.',yes:'Vorhanden',no:'Fehlt',empty:'Keine Migrationsversionen gefunden.',failed:'Die Prüfung ist nicht verfügbar. Versuche es erneut.'},
 } as const
 
-function ManagedDatabaseChecks({locale,environment}:{locale:SupportedUiLocale;environment:'main'|'production'}){
+export function ManagedDatabaseChecks({locale,environment}:{locale:SupportedUiLocale;environment:'main'|'production'}){
  const t=diagnosticsCopy[locale]
  const inFlight=useRef(false)
  const [busy,setBusy]=useState(false)

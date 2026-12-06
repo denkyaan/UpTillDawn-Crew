@@ -13,13 +13,14 @@ const {outputFiles}=await build({
  define:{'process.env.NEXT_PUBLIC_SUPABASE_URL':'"http://127.0.0.1:54321"','process.env.NODE_ENV':'"development"'},
  bundle:true,jsx:'automatic',write:false,outfile:'fixture.js',
  plugins:[{name:'mock-unrelated-maker-panels',setup(builder){
-  const paths=/^(next\/dynamic|\.\/(god-mode-editor|god-visual-builder|god-automation-builder|god-data-editor|god-sql-editor|maker-overview|maker-logs|code-editor))$/
+  const paths=/^(next\/dynamic|\.\/(god-mode-editor|god-visual-builder|god-automation-builder|god-data-editor|maker-overview|maker-logs|code-editor))$/
   builder.onResolve({filter:paths},args=>({path:args.path,namespace:'unused-panel'}))
   builder.onLoad({filter:/.*/,namespace:'unused-panel'},args=>({contents:args.path==='next/dynamic'?'export default ()=>()=>null':'export default function Placeholder(){return null}; export {Placeholder as GodModeEditor, Placeholder as GodVisualBuilder, Placeholder as GodAutomationBuilder, Placeholder as GodDataEditor, Placeholder as GodSqlEditor, Placeholder as MakerOverview, Placeholder as MakerLogs};',loader:'js'}))
   builder.onResolve({filter:/^@\//},async args=>builder.resolve(resolve(process.cwd(),args.path.slice(2)),{kind:args.kind,resolveDir:process.cwd()}))
  }}],
 })
 const bundle=outputFiles.find(file=>file.path.endsWith('.js')).contents
+let sqlDiagnosticAttempt=0; const sqlCalls=[]
 let stored=false,managedMode="off",statusReads=0,sourceReads=0,disconnects=0
 const proposalCalls=[]
 const server=createServer(async(req,res)=>{
@@ -52,7 +53,13 @@ const server=createServer(async(req,res)=>{
    return json({base:'a'.repeat(40),title:'Fictief concept',answer:'Niet gepubliceerd',
     changes:[{path:'app/layout.tsx',content:'export const title = "New"'}],selectedFiles:['app/layout.tsx']})
   }
-  if(url.pathname==='/api/god/sql')return json({connected:false})
+  if(url.pathname==='/api/god/sql'){
+   if(!url.searchParams.has('diagnostic'))return json({connected:false,environment:'main'})
+   sqlCalls.push([req.method,url.search])
+   sqlDiagnosticAttempt++
+   if(sqlDiagnosticAttempt===1)return json({},503)
+   return json({environment:sqlDiagnosticAttempt===2?'production':'main',diagnostic:{mode:'managed-diagnostics',readOnly:true,ok:true}})
+  }
   if(url.pathname==='/api/god/error-reports')return json({reports:[]})
   if(url.pathname==='/api/god/connection'){assert.equal(req.method,'DELETE');disconnects++;stored=false;return json({ok:true})}
   return json({error:'unexpected fixture route'},404)
@@ -112,6 +119,25 @@ try{
    else assert.equal(await unlink.isDisabled(),true)
    assert.deepEqual([statusReads,sourceReads,disconnects],[before[0]+1+Number(mode==='invalid'),before[1]+1+Number(mode==='invalid'),before[2]+Number(initial)],'no repeated provider load')
   }
+  const [dbCheck,dbFailed,dbOK,dbAdvanced,dbToken]={
+   nl:['Verbinding controleren','De controle is niet beschikbaar. Probeer opnieuw.','Verbinding bevestigd.','Geavanceerde SQL-toegang','Supabase Management API-token'],
+   en:['Check connection','The check is unavailable. Try again.','Connection verified.','Advanced SQL access','Supabase Management API token'],
+   fr:['Vérifier la connexion','Contrôle indisponible. Réessayez.','Connexion confirmée.','Accès SQL avancé','Jeton Supabase Management API'],
+   de:['Verbindung prüfen','Die Prüfung ist nicht verfügbar. Versuche es erneut.','Verbindung bestätigt.','Erweiterter SQL-Zugriff','Supabase-Management-API-Token'],
+  }[locale]
+  sqlDiagnosticAttempt=0;sqlCalls.length=0
+  const advancedSql=page.getByText(dbAdvanced,{exact:true})
+  const sqlToken=page.getByLabel(dbToken,{exact:true})
+  assert.equal(await sqlToken.isVisible(),false)
+  for(let n=0;n<3;n++){
+   await tap(page.getByRole('button',{name:dbCheck,exact:true}))
+   await page.getByText(n===2?dbOK:dbFailed,{exact:true}).waitFor()
+   if(n<2)assert.equal(await page.getByText(dbOK,{exact:true}).count(),0)
+  }
+  assert.deepEqual(sqlCalls,Array.from({length:3},()=>['GET','?diagnostic=connection&environment=main']))
+  await tap(advancedSql)
+  await sqlToken.waitFor()
+  await page.getByText(dbOK,{exact:true}).waitFor()
   const [recovery,field,execute]={
    nl:['AI & herstel','AI tekstuitvoering opdracht','AI OPDRACHT UITVOEREN'],
    en:['AI & recovery','AI change request','Run AI request'],
