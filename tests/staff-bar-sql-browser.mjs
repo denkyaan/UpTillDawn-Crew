@@ -16,7 +16,13 @@ const tokenLabels={
  fr:['Encaisser','Confirmer les espèces reçues','Retour','Encaissement enregistré','Commande suivante','Vérifier à nouveau'],
  de:['Abrechnen','Bargeldempfang bestätigen','Zurück','Buchung erfasst','Nächste Bestellung','Erneut prüfen'],
 }
-export async function exerciseStaffRegisterBrowser({actorId,scope,discover,catalogue,book,lookup,inspect,resetCase}){
+const closingLabels={
+ nl:['Poging afsluiten','Poging afsluiten zonder verkoop'],
+ en:['Close attempt','Close attempt without a sale'],
+ fr:['Clôturer la tentative','Clôturer sans enregistrer de vente'],
+ de:['Versuch abschließen','Versuch ohne Verkauf abschließen'],
+}
+export async function exerciseStaffRegisterBrowser({actorId,scope,discover,catalogue,book,lookup,inspect,resetCase,closeUnbooked,lookupUnbooked}){
  const tokens=scope.station==='tokens'
  const merch=scope.station==='merch'
  const compiled=await build({stdin:{sourcefile:'staff-bar-sql-fixture.tsx',resolveDir:process.cwd(),loader:'tsx',contents:`
@@ -37,11 +43,12 @@ export async function exerciseStaffRegisterBrowser({actorId,scope,discover,catal
   transport={{
    checkout:(intent,signal)=>request('/checkout',{method:'POST',signal,body:JSON.stringify(intent)}),
    receipt:(ref,signal)=>request('/receipt?request='+ref.requestId+'&session='+ref.workSessionId,{signal}),
+   ${closeUnbooked?"closeUnbooked:(ref,tenderClear,signal)=>request('/close-unbooked',{method:'POST',signal,body:JSON.stringify({ref,tenderClear})}),":""}
   }}/>)
  `},jsx:'automatic',bundle:true,write:false,outfile:'fixture.js'})
  const assets=new Map(compiled.outputFiles.map(f=>[f.path.endsWith('.css')?'/fixture.css':'/fixture.js',f.contents]))
  const nonce=randomUUID()
- let calls=[],lastIntent=null,badReceiptReads=0,failDiscovery=false
+ let calls=[],lastIntent=null,badReceiptReads=0,failDiscovery=false,skipBooking=false
  const server=createServer(async(req,res)=>{
   const url=new URL(req.url,'http://127.0.0.1')
   const json=(status,data)=>{res.writeHead(status,{'content-type':'application/json','cache-control':'no-store'});res.end(JSON.stringify(data))}
@@ -67,15 +74,29 @@ export async function exerciseStaffRegisterBrowser({actorId,scope,discover,catal
     lastIntent=JSON.parse(raw)
     for(const k of Object.keys(scope))assert.equal(lastIntent[k],scope[k])
     calls.push('checkout')
+    if(skipBooking){skipBooking=false;return json(503,{message:'No transaction started'})}
     const row=await book(lastIntent)
     assert.equal(row.requestId,lastIntent.requestId)
     return json(503,{message:'Lost reply after SQL commit'})
+   }
+   if(url.pathname==='/close-unbooked'&&req.method==='POST'&&closeUnbooked){
+    let raw='';for await(const chunk of req){raw+=chunk;if(raw.length>2000)return json(413,{})}
+    const {ref,tenderClear}=JSON.parse(raw)
+    for(const k of Object.keys(scope))assert.equal(ref[k],scope[k])
+    assert.equal(tenderClear,true)
+    calls.push('close')
+    const result=await closeUnbooked(ref)
+    assert.equal(result.status,'closed-unbooked')
+    assert.equal(result.requestId,ref.requestId)
+    return json(503,{message:'Lost close acknowledgement after commit'})
    }
    if(url.pathname==='/receipt'&&req.method==='GET'){
     calls.push('receipt')
     const row=await lookup(url.searchParams.get('session'),url.searchParams.get('request'))
     if(row&&badReceiptReads>0){badReceiptReads--;return json(200,{status:'found',receipt:{...row,...(tokens?{looseVouchers:999}:merch?{cashCents:1238}:{redeemedHalfUnits:1})}})}
-    return json(200,row?{status:'found',receipt:row}:{status:'absent'})
+    if(row)return json(200,{status:'found',receipt:row})
+    const closure=await lookupUnbooked?.(url.searchParams.get('session'),url.searchParams.get('request'))
+    return json(200,closure?{status:'closed-unbooked',closure}:{status:'absent'})
    }
    return json(404,{})
   }catch(error){calls.push('failed');return json(500,{message:String(error)})}
@@ -183,6 +204,31 @@ export async function exerciseStaffRegisterBrowser({actorId,scope,discover,catal
     await tile().waitFor()
     assert.deepEqual(calls,['discover','discover','discover','catalogue','checkout','discover','receipt','receipt',...(tokens||merch?['receipt','receipt']:[]),'receipt','catalogue'])
     assert.deepEqual(await inspect(),after)
+    if(closeUnbooked){
+     calls=[];skipBooking=true
+     await activate(tile());await activate(tile())
+     await activate(button(checkout));await activate(button(confirm))
+     await page.getByRole('alert').waitFor()
+     await Promise.all([page.waitForResponse(r=>new URL(r.url()).pathname==='/receipt'),activate(button(retry))])
+     await button(retry).and(page.locator('button:not([disabled])')).waitFor()
+     assert.equal(await button(checkout).count(),0,'an absent receipt alone cannot release checkout')
+     const [action,finalize]=closingLabels[locale]
+     await activate(page.getByText(action,{exact:true}))
+     assert.equal(await button(finalize).isDisabled(),true)
+     await activate(page.getByRole('checkbox'))
+     await Promise.all([page.waitForResponse(r=>new URL(r.url()).pathname==='/close-unbooked'),activate(button(finalize))])
+     await button(retry).and(page.locator('button:not([disabled])')).waitFor()
+     assert.deepEqual(calls,['checkout','receipt','close'])
+     assert.equal(await page.locator('[data-staff-attempt="closed"]').count(),0,'lost close reply is not proof')
+     await page.reload()
+     await page.locator('[data-staff-attempt="closed"]').waitFor()
+     assert.equal(await page.locator('[data-staff-token-receipt]').count(),0)
+     await activate(button(next));await tile().waitFor()
+     await assert.rejects(book(lastIntent),{code:'22023',message:'own_register_attempt_closed_unbooked'})
+     assert.deepEqual(calls,['checkout','receipt','close','discover','receipt','receipt','catalogue'])
+     assert.deepEqual(await inspect(),after,'closing never issues vouchers or changes stock')
+     console.log('Staff Tokens browser: explicit physical check, no booking, lost close response recovered safely',locale,mobile?'mobile':'desktop')
+    }
     await context.close()
     await resetCase(committed)
     assert.deepEqual(await inspect(),before,'remove only this exact synthetic order after committed receipt proof')

@@ -154,3 +154,52 @@ test('Merch cash receipt reconciles the rounded amount and immutable lines befor
  envelope=saved
  assert.equal(await register.dismiss(id(5),r=>Boolean(r.merchSummary)),true)
 })
+
+test('only an exact server-closed attempt releases the desk; absence and changed shift never do',async()=>{
+ const state=fake(),c=scope(),key=registerPendingKey(id(9),c),calls=[]
+ const closure={status:'closed-unbooked',...ref('tokens')}
+ let answer={status:'absent'}
+ const transport={
+  checkout:async()=>{calls.push('checkout');return {status:'absent'}},
+  receipt:async()=>answer,
+  closeUnbooked:async(reference,tenderClear)=>{
+   calls.push('close');assert.deepEqual(reference,ref('tokens'));assert.equal(tenderClear,true)
+   return {status:'unavailable'} // The acknowledgement can be lost separately.
+  },
+ }
+ const desk=handoff(state,c,transport)
+ assert.equal((await desk.submit(order.tokens,true)).status,'unverified')
+ assert.equal((await desk.closeUnbooked(false)).status,'bad_input')
+ assert.equal((await handoff(state,scope('tokens',id(44)),transport).closeUnbooked(true)).status,'pending')
+ assert.deepEqual(calls,['checkout'])
+ assert.equal((await desk.closeUnbooked(true)).status,'unverified')
+ assert.equal(await desk.dismissClosedUnbooked(),false)
+ for(const invalid of [{...closure,requestId:id(75)},{...closure,workplaceId:id(75)},{...closure,workSessionId:id(75)},{...closure,status:'absent'}]){
+  answer={status:'closed-unbooked',closure:invalid}
+  assert.equal((await desk.recover()).status,'unverified')
+  assert.equal(await desk.dismissClosedUnbooked(),false)
+ }
+ assert.ok(state.map.has(key))
+ assert.equal((await desk.submit(order.tokens,true)).status,'pending')
+ answer={status:'closed-unbooked',closure}
+ assert.deepEqual(await desk.recover(),{status:'closed-unbooked',reference:ref('tokens')})
+ assert.ok(state.map.has(key),'first proof does not silently clear the desk')
+ assert.equal(await desk.dismissClosedUnbooked(),true)
+ assert.equal(state.map.size,0)
+ assert.deepEqual(calls,['checkout','close'])
+})
+
+test('a pinned known receipt cannot be closed as unbooked',async()=>{
+ const state=fake(),c=scope()
+ let reads={status:'found',receipt:receipt('tokens')},closed=0
+ const desk=handoff(state,c,{
+  checkout:async()=>reads,receipt:async()=>reads,closeUnbooked:async()=>{closed++;return reads},
+ })
+ assert.equal((await desk.submit(order.tokens,true)).status,'confirmed')
+ reads={status:'closed-unbooked',closure:{status:'closed-unbooked',...ref('tokens')}}
+ assert.equal((await desk.closeUnbooked(true)).status,'pending')
+ assert.equal(await desk.dismissClosedUnbooked(),false)
+ assert.equal((await desk.recover()).status,'unverified')
+ assert.equal(closed,0)
+ assert.equal(state.map.size,1)
+})

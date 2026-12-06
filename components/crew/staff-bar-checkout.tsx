@@ -3,6 +3,7 @@
 import {PaperBarRegister,type BarOrder} from './paper-bar-register'
 import {voucherHandout} from '../../lib/venue/voucher-handout'
 import {useStaffRegister,type StaffRegisterProps} from './use-staff-register'
+import {StaffUnbookedResolution} from './staff-unbooked-resolution'
 
 type Props=StaffRegisterProps<'bar'>&{locale:keyof typeof copy}
 const copy={
@@ -21,7 +22,7 @@ export function StaffBarCheckout(props:Props){
 
 function BarSession(props:Props){
  const {locale}=props
- const {state,busy,retry:checkReceipt,submit,next:nextOrder}=useStaffRegister(props,receipt=>Boolean(receipt.barSummary))
+ const {state,busy,retry:checkReceipt,submit,next:nextOrder,closeUnbooked}=useStaffRegister(props,receipt=>Boolean(receipt.barSummary))
  const [title,checking,unavailable,uncertain,retry,recorded,receiptLabel,next,totalLabel]=copy[locale]
 
  function submitBar(order:BarOrder){
@@ -34,6 +35,8 @@ function BarSession(props:Props){
   {state.kind==='checking'&&<p role="status">{checking}</p>}
   {(state.kind==='unavailable'||state.kind==='uncertain')&&<><p role="alert">{state.kind==='unavailable'?unavailable:uncertain}</p>
    <button type="button" disabled={busy} onClick={()=>void checkReceipt()}>{retry}</button></>}
+  {(state.kind==='uncertain'||state.kind==='closed-unbooked')&&<StaffUnbookedResolution locale={locale}
+   closed={state.kind==='closed-unbooked'} busy={busy} close={closeUnbooked} next={()=>void nextOrder()}/>}
   {state.kind==='ready'&&<PaperBarRegister locale={locale} voucherPolicy={state.catalogue.tariff}
    products={state.catalogue.tiles.map(tile=>({id:tile.id,name:tile.name,color:tile.color??undefined,menu:tile.menu,vouchers:tile.price,available:tile.available}))}
    recordOrder={submitBar}/>}

@@ -20,11 +20,13 @@ export type RegisterReceipt=CheckoutReference&{receiptId:string;barSummary?:{
 };tokenSummary?:{grossCents:number;cashCents:number;vouchers:number;vouchersPerStrip:number};merchSummary?:{grossCents:number;cashCents:number;lines:{tileId:string;label:string;quantity:number;unitCents:number}[]}}
 export type RegisterCheckoutResult=
  |{status:'confirmed';receipt:RegisterReceipt}
+ |{status:'closed-unbooked';reference:CheckoutReference}
  |{status:'empty'|'busy'|'unavailable'|'unverified'|'pending'|'bad_input'}
-type Reply={status:'found';receipt:unknown}|{status:'absent'|'unavailable'}
+type Reply={status:'found';receipt:unknown}|{status:'closed-unbooked';closure:unknown}|{status:'absent'|'unavailable'}
 export type RegisterCheckoutTransport={
  checkout:(intent:CheckoutIntent,signal:AbortSignal)=>Promise<Reply>;
  receipt:(ref:CheckoutReference,signal:AbortSignal)=>Promise<Reply>;
+ closeUnbooked?:(ref:CheckoutReference,tenderClear:true,signal:AbortSignal)=>Promise<Reply>;
 }
 type RegisterStorage=Pick<Storage,'getItem'|'setItem'|'removeItem'>
 type RegisterLocks=Pick<LockManager,'request'>
@@ -33,7 +35,7 @@ const uuid=(value:unknown):value is string=>typeof value==='string'&&/^[a-f0-9]{
 const station=(value:unknown):value is RegisterStation=>value==='tokens'||value==='bar'||value==='merch'
 const whole=(v:unknown,min:number,max:number):v is number=>typeof v==='number'&&Number.isSafeInteger(v)&&v>=min&&v<=max
 const row=(value:unknown):value is Record<string,unknown>=>Boolean(value)&&typeof value==='object'&&!Array.isArray(value)
-const passive=(status:Exclude<RegisterCheckoutResult['status'],'confirmed'>):RegisterCheckoutResult=>({status})
+const passive=(status:Exclude<RegisterCheckoutResult['status'],'confirmed'|'closed-unbooked'>):RegisterCheckoutResult=>({status})
 const keys=(value:Record<string,unknown>,known:readonly string[])=>Object.keys(value).length===known.length&&known.every(k=>Object.hasOwn(value,k))
 
 function identity(value:unknown):CheckoutReference|null{
@@ -171,6 +173,13 @@ export function createRegisterCheckoutHandoff({actorId,scope,storage,locks,trans
   finally{clearTimeout(timer)}
  }
  function confirm(reply:Reply|null,pending:PinnedCheckout):RegisterCheckoutResult{
+  if(reply?.status==='closed-unbooked'){
+   if(pending.receiptId||!row(reply.closure)||reply.closure.status!=='closed-unbooked'||
+    !keys(reply.closure,['status','station','eventId','workplaceId','workSessionId','requestId']))return passive('unverified')
+   const actual=identity(reply.closure)
+   if(!actual||!sameOrder(actual,pending.reference))return passive('unverified')
+   return {status:'closed-unbooked',reference:actual}
+  }
   if(reply?.status!=='found'||!row(reply.receipt)||!uuid(reply.receipt.receiptId))return passive('unverified')
   const actual=identity(reply.receipt)
   if(!actual||!sameOrder(actual,pending.reference)||(pending.receiptId&&reply.receipt.receiptId!==pending.receiptId))return passive('unverified')
@@ -201,6 +210,28 @@ export function createRegisterCheckoutHandoff({actorId,scope,storage,locks,trans
     const pending=pinned()
     return pending?confirm(await bounded(signal=>transport.receipt(pending.reference,signal)),pending):passive('empty')
    })
+  },
+  closeUnbooked(tenderClear:boolean):Promise<RegisterCheckoutResult>{
+   return locked(async()=>{
+    const close=transport.closeUnbooked
+    if(tenderClear!==true||!close)return passive('bad_input')
+    const pending=pinned()
+    if(!pending)return passive('empty')
+    if(pending.receiptId||pending.reference.workSessionId!==context.workSessionId)return passive('pending')
+    // Closing must be an explicit, serialized server decision. No retries
+    // and no removal based on an absent receipt or an uncertain response.
+    return confirm(await bounded(signal=>close(pending.reference,true,signal)),pending)
+   })
+  },
+  dismissClosedUnbooked():Promise<boolean>{
+   return locked(async()=>{
+    const pending=pinned()
+    if(!pending||pending.receiptId)return passive('pending')
+    const result=confirm(await bounded(signal=>transport.receipt(pending.reference,signal)),pending)
+    if(result.status!=='closed-unbooked')return passive('unverified')
+    storage.removeItem(key)
+    return result
+   }).then(result=>result.status==='closed-unbooked')
   },
   dismiss(verifiedReceiptId:string,validReceipt?:(receipt:RegisterReceipt)=>boolean):Promise<boolean>{
    return locked(async()=>{

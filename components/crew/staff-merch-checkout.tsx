@@ -2,6 +2,7 @@
 
 import {MerchTileRegister,type MerchOrder} from './paper-bar-register'
 import {useStaffRegister,type StaffRegisterProps} from './use-staff-register'
+import {StaffUnbookedResolution} from './staff-unbooked-resolution'
 
 const copy={
  nl:['Kassa Merch','Kassa controleren…','Deze kassa is niet bevestigd.','De vorige afrekening is niet bevestigd. Controleer het ontvangstbewijs; reken niet opnieuw af.','Opnieuw controleren','Ontvangst geboekt','Ontvangstbewijs','Volgende bestelling','Oorspronkelijk bedrag','Cash ontvangen','In deze kassa is alleen cash beschikbaar.'],
@@ -19,7 +20,7 @@ export function StaffMerchCheckout(props:Props){
 
 function MerchSession(props:Props){
  const {locale}=props
- const {state,busy,retry,submit,next}=useStaffRegister(props,receipt=>Boolean(receipt.merchSummary))
+ const {state,busy,retry,submit,next,closeUnbooked}=useStaffRegister(props,receipt=>Boolean(receipt.merchSummary))
  const [title,checking,unavailable,uncertain,recheck,recorded,receiptLabel,nextLabel,gross,cash,cashOnly]=copy[locale]
  const euros=new Intl.NumberFormat({nl:'nl-BE',fr:'fr-BE',en:'en-IE',de:'de-BE'}[locale],{style:'currency',currency:'EUR'})
  const receipt=state.kind==='confirmed'?state.receipt.merchSummary:null
@@ -33,6 +34,8 @@ function MerchSession(props:Props){
   {state.kind==='checking'&&<p role="status">{checking}</p>}
   {(state.kind==='unavailable'||state.kind==='uncertain')&&<><p role="alert">{state.kind==='unavailable'?unavailable:uncertain}</p>
    <button type="button" disabled={busy} onClick={()=>void retry()}>{recheck}</button></>}
+  {(state.kind==='uncertain'||state.kind==='closed-unbooked')&&<StaffUnbookedResolution locale={locale}
+   closed={state.kind==='closed-unbooked'} busy={busy} close={closeUnbooked} next={()=>void next()}/>}
   {state.kind==='ready'&&<><p>{cashOnly}</p><MerchTileRegister locale={locale} cashOnly
    products={state.catalogue.tiles.map(tile=>({id:tile.id,name:tile.name,color:tile.color??undefined,menu:tile.menu,priceCents:tile.price,available:tile.available}))}
    recordOrder={submitMerch}/></>}

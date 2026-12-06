@@ -6,7 +6,7 @@ import {createRegisterCheckoutHandoff,type CheckoutScope,type RegisterCheckoutTr
 
 export type StaffRegisterProps<S extends CheckoutScope['station']>={actorId:string;scope:CheckoutScope&{station:S};
  loadCatalogue:(scope:CheckoutScope&{station:S},signal:AbortSignal)=>Promise<unknown>;transport:RegisterCheckoutTransport}
-type State<S extends CheckoutScope['station']>={kind:'checking'|'unavailable'|'uncertain'}|
+type State<S extends CheckoutScope['station']>={kind:'checking'|'unavailable'|'uncertain'}|{kind:'closed-unbooked'}|
  {kind:'ready';catalogue:Extract<OperatorCatalogue,{station:S}>}|{kind:'confirmed';receipt:RegisterReceipt}
 
 /** The host must mount with an immutable signed actor and scope. No server API is exposed here. */
@@ -37,6 +37,7 @@ export function useStaffRegister<S extends CheckoutScope['station']>({actorId,sc
   const result=await handoff.current.recover()
   if(signal.aborted)return
   if(result.status==='empty')await load(signal)
+  else if(result.status==='closed-unbooked')setState({kind:'closed-unbooked'})
   else if(result.status==='confirmed'&&validReceipt(result.receipt))setState({kind:'confirmed',receipt:result.receipt})
   else setState({kind:result.status==='unavailable'?'unavailable':'uncertain'})
  }
@@ -69,19 +70,32 @@ export function useStaffRegister<S extends CheckoutScope['station']>({actorId,sc
    const result=await handoff.current?.submit(order,true)
    if(signal.aborted)return
    if(result?.status==='confirmed'&&validReceipt(result.receipt)){confirmed=true;setState({kind:'confirmed',receipt:result.receipt})}
+   else if(result?.status==='closed-unbooked')setState({kind:'closed-unbooked'})
    else setState({kind:result?.status==='unavailable'?'unavailable':'uncertain'})
   })
   return confirmed
  }
 
- function next(){
-  if(state.kind!=='confirmed')return
+ function closeUnbooked(tenderClear:boolean){
+  if(state.kind!=='uncertain'||!transport.closeUnbooked||tenderClear!==true)return
   return run(async signal=>{
-   const released=await handoff.current?.dismiss(state.receipt.receiptId,validReceipt)
+   const result=await handoff.current?.closeUnbooked(tenderClear)
+   if(signal.aborted)return
+   if(result?.status==='confirmed'&&validReceipt(result.receipt))setState({kind:'confirmed',receipt:result.receipt})
+   else if(result?.status==='closed-unbooked')setState({kind:'closed-unbooked'})
+   else setState({kind:'uncertain'})
+  })
+ }
+ function next(){
+  if(state.kind!=='confirmed'&&state.kind!=='closed-unbooked')return
+  return run(async signal=>{
+   const released=state.kind==='closed-unbooked'?await handoff.current?.dismissClosedUnbooked():
+    await handoff.current?.dismiss(state.receipt.receiptId,validReceipt)
    if(signal.aborted)return
    if(released){setState({kind:'checking'});await load(signal)}
    else setState({kind:'uncertain'})
   })
  }
- return {state,busy,retry:()=>run(check),submit,next}
+ return {state,busy,retry:()=>run(check),submit,next,closeUnbooked:transport.closeUnbooked?closeUnbooked:undefined}
+
 }

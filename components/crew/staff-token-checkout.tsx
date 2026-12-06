@@ -3,6 +3,7 @@
 import {useId,useState} from 'react'
 import {TokenAmountTile} from './paper-token-register'
 import {useStaffRegister,type StaffRegisterProps} from './use-staff-register'
+import {StaffUnbookedResolution} from './staff-unbooked-resolution'
 import {changeTokenBasket,tokenBasketFor} from '../../lib/venue/paper-token-register'
 import {prepareTokenCashOrder,tokenCashQuote} from '../../lib/venue/token-cash-checkout'
 import {voucherHandout} from '../../lib/venue/voucher-handout'
@@ -25,7 +26,7 @@ export function StaffTokenCheckout(props:Props){
 
 function TokenSession(props:Props){
  const {locale}=props
- const {state,busy,retry,submit,next}=useStaffRegister(props,receipt=>Boolean(receipt.tokenSummary))
+ const {state,busy,retry,submit,next,closeUnbooked}=useStaffRegister(props,receipt=>Boolean(receipt.tokenSummary))
  const [title,checking,unavailable,uncertain,recheck,recorded,receiptLabel,nextLabel,,,,total,cash,vouchers]=copy[locale]
  const receipt=state.kind==='confirmed'?state.receipt.tokenSummary:null
  return <section aria-label={title} aria-busy={busy} className="space-y-3">
@@ -33,6 +34,8 @@ function TokenSession(props:Props){
   {state.kind==='checking'&&<p role="status">{checking}</p>}
   {(state.kind==='unavailable'||state.kind==='uncertain')&&<><p role="alert">{state.kind==='unavailable'?unavailable:uncertain}</p>
    <button type="button" disabled={busy} onClick={()=>void retry()}>{recheck}</button></>}
+  {(state.kind==='uncertain'||state.kind==='closed-unbooked')&&<StaffUnbookedResolution locale={locale}
+   closed={state.kind==='closed-unbooked'} busy={busy} close={closeUnbooked} next={()=>void next()}/>}
   {state.kind==='ready'&&<TokenBasket key={state.catalogue.tariff.revision} tariff={state.catalogue.tariff} locale={locale} busy={busy} submit={submit}/>}
   {receipt&&state.kind==='confirmed'&&<>
    <p role="status">{recorded}</p>

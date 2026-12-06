@@ -7,6 +7,23 @@ alter table upt_private.own_register_receipts
 comment on column upt_private.own_register_receipts.checkout_intent is
  'Immutable normalized request, for exact replay comparison. No payment account or customer details.';
 
+-- The one outcome key is shared by booking and closing. The unique constraint
+-- is a second fence even when a caller has an older transaction snapshot.
+-- This is not a reversal or proof based merely on a missing receipt.
+create table upt_private.own_register_request_outcomes(
+ event_id uuid not null references upt_private.paper_register_events(event_id) on delete restrict,
+ workplace_id uuid not null references public.workplaces(id) on delete restrict,
+ work_session_id uuid not null,
+ operator_id uuid not null,
+ station text not null check(station in ('tokens','bar','merch')),
+ request_id uuid not null,
+ outcome text not null check(outcome in ('booked','closed-unbooked')),
+ recorded_at timestamptz not null default clock_timestamp(),
+ primary key(event_id,station,request_id)
+);
+alter table upt_private.own_register_request_outcomes enable row level security;
+revoke all on table upt_private.own_register_request_outcomes from public,anon,authenticated,service_role;
+
 create function upt_private.settle_own_register_checkout(
  p_station text,p_event uuid,p_workplace uuid,p_session uuid,p_request uuid,p_received integer,p_tiles jsonb,
  p_revision integer default null,p_half_pieces integer default null)
@@ -79,6 +96,10 @@ begin
    is distinct from (actor,p_workplace,p_session,intent) then raise exception 'own_register_conflicting_request' using errcode='22023';end if;
   return upt_private.own_register_receipt_for_operator(p_station,p_event,p_workplace,p_session,p_request);
  end if;
+ if exists(select 1 from upt_private.own_register_request_outcomes r
+  where r.event_id=p_event and r.station=p_station and r.request_id=p_request and r.outcome='closed-unbooked') then
+  raise exception 'own_register_attempt_closed_unbooked' using errcode='22023';
+ end if;
  if p_station in ('tokens','bar') then
   select t.* into tariff from upt_private.paper_token_tariffs t where t.event_id=p_event for share;
   if not found then raise exception 'own_register_tariff_unavailable' using errcode='22023';end if;
@@ -142,6 +163,8 @@ begin
 
  -- No mirror write to legacy sales: it cannot represent non-monetary Bar or
  -- order-wide cash rounding. Reporting must reconcile these receipts separately.
+ insert into upt_private.own_register_request_outcomes(event_id,workplace_id,work_session_id,operator_id,station,request_id,outcome)
+ values(p_event,p_workplace,p_session,actor,p_station,p_request,'booked');
  insert into upt_private.own_register_receipts(id,event_id,workplace_id,work_session_id,operator_id,station,request_id,
   original_cents,cash_cents,issued_vouchers,redeemed_half_units,operation_lines,checkout_intent,token_strip_size,token_revision)
  values (receipt_id,p_event,p_workplace,p_session,actor,p_station,p_request,gross::integer,rounded::integer,issued::integer,used::integer,booked_lines,intent,
@@ -168,3 +191,51 @@ as $receipt$
   and o.work_session_id=p_session and o.request_id=p_request;
 $receipt$;
 revoke all on function upt_private.own_register_receipt_for_operator(text,uuid,uuid,uuid,uuid) from public,anon,authenticated,service_role;
+
+-- Read-only lookup for the original signed actor. NULL is not cancellation proof.
+create function upt_private.own_register_unbooked_for_operator(p_station text,p_event uuid,p_workplace uuid,p_session uuid,p_request uuid)
+returns jsonb language sql stable security definer set search_path=pg_catalog
+as $register$
+ select jsonb_build_object('status','closed-unbooked','station',r.station,'eventId',r.event_id,'workplaceId',r.workplace_id,
+  'workSessionId',r.work_session_id,'requestId',r.request_id)
+ from upt_private.own_register_request_outcomes r
+ where auth.uid() is not null and public.upt_is_approved() is true and auth.uid()=r.operator_id
+  and r.station=p_station and r.event_id=p_event and r.workplace_id=p_workplace
+  and r.work_session_id=p_session and r.request_id=p_request and r.outcome='closed-unbooked';
+$register$;
+revoke all on function upt_private.own_register_unbooked_for_operator(text,uuid,uuid,uuid,uuid)
+ from public,anon,authenticated,service_role;
+
+-- Explicit attestation refers to the physical tender only. The DB checks
+-- money/voucher/stock records independently and never reverses any record.
+create function upt_private.close_own_register_unbooked_request(p_station text,p_event uuid,p_workplace uuid,p_session uuid,p_request uuid,p_tender_clear boolean)
+returns jsonb language plpgsql volatile security definer set search_path=pg_catalog
+as $register$
+declare actor uuid; row_receipt upt_private.own_register_receipts%rowtype;
+ row_marker upt_private.own_register_request_outcomes%rowtype;
+begin
+ if p_tender_clear is not true or p_request is null then
+  raise exception 'own_register_reconciliation_required' using errcode='22023';
+ end if;
+ actor:=upt_private.own_register_lock_operator(p_station,p_event,p_workplace,p_session);
+ select * into row_receipt from upt_private.own_register_receipts r
+ where r.event_id=p_event and r.station=p_station and r.request_id=p_request;
+ if found then
+  if (row_receipt.operator_id,row_receipt.workplace_id,row_receipt.work_session_id) is distinct from (actor,p_workplace,p_session)
+   then raise exception 'own_register_scope_unavailable' using errcode='42501';end if;
+  return jsonb_build_object('status','recorded','receipt',upt_private.own_register_receipt_for_operator(p_station,p_event,p_workplace,p_session,p_request));
+ end if;
+ select * into row_marker from upt_private.own_register_request_outcomes r
+ where r.event_id=p_event and r.station=p_station and r.request_id=p_request;
+ if found then
+  if row_marker.outcome<>'closed-unbooked' or (row_marker.operator_id,row_marker.workplace_id,row_marker.work_session_id) is distinct from (actor,p_workplace,p_session)
+   then raise exception 'own_register_scope_unavailable' using errcode='42501';end if;
+ else
+  insert into upt_private.own_register_request_outcomes(event_id,workplace_id,work_session_id,operator_id,station,request_id,outcome)
+  values(p_event,p_workplace,p_session,actor,p_station,p_request,'closed-unbooked');
+ end if;
+ return upt_private.own_register_unbooked_for_operator(p_station,p_event,p_workplace,p_session,p_request);
+end
+$register$;
+revoke all on function upt_private.close_own_register_unbooked_request(text,uuid,uuid,uuid,uuid,boolean)
+ from public,anon,authenticated,service_role;

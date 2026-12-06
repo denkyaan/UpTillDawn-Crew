@@ -171,14 +171,29 @@ try{
  const book=(station,desk,request,received,tiles,revision=null,halves=null)=>single(
   'select upt_private.settle_own_register_checkout($1,$2,$3,$4,$5,$6,$7::jsonb,$8,$9) value',
   [station,event,desk,session,request,received,lines(tiles),revision,halves])
+ const closeUnbooked=(station,desk,request,clear,workSession=session)=>single(
+  'select upt_private.close_own_register_unbooked_request($1,$2,$3,$4,$5,$6) value',
+  [station,event,desk,workSession,request,clear])
+ const unbooked=(station,desk,request,workSession=session)=>single(
+  'select upt_private.own_register_unbooked_for_operator($1,$2,$3,$4,$5) value',
+  [station,event,desk,workSession,request])
  const verify=assert.rejects
  const writerMeasure=()=>measurePreflight('own_register_settlement_remains_private')
  assert.equal(await writerMeasure(),false)
  await q("insert into supabase_migrations.schema_migrations(version,name) values ('20261205192000','private_own_register_settlement')")
  assert.equal(await writerMeasure(),true)
+ await db.exec('grant select on upt_private.own_register_request_outcomes to authenticated')
+ assert.equal(await writerMeasure(),false,'the outcome marker must not be directly readable')
+ await db.exec('revoke select on upt_private.own_register_request_outcomes from authenticated')
+ await db.exec('grant execute on function upt_private.close_own_register_unbooked_request(text,uuid,uuid,uuid,uuid,boolean) to authenticated')
+ assert.equal(await writerMeasure(),false,'the private close operation must not be exposed')
+ await db.exec('revoke execute on function upt_private.close_own_register_unbooked_request(text,uuid,uuid,uuid,uuid,boolean) from authenticated')
+ assert.equal(await writerMeasure(),true)
  for(const role of ['authenticated','anon','service_role']){
   await db.exec('set role '+role)
   await verify(book('tokens',ownTokens,uuid(50),1000,[{amountCents:1000,quantity:1}],1),{code:'42501'})
+  await verify(closeUnbooked('tokens',ownTokens,uuid(72),true),{code:'42501'})
+  await verify(unbooked('tokens',ownTokens,uuid(72)),{code:'42501'})
   await db.exec('reset role')
  }
  await q("update public.profiles set account_blocked=false where id=$1",[staff])
@@ -265,12 +280,36 @@ try{
  assert.deepEqual(await book('tokens',ownTokens,refId,1000,token,1),issued)
  await verify(book('tokens',ownTokens,refId,1000,[{amountCents:1000,quantity:1}],1),{code:'22023',message:'own_register_conflicting_request'})
  assert.equal(await single('select paper_issued value from upt_private.paper_register_events where event_id=$1',[event]),5)
+ const refused=uuid(72)
+ const closed={status:'closed-unbooked',...scopeFor('tokens',ownTokens),requestId:refused}
+ assert.equal(await unbooked('tokens',ownTokens,refused),null,'missing receipt alone is not proof')
+ await verify(closeUnbooked('tokens',ownTokens,refused,null),{code:'22023',message:'own_register_reconciliation_required'})
+ assert.equal(await unbooked('tokens',ownTokens,refused),null)
+ await verify(closeUnbooked('bar',ownBar,refused,true),{code:'42501'})
+ assert.deepEqual(await closeUnbooked('tokens',ownTokens,refused,true),closed)
+ assert.deepEqual(await closeUnbooked('tokens',ownTokens,refused,true),closed,'exact repeat is idempotent')
+ assert.deepEqual(await unbooked('tokens',ownTokens,refused),closed)
+ await verify(book('tokens',ownTokens,refused,1000,token,1),{code:'22023',message:'own_register_attempt_closed_unbooked'})
+ assert.equal(await lookup('tokens',ownTokens,session,refused),null)
+ assert.deepEqual(await closeUnbooked('tokens',ownTokens,refId,true),{status:'recorded',receipt:issued})
+ assert.equal(await unbooked('tokens',ownTokens,refId),null,'a booked request can never be marked unbooked')
+ assert.equal(await single('select paper_issued value from upt_private.paper_register_events where event_id=$1',[event]),5)
+ await localActor(another)
+ assert.equal(await unbooked('tokens',ownTokens,refused),null)
+ await verify(closeUnbooked('tokens',ownTokens,refused,true),{code:'42501'})
+ await localActor(staff)
+ if(process.env.UPT_DISPOSABLE_REGISTER_OUTCOME_RACE==='1'){
+  const {exerciseRegisterOutcomeRace}=await import('../tests/register-outcome-concurrency.mjs')
+  await exerciseRegisterOutcomeRace({db,staff,event,workplace:ownTokens,session,token,uuid})
+ }
  if(process.env.UPT_DISPOSABLE_STAFF_TOKEN_BROWSER==='1'){
   const {exerciseStaffRegisterBrowser}=await import('../tests/staff-bar-sql-browser.mjs')
   await exerciseStaffRegisterBrowser({actorId:staff,scope:{station:'tokens',eventId:event,workplaceId:ownTokens,workSessionId:session},
    discover, catalogue:()=>catalogue('tokens',ownTokens),
    book:intent=>book('tokens',ownTokens,intent.requestId,intent.receivedCents,intent.tiles,intent.tariffRevision),
    lookup:(workSession,request)=>lookup('tokens',ownTokens,workSession,request),
+   closeUnbooked:ref=>closeUnbooked('tokens',ownTokens,ref.requestId,true,ref.workSessionId),
+   lookupUnbooked:(workSession,request)=>unbooked('tokens',ownTokens,request,workSession),
    resetCase:async receipt=>{
     // Exact synthetic rows in the disposable fixture only.
     await db.exec('begin')
