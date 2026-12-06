@@ -45,7 +45,7 @@ test('invalid workplace stays scoped and outages cannot masquerade as an empty r
  assert.match(page,/workplaceUnavailable=workplaceRequested&&!workplaceLoadError&&!selectedWorkplaceId/)
  assert.ok(page.indexOf('if(!workplaceUnavailable&&!workplaceLoadError)')<page.indexOf("const firstQuery=s.from('sales_transactions')"))
  assert.match(page,/next\.count!==transactionCount/)
- assert.match(page,/\? \(revenueComplete&&<p[^>]*>\{salesCopy\.empty\}/)
+ assert.match(page,/\? \(revenueComplete&&<p[^>]*>\{sourceCopy\.empty\}/)
  assert.match(page,/aria-describedby=\{'sales-price-text-help-'\+workplace\.id\}/)
  assert.match(page,/aria-describedby=\{'sales-price-file-help-'\+workplace\.id\}/)
 })

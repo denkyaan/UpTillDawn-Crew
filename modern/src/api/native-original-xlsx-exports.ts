@@ -5,6 +5,7 @@ import type {SupabaseClient} from "@supabase/supabase-js"
 import {allocateTime,type TimeSession,type TimeBreak,type Transition} from "../../../lib/crew-time.ts"
 import {readSalesExportPages} from "../../../lib/venue/sales-export-pages.ts"
 import {buildXlsx,type Cell,type Sheet} from "./worker-xlsx.ts"
+import {ownRegisterExportRows,ownRegisterExportTitle,ownRegisterExportWidths,ownRegisterMoneyColumns,ownRegisterSourceNote} from "../../../lib/sales/own-register-export.ts"
 
 type Row=Record<string,unknown>
 const uuid=/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i
@@ -55,24 +56,29 @@ function download(sheets:Sheet[],name:string){
 
 export async function nativeSalesXlsx(db:SupabaseClient,request:Request,userId:string):Promise<Response>{
  if(!await authorizedAdmin(db,userId))return fail("Geen toegang.",403)
- const eventId=new URL(request.url).searchParams.get("event")
- if(!eventId||!uuid.test(eventId))return fail("Ongeldig evenement.",400)
+ const params=new URL(request.url).searchParams
+ const events=params.getAll("event"),eventId=events[0]
+ if(events.length!==1||params.has("workplace")||!eventId||!uuid.test(eventId))return fail("Ongeldig evenement.",400)
  const salePages=(table:string,selection:string,order:"id"|"created_at"|"workplace_id")=>readSalesExportPages<Row>((from,to)=>{
   const query=db.from(table).select(selection,{count:"exact"}).eq("event_id",eventId).order(order)
   return (order==="created_at"?query.order("id"):query).range(from,to) as unknown as PromiseLike<{data:Row[]|null,error:unknown,count:number|null}>
  },row=>row?.[order==="workplace_id"?"workplace_id":"id"])
- let event:Row,tx:Row[],registers:Row[],workplaces:Row[],people:Row[]
+ let event:Row,tx:Row[],registers:Row[],workplaces:Row[],people:Row[],own:Cell[][]
  try{
   const results=await Promise.all([
    db.from("events").select("id,name,start_at,end_at").eq("id",eventId).single(),
    salePages("sales_transactions","*","created_at"),
    salePages("sales_registers","*","workplace_id"),
    salePages("workplaces","id,name","id"),
-   db.rpc("upt_admin_personnel_details_v2")
+   db.rpc("upt_admin_personnel_details_v2"),
+   db.rpc("upt_own_register_admin_report",{p_event:eventId})
   ])
-  const [evt,transactions,cash,posts,personResult]=results
-  if(evt.error||!evt.data||personResult.error||!Array.isArray(personResult.data))throw Error("data_unavailable")
+  const [evt,transactions,cash,posts,personResult,ownResult]=results
+  const ownRows=ownResult.error===null?ownRegisterExportRows(ownResult.data,eventId):null
+  if(!ownRows||evt.error||!evt.data||personResult.error||!Array.isArray(personResult.data))throw Error("data_unavailable")
   if(personResult.data.length>MAX_TABLE_ROWS||transactions.length+cash.length+posts.length>MAX_SOURCE_ROWS)throw Error("source_too_large")
+  own=ownRows.map((row,index)=>row.map((cell,column)=>
+   index>=4&&index<=7&&typeof cell==="number"&&ownRegisterMoneyColumns.some(i=>i===column+1)?{value:cell,style:1}:cell))
   event=evt.data as Row;tx=transactions;registers=cash;workplaces=posts;people=personResult.data as Row[]
  }catch{return fail("Salesexport kon niet volledig worden geladen.",503)}
  const names=new Map(workplaces.map(row=>[str(row.id),str(row.name)]))
@@ -96,7 +102,7 @@ export async function nativeSalesXlsx(db:SupabaseClient,request:Request,userId:s
   ])
  }
  const summary:Cell[][]=[
-  ["Evenement",str(event.name)],["Start",date(event.start_at)],["Einde",date(event.end_at)],[],
+  ["Evenement",str(event.name)],["Start",date(event.start_at)],["Einde",date(event.end_at)],[ownRegisterSourceNote],
   ["Netto omzet",{value:money(net(()=>true)),style:1}],
   ["Cash",{value:money(net(row=>row.payment_method==="cash")),style:1}],
   ["Kaart",{value:money(net(row=>row.payment_method==="card")),style:1}],
@@ -114,7 +120,8 @@ export async function nativeSalesXlsx(db:SupabaseClient,request:Request,userId:s
  return download([
   {name:"Transacties",rows,widths:[22,28,24,28,14,14,10,14,14,16,24,36],
    boldRows:[1],freezeHeader:true,autoFilter:"A1:L1"},
-  {name:"Samenvatting",rows:summary,widths:[28,28,20,20],boldRows:[11]}
+  {name:"Samenvatting",rows:summary,widths:[28,28,20,20],boldRows:[11]},
+  {name:ownRegisterExportTitle,rows:own,widths:[...ownRegisterExportWidths],boldRows:[4]}
  ],"uptilldawn-sales-"+eventId+".xlsx")
 }
 

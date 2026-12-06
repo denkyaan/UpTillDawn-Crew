@@ -207,14 +207,13 @@ export async function SalesReport({
     // Resolve the workplace against the selected event BEFORE querying sales.
     // A stale workplace ID from another event must never produce a false €0 overview.
     const workplaceResult=await s.from('workplaces')
-      .select('id,name')
+      .select('id,name,is_active')
       .eq('event_id',selected.id)
-      .eq('is_active',true)
     workplaceLoadError=Boolean(workplaceResult.error)
     const workplaces=workplaceResult.data||[]
     selectedWorkplaceId=workplaces.find(row=>row.id===requestedWorkplace)?.id??null
     workplaceUnavailable=workplaceRequested&&!workplaceLoadError&&!selectedWorkplaceId
-    salesWorkplaces=workplaces.filter(row=>/bar|toog|counter|comptoir|theke|merch|token|jeton/i.test(row.name))
+    salesWorkplaces=workplaces.filter(row=>row.is_active===true&&/bar|toog|counter|comptoir|theke|merch|token|jeton/i.test(row.name))
     if(selectedWorkplaceId)salesWorkplaces=salesWorkplaces.filter(row=>row.id===selectedWorkplaceId)
     workplaceNames=new Map(workplaces.map(row=>[row.id,row.name]))
 
@@ -275,16 +274,22 @@ export async function SalesReport({
   }
 
   const salesCopy={
-    nl:{scopeUnavailable:'Deze werkplek is niet beschikbaar voor dit evenement.',scopeRetry:'Werkplekken konden tijdelijk niet worden geladen.',retry:'Opnieuw proberen',eventTotals:'Open het volledige evenement',scopeHelp:'Open het gekozen evenement zonder werkplekfilter.',transactionsRetry:'Verkopen konden tijdelijk niet volledig worden geladen. Er wordt geen totaal getoond.',unknown:'Het volledige aantal verkopen kon niet worden bevestigd. Er wordt geen totaal getoond.',large:'Er zijn te veel transacties om hier een volledig totaal te berekenen.',empty:'Nog geen verkopen geregistreerd binnen dit overzicht.'},
-    en:{scopeUnavailable:'This workplace is not available for this event.',scopeRetry:'Workplaces could not be loaded.',retry:'Try again',eventTotals:'Open the entire event',scopeHelp:'Open the selected event without a workplace filter.',transactionsRetry:'Sales could not be loaded in full. No total is shown.',unknown:'The full sales count could not be confirmed. No total is shown.',large:'There are too many transactions to calculate a complete total here.',empty:'No sales have been recorded in this view yet.'},
-    fr:{scopeUnavailable:'Ce poste n’est pas disponible pour cet événement.',scopeRetry:'Impossible de charger les postes pour le moment.',retry:'Réessayer',eventTotals:'Ouvrir l’événement entier',scopeHelp:'Ouvre l’événement sélectionné sans filtrer par poste.',transactionsRetry:'Impossible de charger toutes les ventes. Aucun total n’est affiché.',unknown:'Le nombre total de ventes n’a pas pu être confirmé. Aucun total n’est affiché.',large:'Il y a trop de transactions pour calculer un total complet ici.',empty:'Aucune vente n’a encore été enregistrée dans cette vue.'},
-    de:{scopeUnavailable:'Dieser Arbeitsplatz ist für die Veranstaltung nicht verfügbar.',scopeRetry:'Arbeitsplätze konnten vorübergehend nicht geladen werden.',retry:'Erneut versuchen',eventTotals:'Gesamte Veranstaltung öffnen',scopeHelp:'Öffnet die ausgewählte Veranstaltung ohne Arbeitsplatzfilter.',transactionsRetry:'Verkäufe konnten nicht vollständig geladen werden. Es wird keine Summe angezeigt.',unknown:'Die vollständige Anzahl der Verkäufe ist nicht bestätigt. Es wird keine Summe angezeigt.',large:'Es gibt zu viele Transaktionen, um hier eine vollständige Summe zu berechnen.',empty:'Für diese Ansicht wurden noch keine Verkäufe erfasst.'},
+    nl:{scopeUnavailable:'Deze werkplek is niet beschikbaar voor dit evenement.',scopeRetry:'Werkplekken konden tijdelijk niet worden geladen.',retry:'Opnieuw proberen',eventTotals:'Open het volledige evenement',scopeHelp:'Open het gekozen evenement zonder werkplekfilter.',transactionsRetry:'Verkopen konden tijdelijk niet volledig worden geladen. Er wordt geen totaal getoond.',unknown:'Het volledige aantal verkopen kon niet worden bevestigd. Er wordt geen totaal getoond.',large:'Er zijn te veel transacties om hier een volledig totaal te berekenen.'},
+    en:{scopeUnavailable:'This workplace is not available for this event.',scopeRetry:'Workplaces could not be loaded.',retry:'Try again',eventTotals:'Open the entire event',scopeHelp:'Open the selected event without a workplace filter.',transactionsRetry:'Sales could not be loaded in full. No total is shown.',unknown:'The full sales count could not be confirmed. No total is shown.',large:'There are too many transactions to calculate a complete total here.'},
+    fr:{scopeUnavailable:'Ce poste n’est pas disponible pour cet événement.',scopeRetry:'Impossible de charger les postes pour le moment.',retry:'Réessayer',eventTotals:'Ouvrir l’événement entier',scopeHelp:'Ouvre l’événement sélectionné sans filtrer par poste.',transactionsRetry:'Impossible de charger toutes les ventes. Aucun total n’est affiché.',unknown:'Le nombre total de ventes n’a pas pu être confirmé. Aucun total n’est affiché.',large:'Il y a trop de transactions pour calculer un total complet ici.'},
+    de:{scopeUnavailable:'Dieser Arbeitsplatz ist für die Veranstaltung nicht verfügbar.',scopeRetry:'Arbeitsplätze konnten vorübergehend nicht geladen werden.',retry:'Erneut versuchen',eventTotals:'Gesamte Veranstaltung öffnen',scopeHelp:'Öffnet die ausgewählte Veranstaltung ohne Arbeitsplatzfilter.',transactionsRetry:'Verkäufe konnten nicht vollständig geladen werden. Es wird keine Summe angezeigt.',unknown:'Die vollständige Anzahl der Verkäufe ist nicht bestätigt. Es wird keine Summe angezeigt.',large:'Es gibt zu viele Transaktionen, um hier eine vollständige Summe zu berechnen.'},
   }[locale]
   const priceListCopy={
     nl:{intro:'Bewaar prijslijsten voor dit evenement bij de juiste werkplek: Bar / Toog, Merch of Tokens.',empty:'Dit evenement heeft geen beschikbare verkoopwerkplek.',text:'Prijslijst invoeren',textHelp:'Eén product en prijs per regel, bijvoorbeeld Cola: €3,00.',save:'Ingevoerde prijslijst opslaan',or:'Of upload een bestand',file:'Prijslijstbestand',fileHelp:'Kies een foto, PDF, Office-bestand, CSV of tekstbestand.',upload:'Prijslijst uploaden',open:'Openen',remove:'Verwijderen'},
     en:{intro:'Save price lists under the correct workplace for this event: Bar, Merch or Tokens.',empty:'This event has no available sales workplace.',text:'Enter a price list',textHelp:'Use one product and price per line, for example Cola: €3.00.',save:'Save entered price list',or:'Or upload a file',file:'Price list file',fileHelp:'Choose a photo, PDF, Office file, CSV or text file.',upload:'Upload price list',open:'Open',remove:'Remove'},
     fr:{intro:'Enregistrez les listes de prix au bon poste de cet événement : bar, produits dérivés ou jetons.',empty:'Cet événement n’a aucun poste de vente disponible.',text:'Saisir une liste de prix',textHelp:'Indiquez un produit et un prix par ligne, par exemple Cola : 3,00 €.',save:'Enregistrer la liste saisie',or:'Ou importer un fichier',file:'Fichier de liste de prix',fileHelp:'Choisissez une photo, un PDF, un fichier Office, un CSV ou un fichier texte.',upload:'Importer la liste de prix',open:'Ouvrir',remove:'Supprimer'},
     de:{intro:'Speichere Preislisten beim richtigen Arbeitsplatz dieser Veranstaltung: Bar, Merch oder Token.',empty:'Für diese Veranstaltung gibt es keinen verfügbaren Verkaufsplatz.',text:'Preisliste eingeben',textHelp:'Gib pro Zeile ein Produkt mit Preis ein, zum Beispiel Cola: 3,00 €.',save:'Eingegebene Preisliste speichern',or:'Oder eine Datei hochladen',file:'Preislistendatei',fileHelp:'Wähle ein Foto, eine PDF-, Office-, CSV- oder Textdatei.',upload:'Preisliste hochladen',open:'Öffnen',remove:'Entfernen'},
+  }[locale]
+  const sourceCopy={
+    nl:{export:'Verkopen exporteren (Excel)',exportScope:'De export omvat het hele evenement. De eigen kassabonnen staan op een apart tabblad.',legacy:'Totale netto-inkomsten uit de bestaande verkoopregistratie. De eigen kassa staat apart.',empty:'Geen transacties in de bestaande verkoopregistratie voor dit overzicht.',revenue:'Bestaande verkoopregistratie'},
+    en:{export:'Export sales (Excel)',exportScope:'Export covers the entire event. Own-register receipts are on a separate sheet.',legacy:'Net revenue from existing sales records. The own register is reported separately.',empty:'No existing sales records in this view.',revenue:'Existing sales records'},
+    fr:{export:'Exporter les ventes (Excel)',exportScope:'L’export couvre tout l’événement. Les reçus de la caisse interne sont dans un onglet séparé.',legacy:'Recettes nettes du registre de ventes existant. La caisse interne est présentée séparément.',empty:'Aucune transaction du registre de ventes existant dans cette vue.',revenue:'Registre de ventes existant'},
+    de:{export:'Verkäufe exportieren (Excel)',exportScope:'Der Export enthält die gesamte Veranstaltung. Interne Kassenbelege stehen in einem separaten Tabellenblatt.',legacy:'Nettoeinnahmen aus der bestehenden Verkaufserfassung. Die interne Kasse wird separat ausgewiesen.',empty:'Keine Transaktionen der bestehenden Verkaufserfassung in dieser Ansicht.',revenue:'Bestehende Verkaufserfassung'},
   }[locale]
   const selectedEventHref=selected?salesBase+'?'+new URLSearchParams({event:selected.id}).toString():salesBase
   const salesRetryHref=selected&&requestedWorkplace
@@ -320,6 +325,13 @@ export async function SalesReport({
         <button aria-describedby="sales-open-event-help" className="rounded-xl border px-4 py-3 font-bold">{labels[3]}</button>
       </form>
       <p id="sales-open-event-help" className="text-sm text-muted-foreground">{salesCopy.scopeHelp}</p>
+      {isAdmin&&selected&&canShowSales&&<div className="space-y-1">
+        {selectedWorkplaceId
+          ?<a className="underline" href={selectedEventHref}>{salesCopy.eventTotals}</a>
+          :<a className="underline" aria-describedby="sales-export-help" download
+            href={'/api/uptilldawn/sales-export?'+new URLSearchParams({event:selected.id})}>{sourceCopy.export}</a>}
+        <p id="sales-export-help" className="text-sm text-muted-foreground">{sourceCopy.exportScope}</p>
+      </div>}
       {workplaceLoadError&&<p role="alert">{salesCopy.scopeRetry} {(!workplaceRequested||requestedWorkplace)&&<a className="underline" href={salesRetryHref}>{salesCopy.retry}</a>}</p>}
       {workplaceUnavailable&&<p role="alert">{salesCopy.scopeUnavailable} <a className="underline" href={selectedEventHref}>{salesCopy.eventTotals}</a></p>}
     </header>
@@ -371,7 +383,7 @@ export async function SalesReport({
             <p className="text-xs font-black uppercase tracking-wider text-muted-foreground">Evenement</p>
             <h2 className="mt-2 text-2xl font-black">{selected.name}</h2>{selectedWorkplaceId&&<p className="mt-1 text-sm font-semibold text-violet-400">Werkplek: {workplaceNames.get(selectedWorkplaceId)}</p>}
             <p className="mt-3 text-3xl font-black">{revenueTotals?money(revenueTotals.event):'—'}</p>
-            <p className="text-sm text-muted-foreground">Totale netto-inkomsten uit geregistreerde verkopen</p>
+            <p className="text-sm text-muted-foreground">{sourceCopy.legacy}</p>
           </article>
 
           <article className="rounded-2xl border p-5">
@@ -390,7 +402,7 @@ export async function SalesReport({
         <section className="rounded-2xl border p-4">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
-              <h2 className="text-xl font-black">Inkomstenoverzicht</h2>
+              <h2 className="text-xl font-black">{sourceCopy.revenue}</h2>
               <p className="text-sm text-muted-foreground">Cash {revenueTotals?money(revenueTotals.cash):'—'} · kaart {revenueTotals?money(revenueTotals.card):'—'}</p>
             </div>
             <span className="rounded-full border px-3 py-2 text-sm font-bold">{transactionCount===null?transactions.length:transactions.length===transactionCount?transactionCount:`${transactions.length} van ${transactionCount}`} transacties{transactionCount!==null&&transactionCount>transactions.length?' (laatste)':''}</span>
@@ -400,7 +412,7 @@ export async function SalesReport({
           {!transactionLoadError&&!revenueComplete&&<p role="status" className="mt-3 rounded-xl border border-amber-500/40 p-3 text-sm text-amber-600">{transactionCount!==null&&transactionCount>MAX_REVENUE_TRANSACTIONS?salesCopy.large:salesCopy.unknown}</p>}
 
           {!transactions.length
-            ? (revenueComplete&&<p className="mt-4 rounded-xl border border-dashed p-4 text-sm text-muted-foreground">{salesCopy.empty}</p>)
+            ? (revenueComplete&&<p className="mt-4 rounded-xl border border-dashed p-4 text-sm text-muted-foreground">{sourceCopy.empty}</p>)
             : <div className="mt-4 overflow-x-auto">
                 <table className="w-full min-w-[720px] text-left text-sm">
                   <thead>

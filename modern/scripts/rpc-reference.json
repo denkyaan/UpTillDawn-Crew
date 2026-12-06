@@ -93,7 +93,6 @@
     "upt_god_database_connect",
     "upt_god_database_disconnect",
     "upt_god_database_secret",
-    "upt_god_sql_diagnostics",
     "upt_god_error_report_mark_working",
     "upt_god_error_report_resolve",
     "upt_god_error_reports",
@@ -106,6 +105,7 @@
     "upt_god_role_rules",
     "upt_god_save_role_rules",
     "upt_god_session_valid",
+    "upt_god_sql_diagnostics",
     "upt_god_upload_security_audit",
     "upt_guestlist_add_entry",
     "upt_guestlist_import",
@@ -129,6 +129,7 @@
     "upt_notification_badge_count",
     "upt_operational_alerts",
     "upt_own_profile_details",
+    "upt_own_register_admin_report",
     "upt_own_workplace_preference",
     "upt_profile_workplace_options",
     "upt_promotion_is_blocked",
@@ -238,6 +239,12 @@
     {
       "rpc": "upt_admin_set_responsible_assignment",
       "migration": "20261126210000_event_template_and_responsible_atomicity.sql",
+      "mainQaVerified": false,
+      "productionVerified": false
+    },
+    {
+      "rpc": "upt_own_register_admin_report",
+      "migration": "20261205232000_admin_own_register_report_read.sql",
       "mainQaVerified": false,
       "productionVerified": false
     }

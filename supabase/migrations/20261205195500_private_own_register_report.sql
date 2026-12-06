@@ -35,14 +35,20 @@ begin
   end if;
  end if;
 
- if not exists(select 1 from upt_private.paper_register_events r where r.event_id=p_event and r.mode='own')
+ -- Checkout mode applies only to current shift access. Booking history
+ -- belongs to its original event/workplace, not today's register settings.
+ if (not exists(select 1 from upt_private.paper_register_events r where r.event_id=p_event and r.mode='own')
+  and (p_scope='shift' or not exists(select 1 from upt_private.own_register_receipts r
+   where r.event_id=p_event and (p_workplace is null or r.workplace_id=p_workplace))))
   or (p_workplace is not null and (
    not exists(select 1 from public.workplaces p where p.id=p_workplace and p.event_id=p_event)
-   or (select count(*)=1 and (p_scope<>'shift' or bool_and(d.enabled)) from (
-    select enabled from upt_private.own_register_token_desks where event_id=p_event and workplace_id=p_workplace
-    union all select enabled from upt_private.paper_register_bars where event_id=p_event and workplace_id=p_workplace
-    union all select enabled from upt_private.own_register_merch_desks where event_id=p_event and workplace_id=p_workplace
-   ) d) is not true)) then
+   or ((p_scope='shift' or not exists(select 1 from upt_private.own_register_receipts r
+     where r.event_id=p_event and r.workplace_id=p_workplace))
+    and (select count(*)=1 and (p_scope<>'shift' or bool_and(d.enabled)) from (
+     select enabled from upt_private.own_register_token_desks where event_id=p_event and workplace_id=p_workplace
+     union all select enabled from upt_private.paper_register_bars where event_id=p_event and workplace_id=p_workplace
+     union all select enabled from upt_private.own_register_merch_desks where event_id=p_event and workplace_id=p_workplace
+    ) d) is not true))) then
   raise exception 'own_register_scope_unavailable' using errcode='42501';
  end if;
 

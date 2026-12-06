@@ -33,7 +33,11 @@ function fakeDb(overrides={}){
  const result=(table)=>tables[table]??[]
  return {
   calls,
-  rpc:async(name)=>{calls.push(name);if(name==="upt_audit_export"&&overrides.auditError)return {error:{code:"42501"}}
+  rpc:async(name,args)=>{calls.push(name);if(name==="upt_audit_export"&&overrides.auditError)return {error:{code:"42501"}}
+   if(name==="upt_own_register_admin_report"){
+    assert.deepEqual(args,{p_event:eventId})
+    return overrides.registerRpc??{data:{status:"not_active"},error:null}
+   }
    if(name==="upt_admin_personnel_details_v2")return {data:[{id:eventId,full_name:"Team"}],error:null}
    if(name==="upt_is_approved"||name==="upt_is_admin")return {data:!overrides.denied,error:null}
    return {data:null,error:null}},
@@ -70,7 +74,7 @@ test("Worker XLSX rejects non-finite numerical data, invalid sheet names and abu
  assert.throws(()=>buildXlsx([{name:"Valid",rows:[[Infinity]]}]),/invalid_workbook_number/)
  assert.throws(()=>buildXlsx([{name:"Valid",rows:Array.from({length:16001},()=>[1])}]),/workbook_too_large/)
 })
-test("native sales returns the original two XLSX sheets with refunds, cash, and safely escaped notes",async()=>{
+test("native sales preserves the original transaction and summary sheets with refunds, cash, and safely escaped notes",async()=>{
  const db=fakeDb({tables:{
   events:[{id:eventId,name:"Event & Crew",start_at:now,end_at:now}],
   sales_transactions:[
@@ -97,6 +101,38 @@ test("native sales returns the original two XLSX sheets with refunds, cash, and 
  assert.match(sums,/<v>8<\/v>/)
  assert.match(sums,/<c r="D12" s="1"><v>15<\/v><\/c>/)
  assert.ok(db.calls.includes("upt_is_admin"))
+})
+test("native sales separates the signed cashier ledger and refuses incomplete mixed data",async()=>{
+ const total=(receiptCount,originalCashSalesCents,bookedCashCents,issuedHalfUnits,redeemedHalfUnits)=>
+  ({receiptCount,originalCashSalesCents,bookedCashCents,issuedHalfUnits,redeemedHalfUnits})
+ const paper={status:"confirmed",report:{source:"own-register-receipts",scope:"event",eventId,workplaceId:null,workSessionId:null,
+  ...total(4,4473,4475,10,8),outstandingHalfUnits:2,stations:{
+   tokens:total(1,1000,1000,10,0),bar:total(1,0,0,0,8),merch:total(2,3473,3475,0,0),
+  }}}
+ const txn={id:"sale",created_at:now,workplace_id:"post",product_name:"Legacy token",sale_category:"token",
+  transaction_type:"sale",quantity:1,unit_price_cents:1800,total_cents:1800,payment_method:"cash"}
+ const tables={events:[{id:eventId,name:"Mixed",start_at:now,end_at:now}],
+  sales_transactions:[txn,{...txn,id:"refund",transaction_type:"refund",unit_price_cents:400,total_cents:400}]}
+ const input=new Request(origin+"/api/uptilldawn/sales-export?event="+eventId)
+ const response=await nativeSalesXlsx(fakeDb({tables,registerRpc:{data:paper,error:null}}),input,eventId)
+ assert.equal(response.status,200)
+ const entries=parts(new Uint8Array(await response.arrayBuffer()))
+ assert.match(entries.get("xl/workbook.xml").content,/Eigen kassa/)
+ const old=entries.get("xl/worksheets/sheet2.xml").content
+ assert.match(old,/<c r="B5" s="1"><v>14<\/v><\/c>/)
+ assert.match(old,/niet automatisch samen/)
+ const summary=entries.get("xl/worksheets/sheet3.xml").content
+ assert.match(summary,/<c r="C8" s="1"><v>44.73<\/v><\/c>/)
+ assert.match(summary,/<c r="D8" s="1"><v>44.75<\/v><\/c>/)
+ assert.match(summary,/<c r="D6" s="1"><v>0<\/v><\/c>/)
+ assert.match(summary,/<c r="G6"><v>4<\/v><\/c>/)
+ assert.match(summary,/<c r="B10"><v>1<\/v><\/c>/)
+ for(const registerRpc of [{data:null,error:{code:"503"}},
+  {data:{...paper,report:{...paper.report,workplaceId:"wrong"}},error:null}]){
+  const failed=await nativeSalesXlsx(fakeDb({tables,registerRpc}),input,eventId)
+  assert.equal(failed.status,503)
+  assert.equal(failed.headers.get("content-disposition"),null)
+ }
 })
 test("sales export includes transactions above the PostgREST cap and keeps net revenue exact",async()=>{
  const rows=Array.from({length:1001},(_,i)=>({id:String(i),created_at:now,workplace_id:"post",product_name:"Same timestamp "+i,

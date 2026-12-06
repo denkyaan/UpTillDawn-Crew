@@ -8,6 +8,12 @@ import ExcelJS from 'exceljs'
 const event='11111111-1111-4111-8111-111111111111'
 const time='2026-12-05T12:00:00Z'
 const request=new Request('https://crew.uptilldawn.workers.dev/api/uptilldawn/sales-export?event='+event)
+const total=(receiptCount,originalCashSalesCents,bookedCashCents,issuedHalfUnits,redeemedHalfUnits)=>
+ ({receiptCount,originalCashSalesCents,bookedCashCents,issuedHalfUnits,redeemedHalfUnits})
+const paperReport={status:'confirmed',report:{source:'own-register-receipts',scope:'event',eventId:event,
+ workplaceId:null,workSessionId:null,...total(4,4473,4475,10,8),outstandingHalfUnits:2,stations:{
+  tokens:total(1,1000,1000,10,0),bar:total(1,0,0,0,8),merch:total(2,3473,3475,0,0)
+ }}}
 const rows=Array.from({length:1001},(_,i)=>({id:String(i),event_id:event,created_at:time,product_name:'Token '+i,workplace_id:'post',sale_category:'token',transaction_type:i===1000?'refund':'sale',quantity:1,unit_price_cents:200,total_cents:200,payment_method:'cash',notes:null,seller_id:null}))
 
 test('Next XLSX includes same-time rows beyond the API cap, including a refund, or declines to export',async()=>{
@@ -24,10 +30,16 @@ test('Next XLSX includes same-time rows beyond the API cap, including a refund, 
  new Function('module','exports','require',outputFiles[0].text)(mod,mod.exports,createRequire(import.meta.url))
  const {GET}=mod.exports
  const calls=[]
- let outage=false,approved=true
+ let outage=false,approved=true,own=paperReport
  globalThis.__salesExportDb={
   auth:{getUser:async()=>({data:{user:{id:event}}})},
-  rpc:async(name)=>({error:null,data:name==='upt_admin_personnel_details_v2'?[]:approved}),
+  rpc:async(name,args)=>{
+   if(name==='upt_own_register_admin_report'){
+    assert.deepEqual(args,{p_event:event})
+    return own===null?{data:null,error:{code:'timeout'}}:{data:own,error:null}
+   }
+   return {error:null,data:name==='upt_admin_personnel_details_v2'?[]:approved}
+  },
   from(table){
    calls.push(table)
    const values=table==='sales_transactions'?rows:table==='events'?[{id:event,name:'Event',start_at:time,end_at:time}]:table==='sales_registers'?[{event_id:event,workplace_id:'post',opening_cash_cents:500}]:[]
@@ -56,6 +68,25 @@ test('Next XLSX includes same-time rows beyond the API cap, including a refund, 
   assert.equal(workbook.getWorksheet('Transacties').getCell('D1002').value,'Token 1000')
   assert.equal(workbook.getWorksheet('Samenvatting').getCell('B5').value,1998)
   assert.equal(workbook.getWorksheet('Samenvatting').getCell('D12').value,2003)
+  const paper=workbook.getWorksheet('Eigen kassa')
+  assert.ok(paper,'a valid mixed export cannot leave out the separate signed register ledger')
+  assert.equal(paper.getCell('C8').value,44.73)
+  assert.equal(paper.getCell('D8').value,44.75)
+  assert.equal(paper.getCell('E8').value,0.02)
+  assert.equal(paper.getCell('D6').value,0,'Drank accepts bonnen but no cash')
+  assert.equal(paper.getCell('G6').value,4)
+  assert.equal(paper.getCell('B10').value,1)
+  for(const unavailable of [null,{...paperReport,report:{...paperReport.report,eventId:'other-event'}}]){
+   own=unavailable
+   const missing=await GET(request)
+   assert.equal(missing.status,503)
+   assert.equal(missing.headers.get('content-disposition'),null)
+  }
+  own=paperReport
+  for(const suffix of ['&event='+event,'&workplace='+event]){
+   const mismatched=await GET(new Request(request.url+suffix))
+   assert.equal(mismatched.status,400,'an event-wide workbook must not silently broaden a filtered request')
+  }
   outage=true
   const unavailable=await GET(request)
   assert.equal(unavailable.status,503)

@@ -678,6 +678,35 @@ try{
  await db.exec('begin read only')
  assert.deepEqual(await adminAdapter(),{status:'confirmed',report:totals})
  await db.exec('commit;reset role')
+ // Cash reconciliation is typically done after the event. Disabling the
+ // register or retiring a workplace must not erase already booked receipts.
+ await db.exec('begin')
+ try{
+  const denied=async(check)=>{
+   await db.exec('savepoint report_denial')
+   try{await verify(check(),{code:'42501'})}
+   finally{await db.exec('rollback to savepoint report_denial;release savepoint report_denial')}
+  }
+  await q('update upt_private.own_register_token_desks set enabled=false where event_id=$1',[event])
+  await q('update upt_private.paper_register_bars set enabled=false where event_id=$1',[event])
+  await q('update upt_private.own_register_merch_desks set enabled=false where event_id=$1',[event])
+  await q("update public.events set status='completed',end_at=now()-interval '1 minute' where id=$1",[event])
+  await q('update public.workplaces set is_active=false where id=$1',[ownBar])
+  await db.exec('set local role authenticated')
+  assert.deepEqual(await adminAdapter(),{status:'confirmed',report:totals},'closing the event must retain booked totals')
+  assert.deepEqual(await adminAdapter(event,ownBar),{status:'confirmed',report:barReport},'retired desk retains only its own receipts')
+  await denied(()=>adminAdapter(event,otherDesk))
+  await localActor(assignedAdmin)
+  assert.deepEqual(await adminAdapter(),{status:'confirmed',report:totals})
+  await denied(()=>adminAdapter(otherEvent))
+  await localActor(staff)
+  await denied(()=>adminAdapter())
+  await db.exec('reset role')
+  await q("update upt_private.paper_register_events set mode='eventpay' where event_id=$1",[event])
+  await localActor(manager)
+  await db.exec('set local role authenticated')
+  assert.deepEqual(await adminAdapter(),{status:'confirmed',report:totals},'a provider change cannot erase own-register history')
+ }finally{await db.exec('rollback')}
  const review=(receipt=rounded.receiptId,desk=ownMerch,evt=event)=>single(
   'select upt_private.own_register_correction_review($1,$2,$3) value',[evt,desk,receipt])
  const flag=(request=uuid(81),reason='wrong_items',receipt=rounded.receiptId,desk=ownMerch,evt=event)=>single(
@@ -729,6 +758,10 @@ try{
  assert.deepEqual(await rollup('event'),totals)
  assert.equal(await single('select count(*)::int value from public.inventory_movements'),4)
  assert.equal(await single('select count(*)::int value from upt_private.own_register_correction_evidence'),1)
+ if(process.env.UPT_DISPOSABLE_MIXED_REGISTER_XLSX==='1'){
+  const {checkMixedRegisterXlsx}=await import('../tests/qa-mixed-register-xlsx.mjs')
+  await checkMixedRegisterXlsx({db,event,manager,ownMerch,legacyItem:shirt,uuid,localActor})
+ }
  await localActor(staff)
  console.log('Private register correction evidence: exact receipt and signed role, immutable single case, no cash, vouchers or stock changed.')
  console.log('Signed own-register report adapter: administrator and scoped Office only; inactive, confirmed and denied responses differ.')

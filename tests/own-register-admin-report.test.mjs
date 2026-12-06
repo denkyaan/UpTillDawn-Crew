@@ -21,4 +21,9 @@ test('register revenue never mixes paper vouchers with booked cash or crosses sc
   stations:{tokens:value(0,0,0,0,0),bar:record.stations.bar,merch:value(0,0,0,0,0)}}
  assert.equal(parse({status:'confirmed',report:barOnly},'one','bar')?.totals.redeemedHalfUnits,8)
  assert.equal(parse({status:'confirmed',report:{...barOnly,outstandingHalfUnits:0}},'one','bar'),null)
+ assert.equal(parse({status:'not_active',report:record},'one',null),null)
+ const reconfigured={...record,scope:'workplace',workplaceId:'bar',outstandingHalfUnits:null}
+ assert.equal(parse({status:'confirmed',report:reconfigured},'one','bar')?.totals.receiptCount,3,
+  'historical receipts survive station type changes inside the same exact workplace')
+
 })

@@ -11,7 +11,7 @@ function totals(x:unknown):Totals|null{
 }
 export function parseOwnRegisterAdminReport(x:unknown,event:string,workplace:string|null):OwnRegisterAdminReport|'inactive'|null{
  const envelope=record(x)
- if(envelope?.status==='not_active')return 'inactive'
+ if(envelope?.status==='not_active'&&Object.keys(envelope).length===1)return 'inactive'
  const r=record(envelope?.report)
  if(envelope?.status!=='confirmed'||!r||r.source!=='own-register-receipts'||r.scope!==(workplace?'workplace':'event')||
     r.eventId!==event||r.workplaceId!==workplace||r.workSessionId!==null)return null
@@ -20,7 +20,7 @@ export function parseOwnRegisterAdminReport(x:unknown,event:string,workplace:str
  const tokens=totals(stations?.tokens),bar=totals(stations?.bar),merch=totals(stations?.merch)
  if(!t||!tokens||!bar||!merch||bar.bookedCashCents!==0||bar.originalCashSalesCents!==0||
    bar.issuedHalfUnits!==0||tokens.redeemedHalfUnits!==0||merch.issuedHalfUnits!==0||merch.redeemedHalfUnits!==0||
-   tokens.issuedHalfUnits%2!==0||(workplace&&[tokens,bar,merch].filter(s=>s.receiptCount>0).length>1)||
+   tokens.issuedHalfUnits%2!==0||
    (Object.keys(t) as (keyof Totals)[]).some(k=>t[k]!==tokens[k]+bar[k]+merch[k]))return null
  const outstanding=r.outstandingHalfUnits
  if(workplace?outstanding!==null:(!amount(outstanding)||outstanding!==t.issuedHalfUnits-t.redeemedHalfUnits))return null

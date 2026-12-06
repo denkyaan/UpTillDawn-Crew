@@ -3,9 +3,13 @@ import ExcelJS from 'exceljs'
 import {z} from 'zod'
 import {createClient} from '@/lib/supabase/crew-server'
 import {readSalesExportPages} from '@/lib/venue/sales-export-pages'
+import {ownRegisterExportRows,ownRegisterExportTitle,ownRegisterExportWidths,ownRegisterMoneyColumns,ownRegisterSourceNote} from '@/lib/sales/own-register-export'
 
 export const runtime='nodejs'
 export const dynamic='force-dynamic'
+const safeHeaders={'cache-control':'private, no-store','x-content-type-options':'nosniff'}
+const fail=(message:string,status:number)=>new NextResponse(message,{status,headers:safeHeaders})
+
 
 function safe(value:unknown){
   const text=value==null?'':String(value)
@@ -19,15 +23,17 @@ function money(cents:number){
 export async function GET(request:Request){
   const s=await createClient()
   const {data:{user}}=await s.auth.getUser()
-  if(!user)return new NextResponse('Aanmelden vereist.',{status:401})
+  if(!user)return fail('Aanmelden vereist.',401)
   const [{data:approved},{data:isAdmin}]=await Promise.all([
     s.rpc('upt_is_approved'),
     s.rpc('upt_is_admin',{uid:user.id}),
   ])
-  if(!approved||!isAdmin)return new NextResponse('Geen toegang.',{status:403})
+  if(!approved||!isAdmin)return fail('Geen toegang.',403)
 
-  const eventId=z.string().uuid().safeParse(new URL(request.url).searchParams.get('event'))
-  if(!eventId.success)return new NextResponse('Ongeldig evenement.',{status:400})
+  const params=new URL(request.url).searchParams
+  const events=params.getAll('event')
+  const eventId=z.string().uuid().safeParse(events[0])
+  if(events.length!==1||params.has('workplace')||!eventId.success)return fail('Ongeldig evenement.',400)
 
   const sales=await Promise.all([
     s.from('events').select('id,name,start_at,end_at').eq('id',eventId.data).single(),
@@ -35,9 +41,11 @@ export async function GET(request:Request){
     readSalesExportPages((from,to)=>s.from('sales_registers').select('*',{count:'exact'}).eq('event_id',eventId.data).order('workplace_id').range(from,to),row=>row?.workplace_id),
     readSalesExportPages((from,to)=>s.from('workplaces').select('id,name',{count:'exact'}).eq('event_id',eventId.data).order('id').range(from,to),row=>row?.id),
     s.rpc('upt_admin_personnel_details_v2'),
+    s.rpc('upt_own_register_admin_report',{p_event:eventId.data}),
   ]).catch(()=>null)
-  if(!sales||sales[0].error||!sales[0].data||sales[4].error||!Array.isArray(sales[4].data)){
-    return new NextResponse('Salesexport kon niet volledig worden geladen.',{status:503,headers:{'Cache-Control':'private, no-store'}})
+  const ownRows=sales&&sales[5].error===null?ownRegisterExportRows(sales[5].data,eventId.data):null
+  if(!ownRows||!sales||sales[0].error||!sales[0].data||sales[4].error||!Array.isArray(sales[4].data)){
+    return fail('Salesexport kon niet volledig worden geladen.',503)
   }
   const [,transactions,registers,workplaces]=sales
   const event=sales[0].data
@@ -93,7 +101,7 @@ export async function GET(request:Request){
     ['Evenement',safe(event.name)],
     ['Start',new Date(event.start_at)],
     ['Einde',new Date(event.end_at)],
-    [],
+    [ownRegisterSourceNote],
     ['Netto omzet',money(net(()=>true))],
     ['Cash',money(net(tx=>tx.payment_method==='cash'))],
     ['Kaart',money(net(tx=>tx.payment_method==='card'))],
@@ -118,12 +126,20 @@ export async function GET(request:Request){
     for(let col=2;col<=4;col++)row.getCell(col).numFmt='€ #,##0.00'
   }
 
+  const own=wb.addWorksheet(ownRegisterExportTitle)
+  own.addRows(ownRows)
+  ownRegisterExportWidths.forEach((width,index)=>{own.getColumn(index+1).width=width})
+  own.getRow(4).font={bold:true}
+  for(let row=5;row<=8&&row<=ownRows.length;row++){
+    for(const column of ownRegisterMoneyColumns)own.getRow(row).getCell(column).numFmt='€ #,##0.00'
+  }
+
   const buffer=await wb.xlsx.writeBuffer()
   return new NextResponse(new Uint8Array(buffer),{
     headers:{
       'content-type':'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
       'content-disposition':`attachment; filename="uptilldawn-sales-${event.id}.xlsx"`,
-      'cache-control':'private, no-store',
+      ...safeHeaders,
     },
   })
 }
