@@ -49,6 +49,15 @@ const layouts={
  fr:['Poste de travail','Appliquer le modèle','Vérifier de nouveau','Rapprocher le stock','Impossible de charger ou d’appliquer le modèle.'],
  de:['Arbeitsplatz','Vorlage anwenden','Erneut prüfen','Bestand erneut zuordnen','Vorlage konnte nicht geladen oder angewendet werden.'],
 }
+const photoTile='0901f1b3-fe6e-4d80-8d85-af1878919a03'
+const otherTile='6d0f0b4d-f0a4-4e29-aaac-f18a1bc5d167'
+const image='/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/2wBDAQkJCQwLDBgNDRgyIRwhMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjL/wAARCAACAAIDASIAAhEBAxEB/8QAFQABAQAAAAAAAAAAAAAAAAAAAAb/xAAUEAEAAAAAAAAAAAAAAAAAAAAA/8QAFAEBAAAAAAAAAAAAAAAAAAAABf/EABQRAQAAAAAAAAAAAAAAAAAAAAD/2gAMAwEAAhEDEQA/AJoA6Ff/2Q=='
+const photoLabels={
+ nl:['Sommige tegelfoto’s zijn niet beschikbaar.','Foto’s opnieuw laden','Naam'],
+ en:['Some tile photos are unavailable.','Reload photos','Name'],
+ fr:['Certaines photos de tuiles sont indisponibles.','Recharger les photos','Nom'],
+ de:['Einige Kachelfotos sind nicht verfügbar.','Fotos erneut laden','Name'],
+}
 let browser
 try{
  browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||undefined,args:['--no-sandbox']})
@@ -64,6 +73,7 @@ try{
     let revision=1,voucherCents=200,failRead=false,mode=null,locked=false
     const requests=[],saves=[],readRequests=[]
     let assigned=null,partialLayoutStatus=null;const layoutCalls=[]
+    let showPhotos=false,photoMode='unavailable'
     await ctx.route('**/*',async r=>{
      const url=new URL(r.request().url()),method=r.request().method(),key=url.pathname.split('/').at(-1)
      if(url.origin===origin&&!url.pathname.startsWith('/api'))return r.continue()
@@ -79,7 +89,14 @@ try{
      if(key==='upt_own_register_admin_snapshot'){
       json={workplaces:[{id:workplace,name:'Synthetic bar'},{id:failedDesk,name:'Unavailable desk'}],tiles:[],stock:[],mode:'own',
        station:args?.p_workplace===workplace?'bar':null,canConfigure:false,canArchive:true,canEdit:true}
+      if(showPhotos&&args?.p_workplace===workplace)json.tiles=[{id:photoTile,name:'Synthetic water',description:'',inventoryItemId:'fixture-water',
+       menu:'softs',color:null,price:1,hasPhoto:true}]
       if(args?.p_workplace===failedDesk){status=503;json={code:'PGRST000',message:'fixture catalogue unavailable'}}
+     }
+     if(key==='upt_own_register_admin_photos'){
+      if(photoMode==='unavailable'){status=503;json={code:'PGRST000',message:'fixture photo unavailable'}}
+      else if(photoMode==='wrong')json={[otherTile]:image}
+      else json={[photoTile]:image}
      }
      if(key==='upt_register_layout_library_list')json=[{id:layout,name:'Synthetic layout',isDefault:true}]
      if(key==='upt_register_layout_event_status'||key==='upt_register_layout_event_recheck'||key==='upt_register_layout_event_assign'){
@@ -233,7 +250,35 @@ try{
      [{p_event:eventId,p_workplace:workplace,p_station:'bar',p_layout:layout}])
     assert.deepEqual(layoutCalls.filter(x=>x.key==='upt_register_layout_event_recheck').map(x=>x.args),
      [{p_event:eventId,p_workplace:workplace,p_station:'bar'}],'only the explicit pending action may reconcile')
-    console.log('PASS isolated signed cash settings stale event, tariff revision and layout recovery',locale,mobile?'mobile':'desktop')
+    showPhotos=true
+    await go(registerUrl)
+    await chooseWork.selectOption(workplace)
+    const [photoWarning,reloadPhotos,tileName]=photoLabels[locale]
+    const warning=catalog.getByRole('alert').getByText(photoWarning,{exact:false})
+    await warning.waitFor()
+    const tile=catalog.getByRole('button',{name:'Synthetic water',exact:true})
+    await click(tile)
+    const name=catalog.getByLabel(tileName,{exact:true})
+    await name.fill('Unsaved tile label')
+    const photoRetryStart=requests.length
+    const reload=catalog.getByRole('button',{name:reloadPhotos,exact:true})
+    photoMode='wrong'
+    await Promise.all([page.waitForResponse(response=>response.url().endsWith('/upt_own_register_admin_photos')),click(reload)])
+    await page.waitForFunction(()=>!document.querySelector('[data-register-photo-retry]')?.disabled)
+    assert.equal(await warning.count(),1,'foreign photo does not confirm the requested image')
+    assert.equal(await tile.locator('img').count(),0)
+    photoMode='ok'
+    await click(reload)
+    await warning.waitFor({state:'hidden'})
+    assert.equal(await name.inputValue(),'Unsaved tile label','photo recovery keeps the open tile draft')
+    assert.equal(await tile.locator('img[src^="data:image/jpeg;base64,"]').count(),1)
+    await tile.locator('img').evaluate(img=>img.decode())
+    assert.equal(page.url(),registerUrl)
+    assert.deepEqual(requests.slice(photoRetryStart).filter(x=>x.key.startsWith('upt_own_register_')).map(({key,args})=>({key,args})),
+     Array.from({length:2},()=>({key:'upt_own_register_admin_photos',args:{p_event:eventId,p_workplace:workplace,p_tiles:[photoTile]}})),
+     'photo retry reads only the confirmed tile and never saves or reloads the catalog')
+    console.log('PASS isolated signed cash settings stale event, tariff revision, layout and photo recovery',locale,mobile?'mobile':'desktop')
+
    }finally{await ctx.close()}
   }
  }

@@ -28,31 +28,51 @@ async function rpc(name:RpcName,args:RpcArgs):Promise<{data:unknown;error:unknow
  return (createClient().rpc as unknown as (name:RpcName,args:RpcArgs)=>PromiseLike<{data:unknown;error:unknown}>)(name,args)
 }
 
-async function load(event:string,workplace:string):Promise<{snapshot:Snapshot;tiles:CatalogTile[]}>{
+const photoCopy={
+ nl:['Sommige tegelfoto’s zijn niet beschikbaar.','Foto’s opnieuw laden'],
+ en:['Some tile photos are unavailable.','Reload photos'],
+ fr:['Certaines photos de tuiles sont indisponibles.','Recharger les photos'],
+ de:['Einige Kachelfotos sind nicht verfügbar.','Fotos erneut laden'],
+} as const
+
+async function loadPhotos(event:string,workplace:string,ids:string[]):Promise<Record<string,string>>{
+ const photos:Record<string,string>={}
+ // Bounded batches avoid oversized responses and browser connection bursts.
+ for(let offset=0;offset<ids.length;offset+=16){
+  const batch=ids.slice(offset,offset+16)
+  try{
+   const photo=await rpc('upt_own_register_admin_photos',{p_event:event,p_workplace:workplace,p_tiles:batch})
+   if(photo.error||!layoutRecord(photo.data))continue
+   for(const id of batch){
+    const value=photo.data[id]
+    if(typeof value==='string'&&value.length<=87384&&/^\/9j\/[A-Za-z0-9+/]+={0,2}$/.test(value))
+     photos[id]='data:image/jpeg;base64,'+value
+   }
+  }catch{/* Leave only this batch missing so the same photos can be retried. */}
+ }
+ return photos
+}
+
+type CatalogueResult={snapshot:Snapshot;tiles:CatalogTile[];missingPhotoIds:string[]}
+async function load(event:string,workplace:string):Promise<CatalogueResult>{
  const scope={p_event:event,p_workplace:workplace||null}
  const response=await rpc('upt_own_register_admin_snapshot',scope)
  if(response.error||!response.data||typeof response.data!=='object')throw Error('catalogue unavailable')
  const snapshot=response.data as Snapshot
  if(!Array.isArray(snapshot.workplaces)||!snapshot.workplaces.every(item=>item&&typeof item.id==='string'&&typeof item.name==='string'))
   throw Error('workplaces unavailable')
- const photoIds=snapshot.tiles.filter(row=>row.hasPhoto).map(row=>row.id)
- const photos:Record<string,string>={}
- // Bounded batches avoid oversized responses and browser connection bursts.
- for(let offset=0;offset<photoIds.length;offset+=16){
-  const photo=await rpc('upt_own_register_admin_photos',{...scope,p_tiles:photoIds.slice(offset,offset+16)})
-  if(!photo.error&&photo.data&&typeof photo.data==='object'){
-   for(const [id,value] of Object.entries(photo.data)){
-    if(typeof value==='string'&&value.length<=87384&&/^[A-Za-z0-9+/]+={0,2}$/.test(value))photos[id]='data:image/jpeg;base64,'+value
-   }
-  }
- }
  const station=snapshot.station
+ const photoIds:string[]=[]
  const tiles=station?snapshot.tiles.flatMap(row=>{
   const parsed=normalizeCatalogDraft({...row,station,color:row.color??undefined,
    price:station==='bar'?String(row.price):(row.price/100).toFixed(2)})
-  return parsed?[{...parsed,id:row.id,imageSrc:photos[row.id]}]:[]
+  if(!parsed)return []
+  if(row.hasPhoto)photoIds.push(row.id)
+  return [{...parsed,id:row.id}]
  }):[]
- return {snapshot,tiles}
+ const photos=await loadPhotos(event,workplace,photoIds)
+ return {snapshot,tiles:tiles.map(tile=>photos[tile.id]?{...tile,imageSrc:photos[tile.id]}:tile),
+  missingPhotoIds:photoIds.filter(id=>!photos[id])}
 }
 
 type SavedLayout={id:string;name:string;isDefault:boolean}
@@ -181,9 +201,12 @@ export function LiveRegisterCatalog({event,initialWorkplace,locale,workspace='ad
  const [refresh,setRefresh]=useState(0)
  const [pending,setPending]=useState(false)
  const [saveError,setSaveError]=useState(false)
+ const [photoRetrying,setPhotoRetrying]=useState(false)
  const busy=useRef(false)
+ const photoRetry=useRef(false)
  const refreshCopied=useCallback(()=>setRefresh(i=>i+1),[])
  const [title,stationLabel,choose,loading,failed,retry,unconfigured,eventpay,bar,merch,setup,dormant]=messages[locale]
+ const [photosUnavailable,reloadPhotos]=photoCopy[locale]
  useEffect(()=>{
   let active=true
   void load(event,workplace).then(result=>{
@@ -202,6 +225,20 @@ export function LiveRegisterCatalog({event,initialWorkplace,locale,workspace='ad
  const current=Boolean(workplace&&result)
  const station=result?.snapshot.station
  const scope={p_event:event,p_workplace:workplace}
+ async function retryPhotos(){
+  if(!workplace||loadFailed||!result?.missingPhotoIds.length||photoRetry.current||busy.current)return
+  photoRetry.current=true;setPhotoRetrying(true)
+  try{
+   const photos=await loadPhotos(event,workplace,result.missingPhotoIds)
+   setState(current=>{
+    // Do not attach a late response to another workplace or a newer catalogue.
+    if(!current||current.workplace!==workplace||current.result!==result||current.failed)return current
+    return {...current,result:{...result,tiles:result.tiles.map(tile=>photos[tile.id]?{...tile,imageSrc:photos[tile.id]}:tile),
+     missingPhotoIds:result.missingPhotoIds.filter(id=>!photos[id])}}
+   })
+  }finally{photoRetry.current=false;setPhotoRetrying(false)}
+ }
+
  async function mutate(name:RpcName,args:RpcArgs){
   if(busy.current||loadFailed||!result)return false
   busy.current=true;setPending(true);setSaveError(false)
@@ -240,6 +277,10 @@ export function LiveRegisterCatalog({event,initialWorkplace,locale,workspace='ad
     </>}
    </div>}
    {result&&station&&<div className="space-y-3" hidden={loadFailed} inert={loadFailed}>
+    {result.missingPhotoIds.length>0&&<div role="alert">{photosUnavailable}{' '}
+     <button type="button" className="underline" data-register-photo-retry disabled={photoRetrying||pending}
+      onClick={()=>void retryPhotos()}>{reloadPhotos}</button>
+    </div>}
     <EventNamedLayouts key={workplace+':'+station} event={event} workplace={workplace} station={station} locale={locale}
       canApply={result.snapshot.canEdit} hasTiles={result.snapshot.tiles.length>0} blocked={pending} onCopied={refreshCopied} workspace={workspace}/>
     <RegisterCatalogEditor key={workplace} station={station} tiles={result.tiles} inventory={result.snapshot.stock}
