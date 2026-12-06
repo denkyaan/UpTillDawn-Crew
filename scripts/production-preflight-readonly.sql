@@ -552,6 +552,14 @@ WITH release_migrations(version,name) AS (
         ((SELECT object_oid FROM private_functions WHERE signature='own_register_request_correction(uuid,uuid,uuid,uuid,text)'),'v'::"char"),
         ((SELECT object_oid FROM private_functions WHERE signature='own_register_correction_review(uuid,uuid,uuid)'),'s'::"char")
       ) required(oid,volatility) LEFT JOIN pg_proc p ON p.oid=required.oid),false)
+    AND coalesce((
+      SELECT p.prosecdef AND p.provolatile='s' AND p.proconfig @> ARRAY['search_path=pg_catalog']::text[]
+        AND position('upt_private.own_register_assert_admin_event' in p.prosrc)>0
+        AND position('upt_private.own_register_correction_evidence' in p.prosrc)>0
+        AND has_function_privilege('authenticated',p.oid,'EXECUTE')
+        AND NOT has_function_privilege('anon',p.oid,'EXECUTE')
+        AND NOT has_function_privilege('service_role',p.oid,'EXECUTE')
+      FROM pg_proc p WHERE p.oid=to_regprocedure('public.upt_own_register_admin_report(uuid,uuid)')),false)
   UNION ALL
   SELECT 'own_register_operator_catalogue_is_private', true,
     EXISTS (SELECT 1 FROM installed_release_migrations WHERE version='20261206080600')

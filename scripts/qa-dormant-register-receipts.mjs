@@ -721,6 +721,7 @@ try{
  await verify(rollup('shift',event,ownMerch,session),{code:'42501'})
  await localActor(manager)
  assert.deepEqual(await rollup('event'),totals,'new shifts never reset historical event totals')
+ const zeroCorrections={total:0,wrong_items:0,wrong_tender:0,duplicate_suspected:0,other_discrepancy:0}
  const adminAdapter=(evt=event,desk=null)=>single('select public.upt_own_register_admin_report($1,$2) value',[evt,desk])
  const measureAdapter=()=>measurePreflight('own_register_admin_report_is_signed_read_only')
  assert.equal(await measureAdapter(),false)
@@ -733,8 +734,8 @@ try{
  }
  await localActor(assignedAdmin)
  await db.exec('set role authenticated')
- assert.deepEqual(await adminAdapter(),{status:'confirmed',report:totals})
- assert.deepEqual(await adminAdapter(event,ownBar),{status:'confirmed',report:barReport})
+ assert.deepEqual(await adminAdapter(),{status:'confirmed',report:totals,correctionSummary:zeroCorrections})
+ assert.deepEqual(await adminAdapter(event,ownBar),{status:'confirmed',report:barReport,correctionSummary:zeroCorrections})
  await verify(adminAdapter(event,otherDesk),{code:'42501'})
  await verify(adminAdapter(otherEvent),{code:'42501'})
  await localActor(staff)
@@ -742,7 +743,7 @@ try{
  await localActor(manager)
  assert.deepEqual(await adminAdapter(otherEvent),{status:'not_active'})
  await db.exec('begin read only')
- assert.deepEqual(await adminAdapter(),{status:'confirmed',report:totals})
+ assert.deepEqual(await adminAdapter(),{status:'confirmed',report:totals,correctionSummary:zeroCorrections})
  await db.exec('commit;reset role')
  // Cash reconciliation is typically done after the event. Disabling the
  // register or retiring a workplace must not erase already booked receipts.
@@ -759,11 +760,11 @@ try{
   await q("update public.events set status='completed',end_at=now()-interval '1 minute' where id=$1",[event])
   await q('update public.workplaces set is_active=false where id=$1',[ownBar])
   await db.exec('set local role authenticated')
-  assert.deepEqual(await adminAdapter(),{status:'confirmed',report:totals},'closing the event must retain booked totals')
-  assert.deepEqual(await adminAdapter(event,ownBar),{status:'confirmed',report:barReport},'retired desk retains only its own receipts')
+  assert.deepEqual(await adminAdapter(),{status:'confirmed',report:totals,correctionSummary:zeroCorrections},'closing the event must retain booked totals')
+  assert.deepEqual(await adminAdapter(event,ownBar),{status:'confirmed',report:barReport,correctionSummary:zeroCorrections},'retired desk retains only its own receipts')
   await denied(()=>adminAdapter(event,otherDesk))
   await localActor(assignedAdmin)
-  assert.deepEqual(await adminAdapter(),{status:'confirmed',report:totals})
+  assert.deepEqual(await adminAdapter(),{status:'confirmed',report:totals,correctionSummary:zeroCorrections})
   await denied(()=>adminAdapter(otherEvent))
   await localActor(staff)
   await denied(()=>adminAdapter())
@@ -771,7 +772,7 @@ try{
   await q("update upt_private.paper_register_events set mode='eventpay' where event_id=$1",[event])
   await localActor(manager)
   await db.exec('set local role authenticated')
-  assert.deepEqual(await adminAdapter(),{status:'confirmed',report:totals},'a provider change cannot erase own-register history')
+  assert.deepEqual(await adminAdapter(),{status:'confirmed',report:totals,correctionSummary:zeroCorrections},'a provider change cannot erase own-register history')
  }finally{await db.exec('rollback')}
  const review=(receipt=rounded.receiptId,desk=ownMerch,evt=event)=>single(
   'select upt_private.own_register_correction_review($1,$2,$3) value',[evt,desk,receipt])
@@ -813,6 +814,16 @@ try{
  await verify(flag(uuid(82)),{code:'23505'})
  await verify(flag(uuid(81),'wrong_tender'),{code:'23505'})
  await verify(flag(uuid(81),'wrong_items',soldReceipt.receiptId),{code:'23505'})
+ await db.exec('set role authenticated')
+ const pending={...zeroCorrections,total:1,wrong_items:1}
+ assert.deepEqual(await adminAdapter(),{status:'confirmed',report:totals,correctionSummary:pending})
+ assert.deepEqual((await adminAdapter(event,ownMerch)).correctionSummary,pending)
+ assert.deepEqual((await adminAdapter(event,ownBar)).correctionSummary,zeroCorrections)
+ await verify(adminAdapter(event,otherDesk),{code:'42501'})
+ await verify(adminAdapter(otherEvent),{code:'42501'})
+ await localActor(staff)
+ await verify(adminAdapter(),{code:'42501'})
+ await db.exec('reset role')
  await localActor(manager)
  await verify(flag(),{code:'23505'})
  await q("update public.profiles set account_blocked=true where id=$1",[manager])

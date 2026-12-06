@@ -298,9 +298,10 @@ export async function SalesReport({
   const openOwnReport=params.registerReport==='1'
   const ownReportHref=salesRetryHref+'&registerReport=1#own-register-report'
   const reportRpc=s.rpc as unknown as (name:'upt_own_register_admin_report',args:{p_event:string;p_workplace:string|null})=>PromiseLike<{data:unknown;error:unknown}>
-  const report=openOwnReport&&selected&&canOpenCatalogue&&canShowSales
-    ?await reportRpc.call(s,'upt_own_register_admin_report',{p_event:selected.id,p_workplace:selectedWorkplaceId})
-    :null
+  const report=openOwnReport&&selected&&canOpenCatalogue&&canShowSales?await (async()=>{
+    try{return await reportRpc.call(s,'upt_own_register_admin_report',{p_event:selected.id,p_workplace:selectedWorkplaceId})}
+    catch{return null}
+  })():null
   const ownReport=report&&!report.error&&selected?parseOwnRegisterAdminReport(report.data,selected.id,selectedWorkplaceId):null
 
 

@@ -12,6 +12,17 @@ test('register revenue never mixes paper vouchers with booked cash or crosses sc
   }}
  const wrapped={status:'confirmed',report:record}
  assert.equal(parse(wrapped,'one',null)?.outstandingHalfUnits,2)
+ const summary={total:1,wrong_items:1,wrong_tender:0,duplicate_suspected:0,other_discrepancy:0}
+ assert.equal(parse(wrapped,'one',null)?.correctionSummary,null)
+ assert.deepEqual(parse({...wrapped,correctionSummary:summary},'one',null)?.correctionSummary,summary)
+ assert.deepEqual(parse({...wrapped,correctionSummary:{...summary,total:0,wrong_items:0}},'one',null)?.correctionSummary,
+  {...summary,total:0,wrong_items:0})
+ for(const invalid of [{...summary,total:0},{...summary,total:4,wrong_items:4},{...summary,wrong_items:'1'},
+  {...summary,operator_id:'unwanted'},{}]){
+  const parsed=parse({...wrapped,correctionSummary:invalid},'one',null)
+  assert.equal(parsed?.totals.bookedCashCents,2240)
+  assert.equal(parsed?.correctionSummary,null)
+ }
  assert.equal(parse(wrapped,'two',null),null)
  assert.equal(parse(wrapped,'one','workplace'),null)
  assert.equal(parse({status:'not_active'},'one',null),'inactive')
