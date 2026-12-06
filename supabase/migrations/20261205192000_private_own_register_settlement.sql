@@ -3,6 +3,8 @@
 alter table upt_private.own_register_receipts
  add column checkout_intent jsonb check(checkout_intent is null or (jsonb_typeof(checkout_intent)='object' and pg_column_size(checkout_intent)<=32768)),
  add column token_strip_size integer check(token_strip_size is null or (station='tokens' and token_strip_size between 1 and 1000)),
+ add column bar_eco_cup jsonb check(bar_eco_cup is null or
+  (station='bar' and jsonb_typeof(bar_eco_cup)='object' and pg_column_size(bar_eco_cup)<=1024)),
  add column token_revision integer check(token_revision is null or (station='tokens' and token_revision>0));
 comment on column upt_private.own_register_receipts.checkout_intent is
  'Immutable normalized request, for exact replay comparison. No payment account or customer details.';
@@ -35,6 +37,13 @@ declare
  tariff upt_private.paper_token_tariffs%rowtype;
  stock public.inventory_items%rowtype;
  element jsonb;
+ items jsonb:=p_tiles;
+ eco jsonb;
+ eco_receipt jsonb;
+ cup_cents integer;
+ cup_half_units bigint;
+ eligible_cups bigint:=0;
+ returned_cups integer;
  canonical jsonb;
  intent jsonb;
  booked_lines jsonb:='[]'::jsonb;
@@ -52,10 +61,24 @@ declare
 begin
  actor:=upt_private.own_register_lock_operator(p_station,p_event,p_workplace,p_session);
  if p_request is null or p_received is null or p_received<1 or p_received>5000000
-  or jsonb_typeof(p_tiles) is distinct from 'array' or pg_column_size(p_tiles)>25000 then
+  or p_tiles is null or pg_column_size(p_tiles)>25000 then
   raise exception 'own_register_bad_order' using errcode='22023';
  end if;
- if jsonb_array_length(p_tiles) not between 1 and (case when p_station='tokens' then 12 else 100 end) then
+ -- The optional exact envelope adds only a revision and a physical count;
+ -- the client never supplies the amount or which products qualify.
+ if p_station='bar' and jsonb_typeof(p_tiles)='object' then
+  eco:=p_tiles->'ecoCup';
+  items:=p_tiles->'items';
+  if p_tiles-'items'-'ecoCup'<>'{}'::jsonb or jsonb_typeof(eco) is distinct from 'object'
+   or eco-'revision'-'returned'<>'{}'::jsonb or jsonb_typeof(eco->'revision') is distinct from 'number'
+   or coalesce(eco->>'revision','') !~ '^[1-9][0-9]{0,9}$' or (eco->>'revision')::bigint>2147483647
+   or jsonb_typeof(eco->'returned') is distinct from 'number'
+   or coalesce(eco->>'returned','') !~ '^(0|[1-9][0-9]{0,3})$' or (eco->>'returned')::integer>1000
+   then raise exception 'own_register_bad_cup' using errcode='22023';end if;
+  returned_cups:=(eco->>'returned')::integer;
+ end if;
+ if jsonb_typeof(items) is distinct from 'array' then raise exception 'own_register_bad_order' using errcode='22023';end if;
+ if jsonb_array_length(items) not between 1 and (case when p_station='tokens' then 12 else 100 end) then
   raise exception 'own_register_bad_order' using errcode='22023';
  end if;
  if (p_station='tokens' and (p_revision is null or p_revision<1 or p_half_pieces is not null))
@@ -64,7 +87,7 @@ begin
   or (p_station='merch' and (p_revision is not null or p_half_pieces is not null)) then
   raise exception 'own_register_bad_order' using errcode='22023';
  end if;
- for element in select value from jsonb_array_elements(p_tiles) loop
+ for element in select value from jsonb_array_elements(items) loop
   if jsonb_typeof(element) is distinct from 'object' or jsonb_typeof(element->'quantity') is distinct from 'number'
     or coalesce(element->>'quantity','') !~ '^[1-9][0-9]{0,3}$' then
    raise exception 'own_register_bad_order_line' using errcode='22023';
@@ -81,13 +104,14 @@ begin
  end loop;
  if p_station='tokens' then
   select jsonb_agg(a order by (a->>'amountCents')::integer),count(distinct (a->>'amountCents')::integer)
-   into canonical,seen from jsonb_array_elements(p_tiles) a;
+   into canonical,seen from jsonb_array_elements(items) a;
  else
   select jsonb_agg(a order by (a->>'tileId')::uuid),count(distinct (a->>'tileId')::uuid)
-   into canonical,seen from jsonb_array_elements(p_tiles) a;
+   into canonical,seen from jsonb_array_elements(items) a;
  end if;
- if seen<>jsonb_array_length(p_tiles) then raise exception 'own_register_duplicate_tile' using errcode='22023';end if;
+ if seen<>jsonb_array_length(items) then raise exception 'own_register_duplicate_tile' using errcode='22023';end if;
  intent:=jsonb_build_object('tiles',canonical,'received',p_received,'revision',p_revision,'halfPieces',p_half_pieces);
+ if eco is not null then intent:=intent||jsonb_build_object('ecoCup',eco);end if;
 
  -- The same per-event lock guards register configuration and prior receipts.
  select * into prior from upt_private.own_register_receipts r where r.event_id=p_event and r.station=p_station and r.request_id=p_request;
@@ -111,6 +135,21 @@ begin
   end if;
  end if;
 
+ if p_station='bar' then
+  -- The optional configuration is installed by the later additive migration.
+  cup_cents:=(to_jsonb(tariff)->>'eco_cup_cents')::integer;
+  if (cup_cents is null)<>(eco is null) or (eco is not null and (eco->>'revision')::integer<>tariff.revision) then
+   raise exception 'own_register_tariff_changed' using errcode='40001';
+  end if;
+  if cup_cents is not null then
+   cup_half_units:=2::bigint*cup_cents/tariff.voucher_cents;
+   if cup_half_units<1 or (2::bigint*cup_cents)%tariff.voucher_cents<>0 or
+     (not tariff.allow_half and cup_half_units%2<>0) then
+      raise exception 'own_register_bad_cup' using errcode='22023';
+   end if;
+  end if;
+ end if;
+
  if p_station='tokens' then
   if tariff.revision<>p_revision then raise exception 'own_register_tariff_changed' using errcode='40001';end if;
   if exists(select 1 from jsonb_array_elements(canonical) a where not ((a->>'amountCents')::integer=any(tariff.tile_amounts))) then
@@ -131,11 +170,11 @@ begin
   end if;
   for element in select value from jsonb_array_elements(canonical) loop
    units:=(element->>'quantity')::integer;
-   select c.item_id,c.label,c.price into tile from (
-    select b.inventory_item_id item_id,b.label,b.voucher_price price from upt_private.paper_register_bar_tiles b
+   select c.item_id,c.label,c.price,c.menu into tile from (
+    select b.inventory_item_id item_id,b.label,b.voucher_price price,b.menu from upt_private.paper_register_bar_tiles b
      where p_station='bar' and b.id=(element->>'tileId')::uuid and b.event_id=p_event and b.workplace_id=p_workplace and b.archived_at is null
     union all
-    select m.inventory_item_id,m.label,m.price_cents from upt_private.own_register_merch_tiles m
+    select m.inventory_item_id,m.label,m.price_cents,m.menu from upt_private.own_register_merch_tiles m
      where p_station='merch' and m.id=(element->>'tileId')::uuid and m.event_id=p_event and m.workplace_id=p_workplace and m.archived_at is null
    ) c;
    if not found then raise exception 'own_register_unknown_product' using errcode='22023';end if;
@@ -144,7 +183,9 @@ begin
    if not found or stock.available_quantity<units or stock.total_quantity<units then
     raise exception 'own_register_stock_unavailable' using errcode='22023';
    end if;
-   if p_station='bar' then used:=used+2*units::bigint*tile.price;
+   if p_station='bar' then
+    used:=used+2*units::bigint*tile.price;
+    if eco is not null and tile.menu in ('softs','strongs') then eligible_cups:=eligible_cups+units;end if;
    else gross:=gross+units::bigint*tile.price;end if;
    booked_lines:=booked_lines||jsonb_build_array(jsonb_build_object('tileId',element->>'tileId','label',tile.label,'quantity',units,
     case when p_station='bar' then 'unitHalfUnits' else 'unitCents' end,
@@ -154,6 +195,14 @@ begin
    insert into public.inventory_movements(item_id,event_id,workplace_id,actor_id,movement_type,quantity,notes)
     values (stock.id,p_event,p_workplace,actor,'sold',units,'Eigen kassa · '||receipt_id::text);
   end loop;
+  if eco is not null then
+   if eligible_cups>1000 or returned_cups>eligible_cups then
+    raise exception 'own_register_bad_cup' using errcode='22023';
+   end if;
+   -- No discount on drinks or food. A return only cancels its own deposit.
+   used:=used+(eligible_cups-returned_cups)*cup_half_units;
+   eco_receipt:=jsonb_build_object('unitHalfUnits',cup_half_units,'eligible',eligible_cups,'returned',returned_cups);
+  end if;
   if p_station='bar' and used<>p_received then raise exception 'own_register_tender_mismatch' using errcode='22023';end if;
   if p_station='merch' then
    rounded:=case when gross>5 then ((gross+2)/5)*5 else gross end;
@@ -166,9 +215,9 @@ begin
  insert into upt_private.own_register_request_outcomes(event_id,workplace_id,work_session_id,operator_id,station,request_id,outcome)
  values(p_event,p_workplace,p_session,actor,p_station,p_request,'booked');
  insert into upt_private.own_register_receipts(id,event_id,workplace_id,work_session_id,operator_id,station,request_id,
-  original_cents,cash_cents,issued_vouchers,redeemed_half_units,operation_lines,checkout_intent,token_strip_size,token_revision)
+  original_cents,cash_cents,issued_vouchers,redeemed_half_units,operation_lines,checkout_intent,token_strip_size,token_revision,bar_eco_cup)
  values (receipt_id,p_event,p_workplace,p_session,actor,p_station,p_request,gross::integer,rounded::integer,issued::integer,used::integer,booked_lines,intent,
-  case when p_station='tokens' then tariff.vouchers_per_strip end,case when p_station='tokens' then tariff.revision end);
+  case when p_station='tokens' then tariff.vouchers_per_strip end,case when p_station='tokens' then tariff.revision end,eco_receipt);
  return upt_private.own_register_receipt_for_operator(p_station,p_event,p_workplace,p_session,p_request);
 end
 $settle$;
@@ -183,6 +232,8 @@ as $receipt$
   'workplaceId',o.workplace_id,'workSessionId',o.work_session_id,'requestId',o.request_id,
   'originalCents',o.original_cents,'cashCents',o.cash_cents,'issuedVouchers',o.issued_vouchers,
   'redeemedHalfUnits',o.redeemed_half_units,'recordedAt',o.recorded_at,'lines',o.operation_lines,
+  'cupEligible',(o.bar_eco_cup->>'eligible')::integer,'cupReturned',(o.bar_eco_cup->>'returned')::integer,
+  'cupUnitHalfUnits',(o.bar_eco_cup->>'unitHalfUnits')::integer,
   'receivedHalfPieces',case when o.station='bar' then o.checkout_intent->'halfPieces' end,
   'tariffRevision',o.token_revision,'vouchersPerStrip',o.token_strip_size,
   'strips',o.issued_vouchers/o.token_strip_size,'looseVouchers',o.issued_vouchers%o.token_strip_size))

@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {createRegisterCheckoutHandoff,prepareRegisterCheckout,registerPendingKey} from '../lib/venue/register-checkout-intent.ts'
+import {createRegisterCheckoutHandoff,prepareRegisterCheckout,registerPendingKey,registerSettlementItems,validRegisterReceipt} from '../lib/venue/register-checkout-intent.ts'
 
 const id=n=>'f0000000-0000-4000-8000-'+String(n).padStart(12,'0')
 const scope=(station='tokens',workSessionId=id(3))=>({station,eventId:id(1),workplaceId:id(2),workSessionId})
@@ -220,4 +220,29 @@ test('a pinned known receipt cannot be closed as unbooked',async()=>{
  assert.equal((await desk.recover()).status,'unverified')
  assert.equal(closed,0)
  assert.equal(state.map.size,1)
+})
+
+test('Drank checkout carries only an event tariff revision and manually marked eco returns',()=>{
+ const base={...order.bar,ecoCup:{revision:1,returned:1}}
+ const scoped=prepareRegisterCheckout(scope('bar'),id(4),base)
+ assert.deepEqual(scoped.ecoCup,base.ecoCup)
+ assert.deepEqual(registerSettlementItems(scoped),{items:base.tiles,ecoCup:base.ecoCup})
+ assert.deepEqual(registerSettlementItems(prepareRegisterCheckout(scope('bar'),id(4),order.bar)),base.tiles)
+ for(const ecoCup of [null,undefined,{revision:1,returned:-1},{revision:1,returned:1001},
+  {revision:0,returned:1},{revision:1,returned:1,unitHalfUnits:0},{revision:1,returned:'1'}]){
+  assert.equal(prepareRegisterCheckout(scope('bar'),id(4),{...base,ecoCup}),null)
+ }
+ assert.equal(prepareRegisterCheckout(scope('merch'),id(4),{...order.merch,ecoCup:base.ecoCup}),null)
+})
+test('eco receipt keeps booked tender equal to the exact lines plus only the unreturned deposit',()=>{
+ const bar=ref('bar')
+ const receipt={...bar,receiptId:id(9),originalCents:0,cashCents:0,issuedVouchers:0,
+  redeemedHalfUnits:5,receivedHalfPieces:1,
+  lines:[{tileId:id(8),label:'Fixture drink',quantity:1,unitHalfUnits:4}],
+  cupEligible:1,cupReturned:0,cupUnitHalfUnits:1}
+ assert.equal(validRegisterReceipt(receipt,bar),true)
+ assert.equal(validRegisterReceipt({...receipt,redeemedHalfUnits:4,receivedHalfPieces:0,cupReturned:1},bar),true)
+ for(const broken of [{cupReturned:2},{cupEligible:2},{cupUnitHalfUnits:undefined},{cupReturned:1},{cashCents:10}]){
+  assert.equal(validRegisterReceipt({...receipt,...broken},bar),false)
+ }
 })

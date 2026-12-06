@@ -487,8 +487,8 @@ WITH release_migrations(version,name) AS (
   UNION ALL
   SELECT 'own_register_settlement_remains_private', true,
     EXISTS (SELECT 1 FROM installed_release_migrations WHERE version='20261205192000')
-    AND (SELECT count(*)=3 FROM pg_attribute WHERE attrelid=(SELECT object_oid FROM private_relations WHERE relation_name='own_register_receipts')
-      AND attname IN ('checkout_intent','token_strip_size','token_revision') AND NOT attisdropped)
+    AND (SELECT count(*)=4 FROM pg_attribute WHERE attrelid=(SELECT object_oid FROM private_relations WHERE relation_name='own_register_receipts')
+      AND attname IN ('checkout_intent','token_strip_size','token_revision','bar_eco_cup') AND NOT attisdropped)
     AND coalesce((
       SELECT p.prosecdef AND p.provolatile='v' AND p.proconfig @> ARRAY['search_path=pg_catalog']::text[]
         AND NOT EXISTS (SELECT 1 FROM (VALUES ('anon'),('authenticated'),('service_role')) AS subject(role_name)

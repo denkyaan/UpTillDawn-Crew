@@ -18,11 +18,11 @@
     "20261205131000_distinguish_new_promotion_task_assignments.sql": "68deb099fe7cd49a4be10d0fc0ca4cf422f2afa278e4ead9f4504661c1f969b1",
     "20261205140000_owner_bound_god_sql_diagnostics.sql": "362c1ac0f7d74cb8bc097ff721e87f4f9355291a5467fcd6a45c5b2e970fb241",
     "20261205185000_dormant_own_register_receipts.sql": "0f5c26fff312601a95d7b1164716fbc616e545db76c23e0ed678ff1bda058886",
-    "20261205192000_private_own_register_settlement.sql": "b24715474cd661433e0b904e92439ed583c03276a46915921085f9fa88681d83",
+    "20261205192000_private_own_register_settlement.sql": "8e1888483200377f39743b24403aeac765f87336f09e6a3850afd1df2341b732",
     "20261205195500_private_own_register_report.sql": "a013d2ea6c3b0a9922105f65ad003df2f0c509376be513340e24c8fb0f895679",
     "20261205232000_admin_own_register_report_read.sql": "9aa1404728fccd1dcb2718ba476ef12c51dd3d9bb03a07f07b55788f9b9e9d21",
     "20261206000600_private_own_register_correction_evidence.sql": "7bbe06b3389d6f4501f3592acdc46845f3fceb27db5a5bee2bbd694fe2803442",
-    "20261206080600_private_own_register_operator_catalogue.sql": "9fc7b6b07d2a096781fc54639c0edb7d7adf21bf032da13feafc8f690afdf31b",
+    "20261206080600_private_own_register_operator_catalogue.sql": "e06f6976319cb08449364526bb138956ce0a561be1d73a86cdca1b6ae94fdcd4",
     "20261206174800_admin_eco_cup_tariff.sql": "2f7afa40dddde999d53d943145b180d81e35a1a6cdc17ade5af4886afa093908"
   }
 }

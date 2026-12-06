@@ -1,3 +1,4 @@
+import {registerSettlementItems} from './register-checkout-intent.ts'
 import type {CheckoutReference,CheckoutScope} from './register-checkout-intent.ts'
 import type {StaffRegisterBackend} from './staff-register-request.ts'
 
@@ -49,7 +50,7 @@ export function signedStaffRegisterTransport(rpc:StaffRegisterRpc):StaffRegister
   async checkout(intent){
    const receipt=await dispatch({
     p_command:'checkout',...reference(intent),p_received:intent.station==='bar'?intent.receivedHalfUnits:intent.receivedCents,
-    p_tiles:intent.tiles,
+    p_tiles:registerSettlementItems(intent),
     ...(intent.station==='bar'?{p_half_pieces:intent.receivedHalfPieces}:{}),
     ...(intent.station==='tokens'?{p_tariff:intent.tariffRevision}:{}),
    })

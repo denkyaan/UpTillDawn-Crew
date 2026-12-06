@@ -14,6 +14,7 @@ const labels={
  fr:['Recevoir 1 demi-ticket','Recevoir 1 ticket','Encaisser','Encaissement enregistré','Commande suivante','Vérifier à nouveau'],
  de:['1 halben Bon annehmen','1 Bon annehmen','Abrechnen','Buchung erfasst','Nächste Bestellung','Erneut prüfen'],
 }
+const cupLabels={nl:'Beker toevoegen',en:'Add cup',fr:'Ajouter un gobelet',de:'Becher hinzufügen'}
 const tokenLabels={
  nl:['Afrekenen','Bevestig ontvangen cash','Terug','Ontvangst geboekt','Volgende bestelling','Opnieuw controleren'],
  en:['Checkout','Confirm cash received','Back','Checkout recorded','Next order','Check again'],
@@ -26,7 +27,7 @@ const closingLabels={
  fr:['Clôturer la tentative','Clôturer sans enregistrer de vente'],
  de:['Versuch abschließen','Versuch ohne Verkauf abschließen'],
 }
-export async function exerciseStaffRegisterBrowser({actorId,scope,privateBackend,book,lookup,inspect,resetCase,closeUnbooked}){
+export async function exerciseStaffRegisterBrowser({actorId,scope,privateBackend,book,lookup,inspect,resetCase,closeUnbooked,ecoCup=false}){
  const nextOrigin=process.env.UPT_DISPOSABLE_STAFF_NEXT_ORIGIN
  if(nextOrigin&&!/^http:\/\/127\.0\.0\.1:[1-9]\d{3,4}$/.test(nextOrigin))throw Error('Next fixture requires a literal loopback origin')
  const appRoot=process.env.UPT_DISPOSABLE_STAFF_APP_ROOT||nextOrigin
@@ -374,6 +375,17 @@ export async function exerciseStaffRegisterBrowser({actorId,scope,privateBackend
      await activate(button(checkout))
     }else{
      await activate(tile())
+     if(ecoCup){
+      await activate(tile());await activate(tile())
+      for(let n=0;n<3;n++)await activate(button(cupLabels[locale]))
+      assert.equal(await button(cupLabels[locale]).isDisabled(),true)
+      const marked=page.locator('[data-signed-cups]')
+      assert.equal(await marked.textContent(),'3')
+      await tile().press('-');await tile().press('-')
+      assert.equal(await marked.textContent(),'1','removing drinks recaps previously marked cups')
+      assert.ok(await page.locator('[data-bar-cup-deposit]').textContent())
+      assert.equal(await page.locator('[data-bar-cup-deposit]').textContent(),await page.locator('[data-bar-cup-deduction]').textContent())
+     }
      await activate(button(half));await activate(button(half));await activate(button(whole))
      await activate(button(checkout))
     }
@@ -386,7 +398,10 @@ export async function exerciseStaffRegisterBrowser({actorId,scope,privateBackend
     }else if(merch){
      assert.equal(lastIntent.receivedCents,1240)
      assert.equal(lastIntent.tiles.length,1);assert.equal(lastIntent.tiles[0].quantity,1)
-    }else assert.equal(lastIntent.receivedHalfPieces,2)
+    }else{
+     assert.equal(lastIntent.receivedHalfPieces,2)
+     if(ecoCup)assert.deepEqual(lastIntent.ecoCup,{revision:1,returned:1})
+    }
     const after=tokens?{receipts:before.receipts+1,issued:before.issued+5,movements:before.movements}:
      {receipts:before.receipts+1,movements:before.movements+1,stock:before.stock-1}
     assert.deepEqual(await inspect(),after)
@@ -422,6 +437,10 @@ export async function exerciseStaffRegisterBrowser({actorId,scope,privateBackend
      assert.deepEqual(await page.locator('[data-staff-bar-lines] li').allTextContents(),['1× Cola'])
      assert.match(await output.textContent(),/^2 /)
      assert.equal((await page.locator('[data-staff-bar-half-pieces]').textContent()).trim(),'2')
+     if(ecoCup){
+      assert.deepEqual([committed.cupEligible,committed.cupReturned,committed.cupUnitHalfUnits,committed.cashCents],[1,1,1,0])
+      assert.match(await page.locator('[data-staff-bar-eco]').textContent(),/1/)
+     }
     }
     if(ordinary)await verifyShiftTotal(committed)
     assert.deepEqual(calls,[...firstReads,'catalogue','checkout',...reopenReads,'receipt','receipt'],'reopen reads the committed receipt without a sale')

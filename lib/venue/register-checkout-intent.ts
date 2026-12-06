@@ -10,13 +10,14 @@ export type CheckoutScope={station:RegisterStation;eventId:string;workplaceId:st
 export type CheckoutReference=CheckoutScope&{requestId:string}
 type CashLine={amountCents:number;quantity:number}
 type ProductLine={tileId:string;quantity:number}
+export type BarEcoMark={revision:number;returned:number}
 export type RegisterOrder=
  |{station:'tokens';tariffRevision:number;receivedCents:number;tiles:CashLine[]}
- |{station:'bar';receivedHalfUnits:number;receivedHalfPieces:number;tiles:ProductLine[]}
+ |{station:'bar';receivedHalfUnits:number;receivedHalfPieces:number;tiles:ProductLine[];ecoCup?:BarEcoMark}
  |{station:'merch';receivedCents:number;tiles:ProductLine[]}
 export type CheckoutIntent=CheckoutReference&RegisterOrder
 export type RegisterReceipt=CheckoutReference&{receiptId:string;barSummary?:{
- receivedHalfUnits:number;receivedHalfPieces?:number;lines:{tileId:string;label:string;quantity:number;unitHalfUnits:number}[]
+ receivedHalfUnits:number;receivedHalfPieces?:number;ecoCup?:{eligible:number;returned:number;unitHalfUnits:number};lines:{tileId:string;label:string;quantity:number;unitHalfUnits:number}[]
 };tokenSummary?:{grossCents:number;cashCents:number;vouchers:number;vouchersPerStrip:number};merchSummary?:{grossCents:number;cashCents:number;lines:{tileId:string;label:string;quantity:number;unitCents:number}[]}}
 export type RegisterCheckoutResult=
  |{status:'confirmed';receipt:RegisterReceipt}
@@ -47,6 +48,13 @@ function barReceiptSummary(value:Record<string,unknown>):RegisterReceipt['barSum
  const pieces=value.receivedHalfPieces
  // Historical receipts may predate composition evidence; absence is not zero.
  if(pieces!==undefined&&(!whole(pieces,0,value.redeemedHalfUnits)||(value.redeemedHalfUnits-pieces)%2!==0))return
+ const {cupEligible:eligible,cupReturned:returned,cupUnitHalfUnits:unitHalfUnits}=value
+ let ecoCup:NonNullable<RegisterReceipt['barSummary']>['ecoCup']
+ if(eligible!==undefined||returned!==undefined||unitHalfUnits!==undefined){
+  if(!whole(eligible,0,1000)||!whole(returned,0,eligible)||!whole(unitHalfUnits,1,200_000)||
+    value.originalCents!==0||value.cashCents!==0||value.issuedVouchers!==0)return
+  ecoCup={eligible,returned,unitHalfUnits}
+ }
  const lines:NonNullable<RegisterReceipt['barSummary']>['lines']=[]
  for(const item of value.lines){
   if(!row(item)||!keys(item,['tileId','label','quantity','unitHalfUnits'])||!uuid(item.tileId)||
@@ -55,8 +63,10 @@ function barReceiptSummary(value:Record<string,unknown>):RegisterReceipt['barSum
   lines.push({tileId:item.tileId,label:item.label,quantity:item.quantity,unitHalfUnits:item.unitHalfUnits})
  }
  if(new Set(lines.map(line=>line.tileId)).size!==lines.length||
-  lines.reduce((total,line)=>total+line.quantity*line.unitHalfUnits,0)!==value.redeemedHalfUnits)return
- return {receivedHalfUnits:value.redeemedHalfUnits,...(pieces===undefined?{}:{receivedHalfPieces:pieces}),lines}
+  (ecoCup&&ecoCup.eligible>lines.reduce((count,line)=>count+line.quantity,0))||
+  lines.reduce((total,line)=>total+line.quantity*line.unitHalfUnits,0)+
+   (ecoCup?(ecoCup.eligible-ecoCup.returned)*ecoCup.unitHalfUnits:0)!==value.redeemedHalfUnits)return
+ return {receivedHalfUnits:value.redeemedHalfUnits,...(pieces===undefined?{}:{receivedHalfPieces:pieces}),...(ecoCup?{ecoCup}:{}),lines}
 }
 function tokenReceiptSummary(value:Record<string,unknown>):RegisterReceipt['tokenSummary']{
  const {originalCents:grossCents,cashCents,issuedVouchers:vouchers,vouchersPerStrip,strips,looseVouchers,lines}=value
@@ -137,13 +147,19 @@ export function prepareRegisterCheckout(scope:CheckoutScope,requestId:string,inp
  if(new Set(lines.map(x=>x.tileId)).size!==lines.length)return null
  lines.sort((a,b)=>a.tileId.localeCompare(b.tileId))
  if(ref.station==='bar'){
-  if(!keys(input,['station','receivedHalfUnits','receivedHalfPieces','tiles'])||
+  const withCup=Object.hasOwn(input,'ecoCup'),cup=input.ecoCup
+  if(withCup&&(!row(cup)||!keys(cup,['revision','returned'])||!whole(cup.revision,1,2_147_483_647)||!whole(cup.returned,0,1000)))return null
+  if(!keys(input,['station','receivedHalfUnits','receivedHalfPieces','tiles',...(withCup?['ecoCup']:[])])||
    !whole(input.receivedHalfUnits,1,200_000)||!whole(input.receivedHalfPieces,0,input.receivedHalfUnits)||
    (input.receivedHalfUnits-input.receivedHalfPieces)%2!==0)return null
-  return {...ref,station:'bar',receivedHalfUnits:input.receivedHalfUnits,receivedHalfPieces:input.receivedHalfPieces,tiles:lines}
+  return {...ref,station:'bar',receivedHalfUnits:input.receivedHalfUnits,receivedHalfPieces:input.receivedHalfPieces,tiles:lines,...(withCup?{ecoCup:cup as BarEcoMark}:{})}
  }
  if(!keys(input,['station','receivedCents','tiles'])||!whole(input.receivedCents,1,5_000_000))return null
  return {...ref,station:'merch',receivedCents:input.receivedCents,tiles:lines}
+}
+
+export function registerSettlementItems(intent:CheckoutIntent){
+ return intent.station==='bar'&&intent.ecoCup?{items:intent.tiles,ecoCup:intent.ecoCup}:intent.tiles
 }
 
 /** For manual handoffs only: never silently resubmit after an unknown outcome.

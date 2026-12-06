@@ -1,6 +1,8 @@
 'use client'
 
 import {useEffect,useId,useRef,useState,type CSSProperties} from 'react'
+import type {BarEcoPolicy} from '../../lib/venue/operator-register-catalogue'
+import type {BarEcoMark} from '../../lib/venue/register-checkout-intent'
 import {reconcileBarCups} from '../../lib/venue/eco-cup-credit'
 import {barMenus,type BarMenu} from '../../lib/venue/paper-register'
 import {barTileQuantity,moveBarTilePress,releaseBarTilePress,type BarTilePress} from '../../lib/venue/bar-tile-gesture'
@@ -14,7 +16,7 @@ type RegisterTile=TileBase&{menu:RegisterMenu;price:number;requiresCup?:boolean}
 export type BarTile=TileBase&{menu:BarMenu;vouchers:number;requiresCup?:boolean}
 export type MerchTile=TileBase&{menu:MerchMenu;priceCents:number}
 type Line={productId:string;quantity:number}
-export type BarOrder={lines:Line[];collected:number;receivedHalfPieces:number}
+export type BarOrder={lines:Line[];collected:number;receivedHalfPieces:number;ecoCup?:BarEcoMark}
 const emptyReceived={halfUnits:0,halfPieces:0}
 export type MerchOrder={lines:Line[];tender:MerchTender;totalCents:number}
 type CompletedOrder={lines:(Line&{name:string})[];total:number;tender:MerchTender|null;cashGrossCents?:number;practiceCups?:number;received?:number;receivedHalfPieces?:number}
@@ -30,6 +32,12 @@ const cupWords={
  en:['Cup','Add cup','Remove cup','One per drink that needs a cup. Mark how many cups or eco tokens were handed in. Practice prices do not change.'],
  fr:['Gobelet','Ajouter un gobelet','Retirer un gobelet','Un par boisson qui nécessite un gobelet. Indiquez les gobelets ou jetons éco rendus. Les prix de test restent identiques.'],
  de:['Becher','Becher hinzufügen','Becher abziehen','Einer pro Getränk mit Becherbedarf. Gib zurückgegebene Becher oder Öko-Token an. Die Testpreise bleiben unverändert.'],
+} as const
+const signedCupWords={
+ nl:['Duid elke ingeleverde beker of eco-token aan. Dat trekt alleen de bijbehorende bekerprijs af, maximaal één per drankje.','Bekerwaarborg','Aftrek voor ingeleverde bekers of eco-tokens','Bestelling te groot. Verwijder enkele producten om af te rekenen.'],
+ en:['Mark each returned cup or eco token. This removes only its cup deposit, at most one per drink.','Cup deposit','Deduction for returned cups or eco tokens','Order too large. Remove some products to check out.'],
+ fr:['Indiquez chaque gobelet ou jeton éco rendu. Seule sa consigne est déduite, au maximum une par boisson.','Consigne des gobelets','Réduction pour les gobelets ou jetons éco rendus','Commande trop volumineuse. Retirez des produits pour encaisser.'],
+ de:['Gib jeden zurückgegebenen Becher oder Öko-Token an. Nur das zugehörige Pfand wird abgezogen, höchstens einmal pro Getränk.','Becherpfand','Abzug für zurückgegebene Becher oder Öko-Token','Bestellung zu groß. Entferne einige Produkte, um abzurechnen.'],
 } as const
 const receiptWords={
  nl:['Te betalen','Ontvangen voor deze bestelling','Totaal ontvangen in deze shift','1 bonnetje ontvangen','1 strip ontvangen','1 halve bon ontvangen','Ontvangen wissen','Het ontvangen bedrag moet gelijk zijn aan het verschuldigde bedrag.'],
@@ -111,7 +119,7 @@ export function RegisterTileFace({product,price,count=0}:{product:Pick<RegisterT
 }
 
 type Locale=keyof typeof words
-type VoucherPolicy={vouchersPerStrip:number;allowHalf:boolean}
+type VoucherPolicy={vouchersPerStrip:number;allowHalf:boolean;ecoCup?:BarEcoPolicy}
 type ReceiptProps={voucherPolicy?:VoucherPolicy;receivedShift?:number;availablePracticeVouchers?:number}
 type BarProps=ReceiptProps&{products:readonly BarTile[];locale:Locale;preview?:boolean;cupPractice?:boolean;recordOrder:(order:BarOrder)=>Promise<boolean>}
 const merchMethods=['cash','paypal_qr'] as const
@@ -165,15 +173,29 @@ function TileRegister(props:RegisterProps){
   const quantity=basket.get(product.id)??0
   return quantity>0?[{productId:product.id,name:product.name,quantity,price:product.price,available:product.available}]:[]
  })
+ const practice=props.mode==='bar'&&props.cupPractice===true
+ const signedBar=track&&!practice
+ const eco= signedBar?voucherPolicy?.ecoCup:undefined
+ const useCups=Boolean(eco)||practice
+ const [cupLabel,addCup,removeCup,cupHelp]=cupWords[locale]
+ const cupProducts=useCups?products.map(p=>({id:p.id,kind:p.menu==='food'?'food' as const:'drink' as const,requiresCup:p.requiresCup})):[]
+ function matchCups(current:ReadonlyMap<string,number>,requested:number){
+  return reconcileBarCups(cupProducts,[...current].map(([productId,quantity])=>({productId,quantity})),requested)
+ }
+ const settledCups=useCups?matchCups(basket,cups):null
+ const canMarkCup=settledCups!==null&&settledCups.chargedCups<settledCups.drinksRequiringCup
+ const [signedCupHelp,cupDepositLabel,cupReturnLabel,tooBigLabel]=signedCupWords[locale]
+ const cupDeposit=eco&&settledCups?settledCups.drinksRequiringCup*eco.unitHalfUnits:0
+ const cupDeduction=eco&&settledCups?settledCups.chargedCups*eco.unitHalfUnits:0
  const lineUnits=(n:number)=>mode==='bar'?barVoucherHalfUnits(n,allowHalf):Number.isSafeInteger(n)?n:null
- const accountingTotal=lines.reduce((sum,line)=>sum+line.quantity*(lineUnits(line.price)??0),0)
- const valid=lines.length===basket.size&&(!cashOnly||lines.length<=100)&&lines.every(line=>
-  line.quantity<=line.available&&(!cashOnly||line.quantity<=1000)&&line.price>0&&lineUnits(line.price)!==null)
+ const accountingTotal=lines.reduce((sum,line)=>sum+line.quantity*(lineUnits(line.price)??0),0)+cupDeposit-cupDeduction
+ const tooBig=signedBar&&(lines.length>100||accountingTotal>200_000||(eco!==undefined&&settledCups===null))
+ const valid=!tooBig&&lines.length===basket.size&&(!cashOnly||lines.length<=100)&&lines.every(line=>
+  line.quantity<=line.available&&(!(cashOnly||signedBar)||line.quantity<=1000)&&line.price>0&&lineUnits(line.price)!==null)
  const total=mode==='bar'?accountingTotal/2:accountingTotal
  const safe=Number.isSafeInteger(accountingTotal)&&total>0&&total<=(cashOnly?5_000_000:1_000_000_000)
  const invalidDenomination=track&&!allowHalf&&receivedHalfPieces>0
  const matched=!track||(!invalidDenomination&&receivedUnits===accountingTotal)
- const practice=props.mode==='bar'&&props.cupPractice===true
  const practiceStock=practice&&props.mode==='bar'?props.availablePracticeVouchers:undefined
  const shortage=practiceStock!==undefined&&safe&&valid&&total>practiceStock
  const canPay=!props.preview&&safe&&valid&&matched&&!shortage&&(mode==='bar'||tender!==null)
@@ -185,18 +207,11 @@ function TileRegister(props:RegisterProps){
   if(!track||!basket.size||busy.current||units===null||units<=0)return
   setFailed(false)
   // Two physical halves may add up to one voucher without becoming a whole piece.
-  setReceived(previous=>previous.halfUnits+units<=2_000_000_000?
+  setReceived(previous=>previous.halfUnits+units<=(signedBar?200_000:2_000_000_000)?
    {halfUnits:previous.halfUnits+units,halfPieces:previous.halfPieces+(amount===.5?1:0)}:previous)
  }
- const [cupLabel,addCup,removeCup,cupHelp]=cupWords[locale]
- const cupProducts=practice?products.map(p=>({id:p.id,kind:p.menu==='food'?'food' as const:'drink' as const,requiresCup:p.requiresCup})):[]
- function matchCups(current:ReadonlyMap<string,number>,requested:number){
-  return reconcileBarCups(cupProducts,[...current].map(([productId,quantity])=>({productId,quantity})),requested)
- }
- const settledCups=practice?matchCups(basket,cups):null
- const canMarkCup=settledCups!==null&&settledCups.chargedCups<settledCups.drinksRequiringCup
  function changeCup(delta:number){
-  if(!practice||busy.current)return
+  if(!useCups||busy.current)return
   setCart(previous=>({...previous,cups:matchCups(previous.basket,Math.max(0,Math.min(1000,previous.cups+delta)))?.chargedCups??0}))
  }
  function change(product:RegisterTile,delta:number){
@@ -204,12 +219,12 @@ function TileRegister(props:RegisterProps){
   setFailed(false)
   setCart(previous=>{
    const current=previous.basket.get(product.id)??0
-   const next=barTileQuantity(current,product.available,delta)
+   const next=barTileQuantity(current,signedBar?Math.min(product.available,1000):product.available,delta)
    if(next===current)return previous
    const copy=new Map(previous.basket)
    if(next===0)copy.delete(product.id)
    else copy.set(product.id,next)
-   return {basket:copy,cups:practice?matchCups(copy,previous.cups)?.chargedCups??0:0}
+   return {basket:copy,cups:useCups?matchCups(copy,previous.cups)?.chargedCups??0:0}
   })
  }
  async function finish(){
@@ -220,7 +235,7 @@ function TileRegister(props:RegisterProps){
   try {
    const sale={total:displayedTotal,tender:mode==='merch'?tender:null,cashGrossCents,lines:lines.map(({productId,name,quantity})=>({productId,name,quantity})),practiceCups:settledCups?.chargedCups,received:track?receivedUnits/2:undefined,receivedHalfPieces:track?receivedHalfPieces:undefined}
    const items=sale.lines.map(({productId,quantity})=>({productId,quantity}))
-   const saved=props.mode==='bar'?await props.recordOrder({collected:track?receivedUnits/2:total,receivedHalfPieces:track?receivedHalfPieces:0,lines:items}):
+   const saved=props.mode==='bar'?await props.recordOrder({collected:track?receivedUnits/2:total,receivedHalfPieces:track?receivedHalfPieces:0,lines:items,...(eco&&settledCups?{ecoCup:{revision:eco.revision,returned:settledCups.chargedCups}}:{})}):
     tender!==null&&await props.recordOrder({tender,totalCents:displayedTotal,lines:items})
    if(saved){
     setCart({basket:new Map(),cups:0})
@@ -261,14 +276,18 @@ function TileRegister(props:RegisterProps){
    product={product} count={basket.get(product.id)??0} disabled={pending}
    change={delta=>change(product,delta)} price={price(product.price)} soldOut={soldOut} helpId={helpId} quantityLabel={quantityLabels[locale]}/>)}</div>:
    <p>{empty}</p>}
-  {practice&&<fieldset className={styles.cupPractice} aria-describedby={helpId+'-cup'}>
+  {useCups&&<fieldset className={styles.cupPractice} aria-describedby={helpId+'-cup'}>
    <legend>{cupLabel}</legend>
    <div>
     <button type="button" aria-label={removeCup} disabled={pending||!settledCups?.chargedCups} onClick={()=>changeCup(-1)}>−</button>
-    <span aria-live="polite" data-practice-cups>{settledCups?.chargedCups??0}</span>
+    <span aria-live="polite" data-practice-cups={practice?true:undefined} data-signed-cups={eco?true:undefined}>{settledCups?.chargedCups??0}</span>
     <button type="button" aria-label={addCup} disabled={pending||!canMarkCup} onClick={()=>changeCup(1)}>+</button>
    </div>
-   <p id={helpId+'-cup'} className={styles.help}>{cupHelp}</p>
+   <p id={helpId+'-cup'} className={styles.help}>{eco?signedCupHelp:cupHelp}</p>
+   {eco&&settledCups&&settledCups.drinksRequiringCup>0&&<dl className={styles.voucherTotals}>
+    <dt>{cupDepositLabel}</dt><dd data-bar-cup-deposit>{price(cupDeposit/2)}</dd>
+    <dt>{cupReturnLabel}</dt><dd data-bar-cup-deduction>{price(cupDeduction/2)}</dd>
+   </dl>}
   </fieldset>}
   {track&&(basket.size>0||receivedUnits>0)&&<fieldset className={styles.cupPractice}>
    <legend>{receivedLabel}</legend>
@@ -282,6 +301,7 @@ function TileRegister(props:RegisterProps){
   </fieldset>}
   <footer className={styles.actions}>
    {failed&&<p role="alert">{error}</p>}
+   {tooBig&&<p role="status">{tooBigLabel}</p>}
    {shortage&&<p role="status" id={helpId+'-shortage'}>{practiceShortage[locale]}</p>}
    {mode==='merch'&&!props.preview&&basket.size>0&&<div className={styles.tenders} role="group" aria-label={merchLabels[locale][3]}>
     {(cashOnly?merchMethods.slice(0,1):merchMethods).map(method=><button type="button" key={method} aria-pressed={tender===method}

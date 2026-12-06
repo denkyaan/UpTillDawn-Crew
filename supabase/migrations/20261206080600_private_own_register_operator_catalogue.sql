@@ -13,7 +13,10 @@ begin
   select case when p_station='tokens'
    then jsonb_build_object('voucherCents',t.voucher_cents,'vouchersPerStrip',t.vouchers_per_strip,
     'minimumCents',t.minimum_cents,'amounts',t.tile_amounts,'revision',t.revision)
-   else jsonb_build_object('vouchersPerStrip',t.vouchers_per_strip,'allowHalf',t.allow_half)
+   else jsonb_build_object('vouchersPerStrip',t.vouchers_per_strip,'allowHalf',t.allow_half) ||
+    case when to_jsonb(t)->>'eco_cup_cents' is null then '{}'::jsonb
+    else jsonb_build_object('ecoCup',jsonb_build_object('revision',t.revision,
+      'unitHalfUnits',2::bigint*(to_jsonb(t)->>'eco_cup_cents')::integer/t.voucher_cents)) end
    end into rules
   from upt_private.paper_token_tariffs t where t.event_id=p_event;
   if not found then raise exception 'own_register_catalogue_unavailable' using errcode='22023';end if;

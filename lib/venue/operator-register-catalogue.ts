@@ -3,10 +3,11 @@ import {merchMenus,type MerchMenu} from './register-menu.ts'
 import {validTokenAmounts,type TokenSettings} from './paper-token-register.ts'
 import type {CheckoutScope} from './register-checkout-intent.ts'
 
+export type BarEcoPolicy={revision:number;unitHalfUnits:number}
 type Tile={id:string;name:string;color:string|null;price:number;available:number}
 export type OperatorCatalogue=CheckoutScope&(
  {station:'tokens';tariff:Omit<TokenSettings,'allowHalf'>&{revision:number};tiles:[]}|
- {station:'bar';tariff:Pick<TokenSettings,'allowHalf'|'vouchersPerStrip'>;tiles:(Tile&{menu:BarMenu})[]}|
+ {station:'bar';tariff:Pick<TokenSettings,'allowHalf'|'vouchersPerStrip'>&{ecoCup?:BarEcoPolicy};tiles:(Tile&{menu:BarMenu})[]}|
  {station:'merch';tariff:null;tiles:(Tile&{menu:MerchMenu})[]}
 )
 
@@ -32,8 +33,14 @@ export function readOperatorCatalogue(scope:CheckoutScope,input:unknown):Operato
  }
  const bar=scope.station==='bar'
  if(!bar&&scope.station!=='merch')return null
- const barRules=bar&&row(tariff)&&exact(tariff,['allowHalf','vouchersPerStrip'])&&typeof tariff.allowHalf==='boolean'&&
-  integer(tariff.vouchersPerStrip,1,1000)?{allowHalf:tariff.allowHalf,vouchersPerStrip:tariff.vouchersPerStrip}:null
+ let barRules:Extract<OperatorCatalogue,{station:'bar'}>['tariff']|null=null
+ if(bar&&row(tariff)&&typeof tariff.allowHalf==='boolean'&&integer(tariff.vouchersPerStrip,1,1000)){
+  const withCup=Object.hasOwn(tariff,'ecoCup'),cup=tariff.ecoCup
+  if(!exact(tariff,['allowHalf','vouchersPerStrip',...(withCup?['ecoCup']:[])]))return null
+  if(withCup&&(!row(cup)||!exact(cup,['revision','unitHalfUnits'])||!integer(cup.revision,1,2_147_483_647)||
+    !integer(cup.unitHalfUnits,1,200_000)||(!tariff.allowHalf&&cup.unitHalfUnits%2!==0)))return null
+  barRules={allowHalf:tariff.allowHalf,vouchersPerStrip:tariff.vouchersPerStrip,...(withCup?{ecoCup:cup as BarEcoPolicy}:{})}
+ }
  if(bar?!barRules:tariff!==null)return null
  const seen=new Set<string>(),barTiles:(Tile&{menu:BarMenu})[]=[],merchTiles:(Tile&{menu:MerchMenu})[]=[]
  for(const value of input.tiles){

@@ -610,7 +610,7 @@ jobs:
           sandbox_dir="$(mktemp -d)"
           trap 'rm -rf -- "$sandbox_dir"' EXIT
           npm install --prefix "$sandbox_dir" --no-save --ignore-scripts --no-audit --no-fund @electric-sql/pglite@0.6.1
-          UPT_DISPOSABLE_STAFF_BAR_BROWSER=1 UPT_DISPOSABLE_STAFF_TOKEN_BROWSER=1 UPT_DISPOSABLE_STAFF_MERCH_BROWSER=1 node scripts/qa-dormant-register-receipts.mjs "$sandbox_dir/node_modules/@electric-sql/pglite/dist/index.js"
+          UPT_DISPOSABLE_STAFF_ECO_BROWSER=1 UPT_DISPOSABLE_STAFF_BAR_BROWSER=1 UPT_DISPOSABLE_STAFF_TOKEN_BROWSER=1 UPT_DISPOSABLE_STAFF_MERCH_BROWSER=1 node scripts/qa-dormant-register-receipts.mjs "$sandbox_dir/node_modules/@electric-sql/pglite/dist/index.js"
       - name: Exercise the actual crew Workplaces route with an isolated register
         if: ${{ !cancelled() && github.event.pull_request.number == 580 && github.head_ref == 'automation/production-release-guard' && github.event.pull_request.head.repo.full_name == github.repository && steps.local_browser_build.outcome == 'success' }}
         timeout-minutes: 5

@@ -24,7 +24,7 @@ const orderKeys={
  merch:['receivedCents','tiles'],
 } as const
 const receiptKeys=[...referenceKeys,'receiptId','lines','recordedAt','originalCents','cashCents','issuedVouchers',
- 'redeemedHalfUnits','receivedHalfPieces','tariffRevision','vouchersPerStrip','strips','looseVouchers']
+ 'redeemedHalfUnits','receivedHalfPieces','cupEligible','cupReturned','cupUnitHalfUnits','tariffRevision','vouchersPerStrip','strips','looseVouchers']
 const commands={
  'active-register':'GET','shift-summary':'GET',catalogue:'GET',receipt:'GET',checkout:'POST','close-unbooked':'POST',
 } as const
@@ -124,8 +124,10 @@ export function staffRegisterRequest({origin,prefix,authorize}:{origin:string;pr
     return db.closeUnbooked?replyFor(await db.closeUnbooked(ref,true),ref,operation):failure(404)
    }
    const ref=readReference(body)
-   if(!ref||!exact(body,[...referenceKeys,...orderKeys[ref.station]]))return failure(400)
-   const intent=prepareRegisterCheckout(ref,ref.requestId,{station:ref.station,...pick(body,orderKeys[ref.station])})
+   if(!ref)return failure(400)
+   const fields=[...orderKeys[ref.station],...(ref.station==='bar'&&Object.hasOwn(body,'ecoCup')?['ecoCup']:[])]
+   if(!exact(body,[...referenceKeys,...fields]))return failure(400)
+   const intent=prepareRegisterCheckout(ref,ref.requestId,{station:ref.station,...pick(body,fields)})
    return intent?replyFor(await db.checkout(intent),ref,operation):failure(400)
   }catch{return failure(503)}
  }

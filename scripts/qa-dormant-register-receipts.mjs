@@ -80,7 +80,7 @@ try{
  for(const name of ['20261205185000_dormant_own_register_receipts','20261205192000_private_own_register_settlement',
   '20261205195500_private_own_register_report','20261205232000_admin_own_register_report_read',
   '20261206000600_private_own_register_correction_evidence',
-  '20261206080600_private_own_register_operator_catalogue'])await db.exec(await migration(name))
+  '20261206080600_private_own_register_operator_catalogue','20261206174800_admin_eco_cup_tariff'])await db.exec(await migration(name))
  const measurePreflight=async name=>(await q(preflight)).rows.find(row=>row.name===name)?.passed
  const measure=()=>measurePreflight('own_register_receipt_foundation_is_private')
  assert.equal(await measure(),false,'release requires an actual migration record')
@@ -505,6 +505,40 @@ try{
   await verify(catalogue('bar',ownBar),{code:'22023',message:'own_register_catalogue_too_large'})
  }finally{await db.exec('rollback')}
  assert.deepEqual(await catalogue('bar',ownBar),barCatalogue,'failed oversized request cannot affect original tiles')
+ const exactCupOrder=(tiles,returned,revision=1)=>({items:tiles,ecoCup:{revision,returned}})
+ const ecoSetup=()=>q('update upt_private.paper_token_tariffs set voucher_cents=300,eco_cup_cents=150 where event_id=$1',[event])
+ // Each negative assertion rolls back its own failed savepoint without
+ // touching the other staged rows. Whole fixture is rolled back afterwards.
+ await db.exec('begin')
+ try{
+  await ecoSetup()
+  const food=uuid(90),foodTile=uuid(91)
+  await q("insert into public.inventory_items(id,event_id,workplace_id,is_active,name,available_quantity,total_quantity) values ($1,$2,$3,true,'Food',3,3)",[food,event,ownBar])
+  await q("insert into upt_private.paper_register_bar_tiles(id,event_id,workplace_id,inventory_item_id,menu,label,voucher_price) values ($1,$2,$3,$4,'food','Food',1)",[foodTile,event,ownBar,food])
+  const menu=[{tileId:colaTile,quantity:1},{tileId:foodTile,quantity:1}],request=uuid(92)
+  const failed=async(promise,expected)=>{
+   await db.exec('savepoint bad_cup')
+   try{await verify(promise(),expected)}finally{await db.exec('rollback to bad_cup;release bad_cup')}
+  }
+  assert.deepEqual((await catalogue('bar',ownBar)).tariff,{allowHalf:true,vouchersPerStrip:5,ecoCup:{revision:1,unitHalfUnits:1}})
+  await failed(()=>book('bar',ownBar,request,6,menu,null,0),{code:'40001',message:'own_register_tariff_changed'})
+  await failed(()=>book('bar',ownBar,request,6,exactCupOrder(menu,1,2),null,0),{code:'40001',message:'own_register_tariff_changed'})
+  await failed(()=>book('bar',ownBar,request,6,exactCupOrder(menu,2),null,0),{code:'22023',message:'own_register_bad_cup'})
+  await failed(()=>book('bar',ownBar,request,6,exactCupOrder(menu,0),null,0),{code:'22023',message:'own_register_tender_mismatch'})
+  await failed(()=>book('bar',ownBar,request,2,exactCupOrder([menu[1]],1),null,0),{code:'22023',message:'own_register_bad_cup'})
+  await failed(()=>book('bar',ownBar,request,6,{...exactCupOrder(menu,1),price:0},null,0),{code:'22023',message:'own_register_bad_cup'})
+  assert.equal(await lookup('bar',ownBar,session,request),null)
+  assert.equal(await single('select count(*)::int value from public.inventory_movements'),0)
+  const receipt=await book('bar',ownBar,request,7,exactCupOrder(menu,0),null,1)
+  assert.deepEqual([receipt.cupEligible,receipt.cupReturned,receipt.cupUnitHalfUnits,receipt.redeemedHalfUnits,receipt.cashCents],[1,0,1,7,0])
+  assert.deepEqual(await book('bar',ownBar,request,7,exactCupOrder([...menu].reverse(),0),null,1),receipt)
+  await failed(()=>book('bar',ownBar,request,6,exactCupOrder(menu,1),null,0),{code:'22023',message:'own_register_conflicting_request'})
+  assert.equal(await single('select count(*)::int value from public.inventory_movements'),2)
+  await q('update upt_private.paper_token_tariffs set eco_cup_cents=null,revision=2 where event_id=$1',[event])
+  assert.deepEqual(await lookup('bar',ownBar,session,request),receipt)
+  assert.deepEqual(await book('bar',ownBar,request,7,exactCupOrder(menu,0),null,1),receipt)
+ }finally{await db.exec('rollback')}
+ console.log('Signed Drank eco cup: deposit minus explicit return, food excluded, stale and excessive counts denied, immutable tender/receipt and single stock movements.')
  const bar=[{tileId:colaTile,quantity:2}]
  await verify(book('tokens',ownTokens,uuid(51),1000,token,1),{code:'42501'})
  await verify(book('bar',ownBar,refId,7,bar,null,1),{code:'22023',message:'own_register_tender_mismatch'})
@@ -512,8 +546,10 @@ try{
  assert.equal(await single('select count(*)::int value from public.inventory_movements'),0)
  if(process.env.UPT_DISPOSABLE_STAFF_BAR_BROWSER==='1'){
   const {exerciseStaffRegisterBrowser}=await import('../tests/staff-bar-sql-browser.mjs')
-  await exerciseStaffRegisterBrowser({actorId:staff,privateBackend:signedTransportBackend,scope:{station:'bar',eventId:event,workplaceId:ownBar,workSessionId:session},
-   book:intent=>book('bar',ownBar,intent.requestId,intent.receivedHalfUnits,intent.tiles,null,intent.receivedHalfPieces),
+  const ecoBrowser=process.env.UPT_DISPOSABLE_STAFF_ECO_BROWSER==='1'
+  if(ecoBrowser)await ecoSetup()
+  try{await exerciseStaffRegisterBrowser({actorId:staff,privateBackend:signedTransportBackend,ecoCup:ecoBrowser,scope:{station:'bar',eventId:event,workplaceId:ownBar,workSessionId:session},
+   book:intent=>book('bar',ownBar,intent.requestId,intent.receivedHalfUnits,intent.ecoCup?{items:intent.tiles,ecoCup:intent.ecoCup}:intent.tiles,null,intent.receivedHalfPieces),
    lookup:(workSession,request)=>lookup('bar',ownBar,workSession,request),
    resetCase:async receipt=>{
     // This fixture owns the disposable database. Delete only the exact
@@ -539,7 +575,7 @@ try{
     'stock',(select available_quantity from public.inventory_items where id=$1),
     'receipts',(select count(*) from upt_private.own_register_receipts),
     'movements',(select count(*) from public.inventory_movements)) value`,[cola]),
-  })
+  })}finally{if(ecoBrowser)await q('update upt_private.paper_token_tariffs set voucher_cents=200,eco_cup_cents=null where event_id=$1',[event])}
  }
  const drank=await throughNativeHttp('bar',ownBar,refId,{receivedHalfUnits:8,receivedHalfPieces:2,tiles:bar})
  assert.equal(drank.redeemedHalfUnits,8)

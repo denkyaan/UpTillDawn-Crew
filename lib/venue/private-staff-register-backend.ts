@@ -1,3 +1,4 @@
+import {registerSettlementItems} from './register-checkout-intent.ts'
 import type {CheckoutReference,CheckoutScope} from './register-checkout-intent.ts'
 import type {StaffRegisterBackend} from './staff-register-request.ts'
 import {staffRegisterReceiptResult, staffRegisterCloseResult} from './signed-staff-register-transport.ts'
@@ -28,7 +29,7 @@ export function privateStaffRegisterBackend(execute:ExecuteSignedRegisterStateme
   catalogue:scope=>execute(operations.catalogue,scopeArgs(scope)),
   async checkout(intent){
    const value=await execute(operations.checkout,[...referenceArgs(intent),
-    intent.station==='bar'?intent.receivedHalfUnits:intent.receivedCents,JSON.stringify(intent.tiles),
+    intent.station==='bar'?intent.receivedHalfUnits:intent.receivedCents,JSON.stringify(registerSettlementItems(intent)),
     intent.station==='tokens'?intent.tariffRevision:null,intent.station==='bar'?intent.receivedHalfPieces:null])
    return {status:'found',receipt:value}
   },

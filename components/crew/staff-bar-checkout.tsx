@@ -13,6 +13,10 @@ const copy={
  de:['Getränkekasse','Kasse wird geprüft…','Die Kasse dieses Arbeitsplatzes konnte nicht bestätigt werden.','Die vorige Buchung ist unbestätigt. Prüfe den Beleg, ohne erneut abzurechnen.','Erneut prüfen','Buchung erfasst','Beleg','Nächste Bestellung','Insgesamt erhalten'],
 } as const
 
+const cupReceipt={
+ nl:['Bekerwaarborg','Ingeleverde bekers of eco-tokens'],en:['Cup deposit','Returned cups or eco tokens'],
+ fr:['Consigne des gobelets','Gobelets ou jetons éco rendus'],de:['Becherpfand','Zurückgegebene Becher oder Öko-Token'],
+} as const
 const physicalHalves={
  nl:['Ingeleverde halve bonnen','Niet bewaard op deze bon'],
  en:['Physical half vouchers received','Not stored on this receipt'],
@@ -34,7 +38,7 @@ function BarSession(props:Props){
 
  function submitBar(order:BarOrder){
   return submit({station:'bar',receivedHalfUnits:2*order.collected,receivedHalfPieces:order.receivedHalfPieces,
-   tiles:order.lines.map(line=>({tileId:line.productId,quantity:line.quantity}))})
+   tiles:order.lines.map(line=>({tileId:line.productId,quantity:line.quantity})),...(order.ecoCup?{ecoCup:order.ecoCup}:{})})
  }
 
  return <section aria-label={title} aria-busy={busy} className="space-y-3">
@@ -51,6 +55,10 @@ function BarSession(props:Props){
    <p>{receiptLabel}: <output data-staff-bar-receipt>{state.receipt.receiptId}</output></p>
    {state.receipt.barSummary&&<>
     <ul data-staff-bar-lines>{state.receipt.barSummary.lines.map(line=><li key={line.tileId}>{line.quantity}× {line.label}</li>)}</ul>
+    {state.receipt.barSummary.ecoCup&&<dl data-staff-bar-eco>
+     <dt>{cupReceipt[locale][0]}</dt><dd>{voucherHandout(locale,state.receipt.barSummary.ecoCup.eligible*state.receipt.barSummary.ecoCup.unitHalfUnits/2)}</dd>
+     <dt>{cupReceipt[locale][1]}</dt><dd>{state.receipt.barSummary.ecoCup.returned} · {voucherHandout(locale,state.receipt.barSummary.ecoCup.returned*state.receipt.barSummary.ecoCup.unitHalfUnits/2)}</dd>
+    </dl>}
     <p>{totalLabel}: <output data-staff-bar-total>{voucherHandout(locale,state.receipt.barSummary.receivedHalfUnits/2)}</output></p>
     <p>{physicalHalves[locale][0]}: <output data-staff-bar-half-pieces>
      {state.receipt.barSummary.receivedHalfPieces??physicalHalves[locale][1]}
