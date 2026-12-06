@@ -8,10 +8,19 @@ const SHA_B='b'.repeat(40)
 const report={id:'00000000-0000-4000-8000-00000000e2e1',status:'failed',created_at:'2026-11-12T10:00:00.000Z'}
 const run=(sha=SHA_A,env='main',updated='2026-11-12T10:30:00.000Z')=>({
  id:12345,head_sha:sha,status:'completed',conclusion:'success',
- event:env==='main'?'workflow_run':'workflow_dispatch',
+ event:env==='main'?'workflow_run':'workflow_dispatch',run_attempt:1,
  created_at:'2026-11-12T10:20:00.000Z',updated_at:updated,
 })
 function check(args={}){return evaluateReleaseEvidence({environment:'main',sha:SHA_A,report,runs:[run()],...args})}
+const gt=(m)=>'2026-11-12T10:'+m+':00Z'
+const jobStep=(name,number,start,end)=>({name,number,status:'completed',conclusion:'success',started_at:gt(start),completed_at:gt(end)})
+const prodJob=(sha=SHA_A)=>({name:'deploy',run_id:12345,run_attempt:1,status:'completed',conclusion:'success',steps:[
+ jobStep('Deploy production Worker',23,23,24),
+ jobStep('Deploy public Worker alias',24,24,25),
+ jobStep('Production public-surface smoke',26,27,28),
+ jobStep('Record successfully verified production release '+sha,27,28,29),
+]})
+const jobsPath='/actions/runs/12345/attempts/1/jobs?per_page=30'
 
 test('God Mode: only the confirmed latest Main deployment can close an incident',()=>{
  assert.deepEqual(check(),{ok:true,runId:12345,sha:SHA_A,environment:'main'})
@@ -42,13 +51,13 @@ test('God Mode: reject invalid SHAs and already resolved reports',()=>{
 })
 
 test('God Mode: production requires independently confirmed live tag and production deploy',()=>{
- const candidate={environment:'production',sha:SHA_B,report,runs:[{...run(SHA_A,'production'),published_sha:SHA_B}],productionCurrentSha:SHA_B}
- assert.deepEqual(evaluateReleaseEvidence(candidate),{ok:true,runId:12345,sha:SHA_B,environment:'production'})
+ const candidate={environment:'production',sha:SHA_B,report,runs:[{...run(SHA_A,'production'),published_sha:SHA_B,rollout_started_at:gt(23)}],productionCurrentSha:SHA_B}
+ assert.deepEqual(evaluateReleaseEvidence(candidate),{ok:true,runId:12345,sha:SHA_B,environment:'production',runAttempt:1})
  for(const override of [
   {productionCurrentSha:SHA_A},
   {productionCurrentSha:null},
   {runs:[run(SHA_B,'main')]},
-  {runs:[{...run(SHA_B,'production','2026-11-11T10:30:00.000Z'),published_sha:SHA_B}]},
+  {runs:[{...run(SHA_B,'production','2026-11-11T10:30:00.000Z'),published_sha:SHA_B,rollout_started_at:gt(23)}]},
  ]){
   assert.equal(evaluateReleaseEvidence({...candidate,...override}).ok,false)
  }
@@ -75,11 +84,11 @@ test('Maker publication loader preserves production pinned SHA mismatch as unver
  const evidence=await readIncidentDeploymentEvidence('production',async path=>{
   paths.push(path)
   if(path.endsWith('/production-current'))return {object:{sha:SHA_A}}
-  if(path.includes('/jobs'))return {jobs:[{name:'deploy',run_id:12345,status:'completed',conclusion:'success',steps:[]}]}
+  if(path===jobsPath)return {total_count:1,jobs:[{...prodJob(),steps:[]}]}
   return {workflow_runs:[{...run(SHA_B,'production'),head_branch:'main'}]}
  })
  assert.equal(evaluateReleaseEvidence({environment:'production',sha:SHA_A,report,...evidence}).ok,false)
- assert.deepEqual(paths,['/actions/workflows/deploy-cloudflare.yml/runs?per_page=50','/git/ref/tags/production-current','/actions/runs/12345/jobs?per_page=30'])
+ assert.deepEqual(paths,['/actions/workflows/deploy-cloudflare.yml/runs?per_page=50','/git/ref/tags/production-current',jobsPath])
 })
 test('Maker opens a linked log diagnosis only in its own signed environment and surfaces write failure',()=>{
  const ui=readFileSync('components/god-mode/god-studio.tsx','utf8')
@@ -89,24 +98,30 @@ test('Maker opens a linked log diagnosis only in its own signed environment and 
 })
 
 test('verified production release is bound to the exact successful workflow step, not dispatch SHA or tag only',async()=>{
- const step={name:'Record successfully verified production release '+SHA_A,status:'completed',conclusion:'success'}
- const job={name:'deploy',run_id:12345,status:'completed',conclusion:'success',steps:[step]}
+ const job=prodJob()
+ const [worker,alias,smoke,step]=job.steps
  const read=async jobs=>readIncidentDeploymentEvidence('production',async path=>{
   if(path.endsWith('/production-current'))return {object:{sha:SHA_A}}
-  if(path.includes('/jobs'))return {jobs}
+  if(path===jobsPath)return {total_count:jobs.length,jobs}
   return {workflow_runs:[{...run(SHA_B,'production'),head_branch:'main'}]}
  })
  const decision=async jobs=>evaluateReleaseEvidence({environment:'production',sha:SHA_A,report,...await read(jobs)})
- assert.deepEqual(await decision([job]),{ok:true,runId:12345,sha:SHA_A,environment:'production'})
+ assert.deepEqual(await decision([job]),{ok:true,runId:12345,sha:SHA_A,environment:'production',runAttempt:1})
  for(const wrong of [
-  {...job,run_id:99999},{...job,conclusion:'failure'},{...job,steps:[{...step,conclusion:'skipped'}]},
-  {...job,steps:[{...step,name:'Record successfully verified production release '+SHA_B}]},
-  {...job,steps:[step,step]},
+  {...job,run_id:99999},{...job,run_attempt:2},{...job,conclusion:'failure'},
+  {...job,steps:[worker,alias,smoke,{...step,conclusion:'skipped'}]},
+  {...job,steps:prodJob(SHA_B).steps},
+  {...job,steps:[...job.steps,step]},
+  {...job,steps:[alias,smoke,step]},
+  {...job,steps:[worker,{...alias,started_at:gt(23)},smoke,step]},
+  {...job,steps:[worker,alias,smoke,{...step,completed_at:gt(31)}]},
+  {...job,steps:[{...worker,started_at:null},alias,smoke,step]},
+  {...job,steps:[{...worker,number:29},alias,smoke,step]},
  ])assert.equal((await decision([wrong])).ok,false)
  const workflow=readFileSync('.github/workflows/deploy-cloudflare.yml','utf8')
- const smoke=workflow.indexOf('Production public-surface smoke')
+ const smokeIndex=workflow.indexOf('Production public-surface smoke')
  const proof=workflow.indexOf('Record successfully verified production release')
- assert.ok(smoke>0&&proof>smoke)
+ assert.ok(smokeIndex>0&&proof>smokeIndex)
  assert.match(workflow.slice(proof,proof+150),/\$\{\{ inputs\.release_sha \|\| github\.sha \}\}/)
 })
 
@@ -114,14 +129,13 @@ test('God Mode never closes on an older production tag after an unverified rollo
  const saved={...run(SHA_A,'production'),head_branch:'main'}
  const later={...run(SHA_B,'production','2026-11-12T10:36:00.000Z'),
   id:12346,head_branch:'main',created_at:'2026-11-12T10:32:00.000Z'}
- const job={name:'deploy',run_id:saved.id,status:'completed',conclusion:'success',
-  steps:[{name:'Record successfully verified production release '+SHA_A,status:'completed',conclusion:'success'}]}
+ const job=prodJob()
  const resolve=async attempts=>{
   const paths=[]
   const evidence=await readIncidentDeploymentEvidence('production',async path=>{
    paths.push(path)
    if(path.endsWith('/production-current'))return {object:{sha:SHA_A}}
-   if(path.includes('/jobs'))return {jobs:[job]}
+   if(path===jobsPath)return {total_count:1,jobs:[job]}
    return {workflow_runs:attempts}
   })
   return {paths,decision:evaluateReleaseEvidence({environment:'production',sha:SHA_A,report,...evidence})}
@@ -141,6 +155,18 @@ test('God Mode never closes on an older production tag after an unverified rollo
   {...failed,id:12344,created_at:'2026-11-12T10:10:00.000Z',updated_at:'2026-11-12T10:15:00.000Z'},
  ]){
   assert.deepEqual((await resolve([unrelatedOrOlder,saved])).decision,
-   {ok:true,runId:saved.id,sha:SHA_A,environment:'production'})
+   {ok:true,runId:saved.id,sha:SHA_A,environment:'production',runAttempt:1})
  }
+})
+
+test('God Mode never treats production verification finished after the report as a later rollout',async()=>{
+ const happenedDuringRelease={...report,created_at:'2026-11-12T10:26:00Z'}
+ const evidence=await readIncidentDeploymentEvidence('production',async path=>{
+  if(path.endsWith('/production-current'))return {object:{sha:SHA_A}}
+  if(path===jobsPath)return {total_count:1,jobs:[prodJob()]}
+  return {workflow_runs:[{...run(SHA_B,'production'),head_branch:'main',run_attempt:1}]}
+ })
+ for(const created_at of [gt(23),happenedDuringRelease.created_at,gt(28),gt(29)])
+  assert.equal(evaluateReleaseEvidence({environment:'production',sha:SHA_A,report:{...report,created_at},...evidence}).ok,false)
+ assert.equal(evaluateReleaseEvidence({environment:'production',sha:SHA_A,report:{...report,created_at:gt(22)},...evidence}).ok,true)
 })

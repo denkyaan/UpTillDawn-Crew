@@ -47,14 +47,14 @@ export async function POST(request:Request){
     const release=await readIncidentDeploymentEvidence(environment,path=>reader.read(path))
     const evidence=evaluateReleaseEvidence({environment,sha:body.sha,report,...release})
     if(!evidence.ok)throw new StudioError(evidence.reason,409)
-    const note=body.note+' | '+environment+' deployment verified: '+evidence.sha+' / GitHub Actions #'+evidence.runId
+    const note=body.note+' | '+environment+' deployment verified: '+evidence.sha+' / GitHub Actions #'+evidence.runId+(evidence.runAttempt?' / attempt '+evidence.runAttempt:'')
     const {error}=await context.client.rpc('upt_god_error_report_resolve',{
       p_token:context.token,
       p_report:body.reportId,
       p_note:note,
     })
     if(error)throw new StudioError('Foutrapport kon niet worden afgesloten. Vernieuw de status.',409)
-    return studioResponse({ok:true,evidence:{sha:evidence.sha,runId:evidence.runId,environment}})
+    return studioResponse({ok:true,evidence:{sha:evidence.sha,runId:evidence.runId,environment,...(evidence.runAttempt?{runAttempt:evidence.runAttempt}:{})}})
   }catch(error){
     if(error instanceof IncidentReleaseReadError)return studioResponse({error:error.message},503)
     if(error instanceof z.ZodError)return studioResponse({error:error.issues[0]?.message||'Ongeldige aanvraag.'},400)

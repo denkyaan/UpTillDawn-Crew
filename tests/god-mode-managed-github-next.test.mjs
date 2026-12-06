@@ -116,15 +116,15 @@ test('Next Maker source and SQL metadata use local read-only access without exte
    method:'POST',body:JSON.stringify({action:'resolve',reportId,sha,note:'Fictieve handmatige hercontrole op exact dit herstel.'}),
   }))
   const released={id:12345,head_sha:sha,head_branch:'main',event:'workflow_dispatch',
-   status:'completed',conclusion:'success',created_at:'2026-11-12T10:20:00Z',updated_at:'2026-11-12T10:30:00Z'}
+   status:'completed',conclusion:'success',run_attempt:2,created_at:'2026-11-12T10:20:00Z',updated_at:'2026-11-12T10:30:00Z'}
   const failed={...released,id:12346,head_sha:'b'.repeat(40),conclusion:'failure',
    created_at:'2026-11-12T10:32:00Z',updated_at:'2026-11-12T10:36:00Z'}
-  let latestFailed=true
+  let latestFailed=true, reportedAt='2026-11-12T10:26:00Z'
   const proofReads=[],closures=[]
   globalThis.__makerRpc=async(name,body)=>{
    assert.equal(body.p_token,'good-cookie')
    if(name==='upt_god_repository_secret')return {data:'synthetic-linked-read-key',error:null}
-   if(name==='upt_god_error_reports')return {data:[{id:reportId,status:'failed',created_at:'2026-11-12T10:00:00Z'}],error:null}
+   if(name==='upt_god_error_reports')return {data:[{id:reportId,status:'failed',created_at:reportedAt}],error:null}
    if(name==='upt_god_error_report_resolve'){closures.push(body);return {data:null,error:null}}
    return priorRpc(name,body)
   }
@@ -134,20 +134,27 @@ test('Next Maker source and SQL metadata use local read-only access without exte
    proofReads.push(url)
    if(url.includes('/workflows/deploy-cloudflare.yml/runs'))return Response.json({workflow_runs:latestFailed?[failed,released]:[released]})
    if(url.endsWith('/production-current'))return Response.json({object:{sha}})
-   assert.ok(url.includes('/actions/runs/12345/jobs'))
-   return Response.json({jobs:[{name:'deploy',run_id:12345,status:'completed',conclusion:'success',
-    steps:[{name:'Record successfully verified production release '+sha,status:'completed',conclusion:'success'}]}]})
+   assert.ok(url.includes('/actions/runs/12345/attempts/2/jobs'))
+   const step=(name,number,start,end)=>({name,number,status:'completed',conclusion:'success',
+    started_at:'2026-11-12T10:'+start+':00Z',completed_at:'2026-11-12T10:'+end+':00Z'})
+   return Response.json({total_count:1,jobs:[{name:'deploy',run_id:12345,run_attempt:2,status:'completed',conclusion:'success',steps:[
+    step('Deploy production Worker',23,23,24),step('Deploy public Worker alias',24,24,25),
+    step('Production public-surface smoke',26,27,28),step('Record successfully verified production release '+sha,27,28,29),
+   ]}]})
   }
   assert.equal((await close()).status,409)
   assert.equal(closures.length,0)
   assert.equal(proofReads.length,1)
   latestFailed=false
+  assert.equal((await close()).status,409)
+  assert.equal(closures.length,0,'post-publication error must remain open after later smoke and job completion')
+  reportedAt='2026-11-12T10:22:00Z'
   const verified=await close()
   assert.equal(verified.status,200)
-  assert.deepEqual((await verified.json()).evidence,{environment:'production',runId:12345,sha})
+  assert.deepEqual((await verified.json()).evidence,{environment:'production',runId:12345,sha,runAttempt:2})
   assert.equal(closures.length,1)
   assert.equal(closures[0].p_report,reportId)
-  assert.match(closures[0].p_note,/production deployment verified:/)
+  assert.match(closures[0].p_note,/production deployment verified:.*GitHub Actions #12345 \/ attempt 2/)
  }finally{
   globalThis.fetch=original
   delete globalThis.__makerBindings

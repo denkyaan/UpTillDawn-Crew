@@ -4,12 +4,41 @@ import {inspectMainPublications} from './main-publication-evidence.ts'
 /** A model recommendation or a green unit test is not a verified bug fix. */
 export type ReleaseTarget='main'|'production'
 export type ErrorReportEvidence={id:string;status:string;created_at:string}
-export type DeployEvidence={id:number;head_sha:string;head_branch?:string;status:string;conclusion:string|null;event:string;created_at:string;updated_at:string;published_sha?:string}
-export type VerifiedClosure={ok:true;runId:number;sha:string;environment:ReleaseTarget}|{ok:false;reason:string}
+export type DeployEvidence={id:number;head_sha:string;head_branch?:string;status:string;conclusion:string|null;event:string;created_at:string;updated_at:string;run_attempt?:number;published_sha?:string;rollout_started_at?:string}
+export type VerifiedClosure={ok:true;runId:number;sha:string;environment:ReleaseTarget;runAttempt?:number}|{ok:false;reason:string}
 
 const SHA=/^[a-f0-9]{40}$/i
 const publishedStep=/^Record successfully verified production release ([a-f0-9]{40})$/
 const evidenceObject=(value:unknown):value is Record<string,unknown>=>!!value&&typeof value==='object'&&!Array.isArray(value)
+const positive=(value:unknown):value is number=>typeof value==='number'&&Number.isSafeInteger(value)&&value>0
+const successfulStep=(step:Record<string,unknown>)=>step.status==='completed'&&step.conclusion==='success'
+const timestamp=(value:unknown)=>typeof value==='string'&&/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/.test(value)?Date.parse(value):NaN
+
+function productionProof(jobs:unknown[],run:DeployEvidence){
+ const deploy=jobs.filter(job=>evidenceObject(job)&&job.name==='deploy')
+ const job=deploy.length===1?deploy[0]:null
+ if(!evidenceObject(job)||job.run_id!==run.id||job.run_attempt!==run.run_attempt||!successfulStep(job)||!Array.isArray(job.steps))return
+ const steps=job.steps.filter(evidenceObject)
+ const names=[(name:unknown)=>name==='Deploy production Worker',(name:unknown)=>name==='Deploy public Worker alias',
+  (name:unknown)=>name==='Production public-surface smoke',(name:unknown)=>typeof name==='string'&&publishedStep.test(name)]
+ const startOfRun=timestamp(run.created_at), endOfRun=timestamp(run.updated_at)
+ let previousEnd=startOfRun, previousNum=0
+ let rollout_started_at:string|undefined, published_sha:string|undefined
+ for(const [i,match] of names.entries()){
+  const exact=steps.filter(step=>match(step.name))
+  if(exact.length!==1)return
+  const step=exact[0]
+  if(!successfulStep(step)||!positive(step.number)||step.number<=previousNum)return
+  const start=timestamp(step.started_at), end=timestamp(step.completed_at)
+  if(!Number.isFinite(startOfRun)||!Number.isFinite(endOfRun)||!Number.isFinite(start)||!Number.isFinite(end)||
+    start<previousEnd||end<start||end>endOfRun)return
+  if(i===0)rollout_started_at=step.started_at as string
+  if(i===names.length-1)published_sha=publishedStep.exec(step.name as string)?.[1]
+  previousEnd=end
+  previousNum=step.number
+ }
+ return {rollout_started_at,published_sha}
+}
 
 const unavailable='Deploymentbewijs is tijdelijk niet controleerbaar. Het foutrapport blijft open.'
 
@@ -42,18 +71,13 @@ export async function readIncidentDeploymentEvidence(environment:ReleaseTarget,r
   const tag=await request('/git/ref/tags/production-current') as {object?:{sha?:unknown}}|null
   const sha=tag?.object?.sha
   if(typeof sha!=='string'||!SHA.test(sha))throw new IncidentReleaseReadError()
-  const jobBody=await request('/actions/runs/'+latest.id+'/jobs?per_page=30') as {jobs?:unknown}|null
-  if(!Array.isArray(jobBody?.jobs))throw new IncidentReleaseReadError()
-  const jobs=(jobBody.jobs as unknown[]).filter((job):job is Record<string,unknown>=>
-   evidenceObject(job)&&job.name==='deploy'&&job.run_id===latest.id&&job.status==='completed'&&job.conclusion==='success')
-  const steps:unknown[]=jobs.length===1&&Array.isArray(jobs[0].steps)?jobs[0].steps:[]
-  const markers=steps.filter((step):step is Record<string,unknown>&{name:string}=>
-   evidenceObject(step)&&typeof step.name==='string'&&publishedStep.test(step.name))
-  const step=markers.length===1&&markers[0].status==='completed'&&markers[0].conclusion==='success'?markers[0]:null
-  const published_sha=step?publishedStep.exec(step.name)?.[1]:undefined
-  // The dispatch SHA can differ from the actual checked-out release. Do not
-  // fall back to it, and do not infer a publication from the mutable tag alone.
-  return {runs:[{...latest,published_sha}],productionCurrentSha:sha}
+  if(!positive(latest.run_attempt))throw new IncidentReleaseReadError()
+  const jobBody=await request('/actions/runs/'+latest.id+'/attempts/'+latest.run_attempt+'/jobs?per_page=30') as {jobs?:unknown;total_count?:unknown}|null
+  if(!Array.isArray(jobBody?.jobs)||jobBody.total_count!==jobBody.jobs.length||jobBody.jobs.length>30)throw new IncidentReleaseReadError()
+  const proof=productionProof(jobBody.jobs,latest)
+  // Never reuse a previous retry, infer a publication from the mutable tag,
+  // or use the finishing time of logging and post-job cleanup.
+  return {runs:proof?[{...latest,...proof}]:[],productionCurrentSha:sha}
  }
  let rate:GodGitHubError|undefined
  const publication=await inspectMainPublications(candidates,async path=>{
@@ -101,10 +125,12 @@ export function evaluateReleaseEvidence(input:{
  if(!successful.length)
   return {ok:false,reason:'Er is geen succesvol deploymentbewijs beschikbaar.'}
  const deployed=successful[0]
- if((environment==='production'?deployed.published_sha:deployed.head_sha)!==sha)
+ if((environment==='production'&&(!positive(deployed.run_attempt)||deployed.published_sha!==sha))||
+    (environment==='main'&&deployed.head_sha!==sha))
   return {ok:false,reason:'De opgegeven SHA is niet de laatst succesvol gedeployde versie.'}
- const deployedAt=Date.parse(deployed.updated_at)
- if(!Number.isFinite(deployedAt)||deployedAt<=reported)
+ const deployedAt=environment==='production'?timestamp(deployed.rollout_started_at):Date.parse(deployed.updated_at)
+ if(!Number.isFinite(deployedAt)||deployedAt<=reported||
+    (environment==='production'&&!(timestamp(deployed.created_at)<=deployedAt&&deployedAt<=timestamp(deployed.updated_at))))
   return {ok:false,reason:'De deployment is niet aantoonbaar nieuwer dan het foutrapport.'}
- return {ok:true,runId:deployed.id,sha,environment}
+ return {ok:true,runId:deployed.id,sha,environment,...(environment==='production'?{runAttempt:deployed.run_attempt}:{})}
 }
