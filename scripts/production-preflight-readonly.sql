@@ -42,6 +42,20 @@ WITH release_migrations(version,name) AS (
     SELECT 1 FROM supabase_migrations.schema_migrations applied
     WHERE applied.version=required.version OR applied.name=required.name
   )
+), private_functions(signature,object_oid) AS MATERIALIZED (
+  -- A metadata reader must not need USAGE on private application schemas.
+  -- Match the exact catalog names and built-in input types without resolving
+  -- a SQL identifier as the connecting role. All private signatures below
+  -- use the canonical oidvectortypes spelling (without whitespace).
+  SELECT p.proname || '(' || replace(pg_catalog.oidvectortypes(p.proargtypes), ', ', ',') || ')', p.oid
+  FROM pg_catalog.pg_proc p
+  JOIN pg_catalog.pg_namespace n ON n.oid=p.pronamespace
+  WHERE n.nspname='upt_private' AND p.prokind='f'
+), private_relations(relation_name,object_oid) AS MATERIALIZED (
+  SELECT c.relname,c.oid
+  FROM pg_catalog.pg_class c
+  JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace
+  WHERE n.nspname='upt_private' AND c.relkind IN ('r','p')
 ), checks(name,required,passed) AS (
   SELECT 'administration_event_draft_rpc', true,
     to_regprocedure('public.upt_administration_save_event_draft(uuid,text,timestamptz,timestamptz,text)') IS NOT NULL
@@ -85,15 +99,15 @@ WITH release_migrations(version,name) AS (
           AND position('account_blocked' IN pg_get_functiondef(to_regprocedure('public.upt_is_approved()'))) > 0
           AND position('account_blocked' IN pg_get_functiondef(to_regprocedure('public.upt_is_admin(uuid)'))) > 0
           AND position('p.approved is true' IN pg_get_functiondef(
-            to_regprocedure('upt_private.administration_active_recipient(uuid)'))) > 0
+            (SELECT object_oid FROM private_functions WHERE signature='administration_active_recipient(uuid)'))) > 0
           AND position('account_blocked' IN pg_get_functiondef(
-            to_regprocedure('upt_private.administration_active_recipient(uuid)'))) > 0
+            (SELECT object_oid FROM private_functions WHERE signature='administration_active_recipient(uuid)'))) > 0
           AND position('a.revoked_at is null' IN pg_get_functiondef(
-            to_regprocedure('upt_private.administration_active_recipient(uuid)'))) > 0
+            (SELECT object_oid FROM private_functions WHERE signature='administration_active_recipient(uuid)'))) > 0
           AND NOT has_function_privilege('authenticated',
-            to_regprocedure('upt_private.administration_active_recipient(uuid)'),'EXECUTE')
+            (SELECT object_oid FROM private_functions WHERE signature='administration_active_recipient(uuid)'),'EXECUTE')
           AND NOT has_function_privilege('anon',
-            to_regprocedure('upt_private.administration_active_recipient(uuid)'),'EXECUTE')
+            (SELECT object_oid FROM private_functions WHERE signature='administration_active_recipient(uuid)'),'EXECUTE')
         )
       ), false)
   UNION ALL
@@ -115,7 +129,7 @@ WITH release_migrations(version,name) AS (
     to_regprocedure('public.upt_administration_timesheet_labels(uuid[])') IS NOT NULL
   UNION ALL
   SELECT 'integrations_have_separate_private_store', true,
-    to_regclass('upt_private.integration_connections') IS NOT NULL
+    (SELECT object_oid FROM private_relations WHERE relation_name='integration_connections') IS NOT NULL
   UNION ALL
   SELECT 'integration_permission_rpc', true,
     to_regprocedure('public.upt_can_manage_integrations()') IS NOT NULL
@@ -243,8 +257,8 @@ WITH release_migrations(version,name) AS (
   UNION ALL
   SELECT 'automation_scheduler_and_timesheet_trigger_are_private', true,
     coalesce(
-      NOT has_function_privilege('authenticated',to_regprocedure('upt_private.run_automation_cycle()'),'EXECUTE')
-      AND NOT has_function_privilege('anon',to_regprocedure('upt_private.run_automation_cycle()'),'EXECUTE')
+      NOT has_function_privilege('authenticated',(SELECT object_oid FROM private_functions WHERE signature='run_automation_cycle()'),'EXECUTE')
+      AND NOT has_function_privilege('anon',(SELECT object_oid FROM private_functions WHERE signature='run_automation_cycle()'),'EXECUTE')
       AND NOT has_function_privilege('authenticated',to_regprocedure('public.upt_notify_administration_timesheet()'),'EXECUTE')
       AND NOT has_function_privilege('anon',to_regprocedure('public.upt_notify_administration_timesheet()'),'EXECUTE')
     ,false)
@@ -277,10 +291,10 @@ WITH release_migrations(version,name) AS (
       AND has_function_privilege('authenticated',to_regprocedure('public.upt_finish_error_report_ai_attempt(uuid,uuid,text,text,text,text,text,text,boolean,text,text)'),'EXECUTE')
       AND NOT has_function_privilege('anon',to_regprocedure('public.upt_claim_error_report_ai(uuid)'),'EXECUTE')
       AND NOT has_function_privilege('anon',to_regprocedure('public.upt_finish_error_report_ai_attempt(uuid,uuid,text,text,text,text,text,text,boolean,text,text)'),'EXECUTE')
-      AND NOT has_function_privilege('authenticated',to_regprocedure('upt_private.escalate_stuck_error_reports()'),'EXECUTE'),
+      AND NOT has_function_privilege('authenticated',(SELECT object_oid FROM private_functions WHERE signature='escalate_stuck_error_reports()'),'EXECUTE'),
       false
     )
-    AND to_regclass('upt_private.error_report_ai_attempts') IS NOT NULL
+    AND (SELECT object_oid FROM private_relations WHERE relation_name='error_report_ai_attempts') IS NOT NULL
     AND EXISTS(SELECT 1 FROM installed_release_migrations WHERE version='20261203224500')
   UNION ALL
   SELECT 'signed_notification_inbox', true,
@@ -336,8 +350,8 @@ WITH release_migrations(version,name) AS (
       AND NOT has_function_privilege('anon',to_regprocedure('public.upt_own_register_admin_photos(uuid,uuid,uuid[])'),'EXECUTE')
       AND has_function_privilege('authenticated',to_regprocedure('public.upt_own_register_admin_save_tile(uuid,uuid,text,uuid,uuid,text,text,text,text,integer,text)'),'EXECUTE')
       AND NOT has_function_privilege('anon',to_regprocedure('public.upt_own_register_admin_save_tile(uuid,uuid,text,uuid,uuid,text,text,text,text,integer,text)'),'EXECUTE')
-      AND NOT has_table_privilege('authenticated',to_regclass('upt_private.paper_register_bar_tiles'),'SELECT')
-      AND NOT has_table_privilege('authenticated',to_regclass('upt_private.own_register_merch_tiles'),'SELECT')
+      AND NOT has_table_privilege('authenticated',(SELECT object_oid FROM private_relations WHERE relation_name='paper_register_bar_tiles'),'SELECT')
+      AND NOT has_table_privilege('authenticated',(SELECT object_oid FROM private_relations WHERE relation_name='own_register_merch_tiles'),'SELECT')
       AND position('own_register_checkout_not_available' IN pg_get_functiondef(
        to_regprocedure('public.upt_own_register_configure(uuid,uuid,text,text,boolean)'))) > 0
       AND to_regprocedure('public.upt_paper_bar_checkout(uuid,uuid,uuid,integer,jsonb)') IS NULL,false)
@@ -349,11 +363,11 @@ WITH release_migrations(version,name) AS (
       AND NOT has_function_privilege('anon',to_regprocedure('public.upt_admin_event_lifecycle_get(uuid)'),'EXECUTE')
       AND has_function_privilege('authenticated',to_regprocedure('public.upt_admin_event_lifecycle_set(uuid,text,text)'),'EXECUTE')
       AND NOT has_function_privilege('anon',to_regprocedure('public.upt_admin_event_lifecycle_set(uuid,text,text)'),'EXECUTE')
-      AND NOT has_table_privilege('authenticated',to_regclass('upt_private.admin_event_lifecycle_steps'),'SELECT')
-      AND (SELECT relrowsecurity FROM pg_class WHERE oid=to_regclass('upt_private.admin_event_lifecycle_steps')),false)
+      AND NOT has_table_privilege('authenticated',(SELECT object_oid FROM private_relations WHERE relation_name='admin_event_lifecycle_steps'),'SELECT')
+      AND (SELECT relrowsecurity FROM pg_class WHERE oid=(SELECT object_oid FROM private_relations WHERE relation_name='admin_event_lifecycle_steps')),false)
     AND NOT EXISTS (
       SELECT 1 FROM pg_class c, lateral aclexplode(c.relacl) entry
-      WHERE c.oid=to_regclass('upt_private.admin_event_lifecycle_steps')
+      WHERE c.oid=(SELECT object_oid FROM private_relations WHERE relation_name='admin_event_lifecycle_steps')
       AND entry.grantee IN (0,to_regrole('anon')::oid,to_regrole('authenticated')::oid)
     )
   UNION ALL
@@ -366,7 +380,7 @@ WITH release_migrations(version,name) AS (
       AND NOT has_function_privilege('anon',to_regprocedure('public.upt_own_register_template_photos(text,uuid[])'),'EXECUTE')
       AND has_function_privilege('authenticated',to_regprocedure('public.upt_own_register_template_edit(text,text,text,jsonb)'),'EXECUTE')
       AND NOT has_function_privilege('anon',to_regprocedure('public.upt_own_register_template_edit(text,text,text,jsonb)'),'EXECUTE')
-      AND NOT has_table_privilege('authenticated',to_regclass('upt_private.own_register_templates'),'SELECT'),false)
+      AND NOT has_table_privilege('authenticated',(SELECT object_oid FROM private_relations WHERE relation_name='own_register_templates'),'SELECT'),false)
   UNION ALL
   SELECT 'administration_checks_verified_leadership', true,
     EXISTS (SELECT 1 FROM installed_release_migrations WHERE version='20261204204200')
@@ -375,7 +389,7 @@ WITH release_migrations(version,name) AS (
       AND NOT has_function_privilege('anon',to_regprocedure('public.upt_my_portal_assignments()'),'EXECUTE')
       AND has_function_privilege('authenticated',to_regprocedure('public.upt_can_manage_administration()'),'EXECUTE')
       AND NOT has_function_privilege('anon',to_regprocedure('public.upt_can_manage_administration()'),'EXECUTE')
-      AND NOT has_function_privilege('authenticated',to_regprocedure('upt_private.administration_leadership(uuid)'),'EXECUTE')
+      AND NOT has_function_privilege('authenticated',(SELECT object_oid FROM private_functions WHERE signature='administration_leadership(uuid)'),'EXECUTE')
       AND position('upt_private.administration_leadership' IN pg_get_functiondef(
        to_regprocedure('public.upt_my_portal_assignments()'))) > 0
       AND position('upt_private.administration_active_recipient' IN pg_get_functiondef(
@@ -389,12 +403,12 @@ WITH release_migrations(version,name) AS (
       AND NOT has_function_privilege('anon',to_regprocedure('public.upt_register_layout_library_save(text,uuid,text,integer,jsonb)'),'EXECUTE')
       AND has_function_privilege('authenticated',to_regprocedure('public.upt_register_layout_event_assign(uuid,uuid,text,uuid)'),'EXECUTE')
       AND NOT has_function_privilege('anon',to_regprocedure('public.upt_register_layout_event_assign(uuid,uuid,text,uuid)'),'EXECUTE')
-      AND NOT has_table_privilege('authenticated',to_regclass('upt_private.saved_register_layout_tiles'),'SELECT')
-      AND NOT has_table_privilege('authenticated',to_regclass('upt_private.event_register_layout_tiles'),'SELECT')
-      AND NOT has_function_privilege('authenticated',to_regprocedure('upt_private.reconcile_event_register_layout(uuid,uuid,text)'),'EXECUTE'),false)
+      AND NOT has_table_privilege('authenticated',(SELECT object_oid FROM private_relations WHERE relation_name='saved_register_layout_tiles'),'SELECT')
+      AND NOT has_table_privilege('authenticated',(SELECT object_oid FROM private_relations WHERE relation_name='event_register_layout_tiles'),'SELECT')
+      AND NOT has_function_privilege('authenticated',(SELECT object_oid FROM private_functions WHERE signature='reconcile_event_register_layout(uuid,uuid,text)'),'EXECUTE'),false)
     AND exists(select 1 from pg_trigger where tgrelid=to_regclass('public.inventory_items')
         and tgname='upt_event_register_stock_match' and tgenabled in('O','A')
-        and tgfoid=to_regprocedure('upt_private.on_event_register_stock_match()') and not tgisinternal)
+        and tgfoid=(SELECT object_oid FROM private_functions WHERE signature='on_event_register_stock_match()') and not tgisinternal)
   UNION ALL
   SELECT 'paper_token_tariffs_are_scoped_and_checkout_dormant', true,
     EXISTS (SELECT 1 FROM installed_release_migrations WHERE version='20261204214500')
@@ -403,21 +417,21 @@ WITH release_migrations(version,name) AS (
       AND NOT has_function_privilege('anon',to_regprocedure('public.upt_admin_paper_token_tariff_get(uuid)'),'EXECUTE')
       AND has_function_privilege('authenticated',to_regprocedure('public.upt_admin_paper_token_tariff_save(uuid,integer,integer,boolean,integer,integer[],integer)'),'EXECUTE')
       AND NOT has_function_privilege('anon',to_regprocedure('public.upt_admin_paper_token_tariff_save(uuid,integer,integer,boolean,integer,integer[],integer)'),'EXECUTE')
-      AND NOT has_table_privilege('authenticated',to_regclass('upt_private.paper_token_tariffs'),'SELECT')
-      AND (SELECT relrowsecurity FROM pg_class WHERE oid=to_regclass('upt_private.paper_token_tariffs'))
+      AND NOT has_table_privilege('authenticated',(SELECT object_oid FROM private_relations WHERE relation_name='paper_token_tariffs'),'SELECT')
+      AND (SELECT relrowsecurity FROM pg_class WHERE oid=(SELECT object_oid FROM private_relations WHERE relation_name='paper_token_tariffs'))
       AND to_regprocedure('public.upt_paper_bar_checkout(uuid,uuid,uuid,integer,jsonb)') IS NULL,false)
   UNION ALL
   SELECT 'role_watcher_health_checks_are_private', true,
     EXISTS (SELECT 1 FROM installed_release_migrations WHERE version='20261205084500')
     AND coalesce(
-      NOT has_function_privilege('authenticated',to_regprocedure('upt_private.check_role_operational_automation(text)'),'EXECUTE')
-      AND NOT has_function_privilege('anon',to_regprocedure('upt_private.check_role_operational_automation(text)'),'EXECUTE'),false)
+      NOT has_function_privilege('authenticated',(SELECT object_oid FROM private_functions WHERE signature='check_role_operational_automation(text)'),'EXECUTE')
+      AND NOT has_function_privilege('anon',(SELECT object_oid FROM private_functions WHERE signature='check_role_operational_automation(text)'),'EXECUTE'),false)
   UNION ALL
   SELECT 'event_onboarding_requires_current_briefings', true,
     EXISTS (SELECT 1 FROM installed_release_migrations WHERE version='20261205122900')
     AND coalesce(
-      NOT has_function_privilege('authenticated',to_regprocedure('upt_private.event_onboarding_current_steps(uuid,uuid)'),'EXECUTE')
-      AND NOT has_function_privilege('anon',to_regprocedure('upt_private.event_onboarding_current_steps(uuid,uuid)'),'EXECUTE'),false)
+      NOT has_function_privilege('authenticated',(SELECT object_oid FROM private_functions WHERE signature='event_onboarding_current_steps(uuid,uuid)'),'EXECUTE')
+      AND NOT has_function_privilege('anon',(SELECT object_oid FROM private_functions WHERE signature='event_onboarding_current_steps(uuid,uuid)'),'EXECUTE'),false)
   UNION ALL
   SELECT 'promotion_assignment_scope_is_installed', true,
     EXISTS (SELECT 1 FROM installed_release_migrations WHERE version='20261205131000')
@@ -455,26 +469,26 @@ WITH release_migrations(version,name) AS (
         CROSS JOIN LATERAL aclexplode(coalesce(rel.relacl,acldefault('r',rel.relowner))) AS privilege
         WHERE CASE WHEN privilege.grantee=0 THEN true
                    ELSE pg_has_role(subject.role_name,privilege.grantee,'USAGE') END))
-      FROM (VALUES (to_regclass('upt_private.own_register_token_desks')),
-                   (to_regclass('upt_private.own_register_receipts'))) AS required(oid)
+      FROM (VALUES ((SELECT object_oid FROM private_relations WHERE relation_name='own_register_token_desks')),
+                   ((SELECT object_oid FROM private_relations WHERE relation_name='own_register_receipts'))) AS required(oid)
       LEFT JOIN pg_class rel ON rel.oid=required.oid),false)
     AND coalesce((
       SELECT count(p.oid)=2 AND bool_and(p.prosecdef AND p.proconfig @> ARRAY['search_path=pg_catalog']::text[]
         AND NOT EXISTS (SELECT 1 FROM (VALUES ('anon'),('authenticated'),('service_role')) AS subject(role_name)
          WHERE has_function_privilege(subject.role_name,p.oid,'EXECUTE')))
-      FROM (VALUES (to_regprocedure('upt_private.own_register_lock_operator(text,uuid,uuid,uuid)')),
-                   (to_regprocedure('upt_private.own_register_receipt_for_operator(text,uuid,uuid,uuid,uuid)'))) AS required(oid)
+      FROM (VALUES ((SELECT object_oid FROM private_functions WHERE signature='own_register_lock_operator(text,uuid,uuid,uuid)')),
+                   ((SELECT object_oid FROM private_functions WHERE signature='own_register_receipt_for_operator(text,uuid,uuid,uuid,uuid)'))) AS required(oid)
       LEFT JOIN pg_proc p ON p.oid=required.oid),false)
   UNION ALL
   SELECT 'own_register_settlement_remains_private', true,
     EXISTS (SELECT 1 FROM installed_release_migrations WHERE version='20261205192000')
-    AND (SELECT count(*)=3 FROM pg_attribute WHERE attrelid=to_regclass('upt_private.own_register_receipts')
+    AND (SELECT count(*)=3 FROM pg_attribute WHERE attrelid=(SELECT object_oid FROM private_relations WHERE relation_name='own_register_receipts')
       AND attname IN ('checkout_intent','token_strip_size','token_revision') AND NOT attisdropped)
     AND coalesce((
       SELECT p.prosecdef AND p.provolatile='v' AND p.proconfig @> ARRAY['search_path=pg_catalog']::text[]
         AND NOT EXISTS (SELECT 1 FROM (VALUES ('anon'),('authenticated'),('service_role')) AS subject(role_name)
           WHERE has_function_privilege(subject.role_name,p.oid,'EXECUTE'))
-      FROM pg_proc p WHERE p.oid=to_regprocedure('upt_private.settle_own_register_checkout(text,uuid,uuid,uuid,uuid,integer,jsonb,integer,integer)')),false)
+      FROM pg_proc p WHERE p.oid=(SELECT object_oid FROM private_functions WHERE signature='settle_own_register_checkout(text,uuid,uuid,uuid,uuid,integer,jsonb,integer,integer)')),false)
   UNION ALL
   SELECT 'own_register_report_remains_private', true,
     EXISTS (SELECT 1 FROM installed_release_migrations WHERE version='20261205195500')
@@ -482,7 +496,7 @@ WITH release_migrations(version,name) AS (
       SELECT p.prosecdef AND p.provolatile='s' AND p.proconfig @> ARRAY['search_path=pg_catalog']::text[]
         AND NOT EXISTS (SELECT 1 FROM (VALUES ('anon'),('authenticated'),('service_role')) AS subject(role_name)
           WHERE has_function_privilege(subject.role_name,p.oid,'EXECUTE'))
-      FROM pg_proc p WHERE p.oid=to_regprocedure('upt_private.own_register_report(text,uuid,uuid,uuid)')),false)
+      FROM pg_proc p WHERE p.oid=(SELECT object_oid FROM private_functions WHERE signature='own_register_report(text,uuid,uuid,uuid)')),false)
   UNION ALL
   SELECT 'own_register_admin_report_is_signed_read_only', true,
     EXISTS (SELECT 1 FROM installed_release_migrations WHERE version='20261205232000')
@@ -502,15 +516,15 @@ WITH release_migrations(version,name) AS (
         CROSS JOIN LATERAL aclexplode(coalesce(c.relacl,acldefault('r',c.relowner))) AS privilege
         WHERE CASE WHEN privilege.grantee=0 THEN true
                    ELSE pg_has_role(subject.role_name,privilege.grantee,'USAGE') END)
-      FROM pg_class c WHERE c.oid=to_regclass('upt_private.own_register_correction_evidence')),false)
+      FROM pg_class c WHERE c.oid=(SELECT object_oid FROM private_relations WHERE relation_name='own_register_correction_evidence')),false)
     AND coalesce((
       SELECT count(p.oid)=2 AND bool_and(p.prosecdef AND p.provolatile=required.volatility
         AND p.proconfig @> ARRAY['search_path=pg_catalog']::text[]
         AND NOT EXISTS (SELECT 1 FROM (VALUES ('anon'),('authenticated'),('service_role')) AS subject(role_name)
           WHERE has_function_privilege(subject.role_name,p.oid,'EXECUTE')))
       FROM (VALUES
-        (to_regprocedure('upt_private.own_register_request_correction(uuid,uuid,uuid,uuid,text)'),'v'::"char"),
-        (to_regprocedure('upt_private.own_register_correction_review(uuid,uuid,uuid)'),'s'::"char")
+        ((SELECT object_oid FROM private_functions WHERE signature='own_register_request_correction(uuid,uuid,uuid,uuid,text)'),'v'::"char"),
+        ((SELECT object_oid FROM private_functions WHERE signature='own_register_correction_review(uuid,uuid,uuid)'),'s'::"char")
       ) required(oid,volatility) LEFT JOIN pg_proc p ON p.oid=required.oid),false)
   UNION ALL
   SELECT 'main_tip_migration_in_history', false,

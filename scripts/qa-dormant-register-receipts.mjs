@@ -23,8 +23,14 @@ const extract=(source,pattern)=>{
 try{
  await db.exec(`
  create role anon; create role authenticated; create role service_role;
- create schema auth; create schema upt_private; create schema supabase_migrations;
- create table supabase_migrations.schema_migrations(version text primary key,name text);
+ create schema auth; create schema upt_private; create schema supabase_migrations; create schema storage;
+ create role upt_production_preflight login;
+ create table storage.buckets(id text,public boolean,allowed_mime_types text[]);
+ create table storage.objects(id integer);
+ create table supabase_migrations.schema_migrations(version text primary key,name text, statements text[]);
+ grant usage on schema supabase_migrations, storage to upt_production_preflight;
+ grant select(version,name) on supabase_migrations.schema_migrations to upt_production_preflight;
+ grant select(id,public,allowed_mime_types) on storage.buckets to upt_production_preflight;
  create function auth.uid() returns uuid language sql stable as $f$select nullif(current_setting('qa.uid',true),'')::uuid$f$;
  create function upt_private.is_app_owner(uuid) returns boolean language sql stable as $f$select false$f$;
  create table public.profiles (id uuid primary key,approved boolean,account_blocked boolean);
@@ -68,11 +74,10 @@ try{
   '20261205195500_private_own_register_report','20261205232000_admin_own_register_report_read',
   '20261206000600_private_own_register_correction_evidence'])await db.exec(await migration(name))
  const preflight=await readFile(new URL('./production-preflight-readonly.sql',import.meta.url),'utf8')
- const proof=extract(preflight,/SELECT 'own_register_receipt_foundation_is_private'[\s\S]+?(?=\s+UNION ALL)/)
- const measure=()=>single(`with installed_release_migrations as (select version from supabase_migrations.schema_migrations),
- checks(name,required,value) as (${proof}) select value from checks`)
+ const measurePreflight=async name=>(await q(preflight)).rows.find(row=>row.name===name)?.passed
+ const measure=()=>measurePreflight('own_register_receipt_foundation_is_private')
  assert.equal(await measure(),false,'release requires an actual migration record')
- await q("insert into supabase_migrations.schema_migrations values ('20261205185000','dormant_own_register_receipts')")
+ await q("insert into supabase_migrations.schema_migrations(version,name) values ('20261205185000','dormant_own_register_receipts')")
  assert.equal(await measure(),true)
  await db.exec('grant select on upt_private.own_register_receipts to service_role')
  assert.equal(await measure(),false,'preflight detects accidental service role grants')
@@ -163,11 +168,9 @@ try{
   'select upt_private.settle_own_register_checkout($1,$2,$3,$4,$5,$6,$7::jsonb,$8,$9) value',
   [station,event,desk,session,request,received,lines(tiles),revision,halves])
  const verify=assert.rejects
- const writerPreflight=extract(preflight,/SELECT 'own_register_settlement_remains_private'[\s\S]+?(?=\s+UNION ALL)/)
- const writerMeasure=()=>single(`with installed_release_migrations as (select version from supabase_migrations.schema_migrations),
- checks(name,required,value) as (${writerPreflight}) select value from checks`)
+ const writerMeasure=()=>measurePreflight('own_register_settlement_remains_private')
  assert.equal(await writerMeasure(),false)
- await q("insert into supabase_migrations.schema_migrations values ('20261205192000','private_own_register_settlement')")
+ await q("insert into supabase_migrations.schema_migrations(version,name) values ('20261205192000','private_own_register_settlement')")
  assert.equal(await writerMeasure(),true)
  for(const role of ['authenticated','anon','service_role']){
   await db.exec('set role '+role)
@@ -238,11 +241,9 @@ try{
  assert.deepEqual(report,{orders:4,cash:4475,whole:5,halfSpent:8})
  const rollup=(scope,target=event,desk=null,sid=null)=>single(
   'select upt_private.own_register_report($1,$2,$3,$4) value',[scope,target,desk,sid])
- const reportPreflight=extract(preflight,/SELECT 'own_register_report_remains_private'[\s\S]+?(?=\s+UNION ALL)/)
- const reportMeasure=()=>single(`with installed_release_migrations as (select version from supabase_migrations.schema_migrations),
- checks(name,required,value) as (${reportPreflight}) select value from checks`)
+ const reportMeasure=()=>measurePreflight('own_register_report_remains_private')
  assert.equal(await reportMeasure(),false)
- await q("insert into supabase_migrations.schema_migrations values ('20261205195500','private_own_register_report')")
+ await q("insert into supabase_migrations.schema_migrations(version,name) values ('20261205195500','private_own_register_report')")
  assert.equal(await reportMeasure(),true)
  await db.exec('grant execute on function upt_private.own_register_report(text,uuid,uuid,uuid) to service_role')
  assert.equal(await reportMeasure(),false)
@@ -306,11 +307,9 @@ try{
  await localActor(manager)
  assert.deepEqual(await rollup('event'),totals,'new shifts never reset historical event totals')
  const adminAdapter=(evt=event,desk=null)=>single('select public.upt_own_register_admin_report($1,$2) value',[evt,desk])
- const adminProof=extract(preflight,/SELECT 'own_register_admin_report_is_signed_read_only'[\s\S]+?(?=\s+UNION ALL)/)
- const measureAdapter=()=>single(`with installed_release_migrations as (select version from supabase_migrations.schema_migrations),
- checks(name,required,value) as (${adminProof}) select value from checks`)
+ const measureAdapter=()=>measurePreflight('own_register_admin_report_is_signed_read_only')
  assert.equal(await measureAdapter(),false)
- await q("insert into supabase_migrations.schema_migrations values ('20261205232000','admin_own_register_report_read')")
+ await q("insert into supabase_migrations.schema_migrations(version,name) values ('20261205232000','admin_own_register_report_read')")
  assert.equal(await measureAdapter(),true)
  for(const role of ['anon','service_role']){
   await db.exec('set role '+role)
@@ -334,11 +333,9 @@ try{
   'select upt_private.own_register_correction_review($1,$2,$3) value',[evt,desk,receipt])
  const flag=(request=uuid(81),reason='wrong_items',receipt=rounded.receiptId,desk=ownMerch,evt=event)=>single(
   'select upt_private.own_register_request_correction($1,$2,$3,$4,$5) value',[evt,desk,receipt,request,reason])
- const correctionProof=extract(preflight,/SELECT 'own_register_correction_evidence_is_private'[\s\S]+?(?=\s+UNION ALL)/)
- const measureCorrection=()=>single(`with installed_release_migrations as (select version from supabase_migrations.schema_migrations),
- checks(name,required,value) as (${correctionProof}) select value from checks`)
+ const measureCorrection=()=>measurePreflight('own_register_correction_evidence_is_private')
  assert.equal(await measureCorrection(),false)
- await q("insert into supabase_migrations.schema_migrations values ('20261206000600','private_own_register_correction_evidence')")
+ await q("insert into supabase_migrations.schema_migrations(version,name) values ('20261206000600','private_own_register_correction_evidence')")
  assert.equal(await measureCorrection(),true)
  await db.exec('grant execute on function upt_private.own_register_correction_review(uuid,uuid,uuid) to authenticated')
  assert.equal(await measureCorrection(),false)
@@ -389,6 +386,28 @@ try{
  console.log('Private dormant register reporting: exact event/workplace/current shift, booked cash separate from vouchers, read-only snapshot, no new grants.')
  assert.deepEqual(await lookup('merch',ownMerch,session,uuid(52)),rounded)
  await verify(book('merch',ownMerch,uuid(52),1240,[{tileId:shirtTile,quantity:1}]),{code:'42501'})
+ // Run the entire exact release SQL (not a fabricated psql response) with
+ // only its documented metadata column rights, no private schema access.
+ const expectedChecks=[...preflight.matchAll(/^\s*SELECT '([a-z0-9_]+)', true,/gmi)].map(m=>m[1]).sort()
+ await db.exec('set role upt_production_preflight')
+ await verify(q('select id from upt_private.own_register_receipts'),{code:'42501'})
+ await verify(q('select statements from supabase_migrations.schema_migrations'),{code:'42501'})
+ await db.exec('begin read only')
+ let fullResult
+ try{
+  fullResult=(await q(preflight)).rows
+  assert.deepEqual(fullResult.filter(row=>row.required).map(row=>row.name).sort(),expectedChecks)
+  for(const name of [
+   'own_register_receipt_foundation_is_private','own_register_settlement_remains_private',
+   'own_register_report_remains_private','own_register_admin_report_is_signed_read_only',
+   'own_register_correction_evidence_is_private',
+  ])assert.deepEqual(fullResult.find(row=>row.name===name),{name,required:true,passed:true,verdict:'PASS'})
+  assert.ok(fullResult.some(row=>row.required&&row.passed===false&&row.verdict==='BLOCK RELEASE'),
+   'required schema objects outside the fixture are missing and must fail closed')
+ }finally{await db.exec('rollback;reset role')}
+ assert.deepEqual(fullResult,(await q(preflight)).rows,'reader and fixture owner must see identical verdicts')
+ console.log('Exact production metadata SQL: ' + expectedChecks.length +
+  ' required verdicts under the limited reader, with private data and migration contents denied.')
  console.log('Private dormant register settlement: all three stations use stored prices, atomic stock and receipt, strict cash rounding, and recoverable original shift without replay.')
 
 }finally{await db.close()}
