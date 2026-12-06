@@ -610,6 +610,23 @@ jobs:
           trap 'rm -rf -- "$sandbox_dir"' EXIT
           npm install --prefix "$sandbox_dir" --no-save --ignore-scripts --no-audit --no-fund @electric-sql/pglite@0.6.1
           UPT_DISPOSABLE_STAFF_BAR_BROWSER=1 UPT_DISPOSABLE_STAFF_TOKEN_BROWSER=1 UPT_DISPOSABLE_STAFF_MERCH_BROWSER=1 node scripts/qa-dormant-register-receipts.mjs "$sandbox_dir/node_modules/@electric-sql/pglite/dist/index.js"
+      - name: Exercise the actual crew Workplaces route with an isolated register
+        if: ${{ !cancelled() && github.event.pull_request.number == 580 && github.head_ref == 'automation/production-release-guard' && github.event.pull_request.head.repo.full_name == github.repository && steps.local_browser_build.outcome == 'success' }}
+        timeout-minutes: 5
+        env:
+          VITE_STAFF_REGISTER_REHEARSAL: '1'
+          VITE_SUPABASE_URL: http://127.0.0.1:54321
+          VITE_MIGRATION_ALLOW_WRITES: 'false'
+          VITE_MIGRATION_SCANNING_ENABLED: 'false'
+        run: |
+          set -euo pipefail
+          test "$BOT_SUPABASE_URL" = "http://127.0.0.1:54321"
+          sandbox_dir="$(mktemp -d)"
+          trap 'rm -rf -- "$sandbox_dir"' EXIT
+          export VITE_SUPABASE_ANON_KEY="$NEXT_PUBLIC_SUPABASE_ANON_KEY"
+          npm --prefix modern run build -- --outDir "$sandbox_dir/staff-app"
+          npm install --prefix "$sandbox_dir" --no-save --ignore-scripts --no-audit --no-fund @electric-sql/pglite@0.6.1
+          UPT_DISPOSABLE_STAFF_TOKEN_BROWSER=1 UPT_DISPOSABLE_STAFF_APP_SMOKE=1 UPT_DISPOSABLE_STAFF_APP_ROOT="$sandbox_dir/staff-app" node scripts/qa-dormant-register-receipts.mjs "$sandbox_dir/node_modules/@electric-sql/pglite/dist/index.js"
       - name: Verify the shipped QR camera with generated codes only
         if: ${{ !cancelled() && (github.head_ref == 'feature/administration-shared-workspaces-paper-vouchers' || ((github.head_ref == 'automation/main-cross-portal' || (github.event.pull_request.number == 580 && github.head_ref == 'automation/production-release-guard')) || github.head_ref == 'automation/production-no-live-provider-probe') || github.head_ref == 'migration/phase-2-3-post-cutover-main-audit') && steps.local_browser_build.outcome == 'success' }}
         timeout-minutes: 2

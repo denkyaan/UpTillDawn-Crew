@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict'
 import {randomUUID} from 'node:crypto'
 import {createServer} from 'node:http'
+import {readFile} from 'node:fs/promises'
+import {join,resolve} from 'node:path'
 import {build} from 'esbuild'
 import {chromium} from 'playwright'
 
@@ -23,9 +25,17 @@ const closingLabels={
  de:['Versuch abschließen','Versuch ohne Verkauf abschließen'],
 }
 export async function exerciseStaffRegisterBrowser({actorId,scope,discover,catalogue,book,lookup,inspect,resetCase,closeUnbooked,lookupUnbooked}){
+ const appRoot=process.env.UPT_DISPOSABLE_STAFF_APP_ROOT
+ const apiPrefix=appRoot?'/api/uptilldawn/staff-register-rehearsal':''
+ const authOrigin='http://127.0.0.1:54321'
+ const fixtureUser={id:actorId,email:'register@example.invalid',aud:'authenticated',role:'authenticated',app_metadata:{},user_metadata:{},identities:[],created_at:'2026-01-01T00:00:00Z'}
+ const encode=o=>Buffer.from(JSON.stringify(o)).toString('base64url')
+ const expires_at=Math.floor(Date.now()/1000)+3600
+ const authSession={access_token:encode({alg:'HS256'})+'.'+encode({sub:actorId,exp:expires_at,role:'authenticated',aal:'aal1'})+'.fixture',
+  token_type:'bearer',refresh_token:'fixture-refresh',expires_at,expires_in:3600,user:fixtureUser}
  const tokens=scope.station==='tokens'
  const merch=scope.station==='merch'
- const compiled=await build({stdin:{sourcefile:'staff-bar-sql-fixture.tsx',resolveDir:process.cwd(),loader:'tsx',contents:`
+ const compiled=appRoot?null:await build({stdin:{sourcefile:'staff-bar-sql-fixture.tsx',resolveDir:process.cwd(),loader:'tsx',contents:`
  import {createRoot} from 'react-dom/client'
  import {StaffWorkplaceRegister} from './components/crew/staff-workplace-register'
  const actorId=${JSON.stringify(actorId)},card=${JSON.stringify({eventId:scope.eventId,workplaceId:scope.workplaceId})}
@@ -46,30 +56,41 @@ export async function exerciseStaffRegisterBrowser({actorId,scope,discover,catal
    ${closeUnbooked?"closeUnbooked:(ref,tenderClear,signal)=>request('/close-unbooked',{method:'POST',signal,body:JSON.stringify({ref,tenderClear})}),":""}
   }}/>)
  `},jsx:'automatic',bundle:true,write:false,outfile:'fixture.js'})
- const assets=new Map(compiled.outputFiles.map(f=>[f.path.endsWith('.css')?'/fixture.css':'/fixture.js',f.contents]))
+ const assets=new Map(compiled?.outputFiles.map(f=>[f.path.endsWith('.css')?'/fixture.css':'/fixture.js',f.contents]))
  const nonce=randomUUID()
+ const signedCookie='sb-127-auth-token=base64-'+encode(authSession)
  let calls=[],lastIntent=null,badReceiptReads=0,failDiscovery=false,skipBooking=false
  const server=createServer(async(req,res)=>{
   const url=new URL(req.url,'http://127.0.0.1')
   const json=(status,data)=>{res.writeHead(status,{'content-type':'application/json','cache-control':'no-store'});res.end(JSON.stringify(data))}
+  if(appRoot&&!url.pathname.startsWith(apiPrefix)){
+   const clean=url.pathname
+   const asset=/^\/assets\/[a-zA-Z0-9._-]+$/.test(clean)||/^\/[a-zA-Z0-9._-]+\.(js|png|svg|json|webmanifest)$/.test(clean)?clean.slice(1):'index.html'
+   const types={js:'application/javascript',css:'text/css',html:'text/html',json:'application/json'}
+   try{res.setHeader('content-type',types[asset.split('.').at(-1)]||'application/octet-stream');return res.end(await readFile(join(resolve(appRoot),asset)))}
+   catch{return json(404,{})}
+  }
   if(assets.has(url.pathname)){
    res.setHeader('content-type',url.pathname.endsWith('.css')?'text/css':'text/javascript');return res.end(assets.get(url.pathname))
   }
   if(url.pathname==='/workplaces'){
    res.setHeader('content-type','text/html');return res.end('<!doctype html><meta name="viewport" content="width=device-width, initial-scale=1"><title>Isolated staff register fixture</title><link rel="stylesheet" href="/fixture.css"><div id="root"></div><script src="/fixture.js"></script>')
   }
-  if(req.headers.cookie!=='staff_register_fixture='+nonce)return json(401,{})
+  const cookies=new Set(req.headers.cookie?.split(/;\s*/)??[])
+  if(!cookies.has('staff_register_fixture='+nonce)||(appRoot&&!cookies.has(signedCookie)))return json(401,{})
+  const requestPath=url.pathname.slice(apiPrefix.length)
   try{
-   if(url.pathname==='/active-register'&&req.method==='GET'&&!url.search){
+   if(requestPath==='/active-register'&&req.method==='GET'&&!url.search){
     calls.push('discover')
     if(failDiscovery){failDiscovery=false;return json(503,{})}
     return json(200,await discover())
    }
-   if(url.pathname==='/catalogue'&&req.method==='GET'){
+   if(requestPath==='/catalogue'&&req.method==='GET'){
+    if(appRoot&&Object.keys(scope).some(k=>url.searchParams.get(k)!==scope[k]))return json(403,{})
     calls.push('catalogue')
     return json(200,await catalogue())
    }
-   if(url.pathname==='/checkout'&&req.method==='POST'){
+   if(requestPath==='/checkout'&&req.method==='POST'){
     let raw='';for await(const chunk of req){raw+=chunk;if(raw.length>16000)return json(413,{})}
     lastIntent=JSON.parse(raw)
     for(const k of Object.keys(scope))assert.equal(lastIntent[k],scope[k])
@@ -79,7 +100,7 @@ export async function exerciseStaffRegisterBrowser({actorId,scope,discover,catal
     assert.equal(row.requestId,lastIntent.requestId)
     return json(503,{message:'Lost reply after SQL commit'})
    }
-   if(url.pathname==='/close-unbooked'&&req.method==='POST'&&closeUnbooked){
+   if(requestPath==='/close-unbooked'&&req.method==='POST'&&closeUnbooked){
     let raw='';for await(const chunk of req){raw+=chunk;if(raw.length>2000)return json(413,{})}
     const {ref,tenderClear}=JSON.parse(raw)
     for(const k of Object.keys(scope))assert.equal(ref[k],scope[k])
@@ -90,12 +111,15 @@ export async function exerciseStaffRegisterBrowser({actorId,scope,discover,catal
     assert.equal(result.requestId,ref.requestId)
     return json(503,{message:'Lost close acknowledgement after commit'})
    }
-   if(url.pathname==='/receipt'&&req.method==='GET'){
+   if(requestPath==='/receipt'&&req.method==='GET'){
     calls.push('receipt')
-    const row=await lookup(url.searchParams.get('session'),url.searchParams.get('request'))
+    if(appRoot&&['station','eventId','workplaceId'].some(k=>url.searchParams.get(k)!==scope[k]))return json(403,{})
+    const workSession=url.searchParams.get(appRoot?'workSessionId':'session')
+    const requestId=url.searchParams.get(appRoot?'requestId':'request')
+    const row=await lookup(workSession,requestId)
     if(row&&badReceiptReads>0){badReceiptReads--;return json(200,{status:'found',receipt:{...row,...(tokens?{looseVouchers:999}:merch?{cashCents:1238}:{redeemedHalfUnits:1})}})}
     if(row)return json(200,{status:'found',receipt:row})
-    const closure=await lookupUnbooked?.(url.searchParams.get('session'),url.searchParams.get('request'))
+    const closure=await lookupUnbooked?.(workSession,requestId)
     return json(200,closure?{status:'closed-unbooked',closure}:{status:'absent'})
    }
    return json(404,{})
@@ -105,30 +129,75 @@ export async function exerciseStaffRegisterBrowser({actorId,scope,discover,catal
  const url='http://127.0.0.1:'+server.address().port
  let browser
  try{
-  assert.equal((await fetch(url+'/active-register')).status,401)
+  assert.equal((await fetch(url+apiPrefix+'/active-register')).status,401)
   browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||undefined,args:['--no-sandbox']})
   for(const [locale,[first,second,third,recorded,next,retry]] of Object.entries(tokens||merch?tokenLabels:labels))for(const mobile of [false,true]){
+   if(appRoot&&process.env.UPT_DISPOSABLE_STAFF_APP_SMOKE==='1'&&!(locale==='nl'&&!mobile||locale==='fr'&&mobile))continue
    const [half,whole,checkout]=[first,second,tokens?first:merch?second:third]
    const confirm=second,back=third
    const station=tokens?'token':merch?'merch':'bar'
    calls=[];lastIntent=null;badReceiptReads=1
    let context
    try{
-    context=await browser.newContext({viewport:{width:mobile?390:1280,height:844},isMobile:mobile,hasTouch:mobile,serviceWorkers:'block'})
-    await context.addCookies([{name:'staff_register_fixture',value:nonce,url}])
-    await context.route('**/*',route=>new URL(route.request().url()).origin===url?route.continue():route.abort())
+    context=await browser.newContext({locale,viewport:{width:mobile?390:1280,height:844},isMobile:mobile,hasTouch:mobile,serviceWorkers:'block'})
+    await context.addCookies([{name:'staff_register_fixture',value:nonce,url},...(appRoot?[
+     {name:'sb-127-auth-token',value:'base64-'+encode(authSession),url},
+     {name:'uptilldawn-language',value:locale,url},{name:'uptilldawn-language-source',value:'account',url},
+    ]:[])])
+    if(appRoot)await context.routeWebSocket('**/*',ws=>ws.close())
+    await context.route('**/*',async route=>{
+     const u=new URL(route.request().url())
+     if(u.origin===url)return route.continue()
+     if(!appRoot||u.origin!==authOrigin)return route.abort()
+     const headers={'access-control-allow-origin':url,'access-control-allow-headers':'*','access-control-allow-methods':'GET,POST,HEAD,OPTIONS'}
+     if(route.request().method()==='OPTIONS')return route.fulfill({status:204,headers})
+     const name=u.pathname.split('/').at(-1)
+     const shift={id:scope.workSessionId,event_id:scope.eventId,workplace_id:scope.workplaceId,user_id:actorId,status:'active',role_name:'Crew',
+      shift_kind:'event',response_status:'accepted',scheduled_start:'2026-01-01T00:00:00Z',scheduled_end:'2035-01-01T00:00:00Z',
+      events:{name:'Fixture event'},workplaces:{name:'Fixture till'}}
+     const profile={id:actorId,role:'staff',effective_role:'staff',approved:true,account_blocked:false,is_owner:false,full_name:'Fictieve medewerker',
+      email:fixtureUser.email,verified_email:fixtureUser.email}
+     let result=name==='upt_current_session_context'||name==='upt_visible_operational_profiles'?[profile]:
+      u.pathname==='/auth/v1/user'?fixtureUser:
+      name==='events'?[{id:scope.eventId,name:'Fixture event',status:'active',start_at:'2026-01-01T00:00:00Z',end_at:'2035-01-01T00:00:00Z'}]:
+      name==='workplaces'?[{id:scope.workplaceId,event_id:scope.eventId,name:'Fixture till',sort_order:1,is_active:true,minimum_staff:0,target_staff:0,maximum_staff:null}]:
+      name==='shifts'?[shift]:
+      name==='upt_chat_unread_total'||name==='upt_notification_badge_count'?0:[]
+     if((route.request().headers().accept||'').includes('application/vnd.pgrst.object')&&Array.isArray(result))result=result[0]??null
+     return route.fulfill({status:200,json:result,headers})
+    })
     let page=await context.newPage()
-    const pageUrl=url+'/workplaces?locale='+locale
+    if(appRoot){page.setDefaultTimeout(8500);page.on('pageerror',error=>console.error('Staff app fixture page error:',error.message))}
+    const pageUrl=url+'/workplaces?locale='+locale+(appRoot?'&register=rehearsal&event='+scope.eventId+'&workplace='+scope.workplaceId:'')
     const button=name=>page.getByRole('button',{name,exact:true})
+    const open=location=>page.goto(location,{waitUntil:'domcontentloaded'})
     const activate=target=>mobile?target.tap():target.click()
     const before=await inspect()
-    await page.goto(pageUrl+'&other=1')
-    await page.locator('[data-staff-register-entry="different-workplace"]').waitFor()
-    assert.equal(await button(checkout).count(),0)
-    assert.deepEqual(calls,['discover'],'viewing a stale workpost never opens an unrelated sale')
+    if(appRoot){
+     console.log('Staff app signed workplace route:',locale,mobile?'mobile':'desktop')
+     await open(pageUrl.replace('&workplace='+scope.workplaceId,'&workplace=ff000000-0000-4000-8000-000000000001'))
+     await page.locator('article[id="workplace-'+scope.workplaceId+'"]').waitFor().catch(async error=>{
+      console.error('Staff app fixture route state:',new URL(page.url()).pathname,(await page.locator('body').innerText()).slice(0,320))
+      throw error
+     })
+     assert.equal(await page.locator('[data-staff-app-rehearsal]').count(),0)
+     assert.equal(await button(checkout).count(),0)
+     assert.deepEqual(calls,[],'an unassigned card does not mount or read the rehearsal')
+     await open(pageUrl.replace('&register=rehearsal',''))
+     await page.locator('article[id="workplace-'+scope.workplaceId+'"]').waitFor()
+     assert.equal(await page.locator('[data-staff-app-rehearsal]').count(),0,'normal signed work list is unchanged')
+     assert.deepEqual(calls,[])
+    }else{
+     await open(pageUrl+'&other=1')
+     await page.locator('[data-staff-register-entry="different-workplace"]').waitFor()
+     assert.equal(await button(checkout).count(),0)
+     assert.deepEqual(calls,['discover'],'viewing a stale workpost never opens an unrelated sale')
+    }
+    const firstReads=appRoot?['discover','discover']:['discover','discover','discover']
     failDiscovery=true
-    await page.goto(pageUrl)
+    await open(pageUrl)
     await page.locator('[data-staff-register-entry="unavailable"]').waitFor()
+    if(appRoot)assert.equal(await page.locator('[data-staff-app-rehearsal]').count(),1)
     assert.equal(await button(checkout).count(),0)
     await activate(button(retry))
     const tile=()=>tokens?page.getByRole('button',{name:/^(?:€\s*5[.,]00|5[.,]00\s*€),/}):page.getByRole('button',{name:merch?/^Shirt,/:/^Cola,/})
@@ -140,7 +209,7 @@ export async function exerciseStaffRegisterBrowser({actorId,scope,discover,catal
      assert.match(await preview.textContent(),/^1 /)
      await activate(button(checkout));await activate(button(back))
      await activate(button(checkout))
-     assert.deepEqual(calls,['discover','discover','discover','catalogue'],'opening or cancelling confirmation does not write')
+     assert.deepEqual(calls,[...firstReads,'catalogue'],'opening or cancelling confirmation does not write')
      await activate(button(confirm))
     }else if(merch){
      await activate(tile())
@@ -149,7 +218,7 @@ export async function exerciseStaffRegisterBrowser({actorId,scope,discover,catal
      await activate(button({nl:'Cash',en:'Cash',fr:'Espèces',de:'Bar'}[locale]))
      assert.match(await page.locator('[data-merch-unrounded]').textContent(),/12[.,]38/)
      assert.match(await page.locator('[data-merch-rounded]').textContent(),/12[.,]40/)
-     assert.deepEqual(calls,['discover','discover','discover','catalogue'],'choosing cash does not finalize a sale')
+     assert.deepEqual(calls,[...firstReads,'catalogue'],'choosing cash does not finalize a sale')
      await activate(button(checkout))
     }else{
      await activate(tile())
@@ -158,7 +227,7 @@ export async function exerciseStaffRegisterBrowser({actorId,scope,discover,catal
     }
     await page.getByRole('alert').waitFor()
     assert.equal(await button(checkout).count(),0,'unknown outcome has no repeat checkout')
-    assert.deepEqual(calls,['discover','discover','discover','catalogue','checkout'])
+    assert.deepEqual(calls,[...firstReads,'catalogue','checkout'])
     if(tokens){
      assert.deepEqual(lastIntent.tiles,[{amountCents:500,quantity:2}])
      assert.equal(lastIntent.tariffRevision,1);assert.equal(lastIntent.receivedCents,1000)
@@ -172,7 +241,8 @@ export async function exerciseStaffRegisterBrowser({actorId,scope,discover,catal
     const committed=await lookup(scope.workSessionId,lastIntent.requestId)
     await page.close()
     page=await context.newPage()
-    await page.goto(pageUrl)
+    if(appRoot)page.setDefaultTimeout(8500)
+    await open(pageUrl)
     await page.getByRole('alert').waitFor()
     assert.equal(await button(checkout).count(),0,'malformed receipt details cannot unlock checkout')
     const output=page.locator(tokens?'[data-staff-token-handout]':merch?'[data-staff-merch-cash]':'[data-staff-bar-total]')
@@ -191,7 +261,7 @@ export async function exerciseStaffRegisterBrowser({actorId,scope,discover,catal
      assert.deepEqual(await page.locator('[data-staff-bar-lines] li').allTextContents(),['1× Cola'])
      assert.match(await output.textContent(),/^2 /)
     }
-    assert.deepEqual(calls,['discover','discover','discover','catalogue','checkout','discover','receipt','receipt'],'reopen reads the committed receipt without a sale')
+    assert.deepEqual(calls,[...firstReads,'catalogue','checkout','discover','receipt','receipt'],'reopen reads the committed receipt without a sale')
     if(tokens||merch){
      badReceiptReads=1
      await activate(button(next))
@@ -202,25 +272,25 @@ export async function exerciseStaffRegisterBrowser({actorId,scope,discover,catal
     }
     await activate(button(next))
     await tile().waitFor()
-    assert.deepEqual(calls,['discover','discover','discover','catalogue','checkout','discover','receipt','receipt',...(tokens||merch?['receipt','receipt']:[]),'receipt','catalogue'])
+    assert.deepEqual(calls,[...firstReads,'catalogue','checkout','discover','receipt','receipt',...(tokens||merch?['receipt','receipt']:[]),'receipt','catalogue'])
     assert.deepEqual(await inspect(),after)
     if(closeUnbooked){
      calls=[];skipBooking=true
      await activate(tile());await activate(tile())
      await activate(button(checkout));await activate(button(confirm))
      await page.getByRole('alert').waitFor()
-     await Promise.all([page.waitForResponse(r=>new URL(r.url()).pathname==='/receipt'),activate(button(retry))])
+     await Promise.all([page.waitForResponse(r=>new URL(r.url()).pathname===apiPrefix+'/receipt'),activate(button(retry))])
      await button(retry).and(page.locator('button:not([disabled])')).waitFor()
      assert.equal(await button(checkout).count(),0,'an absent receipt alone cannot release checkout')
      const [action,finalize]=closingLabels[locale]
      await activate(page.getByText(action,{exact:true}))
      assert.equal(await button(finalize).isDisabled(),true)
      await activate(page.getByRole('checkbox'))
-     await Promise.all([page.waitForResponse(r=>new URL(r.url()).pathname==='/close-unbooked'),activate(button(finalize))])
+     await Promise.all([page.waitForResponse(r=>new URL(r.url()).pathname===apiPrefix+'/close-unbooked'),activate(button(finalize))])
      await button(retry).and(page.locator('button:not([disabled])')).waitFor()
      assert.deepEqual(calls,['checkout','receipt','close'])
      assert.equal(await page.locator('[data-staff-attempt="closed"]').count(),0,'lost close reply is not proof')
-     await page.reload()
+     await page.reload({waitUntil:'domcontentloaded'})
      await page.locator('[data-staff-attempt="closed"]').waitFor()
      assert.equal(await page.locator('[data-staff-token-receipt]').count(),0)
      await activate(button(next));await tile().waitFor()
@@ -232,7 +302,7 @@ export async function exerciseStaffRegisterBrowser({actorId,scope,discover,catal
     await context.close()
     await resetCase(committed)
     assert.deepEqual(await inspect(),before,'remove only this exact synthetic order after committed receipt proof')
-    console.log('Staff '+(tokens?'Tokens':merch?'Merch':'Bar')+' browser + disposable SQL: signed discovery, no cross-workplace fallback, one checkout after a lost reply',locale,mobile?'mobile':'desktop')
+    console.log('Staff '+(tokens?'Tokens':merch?'Merch':'Bar')+(appRoot?' real /workplaces app':'')+' browser + disposable SQL: signed discovery, no cross-workplace fallback, one checkout after a lost reply',locale,mobile?'mobile':'desktop')
    }finally{await context?.close()}
   }
  }finally{await browser?.close();await new Promise(resolve=>server.close(resolve))}
