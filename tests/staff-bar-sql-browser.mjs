@@ -27,7 +27,7 @@ const closingLabels={
  fr:['Clôturer la tentative','Clôturer sans enregistrer de vente'],
  de:['Versuch abschließen','Versuch ohne Verkauf abschließen'],
 }
-export async function exerciseStaffRegisterBrowser({actorId,scope,privateBackend,book,lookup,inspect,resetCase,closeUnbooked,ecoCup=false}){
+export async function exerciseStaffRegisterBrowser({actorId,scope,privateBackend,book,lookup,inspect,resetCase,closeUnbooked,transfer,ecoCup=false}){
  const nextOrigin=process.env.UPT_DISPOSABLE_STAFF_NEXT_ORIGIN
  if(nextOrigin&&!/^http:\/\/127\.0\.0\.1:[1-9]\d{3,4}$/.test(nextOrigin))throw Error('Next fixture requires a literal loopback origin')
  const appRoot=process.env.UPT_DISPOSABLE_STAFF_APP_ROOT||nextOrigin
@@ -69,9 +69,10 @@ export async function exerciseStaffRegisterBrowser({actorId,scope,privateBackend
  const assets=new Map(compiled?.outputFiles.map(f=>[f.path.endsWith('.css')?'/fixture.css':'/fixture.js',f.contents]))
  const nonce=randomUUID()
  const signedCookie=cookieName+'=base64-'+encode(authSession)
+ let visibleScope=scope
  function supabaseFixture(u,accept){
   const name=u.pathname.split('/').at(-1)
-  const shift={id:scope.workSessionId,event_id:scope.eventId,workplace_id:scope.workplaceId,user_id:actorId,status:'active',role_name:'Crew',
+  const shift={id:visibleScope.workSessionId,event_id:scope.eventId,workplace_id:visibleScope.workplaceId,user_id:actorId,status:'active',role_name:'Crew',
    shift_kind:'event',response_status:'accepted',scheduled_start:'2026-01-01T00:00:00Z',scheduled_end:'2035-01-01T00:00:00Z',
    events:{name:'Fixture event'},workplaces:{name:'Fixture till'}}
   const profile={id:actorId,role:'staff',effective_role:'staff',approved:true,account_blocked:false,is_owner:false,full_name:'Fictieve medewerker',
@@ -79,7 +80,7 @@ export async function exerciseStaffRegisterBrowser({actorId,scope,privateBackend
   let result=name==='upt_current_session_context'||name==='upt_visible_operational_profiles'?[profile]:
    u.pathname==='/auth/v1/user'?fixtureUser:
    name==='events'?[{id:scope.eventId,name:'Fixture event',status:'active',start_at:'2026-01-01T00:00:00Z',end_at:'2035-01-01T00:00:00Z'}]:
-   name==='workplaces'?[{id:scope.workplaceId,event_id:scope.eventId,name:'Fixture till',sort_order:1,is_active:true,minimum_staff:0,target_staff:0,maximum_staff:null}]:
+   name==='workplaces'?[{id:visibleScope.workplaceId,event_id:scope.eventId,name:'Fixture till',sort_order:1,is_active:true,minimum_staff:0,target_staff:0,maximum_staff:null}]:
    name==='shifts'?[shift]:
    name==='upt_chat_unread_total'||name==='upt_notification_badge_count'?0:[]
   if(String(accept||'').includes('application/vnd.pgrst.object')&&Array.isArray(result))result=result[0]??null
@@ -443,6 +444,58 @@ export async function exerciseStaffRegisterBrowser({actorId,scope,privateBackend
     assert.deepEqual(await inspect(),after)
     const committed=await lookup(scope.workSessionId,lastIntent.requestId)
     if(ordinary)await verifyShiftTotal(committed)
+    if(ordinary&&transfer){
+     const oldCalls=calls;calls=[]
+     const prefix='upt-register-intent-v1:'+actorId+':'
+     const pinned=await page.evaluate(prefix=>Object.keys(localStorage).filter(key=>key.startsWith(prefix)).map(key=>[key,localStorage.getItem(key)]),prefix)
+     assert.equal(pinned.length,1)
+     const [pinKey,rawPin]=pinned[0]
+     const extraKeys=await page.evaluate(({pinKey,rawPin,actorId})=>{
+      const foreignActor=pinKey.replace(actorId,'ff000000-0000-4000-8000-000000000001')
+      const corruptKey=pinKey.replace(/:[^:]+$/,':ff000000-0000-4000-8000-000000000002')
+      const foreignPin=JSON.parse(rawPin)
+      const foreignEvent='ff000000-0000-4000-8000-000000000003'
+      const foreignKey=pinKey.replace(foreignPin.reference.eventId,foreignEvent)
+      foreignPin.reference.eventId=foreignEvent
+      localStorage.setItem(foreignActor,rawPin)
+      localStorage.setItem(corruptKey,rawPin)
+      localStorage.setItem(foreignKey,JSON.stringify(foreignPin))
+      return [foreignActor,corruptKey,foreignKey]
+     },{pinKey,rawPin,actorId})
+     visibleScope=await transfer(true)
+     try{
+      badReceiptReads=1
+      await open(pageUrl.replace(scope.workplaceId,visibleScope.workplaceId))
+      const marker=page.locator('[data-staff-earlier-register]')
+      await marker.locator('summary').waitFor()
+      const previousLabel={nl:'Bonnetje van je vorige kassa',en:'Receipt from your previous register',
+       fr:'Reçu de votre caisse précédente',de:'Beleg deiner vorherigen Kasse'}[locale]
+      assert.equal(await marker.locator('summary').textContent(),previousLabel)
+      assert.equal(await register().getAttribute('data-staff-app-register'),visibleScope.station)
+      assert.equal(await register().locator('button[aria-expanded]').getAttribute('aria-expanded'),'false')
+      assert.equal(await page.locator('article[id="workplace-'+scope.workplaceId+'"]').count(),0)
+      assert.deepEqual(calls,['discover'],'old receipt is not read without explicit action')
+      await activate(marker.locator('summary'))
+      const previousButton=marker.getByRole('button')
+      assert.equal(await previousButton.count(),1,'foreign actor/event and wrong desk key stay hidden')
+      await activate(previousButton)
+      await marker.locator('[data-staff-earlier-result="unverified"]').waitFor()
+      assert.equal(await marker.locator('output').count(),0)
+      await activate(previousButton)
+      await marker.locator('[data-staff-earlier-result="confirmed"]').waitFor()
+      assert.equal(await marker.locator('output').textContent(),committed.receiptId)
+      assert.deepEqual(calls,['discover','receipt','receipt'],'no checkout, catalogue, or mutation on either desk')
+      assert.equal(await page.evaluate(key=>localStorage.getItem(key),pinKey),rawPin)
+      assert.deepEqual(await inspect(),after,'old receipt recovery is a database and stock no-op')
+      console.log('Staff '+station+' earlier receipt: actual desk transfer, old signed receipt recovered once without booking',locale,mobile?'mobile':'desktop')
+     }finally{
+      await page.evaluate(keys=>keys.forEach(key=>localStorage.removeItem(key)),extraKeys)
+      await transfer(false)
+      visibleScope=scope
+      calls=oldCalls
+      badReceiptReads=1
+     }
+    }
     await page.close()
     page=await createPage()
     await open(pageUrl)

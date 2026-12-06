@@ -2,6 +2,7 @@
 
 import {useEffect,useRef,useState} from 'react'
 import {StaffWorkplaceRegister} from './staff-workplace-register'
+import {StaffEarlierRegisterReceipts} from './staff-earlier-register-receipts'
 import {readCurrentOperatorRegister} from '../../lib/venue/current-operator-register'
 import {GOD_ENVIRONMENTS} from '../../lib/god-mode-environments'
 import type {CheckoutScope,RegisterCheckoutTransport} from '../../lib/venue/register-checkout-intent'
@@ -134,6 +135,7 @@ function Entry({actorId,cards,locale}:Props){
    <p role="status">{unavailable}</p>
    <button type="button" className="rounded-md border px-3 py-2" onClick={()=>retryDiscovery.current?.()}>{retryLabel}</button>
   </div>}
+  {scope&&<StaffEarlierRegisterReceipts key={scopeKey(scope)} {...{actorId,scope,locale}} receipt={transport.receipt} names={names[locale]}/>}
   {scope&&<section aria-label={names[locale][scope.station]} data-staff-app-register={scope.station}
   className="space-y-3 rounded-xl border p-4">
   <p data-staff-rehearsal-notice className="text-sm font-semibold">{rehearsalNotice[locale]}</p>

@@ -121,6 +121,53 @@ export function registerPendingKey(actorId:string,scope:CheckoutScope){
  return ['upt-register-intent-v1',actorId,scope.station,scope.eventId,scope.workplaceId].join(':')
 }
 
+function parsePinnedCheckout(actorId:string,key:string,raw:string):PinnedCheckout{
+  const value:unknown=JSON.parse(raw)
+  if(!row(value)||value.v!==1||!keys(value,['v','reference','receiptId'])||!(value.receiptId===null||uuid(value.receiptId)))throw Error('Corrupt register reference')
+  if(!row(value.reference)||!keys(value.reference,['station','eventId','workplaceId','workSessionId','requestId']))throw Error('Corrupt register scope')
+  const reference=identity(value.reference)
+  if(!reference||registerPendingKey(actorId,reference)!==key)throw Error('Mismatched register scope')
+  return {v:1,reference,receiptId:value.receiptId}
+}
+
+/** Only earlier registers' work at this event is eligible: a local pointer is
+ * not authorization. The receipt API independently binds it to the operator. */
+export function earlierRegisterAttempts(actorId:string,scope:CheckoutScope,storage:Pick<Storage,'length'|'key'|'getItem'>){
+ const prefix='upt-register-intent-v1:'+actorId+':'
+ const current=registerPendingKey(actorId,scope)
+ const found:PinnedCheckout[]=[]
+ for(let i=0;i<storage.length;i++){
+  const key=storage.key(i)
+  if(!key?.startsWith(prefix)||key===current)continue
+  const [kind,event,desk,extra]=key.slice(prefix.length).split(':')
+  if(!station(kind)||event!==scope.eventId||!uuid(desk)||extra!==undefined)continue
+  try{
+   const raw=storage.getItem(key)
+   if(raw!==null)found.push(parsePinnedCheckout(actorId,key,raw))
+  }catch{/* Corrupt pointers are never sent or repaired here. */}
+ }
+ return found.sort((a,b)=>a.reference.station.localeCompare(b.reference.station)||
+  a.reference.workplaceId.localeCompare(b.reference.workplaceId))
+}
+
+export function inspectEarlierRegisterReply(attempt:PinnedCheckout,reply:Reply){
+ const {reference,receiptId}=attempt
+ if(reply.status==='found'&&validRegisterReceipt(reply.receipt,reference)&&row(reply.receipt)&&
+  uuid(reply.receipt.receiptId)&&(!receiptId||reply.receipt.receiptId===receiptId)){
+  const value=reply.receipt
+  return {status:'confirmed',receiptId:reply.receipt.receiptId,
+   tokenSummary:reference.station==='tokens'?tokenReceiptSummary(value):undefined,
+   barSummary:reference.station==='bar'?barReceiptSummary(value):undefined,
+   merchSummary:reference.station==='merch'?merchReceiptSummary(value):undefined} as const
+ }
+ if(reply.status==='closed-unbooked'&&!receiptId&&row(reply.closure)&&reply.closure.status==='closed-unbooked'&&
+  keys(reply.closure,['status','station','eventId','workplaceId','workSessionId','requestId'])){
+  const actual=identity(reply.closure)
+  if(actual&&sameOrder(reference,actual))return {status:'closed-unbooked'} as const
+ }
+ return {status:'unverified'} as const
+}
+
 export function prepareRegisterCheckout(scope:CheckoutScope,requestId:string,input:unknown):CheckoutIntent|null{
  const ref=identity({...scope,requestId})
  if(!ref||!row(input)||input.station!==ref.station||!Array.isArray(input.tiles))return null
@@ -174,12 +221,7 @@ export function createRegisterCheckoutHandoff({actorId,scope,storage,locks,trans
  const pinned=():PinnedCheckout|null=>{
   const raw=storage.getItem(key)
   if(raw===null)return null
-  const value:unknown=JSON.parse(raw)
-  if(!row(value)||value.v!==1||!keys(value,['v','reference','receiptId'])||!(value.receiptId===null||uuid(value.receiptId)))throw Error('Corrupt register reference')
-  if(!row(value.reference)||!keys(value.reference,['station','eventId','workplaceId','workSessionId','requestId']))throw Error('Corrupt register scope')
-  const reference=identity(value.reference)
-  if(!reference||!sameDesk(reference,context))throw Error('Mismatched register scope')
-  return {v:1,reference,receiptId:value.receiptId}
+  return parsePinnedCheckout(actorId,key,raw)
  }
  const persist=(pending:PinnedCheckout)=>storage.setItem(key,JSON.stringify(pending))
  async function locked(operation:()=>Promise<RegisterCheckoutResult>):Promise<RegisterCheckoutResult>{

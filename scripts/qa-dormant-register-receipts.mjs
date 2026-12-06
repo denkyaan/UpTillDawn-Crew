@@ -478,9 +478,17 @@ try{
   const {exerciseRegisterOutcomeRace}=await import('../tests/register-outcome-concurrency.mjs')
   await exerciseRegisterOutcomeRace({db,staff,event,workplace:ownTokens,session,token,uuid})
  }
+ const browserTransfer=(from,to)=>async moved=>{
+  if(process.env.UPT_DISPOSABLE_STAFF_SIGNED_UI!=='1')throw Error('Desk transfer requires the signed disposable UI')
+  await q('select public.upt_confirm_workplace_transition($1,$2)',[session,moved?to:from])
+  const scope=await signedTransportBackend.discover()
+  assert.equal(scope?.workplaceId,moved?to:from)
+  return scope
+ }
  if(process.env.UPT_DISPOSABLE_STAFF_TOKEN_BROWSER==='1'){
   const {exerciseStaffRegisterBrowser}=await import('../tests/staff-bar-sql-browser.mjs')
   await exerciseStaffRegisterBrowser({actorId:staff,privateBackend:signedTransportBackend,scope:{station:'tokens',eventId:event,workplaceId:ownTokens,workSessionId:session},
+   transfer:browserTransfer(ownTokens,ownBar),
    book:intent=>book('tokens',ownTokens,intent.requestId,intent.receivedCents,intent.tiles,intent.tariffRevision),
    lookup:(workSession,request)=>lookup('tokens',ownTokens,workSession,request),
    closeUnbooked:true,
@@ -568,6 +576,7 @@ try{
   const ecoBrowser=process.env.UPT_DISPOSABLE_STAFF_ECO_BROWSER==='1'
   if(ecoBrowser)await ecoSetup()
   try{await exerciseStaffRegisterBrowser({actorId:staff,privateBackend:signedTransportBackend,ecoCup:ecoBrowser,scope:{station:'bar',eventId:event,workplaceId:ownBar,workSessionId:session},
+   transfer:browserTransfer(ownBar,ownMerch),
    book:intent=>book('bar',ownBar,intent.requestId,intent.receivedHalfUnits,intent.ecoCup?{items:intent.tiles,ecoCup:intent.ecoCup}:intent.tiles,null,intent.receivedHalfPieces),
    lookup:(workSession,request)=>lookup('bar',ownBar,workSession,request),
    resetCase:async receipt=>{
@@ -614,6 +623,7 @@ try{
  if(process.env.UPT_DISPOSABLE_STAFF_MERCH_BROWSER==='1'){
   const {exerciseStaffRegisterBrowser}=await import('../tests/staff-bar-sql-browser.mjs')
   await exerciseStaffRegisterBrowser({actorId:staff,privateBackend:signedTransportBackend,scope:{station:'merch',eventId:event,workplaceId:ownMerch,workSessionId:session},
+   transfer:browserTransfer(ownMerch,ownTokens),
    book:intent=>book('merch',ownMerch,intent.requestId,intent.receivedCents,intent.tiles),
    lookup:(workSession,request)=>lookup('merch',ownMerch,workSession,request),
    resetCase:async receipt=>{

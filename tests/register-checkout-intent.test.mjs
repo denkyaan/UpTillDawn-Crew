@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {createRegisterCheckoutHandoff,prepareRegisterCheckout,registerPendingKey,registerSettlementItems,validRegisterReceipt} from '../lib/venue/register-checkout-intent.ts'
+import {createRegisterCheckoutHandoff,earlierRegisterAttempts,inspectEarlierRegisterReply,prepareRegisterCheckout,registerPendingKey,registerSettlementItems,validRegisterReceipt} from '../lib/venue/register-checkout-intent.ts'
 
 const id=n=>'f0000000-0000-4000-8000-'+String(n).padStart(12,'0')
 const scope=(station='tokens',workSessionId=id(3))=>({station,eventId:id(1),workplaceId:id(2),workSessionId})
@@ -245,4 +245,33 @@ test('eco receipt keeps booked tender equal to the exact lines plus only the unr
  for(const broken of [{cupReturned:2},{cupEligible:2},{cupUnitHalfUnits:undefined},{cupReturned:1},{cashCents:10}]){
   assert.equal(validRegisterReceipt({...receipt,...broken},bar),false)
  }
+})
+
+test('earlier cashier attempts are confined to the same operator and event, exclude the open desk, and never write storage',()=>{
+ const actor=id(9),earlier=ref('tokens'),current={...scope('bar'),workplaceId:id(14)}
+ const otherEvent={...earlier,eventId:id(111)}
+ const malformed={...earlier,workplaceId:id(70)}
+ const map=new Map([[registerPendingKey(actor,earlier),JSON.stringify({v:1,reference:earlier,receiptId:null})],
+  [registerPendingKey(id(19),earlier),JSON.stringify({v:1,reference:earlier,receiptId:null})],
+  [registerPendingKey(actor,otherEvent),JSON.stringify({v:1,reference:otherEvent,receiptId:null})],
+  [registerPendingKey(actor,malformed),JSON.stringify({v:1,reference:earlier,receiptId:null})],
+  [registerPendingKey(actor,current),JSON.stringify({v:1,reference:{...current,requestId:id(4)},receiptId:null})]])
+ const reads=[]
+ const storage={length:map.size,key:i=>[...map.keys()][i],getItem:key=>{reads.push(key);return map.get(key)??null}}
+ assert.deepEqual(earlierRegisterAttempts(actor,current,storage),[{v:1,reference:earlier,receiptId:null}])
+ assert.deepEqual(reads,[registerPendingKey(actor,earlier),registerPendingKey(actor,malformed)])
+})
+
+test('earlier cashier receipt requires a complete exact reply or an exact closed-without-sale result',()=>{
+ const original=ref('tokens'),pin={v:1,reference:original,receiptId:null}
+ const confirmed={...receipt('tokens'),originalCents:1000,cashCents:1000,issuedVouchers:5,vouchersPerStrip:5,
+  strips:1,looseVouchers:0,tariffRevision:2,redeemedHalfUnits:0,lines:[{amountCents:500,quantity:2}]}
+ assert.equal(inspectEarlierRegisterReply(pin,{status:'found',receipt:confirmed}).status,'confirmed')
+ for(const wrong of [{...confirmed,looseVouchers:5},{...confirmed,workSessionId:id(55)}])
+  assert.equal(inspectEarlierRegisterReply(pin,{status:'found',receipt:wrong}).status,'unverified')
+ assert.equal(inspectEarlierRegisterReply({...pin,receiptId:id(789)},{status:'found',receipt:confirmed}).status,'unverified')
+ const closure={status:'closed-unbooked',...original}
+ assert.deepEqual(inspectEarlierRegisterReply(pin,{status:'closed-unbooked',closure}),{status:'closed-unbooked'})
+ assert.equal(inspectEarlierRegisterReply({...pin,receiptId:id(18)},{status:'closed-unbooked',closure}).status,'unverified')
+ assert.equal(inspectEarlierRegisterReply(pin,{status:'absent'}).status,'unverified')
 })
