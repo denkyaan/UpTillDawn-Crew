@@ -1,5 +1,6 @@
 import test from "node:test"
 import assert from "node:assert/strict"
+import {generateKeyPairSync} from "node:crypto"
 import app from "../src/api/worker.ts"
 import {nativeMakerBusinessResponse} from "../src/api/native-maker-business-writes.ts"
 
@@ -285,4 +286,61 @@ test("all seven candidate write methods are blocked before authentication or leg
   assert.deepEqual(await res.json(),{error:"migration_writes_disabled"})
  }
  assert.equal(oldWorker,0)
+})
+
+test("signed Main incident proof uses the installed read-only GitHub App without a personal key",async()=>{
+ const original=globalThis.fetch
+ const privateKey=generateKeyPairSync("rsa",{modulusLength:2048}).privateKey.export({format:"pem",type:"pkcs8"})
+ const env={SUPABASE_URL:qa,MAKER_GITHUB_ENVIRONMENT:"main",MAKER_GITHUB_APP_ID:"12",
+  MAKER_GITHUB_INSTALLATION_ID:"981",MAKER_GITHUB_PRIVATE_KEY:privateKey}
+ const close=f=>nativeMakerBusinessResponse(f.db,request("/api/god/error-reports","POST",{
+  action:"resolve",reportId:uuid,sha,note:"De oorzaak is bevestigd en de flow is opnieuw getest."
+ }),cookie,env,"report")
+ const provider=[]
+ let deny=false
+ globalThis.fetch=async (url,options)=>{
+  const path=new URL(String(url)).pathname
+  provider.push({path,method:options.method??"GET"})
+  if(path==="/app/installations/981/access_tokens"){
+   assert.equal(options.method,"POST")
+   assert.deepEqual(JSON.parse(options.body),{repository_ids:[1380916685],permissions:{contents:"read",pull_requests:"read",actions:"read"}})
+   return Response.json({token:"synthetic-native-installed-read",expires_at:new Date(Date.now()+3600000).toISOString(),
+    permissions:{contents:"read",pull_requests:"read",actions:"read"},repositories:[{id:1380916685,full_name:"denkyaan/UpTillDawn-Crew"}]})
+  }
+  assert.equal(options.method??"GET","GET")
+  assert.equal(options.headers.Authorization,"Bearer synthetic-native-installed-read")
+  if(deny)return Response.json({message:"private provider payload"},{status:401})
+  if(path.endsWith("/runs/123/jobs"))return Response.json({jobs:[
+   {run_id:123,name:"Publiceer Main",status:"completed",conclusion:"success"},
+   {run_id:123,name:"Controleer Main met testaccounts",status:"completed",conclusion:"success"},
+  ]})
+  assert.ok(path.endsWith("/workflows/deploy-main.yml/runs"))
+  return Response.json({workflow_runs:[{id:123,head_sha:sha,head_branch:"main",event:"workflow_run",
+    status:"completed",conclusion:"success",created_at:"2026-11-22T12:00:00Z",updated_at:"2026-11-22T12:01:00Z"}]})
+ }
+ try{
+  const blocked=fixture({session:false})
+  assert.equal((await close(blocked)).status,401)
+  assert.equal(provider.length,0)
+  const eligible=fixture()
+  const verified=await close(eligible)
+  assert.equal(verified.status,200,JSON.stringify(provider.map(({path,method})=>[path,method]))+" "+await verified.clone().text())
+  assert.deepEqual(provider.map(call=>call.method),["POST","GET","GET"])
+  assert.equal(eligible.calls.filter(call=>call.name==="upt_god_error_report_resolve").length,1)
+  assert.doesNotMatch(JSON.stringify(eligible.calls),/synthetic-native-installed-read|BEGIN PRIVATE KEY/)
+  provider.length=0
+  deny=true
+  const unavailable=fixture()
+  const failed=await close(unavailable)
+  assert.equal(failed.status,503)
+  assert.doesNotMatch(await failed.text(),/private provider payload/)
+  assert.equal(provider.length,1,"installed read denial never falls back to anonymous")
+  assert.ok(unavailable.calls.every(call=>call.name!=="upt_god_error_report_resolve"))
+  provider.length=0
+  env.MAKER_GITHUB_ENVIRONMENT="production"
+  const mismatch=fixture()
+  assert.equal((await close(mismatch)).status,503)
+  assert.equal(provider.length,0)
+  assert.ok(mismatch.calls.every(call=>call.name!=="upt_god_error_report_resolve"))
+ }finally{globalThis.fetch=original}
 })

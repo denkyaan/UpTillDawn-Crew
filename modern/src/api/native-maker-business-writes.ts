@@ -1,4 +1,6 @@
 import {GodGitHubError,githubRetryHeaders} from "../../../lib/god-github-read.ts"
+import {ManagedGodGitHubError} from "../../../lib/god-github-installation.ts"
+import {godRepositoryReadCredential,type ManagedGodGitHubBindings} from "../../../lib/god-managed-github-read.ts"
 // Original Maker Studio mutations, separated from the old Next runtime.
 // The Hono router enforces UPT_MIGRATION_ALLOW_WRITES before invoking this
 // module. Every invocation revalidates the signed user's separate, short-lived
@@ -12,6 +14,7 @@ import {evaluateReleaseEvidence,IncidentReleaseReadError,readIncidentDeploymentE
 import {makerGithubRead,makerPublicRepositoryReader} from "./native-maker-studio-reads.ts"
 import {godRequestCrossSite} from "./native-maker-reads.ts"
 
+type BusinessEnv=ManagedGodGitHubBindings&{SUPABASE_URL:string}
 export type MakerBusinessMethod="automation"|"data"|"report"|"connect"|"disconnect"
 const QA_URL="https://npbjrtiolqperdgljnhi.supabase.co"
 const REPOSITORY="denkyaan/UpTillDawn-Crew"
@@ -100,7 +103,7 @@ const reportSchema=z.discriminatedUnion("action",[
  z.object({action:z.literal("resolve"),reportId:uuid,
   note:z.string().trim().min(30).max(4000),sha}).strict()
 ])
-async function errorReport(db:SupabaseClient,token:string,request:Request){
+async function errorReport(db:SupabaseClient,token:string,request:Request,env:BusinessEnv){
  let input:z.infer<typeof reportSchema>
  try{input=reportSchema.parse(await makerBody(request,10_240))}
  catch(error){if(error instanceof SourceError)throw error;throw new SourceError("Ongeldige aanvraag.",400)}
@@ -122,7 +125,9 @@ async function errorReport(db:SupabaseClient,token:string,request:Request){
  if(!found)throw new SourceError("Foutrapport niet meer gevonden. Vernieuw de lijst.",409)
  const {data:secret,error:secretError}=await db.rpc("upt_god_repository_secret",{p_token:token})
  if(secretError)throw new IncidentReleaseReadError()
- const reader=makerPublicRepositoryReader(typeof secret==="string"&&secret?secret:undefined)
+ const linked=typeof secret==="string"&&secret?secret:undefined
+ const resolved=await godRepositoryReadCredential(linked,env,env.SUPABASE_URL)
+ const reader=makerPublicRepositoryReader(resolved.credential,!resolved.managed)
  const release=await readIncidentDeploymentEvidence("main",path=>reader.read(path))
  const evidence=evaluateReleaseEvidence({
   environment:"main",sha:input.sha,report:found as ErrorReportEvidence,...release
@@ -157,16 +162,16 @@ async function connection(db:SupabaseClient,token:string,request:Request,disconn
  return reply({ok:true})
 }
 export async function nativeMakerBusinessResponse(
- db:SupabaseClient,request:Request,cookies:string,env:{SUPABASE_URL:string},method:MakerBusinessMethod
+ db:SupabaseClient,request:Request,cookies:string,env:BusinessEnv,method:MakerBusinessMethod
 ):Promise<Response>{
  try{
   const token=await authorized(db,request,cookies,env.SUPABASE_URL)
   if(method==="automation")return await automation(db,request)
   if(method==="data")return await dataMutation(db,token,request)
-  if(method==="report")return await errorReport(db,token,request)
+  if(method==="report")return await errorReport(db,token,request,env)
   return await connection(db,token,request,method==="disconnect")
  }catch(error){
-  if(error instanceof IncidentReleaseReadError)return reply({error:error.message},503)
+  if(error instanceof IncidentReleaseReadError||error instanceof ManagedGodGitHubError)return reply({error:error.message},503)
   if(error instanceof SourceError||error instanceof GodGitHubError)return reply({error:error.message},error.status,githubRetryHeaders(error))
   // Never expose unknown provider response bodies or credentials.
   return reply({error:generic},500)

@@ -120,18 +120,20 @@ test('Next Maker source and SQL metadata use local read-only access without exte
   const failed={...released,id:12346,head_sha:'b'.repeat(40),conclusion:'failure',
    created_at:'2026-11-12T10:32:00Z',updated_at:'2026-11-12T10:36:00Z'}
   let latestFailed=true, reportedAt='2026-11-12T10:26:00Z'
+  let linkedKey='synthetic-linked-read-key', denyManaged=false
   const proofReads=[],closures=[]
   globalThis.__makerRpc=async(name,body)=>{
    assert.equal(body.p_token,'good-cookie')
-   if(name==='upt_god_repository_secret')return {data:'synthetic-linked-read-key',error:null}
+   if(name==='upt_god_repository_secret')return {data:linkedKey,error:null}
    if(name==='upt_god_error_reports')return {data:[{id:reportId,status:'failed',created_at:reportedAt}],error:null}
    if(name==='upt_god_error_report_resolve'){closures.push(body);return {data:null,error:null}}
    return priorRpc(name,body)
   }
   globalThis.fetch=async (url,options)=>{
    assert.equal(options.method,'GET')
-   assert.equal(options.headers.Authorization,'Bearer synthetic-linked-read-key')
    proofReads.push(url)
+   assert.equal(options.headers.Authorization,linkedKey?'Bearer synthetic-linked-read-key':'Bearer synthetic-managed-next-token')
+   if(!linkedKey&&denyManaged)return Response.json({message:'private managed detail'},{status:401})
    if(url.includes('/workflows/deploy-cloudflare.yml/runs'))return Response.json({workflow_runs:latestFailed?[failed,released]:[released]})
    if(url.endsWith('/production-current'))return Response.json({object:{sha}})
    assert.ok(url.includes('/actions/runs/12345/attempts/2/jobs'))
@@ -155,6 +157,27 @@ test('Next Maker source and SQL metadata use local read-only access without exte
   assert.equal(closures.length,1)
   assert.equal(closures[0].p_report,reportId)
   assert.match(closures[0].p_note,/production deployment verified:.*GitHub Actions #12345 \/ attempt 2/)
+  // With the already installed read-only App, clearing the personal key
+  // must not send proof lookups anonymously or require linking again.
+  linkedKey=null
+  proofReads.length=0
+  closures.length=0
+  const managedClosure=await close()
+  assert.equal(managedClosure.status,200)
+  assert.equal(closures.length,1)
+  assert.ok(!JSON.stringify(closures[0]).includes('synthetic-managed-next-token'))
+  assert.equal(proofReads.length,3)
+  proofReads.length=0
+  closures.length=0
+  denyManaged=true
+  assert.equal((await close()).status,503)
+  assert.equal(proofReads.length,1,'failed installed credential must not retry anonymously')
+  assert.equal(closures.length,0)
+  proofReads.length=0
+  globalThis.__makerBindings={...bindings,MAKER_GITHUB_ENVIRONMENT:'main'}
+  assert.equal((await close()).status,503)
+  assert.equal(proofReads.length,0,'wrong environment sends no provider request')
+  assert.equal(closures.length,0)
  }finally{
   globalThis.fetch=original
   delete globalThis.__makerBindings
