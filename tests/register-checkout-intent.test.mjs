@@ -137,3 +137,20 @@ test('Bar recovery shows only the exact persisted, fully reconcilable order deta
  }
  assert.equal(await register.dismiss(id(5)),true)
 })
+
+test('Merch cash receipt reconciles the rounded amount and immutable lines before Next',async()=>{
+ const state=fake()
+ const line={tileId:id(8),label:'Shirt',quantity:1,unitCents:1238}
+ const saved={...receipt('merch'),originalCents:1238,cashCents:1240,issuedVouchers:0,redeemedHalfUnits:0,lines:[line]}
+ let envelope=saved
+ const register=handoff(state,scope('merch'),{checkout:no,receipt:async()=>({status:'found',receipt:envelope})})
+ assert.equal((await register.submit(order.merch,true)).status,'unverified')
+ assert.deepEqual((await register.recover()).receipt.merchSummary,{grossCents:1238,cashCents:1240,lines:[line]})
+ for(const invalid of [{cashCents:1238},{issuedVouchers:1},{lines:[{...line,quantity:2}]},{lines:[{...line,unitCents:1240}]}]){
+  envelope={...saved,...invalid}
+  assert.equal((await register.recover()).receipt.merchSummary,undefined)
+  assert.equal(await register.dismiss(id(5),r=>Boolean(r.merchSummary)),false)
+ }
+ envelope=saved
+ assert.equal(await register.dismiss(id(5),r=>Boolean(r.merchSummary)),true)
+})

@@ -328,6 +328,37 @@ try{
    {id:shirtTile,name:'Shirt',menu:'t-shirts',color:null,price:1238,available:2},
    {id:hatTile,name:'Hat',menu:'accessories',color:null,price:997,available:1},
   ]})
+ if(process.env.UPT_DISPOSABLE_STAFF_MERCH_BROWSER==='1'){
+  const {exerciseStaffRegisterBrowser}=await import('../tests/staff-bar-sql-browser.mjs')
+  await exerciseStaffRegisterBrowser({actorId:staff,scope:{station:'merch',eventId:event,workplaceId:ownMerch,workSessionId:session},
+   catalogue:()=>catalogue('merch',ownMerch),
+   book:intent=>book('merch',ownMerch,intent.requestId,intent.receivedCents,intent.tiles),
+   lookup:(workSession,request)=>lookup('merch',ownMerch,workSession,request),
+   resetCase:async receipt=>{
+    // Exact synthetic rows in the disposable fixture only.
+    await db.exec('begin')
+    try{
+     const deleted=await single(`delete from upt_private.own_register_receipts
+      where id=$1 and request_id=$2 and event_id=$3 and workplace_id=$4 and work_session_id=$5 and operator_id=$6
+      and station='merch' and original_cents=1238 and cash_cents=1240 returning id value`,
+      [receipt.receiptId,receipt.requestId,event,ownMerch,session,staff])
+     assert.equal(deleted,receipt.receiptId)
+     const movement=await single(`delete from public.inventory_movements where notes=$1 and item_id=$2 and event_id=$3
+      and workplace_id=$4 and actor_id=$5 and movement_type='sold' and quantity=1 returning id value`,
+      ['Eigen kassa · '+receipt.receiptId,shirt,event,ownMerch,staff])
+     assert.ok(movement)
+     assert.equal(await single(`update public.inventory_items set available_quantity=2,total_quantity=2
+      where id=$1 and event_id=$2 and workplace_id=$3 and available_quantity=1 and total_quantity=1 returning id value`,
+      [shirt,event,ownMerch]),shirt)
+     await db.exec('commit')
+    }catch(error){await db.exec('rollback');throw error}
+   },
+   inspect:()=>single(`select jsonb_build_object(
+    'stock',(select available_quantity from public.inventory_items where id=$1),
+    'receipts',(select count(*) from upt_private.own_register_receipts),
+    'movements',(select count(*) from public.inventory_movements)) value`,[shirt]),
+  })
+ }
  const sold=[{tileId:shirtTile,quantity:1},{tileId:hatTile,quantity:1}]
  const bounds=()=>single('select jsonb_agg(available_quantity order by id) value from public.inventory_items')
  assert.deepEqual(await bounds(),[1,2,1])

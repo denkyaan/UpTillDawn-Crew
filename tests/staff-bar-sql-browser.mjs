@@ -18,10 +18,11 @@ const tokenLabels={
 }
 export async function exerciseStaffRegisterBrowser({actorId,scope,catalogue,book,lookup,inspect,resetCase}){
  const tokens=scope.station==='tokens'
- const Register=tokens?'StaffTokenCheckout':'StaffBarCheckout'
+ const merch=scope.station==='merch'
+ const Register=tokens?'StaffTokenCheckout':merch?'StaffMerchCheckout':'StaffBarCheckout'
  const compiled=await build({stdin:{sourcefile:'staff-bar-sql-fixture.tsx',resolveDir:process.cwd(),loader:'tsx',contents:`
  import {createRoot} from 'react-dom/client'
- import {${Register}} from './components/crew/${tokens?'staff-token-checkout':'staff-bar-checkout'}'
+ import {${Register}} from './components/crew/${tokens?'staff-token-checkout':merch?'staff-merch-checkout':'staff-bar-checkout'}'
  const actorId=${JSON.stringify(actorId)},scope=${JSON.stringify(scope)}
  const locale=new URLSearchParams(location.search).get('locale')
  const request=async (path,options)=>{
@@ -66,7 +67,7 @@ export async function exerciseStaffRegisterBrowser({actorId,scope,catalogue,book
    if(url.pathname==='/receipt'&&req.method==='GET'){
     calls.push('receipt')
     const row=await lookup(url.searchParams.get('session'),url.searchParams.get('request'))
-    if(row&&badReceiptReads>0){badReceiptReads--;return json(200,{status:'found',receipt:{...row,...(tokens?{looseVouchers:999}:{redeemedHalfUnits:1})}})}
+    if(row&&badReceiptReads>0){badReceiptReads--;return json(200,{status:'found',receipt:{...row,...(tokens?{looseVouchers:999}:merch?{cashCents:1238}:{redeemedHalfUnits:1})}})}
     return json(200,row?{status:'found',receipt:row}:{status:'absent'})
    }
    return json(404,{})
@@ -78,10 +79,10 @@ export async function exerciseStaffRegisterBrowser({actorId,scope,catalogue,book
  try{
   assert.equal((await fetch(url+'/catalogue')).status,401)
   browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||undefined,args:['--no-sandbox']})
-  for(const [locale,[first,second,third,recorded,next,retry]] of Object.entries(tokens?tokenLabels:labels))for(const mobile of [false,true]){
-   const [half,whole,checkout]=[first,second,tokens?first:third]
+  for(const [locale,[first,second,third,recorded,next,retry]] of Object.entries(tokens||merch?tokenLabels:labels))for(const mobile of [false,true]){
+   const [half,whole,checkout]=[first,second,tokens?first:merch?second:third]
    const confirm=second,back=third
-   const station=tokens?'token':'bar'
+   const station=tokens?'token':merch?'merch':'bar'
    calls=[];lastIntent=null;badReceiptReads=1
    let context
    try{
@@ -94,7 +95,7 @@ export async function exerciseStaffRegisterBrowser({actorId,scope,catalogue,book
     const activate=target=>mobile?target.tap():target.click()
     const before=await inspect()
     await page.goto(pageUrl)
-    const tile=()=>tokens?page.getByRole('button',{name:/^(?:€\s*5[.,]00|5[.,]00\s*€),/}):page.getByRole('button',{name:/^Cola,/})
+    const tile=()=>tokens?page.getByRole('button',{name:/^(?:€\s*5[.,]00|5[.,]00\s*€),/}):page.getByRole('button',{name:merch?/^Shirt,/:/^Cola,/})
     if(tokens){
      await activate(tile())
      assert.equal(await button(checkout).isDisabled(),true,'five euros is below minimum')
@@ -105,6 +106,15 @@ export async function exerciseStaffRegisterBrowser({actorId,scope,catalogue,book
      await activate(button(checkout))
      assert.deepEqual(calls,['catalogue'],'opening or cancelling confirmation does not write')
      await activate(button(confirm))
+    }else if(merch){
+     await activate(tile())
+     assert.equal(await button(checkout).isDisabled(),true,'no cash tender selected')
+     assert.equal(await button('PayPal-QR').count(),0,'no unsupported provider option')
+     await activate(button({nl:'Cash',en:'Cash',fr:'Espèces',de:'Bar'}[locale]))
+     assert.match(await page.locator('[data-merch-unrounded]').textContent(),/12[.,]38/)
+     assert.match(await page.locator('[data-merch-rounded]').textContent(),/12[.,]40/)
+     assert.deepEqual(calls,['catalogue'],'choosing cash does not finalize a sale')
+     await activate(button(checkout))
     }else{
      await activate(tile())
      await activate(button(half));await activate(button(half));await activate(button(whole))
@@ -116,6 +126,9 @@ export async function exerciseStaffRegisterBrowser({actorId,scope,catalogue,book
     if(tokens){
      assert.deepEqual(lastIntent.tiles,[{amountCents:500,quantity:2}])
      assert.equal(lastIntent.tariffRevision,1);assert.equal(lastIntent.receivedCents,1000)
+    }else if(merch){
+     assert.equal(lastIntent.receivedCents,1240)
+     assert.equal(lastIntent.tiles.length,1);assert.equal(lastIntent.tiles[0].quantity,1)
     }else assert.equal(lastIntent.receivedHalfPieces,2)
     const after=tokens?{receipts:before.receipts+1,issued:before.issued+5,movements:before.movements}:
      {receipts:before.receipts+1,movements:before.movements+1,stock:before.stock-1}
@@ -126,7 +139,7 @@ export async function exerciseStaffRegisterBrowser({actorId,scope,catalogue,book
     await page.goto(pageUrl)
     await page.getByRole('alert').waitFor()
     assert.equal(await button(checkout).count(),0,'malformed receipt details cannot unlock checkout')
-    const output=page.locator(tokens?'[data-staff-token-handout]':'[data-staff-bar-total]')
+    const output=page.locator(tokens?'[data-staff-token-handout]':merch?'[data-staff-merch-cash]':'[data-staff-bar-total]')
     assert.equal(await output.count(),0)
     await activate(button(retry))
     await page.getByText(recorded,{exact:true}).waitFor()
@@ -134,12 +147,16 @@ export async function exerciseStaffRegisterBrowser({actorId,scope,catalogue,book
     if(tokens){
      assert.match(await output.textContent(),/^1 /)
      assert.match(await page.locator('[data-staff-token-cash]').textContent(),/10[.,]00/)
+    }else if(merch){
+     assert.deepEqual(await page.locator('[data-staff-merch-lines] li').allTextContents(),['1× Shirt'])
+     assert.match(await page.locator('[data-staff-merch-gross]').textContent(),/12[.,]38/)
+     assert.match(await output.textContent(),/12[.,]40/)
     }else{
      assert.deepEqual(await page.locator('[data-staff-bar-lines] li').allTextContents(),['1× Cola'])
      assert.match(await output.textContent(),/^2 /)
     }
     assert.deepEqual(calls,['catalogue','checkout','receipt','receipt'],'reopen reads the committed receipt without a sale')
-    if(tokens){
+    if(tokens||merch){
      badReceiptReads=1
      await activate(button(next))
      await page.getByRole('alert').waitFor()
@@ -149,12 +166,12 @@ export async function exerciseStaffRegisterBrowser({actorId,scope,catalogue,book
     }
     await activate(button(next))
     await tile().waitFor()
-    assert.deepEqual(calls,['catalogue','checkout','receipt','receipt',...(tokens?['receipt','receipt']:[]),'receipt','catalogue'])
+    assert.deepEqual(calls,['catalogue','checkout','receipt','receipt',...(tokens||merch?['receipt','receipt']:[]),'receipt','catalogue'])
     assert.deepEqual(await inspect(),after)
     await context.close()
     await resetCase(committed)
     assert.deepEqual(await inspect(),before,'remove only this exact synthetic order after committed receipt proof')
-    console.log('Staff '+(tokens?'Tokens':'Bar')+' browser + disposable SQL: exactly one checkout after a lost reply',locale,mobile?'mobile':'desktop')
+    console.log('Staff '+(tokens?'Tokens':merch?'Merch':'Bar')+' browser + disposable SQL: exactly one checkout after a lost reply',locale,mobile?'mobile':'desktop')
    }finally{await context?.close()}
   }
  }finally{await browser?.close();await new Promise(resolve=>server.close(resolve))}

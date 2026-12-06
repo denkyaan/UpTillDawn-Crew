@@ -17,7 +17,7 @@ export type RegisterOrder=
 export type CheckoutIntent=CheckoutReference&RegisterOrder
 export type RegisterReceipt=CheckoutReference&{receiptId:string;barSummary?:{
  receivedHalfUnits:number;lines:{tileId:string;label:string;quantity:number;unitHalfUnits:number}[]
-};tokenSummary?:{grossCents:number;cashCents:number;vouchers:number;vouchersPerStrip:number}}
+};tokenSummary?:{grossCents:number;cashCents:number;vouchers:number;vouchersPerStrip:number};merchSummary?:{grossCents:number;cashCents:number;lines:{tileId:string;label:string;quantity:number;unitCents:number}[]}}
 export type RegisterCheckoutResult=
  |{status:'confirmed';receipt:RegisterReceipt}
  |{status:'empty'|'busy'|'unavailable'|'unverified'|'pending'|'bad_input'}
@@ -70,6 +70,21 @@ function tokenReceiptSummary(value:Record<string,unknown>):RegisterReceipt['toke
  }
  if(total!==grossCents)return
  return {grossCents,cashCents,vouchers,vouchersPerStrip}
+}
+function merchReceiptSummary(value:Record<string,unknown>):RegisterReceipt['merchSummary']{
+ const {originalCents:grossCents,cashCents}=value
+ if(!whole(grossCents,1,5_000_000)||!whole(cashCents,1,5_000_000)||cashCents!==expectedTenderTotal(grossCents,'cash')||
+  value.redeemedHalfUnits!==0||value.issuedVouchers!==0||!Array.isArray(value.lines)||value.lines.length<1||value.lines.length>100)return
+ const lines:NonNullable<RegisterReceipt['merchSummary']>['lines']=[]
+ for(const item of value.lines){
+  if(!row(item)||!keys(item,['tileId','label','quantity','unitCents'])||!uuid(item.tileId)||
+   typeof item.label!=='string'||!item.label.trim()||item.label.length>160||
+   !whole(item.quantity,1,1000)||!whole(item.unitCents,1,5_000_000))return
+  lines.push({tileId:item.tileId,label:item.label,quantity:item.quantity,unitCents:item.unitCents})
+ }
+ if(new Set(lines.map(line=>line.tileId)).size!==lines.length||
+  lines.reduce((total,line)=>total+line.quantity*line.unitCents,0)!==grossCents)return
+ return {grossCents,cashCents,lines}
 }
 const sameDesk=(a:CheckoutScope,b:CheckoutScope)=>a.station===b.station&&a.eventId===b.eventId&&a.workplaceId===b.workplaceId
 const sameOrder=(a:CheckoutReference,b:CheckoutReference)=>sameDesk(a,b)&&a.workSessionId===b.workSessionId&&a.requestId===b.requestId
@@ -161,7 +176,9 @@ export function createRegisterCheckoutHandoff({actorId,scope,storage,locks,trans
   if(!actual||!sameOrder(actual,pending.reference)||(pending.receiptId&&reply.receipt.receiptId!==pending.receiptId))return passive('unverified')
   const barSummary=actual.station==='bar'?barReceiptSummary(reply.receipt):undefined
   const tokenSummary=actual.station==='tokens'?tokenReceiptSummary(reply.receipt):undefined
-  const receipt={...actual,receiptId:reply.receipt.receiptId,...(barSummary?{barSummary}:{}),...(tokenSummary?{tokenSummary}:{})}
+  const merchSummary=actual.station==='merch'?merchReceiptSummary(reply.receipt):undefined
+  const receipt={...actual,receiptId:reply.receipt.receiptId,...(barSummary?{barSummary}:{}),
+   ...(tokenSummary?{tokenSummary}:{}),...(merchSummary?{merchSummary}:{})}
   try{persist({...pending,receiptId:receipt.receiptId})}catch{/* Keep the original write-ahead reference. */}
   return {status:'confirmed',receipt}
  }
