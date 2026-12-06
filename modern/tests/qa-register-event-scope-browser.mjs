@@ -56,7 +56,7 @@ try{
     const headers={'access-control-allow-origin':origin,'access-control-allow-headers':'*','access-control-allow-methods':'GET,POST,HEAD,OPTIONS'}
     let revision=1,voucherCents=200,failRead=false,mode=null,locked=false
     const requests=[],saves=[],readRequests=[]
-    let assigned=null;const layoutCalls=[]
+    let assigned=null,partialLayoutStatus=null;const layoutCalls=[]
     await ctx.route('**/*',async r=>{
      const url=new URL(r.request().url()),method=r.request().method(),key=url.pathname.split('/').at(-1)
      if(url.origin===origin&&!url.pathname.startsWith('/api'))return r.continue()
@@ -79,7 +79,7 @@ try{
       if(key==='upt_register_layout_event_assign'){
        assigned={id:layout,name:'Synthetic layout',state:'pending',pending:[{name:'Water',stockName:null,state:'pending'}]}
        status=503;json={code:'PGRST000',message:'fixture lost acknowledgement'}
-      } else json=assigned
+      } else json=key==='upt_register_layout_event_status'&&partialLayoutStatus!==null?partialLayoutStatus:assigned
      }
      if(key==='upt_admin_paper_token_tariff_get'){
       readRequests.push(args)
@@ -183,6 +183,19 @@ try{
     await click(apply)
     await page.getByText(applyFailed,{exact:false}).waitFor()
     assert.equal(await apply.count(),0,'no write while assignment is unconfirmed')
+    // A successful HTTP status is not proof of an empty register. A partial
+    // response must never let a second mutation replace an unconfirmed layout.
+    for(const partial of [[],{id:layout,name:'Synthetic layout',state:'pending'}]){
+     partialLayoutStatus=partial
+     const beforePartial=layoutCalls.length
+     await Promise.all([page.waitForResponse(response=>response.url().endsWith('/upt_register_layout_event_status')),click(check)])
+     await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))))
+     assert.equal(await check.count(),1,'partial layout status keeps read-only recovery available')
+     assert.equal(await apply.count(),0,'partial layout status cannot reopen apply')
+     assert.equal(await button(reconcileLabel).count(),0,'partial layout status cannot reconcile')
+     assert.deepEqual(layoutCalls.slice(beforePartial).map(({key})=>key),['upt_register_layout_event_status'])
+    }
+    partialLayoutStatus=null
     const afterUnknown=layoutCalls.length
     await click(check)
     await page.getByText('Synthetic layout:',{exact:false}).waitFor()

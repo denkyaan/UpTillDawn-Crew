@@ -54,7 +54,19 @@ async function load(event:string,workplace:string):Promise<{snapshot:Snapshot;ti
 }
 
 type SavedLayout={id:string;name:string;isDefault:boolean}
-type EventLayoutStatus={id:string;name?:string;state:'pending'|'copied'|'conflict';pending:{name:string;stockName:string|null;state:'pending'|'ambiguous'}[]}
+type EventLayoutStatus={id:string;name:string;state:'pending'|'copied'|'conflict';pending:{name:string;stockName:string|null;state:'pending'|'ambiguous'}[]}
+const layoutRecord=(value:unknown):value is Record<string,unknown>=>typeof value==='object'&&value!==null&&!Array.isArray(value)
+function readLayoutStatus(value:unknown):EventLayoutStatus|null{
+ // Only an explicit SQL null confirms there is no selection. A truncated
+ // success response cannot make a pending selection replaceable.
+ if(value===null)return null
+ if(!layoutRecord(value)||typeof value.id!=='string'||!value.id||typeof value.name!=='string'||
+  (value.state!=='pending'&&value.state!=='copied'&&value.state!=='conflict')||
+  !Array.isArray(value.pending)||!value.pending.every(item=>layoutRecord(item)&&typeof item.name==='string'&&
+   (item.stockName===null||typeof item.stockName==='string')&&(item.state==='pending'||item.state==='ambiguous'))||
+  (value.state!=='pending'&&value.pending.length!==0))throw Error('invalid layout status')
+ return value as EventLayoutStatus
+}
 type RegisterWorkspace='admin'|'administration'
 const templatePath=(workspace:RegisterWorkspace)=>workspace==='admin'?'/sales?tab=register&scope=template':'/portals/administration/sales?tab=register&scope=template'
 const layoutCopy={
@@ -92,10 +104,11 @@ function EventNamedLayouts({event,workplace,station,locale,canApply,hasTiles,blo
   ]).then(([options,record])=>{
    if(!active)return
    if(options.error||record.error||!Array.isArray(options.data)){setReport('load');return}
+   const next=readLayoutStatus(record.data)
    const incoming=options.data as SavedLayout[]
    setLayouts(incoming)
    setChoice(previous=>incoming.some(item=>item.id===previous)?previous:incoming.find(item=>item.isDefault)?.id??'')
-   setAssignment(record.data as EventLayoutStatus|null)
+   setAssignment(next)
    setReport(null)
   }).catch(()=>{if(active)setReport('load')})
    .finally(()=>{if(active)setLoaded(true)})
@@ -107,7 +120,7 @@ function EventNamedLayouts({event,workplace,station,locale,canApply,hasTiles,blo
   try{
    const result=await rpc(reconcile?'upt_register_layout_event_recheck':'upt_register_layout_event_status',{p_event:event,p_workplace:workplace,p_station:station})
    if(result.error)throw Error('assignment not available')
-   const next=result.data as EventLayoutStatus|null
+   const next=readLayoutStatus(result.data)
    if(mounted.current){setAssignment(next);setReport(null)}
   }catch{if(mounted.current)setReport('status')}
   finally{request.current=false}
@@ -128,8 +141,9 @@ function EventNamedLayouts({event,workplace,station,locale,canApply,hasTiles,blo
   request.current=true;setWriting(true);setReport(null)
   try{
    const response=await rpc('upt_register_layout_event_assign',{p_event:event,p_workplace:workplace,p_station:station,p_layout:choice})
-   if(response.error||!response.data||typeof response.data!=='object')throw Error('layout not assigned')
-   const next=response.data as EventLayoutStatus
+   if(response.error)throw Error('layout not assigned')
+   const next=readLayoutStatus(response.data)
+   if(!next||next.id!==choice)throw Error('layout not confirmed')
    if(mounted.current)setAssignment(next)
   }catch{if(mounted.current)setReport('apply')}
   finally{request.current=false;if(mounted.current)setWriting(false)}
