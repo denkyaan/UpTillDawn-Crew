@@ -21,17 +21,16 @@ const mappings=[{
  enabled:true,created_at:"2026-11-22T11:00:00Z"
 }]
 function dbFixture({allow=true,permissionError=null,paymentsResult=payments,mappingsResult=mappings,
- paymentCount=paymentsResult.length,mappingError=null,paymentError=null,pageResponse}={}){
+ paymentCount=paymentsResult.length,mappingCount=mappingsResult.length,mappingError=null,paymentError=null,pageResponse,mappingPageResponse}={}){
  const calls=[]
  const query=(table)=>{
   const chain={
    select:(...args)=>{calls.push([table,"select",...args]);return chain},
    order:(...args)=>{calls.push([table,"order",...args]);return chain},
-   range:(...args)=>{calls.push([table,"range",...args]);return Promise.resolve({
-    data:paymentsResult.slice(args[0],args[1]+1),error:paymentError,count:paymentCount, ...pageResponse?.(...args)
-   })},
-   limit:(...args)=>{calls.push([table,"limit",...args]);return Promise.resolve({
-    data:mappingsResult,error:mappingError
+   range:(...args)=>{calls.push([table,"range",...args]);return Promise.resolve(table==="admin_provider_event_mappings"?{
+    data:mappingsResult.slice(args[0],args[1]+1),error:mappingError,count:mappingCount,...mappingPageResponse?.(...args)
+   }:{
+    data:paymentsResult.slice(args[0],args[1]+1),error:paymentError,count:paymentCount,...pageResponse?.(...args)
    })}
   }
   return chain
@@ -43,7 +42,7 @@ function dbFixture({allow=true,permissionError=null,paymentsResult=payments,mapp
  return {db,calls}
 }
 async function bodyBytes(response){return Buffer.from(await response.arrayBuffer()).toString("utf8")}
-test("provider mapping register uses original limit, descending order and RLS; no legacy bridge",async()=>{
+test("provider mapping uses exact RLS count and stable ordering, no legacy bridge",async()=>{
  const f=dbFixture()
  const response=await administrationReportResponse(f.db,"provider-mappings",origin+"/api/administration/provider-mappings")
  assert.equal(response.status,200)
@@ -51,13 +50,36 @@ test("provider mapping register uses original limit, descending order and RLS; n
  assert.deepEqual(f.calls,[
   ["rpc","upt_can_manage_administration"],
   ["from","admin_provider_event_mappings"],
-  ["admin_provider_event_mappings","select","id,provider,external_event_id,event_id,enabled,created_at"],
+  ["admin_provider_event_mappings","select","id,provider,external_event_id,event_id,enabled,created_at",{count:"exact"}],
   ["admin_provider_event_mappings","order","created_at",{ascending:false}],
-  ["admin_provider_event_mappings","limit",200]
+  ["admin_provider_event_mappings","order","id",{ascending:false}],
+  ["admin_provider_event_mappings","range",0,199]
  ])
  const unavailable=await administrationReportResponse(dbFixture({mappingError:{code:"db"}}).db,"provider-mappings",origin)
  assert.equal(unavailable.status,503)
  assert.deepEqual(await unavailable.json(),{error:"mapping_read_failed"})
+})
+test("provider mappings include older active entries and refuse incomplete or drifting results",async()=>{
+ const rows=Array.from({length:401},(_,i)=>({...mappings[0],id:"aaaabbbb-cccc-dddd-eeee-"+String(401-i).padStart(12,"0"),
+  external_event_id:"RAVE-"+i,enabled:i===400}))
+ const fixture=dbFixture({mappingsResult:rows})
+ const complete=await administrationReportResponse(fixture.db,"provider-mappings",origin)
+ assert.equal(complete.status,200)
+ assert.deepEqual((await complete.json()).mappings,rows)
+ assert.deepEqual(fixture.calls.filter(x=>x[1]==="range").map(x=>x.slice(2)),[[0,199],[200,399],[400,599]])
+ const empty=await administrationReportResponse(dbFixture({mappingsResult:[]}).db,"provider-mappings",origin)
+ assert.deepEqual(await empty.json(),{mappings:[],canActivate:true})
+ for(const failing of [
+  dbFixture({mappingCount:2001}),
+  dbFixture({mappingCount:null}),
+  dbFixture({mappingsResult:rows,mappingPageResponse:offset=>offset===200?{count:400}:{}}),
+  dbFixture({mappingsResult:rows,mappingPageResponse:offset=>offset===200?{data:rows.slice(0,200)}:{}}),
+  dbFixture({mappingsResult:rows,mappingPageResponse:offset=>offset===200?{data:rows.slice(200,350)}:{}}),
+ ]){
+  const refused=await administrationReportResponse(failing.db,"provider-mappings",origin)
+  assert.equal(refused.status,503)
+  assert.deepEqual(await refused.json(),{error:"mapping_read_failed"})
+ }
 })
 test("provider reconciliation report and BOTH CSV variants retain source outputs byte-for-byte",async()=>{
  const expected=reportProviderTransactions(payments)

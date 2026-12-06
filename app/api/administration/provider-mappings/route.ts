@@ -1,13 +1,14 @@
 import {NextResponse} from "next/server"
 import {administrationAccess,sameOrigin} from "@/lib/administration/access"
+import {readProviderMappingSnapshot} from "@/lib/administration/provider-mapping-snapshot"
 import {validateProviderEventMappings} from "@/lib/administration/provider-event-mapping"
 export const dynamic="force-dynamic"
 const respond=(data:unknown,status=200)=>NextResponse.json(data,{status,headers:{"Cache-Control":"private, no-store"}})
 export async function GET(){
  const access=await administrationAccess()
  if(!access.ok)return respond({error:"access_denied"},access.status)
- const {data,error}=await access.db.from("admin_provider_event_mappings").select("id,provider,external_event_id,event_id,enabled,created_at").order("created_at",{ascending:false}).limit(200)
- return error?respond({error:"mapping_read_failed"},503):respond({mappings:data??[],canActivate:true})
+ const mappings=await readProviderMappingSnapshot(access.db)
+ return mappings===null?respond({error:"mapping_read_failed"},503):respond({mappings,canActivate:true})
 }
 export async function POST(request:Request){
  if(!sameOrigin(request))return respond({error:"forbidden"},403)
