@@ -600,7 +600,7 @@ jobs:
           node tests/driver-trip-recovery-browser.mjs
           node tests/paper-bar-register-browser.mjs
           node scripts/qa-role-automation-check-health.mjs "$sandbox_dir/node_modules/@electric-sql/pglite/dist/index.js"
-      - name: Exercise staff Bar checkout and reload against disposable SQL
+      - name: Exercise staff Bar and Tokens checkout recovery against disposable SQL
         if: ${{ !cancelled() && github.event.pull_request.number == 580 && github.head_ref == 'automation/production-release-guard' && github.event.pull_request.head.repo.full_name == github.repository && steps.local_browser_build.outcome == 'success' }}
         timeout-minutes: 2
         run: |
@@ -609,7 +609,7 @@ jobs:
           sandbox_dir="$(mktemp -d)"
           trap 'rm -rf -- "$sandbox_dir"' EXIT
           npm install --prefix "$sandbox_dir" --no-save --ignore-scripts --no-audit --no-fund @electric-sql/pglite@0.6.1
-          UPT_DISPOSABLE_STAFF_BAR_BROWSER=1 node scripts/qa-dormant-register-receipts.mjs "$sandbox_dir/node_modules/@electric-sql/pglite/dist/index.js"
+          UPT_DISPOSABLE_STAFF_BAR_BROWSER=1 UPT_DISPOSABLE_STAFF_TOKEN_BROWSER=1 node scripts/qa-dormant-register-receipts.mjs "$sandbox_dir/node_modules/@electric-sql/pglite/dist/index.js"
       - name: Verify the shipped QR camera with generated codes only
         if: ${{ !cancelled() && (github.head_ref == 'feature/administration-shared-workspaces-paper-vouchers' || ((github.head_ref == 'automation/main-cross-portal' || (github.event.pull_request.number == 580 && github.head_ref == 'automation/production-release-guard')) || github.head_ref == 'automation/production-no-live-provider-probe') || github.head_ref == 'migration/phase-2-3-post-cutover-main-audit') && steps.local_browser_build.outcome == 'success' }}
         timeout-minutes: 2

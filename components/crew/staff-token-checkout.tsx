@@ -1,0 +1,83 @@
+'use client'
+
+import {useId,useState} from 'react'
+import {TokenAmountTile} from './paper-token-register'
+import {useStaffRegister,type StaffRegisterProps} from './use-staff-register'
+import {changeTokenBasket,tokenBasketFor} from '../../lib/venue/paper-token-register'
+import {prepareTokenCashOrder,tokenCashQuote} from '../../lib/venue/token-cash-checkout'
+import {voucherHandout} from '../../lib/venue/voucher-handout'
+import type {RegisterOrder} from '../../lib/venue/register-checkout-intent'
+
+const copy={
+ nl:['Kassa Tokens','Kassa controleren…','Deze kassa is niet bevestigd.','De vorige afrekening is niet bevestigd. Controleer het ontvangstbewijs; reken niet opnieuw af.','Opnieuw controleren','Ontvangst geboekt','Ontvangstbewijs','Volgende bestelling','Tik om op te tellen. Houd ingedrukt of druk op min om af te trekken.','Aantal','Minimum','Totaal','Cash ontvangen','Bonnetjes','Wissen','Afrekenen','Bevestig ontvangen cash','Terug','Kies een bedrag voor hele bonnetjes.','Deze bestelling overschrijdt de limiet. Verlaag het aantal.','Dit bedrag ligt onder het minimum.'],
+ en:['Tokens register','Checking register…','This register could not be confirmed.','The previous checkout is unconfirmed. Check the receipt; do not check out again.','Check again','Checkout recorded','Receipt','Next order','Tap to add. Hold or press minus to subtract.','Quantity','Minimum','Total','Cash received','Vouchers','Clear','Checkout','Confirm cash received','Back','Choose an amount for whole vouchers.','This order exceeds the limit. Reduce the quantity.','This amount is below the minimum.'],
+ fr:['Caisse jetons','Vérification de la caisse…','Cette caisse n’a pas pu être confirmée.','L’encaissement précédent n’est pas confirmé. Vérifiez le reçu sans encaisser à nouveau.','Vérifier à nouveau','Encaissement enregistré','Reçu','Commande suivante','Touchez pour ajouter. Maintenez ou appuyez sur moins pour déduire.','Quantité','Minimum','Total','Espèces reçues','Tickets','Effacer','Encaisser','Confirmer les espèces reçues','Retour','Choisissez un montant pour des tickets entiers.','La commande dépasse la limite. Réduisez la quantité.','Ce montant est inférieur au minimum.'],
+ de:['Tokenkasse','Kasse wird geprüft…','Diese Kasse konnte nicht bestätigt werden.','Die vorige Buchung ist unbestätigt. Prüfe den Beleg, ohne erneut abzurechnen.','Erneut prüfen','Buchung erfasst','Beleg','Nächste Bestellung','Tippe zum Addieren. Halte gedrückt oder drücke Minus zum Abziehen.','Menge','Mindestbetrag','Gesamt','Bar erhalten','Bons','Leeren','Abrechnen','Bargeldempfang bestätigen','Zurück','Wähle einen Betrag für ganze Bons.','Diese Bestellung überschreitet das Limit. Verringere die Menge.','Dieser Betrag liegt unter dem Mindestbetrag.'],
+} as const
+type Locale=keyof typeof copy
+type Props=StaffRegisterProps<'tokens'>&{locale:Locale}
+const eur=(locale:Locale,n:number)=>new Intl.NumberFormat({nl:'nl-BE',fr:'fr-BE',en:'en-IE',de:'de-BE'}[locale],{style:'currency',currency:'EUR'}).format(n/100)
+
+export function StaffTokenCheckout(props:Props){
+ const {scope,actorId}=props
+ return <TokenSession key={[actorId,scope.eventId,scope.workplaceId,scope.workSessionId].join(':')} {...props}/>
+}
+
+function TokenSession(props:Props){
+ const {locale}=props
+ const {state,busy,retry,submit,next}=useStaffRegister(props,receipt=>Boolean(receipt.tokenSummary))
+ const [title,checking,unavailable,uncertain,recheck,recorded,receiptLabel,nextLabel,,,,total,cash,vouchers]=copy[locale]
+ const receipt=state.kind==='confirmed'?state.receipt.tokenSummary:null
+ return <section aria-label={title} aria-busy={busy} className="space-y-3">
+  <h2 className="text-xl font-black">{title}</h2>
+  {state.kind==='checking'&&<p role="status">{checking}</p>}
+  {(state.kind==='unavailable'||state.kind==='uncertain')&&<><p role="alert">{state.kind==='unavailable'?unavailable:uncertain}</p>
+   <button type="button" disabled={busy} onClick={()=>void retry()}>{recheck}</button></>}
+  {state.kind==='ready'&&<TokenBasket key={state.catalogue.tariff.revision} tariff={state.catalogue.tariff} locale={locale} busy={busy} submit={submit}/>}
+  {receipt&&state.kind==='confirmed'&&<>
+   <p role="status">{recorded}</p>
+   <p>{receiptLabel}: <output data-staff-token-receipt>{state.receipt.receiptId}</output></p>
+   <p>{vouchers}: <output data-staff-token-handout>{voucherHandout(locale,receipt.vouchers,receipt.vouchersPerStrip)}</output></p>
+   <p>{total}: <output data-staff-token-gross>{eur(locale,receipt.grossCents)}</output></p>
+   <p>{cash}: <output data-staff-token-cash>{eur(locale,receipt.cashCents)}</output></p>
+   <button type="button" disabled={busy} onClick={()=>void next()}>{nextLabel}</button>
+  </>}
+ </section>
+}
+
+function TokenBasket({tariff,locale,busy,submit}:{tariff:Parameters<typeof tokenCashQuote>[0];locale:Locale;busy:boolean;submit:(order:RegisterOrder)=>Promise<boolean>}){
+ const [basket,setBasket]=useState(()=>tokenBasketFor(tariff.amounts))
+ const [confirm,setConfirm]=useState(false)
+ const id=useId()
+ const [,,,,,,,,help,quantity,minimum,total,cash,vouchers,clear,checkout,confirmLabel,back,remainder,limit,below]=copy[locale]
+ const quote=tokenCashQuote(tariff,basket)
+ const amount=tariff.amounts.reduce((sum,cents,i)=>sum+cents*basket[i],0)
+ const euro=(n:number)=>eur(locale,n)
+ const settings={...tariff,allowHalf:false}
+ return <>
+  <p id={id}>{help}</p>
+  {!confirm&&<fieldset disabled={busy} className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+   {tariff.amounts.map((cents,i)=><TokenAmountTile key={cents} amount={euro(cents)} count={basket[i]} quantity={quantity} helpId={id}
+    change={delta=>setBasket(b=>changeTokenBasket(settings,b,i,delta))}/>)}
+  </fieldset>}
+  <p>{minimum}: {euro(tariff.minimumCents)}</p>
+  <div role="status">
+   <p>{total}: <output data-staff-token-preview>{euro(amount)}</output></p>
+   {quote.status==='ready'&&<>
+    <p>{vouchers}: <output data-staff-token-preview-handout>{voucherHandout(locale,quote.vouchers,tariff.vouchersPerStrip)}</output></p>
+    {confirm&&<p>{cash}: <output data-staff-token-preview-cash>{euro(quote.cashCents)}</output></p>}
+   </>}
+   {quote.status==='not-divisible'&&<p data-staff-token-whole-only>{remainder}</p>}
+   {quote.status==='limit'&&<p>{limit}</p>}
+   {amount>0&&quote.status==='below-minimum'&&<p>{below}</p>}
+  </div>
+  {confirm&&quote.status==='ready'?
+   <><button type="button" disabled={busy} onClick={()=>setConfirm(false)}>{back}</button>
+    <button type="button" disabled={busy} onClick={()=>{
+     const order=prepareTokenCashOrder(tariff,basket,quote.cashCents)
+     if(order)void submit(order)
+    }}>{confirmLabel}</button></>:
+   <><button type="button" disabled={busy} onClick={()=>setBasket(tokenBasketFor(tariff.amounts))}>{clear}</button>
+    <button type="button" disabled={busy||quote.status!=='ready'} onClick={()=>setConfirm(true)}>{checkout}</button></>}
+ </>
+}

@@ -233,6 +233,33 @@ try{
  assert.deepEqual(await book('tokens',ownTokens,refId,1000,token,1),issued)
  await verify(book('tokens',ownTokens,refId,1000,[{amountCents:1000,quantity:1}],1),{code:'22023',message:'own_register_conflicting_request'})
  assert.equal(await single('select paper_issued value from upt_private.paper_register_events where event_id=$1',[event]),5)
+ if(process.env.UPT_DISPOSABLE_STAFF_TOKEN_BROWSER==='1'){
+  const {exerciseStaffRegisterBrowser}=await import('../tests/staff-bar-sql-browser.mjs')
+  await exerciseStaffRegisterBrowser({actorId:staff,scope:{station:'tokens',eventId:event,workplaceId:ownTokens,workSessionId:session},
+   catalogue:()=>catalogue('tokens',ownTokens),
+   book:intent=>book('tokens',ownTokens,intent.requestId,intent.receivedCents,intent.tiles,intent.tariffRevision),
+   lookup:(workSession,request)=>lookup('tokens',ownTokens,workSession,request),
+   resetCase:async receipt=>{
+    // Exact synthetic rows in the disposable fixture only.
+    await db.exec('begin')
+    try{
+     const deleted=await single(`delete from upt_private.own_register_receipts
+      where id=$1 and request_id=$2 and event_id=$3 and workplace_id=$4 and work_session_id=$5 and operator_id=$6
+      and station='tokens' and cash_cents=1000 and issued_vouchers=5 returning id value`,
+      [receipt.receiptId,receipt.requestId,event,ownTokens,session,staff])
+     assert.equal(deleted,receipt.receiptId)
+     const issuedCount=await single(`update upt_private.paper_register_events set paper_issued=5
+      where event_id=$1 and paper_issued=10 returning paper_issued value`,[event])
+     assert.equal(issuedCount,5)
+     await db.exec('commit')
+    }catch(error){await db.exec('rollback');throw error}
+   },
+   inspect:()=>single(`select jsonb_build_object(
+    'issued',(select paper_issued from upt_private.paper_register_events where event_id=$1),
+    'receipts',(select count(*) from upt_private.own_register_receipts),
+    'movements',(select count(*) from public.inventory_movements)) value`,[event]),
+  })
+ }
  await q('select public.upt_confirm_workplace_transition($1,$2)',[session,ownBar])
  await verify(catalogue('tokens',ownTokens),{code:'42501'},'previous desk becomes inaccessible immediately after signed transition')
  const barCatalogue=await catalogue('bar',ownBar)
@@ -257,8 +284,8 @@ try{
  assert.equal(await single('select available_quantity value from public.inventory_items where id=$1',[cola]),3)
  assert.equal(await single('select count(*)::int value from public.inventory_movements'),0)
  if(process.env.UPT_DISPOSABLE_STAFF_BAR_BROWSER==='1'){
-  const {exerciseStaffBarBrowser}=await import('../tests/staff-bar-sql-browser.mjs')
-  await exerciseStaffBarBrowser({actorId:staff,scope:{station:'bar',eventId:event,workplaceId:ownBar,workSessionId:session},
+  const {exerciseStaffRegisterBrowser}=await import('../tests/staff-bar-sql-browser.mjs')
+  await exerciseStaffRegisterBrowser({actorId:staff,scope:{station:'bar',eventId:event,workplaceId:ownBar,workSessionId:session},
    catalogue:()=>catalogue('bar',ownBar),
    book:intent=>book('bar',ownBar,intent.requestId,intent.receivedHalfUnits,intent.tiles,null,intent.receivedHalfPieces),
    lookup:(workSession,request)=>lookup('bar',ownBar,workSession,request),

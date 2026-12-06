@@ -1,3 +1,5 @@
+import {expectedTenderTotal} from './paper-register.ts'
+
 /**
  * Register transport contract. Not an active checkout or authorization
  * boundary. A future server must independently bind these identifiers to
@@ -15,7 +17,7 @@ export type RegisterOrder=
 export type CheckoutIntent=CheckoutReference&RegisterOrder
 export type RegisterReceipt=CheckoutReference&{receiptId:string;barSummary?:{
  receivedHalfUnits:number;lines:{tileId:string;label:string;quantity:number;unitHalfUnits:number}[]
-}}
+};tokenSummary?:{grossCents:number;cashCents:number;vouchers:number;vouchersPerStrip:number}}
 export type RegisterCheckoutResult=
  |{status:'confirmed';receipt:RegisterReceipt}
  |{status:'empty'|'busy'|'unavailable'|'unverified'|'pending'|'bad_input'}
@@ -50,6 +52,24 @@ function barReceiptSummary(value:Record<string,unknown>):RegisterReceipt['barSum
  if(new Set(lines.map(line=>line.tileId)).size!==lines.length||
   lines.reduce((total,line)=>total+line.quantity*line.unitHalfUnits,0)!==value.redeemedHalfUnits)return
  return {receivedHalfUnits:value.redeemedHalfUnits,lines}
+}
+function tokenReceiptSummary(value:Record<string,unknown>):RegisterReceipt['tokenSummary']{
+ const {originalCents:grossCents,cashCents,issuedVouchers:vouchers,vouchersPerStrip,strips,looseVouchers,lines}=value
+ if(!whole(grossCents,1,5_000_000)||!whole(cashCents,1,5_000_000)||cashCents!==expectedTenderTotal(grossCents,'cash')||
+  !whole(vouchers,1,1000)||grossCents%vouchers!==0||!whole(vouchersPerStrip,1,1000)||
+  strips!==Math.floor(vouchers/vouchersPerStrip)||looseVouchers!==vouchers%vouchersPerStrip||
+  !whole(value.tariffRevision,1,2_147_483_647)||value.redeemedHalfUnits!==0||
+  !Array.isArray(lines)||lines.length<1||lines.length>12)return
+ const denominations=new Set<number>()
+ let total=0
+ for(const line of lines){
+  if(!row(line)||!keys(line,['amountCents','quantity'])||!whole(line.amountCents,1,500_000)||
+   !whole(line.quantity,1,999)||denominations.has(line.amountCents))return
+  denominations.add(line.amountCents)
+  total+=line.amountCents*line.quantity
+ }
+ if(total!==grossCents)return
+ return {grossCents,cashCents,vouchers,vouchersPerStrip}
 }
 const sameDesk=(a:CheckoutScope,b:CheckoutScope)=>a.station===b.station&&a.eventId===b.eventId&&a.workplaceId===b.workplaceId
 const sameOrder=(a:CheckoutReference,b:CheckoutReference)=>sameDesk(a,b)&&a.workSessionId===b.workSessionId&&a.requestId===b.requestId
@@ -140,7 +160,8 @@ export function createRegisterCheckoutHandoff({actorId,scope,storage,locks,trans
   const actual=identity(reply.receipt)
   if(!actual||!sameOrder(actual,pending.reference)||(pending.receiptId&&reply.receipt.receiptId!==pending.receiptId))return passive('unverified')
   const barSummary=actual.station==='bar'?barReceiptSummary(reply.receipt):undefined
-  const receipt={...actual,receiptId:reply.receipt.receiptId,...(barSummary?{barSummary}:{})}
+  const tokenSummary=actual.station==='tokens'?tokenReceiptSummary(reply.receipt):undefined
+  const receipt={...actual,receiptId:reply.receipt.receiptId,...(barSummary?{barSummary}:{}),...(tokenSummary?{tokenSummary}:{})}
   try{persist({...pending,receiptId:receipt.receiptId})}catch{/* Keep the original write-ahead reference. */}
   return {status:'confirmed',receipt}
  }
@@ -164,12 +185,12 @@ export function createRegisterCheckoutHandoff({actorId,scope,storage,locks,trans
     return pending?confirm(await bounded(signal=>transport.receipt(pending.reference,signal)),pending):passive('empty')
    })
   },
-  dismiss(verifiedReceiptId:string):Promise<boolean>{
+  dismiss(verifiedReceiptId:string,validReceipt?:(receipt:RegisterReceipt)=>boolean):Promise<boolean>{
    return locked(async()=>{
     const pending=pinned()
     if(!pending||!uuid(verifiedReceiptId)||(pending.receiptId&&pending.receiptId!==verifiedReceiptId))return passive('pending')
     const result=confirm(await bounded(signal=>transport.receipt(pending.reference,signal)),pending)
-    if(result.status!=='confirmed'||result.receipt.receiptId!==verifiedReceiptId)return passive('unverified')
+    if(result.status!=='confirmed'||result.receipt.receiptId!==verifiedReceiptId||(validReceipt&&!validReceipt(result.receipt)))return passive('unverified')
     storage.removeItem(key)
     return result
    }).then(result=>result.status==='confirmed')

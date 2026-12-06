@@ -14,7 +14,7 @@ const labels={
  de:['Token','Tippe zum Addieren. Halte eine Kachel gedrückt oder drücke Minus, um sie einmal abzuziehen.','Gesamt','Bons','Mindestbetrag','Dieser Betrag ergibt keine ganze Anzahl Bons. Wähle einen anderen Betrag.','Leeren','Menge','Testkasse','Nur zum Üben: keine Zahlung oder Ausgabe.'],
 } as const
 
-function TokenAmountTile({amount,count,quantity,helpId,change}:{
+export function TokenAmountTile({amount,count,quantity,helpId,change}:{
  amount:string;count:number;quantity:string;helpId:string;change:(delta:1|-1)=>void
 }){
  const press=useRef<BarTilePress|null>(null)
