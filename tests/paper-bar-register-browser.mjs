@@ -10,6 +10,7 @@ import {createRoot} from 'react-dom/client'
 import {PaperBarRegister,MerchTileRegister} from './components/crew/paper-bar-register'
 import {RegisterCatalogEditor} from './components/administration/register-catalog-editor'
 import {RegisterPractice} from './components/god-mode/register-practice'
+import {prepareRegisterCheckout} from './lib/venue/register-checkout-intent'
 import {useState} from 'react'
 const catalog=[
  {id:'cup',name:'Cup',menu:'softs',vouchers:1,available:4,imageSrc:${JSON.stringify(photo)}},
@@ -30,11 +31,27 @@ function Catalog(){
   return true
  }} archiveTile={async id=>{setTiles(tiles.filter(tile=>tile.id!==id));return true}}/>
 }
+function HalfPieces(){
+ const [allowHalf,setAllowHalf]=useState(true)
+ return <><button type="button" onClick={()=>setAllowHalf(false)}>Fixture: whole vouchers only</button>
+ <PaperBarRegister locale={query.get('locale')||'nl'}
+ voucherPolicy={{vouchersPerStrip:5,allowHalf}} receivedShift={5}
+ products={[{id:'sample',name:'Sample',menu:'softs',vouchers:2,available:4}]}
+ recordOrder={async order=>{
+  window.orders.push(order)
+  const id='00000000-0000-4000-8000-000000000001'
+  window.barIntent=prepareRegisterCheckout({station:'bar',eventId:id,workplaceId:id,workSessionId:id},id,
+   {station:'bar',receivedHalfUnits:order.collected*2,receivedHalfPieces:order.receivedHalfPieces,
+    tiles:order.lines.map(line=>({tileId:id,quantity:line.quantity}))})
+  return true
+ }}/></>
+}
 const root=createRoot(document.querySelector('#root'))
 if(query.get('screen')==='practice')root.render(<RegisterPractice locale={query.get('locale')||'nl'} backLabel="God Mode"/>)
 else if(query.get('screen')==='half')root.render(<PaperBarRegister locale="nl" voucherPolicy={{vouchersPerStrip:5,allowHalf:true}}
  receivedShift={5} products={[{id:'sample',name:'Voorbeeld',menu:'softs',vouchers:7.5,available:4}]}
  recordOrder={async order=>{window.orders.push(order);return true}}/>)
+else if(query.get('screen')==='pieces')root.render(<HalfPieces/>)
 else if(query.get('screen')==='admin')root.render(<Catalog/>)
 else if(query.get('screen')==='merch')root.render(<MerchTileRegister locale={query.get('locale')||'nl'} products={[
  {id:'shirt',name:'Shirt',menu:'t-shirts',priceCents:1238,available:4},
@@ -64,6 +81,61 @@ let browser
 try {
  browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||undefined,args:['--no-sandbox']})
  const desktop=await browser.newPage({viewport:{width:1280,height:850}})
+ const localeHalf={
+  nl:['1 halve bon ontvangen','1 bonnetje ontvangen','Ontvangen wissen','Afrekenen','Volgende'],
+  en:['Receive 1 half voucher','Receive 1 voucher','Clear received','Checkout','Next'],
+  fr:['Recevoir 1 demi-ticket','Recevoir 1 ticket','Effacer le montant reçu','Encaisser','Suivant'],
+  de:['1 halben Bon annehmen','1 Bon annehmen','Erhaltenen Betrag zurücksetzen','Abrechnen','Weiter'],
+ }
+ for(const [locale,[half,whole,erase,finish,next]] of Object.entries(localeHalf))for(const mobileMode of [false,true]){
+  const context=await browser.newContext({viewport:{width:mobileMode?390:1280,height:844},isMobile:mobileMode,hasTouch:mobileMode})
+  try{
+   const page=await context.newPage()
+   const button=name=>page.getByRole('button',{name,exact:true})
+   const activate=target=>mobileMode?target.tap():target.click()
+   await page.goto(url+'?screen=pieces&locale='+locale)
+   const sample=page.getByRole('button',{name:/^Sample,/})
+   await activate(sample)
+   // One invalid count is cleared, then pay the two-bon total using two
+   // physical half pieces plus one whole bon.
+   await activate(button(half))
+   await activate(button(erase))
+   await activate(button(half))
+   assert.equal(await button(finish).isDisabled(),true)
+   await activate(button(half))
+   await activate(button(whole))
+   assert.equal(await page.locator('[data-bar-half-pieces]').textContent(),'2')
+   await activate(button(finish))
+   await button(next).waitFor()
+   const [order]=await page.evaluate(()=>window.orders)
+   assert.equal(order.collected,2)
+   assert.equal(order.receivedHalfPieces,2,'two physical halves must not silently become one whole voucher')
+   assert.deepEqual(await page.evaluate(()=>[window.barIntent?.receivedHalfUnits,window.barIntent?.receivedHalfPieces]),[4,2])
+   assert.equal(await page.locator('[data-bar-receipt-half-pieces]').textContent(),'2')
+   await activate(button(next))
+   await activate(sample)
+   await activate(button(whole))
+   await activate(button(whole))
+   await activate(button(finish))
+   await button(next).waitFor()
+   assert.deepEqual((await page.evaluate(()=>window.orders)).map(x=>[x.collected,x.receivedHalfPieces]),[[2,2],[2,0]])
+   await activate(button(next))
+   await activate(sample)
+   await activate(button(half))
+   await activate(button(half))
+   await activate(button(whole))
+   assert.equal(await button(finish).isEnabled(),true)
+   await activate(button('Fixture: whole vouchers only'))
+   assert.equal(await button(finish).isDisabled(),true,'a refreshed policy cannot accept previously counted halves')
+   await activate(button(erase))
+   await activate(button(whole))
+   await activate(button(whole))
+   await activate(button(finish))
+   await button(next).waitFor()
+   assert.deepEqual((await page.evaluate(()=>window.orders)).map(x=>[x.collected,x.receivedHalfPieces]),[[2,2],[2,0],[2,0]])
+   console.log('PASS isolated bar tender composition and reset',locale,mobileMode?'mobile':'desktop')
+  }finally{await context.close()}
+ }
  await desktop.goto(url)
  const cup=desktop.getByRole('button',{name:/^Cup/})
  const cola=desktop.getByRole('button',{name:/^Cola/})
@@ -101,7 +173,7 @@ try {
  assert.equal(await desktop.getByRole('button',{name:'Softs'}).getAttribute('aria-pressed'),'true')
  assert.equal(await checkout.isDisabled(),true)
  assert.equal(await desktop.locator('[data-bar-collected]').textContent(),'0 bonnetjes')
- assert.deepEqual(await desktop.evaluate(()=>window.orders),Array(2).fill({collected:7,lines:[{productId:'cola',quantity:1},{productId:'gin',quantity:1},{productId:'fries',quantity:1}]}))
+ assert.deepEqual(await desktop.evaluate(()=>window.orders),Array(2).fill({collected:7,receivedHalfPieces:0,lines:[{productId:'cola',quantity:1},{productId:'gin',quantity:1},{productId:'fries',quantity:1}]}))
  const mobile=await browser.newPage({viewport:{width:390,height:844},isMobile:true,hasTouch:true,deviceScaleFactor:1})
  await mobile.goto(url)
  const mobileCup=mobile.getByRole('button',{name:/^Cup/})
@@ -322,7 +394,7 @@ try {
  assert.equal(await pay.isEnabled(),true)
  await pay.tap()
  assert.equal(await mobile.locator('[data-bar-receipt-collected]').textContent(),'1 strip + 2 bonnetjes + 1 halve bon')
- assert.deepEqual(await mobile.evaluate(()=>window.orders),[{collected:7.5,lines:[{productId:'sample',quantity:1}]}])
+ assert.deepEqual(await mobile.evaluate(()=>window.orders),[{collected:7.5,receivedHalfPieces:1,lines:[{productId:'sample',quantity:1}]}])
  const tokenLabels={
   nl:['Oefenshift starten','Oefenafrekening','Aantal','Voeg nog minstens','geheel aantal bonnetjes','1 strip'],
   en:['Start practice shift','Practice checkout','Quantity','Add at least','whole number of vouchers','1 strip'],
