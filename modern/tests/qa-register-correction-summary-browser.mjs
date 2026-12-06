@@ -12,6 +12,13 @@ if(db.endsWith(':54321'))assert.equal(process.env.BOT_SUPABASE_URL,db)
 const root=(process.env.QA_OFFICE_STATIC_ROOT||fileURLToPath(new URL('../dist',import.meta.url))).replace(/\/$/,'')
 const uid='41c1d478-d738-4648-8824-f9ccf21ca701',event='d4e22682-f91f-4d6e-85ea-677123ef9161'
 const workplace='c3da1df0-9ba7-4eaf-92d0-f050092c479c',foreign='e8b3b0ae-1d3b-4ccd-a23b-63823a16b239'
+const receipt='e8b3b0ae-1d3b-4ccd-a23b-63823a16b239',caseId='25705707-da2e-4498-83be-2a54e5e6f3a4'
+const detailWords={
+ nl:['Recente meldingen','De meldingen zelf zijn niet bevestigd. Laad het rapport opnieuw.','Bonreferentie'],
+ en:['Recent cases','The case details could not be confirmed. Reload the report.','Receipt reference'],
+ fr:['Signalements récents','Les signalements n’ont pas pu être confirmés. Rechargez le rapport.','Référence du reçu'],
+ de:['Neueste Meldungen','Die Meldungen konnten nicht bestätigt werden. Lade den Bericht erneut.','Belegreferenz'],
+}
 const expires=Math.floor(Date.now()/1000)+3600
 const encode=x=>Buffer.from(JSON.stringify(x)).toString('base64url')
 const actor={id:uid,email:'fixture@example.invalid',aud:'authenticated',role:'authenticated',app_metadata:{},user_metadata:{},identities:[]}
@@ -68,6 +75,9 @@ try{
       workplaceId:filtered?workplace:null,workSessionId:null,...merch,outstandingHalfUnits:filtered?null:0,stations:{tokens:zero,bar:zero,merch}}}
      if(mode!=='unknown')json.correctionSummary={total:mode==='empty'?0:1,wrong_items:mode==='empty'?0:1,
       wrong_tender:0,duplicate_suspected:0,other_discrepancy:0}
+     if(mode==='positive'||mode==='foreign_detail')json.recentCorrections=[{caseId,receiptId:receipt,eventId:event,
+       workplaceId:mode==='positive'?workplace:foreign,station:'merch',requestedAt:'2026-12-06T16:30:12.123456+00:00',reason:'wrong_items'}]
+     if(mode==='empty')json.recentCorrections=[]
     }
     if((r.request().headers().accept||'').includes('application/vnd.pgrst.object')&&Array.isArray(json))json=json[0]??null
     return r.fulfill({status:200,json,headers})
@@ -93,6 +103,17 @@ try{
    assert.equal(await corrections.locator('[data-own-correction-reason="wrong_items"]').textContent(),'1')
    assert.equal(await corrections.locator('[data-own-correction-reason="duplicate_suspected"]').textContent(),'0')
    assert.equal(await corrections.getByRole('button').count(),0)
+   const [casesHeading,caseError,receiptLabel]=detailWords[locale]
+   const caseRow=corrections.locator('[data-own-correction-case]')
+   await corrections.getByRole('heading',{name:casesHeading,exact:true}).waitFor()
+   assert.match(await caseRow.textContent(),new RegExp(receiptLabel))
+   assert.equal(await caseRow.locator('code').textContent(),receipt)
+   assert.equal(await caseRow.locator('time').getAttribute('datetime'),'2026-12-06T16:30:12.123456+00:00')
+   mode='foreign_detail'
+   await tap(report.getByRole('button',{name:retry,exact:true}))
+   await corrections.getByText(caseError,{exact:true}).waitFor()
+   assert.equal(await caseRow.count(),0,'wrong workplace case never displayed')
+   assert.equal(await corrections.locator('[data-own-corrections-total]').textContent(),'1')
    assert.match(await report.textContent(),/12[.,]40/)
    assert.equal(new URL(page.url()).searchParams.get('workplace'),workplace)
    await tap(report.getByRole('link',{name:close,exact:true}))
@@ -100,11 +121,11 @@ try{
    mode='empty'
    await tap(openLink)
    await corrections.getByText(empty,{exact:true}).waitFor()
-   assert.deepEqual(reports,Array(3).fill({p_event:event,p_workplace:workplace}))
+   assert.deepEqual(reports,Array(4).fill({p_event:event,p_workplace:workplace}))
    await page.goto(scoped.replace(workplace,foreign)+'&registerReport=1',{waitUntil:'domcontentloaded'})
    await page.locator('[data-sales-report]').waitFor()
    assert.equal(await report.count(),0)
-   assert.equal(reports.length,3,'foreign worksite cannot read any report')
+   assert.equal(reports.length,4,'foreign worksite cannot read any report')
    assert.deepEqual(writes,[])
    console.log(JSON.stringify({locale,mobile,portal:admin?'admin':'administration',unknown:true,positive:true,confirmedEmpty:true,writes:0}))
   }finally{await context.close()}

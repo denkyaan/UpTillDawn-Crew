@@ -15,13 +15,24 @@ const correctionCopy={
  de:['Offene Kassenkorrekturen','Keine offenen Kassenkorrekturen.','Offene Kassenkorrekturen konnten nicht bestätigt werden.','Diese Meldungen müssen manuell geprüft werden. Sie ändern weder Belege noch Bargeld oder Bestand.','Falsche Artikel','Falsche Zahlung','Mögliche Doppelbuchung','Andere Abweichung'],
 } as const
 
+const caseCopy={
+ nl:['Recente meldingen','De meldingen zelf zijn niet bevestigd. Laad het rapport opnieuw.','Bonreferentie','Gemeld op','Nieuwste %1 van %2 meldingen.'],
+ en:['Recent cases','The case details could not be confirmed. Reload the report.','Receipt reference','Reported at','Latest %1 of %2 cases.'],
+ fr:['Signalements récents','Les signalements n’ont pas pu être confirmés. Rechargez le rapport.','Référence du reçu','Signalé le','%1 signalements les plus récents sur %2.'],
+ de:['Neueste Meldungen','Die Meldungen konnten nicht bestätigt werden. Lade den Bericht erneut.','Belegreferenz','Gemeldet am','Neueste %1 von %2 Meldungen.'],
+} as const
+
 export function OwnRegisterTotals({locale,retryHref,closeHref,open,workplace,status}:{
  locale:keyof typeof copy;retryHref:string;closeHref:string;open:boolean;workplace:boolean;
  status:OwnRegisterAdminReport|'inactive'|null;
 }){
  const t=copy[locale]
  const c=correctionCopy[locale]
+ const x=caseCopy[locale]
  const corrections=status&&status!=='inactive'?status.correctionSummary:null
+ const cases=status&&status!=='inactive'?status.recentCorrections:null
+ const when=new Intl.DateTimeFormat(locale,{dateStyle:'short',timeStyle:'short',timeZone:'Europe/Brussels'})
+ const stations={bar:t[15],tokens:'Tokens',merch:'Merch'}
  const euro=new Intl.NumberFormat(locale,{style:'currency',currency:'EUR'})
  const vouchers=new Intl.NumberFormat(locale,{maximumFractionDigits:1})
  const fields=(row:OwnRegisterAdminReport['totals'])=>[
@@ -51,6 +62,17 @@ export function OwnRegisterTotals({locale,retryHref,closeHref,open,workplace,sta
        {correctionReasons.map((reason,i)=><div key={reason} className="flex justify-between gap-2"><dt>{c[i+4]}</dt>
         <dd data-own-correction-reason={reason}>{vouchers.format(corrections[reason])}</dd></div>)}
       </dl>
+      {cases===null?<p role="status">{x[1]}</p>:<>
+       <h4 className="font-bold">{x[0]}</h4>
+       {cases.length<corrections.total&&<p>{x[4].replace('%1',vouchers.format(cases.length)).replace('%2',vouchers.format(corrections.total))}</p>}
+       <ul className="space-y-2" data-own-correction-cases>
+        {cases.map(entry=><li key={entry.caseId} className="space-y-1 rounded border p-2" data-own-correction-case>
+          <p className="font-bold">{stations[entry.station]} · {c[4+correctionReasons.indexOf(entry.reason)]}</p>
+          <p>{x[3]}: <time dateTime={entry.requestedAt}>{when.format(Date.parse(entry.requestedAt))}</time></p>
+          <p>{x[2]}: <code className="break-all">{entry.receiptId}</code></p>
+        </li>)}
+       </ul>
+      </>}
      </>}
     </section>
    </>}

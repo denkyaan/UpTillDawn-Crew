@@ -556,6 +556,7 @@ WITH release_migrations(version,name) AS (
       SELECT p.prosecdef AND p.provolatile='s' AND p.proconfig @> ARRAY['search_path=pg_catalog']::text[]
         AND position('upt_private.own_register_assert_admin_event' in p.prosrc)>0
         AND position('upt_private.own_register_correction_evidence' in p.prosrc)>0
+        AND position('recentCorrections' in p.prosrc)>0
         AND has_function_privilege('authenticated',p.oid,'EXECUTE')
         AND NOT has_function_privilege('anon',p.oid,'EXECUTE')
         AND NOT has_function_privilege('service_role',p.oid,'EXECUTE')

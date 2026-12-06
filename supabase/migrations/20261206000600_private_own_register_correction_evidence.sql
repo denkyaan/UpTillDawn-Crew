@@ -58,8 +58,8 @@ end
 $register$;
 revoke all on function upt_private.own_register_request_correction(uuid,uuid,uuid,uuid,text) from public,anon,authenticated,service_role;
 
--- Read only aggregate pending evidence in the already authorized sales report.
--- Preserves its original grants and omits case, receipt and operator identifiers.
+-- Read pending evidence from the same authorized report snapshot.
+-- Preserve the existing grants and never return the reporting operator or personal data.
 create or replace function public.upt_own_register_admin_report(p_event uuid,p_workplace uuid default null)
 returns jsonb language plpgsql stable security definer set search_path=pg_catalog
 as $register$
@@ -91,6 +91,13 @@ begin
    'duplicate_suspected',count(*) filter(where v.reason='duplicate_suspected'),
    'other_discrepancy',count(*) filter(where v.reason='other_discrepancy'))
    from upt_private.own_register_correction_evidence v join upt_private.own_register_receipts r on r.id=v.receipt_id
-   where r.event_id=p_event and (p_workplace is null or r.workplace_id=p_workplace)));
+   where r.event_id=p_event and (p_workplace is null or r.workplace_id=p_workplace)),
+  'recentCorrections',(select coalesce(jsonb_agg(items.entry order by items.requested_at desc,items.id desc),'[]'::jsonb)
+   from (select v.requested_at,v.id,jsonb_build_object(
+    'caseId',v.id,'receiptId',r.id,'eventId',r.event_id,'workplaceId',r.workplace_id,
+    'station',r.station,'requestedAt',v.requested_at,'reason',v.reason) entry
+    from upt_private.own_register_correction_evidence v join upt_private.own_register_receipts r on r.id=v.receipt_id
+    where r.event_id=p_event and (p_workplace is null or r.workplace_id=p_workplace)
+    order by v.requested_at desc,v.id desc limit 10) items));
 end
 $register$;

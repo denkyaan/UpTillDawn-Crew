@@ -1,7 +1,10 @@
 type Totals={receiptCount:number;originalCashSalesCents:number;bookedCashCents:number;issuedHalfUnits:number;redeemedHalfUnits:number}
 export const correctionReasons=['wrong_items','wrong_tender','duplicate_suspected','other_discrepancy'] as const
 export type CorrectionSummary={total:number}&Record<typeof correctionReasons[number],number>
-export type OwnRegisterAdminReport={correctionSummary:CorrectionSummary|null;totals:Totals;outstandingHalfUnits:number|null;stations:Record<'tokens'|'bar'|'merch',Totals>}
+type CorrectionReason=typeof correctionReasons[number]
+type Station='tokens'|'bar'|'merch'
+type Correction={caseId:string;receiptId:string;workplaceId:string;station:Station;reason:CorrectionReason;requestedAt:string}
+export type OwnRegisterAdminReport={recentCorrections:Correction[]|null;correctionSummary:CorrectionSummary|null;totals:Totals;outstandingHalfUnits:number|null;stations:Record<'tokens'|'bar'|'merch',Totals>}
 const record=(x:unknown):Record<string,unknown>|null=>x!==null&&typeof x==='object'&&!Array.isArray(x)?x as Record<string,unknown>:null
 const amount=(x:unknown):x is number=>typeof x==='number'&&Number.isSafeInteger(x)&&x>=0
 function totals(x:unknown):Totals|null{
@@ -19,6 +22,26 @@ function correctionSummary(value:unknown,receiptCount:number):CorrectionSummary|
   total===wrong_items+wrong_tender+duplicate_suspected+other_discrepancy
   ?{total,wrong_items,wrong_tender,duplicate_suspected,other_discrepancy}:null
 }
+const isId=(value:unknown):value is string=>typeof value==='string'&&/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(value)
+function parseRecentCorrections(value:unknown,summary:CorrectionSummary|null,event:string,workplace:string|null):Correction[]|null{
+ if(!summary||!Array.isArray(value)||value.length!==Math.min(summary.total,10))return null
+ const seenCases=new Set<string>(),seenReceipts=new Set<string>()
+ const counts:Record<CorrectionReason,number>={wrong_items:0,wrong_tender:0,duplicate_suspected:0,other_discrepancy:0}
+ const rows:Correction[]=[]
+ for(const item of value){
+  const row=record(item)
+  if(!row||Object.keys(row).length!==7||row.eventId!==event)return null
+  const {caseId,receiptId,workplaceId,station,requestedAt}=row
+  const reason=correctionReasons.find(reason=>reason===row.reason)
+  if(!isId(caseId)||!isId(receiptId)||!isId(workplaceId)||workplace&&workplaceId!==workplace||
+    (station!=='tokens'&&station!=='bar'&&station!=='merch')||!reason||
+    typeof requestedAt!=='string'||!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?(?:Z|[+-]\d{2}:\d{2})$/.test(requestedAt)||!Number.isFinite(Date.parse(requestedAt))||
+    seenCases.has(caseId)||seenReceipts.has(receiptId)||++counts[reason]>summary[reason])return null
+  seenCases.add(caseId);seenReceipts.add(receiptId)
+  rows.push({caseId,receiptId,workplaceId,station,reason,requestedAt})
+ }
+ return rows
+}
 export function parseOwnRegisterAdminReport(x:unknown,event:string,workplace:string|null):OwnRegisterAdminReport|'inactive'|null{
  const envelope=record(x)
  if(envelope?.status==='not_active'&&Object.keys(envelope).length===1)return 'inactive'
@@ -34,5 +57,6 @@ export function parseOwnRegisterAdminReport(x:unknown,event:string,workplace:str
    (Object.keys(t) as (keyof Totals)[]).some(k=>t[k]!==tokens[k]+bar[k]+merch[k]))return null
  const outstanding=r.outstandingHalfUnits
  if(workplace?outstanding!==null:(!amount(outstanding)||outstanding!==t.issuedHalfUnits-t.redeemedHalfUnits))return null
- return {correctionSummary:correctionSummary(envelope.correctionSummary,t.receiptCount),totals:t,outstandingHalfUnits:typeof outstanding==='number'?outstanding:null,stations:{tokens,bar,merch}}
+ const summary=correctionSummary(envelope.correctionSummary,t.receiptCount)
+ return {correctionSummary:summary,recentCorrections:parseRecentCorrections(envelope.recentCorrections,summary,event,workplace),totals:t,outstandingHalfUnits:typeof outstanding==='number'?outstanding:null,stations:{tokens,bar,merch}}
 }

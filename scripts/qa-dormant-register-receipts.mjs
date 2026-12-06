@@ -753,8 +753,8 @@ try{
  }
  await localActor(assignedAdmin)
  await db.exec('set role authenticated')
- assert.deepEqual(await adminAdapter(),{status:'confirmed',report:totals,correctionSummary:zeroCorrections})
- assert.deepEqual(await adminAdapter(event,ownBar),{status:'confirmed',report:barReport,correctionSummary:zeroCorrections})
+ assert.deepEqual(await adminAdapter(),{status:'confirmed',report:totals,correctionSummary:zeroCorrections,recentCorrections:[]})
+ assert.deepEqual(await adminAdapter(event,ownBar),{status:'confirmed',report:barReport,correctionSummary:zeroCorrections,recentCorrections:[]})
  await verify(adminAdapter(event,otherDesk),{code:'42501'})
  await verify(adminAdapter(otherEvent),{code:'42501'})
  await localActor(staff)
@@ -762,7 +762,7 @@ try{
  await localActor(manager)
  assert.deepEqual(await adminAdapter(otherEvent),{status:'not_active'})
  await db.exec('begin read only')
- assert.deepEqual(await adminAdapter(),{status:'confirmed',report:totals,correctionSummary:zeroCorrections})
+ assert.deepEqual(await adminAdapter(),{status:'confirmed',report:totals,correctionSummary:zeroCorrections,recentCorrections:[]})
  await db.exec('commit;reset role')
  // Cash reconciliation is typically done after the event. Disabling the
  // register or retiring a workplace must not erase already booked receipts.
@@ -779,11 +779,11 @@ try{
   await q("update public.events set status='completed',end_at=now()-interval '1 minute' where id=$1",[event])
   await q('update public.workplaces set is_active=false where id=$1',[ownBar])
   await db.exec('set local role authenticated')
-  assert.deepEqual(await adminAdapter(),{status:'confirmed',report:totals,correctionSummary:zeroCorrections},'closing the event must retain booked totals')
-  assert.deepEqual(await adminAdapter(event,ownBar),{status:'confirmed',report:barReport,correctionSummary:zeroCorrections},'retired desk retains only its own receipts')
+  assert.deepEqual(await adminAdapter(),{status:'confirmed',report:totals,correctionSummary:zeroCorrections,recentCorrections:[]},'closing the event must retain booked totals')
+  assert.deepEqual(await adminAdapter(event,ownBar),{status:'confirmed',report:barReport,correctionSummary:zeroCorrections,recentCorrections:[]},'retired desk retains only its own receipts')
   await denied(()=>adminAdapter(event,otherDesk))
   await localActor(assignedAdmin)
-  assert.deepEqual(await adminAdapter(),{status:'confirmed',report:totals,correctionSummary:zeroCorrections})
+  assert.deepEqual(await adminAdapter(),{status:'confirmed',report:totals,correctionSummary:zeroCorrections,recentCorrections:[]})
   await denied(()=>adminAdapter(otherEvent))
   await localActor(staff)
   await denied(()=>adminAdapter())
@@ -791,7 +791,7 @@ try{
   await q("update upt_private.paper_register_events set mode='eventpay' where event_id=$1",[event])
   await localActor(manager)
   await db.exec('set local role authenticated')
-  assert.deepEqual(await adminAdapter(),{status:'confirmed',report:totals,correctionSummary:zeroCorrections},'a provider change cannot erase own-register history')
+  assert.deepEqual(await adminAdapter(),{status:'confirmed',report:totals,correctionSummary:zeroCorrections,recentCorrections:[]},'a provider change cannot erase own-register history')
  }finally{await db.exec('rollback')}
  const review=(receipt=rounded.receiptId,desk=ownMerch,evt=event)=>single(
   'select upt_private.own_register_correction_review($1,$2,$3) value',[evt,desk,receipt])
@@ -835,8 +835,11 @@ try{
  await verify(flag(uuid(81),'wrong_items',soldReceipt.receiptId),{code:'23505'})
  await db.exec('set role authenticated')
  const pending={...zeroCorrections,total:1,wrong_items:1}
- assert.deepEqual(await adminAdapter(),{status:'confirmed',report:totals,correctionSummary:pending})
- assert.deepEqual((await adminAdapter(event,ownMerch)).correctionSummary,pending)
+ const {status:caseStatus,...reviewable}=caseRecord
+ assert.equal(caseStatus,'awaiting-manual-review')
+ assert.deepEqual(await adminAdapter(),{status:'confirmed',report:totals,correctionSummary:pending,recentCorrections:[reviewable]})
+ assert.deepEqual((await adminAdapter(event,ownMerch)).recentCorrections,[reviewable])
+ assert.deepEqual((await adminAdapter(event,ownBar)).recentCorrections,[])
  assert.deepEqual((await adminAdapter(event,ownBar)).correctionSummary,zeroCorrections)
  await verify(adminAdapter(event,otherDesk),{code:'42501'})
  await verify(adminAdapter(otherEvent),{code:'42501'})
@@ -854,6 +857,27 @@ try{
  assert.deepEqual(await rollup('event'),totals)
  assert.equal(await single('select count(*)::int value from public.inventory_movements'),4)
  assert.equal(await single('select count(*)::int value from upt_private.own_register_correction_evidence'),1)
+ // Seed distinct older correction evidence in a single test transaction only.
+ await db.exec('begin')
+ try{
+  for(let n=1;n<=11;n++){
+   const receipt=uuid(200+n)
+   await q(`insert into upt_private.own_register_receipts
+    (id,event_id,workplace_id,work_session_id,operator_id,station,request_id,original_cents,cash_cents,issued_vouchers,redeemed_half_units,operation_lines)
+    select $2,event_id,workplace_id,work_session_id,operator_id,station,$2,original_cents,cash_cents,issued_vouchers,redeemed_half_units,operation_lines
+    from upt_private.own_register_receipts where id=$1`,[rounded.receiptId,receipt])
+   await q(`insert into upt_private.own_register_correction_evidence (receipt_id,request_id,requested_by,requested_at,reason)
+    values ($1,$1,$2,'2026-01-01'::timestamptz+($3::int*interval '1 minute'),'wrong_tender')`,[receipt,manager,n])
+  }
+  await db.exec('set local role authenticated')
+  const history=await adminAdapter(event,ownMerch)
+  assert.equal(history.correctionSummary.total,12)
+  assert.deepEqual(history.recentCorrections.map(row=>row.receiptId),[rounded.receiptId,...Array.from({length:9},(_,i)=>uuid(211-i))])
+  assert.deepEqual((await adminAdapter(event,ownBar)).recentCorrections,[])
+ }finally{await db.exec('rollback')}
+ assert.deepEqual(await history(),historyBefore)
+ assert.deepEqual(await bounds(),invBefore)
+ console.log('Cash correction review: exact event/workplace projection, 10 newest out of 12, no reporting actor or mutations.')
  if(process.env.UPT_DISPOSABLE_MIXED_REGISTER_XLSX==='1'){
   const {checkMixedRegisterXlsx}=await import('../tests/qa-mixed-register-xlsx.mjs')
   await checkMixedRegisterXlsx({db,event,manager,ownMerch,legacyItem:shirt,uuid,localActor})
