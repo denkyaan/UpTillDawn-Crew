@@ -35,8 +35,8 @@ try{
  grant select(version,name) on supabase_migrations.schema_migrations to upt_production_preflight;
  grant select(id,public,allowed_mime_types) on storage.buckets to upt_production_preflight;
  create function auth.uid() returns uuid language sql stable as $f$select nullif(current_setting('qa.uid',true),'')::uuid$f$;
- create function upt_private.is_app_owner(uuid) returns boolean language sql stable as $f$select false$f$;
- create table public.profiles (id uuid primary key,approved boolean,account_blocked boolean);
+ create table upt_private.app_owners(user_id uuid primary key);
+ create table public.profiles (id uuid primary key,approved boolean,account_blocked boolean,role text default 'staff');
  create function public.upt_can_manage_administration() returns boolean language sql stable as $f$select auth.uid() in ('${manager}','${assignedAdmin}')$f$;
  create function public.upt_is_admin() returns boolean language sql stable as $f$select auth.uid()='${manager}'$f$;
  create table public.events(id uuid primary key,status text,start_at timestamptz,end_at timestamptz);
@@ -55,7 +55,7 @@ try{
  grant usage on schema auth,upt_private to authenticated,anon,service_role;
  alter default privileges in schema upt_private grant select,insert,update,delete on tables to service_role;
  alter default privileges in schema upt_private grant execute on functions to service_role;
- insert into profiles values ('${staff}',true,false),('${another}',true,false),('${manager}',true,false),('${assignedAdmin}',true,false);
+ insert into profiles(id,approved,account_blocked) values ('${staff}',true,false),('${another}',true,false),('${manager}',true,false),('${assignedAdmin}',true,false);
  insert into events values ('${event}','live',now()-interval '1 hour',now()+interval '1 hour'),
  ('${otherEvent}','live',now()-interval '1 hour',now()+interval '1 hour'),
  ('${preEvent}','draft',now()+interval '1 day',now()+interval '2 days');
@@ -67,6 +67,8 @@ try{
  ('${merchShift}','${staff}','${event}','${ownMerch}','confirmed','accepted','event',now()-interval '1 hour',now()+interval '1 hour');
  insert into work_sessions values ('${session}','${staff}','${event}','${origShift}','active',now()-interval '10 minutes',null);
  `)
+ await db.exec(extract(await migration('20260924232314_uptilldawn_immutable_app_owner'),
+  /create or replace function upt_private\.is_app_owner[\s\S]+?revoke all on function upt_private\.is_app_owner\(uuid\) from public, anon, authenticated;/))
  await db.exec(await migration('20261118095730_deny_blocked_in_central_approval_guard'))
  await db.exec(extract(await migration('20260927091501_canonical_live_workplace_status'),
   /create or replace function upt_private\.current_session_workplace[\s\S]+?from public,anon,authenticated;/))
@@ -95,6 +97,10 @@ try{
  assert.equal(await measure(),false,'preflight detects accidentally exposed recovery helper')
  await db.exec('revoke execute on function upt_private.own_register_receipt_for_operator(text,uuid,uuid,uuid,uuid) from authenticated')
  assert.equal(await measure(),true)
+ await db.exec('grant execute on function upt_private.own_register_signed_staff() to authenticated')
+ assert.equal(await measure(),false,'preflight also detects a grant to the signed-account gate')
+ await db.exec('revoke execute on function upt_private.own_register_signed_staff() from authenticated')
+ assert.equal(await measure(),true)
  assert.equal(await single('select count(*)::int value from upt_private.own_register_receipts'),0)
  for(const role of ['authenticated','anon','service_role']){
   await db.exec('set role '+role)
@@ -117,6 +123,20 @@ try{
  // Enable only synthetic rows by trusted fixture owner, not through an app role.
  await db.exec('update upt_private.own_register_token_desks set enabled=true;update upt_private.paper_register_bars set enabled=true;update upt_private.own_register_merch_desks set enabled=true')
  assert.equal(await guard(),staff)
+ // An admin or responsible account must not settle just because an otherwise
+ // valid shift remains assigned (for example after a staff role change).
+ for(const role of ['admin','responsible_lead']){
+  await q('update public.profiles set role=$2 where id=$1',[staff,role])
+  await assert.rejects(guard(),{code:'42501'},'ordinary signed staff required even with an active session')
+ }
+ await q('update public.profiles set role=$2 where id=$1',[staff,'staff'])
+ assert.equal(await guard(),staff)
+ await q('insert into upt_private.app_owners(user_id) values ($1)',[staff])
+ await assert.rejects(guard(),{code:'42501'},'Maker preview cannot be treated as ordinary staff')
+ await q('delete from upt_private.app_owners where user_id=$1',[staff])
+ await q('update public.profiles set approved=false where id=$1',[staff])
+ await assert.rejects(guard(),{code:'42501'})
+ await q('update public.profiles set approved=true where id=$1',[staff])
  await assert.rejects(guard('tokens',otherDesk,otherEvent),{code:'42501'})
  await assert.rejects(guard('bar',ownBar),{code:'42501'})
  await q('insert into upt_private.paper_register_bars values ($1,$2,false)',[event,ownTokens])
@@ -294,6 +314,16 @@ try{
  assert.equal(await lookup('tokens',ownTokens,session,refused),null)
  assert.deepEqual(await closeUnbooked('tokens',ownTokens,refId,true),{status:'recorded',receipt:issued})
  assert.equal(await unbooked('tokens',ownTokens,refId),null,'a booked request can never be marked unbooked')
+ assert.equal(await single('select paper_issued value from upt_private.paper_register_events where event_id=$1',[event]),5)
+ await q('update public.profiles set role=$2 where id=$1',[staff,'admin'])
+ assert.equal(await discover(),null)
+ assert.equal(await lookup('tokens',ownTokens,session,refId),null,'role loss also blocks the private original receipt')
+ assert.equal(await unbooked('tokens',ownTokens,refused),null)
+ await verify(closeUnbooked('tokens',ownTokens,refId,true),{code:'42501'})
+ await verify(book('tokens',ownTokens,refId,1000,token,1),{code:'42501'})
+ await q('update public.profiles set role=$2 where id=$1',[staff,'staff'])
+ assert.deepEqual(await lookup('tokens',ownTokens,session,refId),issued,'restoring access reads the same immutable receipt')
+ assert.deepEqual(await unbooked('tokens',ownTokens,refused),closed)
  assert.equal(await single('select paper_issued value from upt_private.paper_register_events where event_id=$1',[event]),5)
  await localActor(another)
  assert.equal(await unbooked('tokens',ownTokens,refused),null)

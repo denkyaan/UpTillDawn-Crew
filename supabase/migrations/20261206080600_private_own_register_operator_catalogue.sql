@@ -57,7 +57,7 @@ as $register$
 declare actor uuid:=auth.uid(); sessions uuid[]; selected_session uuid; selected_event uuid;
  selected_workplace uuid; station_names text[]; selected_station text;
 begin
- if actor is null or public.upt_is_approved() is not true then return null;end if;
+ if actor is null or upt_private.own_register_signed_staff() is not true then return null;end if;
  select array_agg(d.id) into sessions from (
   select w.id from public.work_sessions w
   where w.user_id=actor and w.status='active' and w.ended_at is null limit 2

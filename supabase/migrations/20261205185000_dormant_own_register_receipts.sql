@@ -42,12 +42,22 @@ revoke all on table upt_private.own_register_receipts from public,anon,authentic
 -- administrator override. Acquiring the session lock serializes with both
 -- clock-out and upt_confirm_workplace_transition's FOR UPDATE; only then
 -- resolve the actual post and verify a valid destination shift.
+create function upt_private.own_register_signed_staff()
+returns boolean language sql stable security definer set search_path=pg_catalog
+as $register_staff$
+ select auth.uid() is not null
+   and upt_private.is_app_owner(auth.uid()) is false
+   and exists(select 1 from public.profiles p where p.id=auth.uid() and p.role='staff'
+      and p.approved is true and coalesce(p.account_blocked,false) is false);
+$register_staff$;
+revoke all on function upt_private.own_register_signed_staff() from public,anon,authenticated,service_role;
+
 create function upt_private.own_register_lock_operator(p_station text,p_event uuid,p_workplace uuid,p_session uuid)
 returns uuid language plpgsql volatile security definer set search_path=pg_catalog
 as $register$
 declare actor uuid:=auth.uid(); started timestamptz; observed timestamptz; register_mode text; current_shift uuid;
 begin
- if actor is null or public.upt_is_approved() is not true or p_event is null or p_workplace is null
+ if actor is null or upt_private.own_register_signed_staff() is not true or p_event is null or p_workplace is null
   or p_session is null or p_station is null or p_station not in ('tokens','bar','merch') then
   raise exception 'own_register_scope_unavailable' using errcode='42501';
  end if;
@@ -91,7 +101,7 @@ begin
  if not found then raise exception 'own_register_scope_unavailable' using errcode='42501';end if;
  -- Waiting for the shift row cannot revive an expired shift.
  observed:=clock_timestamp();
- if public.upt_is_approved() is not true or not exists(select 1 from public.shifts s join public.events e on e.id=s.event_id
+ if upt_private.own_register_signed_staff() is not true or not exists(select 1 from public.shifts s join public.events e on e.id=s.event_id
   where s.id=current_shift and e.id=p_event and s.user_id=actor and s.workplace_id=p_workplace and s.shift_kind='event'
    and s.status in ('scheduled','confirmed','active') and s.response_status is distinct from 'declined'
    and s.scheduled_start<=observed and s.scheduled_end>observed and e.end_at>observed) then
@@ -104,7 +114,7 @@ revoke all on function upt_private.own_register_lock_operator(text,uuid,uuid,uui
 
 -- Private receipt projection for the eventual read adapter. Uses only stored
 -- values for the envelope, never echoes browser input, and keeps recovery
--- available for the original approved operator after the original shift ends.
+-- available after the original shift ends while the original operator remains approved staff.
 create function upt_private.own_register_receipt_for_operator(p_station text,p_event uuid,p_workplace uuid,p_session uuid,p_request uuid)
 returns jsonb language sql stable security definer set search_path=pg_catalog
 as $receipt$
@@ -113,7 +123,7 @@ as $receipt$
   'originalCents',o.original_cents,'cashCents',o.cash_cents,'issuedVouchers',o.issued_vouchers,
   'redeemedHalfUnits',o.redeemed_half_units,'recordedAt',o.recorded_at)
  from upt_private.own_register_receipts o
- where auth.uid() is not null and public.upt_is_approved() is true and o.operator_id=auth.uid()
+ where upt_private.own_register_signed_staff() is true and o.operator_id=auth.uid()
   and o.station=p_station and o.event_id=p_event and o.workplace_id=p_workplace
   and o.work_session_id=p_session and o.request_id=p_request;
 $receipt$;

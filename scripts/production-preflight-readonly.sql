@@ -474,10 +474,13 @@ WITH release_migrations(version,name) AS (
                    ((SELECT object_oid FROM private_relations WHERE relation_name='own_register_receipts'))) AS required(oid)
       LEFT JOIN pg_class rel ON rel.oid=required.oid),false)
     AND coalesce((
-      SELECT count(p.oid)=2 AND bool_and(p.prosecdef AND p.proconfig @> ARRAY['search_path=pg_catalog']::text[]
+      SELECT count(p.oid)=3 AND bool_and(p.prosecdef AND p.proconfig @> ARRAY['search_path=pg_catalog']::text[]
+        AND (CASE WHEN p.proname='own_register_signed_staff' THEN p.provolatile='s' AND position('upt_private.is_app_owner' in p.prosrc)>0
+                  ELSE position('upt_private.own_register_signed_staff()' in p.prosrc)>0 END)
         AND NOT EXISTS (SELECT 1 FROM (VALUES ('anon'),('authenticated'),('service_role')) AS subject(role_name)
          WHERE has_function_privilege(subject.role_name,p.oid,'EXECUTE')))
       FROM (VALUES ((SELECT object_oid FROM private_functions WHERE signature='own_register_lock_operator(text,uuid,uuid,uuid)')),
+                   ((SELECT object_oid FROM private_functions WHERE signature='own_register_signed_staff()')),
                    ((SELECT object_oid FROM private_functions WHERE signature='own_register_receipt_for_operator(text,uuid,uuid,uuid,uuid)'))) AS required(oid)
       LEFT JOIN pg_proc p ON p.oid=required.oid),false)
   UNION ALL
@@ -562,6 +565,7 @@ WITH release_migrations(version,name) AS (
         AND position('upt_private.own_register_lock_operator' in p.prosrc)>0
         AND NOT EXISTS (SELECT 1 FROM (VALUES ('anon'),('authenticated'),('service_role')) AS subject(role_name)
           WHERE has_function_privilege(subject.role_name,p.oid,'EXECUTE'))
+        AND position('upt_private.own_register_signed_staff()' in p.prosrc)>0
       FROM pg_proc p WHERE p.oid=(SELECT object_oid FROM private_functions WHERE signature='own_register_current_operator_scope()')),false)
     AND to_regprocedure('public.upt_own_register_current_operator_scope()') IS NULL
     AND to_regprocedure('public.upt_own_register_operator_catalogue(text,uuid,uuid,uuid)') IS NULL

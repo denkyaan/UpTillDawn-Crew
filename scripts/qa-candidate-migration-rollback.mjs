@@ -57,7 +57,7 @@ export async function rehearseCandidateMigrationBatch({db,migration,preflight,ev
     create table public.portal_role_assignments(user_id uuid,portal text,role text,approved boolean,revoked_at timestamptz);
     create table public.promotion_discipline(user_id uuid,permanently_blocked boolean,blocked_until timestamptz);
     create function public.upt_is_admin(uuid) returns boolean language sql stable as $f$select $1='${manager}'$f$;
-    create or replace function upt_private.is_app_owner(uuid) returns boolean language sql stable as $f$select $1='${fixtureMaker}'$f$;
+    create or replace function upt_private.is_app_owner(p_uid uuid) returns boolean language sql stable as $f$select $1='${fixtureMaker}'$f$;
     create schema extensions;
     create function extensions.digest(t text,h text) returns bytea language sql immutable as $f$
      select case when h='sha256' then sha256(convert_to(t,'UTF8')) end$f$;

@@ -187,7 +187,7 @@ as $receipt$
   'tariffRevision',o.token_revision,'vouchersPerStrip',o.token_strip_size,
   'strips',o.issued_vouchers/o.token_strip_size,'looseVouchers',o.issued_vouchers%o.token_strip_size))
  from upt_private.own_register_receipts o
- where auth.uid() is not null and public.upt_is_approved() is true and o.operator_id=auth.uid()
+ where upt_private.own_register_signed_staff() is true and o.operator_id=auth.uid()
   and o.station=p_station and o.event_id=p_event and o.workplace_id=p_workplace
   and o.work_session_id=p_session and o.request_id=p_request;
 $receipt$;
@@ -200,7 +200,7 @@ as $register$
  select jsonb_build_object('status','closed-unbooked','station',r.station,'eventId',r.event_id,'workplaceId',r.workplace_id,
   'workSessionId',r.work_session_id,'requestId',r.request_id)
  from upt_private.own_register_request_outcomes r
- where auth.uid() is not null and public.upt_is_approved() is true and auth.uid()=r.operator_id
+ where upt_private.own_register_signed_staff() is true and auth.uid()=r.operator_id
   and r.station=p_station and r.event_id=p_event and r.workplace_id=p_workplace
   and r.work_session_id=p_session and r.request_id=p_request and r.outcome='closed-unbooked';
 $register$;
