@@ -1,5 +1,6 @@
 import type {CheckoutReference,CheckoutScope} from './register-checkout-intent.ts'
 import type {StaffRegisterBackend} from './staff-register-request.ts'
+import {staffRegisterReceiptResult, staffRegisterCloseResult} from './signed-staff-register-transport.ts'
 
 const operations={
  scope:'select upt_private.own_register_current_operator_scope() value',
@@ -17,7 +18,6 @@ type ExecuteSignedRegisterStatement=(
 )=>Promise<unknown>
 const scopeArgs=(scope:CheckoutScope)=>[scope.station,scope.eventId,scope.workplaceId,scope.workSessionId]
 const referenceArgs=(ref:CheckoutReference)=>[...scopeArgs(ref),ref.requestId]
-const record=(value:unknown):value is Record<string,unknown>=>!!value&&typeof value==='object'&&!Array.isArray(value)
 
 /** Only usable by a host that can run these private functions on a transaction
  * bound to the verified operator identity. Never call with owner/service-role
@@ -34,17 +34,11 @@ export function privateStaffRegisterBackend(execute:ExecuteSignedRegisterStateme
   },
   async receipt(ref){
    const value=await execute(operations.receipt,referenceArgs(ref))
-   if(!record(value)||!Object.hasOwn(value,'receipt')||!Object.hasOwn(value,'closure'))return {status:'unavailable'}
-   if(value.receipt===null&&value.closure===null)return {status:'absent'}
-   if(value.receipt!==null&&value.closure===null)return {status:'found',receipt:value.receipt}
-   if(value.receipt===null&&value.closure!==null)return {status:'closed-unbooked',closure:value.closure}
-   return {status:'unavailable'}
+   return staffRegisterReceiptResult(value)
   },
   async closeUnbooked(ref,tenderClear){
    const value=await execute(operations.close,[...referenceArgs(ref),tenderClear])
-   if(!record(value))return {status:'unavailable'}
-   if(value.status==='recorded')return {status:'found',receipt:value.receipt}
-   return value.status==='closed-unbooked'?{status:'closed-unbooked',closure:value}:{status:'unavailable'}
+   return staffRegisterCloseResult(value)
   },
  }
 }

@@ -569,6 +569,21 @@ WITH release_migrations(version,name) AS (
       FROM pg_proc p WHERE p.oid=(SELECT object_oid FROM private_functions WHERE signature='own_register_current_operator_scope()')),false)
     AND to_regprocedure('public.upt_own_register_current_operator_scope()') IS NULL
     AND to_regprocedure('public.upt_own_register_operator_catalogue(text,uuid,uuid,uuid)') IS NULL
+    AND coalesce((
+      SELECT c.relrowsecurity AND NOT EXISTS (
+        SELECT 1 FROM (VALUES ('anon'),('authenticated'),('service_role')) AS subject(role_name)
+        CROSS JOIN LATERAL aclexplode(coalesce(c.relacl,acldefault('r',c.relowner))) AS privilege
+        WHERE CASE WHEN privilege.grantee=0 THEN true
+                   ELSE pg_has_role(subject.role_name,privilege.grantee,'USAGE') END)
+      FROM pg_class c WHERE c.oid=(SELECT object_oid FROM private_relations WHERE relation_name='own_register_transport_release')),false)
+    AND coalesce((
+      SELECT p.prosecdef AND p.provolatile='v' AND p.proconfig @> ARRAY['search_path=pg_catalog']::text[]
+        AND position('upt_private.own_register_signed_staff()' in p.prosrc)>0
+        AND position('upt_private.own_register_transport_release' in p.prosrc)>0
+        AND NOT EXISTS (SELECT 1 FROM (VALUES ('anon'),('authenticated'),('service_role')) AS subject(role_name)
+          WHERE has_function_privilege(subject.role_name,p.oid,'EXECUTE'))
+      FROM pg_proc p WHERE p.oid=to_regprocedure(
+        'public.upt_own_register_staff_transport(text,text,uuid,uuid,uuid,uuid,integer,jsonb,integer,integer,boolean)')),false)
   UNION ALL
   SELECT 'main_tip_migration_in_history', false,
     EXISTS(SELECT 1 FROM installed_release_migrations

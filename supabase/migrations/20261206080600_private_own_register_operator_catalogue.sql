@@ -88,3 +88,65 @@ exception when insufficient_privilege then
 end
 $register$;
 revoke all on function upt_private.own_register_current_operator_scope() from public,anon,authenticated,service_role;
+
+-- Future signed PostgREST transport. Direct grants remain absent and a
+-- database-owned switch (no row by default) must separately permit dispatch.
+-- The application will use the caller's signed bearer, not a service secret.
+create table upt_private.own_register_transport_release(
+ singleton boolean primary key check(singleton),
+ enabled boolean not null default false
+);
+alter table upt_private.own_register_transport_release enable row level security;
+revoke all on table upt_private.own_register_transport_release from public,anon,authenticated,service_role;
+
+create function public.upt_own_register_staff_transport(
+ p_command text,p_station text default null,p_event uuid default null,
+ p_workplace uuid default null,p_session uuid default null,p_request uuid default null,
+ p_received integer default null,p_tiles jsonb default null,p_tariff integer default null,
+ p_half_pieces integer default null,p_tender_clear boolean default null)
+returns jsonb language plpgsql volatile security definer set search_path=pg_catalog
+as $register_transport$
+begin
+ if upt_private.own_register_signed_staff() is not true then
+  raise exception 'own_register_transport_unavailable' using errcode='42501';
+ end if;
+ perform 1 from upt_private.own_register_transport_release r where r.singleton and r.enabled for share;
+ if not found then raise exception 'own_register_transport_unavailable' using errcode='42501';end if;
+
+ if p_command='discover' and p_station is null and p_event is null and p_workplace is null
+  and p_session is null and p_request is null and p_received is null and p_tiles is null
+  and p_tariff is null and p_half_pieces is null and p_tender_clear is null then
+  return upt_private.own_register_current_operator_scope();
+ end if;
+
+ if p_station in ('tokens','bar','merch') and p_event is not null and p_workplace is not null
+  and p_session is not null then
+  if p_command='checkout' and p_request is not null and p_received is not null and p_tiles is not null
+   and pg_column_size(p_tiles)<=16000 and p_tender_clear is null and
+   (case p_station when 'tokens' then p_tariff is not null and p_half_pieces is null
+                   when 'bar' then p_tariff is null and p_half_pieces is not null
+                   else p_tariff is null and p_half_pieces is null end) then
+   return upt_private.settle_own_register_checkout(p_station,p_event,p_workplace,p_session,p_request,
+     p_received,p_tiles,p_tariff,p_half_pieces);
+  end if;
+  if p_received is null and p_tiles is null and p_tariff is null and p_half_pieces is null then
+   if p_command='catalogue' and p_request is null and p_tender_clear is null then
+    return upt_private.own_register_operator_catalogue(p_station,p_event,p_workplace,p_session);
+   end if;
+   if p_request is not null then
+    if p_command='receipt' and p_tender_clear is null then
+     return jsonb_build_object('receipt',
+      upt_private.own_register_receipt_for_operator(p_station,p_event,p_workplace,p_session,p_request),
+      'closure',upt_private.own_register_unbooked_for_operator(p_station,p_event,p_workplace,p_session,p_request));
+    end if;
+    if p_command='close' and p_tender_clear is true then
+     return upt_private.close_own_register_unbooked_request(p_station,p_event,p_workplace,p_session,p_request,true);
+    end if;
+   end if;
+  end if;
+ end if;
+ raise exception 'own_register_transport_invalid' using errcode='22023';
+end
+$register_transport$;
+revoke all on function public.upt_own_register_staff_transport(text,text,uuid,uuid,uuid,uuid,integer,jsonb,integer,integer,boolean)
+ from public,anon,authenticated,service_role;

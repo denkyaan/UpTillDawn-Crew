@@ -3,7 +3,7 @@ import {readFile} from 'node:fs/promises'
 import {pathToFileURL} from 'node:url'
 import {rehearseCandidateMigrationBatch} from './qa-candidate-migration-rollback.mjs'
 import {readOperatorCatalogue} from '../lib/venue/operator-register-catalogue.ts'
-import {privateStaffRegisterBackend} from '../lib/venue/private-staff-register-backend.ts'
+import {signedStaffRegisterTransport,STAFF_REGISTER_RPC} from '../lib/venue/signed-staff-register-transport.ts'
 
 const {PGlite}=await import(process.argv[2]?pathToFileURL(process.argv[2]).href:'@electric-sql/pglite')
 const db=new PGlite()
@@ -237,6 +237,29 @@ try{
  const discover=()=>single('select upt_private.own_register_current_operator_scope() value')
  const scopeFor=(station,workplaceId)=>({station,eventId:event,workplaceId,workSessionId:session})
  const catalogPreflight=()=>measurePreflight('own_register_operator_catalogue_is_private')
+ const transportSignature='public.upt_own_register_staff_transport(text,text,uuid,uuid,uuid,uuid,integer,jsonb,integer,integer,boolean)'
+ const transportKeys=['p_command','p_station','p_event','p_workplace','p_session','p_request','p_received','p_tiles','p_tariff','p_half_pieces','p_tender_clear']
+ const invokeTransport=(args)=>single('select public.upt_own_register_staff_transport($1,$2,$3,$4,$5,$6,$7,$8::jsonb,$9,$10,$11) value',
+   transportKeys.map(key=>key==='p_tiles'&&args[key]!=null?JSON.stringify(args[key]):args[key]??null))
+ const asSignedTransport=async(role,args)=>{
+  await db.exec('begin')
+  try{
+   await db.exec('set local role '+role)
+   const result=await invokeTransport(args)
+   await db.exec('commit')
+   return result
+  }catch(error){await db.exec('rollback');throw error}
+ }
+ // Mirror one PostgREST RPC operation per signed database transaction. A
+ // disposable test grant is separate from the migrations and live runtime.
+ let transportQueue=Promise.resolve()
+ const signedTransportBackend=signedStaffRegisterTransport((name,args)=>{
+  assert.equal(name,STAFF_REGISTER_RPC)
+  const pending=transportQueue.then(()=>asSignedTransport('authenticated',args))
+  transportQueue=pending.then(()=>{},()=>{})
+  return pending.then(data=>({data,error:null}),error=>({data:null,error:{code:error.code}}))
+ })
+
  assert.equal(await catalogPreflight(),false,'the source requires migration provenance')
  await q("insert into supabase_migrations.schema_migrations(version,name) values ('20261206080600','private_own_register_operator_catalogue')")
  assert.equal(await catalogPreflight(),true)
@@ -254,6 +277,42 @@ try{
   await verify(discover(),{code:'42501'})
   await db.exec('reset role')
  }
+ assert.equal(await single('select count(*)::int value from upt_private.own_register_transport_release'),0)
+ await localActor(staff)
+ for(const role of ['authenticated','anon','service_role']){
+  await verify(asSignedTransport(role,{p_command:'discover'}),{code:'42501',message:'permission denied for function upt_own_register_staff_transport'})
+ }
+ await db.exec('grant update on upt_private.own_register_transport_release to authenticated')
+ assert.equal(await catalogPreflight(),false,'release gate catches attempts to give app users the switch')
+ await db.exec('revoke update on upt_private.own_register_transport_release from authenticated')
+ await db.exec('grant execute on function '+transportSignature+' to authenticated')
+ assert.equal(await catalogPreflight(),false,'dispatcher permission is detected even with the switch still off')
+ await verify(asSignedTransport('authenticated',{p_command:'discover'}),{code:'42501',message:'own_register_transport_unavailable'})
+ await q('insert into upt_private.own_register_transport_release(singleton) values(true)')
+ await verify(asSignedTransport('authenticated',{p_command:'discover'}),{code:'42501',message:'own_register_transport_unavailable'})
+ await q('update upt_private.own_register_transport_release set enabled=true')
+ for(const role of ['anon','service_role']){
+  await verify(asSignedTransport(role,{p_command:'discover'}),{code:'42501',message:'permission denied for function upt_own_register_staff_transport'})
+ }
+ await localActor(null)
+ await verify(asSignedTransport('authenticated',{p_command:'discover'}),{code:'42501',message:'own_register_transport_unavailable'})
+ await localActor(staff)
+ await q("update public.profiles set role='admin' where id=$1",[staff])
+ await verify(asSignedTransport('authenticated',{p_command:'discover'}),{code:'42501',message:'own_register_transport_unavailable'})
+ await q("update public.profiles set role='staff' where id=$1",[staff])
+ const liveScope={p_station:'tokens',p_event:event,p_workplace:ownTokens,p_session:session}
+ assert.deepEqual(await signedTransportBackend.discover(),scopeFor('tokens',ownTokens))
+ await verify(asSignedTransport('authenticated',{p_command:'discover',...liveScope}),
+  {code:'22023',message:'own_register_transport_invalid'})
+ await verify(asSignedTransport('authenticated',{p_command:'close',...liveScope,p_request:uuid(97)}),
+  {code:'22023',message:'own_register_transport_invalid'})
+ await verify(asSignedTransport('authenticated',{p_command:'checkout',...liveScope,p_request:uuid(98),p_received:1000,p_tiles:[{amountCents:1000,quantity:1}]}),
+  {code:'22023',message:'own_register_transport_invalid'})
+ await verify(asSignedTransport('authenticated',{p_command:'catalogue',...liveScope,p_workplace:otherDesk}),
+  {code:'42501',message:'own_register_scope_unavailable'})
+ await q('update upt_private.own_register_transport_release set enabled=false')
+ await verify(asSignedTransport('authenticated',{p_command:'discover'}),{code:'42501',message:'own_register_transport_unavailable'})
+ await q('update upt_private.own_register_transport_release set enabled=true')
  await verify(catalogue('bar',ownBar),{code:'42501'})
  await verify(catalogue('tokens',ownTokens,event,uuid(100)),{code:'42501'})
  await verify(catalogue('tokens',otherDesk,otherEvent),{code:'42501'})
@@ -302,6 +361,10 @@ try{
  await verify(book('tokens',ownTokens,refId,1000,[{amountCents:1000,quantity:1}],1),{code:'22023',message:'own_register_conflicting_request'})
  assert.equal(await single('select paper_issued value from upt_private.paper_register_events where event_id=$1',[event]),5)
  const refused=uuid(72)
+ // Query also through the future signed app interface; these read the
+ // same immutable outcome without permitting a fresh write.
+ assert.deepEqual(await signedTransportBackend.receipt({...scopeFor('tokens',ownTokens),requestId:refId}),
+  {status:'found',receipt:issued})
  const closed={status:'closed-unbooked',...scopeFor('tokens',ownTokens),requestId:refused}
  assert.equal(await unbooked('tokens',ownTokens,refused),null,'missing receipt alone is not proof')
  await verify(closeUnbooked('tokens',ownTokens,refused,null),{code:'22023',message:'own_register_reconciliation_required'})
@@ -335,7 +398,7 @@ try{
  }
  if(process.env.UPT_DISPOSABLE_STAFF_TOKEN_BROWSER==='1'){
   const {exerciseStaffRegisterBrowser}=await import('../tests/staff-bar-sql-browser.mjs')
-  await exerciseStaffRegisterBrowser({actorId:staff,privateBackend:privateStaffRegisterBackend(single),scope:{station:'tokens',eventId:event,workplaceId:ownTokens,workSessionId:session},
+  await exerciseStaffRegisterBrowser({actorId:staff,privateBackend:signedTransportBackend,scope:{station:'tokens',eventId:event,workplaceId:ownTokens,workSessionId:session},
    book:intent=>book('tokens',ownTokens,intent.requestId,intent.receivedCents,intent.tiles,intent.tariffRevision),
    lookup:(workSession,request)=>lookup('tokens',ownTokens,workSession,request),
    closeUnbooked:true,
@@ -386,7 +449,7 @@ try{
  assert.equal(await single('select count(*)::int value from public.inventory_movements'),0)
  if(process.env.UPT_DISPOSABLE_STAFF_BAR_BROWSER==='1'){
   const {exerciseStaffRegisterBrowser}=await import('../tests/staff-bar-sql-browser.mjs')
-  await exerciseStaffRegisterBrowser({actorId:staff,privateBackend:privateStaffRegisterBackend(single),scope:{station:'bar',eventId:event,workplaceId:ownBar,workSessionId:session},
+  await exerciseStaffRegisterBrowser({actorId:staff,privateBackend:signedTransportBackend,scope:{station:'bar',eventId:event,workplaceId:ownBar,workSessionId:session},
    book:intent=>book('bar',ownBar,intent.requestId,intent.receivedHalfUnits,intent.tiles,null,intent.receivedHalfPieces),
    lookup:(workSession,request)=>lookup('bar',ownBar,workSession,request),
    resetCase:async receipt=>{
@@ -432,7 +495,7 @@ try{
   ]})
  if(process.env.UPT_DISPOSABLE_STAFF_MERCH_BROWSER==='1'){
   const {exerciseStaffRegisterBrowser}=await import('../tests/staff-bar-sql-browser.mjs')
-  await exerciseStaffRegisterBrowser({actorId:staff,privateBackend:privateStaffRegisterBackend(single),scope:{station:'merch',eventId:event,workplaceId:ownMerch,workSessionId:session},
+  await exerciseStaffRegisterBrowser({actorId:staff,privateBackend:signedTransportBackend,scope:{station:'merch',eventId:event,workplaceId:ownMerch,workSessionId:session},
    book:intent=>book('merch',ownMerch,intent.requestId,intent.receivedCents,intent.tiles),
    lookup:(workSession,request)=>lookup('merch',ownMerch,workSession,request),
    resetCase:async receipt=>{
@@ -636,6 +699,9 @@ try{
  console.log('Private dormant register reporting: exact event/workplace/current shift, booked cash separate from vouchers, read-only snapshot, no new grants.')
  assert.deepEqual(await lookup('merch',ownMerch,session,uuid(52)),rounded)
  await verify(book('merch',ownMerch,uuid(52),1240,[{tileId:shirtTile,quantity:1}]),{code:'42501'})
+ await db.exec('revoke execute on function '+transportSignature+' from authenticated')
+ await q('delete from upt_private.own_register_transport_release')
+ assert.equal(await catalogPreflight(),true,'default permissions restored after signed transport fixture')
  // Run the entire exact release SQL (not a fabricated psql response) with
  // only its documented metadata column rights, no private schema access.
  const expectedChecks=[...preflight.matchAll(/^\s*SELECT '([a-z0-9_]+)', true,/gmi)].map(m=>m[1]).sort()
@@ -650,7 +716,7 @@ try{
   for(const name of [
    'own_register_receipt_foundation_is_private','own_register_settlement_remains_private',
    'own_register_report_remains_private','own_register_admin_report_is_signed_read_only',
-   'own_register_correction_evidence_is_private',
+   'own_register_correction_evidence_is_private','own_register_operator_catalogue_is_private',
   ])assert.deepEqual(fullResult.find(row=>row.name===name),{name,required:true,passed:true,verdict:'PASS'})
   assert.ok(fullResult.some(row=>row.required&&row.passed===false&&row.verdict==='BLOCK RELEASE'),
    'required schema objects outside the fixture are missing and must fail closed')
