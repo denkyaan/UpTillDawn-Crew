@@ -139,3 +139,25 @@ test('the private adapter sends only fixed parameterized statements and reads bo
  outcome={closure:null}
  assert.deepEqual(await backend.receipt(ref),{status:'unavailable'})
 })
+
+test('shift totals return only the active signed scope with no stale or inconsistent values',async()=>{
+ const totals={receiptCount:1,originalCashSalesCents:1000,bookedCashCents:1000,issuedHalfUnits:10,redeemedHalfUnits:0}
+ const member=fixture({override:{shiftSummary:async requested=>{
+  assert.deepEqual(requested,scope)
+  return {...scope,totals,rawDiagnostic:'not for browser'}
+ }}})
+ const shiftRequest=request('/shift-summary'+query(scope))
+ const ok=await member.handler(shiftRequest)
+ assert.equal(ok.status,200)
+ assert.equal(ok.headers.get('cache-control'),'private, no-store')
+ assert.deepEqual(await ok.json(),{...scope,totals})
+ assert.equal((await fixture({signed:false}).handler(shiftRequest)).status,401)
+ assert.equal((await member.handler(request('/shift-summary'+query({...scope,actorId:id(9)})))).status,400)
+ for(const bad of [{...scope,workSessionId:id(9),totals},{...scope,totals:{...totals,receiptCount:0}},
+  {...scope,totals:{...totals,issuedHalfUnits:9}},{...scope,totals:{...totals,redeemedHalfUnits:1}},null]){
+  assert.equal((await fixture({override:{shiftSummary:async()=>bad}}).handler(shiftRequest)).status,503)
+ }
+ const forbiddenCash={...scope,station:'bar',totals:{...totals,issuedHalfUnits:0}}
+ assert.equal((await fixture({override:{shiftSummary:async()=>forbiddenCash}})
+  .handler(request('/shift-summary'+query({...scope,station:'bar'})))).status,503)
+})

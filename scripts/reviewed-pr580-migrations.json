@@ -22,6 +22,6 @@
     "20261205195500_private_own_register_report.sql": "a013d2ea6c3b0a9922105f65ad003df2f0c509376be513340e24c8fb0f895679",
     "20261205232000_admin_own_register_report_read.sql": "9aa1404728fccd1dcb2718ba476ef12c51dd3d9bb03a07f07b55788f9b9e9d21",
     "20261206000600_private_own_register_correction_evidence.sql": "7bbe06b3389d6f4501f3592acdc46845f3fceb27db5a5bee2bbd694fe2803442",
-    "20261206080600_private_own_register_operator_catalogue.sql": "ca4f5b533781b1e3435cdd38bdaeb14bcf05ddcd0193806d20889c7b6499824b"
+    "20261206080600_private_own_register_operator_catalogue.sql": "9fc7b6b07d2a096781fc54639c0edb7d7adf21bf032da13feafc8f690afdf31b"
   }
 }

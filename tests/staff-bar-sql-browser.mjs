@@ -99,7 +99,7 @@ export async function exerciseStaffRegisterBrowser({actorId,scope,privateBackend
   res.end(JSON.stringify(supabaseFixture(u,req.headers.accept)))
  }):null
  let calls=[],lastIntent=null,badReceiptReads=0,failDiscovery=false,skipBooking=false
- let discoveryOverride=undefined
+ let discoveryOverride=undefined,failSummary=false
  let boundary
  const sameDesk=ref=>['station','eventId','workplaceId'].every(k=>ref[k]===scope[k])
  const exactScope=ref=>sameDesk(ref)&&ref.workSessionId===scope.workSessionId
@@ -114,6 +114,11 @@ export async function exerciseStaffRegisterBrowser({actorId,scope,privateBackend
    calls.push('catalogue')
    return privateBackend.catalogue(ref)
   },
+  ...(ordinary?{async shiftSummary(ref){
+   assert.ok(exactScope(ref))
+   if(failSummary){failSummary=false;throw Error('Summary fixture unavailable')}
+   return privateBackend.shiftSummary(ref)
+  }}:{}),
   async checkout(intent){
    assert.ok(exactScope(intent))
    lastIntent=intent
@@ -261,6 +266,21 @@ export async function exerciseStaffRegisterBrowser({actorId,scope,privateBackend
     const open=location=>page.goto(location,{waitUntil:'domcontentloaded'})
     const activate=target=>mobile?target.tap():target.click()
     const before=await inspect()
+    const previousTotals=ordinary?(await privateBackend.shiftSummary(scope)).totals:null
+    const language={nl:'nl-BE',fr:'fr-BE',en:'en-GB',de:'de-DE'}[locale]
+    const formattedCash=cents=>new Intl.NumberFormat(language,{style:'currency',currency:'EUR'}).format(cents/100)
+    const formattedVouchers=halves=>new Intl.NumberFormat(language).format(halves/2)
+    async function verifyShiftTotal(receipt){
+     const verified=page.locator('[data-staff-shift-total="verified"]')
+     const expectedCash=formattedCash(previousTotals.bookedCashCents+(receipt?.cashCents??0))
+     await verified.locator('[data-staff-shift-cash]').filter({hasText:expectedCash}).waitFor()
+     assert.equal(await verified.locator('[data-staff-shift-cash]').textContent(),expectedCash)
+     if(merch)assert.equal(await verified.locator('[data-staff-shift-before]').textContent(),
+      formattedCash(previousTotals.originalCashSalesCents+(receipt?.originalCents??0)))
+     else assert.equal(await verified.locator('[data-staff-shift-vouchers]').textContent(),
+      formattedVouchers(tokens?previousTotals.issuedHalfUnits+(receipt?.issuedVouchers??0)*2:
+       previousTotals.redeemedHalfUnits+(receipt?.redeemedHalfUnits??0)))
+    }
     if(appRoot){
      console.log('Staff app signed workplace route:',locale,mobile?'mobile':'desktop')
      await open(pageUrl.replace('&workplace='+scope.workplaceId,'&workplace=ff000000-0000-4000-8000-000000000001'))
@@ -306,7 +326,14 @@ export async function exerciseStaffRegisterBrowser({actorId,scope,privateBackend
     if(ordinary){
      await register().waitFor()
      assert.equal(await button(checkout).count(),0,'register actions stay closed until the tab is opened')
+     failSummary=locale==='nl'&&!mobile
      await activate(button(ordinaryName))
+     if(locale==='nl'&&!mobile){
+      await page.locator('[data-staff-shift-total="unavailable"]').waitFor()
+      assert.equal(await page.locator('[data-staff-shift-cash]').count(),0)
+      await activate(button('Shifttotaal opnieuw laden'))
+     }
+     await verifyShiftTotal()
     }else{
      await page.locator('[data-staff-register-entry="unavailable"]').waitFor().catch(async error=>{
       if(nextSupabase)console.error('Next fixture state:',(await page.locator('body').innerText()).slice(0,1700),nextReads.slice(readsBefore),calls,
@@ -364,6 +391,7 @@ export async function exerciseStaffRegisterBrowser({actorId,scope,privateBackend
      {receipts:before.receipts+1,movements:before.movements+1,stock:before.stock-1}
     assert.deepEqual(await inspect(),after)
     const committed=await lookup(scope.workSessionId,lastIntent.requestId)
+    if(ordinary)await verifyShiftTotal(committed)
     await page.close()
     page=await createPage()
     await open(pageUrl)
@@ -395,6 +423,7 @@ export async function exerciseStaffRegisterBrowser({actorId,scope,privateBackend
      assert.match(await output.textContent(),/^2 /)
      assert.equal((await page.locator('[data-staff-bar-half-pieces]').textContent()).trim(),'2')
     }
+    if(ordinary)await verifyShiftTotal(committed)
     assert.deepEqual(calls,[...firstReads,'catalogue','checkout',...reopenReads,'receipt','receipt'],'reopen reads the committed receipt without a sale')
     if(tokens||merch){
      badReceiptReads=1

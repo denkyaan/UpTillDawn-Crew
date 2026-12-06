@@ -1,0 +1,19 @@
+import type {CheckoutScope} from './register-checkout-intent.ts'
+
+type RegisterTotals={receiptCount:number;originalCashSalesCents:number;bookedCashCents:number;issuedHalfUnits:number;redeemedHalfUnits:number}
+export type StaffRegisterShift=CheckoutScope&{totals:RegisterTotals}
+const record=(x:unknown):x is Record<string,unknown>=>x!==null&&typeof x==='object'&&!Array.isArray(x)
+const amount=(x:unknown):x is number=>typeof x==='number'&&Number.isSafeInteger(x)&&x>=0
+
+/** Only the current actor's signed station totals; never use a previous scope or event-level amount. */
+export function readStaffRegisterShift(scope:CheckoutScope,input:unknown):StaffRegisterShift|null{
+ if(!record(input)||input.station!==scope.station||input.eventId!==scope.eventId||
+  input.workplaceId!==scope.workplaceId||input.workSessionId!==scope.workSessionId||!record(input.totals))return null
+ const {receiptCount,originalCashSalesCents,bookedCashCents,issuedHalfUnits,redeemedHalfUnits}=input.totals
+ if(!amount(receiptCount)||!amount(originalCashSalesCents)||!amount(bookedCashCents)||!amount(issuedHalfUnits)||!amount(redeemedHalfUnits)||
+  (scope.station==='bar'&&(originalCashSalesCents!==0||bookedCashCents!==0||issuedHalfUnits!==0))||
+  (scope.station==='tokens'&&(redeemedHalfUnits!==0||issuedHalfUnits%2!==0))||
+  (scope.station==='merch'&&(issuedHalfUnits!==0||redeemedHalfUnits!==0))||
+  (receiptCount===0&&[originalCashSalesCents,bookedCashCents,issuedHalfUnits,redeemedHalfUnits].some(Boolean)))return null
+ return {...scope,totals:{receiptCount,originalCashSalesCents,bookedCashCents,issuedHalfUnits,redeemedHalfUnits}}
+}

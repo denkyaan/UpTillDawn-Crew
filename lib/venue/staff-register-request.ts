@@ -1,3 +1,4 @@
+import {readStaffRegisterShift} from './staff-register-shift.ts'
 import {readStrictJson} from '../strict-json-body.ts'
 import {readOperatorCatalogue} from './operator-register-catalogue.ts'
 import {prepareRegisterCheckout,validRegisterReceipt, type CheckoutIntent, type CheckoutReference, type CheckoutScope} from './register-checkout-intent.ts'
@@ -8,6 +9,7 @@ import {prepareRegisterCheckout,validRegisterReceipt, type CheckoutIntent, type 
 export type StaffRegisterBackend={
  discover:()=>Promise<unknown>
  catalogue:(scope:CheckoutScope)=>Promise<unknown>
+ shiftSummary?:(scope:CheckoutScope)=>Promise<unknown>
  checkout:(intent:CheckoutIntent)=>Promise<unknown>
  receipt:(ref:CheckoutReference)=>Promise<unknown>
  closeUnbooked?:(ref:CheckoutReference,tenderClear:true)=>Promise<unknown>
@@ -24,7 +26,7 @@ const orderKeys={
 const receiptKeys=[...referenceKeys,'receiptId','lines','recordedAt','originalCents','cashCents','issuedVouchers',
  'redeemedHalfUnits','receivedHalfPieces','tariffRevision','vouchersPerStrip','strips','looseVouchers']
 const commands={
- 'active-register':'GET',catalogue:'GET',receipt:'GET',checkout:'POST','close-unbooked':'POST',
+ 'active-register':'GET','shift-summary':'GET',catalogue:'GET',receipt:'GET',checkout:'POST','close-unbooked':'POST',
 } as const
 const uuid=(value:unknown):value is string=>typeof value==='string'&&/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(value)
 const record=(value:unknown):value is Record<string,unknown>=>!!value&&typeof value==='object'&&!Array.isArray(value)
@@ -92,6 +94,13 @@ export function staffRegisterRequest({origin,prefix,authorize}:{origin:string;pr
     if(result===null)return json(null)
     const scope=readScope(result)
     return scope&&record(result)&&exact(result,scopeKeys)?json(scope):failure(503)
+   }
+   if(operation==='shift-summary'){
+    const scope=readScope(readQuery(url.searchParams,scopeKeys))
+    if(!scope)return failure(400)
+    if(!db.shiftSummary)return failure(404)
+    const totals=readStaffRegisterShift(scope,await db.shiftSummary(scope))
+    return totals?json(totals):failure(503)
    }
    if(operation==='catalogue'){
     const scope=readScope(readQuery(url.searchParams,scopeKeys))

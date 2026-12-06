@@ -1,0 +1,84 @@
+'use client'
+
+import {useEffect,useRef,useState} from 'react'
+import {StaffBarCheckout} from './staff-bar-checkout'
+import {StaffMerchCheckout} from './staff-merch-checkout'
+import {StaffTokenCheckout} from './staff-token-checkout'
+import {readStaffRegisterShift,type StaffRegisterShift} from '../../lib/venue/staff-register-shift'
+import type {CheckoutScope,RegisterCheckoutTransport} from '../../lib/venue/register-checkout-intent'
+
+const copy={
+ nl:['Totaal huidige kassashift','Wordt gecontroleerd…','Shifttotaal niet beschikbaar.','Shifttotaal opnieuw laden','Geboekte cash','Vóór afronding','Uitgegeven bonnen','Aangenomen bonnen','Op basis van kassabonnen, niet van een fysieke telling.'],
+ fr:['Total de la caisse pour le service en cours','Vérification…','Total du service indisponible.','Recharger le total du service','Espèces enregistrées','Avant arrondi','Bons émis','Bons encaissés','Selon les reçus de caisse, sans comptage physique.'],
+ en:['Current register shift total','Checking…','Shift total unavailable.','Reload shift total','Recorded cash','Before rounding','Vouchers issued','Vouchers accepted','Based on register receipts, not on a physical count.'],
+ de:['Summe der aktuellen Kassenschicht','Wird geprüft…','Schichtsumme nicht verfügbar.','Schichtsumme neu laden','Gebuchtes Bargeld','Vor Rundung','Ausgegebene Bons','Angenommene Bons','Aus Kassenbelegen, ohne physische Zählung.'],
+} as const
+const locales={nl:'nl-BE',fr:'fr-BE',en:'en-GB',de:'de-DE'} as const
+type ReadShift=(scope:CheckoutScope,signal:AbortSignal)=>Promise<unknown>
+
+type StationProps={actorId:string;scope:CheckoutScope;locale:keyof typeof copy;
+ loadCatalogue:ReadShift;transport:RegisterCheckoutTransport}
+export function StaffRegisterStation({actorId,scope,locale,loadCatalogue,transport}:StationProps){
+ const common={actorId,locale,loadCatalogue,transport}
+ if(scope.station==='bar')return <StaffBarCheckout {...common} scope={{...scope,station:scope.station}}/>
+ if(scope.station==='tokens')return <StaffTokenCheckout {...common} scope={{...scope,station:scope.station}}/>
+ return <StaffMerchCheckout {...common} scope={{...scope,station:scope.station}}/>
+}
+export function StaffRegisterShiftPanel({actorId,scope,locale,loadCatalogue,load,transport}:StationProps&{load:ReadShift}){
+ const [report,setReport]=useState<StaffRegisterShift|'loading'|null>('loading')
+ const active=useRef<AbortController|null>(null)
+ const mounted=useRef(false)
+ const [title,checking,unavailable,recheck,cash,before,issued,accepted,note]=copy[locale]
+ const euro=(n:number)=>new Intl.NumberFormat(locales[locale],{style:'currency',currency:'EUR'}).format(n/100)
+ const vouchers=(n:number)=>new Intl.NumberFormat(locales[locale]).format(n/2)
+ async function refresh(){
+  if(!mounted.current)return
+  active.current?.abort()
+  const controller=new AbortController()
+  active.current=controller
+  setReport('loading')
+  let timer:ReturnType<typeof setTimeout>|undefined
+  try{
+   const raw=await Promise.race([load(scope,controller.signal),new Promise<null>(r=>{timer=setTimeout(()=>r(null),8000)})])
+   if(!controller.signal.aborted)setReport(readStaffRegisterShift(scope,raw))
+  }catch{if(!controller.signal.aborted)setReport(null)}
+  finally{clearTimeout(timer);controller.abort()}
+ }
+ useEffect(()=>{
+  mounted.current=true
+  let live=true
+  queueMicrotask(()=>{if(live)void refresh()})
+  return ()=>{live=false;mounted.current=false;active.current?.abort()}
+ // Parent keys this panel on the verified station and work-session ID.
+ // eslint-disable-next-line react-hooks/exhaustive-deps
+ },[])
+ const operation:RegisterCheckoutTransport={
+  ...transport,
+  async checkout(...args){
+   // Refresh independently; never replay a checkout on a failed or lost response.
+   try{return await transport.checkout(...args)}finally{void refresh()}
+  },
+  async receipt(...args){
+   const value=await transport.receipt(...args)
+   if(value&&typeof value==='object'&&'status' in value&&value.status==='found')void refresh()
+   return value
+  },
+ }
+ return <>
+  <section className="space-y-2 rounded-xl border p-3" aria-label={title} aria-busy={report==='loading'} data-no-translate
+   data-staff-shift-total={report==='loading'?'loading':report?'verified':'unavailable'}>
+   <h3 className="font-bold">{title}</h3>
+   {report==='loading'?<p role="status">{checking}</p>:report===null?<><p role="status">{unavailable}</p>
+    <button className="rounded border px-3 py-1" type="button" onClick={()=>void refresh()}>{recheck}</button></>:<>
+    <dl className="grid grid-cols-2 gap-2">
+     <div><dt>{cash}</dt><dd data-staff-shift-cash>{euro(report.totals.bookedCashCents)}</dd></div>
+     {scope.station==='merch'&&<div><dt>{before}</dt><dd data-staff-shift-before>{euro(report.totals.originalCashSalesCents)}</dd></div>}
+     {scope.station==='tokens'&&<div><dt>{issued}</dt><dd data-staff-shift-vouchers>{vouchers(report.totals.issuedHalfUnits)}</dd></div>}
+     {scope.station==='bar'&&<div><dt>{accepted}</dt><dd data-staff-shift-vouchers>{vouchers(report.totals.redeemedHalfUnits)}</dd></div>}
+    </dl>
+    <p className="text-sm text-muted-foreground">{note}</p>
+   </>}
+  </section>
+  <StaffRegisterStation actorId={actorId} scope={scope} locale={locale} loadCatalogue={loadCatalogue} transport={operation}/>
+ </>
+}

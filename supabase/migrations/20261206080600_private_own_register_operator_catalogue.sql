@@ -133,6 +133,15 @@ begin
    if p_command='catalogue' and p_request is null and p_tender_clear is null then
     return upt_private.own_register_operator_catalogue(p_station,p_event,p_workplace,p_session);
    end if;
+   if p_command='shift-summary' and p_request is null and p_tender_clear is null then
+    -- Authorize this exact active station with the same locks as settlement.
+    -- A desk may have had a different station in the same shift: return
+    -- only the currently verified station's receipts, not an event total.
+    perform upt_private.own_register_lock_operator(p_station,p_event,p_workplace,p_session);
+    return jsonb_build_object('station',p_station,'eventId',p_event,'workplaceId',p_workplace,
+     'workSessionId',p_session,'totals',
+     upt_private.own_register_report('shift',p_event,p_workplace,p_session)->'stations'->p_station);
+   end if;
    if p_request is not null then
     if p_command='receipt' and p_tender_clear is null then
      return jsonb_build_object('receipt',

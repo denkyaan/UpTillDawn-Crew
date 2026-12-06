@@ -1,9 +1,7 @@
 'use client'
 
 import {useEffect,useRef,useState} from 'react'
-import {StaffBarCheckout} from './staff-bar-checkout'
-import {StaffMerchCheckout} from './staff-merch-checkout'
-import {StaffTokenCheckout} from './staff-token-checkout'
+import {StaffRegisterShiftPanel,StaffRegisterStation} from './staff-register-shift'
 import {readCurrentOperatorRegister} from '../../lib/venue/current-operator-register'
 import type {CheckoutScope,RegisterCheckoutTransport} from '../../lib/venue/register-checkout-intent'
 
@@ -15,7 +13,7 @@ const copy={
 } as const
 type Props={actorId:string;workplaceId:string;eventId:string;locale:keyof typeof copy;
  discover:(signal:AbortSignal)=>Promise<unknown>;loadCatalogue:(scope:CheckoutScope,signal:AbortSignal)=>Promise<unknown>;
- transport:RegisterCheckoutTransport}
+ transport:RegisterCheckoutTransport;loadShift?:(scope:CheckoutScope,signal:AbortSignal)=>Promise<unknown>}
 
 /** A signed host supplies a read-only, no-arguments discovery operation. No
  * request is allowed to nominate an operator, alternate card or station. */
@@ -23,7 +21,7 @@ export function StaffWorkplaceRegister(props:Props){
  return <RegisterEntry key={[props.actorId,props.eventId,props.workplaceId].join(':')} {...props}/>
 }
 
-function RegisterEntry({actorId,workplaceId,eventId,locale,discover,loadCatalogue,transport}:Props){
+function RegisterEntry({actorId,workplaceId,eventId,locale,discover,loadCatalogue,transport,loadShift}:Props){
  const [entry,setEntry]=useState<ReturnType<typeof readCurrentOperatorRegister>|{status:'checking'}>({status:'checking'})
  const active=useRef<AbortController|null>(null)
  const [title,checking,inactive,different,unavailable,recheck]=copy[locale]
@@ -49,11 +47,9 @@ function RegisterEntry({actorId,workplaceId,eventId,locale,discover,loadCatalogu
  },[])
  if(entry.status==='ready'){
   const {scope}=entry
-  const context={...scope}
-  const common={actorId,locale,loadCatalogue,transport}
-  if(scope.station==='bar')return <StaffBarCheckout {...common} scope={{...context,station:scope.station}}/>
-  if(scope.station==='tokens')return <StaffTokenCheckout {...common} scope={{...context,station:scope.station}}/>
-  return <StaffMerchCheckout {...common} scope={{...context,station:scope.station}}/>
+  const props={actorId,scope,locale,loadCatalogue,transport}
+  return loadShift?<StaffRegisterShiftPanel key={scope.station+':'+scope.workSessionId}
+   {...props} load={loadShift}/>:<StaffRegisterStation {...props}/>
  }
  return <section aria-label={title} aria-busy={entry.status==='checking'}>
   {entry.status==='checking'?<p role="status">{checking}</p>:<>

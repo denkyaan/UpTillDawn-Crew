@@ -26,6 +26,7 @@ async function request(path:string,signal:AbortSignal,body?:unknown){
  return response.json()
 }
 const discover=(signal:AbortSignal)=>request('active-register',signal)
+const shiftSummary=(scope:CheckoutScope,signal:AbortSignal)=>request('shift-summary?'+new URLSearchParams(scope),signal)
 const catalogue=(scope:CheckoutScope,signal:AbortSignal)=>request('catalogue?'+new URLSearchParams(scope),signal)
 const transport:RegisterCheckoutTransport={
  checkout:(intent,signal)=>request('checkout',signal,intent),
@@ -97,6 +98,6 @@ function Entry({actorId,cards,locale}:Props){
   <button type="button" aria-expanded={opened} onClick={()=>setOpened(value=>!value)}
    className="rounded-md border px-3 py-2 font-semibold">{names[locale][scope.station]}</button>
   {opened&&<StaffWorkplaceRegister actorId={actorId} eventId={scope.eventId} workplaceId={scope.workplaceId}
-   locale={locale} discover={verifyOpening} loadCatalogue={catalogue} transport={transport}/>}
+   locale={locale} discover={verifyOpening} loadCatalogue={catalogue} loadShift={shiftSummary} transport={transport}/>}
  </section>}</div>
 }

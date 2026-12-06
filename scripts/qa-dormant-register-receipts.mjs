@@ -324,6 +324,11 @@ try{
    assert.ok(readOperatorCatalogue(scope,await scoped.json()))
    const denied=await call('catalogue?'+new URLSearchParams({...scope,workplaceId:otherDesk}))
    assert.equal(denied.status,503)
+   const zero=await call('shift-summary?'+new URLSearchParams(scope))
+   assert.equal(zero.status,200)
+   const baseline=(await zero.json()).totals
+   const otherStation=station==='bar'?'merch':'bar'
+   assert.equal((await call('shift-summary?'+new URLSearchParams({...scope,station:otherStation}))).status,503)
    const lost=await call('checkout',{body:{...ref,...body}})
    assert.equal(lost.status,503)
    assert.deepEqual(await lost.json(),{status:'unavailable'})
@@ -332,6 +337,16 @@ try{
    assert.equal(recovered.status,200)
    assert.deepEqual(await recovered.json(),{status:'found',receipt:original})
    assert.equal(checkoutCalls,1)
+   const after=await call('shift-summary?'+new URLSearchParams(scope))
+   assert.equal(after.status,200)
+   assert.deepEqual(await after.json(),{...scope,totals:{
+    receiptCount:baseline.receiptCount+1,
+    originalCashSalesCents:baseline.originalCashSalesCents+original.originalCents,
+    bookedCashCents:baseline.bookedCashCents+original.cashCents,
+    issuedHalfUnits:baseline.issuedHalfUnits+(original.issuedVouchers??0)*2,
+    redeemedHalfUnits:baseline.redeemedHalfUnits+(original.redeemedHalfUnits??0),
+   }})
+
   })
   console.log('Staff register native HTTP → signed PostgreSQL, exact checkout and receipt: '+station)
   return original
@@ -346,6 +361,18 @@ try{
   {code:'22023',message:'own_register_transport_invalid'})
  await verify(asSignedTransport('authenticated',{p_command:'catalogue',...liveScope,p_workplace:otherDesk}),
   {code:'42501',message:'own_register_scope_unavailable'})
+ assert.deepEqual((await signedTransportBackend.shiftSummary(scopeFor('tokens',ownTokens))).totals,
+  {receiptCount:0,originalCashSalesCents:0,bookedCashCents:0,issuedHalfUnits:0,redeemedHalfUnits:0})
+ for(const delta of [{p_workplace:otherDesk},{p_event:otherEvent},{p_session:uuid(97)},{p_station:'bar'}]){
+  await verify(asSignedTransport('authenticated',{p_command:'shift-summary',...liveScope,...delta}),
+   {code:'42501',message:'own_register_scope_unavailable'})
+ }
+ await verify(asSignedTransport('authenticated',{p_command:'shift-summary',...liveScope,p_request:uuid(98)}),
+  {code:'22023',message:'own_register_transport_invalid'})
+ await localActor(another)
+ await verify(asSignedTransport('authenticated',{p_command:'shift-summary',...liveScope}),
+  {code:'42501',message:'own_register_scope_unavailable'})
+ await localActor(staff)
  await q('update upt_private.own_register_transport_release set enabled=false')
  await verify(asSignedTransport('authenticated',{p_command:'discover'}),{code:'42501',message:'own_register_transport_unavailable'})
  await q('update upt_private.own_register_transport_release set enabled=true')
@@ -652,6 +679,9 @@ try{
  await q("insert into public.work_sessions values ($1,$2,$3,$4,'active',now(),null)",[uuid(61),staff,event,merchShift])
  assert.equal((await rollup('shift',event,ownMerch,uuid(61))).receiptCount,0)
  assert.equal((await rollup('shift',event,ownMerch,uuid(61))).bookedCashCents,0)
+ assert.equal((await signedTransportBackend.shiftSummary({...scopeFor('merch',ownMerch),workSessionId:uuid(61)})).totals.bookedCashCents,0)
+ await verify(asSignedTransport('authenticated',{p_command:'shift-summary',p_station:'merch',p_event:event,p_workplace:ownMerch,p_session:session}),
+  {code:'42501',message:'own_register_scope_unavailable'})
  await verify(rollup('shift',event,ownMerch,session),{code:'42501'})
  await localActor(manager)
  assert.deepEqual(await rollup('event'),totals,'new shifts never reset historical event totals')
