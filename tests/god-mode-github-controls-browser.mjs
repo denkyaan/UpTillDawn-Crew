@@ -97,6 +97,7 @@ try{
    // Both controls are intentionally rendered; choose the appropriate user entry.
    if(mobile)await page.getByRole('combobox',{name:advanced,exact:true}).selectOption('connections')
    else await tap(page.getByRole('button',{name:connections,exact:true}))
+   await page.getByRole('heading',{name:connections,exact:true}).waitFor()
    const unlink=page.getByRole('button',{name:/^(Ontkoppelen|Disconnect|Déconnecter|Trennen)$/,exact:true}).first()
    await unlink.waitFor()
    const [again,invalid,unavailable,limited,absent]=statusWords[locale]
