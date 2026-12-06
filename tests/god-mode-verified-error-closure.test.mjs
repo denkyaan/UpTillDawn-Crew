@@ -109,3 +109,38 @@ test('verified production release is bound to the exact successful workflow step
  assert.ok(smoke>0&&proof>smoke)
  assert.match(workflow.slice(proof,proof+150),/\$\{\{ inputs\.release_sha \|\| github\.sha \}\}/)
 })
+
+test('God Mode never closes on an older production tag after an unverified rollout',async()=>{
+ const saved={...run(SHA_A,'production'),head_branch:'main'}
+ const later={...run(SHA_B,'production','2026-11-12T10:36:00.000Z'),
+  id:12346,head_branch:'main',created_at:'2026-11-12T10:32:00.000Z'}
+ const job={name:'deploy',run_id:saved.id,status:'completed',conclusion:'success',
+  steps:[{name:'Record successfully verified production release '+SHA_A,status:'completed',conclusion:'success'}]}
+ const resolve=async attempts=>{
+  const paths=[]
+  const evidence=await readIncidentDeploymentEvidence('production',async path=>{
+   paths.push(path)
+   if(path.endsWith('/production-current'))return {object:{sha:SHA_A}}
+   if(path.includes('/jobs'))return {jobs:[job]}
+   return {workflow_runs:attempts}
+  })
+  return {paths,decision:evaluateReleaseEvidence({environment:'production',sha:SHA_A,report,...evidence})}
+ }
+ const failed={...later,conclusion:'failure'}
+ for(const unverified of [
+  failed,{...later,conclusion:'cancelled'},{...later,status:'in_progress',conclusion:null},
+  {...later,status:'queued',conclusion:null,updated_at:'2026-11-12T10:20:00.000Z'},
+  {...failed,updated_at:saved.updated_at}, // provider timestamp ties don't make an earlier run current
+ ]){
+  const result=await resolve([saved,unverified])
+  assert.equal(result.decision.ok,false,`unverified attempt ${unverified.status}/${unverified.conclusion}`)
+  assert.deepEqual(result.paths,['/actions/workflows/deploy-cloudflare.yml/runs?per_page=50'])
+ }
+ for(const unrelatedOrOlder of [
+  {...failed,head_branch:'preview'},{...failed,event:'push'},
+  {...failed,id:12344,created_at:'2026-11-12T10:10:00.000Z',updated_at:'2026-11-12T10:15:00.000Z'},
+ ]){
+  assert.deepEqual((await resolve([unrelatedOrOlder,saved])).decision,
+   {ok:true,runId:saved.id,sha:SHA_A,environment:'production'})
+ }
+})

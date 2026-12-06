@@ -6,7 +6,7 @@ import {build} from 'esbuild'
 
 test('Next Maker source and SQL metadata use local read-only access without extending writes',async()=>{
  const {outputFiles}=await build({
-  stdin:{contents:"export {GET,POST} from './app/api/god/source/route';export {GET as SQL,POST as SQLPOST} from './app/api/god/sql/route'",sourcefile:'maker-next-test.ts',resolveDir:process.cwd()},
+  stdin:{contents:"export {GET,POST} from './app/api/god/source/route';export {GET as SQL,POST as SQLPOST} from './app/api/god/sql/route';export {POST as ERRORPOST} from './app/api/god/error-reports/route'",sourcefile:'maker-next-test.ts',resolveDir:process.cwd()},
   bundle:true,platform:'node',format:'esm',write:false,
   plugins:[{name:'mock-signed-edges',setup(builder){
    const mocks=new Map([
@@ -19,7 +19,7 @@ test('Next Maker source and SQL metadata use local read-only access without exte
    builder.onResolve({filter:/^@\//},async args=>builder.resolve(resolve(process.cwd(),args.path.slice(2)),{kind:args.kind,resolveDir:process.cwd()}))
   }}],
  })
- const {GET,POST,SQL,SQLPOST}=await import('data:text/javascript;base64,'+Buffer.from(outputFiles[0].contents).toString('base64'))
+ const {GET,POST,SQL,SQLPOST,ERRORPOST}=await import('data:text/javascript;base64,'+Buffer.from(outputFiles[0].contents).toString('base64'))
  const original=globalThis.fetch
  const previousUrl=process.env.NEXT_PUBLIC_SUPABASE_URL
  const sha='a'.repeat(40)
@@ -109,6 +109,45 @@ test('Next Maker source and SQL metadata use local read-only access without exte
   assert.equal((await query()).status,502)
   valid=true
   assert.deepEqual(await (await query()).json(),{environment:'production',data:null})
+  // The actual signed Production incident endpoint must not write closure
+  // even when an older release's tag and completed deployment are still valid.
+  const reportId='00000000-0000-4000-8000-00000000e2e1'
+  const close=()=>ERRORPOST(new Request('https://crew.uptilldawn.workers.dev/api/god/error-reports',{
+   method:'POST',body:JSON.stringify({action:'resolve',reportId,sha,note:'Fictieve handmatige hercontrole op exact dit herstel.'}),
+  }))
+  const released={id:12345,head_sha:sha,head_branch:'main',event:'workflow_dispatch',
+   status:'completed',conclusion:'success',created_at:'2026-11-12T10:20:00Z',updated_at:'2026-11-12T10:30:00Z'}
+  const failed={...released,id:12346,head_sha:'b'.repeat(40),conclusion:'failure',
+   created_at:'2026-11-12T10:32:00Z',updated_at:'2026-11-12T10:36:00Z'}
+  let latestFailed=true
+  const proofReads=[],closures=[]
+  globalThis.__makerRpc=async(name,body)=>{
+   assert.equal(body.p_token,'good-cookie')
+   if(name==='upt_god_repository_secret')return {data:'synthetic-linked-read-key',error:null}
+   if(name==='upt_god_error_reports')return {data:[{id:reportId,status:'failed',created_at:'2026-11-12T10:00:00Z'}],error:null}
+   if(name==='upt_god_error_report_resolve'){closures.push(body);return {data:null,error:null}}
+   return priorRpc(name,body)
+  }
+  globalThis.fetch=async (url,options)=>{
+   assert.equal(options.method,'GET')
+   assert.equal(options.headers.Authorization,'Bearer synthetic-linked-read-key')
+   proofReads.push(url)
+   if(url.includes('/workflows/deploy-cloudflare.yml/runs'))return Response.json({workflow_runs:latestFailed?[failed,released]:[released]})
+   if(url.endsWith('/production-current'))return Response.json({object:{sha}})
+   assert.ok(url.includes('/actions/runs/12345/jobs'))
+   return Response.json({jobs:[{name:'deploy',run_id:12345,status:'completed',conclusion:'success',
+    steps:[{name:'Record successfully verified production release '+sha,status:'completed',conclusion:'success'}]}]})
+  }
+  assert.equal((await close()).status,409)
+  assert.equal(closures.length,0)
+  assert.equal(proofReads.length,1)
+  latestFailed=false
+  const verified=await close()
+  assert.equal(verified.status,200)
+  assert.deepEqual((await verified.json()).evidence,{environment:'production',runId:12345,sha})
+  assert.equal(closures.length,1)
+  assert.equal(closures[0].p_report,reportId)
+  assert.match(closures[0].p_note,/production deployment verified:/)
  }finally{
   globalThis.fetch=original
   delete globalThis.__makerBindings

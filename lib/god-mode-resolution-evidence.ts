@@ -32,12 +32,16 @@ export async function readIncidentDeploymentEvidence(environment:ReleaseTarget,r
  if(!Array.isArray(raw)||raw.some(run=>!validDeployRun(run)))throw new IncidentReleaseReadError()
  const candidates=raw as DeployEvidence[]
  if(environment==='production'){
+  const attempts=candidates.filter(r=>r.head_branch==='main'&&r.event==='workflow_dispatch')
+  const latest=attempts.sort((a,b)=>Date.parse(b.updated_at)-Date.parse(a.updated_at)||b.id-a.id)[0]
+  // Production publishes the Worker before its smoke test and tag update.
+  // A later failure or an unsettled rollout can leave the old tag in place
+  // even when that version is no longer serving. Never fall back to it.
+  if(!latest||attempts.some(r=>r.status!=='completed')||latest.conclusion!=='success')
+   return {runs:[],productionCurrentSha:null}
   const tag=await request('/git/ref/tags/production-current') as {object?:{sha?:unknown}}|null
   const sha=tag?.object?.sha
   if(typeof sha!=='string'||!SHA.test(sha))throw new IncidentReleaseReadError()
-  const latest=candidates.filter(r=>r.head_branch==='main'&&r.event==='workflow_dispatch'&&
-    r.status==='completed'&&r.conclusion==='success').sort((a,b)=>Date.parse(b.updated_at)-Date.parse(a.updated_at)||b.id-a.id)[0]
-  if(!latest)return {runs:[],productionCurrentSha:sha}
   const jobBody=await request('/actions/runs/'+latest.id+'/jobs?per_page=30') as {jobs?:unknown}|null
   if(!Array.isArray(jobBody?.jobs))throw new IncidentReleaseReadError()
   const jobs=(jobBody.jobs as unknown[]).filter((job):job is Record<string,unknown>=>
