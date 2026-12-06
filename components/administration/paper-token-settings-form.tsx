@@ -1,8 +1,9 @@
 'use client'
 
 import {useEffect,useId,useMemo,useRef,useState} from 'react'
+import {ecoCupVoucherUnits} from '@/lib/venue/eco-cup-credit'
 import {EcoCupRatePreview} from './eco-cup-rate-preview'
-import {maxTokenTiles,inspectTokenSettings,standardTokenAmounts,standardTokenMinimum,type TokenSettings} from '../../lib/venue/paper-token-register'
+import {maxTokenTiles,inspectTokenSettings,standardTokenAmounts,standardTokenMinimum,tokenEurosToCents,type TokenSettings} from '../../lib/venue/paper-token-register'
 
 type Locale='nl'|'en'|'fr'|'de'
 const wording={
@@ -37,13 +38,15 @@ const tileWords={
  fr:['Ajouter une tuile','Retirer la tuile','Avancer','Reculer','L’aperçu change au fil des modifications. Enregistrez pour conserver la disposition.'],
  de:['Betragskachel hinzufügen','Kachel entfernen','Nach vorne','Nach hinten','Die Vorschau aktualisiert sich beim Bearbeiten. Speichere das Layout.'],
 } as const
+export type TokenSettingsWithCup=TokenSettings & {ecoCupCents?:number}
 type SaveState='idle'|'pending'|'saved'|'invalid'|'failed'
 
 export function PaperTokenSettingsForm({saved,locale,locked=false,saveBlocked=false,saveSettings,onDraft}:{
- saved?:TokenSettings;locale:Locale;locked?:boolean;saveBlocked?:boolean;saveSettings:(settings:TokenSettings)=>Promise<boolean|'conflict'>;onDraft?:(settings:TokenSettings|null)=>void
+ saved?:TokenSettingsWithCup;locale:Locale;locked?:boolean;saveBlocked?:boolean;saveSettings:(settings:TokenSettingsWithCup)=>Promise<boolean|'conflict'>;onDraft?:(settings:TokenSettings|null)=>void
 }){
  const hintId=useId()
  const [voucher,setVoucher]=useState(saved?asInput(saved.voucherCents):'')
+ const [cup,setCup]=useState(saved?.ecoCupCents===undefined?'':asInput(saved.ecoCupCents))
  const [allowHalf,setAllowHalf]=useState(saved?.allowHalf??false)
  const [strip,setStrip]=useState(saved?String(saved.vouchersPerStrip):'')
  const [minimum,setMinimum]=useState(asInput(saved?.minimumCents??standardTokenMinimum))
@@ -54,6 +57,8 @@ export function PaperTokenSettingsForm({saved,locale,locked=false,saveBlocked=fa
  const [add,remove,earlier,later,previewNote]=tileWords[locale]
  const validation=useMemo(()=>inspectTokenSettings(voucher,minimum,amounts,strip,allowHalf),[voucher,minimum,amounts,strip,allowHalf])
  const next=validation.status==='ready'?validation.settings:null
+ const cupCents=tokenEurosToCents(cup),voucherCents=tokenEurosToCents(voucher)
+ const invalidCup=Boolean(cup.trim()&&(cupCents===null||voucherCents===null||ecoCupVoucherUnits(cupCents,voucherCents,allowHalf)===null))
  const unreachable=validation.status==='unreachable'
  useEffect(()=>{onDraft?.(next)},[next,onDraft])
  function changeAmounts(update:(previous:string[])=>string[]){
@@ -70,10 +75,10 @@ export function PaperTokenSettingsForm({saved,locale,locked=false,saveBlocked=fa
  }
  const change=(setter:(n:string)=>void,value:string)=>{setter(value);setResult('idle')}
  async function submit(){
-  if(locked||saveBlocked||unreachable||busy.current)return
+  if(locked||saveBlocked||unreachable||invalidCup||busy.current)return
   if(!next){setResult('invalid');return}
   busy.current=true;setResult('pending')
-  try{const saved=await saveSettings(next);setResult(saved==='conflict'?'idle':saved?'saved':'failed')}
+  try{const saved=await saveSettings(cupCents===null?next:{...next,ecoCupCents:cupCents});setResult(saved==='conflict'?'idle':saved?'saved':'failed')}
   catch{setResult('failed')}
   finally{busy.current=false}
  }
@@ -87,7 +92,7 @@ export function PaperTokenSettingsForm({saved,locale,locked=false,saveBlocked=fa
     <label className="flex items-center gap-2"><input type="checkbox" checked={allowHalf} onChange={event=>{setAllowHalf(event.currentTarget.checked);setResult('idle')}}/>{halfLabels[locale][0]}</label>
     {allowHalf&&<p className="text-sm">{halfLabels[locale][1]}</p>}
    </div>
-   <EcoCupRatePreview voucher={voucher} allowHalf={allowHalf} locale={locale}/>
+   <EcoCupRatePreview voucher={voucher} allowHalf={allowHalf} locale={locale} value={cup} onChange={value=>change(setCup,value)}/>
    <label className="block">{minLabel}<input inputMode="decimal" required maxLength={7} value={minimum} aria-describedby={hintId+'-minimum'} onChange={event=>change(setMinimum,event.currentTarget.value)} className="mt-1 block w-full rounded border p-2"/></label>
    <p id={hintId+'-minimum'} className="text-sm text-muted-foreground">{fieldHints[locale].minimum}</p>
    <fieldset className="grid grid-cols-1 gap-2 sm:grid-cols-2"><legend>{tileGroup}</legend>
@@ -105,7 +110,7 @@ export function PaperTokenSettingsForm({saved,locale,locked=false,saveBlocked=fa
    <p>{previewNote}</p>
    <p>{tips}</p>
    {unreachable&&<p role="alert">{unreachableCopy[locale]}</p>}
-   <button type="submit" className="rounded border px-3 py-2" disabled={saveBlocked||unreachable}>{save}</button>
+   <button type="submit" className="rounded border px-3 py-2" disabled={saveBlocked||unreachable||invalidCup}>{save}</button>
   </fieldset>
   {result==='saved'&&<p role="status">{savedLabel}</p>}
   {result==='invalid'||result==='failed'?<p role="alert">{result==='invalid'?invalid:failed}</p>:null}

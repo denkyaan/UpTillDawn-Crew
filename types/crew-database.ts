@@ -6447,6 +6447,19 @@ export type Database = {
           role: string
         }[]
       }
+      upt_admin_paper_token_tariff_eco_save: {
+        Args: {
+          p_cup_cents: number
+          p_event: string
+          p_half: boolean
+          p_minimum: number
+          p_revision: number
+          p_strip: number
+          p_tiles: number[]
+          p_voucher: number
+        }
+        Returns: Json
+      }
       upt_admin_paper_token_tariff_get: {
         Args: { p_event: string }
         Returns: Json

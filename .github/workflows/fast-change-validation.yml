@@ -78,6 +78,7 @@ jobs:
           node scripts/qa-promotion-assignment-scope.mjs "$sandbox_dir/node_modules/@electric-sql/pglite/dist/index.js"
           node scripts/qa-managed-god-sql-diagnostics.mjs "$sandbox_dir/node_modules/@electric-sql/pglite/dist/index.js"
           node scripts/qa-dormant-register-receipts.mjs "$sandbox_dir/node_modules/@electric-sql/pglite/dist/index.js"
+          node scripts/qa-paper-token-tariffs.mjs "$sandbox_dir/node_modules/@electric-sql/pglite/dist/index.js"
       - name: Parallel lint, typecheck and unit tests
         shell: bash
         run: |

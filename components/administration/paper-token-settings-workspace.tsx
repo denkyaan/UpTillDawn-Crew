@@ -3,11 +3,12 @@
 import {useEffect,useRef,useState} from 'react'
 import {createClient} from '@/lib/supabase/crew-client'
 import {tokenBasketFor,tokenQuote,validTokenAmounts,type TokenSettings} from '@/lib/venue/paper-token-register'
-import {PaperTokenSettingsForm} from './paper-token-settings-form'
+import {ecoCupVoucherUnits} from '@/lib/venue/eco-cup-credit'
+import {PaperTokenSettingsForm,type TokenSettingsWithCup} from './paper-token-settings-form'
 import {PaperTokenPractice} from '../crew/paper-token-register'
 
 type Locale='nl'|'en'|'fr'|'de'
-type Tariff={settings:TokenSettings|null;revision:number;locked:boolean;reason:null|'eventpay'}
+type Tariff={settings:TokenSettingsWithCup|null;revision:number;locked:boolean;reason:null|'eventpay'}
 type RpcResponse={data:unknown;error?:unknown}
 type RevisionReview={state:'stale'|'reading'|'unavailable'}|{state:'review';latest:Tariff}
 const reviewCopy={
@@ -16,6 +17,7 @@ const reviewCopy={
  fr:{stale:'Quelqu’un a modifié ces paramètres. Votre brouillon est conservé. Comparez d’abord les paramètres enregistrés.',read:'Charger les paramètres enregistrés',reading:'Chargement des paramètres enregistrés…',unavailable:'La version plus récente n’a pas pu être chargée. Votre brouillon est conservé.',latest:'Paramètres enregistrés',price:'Prix par ticket',strip:'Tickets par bande',minimum:'Achat minimum',tiles:'Montants des tuiles',half:'Demi-tickets au bar',yes:'Oui',no:'Non',none:'Aucun paramètre enregistré.',keep:'Garder mon brouillon',use:'Utiliser les paramètres enregistrés',after:'Brouillon conservé. Vérifiez et enregistrez explicitement si vous souhaitez remplacer la version enregistrée.'},
  de:{stale:'Die Einstellungen wurden inzwischen geändert. Dein Entwurf bleibt erhalten. Vergleiche zuerst die gespeicherten Einstellungen.',read:'Gespeicherte Einstellungen laden',reading:'Gespeicherte Einstellungen werden geladen…',unavailable:'Die neuere Version konnte nicht geladen werden. Dein Entwurf bleibt erhalten.',latest:'Gespeicherte Einstellungen',price:'Preis pro Bon',strip:'Bons pro Streifen',minimum:'Mindestkauf',tiles:'Kachelbeträge',half:'Halbe Bons an der Bar',yes:'Ja',no:'Nein',none:'Keine gespeicherten Einstellungen.',keep:'Meinen Entwurf behalten',use:'Gespeicherte Einstellungen übernehmen',after:'Entwurf behalten. Prüfe ihn und speichere ausdrücklich, wenn du die gespeicherte Version ersetzen möchtest.'},
 } as const
+const cupReview={nl:['Bedrag per beker','Niet ingesteld'],en:['Amount per cup','Not set'],fr:['Montant par gobelet','Non défini'],de:['Betrag pro Becher','Nicht festgelegt']} as const
 const copy={
  nl:['Tokeninstellingen laden…','Kon de tokeninstellingen niet laden.','Opnieuw','Dit evenement gebruikt EventPay. Stel de bonprijs hier niet in.','De tokeninstellingen zijn vastgezet: het evenement is gestart, afgelopen of er zijn al bonnetjes uitgegeven.'],
  en:['Loading token settings…','Could not load token settings.','Retry','This event uses EventPay. Do not configure voucher prices here.','Token settings are locked: the event has started or ended, or vouchers have already been issued.'],
@@ -34,7 +36,9 @@ function parseTariff(data:unknown):Tariff|null{
   !validTokenAmounts(settings.amounts))return null
  const value={voucherCents:settings.voucherCents,vouchersPerStrip:settings.vouchersPerStrip,allowHalf:settings.allowHalf,minimumCents:settings.minimumCents,amounts:settings.amounts}
  if(tokenQuote(value,tokenBasketFor(value.amounts)).status==='invalid'||data.revision===0)return null
- return {settings:value,revision:data.revision,locked:data.locked,reason:data.reason}
+ const cup=settings.ecoCupCents
+ if(cup!==undefined&&(typeof cup!=='number'||ecoCupVoucherUnits(cup,value.voucherCents,value.allowHalf)===null))return null
+ return {settings:cup===undefined?value:{...value,ecoCupCents:cup},revision:data.revision,locked:data.locked,reason:data.reason}
 }
 
 /** Signed settings only; this component never starts or confirms a payment. */
@@ -62,15 +66,18 @@ export function PaperTokenSettingsWorkspace({event,locale}:{event:string;locale:
  },[event,retry])
  if(!tariff)return failed?<p role="alert">{error} <button type="button" className="underline" onClick={()=>{setLoad({tariff:null,failed:false});setRetry(n=>n+1)}}>{retryText}</button></p>:<p role="status">{loading}</p>
  if(tariff.reason==='eventpay')return <p role="status">{eventpay}</p>
- async function save(settings:TokenSettings){
+ async function save(settings:TokenSettingsWithCup){
   if(!tariff||tariff.locked||review)return false
-  const response=await rpc('upt_admin_paper_token_tariff_save',{p_event:event,p_voucher:settings.voucherCents,p_strip:settings.vouchersPerStrip,p_half:settings.allowHalf,
-   p_minimum:settings.minimumCents,p_tiles:settings.amounts,p_revision:tariff.revision})
+  const args={p_event:event,p_voucher:settings.voucherCents,p_strip:settings.vouchersPerStrip,p_half:settings.allowHalf,
+   p_minimum:settings.minimumCents,p_tiles:settings.amounts,p_revision:tariff.revision}
+  const updateCup=settings.ecoCupCents!==undefined||tariff.settings?.ecoCupCents!==undefined
+  const response=updateCup?await rpc('upt_admin_paper_token_tariff_eco_save',{...args,p_cup_cents:settings.ecoCupCents??null}):
+   await rpc('upt_admin_paper_token_tariff_save',args)
   if(record(response.error)&&response.error.code==='40001'){
    setRetained(false);setReview({state:'stale'});return 'conflict' as const
   }
   const received=response.error?null:parseTariff(response.data)
-  if(!received)return false
+  if(!received?.settings||received.revision!==tariff.revision+1||received.settings.ecoCupCents!==settings.ecoCupCents)return false
   setRetained(false);setLoad({tariff:received,failed:false});return true
  }
  async function loadLatest(){
@@ -108,6 +115,7 @@ export function PaperTokenSettingsWorkspace({event,locale}:{event:string;locale:
      <div><dt>{reviewWords.strip}</dt><dd>{review.latest.settings.vouchersPerStrip}</dd></div>
      <div><dt>{reviewWords.minimum}</dt><dd>{euro(review.latest.settings.minimumCents)}</dd></div>
      <div><dt>{reviewWords.tiles}</dt><dd>{review.latest.settings.amounts.map(euro).join(' · ')}</dd></div>
+     <div><dt>{cupReview[locale][0]}</dt><dd>{review.latest.settings.ecoCupCents===undefined?cupReview[locale][1]:euro(review.latest.settings.ecoCupCents)}</dd></div>
      <div><dt>{reviewWords.half}</dt><dd>{review.latest.settings.allowHalf?reviewWords.yes:reviewWords.no}</dd></div>
     </dl>:<p>{reviewWords.none}</p>}
     {review.latest.locked&&review.latest.reason!=='eventpay'&&<p role="status">{locked}</p>}

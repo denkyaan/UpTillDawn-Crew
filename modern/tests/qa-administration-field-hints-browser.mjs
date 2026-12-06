@@ -45,7 +45,7 @@ try {
   try {
    await context.addCookies([{name:'sb-127-auth-token',value:'base64-'+encode(session),url:origin},{name:'uptilldawn-language',value:locale,url:origin},{name:'uptilldawn-language-source',value:'account',url:origin}])
    await context.routeWebSocket('**/*',ws=>ws.close())
-   let writes=0
+   let writes=0,tariff={settings:{...defaultSettings,voucherCents:200},revision:1,locked:false,reason:null}
    await context.route('**/*',async r=>{
     const loc=new URL(r.request().url()),method=r.request().method(),key=loc.pathname.split('/').at(-1)
     if(loc.origin===origin&&!loc.pathname.startsWith('/api'))return r.continue()
@@ -53,10 +53,20 @@ try {
     const headers={'access-control-allow-origin':origin,'access-control-allow-headers':'*','access-control-allow-methods':'GET,POST,HEAD,OPTIONS'}
     if(method==='OPTIONS')return r.fulfill({status:204,headers})
     if(key.endsWith('_save')||(!loc.pathname.includes('/rpc/')&&['POST','PATCH','DELETE'].includes(method)))writes++
+    if(key==='upt_admin_paper_token_tariff_eco_save'){
+     const a=r.request().postDataJSON()
+     assert.equal(a.p_revision,tariff.revision);assert.equal(a.p_event,eventId)
+     assert.equal(a.p_voucher,300);assert.equal(a.p_half,true)
+     assert.equal(a.p_cup_cents,tariff.revision===1?150:null)
+     const settings={...defaultSettings,voucherCents:300,allowHalf:true}
+     if(a.p_cup_cents!==null)settings.ecoCupCents=a.p_cup_cents
+     tariff={...tariff,settings,revision:tariff.revision+1}
+     return r.fulfill({status:200,json:tariff,headers})
+    }
     let json=key==='upt_current_session_context'?[profile]:loc.pathname==='/auth/v1/user'?actor:
      key==='upt_can_manage_administration'?true:key==='upt_my_portal_assignments'?authz:key==='event_members'?[{event_id:eventId}]:
      key==='events'?[event]:key==='admin_counterparties'?[counterparty]:
-     key==='upt_admin_paper_token_tariff_get'?{settings:{...defaultSettings,voucherCents:200},revision:1,locked:false,reason:null}:[]
+     key==='upt_admin_paper_token_tariff_get'?tariff:[]
     if((r.request().headers().accept||'').includes('application/vnd.pgrst.object')&&Array.isArray(json))json=json[0]??null
     return r.fulfill({status:200,json,headers})
    })
@@ -81,10 +91,10 @@ try {
    await help(register.locator('input[required][inputmode=decimal]').nth(1),words.min,'5')
    const cup=register.locator('[data-eco-cup-preview]'),activate=control=>mobile?control.tap():control.click()
    const [heading,amount,note]={
-    nl:['Beker / eco-token testen','Voorbeeldbedrag per beker (€)','Dit voorbeeld slaat'],
-    fr:['Tester le gobelet / jeton éco','Montant d’essai par gobelet (€)','Cet aperçu n’enregistre'],
-    en:['Test cup / eco token','Example amount per cup (€)','This preview does not save'],
-    de:['Becher / Öko-Token testen','Beispielbetrag pro Becher (€)','Diese Vorschau speichert'],
+    nl:['Beker / eco-token instellen','Bedrag per beker (€)','Optioneel.'],
+    fr:['Configurer le gobelet / jeton éco','Montant par gobelet (€)','Facultatif.'],
+    en:['Set up cup / eco token','Amount per cup (€)','Optional.'],
+    de:['Becher / Öko-Token einstellen','Betrag pro Becher (€)','Optional.'],
    }[locale]
    await activate(cup.getByText(heading,{exact:true}))
    const amountField=cup.getByLabel(amount,{exact:true})
@@ -105,6 +115,24 @@ try {
    assert.equal(writes,0,'compatibility preview cannot persist any app state')
    await activate(halves)
    await cup.locator('[data-eco-cup-inexact]').waitFor()
+   const save=register.getByRole('button',{name:({
+    nl:'Instellingen opslaan',en:'Save settings',fr:'Enregistrer les paramètres',de:'Einstellungen speichern'
+   })[locale],exact:true})
+   assert.equal(await save.isDisabled(),true)
+   await activate(halves)
+   await activate(save)
+   await register.getByRole('status').waitFor()
+   assert.equal(writes,1)
+   await page.reload({waitUntil:'domcontentloaded'})
+   await amountField.waitFor();assert.equal(await amountField.inputValue(),'1.50')
+   await amountField.fill('')
+   await activate(save)
+   await register.getByRole('status').waitFor()
+   assert.equal(writes,2)
+   await page.reload({waitUntil:'domcontentloaded'})
+   await activate(cup.getByText(heading,{exact:true}))
+   await amountField.waitFor()
+   assert.equal(await amountField.inputValue(),'')
    await page.goto(origin+'/portals/administration/counterparties?edit='+contactId,{waitUntil:'domcontentloaded'})
    const ids=new Set()
    for(const stage of ['create','edit']) for(const type of ['vat','enterprise']){
@@ -114,7 +142,7 @@ try {
     if(stage==='edit')assert.equal(await field.inputValue(),type==='vat'?'Fixture VAT':'Fixture number')
    }
    assert.equal(ids.size,4)
-   assert.equal(writes,0)
+   assert.equal(writes,2)
    console.log(JSON.stringify({locale,mobile,describedFields:7,ecoCupCompatibility:true,writes}))
   }finally{await context.close()}
  }
