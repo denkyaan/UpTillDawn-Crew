@@ -16,21 +16,23 @@ const tokenLabels={
  fr:['Encaisser','Confirmer les espèces reçues','Retour','Encaissement enregistré','Commande suivante','Vérifier à nouveau'],
  de:['Abrechnen','Bargeldempfang bestätigen','Zurück','Buchung erfasst','Nächste Bestellung','Erneut prüfen'],
 }
-export async function exerciseStaffRegisterBrowser({actorId,scope,catalogue,book,lookup,inspect,resetCase}){
+export async function exerciseStaffRegisterBrowser({actorId,scope,discover,catalogue,book,lookup,inspect,resetCase}){
  const tokens=scope.station==='tokens'
  const merch=scope.station==='merch'
- const Register=tokens?'StaffTokenCheckout':merch?'StaffMerchCheckout':'StaffBarCheckout'
  const compiled=await build({stdin:{sourcefile:'staff-bar-sql-fixture.tsx',resolveDir:process.cwd(),loader:'tsx',contents:`
  import {createRoot} from 'react-dom/client'
- import {${Register}} from './components/crew/${tokens?'staff-token-checkout':merch?'staff-merch-checkout':'staff-bar-checkout'}'
- const actorId=${JSON.stringify(actorId)},scope=${JSON.stringify(scope)}
- const locale=new URLSearchParams(location.search).get('locale')
+ import {StaffWorkplaceRegister} from './components/crew/staff-workplace-register'
+ const actorId=${JSON.stringify(actorId)},card=${JSON.stringify({eventId:scope.eventId,workplaceId:scope.workplaceId})}
+ const params=new URLSearchParams(location.search)
+ const locale=params.get('locale')
+ const workplaceId=params.get('other')==='1'?'ff000000-0000-4000-8000-000000000001':card.workplaceId
  const request=async (path,options)=>{
   const response=await fetch(path,{...options,cache:'no-store'})
   if(!response.ok)throw Error('fixture unavailable')
   return response.json()
  }
- createRoot(document.querySelector('#root')).render(<${Register} actorId={actorId} scope={scope} locale={locale}
+ createRoot(document.querySelector('#root')).render(<StaffWorkplaceRegister actorId={actorId} eventId={card.eventId} workplaceId={workplaceId} locale={locale}
+  discover={signal=>request('/active-register',{signal})}
   loadCatalogue={(_,signal)=>request('/catalogue',{signal})}
   transport={{
    checkout:(intent,signal)=>request('/checkout',{method:'POST',signal,body:JSON.stringify(intent)}),
@@ -39,7 +41,7 @@ export async function exerciseStaffRegisterBrowser({actorId,scope,catalogue,book
  `},jsx:'automatic',bundle:true,write:false,outfile:'fixture.js'})
  const assets=new Map(compiled.outputFiles.map(f=>[f.path.endsWith('.css')?'/fixture.css':'/fixture.js',f.contents]))
  const nonce=randomUUID()
- let calls=[],lastIntent=null,badReceiptReads=0
+ let calls=[],lastIntent=null,badReceiptReads=0,failDiscovery=false
  const server=createServer(async(req,res)=>{
   const url=new URL(req.url,'http://127.0.0.1')
   const json=(status,data)=>{res.writeHead(status,{'content-type':'application/json','cache-control':'no-store'});res.end(JSON.stringify(data))}
@@ -51,6 +53,11 @@ export async function exerciseStaffRegisterBrowser({actorId,scope,catalogue,book
   }
   if(req.headers.cookie!=='staff_register_fixture='+nonce)return json(401,{})
   try{
+   if(url.pathname==='/active-register'&&req.method==='GET'&&!url.search){
+    calls.push('discover')
+    if(failDiscovery){failDiscovery=false;return json(503,{})}
+    return json(200,await discover())
+   }
    if(url.pathname==='/catalogue'&&req.method==='GET'){
     calls.push('catalogue')
     return json(200,await catalogue())
@@ -77,7 +84,7 @@ export async function exerciseStaffRegisterBrowser({actorId,scope,catalogue,book
  const url='http://127.0.0.1:'+server.address().port
  let browser
  try{
-  assert.equal((await fetch(url+'/catalogue')).status,401)
+  assert.equal((await fetch(url+'/active-register')).status,401)
   browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||undefined,args:['--no-sandbox']})
   for(const [locale,[first,second,third,recorded,next,retry]] of Object.entries(tokens||merch?tokenLabels:labels))for(const mobile of [false,true]){
    const [half,whole,checkout]=[first,second,tokens?first:merch?second:third]
@@ -94,7 +101,15 @@ export async function exerciseStaffRegisterBrowser({actorId,scope,catalogue,book
     const button=name=>page.getByRole('button',{name,exact:true})
     const activate=target=>mobile?target.tap():target.click()
     const before=await inspect()
+    await page.goto(pageUrl+'&other=1')
+    await page.locator('[data-staff-register-entry="different-workplace"]').waitFor()
+    assert.equal(await button(checkout).count(),0)
+    assert.deepEqual(calls,['discover'],'viewing a stale workpost never opens an unrelated sale')
+    failDiscovery=true
     await page.goto(pageUrl)
+    await page.locator('[data-staff-register-entry="unavailable"]').waitFor()
+    assert.equal(await button(checkout).count(),0)
+    await activate(button(retry))
     const tile=()=>tokens?page.getByRole('button',{name:/^(?:€\s*5[.,]00|5[.,]00\s*€),/}):page.getByRole('button',{name:merch?/^Shirt,/:/^Cola,/})
     if(tokens){
      await activate(tile())
@@ -104,7 +119,7 @@ export async function exerciseStaffRegisterBrowser({actorId,scope,catalogue,book
      assert.match(await preview.textContent(),/^1 /)
      await activate(button(checkout));await activate(button(back))
      await activate(button(checkout))
-     assert.deepEqual(calls,['catalogue'],'opening or cancelling confirmation does not write')
+     assert.deepEqual(calls,['discover','discover','discover','catalogue'],'opening or cancelling confirmation does not write')
      await activate(button(confirm))
     }else if(merch){
      await activate(tile())
@@ -113,7 +128,7 @@ export async function exerciseStaffRegisterBrowser({actorId,scope,catalogue,book
      await activate(button({nl:'Cash',en:'Cash',fr:'Espèces',de:'Bar'}[locale]))
      assert.match(await page.locator('[data-merch-unrounded]').textContent(),/12[.,]38/)
      assert.match(await page.locator('[data-merch-rounded]').textContent(),/12[.,]40/)
-     assert.deepEqual(calls,['catalogue'],'choosing cash does not finalize a sale')
+     assert.deepEqual(calls,['discover','discover','discover','catalogue'],'choosing cash does not finalize a sale')
      await activate(button(checkout))
     }else{
      await activate(tile())
@@ -122,7 +137,7 @@ export async function exerciseStaffRegisterBrowser({actorId,scope,catalogue,book
     }
     await page.getByRole('alert').waitFor()
     assert.equal(await button(checkout).count(),0,'unknown outcome has no repeat checkout')
-    assert.deepEqual(calls,['catalogue','checkout'])
+    assert.deepEqual(calls,['discover','discover','discover','catalogue','checkout'])
     if(tokens){
      assert.deepEqual(lastIntent.tiles,[{amountCents:500,quantity:2}])
      assert.equal(lastIntent.tariffRevision,1);assert.equal(lastIntent.receivedCents,1000)
@@ -155,7 +170,7 @@ export async function exerciseStaffRegisterBrowser({actorId,scope,catalogue,book
      assert.deepEqual(await page.locator('[data-staff-bar-lines] li').allTextContents(),['1× Cola'])
      assert.match(await output.textContent(),/^2 /)
     }
-    assert.deepEqual(calls,['catalogue','checkout','receipt','receipt'],'reopen reads the committed receipt without a sale')
+    assert.deepEqual(calls,['discover','discover','discover','catalogue','checkout','discover','receipt','receipt'],'reopen reads the committed receipt without a sale')
     if(tokens||merch){
      badReceiptReads=1
      await activate(button(next))
@@ -166,12 +181,12 @@ export async function exerciseStaffRegisterBrowser({actorId,scope,catalogue,book
     }
     await activate(button(next))
     await tile().waitFor()
-    assert.deepEqual(calls,['catalogue','checkout','receipt','receipt',...(tokens||merch?['receipt','receipt']:[]),'receipt','catalogue'])
+    assert.deepEqual(calls,['discover','discover','discover','catalogue','checkout','discover','receipt','receipt',...(tokens||merch?['receipt','receipt']:[]),'receipt','catalogue'])
     assert.deepEqual(await inspect(),after)
     await context.close()
     await resetCase(committed)
     assert.deepEqual(await inspect(),before,'remove only this exact synthetic order after committed receipt proof')
-    console.log('Staff '+(tokens?'Tokens':merch?'Merch':'Bar')+' browser + disposable SQL: exactly one checkout after a lost reply',locale,mobile?'mobile':'desktop')
+    console.log('Staff '+(tokens?'Tokens':merch?'Merch':'Bar')+' browser + disposable SQL: signed discovery, no cross-workplace fallback, one checkout after a lost reply',locale,mobile?'mobile':'desktop')
    }finally{await context?.close()}
   }
  }finally{await browser?.close();await new Promise(resolve=>server.close(resolve))}

@@ -198,6 +198,8 @@ try{
   assert.ok(parsed,'the client adapter accepts only the confirmed exact database shape')
   return parsed
  }
+ const discover=()=>single('select upt_private.own_register_current_operator_scope() value')
+ const scopeFor=(station,workplaceId)=>({station,eventId:event,workplaceId,workSessionId:session})
  const catalogPreflight=()=>measurePreflight('own_register_operator_catalogue_is_private')
  assert.equal(await catalogPreflight(),false,'the source requires migration provenance')
  await q("insert into supabase_migrations.schema_migrations(version,name) values ('20261206080600','private_own_register_operator_catalogue')")
@@ -206,9 +208,14 @@ try{
  assert.equal(await catalogPreflight(),false,'release gate detects an accidental grant')
  await db.exec('revoke execute on function upt_private.own_register_operator_catalogue(text,uuid,uuid,uuid) from authenticated')
  assert.equal(await catalogPreflight(),true)
+ await db.exec('grant execute on function upt_private.own_register_current_operator_scope() to authenticated')
+ assert.equal(await catalogPreflight(),false,'release gate detects an accidental discovery grant')
+ await db.exec('revoke execute on function upt_private.own_register_current_operator_scope() from authenticated')
+ assert.equal(await catalogPreflight(),true)
  for(const role of ['authenticated','anon','service_role']){
   await db.exec('set role '+role)
   await verify(catalogue('tokens',ownTokens),{code:'42501'})
+  await verify(discover(),{code:'42501'})
   await db.exec('reset role')
  }
  await verify(catalogue('bar',ownBar),{code:'42501'})
@@ -216,7 +223,32 @@ try{
  await verify(catalogue('tokens',otherDesk,otherEvent),{code:'42501'})
  await localActor(another)
  await verify(catalogue('tokens',ownTokens),{code:'42501'})
+ assert.equal(await discover(),null,'a different account cannot discover the operator’s desk')
+ await localActor(null)
+ assert.equal(await discover(),null)
  await localActor(staff)
+ assert.deepEqual(await discover(),scopeFor('tokens',ownTokens))
+ await db.exec('begin')
+ try{
+  await q('insert into upt_private.paper_register_bars values ($1,$2,true)',[event,ownTokens])
+  assert.equal(await discover(),null,'overlapping station types cannot resolve by name or ordering')
+ }finally{await db.exec('rollback')}
+ await db.exec('begin')
+ try{
+  await q("insert into public.work_sessions values ($1,$2,$3,$4,'active',now(),null)",[uuid(28),staff,event,origShift])
+  assert.equal(await discover(),null,'multiple simultaneous active sessions fail closed')
+ }finally{await db.exec('rollback')}
+ await db.exec('begin')
+ try{
+  await q("update public.events set end_at=now()-interval '1 minute' where id=$1",[event])
+  assert.equal(await discover(),null,'no register after the event stops')
+ }finally{await db.exec('rollback')}
+ await db.exec('begin')
+ try{
+  await q("update upt_private.own_register_token_desks set enabled=false where event_id=$1 and workplace_id=$2",[event,ownTokens])
+  assert.equal(await discover(),null,'inactive cashier configuration does not show a register')
+ }finally{await db.exec('rollback')}
+ assert.deepEqual(await discover(),scopeFor('tokens',ownTokens))
  assert.deepEqual(await catalogue('tokens',ownTokens),{station:'tokens',eventId:event,workplaceId:ownTokens,workSessionId:session,
   tariff:{voucherCents:200,vouchersPerStrip:5,minimumCents:1000,amounts:[200,500,1000],revision:1},tiles:[]})
  assert.equal(await single('select count(*)::int value from public.inventory_movements'),0)
@@ -236,7 +268,7 @@ try{
  if(process.env.UPT_DISPOSABLE_STAFF_TOKEN_BROWSER==='1'){
   const {exerciseStaffRegisterBrowser}=await import('../tests/staff-bar-sql-browser.mjs')
   await exerciseStaffRegisterBrowser({actorId:staff,scope:{station:'tokens',eventId:event,workplaceId:ownTokens,workSessionId:session},
-   catalogue:()=>catalogue('tokens',ownTokens),
+   discover, catalogue:()=>catalogue('tokens',ownTokens),
    book:intent=>book('tokens',ownTokens,intent.requestId,intent.receivedCents,intent.tiles,intent.tariffRevision),
    lookup:(workSession,request)=>lookup('tokens',ownTokens,workSession,request),
    resetCase:async receipt=>{
@@ -262,6 +294,7 @@ try{
  }
  await q('select public.upt_confirm_workplace_transition($1,$2)',[session,ownBar])
  await verify(catalogue('tokens',ownTokens),{code:'42501'},'previous desk becomes inaccessible immediately after signed transition')
+ assert.deepEqual(await discover(),scopeFor('bar',ownBar))
  const barCatalogue=await catalogue('bar',ownBar)
  assert.deepEqual(barCatalogue,{station:'bar',eventId:event,workplaceId:ownBar,workSessionId:session,
   tariff:{allowHalf:true,vouchersPerStrip:5},tiles:[{id:colaTile,name:'Cola',menu:'softs',color:null,price:2,available:3}]})
@@ -286,7 +319,7 @@ try{
  if(process.env.UPT_DISPOSABLE_STAFF_BAR_BROWSER==='1'){
   const {exerciseStaffRegisterBrowser}=await import('../tests/staff-bar-sql-browser.mjs')
   await exerciseStaffRegisterBrowser({actorId:staff,scope:{station:'bar',eventId:event,workplaceId:ownBar,workSessionId:session},
-   catalogue:()=>catalogue('bar',ownBar),
+   discover, catalogue:()=>catalogue('bar',ownBar),
    book:intent=>book('bar',ownBar,intent.requestId,intent.receivedHalfUnits,intent.tiles,null,intent.receivedHalfPieces),
    lookup:(workSession,request)=>lookup('bar',ownBar,workSession,request),
    resetCase:async receipt=>{
@@ -323,6 +356,7 @@ try{
  await verify(book('bar',ownBar,uuid(51),4,[{tileId:colaTile,quantity:1}],null,0),{code:'22023',message:'own_register_vouchers_unavailable'})
  await q('select public.upt_confirm_workplace_transition($1,$2)',[session,ownMerch])
  await verify(catalogue('bar',ownBar),{code:'42501'})
+ assert.deepEqual(await discover(),scopeFor('merch',ownMerch))
  assert.deepEqual(await catalogue('merch',ownMerch),{station:'merch',eventId:event,workplaceId:ownMerch,workSessionId:session,
   tariff:null,tiles:[
    {id:shirtTile,name:'Shirt',menu:'t-shirts',color:null,price:1238,available:2},
@@ -331,7 +365,7 @@ try{
  if(process.env.UPT_DISPOSABLE_STAFF_MERCH_BROWSER==='1'){
   const {exerciseStaffRegisterBrowser}=await import('../tests/staff-bar-sql-browser.mjs')
   await exerciseStaffRegisterBrowser({actorId:staff,scope:{station:'merch',eventId:event,workplaceId:ownMerch,workSessionId:session},
-   catalogue:()=>catalogue('merch',ownMerch),
+   discover, catalogue:()=>catalogue('merch',ownMerch),
    book:intent=>book('merch',ownMerch,intent.requestId,intent.receivedCents,intent.tiles),
    lookup:(workSession,request)=>lookup('merch',ownMerch,workSession,request),
    resetCase:async receipt=>{
@@ -447,6 +481,7 @@ try{
  await verify(rollup('shift',event,ownMerch,session),{code:'42501'})
  await q("update public.profiles set account_blocked=false where id=$1",[staff])
  await q("update public.work_sessions set status='completed',ended_at=now() where id=$1",[session])
+ assert.equal(await discover(),null,'clocking out immediately closes automatic register discovery')
  await verify(rollup('shift',event,ownMerch,session),{code:'42501'})
  await q("insert into public.work_sessions values ($1,$2,$3,$4,'active',now(),null)",[uuid(61),staff,event,merchShift])
  assert.equal((await rollup('shift',event,ownMerch,uuid(61))).receiptCount,0)

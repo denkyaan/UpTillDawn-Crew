@@ -536,6 +536,13 @@ WITH release_migrations(version,name) AS (
         AND NOT EXISTS (SELECT 1 FROM (VALUES ('anon'),('authenticated'),('service_role')) AS subject(role_name)
           WHERE has_function_privilege(subject.role_name,p.oid,'EXECUTE'))
       FROM pg_proc p WHERE p.oid=(SELECT object_oid FROM private_functions WHERE signature='own_register_operator_catalogue(text,uuid,uuid,uuid)')),false)
+    AND coalesce((
+      SELECT p.prosecdef AND p.provolatile='v' AND p.proconfig @> ARRAY['search_path=pg_catalog']::text[]
+        AND position('upt_private.own_register_lock_operator' in p.prosrc)>0
+        AND NOT EXISTS (SELECT 1 FROM (VALUES ('anon'),('authenticated'),('service_role')) AS subject(role_name)
+          WHERE has_function_privilege(subject.role_name,p.oid,'EXECUTE'))
+      FROM pg_proc p WHERE p.oid=(SELECT object_oid FROM private_functions WHERE signature='own_register_current_operator_scope()')),false)
+    AND to_regprocedure('public.upt_own_register_current_operator_scope()') IS NULL
     AND to_regprocedure('public.upt_own_register_operator_catalogue(text,uuid,uuid,uuid)') IS NULL
   UNION ALL
   SELECT 'main_tip_migration_in_history', false,

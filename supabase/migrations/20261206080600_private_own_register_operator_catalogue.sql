@@ -48,3 +48,43 @@ end
 $register$;
 revoke all on function upt_private.own_register_operator_catalogue(text,uuid,uuid,uuid)
  from public,anon,authenticated,service_role;
+
+-- No route or app grant. Derive the register for the real signed operator,
+-- not from a URL, a translated workplace name, or a stale planned shift.
+create function upt_private.own_register_current_operator_scope()
+returns jsonb language plpgsql volatile security definer set search_path=pg_catalog
+as $register$
+declare actor uuid:=auth.uid(); sessions uuid[]; selected_session uuid; selected_event uuid;
+ selected_workplace uuid; station_names text[]; selected_station text;
+begin
+ if actor is null or public.upt_is_approved() is not true then return null;end if;
+ select array_agg(d.id) into sessions from (
+  select w.id from public.work_sessions w
+  where w.user_id=actor and w.status='active' and w.ended_at is null limit 2
+ ) d;
+ if cardinality(sessions) is distinct from 1 then return null;end if;
+ selected_session:=sessions[1];
+ select w.event_id into selected_event from public.work_sessions w where w.id=selected_session and w.user_id=actor;
+ selected_workplace:=upt_private.current_session_workplace(selected_session);
+ if selected_event is null or selected_workplace is null then return null;end if;
+ select array_agg(candidate.station) into station_names from (
+  select 'tokens' station from upt_private.own_register_token_desks t
+   where t.event_id=selected_event and t.workplace_id=selected_workplace
+  union all select 'bar' from upt_private.paper_register_bars b
+   where b.event_id=selected_event and b.workplace_id=selected_workplace
+  union all select 'merch' from upt_private.own_register_merch_desks m
+   where m.event_id=selected_event and m.workplace_id=selected_workplace
+ ) candidate;
+ if cardinality(station_names) is distinct from 1 then return null;end if;
+ selected_station:=station_names[1];
+ -- Recheck exact station, enablement, event, assignment and signed session
+ -- under the same ordered locks as settlement. No lock is taken before this.
+ perform upt_private.own_register_lock_operator(selected_station,selected_event,selected_workplace,selected_session);
+ return jsonb_build_object('station',selected_station,'eventId',selected_event,
+  'workplaceId',selected_workplace,'workSessionId',selected_session);
+exception when insufficient_privilege then
+ if sqlerrm='own_register_scope_unavailable' then return null;end if;
+ raise;
+end
+$register$;
+revoke all on function upt_private.own_register_current_operator_scope() from public,anon,authenticated,service_role;
