@@ -113,7 +113,7 @@ jobs:
       - name: Install PostgreSQL client for production metadata checks
         run: command -v psql || (sudo apt-get update && sudo apt-get install -y postgresql-client)
 
-      - name: Require 38 or more exact live Production checks before any change
+      - name: Require every pinned live Production check before any change
         env:
           PRODUCTION_PREFLIGHT_DATABASE_URL: ${{ secrets.PRODUCTION_PREFLIGHT_DATABASE_URL }}
         run: node scripts/verify-production-live-preflight.mjs

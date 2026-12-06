@@ -29,7 +29,7 @@ test('the exact full live check binds the same release before secret updates and
   return 'ROLE_GUARD|t\n'+completeRows.join('\n')+'\n'
  }})
  assert.equal(report.passed,completeRows.length)
- assert.ok(report.passed>=38)
+ assert.equal(report.passed,47)
  assert.equal(report.release,exact)
  assert.doesNotMatch(JSON.stringify(report),new RegExp(secret))
 })
@@ -44,4 +44,24 @@ test('production gate denies missing access, incomplete/failed gates and connect
  ])assert.throws(()=>productionLivePreflight({connection:location,release:exact,execute:()=>'ROLE_GUARD|t\n'+result}))
  assert.throws(()=>productionLivePreflight({connection:location,release:exact,execute:()=>{throw Error(secret)}}),
   error=>error.message.includes('did not complete')&&!error.message.includes(secret))
+})
+
+
+test('the SQL cannot omit, downgrade or replace a required contract even with a matching all-green transcript',()=>{
+ const name='own_register_correction_evidence_is_private'
+ const other='own_register_admin_report_is_signed_read_only'
+ assert.ok(completeRows.includes(name+'|t|t|PASS'))
+ const without=completeRows.filter(row=>!row.startsWith(name+'|'))
+ const variants=[
+  [sql.replace(`SELECT '${name}', true,`,`SELECT '${name}', false,`),without.concat(name+'|f|t|PASS')],
+  [sql.replace(`SELECT '${name}', true,`,`SELECT 'unrelated_green_probe', true,`),without.concat('unrelated_green_probe|t|t|PASS')],
+  [sql.replace(`SELECT '${name}', true,`,`SELECT '${other}', true,`),completeRows],
+ ]
+ for(const [candidate,rows] of variants){
+  assert.notEqual(candidate,sql)
+  let calls=0
+  assert.throws(()=>productionLivePreflight({connection:location,release:exact,sql:candidate,
+   execute:()=>{calls++;return 'ROLE_GUARD|t\n'+rows.join('\n')}}),/exact required contracts/)
+  assert.equal(calls,0,'a changed contract must fail before attempting database access')
+ }
 })

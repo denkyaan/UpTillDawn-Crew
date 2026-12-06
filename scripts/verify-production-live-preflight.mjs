@@ -7,6 +7,64 @@ import {requiredPreflightChecks} from '../modern/tests/required-preflight-checks
 const project='eakoavcieossazqzplke'
 const reader='upt_production_preflight'
 const declarations=new URL('./production-preflight-readonly.sql',import.meta.url)
+// Independent policy inventory. SQL may implement these checks, but cannot
+// silently decide that one of them is optional or replace it with a new name.
+// Adding/removing a required release contract must explicitly update both.
+const productionRequiredContracts=Object.freeze([
+ 'admin_event_lifecycle_checklist_is_private',
+ 'administration_checks_verified_leadership',
+ 'administration_event_draft_rpc',
+ 'administration_payroll_readiness_contract',
+ 'administration_register_catalog_is_signed_and_dormant',
+ 'administration_timesheet_label_rpc',
+ 'approved_gate_rejects_blocked_accounts',
+ 'atomic_available_crew_shift_contract',
+ 'atomic_responsible_assignment_rpc',
+ 'automation_scheduler_and_timesheet_trigger_are_private',
+ 'chat_read_hotpaths_are_non_mutating',
+ 'draft_briefings_do_not_notify',
+ 'draft_rpc_checks_approval_and_revocation',
+ 'draft_rpc_rejects_unauthenticated',
+ 'driver_supervisor_binds_actor_to_session',
+ 'event_command_revenue_is_admin_only',
+ 'event_onboarding_requires_current_briefings',
+ 'finance_records_exist',
+ 'integration_permission_rpc',
+ 'integrations_have_separate_private_store',
+ 'inventory_asset_form_rpc',
+ 'maker_error_attempt_lease_contract',
+ 'maker_sql_diagnostics_are_owner_bound',
+ 'own_register_admin_report_is_signed_read_only',
+ 'own_register_correction_evidence_is_private',
+ 'own_register_receipt_foundation_is_private',
+ 'own_register_report_remains_private',
+ 'own_register_settlement_remains_private',
+ 'owner_mode_is_separate_from_head_admin',
+ 'owner_mode_rejects_unauthenticated',
+ 'owner_mode_supports_three_portals',
+ 'owner_role_mode_setter_present',
+ 'paper_token_tariffs_are_scoped_and_checkout_dormant',
+ 'private_chat_attachment_types_and_quarantine',
+ 'private_work_media_document_types',
+ 'promotion_assignment_scope_is_installed',
+ 'provider_transaction_records_exist',
+ 'register_global_templates_use_signed_rpc_only',
+ 'register_layout_library_and_scoped_stock_trigger',
+ 'responsible_binds_actor_to_session',
+ 'retired_pre_qr_attendance_closed_and_qr_flow_enabled',
+ 'role_watcher_health_checks_are_private',
+ 'scoped_profiles_and_portal_role_reads',
+ 'signed_notification_inbox',
+ 'successful_admin_login_audit_is_own_account_only',
+ 'task_read_and_manage_bind_actor_to_session',
+ 'verified_self_scoped_session_context',
+])
+function requireExactProductionContracts(sql){
+ const declared=[...sql.matchAll(/^\s*SELECT '([a-z0-9_]+)', true,/gmi)].map(match=>match[1]).sort()
+ if(declared.length!==productionRequiredContracts.length||
+   declared.some((name,index)=>name!==productionRequiredContracts[index]))
+  throw Error('Production preflight SQL does not declare the exact required contracts')
+}
 const guard=`SELECT 'ROLE_GUARD', current_user = 'upt_production_preflight' AND
   current_setting('transaction_read_only') = 'on' AND EXISTS (
    SELECT 1 FROM pg_catalog.pg_roles r WHERE r.rolname=current_user AND r.rolcanlogin
@@ -33,6 +91,7 @@ export function productionPreflightConnection(connection){
 
 export function productionLivePreflight({connection,release,execute=execFileSync,sql=readFileSync(declarations,'utf8')}){
  if(!/^[a-f0-9]{40}$/.test(release??''))throw Error('Production preflight requires exact release SHA')
+ requireExactProductionContracts(sql)
  const env=productionPreflightConnection(connection)
  let result
  try{
@@ -49,7 +108,6 @@ export function productionLivePreflight({connection,release,execute=execFileSync
  if(guardResult!=='ROLE_GUARD|t')throw Error('Production preflight database role is not read-only and isolated')
  if(rows.some(line=>!/^[a-z0-9_]+\|(?:t\|t\|PASS|t\|f\|BLOCK RELEASE|f\|t\|PASS|f\|f\|REVIEW ALIGNMENT)$/.test(line)))throw Error('Malformed Production preflight result')
  const {required}=requiredPreflightChecks(sql,rows.join('\n'))
- if(required.length<38)throw Error('Production preflight omits required contracts')
  return {release,required:required.length,passed:required.length,preflightSha256:createHash('sha256').update(sql).digest('hex')}
 }
 
