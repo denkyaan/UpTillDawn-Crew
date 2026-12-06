@@ -12,8 +12,9 @@ test('register revenue never mixes paper vouchers with booked cash or crosses sc
   }}
  const wrapped={status:'confirmed',report:record}
  const workplace='f3500000-0000-4000-8000-000000000001'
- const row={caseId:'f3500000-0000-4000-8000-000000000002',receiptId:'f3500000-0000-4000-8000-000000000003',
-  eventId:'one',workplaceId:workplace,station:'merch',requestedAt:'2026-12-06T16:30:12.123456+00:00',reason:'wrong_items'}
+ const dto={caseId:'f3500000-0000-4000-8000-000000000002',receiptId:'f3500000-0000-4000-8000-000000000003',
+  workplaceId:workplace,station:'merch',requestedAt:'2026-12-06T16:30:12.123456+00:00',reason:'wrong_items'}
+ const row={...dto,eventId:'one'}
  assert.equal(parse(wrapped,'one',null)?.outstandingHalfUnits,2)
  const summary={total:1,wrong_items:1,wrong_tender:0,duplicate_suspected:0,other_discrepancy:0}
  assert.equal(parse(wrapped,'one',null)?.correctionSummary,null)
@@ -26,7 +27,6 @@ test('register revenue never mixes paper vouchers with booked cash or crosses sc
   assert.equal(parsed?.totals.bookedCashCents,2240)
   assert.equal(parsed?.correctionSummary,null)
  }
- const {eventId,...dto}=row
  assert.deepEqual(parse({...wrapped,correctionSummary:summary,recentCorrections:[row]},'one',null)?.recentCorrections,[dto])
  const byDesk={...wrapped,report:{...record,scope:'workplace',workplaceId:workplace,outstandingHalfUnits:null},correctionSummary:summary}
  assert.deepEqual(parse({...byDesk,recentCorrections:[row]},'one',workplace)?.recentCorrections,[dto])
