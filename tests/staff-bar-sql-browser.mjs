@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict'
 import {randomUUID} from 'node:crypto'
 import {createServer,request as httpRequest} from 'node:http'
+import {Readable} from 'node:stream'
+import {staffRegisterRequest} from '../lib/venue/staff-register-request.ts'
 import {readFile} from 'node:fs/promises'
 import {join,resolve} from 'node:path'
 import {build} from 'esbuild'
@@ -24,7 +26,7 @@ const closingLabels={
  fr:['Clôturer la tentative','Clôturer sans enregistrer de vente'],
  de:['Versuch abschließen','Versuch ohne Verkauf abschließen'],
 }
-export async function exerciseStaffRegisterBrowser({actorId,scope,discover,catalogue,book,lookup,inspect,resetCase,closeUnbooked,lookupUnbooked}){
+export async function exerciseStaffRegisterBrowser({actorId,scope,privateBackend,book,lookup,inspect,resetCase,closeUnbooked}){
  const nextOrigin=process.env.UPT_DISPOSABLE_STAFF_NEXT_ORIGIN
  if(nextOrigin&&!/^http:\/\/127\.0\.0\.1:[1-9]\d{3,4}$/.test(nextOrigin))throw Error('Next fixture requires a literal loopback origin')
  const appRoot=process.env.UPT_DISPOSABLE_STAFF_APP_ROOT||nextOrigin
@@ -52,11 +54,11 @@ export async function exerciseStaffRegisterBrowser({actorId,scope,discover,catal
  }
  createRoot(document.querySelector('#root')).render(<StaffWorkplaceRegister actorId={actorId} eventId={card.eventId} workplaceId={workplaceId} locale={locale}
   discover={signal=>request('/active-register',{signal})}
-  loadCatalogue={(_,signal)=>request('/catalogue',{signal})}
+  loadCatalogue={(scope,signal)=>request('/catalogue?'+new URLSearchParams(scope),{signal})}
   transport={{
-   checkout:(intent,signal)=>request('/checkout',{method:'POST',signal,body:JSON.stringify(intent)}),
-   receipt:(ref,signal)=>request('/receipt?request='+ref.requestId+'&session='+ref.workSessionId,{signal}),
-   ${closeUnbooked?"closeUnbooked:(ref,tenderClear,signal)=>request('/close-unbooked',{method:'POST',signal,body:JSON.stringify({ref,tenderClear})}),":""}
+   checkout:(intent,signal)=>request('/checkout',{method:'POST',headers:{'Content-Type':'application/json'},signal,body:JSON.stringify(intent)}),
+   receipt:(ref,signal)=>request('/receipt?'+new URLSearchParams(ref),{signal}),
+   ${closeUnbooked?"closeUnbooked:(ref,tenderClear,signal)=>request('/close-unbooked',{method:'POST',headers:{'Content-Type':'application/json'},signal,body:JSON.stringify({ref,tenderClear})}),":""}
   }}/>)
  `},jsx:'automatic',bundle:true,write:false,outfile:'fixture.js'})
  const assets=new Map(compiled?.outputFiles.map(f=>[f.path.endsWith('.css')?'/fixture.css':'/fixture.js',f.contents]))
@@ -93,6 +95,48 @@ export async function exerciseStaffRegisterBrowser({actorId,scope,discover,catal
   res.end(JSON.stringify(supabaseFixture(u,req.headers.accept)))
  }):null
  let calls=[],lastIntent=null,badReceiptReads=0,failDiscovery=false,skipBooking=false
+ let boundary
+ const sameDesk=ref=>['station','eventId','workplaceId'].every(k=>ref[k]===scope[k])
+ const exactScope=ref=>sameDesk(ref)&&ref.workSessionId===scope.workSessionId
+ const backend={
+  async discover(){
+   calls.push('discover')
+   if(failDiscovery){failDiscovery=false;throw Error('Fixture discovery unavailable')}
+   return privateBackend.discover()
+  },
+  async catalogue(ref){
+   calls.push('catalogue')
+   return privateBackend.catalogue(ref)
+  },
+  async checkout(intent){
+   assert.ok(exactScope(intent))
+   lastIntent=intent
+   calls.push('checkout')
+   if(skipBooking){skipBooking=false;throw Error('No transaction started')}
+   const booked=await privateBackend.checkout(intent)
+   assert.equal(booked.receipt.requestId,intent.requestId)
+   throw Error('Lost reply after SQL commit')
+  },
+  async receipt(ref){
+   assert.ok(sameDesk(ref))
+   calls.push('receipt')
+   const result=await privateBackend.receipt(ref)
+   if(result.status==='found'&&badReceiptReads>0){
+    badReceiptReads--
+    return {status:'found',receipt:{...result.receipt,...(tokens?{looseVouchers:999}:merch?{cashCents:1238}:{receivedHalfPieces:3})}}
+   }
+   return result
+  },
+  ...(closeUnbooked?{async closeUnbooked(ref,tenderClear){
+   assert.ok(exactScope(ref))
+   assert.equal(tenderClear,true)
+   calls.push('close')
+   const result=await privateBackend.closeUnbooked(ref,tenderClear)
+   assert.equal(result.status,'closed-unbooked')
+   assert.equal(result.closure.requestId,ref.requestId)
+   throw Error('Lost close acknowledgement after commit')
+  }}:{}),
+ }
  const server=createServer(async(req,res)=>{
   const url=new URL(req.url,'http://127.0.0.1')
   const json=(status,data)=>{res.writeHead(status,{'content-type':'application/json','cache-control':'no-store'});res.end(JSON.stringify(data))}
@@ -123,57 +167,21 @@ export async function exerciseStaffRegisterBrowser({actorId,scope,discover,catal
   if(url.pathname==='/workplaces'){
    res.setHeader('content-type','text/html');return res.end('<!doctype html><meta name="viewport" content="width=device-width, initial-scale=1"><title>Isolated staff register fixture</title><link rel="stylesheet" href="/fixture.css"><div id="root"></div><script src="/fixture.js"></script>')
   }
-  const cookies=new Set(req.headers.cookie?.split(/;\s*/)??[])
-  if(!cookies.has('staff_register_fixture='+nonce)||(appRoot&&!cookies.has(signedCookie)))return json(401,{})
-  const requestPath=url.pathname.slice(apiPrefix.length)
   try{
-   if(requestPath==='/active-register'&&req.method==='GET'&&!url.search){
-    calls.push('discover')
-    if(failDiscovery){failDiscovery=false;return json(503,{})}
-    return json(200,await discover())
-   }
-   if(requestPath==='/catalogue'&&req.method==='GET'){
-    if(appRoot&&Object.keys(scope).some(k=>url.searchParams.get(k)!==scope[k]))return json(403,{})
-    calls.push('catalogue')
-    return json(200,await catalogue())
-   }
-   if(requestPath==='/checkout'&&req.method==='POST'){
-    let raw='';for await(const chunk of req){raw+=chunk;if(raw.length>16000)return json(413,{})}
-    lastIntent=JSON.parse(raw)
-    for(const k of Object.keys(scope))assert.equal(lastIntent[k],scope[k])
-    calls.push('checkout')
-    if(skipBooking){skipBooking=false;return json(503,{message:'No transaction started'})}
-    const row=await book(lastIntent)
-    assert.equal(row.requestId,lastIntent.requestId)
-    return json(503,{message:'Lost reply after SQL commit'})
-   }
-   if(requestPath==='/close-unbooked'&&req.method==='POST'&&closeUnbooked){
-    let raw='';for await(const chunk of req){raw+=chunk;if(raw.length>2000)return json(413,{})}
-    const {ref,tenderClear}=JSON.parse(raw)
-    for(const k of Object.keys(scope))assert.equal(ref[k],scope[k])
-    assert.equal(tenderClear,true)
-    calls.push('close')
-    const result=await closeUnbooked(ref)
-    assert.equal(result.status,'closed-unbooked')
-    assert.equal(result.requestId,ref.requestId)
-    return json(503,{message:'Lost close acknowledgement after commit'})
-   }
-   if(requestPath==='/receipt'&&req.method==='GET'){
-    calls.push('receipt')
-    if(appRoot&&['station','eventId','workplaceId'].some(k=>url.searchParams.get(k)!==scope[k]))return json(403,{})
-    const workSession=url.searchParams.get(appRoot?'workSessionId':'session')
-    const requestId=url.searchParams.get(appRoot?'requestId':'request')
-    const row=await lookup(workSession,requestId)
-    if(row&&badReceiptReads>0){badReceiptReads--;return json(200,{status:'found',receipt:{...row,...(tokens?{looseVouchers:999}:merch?{cashCents:1238}:{receivedHalfPieces:3})}})}
-    if(row)return json(200,{status:'found',receipt:row})
-    const closure=await lookupUnbooked?.(workSession,requestId)
-    return json(200,closure?{status:'closed-unbooked',closure}:{status:'absent'})
-   }
-   return json(404,{})
-  }catch(error){calls.push('failed');return json(500,{message:String(error)})}
+   const method=req.method
+   const response=await boundary(new Request(new URL(req.url,origin),{method,headers:req.headers,
+    ...(method==='POST'?{body:Readable.toWeb(req),duplex:'half'}:{})}))
+   res.writeHead(response.status,Object.fromEntries(response.headers))
+   res.end(await response.text())
+  }catch{res.writeHead(500,{'cache-control':'no-store'});res.end()}
  })
  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve))
- const url='http://127.0.0.1:'+server.address().port
+ const origin='http://127.0.0.1:'+server.address().port
+ const url=origin
+ boundary=staffRegisterRequest({origin,prefix:apiPrefix,authorize:async request=>{
+  const cookies=new Set(request.headers.get('cookie')?.split(/;\s*/)??[])
+  return cookies.has('staff_register_fixture='+nonce)&&(!appRoot||cookies.has(signedCookie))?backend:null
+ }})
  let browser
  try{
   if(nextSupabase){
@@ -184,6 +192,16 @@ export async function exerciseStaffRegisterBrowser({actorId,scope,discover,catal
    assert.deepEqual(nextReads,[])
   }
   assert.equal((await fetch(url+apiPrefix+'/active-register')).status,401)
+  const beforeWrongDesk=await inspect()
+  const wrongDesk='ff000000-0000-4000-8000-000000000001'
+  const otherCatalogue=await fetch(url+apiPrefix+'/catalogue?'+new URLSearchParams({...scope,workplaceId:wrongDesk}),{
+   headers:{Cookie:'staff_register_fixture='+nonce+(appRoot?'; '+signedCookie:'')},
+  })
+  assert.equal(otherCatalogue.status,503,'the actual SQL guard refuses a different desk even with the signed fixture session')
+  assert.deepEqual(await otherCatalogue.json(),{status:'unavailable'})
+  assert.deepEqual(await inspect(),beforeWrongDesk)
+  assert.deepEqual(calls,['catalogue'],'the request reached the guarded backend without falling back')
+  calls=[]
   browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||undefined,args:['--no-sandbox']})
   for(const [locale,[first,second,third,recorded,next,retry]] of Object.entries(tokens||merch?tokenLabels:labels))for(const mobile of [false,true]){
    if(appRoot&&process.env.UPT_DISPOSABLE_STAFF_APP_SMOKE==='1'&&!(locale==='nl'&&!mobile||locale==='fr'&&mobile))continue

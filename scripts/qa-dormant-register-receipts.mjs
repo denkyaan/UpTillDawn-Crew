@@ -3,6 +3,7 @@ import {readFile} from 'node:fs/promises'
 import {pathToFileURL} from 'node:url'
 import {rehearseCandidateMigrationBatch} from './qa-candidate-migration-rollback.mjs'
 import {readOperatorCatalogue} from '../lib/venue/operator-register-catalogue.ts'
+import {privateStaffRegisterBackend} from '../lib/venue/private-staff-register-backend.ts'
 
 const {PGlite}=await import(process.argv[2]?pathToFileURL(process.argv[2]).href:'@electric-sql/pglite')
 const db=new PGlite()
@@ -304,12 +305,10 @@ try{
  }
  if(process.env.UPT_DISPOSABLE_STAFF_TOKEN_BROWSER==='1'){
   const {exerciseStaffRegisterBrowser}=await import('../tests/staff-bar-sql-browser.mjs')
-  await exerciseStaffRegisterBrowser({actorId:staff,scope:{station:'tokens',eventId:event,workplaceId:ownTokens,workSessionId:session},
-   discover, catalogue:()=>catalogue('tokens',ownTokens),
+  await exerciseStaffRegisterBrowser({actorId:staff,privateBackend:privateStaffRegisterBackend(single),scope:{station:'tokens',eventId:event,workplaceId:ownTokens,workSessionId:session},
    book:intent=>book('tokens',ownTokens,intent.requestId,intent.receivedCents,intent.tiles,intent.tariffRevision),
    lookup:(workSession,request)=>lookup('tokens',ownTokens,workSession,request),
-   closeUnbooked:ref=>closeUnbooked('tokens',ownTokens,ref.requestId,true,ref.workSessionId),
-   lookupUnbooked:(workSession,request)=>unbooked('tokens',ownTokens,request,workSession),
+   closeUnbooked:true,
    resetCase:async receipt=>{
     // Exact synthetic rows in the disposable fixture only.
     await db.exec('begin')
@@ -357,8 +356,7 @@ try{
  assert.equal(await single('select count(*)::int value from public.inventory_movements'),0)
  if(process.env.UPT_DISPOSABLE_STAFF_BAR_BROWSER==='1'){
   const {exerciseStaffRegisterBrowser}=await import('../tests/staff-bar-sql-browser.mjs')
-  await exerciseStaffRegisterBrowser({actorId:staff,scope:{station:'bar',eventId:event,workplaceId:ownBar,workSessionId:session},
-   discover, catalogue:()=>catalogue('bar',ownBar),
+  await exerciseStaffRegisterBrowser({actorId:staff,privateBackend:privateStaffRegisterBackend(single),scope:{station:'bar',eventId:event,workplaceId:ownBar,workSessionId:session},
    book:intent=>book('bar',ownBar,intent.requestId,intent.receivedHalfUnits,intent.tiles,null,intent.receivedHalfPieces),
    lookup:(workSession,request)=>lookup('bar',ownBar,workSession,request),
    resetCase:async receipt=>{
@@ -404,8 +402,7 @@ try{
   ]})
  if(process.env.UPT_DISPOSABLE_STAFF_MERCH_BROWSER==='1'){
   const {exerciseStaffRegisterBrowser}=await import('../tests/staff-bar-sql-browser.mjs')
-  await exerciseStaffRegisterBrowser({actorId:staff,scope:{station:'merch',eventId:event,workplaceId:ownMerch,workSessionId:session},
-   discover, catalogue:()=>catalogue('merch',ownMerch),
+  await exerciseStaffRegisterBrowser({actorId:staff,privateBackend:privateStaffRegisterBackend(single),scope:{station:'merch',eventId:event,workplaceId:ownMerch,workSessionId:session},
    book:intent=>book('merch',ownMerch,intent.requestId,intent.receivedCents,intent.tiles),
    lookup:(workSession,request)=>lookup('merch',ownMerch,workSession,request),
    resetCase:async receipt=>{

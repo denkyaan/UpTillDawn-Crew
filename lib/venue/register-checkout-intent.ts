@@ -94,6 +94,15 @@ function merchReceiptSummary(value:Record<string,unknown>):RegisterReceipt['merc
 const sameDesk=(a:CheckoutScope,b:CheckoutScope)=>a.station===b.station&&a.eventId===b.eventId&&a.workplaceId===b.workplaceId
 const sameOrder=(a:CheckoutReference,b:CheckoutReference)=>sameDesk(a,b)&&a.workSessionId===b.workSessionId&&a.requestId===b.requestId
 
+/** Server-side reply check before projecting the private receipt to the browser. */
+export function validRegisterReceipt(input:unknown,ref:CheckoutReference){
+ if(!row(input)||!uuid(input.receiptId))return false
+ const actual=identity(input)
+ if(!actual||!sameOrder(actual,ref))return false
+ return Boolean(actual.station==='tokens'?tokenReceiptSummary(input):
+  actual.station==='bar'?barReceiptSummary(input):merchReceiptSummary(input))
+}
+
 export function registerPendingKey(actorId:string,scope:CheckoutScope){
  if(!uuid(actorId)||!station(scope.station)||!uuid(scope.eventId)||!uuid(scope.workplaceId)||!uuid(scope.workSessionId))
   throw Error('Invalid register scope')
