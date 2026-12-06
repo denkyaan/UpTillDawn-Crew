@@ -17,7 +17,7 @@ const profile={id,role:'staff',effective_role:'staff',approved:true,account_bloc
 const encode=o=>Buffer.from(JSON.stringify(o)).toString('base64url')
 const session={access_token:encode({alg:'HS256'})+'.'+encode({sub:id,exp:expires,role:'authenticated',aal:'aal1'})+'.fixture',
  token_type:'bearer',refresh_token:'fixture-refresh',expires_at:expires,expires_in:3600,user:actor}
-const root=fileURLToPath(new URL('../dist',import.meta.url))
+const root=(process.env.QA_OFFICE_STATIC_ROOT||fileURLToPath(new URL('../dist',import.meta.url))).replace(/\/$/,'')
 const server=createServer(async(req,res)=>{
  const {pathname}=new URL(req.url,origin)
  const file=pathname.startsWith('/assets/')||pathname.includes('.')?pathname:'/index.html'
@@ -77,7 +77,34 @@ try {
    await page.goto(origin+'/portals/administration/sales?tab=tokens&event='+eventId,{waitUntil:'domcontentloaded'})
    const register=page.locator('[data-token-settings]')
    await help(register.locator('input[inputmode=numeric]'),words.strip,'5')
-   await help(register.locator('input[inputmode=decimal]').nth(1),words.min,'5')
+   const price=register.locator('input[required][inputmode=decimal]').first()
+   await help(register.locator('input[required][inputmode=decimal]').nth(1),words.min,'5')
+   const cup=register.locator('[data-eco-cup-preview]'),activate=control=>mobile?control.tap():control.click()
+   const [heading,amount,note]={
+    nl:['Beker / eco-token testen','Voorbeeldbedrag per beker (€)','Dit voorbeeld slaat'],
+    fr:['Tester le gobelet / jeton éco','Montant d’essai par gobelet (€)','Cet aperçu n’enregistre'],
+    en:['Test cup / eco token','Example amount per cup (€)','This preview does not save'],
+    de:['Becher / Öko-Token testen','Beispielbetrag pro Becher (€)','Diese Vorschau speichert'],
+   }[locale]
+   await activate(cup.getByText(heading,{exact:true}))
+   const amountField=cup.getByLabel(amount,{exact:true})
+   await help(amountField,note)
+   await amountField.fill('1,50')
+   await cup.locator('[data-eco-cup-inexact]').waitFor()
+   const halves=register.getByRole('checkbox')
+   await activate(halves)
+   await cup.locator('[data-eco-cup-inexact]').waitFor()
+   await price.fill('3')
+   await cup.locator('[data-eco-cup-per-item]').waitFor()
+   const half={nl:'1 halve bon',fr:'1 demi-ticket',en:'1 half voucher',de:'1 halber Bon'}[locale]
+   assert.equal(await cup.locator('[data-eco-cup-per-item]').textContent(),half)
+   assert.match(await cup.locator('[data-eco-cup-example]').textContent(),/^1 .+ \+ 1 /)
+   assert.match(await cup.textContent(),/3 \/ 4/)
+   await amountField.press('Enter')
+   assert.equal(new URL(page.url()).searchParams.get('event'),eventId)
+   assert.equal(writes,0,'compatibility preview cannot persist any app state')
+   await activate(halves)
+   await cup.locator('[data-eco-cup-inexact]').waitFor()
    await page.goto(origin+'/portals/administration/counterparties?edit='+contactId,{waitUntil:'domcontentloaded'})
    const ids=new Set()
    for(const stage of ['create','edit']) for(const type of ['vat','enterprise']){
@@ -88,7 +115,7 @@ try {
    }
    assert.equal(ids.size,4)
    assert.equal(writes,0)
-   console.log(JSON.stringify({locale,mobile,describedFields:6,writes}))
+   console.log(JSON.stringify({locale,mobile,describedFields:7,ecoCupCompatibility:true,writes}))
   }finally{await context.close()}
  }
 }finally{await browser?.close();await new Promise(r=>server.close(r))}

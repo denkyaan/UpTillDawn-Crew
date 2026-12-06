@@ -40,3 +40,27 @@ export function prepareEcoCupCredit(input:{
  if(!valid(netVouchers,0,100_000))return {ok:false,reason:'invalid'} as const
  return {ok:true,chargedCups,removedCups,creditVouchers:credits*unitCupVouchers,creditCents:credits*cupChargeCents,netVouchers} as const
 }
+
+/** One cup price must be expressible in the paper denominations enabled at
+ * the bar. Compare doubled integer cents so odd voucher prices stay exact. */
+export function ecoCupVoucherUnits(cupCents:number,voucherCents:number,allowHalf:boolean):number|null{
+ if(!valid(cupCents,1,100_000)||!valid(voucherCents,1,500_000)||typeof allowHalf!=='boolean')return null
+ const twice=2*cupCents
+ if(twice%voucherCents!==0)return null
+ const units=twice/voucherCents
+ return units>=1&&(allowHalf||units%2===0)?units:null
+}
+
+/** Separate denomination proof from physical cup/tender proof. Only the
+ * configured cup charge may be offset: beer and food never become cheaper. */
+export function previewEcoCupCredit(input:{
+ cupCents:number;voucherCents:number;allowHalf:boolean;eligibleDrinks:number;marked:number;
+}){
+ const {cupCents,voucherCents,allowHalf,eligibleDrinks,marked}=input
+ if(!valid(eligibleDrinks,0,1000)||!valid(marked,0,1000))return null
+ const unitHalfUnits=ecoCupVoucherUnits(cupCents,voucherCents,allowHalf)
+ if(unitHalfUnits===null)return null
+ const applied=Math.min(eligibleDrinks,marked)
+ return {applied,removed:marked-applied,creditCents:applied*cupCents,
+  creditHalfUnits:applied*unitHalfUnits,remainingCupHalfUnits:(eligibleDrinks-applied)*unitHalfUnits}
+}

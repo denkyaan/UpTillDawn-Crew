@@ -1,6 +1,7 @@
 'use client'
 
 import {useEffect,useId,useMemo,useRef,useState} from 'react'
+import {EcoCupRatePreview} from './eco-cup-rate-preview'
 import {maxTokenTiles,inspectTokenSettings,standardTokenAmounts,standardTokenMinimum,type TokenSettings} from '../../lib/venue/paper-token-register'
 
 type Locale='nl'|'en'|'fr'|'de'
@@ -86,6 +87,7 @@ export function PaperTokenSettingsForm({saved,locale,locked=false,saveBlocked=fa
     <label className="flex items-center gap-2"><input type="checkbox" checked={allowHalf} onChange={event=>{setAllowHalf(event.currentTarget.checked);setResult('idle')}}/>{halfLabels[locale][0]}</label>
     {allowHalf&&<p className="text-sm">{halfLabels[locale][1]}</p>}
    </div>
+   <EcoCupRatePreview voucher={voucher} allowHalf={allowHalf} locale={locale}/>
    <label className="block">{minLabel}<input inputMode="decimal" required maxLength={7} value={minimum} aria-describedby={hintId+'-minimum'} onChange={event=>change(setMinimum,event.currentTarget.value)} className="mt-1 block w-full rounded border p-2"/></label>
    <p id={hintId+'-minimum'} className="text-sm text-muted-foreground">{fieldHints[locale].minimum}</p>
    <fieldset className="grid grid-cols-1 gap-2 sm:grid-cols-2"><legend>{tileGroup}</legend>
