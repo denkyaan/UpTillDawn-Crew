@@ -371,7 +371,7 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
             ? <div role={workplaceContextPending?"status":undefined} data-feature-hidden={!workplaceContextPending||undefined} className="m-4 rounded-2xl border p-6 text-muted-foreground">{workplaceContextPending?"LADEN…":"Deze functie is verborgen voor jouw rol of huidige context."}</div>
             : <>
                 {!currentUsable&&!previewAll&&<p className="m-3 rounded-xl border p-3 text-sm text-muted-foreground">Alleen-lezen: deze functie is zichtbaar, maar momenteel niet bruikbaar voor jouw rol.</p>}
-                <div inert={contentLocked&&!previewAll}>{children}</div>
+                <div inert={contentLocked&&!previewAll} data-workplace-context-ready={currentFeature==="workplaces"?verifiedWorkplaceAssignment===true:undefined}>{children}</div>
               </>}
         </main>
       </div>

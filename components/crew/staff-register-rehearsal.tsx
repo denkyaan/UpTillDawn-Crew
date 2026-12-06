@@ -1,6 +1,6 @@
 'use client'
 
-import {useSyncExternalStore} from 'react'
+import {useEffect,useRef,useState,useSyncExternalStore} from 'react'
 import {StaffWorkplaceRegister} from './staff-workplace-register'
 import type {RegisterCheckoutTransport} from '../../lib/venue/register-checkout-intent'
 import type {VoucherLocale} from '../../lib/venue/voucher-handout'
@@ -35,10 +35,26 @@ const transport:RegisterCheckoutTransport={
  * It never connects to a provider, alternate origin, or deployed API. */
 export default function StaffRegisterRehearsal(props:{actorId:string;eventId:string;workplaceId:string;locale:VoucherLocale}){
  const loopback=useSyncExternalStore(subscribe,isLoopback,serverSnapshot)
+ const [stableShell,setStableShell]=useState(false)
+ const marker=useRef<HTMLDivElement>(null)
+ useEffect(()=>{
+  if(!loopback)return
+  const host=marker.current
+  const shell=host?.closest('[data-app-shell-ready="true"]')
+  const container=host?.parentElement?.closest('[data-workplace-context-ready]')
+  // The host may first be mounted before the shell's account context resolves.
+  // Observe only the shell state, never infer an assignment from route props.
+  const check=()=>setStableShell(!!host?.closest('[data-workplace-context-ready="true"]'))
+  if(!shell||!container)return
+  check()
+  const observer=new MutationObserver(check)
+  observer.observe(container,{attributes:true,attributeFilter:['data-workplace-context-ready']})
+  return ()=>observer.disconnect()
+ },[loopback])
  if(!loopback)return null
- return <aside data-staff-app-rehearsal className="space-y-3 rounded-xl border p-4">
+ return <div ref={marker}>{stableShell&&<aside data-staff-app-rehearsal className="space-y-3 rounded-xl border p-4">
   <p>{notice[props.locale]}</p>
   <StaffWorkplaceRegister {...props} discover={signal=>request('active-register',signal)}
    loadCatalogue={(scope,signal)=>request('catalogue?'+new URLSearchParams(scope),signal)} transport={transport}/>
- </aside>
+ </aside>}</div>
 }

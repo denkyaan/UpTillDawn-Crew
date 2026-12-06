@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import {randomUUID} from 'node:crypto'
-import {createServer} from 'node:http'
+import {createServer,request as httpRequest} from 'node:http'
 import {readFile} from 'node:fs/promises'
 import {join,resolve} from 'node:path'
 import {build} from 'esbuild'
@@ -25,7 +25,10 @@ const closingLabels={
  de:['Versuch abschließen','Versuch ohne Verkauf abschließen'],
 }
 export async function exerciseStaffRegisterBrowser({actorId,scope,discover,catalogue,book,lookup,inspect,resetCase,closeUnbooked,lookupUnbooked}){
- const appRoot=process.env.UPT_DISPOSABLE_STAFF_APP_ROOT
+ const nextOrigin=process.env.UPT_DISPOSABLE_STAFF_NEXT_ORIGIN
+ if(nextOrigin&&!/^http:\/\/127\.0\.0\.1:[1-9]\d{3,4}$/.test(nextOrigin))throw Error('Next fixture requires a literal loopback origin')
+ const appRoot=process.env.UPT_DISPOSABLE_STAFF_APP_ROOT||nextOrigin
+ if(nextOrigin&&process.env.UPT_DISPOSABLE_STAFF_APP_ROOT)throw Error('Choose exactly one app fixture')
  const apiPrefix=appRoot?'/api/uptilldawn/staff-register-rehearsal':''
  const authOrigin='http://127.0.0.1:54321'
  const fixtureUser={id:actorId,email:'register@example.invalid',aud:'authenticated',role:'authenticated',app_metadata:{},user_metadata:{},identities:[],created_at:'2026-01-01T00:00:00Z'}
@@ -59,10 +62,54 @@ export async function exerciseStaffRegisterBrowser({actorId,scope,discover,catal
  const assets=new Map(compiled?.outputFiles.map(f=>[f.path.endsWith('.css')?'/fixture.css':'/fixture.js',f.contents]))
  const nonce=randomUUID()
  const signedCookie='sb-127-auth-token=base64-'+encode(authSession)
+ function supabaseFixture(u,accept){
+  const name=u.pathname.split('/').at(-1)
+  const shift={id:scope.workSessionId,event_id:scope.eventId,workplace_id:scope.workplaceId,user_id:actorId,status:'active',role_name:'Crew',
+   shift_kind:'event',response_status:'accepted',scheduled_start:'2026-01-01T00:00:00Z',scheduled_end:'2035-01-01T00:00:00Z',
+   events:{name:'Fixture event'},workplaces:{name:'Fixture till'}}
+  const profile={id:actorId,role:'staff',effective_role:'staff',approved:true,account_blocked:false,is_owner:false,full_name:'Fictieve medewerker',
+   email:fixtureUser.email,verified_email:fixtureUser.email}
+  let result=name==='upt_current_session_context'||name==='upt_visible_operational_profiles'?[profile]:
+   u.pathname==='/auth/v1/user'?fixtureUser:
+   name==='events'?[{id:scope.eventId,name:'Fixture event',status:'active',start_at:'2026-01-01T00:00:00Z',end_at:'2035-01-01T00:00:00Z'}]:
+   name==='workplaces'?[{id:scope.workplaceId,event_id:scope.eventId,name:'Fixture till',sort_order:1,is_active:true,minimum_staff:0,target_staff:0,maximum_staff:null}]:
+   name==='shifts'?[shift]:
+   name==='upt_chat_unread_total'||name==='upt_notification_badge_count'?0:[]
+  if(String(accept||'').includes('application/vnd.pgrst.object')&&Array.isArray(result))result=result[0]??null
+  return result
+ }
+ const nextReads=[]
+ // SSR requests do not pass through Playwright routing. Only this test-only
+ // loopback stand-in accepts the exact synthetic bearer; it exposes no data or writes.
+ const nextSupabase=nextOrigin?createServer((req,res)=>{
+  const u=new URL(req.url,authOrigin)
+  res.setHeader('content-type','application/json')
+  res.setHeader('cache-control','no-store')
+  if(req.headers.authorization!=='Bearer '+authSession.access_token||
+     !(/^(?:GET|HEAD)$/.test(req.method)||req.method==='POST'&&u.pathname==='/rest/v1/rpc/upt_current_session_context')){
+   res.statusCode=401;return res.end(JSON.stringify({message:'Not an authorized fixture read'}))
+  }
+  nextReads.push(u.pathname)
+  res.end(JSON.stringify(supabaseFixture(u,req.headers.accept)))
+ }):null
  let calls=[],lastIntent=null,badReceiptReads=0,failDiscovery=false,skipBooking=false
  const server=createServer(async(req,res)=>{
   const url=new URL(req.url,'http://127.0.0.1')
   const json=(status,data)=>{res.writeHead(status,{'content-type':'application/json','cache-control':'no-store'});res.end(JSON.stringify(data))}
+  if(nextOrigin&&!url.pathname.startsWith(apiPrefix)){
+   if(!/^(?:GET|HEAD)$/.test(req.method))return json(405,{})
+   const headers={...req.headers,host:new URL(nextOrigin).host}
+   delete headers['x-forwarded-host']
+   delete headers['x-forwarded-proto']
+   const target=new URL(nextOrigin);target.pathname=url.pathname;target.search=url.search
+   const upstream=httpRequest(target,{method:req.method,headers},response=>{
+    const outgoing={...response.headers}
+    if(outgoing.location?.startsWith(nextOrigin+'/'))outgoing.location=outgoing.location.slice(nextOrigin.length)
+    res.writeHead(response.statusCode,outgoing);response.pipe(res)
+   })
+   upstream.on('error',()=>{if(!res.headersSent)json(502,{});else res.destroy()})
+   return req.pipe(upstream)
+  }
   if(appRoot&&!url.pathname.startsWith(apiPrefix)){
    const clean=url.pathname
    const asset=/^\/assets\/[a-zA-Z0-9._-]+$/.test(clean)||/^\/[a-zA-Z0-9._-]+\.(js|png|svg|json|webmanifest)$/.test(clean)?clean.slice(1):'index.html'
@@ -129,6 +176,13 @@ export async function exerciseStaffRegisterBrowser({actorId,scope,discover,catal
  const url='http://127.0.0.1:'+server.address().port
  let browser
  try{
+  if(nextSupabase){
+   await new Promise((resolve,reject)=>nextSupabase.once('error',reject).listen(54321,'127.0.0.1',resolve))
+   const blocked=await fetch(url+'/workplaces?register=rehearsal',{redirect:'manual'})
+   assert.equal(blocked.status,307)
+   assert.equal(new URL(blocked.headers.get('location'),url).pathname,'/login')
+   assert.deepEqual(nextReads,[])
+  }
   assert.equal((await fetch(url+apiPrefix+'/active-register')).status,401)
   browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||undefined,args:['--no-sandbox']})
   for(const [locale,[first,second,third,recorded,next,retry]] of Object.entries(tokens||merch?tokenLabels:labels))for(const mobile of [false,true]){
@@ -151,25 +205,19 @@ export async function exerciseStaffRegisterBrowser({actorId,scope,discover,catal
      if(!appRoot||u.origin!==authOrigin)return route.abort()
      const headers={'access-control-allow-origin':url,'access-control-allow-headers':'*','access-control-allow-methods':'GET,POST,HEAD,OPTIONS'}
      if(route.request().method()==='OPTIONS')return route.fulfill({status:204,headers})
-     const name=u.pathname.split('/').at(-1)
-     const shift={id:scope.workSessionId,event_id:scope.eventId,workplace_id:scope.workplaceId,user_id:actorId,status:'active',role_name:'Crew',
-      shift_kind:'event',response_status:'accepted',scheduled_start:'2026-01-01T00:00:00Z',scheduled_end:'2035-01-01T00:00:00Z',
-      events:{name:'Fixture event'},workplaces:{name:'Fixture till'}}
-     const profile={id:actorId,role:'staff',effective_role:'staff',approved:true,account_blocked:false,is_owner:false,full_name:'Fictieve medewerker',
-      email:fixtureUser.email,verified_email:fixtureUser.email}
-     let result=name==='upt_current_session_context'||name==='upt_visible_operational_profiles'?[profile]:
-      u.pathname==='/auth/v1/user'?fixtureUser:
-      name==='events'?[{id:scope.eventId,name:'Fixture event',status:'active',start_at:'2026-01-01T00:00:00Z',end_at:'2035-01-01T00:00:00Z'}]:
-      name==='workplaces'?[{id:scope.workplaceId,event_id:scope.eventId,name:'Fixture till',sort_order:1,is_active:true,minimum_staff:0,target_staff:0,maximum_staff:null}]:
-      name==='shifts'?[shift]:
-      name==='upt_chat_unread_total'||name==='upt_notification_badge_count'?0:[]
-     if((route.request().headers().accept||'').includes('application/vnd.pgrst.object')&&Array.isArray(result))result=result[0]??null
+     const result=supabaseFixture(u,route.request().headers().accept)
      return route.fulfill({status:200,json:result,headers})
     })
-    let page=await context.newPage()
-    if(appRoot){page.setDefaultTimeout(8500);page.on('pageerror',error=>console.error('Staff app fixture page error:',error.message))}
+    const createPage=async()=>{
+     const p=await context.newPage()
+     if(appRoot){p.setDefaultTimeout(8500);p.on('pageerror',error=>console.error('Staff app fixture page error:',error.message))}
+     return p
+    }
+    let page=await createPage()
     const pageUrl=url+'/workplaces?locale='+locale+(appRoot?'&register=rehearsal&event='+scope.eventId+'&workplace='+scope.workplaceId:'')
-    const button=name=>page.getByRole('button',{name,exact:true})
+    const register=()=>appRoot?page.locator('[data-staff-app-rehearsal]'):page
+    const button=name=>register().getByRole('button',{name,exact:true})
+    const alert=()=>register().getByRole('alert')
     const open=location=>page.goto(location,{waitUntil:'domcontentloaded'})
     const activate=target=>mobile?target.tap():target.click()
     const before=await inspect()
@@ -195,9 +243,21 @@ export async function exerciseStaffRegisterBrowser({actorId,scope,discover,catal
     }
     const firstReads=appRoot?['discover','discover']:['discover','discover','discover']
     failDiscovery=true
+    const readsBefore=nextReads.length
     await open(pageUrl)
-    await page.locator('[data-staff-register-entry="unavailable"]').waitFor()
-    if(appRoot)assert.equal(await page.locator('[data-staff-app-rehearsal]').count(),1)
+    await page.locator('[data-staff-register-entry="unavailable"]').waitFor().catch(async error=>{
+     if(nextSupabase)console.error('Next fixture state:',(await page.locator('body').innerText()).slice(0,1700),nextReads.slice(readsBefore),calls,
+      'marker:',await page.locator('[data-staff-app-rehearsal]').count())
+     throw error
+    })
+    if(nextSupabase){
+     const requests=nextReads.slice(readsBefore)
+     for(const p of ['/rest/v1/rpc/upt_current_session_context','/rest/v1/shifts','/rest/v1/workplaces'])
+      assert.ok(requests.includes(p),'Next SSR authenticated read: '+p)
+     assert.deepEqual(calls,['discover'],'the fallback must not start a second discovery')
+     assert.equal(await page.locator('[data-shell-hydrating] [data-staff-app-rehearsal]').count(),0)
+    }
+    if(appRoot)await page.locator('[data-app-shell-ready] [data-workplace-context-ready="true"] [data-staff-app-rehearsal]').waitFor()
     assert.equal(await button(checkout).count(),0)
     await activate(button(retry))
     const tile=()=>tokens?page.getByRole('button',{name:/^(?:€\s*5[.,]00|5[.,]00\s*€),/}):page.getByRole('button',{name:merch?/^Shirt,/:/^Cola,/})
@@ -225,7 +285,7 @@ export async function exerciseStaffRegisterBrowser({actorId,scope,discover,catal
      await activate(button(half));await activate(button(half));await activate(button(whole))
      await activate(button(checkout))
     }
-    await page.getByRole('alert').waitFor()
+    await alert().waitFor()
     assert.equal(await button(checkout).count(),0,'unknown outcome has no repeat checkout')
     assert.deepEqual(calls,[...firstReads,'catalogue','checkout'])
     if(tokens){
@@ -240,15 +300,22 @@ export async function exerciseStaffRegisterBrowser({actorId,scope,discover,catal
     assert.deepEqual(await inspect(),after)
     const committed=await lookup(scope.workSessionId,lastIntent.requestId)
     await page.close()
-    page=await context.newPage()
-    if(appRoot)page.setDefaultTimeout(8500)
+    page=await createPage()
     await open(pageUrl)
-    await page.getByRole('alert').waitFor()
+    await alert().waitFor().catch(async error=>{
+     if(nextSupabase)console.error('Next missing receipt alert:',calls,(await page.locator('body').innerText()).slice(0,2000))
+     throw error
+    })
     assert.equal(await button(checkout).count(),0,'malformed receipt details cannot unlock checkout')
     const output=page.locator(tokens?'[data-staff-token-handout]':merch?'[data-staff-merch-cash]':'[data-staff-bar-total]')
     assert.equal(await output.count(),0)
-    await activate(button(retry))
-    await page.getByText(recorded,{exact:true}).waitFor()
+    await activate(button(retry)).catch(async error=>{
+     if(nextSupabase)console.error('Next receipt controls:',new URL(page.url()).pathname,
+      'locale:',await page.locator('html').getAttribute('lang'),'calls:',calls,
+      'texts:',await register().getByRole('button').allTextContents(),'alerts:',await alert().allTextContents())
+     throw error
+    })
+    await register().getByText(recorded,{exact:true}).waitFor()
     assert.equal(await page.locator('[data-staff-'+station+'-receipt]').textContent(),committed.receiptId)
     if(tokens){
      assert.match(await output.textContent(),/^1 /)
@@ -266,7 +333,7 @@ export async function exerciseStaffRegisterBrowser({actorId,scope,discover,catal
     if(tokens||merch){
      badReceiptReads=1
      await activate(button(next))
-     await page.getByRole('alert').waitFor()
+     await alert().waitFor()
      assert.equal(await button(checkout).count(),0,'invalid receipt at Next still preserves the exact pending reference')
      await activate(button(retry))
      await page.getByText(recorded,{exact:true}).waitFor()
@@ -279,7 +346,7 @@ export async function exerciseStaffRegisterBrowser({actorId,scope,discover,catal
      calls=[];skipBooking=true
      await activate(tile());await activate(tile())
      await activate(button(checkout));await activate(button(confirm))
-     await page.getByRole('alert').waitFor()
+     await alert().waitFor()
      await Promise.all([page.waitForResponse(r=>new URL(r.url()).pathname===apiPrefix+'/receipt'),activate(button(retry))])
      await button(retry).and(page.locator('button:not([disabled])')).waitFor()
      assert.equal(await button(checkout).count(),0,'an absent receipt alone cannot release checkout')
@@ -306,5 +373,5 @@ export async function exerciseStaffRegisterBrowser({actorId,scope,discover,catal
     console.log('Staff '+(tokens?'Tokens':merch?'Merch':'Bar')+(appRoot?' real /workplaces app':'')+' browser + disposable SQL: signed discovery, no cross-workplace fallback, one checkout after a lost reply',locale,mobile?'mobile':'desktop')
    }finally{await context?.close()}
   }
- }finally{await browser?.close();await new Promise(resolve=>server.close(resolve))}
+ }finally{await browser?.close();nextSupabase?.closeAllConnections();if(nextSupabase?.listening)await new Promise(resolve=>nextSupabase.close(resolve));await new Promise(resolve=>server.close(resolve))}
 }
