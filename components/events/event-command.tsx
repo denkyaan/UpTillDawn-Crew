@@ -10,6 +10,9 @@ import {automaticEventSteps,closingChecklistEvidence,type EventStep,type ManualC
 import {requestUiLocale} from '@/lib/server-locale'
 import {AdministrationUnavailable} from '@/components/administration/administration-unavailable'
 import {completeEventReportRows,endReportCopy,eventAlertCopy,exactOperationalAlerts,mayRetryEventDossier,recordedGrossMinutes} from '@/lib/events/event-dossier-readiness'
+import {parseOwnRegisterAdminReport,type OwnRegisterAdminReport} from '@/lib/sales/own-register-admin-report'
+import {EventRegisterTotal} from '@/components/events/event-register-total'
+import {legacyEventRevenueLabel} from '@/lib/events/event-register-copy'
 import {eventCommandDestination,eventCommandPath,type EventCommandWorkspace} from '@/lib/events/event-command-navigation'
 
 type ReadinessDetails={
@@ -79,13 +82,18 @@ export async function EventCommand({params,workspace='crew'}:{params:Promise<{id
   s.from('operational_checklists').select('id,workplace_id,status',{count:'exact'}).eq('event_id',id).eq('kind','closing'),
  ]).then(([posts,lists])=>closingChecklistEvidence(posts,lists,snapshot)):undefined
  const closed=snapshot.event.status==='closed'||archived
+ let register:OwnRegisterAdminReport|'inactive'|'archived'|null=null
  let postEvent:{plannedCrew:number|null;attendedCrew:number|null;grossMinutes:number|null;hasOpenSession:boolean;incidentCount:number|null}|null=null
  if(isAdmin&&closed){
-  const [plannedRead,sessionsRead,incidentsRead]=await Promise.all([
+  const [plannedRead,sessionsRead,incidentsRead,registerResult]=await Promise.all([
    s.from('shifts').select('user_id',{count:'exact'}).eq('event_id',id).neq('status','cancelled').neq('response_status','declined'),
    s.from('work_sessions').select('user_id,started_at,ended_at',{count:'exact'}).eq('event_id',id),
    s.from('incidents').select('id',{count:'exact',head:true}).eq('event_id',id),
+   archived||snapshot.event.id!==id?null:(async()=>{
+    try{return await s.rpc('upt_own_register_admin_report',{p_event:id})}catch{return null}
+   })(),
   ])
+  register=archived?'archived':registerResult&&!registerResult.error?parseOwnRegisterAdminReport(registerResult.data,id,null):null
   const planned=completeEventReportRows(plannedRead)
   const sessions=completeEventReportRows(sessionsRead)
   const incidentCount=incidentsRead.error||!Number.isSafeInteger(incidentsRead.count)||incidentsRead.count===null||incidentsRead.count<0?null:incidentsRead.count
@@ -181,7 +189,7 @@ export async function EventCommand({params,workspace='crew'}:{params:Promise<{id
 
   <section className="grid gap-3 md:grid-cols-2 xl:grid-cols-4">
    <article className="rounded-2xl border p-4"><p className="text-xs font-black uppercase text-muted-foreground">Guestlist</p><p className="mt-2 text-2xl font-black">{snapshot.operations.guestCheckedIn}/{snapshot.operations.guestSpots}</p><p className="text-xs text-muted-foreground">{snapshot.operations.guestlistEntries} entries</p></article>
-   {isAdmin&&<article className="rounded-2xl border p-4"><p className="text-xs font-black uppercase text-muted-foreground">Revenue</p><p className="mt-2 text-2xl font-black">{money(snapshot.sales.netCents)}</p><p className="text-xs text-muted-foreground">Merch {money(snapshot.sales.merchCents)} · Tokens {money(snapshot.sales.tokenCents)}</p></article>}
+   {isAdmin&&<article className="rounded-2xl border p-4"><p className="text-xs font-black uppercase text-muted-foreground">{legacyEventRevenueLabel[locale]}</p><p className="mt-2 text-2xl font-black">{money(snapshot.sales.netCents)}</p><p className="text-xs text-muted-foreground">Merch {money(snapshot.sales.merchCents)} · Tokens {money(snapshot.sales.tokenCents)}</p></article>}
    <article className="rounded-2xl border p-4"><p className="text-xs font-black uppercase text-muted-foreground">Inventory</p><p className="mt-2 text-2xl font-black">{snapshot.inventory.items}</p><p className="text-xs text-muted-foreground">{snapshot.inventory.assets} assets · {snapshot.inventory.consumables} verbruik</p></article>
    <article className="rounded-2xl border p-4"><p className="text-xs font-black uppercase text-muted-foreground">Actief</p><p className="mt-2 text-2xl font-black">{snapshot.operations.activeSessions}</p><p className="text-xs text-muted-foreground">lopende werksessies</p></article>
   </section>
@@ -196,8 +204,9 @@ export async function EventCommand({params,workspace='crew'}:{params:Promise<{id
     <div className="rounded-xl border p-3"><b>{postEvent.attendedCrew??reportCopy.unknown}</b><p className="text-xs text-muted-foreground">{reportCopy.attended}</p></div>
     <div className="rounded-xl border p-3" data-event-report-time><b>{postEvent.grossMinutes===null?reportCopy.unknown:`${Math.floor(postEvent.grossMinutes/60)} ${reportCopy.hours} ${postEvent.grossMinutes%60} ${reportCopy.minutes}`}</b><p className="text-xs text-muted-foreground">{reportCopy.time}</p><p className="mt-1 text-xs text-muted-foreground">{reportCopy.timeHelp}</p>{postEvent.hasOpenSession&&<p role="status" className="mt-1 text-xs text-muted-foreground">{reportCopy.timeOpen}</p>}</div>
     <div className="rounded-xl border p-3"><b>{postEvent.incidentCount??reportCopy.unknown}</b><p className="text-xs text-muted-foreground">{reportCopy.incidents}</p></div>
-    <div className="rounded-xl border p-3"><b>{money(snapshot.sales.netCents)}</b><p className="text-xs text-muted-foreground">{reportCopy.sales}</p></div>
+    <div className="rounded-xl border p-3"><b>{money(snapshot.sales.netCents)}</b><p className="text-xs text-muted-foreground">{legacyEventRevenueLabel[locale]}</p></div>
    </div>
+   <EventRegisterTotal register={register} locale={locale} reportPath={eventCommandPath(workspace,id)}/>
   </section>}
 
   {isAdmin&&!closed&&<CloseEventForm key={id} eventId={id} locale={locale}/>}

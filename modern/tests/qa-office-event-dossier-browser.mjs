@@ -28,6 +28,9 @@ try{
  browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||undefined,args:['--no-sandbox']})
  const record={id:eventId,name:'Fictief evenement',status:'closed',startAt:'2025-01-01T10:00:00Z',endAt:'2025-01-01T12:00:00Z',ended:true,registrationDeadline:null,maxJoiners:null}
  const snapshot={event:record,staffing:{workplaces:0,responsibles:0,targetStaff:0,scheduledCrew:0,confirmedMembers:0,waitlist:0},briefing:{required:0,acknowledged:0},checklists:{openingTotal:0,openingCompleted:0,closingTotal:0,closingCompleted:0},inventory:{items:0,lowStock:0,missing:0,damaged:0,assets:0,consumables:0},operations:{openIncidents:0,activeSessions:0,guestlistEntries:0,guestSpots:0,guestCheckedIn:0},sales:{netCents:0,merchCents:0,tokenCents:0},readiness:{responsiblesReady:false,staffingReady:false,briefingReady:false,openingReady:false,inventoryReady:false,noOpenIncidents:true}}
+ const station=(receiptCount,originalCashSalesCents,bookedCashCents,issuedHalfUnits,redeemedHalfUnits)=>({receiptCount,originalCashSalesCents,bookedCashCents,issuedHalfUnits,redeemedHalfUnits})
+ const report={source:'own-register-receipts',scope:'event',eventId,workplaceId:null,workSessionId:null,...station(3,4473,4475,20,7),outstandingHalfUnits:13,
+  stations:{tokens:station(1,3235,3235,20,0),bar:station(1,0,0,0,7),merch:station(1,1238,1240,0,0)}}
  const labels={
   nl:['Administratie tijdelijk niet beschikbaar','Opnieuw proberen','Post-event rapport','Niet beschikbaar'],
   fr:['Administration temporairement indisponible','Réessayer','Rapport après événement','Indisponible'],
@@ -45,7 +48,7 @@ try{
   try{
    await ctx.addCookies([{name:'sb-127-auth-token',value:'base64-'+encode(session),url:origin},{name:'uptilldawn-language',value:locale,url:origin},{name:'uptilldawn-language-source',value:'account',url:origin}])
    await ctx.routeWebSocket('**/*',ws=>ws.close())
-   let stage='snapshot-down',writes=0,closeRequests=0,reportReads=new Set(),alertRole='admin',alertReads=0
+   let stage='snapshot-down',writes=0,closeRequests=0,reportReads=new Set(),alertRole='admin',alertReads=0,registerReads=0
    const headers={'access-control-allow-origin':origin,'access-control-allow-headers':'*','access-control-allow-methods':'GET,POST,HEAD,OPTIONS'}
    await ctx.route('**/*',async r=>{
     const loc=new URL(r.request().url()), method=r.request().method(), key=loc.pathname.split('/').at(-1)
@@ -66,10 +69,21 @@ try{
     if(method==='POST'&&(loc.pathname==='/api/migration/actions'||key==='upt_admin_event_lifecycle_set'))writes++
     if(loc.origin!==database)return r.fulfill({status:404,json:{}})
     if(method==='OPTIONS')return r.fulfill({status:204,headers})
+    if(key==='upt_own_register_admin_report'){
+     registerReads++
+     assert.equal(alertRole,'admin')
+     assert.ok(!stage.startsWith('close-')&&!['snapshot-down','denied','register-archived'].includes(stage),'no register read outside the authorized closed dossier')
+     assert.deepEqual(r.request().postDataJSON(),{p_event:eventId})
+     if(stage==='register-down')return r.fulfill({status:503,json:{code:'PGRST000',message:'PRIVATE diagnostic'},headers:{...headers,'retry-after':'0','access-control-expose-headers':'Retry-After'}})
+     const empty=station(0,0,0,0,0)
+     const entry=stage==='register-wrong-event'?{...report,eventId:actorId}:stage==='register-zero'?{...report,...empty,outstandingHalfUnits:0,stations:{tokens:empty,bar:empty,merch:empty}}:report
+     const json=stage.startsWith('register-')?{status:'confirmed',report:entry}:{status:'not_active'}
+     return r.fulfill({status:200,json,headers})
+    }
     if(key==='upt_event_command_snapshot'){
      if(stage==='snapshot-down')return r.fulfill({status:503,json:{code:'PGRST000',message:'fixture snapshot interrupted'},headers:{...headers,'retry-after':'0','access-control-expose-headers':'Retry-After'}})
      if(stage==='denied')return r.fulfill({status:403,json:{code:'42501',message:'fixture denied'},headers})
-     return r.fulfill({status:200,json:stage.startsWith('close-')?{...snapshot,event:{...record,status:'end',ended:true}}:snapshot,headers})
+     return r.fulfill({status:200,json:stage.startsWith('close-')?{...snapshot,event:{...record,status:'end',ended:true}}:stage==='register-archived'?{...snapshot,event:{...record,status:'archived'}}:stage.startsWith('register-')?{...snapshot,sales:{...snapshot.sales,netCents:1400}}:snapshot,headers})
     }
     if(key==='upt_operational_alerts'){
      alertReads++
@@ -119,6 +133,7 @@ try{
    await page.getByRole('heading',{name:temporary,exact:true}).waitFor()
    assert.equal(page.url(),path)
    assert.equal(reportReads.size,0,'temporary snapshot outage may not start end-report reads')
+   assert.equal(registerReads,0)
    const retryLink=page.getByRole('link',{name:retry,exact:true})
    stage='report-down'
    await (mobile?retryLink.tap():retryLink.click())
@@ -152,6 +167,42 @@ try{
    assert.deepEqual((await time.locator('b').textContent()).match(/\d+/g),['0','1'],'round total 58 seconds once, not every separate 29-second session')
    assert.equal(await time.getByRole('status').count(),0)
    assert.equal(await panel.getByRole('status').count(),0)
+   const register=panel.locator('[data-event-register-total]')
+   await panel.locator('[data-event-register-total="inactive"]').waitFor()
+   const money=(cents)=>new Intl.NumberFormat({nl:'nl-BE',fr:'fr-BE',en:'en-GB',de:'de-DE'}[locale],{style:'currency',currency:'EUR'}).format(cents/100)
+   const voucher=(amount)=>new Intl.NumberFormat({nl:'nl-BE',fr:'fr-BE',en:'en-GB',de:'de-DE'}[locale]).format(amount)
+   const registerRetry={nl:'Kassasaldo opnieuw laden',fr:'Recharger le solde de caisse',en:'Reload register balance',de:'Kassensaldo neu laden'}[locale]
+   for(const eventPath of [path,origin+'/events/'+eventId+'/command']){
+    stage='register-down'
+    await page.goto(eventPath,{waitUntil:'domcontentloaded'})
+    await panel.locator('[data-event-register-total="unavailable"]').waitFor()
+    assert.equal(await register.locator('dd').count(),0)
+    assert.doesNotMatch(await register.textContent(),/PRIVATE/)
+    stage='register-verified'
+    const retryRegister=register.getByRole('link',{name:registerRetry,exact:true})
+    await (mobile?retryRegister.tap():retryRegister.click())
+    await panel.locator('[data-event-register-total="verified"]').waitFor()
+    assert.equal(page.url(),eventPath)
+    assert.equal(await register.locator('[data-register-booked]').textContent(),money(4475))
+    assert.equal(await register.locator('[data-register-before-rounding]').textContent(),money(4473))
+    assert.equal(await register.locator('[data-register-issued]').textContent(),voucher(10))
+    assert.equal(await register.locator('[data-register-redeemed]').textContent(),voucher(3.5))
+    assert.equal(await register.locator('[data-register-outstanding]').textContent(),voucher(6.5))
+    assert.match((await panel.locator('b').allTextContents())[4],/14/,'existing net total remains separate')
+    stage='register-zero'
+    await page.reload()
+    await panel.locator('[data-event-register-total="verified"]').waitFor()
+    assert.equal(await register.locator('[data-register-booked]').textContent(),money(0))
+    stage='register-wrong-event'
+    await page.reload()
+    await panel.locator('[data-event-register-total="unavailable"]').waitFor()
+    assert.equal(await register.locator('dd').count(),0)
+    stage='register-archived'
+    const beforeArchive=registerReads
+    await page.reload()
+    await panel.locator('[data-event-register-total="archived"]').waitFor()
+    assert.equal(registerReads,beforeArchive)
+   }
    const alerts=page.locator('[data-event-alerts]')
    const copy={nl:['Meldingen opnieuw laden','Niet bevestigd'],fr:['Recharger les alertes','Non confirmé'],
     en:['Reload alerts','Not confirmed'],de:['Meldungen neu laden','Nicht bestätigt']}[locale]
@@ -223,9 +274,11 @@ try{
    assert.equal(page.url(),path)
    stage='denied'
    reportReads.clear()
+   const beforeDeny=registerReads
    await page.reload()
    await page.waitForURL(origin+'/portals/administration/modules/events')
    assert.equal(reportReads.size,0,'confirmed denial must not start end-report reads')
+   assert.equal(registerReads,beforeDeny)
    assert.equal(writes,0)
    stage='alerts-ready'
    alertRole='responsible_lead'
@@ -233,12 +286,13 @@ try{
    await page.locator('[data-event-alerts="verified"]').waitFor()
    assert.equal(await page.locator('[data-event-end-report]').count(),0)
    alertRole='staff'
-   const previousReads=alertReads
+   const previousReads=alertReads,previousRegisterReads=registerReads
    await page.reload()
    await page.getByRole('heading',{name:record.name,exact:true}).waitFor()
    assert.equal(alertReads,previousReads,'staff must not query the operational alerts RPC')
    assert.equal(await alerts.count(),0)
-   console.log('PASS Office / Admin / Responsible alerts and incident-free read retry; staff receives no alerts',locale,mobile?'mobile':'desktop')
+   assert.equal(registerReads,previousRegisterReads)
+   console.log('PASS Office / Admin / Responsible alerts and event register with read retry; staff receives no privileged reads',locale,mobile?'mobile':'desktop')
   }finally{await ctx.close()}
  }
 }finally{await browser?.close();await new Promise(r=>server.close(r))}
