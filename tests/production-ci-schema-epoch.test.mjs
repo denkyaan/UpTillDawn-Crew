@@ -30,3 +30,21 @@ test('production deploy is not modified or made dependent on an unvalidated epoc
  assert.match(deployment,/Require successful full CI for exact release commit/)
  assert.match(deployment,/Production Supabase RPC contract/)
 })
+
+test('fast validation catches missing or misplaced public RPC types for the new migration bundle',()=>{
+ const migrations=[
+  '20261205131000_distinguish_new_promotion_task_assignments.sql',
+  '20261205140000_owner_bound_god_sql_diagnostics.sql',
+  '20261205232000_admin_own_register_report_read.sql',
+ ].map(file=>readFileSync('supabase/migrations/'+file,'utf8')).join('\n')
+ const declared=[...migrations.matchAll(/^create function public\.([a-z0-9_]+)\(/gmi)].map(match=>match[1])
+ assert.equal(declared.length,5)
+ const types=readFileSync('types/crew-database.ts','utf8')
+ const functions=types.slice(types.indexOf('    Functions: {'),types.indexOf('    Enums: {'))
+ const names=[...functions.matchAll(/^      ([a-z0-9_]+):/gm)].map(match=>match[1])
+ assert.deepEqual(names,[...new Set(names)].sort(),'public RPCs must follow generated order, without duplicates')
+ for(const name of declared)assert.ok(names.includes(name),name+' missing from checked-in public database types')
+ assert.match(functions,/upt_own_register_admin_report: \{\n +Args: \{ p_event: string; p_workplace\?: string \}\n +Returns: Json\n/)
+ assert.match(functions,/upt_god_sql_diagnostics: \{\n +Args: \{ p_check: string; p_token: string \}\n +Returns: Json\n/)
+ assert.match(functions,/upt_my_promotion_assignment_summary: \{\n +Args: never\n +Returns: \{\n +in_progress: number\n +not_started: number\n +unclassified: number\n +\}\[\]/)
+})

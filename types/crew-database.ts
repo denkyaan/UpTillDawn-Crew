@@ -6358,20 +6358,16 @@ export type Database = {
         }
         Returns: string
       }
-      upt_admin_classify_event_task_assignment: {
-        Args: { p_assignment: string; p_scope: string }
-        Returns: string
-      }
       upt_admin_assign_event_promotion_task: {
         Args: { p_task: string; p_user: string }
         Returns: string
       }
-      upt_my_promotion_assignment_summary: {
-        Args: never
-        Returns: { not_started: number; in_progress: number; unclassified: number }[]
-      }
       upt_admin_assign_promotion_task: {
         Args: { p_task: string; p_user: string }
+        Returns: string
+      }
+      upt_admin_classify_event_task_assignment: {
+        Args: { p_assignment: string; p_scope: string }
         Returns: string
       }
       upt_admin_correct_time: {
@@ -7330,7 +7326,6 @@ export type Database = {
         Returns: undefined
       }
       upt_god_database_secret: { Args: { p_token: string }; Returns: string }
-      upt_god_sql_diagnostics: { Args: { p_token: string; p_check: string }; Returns: Json }
       upt_god_error_report_mark_working: {
         Args: { p_report: string; p_token: string }
         Returns: undefined
@@ -7385,6 +7380,10 @@ export type Database = {
       upt_god_set_credentials: {
         Args: { p_login: string; p_password: string }
         Returns: undefined
+      }
+      upt_god_sql_diagnostics: {
+        Args: { p_check: string; p_token: string }
+        Returns: Json
       }
       upt_god_upload_security_audit: {
         Args: { p_limit?: number; p_token: string }
@@ -7631,6 +7630,14 @@ export type Database = {
           role: string
         }[]
       }
+      upt_my_promotion_assignment_summary: {
+        Args: never
+        Returns: {
+          in_progress: number
+          not_started: number
+          unclassified: number
+        }[]
+      }
       upt_notification_badge_count: { Args: never; Returns: number }
       upt_operational_alerts: {
         Args: never
@@ -7666,6 +7673,10 @@ export type Database = {
       }
       upt_own_register_admin_photos: {
         Args: { p_event: string; p_tiles: string[]; p_workplace: string }
+        Returns: Json
+      }
+      upt_own_register_admin_report: {
+        Args: { p_event: string; p_workplace?: string }
         Returns: Json
       }
       upt_own_register_admin_save_tile: {
