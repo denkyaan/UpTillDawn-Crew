@@ -93,11 +93,19 @@ $register$;
 revoke all on function upt_private.own_register_current_operator_scope() from public,anon,authenticated,service_role;
 
 -- Future signed PostgREST transport. Direct grants remain absent and a
--- database-owned switch (no row by default) must separately permit dispatch.
--- The application will use the caller's signed bearer, not a service secret.
+-- database-owned switch (no row by default) pins a Main rehearsal to one
+-- dedicated event and one synthetic operator with an expiring test window.
+-- No activation, provider integration, or application role grant.
 create table upt_private.own_register_transport_release(
  singleton boolean primary key check(singleton),
- enabled boolean not null default false
+ enabled boolean not null default false,
+ test_event_id uuid references public.events(id) on delete restrict,
+ test_operator_id uuid references public.profiles(id) on delete restrict,
+ starts_at timestamptz not null default statement_timestamp(),
+ expires_at timestamptz,
+ constraint own_register_rehearsal_requires_scope check (
+  not enabled or (test_event_id is not null and test_operator_id is not null and expires_at is not null
+   and isfinite(starts_at) and isfinite(expires_at) and expires_at>starts_at and expires_at<=starts_at+interval '8 hours'))
 );
 alter table upt_private.own_register_transport_release enable row level security;
 revoke all on table upt_private.own_register_transport_release from public,anon,authenticated,service_role;
@@ -109,19 +117,29 @@ create function public.upt_own_register_staff_transport(
  p_half_pieces integer default null,p_tender_clear boolean default null)
 returns jsonb language plpgsql volatile security definer set search_path=pg_catalog
 as $register_transport$
+declare scoped_event uuid; discovered jsonb;
 begin
  if upt_private.own_register_signed_staff() is not true then
   raise exception 'own_register_transport_unavailable' using errcode='42501';
  end if;
- perform 1 from upt_private.own_register_transport_release r where r.singleton and r.enabled for share;
- if not found then raise exception 'own_register_transport_unavailable' using errcode='42501';end if;
+ select r.test_event_id into scoped_event from upt_private.own_register_transport_release r
+ where r.singleton and r.enabled and r.test_operator_id=auth.uid()
+  and r.starts_at<=statement_timestamp() and statement_timestamp()<r.expires_at
+  and exists(select 1 from public.events e where e.id=r.test_event_id
+   and e.name='UPT-QA-REGISTER-'||e.id::text) for share;
+ if not found or scoped_event is null then raise exception 'own_register_transport_unavailable' using errcode='42501';end if;
 
  if p_command='discover' and p_station is null and p_event is null and p_workplace is null
   and p_session is null and p_request is null and p_received is null and p_tiles is null
   and p_tariff is null and p_half_pieces is null and p_tender_clear is null then
-  return upt_private.own_register_current_operator_scope();
+  discovered:=upt_private.own_register_current_operator_scope();
+  if discovered->>'eventId'=scoped_event::text then return discovered;end if;
+  return null;
  end if;
 
+ if p_event is distinct from scoped_event then
+  raise exception 'own_register_transport_unavailable' using errcode='42501';
+ end if;
  if p_station in ('tokens','bar','merch') and p_event is not null and p_workplace is not null
   and p_session is not null then
   if p_command='checkout' and p_request is not null and p_received is not null and p_tiles is not null

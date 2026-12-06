@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {testEnvironment,withSignedStaffWorker} from './staff-register-http-fixture.mjs'
+import {withSignedStaffWorker} from './staff-register-http-fixture.mjs'
 
 const id=n=>'10000000-0000-4000-8000-'+String(n).padStart(12,'0')
 const staff={id:id(42),role:'staff',effective_role:'staff',is_owner:false,approved:true,account_blocked:false}
@@ -11,14 +11,17 @@ const receipt={...ref,receiptId:id(5),tariffRevision:1,lines:[{amountCents:500,q
 const order={...ref,tariffRevision:1,receivedCents:1000,tiles:[{amountCents:500,quantity:2}]}
 
 test('the real native cashier route is closed before session lookup by default and outside its exact configured runtime',async()=>{
- await withSignedStaffWorker({actor:staff.id,lookupIdentity:()=>[staff],replayRpc:()=>scope},async ({call,calls})=>{
+ await withSignedStaffWorker({actor:staff.id,testEvent:scope.eventId,lookupIdentity:()=>[staff],replayRpc:()=>scope},async ({call,calls,configured})=>{
   for(const {env,origin,status} of [
-   {env:{...testEnvironment,UPT_STAFF_REGISTER_HTTP_ENABLED:undefined},status:404},
-   {env:{...testEnvironment,UPT_STAFF_REGISTER_RUNTIME:undefined},status:404},
-   {env:{...testEnvironment,UPT_STAFF_REGISTER_RUNTIME:'production'},status:404},
-   {env:{...testEnvironment,UPT_MIGRATION_ALLOW_WRITES:'false'},status:404},
-   {env:{...testEnvironment,UPT_MIGRATION_RUNTIME_TARGET:'main-qa'},origin:'https://uptilldawn-modern-main.uptilldawn.workers.dev',status:404},
-   {env:testEnvironment,origin:'https://www.example.invalid',status:503},
+   {env:{...configured,UPT_STAFF_REGISTER_HTTP_ENABLED:undefined},status:404},
+   {env:{...configured,UPT_STAFF_REGISTER_RUNTIME:undefined},status:404},
+   {env:{...configured,UPT_STAFF_REGISTER_RUNTIME:'production'},status:404},
+   {env:{...configured,UPT_MIGRATION_ALLOW_WRITES:'false'},status:404},
+   {env:{...configured,UPT_STAFF_REGISTER_MAIN_TEST_EVENT:undefined},status:404},
+   {env:{...configured,UPT_STAFF_REGISTER_MAIN_TEST_OPERATOR:'invalid'},status:404},
+   {env:{...configured,UPT_STAFF_REGISTER_MAIN_TEST_EVENT:'00000000-0000-0000-0000-000000000000'},status:404},
+   {env:{...configured,UPT_MIGRATION_RUNTIME_TARGET:'main-qa'},origin:'https://uptilldawn-modern-main.uptilldawn.workers.dev',status:404},
+   {env:configured,origin:'https://www.example.invalid',status:503},
   ]){
    const response=await call('active-register',{env,origin})
    assert.equal(response.status,status)
@@ -30,7 +33,7 @@ test('the real native cashier route is closed before session lookup by default a
 
 test('normal staff cookie authority cannot be substituted with role flags or elevated previews',async()=>{
  let identity=null
- await withSignedStaffWorker({actor:staff.id,lookupIdentity:()=>identity?[identity]:[],replayRpc:()=>scope},async ({call,calls})=>{
+ await withSignedStaffWorker({actor:staff.id,testEvent:scope.eventId,lookupIdentity:()=>identity?[identity]:[],replayRpc:()=>scope},async ({call,calls})=>{
   const noSession=await call('active-register',{cookies:'role=staff',extra:{Authorization:'Bearer fixture'}})
   assert.equal(noSession.status,401)
   assert.deepEqual(calls,[])
@@ -48,7 +51,7 @@ test('normal staff cookie authority cannot be substituted with role flags or ele
 test('the real native route dispatches only once, recovers exact receipt with the same signed employee, and does not widen scope',async()=>{
  const commands=[]
  let saved=null
- await withSignedStaffWorker({actor:staff.id,lookupIdentity:()=>[staff],replayRpc:args=>{
+ await withSignedStaffWorker({actor:staff.id,testEvent:scope.eventId,lookupIdentity:()=>[staff],replayRpc:args=>{
   commands.push(args)
   if(args.p_command==='discover')return scope
   if(args.p_command==='checkout'){saved=receipt;throw new TypeError('lost commit response')}
@@ -57,6 +60,9 @@ test('the real native route dispatches only once, recovers exact receipt with th
   throw Error('unexpected command')
  }},async ({call,calls})=>{
   assert.deepEqual(await (await call('active-register')).json(),scope)
+  const otherEvent=await call('catalogue?'+new URLSearchParams({...scope,eventId:id(91)}))
+  assert.equal(otherEvent.status,503)
+  assert.deepEqual(commands.map(x=>x.p_command),['discover'],'no database register RPC for a foreign event')
   const mismatch=await call('catalogue?'+new URLSearchParams({...scope,workplaceId:id(99)}))
   assert.equal(mismatch.status,503)
   const forged=await call('checkout',{body:{...order,actorId:id(97)}})
@@ -69,5 +75,17 @@ test('the real native route dispatches only once, recovers exact receipt with th
   assert.deepEqual(commands[2],{p_command:'checkout',p_station:'tokens',p_event:scope.eventId,p_workplace:scope.workplaceId,
    p_session:scope.workSessionId,p_request:ref.requestId,p_received:1000,p_tiles:order.tiles,p_tariff:1})
   assert.equal(calls.filter(x=>x.endsWith('/upt_own_register_staff_transport')).length,4)
+ })
+})
+
+test('a different signed account cannot use the test event, and a mismatched discovery returns no register',async()=>{
+ await withSignedStaffWorker({actor:staff.id,testEvent:scope.eventId,lookupIdentity:()=>[staff],
+  replayRpc:()=>({...scope,eventId:id(91)})},async({call,calls,configured})=>{
+  const wrong=await call('active-register',{env:{...configured,UPT_STAFF_REGISTER_MAIN_TEST_OPERATOR:id(43)}})
+  assert.equal(wrong.status,401)
+  assert.deepEqual(calls,['/rest/v1/rpc/upt_current_session_context'])
+  const foreign=await call('active-register')
+  assert.equal(foreign.status,200)
+  assert.equal(await foreign.json(),null)
  })
 })

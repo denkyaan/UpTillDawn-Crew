@@ -4,6 +4,7 @@ import {staffRegisterRequest} from './staff-register-request.ts'
 
 export const STAFF_REGISTER_PREFIX='/api/crew/register'
 type RegisterWorker={
+ id:unknown
  role:unknown
  effectiveRole:unknown
  owner:unknown
@@ -16,16 +17,20 @@ type RegisterScope={
  supabaseUrl:unknown
  publishableKey:unknown
  writesAllowed:boolean
+ testEvent:unknown
+ testOperator:unknown
 }
+
+const uuid=(value:unknown):value is string=>typeof value==='string'&&
+ /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(value)&&value!=='00000000-0000-0000-0000-000000000000'
 
 /** This is a separate operational switch, not the loopback rehearsal flag.
  * Neither a different host nor the Main candidate grants scoped access. */
 export function staffRegisterHostOrigin(request:Request,scope:RegisterScope):string|null{
- if(scope.writesAllowed!==true||typeof scope.publishableKey!=='string'||
-    !scope.publishableKey.startsWith('sb_publishable_'))return null
- const runtime=scope.enableFor==='main'?GOD_ENVIRONMENTS.main:
-  scope.enableFor==='production'?GOD_ENVIRONMENTS.production:null
- return runtime&&scope.supabaseUrl===runtime.supabaseUrl&&new URL(request.url).origin===runtime.origin
+ if(scope.writesAllowed!==true||scope.enableFor!=='main'||!uuid(scope.testEvent)||!uuid(scope.testOperator)||
+    typeof scope.publishableKey!=='string'||!scope.publishableKey.startsWith('sb_publishable_'))return null
+ const runtime=GOD_ENVIRONMENTS.main
+ return scope.supabaseUrl===runtime.supabaseUrl&&new URL(request.url).origin===runtime.origin
   ?runtime.origin:null
 }
 export const staffRegisterNotFound=()=>Response.json({status:'unavailable'},{status:404,headers:{
@@ -42,8 +47,15 @@ export function signedStaffRegisterHost(
  if(!origin)return Promise.resolve(staffRegisterNotFound())
  return staffRegisterRequest({origin,prefix:STAFF_REGISTER_PREFIX,async authorize(){
   const worker=await verify()
-  if(!worker||worker.role!=='staff'||worker.effectiveRole!=='staff'||worker.owner!==false||
+  if(!worker||worker.id!==scope.testOperator||worker.role!=='staff'||worker.effectiveRole!=='staff'||worker.owner!==false||
      worker.approved!==true||worker.blocked!==false)return null
-  return signedStaffRegisterTransport(worker.rpc)
+  return signedStaffRegisterTransport(async(name,args)=>{
+   if(args.p_command!=='discover'&&args.p_event!==scope.testEvent)return {data:null,error:'rehearsal_scope_unavailable'}
+   const result=await worker.rpc(name,args)
+   if(args.p_command==='discover'&&result?.error===null&&result.data!==null&&
+      (typeof result.data!=='object'||!('eventId' in result.data)||result.data.eventId!==scope.testEvent))
+    return {data:null,error:null}
+   return result
+  })
  }})(request)
 }

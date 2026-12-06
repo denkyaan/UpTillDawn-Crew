@@ -13,9 +13,15 @@ const names={
  fr:{tokens:'Jetons',bar:'Boissons',merch:'Merch'},
  de:{tokens:'Wertmarken',bar:'Getränke',merch:'Merch'},
 } as const
+const rehearsalNotice={
+ nl:'Proefkassa op Main. Gebruik alleen testbestellingen. Ontvang geen echt geld.',
+ en:'Main test register. Use test orders only. Do not collect real money.',
+ fr:'Caisse de test sur Main. Utilisez uniquement des commandes fictives. N’encaissez pas d’argent réel.',
+ de:'Testkasse auf Main. Verwende nur Testbestellungen. Nimm kein echtes Geld an.',
+} as const
 const prefix='/api/crew/register/'
 const supportsRegister=()=>typeof window!=='undefined'&&
- (window.location.origin===GOD_ENVIRONMENTS.main.origin||window.location.origin===GOD_ENVIRONMENTS.production.origin)
+ window.location.origin===GOD_ENVIRONMENTS.main.origin
 
 async function request(path:string,signal:AbortSignal,body?:unknown){
  if(!supportsRegister())throw new Error('Staff register unavailable')
@@ -95,6 +101,7 @@ function Entry({actorId,cards,locale}:Props){
  }
  return <div ref={host} hidden={!scope}>{scope&&<section aria-label={names[locale][scope.station]} data-staff-app-register={scope.station}
   className="space-y-3 rounded-xl border p-4">
+  <p data-staff-rehearsal-notice className="text-sm font-semibold">{rehearsalNotice[locale]}</p>
   <button type="button" aria-expanded={opened} onClick={()=>setOpened(value=>!value)}
    className="rounded-md border px-3 py-2 font-semibold">{names[locale][scope.station]}</button>
   {opened&&<StaffWorkplaceRegister actorId={actorId} eventId={scope.eventId} workplaceId={scope.workplaceId}

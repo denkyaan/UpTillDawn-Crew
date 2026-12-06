@@ -10,6 +10,8 @@ async function handle(request:Request){
   enableFor:process.env.UPT_STAFF_REGISTER_RUNTIME,
   supabaseUrl:process.env.NEXT_PUBLIC_SUPABASE_URL,
   publishableKey:process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY,
+  testEvent:process.env.UPT_STAFF_REGISTER_MAIN_TEST_EVENT,
+  testOperator:process.env.UPT_STAFF_REGISTER_MAIN_TEST_OPERATOR,
   writesAllowed:process.env.UPT_STAFF_REGISTER_HTTP_ENABLED==='true',
  },async()=>{
   const user=await getCurrentUser()
@@ -18,7 +20,7 @@ async function handle(request:Request){
   // The pending, default-revoked database function is not yet a runtime
   // guarantee. Cast only this one schema contract, not the signed client.
   const rpc=db.rpc.bind(db) as unknown as StaffRegisterRpc
-  return {role:user.realRole,effectiveRole:user.role,owner:user.isOwner,
+  return {id:user.id,role:user.realRole,effectiveRole:user.role,owner:user.isOwner,
    approved:user.approved,blocked:user.account_blocked,rpc}
  })
 }

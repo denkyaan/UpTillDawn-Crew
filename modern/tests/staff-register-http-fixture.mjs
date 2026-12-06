@@ -17,7 +17,8 @@ export const staffCookie=actor=>{
   access_token:token,token_type:'bearer',refresh_token:'fixture-refresh',expires_at,expires_in:3600,user,
  })}
 }
-export async function withSignedStaffWorker({actor,lookupIdentity,replayRpc},exercise){
+export async function withSignedStaffWorker({actor,testEvent,lookupIdentity,replayRpc},exercise){
+ const configured={...testEnvironment,UPT_STAFF_REGISTER_MAIN_TEST_EVENT:testEvent,UPT_STAFF_REGISTER_MAIN_TEST_OPERATOR:actor}
  const {token,cookie}=staffCookie(actor)
  const original=globalThis.fetch
  const calls=[]
@@ -37,11 +38,11 @@ export async function withSignedStaffWorker({actor,lookupIdentity,replayRpc},exe
    return Response.json({message:'fixture checkout unavailable',code:'42501'},{status:403})
   }
  }
- const call=(path,{body,cookies=cookie,origin=MAIN_ORIGIN,env=testEnvironment,extra={}}={})=>
+ const call=(path,{body,cookies=cookie,origin=MAIN_ORIGIN,env=configured,extra={}}={})=>
   app.request(new Request(origin+'/api/crew/register/'+path,{
    method:body===undefined?'GET':'POST',
    headers:{Cookie:cookies,'Sec-Fetch-Site':'same-origin',...(body===undefined?{}:{Origin:origin,'Content-Type':'application/json'}),...extra},
    ...(body===undefined?{}:{body:JSON.stringify(body)}),
   }),{},env)
- try{return await exercise({call,calls})}finally{globalThis.fetch=original}
+ try{return await exercise({call,calls,configured})}finally{globalThis.fetch=original}
 }

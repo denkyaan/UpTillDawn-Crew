@@ -327,6 +327,9 @@ export async function exerciseStaffRegisterBrowser({actorId,scope,privateBackend
     if(ordinary){
      await register().waitFor()
      assert.equal(await button(checkout).count(),0,'register actions stay closed until the tab is opened')
+     const notice=page.locator('[data-staff-rehearsal-notice]')
+     await notice.waitFor()
+     assert.match(await notice.textContent(),{nl:/Proefkassa.*geen echt geld/,en:/test register.*real money/,fr:/Caisse de test.*argent réel/,de:/Testkasse.*echtes Geld/}[locale])
      failSummary=locale==='nl'&&!mobile
      await activate(button(ordinaryName))
      if(locale==='nl'&&!mobile){

@@ -585,10 +585,16 @@ WITH release_migrations(version,name) AS (
         WHERE CASE WHEN privilege.grantee=0 THEN true
                    ELSE pg_has_role(subject.role_name,privilege.grantee,'USAGE') END)
       FROM pg_class c WHERE c.oid=(SELECT object_oid FROM private_relations WHERE relation_name='own_register_transport_release')),false)
+    AND EXISTS (SELECT 1 FROM pg_constraint k WHERE k.conrelid=(SELECT object_oid FROM private_relations
+      WHERE relation_name='own_register_transport_release') AND k.conname='own_register_rehearsal_requires_scope'
+      AND k.contype='c' AND k.convalidated)
     AND coalesce((
       SELECT p.prosecdef AND p.provolatile='v' AND p.proconfig @> ARRAY['search_path=pg_catalog']::text[]
         AND position('upt_private.own_register_signed_staff()' in p.prosrc)>0
         AND position('upt_private.own_register_transport_release' in p.prosrc)>0
+        AND position('r.test_operator_id=auth.uid()' in p.prosrc)>0
+        AND position('UPT-QA-REGISTER-' in p.prosrc)>0
+        AND position('p_event is distinct from scoped_event' in p.prosrc)>0
         AND NOT EXISTS (SELECT 1 FROM (VALUES ('anon'),('authenticated'),('service_role')) AS subject(role_name)
           WHERE has_function_privilege(subject.role_name,p.oid,'EXECUTE'))
       FROM pg_proc p WHERE p.oid=to_regprocedure(

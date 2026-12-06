@@ -59,6 +59,8 @@ try{
  insert into events values ('${event}','live',now()-interval '1 hour',now()+interval '1 hour'),
  ('${otherEvent}','live',now()-interval '1 hour',now()+interval '1 hour'),
  ('${preEvent}','draft',now()+interval '1 day',now()+interval '2 days');
+ alter table public.events add column name text;
+ update public.events set name='UPT-QA-REGISTER-'||id::text where id in ('${event}','${otherEvent}');
  insert into workplaces values ('${ownTokens}','${event}',true,'01'),('${ownBar}','${event}',true,'02'),
  ('${ownMerch}','${event}',true,'03'),('${otherDesk}','${otherEvent}',true,'04'),('${preDesk}','${preEvent}',true,'05');
  insert into shifts values
@@ -290,7 +292,23 @@ try{
  await verify(asSignedTransport('authenticated',{p_command:'discover'}),{code:'42501',message:'own_register_transport_unavailable'})
  await q('insert into upt_private.own_register_transport_release(singleton) values(true)')
  await verify(asSignedTransport('authenticated',{p_command:'discover'}),{code:'42501',message:'own_register_transport_unavailable'})
- await q('update upt_private.own_register_transport_release set enabled=true')
+ await verify(q('update upt_private.own_register_transport_release set enabled=true'),{code:'23514'})
+ const setRehearsal=async()=>{
+  await q(`update upt_private.own_register_transport_release
+   set enabled=true,test_event_id=$1,test_operator_id=$2,starts_at=statement_timestamp(),expires_at=statement_timestamp()+interval '1 hour'`,[event,staff])
+ }
+ await setRehearsal()
+ await q("update public.events set name='Other event name' where id=$1",[event])
+ await verify(asSignedTransport('authenticated',{p_command:'discover'}),{code:'42501',message:'own_register_transport_unavailable'})
+ await q("update public.events set name='UPT-QA-REGISTER-'||id::text where id=$1",[event])
+ await verify(q("update upt_private.own_register_transport_release set expires_at='infinity'"),{code:'23514'})
+ await q(`update upt_private.own_register_transport_release
+  set starts_at=statement_timestamp()-interval '2 hours',expires_at=statement_timestamp()-interval '1 hour'`)
+ await verify(asSignedTransport('authenticated',{p_command:'discover'}),{code:'42501',message:'own_register_transport_unavailable'})
+ await setRehearsal()
+ await q('update upt_private.own_register_transport_release set test_event_id=$1',[otherEvent])
+ assert.equal(await asSignedTransport('authenticated',{p_command:'discover'}),null)
+ await setRehearsal()
  for(const role of ['anon','service_role']){
   await verify(asSignedTransport(role,{p_command:'discover'}),{code:'42501',message:'permission denied for function upt_own_register_staff_transport'})
  }
@@ -310,7 +328,7 @@ try{
   let original=null,checkoutCalls=0
   const scope=scopeFor(station,desk)
   const ref={...scope,requestId}
-  await httpFixture.withSignedStaffWorker({actor:staff,
+  await httpFixture.withSignedStaffWorker({actor:staff,testEvent:event,
    lookupIdentity:()=>[{id:staff,role:'staff',effective_role:'staff',approved:true,account_blocked:false,is_owner:false}],
    replayRpc:async args=>{
     const result=await asSignedTransport('authenticated',args)
@@ -365,17 +383,17 @@ try{
   {receiptCount:0,originalCashSalesCents:0,bookedCashCents:0,issuedHalfUnits:0,redeemedHalfUnits:0})
  for(const delta of [{p_workplace:otherDesk},{p_event:otherEvent},{p_session:uuid(97)},{p_station:'bar'}]){
   await verify(asSignedTransport('authenticated',{p_command:'shift-summary',...liveScope,...delta}),
-   {code:'42501',message:'own_register_scope_unavailable'})
+   {code:'42501',message:delta.p_event?'own_register_transport_unavailable':'own_register_scope_unavailable'})
  }
  await verify(asSignedTransport('authenticated',{p_command:'shift-summary',...liveScope,p_request:uuid(98)}),
   {code:'22023',message:'own_register_transport_invalid'})
  await localActor(another)
  await verify(asSignedTransport('authenticated',{p_command:'shift-summary',...liveScope}),
-  {code:'42501',message:'own_register_scope_unavailable'})
+  {code:'42501',message:'own_register_transport_unavailable'})
  await localActor(staff)
  await q('update upt_private.own_register_transport_release set enabled=false')
  await verify(asSignedTransport('authenticated',{p_command:'discover'}),{code:'42501',message:'own_register_transport_unavailable'})
- await q('update upt_private.own_register_transport_release set enabled=true')
+ await setRehearsal()
  await verify(catalogue('bar',ownBar),{code:'42501'})
  await verify(catalogue('tokens',ownTokens,event,uuid(100)),{code:'42501'})
  await verify(catalogue('tokens',otherDesk,otherEvent),{code:'42501'})
@@ -633,6 +651,7 @@ try{
  assert.deepEqual(await book('merch',ownMerch,refId,2235,[...sold].reverse()),soldReceipt)
  assert.deepEqual(await bounds(),[1,1,0])
  assert.deepEqual((await catalogue('merch',ownMerch)).tiles.map(tile=>tile.available),[1,0])
+ console.log('Main test register isolation: one signed operator and one marked test event, expired/renamed/foreign contexts denied; no grants by migration.')
  console.log('Private operator catalogue: Tokens → Drank → Merch reuses the actual shift scope, prices and fresh stock; no app grants or side effects.')
  await verify(book('merch',ownMerch,uuid(51),1240,[{tileId:hatTile,quantity:1}]),{code:'22023',message:'own_register_stock_unavailable'})
  const rounded=await throughNativeHttp('merch',ownMerch,uuid(52),{receivedCents:1240,tiles:[{tileId:shirtTile,quantity:1}]})
