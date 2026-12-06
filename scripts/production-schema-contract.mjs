@@ -22,10 +22,15 @@ const relations=[
  ['upt_personnel_role_slots',['user_id','role_one','role_two','updated_at']],
 ]
 
-/** Resolve columns without reading rows or requiring a privileged database key. */
-export async function checkProductionSchema({url,key,fetcher=fetch}){
+function productionDatabase(url){
  const target=new URL(url)
  if(target.origin!==productionOrigin||target.pathname!=='/'||target.search||target.hash||target.username||target.password)throw Error('Production schema check requires the pinned production database')
+ return target
+}
+
+/** Resolve columns without reading rows or requiring a privileged database key. */
+export async function checkProductionSchema({url,key,fetcher=fetch}){
+ const target=productionDatabase(url)
  if(!key)throw Error('Production publishable key is missing')
  const checks=[],failed=[]
  async function inspect([table,columns]){
@@ -51,9 +56,53 @@ export async function checkProductionSchema({url,key,fetcher=fetch}){
  return checks
 }
 
+const signedAuthRpcs=[
+ ['upt_current_profile',{}],
+ ['upt_current_is_owner',{}],
+ ['upt_current_effective_role',{}],
+ // Not a legal role value: the probe is anonymous and must never request
+ // an actual change, even if a future regression exposes the RPC.
+ ['upt_set_admin_role_mode',{p_role:'__production_anonymous_probe__'}],
+]
+
+/** A matching PostgREST permission denial proves the signed-only RPC resolved.
+ * A successful anonymous response or any unverified denial blocks publication.
+ */
+export async function checkProductionAuthRpcs({url,key,fetcher=fetch}){
+ const target=productionDatabase(url)
+ if(!/^sb_publishable_[a-zA-Z0-9_-]+$/.test(key??''))throw Error('Production RPC check requires a publishable key')
+ const checks=await Promise.all(signedAuthRpcs.map(async ([name,args])=>{
+  try{
+   const response=await fetcher(new URL('/rest/v1/rpc/'+name,target),{
+    method:'POST',headers:{apikey:key,'Content-Type':'application/json'},body:JSON.stringify(args),
+    redirect:'error',cache:'no-store',signal:AbortSignal.timeout(12000),
+   })
+   const status=response.status
+   if(Number.isInteger(status)&&status>=100&&status<=599){
+    if(status===401||status===403){
+     const result=await response.json()
+     if(result?.code==='42501'&&result.message==='permission denied for function '+name)
+      return {name,status,access:'denied'}
+    }
+    return {name,status,error:'HTTP '+status+' did not confirm the expected function denial'}
+   }
+  }catch{/* never log provider response bodies, credentials or transport errors */}
+  return {name,error:'Request or response validation failed'}
+ }))
+ const failures=checks.filter(check=>check.error)
+ if(failures.length)throw Error('Production signed RPC checks failed: '+failures.map(({name,error})=>name+': '+error).join('; '))
+ return checks
+}
+
 if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
  try{
-  const checks=await checkProductionSchema({url:process.env.NEXT_PUBLIC_SUPABASE_URL,key:process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY})
-  for(const check of checks)console.log('PASS schema:',check.table,'HTTP',check.status)
+  const parameters={url:process.env.NEXT_PUBLIC_SUPABASE_URL,key:process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY}
+  if(process.argv[2]==='--signed-rpcs'){
+   const checks=await checkProductionAuthRpcs(parameters)
+   for(const check of checks)console.log('PASS signed RPC:',check.name,'HTTP',check.status)
+  }else{
+   const checks=await checkProductionSchema(parameters)
+   for(const check of checks)console.log('PASS schema:',check.table,'HTTP',check.status)
+  }
  }catch(error){console.error(error.message);process.exitCode=1}
 }

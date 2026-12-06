@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {readFileSync} from 'node:fs'
-import {checkProductionSchema} from '../scripts/production-schema-contract.mjs'
+import {checkProductionAuthRpcs,checkProductionSchema} from '../scripts/production-schema-contract.mjs'
 
 const url='https://eakoavcieossazqzplke.supabase.co',key='test-publishable-key'
 const response=(status,body)=>({status,json:async()=>body})
@@ -75,4 +75,57 @@ test('November production finance and owner-role contracts block release if miss
     :response(200,[])
   }),error=>error.message.includes(table+': HTTP 404'))
  }
+})
+
+test('all four production auth RPCs must return the exact anonymous denial without making a valid role change',async()=>{
+ const publishable='sb_publishable_synthetic_ONLY'
+ const fetched=[]
+ const result=await checkProductionAuthRpcs({url,key:publishable,fetcher:async(endpoint,options)=>{
+  assert.equal(endpoint.origin,url)
+  assert.equal(options.method,'POST')
+  assert.equal(options.redirect,'error')
+  assert.equal(options.cache,'no-store')
+  assert.ok(options.signal instanceof AbortSignal)
+  assert.deepEqual(options.headers,{apikey:publishable,'Content-Type':'application/json'})
+  const name=endpoint.pathname.split('/').at(-1)
+  const data=JSON.parse(options.body)
+  assert.deepEqual(data,name==='upt_set_admin_role_mode'?{p_role:'__production_anonymous_probe__'}:{})
+  fetched.push(name)
+  return response(name==='upt_current_is_owner'?403:401,{code:'42501',message:'permission denied for function '+name})
+ }})
+ assert.deepEqual(fetched,['upt_current_profile','upt_current_is_owner','upt_current_effective_role','upt_set_admin_role_mode'])
+ assert.deepEqual(result.map(({name,access})=>[name,access]),fetched.map(name=>[name,'denied']))
+})
+
+test('anonymous success, unavailable upstream and unrelated denial block without exposing response bodies',async()=>{
+ const fixtureSecret='do-not-report-fixture-response'
+ for(const wrong of [
+  response(503,{message:fixtureSecret}),
+  response(200,{value:fixtureSecret}),
+  response(302,{message:fixtureSecret}),
+  response(404,{code:'PGRST202',message:fixtureSecret}),
+  response(401,{code:'42501',message:'permission denied for function upt_current_profile'}),
+  response(401,{message:'Invalid API key '+fixtureSecret}),
+  response(403,{code:'42501',message:'permission denied for schema public'}),
+  {status:401,json:async()=>{throw Error(fixtureSecret)}},
+  null,
+ ]){
+  await assert.rejects(()=>checkProductionAuthRpcs({url,key:'sb_publishable_test',fetcher:async endpoint=>{
+   const name=endpoint.pathname.split('/').at(-1)
+   if(name!=='upt_current_effective_role')return response(401,{code:'42501',message:'permission denied for function '+name})
+   if(wrong===null)throw Error(fixtureSecret)
+   return wrong
+  }}),error=>error.message.includes('upt_current_effective_role')&&!error.message.includes(fixtureSecret))
+ }
+})
+
+test('only the pinned production origin and anonymous publishable key can reach the authentication probes',async()=>{
+ for(const config of [{url:'https://staging.example.test',key:'sb_publishable_test'},{url,key:'sb_secret_never_use'},{url,key:undefined}]){
+  await assert.rejects(()=>checkProductionAuthRpcs({...config,fetcher:assert.fail}),/pinned production database|publishable key/)
+ }
+ const workflow=readFileSync('.github/workflows/deploy-cloudflare.yml','utf8')
+ const gate=workflow.indexOf('node scripts/production-schema-contract.mjs --signed-rpcs')
+ assert.ok(gate>workflow.indexOf('node scripts/verify-production-live-preflight.mjs'))
+ assert.ok(gate<workflow.indexOf('wrangler secret put'))
+ assert.ok(gate<workflow.indexOf('Deploy production Worker'))
 })
