@@ -1,7 +1,7 @@
 'use client'
 
 import {useEffect,useRef,useState} from 'react'
-import {earlierRegisterAttempts,inspectEarlierRegisterReply,type CheckoutScope,type RegisterCheckoutTransport,type RegisterStation} from '../../lib/venue/register-checkout-intent'
+import {earlierRegisterAttempts,inspectEarlierRegisterReply,type EarlierRegisterScope,type RegisterCheckoutTransport,type RegisterStation} from '../../lib/venue/register-checkout-intent'
 import {StaffBarReceiptDetails,StaffMerchReceiptDetails} from './staff-register-receipt-details'
 import {voucherHandout,type VoucherLocale} from '../../lib/venue/voucher-handout'
 
@@ -16,7 +16,7 @@ type ReadReceipt=RegisterCheckoutTransport['receipt']
 type Attempts=ReturnType<typeof earlierRegisterAttempts>
 
 export function StaffEarlierRegisterReceipts({actorId,scope,locale,receipt,names}:{
- actorId:string;scope:CheckoutScope;locale:VoucherLocale;receipt:ReadReceipt;names:Record<RegisterStation,string>
+ actorId:string;scope:EarlierRegisterScope;locale:VoucherLocale;receipt:ReadReceipt;names:Record<RegisterStation,string>
 }){
  const [attempts,setAttempts]=useState<Attempts>([])
  useEffect(()=>{
@@ -35,13 +35,13 @@ export function StaffEarlierRegisterReceipts({actorId,scope,locale,receipt,names
  return <details className="rounded-xl border p-4" data-staff-earlier-register data-no-translate>
   <summary className="cursor-pointer font-semibold">{title}</summary>
   <p className="my-2 text-sm text-muted-foreground">{help}</p>
-  <ul className="space-y-2">{attempts.map(attempt=><li key={attempt.reference.requestId+':'+attempt.reference.workplaceId}>
+  <ul className="space-y-2">{attempts.map(attempt=><li key={[attempt.reference.eventId,attempt.reference.station,attempt.reference.workplaceId,attempt.reference.requestId].join(':')}>
    <EarlierReceipt {...{actorId,scope,locale,receipt,attempt}} name={names[attempt.reference.station]}/>
   </li>)}</ul>
  </details>
 }
 function EarlierReceipt({actorId,scope,locale,receipt,attempt,name}:{
- actorId:string;scope:CheckoutScope;locale:VoucherLocale;receipt:ReadReceipt;attempt:Attempts[number];name:string
+ actorId:string;scope:EarlierRegisterScope;locale:VoucherLocale;receipt:ReadReceipt;attempt:Attempts[number];name:string
 }){
  const [,,label,recorded,closed,unverified,cash]=copy[locale]
  const [state,setState]=useState<ReturnType<typeof inspectEarlierRegisterReply>|'checking'|null>(null)

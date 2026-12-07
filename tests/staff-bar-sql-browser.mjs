@@ -27,7 +27,7 @@ const closingLabels={
  fr:['Clôturer la tentative','Clôturer sans enregistrer de vente'],
  de:['Versuch abschließen','Versuch ohne Verkauf abschließen'],
 }
-export async function exerciseStaffRegisterBrowser({actorId,scope,privateBackend,book,lookup,inspect,resetCase,closeUnbooked,transfer,ecoCup=false,photoProof}){
+export async function exerciseStaffRegisterBrowser({actorId,scope,privateBackend,book,lookup,inspect,resetCase,closeUnbooked,transfer,endShift,ecoCup=false,photoProof}){
  const nextOrigin=process.env.UPT_DISPOSABLE_STAFF_NEXT_ORIGIN
  if(nextOrigin&&!/^http:\/\/127\.0\.0\.1:[1-9]\d{3,4}$/.test(nextOrigin))throw Error('Next fixture requires a literal loopback origin')
  const appRoot=process.env.UPT_DISPOSABLE_STAFF_APP_ROOT||nextOrigin
@@ -102,7 +102,7 @@ export async function exerciseStaffRegisterBrowser({actorId,scope,privateBackend
   res.end(JSON.stringify(supabaseFixture(u,req.headers.accept)))
  }):null
  let calls=[],lastIntent=null,badReceiptReads=0,failDiscovery=false,skipBooking=false
- let discoveryOverride=undefined,failSummary=false,malformedDiscovery=false,failPhoto=false
+ let discoveryOverride=undefined,failSummary=false,malformedDiscovery=false,failPhoto=false,denyDiscovery=false
  let boundary
  const sameDesk=ref=>['station','eventId','workplaceId'].every(k=>ref[k]===scope[k])
  const exactScope=ref=>sameDesk(ref)&&ref.workSessionId===scope.workSessionId
@@ -200,6 +200,7 @@ export async function exerciseStaffRegisterBrowser({actorId,scope,privateBackend
  const origin='http://127.0.0.1:'+server.address().port
  const url=ordinary?mockOrigin:origin
  boundary=staffRegisterRequest({origin:url,prefix:apiPrefix,authorize:async request=>{
+  if(denyDiscovery&&new URL(request.url).pathname===apiPrefix+'/active-register')return null
   const cookies=new Set(request.headers.get('cookie')?.split(/;\s*/)??[])
   return cookies.has('staff_register_fixture='+nonce)&&(!appRoot||cookies.has(signedCookie))?backend:null
  }})
@@ -537,6 +538,52 @@ export async function exerciseStaffRegisterBrowser({actorId,scope,privateBackend
     assert.deepEqual(await inspect(),after)
     const committed=await lookup(scope.workSessionId,lastIntent.requestId)
     if(ordinary)await verifyShiftTotal(committed)
+    if(ordinary&&endShift){
+     const oldCalls=calls;calls=[]
+     const key=await page.evaluate(prefix=>Object.keys(localStorage).find(key=>key.startsWith(prefix)),
+      'upt-register-intent-v1:'+actorId+':')
+     assert.ok(key)
+     const raw=await page.evaluate(key=>localStorage.getItem(key),key)
+     await endShift(true)
+     try{
+      badReceiptReads=0
+      await Promise.all([page.waitForResponse(response=>new URL(response.url()).pathname===apiPrefix+'/active-register'),open(pageUrl)])
+      await page.waitForFunction(()=>document.querySelector('[data-workplace-context-ready="true"]'))
+      const marker=page.locator('[data-staff-earlier-register]')
+      if(process.env.UPT_DISPOSABLE_STAFF_ENDED_RECEIPT==='before'){
+       assert.equal(await marker.count(),0,'baseline loses the receipt control after SQL confirms shift ended')
+       assert.equal(await register().count(),0)
+       assert.deepEqual(calls,['discover'])
+       console.log('Baseline confirmed: receipt recovery disappeared after shift ended.')
+      }else{
+       await marker.locator('summary').waitFor()
+       assert.equal(await register().count(),0,'no cashier reopens after shift ends')
+       assert.deepEqual(calls,['discover'],'no receipt lookup until the employee asks')
+       await activate(marker.locator('summary'))
+       const previousButton=marker.getByRole('button')
+       assert.equal(await previousButton.count(),1)
+       await activate(previousButton)
+       const confirmed=marker.locator('[data-staff-earlier-result="confirmed"]')
+       await confirmed.waitFor()
+       assert.equal(await confirmed.locator('output').first().textContent(),committed.receiptId)
+       assert.deepEqual(calls,['discover','receipt'],'only lookup, never checkout/close/catalogue')
+       assert.equal(await page.evaluate(key=>localStorage.getItem(key),key),raw)
+       assert.deepEqual(await inspect(),after,'the receipt read cannot change money, vouchers or stock')
+       denyDiscovery=true
+       const [denied]=await Promise.all([page.waitForResponse(response=>new URL(response.url()).pathname===apiPrefix+'/active-register'),open(pageUrl)])
+       assert.equal(denied.status(),401)
+       assert.equal(await marker.count(),0,'no earlier receipts on an unauthorized register host')
+       assert.equal(await register().count(),0)
+       assert.deepEqual(calls,['discover','receipt'],'access denial does not run a read or a write')
+       console.log('Signed Workplaces: ended shift, only original receipt recovered:',station,locale,mobile?'mobile':'desktop')
+      }
+     }finally{
+      denyDiscovery=false
+      await endShift(false)
+      calls=oldCalls
+      badReceiptReads=1
+     }
+    }
     if(ordinary&&transfer){
      const oldCalls=calls;calls=[]
      const prefix='upt-register-intent-v1:'+actorId+':'

@@ -534,6 +534,11 @@ try{
   const {exerciseRegisterOutcomeRace}=await import('../tests/register-outcome-concurrency.mjs')
   await exerciseRegisterOutcomeRace({db,staff,event,workplace:ownTokens,session,token,uuid})
  }
+ const browserEndShift=async ended=>{
+  if(process.env.UPT_DISPOSABLE_STAFF_SIGNED_UI!=='1')throw Error('Shift closure requires the signed disposable UI')
+  await q("update public.work_sessions set ended_at=case when $2::boolean then now() else null end,status=case when $2 then 'completed' else 'active' end where id=$1",[session,ended])
+  if(ended)assert.equal(await signedTransportBackend.discover(),null,'real SQL no longer considers the shift active')
+ }
  const browserTransfer=(from,to)=>async moved=>{
   if(process.env.UPT_DISPOSABLE_STAFF_SIGNED_UI!=='1')throw Error('Desk transfer requires the signed disposable UI')
   await q('select public.upt_confirm_workplace_transition($1,$2)',[session,moved?to:from])
@@ -544,7 +549,7 @@ try{
  if(process.env.UPT_DISPOSABLE_STAFF_TOKEN_BROWSER==='1'){
   const {exerciseStaffRegisterBrowser}=await import('../tests/staff-bar-sql-browser.mjs')
   await exerciseStaffRegisterBrowser({actorId:staff,privateBackend:signedTransportBackend,scope:{station:'tokens',eventId:event,workplaceId:ownTokens,workSessionId:session},
-   transfer:browserTransfer(ownTokens,ownBar),
+   transfer:browserTransfer(ownTokens,ownBar), endShift:browserEndShift,
    book:intent=>book('tokens',ownTokens,intent.requestId,intent.receivedCents,intent.tiles,intent.tariffRevision),
    lookup:(workSession,request)=>lookup('tokens',ownTokens,workSession,request),
    closeUnbooked:true,
@@ -641,7 +646,7 @@ try{
   const ecoBrowser=process.env.UPT_DISPOSABLE_STAFF_ECO_BROWSER==='1'
   if(ecoBrowser)await ecoSetup()
   try{await exerciseStaffRegisterBrowser({actorId:staff,privateBackend:signedTransportBackend,ecoCup:ecoBrowser,scope:{station:'bar',eventId:event,workplaceId:ownBar,workSessionId:session},
-   transfer:browserTransfer(ownBar,ownMerch),
+   transfer:browserTransfer(ownBar,ownMerch), endShift:browserEndShift,
    book:intent=>book('bar',ownBar,intent.requestId,intent.receivedHalfUnits,intent.ecoCup?{items:intent.tiles,ecoCup:intent.ecoCup}:intent.tiles,null,intent.receivedHalfPieces),
    lookup:(workSession,request)=>lookup('bar',ownBar,workSession,request),
    resetCase:async receipt=>{
@@ -697,7 +702,7 @@ try{
  if(!photoProof&&process.env.UPT_DISPOSABLE_STAFF_MERCH_BROWSER==='1'){
   const {exerciseStaffRegisterBrowser}=await import('../tests/staff-bar-sql-browser.mjs')
   await exerciseStaffRegisterBrowser({actorId:staff,privateBackend:signedTransportBackend,scope:{station:'merch',eventId:event,workplaceId:ownMerch,workSessionId:session},
-   transfer:browserTransfer(ownMerch,ownTokens),
+   transfer:browserTransfer(ownMerch,ownTokens), endShift:browserEndShift,
    book:intent=>book('merch',ownMerch,intent.requestId,intent.receivedCents,intent.tiles),
    lookup:(workSession,request)=>lookup('merch',ownMerch,workSession,request),
    resetCase:async receipt=>{

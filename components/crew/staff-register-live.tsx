@@ -1,6 +1,6 @@
 'use client'
 
-import {useEffect,useRef,useState} from 'react'
+import {useEffect,useMemo,useRef,useState} from 'react'
 import {StaffWorkplaceRegister} from './staff-workplace-register'
 import {StaffEarlierRegisterReceipts} from './staff-earlier-register-receipts'
 import {readCurrentOperatorRegister} from '../../lib/venue/current-operator-register'
@@ -27,6 +27,7 @@ const discoveryCopy={
  de:['Die Testkasse konnte nicht geprüft werden. Deine Bestellung bleibt unverändert.','Testkasse erneut prüfen'],
 } as const
 const prefix='/api/crew/register/'
+const registerNotAuthorized=Symbol('register-not-authorized')
 const foregroundRefreshMs=30_000
 const coalesceRefreshMs=1500
 const supportsRegister=()=>typeof window!=='undefined'&&
@@ -36,7 +37,7 @@ async function request(path:string,signal:AbortSignal,body?:unknown){
  if(!supportsRegister())throw new Error('Staff register unavailable')
  const response=await fetch(prefix+path,{signal,credentials:'same-origin',cache:'no-store',redirect:'error',
   ...(body===undefined?{}:{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)})})
- if(path==='active-register'&&[401,403,404].includes(response.status))return null
+ if(path==='active-register'&&[401,403,404].includes(response.status))return registerNotAuthorized
  if(!response.ok||response.headers.get('content-type')?.split(';')[0].trim().toLowerCase()!=='application/json')
   throw new Error('Staff register unavailable')
  return response.json()
@@ -71,6 +72,8 @@ export default function StaffRegisterLive(props:Props){
 function Entry({actorId,cards,locale}:Props){
  const host=useRef<HTMLDivElement>(null)
  const [scope,setScope]=useState<CheckoutScope|null>(null)
+ const [endedReceipts,setEndedReceipts]=useState(false)
+ const receiptScope=useMemo(()=>({active:scope,eventIds:scope?[scope.eventId]:cards.map(card=>card.eventId)}),[scope,cards])
  const [opened,updateOpened]=useState(false)
  const openedRef=useRef(false)
  const setOpened=(next:boolean)=>{openedRef.current=next;updateOpened(next)}
@@ -90,7 +93,7 @@ function Entry({actorId,cards,locale}:Props){
    if(!mounted)return
    if(container?.getAttribute('data-workplace-context-ready')!=='true'){
     active?.abort();active=null
-    setScope(null);setOpened(false);setDiscoveryUnavailable(false)
+    setScope(null);setOpened(false);setDiscoveryUnavailable(false);setEndedReceipts(false)
     return
    }
    if(openedRef.current)return // Preserve an open basket. Its own signed calls verify its shift.
@@ -108,16 +111,20 @@ function Entry({actorId,cards,locale}:Props){
    const timer=setTimeout(()=>controller.abort(),8000)
    void discover(controller.signal).then(result=>{
     if(!current()||controller.signal.aborted||openedRef.current)return
+    if(result===registerNotAuthorized){
+     setEndedReceipts(false);setDiscoveryUnavailable(false);setScope(null)
+     return
+    }
     if(cards.length>0&&cards.every(card=>readCurrentOperatorRegister(card,result).status==='unavailable'))
      throw new Error('Unconfirmed register')
     // Even on a transfer this remains a closed tab, never an opened checkout.
-    setDiscoveryUnavailable(false);setScope(previous=>{
+    setEndedReceipts(result===null);setDiscoveryUnavailable(false);setScope(previous=>{
      const next=matchCard(cards,result)
      return previous&&next&&scopeKey(previous)===scopeKey(next)?previous:next
     })
    }).catch(()=>{
     if(!current()||openedRef.current)return
-    setScope(null);setOpened(false);setDiscoveryUnavailable(true)
+    setScope(null);setOpened(false);setDiscoveryUnavailable(true);setEndedReceipts(false)
    }).finally(()=>{
     clearTimeout(timer)
     if(current())active=null
@@ -148,6 +155,7 @@ function Entry({actorId,cards,locale}:Props){
  const verifyOpening=async(signal:AbortSignal)=>{
   if(!scope)return null
   const raw=await discover(signal)
+  if(raw===registerNotAuthorized)return null
   const current=readCurrentOperatorRegister(scope,raw)
   if(current.status==='unavailable')throw new Error('Unconfirmed register')
   if(current.status!=='ready')return raw
@@ -158,14 +166,14 @@ function Entry({actorId,cards,locale}:Props){
  const recheckHost=()=>{
   // The inner register has not opened. Retire the stale advertised scope;
   // even a new verified shift requires selecting its own tab explicitly.
-  setOpened(false);setScope(null);retryDiscovery.current?.()
+  setOpened(false);setScope(null);setEndedReceipts(false);retryDiscovery.current?.()
  }
- return <div ref={host} hidden={!scope&&!discoveryUnavailable}>
+ return <div ref={host} hidden={!scope&&!endedReceipts&&!discoveryUnavailable}>
   {discoveryUnavailable&&<div data-staff-app-register-discovery-error className="space-y-2 rounded-xl border p-4">
    <p role="status">{unavailable}</p>
    <button type="button" className="rounded-md border px-3 py-2" onClick={()=>retryDiscovery.current?.()}>{retryLabel}</button>
   </div>}
-  {scope&&<StaffEarlierRegisterReceipts key={scopeKey(scope)} {...{actorId,scope,locale}} receipt={transport.receipt} names={names[locale]}/>}
+  {(scope||endedReceipts)&&<StaffEarlierRegisterReceipts key={scope?scopeKey(scope):'ended'} {...{actorId,locale}} scope={receiptScope} receipt={transport.receipt} names={names[locale]}/>}
   {scope&&<section aria-label={names[locale][scope.station]} data-staff-app-register={scope.station}
   className="space-y-3 rounded-xl border p-4">
   <p data-staff-rehearsal-notice className="text-sm font-semibold">{rehearsalNotice[locale]}</p>

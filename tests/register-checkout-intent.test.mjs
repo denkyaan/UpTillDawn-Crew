@@ -258,8 +258,15 @@ test('earlier cashier attempts are confined to the same operator and event, excl
   [registerPendingKey(actor,current),JSON.stringify({v:1,reference:{...current,requestId:id(4)},receiptId:null})]])
  const reads=[]
  const storage={length:map.size,key:i=>[...map.keys()][i],getItem:key=>{reads.push(key);return map.get(key)??null}}
- assert.deepEqual(earlierRegisterAttempts(actor,current,storage),[{v:1,reference:earlier,receiptId:null}])
+ assert.deepEqual(earlierRegisterAttempts(actor,{eventIds:[current.eventId],active:current},storage),[{v:1,reference:earlier,receiptId:null}])
  assert.deepEqual(reads,[registerPendingKey(actor,earlier),registerPendingKey(actor,malformed)])
+ const unchanged=JSON.stringify([...map])
+ reads.length=0
+ const ended=earlierRegisterAttempts(actor,{eventIds:[current.eventId],active:null},storage)
+ assert.deepEqual(ended.map(x=>x.reference),[{...current,requestId:id(4)},earlier])
+ assert.deepEqual(reads,[registerPendingKey(actor,earlier),registerPendingKey(actor,malformed),registerPendingKey(actor,current)])
+ assert.deepEqual(earlierRegisterAttempts(actor,{eventIds:[],active:null},storage),[])
+ assert.equal(JSON.stringify([...map]),unchanged)
 })
 
 test('earlier cashier receipt requires a complete exact reply or an exact closed-without-sale result',()=>{

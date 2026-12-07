@@ -130,24 +130,29 @@ function parsePinnedCheckout(actorId:string,key:string,raw:string):PinnedCheckou
   return {v:1,reference,receiptId:value.receiptId}
 }
 
-/** Only earlier registers' work at this event is eligible: a local pointer is
- * not authorization. The receipt API independently binds it to the operator. */
-export function earlierRegisterAttempts(actorId:string,scope:CheckoutScope,storage:Pick<Storage,'length'|'key'|'getItem'>){
+export type EarlierRegisterScope={eventIds:readonly string[];active:CheckoutScope|null}
+
+/** Limit local pointers to the signed page's visible events. Opening a
+ * checkout excludes that desk's pointer; after a shift no desk is excluded.
+ * A local pointer is not authorization: the RPC verifies its original actor. */
+export function earlierRegisterAttempts(actorId:string,scope:EarlierRegisterScope,storage:Pick<Storage,'length'|'key'|'getItem'>){
+ if(!uuid(actorId))return []
  const prefix='upt-register-intent-v1:'+actorId+':'
- const current=registerPendingKey(actorId,scope)
+ const events=new Set(scope.eventIds.filter(uuid))
+ const current=scope.active?registerPendingKey(actorId,scope.active):null
  const found:PinnedCheckout[]=[]
  for(let i=0;i<storage.length;i++){
   const key=storage.key(i)
   if(!key?.startsWith(prefix)||key===current)continue
   const [kind,event,desk,extra]=key.slice(prefix.length).split(':')
-  if(!station(kind)||event!==scope.eventId||!uuid(desk)||extra!==undefined)continue
+  if(!station(kind)||!events.has(event)||!uuid(desk)||extra!==undefined)continue
   try{
    const raw=storage.getItem(key)
    if(raw!==null)found.push(parsePinnedCheckout(actorId,key,raw))
   }catch{/* Corrupt pointers are never sent or repaired here. */}
  }
  return found.sort((a,b)=>a.reference.station.localeCompare(b.reference.station)||
-  a.reference.workplaceId.localeCompare(b.reference.workplaceId))
+  a.reference.workplaceId.localeCompare(b.reference.workplaceId)||a.reference.eventId.localeCompare(b.reference.eventId))
 }
 
 export function inspectEarlierRegisterReply(attempt:PinnedCheckout,reply:Reply){

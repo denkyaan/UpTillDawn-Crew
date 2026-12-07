@@ -66,7 +66,7 @@ test('the operational staff register is a separate lazy opt-in with a signed, ex
  assert.match(entry,/data-workplace-context-ready/)
  assert.match(entry,/scopeKey\(current\.scope\)===scopeKey\(scope\)/)
  assert.match(entry,/current\.status==='unavailable'\)throw/)
- assert.match(entry,/setOpened\(false\);setScope\(null\);retryDiscovery\.current\?\.\(\)/)
+ assert.match(entry,/setOpened\(false\);setScope\(null\);setEndedReceipts\(false\);retryDiscovery\.current\?\.\(\)/)
  assert.match(entry,/recheckHost=\{recheckHost\}/)
  assert.match(entry,/const prefix='\/api\/crew\/register\/'/)
  assert.doesNotMatch(entry,/staff-register-rehearsal|localhost|127\.0\.0\.1/)
