@@ -13,12 +13,12 @@ test('timesheets list admin events independently of own event membership',()=>{
  assert.match(timesheets,/s\.from\('events'\)\.select\('id,name'\)/)
  assert.match(timesheets,/await s\.from\('event_members'\)/)
  assert.match(timesheets,/eventOptions\.map\(event=>/)
- assert.match(timesheets,/encodeURIComponent\(event\.id\)/)
+ assert.match(timesheets,/query\.set\('event',id\)/)
  assert.match(timesheets,/aria-current=\{event\.id===eventId/)
 })
 test('invalid event identifiers are not passed to database queries',()=>{
- assert.match(timesheets,/if\(eventId&&!\/\^\[0-9a-f\]/)
- assert.match(timesheets,/eventId=undefined/)
+ assert.match(timesheets,/typeof requested==='string'&&EVENT_ID\.test\(requested\)/)
+ assert.match(timesheets,/if\(requestedId&&!eventOptions\.some/)
 })
 test('event selection retains server-side review and lock RPC authorization',()=>{
  assert.match(controls,/upt_submit_timesheet/)
