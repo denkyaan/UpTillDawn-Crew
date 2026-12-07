@@ -4,6 +4,9 @@ import {createClient} from '@/lib/supabase/crew-server'
 import {getCurrentUser} from '@/lib/actions/auth'
 import {requestUiLocale} from '@/lib/server-locale'
 import TimesheetControls from '@/components/crew/timesheet-controls'
+import {readCompleteRowPages} from '@/lib/complete-row-pages'
+import {summarizeTimesheetDriving} from '@/lib/crew/timesheet-driving-totals'
+import {translateUiExtension} from '@/lib/ui-translation-extensions'
 export const dynamic='force-dynamic'
 const COPY={
  nl:{title:'Werkstaten',mine:'Mijn werkstaat',team:'Werkstaten team',submit:'INDIENEN',resubmit:'OPNIEUW INDIENEN',approve:'GOEDKEUREN',reject:'AFWIJZEN',lock:'VERGRENDELEN',reason:'Reden van afwijzing',empty:'Geen werkstaten beschikbaar.',loadError:'Werkstaten konden niet worden geladen.',working:'Bezig…',statuses:{open:'Open',submitted:'Ingediend',approved:'Goedgekeurd',rejected:'Afgewezen',locked:'Vergrendeld'}},
@@ -74,14 +77,28 @@ export default async function Page({searchParams,navigationBasePath='/timesheets
  if(error||!Array.isArray(rows)||rows.some(row=>row?.event_id!==eventId))return unavailable(true,[],eventId)
  const own=(rows||[]).find(r=>r.user_id===current.id)||null
  const visibleUserIds=(isAdmin||isResponsible?[...new Set((rows||[]).map(r=>r.user_id))]:[current.id]);if(!visibleUserIds.length)visibleUserIds.push(current.id)
- const driverLabels={nl:{event:'Event',driving:'Rijtijd',total:'Totaal',rides:'ritten',recorded:'Geregistreerde km',unmeasured:'niet gemeten'},en:{event:'Event',driving:'Driving',total:'Total',rides:'rides',recorded:'Recorded km',unmeasured:'not measured'},fr:{event:'Événement',driving:'Conduite',total:'Total',rides:'trajets',recorded:'Km enregistrés',unmeasured:'non mesuré'},de:{event:'Event',driving:'Fahrzeit',total:'Gesamt',rides:'Fahrten',recorded:'Erfasste km',unmeasured:'nicht gemessen'}}[locale]
- const [{data:workRows},{data:driveRows},{data:profileRows}]=await Promise.all([
-  s.from('work_sessions').select('id,user_id,started_at,ended_at').eq('event_id',eventId).in('user_id',visibleUserIds),
-  s.from('driver_sessions').select('id,work_session_id,user_id,started_at,ended_at,actual_km,task_id').eq('event_id',eventId).in('user_id',visibleUserIds).order('started_at'),
+ const driverTitle=translateUiExtension('Driver',locale)
+ const driverLabels={
+  nl:{event:'Evenement',driving:'Rijtijd',total:'Totaal',rides:'ritten',recorded:'Geregistreerde km',unmeasured:'niet gemeten',unknown:'Rijtijd en kilometers konden niet volledig worden gecontroleerd.'},
+  en:{event:'Event',driving:'Driving',total:'Total',rides:'rides',recorded:'Recorded km',unmeasured:'not measured',unknown:'Driving time and mileage could not be fully verified.'},
+  fr:{event:'Événement',driving:'Conduite',total:'Total',rides:'trajets',recorded:'Km enregistrés',unmeasured:'non mesuré',unknown:'Impossible de vérifier complètement les temps de conduite et les kilomètres.'},
+  de:{event:'Event',driving:'Fahrzeit',total:'Gesamt',rides:'Fahrten',recorded:'Erfasste km',unmeasured:'nicht gemessen',unknown:'Fahrzeit und Kilometer konnten nicht vollständig geprüft werden.'},
+ }[locale]
+ const [driverTotals,{data:profileRows}]=await Promise.all([
+  (async()=>{
+   const drives=await readCompleteRowPages((from,to)=>s.from('driver_sessions').select('id,event_id,work_session_id,user_id,started_at,ended_at,actual_km',{count:'exact'}).eq('event_id',eventId).in('user_id',visibleUserIds).order('id').range(from,to),row=>row?.id)
+   if(drives.length===0)return []
+   const drivers=[...new Set(drives.map(row=>row.user_id))]
+   const visible=new Set(visibleUserIds)
+   if(drives.some(row=>row.event_id!==eventId||!visible.has(row.user_id)))return null
+   const work=await readCompleteRowPages((from,to)=>s.from('work_sessions').select('id,event_id,user_id,started_at,ended_at',{count:'exact'}).eq('event_id',eventId).in('user_id',drivers).order('id').range(from,to),row=>row?.id)
+   return summarizeTimesheetDriving(work,drives,eventId,drivers)
+  })().catch(()=>null),
   s.rpc('upt_visible_operational_profiles',undefined,{get:true}).select('id,full_name').in('id',visibleUserIds),
  ])
- const names:Record<string,string>=Object.fromEntries((profileRows||[]).filter((p):p is typeof p & {full_name:string}=>typeof p.full_name==='string'&&p.full_name.trim().length>0).map(p=>[p.id,p.full_name]))
- const driverTotals=[...new Set((driveRows||[]).map(d=>d.user_id))].map(userId=>{const sessions=(workRows||[]).filter(w=>w.user_id===userId);const drives=(driveRows||[]).filter(d=>d.user_id===userId);const totalSeconds=sessions.reduce((n,w)=>n+Math.max(0,(Date.parse(w.ended_at||new Date().toISOString())-Date.parse(w.started_at))/1000),0);const drivingSeconds=drives.reduce((n,d)=>n+Math.max(0,(Date.parse(d.ended_at||new Date().toISOString())-Date.parse(d.started_at))/1000),0);return {userId,name:(profileRows||[]).find(p=>p.id===userId)?.full_name||'Driver',eventSeconds:Math.max(0,totalSeconds-drivingSeconds),drivingSeconds,km:drives.reduce((n,d)=>n+Number(d.actual_km??0),0),unmeasured:drives.filter(d=>d.ended_at&&d.actual_km===null).length,rides:drives.length}})
- const duration=(seconds:number)=>`${Math.floor(seconds/3600)}u ${Math.floor(seconds%3600/60)}m`
- return <main className="space-y-6 p-4 pb-28 md:p-8"><h1 className="text-3xl font-black">{copy.title}</h1><nav aria-label={copy.title} className="flex flex-wrap gap-2">{eventOptions.map(event=><Link prefetch={false} key={event.id} aria-current={event.id===eventId?'page':undefined} className={event.id===eventId?'rounded-lg bg-violet-600 px-3 py-2 text-white':'rounded-lg border px-3 py-2'} href={href(event.id)}>{event.name}</Link>)}</nav><TimesheetControls key={eventId} eventId={eventId} userId={current.id} isAdmin={isAdmin} isResponsible={isResponsible} own={own} rows={rows||[]} names={names} copy={copy}/>{driverTotals.length>0&&<section className="space-y-3 rounded-2xl border p-4"><h2 className="text-xl font-bold">Driver</h2>{driverTotals.map(row=><article key={row.userId} className="rounded-xl border p-3"><p className="font-bold">{row.name}</p><p className="text-sm">{driverLabels.event} {duration(row.eventSeconds)} · {driverLabels.driving} {duration(row.drivingSeconds)} · {driverLabels.total} {duration(row.eventSeconds+row.drivingSeconds)} · {driverLabels.recorded}: {row.km.toFixed(1)} · {row.rides} {driverLabels.rides}{row.unmeasured>0&&<> · {row.unmeasured} {driverLabels.unmeasured}</>}</p></article>)}</section>}</main>
+ const names:Record<string,string>=Object.fromEntries((Array.isArray(profileRows)?profileRows:[]).filter((p):p is typeof p & {full_name:string}=>typeof p?.full_name==='string'&&p.full_name.trim().length>0).map(p=>[p.id,p.full_name]))
+ const duration=(seconds:number)=>`${Math.floor(seconds/3600)}${locale==='nl'?'u':'h'} ${Math.floor(seconds%3600/60)}m`
+ const kilometers=new Intl.NumberFormat(locale,{minimumFractionDigits:1,maximumFractionDigits:2})
+ return <main className="space-y-6 p-4 pb-28 md:p-8"><h1 className="text-3xl font-black">{copy.title}</h1><nav aria-label={copy.title} className="flex flex-wrap gap-2">{eventOptions.map(event=><Link prefetch={false} key={event.id} aria-current={event.id===eventId?'page':undefined} className={event.id===eventId?'rounded-lg bg-violet-600 px-3 py-2 text-white':'rounded-lg border px-3 py-2'} href={href(event.id)}>{event.name}</Link>)}</nav><TimesheetControls key={eventId} eventId={eventId} userId={current.id} isAdmin={isAdmin} isResponsible={isResponsible} own={own} rows={rows||[]} names={names} copy={copy}/>{driverTotals===null?<section data-timesheet-driver-unavailable className="space-y-2 rounded-2xl border p-4"><h2 className="text-xl font-bold">{driverTitle}</h2><p role="alert">{driverLabels.unknown}</p><a className="inline-block rounded-lg border px-3 py-2" href={href(eventId)}>{scope.retry}</a></section>:
+ driverTotals.length>0&&<section data-timesheet-driver-totals className="space-y-3 rounded-2xl border p-4"><h2 className="text-xl font-bold">{driverTitle}</h2>{driverTotals.map(row=><article key={row.userId} className="rounded-xl border p-3"><p className="font-bold">{names[row.userId]||driverTitle}</p><p className="text-sm">{driverLabels.event} {duration(row.eventSeconds)} · {driverLabels.driving} {duration(row.drivingSeconds)} · {driverLabels.total} {duration(row.eventSeconds+row.drivingSeconds)} · {driverLabels.recorded}: {kilometers.format(row.recordedKmCents/100)} · {row.rides} {driverLabels.rides}{row.unmeasured>0&&<> · {row.unmeasured} {driverLabels.unmeasured}</>}</p></article>)}</section>}</main>
 }

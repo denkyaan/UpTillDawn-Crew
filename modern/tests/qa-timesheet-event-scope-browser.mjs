@@ -14,6 +14,15 @@ const encode=o=>Buffer.from(JSON.stringify(o)).toString('base64url'), expires_at
 const session={access_token:encode({alg:'HS256'})+'.'+encode({sub:actorId,exp:expires_at,role:'authenticated',aal:'aal1'})+'.fixture',
  token_type:'bearer',refresh_token:'fixture-refresh',expires_at,expires_in:3600,user:actor}
 const first={id:one,name:'Fixture Alpha'}, previous={id:historical,name:'Fixture History'}
+const priorDriver=process.env.UPT_TIMESHEET_DRIVER_BEFORE==='1', driverOnly=process.env.UPT_TIMESHEET_DRIVER_ONLY==='1'||priorDriver
+const driverWarning={
+ nl:'Rijtijd en kilometers konden niet volledig worden gecontroleerd.',
+ fr:'Impossible de vérifier complètement les temps de conduite et les kilomètres.',
+ en:'Driving time and mileage could not be fully verified.',
+ de:'Fahrzeit und Kilometer konnten nicht vollständig geprüft werden.',
+}
+const work={id:'work-1',user_id:actorId,started_at:'2026-03-03T18:00:00Z',ended_at:'2026-03-03T21:00:00Z'}
+const ride={id:'ride-1',work_session_id:work.id,user_id:actorId,started_at:'2026-03-03T18:30:00Z',ended_at:'2026-03-03T19:30:00Z',actual_km:0}
 const labels={
  nl:['Het gekozen evenement is niet beschikbaar. Er wordt geen ander evenement geopend.','Opnieuw proberen'],
  fr:['L’événement sélectionné est indisponible. Aucun autre événement n’est ouvert.','Réessayer'],
@@ -35,14 +44,15 @@ try{
  const old=process.env.UPT_TIMESHEET_BEFORE==='1'
  const paths=['/timesheets','/portals/administration/timesheets']
  for(const [locale,[missing,retry]] of Object.entries(labels)){
-  await Promise.all((old?[false]:[false,true]).map(async mobile=>{
+  await Promise.all((old||priorDriver?[false]:[false,true]).map(async mobile=>{
    const ctx=await browser.newContext({locale,serviceWorkers:'block',viewport:{width:mobile?390:1280,height:844},isMobile:mobile,hasTouch:mobile})
    try{
     await ctx.addCookies([{name:'sb-127-auth-token',value:'base64-'+encode(session),url:origin},
      {name:'uptilldawn-language',value:locale,url:origin},{name:'uptilldawn-language-source',value:'account',url:origin}])
     await ctx.routeWebSocket('**/*',ws=>ws.close())
     let role='admin', outage=false, wrongCatalogue=false, wrongRows=false
-    const reads=[],writes=[]
+    let driverCase='off'
+    const reads=[],writes=[],workOffsets=[]
     const headers={'access-control-allow-origin':origin,'access-control-allow-headers':'*','access-control-allow-methods':'GET,POST,HEAD,OPTIONS'}
     await ctx.route('**/*',async r=>{
      const loc=new URL(r.request().url()), method=r.request().method(), key=loc.pathname.split('/').at(-1)
@@ -52,6 +62,16 @@ try{
      const event=loc.searchParams.get('event_id')?.slice(3)
      if(['timesheets','work_sessions','driver_sessions'].includes(key))reads.push([key,event])
      if(method==='POST'&&/upt_(submit|review|lock)_timesheet/.test(key))writes.push(key)
+     if(driverCase!=='off'&&['work_sessions','driver_sessions'].includes(key)){
+      const isWork=key==='work_sessions'
+      if(driverCase==='work-error'&&isWork||driverCase==='ride-error'&&!isWork)return r.fulfill({status:503,json:{code:'PGRST000',message:'PRIVATE diagnostic'},headers:{...headers,'retry-after':'0','access-control-expose-headers':'Retry-After'}})
+      const offset=Number(loc.searchParams.get('offset')||0), limit=Number(loc.searchParams.get('limit')||500)
+      if(isWork)workOffsets.push(offset)
+      const rows=isWork&&driverCase==='large'?Array.from({length:1001},(_,i)=>i===0?{...work,event_id:event}:{...work,id:'old-'+i,event_id:event,started_at:work.ended_at}):isWork?[{...work,event_id:event}]:driverCase==='none'?[]:[{...ride,event_id:driverCase==='mixed'?one:event},{...ride,id:'ride-2',event_id:event,started_at:'2026-03-03T20:00:00Z',ended_at:'2026-03-03T20:30:00Z',actual_km:null}]
+      const pageRows=rows.slice(offset,offset+limit)
+      const range=(pageRows.length?`${offset}-${offset+pageRows.length-1}`:'*')+'/'+(driverCase==='truncated'&&isWork?2:rows.length)
+      return r.fulfill({status:200,json:pageRows,headers:{...headers,'content-range':range,'access-control-expose-headers':'Content-Range'}})
+     }
      const selected=key==='events'&&loc.searchParams.get('select')==='id,name'
      const membership=key==='event_members'&&loc.searchParams.get('select')==='event_id,events(id,name)'
      const id=selected?loc.searchParams.get('id')?.slice(3):event
@@ -67,7 +87,7 @@ try{
       membership?(record?[{event_id:record.id,events:record}]:[]):
       key==='timesheets'&&wrongRows?[{id:'foreign-sheet',event_id:one,user_id:'foreign-fixture',status:'submitted',rejection_reason:null}]:[]
      if((r.request().headers().accept||'').includes('application/vnd.pgrst.object')&&Array.isArray(json))json=json[0]??null
-     return r.fulfill({status:200,json,headers})
+     return r.fulfill({status:200,json,headers:key==='driver_sessions'?{...headers,'content-range':'*/0','access-control-expose-headers':'Content-Range'}:headers})
     })
     const page=await ctx.newPage()
     page.setDefaultTimeout(13000)
@@ -79,6 +99,53 @@ try{
      role=isOffice?'admin':'staff'
      const urlFor=id=>origin+path+'?event='+id+(isOffice?'&mode=review':'')
      const target=urlFor(unavailable), exact=urlFor(historical)
+     if(driverOnly||!old){
+      const warning=page.getByText(driverWarning[locale],{exact:true}), report=page.locator('[data-timesheet-driver-totals]')
+      driverCase='work-error'
+      await goto(exact)
+      if(priorDriver){
+       const bogus=page.locator('article').filter({hasText:/1[uh] 30m/})
+       await bogus.first().waitFor()
+       assert.equal(await warning.count(),0)
+       console.log('Reproduced driving-only hours incorrectly reported as total',path,await bogus.first().textContent())
+       continue
+      }
+      await warning.waitFor()
+      await submit.waitFor()
+      assert.equal(await report.count(),0)
+      assert.doesNotMatch(await page.locator('[data-timesheet-driver-unavailable]').textContent(),/PRIVATE diagnostic/)
+      driverCase='ok'
+      await touch(page.locator('[data-timesheet-driver-unavailable]').getByRole('link',{name:retry,exact:true}))
+      await report.waitFor()
+      assert.equal(page.url(),exact)
+      assert.match(await report.textContent(),/1[uh] 30m.*1[uh] 30m.*3[uh] 0m/)
+      assert.match(await report.textContent(),/0[,.]0.*2/)
+      for(const problem of ['ride-error','truncated','mixed']){
+       driverCase=problem
+       await goto(exact)
+       await warning.waitFor()
+       assert.equal(await report.count(),0)
+       assert.equal(page.url(),exact)
+      }
+      if(locale==='nl'&&!mobile&&!isOffice){
+       driverCase='large'
+       workOffsets.length=0
+       await goto(exact)
+       await report.waitFor()
+       assert.deepEqual(workOffsets,[0,500,1000])
+       assert.match(await report.textContent(),/3u 0m/)
+      }
+      driverCase='none'
+      workOffsets.length=0
+      await goto(exact)
+      await submit.waitFor()
+      assert.equal(await warning.count(),0)
+      assert.equal(await report.count(),0)
+      assert.deepEqual(workOffsets,[])
+      assert.deepEqual(writes,[])
+      driverCase='off'
+      if(driverOnly)continue
+     }
      reads.length=0
      await goto(target)
      if(old){
@@ -134,9 +201,9 @@ try{
      assert.deepEqual(writes,[])
      wrongRows=false
     }
-    console.log(locale,mobile?'mobile':'desktop','Crew and Office exact timesheet event, blocked fallback and retry')
+    console.log(locale,mobile?'mobile':'desktop','Crew and Office timesheet scope / driving source recovery')
    }finally{await ctx.close()}
   }))
-  if(old)break
+  if(old||priorDriver)break
  }
 }finally{await browser?.close();await new Promise(r=>server.close(r))}

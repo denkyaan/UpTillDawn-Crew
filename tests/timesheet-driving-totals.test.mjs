@@ -1,0 +1,34 @@
+import {test} from 'node:test'
+import assert from 'node:assert/strict'
+import {summarizeTimesheetDriving as summarize} from '../lib/crew/timesheet-driving-totals.ts'
+import {readCompleteRowPages} from '../lib/complete-row-pages.ts'
+
+const t=n=>new Date(n*1000).toISOString()
+const work=(id='w1',start=10,end=100)=>({id,event_id:'event',user_id:'driver',started_at:t(start),ended_at:end===null?null:t(end)})
+const drive=(id='d1',parent='w1',start=20,end=40,km=0)=>({...work(id,start,end),work_session_id:parent,actual_km:km})
+const compute=(w,d)=>summarize(w,d,'event',['driver'],110000)
+
+test('driving totals use complete work time and distinguish known zero kilometers from missing measurement',()=>{
+ assert.deepEqual(compute([work(),work('w2',100,null)],[drive(),drive('d2','w1',50,52,1.25),drive('d3','w1',55,65,null),drive('d4','w2',105,null,null)]),[
+  {userId:'driver',eventSeconds:63,drivingSeconds:37,recordedKmCents:125,unmeasured:1,rides:4}
+ ])
+ assert.deepEqual(compute([work()],[]),[])
+})
+
+test('inconsistent work and driving sources cannot produce a total',()=>{
+ for(const bad of [
+  {...drive(),event_id:'other'},{...drive(),user_id:'different'},{...drive(),actual_km:-1},{...drive(),actual_km:'12'},
+  drive('d1','unknown'),drive('d1','w1',5,30),drive('d1','w1',20,101),drive('d1','w1',40,20),
+  drive('d1','w1',50,null),{...drive(),ended_at:'invalid'},
+ ])assert.equal(compute([work()],[bad]),null)
+ assert.equal(compute([work()],[drive(),drive('d2','w1',35,50)]),null)
+ assert.equal(compute([work('w2')],[drive()]),null)
+})
+
+test('complete driving reads page past the server limit and reject a trimmed or shifting result',async()=>{
+ const source=Array.from({length:1001},(_,id)=>({id:String(id)})), requests=[]
+ const complete=await readCompleteRowPages(async(from,to)=>{requests.push([from,to]);return {data:source.slice(from,to+1),count:source.length,error:null}},row=>row.id)
+ assert.equal(complete.length,1001)
+ assert.deepEqual(requests,[[0,499],[500,999],[1000,1499]])
+ await assert.rejects(readCompleteRowPages(async(from,to)=>({data:source.slice(from,to+1),count:source.length+(from>0?1:0),error:null}),row=>row.id),/rows_unavailable/)
+})
