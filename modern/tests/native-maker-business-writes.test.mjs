@@ -322,15 +322,22 @@ test("signed Main incident proof uses the installed read-only GitHub App without
   const blocked=fixture({session:false})
   assert.equal((await close(blocked)).status,401)
   assert.equal(provider.length,0)
-  const eligible=fixture()
+  const eligible=fixture({repoSecret:"expired-personal-fixture-key"})
   const verified=await close(eligible)
   assert.equal(verified.status,200,JSON.stringify(provider.map(({path,method})=>[path,method]))+" "+await verified.clone().text())
   assert.deepEqual(provider.map(call=>call.method),["POST","GET","GET"])
   assert.equal(eligible.calls.filter(call=>call.name==="upt_god_error_report_resolve").length,1)
+  assert.ok(eligible.calls.every(call=>call.name!=="upt_god_repository_secret"))
   assert.doesNotMatch(JSON.stringify(eligible.calls),/synthetic-native-installed-read|BEGIN PRIVATE KEY/)
   provider.length=0
+  const storageDown=fixture({repoError:{code:"timeout"}})
+  assert.equal((await close(storageDown)).status,200)
+  assert.deepEqual(provider.map(call=>call.method),["GET","GET"])
+  assert.equal(storageDown.calls.filter(call=>call.name==="upt_god_error_report_resolve").length,1)
+  assert.ok(storageDown.calls.every(call=>call.name!=="upt_god_repository_secret"))
+  provider.length=0
   deny=true
-  const unavailable=fixture()
+  const unavailable=fixture({repoSecret:"expired-personal-fixture-key"})
   const failed=await close(unavailable)
   assert.equal(failed.status,503)
   assert.doesNotMatch(await failed.text(),/private provider payload/)
@@ -341,6 +348,6 @@ test("signed Main incident proof uses the installed read-only GitHub App without
   const mismatch=fixture()
   assert.equal((await close(mismatch)).status,503)
   assert.equal(provider.length,0)
-  assert.ok(mismatch.calls.every(call=>call.name!=="upt_god_error_report_resolve"))
+  assert.ok(mismatch.calls.every(call=>call.name!=="upt_god_error_report_resolve"&&call.name!=="upt_god_repository_secret"))
  }finally{globalThis.fetch=original}
 })

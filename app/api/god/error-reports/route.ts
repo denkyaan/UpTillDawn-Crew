@@ -1,6 +1,6 @@
 import { z } from 'zod'
 import { authorizeStudio, StudioError, studioBody, studioFailure, studioManagedGitHubEnv, studioPublicRepositoryReader, studioResponse } from '@/lib/god-studio-server'
-import {godRepositoryReadCredential} from '@/lib/god-managed-github-read'
+import {godIncidentReadCredential} from '@/lib/god-managed-github-read'
 import {currentGodEnvironment} from '@/lib/god-mode-environments'
 import {evaluateReleaseEvidence,IncidentReleaseReadError,readIncidentDeploymentEvidence,type ErrorReportEvidence} from '@/lib/god-mode-resolution-evidence'
 
@@ -42,10 +42,11 @@ export async function POST(request:Request){
       return Boolean(value&&typeof value==='object'&&'id' in value&&(value as {id:unknown}).id===body.reportId)
     }) as ErrorReportEvidence|undefined
     if(!report)throw new StudioError('Foutrapport niet meer gevonden. Vernieuw de lijst.',409)
-    const {data:secret,error:secretError}=await context.client.rpc('upt_god_repository_secret',{p_token:context.token})
-    if(secretError)throw new IncidentReleaseReadError()
-    const linked=typeof secret==='string'&&secret?secret:undefined
-    const resolved=await godRepositoryReadCredential(linked,studioManagedGitHubEnv(),process.env.NEXT_PUBLIC_SUPABASE_URL)
+    const resolved=await godIncidentReadCredential(async()=>{
+      const {data:secret,error:secretError}=await context.client.rpc('upt_god_repository_secret',{p_token:context.token})
+      if(secretError)throw new IncidentReleaseReadError()
+      return typeof secret==='string'&&secret?secret:undefined
+    },studioManagedGitHubEnv(),process.env.NEXT_PUBLIC_SUPABASE_URL)
     const reader=studioPublicRepositoryReader(resolved.credential,!resolved.managed)
     const release=await readIncidentDeploymentEvidence(environment,path=>reader.read(path))
     const evidence=evaluateReleaseEvidence({environment,sha:body.sha,report,...release})

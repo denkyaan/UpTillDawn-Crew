@@ -48,6 +48,20 @@ export async function godRepositoryReadCredential(
  return {credential,managed:Boolean(credential)}
 }
 
+/** Release evidence reads use the scoped installation first. When one is
+ * configured, an old key or unavailable personal-secret store is irrelevant.
+ * A failed installation must not downgrade to a personal or anonymous read. */
+export async function godIncidentReadCredential(
+ readLegacy:()=>Promise<string|undefined>,env:ManagedGodGitHubBindings,database:string|undefined,
+){
+ if(managedGodGitHubSetup(env)){
+  const credential=await managedToken(env,database)
+  if(!credential)throw new ManagedGodGitHubError()
+  return {credential,managed:true}
+ }
+ return {credential:await readLegacy(),managed:false}
+}
+
 /** Draft proposals and their source context only read. Prefer the fixed
  * installation here even when a personal write credential is stored. */
 export async function godProposalReadCredential(

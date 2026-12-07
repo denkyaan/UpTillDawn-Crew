@@ -1,6 +1,6 @@
 import {GodGitHubError,githubRetryHeaders} from "../../../lib/god-github-read.ts"
 import {ManagedGodGitHubError} from "../../../lib/god-github-installation.ts"
-import {godRepositoryReadCredential,type ManagedGodGitHubBindings} from "../../../lib/god-managed-github-read.ts"
+import {godIncidentReadCredential,type ManagedGodGitHubBindings} from "../../../lib/god-managed-github-read.ts"
 // Original Maker Studio mutations, separated from the old Next runtime.
 // The Hono router enforces UPT_MIGRATION_ALLOW_WRITES before invoking this
 // module. Every invocation revalidates the signed user's separate, short-lived
@@ -123,10 +123,11 @@ async function errorReport(db:SupabaseClient,token:string,request:Request,env:Bu
  const found=Array.isArray(reports)?reports.find(x=>x&&typeof x==="object"&&
   (x as {id?:unknown}).id===input.reportId):undefined
  if(!found)throw new SourceError("Foutrapport niet meer gevonden. Vernieuw de lijst.",409)
- const {data:secret,error:secretError}=await db.rpc("upt_god_repository_secret",{p_token:token})
- if(secretError)throw new IncidentReleaseReadError()
- const linked=typeof secret==="string"&&secret?secret:undefined
- const resolved=await godRepositoryReadCredential(linked,env,env.SUPABASE_URL)
+ const resolved=await godIncidentReadCredential(async()=>{
+  const {data:secret,error:secretError}=await db.rpc("upt_god_repository_secret",{p_token:token})
+  if(secretError)throw new IncidentReleaseReadError()
+  return typeof secret==="string"&&secret?secret:undefined
+ },env,env.SUPABASE_URL)
  const reader=makerPublicRepositoryReader(resolved.credential,!resolved.managed)
  const release=await readIncidentDeploymentEvidence("main",path=>reader.read(path))
  const evidence=evaluateReleaseEvidence({
