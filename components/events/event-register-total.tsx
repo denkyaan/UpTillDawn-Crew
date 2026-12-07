@@ -1,11 +1,12 @@
 import type {OwnRegisterAdminReport} from '@/lib/sales/own-register-admin-report'
 
-import {eventRegisterCopy as copy} from '@/lib/events/event-register-copy'
+import {eventRegisterCopy as copy,eventRegisterCorrectionCopy} from '@/lib/events/event-register-copy'
 
 const locales={nl:'nl-BE',fr:'fr-BE',en:'en-GB',de:'de-DE'} as const
 
-export function EventRegisterTotal({register,locale,reportPath}:{register:OwnRegisterAdminReport|'inactive'|'archived'|null;locale:keyof typeof copy;reportPath:string}){
- const c=copy[locale]
+export function EventRegisterTotal({register,locale,reportPath,salesPath}:{register:OwnRegisterAdminReport|'inactive'|'archived'|null;locale:keyof typeof copy;reportPath:string;salesPath:string}){
+ const c=copy[locale],x=eventRegisterCorrectionCopy[locale]
+ const corrections=register&&typeof register!=='string'?register.correctionSummary?.total??null:null
  const euros=(n:number)=>new Intl.NumberFormat(locales[locale],{style:'currency',currency:'EUR'}).format(n/100)
  const vouchers=(n:number)=>new Intl.NumberFormat(locales[locale]).format(n/2)
  return <section className="mt-4 rounded-xl border p-3" data-event-register-total={register===null?'unavailable':typeof register==='string'?register:'verified'} aria-label={c.title}>
@@ -21,6 +22,14 @@ export function EventRegisterTotal({register,locale,reportPath}:{register:OwnReg
      <div><dt>{c.redeemed}</dt><dd data-register-redeemed>{vouchers(register.totals.redeemedHalfUnits)}</dd></div>
      {register.outstandingHalfUnits!==null&&<div><dt>{c.outstanding}</dt><dd data-register-outstanding>{vouchers(register.outstandingHalfUnits)}</dd></div>}
     </dl>
+    <div className="mt-3 space-y-1 border-t pt-2 text-sm" data-register-closeout-corrections={corrections===null?'unknown':corrections===0?'clear':'pending'}>
+     {corrections===null?<p role="status">{x.unknown}</p>:corrections===0?<p>{x.zero}</p>:
+      <p className="font-bold" role="status">{x.pending}: {new Intl.NumberFormat(locales[locale]).format(corrections)}</p>}
+     {corrections!==0&&<>
+      <p className="text-muted-foreground">{x.hint}</p>
+      <a href={salesPath} className="font-bold underline">{x.review}</a>
+     </>}
+    </div>
    </>}
  </section>
 }

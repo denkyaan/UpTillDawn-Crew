@@ -76,6 +76,16 @@ test('Next XLSX includes same-time rows beyond the API cap, including a refund, 
   assert.equal(paper.getCell('D6').value,0,'Drank accepts bonnen but no cash')
   assert.equal(paper.getCell('G6').value,4)
   assert.equal(paper.getCell('B10').value,1)
+  assert.equal(paper.getCell('B12').value,'Niet bevestigd')
+  own={...paperReport,correctionSummary:{total:1,wrong_items:1,wrong_tender:0,duplicate_suspected:0,other_discrepancy:0}}
+  const pendingResponse=await GET(request)
+  assert.equal(pendingResponse.status,200)
+  const pendingWorkbook=new ExcelJS.Workbook()
+  await pendingWorkbook.xlsx.load(Buffer.from(await pendingResponse.arrayBuffer()))
+  const pending=pendingWorkbook.getWorksheet('Eigen kassa')
+  assert.equal(pending.getCell('B12').value,1)
+  assert.equal(pending.getCell('B14').value,1)
+  assert.equal(pending.getCell('D8').value,44.75)
   for(const unavailable of [null,{...paperReport,report:{...paperReport.report,eventId:'other-event'}}]){
    own=unavailable
    const missing=await GET(request)

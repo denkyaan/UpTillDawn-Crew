@@ -18,13 +18,22 @@ export function ownRegisterExportRows(input:unknown,eventId:string):ExportRow[]|
  if(report===null)return null
  const intro:ExportRow[]=[
   ['Bron: bevestigde bonnen van de eigen kassa voor dit evenement.'],
-  ['Dit is geen fysieke kastelling en omvat geen EventPay, oude verkopen of lopende kassacorrecties.'],
+  ['Geen fysieke kastelling; EventPay, oude verkopen en nog niet verwerkte correcties zitten niet in de bedragen.'],
   [],
  ]
  if(report==='inactive')return [...intro,['Geen actieve eigen kassa of geboekte bonnen voor dit evenement.']]
  const outstanding=report.outstandingHalfUnits
+ const corrections=report.correctionSummary
+ const correctionRows:ExportRow[]=[
+  [],['Open kassacorrecties',corrections?.total??'Niet bevestigd'],
+  ['Controleer de correctiestatus vóór je deze cijfers als definitief gebruikt. Open meldingen wijzigen de geboekte bedragen niet.'],
+ ]
+ if(corrections)correctionRows.push(
+  ['Verkeerde producten',corrections.wrong_items],['Verkeerde betaling',corrections.wrong_tender],
+  ['Vermoedelijk dubbel geboekt',corrections.duplicate_suspected],['Andere afwijking',corrections.other_discrepancy],
+ )
  if(outstanding===null)return null
  return [...intro,['Werkplektype','Kassabonnen','Cash vóór afronding','Geboekte cash','Afrondingsverschil','Bonnen uitgegeven','Bonnen ingeleverd'],
    summary('Tokens',report.stations.tokens),summary('Drank',report.stations.bar),summary('Merch',report.stations.merch),
-   summary('Totaal eigen kassa',report.totals),[],['Uitstaande bonnen voor dit evenement',outstanding/2]]
+   summary('Totaal eigen kassa',report.totals),[],['Uitstaande bonnen voor dit evenement',outstanding/2],...correctionRows]
 }

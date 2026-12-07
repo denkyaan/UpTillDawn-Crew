@@ -201,7 +201,7 @@ export async function EventCommand({params,workspace='crew'}:{params:Promise<{id
     <div className="rounded-xl border p-3"><b>{postEvent.incidentCount??reportCopy.unknown}</b><p className="text-xs text-muted-foreground">{reportCopy.incidents}</p></div>
     <div className="rounded-xl border p-3"><b>{money(snapshot.sales.netCents)}</b><p className="text-xs text-muted-foreground">{legacyEventRevenueLabel[locale]}</p></div>
    </div>
-   <EventRegisterTotal register={register} locale={locale} reportPath={eventCommandPath(workspace,id)}/>
+   <EventRegisterTotal register={register} locale={locale} reportPath={dossierPath} salesPath={destination('sales')+'&registerReport=1#own-register-report'}/>
   </section>}
 
   {isAdmin&&!closed&&<CloseEventForm key={id} eventId={id} locale={locale}/>}

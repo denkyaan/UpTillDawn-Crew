@@ -48,6 +48,7 @@ try{
   try{
    await ctx.addCookies([{name:'sb-127-auth-token',value:'base64-'+encode(session),url:origin},{name:'uptilldawn-language',value:locale,url:origin},{name:'uptilldawn-language-source',value:'account',url:origin}])
    await ctx.routeWebSocket('**/*',ws=>ws.close())
+   const correctionLabels={nl:['Open kassacorrecties','Bekijk kassacorrecties','Geen open kassacorrecties.'],fr:['Corrections de caisse en attente','Voir les corrections de caisse','Aucune correction de caisse en attente.'],en:['Pending register corrections','View register corrections','No pending register corrections.'],de:['Offene Kassenkorrekturen','Kassenkorrekturen ansehen','Keine offenen Kassenkorrekturen.']}[locale]
    let stage='snapshot-down',writes=0,closeRequests=0,reportReads=new Set(),alertRole='admin',alertReads=0,registerReads=0
    const headers={'access-control-allow-origin':origin,'access-control-allow-headers':'*','access-control-allow-methods':'GET,POST,HEAD,OPTIONS'}
    await ctx.route('**/*',async r=>{
@@ -73,11 +74,14 @@ try{
      registerReads++
      assert.equal(alertRole,'admin')
      assert.ok(!stage.startsWith('close-')&&!['snapshot-down','denied','register-archived'].includes(stage),'no register read outside the authorized closed dossier')
-     assert.deepEqual(r.request().postDataJSON(),{p_event:eventId})
+     const input=r.request().postDataJSON()
+     assert.deepEqual(input,stage==='register-correction'&&Object.hasOwn(input,'p_workplace')?{p_event:eventId,p_workplace:null}:{p_event:eventId})
      if(stage==='register-down')return r.fulfill({status:503,json:{code:'PGRST000',message:'PRIVATE diagnostic'},headers:{...headers,'retry-after':'0','access-control-expose-headers':'Retry-After'}})
      const empty=station(0,0,0,0,0)
      const entry=stage==='register-wrong-event'?{...report,eventId:actorId}:stage==='register-zero'?{...report,...empty,outstandingHalfUnits:0,stations:{tokens:empty,bar:empty,merch:empty}}:report
-     const json=stage.startsWith('register-')?{status:'confirmed',report:entry}:{status:'not_active'}
+     const correctionSummary=stage==='register-zero'?{total:0,wrong_items:0,wrong_tender:0,duplicate_suspected:0,other_discrepancy:0}:
+      stage==='register-correction'?{total:2,wrong_items:1,wrong_tender:1,duplicate_suspected:0,other_discrepancy:0}:null
+     const json=stage.startsWith('register-')?{status:'confirmed',report:entry,correctionSummary}:{status:'not_active'}
      return r.fulfill({status:200,json,headers})
     }
     if(key==='upt_event_command_snapshot'){
@@ -215,10 +219,26 @@ try{
     assert.equal(await register.locator('[data-register-redeemed]').textContent(),voucher(3.5))
     assert.equal(await register.locator('[data-register-outstanding]').textContent(),voucher(6.5))
     assert.match((await panel.locator('b').allTextContents())[4],/14/,'existing net total remains separate')
-    stage='register-zero'
+    const correction=register.locator('[data-register-closeout-corrections]')
+    await register.locator('[data-register-closeout-corrections="unknown"]').waitFor()
+    assert.equal(await correction.getByRole('status').count(),1)
+    stage='register-correction'
     await page.reload()
+    await correction.getByText(correctionLabels[0]+': 2',{exact:true}).waitFor()
+    const review=correction.getByRole('link',{name:correctionLabels[1],exact:true})
+    const sales=(eventPath===path?'/portals/administration/sales':'/sales')+'?event='+eventId+'&registerReport=1#own-register-report'
+    assert.equal(await review.getAttribute('href'),sales)
+    await (mobile?review.tap():review.click())
+    await page.waitForURL(origin+sales)
+    const reviewed=page.locator('[data-own-corrections-total]')
+    await reviewed.waitFor()
+    assert.equal(await reviewed.textContent(),'2')
+    stage='register-zero'
+    await page.goto(eventPath,{waitUntil:'domcontentloaded'})
     await panel.locator('[data-event-register-total="verified"]').waitFor()
     assert.equal(await register.locator('[data-register-booked]').textContent(),money(0))
+    await correction.getByText(correctionLabels[2],{exact:true}).waitFor()
+    assert.equal(await correction.getByRole('link').count(),0)
     stage='register-wrong-event'
     await page.reload()
     await panel.locator('[data-event-register-total="unavailable"]').waitFor()
