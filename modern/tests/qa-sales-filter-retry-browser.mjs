@@ -35,6 +35,15 @@ const words={
  fr:['Ce poste n’est pas disponible pour cet événement.','Impossible de charger les postes pour le moment.','Réessayer','Ouvrir l’événement entier','Impossible de charger toutes les ventes. Aucun total n’est affiché.','Aucune transaction du registre de ventes existant dans cette vue.','Saisir une liste de prix','Indiquez un produit et un prix par ligne, par exemple Cola : 3,00 €.','Fichier de liste de prix','Choisissez une photo, un PDF, un fichier Office, un CSV ou un fichier texte.'],
  de:['Dieser Arbeitsplatz ist für die Veranstaltung nicht verfügbar.','Arbeitsplätze konnten vorübergehend nicht geladen werden.','Erneut versuchen','Gesamte Veranstaltung öffnen','Verkäufe konnten nicht vollständig geladen werden. Es wird keine Summe angezeigt.','Keine Transaktionen der bestehenden Verkaufserfassung in dieser Ansicht.','Preisliste eingeben','Gib pro Zeile ein Produkt mit Preis ein, zum Beispiel Cola: 3,00 €.','Preislistendatei','Wähle ein Foto, eine PDF-, Office-, CSV- oder Textdatei.'],
 }
+const priceCopy={
+ nl:['Prijslijsten konden niet volledig worden geladen.','Bestand tijdelijk niet beschikbaar.','Prijslijsten opnieuw laden','Openen'],
+ en:['Price lists could not be loaded in full.','File temporarily unavailable.','Reload price lists','Open'],
+ fr:['Impossible de charger toutes les listes de prix.','Fichier temporairement indisponible.','Recharger les listes de prix','Ouvrir'],
+ de:['Preislisten konnten nicht vollständig geladen werden.','Datei vorübergehend nicht verfügbar.','Preislisten neu laden','Öffnen'],
+}
+const pricePath=id+'/document/price.txt'
+const priceDoc={id:'6db1928e-e824-41bc-947b-9f4ad8bd59f8',event_id:eventId,workplace_id:workplace,kind:'technical',
+ is_active:true,title:'Prijslijst · Merch',file_name:'fixture-price.txt',storage_path:pricePath,created_at:event.start_at}
 const reportCopy={
  nl:['Open eigen kassarapport','De eigen kassa is hier niet actief.','Rapport niet bevestigd.','Nog in omloop'],
  en:['Open own register report','The own register is not active here.','Report not confirmed.','Still outstanding'],
@@ -55,7 +64,7 @@ try{
     await ctx.addCookies([{name:'sb-127-auth-token',value:'base64-'+encode(session),url:origin},
      {name:'uptilldawn-language',value:locale,url:origin},{name:'uptilldawn-language-source',value:'account',url:origin}])
     await ctx.routeWebSocket('**/*',ws=>ws.close())
-    let outage='',salesReads=[],documentReads=0,writes=[],registerReads=[],reportMode='inactive'
+    let outage='',salesReads=[],documentReads=0,writes=[],registerReads=[],reportMode='inactive',priceMode='empty',priceReads=[],signReads=[],opened=[]
     const headers={'access-control-allow-origin':origin,'access-control-allow-headers':'*','access-control-allow-methods':'GET,POST,HEAD,OPTIONS',
       'access-control-expose-headers':'Content-Range, Retry-After','retry-after':'0'}
     await ctx.route('**/*',async r=>{
@@ -63,6 +72,15 @@ try{
      if(url.origin===origin&&!url.pathname.startsWith('/api'))return r.continue()
      if(url.origin!==database)return r.fulfill({status:404,body:'{}'})
      if(method==='OPTIONS')return r.fulfill({status:204,headers})
+     if(url.pathname==='/storage/v1/object/sign/work-media'){
+      const input=r.request().postDataJSON();signReads.push(input.paths)
+      const signedURL='/object/sign/work-media/'+pricePath+'?token=fixture-only'
+      return r.fulfill({status:200,json:[{path:pricePath,signedURL:priceMode==='ready'?signedURL:null,error:priceMode==='ready'?null:'unavailable'}],headers})
+     }
+     if(url.pathname==='/storage/v1/object/sign/work-media/'+pricePath){
+      opened.push(url.searchParams.get('token'))
+      return r.fulfill({status:200,body:'Fixture price list: Cola 3.00',headers:{...headers,'content-type':'text/plain'}})
+     }
      if((method==='POST'||method==='PATCH'||method==='DELETE')&&!url.pathname.includes('/rpc/'))writes.push(key)
      if(key==='upt_own_register_admin_report'){
       const input=r.request().postDataJSON()
@@ -82,7 +100,13 @@ try{
       ['upt_is_admin','upt_is_approved','upt_can_manage_administration'].includes(key)?true:
       key==='upt_my_portal_assignments'?authz:key==='event_members'?[{event_id:eventId}]:
       key==='events'?[event]:key==='workplaces'?[{id:workplace,name:'Merch',is_active:true}]:[]
-     if(key==='event_documents')documentReads++
+     if(key==='event_documents'){
+      documentReads++
+      priceReads.push([url.searchParams.get('event_id'),url.searchParams.get('workplace_id')])
+      if(priceMode==='db-down')return r.fulfill({status:503,json:{message:'fixture unavailable'},headers})
+      const doc=priceMode==='wrong-event'?{...priceDoc,event_id:archived}:priceDoc
+      return r.fulfill({status:200,json:priceMode==='empty'?[]:[doc],headers:{...headers,'content-range':priceMode==='empty'?'*/0':'0-0/1'}})
+     }
      if(key==='sales_transactions')salesReads.push([url.searchParams.get('event_id'),url.searchParams.get('workplace_id')])
      if(outage==='places'&&key==='workplaces'||outage==='sales'&&key==='sales_transactions'){
       return r.fulfill({status:503,json:{code:'PGRST000',message:'fixture unavailable'},headers})
@@ -153,6 +177,40 @@ try{
       const describedBy=await field.getAttribute('aria-describedby')
       assert.equal(await page.locator('#'+describedBy).innerText(),hint)
      }
+     const [loadError,fileError,reloadPrices,openPrice]=priceCopy[locale]
+     const pricePanel=page.locator('[data-price-list-files]'),priceForm=page.getByLabel(textLabel,{exact:true})
+     priceMode='db-down';priceReads=[];signReads=[];opened=[]
+     await go(scoped)
+     await pricePanel.getByText(loadError,{exact:true}).waitFor()
+     await priceForm.fill('Cola: €3,00')
+     const fileField=page.getByLabel(fileLabel,{exact:true})
+     await fileField.setInputFiles({name:'local-draft.txt',mimeType:'text/plain',buffer:Buffer.from('local fixture')})
+     priceMode='wrong-event'
+     const reloadPrice=pricePanel.getByRole('button',{name:reloadPrices,exact:true})
+     await click(reloadPrice)
+     await page.locator('[data-price-list-files][aria-busy="false"]').waitFor()
+     assert.equal(await pricePanel.getByText('fixture-price.txt').count(),0)
+     assert.deepEqual(signReads,[])
+     priceMode='sign-down'
+     await click(reloadPrice)
+     await pricePanel.getByText(fileError,{exact:true}).waitFor()
+     assert.equal(await pricePanel.getByRole('link',{name:openPrice,exact:true}).count(),0)
+     assert.equal(await pricePanel.getByText('fixture-price.txt',{exact:true}).count(),1)
+     priceMode='ready'
+     await click(reloadPrice)
+     const link=pricePanel.getByRole('link',{name:openPrice,exact:true})
+     await link.waitFor()
+     await reloadPrice.waitFor()
+     assert.equal(page.url(),scoped)
+     assert.equal(await priceForm.inputValue(),'Cola: €3,00')
+     assert.match(await fileField.inputValue(),/local-draft\.txt$/)
+     assert.deepEqual(priceReads.slice(-3),Array(3).fill(['eq.'+eventId,'in.('+workplace+')']))
+     assert.deepEqual(signReads,[[pricePath],[pricePath]])
+     const [tab]=await Promise.all([ctx.waitForEvent('page'),click(link)])
+     await tab.getByText('Fixture price list: Cola 3.00',{exact:true}).waitFor()
+     await tab.close()
+     assert.deepEqual(opened,['fixture-only'])
+     priceMode='empty'
      const panel=page.locator('[data-own-register-report]')
      const [reportLink,inactive,unconfirmed,outstanding]=reportCopy[locale]
      registerReads=[];reportMode='inactive'
@@ -177,6 +235,7 @@ try{
      assert.equal(await panel.locator('dd').count(),0)
      assert.deepEqual(writes,[])
      checked++
+     console.log(JSON.stringify({locale,mobile,portal,exactPriceListRetry:true,draftAndFilePreserved:true,openedExactFile:true,writes:0}))
     }
    }finally{await ctx.close()}
   }

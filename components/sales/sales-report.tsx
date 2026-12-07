@@ -15,8 +15,10 @@ import {integrationManagementAccess} from '@/lib/administration/integration-mana
 import {externalServicesReadiness} from '@/lib/administration/external-services-readiness'
 import {integrationServicesForWorkspace} from '@/lib/administration/integration-placement'
 import {ExternalServicesReadiness} from '@/components/admin/external-services-readiness'
-import {createPriceListDocument,createPriceListTextEntry,archiveEventDocument} from '@/lib/actions/uptilldawn'
+import {createPriceListDocument,createPriceListTextEntry} from '@/lib/actions/uptilldawn'
 import {OwnRegisterTotals} from '@/components/sales/own-register-totals'
+import {SalesPriceListFiles} from '@/components/sales/price-list-files'
+import {readPriceListFiles,unavailablePriceListFiles} from '@/lib/sales/price-list-files'
 import {parseOwnRegisterAdminReport} from '@/lib/sales/own-register-admin-report'
 import {checkedLegacySale,MAX_REVENUE_TRANSACTIONS,revenueCoverageComplete,summarizeSalesRevenue,type SalesRevenueRow} from '@/lib/sales/revenue-summary'
 
@@ -200,8 +202,7 @@ export async function SalesReport({
   let selectedWorkplaceId:string|null=null
   let workplaceNames=new Map<string,string>()
   let salesWorkplaces:Array<{id:string;name:string}>=[]
-  let priceLists:Array<{id:string;workplace_id:string|null;title:string;file_name:string;storage_path:string}>=[]
-  const priceListUrls=new Map<string,string>()
+  let priceLists=unavailablePriceListFiles
 
   if(selected&&!eventLoadError){
     // Resolve the workplace against the selected event BEFORE querying sales.
@@ -271,11 +272,7 @@ export async function SalesReport({
       }
       revenueComplete=!transactionLoadError&&revenueCoverageComplete(transactionCount,revenueRows.length)
 
-      if(isAdmin&&salesWorkplaces.length){
-        const {data:docs}=await s.from('event_documents').select('id,workplace_id,title,file_name,storage_path').eq('event_id',selected.id).eq('kind','technical').eq('is_active',true).like('title','Prijslijst ·%').in('workplace_id',salesWorkplaces.map(row=>row.id)).order('created_at',{ascending:false})
-        priceLists=(docs||[]) as typeof priceLists
-        await Promise.all(priceLists.map(async doc=>{const {data:signed}=await s.storage.from('work-media').createSignedUrl(doc.storage_path,600);if(signed?.signedUrl)priceListUrls.set(doc.id,signed.signedUrl)}))
-      }
+      if(isAdmin&&salesWorkplaces.length)priceLists=await readPriceListFiles(s,selected.id,salesWorkplaces.map(row=>row.id))
     }
   }
 
@@ -359,7 +356,7 @@ export async function SalesReport({
       <div><h2 className="text-xl font-black">{translateAppExtraUi('Prijslijsten',locale)}</h2><p className="text-sm text-muted-foreground">{priceListCopy.intro}</p></div>
       {!salesWorkplaces.length&&<p className="rounded-xl border border-dashed p-3 text-sm text-muted-foreground">{priceListCopy.empty}</p>}
       <div className="grid gap-3 lg:grid-cols-3">{salesWorkplaces.map(workplace=>{
-        const docs=priceLists.filter(doc=>doc.workplace_id===workplace.id)
+        const files=priceLists.files.filter(doc=>doc.workplaceId===workplace.id)
         return <article key={workplace.id} className="space-y-3 rounded-xl border p-3">
           <h3 className="font-black">{workplace.name}</h3>
           <div className="grid gap-3">
@@ -383,7 +380,8 @@ export async function SalesReport({
               <button className="rounded-lg bg-violet-600 px-3 py-2 font-bold text-white">{priceListCopy.upload}</button>
             </form>
           </div>
-          {docs.length>0&&<div className="space-y-2">{docs.map(doc=><div key={doc.id} className="flex items-center justify-between gap-2 rounded-lg border p-2 text-sm"><span className="min-w-0 truncate">{doc.file_name}</span><div className="flex gap-1">{priceListUrls.get(doc.id)&&<a href={priceListUrls.get(doc.id)} target="_blank" rel="noreferrer" className="rounded border px-2 py-1 font-bold">{priceListCopy.open}</a>}<form action={archiveEventDocument}><input type="hidden" name="document_id" value={doc.id}/><button className="rounded border px-2 py-1 font-bold">{priceListCopy.remove}</button></form></div></div>)}</div>}
+          <SalesPriceListFiles key={selected.id+workplace.id} event={selected.id} workplace={workplace.id}
+            initial={{complete:priceLists.complete,files}} locale={locale} openLabel={priceListCopy.open} removeLabel={priceListCopy.remove}/>
         </article>
       })}</div>
     </section>}
