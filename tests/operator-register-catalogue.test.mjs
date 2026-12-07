@@ -27,3 +27,11 @@ test('tokens and merch reject a response for the wrong station without falling b
  assert.deepEqual(readOperatorCatalogue(merchScope,merch),merch)
  assert.equal(readOperatorCatalogue(merchScope,{...merch,tariff:bar.tariff}),null)
 })
+
+test('operator catalogue accepts only a boolean indicator, not inline photo bytes or caller-supplied URLs',()=>{
+ const image={...tile,hasPhoto:true}
+ assert.equal(readOperatorCatalogue(scope,{...bar,tiles:[image]})?.tiles[0].hasPhoto,true)
+ assert.equal(readOperatorCatalogue(scope,{...bar,tiles:[{...tile,hasPhoto:false}]})?.tiles[0].hasPhoto,undefined)
+ for(const additional of [{hasPhoto:'/any'},{jpeg:'/9j/4AAA/9k='},{imageSrc:'https://example.invalid'}])
+  assert.equal(readOperatorCatalogue(scope,{...bar,tiles:[{...tile,...additional}]}),null)
+})

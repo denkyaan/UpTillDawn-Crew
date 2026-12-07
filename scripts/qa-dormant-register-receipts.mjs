@@ -83,7 +83,8 @@ try{
  for(const name of ['20261205185000_dormant_own_register_receipts','20261205192000_private_own_register_settlement',
   '20261205195500_private_own_register_report','20261205232000_admin_own_register_report_read',
   '20261206000600_private_own_register_correction_evidence',
-  '20261206080600_private_own_register_operator_catalogue','20261206174800_admin_eco_cup_tariff'])await db.exec(await migration(name))
+  '20261206080600_private_own_register_operator_catalogue','20261206174800_admin_eco_cup_tariff',
+  '20261207032100_private_own_register_operator_photo'])await db.exec(await migration(name))
  const measurePreflight=async name=>(await q(preflight)).rows.find(row=>row.name===name)?.passed
  const measure=()=>measurePreflight('own_register_receipt_foundation_is_private')
  assert.equal(await measure(),false,'release requires an actual migration record')
@@ -237,9 +238,40 @@ try{
   assert.ok(parsed,'the client adapter accepts only the confirmed exact database shape')
   return parsed
  }
+ const testJpeg='/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAcFBQYFBAcGBgYIBwcICxILCwoKCxYPEA0SGhYbGhkWGRgcICgiHB4mHhgZIzAkJiorLS4tGyIyNTEsNSgsLSz/2wBDAQcICAsJCxULCxUsHRkdLCwsLCwsLCwsLCwsLCwsLCwsLCwsLCwsLCwsLCwsLCwsLCwsLCwsLCwsLCwsLCwsLCz/wAARCAAMAAwDASIAAhEBAxEB/8QAFQABAQAAAAAAAAAAAAAAAAAAAAX/xAAUEAEAAAAAAAAAAAAAAAAAAAAA/8QAFQEBAQAAAAAAAAAAAAAAAAAABQb/xAAUEQEAAAAAAAAAAAAAAAAAAAAA/9oADAMBAAIRAxEAPwCSAvRD/9k='
+ const photoProof=process.env.UPT_DISPOSABLE_STAFF_PHOTOS==='1'
+ const beforePhoto=process.env.UPT_DISPOSABLE_STAFF_PHOTOS_BEFORE==='1'
+ const saveTilePhoto=(station,tile)=>q('update upt_private.'+(station==='bar'?'paper_register_bar_tiles':'own_register_merch_tiles')+
+  " set admin_photo=decode($1,'base64') where id=$2",[testJpeg,tile])
+ const runPhotoChecks=async(station,desk,tile,foreign)=>{
+  const photoScope={...scopeFor(station,desk),tileId:tile}
+  const tiles=station==='bar'?'paper_register_bar_tiles':'own_register_merch_tiles'
+  const otherTiles=station==='bar'?'own_register_merch_tiles':'paper_register_bar_tiles'
+  await saveTilePhoto(station,tile)
+  await saveTilePhoto(station==='bar'?'merch':'bar',foreign)
+  try{
+   assert.equal((await signedTransportBackend.catalogue(scopeFor(station,desk))).tiles.find(x=>x.id===tile)?.hasPhoto,true)
+   const result=await signedTransportBackend.photo(photoScope)
+   assert.deepEqual(result,{...photoScope,jpeg:testJpeg})
+   assert.equal(await signedTransportBackend.photo({...photoScope,tileId:foreign}),null)
+   for(const changed of [{workplaceId:otherDesk},{eventId:otherEvent},{workSessionId:uuid(98)},{station:'tokens'}]){
+    await assert.rejects(signedTransportBackend.photo({...photoScope,...changed}),/unavailable/)
+   }
+   await q('update upt_private.'+tiles+' set archived_at=now() where id=$1',[tile])
+   try{assert.equal(await signedTransportBackend.photo(photoScope),null)}
+   finally{await q('update upt_private.'+tiles+' set archived_at=null where id=$1',[tile])}
+   await localActor(another)
+   try{await assert.rejects(signedTransportBackend.photo(photoScope),/unavailable/)}
+   finally{await localActor(staff)}
+  }finally{
+   await q('update upt_private.'+tiles+' set admin_photo=null where id=$1',[tile])
+   await q('update upt_private.'+otherTiles+' set admin_photo=null where id=$1',[foreign])
+  }
+ }
  const discover=()=>single('select upt_private.own_register_current_operator_scope() value')
  const scopeFor=(station,workplaceId)=>({station,eventId:event,workplaceId,workSessionId:session})
  const catalogPreflight=()=>measurePreflight('own_register_operator_catalogue_is_private')
+ const photoPreflight=()=>measurePreflight('own_register_operator_photo_remains_private')
  const transportSignature='public.upt_own_register_staff_transport(text,text,uuid,uuid,uuid,uuid,integer,jsonb,integer,integer,boolean)'
  const transportKeys=['p_command','p_station','p_event','p_workplace','p_session','p_request','p_received','p_tiles','p_tariff','p_half_pieces','p_tender_clear']
  const invokeTransport=(args)=>single('select public.upt_own_register_staff_transport($1,$2,$3,$4,$5,$6,$7,$8::jsonb,$9,$10,$11) value',
@@ -266,6 +298,13 @@ try{
  assert.equal(await catalogPreflight(),false,'the source requires migration provenance')
  await q("insert into supabase_migrations.schema_migrations(version,name) values ('20261206080600','private_own_register_operator_catalogue')")
  assert.equal(await catalogPreflight(),true)
+ assert.equal(await photoPreflight(),false,'source requires photo migration provenance')
+ await q("insert into supabase_migrations.schema_migrations(version,name) values ('20261207032100','private_own_register_operator_photo')")
+ assert.equal(await photoPreflight(),true)
+ await db.exec('grant execute on function upt_private.own_register_operator_photo(text,uuid,uuid,uuid,uuid) to authenticated')
+ assert.equal(await photoPreflight(),false,'release gate detects granting private photos')
+ await db.exec('revoke execute on function upt_private.own_register_operator_photo(text,uuid,uuid,uuid,uuid) from authenticated')
+ assert.equal(await photoPreflight(),true)
  await db.exec('grant execute on function upt_private.own_register_operator_catalogue(text,uuid,uuid,uuid) to authenticated')
  assert.equal(await catalogPreflight(),false,'release gate detects an accidental grant')
  await db.exec('revoke execute on function upt_private.own_register_operator_catalogue(text,uuid,uuid,uuid) from authenticated')
@@ -278,6 +317,7 @@ try{
   await db.exec('set role '+role)
   await verify(catalogue('tokens',ownTokens),{code:'42501'})
   await verify(discover(),{code:'42501'})
+  await verify(single('select upt_private.own_register_operator_photo($1,$2,$3,$4,$5) value',['bar',event,ownBar,session,colaTile]),{code:'42501'})
   await db.exec('reset role')
  }
  assert.equal(await single('select count(*)::int value from upt_private.own_register_transport_release'),0)
@@ -343,6 +383,22 @@ try{
    assert.ok(readOperatorCatalogue(scope,await scoped.json()))
    const denied=await call('catalogue?'+new URLSearchParams({...scope,workplaceId:otherDesk}))
    assert.equal(denied.status,503)
+   if(station!=='tokens'){
+    const tile=station==='bar'?colaTile:shirtTile
+    const table=station==='bar'?'paper_register_bar_tiles':'own_register_merch_tiles'
+    await saveTilePhoto(station,tile)
+    try{
+     const path='tile-photo?'+new URLSearchParams({...scope,tileId:tile})
+     const image=await call(path)
+     assert.equal(image.status,200)
+     assert.equal(image.headers.get('content-type'),'image/jpeg')
+     assert.equal(image.headers.get('cache-control'),'private, no-store')
+     assert.equal(Buffer.from(await image.arrayBuffer()).toString('base64'),testJpeg)
+     const unrelated=station==='bar'?shirtTile:colaTile
+     assert.equal((await call('tile-photo?'+new URLSearchParams({...scope,tileId:unrelated}))).status,404)
+     assert.equal((await call(path,{cookies:''})).status,401)
+    }finally{await q('update upt_private.'+table+' set admin_photo=null where id=$1',[tile])}
+   }
    const zero=await call('shift-summary?'+new URLSearchParams(scope))
    assert.equal(zero.status,200)
    const baseline=(await zero.json()).totals
@@ -516,6 +572,15 @@ try{
  await q('select public.upt_confirm_workplace_transition($1,$2)',[session,ownBar])
  await verify(catalogue('tokens',ownTokens),{code:'42501'},'previous desk becomes inaccessible immediately after signed transition')
  assert.deepEqual(await discover(),scopeFor('bar',ownBar))
+ await runPhotoChecks('bar',ownBar,colaTile,shirtTile)
+ if(photoProof&&process.env.UPT_DISPOSABLE_STAFF_BAR_BROWSER==='1'){
+  await saveTilePhoto('bar',colaTile)
+  const {exerciseStaffRegisterBrowser}=await import('../tests/staff-bar-sql-browser.mjs')
+  await exerciseStaffRegisterBrowser({actorId:staff,scope:scopeFor('bar',ownBar),privateBackend:signedTransportBackend,
+   photoProof:{tileId:colaTile,product:'Cola',beforePhoto},
+   inspect:()=>single("select count(*)::int value from upt_private.own_register_receipts")})
+  await q('update upt_private.paper_register_bar_tiles set admin_photo=null where id=$1',[colaTile])
+ }
  const barCatalogue=await catalogue('bar',ownBar)
  assert.deepEqual(barCatalogue,{station:'bar',eventId:event,workplaceId:ownBar,workSessionId:session,
   tariff:{allowHalf:true,vouchersPerStrip:5},tiles:[{id:colaTile,name:'Cola',menu:'softs',color:null,price:2,available:3}]})
@@ -571,7 +636,7 @@ try{
  await verify(book('bar',ownBar,refId,7,bar,null,1),{code:'22023',message:'own_register_tender_mismatch'})
  assert.equal(await single('select available_quantity value from public.inventory_items where id=$1',[cola]),3)
  assert.equal(await single('select count(*)::int value from public.inventory_movements'),0)
- if(process.env.UPT_DISPOSABLE_STAFF_BAR_BROWSER==='1'){
+ if(!photoProof&&process.env.UPT_DISPOSABLE_STAFF_BAR_BROWSER==='1'){
   const {exerciseStaffRegisterBrowser}=await import('../tests/staff-bar-sql-browser.mjs')
   const ecoBrowser=process.env.UPT_DISPOSABLE_STAFF_ECO_BROWSER==='1'
   if(ecoBrowser)await ecoSetup()
@@ -620,7 +685,16 @@ try{
    {id:shirtTile,name:'Shirt',menu:'t-shirts',color:null,price:1238,available:2},
    {id:hatTile,name:'Hat',menu:'accessories',color:null,price:997,available:1},
   ]})
- if(process.env.UPT_DISPOSABLE_STAFF_MERCH_BROWSER==='1'){
+ await runPhotoChecks('merch',ownMerch,shirtTile,colaTile)
+ if(photoProof&&process.env.UPT_DISPOSABLE_STAFF_MERCH_BROWSER==='1'){
+  await saveTilePhoto('merch',shirtTile)
+  const {exerciseStaffRegisterBrowser}=await import('../tests/staff-bar-sql-browser.mjs')
+  await exerciseStaffRegisterBrowser({actorId:staff,scope:scopeFor('merch',ownMerch),privateBackend:signedTransportBackend,
+   photoProof:{tileId:shirtTile,product:'Shirt',beforePhoto},
+   inspect:()=>single("select count(*)::int value from upt_private.own_register_receipts")})
+  await q('update upt_private.own_register_merch_tiles set admin_photo=null where id=$1',[shirtTile])
+ }
+ if(!photoProof&&process.env.UPT_DISPOSABLE_STAFF_MERCH_BROWSER==='1'){
   const {exerciseStaffRegisterBrowser}=await import('../tests/staff-bar-sql-browser.mjs')
   await exerciseStaffRegisterBrowser({actorId:staff,privateBackend:signedTransportBackend,scope:{station:'merch',eventId:event,workplaceId:ownMerch,workSessionId:session},
    transfer:browserTransfer(ownMerch,ownTokens),
@@ -916,7 +990,7 @@ try{
   for(const name of [
    'own_register_receipt_foundation_is_private','own_register_settlement_remains_private',
    'own_register_report_remains_private','own_register_admin_report_is_signed_read_only',
-   'own_register_correction_evidence_is_private','own_register_operator_catalogue_is_private',
+   'own_register_correction_evidence_is_private','own_register_operator_catalogue_is_private','own_register_operator_photo_remains_private',
   ])assert.deepEqual(fullResult.find(row=>row.name===name),{name,required:true,passed:true,verdict:'PASS'})
   assert.ok(fullResult.some(row=>row.required&&row.passed===false&&row.verdict==='BLOCK RELEASE'),
    'required schema objects outside the fixture are missing and must fail closed')

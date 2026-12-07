@@ -13,7 +13,7 @@ type Reference=ReturnType<typeof reference>
 type StaffRegisterCommand=
  | {p_command:'discover'}
  | (Scope & {p_command:'catalogue'|'shift-summary'})
- | (Reference & {p_command:'receipt'})
+ | (Reference & {p_command:'receipt'|'tile-photo'})
  | (Reference & {p_command:'close';p_tender_clear:true})
  | (Reference & {p_command:'checkout';p_received:number;p_tiles:unknown;p_tariff?:number;p_half_pieces?:number})
 export type StaffRegisterRpc=(name:typeof STAFF_REGISTER_RPC,args:StaffRegisterCommand)=>
@@ -45,6 +45,7 @@ export function signedStaffRegisterTransport(rpc:StaffRegisterRpc):StaffRegister
  }
  return {
   discover:()=>dispatch({p_command:'discover'}),
+  photo:ref=>dispatch({p_command:'tile-photo',...scope(ref),p_request:ref.tileId}),
   catalogue:ref=>dispatch({p_command:'catalogue',...scope(ref)}),
   shiftSummary:ref=>dispatch({p_command:'shift-summary',...scope(ref)}),
   async checkout(intent){

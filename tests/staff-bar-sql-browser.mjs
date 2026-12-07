@@ -27,12 +27,13 @@ const closingLabels={
  fr:['Clôturer la tentative','Clôturer sans enregistrer de vente'],
  de:['Versuch abschließen','Versuch ohne Verkauf abschließen'],
 }
-export async function exerciseStaffRegisterBrowser({actorId,scope,privateBackend,book,lookup,inspect,resetCase,closeUnbooked,transfer,ecoCup=false}){
+export async function exerciseStaffRegisterBrowser({actorId,scope,privateBackend,book,lookup,inspect,resetCase,closeUnbooked,transfer,ecoCup=false,photoProof}){
  const nextOrigin=process.env.UPT_DISPOSABLE_STAFF_NEXT_ORIGIN
  if(nextOrigin&&!/^http:\/\/127\.0\.0\.1:[1-9]\d{3,4}$/.test(nextOrigin))throw Error('Next fixture requires a literal loopback origin')
  const appRoot=process.env.UPT_DISPOSABLE_STAFF_APP_ROOT||nextOrigin
  if(nextOrigin&&process.env.UPT_DISPOSABLE_STAFF_APP_ROOT)throw Error('Choose exactly one app fixture')
  const ordinary=process.env.UPT_DISPOSABLE_STAFF_SIGNED_UI==='1'
+ if(photoProof&&!ordinary)throw Error('Photo fixture requires the compiled signed Workplaces route')
  if(ordinary&&(!appRoot||nextOrigin))throw Error('Choose a compiled native UI for the signed staff fixture')
  const mockOrigin='https://uptilldawn-main.uptilldawn.workers.dev'
  const apiPrefix=ordinary?'/api/crew/register':appRoot?'/api/uptilldawn/staff-register-rehearsal':''
@@ -101,7 +102,7 @@ export async function exerciseStaffRegisterBrowser({actorId,scope,privateBackend
   res.end(JSON.stringify(supabaseFixture(u,req.headers.accept)))
  }):null
  let calls=[],lastIntent=null,badReceiptReads=0,failDiscovery=false,skipBooking=false
- let discoveryOverride=undefined,failSummary=false,malformedDiscovery=false
+ let discoveryOverride=undefined,failSummary=false,malformedDiscovery=false,failPhoto=false
  let boundary
  const sameDesk=ref=>['station','eventId','workplaceId'].every(k=>ref[k]===scope[k])
  const exactScope=ref=>sameDesk(ref)&&ref.workSessionId===scope.workSessionId
@@ -114,7 +115,14 @@ export async function exerciseStaffRegisterBrowser({actorId,scope,privateBackend
   },
   async catalogue(ref){
    calls.push('catalogue')
-   return privateBackend.catalogue(ref)
+   const catalogue=await privateBackend.catalogue(ref)
+   if(!photoProof?.beforePhoto)return catalogue
+   return {...catalogue,tiles:catalogue.tiles.map(tile=>{const legacy={...tile};delete legacy.hasPhoto;return legacy})}
+  },
+  async photo(ref){
+   calls.push('photo')
+   if(failPhoto){failPhoto=false;throw Error('Temporary image read failure')}
+   return privateBackend.photo(ref)
   },
   ...(ordinary?{async shiftSummary(ref){
    assert.ok(exactScope(ref))
@@ -185,7 +193,7 @@ export async function exerciseStaffRegisterBrowser({actorId,scope,privateBackend
    const response=await boundary(new Request(new URL(req.url,ordinary?mockOrigin:origin),{method,headers:req.headers,
     ...(method==='POST'?{body:Readable.toWeb(req),duplex:'half'}:{})}))
    res.writeHead(response.status,Object.fromEntries(response.headers))
-   res.end(await response.text())
+   res.end(Buffer.from(await response.arrayBuffer()))
   }catch{res.writeHead(500,{'cache-control':'no-store'});res.end()}
  })
  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve))
@@ -286,6 +294,46 @@ export async function exerciseStaffRegisterBrowser({actorId,scope,privateBackend
      else assert.equal(await verified.locator('[data-staff-shift-vouchers]').textContent(),
       formattedVouchers(tokens?previousTotals.issuedHalfUnits+(receipt?.issuedVouchers??0)*2:
        previousTotals.redeemedHalfUnits+(receipt?.redeemedHalfUnits??0)))
+    }
+    if(photoProof){
+     failPhoto=!photoProof.beforePhoto&&locale==='nl'&&!mobile
+     const failedPhoto=failPhoto?page.waitForResponse(r=>new URL(r.url()).pathname===apiPrefix+'/tile-photo'&&r.status()===503):null
+     await open(pageUrl)
+     await register().waitFor()
+     await activate(button(ordinaryName))
+     const tile=register().getByRole('button',{name:new RegExp('^'+photoProof.product+',')})
+     await tile.waitFor()
+     if(photoProof.beforePhoto){
+      assert.equal(await tile.locator('img').count(),0)
+      console.log('Reproduced missing saved photo on ordinary signed '+station+' tile')
+      return
+     }
+     if(failedPhoto){
+      await tile.scrollIntoViewIfNeeded()
+      await failedPhoto
+      await tile.locator('img').waitFor({state:'detached'})
+      assert.ok(await tile.isEnabled(),'an unavailable picture must not break tile selection')
+      assert.ok(!calls.includes('checkout'))
+      calls=[]
+      await open(pageUrl)
+      await register().waitFor()
+      await activate(button(ordinaryName))
+     }
+     const img=tile.locator('img')
+     await img.scrollIntoViewIfNeeded()
+     await page.waitForFunction(([selector,tileId])=>[...document.querySelectorAll(selector)].some(
+      node=>node.src.includes('tileId='+tileId)&&node.complete&&node.naturalWidth===12&&node.naturalHeight===12),
+      ['[data-staff-app-register] img',photoProof.tileId])
+     const url=new URL(await img.getAttribute('src'),page.url())
+     assert.equal(url.pathname,apiPrefix+'/tile-photo')
+     assert.deepEqual(Object.fromEntries(url.searchParams),{...scope,tileId:photoProof.tileId})
+     assert.equal(calls.filter(x=>x==='photo').length,1)
+     await activate(tile)
+     assert.equal(await tile.getAttribute('data-selected'),'true')
+     assert.ok(!calls.includes('checkout'),'image load and tile selection may not settle anything')
+     assert.deepEqual(await inspect(),before)
+     console.log('Signed Workplaces photo rendered and tile still works:',station,locale,mobile?'mobile':'desktop')
+     continue
     }
     if(appRoot){
      console.log('Staff app signed workplace route:',locale,mobile?'mobile':'desktop')

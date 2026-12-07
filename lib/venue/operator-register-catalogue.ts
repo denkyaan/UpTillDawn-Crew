@@ -4,7 +4,7 @@ import {validTokenAmounts,type TokenSettings} from './paper-token-register.ts'
 import type {CheckoutScope} from './register-checkout-intent.ts'
 
 export type BarEcoPolicy={revision:number;unitHalfUnits:number}
-type Tile={id:string;name:string;color:string|null;price:number;available:number}
+type Tile={id:string;name:string;color:string|null;price:number;available:number;hasPhoto?:boolean}
 export type OperatorCatalogue=CheckoutScope&(
  {station:'tokens';tariff:Omit<TokenSettings,'allowHalf'>&{revision:number};tiles:[]}|
  {station:'bar';tariff:Pick<TokenSettings,'allowHalf'|'vouchersPerStrip'>&{ecoCup?:BarEcoPolicy};tiles:(Tile&{menu:BarMenu})[]}|
@@ -44,12 +44,13 @@ export function readOperatorCatalogue(scope:CheckoutScope,input:unknown):Operato
  if(bar?!barRules:tariff!==null)return null
  const seen=new Set<string>(),barTiles:(Tile&{menu:BarMenu})[]=[],merchTiles:(Tile&{menu:MerchMenu})[]=[]
  for(const value of input.tiles){
-  if(!row(value)||!exact(value,['id','name','color','menu','price','available'])||!uuid(value.id)||seen.has(value.id)||
+  if(!row(value)||!exact(value,['id','name','color','menu','price','available',...(Object.hasOwn(value,'hasPhoto')?['hasPhoto']:[])])||!uuid(value.id)||seen.has(value.id)||
    typeof value.name!=='string'||value.name.length>160||!value.name.trim()||
    !(value.color===null||typeof value.color==='string'&&/^#[a-f0-9]{6}$/.test(value.color))||
+   (Object.hasOwn(value,'hasPhoto')&&typeof value.hasPhoto!=='boolean')||
    !integer(value.price,1,bar?9999:9_999_999)||!integer(value.available,0,2_147_483_647))return null
   seen.add(value.id)
-  const tile={id:value.id,name:value.name,color:value.color,price:value.price,available:value.available}
+  const tile={id:value.id,name:value.name,color:value.color,price:value.price,available:value.available,...(value.hasPhoto===true?{hasPhoto:true}:{})}
   if(bar&&barMenus.includes(value.menu as BarMenu))barTiles.push({...tile,menu:value.menu as BarMenu})
   else if(!bar&&merchMenus.includes(value.menu as MerchMenu))merchTiles.push({...tile,menu:value.menu as MerchMenu})
   else return null

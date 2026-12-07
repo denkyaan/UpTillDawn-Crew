@@ -161,3 +161,36 @@ test('shift totals return only the active signed scope with no stale or inconsis
  assert.equal((await fixture({override:{shiftSummary:async()=>forbiddenCash}})
   .handler(request('/shift-summary'+query({...scope,station:'bar'})))).status,503)
 })
+
+test('photos are private single-tile reads, not extra catalogue data or settlement',async()=>{
+ const desk={...scope,station:'bar',tileId:id(7)}
+ const jpeg='/9j/4AAA/9k='
+ const f=fixture({override:{photo:async asked=>{
+  assert.deepEqual(asked,desk)
+  return {...desk,jpeg}
+ }}})
+ const response=await f.handler(request('/tile-photo'+query(desk)))
+ assert.equal(response.status,200)
+ assert.equal(response.headers.get('content-type'),'image/jpeg')
+ assert.equal(response.headers.get('cache-control'),'private, no-store')
+ assert.equal(response.headers.get('cross-origin-resource-policy'),'same-origin')
+ assert.deepEqual(Buffer.from(await response.arrayBuffer()),Buffer.from(jpeg,'base64'))
+ for(const [req,status] of [
+  [request('/tile-photo'+query({...desk,station:'tokens'})),400],
+  [request('/tile-photo'+query({...desk,actorId:id(8)})),400],
+  [request('/tile-photo'+query(desk)+'&tileId='+id(8)),400],
+  [request('/tile-photo'+query(desk),{body:{}}),405],
+  [request('/tile-photo'+query(desk),{headers:{'Sec-Fetch-Site':'cross-site'}}),403],
+ ])assert.equal((await f.handler(req)).status,status)
+ assert.deepEqual(f.calls,[])
+ const blocked=fixture({signed:false,override:{photo:assert.fail}})
+ assert.equal((await blocked.handler(request('/tile-photo'+query(desk)))).status,401)
+ const absent=fixture({override:{photo:async()=>null}})
+ assert.equal((await absent.handler(request('/tile-photo'+query(desk)))).status,404)
+ for(const extra of [{tileId:id(8)},{station:'merch'},{jpeg:'a'.repeat(88000)},{jpeg:'R0lGODlhAAA='},{internal:'do not expose'}]){
+  const altered=fixture({override:{photo:async()=>({...desk,jpeg,...extra})}})
+  const invalid=await altered.handler(request('/tile-photo'+query(desk)))
+  assert.equal(invalid.status,503)
+  assert.deepEqual(await invalid.json(),{status:'unavailable'})
+ }
+})

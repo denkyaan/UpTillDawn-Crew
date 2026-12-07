@@ -5,6 +5,7 @@ import {staffRegisterReceiptResult, staffRegisterCloseResult} from './signed-sta
 
 const operations={
  scope:'select upt_private.own_register_current_operator_scope() value',
+ photo:'select upt_private.own_register_operator_photo($1,$2,$3,$4,$5) value',
  catalogue:'select upt_private.own_register_operator_catalogue($1,$2,$3,$4) value',
  checkout:'select upt_private.settle_own_register_checkout($1,$2,$3,$4,$5,$6,$7::jsonb,$8,$9) value',
  receipt:`select jsonb_build_object('receipt',
@@ -26,6 +27,7 @@ const referenceArgs=(ref:CheckoutReference)=>[...scopeArgs(ref),ref.requestId]
 export function privateStaffRegisterBackend(execute:ExecuteSignedRegisterStatement):StaffRegisterBackend{
  return {
   discover:()=>execute(operations.scope,[]),
+  photo:scope=>execute(operations.photo,[...scopeArgs(scope),scope.tileId]),
   catalogue:scope=>execute(operations.catalogue,scopeArgs(scope)),
   async checkout(intent){
    const value=await execute(operations.checkout,[...referenceArgs(intent),

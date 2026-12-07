@@ -3,6 +3,7 @@
 import {PaperBarRegister,type BarOrder} from './paper-bar-register'
 import {voucherHandout} from '../../lib/venue/voucher-handout'
 import {useStaffRegister,type StaffRegisterProps} from './use-staff-register'
+import {staffRegisterPhotoUrl} from '../../lib/venue/staff-register-photo'
 import {StaffUnbookedResolution} from './staff-unbooked-resolution'
 
 type Props=StaffRegisterProps<'bar'>&{locale:keyof typeof copy}
@@ -49,7 +50,7 @@ function BarSession(props:Props){
   {(state.kind==='uncertain'||state.kind==='closed-unbooked')&&<StaffUnbookedResolution locale={locale}
    closed={state.kind==='closed-unbooked'} busy={busy} close={closeUnbooked} next={()=>void nextOrder()}/>}
   {state.kind==='ready'&&<PaperBarRegister locale={locale} voucherPolicy={state.catalogue.tariff}
-   products={state.catalogue.tiles.map(tile=>({id:tile.id,name:tile.name,color:tile.color??undefined,menu:tile.menu,vouchers:tile.price,available:tile.available}))}
+   products={state.catalogue.tiles.map(tile=>({id:tile.id,name:tile.name,color:tile.color??undefined,menu:tile.menu,vouchers:tile.price,available:tile.available,imageSrc:tile.hasPhoto?staffRegisterPhotoUrl(props.scope,tile.id):undefined}))}
    recordOrder={submitBar}/>}
   {state.kind==='confirmed'&&<><p role="status">{recorded}</p>
    <p>{receiptLabel}: <output data-staff-bar-receipt>{state.receipt.receiptId}</output></p>

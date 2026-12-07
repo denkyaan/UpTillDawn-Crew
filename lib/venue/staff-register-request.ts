@@ -1,5 +1,6 @@
 import {readStaffRegisterShift} from './staff-register-shift.ts'
 import {readStrictJson} from '../strict-json-body.ts'
+import {readOperatorPhoto,type OperatorPhotoScope} from './staff-register-photo.ts'
 import {readOperatorCatalogue} from './operator-register-catalogue.ts'
 import {prepareRegisterCheckout,validRegisterReceipt, type CheckoutIntent, type CheckoutReference, type CheckoutScope} from './register-checkout-intent.ts'
 
@@ -9,6 +10,7 @@ import {prepareRegisterCheckout,validRegisterReceipt, type CheckoutIntent, type 
 export type StaffRegisterBackend={
  discover:()=>Promise<unknown>
  catalogue:(scope:CheckoutScope)=>Promise<unknown>
+ photo?:(scope:OperatorPhotoScope)=>Promise<unknown>
  shiftSummary?:(scope:CheckoutScope)=>Promise<unknown>
  checkout:(intent:CheckoutIntent)=>Promise<unknown>
  receipt:(ref:CheckoutReference)=>Promise<unknown>
@@ -26,7 +28,7 @@ const orderKeys={
 const receiptKeys=[...referenceKeys,'receiptId','lines','recordedAt','originalCents','cashCents','issuedVouchers',
  'redeemedHalfUnits','receivedHalfPieces','cupEligible','cupReturned','cupUnitHalfUnits','tariffRevision','vouchersPerStrip','strips','looseVouchers']
 const commands={
- 'active-register':'GET','shift-summary':'GET',catalogue:'GET',receipt:'GET',checkout:'POST','close-unbooked':'POST',
+ 'active-register':'GET','shift-summary':'GET','tile-photo':'GET',catalogue:'GET',receipt:'GET',checkout:'POST','close-unbooked':'POST',
 } as const
 const uuid=(value:unknown):value is string=>typeof value==='string'&&/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(value)
 const record=(value:unknown):value is Record<string,unknown>=>!!value&&typeof value==='object'&&!Array.isArray(value)
@@ -101,6 +103,20 @@ export function staffRegisterRequest({origin,prefix,authorize}:{origin:string;pr
     if(!db.shiftSummary)return failure(404)
     const totals=readStaffRegisterShift(scope,await db.shiftSummary(scope))
     return totals?json(totals):failure(503)
+   }
+   if(operation==='tile-photo'){
+    const input=readQuery(url.searchParams,[...scopeKeys,'tileId'])
+    const scope=readScope(input)
+    if(!scope||scope.station==='tokens'||!uuid(input?.tileId))return failure(400)
+    if(!db.photo)return failure(404)
+    const photoScope={...scope,tileId:input.tileId}
+    const raw=await db.photo(photoScope)
+    if(raw===null)return failure(404)
+    const bytes=readOperatorPhoto(photoScope,raw)
+    return bytes?new Response(bytes,{headers:{
+     'Content-Type':'image/jpeg','Cache-Control':'private, no-store',
+     'X-Content-Type-Options':'nosniff','Cross-Origin-Resource-Policy':'same-origin',
+    }}):failure(503)
    }
    if(operation==='catalogue'){
     const scope=readScope(readQuery(url.searchParams,scopeKeys))

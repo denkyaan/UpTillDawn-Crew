@@ -2,6 +2,7 @@
 
 import {MerchTileRegister,type MerchOrder} from './paper-bar-register'
 import {useStaffRegister,type StaffRegisterProps} from './use-staff-register'
+import {staffRegisterPhotoUrl} from '../../lib/venue/staff-register-photo'
 import {StaffUnbookedResolution} from './staff-unbooked-resolution'
 
 const copy={
@@ -37,7 +38,7 @@ function MerchSession(props:Props){
   {(state.kind==='uncertain'||state.kind==='closed-unbooked')&&<StaffUnbookedResolution locale={locale}
    closed={state.kind==='closed-unbooked'} busy={busy} close={closeUnbooked} next={()=>void next()}/>}
   {state.kind==='ready'&&<><p>{cashOnly}</p><MerchTileRegister locale={locale} cashOnly
-   products={state.catalogue.tiles.map(tile=>({id:tile.id,name:tile.name,color:tile.color??undefined,menu:tile.menu,priceCents:tile.price,available:tile.available}))}
+   products={state.catalogue.tiles.map(tile=>({id:tile.id,name:tile.name,color:tile.color??undefined,menu:tile.menu,priceCents:tile.price,available:tile.available,imageSrc:tile.hasPhoto?staffRegisterPhotoUrl(props.scope,tile.id):undefined}))}
    recordOrder={submitMerch}/></>}
   {receipt&&state.kind==='confirmed'&&<>
    <p role="status">{recorded}</p>

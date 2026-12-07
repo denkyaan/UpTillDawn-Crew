@@ -108,9 +108,11 @@ function Tile({product,count,disabled,change,soldOut,price,helpId,quantityLabel}
 }
 
 export function RegisterTileFace({product,price,count=0}:{product:Pick<RegisterTile,'name'|'menu'|'description'|'imageSrc'>;price:string;count?:number}){
- return <>  <span className={styles.photo} aria-hidden="true">{product.imageSrc?
+ const [failedPhoto,setFailedPhoto]=useState<string>()
+ const imageSrc=product.imageSrc
+ return <>  <span className={styles.photo} aria-hidden="true">{imageSrc&&imageSrc!==failedPhoto?
    // eslint-disable-next-line @next/next/no-img-element -- Catalogue images come from the authorized workpost model.
-   <img alt="" src={product.imageSrc} draggable={false}/>:
+   <img alt="" src={imageSrc} draggable={false} loading="lazy" decoding="async" onError={()=>setFailedPhoto(imageSrc)}/>:
    product.menu==='food'?'🍽️':merchMenus.some(menu=>menu===product.menu)?'🛍️':'🥤'}</span>
   {count>0&&<span className={styles.count} aria-hidden="true">{count}</span>}
   <span className={styles.name}>{product.name}</span>

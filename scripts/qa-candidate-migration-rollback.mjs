@@ -16,6 +16,7 @@ export async function rehearseCandidateMigrationBatch({db,migration,preflight,ev
   ['20261206080600','private_own_register_operator_catalogue','own_register_operator_catalogue_is_private'],
   ['20261206174800','admin_eco_cup_tariff','paper_eco_cup_tariff_is_scoped'],
   ['20261206222800','register_pending_layout_selection','pending_register_layout_is_generation_bound'],
+  ['20261207032100','private_own_register_operator_photo','own_register_operator_photo_remains_private'],
  ]
  const query=db.query.bind(db)
  const get=async(sql,params)=> (await query(sql,params)).rows
