@@ -33,6 +33,8 @@ const authz=[{portal:'administration',role:'administrative_staff',approved:true,
 const event={id:eventId,name:'Synthetic visible event',status:'draft',start_at:'2034-01-03T19:00:00Z'}
 const workplace='84359cfb-67c5-4579-8994-efc8b7b589c8'
 const recordedAt='2034-01-03T23:30:09Z'
+const receiptRef='7b20851b-3560-4924-831c-cb6815bf3ab1',caseRef='fc108939-d9a4-4a81-acaa-6e2958d0d220'
+const lookupText={nl:'Bon opzoeken',en:'Find receipt',fr:'Rechercher le reçu',de:'Beleg suchen'}
 const words={
  nl:['Deze werkplek is niet beschikbaar voor dit evenement.','Werkplekken konden tijdelijk niet worden geladen.','Opnieuw proberen','Open het volledige evenement','Verkopen konden tijdelijk niet volledig worden geladen. Er wordt geen totaal getoond.','Geen transacties in de bestaande verkoopregistratie voor dit overzicht.','Prijslijst invoeren','Eén product en prijs per regel, bijvoorbeeld Cola: €3,00.','Prijslijstbestand','Kies een foto, PDF, Office-bestand, CSV of tekstbestand.'],
  en:['This workplace is not available for this event.','Workplaces could not be loaded.','Try again','Open the entire event','Sales could not be loaded in full. No total is shown.','No existing sales records in this view.','Enter a price list','Use one product and price per line, for example Cola: €3.00.','Price list file','Choose a photo, PDF, Office file, CSV or text file.'],
@@ -72,7 +74,7 @@ try{
     await ctx.addCookies([{name:'sb-127-auth-token',value:'base64-'+encode(session),url:origin},
      {name:'uptilldawn-language',value:locale,url:origin},{name:'uptilldawn-language-source',value:'account',url:origin}])
     await ctx.routeWebSocket('**/*',ws=>ws.close())
-    let outage='',salesReads=[],documentReads=0,writes=[],registerReads=[],reportMode='inactive',priceMode='empty',priceReads=[],signReads=[],opened=[]
+    let receiptReads=[],receiptMode='exact',outage='',salesReads=[],documentReads=0,writes=[],registerReads=[],reportMode='inactive',priceMode='empty',priceReads=[],signReads=[],opened=[]
     const headers={'access-control-allow-origin':origin,'access-control-allow-headers':'*','access-control-allow-methods':'GET,POST,HEAD,OPTIONS',
       'access-control-expose-headers':'Content-Range, Retry-After','retry-after':'0'}
     await ctx.route('**/*',async r=>{
@@ -90,6 +92,13 @@ try{
       return r.fulfill({status:200,body:'Fixture price list: Cola 3.00',headers:{...headers,'content-type':'text/plain'}})
      }
      if((method==='POST'||method==='PATCH'||method==='DELETE')&&!url.pathname.includes('/rpc/'))writes.push(key)
+     if(key==='upt_own_register_admin_receipt'){
+      const input=r.request().postDataJSON();receiptReads.push(input)
+      assert.deepEqual(input,{p_event:eventId,p_workplace:workplace,p_receipt:receiptRef})
+      const receipt={eventId,workplaceId:receiptMode==='wrong-place'?archived:workplace,receiptId:receiptRef,station:'merch',
+       recordedAt,originalCents:1238,cashCents:1240,issuedVouchers:0,redeemedHalfUnits:0,correctionReason:'wrong_items'}
+      return r.fulfill({status:200,json:receipt,headers})
+     }
      if(key==='upt_own_register_admin_report'){
       const input=r.request().postDataJSON()
       registerReads.push(input)
@@ -103,7 +112,10 @@ try{
        ...(scoped?own:values(3,2238,2240,10,8)),outstandingHalfUnits:scoped?null:2,
        stations:{tokens:scoped?empty:values(1,1000,1000,10,0),bar:scoped&&reportMode!=='bar-only'?empty:values(1,0,0,0,8),merch:reportMode==='bar-only'?empty:merch},
       }
-      return r.fulfill({status:200,json:{status:'confirmed',report},headers})
+      const corrections=reportMode==='pending'?
+       {correctionSummary:{total:1,wrong_items:1,wrong_tender:0,duplicate_suspected:0,other_discrepancy:0},
+        recentCorrections:[{caseId:caseRef,eventId,workplaceId:workplace,receiptId:receiptRef,station:'merch',requestedAt:recordedAt,reason:'wrong_items'}]}:{}
+      return r.fulfill({status:200,json:{status:'confirmed',report,...corrections},headers})
      }
      const body=key==='upt_current_session_context'?[profile]:url.pathname==='/auth/v1/user'?actor:
       ['upt_is_admin','upt_is_approved','upt_can_manage_administration'].includes(key)?true:
@@ -271,6 +283,30 @@ try{
      await panel.getByText(outstanding,{exact:true}).waitFor()
      assert.deepEqual(registerReads.at(-1),{p_event:eventId,p_workplace:null})
      assert.equal(await cashCount.count(),0,'do not sum physical counts across all workplaces')
+     const evidence=panel.locator('[data-own-register-receipt]'),confirmedEvidence=evidence.locator('[data-own-register-receipt-confirmed]')
+     receiptReads=[];receiptMode='exact'
+     await go(base+'&registerReport=1&receipt='+receiptRef)
+     await panel.getByText(outstanding,{exact:true}).waitFor()
+     assert.equal(receiptReads.length,0,'event-wide links cannot query a receipt without a workplace')
+     reportMode='pending'
+     await go(base+'&registerReport=1')
+     await click(panel.locator('[data-own-correction-case] a'))
+     await confirmedEvidence.waitFor()
+     assert.equal(new URL(page.url()).pathname,portal)
+     assert.equal(new URL(page.url()).searchParams.get('workplace'),workplace)
+     assert.match(await confirmedEvidence.textContent(),/12[.,]38/)
+     await go(scoped+'&registerReport=1')
+     await evidence.locator('input[name=receipt]').fill(receiptRef)
+     await click(evidence.getByRole('button',{name:lookupText[locale],exact:true}))
+     await confirmedEvidence.waitFor()
+     assert.equal(receiptReads.length,2,'only exact links and submitted search read receipt evidence')
+     receiptMode='wrong-place'
+     await go(scoped+'&registerReport=1&receipt='+receiptRef)
+     await evidence.getByRole('status').waitFor()
+     assert.equal(await confirmedEvidence.count(),0,'wrong-workplace evidence must not display')
+     await go(scoped+'&registerReport=1&receipt=not-a-reference')
+     await evidence.getByRole('status').waitFor()
+     assert.equal(receiptReads.length,3,'invalid references never reach the provider')
      const count=registerReads.length
      await go(blocked+'&registerReport=1')
      await page.getByText(badScope,{exact:false}).waitFor()

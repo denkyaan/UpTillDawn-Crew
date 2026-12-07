@@ -18,6 +18,7 @@ import {integrationServicesForWorkspace} from '@/lib/administration/integration-
 import {ExternalServicesReadiness} from '@/components/admin/external-services-readiness'
 import {createPriceListDocument,createPriceListTextEntry} from '@/lib/actions/uptilldawn'
 import {OwnRegisterTotals} from '@/components/sales/own-register-totals'
+import {parseOwnRegisterReceiptEvidence} from '@/lib/sales/own-register-receipt-evidence'
 import {SalesPriceListFiles} from '@/components/sales/price-list-files'
 import {readPriceListFiles,unavailablePriceListFiles} from '@/lib/sales/price-list-files'
 import {parseOwnRegisterAdminReport} from '@/lib/sales/own-register-admin-report'
@@ -60,7 +61,7 @@ async function openSalesView(view:SalesView){
 export async function SalesReport({
   searchParams,view,
 }:{
-  searchParams:Promise<{event?:string;workplace?:string;tab?:string;scope?:string;registerReport?:string}>
+  searchParams:Promise<{event?:string;workplace?:string;tab?:string;scope?:string;registerReport?:string;receipt?:string}>
   view:SalesView
 }){
   const access=await openSalesView(view)
@@ -315,6 +316,16 @@ export async function SalesReport({
     catch{return null}
   })():null
   const ownReport=report&&!report.error&&selected?parseOwnRegisterAdminReport(report.data,selected.id,selectedWorkplaceId):null
+  const receiptRequested=params.receipt!==undefined
+  const receiptId=typeof params.receipt==='string'&&salesEventId.test(params.receipt)?params.receipt.toLowerCase():null
+  const receiptEvidence=selected&&selectedWorkplaceId&&receiptId&&ownReport&&ownReport!=='inactive'
+    ?await (async()=>{
+      try{
+        const {data,error}=await s.rpc('upt_own_register_admin_receipt',{p_event:selected.id,p_workplace:selectedWorkplaceId,p_receipt:receiptId})
+        return error?null:parseOwnRegisterReceiptEvidence(data,selected.id,selectedWorkplaceId,receiptId)
+      }catch{return null}
+    })():null
+
 
 
   return <main className="mx-auto max-w-7xl space-y-6 p-4 pb-28 md:p-8">
@@ -350,7 +361,8 @@ export async function SalesReport({
     </header>
 
     {selected&&canOpenCatalogue&&canShowSales&&<OwnRegisterTotals locale={locale} open={openOwnReport}
-      status={ownReport} eventId={selected.id} workplaceId={selectedWorkplaceId} retryHref={ownReportHref} closeHref={salesRetryHref}/>}
+      status={ownReport} eventId={selected.id} workplaceId={selectedWorkplaceId} retryHref={ownReportHref} closeHref={salesRetryHref}
+      salesBase={salesBase} receiptRequested={receiptRequested} receiptId={receiptId} receiptEvidence={receiptEvidence}/>}
 
     {integrationAccess.ok&&<ExternalServicesReadiness locale={locale} services={integrationServicesForWorkspace('sales',externalServicesReadiness(process.env))}/>}
     {isAdmin&&selected&&canShowSales&&<PlatformAiAssistant eventId={selected.id} contextKey="sales" contextLabel={'Sales · '+selected.name}/>}

@@ -7688,6 +7688,10 @@ export type Database = {
         Args: { p_event: string; p_tiles: string[]; p_workplace: string }
         Returns: Json
       }
+      upt_own_register_admin_receipt: {
+        Args: { p_event: string; p_receipt: string; p_workplace: string }
+        Returns: Json
+      }
       upt_own_register_admin_report: {
         Args: { p_event: string; p_workplace?: string }
         Returns: Json

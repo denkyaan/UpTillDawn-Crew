@@ -1,6 +1,7 @@
 import {correctionReasons,type OwnRegisterAdminReport} from '@/lib/sales/own-register-admin-report'
 import {ReloadRegisterReport} from './reload-register-report'
 import {OwnCashCount} from './own-cash-count'
+import type {OwnRegisterReceiptEvidence} from '@/lib/sales/own-register-receipt-evidence'
 
 const copy={
  nl:['Eigen kassarapport','Open eigen kassarapport','Sluit rapport','Opnieuw laden','De eigen kassa is hier niet actief.','Rapport niet bevestigd.','Alleen geboekte eigen kassabonnen. Geen EventPay, oude verkopen of fysieke kastelling.','Kassabonnen','Oorspronkelijk bedrag','Geboekt cash','Uitgegeven bonnen','Ingenomen bonnen','Nog in omloop','Deze werkplek','Hele evenement','Drank'],
@@ -23,13 +24,21 @@ const caseCopy={
  de:['Neueste Meldungen','Die Meldungen konnten nicht bestätigt werden. Lade den Bericht erneut.','Belegreferenz','Gemeldet am','Neueste %1 von %2 Meldungen.'],
 } as const
 
-export function OwnRegisterTotals({locale,retryHref,closeHref,open,eventId,workplaceId,status}:{
+const receiptCopy={
+ nl:['Kassabon controleren','Bonreferentie (UUID)','Neem de referentie over uit het ontvangstbewijs van deze werkplek. Alleen lezen: dit verwerkt geen terugbetaling of correctie.','Bon opzoeken','De bon kon voor deze werkplek niet worden bevestigd.','Geen geregistreerde melding voor deze bon.','Bekijk oorspronkelijke bon'],
+ en:['Review a receipt','Receipt reference (UUID)','Use the reference on the receipt from this workplace. Read only: no refund or correction is applied.','Find receipt','This receipt could not be confirmed for this workplace.','No case recorded for this receipt.','View original receipt'],
+ fr:['Vérifier un reçu','Référence du reçu (UUID)','Reprenez la référence du reçu de ce poste. Lecture seule : aucun remboursement ni correction.','Rechercher le reçu','Impossible de confirmer ce reçu pour ce poste.','Aucun signalement enregistré pour ce reçu.','Voir le reçu original'],
+ de:['Kassenbeleg prüfen','Belegreferenz (UUID)','Nutze die Referenz auf dem Beleg dieses Arbeitsplatzes. Nur lesend, ohne Erstattung oder Korrektur.','Beleg suchen','Der Beleg konnte für diesen Arbeitsplatz nicht bestätigt werden.','Keine Meldung für diesen Beleg erfasst.','Originalbeleg ansehen'],
+} as const
+
+export function OwnRegisterTotals({locale,retryHref,closeHref,open,eventId,workplaceId,status,salesBase,receiptRequested,receiptId,receiptEvidence}:{
  locale:keyof typeof copy;retryHref:string;closeHref:string;open:boolean;eventId:string;workplaceId:string|null;
- status:OwnRegisterAdminReport|'inactive'|null;
+ status:OwnRegisterAdminReport|'inactive'|null;salesBase:string;receiptRequested:boolean;receiptId:string|null;receiptEvidence:OwnRegisterReceiptEvidence|null;
 }){
  const t=copy[locale]
  const c=correctionCopy[locale]
  const x=caseCopy[locale]
+ const evidenceText=receiptCopy[locale]
  const corrections=status&&status!=='inactive'?status.correctionSummary:null
  const cases=status&&status!=='inactive'?status.recentCorrections:null
  const when=new Intl.DateTimeFormat(locale,{dateStyle:'short',timeStyle:'short',timeZone:'Europe/Brussels'})
@@ -57,6 +66,28 @@ export function OwnRegisterTotals({locale,retryHref,closeHref,open,eventId,workp
     {workplaceId&&status.stations.tokens.receiptCount+status.stations.merch.receiptCount>0&&
      <OwnCashCount key={[eventId,workplaceId,status.totals.receiptCount,status.totals.bookedCashCents].join(':')}
       locale={locale} bookedCents={status.totals.bookedCashCents}/>}
+    {workplaceId&&<section className="space-y-2 rounded border p-3" id="own-register-receipt" data-own-register-receipt>
+     <h3 className="font-bold">{evidenceText[0]}</h3>
+     <p id="own-register-receipt-help">{evidenceText[2]}</p>
+     <form action={salesBase+'#own-register-receipt'} method="get" className="flex flex-wrap items-end gap-2">
+      <input type="hidden" name="event" value={eventId}/>
+      <input type="hidden" name="workplace" value={workplaceId}/>
+      <input type="hidden" name="registerReport" value="1"/>
+      <label className="flex-1">{evidenceText[1]}<input name="receipt" key={receiptId??'empty'} defaultValue={receiptId??''}
+       autoCapitalize="none" spellCheck={false} aria-describedby="own-register-receipt-help" required className="block w-full rounded border p-2"/></label>
+      <button className="rounded border p-2" type="submit">{evidenceText[3]}</button>
+     </form>
+     {receiptRequested&&!receiptEvidence&&<p role="status">{evidenceText[4]}</p>}
+     {receiptEvidence&&<div data-own-register-receipt-confirmed>
+      <p>{stations[receiptEvidence.station]} · <code className="break-all">{receiptEvidence.receiptId}</code></p>
+      <p><time dateTime={receiptEvidence.recordedAt}>{when.format(Date.parse(receiptEvidence.recordedAt))}</time></p>
+      {list(receiptEvidence.station==='bar'?[[t[11],vouchers.format(receiptEvidence.redeemedHalfUnits/2)]]:[
+       [t[8],euro.format(receiptEvidence.originalCents/100)],[t[9],euro.format(receiptEvidence.cashCents/100)],
+       ...(receiptEvidence.station==='tokens'?[[t[10],vouchers.format(receiptEvidence.issuedVouchers)] as const]:[]),
+      ])}
+      <p>{receiptEvidence.correctionReason?c[0]+': '+c[4+correctionReasons.indexOf(receiptEvidence.correctionReason)]:evidenceText[5]}</p>
+     </div>}
+    </section>}
     <section className="space-y-2 rounded border p-3" aria-labelledby="own-register-corrections" data-own-register-corrections>
      <h3 id="own-register-corrections" className="font-bold">{c[0]}</h3>
      {corrections===null?<p role="status">{c[2]}</p>:corrections.total===0?<p>{c[1]}</p>:<>
@@ -74,6 +105,7 @@ export function OwnRegisterTotals({locale,retryHref,closeHref,open,eventId,workp
           <p className="font-bold">{stations[entry.station]} · {c[4+correctionReasons.indexOf(entry.reason)]}</p>
           <p>{x[3]}: <time dateTime={entry.requestedAt}>{when.format(Date.parse(entry.requestedAt))}</time></p>
           <p>{x[2]}: <code className="break-all">{entry.receiptId}</code></p>
+          <a className="underline" href={salesBase+'?'+new URLSearchParams({event:eventId,workplace:entry.workplaceId,registerReport:'1',receipt:entry.receiptId})+'#own-register-receipt'}>{evidenceText[6]}</a>
         </li>)}
        </ul>
       </>}

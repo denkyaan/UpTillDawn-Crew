@@ -19,6 +19,7 @@ export async function rehearseCandidateMigrationBatch({db,migration,preflight,ev
   ['20261207032100','private_own_register_operator_photo','own_register_operator_photo_remains_private'],
   ['20261207102200','independent_backstage_checklist_flags','backstage_checklist_updates_are_independent'],
   ['20261207115000','driver_trip_status_once','driver_trip_status_is_serialized'],
+  ['20261207232400','admin_own_receipt_evidence','own_register_admin_receipt_is_exact_read_only'],
  ]
  const query=db.query.bind(db)
  const get=async(sql,params)=> (await query(sql,params)).rows
