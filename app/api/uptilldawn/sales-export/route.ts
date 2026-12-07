@@ -5,7 +5,7 @@ import {createClient} from '@/lib/supabase/crew-server'
 import {readSalesExportPages} from '@/lib/venue/sales-export-pages'
 import {ownRegisterExportRows,ownRegisterExportTitle,ownRegisterExportWidths,ownRegisterMoneyColumns,ownRegisterSourceNote} from '@/lib/sales/own-register-export'
 
-import {checkedLegacySale,validLegacyRegister} from '@/lib/sales/revenue-summary'
+import {legacyCashExpectedUnknown,legacyCashOpeningUnknown,legacySalesCloseout} from '@/lib/sales/legacy-sales-closeout'
 
 export const runtime='nodejs'
 export const dynamic='force-dynamic'
@@ -51,8 +51,8 @@ export async function GET(request:Request){
   }
   const [,transactions,registers,workplaces]=sales
   const event=sales[0].data
-  if(event.id!==eventId.data||transactions.some(row=>!row||checkedLegacySale(row,eventId.data)===null)||
-     registers.some(row=>!row||!validLegacyRegister(row,eventId.data))){
+  const closeout=legacySalesCloseout(transactions,registers,eventId.data)
+  if(event.id!==eventId.data||!closeout){
     return fail('Salesexport kon niet volledig worden geladen.',503)
   }
   const people=sales[4].data
@@ -102,17 +102,17 @@ export async function GET(request:Request){
   txSheet.getColumn('total').numFmt='€ #,##0.00'
 
   const summary=wb.addWorksheet('Samenvatting')
-  const net=(filter:(tx:(typeof transactions)[number])=>boolean)=>transactions.filter(filter).reduce((sum,tx)=>sum+sign(tx)*Number(tx.total_cents),0)
+  const {net,tills}=closeout
   summary.addRows([
     ['Evenement',safe(event.name)],
     ['Start',new Date(event.start_at)],
     ['Einde',new Date(event.end_at)],
     [ownRegisterSourceNote],
-    ['Netto omzet',money(net(()=>true))],
-    ['Cash',money(net(tx=>tx.payment_method==='cash'))],
-    ['Kaart',money(net(tx=>tx.payment_method==='card'))],
-    ['Merch',money(net(tx=>tx.sale_category==='merch'))],
-    ['Tokens',money(net(tx=>tx.sale_category==='token'))],
+    ['Netto omzet',money(net.event)],
+    ['Cash',money(net.cash)],
+    ['Kaart',money(net.card)],
+    ['Merch',money(net.merch)],
+    ['Tokens',money(net.token)],
   ])
   summary.getColumn(1).width=28
   summary.getColumn(2).width=28
@@ -121,15 +121,14 @@ export async function GET(request:Request){
   summary.addRow([])
   summary.addRow(['Kassa/werkplek','Begininhoud cash','Netto cashverkopen','Verwachte cash'])
   summary.getRow(summary.rowCount).font={bold:true}
-  for(const register of registers){
-    const cash=net(tx=>tx.workplace_id===register.workplace_id&&tx.payment_method==='cash')
+  for(const till of tills){
     const row=summary.addRow([
-      safe(workplaceName.get(register.workplace_id)||'Kassa'),
-      money(register.opening_cash_cents),
-      money(cash),
-      money(register.opening_cash_cents+cash),
+      safe(workplaceName.get(till.workplaceId)||'Kassa '+till.workplaceId),
+      till.openingCents===null?legacyCashOpeningUnknown:money(till.openingCents),
+      money(till.netCashCents),
+      till.expectedCents===null?legacyCashExpectedUnknown:money(till.expectedCents),
     ])
-    for(let col=2;col<=4;col++)row.getCell(col).numFmt='€ #,##0.00'
+    for(let col=2;col<=4;col++)if(typeof row.getCell(col).value==='number')row.getCell(col).numFmt='€ #,##0.00'
   }
 
   const own=wb.addWorksheet(ownRegisterExportTitle)

@@ -7,7 +7,7 @@ import {readSalesExportPages} from "../../../lib/venue/sales-export-pages.ts"
 import {buildXlsx,type Cell,type Sheet} from "./worker-xlsx.ts"
 import {ownRegisterExportRows,ownRegisterExportTitle,ownRegisterExportWidths,ownRegisterMoneyColumns,ownRegisterSourceNote} from "../../../lib/sales/own-register-export.ts"
 
-import {checkedLegacySale,validLegacyRegister} from "../../../lib/sales/revenue-summary.ts"
+import {legacyCashExpectedUnknown,legacyCashOpeningUnknown,legacySalesCloseout} from "../../../lib/sales/legacy-sales-closeout.ts"
 
 type Row=Record<string,unknown>
 const uuid=/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i
@@ -65,7 +65,7 @@ export async function nativeSalesXlsx(db:SupabaseClient,request:Request,userId:s
   const query=db.from(table).select(selection,{count:"exact"}).eq("event_id",eventId).order(order)
   return (order==="created_at"?query.order("id"):query).range(from,to) as unknown as PromiseLike<{data:Row[]|null,error:unknown,count:number|null}>
  },row=>row?.[order==="workplace_id"?"workplace_id":"id"])
- let event:Row,tx:Row[],registers:Row[],workplaces:Row[],people:Row[],own:Cell[][]
+ let event:Row,tx:Row[],workplaces:Row[],people:Row[],own:Cell[][],closeout:NonNullable<ReturnType<typeof legacySalesCloseout>>
  try{
   const results=await Promise.all([
    db.from("events").select("id,name,start_at,end_at").eq("id",eventId).single(),
@@ -81,14 +81,14 @@ export async function nativeSalesXlsx(db:SupabaseClient,request:Request,userId:s
   if(personResult.data.length>MAX_TABLE_ROWS||transactions.length+cash.length+posts.length>MAX_SOURCE_ROWS)throw Error("source_too_large")
   own=ownRows.map((row,index)=>row.map((cell,column)=>
    index>=4&&index<=7&&typeof cell==="number"&&ownRegisterMoneyColumns.some(i=>i===column+1)?{value:cell,style:1}:cell))
-  if(evt.data.id!==eventId||transactions.some(row=>!row||checkedLegacySale(row,eventId)===null)||
-     cash.some(row=>!row||!validLegacyRegister(row,eventId)))throw Error("data_unavailable")
-  event=evt.data as Row;tx=transactions;registers=cash;workplaces=posts;people=personResult.data as Row[]
+  const calculated=legacySalesCloseout(transactions,cash,eventId)
+  if(evt.data.id!==eventId||!calculated)throw Error("data_unavailable")
+  closeout=calculated;event=evt.data as Row;tx=transactions;workplaces=posts;people=personResult.data as Row[]
  }catch{return fail("Salesexport kon niet volledig worden geladen.",503)}
  const names=new Map(workplaces.map(row=>[str(row.id),str(row.name)]))
  const staff=new Map(people.map(row=>[str(row.id),str(row.full_name||row.email||"Personeelslid")]))
  const sign=(row:Row)=>row.transaction_type==="refund"?-1:1
- const net=(filter:(row:Row)=>boolean)=>tx.filter(filter).reduce((total,row)=>total+sign(row)*num(row.total_cents),0)
+ const {net,tills}=closeout
  const headers=["Datum/tijd","Evenement","Werkplek/kassa","Item","Categorie","Type","Aantal",
   "Prijs/stuk","Totaal","Betaalmethode","Medewerker","Notitie"]
  const rows:Cell[][]=[headers]
@@ -107,19 +107,18 @@ export async function nativeSalesXlsx(db:SupabaseClient,request:Request,userId:s
  }
  const summary:Cell[][]=[
   ["Evenement",str(event.name)],["Start",date(event.start_at)],["Einde",date(event.end_at)],[ownRegisterSourceNote],
-  ["Netto omzet",{value:money(net(()=>true)),style:1}],
-  ["Cash",{value:money(net(row=>row.payment_method==="cash")),style:1}],
-  ["Kaart",{value:money(net(row=>row.payment_method==="card")),style:1}],
-  ["Merch",{value:money(net(row=>row.sale_category==="merch")),style:1}],
-  ["Tokens",{value:money(net(row=>row.sale_category==="token")),style:1}],
+  ["Netto omzet",{value:money(net.event),style:1}],
+  ["Cash",{value:money(net.cash),style:1}],
+  ["Kaart",{value:money(net.card),style:1}],
+  ["Merch",{value:money(net.merch),style:1}],
+  ["Tokens",{value:money(net.token),style:1}],
   [],["Kassa/werkplek","Begininhoud cash","Netto cashverkopen","Verwachte cash"]
  ]
- for(const register of registers){
-  const cash=net(row=>row.workplace_id===register.workplace_id&&row.payment_method==="cash")
-  summary.push([names.get(str(register.workplace_id))||"Kassa",
-   {value:money(register.opening_cash_cents),style:1},
-   {value:money(cash),style:1},
-   {value:money(num(register.opening_cash_cents)+cash),style:1}])
+ for(const till of tills){
+  summary.push([names.get(till.workplaceId)||"Kassa "+till.workplaceId,
+   till.openingCents===null?legacyCashOpeningUnknown:{value:money(till.openingCents),style:1},
+   {value:money(till.netCashCents),style:1},
+   till.expectedCents===null?legacyCashExpectedUnknown:{value:money(till.expectedCents),style:1}])
  }
  return download([
   {name:"Transacties",rows,widths:[22,28,24,28,14,14,10,14,14,16,24,36],

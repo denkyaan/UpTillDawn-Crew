@@ -120,6 +120,9 @@ test("native sales separates the signed cashier ledger and refuses incomplete mi
  assert.match(entries.get("xl/workbook.xml").content,/Eigen kassa/)
  const old=entries.get("xl/worksheets/sheet2.xml").content
  assert.match(old,/<c r="B5" s="1"><v>14<\/v><\/c>/)
+ assert.match(old,/<c r="C12" s="1"><v>14<\/v><\/c>/)
+ assert.match(old,/Niet ingesteld/)
+ assert.match(old,/Niet bevestigd/)
  assert.match(old,/niet automatisch samen/)
  const summary=entries.get("xl/worksheets/sheet3.xml").content
  assert.match(summary,/<c r="C8" s="1"><v>44.73<\/v><\/c>/)

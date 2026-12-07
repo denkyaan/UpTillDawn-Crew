@@ -30,7 +30,7 @@ test('Next XLSX includes same-time rows beyond the API cap, including a refund, 
  new Function('module','exports','require',outputFiles[0].text)(mod,mod.exports,createRequire(import.meta.url))
  const {GET}=mod.exports
  const calls=[]
- let outage=false,approved=true,own=paperReport,patch=null
+ let outage=false,approved=true,own=paperReport,patch=null,openingCash=500
  globalThis.__salesExportDb={
   auth:{getUser:async()=>({data:{user:{id:event}}})},
   rpc:async(name,args)=>{
@@ -42,7 +42,7 @@ test('Next XLSX includes same-time rows beyond the API cap, including a refund, 
   },
   from(table){
    calls.push(table)
-   const values=table==='sales_transactions'?rows:table==='events'?[{id:event,name:'Event',start_at:time,end_at:time}]:table==='sales_registers'?[{event_id:event,workplace_id:'post',opening_cash_cents:500}]:[]
+   const values=table==='sales_transactions'?rows:table==='events'?[{id:event,name:'Event',start_at:time,end_at:time}]:table==='sales_registers'&&openingCash!==null?[{event_id:event,workplace_id:'post',opening_cash_cents:openingCash}]:[]
    const ordering=[]
    const query={
     eq(key,value){assert.equal(value,event);assert.equal(key,table==='events'?'id':'event_id');return query},
@@ -68,6 +68,18 @@ test('Next XLSX includes same-time rows beyond the API cap, including a refund, 
   assert.equal(workbook.getWorksheet('Transacties').getCell('D1002').value,'Token 1000')
   assert.equal(workbook.getWorksheet('Samenvatting').getCell('B5').value,1998)
   assert.equal(workbook.getWorksheet('Samenvatting').getCell('D12').value,2003)
+  for(const [opening,expected] of [[null,'Niet bevestigd'],[0,1998]]){
+   openingCash=opening
+   const response=await GET(request)
+   assert.equal(response.status,200)
+   const result=new ExcelJS.Workbook()
+   await result.xlsx.load(Buffer.from(await response.arrayBuffer()))
+   const closeout=result.getWorksheet('Samenvatting')
+   assert.equal(closeout.getCell('B12').value,opening===null?'Niet ingesteld':opening)
+   assert.equal(closeout.getCell('C12').value,1998)
+   assert.equal(closeout.getCell('D12').value,expected)
+  }
+  openingCash=500
   const paper=workbook.getWorksheet('Eigen kassa')
   assert.ok(paper,'a valid mixed export cannot leave out the separate signed register ledger')
   assert.equal(paper.getCell('C8').value,44.73)
