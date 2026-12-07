@@ -93,6 +93,29 @@ test('Next Maker source and SQL metadata use local read-only access without exte
   assert.equal(personalRead,0,'overview never reads a personal key when the installation is configured')
   assert.deepEqual(requests.map(x=>x[1]),['GET','GET','GET'])
   requests=[]
+  const overviewFetch=globalThis.fetch
+  globalThis.fetch=async (url,options)=>{
+   assert.equal(options.headers.Authorization,'Bearer synthetic-managed-next-token')
+   assert.equal(options.method,'GET')
+   requests.push([url,options.method])
+   if(url.includes('/contents/'))return Response.json({content:Buffer.from('confirmed file').toString('base64'),encoding:'base64',sha,size:14})
+   if(url.includes('/actions/runs?'))return Response.json({workflow_runs:[]})
+   if(url.includes('/commits?')||url.includes('/pulls?'))return Response.json([])
+   throw Error('unexpected provider read')
+  }
+  for(const [suffix,expected] of [
+   ['?action=file&path=app/layout.tsx&ref='+sha,{path:'app/layout.tsx',sha,content:'confirmed file'}],
+   ['?action=history',{commits:[],pulls:[]}],
+   ['?action=checks&sha='+sha,{runs:[]}],
+  ]){
+   const result=await GET(request(suffix))
+   assert.equal(result.status,200)
+   assert.deepEqual(await result.json(),expected)
+  }
+  assert.equal(personalRead,0)
+  assert.equal(requests.length,4)
+  globalThis.fetch=overviewFetch
+  requests=[]
   globalThis.__makerBindings={...bindings,MAKER_GITHUB_ENVIRONMENT:'main'}
   const unavailable=await (await overview()).json()
   assert.equal(unavailable.managedReadConnected,false)

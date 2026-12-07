@@ -1,4 +1,4 @@
-import {godProposalReadCredential,godRepositoryReadCredential,managedGodGitHubStatus} from '@/lib/god-managed-github-read'
+import {godEvidenceReadCredential,godProposalReadCredential,godRepositoryReadCredential,managedGodGitHubStatus} from '@/lib/god-managed-github-read'
 import { z } from 'zod'
 import { Buffer } from 'node:buffer'
 import { authorizeStudio, github, repositoryCredential, StudioError, studioBody, studioFailure, studioManagedGitHubEnv, studioPublicRepositoryReader, studioResponse } from '@/lib/god-studio-server'
@@ -20,22 +20,29 @@ export async function GET(request: Request) {
     const params = new URL(request.url).searchParams
     const action = params.get('action') || 'tree'
     const proposalRead=params.get('purpose')==='proposal'&&(action==='tree'||action==='file')
-    const {data:credential,error:secretError}=proposalRead?{data:null,error:null}:
-      await context.client.rpc('upt_god_repository_secret',{p_token:context.token})
-    const key=!secretError&&typeof credential==='string'&&credential?credential:undefined
+    const database=process.env.NEXT_PUBLIC_SUPABASE_URL
+    const readPersonal=()=>context.client.rpc('upt_god_repository_secret',{p_token:context.token})
+    const personalKey=async()=>{
+      const {data,error}=await readPersonal()
+      return !error&&typeof data==='string'&&data?data:undefined
+    }
     if (action === 'connection-status') {
-      if (secretError) throw new StudioError('De GitHub-koppeling kon niet worden gecontroleerd.', 503)
-      return studioResponse({credentialStored:Boolean(key),managedReadStatus:managedGodGitHubStatus(env,process.env.NEXT_PUBLIC_SUPABASE_URL)})
+      const {data,error}=await readPersonal()
+      if (error) throw new StudioError('De GitHub-koppeling kon niet worden gecontroleerd.', 503)
+      return studioResponse({credentialStored:typeof data==='string'&&Boolean(data),managedReadStatus:managedGodGitHubStatus(env,database)})
     }
     const sourceReader=async()=>{
-      const database=process.env.NEXT_PUBLIC_SUPABASE_URL
+      // The ordinary tree also carries the existing editor write-connection
+      // state. Pure reads never rely on that personal credential when managed.
+      const key=action==='tree'&&!proposalRead?await personalKey():undefined
       const resolved=proposalRead?await godProposalReadCredential(()=>repositoryCredential(context),env,database):
-        await godRepositoryReadCredential(key,env,database)
-      return {reader:studioPublicRepositoryReader(resolved.credential,!proposalRead&&!resolved.managed),managed:resolved.managed}
+        action==='tree'?await godRepositoryReadCredential(key,env,database):
+        await godEvidenceReadCredential(personalKey,env,database)
+      return {reader:studioPublicRepositoryReader(resolved.credential,!proposalRead&&!resolved.managed),managed:resolved.managed,key}
     }
     if (action === 'tree') {
       const pinned=proposalRead&&params.has('ref')?shaSchema.parse(params.get('ref')):null
-      const {reader,managed}=await sourceReader()
+      const {reader,managed,key}=await sourceReader()
       const head=pinned??shaSchema.parse((await reader.read<{object?:{sha?:string}}>('/git/ref/heads/main')).object?.sha)
       const tree = await reader.read<GitTree>(`/git/trees/${head}?recursive=1`)
       if (tree.truncated) throw new StudioError('De repository is te groot om volledig te laden.', 413)

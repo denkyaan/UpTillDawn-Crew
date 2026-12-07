@@ -269,7 +269,9 @@ test("signed Maker reads share one scoped installation; unsupported actions do n
   if(deny)return Response.json({message:"Resource not accessible"},{status:403})
   if(url.includes("/git/ref/heads/main"))return Response.json({object:{sha}})
   if(url.includes("/git/trees/"))return Response.json({tree:[]})
-  if(url.includes("/actions/workflows/"))return Response.json({workflow_runs:[]})
+  if(url.includes("/actions/workflows/")||url.includes("/actions/runs?"))return Response.json({workflow_runs:[]})
+  if(url.includes("/commits?")||url.includes("/pulls?"))return Response.json([])
+  if(url.includes("/contents/app/layout.tsx?"))return Response.json({content:btoa("confirmed file"),encoding:"base64",sha,size:14})
   throw Error("unexpected request")
  }
  try{
@@ -311,6 +313,26 @@ test("signed Maker reads share one scoped installation; unsupported actions do n
   deny=true
   assert.equal((await call(f,path,cookie,env)).status,403)
   assert.equal(reads,8)
+  assert.equal(mints,1)
+  deny=false
+  const files=fixture({repoSecret:"expired-personal-fixture-key"})
+  const history=fixture({repoError:{code:"timeout"}})
+  const checks=fixture({repoSecret:"expired-personal-fixture-key"})
+  for(const [actor,suffix,expected] of [
+   [files,"?action=file&path=app/layout.tsx&ref="+sha,{path:"app/layout.tsx",sha,content:"confirmed file"}],
+   [history,"?action=history",{commits:[],pulls:[]}],
+   [checks,"?action=checks&sha="+sha,{runs:[]}],
+  ]){
+   const response=await call(actor,path+suffix,cookie,env)
+   assert.equal(response.status,200)
+   assert.deepEqual(await response.json(),expected)
+   assert.ok(actor.calls.every(([name])=>name!=="upt_god_repository_secret"))
+  }
+  assert.equal(reads,12)
+  const invalid=fixture({repoSecret:"expired-personal-fixture-key"})
+  assert.equal((await call(invalid,path+"?action=history",cookie,wrongEnvironment)).status,503)
+  assert.ok(invalid.calls.every(([name])=>name!=="upt_god_repository_secret"))
+  assert.equal(reads,12)
   assert.equal(mints,1)
  }finally{globalThis.fetch=original}
 })
