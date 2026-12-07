@@ -98,6 +98,14 @@ test("native sales preserves the original transaction and summary sheets with re
  assert.match(res.headers.get("content-disposition"),/uptilldawn-sales-/)
  const entries=parts(new Uint8Array(await res.arrayBuffer()))
  const tx=entries.get("xl/worksheets/sheet1.xml").content
+ assert.match(tx,/Datum\/tijd \(Brussel\)/)
+ assert.match(tx,/Oorspronkelijk tijdstip \(UTC\)/)
+ assert.match(tx,/<autoFilter ref="A1:M1"\/>/)
+ const shown=Number(tx.match(/<c r="A2" s="2"><v>([\d.]+)<\/v><\/c>/)[1])
+ const expected=Date.parse(now)/86400000+25569+1/24
+ assert.ok(Math.abs(shown-expected)<1e-8,'the native workbook date serial represents Brussels wall time')
+ assert.match(tx,/<c r="M2"[^>]*><is><t[^>]*>2026-11-20T20:00:00\.000Z<\/t>/)
+ assert.match(entries.get("xl/worksheets/sheet2.xml").content,/Start \(Brussel\)/)
  const sums=entries.get("xl/worksheets/sheet2.xml").content
  assert.match(tx,/<t xml:space="preserve">&apos;=bad<\/t>/)
  assert.match(tx,/&lt;test&gt;/)

@@ -29,6 +29,7 @@ await new Promise(r=>server.listen(55324,"127.0.0.1",r))
 const authz=[{portal:'administration',role:'administrative_staff',approved:true,revoked_at:null}]
 const event={id:eventId,name:'Synthetic visible event',status:'draft',start_at:'2034-01-03T19:00:00Z'}
 const workplace='84359cfb-67c5-4579-8994-efc8b7b589c8'
+const recordedAt='2034-01-03T23:30:09Z'
 const words={
  nl:['Deze werkplek is niet beschikbaar voor dit evenement.','Werkplekken konden tijdelijk niet worden geladen.','Opnieuw proberen','Open het volledige evenement','Verkopen konden tijdelijk niet volledig worden geladen. Er wordt geen totaal getoond.','Geen transacties in de bestaande verkoopregistratie voor dit overzicht.','Prijslijst invoeren','Eén product en prijs per regel, bijvoorbeeld Cola: €3,00.','Prijslijstbestand','Kies een foto, PDF, Office-bestand, CSV of tekstbestand.'],
  en:['This workplace is not available for this event.','Workplaces could not be loaded.','Try again','Open the entire event','Sales could not be loaded in full. No total is shown.','No existing sales records in this view.','Enter a price list','Use one product and price per line, for example Cola: €3.00.','Price list file','Choose a photo, PDF, Office file, CSV or text file.'],
@@ -58,7 +59,7 @@ try{
  let checked=0
  for(const [locale,[badScope,scopeError,retry,allEvent,salesError,empty,textLabel,textHelp,fileLabel,fileHelp]] of Object.entries(words)){
   for(const mobile of [false,true]){
-   const ctx=await browser.newContext({locale:locale==='en'?'en-IE':locale+'-BE',serviceWorkers:'block',
+   const ctx=await browser.newContext({locale:locale==='en'?'en-IE':locale+'-BE',serviceWorkers:'block',timezoneId:mobile?'Asia/Tokyo':'America/New_York',
     viewport:{width:mobile?390:1280,height:844},isMobile:mobile,hasTouch:mobile})
    try{
     await ctx.addCookies([{name:'sb-127-auth-token',value:'base64-'+encode(session),url:origin},
@@ -113,7 +114,7 @@ try{
      }
      if(key==='sales_transactions'&&['bad-sale','good-sale','wrong-post'].includes(outage)){
       return r.fulfill({status:200,json:[{id:'proof-row',event_id:eventId,workplace_id:outage==='wrong-post'?archived:workplace,
-       product_name:'Fixture exact sale',created_at:event.start_at,transaction_type:'sale',sale_category:'merch',
+       product_name:'Fixture exact sale',created_at:recordedAt,transaction_type:'sale',sale_category:'merch',
        payment_method:'cash',quantity:2,unit_price_cents:619,total_cents:outage==='bad-sale'?null:'1238'}],
        headers:{...headers,'content-range':'0-0/1'}})
      }
@@ -167,6 +168,13 @@ try{
       const verified=page.getByRole('row').filter({hasText:'Fixture exact sale'})
       await verified.waitFor()
       assert.match(await verified.innerText(),/12,38/)
+      const time=verified.locator('time')
+      assert.equal(await time.count(),1,'transaction must render the explicit Brussels time and original instant')
+      assert.equal(await time.getAttribute('datetime'),recordedAt)
+      const locales={nl:'nl-BE',en:'en-GB',fr:'fr-BE',de:'de-DE'}
+      const expected=new Intl.DateTimeFormat(locales[locale],{timeZone:'Europe/Brussels',year:'numeric',
+       month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',timeZoneName:'shortOffset',hourCycle:'h23'}).format(new Date(recordedAt))
+      assert.equal((await time.textContent()).normalize('NFKC'),expected.normalize('NFKC'))
       assert.equal(page.url(),scoped)
       assert.deepEqual(salesReads.at(-1),['eq.'+eventId,'eq.'+workplace])
      }

@@ -1,0 +1,23 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import {salesInstant,salesExportTime} from '../lib/sales/recorded-time.ts'
+
+test('Excel uses Belgian wall time across midnight, while preserving the original instant',()=>{
+ for(const [input,wallClock,utc] of [
+  ['2026-12-05T23:30:00Z','2026-12-06T00:30:00.000Z','2026-12-05T23:30:00.000Z'],
+  ['2026-07-03T22:30:00.123456+00:00','2026-07-04T00:30:00.123Z','2026-07-03T22:30:00.123Z'],
+  ['2026-03-29T00:30:00Z','2026-03-29T01:30:00.000Z','2026-03-29T00:30:00.000Z'],
+  ['2026-03-29T01:30:00Z','2026-03-29T03:30:00.000Z','2026-03-29T01:30:00.000Z'],
+  ['2026-10-25T02:30:00+02:00','2026-10-25T02:30:00.000Z','2026-10-25T00:30:00.000Z'],
+  ['2026-10-25T02:30:00+01:00','2026-10-25T02:30:00.000Z','2026-10-25T01:30:00.000Z'],
+ ]){
+  assert.deepEqual(salesExportTime(input),{wallClock:new Date(wallClock),utc})
+ }
+})
+
+test('sale timestamps cannot silently use the browser or server timezone',()=>{
+ for(const invalid of [null,'','2026-10-25T02:30:00','2026-10-25','2026-03-22T25:30:00Z','2026-03-22T01:30:00+99:00']){
+  assert.equal(salesInstant(invalid),null)
+  assert.equal(salesExportTime(invalid),null)
+ }
+})

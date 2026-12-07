@@ -3,6 +3,7 @@
 // calculation and audit are preserved. All reads remain user/RLS scoped.
 import type {SupabaseClient} from "@supabase/supabase-js"
 import {allocateTime,type TimeSession,type TimeBreak,type Transition} from "../../../lib/crew-time.ts"
+import {salesExportTime,salesLocalTimeColumn,salesUtcTimeColumn} from "../../../lib/sales/recorded-time.ts"
 import {exportSellerNames} from "../../../lib/sales/export-seller-names.ts"
 import {readSalesExportPages} from "../../../lib/venue/sales-export-pages.ts"
 import {buildXlsx,type Cell,type Sheet} from "./worker-xlsx.ts"
@@ -89,24 +90,26 @@ export async function nativeSalesXlsx(db:SupabaseClient,request:Request,userId:s
  const names=new Map(workplaces.map(row=>[str(row.id),str(row.name)]))
  const sign=(row:Row)=>row.transaction_type==="refund"?-1:1
  const {net,tills}=closeout
- const headers=["Datum/tijd","Evenement","Werkplek/kassa","Item","Categorie","Type","Aantal",
-  "Prijs/stuk","Totaal","Betaalmethode","Medewerker","Notitie"]
+ const headers=[salesLocalTimeColumn,"Evenement","Werkplek/kassa","Item","Categorie","Type","Aantal",
+  "Prijs/stuk","Totaal","Betaalmethode","Medewerker","Notitie",salesUtcTimeColumn]
  const rows:Cell[][]=[headers]
  for(const row of tx){
-  const time=date(row.created_at)
-  if(!Number.isFinite(time.getTime()))return fail("Salesexport bevat ongeldige datums.",409)
+  const time=salesExportTime(row.created_at)
+  if(!time)return fail("Salesexport kon niet volledig worden geladen.",503)
   rows.push([
-   time,str(event.name),names.get(str(row.workplace_id))||"Werkplek",str(row.product_name),
+   time.wallClock,str(event.name),names.get(str(row.workplace_id))||"Werkplek",str(row.product_name),
    row.sale_category==="merch"?"Merch":"Token",row.transaction_type==="refund"?"Refund":"Verkoop",
    sign(row)*num(row.quantity),{value:money(row.unit_price_cents),style:1},
    {value:sign(row)*money(row.total_cents),style:1},
    row.payment_method==="cash"?"Cash":"Kaart",
    row.seller_id?staff.get(str(row.seller_id))||"Personeelslid":"—",
-   str(row.notes)
+   str(row.notes),time.utc
   ])
  }
+ const start=salesExportTime(event.start_at),end=salesExportTime(event.end_at)
+ if(!start||!end)return fail("Salesexport kon niet volledig worden geladen.",503)
  const summary:Cell[][]=[
-  ["Evenement",str(event.name)],["Start",date(event.start_at)],["Einde",date(event.end_at)],[ownRegisterSourceNote],
+  ["Evenement",str(event.name),salesUtcTimeColumn],["Start (Brussel)",start.wallClock,start.utc],["Einde (Brussel)",end.wallClock,end.utc],[ownRegisterSourceNote],
   ["Netto omzet",{value:money(net.event),style:1}],
   ["Cash",{value:money(net.cash),style:1}],
   ["Kaart",{value:money(net.card),style:1}],
@@ -121,9 +124,9 @@ export async function nativeSalesXlsx(db:SupabaseClient,request:Request,userId:s
    till.expectedCents===null?legacyCashExpectedUnknown:{value:money(till.expectedCents),style:1}])
  }
  return download([
-  {name:"Transacties",rows,widths:[22,28,24,28,14,14,10,14,14,16,24,36],
-   boldRows:[1],freezeHeader:true,autoFilter:"A1:L1"},
-  {name:"Samenvatting",rows:summary,widths:[28,28,20,20],boldRows:[11]},
+  {name:"Transacties",rows,widths:[25,28,24,28,14,14,10,14,14,16,24,36,29],
+   boldRows:[1],freezeHeader:true,autoFilter:"A1:M1"},
+  {name:"Samenvatting",rows:summary,widths:[28,28,28,20],boldRows:[11]},
   {name:ownRegisterExportTitle,rows:own,widths:[...ownRegisterExportWidths],boldRows:[4]}
  ],"uptilldawn-sales-"+eventId+".xlsx")
 }

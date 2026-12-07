@@ -6,7 +6,7 @@ import {build} from 'esbuild'
 import ExcelJS from 'exceljs'
 
 const event='11111111-1111-4111-8111-111111111111'
-const time='2026-12-05T12:00:00Z'
+const time='2026-12-05T23:30:00Z'
 const request=new Request('https://crew.uptilldawn.workers.dev/api/uptilldawn/sales-export?event='+event)
 const total=(receiptCount,originalCashSalesCents,bookedCashCents,issuedHalfUnits,redeemedHalfUnits)=>
  ({receiptCount,originalCashSalesCents,bookedCashCents,issuedHalfUnits,redeemedHalfUnits})
@@ -74,7 +74,13 @@ test('Next XLSX includes same-time rows beyond the API cap, including a refund, 
   assert.equal(personnelCalls,0,'an event without sellers must not read the personnel details')
   const workbook=new ExcelJS.Workbook()
   await workbook.xlsx.load(Buffer.from(await result.arrayBuffer()))
-  assert.equal(workbook.getWorksheet('Transacties').rowCount,1002)
+  const txSheet=workbook.getWorksheet('Transacties')
+  assert.equal(txSheet.rowCount,1002)
+  assert.equal(txSheet.getCell('A1').value,'Datum/tijd (Brussel)')
+  assert.equal(txSheet.getCell('A2').value.toISOString(),'2026-12-06T00:30:00.000Z')
+  assert.equal(txSheet.getCell('M1002').value,'2026-12-05T23:30:00.000Z')
+  assert.equal(workbook.getWorksheet('Samenvatting').getCell('A2').value,'Start (Brussel)')
+  assert.equal(workbook.getWorksheet('Samenvatting').getCell('B2').value.toISOString(),'2026-12-06T00:30:00.000Z')
   assert.equal(workbook.getWorksheet('Transacties').getCell('D1002').value,'Token 1000')
   assert.equal(workbook.getWorksheet('Samenvatting').getCell('B5').value,1998)
   assert.equal(workbook.getWorksheet('Samenvatting').getCell('D12').value,2003)

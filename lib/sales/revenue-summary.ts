@@ -1,3 +1,5 @@
+import {salesInstant} from './recorded-time.ts'
+
 /** Financial totals are shown only when every visible, RLS-scoped row was loaded. */
 export const MAX_REVENUE_TRANSACTIONS=20_000
 
@@ -23,7 +25,7 @@ function whole(value:unknown,max:number):number|null{
 export function checkedLegacySale(row:Record<string,unknown>,event:string,workplace?:string|null,requireDetails=true):number|null{
   if(row.event_id!==event||typeof row.workplace_id!=='string'||!row.workplace_id||
      workplace&&row.workplace_id!==workplace||typeof row.id!=='string'||!row.id||
-     requireDetails&&(typeof row.created_at!=='string'||!Number.isFinite(Date.parse(row.created_at))||
+     requireDetails&&(!salesInstant(row.created_at)||
      typeof row.product_name!=='string'))return null
   const cents=legacyCents(row)
   const quantity=whole(row.quantity,10_000),price=whole(row.unit_price_cents,10_000_000)

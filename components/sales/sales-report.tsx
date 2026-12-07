@@ -9,6 +9,7 @@ import {LiveRegisterCatalog} from '@/components/administration/live-register-cat
 import {PaperTokenSettingsWorkspace} from '@/components/administration/paper-token-settings-workspace'
 import {GlobalRegisterTemplate} from '@/components/administration/global-register-template'
 import {PlatformAiAssistant} from '@/components/admin/platform-ai-assistant'
+import {brusselsRecordedTime} from '@/lib/administration/roster-local-time'
 import {requestUiLocale} from '@/lib/server-locale'
 import {translateAppExtraUi} from '@/lib/ui-translation-catalog-app-extra'
 import {integrationManagementAccess} from '@/lib/administration/integration-management-access'
@@ -68,6 +69,8 @@ export async function SalesReport({
   const params=await searchParams
   const isAdmin=current.isAdmin===true
   const locale=await requestUiLocale()
+  const recordedLocale={nl:'nl-BE',en:'en-GB',fr:'fr-BE',de:'de-DE'}[locale]
+  const timeLabel={nl:'Tijd (Brussel)',en:'Time (Brussels)',fr:'Heure (Bruxelles)',de:'Zeit (Brüssel)'}[locale]
   const salesBase=view==='admin'?'/sales':'/portals/administration/sales'
   const canOpenCatalogue=view==='administration'||Boolean(isAdmin&&!current.account_blocked&&(current.realIsAdmin&&current.approved||current.isOwner))
   const catalogueTab=canOpenCatalogue&&params.tab==='register'
@@ -428,7 +431,7 @@ export async function SalesReport({
                 <table className="w-full min-w-[720px] text-left text-sm">
                   <thead>
                     <tr className="border-b text-xs uppercase text-muted-foreground">
-                      <th className="p-2">Tijd</th>
+                      <th className="p-2">{timeLabel}</th>
                       <th className="p-2">Categorie</th>
                       <th className="p-2">Omschrijving</th>
                       <th className="p-2">Werkplek</th>
@@ -438,7 +441,7 @@ export async function SalesReport({
                   </thead>
                   <tbody>
                     {transactions.map(tx=><tr key={tx.id} className="border-b last:border-0">
-                      <td className="p-2">{new Date(tx.created_at).toLocaleString('nl-BE')}</td>
+                      <td className="p-2"><time dateTime={tx.created_at}>{brusselsRecordedTime(tx.created_at,recordedLocale)}</time></td>
                       <td className="p-2">{tx.sale_category==='merch'?'Merch':'Kassa / Tokens'}</td>
                       <td className="p-2">{tx.product_name} × {tx.quantity}</td>
                       <td className="p-2">{workplaceNames.get(tx.workplace_id)||'Werkplek'}</td>

@@ -2,6 +2,7 @@ import {NextResponse} from 'next/server'
 import ExcelJS from 'exceljs'
 import {z} from 'zod'
 import {createClient} from '@/lib/supabase/crew-server'
+import {salesExportTime,salesLocalTimeColumn,salesUtcTimeColumn} from '@/lib/sales/recorded-time'
 import {exportSellerNames} from '@/lib/sales/export-seller-names'
 import {readSalesExportPages} from '@/lib/venue/sales-export-pages'
 import {ownRegisterExportRows,ownRegisterExportTitle,ownRegisterExportWidths,ownRegisterMoneyColumns,ownRegisterSourceNote} from '@/lib/sales/own-register-export'
@@ -52,7 +53,8 @@ export async function GET(request:Request){
   const [,transactions,registers,workplaces]=sales
   const event=sales[0].data
   const closeout=legacySalesCloseout(transactions,registers,eventId.data)
-  if(event.id!==eventId.data||!closeout){
+  const start=salesExportTime(event.start_at),end=salesExportTime(event.end_at)
+  if(event.id!==eventId.data||!closeout||!start||!end){
     return fail('Salesexport kon niet volledig worden geladen.',503)
   }
   const personName=await exportSellerNames(transactions,ids=>s.rpc('upt_admin_personnel_details_v2').select('id,full_name').in('id',ids)).catch(()=>null)
@@ -66,7 +68,7 @@ export async function GET(request:Request){
 
   const txSheet=wb.addWorksheet('Transacties')
   txSheet.columns=[
-    {header:'Datum/tijd',key:'time',width:22},
+    {header:salesLocalTimeColumn,key:'time',width:25},
     {header:'Evenement',key:'event',width:28},
     {header:'Werkplek/kassa',key:'workplace',width:24},
     {header:'Item',key:'item',width:28},
@@ -78,10 +80,13 @@ export async function GET(request:Request){
     {header:'Betaalmethode',key:'payment',width:16},
     {header:'Medewerker',key:'seller',width:24},
     {header:'Notitie',key:'notes',width:36},
+    {header:salesUtcTimeColumn,key:'utc',width:29},
   ]
   for(const tx of transactions){
+    const time=salesExportTime(tx.created_at)
+    if(!time)return fail('Salesexport kon niet volledig worden geladen.',503)
     txSheet.addRow({
-      time:new Date(tx.created_at),
+      time:time.wallClock,utc:time.utc,
       event:safe(event.name),
       workplace:safe(workplaceName.get(tx.workplace_id)||'Werkplek'),
       item:safe(tx.product_name),
@@ -97,16 +102,17 @@ export async function GET(request:Request){
   }
   txSheet.getRow(1).font={bold:true}
   txSheet.views=[{state:'frozen',ySplit:1}]
-  txSheet.autoFilter={from:'A1',to:'L1'}
+  txSheet.autoFilter={from:'A1',to:'M1'}
+  txSheet.getColumn('time').numFmt='yyyy-mm-dd hh:mm'
   txSheet.getColumn('unit').numFmt='€ #,##0.00'
   txSheet.getColumn('total').numFmt='€ #,##0.00'
 
   const summary=wb.addWorksheet('Samenvatting')
   const {net,tills}=closeout
   summary.addRows([
-    ['Evenement',safe(event.name)],
-    ['Start',new Date(event.start_at)],
-    ['Einde',new Date(event.end_at)],
+    ['Evenement',safe(event.name),salesUtcTimeColumn],
+    ['Start (Brussel)',start.wallClock,start.utc],
+    ['Einde (Brussel)',end.wallClock,end.utc],
     [ownRegisterSourceNote],
     ['Netto omzet',money(net.event)],
     ['Cash',money(net.cash)],
@@ -116,6 +122,8 @@ export async function GET(request:Request){
   ])
   summary.getColumn(1).width=28
   summary.getColumn(2).width=28
+  summary.getColumn(3).width=28
+  summary.getCell('B2').numFmt=summary.getCell('B3').numFmt='yyyy-mm-dd hh:mm'
   for(let row=5;row<=9;row++)summary.getCell(row,2).numFmt='€ #,##0.00'
 
   summary.addRow([])
