@@ -642,6 +642,10 @@ jobs:
           node modern/tests/qa-local-weeztix-camera.mjs
           node modern/tests/qa-local-qr-attendance.mjs
           node modern/tests/qa-local-guestlist-recovery.mjs
+      - name: Verify backstage arrival and same-event reconnect
+        if: ${{ !cancelled() && github.event.pull_request.number == 580 && github.head_ref == 'automation/production-release-guard' && steps.local_browser_build.outcome == 'success' }}
+        timeout-minutes: 2
+        run: node modern/tests/qa-local-backstage-arrival.mjs
       - name: Compare actual original and generated native authentication across all eight accounts
         id: parity_auth_providers
         if: ${{ !cancelled() && steps.local_browser_build.outcome == 'success' }}
