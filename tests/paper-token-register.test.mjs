@@ -95,3 +95,15 @@ test('scaled search agrees with bounded exhaustive mixed-basket examples',()=>{
   assert.equal(inspectTokenSettings(asInput(price),asInput(lower),amounts.map(asInput),'5').status==='ready',expected)
  }
 })
+
+test('settings admit a reachable purchase under real register voucher and per-tile quantity caps',()=>{
+ assert.deepEqual(inspectTokenSettings('0.01','11',['11'],'5'),{status:'unreachable'})
+ assert.deepEqual(inspectTokenSettings('0.01','10',['0.01'],'5'),{status:'unreachable'})
+ // Bounded mixed combinations still work: 998 one-cent tiles + one two-cent tile.
+ const mixed=inspectTokenSettings('0.01','10',['0.01','0.02'],'5')
+ assert.equal(mixed.status,'ready')
+ assert.equal(tokenQuote(mixed.settings,[998,1]).vouchers,1000)
+ assert.equal(inspectTokenSettings('0.01','10',['10'],'5').status,'ready')
+ assert.equal(inspectTokenSettings('0.02','19.99',['0.01','0.02'],'5').status,'ready')
+ assert.deepEqual(inspectTokenSettings('0.02','19.99',['0.01'],'5'),{status:'unreachable'})
+})

@@ -1,6 +1,6 @@
 import {barMenus,type BarMenu} from './paper-register.ts'
 import {merchMenus,type MerchMenu} from './register-menu.ts'
-import {validTokenAmounts,type TokenSettings} from './paper-token-register.ts'
+import {hasWholeVoucherPurchase,validTokenAmounts,type TokenSettings} from './paper-token-register.ts'
 import type {CheckoutScope} from './register-checkout-intent.ts'
 
 export type BarEcoPolicy={revision:number;unitHalfUnits:number}
@@ -27,7 +27,8 @@ export function readOperatorCatalogue(scope:CheckoutScope,input:unknown):Operato
  if(scope.station==='tokens'){
   if(input.tiles.length||!row(tariff)||!exact(tariff,['voucherCents','vouchersPerStrip','minimumCents','amounts','revision'])||
    !integer(tariff.voucherCents,1,500_000)||!integer(tariff.vouchersPerStrip,1,1000)||!integer(tariff.minimumCents,1,500_000)||
-   !validTokenAmounts(tariff.amounts)||!integer(tariff.revision,1,2_147_483_647))return null
+   !validTokenAmounts(tariff.amounts)||!integer(tariff.revision,1,2_147_483_647)||
+   !hasWholeVoucherPurchase(tariff.voucherCents,tariff.minimumCents,tariff.amounts))return null
   return {...identity,station:'tokens',tariff:{voucherCents:tariff.voucherCents,vouchersPerStrip:tariff.vouchersPerStrip,
    minimumCents:tariff.minimumCents,amounts:[...tariff.amounts],revision:tariff.revision},tiles:[]}
  }

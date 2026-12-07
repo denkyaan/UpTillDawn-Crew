@@ -1,4 +1,4 @@
-import {tokenQuote,type TokenBasket,type TokenSettings} from './paper-token-register.ts'
+import {maxTokenOrderVouchers,maxTokenTileQuantity,tokenQuote,type TokenBasket,type TokenSettings} from './paper-token-register.ts'
 import {expectedTenderTotal} from './paper-register.ts'
 import type {RegisterOrder} from './register-checkout-intent.ts'
 
@@ -12,7 +12,7 @@ export function tokenCashQuote(tariff:TokenTariff,basket:TokenBasket){
  if(!Number.isSafeInteger(tariff.revision)||tariff.revision<1||tariff.revision>2_147_483_647)
   return {status:'invalid' as const}
  if(quote.status!=='ready')return {status:quote.status}
- if(quote.vouchers>1000||basket.some(count=>count>999))return {status:'limit' as const}
+ if(quote.vouchers>maxTokenOrderVouchers||basket.some(count=>count>maxTokenTileQuantity))return {status:'limit' as const}
  const tiles=tariff.amounts.flatMap((amountCents,index)=>{
   const quantity=basket[index]
   return quantity>0?[{amountCents,quantity}]:[]

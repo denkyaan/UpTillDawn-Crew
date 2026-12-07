@@ -2,6 +2,8 @@ export const standardTokenAmounts=[200,500,1000,2000,5000] as const
 export const maxTokenTiles=12
 export const standardTokenMinimum=1000
 const maxOrderCents=500_000
+export const maxTokenOrderVouchers=1000
+export const maxTokenTileQuantity=999
 const integerAmount=(number:unknown):number is number=>
  typeof number==='number'&&Number.isSafeInteger(number)&&number>0&&number<=maxOrderCents
 
@@ -27,32 +29,35 @@ function gcd(first:number,second:number):number{
  return first
 }
 
-/** Every positive denomination can be tapped repeatedly. Look for an exact
- * whole-voucher amount between the configured minimum and checkout ceiling.
- * GCD scaling shrinks the search, and the common one-denomination witness
- * needs neither a table nor a scan of all possible tap combinations. */
-function hasWholeVoucherPurchase(voucherCents:number,minimumCents:number,amounts:readonly number[]):boolean{
+/** Exact bounded knapsack: at least one whole-voucher checkout must fit
+ * the same cash order limits as the operator. Scaling by the denomination
+ * GCD and checking single-tile witnesses keeps ordinary tariffs cheap. */
+export function hasWholeVoucherPurchase(voucherCents:number,minimumCents:number,amounts:readonly number[]):boolean{
+ if(!integerAmount(voucherCents)||!integerAmount(minimumCents)||!validTokenAmounts(amounts))return false
+ const maxTotal=Math.min(maxOrderCents,voucherCents*maxTokenOrderVouchers)
+ if(minimumCents>maxTotal)return false
  let divisor=0
  for(const value of amounts){
   divisor=gcd(divisor,value)
   const common=value/gcd(value,voucherCents)*voucherCents
-  if(Math.ceil(minimumCents/common)*common<=maxOrderCents)return true
+  if(Math.ceil(minimumCents/common)*common<=Math.min(maxTotal,value*maxTokenTileQuantity))return true
  }
- const cap=Math.floor(maxOrderCents/divisor)
+ const cap=Math.floor(maxTotal/divisor)
  const step=voucherCents/gcd(voucherCents,divisor)
  const first=Math.ceil(minimumCents/(divisor*step))*step
  if(first>cap)return false
- const denominations=amounts.map(value=>value/divisor).sort((a,b)=>a-b)
- const reachable=new Uint8Array(cap+1)
- reachable[0]=1
- for(let amount=0;amount<=cap;amount++){
-  if(reachable[amount]===0)continue
-  if(amount>=first&&amount%step===0)return true
-  for(const denomination of denominations){
-   const next=amount+denomination
-   if(next>cap)break
-   reachable[next]=1
+ const denominations=amounts.map(value=>value/divisor).filter(value=>value<=cap)
+ if(denominations.length<2)return false // a single amount was already checked
+ // After processing a denomination, each amount stores how many more
+ // copies of that denomination may be used, or -1 if it is unreachable.
+ const remaining=new Int16Array(cap+1).fill(-1)
+ remaining[0]=0
+ for(const denomination of denominations){
+  for(let amount=0;amount<=cap;amount++){
+   if(remaining[amount]>=0)remaining[amount]=maxTokenTileQuantity
+   else if(amount>=denomination&&remaining[amount-denomination]>0)remaining[amount]=remaining[amount-denomination]-1
   }
+  for(let amount=first;amount<=cap;amount+=step)if(remaining[amount]>=0)return true
  }
  return false
 }

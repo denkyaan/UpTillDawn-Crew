@@ -35,3 +35,13 @@ test('operator catalogue accepts only a boolean indicator, not inline photo byte
  for(const additional of [{hasPhoto:'/any'},{jpeg:'/9j/4AAA/9k='},{imageSrc:'https://example.invalid'}])
   assert.equal(readOperatorCatalogue(scope,{...bar,tiles:[{...tile,...additional}]}),null)
 })
+
+test('a saved but non-payable Tokens tariff cannot activate a signed register catalogue',()=>{
+ const tokenScope={...scope,station:'tokens'}
+ const tariff={voucherCents:1,vouchersPerStrip:5,minimumCents:1000,amounts:[1,2],revision:1}
+ const payload={...tokenScope,tariff,tiles:[]}
+ assert.deepEqual(readOperatorCatalogue(tokenScope,payload),payload)
+ for(const variant of [{...tariff,amounts:[1]},{...tariff,minimumCents:1100,amounts:[1100]}]){
+  assert.equal(readOperatorCatalogue(tokenScope,{...payload,tariff:variant}),null)
+ }
+})
