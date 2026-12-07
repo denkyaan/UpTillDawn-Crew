@@ -33,3 +33,36 @@ export async function boundedErrorAiCall<T>(run:()=>Promise<T>,limitMs=8000):Pro
   if(timer!==undefined)clearTimeout(timer)
  }
 }
+
+export type ErrorAiReport={
+ id:string;route:string;error_name:string|null;error_message:string;source:string;reported_count:number
+}
+
+export function validErrorAiId(value:unknown):value is string{
+ return typeof value==='string'&&/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(value)
+}
+
+export function errorAiClaimedReport(value:unknown,reportId:string):ErrorAiReport|null{
+ if(!value||typeof value!=='object'||Array.isArray(value))return null
+ const {id,route,error_name,error_message,source,reported_count}=value as Record<string,unknown>
+ if(!validErrorAiId(id)||id.toLowerCase()!==reportId.toLowerCase()||typeof route!=='string'||
+    (error_name!==null&&typeof error_name!=='string')||typeof error_message!=='string'||typeof source!=='string'||
+    typeof reported_count!=='number'||!Number.isSafeInteger(reported_count)||reported_count<1)return null
+ return {id,route,error_name,error_message,source,reported_count}
+}
+
+/** An abandoned reply is not proof that the database rolled back. Do not retry writes. */
+export async function boundedErrorAiStore<T>(run:(signal:AbortSignal)=>PromiseLike<T>,limitMs=4_000):Promise<T>{
+ const controller=new AbortController()
+ let timer:ReturnType<typeof setTimeout>|undefined
+ try{
+  return await Promise.race([
+   Promise.resolve().then(()=>run(controller.signal)),
+   new Promise<never>((_,reject)=>{
+    timer=setTimeout(()=>{reject(new Error('ERROR_AI_STORE_TIMEOUT'));controller.abort()},limitMs)
+   }),
+  ])
+ }finally{
+  if(timer!==undefined)clearTimeout(timer)
+ }
+}

@@ -4,7 +4,7 @@ import {readFileSync} from 'node:fs'
 import {createRequire} from 'node:module'
 import vm from 'node:vm'
 import ts from 'typescript'
-import {boundedErrorAiCall,errorAiDiagnosticContext,errorReportPath} from '../lib/error-ai-diagnostic-context.ts'
+import {boundedErrorAiCall,boundedErrorAiStore,errorAiClaimedReport,errorAiDiagnosticContext,errorReportPath,validErrorAiId} from '../lib/error-ai-diagnostic-context.ts'
 import {calibrateErrorDecision} from '../lib/error-ai-calibration.ts'
 
 const require=createRequire(import.meta.url)
@@ -19,7 +19,7 @@ function loadPipeline(path){
   console:{error:(...args)=>diagnostic.push(args),info:(...args)=>diagnostic.push(args)},
   require(name){
    if(name==='zod')return require('zod')
-   if(name.endsWith('error-ai-diagnostic-context')||name.endsWith('error-ai-diagnostic-context.ts'))return {boundedErrorAiCall,errorAiDiagnosticContext}
+   if(name.endsWith('error-ai-diagnostic-context')||name.endsWith('error-ai-diagnostic-context.ts'))return {boundedErrorAiCall,boundedErrorAiStore:run=>boundedErrorAiStore(run,25),errorAiClaimedReport,errorAiDiagnosticContext,validErrorAiId}
    if(name==='@/lib/error-ai-calibration'||name==='../../../lib/error-ai-calibration.ts')return {calibrateErrorDecision}
    throw Error('Unexpected module imported by Error-AI: '+name)
   },
@@ -39,23 +39,38 @@ function fixture(message='Unexpected error',options={}){
   route:'/events',error_name:'Error',error_message:message,stack_trace:null,
   source:'runtime',client_context:{},reported_count:1,...options,
  }
- const calls=[]
+ const calls=[],aborted=[],selected=[]
+ const wait=(signal,phase,resolve)=>{
+  if(options.hang!==phase)return resolve()
+  signal.addEventListener('abort',()=>aborted.push(phase),{once:true})
+  return new Promise(()=>{})
+ }
  const client={
-  rpc:async(name,parameters)=>{
+  rpc(name,parameters){return {abortSignal:signal=>wait(signal,name==='upt_claim_error_report_ai'?'claim':'finish',async()=>{
    calls.push({name,parameters})
    if(name==='upt_claim_error_report_ai')return {data:options.started===false?null:attempt,error:null}
-   if(name==='upt_finish_error_report_ai_attempt')return {data:options.finalized!==false,error:null}
+   if(name==='upt_finish_error_report_ai_attempt'){
+    if(options.finishThrows)throw Error('synthetic finish reply lost after commit')
+    return {data:options.finalized!==false,error:null}
+   }
    throw Error('Unexpected RPC: '+name)
-  },
+  })}},
   from:(table)=>{
    assert.equal(table,'user_error_reports')
-   return {select(){return this},eq(){return this},single:async()=>({
-    data:options.loadError?null:report,
-    error:options.loadError?{code:'PGRST116'}:null,
-   })}
+   let signal
+   return {select(fields){selected.push(fields);return this},eq(key,id){assert.equal(key,'id');assert.equal(id,report.id);return this},
+    abortSignal(value){signal=value;return this},
+    single:()=>wait(signal,'read',async()=>{
+     if(options.throwRead)throw Error('synthetic read interruption')
+     return {
+      data:options.loadError?null:options.wrongReport?{...report,id:attempt}:report,
+      error:options.loadError?{code:'PGRST116'}:null,
+     }
+    })}
   },
  }
- return {client,calls,report}
+ return {client,calls,report,aborted,selected}
+
 }
 const model=(overrides={})=>({
  response:{
@@ -183,4 +198,59 @@ test('path strips query and fragment, and slow diagnosis cannot wait indefinitel
  assert.equal(errorReportPath('//example.test/path'),'/')
  assert.equal(errorReportPath('https://example.test/'),'/')
  await assert.rejects(boundedErrorAiCall(()=>new Promise(()=>{}),10),/ERROR_AI_TIMEOUT/)
+})
+
+test('both Workers finish the held lease as unresolved when the report transport throws',async()=>{
+ for(const pipeline of [processErrorReport,nativeProcessErrorReport]){
+  const f=fixture('Local fixture',{throwRead:true})
+  await pipeline(f.client,f.report.id,{run:async()=>{throw Error('must not call model')}})
+  assert.equal(finalized(f.calls)?.p_status,'failed')
+  assert.equal(finalized(f.calls)?.p_attempt,attempt)
+ }
+})
+
+test('never classify a returned report that does not match the held lease',async()=>{
+ for(const pipeline of [processErrorReport,nativeProcessErrorReport]){
+  const f=fixture('Local fixture',{wrongReport:true})
+  let modelRuns=0
+  await pipeline(f.client,f.report.id,{run:async()=>{modelRuns++;return model()}})
+  assert.equal(modelRuns,0)
+  assert.equal(finalized(f.calls)?.p_status,'failed')
+  assert.equal(finalized(f.calls)?.p_category,'unknown')
+ }
+})
+
+
+test('storage deadlines abort the exact exchange and never replay uncertain claims or finishes',async()=>{
+ for(const pipeline of [processErrorReport,nativeProcessErrorReport]){
+  for(const phase of ['claim','read','finish']){
+   const f=fixture('Local fixture',{hang:phase})
+   let modelRuns=0
+   await pipeline(f.client,f.report.id,{run:async()=>{modelRuns++;return model()}})
+   assert.deepEqual(f.aborted,[phase])
+   assert.equal(modelRuns,phase==='finish'?1:0)
+   assert.deepEqual(f.calls.map(x=>x.name),phase==='claim'?[]:phase==='read'?
+    ['upt_claim_error_report_ai','upt_finish_error_report_ai_attempt']:['upt_claim_error_report_ai'])
+   if(phase==='read')assert.equal(finalized(f.calls)?.p_attempt,attempt)
+  }
+  const f=fixture('Lost finish reply after commit',{finishThrows:true})
+  await pipeline(f.client,f.report.id,{run:async()=>model()})
+  assert.deepEqual(f.calls.map(x=>x.name),['upt_claim_error_report_ai','upt_finish_error_report_ai_attempt'])
+  assert.deepEqual(f.selected,['id,route,error_name,error_message,source,reported_count'])
+ }
+})
+
+test('fallback messages do not claim a model completed a diagnosis',async()=>{
+ for(const pipeline of [processErrorReport,nativeProcessErrorReport]){
+  for(const [text,ai] of [
+   ['Unknown UI failure',{run:async()=>({response:'not json'})}],
+   ['Unexpected provider failure',{run:async()=>{throw Error('Provider unavailable')}}],
+   ['permission denied',{run:async()=>{throw Error('Must not call model')}}],
+  ]){
+   const f=fixture(text)
+   await pipeline(f.client,f.report.id,ai)
+   assert.match(finalized(f.calls)?.p_user_message,/De fout is ingedeeld/)
+   assert.doesNotMatch(finalized(f.calls)?.p_user_message,/De AI heeft/)
+  }
+ }
 })
