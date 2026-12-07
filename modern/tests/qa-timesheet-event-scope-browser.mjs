@@ -14,6 +14,15 @@ const encode=o=>Buffer.from(JSON.stringify(o)).toString('base64url'), expires_at
 const session={access_token:encode({alg:'HS256'})+'.'+encode({sub:actorId,exp:expires_at,role:'authenticated',aal:'aal1'})+'.fixture',
  token_type:'bearer',refresh_token:'fixture-refresh',expires_at,expires_in:3600,user:actor}
 const first={id:one,name:'Fixture Alpha'}, previous={id:historical,name:'Fixture History'}
+const actionBefore=process.env.UPT_TIMESHEET_ACTION_BEFORE==='1', actionOnly=process.env.UPT_TIMESHEET_ACTION_ONLY==='1'||actionBefore
+const reviewId='2aae9a09-eec9-4089-b9fa-53ed1b76c3d0', staffId='eeae4381-c1be-458c-bc65-f43c83f64561'
+const ownSheet='dfa1f58a-fdf3-4a2d-b910-c666f513d254'
+const statusCopy={
+ nl:{submitted:'Ingediend',approved:'Goedgekeurd',rejected:'Afgewezen',locked:'Vergrendeld'},
+ en:{submitted:'Submitted',approved:'Approved',rejected:'Rejected',locked:'Locked'},
+ fr:{submitted:'Soumis',approved:'Approuvé',rejected:'Refusé',locked:'Verrouillé'},
+ de:{submitted:'Eingereicht',approved:'Genehmigt',rejected:'Abgelehnt',locked:'Gesperrt'},
+}
 const priorDriver=process.env.UPT_TIMESHEET_DRIVER_BEFORE==='1', driverOnly=process.env.UPT_TIMESHEET_DRIVER_ONLY==='1'||priorDriver
 const driverWarning={
  nl:'Rijtijd en kilometers konden niet volledig worden gecontroleerd.',
@@ -44,24 +53,39 @@ try{
  const old=process.env.UPT_TIMESHEET_BEFORE==='1'
  const paths=['/timesheets','/portals/administration/timesheets']
  for(const [locale,[missing,retry]] of Object.entries(labels)){
-  await Promise.all((old||priorDriver?[false]:[false,true]).map(async mobile=>{
+  await Promise.all((old||priorDriver||actionBefore?[false]:[false,true]).map(async mobile=>{
    const ctx=await browser.newContext({locale,serviceWorkers:'block',viewport:{width:mobile?390:1280,height:844},isMobile:mobile,hasTouch:mobile})
    try{
     await ctx.addCookies([{name:'sb-127-auth-token',value:'base64-'+encode(session),url:origin},
      {name:'uptilldawn-language',value:locale,url:origin},{name:'uptilldawn-language-source',value:'account',url:origin}])
     await ctx.routeWebSocket('**/*',ws=>ws.close())
     let role='admin', outage=false, wrongCatalogue=false, wrongRows=false
-    let driverCase='off'
+    let driverCase='off', actionStatus=null, actionExpected=null, actionTest=false, staleAcknowledgement=false, resolveOnNavigation=false
     const reads=[],writes=[],workOffsets=[]
     const headers={'access-control-allow-origin':origin,'access-control-allow-headers':'*','access-control-allow-methods':'GET,POST,HEAD,OPTIONS'}
     await ctx.route('**/*',async r=>{
      const loc=new URL(r.request().url()), method=r.request().method(), key=loc.pathname.split('/').at(-1)
-     if(loc.origin===origin&&!loc.pathname.startsWith('/api'))return r.continue()
+     if(loc.origin===origin&&!loc.pathname.startsWith('/api')){
+      if(resolveOnNavigation&&r.request().isNavigationRequest()&&loc.searchParams.get('event')===historical){
+       actionStatus=actionExpected;resolveOnNavigation=false
+      }
+      return r.continue()
+     }
      if(loc.origin!==database)return r.fulfill({status:404,json:{}})
      if(method==='OPTIONS')return r.fulfill({status:204,headers})
      const event=loc.searchParams.get('event_id')?.slice(3)
      if(['timesheets','work_sessions','driver_sessions'].includes(key))reads.push([key,event])
-     if(method==='POST'&&/upt_(submit|review|lock)_timesheet/.test(key))writes.push(key)
+     if(method==='POST'&&/upt_(submit|review|lock)_timesheet/.test(key)){
+      writes.push(key)
+      assert.ok(actionTest&&actionExpected,'unexpected synthetic mutation')
+      const body=r.request().postDataJSON()
+      if(key==='upt_submit_timesheet')assert.deepEqual(body,{p_event:historical})
+      if(key==='upt_review_timesheet')assert.deepEqual(body,{p_timesheet:reviewId,p_approve:actionExpected==='approved',...(actionExpected==='rejected'?{p_reason:'Fixture only'}:{})})
+      if(key==='upt_lock_timesheet')assert.deepEqual(body,{p_timesheet:reviewId})
+      if(staleAcknowledgement)return r.fulfill({status:200,json:key==='upt_submit_timesheet'?ownSheet:null,headers})
+      actionStatus=actionExpected
+      return r.fulfill({status:503,json:{code:'PGRST000',message:'PRIVATE diagnostic'},headers:{...headers,'retry-after':'0','access-control-expose-headers':'Retry-After'}})
+     }
      if(driverCase!=='off'&&['work_sessions','driver_sessions'].includes(key)){
       const isWork=key==='work_sessions'
       if(driverCase==='work-error'&&isWork||driverCase==='ride-error'&&!isWork)return r.fulfill({status:503,json:{code:'PGRST000',message:'PRIVATE diagnostic'},headers:{...headers,'retry-after':'0','access-control-expose-headers':'Retry-After'}})
@@ -85,6 +109,7 @@ try{
       ['upt_chat_unread_total','upt_notification_badge_count'].includes(key)?0:
       selected?(record?[record]:[]):
       membership?(record?[{event_id:record.id,events:record}]:[]):
+      key==='timesheets'&&actionTest&&actionStatus?[{id:role==='admin'?reviewId:ownSheet,event_id:event,user_id:role==='admin'?staffId:actorId,status:actionStatus,rejection_reason:actionStatus==='rejected'?'Fixture only':null}]:
       key==='timesheets'&&wrongRows?[{id:'foreign-sheet',event_id:one,user_id:'foreign-fixture',status:'submitted',rejection_reason:null}]:[]
      if((r.request().headers().accept||'').includes('application/vnd.pgrst.object')&&Array.isArray(json))json=json[0]??null
      return r.fulfill({status:200,json,headers:key==='driver_sessions'?{...headers,'content-range':'*/0','access-control-expose-headers':'Content-Range'}:headers})
@@ -99,6 +124,47 @@ try{
      role=isOffice?'admin':'staff'
      const urlFor=id=>origin+path+'?event='+id+(isOffice?'&mode=review':'')
      const target=urlFor(unavailable), exact=urlFor(historical)
+     if(actionOnly||(!old&&!driverOnly)){
+      actionTest=true
+      const scenarios=isOffice?[['approve','submitted','approved'],['reject','submitted','rejected'],['lock','approved','locked']]:[['submit',null,'submitted'],...(!actionBefore?[['submit',null,'submitted','stale']]:[])]
+      for(const [name,initial,result,mode] of scenarios){
+       actionStatus=initial;actionExpected=result;staleAcknowledgement=mode==='stale'
+       const before=writes.length
+       await goto(exact)
+       const button=page.locator('[data-action="timesheet-'+name+'"]')
+       if(name==='reject')await page.locator('[data-timesheet-id="'+reviewId+'"] input').fill('Fixture only')
+       const readback=staleAcknowledgement?page.waitForResponse(response=>response.request().method()==='GET'&&new URL(response.url()).pathname.endsWith('/timesheets')&&new URL(response.url()).origin===database):null
+       await touch(button)
+       if(readback)await readback
+       if(actionBefore){
+        await page.getByText('[object Object]',{exact:true}).waitFor()
+        assert.equal(await button.isEnabled(),true)
+        assert.equal(writes.length,before+1)
+        console.log('Reproduced unconfirmed timesheet still actionable',path,name)
+        continue
+       }
+       const check=page.locator('[data-timesheet-action-recheck]')
+       await check.waitFor()
+       assert.equal(await button.isDisabled(),true)
+       assert.equal(new URL(await check.getAttribute('href'),origin).href,exact)
+       assert.doesNotMatch(await check.locator('..').textContent(),/PRIVATE diagnostic|object Object/)
+       if(staleAcknowledgement){
+        assert.equal(await check.locator('..').getByRole('status').count(),1)
+        resolveOnNavigation=true
+       }else assert.equal(await check.locator('..').getByRole('alert').count(),1)
+       await touch(check)
+       const status=isOffice?page.locator('[data-timesheet-id="'+reviewId+'"]').getByText(statusCopy[locale][result],{exact:true}):
+        page.locator('[data-timesheet-own-status]').filter({hasText:statusCopy[locale][result]})
+       await status.waitFor()
+       assert.equal(page.url(),exact)
+       assert.equal(await button.count(),0)
+       assert.equal(await page.locator('[data-timesheet-action-recheck]').count(),0)
+       assert.equal(writes.length,before+1,'rechecking the same route must not repeat the write')
+      }
+      actionTest=false;actionStatus=null;staleAcknowledgement=false;writes.length=0
+      console.log(locale,mobile?'mobile':'desktop','timesheet exact write outcome recovery',path)
+      if(actionOnly)continue
+     }
      if(driverOnly||!old){
       const warning=page.getByText(driverWarning[locale],{exact:true}), report=page.locator('[data-timesheet-driver-totals]')
       driverCase='work-error'
@@ -204,6 +270,6 @@ try{
     console.log(locale,mobile?'mobile':'desktop','Crew and Office timesheet scope / driving source recovery')
    }finally{await ctx.close()}
   }))
-  if(old||priorDriver)break
+  if(old||priorDriver||actionBefore)break
  }
 }finally{await browser?.close();await new Promise(r=>server.close(r))}

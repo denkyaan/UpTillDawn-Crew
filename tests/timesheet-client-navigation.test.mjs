@@ -7,9 +7,12 @@ test('timesheet mutations refresh route data without resetting the entire portal
  assert.match(ui,/router\.refresh\(\)/)
  assert.doesNotMatch(ui,/location\.reload\(/)
 })
-test('timesheet mutations release busy state on success and error',()=>{
- assert.match(ui,/if\(busy\)return/)
- assert.match(ui,/finally\s*\{setBusy\(false\)\}/)
+test('timesheet mutations block repeated or ambiguous writes until an exact refresh',()=>{
+ assert.match(ui,/if\(latest.current!==attempt\|\|pending\|\|request.current\)return/)
+ assert.match(ui,/observed.status===attempt.before/)
+ assert.match(ui,/update\('uncertain'\)/)
  assert.match(ui,/role="status" aria-live="polite"/)
- assert.match(ui,/role="alert"/)
+ assert.match(ui,/phase==='uncertain'\?'alert':'status'/)
+ assert.match(ui,/data-timesheet-action-recheck[^>]+href=\{recheckHref\}/)
+ assert.doesNotMatch(ui,/String\(e\)|e.message/)
 })
