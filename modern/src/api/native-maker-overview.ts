@@ -59,16 +59,17 @@ export async function nativeMakerOverviewResponse(
  db:Db,token:string,request:Request,env:ManagedGodGitHubBindings&{SUPABASE_URL:string}
 ):Promise<Response>{
  const target:Target=new URL(request.url).searchParams.get("environment")==="production"?"production":"main"
- const [repositoryKey,databaseKey]=await Promise.allSettled([
-  db.rpc("upt_god_repository_secret",{p_token:token}),
-  db.rpc("upt_god_database_secret",{p_token:token})
+ const [resolved,dbResult]=await Promise.all([
+  godOverviewReadCredential(async()=>{
+   try{
+    const {data,error}=await db.rpc("upt_god_repository_secret",{p_token:token})
+    return !error&&typeof data==="string"&&data?data:undefined
+   }catch{return undefined}
+  },env,env.SUPABASE_URL),
+  Promise.resolve(db.rpc("upt_god_database_secret",{p_token:token})).catch(()=>null),
  ])
- const credResult=repositoryKey.status==="fulfilled"?repositoryKey.value:null
- const dbResult=databaseKey.status==="fulfilled"?databaseKey.value:null
- const credential=credResult&&!credResult.error&&typeof credResult.data==="string"&&credResult.data?credResult.data:undefined
  const dbCredential=dbResult&&!dbResult.error&&typeof dbResult.data==="string"&&dbResult.data?dbResult.data:undefined
  const config=workflows[target]
- const resolved=await godOverviewReadCredential(credential,env,env.SUPABASE_URL)
  const github=makerPublicRepositoryReader(resolved.credential,!resolved.managed,resolved.failure)
  const [headResult,ciResult,deployResult,reportResult,schemaResult]=await Promise.allSettled([
   github.read("/git/ref/heads/main"),
@@ -96,7 +97,7 @@ export async function nativeMakerOverviewResponse(
  }
  return Response.json({
   repository,branch:"main",environment:target,
-  githubConnected:Boolean(credential)&&!github.degraded,githubRetryAt:github.retryAt,databaseConnected:Boolean(dbCredential),
+  githubConnected:Boolean(resolved.credential)&&!resolved.managed&&mainHead!==null&&!github.degraded,githubRetryAt:github.retryAt,databaseConnected:Boolean(dbCredential),
   githubAvailable:mainHead!==null,managedReadConnected:resolved.managed&&mainHead!==null,head:relevantHead,mainHead,
   deployedSha:target==="main"?lastSuccessfulDeploy?.head_sha||null:null,
   productionReleaseShaVerified:false,

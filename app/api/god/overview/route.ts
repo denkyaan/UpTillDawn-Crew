@@ -55,11 +55,14 @@ export async function GET(request:Request){
  try{
   const context=await authorizeStudio(request)
   const target:Target=new URL(request.url).searchParams.get('environment')==='production'?'production':'main'
-  const {data:secret,error:secretError}=await context.client.rpc('upt_god_repository_secret',{p_token:context.token})
-  const credential=!secretError&&typeof secret==='string'&&secret?secret:undefined
-  const {data:dbCredential}=await context.client.rpc('upt_god_database_secret',{p_token:context.token})
+  const [resolved,{data:dbCredential}]=await Promise.all([
+   godOverviewReadCredential(async()=>{
+    const {data,error}=await context.client.rpc('upt_god_repository_secret',{p_token:context.token})
+    return !error&&typeof data==='string'&&data?data:undefined
+   },studioManagedGitHubEnv(),process.env.NEXT_PUBLIC_SUPABASE_URL),
+   context.client.rpc('upt_god_database_secret',{p_token:context.token}),
+  ])
   const config=workflows[target]
-  const resolved=await godOverviewReadCredential(credential,studioManagedGitHubEnv(),process.env.NEXT_PUBLIC_SUPABASE_URL)
   const reader=studioPublicRepositoryReader(resolved.credential,!resolved.managed,resolved.failure)
   const outcomes=await Promise.allSettled([
    reader.read<{object?:{sha?:string}}>('/git/ref/heads/main'),
@@ -87,7 +90,7 @@ export async function GET(request:Request){
   }else if(outcomes[3].status==='fulfilled')reports=outcomes[3].value as typeof reports
   return studioResponse({
    repository:'denkyaan/UpTillDawn-Crew',branch:'main',environment:target,
-   githubConnected:Boolean(credential)&&!reader.degraded,githubRetryAt:reader.retryAt,databaseConnected:Boolean(dbCredential),githubAvailable:mainHead!==null,managedReadConnected:resolved.managed&&mainHead!==null,
+   githubConnected:Boolean(resolved.credential)&&!resolved.managed&&mainHead!==null&&!reader.degraded,githubRetryAt:reader.retryAt,databaseConnected:Boolean(dbCredential),githubAvailable:mainHead!==null,managedReadConnected:resolved.managed&&mainHead!==null,
    // A workflow_dispatch head_sha can differ from the explicitly pinned release_sha.
    // Never present it as the verified live production revision without deployment evidence.
    head:relevantHead,mainHead,deployedSha:target==='main'?lastSuccessfulDeploy?.head_sha||null:null,

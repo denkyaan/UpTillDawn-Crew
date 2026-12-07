@@ -299,8 +299,11 @@ test("signed Maker reads share one scoped installation; unsupported actions do n
    assert.equal(result.credentialStored,false)
    assert.ok(!JSON.stringify(result).includes(temporary))
   }
-  const overview=await call(f,"/api/god/overview",cookie,env)
+  const fOverview=fixture({repoSecret:"expired-personal-fixture-key"})
+  const overview=await call(fOverview,"/api/god/overview",cookie,env)
   const summary=await overview.json()
+  assert.ok(fOverview.calls.every(([name])=>name!=="upt_god_repository_secret"))
+  assert.equal(summary.head,sha)
   assert.equal(summary.managedReadConnected,true)
   assert.equal(summary.githubConnected,false)
   assert.equal(mints,1)

@@ -48,10 +48,10 @@ export async function godRepositoryReadCredential(
  return {credential,managed:Boolean(credential)}
 }
 
-/** Release evidence reads use the scoped installation first. When one is
+/** Release and dashboard evidence use the scoped installation first. When one is
  * configured, an old key or unavailable personal-secret store is irrelevant.
  * A failed installation must not downgrade to a personal or anonymous read. */
-export async function godIncidentReadCredential(
+export async function godEvidenceReadCredential(
  readLegacy:()=>Promise<string|undefined>,env:ManagedGodGitHubBindings,database:string|undefined,
 ){
  if(managedGodGitHubSetup(env)){
@@ -76,10 +76,10 @@ export async function godProposalReadCredential(
 /** Keep other Maker overview sections visible when the provider is unavailable.
  * A provisioned installation that fails cannot silently become anonymous. */
 export async function godOverviewReadCredential(
- linked:string|undefined,env:ManagedGodGitHubBindings,database:string|undefined,
+ readLegacy:()=>Promise<string|undefined>,env:ManagedGodGitHubBindings,database:string|undefined,
 ){
  try{
-  return {...await godRepositoryReadCredential(linked,env,database),failure:null}
+  return {...await godEvidenceReadCredential(readLegacy,env,database),failure:null}
  }catch(error){
   if(error instanceof ManagedGodGitHubError||
    (error instanceof GodGitHubError&&githubRetrySeconds(error)!==null))

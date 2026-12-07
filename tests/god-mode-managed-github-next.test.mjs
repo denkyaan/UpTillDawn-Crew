@@ -6,7 +6,7 @@ import {build} from 'esbuild'
 
 test('Next Maker source and SQL metadata use local read-only access without extending writes',async()=>{
  const {outputFiles}=await build({
-  stdin:{contents:"export {GET,POST} from './app/api/god/source/route';export {GET as SQL,POST as SQLPOST} from './app/api/god/sql/route';export {POST as ERRORPOST} from './app/api/god/error-reports/route';export {POST as TEXT} from './app/api/god/text-execution/route'",sourcefile:'maker-next-test.ts',resolveDir:process.cwd()},
+  stdin:{contents:"export {GET,POST} from './app/api/god/source/route';export {GET as SQL,POST as SQLPOST} from './app/api/god/sql/route';export {POST as ERRORPOST} from './app/api/god/error-reports/route';export {POST as TEXT} from './app/api/god/text-execution/route';export {GET as OVERVIEW} from './app/api/god/overview/route'",sourcefile:'maker-next-test.ts',resolveDir:process.cwd()},
   bundle:true,platform:'node',format:'esm',write:false,
   plugins:[{name:'mock-signed-edges',setup(builder){
    const mocks=new Map([
@@ -19,7 +19,7 @@ test('Next Maker source and SQL metadata use local read-only access without exte
    builder.onResolve({filter:/^@\//},async args=>builder.resolve(resolve(process.cwd(),args.path.slice(2)),{kind:args.kind,resolveDir:process.cwd()}))
   }}],
  })
- const {GET,POST,SQL,SQLPOST,ERRORPOST,TEXT}=await import('data:text/javascript;base64,'+Buffer.from(outputFiles[0].contents).toString('base64'))
+ const {GET,POST,SQL,SQLPOST,ERRORPOST,TEXT,OVERVIEW}=await import('data:text/javascript;base64,'+Buffer.from(outputFiles[0].contents).toString('base64'))
  const original=globalThis.fetch
  const previousUrl=process.env.NEXT_PUBLIC_SUPABASE_URL
  const sha='a'.repeat(40)
@@ -78,6 +78,31 @@ test('Next Maker source and SQL metadata use local read-only access without exte
   assert.ok(!JSON.stringify(read).includes('synthetic-managed-next-token'))
   assert.deepEqual(requests.map(x=>x[1]),['POST','GET','GET'])
   requests=[]
+  const overviewRpc=globalThis.__makerRpc
+  let personalRead=0
+  globalThis.__makerRpc=async (name,args)=>{
+   if(name==='upt_god_repository_secret'){personalRead++;return {data:'expired-personal-overview-key',error:null}}
+   if(name==='upt_god_error_reports')return {data:[],error:null}
+   return overviewRpc(name,args)
+  }
+  const overview=()=>OVERVIEW(new Request('https://crew.uptilldawn.workers.dev/api/god/overview?environment=main'))
+  const state=await (await overview()).json()
+  assert.equal(state.managedReadConnected,true)
+  assert.equal(state.githubConnected,false)
+  assert.equal(state.mainHead,sha)
+  assert.equal(personalRead,0,'overview never reads a personal key when the installation is configured')
+  assert.deepEqual(requests.map(x=>x[1]),['GET','GET','GET'])
+  requests=[]
+  globalThis.__makerBindings={...bindings,MAKER_GITHUB_ENVIRONMENT:'main'}
+  const unavailable=await (await overview()).json()
+  assert.equal(unavailable.managedReadConnected,false)
+  assert.equal(unavailable.githubConnected,false)
+  assert.equal(unavailable.checks.code,false)
+  assert.equal(unavailable.checks.reports,true)
+  assert.equal(personalRead,0)
+  assert.deepEqual(requests,[])
+  globalThis.__makerBindings=bindings
+  globalThis.__makerRpc=overviewRpc
   const write=await POST(request('',{method:'POST',body:'{"action":"save"}'}))
   assert.equal(write.status,428)
   assert.deepEqual(requests,[])

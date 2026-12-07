@@ -1,6 +1,6 @@
 import { z } from 'zod'
 import { authorizeStudio, StudioError, studioBody, studioFailure, studioManagedGitHubEnv, studioPublicRepositoryReader, studioResponse } from '@/lib/god-studio-server'
-import {godIncidentReadCredential} from '@/lib/god-managed-github-read'
+import {godEvidenceReadCredential} from '@/lib/god-managed-github-read'
 import {currentGodEnvironment} from '@/lib/god-mode-environments'
 import {evaluateReleaseEvidence,IncidentReleaseReadError,readIncidentDeploymentEvidence,type ErrorReportEvidence} from '@/lib/god-mode-resolution-evidence'
 
@@ -42,7 +42,7 @@ export async function POST(request:Request){
       return Boolean(value&&typeof value==='object'&&'id' in value&&(value as {id:unknown}).id===body.reportId)
     }) as ErrorReportEvidence|undefined
     if(!report)throw new StudioError('Foutrapport niet meer gevonden. Vernieuw de lijst.',409)
-    const resolved=await godIncidentReadCredential(async()=>{
+    const resolved=await godEvidenceReadCredential(async()=>{
       const {data:secret,error:secretError}=await context.client.rpc('upt_god_repository_secret',{p_token:context.token})
       if(secretError)throw new IncidentReleaseReadError()
       return typeof secret==='string'&&secret?secret:undefined
