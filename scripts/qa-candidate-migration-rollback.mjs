@@ -17,6 +17,7 @@ export async function rehearseCandidateMigrationBatch({db,migration,preflight,ev
   ['20261206174800','admin_eco_cup_tariff','paper_eco_cup_tariff_is_scoped'],
   ['20261206222800','register_pending_layout_selection','pending_register_layout_is_generation_bound'],
   ['20261207032100','private_own_register_operator_photo','own_register_operator_photo_remains_private'],
+  ['20261207102200','independent_backstage_checklist_flags','backstage_checklist_updates_are_independent'],
  ]
  const query=db.query.bind(db)
  const get=async(sql,params)=> (await query(sql,params)).rows
@@ -24,6 +25,7 @@ export async function rehearseCandidateMigrationBatch({db,migration,preflight,ev
  const fixtureTask='f0400000-0000-4000-8000-000000000910'
  const fixtureAssignment='f0400000-0000-4000-8000-000000000911'
  const fixtureMaker='f0400000-0000-4000-8000-000000000912'
+ const artistEntry='f0400000-0000-4000-8000-000000000913'
  const fixtureMakerToken='fixture-maker-token-00000000000000000000000001'
  const wholeRoutine=(sql,start,delimiter)=>{
   const at=sql.indexOf(start),end=sql.indexOf(delimiter+';',at)
@@ -61,6 +63,12 @@ export async function rehearseCandidateMigrationBatch({db,migration,preflight,ev
     create table public.promotion_discipline(user_id uuid,permanently_blocked boolean,blocked_until timestamptz);
     create function public.upt_is_admin(uuid) returns boolean language sql stable as $f$select $1='${manager}'$f$;
     create or replace function upt_private.is_app_owner(p_uid uuid) returns boolean language sql stable as $f$select $1='${fixtureMaker}'$f$;
+    create table public.artist_backstage_checklists(guestlist_entry_id uuid primary key,event_id uuid not null,
+     drinks_ready boolean not null default false,artist_received boolean not null default false,drinks_ready_at timestamptz,
+     artist_received_at timestamptz,updated_by uuid,updated_at timestamptz);
+    insert into public.artist_backstage_checklists(guestlist_entry_id,event_id) values ('${artistEntry}','${event}');
+    create function upt_private.artist_backstage_can_view(uuid,uuid) returns boolean language sql stable
+     as $f$select $1='${event}' and $2='${manager}'$f$;
     create schema extensions;
     create function extensions.digest(t text,h text) returns bytea language sql immutable as $f$
      select case when h='sha256' then sha256(convert_to(t,'UTF8')) end$f$;
@@ -74,7 +82,9 @@ export async function rehearseCandidateMigrationBatch({db,migration,preflight,ev
   const gate=await migration('20260928074009_onboarding_enforcement_feature_gate')
   const promotion=await migration('20261108015413_promotion_task_management')
   const maker=await migration('20261006220000_god_mode_owner_bound_sessions')
+  const backstage=await migration('20260928101133_guestlist_backstage_artist_arrival')
   for(const [text,start,delimiter] of [
+   [backstage,'create or replace function public.upt_backstage_artist_checklist_update(','$fn$'],
    [onboarding,'create or replace function public.upt_complete_event_onboarding_step(','$fn$'],
    [onboarding,'create or replace function public.upt_event_onboarding_status(','$fn$'],
    [gate,'create or replace function upt_private.require_event_onboarding_before_checkin(','$fn$'],
@@ -85,6 +95,8 @@ export async function rehearseCandidateMigrationBatch({db,migration,preflight,ev
   ])await db.exec(wholeRoutine(text,start,delimiter))
   await db.exec(`
     revoke all on function public.upt_complete_event_onboarding_step(uuid,text),public.upt_event_onboarding_status(uuid) from public,anon;
+    revoke all on function public.upt_backstage_artist_checklist_update(uuid,boolean,boolean) from public,anon;
+    grant execute on function public.upt_backstage_artist_checklist_update(uuid,boolean,boolean) to authenticated;
     grant execute on function public.upt_complete_event_onboarding_step(uuid,text),public.upt_event_onboarding_status(uuid) to authenticated;
     revoke all on function upt_private.require_event_onboarding_before_checkin(),upt_private.god_session_valid(text),
        upt_private.promotion_evidence_confirmation() from public,anon,authenticated;
@@ -111,6 +123,17 @@ export async function rehearseCandidateMigrationBatch({db,migration,preflight,ev
    get('select * from public.event_onboarding_progress order by event_id,user_id,step'),
    get('select * from supabase_migrations.schema_migrations order by version'),
   ])
+  const flags=()=>get('select drinks_ready,artist_received,drinks_ready_at::text,artist_received_at::text from public.artist_backstage_checklists where guestlist_entry_id=$1',[artistEntry])
+  const legacy=await flags()
+  const toggle='select public.upt_backstage_artist_checklist_update($1,$2,$3)'
+  await localActor(manager)
+  await db.exec('savepoint stale_controls')
+  await db.exec('set local role authenticated')
+  await get(toggle,[artistEntry,true,false])
+  await get(toggle,[artistEntry,false,true])
+  await db.exec('reset role')
+  assert.deepEqual((await flags()).map(r=>[r.drinks_ready,r.artist_received]),[[false,true]],'old client sends a stale second flag')
+  await db.exec('rollback to savepoint stale_controls')
   const before=await snapshot()
   const verdicts=async()=>{
    const results=new Map((await get(preflight)).map(r=>[r.name,r]))
@@ -126,6 +149,36 @@ export async function rehearseCandidateMigrationBatch({db,migration,preflight,ev
    await db.exec('set local role upt_production_preflight')
    assert.deepEqual(await verdicts(),others.map(([, ,name])=>({name,required:true,passed:true,verdict:'PASS'})))
    await db.exec('reset role')
+   await localActor(manager)
+   await db.exec('set local role authenticated')
+   await get(toggle,[artistEntry,true,null])
+   await db.exec('reset role')
+   const readyAt=(await flags())[0].drinks_ready_at
+   assert.ok(readyAt)
+   await db.exec('set local role authenticated')
+   await get(toggle,[artistEntry,null,true])
+   await db.exec('reset role')
+   const both=(await flags())[0]
+   assert.equal(both.drinks_ready,true)
+   assert.equal(both.artist_received,true)
+   assert.equal(both.drinks_ready_at,readyAt)
+   assert.ok(both.artist_received_at)
+   await db.exec('set local role authenticated')
+   await get(toggle,[artistEntry,false,null])
+   await db.exec('reset role')
+   const cleared=(await flags())[0]
+   assert.equal(cleared.drinks_ready_at,null)
+   assert.equal(cleared.artist_received_at,both.artist_received_at)
+   for(const [actor,target,args,msg] of [[staff,artistEntry,[true,null],/Geen toegang/],[manager,artistEntry,[null,null],/Geen wijziging/],
+      [manager,fixtureMaker,[true,null],/niet gevonden/]]){
+    await db.exec('savepoint denied_toggle')
+    try{
+     await localActor(actor)
+     await db.exec('set local role authenticated')
+     await assert.rejects(get(toggle,[target,...args]),msg)
+    }finally{await db.exec('rollback to savepoint denied_toggle')}
+    assert.deepEqual(await flags(),[cleared])
+   }
    assert.deepEqual(await get('select jobid::int id,schedule,active from cron.job order by jobid'),
     [{id:1,schedule:'*/5 * * * *',active:true},{id:2,schedule:'*/5 * * * *',active:true}])
    assert.ok((await get('select command from cron.job')).every(row=>row.command.includes('check_role_operational_automation')))
@@ -152,6 +205,7 @@ export async function rehearseCandidateMigrationBatch({db,migration,preflight,ev
    await db.exec('set local role authenticated')
    assert.deepEqual(await get('select public.upt_own_register_admin_report($1) result',[event]),[{result:{status:'not_active'}}])
   }finally{await db.exec('rollback to savepoint candidate_batch')}
+  assert.deepEqual(await flags(),legacy)
   assert.deepEqual(await snapshot(),before,'aborted batch must restore schema, ACLs, jobs, migration history and old rows exactly')
   assert.ok((await verdicts()).every(r=>r?.passed===false),'rollback must remove all new release contracts')
   console.log(`Candidate transaction: ${others.length} exact migration files applied together; ${others.length}/${others.length} scoped contracts passed; original definitions, ACLs, cron, history and rows restored on rollback.`)

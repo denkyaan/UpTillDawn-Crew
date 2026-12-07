@@ -21,6 +21,7 @@ const productionRequiredContracts=Object.freeze([
  'atomic_available_crew_shift_contract',
  'atomic_responsible_assignment_rpc',
  'automation_scheduler_and_timesheet_trigger_are_private',
+ 'backstage_checklist_updates_are_independent',
  'chat_read_hotpaths_are_non_mutating',
  'draft_briefings_do_not_notify',
  'draft_rpc_checks_approval_and_revocation',

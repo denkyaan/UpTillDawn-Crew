@@ -25,6 +25,7 @@
     "20261206080600_private_own_register_operator_catalogue.sql": "df9c39e49f79ae5c974942eeb2ab4dc0a22480a2eff2274465ef950ffbab37cd",
     "20261206174800_admin_eco_cup_tariff.sql": "2f7afa40dddde999d53d943145b180d81e35a1a6cdc17ade5af4886afa093908",
     "20261206222800_register_pending_layout_selection.sql": "97c74b5db9a51f05dd96ae395a0987a898040a15cf456f455a670e9cf65c36b7",
-    "20261207032100_private_own_register_operator_photo.sql": "c365c43414b2d0155101db3b61a3fb35c991c4131510f47c29fb98700ff9599c"
+    "20261207032100_private_own_register_operator_photo.sql": "c365c43414b2d0155101db3b61a3fb35c991c4131510f47c29fb98700ff9599c",
+    "20261207102200_independent_backstage_checklist_flags.sql": "2c20e20a7c34a76b272cb8b9ef688488cf7d215dfb8b52f52ce10643bec835ec"
   }
 }

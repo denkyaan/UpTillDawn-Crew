@@ -27,6 +27,13 @@ const arrivalCopy={
   de:{retry:'Künstlerstatus aktualisieren',busy:'Künstlerstatus wird geprüft…',arrived:'Am Einlass eingecheckt',expected:'Noch nicht eingecheckt',unknown:'Ankunft nicht bestätigt',present:'Anwesend',waiting:'Erwartet',unchecked:'Unbestätigt',snapshot:'Zuletzt bestätigter Stand. Die Live-Verbindung ist nicht bestätigt.',unavailable:'Der Ankunftsstatus ist nicht verfügbar. Lade die Daten dieser Veranstaltung neu.',missing:'Die Backstage-Checkliste für diesen Künstler ist noch nicht verfügbar.'},
 } as const
 
+const checklistWriteUnconfirmed={
+  nl:'Opslaan is niet bevestigd. De checklist wordt opnieuw gelezen zonder je keuze te herhalen.',
+  fr:'L’enregistrement n’est pas confirmé. La liste est relue sans répéter votre choix.',
+  en:'Saving was not confirmed. The checklist is reloaded without repeating your choice.',
+  de:'Das Speichern wurde nicht bestätigt. Die Checkliste wird ohne Wiederholung deiner Auswahl neu geladen.',
+} as const
+
 function isArtist(value:unknown,eventId:string):value is ArtistArrival{
   if(!value||typeof value!=='object')return false
   const p=value as Record<string,unknown>
@@ -66,6 +73,7 @@ export function BackstageArtistChecklist({
   const [locale,setLocale]=useState<SupportedUiLocale>('nl')
   const [message,setMessage]=useState('')
   const [pending,startTransition]=useTransition()
+  const writing=useRef(false)
   const t=arrivalCopy[locale]
   const readRef=useRef<AbortController|null>(null)
   const revision=useRef(0)
@@ -186,24 +194,33 @@ export function BackstageArtistChecklist({
   },[eventId,refresh])
 
   async function toggle(row:ArtistChecklistRow,kind:'drinks'|'received',value:boolean){
-    if(pending||refreshing||source==='unknown')return
+    if(writing.current||pending||refreshing||source==='unknown')return
+    writing.current=true
+    const before=revision.current
     setMessage('')
     startTransition(async()=>{
-      const s=createClient()
-      const {error}=await s.rpc('upt_backstage_artist_checklist_update',{
-        p_entry:row.guestlist_entry_id,
-        p_drinks_ready:kind==='drinks'?value:row.drinks_ready,
-        p_artist_received:kind==='received'?value:row.artist_received,
-      })
-      if(error){
-        setMessage(error.message)
-        return
-      }
-      setRows(current=>current.map(item=>item.guestlist_entry_id===row.guestlist_entry_id?{
-        ...item,
-        drinks_ready:kind==='drinks'?value:item.drinks_ready,
-        artist_received:kind==='received'?value:item.artist_received,
-      }:item))
+      try{
+        const s=createClient()
+        // Generated RPC definitions do not express nullable function arguments.
+        const patch=s.rpc as unknown as (name:'upt_backstage_artist_checklist_update',args:{
+          p_entry:string;p_drinks_ready:boolean|null;p_artist_received:boolean|null
+        })=>{abortSignal:(signal:AbortSignal)=>PromiseLike<{error:unknown}>}
+        const result=await patch.call(s,'upt_backstage_artist_checklist_update',{
+          p_entry:row.guestlist_entry_id,
+          p_drinks_ready:kind==='drinks'?value:null,
+          p_artist_received:kind==='received'?value:null,
+        }).abortSignal(AbortSignal.timeout(requestTimeoutMs('interactive')))
+        if(result.error)throw new Error('Backstage checklist save not confirmed')
+        if(revision.current!==before){await refresh();return}
+        setRows(current=>current.map(item=>item.guestlist_entry_id===row.guestlist_entry_id?{
+          ...item,
+          drinks_ready:kind==='drinks'?value:item.drinks_ready,
+          artist_received:kind==='received'?value:item.artist_received,
+        }:item))
+      }catch{
+        setMessage(checklistWriteUnconfirmed[locale])
+        await refresh()
+      }finally{writing.current=false}
     })
   }
 
@@ -224,7 +241,7 @@ export function BackstageArtistChecklist({
       <p className="text-sm text-muted-foreground">Aankomst, drank en ontvangst per artiest. De lijst wordt live bijgewerkt vanuit Inkom.</p>
     </div>
 
-    {message&&<p className="rounded-xl border border-red-500/40 p-3 text-sm text-red-500">{message}</p>}
+    {message&&<p role="status" data-checklist-save-unconfirmed className="rounded-xl border border-red-500/40 p-3 text-sm text-red-500">{message}</p>}
     <div data-no-translate className="flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
       {source!=='live'&&<p role="status">{source==='unknown'?t.unavailable:t.snapshot}</p>}
       <button type="button" disabled={refreshing} onClick={()=>void refresh()}
@@ -253,11 +270,11 @@ export function BackstageArtistChecklist({
 
         <div className="grid gap-2 sm:grid-cols-2">
           <label className="flex items-center gap-3 rounded-lg border p-3 font-semibold">
-            <input type="checkbox" checked={row.drinks_ready} disabled={pending||refreshing||source==='unknown'} onChange={e=>void toggle(row,'drinks',e.target.checked)}/>
+            <input type="checkbox" checked={row.drinks_ready} data-backstage-flag="drinks" disabled={pending||refreshing||source==='unknown'} onChange={e=>void toggle(row,'drinks',e.target.checked)}/>
             Drank klaar
           </label>
           <label className="flex items-center gap-3 rounded-lg border p-3 font-semibold">
-            <input type="checkbox" checked={row.artist_received} disabled={pending||refreshing||source==='unknown'} onChange={e=>void toggle(row,'received',e.target.checked)}/>
+            <input type="checkbox" checked={row.artist_received} data-backstage-flag="received" disabled={pending||refreshing||source==='unknown'} onChange={e=>void toggle(row,'received',e.target.checked)}/>
             Artiest ontvangen
           </label>
         </div>
