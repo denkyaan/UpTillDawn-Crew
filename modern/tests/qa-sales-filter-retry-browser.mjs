@@ -6,9 +6,12 @@ import {fileURLToPath} from 'node:url'
 import {readFile} from 'node:fs/promises'
 import {chromium} from 'playwright'
 
-const origin='http://127.0.0.1:55324'
+const port=Number(process.env.UPT_SALES_SCOPE_BROWSER_PORT||55324)
+assert.ok(Number.isInteger(port)&&port>=55324&&port<=55339)
+const origin='http://127.0.0.1:'+port
 const database=process.env.UPT_UI_FIXTURE_DB_ORIGIN||'http://127.0.0.1:55325'
 assert.ok(['http://127.0.0.1:55325','http://127.0.0.1:54321'].includes(database))
+assert.notEqual(origin,database,'UI fixture and database stand-in must use separate origins')
 if(database.endsWith(':54321'))assert.equal(process.env.BOT_SUPABASE_URL,database,'DISPOSABLE_CI_DATABASE_REQUIRED')
 const id='41c1d478-d738-4648-8824-f9ccf21ca701',eventId='d4e22682-f91f-4d6e-85ea-677123ef9161'
 const archived='0bcf6112-51f7-4e98-b6e7-6e9a1f2cfa0d',expires=Math.floor(Date.now()/1000)+3600
@@ -25,7 +28,7 @@ const server=createServer(async(req,res)=>{
  try{res.setHeader('content-type',types[file.split('.').at(-1)]||'application/octet-stream');res.end(await readFile(root+file))}
  catch{res.statusCode=404;res.end()}
 })
-await new Promise(r=>server.listen(55324,"127.0.0.1",r))
+await new Promise(r=>server.listen(port,"127.0.0.1",r))
 const authz=[{portal:'administration',role:'administrative_staff',approved:true,revoked_at:null}]
 const event={id:eventId,name:'Synthetic visible event',status:'draft',start_at:'2034-01-03T19:00:00Z'}
 const workplace='84359cfb-67c5-4579-8994-efc8b7b589c8'
@@ -45,6 +48,7 @@ const priceCopy={
 const pricePath=id+'/document/price.txt'
 const priceDoc={id:'6db1928e-e824-41bc-947b-9f4ad8bd59f8',event_id:eventId,workplace_id:workplace,kind:'technical',
  is_active:true,title:'Prijslijst · Merch',file_name:'fixture-price.txt',storage_path:pricePath,created_at:event.start_at}
+const cashReload={nl:'Opnieuw laden',en:'Reload',fr:'Recharger',de:'Neu laden'}
 const reportCopy={
  nl:['Open eigen kassarapport','De eigen kassa is hier niet actief.','Rapport niet bevestigd.','Nog in omloop'],
  en:['Open own register report','The own register is not active here.','Report not confirmed.','Still outstanding'],
@@ -57,7 +61,10 @@ let browser
 try{
  browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||undefined,args:['--no-sandbox']})
  let checked=0
+ const only=process.env.UPT_SALES_SCOPE_BROWSER_LOCALE
+ if(only)assert.ok(Object.hasOwn(words,only))
  for(const [locale,[badScope,scopeError,retry,allEvent,salesError,empty,textLabel,textHelp,fileLabel,fileHelp]] of Object.entries(words)){
+  if(only&&only!==locale)continue
   for(const mobile of [false,true]){
    const ctx=await browser.newContext({locale:locale==='en'?'en-IE':locale+'-BE',serviceWorkers:'block',timezoneId:mobile?'Asia/Tokyo':'America/New_York',
     viewport:{width:mobile?390:1280,height:844},isMobile:mobile,hasTouch:mobile})
@@ -89,11 +96,12 @@ try{
       assert.equal(input.p_event,eventId)
       assert.ok(input.p_workplace===null||input.p_workplace===workplace)
       if(reportMode==='inactive')return r.fulfill({status:200,json:{status:'not_active'},headers})
-      const scoped=input.p_workplace!==null,empty=values(0,0,0,0,0),merch=values(1,1238,1240,0,0)
+      const scoped=input.p_workplace!==null,empty=values(0,0,0,0,0),merch=reportMode==='cash-changed'?values(2,1338,1340,0,0):values(1,1238,1240,0,0)
+      const own=reportMode==='bar-only'?values(1,0,0,0,8):merch
       const report={source:'own-register-receipts',scope:scoped?'workplace':'event',
        eventId:reportMode==='wrong-event'?archived:eventId,workplaceId:input.p_workplace,workSessionId:null,
-       ...(scoped?merch:values(3,2238,2240,10,8)),outstandingHalfUnits:scoped?null:2,
-       stations:{tokens:scoped?empty:values(1,1000,1000,10,0),bar:scoped?empty:values(1,0,0,0,8),merch},
+       ...(scoped?own:values(3,2238,2240,10,8)),outstandingHalfUnits:scoped?null:2,
+       stations:{tokens:scoped?empty:values(1,1000,1000,10,0),bar:scoped&&reportMode!=='bar-only'?empty:values(1,0,0,0,8),merch:reportMode==='bar-only'?empty:merch},
       }
       return r.fulfill({status:200,json:{status:'confirmed',report},headers})
      }
@@ -229,10 +237,40 @@ try{
      await panel.getByText(inactive,{exact:true}).waitFor()
      assert.deepEqual(registerReads.at(-1),{p_event:eventId,p_workplace:workplace})
      assert.equal(await panel.locator('dd').count(),0)
+     const cashCount=panel.locator('[data-own-cash-count]')
+     const expected=cashCount.locator('[data-own-cash-expected]'),difference=cashCount.locator('[data-own-cash-difference]')
+     const opening=cashCount.locator('input').nth(0),counted=cashCount.locator('input').nth(1),scopeConfirm=cashCount.locator('input[type="checkbox"]')
+     assert.equal(await cashCount.count(),0,'inactive registers cannot provide cash evidence')
+     reportMode='confirmed'
+     await go(scoped+'&registerReport=1')
+     await cashCount.waitFor()
+     const beforeCount=registerReads.length
+     await opening.fill('100,00');await counted.fill('112.39')
+     assert.equal(await expected.count(),0,'do not compute until sole, unchanged drawer confirmed')
+     await click(scopeConfirm)
+     await expected.filter({hasText:/112[.,]40/}).waitFor()
+     await difference.filter({hasText:/[-−][^0-9]*0[.,]01/}).waitFor()
+     await counted.fill('112.390')
+     await difference.waitFor({state:'hidden'})
+     assert.equal(await counted.getAttribute('aria-invalid'),'true','never round a mis-entered physical cash count')
+     await counted.fill('112,40')
+     await difference.filter({hasText:/0[.,]00/}).waitFor()
+     assert.equal(registerReads.length,beforeCount,'calculation does not read or write the database')
+     reportMode='cash-changed'
+     await click(panel.getByRole('button',{name:cashReload[locale],exact:true}))
+     await panel.locator('[data-own-cash-count="1340"]').waitFor()
+     assert.equal(await opening.inputValue(),'')
+     assert.equal(await scopeConfirm.isChecked(),false)
+     assert.equal(await difference.count(),0,'changed evidence cannot keep a stale count')
+     reportMode='bar-only'
+     await go(scoped+'&registerReport=1')
+     await panel.locator('dd').first().waitFor()
+     assert.equal(await cashCount.count(),0,'Drank accepts no cash and gets no cash calculator')
      reportMode='confirmed'
      await go(base+'&registerReport=1')
      await panel.getByText(outstanding,{exact:true}).waitFor()
      assert.deepEqual(registerReads.at(-1),{p_event:eventId,p_workplace:null})
+     assert.equal(await cashCount.count(),0,'do not sum physical counts across all workplaces')
      const count=registerReads.length
      await go(blocked+'&registerReport=1')
      await page.getByText(badScope,{exact:false}).waitFor()
@@ -248,5 +286,6 @@ try{
    }finally{await ctx.close()}
   }
  }
- console.log(`Sales explicit scope, exact retry, linked help and own register report: ${checked}/16 passed.`)
+ assert.equal(checked,only?4:16)
+ console.log(`Sales explicit scope, exact retry, linked help, own register report and cash count: ${checked}/${only?4:16} passed.`)
 }finally{await browser?.close();await new Promise(r=>server.close(r))}

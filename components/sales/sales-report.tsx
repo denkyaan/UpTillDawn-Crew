@@ -350,7 +350,7 @@ export async function SalesReport({
     </header>
 
     {selected&&canOpenCatalogue&&canShowSales&&<OwnRegisterTotals locale={locale} open={openOwnReport}
-      status={ownReport} workplace={selectedWorkplaceId!==null} retryHref={ownReportHref} closeHref={salesRetryHref}/>}
+      status={ownReport} eventId={selected.id} workplaceId={selectedWorkplaceId} retryHref={ownReportHref} closeHref={salesRetryHref}/>}
 
     {integrationAccess.ok&&<ExternalServicesReadiness locale={locale} services={integrationServicesForWorkspace('sales',externalServicesReadiness(process.env))}/>}
     {isAdmin&&selected&&canShowSales&&<PlatformAiAssistant eventId={selected.id} contextKey="sales" contextLabel={'Sales · '+selected.name}/>}

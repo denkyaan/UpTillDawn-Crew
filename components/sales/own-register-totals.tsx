@@ -1,5 +1,6 @@
 import {correctionReasons,type OwnRegisterAdminReport} from '@/lib/sales/own-register-admin-report'
 import {ReloadRegisterReport} from './reload-register-report'
+import {OwnCashCount} from './own-cash-count'
 
 const copy={
  nl:['Eigen kassarapport','Open eigen kassarapport','Sluit rapport','Opnieuw laden','De eigen kassa is hier niet actief.','Rapport niet bevestigd.','Alleen geboekte eigen kassabonnen. Geen EventPay, oude verkopen of fysieke kastelling.','Kassabonnen','Oorspronkelijk bedrag','Geboekt cash','Uitgegeven bonnen','Ingenomen bonnen','Nog in omloop','Deze werkplek','Hele evenement','Drank'],
@@ -22,8 +23,8 @@ const caseCopy={
  de:['Neueste Meldungen','Die Meldungen konnten nicht bestätigt werden. Lade den Bericht erneut.','Belegreferenz','Gemeldet am','Neueste %1 von %2 Meldungen.'],
 } as const
 
-export function OwnRegisterTotals({locale,retryHref,closeHref,open,workplace,status}:{
- locale:keyof typeof copy;retryHref:string;closeHref:string;open:boolean;workplace:boolean;
+export function OwnRegisterTotals({locale,retryHref,closeHref,open,eventId,workplaceId,status}:{
+ locale:keyof typeof copy;retryHref:string;closeHref:string;open:boolean;eventId:string;workplaceId:string|null;
  status:OwnRegisterAdminReport|'inactive'|null;
 }){
  const t=copy[locale]
@@ -46,13 +47,16 @@ export function OwnRegisterTotals({locale,retryHref,closeHref,open,workplace,sta
  return <section className="space-y-3 rounded-xl border p-4" aria-labelledby="own-register-report" data-own-register-report>
   <h2 className="text-xl font-black" id="own-register-report">{t[0]}</h2>
   {!open?<a href={retryHref} className="underline">{t[1]}</a>:<>
-   <p>{workplace?t[13]:t[14]} · {t[6]}</p>
+   <p>{workplaceId?t[13]:t[14]} · {t[6]}</p>
    <div className="flex flex-wrap gap-3"><ReloadRegisterReport label={t[3]}/><a href={closeHref} className="underline">{t[2]}</a></div>
    {status==='inactive'?<p>{t[4]}</p>:!status?<p role="alert">{t[5]}</p>:<>
     {list(status.outstandingHalfUnits===null?fields(status.totals):[...fields(status.totals),[t[12],vouchers.format(status.outstandingHalfUnits/2)]])}
-    {!workplace&&<div className="grid gap-3 sm:grid-cols-3">
+    {!workplaceId&&<div className="grid gap-3 sm:grid-cols-3">
       {(['tokens','bar','merch'] as const).map((station,i)=><div className="rounded border p-2" key={station}><h3 className="font-bold">{['Tokens',t[15],'Merch'][i]}</h3>{list(fields(status.stations[station]))}</div>)}
     </div>}
+    {workplaceId&&status.stations.tokens.receiptCount+status.stations.merch.receiptCount>0&&
+     <OwnCashCount key={[eventId,workplaceId,status.totals.receiptCount,status.totals.bookedCashCents].join(':')}
+      locale={locale} bookedCents={status.totals.bookedCashCents}/>}
     <section className="space-y-2 rounded border p-3" aria-labelledby="own-register-corrections" data-own-register-corrections>
      <h3 id="own-register-corrections" className="font-bold">{c[0]}</h3>
      {corrections===null?<p role="status">{c[2]}</p>:corrections.total===0?<p>{c[1]}</p>:<>
