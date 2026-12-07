@@ -2,7 +2,8 @@
 
 import {useCallback,useEffect,useRef,useState} from 'react'
 import {createClient} from '@/lib/supabase/crew-client'
-import {normalizeCatalogDraft,type CatalogStock,type CatalogTile} from '../../lib/venue/register-catalog'
+import type {CatalogTile} from '../../lib/venue/register-catalog'
+import {readRegisterCatalogSnapshot} from '../../lib/venue/register-catalog-snapshot'
 import {registerPhotoJpeg} from '../../lib/venue/register-photo'
 import {RegisterCatalogEditor} from './register-catalog-editor'
 
@@ -15,9 +16,7 @@ const messages={
 
 type Locale=keyof typeof messages
 type Station='bar'|'merch'
-type Snapshot={mode:'own'|'eventpay'|null;station:Station|null;canConfigure:boolean;canArchive:boolean;canEdit:boolean;
- workplaces:{id:string;name:string}[];stock:CatalogStock[];
- tiles:{id:string;name:string;description:string;inventoryItemId:string;menu:string;color:string|null;price:number;hasPhoto:boolean}[]}
+type Snapshot=NonNullable<ReturnType<typeof readRegisterCatalogSnapshot>>
 type RpcName='upt_own_register_admin_snapshot'|'upt_own_register_admin_photos'|'upt_own_register_admin_save_tile'|
  'upt_own_register_configure'|'upt_own_register_archive_tile'|'upt_own_register_reorder'|
  'upt_register_layout_library_list'|'upt_register_layout_event_assign'|'upt_register_layout_event_change_pending'|'upt_register_layout_event_status'|'upt_register_layout_event_recheck'
@@ -57,19 +56,9 @@ type CatalogueResult={snapshot:Snapshot;tiles:CatalogTile[];missingPhotoIds:stri
 async function load(event:string,workplace:string):Promise<CatalogueResult>{
  const scope={p_event:event,p_workplace:workplace||null}
  const response=await rpc('upt_own_register_admin_snapshot',scope)
- if(response.error||!response.data||typeof response.data!=='object')throw Error('catalogue unavailable')
- const snapshot=response.data as Snapshot
- if(!Array.isArray(snapshot.workplaces)||!snapshot.workplaces.every(item=>item&&typeof item.id==='string'&&typeof item.name==='string'))
-  throw Error('workplaces unavailable')
- const station=snapshot.station
- const photoIds:string[]=[]
- const tiles=station?snapshot.tiles.flatMap(row=>{
-  const parsed=normalizeCatalogDraft({...row,station,color:row.color??undefined,
-   price:station==='bar'?String(row.price):(row.price/100).toFixed(2)})
-  if(!parsed)return []
-  if(row.hasPhoto)photoIds.push(row.id)
-  return [{...parsed,id:row.id}]
- }):[]
+ const snapshot=response.error?null:readRegisterCatalogSnapshot(response.data,workplace)
+ if(!snapshot)throw Error('catalogue unavailable')
+ const {tiles,photoIds}=snapshot
  const photos=await loadPhotos(event,workplace,photoIds)
  return {snapshot,tiles:tiles.map(tile=>photos[tile.id]?{...tile,imageSrc:photos[tile.id]}:tile),
   missingPhotoIds:photoIds.filter(id=>!photos[id])}
@@ -240,7 +229,12 @@ function EventNamedLayouts({event,workplace,station,locale,canApply,hasTiles,blo
  </section>
 }
 
-export function LiveRegisterCatalog({event,initialWorkplace,locale,workspace='administration'}:{event:string;initialWorkplace?:string;locale:Locale;workspace?:RegisterWorkspace}){
+type CatalogProps={event:string;initialWorkplace?:string;locale:Locale;workspace?:RegisterWorkspace}
+export function LiveRegisterCatalog(props:CatalogProps){
+ return <EventRegisterCatalog key={props.event} {...props}/>
+}
+
+function EventRegisterCatalog({event,initialWorkplace,locale,workspace='administration'}:CatalogProps){
  const [workplace,setWorkplace]=useState(initialWorkplace??'')
  const [state,setState]=useState<{workplace:string;result?:Awaited<ReturnType<typeof load>>;failed?:boolean}|null>(null)
  const [choices,setChoices]=useState<{event:string;workplaces:Snapshot['workplaces']}|null>(null)

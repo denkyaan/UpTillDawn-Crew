@@ -54,7 +54,7 @@ try{
      assert.equal(stage,'catalogue')
      assert.equal(r.request().postDataJSON().p_event,eventId)
      catalogues++
-     return r.fulfill({status:200,json:{mode:null,station:null,canConfigure:true,canArchive:true,canEdit:true,workplaces:[],stock:[],tiles:[]},headers})
+     return r.fulfill({status:200,json:{mode:null,station:null,canConfigure:true,canArchive:true,canEdit:false,workplaces:[],stock:[],tiles:[]},headers})
     }
     const checking=['partial-closing','unavailable-closing','complete-closing','unavailable-confirmations'].includes(stage)
     if(checking&&key==='upt_admin_event_lifecycle_get'&&stage==='unavailable-confirmations')

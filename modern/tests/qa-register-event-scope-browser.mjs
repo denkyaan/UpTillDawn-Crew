@@ -82,7 +82,7 @@ try{
     let revision=1,voucherCents=200,failRead=false,mode=null,locked=false
     const requests=[],saves=[],readRequests=[]
     let assigned=null,partialLayoutStatus=null;const layoutCalls=[]
-    let showPhotos=false,photoMode='unavailable'
+    let showPhotos=false,photoMode='unavailable',malformedCatalogue=false
     await ctx.route('**/*',async r=>{
      const url=new URL(r.request().url()),method=r.request().method(),key=url.pathname.split('/').at(-1)
      if(url.origin===origin&&!url.pathname.startsWith('/api'))return r.continue()
@@ -97,9 +97,14 @@ try{
       contentRange
      if(key==='upt_own_register_admin_snapshot'){
       json={workplaces:[{id:workplace,name:'Synthetic bar'},{id:failedDesk,name:'Unavailable desk'}],tiles:[],stock:[],mode:'own',
-       station:args?.p_workplace===workplace?'bar':null,canConfigure:false,canArchive:true,canEdit:true}
+       station:args?.p_workplace===workplace?'bar':null,canConfigure:false,canArchive:true,canEdit:args?.p_workplace===workplace}
       if(showPhotos&&args?.p_workplace===workplace)json.tiles=[{id:photoTile,name:'Synthetic water',description:'',inventoryItemId:'fixture-water',
        menu:'softs',color:null,price:1,hasPhoto:true}]
+      if(malformedCatalogue&&args?.p_workplace===workplace){
+       const valid={id:photoTile,name:'Synthetic water',description:'',inventoryItemId:'fixture-water',
+        menu:'softs',color:null,price:1,hasPhoto:true}
+       json.tiles=[valid,{...valid,id:otherTile,name:'Obsolete menu',inventoryItemId:'different-stock',menu:'unrecognized'}]
+      }
       if(args?.p_workplace===failedDesk){status=503;json={code:'PGRST000',message:'fixture catalogue unavailable'}}
      }
      if(key==='upt_own_register_admin_photos'){
@@ -239,7 +244,23 @@ try{
     assert.deepEqual(requests.slice(retryStart).filter(x=>x.key==='upt_own_register_admin_snapshot').map(x=>x.args),
      [{p_event:eventId,p_workplace:failedDesk}])
     assert.deepEqual(layoutCalls,[])
+    malformedCatalogue=true
+    const corruptStart=requests.length
     await chooseWork.selectOption(workplace)
+    const snapshotError=catalog.getByRole('alert').getByText(catalogFailed,{exact:false})
+    await snapshotError.waitFor({timeout:3500})
+    assert.equal(await catalog.locator('[data-admin-register-grid]').filter({visible:true}).count(),0,
+     'an invalid tile cannot be silently discarded to show an editable partial register')
+    assert.equal(page.url(),registerUrl)
+    assert.equal(await chooseWork.inputValue(),workplace)
+    assert.deepEqual(layoutCalls,[],'no layout access or write while the catalogue is uncertain')
+    assert.deepEqual(requests.slice(corruptStart).filter(x=>x.key.startsWith('upt_own_register_')).map(x=>x.key),
+     ['upt_own_register_admin_snapshot'],'a rejected catalogue must not load photos')
+    malformedCatalogue=false
+    await click(catalog.getByRole('button',{name:retryCatalog,exact:true}))
+    await snapshotError.waitFor({state:'hidden'})
+    assert.deepEqual(requests.slice(corruptStart).filter(x=>x.key==='upt_own_register_admin_snapshot').map(x=>x.args),
+     Array.from({length:2},()=>({p_event:eventId,p_workplace:workplace})))
     assert.equal(await catalog.getByRole('alert').count(),0)
     const apply=button(applyLabel),check=button(checkLabel)
     await click(apply)
