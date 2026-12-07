@@ -8,7 +8,8 @@ const {outputFiles}=await build({
  stdin:{contents:`
   import {createRoot} from 'react-dom/client'
   import {MakerOverview} from './components/god-mode/maker-overview'
-  createRoot(document.querySelector('main')).render(<MakerOverview environment="production" navigate={()=>{}}/>)
+  const environment=new URLSearchParams(location.search).get('environment')==='main'?'main':'production'
+  createRoot(document.querySelector('main')).render(<MakerOverview environment={environment} navigate={()=>{}}/>)
  `,loader:'tsx',sourcefile:'maker-baseline-browser.tsx',resolveDir:process.cwd()},
  bundle:true,jsx:'automatic',write:false,outfile:'fixture.js',
  define:{'process.env.NODE_ENV':'"development"'},
@@ -17,8 +18,17 @@ const {outputFiles}=await build({
  }}],
 })
 const bundle=outputFiles[0].contents
-let evidence
+let evidence, mainEvidence
+const sha='a'.repeat(40)
+const run=id=>({id,name:'Signed workflow fixture',status:'completed',conclusion:'success',current:true,sha,
+ url:'https://github.com/denkyaan/UpTillDawn-Crew/actions/runs/'+id,createdAt:'2026-12-01T00:00:00Z'})
+const mainClean={environment:'main',githubConnected:false,managedReadConnected:true,
+ head:sha,deployedSha:sha,ci:run(1),deploy:run(2),reports:{checked:4,open:0,needsMaker:0,failed:0},
+ checks:{code:true,ci:true,deploy:true,reports:true},productionSchema:null}
 const server=createServer((req,res)=>{
+ if(req.url==='/api/god/overview?environment=main'){
+  res.setHeader('content-type','application/json');return res.end(JSON.stringify(mainEvidence))
+ }
  if(req.url==='/fixture.js'){res.setHeader('content-type','text/javascript');return res.end(bundle)}
  if(req.url==='/api/god/overview?environment=production'){
   res.setHeader('content-type','application/json')
@@ -36,6 +46,13 @@ const words={
  en:['Basic database check not verified','does not verify release readiness','missing database structure','Managed read access'],
  de:['Datenbank-Basisprüfung nicht bestätigt','Keine Produktionsfreigabe','Datenbankstruktur fehlt','Verwalteter Lesezugriff'],
 }
+const mainLabels={
+ nl:['CI en deployment zijn groen','Analyse van een foutmelding is mislukt','Er staan nog foutmeldingen open','Een deel van de gegevens is niet beschikbaar','De status kon niet worden opgehaald'],
+ en:['CI and deploy passed','An error report analysis failed','There are still open error reports','Some status data is unavailable','Unable to load status'],
+ fr:['CI et déploiement réussis','L’analyse d’un rapport d’erreur a échoué','Des rapports d’erreur sont toujours ouverts','Certaines données sont indisponibles','Impossible de récupérer les états'],
+ de:['CI und Deployment sind','Die Analyse eines Fehlerberichts ist fehlgeschlagen','Es gibt noch offene Fehlerberichte','Einige Statusdaten fehlen','Status konnte nicht geladen werden'],
+}
+const before=process.env.UPT_GOD_OVERVIEW_EVIDENCE_BEFORE==='1'
 let browser
 try{
  browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||undefined,args:['--no-sandbox']})
@@ -55,7 +72,29 @@ try{
    await page.getByText(checks[3],{exact:false}).waitFor()
    assert.equal(await page.getByRole('link',{name:/Supabase|GitHub/}).count(),0)
   }
+  const [clean,failed,open,partial,bad]=mainLabels[locale]
+  const mainUrl='http://127.0.0.1:'+server.address().port+'/?environment=main&locale='+locale
+  for(const [data,expected] of [
+   [{...mainClean,reports:{checked:4,open:1,needsMaker:0,failed:1}},failed],
+   [{...mainClean,reports:{checked:4,open:1,needsMaker:0,failed:0}},open],
+   [{...mainClean,checks:{...mainClean.checks,reports:false}},partial],
+   [{...mainClean,reports:{checked:4,open:0,needsMaker:0}},partial],
+   [{...mainClean,ci:{...mainClean.ci,sha:'b'.repeat(40)}},partial],
+   [{...mainClean,environment:'production'},bad],
+   [mainClean,clean],
+  ]){
+   mainEvidence=data
+   await page.goto(mainUrl)
+   if(before){
+    await page.getByRole('status').filter({hasText:clean}).waitFor()
+    console.log('Reproduced green overview despite failed analysis',locale)
+    break
+   }
+   await page.getByRole(expected===bad?'alert':'status').filter({hasText:expected}).waitFor()
+   if(expected!==clean)assert.equal(await page.getByRole('status').filter({hasText:clean}).count(),0)
+   if(expected===bad)assert.equal(await page.getByRole('link').count(),0)
+  }
   await page.close()
-  console.log('PASS production baseline scope with managed read',locale,mobile?'mobile':'desktop')
+  console.log('PASS production baseline and scoped overview evidence',locale,mobile?'mobile':'desktop')
  }
 }finally{await browser?.close();await new Promise(r=>server.close(r))}

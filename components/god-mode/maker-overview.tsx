@@ -1,16 +1,52 @@
 'use client'
 
 import {useEffect,useState,useSyncExternalStore} from 'react'
+import {parseGodOverviewReportCounts} from '@/lib/god-overview-report-evidence'
 import {LANGUAGE_APPLIED_EVENT,initialUiLocale,parseUiLocale,type SupportedUiLocale} from '@/lib/locale-preferences'
 
 type Destination='ai'|'builder'|'versions'|'connections'|'logs'
 type Run={id:number;name:string;status:string;conclusion:string|null;url:string;current:boolean;sha:string;createdAt:string}
 type Overview={
- branch:string;environment:string;githubConnected:boolean;githubAvailable:boolean;managedReadConnected?:boolean;githubRetryAt?:number|null;head:string|null;deployedSha:string|null;mainHead:string|null;
+ environment:'main'|'production';githubConnected:boolean;managedReadConnected:boolean;githubRetryAt:number|null;head:string|null;deployedSha:string|null;
  ci:Run|null;deploy:Run|null;productionReleaseShaVerified?:boolean;productionSchema:{ready:boolean;missing:string[];checked:number}|null;
  reports:{checked:number;open:number;needsMaker:number;failed:number}|null;
  checks:{code:boolean;ci:boolean;deploy:boolean;reports:boolean}
 }
+const object=(value:unknown):value is Record<string,unknown>=>value!==null&&typeof value==='object'&&!Array.isArray(value)
+const sha=(value:unknown)=>typeof value==='string'&&/^[a-f0-9]{40}$/.test(value)?value:null
+function readRun(value:unknown,head:string|null):Run|null{
+ if(!object(value))return null
+ const {id,name,status,conclusion,url,current,sha:revision,createdAt}=value
+ if(typeof id!=='number'||!Number.isSafeInteger(id)||id<1||typeof name!=='string'||typeof status!=='string'||
+  !(conclusion===null||typeof conclusion==='string')||url!=='https://github.com/denkyaan/UpTillDawn-Crew/actions/runs/'+id||
+  typeof current!=='boolean'||sha(revision)===null||typeof revision!=='string'||current!==(revision===head)||
+  typeof createdAt!=='string'||!Number.isFinite(Date.parse(createdAt)))return null
+ return {id,name,status,conclusion,url,current,sha:revision,createdAt}
+}
+function readOverview(value:unknown,environment:Overview['environment']):Overview{
+ if(!object(value)||value.environment!==environment||!object(value.checks))throw Error('overview')
+ const head=sha(value.head),released=value.productionReleaseShaVerified===true
+ const deployedSha=environment==='main'||released?sha(value.deployedSha):null
+ const ci=value.checks.ci===true?readRun(value.ci,head):null
+ const deploy=value.checks.deploy===true?readRun(value.deploy,head):null
+ const reports=value.checks.reports===true?parseGodOverviewReportCounts(value.reports):null
+ const schema=value.productionSchema
+ const productionSchema=environment==='production'&&object(schema)&&typeof schema.ready==='boolean'&&
+  typeof schema.checked==='number'&&Number.isSafeInteger(schema.checked)&&schema.checked>0&&Array.isArray(schema.missing)&&
+  schema.missing.length<=schema.checked&&schema.missing.every(item=>typeof item==='string')&&schema.ready===(schema.missing.length===0)
+  ?{ready:schema.ready,checked:schema.checked,missing:schema.missing as string[]}:null
+ const cooldown=value.githubRetryAt
+ const githubRetryAt=typeof cooldown==='number'&&Number.isSafeInteger(cooldown)&&cooldown>0&&Number.isFinite(new Date(cooldown).getTime())?cooldown:null
+ return {environment,head,deployedSha,ci,deploy,reports,productionSchema,productionReleaseShaVerified:released&&deployedSha!==null,
+  githubConnected:value.githubConnected===true,managedReadConnected:value.managedReadConnected===true,githubRetryAt,
+  checks:{code:value.checks.code===true&&head!==null,ci:ci!==null,deploy:deploy!==null,reports:reports!==null}}
+}
+const reportPriority={
+ nl:['Analyse van een foutmelding is mislukt. Bekijk de foutmeldingen.','Er staan nog foutmeldingen open. Bekijk de gecontroleerde lijst.'],
+ en:['An error report analysis failed. Review the error reports.','There are still open error reports. Review the checked list.'],
+ fr:['L’analyse d’un rapport d’erreur a échoué. Consultez les rapports.','Des rapports d’erreur sont toujours ouverts. Consultez la liste vérifiée.'],
+ de:['Die Analyse eines Fehlerberichts ist fehlgeschlagen. Prüfe die Meldungen.','Es gibt noch offene Fehlerberichte. Prüfe die geprüfte Liste.'],
+} as const
 const dictionary={
  nl:{managedRead:'Beheerde leestoegang',schemaBasicPassed:'Alle basiscontroles van de database geslaagd. Geen vrijgavebewijs.',deployedMain:"Laatste geslaagde Main-deployment",schemaBlocked:'Productierelease geblokkeerd: ontbrekende databasestructuur',schemaUnknown:'Basiscontrole database niet bevestigd.',productionCode:'Laatst bevestigde productieversie',ciProduction:'CI production',deployProduction:'Deploy production',productionEnvironment:'Productie · live-omgeving · wijzigingen vereisen een afzonderlijke release',productionUnverified:'Productiecode niet onafhankelijk bevestigd. Een geslaagde CI is geen bewijs dat die versie live staat.',heading:'Technisch overzicht',intro:'De status van main-test, CI, deployments en foutherstel op één plaats. Personeelsbeheer blijft in Admin.',
   refresh:'Vernieuwen',loading:'Status controleren…',error:'De status kon niet worden opgehaald.',unknown:'Niet gecontroleerd',
@@ -108,7 +144,7 @@ export function MakerOverview({navigate,environment}:{navigate:(tab:Destination)
  useEffect(()=>{
   const controller=new AbortController()
   fetch('/api/god/overview?environment='+environment,{cache:'no-store',signal:AbortSignal.any([controller.signal,AbortSignal.timeout(35_000)])})
-   .then(async response=>{if(!response.ok)throw Error('overview');return await response.json() as Overview})
+   .then(async response=>{if(!response.ok)throw Error('overview');return readOverview(await response.json(),environment)})
    .then(data=>{if(!controller.signal.aborted){setState({environment,data});setError(false)}})
    .catch(()=>{if(!controller.signal.aborted){setState(null);setError(true)}})
    .finally(()=>{if(!controller.signal.aborted)setLoading(false)})
@@ -131,10 +167,12 @@ export function MakerOverview({navigate,environment}:{navigate:(tab:Destination)
   else if(environment==='production'&&state.productionReleaseShaVerified!==true)priority=t.productionUnverified
   else if(state.ci?.current&&state.ci.conclusion==='failure')priority=t.ciFailure
   else if((state.reports?.needsMaker||0)>0)priority=t.required
-  else if(environment==='main'&&(!state.checks.deploy||!state.deploy))priority=t.partial
+  else if((state.reports?.failed||0)>0)priority=reportPriority[locale][0]
+  else if((state.reports?.open||0)>0)priority=reportPriority[locale][1]
+  else if(!Object.values(state.checks).every(Boolean))priority=t.partial
   else if(environment==='main'&&state.head&&state.deployedSha!==state.head)priority=t.deployPending
   else if(state.ci?.current&&state.ci.conclusion==='success'&&(!state.deploy?.current||state.deploy.conclusion!=='success'))priority=t.deployPending
-  else if(state.ci?.current&&state.ci.conclusion==='success'&&state.deploy?.current&&state.deploy.conclusion==='success'&&state.reports!==null)priority=t.allGood
+  else if(state.ci?.current&&state.ci.status==='completed'&&state.ci.conclusion==='success'&&state.deploy?.current&&state.deploy.status==='completed'&&state.deploy.conclusion==='success'&&state.reports?.open===0)priority=t.allGood
  }
  const actions=[
   {tab:'ai' as const,heading:t.fix,hint:t.fixHint},

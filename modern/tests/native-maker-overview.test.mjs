@@ -9,15 +9,15 @@ const qa="https://npbjrtiolqperdgljnhi.supabase.co"
 const cookie="uptilldawn-god-session=owner-session"
 const head="a".repeat(40),before="b".repeat(40)
 function request(path,headers={}){return new Request(origin+path,{headers})}
-function fixture({session=true,ghKey=null,dbKey=null,reportError=null}={}){
+function fixture({session=true,ghKey=null,dbKey=null,reportError=null,reports=null}={}){
  const calls=[]
  const db={rpc:async(name,args)=>{
   calls.push([name,args])
   if(name==="upt_god_session_valid")return {data:session,error:null}
   if(name==="upt_god_repository_secret")return {data:ghKey,error:null}
   if(name==="upt_god_database_secret")return {data:dbKey,error:null}
-  if(name==="upt_god_error_reports")return {data:[
-   {status:"resolved"},{status:"new"},{status:"needs_maker",maker_action_required:true},
+  if(name==="upt_god_error_reports")return {data:reports??[
+   {status:"resolved",maker_action_required:false},{status:"reported",maker_action_required:false},{status:"needs_maker",maker_action_required:true},
    {status:"failed",maker_action_required:false}
   ],error:reportError}
   throw Error("Unexpected Maker overview RPC "+name)
@@ -27,7 +27,7 @@ function fixture({session=true,ghKey=null,dbKey=null,reportError=null}={}){
 function get(f,path="/api/god/overview",headers={}){
  return nativeMakerStudioReadResponse(f.db,request(path,headers),cookie,{SUPABASE_URL:qa},"/api/god/overview")
 }
-function fakeGithubCalls({baseline}={}){
+function fakeGithubCalls({baseline,productionReports}={}){
  const seen=[]
  const make=(event,workflow,sha,id,status="completed",conclusion="success")=>({
   id, name:workflow, event,head_sha:sha,head_branch:"main",
@@ -58,7 +58,7 @@ function fakeGithubCalls({baseline}={}){
     const [tab,col]=key.split(":")
     return {tab,col,present:key!=="admin_financial_documents:id"}
    }))
-   return Response.json([{checked:8,open:3,needs_maker:1,failed:1}])
+   return Response.json(productionReports??[{checked:8,open:3,needs_maker:1,failed:1}])
   }
   throw Error("Unknown external source "+path)
  }
@@ -211,6 +211,26 @@ test("incomplete or malformed catalog evidence never reports production schema r
    const body=await response.json()
    assert.deepEqual(body.productionSchema,expected)
    assert.equal(body.productionReleaseShaVerified,false)
+  }
+ }finally{globalThis.fetch=original}
+})
+
+test("Malformed incident snapshots preserve other confirmed Maker checks without inventing zero",async()=>{
+ const original=globalThis.fetch
+ try{
+  for(const [target,options,provider] of [
+   ["main",{reports:[{status:"failed"}]},{}],
+   ["main",{reports:[{status:"reported",maker_action_required:"false"}]},{}],
+   ["production",{dbKey:"fixture-db-key"},{productionReports:[{checked:4,open:0,needs_maker:0}]}],
+   ["production",{dbKey:"fixture-db-key"},{productionReports:[{checked:4,open:1,needs_maker:0,failed:2}]}],
+  ]){
+   globalThis.fetch=fakeGithubCalls(provider).fake
+   const response=await get(fixture(options),"/api/god/overview?environment="+target)
+   assert.equal(response.status,200)
+   const result=await response.json()
+   assert.equal(result.reports,null)
+   assert.equal(result.checks.reports,false)
+   assert.equal(result.ci.current,true)
   }
  }finally{globalThis.fetch=original}
 })

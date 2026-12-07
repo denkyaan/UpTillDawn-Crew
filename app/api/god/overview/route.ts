@@ -1,3 +1,4 @@
+import {godOverviewProductionReportQuery,parseGodOverviewProductionReportRows,summarizeGodOverviewReports,GOD_OVERVIEW_REPORT_LIMIT} from '@/lib/god-overview-report-evidence'
 import {godOverviewReadCredential} from '@/lib/god-managed-github-read'
 import {godBoundedJson} from '@/lib/god-github-read'
 import {godSchemaBaselineQuery,parseGodSchemaBaseline} from '@/lib/god-schema-baseline'
@@ -13,7 +14,6 @@ type OverviewRun={
  id:number;name:string;status:string;conclusion:string|null;url:string;
  current:boolean;sha:string;createdAt:string
 }
-type Report={status:string;maker_action_required?:boolean;ai_severity?:string|null}
 const workflows={
  main:{ci:'fast-change-validation.yml',deploy:'deploy-main.yml',ciEvent:'push',deployEvent:'workflow_run'},
  production:{ci:'ci.yml',deploy:'deploy-cloudflare.yml',ciEvent:'workflow_dispatch',deployEvent:'workflow_dispatch'},
@@ -34,18 +34,13 @@ function summary(run:Run|null,currentSha:string|null):OverviewRun|null{
  }:null
 }
 async function productionErrorCounts(credential:string){
- const query="select count(*)::integer as checked,count(*) filter (where status not in ('resolved','auto_resolved'))::integer as open,count(*) filter (where status='needs_maker' or maker_action_required is true)::integer as needs_maker,count(*) filter (where status='failed')::integer as failed from (select status,maker_action_required from public.user_error_reports order by created_at desc limit 100) recent"
  const response=await fetch('https://api.supabase.com/v1/projects/eakoavcieossazqzplke/database/query',{
   method:'POST',headers:{Authorization:'Bearer '+credential,'Content-Type':'application/json'},
-  body:JSON.stringify({query,read_only:true}),cache:'no-store',redirect:'manual',
+  body:JSON.stringify({query:godOverviewProductionReportQuery,read_only:true}),cache:'no-store',redirect:'manual',
   signal:AbortSignal.timeout(15000),
  })
  if(!response.ok)return null
- const data=await response.json() as unknown
- const rows=Array.isArray(data)?data:[]
- const row=rows[0] as {checked?:number;open?:number;needs_maker?:number;failed?:number}|undefined
- if(!row||typeof row.checked!=='number')return null
- return {checked:row.checked,open:row.open||0,needsMaker:row.needs_maker||0,failed:row.failed||0}
+ return parseGodOverviewProductionReportRows(await godBoundedJson(response,120_000))
 }
 async function releaseSchemaReadiness(credential:string){
   const response=await fetch('https://api.supabase.com/v1/projects/eakoavcieossazqzplke/database/query',{
@@ -71,7 +66,7 @@ export async function GET(request:Request){
    loadRuns(config.ci,reader),
    loadRuns(config.deploy,reader),
    target==='main'
-    ?context.client.rpc('upt_god_error_reports',{p_token:context.token,p_limit:100})
+    ?context.client.rpc('upt_god_error_reports',{p_token:context.token,p_limit:GOD_OVERVIEW_REPORT_LIMIT})
     :(typeof dbCredential==='string'&&dbCredential?productionErrorCounts(dbCredential):Promise.resolve(null)),
    target==='production'&&typeof dbCredential==='string'&&dbCredential
     ?releaseSchemaReadiness(dbCredential):Promise.resolve(null),
@@ -88,13 +83,7 @@ export async function GET(request:Request){
   let reports:{checked:number;open:number;needsMaker:number;failed:number}|null=null
   if(target==='main'){
    const raw=outcomes[3].status==='fulfilled'?outcomes[3].value:null
-   const records=raw&&'error' in raw&&!raw.error&&Array.isArray(raw.data)?raw.data as Report[]:null
-   if(records){
-    const open=records.filter(r=>!['resolved','auto_resolved'].includes(r.status))
-    reports={checked:records.length,open:open.length,
-     needsMaker:open.filter(r=>r.status==='needs_maker'||r.maker_action_required).length,
-     failed:open.filter(r=>r.status==='failed').length}
-   }
+   if(raw&&'error' in raw&&!raw.error)reports=summarizeGodOverviewReports(raw.data)
   }else if(outcomes[3].status==='fulfilled')reports=outcomes[3].value as typeof reports
   return studioResponse({
    repository:'denkyaan/UpTillDawn-Crew',branch:'main',environment:target,

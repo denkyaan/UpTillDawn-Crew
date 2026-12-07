@@ -1,3 +1,4 @@
+import {godOverviewProductionReportQuery,parseGodOverviewProductionReportRows,summarizeGodOverviewReports,GOD_OVERVIEW_REPORT_LIMIT} from '../../../lib/god-overview-report-evidence.ts'
 import {godOverviewReadCredential,type ManagedGodGitHubBindings} from '../../../lib/god-managed-github-read.ts'
 import {godSchemaBaselineQuery,parseGodSchemaBaseline} from '../../../lib/god-schema-baseline.ts'
 import {inspectMainPublications} from '../../../lib/main-publication-evidence.ts'
@@ -13,7 +14,6 @@ type Run={
  id:number;name:string;event:string;head_sha:string;head_branch:string;
  status:string;conclusion:string|null;html_url:string;created_at:string
 }
-type Report={status:string;maker_action_required?:boolean;ai_severity?:string|null}
 const repository="denkyaan/UpTillDawn-Crew"
 const project="eakoavcieossazqzplke" // exact production project; never browser-controlled
 const workflows={
@@ -37,7 +37,6 @@ async function loadRuns(filename:string,github:ReturnType<typeof makerPublicRepo
  if(!Array.isArray(runs))throw Error("bad_github_runs")
  return runs as Run[]
 }
-const countSql="select count(*)::integer as checked,count(*) filter (where status not in ('resolved','auto_resolved'))::integer as open,count(*) filter (where status='needs_maker' or maker_action_required is true)::integer as needs_maker,count(*) filter (where status='failed')::integer as failed from (select status,maker_action_required from public.user_error_reports order by created_at desc limit 100) recent"
 async function management(secret:string,sql:string):Promise<unknown|null>{
  try{
   const response=await fetch("https://api.supabase.com/v1/projects/"+project+"/database/query",{
@@ -50,12 +49,7 @@ async function management(secret:string,sql:string):Promise<unknown|null>{
  }catch{return null}
 }
 async function prodErrors(secret:string){
- const data=await management(secret,countSql)
- if(!Array.isArray(data))return null
- const row=data[0] as {checked?:unknown;open?:unknown;needs_maker?:unknown;failed?:unknown}|undefined
- if(!row||typeof row.checked!=="number")return null
- return {checked:row.checked,open:Number(row.open)||0,
-  needsMaker:Number(row.needs_maker)||0,failed:Number(row.failed)||0}
+ return parseGodOverviewProductionReportRows(await management(secret,godOverviewProductionReportQuery))
 }
 async function prodSchema(secret:string){
  return parseGodSchemaBaseline(await management(secret,godSchemaBaselineQuery))
@@ -80,7 +74,7 @@ export async function nativeMakerOverviewResponse(
   github.read("/git/ref/heads/main"),
   loadRuns(config.ci,github),
   loadRuns(config.deploy,github),
-  target==="main"?db.rpc("upt_god_error_reports",{p_token:token,p_limit:100}):
+  target==="main"?db.rpc("upt_god_error_reports",{p_token:token,p_limit:GOD_OVERVIEW_REPORT_LIMIT}):
    dbCredential?prodErrors(dbCredential):Promise.resolve(null),
   target==="production"&&dbCredential?prodSchema(dbCredential):Promise.resolve(null)
  ])
@@ -96,13 +90,7 @@ export async function nativeMakerOverviewResponse(
  let reports:{checked:number;open:number;needsMaker:number;failed:number}|null=null
  if(target==="main"&&reportResult.status==="fulfilled"){
   const result=reportResult.value as {data?:unknown;error?:unknown}|null
-  const values=result&&!result.error&&Array.isArray(result.data)?result.data as Report[]:null
-  if(values){
-   const open=values.filter(x=>!["resolved","auto_resolved"].includes(x.status))
-   reports={checked:values.length,open:open.length,
-    needsMaker:open.filter(x=>x.status==="needs_maker"||x.maker_action_required).length,
-    failed:open.filter(x=>x.status==="failed").length}
-  }
+  if(result&&!result.error)reports=summarizeGodOverviewReports(result.data)
  }else if(target==="production"&&reportResult.status==="fulfilled"){
   reports=reportResult.value as typeof reports
  }
