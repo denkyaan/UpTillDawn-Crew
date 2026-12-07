@@ -22,7 +22,7 @@ export type RegisterReceipt=CheckoutReference&{receiptId:string;barSummary?:{
 export type RegisterCheckoutResult=
  |{status:'confirmed';receipt:RegisterReceipt}
  |{status:'closed-unbooked';reference:CheckoutReference}
- |{status:'empty'|'busy'|'unavailable'|'unverified'|'pending'|'bad_input'}
+ |{status:'empty'|'busy'|'unavailable'|'unverified'|'pending'|'bad_input'|'previous-session'}
 type Reply={status:'found';receipt:unknown}|{status:'closed-unbooked';closure:unknown}|{status:'absent'|'unavailable'}
 export type RegisterCheckoutTransport={
  checkout:(intent:CheckoutIntent,signal:AbortSignal)=>Promise<Reply>;
@@ -283,7 +283,12 @@ export function createRegisterCheckoutHandoff({actorId,scope,storage,locks,trans
   recover():Promise<RegisterCheckoutResult>{
    return locked(async()=>{
     const pending=pinned()
-    return pending?confirm(await bounded(signal=>transport.receipt(pending.reference,signal)),pending):passive('empty')
+    if(!pending)return passive('empty')
+    const result=confirm(await bounded(signal=>transport.receipt(pending.reference,signal)),pending)
+    // An unsettled previous shift is read-only. Do not offer the current
+    // shift's close operation, and never treat an absent receipt as settled.
+    return result.status==='unverified'&&pending.reference.workSessionId!==context.workSessionId
+     ?passive('previous-session'):result
    })
   },
   closeUnbooked(tenderClear:boolean):Promise<RegisterCheckoutResult>{

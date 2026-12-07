@@ -27,7 +27,7 @@ const closingLabels={
  fr:['Clôturer la tentative','Clôturer sans enregistrer de vente'],
  de:['Versuch abschließen','Versuch ohne Verkauf abschließen'],
 }
-export async function exerciseStaffRegisterBrowser({actorId,scope,privateBackend,book,lookup,inspect,resetCase,closeUnbooked,transfer,endShift,ecoCup=false,photoProof}){
+export async function exerciseStaffRegisterBrowser({actorId,scope,privateBackend,book,lookup,inspect,resetCase,closeUnbooked,transfer,endShift,restartShift,ecoCup=false,photoProof}){
  const nextOrigin=process.env.UPT_DISPOSABLE_STAFF_NEXT_ORIGIN
  if(nextOrigin&&!/^http:\/\/127\.0\.0\.1:[1-9]\d{3,4}$/.test(nextOrigin))throw Error('Next fixture requires a literal loopback origin')
  const appRoot=process.env.UPT_DISPOSABLE_STAFF_APP_ROOT||nextOrigin
@@ -125,7 +125,7 @@ export async function exerciseStaffRegisterBrowser({actorId,scope,privateBackend
    return privateBackend.photo(ref)
   },
   ...(ordinary?{async shiftSummary(ref){
-   assert.ok(exactScope(ref))
+   assert.deepEqual(ref,visibleScope)
    if(failSummary){failSummary=false;throw Error('Summary fixture unavailable')}
    return privateBackend.shiftSummary(ref)
   }}:{}),
@@ -538,6 +538,42 @@ export async function exerciseStaffRegisterBrowser({actorId,scope,privateBackend
     assert.deepEqual(await inspect(),after)
     const committed=await lookup(scope.workSessionId,lastIntent.requestId)
     if(ordinary)await verifyShiftTotal(committed)
+    if(ordinary&&restartShift&&process.env.UPT_DISPOSABLE_STAFF_RESTART==='1'){
+     const oldCalls=calls;calls=[]
+     const key=await page.evaluate(prefix=>Object.keys(localStorage).find(key=>key.startsWith(prefix)),
+      'upt-register-intent-v1:'+actorId+':')
+     const raw=await page.evaluate(key=>localStorage.getItem(key),key)
+     assert.ok(raw)
+     visibleScope=await restartShift(true)
+     assert.equal(visibleScope.workplaceId,scope.workplaceId)
+     assert.notEqual(visibleScope.workSessionId,scope.workSessionId)
+     try{
+      badReceiptReads=1
+      await open(pageUrl)
+      await activate(button(ordinaryName))
+      await alert().waitFor()
+      assert.equal(await button(checkout).count(),0)
+      const closeLabel=closingLabels[locale][0]
+      assert.equal(await register().getByText(closeLabel,{exact:true}).count(),0,'a new shift must not offer to close the old shift payment')
+      const previousShift=page.locator('[data-staff-previous-shift]')
+      await previousShift.waitFor()
+      assert.match(await previousShift.textContent(),{nl:/vorige shift/,en:/previous shift/,fr:/service précédent/,de:/vorherigen Schicht/}[locale])
+      await activate(button(retry))
+      await register().getByText(recorded,{exact:true}).waitFor()
+      assert.equal(await page.locator('[data-staff-'+station+'-receipt]').textContent(),committed.receiptId)
+      assert.equal(await page.locator('[data-staff-shift-cash]').textContent(),formattedCash(0),'the recovered receipt belongs to the old shift')
+      await activate(button(next))
+      await tile().waitFor()
+      assert.deepEqual(calls,['discover','discover','receipt','receipt','receipt','catalogue'])
+      assert.deepEqual(await inspect(),after,'opening a new shift and finding the old receipt cannot book anything')
+      console.log('Same desk, new signed PostgreSQL shift: old receipt reads only; new shift stays empty',station,locale,mobile?'mobile':'desktop')
+     }finally{
+      await page.evaluate(({key,raw})=>localStorage.setItem(key,raw),{key,raw})
+      visibleScope=await restartShift(false)
+      calls=oldCalls
+      badReceiptReads=1
+     }
+    }
     if(ordinary&&endShift){
      const oldCalls=calls;calls=[]
      const key=await page.evaluate(prefix=>Object.keys(localStorage).find(key=>key.startsWith(prefix)),

@@ -282,3 +282,25 @@ test('earlier cashier receipt requires a complete exact reply or an exact closed
  assert.equal(inspectEarlierRegisterReply({...pin,receiptId:id(18)},{status:'closed-unbooked',closure}).status,'unverified')
  assert.equal(inspectEarlierRegisterReply(pin,{status:'absent'}).status,'unverified')
 })
+
+test('unconfirmed payment from a closed shift is identified for read-only recovery at the same till',async()=>{
+ for(const station of ['tokens','bar','merch']){
+  const state=fake(),calls=[]
+  const old=handoff(state,scope(station),{checkout:async()=>({status:'absent'}),receipt:no})
+  assert.equal((await old.submit(order[station],true)).status,'unverified')
+  let answer={status:'absent'}
+  const fresh=handoff(state,scope(station,id(11)),{
+   checkout:()=>assert.fail('never repeat payment'),
+   receipt:async pinned=>{calls.push(pinned);return answer},
+   closeUnbooked:()=>assert.fail('a different shift cannot close the attempt'),
+  })
+  assert.equal((await fresh.recover()).status,'previous-session')
+  assert.equal((await fresh.closeUnbooked(true)).status,'pending')
+  assert.deepEqual(calls,[ref(station)])
+  assert.equal(state.map.size,1)
+  answer={status:'found',receipt:receipt(station)}
+  assert.equal((await fresh.recover()).receipt.receiptId,id(5))
+  assert.equal(await fresh.dismiss(id(5)),true)
+  assert.equal((await fresh.recover()).status,'empty')
+ }
+})

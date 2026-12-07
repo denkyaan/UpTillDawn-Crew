@@ -9,8 +9,15 @@ const copy={
  de:['Versuch abschließen','Prüfe zuerst die Zahlung vor Ort. Schließe diesen Versuch nur ab, wenn du für diese Bestellung weder Bargeld noch Bons behalten hast. Ein bestehender Verkauf bleibt erhalten.','Kein Bargeld und keine Bons einbehalten','Versuch ohne Verkauf abschließen','Versuch ohne Verkauf abgeschlossen.','Nächste Bestellung'],
 } as const
 
-export function StaffUnbookedResolution({locale,closed,busy,close,next}:{
- locale:keyof typeof copy;closed:boolean;busy:boolean;close?:((tenderClear:boolean)=>void);next:()=>void
+const previousCopy={
+ nl:'Deze afrekening hoort bij je vorige shift. Je kunt enkel het bonnetje opnieuw controleren. Blijft het onbevestigd? Meld dit aan je verantwoordelijke.',
+ en:'This checkout is from your previous shift. You can only check the receipt again. If it stays unconfirmed, tell your supervisor.',
+ fr:'Cet encaissement date de votre service précédent. Vous pouvez uniquement revérifier le reçu. S’il reste non confirmé, avertissez votre responsable.',
+ de:'Diese Buchung stammt aus deiner vorherigen Schicht. Du kannst nur den Beleg erneut prüfen. Bleibt er unbestätigt, melde es deiner Schichtleitung.',
+} as const
+
+export function StaffUnbookedResolution({locale,closed,previousShift,busy,close,next}:{
+ locale:keyof typeof copy;closed:boolean;previousShift:boolean;busy:boolean;close?:((tenderClear:boolean)=>void);next:()=>void
 }){
  const [clear,setClear]=useState(false)
  const [title,help,attest,confirm,done,nextLabel]=copy[locale]
@@ -18,6 +25,7 @@ export function StaffUnbookedResolution({locale,closed,busy,close,next}:{
   <p role="status">{done}</p>
   <button type="button" disabled={busy} onClick={next}>{nextLabel}</button>
  </section>
+ if(previousShift)return <p data-staff-previous-shift>{previousCopy[locale]}</p>
  if(!close)return null
  return <details>
   <summary>{title}</summary>

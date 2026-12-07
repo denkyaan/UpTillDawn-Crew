@@ -33,10 +33,10 @@ function MerchSession(props:Props){
  return <section aria-label={title} aria-busy={busy} className="space-y-3">
   <h2 className="text-xl font-black">{title}</h2>
   {state.kind==='checking'&&<p role="status">{checking}</p>}
-  {(state.kind==='unavailable'||state.kind==='uncertain')&&<><p role="alert">{state.kind==='unavailable'?unavailable:uncertain}</p>
+  {(state.kind==='unavailable'||state.kind==='uncertain'||state.kind==='previous-session')&&<><p role="alert">{state.kind==='unavailable'?unavailable:uncertain}</p>
    <button type="button" disabled={busy} onClick={()=>void retry()}>{recheck}</button></>}
-  {(state.kind==='uncertain'||state.kind==='closed-unbooked')&&<StaffUnbookedResolution locale={locale}
-   closed={state.kind==='closed-unbooked'} busy={busy} close={closeUnbooked} next={()=>void next()}/>}
+  {(state.kind==='uncertain'||state.kind==='closed-unbooked'||state.kind==='previous-session')&&<StaffUnbookedResolution locale={locale}
+   closed={state.kind==='closed-unbooked'} previousShift={state.kind==='previous-session'} busy={busy} close={closeUnbooked} next={()=>void next()}/>}
   {state.kind==='ready'&&<><p>{cashOnly}</p><MerchTileRegister locale={locale} cashOnly
    products={state.catalogue.tiles.map(tile=>({id:tile.id,name:tile.name,color:tile.color??undefined,menu:tile.menu,priceCents:tile.price,available:tile.available,imageSrc:tile.hasPhoto?staffRegisterPhotoUrl(props.scope,tile.id):undefined}))}
    recordOrder={submitMerch}/></>}
