@@ -2,13 +2,14 @@
 
 import {useEffect,useRef,useState} from 'react'
 import {earlierRegisterAttempts,inspectEarlierRegisterReply,type CheckoutScope,type RegisterCheckoutTransport,type RegisterStation} from '../../lib/venue/register-checkout-intent'
+import {StaffBarReceiptDetails,StaffMerchReceiptDetails} from './staff-register-receipt-details'
 import {voucherHandout,type VoucherLocale} from '../../lib/venue/voucher-handout'
 
 const copy={
- nl:['Bonnetje van je vorige kassa','Controleer de vorige afrekening zonder die opnieuw uit te voeren.','Bonnetje controleren','Geboekt','Afgesloten zonder verkoop','Niet bevestigd. Reken deze bestelling niet opnieuw af.','Bonnen','Geboekte cash'],
- en:['Receipt from your previous register','Check the earlier checkout without running it again.','Check receipt','Recorded','Closed without a sale','Not confirmed. Do not check out this order again.','Vouchers','Recorded cash'],
- fr:['Reçu de votre caisse précédente','Vérifiez l’encaissement précédent sans le répéter.','Vérifier le reçu','Enregistré','Clôturé sans vente','Non confirmé. N’encaissez pas à nouveau cette commande.','Bons','Espèces enregistrées'],
- de:['Beleg deiner vorherigen Kasse','Prüfe den vorherigen Vorgang, ohne erneut abzurechnen.','Beleg prüfen','Gebucht','Ohne Verkauf abgeschlossen','Nicht bestätigt. Rechne diese Bestellung nicht erneut ab.','Bons','Gebuchtes Bargeld'],
+ nl:['Bonnetje van je vorige kassa','Controleer de vorige afrekening zonder die opnieuw uit te voeren.','Bonnetje controleren','Geboekt','Afgesloten zonder verkoop','Niet bevestigd. Reken deze bestelling niet opnieuw af.','Geboekte cash'],
+ en:['Receipt from your previous register','Check the earlier checkout without running it again.','Check receipt','Recorded','Closed without a sale','Not confirmed. Do not check out this order again.','Recorded cash'],
+ fr:['Reçu de votre caisse précédente','Vérifiez l’encaissement précédent sans le répéter.','Vérifier le reçu','Enregistré','Clôturé sans vente','Non confirmé. N’encaissez pas à nouveau cette commande.','Espèces enregistrées'],
+ de:['Beleg deiner vorherigen Kasse','Prüfe den vorherigen Vorgang, ohne erneut abzurechnen.','Beleg prüfen','Gebucht','Ohne Verkauf abgeschlossen','Nicht bestätigt. Rechne diese Bestellung nicht erneut ab.','Gebuchtes Bargeld'],
 } as const
 const locales={nl:'nl-BE',fr:'fr-BE',en:'en-GB',de:'de-DE'} as const
 type ReadReceipt=RegisterCheckoutTransport['receipt']
@@ -42,7 +43,7 @@ export function StaffEarlierRegisterReceipts({actorId,scope,locale,receipt,names
 function EarlierReceipt({actorId,scope,locale,receipt,attempt,name}:{
  actorId:string;scope:CheckoutScope;locale:VoucherLocale;receipt:ReadReceipt;attempt:Attempts[number];name:string
 }){
- const [,,label,recorded,closed,unverified,vouchers,cash]=copy[locale]
+ const [,,label,recorded,closed,unverified,cash]=copy[locale]
  const [state,setState]=useState<ReturnType<typeof inspectEarlierRegisterReply>|'checking'|null>(null)
  const active=useRef<AbortController|null>(null)
  useEffect(()=>()=>{active.current?.abort();active.current=null},[])
@@ -71,9 +72,8 @@ function EarlierReceipt({actorId,scope,locale,receipt,attempt,name}:{
    {state.status==='confirmed'?<>
     <p>{recorded}: <output>{state.receiptId}</output></p>
     {state.tokenSummary&&<p>{cash}: {euro(state.tokenSummary.cashCents)} · {voucherHandout(locale,state.tokenSummary.vouchers,state.tokenSummary.vouchersPerStrip)}</p>}
-    {state.barSummary&&<p>{vouchers}: {new Intl.NumberFormat(locales[locale]).format(state.barSummary.receivedHalfUnits/2)}</p>}
-    {state.merchSummary&&<p>{cash}: {euro(state.merchSummary.cashCents)}</p>}
-    {(state.barSummary||state.merchSummary)&&<ul>{(state.barSummary?.lines??state.merchSummary?.lines)?.map(line=><li key={line.tileId}>{line.quantity}× {line.label}</li>)}</ul>}
+    {state.barSummary&&<StaffBarReceiptDetails locale={locale} receipt={state.barSummary}/>}
+    {state.merchSummary&&<StaffMerchReceiptDetails locale={locale} receipt={state.merchSummary}/>}
    </>:state.status==='closed-unbooked'?closed:unverified}
   </div>}
  </div>

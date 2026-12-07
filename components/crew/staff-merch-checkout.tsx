@@ -3,13 +3,14 @@
 import {MerchTileRegister,type MerchOrder} from './paper-bar-register'
 import {useStaffRegister,type StaffRegisterProps} from './use-staff-register'
 import {staffRegisterPhotoUrl} from '../../lib/venue/staff-register-photo'
+import {StaffMerchReceiptDetails} from './staff-register-receipt-details'
 import {StaffUnbookedResolution} from './staff-unbooked-resolution'
 
 const copy={
- nl:['Kassa Merch','Kassa controleren…','Deze kassa is niet bevestigd.','De vorige afrekening is niet bevestigd. Controleer het ontvangstbewijs; reken niet opnieuw af.','Opnieuw controleren','Ontvangst geboekt','Ontvangstbewijs','Volgende bestelling','Oorspronkelijk bedrag','Cash ontvangen','In deze kassa is alleen cash beschikbaar.'],
- en:['Merch register','Checking register…','This register could not be confirmed.','The previous checkout is unconfirmed. Check the receipt; do not check out again.','Check again','Checkout recorded','Receipt','Next order','Original amount','Cash received','Only cash is available at this register.'],
- fr:['Caisse merchandising','Vérification de la caisse…','Cette caisse n’a pas pu être confirmée.','L’encaissement précédent n’est pas confirmé. Vérifiez le reçu sans encaisser à nouveau.','Vérifier à nouveau','Encaissement enregistré','Reçu','Commande suivante','Montant d’origine','Espèces reçues','Cette caisse accepte uniquement les espèces.'],
- de:['Merch-Kasse','Kasse wird geprüft…','Diese Kasse konnte nicht bestätigt werden.','Die vorige Buchung ist unbestätigt. Prüfe den Beleg, ohne erneut abzurechnen.','Erneut prüfen','Buchung erfasst','Beleg','Nächste Bestellung','Ursprünglicher Betrag','Bar erhalten','An dieser Kasse ist nur Barzahlung verfügbar.'],
+ nl:['Kassa Merch','Kassa controleren…','Deze kassa is niet bevestigd.','De vorige afrekening is niet bevestigd. Controleer het ontvangstbewijs; reken niet opnieuw af.','Opnieuw controleren','Ontvangst geboekt','Ontvangstbewijs','Volgende bestelling','In deze kassa is alleen cash beschikbaar.'],
+ en:['Merch register','Checking register…','This register could not be confirmed.','The previous checkout is unconfirmed. Check the receipt; do not check out again.','Check again','Checkout recorded','Receipt','Next order','Only cash is available at this register.'],
+ fr:['Caisse merchandising','Vérification de la caisse…','Cette caisse n’a pas pu être confirmée.','L’encaissement précédent n’est pas confirmé. Vérifiez le reçu sans encaisser à nouveau.','Vérifier à nouveau','Encaissement enregistré','Reçu','Commande suivante','Cette caisse accepte uniquement les espèces.'],
+ de:['Merch-Kasse','Kasse wird geprüft…','Diese Kasse konnte nicht bestätigt werden.','Die vorige Buchung ist unbestätigt. Prüfe den Beleg, ohne erneut abzurechnen.','Erneut prüfen','Buchung erfasst','Beleg','Nächste Bestellung','An dieser Kasse ist nur Barzahlung verfügbar.'],
 } as const
 type Props=StaffRegisterProps<'merch'>&{locale:keyof typeof copy}
 
@@ -22,8 +23,7 @@ export function StaffMerchCheckout(props:Props){
 function MerchSession(props:Props){
  const {locale}=props
  const {state,busy,retry,submit,next,closeUnbooked}=useStaffRegister(props,receipt=>Boolean(receipt.merchSummary))
- const [title,checking,unavailable,uncertain,recheck,recorded,receiptLabel,nextLabel,gross,cash,cashOnly]=copy[locale]
- const euros=new Intl.NumberFormat({nl:'nl-BE',fr:'fr-BE',en:'en-IE',de:'de-BE'}[locale],{style:'currency',currency:'EUR'})
+ const [title,checking,unavailable,uncertain,recheck,recorded,receiptLabel,nextLabel,cashOnly]=copy[locale]
  const receipt=state.kind==='confirmed'?state.receipt.merchSummary:null
  function submitMerch(order:MerchOrder){
   if(order.tender!=='cash')return Promise.resolve(false)
@@ -43,9 +43,7 @@ function MerchSession(props:Props){
   {receipt&&state.kind==='confirmed'&&<>
    <p role="status">{recorded}</p>
    <p>{receiptLabel}: <output data-staff-merch-receipt>{state.receipt.receiptId}</output></p>
-   <ul data-staff-merch-lines>{receipt.lines.map(line=><li key={line.tileId}>{line.quantity}× {line.label}</li>)}</ul>
-   <p>{gross}: <output data-staff-merch-gross>{euros.format(receipt.grossCents/100)}</output></p>
-   <p>{cash}: <output data-staff-merch-cash>{euros.format(receipt.cashCents/100)}</output></p>
+   <StaffMerchReceiptDetails locale={locale} receipt={receipt}/>
    <button type="button" disabled={busy} onClick={()=>void next()}>{nextLabel}</button>
   </>}
  </section>

@@ -531,7 +531,21 @@ export async function exerciseStaffRegisterBrowser({actorId,scope,privateBackend
       assert.equal(await marker.locator('output').count(),0)
       await activate(previousButton)
       await marker.locator('[data-staff-earlier-result="confirmed"]').waitFor()
-      assert.equal(await marker.locator('output').textContent(),committed.receiptId)
+      const recovered=marker.locator('[data-staff-earlier-result="confirmed"]')
+      assert.equal(await recovered.locator('output').first().textContent(),committed.receiptId)
+      if(!tokens&&!merch){
+       assert.equal(await recovered.locator('[data-staff-bar-half-pieces]').textContent({timeout:1500}),String(committed.receivedHalfPieces))
+       assert.match(await recovered.locator('[data-staff-bar-total]').textContent(),/^2 /u)
+       if(ecoCup){
+        const cups=recovered.locator('[data-staff-bar-eco] dd')
+        assert.match(await cups.nth(0).textContent(),/^1 /u)
+        assert.match(await cups.nth(1).textContent(),/^1 · 1 /u)
+       }
+      }
+      if(merch){
+       assert.match(await recovered.locator('[data-staff-merch-gross]').textContent({timeout:1500}),/12[.,]38/u)
+       assert.match(await recovered.locator('[data-staff-merch-cash]').textContent(),/12[.,]40/u)
+      }
       assert.deepEqual(calls,['discover','receipt','receipt'],'no checkout, catalogue, or mutation on either desk')
       assert.equal(await page.evaluate(key=>localStorage.getItem(key),pinKey),rawPin)
       assert.deepEqual(await inspect(),after,'old receipt recovery is a database and stock no-op')
