@@ -39,7 +39,8 @@ WITH release_migrations(version,name) AS (
     ('20261206174800','admin_eco_cup_tariff'),
     ('20261206222800','register_pending_layout_selection'),
     ('20261207032100','private_own_register_operator_photo'),
-    ('20261207102200','independent_backstage_checklist_flags')
+    ('20261207102200','independent_backstage_checklist_flags'),
+    ('20261207115000','driver_trip_status_once')
 ), installed_release_migrations(version) AS (
   SELECT required.version
   FROM release_migrations required
@@ -676,9 +677,24 @@ WITH release_migrations(version,name) AS (
       FROM pg_proc p WHERE p.oid=to_regprocedure(
        'public.upt_backstage_artist_checklist_update(uuid,boolean,boolean)')),false)
   UNION ALL
+  SELECT 'driver_trip_status_is_serialized', true,
+    EXISTS (SELECT 1 FROM installed_release_migrations WHERE version='20261207115000')
+    AND coalesce((
+      SELECT p.prosecdef AND p.provolatile='v'
+       AND p.proconfig @> ARRAY['search_path=pg_catalog, public, upt_private']::text[]
+       AND position('v_actor uuid:=auth.uid()' in p.prosrc)>0
+       AND position('a.user_id=v_actor' in p.prosrc)>0
+       AND position(('for up'||'date') in p.prosrc)>0
+       AND position('if v_current=p_status then return' in p.prosrc)>0
+       AND position('errcode=''55000''' in p.prosrc)>0
+       AND has_function_privilege('authenticated',p.oid,'EXECUTE')
+       AND NOT has_function_privilege('anon',p.oid,'EXECUTE')
+      FROM pg_proc p WHERE p.oid=to_regprocedure(
+       'public.upt_driver_set_trip_status(uuid,text,timestamptz)')),false)
+  UNION ALL
   SELECT 'main_tip_migration_in_history', false,
     EXISTS(SELECT 1 FROM installed_release_migrations
-      WHERE version='20261207102200')
+      WHERE version='20261207115000')
 )
 SELECT name,required,passed,
   CASE WHEN passed THEN 'PASS'

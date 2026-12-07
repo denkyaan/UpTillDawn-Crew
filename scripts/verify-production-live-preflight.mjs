@@ -27,6 +27,7 @@ const productionRequiredContracts=Object.freeze([
  'draft_rpc_checks_approval_and_revocation',
  'draft_rpc_rejects_unauthenticated',
  'driver_supervisor_binds_actor_to_session',
+ 'driver_trip_status_is_serialized',
  'event_command_revenue_is_admin_only',
  'event_onboarding_requires_current_briefings',
  'finance_records_exist',

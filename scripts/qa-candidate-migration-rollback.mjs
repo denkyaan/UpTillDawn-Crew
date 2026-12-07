@@ -18,6 +18,7 @@ export async function rehearseCandidateMigrationBatch({db,migration,preflight,ev
   ['20261206222800','register_pending_layout_selection','pending_register_layout_is_generation_bound'],
   ['20261207032100','private_own_register_operator_photo','own_register_operator_photo_remains_private'],
   ['20261207102200','independent_backstage_checklist_flags','backstage_checklist_updates_are_independent'],
+  ['20261207115000','driver_trip_status_once','driver_trip_status_is_serialized'],
  ]
  const query=db.query.bind(db)
  const get=async(sql,params)=> (await query(sql,params)).rows
@@ -58,6 +59,13 @@ export async function rehearseCandidateMigrationBatch({db,migration,preflight,ev
     create table public.task_assignments(id uuid default gen_random_uuid() primary key,user_id uuid,task_id uuid,assigned_by uuid,
      status text,confirmed_at timestamptz,updated_at timestamptz,unique(task_id,user_id));
     create table public.crew_notifications(user_id uuid,title text,body text,kind text,link text);
+    create table public.driver_task_details(task_id uuid primary key,status text not null,estimated_drive_minutes int,
+      passenger_name text,eta_at timestamptz,completed_at timestamptz);
+    create table public.responsible_assignments(user_id uuid,event_id uuid,workplace_id uuid);
+    create function upt_private.guestlist_backstage_workplace(uuid) returns uuid language sql stable
+      as $f$select 'f0400000-0000-4000-8000-000000000914'::uuid$f$;
+    insert into public.responsible_assignments values ('${manager}','${event}','f0400000-0000-4000-8000-000000000914');
+    insert into public.driver_task_details values ('${fixtureTask}','at_passenger',20,'Fictitious passenger',null,null);
     create table public.promotion_evidence(assignment_id uuid);
     create table public.portal_role_assignments(user_id uuid,portal text,role text,approved boolean,revoked_at timestamptz);
     create table public.promotion_discipline(user_id uuid,permanently_blocked boolean,blocked_until timestamptz);
@@ -82,8 +90,10 @@ export async function rehearseCandidateMigrationBatch({db,migration,preflight,ev
   const gate=await migration('20260928074009_onboarding_enforcement_feature_gate')
   const promotion=await migration('20261108015413_promotion_task_management')
   const maker=await migration('20261006220000_god_mode_owner_bound_sessions')
+  const driver=await migration('20261005161000_driver_return_eta_server')
   const backstage=await migration('20260928101133_guestlist_backstage_artist_arrival')
   for(const [text,start,delimiter] of [
+   [driver,'create or replace function public.upt_driver_set_trip_status(','$fn$'],
    [backstage,'create or replace function public.upt_backstage_artist_checklist_update(','$fn$'],
    [onboarding,'create or replace function public.upt_complete_event_onboarding_step(','$fn$'],
    [onboarding,'create or replace function public.upt_event_onboarding_status(','$fn$'],
@@ -94,6 +104,8 @@ export async function rehearseCandidateMigrationBatch({db,migration,preflight,ev
    [maker,'create or replace function upt_private.god_session_valid(','$$'],
   ])await db.exec(wholeRoutine(text,start,delimiter))
   await db.exec(`
+    revoke all on function public.upt_driver_set_trip_status(uuid,text,timestamptz) from public,anon;
+    grant execute on function public.upt_driver_set_trip_status(uuid,text,timestamptz) to authenticated;
     revoke all on function public.upt_complete_event_onboarding_step(uuid,text),public.upt_event_onboarding_status(uuid) from public,anon;
     revoke all on function public.upt_backstage_artist_checklist_update(uuid,boolean,boolean) from public,anon;
     grant execute on function public.upt_backstage_artist_checklist_update(uuid,boolean,boolean) to authenticated;
@@ -122,6 +134,8 @@ export async function rehearseCandidateMigrationBatch({db,migration,preflight,ev
    get('select * from public.task_assignments order by id'),
    get('select * from public.event_onboarding_progress order by event_id,user_id,step'),
    get('select * from supabase_migrations.schema_migrations order by version'),
+   get('select * from public.driver_task_details order by task_id'),
+   get('select * from public.crew_notifications order by user_id,title,body'),
   ])
   const flags=()=>get('select drinks_ready,artist_received,drinks_ready_at::text,artist_received_at::text from public.artist_backstage_checklists where guestlist_entry_id=$1',[artistEntry])
   const legacy=await flags()
@@ -149,6 +163,20 @@ export async function rehearseCandidateMigrationBatch({db,migration,preflight,ev
    await db.exec('set local role upt_production_preflight')
    assert.deepEqual(await verdicts(),others.map(([, ,name])=>({name,required:true,passed:true,verdict:'PASS'})))
    await db.exec('reset role')
+   const driverStatus='select public.upt_driver_set_trip_status($1,$2,$3)'
+   await localActor(staff)
+   await db.exec('set local role authenticated')
+   await get(driverStatus,[fixtureTask,'returning','2026-01-01T04:05Z'])
+   await get(driverStatus,[fixtureTask,'returning','2026-01-01T04:06Z'])
+   await db.exec('reset role')
+   assert.deepEqual(await get("select status,extract(epoch from eta_at)::int eta from public.driver_task_details"),
+     [{status:'returning',eta:1767240300}])
+   assert.equal((await get("select * from public.crew_notifications where kind='driver_status'")).length,1)
+   await db.exec('savepoint stale_driver')
+   try{
+    await db.exec('set local role authenticated')
+    await assert.rejects(get(driverStatus,[fixtureTask,'at_passenger',null]),{code:'55000'})
+   }finally{await db.exec('rollback to savepoint stale_driver')}
    await localActor(manager)
    await db.exec('set local role authenticated')
    await get(toggle,[artistEntry,true,null])
