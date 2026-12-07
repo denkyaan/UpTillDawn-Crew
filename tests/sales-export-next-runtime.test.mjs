@@ -30,7 +30,7 @@ test('Next XLSX includes same-time rows beyond the API cap, including a refund, 
  new Function('module','exports','require',outputFiles[0].text)(mod,mod.exports,createRequire(import.meta.url))
  const {GET}=mod.exports
  const calls=[]
- let outage=false,approved=true,own=paperReport
+ let outage=false,approved=true,own=paperReport,patch=null
  globalThis.__salesExportDb={
   auth:{getUser:async()=>({data:{user:{id:event}}})},
   rpc:async(name,args)=>{
@@ -52,7 +52,7 @@ test('Next XLSX includes same-time rows beyond the API cap, including a refund, 
      assert.deepEqual(ordering,table==='sales_transactions'?['created_at','id']:table==='sales_registers'?['workplace_id']:['id'])
      return outage&&table==='sales_transactions'&&from===1000
       ?{data:null,error:{code:'timeout'},count:null}
-      :{data:values.slice(from,to+1),count:values.length,error:null}
+      :{data:values.slice(from,to+1).map(row=>table==='sales_transactions'&&patch&&row.id==='1000'?{...row,...patch}:row),count:values.length,error:null}
     },
     then(resolve){resolve({data:values.slice(0,1000),error:null})},
    }
@@ -83,6 +83,14 @@ test('Next XLSX includes same-time rows beyond the API cap, including a refund, 
    assert.equal(missing.headers.get('content-disposition'),null)
   }
   own=paperReport
+  for(const malformed of [{total_cents:null},{total_cents:'200.0'},{total_cents:-200},{total_cents:201},
+   {transaction_type:'unknown'},{sale_category:'unknown'},{payment_method:'unknown'},{quantity:0},{event_id:'other-event'}]){
+   patch=malformed
+   const missing=await GET(request)
+   assert.equal(missing.status,503,JSON.stringify(malformed))
+   assert.equal(missing.headers.get('content-disposition'),null)
+  }
+  patch=null
   for(const suffix of ['&event='+event,'&workplace='+event]){
    const mismatched=await GET(new Request(request.url+suffix))
    assert.equal(mismatched.status,400,'an event-wide workbook must not silently broaden a filtered request')

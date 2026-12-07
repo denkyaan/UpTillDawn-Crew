@@ -5,6 +5,8 @@ import {createClient} from '@/lib/supabase/crew-server'
 import {readSalesExportPages} from '@/lib/venue/sales-export-pages'
 import {ownRegisterExportRows,ownRegisterExportTitle,ownRegisterExportWidths,ownRegisterMoneyColumns,ownRegisterSourceNote} from '@/lib/sales/own-register-export'
 
+import {checkedLegacySale,validLegacyRegister} from '@/lib/sales/revenue-summary'
+
 export const runtime='nodejs'
 export const dynamic='force-dynamic'
 const safeHeaders={'cache-control':'private, no-store','x-content-type-options':'nosniff'}
@@ -49,6 +51,10 @@ export async function GET(request:Request){
   }
   const [,transactions,registers,workplaces]=sales
   const event=sales[0].data
+  if(event.id!==eventId.data||transactions.some(row=>!row||checkedLegacySale(row,eventId.data)===null)||
+     registers.some(row=>!row||!validLegacyRegister(row,eventId.data))){
+    return fail('Salesexport kon niet volledig worden geladen.',503)
+  }
   const people=sales[4].data
   const workplaceName=new Map(workplaces.map(row=>[row.id,row.name]))
   const personName=new Map(people.map(row=>[row.id,row.full_name||row.email||'Personeelslid']))

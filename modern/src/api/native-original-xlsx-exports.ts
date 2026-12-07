@@ -7,6 +7,8 @@ import {readSalesExportPages} from "../../../lib/venue/sales-export-pages.ts"
 import {buildXlsx,type Cell,type Sheet} from "./worker-xlsx.ts"
 import {ownRegisterExportRows,ownRegisterExportTitle,ownRegisterExportWidths,ownRegisterMoneyColumns,ownRegisterSourceNote} from "../../../lib/sales/own-register-export.ts"
 
+import {checkedLegacySale,validLegacyRegister} from "../../../lib/sales/revenue-summary.ts"
+
 type Row=Record<string,unknown>
 const uuid=/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i
 const mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
@@ -79,6 +81,8 @@ export async function nativeSalesXlsx(db:SupabaseClient,request:Request,userId:s
   if(personResult.data.length>MAX_TABLE_ROWS||transactions.length+cash.length+posts.length>MAX_SOURCE_ROWS)throw Error("source_too_large")
   own=ownRows.map((row,index)=>row.map((cell,column)=>
    index>=4&&index<=7&&typeof cell==="number"&&ownRegisterMoneyColumns.some(i=>i===column+1)?{value:cell,style:1}:cell))
+  if(evt.data.id!==eventId||transactions.some(row=>!row||checkedLegacySale(row,eventId)===null)||
+     cash.some(row=>!row||!validLegacyRegister(row,eventId)))throw Error("data_unavailable")
   event=evt.data as Row;tx=transactions;registers=cash;workplaces=posts;people=personResult.data as Row[]
  }catch{return fail("Salesexport kon niet volledig worden geladen.",503)}
  const names=new Map(workplaces.map(row=>[str(row.id),str(row.name)]))

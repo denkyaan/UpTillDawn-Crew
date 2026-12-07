@@ -18,7 +18,7 @@ import {ExternalServicesReadiness} from '@/components/admin/external-services-re
 import {createPriceListDocument,createPriceListTextEntry,archiveEventDocument} from '@/lib/actions/uptilldawn'
 import {OwnRegisterTotals} from '@/components/sales/own-register-totals'
 import {parseOwnRegisterAdminReport} from '@/lib/sales/own-register-admin-report'
-import {MAX_REVENUE_TRANSACTIONS,revenueCoverageComplete,summarizeSalesRevenue,type SalesRevenueRow} from '@/lib/sales/revenue-summary'
+import {checkedLegacySale,MAX_REVENUE_TRANSACTIONS,revenueCoverageComplete,summarizeSalesRevenue,type SalesRevenueRow} from '@/lib/sales/revenue-summary'
 
 const salesEventId=/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i
 const money=(cents:number)=>new Intl.NumberFormat('nl-BE',{style:'currency',currency:'EUR'}).format(cents/100)
@@ -221,17 +221,25 @@ export async function SalesReport({
       // Filter in PostgreSQL BEFORE pagination, never after taking the first 1000
       // event-wide rows. Count is exact under the caller's existing RLS policies.
       const firstQuery=s.from('sales_transactions')
-        .select('id,event_id,workplace_id,transaction_type,product_name,sale_category,quantity,total_cents,payment_method,created_at',{count:'exact'})
+        .select('id,event_id,workplace_id,transaction_type,product_name,sale_category,quantity,unit_price_cents,total_cents,payment_method,created_at',{count:'exact'})
         .eq('event_id',selected.id)
         .order('created_at',{ascending:false}).order('id',{ascending:false})
         .range(0,999)
       const firstPage=await (selectedWorkplaceId?firstQuery.eq('workplace_id',selectedWorkplaceId):firstQuery)
       transactionLoadError ||= Boolean(firstPage.error)
-      transactions=(firstPage.data||[]) as Transaction[]
       transactionCount=firstPage.count
-      revenueRows=[...transactions]
+      if(!Array.isArray(firstPage.data))transactionLoadError=true
+      if(!transactionLoadError&&firstPage.data){
+        for(const row of firstPage.data){
+          const cents=row?checkedLegacySale(row,selected.id,selectedWorkplaceId):null
+          if(cents===null){transactionLoadError=true;break}
+          transactions.push({...row,total_cents:cents})
+        }
+      }
       const seenTransactionIds=new Set(transactions.map(row=>row.id))
       if(seenTransactionIds.size!==transactions.length)transactionLoadError=true
+      if(transactionLoadError)transactions=[]
+      revenueRows=[...transactions]
 
       // The visible transaction list remains bounded. Fetch only the narrow
       // accounting columns for the remaining pages so totals are not silently
@@ -241,20 +249,24 @@ export async function SalesReport({
          transactionCount>transactions.length&&transactionCount<=MAX_REVENUE_TRANSACTIONS){
         for(let offset=1000;offset<transactionCount;offset+=1000){
           const pageQuery=s.from('sales_transactions')
-            .select('id,transaction_type,total_cents,payment_method,sale_category',{count:'exact'})
+            .select('id,event_id,workplace_id,transaction_type,quantity,unit_price_cents,total_cents,payment_method,sale_category',{count:'exact'})
             .eq('event_id',selected.id)
             .order('created_at',{ascending:false}).order('id',{ascending:false})
             .range(offset,Math.min(offset+999,transactionCount-1))
           const next=await (selectedWorkplaceId?pageQuery.eq('workplace_id',selectedWorkplaceId):pageQuery)
           const expected=Math.min(1000,transactionCount-offset)
-          if(next.error||!next.data||next.count!==transactionCount||next.data.length!==expected||
-             next.data.some(row=>seenTransactionIds.has(row.id))){
-            // Offset pagination can repeat rows when concurrent inserts occur.
+          if(next.error||!Array.isArray(next.data)||next.count!==transactionCount||next.data.length!==expected){
             transactionLoadError=true
             break
           }
-          for(const row of next.data)seenTransactionIds.add(row.id)
-          revenueRows.push(...next.data)
+          for(const row of next.data){
+            const cents=row?checkedLegacySale(row,selected.id,selectedWorkplaceId,false):null
+            // Offset pagination can repeat rows when concurrent inserts occur.
+            if(cents===null||seenTransactionIds.has(row.id)){transactionLoadError=true;break}
+            seenTransactionIds.add(row.id)
+            revenueRows.push({...row,total_cents:cents})
+          }
+          if(transactionLoadError)break
         }
       }
       revenueComplete=!transactionLoadError&&revenueCoverageComplete(transactionCount,revenueRows.length)

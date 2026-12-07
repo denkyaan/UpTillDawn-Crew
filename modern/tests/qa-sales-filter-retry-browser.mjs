@@ -30,10 +30,10 @@ const authz=[{portal:'administration',role:'administrative_staff',approved:true,
 const event={id:eventId,name:'Synthetic visible event',status:'draft',start_at:'2034-01-03T19:00:00Z'}
 const workplace='84359cfb-67c5-4579-8994-efc8b7b589c8'
 const words={
- nl:['Deze werkplek is niet beschikbaar voor dit evenement.','Werkplekken konden tijdelijk niet worden geladen.','Opnieuw proberen','Open het volledige evenement','Verkopen konden tijdelijk niet volledig worden geladen. Er wordt geen totaal getoond.','Nog geen verkopen geregistreerd binnen dit overzicht.','Prijslijst invoeren','Eén product en prijs per regel, bijvoorbeeld Cola: €3,00.','Prijslijstbestand','Kies een foto, PDF, Office-bestand, CSV of tekstbestand.'],
- en:['This workplace is not available for this event.','Workplaces could not be loaded.','Try again','Open the entire event','Sales could not be loaded in full. No total is shown.','No sales have been recorded in this view yet.','Enter a price list','Use one product and price per line, for example Cola: €3.00.','Price list file','Choose a photo, PDF, Office file, CSV or text file.'],
- fr:['Ce poste n’est pas disponible pour cet événement.','Impossible de charger les postes pour le moment.','Réessayer','Ouvrir l’événement entier','Impossible de charger toutes les ventes. Aucun total n’est affiché.','Aucune vente n’a encore été enregistrée dans cette vue.','Saisir une liste de prix','Indiquez un produit et un prix par ligne, par exemple Cola : 3,00 €.','Fichier de liste de prix','Choisissez une photo, un PDF, un fichier Office, un CSV ou un fichier texte.'],
- de:['Dieser Arbeitsplatz ist für die Veranstaltung nicht verfügbar.','Arbeitsplätze konnten vorübergehend nicht geladen werden.','Erneut versuchen','Gesamte Veranstaltung öffnen','Verkäufe konnten nicht vollständig geladen werden. Es wird keine Summe angezeigt.','Für diese Ansicht wurden noch keine Verkäufe erfasst.','Preisliste eingeben','Gib pro Zeile ein Produkt mit Preis ein, zum Beispiel Cola: 3,00 €.','Preislistendatei','Wähle ein Foto, eine PDF-, Office-, CSV- oder Textdatei.'],
+ nl:['Deze werkplek is niet beschikbaar voor dit evenement.','Werkplekken konden tijdelijk niet worden geladen.','Opnieuw proberen','Open het volledige evenement','Verkopen konden tijdelijk niet volledig worden geladen. Er wordt geen totaal getoond.','Geen transacties in de bestaande verkoopregistratie voor dit overzicht.','Prijslijst invoeren','Eén product en prijs per regel, bijvoorbeeld Cola: €3,00.','Prijslijstbestand','Kies een foto, PDF, Office-bestand, CSV of tekstbestand.'],
+ en:['This workplace is not available for this event.','Workplaces could not be loaded.','Try again','Open the entire event','Sales could not be loaded in full. No total is shown.','No existing sales records in this view.','Enter a price list','Use one product and price per line, for example Cola: €3.00.','Price list file','Choose a photo, PDF, Office file, CSV or text file.'],
+ fr:['Ce poste n’est pas disponible pour cet événement.','Impossible de charger les postes pour le moment.','Réessayer','Ouvrir l’événement entier','Impossible de charger toutes les ventes. Aucun total n’est affiché.','Aucune transaction du registre de ventes existant dans cette vue.','Saisir une liste de prix','Indiquez un produit et un prix par ligne, par exemple Cola : 3,00 €.','Fichier de liste de prix','Choisissez une photo, un PDF, un fichier Office, un CSV ou un fichier texte.'],
+ de:['Dieser Arbeitsplatz ist für die Veranstaltung nicht verfügbar.','Arbeitsplätze konnten vorübergehend nicht geladen werden.','Erneut versuchen','Gesamte Veranstaltung öffnen','Verkäufe konnten nicht vollständig geladen werden. Es wird keine Summe angezeigt.','Keine Transaktionen der bestehenden Verkaufserfassung in dieser Ansicht.','Preisliste eingeben','Gib pro Zeile ein Produkt mit Preis ein, zum Beispiel Cola: 3,00 €.','Preislistendatei','Wähle ein Foto, eine PDF-, Office-, CSV- oder Textdatei.'],
 }
 const reportCopy={
  nl:['Open eigen kassarapport','De eigen kassa is hier niet actief.','Rapport niet bevestigd.','Nog in omloop'],
@@ -81,11 +81,17 @@ try{
      const body=key==='upt_current_session_context'?[profile]:url.pathname==='/auth/v1/user'?actor:
       ['upt_is_admin','upt_is_approved','upt_can_manage_administration'].includes(key)?true:
       key==='upt_my_portal_assignments'?authz:key==='event_members'?[{event_id:eventId}]:
-      key==='events'?[event]:key==='workplaces'?[{id:workplace,name:'Merch'}]:[]
+      key==='events'?[event]:key==='workplaces'?[{id:workplace,name:'Merch',is_active:true}]:[]
      if(key==='event_documents')documentReads++
      if(key==='sales_transactions')salesReads.push([url.searchParams.get('event_id'),url.searchParams.get('workplace_id')])
      if(outage==='places'&&key==='workplaces'||outage==='sales'&&key==='sales_transactions'){
       return r.fulfill({status:503,json:{code:'PGRST000',message:'fixture unavailable'},headers})
+     }
+     if(key==='sales_transactions'&&['bad-sale','good-sale','wrong-post'].includes(outage)){
+      return r.fulfill({status:200,json:[{id:'proof-row',event_id:eventId,workplace_id:outage==='wrong-post'?archived:workplace,
+       product_name:'Fixture exact sale',created_at:event.start_at,transaction_type:'sale',sale_category:'merch',
+       payment_method:'cash',quantity:2,unit_price_cents:619,total_cents:outage==='bad-sale'?null:'1238'}],
+       headers:{...headers,'content-range':'0-0/1'}})
      }
      const single=(r.request().headers().accept||'').includes('application/vnd.pgrst.object')
      return r.fulfill({status:200,json:single&&Array.isArray(body)?body[0]??null:body,
@@ -127,6 +133,20 @@ try{
      await page.getByText(empty,{exact:true}).waitFor()
      assert.equal(page.url(),scoped)
      assert.deepEqual(salesReads.at(-1),['eq.'+eventId,'eq.'+workplace])
+     for(const broken of ['bad-sale','wrong-post']){
+      outage=broken
+      await go(scoped)
+      await page.getByText(salesError,{exact:false}).waitFor()
+      assert.equal(await page.getByText('Fixture exact sale',{exact:false}).count(),0)
+      outage='good-sale'
+      await click(page.getByRole('link',{name:retry,exact:true}))
+      const verified=page.getByRole('row').filter({hasText:'Fixture exact sale'})
+      await verified.waitFor()
+      assert.match(await verified.innerText(),/12,38/)
+      assert.equal(page.url(),scoped)
+      assert.deepEqual(salesReads.at(-1),['eq.'+eventId,'eq.'+workplace])
+     }
+     outage=''
      for(const [label,hint] of [[textLabel,textHelp],[fileLabel,fileHelp]]){
       const field=page.getByLabel(label,{exact:true})
       await field.waitFor()

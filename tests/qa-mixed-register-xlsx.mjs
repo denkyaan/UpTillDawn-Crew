@@ -32,6 +32,7 @@ export async function checkMixedRegisterXlsx({db,event,manager,ownMerch,legacyIt
    await count('public.inventory_movements',event),await countCases(),
   ]
   assert.deepEqual(counts,[2,4,4,1])
+  let omitAmount=false
   const client={
    rpc:async(name,args)=>{
     const read=async(sql,params)=>({data:(await q(sql,params)).rows[0]?.value,error:null})
@@ -48,7 +49,7 @@ export async function checkMixedRegisterXlsx({db,event,manager,ownMerch,legacyIt
     const read=async(from=0,to=999)=>{
      assert.equal(target,event)
      if(table==='sales_registers')return {data:[],count:0,error:null}
-     const map={events:['public.events','id',"'Fixture event' as name, start_at,end_at"],
+     const map={events:['public.events','id',"id, 'Fixture event' as name, start_at,end_at"],
       workplaces:['public.workplaces','event_id','id,name'],
       sales_transactions:['fixture_legacy_sales','event_id','*']}
      const [relation,eventColumn,selected]=map[table]
@@ -57,7 +58,10 @@ export async function checkMixedRegisterXlsx({db,event,manager,ownMerch,legacyIt
      const rows=await q('select '+selected+' from '+relation+' where '+eventColumn+'=$1'+
       (columns.length?' order by '+columns.join(','):'')+' limit $2 offset $3',[event,to-from+1,from])
      const total=Number((await q('select count(*) value from '+relation+' where '+eventColumn+'=$1',[event])).rows[0].value)
-     return {data:rows.rows,count:total,error:null}
+     // Model the PostgREST JSON boundary rather than exposing the pg driver's Date objects.
+     const data=JSON.parse(JSON.stringify(rows.rows))
+     if(omitAmount&&table==='sales_transactions'&&data.length)data[0].total_cents=null
+     return {data,count:total,error:null}
     }
     const query={eq(_column,value){target=value;return query},order(col){columns.push(col);return query},
      range:read,single:async()=>({data:(await read()).data[0],error:null})}
@@ -76,6 +80,10 @@ export async function checkMixedRegisterXlsx({db,event,manager,ownMerch,legacyIt
   assert.equal(paper.getCell('D6').value,0)
   assert.equal(paper.getCell('G6').value,4)
   assert.equal(paper.getCell('B10').value,1)
+  omitAmount=true
+  const refused=await nativeSalesXlsx(client,new Request('https://uptilldawn-main.uptilldawn.workers.dev/api/uptilldawn/sales-export?event='+event),manager)
+  assert.equal(refused.status,503)
+  assert.equal(refused.headers.get('content-disposition'),null)
   assert.deepEqual([
    await count('fixture_legacy_sales',event),await count('upt_private.own_register_receipts',event),
    await count('public.inventory_movements',event),await countCases(),

@@ -43,7 +43,7 @@ test('Admin and Administration label old sales separately and never turn a filte
   events:[{id:event,name:'Mixed ledger',status:'completed',start_at:time}],
   workplaces:[{id:workplace,name:'Historische Merch',is_active:false,event_id:event}],
   sales_transactions:[{id:other,event_id:event,workplace_id:workplace,transaction_type:'refund',
-   product_name:'Oude terugbetaling',sale_category:'merch',quantity:1,total_cents:400,payment_method:'cash',created_at:time}],
+   product_name:'Oude terugbetaling',sale_category:'merch',quantity:1,unit_price_cents:400,total_cents:400,payment_method:'cash',created_at:time}],
   event_members:[{event_id:event}],shifts:[],event_documents:[],
  }
  globalThis.__mixedSales={db:{

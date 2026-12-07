@@ -78,10 +78,10 @@ test("native sales preserves the original transaction and summary sheets with re
  const db=fakeDb({tables:{
   events:[{id:eventId,name:"Event & Crew",start_at:now,end_at:now}],
   sales_transactions:[
-   {id:"a",created_at:now,workplace_id:"post",product_name:"=bad",sale_category:"merch",
+   {id:"a",event_id:eventId,created_at:now,workplace_id:"post",product_name:"=bad",sale_category:"merch",
     transaction_type:"sale",quantity:2,unit_price_cents:500,total_cents:1000,
     payment_method:"cash",seller_id:eventId,notes:"<test>"},
-   {id:"b",created_at:now,workplace_id:"post",product_name:"Cap",sale_category:"token",
+   {id:"b",event_id:eventId,created_at:now,workplace_id:"post",product_name:"Cap",sale_category:"token",
     transaction_type:"refund",quantity:1,unit_price_cents:200,total_cents:200,
     payment_method:"card",notes:""}
   ],sales_registers:[{event_id:eventId,workplace_id:"post",opening_cash_cents:500}],
@@ -109,7 +109,7 @@ test("native sales separates the signed cashier ledger and refuses incomplete mi
   ...total(4,4473,4475,10,8),outstandingHalfUnits:2,stations:{
    tokens:total(1,1000,1000,10,0),bar:total(1,0,0,0,8),merch:total(2,3473,3475,0,0),
   }}}
- const txn={id:"sale",created_at:now,workplace_id:"post",product_name:"Legacy token",sale_category:"token",
+ const txn={id:"sale",event_id:eventId,created_at:now,workplace_id:"post",product_name:"Legacy token",sale_category:"token",
   transaction_type:"sale",quantity:1,unit_price_cents:1800,total_cents:1800,payment_method:"cash"}
  const tables={events:[{id:eventId,name:"Mixed",start_at:now,end_at:now}],
   sales_transactions:[txn,{...txn,id:"refund",transaction_type:"refund",unit_price_cents:400,total_cents:400}]}
@@ -135,7 +135,7 @@ test("native sales separates the signed cashier ledger and refuses incomplete mi
  }
 })
 test("sales export includes transactions above the PostgREST cap and keeps net revenue exact",async()=>{
- const rows=Array.from({length:1001},(_,i)=>({id:String(i),created_at:now,workplace_id:"post",product_name:"Same timestamp "+i,
+ const rows=Array.from({length:1001},(_,i)=>({id:String(i),event_id:eventId,created_at:now,workplace_id:"post",product_name:"Same timestamp "+i,
   sale_category:"token",transaction_type:"sale",quantity:1,unit_price_cents:200,total_cents:200,payment_method:"cash"}))
  const input=new Request(origin+"/api/uptilldawn/sales-export?event="+eventId)
  const tables={events:[{id:eventId,name:"Large event",start_at:now,end_at:now}],sales_transactions:rows}
@@ -144,6 +144,13 @@ test("sales export includes transactions above the PostgREST cap and keeps net r
  const entries=parts(new Uint8Array(await response.arrayBuffer()))
  assert.match(entries.get("xl/worksheets/sheet1.xml").content,/Same timestamp 1000/)
  assert.match(entries.get("xl/worksheets/sheet2.xml").content,/<v>2002<\/v>/)
+ for(const malformed of [{total_cents:null},{total_cents:'200.0'},{total_cents:-200},{total_cents:201},
+  {transaction_type:'unknown'},{sale_category:'unknown'},{payment_method:'unknown'},{quantity:0},{event_id:'other-event'}]){
+  const failed=await nativeSalesXlsx(fakeDb({tables,page:(table,from)=>table==="sales_transactions"&&from===1000
+   ?{data:[{...rows[1000],...malformed}],count:1001,error:null}:undefined}),input,eventId)
+  assert.equal(failed.status,503,JSON.stringify(malformed))
+  assert.equal(failed.headers.get("content-disposition"),null)
+ }
  for(const badPage of [
   ()=>({data:[],count:null,error:null}),
   ()=>({data:[],count:1001,error:null}),
