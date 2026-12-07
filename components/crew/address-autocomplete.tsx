@@ -3,20 +3,8 @@
 import { useEffect,useId,useRef,useState } from "react"
 import {activeUiLocale,LANGUAGE_APPLIED_EVENT,type SupportedUiLocale} from "@/lib/locale-preferences"
 
-export type AddressSuggestion={
-  id:string
-  name:string
-  formatted:string
-  addressLine1:string
-  addressLine2:string
-  latitude:number
-  longitude:number
-  resultType:string
-  streetAddress:string
-  postalCode:string
-  city:string
-  countryCode:string
-}
+import {fetchAddressSuggestions,type AddressSuggestion} from "@/lib/address-suggestions"
+export type {AddressSuggestion} from "@/lib/address-suggestions"
 
 export function AddressAutocomplete({
   name,
@@ -50,31 +38,35 @@ export function AddressAutocomplete({
   const [active,setActive]=useState(-1)
   const [loading,setLoading]=useState(false)
   const [error,setError]=useState(false)
+  const [retry,setRetry]=useState(0)
+  const [lookupDone,setLookupDone]=useState(false)
 
   useEffect(()=>{
-    if(!onlineLookup||!focused||!edited||value.trim().length<2||value.trim().length>200||!navigator.onLine)return
+    if(!onlineLookup||!focused||!edited||value.trim().length<2||value.trim().length>200)return
     const controller=new AbortController()
     const timer=window.setTimeout(async()=>{
-      try{
-        setLoading(true);setError(false)
-        const lang=locale
-        const response=await fetch("/api/geocode/autocomplete?q="+encodeURIComponent(value.trim())+"&lang="+lang,{
-          signal:controller.signal,headers:{Accept:"application/json"},
-        })
-        const payload=await response.json() as {results?:AddressSuggestion[];error?:string;code?:string}
-        if(controller.signal.aborted)return
-        if(response.status===503&&payload.code==="lookup_unconfigured"){
-          setSuggestions([]);setLoading(false);setOnlineLookup(false);setLookupUnavailable(true);return
-        }
-        if(!response.ok){setSuggestions([]);setError(true);return}
-        setSuggestions(payload.results||[]);setActive(-1)
-      }catch(fetchError){
-        if(controller.signal.aborted||(fetchError instanceof DOMException&&fetchError.name==="AbortError"))return
-        setSuggestions([]);setError(true)
-      }finally{if(!controller.signal.aborted)setLoading(false)}
+      setLookupDone(false);setSuggestions([]);setActive(-1);setError(false)
+      if(!navigator.onLine){setError(true);setLoading(false);return}
+      setLoading(true)
+      const result=await fetchAddressSuggestions(value.trim(),locale,controller.signal)
+      if(controller.signal.aborted)return
+      setLoading(false)
+      if(result.kind==='unconfigured'){
+        setOnlineLookup(false);setLookupUnavailable(true);return
+      }
+      if(result.kind==='unavailable'){setError(true);return}
+      setSuggestions(result.suggestions);setLookupDone(true)
     },300)
     return()=>{window.clearTimeout(timer);controller.abort()}
-  },[focused,value,onlineLookup,locale,edited])
+  },[focused,value,onlineLookup,locale,edited,retry])
+
+  const endFocus=(event:React.FocusEvent<HTMLElement>)=>{
+    window.clearTimeout(blurTimer.current)
+    if(event.relatedTarget?.id===id+'-retry'||event.relatedTarget?.id===id)return
+    blurTimer.current=window.setTimeout(()=>{
+      setFocused(false);setEdited(false);setSuggestions([]);setActive(-1);setLoading(false);setError(false)
+    },120)
+  }
 
   function choose(item:AddressSuggestion){
     setValue((suggestionValue==="name"?(item.name||item.addressLine1||item.formatted):item.formatted).slice(0,maxLength))
@@ -93,6 +85,7 @@ export function AddressAutocomplete({
     de:{fieldLabel:"Adresse",venue:"Ort suchen",opt:"Adresse online suchen (optional)",placeholder:"Straße, Hausnummer, Postleitzahl und Ort",loading:"Adressen werden gesucht…",empty:"Keine Adressen gefunden.",unavailable:"Die Online-Suche ist nicht verfügbar. Gib die Adresse manuell ein."}
   } as const
   const labels=words[locale]
+  const tryAgain={nl:"Zoeken opnieuw proberen",fr:"Relancer la recherche",en:"Retry lookup",de:"Suche erneut versuchen"}[locale]
 
   return <div className="relative block"><label htmlFor={id} className="block text-sm">{label??labels.fieldLabel}</label>
     <input
@@ -113,15 +106,10 @@ export function AddressAutocomplete({
         window.clearTimeout(blurTimer.current)
         setFocused(true)
       }}
-      onBlur={()=>{
-        window.clearTimeout(blurTimer.current)
-        blurTimer.current=window.setTimeout(()=>{
-          setFocused(false);setEdited(false);setSuggestions([]);setActive(-1);setLoading(false);setError(false)
-        },120)
-      }}
+      onBlur={endFocus}
       onChange={e=>{
         const next=e.target.value
-        setValue(next);setEdited(true);setActive(-1);setError(false);setSuggestions([]);setLoading(false)
+        setValue(next);setEdited(true);setLookupDone(false);setActive(-1);setError(false);setSuggestions([]);setLoading(false)
       }}
       onKeyDown={e=>{
         if(!suggestions.length)return
@@ -135,7 +123,7 @@ export function AddressAutocomplete({
     />
     {!lookupUnavailable&&<label className="mt-1 flex flex-wrap items-center gap-2 text-xs text-muted-foreground"><input type="checkbox" checked={onlineLookup} onChange={event=>{setOnlineLookup(event.target.checked);setEdited(false);setSuggestions([]);setError(false);setLoading(false)}}/> {labels.opt}</label>}
     {lookupUnavailable&&<p role="status" className="mt-1 text-xs text-muted-foreground">{labels.unavailable}</p>}
-    {onlineLookup&&focused&&edited&&value.trim().length>=2&&value.trim().length<=200&&<div id={listId} role="listbox" className="absolute z-40 mt-1 max-h-72 w-full overflow-y-auto rounded-xl border bg-background shadow-xl">
+    {onlineLookup&&focused&&edited&&value.trim().length>=2&&value.trim().length<=200&&!error&&<div id={listId} role="listbox" className="absolute z-40 mt-1 max-h-72 w-full overflow-y-auto rounded-xl border bg-background shadow-xl">
       {loading&&<p className="p-3 text-sm text-muted-foreground">{labels.loading}</p>}
       {!loading&&suggestions.map((item,index)=><button
         key={item.id}
@@ -150,8 +138,13 @@ export function AddressAutocomplete({
         <span className="block font-semibold">{item.addressLine1||item.name}</span>
         <span className="block text-xs text-muted-foreground">{item.formatted}</span>
       </button>)}
-      {!loading&&value.trim().length>=2&&!suggestions.length&&!error&&<p className="p-3 text-sm text-muted-foreground">{labels.empty}</p>}
-      {error&&<p className="p-3 text-sm text-red-500">{labels.unavailable}</p>}
+      {!loading&&lookupDone&&!suggestions.length&&<p className="p-3 text-sm text-muted-foreground">{labels.empty}</p>}
+    </div>}
+    {error&&onlineLookup&&<div data-address-lookup-failed className="mt-1 text-xs">
+      <p role="status">{labels.unavailable}</p>
+      <button id={id+'-retry'} type="button" className="font-bold underline" onBlur={endFocus}
+        onMouseDown={event=>event.preventDefault()}
+        onClick={()=>{document.getElementById(id)?.focus();setRetry(n=>n+1)}}>{tryAgain}</button>
     </div>}
   </div>
 }

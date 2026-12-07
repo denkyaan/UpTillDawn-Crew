@@ -27,6 +27,10 @@ const server=createServer((req,res)=>{
   const q=url.searchParams.get("q")
   writes.push([q,url.searchParams.get("lang")])
   res.setHeader("content-type","application/json")
+  if(q?.startsWith("Broken search")&&writes.filter(([text])=>text===q).length===1){
+   return res.end(JSON.stringify({results:{incorrect:"not an array"}}))
+  }
+  if(q?.startsWith("Stuck search")&&writes.filter(([text])=>text===q).length===1)return
   if(q==="Unavailable"){res.statusCode=503;return res.end(JSON.stringify({code:"lookup_unconfigured"}))}
   return res.end(JSON.stringify({results:[{id:"fixture",name:"Provider Venue",addressLine1:"Fixture street",formatted:"Fixture street 3, 1000",latitude:50.8,longitude:4.3,streetAddress:"Fixture street 3",city:"Fixture City",countryCode:"BE"}]}))
  }
@@ -123,8 +127,37 @@ try{
    assert.equal(await value(billing,"postal_code"),"9000")
    assert.equal(await value(billing,"city"),"Fixture City")
    assert.deepEqual(writes.slice(-4),["Event search ","Venue search ","Profile search ","Billing search "].map(q=>[q+lang,lang]))
+   const retryLabel={nl:"Zoeken opnieuw proberen",fr:"Relancer la recherche",en:"Retry lookup",de:"Suche erneut versuchen"}[lang]
+   for(const [form,input,query] of [[event,address,"Event"],[profile,profileAddress,"Profile"],[billing,billingAddress,"Billing"]]){
+    const broken="Broken search "+query+" "+lang+" "+mobile
+    await input.fill(broken)
+    await form.locator("[data-address-lookup-failed]").waitFor({timeout:2000})
+    assert.equal(await form.getByRole("option").count(),0)
+    assert.equal(await input.inputValue(),broken)
+    const retry=form.getByRole("button",{name:retryLabel,exact:true})
+    if(mobile)await retry.tap();else{await retry.focus();await retry.press("Enter")}
+    await form.getByRole("option").waitFor({timeout:2000})
+    assert.equal(writes.filter(([q,l])=>q===broken&&l===lang).length,2)
+    assert.equal(await input.inputValue(),broken)
+    if(query==="Event")assert.equal(await value(event,"latitude"),"","bad or retried results are not selected")
+    if(query==="Billing")assert.equal(await value(billing,"postal_code"),"9000")
+   }
+   await page.clock.install()
+   const stuck="Stuck search "+lang+" "+mobile
+   await profileAddress.fill(stuck)
+   await page.clock.runFor(400)
+   await profile.getByText({nl:"Adressen zoeken…",fr:"Recherche d’adresses…",en:"Searching addresses…",de:"Adressen werden gesucht…"}[lang],{exact:true}).waitFor()
+   assert.equal(writes.filter(([q])=>q===stuck).length,1)
+   await page.clock.fastForward(10_100)
+   await profile.locator("[data-address-lookup-failed]").waitFor({timeout:2000})
+   assert.equal(await profileAddress.inputValue(),stuck)
+   const timedRetry=profile.getByRole("button",{name:retryLabel,exact:true})
+   if(mobile)await timedRetry.tap();else await timedRetry.click()
+   await page.clock.runFor(350)
+   await profile.getByRole("option").waitFor({timeout:2000})
+   assert.equal(writes.filter(([q])=>q===stuck).length,2)
    await page.close()
-   console.log("PASS location focus recovery and keyboard/pointer selection",lang,mobile?"mobile":"desktop")
+   console.log("PASS location focus recovery, malformed response retry and bounded lookup",lang,mobile?"mobile":"desktop")
   }
  }
  console.log("Eight localized device scenarios and existing German manual fallback, template persistence and no saved-address lookup passed.")
