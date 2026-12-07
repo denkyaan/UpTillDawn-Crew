@@ -110,6 +110,14 @@ export async function checkMixedRegisterXlsx({db,event,manager,ownMerch,legacyIt
   assert.equal(paper.getCell('B10').value,1)
   assert.equal(paper.getCell('A12').value,'Open kassacorrecties')
   assert.equal(paper.getCell('B12').value,1)
+  const [detail]=(await q(signature,[event])).rows[0].value.recentCorrections
+  const corrections=workbook.getWorksheet('Kassacorrecties')
+  assert.equal(corrections.getCell('B2').value,1)
+  assert.equal(corrections.getCell('D2').value,1)
+  assert.equal(corrections.getCell('B5').value,new Date(detail.requestedAt).toISOString())
+  assert.deepEqual(corrections.getRow(5).values.slice(3),['Merch',ownMerch,'Verkeerde producten',detail.receiptId])
+  assert.doesNotMatch(JSON.stringify(corrections.getSheetValues()),new RegExp(manager))
+  assert.doesNotMatch(JSON.stringify(corrections.getSheetValues()),new RegExp(detail.caseId))
   omitAmount=true
   const refused=await nativeSalesXlsx(client,new Request('https://uptilldawn-main.uptilldawn.workers.dev/api/uptilldawn/sales-export?event='+event),manager)
   assert.equal(refused.status,503)

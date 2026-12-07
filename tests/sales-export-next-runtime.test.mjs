@@ -122,6 +122,27 @@ test('Next XLSX includes same-time rows beyond the API cap, including a refund, 
   assert.equal(pending.getCell('B12').value,1)
   assert.equal(pending.getCell('B14').value,1)
   assert.equal(pending.getCell('D8').value,44.75)
+  assert.equal(pendingWorkbook.getWorksheet('Kassacorrecties').getCell('A2').value,'Details niet bevestigd.')
+  const correction={eventId:event,caseId:event,receiptId:'21111111-1111-4111-8111-111111111111',
+   workplaceId:'31111111-1111-4111-8111-111111111111',station:'merch',reason:'wrong_items',requestedAt:time}
+  own={...own,recentCorrections:[correction]}
+  const downloadCorrections=async()=>{
+   const response=await GET(request)
+   assert.equal(response.status,200)
+   const result=new ExcelJS.Workbook()
+   await result.xlsx.load(Buffer.from(await response.arrayBuffer()))
+   return result.getWorksheet('Kassacorrecties')
+  }
+  const details=await downloadCorrections()
+  assert.equal(details.getCell('B2').value,1)
+  assert.equal(details.getCell('D2').value,1)
+  assert.equal(details.getCell('A5').value,'2026-12-06 00:30:00')
+  assert.equal(details.getCell('B5').value,'2026-12-05T23:30:00.000Z')
+  assert.deepEqual(details.getRow(5).values.slice(3),['Merch',correction.workplaceId,'Verkeerde producten',correction.receiptId])
+  own={...own,recentCorrections:[{...correction,eventId:'other-event'}]}
+  const foreign=await downloadCorrections()
+  assert.equal(foreign.getCell('A2').value,'Details niet bevestigd.')
+  assert.doesNotMatch(JSON.stringify(foreign.getSheetValues()),new RegExp(correction.receiptId))
   for(const unavailable of [null,{...paperReport,report:{...paperReport.report,eventId:'other-event'}}]){
    own=unavailable
    const missing=await GET(request)

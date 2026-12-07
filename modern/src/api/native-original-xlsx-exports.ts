@@ -7,7 +7,7 @@ import {salesExportTime,salesLocalTimeColumn,salesUtcTimeColumn} from "../../../
 import {exportSellerNames} from "../../../lib/sales/export-seller-names.ts"
 import {readSalesExportPages} from "../../../lib/venue/sales-export-pages.ts"
 import {buildXlsx,type Cell,type Sheet} from "./worker-xlsx.ts"
-import {ownRegisterExportRows,ownRegisterExportTitle,ownRegisterExportWidths,ownRegisterMoneyColumns,ownRegisterSourceNote} from "../../../lib/sales/own-register-export.ts"
+import {ownRegisterExport,ownRegisterCorrectionsTitle,ownRegisterCorrectionsWidths,ownRegisterExportTitle,ownRegisterExportWidths,ownRegisterMoneyColumns,ownRegisterSourceNote} from "../../../lib/sales/own-register-export.ts"
 
 import {legacyCashExpectedUnknown,legacyCashOpeningUnknown,legacySalesCloseout} from "../../../lib/sales/legacy-sales-closeout.ts"
 
@@ -67,7 +67,7 @@ export async function nativeSalesXlsx(db:SupabaseClient,request:Request,userId:s
   const query=db.from(table).select(selection,{count:"exact"}).eq("event_id",eventId).order(order)
   return (order==="created_at"?query.order("id"):query).range(from,to) as unknown as PromiseLike<{data:Row[]|null,error:unknown,count:number|null}>
  },row=>row?.[order==="workplace_id"?"workplace_id":"id"])
- let event:Row,tx:Row[],workplaces:Row[],staff:Map<string,string>,own:Cell[][],closeout:NonNullable<ReturnType<typeof legacySalesCloseout>>
+ let event:Row,tx:Row[],workplaces:Row[],staff:Map<string,string>,own:Cell[][],corrections:Cell[][],closeout:NonNullable<ReturnType<typeof legacySalesCloseout>>
  try{
   const results=await Promise.all([
    db.from("events").select("id,name,start_at,end_at").eq("id",eventId).single(),
@@ -77,10 +77,11 @@ export async function nativeSalesXlsx(db:SupabaseClient,request:Request,userId:s
    db.rpc("upt_own_register_admin_report",{p_event:eventId})
   ])
   const [evt,transactions,cash,posts,ownResult]=results
-  const ownRows=ownResult.error===null?ownRegisterExportRows(ownResult.data,eventId):null
-  if(!ownRows||evt.error||!evt.data)throw Error("data_unavailable")
+  const ownReport=ownResult.error===null?ownRegisterExport(ownResult.data,eventId):null
+  if(!ownReport||evt.error||!evt.data)throw Error("data_unavailable")
   if(transactions.length+cash.length+posts.length>MAX_SOURCE_ROWS)throw Error("source_too_large")
-  own=ownRows.map((row,index)=>row.map((cell,column)=>
+  corrections=ownReport.corrections
+  own=ownReport.ledger.map((row,index)=>row.map((cell,column)=>
    index>=4&&index<=7&&typeof cell==="number"&&ownRegisterMoneyColumns.some(i=>i===column+1)?{value:cell,style:1}:cell))
   const calculated=legacySalesCloseout(transactions,cash,eventId)
   if(evt.data.id!==eventId||!calculated)throw Error("data_unavailable")
@@ -127,7 +128,8 @@ export async function nativeSalesXlsx(db:SupabaseClient,request:Request,userId:s
   {name:"Transacties",rows,widths:[25,28,24,28,14,14,10,14,14,16,24,36,29],
    boldRows:[1],freezeHeader:true,autoFilter:"A1:M1"},
   {name:"Samenvatting",rows:summary,widths:[28,28,28,20],boldRows:[11]},
-  {name:ownRegisterExportTitle,rows:own,widths:[...ownRegisterExportWidths],boldRows:[4]}
+  {name:ownRegisterExportTitle,rows:own,widths:[...ownRegisterExportWidths],boldRows:[4]},
+  {name:ownRegisterCorrectionsTitle,rows:corrections,widths:[...ownRegisterCorrectionsWidths],boldRows:corrections.length>=4?[4]:[]}
  ],"uptilldawn-sales-"+eventId+".xlsx")
 }
 

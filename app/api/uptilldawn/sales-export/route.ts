@@ -5,7 +5,7 @@ import {createClient} from '@/lib/supabase/crew-server'
 import {salesExportTime,salesLocalTimeColumn,salesUtcTimeColumn} from '@/lib/sales/recorded-time'
 import {exportSellerNames} from '@/lib/sales/export-seller-names'
 import {readSalesExportPages} from '@/lib/venue/sales-export-pages'
-import {ownRegisterExportRows,ownRegisterExportTitle,ownRegisterExportWidths,ownRegisterMoneyColumns,ownRegisterSourceNote} from '@/lib/sales/own-register-export'
+import {ownRegisterExport,ownRegisterCorrectionsTitle,ownRegisterCorrectionsWidths,ownRegisterExportTitle,ownRegisterExportWidths,ownRegisterMoneyColumns,ownRegisterSourceNote} from '@/lib/sales/own-register-export'
 
 import {legacyCashExpectedUnknown,legacyCashOpeningUnknown,legacySalesCloseout} from '@/lib/sales/legacy-sales-closeout'
 
@@ -46,8 +46,8 @@ export async function GET(request:Request){
     readSalesExportPages((from,to)=>s.from('workplaces').select('id,name',{count:'exact'}).eq('event_id',eventId.data).order('id').range(from,to),row=>row?.id),
     s.rpc('upt_own_register_admin_report',{p_event:eventId.data}),
   ]).catch(()=>null)
-  const ownRows=sales&&sales[4].error===null?ownRegisterExportRows(sales[4].data,eventId.data):null
-  if(!ownRows||!sales||sales[0].error||!sales[0].data){
+  const ownReport=sales&&sales[4].error===null?ownRegisterExport(sales[4].data,eventId.data):null
+  if(!ownReport||!sales||sales[0].error||!sales[0].data){
     return fail('Salesexport kon niet volledig worden geladen.',503)
   }
   const [,transactions,registers,workplaces]=sales
@@ -139,6 +139,7 @@ export async function GET(request:Request){
     for(let col=2;col<=4;col++)if(typeof row.getCell(col).value==='number')row.getCell(col).numFmt='€ #,##0.00'
   }
 
+  const ownRows=ownReport.ledger
   const own=wb.addWorksheet(ownRegisterExportTitle)
   own.addRows(ownRows)
   ownRegisterExportWidths.forEach((width,index)=>{own.getColumn(index+1).width=width})
@@ -146,6 +147,11 @@ export async function GET(request:Request){
   for(let row=5;row<=8&&row<=ownRows.length;row++){
     for(const column of ownRegisterMoneyColumns)own.getRow(row).getCell(column).numFmt='€ #,##0.00'
   }
+
+  const corrections=wb.addWorksheet(ownRegisterCorrectionsTitle)
+  corrections.addRows(ownReport.corrections)
+  ownRegisterCorrectionsWidths.forEach((width,index)=>{corrections.getColumn(index+1).width=width})
+  if(ownReport.corrections.length>=4)corrections.getRow(4).font={bold:true}
 
   const buffer=await wb.xlsx.writeBuffer()
   return new NextResponse(new Uint8Array(buffer),{
