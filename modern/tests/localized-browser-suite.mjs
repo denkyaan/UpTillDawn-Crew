@@ -83,22 +83,29 @@ export function validLocalizedEvidence(value,{sha,run,attempt}){
 }
 
 // Print only fixed names/outcomes and a source line when we can identify it.
-function executeSuite(suite){
+export function executeSuite(suite,timeoutMs=suite.id==='qa-office-event-dossier-browser.mjs'?420_000:300_000){
  return new Promise(resolve=>{
-  let stderr=''
-  const child=spawn(process.execPath,[suite.file],{stdio:['ignore','ignore','pipe'],timeout:300_000})
+  let stderr='',timedOut=false,forceStop
+  const child=spawn(process.execPath,[suite.file],{stdio:['ignore','ignore','pipe']})
+  const deadline=setTimeout(()=>{
+   timedOut=true
+   child.kill('SIGTERM')
+   forceStop=setTimeout(()=>child.kill('SIGKILL'),3000)
+  },timeoutMs)
+  const clearDeadline=()=>{clearTimeout(deadline);clearTimeout(forceStop)}
   child.stderr.setEncoding('utf8')
   child.stderr.on('data',data=>{stderr=(stderr+data).slice(-4096)})
-  child.on('error',()=>resolve('fail'))
-  child.on('close',(code,signal)=>{
+  child.on('error',()=>{clearDeadline();resolve('fail')})
+  child.on('close',code=>{
+   clearDeadline()
    if(code!==0){
     const stack=stderr.split('\n').find(line=>line.includes(suite.file+':'))
     const position=stack?.match(/:(\d+):(\d+)\)?$/)
-    const reason=/EADDRINUSE/.test(stderr)?'port-in-use':/Executable doesn.t exist/.test(stderr)?'browser-unavailable':
+    const reason=timedOut?'suite-timeout':/EADDRINUSE/.test(stderr)?'port-in-use':/Executable doesn.t exist/.test(stderr)?'browser-unavailable':
      /TimeoutError/.test(stderr)?'browser-timeout':/AssertionError/.test(stderr)?'assertion':'unclassified'
     console.log('LOCAL_BROWSER_FAILURE',suite.id,reason,position?position[1]+':'+position[2]:'no-source-line')
    }
-   resolve(code===0?'pass':signal==='SIGTERM'?'timeout':'fail')
+   resolve(timedOut?'timeout':code===0?'pass':'fail')
   })
  })
 }

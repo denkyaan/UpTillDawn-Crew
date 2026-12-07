@@ -1,6 +1,9 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {collectChecks,localizedBrowserSuites,validLocalizedEvidence} from '../modern/tests/localized-browser-suite.mjs'
+import {mkdtemp,rm,writeFile} from 'node:fs/promises'
+import {join} from 'node:path'
+import {tmpdir} from 'node:os'
+import {collectChecks,executeSuite,localizedBrowserSuites,validLocalizedEvidence} from '../modern/tests/localized-browser-suite.mjs'
 
 test('parallel fixture lanes never overlap a shared local port and do not skip after a failure',async()=>{
  const entries=[{id:'one',portGroup:'55000'},{id:'same',portGroup:'55000'},{id:'independent',portGroup:null},{id:'timeout',portGroup:null}]
@@ -30,4 +33,15 @@ test('localized results require the exact fixtures, commit, run, attempt and suc
  for(const rejected of [{...record,compiledSha:'b'.repeat(40)},{...record,runAttempt:'1'},{...record,scope:'other'},{...record,suites:record.suites.slice(1)},
   {...record,suites:[record.suites[1],...record.suites.slice(1)]},{...record,suites:[{...record.suites[0],status:'fail'},...record.suites.slice(1)]}])
   assert.equal(validLocalizedEvidence(rejected,binding),false)
+})
+
+test('an actually hung child cannot block the browser test queue',async()=>{
+ const folder=await mkdtemp(join(tmpdir(),'upt-local-browser-timeout-'))
+ try{
+  const file=join(folder,'fixture.mjs')
+  await writeFile(file,'setTimeout(()=>{},30000)')
+  const result=await collectChecks([{id:'wait',file,portGroup:null},{id:'next',portGroup:null}],1,
+   suite=>suite.id==='wait'?executeSuite(suite,85):'pass')
+  assert.deepEqual(result.map(({id,status})=>[id,status]),[['next','pass'],['wait','timeout']])
+ }finally{await rm(folder,{recursive:true,force:true})}
 })
