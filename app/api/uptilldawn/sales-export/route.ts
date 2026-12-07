@@ -2,6 +2,7 @@ import {NextResponse} from 'next/server'
 import ExcelJS from 'exceljs'
 import {z} from 'zod'
 import {createClient} from '@/lib/supabase/crew-server'
+import {exportSellerNames} from '@/lib/sales/export-seller-names'
 import {readSalesExportPages} from '@/lib/venue/sales-export-pages'
 import {ownRegisterExportRows,ownRegisterExportTitle,ownRegisterExportWidths,ownRegisterMoneyColumns,ownRegisterSourceNote} from '@/lib/sales/own-register-export'
 
@@ -42,11 +43,10 @@ export async function GET(request:Request){
     readSalesExportPages((from,to)=>s.from('sales_transactions').select('*',{count:'exact'}).eq('event_id',eventId.data).order('created_at').order('id').range(from,to),row=>row?.id),
     readSalesExportPages((from,to)=>s.from('sales_registers').select('*',{count:'exact'}).eq('event_id',eventId.data).order('workplace_id').range(from,to),row=>row?.workplace_id),
     readSalesExportPages((from,to)=>s.from('workplaces').select('id,name',{count:'exact'}).eq('event_id',eventId.data).order('id').range(from,to),row=>row?.id),
-    s.rpc('upt_admin_personnel_details_v2'),
     s.rpc('upt_own_register_admin_report',{p_event:eventId.data}),
   ]).catch(()=>null)
-  const ownRows=sales&&sales[5].error===null?ownRegisterExportRows(sales[5].data,eventId.data):null
-  if(!ownRows||!sales||sales[0].error||!sales[0].data||sales[4].error||!Array.isArray(sales[4].data)){
+  const ownRows=sales&&sales[4].error===null?ownRegisterExportRows(sales[4].data,eventId.data):null
+  if(!ownRows||!sales||sales[0].error||!sales[0].data){
     return fail('Salesexport kon niet volledig worden geladen.',503)
   }
   const [,transactions,registers,workplaces]=sales
@@ -55,9 +55,9 @@ export async function GET(request:Request){
   if(event.id!==eventId.data||!closeout){
     return fail('Salesexport kon niet volledig worden geladen.',503)
   }
-  const people=sales[4].data
+  const personName=await exportSellerNames(transactions,ids=>s.rpc('upt_admin_personnel_details_v2').select('id,full_name').in('id',ids)).catch(()=>null)
+  if(!personName)return fail('Salesexport kon niet volledig worden geladen.',503)
   const workplaceName=new Map(workplaces.map(row=>[row.id,row.name]))
-  const personName=new Map(people.map(row=>[row.id,row.full_name||row.email||'Personeelslid']))
   const sign=(tx:{transaction_type:string})=>tx.transaction_type==='refund'?-1:1
 
   const wb=new ExcelJS.Workbook()

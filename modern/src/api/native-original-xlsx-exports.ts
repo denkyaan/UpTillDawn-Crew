@@ -3,6 +3,7 @@
 // calculation and audit are preserved. All reads remain user/RLS scoped.
 import type {SupabaseClient} from "@supabase/supabase-js"
 import {allocateTime,type TimeSession,type TimeBreak,type Transition} from "../../../lib/crew-time.ts"
+import {exportSellerNames} from "../../../lib/sales/export-seller-names.ts"
 import {readSalesExportPages} from "../../../lib/venue/sales-export-pages.ts"
 import {buildXlsx,type Cell,type Sheet} from "./worker-xlsx.ts"
 import {ownRegisterExportRows,ownRegisterExportTitle,ownRegisterExportWidths,ownRegisterMoneyColumns,ownRegisterSourceNote} from "../../../lib/sales/own-register-export.ts"
@@ -65,28 +66,27 @@ export async function nativeSalesXlsx(db:SupabaseClient,request:Request,userId:s
   const query=db.from(table).select(selection,{count:"exact"}).eq("event_id",eventId).order(order)
   return (order==="created_at"?query.order("id"):query).range(from,to) as unknown as PromiseLike<{data:Row[]|null,error:unknown,count:number|null}>
  },row=>row?.[order==="workplace_id"?"workplace_id":"id"])
- let event:Row,tx:Row[],workplaces:Row[],people:Row[],own:Cell[][],closeout:NonNullable<ReturnType<typeof legacySalesCloseout>>
+ let event:Row,tx:Row[],workplaces:Row[],staff:Map<string,string>,own:Cell[][],closeout:NonNullable<ReturnType<typeof legacySalesCloseout>>
  try{
   const results=await Promise.all([
    db.from("events").select("id,name,start_at,end_at").eq("id",eventId).single(),
    salePages("sales_transactions","*","created_at"),
    salePages("sales_registers","*","workplace_id"),
    salePages("workplaces","id,name","id"),
-   db.rpc("upt_admin_personnel_details_v2"),
    db.rpc("upt_own_register_admin_report",{p_event:eventId})
   ])
-  const [evt,transactions,cash,posts,personResult,ownResult]=results
+  const [evt,transactions,cash,posts,ownResult]=results
   const ownRows=ownResult.error===null?ownRegisterExportRows(ownResult.data,eventId):null
-  if(!ownRows||evt.error||!evt.data||personResult.error||!Array.isArray(personResult.data))throw Error("data_unavailable")
-  if(personResult.data.length>MAX_TABLE_ROWS||transactions.length+cash.length+posts.length>MAX_SOURCE_ROWS)throw Error("source_too_large")
+  if(!ownRows||evt.error||!evt.data)throw Error("data_unavailable")
+  if(transactions.length+cash.length+posts.length>MAX_SOURCE_ROWS)throw Error("source_too_large")
   own=ownRows.map((row,index)=>row.map((cell,column)=>
    index>=4&&index<=7&&typeof cell==="number"&&ownRegisterMoneyColumns.some(i=>i===column+1)?{value:cell,style:1}:cell))
   const calculated=legacySalesCloseout(transactions,cash,eventId)
   if(evt.data.id!==eventId||!calculated)throw Error("data_unavailable")
-  closeout=calculated;event=evt.data as Row;tx=transactions;workplaces=posts;people=personResult.data as Row[]
+  staff=await exportSellerNames(transactions,ids=>db.rpc("upt_admin_personnel_details_v2").select("id,full_name").in("id",ids))
+  closeout=calculated;event=evt.data as Row;tx=transactions;workplaces=posts
  }catch{return fail("Salesexport kon niet volledig worden geladen.",503)}
  const names=new Map(workplaces.map(row=>[str(row.id),str(row.name)]))
- const staff=new Map(people.map(row=>[str(row.id),str(row.full_name||row.email||"Personeelslid")]))
  const sign=(row:Row)=>row.transaction_type==="refund"?-1:1
  const {net,tills}=closeout
  const headers=["Datum/tijd","Evenement","Werkplek/kassa","Item","Categorie","Type","Aantal",

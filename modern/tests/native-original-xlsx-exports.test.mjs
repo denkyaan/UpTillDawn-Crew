@@ -33,14 +33,19 @@ function fakeDb(overrides={}){
  const result=(table)=>tables[table]??[]
  return {
   calls,
-  rpc:async(name,args)=>{calls.push(name);if(name==="upt_audit_export"&&overrides.auditError)return {error:{code:"42501"}}
+  rpc:(name,args)=>{calls.push(name);
+   if(name==="upt_admin_personnel_details_v2")return {select(columns){
+    assert.equal(columns,"id,full_name");return {in(column,ids){
+     assert.equal(column,"id");assert.deepEqual(ids,[eventId]);return Promise.resolve({data:[{id:eventId,full_name:"Team"}],error:null})
+    }}
+   }}
+   return (async()=>{if(name==="upt_audit_export"&&overrides.auditError)return {error:{code:"42501"}}
    if(name==="upt_own_register_admin_report"){
     assert.deepEqual(args,{p_event:eventId})
     return overrides.registerRpc??{data:{status:"not_active"},error:null}
    }
-   if(name==="upt_admin_personnel_details_v2")return {data:[{id:eventId,full_name:"Team"}],error:null}
    if(name==="upt_is_approved"||name==="upt_is_admin")return {data:!overrides.denied,error:null}
-   return {data:null,error:null}},
+   return {data:null,error:null}})()},
   from:(table)=>{calls.push("from:"+table)
    const ordered=[]
    const query={eq:()=>query,order:(column)=>{ordered.push(column);return query},range:async(from,to)=>table==="sales_registers"&&ordered.join()!=="workplace_id"?{data:null,error:{code:"42703"},count:null}:overrides.page?.(table,from,to,result(table))??({data:result(table).slice(from,to+1),count:result(table).length,error:null}),

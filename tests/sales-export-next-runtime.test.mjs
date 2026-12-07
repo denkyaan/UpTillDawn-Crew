@@ -30,16 +30,25 @@ test('Next XLSX includes same-time rows beyond the API cap, including a refund, 
  new Function('module','exports','require',outputFiles[0].text)(mod,mod.exports,createRequire(import.meta.url))
  const {GET}=mod.exports
  const calls=[]
- let outage=false,approved=true,own=paperReport,patch=null,openingCash=500
+ let personnelCalls=0,outage=false,approved=true,own=paperReport,patch=null,openingCash=500
  globalThis.__salesExportDb={
   auth:{getUser:async()=>({data:{user:{id:event}}})},
-  rpc:async(name,args)=>{
+  rpc(name,args){
+   if(name==='upt_admin_personnel_details_v2'){
+    personnelCalls++
+    return {select(columns){
+     assert.equal(columns,'id,full_name');return {async in(column,ids){
+      assert.equal(column,'id');assert.deepEqual(ids,[event]);return {data:[{id:event,full_name:'Verkoper A'}],error:null}
+     }}
+    }}
+   }
+   return (async()=>{
    if(name==='upt_own_register_admin_report'){
     assert.deepEqual(args,{p_event:event})
     return own===null?{data:null,error:{code:'timeout'}}:{data:own,error:null}
    }
-   return {error:null,data:name==='upt_admin_personnel_details_v2'?[]:approved}
-  },
+   return {error:null,data:approved}
+  })()},
   from(table){
    calls.push(table)
    const values=table==='sales_transactions'?rows:table==='events'?[{id:event,name:'Event',start_at:time,end_at:time}]:table==='sales_registers'&&openingCash!==null?[{event_id:event,workplace_id:'post',opening_cash_cents:openingCash}]:[]
@@ -62,6 +71,7 @@ test('Next XLSX includes same-time rows beyond the API cap, including a refund, 
  try{
   const result=await GET(request)
   assert.equal(result.status,200)
+  assert.equal(personnelCalls,0,'an event without sellers must not read the personnel details')
   const workbook=new ExcelJS.Workbook()
   await workbook.xlsx.load(Buffer.from(await result.arrayBuffer()))
   assert.equal(workbook.getWorksheet('Transacties').rowCount,1002)
@@ -80,6 +90,14 @@ test('Next XLSX includes same-time rows beyond the API cap, including a refund, 
    assert.equal(closeout.getCell('D12').value,expected)
   }
   openingCash=500
+  patch={seller_id:event}
+  const scopedResponse=await GET(request)
+  assert.equal(scopedResponse.status,200)
+  const scopedWorkbook=new ExcelJS.Workbook()
+  await scopedWorkbook.xlsx.load(Buffer.from(await scopedResponse.arrayBuffer()))
+  assert.equal(scopedWorkbook.getWorksheet('Transacties').getCell('K1002').value,'Verkoper A')
+  assert.equal(personnelCalls,1)
+  patch=null
   const paper=workbook.getWorksheet('Eigen kassa')
   assert.ok(paper,'a valid mixed export cannot leave out the separate signed register ledger')
   assert.equal(paper.getCell('C8').value,44.73)

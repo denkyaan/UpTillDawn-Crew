@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import {readFileSync} from 'node:fs'
 import ExcelJS from 'exceljs'
 import {nativeSalesXlsx} from '../modern/src/api/native-original-xlsx-exports.ts'
 
@@ -14,6 +15,19 @@ export async function checkMixedRegisterXlsx({db,event,manager,ownMerch,legacyIt
  await localActor(manager)
  await db.exec('begin')
  try{
+  // Install only the existing signed directory function in this reduced, disposable schema.
+  const source=readFileSync(new URL('../supabase/migrations/20261110110000_separate_owner_from_leadership_and_directories.sql',import.meta.url),'utf8')
+  const directory=source.match(/CREATE OR REPLACE FUNCTION public\.upt_admin_personnel_details_v2\(\)[\s\S]+?\$function\$;/)?.[0]
+  assert.ok(directory)
+  await db.exec(`create table auth.users(id uuid primary key,email text);
+   alter table public.profiles add full_name text, add home_address text, add phone_number text, add date_of_birth date,
+     add national_register_number text, add iban text, add profile_photo_url text, add updated_at timestamptz,
+     add blocked_at timestamptz, add blocked_reason text;
+   create function public.upt_is_admin(uid uuid) returns boolean language sql stable as $f$
+     select uid=auth.uid() and public.upt_is_admin()$f$;`)
+  await db.exec(directory)
+  await q('update public.profiles set full_name=$1,iban=$2,home_address=$3 where id=$4',
+   ['Verkoper in deze proef','PRIVATE-IBAN','PRIVATE-ADDRESS',manager])
   // The historical branch already exists in the real schemas; the limited
   // standalone fixture needs only the export-facing columns and arithmetic.
   await db.exec(`create temp table fixture_legacy_sales(id uuid,event_id uuid,workplace_id uuid,inventory_item_id uuid,
@@ -34,15 +48,21 @@ export async function checkMixedRegisterXlsx({db,event,manager,ownMerch,legacyIt
   assert.deepEqual(counts,[2,4,4,1])
   let omitAmount=false
   const client={
-   rpc:async(name,args)=>{
+   rpc(name,args){
+    if(name==='upt_admin_personnel_details_v2')return {select(columns){
+     assert.equal(columns,'id,full_name');return {async in(column,ids){
+      assert.equal(column,'id');assert.deepEqual(ids,[manager])
+      return {data:(await q('select id,full_name from public.upt_admin_personnel_details_v2() where id=$1',[manager])).rows,error:null}
+     }}
+    }}
+    return (async()=>{
     const read=async(sql,params)=>({data:(await q(sql,params)).rows[0]?.value,error:null})
     if(name==='upt_is_approved')return read('select public.upt_is_approved() value')
     if(name==='upt_is_admin')return read('select public.upt_is_admin() value')
-    if(name==='upt_admin_personnel_details_v2')return {data:[],error:null}
     assert.equal(name,'upt_own_register_admin_report')
     assert.deepEqual(args,{p_event:event})
     return read(signature,[event])
-   },
+   })()},
    from(table){
     let target
     const columns=[]
@@ -71,7 +91,11 @@ export async function checkMixedRegisterXlsx({db,event,manager,ownMerch,legacyIt
   const response=await nativeSalesXlsx(client,new Request('https://uptilldawn-main.uptilldawn.workers.dev/api/uptilldawn/sales-export?event='+event),manager)
   assert.equal(response.status,200)
   await workbook.xlsx.load(Buffer.from(await response.arrayBuffer()))
-  assert.equal(workbook.getWorksheet('Transacties').rowCount,3)
+  const tx=workbook.getWorksheet('Transacties')
+  assert.equal(tx.rowCount,3)
+  assert.equal(tx.getCell('K2').value,'Verkoper in deze proef')
+  assert.equal(tx.getCell('K3').value,'Verkoper in deze proef')
+  assert.doesNotMatch(JSON.stringify(tx.getSheetValues()),/PRIVATE-(?:IBAN|ADDRESS)/)
   assert.equal(workbook.getWorksheet('Samenvatting').getCell('B5').value,14)
   const reconciliation=workbook.getWorksheet('Samenvatting')
   assert.equal(reconciliation.getCell('C12').value,14)
