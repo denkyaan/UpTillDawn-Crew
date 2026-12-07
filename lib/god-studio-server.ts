@@ -30,7 +30,7 @@ export async function repositoryCredential(context: Awaited<ReturnType<typeof au
   return data
 }
 
-export async function github<T>(path: string, credential?: string, method = 'GET', body?: unknown): Promise<T> {
+export async function github<T>(path: string, credential?: string, method = 'GET', body?: unknown, signal=AbortSignal.timeout(25_000)): Promise<T> {
   if (!validGodGitHubPath(path)) throw new StudioError('Ongeldig repositorypad.')
   const response = await godGitHubRequest(credential, () => fetch(`https://api.github.com/repos/${STUDIO_REPOSITORY}${path}`, {
     method,
@@ -44,7 +44,7 @@ export async function github<T>(path: string, credential?: string, method = 'GET
     ...(body === undefined ? {} : {body: JSON.stringify(body)}),
     cache: 'no-store',
     redirect: 'manual',
-    signal: AbortSignal.timeout(25_000),
+    signal,
   }))
   if (response.status === 204) return undefined as T
   return await godBoundedJson(response) as T

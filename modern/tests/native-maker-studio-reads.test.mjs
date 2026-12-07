@@ -263,6 +263,13 @@ test("signed Maker reads share one scoped installation; unsupported actions do n
     repositories:[{id:1380916685,full_name:"denkyaan/UpTillDawn-Crew"}]})
   }
   assert.ok(url.startsWith(root))
+  if(url===root){
+   assert.equal(options.method,undefined)
+   const key=options.headers.Authorization
+   if(key==="Bearer expired-personal-fixture-key")return Response.json({message:"Bad credentials"},{status:401})
+   assert.equal(key,"Bearer confirmed-personal-fixture-key")
+   return Response.json({full_name:"denkyaan/UpTillDawn-Crew",permissions:{push:true}})
+  }
   assert.equal(options.headers.Authorization,"Bearer "+temporary)
   assert.equal(options.method,undefined)
   reads++
@@ -333,6 +340,22 @@ test("signed Maker reads share one scoped installation; unsupported actions do n
   assert.equal((await call(invalid,path+"?action=history",cookie,wrongEnvironment)).status,503)
   assert.ok(invalid.calls.every(([name])=>name!=="upt_god_repository_secret"))
   assert.equal(reads,12)
+  assert.equal(mints,1)
+  for(const [actor,write] of [
+   [fixture({repoSecret:"expired-personal-fixture-key"}),"denied"],
+   [fixture({repoSecret:"confirmed-personal-fixture-key"}),"verified"],
+   [fixture({repoError:{code:"timeout"}}),"unavailable"],
+  ]){
+   const response=await call(actor,path,cookie,env)
+   assert.equal(response.status,200)
+   const tree=await response.json()
+   assert.equal(tree.head,sha)
+   assert.equal(tree.managedReadConnected,true)
+   assert.equal(tree.personalWriteStatus,write)
+   assert.equal(tree.connected,write==="verified")
+   assert.doesNotMatch(JSON.stringify(tree),/personal-fixture-key|synthetic-github-installation-token/)
+  }
+  assert.equal(reads,18)
   assert.equal(mints,1)
  }finally{globalThis.fetch=original}
 })

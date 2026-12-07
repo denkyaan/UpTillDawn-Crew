@@ -37,17 +37,6 @@ async function managedToken(env:ManagedGodGitHubBindings,database:string|undefin
  return service.token()
 }
 
-/** Ordinary reads prefer an explicitly linked key for compatibility; the installed
- * read connection is used when there is no linked key. No managed credential is
- * returned from a write resolver or serialized in an HTTP response. */
-export async function godRepositoryReadCredential(
- linked:string|undefined,env:ManagedGodGitHubBindings,database:string|undefined,
-){
- if(linked)return {credential:linked,managed:false}
- const credential=await managedToken(env,database)
- return {credential,managed:Boolean(credential)}
-}
-
 /** Release and dashboard evidence use the scoped installation first. When one is
  * configured, an old key or unavailable personal-secret store is irrelevant.
  * A failed installation must not downgrade to a personal or anonymous read. */
@@ -60,6 +49,34 @@ export async function godEvidenceReadCredential(
   return {credential,managed:true}
  }
  return {credential:await readLegacy(),managed:false}
+}
+
+export type GodPersonalWriteStatus='none'|'verified'|'denied'|'unavailable'
+
+/** Independently verify the existing optional write key by a bounded read of
+ * repository metadata. This is not authorization for a mutation. */
+export async function godPersonalWriteStatus(
+ read:()=>PromiseLike<{data:unknown;error:unknown}>,probe:(key:string,signal:AbortSignal)=>Promise<unknown>,
+):Promise<GodPersonalWriteStatus>{
+ const controller=new AbortController()
+ let timer:ReturnType<typeof setTimeout>|undefined
+ try{
+  return await Promise.race([
+   new Promise<GodPersonalWriteStatus>(resolve=>{timer=setTimeout(()=>{resolve('unavailable');controller.abort()},4000)}),
+   (async():Promise<GodPersonalWriteStatus>=>{
+    try{
+     const {data,error}=await read()
+     if(error||controller.signal.aborted)return 'unavailable'
+     if(typeof data!=='string'||!data)return 'none'
+     const value=await probe(data,controller.signal) as {full_name?:unknown;permissions?:{push?:unknown}}|null
+     if(value?.full_name!=='denkyaan/UpTillDawn-Crew')return 'unavailable'
+     return value.permissions?.push===true?'verified':value.permissions?.push===false?'denied':'unavailable'
+    }catch(error){
+     return error instanceof GodGitHubError&&!error.rateLimited&&[401,403,404].includes(error.providerStatus)?'denied':'unavailable'
+    }
+   })(),
+  ])
+ }finally{if(timer!==undefined)clearTimeout(timer)}
 }
 
 /** Draft proposals and their source context only read. Prefer the fixed

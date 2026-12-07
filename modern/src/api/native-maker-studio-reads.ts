@@ -1,5 +1,5 @@
 import {godSqlDiagnosticRequest,godSqlDiagnosticResult} from '../../../lib/god-managed-sql.ts'
-import {godEvidenceReadCredential,godProposalReadCredential,godRepositoryReadCredential,managedGodGitHubStatus,type ManagedGodGitHubBindings} from '../../../lib/god-managed-github-read.ts'
+import {godEvidenceReadCredential,godPersonalWriteStatus,godProposalReadCredential,managedGodGitHubStatus,type ManagedGodGitHubBindings} from '../../../lib/god-managed-github-read.ts'
 import {ManagedGodGitHubError} from '../../../lib/god-github-installation.ts'
 // Original read-only Maker Studio endpoints without an expensive Next/SSR hop.
 // Never expose private GitHub or Supabase Management credentials to the browser.
@@ -74,7 +74,7 @@ export async function makerBoundedJson(response:Response,limit=6_000_000):Promis
  try{return JSON.parse(new TextDecoder("utf-8",{fatal:true}).decode(bytes))}
  catch{throw new StudioError("GitHub gaf geen bruikbaar antwoord.",502)}
 }
-export async function makerGithubRead(path:string,credential?:string){
+export async function makerGithubRead(path:string,credential?:string,signal=AbortSignal.timeout(20_000)){
  // The endpoint is a literal repository allowlist, never a user-supplied URL.
  if(!validGodGitHubPath(path))
   throw new StudioError("Ongeldig repositorypad.")
@@ -85,7 +85,7 @@ export async function makerGithubRead(path:string,credential?:string){
    "User-Agent":"UpTillDawn-GodMode",
    ...(credential?{Authorization:"Bearer "+credential}:{})
   },
-  cache:"no-store",redirect:"manual",signal:AbortSignal.timeout(20_000)
+  cache:"no-store",redirect:"manual",signal
  }))
  return godBoundedJson(response)
 }
@@ -122,14 +122,12 @@ async function sourceRead(db:Db,token:string,request:Request,env:Env){
   return reply({credentialStored:typeof data==="string"&&Boolean(data),managedReadStatus:managedGodGitHubStatus(env,env.SUPABASE_URL)})
  }
  const sourceReader=async()=>{
-  const credential=action==="tree"&&!proposalRead?await personalKey():undefined
   const resolved=proposalRead?await godProposalReadCredential(async()=>{
    const ownerKey=await personalKey()
    if(!ownerKey)throw new StudioError("Koppel eerst GitHub in God Mode.",428)
    return ownerKey
-  },env,env.SUPABASE_URL):action==="tree"?await godRepositoryReadCredential(credential,env,env.SUPABASE_URL):
-   await godEvidenceReadCredential(personalKey,env,env.SUPABASE_URL)
-  return {github:makerPublicRepositoryReader(resolved.credential,!proposalRead&&!resolved.managed),managed:resolved.managed,credential}
+  },env,env.SUPABASE_URL):await godEvidenceReadCredential(personalKey,env,env.SUPABASE_URL)
+  return {github:makerPublicRepositoryReader(resolved.credential,!proposalRead&&!resolved.managed),...resolved}
  }
  if(action==="tree"){
   let pinned:string|null=null
@@ -137,11 +135,16 @@ async function sourceRead(db:Db,token:string,request:Request,env:Env){
    try{pinned=shaValue(params.get("ref"))}catch{return reply({error:"Ongeldige bronversie."},400)}
   }
   const {github,managed,credential}=await sourceReader()
+  const writeCheck=managed&&!proposalRead?godPersonalWriteStatus(readPersonal,(key,signal)=>makerGithubRead("",key,signal)):null
   const head=pinned??shaValue((await github.read("/git/ref/heads/main") as {object?:{sha?:string}}).object?.sha)
   const tree=await github.read("/git/trees/"+head+"?recursive=1") as Tree
   if(!tree||!Array.isArray(tree.tree))throw new StudioError("De repository kon niet worden geladen.",503)
   if(tree.truncated)throw new StudioError("De repository is te groot om volledig te laden.",413)
-  return reply({head,connected:Boolean(credential)&&!github.degraded,credentialStored:Boolean(credential),managedReadConnected:managed&&!github.degraded,repository:STUDIO_REPOSITORY,
+  const write=await writeCheck
+  const legacyKey=!managed&&!proposalRead&&Boolean(credential)
+  return reply({head,connected:write?write==="verified":legacyKey&&!github.degraded,
+   credentialStored:write?write==="verified"||write==="denied":legacyKey,
+   ...(write?{personalWriteStatus:write}:{}),managedReadConnected:managed&&!github.degraded,repository:STUDIO_REPOSITORY,
    files:tree.tree.filter(item=>item?.type==="blob"&&editablePath(item.path))})
  }
  if(action==="file"){

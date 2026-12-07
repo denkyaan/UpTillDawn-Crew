@@ -78,6 +78,37 @@ test('Next Maker source and SQL metadata use local read-only access without exte
   assert.ok(!JSON.stringify(read).includes('synthetic-managed-next-token'))
   assert.deepEqual(requests.map(x=>x[1]),['POST','GET','GET'])
   requests=[]
+  const previousRead=globalThis.__makerRpc,previousFetch=globalThis.fetch
+  let personalMode='expired'
+  globalThis.__makerRpc=async (name,args)=>{
+   if(name!=='upt_god_repository_secret')return previousRead(name,args)
+   if(personalMode==='unavailable')return {data:null,error:{code:'timeout'}}
+   return {data:'personal-'+personalMode+'-fixture-key',error:null}
+  }
+  globalThis.fetch=async (url,options)=>{
+   if(url==='https://api.github.com/repos/denkyaan/UpTillDawn-Crew'){
+    assert.equal(options.method,'GET')
+    if(personalMode==='expired')return Response.json({message:'Bad credentials'},{status:401})
+    assert.equal(options.headers.Authorization,'Bearer personal-verified-fixture-key')
+    return Response.json({full_name:'denkyaan/UpTillDawn-Crew',permissions:{push:true}})
+   }
+   return previousFetch(url,options)
+  }
+  for(const [mode,write] of [['expired','denied'],['verified','verified'],['unavailable','unavailable']]){
+   personalMode=mode
+   const response=await GET(request())
+   assert.equal(response.status,200)
+   const tree=await response.json()
+   assert.equal(tree.head,sha)
+   assert.equal(tree.managedReadConnected,true)
+   assert.equal(tree.personalWriteStatus,write)
+   assert.equal(tree.connected,write==='verified')
+   assert.doesNotMatch(JSON.stringify(tree),/personal-.*-fixture-key|synthetic-managed-next-token/)
+  }
+  assert.equal(requests.length,6)
+  requests=[]
+  globalThis.__makerRpc=previousRead
+  globalThis.fetch=previousFetch
   const overviewRpc=globalThis.__makerRpc
   let personalRead=0
   globalThis.__makerRpc=async (name,args)=>{

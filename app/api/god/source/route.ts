@@ -1,4 +1,4 @@
-import {godEvidenceReadCredential,godProposalReadCredential,godRepositoryReadCredential,managedGodGitHubStatus} from '@/lib/god-managed-github-read'
+import {godEvidenceReadCredential,godPersonalWriteStatus,godProposalReadCredential,managedGodGitHubStatus} from '@/lib/god-managed-github-read'
 import { z } from 'zod'
 import { Buffer } from 'node:buffer'
 import { authorizeStudio, github, repositoryCredential, StudioError, studioBody, studioFailure, studioManagedGitHubEnv, studioPublicRepositoryReader, studioResponse } from '@/lib/god-studio-server'
@@ -32,21 +32,23 @@ export async function GET(request: Request) {
       return studioResponse({credentialStored:typeof data==='string'&&Boolean(data),managedReadStatus:managedGodGitHubStatus(env,database)})
     }
     const sourceReader=async()=>{
-      // The ordinary tree also carries the existing editor write-connection
-      // state. Pure reads never rely on that personal credential when managed.
-      const key=action==='tree'&&!proposalRead?await personalKey():undefined
       const resolved=proposalRead?await godProposalReadCredential(()=>repositoryCredential(context),env,database):
-        action==='tree'?await godRepositoryReadCredential(key,env,database):
         await godEvidenceReadCredential(personalKey,env,database)
-      return {reader:studioPublicRepositoryReader(resolved.credential,!proposalRead&&!resolved.managed),managed:resolved.managed,key}
+      return {reader:studioPublicRepositoryReader(resolved.credential,!proposalRead&&!resolved.managed),...resolved}
     }
     if (action === 'tree') {
       const pinned=proposalRead&&params.has('ref')?shaSchema.parse(params.get('ref')):null
-      const {reader,managed,key}=await sourceReader()
+      const {reader,managed,credential}=await sourceReader()
+      const writeCheck=managed&&!proposalRead?godPersonalWriteStatus(readPersonal,(key,signal)=>github('',key,'GET',undefined,signal)):null
       const head=pinned??shaSchema.parse((await reader.read<{object?:{sha?:string}}>('/git/ref/heads/main')).object?.sha)
       const tree = await reader.read<GitTree>(`/git/trees/${head}?recursive=1`)
       if (tree.truncated) throw new StudioError('De repository is te groot om volledig te laden.', 413)
-      return studioResponse({head, connected: Boolean(key) && !reader.degraded, credentialStored: Boolean(key), managedReadConnected: managed && !reader.degraded, repository: STUDIO_REPOSITORY, files: tree.tree.filter(item => item.type === 'blob' && editablePath(item.path))})
+      const write=await writeCheck
+      const legacyKey=!managed&&!proposalRead&&Boolean(credential)
+      return studioResponse({head,connected:write?write==='verified':legacyKey&&!reader.degraded,
+        credentialStored:write?write==='verified'||write==='denied':legacyKey,
+        ...(write?{personalWriteStatus:write}:{}),managedReadConnected:managed&&!reader.degraded,
+        repository:STUDIO_REPOSITORY,files:tree.tree.filter(item=>item.type==='blob'&&editablePath(item.path))})
     }
     if (action === 'file') {
       const path = sourcePath.parse(params.get('path'))

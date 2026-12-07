@@ -41,7 +41,11 @@ const server=createServer(async(req,res)=>{
     return json({head:'a'.repeat(40),files:[{path:'app/layout.tsx',size:28}],connected:false,credentialStored:false,managedReadConnected:true})
    }
    sourceReads++
-   if(managedMode==='on')return json({head:'a'.repeat(40),files:[],connected:false,credentialStored:false,managedReadConnected:true})
+   if(managedMode==='on'||managedMode.startsWith('write:')){
+    const write=managedMode==='on'?'none':managedMode.slice(6)
+    return json({head:'a'.repeat(40),files:[],connected:write==='verified',
+     credentialStored:write==='verified'||write==='denied',managedReadConnected:true,personalWriteStatus:write})
+   }
    if(managedMode==='unavailable'||managedMode==='invalid')return json({error:'GitHub tijdelijk niet beschikbaar.'},503)
    return json({error:'GitHub API-limiet bereikt.',code:'github_rate_limited',retryAfter:60},429)
   }
@@ -145,8 +149,9 @@ try{
    fr:['IA & réparation','Demande de modification pour l’IA','Exécuter la demande IA'],
    de:['KI & Reparatur','KI-Änderungsauftrag','KI-Auftrag ausführen'],
   }[locale]
-  for(const withStale of [false,true]){
-   stored=withStale;managedMode=withStale?'unavailable':'on'
+  for(const [fixtureStored,mode,writeConfirmed] of [[false,'on',false],[true,'unavailable',false],
+   [true,'write:denied',false],[true,'write:unavailable',false],[true,'write:verified',true]]){
+   stored=fixtureStored;managedMode=mode
    proposalCalls.length=0
    await page.goto('http://127.0.0.1:'+server.address().port+'/?locale='+locale)
    await tap(page.getByRole('button',{name:recovery,exact:true}))
@@ -156,8 +161,8 @@ try{
    await page.waitForFunction(()=>document.body.textContent.includes('AI tekstuitvoering is als concept klaargezet'))
    assert.deepEqual(proposalCalls,['draft','read:file','read:tree'])
    await tap(page.getByRole('button',{name:'CONCEPT CONTROLEREN',exact:true}))
-   assert.equal(await page.getByRole('button',{name:'Concept opslaan & tests starten',exact:true}).isDisabled(),true,
-    'the read-only installation never unlocks GitHub writes')
+   assert.equal(await page.getByRole('button',{name:'Concept opslaan & tests starten',exact:true}).isDisabled(),!writeConfirmed,
+    'only separate confirmed personal push access unlocks the existing write action')
   }
   await page.close()
   console.log('PASS God Mode GitHub managed draft and read, unavailable, stored, missing and disconnect',locale,mobile?'mobile':'desktop')
