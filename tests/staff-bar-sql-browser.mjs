@@ -105,6 +105,7 @@ export async function exerciseStaffRegisterBrowser({actorId,scope,privateBackend
  }):null
  let calls=[],lastIntent=null,badReceiptReads=0,failDiscovery=false,skipBooking=false
  let discoveryOverride=undefined,failSummary=false,malformedDiscovery=false,failPhoto=false,denyDiscovery=false
+ let tariffChanged=false
  let boundary
  const sameDesk=ref=>['station','eventId','workplaceId'].every(k=>ref[k]===scope[k])
  const exactScope=ref=>sameDesk(ref)&&ref.workSessionId===scope.workSessionId
@@ -118,6 +119,10 @@ export async function exerciseStaffRegisterBrowser({actorId,scope,privateBackend
   async catalogue(ref){
    calls.push('catalogue')
    const catalogue=await privateBackend.catalogue(ref)
+   if(tariffChanged&&catalogue?.station==='tokens'){
+    tariffChanged=false
+    return {...catalogue,tariff:{...catalogue.tariff,revision:catalogue.tariff.revision+1,voucherCents:250}}
+   }
    if(!photoProof?.beforePhoto)return catalogue
    return {...catalogue,tiles:catalogue.tiles.map(tile=>{const legacy={...tile};delete legacy.hasPhoto;return legacy})}
   },
@@ -488,15 +493,32 @@ export async function exerciseStaffRegisterBrowser({actorId,scope,privateBackend
     }
     const reopenReads=ordinary?['discover','discover']:['discover']
     const tile=()=>tokens?page.getByRole('button',{name:/^(?:€\s*5[.,]00|5[.,]00\s*€),/}):page.getByRole('button',{name:merch?/^Shirt,/:/^Cola,/})
+    const checkoutReads=tokens?['catalogue','catalogue']:[]
     if(tokens){
      await activate(tile())
      assert.equal(await button(checkout).isDisabled(),true,'five euros is below minimum')
      await activate(tile())
      const preview=page.locator('[data-staff-token-preview-handout]')
      assert.match(await preview.textContent(),/^1 /)
+     if(ordinary&&endShift){
+      const reads=calls.length
+      try{
+       await endShift(true)
+       await activate(button(checkout))
+       await Promise.race([
+        page.locator('[data-staff-token-tender-status="unavailable"]').waitFor(),
+        button(confirm).waitFor().then(()=>assert.fail('an ended shift was asked to accept cash')),
+       ])
+       assert.equal(await button(confirm).count(),0)
+       assert.match(await preview.textContent(),/^1 /,'a failed read retains the basket')
+       assert.deepEqual(calls.splice(reads),['catalogue'],'no checkout write when the shift has stopped')
+       assert.deepEqual(await inspect(),before)
+      }finally{await endShift(false)}
+     }
      await activate(button(checkout));await activate(button(back))
      await activate(button(checkout))
-     assert.deepEqual(calls,[...firstReads,'catalogue'],'opening or cancelling confirmation does not write')
+     await button(confirm).waitFor()
+     assert.deepEqual(calls,[...firstReads,'catalogue',...checkoutReads],'opening or cancelling confirmation only reads')
      await activate(button(confirm))
     }else if(merch){
      await activate(tile())
@@ -525,7 +547,7 @@ export async function exerciseStaffRegisterBrowser({actorId,scope,privateBackend
     }
     await alert().waitFor()
     assert.equal(await button(checkout).count(),0,'unknown outcome has no repeat checkout')
-    assert.deepEqual(calls,[...firstReads,'catalogue','checkout'])
+    assert.deepEqual(calls,[...firstReads,'catalogue',...checkoutReads,'checkout'])
     if(tokens){
      assert.deepEqual(lastIntent.tiles,[{amountCents:500,quantity:2}])
      assert.equal(lastIntent.tariffRevision,1);assert.equal(lastIntent.receivedCents,1000)
@@ -725,7 +747,7 @@ export async function exerciseStaffRegisterBrowser({actorId,scope,privateBackend
      }
     }
     if(ordinary)await verifyShiftTotal(committed)
-    assert.deepEqual(calls,[...firstReads,'catalogue','checkout',...reopenReads,'receipt','receipt'],'reopen reads the committed receipt without a sale')
+    assert.deepEqual(calls,[...firstReads,'catalogue',...checkoutReads,'checkout',...reopenReads,'receipt','receipt'],'reopen reads the committed receipt without a sale')
     if(tokens||merch){
      badReceiptReads=1
      await activate(button(next))
@@ -736,7 +758,7 @@ export async function exerciseStaffRegisterBrowser({actorId,scope,privateBackend
     }
     await activate(button(next))
     await tile().waitFor()
-    assert.deepEqual(calls,[...firstReads,'catalogue','checkout',...reopenReads,'receipt','receipt',...(tokens||merch?['receipt','receipt']:[]),'receipt','catalogue'])
+    assert.deepEqual(calls,[...firstReads,'catalogue',...checkoutReads,'checkout',...reopenReads,'receipt','receipt',...(tokens||merch?['receipt','receipt']:[]),'receipt','catalogue'])
     assert.deepEqual(await inspect(),after)
     if(closeUnbooked){
      calls=[];skipBooking=true
@@ -752,7 +774,7 @@ export async function exerciseStaffRegisterBrowser({actorId,scope,privateBackend
      await activate(page.getByRole('checkbox'))
      await Promise.all([page.waitForResponse(r=>new URL(r.url()).pathname===apiPrefix+'/close-unbooked'),activate(button(finalize))])
      await button(retry).and(page.locator('button:not([disabled])')).waitFor()
-     assert.deepEqual(calls,['checkout','receipt','close'])
+     assert.deepEqual(calls,['catalogue','checkout','receipt','close'])
      assert.equal(await page.locator('[data-staff-attempt="closed"]').count(),0,'lost close reply is not proof')
      await page.reload({waitUntil:'domcontentloaded'})
      if(ordinary)await activate(button(ordinaryName))
@@ -760,9 +782,21 @@ export async function exerciseStaffRegisterBrowser({actorId,scope,privateBackend
      assert.equal(await page.locator('[data-staff-token-receipt]').count(),0)
      await activate(button(next));await tile().waitFor()
      await assert.rejects(book(lastIntent),{code:'22023',message:'own_register_attempt_closed_unbooked'})
-     assert.deepEqual(calls,['checkout','receipt','close',...reopenReads,'receipt','receipt','catalogue'])
+     assert.deepEqual(calls,['catalogue','checkout','receipt','close',...reopenReads,'receipt','receipt','catalogue'])
      assert.deepEqual(await inspect(),after,'closing never issues vouchers or changes stock')
      console.log('Staff Tokens browser: explicit physical check, no booking, lost close response recovered safely',locale,mobile?'mobile':'desktop')
+    }
+    if(tokens){
+     const reads=calls.length
+     await activate(tile());await activate(tile())
+     tariffChanged=true
+     await activate(button(checkout))
+     await page.locator('[data-staff-token-tender-status="changed"]').waitFor()
+     await page.locator('[data-staff-token-preview]').filter({hasText:/0[.,]00/}).waitFor()
+     assert.equal(await button(confirm).count(),0)
+     assert.equal(await button(checkout).isDisabled(),true,'changed tariffs reset the basket before any collection')
+     assert.deepEqual(calls.slice(reads),['catalogue'],'the synthetic changed tariff does not create an intent')
+     assert.deepEqual(await inspect(),after)
     }
     await context.close()
     await resetCase(committed)

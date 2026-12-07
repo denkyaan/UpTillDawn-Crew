@@ -6,8 +6,9 @@ import {createRegisterCheckoutHandoff,type CheckoutScope,type RegisterCheckoutTr
 
 export type StaffRegisterProps<S extends CheckoutScope['station']>={actorId:string;scope:CheckoutScope&{station:S};
  loadCatalogue:(scope:CheckoutScope&{station:S},signal:AbortSignal)=>Promise<unknown>;transport:RegisterCheckoutTransport}
+type Catalogue<S extends CheckoutScope['station']>=Extract<OperatorCatalogue,{station:S}>
 type State<S extends CheckoutScope['station']>={kind:'checking'|'unavailable'|'uncertain'|'previous-session'}|{kind:'closed-unbooked';workSessionId:string}|
- {kind:'ready';catalogue:Extract<OperatorCatalogue,{station:S}>}|{kind:'confirmed';receipt:RegisterReceipt}
+ {kind:'ready';catalogue:Catalogue<S>}|{kind:'confirmed';receipt:RegisterReceipt}
 
 /** The host must mount with an immutable signed actor and scope. No server API is exposed here. */
 export function useStaffRegister<S extends CheckoutScope['station']>({actorId,scope,loadCatalogue,transport}:StaffRegisterProps<S>,validReceipt:(receipt:RegisterReceipt)=>boolean){
@@ -17,7 +18,7 @@ export function useStaffRegister<S extends CheckoutScope['station']>({actorId,sc
  const active=useRef<AbortController|null>(null)
  const running=useRef(false)
 
- async function load(signal:AbortSignal){
+ async function readCatalogue(signal:AbortSignal):Promise<Catalogue<S>|null>{
   const request=new AbortController()
   const cancel=()=>request.abort()
   signal.addEventListener('abort',cancel,{once:true})
@@ -27,9 +28,14 @@ export function useStaffRegister<S extends CheckoutScope['station']>({actorId,sc
     timer=setTimeout(()=>{resolve(null);cancel()},8000)
    })])
    const catalogue=readOperatorCatalogue(scope,data)
-   if(!signal.aborted)setState(catalogue?.station===scope.station?{kind:'ready',catalogue:catalogue as Extract<OperatorCatalogue,{station:S}>}:{kind:'unavailable'})
-  }catch{if(!signal.aborted)setState({kind:'unavailable'})}
+   return !signal.aborted&&catalogue?.station===scope.station?catalogue as Catalogue<S>:null
+  }catch{return null}
   finally{clearTimeout(timer);signal.removeEventListener('abort',cancel)}
+ }
+
+ async function load(signal:AbortSignal){
+  const catalogue=await readCatalogue(signal)
+  if(!signal.aborted)setState(catalogue?{kind:'ready',catalogue}:{kind:'unavailable'})
  }
 
  async function check(signal:AbortSignal){
@@ -54,13 +60,26 @@ export function useStaffRegister<S extends CheckoutScope['station']>({actorId,sc
   // eslint-disable-next-line react-hooks/exhaustive-deps
  },[])
 
- async function run(task:(signal:AbortSignal)=>Promise<void>){
+ async function run<T>(task:(signal:AbortSignal)=>Promise<T>){
   const signal=active.current?.signal
   if(!signal||signal.aborted||running.current)return
   running.current=true
   setBusy(true)
-  try{await task(signal)}
+  try{return await task(signal)}
   finally{running.current=false;if(!signal.aborted)setBusy(false)}
+ }
+
+ // Validate before asking the operator to collect tender. Never creates
+ // a checkout intent and never changes pending/confirmed receipt handling.
+ async function verifyCatalogue(matches:(latest:Catalogue<S>)=>boolean){
+  if(state.kind!=='ready')return 'unavailable'
+  return (await run(async signal=>{
+   const latest=await readCatalogue(signal)
+   if(!latest||signal.aborted)return 'unavailable'
+   if(matches(latest))return 'matching'
+   setState({kind:'ready',catalogue:latest})
+   return 'changed'
+  }))??'unavailable'
  }
 
  async function submit(order:RegisterOrder){
@@ -96,6 +115,6 @@ export function useStaffRegister<S extends CheckoutScope['station']>({actorId,sc
    else setState({kind:(state.kind==='closed-unbooked'?state.workSessionId:state.receipt.workSessionId)===scope.workSessionId?'uncertain':'previous-session'})
   })
  }
- return {state,busy,retry:()=>run(check),submit,next,closeUnbooked:transport.closeUnbooked?closeUnbooked:undefined}
+ return {state,busy,retry:()=>run(check),verifyCatalogue,submit,next,closeUnbooked:transport.closeUnbooked?closeUnbooked:undefined}
 
 }

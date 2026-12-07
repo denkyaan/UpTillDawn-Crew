@@ -15,6 +15,12 @@ const copy={
  fr:['Caisse jetons','Vérification de la caisse…','Cette caisse n’a pas pu être confirmée.','L’encaissement précédent n’est pas confirmé. Vérifiez le reçu sans encaisser à nouveau.','Vérifier à nouveau','Encaissement enregistré','Reçu','Commande suivante','Touchez pour ajouter. Maintenez ou appuyez sur moins pour déduire.','Quantité','Minimum','Total','Espèces reçues','Tickets','Effacer','Encaisser','Confirmer les espèces reçues','Retour','Choisissez un montant pour des tickets entiers.','La commande dépasse la limite. Réduisez la quantité.','Ce montant est inférieur au minimum.'],
  de:['Tokenkasse','Kasse wird geprüft…','Diese Kasse konnte nicht bestätigt werden.','Die vorige Buchung ist unbestätigt. Prüfe den Beleg, ohne erneut abzurechnen.','Erneut prüfen','Buchung erfasst','Beleg','Nächste Bestellung','Tippe zum Addieren. Halte gedrückt oder drücke Minus zum Abziehen.','Menge','Mindestbetrag','Gesamt','Bar erhalten','Bons','Leeren','Abrechnen','Bargeldempfang bestätigen','Zurück','Wähle einen Betrag für ganze Bons.','Diese Bestellung überschreitet das Limit. Verringere die Menge.','Dieser Betrag liegt unter dem Mindestbetrag.'],
 } as const
+const tenderStatus={
+ nl:{unavailable:'Kassa niet bevestigd. Neem geen cash aan. Je keuze blijft staan; probeer opnieuw.',changed:'Het tarief is gewijzigd. Stel de bestelling opnieuw samen voordat je cash aanneemt.'},
+ en:{unavailable:'Register not confirmed. Do not take cash. Your selection is kept; try again.',changed:'The tariff has changed. Rebuild the order before taking cash.'},
+ fr:{unavailable:'Caisse non confirmée. Ne prenez pas d’espèces. Votre sélection est conservée ; réessayez.',changed:'Le tarif a changé. Recomposez la commande avant de prendre des espèces.'},
+ de:{unavailable:'Kasse nicht bestätigt. Nimm kein Bargeld an. Deine Auswahl bleibt erhalten; versuche es erneut.',changed:'Der Tarif hat sich geändert. Stelle die Bestellung neu zusammen, bevor du Bargeld annimmst.'},
+} as const
 type Locale=keyof typeof copy
 type Props=StaffRegisterProps<'tokens'>&{locale:Locale}
 const eur=(locale:Locale,n:number)=>new Intl.NumberFormat({nl:'nl-BE',fr:'fr-BE',en:'en-IE',de:'de-BE'}[locale],{style:'currency',currency:'EUR'}).format(n/100)
@@ -26,9 +32,19 @@ export function StaffTokenCheckout(props:Props){
 
 function TokenSession(props:Props){
  const {locale}=props
- const {state,busy,retry,submit,next,closeUnbooked}=useStaffRegister(props,receipt=>Boolean(receipt.tokenSummary))
+ const {state,busy,retry,verifyCatalogue,submit,next,closeUnbooked}=useStaffRegister(props,receipt=>Boolean(receipt.tokenSummary))
  const [title,checking,unavailable,uncertain,recheck,recorded,receiptLabel,nextLabel,,,,total,cash,vouchers]=copy[locale]
  const receipt=state.kind==='confirmed'?state.receipt.tokenSummary:null
+ const [notice,setNotice]=useState<keyof typeof tenderStatus[Locale]|null>(null)
+ const tariff=state.kind==='ready'?state.catalogue.tariff:null
+ const tariffKey=tariff?JSON.stringify(tariff):''
+ async function verifyTender(){
+  setNotice(null)
+  const verdict=await verifyCatalogue(latest=>JSON.stringify(latest.tariff)===tariffKey)
+  if(verdict==='matching')return true
+  setNotice(verdict)
+  return false
+ }
  return <section aria-label={title} aria-busy={busy} className="space-y-3">
   <h2 className="text-xl font-black">{title}</h2>
   {state.kind==='checking'&&<p role="status">{checking}</p>}
@@ -36,7 +52,8 @@ function TokenSession(props:Props){
    <button type="button" disabled={busy} onClick={()=>void retry()}>{recheck}</button></>}
   {(state.kind==='uncertain'||state.kind==='closed-unbooked'||state.kind==='previous-session')&&<StaffUnbookedResolution locale={locale}
    closed={state.kind==='closed-unbooked'} previousShift={state.kind==='previous-session'} busy={busy} close={closeUnbooked} next={()=>void next()}/>}
-  {state.kind==='ready'&&<TokenBasket key={state.catalogue.tariff.revision} tariff={state.catalogue.tariff} locale={locale} busy={busy} submit={submit}/>}
+  {tariff&&notice&&<p role="alert" data-staff-token-tender-status={notice}>{tenderStatus[locale][notice]}</p>}
+  {tariff&&<TokenBasket key={tariffKey} tariff={tariff} locale={locale} busy={busy} verifyTender={verifyTender} submit={submit}/>}
   {receipt&&state.kind==='confirmed'&&<>
    <p role="status">{recorded}</p>
    <p>{receiptLabel}: <output data-staff-token-receipt>{state.receipt.receiptId}</output></p>
@@ -48,7 +65,7 @@ function TokenSession(props:Props){
  </section>
 }
 
-function TokenBasket({tariff,locale,busy,submit}:{tariff:Parameters<typeof tokenCashQuote>[0];locale:Locale;busy:boolean;submit:(order:RegisterOrder)=>Promise<boolean>}){
+function TokenBasket({tariff,locale,busy,verifyTender,submit}:{tariff:Parameters<typeof tokenCashQuote>[0];locale:Locale;busy:boolean;verifyTender:()=>Promise<boolean>;submit:(order:RegisterOrder)=>Promise<boolean>}){
  const [basket,setBasket]=useState(()=>tokenBasketFor(tariff.amounts))
  const [confirm,setConfirm]=useState(false)
  const id=useId()
@@ -81,6 +98,6 @@ function TokenBasket({tariff,locale,busy,submit}:{tariff:Parameters<typeof token
      if(order)void submit(order)
     }}>{confirmLabel}</button></>:
    <><button type="button" disabled={busy} onClick={()=>setBasket(tokenBasketFor(tariff.amounts))}>{clear}</button>
-    <button type="button" disabled={busy||quote.status!=='ready'} onClick={()=>setConfirm(true)}>{checkout}</button></>}
+    <button type="button" disabled={busy||quote.status!=='ready'} onClick={()=>void verifyTender().then(valid=>{if(valid)setConfirm(true)})}>{checkout}</button></>}
  </>
 }
