@@ -9,28 +9,11 @@ import {EventLifecyclePanel} from '@/components/events/event-lifecycle-panel'
 import {automaticEventSteps,closingChecklistEvidence,type EventStep,type ManualConfirmation} from '@/lib/events/event-lifecycle-checklist'
 import {requestUiLocale} from '@/lib/server-locale'
 import {AdministrationUnavailable} from '@/components/administration/administration-unavailable'
-import {completeEventReportRows,endReportCopy,eventAlertCopy,exactOperationalAlerts,mayRetryEventDossier,recordedGrossMinutes} from '@/lib/events/event-dossier-readiness'
+import {completeEventReportRows,dossierRetryCopy,endReportCopy,eventAlertCopy,exactOperationalAlerts,mayRetryEventDossier,parseEventCommandSnapshot,parseEventReadinessDetails,recordedGrossMinutes} from '@/lib/events/event-dossier-readiness'
 import {parseOwnRegisterAdminReport,type OwnRegisterAdminReport} from '@/lib/sales/own-register-admin-report'
 import {EventRegisterTotal} from '@/components/events/event-register-total'
 import {legacyEventRevenueLabel} from '@/lib/events/event-register-copy'
 import {eventCommandDestination,eventCommandPath,type EventCommandWorkspace} from '@/lib/events/event-command-navigation'
-
-type ReadinessDetails={
- missingResponsibles:Array<{workplaceId:string;name:string}>
- missingBriefings:Array<{workplaceId:string;name:string}>
- missingOpeningChecklists:Array<{workplaceId:string;name:string}>
-}
-
-type Snapshot={
- event:{id:string;name:string;status:string;startAt:string;endAt:string;ended:boolean;registrationDeadline:string|null;maxJoiners:number|null}
- staffing:{workplaces:number;responsibles:number;targetStaff:number;scheduledCrew:number;confirmedMembers:number;waitlist:number}
- briefing:{required:number;acknowledged:number}
- checklists:{openingTotal:number;openingCompleted:number;closingTotal:number;closingCompleted:number}
- inventory:{items:number;lowStock:number;missing:number;damaged:number;assets:number;consumables:number}
- operations:{openIncidents:number;activeSessions:number;guestlistEntries:number;guestSpots:number;guestCheckedIn:number}
- sales:{netCents:number;merchCents:number;tokenCents:number}
- readiness:{responsiblesReady:boolean;staffingReady:boolean;briefingReady:boolean;openingReady:boolean;inventoryReady:boolean;noOpenIncidents:boolean}
-}
 
 const money=(cents:number)=>new Intl.NumberFormat('nl-BE',{style:'currency',currency:'EUR'}).format(Number(cents||0)/100)
 
@@ -62,13 +45,21 @@ export async function EventCommand({params,workspace='crew'}:{params:Promise<{id
   readsAlerts?s.rpc('upt_operational_alerts',undefined,{get:true,count:'exact'}).eq('event_id',id):null,
   s.from('workplaces').select('id,name').eq('event_id',id),
   isAdmin?getLifecycle.call(s,'upt_admin_event_lifecycle_get',{p_event:id}):null,
-  readsAlerts||workspace==='administration'?requestUiLocale():'nl' as const,
+  requestUiLocale(),
  ])
- if(error&&workspace==='administration'&&mayRetryEventDossier(error))return <AdministrationUnavailable locale={locale}/>
- if(error||!data)redirect(events)
+ if(error&&!mayRetryEventDossier(error))redirect(events)
+ const snapshot=error?null:parseEventCommandSnapshot(data,id)
+ const [unavailable,unavailableDetail,retry,detailsUnavailable]=dossierRetryCopy[locale]
+ const dossierPath=eventCommandPath(workspace,id)
+ if(!snapshot)return workspace==='administration'?<AdministrationUnavailable locale={locale}/>:
+  <main data-no-translate className="mx-auto max-w-3xl p-4">
+   <div role="alert" className="space-y-2 rounded-xl border p-4">
+    <h1 className="font-bold">{unavailable}</h1><p>{unavailableDetail}</p>
+    <a className="inline-flex rounded-lg border px-3 py-2 font-semibold" href={dossierPath}>{retry}</a>
+   </div>
+  </main>
  const reportCopy=endReportCopy[locale]
- const snapshot=data as unknown as Snapshot
- const details=(detailData||{missingResponsibles:[],missingBriefings:[],missingOpeningChecklists:[]}) as unknown as ReadinessDetails
+ const details=detailError?null:parseEventReadinessDetails(detailData)
  const alerts=alertRead?exactOperationalAlerts(alertRead,id):null
  const alertCopy=eventAlertCopy[locale]
  const workplaceNames=new Map((workplaceRows||[]).map(row=>[row.id,row.name]))
@@ -145,7 +136,7 @@ export async function EventCommand({params,workspace='crew'}:{params:Promise<{id
   </section>}
 
   {isAdmin?<EventLifecyclePanel key={id} event={snapshot.event} locale={locale} workspace={workspace}
-   automatic={automaticEventSteps(snapshot,detailData&&!detailError?details:undefined,closing)} initial={manual?.data??{}} unavailable={Boolean(manual?.error||!manual?.data||typeof manual.data!=='object'||Array.isArray(manual.data))}/>:
+   automatic={automaticEventSteps(snapshot,details??undefined,closing)} initial={manual?.data??{}} unavailable={Boolean(manual?.error||!manual?.data||typeof manual.data!=='object'||Array.isArray(manual.data))}/>:
   <>
   <section className="grid gap-3 lg:grid-cols-[1.4fr_1fr]">
    <article className="rounded-2xl border p-5">
@@ -178,7 +169,11 @@ export async function EventCommand({params,workspace='crew'}:{params:Promise<{id
 
   </>}
 
-  {(details.missingResponsibles.length>0||details.missingBriefings.length>0||details.missingOpeningChecklists.length>0)&&<section className="rounded-2xl border p-5">
+  {!details&&<section data-event-workplace-details="unavailable" data-no-translate className="rounded-2xl border p-5">
+   <p role="status">{detailsUnavailable}</p>
+   <a className="mt-2 inline-flex rounded-lg border px-3 py-2 font-semibold" href={dossierPath}>{retry}</a>
+  </section>}
+  {details&&(details.missingResponsibles.length>0||details.missingBriefings.length>0||details.missingOpeningChecklists.length>0)&&<section className="rounded-2xl border p-5">
    <h2 className="text-xl font-black">Nog te regelen per werkplek</h2>
    <div className="mt-3 grid gap-3 lg:grid-cols-3">
     <div className="rounded-xl border p-3"><b>Verantwoordelijke ontbreekt</b><p className="mt-1 text-sm text-muted-foreground">{details.missingResponsibles.map(item=>item.name).join(', ')||'Geen'}</p></div>

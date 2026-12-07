@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {completeEventReportRows,exactOperationalAlerts,mayRetryEventDossier,recordedGrossMinutes} from '../lib/events/event-dossier-readiness.ts'
+import {completeEventReportRows,exactOperationalAlerts,mayRetryEventDossier,parseEventCommandSnapshot,parseEventReadinessDetails,recordedGrossMinutes} from '../lib/events/event-dossier-readiness.ts'
 
 test('event summary preserves applied authorization on a confirmed denial and distinguishes an outage',()=>{
  for(const code of ['42501','28000','28P01','22P02','PGRST116','PGRST301','PGRST302','PGRST303'])
@@ -40,4 +40,33 @@ test('operation alerts only accept complete distinct evidence for the requested 
   {data:[{...row,event_id:'other'}],count:1,error:null},
   {data:[],count:0,error:{code:'PGRST000'}},
  ])assert.equal(exactOperationalAlerts(response,event),null)
+})
+
+test('legacy database denials and missing cases are not temporary errors',()=>{
+ for(const message of ['Aanmelden vereist.','Geen toegang.','Evenement niet gevonden.'])
+  assert.equal(mayRetryEventDossier({code:'P0001',message}),false)
+ assert.equal(mayRetryEventDossier({code:'P0001',message:'Unexpected database issue'}),true)
+})
+
+test('event dossier requires exact scope and complete typed proof, including signed net sales',()=>{
+ const eventId='77aa86bc-306a-4f69-be21-2fcff741642d'
+ const snapshot={
+  event:{id:eventId,name:'Fictief evenement',status:'closed',startAt:'2026-01-01T10:00:00Z',endAt:'2026-01-01T11:00:00Z',ended:true,registrationDeadline:null,maxJoiners:0},
+  staffing:{workplaces:0,responsibles:0,targetStaff:0,scheduledCrew:0,confirmedMembers:0,waitlist:0},
+  briefing:{required:0,acknowledged:0},checklists:{openingTotal:0,openingCompleted:0,closingTotal:0,closingCompleted:0},
+  inventory:{items:0,lowStock:0,missing:0,damaged:0,assets:0,consumables:0},
+  operations:{openIncidents:0,activeSessions:0,guestlistEntries:0,guestSpots:0,guestCheckedIn:0},
+  sales:{netCents:-200,merchCents:-200,tokenCents:0},
+  readiness:{responsiblesReady:true,staffingReady:true,briefingReady:true,openingReady:true,inventoryReady:true,noOpenIncidents:true},
+ }
+ assert.deepEqual(parseEventCommandSnapshot(snapshot,eventId),snapshot)
+ assert.equal(parseEventCommandSnapshot(snapshot,'other-event'),null)
+ for(const invalid of [null,[],{...snapshot,staffing:{...snapshot.staffing,workplaces:'0'}},
+  {...snapshot,event:{...snapshot.event,ended:'true'}},{...snapshot,operations:{}},
+  {...snapshot,sales:{...snapshot.sales,netCents:null}},{...snapshot,readiness:{...snapshot.readiness,openingReady:null}}])
+  assert.equal(parseEventCommandSnapshot(invalid,eventId),null)
+ const details={missingResponsibles:[],missingBriefings:[{workplaceId:'post',name:'Drank'}],missingOpeningChecklists:[]}
+ assert.deepEqual(parseEventReadinessDetails(details),details)
+ assert.equal(parseEventReadinessDetails({...details,missingBriefings:[null]}),null)
+ assert.equal(parseEventReadinessDetails({missingResponsibles:[]}),null)
 })

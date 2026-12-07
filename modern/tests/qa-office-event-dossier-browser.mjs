@@ -83,6 +83,9 @@ try{
     if(key==='upt_event_command_snapshot'){
      if(stage==='snapshot-down')return r.fulfill({status:503,json:{code:'PGRST000',message:'fixture snapshot interrupted'},headers:{...headers,'retry-after':'0','access-control-expose-headers':'Retry-After'}})
      if(stage==='denied')return r.fulfill({status:403,json:{code:'42501',message:'fixture denied'},headers})
+     if(stage==='legacy-denied')return r.fulfill({status:400,json:{code:'P0001',message:'Geen toegang.'},headers})
+     if(stage==='snapshot-wrong')return r.fulfill({status:200,json:{...snapshot,event:{...record,id:actorId,name:'Verkeerd evenement mag niet zichtbaar zijn'}},headers})
+     if(stage==='snapshot-partial')return r.fulfill({status:200,json:{...snapshot,operations:{}},headers})
      return r.fulfill({status:200,json:stage.startsWith('close-')?{...snapshot,event:{...record,status:'end',ended:true}}:stage==='register-archived'?{...snapshot,event:{...record,status:'archived'}}:stage.startsWith('register-')?{...snapshot,sales:{...snapshot.sales,netCents:1400}}:snapshot,headers})
     }
     if(key==='upt_operational_alerts'){
@@ -122,7 +125,8 @@ try{
      key==='upt_my_portal_assignments'?[{portal:'administration',role:'administrative_staff',approved:true,revoked_at:null}]:
      key==='upt_chat_unread_total'||key==='upt_notification_badge_count'?0:
      key==='upt_admin_event_lifecycle_get'?{}:
-     key==='upt_event_readiness_details'?{missingResponsibles:[],missingBriefings:[],missingOpeningChecklists:[]}:
+     key==='upt_event_readiness_details'?stage==='details-partial'?{missingResponsibles:[]}:{
+      missingResponsibles:[],missingBriefings:[],missingOpeningChecklists:[] }:
      key==='events'?[{id:eventId,name:record.name,status:record.status,created_by:actorId,start_at:record.startAt,end_at:record.endAt,venue:'Fictieve zaal'}]:[]
     if((r.request().headers().accept||'').includes('application/vnd.pgrst.object')&&Array.isArray(json))json=json[0]??null
     return r.fulfill({status:200,json,headers})
@@ -135,6 +139,28 @@ try{
    assert.equal(reportReads.size,0,'temporary snapshot outage may not start end-report reads')
    assert.equal(registerReads,0)
    const retryLink=page.getByRole('link',{name:retry,exact:true})
+   for(const broken of ['snapshot-wrong','snapshot-partial']){
+    stage=broken
+    await (mobile?retryLink.tap():retryLink.click())
+    await page.getByRole('heading',{name:temporary,exact:true}).waitFor()
+    assert.equal(page.url(),path)
+    assert.equal(await page.getByText('Verkeerd evenement mag niet zichtbaar zijn',{exact:true}).count(),0)
+    assert.equal(await page.locator('[data-event-end-report], [data-event-close]').count(),0)
+    assert.equal(reportReads.size,0)
+    assert.equal(registerReads,0)
+   }
+   stage='details-partial'
+   await (mobile?retryLink.tap():retryLink.click())
+   const unknownDetails=page.locator('[data-event-workplace-details="unavailable"]')
+   await unknownDetails.getByRole('status').waitFor()
+   assert.equal(await page.getByRole('heading',{name:record.name,exact:true}).count(),1)
+   stage='verified-empty'
+   await (mobile?unknownDetails.getByRole('link',{name:retry,exact:true}).tap():unknownDetails.getByRole('link',{name:retry,exact:true}).click())
+   await page.getByRole('heading',{name:record.name,exact:true}).waitFor()
+   assert.equal(await unknownDetails.count(),0)
+   stage='snapshot-down'
+   await page.reload()
+   await page.getByRole('heading',{name:temporary,exact:true}).waitFor()
    stage='report-down'
    await (mobile?retryLink.tap():retryLink.click())
    const panel=page.locator('[data-event-end-report]')
@@ -229,6 +255,20 @@ try{
     await page.getByRole('heading',{name:record.name,exact:true}).waitFor()
     assert.equal(await alerts.count(),0,'only a confirmed empty query may suppress alerts')
    }
+   const crewPath=origin+'/events/'+eventId+'/command'
+   const crewUnavailable={nl:'Evenementdossier niet beschikbaar',fr:'Dossier événement indisponible',
+    en:'Event case unavailable',de:'Veranstaltungsakte nicht verfügbar'}[locale]
+   const beforeWrongCrew=registerReads
+   stage='snapshot-wrong'
+   await page.goto(crewPath,{waitUntil:'domcontentloaded'})
+   await page.getByRole('heading',{name:crewUnavailable,exact:true}).waitFor()
+   assert.equal(page.url(),crewPath)
+   assert.equal(await panel.count(),0)
+   assert.equal(registerReads,beforeWrongCrew)
+   stage='verified-empty'
+   await (mobile?retryLink.tap():retryLink.click())
+   await panel.waitFor()
+   assert.equal(page.url(),crewPath)
    await page.goto(path,{waitUntil:'domcontentloaded'})
    await panel.waitFor()
    const closePanel=page.locator('[data-event-close]')
@@ -278,6 +318,11 @@ try{
    await page.reload()
    await page.waitForURL(origin+'/portals/administration/modules/events')
    assert.equal(reportReads.size,0,'confirmed denial must not start end-report reads')
+   assert.equal(registerReads,beforeDeny)
+   stage='legacy-denied'
+   await page.goto(path,{waitUntil:'domcontentloaded'})
+   await page.waitForURL(origin+'/portals/administration/modules/events')
+   assert.equal(reportReads.size,0,'legacy SQL denial must not be presented as a temporary error')
    assert.equal(registerReads,beforeDeny)
    assert.equal(writes,0)
    stage='alerts-ready'
