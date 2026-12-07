@@ -74,7 +74,7 @@ try{
     await ctx.addCookies([{name:'sb-127-auth-token',value:'base64-'+encode(session),url:origin},
      {name:'uptilldawn-language',value:locale,url:origin},{name:'uptilldawn-language-source',value:'account',url:origin}])
     await ctx.routeWebSocket('**/*',ws=>ws.close())
-    let receiptReads=[],receiptMode='exact',outage='',salesReads=[],documentReads=0,writes=[],registerReads=[],reportMode='inactive',priceMode='empty',priceReads=[],signReads=[],opened=[]
+    let reviewWrites=[],reviewPending=false,receiptReads=[],receiptMode='exact',outage='',salesReads=[],documentReads=0,writes=[],registerReads=[],reportMode='inactive',priceMode='empty',priceReads=[],signReads=[],opened=[]
     const headers={'access-control-allow-origin':origin,'access-control-allow-headers':'*','access-control-allow-methods':'GET,POST,HEAD,OPTIONS',
       'access-control-expose-headers':'Content-Range, Retry-After','retry-after':'0'}
     await ctx.route('**/*',async r=>{
@@ -92,11 +92,22 @@ try{
       return r.fulfill({status:200,body:'Fixture price list: Cola 3.00',headers:{...headers,'content-type':'text/plain'}})
      }
      if((method==='POST'||method==='PATCH'||method==='DELETE')&&!url.pathname.includes('/rpc/'))writes.push(key)
+     if(key==='upt_own_register_admin_request_review'){
+      const input=r.request().postDataJSON();reviewWrites.push(input)
+      assert.match(input.p_request,/^[a-f0-9-]{36}$/)
+      assert.deepEqual(input,{p_event:eventId,p_workplace:workplace,p_receipt:receiptRef,p_request:input.p_request,
+       p_reason:'wrong_items',p_confirmed:true})
+      if(mobile||reviewWrites.length>1)reviewPending=true
+      if(reviewWrites.length===1)return r.fulfill({status:503,json:{message:'unconfirmed fixture'},headers})
+      assert.equal(reviewWrites.length,2,'no third submission')
+      return r.fulfill({status:200,json:{eventId,workplaceId:workplace,receiptId:receiptRef,caseId:caseRef,
+       requestedAt:recordedAt,reason:'wrong_items',station:'merch',status:'awaiting-manual-review'},headers})
+     }
      if(key==='upt_own_register_admin_receipt'){
       const input=r.request().postDataJSON();receiptReads.push(input)
       assert.deepEqual(input,{p_event:eventId,p_workplace:workplace,p_receipt:receiptRef})
       const receipt={eventId,workplaceId:receiptMode==='wrong-place'?archived:workplace,receiptId:receiptRef,station:'merch',
-       recordedAt,originalCents:1238,cashCents:1240,issuedVouchers:0,redeemedHalfUnits:0,correctionReason:'wrong_items'}
+       recordedAt,originalCents:1238,cashCents:1240,issuedVouchers:0,redeemedHalfUnits:0,correctionReason:receiptMode==='unrecorded'&&!reviewPending?null:'wrong_items'}
       return r.fulfill({status:200,json:receipt,headers})
      }
      if(key==='upt_own_register_admin_report'){
@@ -307,6 +318,26 @@ try{
      await go(scoped+'&registerReport=1&receipt=not-a-reference')
      await evidence.getByRole('status').waitFor()
      assert.equal(receiptReads.length,3,'invalid references never reach the provider')
+     receiptMode='unrecorded';reviewPending=false;reviewWrites=[]
+     await go(scoped+'&registerReport=1&receipt='+receiptRef)
+     const intake=evidence.locator('[data-own-review-intake]')
+     await intake.waitFor()
+     const record=intake.getByRole('button')
+     await intake.locator('select').selectOption('wrong_items')
+     assert.equal(await record.isDisabled(),true,'no filing without explicit manual confirmation')
+     await click(intake.getByRole('checkbox'))
+     await click(record)
+     await intake.locator('[data-own-review-unknown]').waitFor()
+     assert.equal(reviewWrites.length,1)
+     await click(intake.getByRole('button'))
+     if(!mobile){
+      await intake.locator('[data-own-review-retry]').waitFor()
+      assert.equal(reviewWrites.length,1,'status verification never resends')
+      await click(record)
+     }
+     await evidence.locator('[data-own-review-recorded]').waitFor()
+     assert.equal(reviewWrites.length,mobile?1:2)
+     if(!mobile)assert.deepEqual(reviewWrites[1],reviewWrites[0],'retry uses the identical confirmed request')
      const count=registerReads.length
      await go(blocked+'&registerReport=1')
      await page.getByText(badScope,{exact:false}).waitFor()

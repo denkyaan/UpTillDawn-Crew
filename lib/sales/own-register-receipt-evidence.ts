@@ -25,3 +25,12 @@ export function parseOwnRegisterReceiptEvidence(input:unknown,eventId:string,wor
     !(originalCents>0&&!issuedVouchers&&!redeemedHalfUnits))return null
  return {receiptId,station,recordedAt,originalCents,cashCents,issuedVouchers,redeemedHalfUnits,correctionReason}
 }
+
+export function confirmedOwnRegisterReview(input:unknown,eventId:string,workplaceId:string,receiptId:string,station:OwnRegisterReceiptEvidence['station']){
+ if(!input||typeof input!=='object'||Array.isArray(input)||Object.keys(input).length!==8)return null
+ const r=input as Record<string,unknown>
+ if(r.eventId!==eventId||r.workplaceId!==workplaceId||r.receiptId!==receiptId||r.station!==station||
+  r.status!=='awaiting-manual-review'||typeof r.caseId!=='string'||!/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(r.caseId)||
+  !salesInstant(r.requestedAt))return null
+ return correctionReasons.find(reason=>reason===r.reason)??null
+}

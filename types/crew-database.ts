@@ -7696,6 +7696,10 @@ export type Database = {
         Args: { p_event: string; p_workplace?: string }
         Returns: Json
       }
+      upt_own_register_admin_request_review: {
+        Args: { p_confirmed: boolean; p_event: string; p_reason: string; p_receipt: string; p_request: string; p_workplace: string }
+        Returns: Json
+      }
       upt_own_register_admin_save_tile: {
         Args: {
           p_color: string

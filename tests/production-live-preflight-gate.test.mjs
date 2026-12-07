@@ -29,7 +29,7 @@ test('the exact full live check binds the same release before secret updates and
   return 'ROLE_GUARD|t\n'+completeRows.join('\n')+'\n'
  }})
  assert.equal(report.passed,completeRows.length)
- assert.equal(report.passed,54)
+ assert.equal(report.passed,55)
  assert.equal(report.release,exact)
  assert.doesNotMatch(JSON.stringify(report),new RegExp(secret))
 })

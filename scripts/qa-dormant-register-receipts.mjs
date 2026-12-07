@@ -84,6 +84,7 @@ try{
   '20261205195500_private_own_register_report','20261205232000_admin_own_register_report_read',
   '20261206000600_private_own_register_correction_evidence',
   '20261207232400_admin_own_receipt_evidence',
+  '20261207235400_admin_register_review_intake',
   '20261206080600_private_own_register_operator_catalogue','20261206174800_admin_eco_cup_tariff',
   '20261207032100_private_own_register_operator_photo'])await db.exec(await migration(name))
  const measurePreflight=async name=>(await q(preflight)).rows.find(row=>row.name===name)?.passed
@@ -937,6 +938,11 @@ try{
  await db.exec('grant execute on function public.upt_own_register_admin_receipt(uuid,uuid,uuid) to anon')
  assert.equal(await measurePreflight('own_register_admin_receipt_is_exact_read_only'),false)
  await db.exec('revoke execute on function public.upt_own_register_admin_receipt(uuid,uuid,uuid) from anon')
+ const requestReview=(request=uuid(81),confirmed=true,reason='wrong_items',receipt=rounded.receiptId,desk=ownMerch,evt=event)=>single(
+  'select public.upt_own_register_admin_request_review($1,$2,$3,$4,$5,$6) value',[evt,desk,receipt,request,reason,confirmed])
+ assert.equal(await measurePreflight('own_register_review_intake_requires_confirmation'),false)
+ await q("insert into supabase_migrations.schema_migrations(version,name) values ('20261207235400','admin_register_review_intake')")
+ assert.equal(await measurePreflight('own_register_review_intake_requires_confirmation'),true)
  const measureCorrection=()=>measurePreflight('own_register_correction_evidence_is_private')
  assert.equal(await measureCorrection(),false)
  await q("insert into supabase_migrations.schema_migrations(version,name) values ('20261206000600','private_own_register_correction_evidence')")
@@ -949,7 +955,7 @@ try{
   await db.exec('set role '+role)
   await verify(flag(),{code:'42501'})
   await verify(review(),{code:'42501'})
-  if(role!=='authenticated')await verify(exactEvidence(),{code:'42501'})
+  if(role!=='authenticated'){await verify(exactEvidence(),{code:'42501'});await verify(requestReview(),{code:'42501'})}
   await verify(q('select id from upt_private.own_register_correction_evidence'),{code:'42501'})
   await db.exec('reset role')
  }
@@ -958,6 +964,7 @@ try{
  await verify(review(),{code:'42501'})
  await db.exec('set role authenticated')
  await verify(exactEvidence(),{code:'42501'})
+ await verify(requestReview(),{code:'42501'})
  await db.exec('reset role')
  await localActor(assignedAdmin)
  await db.exec('set role authenticated')
@@ -975,7 +982,14 @@ try{
  const invBefore=await bounds()
  const history=()=>single('select jsonb_agg(to_jsonb(o) order by o.id) value from upt_private.own_register_receipts o')
  const historyBefore=await history()
- const caseRecord=await flag()
+ await db.exec('set role authenticated')
+ await verify(requestReview(uuid(81),false),{code:'22023'})
+ await verify(requestReview(uuid(81),true,'wrong_items',rounded.receiptId,ownBar),{code:'42501'})
+ assert.deepEqual(await exactEvidence(),immutablePreview)
+ const caseRecord=await requestReview()
+ assert.deepEqual(await requestReview(),caseRecord)
+ await verify(requestReview(uuid(82)),{code:'23505'})
+ await db.exec('reset role')
  assert.equal(caseRecord.receiptId,rounded.receiptId)
  assert.equal(caseRecord.status,'awaiting-manual-review')
  assert.deepEqual(await review(),caseRecord)
@@ -1059,7 +1073,7 @@ try{
    'own_register_receipt_foundation_is_private','own_register_settlement_remains_private',
    'own_register_report_remains_private','own_register_admin_report_is_signed_read_only',
    'own_register_correction_evidence_is_private','own_register_operator_catalogue_is_private','own_register_operator_photo_remains_private',
-   'own_register_admin_receipt_is_exact_read_only',
+   'own_register_admin_receipt_is_exact_read_only','own_register_review_intake_requires_confirmation',
   ])assert.deepEqual(fullResult.find(row=>row.name===name),{name,required:true,passed:true,verdict:'PASS'})
   assert.ok(fullResult.some(row=>row.required&&row.passed===false&&row.verdict==='BLOCK RELEASE'),
    'required schema objects outside the fixture are missing and must fail closed')

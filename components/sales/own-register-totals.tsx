@@ -1,6 +1,7 @@
 import {correctionReasons,type OwnRegisterAdminReport} from '@/lib/sales/own-register-admin-report'
 import {ReloadRegisterReport} from './reload-register-report'
 import {OwnCashCount} from './own-cash-count'
+import {OwnRegisterReviewIntake} from './own-register-review-intake'
 import type {OwnRegisterReceiptEvidence} from '@/lib/sales/own-register-receipt-evidence'
 
 const copy={
@@ -85,7 +86,9 @@ export function OwnRegisterTotals({locale,retryHref,closeHref,open,eventId,workp
        [t[8],euro.format(receiptEvidence.originalCents/100)],[t[9],euro.format(receiptEvidence.cashCents/100)],
        ...(receiptEvidence.station==='tokens'?[[t[10],vouchers.format(receiptEvidence.issuedVouchers)] as const]:[]),
       ])}
-      <p>{receiptEvidence.correctionReason?c[0]+': '+c[4+correctionReasons.indexOf(receiptEvidence.correctionReason)]:evidenceText[5]}</p>
+      {receiptEvidence.correctionReason?<p>{c[0]+': '+c[4+correctionReasons.indexOf(receiptEvidence.correctionReason)]}</p>:
+       <OwnRegisterReviewIntake key={[eventId,workplaceId,receiptEvidence.receiptId].join(':')} locale={locale}
+        eventId={eventId} workplaceId={workplaceId} evidence={receiptEvidence} reasons={c.slice(4)}/>}
      </div>}
     </section>}
     <section className="space-y-2 rounded border p-3" aria-labelledby="own-register-corrections" data-own-register-corrections>

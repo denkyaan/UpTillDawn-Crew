@@ -1,6 +1,6 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
-import {parseOwnRegisterReceiptEvidence} from '../lib/sales/own-register-receipt-evidence.ts'
+import {parseOwnRegisterReceiptEvidence,confirmedOwnRegisterReview} from '../lib/sales/own-register-receipt-evidence.ts'
 
 test('only exact receipt evidence with coherent immutable station amounts is shown',()=>{
  const input={eventId:'event',workplaceId:'desk',receiptId:'exact',station:'merch',originalCents:1238,cashCents:1240,
@@ -13,4 +13,14 @@ test('only exact receipt evidence with coherent immutable station amounts is sho
   assert.equal(preview({...input,...patch}),null)
  assert.ok(preview({...input,station:'bar',originalCents:0,cashCents:0,redeemedHalfUnits:1,correctionReason:null}))
  assert.ok(preview({...input,station:'tokens',originalCents:1000,cashCents:1000,issuedVouchers:5}))
+})
+
+test('correction acknowledgement requires the exact receipt and a pending human-review case',()=>{
+ const input={eventId:'event',workplaceId:'desk',receiptId:'exact',station:'merch',requestedAt:'2034-01-03T23:30:09Z',
+  caseId:'fc108939-d9a4-4a81-acaa-6e2958d0d220',reason:'wrong_items',status:'awaiting-manual-review'}
+ const confirmed=value=>confirmedOwnRegisterReview(value,'event','desk','exact','merch')
+ assert.equal(confirmed(input),'wrong_items')
+ for(const patch of [{workplaceId:'elsewhere'},{receiptId:'other'},{station:'bar'},{caseId:'unknown'},
+  {status:'paid'},{requestedAt:'unknown'},{reason:'refunded'},{operatorId:'private'}])
+  assert.equal(confirmed({...input,...patch}),null)
 })
