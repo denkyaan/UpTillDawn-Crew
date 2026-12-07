@@ -44,3 +44,19 @@ test('the writable browser build stays private and reports no release permission
  assert.match(local,/cleanupAndVerify/)
  assert.match(workflow,/UPT_LOCAL_WRITABLE_MAIN_QA:.*migration\/phase-2-3-writable-main-readiness/)
 })
+
+test('the draft PR full local bundle cannot be green with missing, stale or failed localized browser evidence',async()=>{
+ const {includeExactCandidateEvidence}=await import('./main-parity-bundle-report.mjs')
+ const {localizedBrowserSuites}=await import('./localized-browser-suite.mjs')
+ const report=assembleMainParityBundle({...binding,outcomes})
+ const valid={version:1,scope:'disposable-localized-browser-controls',validatedSha:report.sha,compiledSha:report.sha,runId:report.run,runAttempt:report.attempt,
+  suites:localizedBrowserSuites.map(({id})=>({id,status:'pass',durationMs:5}))}
+ for(const input of [{},{localizedOutcome:'failure',localized:valid},{localizedOutcome:'success',localized:{...valid,runAttempt:'90'}}]){
+  const rejected=includeExactCandidateEvidence(report,{localizedRequired:true,...input})
+  assert.equal(rejected.isolatedBundlePassed,false)
+  assert.equal(rejected.exactCandidate.localizedBrowserControls,false)
+ }
+ const green=includeExactCandidateEvidence(report,{localizedRequired:true,localizedOutcome:'success',localized:valid})
+ assert.equal(green.isolatedBundlePassed,true)
+ assert.equal(green.mainCutoverAllowed,false)
+})

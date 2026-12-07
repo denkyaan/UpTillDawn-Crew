@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto'
 import { execFileSync } from 'node:child_process'
 import { readFileSync, writeFileSync } from 'node:fs'
 import { pathToFileURL } from 'node:url'
+import {localizedBrowserSuites,validLocalizedEvidence} from './localized-browser-suite.mjs'
 
 const sha = value => typeof value === 'string' && /^[a-f0-9]{40}$/.test(value)
 const id = value => typeof value === 'string' && /^[1-9][0-9]{0,17}$/.test(value)
@@ -9,7 +10,7 @@ const count = value => Number.isSafeInteger(value) && value >= 0
 const hash = data => createHash('sha256').update(data).digest('hex')
 
 /** A minimal record of the isolated exercise, not a signature or release approval. */
-export function isolatedReleaseReceipt(identity, bundleBytes, ledgerBytes) {
+export function isolatedReleaseReceipt(identity, bundleBytes, ledgerBytes, localizedBytes) {
   const { repository, pr, run, attempt, checkout, tree, base, head, parents } = identity
   if (typeof repository !== 'string' || !/^[a-zA-Z0-9_.-]+\/[a-zA-Z0-9_.-]+$/.test(repository) ||
       ![pr, run, attempt].every(id) || ![checkout, tree, base, head].every(sha) ||
@@ -28,6 +29,8 @@ export function isolatedReleaseReceipt(identity, bundleBytes, ledgerBytes) {
       ledger.binding.runAttempt !== attempt ||
       !['screens', 'backendActions', 'interactive'].every(key => ledger.artifactStatus?.[key] === true))
     throw Error('ISOLATED_RELEASE_RECEIPT_UNBOUND')
+  if (!localizedBytes||!validLocalizedEvidence(JSON.parse(localizedBytes),{sha:checkout,run,attempt}))
+    throw Error('ISOLATED_RELEASE_RECEIPT_LOCALIZED_CONTROLS')
   const { passed, expected } = exact?.browserComparisons ?? {}
   const { verified, total } = exact?.positiveWrites ?? {}
   const { controls, sourceControlsWithVerifiedInteraction: direct,
@@ -43,10 +46,11 @@ export function isolatedReleaseReceipt(identity, bundleBytes, ledgerBytes) {
     repository, pr, run, attempt, checkout, tree, base, head,
     screenComparisons: { passed, expected },
     persistedActions: { verified, total },
+    localizedBrowserSuitesPassed:localizedBrowserSuites.length,
     controls: { inventoried: controls, directlyVerified: direct, notDirectlyVerified: untested, roleControlCases: cases },
     writableDraftVerified: exact.writableBrowserDraft === true,
     offlineReplayVerified: exact.offlineReplay === true,
-    reports: { bundleSha256: hash(bundleBytes), controlLedgerSha256: hash(ledgerBytes) },
+    reports: { bundleSha256: hash(bundleBytes), controlLedgerSha256: hash(ledgerBytes), localizedBrowserSha256:hash(localizedBytes) },
     liveMainVerified: false, productionVerified: false, externalProvidersVerified: false,
   }
 }
@@ -69,7 +73,8 @@ if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) 
   const record = isolatedReleaseReceipt({
     repository: repository.full_name, pr: String(pr.number), run: process.env.GITHUB_RUN_ID,
     attempt: process.env.GITHUB_RUN_ATTEMPT, checkout, tree, parents, base: pr.base.sha, head: pr.head.sha,
-  }, readFileSync(dir + '/main-parity-bundle.json'), readFileSync(dir + '/control-ledger.json'))
+  }, readFileSync(dir + '/main-parity-bundle.json'), readFileSync(dir + '/control-ledger.json'),
+    readFileSync(dir + '/localized-browser-suites.json'))
   const serialized = JSON.stringify(record) + '\n'
   writeFileSync(output, serialized, { mode: 0o600, flag: 'wx' })
   console.log('ISOLATED_RELEASE_RECEIPT ' + serialized.trimEnd())

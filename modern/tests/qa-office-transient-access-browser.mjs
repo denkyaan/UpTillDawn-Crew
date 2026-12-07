@@ -16,7 +16,7 @@ const actor={id,email:'head@example.invalid',aud:'authenticated',role:'authentic
 const profile={id,role:'staff',effective_role:'staff',approved:true,account_blocked:false,is_owner:false,full_name:'Fictieve beheerder',email:actor.email,verified_email:actor.email}
 const encode=o=>Buffer.from(JSON.stringify(o)).toString('base64url')
 const session={access_token:encode({alg:'HS256'})+'.'+encode({sub:id,exp:expires_at,role:'authenticated',aal:'aal1'})+'.fixture',token_type:'bearer',refresh_token:'fixture-refresh',expires_at,expires_in:3600,user:actor}
-const root=fileURLToPath(new URL('../dist',import.meta.url))
+const root=process.env.QA_OFFICE_STATIC_ROOT||fileURLToPath(new URL('../dist',import.meta.url))
 const server=createServer(async(req,res)=>{
  const {pathname}=new URL(req.url,origin)
  const file=pathname.startsWith('/assets/')||pathname.includes('.')?pathname:'/index.html'

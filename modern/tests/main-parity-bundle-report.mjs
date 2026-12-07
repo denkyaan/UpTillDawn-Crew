@@ -1,6 +1,7 @@
 import {execFileSync} from 'node:child_process'
 import {mkdirSync,readFileSync,writeFileSync} from 'node:fs'
 import {fileURLToPath,pathToFileURL} from 'node:url'
+import {validLocalizedEvidence} from './localized-browser-suite.mjs'
 
 const localChecks={
  allSignedTransport:'PARITY_ACTIONS',
@@ -30,7 +31,8 @@ export function includeExactCandidateEvidence(report,files){
  const fresh=(artifact,scope)=>artifact?.validatedSha===report.sha&&artifact.runId===report.run&&
   artifact.runAttempt===report.attempt&&artifact.scope===scope
  const clean=(artifact,scope)=>fresh(artifact,scope)&&Array.isArray(artifact.failures)&&artifact.failures.length===0
- const {actions,auth,browser,screens,rehearsal}=files
+ const {actions,auth,browser,screens,rehearsal,localized}=files
+ const localizedRequired=files.localizedRequired===true
  const actionScope='disposable-loopback-native-handlers-with-signed-users'
  const positive=clean(actions,actionScope)&&Array.isArray(actions.operations)
   ?new Set(actions.operations.filter(x=>x.outcome==='positive'&&x.persistenceVerified===true&&typeof x.id==='string').map(x=>x.id)).size:null
@@ -38,9 +40,11 @@ export function includeExactCandidateEvidence(report,files){
  const browserOk=clean(browser,'local-chromium-compiled-workerd-with-disposable-supabase')
  const screensOk=clean(screens,'local-next-vite-browser-with-native-read-adapter')
  const rehearsalOk=clean(rehearsal,'disposable-loopback')
- return {...report,hosted:{...report.hosted,realDeliveryAndEligibleProviderSandboxes:'external-app-integrations-excluded'},
+ const localizedOk=!localizedRequired||files.localizedOutcome==='success'&&validLocalizedEvidence(localized,report)
+ return {...report,isolatedBundlePassed:report.isolatedBundlePassed&&localizedOk,hosted:{...report.hosted,realDeliveryAndEligibleProviderSandboxes:'external-app-integrations-excluded'},
  excludedFromCutover:['external-integrations-including-documenso'],exactCandidate:{
   positiveWrites:{verified:positive,total:163},
+  localizedBrowserControls:localizedRequired?localizedOk:'not-required-by-this-job',
   browserComparisons:screensOk?{passed:screens.passed,expected:screens.expected}:null,
   signupAndApproval:authOk&&auth.signupApproval?.length===2,
   recovery:authOk&&auth.recoveryCallbacks?.length===2,
@@ -68,7 +72,9 @@ if(process.argv[1]&&pathToFileURL(process.argv[1]).href===import.meta.url){
   const readFile=name=>{try{return JSON.parse(readFileSync(dir+'/'+name+'.json','utf8'))}catch{return null}}
   const actions=readFile('report'),screens=readFile('browser-parity')
   report=includeExactCandidateEvidence(report,{actions,auth:readFile('native-auth-parity'),
-   browser:readFile('standalone-browser'),screens,rehearsal:readFile('release-rehearsal')})
+   browser:readFile('standalone-browser'),screens,rehearsal:readFile('release-rehearsal'),
+   localized:readFile('localized-browser-suites'),localizedRequired:process.env.PARITY_LOCALIZED_REQUIRED==='1',
+   localizedOutcome:process.env.PARITY_LOCALIZED_OUTCOME})
   const {buildAppWideInventory}=await import('./app-wide-coverage-inventory.mjs')
   const inventory=buildAppWideInventory({binding:report,actions,screens,transport:readFile('all-actions')})
   const {buildControlLedger}=await import('../../scripts/qa-control-ledger.mjs')

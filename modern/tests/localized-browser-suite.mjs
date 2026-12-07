@@ -1,0 +1,124 @@
+// These fixtures use synthetic profiles, loopback and transport stubs only.
+import {spawn,execFileSync} from 'node:child_process'
+import {constants} from 'node:fs'
+import {access,mkdir,readFile,writeFile} from 'node:fs/promises'
+import {join} from 'node:path'
+import {pathToFileURL} from 'node:url'
+
+const files=[
+  'modern/tests/qa-office-event-dossier-browser.mjs',
+  'modern/tests/qa-sales-filter-retry-browser.mjs',
+  'modern/tests/qa-role-navigation-languages-browser.mjs',
+  'modern/tests/qa-office-document-scope-browser.mjs',
+  'tests/provider-mapping-recovery-browser.mjs',
+  'tests/address-lookup-browser.mjs',
+  'modern/tests/qa-backstage-independent-flags-browser.mjs',
+  'modern/tests/qa-office-transient-access-browser.mjs',
+  'modern/tests/qa-office-help-browser.mjs',
+  'modern/tests/qa-timesheet-event-scope-browser.mjs',
+  'modern/tests/qa-staff-task-target-browser.mjs',
+  'modern/tests/qa-own-profile-save-browser.mjs',
+  'modern/tests/qa-onboarding-effective-state-browser.mjs',
+  'modern/tests/qa-guestlist-event-scope-browser.mjs',
+  'modern/tests/qa-briefing-event-scope-browser.mjs',
+  'modern/tests/qa-incident-dossier-browser.mjs',
+  'modern/tests/qa-register-event-scope-browser.mjs',
+  'modern/tests/qa-register-correction-summary-browser.mjs',
+  'modern/tests/qa-office-work-queue-browser.mjs',
+  'modern/tests/qa-office-overview-retry-browser.mjs',
+  'modern/tests/qa-office-invoice-page-scope-browser.mjs',
+  'modern/tests/qa-admin-checklist-register-links-browser.mjs',
+  'modern/tests/qa-administration-older-draft-browser.mjs',
+  'modern/tests/qa-administration-field-hints-browser.mjs',
+  'modern/tests/qa-administration-artist-time-browser.mjs',
+  'modern/tests/qa-office-contract-roster-browser.mjs',
+  'modern/tests/qa-admin-artist-workspace-browser.mjs',
+  'modern/tests/qa-promotion-assignment-scope-browser.mjs',
+  'modern/tests/qa-local-error-report-browser.mjs',
+]
+const portGroups={
+  'qa-office-transient-access-browser.mjs':'55320',
+  'qa-register-event-scope-browser.mjs':'55320',
+  'qa-office-overview-retry-browser.mjs':'55415',
+  'qa-office-document-scope-browser.mjs':'55415',
+  'qa-admin-artist-workspace-browser.mjs':'55431',
+  'qa-administration-older-draft-browser.mjs':'55431',
+}
+const key=file=>file.split('/').at(-1)
+export const localizedBrowserSuites=Object.freeze(files.map(file=>Object.freeze({id:key(file),file,portGroup:portGroups[key(file)]??null})))
+const scope='disposable-localized-browser-controls'
+const bound=(sha,run,attempt)=>/^[a-f0-9]{40}$/.test(sha)&&/^[1-9]\d{0,17}$/.test(run)&&/^[1-9]\d{0,3}$/.test(attempt)
+
+export async function collectChecks(suites,parallel,execute){
+ if(!Number.isInteger(parallel)||parallel<1||parallel>4||new Set(suites.map(s=>s.id)).size!==suites.length)
+  throw Error('LOCALIZED_BROWSER_SCHEDULER')
+ const waiting=[...suites],running=new Map(),ports=new Set(),results=[]
+ while(waiting.length||running.size){
+  while(running.size<parallel){
+   const index=waiting.findIndex(s=>!s.portGroup||!ports.has(s.portGroup))
+   if(index<0)break
+   const [suite]=waiting.splice(index,1)
+   if(suite.portGroup)ports.add(suite.portGroup)
+   const start=performance.now()
+   running.set(suite.id,Promise.resolve().then(()=>execute(suite)).then(
+    status=>({suite,status:status==='pass'?'pass':status==='timeout'?'timeout':'fail',durationMs:Math.round(performance.now()-start)}),
+    ()=>({suite,status:'fail',durationMs:Math.round(performance.now()-start)}),
+   ))
+  }
+  const {suite,status,durationMs}=await Promise.race(running.values())
+  running.delete(suite.id)
+  if(suite.portGroup)ports.delete(suite.portGroup)
+  results.push({id:suite.id,status,durationMs})
+  console.log('LOCAL_BROWSER_SUITE',suite.id,status,durationMs+'ms')
+ }
+ return results.sort((a,b)=>a.id.localeCompare(b.id,'en'))
+}
+
+export function validLocalizedEvidence(value,{sha,run,attempt}){
+ if(!bound(sha,run,attempt)||value?.version!==1||value.scope!==scope||
+    value.validatedSha!==sha||value.compiledSha!==sha||value.runId!==run||value.runAttempt!==attempt||
+    !Array.isArray(value.suites)||value.suites.length!==localizedBrowserSuites.length)return false
+ const expected=new Set(localizedBrowserSuites.map(s=>s.id))
+ return value.suites.every(row=>row?.status==='pass'&&Number.isSafeInteger(row?.durationMs)&&row.durationMs>=0&&expected.delete(row.id))
+}
+
+// Print only fixed names/outcomes and a source line when we can identify it.
+function executeSuite(suite){
+ return new Promise(resolve=>{
+  let stderr=''
+  const child=spawn(process.execPath,[suite.file],{stdio:['ignore','ignore','pipe'],timeout:300_000})
+  child.stderr.setEncoding('utf8')
+  child.stderr.on('data',data=>{stderr=(stderr+data).slice(-4096)})
+  child.on('error',()=>resolve('fail'))
+  child.on('close',(code,signal)=>{
+   if(code!==0){
+    const stack=stderr.split('\n').find(line=>line.includes(suite.file+':'))
+    const position=stack?.match(/:(\d+):(\d+)\)?$/)
+    const reason=/EADDRINUSE/.test(stderr)?'port-in-use':/Executable doesn.t exist/.test(stderr)?'browser-unavailable':
+     /TimeoutError/.test(stderr)?'browser-timeout':/AssertionError/.test(stderr)?'assertion':'unclassified'
+    console.log('LOCAL_BROWSER_FAILURE',suite.id,reason,position?position[1]+':'+position[2]:'no-source-line')
+   }
+   resolve(code===0?'pass':signal==='SIGTERM'?'timeout':'fail')
+  })
+ })
+}
+
+if(process.argv[1]&&pathToFileURL(process.argv[1]).href===import.meta.url){
+ const sha=execFileSync('git',['rev-parse','HEAD'],{encoding:'utf8'}).trim()
+ const run=process.env.GITHUB_RUN_ID,attempt=process.env.GITHUB_RUN_ATTEMPT
+ const parallel=Number(process.env.UPT_LOCAL_BROWSER_SUITE_JOBS??4)
+ if(process.argv.length!==2||!bound(sha,run,attempt)||process.env.GITHUB_SHA!==sha||
+    process.env.BOT_SUPABASE_URL!=='http://127.0.0.1:54321'||process.env.UPT_UI_FIXTURE_DB_ORIGIN!==process.env.BOT_SUPABASE_URL)
+  throw Error('LOCALIZED_BROWSER_REHEARSAL_SCOPE')
+ const dist=process.env.QA_OFFICE_STATIC_ROOT
+ if(!dist||!dist.startsWith('/')||
+    (await readFile(join(dist,'.upt-fixture-build-sha'),'utf8')).trim()!==sha)
+  throw Error('LOCALIZED_BROWSER_WRONG_BUILD')
+ if(process.env.CHROMIUM_PATH)await access(process.env.CHROMIUM_PATH,constants.X_OK)
+ const suites=await collectChecks(localizedBrowserSuites,parallel,executeSuite)
+ const record={version:1,scope,validatedSha:sha,compiledSha:sha,runId:run,runAttempt:attempt,suites}
+ const dir=new URL('../../test-results/phase-two-three-local-native/',import.meta.url)
+ await mkdir(dir,{recursive:true})
+ await writeFile(new URL('localized-browser-suites.json',dir),JSON.stringify(record,null,2)+'\n',{mode:0o600,flag:'wx'})
+ if(!validLocalizedEvidence(record,{sha,run,attempt}))process.exitCode=1
+}

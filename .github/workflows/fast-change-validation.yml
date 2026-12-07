@@ -520,6 +520,7 @@ jobs:
           npx playwright install --with-deps chromium
           npm run build:next
           npm --prefix modern run build
+          git rev-parse HEAD > modern/dist/.upt-fixture-build-sha
           UPT_LOCAL_AUTH_RPC_OBSERVER=1 NODE_OPTIONS="${NODE_OPTIONS:+$NODE_OPTIONS }--import=file://$PWD/modern/tests/qa-local-auth-rpc-observer.mjs" \
             npm start -- --hostname 127.0.0.1 > /tmp/phase23-original-app.log 2>&1 &
           echo $! > /tmp/phase23-original-app.pid
@@ -569,22 +570,12 @@ jobs:
           node modern/tests/qa-local-release-browser.mjs
       - name: Verify localized controls and transient recovery with synthetic browser data
         if: ${{ !cancelled() && (github.head_ref == 'automation/main-cross-portal' || (github.event.pull_request.number == 580 && github.head_ref == 'automation/production-release-guard')) && steps.local_browser_build.outcome == 'success' }}
-        timeout-minutes: 8
+        id: parity_localized_controls
+        timeout-minutes: 9
         env:
           UPT_UI_FIXTURE_DB_ORIGIN: http://127.0.0.1:54321
-        run: |
-          set -uo pipefail
-          test "$BOT_SUPABASE_URL" = "$UPT_UI_FIXTURE_DB_ORIGIN" || exit 1
-          (node modern/tests/qa-role-navigation-languages-browser.mjs && node modern/tests/qa-sales-filter-retry-browser.mjs && node tests/provider-mapping-recovery-browser.mjs && node tests/address-lookup-browser.mjs && node modern/tests/qa-backstage-independent-flags-browser.mjs) > /tmp/upt-role-controls.log 2>&1 & roles=$!
-          (node modern/tests/qa-office-transient-access-browser.mjs && node modern/tests/qa-office-help-browser.mjs && node modern/tests/qa-office-event-dossier-browser.mjs && node modern/tests/qa-timesheet-event-scope-browser.mjs && node modern/tests/qa-staff-task-target-browser.mjs && node modern/tests/qa-own-profile-save-browser.mjs && node modern/tests/qa-onboarding-effective-state-browser.mjs && node modern/tests/qa-guestlist-event-scope-browser.mjs && node modern/tests/qa-briefing-event-scope-browser.mjs && node modern/tests/qa-incident-dossier-browser.mjs && node modern/tests/qa-register-event-scope-browser.mjs && node modern/tests/qa-register-correction-summary-browser.mjs && node modern/tests/qa-office-work-queue-browser.mjs && node modern/tests/qa-office-overview-retry-browser.mjs && node modern/tests/qa-office-invoice-page-scope-browser.mjs && node modern/tests/qa-office-document-scope-browser.mjs && node modern/tests/qa-admin-checklist-register-links-browser.mjs && node modern/tests/qa-administration-older-draft-browser.mjs && node modern/tests/qa-administration-field-hints-browser.mjs && node modern/tests/qa-administration-artist-time-browser.mjs && node modern/tests/qa-office-contract-roster-browser.mjs && node modern/tests/qa-admin-artist-workspace-browser.mjs && node modern/tests/qa-promotion-assignment-scope-browser.mjs) > /tmp/upt-office-controls.log 2>&1 & office=$!
-          node modern/tests/qa-local-error-report-browser.mjs > /tmp/upt-error-ai-controls.log 2>&1 & errors=$!
-          failed=0
-          for entry in "role:$roles" "office:$office" "error-ai:$errors"; do
-            name="${entry%%:*}"
-            if ! wait "${entry#*:}"; then failed=1; fi
-            cat "/tmp/upt-$name-controls.log"
-          done
-          exit "$failed"
+          QA_OFFICE_STATIC_ROOT: ${{ github.workspace }}/modern/dist
+        run: node modern/tests/localized-browser-suite.mjs
       - name: Exercise Maker mode choice and inbox controls using only fixture data
         if: ${{ !cancelled() && (github.head_ref == 'automation/main-cross-portal' || (github.event.pull_request.number == 580 && github.head_ref == 'automation/production-release-guard')) && steps.local_browser_build.outcome == 'success' }}
         timeout-minutes: 3
@@ -708,6 +699,8 @@ jobs:
         if: ${{ always() && (github.head_ref == 'migration/phase-2-3-main-parity-bundle' || (github.head_ref == 'migration/phase-2-3-main-cutover-complete' || (github.head_ref == 'migration/phase-2-3-writable-main-readiness' || github.head_ref == 'migration/phase-2-3-post-cutover-main-audit' || ((github.head_ref == 'automation/main-cross-portal' || (github.event.pull_request.number == 580 && github.head_ref == 'automation/production-release-guard')) || github.head_ref == 'automation/production-no-live-provider-probe')))) }}
         env:
           PARITY_ACTIONS: ${{ steps.parity_actions.outcome }}
+          PARITY_LOCALIZED_REQUIRED: ${{ (github.head_ref == 'automation/main-cross-portal' || (github.event.pull_request.number == 580 && github.head_ref == 'automation/production-release-guard')) && '1' || '0' }}
+          PARITY_LOCALIZED_OUTCOME: ${{ steps.parity_localized_controls.outcome }}
           PARITY_ALIGNMENT: ${{ steps.parity_alignment.outcome }}
           PARITY_REHEARSAL: ${{ steps.parity_rehearsal.outcome }}
           PARITY_SCREENS: ${{ steps.parity_screens.outcome }}
