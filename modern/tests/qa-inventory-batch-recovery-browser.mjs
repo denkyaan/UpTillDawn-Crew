@@ -1,0 +1,146 @@
+import assert from 'node:assert/strict'
+import {createServer} from 'node:http'
+import {readFile} from 'node:fs/promises'
+import {resolve,join} from 'node:path'
+import {chromium} from 'playwright'
+import {decode} from '../../lib/migration/wire.ts'
+import {inventoryBatchRowRequest} from '../../lib/administration/inventory-batch-outcome.ts'
+import {megaPeopleResponse} from '../src/api/native-mega-people-actions.ts'
+
+const port=55463, origin='http://127.0.0.1:'+port, database='http://127.0.0.1:54321'
+assert.equal(process.env.BOT_SUPABASE_URL,database,'DISPOSABLE_CI_DATABASE_REQUIRED')
+const root=resolve(process.env.QA_OFFICE_STATIC_ROOT||new URL('../dist',import.meta.url).pathname)
+const id=n=>`11111111-1111-4111-8111-${String(n).padStart(12,'0')}`
+const [actorId,eventId,doc,lineA,lineB,itemA,itemB]=[1,2,3,4,5,6,7].map(id)
+const route='/portals/administration/modules/inventory?event='+eventId
+const action='lib/actions/admin-inventory-batch.ts#receiveAdminInventoryBatch'
+const actor={id:actorId,email:'office@example.invalid',aud:'authenticated',role:'authenticated',app_metadata:{},user_metadata:{},identities:[],created_at:'2026-01-01T00:00:00Z'}
+const profile={id:actorId,role:'admin',effective_role:'admin',approved:true,account_blocked:false,is_owner:false,full_name:'Fictieve medewerker',email:actor.email,verified_email:actor.email}
+const to64=o=>Buffer.from(JSON.stringify(o)).toString('base64url')
+const expires_at=Math.floor(Date.now()/1000)+3600
+const session={access_token:to64({alg:'HS256'})+'.'+to64({sub:actorId,exp:expires_at,role:'authenticated',aal:'aal1'})+'.fixture',token_type:'bearer',refresh_token:'fixture-refresh',expires_at,expires_in:3600,user:actor}
+const lines=[{id:lineA,document_id:doc,description:'Fixture cola',quantity:2},{id:lineB,document_id:doc,description:'Fixture water',quantity:3}]
+const stock=[{id:itemA,event_id:eventId,name:'Fixture cola',is_active:true,available_quantity:0,missing_quantity:0,damaged_quantity:0},{id:itemB,event_id:eventId,name:'Fixture water',is_active:true,available_quantity:0,missing_quantity:0,damaged_quantity:0}]
+const invoice={id:doc,document_number:'BULK-A',event_id:eventId,kind:'purchase_invoice',status:'approved'}
+const server=createServer(async(req,res)=>{
+ const {pathname}=new URL(req.url,origin)
+ const asset=pathname.startsWith('/assets/')||pathname.includes('.')?pathname:'/index.html'
+ const types={js:'application/javascript',css:'text/css',html:'text/html',json:'application/json'}
+ try{res.setHeader('content-type',types[asset.split('.').at(-1)]||'application/octet-stream');res.end(await readFile(join(root,asset)))}
+ catch{res.statusCode=404;res.end()}
+})
+await new Promise(r=>server.listen(port,'127.0.0.1',r))
+const labels={
+ nl:['Alle voorgestelde materialen ontvangen','De voorraadboeking is niet bevestigd. Controleer eerst of deze ontvangst al geboekt is.','Ontvangst controleren','Ontvangen regels: 2','Bevestig dezelfde ontvangst opnieuw'],
+ en:['Receive all suggested items','The stock update is unconfirmed. First check whether this receipt was already posted.','Check receipt','Received lines: 2','Reconfirm the same receipt'],
+ fr:['Réceptionner tous les articles proposés','La mise à jour du stock n’est pas confirmée. Vérifiez d’abord si cette réception a été enregistrée.','Vérifier la réception','Lignes reçues: 2','Reconfirmer la même réception'],
+ de:['Alle vorgeschlagenen Artikel übernehmen','Die Bestandsbuchung ist nicht bestätigt. Prüfe zuerst, ob dieser Wareneingang bereits gebucht wurde.','Wareneingang prüfen','Erhaltene Positionen: 2','Denselben Wareneingang erneut bestätigen'],
+}
+let browser
+try{
+ browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||undefined,args:['--no-sandbox']})
+ for(const [locale,[send,unknown,check,received,retry]] of Object.entries(labels))for(const mobile of [false,true]){
+  const context=await browser.newContext({locale,serviceWorkers:'block',viewport:{width:mobile?390:1280,height:844},isMobile:mobile,hasTouch:mobile})
+  try{
+   await context.addCookies([{name:'sb-127-auth-token',value:'base64-'+to64(session),url:origin},{name:'uptilldawn-language',value:locale,url:origin},{name:'uptilldawn-language-source',value:'account',url:origin}])
+   await context.routeWebSocket('**/*',ws=>ws.close())
+   let stage='post',writes=0,reads=0,committed=[],original=null
+   const missingFirst=locale==='en'||locale==='de'
+   const authz=[{portal:'administration',role:'administrative_staff',approved:true,revoked_at:null}]
+   const db={
+    auth:{getUser:async()=>({data:{user:actor},error:null})},
+    rpc:async(name,args)=>{
+     if(name==='upt_current_session_context')return {data:[profile],error:null}
+     if(name==='upt_can_manage_administration'||name==='upt_is_admin')return {data:true,error:null}
+     assert.equal(name,'upt_admin_receive_inventory_batch')
+     if(original)assert.deepEqual(args,original)
+     else original=args
+     assert.equal(args.p_document,doc)
+     assert.equal(args.p_rows.length,2)
+     writes++
+     if(missingFirst&&writes===1)return {data:null,error:{code:'504'}}
+     if(!committed.length)committed=args.p_rows.map(row=>({request_id:inventoryBatchRowRequest(args.p_request,row.line,row.item),line_id:row.line,item_id:row.item,quantity:row.quantity,received_by:actorId}))
+     return {data:2,error:null}
+    },
+    from(table){
+     const conditions=[]
+     const query={
+      select(){return query},eq(...condition){conditions.push(condition);return query},in(...condition){conditions.push(condition);return query},
+      then(done){
+       if(table==='admin_financial_lines'){
+        assert.deepEqual(conditions,[['document_id',doc],['id',[lineA,lineB]]])
+        return done({data:lines,error:null})
+       }
+       assert.equal(table,'admin_inventory_receipts')
+       reads++
+       const ids=original.p_rows.map(row=>inventoryBatchRowRequest(original.p_request,row.line,row.item))
+       assert.deepEqual(conditions,[['received_by',actorId],['request_id',ids]])
+       return done({data:stage==='partial'?committed.slice(0,1):committed,error:null})
+      },
+     }
+     return query
+    },
+   }
+   const headers={'access-control-allow-origin':origin,'access-control-allow-headers':'*','access-control-allow-methods':'GET,POST,HEAD,OPTIONS','access-control-expose-headers':'Content-Range'}
+   await context.route('**/*',async r=>{
+    const req=r.request(),url=new URL(req.url()),method=req.method(),key=url.pathname.split('/').at(-1)
+    if(url.origin===origin&&!url.pathname.startsWith('/api'))return r.continue()
+    if(url.origin===origin&&url.pathname==='/api/migration/actions'&&req.headers()['x-uptilldawn-action-hint']===action){
+     const source={headers:{origin,'sec-fetch-site':'same-origin','content-type':req.headers()['content-type']},method:'POST',body:req.postDataBuffer()}
+     const body=await new Request(req.url(),source).formData()
+     const [,fields]=decode(JSON.parse(body.get('_args')),body)
+     const write=fields.get('intent')!=='check'
+     const response=await megaPeopleResponse(new Request(req.url(),source),db,action)
+     assert.equal(response.status,200)
+     if(write&&writes===1&&!missingFirst)return r.abort('failed')
+     return r.fulfill({status:response.status,body:await response.text(),contentType:'application/json'})
+    }
+    if(url.origin!==database)return r.fulfill({status:404,json:{}})
+    if(method==='OPTIONS')return r.fulfill({status:204,headers})
+    const data=key==='upt_current_session_context'?[profile]:url.pathname==='/auth/v1/user'?actor:
+     ['upt_is_admin','upt_is_approved','upt_can_manage_administration'].includes(key)?true:
+     key==='upt_my_portal_assignments'?authz:key==='events'?[{id:eventId,name:'Fixture concert',status:'draft',start_at:'2034-01-01T19:00:00Z'}]:
+     key==='admin_financial_documents'?[invoice]:key==='admin_financial_lines'?lines:key==='inventory_items'?stock:
+     key==='admin_inventory_receipts'&&writes>1?committed:[]
+    const single=(req.headers().accept||'').includes('application/vnd.pgrst.object')
+    return r.fulfill({status:200,json:single&&Array.isArray(data)?data[0]??null:data,
+     headers:Array.isArray(data)?{...headers,'content-range':data.length?`0-${data.length-1}/${data.length}`:'*/0'}:headers})
+   })
+   const page=await context.newPage()
+   page.setDefaultTimeout(7500)
+   const tap=target=>mobile?target.tap():target.click()
+   await page.goto(origin+route,{waitUntil:'domcontentloaded'})
+   await tap(page.locator('summary').filter({hasText:/^.+: BULK-A/}))
+   const form=page.locator('[data-bulk-inventory-receipt]')
+   await tap(form.getByRole('checkbox'))
+   await tap(form.getByRole('button',{name:send,exact:true}))
+   await form.getByText(unknown,{exact:true}).waitFor()
+   assert.equal(await form.getByRole('button',{name:send,exact:true}).count(),0)
+   assert.equal(writes,1)
+   if(!missingFirst){
+    stage='partial'
+    await tap(form.getByRole('button',{name:check,exact:true}))
+    await page.locator('[data-bulk-inventory-receipt] button[name=intent]:not([disabled])').waitFor()
+    assert.equal(reads,1);assert.equal(writes,1)
+    assert.equal(await form.getByText(received,{exact:true}).count(),0)
+    stage='complete'
+    await tap(form.getByRole('button',{name:check,exact:true}))
+    await form.getByText(received,{exact:true}).waitFor()
+    assert.equal(reads,2);assert.equal(writes,1)
+   }else{
+    await tap(form.getByRole('button',{name:check,exact:true}))
+    const same=form.getByRole('button',{name:retry,exact:true})
+    await same.waitFor()
+    assert.equal(writes,1);assert.equal(reads,1)
+    await tap(form.getByRole('checkbox'))
+    await tap(same)
+    // An ordinary confirmed write refreshes the inventory and consumes the proposal.
+    await form.waitFor({state:'detached'})
+    assert.equal(writes,2)
+   }
+   assert.equal(committed.length,2)
+   assert.equal(page.url(),origin+route)
+   console.log(JSON.stringify({locale,mobile,missingFirst,writes,reads,localized:true,bookedRows:committed.length}))
+  }finally{await context.close()}
+ }
+}finally{await browser?.close();await new Promise(r=>server.close(r))}

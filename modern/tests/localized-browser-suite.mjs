@@ -27,6 +27,7 @@ const files=[
   'modern/tests/qa-office-work-queue-browser.mjs',
   'modern/tests/qa-office-overview-retry-browser.mjs',
   'modern/tests/qa-office-invoice-page-scope-browser.mjs',
+  'modern/tests/qa-inventory-batch-recovery-browser.mjs',
   'modern/tests/qa-admin-checklist-register-links-browser.mjs',
   'modern/tests/qa-administration-older-draft-browser.mjs',
   'modern/tests/qa-administration-field-hints-browser.mjs',
