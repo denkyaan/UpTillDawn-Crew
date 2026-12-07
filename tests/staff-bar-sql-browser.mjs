@@ -14,6 +14,8 @@ const labels={
  fr:['Recevoir 1 demi-ticket','Recevoir 1 ticket','Encaisser','Encaissement enregistré','Commande suivante','Vérifier à nouveau'],
  de:['1 halben Bon annehmen','1 Bon annehmen','Abrechnen','Buchung erfasst','Nächste Bestellung','Erneut prüfen'],
 }
+const voucherReset={nl:'Ontvangen wissen',en:'Clear received',fr:'Effacer le montant reçu',de:'Erhaltenen Betrag zurücksetzen'}
+const voucherCheck={nl:'Controleer vóór ontvangst',en:'Check before accepting',fr:'Vérifier avant de recevoir',de:'Vor Annahme prüfen'}
 const cupLabels={nl:'Beker toevoegen',en:'Add cup',fr:'Ajouter un gobelet',de:'Becher hinzufügen'}
 const tokenLabels={
  nl:['Afrekenen','Bevestig ontvangen cash','Terug','Ontvangst geboekt','Volgende bestelling','Opnieuw controleren'],
@@ -105,7 +107,7 @@ export async function exerciseStaffRegisterBrowser({actorId,scope,privateBackend
  }):null
  let calls=[],lastIntent=null,badReceiptReads=0,failDiscovery=false,skipBooking=false
  let discoveryOverride=undefined,failSummary=false,malformedDiscovery=false,failPhoto=false,denyDiscovery=false
- let tariffChanged=false,merchChange=null
+ let tariffChanged=false,merchChange=null,barChange=null
  let boundary
  const sameDesk=ref=>['station','eventId','workplaceId'].every(k=>ref[k]===scope[k])
  const exactScope=ref=>sameDesk(ref)&&ref.workSessionId===scope.workSessionId
@@ -126,6 +128,10 @@ export async function exerciseStaffRegisterBrowser({actorId,scope,privateBackend
    if(merchChange&&catalogue?.station==='merch'){
     const kind=merchChange;merchChange=null
     return {...catalogue,tiles:catalogue.tiles.map(tile=>tile.name!=='Shirt'?tile:kind==='stock'?{...tile,available:0}:{...tile,price:tile.price+1})}
+   }
+   if(barChange&&catalogue?.station==='bar'){
+    const kind=barChange;barChange=null
+    return {...catalogue,tariff:{...catalogue.tariff,...(kind==='half'?{allowHalf:false}:{ecoCup:{revision:2,unitHalfUnits:2}})}}
    }
    if(!photoProof?.beforePhoto)return catalogue
    return {...catalogue,tiles:catalogue.tiles.map(tile=>{const legacy={...tile};delete legacy.hasPhoto;return legacy})}
@@ -497,7 +503,7 @@ export async function exerciseStaffRegisterBrowser({actorId,scope,privateBackend
     }
     const reopenReads=ordinary?['discover','discover']:['discover']
     const tile=()=>tokens?page.getByRole('button',{name:/^(?:€\s*5[.,]00|5[.,]00\s*€),/}):page.getByRole('button',{name:merch?/^Shirt,/:/^Cola,/})
-    const checkoutReads=tokens?['catalogue','catalogue']:merch?['catalogue','catalogue']:[]
+    const checkoutReads=tokens||merch?['catalogue','catalogue']:['catalogue','catalogue','catalogue']
     if(tokens){
      await activate(tile())
      assert.equal(await button(checkout).isDisabled(),true,'five euros is below minimum')
@@ -568,6 +574,31 @@ export async function exerciseStaffRegisterBrowser({actorId,scope,privateBackend
       assert.ok(await page.locator('[data-bar-cup-deposit]').textContent())
       assert.equal(await page.locator('[data-bar-cup-deposit]').textContent(),await page.locator('[data-bar-cup-deduction]').textContent())
      }
+     if(ordinary&&endShift){
+      const reads=calls.length
+      try{
+       await endShift(true)
+       assert.equal(await button(half).isDisabled(),true,'an ended Drank shift must not invite receipt of half vouchers')
+       await activate(button(voucherCheck[locale]))
+       await page.locator('[data-staff-bar-tender-status="unavailable"]').waitFor()
+       assert.equal(await button(whole).isDisabled(),true)
+       assert.match(await tile().getAttribute('aria-label'),/: 1$/)
+       assert.deepEqual(calls.splice(reads),['catalogue'])
+       assert.deepEqual(await inspect(),before)
+      }finally{await endShift(false)}
+     }
+     const enabledHalf=()=>button(half).and(page.locator('button:not([disabled])'))
+     await activate(button(voucherCheck[locale]));await enabledHalf().waitFor()
+     await activate(tile())
+     assert.equal(await button(half).isDisabled(),true,'a changed basket needs a fresh read')
+     await tile().press('-')
+     await activate(button(voucherCheck[locale]));await enabledHalf().waitFor()
+     await activate(button(half))
+     assert.equal(await tile().isDisabled(),true,'do not silently discard counted vouchers on product edit')
+     await activate(button(voucherReset[locale]))
+     assert.equal(await tile().isDisabled(),false,'the order can be edited after a deliberate return and reset')
+     assert.equal(await button(half).isDisabled(),true,'return and reset requires a fresh read')
+     await activate(button(voucherCheck[locale]));await enabledHalf().waitFor()
      await activate(button(half));await activate(button(half));await activate(button(whole))
      await activate(button(checkout))
     }
@@ -835,6 +866,17 @@ export async function exerciseStaffRegisterBrowser({actorId,scope,privateBackend
      assert.match(await tile().getAttribute('aria-label'),/: 0$/)
      assert.equal(await button(checkout).isDisabled(),true,'changed price or insufficient stock must stop collection')
      assert.deepEqual(calls.slice(reads),['catalogue'])
+     assert.deepEqual(await inspect(),after)
+    }
+    if(!tokens&&!merch){
+     const reads=calls.length
+     await activate(tile())
+     barChange=mobile&&!ecoCup?'half':'eco'
+     await activate(button(voucherCheck[locale]))
+     await page.locator('[data-staff-bar-tender-status="changed"]').waitFor()
+     assert.equal(await button(checkout).isDisabled(),true)
+     assert.match(await tile().getAttribute('aria-label'),/: 0$/)
+     assert.deepEqual(calls.slice(reads),['catalogue'],'changed voucher conditions never receive or book')
      assert.deepEqual(await inspect(),after)
     }
     await context.close()

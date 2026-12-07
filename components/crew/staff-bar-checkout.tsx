@@ -23,7 +23,7 @@ export function StaffBarCheckout(props:Props){
 
 function BarSession(props:Props){
  const {locale}=props
- const {state,busy,retry:checkReceipt,submit,next:nextOrder,closeUnbooked}=useStaffRegister(props,receipt=>Boolean(receipt.barSummary))
+ const {state,busy,retry:checkReceipt,verifyCatalogue,submit,next:nextOrder,closeUnbooked}=useStaffRegister(props,receipt=>Boolean(receipt.barSummary))
  const [title,checking,unavailable,uncertain,retry,recorded,receiptLabel,next]=copy[locale]
 
  function submitBar(order:BarOrder){
@@ -40,6 +40,11 @@ function BarSession(props:Props){
    closed={state.kind==='closed-unbooked'} previousShift={state.kind==='previous-session'} busy={busy} close={closeUnbooked} next={()=>void nextOrder()}/>}
   {state.kind==='ready'&&<PaperBarRegister locale={locale} voucherPolicy={state.catalogue.tariff}
    products={state.catalogue.tiles.map(tile=>({id:tile.id,name:tile.name,color:tile.color??undefined,menu:tile.menu,vouchers:tile.price,available:tile.available,imageSrc:tile.hasPhoto?staffRegisterPhotoUrl(props.scope,tile.id):undefined}))}
+   checkVouchers={(lines,policy)=>verifyCatalogue(latest=>Boolean(policy&&
+    latest.tariff.allowHalf===policy.allowHalf&&latest.tariff.vouchersPerStrip===policy.vouchersPerStrip&&
+    latest.tariff.ecoCup?.revision===policy.ecoCup?.revision&&latest.tariff.ecoCup?.unitHalfUnits===policy.ecoCup?.unitHalfUnits&&
+    lines.every(line=>latest.tiles.some(tile=>tile.id===line.productId&&tile.price===line.price&&tile.available>=line.quantity&&
+     state.catalogue.tiles.some(original=>original.id===tile.id&&original.menu===tile.menu)))))}
    recordOrder={submitBar}/>}
   {state.kind==='confirmed'&&<><p role="status">{recorded}</p>
    <p>{receiptLabel}: <output data-staff-bar-receipt>{state.receipt.receiptId}</output></p>
