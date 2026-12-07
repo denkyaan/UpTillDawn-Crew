@@ -3,6 +3,8 @@ import { z } from 'zod'
 import { createClient } from '@/lib/supabase/crew-server'
 import { getCurrentUser } from '@/lib/actions/auth'
 import { readStrictJson } from '@/lib/strict-json-body'
+import {operationalSalesFields,operationalRegisterFields,operationalSalesLimit,operationalRegisterLimit,
+  operationalSalesSample,operationalRegisterSample,operationalSalesClassification} from '@/lib/sales/operational-ai-sample'
 
 export const runtime='nodejs'
 export const dynamic='force-dynamic'
@@ -32,6 +34,9 @@ export async function POST(request:Request){
   const parsed=schema.safeParse(body)
   if(!parsed.success)return Response.json({error:'Ongeldige AI-aanvraag.'},{status:400})
 
+  const eventId=parsed.data.eventId
+  const salesQuery=s.from('sales_transactions').select(operationalSalesFields)
+  const registersQuery=s.from('sales_registers').select(operationalRegisterFields)
   const [{data:events,error:eventsError},{data:alerts,error:alertsError},{data:incidents,error:incidentsError},{data:inventory,error:inventoryError},{data:recovery,error:recoveryError},{data:guestlist,error:guestlistError},{data:backstage,error:backstageError},{data:sales,error:salesError},{data:registers,error:registersError}]=await Promise.all([
     s.from('events').select('id,name,status,start_at,end_at').neq('status','archived').order('start_at').limit(20),
     s.rpc('upt_operational_alerts'),
@@ -40,8 +45,8 @@ export async function POST(request:Request){
     s.rpc('upt_recovery_readiness'),
     s.from('event_guestlist_entries').select('id,event_id,name,entry_type,spots_total,spots_checked_in').eq('is_active',true).limit(500),
     s.from('artist_backstage_checklists').select('event_id,guestlist_entry_id,drinks,drinks_ready,artist_received').limit(500),
-    s.from('sales_transactions').select('event_id,workplace_id,product_name,sale_category,quantity,total_cents,payment_method,transaction_type,created_at').order('created_at',{ascending:false}).limit(500),
-    s.from('sales_registers').select('event_id,workplace_id,opening_cash_cents').limit(100),
+    (eventId?salesQuery.eq('event_id',eventId):salesQuery).order('created_at',{ascending:false}).order('id').limit(operationalSalesLimit),
+    (eventId?registersQuery.eq('event_id',eventId):registersQuery).order('event_id').order('workplace_id').limit(operationalRegisterLimit),
   ])
 
   let ai:{run:(model:string,input:Record<string,unknown>)=>Promise<unknown>}|undefined
@@ -59,21 +64,8 @@ export async function POST(request:Request){
       backstage:(backstage||[]).find(item=>item.guestlist_entry_id===row.id)?.artist_received??null,
     }))
 
-  const salesByEvent=new Map<string,{net:number;cash:number;card:number;otherPayment:number;merch:number;tokens:number;otherCategory:number}>()
-  for(const tx of sales||[]){
-    const bucket=salesByEvent.get(tx.event_id)||{net:0,cash:0,card:0,otherPayment:0,merch:0,tokens:0,otherCategory:0}
-    const amount=Number(tx.total_cents||0)*(tx.transaction_type==='refund'?-1:1)
-    bucket.net+=amount
-    if(tx.payment_method==='cash')bucket.cash+=amount
-    else if(tx.payment_method==='card')bucket.card+=amount
-    else bucket.otherPayment+=amount
-    if(tx.sale_category==='merch')bucket.merch+=amount
-    else if(tx.sale_category==='tokens')bucket.tokens+=amount
-    else bucket.otherCategory+=amount
-    salesByEvent.set(tx.event_id,bucket)
-  }
-
-  const eventId=parsed.data.eventId
+  const salesSample=operationalSalesSample(sales,salesError,eventId)
+  const registerSample=operationalRegisterSample(registers,registersError,eventId)
   const inEvent=<T extends {event_id?:string|null;id?:string|null}>(rows:T[])=>eventId?rows.filter(row=>row.event_id===eventId||row.id===eventId):rows
   const context={
     activeEventId:eventId||null,
@@ -85,11 +77,11 @@ export async function POST(request:Request){
     artistPresence:eventId?artistPresence.filter(row=>row.eventId===eventId):artistPresence,
     guestlist:inEvent(guestlist||[]).slice(0,300),
     backstageHospitality:inEvent(backstage||[]).slice(0,300),
-    sales:[...salesByEvent.entries()].filter(([id])=>!eventId||id===eventId).map(([eventId,value])=>({eventId,...value})),
-    cashRegisters:inEvent(registers||[]),
+    sales:salesSample,
+    cashRegisters:registerSample,
     recovery,
-    unavailableSources:[['events',eventsError],['operationalAlerts',alertsError],['incidents',incidentsError],['inventory',inventoryError],['recovery',recoveryError],['guestlist',guestlistError],['backstage',backstageError],['sales',salesError],['registers',registersError]].filter(([,error])=>Boolean(error)).map(([name])=>name),
-    salesClassification:'Cash and card totals only include explicitly labelled transactions; unknown payment methods and categories are reported separately.',
+    unavailableSources:[['events',eventsError],['operationalAlerts',alertsError],['incidents',incidentsError],['inventory',inventoryError],['recovery',recoveryError],['guestlist',guestlistError],['backstage',backstageError],['sales',salesSample===null],['registers',registerSample===null]].filter(([,error])=>Boolean(error)).map(([name])=>name),
+    salesClassification:operationalSalesClassification,
     dataLimitations:'Operational records and sales are capped samples, not exhaustive totals. Do not claim complete revenue, cash balance, inventory, guestlist or incident counts from these samples. Never infer success when a query is unavailable.',
   }
 
