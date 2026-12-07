@@ -14,6 +14,14 @@ const copy={
  de:{title:"Tickets scannen",detail:"Weeztix-Tickets direkt in UpTillDawn scannen. Einlass nur nach Bestätigung von Weeztix.",camera:"Kamera starten",stop:"Kamera stoppen",manual:"Ticketcode eingeben",submit:"Ticket prüfen",waiting:"Onlineprüfung läuft…",ready:"QR-Code vor die Kamera halten.",success:"TICKET GÜLTIG · EINLASS",rejected:"TICKET ABGELEHNT · Nicht ohne Prüfung einlassen.",notFound:"Ticket bei Weeztix nicht gefunden.",forbidden:"Keine Berechtigung für den Ticketscanner.",noConfig:"Weeztix muss für dieses Event verbunden werden.",offline:"Weeztix nicht erreichbar. Kein Einlass.",cameraError:"Kamera nicht verfügbar. Code manuell eingeben.",cameraLoading:"Kamera wird vorbereitet…",invalid:"Ungültiger Weeztix-Ticketcode.",busy:"Ticket wird bereits geprüft.",fallback:"Offizieller Ersatzscanner",setup:"Weeztix verwalten",info:"Onlineprüfung ist erforderlich. Die offizielle App kann nach Synchronisierung offline scannen.",permission:"Nur zugewiesenes Einlasspersonal darf scannen.",unavailable:"QR nicht erkannt. Licht verbessern und Ticket still halten."}
 } as const
 
+const unboundCameraResult={
+ nl:"Ticket verwerkt, maar niet meer in beeld. Controleer de huidige ticketstatus.",
+ en:"Ticket processed but no longer in view. Check its current status.",
+ fr:"Billet traité, mais plus visible. Vérifiez son statut actuel.",
+ de:"Ticket verarbeitet, aber nicht mehr im Bild. Prüfe den aktuellen Ticketstatus.",
+} as const
+const visibleForMs=720
+
 function loadQrDecoder():Promise<QRReader>{
  const existing=(window as QRWindow).jsQR
  if(existing)return Promise.resolve(existing)
@@ -33,7 +41,7 @@ export function WeeztixScannerPanel({eventName,eventId,workplaceId,canManage=fal
  const [cameraLoading,setCameraLoading]=useState(false)
  const [barcode,setBarcode]=useState("")
  const [sending,setSending]=useState(false)
- const [result,setResult]=useState<{ok:boolean;code:string}|null>(null)
+ const [result,setResult]=useState<{ok:boolean;code:string;camera?:boolean}|null>(null)
  const [cameraProblem,setCameraProblem]=useState(false)
  const video=useRef<HTMLVideoElement>(null)
  const canvas=useRef<HTMLCanvasElement>(null)
@@ -42,18 +50,35 @@ export function WeeztixScannerPanel({eventName,eventId,workplaceId,canManage=fal
  const lastDecode=useRef(0)
  const lastAttempt=useRef<{barcode:string;at:number}>({barcode:"",at:0})
  const lastCameraCode=useRef("")
+ const observation=useRef({code:"",revision:0,seenAt:0})
  const busy=useRef(false)
  const decoder=useRef<QRReader|null>(null)
  const mounted=useRef(true)
  useEffect(()=>{const apply=()=>setLocale(activeUiLocale());apply();window.addEventListener(LANGUAGE_APPLIED_EVENT,apply);return()=>window.removeEventListener(LANGUAGE_APPLIED_EVENT,apply)},[])
+ const forgetView=useCallback(()=>{
+  if(!observation.current.code)return
+  observation.current={code:"",revision:observation.current.revision+1,seenAt:0}
+  setResult(previous=>previous?.camera&&previous.ok?null:previous)
+ },[])
  const stop=useCallback(()=>{
+  forgetView()
   if(frame.current!==null){cancelAnimationFrame(frame.current);frame.current=null}
   media.current?.getTracks().forEach(track=>track.stop());media.current=null
   if(video.current)video.current.srcObject=null
   setCameraActive(false)
- },[])
- useEffect(()=>{mounted.current=true;return()=>{mounted.current=false;if(frame.current!==null)cancelAnimationFrame(frame.current);media.current?.getTracks().forEach(track=>track.stop())}},[])
- const send=useCallback(async(value:string)=>{
+ },[forgetView])
+ useEffect(()=>{
+  mounted.current=true
+  const onVisibility=()=>{if(document.hidden)forgetView()}
+  document.addEventListener("visibilitychange",onVisibility)
+  return ()=>{
+   mounted.current=false
+   document.removeEventListener("visibilitychange",onVisibility)
+   if(frame.current!==null)cancelAnimationFrame(frame.current)
+   media.current?.getTracks().forEach(track=>track.stop())
+  }
+ },[forgetView])
+ const send=useCallback(async(value:string,cameraRevision?:number)=>{
   const code=value.trim()
   if(busy.current)return
   if(!validWeeztixBarcode(code)){setResult({ok:false,code:"invalid_request"});return}
@@ -67,7 +92,14 @@ export function WeeztixScannerPanel({eventName,eventId,workplaceId,canManage=fal
    const payload:unknown=await res.json().catch(()=>null)
    const data=payload&&typeof payload==="object"&&"code" in payload?payload as {code?:string;ok?:boolean}:null
    if(!mounted.current)return
-   setResult({ok:res.ok&&data?.code==="admitted"&&data?.ok===true,code:data?.code||"provider_unavailable"})
+   const admitted=res.ok&&data?.code==="admitted"&&data?.ok===true
+   const camera=cameraRevision!==undefined
+   // The server may finish after the operator has moved the ticket or
+   // stopped the camera. Never transfer that acceptance to what is now in view.
+   if(admitted&&camera&&(document.hidden||observation.current.revision!==cameraRevision||
+    observation.current.code!==code||performance.now()-observation.current.seenAt>visibleForMs)){
+    setResult({ok:false,code:"camera_result_unbound",camera})
+   }else setResult({ok:admitted,code:data?.code||"provider_unavailable",camera})
    setBarcode("")
   }catch{if(mounted.current)setResult({ok:false,code:"provider_unavailable"})}
   finally{clearTimeout(deadline);busy.current=false;if(mounted.current)setSending(false)}
@@ -77,29 +109,36 @@ export function WeeztixScannerPanel({eventName,eventId,workplaceId,canManage=fal
    if(!mounted.current||!media.current)return
    frame.current=requestAnimationFrame(nextFrame)
    const now=performance.now()
-   if(now-lastDecode.current<160||busy.current)return
+   if(now-lastDecode.current<160)return
    lastDecode.current=now
    const v=video.current,c=canvas.current,qr=decoder.current
-   if(!v||!c||!qr||v.readyState<2||!v.videoWidth)return
+   const unavailable=()=>{
+    if(now-observation.current.seenAt>visibleForMs)forgetView()
+   }
+   if(!v||!c||!qr||v.readyState<2||!v.videoWidth||document.hidden){unavailable();return}
    const width=Math.min(v.videoWidth,720),height=Math.max(1,Math.round(width*v.videoHeight/v.videoWidth))
    c.width=width;c.height=height
    const ctx=c.getContext("2d",{willReadFrequently:true})
-   if(!ctx)return
+   if(!ctx){unavailable();return}
    ctx.drawImage(v,0,0,width,height)
    const pixels=ctx.getImageData(0,0,width,height)
    const detected=qr(pixels.data,width,height,{inversionAttempts:"attemptBoth"})
    const code=detected?.data.trim()
-   if(!code||code===lastCameraCode.current)return
+   if(!code){unavailable();return}
+   if(code!==observation.current.code)forgetView()
    if(!validWeeztixBarcode(code)){
-    setResult({ok:false,code:"invalid_request"});return
+    if(!busy.current)setResult({ok:false,code:"invalid_request"})
+    return
    }
-   // Holding the same ticket in frame is not an instruction to re-submit.
-   // Preserve the latch across missed frames and provider failures.
+   observation.current={...observation.current,code,seenAt:now}
+   if(busy.current||code===lastCameraCode.current)return
+   // Briefly losing a ticket clears its displayed approval, not its latch.
+   // Holding or re-presenting it still does not retry the provider request.
    lastCameraCode.current=code
-   void send(code)
+   void send(code,observation.current.revision)
   }
   nextFrame()
- },[send])
+ },[send,forgetView])
  async function start(){
   if(cameraLoading||cameraActive)return
   lastCameraCode.current=""
@@ -120,7 +159,7 @@ export function WeeztixScannerPanel({eventName,eventId,workplaceId,canManage=fal
   finally{if(mounted.current)setCameraLoading(false)}
  }
  const t=copy[locale]
- const errorText=result?.code==="invalid_request"?t.invalid:result?.code==="not_configured"?t.noConfig:result?.code==="forbidden"||result?.code==="unauthorized"?t.forbidden:result?.code==="ticket_not_found"?t.notFound:result?.code==="provider_rejected"?t.rejected:t.offline
+ const errorText=result?.code==="camera_result_unbound"?unboundCameraResult[locale]:result?.code==="invalid_request"?t.invalid:result?.code==="not_configured"?t.noConfig:result?.code==="forbidden"||result?.code==="unauthorized"?t.forbidden:result?.code==="ticket_not_found"?t.notFound:result?.code==="provider_rejected"?t.rejected:t.offline
  return <section data-weeztix-scanner className="mt-3 space-y-3 rounded-xl border p-4" aria-label={t.title}>
   <div className="flex items-start gap-2"><ScanLine className="mt-0.5 h-5 w-5 shrink-0" aria-hidden="true"/><div><h2 className="font-semibold">{t.title}</h2><p className="text-sm text-muted-foreground">{eventName}</p></div></div>
   <p className="text-sm">{t.detail}</p>
