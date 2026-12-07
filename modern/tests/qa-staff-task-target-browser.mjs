@@ -1,0 +1,144 @@
+import assert from 'node:assert/strict'
+import {createServer} from 'node:http'
+import {readFile} from 'node:fs/promises'
+import {join,resolve} from 'node:path'
+import {chromium} from 'playwright'
+
+const database='http://127.0.0.1:54321'
+assert.equal(process.env.BOT_SUPABASE_URL,database,'DISPOSABLE_CI_DATABASE_REQUIRED')
+const root=resolve(process.env.QA_OFFICE_STATIC_ROOT||new URL('../dist',import.meta.url).pathname)
+const id=(n)=>'9523a056-e505-4a43-8c17-'+String(n).padStart(12,'0')
+const [actorId,event,other,post,target,foreign,promo,regular,note,check,foreignCheck]=Array.from({length:11},(_,i)=>id(i+1))
+const actor={id:actorId,email:'qa@example.invalid',aud:'authenticated',role:'authenticated',app_metadata:{},user_metadata:{},identities:[],created_at:'2026-01-01T00:00:00Z'}
+const encode=o=>Buffer.from(JSON.stringify(o)).toString('base64url'), expires_at=Math.floor(Date.now()/1000)+3600
+const session={access_token:encode({alg:'HS256'})+'.'+encode({sub:actorId,exp:expires_at,role:'authenticated',aal:'aal1'})+'.fixture',
+ token_type:'bearer',refresh_token:'fixture-refresh',expires_at,expires_in:3600,user:actor}
+const translations={
+ nl:'Deze melding is niet beschikbaar binnen je huidige werkcontext. Hieronder staat wat je wel kunt openen.',
+ fr:'Cette notification n’est pas disponible dans votre contexte de travail actuel. Les éléments accessibles sont affichés ci-dessous.',
+ en:'This notification is not available in your current work context. Available items are shown below.',
+ de:'Diese Meldung ist in deinem aktuellen Arbeitskontext nicht verfügbar. Unten findest du die verfügbaren Einträge.',
+}
+const path=(task=target,eventId=event,workplace=post)=>'/tasks?event='+eventId+'&workplace='+workplace+'&task='+task+'#task-'+task
+const task=(taskId,eventId,title,portal_scope='event_operations',user_id=actorId)=>({
+ id:id(100+Number(taskId.slice(-2))),user_id,portal_scope,status:'NOT STARTED',confirmed_at:null,
+ tasks:{id:taskId,title,description:null,event_id:eventId,workplace_id:post},
+})
+const tasks=[task(regular,event,'Fixture ordinary task',null),task(target,event,'Fixture notified task'),
+ task(foreign,other,'Fixture wrong event task'),task(promo,event,'Fixture promotion task','promotion'),task(id(50),event,'Fixture other user task','event_operations',id(51))]
+const locTime=(diff)=>new Date(Date.now()+diff).toISOString()
+const sheet=(checkId,eventId,title)=>({id:checkId,event_id:eventId,workplace_id:post,title,description:null,kind:'opening',status:'open'})
+let origin
+const server=createServer(async(req,res)=>{
+ const {pathname}=new URL(req.url,origin), asset=pathname.startsWith('/assets/')||pathname.includes('.')?pathname:'/index.html'
+ const types={js:'application/javascript',css:'text/css',html:'text/html',json:'application/json'}
+ try{res.setHeader('content-type',types[asset.split('.').at(-1)]||'application/octet-stream');res.end(await readFile(join(root,asset)))}
+ catch{res.statusCode=404;res.end()}
+})
+await new Promise(r=>server.listen(0,'127.0.0.1',r))
+origin='http://127.0.0.1:'+server.address().port
+let browser
+try{
+ browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||undefined,args:['--no-sandbox']})
+ const old=process.env.UPT_STAFF_TASK_BEFORE==='1'
+ for(const [locale,missing] of Object.entries(translations)){
+  await Promise.all((old?[false]:[false,true]).map(async mobile=>{
+   const ctx=await browser.newContext({locale,serviceWorkers:'block',viewport:{width:mobile?390:1280,height:844},isMobile:mobile,hasTouch:mobile})
+   try{
+    await ctx.addCookies([{name:'sb-127-auth-token',value:'base64-'+encode(session),url:origin},
+     {name:'uptilldawn-language',value:locale,url:origin},{name:'uptilldawn-language-source',value:'account',url:origin}])
+    await ctx.routeWebSocket('**/*',ws=>ws.close())
+    let shiftMode='both',assignmentOutage=false
+    const reads=[],actions=[]
+    const headers={'access-control-allow-origin':origin,'access-control-allow-headers':'*','access-control-allow-methods':'GET,POST,HEAD,OPTIONS'}
+    await ctx.route('**/*',async r=>{
+     const loc=new URL(r.request().url()), method=r.request().method(), key=loc.pathname.split('/').at(-1)
+     if(loc.origin===origin&&!loc.pathname.startsWith('/api'))return r.continue()
+     if(loc.origin!==database)return r.fulfill({status:404,json:{}})
+     if(method==='OPTIONS')return r.fulfill({status:204,headers})
+     if(['task_assignments','operational_checklists','work_attachments','checklist_items'].includes(key))reads.push([key,loc.search])
+     if(method==='POST'&&/upt_(confirm_task_assignment|update_task_status)/.test(key))actions.push(key)
+     const shift=(event_id)=>({event_id,workplace_id:post,scheduled_start:locTime(-1800000),scheduled_end:locTime(1800000)})
+     if(key==='task_assignments'&&assignmentOutage)return r.fulfill({status:503,json:{code:'PGRST000',message:'PRIVATE diagnostic'},
+      headers:{...headers,'retry-after':'0','access-control-expose-headers':'Retry-After'}})
+     let json=key==='upt_current_session_context'?[{id:actorId,role:'staff',effective_role:'staff',approved:true,account_blocked:false,is_owner:false,full_name:'Fictieve medewerker',email:actor.email,verified_email:actor.email}]:
+      loc.pathname==='/auth/v1/user'?actor:
+      ['upt_is_admin','upt_can_manage_administration'].includes(key)?false:
+      ['upt_chat_unread_total','upt_notification_badge_count'].includes(key)?1:
+      key==='crew_notifications'?[{id:note,title:'Fixture inbox task',body:null,link:path(),kind:'task_assignment',created_at:locTime(0),read_at:null}]:
+      key==='event_members'?[{event_id:event}]:
+      key==='events'?[{id:event,end_at:locTime(7200000)},{id:other,end_at:locTime(7200000)}]:
+      key==='shifts'?(shiftMode==='both'?[shift(event),shift(other)]:[shift(other)]):
+      key==='task_assignments'?tasks:
+      key==='operational_checklists'?[sheet(check,event,'Fixture current checklist'),sheet(foreignCheck,other,'Fixture other checklist')]:[]
+     if((r.request().headers().accept||'').includes('application/vnd.pgrst.object')&&Array.isArray(json))json=json[0]??null
+     return r.fulfill({status:200,json,headers})
+    })
+    const page=await ctx.newPage()
+    page.setDefaultTimeout(14000)
+    const goto=url=>page.goto(origin+url,{waitUntil:'domcontentloaded'}),touch=link=>mobile?link.tap():link.click()
+    const blocked=page.locator('[data-staff-task-target-unavailable]')
+    const taskArticle=page.locator('#task-'+target)
+    await goto('/notifications')
+    const notification=page.getByRole('article').filter({hasText:'Fixture inbox task'}).locator('a[href^="/tasks?"]')
+    await notification.waitFor()
+    await touch(notification)
+    await page.getByText('Fixture notified task',{exact:true}).waitFor()
+    if(old){
+     assert.equal(await taskArticle.count(),0)
+     await page.getByText('Fixture wrong event task',{exact:true}).waitFor()
+     console.log('Reproduced prior ignored inbox task anchor and unrelated event task')
+     return
+    }
+    await page.waitForFunction(targetId=>document.activeElement?.id==='task-'+targetId,target)
+    assert.equal(page.url(),origin+path())
+    assert.equal(await taskArticle.getByText('Fixture notified task',{exact:true}).count(),1)
+    assert.equal(await taskArticle.locator('[data-action="task-confirm"]').count(),1)
+    assert.equal(await blocked.count(),0)
+    await page.getByText('Fixture current checklist',{exact:true}).waitFor()
+    for(const unrelated of ['Fixture wrong event task','Fixture other checklist','Fixture promotion task','Fixture other user task']){
+     assert.equal(await page.getByText(unrelated,{exact:true}).count(),0)
+    }
+    const query=(table)=>new URLSearchParams(reads.find(([key])=>key===table)?.[1]||'')
+    assert.equal(query('task_assignments').get('user_id'),'eq.'+actorId)
+    assert.equal(query('task_assignments').get('or'),'(portal_scope.is.null,portal_scope.eq.event_operations)')
+    assert.equal(query('operational_checklists').get('event_id'),'in.('+event+')')
+    assert.ok(query('work_attachments').get('task_id')?.includes(target))
+    assert.ok(!query('work_attachments').get('task_id')?.includes(foreign))
+    for(const url of [path(foreign,other),path(target,event,id(90)),path(promo)]){
+     await goto(url)
+     await blocked.getByText(missing,{exact:true}).waitFor()
+     await page.getByText('Fixture ordinary task',{exact:true}).waitFor()
+     assert.equal(await taskArticle.count(),0)
+     assert.equal(page.url(),origin+url)
+    }
+    const otherOwner=path().replace('#','&user='+id(92)+'#')
+    await goto(otherOwner)
+    await blocked.getByText(missing,{exact:true}).waitFor()
+    assert.equal(await taskArticle.count(),0)
+
+    shiftMode='other'
+    const readsAt=reads.length
+    await goto(path())
+    await blocked.getByText(missing,{exact:true}).waitFor()
+    assert.equal(await page.locator('[data-action="task-confirm"]').count(),0)
+    assert.deepEqual(reads.slice(readsAt),[])
+    shiftMode='both'
+
+    assignmentOutage=true
+    await page.reload({waitUntil:'domcontentloaded'})
+    const retry=page.locator('[data-staff-tasks-hydrated] [role=alert]').getByRole('button')
+    await retry.waitFor({timeout:24000})
+    assert.equal(await blocked.count(),0)
+    assignmentOutage=false
+    await touch(retry)
+    await taskArticle.waitFor()
+    assert.equal(await blocked.count(),0)
+    assert.equal(page.url(),origin+path())
+    assert.deepEqual(actions,[])
+    console.log(locale,mobile?'mobile':'desktop','signed inbox tap, exact task focus, same-role event checks and retry')
+   }finally{await ctx.close()}
+  }))
+  if(old)break
+ }
+}finally{await browser?.close();await new Promise(r=>server.close(r))}

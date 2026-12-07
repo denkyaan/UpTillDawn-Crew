@@ -5,11 +5,14 @@ import Link from "next/link"
 import {useRouter} from "next/navigation"
 import {createClient} from "@/lib/supabase/crew-client"
 import {boundedQueries} from "@/lib/administration/bounded-queries"
+import {ResponsibleNotificationFocus} from "@/components/responsible/responsible-notification-focus"
+import {findResponsibleNotificationTarget,notificationTargetId,responsibleNotificationUnavailable} from "@/lib/responsible-notification-target"
 import {TaskControls} from "@/components/crew/task-controls"
 import {completeOperationalChecklistItem,reopenOperationalChecklistItem,requestInventorySettlement,cancelInventorySettlement} from "@/lib/actions/uptilldawn"
 import {activeUiLocale,LANGUAGE_APPLIED_EVENT,type SupportedUiLocale} from "@/lib/locale-preferences"
 
-type Task={id:string;user_id:string;status:string;confirmed_at:string|null;tasks:{id:string;title:string;description:string|null;event_id:string|null;workplace_id:string|null}|null}
+type TaskContext={task?:unknown;event?:unknown;workplace?:unknown;user?:unknown}
+type Task={id:string;user_id:string;portal_scope:string|null;status:string;confirmed_at:string|null;tasks:{id:string;title:string;description:string|null;event_id:string|null;workplace_id:string|null}|null}
 type Checklist={id:string;event_id:string;workplace_id:string|null;title:string;description:string|null;kind:string;status:string}
 type Item={id:string;checklist_id:string;label:string;required:boolean;requires_photo:boolean;completed_at:string|null;completed_by:string|null;photo_path:string|null}
 type Issue={id:string;item_id:string;user_id:string;quantity:number;outstanding_quantity:number;issued_at:string;notes:string|null}
@@ -24,7 +27,7 @@ const translations={
  de:{title:"Aufgaben",loading:"Aufgaben und Material werden geladen…",failed:"Aufgaben konnten nicht geladen werden.",retry:"Erneut versuchen",wait:"Aufgaben sind ab Beginn deiner Schicht verfügbar.",noTasks:"Keine Aufgaben zugeteilt.",confirm:"Bestätigung ausstehend",check:"Betriebliche Checklisten",noCheck:"Keine Checklisten verfügbar.",done:"ERLEDIGT",open:"OFFEN",complete:"PUNKT ABSCHLIESSEN",reopen:"PUNKT WIEDER ÖFFNEN",required:"PFLICHT",photo:"FOTO ERFORDERLICH",proof:"Beweisfoto ansehen",material:"Mein Material",noMaterial:"Dir ist aktuell kein Material zugeteilt.",outstanding:"Ausstehend",pending:"Meldung wartet auf Prüfung",cancel:"MELDUNG STORNIEREN",note:"Notiz (optional)",quantity:"Menge bearbeiten",returned:"RÜCKGABE MELDEN",damaged:"SCHADEN MELDEN",missing:"VERLUST MELDEN",history:"Letzte Materialmeldungen",movements:"Letzte Materialbewegungen",submitError:"Änderung konnte nicht gespeichert werden.",stateError:"Status derzeit nicht verfügbar.",attachments:"Anhänge",openFile:"ÖFFNEN",filePending:"Anhang wartet auf Sicherheitsprüfung",waiting:"Bestätigung ausstehend",confirmed:"Bestätigt",event:"Event",workplace:"Arbeitsplatz",reload:"Aktualisieren"},
 } as const
 
-export function StaffTasksClient({userId}:{userId:string}){
+export function StaffTasksClient({userId,context}:{userId:string;context?:TaskContext}){
  const db=useMemo(()=>createClient(),[])
  const router=useRouter()
  const [locale,setLocale]=useState<SupportedUiLocale>("nl")
@@ -57,28 +60,30 @@ export function StaffTasksClient({userId}:{userId:string}){
      db.from("shifts").select("event_id,workplace_id,scheduled_start,scheduled_end").eq("user_id",userId).neq("status","cancelled").abortSignal(signal),
     ],2)
     if(events.error||memberships.error||shifts.error)throw Error("Work shift authorization unavailable")
-    const ids=new Set((events.data??[]).map(row=>row.id))
-    const open=(memberships.data??[]).some(row=>ids.has(row.event_id))
     const now=Date.now()
-    const current=(shifts.data??[]).filter(row=>Date.parse(row.scheduled_start)<=now&&Date.parse(row.scheduled_end)>=now)
+    const ids=new Set((events.data??[]).filter(row=>Date.parse(row.end_at)>=now).map(row=>row.id))
+    const assignedOpen=new Set((memberships.data??[]).filter(row=>ids.has(row.event_id)).map(row=>row.event_id))
+    const open=assignedOpen.size>0
+    const current=(shifts.data??[]).filter(row=>assignedOpen.has(row.event_id)&&Date.parse(row.scheduled_start)<=now&&Date.parse(row.scheduled_end)>=now)
     if(!alive)return
     setHasOpenAssigned(open);setActive(current.length>0)
     if(!open||!current.length){
      setAssignments([]);setChecklists([]);setChecklistItems([]);setIssues([]);setRequests([]);setMovements([]);setAttachments([])
      setLoading(false);setError(false);return
     }
+    const eventIds=new Set(current.map(row=>row.event_id))
     const [tasks,checks,issueRows,requestRows,materials,moveRows]=await boundedQueries([
-     db.from("task_assignments").select("id,user_id,status,confirmed_at,tasks(id,title,description,event_id,workplace_id)").eq("user_id",userId).order("created_at").abortSignal(signal),
-     db.from("operational_checklists").select("id,event_id,workplace_id,title,description,kind,status").order("created_at",{ascending:false}).abortSignal(signal),
+     db.from("task_assignments").select("id,user_id,portal_scope,status,confirmed_at,tasks(id,title,description,event_id,workplace_id)").eq("user_id",userId).or("portal_scope.is.null,portal_scope.eq.event_operations").order("created_at").abortSignal(signal),
+     db.from("operational_checklists").select("id,event_id,workplace_id,title,description,kind,status").in("event_id",[...eventIds]).order("created_at",{ascending:false}).abortSignal(signal),
      db.from("inventory_issues").select("id,item_id,user_id,quantity,outstanding_quantity,issued_at,notes").eq("user_id",userId).order("issued_at",{ascending:false}).limit(200).abortSignal(signal),
      db.from("inventory_settlement_requests").select("id,issue_id,status,condition,quantity,notes,decision_note,user_id").eq("user_id",userId).order("created_at",{ascending:false}).limit(100).abortSignal(signal),
      db.from("inventory_items").select("id,name").eq("is_active",true).order("name").abortSignal(signal),
      db.from("inventory_movements").select("id,item_id,movement_type,notes,created_at,quantity").order("created_at",{ascending:false}).limit(10).abortSignal(signal),
     ],2)
     if(tasks.error||checks.error||issueRows.error||requestRows.error||materials.error||moveRows.error)throw Error("Staff task read unavailable")
-    const eventIds=new Set(current.map(row=>row.event_id))
-    const ownTasks=(tasks.data??[]).filter(row=>row.tasks?.event_id&&eventIds.has(row.tasks.event_id)) as Task[]
-    const checkRows=(checks.data??[]) as Checklist[]
+    const ownTasks=(tasks.data??[]).filter(row=>row.user_id===userId&&
+     (row.portal_scope===null||row.portal_scope==="event_operations")&&row.tasks?.event_id&&eventIds.has(row.tasks.event_id)) as Task[]
+    const checkRows=(checks.data??[]).filter(row=>eventIds.has(row.event_id)) as Checklist[]
     const idsForCheck=checkRows.map(c=>c.id)
     const idsForTask=ownTasks.map(t=>t.tasks?.id).filter((x):x is string=>Boolean(x))
     const [itemsResult,filesResult]=await boundedQueries([
@@ -113,17 +118,24 @@ export function StaffTasksClient({userId}:{userId:string}){
   setActionError(false)
   try{await action(fd);refresh()}catch{setActionError(true)}
  }
- const liveTasks=useMemo(()=>assignments,[assignments])
+ // Notification context can only select a row from the signed, currently visible set.
+ const requested=notificationTargetId(context?.task)
+ const exact=!loading&&!error&&active&&context&&(context.user===undefined||notificationTargetId(context.user)===userId)
+  ?findResponsibleNotificationTarget(assignments,requested,context,row=>row.tasks):undefined
+ const anchor=exact&&requested?"task-"+requested:null
+ const liveTasks=exact?[exact,...assignments.filter(row=>row!==exact)]:assignments
  const pending=new Map(requests.filter(x=>x.status==="pending").map(x=>[x.issue_id,x]))
  const inventoryById=new Map(inventory.map(x=>[x.id,x.name]))
  return <main data-staff-tasks-hydrated="true" className="space-y-5 p-4 pb-24 md:p-8">
   <header className="flex justify-between gap-3"><h1 className="text-3xl font-black">{t.title}</h1><button type="button" className="rounded-lg border px-3 py-2 text-sm" onClick={()=>{setLoading(true);refresh()}}>{t.reload}</button></header>
   {loading?<p role="status">{t.loading}</p>:null}
   {error?<p role="alert">{t.failed} <button type="button" className="underline" onClick={()=>{setError(false);setLoading(true);refresh()}}>{t.retry}</button></p>:null}
+  {anchor?<ResponsibleNotificationFocus anchor={anchor}/>:null}
+  {!loading&&!error&&context?.task!==undefined&&!anchor?<p role="status" data-staff-task-target-unavailable>{responsibleNotificationUnavailable[locale]}</p>:null}
   {!loading&&!error&&!hasOpenAssigned?<p className="text-muted-foreground">{t.wait} <Link prefetch={false} href="/events" className="underline">{t.event}</Link></p>:null}
   {!loading&&!error&&hasOpenAssigned&&!active?<p className="rounded-xl border p-4 text-muted-foreground">{t.wait}</p>:null}
   {!loading&&!error&&active?<div className="space-y-5">
-   {liveTasks.length===0?<p>{t.noTasks}</p>:liveTasks.map(row=><article key={row.id} className="space-y-3 rounded-xl border p-4">
+   {liveTasks.length===0?<p>{t.noTasks}</p>:liveTasks.map(row=><article key={row.id} id={row===exact&&anchor?anchor:undefined} tabIndex={row===exact?-1:undefined} className="scroll-mt-24 space-y-3 rounded-xl border p-4">
     <h2 className="font-bold">{row.tasks?.title}</h2>
     <p className="whitespace-pre-wrap text-sm">{row.tasks?.description}</p>
     <p className="text-xs text-muted-foreground">{row.confirmed_at?t.confirmed:t.waiting} · {row.status}</p>
