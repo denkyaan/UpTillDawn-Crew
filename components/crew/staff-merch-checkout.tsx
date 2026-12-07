@@ -22,7 +22,7 @@ export function StaffMerchCheckout(props:Props){
 
 function MerchSession(props:Props){
  const {locale}=props
- const {state,busy,retry,submit,next,closeUnbooked}=useStaffRegister(props,receipt=>Boolean(receipt.merchSummary))
+ const {state,busy,retry,verifyCatalogue,submit,next,closeUnbooked}=useStaffRegister(props,receipt=>Boolean(receipt.merchSummary))
  const [title,checking,unavailable,uncertain,recheck,recorded,receiptLabel,nextLabel,cashOnly]=copy[locale]
  const receipt=state.kind==='confirmed'?state.receipt.merchSummary:null
  function submitMerch(order:MerchOrder){
@@ -39,6 +39,8 @@ function MerchSession(props:Props){
    closed={state.kind==='closed-unbooked'} previousShift={state.kind==='previous-session'} busy={busy} close={closeUnbooked} next={()=>void next()}/>}
   {state.kind==='ready'&&<><p>{cashOnly}</p><MerchTileRegister locale={locale} cashOnly
    products={state.catalogue.tiles.map(tile=>({id:tile.id,name:tile.name,color:tile.color??undefined,menu:tile.menu,priceCents:tile.price,available:tile.available,imageSrc:tile.hasPhoto?staffRegisterPhotoUrl(props.scope,tile.id):undefined}))}
+   checkCash={lines=>verifyCatalogue(latest=>lines.every(line=>latest.tiles.some(tile=>
+    tile.id===line.productId&&tile.price===line.price&&tile.available>=line.quantity)))}
    recordOrder={submitMerch}/></>}
   {receipt&&state.kind==='confirmed'&&<>
    <p role="status">{recorded}</p>

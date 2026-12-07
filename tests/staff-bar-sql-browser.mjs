@@ -105,7 +105,7 @@ export async function exerciseStaffRegisterBrowser({actorId,scope,privateBackend
  }):null
  let calls=[],lastIntent=null,badReceiptReads=0,failDiscovery=false,skipBooking=false
  let discoveryOverride=undefined,failSummary=false,malformedDiscovery=false,failPhoto=false,denyDiscovery=false
- let tariffChanged=false
+ let tariffChanged=false,merchChange=null
  let boundary
  const sameDesk=ref=>['station','eventId','workplaceId'].every(k=>ref[k]===scope[k])
  const exactScope=ref=>sameDesk(ref)&&ref.workSessionId===scope.workSessionId
@@ -122,6 +122,10 @@ export async function exerciseStaffRegisterBrowser({actorId,scope,privateBackend
    if(tariffChanged&&catalogue?.station==='tokens'){
     tariffChanged=false
     return {...catalogue,tariff:{...catalogue.tariff,revision:catalogue.tariff.revision+1,voucherCents:250}}
+   }
+   if(merchChange&&catalogue?.station==='merch'){
+    const kind=merchChange;merchChange=null
+    return {...catalogue,tiles:catalogue.tiles.map(tile=>tile.name!=='Shirt'?tile:kind==='stock'?{...tile,available:0}:{...tile,price:tile.price+1})}
    }
    if(!photoProof?.beforePhoto)return catalogue
    return {...catalogue,tiles:catalogue.tiles.map(tile=>{const legacy={...tile};delete legacy.hasPhoto;return legacy})}
@@ -493,7 +497,7 @@ export async function exerciseStaffRegisterBrowser({actorId,scope,privateBackend
     }
     const reopenReads=ordinary?['discover','discover']:['discover']
     const tile=()=>tokens?page.getByRole('button',{name:/^(?:€\s*5[.,]00|5[.,]00\s*€),/}):page.getByRole('button',{name:merch?/^Shirt,/:/^Cola,/})
-    const checkoutReads=tokens?['catalogue','catalogue']:[]
+    const checkoutReads=tokens?['catalogue','catalogue']:merch?['catalogue','catalogue']:[]
     if(tokens){
      await activate(tile())
      assert.equal(await button(checkout).isDisabled(),true,'five euros is below minimum')
@@ -524,10 +528,32 @@ export async function exerciseStaffRegisterBrowser({actorId,scope,privateBackend
      await activate(tile())
      assert.equal(await button(checkout).isDisabled(),true,'no cash tender selected')
      assert.equal(await button('PayPal-QR').count(),0,'no unsupported provider option')
-     await activate(button({nl:'Cash',en:'Cash',fr:'Espèces',de:'Bar'}[locale]))
+     const selectCash=()=>button({nl:'Cash',en:'Cash',fr:'Espèces',de:'Bar'}[locale])
+     if(ordinary&&endShift){
+      const reads=calls.length
+      try{
+       await endShift(true)
+       await activate(selectCash())
+       await Promise.race([
+        page.locator('[data-staff-merch-tender-status="unavailable"]').waitFor(),
+        page.locator('[data-merch-rounded]').waitFor().then(()=>assert.fail('an ended Merch shift was asked to accept cash')),
+       ])
+       assert.match(await tile().getAttribute('aria-label'),/: 1$/)
+       assert.equal(await button(checkout).isDisabled(),true)
+       assert.deepEqual(calls.splice(reads),['catalogue'])
+       assert.deepEqual(await inspect(),before)
+      }finally{await endShift(false)}
+     }
+     await activate(selectCash())
+     await page.locator('[data-merch-rounded]').waitFor()
+     await activate(tile())
+     assert.equal(await button(checkout).isDisabled(),true,'changing the approved basket resets cash confirmation')
+     await tile().press('-')
+     await activate(selectCash())
+     await page.locator('[data-merch-rounded]').waitFor()
      assert.match(await page.locator('[data-merch-unrounded]').textContent(),/12[.,]38/)
      assert.match(await page.locator('[data-merch-rounded]').textContent(),/12[.,]40/)
-     assert.deepEqual(calls,[...firstReads,'catalogue'],'choosing cash does not finalize a sale')
+     assert.deepEqual(calls,[...firstReads,'catalogue',...checkoutReads],'choosing cash only checks the order')
      await activate(button(checkout))
     }else{
      await activate(tile())
@@ -796,6 +822,19 @@ export async function exerciseStaffRegisterBrowser({actorId,scope,privateBackend
      assert.equal(await button(confirm).count(),0)
      assert.equal(await button(checkout).isDisabled(),true,'changed tariffs reset the basket before any collection')
      assert.deepEqual(calls.slice(reads),['catalogue'],'the synthetic changed tariff does not create an intent')
+     assert.deepEqual(await inspect(),after)
+    }
+    if(merch){
+     const reads=calls.length
+     await activate(tile())
+     merchChange=mobile?'stock':'price'
+     await activate(button({nl:'Cash',en:'Cash',fr:'Espèces',de:'Bar'}[locale]))
+     await page.locator('[data-staff-merch-tender-status="changed"]').waitFor()
+     if(mobile)assert.equal(await tile().isDisabled(),true,'depleted stock is no longer selectable')
+     else assert.match(await tile().getAttribute('aria-label'),/12[.,]39/)
+     assert.match(await tile().getAttribute('aria-label'),/: 0$/)
+     assert.equal(await button(checkout).isDisabled(),true,'changed price or insufficient stock must stop collection')
+     assert.deepEqual(calls.slice(reads),['catalogue'])
      assert.deepEqual(await inspect(),after)
     }
     await context.close()
