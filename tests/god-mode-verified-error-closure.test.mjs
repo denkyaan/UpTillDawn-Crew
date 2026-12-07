@@ -18,7 +18,9 @@ const prodJob=(sha=SHA_A)=>({name:'deploy',run_id:12345,run_attempt:1,status:'co
  jobStep('Deploy production Worker',23,23,24),
  jobStep('Deploy public Worker alias',24,24,25),
  jobStep('Production public-surface smoke',26,27,28),
- jobStep('Record successfully verified production release '+sha,27,28,29),
+ jobStep('Verify exact live Production marker',27,28,29),
+ jobStep('Retain verified Production rollout evidence',28,29,29),
+ jobStep('Record successfully verified production release '+sha,29,29,30),
 ]})
 const jobsPath='/actions/runs/12345/attempts/1/jobs?per_page=30'
 
@@ -99,7 +101,7 @@ test('Maker opens a linked log diagnosis only in its own signed environment and 
 
 test('verified production release is bound to the exact successful workflow step, not dispatch SHA or tag only',async()=>{
  const job=prodJob()
- const [worker,alias,smoke,step]=job.steps
+ const [worker,alias,smoke,marker,upload,step]=job.steps
  const read=async jobs=>readIncidentDeploymentEvidence('production',async path=>{
   if(path.endsWith('/production-current'))return {object:{sha:SHA_A}}
   if(path===jobsPath)return {total_count:jobs.length,jobs}
@@ -109,14 +111,17 @@ test('verified production release is bound to the exact successful workflow step
  assert.deepEqual(await decision([job]),{ok:true,runId:12345,sha:SHA_A,environment:'production',runAttempt:1})
  for(const wrong of [
   {...job,run_id:99999},{...job,run_attempt:2},{...job,conclusion:'failure'},
-  {...job,steps:[worker,alias,smoke,{...step,conclusion:'skipped'}]},
+  {...job,steps:[worker,alias,smoke,marker,upload,{...step,conclusion:'skipped'}]},
   {...job,steps:prodJob(SHA_B).steps},
+  {...job,steps:[worker,alias,smoke,step]},
+  {...job,steps:[worker,alias,smoke,marker,step]},
+  {...job,steps:[worker,alias,smoke,marker,{...upload,conclusion:'failure'},step]},
   {...job,steps:[...job.steps,step]},
-  {...job,steps:[alias,smoke,step]},
-  {...job,steps:[worker,{...alias,started_at:gt(23)},smoke,step]},
-  {...job,steps:[worker,alias,smoke,{...step,completed_at:gt(31)}]},
-  {...job,steps:[{...worker,started_at:null},alias,smoke,step]},
-  {...job,steps:[{...worker,number:29},alias,smoke,step]},
+  {...job,steps:[alias,smoke,marker,upload,step]},
+  {...job,steps:[worker,{...alias,started_at:gt(23)},smoke,marker,upload,step]},
+  {...job,steps:[worker,alias,smoke,marker,upload,{...step,completed_at:gt(31)}]},
+  {...job,steps:[{...worker,started_at:null},alias,smoke,marker,upload,step]},
+  {...job,steps:[{...worker,number:40},alias,smoke,marker,upload,step]},
  ])assert.equal((await decision([wrong])).ok,false)
  const workflow=readFileSync('.github/workflows/deploy-cloudflare.yml','utf8')
  const smokeIndex=workflow.indexOf('Production public-surface smoke')

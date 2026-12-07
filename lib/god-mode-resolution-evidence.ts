@@ -20,7 +20,10 @@ function productionProof(jobs:unknown[],run:DeployEvidence){
  if(!evidenceObject(job)||job.run_id!==run.id||job.run_attempt!==run.run_attempt||!successfulStep(job)||!Array.isArray(job.steps))return
  const steps=job.steps.filter(evidenceObject)
  const names=[(name:unknown)=>name==='Deploy production Worker',(name:unknown)=>name==='Deploy public Worker alias',
-  (name:unknown)=>name==='Production public-surface smoke',(name:unknown)=>typeof name==='string'&&publishedStep.test(name)]
+  (name:unknown)=>name==='Production public-surface smoke',
+  (name:unknown)=>name==='Verify exact live Production marker',
+  (name:unknown)=>name==='Retain verified Production rollout evidence',
+  (name:unknown)=>typeof name==='string'&&publishedStep.test(name)]
  const startOfRun=timestamp(run.created_at), endOfRun=timestamp(run.updated_at)
  let previousEnd=startOfRun, previousNum=0
  let rollout_started_at:string|undefined, published_sha:string|undefined

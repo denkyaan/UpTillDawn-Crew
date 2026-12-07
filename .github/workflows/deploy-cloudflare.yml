@@ -130,8 +130,21 @@ jobs:
       - name: Production Supabase RPC contract
         run: node scripts/production-schema-contract.mjs --signed-rpcs
 
+      - name: Stamp the exact release and attempt into the public build
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Like the ancestry gate, take the proof script from dispatch Main
+          # even when this rollout uses an earlier CI-validated checkout.
+          gate="$RUNNER_TEMP/upt-production-rollout-marker.mjs"
+          git show "$GITHUB_SHA:scripts/production-rollout-marker.mjs" > "$gate"
+          node "$gate" --prepare
+
       - name: Build Cloudflare Worker
         run: npm run build:cloudflare
+
+      - name: Check release marker is packaged before changing Production
+        run: node "$RUNNER_TEMP/upt-production-rollout-marker.mjs" --verify-build
 
       - name: Dry-run and inspect final Wrangler bundle before production deployment
         shell: bash
@@ -263,6 +276,17 @@ jobs:
             echo "::error::Production service-worker smoke failed"
             exit 1
           fi
+
+      - name: Verify exact live Production marker
+        run: node "$RUNNER_TEMP/upt-production-rollout-marker.mjs" --verify
+
+      - name: Retain verified Production rollout evidence
+        uses: actions/upload-artifact@v4
+        with:
+          name: production-rollout-${{ github.run_id }}-${{ github.run_attempt }}-${{ env.RELEASE_SHA }}
+          path: test-results/production-rollout/verified-release.json
+          if-no-files-found: error
+          retention-days: 30
 
       - name: Record successfully verified production release ${{ inputs.release_sha || github.sha }}
         env:

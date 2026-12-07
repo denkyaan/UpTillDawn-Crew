@@ -177,7 +177,8 @@ test('Next Maker source and SQL metadata use local read-only access without exte
     started_at:'2026-11-12T10:'+start+':00Z',completed_at:'2026-11-12T10:'+end+':00Z'})
    return Response.json({total_count:1,jobs:[{name:'deploy',run_id:12345,run_attempt:2,status:'completed',conclusion:'success',steps:[
     step('Deploy production Worker',23,23,24),step('Deploy public Worker alias',24,24,25),
-    step('Production public-surface smoke',26,27,28),step('Record successfully verified production release '+sha,27,28,29),
+    step('Production public-surface smoke',26,27,28),step('Verify exact live Production marker',27,28,29),
+    step('Retain verified Production rollout evidence',28,29,29),step('Record successfully verified production release '+sha,29,29,30),
    ]}]})
   }
   assert.equal((await close()).status,409)

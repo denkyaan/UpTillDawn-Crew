@@ -46,3 +46,6 @@ modern/.wrangler-*-dry-run/
 # Non-deployable standalone rehearsal output (contains generated artifacts only)
 modern/.wrangler-standalone-*
 modern/.standalone-production-dist/
+
+# Generated only by the exact production rollout job.
+/public/uptilldawn-release.json
