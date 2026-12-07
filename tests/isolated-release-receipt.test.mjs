@@ -21,7 +21,7 @@ function files(i = identity) {
         'expandedScreensAndNavigation', 'roleLoginAndRecovery', 'standaloneBrowserAndOfflineFixture',
         'isolatedDatabaseDestroyed'].map(key => [key, 'success'])),
       exactCandidate: { browserComparisons: { passed: 370, expected: 370 }, positiveWrites: { verified: 162, total: 163 },
-        writableBrowserDraft: true, offlineReplay: true }, privateRow: 'fixture-must-not-be-copied' },
+        writableBrowserDraft: true, offlineReplay: true, packedRegisterWorkerd:true }, privateRow: 'fixture-must-not-be-copied' },
     { binding: { validatedSha: i.checkout, runId: i.run, runAttempt: i.attempt },
       artifactStatus: { screens: true, backendActions: true, interactive: true },
       counts: { controls: 1751, sourceControlsWithVerifiedInteraction: 18,
@@ -29,6 +29,10 @@ function files(i = identity) {
         signedBackendActionsWithPersistence: 162 }, privateRow: 'fixture-must-not-be-copied' },
     {version:1,scope:'disposable-localized-browser-controls',validatedSha:i.checkout,compiledSha:i.checkout,runId:i.run,runAttempt:i.attempt,
       suites:localizedBrowserSuites.map(({id})=>({id,status:'pass',durationMs:10,privateRow:'fixture-must-not-be-copied'}))},
+    {scope:'packed-main-workerd-disposable-cashier',validatedSha:i.checkout,runId:i.run,runAttempt:i.attempt,
+      packagedWorkerSha256:'7'.repeat(64),releaseProfileSha256:'8'.repeat(64),stations:['tokens','bar','merch'],
+      disabledDefaultVerified:true,wrongOriginAndAnonymousDenied:true,lostResponseNoReplayVerified:true,
+      fixturePermissionsRestored:true,externalRequestsSent:0,versionUploaded:false,privateRow:'fixture-must-not-be-copied'},
   ]
 }
 const mint = (i, data = files()) => isolatedReleaseReceipt(i, ...data.map(item => JSON.stringify(item)))
@@ -40,6 +44,7 @@ test('compact evidence preserves distinct counts but not raw rows or deployment 
   assert.deepEqual(receipt.controls, { inventoried: 1751, directlyVerified: 18, notDirectlyVerified: 1733, roleControlCases: 51 })
   assert.equal(receipt.productionVerified, false)
   assert.equal(receipt.localizedBrowserSuitesPassed,localizedBrowserSuites.length)
+  assert.equal(receipt.packedRegisterStationsPassed,3)
   assert.equal(receipt.liveMainVerified, false)
   assert.equal(receipt.externalProvidersVerified, false)
   assert.doesNotMatch(JSON.stringify(receipt), /fixture-must-not-be-copied/)
@@ -65,6 +70,11 @@ test('cross-run, cross-attempt, wrong-merge, failed and incomplete evidence fail
     (b, l, controls) => { controls.suites.pop() },
     (b, l, controls) => { controls.suites[0]=controls.suites[1] },
     (b, l, controls) => { controls.suites[0].status='timeout' },
+    (b) => { b.exactCandidate.packedRegisterWorkerd=false },
+    (b,l,controls,packed) => { packed.runAttempt='2' },
+    (b,l,controls,packed) => { packed.stations.pop() },
+    (b,l,controls,packed) => { packed.externalRequestsSent=1 },
+    (b,l,controls,packed) => { packed.versionUploaded=true },
   ]) {
     const data = files()
     change(...data)
@@ -89,12 +99,13 @@ test('CLI resolves real merge identity in a depth-one checkout and rejects a dif
     git(['clone', '-q', '--depth=1', '-b', 'proof', 'file://' + src, cwd], dir)
     assert.equal(git(['rev-parse', '--is-shallow-repository'], cwd), 'true')
     const actual = { ...identity, checkout, tree, base, head }
-    const [bundle, ledger, localized] = files(actual)
+    const [bundle, ledger, localized, packed] = files(actual)
     const eventPath = join(dir, 'event.json'), output = join(dir, 'receipt.json')
     const [bundleFile, ledgerFile] = ['main-parity-bundle.json', 'control-ledger.json'].map(name => join(dir, name))
     writeFileSync(bundleFile, JSON.stringify(bundle))
     writeFileSync(ledgerFile, JSON.stringify(ledger))
     writeFileSync(join(dir,"localized-browser-suites.json"),JSON.stringify(localized))
+    writeFileSync(join(dir,"packed-staff-register.json"),JSON.stringify(packed))
     const writeEvent = (candidate, repo = actual.repository) => writeFileSync(eventPath, JSON.stringify({
       repository: { full_name: actual.repository },
       pull_request: { number: 580, base: { ref: 'main', sha: base, repo: { full_name: actual.repository } },
@@ -107,7 +118,7 @@ test('CLI resolves real merge identity in a depth-one checkout and rejects a dif
       stdio: ['ignore', 'pipe', 'pipe'] }).toString()
     writeEvent(head)
     assert.match(run(output), /^ISOLATED_RELEASE_RECEIPT /)
-    assert.deepEqual(JSON.parse(readFileSync(output)), mint({ ...actual, parents: [base, head] }, [bundle, ledger, localized]))
+    assert.deepEqual(JSON.parse(readFileSync(output)), mint({ ...actual, parents: [base, head] }, [bundle, ledger, localized, packed]))
     writeEvent(s('f'))
     assert.throws(() => run(join(dir, 'wrong-head')), /ISOLATED_RELEASE_RECEIPT_IDENTITY/)
     writeEvent(head, 'fork/repo')

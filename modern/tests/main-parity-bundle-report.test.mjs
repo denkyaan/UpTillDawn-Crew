@@ -60,3 +60,22 @@ test('the draft PR full local bundle cannot be green with missing, stale or fail
  assert.equal(green.isolatedBundlePassed,true)
  assert.equal(green.mainCutoverAllowed,false)
 })
+
+test('required packaged cashier evidence needs exact Worker proof and an explicit successful step',async()=>{
+ const {includeExactCandidateEvidence}=await import('./main-parity-bundle-report.mjs')
+ const report={sha:'a'.repeat(40),run:'17',attempt:'2',isolatedBundlePassed:true,hosted:{},local:{},mainCutoverAllowed:false}
+ const valid={scope:'packed-main-workerd-disposable-cashier',validatedSha:report.sha,runId:report.run,runAttempt:report.attempt,
+  packagedWorkerSha256:'7'.repeat(64),releaseProfileSha256:'8'.repeat(64),stations:['tokens','bar','merch'],
+  disabledDefaultVerified:true,wrongOriginAndAnonymousDenied:true,lostResponseNoReplayVerified:true,
+  fixturePermissionsRestored:true,externalRequestsSent:0,versionUploaded:false}
+ for(const [packedRegisterOutcome,packedRegister] of [
+  ['skipped',valid],['success',null],['success',{...valid,runAttempt:'1'}],
+  ['success',{...valid,stations:['tokens','bar','bar']}],['success',{...valid,disabledDefaultVerified:false}],
+ ]){
+  assert.equal(includeExactCandidateEvidence(report,{packedRegisterRequired:true,packedRegisterOutcome,packedRegister}).isolatedBundlePassed,false)
+ }
+ const green=includeExactCandidateEvidence(report,{packedRegisterRequired:true,packedRegisterOutcome:'success',packedRegister:valid})
+ assert.equal(green.isolatedBundlePassed,true)
+ assert.equal(green.exactCandidate.packedRegisterWorkerd,true)
+ assert.equal(green.mainCutoverAllowed,false)
+})

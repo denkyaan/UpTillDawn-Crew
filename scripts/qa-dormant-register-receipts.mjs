@@ -361,7 +361,9 @@ try{
  await q("update public.profiles set role='staff' where id=$1",[staff])
  // Optional end-to-end Worker HTTP proof. Only this fixture binds the
  // verified synthetic Supabase request to the disposable signed transaction.
- const httpFixture=process.env.UPT_DISPOSABLE_STAFF_SIGNED_HTTP==='1'?
+ const packed=process.env.UPT_DISPOSABLE_STAFF_SIGNED_HTTP==='packed'
+ const packedStations=[]
+ const httpFixture=(packed||process.env.UPT_DISPOSABLE_STAFF_SIGNED_HTTP==='1')?
   await import('../modern/tests/staff-register-http-fixture.mjs'):null
  async function throughNativeHttp(station,desk,requestId,body){
   if(!httpFixture)return book(station,desk,requestId,
@@ -369,14 +371,21 @@ try{
   let original=null,checkoutCalls=0
   const scope=scopeFor(station,desk)
   const ref={...scope,requestId}
-  await httpFixture.withSignedStaffWorker({actor:staff,testEvent:event,
+  await httpFixture.withSignedStaffWorker({actor:staff,testEvent:event,packed,
    lookupIdentity:()=>[{id:staff,role:'staff',effective_role:'staff',approved:true,account_blocked:false,is_owner:false}],
    replayRpc:async args=>{
     const result=await asSignedTransport('authenticated',args)
     if(args.p_command==='checkout'){checkoutCalls++;original=result;throw new TypeError('SQL committed; response lost')}
     return result
    },
-  },async({call})=>{
+  },async({call,calls})=>{
+   if(packed){
+    const wrongOrigin=await call('active-register',{origin:'https://crew.uptilldawn.workers.dev'})
+    assert.equal(wrongOrigin.status,503)
+    assert.deepEqual(await wrongOrigin.json(),{error:'runtime_scope_denied'})
+    assert.equal((await call('active-register',{cookies:''})).status,401)
+    assert.deepEqual(calls,[],'wrong origin and anonymous requests never reach the database')
+   }
    assert.deepEqual(await (await call('active-register')).json(),scope)
    const scoped=await call('catalogue?'+new URLSearchParams(scope))
    assert.equal(scoped.status,200)
@@ -423,7 +432,8 @@ try{
    }})
 
   })
-  console.log('Staff register native HTTP → signed PostgreSQL, exact checkout and receipt: '+station)
+  if(packed)packedStations.push(station)
+  console.log('Staff register '+(packed?'packaged Main workerd':'native HTTP')+' → signed PostgreSQL, exact checkout and receipt: '+station)
   return original
  }
  const liveScope={p_station:'tokens',p_event:event,p_workplace:ownTokens,p_session:session}
@@ -1004,5 +1014,9 @@ try{
  console.log('Exact production metadata SQL: ' + expectedChecks.length +
   ' required verdicts under the limited reader, with private data and migration contents denied.')
  console.log('Private dormant register settlement: all three stations use stored prices, atomic stock and receipt, strict cash rounding, and recoverable original shift without replay.')
+ if(packed){
+  const {recordPackedStaffRegisterRuntime}=await import('../modern/tests/packed-staff-register-runtime.mjs')
+  recordPackedStaffRegisterRuntime(packedStations)
+ }
 
 }finally{await db.close()}

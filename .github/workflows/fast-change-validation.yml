@@ -674,6 +674,20 @@ jobs:
           export MINIFLARE_WORKERD_PATH="$test_dir/node_modules/@cloudflare/workerd-linux-64/bin/workerd"
           test -x "$MINIFLARE_WORKERD_PATH"
           node modern/tests/qa-local-standalone-browser.mjs
+      - name: Exercise the packaged Main cashier in disposable workerd
+        id: parity_packed_register
+        if: ${{ !cancelled() && github.event.pull_request.number == 580 && github.head_ref == 'automation/production-release-guard' && github.event.pull_request.head.repo.full_name == github.repository && steps.local_browser_build.outcome == 'success' }}
+        timeout-minutes: 3
+        run: |
+          set -euo pipefail
+          test "$BOT_SUPABASE_URL" = "http://127.0.0.1:54321"
+          sandbox_dir="$(mktemp -d)"
+          trap 'rm -rf -- "$sandbox_dir"' EXIT
+          npm install --prefix "$sandbox_dir" --no-save --ignore-scripts --no-audit --no-fund @electric-sql/pglite@0.6.1 workerd@1.20261201.1
+          export MINIFLARE_WORKERD_PATH="$sandbox_dir/node_modules/@cloudflare/workerd-linux-64/bin/workerd"
+          test -x "$MINIFLARE_WORKERD_PATH"
+          QA_VALIDATED_SHA="$(git rev-parse HEAD)" node modern/scripts/build-main-writable-release.mjs
+          UPT_DISPOSABLE_STAFF_SIGNED_HTTP=packed node scripts/qa-dormant-register-receipts.mjs "$sandbox_dir/node_modules/@electric-sql/pglite/dist/index.js"
       - name: Classify original local server failures without exposing log contents
         if: always()
         run: |
@@ -705,6 +719,8 @@ jobs:
           PARITY_ACTIONS: ${{ steps.parity_actions.outcome }}
           PARITY_LOCALIZED_REQUIRED: ${{ (github.head_ref == 'automation/main-cross-portal' || (github.event.pull_request.number == 580 && github.head_ref == 'automation/production-release-guard')) && '1' || '0' }}
           PARITY_LOCALIZED_OUTCOME: ${{ steps.parity_localized_controls.outcome }}
+          PARITY_PACKED_REGISTER_REQUIRED: ${{ (github.event.pull_request.number == 580 && github.head_ref == 'automation/production-release-guard') && '1' || '0' }}
+          PARITY_PACKED_REGISTER_OUTCOME: ${{ steps.parity_packed_register.outcome }}
           PARITY_ALIGNMENT: ${{ steps.parity_alignment.outcome }}
           PARITY_REHEARSAL: ${{ steps.parity_rehearsal.outcome }}
           PARITY_SCREENS: ${{ steps.parity_screens.outcome }}
