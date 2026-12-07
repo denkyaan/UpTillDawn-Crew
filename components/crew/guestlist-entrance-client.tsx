@@ -1,8 +1,10 @@
 'use client'
 
-import { useEffect,useMemo,useState } from 'react'
+import { useEffect,useMemo,useRef,useState } from 'react'
 import { createClient } from '@/lib/supabase/crew-client'
 import { humanizeAppError } from '@/lib/client-error-message'
+import { activeUiLocale, LANGUAGE_APPLIED_EVENT, type SupportedUiLocale } from '@/lib/locale-preferences'
+import { requestTimeoutMs, type RequestClass } from '@/lib/request-timeout-policy'
 import { removeGuestlistEntry,updateGuestlistEntry } from '@/lib/actions/guestlist'
 
 export type GuestlistEntry={
@@ -17,6 +19,34 @@ export type GuestlistEntry={
   source_document_name:string|null
   last_checked_in_at:string|null
   arrival_notified_at:string|null
+}
+
+type Count = { checked: number; total: number }
+type Unconfirmed = { previous: number; expected: number; state: 'unknown' | 'unavailable' | 'same' | 'concurrent' }
+
+const recoveryCopy = {
+  nl:{retry:'Status opnieuw ophalen',busy:'Status ophalen…',unknown:'De wijziging is mogelijk verwerkt. Controleer eerst de status voordat je opnieuw boekt.',unavailable:'De actuele status kon niet worden opgehaald. Er is niets opnieuw geboekt.',same:'De teller is ongewijzigd. Controleer met de verantwoordelijke wie binnen is voordat je opnieuw registreert.',concurrent:'De teller kwam anders uit dan verwacht of wijzigde tijdens het ophalen. Controleer de huidige status opnieuw.',totals:'Minstens één registratie is onbevestigd. Het overzicht toont de laatst opgehaalde aantallen.'},
+  en:{retry:'Refresh guest status',busy:'Checking guest status…',unknown:'The change may have gone through. Check the current status before registering again.',unavailable:'Could not check the current status. No check-in was repeated.',same:'The count has not changed. Check with the shift lead who is inside before registering again.',concurrent:'The count was different from expected or changed during the check. Refresh the current status again.',totals:'At least one change is unconfirmed. The overview shows the last observed counts.'},
+  fr:{retry:'Actualiser le statut',busy:'Vérification du statut…',unknown:'La modification a peut-être été enregistrée. Vérifiez le statut avant de recommencer.',unavailable:'Impossible de récupérer le statut actuel. Aucun pointage n’a été renvoyé.',same:'Le compteur est inchangé. Vérifiez avec le responsable qui est entré avant de réessayer.',concurrent:'Le compteur diffère du résultat attendu ou a changé pendant la vérification. Actualisez le statut.',totals:'Au moins une modification reste non confirmée. L’aperçu indique les derniers nombres observés.'},
+  de:{retry:'Gästestatus aktualisieren',busy:'Status wird geprüft…',unknown:'Die Änderung wurde möglicherweise gespeichert. Prüfe den Status vor einer erneuten Buchung.',unavailable:'Der aktuelle Status konnte nicht gelesen werden. Keine Buchung wurde wiederholt.',same:'Der Zähler ist unverändert. Kläre mit der Schichtleitung, wer bereits eingelassen wurde.',concurrent:'Der Zähler weicht vom erwarteten Stand ab oder änderte sich während der Prüfung. Rufe den Status erneut ab.',totals:'Mindestens eine Änderung ist unbestätigt. Die Übersicht zeigt die zuletzt ermittelten Zahlen.'},
+} as const
+
+function validCounts(checked:unknown,total:unknown):Count|null {
+  return typeof checked==='number'&&typeof total==='number'&&Number.isInteger(checked)&&Number.isInteger(total)&&
+    total>=1&&total<=100&&checked>=0&&checked<=total ? {checked,total} : null
+}
+
+async function bounded<T>(kind:RequestClass,start:(signal:AbortSignal)=>PromiseLike<T>):Promise<T>{
+  const controller=new AbortController()
+  let timer:ReturnType<typeof setTimeout>|undefined
+  try{
+    return await Promise.race([
+      Promise.resolve(start(controller.signal)),
+      new Promise<never>((_,reject)=>{
+        timer=setTimeout(()=>{reject(new Error('Guestlist request timeout'));controller.abort()},requestTimeoutMs(kind))
+      }),
+    ])
+  }finally{clearTimeout(timer)}
 }
 
 export function GuestlistEntranceClient({
@@ -35,6 +65,17 @@ export function GuestlistEntranceClient({
   const [filter,setFilter]=useState<'all'|'artist'|'guest'|'open'|'complete'>('all')
   const [message,setMessage]=useState('')
   const [pendingEntry,setPendingEntry]=useState<string|null>(null)
+  const [locale,setLocale]=useState<SupportedUiLocale>('nl')
+  const [unconfirmed,setUnconfirmed]=useState<Record<string,Unconfirmed>>({})
+  const pendingRef=useRef(false)
+  const observed=useRef(new Map<string,number>())
+  const t=recoveryCopy[locale]
+  useEffect(()=>{
+    const sync=()=>setLocale(activeUiLocale())
+    sync()
+    window.addEventListener(LANGUAGE_APPLIED_EVENT,sync)
+    return()=>window.removeEventListener(LANGUAGE_APPLIED_EVENT,sync)
+  },[])
 
   useEffect(()=>{
     const s=createClient()
@@ -45,12 +86,21 @@ export function GuestlistEntranceClient({
         table:'event_guestlist_entries',
         filter:'event_id=eq.'+eventId,
       },payload=>{
+        const track=(id:string)=>observed.current.set(id,(observed.current.get(id)??0)+1)
         if(payload.eventType==='DELETE'){
           const old=payload.old as {id?:string}
-          if(old.id)setEntries(current=>current.filter(entry=>entry.id!==old.id))
+          if(old.id){track(old.id);setEntries(current=>current.filter(entry=>entry.id!==old.id))}
           return
         }
-        const next=payload.new as GuestlistEntry
+        const next=payload.new as GuestlistEntry & {is_active?:boolean}
+        if(next.event_id!==eventId||typeof next.id!=='string')return
+        if(next.is_active===false){
+          track(next.id)
+          setEntries(current=>current.filter(entry=>entry.id!==next.id))
+          return
+        }
+        if(!validCounts(next.spots_checked_in,next.spots_total))return
+        track(next.id)
         setEntries(current=>{
           const index=current.findIndex(entry=>entry.id===next.id)
           if(index<0)return [...current,next]
@@ -95,26 +145,65 @@ export function GuestlistEntranceClient({
   },{total:0,checked:0,artists:0,artistsPresent:0,guests:0}),[entries])
 
   async function adjust(entry:GuestlistEntry,delta:-1|1){
-    if(pendingEntry)return
+    if(!canCheckIn||pendingRef.current||unconfirmed[entry.id]||
+       !validCounts(entry.spots_checked_in+delta,entry.spots_total))return
+    pendingRef.current=true
+    const observedBefore=observed.current.get(entry.id)
     setMessage('')
     setPendingEntry(entry.id)
     try{
       const s=createClient()
-      const {data,error}=await s.rpc('upt_guestlist_checkin',{p_entry:entry.id,p_delta:delta})
-      if(error){
-        setMessage(humanizeAppError(error))
-        return
-      }
-      const payload=(data&&typeof data==='object'&&!Array.isArray(data)?data:{}) as {checkedIn?:unknown}
-      const checked=typeof payload.checkedIn==='number'?payload.checkedIn:entry.spots_checked_in+delta
-      setEntries(current=>current.map(item=>item.id===entry.id?{
-        ...item,
-        spots_checked_in:checked,
-        last_checked_in_at:new Date().toISOString(),
+      const {data,error}=await bounded('mutation',signal=>s.rpc('upt_guestlist_checkin',{p_entry:entry.id,p_delta:delta}).abortSignal(signal))
+      if(error)throw error
+      const payload=(data&&typeof data==='object'&&!Array.isArray(data)?data:{}) as {checkedIn?:unknown;spotsTotal?:unknown}
+      const count=validCounts(payload.checkedIn,payload.spotsTotal)
+      if(!count)throw new Error('guestlist_status_unconfirmed')
+      // A newer realtime observation must not be overwritten by a delayed acknowledgement.
+      if(observed.current.get(entry.id)===observedBefore)setEntries(current=>current.map(item=>item.id===entry.id?{
+        ...item,spots_checked_in:count.checked,spots_total:count.total,
       }:item))
     }catch(error){
-      setMessage(humanizeAppError(error))
+      if(error&&typeof error==='object'&&'message' in error&&
+         /Geen toegang om inkom te registreren|Aanmelden vereist/i.test(String(error.message))){
+        setMessage(humanizeAppError(error,locale))
+      }else{
+        setUnconfirmed(current=>({...current,[entry.id]:{previous:entry.spots_checked_in,expected:entry.spots_checked_in+delta,state:'unknown'}}))
+      }
     }finally{
+      pendingRef.current=false
+      setPendingEntry(null)
+    }
+  }
+
+  async function refresh(entry:GuestlistEntry,previous:Unconfirmed){
+    if(!canCheckIn||pendingRef.current)return
+    pendingRef.current=true
+    const observedBefore=observed.current.get(entry.id)
+    setPendingEntry(entry.id)
+    const update=(state:Unconfirmed['state'])=>setUnconfirmed(current=>({...current,[entry.id]:{...previous,state}}))
+    try{
+      const s=createClient()
+      const {data,error}=await bounded('interactive',signal=>s.from('event_guestlist_entries')
+        .select('id,event_id,spots_checked_in,spots_total,last_checked_in_at')
+        .eq('id',entry.id).eq('event_id',eventId).eq('is_active',true).abortSignal(signal).maybeSingle())
+      const count=data&&data.id===entry.id&&data.event_id===eventId
+        ?validCounts(data.spots_checked_in,data.spots_total):null
+      if(error||!data||!count){update('unavailable');return}
+      if(observed.current.get(entry.id)!==observedBefore){update('concurrent');return}
+      const lastCheckedIn=data.last_checked_in_at
+      setEntries(current=>current.map(item=>item.id===entry.id?{
+        ...item,spots_checked_in:count.checked,spots_total:count.total,last_checked_in_at:lastCheckedIn,
+      }:item))
+      if(count.checked!==previous.expected){update(count.checked===previous.previous?'same':'concurrent');return}
+      setUnconfirmed(current=>{
+        const next={...current}
+        delete next[entry.id]
+        return next
+      })
+    }catch{
+      update('unavailable')
+    }finally{
+      pendingRef.current=false
       setPendingEntry(null)
     }
   }
@@ -127,6 +216,8 @@ export function GuestlistEntranceClient({
       <div className="rounded-xl border p-3"><p className="text-xs text-muted-foreground">Artiesten</p><p className="text-2xl font-black">{totals.artists}</p></div>
       <div className="rounded-xl border p-3"><p className="text-xs text-muted-foreground">Guests</p><p className="text-2xl font-black">{totals.guests}</p></div>
     </div>
+
+    {entries.some(entry=>Boolean(unconfirmed[entry.id]))&&<p role="status" data-no-translate className="text-sm text-amber-600">{t.totals}</p>}
 
     <div className="sticky top-0 z-10 space-y-2 rounded-2xl border bg-background/95 p-3 backdrop-blur">
       <input
@@ -152,13 +243,14 @@ export function GuestlistEntranceClient({
       </div>
     </div>
 
-    {message&&<p className="rounded-xl border border-red-500/40 p-3 text-sm text-red-500">{message}</p>}
+    {message&&<p role="alert" className="rounded-xl border border-red-500/40 p-3 text-sm text-red-500">{message}</p>}
     {!canCheckIn&&<p className="rounded-xl border border-amber-500/40 p-3 text-sm text-muted-foreground">Je kunt de lijst opzoeken. Check-inregistratie is alleen beschikbaar voor toegewezen inkomcrew, verantwoordelijken en admin.</p>}
 
     {!visible.length
       ? <p className="rounded-xl border border-dashed p-4 text-sm text-muted-foreground">Geen resultaten gevonden.</p>
       : <div className="space-y-2">{visible.map(entry=>{
           const complete=entry.spots_checked_in>=entry.spots_total
+          const uncertain=unconfirmed[entry.id]
           const remaining=Math.max(0,entry.spots_total-entry.spots_checked_in)
           return <article id={'artist-'+entry.id} key={entry.id} className={'rounded-2xl border p-4 '+(complete?'opacity-60':'')}>
             <div className="flex flex-wrap items-start justify-between gap-3">
@@ -176,15 +268,16 @@ export function GuestlistEntranceClient({
               <div className="flex items-center gap-2">
                 <button
                   type="button"
-                  disabled={!canCheckIn||pendingEntry!==null||entry.spots_checked_in<=0}
+                  disabled={!canCheckIn||pendingEntry!==null||!!uncertain||entry.spots_checked_in<=0}
                   onClick={()=>void adjust(entry,-1)}
                   className="h-11 w-11 rounded-xl border text-xl font-black disabled:opacity-30"
                   aria-label="Eén spot terugdraaien"
+                  data-action="guestlist-check-out"
                 >−</button>
                 <span className="min-w-12 text-center text-xl font-black">{entry.spots_checked_in}/{entry.spots_total}</span>
                 <button
                   type="button"
-                  disabled={!canCheckIn||pendingEntry!==null||complete}
+                  disabled={!canCheckIn||pendingEntry!==null||!!uncertain||complete}
                   onClick={()=>void adjust(entry,1)}
                   className="h-11 w-11 rounded-xl bg-emerald-700 text-xl font-black text-white disabled:opacity-30"
                   aria-label="Eén spot inchecken"
@@ -192,6 +285,15 @@ export function GuestlistEntranceClient({
                 >+</button>
               </div>
             </div>
+
+            {uncertain&&<div data-no-translate className="mt-3 space-y-2 rounded-xl border border-amber-500 p-3 text-sm">
+              <p role="alert">{t[uncertain.state]}</p>
+              <button type="button" disabled={!canCheckIn||pendingEntry!==null}
+                onClick={()=>void refresh(entry,uncertain)}
+                className="rounded-lg border px-3 py-2 font-semibold disabled:opacity-50">
+                {pendingEntry===entry.id?t.busy:t.retry}
+              </button>
+            </div>}
 
             {canManage&&<details className="mt-3 rounded-xl border p-3">
               <summary className="cursor-pointer text-sm font-semibold">Beheren</summary>
