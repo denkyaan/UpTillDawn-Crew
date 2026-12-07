@@ -63,3 +63,12 @@ test('portal roles: directory search is server-paginated independently of role l
  assert.doesNotMatch(page,/\.limit\(500\)|===500/)
  assert.match(selector,/selectedUserVisible/)
 })
+
+test('Belgian time correction can explicitly distinguish both autumn occurrences without changing roster defaults',()=>{
+ const repeated='2026-10-25T02:15'
+ assert.throws(()=>parseBrusselsRosterTime(repeated),error=>error instanceof RosterTimeError&&error.reason==='ambiguous')
+ assert.equal(parseBrusselsRosterTime(repeated,'earlier').toISOString(),'2026-10-25T00:15:00.000Z')
+ assert.equal(parseBrusselsRosterTime(repeated,'later').toISOString(),'2026-10-25T01:15:00.000Z')
+ assert.throws(()=>parseBrusselsRosterTime('2026-03-29T02:15','later'),error=>error.reason==='missing')
+ assert.equal(parseBrusselsRosterTime('2026-07-12T19:00','earlier').toISOString(),'2026-07-12T17:00:00.000Z')
+})

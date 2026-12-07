@@ -576,6 +576,10 @@ jobs:
           UPT_UI_FIXTURE_DB_ORIGIN: http://127.0.0.1:54321
           QA_OFFICE_STATIC_ROOT: ${{ github.workspace }}/modern/dist
         run: node modern/tests/localized-browser-suite.mjs
+      - name: Verify Belgian time corrections across device time zones
+        if: ${{ !cancelled() && github.event.pull_request.number == 580 && github.head_ref == 'automation/production-release-guard' && steps.local_browser_build.outcome == 'success' }}
+        timeout-minutes: 3
+        run: node modern/tests/qa-time-correction-browser.mjs
       - name: Exercise Maker mode choice and inbox controls using only fixture data
         if: ${{ !cancelled() && (github.head_ref == 'automation/main-cross-portal' || (github.event.pull_request.number == 580 && github.head_ref == 'automation/production-release-guard')) && steps.local_browser_build.outcome == 'success' }}
         timeout-minutes: 3
