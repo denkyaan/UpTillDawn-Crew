@@ -27,6 +27,8 @@ const discoveryCopy={
  de:['Die Testkasse konnte nicht geprüft werden. Deine Bestellung bleibt unverändert.','Testkasse erneut prüfen'],
 } as const
 const prefix='/api/crew/register/'
+const foregroundRefreshMs=30_000
+const coalesceRefreshMs=1500
 const supportsRegister=()=>typeof window!=='undefined'&&
  window.location.origin===GOD_ENVIRONMENTS.main.origin
 
@@ -69,7 +71,9 @@ export default function StaffRegisterLive(props:Props){
 function Entry({actorId,cards,locale}:Props){
  const host=useRef<HTMLDivElement>(null)
  const [scope,setScope]=useState<CheckoutScope|null>(null)
- const [opened,setOpened]=useState(false)
+ const [opened,updateOpened]=useState(false)
+ const openedRef=useRef(false)
+ const setOpened=(next:boolean)=>{openedRef.current=next;updateOpened(next)}
  const [discoveryUnavailable,setDiscoveryUnavailable]=useState(false)
  const retryDiscovery=useRef<(()=>void)|null>(null)
  const [unavailable,retryLabel]=discoveryCopy[locale]
@@ -81,26 +85,38 @@ function Entry({actorId,cards,locale}:Props){
   if(!shell||!container)return
   let active:AbortController|null=null
   let mounted=true
-  function confirm(fromRetry=false){
+  let lastStartedAt=-Infinity
+  function confirm(fromRetry=false,automatic=false){
    if(!mounted)return
    if(container?.getAttribute('data-workplace-context-ready')!=='true'){
     active?.abort();active=null
     setScope(null);setOpened(false);setDiscoveryUnavailable(false)
     return
    }
-   if(active)return
+   if(openedRef.current)return // Preserve an open basket. Its own signed calls verify its shift.
+   if(automatic&&(document.visibilityState!=='visible'||navigator.onLine===false||
+      Date.now()-lastStartedAt<coalesceRefreshMs))return
+   if(active){
+    if(!fromRetry)return
+    active.abort()
+   }
    const controller=new AbortController()
    active=controller
+   lastStartedAt=Date.now()
    if(fromRetry)setDiscoveryUnavailable(false)
    const current=()=>mounted&&active===controller
    const timer=setTimeout(()=>controller.abort(),8000)
    void discover(controller.signal).then(result=>{
-    if(!current()||controller.signal.aborted)return
+    if(!current()||controller.signal.aborted||openedRef.current)return
     if(cards.length>0&&cards.every(card=>readCurrentOperatorRegister(card,result).status==='unavailable'))
      throw new Error('Unconfirmed register')
-    setDiscoveryUnavailable(false);setScope(matchCard(cards,result))
+    // Even on a transfer this remains a closed tab, never an opened checkout.
+    setDiscoveryUnavailable(false);setScope(previous=>{
+     const next=matchCard(cards,result)
+     return previous&&next&&scopeKey(previous)===scopeKey(next)?previous:next
+    })
    }).catch(()=>{
-    if(!current())return
+    if(!current()||openedRef.current)return
     setScope(null);setOpened(false);setDiscoveryUnavailable(true)
    }).finally(()=>{
     clearTimeout(timer)
@@ -110,8 +126,22 @@ function Entry({actorId,cards,locale}:Props){
   retryDiscovery.current=()=>confirm(true)
   const observer=new MutationObserver(()=>confirm())
   observer.observe(container,{attributes:true,attributeFilter:['data-workplace-context-ready']})
+  const foreground=()=>confirm(false,true)
+  window.addEventListener('focus',foreground)
+  window.addEventListener('online',foreground)
+  document.addEventListener('visibilitychange',foreground)
+  // Only the opted-in, signed, visible rehearsal Workplaces page checks; no
+  // realtime grants or speculative mutations are needed for a new shift.
+  const interval=setInterval(foreground,foregroundRefreshMs)
   queueMicrotask(()=>{if(host.current===marker)confirm()})
-  return ()=>{mounted=false;observer.disconnect();active?.abort();retryDiscovery.current=null}
+  return ()=>{
+   mounted=false;observer.disconnect();active?.abort();retryDiscovery.current=null
+   clearInterval(interval)
+   window.removeEventListener('focus',foreground)
+   window.removeEventListener('online',foreground)
+   document.removeEventListener('visibilitychange',foreground)
+  }
+
  // The entry is remounted only when the signed actor/card list changes.
  // eslint-disable-next-line react-hooks/exhaustive-deps
  },[])
@@ -139,7 +169,7 @@ function Entry({actorId,cards,locale}:Props){
   {scope&&<section aria-label={names[locale][scope.station]} data-staff-app-register={scope.station}
   className="space-y-3 rounded-xl border p-4">
   <p data-staff-rehearsal-notice className="text-sm font-semibold">{rehearsalNotice[locale]}</p>
-  <button type="button" aria-expanded={opened} onClick={()=>setOpened(value=>!value)}
+  <button type="button" aria-expanded={opened} onClick={()=>setOpened(!openedRef.current)}
    className="rounded-md border px-3 py-2 font-semibold">{names[locale][scope.station]}</button>
   {opened&&<StaffWorkplaceRegister actorId={actorId} eventId={scope.eventId} workplaceId={scope.workplaceId}
    locale={locale} discover={verifyOpening} recheckHost={recheckHost} loadCatalogue={catalogue} loadShift={shiftSummary} transport={transport}/>}

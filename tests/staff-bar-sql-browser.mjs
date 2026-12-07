@@ -357,6 +357,51 @@ export async function exerciseStaffRegisterBrowser({actorId,scope,privateBackend
      assert.equal(await button(checkout).count(),0)
      assert.deepEqual(calls,['discover'],'viewing a stale workpost never opens an unrelated sale')
     }
+    if(ordinary&&['1','combined'].includes(process.env.UPT_DISPOSABLE_STAFF_REDISCOVERY)){
+     await page.clock.install()
+     await page.addInitScript(()=>{
+      let visible=true
+      Object.defineProperty(document,'visibilityState',{get:()=>visible?'visible':'hidden',configurable:true})
+      window.fixtureVisible=value=>{
+       visible=value
+       document.dispatchEvent(new Event('visibilitychange'))
+      }
+     })
+     const isDiscovery=r=>new URL(r.url()).pathname===apiPrefix+'/active-register'
+     const inactive=page.waitForResponse(isDiscovery)
+     discoveryOverride=null
+     await open(pageUrl)
+     assert.equal(await (await inactive).json(),null)
+     await page.waitForLoadState('networkidle')
+     assert.equal(await register().count(),0)
+     await page.clock.fastForward(31_000)
+     await button(ordinaryName).and(register().locator('[aria-expanded="false"]')).waitFor()
+     assert.equal(await button(checkout).count(),0)
+     assert.deepEqual(calls,['discover','discover'],'a new active shift is discovered without reloading or opening checkout')
+     await page.evaluate(()=>window.fixtureVisible(false))
+     await page.clock.fastForward(91_000)
+     assert.deepEqual(calls,['discover','discover'],'a hidden tab does not poll')
+     discoveryOverride=null
+     await page.evaluate(()=>window.fixtureVisible(true))
+     await register().waitFor({state:'detached'})
+     assert.deepEqual(calls,['discover','discover','discover'],'returning to the tab retires a shift that ended while hidden')
+     await page.clock.fastForward(31_000)
+     await button(ordinaryName).and(register().locator('[aria-expanded="false"]')).waitFor()
+     await activate(button(ordinaryName))
+     await page.locator('[data-staff-shift-total="verified"]').waitFor()
+     await button(ordinaryName).and(register().locator('[aria-expanded="true"]')).waitFor()
+     const beforeOpenPoll=calls.length
+     await page.clock.fastForward(61_000)
+     assert.equal(calls.length,beforeOpenPoll,'background rediscovery must not replace an already open checkout')
+     assert.equal(calls.filter(call=>call==='discover').length,5)
+     assert.ok(!calls.includes('checkout'))
+     assert.deepEqual(await inspect(),before)
+     console.log('Staff '+station+' signed Workplaces: active shift refresh, no hidden/open polling, no checkout',locale,mobile?'mobile':'desktop')
+     if(process.env.UPT_DISPOSABLE_STAFF_REDISCOVERY==='1')continue
+     await page.close()
+     page=await createPage()
+     calls=[]
+    }
     if(ordinary&&locale==='nl'&&!mobile){
      discoveryOverride=null
      const noShift=page.waitForResponse(r=>new URL(r.url()).pathname===apiPrefix+'/active-register')
