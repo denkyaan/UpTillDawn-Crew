@@ -288,10 +288,22 @@ try{
  // Mirror one PostgREST RPC operation per signed database transaction. A
  // disposable test grant is separate from the migrations and live runtime.
  let transportQueue=Promise.resolve()
+ function onTransportConnection(action){
+  const pending=transportQueue.then(action)
+  transportQueue=pending.then(()=>{},()=>{})
+  return pending
+ }
+ // Browser HTTP requests and exact ledger probes share one synthetic SQL
+ // connection. A probe must wait until the signed transaction has reset its
+ // role; never make the probes pass by granting private table access.
+ const runStaffBrowser=(exercise,{inspect,lookup,resetCase,...options})=>exercise({
+  ...options,inspect:()=>onTransportConnection(inspect),
+  ...(lookup?{lookup:(...args)=>onTransportConnection(()=>lookup(...args))}:{}),
+  ...(resetCase?{resetCase:receipt=>onTransportConnection(()=>resetCase(receipt))}:{}),
+ })
  const signedTransportBackend=signedStaffRegisterTransport((name,args)=>{
   assert.equal(name,STAFF_REGISTER_RPC)
-  const pending=transportQueue.then(()=>asSignedTransport('authenticated',args))
-  transportQueue=pending.then(()=>{},()=>{})
+  const pending=onTransportConnection(()=>asSignedTransport('authenticated',args))
   return pending.then(data=>({data,error:null}),error=>({data:null,error:{code:error.code}}))
  })
 
@@ -577,7 +589,7 @@ try{
  }
  if(process.env.UPT_DISPOSABLE_STAFF_TOKEN_BROWSER==='1'){
   const {exerciseStaffRegisterBrowser}=await import('../tests/staff-bar-sql-browser.mjs')
-  await exerciseStaffRegisterBrowser({actorId:staff,privateBackend:signedTransportBackend,scope:{station:'tokens',eventId:event,workplaceId:ownTokens,workSessionId:session},
+  await runStaffBrowser(exerciseStaffRegisterBrowser,{actorId:staff,privateBackend:signedTransportBackend,scope:{station:'tokens',eventId:event,workplaceId:ownTokens,workSessionId:session},
    transfer:browserTransfer(ownTokens,ownBar), endShift:browserEndShift, restartShift:browserRestart,
    book:intent=>book('tokens',ownTokens,intent.requestId,intent.receivedCents,intent.tiles,intent.tariffRevision),
    lookup:(workSession,request)=>lookup('tokens',ownTokens,workSession,request),
@@ -610,7 +622,7 @@ try{
  if(photoProof&&process.env.UPT_DISPOSABLE_STAFF_BAR_BROWSER==='1'){
   await saveTilePhoto('bar',colaTile)
   const {exerciseStaffRegisterBrowser}=await import('../tests/staff-bar-sql-browser.mjs')
-  await exerciseStaffRegisterBrowser({actorId:staff,scope:scopeFor('bar',ownBar),privateBackend:signedTransportBackend,
+  await runStaffBrowser(exerciseStaffRegisterBrowser,{actorId:staff,scope:scopeFor('bar',ownBar),privateBackend:signedTransportBackend,
    photoProof:{tileId:colaTile,product:'Cola',beforePhoto},
    inspect:()=>single("select count(*)::int value from upt_private.own_register_receipts")})
   await q('update upt_private.paper_register_bar_tiles set admin_photo=null where id=$1',[colaTile])
@@ -674,7 +686,7 @@ try{
   const {exerciseStaffRegisterBrowser}=await import('../tests/staff-bar-sql-browser.mjs')
   const ecoBrowser=process.env.UPT_DISPOSABLE_STAFF_ECO_BROWSER==='1'
   if(ecoBrowser)await ecoSetup()
-  try{await exerciseStaffRegisterBrowser({actorId:staff,privateBackend:signedTransportBackend,ecoCup:ecoBrowser,scope:{station:'bar',eventId:event,workplaceId:ownBar,workSessionId:session},
+  try{await runStaffBrowser(exerciseStaffRegisterBrowser,{actorId:staff,privateBackend:signedTransportBackend,ecoCup:ecoBrowser,scope:{station:'bar',eventId:event,workplaceId:ownBar,workSessionId:session},
    transfer:browserTransfer(ownBar,ownMerch), endShift:browserEndShift, restartShift:browserRestart,
    book:intent=>book('bar',ownBar,intent.requestId,intent.receivedHalfUnits,intent.ecoCup?{items:intent.tiles,ecoCup:intent.ecoCup}:intent.tiles,null,intent.receivedHalfPieces),
    lookup:(workSession,request)=>lookup('bar',ownBar,workSession,request),
@@ -723,14 +735,14 @@ try{
  if(photoProof&&process.env.UPT_DISPOSABLE_STAFF_MERCH_BROWSER==='1'){
   await saveTilePhoto('merch',shirtTile)
   const {exerciseStaffRegisterBrowser}=await import('../tests/staff-bar-sql-browser.mjs')
-  await exerciseStaffRegisterBrowser({actorId:staff,scope:scopeFor('merch',ownMerch),privateBackend:signedTransportBackend,
+  await runStaffBrowser(exerciseStaffRegisterBrowser,{actorId:staff,scope:scopeFor('merch',ownMerch),privateBackend:signedTransportBackend,
    photoProof:{tileId:shirtTile,product:'Shirt',beforePhoto},
    inspect:()=>single("select count(*)::int value from upt_private.own_register_receipts")})
   await q('update upt_private.own_register_merch_tiles set admin_photo=null where id=$1',[shirtTile])
  }
  if(!photoProof&&process.env.UPT_DISPOSABLE_STAFF_MERCH_BROWSER==='1'){
   const {exerciseStaffRegisterBrowser}=await import('../tests/staff-bar-sql-browser.mjs')
-  await exerciseStaffRegisterBrowser({actorId:staff,privateBackend:signedTransportBackend,scope:{station:'merch',eventId:event,workplaceId:ownMerch,workSessionId:session},
+  await runStaffBrowser(exerciseStaffRegisterBrowser,{actorId:staff,privateBackend:signedTransportBackend,scope:{station:'merch',eventId:event,workplaceId:ownMerch,workSessionId:session},
    transfer:browserTransfer(ownMerch,ownTokens), endShift:browserEndShift, restartShift:browserRestart,
    book:intent=>book('merch',ownMerch,intent.requestId,intent.receivedCents,intent.tiles),
    lookup:(workSession,request)=>lookup('merch',ownMerch,workSession,request),

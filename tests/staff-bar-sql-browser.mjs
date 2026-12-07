@@ -33,6 +33,8 @@ export async function exerciseStaffRegisterBrowser({actorId,scope,privateBackend
  const appRoot=process.env.UPT_DISPOSABLE_STAFF_APP_ROOT||nextOrigin
  if(nextOrigin&&process.env.UPT_DISPOSABLE_STAFF_APP_ROOT)throw Error('Choose exactly one app fixture')
  const ordinary=process.env.UPT_DISPOSABLE_STAFF_SIGNED_UI==='1'
+ const localeFilter=process.env.UPT_DISPOSABLE_STAFF_APP_LOCALE
+ if(localeFilter&&(!ordinary||!Object.hasOwn(labels,localeFilter)))throw Error('Use a supported locale in the signed disposable UI')
  if(photoProof&&!ordinary)throw Error('Photo fixture requires the compiled signed Workplaces route')
  if(ordinary&&(!appRoot||nextOrigin))throw Error('Choose a compiled native UI for the signed staff fixture')
  const mockOrigin='https://uptilldawn-main.uptilldawn.workers.dev'
@@ -226,6 +228,7 @@ export async function exerciseStaffRegisterBrowser({actorId,scope,privateBackend
   calls=[]
   browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||undefined,args:['--no-sandbox']})
   for(const [locale,[first,second,third,recorded,next,retry]] of Object.entries(tokens||merch?tokenLabels:labels))for(const mobile of [false,true]){
+   if(localeFilter&&localeFilter!==locale)continue
    if(appRoot&&process.env.UPT_DISPOSABLE_STAFF_APP_SMOKE==='1'&&!(locale==='nl'&&!mobile||locale==='fr'&&mobile))continue
    const [half,whole,checkout]=[first,second,tokens?first:merch?second:third]
    const confirm=second,back=third
