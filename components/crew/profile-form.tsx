@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { toast } from 'sonner'
 import { createClient } from '@/lib/supabase/crew-client'
@@ -16,6 +16,13 @@ type ProfileValues = {
   profile_photo_url?: string | null
 }
 
+const SAVE_RECOVERY = {
+  nl:{partial:'De profielgegevens zijn opgeslagen, maar een volgende stap is niet bevestigd.',uncertain:'Het is niet bevestigd of de wijziging is opgeslagen.',retry:'Profiel opnieuw laden',rejected:'De profielwijziging is geweigerd. Controleer de ingevulde gegevens en probeer opnieuw.',help:'Laad je profiel opnieuw om te controleren wat is bewaard voordat je opnieuw opslaat.'},
+  fr:{partial:'Les données du profil ont été enregistrées, mais une étape suivante n’a pas été confirmée.',uncertain:'L’enregistrement de la modification n’a pas pu être confirmé.',retry:'Recharger le profil',rejected:'La modification a été refusée. Vérifiez les données saisies et réessayez.',help:'Rechargez votre profil pour vérifier ce qui a été enregistré avant de réessayer.'},
+  en:{partial:'Your profile details were saved, but a later step was not confirmed.',uncertain:'It was not possible to confirm whether the change was saved.',retry:'Reload profile',rejected:'The profile change was rejected. Check your entries and try again.',help:'Reload your profile to check what was saved before you try again.'},
+  de:{partial:'Deine Profildaten wurden gespeichert, aber ein weiterer Schritt wurde nicht bestätigt.',uncertain:'Es konnte nicht bestätigt werden, ob die Änderung gespeichert wurde.',retry:'Profil neu laden',rejected:'Die Profiländerung wurde abgelehnt. Prüfe deine Eingaben und versuche es erneut.',help:'Lade dein Profil neu, um vor einem weiteren Speicherversuch zu prüfen, was gespeichert wurde.'},
+} as const
+
 export function ProfileForm({
   id,
   initial,
@@ -23,6 +30,7 @@ export function ProfileForm({
   preferredWorkplaceId,
   workplaceOptions,
   isAdminProfile,
+  locale,
 }: {
   id: string
   initial: ProfileValues
@@ -30,9 +38,13 @@ export function ProfileForm({
   preferredWorkplaceId?: string | null
   workplaceOptions: Array<{id:string;name:string}>
   isAdminProfile: boolean
+  locale: keyof typeof SAVE_RECOVERY
 }) {
   const [msg, setMsg] = useState('')
   const [busy, setBusy] = useState(false)
+  const saving = useRef(false)
+  const [recovery, setRecovery] = useState<'partial' | 'uncertain' | null>(null)
+  const copy = SAVE_RECOVERY[locale]
   const [requiredCompletion, setRequiredCompletion] = useState(false)
   const router = useRouter()
 
@@ -44,17 +56,19 @@ export function ProfileForm({
     return()=>{alive=false}
   }, [])
 
-  return <form className="space-y-4" onSubmit={async e => {
+  return <form data-own-profile-form className="space-y-4" onSubmit={async e => {
     e.preventDefault()
-    if (busy) return
+    if (saving.current || recovery) return
+    saving.current = true
     setBusy(true)
     setMsg('')
     const form = new FormData(e.currentTarget)
     const s = createClient()
     const file = form.get('photo')
-    const oldPath = initial.profile_photo_url || null
     let uploadedPath: string | null = null
-    let nextPhotoPath = oldPath
+    let profileAttempted = false
+    let profileSaved = false
+    let profileRejected = false
 
     try {
       if (file instanceof File && file.size > 0) {
@@ -68,52 +82,68 @@ export function ProfileForm({
           upsert: false,
         })
         if (uploadError) throw new Error('Profielfoto uploaden mislukt.')
-        nextPhotoPath = uploadedPath
       }
 
       const value = (name: string) => String(form.get(name) || '').trim()
-      const { error } = await s.rpc('upt_update_own_profile', {
+      profileAttempted = true
+      const { error, status } = await s.rpc('upt_update_own_profile', {
         p_full_name: value('name'),
         p_home_address: value('address') || undefined,
         p_phone_number: value('phone') || undefined,
         p_date_of_birth: value('dob') || undefined,
         p_national_register_number: value('national_register') || undefined,
         p_iban: value('iban') || undefined,
-        p_profile_photo_path: nextPhotoPath || undefined,
+        // The server preserves its current photo when we did not upload one.
+        p_profile_photo_path: uploadedPath || undefined,
       })
-      if (error) throw new Error('Profiel opslaan mislukt.')
+      if (error) {
+        // These explicit PostgreSQL validation responses rolled back the update;
+        // unlike a transport error, the user can correct the form immediately.
+        profileRejected = status===400 && ['P0001','22007','22008'].includes(error.code)
+        throw new Error(profileRejected?copy.rejected:'Profiel opslaan mislukt.')
+      }
+      profileSaved = true
 
       if(!isAdminProfile){
         const preferred=value('preferred_workplace')
         const preferredName=workplaceOptions.find(option=>option.id===preferred)?.name||''
-        if(preferredName)sessionStorage.setItem('uptilldawn-training-preferred-workplace',preferredName)
-        else sessionStorage.removeItem('uptilldawn-training-preferred-workplace')
         const {error:preferenceError}=await s.rpc(
           'upt_set_own_workplace_preference',
           preferred?{p_workplace:preferred}:{},
         )
         if(preferenceError)throw new Error('Werkplekvoorkeur opslaan mislukt.')
-      }else{
-        sessionStorage.removeItem('uptilldawn-training-preferred-workplace')
+        try {
+          if(preferredName)sessionStorage.setItem('uptilldawn-training-preferred-workplace',preferredName)
+          else sessionStorage.removeItem('uptilldawn-training-preferred-workplace')
+        } catch { /* Optional local training preference cannot change the confirmed result. */ }
+      } else {
+        try { sessionStorage.removeItem('uptilldawn-training-preferred-workplace') } catch { /* Optional local preference. */ }
       }
 
-      const {data:completion}=await s.rpc('upt_current_profile_completion')
-      if(completion?.[0]?.required&&!completion[0].completed){
-        const {error:completeError}=await s.rpc('upt_mark_own_profile_complete')
-        if(completeError)throw new Error('Vul eerst alle verplichte profielvelden en een profielfoto in.')
+      const {data:completion,error:completionError}=await s.rpc('upt_current_profile_completion')
+      const state=completion?.[0]
+      if(completionError||completion?.length!==1||typeof state?.required!=='boolean'||typeof state.completed!=='boolean')
+        throw new Error('Profielvoltooiing niet bevestigd.')
+      if(state.required&&!state.completed){
+        const {data:complete,error:completeError}=await s.rpc('upt_mark_own_profile_complete')
+        if(completeError||complete!==true)throw new Error('Profielvoltooiing niet bevestigd.')
+        setRequiredCompletion(false)
         window.dispatchEvent(new Event('uptilldawn-profile-completed'))
       }
 
-      if (uploadedPath && oldPath && oldPath !== uploadedPath) {
-        await s.storage.from('profile-photos').remove([oldPath])
-      }
       setMsg('Profiel opgeslagen.')
       toast.success('Profiel opgeslagen.')
       router.refresh()
     } catch (error) {
-      if (uploadedPath) await s.storage.from('profile-photos').remove([uploadedPath])
-      setMsg(error instanceof Error ? error.message : 'Opslaan mislukt.')
+      // A transport failure can come after the update committed. Never remove an
+      // image once it might have been referenced by the profile update.
+      if (uploadedPath && (!profileAttempted||profileRejected)) {
+        try { await s.storage.from('profile-photos').remove([uploadedPath]) } catch { /* Best effort; it has no profile reference. */ }
+      }
+      if(profileAttempted&&!profileRejected)setRecovery(profileSaved?'partial':'uncertain')
+      else setMsg(error instanceof Error ? error.message : 'Opslaan mislukt.')
     } finally {
+      saving.current = false
       setBusy(false)
     }
   }}>
@@ -140,7 +170,11 @@ export function ProfileForm({
     </>}
     <label className="block">Permanente profielfoto<input name="photo" type="file" required={!initial.profile_photo_url} accept="image/jpeg,image/png,image/webp" className="mt-1 block w-full rounded-xl border bg-background p-3"/></label>
     {!isAdminProfile&&<p className="text-xs text-muted-foreground">Adres, geboortedatum, rijksregisternummer en IBAN zijn enkel zichtbaar voor admin.</p>}
-    <button disabled={busy} className="w-full rounded-xl bg-violet-600 p-3 font-bold">{busy ? 'OPSLAAN…' : 'PROFIEL OPSLAAN'}</button>
+    <button disabled={busy||Boolean(recovery)} className="w-full rounded-xl bg-violet-600 p-3 font-bold">{busy ? 'OPSLAAN…' : 'PROFIEL OPSLAAN'}</button>
     {msg && <p role="status">{msg}</p>}
+    {recovery&&<div data-profile-save-recovery={recovery} className="space-y-2 rounded-xl border p-3">
+      <p role="alert">{copy[recovery]} {copy.help}</p>
+      <button type="button" className="rounded-lg border px-3 py-2" onClick={()=>window.location.reload()}>{copy.retry}</button>
+    </div>}
   </form>
 }
