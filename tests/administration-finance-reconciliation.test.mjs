@@ -24,7 +24,11 @@ test('invalid cents and overflow fail closed',()=>{
 test('invoice details and finance CSV both use shared reconciliation',()=>{
  const detail=readFileSync('app/(app)/portals/administration/modules/invoices/[id]/page.tsx','utf8')
  const csv=readFileSync('app/api/administration/finance/export/route.ts','utf8')
- assert.match(detail,/reconcileFinanceInvoice\(Math\.round\(invoiceAmount\*100\)/)
+ assert.match(detail,/reconcileFinanceInvoice\(invoiceCents,paidCents,creditCents,doc\.status\)/)
+ assert.match(detail,/financialAmountCents\(value\)/)
+ assert.match(detail,/totalFinancialCents\(values\)/)
+ assert.match(detail,/Number\.isSafeInteger\(paidCents\+creditCents\)/)
+ assert.doesNotMatch(detail,/Math\.round\([^\n]*\*100\)\s*\/100/)
  assert.match(detail,/reconciliation\.outstandingCents\/100/)
  assert.match(detail,/reconciliation\.overpaymentCents\/100/)
  assert.match(csv,/reconcileFinanceInvoice\(/)

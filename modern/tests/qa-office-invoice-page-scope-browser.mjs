@@ -42,12 +42,22 @@ try{
  const first={id:data[0].id,paid_cents:'0',credited_cents:'0',outstanding_cents:'1000'}
  const second={id:data[1].id,paid_cents:'200',credited_cents:'0',outstanding_cents:'800'}
  const summary={documents:'2',drafts:'0',paid_cents:'200',outstanding_cents:'1800',overdue_cents:'1800',overdue_1_30:'0',overdue_31_60:'0',overdue_61_plus:'2'}
+ const detailOnly=process.env.UPT_INVOICE_DETAIL_ONLY==='1',detailBefore=process.env.UPT_INVOICE_DETAIL_BEFORE==='1'
+ const detailLabels={
+  nl:['Opnieuw proberen','Historiek onvolledig','Afstemming niet beschikbaar zolang gegevens ontbreken','Nog openstaand na verrekening'],
+  en:['Try again','Incomplete history','Reconciliation unavailable until all records are loaded','Outstanding after credits'],
+  fr:['Réessayer','Historique incomplet','Rapprochement indisponible tant que les données sont incomplètes','Solde après compensation'],
+  de:['Erneut versuchen','Unvollständiger Verlauf','Abgleich erst bei vollständigen Daten verfügbar','Offen nach Verrechnung'],
+ }
+ const paymentRows=Array.from({length:101},(_,i)=>({id:g(200+i),amount:i===0?0.02:0.01,paid_on:'2026-03-08',bank_reference:null,note:null}))
+ const creditRows=Array.from({length:101},(_,i)=>({id:g(500+i),status:'issued',currency:'EUR',gross_amount:0.01,document_number:'CREDIT-'+i}))
  for(const [locale,[invoice,next]] of Object.entries(copies))for(const mobile of [false,true]){
+  if(detailBefore&&(locale!=='nl'||mobile))continue
   const ctx=await browser.newContext({locale,serviceWorkers:'block',viewport:{width:mobile?390:1280,height:844},isMobile:mobile,hasTouch:mobile})
   try{
    await ctx.addCookies([{name:'sb-127-auth-token',value:'base64-'+encode(session),url:origin},{name:'uptilldawn-language',value:locale,url:origin},{name:'uptilldawn-language-source',value:'account',url:origin}])
    await ctx.routeWebSocket('**/*',ws=>ws.close())
-   let writes=0, finance=false, balanceCase='duplicate'
+   let writes=0, finance=false, balanceCase='duplicate',detailCase=null
    await ctx.route('**/*',async r=>{
     const loc=new URL(r.request().url()), method=r.request().method(), key=loc.pathname.split('/').at(-1)
     if(loc.origin===origin&&!loc.pathname.startsWith('/api'))return r.continue()
@@ -58,6 +68,28 @@ try{
     if(loc.origin!==database){console.error('UNMAPPED',loc.pathname,loc.search,r.request().postData());return r.fulfill({status:404,json:{}})}
     const headers={'access-control-allow-origin':origin,'access-control-allow-headers':'*','access-control-allow-methods':'GET,POST,HEAD,OPTIONS'}
     if(method==='OPTIONS')return r.fulfill({status:204,headers})
+    if(detailCase&&['admin_financial_documents','admin_financial_payments','admin_payment_reminders'].includes(key)){
+     const select=loc.searchParams.get('select')??'', range=Number(loc.searchParams.get('offset'))||0
+     const counts=(start,end,count)=>({...headers,'content-range':count===0?'*/0':start+'-'+end+'/'+count,'access-control-expose-headers':'content-range'})
+     if(key==='admin_financial_documents'&&loc.searchParams.has('id')){
+      assert.equal(loc.searchParams.get('id'),'eq.'+first.id)
+      if(detailCase==='source-error')return r.fulfill({status:503,json:{code:'PGRST000',message:'PRIVATE diagnostic'},headers:{...headers,'retry-after':'0','access-control-expose-headers':'Retry-After'}})
+      const row={...data[0],gross_amount:detailCase==='no-total'?null:10,currency:'EUR'}
+      return r.fulfill({status:200,json:(r.request().headers().accept||'').includes('application/vnd.pgrst.object')?row:[row],headers})
+     }
+     if(key==='admin_payment_reminders')return r.fulfill({status:200,json:[],headers:counts(0,0,0)})
+     if(key==='admin_financial_payments'){
+      assert.equal(loc.searchParams.get('document_id'),'eq.'+first.id)
+      const page=range?(detailCase==='duplicate-payment'?[paymentRows[0]]:paymentRows.slice(100)):paymentRows.slice(0,100)
+      return r.fulfill({status:200,json:page,headers:counts(range,range+page.length-1,range&&detailCase==='changed-count'?102:101)})
+     }
+     assert.equal(loc.searchParams.get('original_invoice_id'),'eq.'+first.id)
+     assert.equal(loc.searchParams.get('kind'),'eq.credit_note')
+     const page=range?(detailCase==='foreign-credit'?[{...creditRows[100],currency:'USD'}]:
+      detailCase==='fraction-credit'?[{...creditRows[100],gross_amount:0.015}]:creditRows.slice(100)):creditRows.slice(0,100)
+     assert.ok(select.includes('gross_amount'))
+     return r.fulfill({status:200,json:page,headers:counts(range,range+page.length-1,101)})
+    }
     if(finance&&key==='upt_administration_document_balances'){
      assert.deepEqual(r.request().postDataJSON().p_ids,[first.id,second.id])
      if(balanceCase==='error')return r.fulfill({status:503,json:{code:'PGRST000',message:'PRIVATE diagnostic'},headers:{...headers,'retry-after':'0','access-control-expose-headers':'Retry-After'}})
@@ -76,6 +108,41 @@ try{
    })
    const page=await ctx.newPage(), invoices='/portals/administration/modules/invoices'
    page.setDefaultTimeout(7500)
+   if(!balanceBefore){
+    const detail='/portals/administration/modules/invoices/'+first.id
+    const [retry,incomplete,unavailable,outstanding]=detailLabels[locale]
+    const combined=page.locator('[data-invoice-combined]'), payment=page.locator('[data-invoice-payment-summary]')
+    if(detailBefore){
+     detailCase='duplicate-payment'
+     await page.goto(origin+detail,{waitUntil:'domcontentloaded'})
+     await page.getByText(outstanding,{exact:true}).waitFor()
+     assert.match(await page.getByText(outstanding,{exact:true}).locator('..').textContent(),/7[,.]96/u)
+     console.log('Reproduced false verified invoice balance with a duplicate payment',locale);continue
+    }
+    detailCase='source-error'
+    await page.goto(origin+detail+'?source=accounting',{waitUntil:'domcontentloaded'})
+    const retryLink=page.getByRole('link',{name:retry,exact:true})
+    await retryLink.waitFor()
+    assert.equal(await page.getByText('PRIVATE diagnostic',{exact:false}).count(),0)
+    detailCase='ok'
+    await (mobile?retryLink.tap():retryLink.click())
+    await combined.getByText(outstanding,{exact:true}).waitFor()
+    assert.equal(new URL(page.url()).pathname,detail)
+    assert.equal(new URL(page.url()).searchParams.get('source'),'accounting')
+    assert.match(await combined.getByText(outstanding,{exact:true}).locator('..').textContent(),/7[,.]97/u)
+    for(const failure of ['duplicate-payment','changed-count','foreign-credit','fraction-credit','no-total']){
+     detailCase=failure
+     await page.goto(origin+detail,{waitUntil:'domcontentloaded'})
+     await combined.getByText(unavailable,{exact:true}).waitFor()
+     assert.equal(await combined.getByText(outstanding,{exact:true}).count(),0)
+     if(['duplicate-payment','changed-count'].includes(failure))await payment.getByText(incomplete,{exact:true}).waitFor()
+     if(failure==='no-total')assert.doesNotMatch(await payment.textContent(),/0[,.]00/u)
+    }
+    assert.equal(writes,0)
+    detailCase=null
+    console.log('PASS Invoice detail retry and exact payment and credit history',locale,mobile?'mobile':'desktop')
+    if(detailOnly)continue
+   }
    if(!balanceBefore){
    await page.goto(origin+invoices+'?invoiceSort=issued_desc',{waitUntil:'domcontentloaded'})
    await page.getByText(invoice+': 0',{exact:true}).waitFor()
