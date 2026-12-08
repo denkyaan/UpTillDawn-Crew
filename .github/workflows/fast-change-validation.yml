@@ -229,7 +229,9 @@ jobs:
     permissions:
       contents: read
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    # PR #580 runs the complete browser, cashier and packaged Worker matrix.
+    # Keep its own outer budget without changing the fast job or step limits.
+    timeout-minutes: ${{ github.event_name == 'pull_request' && github.event.pull_request.number == 580 && github.head_ref == 'automation/production-release-guard' && 55 || 30 }}
     env:
       PGURL: postgresql://postgres:postgres@127.0.0.1:54322/postgres
       UPT_LOCAL_SKIP_EXTERNAL_INTEGRATIONS: ${{ (github.head_ref == 'feature/administration-shared-workspaces-paper-vouchers' || github.head_ref == 'migration/phase-2-3-main-cutover-complete' || ((github.head_ref == 'automation/main-cross-portal' || (github.event.pull_request.number == 580 && github.head_ref == 'automation/production-release-guard')) || github.head_ref == 'automation/production-no-live-provider-probe') || (github.head_ref == 'migration/phase-2-3-writable-main-readiness' || github.head_ref == 'migration/phase-2-3-post-cutover-main-audit')) && '1' || '0' }}
