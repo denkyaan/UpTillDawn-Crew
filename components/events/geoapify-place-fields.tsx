@@ -39,6 +39,8 @@ export function GeoapifyPlaceFields({
   const venueListId=`${fieldId}-venue-list`
   const addressListId=`${fieldId}-address-list`
   const blurTimer=useRef<number|undefined>(undefined)
+  const lookup=useRef<AbortController|null>(null)
+  const resumeOnRefocus=useRef(false)
   useEffect(()=>()=>window.clearTimeout(blurTimer.current),[])
   const [venue,setVenue]=useState(defaultVenue||"")
   const [address,setAddress]=useState(defaultAddress||"")
@@ -67,20 +69,22 @@ export function GeoapifyPlaceFields({
     // Manual fields are the free/offline default; lookup is explicit opt-in.
     if(!onlineLookup||!focused||!edited||query.trim().length<2||query.trim().length>200)return
     const controller=new AbortController()
+    lookup.current=controller
     const timer=window.setTimeout(async()=>{
+      if(controller.signal.aborted)return
       setLookupDone(false);setSuggestions([]);setActiveIndex(-1);setError(false)
-      if(!navigator.onLine){setError(true);setLoading(false);return}
+      if(!navigator.onLine){lookup.current=null;setError(true);setLoading(false);return}
       setLoading(true)
       const result=await fetchAddressSuggestions(query.trim(),locale,controller.signal)
       if(controller.signal.aborted)return
-      setLoading(false)
+      lookup.current=null;setLoading(false)
       if(result.kind==='unconfigured'){
         setOnlineLookup(false);setLookupUnavailable(true);return
       }
       if(result.kind==='unavailable'){setError(true);return}
       setSuggestions(result.suggestions);setLookupDone(true)
     },300)
-    return()=>{window.clearTimeout(timer);controller.abort()}
+    return()=>{window.clearTimeout(timer);controller.abort();if(lookup.current===controller)lookup.current=null}
   },[focused,query,onlineLookup,edited,locale,retry])
 
   const clearLink=()=>{
@@ -90,7 +94,9 @@ export function GeoapifyPlaceFields({
 
   const focusField=(field:Field)=>{
     window.clearTimeout(blurTimer.current)
-    if(focused===field)return
+    const resume=resumeOnRefocus.current
+    resumeOnRefocus.current=false
+    if(focused===field){if(resume)setRetry(n=>n+1);return}
     setFocused(field)
     setEdited(false)
     setLoading(false)
@@ -100,6 +106,7 @@ export function GeoapifyPlaceFields({
   }
 
   const editField=(field:Field,value:string)=>{
+    lookup.current?.abort()
     if(field==="venue")setVenue(value)
     else setAddress(value)
     if(field==="address"||!address.trim())clearLink()
@@ -115,7 +122,15 @@ export function GeoapifyPlaceFields({
   const blurField=(event:React.FocusEvent<HTMLElement>)=>{
     window.clearTimeout(blurTimer.current)
     if(event.relatedTarget?.id===retryId)return
+    // Keep an already rendered option tappable, but cancel any pending
+    // external lookup as soon as the user actually leaves the input.
+    if(lookup.current&&!lookup.current.signal.aborted){
+      resumeOnRefocus.current=true
+      lookup.current.abort()
+      setLoading(false)
+    }
     blurTimer.current=window.setTimeout(()=>{
+      resumeOnRefocus.current=false
       setFocused(null)
       setEdited(false)
       setSuggestions([])
@@ -137,6 +152,12 @@ export function GeoapifyPlaceFields({
   }
 
   const handleKeyDown=(event:React.KeyboardEvent<HTMLInputElement>)=>{
+    if(event.key==="Escape"&&onlineLookup&&edited){
+      event.preventDefault()
+      lookup.current?.abort()
+      setEdited(false);setSuggestions([]);setActiveIndex(-1);setLoading(false);setError(false);setLookupDone(false)
+      return
+    }
     if(!suggestions.length)return
     if(event.key==="ArrowDown"){
       event.preventDefault()
@@ -147,9 +168,6 @@ export function GeoapifyPlaceFields({
     }else if(event.key==="Enter"&&activeIndex>=0){
       event.preventDefault()
       selectSuggestion(suggestions[activeIndex])
-    }else if(event.key==="Escape"){
-      setSuggestions([])
-      setActiveIndex(-1)
     }
   }
 
@@ -177,7 +195,7 @@ export function GeoapifyPlaceFields({
 
   return <div className="grid gap-3 md:grid-cols-2">
     {!lookupUnavailable&&<label className="md:col-span-2 flex items-center gap-2 text-xs">
-      <input type="checkbox" checked={onlineLookup} onChange={event=>{setOnlineLookup(event.target.checked);setEdited(false);setSuggestions([]);setError(false);setLoading(false)}}/>
+      <input type="checkbox" checked={onlineLookup} onChange={event=>{lookup.current?.abort();setOnlineLookup(event.target.checked);setEdited(false);setSuggestions([]);setError(false);setLoading(false)}}/>
       {t.lookup}
     </label>}
     {lookupUnavailable&&<p role="status" className="md:col-span-2 text-xs">{t.unavailable}</p>}

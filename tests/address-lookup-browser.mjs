@@ -10,15 +10,17 @@ const {outputFiles}=await build({
  import {GeoapifyPlaceFields} from "./components/events/geoapify-place-fields"
  import {AddressAutocomplete} from "./components/crew/address-autocomplete"
  import {BillingAddressFields} from "./components/administration/billing-address-fields"
+ import {DriverTransportForm} from "./components/crew/driver-transport-form"
  createRoot(document.querySelector("main")).render(<>
  <form id="event"><GeoapifyPlaceFields defaultVenue="Named Hall" defaultAddress="Existing private address" defaultLatitude={50} defaultLongitude={4}/></form>
  <form id="template"><GeoapifyPlaceFields withCoordinates={false}/></form>
  <form id="profile"><AddressAutocomplete name="address" defaultValue="Existing home"/></form>
  <form id="billing"><BillingAddressFields locale={document.documentElement.lang} defaults={{street_address:"Private billing address",postal_code:"9000",city:"Existing city",country_code:"BE"}}/></form>
+ <section id="driver"><DriverTransportForm shiftId="11111111-1111-4111-8111-111111111111"/></section>
  </>)
  `},
  jsx:"automatic",bundle:true,write:false,
- plugins:[{name:"fixture-locale",setup(b){b.onResolve({filter:/^@\/lib\/locale-preferences$/},()=>({path:"locale",namespace:"fixture"}));b.onLoad({filter:/.*/,namespace:"fixture"},()=>({contents:'export const activeUiLocale=()=>document.documentElement.lang;export const LANGUAGE_APPLIED_EVENT="fixture-language"'}))}}],
+ plugins:[{name:"fixture-locale",setup(b){b.onResolve({filter:/^@\/lib\/locale-preferences$/},()=>({path:"locale",namespace:"fixture"}));b.onResolve({filter:/^@\/lib\/actions\/uptilldawn$/},()=>({path:"driver-action",namespace:"fixture"}));b.onLoad({filter:/.*/,namespace:"fixture"},({path})=>({contents:path==="driver-action"?'export const createDriverTransportTask=()=>{throw Error("No booking in address fixture")}':'export const activeUiLocale=()=>document.documentElement.lang;export const LANGUAGE_APPLIED_EVENT="fixture-language"'}))}}],
 })
 const server=createServer((req,res)=>{
  if(req.url==="/fixture.js"){res.setHeader("content-type","text/javascript");return res.end(outputFiles[0].contents)}
@@ -30,6 +32,7 @@ const server=createServer((req,res)=>{
   if(q?.startsWith("Broken search")&&writes.filter(([text])=>text===q).length===1){
    return res.end(JSON.stringify({results:{incorrect:"not an array"}}))
   }
+  if(q?.startsWith("In-flight cancelled search"))return
   if(q?.startsWith("Stuck search")&&writes.filter(([text])=>text===q).length===1)return
   if(q==="Unavailable"){res.statusCode=503;return res.end(JSON.stringify({code:"lookup_unconfigured"}))}
   return res.end(JSON.stringify({results:[{id:"fixture",name:"Provider Venue",addressLine1:"Fixture street",formatted:"Fixture street 3, 1000",latitude:50.8,longitude:4.3,streetAddress:"Fixture street 3",city:"Fixture City",countryCode:"BE"}]}))
@@ -142,7 +145,48 @@ try{
     if(query==="Event")assert.equal(await value(event,"latitude"),"","bad or retried results are not selected")
     if(query==="Billing")assert.equal(await value(billing,"postal_code"),"9000")
    }
-   await page.clock.install()
+   const driver=page.locator("#driver")
+   const template=page.locator("#template")
+   await driver.locator("summary").click()
+   await driver.getByRole("checkbox").first().check()
+   await template.getByRole("checkbox").check()
+   const driverInput=driver.locator('input[name="address"]')
+   const templateInput=template.getByRole("combobox",{name:addressLabel,exact:true})
+   await page.clock.install({time:new Date("2026-12-01T12:00:00Z")})
+   await page.clock.pauseAt(new Date("2026-12-01T12:00:05Z"))
+   for(const [form,input,area] of [[event,place,"venue"],[profile,profileAddress,"profile"],[billing,billingAddress,"billing"],[driver,driverInput,"driver"],[template,templateInput,"template"]]){
+    const query="Cancelled search "+area+" "+lang+" "+mobile
+    await input.fill(query)
+    await page.clock.runFor(250)
+    await input.press("Escape")
+    await page.clock.runFor(300)
+    assert.equal(writes.filter(([q])=>q===query).length,0,query+": Escape cancels the queued online lookup")
+    assert.equal(await form.locator('button[role="option"]').count(),0)
+    assert.equal(await input.inputValue(),query)
+    const blurQuery="Blurred search "+area+" "+lang+" "+mobile
+    await input.fill(blurQuery)
+    await page.clock.runFor(250)
+    await input.evaluate(node=>node.blur())
+    await page.clock.runFor(300)
+    assert.equal(writes.filter(([q])=>q===blurQuery).length,0,blurQuery+": leaving the field cancels the queued lookup immediately")
+    assert.equal(await input.inputValue(),blurQuery)
+   }
+   const inFlight="In-flight cancelled search "+lang+" "+mobile
+   await driverInput.fill(inFlight)
+   await page.clock.runFor(350)
+   await driver.getByText({nl:"Adressen zoeken…",fr:"Recherche d’adresses…",en:"Searching addresses…",de:"Adressen werden gesucht…"}[lang],{exact:true}).waitFor()
+   const cancelled=page.waitForEvent("requestfailed",{predicate:r=>new URL(r.url()).searchParams.get("q")===inFlight})
+   await driverInput.press("Escape")
+   await cancelled
+   assert.equal(await driver.locator('button[role="option"]').count(),0)
+   assert.equal(await driverInput.inputValue(),inFlight)
+   const resumeQuery="Refocus pending "+lang+" "+mobile
+   await templateInput.fill(resumeQuery)
+   await page.clock.runFor(245)
+   await templateInput.evaluate(node=>{node.blur();node.focus()})
+   await page.clock.runFor(390)
+   await template.getByRole("option").waitFor({timeout:2000})
+   assert.equal(writes.filter(([q])=>q===resumeQuery).length,1)
    const stuck="Stuck search "+lang+" "+mobile
    await profileAddress.fill(stuck)
    await page.clock.runFor(400)

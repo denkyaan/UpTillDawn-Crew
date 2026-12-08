@@ -26,6 +26,8 @@ export function AddressAutocomplete({
   const id=useId()
   const listId=id+"-list"
   const blurTimer=useRef<number|undefined>(undefined)
+  const lookup=useRef<AbortController|null>(null)
+  const resumeOnRefocus=useRef(false)
   useEffect(()=>()=>window.clearTimeout(blurTimer.current),[])
   const [value,setValue]=useState(defaultValue||"")
   const [focused,setFocused]=useState(false)
@@ -44,26 +46,36 @@ export function AddressAutocomplete({
   useEffect(()=>{
     if(!onlineLookup||!focused||!edited||value.trim().length<2||value.trim().length>200)return
     const controller=new AbortController()
+    lookup.current=controller
     const timer=window.setTimeout(async()=>{
+      if(controller.signal.aborted)return
       setLookupDone(false);setSuggestions([]);setActive(-1);setError(false)
-      if(!navigator.onLine){setError(true);setLoading(false);return}
+      if(!navigator.onLine){lookup.current=null;setError(true);setLoading(false);return}
       setLoading(true)
       const result=await fetchAddressSuggestions(value.trim(),locale,controller.signal)
       if(controller.signal.aborted)return
-      setLoading(false)
+      lookup.current=null;setLoading(false)
       if(result.kind==='unconfigured'){
         setOnlineLookup(false);setLookupUnavailable(true);return
       }
       if(result.kind==='unavailable'){setError(true);return}
       setSuggestions(result.suggestions);setLookupDone(true)
     },300)
-    return()=>{window.clearTimeout(timer);controller.abort()}
+    return()=>{window.clearTimeout(timer);controller.abort();if(lookup.current===controller)lookup.current=null}
   },[focused,value,onlineLookup,locale,edited,retry])
 
   const endFocus=(event:React.FocusEvent<HTMLElement>)=>{
     window.clearTimeout(blurTimer.current)
     if(event.relatedTarget?.id===id+'-retry'||event.relatedTarget?.id===id)return
+    // Keep an already rendered option tappable, but cancel any pending
+    // external lookup as soon as the user actually leaves the input.
+    if(lookup.current&&!lookup.current.signal.aborted){
+      resumeOnRefocus.current=true
+      lookup.current.abort()
+      setLoading(false)
+    }
     blurTimer.current=window.setTimeout(()=>{
+      resumeOnRefocus.current=false
       setFocused(false);setEdited(false);setSuggestions([]);setActive(-1);setLoading(false);setError(false)
     },120)
   }
@@ -104,24 +116,31 @@ export function AddressAutocomplete({
         // A delayed blur keeps touch/click selection usable. It must not
         // close a newly focused list or abort its debounced lookup.
         window.clearTimeout(blurTimer.current)
+        if(resumeOnRefocus.current){resumeOnRefocus.current=false;setRetry(n=>n+1)}
         setFocused(true)
       }}
       onBlur={endFocus}
       onChange={e=>{
+        lookup.current?.abort()
         const next=e.target.value
         setValue(next);setEdited(true);setLookupDone(false);setActive(-1);setError(false);setSuggestions([]);setLoading(false)
       }}
       onKeyDown={e=>{
+        if(e.key==="Escape"&&onlineLookup&&edited){
+          e.preventDefault()
+          lookup.current?.abort()
+          setEdited(false);setSuggestions([]);setActive(-1);setLoading(false);setError(false);setLookupDone(false)
+          return
+        }
         if(!suggestions.length)return
         if(e.key==="ArrowDown"){e.preventDefault();setActive(i=>Math.min(i+1,suggestions.length-1))}
         else if(e.key==="ArrowUp"){e.preventDefault();setActive(i=>Math.max(i-1,0))}
         else if(e.key==="Enter"&&active>=0){e.preventDefault();choose(suggestions[active])}
-        else if(e.key==="Escape"){setSuggestions([]);setActive(-1)}
       }}
       placeholder={suggestionValue==="name"?labels.venue:labels.placeholder}
       className="mt-1 block w-full rounded-xl border bg-background p-3"
     />
-    {!lookupUnavailable&&<label className="mt-1 flex flex-wrap items-center gap-2 text-xs text-muted-foreground"><input type="checkbox" checked={onlineLookup} onChange={event=>{setOnlineLookup(event.target.checked);setEdited(false);setSuggestions([]);setError(false);setLoading(false)}}/> {labels.opt}</label>}
+    {!lookupUnavailable&&<label className="mt-1 flex flex-wrap items-center gap-2 text-xs text-muted-foreground"><input type="checkbox" checked={onlineLookup} onChange={event=>{lookup.current?.abort();setOnlineLookup(event.target.checked);setEdited(false);setSuggestions([]);setError(false);setLoading(false)}}/> {labels.opt}</label>}
     {lookupUnavailable&&<p role="status" className="mt-1 text-xs text-muted-foreground">{labels.unavailable}</p>}
     {onlineLookup&&focused&&edited&&value.trim().length>=2&&value.trim().length<=200&&!error&&<div id={listId} role="listbox" className="absolute z-40 mt-1 max-h-72 w-full overflow-y-auto rounded-xl border bg-background shadow-xl">
       {loading&&<p className="p-3 text-sm text-muted-foreground">{labels.loading}</p>}
