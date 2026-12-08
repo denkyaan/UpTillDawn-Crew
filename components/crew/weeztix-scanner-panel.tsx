@@ -3,7 +3,7 @@
 import {useCallback,useEffect,useRef,useState} from "react"
 import {Camera,CameraOff,ExternalLink,ScanLine} from "lucide-react"
 import {activeUiLocale,LANGUAGE_APPLIED_EVENT,type SupportedUiLocale} from "@/lib/locale-preferences"
-import {WEEZTIX_SCANNER_LINKS,validWeeztixBarcode} from "@/lib/weeztix-scanner"
+import {WEEZTIX_CODE_CHANGED,WEEZTIX_SCANNER_LINKS,validWeeztixBarcode} from "@/lib/weeztix-scanner"
 
 type QRReader=(data:Uint8ClampedArray,width:number,height:number,options?:{inversionAttempts?:string})=>{data:string}|null
 type QRWindow=Window&{jsQR?:QRReader}
@@ -51,6 +51,7 @@ export function WeeztixScannerPanel({eventName,eventId,workplaceId,canManage=fal
  const lastAttempt=useRef<{barcode:string;at:number}>({barcode:"",at:0})
  const lastCameraCode=useRef("")
  const observation=useRef({code:"",revision:0,seenAt:0})
+ const inputRevision=useRef(0)
  const busy=useRef(false)
  const decoder=useRef<QRReader|null>(null)
  const mounted=useRef(true)
@@ -84,6 +85,7 @@ export function WeeztixScannerPanel({eventName,eventId,workplaceId,canManage=fal
   if(!validWeeztixBarcode(code)){setResult({ok:false,code:"invalid_request"});return}
   if(lastAttempt.current.barcode===code&&Date.now()-lastAttempt.current.at<3500)return
   lastAttempt.current={barcode:code,at:Date.now()}
+  const revision=inputRevision.current
   busy.current=true;setSending(true);setResult(null)
   const controller=new AbortController()
   const deadline=setTimeout(()=>controller.abort(),12000)
@@ -92,6 +94,7 @@ export function WeeztixScannerPanel({eventName,eventId,workplaceId,canManage=fal
    const payload:unknown=await res.json().catch(()=>null)
    const data=payload&&typeof payload==="object"&&"code" in payload?payload as {code?:string;ok?:boolean}:null
    if(!mounted.current)return
+   if(revision!==inputRevision.current){setResult({ok:false,code:"input_changed"});return}
    const admitted=res.ok&&data?.code==="admitted"&&data?.ok===true
    const camera=cameraRevision!==undefined
    // The server may finish after the operator has moved the ticket or
@@ -101,7 +104,7 @@ export function WeeztixScannerPanel({eventName,eventId,workplaceId,canManage=fal
     setResult({ok:false,code:"camera_result_unbound",camera})
    }else setResult({ok:admitted,code:data?.code||"provider_unavailable",camera})
    setBarcode("")
-  }catch{if(mounted.current)setResult({ok:false,code:"provider_unavailable"})}
+  }catch{if(mounted.current)setResult({ok:false,code:revision===inputRevision.current?"provider_unavailable":"input_changed"})}
   finally{clearTimeout(deadline);busy.current=false;if(mounted.current)setSending(false)}
  },[eventId,workplaceId])
  const tick=useCallback(()=>{
@@ -159,7 +162,7 @@ export function WeeztixScannerPanel({eventName,eventId,workplaceId,canManage=fal
   finally{if(mounted.current)setCameraLoading(false)}
  }
  const t=copy[locale]
- const errorText=result?.code==="camera_result_unbound"?unboundCameraResult[locale]:result?.code==="invalid_request"?t.invalid:result?.code==="not_configured"?t.noConfig:result?.code==="forbidden"||result?.code==="unauthorized"?t.forbidden:result?.code==="ticket_not_found"?t.notFound:result?.code==="provider_rejected"?t.rejected:t.offline
+ const errorText=result?.code==="input_changed"?WEEZTIX_CODE_CHANGED[locale]:result?.code==="camera_result_unbound"?unboundCameraResult[locale]:result?.code==="invalid_request"?t.invalid:result?.code==="not_configured"?t.noConfig:result?.code==="forbidden"||result?.code==="unauthorized"?t.forbidden:result?.code==="ticket_not_found"?t.notFound:result?.code==="provider_rejected"?t.rejected:t.offline
  return <section data-weeztix-scanner className="mt-3 space-y-3 rounded-xl border p-4" aria-label={t.title}>
   <div className="flex items-start gap-2"><ScanLine className="mt-0.5 h-5 w-5 shrink-0" aria-hidden="true"/><div><h2 className="font-semibold">{t.title}</h2><p className="text-sm text-muted-foreground">{eventName}</p></div></div>
   <p className="text-sm">{t.detail}</p>
@@ -172,7 +175,7 @@ export function WeeztixScannerPanel({eventName,eventId,workplaceId,canManage=fal
   {cameraActive&&<p className="text-sm text-muted-foreground">{t.ready}</p>}
   {cameraProblem&&<p role="alert" className="text-sm text-amber-500">{t.cameraError}</p>}
   <form className="flex flex-wrap items-end gap-2" onSubmit={e=>{e.preventDefault();void send(barcode)}}>
-   <label className="min-w-0 flex-1 text-sm">{t.manual}<input className="mt-1 w-full min-h-11 rounded-lg border bg-background px-3" inputMode="text" autoComplete="off" maxLength={160} value={barcode} onChange={e=>setBarcode(e.target.value)}/></label>
+   <label className="min-w-0 flex-1 text-sm">{t.manual}<input className="mt-1 w-full min-h-11 rounded-lg border bg-background px-3" inputMode="text" autoComplete="off" maxLength={160} value={barcode} onChange={e=>{inputRevision.current++;setBarcode(e.target.value);setResult(null)}}/></label>
    <button type="submit" disabled={sending||!barcode.trim()} className="min-h-11 rounded-lg border px-3 py-2 font-semibold disabled:opacity-50">{t.submit}</button>
   </form>
   {sending&&<p role="status" aria-live="polite" className="rounded-lg border p-3">{t.waiting}</p>}

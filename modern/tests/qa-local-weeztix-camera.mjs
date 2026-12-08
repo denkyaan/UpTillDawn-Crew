@@ -7,6 +7,7 @@ import {chromium} from "playwright"
 const root=resolve(import.meta.dirname,"../..")
 const eventId="11111111-1111-4111-8111-111111111111",workplaceId="22222222-2222-4222-8222-222222222222"
 const first="WEEZTIX_123456",second="WEEZTIX_654321"
+const manualFirst="MANUAL_FIRST",manualNext="MANUAL_SECOND",manualThird="MANUAL_THIRD"
 const matrices={
  "WEEZTIX_123456": [
   "00000000000000000000000000000",
@@ -71,12 +72,16 @@ const matrices={
   "00000000000000000000000000000"
  ]
 }
+const nativeManual=process.env.UPT_WEEZTIX_MANUAL_ONLY==='native'
+const scanPath=nativeManual?"/api/v1/tickets/weeztix/scan":"/api/weeztix/scan"
 const fixture=await build({stdin:{contents:`
  import React from "react"
  import {createRoot} from "react-dom/client"
- import {WeeztixScannerPanel} from "./components/crew/weeztix-scanner-panel"
- createRoot(document.querySelector("#root")).render(React.createElement(WeeztixScannerPanel,${JSON.stringify({eventName:"Synthetic entrance",eventId,workplaceId})}))
-`,resolveDir:root,loader:"tsx"},alias:{"@":root},nodePaths:[resolve(root,"modern/node_modules")],
+ ${nativeManual?'import Scanner from "./modern/src/components/weeztix-scanner"':'import {WeeztixScannerPanel as Scanner} from "./components/crew/weeztix-scanner-panel"'}
+ createRoot(document.querySelector("#root")).render(React.createElement(Scanner,${JSON.stringify({eventName:"Synthetic entrance",eventId,workplaceId})}))
+`,resolveDir:root,loader:"tsx"},alias:{"@":root,...(nativeManual?{react:resolve(root,"node_modules/react"),"react-dom":resolve(root,"node_modules/react-dom")}: {})},nodePaths:[resolve(root,"modern/node_modules")],
+ define:nativeManual?Object.fromEntries(Object.entries({VITE_MIGRATION_ALLOW_WRITES:"true",VITE_MIGRATION_SCANNING_ENABLED:"true",
+  VITE_SUPABASE_URL:"http://127.0.0.1:54321",VITE_SUPABASE_ANON_KEY:"sb_publishable_loopback_only"}).map(([k,v])=>["import.meta.env."+k,JSON.stringify(v)])):undefined,
  jsx:"automatic",bundle:true,write:false,platform:"browser",logLevel:"silent"})
 const decoder=readFileSync(resolve(root,"public/vendor/jsqr-1.4.0.js"))
 const server=createServer((req,res)=>{
@@ -87,6 +92,12 @@ const server=createServer((req,res)=>{
 })
 await new Promise((ok,fail)=>{server.once("error",fail);server.listen(0,"127.0.0.1",ok)})
 const origin=`http://127.0.0.1:${server.address().port}`
+const manualChanged={
+ nl:'De controle hoort bij de vorige ticketcode. Controleer die ticketstatus vóór je opnieuw probeert.',
+ en:'The check belongs to the previous ticket code. Check that ticket’s status before trying again.',
+ fr:'La vérification concerne le code précédent. Vérifiez le statut de ce billet avant de réessayer.',
+ de:'Die Prüfung gehört zum vorherigen Ticketcode. Prüfe dessen Status vor einem erneuten Versuch.',
+}
 const localized={
  nl:['Camera starten','Camera stoppen','TICKET GOEDGEKEURD · TOEGANG','TICKET GEWEIGERD · Niet opnieuw toelaten zonder controle.','Barcode handmatig invoeren','Controleer ticket','Voer een geldige Weeztix-ticketcode in.','Ticket online verifiëren…','Geen verbinding of antwoord van Weeztix. Geen toegang verlenen.','Ticket verwerkt, maar niet meer in beeld. Controleer de huidige ticketstatus.'],
  en:['Start camera','Stop camera','TICKET ACCEPTED · ADMIT','TICKET REJECTED · Do not admit without review.','Enter ticket barcode','Verify ticket','Enter a valid Weeztix barcode.','Verifying with Weeztix…','Weeztix could not verify this ticket. Do not admit.','Ticket processed but no longer in view. Check its current status.'],
@@ -94,16 +105,36 @@ const localized={
  de:['Kamera starten','Kamera stoppen','TICKET GÜLTIG · EINLASS','TICKET ABGELEHNT · Nicht ohne Prüfung einlassen.','Ticketcode eingeben','Ticket prüfen','Ungültiger Weeztix-Ticketcode.','Onlineprüfung läuft…','Weeztix nicht erreichbar. Kein Einlass.','Ticket verarbeitet, aber nicht mehr im Bild. Prüfe den aktuellen Ticketstatus.'],
 }
 const before=process.env.UPT_WEEZTIX_CAMERA_BEFORE==='1'
+const manualOnly=nativeManual||process.env.UPT_WEEZTIX_MANUAL_ONLY==='1'
+const nativeLabels={
+ nl:['GOEDGEKEURD — TOEGANG','Ticketcode handmatig','Ticket controleren','Controleren bij Weeztix…'],
+ en:['APPROVED — ADMIT','Manual ticket barcode','Verify ticket','Checking with Weeztix…'],
+ fr:['ACCEPTÉ — ENTRÉE','Code billet manuel','Vérifier le billet','Vérification chez Weeztix…'],
+ de:['FREIGEGEBEN — EINLASS','Ticketcode manuell','Ticket prüfen','Prüfung bei Weeztix…'],
+}
 let browser
 try{
  browser=await chromium.launch({executablePath:process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH||undefined,args:["--no-sandbox"]})
  for(const [locale,labels] of Object.entries(localized))for(const {name,...options} of [{name:"desktop",viewport:{width:1280,height:900}},{name:"mobile",viewport:{width:390,height:844},isMobile:true,hasTouch:true}]){
   if(before&&(locale!=="en"||name!=="desktop"))continue
-  const [start,stop,accepted,rejected,manual,verify,invalid,waiting,offline,notInView]=labels
-  const context=await browser.newContext({...options,locale})
+  const [start,stop,sourceAccepted,rejected,sourceManual,sourceVerify,invalid,sourceWaiting,offline,notInView]=labels
+  const [accepted,manual,verify,waiting]=nativeManual?nativeLabels[locale]:[sourceAccepted,sourceManual,sourceVerify,sourceWaiting]
+  const context=await browser.newContext({...options,locale,serviceWorkers:"block"})
+  let bearer
+  if(nativeManual){
+   const b64=value=>Buffer.from(JSON.stringify(value)).toString("base64url")
+   const expires_at=Math.floor(Date.now()/1000)+3600
+   bearer=b64({alg:"HS256"})+"."+b64({sub:eventId,exp:expires_at,role:"authenticated"})+".local-fixture"
+   await context.addCookies([{name:"sb-127-auth-token",url:origin,value:"base64-"+b64({
+    access_token:bearer,refresh_token:"fixture-only",expires_at,expires_in:3600,token_type:"bearer",
+    user:{id:eventId,email:"scanner@example.invalid",aud:"authenticated",role:"authenticated",app_metadata:{},user_metadata:{},created_at:"2026-01-01T00:00:00Z"},
+   })}])
+  }
   let hold=false
   let release
   let pendingAccepted
+  let releaseManual
+  const deferredManual=new Promise(resolve=>{releaseManual=resolve})
   const deferred=new Promise(resolve=>{release=resolve})
   const page=await context.newPage()
   const posted=[],pageErrors=[]
@@ -112,11 +143,13 @@ try{
   await context.route("**/*",async route=>{
    const url=new URL(route.request().url())
    if(url.origin!==origin)return route.abort("blockedbyclient")
-   if(url.pathname!=="/api/weeztix/scan")return route.continue()
+   if(url.pathname!==scanPath)return route.continue()
+   if(nativeManual&&route.request().headers().authorization!=="Bearer "+bearer)return route.fulfill({status:403,json:{ok:false,code:"forbidden"}})
    const row=route.request().postDataJSON();posted.push(row)
    if(row.barcode==="WEEZTIX_TIMEOUT")return
    if(hold&&row.barcode===first){pendingAccepted=true;await deferred}
-   return route.fulfill(row.barcode===first?{status:200,json:{ok:true,code:"admitted"}}:{status:409,json:{ok:false,code:"provider_rejected"}})
+   if(row.barcode===manualFirst)await deferredManual
+   return route.fulfill([first,manualFirst,manualNext].includes(row.barcode)?{status:200,json:{ok:true,code:"admitted"}}:{status:409,json:{ok:false,code:"provider_rejected"}})
   })
   await page.addInitScript(({matrices,first})=>{
    window.qaCode=first
@@ -138,6 +171,7 @@ try{
    }})
   },{matrices,first})
   await page.goto(origin+"/?locale="+locale)
+  if(!manualOnly){
   await page.getByRole("button",{name:start}).click()
   await page.getByText(accepted,{exact:true}).waitFor()
   await new Promise(resolve=>setTimeout(resolve,3900))
@@ -182,8 +216,30 @@ try{
   await page.getByText(waiting,{exact:true}).waitFor()
   await page.clock.fastForward(12500)
   await page.getByText(offline,{exact:true}).waitFor()
+  }
+  posted.length=0
+  const textbox=page.getByRole("textbox",{name:manual})
+  const verifyButton=page.getByRole("button",{name:verify})
+  await textbox.fill(manualFirst)
+  await verifyButton.click()
+  await page.getByText(waiting,{exact:true}).waitFor()
+  await textbox.fill(manualNext)
+  const response=page.waitForResponse(resp=>resp.url()===origin+scanPath&&resp.request().postDataJSON().barcode===manualFirst)
+  releaseManual()
+  await response
+  await page.getByText(waiting,{exact:true}).waitFor({state:"hidden"})
+  assert.equal(await textbox.inputValue(),manualNext,"the late answer does not erase the next ticket")
+  assert.equal(await page.getByText(accepted,{exact:true}).count(),0,"the previous approval must not apply to the entered ticket")
+  await page.getByText(manualChanged[locale],{exact:true}).waitFor()
+  assert.deepEqual(posted,[{eventId,workplaceId,barcode:manualFirst}],"new entry is never retried automatically")
+  await verifyButton.click()
+  await page.getByText(accepted,{exact:true}).waitFor()
+  assert.deepEqual(posted.map(row=>row.barcode),[manualFirst,manualNext])
+  await textbox.fill(manualThird)
+  await page.getByText(accepted,{exact:true}).waitFor({state:"hidden"})
+  assert.equal(await textbox.inputValue(),manualThird)
   assert.deepEqual(pageErrors,[])
   await context.close()
-  console.log("PASS local QR camera and scoped approval:",locale,name)
+  console.log("PASS local "+(nativeManual?"native manual ticket":manualOnly?"compatible manual ticket":"QR camera and manual ticket")+":",locale,name)
  }
 }finally{try{await browser?.close()}finally{server.close()}}

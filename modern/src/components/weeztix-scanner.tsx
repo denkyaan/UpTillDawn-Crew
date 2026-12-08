@@ -42,6 +42,7 @@ export default function WeeztixScanner({eventId,workplaceId}:{
  const animation=useRef<number|null>(null)
  const decoder=useRef<QrReader|null>(null)
  const mounted=useRef(false)
+ const inputRevision=useRef(0)
  const sending=useRef(false)
  const frameMs=useRef(0)
  const previous=useRef<{barcode:string;time:number}>({barcode:"",time:0})
@@ -69,11 +70,16 @@ export default function WeeztixScanner({eventId,workplaceId}:{
    setResult({ok:false,code:"unknown"});return
   }
   previous.current={barcode,time:now}
+  const revision=inputRevision.current
   sending.current=true;setBusy(true);setResult(null)
   try{
    const answer=await scanOwnWeeztixTicket({eventId,workplaceId,barcode})
-   if(mounted.current){setResult(answer);setInput("");stopCamera()}
-  }catch{if(mounted.current){setResult({ok:false,code:"provider_unavailable"});stopCamera()}}
+   if(mounted.current){
+    if(revision===inputRevision.current){setResult(answer);setInput("")}
+    else setResult({ok:false,code:"input_changed"})
+    stopCamera()
+   }
+  }catch{if(mounted.current){setResult({ok:false,code:revision===inputRevision.current?"provider_unavailable":"input_changed"});stopCamera()}}
   finally{sending.current=false;if(mounted.current)setBusy(false)}
  },[eventId,workplaceId,stopCamera])
  const scanFrame=useCallback(()=>{
@@ -130,14 +136,14 @@ export default function WeeztixScanner({eventId,workplaceId}:{
   {cameraError&&<p role="alert" className="error">{t.cameraError}</p>}
   {CANDIDATE_TICKET_SCANNING_ENABLED&&<form onSubmit={submit}>
    <label>{t.manual}<input type="text" inputMode="text" autoComplete="off"
-    maxLength={160} value={input} onChange={e=>setInput(e.target.value)}/></label>
+    maxLength={160} value={input} onChange={e=>{inputRevision.current++;setInput(e.target.value);setResult(null)}}/></label>
    <button className="primary" type="submit" disabled={busy||!input.trim()}>{t.verify}</button>
   </form>}
   {busy&&<p role="status">{t.loading}</p>}
   {result&&!busy&&<p aria-live="assertive" role="status"
    className={result.ok?"scanner-approved":"scanner-denied"}>
    {scanNotice(result,locale)}
-   {!result.ok&&<span className="muted"> {t.retry}</span>}
+   {!result.ok&&result.code!=="input_changed"&&<span className="muted"> {t.retry}</span>}
   </p>}
  </section>
 }

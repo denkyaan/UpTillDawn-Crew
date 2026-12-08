@@ -1,4 +1,5 @@
 import type {Locale} from "./i18n"
+import {WEEZTIX_CODE_CHANGED} from "../../../lib/weeztix-scanner.ts"
 
 // Match the existing authoritative entrance-post vocabulary. UI visibility
 // never grants access; the database independently enforces event/post/shift.
@@ -27,9 +28,10 @@ export const scanCopy={
 export type ScanResult={ok:boolean;code:"admitted"|"invalid_request"|"forbidden"|"unauthorized"|
  "not_configured"|"provider_rejected"|"ticket_not_found"|"provider_denied"|
  "provider_auth_expired"|"provider_auth_refreshing"|"provider_busy"|
- "provider_unavailable"|"scanner_disabled"|"authorization_unavailable"|"unknown"}
+ "provider_unavailable"|"scanner_disabled"|"authorization_unavailable"|"input_changed"|"unknown"}
 export function scanNotice(result:ScanResult,locale:Locale):string{
  const c=scanCopy[locale]
+ if(result.code==="input_changed")return WEEZTIX_CODE_CHANGED[locale]
  if(result.ok&&result.code==="admitted")return c.accepted
  if(result.code==="invalid_request")return c.invalid
  if(result.code==="forbidden"||result.code==="unauthorized")return c.denied

@@ -636,6 +636,7 @@ jobs:
         timeout-minutes: 2
         run: |
           node modern/tests/qa-local-weeztix-camera.mjs
+          UPT_WEEZTIX_MANUAL_ONLY=native node modern/tests/qa-local-weeztix-camera.mjs
           node modern/tests/qa-local-qr-attendance.mjs
           node modern/tests/qa-local-guestlist-recovery.mjs
       - name: Verify backstage arrival and same-event reconnect
