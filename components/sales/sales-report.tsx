@@ -25,7 +25,6 @@ import {parseOwnRegisterAdminReport} from '@/lib/sales/own-register-admin-report
 import {checkedLegacySale,MAX_REVENUE_TRANSACTIONS,revenueCoverageComplete,summarizeSalesRevenue,type SalesRevenueRow} from '@/lib/sales/revenue-summary'
 
 const salesEventId=/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i
-const money=(cents:number)=>new Intl.NumberFormat('nl-BE',{style:'currency',currency:'EUR'}).format(cents/100)
 
 type EventRow={id:string;name:string;status:string;start_at:string}
 type Transaction={
@@ -71,6 +70,9 @@ export async function SalesReport({
   const isAdmin=current.isAdmin===true
   const locale=await requestUiLocale()
   const recordedLocale={nl:'nl-BE',en:'en-GB',fr:'fr-BE',de:'de-DE'}[locale]
+  const number=new Intl.NumberFormat(recordedLocale)
+  const currency=new Intl.NumberFormat(recordedLocale,{style:'currency',currency:'EUR'})
+  const money=(cents:number)=>currency.format(cents/100)
   const timeLabel={nl:'Tijd (Brussel)',en:'Time (Brussels)',fr:'Heure (Bruxelles)',de:'Zeit (Brüssel)'}[locale]
   const salesBase=view==='admin'?'/sales':'/portals/administration/sales'
   const canOpenCatalogue=view==='administration'||Boolean(isAdmin&&!current.account_blocked&&(current.realIsAdmin&&current.approved||current.isOwner))
@@ -233,7 +235,10 @@ export async function SalesReport({
       const firstPage=await (selectedWorkplaceId?firstQuery.eq('workplace_id',selectedWorkplaceId):firstQuery)
       transactionLoadError ||= Boolean(firstPage.error)
       transactionCount=firstPage.count
-      if(!Array.isArray(firstPage.data))transactionLoadError=true
+      if(!Array.isArray(firstPage.data)||transactionCount!==null&&
+         (!Number.isSafeInteger(transactionCount)||transactionCount<0||firstPage.data.length!==Math.min(transactionCount,1000))){
+        transactionLoadError=true
+      }
       if(!transactionLoadError&&firstPage.data){
         for(const row of firstPage.data){
           const cents=row?checkedLegacySale(row,selected.id,selectedWorkplaceId):null
@@ -287,10 +292,10 @@ export async function SalesReport({
   }
 
   const salesCopy={
-    nl:{scopeUnavailable:'Deze werkplek is niet beschikbaar voor dit evenement.',scopeRetry:'Werkplekken konden tijdelijk niet worden geladen.',retry:'Opnieuw proberen',eventTotals:'Open het volledige evenement',scopeHelp:'Open het gekozen evenement zonder werkplekfilter.',transactionsRetry:'Verkopen konden tijdelijk niet volledig worden geladen. Er wordt geen totaal getoond.',unknown:'Het volledige aantal verkopen kon niet worden bevestigd. Er wordt geen totaal getoond.',large:'Er zijn te veel transacties om hier een volledig totaal te berekenen.'},
-    en:{scopeUnavailable:'This workplace is not available for this event.',scopeRetry:'Workplaces could not be loaded.',retry:'Try again',eventTotals:'Open the entire event',scopeHelp:'Open the selected event without a workplace filter.',transactionsRetry:'Sales could not be loaded in full. No total is shown.',unknown:'The full sales count could not be confirmed. No total is shown.',large:'There are too many transactions to calculate a complete total here.'},
-    fr:{scopeUnavailable:'Ce poste n’est pas disponible pour cet événement.',scopeRetry:'Impossible de charger les postes pour le moment.',retry:'Réessayer',eventTotals:'Ouvrir l’événement entier',scopeHelp:'Ouvre l’événement sélectionné sans filtrer par poste.',transactionsRetry:'Impossible de charger toutes les ventes. Aucun total n’est affiché.',unknown:'Le nombre total de ventes n’a pas pu être confirmé. Aucun total n’est affiché.',large:'Il y a trop de transactions pour calculer un total complet ici.'},
-    de:{scopeUnavailable:'Dieser Arbeitsplatz ist für die Veranstaltung nicht verfügbar.',scopeRetry:'Arbeitsplätze konnten vorübergehend nicht geladen werden.',retry:'Erneut versuchen',eventTotals:'Gesamte Veranstaltung öffnen',scopeHelp:'Öffnet die ausgewählte Veranstaltung ohne Arbeitsplatzfilter.',transactionsRetry:'Verkäufe konnten nicht vollständig geladen werden. Es wird keine Summe angezeigt.',unknown:'Die vollständige Anzahl der Verkäufe ist nicht bestätigt. Es wird keine Summe angezeigt.',large:'Es gibt zu viele Transaktionen, um hier eine vollständige Summe zu berechnen.'},
+    nl:{scopeUnavailable:'Deze werkplek is niet beschikbaar voor dit evenement.',scopeRetry:'Werkplekken konden tijdelijk niet worden geladen.',retry:'Opnieuw proberen',eventTotals:'Open het volledige evenement',scopeHelp:'Open het gekozen evenement zonder werkplekfilter.',eventHelp:'Kies welk evenement je wilt bekijken.',transactionsRetry:'Verkopen konden tijdelijk niet volledig worden geladen. Er wordt geen totaal getoond.',unknown:'Het volledige aantal verkopen kon niet worden bevestigd. Er wordt geen totaal getoond.',large:'Er zijn te veel transacties om hier een volledig totaal te berekenen.'},
+    en:{scopeUnavailable:'This workplace is not available for this event.',scopeRetry:'Workplaces could not be loaded.',retry:'Try again',eventTotals:'Open the entire event',scopeHelp:'Open the selected event without a workplace filter.',eventHelp:'Choose which event to view.',transactionsRetry:'Sales could not be loaded in full. No total is shown.',unknown:'The full sales count could not be confirmed. No total is shown.',large:'There are too many transactions to calculate a complete total here.'},
+    fr:{scopeUnavailable:'Ce poste n’est pas disponible pour cet événement.',scopeRetry:'Impossible de charger les postes pour le moment.',retry:'Réessayer',eventTotals:'Ouvrir l’événement entier',scopeHelp:'Ouvre l’événement sélectionné sans filtrer par poste.',eventHelp:'Choisissez l’événement à consulter.',transactionsRetry:'Impossible de charger toutes les ventes. Aucun total n’est affiché.',unknown:'Le nombre total de ventes n’a pas pu être confirmé. Aucun total n’est affiché.',large:'Il y a trop de transactions pour calculer un total complet ici.'},
+    de:{scopeUnavailable:'Dieser Arbeitsplatz ist für die Veranstaltung nicht verfügbar.',scopeRetry:'Arbeitsplätze konnten vorübergehend nicht geladen werden.',retry:'Erneut versuchen',eventTotals:'Gesamte Veranstaltung öffnen',scopeHelp:'Öffnet die ausgewählte Veranstaltung ohne Arbeitsplatzfilter.',eventHelp:'Wähle die Veranstaltung aus, die du ansehen möchtest.',transactionsRetry:'Verkäufe konnten nicht vollständig geladen werden. Es wird keine Summe angezeigt.',unknown:'Die vollständige Anzahl der Verkäufe ist nicht bestätigt. Es wird keine Summe angezeigt.',large:'Es gibt zu viele Transaktionen, um hier eine vollständige Summe zu berechnen.'},
   }[locale]
   const priceListCopy={
     nl:{intro:'Bewaar prijslijsten voor dit evenement bij de juiste werkplek: Bar / Toog, Merch of Tokens.',empty:'Dit evenement heeft geen beschikbare verkoopwerkplek.',text:'Prijslijst invoeren',textHelp:'Eén product en prijs per regel, bijvoorbeeld Cola: €3,00.',save:'Ingevoerde prijslijst opslaan',or:'Of upload een bestand',file:'Prijslijstbestand',fileHelp:'Kies een foto, PDF, Office-bestand, CSV of tekstbestand.',upload:'Prijslijst uploaden',open:'Openen',remove:'Verwijderen'},
@@ -304,6 +309,15 @@ export async function SalesReport({
     fr:{export:'Exporter les ventes (Excel)',exportScope:'L’export couvre tout l’événement. Les reçus de la caisse interne sont dans un onglet séparé.',legacy:'Recettes nettes du registre de ventes existant. La caisse interne est présentée séparément.',empty:'Aucune transaction du registre de ventes existant dans cette vue.',revenue:'Registre de ventes existant'},
     de:{export:'Verkäufe exportieren (Excel)',exportScope:'Der Export enthält die gesamte Veranstaltung. Interne Kassenbelege stehen in einem separaten Tabellenblatt.',legacy:'Nettoeinnahmen aus der bestehenden Verkaufserfassung. Die interne Kasse wird separat ausgewiesen.',empty:'Keine Transaktionen der bestehenden Verkaufserfassung in dieser Ansicht.',revenue:'Bestehende Verkaufserfassung'},
   }[locale]
+  const chrome={
+    nl:{income:'Inkomsten',intro:'Bekijk de verkoop van merch en bonnetjes per evenement. Open je dit overzicht vanuit een werkplek, dan zie je alleen die werkplek.',workplace:'Werkplek',merch:'Merch',merchHelp:'Merchandise-inkomsten',tokens:'Kassa / Tokens',tokensHelp:'Token- en kassaverkoop',cash:'Contant',card:'Kaart',category:'Categorie',description:'Omschrijving',payment:'Betaling',amount:'Bedrag',one:'transactie',many:'transacties',recent:'%1 van %2 transacties (meest recente)'},
+    en:{income:'Income',intro:'View merchandise and voucher sales by event. When you open this report from a workplace, it shows only that workplace.',workplace:'Workplace',merch:'Merchandise',merchHelp:'Net revenue from merchandise sales',tokens:'Register / Tokens',tokensHelp:'Net revenue from token and register sales',cash:'Cash',card:'Card',category:'Category',description:'Description',payment:'Payment',amount:'Amount',one:'transaction',many:'transactions',recent:'%1 of %2 transactions (most recent)'},
+    fr:{income:'Recettes',intro:'Consultez les ventes de produits dérivés et de bons par événement. Si vous ouvrez ce rapport depuis un poste, seul ce poste est affiché.',workplace:'Poste',merch:'Produits dérivés',merchHelp:'Recettes nettes des produits dérivés',tokens:'Caisse / Jetons',tokensHelp:'Recettes nettes des ventes de jetons et en caisse',cash:'Espèces',card:'Carte',category:'Catégorie',description:'Description',payment:'Paiement',amount:'Montant',one:'transaction',many:'transactions',recent:'%1 transactions sur %2 (les plus récentes)'},
+    de:{income:'Einnahmen',intro:'Hier siehst du die Verkäufe von Merch und Bons pro Veranstaltung. Öffnest du diesen Bericht von einem Arbeitsplatz aus, wird nur dieser Arbeitsplatz angezeigt.',workplace:'Arbeitsplatz',merch:'Merch',merchHelp:'Nettoeinnahmen aus Merch-Verkäufen',tokens:'Kasse / Token',tokensHelp:'Nettoeinnahmen aus Token- und Kassenverkäufen',cash:'Bar',card:'Karte',category:'Kategorie',description:'Beschreibung',payment:'Zahlung',amount:'Betrag',one:'Transaktion',many:'Transaktionen',recent:'%1 von %2 Transaktionen (neueste)'},
+  }[locale]
+  const countLabel=transactionLoadError||transactionCount===null?null:transactionCount>transactions.length
+    ?chrome.recent.replace('%1',number.format(transactions.length)).replace('%2',number.format(transactionCount))
+    :number.format(transactionCount)+' '+(transactionCount===1?chrome.one:chrome.many)
   const selectedEventHref=selected?salesBase+'?'+new URLSearchParams({event:selected.id}).toString():salesBase
   const salesRetryHref=selected&&requestedWorkplace
     ?selectedEventHref+'&'+new URLSearchParams({workplace:requestedWorkplace}).toString():selectedEventHref
@@ -332,9 +346,9 @@ export async function SalesReport({
     {salesTabs}
     <header className="space-y-3">
       <div>
-        <p className="text-xs font-black uppercase tracking-[.2em] text-violet-400">INKOMSTEN</p>
-        <h1 data-sales-report className="text-3xl font-black">Sales</h1>
-        <p className="mt-1 text-sm text-muted-foreground">Alleen inkomsten per evenement: merch en kassa/tokens. Vanuit een werkplekklik wordt het overzicht automatisch op die werkplek gefilterd.</p>
+        <p className="text-xs font-black uppercase tracking-[.2em] text-violet-400">{chrome.income}</p>
+        <h1 data-sales-report className="text-3xl font-black">{labels[0]}</h1>
+        <p className="mt-1 text-sm text-muted-foreground">{chrome.intro}</p>
       </div>
 
       {!isAdmin&&<p data-sales-scope="assigned" className="text-sm text-muted-foreground">{scopedNotice[locale]}</p>}
@@ -348,13 +362,13 @@ export async function SalesReport({
         </select>
         <button aria-describedby="sales-open-event-help" className="rounded-xl border px-4 py-3 font-bold">{labels[3]}</button>
       </form>
-      <p id="sales-open-event-help" className="text-sm text-muted-foreground">{salesCopy.scopeHelp}</p>
+      <p id="sales-open-event-help" className="text-sm text-muted-foreground">{salesCopy.eventHelp}</p>
       {isAdmin&&selected&&canShowSales&&<div className="space-y-1">
         {selectedWorkplaceId
-          ?<a className="underline" href={selectedEventHref}>{salesCopy.eventTotals}</a>
+          ?<a className="underline" aria-describedby="sales-open-entire-event-help" href={selectedEventHref}>{salesCopy.eventTotals}</a>
           :<a className="underline" aria-describedby="sales-export-help" download
             href={'/api/uptilldawn/sales-export?'+new URLSearchParams({event:selected.id})}>{sourceCopy.export}</a>}
-        <p id="sales-export-help" className="text-sm text-muted-foreground">{sourceCopy.exportScope}</p>
+        <p id={selectedWorkplaceId?'sales-open-entire-event-help':'sales-export-help'} className="text-sm text-muted-foreground">{selectedWorkplaceId?salesCopy.scopeHelp:sourceCopy.exportScope}</p>
       </div>}
       {workplaceLoadError&&<p role="alert">{salesCopy.scopeRetry} {(!workplaceRequested||requestedWorkplace)&&<a className="underline" href={salesRetryHref}>{salesCopy.retry}</a>}</p>}
       {workplaceUnavailable&&<p role="alert">{salesCopy.scopeUnavailable} <a className="underline" href={selectedEventHref}>{salesCopy.eventTotals}</a></p>}
@@ -365,7 +379,7 @@ export async function SalesReport({
       salesBase={salesBase} receiptRequested={receiptRequested} receiptId={receiptId} receiptEvidence={receiptEvidence}/>}
 
     {integrationAccess.ok&&<ExternalServicesReadiness locale={locale} services={integrationServicesForWorkspace('sales',externalServicesReadiness(process.env))}/>}
-    {isAdmin&&selected&&canShowSales&&<PlatformAiAssistant eventId={selected.id} contextKey="sales" contextLabel={'Sales · '+selected.name}/>}
+    {isAdmin&&selected&&canShowSales&&<PlatformAiAssistant eventId={selected.id} contextKey="sales" contextLabel={labels[0]+' · '+selected.name}/>}
 
     {isAdmin&&selected&&canShowSales&&<section className="space-y-4 rounded-2xl border border-violet-500/30 p-4" data-tour="price-lists">
       <div><h2 className="text-xl font-black">{translateAppExtraUi('Prijslijsten',locale)}</h2><p className="text-sm text-muted-foreground">{priceListCopy.intro}</p></div>
@@ -406,22 +420,22 @@ export async function SalesReport({
       : canShowSales&&<>
         <section className="grid gap-3 md:grid-cols-3">
           <article className="rounded-2xl border p-5">
-            <p className="text-xs font-black uppercase tracking-wider text-muted-foreground">Evenement</p>
-            <h2 className="mt-2 text-2xl font-black">{selected.name}</h2>{selectedWorkplaceId&&<p className="mt-1 text-sm font-semibold text-violet-400">Werkplek: {workplaceNames.get(selectedWorkplaceId)}</p>}
+            <p className="text-xs font-black uppercase tracking-wider text-muted-foreground">{labels[2]}</p>
+            <h2 className="mt-2 text-2xl font-black">{selected.name}</h2>{selectedWorkplaceId&&<p className="mt-1 text-sm font-semibold text-violet-400">{chrome.workplace}: {workplaceNames.get(selectedWorkplaceId)}</p>}
             <p className="mt-3 text-3xl font-black">{revenueTotals?money(revenueTotals.event):'—'}</p>
             <p className="text-sm text-muted-foreground">{sourceCopy.legacy}</p>
           </article>
 
           <article className="rounded-2xl border p-5">
-            <p className="text-xs font-black uppercase tracking-wider text-muted-foreground">Merch</p>
+            <p className="text-xs font-black uppercase tracking-wider text-muted-foreground">{chrome.merch}</p>
             <p className="mt-3 text-3xl font-black">{revenueTotals?money(revenueTotals.merch):'—'}</p>
-            <p className="text-sm text-muted-foreground">Merchandise-inkomsten</p>
+            <p className="text-sm text-muted-foreground">{chrome.merchHelp}</p>
           </article>
 
           <article className="rounded-2xl border p-5">
-            <p className="text-xs font-black uppercase tracking-wider text-muted-foreground">Kassa / Tokens</p>
+            <p className="text-xs font-black uppercase tracking-wider text-muted-foreground">{chrome.tokens}</p>
             <p className="mt-3 text-3xl font-black">{revenueTotals?money(revenueTotals.token):'—'}</p>
-            <p className="text-sm text-muted-foreground">Token- en kassaverkoop</p>
+            <p className="text-sm text-muted-foreground">{chrome.tokensHelp}</p>
           </article>
         </section>
 
@@ -429,9 +443,9 @@ export async function SalesReport({
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
               <h2 className="text-xl font-black">{sourceCopy.revenue}</h2>
-              <p className="text-sm text-muted-foreground">Cash {revenueTotals?money(revenueTotals.cash):'—'} · kaart {revenueTotals?money(revenueTotals.card):'—'}</p>
+              <p className="text-sm text-muted-foreground">{chrome.cash} {revenueTotals?money(revenueTotals.cash):'—'} · {chrome.card} {revenueTotals?money(revenueTotals.card):'—'}</p>
             </div>
-            <span className="rounded-full border px-3 py-2 text-sm font-bold">{transactionCount===null?transactions.length:transactions.length===transactionCount?transactionCount:`${transactions.length} van ${transactionCount}`} transacties{transactionCount!==null&&transactionCount>transactions.length?' (laatste)':''}</span>
+            {countLabel!==null&&<span data-sales-transaction-count className="rounded-full border px-3 py-2 text-sm font-bold">{countLabel}</span>}
           </div>
 
           {transactionLoadError&&<p role="alert" className="mt-3 rounded-xl border border-amber-500/40 p-3 text-sm text-amber-600">{salesCopy.transactionsRetry} <a className="underline" href={salesRetryHref}>{salesCopy.retry}</a></p>}
@@ -444,21 +458,21 @@ export async function SalesReport({
                   <thead>
                     <tr className="border-b text-xs uppercase text-muted-foreground">
                       <th className="p-2">{timeLabel}</th>
-                      <th className="p-2">Categorie</th>
-                      <th className="p-2">Omschrijving</th>
-                      <th className="p-2">Werkplek</th>
-                      <th className="p-2">Betaling</th>
-                      <th className="p-2 text-right">Bedrag</th>
+                      <th className="p-2">{chrome.category}</th>
+                      <th className="p-2">{chrome.description}</th>
+                      <th className="p-2">{chrome.workplace}</th>
+                      <th className="p-2">{chrome.payment}</th>
+                      <th className="p-2 text-right">{chrome.amount}</th>
                     </tr>
                   </thead>
                   <tbody>
                     {transactions.map(tx=><tr key={tx.id} className="border-b last:border-0">
                       <td className="p-2"><time dateTime={tx.created_at}>{brusselsRecordedTime(tx.created_at,recordedLocale)}</time></td>
-                      <td className="p-2">{tx.sale_category==='merch'?'Merch':'Kassa / Tokens'}</td>
+                      <td className="p-2">{tx.sale_category==='merch'?chrome.merch:chrome.tokens}</td>
                       <td className="p-2">{tx.product_name} × {tx.quantity}</td>
-                      <td className="p-2">{workplaceNames.get(tx.workplace_id)||'Werkplek'}</td>
-                      <td className="p-2">{tx.payment_method==='cash'?'Cash':tx.payment_method==='card'?'Kaart':tx.payment_method}</td>
-                      <td className="p-2 text-right font-bold">{tx.transaction_type==='refund'?'-':''}{tx.total_cents===null?'—':money(Math.abs(tx.total_cents))}</td>
+                      <td className="p-2">{workplaceNames.get(tx.workplace_id)||chrome.workplace}</td>
+                      <td className="p-2">{tx.payment_method==='cash'?chrome.cash:tx.payment_method==='card'?chrome.card:tx.payment_method}</td>
+                      <td className="p-2 text-right font-bold">{tx.total_cents===null?'—':money((tx.transaction_type==='refund'?-1:1)*Math.abs(tx.total_cents))}</td>
                     </tr>)}
                   </tbody>
                 </table>

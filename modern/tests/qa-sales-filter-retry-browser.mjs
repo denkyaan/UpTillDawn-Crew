@@ -64,6 +64,12 @@ const priceCopy={
 const pricePath=id+'/document/price.txt'
 const priceDoc={id:'6db1928e-e824-41bc-947b-9f4ad8bd59f8',event_id:eventId,workplace_id:workplace,kind:'technical',
  is_active:true,title:'Prijslijst · Merch',file_name:'fixture-price.txt',storage_path:pricePath,created_at:event.start_at}
+const salesChrome={
+ nl:['Verkopen','Inkomsten','Categorie','Omschrijving','Werkplek','Betaling','Bedrag','1 transactie','0 transacties','Contant','Open het gekozen evenement zonder werkplekfilter.'],
+ en:['Sales','Income','Category','Description','Workplace','Payment','Amount','1 transaction','0 transactions','Cash','Open the selected event without a workplace filter.'],
+ fr:['Ventes','Recettes','Catégorie','Description','Poste','Paiement','Montant','1 transaction','0 transactions','Espèces','Ouvre l’événement sélectionné sans filtrer par poste.'],
+ de:['Verkäufe','Einnahmen','Kategorie','Beschreibung','Arbeitsplatz','Zahlung','Betrag','1 Transaktion','0 Transaktionen','Bar','Öffnet die ausgewählte Veranstaltung ohne Arbeitsplatzfilter.'],
+}
 const cashReload={nl:'Opnieuw laden',en:'Reload',fr:'Recharger',de:'Neu laden'}
 const reportCopy={
  nl:['Open eigen kassarapport','De eigen kassa is hier niet actief.','Rapport niet bevestigd.','Nog in omloop'],
@@ -179,11 +185,11 @@ try{
      if(outage==='places'&&key==='workplaces'||outage==='sales'&&key==='sales_transactions'){
       return r.fulfill({status:503,json:{code:'PGRST000',message:'fixture unavailable'},headers})
      }
-     if(key==='sales_transactions'&&['bad-sale','good-sale','wrong-post'].includes(outage)){
+     if(key==='sales_transactions'&&['bad-sale','good-sale','wrong-post','missing-count','inconsistent-count'].includes(outage)){
       return r.fulfill({status:200,json:[{id:'proof-row',event_id:eventId,workplace_id:outage==='wrong-post'?archived:workplace,
        product_name:'Fixture exact sale',created_at:recordedAt,transaction_type:'sale',sale_category:'merch',
        payment_method:'cash',quantity:2,unit_price_cents:619,total_cents:outage==='bad-sale'?null:'1238'}],
-       headers:{...headers,'content-range':'0-0/1'}})
+       headers:outage==='missing-count'?headers:{...headers,'content-range':outage==='inconsistent-count'?'0-0/2':'0-0/1'}})
      }
      const single=(r.request().headers().accept||'').includes('application/vnd.pgrst.object')
      return r.fulfill({status:200,json:single&&Array.isArray(body)?body[0]??null:body,
@@ -204,6 +210,10 @@ try{
      assert.equal(salesReads.length,0);assert.equal(documentReads,0)
      await click(page.getByRole('link',{name:allEvent,exact:true}))
      await page.getByText(empty,{exact:true}).waitFor()
+     const [title,income,...chrome]=salesChrome[locale]
+     assert.equal(await page.locator('[data-sales-report]').innerText(),title)
+     assert.equal(await page.getByText(income,{exact:true}).count(),1)
+     assert.equal(await page.locator('[data-sales-transaction-count]').innerText(),chrome[6])
      assert.equal(page.url(),base)
      assert.deepEqual(salesReads.at(-1),['eq.'+eventId,null])
      let readsBefore=salesReads.length
@@ -219,13 +229,20 @@ try{
      await page.getByText(salesError,{exact:false}).waitFor()
      assert.equal(page.url(),scoped)
      assert.equal(await page.getByText(empty,{exact:true}).count(),0)
+     assert.equal(await page.locator('[data-sales-transaction-count]').count(),0,'unavailable rows cannot be counted as zero')
      assert.deepEqual(salesReads.at(-1),['eq.'+eventId,'eq.'+workplace])
      outage=''
      await click(page.getByRole('link',{name:retry,exact:true}))
      await page.getByText(empty,{exact:true}).waitFor()
      assert.equal(page.url(),scoped)
      assert.deepEqual(salesReads.at(-1),['eq.'+eventId,'eq.'+workplace])
-     for(const broken of ['bad-sale','wrong-post']){
+     assert.equal(await page.getByRole('link',{name:allEvent,exact:true}).getAttribute('aria-describedby'),'sales-open-entire-event-help')
+     assert.equal(await page.locator('#sales-open-entire-event-help').innerText(),chrome[8])
+     outage='missing-count'
+     await go(scoped)
+     await page.getByRole('row').filter({hasText:'Fixture exact sale'}).waitFor()
+     assert.equal(await page.locator('[data-sales-transaction-count]').count(),0,'one displayed row is not a confirmed total')
+     for(const broken of ['bad-sale','wrong-post','inconsistent-count']){
       outage=broken
       await go(scoped)
       await page.getByText(salesError,{exact:false}).waitFor()
@@ -234,11 +251,15 @@ try{
       await click(page.getByRole('link',{name:retry,exact:true}))
       const verified=page.getByRole('row').filter({hasText:'Fixture exact sale'})
       await verified.waitFor()
-      assert.match(await verified.innerText(),/12,38/)
+      assert.deepEqual((await page.getByRole('columnheader').allInnerTexts()).slice(1).map(label=>label.toLocaleLowerCase(locale)),chrome.slice(0,5).map(label=>label.toLocaleLowerCase(locale)))
+      assert.equal(await page.locator('[data-sales-transaction-count]').innerText(),chrome[5])
+      assert.equal(await verified.getByRole('cell').nth(4).innerText(),chrome[7])
       const time=verified.locator('time')
       assert.equal(await time.count(),1,'transaction must render the explicit Brussels time and original instant')
       assert.equal(await time.getAttribute('datetime'),recordedAt)
       const locales={nl:'nl-BE',en:'en-GB',fr:'fr-BE',de:'de-DE'}
+      const amount=new Intl.NumberFormat(locales[locale],{style:'currency',currency:'EUR'}).format(12.38)
+      assert.equal((await verified.getByRole('cell').last().innerText()).normalize('NFKC'),amount.normalize('NFKC'))
       const expected=new Intl.DateTimeFormat(locales[locale],{timeZone:'Europe/Brussels',year:'numeric',
        month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',timeZoneName:'shortOffset',hourCycle:'h23'}).format(new Date(recordedAt))
       assert.equal((await time.textContent()).normalize('NFKC'),expected.normalize('NFKC'))

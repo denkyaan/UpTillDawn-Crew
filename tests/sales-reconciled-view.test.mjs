@@ -39,6 +39,7 @@ test('Admin and Administration label old sales separately and never turn a filte
  const bundled={exports:{}}
  new Function('module','exports','require',outputFiles[0].text)(bundled,bundled.exports,createRequire(import.meta.url))
  const calls=[]
+ let salesCountOverride
  const rows={
   events:[{id:event,name:'Mixed ledger',status:'completed',start_at:time}],
   workplaces:[{id:workplace,name:'Historische Merch',is_active:false,event_id:event}],
@@ -51,7 +52,7 @@ test('Admin and Administration label old sales separately and never turn a filte
    let result=rows[table]??[]
    const query={select:()=>query,eq(key,value){if(key==='workplace_id'||key==='is_active')result=result.filter(row=>row[key]===value);return query},
     order:()=>query,neq:()=>query,in:()=>query,range:()=>query,
-    then(resolve){resolve({data:result,count:result.length,error:null})}}
+    then(resolve){resolve({data:result,count:table==='sales_transactions'&&salesCountOverride!==undefined?salesCountOverride:result.length,error:null})}}
    return query
   },
   rpc:async(name,args)=>{
@@ -81,10 +82,20 @@ test('Admin and Administration label old sales separately and never turn a filte
     const historic=await page(view,{event,workplace,registerReport:'1'})
     assert.doesNotMatch(historic,/sales-export\?event=/)
     assert.match(historic,/Historische Merch/)
+    assert.match(historic,/aria-describedby="sales-open-entire-event-help"/)
+    assert.match(historic,/data-sales-transaction-count="true"/)
     assert.match(historic,/12[,.]40/)
     assert.deepEqual(calls.at(-1),{p_event:event,p_workplace:workplace})
    }
   }
+  salesCountOverride=null
+  assert.match(await page('administration',{event}),/Oude terugbetaling/,'valid visible rows survive when the exact total is absent')
+  assert.doesNotMatch(await page('administration',{event}),/data-sales-transaction-count/)
+  salesCountOverride=0
+  const inconsistent=await page('admin',{event})
+  assert.doesNotMatch(inconsistent,/Oude terugbetaling|data-sales-transaction-count/)
+  assert.match(inconsistent,/Verkäufe konnten nicht vollständig geladen werden/)
+  salesCountOverride=undefined
   globalThis.__mixedSales.user={id:other,isAdmin:false,realIsAdmin:false,approved:true,isOwner:false,account_blocked:false}
   assert.doesNotMatch(await page('administration',{event}),/sales-export\?event=/)
  }finally{delete globalThis.__mixedSales}
