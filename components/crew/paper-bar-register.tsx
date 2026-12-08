@@ -124,10 +124,10 @@ export function RegisterTileFace({product,price,count=0}:{product:Pick<RegisterT
 type Locale=keyof typeof words
 type VoucherPolicy={vouchersPerStrip:number;allowHalf:boolean;ecoCup?:BarEcoPolicy}
 const barTenderWords={
- nl:['Controleer vóór ontvangst','Kassa niet bevestigd. Neem geen bonnetjes aan. De bestelling blijft staan.','De prijs, voorraad of bonregels zijn gewijzigd. Stel de bestelling opnieuw samen.','Geef de getelde bonnetjes eerst terug voordat je het ontvangen bedrag wist of de bestelling wijzigt.'],
- en:['Check before accepting','Register not confirmed. Do not take vouchers. Your order is kept.','Prices, stock or voucher rules changed. Rebuild the order.','Return the counted vouchers before clearing the received amount or changing the order.'],
- fr:['Vérifier avant de recevoir','Caisse non confirmée. Ne prenez pas de tickets. Votre commande est conservée.','Les prix, le stock ou les règles ont changé. Recomposez la commande.','Rendez les tickets comptés avant d’effacer le montant reçu ou de modifier la commande.'],
- de:['Vor Annahme prüfen','Kasse nicht bestätigt. Nimm keine Bons an. Deine Bestellung bleibt erhalten.','Preise, Bestand oder Bonregeln haben sich geändert. Stelle die Bestellung neu zusammen.','Gib die gezählten Bons zurück, bevor du den Betrag zurücksetzt oder die Bestellung änderst.'],
+ nl:['Controleer vóór ontvangst','Kassa niet bevestigd. Neem geen bonnetjes aan. De bestelling blijft staan.','De prijs, voorraad of bonregels zijn gewijzigd. Stel de bestelling opnieuw samen.','Tel ontvangen bonnetjes of geef ze eerst terug voordat je de bestelling wijzigt.','Geen bonnetjes ontvangen of bonnetjes teruggegeven'],
+ en:['Check before accepting','Register not confirmed. Do not take vouchers. Your order is kept.','Prices, stock or voucher rules changed. Rebuild the order.','Count any vouchers taken or return them before changing the order.','No vouchers taken or vouchers returned'],
+ fr:['Vérifier avant de recevoir','Caisse non confirmée. Ne prenez pas de tickets. Votre commande est conservée.','Les prix, le stock ou les règles ont changé. Recomposez la commande.','Comptez les tickets reçus ou rendez-les avant de modifier la commande.','Aucun ticket reçu ou tickets rendus'],
+ de:['Vor Annahme prüfen','Kasse nicht bestätigt. Nimm keine Bons an. Deine Bestellung bleibt erhalten.','Preise, Bestand oder Bonregeln haben sich geändert. Stelle die Bestellung neu zusammen.','Zähle die erhaltenen Bons oder gib sie zurück, bevor du die Bestellung änderst.','Keine Bons angenommen oder Bons zurückgegeben'],
 } as const
 type VerifyTenderResult='matching'|'changed'|'unavailable'
 type CheckVouchers=(lines:readonly (Line&{price:number})[],policy:VoucherPolicy|undefined)=>Promise<VerifyTenderResult>
@@ -175,7 +175,8 @@ function TileRegister(props:RegisterProps){
  const checkVouchers=props.mode==='bar'&&!props.preview&&!props.cupPractice?props.checkVouchers:undefined
  const [vouchersVerified,setVouchersVerified]=useState(false)
  const [voucherNotice,setVoucherNotice]=useState<'changed'|'unavailable'|null>(null)
- const voucherLocked=Boolean(checkVouchers&&receivedUnits>0)
+ // The customer may already have handed over vouchers before the first count tap.
+ const voucherLocked=Boolean(checkVouchers&&vouchersVerified)
  const voucherDisabled=Boolean(checkVouchers&&!vouchersVerified)
  const [pending,setPending]=useState(false)
  const [failed,setFailed]=useState(false)
@@ -373,7 +374,9 @@ function TileRegister(props:RegisterProps){
     <button type="button" disabled={pending||voucherDisabled} aria-label={oneLabel} onClick={()=>receive(1)}>+ {price(1)}</button>
     {voucherPolicy&&voucherPolicy.vouchersPerStrip>1&&<button type="button" disabled={pending||voucherDisabled} aria-label={stripLabel} onClick={()=>receive(voucherPolicy.vouchersPerStrip)}>+ {price(voucherPolicy.vouchersPerStrip)}</button>}
     {allowHalf&&<button type="button" disabled={pending||voucherDisabled} aria-label={halfLabel} onClick={()=>receive(.5)}>+ {price(.5)}</button>}
-    <button type="button" disabled={pending||!receivedUnits} onClick={()=>{if(!busy.current){props.releaseTender?.();setReceived(emptyReceived);setVouchersVerified(false);setFailed(false)}}}>{clearReceivedLabel}</button>
+    <button type="button" disabled={pending||!(checkVouchers?voucherLocked:receivedUnits>0)}
+     onClick={()=>{if(!busy.current){props.releaseTender?.();setReceived(emptyReceived);setVouchersVerified(false);setFailed(false)}}}>
+     {checkVouchers?barTenderWords[locale][4]:clearReceivedLabel}</button>
    </div>
    {receivedUnits>0&&!matched&&<p className={styles.help}>{invalidDenomination?halvesDisallowed:mismatch}</p>}
   </fieldset>}

@@ -14,7 +14,7 @@ const labels={
  fr:['Recevoir 1 demi-ticket','Recevoir 1 ticket','Encaisser','Encaissement enregistré','Commande suivante','Vérifier à nouveau'],
  de:['1 halben Bon annehmen','1 Bon annehmen','Abrechnen','Buchung erfasst','Nächste Bestellung','Erneut prüfen'],
 }
-const voucherReset={nl:'Ontvangen wissen',en:'Clear received',fr:'Effacer le montant reçu',de:'Erhaltenen Betrag zurücksetzen'}
+const voucherReset={nl:'Geen bonnetjes ontvangen of bonnetjes teruggegeven',en:'No vouchers taken or vouchers returned',fr:'Aucun ticket reçu ou tickets rendus',de:'Keine Bons angenommen oder Bons zurückgegeben'}
 const voucherCheck={nl:'Controleer vóór ontvangst',en:'Check before accepting',fr:'Vérifier avant de recevoir',de:'Vor Annahme prüfen'}
 const cupLabels={nl:'Beker toevoegen',en:'Add cup',fr:'Ajouter un gobelet',de:'Becher hinzufügen'}
 const tokenLabels={
@@ -754,8 +754,18 @@ export async function exerciseStaffRegisterBrowser({actorId,scope,privateBackend
      }
      const enabledHalf=()=>button(half).and(page.locator('button:not([disabled])'))
      await activate(button(voucherCheck[locale]));await enabledHalf().waitFor()
+     await tile().and(page.locator('button[disabled]')).waitFor({timeout:3000}).catch(()=>{
+      throw Error('after verification the first paper voucher may already be in hand, even before a count')
+     })
+     const beforeFirstCount=calls.slice()
+     await verifyTenderCannotCollapse()
+     assert.ok(!calls.includes('checkout'))
+     await activate(button(voucherReset[locale]))
+     await assertTenderTabReleased()
+     assert.equal(await button(half).isDisabled(),true,'explicitly ending the physical exchange requires a fresh read')
+     assert.deepEqual(calls,beforeFirstCount,'cancel before count neither reads nor books')
+     assert.match(await tile().getAttribute('aria-label'),/: 1$/)
      await activate(tile())
-     assert.equal(await button(half).isDisabled(),true,'a changed basket needs a fresh read')
      await tile().press('-')
      await activate(button(voucherCheck[locale]));await enabledHalf().waitFor()
      await activate(button(half))
