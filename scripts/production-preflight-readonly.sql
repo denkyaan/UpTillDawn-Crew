@@ -45,7 +45,8 @@ WITH release_migrations(version,name) AS (
     ('20261207235400','admin_register_review_intake'),
     ('20261208005200','admin_register_review_pages'),
     ('20261208012200','admin_register_review_disposition'),
-    ('20261208175001','administration_event_draft_location')
+    ('20261208175001','administration_event_draft_location'),
+    ('20261208191937','maker_error_closure_requires_current_occurrence')
 ), installed_release_migrations(version) AS (
   SELECT required.version
   FROM release_migrations required
@@ -801,9 +802,30 @@ WITH release_migrations(version,name) AS (
       FROM pg_proc p WHERE p.oid=to_regprocedure(
        'public.upt_administration_save_located_event_draft(uuid,text,timestamptz,timestamptz,text,text,numeric,numeric)')),false)
   UNION ALL
+  SELECT 'maker_error_closure_checks_latest_occurrence', true,
+    EXISTS (SELECT 1 FROM installed_release_migrations WHERE version='20261208191937')
+    AND coalesce((
+      SELECT p.prosecdef AND p.provolatile='v' AND p.proconfig @> ARRAY['search_path=pg_catalog']::text[]
+       AND position('p_expected_last_reported_at,p_expected_reported_count,true' in p.prosrc)>0
+       AND has_function_privilege('authenticated',p.oid,'EXECUTE')
+       AND NOT has_function_privilege('anon',p.oid,'EXECUTE')
+       AND NOT has_function_privilege('service_role',p.oid,'EXECUTE')
+      FROM pg_proc p WHERE p.oid=to_regprocedure(
+       'public.upt_god_error_report_resolve_verified(text,uuid,text,timestamptz,integer)')),false)
+    AND coalesce((
+      SELECT p.prosecdef AND p.proconfig @> ARRAY['search_path=pg_catalog']::text[]
+       AND position('upt_private.god_session_valid(p_token) is not true' in p.prosrc)>0
+       AND position('r.last_reported_at=p_expected_last_reported_at and r.reported_count=p_expected_reported_count' in p.prosrc)>0
+       AND position('r.status in (''reported'',''processing'',''needs_maker'',''maker_working'',''failed'')' in p.prosrc)>0
+       AND position('if not found then return false;end if;' in p.prosrc)>0
+       AND NOT EXISTS (SELECT 1 FROM (VALUES ('anon'),('authenticated'),('service_role')) AS subject(role_name)
+        WHERE has_function_privilege(subject.role_name,p.oid,'EXECUTE'))
+      FROM pg_proc p WHERE p.oid=(SELECT object_oid FROM private_functions
+       WHERE signature='finish_maker_error_report(text,uuid,text,timestamp with time zone,integer,boolean)')),false)
+  UNION ALL
   SELECT 'main_tip_migration_in_history', false,
     EXISTS(SELECT 1 FROM installed_release_migrations
-      WHERE version='20261208175001')
+      WHERE version='20261208191937')
 )
 SELECT name,required,passed,
   CASE WHEN passed THEN 'PASS'

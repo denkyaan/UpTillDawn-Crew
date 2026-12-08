@@ -14,7 +14,7 @@ test("all candidate RPCs are review-allowlisted without live credentials",()=>{
  for(const rpc of ['upt_admin_personnel_details_v2','upt_visible_operational_profiles','upt_audit_export','upt_own_register_admin_report','upt_own_register_admin_review_page'])
   assert.ok(metadata.requiredPublicRpcNames.includes(rpc),'Original XLSX export requires explicit personnel and audit SQL contract: '+rpc)
  assert.ok(metadata.requiredPublicRpcNames.includes('upt_current_work_context'), 'Original signed incident access RPC must be explicitly reviewed')
- for(const rpc of ["upt_god_data_mutate","upt_god_error_report_mark_working","upt_god_error_report_resolve","upt_god_repository_connect","upt_god_repository_disconnect"])
+ for(const rpc of ["upt_god_data_mutate","upt_god_error_report_mark_working","upt_god_error_report_resolve_verified","upt_god_repository_connect","upt_god_repository_disconnect"])
   assert.ok(metadata.requiredPublicRpcNames.includes(rpc),'Native God Mode mutation RPC requires explicit SQL review: '+rpc)
  assert.ok(metadata.requiredPublicRpcNames.includes('upt_god_repository_secret'), 'Source Studio must use private Maker-session-scoped repository secret')
  assert.ok(metadata.requiredPublicRpcNames.includes('upt_integration_audit_recent'), 'Administration integration audit must use the original audited metadata RPC')
@@ -62,7 +62,7 @@ test("all candidate RPCs are review-allowlisted without live credentials",()=>{
 test("Production-missing session contract is recorded and cannot be silently released",()=>{
  assert.deepEqual(metadata.lastObserved.production.missing,["upt_current_session_context"])
  assert.deepEqual(metadata.lastObserved.mainQa.missing,[])
- for(const rpc of ['upt_administration_save_located_event_draft','upt_update_inventory_asset_form','upt_admin_pending_profiles','upt_admin_profiles','upt_admin_set_responsible_assignment','upt_visible_operational_profiles','upt_own_register_admin_report','upt_own_register_admin_review_page']){
+ for(const rpc of ['upt_god_error_report_resolve_verified','upt_administration_save_located_event_draft','upt_update_inventory_asset_form','upt_admin_pending_profiles','upt_admin_profiles','upt_admin_set_responsible_assignment','upt_visible_operational_profiles','upt_own_register_admin_report','upt_own_register_admin_review_page']){
   const pending=metadata.pendingLiveCatalogReverification.find(x=>x.rpc===rpc)
   assert.ok(pending,rpc)
   assert.equal(pending.mainQaVerified,false)

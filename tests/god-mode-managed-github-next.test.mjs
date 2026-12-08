@@ -245,6 +245,7 @@ test('Next Maker source and SQL metadata use local read-only access without exte
    created_at:'2026-11-12T10:32:00Z',updated_at:'2026-11-12T10:36:00Z'}
   let latestFailed=true, reportedAt='2026-11-12T10:26:00Z'
   let legacyStorageDown=false,denyManaged=false,legacyReads=0
+  let recurrence=null,stillCurrent=true
   const proofReads=[],closures=[]
   globalThis.__makerRpc=async(name,body)=>{
    assert.equal(body.p_token,'good-cookie')
@@ -252,8 +253,8 @@ test('Next Maker source and SQL metadata use local read-only access without exte
     legacyReads++
     return legacyStorageDown?{data:null,error:{code:'timeout'}}:{data:'expired-personal-fixture-key',error:null}
    }
-   if(name==='upt_god_error_reports')return {data:[{id:reportId,status:'failed',created_at:reportedAt}],error:null}
-   if(name==='upt_god_error_report_resolve'){closures.push(body);return {data:null,error:null}}
+   if(name==='upt_god_error_reports')return {data:[{id:reportId,status:'failed',created_at:reportedAt,last_reported_at:recurrence??reportedAt,reported_count:recurrence?2:1}],error:null}
+   if(name==='upt_god_error_report_resolve_verified'){closures.push(body);return {data:stillCurrent,error:null}}
    return priorRpc(name,body)
   }
   globalThis.fetch=async (url,options)=>{
@@ -279,11 +280,22 @@ test('Next Maker source and SQL metadata use local read-only access without exte
   assert.equal((await close()).status,409)
   assert.equal(closures.length,0,'post-publication error must remain open after later smoke and job completion')
   reportedAt='2026-11-12T10:22:00Z'
+  recurrence='2026-11-12T10:25:00Z'
+  assert.equal((await close()).status,409,'a post-publication recurrence keeps even a pre-publication report open')
+  assert.equal(closures.length,0)
+  recurrence=null
+  stillCurrent=false
+  assert.equal((await close()).status,409,'a newer occurrence at the atomic write is not a successful closure')
+  assert.equal(closures.length,1)
+  closures.length=0
+  stillCurrent=true
   const verified=await close()
   assert.equal(verified.status,200)
   assert.deepEqual((await verified.json()).evidence,{environment:'production',runId:12345,sha,runAttempt:2})
   assert.equal(closures.length,1)
   assert.equal(closures[0].p_report,reportId)
+  assert.equal(closures[0].p_expected_last_reported_at,reportedAt)
+  assert.equal(closures[0].p_expected_reported_count,1)
   assert.match(closures[0].p_note,/production deployment verified:.*GitHub Actions #12345 \/ attempt 2/)
   // A failure in legacy personal-secret storage must not block a verified installation.
   legacyStorageDown=true

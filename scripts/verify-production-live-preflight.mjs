@@ -36,6 +36,7 @@ const productionRequiredContracts=Object.freeze([
  'integrations_have_separate_private_store',
  'inventory_asset_form_rpc',
  'maker_error_attempt_lease_contract',
+ 'maker_error_closure_checks_latest_occurrence',
  'maker_sql_diagnostics_are_owner_bound',
  'own_register_admin_receipt_is_exact_read_only',
  'own_register_admin_report_is_signed_read_only',

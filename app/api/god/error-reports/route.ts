@@ -2,7 +2,7 @@ import { z } from 'zod'
 import { authorizeStudio, StudioError, studioBody, studioFailure, studioManagedGitHubEnv, studioPublicRepositoryReader, studioResponse } from '@/lib/god-studio-server'
 import {godEvidenceReadCredential} from '@/lib/god-managed-github-read'
 import {currentGodEnvironment} from '@/lib/god-mode-environments'
-import {evaluateReleaseEvidence,IncidentReleaseReadError,readIncidentDeploymentEvidence,type ErrorReportEvidence} from '@/lib/god-mode-resolution-evidence'
+import {evaluateReleaseEvidence,IncidentReleaseReadError,readIncidentDeploymentEvidence,verifiedIncidentNote,type ErrorReportEvidence} from '@/lib/god-mode-resolution-evidence'
 
 const postSchema=z.discriminatedUnion('action',[
   z.object({action:z.literal('mark_working'),reportId:z.string().uuid()}).strict(),
@@ -51,14 +51,15 @@ export async function POST(request:Request){
     const release=await readIncidentDeploymentEvidence(environment,path=>reader.read(path))
     const evidence=evaluateReleaseEvidence({environment,sha:body.sha,report,...release})
     if(!evidence.ok)throw new StudioError(evidence.reason,409)
-    const note=body.note+' | '+environment+' deployment verified: '+evidence.sha+' / GitHub Actions #'+evidence.runId+(evidence.runAttempt?' / attempt '+evidence.runAttempt:'')
-    const {error}=await context.client.rpc('upt_god_error_report_resolve',{
+    const {data:closed,error}=await context.client.rpc('upt_god_error_report_resolve_verified',{
       p_token:context.token,
       p_report:body.reportId,
-      p_note:note,
+      p_note:verifiedIncidentNote(body.note,evidence),
+      p_expected_last_reported_at:report.last_reported_at,
+      p_expected_reported_count:report.reported_count,
     })
-    if(error)throw new StudioError('Foutrapport kon niet worden afgesloten. Vernieuw de status.',409)
-    return studioResponse({ok:true,evidence:{sha:evidence.sha,runId:evidence.runId,environment,...(evidence.runAttempt?{runAttempt:evidence.runAttempt}:{})}})
+    if(error||closed!==true)return studioResponse({error:'Het foutrapport is intussen gewijzigd of de afsluiting is niet bevestigd. Vernieuw de status.',code:'maker_report_changed'},409)
+    return studioResponse({ok:true,reportId:body.reportId,evidence:{sha:evidence.sha,runId:evidence.runId,environment,...(evidence.runAttempt?{runAttempt:evidence.runAttempt}:{})}})
   }catch(error){
     if(error instanceof IncidentReleaseReadError)return studioResponse({error:error.message},503)
     if(error instanceof z.ZodError)return studioResponse({error:error.issues[0]?.message||'Ongeldige aanvraag.'},400)

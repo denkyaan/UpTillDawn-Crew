@@ -25,7 +25,7 @@ const reports=ids.map((id,i)=>({
  id,route:'/fixture/'+i,error_name:'Incident '+String.fromCharCode(65+i),error_message:'synthetic only '+i,
  status:'needs_maker',reported_count:1,created_at:'2026-01-01T00:00:00Z',
 }))
-let posts=[],closed=[],readMode='ok',reportReads=0
+let posts=[],closed=[],readMode='ok',closureMode='ok',reportReads=0
 const server=createServer(async(req,res)=>{
  const url=new URL(req.url,'http://127.0.0.1')
  const json=(value,code=200)=>{res.statusCode=code;res.setHeader('content-type','application/json');return res.end(JSON.stringify(value))}
@@ -42,9 +42,13 @@ const server=createServer(async(req,res)=>{
  if(req.method==='POST'&&url.pathname==='/api/god/error-reports'){
   const chunks=[]
   for await(const part of req)chunks.push(part)
-  closed.push(JSON.parse(Buffer.concat(chunks).toString()))
+  const request=JSON.parse(Buffer.concat(chunks).toString())
+  closed.push(request)
+  const result={ok:true,reportId:request.reportId,evidence:{runId:42,sha:'a'.repeat(40),environment:'main'}}
+  if(closureMode==='conflict')return json({error:'Exact state was changed in the fixture.',code:'maker_report_changed'},409)
+  if(closureMode==='wrong-report')return json({...result,reportId:ids[1]})
   readMode='down' // Exact closure succeeded; a subsequent listing read fails.
-  return json({ok:true,evidence:{runId:42,sha:'a'.repeat(40),environment:'main'}})
+  return json(result)
  }
  if(req.method==='POST'&&url.pathname==='/api/god/text-execution'){
   const chunks=[]
@@ -108,6 +112,24 @@ try{
   await page.getByRole('textbox',{name:'Gedeployde commit-SHA'}).fill('a'.repeat(40))
   const note='Local fixture: visibly repeated and checked the exact original path.'
   await page.getByRole('textbox',{name:'Reproductie- en herstelbewijs'}).fill(note)
+  const message={
+   nl:'De afsluiting is niet bevestigd. Vernieuw de foutrapporten voordat je het opnieuw probeert.',
+   en:'Closure is not confirmed. Refresh the incident list before trying again.',
+   fr:'La clôture n’est pas confirmée. Actualisez la liste des signalements avant de réessayer.',
+   de:'Der Abschluss ist nicht bestätigt. Lade die Fehlerliste neu, bevor du es erneut versuchst.',
+  }[locale]
+  for(const mode of ['conflict','wrong-report']){
+   closureMode=mode
+   const prior=closed.length
+   await tap(page.getByRole('button',{name:'BEVESTIG GECONTROLEERD HERSTEL',exact:true}))
+   await page.getByText(message,{exact:true}).waitFor()
+   assert.equal(await page.getByRole('article').filter({hasText:'Incident A'}).count(),1)
+   assert.equal(await page.getByRole('textbox',{name:'Reproductie- en herstelbewijs'}).inputValue(),note)
+   assert.equal(await link(ids[0]).count(),1)
+   assert.equal(closed.length,prior+1,'an unconfirmed closure is not retried automatically')
+   await refresh()
+  }
+  closureMode='ok'
   const priorClosed=closed.length
   await tap(page.getByRole('button',{name:'BEVESTIG GECONTROLEERD HERSTEL',exact:true}))
   await page.getByText('Herstel bevestigd met deploymentbewijs (#42). Het rapport is afgesloten.',{exact:true}).waitFor()

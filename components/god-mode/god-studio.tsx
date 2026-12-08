@@ -59,10 +59,16 @@ const proposalReadCopy={
  en:['AI needs GitHub read access to create a draft. Check read status in Connections.','AI change request','Run AI request','AI is preparing a draft…','Describe the change. AI prepares a draft; nothing is published.'],
  de:['Die KI benötigt GitHub-Lesezugriff für einen Entwurf. Prüfe den Lesestatus unter Verbindungen.','KI-Änderungsauftrag','KI-Auftrag ausführen','Die KI erstellt einen Entwurf…','Beschreibe die Änderung. Die KI erstellt einen Entwurf; nichts wird veröffentlicht.'],
 } as const
+const incidentClosureUnconfirmed={
+ nl:'De afsluiting is niet bevestigd. Vernieuw de foutrapporten voordat je het opnieuw probeert.',
+ en:'Closure is not confirmed. Refresh the incident list before trying again.',
+ fr:'La clôture n’est pas confirmée. Actualisez la liste des signalements avant de réessayer.',
+ de:'Der Abschluss ist nicht bestätigt. Lade die Fehlerliste neu, bevor du es erneut versuchst.',
+} as const
 type GitHubSetup='not-configured'|'invalid'|'configured'
 type GitHubStatus={credentialStored:boolean|null;managedReadStatus?:GitHubSetup}
 class MakerRequestError extends Error{
- constructor(message:string,readonly status:number){super(message)}
+ constructor(message:string,readonly status:number,readonly code?:string){super(message)}
 }
 type SourceTree={head:string;connected:boolean;credentialStored:boolean;managedReadConnected?:boolean;personalWriteStatus?:'none'|'verified'|'denied'|'unavailable';files:SourceEntry[]}
 const rejectedGitHubKey={
@@ -122,7 +128,7 @@ function reportStatusLabel(status:string){
 async function api<T>(url:string,body?:unknown,method=body?'POST':'GET',signal?:AbortSignal):Promise<T>{
   const response=await fetch(url,{method,cache:'no-store',signal,...(body?{headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}:{})})
   const data=await response.json()
-  if(!response.ok)throw new MakerRequestError(humanizeAppError(data.error||'De actie is mislukt.'),response.status)
+  if(!response.ok)throw new MakerRequestError(humanizeAppError(data.error||'De actie is mislukt.'),response.status,typeof data.code==='string'?data.code:undefined)
   return data as T
 }
 
@@ -406,14 +412,28 @@ export function GodStudio(){
   async function resolveErrorReport(reportId:string){
     if(!/^[a-f0-9]{40}$/i.test(verifiedReleaseSha.trim()))throw new Error('Geef de volledige SHA van de gecontroleerde, gedeployde versie in.')
     if(verificationNote.trim().length<30)throw new Error('Beschrijf de herhaalde test en het resultaat in minimaal 30 tekens.')
-    const result=await api<{evidence:{runId:number;sha:string;environment:string}}>('/api/god/error-reports',{
-      action:'resolve',reportId,sha:verifiedReleaseSha.trim().toLowerCase(),note:verificationNote.trim(),
-    })
+    const sha=verifiedReleaseSha.trim().toLowerCase()
+    let result:{ok?:unknown;reportId?:unknown;evidence?:{runId:number;sha:string;environment:string}}
+    try{
+      result=await api<typeof result>('/api/god/error-reports',{
+        action:'resolve',reportId,sha,note:verificationNote.trim(),
+      })
+    }catch(error){
+      if(!(error instanceof MakerRequestError)||error.code==='maker_report_changed'){
+        setMessage(incidentClosureUnconfirmed[locale]);return
+      }
+      throw error
+    }
+    const proof=result?.evidence
+    if(result?.ok!==true||result.reportId!==reportId||proof?.sha!==sha||proof.environment!==localEnvironment||
+       !Number.isSafeInteger(proof.runId)||proof.runId<=0){
+      setMessage(incidentClosureUnconfirmed[locale]);return
+    }
     setErrorReports(current=>current.filter(report=>report.id!==reportId))
     if(selectedErrorReport===reportId)detachErrorReport(true)
     setVerifyReportId(null);setVerifiedReleaseSha('');setVerificationNote('')
     await loadErrorReports().catch(()=>{})
-    setMessage('Herstel bevestigd met deploymentbewijs (#'+result.evidence.runId+'). Het rapport is afgesloten.')
+    setMessage('Herstel bevestigd met deploymentbewijs (#'+proof.runId+'). Het rapport is afgesloten.')
   }
   function inspectFrame(frame:HTMLIFrameElement){
     try{

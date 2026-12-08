@@ -24,6 +24,7 @@ export async function rehearseCandidateMigrationBatch({db,migration,preflight,ev
   ['20261208005200','admin_register_review_pages','own_register_review_pages_are_scoped_read_only'],
   ['20261208012200','admin_register_review_disposition','own_register_review_disposition_is_admin_confirmed'],
   ['20261208175001','administration_event_draft_location','administration_event_draft_location_is_signed'],
+  ['20261208191937','maker_error_closure_requires_current_occurrence','maker_error_closure_checks_latest_occurrence'],
  ]
  const query=db.query.bind(db)
  const get=async(sql,params)=> (await query(sql,params)).rows
@@ -32,6 +33,8 @@ export async function rehearseCandidateMigrationBatch({db,migration,preflight,ev
  const fixtureAssignment='f0400000-0000-4000-8000-000000000911'
  const fixtureMaker='f0400000-0000-4000-8000-000000000912'
  const artistEntry='f0400000-0000-4000-8000-000000000913'
+ const makerReport='f0400000-0000-4000-8000-000000000915'
+ const makerLast='2026-01-03T10:00:00.123456Z'
  const fixtureMakerToken='fixture-maker-token-00000000000000000000000001'
  const wholeRoutine=(sql,start,delimiter)=>{
   const at=sql.indexOf(start),end=sql.indexOf(delimiter+';',at)
@@ -67,6 +70,9 @@ export async function rehearseCandidateMigrationBatch({db,migration,preflight,ev
     create table public.task_assignments(id uuid default gen_random_uuid() primary key,user_id uuid,task_id uuid,assigned_by uuid,
      status text,confirmed_at timestamptz,updated_at timestamptz,unique(task_id,user_id));
     create table public.crew_notifications(user_id uuid,title text,body text,kind text,link text);
+    create table public.user_error_reports(id uuid primary key,user_id uuid,status text,reported_count integer,
+     last_reported_at timestamptz,resolution_note text,resolved_at timestamptz,updated_at timestamptz);
+    insert into public.user_error_reports values('${makerReport}','${staff}','needs_maker',2,'${makerLast}',null,null,null);
     create table public.driver_task_details(task_id uuid primary key,status text not null,estimated_drive_minutes int,
       passenger_name text,eta_at timestamptz,completed_at timestamptz);
     create table public.responsible_assignments(user_id uuid,event_id uuid,workplace_id uuid);
@@ -99,6 +105,7 @@ export async function rehearseCandidateMigrationBatch({db,migration,preflight,ev
   const onboarding=await migration('20260928072444_platform_operations_intelligence')
   const gate=await migration('20260928074009_onboarding_enforcement_feature_gate')
   const promotion=await migration('20261108015413_promotion_task_management')
+  const originalMakerReports=await migration('20260928090414_error_report_ai_recovery')
   const maker=await migration('20261006220000_god_mode_owner_bound_sessions')
   const driver=await migration('20261005161000_driver_return_eta_server')
   const backstage=await migration('20260928101133_guestlist_backstage_artist_arrival')
@@ -112,6 +119,7 @@ export async function rehearseCandidateMigrationBatch({db,migration,preflight,ev
        'create or replace function public.upt_notify_task_assignment(','create or replace function public.upt_task_reconfirm_after_change(',
        'create function upt_private.promotion_evidence_confirmation('].map(start=>[promotion,start,'$$']),
    [maker,'create or replace function upt_private.god_session_valid(','$$'],
+   [originalMakerReports,'create or replace function public.upt_god_error_report_resolve(','$fn$'],
   ])await db.exec(wholeRoutine(text,start,delimiter))
   await db.exec(`
     revoke all on function public.upt_driver_set_trip_status(uuid,text,timestamptz) from public,anon;
@@ -146,6 +154,7 @@ export async function rehearseCandidateMigrationBatch({db,migration,preflight,ev
    get('select * from supabase_migrations.schema_migrations order by version'),
    get('select * from public.driver_task_details order by task_id'),
    get('select * from public.events order by id'),
+   get('select * from public.user_error_reports order by id'),
    get('select * from public.crew_notifications order by user_id,title,body'),
   ])
   const flags=()=>get('select drinks_ready,artist_received,drinks_ready_at::text,artist_received_at::text from public.artist_backstage_checklists where guestlist_entry_id=$1',[artistEntry])
@@ -181,6 +190,31 @@ export async function rehearseCandidateMigrationBatch({db,migration,preflight,ev
    await db.exec('reset role')
    assert.deepEqual(await get("select status,venue,address,latitude::float8,longitude::float8 from public.events where id=$1",[location[0].id]),
     [{status:'draft',venue:'Hall',address:'Loopback Street 4',latitude:0,longitude:4.125}])
+   const closeIncident='select public.upt_god_error_report_resolve_verified($1,$2,$3,$4,$5) closed'
+   const latest=[fixtureMakerToken,makerReport,'Verified closure fixture note',makerLast,2]
+   const notificationCount=()=>get("select count(*)::int count from public.crew_notifications where kind='error_report_resolved'")
+   await localActor(staff)
+   await db.exec('savepoint foreign_maker')
+   try{
+    await db.exec('set local role authenticated')
+    await assert.rejects(get(closeIncident,latest),{code:'42501'})
+   }finally{await db.exec('rollback to savepoint foreign_maker')}
+   await localActor(fixtureMaker)
+   await db.exec('set local role authenticated')
+   for(const stale of [[...latest.slice(0,4),1],[...latest.slice(0,3),'2026-01-03T10:00:00.123455Z',2],
+    [...latest.slice(0,3),null,2],[...latest.slice(0,4),null]]){
+    assert.deepEqual(await get(closeIncident,stale),[{closed:false}])
+   }
+   await db.exec('reset role')
+   assert.deepEqual(await notificationCount(),[{count:0}])
+   assert.deepEqual(await get('select status,resolved_at from public.user_error_reports where id=$1',[makerReport]),[{status:'needs_maker',resolved_at:null}])
+   await db.exec('set local role authenticated')
+   assert.deepEqual(await get(closeIncident,latest),[{closed:true}])
+   assert.deepEqual(await get(closeIncident,latest),[{closed:false}])
+   await db.exec('reset role')
+   assert.deepEqual(await notificationCount(),[{count:1}])
+   assert.deepEqual(await get('select status,reported_count,resolution_note from public.user_error_reports where id=$1',[makerReport]),
+    [{status:'resolved',reported_count:2,resolution_note:latest[2]}])
    const driverStatus='select public.upt_driver_set_trip_status($1,$2,$3)'
    await localActor(staff)
    await db.exec('set local role authenticated')

@@ -3,7 +3,7 @@ import {inspectMainPublications} from './main-publication-evidence.ts'
 
 /** A model recommendation or a green unit test is not a verified bug fix. */
 export type ReleaseTarget='main'|'production'
-export type ErrorReportEvidence={id:string;status:string;created_at:string}
+export type ErrorReportEvidence={id:string;status:string;created_at:string;last_reported_at:string;reported_count:number}
 export type DeployEvidence={id:number;head_sha:string;head_branch?:string;status:string;conclusion:string|null;event:string;created_at:string;updated_at:string;run_attempt?:number;published_sha?:string;rollout_started_at?:string}
 export type VerifiedClosure={ok:true;runId:number;sha:string;environment:ReleaseTarget;runAttempt?:number}|{ok:false;reason:string}
 
@@ -90,7 +90,9 @@ export async function readIncidentDeploymentEvidence(environment:ReleaseTarget,r
   }
  })
  if(!publication.available)throw rate??new IncidentReleaseReadError()
- return {runs:publication.successful,productionCurrentSha:null}
+ // A newer failed or unfinished publication can leave older evidence
+ // visible without that older deployment being the current app anymore.
+ return {runs:publication.successful.filter(run=>run.id===publication.latest?.id),productionCurrentSha:null}
 }
 
 function validDeployRun(value:unknown){
@@ -114,11 +116,12 @@ export function evaluateReleaseEvidence(input:{
 }):VerifiedClosure{
  const {environment,sha,report,runs,productionCurrentSha}=input
  if(!SHA.test(sha))return {ok:false,reason:'Gebruik de volledige commit-SHA van 40 tekens.'}
- if(report.status==='resolved'||report.status==='auto_resolved')
+ if(!['reported','processing','needs_maker','maker_working','failed'].includes(report.status))
   return {ok:false,reason:'Het foutrapport is al afgesloten.'}
- const reported=Date.parse(report.created_at)
- if(!Number.isFinite(reported))
-  return {ok:false,reason:'De oorspronkelijke foutdatum is niet betrouwbaar vastgelegd.'}
+ const first=timestamp(report.created_at),reported=timestamp(report.last_reported_at)
+ if(!Number.isFinite(first)||!Number.isFinite(reported)||reported<first||
+  !positive(report.reported_count)||report.reported_count>1_000_000)
+  return {ok:false,reason:'De laatste foutmelding is niet betrouwbaar vastgelegd.'}
  if(environment==='production'&&productionCurrentSha!==sha)
   return {ok:false,reason:'Deze versie is niet bevestigd als de actuele productierelease.'}
  const successful=runs
@@ -131,9 +134,18 @@ export function evaluateReleaseEvidence(input:{
  if((environment==='production'&&(!positive(deployed.run_attempt)||deployed.published_sha!==sha))||
     (environment==='main'&&deployed.head_sha!==sha))
   return {ok:false,reason:'De opgegeven SHA is niet de laatst succesvol gedeployde versie.'}
- const deployedAt=environment==='production'?timestamp(deployed.rollout_started_at):Date.parse(deployed.updated_at)
+ const start=timestamp(deployed.created_at),end=timestamp(deployed.updated_at)
+ const deployedAt=environment==='production'?timestamp(deployed.rollout_started_at):start
  if(!Number.isFinite(deployedAt)||deployedAt<=reported||
-    (environment==='production'&&!(timestamp(deployed.created_at)<=deployedAt&&deployedAt<=timestamp(deployed.updated_at))))
-  return {ok:false,reason:'De deployment is niet aantoonbaar nieuwer dan het foutrapport.'}
+    !(start<=deployedAt&&deployedAt<=end))
+  return {ok:false,reason:'De uitrol is niet aantoonbaar gestart na de laatste foutmelding.'}
  return {ok:true,runId:deployed.id,sha,environment,...(environment==='production'?{runAttempt:deployed.run_attempt}:{})}
+}
+
+
+export function verifiedIncidentNote(note:string,evidence:Extract<VerifiedClosure,{ok:true}>){
+ const proof=' | '+evidence.environment+' deployment verified: '+evidence.sha+' / GitHub Actions #'+evidence.runId+
+  (evidence.runAttempt?' / attempt '+evidence.runAttempt:'')
+ // Preserve the full audited SHA and attempt even with long verification notes.
+ return Array.from(note).slice(0,4000-proof.length).join('')+proof
 }

@@ -9,7 +9,7 @@ import type {SupabaseClient} from "@supabase/supabase-js"
 import {parseCookieHeader} from "@supabase/ssr"
 import {z} from "zod"
 import {readStrictJson} from "../../../lib/strict-json-body.ts"
-import {evaluateReleaseEvidence,IncidentReleaseReadError,readIncidentDeploymentEvidence,type ErrorReportEvidence}
+import {evaluateReleaseEvidence,IncidentReleaseReadError,readIncidentDeploymentEvidence,verifiedIncidentNote,type ErrorReportEvidence}
  from "../../../lib/god-mode-resolution-evidence.ts"
 import {makerGithubRead,makerPublicRepositoryReader} from "./native-maker-studio-reads.ts"
 import {godRequestCrossSite} from "./native-maker-reads.ts"
@@ -123,6 +123,7 @@ async function errorReport(db:SupabaseClient,token:string,request:Request,env:Bu
  const found=Array.isArray(reports)?reports.find(x=>x&&typeof x==="object"&&
   (x as {id?:unknown}).id===input.reportId):undefined
  if(!found)throw new SourceError("Foutrapport niet meer gevonden. Vernieuw de lijst.",409)
+ const report=found as ErrorReportEvidence
  const resolved=await godEvidenceReadCredential(async()=>{
   const {data:secret,error:secretError}=await db.rpc("upt_god_repository_secret",{p_token:token})
   if(secretError)throw new IncidentReleaseReadError()
@@ -131,16 +132,15 @@ async function errorReport(db:SupabaseClient,token:string,request:Request,env:Bu
  const reader=makerPublicRepositoryReader(resolved.credential,!resolved.managed)
  const release=await readIncidentDeploymentEvidence("main",path=>reader.read(path))
  const evidence=evaluateReleaseEvidence({
-  environment:"main",sha:input.sha,report:found as ErrorReportEvidence,...release
+  environment:"main",sha:input.sha,report,...release
  })
  if(!evidence.ok)throw new SourceError(evidence.reason,409)
- const note=input.note+" | main deployment verified: "+evidence.sha+
-  " / GitHub Actions #"+evidence.runId
- const {error}=await db.rpc("upt_god_error_report_resolve",{
-  p_token:token,p_report:input.reportId,p_note:note
+ const {data:closed,error}=await db.rpc("upt_god_error_report_resolve_verified",{
+  p_token:token,p_report:input.reportId,p_note:verifiedIncidentNote(input.note,evidence),
+  p_expected_last_reported_at:report.last_reported_at,p_expected_reported_count:report.reported_count,
  })
- if(error)throw new SourceError("Foutrapport kon niet worden afgesloten. Vernieuw de status.",409)
- return reply({ok:true,evidence:{sha:evidence.sha,runId:evidence.runId,environment:"main"}})
+ if(error||closed!==true)return reply({error:"Het foutrapport is intussen gewijzigd of de afsluiting is niet bevestigd. Vernieuw de status.",code:"maker_report_changed"},409)
+ return reply({ok:true,reportId:input.reportId,evidence:{sha:evidence.sha,runId:evidence.runId,environment:"main"}})
 }
 async function connection(db:SupabaseClient,token:string,request:Request,disconnect:boolean){
  if(disconnect){

@@ -32,6 +32,7 @@
     "20261207235400_admin_register_review_intake.sql": "f76a9f9b40d9005936a8f258c9d3c4238c9cdf33e5151a93750b0e2c8e54262e",
     "20261208005200_admin_register_review_pages.sql": "c50bd0dd61102c5c4ff5dbac79ff66735549d89ef43180a41a076a7b1bf1eee9",
     "20261208012200_admin_register_review_disposition.sql": "6469fba6cc097e71d360a94903aab4a7e5534b39287f3351a9aa89af7373fcc2",
-    "20261208175001_administration_event_draft_location.sql": "9b3e85add6f58336d1a08734c8fe5a0b2056438db4bb91ae5b262e2506813573"
+    "20261208175001_administration_event_draft_location.sql": "9b3e85add6f58336d1a08734c8fe5a0b2056438db4bb91ae5b262e2506813573",
+    "20261208191937_maker_error_closure_requires_current_occurrence.sql": "b4ad576c16f444255e70543654325bbff32c97ac0143ce196a64bf5ecbf5f666"
   }
 }

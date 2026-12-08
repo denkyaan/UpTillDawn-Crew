@@ -7360,6 +7360,16 @@ export type Database = {
         Args: { p_note?: string; p_report: string; p_token: string }
         Returns: undefined
       }
+      upt_god_error_report_resolve_verified: {
+        Args: {
+          p_expected_last_reported_at: string
+          p_expected_reported_count: number
+          p_note: string
+          p_report: string
+          p_token: string
+        }
+        Returns: boolean
+      }
       upt_god_error_reports: {
         Args: { p_limit?: number; p_token: string }
         Returns: Json
