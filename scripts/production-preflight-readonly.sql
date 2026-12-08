@@ -703,6 +703,9 @@ WITH release_migrations(version,name) AS (
       SELECT p.prosecdef AND p.provolatile='s' AND p.proconfig @> ARRAY['search_path=pg_catalog']::text[]
        AND position('upt_private.own_register_assert_admin_event(p_event)' in p.prosrc)>0
        AND position('r.event_id=p_event and r.workplace_id=p_workplace and r.id=p_receipt' in p.prosrc)>0
+       AND position('jsonb_array_elements(r.operation_lines)' in p.prosrc)>0
+       AND position('''lines'',r.operation_lines' in p.prosrc)=0
+       AND position('tileId' in p.prosrc)=0
        AND position('operator_id' in p.prosrc)=0 AND position('work_session_id' in p.prosrc)=0
        AND has_function_privilege('authenticated',p.oid,'EXECUTE')
        AND NOT has_function_privilege('anon',p.oid,'EXECUTE')

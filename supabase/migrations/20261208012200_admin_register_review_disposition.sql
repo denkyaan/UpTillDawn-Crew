@@ -27,6 +27,13 @@ begin
  select jsonb_build_object('eventId',r.event_id,'workplaceId',r.workplace_id,'receiptId',r.id,'station',r.station,
   'recordedAt',r.recorded_at,'originalCents',r.original_cents,'cashCents',r.cash_cents,
   'issuedVouchers',r.issued_vouchers,'redeemedHalfUnits',r.redeemed_half_units,
+  'lines',(select jsonb_agg(jsonb_build_object(
+   'label',case when r.station='tokens' then null else l->'label' end,
+   'quantity',l->'quantity',
+   'unit',case r.station when 'tokens' then l->'amountCents' when 'bar' then l->'unitHalfUnits' else l->'unitCents' end
+  ) order by ord) from jsonb_array_elements(r.operation_lines) with ordinality as booked(l,ord)),
+  'cup',case when r.station='bar' and r.bar_eco_cup is not null then jsonb_build_object(
+   'unit',r.bar_eco_cup->'unitHalfUnits','eligible',r.bar_eco_cup->'eligible','returned',r.bar_eco_cup->'returned') else null end,
   'correctionReason',v.reason,'reviewClosedAt',d.closed_at,
   'canCloseReview',v.id is not null and d.case_id is null and upt_private.own_register_can_close_review())
  into result from upt_private.own_register_receipts r

@@ -696,6 +696,15 @@ try{
   await q('update upt_private.paper_token_tariffs set eco_cup_cents=null,revision=2 where event_id=$1',[event])
   assert.deepEqual(await lookup('bar',ownBar,session,request),receipt)
   assert.deepEqual(await book('bar',ownBar,request,7,exactCupOrder(menu,0),null,1),receipt)
+  await localActor(manager)
+  await db.exec('set local role authenticated')
+  const raw=await single('select public.upt_own_register_admin_receipt($1,$2,$3) value',[event,ownBar,receipt.receiptId])
+  const {parseOwnRegisterReceiptEvidence}=await import('../lib/sales/own-register-receipt-evidence.ts')
+  const evidence=parseOwnRegisterReceiptEvidence(raw,event,ownBar,receipt.receiptId)
+  assert.deepEqual(evidence?.cup,{unit:1,eligible:1,returned:0})
+  assert.deepEqual(evidence?.lines,[{label:'Cola',quantity:1,unit:4},{label:'Food',quantity:1,unit:2}])
+  await db.exec('reset role')
+  await localActor(staff)
  }finally{await db.exec('rollback')}
  console.log('Signed Drank eco cup: deposit minus explicit return, food excluded, stale and excessive counts denied, immutable tender/receipt and single stock movements.')
  const bar=[{tileId:colaTile,quantity:2}]
@@ -1002,12 +1011,22 @@ try{
  await localActor(assignedAdmin)
  await db.exec('set role authenticated')
  const immutablePreview={eventId:event,workplaceId:ownMerch,receiptId:rounded.receiptId,station:'merch',
-  originalCents:1238,cashCents:1240,issuedVouchers:0,redeemedHalfUnits:0,recordedAt:rounded.recordedAt,correctionReason:null,reviewClosedAt:null,canCloseReview:false}
+  originalCents:1238,cashCents:1240,issuedVouchers:0,redeemedHalfUnits:0,recordedAt:rounded.recordedAt,correctionReason:null,reviewClosedAt:null,canCloseReview:false,
+  lines:[{label:'Shirt',quantity:1,unit:1238}],cup:null}
  assert.deepEqual(await exactEvidence(),immutablePreview)
+ assert.deepEqual((await exactEvidence(issued.receiptId,ownTokens)).lines,[{label:null,quantity:2,unit:500}])
+ assert.deepEqual((await exactEvidence(drank.receiptId,ownBar)).lines,[{label:'Cola',quantity:2,unit:4}])
  assert.equal(await exactEvidence(rounded.receiptId,ownBar),null)
  assert.equal(await exactEvidence(uuid(815)),null)
  await verify(exactEvidence(rounded.receiptId,ownMerch,otherEvent),{code:'42501'})
  await db.exec('reset role')
+ await db.exec('begin')
+ try{
+  await q('update upt_private.own_register_merch_tiles set label=$2,price_cents=$3 where id=$1',[shirtTile,'Renamed after sale',9999])
+  await db.exec('set local role authenticated')
+  assert.deepEqual(await exactEvidence(),immutablePreview,'catalogue rename and price changes never rewrite original receipt lines')
+ }finally{await db.exec('rollback')}
+ console.log('Exact admin receipt lines: tokens, drinks, merch; no identifiers or fields beyond the curated original line projection.')
  await verify(flag(uuid(81),'wrong_items',rounded.receiptId,otherDesk),{code:'42501'})
  await verify(flag(uuid(81),'wrong_items',rounded.receiptId,ownMerch,otherEvent),{code:'42501'})
  await verify(flag(uuid(81),'money_refunded'),{code:'22023'})

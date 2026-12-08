@@ -133,7 +133,7 @@ try{
       if(closureWrites.length===1)return r.fulfill({status:503,json:{message:'unconfirmed fixture'},headers})
       assert.equal(closureWrites.length,2,'no third closure attempt')
       return r.fulfill({status:200,json:{eventId,workplaceId:workplace,receiptId:receiptRef,station:'merch',
-       recordedAt,originalCents:1238,cashCents:1240,issuedVouchers:0,redeemedHalfUnits:0,correctionReason:'wrong_items',
+       recordedAt,originalCents:1238,cashCents:1240,issuedVouchers:0,redeemedHalfUnits:0,lines:[{label:'Original Shirt',quantity:1,unit:1238}],cup:null,correctionReason:'wrong_items',
        reviewClosedAt:closedTime,canCloseReview:false},headers})
      }
      if(key==='upt_own_register_admin_receipt'){
@@ -141,7 +141,7 @@ try{
       const receiptId=reportMode==='many-cases'?reviewRows[10].receiptId:receiptRef
       assert.deepEqual(input,{p_event:eventId,p_workplace:workplace,p_receipt:receiptId})
       const receipt={eventId,workplaceId:receiptMode==='wrong-place'?archived:workplace,receiptId,station:'merch',
-       recordedAt,originalCents:1238,cashCents:1240,issuedVouchers:0,redeemedHalfUnits:0,correctionReason:receiptMode==='unrecorded'&&!reviewPending?null:'wrong_items',
+       recordedAt,originalCents:1238,cashCents:1240,issuedVouchers:0,redeemedHalfUnits:0,lines:[{label:'Original Shirt',quantity:1,unit:1238}],cup:null,correctionReason:receiptMode==='unrecorded'&&!reviewPending?null:'wrong_items',
        reviewClosedAt:closeMode&&reviewClosed?closedTime:null,canCloseReview:closeMode&&!reviewClosed}
       return r.fulfill({status:200,json:receipt,headers})
      }
@@ -368,6 +368,10 @@ try{
      assert.equal(new URL(page.url()).pathname,portal)
      assert.equal(new URL(page.url()).searchParams.get('workplace'),workplace)
      assert.match(await confirmedEvidence.textContent(),/12[.,]38/)
+     const immutableLines=confirmedEvidence.locator('[data-own-register-receipt-lines]')
+     assert.equal(await immutableLines.locator('li').count(),1)
+     assert.match(await immutableLines.locator('li').textContent(),/1 × Original Shirt.*12[.,]38/)
+
      await go(scoped+'&registerReport=1')
      await evidence.locator('input[name=receipt]').fill(receiptRef)
      await click(evidence.getByRole('button',{name:lookupText[locale],exact:true}))

@@ -34,6 +34,13 @@ const receiptCopy={
  de:['Kassenbeleg prüfen','Belegreferenz (UUID)','Nutze die Referenz auf dem Beleg dieses Arbeitsplatzes. Nur lesend, ohne Erstattung oder Korrektur.','Beleg suchen','Der Beleg konnte für diesen Arbeitsplatz nicht bestätigt werden.','Keine Meldung für diesen Beleg erfasst.','Originalbeleg ansehen'],
 } as const
 
+const lineCopy={
+ nl:['Oorspronkelijke bonregels','Bonnen per stuk','Bekerwaarborg','aangerekend','ingewisseld'],
+ en:['Original receipt lines','Vouchers per item','Cup deposit','charged','returned'],
+ fr:['Lignes du reçu original','Bons par article','Consigne du gobelet','facturés','rendus'],
+ de:['Ursprüngliche Belegpositionen','Bons pro Artikel','Becherpfand','berechnet','zurückgegeben'],
+} as const
+
 export function OwnRegisterTotals({locale,retryHref,closeHref,open,eventId,workplaceId,status,salesBase,receiptRequested,receiptId,receiptEvidence}:{
  locale:keyof typeof copy;retryHref:string;closeHref:string;open:boolean;eventId:string;workplaceId:string|null;
  status:OwnRegisterAdminReport|'inactive'|null;salesBase:string;receiptRequested:boolean;receiptId:string|null;receiptEvidence:OwnRegisterReceiptEvidence|null;
@@ -89,6 +96,19 @@ export function OwnRegisterTotals({locale,retryHref,closeHref,open,eventId,workp
        [t[8],euro.format(receiptEvidence.originalCents/100)],[t[9],euro.format(receiptEvidence.cashCents/100)],
        ...(receiptEvidence.station==='tokens'?[[t[10],vouchers.format(receiptEvidence.issuedVouchers)] as const]:[]),
       ])}
+      <section aria-label={lineCopy[locale][0]} data-own-register-receipt-lines>
+       <h4 className="font-bold">{lineCopy[locale][0]}</h4>
+       <ul className="list-inside list-disc">
+        {receiptEvidence.lines.map((line,i)=><li key={i}>
+         {line.quantity} × {receiptEvidence.station==='tokens'?euro.format(line.unit/100):line.label}
+         {receiptEvidence.station==='merch'?' · '+euro.format(line.unit/100):
+          receiptEvidence.station==='bar'?' · '+lineCopy[locale][1]+': '+vouchers.format(line.unit/2):null}
+        </li>)}
+       </ul>
+       {receiptEvidence.cup&&<p>{lineCopy[locale][2]}: {vouchers.format(receiptEvidence.cup.unit/2)} · {' '}
+        {receiptEvidence.cup.eligible-receiptEvidence.cup.returned} {lineCopy[locale][3]}, {' '}
+        {receiptEvidence.cup.returned} {lineCopy[locale][4]}</p>}
+      </section>
       {receiptEvidence.correctionReason?<><p>{c[4+correctionReasons.indexOf(receiptEvidence.correctionReason)]}</p>
        <OwnRegisterReviewDisposition key={[eventId,workplaceId,receiptEvidence.receiptId,receiptEvidence.reviewClosedAt].join(':')}
         locale={locale} eventId={eventId} workplaceId={workplaceId} evidence={receiptEvidence}/></>:
