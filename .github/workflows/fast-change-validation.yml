@@ -766,6 +766,8 @@ jobs:
             echo "::error::Main advanced to ${current_sha}; explicit release SHA was ${GITHUB_SHA}"
             exit 1
           fi
-          gh api -X POST "repos/${GITHUB_REPOSITORY}/actions/workflows/ci.yml/dispatches" -f ref=main
+          # GitHub resolves ref=main again when creating the CI run. Pass
+          # the authorized snapshot separately so CI can reject branch drift.
+          gh api -X POST "repos/${GITHUB_REPOSITORY}/actions/workflows/ci.yml/dispatches" -f ref=main -f "inputs[release_sha]=${GITHUB_SHA}"
           echo "Explicit production CI requested for exact main ${current_sha}"
 

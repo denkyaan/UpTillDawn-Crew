@@ -4,9 +4,9 @@ on:
   workflow_dispatch:
     inputs:
       release_sha:
-        description: 'Exact commit SHA with successful full CI production (optional; defaults to current main)'
+        description: 'Exact commit SHA approved for deployment with successful full CI production'
         type: string
-        required: false
+        required: true
       verify_email_transport_live:
         description: 'Opt in to sending a real email to verify the configured transport'
         type: boolean
@@ -26,7 +26,7 @@ jobs:
       contents: write
       actions: read
     env:
-      RELEASE_SHA: ${{ inputs.release_sha || github.sha }}
+      RELEASE_SHA: ${{ inputs.release_sha }}
       # Public production Supabase config. Keep this pinned so production cannot
       # accidentally deploy against the preview project.
       NEXT_PUBLIC_SUPABASE_URL: https://eakoavcieossazqzplke.supabase.co
