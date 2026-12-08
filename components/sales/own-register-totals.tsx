@@ -35,6 +35,13 @@ const receiptCopy={
  de:['Kassenbeleg prüfen','Belegreferenz (UUID)','Nutze die Referenz auf dem Beleg dieses Arbeitsplatzes. Nur lesend, ohne Erstattung oder Korrektur.','Beleg suchen','Der Beleg konnte für diesen Arbeitsplatz nicht bestätigt werden.','Keine Meldung für diesen Beleg erfasst.','Originalbeleg ansehen'],
 } as const
 
+const receiptReadCopy={
+ nl:['Kassabon kon tijdelijk niet worden geladen.','Bon opnieuw laden'],
+ en:['The receipt could not be loaded.','Reload receipt'],
+ fr:['Impossible de charger le reçu pour le moment.','Recharger le reçu'],
+ de:['Der Beleg konnte vorübergehend nicht geladen werden.','Beleg neu laden'],
+} as const
+
 const lineCopy={
  nl:['Oorspronkelijke bonregels','Bonnen per stuk','Bekerwaarborg','aangerekend','ingewisseld'],
  en:['Original receipt lines','Vouchers per item','Cup deposit','charged','returned'],
@@ -42,9 +49,9 @@ const lineCopy={
  de:['Ursprüngliche Belegpositionen','Bons pro Artikel','Becherpfand','berechnet','zurückgegeben'],
 } as const
 
-export function OwnRegisterTotals({locale,retryHref,closeHref,open,eventId,workplaceId,status,salesBase,receiptRequested,receiptId,receiptEvidence}:{
+export function OwnRegisterTotals({locale,retryHref,closeHref,open,eventId,workplaceId,status,salesBase,receiptRequested,receiptId,receiptEvidence,receiptUnavailable}:{
  locale:keyof typeof copy;retryHref:string;closeHref:string;open:boolean;eventId:string;workplaceId:string|null;
- status:OwnRegisterAdminReport|'inactive'|null;salesBase:string;receiptRequested:boolean;receiptId:string|null;receiptEvidence:OwnRegisterReceiptEvidence|null;
+ status:OwnRegisterAdminReport|'inactive'|null;salesBase:string;receiptRequested:boolean;receiptId:string|null;receiptEvidence:OwnRegisterReceiptEvidence|null;receiptUnavailable:boolean;
 }){
  const t=copy[locale]
  const c=correctionCopy[locale]
@@ -90,7 +97,9 @@ export function OwnRegisterTotals({locale,retryHref,closeHref,open,eventId,workp
        autoCapitalize="none" spellCheck={false} aria-describedby="own-register-receipt-help" required className="block w-full rounded border p-2"/></label>
       <button className="rounded border p-2" type="submit">{evidenceText[3]}</button>
      </form>
-     {receiptRequested&&!receiptEvidence&&<p role="status">{evidenceText[4]}</p>}
+     {receiptRequested&&!receiptEvidence&&<div role="status">
+      {receiptUnavailable?<><span>{receiptReadCopy[locale][0]}</span>{' '}<ReloadRegisterReport label={receiptReadCopy[locale][1]}/></>:evidenceText[4]}
+     </div>}
      {receiptEvidence&&<div data-own-register-receipt-confirmed>
       <p>{stations[receiptEvidence.station]} · <code className="break-all">{receiptEvidence.receiptId}</code></p>
       <p><time dateTime={receiptEvidence.recordedAt}>{when.format(Date.parse(receiptEvidence.recordedAt))}</time></p>

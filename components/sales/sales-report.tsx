@@ -18,6 +18,7 @@ import {integrationServicesForWorkspace} from '@/lib/administration/integration-
 import {ExternalServicesReadiness} from '@/components/admin/external-services-readiness'
 import {createPriceListDocument,createPriceListTextEntry} from '@/lib/actions/uptilldawn'
 import {OwnRegisterTotals} from '@/components/sales/own-register-totals'
+import {ReloadRegisterReport} from '@/components/sales/reload-register-report'
 import {parseOwnRegisterReceiptEvidence} from '@/lib/sales/own-register-receipt-evidence'
 import {SalesPriceListFiles} from '@/components/sales/price-list-files'
 import {readPriceListFiles,unavailablePriceListFiles} from '@/lib/sales/price-list-files'
@@ -323,21 +324,29 @@ export async function SalesReport({
     ?selectedEventHref+'&'+new URLSearchParams({workplace:requestedWorkplace}).toString():selectedEventHref
   const canShowSales=Boolean(selected&&!eventLoadError&&!workplaceLoadError&&!workplaceUnavailable)
   const openOwnReport=params.registerReport==='1'
+  const receiptRequested=params.receipt!==undefined
+  const receiptId=typeof params.receipt==='string'&&salesEventId.test(params.receipt)?params.receipt.toLowerCase():null
   const ownReportHref=salesRetryHref+'&registerReport=1#own-register-report'
+  // The current report may only differ by its fragment from a retry link.
+  // Force another read rather than scrolling to a stale section.
+  const salesReadRetry=openOwnReport?<ReloadRegisterReport label={salesCopy.retry}/>:
+    <a className="underline" href={salesRetryHref}>{salesCopy.retry}</a>
   const reportRpc=s.rpc as unknown as (name:'upt_own_register_admin_report',args:{p_event:string;p_workplace:string|null})=>PromiseLike<{data:unknown;error:unknown}>
   const report=openOwnReport&&selected&&canOpenCatalogue&&canShowSales?await (async()=>{
     try{return await reportRpc.call(s,'upt_own_register_admin_report',{p_event:selected.id,p_workplace:selectedWorkplaceId})}
     catch{return null}
   })():null
   const ownReport=report&&!report.error&&selected?parseOwnRegisterAdminReport(report.data,selected.id,selectedWorkplaceId):null
-  const receiptRequested=params.receipt!==undefined
-  const receiptId=typeof params.receipt==='string'&&salesEventId.test(params.receipt)?params.receipt.toLowerCase():null
-  const receiptEvidence=selected&&selectedWorkplaceId&&receiptId&&ownReport&&ownReport!=='inactive'
+  const receiptResult=selected&&selectedWorkplaceId&&receiptId&&ownReport&&ownReport!=='inactive'
     ?await (async()=>{
       try{
         const {data,error}=await s.rpc('upt_own_register_admin_receipt',{p_event:selected.id,p_workplace:selectedWorkplaceId,p_receipt:receiptId})
-        return error?null:parseOwnRegisterReceiptEvidence(data,selected.id,selectedWorkplaceId,receiptId)
-      }catch{return null}
+        if(error)return {unavailable:true,evidence:null}
+        // A confirmed absence is not an unavailable or mismatched response.
+        if(data===null)return {unavailable:false,evidence:null}
+        const evidence=parseOwnRegisterReceiptEvidence(data,selected.id,selectedWorkplaceId,receiptId)
+        return {unavailable:!evidence,evidence}
+      }catch{return {unavailable:true,evidence:null}}
     })():null
 
 
@@ -352,7 +361,7 @@ export async function SalesReport({
       </div>
 
       {!isAdmin&&<p data-sales-scope="assigned" className="text-sm text-muted-foreground">{scopedNotice[locale]}</p>}
-      {eventLoadError&&<p role="alert" className="rounded-xl border border-amber-500/40 p-3 text-sm text-amber-600">{labels[5]}</p>}
+      {eventLoadError&&<p role="alert" className="rounded-xl border border-amber-500/40 p-3 text-sm text-amber-600">{labels[5]} <ReloadRegisterReport label={salesCopy.retry}/></p>}
       {unavailableEvent&&<p role="alert">{eventPrompt[0]}</p>}
 
       <form method="get" className="flex flex-col gap-2 sm:flex-row">
@@ -370,13 +379,13 @@ export async function SalesReport({
             href={'/api/uptilldawn/sales-export?'+new URLSearchParams({event:selected.id})}>{sourceCopy.export}</a>}
         <p id={selectedWorkplaceId?'sales-open-entire-event-help':'sales-export-help'} className="text-sm text-muted-foreground">{selectedWorkplaceId?salesCopy.scopeHelp:sourceCopy.exportScope}</p>
       </div>}
-      {workplaceLoadError&&<p role="alert">{salesCopy.scopeRetry} {(!workplaceRequested||requestedWorkplace)&&<a className="underline" href={salesRetryHref}>{salesCopy.retry}</a>}</p>}
+      {workplaceLoadError&&<p role="alert">{salesCopy.scopeRetry} {(!workplaceRequested||requestedWorkplace)&&salesReadRetry}</p>}
       {workplaceUnavailable&&<p role="alert">{salesCopy.scopeUnavailable} <a className="underline" href={selectedEventHref}>{salesCopy.eventTotals}</a></p>}
     </header>
 
     {selected&&canOpenCatalogue&&canShowSales&&<OwnRegisterTotals locale={locale} open={openOwnReport}
       status={ownReport} eventId={selected.id} workplaceId={selectedWorkplaceId} retryHref={ownReportHref} closeHref={salesRetryHref}
-      salesBase={salesBase} receiptRequested={receiptRequested} receiptId={receiptId} receiptEvidence={receiptEvidence}/>}
+      salesBase={salesBase} receiptRequested={receiptRequested} receiptId={receiptId} receiptEvidence={receiptResult?.evidence??null} receiptUnavailable={receiptResult?.unavailable??false}/>}
 
     {integrationAccess.ok&&<ExternalServicesReadiness locale={locale} services={integrationServicesForWorkspace('sales',externalServicesReadiness(process.env))}/>}
     {isAdmin&&selected&&canShowSales&&<PlatformAiAssistant eventId={selected.id} contextKey="sales" contextLabel={labels[0]+' · '+selected.name}/>}
@@ -448,7 +457,7 @@ export async function SalesReport({
             {countLabel!==null&&<span data-sales-transaction-count className="rounded-full border px-3 py-2 text-sm font-bold">{countLabel}</span>}
           </div>
 
-          {transactionLoadError&&<p role="alert" className="mt-3 rounded-xl border border-amber-500/40 p-3 text-sm text-amber-600">{salesCopy.transactionsRetry} <a className="underline" href={salesRetryHref}>{salesCopy.retry}</a></p>}
+          {transactionLoadError&&<p role="alert" className="mt-3 rounded-xl border border-amber-500/40 p-3 text-sm text-amber-600">{salesCopy.transactionsRetry} {salesReadRetry}</p>}
           {!transactionLoadError&&!revenueComplete&&<p role="status" className="mt-3 rounded-xl border border-amber-500/40 p-3 text-sm text-amber-600">{transactionCount!==null&&transactionCount>MAX_REVENUE_TRANSACTIONS?salesCopy.large:salesCopy.unknown}</p>}
 
           {!transactions.length

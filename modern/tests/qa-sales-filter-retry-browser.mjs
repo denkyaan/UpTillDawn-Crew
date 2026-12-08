@@ -49,6 +49,12 @@ const reviewPaging={
 const closureButton={nl:'Afsluiten zonder correctie',en:'Close without adjustment',fr:'Clôturer sans correction',de:'Ohne Korrektur abschließen'}
 const closedTime='2034-01-04T01:03:04Z'
 const lookupText={nl:'Bon opzoeken',en:'Find receipt',fr:'Rechercher le reçu',de:'Beleg suchen'}
+const receiptLoadWords={
+ nl:['Kassabon kon tijdelijk niet worden geladen.','Bon opnieuw laden'],
+ en:['The receipt could not be loaded.','Reload receipt'],
+ fr:['Impossible de charger le reçu pour le moment.','Recharger le reçu'],
+ de:['Der Beleg konnte vorübergehend nicht geladen werden.','Beleg neu laden'],
+}
 const words={
  nl:['Deze werkplek is niet beschikbaar voor dit evenement.','Werkplekken konden tijdelijk niet worden geladen.','Opnieuw proberen','Open het volledige evenement','Verkopen konden tijdelijk niet volledig worden geladen. Er wordt geen totaal getoond.','Geen transacties in de bestaande verkoopregistratie voor dit overzicht.','Prijslijst invoeren','Eén product en prijs per regel, bijvoorbeeld Cola: €3,00.','Prijslijstbestand','Kies een foto, PDF, Office-bestand, CSV of tekstbestand.'],
  en:['This workplace is not available for this event.','Workplaces could not be loaded.','Try again','Open the entire event','Sales could not be loaded in full. No total is shown.','No existing sales records in this view.','Enter a price list','Use one product and price per line, for example Cola: €3.00.','Price list file','Choose a photo, PDF, Office file, CSV or text file.'],
@@ -146,6 +152,8 @@ try{
       const input=r.request().postDataJSON();receiptReads.push(input)
       const receiptId=reportMode==='many-cases'?reviewRows[10].receiptId:receiptRef
       assert.deepEqual(input,{p_event:eventId,p_workplace:workplace,p_receipt:receiptId})
+      if(receiptMode==='down')return r.fulfill({status:503,json:{message:'receipt test outage'},headers})
+      if(receiptMode==='absent')return r.fulfill({status:200,json:null,headers})
       const receipt={eventId,workplaceId:receiptMode==='wrong-place'?archived:workplace,receiptId,station:'merch',
        recordedAt,originalCents:1238,cashCents:1240,issuedVouchers:0,redeemedHalfUnits:0,lines:[{label:'Original Shirt',quantity:1,unit:1238}],cup:null,correctionReason:receiptMode==='unrecorded'&&!reviewPending?null:'wrong_items',
        reviewClosedAt:closeMode&&reviewClosed?closedTime:null,canCloseReview:closeMode&&!reviewClosed}
@@ -183,7 +191,7 @@ try{
       return r.fulfill({status:200,json:priceMode==='empty'?[]:[doc],headers:{...headers,'content-range':priceMode==='empty'?'*/0':'0-0/1'}})
      }
      if(key==='sales_transactions')salesReads.push([url.searchParams.get('event_id'),url.searchParams.get('workplace_id')])
-     if(outage==='places'&&key==='workplaces'||outage==='sales'&&key==='sales_transactions'){
+     if(outage==='events'&&key==='events'||outage==='places'&&key==='workplaces'||outage==='sales'&&key==='sales_transactions'){
       return r.fulfill({status:503,json:{code:'PGRST000',message:'fixture unavailable'},headers})
      }
      if(key==='sales_transactions'&&['bad-sale','good-sale','wrong-post','missing-count','inconsistent-count'].includes(outage)){
@@ -418,6 +426,58 @@ try{
      await go(scoped+'&registerReport=1&receipt=not-a-reference')
      await evidence.getByRole('status').waitFor()
      assert.equal(receiptReads.length,3,'invalid references never reach the provider')
+     const exactReceipt=scoped+'&registerReport=1&receipt='+receiptRef
+     const [receiptLoadError,receiptRetry]=receiptLoadWords[locale]
+     receiptMode='down'
+     await go(exactReceipt)
+     await evidence.getByText(receiptLoadError,{exact:true}).waitFor()
+     assert.equal(await confirmedEvidence.count(),0)
+     await evidence.getByRole('button',{name:receiptRetry,exact:true}).waitFor()
+     receiptMode='exact'
+     await click(evidence.getByRole('button',{name:receiptRetry,exact:true}))
+     await confirmedEvidence.waitFor()
+     assert.deepEqual(receiptReads.at(-2),receiptReads.at(-1),'the retry rereads the exact same receipt')
+     receiptMode='absent'
+     await go(exactReceipt)
+     await evidence.getByRole('status').waitFor()
+     assert.equal(await evidence.getByRole('button',{name:receiptRetry,exact:true}).count(),0,'confirmed absence is not an outage')
+     receiptMode='exact'
+     outage='places'
+     const beforePlaceRetry=receiptReads.length
+     await go(exactReceipt)
+     const scopeAlert=page.getByRole('alert').filter({hasText:scopeError})
+     await scopeAlert.waitFor()
+     assert.equal(receiptReads.length,beforePlaceRetry,'a missing scope cannot read receipt')
+     const scopeRetry=scopeAlert.getByRole('button',{name:retry,exact:true})
+     const preserved=page.url()
+     outage=''
+     await click(scopeRetry)
+     await confirmedEvidence.waitFor()
+     assert.equal(page.url(),preserved,'retrying workplace lookup cannot discard the selected receipt')
+     assert.deepEqual(receiptReads.at(-1),{p_event:eventId,p_workplace:workplace,p_receipt:receiptRef})
+     assert.equal(new URL(page.url()).pathname,portal)
+     {
+      outage='events'
+      const readsBefore=receiptReads.length
+      await go(exactReceipt)
+      const same=page.getByRole('alert').getByRole('button',{name:retry,exact:true})
+      await same.waitFor()
+      assert.equal(receiptReads.length,readsBefore)
+      outage=''
+      await click(same)
+      await confirmedEvidence.waitFor()
+      assert.equal(new URL(page.url()).searchParams.get('receipt'),receiptRef)
+     }
+     outage='sales'
+     await go(exactReceipt)
+     await confirmedEvidence.waitFor()
+     const legacyRetry=page.getByRole('alert').filter({hasText:salesError}).getByRole('button',{name:retry,exact:true})
+     await legacyRetry.waitFor()
+     outage=''
+     await click(legacyRetry)
+     await confirmedEvidence.waitFor()
+     assert.equal(new URL(page.url()).searchParams.get('receipt'),receiptRef)
+     assert.deepEqual(writes,[],'receipt lookup and recovery do not write')
      receiptMode='unrecorded';reviewPending=false;reviewWrites=[]
      await go(scoped+'&registerReport=1&receipt='+receiptRef)
      const intake=evidence.locator('[data-own-review-intake]')
