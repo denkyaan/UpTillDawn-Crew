@@ -310,6 +310,12 @@ export async function SalesReport({
     fr:{export:'Exporter les ventes (Excel)',exportScope:'L’export couvre tout l’événement. Les reçus de la caisse interne sont dans un onglet séparé.',legacy:'Recettes nettes du registre de ventes existant. La caisse interne est présentée séparément.',empty:'Aucune transaction du registre de ventes existant dans cette vue.',revenue:'Registre de ventes existant'},
     de:{export:'Verkäufe exportieren (Excel)',exportScope:'Der Export enthält die gesamte Veranstaltung. Interne Kassenbelege stehen in einem separaten Tabellenblatt.',legacy:'Nettoeinnahmen aus der bestehenden Verkaufserfassung. Die interne Kasse wird separat ausgewiesen.',empty:'Keine Transaktionen der bestehenden Verkaufserfassung in dieser Ansicht.',revenue:'Bestehende Verkaufserfassung'},
   }[locale]
+  const deskExportCopy={
+    nl:['Deze werkplek exporteren (Excel)','Alleen verkopen van deze werkplek. De eigen kassa staat apart.'],
+    en:['Export this workplace (Excel)','Only sales from this workplace. The own register is on a separate sheet.'],
+    fr:['Exporter ce poste (Excel)','Uniquement les ventes de ce poste. La caisse interne est dans un onglet séparé.'],
+    de:['Diesen Arbeitsplatz exportieren (Excel)','Nur Verkäufe dieses Arbeitsplatzes. Die interne Kasse steht auf einem separaten Tabellenblatt.'],
+  }[locale]
   const chrome={
     nl:{income:'Inkomsten',intro:'Bekijk de verkoop van merch en bonnetjes per evenement. Open je dit overzicht vanuit een werkplek, dan zie je alleen die werkplek.',workplace:'Werkplek',merch:'Merch',merchHelp:'Merchandise-inkomsten',tokens:'Kassa / Tokens',tokensHelp:'Token- en kassaverkoop',cash:'Contant',card:'Kaart',category:'Categorie',description:'Omschrijving',payment:'Betaling',amount:'Bedrag',one:'transactie',many:'transacties',recent:'%1 van %2 transacties (meest recente)'},
     en:{income:'Income',intro:'View merchandise and voucher sales by event. When you open this report from a workplace, it shows only that workplace.',workplace:'Workplace',merch:'Merchandise',merchHelp:'Net revenue from merchandise sales',tokens:'Register / Tokens',tokensHelp:'Net revenue from token and register sales',cash:'Cash',card:'Card',category:'Category',description:'Description',payment:'Payment',amount:'Amount',one:'transaction',many:'transactions',recent:'%1 of %2 transactions (most recent)'},
@@ -373,11 +379,16 @@ export async function SalesReport({
       </form>
       <p id="sales-open-event-help" className="text-sm text-muted-foreground">{salesCopy.eventHelp}</p>
       {isAdmin&&selected&&canShowSales&&<div className="space-y-1">
-        {selectedWorkplaceId
-          ?<a className="underline" aria-describedby="sales-open-entire-event-help" href={selectedEventHref}>{salesCopy.eventTotals}</a>
-          :<a className="underline" aria-describedby="sales-export-help" download
-            href={'/api/uptilldawn/sales-export?'+new URLSearchParams({event:selected.id})}>{sourceCopy.export}</a>}
-        <p id={selectedWorkplaceId?'sales-open-entire-event-help':'sales-export-help'} className="text-sm text-muted-foreground">{selectedWorkplaceId?salesCopy.scopeHelp:sourceCopy.exportScope}</p>
+        <div data-no-translate>
+          <a className="underline" aria-describedby="sales-export-help" download data-sales-export
+            href={'/api/uptilldawn/sales-export?'+new URLSearchParams({event:selected.id,...(selectedWorkplaceId?{workplace:selectedWorkplaceId}:{})})}>
+            {selectedWorkplaceId?deskExportCopy[0]:sourceCopy.export}</a>
+          <p id="sales-export-help" className="text-sm text-muted-foreground">{selectedWorkplaceId?deskExportCopy[1]:sourceCopy.exportScope}</p>
+        </div>
+        {selectedWorkplaceId&&<>
+          <a className="underline" aria-describedby="sales-open-entire-event-help" href={selectedEventHref}>{salesCopy.eventTotals}</a>
+          <p id="sales-open-entire-event-help" className="text-sm text-muted-foreground">{salesCopy.scopeHelp}</p>
+        </>}
       </div>}
       {workplaceLoadError&&<p role="alert">{salesCopy.scopeRetry} {(!workplaceRequested||requestedWorkplace)&&salesReadRetry}</p>}
       {workplaceUnavailable&&<p role="alert">{salesCopy.scopeUnavailable} <a className="underline" href={selectedEventHref}>{salesCopy.eventTotals}</a></p>}

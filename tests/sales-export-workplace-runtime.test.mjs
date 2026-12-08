@@ -1,0 +1,131 @@
+import assert from 'node:assert/strict'
+import {test} from 'node:test'
+import {createRequire} from 'node:module'
+import {resolve} from 'node:path'
+import {build} from 'esbuild'
+import ExcelJS from 'exceljs'
+import {nativeSalesXlsx} from '../modern/src/api/native-original-xlsx-exports.ts'
+
+const event='7f00aa00-aaaa-4aaa-8aaa-aaaaaaaaaaaa'
+const post='7f00aa00-aaaa-4aaa-8aaa-000000000001'
+const sibling='7f00aa00-aaaa-4aaa-8aaa-000000000002'
+const other='7f00aa00-aaaa-4aaa-8aaa-000000000003'
+const instant='2030-01-04T20:01:00Z'
+const actor='7f00aa00-aaaa-4aaa-8aaa-000000000099'
+const base='https://crew.uptilldawn.workers.dev/api/uptilldawn/sales-export?event='+event
+const mkRequest=(suffix='&workplace='+post)=>new Request(base+suffix)
+const n=(x=0,o=0,b=0)=>({receiptCount:x,originalCashSalesCents:o,bookedCashCents:b,issuedHalfUnits:0,redeemedHalfUnits:0})
+const pending={total:1,wrong_items:1,wrong_tender:0,duplicate_suspected:0,other_discrepancy:0}
+const caseRow={caseId:'7f00aa00-aaaa-4aaa-8aaa-000000000051',receiptId:'7f00aa00-aaaa-4aaa-8aaa-000000000052',
+ eventId:event,workplaceId:post,station:'merch',requestedAt:instant,reason:'wrong_items'}
+const totals=n(1,1238,1240)
+const scopedReport={status:'confirmed',report:{source:'own-register-receipts',scope:'workplace',eventId:event,
+ workplaceId:post,workSessionId:null,outstandingHalfUnits:null,...totals,stations:{merch:totals,tokens:n(),bar:n()}},
+ correctionSummary:pending,recentCorrections:[caseRow]}
+const places=[{id:post,event_id:event,name:'Only this desk'},{id:sibling,event_id:event,name:'Other desk private note'},
+ {id:other,event_id:other,name:'Unrelated event desk'}]
+const tx=(id,workplace,kind,amount)=>({id,event_id:event,workplace_id:workplace,transaction_type:kind,
+ created_at:instant,product_name:workplace===post?'This desk sale':'Other desk private sale',
+ quantity:1,unit_price_cents:amount,total_cents:amount,sale_category:'merch',payment_method:'cash',notes:null,seller_id:null})
+const transactions=[tx('one',post,'sale',1400),tx('two',post,'refund',200),tx('three',sibling,'sale',500)]
+const registers=[{event_id:event,workplace_id:post,opening_cash_cents:500},{event_id:event,workplace_id:sibling,opening_cash_cents:800}]
+const state=(mode='normal')=>{
+ const observations=[]
+ const db={auth:{getUser:async()=>({data:{user:mode==='anonymous'?null:{id:actor}}})},
+  async rpc(name,input){
+   if(name==='upt_is_approved'||name==='upt_is_admin')return {data:mode!=='denied',error:null}
+   observations.push([name,input])
+   assert.equal(name,'upt_own_register_admin_report')
+   assert.deepEqual(input,{p_event:event,p_workplace:post})
+   let data=scopedReport
+   if(mode==='scope_mismatch')data={...data,report:{...data.report,scope:'event',workplaceId:null,outstandingHalfUnits:0}}
+   if(mode==='different_case')data={...data,recentCorrections:[{...caseRow,workplaceId:sibling}]}
+   if(mode==='paged_cases'){
+    const rows=Array.from({length:10},(_,i)=>({...caseRow,
+     caseId:'7f00aa00-aaaa-4aaa-8aaa-0000000000'+String(60+i),
+     receiptId:'7f00aa00-aaaa-4aaa-8aaa-0000000000'+String(80+i),
+     requestedAt:new Date(Date.parse(instant)-1000*i).toISOString(),
+    }))
+    const many=n(11,1238,1240)
+    data={...data,report:{...data.report,...many,stations:{...data.report.stations,merch:many}},
+     recentCorrections:rows,correctionSummary:{...pending,total:11,wrong_items:11}}
+   }
+   if(mode==='not_active')data={status:'not_active'}
+   return {data,error:null}
+  },
+  from(table){
+   let rows=table==='events'?[{id:event,name:'Scoped event',start_at:instant,end_at:instant}]:
+    table==='workplaces'?places:table==='sales_transactions'?transactions:registers
+   const clauses=[]
+   const request={select:()=>request,eq(column,value){clauses.push([column,value]);rows=rows.filter(row=>row[column]===value);return request},
+    order:()=>request,async single(){return {data:rows[0]??null,error:null}},
+    async maybeSingle(){observations.push(['confirm',...clauses]);return mode==='place_down'?{data:null,error:{code:'timeout'}}:{data:rows[0]??null,error:null}},
+    async range(from,to){
+     observations.push([table,...clauses])
+     let result=rows
+     if(mode==='bad_sales_scope'&&table==='sales_transactions')result=[transactions[2]]
+     if(mode==='bad_cash_scope'&&table==='sales_registers')result=[registers[1]]
+     return {data:result.slice(from,to+1),count:result.length,error:null}
+    }}
+   return request
+  }}
+ return {db,observations}
+}
+
+const {outputFiles}=await build({
+ entryPoints:['app/api/uptilldawn/sales-export/route.ts'],platform:'node',bundle:true,format:'cjs',write:false,
+ external:['exceljs','next/server','zod'],plugins:[{name:'workplace-fixture',setup(b){
+  b.onResolve({filter:/^@\/lib\/supabase\/crew-server$/},()=>({namespace:'workplace-fixture',path:'mock'}))
+  b.onLoad({filter:/.*/,namespace:'workplace-fixture'},()=>({contents:'export const createClient=async()=>globalThis.__scopedExportFixture'}))
+  b.onResolve({filter:/^@\//},arg=>b.resolve(resolve(arg.path.slice(2)),{kind:arg.kind,resolveDir:process.cwd()}))
+ }}],
+})
+const mod={exports:{}}
+new Function('module','exports','require',outputFiles[0].text)(mod,mod.exports,createRequire(import.meta.url))
+const readers={
+ Next:async(db,request)=>{globalThis.__scopedExportFixture=db;try{return await mod.exports.GET(request)}finally{delete globalThis.__scopedExportFixture}},
+ Main:(db,request)=>nativeSalesXlsx(db,request,actor),
+}
+
+for(const [runtime,read] of Object.entries(readers)){
+ test(runtime+' exports only the selected workplace and never includes other desks or event-wide totals',async()=>{
+  for(const mode of ['normal','different_case','not_active','paged_cases']){
+   const {db,observations}=state(mode)
+   const result=await read(db,mkRequest())
+   assert.equal(result.status,200)
+   assert.match(result.headers.get('content-disposition'),new RegExp(post+'\\.xlsx'))
+   assert.equal(result.headers.get('cache-control'),'private, no-store')
+   for(const table of ['sales_transactions','sales_registers'])assert.deepEqual(observations.find(row=>row[0]===table),
+    [table,['event_id',event],['workplace_id',post]])
+   const wb=new ExcelJS.Workbook()
+   await wb.xlsx.load(Buffer.from(await result.arrayBuffer()))
+   assert.equal(wb.getWorksheet('Transacties').rowCount,3)
+   assert.deepEqual([wb.getWorksheet('Transacties').getCell('I2').value,wb.getWorksheet('Transacties').getCell('I3').value],[14,-2])
+   assert.equal(wb.getWorksheet('Samenvatting').getCell('B5').value,12)
+   assert.equal(wb.getWorksheet('Samenvatting').getCell('D12').value,17)
+   assert.equal(wb.getWorksheet('Eigen kassa').getCell('D8').value,mode==='not_active'?null:12.4)
+   const values=wb.worksheets.flatMap(sheet=>{const cells=[];sheet.eachRow(row=>cells.push(...row.values));return cells}).join('\n')
+   assert.match(values,/Only this desk/)
+   assert.ok(!values.includes(sibling)&&!values.includes(other)&&!values.includes('Other desk private'))
+   assert.ok(!/Uitstaande bonnen voor dit evenement/.test(values))
+   assert.equal(values.includes(caseRow.receiptId),mode==='normal')
+   if(mode==='paged_cases'){
+    assert.match(values,/Meer dan 10 open meldingen/)
+    assert.equal(wb.getWorksheet('Kassacorrecties').rowCount,3)
+   }
+  }
+ })
+ test(runtime+' rejects an unverifiable workplace or unexpected source scope without a workbook',async()=>{
+  for(const [mode,suffix,expected] of [
+   ['denied',undefined,403],['normal','&workplace=',400],['normal','&workplace='+post+'&workplace='+sibling,400],
+   ['normal','&workplace='+other,404],['place_down',undefined,503],['scope_mismatch',undefined,503],
+   ['bad_sales_scope',undefined,503],['bad_cash_scope',undefined,503],
+  ]){
+   const {db,observations}=state(mode)
+   const result=await read(db,mkRequest(suffix))
+   assert.equal(result.status,expected,mode+' '+suffix)
+   assert.equal(result.headers.get('content-disposition'),null)
+   if(['denied','place_down'].includes(mode)||suffix)assert.ok(observations.every(row=>row[0]==='confirm'))
+  }
+ })
+}

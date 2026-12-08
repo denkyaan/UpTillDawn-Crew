@@ -243,7 +243,7 @@ test('Next XLSX includes same-time rows beyond the API cap, including a refund, 
    assert.equal(missing.headers.get('content-disposition'),null)
   }
   patch=null
-  for(const suffix of ['&event='+event,'&workplace='+event]){
+  for(const suffix of ['&event='+event,'&workplace=unverified']){
    const mismatched=await GET(new Request(request.url+suffix))
    assert.equal(mismatched.status,400,'an event-wide workbook must not silently broaden a filtered request')
   }

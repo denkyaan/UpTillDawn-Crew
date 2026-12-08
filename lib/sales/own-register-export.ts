@@ -24,17 +24,17 @@ function summary(label:string,totals:OwnRegisterAdminReport['totals']):ExportRow
 /** Keep original detailed sales and immutable cashier receipts in distinct
  * sheets. Cash booked in the ledger is not physical closing cash. */
 type ReviewPageReader=(afterCase:string,signal:AbortSignal)=>PromiseLike<{data:unknown;error:unknown}>
-export async function ownRegisterExport(input:unknown,eventId:string,readPage?:ReviewPageReader,requestSignal?:AbortSignal):Promise<{ledger:ExportRow[];corrections:ExportRow[];report:Pick<OwnRegisterAdminReport,'stations'>|'inactive'}|null>{
- const report=parseOwnRegisterAdminReport(input,eventId,null)
+export async function ownRegisterExport(input:unknown,eventId:string,readPage?:ReviewPageReader,requestSignal?:AbortSignal,workplaceId:string|null=null):Promise<{ledger:ExportRow[];corrections:ExportRow[];report:Pick<OwnRegisterAdminReport,'stations'>|'inactive'}|null>{
+ const report=parseOwnRegisterAdminReport(input,eventId,workplaceId)
  if(report===null)return null
  const intro:ExportRow[]=[
-  ['Bron: bevestigde bonnen van de eigen kassa voor dit evenement.'],
+  [workplaceId?'Bron: bevestigde bonnen van de eigen kassa voor alleen de gekozen werkplek.':'Bron: bevestigde bonnen van de eigen kassa voor dit evenement.'],
   ['Geen fysieke kastelling; EventPay, oude verkopen en nog niet verwerkte correcties zitten niet in de bedragen.'],
   [],
  ]
- if(report==='inactive')return {
-  report,ledger:[...intro,['Geen actieve eigen kassa of geboekte bonnen voor dit evenement.']],
-  corrections:[['Geen actieve eigen kassa of geboekte bonnen voor dit evenement.']],
+ if(report==='inactive'){
+  const inactive=workplaceId?'Geen actieve eigen kassa of geboekte bonnen voor deze werkplek.':'Geen actieve eigen kassa of geboekte bonnen voor dit evenement.'
+  return {report,ledger:[...intro,[inactive]],corrections:[[inactive]]}
  }
  const outstanding=report.outstandingHalfUnits
  const corrections=report.correctionSummary
@@ -47,19 +47,19 @@ export async function ownRegisterExport(input:unknown,eventId:string,readPage?:R
   [reasonLabels.duplicate_suspected,corrections.duplicate_suspected],[reasonLabels.other_discrepancy,corrections.other_discrepancy],
  )
  const paper=report.paperBalance
- const balanceRows:ExportRow[]=outstanding!==null?[['Uitstaande bonnen voor dit evenement',outstanding/2]]:
+ const balanceRows:ExportRow[]=workplaceId?[]:outstanding!==null?[['Uitstaande bonnen voor dit evenement',outstanding/2]]:
   paper?.state==='review'?[
    ['Uitstaande bonnen voor dit evenement','Niet bevestigd'],
    ['Bonnenregistratie nakijken vóór afsluiten. De geboekte cash blijft ongewijzigd.'],
    ['Uitgegeven volgens teller',paper.recordedIssuedVouchers],
    ['Ingenomen volgens oude teller',paper.legacyCollectedVouchers],
   ]:[]
- if(!balanceRows.length)return null
+ if(!workplaceId&&!balanceRows.length)return null
  return {
   report:{stations:report.stations},ledger:[...intro,['Werkplektype','Kassabonnen','Cash vóór afronding','Geboekte cash','Afrondingsverschil','Bonnen uitgegeven','Bonnen ingeleverd'],
    summary('Tokens',report.stations.tokens),summary('Drank',report.stations.bar),summary('Merch',report.stations.merch),
    summary('Totaal eigen kassa',report.totals),[],...balanceRows,...correctionRows],
-  corrections:await correctionDetails(report,eventId,Reflect.get(input as object,'correctionCaseSetSha256'),readPage,requestSignal),
+  corrections:await correctionDetails(report,eventId,workplaceId,workplaceId?undefined:Reflect.get(input as object,'correctionCaseSetSha256'),readPage,requestSignal),
  }
 }
 
@@ -76,7 +76,7 @@ function snapshotDigest(rows:Correction[]){
  return crypto.subtle.digest('SHA-256',new TextEncoder().encode(proof)).then(bytes=>
   Array.from(new Uint8Array(bytes),b=>b.toString(16).padStart(2,'0')).join(''))
 }
-async function correctionDetails(report:OwnRegisterAdminReport,eventId:string,digest:unknown,readPage?:ReviewPageReader,requestSignal?:AbortSignal):Promise<ExportRow[]>{
+async function correctionDetails(report:OwnRegisterAdminReport,eventId:string,workplaceId:string|null,digest:unknown,readPage?:ReviewPageReader,requestSignal?:AbortSignal):Promise<ExportRow[]>{
  const intro=['Alleen ter controle. Meldingen zijn niet verwerkt en wijzigen geen geboekte bedragen.']
  const unavailable=[intro,['Details niet bevestigd.']]
  const summary=report.correctionSummary
@@ -85,6 +85,7 @@ async function correctionDetails(report:OwnRegisterAdminReport,eventId:string,di
  if(summary.total===0)return [intro,['Geen open kassacorrecties.']]
  if(summary.total>maxCorrectionRows)return [intro,['Meer dan 200 open meldingen. Bekijk de volledige lijst in de app.'],['Totaal open',summary.total]]
  const paged=summary.total>recent.length
+ if(workplaceId&&paged)return [intro,['Meer dan 10 open meldingen. Bekijk de volledige lijst bij deze werkplek in de app.'],['Totaal open',summary.total]]
  if(paged&&(typeof digest!=='string'||!/^[a-f0-9]{64}$/.test(digest)))return unavailable
  const found:Correction[]=[...recent]
  if(found.some((row,i)=>i>0&&compareCorrectionOrder(row,found[i-1])>=0))return unavailable
@@ -94,7 +95,7 @@ async function correctionDetails(report:OwnRegisterAdminReport,eventId:string,di
    if(!readPage||signal.aborted)return unavailable
    const anchor=found[found.length-1]
    const {data,error}=await readPage(anchor.caseId,signal)
-   const page=error===null&&!signal.aborted?parseOwnRegisterReviewPage(data,eventId,null,anchor):null
+   const page=error===null&&!signal.aborted?parseOwnRegisterReviewPage(data,eventId,workplaceId,anchor):null
    const remaining=summary.total-found.length
    if(!page||page.rows.length!==Math.min(remaining,10)||page.hasOlder!==(remaining>10))return unavailable
    found.push(...page.rows)

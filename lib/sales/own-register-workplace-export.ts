@@ -53,3 +53,14 @@ export function ownWorkplaceExportRows(input:unknown,report:Pick<OwnRegisterAdmi
  return [...intro,[],['Werkplek','Werkplek-ID','Werkplektype','Kassabonnen','Cash vóór afronding',
   'Geboekte cash','Afrondingsverschil','Bonnen uitgegeven','Bonnen ingeleverd'],...rows]
 }
+
+
+// The signed, exact workplace report already proves the breakdown by station.
+// Construct this sheet from those figures only; never consume event-wide desk rows.
+export function scopedOwnWorkplaceExportRows(report:Pick<OwnRegisterAdminReport,'stations'>|'inactive',desk:{id:string;name:string}){
+ const names=new Map([[desk.id,desk.name]])
+ if(report==='inactive')return [['Geen actieve eigen kassa of geboekte bonnen voor deze werkplek.']]
+ const bookedWorkplaces=(Object.keys(stationLabels) as Station[]).flatMap(station=>
+  report.stations[station].receiptCount>0?[{workplaceId:desk.id,station,...report.stations[station]}]:[])
+ return ownWorkplaceExportRows({report:{bookedWorkplaces}},report,names)
+}

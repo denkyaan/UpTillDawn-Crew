@@ -1,13 +1,13 @@
 import {NextResponse} from 'next/server'
 import ExcelJS from 'exceljs'
-import {z} from 'zod'
 import {createClient} from '@/lib/supabase/crew-server'
 import {salesExportTime,salesLocalTimeColumn,salesUtcTimeColumn} from '@/lib/sales/recorded-time'
 import {exportSellerNames} from '@/lib/sales/export-seller-names'
 import {readSalesExportPages} from '@/lib/venue/sales-export-pages'
 import {ownRegisterExport,ownRegisterCorrectionsTitle,ownRegisterCorrectionsWidths,ownRegisterExportTitle,ownRegisterExportWidths,ownRegisterMoneyColumns,ownRegisterSourceNote} from '@/lib/sales/own-register-export'
 
-import {ownWorkplaceExportRows,ownWorkplaceExportTitle,ownWorkplaceExportWidths,ownWorkplaceHeaderRow,ownWorkplaceMoneyColumn} from '@/lib/sales/own-register-workplace-export'
+import {ownWorkplaceExportRows,scopedOwnWorkplaceExportRows,ownWorkplaceExportTitle,ownWorkplaceExportWidths,ownWorkplaceHeaderRow,ownWorkplaceMoneyColumn} from '@/lib/sales/own-register-workplace-export'
+import {confirmedSalesExportDesk,salesExportFilename,salesExportScope} from '@/lib/sales/sales-export-scope'
 import {legacyCashExpectedUnknown,legacyCashOpeningUnknown,legacySalesCloseout} from '@/lib/sales/legacy-sales-closeout'
 
 export const runtime='nodejs'
@@ -29,34 +29,43 @@ export async function GET(request:Request){
   const s=await createClient()
   const {data:{user}}=await s.auth.getUser()
   if(!user)return fail('Aanmelden vereist.',401)
-  const [{data:approved},{data:isAdmin}]=await Promise.all([
+  const [approved,admin]=await Promise.all([
     s.rpc('upt_is_approved'),
     s.rpc('upt_is_admin',{uid:user.id}),
   ])
-  if(!approved||!isAdmin)return fail('Geen toegang.',403)
+  if(approved.error||admin.error||approved.data!==true||admin.data!==true)return fail('Geen toegang.',403)
 
-  const params=new URL(request.url).searchParams
-  const events=params.getAll('event')
-  const eventId=z.string().uuid().safeParse(events[0])
-  if(events.length!==1||params.has('workplace')||!eventId.success)return fail('Ongeldig evenement.',400)
-
+  const scope=salesExportScope(new URL(request.url).searchParams)
+  if(!scope)return fail('Ongeldig evenement of werkplek.',400)
+  const {eventId,workplaceId}=scope
+  const desk=workplaceId?await confirmedSalesExportDesk(eventId,workplaceId,()=>
+    s.from('workplaces').select('id,event_id,name').eq('event_id',eventId).eq('id',workplaceId).maybeSingle()
+  ).catch(()=>undefined):null
+  if(workplaceId&&!desk)return desk===undefined?fail('Werkplek kon niet worden gecontroleerd.',503):fail('Werkplek niet beschikbaar.',404)
+  const deskArgs=workplaceId?{p_workplace:workplaceId}:{}
   const sales=await Promise.all([
-    s.from('events').select('id,name,start_at,end_at').eq('id',eventId.data).single(),
-    readSalesExportPages((from,to)=>s.from('sales_transactions').select('*',{count:'exact'}).eq('event_id',eventId.data).order('created_at').order('id').range(from,to),row=>row?.id),
-    readSalesExportPages((from,to)=>s.from('sales_registers').select('*',{count:'exact'}).eq('event_id',eventId.data).order('workplace_id').range(from,to),row=>row?.workplace_id),
-    readSalesExportPages((from,to)=>s.from('workplaces').select('id,name',{count:'exact'}).eq('event_id',eventId.data).order('id').range(from,to),row=>row?.id),
-    s.rpc('upt_own_register_admin_report',{p_event:eventId.data}),
+    s.from('events').select('id,name,start_at,end_at').eq('id',eventId).single(),
+    readSalesExportPages((from,to)=>{
+      const query=s.from('sales_transactions').select('*',{count:'exact'}).eq('event_id',eventId)
+      return (workplaceId?query.eq('workplace_id',workplaceId):query).order('created_at').order('id').range(from,to)
+    },row=>row?.id),
+    readSalesExportPages((from,to)=>{
+      const query=s.from('sales_registers').select('*',{count:'exact'}).eq('event_id',eventId)
+      return (workplaceId?query.eq('workplace_id',workplaceId):query).order('workplace_id').range(from,to)
+    },row=>row?.workplace_id),
+    desk?Promise.resolve([desk]):readSalesExportPages((from,to)=>s.from('workplaces').select('id,name',{count:'exact'}).eq('event_id',eventId).order('id').range(from,to),row=>row?.id),
+    s.rpc('upt_own_register_admin_report',{p_event:eventId,...deskArgs}),
   ]).catch(()=>null)
-  const ownReport=sales&&sales[4].error===null?await ownRegisterExport(sales[4].data,eventId.data,(after,signal)=>
-    s.rpc('upt_own_register_admin_review_page',{p_event:eventId.data,p_after_case:after}).abortSignal(signal),request.signal):null
+  const ownReport=sales&&sales[4].error===null?await ownRegisterExport(sales[4].data,eventId,(after,signal)=>
+    s.rpc('upt_own_register_admin_review_page',{p_event:eventId,...deskArgs,p_after_case:after}).abortSignal(signal),request.signal,workplaceId):null
   if(!ownReport||!sales||sales[0].error||!sales[0].data){
     return fail('Salesexport kon niet volledig worden geladen.',503)
   }
   const [,transactions,registers,workplaces]=sales
   const event=sales[0].data
-  const closeout=legacySalesCloseout(transactions,registers,eventId.data)
+  const closeout=legacySalesCloseout(transactions,registers,eventId,workplaceId)
   const start=salesExportTime(event.start_at),end=salesExportTime(event.end_at)
-  if(event.id!==eventId.data||!closeout||!start||!end){
+  if(event.id!==eventId||!closeout||!start||!end){
     return fail('Salesexport kon niet volledig worden geladen.',503)
   }
   const personName=await exportSellerNames(transactions,ids=>s.rpc('upt_admin_personnel_details_v2').select('id,full_name').in('id',ids)).catch(()=>null)
@@ -141,6 +150,7 @@ export async function GET(request:Request){
     for(let col=2;col<=4;col++)if(typeof row.getCell(col).value==='number')row.getCell(col).numFmt='€ #,##0.00'
   }
 
+  if(desk)summary.addRow(['Bereik: alleen deze werkplek',safe(desk.name),desk.id])
   const ownRows=ownReport.ledger
   const own=wb.addWorksheet(ownRegisterExportTitle)
   own.addRows(ownRows)
@@ -151,7 +161,7 @@ export async function GET(request:Request){
   }
 
   const byWorkplace=wb.addWorksheet(ownWorkplaceExportTitle)
-  byWorkplace.addRows(ownWorkplaceExportRows(sales[4].data,ownReport.report,workplaceName))
+  byWorkplace.addRows(desk?scopedOwnWorkplaceExportRows(ownReport.report,desk):ownWorkplaceExportRows(sales[4].data,ownReport.report,workplaceName))
   ownWorkplaceExportWidths.forEach((width,index)=>{byWorkplace.getColumn(index+1).width=width})
   if(byWorkplace.rowCount>=ownWorkplaceHeaderRow)byWorkplace.getRow(ownWorkplaceHeaderRow).font={bold:true}
   for(let row=ownWorkplaceHeaderRow+1;row<=byWorkplace.rowCount;row++){
@@ -168,7 +178,7 @@ export async function GET(request:Request){
   return new NextResponse(new Uint8Array(buffer),{
     headers:{
       'content-type':'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-      'content-disposition':`attachment; filename="uptilldawn-sales-${event.id}.xlsx"`,
+      'content-disposition':`attachment; filename="${salesExportFilename(eventId,workplaceId)}"`,
       ...safeHeaders,
     },
   })

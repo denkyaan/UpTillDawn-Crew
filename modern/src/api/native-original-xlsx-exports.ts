@@ -10,11 +10,11 @@ import {hoursExportReader} from "../../../lib/timesheets/export-pages.ts"
 import {buildXlsx,type Cell,type Sheet} from "./worker-xlsx.ts"
 import {ownRegisterExport,ownRegisterCorrectionsTitle,ownRegisterCorrectionsWidths,ownRegisterExportTitle,ownRegisterExportWidths,ownRegisterMoneyColumns,ownRegisterSourceNote} from "../../../lib/sales/own-register-export.ts"
 
-import {ownWorkplaceExportRows,ownWorkplaceExportTitle,ownWorkplaceExportWidths,ownWorkplaceHeaderRow,ownWorkplaceMoneyColumn} from "../../../lib/sales/own-register-workplace-export.ts"
+import {ownWorkplaceExportRows,scopedOwnWorkplaceExportRows,ownWorkplaceExportTitle,ownWorkplaceExportWidths,ownWorkplaceHeaderRow,ownWorkplaceMoneyColumn} from "../../../lib/sales/own-register-workplace-export.ts"
+import {confirmedSalesExportDesk,salesExportFilename,salesExportScope} from "../../../lib/sales/sales-export-scope.ts"
 import {legacyCashExpectedUnknown,legacyCashOpeningUnknown,legacySalesCloseout} from "../../../lib/sales/legacy-sales-closeout.ts"
 
 type Row=Record<string,unknown>
-const uuid=/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i
 const mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 const fail=(message:string,status:number)=>new Response(message,{status,headers:{"Cache-Control":"private, no-store","X-Content-Type-Options":"nosniff"}})
 const str=(value:unknown)=>value===undefined||value===null?"":String(value)
@@ -45,11 +45,17 @@ function download(sheets:Sheet[],name:string){
 
 export async function nativeSalesXlsx(db:SupabaseClient,request:Request,userId:string):Promise<Response>{
  if(!await authorizedAdmin(db,userId))return fail("Geen toegang.",403)
- const params=new URL(request.url).searchParams
- const events=params.getAll("event"),eventId=events[0]
- if(events.length!==1||params.has("workplace")||!eventId||!uuid.test(eventId))return fail("Ongeldig evenement.",400)
+ const scope=salesExportScope(new URL(request.url).searchParams)
+ if(!scope)return fail("Ongeldig evenement of werkplek.",400)
+ const {eventId,workplaceId}=scope
+ const desk=workplaceId?await confirmedSalesExportDesk(eventId,workplaceId,()=>
+  db.from("workplaces").select("id,event_id,name").eq("event_id",eventId).eq("id",workplaceId).maybeSingle()
+ ).catch(()=>undefined):null
+ if(workplaceId&&!desk)return desk===undefined?fail("Werkplek kon niet worden gecontroleerd.",503):fail("Werkplek niet beschikbaar.",404)
+ const deskArgs=workplaceId?{p_workplace:workplaceId}:{}
  const salePages=(table:string,selection:string,order:"id"|"created_at"|"workplace_id")=>readSalesExportPages<Row>((from,to)=>{
-  const query=db.from(table).select(selection,{count:"exact"}).eq("event_id",eventId).order(order)
+  const scoped=db.from(table).select(selection,{count:"exact"}).eq("event_id",eventId)
+  const query=(workplaceId?scoped.eq("workplace_id",workplaceId):scoped).order(order)
   return (order==="created_at"?query.order("id"):query).range(from,to) as unknown as PromiseLike<{data:Row[]|null,error:unknown,count:number|null}>
  },row=>row?.[order==="workplace_id"?"workplace_id":"id"])
  let event:Row,tx:Row[],workplaces:Row[],staff:Map<string,string>,own:Cell[][],corrections:Cell[][],byWorkplace:Cell[][],closeout:NonNullable<ReturnType<typeof legacySalesCloseout>>
@@ -58,21 +64,21 @@ export async function nativeSalesXlsx(db:SupabaseClient,request:Request,userId:s
    db.from("events").select("id,name,start_at,end_at").eq("id",eventId).single(),
    salePages("sales_transactions","*","created_at"),
    salePages("sales_registers","*","workplace_id"),
-   salePages("workplaces","id,name","id"),
-   db.rpc("upt_own_register_admin_report",{p_event:eventId})
+   desk?Promise.resolve([desk]):salePages("workplaces","id,name","id"),
+   db.rpc("upt_own_register_admin_report",{p_event:eventId,...deskArgs})
   ])
   const [evt,transactions,cash,posts,ownResult]=results
   const ownReport=ownResult.error===null?await ownRegisterExport(ownResult.data,eventId,(after,signal)=>
-   db.rpc("upt_own_register_admin_review_page",{p_event:eventId,p_after_case:after}).abortSignal(signal),request.signal):null
+   db.rpc("upt_own_register_admin_review_page",{p_event:eventId,...deskArgs,p_after_case:after}).abortSignal(signal),request.signal,workplaceId):null
   if(!ownReport||evt.error||!evt.data)throw Error("data_unavailable")
   if(transactions.length+cash.length+posts.length>MAX_SOURCE_ROWS)throw Error("source_too_large")
   corrections=ownReport.corrections
-  byWorkplace=ownWorkplaceExportRows(ownResult.data,ownReport.report,new Map(posts.map(row=>[str(row.id),str(row.name)])))
+  byWorkplace=(desk?scopedOwnWorkplaceExportRows(ownReport.report,desk):ownWorkplaceExportRows(ownResult.data,ownReport.report,new Map(posts.map(row=>[str(row.id),str(row.name)]))))
    .map((row,index)=>row.map((cell,column)=>index>=ownWorkplaceHeaderRow&&ownWorkplaceMoneyColumn(column+1)&&
     typeof cell==="number"?{value:cell,style:1}:cell))
   own=ownReport.ledger.map((row,index)=>row.map((cell,column)=>
    index>=4&&index<=7&&typeof cell==="number"&&ownRegisterMoneyColumns.some(i=>i===column+1)?{value:cell,style:1}:cell))
-  const calculated=legacySalesCloseout(transactions,cash,eventId)
+  const calculated=legacySalesCloseout(transactions,cash,eventId,workplaceId)
   if(evt.data.id!==eventId||!calculated)throw Error("data_unavailable")
   staff=await exportSellerNames(transactions,ids=>db.rpc("upt_admin_personnel_details_v2").select("id,full_name").in("id",ids))
   closeout=calculated;event=evt.data as Row;tx=transactions;workplaces=posts
@@ -113,6 +119,7 @@ export async function nativeSalesXlsx(db:SupabaseClient,request:Request,userId:s
    {value:money(till.netCashCents),style:1},
    till.expectedCents===null?legacyCashExpectedUnknown:{value:money(till.expectedCents),style:1}])
  }
+ if(desk)summary.push(["Bereik: alleen deze werkplek",desk.name,desk.id])
  return download([
   {name:"Transacties",rows,widths:[25,28,24,28,14,14,10,14,14,16,24,36,29],
    boldRows:[1],freezeHeader:true,autoFilter:"A1:M1"},
@@ -120,7 +127,7 @@ export async function nativeSalesXlsx(db:SupabaseClient,request:Request,userId:s
   {name:ownRegisterExportTitle,rows:own,widths:[...ownRegisterExportWidths],boldRows:[4]},
   {name:ownWorkplaceExportTitle,rows:byWorkplace,widths:[...ownWorkplaceExportWidths],boldRows:byWorkplace.length>=ownWorkplaceHeaderRow?[ownWorkplaceHeaderRow]:[]},
   {name:ownRegisterCorrectionsTitle,rows:corrections,widths:[...ownRegisterCorrectionsWidths],boldRows:corrections.length>=4?[4]:[]}
- ],"uptilldawn-sales-"+eventId+".xlsx")
+ ],salesExportFilename(eventId,workplaceId))
 }
 
 const exportTables=[

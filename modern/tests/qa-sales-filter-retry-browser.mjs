@@ -5,6 +5,7 @@ import {createServer} from 'node:http'
 import {fileURLToPath} from 'node:url'
 import {readFile} from 'node:fs/promises'
 import {chromium} from 'playwright'
+import {buildXlsx} from '../src/api/worker-xlsx.ts'
 
 const port=Number(process.env.UPT_SALES_SCOPE_BROWSER_PORT||55324)
 assert.ok(Number.isInteger(port)&&port>=55324&&port<=55339)
@@ -21,8 +22,19 @@ const encode=o=>Buffer.from(JSON.stringify(o)).toString('base64url')
 const session={access_token:encode({alg:'HS256'})+'.'+encode({sub:id,exp:expires,role:'authenticated',aal:'aal1'})+'.fixture',
  token_type:'bearer',refresh_token:'fixture-refresh',expires_at:expires,expires_in:3600,user:actor}
 const root=process.env.QA_OFFICE_STATIC_ROOT||fileURLToPath(new URL('../dist',import.meta.url))
+const downloadRequests=[]
 const server=createServer(async(req,res)=>{
- const {pathname}=new URL(req.url,origin)
+ const {pathname,searchParams}=new URL(req.url,origin)
+ if(pathname===salesExportPath){
+  const supplied=[...searchParams.entries()]
+  downloadRequests.push(supplied)
+  if(req.method!=='GET'||JSON.stringify(supplied)!==JSON.stringify([['event',eventId],['workplace',workplace]])){
+   res.statusCode=400;res.end();return
+  }
+  res.setHeader('content-type','application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
+  res.setHeader('content-disposition','attachment; filename="synthetic-workplace.xlsx"')
+  res.end(exportBytes);return
+ }
  const file=pathname.startsWith('/assets/')||pathname.includes('.')?pathname:'/index.html'
  const types={js:'application/javascript',css:'text/css',html:'text/html',json:'application/json'}
  try{res.setHeader('content-type',types[file.split('.').at(-1)]||'application/octet-stream');res.end(await readFile(root+file))}
@@ -76,6 +88,13 @@ const salesChrome={
  fr:['Ventes','Recettes','Catégorie','Description','Poste','Paiement','Montant','1 transaction','0 transactions','Espèces','Ouvre l’événement sélectionné sans filtrer par poste.'],
  de:['Verkäufe','Einnahmen','Kategorie','Beschreibung','Arbeitsplatz','Zahlung','Betrag','1 Transaktion','0 Transaktionen','Bar','Öffnet die ausgewählte Veranstaltung ohne Arbeitsplatzfilter.'],
 }
+const exportWorkplaceCopy={
+ nl:'Deze werkplek exporteren (Excel)',en:'Export this workplace (Excel)',
+ fr:'Exporter ce poste (Excel)',de:'Diesen Arbeitsplatz exportieren (Excel)',
+}
+const exportOnly=process.env.UPT_SALES_EXPORT_BROWSER_ONLY==='1'
+const salesExportPath='/api/uptilldawn/sales-export'
+const exportBytes=Buffer.from(buildXlsx([{name:'Synthetic register',rows:[['Selected workplace',workplace]]}]))
 const cashReload={nl:'Opnieuw laden',en:'Reload',fr:'Recharger',de:'Neu laden'}
 const reportCopy={
  nl:['Open eigen kassarapport','De eigen kassa is hier niet actief.','Rapport niet bevestigd.','Nog in omloop'],
@@ -217,6 +236,25 @@ try{
      await page.getByText(badScope,{exact:false}).waitFor()
      assert.equal(page.url(),blocked)
      assert.equal(salesReads.length,0);assert.equal(documentReads,0)
+     assert.equal(await page.locator('[data-sales-export]').count(),0)
+     await go(scoped)
+     const exportLink=page.getByRole('link',{name:exportWorkplaceCopy[locale],exact:true})
+     const exactWorkbookPath=salesExportPath+'?event='+eventId+'&workplace='+workplace
+     assert.equal(await exportLink.getAttribute('href'),exactWorkbookPath)
+     assert.equal(await exportLink.getAttribute('aria-describedby'),'sales-export-help')
+     assert.ok((await page.locator('#sales-export-help').innerText()).trim())
+     const observed=downloadRequests.length
+     const [download]=await Promise.all([page.waitForEvent('download'),click(exportLink)])
+     assert.equal(download.suggestedFilename(),'synthetic-workplace.xlsx')
+     assert.equal(downloadRequests.length,observed+1)
+     assert.deepEqual(downloadRequests.at(-1),[['event',eventId],['workplace',workplace]])
+     assert.equal(page.url(),scoped)
+     if(exportOnly){
+      checked++
+      console.log('PASS isolated workplace Excel download',locale,mobile?'mobile':'desktop',portal)
+      continue
+     }
+     await go(blocked)
      await click(page.getByRole('link',{name:allEvent,exact:true}))
      await page.getByText(empty,{exact:true}).waitFor()
      const [title,income,...chrome]=salesChrome[locale]
@@ -546,5 +584,5 @@ try{
   }
  }
  assert.equal(checked,only?4:16)
- console.log(`Sales explicit scope, exact retry, linked help, own register report and cash count: ${checked}/${only?4:16} passed.`)
+ console.log(`${exportOnly?'Workplace Excel downloads':'Sales explicit scope, exact retry, linked help, own register report and cash count'}: ${checked}/${only?4:16} passed.`)
 }finally{await browser?.close();await new Promise(r=>server.close(r))}

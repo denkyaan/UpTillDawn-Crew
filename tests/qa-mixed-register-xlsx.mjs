@@ -60,31 +60,37 @@ export async function checkMixedRegisterXlsx({db,event,manager,ownMerch,legacyIt
     if(name==='upt_is_approved')return read('select public.upt_is_approved() value')
     if(name==='upt_is_admin')return read('select public.upt_is_admin() value')
     assert.equal(name,'upt_own_register_admin_report')
-    assert.deepEqual(args,{p_event:event})
-    return read(signature,[event])
+    assert.equal(args.p_event,event)
+    return args.p_workplace?read('select public.upt_own_register_admin_report($1,$2) value',[event,args.p_workplace]):read(signature,[event])
    })()},
    from(table){
-    let target
+    const criteria=new Map()
     const columns=[]
     const read=async(from=0,to=999)=>{
-     assert.equal(target,event)
-     if(table==='sales_registers')return {data:[],count:0,error:null}
      const map={events:['public.events','id',"id, 'Fixture event' as name, start_at,end_at"],
-      workplaces:['public.workplaces','event_id','id,name'],
-      sales_transactions:['fixture_legacy_sales','event_id','*']}
+      workplaces:['public.workplaces','event_id','id,event_id,name'],
+      sales_transactions:['fixture_legacy_sales','event_id','*'],
+      sales_registers:[null,'event_id',null]}
      const [relation,eventColumn,selected]=map[table]
-     const valid=new Set(['id','workplace_id','created_at'])
-     assert.ok(columns.every(c=>valid.has(c)))
-     const rows=await q('select '+selected+' from '+relation+' where '+eventColumn+'=$1'+
-      (columns.length?' order by '+columns.join(','):'')+' limit $2 offset $3',[event,to-from+1,from])
-     const total=Number((await q('select count(*) value from '+relation+' where '+eventColumn+'=$1',[event])).rows[0].value)
+     assert.equal(criteria.get(eventColumn),event)
+     assert.ok(columns.every(c=>['id','workplace_id','created_at'].includes(c)))
+     const scopedColumn=table==='workplaces'?'id':'workplace_id'
+     assert.ok([...criteria.keys()].every(key=>key===eventColumn||key===scopedColumn))
+     if(table==='sales_registers')return {data:[],count:0,error:null}
+     const params=[event]
+     const predicate=eventColumn+'=$1'+(scopedColumn!==eventColumn&&criteria.has(scopedColumn)?
+      ' and '+scopedColumn+'=$'+params.push(criteria.get(scopedColumn)):'')
+     const rows=await q('select '+selected+' from '+relation+' where '+predicate+
+      (columns.length?' order by '+columns.join(','):'')+' limit $'+(params.length+1)+' offset $'+(params.length+2),[...params,to-from+1,from])
+     const total=Number((await q('select count(*) value from '+relation+' where '+predicate,params)).rows[0].value)
      // Model the PostgREST JSON boundary rather than exposing the pg driver's Date objects.
      const data=JSON.parse(JSON.stringify(rows.rows))
      if(omitAmount&&table==='sales_transactions'&&data.length)data[0].total_cents=null
      return {data,count:total,error:null}
     }
-    const query={eq(_column,value){target=value;return query},order(col){columns.push(col);return query},
-     range:read,single:async()=>({data:(await read()).data[0],error:null})}
+    const one=async()=>({data:(await read()).data[0]??null,error:null})
+    const query={eq(column,value){criteria.set(column,value);return query},order(col){columns.push(col);return query},
+     range:read,single:one,maybeSingle:one}
     return {select:()=>query}
    },
   }
@@ -130,6 +136,17 @@ export async function checkMixedRegisterXlsx({db,event,manager,ownMerch,legacyIt
    assert.deepEqual(scopedRows.find(row=>row[2]===second).slice(1),['Tweede Merch',second,'Merch',1,12.38,12.4,0.02,0,0])
    assert.equal(scopedRows.find(row=>row[2]===ownMerch)[6],34.75)
    assert.equal(scopedWorkbook.getWorksheet('Samenvatting').getCell('B5').value,14)
+   const onlyThis=await nativeSalesXlsx(client,new Request('https://uptilldawn-main.uptilldawn.workers.dev/api/uptilldawn/sales-export?event='+event+'&workplace='+second),manager)
+   assert.equal(onlyThis.status,200)
+   const scopedDesk=new ExcelJS.Workbook()
+   await scopedDesk.xlsx.load(Buffer.from(await onlyThis.arrayBuffer()))
+   assert.equal(scopedDesk.getWorksheet('Transacties').rowCount,1,'no sale from the first merch desk')
+   assert.equal(scopedDesk.getWorksheet('Samenvatting').getCell('B5').value,0)
+   assert.equal(scopedDesk.getWorksheet('Eigen kassa').getCell('D8').value,12.4)
+   assert.equal(scopedDesk.getWorksheet('Eigen kassa per werkplek').getCell('B5').value,second)
+   assert.equal(scopedDesk.getWorksheet('Kassacorrecties').getCell('A2').value,'Geen open kassacorrecties.')
+   for(const sheet of scopedDesk.worksheets)assert.ok(!JSON.stringify(sheet.getSheetValues()).includes(ownMerch))
+   console.log('Workplace XLSX: real signed SQL excludes the neighbouring closed drawer, its legacy sale and refund, and pending correction.')
   }finally{await db.exec('rollback to savepoint second_own_drawer; release savepoint second_own_drawer')}
   assert.equal(paper.getCell('B8').value,4)
   assert.equal(paper.getCell('C8').value,44.73)
