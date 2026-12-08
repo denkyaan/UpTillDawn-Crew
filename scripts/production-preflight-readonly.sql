@@ -44,7 +44,8 @@ WITH release_migrations(version,name) AS (
     ('20261207232400','admin_own_receipt_evidence'),
     ('20261207235400','admin_register_review_intake'),
     ('20261208005200','admin_register_review_pages'),
-    ('20261208012200','admin_register_review_disposition')
+    ('20261208012200','admin_register_review_disposition'),
+    ('20261208175001','administration_event_draft_location')
 ), installed_release_migrations(version) AS (
   SELECT required.version
   FROM release_migrations required
@@ -785,9 +786,24 @@ WITH release_migrations(version,name) AS (
       AND position('having count(*) between 11 and 200' in p.prosrc)>0
       FROM pg_proc p WHERE p.oid=to_regprocedure('public.upt_own_register_admin_report(uuid,uuid)')),false)
   UNION ALL
+  SELECT 'administration_event_draft_location_is_signed', true,
+    EXISTS (SELECT 1 FROM installed_release_migrations WHERE version='20261208175001')
+    AND coalesce((
+      SELECT p.prosecdef AND p.provolatile='v' AND p.proconfig @> ARRAY['search_path=pg_catalog']::text[]
+       AND position('v_actor uuid := auth.uid()' in p.prosrc)>0
+       AND position('public.upt_administration_save_event_draft(p_event_id,p_name,p_start_at,p_end_at,p_venue)' in p.prosrc)>0
+       AND position('where e.id=v_event and e.status=''draft''' in p.prosrc)>0
+       AND position('(p_latitude is null)<>(p_longitude is null)' in p.prosrc)>0
+       AND position('p_latitude not between -90 and 90 or p_longitude not between -180 and 180' in p.prosrc)>0
+       AND has_function_privilege('authenticated',p.oid,'EXECUTE')
+       AND NOT has_function_privilege('anon',p.oid,'EXECUTE')
+       AND NOT has_function_privilege('service_role',p.oid,'EXECUTE')
+      FROM pg_proc p WHERE p.oid=to_regprocedure(
+       'public.upt_administration_save_located_event_draft(uuid,text,timestamptz,timestamptz,text,text,numeric,numeric)')),false)
+  UNION ALL
   SELECT 'main_tip_migration_in_history', false,
     EXISTS(SELECT 1 FROM installed_release_migrations
-      WHERE version='20261208012200')
+      WHERE version='20261208175001')
 )
 SELECT name,required,passed,
   CASE WHEN passed THEN 'PASS'

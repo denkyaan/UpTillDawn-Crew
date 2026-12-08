@@ -35,18 +35,22 @@ try {
   try {
    await ctx.addCookies([{name:'sb-127-auth-token',value:'base64-'+encode(session),url:origin},{name:'uptilldawn-language',value:locale,url:origin},{name:'uptilldawn-language-source',value:'account',url:origin}])
    await ctx.routeWebSocket('**/*',ws=>ws.close())
-   let exact=0,writes=0,scene
+   let exact=0,writes=0,geocodes=0,scene
    const assignments=[{portal:'administration',role:'administrative_staff',approved:true,revoked_at:null}]
    const rpc=async(key,args)=>{
     let data
     if(key==='upt_current_session_context')data=[profile]
     else if(key==='upt_my_portal_assignments')data=assignments
-    else if(key==='upt_administration_save_event_draft'){
-     assert.equal(args.p_event_id,null)
+    else if(key==='upt_administration_save_located_event_draft'){
+     assert.equal(args.p_event_id,writes===0?null:draftId)
      assert.equal(args.p_name,'Old signed draft fixture')
      assert.equal(args.p_start_at,'2030-01-10T09:00:00.000Z')
      assert.equal(args.p_end_at,'2030-01-10T10:00:00.000Z')
-     scene={id:draftId,name:args.p_name,venue:args.p_venue,status:'draft',created_by:actorId,start_at:args.p_start_at,end_at:args.p_end_at}
+     assert.equal(args.p_venue,'Loopback Hall')
+     assert.equal(args.p_address,writes===0?'Fixture Street 42':'Replacement Street 5')
+     assert.equal(args.p_latitude,writes===0?0:null)
+     assert.equal(args.p_longitude,writes===0?4.125:null)
+     scene={id:draftId,name:args.p_name,venue:args.p_venue,address:args.p_address,latitude:args.p_latitude,longitude:args.p_longitude,status:'draft',created_by:actorId,start_at:args.p_start_at,end_at:args.p_end_at}
      writes++;data=draftId
     }else throw Error('unexpected native RPC '+key)
     return {data,error:null}
@@ -54,6 +58,11 @@ try {
    await ctx.route('**/*',async r=>{
     const loc=new URL(r.request().url()), method=r.request().method(), key=loc.pathname.split('/').at(-1)
     if(loc.origin===origin&&!loc.pathname.startsWith('/api'))return r.continue()
+    if(loc.origin===origin&&loc.pathname==='/api/geocode/autocomplete'){
+     geocodes++
+     assert.equal(loc.searchParams.get('lang'),locale)
+     return r.fulfill({status:200,json:{results:[{id:'fixture-hall',name:'Loopback Hall',formatted:'Fixture Street 42',addressLine1:'Fixture Street 42',latitude:0,longitude:4.125}]}})
+    }
     if(loc.origin===origin&&loc.pathname==='/api/migration/view-data'&&method==='POST')return r.fulfill({status:200,json:{value:[]}})
     if(loc.origin===origin&&loc.pathname==='/api/migration/actions'&&method==='POST'){
      assert.equal(r.request().headers()['x-uptilldawn-action-hint'],action)
@@ -83,6 +92,19 @@ try {
    await page.locator('[data-qa-control="office-draft-name"]').fill('Old signed draft fixture')
    await page.locator('#administration-event-draft input[type=datetime-local]').nth(0).fill('2030-01-10T10:00')
    await page.locator('#administration-event-draft input[type=datetime-local]').nth(1).fill('2030-01-10T11:00')
+   const create=page.locator('#administration-event-draft')
+   const locationNames={
+    nl:['Locatie','Adres'],fr:['Lieu','Adresse'],en:['Venue','Address'],de:['Ort','Adresse'],
+   }[locale]
+   const venue=create.getByRole('combobox',{name:locationNames[0],exact:true})
+   await venue.fill('Manual pending')
+   assert.equal(geocodes,0)
+   await create.getByRole('checkbox').check()
+   await venue.fill('Loopback')
+   const suggestion=create.getByRole('option',{name:/Loopback Hall/})
+   await (mobile?suggestion.tap():suggestion.click())
+   assert.equal(await create.getByRole('combobox',{name:locationNames[1],exact:true}).inputValue(),'Fixture Street 42')
+   assert.equal(await create.locator('[name=latitude]').inputValue(),'0')
    const save=page.locator('[data-qa-control="office-draft-save"]')
    await (mobile?save.tap():save.click())
    await page.waitForURL(origin+path+'?draft='+draftId)
@@ -91,12 +113,27 @@ try {
    assert.equal(await page.getByText('Old signed draft fixture',{exact:true}).count(),1)
    assert.ok(exact>=1);assert.equal(writes,1)
    await page.reload({waitUntil:'domcontentloaded'});await editor.waitFor({state:'attached'})
+   const draftForm=page.locator('details[open] form').filter({has:page.locator('input[name=event_id][value="'+draftId+'"]')})
+   const address=draftForm.getByRole('combobox',{name:locationNames[1],exact:true})
+   assert.equal(await address.inputValue(),'Fixture Street 42')
+   assert.equal(await draftForm.locator('[name=longitude]').inputValue(),'4.125')
+   await address.fill('Replacement Street 5')
+   assert.equal(await draftForm.locator('[name=latitude]').inputValue(),'')
+   assert.equal(await draftForm.locator('[name=longitude]').inputValue(),'')
+   const saveEdit=draftForm.locator('button[type=submit]')
+   const saveRequest=page.waitForResponse(resp=>resp.url()===origin+'/api/migration/actions'&&resp.request().method()==='POST')
+   await (mobile?saveEdit.tap():saveEdit.click())
+   assert.equal((await saveRequest).status(),200)
+   await page.reload({waitUntil:'domcontentloaded'});await editor.waitFor({state:'attached'})
+   assert.equal(await address.inputValue(),'Replacement Street 5')
+   assert.equal(await draftForm.locator('[name=longitude]').inputValue(),'')
+   assert.equal(geocodes,1,'no address lookup without this form’s own opt-in')
    await page.goto(origin+path+'?draft='+foreign,{waitUntil:'domcontentloaded'})
    const warning={nl:'Dit concept is niet beschikbaar.',fr:'Ce brouillon est indisponible.',en:'This draft is unavailable.',de:'Dieser Entwurf ist nicht verfügbar.'}[locale]
    await page.getByText(warning,{exact:false}).waitFor()
    assert.equal(await page.locator('[name=event_id][value="'+foreign+'"]').count(),0)
-   assert.equal(writes,1)
-   console.log(JSON.stringify({locale,mobile,olderDraftKeptVisible:true,foreignDraftNotEditable:true,writes}))
+   assert.equal(writes,2)
+   console.log(JSON.stringify({locale,mobile,olderDraftKeptVisible:true,foreignDraftNotEditable:true,gpsPersistedAndInvalidatedOnAddressEdit:true,writes,geocodes}))
   }finally{await ctx.close()}
  }
 }finally{await browser?.close();await new Promise(r=>server.close(r))}

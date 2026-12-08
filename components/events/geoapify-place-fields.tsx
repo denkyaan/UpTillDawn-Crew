@@ -193,7 +193,7 @@ export function GeoapifyPlaceFields({
     </div>
   }
 
-  return <div className="grid gap-3 md:grid-cols-2">
+  return <div data-no-translate className="grid gap-3 md:grid-cols-2">
     {!lookupUnavailable&&<label className="md:col-span-2 flex items-center gap-2 text-xs">
       <input type="checkbox" checked={onlineLookup} onChange={event=>{lookup.current?.abort();setOnlineLookup(event.target.checked);setEdited(false);setSuggestions([]);setError(false);setLoading(false)}}/>
       {t.lookup}
@@ -203,6 +203,7 @@ export function GeoapifyPlaceFields({
       <label htmlFor={venueId}>{t.venue}</label>
       <input
         id={venueId}
+        data-qa-control="event-place-venue"
         value={venue}
         onChange={event=>editField("venue",event.target.value)}
         onFocus={()=>focusField("venue")}
@@ -225,6 +226,7 @@ export function GeoapifyPlaceFields({
       <label htmlFor={addressId}>{t.address}</label>
       <input
         id={addressId}
+        data-qa-control="event-place-address"
         value={address}
         onChange={event=>editField("address",event.target.value)}
         onFocus={()=>focusField("address")}

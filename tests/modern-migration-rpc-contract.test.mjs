@@ -5,8 +5,8 @@ import {readFileSync} from "node:fs"
 const file=p=>readFileSync(p,"utf8")
 const metadata=JSON.parse(file("modern/scripts/rpc-reference.json"))
 test("all candidate RPCs are review-allowlisted without live credentials",()=>{
- assert.equal(metadata.requiredPublicRpcNames.length,191)
- assert.equal(new Set(metadata.requiredPublicRpcNames).size,191)
+ assert.equal(metadata.requiredPublicRpcNames.length,192)
+ assert.equal(new Set(metadata.requiredPublicRpcNames).size,192)
  assert.ok(metadata.requiredPublicRpcNames.includes('upt_god_sql_diagnostics'))
  assert.ok(metadata.requiredPublicRpcNames.includes('upt_update_inventory_asset_form'))
  for(const rpc of ['upt_admin_pending_profiles','upt_admin_profiles'])
@@ -53,7 +53,7 @@ test("all candidate RPCs are review-allowlisted without live credentials",()=>{
  for(const rpc of ['upt_push_public_key','upt_notification_badge_count'])
   assert.ok(metadata.requiredPublicRpcNames.includes(rpc),'Original push read RPC needs an explicit native migration review: '+rpc)
  const out=JSON.parse(execFileSync(process.execPath,["modern/scripts/rpc-contract.mjs"],{encoding:"utf8"}))
- assert.equal(out.sourceRpcCount,191)
+ assert.equal(out.sourceRpcCount,192)
  assert.deepEqual(out.unreviewedRpc,[])
  assert.deepEqual(out.noLongerReferenced,[])
  assert.equal(out.liveDatabaseVerifiedInCi,false)
@@ -62,7 +62,7 @@ test("all candidate RPCs are review-allowlisted without live credentials",()=>{
 test("Production-missing session contract is recorded and cannot be silently released",()=>{
  assert.deepEqual(metadata.lastObserved.production.missing,["upt_current_session_context"])
  assert.deepEqual(metadata.lastObserved.mainQa.missing,[])
- for(const rpc of ['upt_update_inventory_asset_form','upt_admin_pending_profiles','upt_admin_profiles','upt_admin_set_responsible_assignment','upt_visible_operational_profiles','upt_own_register_admin_report','upt_own_register_admin_review_page']){
+ for(const rpc of ['upt_administration_save_located_event_draft','upt_update_inventory_asset_form','upt_admin_pending_profiles','upt_admin_profiles','upt_admin_set_responsible_assignment','upt_visible_operational_profiles','upt_own_register_admin_report','upt_own_register_admin_review_page']){
   const pending=metadata.pendingLiveCatalogReverification.find(x=>x.rpc===rpc)
   assert.ok(pending,rpc)
   assert.equal(pending.mainQaVerified,false)

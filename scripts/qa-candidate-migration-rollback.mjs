@@ -23,6 +23,7 @@ export async function rehearseCandidateMigrationBatch({db,migration,preflight,ev
   ['20261207235400','admin_register_review_intake','own_register_review_intake_requires_confirmation'],
   ['20261208005200','admin_register_review_pages','own_register_review_pages_are_scoped_read_only'],
   ['20261208012200','admin_register_review_disposition','own_register_review_disposition_is_admin_confirmed'],
+  ['20261208175001','administration_event_draft_location','administration_event_draft_location_is_signed'],
  ]
  const query=db.query.bind(db)
  const get=async(sql,params)=> (await query(sql,params)).rows
@@ -40,7 +41,10 @@ export async function rehearseCandidateMigrationBatch({db,migration,preflight,ev
  await db.exec('begin')
  try{
   await db.exec(`
-    alter table public.events add column onboarding_required boolean;
+    alter table public.events add column onboarding_required boolean, alter column id set default gen_random_uuid(),
+      add column address text, add column latitude numeric(9,6), add column longitude numeric(9,6),
+      add column venue text, add column created_by uuid, add column start_date timestamptz,
+      add column end_date timestamptz, add column updated_at timestamptz;
     create table public.briefings(id uuid primary key,event_id uuid,required boolean,workplace_id uuid,version integer);
     create table public.briefing_acknowledgements(briefing_id uuid,user_id uuid,version integer,acknowledged_at timestamptz);
     create table public.event_onboarding_progress(event_id uuid,user_id uuid,step text,completed_at timestamptz,unique(event_id,user_id,step));
@@ -90,6 +94,8 @@ export async function rehearseCandidateMigrationBatch({db,migration,preflight,ev
     insert into public.task_assignments(id,user_id,task_id,status) values ('${fixtureAssignment}','${staff}','${fixtureTask}','NOT STARTED');
     grant select on public.tasks,public.task_assignments to authenticated;
   `)
+  const oldDraft=await migration('20261204204200_administration_access_from_leadership')
+  await db.exec(wholeRoutine(oldDraft,'CREATE OR REPLACE FUNCTION public.upt_administration_save_event_draft(','$$'))
   const onboarding=await migration('20260928072444_platform_operations_intelligence')
   const gate=await migration('20260928074009_onboarding_enforcement_feature_gate')
   const promotion=await migration('20261108015413_promotion_task_management')
@@ -139,6 +145,7 @@ export async function rehearseCandidateMigrationBatch({db,migration,preflight,ev
    get('select * from public.event_onboarding_progress order by event_id,user_id,step'),
    get('select * from supabase_migrations.schema_migrations order by version'),
    get('select * from public.driver_task_details order by task_id'),
+   get('select * from public.events order by id'),
    get('select * from public.crew_notifications order by user_id,title,body'),
   ])
   const flags=()=>get('select drinks_ready,artist_received,drinks_ready_at::text,artist_received_at::text from public.artist_backstage_checklists where guestlist_entry_id=$1',[artistEntry])
@@ -167,6 +174,13 @@ export async function rehearseCandidateMigrationBatch({db,migration,preflight,ev
    await db.exec('set local role upt_production_preflight')
    assert.deepEqual(await verdicts(),others.map(([, ,name])=>({name,required:true,passed:true,verdict:'PASS'})))
    await db.exec('reset role')
+   // Actual signed SQL persists the address alongside its GPS values and is rolled back with the batch.
+   await localActor(manager)
+   await db.exec('set local role authenticated')
+   const location=await get("select public.upt_administration_save_located_event_draft(null,'Batch draft',now(),now()+interval '1 hour','Hall','Loopback Street 4',0,4.125) id")
+   await db.exec('reset role')
+   assert.deepEqual(await get("select status,venue,address,latitude::float8,longitude::float8 from public.events where id=$1",[location[0].id]),
+    [{status:'draft',venue:'Hall',address:'Loopback Street 4',latitude:0,longitude:4.125}])
    const driverStatus='select public.upt_driver_set_trip_status($1,$2,$3)'
    await localActor(staff)
    await db.exec('set local role authenticated')

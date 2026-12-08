@@ -13,6 +13,7 @@ const declarations=new URL('./production-preflight-readonly.sql',import.meta.url
 const productionRequiredContracts=Object.freeze([
  'admin_event_lifecycle_checklist_is_private',
  'administration_checks_verified_leadership',
+ 'administration_event_draft_location_is_signed',
  'administration_event_draft_rpc',
  'administration_payroll_readiness_contract',
  'administration_register_catalog_is_signed_and_dormant',

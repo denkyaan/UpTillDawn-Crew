@@ -10,9 +10,9 @@ const path='/portals/administration/modules/events'
 const action='app/(app)/portals/administration/modules/[slug]/page.tsx#saveAdministrationEventDraft'
 const origin='http://127.0.0.1:51303'
 
-function request(){
+function request(extra={}){
  const fields=new FormData()
- for(const [key,value] of Object.entries({name:'Draft fixture',start_at:'2030-01-01T10:00:00Z',end_at:'2030-01-01T11:00:00Z',venue:'Fixture'}))fields.set(key,value)
+ for(const [key,value] of Object.entries({name:'Draft fixture',start_at:'2030-01-01T10:00:00Z',end_at:'2030-01-01T11:00:00Z',venue:'Fixture',...extra}))fields.set(key,value)
  const body=new FormData()
  body.set('_id',action)
  body.set('_args',JSON.stringify(encode([fields],body)))
@@ -46,5 +46,33 @@ for(const [label,allowed,rpcError,expected] of [
   assert.equal(response.status,expected)
   assert.equal(writes,allowed?1:0)
   assert.equal((await response.json()).redirect,expected===200?path+'?draft='+draft:undefined)
+ })
+}
+
+
+for(const [label,extra,wanted] of [
+ ['venue and GPS', {address:'  Test Street 10  ',latitude:'0',longitude:'-179.25'}, {p_address:'Test Street 10',p_latitude:0,p_longitude:-179.25}],
+ ['address without GPS', {address:'Test Street 10',latitude:'',longitude:''}, {p_address:'Test Street 10',p_latitude:null,p_longitude:null}],
+ ['explicit reset', {address:'',latitude:'',longitude:''}, {p_address:null,p_latitude:null,p_longitude:null}],
+ ['incomplete pair', {address:'Test Street 10',latitude:'51.5',longitude:''}, null],
+ ['out of bounds', {address:'Test Street 10',latitude:'90.00001',longitude:'4.5'}, null],
+ ['not a decimal', {address:'Test Street 10',latitude:'0x20',longitude:'4.5'}, null],
+ ['missing location field', {address:'Test Street 10'}, null],
+]){
+ test('draft location: '+label,async()=>{
+  const writes=[]
+  const db={auth:{getUser:async()=>({data:{user:{id:actor}},error:null})},rpc:async(key,args)=>{
+   if(key==='upt_current_session_context')return {data:[{id:actor,approved:true,role:'staff',is_owner:false,account_blocked:false}],error:null}
+   if(key==='upt_my_portal_assignments')return {data:[{portal:'administration',role:'administrative_staff',approved:true,revoked_at:null}],error:null}
+   writes.push([key,args])
+   return {data:draft,error:null}
+  }}
+  const response=await finalOperationsActionResponse(request(extra),db,action)
+  assert.equal(response.status,wanted?200:422)
+  if(wanted)assert.deepEqual(writes,[['upt_administration_save_located_event_draft',{
+   p_event_id:null,p_name:'Draft fixture',p_start_at:'2030-01-01T10:00:00.000Z',
+   p_end_at:'2030-01-01T11:00:00.000Z',p_venue:'Fixture',...wanted,
+  }]])
+  else assert.deepEqual(writes,[])
  })
 }

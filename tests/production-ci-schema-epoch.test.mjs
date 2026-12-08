@@ -38,9 +38,10 @@ test('fast validation catches missing or misplaced public RPC types for the new 
   '20261205232000_admin_own_register_report_read.sql',
   '20261208005200_admin_register_review_pages.sql',
   '20261208012200_admin_register_review_disposition.sql',
+  '20261208175001_administration_event_draft_location.sql',
  ].map(file=>readFileSync('supabase/migrations/'+file,'utf8')).join('\n')
  const declared=[...migrations.matchAll(/^create function public\.([a-z0-9_]+)\(/gmi)].map(match=>match[1])
- assert.equal(declared.length,7)
+ assert.equal(declared.length,8)
  const types=readFileSync('types/crew-database.ts','utf8')
  const functions=types.slice(types.indexOf('    Functions: {'),types.indexOf('    Enums: {'))
  const names=[...functions.matchAll(/^      ([a-z0-9_]+):/gm)].map(match=>match[1])

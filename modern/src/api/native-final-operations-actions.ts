@@ -1,3 +1,4 @@
+import {administrationDraftLocation} from "../../../lib/administration/event-draft-location.ts"
 import {administrationDraftReturnPath} from "../../../lib/administration/event-draft-return.ts"
 import {notificationInboxIntent} from "../../../lib/notification-inbox-intent.ts"
 // Original inline event-task, promotion, roster and administration mutations.
@@ -235,10 +236,13 @@ export async function finalOperationsActionResponse(
     if(name.length<3||name.length>200||venue.length>200||!rawStart||!rawEnd||
       !Number.isFinite(start.getTime())||!Number.isFinite(end.getTime())||
       end.getTime()<=start.getTime())throw Error("Invalid event draft")
-    const draftResult=await client.rpc("upt_administration_save_event_draft",{
+    const location=administrationDraftLocation(fd)
+    const args={
      p_event_id:event?uuid(event):null,p_name:name,p_start_at:start.toISOString(),
      p_end_at:end.toISOString(),p_venue:venue||null
-    })
+    }
+    const draftResult=location?await client.rpc("upt_administration_save_located_event_draft",{...args,...location}):
+     await client.rpc("upt_administration_save_event_draft",args)
     chk(draftResult)
     return Response.json({redirect:administrationDraftReturnPath(draftResult.data)},{headers:{"Cache-Control":"private, no-store"}})
    }

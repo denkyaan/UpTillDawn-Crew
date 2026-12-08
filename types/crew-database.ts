@@ -6772,6 +6772,19 @@ export type Database = {
         }
         Returns: string
       }
+      upt_administration_save_located_event_draft: {
+        Args: {
+          p_address: string
+          p_end_at: string
+          p_event_id: string
+          p_latitude: number
+          p_longitude: number
+          p_name: string
+          p_start_at: string
+          p_venue: string
+        }
+        Returns: string
+      }
       upt_administration_timesheet_labels: {
         Args: { p_timesheet_ids: string[] }
         Returns: {

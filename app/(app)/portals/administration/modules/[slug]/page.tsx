@@ -1,7 +1,8 @@
 import {ArtistContractRoster} from "@/components/administration/artist-contract-roster"
 import {eventTasksHref} from '@/lib/event-tasks-workspace'
 import {eventCommandPath,eventManagementPath} from '@/lib/events/event-command-navigation'
-import { AddressAutocomplete } from "@/components/crew/address-autocomplete"
+import { GeoapifyPlaceFields } from "@/components/events/geoapify-place-fields"
+import { administrationDraftLocation } from "@/lib/administration/event-draft-location"
 import {AdministrationUnavailable} from '@/components/administration/administration-unavailable'
 import {NotificationDismissButton} from "@/components/notification-dismiss-button"
 import {readAdministrationInventorySummary} from "@/lib/administration/inventory-discrepancy-summary"
@@ -64,9 +65,11 @@ async function saveAdministrationEventDraft(formData:FormData){
   ||(id&&!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id))){
   throw new Error('Controleer de evenementnaam, locatie, start- en eindtijd.')
  }
- const {data,error}=await (db as unknown as SupabaseClient).rpc('upt_administration_save_event_draft',{
-  p_event_id:id||null,p_name:name,p_start_at:start.toISOString(),p_end_at:end.toISOString(),p_venue:venue||null
- })
+ const location=administrationDraftLocation(formData)
+ const {data,error}=await (db as unknown as SupabaseClient).rpc(
+  location?'upt_administration_save_located_event_draft':'upt_administration_save_event_draft',{
+   p_event_id:id||null,p_name:name,p_start_at:start.toISOString(),p_end_at:end.toISOString(),p_venue:venue||null,...location
+  })
  if(error)throw new Error('Evenementconcept kon niet worden opgeslagen. Controleer je rechten en probeer opnieuw.')
  revalidatePath('/portals/administration/modules/events')
  revalidatePath('/events')
@@ -233,7 +236,7 @@ export default async function AdministrationModulePage({params,searchParams}:{pa
  const invoiceOffset=(currentInvoicePage-1)*invoicePageSize
  const invoiceSummaryRows=slug==="invoices"?await (()=>{let query=supabase.from("admin_financial_documents").select("id,kind,status,gross_amount,due_date,document_number,currency,issue_date",{count:"exact"}).in("kind",["sales_invoice","purchase_invoice"]);if(invoiceKindFilter)query=query.eq("kind",invoiceKindFilter);if(invoiceStatusFilter)query=query.eq("status",invoiceStatusFilter);if(invoiceNumberFilter)query=query.ilike("document_number",`%${invoiceNumberFilter.replace(/[%,_\\]/g,"")}%`);if(invoiceFromFilter)query=query.gte("issue_date",invoiceFromFilter);if(invoiceToFilter)query=query.lte("issue_date",invoiceToFilter);if(invoiceOverdueFilter)query=query.lt("due_date",invoiceToday).in("status",["approved","issued"]);return query.order(invoiceSortFilter.startsWith("amount")?"gross_amount":invoiceSortFilter==="issued_desc"?"issue_date":"due_date",{ascending:invoiceSortFilter==="due_asc"||invoiceSortFilter==="amount_asc",nullsFirst:false}).order("id",{ascending:true}).range(invoiceOffset,invoiceOffset+invoicePageSize-1)})():null
  const taskRows=slug==="tasks"?await supabase.from("tasks").select("id,title,status").limit(50):null
- const eventColumns='id,name,status,start_at,end_at,venue,created_by'
+ const eventColumns='id,name,status,start_at,end_at,venue,address,latitude,longitude,created_by'
  const eventRows=slug==="events"?await supabase.from("events").select(eventColumns).order("start_at",{ascending:false}).limit(50):null
  const draftId=slug==='events'?selectedAdministrationDraft(requestedDraft):null
  const listedDraft=eventRows?.data?.find(event=>event.id===draftId&&event.status==='draft'&&(event.created_by===current.id||current.isOwner||current.realIsAdmin))
@@ -414,7 +417,7 @@ export default async function AdministrationModulePage({params,searchParams}:{pa
     <p className="mt-3 text-sm text-muted-foreground">{({nl:"Administratie kan een concept aanmaken en aanpassen. Admin keurt het evenement definitief goed en publiceert het.",fr:"L'administration crée et modifie un brouillon. L'Admin valide et publie.",en:"Administration can draft and edit. Admin handles final approval and publication.",de:"Die Verwaltung kann Entwürfe erstellen und ändern. Admin gibt sie frei und veröffentlicht."} as const)[locale]}</p>
     <form action={saveAdministrationEventDraft} className="mt-4 grid gap-3 sm:grid-cols-2">
      <label className="grid gap-1 text-sm font-semibold">{({nl:"Evenementnaam",fr:"Nom",en:"Event name",de:"Veranstaltungsname"} as const)[locale]}<input data-qa-control="office-draft-name" name="name" required minLength={3} maxLength={200} className="rounded-lg border bg-background p-3"/></label>
-     <AddressAutocomplete name="venue" label={({nl:"Locatie",fr:"Lieu",en:"Venue",de:"Ort"} as const)[locale]} maxLength={200} suggestionValue="name"/>
+     <div className="sm:col-span-2"><GeoapifyPlaceFields/></div>
      <DateInput name="start_at" label={({nl:"Evenement begint",fr:"Début de l’événement",en:"Event starts",de:"Veranstaltungsbeginn"} as const)[locale]} required/>
      <DateInput name="end_at" label={({nl:"Evenement eindigt",fr:"Fin de l’événement",en:"Event ends",de:"Veranstaltungsende"} as const)[locale]} required/>
      <button data-qa-control="office-draft-save" type="submit" className="rounded-xl bg-violet-600 px-4 py-3 font-bold text-white sm:col-span-2">{({nl:"Concept opslaan",fr:"Enregistrer le brouillon",en:"Save draft",de:"Entwurf speichern"} as const)[locale]}</button>
@@ -432,7 +435,7 @@ export default async function AdministrationModulePage({params,searchParams}:{pa
       <form action={saveAdministrationEventDraft} className="mt-3 grid gap-3 sm:grid-cols-2">
        <input type="hidden" name="event_id" value={item.id}/>
        <label className="grid gap-1 font-semibold">{({nl:"Evenementnaam",fr:"Nom",en:"Event name",de:"Veranstaltungsname"} as const)[locale]}<input name="name" required minLength={3} maxLength={200} defaultValue={item.name} className="rounded-lg border bg-background p-3"/></label>
-       <AddressAutocomplete name="venue" label={({nl:"Locatie",fr:"Lieu",en:"Venue",de:"Ort"} as const)[locale]} maxLength={200} suggestionValue="name" defaultValue={item.venue??""}/>
+       <div className="sm:col-span-2"><GeoapifyPlaceFields defaultVenue={item.venue} defaultAddress={item.address} defaultLatitude={item.latitude} defaultLongitude={item.longitude}/></div>
        <DateInput name="start_at" label={({nl:"Evenement begint",fr:"Début de l’événement",en:"Event starts",de:"Veranstaltungsbeginn"} as const)[locale]} initial={item.start_at} required/>
        <DateInput name="end_at" label={({nl:"Evenement eindigt",fr:"Fin de l’événement",en:"Event ends",de:"Veranstaltungsende"} as const)[locale]} initial={item.end_at} required/>
        <button type="submit" className="rounded-lg bg-violet-600 px-4 py-2 font-bold text-white sm:col-span-2">{({nl:"Wijzigingen opslaan",fr:"Enregistrer",en:"Save changes",de:"Änderungen speichern"} as const)[locale]}</button>

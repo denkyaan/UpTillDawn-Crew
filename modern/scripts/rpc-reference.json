@@ -39,6 +39,7 @@
     "upt_administration_finance_summary",
     "upt_administration_payroll_rows",
     "upt_administration_save_event_draft",
+    "upt_administration_save_located_event_draft",
     "upt_apply_event_template",
     "upt_apply_event_template_v2",
     "upt_apply_operational_checklist_template",
@@ -219,6 +220,12 @@
     "ownerAuthorizedProduction": true
   },
   "pendingLiveCatalogReverification": [
+    {
+      "rpc": "upt_administration_save_located_event_draft",
+      "migration": "20261208175001_administration_event_draft_location.sql",
+      "mainQaVerified": false,
+      "productionVerified": false
+    },
     {
       "rpc": "upt_update_inventory_asset_form",
       "migration": "20261126172500_inventory_asset_form_rpc.sql",

@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import {readFileSync} from 'node:fs'
 import {runInNewContext} from 'node:vm'
 import ts from 'typescript'
+import {administrationDraftLocation} from '../lib/administration/event-draft-location.ts'
 import {administrationDraftReturnPath} from '../lib/administration/event-draft-return.ts'
 
 const uuid='00000000-0000-4000-8000-000000000001'
@@ -19,7 +20,7 @@ function extract(path,name,{status=503,admin=false}={}){
    if(id==='upt_my_portal_assignments'){
     return status===503?{error:{code:'PGRST000'}}:{data:status===403?[]:[grant],error:null}
    }
-   effects.push(['rpc',id,JSON.parse(JSON.stringify(input))]);return {data:id==='upt_administration_save_event_draft'?uuid:null,error:null}
+   effects.push(['rpc',id,JSON.parse(JSON.stringify(input))]);return {data:['upt_administration_save_event_draft','upt_administration_save_located_event_draft'].includes(id)?uuid:null,error:null}
   },
   from:table=>({insert:async row=>{effects.push(['insert',table,row.kind]);return {error:null}}}),
  }
@@ -29,6 +30,7 @@ function extract(path,name,{status=503,admin=false}={}){
   '@/lib/supabase/crew-server':{createClient:async()=>db},
   '@/lib/portal-access':{canOpenPortal:(_portal,rows)=>rows.some(row=>row===grant)},
   '@/lib/administration/access':{administrationAccess:async()=>status===200?{ok:true,db,user}:{ok:false,status}},
+  '@/lib/administration/event-draft-location':{administrationDraftLocation},
   '@/lib/administration/event-draft-return':{administrationDraftReturnPath},
   '@/lib/administration/deadline':{administrationDeadline:()=>null},
   '@/lib/actions/uptilldawn':{markAllNotificationsRead:async()=>effects.push(['bulk'])},
@@ -96,4 +98,17 @@ test('authorized Office notification buttons keep single-record and bulk effects
  assert.deepEqual(all.effects,[
   ['bulk'],['revalidate','/portals/administration/modules/notifications'],['revalidate','/notifications'],
  ])
+})
+
+
+test('Next Administration sends the exact verified location while keeping the draft inside Office',async()=>{
+ const {run,effects}=extract(modulePath,'saveAdministrationEventDraft',{status:200})
+ const input={...cases[0][2],event_id:uuid,venue:'Hall',address:'Test Street 10',latitude:'0',longitude:'4.5'}
+ await assert.rejects(run(form({...input,longitude:''})),{message:'Invalid event draft location'})
+ assert.deepEqual(effects,[])
+ await assert.rejects(run(form(input)),{message:'REDIRECT:/portals/administration/modules/events?draft='+uuid})
+ assert.deepEqual(effects[0],['rpc','upt_administration_save_located_event_draft',{
+  p_event_id:uuid,p_name:'Private draft',p_start_at:'2026-12-05T10:00:00.000Z',p_end_at:'2026-12-05T11:00:00.000Z',
+  p_venue:'Hall',p_address:'Test Street 10',p_latitude:0,p_longitude:4.5,
+ }])
 })
