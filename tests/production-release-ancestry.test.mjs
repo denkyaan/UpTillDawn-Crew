@@ -8,10 +8,11 @@ import {fileURLToPath} from 'node:url'
 
 const guard=fileURLToPath(new URL('../scripts/verify-production-release-ancestry.sh',import.meta.url))
 const workflow=readFileSync(new URL('../.github/workflows/deploy-cloudflare.yml',import.meta.url),'utf8')
-test('production ancestry precedes all Cloudflare mutations, even optional secret puts',()=>{
+test('production ancestry precedes all Cloudflare mutations, including the secret-bearing Worker release',()=>{
  const gate=workflow.indexOf('bash "$gate" "$RELEASE_SHA" "$DISPATCH_MAIN_SHA"')
  assert.ok(gate>0&&workflow.includes('fetch-depth: 0'))
- for(const mutation of [/wrangler secret put/g,/npm run deploy:cloudflare/g,/npx wrangler deploy --config/g,/gh api -X (PATCH|POST)/g]){
+ assert.doesNotMatch(workflow,/wrangler (?:versions )?secret\s+(?:put|bulk|delete)/)
+ for(const mutation of [/bash scripts\/deploy-production-worker-with-secrets\.sh/g,/npx wrangler deploy --config/g,/gh api -X (PATCH|POST)/g]){
   const matches=[...workflow.matchAll(mutation)]
   assert.ok(matches.length>0&&matches.every(x=>x.index>gate))
  }

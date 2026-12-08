@@ -88,9 +88,6 @@ jobs:
         env:
           GEOAPIFY_API_KEY: ${{ secrets.GEOAPIFY_API_KEY }}
           RESEND_API_KEY: ${{ secrets.RESEND_API_KEY }}
-          SECURITY_FROM_EMAIL: ${{ secrets.SECURITY_FROM_EMAIL }}
-          SECURITY_ALERT_EMAIL: ${{ secrets.SECURITY_ALERT_EMAIL }}
-          SELF_HEALING_GITHUB_TOKEN: ${{ secrets.SELF_HEALING_GITHUB_TOKEN }}
         run: |
           set -euo pipefail
           for name in NEXT_PUBLIC_SUPABASE_URL NEXT_PUBLIC_SUPABASE_ANON_KEY GEOAPIFY_API_KEY RESEND_API_KEY CLOUDFLARE_API_TOKEN CLOUDFLARE_ACCOUNT_ID; do
@@ -177,56 +174,19 @@ jobs:
             exit 1
           fi
 
-      - name: Configure Geoapify runtime secret
-        env:
-          GEOAPIFY_API_KEY: ${{ secrets.GEOAPIFY_API_KEY }}
-        run: printf '%s' "$GEOAPIFY_API_KEY" | npx wrangler secret put GEOAPIFY_API_KEY
-
-      - name: Configure login-alert email secret
-        env:
-          RESEND_API_KEY: ${{ secrets.RESEND_API_KEY }}
-        run: printf '%s' "$RESEND_API_KEY" | npx wrangler secret put RESEND_API_KEY
-
-      - name: Configure admin-alert recipient
-        run: printf '%s' 'steegmans.kyani@icloud.com' | npx wrangler secret put SECURITY_ALERT_EMAIL
-
-      - name: Configure optional login-alert routing
-        env:
-          SECURITY_FROM_EMAIL: ${{ secrets.SECURITY_FROM_EMAIL }}
-          SECURITY_ALERT_EMAIL: ${{ secrets.SECURITY_ALERT_EMAIL }}
-        run: |
-          if [ -n "${SECURITY_FROM_EMAIL:-}" ]; then
-            printf '%s' "$SECURITY_FROM_EMAIL" | npx wrangler secret put SECURITY_FROM_EMAIL
-          fi
-          if [ -n "${SECURITY_ALERT_EMAIL:-}" ]; then
-            printf '%s' "$SECURITY_ALERT_EMAIL" | npx wrangler secret put SECURITY_ALERT_EMAIL
-          fi
-
-      - name: Configure self-healing GitHub credential when available
-        env:
-          SELF_HEALING_GITHUB_TOKEN: ${{ secrets.SELF_HEALING_GITHUB_TOKEN }}
-        run: |
-          if [ -n "${SELF_HEALING_GITHUB_TOKEN:-}" ]; then
-            printf '%s' "$SELF_HEALING_GITHUB_TOKEN" | npx wrangler secret put SELF_HEALING_GITHUB_TOKEN
-          else
-            echo "SELF_HEALING_GITHUB_TOKEN is not configured; normal deployment continues."
-          fi
-
-      - name: Configure optional live translation provider
+      - name: Deploy production Worker
         shell: bash
         env:
+          GEOAPIFY_API_KEY: ${{ secrets.GEOAPIFY_API_KEY }}
+          RESEND_API_KEY: ${{ secrets.RESEND_API_KEY }}
+          SECURITY_FROM_EMAIL: ${{ secrets.SECURITY_FROM_EMAIL }}
+          SECURITY_ALERT_EMAIL: ${{ secrets.SECURITY_ALERT_EMAIL }}
+          SELF_HEALING_GITHUB_TOKEN: ${{ secrets.SELF_HEALING_GITHUB_TOKEN }}
           TRANSLATION_API_URL: ${{ secrets.TRANSLATION_API_URL }}
           TRANSLATION_API_KEY: ${{ secrets.TRANSLATION_API_KEY }}
-        run: |
-          if [ -n "${TRANSLATION_API_URL:-}" ]; then
-            printf '%s' "$TRANSLATION_API_URL" | npx wrangler secret put TRANSLATION_API_URL
-          fi
-          if [ -n "${TRANSLATION_API_KEY:-}" ]; then
-            printf '%s' "$TRANSLATION_API_KEY" | npx wrangler secret put TRANSLATION_API_KEY
-          fi
-
-      - name: Deploy production Worker
-        run: npm run deploy:cloudflare
+        # Upload the secrets additively with the release code. A standalone
+        # Wrangler secret update would deploy the old Worker immediately.
+        run: bash scripts/deploy-production-worker-with-secrets.sh
 
       - name: Deploy public Worker alias
         run: npx wrangler deploy --config wrangler.alias.jsonc

@@ -32,6 +32,6 @@ test('production builds and inspects the actual Wrangler output once before chan
  assert.equal([...workflow.matchAll(/npx wrangler deploy --dry-run\s+--outdir/g)].length,1)
  const inspect=workflow.indexOf('node scripts/inspect-production-worker.mjs "$bundle_dir"')
  assert.ok(inspect>workflow.indexOf('npx wrangler deploy --dry-run --outdir "$bundle_dir"'))
- assert.ok(inspect<workflow.indexOf('npx wrangler secret put'))
- assert.ok(inspect<workflow.indexOf('npm run deploy:cloudflare'))
+ assert.ok(inspect<workflow.indexOf('bash scripts/deploy-production-worker-with-secrets.sh'))
+ assert.ok(inspect<workflow.indexOf('npx wrangler deploy --config wrangler.alias.jsonc'))
 })

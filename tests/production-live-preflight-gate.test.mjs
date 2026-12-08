@@ -15,7 +15,7 @@ const wrongInputs=[undefined,location.replace(project,'another'),location.replac
 
 test('the exact full live check binds the same release before secret updates and Worker publication',()=>{
  const gate=workflow.indexOf('node scripts/verify-production-live-preflight.mjs')
- assert.ok(gate>0&&gate<workflow.indexOf('npx wrangler secret put')&&gate<workflow.indexOf('npm run deploy:cloudflare'))
+ assert.ok(gate>0&&gate<workflow.indexOf('bash scripts/deploy-production-worker-with-secrets.sh')&&gate<workflow.indexOf('npx wrangler deploy --config wrangler.alias.jsonc'))
  assert.match(workflow,/PRODUCTION_PREFLIGHT_DATABASE_URL: \$\{\{ secrets\.PRODUCTION_PREFLIGHT_DATABASE_URL \}\}/)
  const report=productionLivePreflight({connection:location,release:exact,execute:(bin,args,options)=>{
   assert.equal(bin,'psql')

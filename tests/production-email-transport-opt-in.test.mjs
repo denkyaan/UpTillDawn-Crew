@@ -7,7 +7,7 @@ const ci=readFileSync('.github/workflows/ci.yml','utf8')
 
 test('a standard production release cannot send a test email',()=>{
   assert.match(deploy,/verify_email_transport_live:\s*\n\s*description:[^\n]+\n\s*type: boolean\n\s*default: false\n\s*required: false/)
-  const email=deploy.slice(deploy.indexOf('      - name: Verify login-alert email transport'),deploy.indexOf('      - name: Configure Geoapify runtime secret'))
+  const email=deploy.slice(deploy.indexOf('      - name: Verify login-alert email transport'),deploy.indexOf('      - name: Deploy production Worker'))
   assert.match(email,/if: \$\{\{ inputs\.verify_email_transport_live == true \}\}/)
   assert.ok(deploy.split('https://api.resend.com/emails').length===2)
   assert.match(email,/https:\/\/api\.resend\.com\/emails/)

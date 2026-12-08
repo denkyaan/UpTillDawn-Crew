@@ -58,7 +58,7 @@ test('deployment checks the schema before changing any Worker or runtime secret'
  const gate=workflow.indexOf('node scripts/production-schema-contract.mjs')
  assert.ok(gate>workflow.indexOf('Checkout'))
  assert.ok(gate<workflow.indexOf('Install dependencies'))
- assert.ok(gate<workflow.indexOf('wrangler secret put'))
+ assert.ok(gate<workflow.indexOf('bash scripts/deploy-production-worker-with-secrets.sh'))
  assert.ok(gate<workflow.indexOf('Deploy production Worker'))
 })
 
@@ -126,6 +126,6 @@ test('only the pinned production origin and anonymous publishable key can reach 
  const workflow=readFileSync('.github/workflows/deploy-cloudflare.yml','utf8')
  const gate=workflow.indexOf('node scripts/production-schema-contract.mjs --signed-rpcs')
  assert.ok(gate>workflow.indexOf('node scripts/verify-production-live-preflight.mjs'))
- assert.ok(gate<workflow.indexOf('wrangler secret put'))
+ assert.ok(gate<workflow.indexOf('bash scripts/deploy-production-worker-with-secrets.sh'))
  assert.ok(gate<workflow.indexOf('Deploy production Worker'))
 })
