@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import {test} from 'node:test'
-import {parseOwnRegisterAdminReport as parse, parseOwnRegisterReviewPage} from '../lib/sales/own-register-admin-report.ts'
+import {parseOwnRegisterAdminReport as parse, parseOwnRegisterReviewPage, ownRegisterStationPossible} from '../lib/sales/own-register-admin-report.ts'
 
 const value=(receiptCount,originalCashSalesCents,bookedCashCents,issuedHalfUnits,redeemedHalfUnits)=>
  ({receiptCount,originalCashSalesCents,bookedCashCents,issuedHalfUnits,redeemedHalfUnits})
@@ -88,4 +88,19 @@ test('review pages require the scoped cursor, bounded rows and newer-to-older or
   assert.equal(page(invalid),null)
  }
  assert.deepEqual(page({...data,cases:[]}),{rows:[],hasOlder:false})
+})
+
+test('cash rounding stays within two cents per bon, including small amounts and downward rounding',()=>{
+ assert.equal(ownRegisterStationPossible('merch',value(3,105,103,0,0)),true)
+ assert.equal(ownRegisterStationPossible('merch',value(1,103,105,0,0)),true)
+ assert.equal(ownRegisterStationPossible('merch',value(1,102,100,0,0)),true)
+ assert.equal(ownRegisterStationPossible('merch',value(1,1,1,0,0)),true)
+ assert.equal(ownRegisterStationPossible('merch',value(3,105,98,0,0)),false)
+ assert.equal(ownRegisterStationPossible('bar',value(3,0,0,0,2)),false)
+ assert.equal(ownRegisterStationPossible('tokens',value(2,200,200,2,0)),false)
+ assert.equal(ownRegisterStationPossible('tokens',value(2,200,200,4,0)),true)
+ const payload={status:'confirmed',report:{source:'own-register-receipts',scope:'event',eventId:'one',workplaceId:null,workSessionId:null,
+  ...value(1,102,100,0,0),outstandingHalfUnits:0,stations:{tokens:value(0,0,0,0,0),bar:value(0,0,0,0,0),merch:value(1,102,100,0,0)}}}
+ assert.equal(parse({...payload,report:{...payload.report,cashRoundingDeltaCents:2}},'one',null),null)
+ assert.equal(parse({...payload,report:{...payload.report,cashRoundingDeltaCents:-2}},'one',null)?.totals.bookedCashCents,100)
 })

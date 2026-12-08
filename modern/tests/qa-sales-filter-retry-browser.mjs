@@ -165,7 +165,7 @@ try{
       assert.equal(input.p_event,eventId)
       assert.ok(input.p_workplace===null||input.p_workplace===workplace)
       if(reportMode==='inactive')return r.fulfill({status:200,json:{status:'not_active'},headers})
-      const scoped=input.p_workplace!==null,empty=values(0,0,0,0,0),merch=reportMode==='many-cases'?values(22,1238,1240,0,0):reportMode==='cash-changed'?values(2,1338,1340,0,0):values(1,1238,1240,0,0)
+      const scoped=input.p_workplace!==null,empty=values(0,0,0,0,0),merch=reportMode==='many-cases'?values(22,1238,1240,0,0):reportMode==='cash-changed'?values(2,1338,1340,0,0):reportMode==='invalid-money'?values(1,1238,1500,0,0):values(1,1238,1240,0,0)
       const own=reportMode==='bar-only'?values(1,0,0,0,8):merch
       const report={source:'own-register-receipts',scope:scoped?'workplace':'event',
        eventId:reportMode==='wrong-event'?archived:eventId,workplaceId:input.p_workplace,workSessionId:null,
@@ -351,6 +351,11 @@ try{
      assert.equal(await opening.inputValue(),'')
      assert.equal(await scopeConfirm.isChecked(),false)
      assert.equal(await difference.count(),0,'changed evidence cannot keep a stale count')
+     reportMode='invalid-money'
+     await click(panel.getByRole('button',{name:cashReload[locale],exact:true}))
+     await page.getByText(unconfirmed,{exact:true}).waitFor()
+     assert.equal(await page.locator('[data-own-cash-count]').count(),0,'do not take a physical cash count against impossible booked amounts')
+
      reportMode='bar-only'
      await go(scoped+'&registerReport=1')
      await panel.locator('dd').first().waitFor()

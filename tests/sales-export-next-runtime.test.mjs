@@ -4,6 +4,7 @@ import {createRequire} from 'node:module'
 import {resolve} from 'node:path'
 import {build} from 'esbuild'
 import ExcelJS from 'exceljs'
+import {nativeSalesXlsx} from '../modern/src/api/native-original-xlsx-exports.ts'
 
 const event='11111111-1111-4111-8111-111111111111'
 const time='2026-12-05T23:30:00Z'
@@ -124,7 +125,11 @@ test('Next XLSX includes same-time rows beyond the API cap, including a refund, 
   for(const incomplete of [undefined,null,[],bookedWorkplaces.slice(0,2),
    [bookedWorkplaces[0],bookedWorkplaces[0],bookedWorkplaces[2]],
    [{...bookedWorkplaces[0],station:'invalid'},...bookedWorkplaces.slice(1)],
-   [{...bookedWorkplaces[0],bookedCashCents:999},{...bookedWorkplaces[1],bookedCashCents:1},bookedWorkplaces[2]]]){
+   [{...bookedWorkplaces[0],bookedCashCents:999},{...bookedWorkplaces[1],bookedCashCents:1},bookedWorkplaces[2]],
+   // Impossible per-drawer amounts can cancel out into a valid event subtotal.
+   [...bookedWorkplaces.slice(0,2),
+    {workplaceId:desks[2],station:'merch',...total(1,1000,1100,0,0)},
+    {workplaceId:event,station:'merch',...total(1,2473,2375,0,0)}]]){
    own={...paperReport,report:{...paperReport.report,bookedWorkplaces:incomplete}}
    const result=await GET(request)
    assert.equal(result.status,200)
@@ -183,6 +188,25 @@ test('Next XLSX includes same-time rows beyond the API cap, including a refund, 
   const complete=await downloadCorrections()
   assert.equal(complete.getCell('B2').value,11)
   assert.equal(complete.getCell('F15').value,history[10].receiptId)
+
+  // Cross-scope aggregation still matches. Neither runtime may download
+  // a workbook whose receipt deltas cannot result from cash rounding.
+  for(const invalid of [
+   {merch:total(2,3473,3565,0,0)},
+   {merch:total(0,3473,3475,0,0)},
+   {bar:total(2,0,0,0,1)},
+   {tokens:total(6,1000,1000,10,0)},
+  ]){
+   const stations={...paperReport.report.stations,...invalid}
+   const aggregates=Object.fromEntries(Object.keys(stations.tokens).map(k=>[k,Object.values(stations).reduce((sum,x)=>sum+x[k],0)]))
+   own={...paperReport,report:{...paperReport.report,...aggregates,
+    outstandingHalfUnits:aggregates.issuedHalfUnits-aggregates.redeemedHalfUnits,stations}}
+   for(const route of [req=>GET(req),req=>nativeSalesXlsx(globalThis.__salesExportDb,req,event)]){
+    const impossible=await route(request)
+    assert.equal(impossible.status,503,'no sum from impossible signed register data')
+    assert.equal(impossible.headers.get('content-disposition'),null)
+   }
+  }
 
   for(const unavailable of [null,{...paperReport,report:{...paperReport.report,eventId:'other-event'}}]){
    own=unavailable

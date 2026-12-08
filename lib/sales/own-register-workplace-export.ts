@@ -1,4 +1,4 @@
-import type {OwnRegisterAdminReport} from './own-register-admin-report.ts'
+import {ownRegisterStationPossible,type OwnRegisterAdminReport} from './own-register-admin-report.ts'
 
 const stationLabels={tokens:'Tokens',bar:'Drank',merch:'Merch'} as const
 const fields=['receiptCount','originalCashSalesCents','bookedCashCents','issuedHalfUnits','redeemedHalfUnits'] as const
@@ -38,10 +38,9 @@ export function ownWorkplaceExportRows(input:unknown,report:Pick<OwnRegisterAdmi
   seen.add(key)
   const {receiptCount,originalCashSalesCents,bookedCashCents,issuedHalfUnits,redeemedHalfUnits}=desk
   if(!amount(receiptCount)||receiptCount===0||!amount(originalCashSalesCents)||!amount(bookedCashCents)||
-   !amount(issuedHalfUnits)||!amount(redeemedHalfUnits)||
-   (station==='bar'?(bookedCashCents!==0||originalCashSalesCents!==0||issuedHalfUnits!==0||redeemedHalfUnits===0):
-    (originalCashSalesCents===0||redeemedHalfUnits!==0||(station==='merch'?issuedHalfUnits!==0:issuedHalfUnits===0||issuedHalfUnits%2!==0))))return unavailable
+   !amount(issuedHalfUnits)||!amount(redeemedHalfUnits))return unavailable
   const amounts={receiptCount,originalCashSalesCents,bookedCashCents,issuedHalfUnits,redeemedHalfUnits}
+  if(!ownRegisterStationPossible(typedStation,amounts))return unavailable
   for(const field of fields){
    sums[typedStation][field]+=amounts[field]
    if(!Number.isSafeInteger(sums[typedStation][field]))return unavailable

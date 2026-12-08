@@ -15,6 +15,16 @@ function totals(x:unknown):Totals|null{
  return amount(receiptCount)&&amount(originalCashSalesCents)&&amount(bookedCashCents)&&amount(issuedHalfUnits)&&amount(redeemedHalfUnits)
   ?{receiptCount,originalCashSalesCents,bookedCashCents,issuedHalfUnits,redeemedHalfUnits}:null
 }
+// These are necessary consequences of the immutable receipt constraints.
+// Matching subtotals alone cannot establish that the amounts came from receipts.
+export function ownRegisterStationPossible(station:Station,row:Totals):boolean{
+ const {receiptCount,originalCashSalesCents,bookedCashCents,issuedHalfUnits,redeemedHalfUnits}=row
+ if(receiptCount===0)return originalCashSalesCents===0&&bookedCashCents===0&&issuedHalfUnits===0&&redeemedHalfUnits===0
+ if(station==='bar')return originalCashSalesCents===0&&bookedCashCents===0&&issuedHalfUnits===0&&redeemedHalfUnits>=receiptCount
+ if(originalCashSalesCents<receiptCount||bookedCashCents<receiptCount||redeemedHalfUnits!==0||
+   Math.ceil(Math.abs(bookedCashCents-originalCashSalesCents)/2)>receiptCount)return false
+ return station==='tokens'?issuedHalfUnits%2===0&&issuedHalfUnits/2>=receiptCount:issuedHalfUnits===0
+}
 function correctionSummary(value:unknown,receiptCount:number):CorrectionSummary|null{
  const r=record(value)
  if(!r||Object.keys(r).length!==5||!amount(r.total)||r.total>receiptCount)return null
@@ -76,10 +86,10 @@ export function parseOwnRegisterAdminReport(x:unknown,event:string,workplace:str
  const t=totals(r)
  const stations=record(r.stations)
  const tokens=totals(stations?.tokens),bar=totals(stations?.bar),merch=totals(stations?.merch)
- if(!t||!tokens||!bar||!merch||bar.bookedCashCents!==0||bar.originalCashSalesCents!==0||
-   bar.issuedHalfUnits!==0||tokens.redeemedHalfUnits!==0||merch.issuedHalfUnits!==0||merch.redeemedHalfUnits!==0||
-   tokens.issuedHalfUnits%2!==0||
-   (Object.keys(t) as (keyof Totals)[]).some(k=>t[k]!==tokens[k]+bar[k]+merch[k]))return null
+ if(!t||!tokens||!bar||!merch||
+   !ownRegisterStationPossible('tokens',tokens)||!ownRegisterStationPossible('bar',bar)||!ownRegisterStationPossible('merch',merch)||
+   (Object.keys(t) as (keyof Totals)[]).some(k=>t[k]!==tokens[k]+bar[k]+merch[k])||
+   (Object.hasOwn(r,'cashRoundingDeltaCents')&&r.cashRoundingDeltaCents!==t.bookedCashCents-t.originalCashSalesCents))return null
  const outstanding=r.outstandingHalfUnits
  const paper=record(r.paperBalance)
  let paperBalance:PaperBalance|undefined
