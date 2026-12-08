@@ -23,6 +23,7 @@ const tokenLabels={
  fr:['Encaisser','Confirmer les espèces reçues','Retour','Encaissement enregistré','Commande suivante','Vérifier à nouveau'],
  de:['Abrechnen','Bargeldempfang bestätigen','Zurück','Buchung erfasst','Nächste Bestellung','Erneut prüfen'],
 }
+const cashReturned={nl:'Geen cash ontvangen of cash teruggegeven',en:'No cash taken or cash returned',fr:'Aucune espèce reçue ou espèces rendues',de:'Kein Bargeld angenommen oder Bargeld zurückgegeben'}
 const closingLabels={
  nl:['Poging afsluiten','Poging afsluiten zonder verkoop'],
  en:['Close attempt','Close attempt without a sale'],
@@ -673,8 +674,18 @@ export async function exerciseStaffRegisterBrowser({actorId,scope,privateBackend
      }
      await activate(button(checkout));await button(confirm).waitFor()
      await verifyTenderCannotCollapse()
-     await activate(button(back))
+     const beforeCashReturn=calls.slice()
+     const basketBeforeReturn=await preview.textContent()
+     assert.equal(await button(back).count(),0,'Tokens must not offer an unconditional Back while cash may be in hand')
+     const giveBack=button(cashReturned[locale])
+     const guidance=await giveBack.getAttribute('aria-describedby')
+     assert.ok(guidance&&await page.locator('[id="'+guidance+'"]').isVisible(),'the cashier can see when physical return is required')
+     await activate(giveBack)
      await assertTenderTabReleased()
+     assert.equal(await button(confirm).count(),0,'another tender confirmation requires a fresh catalogue check')
+     assert.equal(await preview.textContent(),basketBeforeReturn,'ending tender retains the same order')
+     assert.deepEqual(calls,beforeCashReturn,'acknowledging physical return does not write or refund')
+     assert.deepEqual(await inspect(),before)
      await activate(button(checkout))
      await button(confirm).waitFor()
      assert.deepEqual(calls,[...firstReads,'catalogue',...checkoutReads],'opening or cancelling confirmation only reads')
@@ -703,7 +714,7 @@ export async function exerciseStaffRegisterBrowser({actorId,scope,privateBackend
      await page.locator('[data-merch-rounded]').waitFor()
      await verifyTenderCannotCollapse()
      const beforeReset=calls.slice()
-     const returnedLabel={nl:'Geen cash ontvangen of cash teruggegeven',en:'No cash taken or cash returned',fr:'Aucune espèce reçue ou espèces rendues',de:'Kein Bargeld angenommen oder Bargeld zurückgegeben'}[locale]
+     const returnedLabel=cashReturned[locale]
      assert.equal(await tile().isDisabled(),true,'a verified cash amount must not be erased by editing a product')
      assert.equal(await selectCash().isDisabled(),true,'cash must not be reselected while a verified amount is open')
      const cancelLabel={nl:'Afbreken',en:'Cancel',fr:'Annuler',de:'Abbrechen'}[locale]

@@ -1,6 +1,7 @@
 'use client'
 
 import {useId,useState} from 'react'
+import {staffCashReturn} from './staff-cash-return-copy'
 import {TokenAmountTile} from './paper-token-register'
 import {useStaffRegister,type StaffRegisterProps} from './use-staff-register'
 import {useStaffRegisterTenderGuard} from './staff-register-tender-guard'
@@ -11,10 +12,10 @@ import {voucherHandout} from '../../lib/venue/voucher-handout'
 import type {RegisterOrder} from '../../lib/venue/register-checkout-intent'
 
 const copy={
- nl:['Kassa Tokens','Kassa controleren…','Deze kassa is niet bevestigd.','De vorige afrekening is niet bevestigd. Controleer het ontvangstbewijs; reken niet opnieuw af.','Opnieuw controleren','Ontvangst geboekt','Ontvangstbewijs','Volgende bestelling','Tik om op te tellen. Houd ingedrukt of druk op min om af te trekken.','Aantal','Minimum','Totaal','Cash ontvangen','Bonnetjes','Wissen','Afrekenen','Bevestig ontvangen cash','Terug','Kies een bedrag voor hele bonnetjes.','Deze bestelling overschrijdt de limiet. Verlaag het aantal.','Dit bedrag ligt onder het minimum.'],
- en:['Tokens register','Checking register…','This register could not be confirmed.','The previous checkout is unconfirmed. Check the receipt; do not check out again.','Check again','Checkout recorded','Receipt','Next order','Tap to add. Hold or press minus to subtract.','Quantity','Minimum','Total','Cash received','Vouchers','Clear','Checkout','Confirm cash received','Back','Choose an amount for whole vouchers.','This order exceeds the limit. Reduce the quantity.','This amount is below the minimum.'],
- fr:['Caisse jetons','Vérification de la caisse…','Cette caisse n’a pas pu être confirmée.','L’encaissement précédent n’est pas confirmé. Vérifiez le reçu sans encaisser à nouveau.','Vérifier à nouveau','Encaissement enregistré','Reçu','Commande suivante','Touchez pour ajouter. Maintenez ou appuyez sur moins pour déduire.','Quantité','Minimum','Total','Espèces reçues','Tickets','Effacer','Encaisser','Confirmer les espèces reçues','Retour','Choisissez un montant pour des tickets entiers.','La commande dépasse la limite. Réduisez la quantité.','Ce montant est inférieur au minimum.'],
- de:['Tokenkasse','Kasse wird geprüft…','Diese Kasse konnte nicht bestätigt werden.','Die vorige Buchung ist unbestätigt. Prüfe den Beleg, ohne erneut abzurechnen.','Erneut prüfen','Buchung erfasst','Beleg','Nächste Bestellung','Tippe zum Addieren. Halte gedrückt oder drücke Minus zum Abziehen.','Menge','Mindestbetrag','Gesamt','Bar erhalten','Bons','Leeren','Abrechnen','Bargeldempfang bestätigen','Zurück','Wähle einen Betrag für ganze Bons.','Diese Bestellung überschreitet das Limit. Verringere die Menge.','Dieser Betrag liegt unter dem Mindestbetrag.'],
+ nl:['Kassa Tokens','Kassa controleren…','Deze kassa is niet bevestigd.','De vorige afrekening is niet bevestigd. Controleer het ontvangstbewijs; reken niet opnieuw af.','Opnieuw controleren','Ontvangst geboekt','Ontvangstbewijs','Volgende bestelling','Tik om op te tellen. Houd ingedrukt of druk op min om af te trekken.','Aantal','Minimum','Totaal','Cash ontvangen','Bonnetjes','Wissen','Afrekenen','Bevestig ontvangen cash','Kies een bedrag voor hele bonnetjes.','Deze bestelling overschrijdt de limiet. Verlaag het aantal.','Dit bedrag ligt onder het minimum.'],
+ en:['Tokens register','Checking register…','This register could not be confirmed.','The previous checkout is unconfirmed. Check the receipt; do not check out again.','Check again','Checkout recorded','Receipt','Next order','Tap to add. Hold or press minus to subtract.','Quantity','Minimum','Total','Cash received','Vouchers','Clear','Checkout','Confirm cash received','Choose an amount for whole vouchers.','This order exceeds the limit. Reduce the quantity.','This amount is below the minimum.'],
+ fr:['Caisse jetons','Vérification de la caisse…','Cette caisse n’a pas pu être confirmée.','L’encaissement précédent n’est pas confirmé. Vérifiez le reçu sans encaisser à nouveau.','Vérifier à nouveau','Encaissement enregistré','Reçu','Commande suivante','Touchez pour ajouter. Maintenez ou appuyez sur moins pour déduire.','Quantité','Minimum','Total','Espèces reçues','Tickets','Effacer','Encaisser','Confirmer les espèces reçues','Choisissez un montant pour des tickets entiers.','La commande dépasse la limite. Réduisez la quantité.','Ce montant est inférieur au minimum.'],
+ de:['Tokenkasse','Kasse wird geprüft…','Diese Kasse konnte nicht bestätigt werden.','Die vorige Buchung ist unbestätigt. Prüfe den Beleg, ohne erneut abzurechnen.','Erneut prüfen','Buchung erfasst','Beleg','Nächste Bestellung','Tippe zum Addieren. Halte gedrückt oder drücke Minus zum Abziehen.','Menge','Mindestbetrag','Gesamt','Bar erhalten','Bons','Leeren','Abrechnen','Bargeldempfang bestätigen','Wähle einen Betrag für ganze Bons.','Diese Bestellung überschreitet das Limit. Verringere die Menge.','Dieser Betrag liegt unter dem Mindestbetrag.'],
 } as const
 const tenderStatus={
  nl:{unavailable:'Kassa niet bevestigd. Neem geen cash aan. Je keuze blijft staan; probeer opnieuw.',changed:'Het tarief is gewijzigd. Stel de bestelling opnieuw samen voordat je cash aanneemt.'},
@@ -71,7 +72,7 @@ function TokenBasket({tariff,locale,busy,verifyTender,releaseTender,submit}:{tar
  const [confirm,setConfirm]=useState(false)
  useStaffRegisterTenderGuard(confirm)
  const id=useId()
- const [,,,,,,,,help,quantity,minimum,total,cash,vouchers,clear,checkout,confirmLabel,back,remainder,limit,below]=copy[locale]
+ const [,,,,,,,,help,quantity,minimum,total,cash,vouchers,clear,checkout,confirmLabel,remainder,limit,below]=copy[locale]
  const quote=tokenCashQuote(tariff,basket)
  const amount=tariff.amounts.reduce((sum,cents,i)=>sum+cents*basket[i],0)
  const euro=(n:number)=>eur(locale,n)
@@ -94,7 +95,9 @@ function TokenBasket({tariff,locale,busy,verifyTender,releaseTender,submit}:{tar
    {amount>0&&quote.status==='below-minimum'&&<p>{below}</p>}
   </div>
   {confirm&&quote.status==='ready'?
-   <><button type="button" disabled={busy} onClick={()=>{releaseTender();setConfirm(false)}}>{back}</button>
+   <><p id={id+'-cash-return'}>{staffCashReturn[locale][1]}</p>
+    <button type="button" disabled={busy} aria-describedby={id+'-cash-return'}
+     onClick={()=>{releaseTender();setConfirm(false)}}>{staffCashReturn[locale][0]}</button>
     <button type="button" disabled={busy} onClick={()=>{
      const order=prepareTokenCashOrder(tariff,basket,quote.cashCents)
      if(order)void submit(order)

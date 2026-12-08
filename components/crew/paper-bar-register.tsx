@@ -1,5 +1,6 @@
 'use client'
 
+import {staffCashReturn} from './staff-cash-return-copy'
 import {useStaffRegisterTenderGuard} from './staff-register-tender-guard'
 import {useEffect,useId,useRef,useState,type CSSProperties} from 'react'
 import type {BarEcoPolicy} from '../../lib/venue/operator-register-catalogue'
@@ -136,12 +137,6 @@ type BarProps=ReceiptProps&{products:readonly BarTile[];locale:Locale;preview?:b
 const merchMethods=['cash','paypal_qr'] as const
 const cashOnlyLabel={nl:'Cash',en:'Cash',fr:'Espèces',de:'Bar'} as const
 const cashCheckoutLabel={nl:'Bevestig ontvangen cash',en:'Confirm cash received',fr:'Confirmer les espèces reçues',de:'Bargeldempfang bestätigen'} as const
-const merchCashReturn={
- nl:['Geen cash ontvangen of cash teruggegeven','Verander de bestelling pas als je geen cash hebt ontvangen of het geld fysiek hebt teruggegeven. Deze knop boekt geen terugbetaling.'],
- en:['No cash taken or cash returned','Change the order only if no cash was taken or you have physically returned it. This button does not book a refund.'],
- fr:['Aucune espèce reçue ou espèces rendues','Modifiez la commande uniquement si vous n’avez pas reçu d’espèces ou si vous les avez rendues. Ce bouton n’enregistre aucun remboursement.'],
- de:['Kein Bargeld angenommen oder Bargeld zurückgegeben','Ändere die Bestellung erst, wenn du kein Bargeld angenommen oder es tatsächlich zurückgegeben hast. Diese Schaltfläche bucht keine Erstattung.'],
-} as const
 const merchTenderStatus={
  nl:{unavailable:'Kassa niet bevestigd. Neem geen cash aan. Je keuze blijft staan; kies Cash om opnieuw te controleren.',changed:'De prijs of voorraad is gewijzigd. Stel de bestelling opnieuw samen voordat je cash aanneemt.'},
  en:{unavailable:'Register not confirmed. Do not take cash. Your selection is kept; select Cash to check again.',changed:'The price or stock changed. Rebuild the order before taking cash.'},
@@ -391,11 +386,11 @@ function TileRegister(props:RegisterProps){
      disabled={pending||cashLocked||Boolean(checkCash&&(!safe||!valid))} onClick={()=>void selectTender(method)}>{cashOnly?cashOnlyLabel[locale]:merchTenderLabels[method]}</button>)}
    </div>}
    {cashLocked&&<div data-staff-merch-cash-reset>
-    <p id={helpId+'-cash-return'}>{merchCashReturn[locale][1]}</p>
+    <p id={helpId+'-cash-return'}>{staffCashReturn[locale][1]}</p>
     <button type="button" disabled={pending} aria-describedby={helpId+'-cash-return'} onClick={()=>{
      if(busy.current)return
      props.releaseTender?.();setTender(null);setVerifiedCashOrder(null);setCashNotice(null);setFailed(false)
-    }}>{merchCashReturn[locale][0]}</button>
+    }}>{staffCashReturn[locale][0]}</button>
    </div>}
    {track?<dl className={styles.voucherTotals} aria-live="polite">
     <dt>{dueLabel}</dt><dd className={styles.total} data-bar-due>{price(displayedTotal)}</dd>
