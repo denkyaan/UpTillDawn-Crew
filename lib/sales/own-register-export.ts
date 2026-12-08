@@ -59,12 +59,24 @@ export async function ownRegisterExport(input:unknown,eventId:string,readPage?:R
   report:{stations:report.stations},ledger:[...intro,['Werkplektype','Kassabonnen','Cash vóór afronding','Geboekte cash','Afrondingsverschil','Bonnen uitgegeven','Bonnen ingeleverd'],
    summary('Tokens',report.stations.tokens),summary('Drank',report.stations.bar),summary('Merch',report.stations.merch),
    summary('Totaal eigen kassa',report.totals),[],...balanceRows,...correctionRows],
-  corrections:await correctionDetails(report,eventId,readPage,requestSignal),
+  corrections:await correctionDetails(report,eventId,Reflect.get(input as object,'correctionCaseSetSha256'),readPage,requestSignal),
  }
 }
 
 const maxCorrectionRows=200
-async function correctionDetails(report:OwnRegisterAdminReport,eventId:string,readPage?:ReviewPageReader,requestSignal?:AbortSignal):Promise<ExportRow[]>{
+// SQL sorts the same immutable and limited case evidence in the report's
+// original transaction. Count and reason equality alone miss a replaced case.
+function snapshotDigest(rows:Correction[]){
+ const proof=rows.map(({caseId,receiptId,workplaceId,station,reason,requestedAt})=>{
+  const milliseconds=BigInt(Date.parse(requestedAt))
+  const fraction=(requestedAt.match(/\.(\d+)/)?.[1]??'').padEnd(6,'0').slice(3)
+  const microseconds=milliseconds*BigInt(1000)+BigInt(fraction)
+  return [caseId,receiptId,workplaceId,station,reason,microseconds].join(':')
+ }).join(',')
+ return crypto.subtle.digest('SHA-256',new TextEncoder().encode(proof)).then(bytes=>
+  Array.from(new Uint8Array(bytes),b=>b.toString(16).padStart(2,'0')).join(''))
+}
+async function correctionDetails(report:OwnRegisterAdminReport,eventId:string,digest:unknown,readPage?:ReviewPageReader,requestSignal?:AbortSignal):Promise<ExportRow[]>{
  const intro=['Alleen ter controle. Meldingen zijn niet verwerkt en wijzigen geen geboekte bedragen.']
  const unavailable=[intro,['Details niet bevestigd.']]
  const summary=report.correctionSummary
@@ -72,6 +84,8 @@ async function correctionDetails(report:OwnRegisterAdminReport,eventId:string,re
  if(!summary||!recent)return unavailable
  if(summary.total===0)return [intro,['Geen open kassacorrecties.']]
  if(summary.total>maxCorrectionRows)return [intro,['Meer dan 200 open meldingen. Bekijk de volledige lijst in de app.'],['Totaal open',summary.total]]
+ const paged=summary.total>recent.length
+ if(paged&&(typeof digest!=='string'||!/^[a-f0-9]{64}$/.test(digest)))return unavailable
  const found:Correction[]=[...recent]
  if(found.some((row,i)=>i>0&&compareCorrectionOrder(row,found[i-1])>=0))return unavailable
  const signal=requestSignal?AbortSignal.any([requestSignal,AbortSignal.timeout(8000)]):AbortSignal.timeout(8000)
@@ -85,6 +99,7 @@ async function correctionDetails(report:OwnRegisterAdminReport,eventId:string,re
    if(!page||page.rows.length!==Math.min(remaining,10)||page.hasOlder!==(remaining>10))return unavailable
    found.push(...page.rows)
   }
+  if(paged&&(digest!==await snapshotDigest(found)||signal.aborted))return unavailable
  }catch{return unavailable}
  if(new Set(found.map(row=>row.caseId)).size!==summary.total||new Set(found.map(row=>row.receiptId)).size!==summary.total||
   correctionReasons.some(reason=>found.filter(row=>row.reason===reason).length!==summary[reason]))return unavailable

@@ -1,6 +1,13 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
+import {createHash} from 'node:crypto'
 import {ownRegisterExport} from '../lib/sales/own-register-export.ts'
+
+const digest=rows=>createHash('sha256').update(rows.map(row=>{
+ const extra=(row.requestedAt.match(/\.\d{3}(\d{0,3})/)?.[1]??'').padEnd(3,'0')
+ return [row.caseId,row.receiptId,row.workplaceId,row.station,row.reason,
+  BigInt(Date.parse(row.requestedAt))*1000n+BigInt(extra)].join(':')
+}).join(',')).digest('hex')
 
 const id=n=>`f3500000-0000-4000-8000-${String(n).padStart(12,'0')}`
 const event=id(100),workplaceId=id(101)
@@ -12,7 +19,7 @@ const totals={receiptCount:12,originalCashSalesCents:1500,bookedCashCents:1500,i
 const zero={...totals,receiptCount:0,originalCashSalesCents:0,bookedCashCents:0}
 const report={status:'confirmed',report:{...totals,source:'own-register-receipts',scope:'event',eventId:event,
  workplaceId:null,workSessionId:null,outstandingHalfUnits:0,stations:{tokens:zero,bar:zero,merch:totals}},
- correctionSummary:{total:12,wrong_items:0,wrong_tender:12,duplicate_suspected:0,other_discrepancy:0},recentCorrections:entries}
+ correctionSummary:{total:12,wrong_items:0,wrong_tender:12,duplicate_suspected:0,other_discrepancy:0},recentCorrections:entries,correctionCaseSetSha256:digest(all)}
 
 test('all twelve confirmed corrections are exported, with exact voucher refs and the Brussels DST repeated hour',async()=>{
  const exportData=await ownRegisterExport(report,event,async(after,signal)=>{
@@ -72,8 +79,29 @@ test('keyset ordering uses PostgreSQL microseconds and equivalent timezone offse
  const last={...entries.at(-1),requestedAt:'2026-10-25T02:25:00.000099+02:00'}
  const older={...page.cases[0],caseId:id(60),requestedAt:'2026-10-25T00:25:00.000098Z'}
  const current={...report,recentCorrections:[...entries.slice(0,-1).map((v,i)=>i===0?v:{...v,requestedAt:'2026-10-25T00:25:00.000101Z'}),last]}
+ current.correctionCaseSetSha256=digest([...current.recentCorrections,older,page.cases[1]])
  const valid=await ownRegisterExport(current,event,async()=>({data:{...page,cases:[older,page.cases[1]]},error:null}))
  assert.equal(valid.corrections.length,16)
  const invalid=await ownRegisterExport(current,event,async()=>({data:{...page,cases:[{...older,requestedAt:'2026-10-25T00:25:00.000100Z'},page.cases[1]]},error:null}))
  assert.equal(invalid.corrections.length,2)
+})
+
+test('a same-count same-reason case swap between pages is not an export snapshot',async()=>{
+ const replacement={...page.cases[1],caseId:id(0),receiptId:id(777)}
+ const switched=await ownRegisterExport(report,event,async()=>({data:{...page,cases:[page.cases[0],replacement]},error:null}))
+ assert.deepEqual(switched.corrections[1],['Details niet bevestigd.'])
+ assert.equal(switched.corrections.length,2)
+ assert.equal(switched.ledger[7][3],15,'own booked cash remains usable independently')
+})
+
+test('multi-page case detail without exact snapshot proof does not fetch or export a partial report',async()=>{
+ for(const bad of [undefined,null,'broken',digest(all.slice().reverse())]){
+  let calls=0
+  const result=await ownRegisterExport({...report,correctionCaseSetSha256:bad},event,async()=>{
+   ++calls;return {data:page,error:null}
+  })
+  assert.equal(calls,typeof bad==='string'&&bad.length===64?1:0)
+  assert.deepEqual(result.corrections[1],['Details niet bevestigd.'])
+  assert.equal(result.ledger[7][3],15)
+ }
 })

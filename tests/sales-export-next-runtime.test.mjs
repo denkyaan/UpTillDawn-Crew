@@ -1,10 +1,17 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
+import {createHash} from 'node:crypto'
 import {createRequire} from 'node:module'
 import {resolve} from 'node:path'
 import {build} from 'esbuild'
 import ExcelJS from 'exceljs'
 import {nativeSalesXlsx} from '../modern/src/api/native-original-xlsx-exports.ts'
+
+const digest=rows=>createHash('sha256').update(rows.map(row=>{
+ const extra=(row.requestedAt.match(/\.\d{3}(\d{0,3})/)?.[1]??'').padEnd(3,'0')
+ return [row.caseId,row.receiptId,row.workplaceId,row.station,row.reason,
+  BigInt(Date.parse(row.requestedAt))*1000n+BigInt(extra)].join(':')
+}).join(',')).digest('hex')
 
 const event='11111111-1111-4111-8111-111111111111'
 const time='2026-12-05T23:30:00Z'
@@ -183,11 +190,24 @@ test('Next XLSX includes same-time rows beyond the API cap, including a refund, 
   const history=Array.from({length:11},(_,i)=>({...correction,caseId:numbered('3',11-i),receiptId:numbered('2',11-i)}))
   own={...paperReport,report:{...paperReport.report,receiptCount:13,stations:{...paperReport.report.stations,
    merch:{...paperReport.report.stations.merch,receiptCount:11}}},
-   correctionSummary:{total:11,wrong_items:11,wrong_tender:0,duplicate_suspected:0,other_discrepancy:0},recentCorrections:history.slice(0,10)}
+   correctionSummary:{total:11,wrong_items:11,wrong_tender:0,duplicate_suspected:0,other_discrepancy:0},recentCorrections:history.slice(0,10),correctionCaseSetSha256:digest(history)}
   reviewPage={eventId:event,workplaceId:null,afterCase:history[9].caseId,cases:history.slice(10),hasOlder:false}
   const complete=await downloadCorrections()
   assert.equal(complete.getCell('B2').value,11)
   assert.equal(complete.getCell('F15').value,history[10].receiptId)
+  // New/closed cases with the same reason total cannot masquerade as
+  // the original snapshot in either workbook.
+  reviewPage={...reviewPage,cases:[{...history[10],caseId:numbered('3',0),receiptId:numbered('2',99)}]}
+  for(const download of [GET,req=>nativeSalesXlsx(globalThis.__salesExportDb,req,event)]){
+   const response=await download(request)
+   assert.equal(response.status,200)
+   const result=new ExcelJS.Workbook()
+   await result.xlsx.load(Buffer.from(await response.arrayBuffer()))
+   assert.equal(result.getWorksheet('Kassacorrecties').getCell('A2').value,'Details niet bevestigd.')
+   assert.equal(result.getWorksheet('Kassacorrecties').rowCount,2)
+   assert.equal(result.getWorksheet('Eigen kassa').getCell('D8').value,44.75)
+  }
+
 
   // Cross-scope aggregation still matches. Neither runtime may download
   // a workbook whose receipt deltas cannot result from cash rounding.

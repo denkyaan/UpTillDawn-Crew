@@ -174,10 +174,10 @@ export async function checkMixedRegisterXlsx({db,event,manager,ownMerch,legacyIt
 
 // Called within the synthetic 22-case fixture after one case is closed.
 // The native workbook reads through the real signed report + pagination SQL.
-export async function checkPagedRegisterXlsx({db,event,manager,expected}){
+export async function checkPagedRegisterXlsx({db,event,manager,expected,superseded}){
  const q=db.query.bind(db)
  const pageCalls=[]
- let rejectPage=false
+ let pageMode
  const dbAdapter={
   rpc(name,args){
    const read=async(sql,params)=>({data:(await q(sql,params)).rows[0]?.value,error:null})
@@ -192,8 +192,14 @@ export async function checkPagedRegisterXlsx({db,event,manager,expected}){
    return {abortSignal(signal){
     assert.ok(signal instanceof AbortSignal)
     pageCalls.push(args.p_after_case)
-    if(rejectPage&&pageCalls.length===2)return {data:null,error:{code:'timeout'}}
-    return read('select public.upt_own_register_admin_review_page($1,$2) value',[event,args.p_after_case])
+    if(pageMode==='timeout'&&pageCalls.length===2)return {data:null,error:{code:'timeout'}}
+    const result=read('select public.upt_own_register_admin_review_page($1,$2) value',[event,args.p_after_case])
+    return pageMode==='stale-case'&&pageCalls.length===2?result.then(reply=>{
+     assert.equal(reply.data.cases.length,1)
+     assert.equal(superseded.reason,reply.data.cases[0].reason)
+     assert.notEqual(superseded.caseId,reply.data.cases[0].caseId)
+     return {...reply,data:{...reply.data,cases:[superseded]}}
+    }):result
    }}
   },
   from(table){
@@ -204,22 +210,22 @@ export async function checkPagedRegisterXlsx({db,event,manager,expected}){
    return {select:()=>query}
   }
  }
- for(const unavailable of [false,true]){
-  rejectPage=unavailable;pageCalls.length=0
+ for(const mode of ['confirmed','timeout','stale-case']){
+  pageMode=mode;pageCalls.length=0
   const response=await nativeSalesXlsx(dbAdapter,new Request('https://uptilldawn-main.uptilldawn.workers.dev/api/uptilldawn/sales-export?event='+event),manager)
   assert.equal(response.status,200)
   const workbook=new ExcelJS.Workbook()
   await workbook.xlsx.load(Buffer.from(await response.arrayBuffer()))
   const sheet=workbook.getWorksheet('Kassacorrecties')
   assert.equal(pageCalls.length,2)
-  if(unavailable){
+  if(mode!=='confirmed'){
    assert.equal(sheet.getCell('A2').value,'Details niet bevestigd.')
-   assert.equal(sheet.rowCount,2,'second-page failure hides previously collected partial rows')
+   assert.equal(sheet.rowCount,2,'a failed or replaced later page hides all partial rows')
   }else{
    assert.equal(sheet.getCell('B2').value,expected.length)
    assert.deepEqual(sheet.getRows(5,expected.length).map(row=>row.getCell(6).value),expected)
   }
   assert.equal(workbook.getWorksheet('Eigen kassa').getCell('B12').value,expected.length)
  }
- console.log('Paged native XLSX: signed PostgreSQL, all 21 open cases, closed case omitted; second-page outage suppresses all partial details.')
+ console.log('Paged native XLSX: signed PostgreSQL, all 21 open cases, closed case omitted; second-page outage and same-reason case swap suppress all partial details.')
 }

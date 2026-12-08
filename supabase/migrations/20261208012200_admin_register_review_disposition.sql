@@ -108,7 +108,19 @@ begin
     from upt_private.own_register_correction_evidence v join upt_private.own_register_receipts r on r.id=v.receipt_id
     where r.event_id=p_event and (p_workplace is null or r.workplace_id=p_workplace)
     and not exists(select 1 from upt_private.own_register_review_dispositions d where d.case_id=v.id)
-    order by v.requested_at desc,v.id desc limit 10) items));
+    order by v.requested_at desc,v.id desc limit 10) items))
+ -- Bounded, same PostgreSQL read snapshot. The export can compare its paged
+ -- result without exposing any additional receipt or operator identifiers.
+ || coalesce((select jsonb_build_object('correctionCaseSetSha256',
+    encode(sha256(convert_to(string_agg(items.proof,',' order by items.requested_at desc,items.id desc),'UTF8')),'hex'))
+   from (select v.requested_at,v.id,
+    v.id::text||':'||r.id||':'||r.workplace_id||':'||r.station||':'||v.reason||':'||
+     (extract(epoch from v.requested_at)*1000000)::bigint proof
+    from upt_private.own_register_correction_evidence v join upt_private.own_register_receipts r on r.id=v.receipt_id
+    where p_workplace is null and r.event_id=p_event
+     and not exists(select 1 from upt_private.own_register_review_dispositions d where d.case_id=v.id)
+    order by v.requested_at desc,v.id desc limit 201) items
+   having count(*) between 11 and 200),'{}'::jsonb);
 end
 $register$;
 

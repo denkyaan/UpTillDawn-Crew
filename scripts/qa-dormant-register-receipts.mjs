@@ -1213,6 +1213,9 @@ try{
   await db.exec('set local role authenticated')
   const history=await adminAdapter(event,ownMerch)
   assert.equal(history.correctionSummary.total,22)
+  assert.equal(history.correctionCaseSetSha256,undefined,'never widen the workplace summary')
+  const eventBeforeClose=await adminAdapter()
+  assert.match(eventBeforeClose.correctionCaseSetSha256,/^[a-f0-9]{64}$/)
   assert.deepEqual(history.recentCorrections.map(row=>row.receiptId),[rounded.receiptId,...Array.from({length:9},(_,i)=>uuid(221-i))])
   const firstAnchor=history.recentCorrections.at(-1).caseId
   const older=await more(firstAnchor)
@@ -1260,9 +1263,12 @@ try{
   const afterClose=await adminAdapter(event,ownMerch)
   assert.equal(afterClose.correctionSummary.total,beforeClose.correctionSummary.total-1)
   assert.deepEqual(afterClose.report,beforeClose.report)
+  const eventAfterClose=await adminAdapter()
+  assert.match(eventAfterClose.correctionCaseSetSha256,/^[a-f0-9]{64}$/)
+  assert.notEqual(eventAfterClose.correctionCaseSetSha256,eventBeforeClose.correctionCaseSetSha256)
   if(process.env.UPT_DISPOSABLE_MIXED_REGISTER_XLSX==='1'){
    const {checkPagedRegisterXlsx}=await import('../tests/qa-mixed-register-xlsx.mjs')
-   await checkPagedRegisterXlsx({db,event,manager,expected:[
+   await checkPagedRegisterXlsx({db,event,manager,superseded:tail.cases[1],expected:[
     ...afterClose.recentCorrections.map(row=>row.receiptId),
     ...older.cases.map(row=>row.receiptId),uuid(202),
    ]})
