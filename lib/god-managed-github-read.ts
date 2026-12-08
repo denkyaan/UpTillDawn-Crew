@@ -21,6 +21,23 @@ export function managedGodGitHubStatus(env:ManagedGodGitHubBindings,database:str
  catch{return 'invalid'}
 }
 
+/** An optional personal-token lookup cannot hide server configuration.
+ * Unknown is separate from absent and never exposes a token or DB error. */
+export async function godGitHubConnectionStatus(
+ readPersonal:()=>PromiseLike<{data:unknown;error:unknown}>,env:ManagedGodGitHubBindings,database:string|undefined,
+){
+ const managedReadStatus=managedGodGitHubStatus(env,database)
+ let timer:ReturnType<typeof setTimeout>|undefined
+ try{
+  const credentialStored=await Promise.race([
+   new Promise<null>(resolve=>{timer=setTimeout(()=>resolve(null),4000)}),
+   Promise.resolve().then(readPersonal).then(({data,error})=>
+    error?null:typeof data==='string'?Boolean(data):data===null?false:null,()=>null),
+  ])
+  return {credentialStored,managedReadStatus}
+ }finally{if(timer!==undefined)clearTimeout(timer)}
+}
+
 async function managedToken(env:ManagedGodGitHubBindings,database:string|undefined){
  if(!managedGodGitHubSetup(env))return undefined
  const stage=env.MAKER_GITHUB_ENVIRONMENT

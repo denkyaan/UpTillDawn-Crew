@@ -35,7 +35,7 @@ test('Next Maker source and SQL metadata use local read-only access without exte
    assert.equal(body.p_check,'connection')
    return {data:{ok:true,mode:'managed-diagnostics',readOnly:true,neverReturn:'secret'},error:null}
   }
-  return {data:name==='upt_god_session_valid',error:null}
+  return {data:name==='upt_god_session_valid'?true:null,error:null}
  }
  globalThis.fetch=async (url,options)=>{
   requests.push([url,options.method])
@@ -56,6 +56,15 @@ test('Next Maker source and SQL metadata use local read-only access without exte
   assert.equal((await GET(request('?action=file&path=bad&ref=bad'))).status,400)
   const status=await GET(request('?action=connection-status'))
   assert.deepEqual(await status.json(),{credentialStored:false,managedReadStatus:'configured'})
+  const lookup=globalThis.__makerRpc
+  try{
+   globalThis.__makerRpc=async (name,args)=>name==='upt_god_repository_secret'?
+    {data:null,error:{message:'private db detail'}}:lookup(name,args)
+   const personalOutage=await GET(request('?action=connection-status'))
+   assert.equal(personalOutage.status,200)
+   assert.deepEqual(await personalOutage.json(),{credentialStored:null,managedReadStatus:'configured'})
+  }finally{globalThis.__makerRpc=lookup}
+
   const bindings=globalThis.__makerBindings
   globalThis.__makerBindings={MAKER_GITHUB_APP_ID:'12',MAKER_GITHUB_ENVIRONMENT:'production'}
   assert.deepEqual(await (await GET(request('?action=connection-status'))).json(),{credentialStored:false,managedReadStatus:'invalid'})

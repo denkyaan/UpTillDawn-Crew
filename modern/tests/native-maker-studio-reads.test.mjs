@@ -215,8 +215,8 @@ test("local GitHub connection status remains available on provider outage and ne
   const absent=await call(fixture(),path)
   assert.deepEqual(await absent.json(),{credentialStored:false,managedReadStatus:'not-configured'})
   const dbFailure=await call(fixture({repoError:{message:"private db detail"}}),path)
-  assert.equal(dbFailure.status,503)
-  assert.doesNotMatch(await dbFailure.text(),/private db detail/)
+  assert.equal(dbFailure.status,200)
+  assert.deepEqual(await dbFailure.json(),{credentialStored:null,managedReadStatus:'not-configured'})
   assert.equal((await call(fixture({session:false}),path)).status,401)
   assert.equal((await call(fixture(),path,"")).status,401)
   assert.equal(providerCalls,1)
@@ -290,6 +290,9 @@ test("signed Maker reads share one scoped installation; unsupported actions do n
   assert.equal((await call(f,path+"?action=unknown",cookie,env)).status,400)
   const status=await call(f,path+"?action=connection-status",cookie,env)
   assert.deepEqual(await status.json(),{credentialStored:false,managedReadStatus:'configured'})
+  const personalOutage=await call(fixture({repoError:{message:"private db detail"}}),path+"?action=connection-status",cookie,env)
+  assert.equal(personalOutage.status,200)
+  assert.deepEqual(await personalOutage.json(),{credentialStored:null,managedReadStatus:'configured'})
   const partial={...env,MAKER_GITHUB_PRIVATE_KEY:undefined}
   assert.deepEqual(await (await call(f,path+"?action=connection-status",cookie,partial)).json(),{credentialStored:false,managedReadStatus:'invalid'})
   const wrongEnvironment={...env,MAKER_GITHUB_ENVIRONMENT:'production'}

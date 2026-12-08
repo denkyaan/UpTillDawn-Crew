@@ -29,7 +29,7 @@ const server=createServer(async(req,res)=>{
  if(url.pathname.startsWith('/api/')){
   const json=(value,code=200)=>{res.statusCode=code;res.setHeader('content-type','application/json');return res.end(JSON.stringify(value))}
   if(url.pathname==='/api/god/source'){
-   if(url.searchParams.get('action')==='connection-status'){statusReads++;return json({credentialStored:stored,managedReadStatus:managedMode==='off'?'not-configured':managedMode==='invalid'?'invalid':'configured'})}
+   if(url.searchParams.get('action')==='connection-status'){statusReads++;return json({credentialStored:managedMode.startsWith('storage:')?null:stored,managedReadStatus:managedMode==='off'?'not-configured':managedMode==='invalid'?'invalid':'configured'})}
    if(url.searchParams.get('purpose')==='proposal'){
     proposalCalls.push('read:'+String(url.searchParams.get('action')||'tree'))
     if(url.searchParams.get('action')==='file'){
@@ -41,12 +41,12 @@ const server=createServer(async(req,res)=>{
     return json({head:'a'.repeat(40),files:[{path:'app/layout.tsx',size:28}],connected:false,credentialStored:false,managedReadConnected:true})
    }
    sourceReads++
-   if(managedMode==='on'||managedMode.startsWith('write:')){
-    const write=managedMode==='on'?'none':managedMode.slice(6)
+   if(managedMode==='on'||managedMode==='storage:on'||managedMode.startsWith('write:')){
+    const write=managedMode==='on'?'none':managedMode==='storage:on'?'unavailable':managedMode.slice(6)
     return json({head:'a'.repeat(40),files:[],connected:write==='verified',
      credentialStored:write==='verified'||write==='denied',managedReadConnected:true,personalWriteStatus:write})
    }
-   if(managedMode==='unavailable'||managedMode==='invalid')return json({error:'GitHub tijdelijk niet beschikbaar.'},503)
+   if(managedMode==='unavailable'||managedMode==='storage:down'||managedMode==='invalid')return json({error:'GitHub tijdelijk niet beschikbaar.'},503)
    return json({error:'GitHub API-limiet bereikt.',code:'github_rate_limited',retryAfter:60},429)
   }
   if(url.pathname==='/api/god/text-execution'){
@@ -93,7 +93,7 @@ try{
   page.setDefaultTimeout(5000)
   page.on('pageerror',error=>console.error('fixture page error:',error.message))
   const tap=target=>mobile?target.tap():target.click()
-  for(const [initial,mode] of [[true,"off"],[false,"off"],[false,"on"],[false,"unavailable"],[false,"invalid"]]){
+  for(const [initial,mode] of [[true,"off"],[false,"off"],[false,"on"],[false,"unavailable"],[false,"storage:on"],[false,"storage:down"],[false,"invalid"]]){
    stored=initial;managedMode=mode
    const before=[statusReads,sourceReads,disconnects]
    await page.goto('http://127.0.0.1:'+server.address().port+'/?locale='+locale)
@@ -111,16 +111,22 @@ try{
    }else if(mode==="invalid"){
     await page.getByText(invalid,{exact:false}).waitFor()
    }else{
-    await page.getByText(managedWords[locale][mode==="on"?0:1],{exact:false}).waitFor()
+    await page.getByText(managedWords[locale][mode==="on"||mode==="storage:on"?0:1],{exact:false}).waitFor()
    }
-   if(mode==="unavailable"||mode==="invalid")await page.getByText(unavailable,{exact:true}).waitFor()
+   if(mode==="unavailable"||mode==="storage:down"||mode==="invalid")await page.getByText(unavailable,{exact:true}).waitFor()
    if(mode==="invalid"){
     managedMode='on'
     await tap(page.getByRole('button',{name:again,exact:true}))
     await page.getByText(managedWords[locale][0],{exact:false}).waitFor()
     assert.equal(await page.getByText(unavailable,{exact:true}).count(),0)
    }
-   if(initial){await tap(unlink);await page.waitForFunction(()=>[...document.querySelectorAll('button')].find(x=>x.textContent==='Ontkoppelen')?.disabled)}
+   await page.getByRole('heading',{name:'GitHub',exact:true}).waitFor()
+   if(mode.startsWith('storage:')){
+    const unknown={nl:'Persoonlijke GitHub-koppeling · status niet bevestigd',en:'Personal GitHub connection · status unconfirmed',
+     fr:'Connexion GitHub personnelle · statut non confirmé',de:'Persönliche GitHub-Verbindung · Status nicht bestätigt'}[locale]
+    await page.getByText(unknown,{exact:true}).waitFor()
+   }
+   if(initial){await tap(unlink);await page.waitForFunction(()=>[...document.querySelectorAll('button')].find(x=>['Ontkoppelen','Disconnect','Déconnecter','Trennen'].includes(x.textContent))?.disabled)}
    else assert.equal(await unlink.isDisabled(),true)
    assert.deepEqual([statusReads,sourceReads,disconnects],[before[0]+1+Number(mode==='invalid'),before[1]+1+Number(mode==='invalid'),before[2]+Number(initial)],'no repeated provider load')
   }
