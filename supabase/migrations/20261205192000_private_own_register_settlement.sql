@@ -273,11 +273,23 @@ returns jsonb language plpgsql volatile security definer set search_path=pg_cata
 as $register$
 declare actor uuid; row_receipt upt_private.own_register_receipts%rowtype;
  row_marker upt_private.own_register_request_outcomes%rowtype;
+ active_session uuid; active_started timestamptz;
 begin
  if p_tender_clear is not true or p_request is null then
   raise exception 'own_register_reconciliation_required' using errcode='22023';
  end if;
- actor:=upt_private.own_register_lock_operator(p_station,p_event,p_workplace,p_session);
+ -- Derive the new shift from the signed employee, not from the browser.
+ -- The common event lock serializes this decision with every settlement.
+ select w.id,w.started_at into active_session,active_started from public.work_sessions w
+ where w.user_id=auth.uid() and w.event_id=p_event and w.ended_at is null and w.status='active';
+ actor:=upt_private.own_register_lock_operator(p_station,p_event,p_workplace,active_session);
+ if p_session is distinct from active_session then
+  perform 1 from public.work_sessions old
+  where old.id=p_session and old.user_id=actor and old.event_id=p_event and old.status='completed'
+   and old.ended_at between old.started_at and active_started
+   and upt_private.current_session_workplace(old.id)=p_workplace for share;
+  if not found then raise exception 'own_register_scope_unavailable' using errcode='42501';end if;
+ end if;
  select * into row_receipt from upt_private.own_register_receipts r
  where r.event_id=p_event and r.station=p_station and r.request_id=p_request;
  if found then

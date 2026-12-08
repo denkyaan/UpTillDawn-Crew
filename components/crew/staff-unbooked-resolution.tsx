@@ -16,8 +16,15 @@ const previousCopy={
  de:'Diese Buchung stammt aus deiner vorherigen Schicht. Du kannst nur den Beleg erneut prüfen. Bleibt er unbestätigt, melde es deiner Schichtleitung.',
 } as const
 
-export function StaffUnbookedResolution({locale,closed,previousShift,busy,close,next}:{
- locale:keyof typeof copy;closed:boolean;previousShift:boolean;busy:boolean;close?:((tenderClear:boolean)=>void);next:()=>void
+const newShiftCopy={
+ nl:'Deze afrekening hoort bij je vorige shift. De kassa controleert of ze nog afgesloten kan worden. Als dit niet lukt, meld het aan je verantwoordelijke.',
+ en:'This checkout is from your previous shift. The register checks whether it can still be closed. If it cannot, tell your supervisor.',
+ fr:'Cet encaissement date de votre service précédent. La caisse vérifie s’il peut encore être clôturé. Sinon, avertissez votre responsable.',
+ de:'Diese Buchung stammt aus deiner vorherigen Schicht. Die Kasse prüft, ob sie noch geschlossen werden kann. Falls nicht, melde es deiner Schichtleitung.',
+} as const
+
+export function StaffUnbookedResolution({locale,closed,previousShift,previousShiftCloseable,busy,close,next}:{
+ locale:keyof typeof copy;closed:boolean;previousShift:boolean;previousShiftCloseable:boolean;busy:boolean;close?:((tenderClear:boolean)=>void);next:()=>void
 }){
  const [clear,setClear]=useState(false)
  const [title,help,attest,confirm,done,nextLabel]=copy[locale]
@@ -29,6 +36,7 @@ export function StaffUnbookedResolution({locale,closed,previousShift,busy,close,
  if(!close)return null
  return <details>
   <summary>{title}</summary>
+  {previousShiftCloseable&&<p data-staff-previous-shift>{newShiftCopy[locale]}</p>}
   <p>{help}</p>
   <label><input type="checkbox" checked={clear} disabled={busy} onChange={event=>setClear(event.currentTarget.checked)}/> {attest}</label>
   <button type="button" disabled={!clear||busy} onClick={()=>{setClear(false);close(clear)}}>{confirm}</button>

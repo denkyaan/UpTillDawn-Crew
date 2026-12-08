@@ -167,8 +167,8 @@ export async function exerciseStaffRegisterBrowser({actorId,scope,privateBackend
    }
    return result
   },
-  ...(closeUnbooked?{async closeUnbooked(ref,tenderClear){
-   assert.ok(exactScope(ref))
+  ...(closeUnbooked||process.env.UPT_DISPOSABLE_STAFF_RESTART==='1'?{async closeUnbooked(ref,tenderClear){
+   assert.ok(sameDesk(ref))
    assert.equal(tenderClear,true)
    calls.push('close')
    const result=await privateBackend.closeUnbooked(ref,tenderClear)
@@ -734,10 +734,11 @@ export async function exerciseStaffRegisterBrowser({actorId,scope,privateBackend
       await activate(button(ordinaryName))
       await alert().waitFor()
       assert.equal(await button(checkout).count(),0)
-      const closeLabel=closingLabels[locale][0]
-      assert.equal(await register().getByText(closeLabel,{exact:true}).count(),0,'a new shift must not offer to close the old shift payment')
+      const [closeLabel,finalize]=closingLabels[locale]
+      await activate(register().getByText(closeLabel,{exact:true}))
       const previousShift=page.locator('[data-staff-previous-shift]')
       await previousShift.waitFor()
+      assert.equal(await button(finalize).isDisabled(),true,'no closure without explicit physical tender confirmation')
       assert.match(await previousShift.textContent(),{nl:/vorige shift/,en:/previous shift/,fr:/service précédent/,de:/vorherigen Schicht/}[locale])
       await activate(button(retry))
       await register().getByText(recorded,{exact:true}).waitFor()
@@ -747,7 +748,27 @@ export async function exerciseStaffRegisterBrowser({actorId,scope,privateBackend
       await tile().waitFor()
       assert.deepEqual(calls,['discover','discover','receipt','receipt','receipt','catalogue'])
       assert.deepEqual(await inspect(),after,'opening a new shift and finding the old receipt cannot book anything')
-      console.log('Same desk, new signed PostgreSQL shift: old receipt reads only; new shift stays empty',station,locale,mobile?'mobile':'desktop')
+      const lost=JSON.parse(raw)
+      lost.reference.requestId=await page.evaluate(()=>crypto.randomUUID())
+      lost.receiptId=null
+      await page.evaluate(({key,lost})=>localStorage.setItem(key,JSON.stringify(lost)),{key,lost})
+      calls=[]
+      await open(pageUrl)
+      await activate(button(ordinaryName))
+      await alert().waitFor()
+      await activate(register().getByText(closeLabel,{exact:true}))
+      assert.equal(await button(finalize).isDisabled(),true)
+      await activate(register().getByRole('checkbox'))
+      await Promise.all([page.waitForResponse(r=>new URL(r.url()).pathname===apiPrefix+'/close-unbooked'),activate(button(finalize))])
+      await button(retry).and(page.locator('button:not([disabled])')).waitFor()
+      assert.equal(await page.locator('[data-staff-attempt="closed"]').count(),0,'lost closure reply does not clear the pending checkout')
+      await activate(button(retry))
+      await page.locator('[data-staff-attempt="closed"]').waitFor()
+      await activate(button(next))
+      await tile().waitFor()
+      assert.deepEqual(calls,['discover','discover','receipt','close','receipt','receipt','catalogue'])
+      assert.deepEqual(await inspect(),after,'old shift closure does not alter sales, cash, vouchers or stock')
+      console.log('Same desk, new signed PostgreSQL shift: exact receipt or manual closure after lost reply; no rebooking',station,locale,mobile?'mobile':'desktop')
      }finally{
       await page.evaluate(({key,raw})=>localStorage.setItem(key,raw),{key,raw})
       visibleScope=await restartShift(false)

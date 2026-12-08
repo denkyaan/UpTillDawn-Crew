@@ -523,6 +523,11 @@ WITH release_migrations(version,name) AS (
         ((SELECT object_oid FROM private_functions WHERE signature='close_own_register_unbooked_request(text,uuid,uuid,uuid,uuid,boolean)'),'v'::"char"),
         ((SELECT object_oid FROM private_functions WHERE signature='own_register_unbooked_for_operator(text,uuid,uuid,uuid,uuid)'),'s'::"char")
       ) required(oid,volatility) LEFT JOIN pg_proc p ON p.oid=required.oid),false)
+    AND coalesce((
+      SELECT position('upt_private.own_register_lock_operator(p_station,p_event,p_workplace,active_session)' in p.prosrc)>0
+        AND position('old.ended_at between old.started_at and active_started' in p.prosrc)>0
+        AND position('upt_private.current_session_workplace(old.id)=p_workplace' in p.prosrc)>0
+      FROM pg_proc p WHERE p.oid=(SELECT object_oid FROM private_functions WHERE signature='close_own_register_unbooked_request(text,uuid,uuid,uuid,uuid,boolean)')),false)
     AND to_regprocedure('public.upt_close_own_register_unbooked_request(text,uuid,uuid,uuid,uuid,boolean)') IS NULL
   UNION ALL
   SELECT 'own_register_report_remains_private', true,

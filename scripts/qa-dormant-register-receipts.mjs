@@ -601,6 +601,38 @@ try{
   assert.equal(scope?.workSessionId,started?replacement:session)
   return scope
  }
+ // The original signed work session has ended. Only the same operator,
+ // back at the exact same station on a new shift, can explicitly resolve it.
+ await db.exec('begin')
+ try{
+  const freshSession=uuid(171), missing=uuid(172)
+  const ref={...scopeFor('tokens',ownTokens),requestId:missing}
+  const closePrior=(request=missing,oldSession=session)=>closeUnbooked('tokens',ownTokens,request,true,oldSession)
+  await q("update public.work_sessions set ended_at=now(),status='completed' where id=$1",[session])
+  const denied=async action=>{
+   await db.exec('savepoint prior_desk')
+   try{await verify(action(),{code:'42501'})}
+   finally{await db.exec('rollback to savepoint prior_desk');await db.exec('release savepoint prior_desk')}
+  }
+  await denied(()=>closePrior())
+  await q(`insert into public.work_sessions(id,user_id,event_id,shift_id,status,started_at,ended_at)
+    select $2,user_id,event_id,shift_id,'active',now(),null from public.work_sessions where id=$1`,[session,freshSession])
+  await db.exec('savepoint other_previous_desk')
+  await q('select public.upt_confirm_workplace_transition($1,$2)',[freshSession,ownBar])
+  await denied(()=>closePrior())
+  await db.exec('rollback to savepoint other_previous_desk')
+  await db.exec('release savepoint other_previous_desk')
+  await denied(()=>closePrior(missing,uuid(174)))
+  const before=await single('select paper_issued value from upt_private.paper_register_events where event_id=$1',[event])
+  assert.deepEqual(await lookup('tokens',ownTokens,session,missing),null)
+  assert.deepEqual(await closePrior(),{...ref,status:'closed-unbooked'})
+  assert.deepEqual(await unbooked('tokens',ownTokens,missing),await closePrior())
+  assert.deepEqual(await closePrior(refId),{status:'recorded',receipt:issued})
+  await denied(()=>book('tokens',ownTokens,missing,1000,token,1))
+  assert.equal(await lookup('tokens',ownTokens,session,missing),null)
+  assert.equal(await single('select paper_issued value from upt_private.paper_register_events where event_id=$1',[event]),before)
+ }finally{await db.exec('rollback')}
+ console.log('Previous shift: signed same-desk closure, exact prior receipt retention, ended and cross-desk denial, no rebooking.')
  const browserTransfer=(from,to)=>async moved=>{
   if(process.env.UPT_DISPOSABLE_STAFF_SIGNED_UI!=='1')throw Error('Desk transfer requires the signed disposable UI')
   await q('select public.upt_confirm_workplace_transition($1,$2)',[session,moved?to:from])

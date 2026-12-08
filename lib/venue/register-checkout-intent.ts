@@ -23,11 +23,12 @@ export type RegisterReceipt=CheckoutReference&{receiptId:string;barSummary?:{
 export type RegisterCheckoutResult=
  |{status:'confirmed';receipt:RegisterReceipt}
  |{status:'closed-unbooked';reference:CheckoutReference}
- |{status:'empty'|'busy'|'unavailable'|'unverified'|'pending'|'bad_input'|'previous-session'}
+ |{status:'empty'|'busy'|'unavailable'|'unverified'|'pending'|'bad_input'|'previous-session'|'previous-session-closeable'}
 type Reply={status:'found';receipt:unknown}|{status:'closed-unbooked';closure:unknown}|{status:'absent'|'unavailable'}
 export type RegisterCheckoutTransport={
  checkout:(intent:CheckoutIntent,signal:AbortSignal)=>Promise<Reply>;
  receipt:(ref:CheckoutReference,signal:AbortSignal)=>Promise<Reply>;
+ closePreviousUnbooked?:true;
  closeUnbooked?:(ref:CheckoutReference,tenderClear:true,signal:AbortSignal)=>Promise<Reply>;
 }
 type RegisterStorage=Pick<Storage,'getItem'|'setItem'|'removeItem'>
@@ -293,10 +294,10 @@ export function createRegisterCheckoutHandoff({actorId,scope,storage,locks,trans
     const pending=pinned()
     if(!pending)return passive('empty')
     const result=confirm(await bounded(signal=>transport.receipt(pending.reference,signal)),pending)
-    // An unsettled previous shift is read-only. Do not offer the current
-    // shift's close operation, and never treat an absent receipt as settled.
+    // A previous attempt remains pinned. Only the signed transport supports
+    // asking the server for an authoritative, explicit closure in a new shift.
     return result.status==='unverified'&&pending.reference.workSessionId!==context.workSessionId
-     ?passive('previous-session'):result
+     ?passive(!pending.receiptId&&transport.closePreviousUnbooked&&transport.closeUnbooked?'previous-session-closeable':'previous-session'):result
    })
   },
   closeUnbooked(tenderClear:boolean):Promise<RegisterCheckoutResult>{
@@ -305,7 +306,7 @@ export function createRegisterCheckoutHandoff({actorId,scope,storage,locks,trans
     if(tenderClear!==true||!close)return passive('bad_input')
     const pending=pinned()
     if(!pending)return passive('empty')
-    if(pending.receiptId||pending.reference.workSessionId!==context.workSessionId)return passive('pending')
+    if(pending.receiptId||(pending.reference.workSessionId!==context.workSessionId&&!transport.closePreviousUnbooked))return passive('pending')
     // Closing must be an explicit, serialized server decision. No retries
     // and no removal based on an absent receipt or an uncertain response.
     return confirm(await bounded(signal=>close(pending.reference,true,signal)),pending)

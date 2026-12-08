@@ -53,6 +53,7 @@ const discover=(signal:AbortSignal)=>request('active-register',signal)
 const shiftSummary=(scope:CheckoutScope,signal:AbortSignal)=>request('shift-summary?'+new URLSearchParams(scope),signal)
 const catalogue=(scope:CheckoutScope,signal:AbortSignal)=>request('catalogue?'+new URLSearchParams(scope),signal)
 const transport:RegisterCheckoutTransport={
+ closePreviousUnbooked:true,
  checkout:(intent,signal)=>request('checkout',signal,intent),
  receipt:(ref,signal)=>request('receipt?'+new URLSearchParams(ref),signal),
  closeUnbooked:(ref,tenderClear,signal)=>request('close-unbooked',signal,{ref,tenderClear}),

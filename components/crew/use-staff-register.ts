@@ -7,7 +7,7 @@ import {createRegisterCheckoutHandoff,type CheckoutScope,type RegisterCheckoutTr
 export type StaffRegisterProps<S extends CheckoutScope['station']>={actorId:string;scope:CheckoutScope&{station:S};
  loadCatalogue:(scope:CheckoutScope&{station:S},signal:AbortSignal)=>Promise<unknown>;transport:RegisterCheckoutTransport}
 type Catalogue<S extends CheckoutScope['station']>=Extract<OperatorCatalogue,{station:S}>
-type State<S extends CheckoutScope['station']>={kind:'checking'|'unavailable'|'uncertain'|'previous-session'}|{kind:'closed-unbooked';workSessionId:string}|
+type State<S extends CheckoutScope['station']>={kind:'checking'|'unavailable'|'uncertain'|'previous-session'|'previous-session-closeable'}|{kind:'closed-unbooked';workSessionId:string}|
  {kind:'ready';catalogue:Catalogue<S>}|{kind:'confirmed';receipt:RegisterReceipt}
 
 /** The host must mount with an immutable signed actor and scope. No server API is exposed here. */
@@ -45,7 +45,7 @@ export function useStaffRegister<S extends CheckoutScope['station']>({actorId,sc
   if(result.status==='empty')await load(signal)
   else if(result.status==='closed-unbooked')setState({kind:'closed-unbooked',workSessionId:result.reference.workSessionId})
   else if(result.status==='confirmed'&&validReceipt(result.receipt))setState({kind:'confirmed',receipt:result.receipt})
-  else setState({kind:result.status==='previous-session'?'previous-session':result.status==='unavailable'?'unavailable':'uncertain'})
+  else setState({kind:result.status==='previous-session'||result.status==='previous-session-closeable'||result.status==='unavailable'?result.status:'uncertain'})
  }
 
  useEffect(()=>{
@@ -96,13 +96,13 @@ export function useStaffRegister<S extends CheckoutScope['station']>({actorId,sc
  }
 
  function closeUnbooked(tenderClear:boolean){
-  if(state.kind!=='uncertain'||!transport.closeUnbooked||tenderClear!==true)return
+  if((state.kind!=='uncertain'&&state.kind!=='previous-session-closeable')||!transport.closeUnbooked||tenderClear!==true)return
   return run(async signal=>{
    const result=await handoff.current?.closeUnbooked(tenderClear)
    if(signal.aborted)return
    if(result?.status==='confirmed'&&validReceipt(result.receipt))setState({kind:'confirmed',receipt:result.receipt})
    else if(result?.status==='closed-unbooked')setState({kind:'closed-unbooked',workSessionId:result.reference.workSessionId})
-   else setState({kind:'uncertain'})
+   else setState({kind:state.kind})
   })
  }
  function next(){

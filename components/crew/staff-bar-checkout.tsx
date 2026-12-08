@@ -34,10 +34,10 @@ function BarSession(props:Props){
  return <section aria-label={title} aria-busy={busy} className="space-y-3">
   <h2 className="text-xl font-black">{title}</h2>
   {state.kind==='checking'&&<p role="status">{checking}</p>}
-  {(state.kind==='unavailable'||state.kind==='uncertain'||state.kind==='previous-session')&&<><p role="alert">{state.kind==='unavailable'?unavailable:uncertain}</p>
+  {(state.kind==='unavailable'||state.kind==='uncertain'||state.kind==='previous-session'||state.kind==='previous-session-closeable')&&<><p role="alert">{state.kind==='unavailable'?unavailable:uncertain}</p>
    <button type="button" disabled={busy} onClick={()=>void checkReceipt()}>{retry}</button></>}
-  {(state.kind==='uncertain'||state.kind==='closed-unbooked'||state.kind==='previous-session')&&<StaffUnbookedResolution locale={locale}
-   closed={state.kind==='closed-unbooked'} previousShift={state.kind==='previous-session'} busy={busy} close={closeUnbooked} next={()=>void nextOrder()}/>}
+  {(state.kind==='uncertain'||state.kind==='closed-unbooked'||state.kind==='previous-session'||state.kind==='previous-session-closeable')&&<StaffUnbookedResolution locale={locale}
+   closed={state.kind==='closed-unbooked'} previousShift={state.kind==='previous-session'} previousShiftCloseable={state.kind==='previous-session-closeable'} busy={busy} close={closeUnbooked} next={()=>void nextOrder()}/>}
   {state.kind==='ready'&&<PaperBarRegister locale={locale} voucherPolicy={state.catalogue.tariff}
    products={state.catalogue.tiles.map(tile=>({id:tile.id,name:tile.name,color:tile.color??undefined,menu:tile.menu,vouchers:tile.price,available:tile.available,imageSrc:tile.hasPhoto?staffRegisterPhotoUrl(props.scope,tile.id):undefined}))}
    checkVouchers={(lines,policy)=>verifyCatalogue(latest=>Boolean(policy&&

@@ -18,7 +18,7 @@
     "20261205131000_distinguish_new_promotion_task_assignments.sql": "68deb099fe7cd49a4be10d0fc0ca4cf422f2afa278e4ead9f4504661c1f969b1",
     "20261205140000_owner_bound_god_sql_diagnostics.sql": "362c1ac0f7d74cb8bc097ff721e87f4f9355291a5467fcd6a45c5b2e970fb241",
     "20261205185000_dormant_own_register_receipts.sql": "0f5c26fff312601a95d7b1164716fbc616e545db76c23e0ed678ff1bda058886",
-    "20261205192000_private_own_register_settlement.sql": "199d57dc4d9a1e18d7513345f578b9027c15d1190f1ed2a60a1dc3c98b1c3a15",
+    "20261205192000_private_own_register_settlement.sql": "19d278f116401be7eb9407f8828d8013003ac7d608546f6ed1a1a51d99b97437",
     "20261205195500_private_own_register_report.sql": "a013d2ea6c3b0a9922105f65ad003df2f0c509376be513340e24c8fb0f895679",
     "20261205232000_admin_own_register_report_read.sql": "9aa1404728fccd1dcb2718ba476ef12c51dd3d9bb03a07f07b55788f9b9e9d21",
     "20261206000600_private_own_register_correction_evidence.sql": "018c56ef0d2996f1e44e408bb5991e01f7eedbde0d851738b9773d1859dde236",

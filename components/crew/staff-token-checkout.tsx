@@ -49,10 +49,10 @@ function TokenSession(props:Props){
  return <section aria-label={title} aria-busy={busy} className="space-y-3">
   <h2 className="text-xl font-black">{title}</h2>
   {state.kind==='checking'&&<p role="status">{checking}</p>}
-  {(state.kind==='unavailable'||state.kind==='uncertain'||state.kind==='previous-session')&&<><p role="alert">{state.kind==='unavailable'?unavailable:uncertain}</p>
+  {(state.kind==='unavailable'||state.kind==='uncertain'||state.kind==='previous-session'||state.kind==='previous-session-closeable')&&<><p role="alert">{state.kind==='unavailable'?unavailable:uncertain}</p>
    <button type="button" disabled={busy} onClick={()=>void retry()}>{recheck}</button></>}
-  {(state.kind==='uncertain'||state.kind==='closed-unbooked'||state.kind==='previous-session')&&<StaffUnbookedResolution locale={locale}
-   closed={state.kind==='closed-unbooked'} previousShift={state.kind==='previous-session'} busy={busy} close={closeUnbooked} next={()=>void next()}/>}
+  {(state.kind==='uncertain'||state.kind==='closed-unbooked'||state.kind==='previous-session'||state.kind==='previous-session-closeable')&&<StaffUnbookedResolution locale={locale}
+   closed={state.kind==='closed-unbooked'} previousShift={state.kind==='previous-session'} previousShiftCloseable={state.kind==='previous-session-closeable'} busy={busy} close={closeUnbooked} next={()=>void next()}/>}
   {tariff&&notice&&<p role="alert" data-staff-token-tender-status={notice}>{tenderStatus[locale][notice]}</p>}
   {tariff&&<TokenBasket key={tariffKey} tariff={tariff} locale={locale} busy={busy} verifyTender={verifyTender} submit={submit}/>}
   {receipt&&state.kind==='confirmed'&&<>

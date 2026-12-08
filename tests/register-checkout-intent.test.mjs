@@ -307,3 +307,31 @@ test('unconfirmed payment from a closed shift is identified for read-only recove
   assert.equal((await fresh.recover()).status,'empty')
  }
 })
+
+
+test('signed same-desk closure keeps old pending reference until the exact outcome is read',async()=>{
+ for(const station of ['tokens','bar','merch']){
+  const state=fake()
+  let response={status:'absent'}, sends=0
+  const old=handoff(state,scope(station),{checkout:async()=>response,receipt:no})
+  assert.equal((await old.submit(order[station],true)).status,'unverified')
+  const fresh=handoff(state,scope(station,id(11)),{
+   checkout:()=>assert.fail('never repeat payment'),
+   receipt:async()=>response,closePreviousUnbooked:true,
+   closeUnbooked:async(reference,clear)=>{
+    assert.deepEqual(reference,ref(station));assert.equal(clear,true);sends++
+    return {status:'unavailable'}
+   },
+  })
+  assert.equal((await fresh.recover()).status,'previous-session-closeable')
+  assert.equal((await fresh.closeUnbooked(false)).status,'bad_input')
+  assert.equal((await fresh.closeUnbooked(true)).status,'unverified')
+  assert.equal(await fresh.dismissClosedUnbooked(),false)
+  assert.equal(sends,1)
+  assert.equal(state.map.size,1)
+  response={status:'closed-unbooked',closure:{...ref(station),status:'closed-unbooked'}}
+  assert.equal((await fresh.recover()).status,'closed-unbooked')
+  assert.equal(await fresh.dismissClosedUnbooked(),true)
+  assert.equal(state.map.size,0)
+ }
+})
