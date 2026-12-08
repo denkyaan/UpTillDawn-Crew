@@ -1,6 +1,7 @@
 'use client'
 
-import {useEffect,useMemo,useRef,useState} from 'react'
+import {useEffect,useId,useMemo,useRef,useState} from 'react'
+import {StaffRegisterTenderGuard} from './staff-register-tender-guard'
 import {StaffWorkplaceRegister} from './staff-workplace-register'
 import {StaffEarlierRegisterReceipts} from './staff-earlier-register-receipts'
 import {readCurrentOperatorRegister} from '../../lib/venue/current-operator-register'
@@ -19,6 +20,12 @@ const rehearsalNotice={
  en:'Main test register. Use test orders only. Do not collect real money.',
  fr:'Caisse de test sur Main. Utilisez uniquement des commandes fictives. N’encaissez pas d’argent réel.',
  de:'Testkasse auf Main. Verwende nur Testbestellungen. Nimm kein echtes Geld an.',
+} as const
+const tenderPending={
+ nl:'Rond de afrekening af of geef het ontvangen geld of de bonnetjes eerst terug. De kassastap blijft open.',
+ en:'Finish checkout or return the cash or vouchers first. The checkout stays open.',
+ fr:'Terminez l’encaissement ou rendez d’abord les espèces ou les bons. La caisse reste ouverte.',
+ de:'Schließe den Verkauf ab oder gib zuerst das Bargeld oder die Bons zurück. Die Kasse bleibt geöffnet.',
 } as const
 const discoveryCopy={
  nl:['De proefkassa kon niet worden gecontroleerd. Je bestelling blijft ongewijzigd.','Proefkassa opnieuw controleren'],
@@ -75,6 +82,14 @@ function Entry({actorId,cards,locale}:Props){
  const [endedReceipts,setEndedReceipts]=useState(false)
  const receiptScope=useMemo(()=>({active:scope,eventIds:scope?[scope.eventId]:cards.map(card=>card.eventId)}),[scope,cards])
  const [opened,updateOpened]=useState(false)
+ const tenderHelp=useId()
+ const [tenderGuard,setTenderGuard]=useState(false)
+ useEffect(()=>{
+  if(!tenderGuard)return
+  const confirmLeave=(event:BeforeUnloadEvent)=>{event.preventDefault();event.returnValue=true}
+  window.addEventListener('beforeunload',confirmLeave)
+  return ()=>window.removeEventListener('beforeunload',confirmLeave)
+ },[tenderGuard])
  const openedRef=useRef(false)
  const setOpened=(next:boolean)=>{openedRef.current=next;updateOpened(next)}
  const [discoveryUnavailable,setDiscoveryUnavailable]=useState(false)
@@ -177,9 +192,13 @@ function Entry({actorId,cards,locale}:Props){
   {scope&&<section aria-label={names[locale][scope.station]} data-staff-app-register={scope.station}
   className="space-y-3 rounded-xl border p-4">
   <p data-staff-rehearsal-notice className="text-sm font-semibold">{rehearsalNotice[locale]}</p>
-  <button type="button" aria-expanded={opened} onClick={()=>setOpened(!openedRef.current)}
-   className="rounded-md border px-3 py-2 font-semibold">{names[locale][scope.station]}</button>
-  {opened&&<StaffWorkplaceRegister actorId={actorId} eventId={scope.eventId} workplaceId={scope.workplaceId}
-   locale={locale} discover={verifyOpening} recheckHost={recheckHost} loadCatalogue={catalogue} loadShift={shiftSummary} transport={transport}/>}
+  <button type="button" aria-expanded={opened} aria-disabled={tenderGuard||undefined}
+   aria-describedby={tenderGuard?tenderHelp:undefined} onClick={()=>{if(!tenderGuard)setOpened(!openedRef.current)}}
+   className="rounded-md border px-3 py-2 font-semibold aria-disabled:cursor-not-allowed">{names[locale][scope.station]}</button>
+  {tenderGuard&&<p id={tenderHelp} role="status" data-staff-tender-pending>{tenderPending[locale]}</p>}
+  {opened&&<StaffRegisterTenderGuard.Provider value={setTenderGuard}>
+   <StaffWorkplaceRegister actorId={actorId} eventId={scope.eventId} workplaceId={scope.workplaceId}
+    locale={locale} discover={verifyOpening} recheckHost={recheckHost} loadCatalogue={catalogue} loadShift={shiftSummary} transport={transport}/>
+  </StaffRegisterTenderGuard.Provider>}
  </section>}</div>
 }

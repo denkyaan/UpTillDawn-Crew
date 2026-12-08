@@ -1,5 +1,6 @@
 'use client'
 
+import {useStaffRegisterTenderGuard} from './staff-register-tender-guard'
 import {useEffect,useId,useRef,useState,type CSSProperties} from 'react'
 import type {BarEcoPolicy} from '../../lib/venue/operator-register-catalogue'
 import type {BarEcoMark} from '../../lib/venue/register-checkout-intent'
@@ -200,6 +201,7 @@ function TileRegister(props:RegisterProps){
  const cashLines=checkCash?lines.map(({productId,quantity,price})=>({productId,quantity,price})):[]
  const cashOrder=checkCash?JSON.stringify(cashLines):null
  const tender=cashOnly&&(chosenTender!=='cash'||checkCash&&verifiedCashOrder!==cashOrder)?null:chosenTender
+ useStaffRegisterTenderGuard(!completed&&(voucherLocked||Boolean(checkCash&&tender==='cash')))
  const practice=props.mode==='bar'&&props.cupPractice===true
  const signedBar=track&&!practice
  const eco= signedBar?voucherPolicy?.ecoCup:undefined

@@ -3,6 +3,7 @@
 import {useId,useState} from 'react'
 import {TokenAmountTile} from './paper-token-register'
 import {useStaffRegister,type StaffRegisterProps} from './use-staff-register'
+import {useStaffRegisterTenderGuard} from './staff-register-tender-guard'
 import {StaffUnbookedResolution} from './staff-unbooked-resolution'
 import {changeTokenBasket,tokenBasketFor} from '../../lib/venue/paper-token-register'
 import {prepareTokenCashOrder,tokenCashQuote} from '../../lib/venue/token-cash-checkout'
@@ -68,6 +69,7 @@ function TokenSession(props:Props){
 function TokenBasket({tariff,locale,busy,verifyTender,submit}:{tariff:Parameters<typeof tokenCashQuote>[0];locale:Locale;busy:boolean;verifyTender:()=>Promise<boolean>;submit:(order:RegisterOrder)=>Promise<boolean>}){
  const [basket,setBasket]=useState(()=>tokenBasketFor(tariff.amounts))
  const [confirm,setConfirm]=useState(false)
+ useStaffRegisterTenderGuard(confirm)
  const id=useId()
  const [,,,,,,,,help,quantity,minimum,total,cash,vouchers,clear,checkout,confirmLabel,back,remainder,limit,below]=copy[locale]
  const quote=tokenCashQuote(tariff,basket)

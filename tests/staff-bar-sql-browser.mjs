@@ -297,6 +297,24 @@ export async function exerciseStaffRegisterBrowser({actorId,scope,privateBackend
     const ordinaryName=tokens?{nl:'Tokens',en:'Tokens',fr:'Jetons',de:'Wertmarken'}[locale]:
      merch?'Merch':{nl:'Drank',en:'Drinks',fr:'Boissons',de:'Getränke'}[locale]
     const button=name=>register().getByRole('button',{name,exact:true})
+    async function verifyTenderCannotCollapse(){
+     if(!ordinary)return
+     const tab=button(ordinaryName)
+     // This is the actual signed application's tab, not a component stub.
+     await tab.and(register().locator('[aria-expanded="true"]')).waitFor()
+     await tab.dispatchEvent('click')
+     assert.equal(await tab.getAttribute('aria-expanded'),'true','the till must remain open until tender is resolved')
+     assert.equal(await tab.getAttribute('aria-disabled'),'true')
+     assert.equal(await register().locator('[data-staff-tender-pending]').count(),1)
+     assert.equal(await page.evaluate(()=>!window.dispatchEvent(new Event('beforeunload',{cancelable:true}))),true)
+     assert.ok(!calls.includes('checkout'),'guarding the tab must not book a sale')
+    }
+    const assertTenderTabReleased=async()=>{
+     if(!ordinary)return
+     await register().locator('[data-staff-tender-pending]').waitFor({state:'detached'})
+     assert.equal(await button(ordinaryName).getAttribute('aria-disabled'),null)
+     assert.equal(await page.evaluate(()=>window.dispatchEvent(new Event('beforeunload',{cancelable:true}))),true)
+    }
     const alert=()=>register().getByRole('alert')
     const open=location=>page.goto(location,{waitUntil:'domcontentloaded'})
     const activate=target=>mobile?target.tap():target.click()
@@ -585,7 +603,10 @@ export async function exerciseStaffRegisterBrowser({actorId,scope,privateBackend
        assert.deepEqual(await inspect(),before)
       }finally{await endShift(false)}
      }
-     await activate(button(checkout));await activate(button(back))
+     await activate(button(checkout));await button(confirm).waitFor()
+     await verifyTenderCannotCollapse()
+     await activate(button(back))
+     await assertTenderTabReleased()
      await activate(button(checkout))
      await button(confirm).waitFor()
      assert.deepEqual(calls,[...firstReads,'catalogue',...checkoutReads],'opening or cancelling confirmation only reads')
@@ -612,8 +633,10 @@ export async function exerciseStaffRegisterBrowser({actorId,scope,privateBackend
      }
      await activate(selectCash())
      await page.locator('[data-merch-rounded]').waitFor()
+     await verifyTenderCannotCollapse()
      await activate(tile())
      assert.equal(await button(checkout).isDisabled(),true,'changing the approved basket resets cash confirmation')
+     await assertTenderTabReleased()
      await tile().press('-')
      await activate(selectCash())
      await page.locator('[data-merch-rounded]').waitFor()
@@ -655,7 +678,9 @@ export async function exerciseStaffRegisterBrowser({actorId,scope,privateBackend
      await activate(button(voucherCheck[locale]));await enabledHalf().waitFor()
      await activate(button(half))
      assert.equal(await tile().isDisabled(),true,'do not silently discard counted vouchers on product edit')
+     await verifyTenderCannotCollapse()
      await activate(button(voucherReset[locale]))
+     await assertTenderTabReleased()
      assert.equal(await tile().isDisabled(),false,'the order can be edited after a deliberate return and reset')
      assert.equal(await button(half).isDisabled(),true,'return and reset requires a fresh read')
      await activate(button(voucherCheck[locale]));await enabledHalf().waitFor()
@@ -663,6 +688,7 @@ export async function exerciseStaffRegisterBrowser({actorId,scope,privateBackend
      await activate(button(checkout))
     }
     await alert().waitFor()
+    await assertTenderTabReleased()
     assert.equal(await button(checkout).count(),0,'unknown outcome has no repeat checkout')
     assert.deepEqual(calls,[...firstReads,'catalogue',...checkoutReads,'checkout'])
     if(tokens){
