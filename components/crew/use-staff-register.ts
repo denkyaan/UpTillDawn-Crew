@@ -7,7 +7,7 @@ import {createRegisterCheckoutHandoff,type CheckoutScope,type RegisterCheckoutTr
 export type StaffRegisterProps<S extends CheckoutScope['station']>={actorId:string;scope:CheckoutScope&{station:S};
  loadCatalogue:(scope:CheckoutScope&{station:S},signal:AbortSignal)=>Promise<unknown>;transport:RegisterCheckoutTransport}
 type Catalogue<S extends CheckoutScope['station']>=Extract<OperatorCatalogue,{station:S}>
-type State<S extends CheckoutScope['station']>={kind:'checking'|'unavailable'|'uncertain'|'previous-session'|'previous-session-closeable'}|{kind:'closed-unbooked';workSessionId:string}|
+type State<S extends CheckoutScope['station']>={kind:'checking'|'unavailable'|'uncertain'|'previous-session'|'previous-session-closeable'|'tender-recovery'}|{kind:'closed-unbooked';workSessionId:string}|
  {kind:'ready';catalogue:Catalogue<S>}|{kind:'confirmed';receipt:RegisterReceipt}
 
 /** The host must mount with an immutable signed actor and scope. No server API is exposed here. */
@@ -45,7 +45,7 @@ export function useStaffRegister<S extends CheckoutScope['station']>({actorId,sc
   if(result.status==='empty')await load(signal)
   else if(result.status==='closed-unbooked')setState({kind:'closed-unbooked',workSessionId:result.reference.workSessionId})
   else if(result.status==='confirmed'&&validReceipt(result.receipt))setState({kind:'confirmed',receipt:result.receipt})
-  else setState({kind:result.status==='previous-session'||result.status==='previous-session-closeable'||result.status==='unavailable'?result.status:'uncertain'})
+  else setState({kind:result.status==='previous-session'||result.status==='previous-session-closeable'||result.status==='unavailable'||result.status==='tender-recovery'?result.status:'uncertain'})
  }
 
  useEffect(()=>{
@@ -70,7 +70,7 @@ export function useStaffRegister<S extends CheckoutScope['station']>({actorId,sc
  }
 
  // Validate before asking the operator to collect tender. Never creates
- // a checkout intent and never changes pending/confirmed receipt handling.
+ // a checkout intent or stores basket data; only the local interruption guard.
  async function verifyCatalogue(matches:(latest:Catalogue<S>)=>boolean){
   if(state.kind!=='ready')return 'unavailable'
   return (await run(async signal=>{
@@ -80,7 +80,7 @@ export function useStaffRegister<S extends CheckoutScope['station']>({actorId,sc
    try{
     const latest=await readCatalogue(signal)
     if(!latest||signal.aborted)return 'unavailable'
-    if(matches(latest)){verified=true;return 'matching'}
+    if(matches(latest)){verified=operations.markTender();return verified?'matching':'unavailable'}
     setState({kind:'ready',catalogue:latest})
     return 'changed'
    }finally{if(!verified)operations.endTender()}
@@ -96,7 +96,8 @@ export function useStaffRegister<S extends CheckoutScope['station']>({actorId,sc
    if(signal.aborted)return
    if(result?.status==='confirmed'&&validReceipt(result.receipt)){confirmed=true;setState({kind:'confirmed',receipt:result.receipt})}
    else if(result?.status==='closed-unbooked')setState({kind:'closed-unbooked',workSessionId:result.reference.workSessionId})
-   else setState({kind:result?.status==='unavailable'?'unavailable':'uncertain'})
+   else if(result?.status==='bad_input'||result?.status==='unavailable')await check(signal)
+   else setState({kind:'uncertain'})
   })
   return confirmed
  }
@@ -121,6 +122,19 @@ export function useStaffRegister<S extends CheckoutScope['station']>({actorId,sc
    else setState({kind:(state.kind==='closed-unbooked'?state.workSessionId:state.receipt.workSessionId)===scope.workSessionId?'uncertain':'previous-session'})
   })
  }
- return {state,busy,retry:()=>run(check),verifyCatalogue,releaseTender:()=>handoff.current?.endTender(),submit,next,closeUnbooked:transport.closeUnbooked?closeUnbooked:undefined}
+ function releaseTender(){
+  if(handoff.current?.releaseLiveTender()===false)void run(check)
+ }
+ function resolveInterruptedTender(returned:boolean){
+  if(state.kind!=='tender-recovery')return Promise.resolve(false)
+  return run(async signal=>{
+   const resolved=await handoff.current?.resolveInterruptedTender(returned)
+   if(!resolved||signal.aborted)return false
+   setState({kind:'checking'})
+   await check(signal)
+   return true
+  })
+ }
+ return {state,busy,retry:()=>run(check),verifyCatalogue,releaseTender,resolveInterruptedTender,submit,next,closeUnbooked:transport.closeUnbooked?closeUnbooked:undefined}
 
 }

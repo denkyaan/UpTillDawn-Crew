@@ -6,6 +6,7 @@ import {TokenAmountTile} from './paper-token-register'
 import {useStaffRegister,type StaffRegisterProps} from './use-staff-register'
 import {useStaffRegisterTenderGuard} from './staff-register-tender-guard'
 import {StaffUnbookedResolution} from './staff-unbooked-resolution'
+import {StaffInterruptedTender} from './staff-interrupted-tender'
 import {changeTokenBasket,tokenBasketFor} from '../../lib/venue/paper-token-register'
 import {prepareTokenCashOrder,tokenCashQuote} from '../../lib/venue/token-cash-checkout'
 import {voucherHandout} from '../../lib/venue/voucher-handout'
@@ -34,7 +35,7 @@ export function StaffTokenCheckout(props:Props){
 
 function TokenSession(props:Props){
  const {locale}=props
- const {state,busy,retry,verifyCatalogue,releaseTender,submit,next,closeUnbooked}=useStaffRegister(props,receipt=>Boolean(receipt.tokenSummary))
+ const {state,busy,retry,verifyCatalogue,releaseTender,resolveInterruptedTender,submit,next,closeUnbooked}=useStaffRegister(props,receipt=>Boolean(receipt.tokenSummary))
  const [title,checking,unavailable,uncertain,recheck,recorded,receiptLabel,nextLabel,,,,total,cash,vouchers]=copy[locale]
  const receipt=state.kind==='confirmed'?state.receipt.tokenSummary:null
  const [notice,setNotice]=useState<keyof typeof tenderStatus[Locale]|null>(null)
@@ -50,6 +51,7 @@ function TokenSession(props:Props){
  return <section aria-label={title} aria-busy={busy} className="space-y-3">
   <h2 className="text-xl font-black">{title}</h2>
   {state.kind==='checking'&&<p role="status">{checking}</p>}
+  {state.kind==='tender-recovery'&&<StaffInterruptedTender locale={locale} paper={false} busy={busy} resolve={resolveInterruptedTender}/>}
   {(state.kind==='unavailable'||state.kind==='uncertain'||state.kind==='previous-session'||state.kind==='previous-session-closeable')&&<><p role="alert">{state.kind==='unavailable'?unavailable:uncertain}</p>
    <button type="button" disabled={busy} onClick={()=>void retry()}>{recheck}</button></>}
   {(state.kind==='uncertain'||state.kind==='closed-unbooked'||state.kind==='previous-session'||state.kind==='previous-session-closeable')&&<StaffUnbookedResolution locale={locale}

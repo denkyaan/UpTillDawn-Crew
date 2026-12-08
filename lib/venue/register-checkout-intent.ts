@@ -23,7 +23,7 @@ export type RegisterReceipt=CheckoutReference&{receiptId:string;barSummary?:{
 export type RegisterCheckoutResult=
  |{status:'confirmed';receipt:RegisterReceipt}
  |{status:'closed-unbooked';reference:CheckoutReference}
- |{status:'empty'|'busy'|'unavailable'|'unverified'|'pending'|'bad_input'|'previous-session'|'previous-session-closeable'}
+ |{status:'empty'|'busy'|'unavailable'|'unverified'|'pending'|'bad_input'|'previous-session'|'previous-session-closeable'|'tender-recovery'}
 type Reply={status:'found';receipt:unknown}|{status:'closed-unbooked';closure:unknown}|{status:'absent'|'unavailable'}
 export type RegisterCheckoutTransport={
  checkout:(intent:CheckoutIntent,signal:AbortSignal)=>Promise<Reply>;
@@ -240,6 +240,9 @@ export function createRegisterCheckoutHandoff({actorId,scope,storage,locks,trans
  const persist=(pending:PinnedCheckout)=>storage.setItem(key,JSON.stringify(pending))
  let tenderRelease:(()=>void)|null=null
  let tenderStarting=false
+ const tenderLock=key+':physical-tender'
+ const tenderMarker=key.replace(/^upt-register-intent-v1:/,'upt-register-tender-v1:')
+ const tenderMarked=()=>storage.getItem(tenderMarker)!==null
 
  // A physical handoff spans separate clicks. This lock only coordinates tabs
  // for the same signed browser desk; the server still validates every checkout.
@@ -248,8 +251,8 @@ export function createRegisterCheckoutHandoff({actorId,scope,storage,locks,trans
   if(!locks||tenderStarting||tenderRelease||signal.aborted)return Promise.resolve(false)
   tenderStarting=true
   return new Promise(resolve=>{
-   void Promise.resolve().then(()=>locks.request(key+':physical-tender',{ifAvailable:true},async held=>{
-    if(!held||signal.aborted||pinned())return
+   void Promise.resolve().then(()=>locks.request(tenderLock,{ifAvailable:true},async held=>{
+    if(!held||signal.aborted||pinned()||tenderMarked())return
     await new Promise<void>(release=>{
      const done=()=>{
       signal.removeEventListener('abort',done)
@@ -262,6 +265,38 @@ export function createRegisterCheckoutHandoff({actorId,scope,storage,locks,trans
     })
    })).catch(()=>{}).finally(()=>{tenderStarting=false;resolve(false)})
   })
+ }
+ // Persist only the fact that the employee could now receive money or
+ // vouchers, never the order, amount or customer data. Browser termination
+ // releases the lock, not this marker.
+ function markTender():boolean{
+  try{
+   if(!tenderRelease||pinned()||tenderMarked())return false
+   storage.setItem(tenderMarker,'1')
+   return storage.getItem(tenderMarker)==='1'
+  }catch{return false}
+ }
+ function releaseLiveTender():boolean{
+  if(!tenderRelease)return true
+  try{
+   if(pinned())return false
+   storage.removeItem(tenderMarker)
+   return !tenderMarked()
+  }catch{return false}
+  finally{endTender()}
+ }
+ async function resolveInterruptedTender(returned:boolean):Promise<boolean>{
+  if(returned!==true||!locks||tenderStarting||tenderRelease)return false
+  try{
+   return await locks.request(tenderLock,{ifAvailable:true},held=>{
+    if(!held||pinned())return false
+    const marker=storage.getItem(tenderMarker)
+    if(marker===null)return true
+    if(marker!=='1')return false
+    storage.removeItem(tenderMarker)
+    return !tenderMarked()
+   })
+  }catch{return false}
  }
  async function locked(operation:()=>Promise<RegisterCheckoutResult>):Promise<RegisterCheckoutResult>{
   if(!locks)return passive('unavailable')
@@ -301,7 +336,7 @@ export function createRegisterCheckoutHandoff({actorId,scope,storage,locks,trans
   return {status:'confirmed',receipt}
  }
  return {
-  beginTender,endTender,hasTender:()=>tenderRelease!==null,
+  beginTender,endTender,markTender,releaseLiveTender,resolveInterruptedTender,hasTender:()=>tenderRelease!==null,
   submit(input:unknown,manualConfirmation:boolean):Promise<RegisterCheckoutResult>{
    return locked(async()=>{
     if(manualConfirmation!==true)return passive('bad_input')
@@ -318,7 +353,7 @@ export function createRegisterCheckoutHandoff({actorId,scope,storage,locks,trans
   recover():Promise<RegisterCheckoutResult>{
    return locked(async()=>{
     const pending=pinned()
-    if(!pending)return passive('empty')
+    if(!pending)return passive(!tenderMarked()?'empty':storage.getItem(tenderMarker)==='1'?'tender-recovery':'unavailable')
     const result=confirm(await bounded(signal=>transport.receipt(pending.reference,signal)),pending)
     // A previous attempt remains pinned. Only the signed transport supports
     // asking the server for an authoritative, explicit closure in a new shift.
@@ -344,6 +379,7 @@ export function createRegisterCheckoutHandoff({actorId,scope,storage,locks,trans
     if(!pending||pending.receiptId)return passive('pending')
     const result=confirm(await bounded(signal=>transport.receipt(pending.reference,signal)),pending)
     if(result.status!=='closed-unbooked')return passive('unverified')
+    storage.removeItem(tenderMarker)
     storage.removeItem(key)
     return result
    }).then(result=>result.status==='closed-unbooked')
@@ -354,6 +390,7 @@ export function createRegisterCheckoutHandoff({actorId,scope,storage,locks,trans
     if(!pending||!uuid(verifiedReceiptId)||(pending.receiptId&&pending.receiptId!==verifiedReceiptId))return passive('pending')
     const result=confirm(await bounded(signal=>transport.receipt(pending.reference,signal)),pending)
     if(result.status!=='confirmed'||result.receipt.receiptId!==verifiedReceiptId||(validReceipt&&!validReceipt(result.receipt)))return passive('unverified')
+    storage.removeItem(tenderMarker)
     storage.removeItem(key)
     return result
    }).then(result=>result.status==='confirmed')

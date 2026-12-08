@@ -5,6 +5,7 @@ import {StaffBarReceiptDetails} from './staff-register-receipt-details'
 import {useStaffRegister,type StaffRegisterProps} from './use-staff-register'
 import {staffRegisterPhotoUrl} from '../../lib/venue/staff-register-photo'
 import {StaffUnbookedResolution} from './staff-unbooked-resolution'
+import {StaffInterruptedTender} from './staff-interrupted-tender'
 
 type Props=StaffRegisterProps<'bar'>&{locale:keyof typeof copy}
 const copy={
@@ -23,7 +24,7 @@ export function StaffBarCheckout(props:Props){
 
 function BarSession(props:Props){
  const {locale}=props
- const {state,busy,retry:checkReceipt,verifyCatalogue,releaseTender,submit,next:nextOrder,closeUnbooked}=useStaffRegister(props,receipt=>Boolean(receipt.barSummary))
+ const {state,busy,retry:checkReceipt,verifyCatalogue,releaseTender,resolveInterruptedTender,submit,next:nextOrder,closeUnbooked}=useStaffRegister(props,receipt=>Boolean(receipt.barSummary))
  const [title,checking,unavailable,uncertain,retry,recorded,receiptLabel,next]=copy[locale]
 
  function submitBar(order:BarOrder){
@@ -34,6 +35,7 @@ function BarSession(props:Props){
  return <section aria-label={title} aria-busy={busy} className="space-y-3">
   <h2 className="text-xl font-black">{title}</h2>
   {state.kind==='checking'&&<p role="status">{checking}</p>}
+  {state.kind==='tender-recovery'&&<StaffInterruptedTender locale={locale} paper={true} busy={busy} resolve={resolveInterruptedTender}/>}
   {(state.kind==='unavailable'||state.kind==='uncertain'||state.kind==='previous-session'||state.kind==='previous-session-closeable')&&<><p role="alert">{state.kind==='unavailable'?unavailable:uncertain}</p>
    <button type="button" disabled={busy} onClick={()=>void checkReceipt()}>{retry}</button></>}
   {(state.kind==='uncertain'||state.kind==='closed-unbooked'||state.kind==='previous-session'||state.kind==='previous-session-closeable')&&<StaffUnbookedResolution locale={locale}

@@ -373,3 +373,53 @@ test('signed same-desk closure keeps old pending reference until the exact outco
   assert.equal(state.map.size,0)
  }
 })
+
+for(const role of Object.keys(order)){
+ test(role+' records only a marker after verification and requires physical resolution after tab loss',async()=>{
+  const state=fake(),calls=[]
+  const transport={checkout:async()=>{calls.push('checkout');return {status:'absent'}},receipt:async()=>{calls.push('receipt');return {status:'absent'}}}
+  const a=handoff(state,scope(role),transport),b=handoff(state,scope(role,id(91)),transport)
+  const signal=new AbortController()
+  assert.equal(await a.beginTender(signal.signal),true)
+  assert.equal(state.map.size,0,'a catalogue read has not invited physical tender yet')
+  assert.equal(a.markTender(),true)
+  const entries=[...state.map.entries()]
+  assert.deepEqual(entries,[[['upt-register-tender-v1',id(9),role,id(1),id(2)].join(':'),'1']])
+  assert.equal((await b.recover()).status,'tender-recovery')
+  assert.equal(await b.resolveInterruptedTender(true),false,'a live tab still holds this drawer')
+  signal.abort()
+  await new Promise(resolve=>setImmediate(resolve))
+  assert.equal(state.map.size,1,'an aborted browser releases a lock, not the marker')
+  assert.equal(await b.beginTender(new AbortController().signal),false)
+  assert.equal(await b.resolveInterruptedTender(false),false)
+  assert.equal(await b.resolveInterruptedTender(true),true)
+  assert.equal((await b.recover()).status,'empty')
+  assert.deepEqual(calls,[],'clearing an unsubmitted physical step performs no server read, checkout or refund')
+ })
+}
+
+test('if writing the marker fails the browser cannot invite receiving physical tender',async()=>{
+ const state=fake(),transport={checkout:no,receipt:no}
+ const broken=handoff(state,scope(),transport,{storage:{...state.storage,setItem(){throw Error('quota')}}})
+ assert.equal(await broken.beginTender(new AbortController().signal),true)
+ assert.equal(broken.markTender(),false)
+ broken.endTender()
+ assert.equal(state.map.size,0)
+})
+
+test('a submitted checkout always takes precedence over an unresolved physical marker',async()=>{
+ const state=fake()
+ let reads=0
+ const transport={checkout:no,receipt:async()=>{reads++;return {status:'found',receipt:receipt('tokens')}}}
+ const sender=handoff(state,scope(),transport)
+ const second=handoff(state,scope(),transport)
+ assert.equal(await sender.beginTender(new AbortController().signal),true)
+ assert.equal(sender.markTender(),true)
+ assert.equal((await sender.submit(order.tokens,true)).status,'unverified')
+ sender.endTender()
+ assert.equal(await second.resolveInterruptedTender(true),false,'physical return cannot dismiss a possible server booking')
+ assert.equal((await second.recover()).status,'confirmed')
+ assert.equal(reads,1)
+ assert.equal(await second.dismiss(id(5)),true)
+ assert.equal(state.map.size,0)
+})

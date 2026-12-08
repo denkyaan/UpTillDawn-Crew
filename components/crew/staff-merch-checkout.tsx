@@ -5,6 +5,7 @@ import {useStaffRegister,type StaffRegisterProps} from './use-staff-register'
 import {staffRegisterPhotoUrl} from '../../lib/venue/staff-register-photo'
 import {StaffMerchReceiptDetails} from './staff-register-receipt-details'
 import {StaffUnbookedResolution} from './staff-unbooked-resolution'
+import {StaffInterruptedTender} from './staff-interrupted-tender'
 
 const copy={
  nl:['Kassa Merch','Kassa controleren…','Deze kassa is niet bevestigd.','De vorige afrekening is niet bevestigd. Controleer het ontvangstbewijs; reken niet opnieuw af.','Opnieuw controleren','Ontvangst geboekt','Ontvangstbewijs','Volgende bestelling','In deze kassa is alleen cash beschikbaar.'],
@@ -22,7 +23,7 @@ export function StaffMerchCheckout(props:Props){
 
 function MerchSession(props:Props){
  const {locale}=props
- const {state,busy,retry,verifyCatalogue,releaseTender,submit,next,closeUnbooked}=useStaffRegister(props,receipt=>Boolean(receipt.merchSummary))
+ const {state,busy,retry,verifyCatalogue,releaseTender,resolveInterruptedTender,submit,next,closeUnbooked}=useStaffRegister(props,receipt=>Boolean(receipt.merchSummary))
  const [title,checking,unavailable,uncertain,recheck,recorded,receiptLabel,nextLabel,cashOnly]=copy[locale]
  const receipt=state.kind==='confirmed'?state.receipt.merchSummary:null
  function submitMerch(order:MerchOrder){
@@ -33,6 +34,7 @@ function MerchSession(props:Props){
  return <section aria-label={title} aria-busy={busy} className="space-y-3">
   <h2 className="text-xl font-black">{title}</h2>
   {state.kind==='checking'&&<p role="status">{checking}</p>}
+  {state.kind==='tender-recovery'&&<StaffInterruptedTender locale={locale} paper={false} busy={busy} resolve={resolveInterruptedTender}/>}
   {(state.kind==='unavailable'||state.kind==='uncertain'||state.kind==='previous-session'||state.kind==='previous-session-closeable')&&<><p role="alert">{state.kind==='unavailable'?unavailable:uncertain}</p>
    <button type="button" disabled={busy} onClick={()=>void retry()}>{recheck}</button></>}
   {(state.kind==='uncertain'||state.kind==='closed-unbooked'||state.kind==='previous-session'||state.kind==='previous-session-closeable')&&<StaffUnbookedResolution locale={locale}
