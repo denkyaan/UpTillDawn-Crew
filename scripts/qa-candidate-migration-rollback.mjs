@@ -128,7 +128,8 @@ export async function rehearseCandidateMigrationBatch({db,migration,preflight,ev
   ])await db.exec(wholeRoutine(text,start,delimiter))
   await db.exec(`
     revoke all on function public.upt_driver_set_trip_status(uuid,text,timestamptz) from public,anon;
-    grant execute on function public.upt_driver_set_trip_status(uuid,text,timestamptz) to authenticated;
+    grant execute on function public.upt_driver_set_trip_status(uuid,text,timestamptz),
+       public.upt_god_error_report_resolve(text,uuid,text) to authenticated;
     revoke all on function public.upt_complete_event_onboarding_step(uuid,text),public.upt_event_onboarding_status(uuid) from public,anon;
     revoke all on function public.upt_backstage_artist_checklist_update(uuid,boolean,boolean) from public,anon;
     grant execute on function public.upt_backstage_artist_checklist_update(uuid,boolean,boolean) to authenticated;
@@ -202,6 +203,22 @@ export async function rehearseCandidateMigrationBatch({db,migration,preflight,ev
    }finally{await db.exec('rollback to changed_register_guard;release changed_register_guard')}
    await db.exec(guardSql)
    assert.deepEqual(await get('select count(*)::int count from register_verified_delegates'),[{count:18}])
+   const godGateStart=surface.indexOf('DO $god_session_surface$')
+   const godGateEnd=surface.indexOf('\n$god_session_surface$;',godGateStart)
+   assert.ok(godGateStart>=0&&godGateEnd>godGateStart,'missing canonical signed Maker session gate')
+   const godGate=surface.slice(godGateStart,godGateEnd+'\n$god_session_surface$;'.length)
+   await db.exec(godGate)
+   for(const [signature,error] of [
+    ['public.upt_god_error_report_resolve(text,uuid,text)',/not owner\/session guarded: upt_god_error_report_resolve\(/],
+    ['public.upt_god_error_report_resolve_verified(text,uuid,text,timestamptz,integer)',/not owner\/session guarded: upt_god_error_report_resolve_verified\(/],
+   ]){
+    assert.deepEqual(await get("select has_function_privilege('authenticated',$1,'execute') allowed",[signature]),[{allowed:true}])
+    await db.exec('savepoint missing_maker_scope_proof')
+    try{
+     await query('delete from register_verified_delegates where rpc=$1::regprocedure',[signature])
+     await assert.rejects(db.exec(godGate),error)
+    }finally{await db.exec('rollback to missing_maker_scope_proof;release missing_maker_scope_proof')}
+   }
    await db.exec('drop table register_verified_delegates')
    // Actual signed SQL persists the address alongside its GPS values and is rolled back with the batch.
    await localActor(manager)

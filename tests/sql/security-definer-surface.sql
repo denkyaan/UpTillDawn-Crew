@@ -314,21 +314,6 @@ BEGIN
 
   IF EXISTS(
     SELECT 1
-    FROM pg_proc p
-    JOIN pg_namespace n ON n.oid=p.pronamespace
-    WHERE n.nspname='public'
-      AND p.prosecdef
-      AND p.proname LIKE 'upt_god_%'
-      AND has_function_privilege('authenticated',p.oid,'EXECUTE')
-      AND p.proname <> 'upt_god_login_owner'
-      AND position('god_session_valid' in pg_get_functiondef(p.oid))=0
-      AND position('is_app_owner' in pg_get_functiondef(p.oid))=0
-  ) THEN
-    RAISE EXCEPTION 'FAIL: authenticated God Mode RPC is not owner/session guarded';
-  END IF;
-
-  IF EXISTS(
-    SELECT 1
     FROM information_schema.role_table_grants
     WHERE table_schema='public'
       AND table_name='role_ui_rules'
@@ -343,6 +328,36 @@ BEGIN
   END IF;
 END
 $god_gate$;
+
+-- The closure RPCs have no direct session call in the public body. Accept
+-- only signatures with exact forwarding and private session proof above.
+DO $god_session_surface$
+DECLARE
+  v_unguarded text;
+BEGIN
+  SELECT string_agg(p.oid::regprocedure::text, ', ' ORDER BY p.oid::regprocedure::text)
+  INTO v_unguarded
+  FROM pg_proc p
+  JOIN pg_namespace n ON n.oid=p.pronamespace
+  WHERE n.nspname='public'
+    AND p.prosecdef
+    AND p.proname LIKE 'upt_god_%'
+    AND has_function_privilege('authenticated',p.oid,'EXECUTE')
+    AND p.oid <> coalesce(to_regprocedure('public.upt_god_login_owner()')::oid,0)
+    AND position('god_session_valid' in pg_get_functiondef(p.oid))=0
+    AND position('is_app_owner' in pg_get_functiondef(p.oid))=0
+    AND NOT (
+      p.oid IN (
+        'public.upt_god_error_report_resolve(text,uuid,text)'::regprocedure,
+        'public.upt_god_error_report_resolve_verified(text,uuid,text,timestamptz,integer)'::regprocedure
+      )
+      AND EXISTS (SELECT 1 FROM register_verified_delegates d WHERE d.rpc=p.oid)
+    );
+  IF v_unguarded IS NOT NULL THEN
+    RAISE EXCEPTION 'FAIL: authenticated God Mode RPC is not owner/session guarded: %', v_unguarded;
+  END IF;
+END
+$god_session_surface$;
 
 SELECT 'PASS: SECURITY DEFINER surface, closed anonymous admin login mutation surface, permanent-maker-only God Mode and retired standalone credential flow are locked down' AS result;
 ROLLBACK;
