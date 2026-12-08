@@ -42,7 +42,7 @@ function HalfPieces(){
   const id='00000000-0000-4000-8000-000000000001'
   window.barIntent=prepareRegisterCheckout({station:'bar',eventId:id,workplaceId:id,workSessionId:id},id,
    {station:'bar',receivedHalfUnits:order.collected*2,receivedHalfPieces:order.receivedHalfPieces,
-    tiles:order.lines.map(line=>({tileId:id,quantity:line.quantity}))})
+    tiles:order.lines.map(line=>({tileId:id,quantity:line.quantity,unitVouchers:line.price}))})
   return true
  }}/></>
 }
@@ -110,7 +110,7 @@ try {
    const [order]=await page.evaluate(()=>window.orders)
    assert.equal(order.collected,2)
    assert.equal(order.receivedHalfPieces,2,'two physical halves must not silently become one whole voucher')
-   assert.deepEqual(await page.evaluate(()=>[window.barIntent?.receivedHalfUnits,window.barIntent?.receivedHalfPieces]),[4,2])
+   assert.deepEqual(await page.evaluate(()=>[window.barIntent?.receivedHalfUnits,window.barIntent?.receivedHalfPieces,window.barIntent?.tiles[0].unitVouchers]),[4,2,2])
    assert.equal(await page.locator('[data-bar-receipt-half-pieces]').textContent(),'2')
    await activate(button(next))
    await activate(sample)
@@ -173,7 +173,7 @@ try {
  assert.equal(await desktop.getByRole('button',{name:'Softs'}).getAttribute('aria-pressed'),'true')
  assert.equal(await checkout.isDisabled(),true)
  assert.equal(await desktop.locator('[data-bar-collected]').textContent(),'0 bonnetjes')
- assert.deepEqual(await desktop.evaluate(()=>window.orders),Array(2).fill({collected:7,receivedHalfPieces:0,lines:[{productId:'cola',quantity:1},{productId:'gin',quantity:1},{productId:'fries',quantity:1}]}))
+ assert.deepEqual(await desktop.evaluate(()=>window.orders),Array(2).fill({collected:7,receivedHalfPieces:0,lines:[{productId:'cola',quantity:1,price:2},{productId:'gin',quantity:1,price:3},{productId:'fries',quantity:1,price:2}]}))
  const mobile=await browser.newPage({viewport:{width:390,height:844},isMobile:true,hasTouch:true,deviceScaleFactor:1})
  await mobile.goto(url)
  const mobileCup=mobile.getByRole('button',{name:/^Cup/})
@@ -394,7 +394,7 @@ try {
  assert.equal(await pay.isEnabled(),true)
  await pay.tap()
  assert.equal(await mobile.locator('[data-bar-receipt-collected]').textContent(),'1 strip + 2 bonnetjes + 1 halve bon')
- assert.deepEqual(await mobile.evaluate(()=>window.orders),[{collected:7.5,receivedHalfPieces:1,lines:[{productId:'sample',quantity:1}]}])
+ assert.deepEqual(await mobile.evaluate(()=>window.orders),[{collected:7.5,receivedHalfPieces:1,lines:[{productId:'sample',quantity:1,price:7.5}]}])
  const tokenLabels={
   nl:['Oefenshift starten','Oefenafrekening','Aantal','Voeg nog minstens','geheel aantal bonnetjes','1 strip'],
   en:['Start practice shift','Practice checkout','Quantity','Add at least','whole number of vouchers','1 strip'],

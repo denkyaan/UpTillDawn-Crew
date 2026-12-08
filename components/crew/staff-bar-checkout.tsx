@@ -29,7 +29,7 @@ function BarSession(props:Props){
 
  function submitBar(order:BarOrder){
   return submit({station:'bar',receivedHalfUnits:2*order.collected,receivedHalfPieces:order.receivedHalfPieces,
-   tiles:order.lines.map(line=>({tileId:line.productId,quantity:line.quantity})),...(order.ecoCup?{ecoCup:order.ecoCup}:{})})
+   tiles:order.lines.map(line=>({tileId:line.productId,quantity:line.quantity,unitVouchers:line.price})),...(order.ecoCup?{ecoCup:order.ecoCup}:{})})
  }
 
  return <section aria-label={title} aria-busy={busy} className="space-y-3">

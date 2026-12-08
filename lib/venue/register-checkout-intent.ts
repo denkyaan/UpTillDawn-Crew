@@ -11,10 +11,11 @@ export type CheckoutReference=CheckoutScope&{requestId:string}
 type CashLine={amountCents:number;quantity:number}
 type ProductLine={tileId:string;quantity:number}
 type PricedProductLine=ProductLine&{unitCents:number}
+type PricedVoucherLine=ProductLine&{unitVouchers:number}
 export type BarEcoMark={revision:number;returned:number}
 export type RegisterOrder=
  |{station:'tokens';tariffRevision:number;receivedCents:number;tiles:CashLine[]}
- |{station:'bar';receivedHalfUnits:number;receivedHalfPieces:number;tiles:ProductLine[];ecoCup?:BarEcoMark}
+ |{station:'bar';receivedHalfUnits:number;receivedHalfPieces:number;tiles:PricedVoucherLine[];ecoCup?:BarEcoMark}
  |{station:'merch';receivedCents:number;tiles:PricedProductLine[]}
 export type CheckoutIntent=CheckoutReference&RegisterOrder
 export type RegisterReceipt=CheckoutReference&{receiptId:string;barSummary?:{
@@ -250,10 +251,11 @@ export function prepareRegisterCheckout(scope:CheckoutScope,requestId:string,inp
   if(new Set(lines.map(x=>x.tileId)).size!==lines.length)return null
   return {...ref,station:'merch',receivedCents:input.receivedCents,tiles:lines.sort((a,b)=>a.tileId.localeCompare(b.tileId))}
  }
- const lines:ProductLine[]=[]
+ const lines:PricedVoucherLine[]=[]
  for(const item of input.tiles){
-  if(!row(item)||!keys(item,['tileId','quantity'])||!uuid(item.tileId)||!whole(item.quantity,1,1000))return null
-  lines.push({tileId:item.tileId,quantity:item.quantity})
+  if(!row(item)||!keys(item,['tileId','quantity','unitVouchers'])||!uuid(item.tileId)||
+   !whole(item.quantity,1,1000)||!whole(item.unitVouchers,1,9999))return null
+  lines.push({tileId:item.tileId,quantity:item.quantity,unitVouchers:item.unitVouchers})
  }
  if(new Set(lines.map(x=>x.tileId)).size!==lines.length)return null
  lines.sort((a,b)=>a.tileId.localeCompare(b.tileId))

@@ -431,6 +431,14 @@ try{
    const baseline=(await zero.json()).totals
    const otherStation=station==='bar'?'merch':'bar'
    assert.equal((await call('shift-summary?'+new URLSearchParams({...scope,station:otherStation}))).status,503)
+   if(station==='bar'){
+    const missingQuote={...ref,...body,requestId:uuid(63),tiles:body.tiles.map(({tileId,quantity})=>({tileId,quantity}))}
+    const callsBefore=calls.length
+    const response=await call('checkout',{body:missingQuote})
+    assert.equal(response.status,400)
+    assert.ok(calls.slice(callsBefore).every(path=>path.endsWith('/upt_current_session_context')),
+     'an approved session may be read, but malformed bar lines never reach the checkout RPC')
+   }
    if(station==='merch'){
     const stale={...ref,requestId:uuid(64)}
     const {tileId,unitCents}=body.tiles[0]
@@ -748,7 +756,7 @@ try{
   const food=uuid(90),foodTile=uuid(91)
   await q("insert into public.inventory_items(id,event_id,workplace_id,is_active,name,available_quantity,total_quantity) values ($1,$2,$3,true,'Food',3,3)",[food,event,ownBar])
   await q("insert into upt_private.paper_register_bar_tiles(id,event_id,workplace_id,inventory_item_id,menu,label,voucher_price) values ($1,$2,$3,$4,'food','Food',1)",[foodTile,event,ownBar,food])
-  const menu=[{tileId:colaTile,quantity:1},{tileId:foodTile,quantity:1}],request=uuid(92)
+  const menu=[{tileId:colaTile,quantity:1,unitVouchers:2},{tileId:foodTile,quantity:1,unitVouchers:1}],request=uuid(92)
   const failed=async(promise,expected)=>{
    await db.exec('savepoint bad_cup')
    try{await verify(promise(),expected)}finally{await db.exec('rollback to bad_cup;release bad_cup')}
@@ -762,7 +770,19 @@ try{
   await failed(()=>book('bar',ownBar,request,6,{...exactCupOrder(menu,1),price:0},null,0),{code:'22023',message:'own_register_bad_cup'})
   assert.equal(await lookup('bar',ownBar,session,request),null)
   assert.equal(await single('select count(*)::int value from public.inventory_movements'),0)
+  // The totals below still match; a database-side quote change on either
+  // line must reject the entire order and leave the attempt unresolved.
+  await q('update upt_private.paper_register_bar_tiles set voucher_price=case when id=$1 then 1 else 2 end where id in ($1,$2)',[colaTile,foodTile])
+  await failed(()=>book('bar',ownBar,request,7,exactCupOrder(menu,0),null,1),{code:'40001',message:'own_register_price_changed'})
+  assert.equal(await lookup('bar',ownBar,session,request),null)
+  assert.equal(await single('select count(*)::int value from public.inventory_movements'),0)
+  assert.equal(await single('select count(*)::int value from upt_private.own_register_request_outcomes where request_id=$1',[request]),0)
+  assert.equal(await single('select sum(available_quantity)::int value from public.inventory_items where id in ($1,$2)',[cola,food]),6)
+  await q('update upt_private.paper_register_bar_tiles set voucher_price=case when id=$1 then 2 else 1 end where id in ($1,$2)',[colaTile,foodTile])
+  const noLineQuote=menu.map(({tileId,quantity})=>({tileId,quantity}))
+  await failed(()=>book('bar',ownBar,request,7,exactCupOrder(noLineQuote,0),null,1),{code:'22023',message:'own_register_bad_order_line'})
   const receipt=await book('bar',ownBar,request,7,exactCupOrder(menu,0),null,1)
+  assert.deepEqual(receipt.lines.map(({label,unitHalfUnits})=>[label,unitHalfUnits]),[['Cola',4],['Food',2]])
   assert.deepEqual([receipt.cupEligible,receipt.cupReturned,receipt.cupUnitHalfUnits,receipt.redeemedHalfUnits,receipt.cashCents],[1,0,1,7,0])
   assert.deepEqual(await book('bar',ownBar,request,7,exactCupOrder([...menu].reverse(),0),null,1),receipt)
   await failed(()=>book('bar',ownBar,request,6,exactCupOrder(menu,1),null,0),{code:'22023',message:'own_register_conflicting_request'})
@@ -781,7 +801,7 @@ try{
   await localActor(staff)
  }finally{await db.exec('rollback')}
  console.log('Signed Drank eco cup: deposit minus explicit return, food excluded, stale and excessive counts denied, immutable tender/receipt and single stock movements.')
- const bar=[{tileId:colaTile,quantity:2}]
+ const bar=[{tileId:colaTile,quantity:2,unitVouchers:2}]
  await verify(book('tokens',ownTokens,uuid(51),1000,token,1),{code:'42501'})
  await verify(book('bar',ownBar,refId,7,bar,null,1),{code:'22023',message:'own_register_tender_mismatch'})
  assert.equal(await single('select available_quantity value from public.inventory_items where id=$1',[cola]),3)
@@ -826,7 +846,7 @@ try{
  assert.equal(drank.cashCents,0)
  assert.deepEqual(await book('bar',ownBar,refId,8,bar,null,2),drank)
  assert.deepEqual(await lookup('bar',ownBar,session,refId),drank)
- await verify(book('bar',ownBar,uuid(51),4,[{tileId:colaTile,quantity:1}],null,0),{code:'22023',message:'own_register_vouchers_unavailable'})
+ await verify(book('bar',ownBar,uuid(51),4,[{tileId:colaTile,quantity:1,unitVouchers:2}],null,0),{code:'22023',message:'own_register_vouchers_unavailable'})
  await q('select public.upt_confirm_workplace_transition($1,$2)',[session,ownMerch])
  await verify(catalogue('bar',ownBar),{code:'42501'})
  assert.deepEqual(await discover(),scopeFor('merch',ownMerch))

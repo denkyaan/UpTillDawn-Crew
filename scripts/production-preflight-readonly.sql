@@ -502,6 +502,8 @@ WITH release_migrations(version,name) AS (
     AND coalesce((
       SELECT p.prosecdef AND p.provolatile='v' AND p.proconfig @> ARRAY['search_path=pg_catalog']::text[]
         AND position('own_register_price_changed' in p.prosrc)>0
+        AND position('tile.price<>(element->>''unitVouchers'')::integer' in p.prosrc)>0
+        AND position('tile.price<>(element->>''unitCents'')::integer' in p.prosrc)>0
         AND NOT EXISTS (SELECT 1 FROM (VALUES ('anon'),('authenticated'),('service_role')) AS subject(role_name)
           WHERE has_function_privilege(subject.role_name,p.oid,'EXECUTE'))
       FROM pg_proc p WHERE p.oid=(SELECT object_oid FROM private_functions WHERE signature='settle_own_register_checkout(text,uuid,uuid,uuid,uuid,integer,jsonb,integer,integer)')),false)

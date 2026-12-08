@@ -18,7 +18,7 @@ type RegisterTile=TileBase&{menu:RegisterMenu;price:number;requiresCup?:boolean}
 export type BarTile=TileBase&{menu:BarMenu;vouchers:number;requiresCup?:boolean}
 export type MerchTile=TileBase&{menu:MerchMenu;priceCents:number}
 type Line={productId:string;quantity:number}
-export type BarOrder={lines:Line[];collected:number;receivedHalfPieces:number;ecoCup?:BarEcoMark}
+export type BarOrder={lines:(Line&{price:number})[];collected:number;receivedHalfPieces:number;ecoCup?:BarEcoMark}
 const emptyReceived={halfUnits:0,halfPieces:0}
 export type MerchOrder={lines:(Line&{price:number})[];tender:MerchTender;totalCents:number}
 type CompletedOrder={lines:(Line&{name:string})[];total:number;tender:MerchTender|null;cashGrossCents?:number;practiceCups?:number;received?:number;receivedHalfPieces?:number}
@@ -305,7 +305,7 @@ function TileRegister(props:RegisterProps){
   setPending(true)
   try {
    const sale={total:displayedTotal,tender:mode==='merch'?tender:null,cashGrossCents,lines:lines.map(({productId,name,quantity})=>({productId,name,quantity})),practiceCups:settledCups?.chargedCups,received:track?receivedUnits/2:undefined,receivedHalfPieces:track?receivedHalfPieces:undefined}
-   const items=sale.lines.map(({productId,quantity})=>({productId,quantity}))
+   const items=lines.map(({productId,quantity,price})=>({productId,quantity,price}))
    const saved=props.mode==='bar'?await props.recordOrder({collected:track?receivedUnits/2:total,receivedHalfPieces:track?receivedHalfPieces:0,lines:items,...(eco&&settledCups?{ecoCup:{revision:eco.revision,returned:settledCups.chargedCups}}:{})}):
     tender!==null&&await props.recordOrder({tender,totalCents:displayedTotal,lines:lines.map(({productId,quantity,price})=>({productId,quantity,price}))})
    if(saved){
