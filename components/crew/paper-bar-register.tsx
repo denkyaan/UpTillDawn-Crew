@@ -132,7 +132,7 @@ const barTenderWords={
 type VerifyTenderResult='matching'|'changed'|'unavailable'
 type CheckVouchers=(lines:readonly (Line&{price:number})[],policy:VoucherPolicy|undefined)=>Promise<VerifyTenderResult>
 type ReceiptProps={voucherPolicy?:VoucherPolicy;receivedShift?:number;availablePracticeVouchers?:number;checkVouchers?:CheckVouchers}
-type BarProps=ReceiptProps&{products:readonly BarTile[];locale:Locale;preview?:boolean;cupPractice?:boolean;recordOrder:(order:BarOrder)=>Promise<boolean>}
+type BarProps=ReceiptProps&{products:readonly BarTile[];locale:Locale;preview?:boolean;cupPractice?:boolean;releaseTender?:()=>void;recordOrder:(order:BarOrder)=>Promise<boolean>}
 const merchMethods=['cash','paypal_qr'] as const
 const cashOnlyLabel={nl:'Cash',en:'Cash',fr:'Espèces',de:'Bar'} as const
 const cashCheckoutLabel={nl:'Bevestig ontvangen cash',en:'Confirm cash received',fr:'Confirmer les espèces reçues',de:'Bargeldempfang bestätigen'} as const
@@ -149,8 +149,8 @@ const merchTenderStatus={
  de:{unavailable:'Kasse nicht bestätigt. Nimm kein Bargeld an. Deine Auswahl bleibt erhalten; wähle Bar, um erneut zu prüfen.',changed:'Preis oder Bestand hat sich geändert. Stelle die Bestellung neu zusammen, bevor du Bargeld annimmst.'},
 } as const
 type CheckCash=(lines:readonly (Line&{price:number})[])=>Promise<VerifyTenderResult>
-type MerchProps={products:readonly MerchTile[];locale:Locale;preview?:boolean;cashOnly?:boolean;checkCash?:CheckCash;recordOrder:(order:MerchOrder)=>Promise<boolean>}
-type RegisterProps={products:readonly RegisterTile[];locale:Locale;preview?:boolean}&(
+type MerchProps={products:readonly MerchTile[];locale:Locale;preview?:boolean;cashOnly?:boolean;checkCash?:CheckCash;releaseTender?:()=>void;recordOrder:(order:MerchOrder)=>Promise<boolean>}
+type RegisterProps={products:readonly RegisterTile[];locale:Locale;preview?:boolean;releaseTender?:()=>void}&(
  ({mode:'bar';recordOrder:BarProps['recordOrder'];cupPractice?:boolean}&ReceiptProps)|{mode:'merch';cashOnly?:boolean;checkCash?:CheckCash;recordOrder:MerchProps['recordOrder']}
 )
 
@@ -158,8 +158,8 @@ type RegisterProps={products:readonly RegisterTile[];locale:Locale;preview?:bool
 export function PaperBarRegister({products,locale,recordOrder,preview,cupPractice,...receipt}:BarProps){
  return <TileRegister mode="bar" products={products.map(product=>({...product,price:product.vouchers}))} locale={locale} recordOrder={recordOrder} preview={preview} cupPractice={cupPractice} {...receipt}/>
 }
-export function MerchTileRegister({products,locale,recordOrder,preview,cashOnly,checkCash}:MerchProps){
- return <TileRegister mode="merch" products={products.map(product=>({...product,price:product.priceCents}))} locale={locale} recordOrder={recordOrder} preview={preview} cashOnly={cashOnly} checkCash={checkCash}/>
+export function MerchTileRegister({products,locale,recordOrder,preview,cashOnly,checkCash,releaseTender}:MerchProps){
+ return <TileRegister mode="merch" products={products.map(product=>({...product,price:product.priceCents}))} locale={locale} recordOrder={recordOrder} preview={preview} cashOnly={cashOnly} checkCash={checkCash} releaseTender={releaseTender}/>
 }
 function TileRegister(props:RegisterProps){
  const {mode,products,locale}=props
@@ -248,12 +248,12 @@ function TileRegister(props:RegisterProps){
  }
  function changeCup(delta:number){
   if(!useCups||busy.current||voucherLocked)return
-  if(checkVouchers){setVouchersVerified(false);setVoucherNotice(null)}
+  if(checkVouchers){props.releaseTender?.();setVouchersVerified(false);setVoucherNotice(null)}
   setCart(previous=>({...previous,cups:matchCups(previous.basket,Math.max(0,Math.min(1000,previous.cups+delta)))?.chargedCups??0}))
  }
  function change(product:RegisterTile,delta:number){
   if(busy.current||voucherLocked||cashLocked)return
-  if(checkVouchers){setVouchersVerified(false);setVoucherNotice(null)}
+  if(checkVouchers){props.releaseTender?.();setVouchersVerified(false);setVoucherNotice(null)}
   if(checkCash){setTender(null);setVerifiedCashOrder(null);setCashNotice(null)}
   setFailed(false)
   setCart(previous=>{
@@ -373,7 +373,7 @@ function TileRegister(props:RegisterProps){
     <button type="button" disabled={pending||voucherDisabled} aria-label={oneLabel} onClick={()=>receive(1)}>+ {price(1)}</button>
     {voucherPolicy&&voucherPolicy.vouchersPerStrip>1&&<button type="button" disabled={pending||voucherDisabled} aria-label={stripLabel} onClick={()=>receive(voucherPolicy.vouchersPerStrip)}>+ {price(voucherPolicy.vouchersPerStrip)}</button>}
     {allowHalf&&<button type="button" disabled={pending||voucherDisabled} aria-label={halfLabel} onClick={()=>receive(.5)}>+ {price(.5)}</button>}
-    <button type="button" disabled={pending||!receivedUnits} onClick={()=>{if(!busy.current){setReceived(emptyReceived);setVouchersVerified(false);setFailed(false)}}}>{clearReceivedLabel}</button>
+    <button type="button" disabled={pending||!receivedUnits} onClick={()=>{if(!busy.current){props.releaseTender?.();setReceived(emptyReceived);setVouchersVerified(false);setFailed(false)}}}>{clearReceivedLabel}</button>
    </div>
    {receivedUnits>0&&!matched&&<p className={styles.help}>{invalidDenomination?halvesDisallowed:mismatch}</p>}
   </fieldset>}
@@ -391,7 +391,7 @@ function TileRegister(props:RegisterProps){
     <p id={helpId+'-cash-return'}>{merchCashReturn[locale][1]}</p>
     <button type="button" disabled={pending} aria-describedby={helpId+'-cash-return'} onClick={()=>{
      if(busy.current)return
-     setTender(null);setVerifiedCashOrder(null);setCashNotice(null);setFailed(false)
+     props.releaseTender?.();setTender(null);setVerifiedCashOrder(null);setCashNotice(null);setFailed(false)
     }}>{merchCashReturn[locale][0]}</button>
    </div>}
    {track?<dl className={styles.voucherTotals} aria-live="polite">
@@ -404,7 +404,7 @@ function TileRegister(props:RegisterProps){
     <dt>{cashLabel}</dt><dd><output className={styles.total} data-merch-rounded>{price(displayedTotal)}</output></dd>
    </dl>:<output className={styles.total}>{price(displayedTotal)}</output>}
    <div>
-    <button type="button" disabled={(!basket.size&&!receivedUnits)||pending||voucherLocked||cashLocked} onClick={()=>{if(!busy.current&&!voucherLocked&&!cashLocked){setCart({basket:new Map(),cups:0});setReceived(emptyReceived);setTender(null);setCashNotice(null);setVouchersVerified(false);setVoucherNotice(null);setFailed(false)}}}>{cancel}</button>
+    <button type="button" disabled={(!basket.size&&!receivedUnits)||pending||voucherLocked||cashLocked} onClick={()=>{if(!busy.current&&!voucherLocked&&!cashLocked){props.releaseTender?.();setCart({basket:new Map(),cups:0});setReceived(emptyReceived);setTender(null);setCashNotice(null);setVouchersVerified(false);setVoucherNotice(null);setFailed(false)}}}>{cancel}</button>
     <button type="button" disabled={!canPay||pending} aria-describedby={shortage?helpId+'-shortage':undefined} onClick={()=>void finish()}>{cashOnly?cashCheckoutLabel[locale]:checkout}</button>
    </div>
   </footer>

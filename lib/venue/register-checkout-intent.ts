@@ -238,6 +238,31 @@ export function createRegisterCheckoutHandoff({actorId,scope,storage,locks,trans
   return parsePinnedCheckout(actorId,key,raw)
  }
  const persist=(pending:PinnedCheckout)=>storage.setItem(key,JSON.stringify(pending))
+ let tenderRelease:(()=>void)|null=null
+ let tenderStarting=false
+
+ // A physical handoff spans separate clicks. This lock only coordinates tabs
+ // for the same signed browser desk; the server still validates every checkout.
+ const endTender=()=>tenderRelease?.()
+ function beginTender(signal:AbortSignal):Promise<boolean>{
+  if(!locks||tenderStarting||tenderRelease||signal.aborted)return Promise.resolve(false)
+  tenderStarting=true
+  return new Promise(resolve=>{
+   void Promise.resolve().then(()=>locks.request(key+':physical-tender',{ifAvailable:true},async held=>{
+    if(!held||signal.aborted||pinned())return
+    await new Promise<void>(release=>{
+     const done=()=>{
+      signal.removeEventListener('abort',done)
+      if(tenderRelease===done)tenderRelease=null
+      release()
+     }
+     tenderRelease=done
+     signal.addEventListener('abort',done,{once:true})
+     resolve(true)
+    })
+   })).catch(()=>{}).finally(()=>{tenderStarting=false;resolve(false)})
+  })
+ }
  async function locked(operation:()=>Promise<RegisterCheckoutResult>):Promise<RegisterCheckoutResult>{
   if(!locks)return passive('unavailable')
   if(busy)return passive('busy')
@@ -276,6 +301,7 @@ export function createRegisterCheckoutHandoff({actorId,scope,storage,locks,trans
   return {status:'confirmed',receipt}
  }
  return {
+  beginTender,endTender,hasTender:()=>tenderRelease!==null,
   submit(input:unknown,manualConfirmation:boolean):Promise<RegisterCheckoutResult>{
    return locked(async()=>{
     if(manualConfirmation!==true)return passive('bad_input')

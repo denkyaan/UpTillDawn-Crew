@@ -118,6 +118,44 @@ test('unavailable storage, missing browser lock and cross-tab attempts yield no 
  assert.equal(posts,0)
 })
 
+for(const role of Object.keys(order)){
+ test(role+' physical tender only opens in one tab and never over a pending sale',async()=>{
+  const state=fake()
+  let writes=0
+  const transport={checkout:async()=>{writes++;return {status:'unavailable'}},receipt:no}
+  const a=handoff(state,scope(role),transport),b=handoff(state,scope(role),transport)
+  const signal=new AbortController()
+  const next=()=>new Promise(resolve=>setImmediate(resolve))
+  assert.equal(await a.beginTender(signal.signal),true)
+  assert.equal(a.hasTender(),true)
+  assert.equal(await a.beginTender(signal.signal),false)
+  assert.equal(await b.beginTender(signal.signal),false)
+  assert.equal(state.map.size,0,'opening the physical step stores no sale or tender data')
+  a.endTender()
+  await next()
+  assert.equal(await b.beginTender(signal.signal),true)
+  signal.abort()
+  await next()
+  assert.equal(b.hasTender(),false)
+  assert.equal(await a.beginTender(signal.signal),false)
+  assert.equal(await a.beginTender(new AbortController().signal),true)
+  assert.equal((await a.submit(order[role],true)).status,'unverified')
+  a.endTender()
+  await next()
+  assert.equal(await b.beginTender(new AbortController().signal),false)
+  assert.equal(writes,1,'waiting or checking a pending reference never creates another sale')
+  assert.equal(state.map.size,1,'an unconfirmed reference remains pinned')
+ })
+}
+
+test('storage or browser lock failure is rejected before physical tender',async()=>{
+ const state=fake(),signal=new AbortController().signal,transport={checkout:no,receipt:no}
+ assert.equal(await handoff(state,scope(),transport,{locks:undefined}).beginTender(signal),false)
+ assert.equal(await handoff(state,scope(),transport,{storage:{...state.storage,getItem(){throw Error('disabled')}}}).beginTender(signal),false)
+ assert.equal(await handoff(state,scope(),transport,{locks:{request(){throw Error('not supported')}}}).beginTender(signal),false)
+ assert.equal(state.map.size,0)
+})
+
 test('Bar recovery shows only the exact persisted, fully reconcilable order details',async()=>{
  const state=fake()
  const line={tileId:id(8),label:'Cola',quantity:1,unitHalfUnits:4}

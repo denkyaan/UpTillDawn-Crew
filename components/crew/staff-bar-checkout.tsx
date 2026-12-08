@@ -23,7 +23,7 @@ export function StaffBarCheckout(props:Props){
 
 function BarSession(props:Props){
  const {locale}=props
- const {state,busy,retry:checkReceipt,verifyCatalogue,submit,next:nextOrder,closeUnbooked}=useStaffRegister(props,receipt=>Boolean(receipt.barSummary))
+ const {state,busy,retry:checkReceipt,verifyCatalogue,releaseTender,submit,next:nextOrder,closeUnbooked}=useStaffRegister(props,receipt=>Boolean(receipt.barSummary))
  const [title,checking,unavailable,uncertain,retry,recorded,receiptLabel,next]=copy[locale]
 
  function submitBar(order:BarOrder){
@@ -45,7 +45,7 @@ function BarSession(props:Props){
     latest.tariff.ecoCup?.revision===policy.ecoCup?.revision&&latest.tariff.ecoCup?.unitHalfUnits===policy.ecoCup?.unitHalfUnits&&
     lines.every(line=>latest.tiles.some(tile=>tile.id===line.productId&&tile.price===line.price&&tile.available>=line.quantity&&
      state.catalogue.tiles.some(original=>original.id===tile.id&&original.menu===tile.menu)))))}
-   recordOrder={submitBar}/>}
+   releaseTender={releaseTender} recordOrder={submitBar}/>}
   {state.kind==='confirmed'&&<><p role="status">{recorded}</p>
    <p>{receiptLabel}: <output data-staff-bar-receipt>{state.receipt.receiptId}</output></p>
    {state.receipt.barSummary&&<StaffBarReceiptDetails locale={locale} receipt={state.receipt.barSummary}/>}

@@ -74,19 +74,25 @@ export function useStaffRegister<S extends CheckoutScope['station']>({actorId,sc
  async function verifyCatalogue(matches:(latest:Catalogue<S>)=>boolean){
   if(state.kind!=='ready')return 'unavailable'
   return (await run(async signal=>{
-   const latest=await readCatalogue(signal)
-   if(!latest||signal.aborted)return 'unavailable'
-   if(matches(latest))return 'matching'
-   setState({kind:'ready',catalogue:latest})
-   return 'changed'
+   const operations=handoff.current
+   if(!operations||!await operations.beginTender(signal))return 'unavailable'
+   let verified=false
+   try{
+    const latest=await readCatalogue(signal)
+    if(!latest||signal.aborted)return 'unavailable'
+    if(matches(latest)){verified=true;return 'matching'}
+    setState({kind:'ready',catalogue:latest})
+    return 'changed'
+   }finally{if(!verified)operations.endTender()}
   }))??'unavailable'
  }
 
  async function submit(order:RegisterOrder){
-  if(state.kind!=='ready'||!handoff.current||running.current||!active.current)return false
+  if(state.kind!=='ready'||!handoff.current?.hasTender()||running.current||!active.current)return false
   let confirmed=false
   await run(async signal=>{
-   const result=await handoff.current?.submit(order,true)
+   const operations=handoff.current
+   const result=await operations?.submit(order,true).finally(()=>operations.endTender())
    if(signal.aborted)return
    if(result?.status==='confirmed'&&validReceipt(result.receipt)){confirmed=true;setState({kind:'confirmed',receipt:result.receipt})}
    else if(result?.status==='closed-unbooked')setState({kind:'closed-unbooked',workSessionId:result.reference.workSessionId})
@@ -115,6 +121,6 @@ export function useStaffRegister<S extends CheckoutScope['station']>({actorId,sc
    else setState({kind:(state.kind==='closed-unbooked'?state.workSessionId:state.receipt.workSessionId)===scope.workSessionId?'uncertain':'previous-session'})
   })
  }
- return {state,busy,retry:()=>run(check),verifyCatalogue,submit,next,closeUnbooked:transport.closeUnbooked?closeUnbooked:undefined}
+ return {state,busy,retry:()=>run(check),verifyCatalogue,releaseTender:()=>handoff.current?.endTender(),submit,next,closeUnbooked:transport.closeUnbooked?closeUnbooked:undefined}
 
 }

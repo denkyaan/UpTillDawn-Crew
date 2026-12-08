@@ -297,8 +297,19 @@ export async function exerciseStaffRegisterBrowser({actorId,scope,privateBackend
     const ordinaryName=tokens?{nl:'Tokens',en:'Tokens',fr:'Jetons',de:'Wertmarken'}[locale]:
      merch?'Merch':{nl:'Drank',en:'Drinks',fr:'Boissons',de:'Getränke'}[locale]
     const button=name=>register().getByRole('button',{name,exact:true})
+    const physicalKey=['upt-register-intent-v1',actorId,scope.station,scope.eventId,scope.workplaceId,'physical-tender'].join(':')
+    async function hasOtherTabTenderAccess(){
+     const colleague=await context.newPage()
+     const address=url+'/fixture-tender-tab'
+     try{
+      await colleague.route(address,r=>r.fulfill({status:200,contentType:'text/html',body:'<!doctype html><title>Tender fixture</title>'}))
+      await colleague.goto(address)
+      return await colleague.evaluate(key=>navigator.locks.request(key,{ifAvailable:true},held=>Boolean(held)),physicalKey)
+     }finally{await colleague.close()}
+    }
     async function verifyTenderCannotCollapse(){
      if(!ordinary)return
+     assert.equal(await hasOtherTabTenderAccess(),false,'a second tab cannot start collecting physical tender at the same desk')
      const tab=button(ordinaryName)
      // This is the actual signed application's tab, not a component stub.
      await tab.and(register().locator('[aria-expanded="true"]')).waitFor()
@@ -338,6 +349,7 @@ export async function exerciseStaffRegisterBrowser({actorId,scope,privateBackend
      await register().locator('[data-staff-tender-pending]').waitFor({state:'detached'})
      assert.equal(await button(ordinaryName).getAttribute('aria-disabled'),null)
      assert.equal(await page.evaluate(()=>window.dispatchEvent(new Event('beforeunload',{cancelable:true}))),true)
+     assert.equal(await hasOtherTabTenderAccess(),true,'explicitly resolving tender lets another tab open a new order')
      const linkReleases=await page.evaluate(()=>{
       const a=document.createElement('a')
       a.href='/tasks';document.querySelector('[data-app-shell-ready="true"]').append(a)

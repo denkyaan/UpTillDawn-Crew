@@ -33,7 +33,7 @@ export function StaffTokenCheckout(props:Props){
 
 function TokenSession(props:Props){
  const {locale}=props
- const {state,busy,retry,verifyCatalogue,submit,next,closeUnbooked}=useStaffRegister(props,receipt=>Boolean(receipt.tokenSummary))
+ const {state,busy,retry,verifyCatalogue,releaseTender,submit,next,closeUnbooked}=useStaffRegister(props,receipt=>Boolean(receipt.tokenSummary))
  const [title,checking,unavailable,uncertain,recheck,recorded,receiptLabel,nextLabel,,,,total,cash,vouchers]=copy[locale]
  const receipt=state.kind==='confirmed'?state.receipt.tokenSummary:null
  const [notice,setNotice]=useState<keyof typeof tenderStatus[Locale]|null>(null)
@@ -54,7 +54,7 @@ function TokenSession(props:Props){
   {(state.kind==='uncertain'||state.kind==='closed-unbooked'||state.kind==='previous-session'||state.kind==='previous-session-closeable')&&<StaffUnbookedResolution locale={locale}
    closed={state.kind==='closed-unbooked'} previousShift={state.kind==='previous-session'} previousShiftCloseable={state.kind==='previous-session-closeable'} busy={busy} close={closeUnbooked} next={()=>void next()}/>}
   {tariff&&notice&&<p role="alert" data-staff-token-tender-status={notice}>{tenderStatus[locale][notice]}</p>}
-  {tariff&&<TokenBasket key={tariffKey} tariff={tariff} locale={locale} busy={busy} verifyTender={verifyTender} submit={submit}/>}
+  {tariff&&<TokenBasket key={tariffKey} tariff={tariff} locale={locale} busy={busy} verifyTender={verifyTender} releaseTender={releaseTender} submit={submit}/>}
   {receipt&&state.kind==='confirmed'&&<>
    <p role="status">{recorded}</p>
    <p>{receiptLabel}: <output data-staff-token-receipt>{state.receipt.receiptId}</output></p>
@@ -66,7 +66,7 @@ function TokenSession(props:Props){
  </section>
 }
 
-function TokenBasket({tariff,locale,busy,verifyTender,submit}:{tariff:Parameters<typeof tokenCashQuote>[0];locale:Locale;busy:boolean;verifyTender:()=>Promise<boolean>;submit:(order:RegisterOrder)=>Promise<boolean>}){
+function TokenBasket({tariff,locale,busy,verifyTender,releaseTender,submit}:{tariff:Parameters<typeof tokenCashQuote>[0];locale:Locale;busy:boolean;verifyTender:()=>Promise<boolean>;releaseTender:()=>void;submit:(order:RegisterOrder)=>Promise<boolean>}){
  const [basket,setBasket]=useState(()=>tokenBasketFor(tariff.amounts))
  const [confirm,setConfirm]=useState(false)
  useStaffRegisterTenderGuard(confirm)
@@ -94,7 +94,7 @@ function TokenBasket({tariff,locale,busy,verifyTender,submit}:{tariff:Parameters
    {amount>0&&quote.status==='below-minimum'&&<p>{below}</p>}
   </div>
   {confirm&&quote.status==='ready'?
-   <><button type="button" disabled={busy} onClick={()=>setConfirm(false)}>{back}</button>
+   <><button type="button" disabled={busy} onClick={()=>{releaseTender();setConfirm(false)}}>{back}</button>
     <button type="button" disabled={busy} onClick={()=>{
      const order=prepareTokenCashOrder(tariff,basket,quote.cashCents)
      if(order)void submit(order)
