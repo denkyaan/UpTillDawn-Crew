@@ -34,7 +34,7 @@ function fixture({admin=true,role="admin",approved=true,rpcError=null,uploadErro
  const actor={id:user,role,approved,account_blocked:false,is_owner:false,effective_role:role}
  const table=name=>{
   const q={
-   select:()=>q,eq:()=>q,in:()=>q,
+   select:()=>q,eq:()=>q,in:()=>q,retry:()=>q,abortSignal:()=>q,is:()=>q,
    single:async()=>({data:{event_id:event,is_active:true},error:null}),
    maybeSingle:async()=>({data:{id:target,profile_photo_url:"photo.jpg"},error:null}),
    then:(accept,reject)=>Promise.resolve({
@@ -49,6 +49,7 @@ function fixture({admin=true,role="admin",approved=true,rpcError=null,uploadErro
    if(name==="upt_admin_profiles")return table("profiles")
    if(name==="upt_current_session_context")return {data:[actor],error:null}
    if(name==="upt_is_admin")return {data:admin,error:null}
+   if(name==="upt_create_event_document"&&!rpcError)return {data:item,error:null}
    return {data:null,error:rpcError}
   },
   from:name=>{calls.push(["from",name]);return table(name)},
@@ -122,12 +123,13 @@ test("invalid origin, mismatched IDs, denied role and self-deletion never mutate
  assert.equal(own.status,422)
  assert.equal(f.calls.some(x=>x[0]==="remove"),false)
 })
-test("document/checklist RPC failure rolls back newly uploaded media",async()=>{
+test("unconfirmed document metadata preserves uploaded media; checklist recovery is unchanged",async()=>{
  for(const [name,fields] of cases.slice(0,2)){
   const f=fixture({rpcError:{code:"TEST_REJECT"}})
   const r=await nativeWaveNineResponse(post(name,fields),f.db,"lib/actions/"+name)
-  assert.equal(r.status,422)
-  assert.deepEqual(f.calls.find(x=>x[0]==="remove")[2],[f.calls.find(x=>x[0]==="upload")[2]])
+  assert.equal(r.status,409)
+  assert.equal((await r.json()).code,"document_unconfirmed")
+  assert.equal(f.calls.some(x=>x[0]==="remove"),false)
  }
  const png=new File([new Uint8Array([137,80,78,71,13,10,26,10,0,0])],"ok.png",{type:"image/png"})
  const f=fixture({role:"staff",admin:false,rpcError:{code:"TEST_REJECT"}})

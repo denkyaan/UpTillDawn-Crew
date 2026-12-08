@@ -1,0 +1,151 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import {createRequire} from 'node:module'
+import {resolve} from 'node:path'
+import {build} from 'esbuild'
+import {createClient} from '@supabase/supabase-js'
+import {encode} from '../lib/migration/wire.ts'
+
+const actor='10000000-0000-4000-8000-000000000001'
+const event='10000000-0000-4000-8000-000000000002'
+const desk='10000000-0000-4000-8000-000000000003'
+const receipt='10000000-0000-4000-8000-000000000004'
+const foreign='10000000-0000-4000-8000-000000000005'
+const server='http://127.0.0.1:55323'
+const origin='https://uptilldawn-modern-main.uptilldawn.workers.dev'
+const names=['createInventoryTextEntry','createPriceListTextEntry','createEventDocument','createPriceListDocument']
+const stubs={
+ '@/lib/supabase/crew-server':'export const createClient=async()=>globalThis.__documentFixtureClient',
+ '@/lib/actions/auth':'export const getCurrentUser=async()=>null',
+ '@/lib/save-success':'export const revalidatePath=async()=>{}; export const markSaveSuccess=async()=>{}',
+ '@/lib/geoapify':'export const drivingRouteGeoapify=async()=>{}; export const geocodeGeoapify=async()=>{}',
+ '@/lib/facebook-event':'export const fetchFacebookEventInfo=async()=>{}',
+}
+async function loadHandlers(){
+ const {outputFiles}=await build({
+  stdin:{contents:`export { ${names.join(',')} } from './lib/actions/uptilldawn.ts';
+   export {nativeWaveNineResponse as nativeText} from './modern/src/api/native-wave-nine-safe-actions.ts';
+   export {finalCrewActionResponse as nativeFile} from './modern/src/api/native-final-crew-actions.ts';`,resolveDir:process.cwd()},
+  platform:'node',bundle:true,format:'cjs',write:false,packages:'external',
+  plugins:[{name:'document-test-adapters',setup(b){
+   b.onResolve({filter:/^@\//},p=>Object.hasOwn(stubs,p.path)?{path:p.path,namespace:'document-stub'}:
+    b.resolve(resolve(process.cwd(),p.path.slice(2)),{kind:p.kind,resolveDir:process.cwd()}))
+   b.onLoad({filter:/.*/,namespace:'document-stub'},p=>({contents:stubs[p.path]}))
+  }}],
+ })
+ const mod={exports:{}}
+ new Function('module','exports','require',outputFiles[0].text)(mod,mod.exports,createRequire(import.meta.url))
+ return mod.exports
+}
+function request(name,fd,lang='en'){
+ const id='lib/actions/uptilldawn.ts#'+name,form=new FormData()
+ form.set('_id',id);form.set('_args',JSON.stringify(encode([fd],form)))
+ return [new Request(origin+'/api/migration/actions',{method:'POST',headers:{Origin:origin,
+  'Sec-Fetch-Site':'same-origin','Cookie':'uptilldawn-language='+lang,'Accept-Language':'nl'},body:form}),id]
+}
+function fields(name,invalid=false){
+ const fd=new FormData()
+ for(const [key,value] of Object.entries({event_id:event,workplace_id:name==='createEventDocument'?'':desk,
+  title:'Fictitious document',kind:invalid?'invalid':'technical',audience:'employee',
+  workplace_name:invalid?'x'.repeat(200):'Drank',price_list_text:'Cola: twee bonnen',content:'Zes kratten'}))fd.set(key,value)
+ if(name.endsWith('Document'))fd.set('document',new File(['fixture only'],'fixture.txt',{type:'text/plain'}))
+ return fd
+}
+function fixture(mode){
+ const calls=[],uploads=new Set()
+ let row=null,scope=null
+ const fetch=async(raw,options)=>{
+  const url=new URL(raw)
+  assert.equal(url.origin,server,'requests must stay isolated')
+  const path=url.pathname
+  if(path.endsWith('/upt_is_admin')||path.endsWith('/upt_is_approved'))return Response.json(true)
+  if(path.endsWith('/upt_current_effective_role'))return Response.json('admin')
+  if(path.endsWith('/upt_current_profile'))return Response.json([{approved:true,account_blocked:false,role:'admin'}])
+  if(path.endsWith('/upt_current_session_context'))
+   return Response.json([{id:actor,approved:true,role:'admin',effective_role:'admin',account_blocked:false,is_owner:false}])
+  if(path.endsWith('/workplaces'))return Response.json({event_id:event,is_active:true})
+  if(path.startsWith('/storage/v1/object/work-media/')){
+   assert.equal(options.method,'POST')
+   const object=path.split('/work-media/')[1]
+   assert.ok(object.startsWith(actor+'/document/'))
+   calls.push(['upload',object]);uploads.add(object)
+   return Response.json({Key:'work-media/'+object})
+  }
+  if(path==='/storage/v1/object/work-media'&&options.method==='DELETE'){
+   calls.push(['delete'])
+   for(const p of JSON.parse(options.body).prefixes)uploads.delete(p)
+   return Response.json([])
+  }
+  if(path.endsWith('/upt_create_event_document')){
+   scope=JSON.parse(options.body)
+   assert.ok(uploads.has(scope.p_storage_path),'metadata follows actual upload')
+   calls.push(['register'])
+   if(!['missing','lookup-error'].includes(mode))row={id:receipt,event_id:scope.p_event,workplace_id:scope.p_workplace,uploaded_by:actor,
+    storage_path:scope.p_storage_path,kind:scope.p_kind,audience:scope.p_audience,title:scope.p_title,
+    file_name:scope.p_file_name,file_size_bytes:scope.p_file_size_bytes,is_active:true}
+   if(mode==='ok')return Response.json(receipt)
+   if(mode==='broken-response')return Response.json({unexpected:true})
+   if(mode==='lost-response')throw new Error('simulated dropped reply after commit')
+   return Response.json({code:'upstream_fixture'},503)
+  }
+  if(path.endsWith('/event_documents')){
+   calls.push(['verify',Object.fromEntries(url.searchParams)])
+   assert.equal(options.method,'GET')
+   assert.equal(url.searchParams.get('event_id'),'eq.'+event)
+   assert.equal(url.searchParams.get('workplace_id'),scope.p_workplace?'eq.'+desk:'is.null')
+   assert.equal(url.searchParams.get('uploaded_by'),'eq.'+actor)
+   assert.equal(url.searchParams.get('storage_path'),'eq.'+scope.p_storage_path)
+   if(mode==='lookup-error')return Response.json({code:'42501'},403)
+   if(mode==='wrong-scope')return Response.json([{...row,workplace_id:foreign}])
+   if(mode==='wrong-object')return Response.json([{...row,storage_path:actor+'/document/other.txt'}])
+   if(mode==='duplicated')return Response.json([row,row])
+   return Response.json(row?[row]:[])
+  }
+  throw Error('Unexpected fixture request '+path)
+ }
+ const db=createClient(server,'fixture',{global:{fetch},auth:{persistSession:false,autoRefreshToken:false}})
+ db.auth.getUser=async()=>({data:{user:{id:actor}},error:null})
+ return {db,calls,uploads}
+}
+
+test('Both document action runtimes preserve the object on a lost response and only recover the exact signed metadata',async t=>{
+ const h=await loadHandlers()
+ const labels={nl:'Opslaan van het document',en:'Document saving',fr:'L’enregistrement du document',de:'Das Speichern des Dokuments'}
+ for(const name of names)await t.test(name,async()=>{
+  for(const runtime of ['Next','Main'])for(const mode of ['ok','lost-response','broken-response','missing','lookup-error','wrong-scope','wrong-object','duplicated']){
+   const {db,calls,uploads}=fixture(mode)
+   const fd=fields(name)
+   const verified=['ok','lost-response','broken-response'].includes(mode)
+   globalThis.__documentFixtureClient=db
+   try{
+    if(runtime==='Next'){
+     if(verified)await h[name](fd)
+     else await assert.rejects(h[name](fd),{name:'EventDocumentUnconfirmed'})
+    }else{
+     const lang=Object.keys(labels)[['missing','lookup-error','wrong-scope','wrong-object'].indexOf(mode)]??'nl'
+     const [req,id]=request(name,fd,lang)
+     const response=await h[name.endsWith('Document')?'nativeFile':'nativeText'](req,db,id)
+     assert.equal(response.status,verified?200:409,mode)
+     if(!verified){
+      const result=await response.json()
+      assert.equal(result.code,'document_unconfirmed')
+      assert.ok(result.error.startsWith(labels[lang]))
+     }
+    }
+    assert.equal(uploads.size,1,name+' '+runtime+' '+mode)
+    assert.deepEqual(calls.map(x=>x[0]),mode==='ok'?['upload','register']:['upload','register','verify'],name+' '+runtime+' '+mode)
+   }finally{delete globalThis.__documentFixtureClient}
+  }
+ })
+ await t.test('bad final title or document type is rejected before upload',async()=>{
+  for(const name of ['createPriceListTextEntry','createPriceListDocument','createEventDocument']){
+   const {db,calls}=fixture('ok')
+   const [req,id]=request(name,fields(name,true))
+   assert.equal((await h[name.endsWith('Document')?'nativeFile':'nativeText'](req,db,id)).status,422)
+   assert.deepEqual(calls,[])
+   globalThis.__documentFixtureClient=db
+   try{await assert.rejects(h[name](fields(name,true)));assert.deepEqual(calls,[])}
+   finally{delete globalThis.__documentFixtureClient}
+  }
+ })
+})

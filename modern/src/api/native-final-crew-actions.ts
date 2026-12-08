@@ -1,3 +1,4 @@
+import {confirmUploadedEventDocument,eventDocumentUnconfirmedResponse,EventDocumentUnconfirmed} from "../../../lib/crew/event-document-write-confirmation.ts"
 // Final native action bundle — original crew briefings, personal instructions,
 // assigned tasks, event documents and driver trips. The deployed Main QA Worker
 // still blocks all writes; every entrypoint additionally verifies signed identity.
@@ -197,10 +198,8 @@ async function document(fd:FormData,db:MegaDb,a:AuthContext,priceList:boolean){
  if(manager(a)==="responsible_lead"&&!workplace)throw Error("Assigned workplace required")
  // This RPC enforces the authoritative event, workplace and role scope.
  const path=a.id+"/document/"+crypto.randomUUID()+"."+extension
- check(await db.storage.from("work-media").upload(path,file,{contentType:file.type,upsert:false}))
- try{
-  check(await db.rpc("upt_create_event_document",{
-   p_event:event,p_workplace:workplace,
+ const args={
+   p_event:event,p_workplace:workplace as unknown as string,
    p_kind:z.enum(["briefing","safety","map","procedure","permit","technical","crew"]).parse(fd.get("kind")),
    p_audience:z.enum(["employee","responsible","admin"]).parse(fd.get("audience")),
    p_title:title.parse(fd.get("title")),
@@ -208,8 +207,9 @@ async function document(fd:FormData,db:MegaDb,a:AuthContext,priceList:boolean){
    p_storage_path:path,p_file_name:safeUploadName(file.name),
    p_mime_type:file.type,p_file_size_bytes:file.size,
    p_offline_critical:fd.get("offline_critical")==="on"
-  }))
- }catch(e){await db.storage.from("work-media").remove([path]);throw e}
+ }
+ check(await db.storage.from("work-media").upload(path,file,{contentType:file.type,upsert:false}))
+ await confirmUploadedEventDocument(db,a.id,args,()=>db.rpc("upt_create_event_document",args))
 }
 async function geoapify(key:string,path:string,params:URLSearchParams){
  if(!key)throw Error("Geoapify unavailable")
@@ -311,5 +311,8 @@ export async function finalCrewActionResponse(
    default:return failure(404,"unknown_action")
   }
   return done()
- }catch{return failure(422,"action_failed")}
+ }catch(error){
+  if(error instanceof EventDocumentUnconfirmed)return eventDocumentUnconfirmedResponse(req)
+  return failure(422,"action_failed")
+ }
 }

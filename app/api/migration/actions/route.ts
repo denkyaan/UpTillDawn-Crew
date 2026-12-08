@@ -5,6 +5,7 @@ import {originalActions} from '@/lib/migration/original-action-registry'
 import {migrationRequestAllowed} from '@/lib/migration/main-qa-boundary'
 import {boundedMigrationForm} from '@/lib/migration/bounded-form'
 import {encode,decode} from '@/lib/migration/wire'
+import {EventDocumentUnconfirmed,eventDocumentUnconfirmedResponse} from '@/lib/crew/event-document-write-confirmation'
 export const dynamic='force-dynamic'
 const headers={'Cache-Control':'private, no-store'}
 const reject=(status:number,code:string)=>NextResponse.json({error:'De actie kon niet worden uitgevoerd. Probeer opnieuw.',code},{status,headers})
@@ -30,6 +31,7 @@ export async function POST(request:Request){
   if(Array.from(files.keys()).length)return reject(500,'unsupported_response')
   return NextResponse.json({value,refresh:true},{headers})
  }catch(error){
+  if(error instanceof EventDocumentUnconfirmed)return eventDocumentUnconfirmedResponse(request)
   if(isRedirectError(error)){
    const target=error.digest.split(';').slice(2,-2).join(';')
    const url=new URL(target,'https://uptilldawn-main.uptilldawn.workers.dev')

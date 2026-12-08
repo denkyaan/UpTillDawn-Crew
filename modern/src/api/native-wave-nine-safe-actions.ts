@@ -1,3 +1,4 @@
+import {confirmUploadedEventDocument,eventDocumentUnconfirmedResponse,EventDocumentUnconfirmed} from "../../../lib/crew/event-document-write-confirmation.ts"
 // Ninth guarded extraction: original text documents, checklist photo and
 // personnel cleanup. Main UI and production are unchanged; public writes off.
 import {z} from "zod"
@@ -26,7 +27,7 @@ async function writeTextDocument(fd:FormData,db:any,userId:string,priceList:bool
   .select("event_id,is_active").eq("id",workplace).single()
  if(postError||!post?.is_active||post.event_id!==event)
   throw Error("Source workplace validation denied")
- const heading=priceList?"Prijslijst · "+name:name
+ const heading=title.parse(priceList?"Prijslijst · "+name:name)
  const safe=name.replace(/[^a-z0-9-_]+/gi,"-").slice(0,priceList?60:80)||
   (priceList?"prijslijst":"inventaris")
  const fileName=priceList?safe+"-prijzen.txt":safe+".txt"
@@ -35,18 +36,14 @@ async function writeTextDocument(fd:FormData,db:any,userId:string,priceList:bool
  check(await db.storage.from("work-media").upload(path,blob,{
   contentType:"text/plain",upsert:false
  }))
- try{
-  check(await db.rpc("upt_create_event_document",{
+ const args={
    p_event:event,p_workplace:workplace,p_kind:"technical",p_audience:"employee",
    p_title:heading,p_description:body.slice(0,2000),p_storage_path:path,
    p_file_name:fileName,p_mime_type:"text/plain",
    p_file_size_bytes:new TextEncoder().encode(body).byteLength,
    p_offline_critical:true
-  }))
- }catch(error){
-  await db.storage.from("work-media").remove([path])
-  throw error
  }
+ await confirmUploadedEventDocument(db,userId,args,()=>db.rpc("upt_create_event_document",args))
 }
 async function finishChecklistItem(fd:FormData,db:any,userId:string){
  const item=uuid(fd.get("item_id"))
@@ -118,5 +115,8 @@ export async function nativeWaveNineResponse(
    default:return failure(404,"unknown_action")
   }
   return done()
- }catch{return failure(422,"action_failed")}
+ }catch(error){
+  if(error instanceof EventDocumentUnconfirmed)return eventDocumentUnconfirmedResponse(req)
+  return failure(422,"action_failed")
+ }
 }

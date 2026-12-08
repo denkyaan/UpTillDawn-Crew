@@ -13,6 +13,7 @@ import { responsibleHasConflict } from '@/lib/responsible-coverage'
 import { workplaceCapacityIsValid } from '@/lib/workplace-capacity'
 import { declineRequiresReason } from '@/lib/crew-self-service'
 import { safeUploadName, validateUploadSecurity } from '@/lib/upload-security'
+import {confirmUploadedEventDocument,type DocumentDb} from '@/lib/crew/event-document-write-confirmation'
 const uuid=z.string().uuid()
 const text=z.string().trim().min(1).max(200)
 async function adminClient(){
@@ -1144,9 +1145,7 @@ export async function createEventDocument(fd:FormData){
  const workplaceId=workplaceRaw?uuid.parse(workplaceRaw):undefined
  if(profile.role==='responsible_lead'&&!workplaceId)throw new Error('Verantwoordelijke documenten moeten aan een toegewezen werkplek gekoppeld zijn.')
  const storagePath=`${user.id}/document/${crypto.randomUUID()}.${ext}`
- const {error:uploadError}=await s.storage.from('work-media').upload(storagePath,fileValue,{contentType:fileValue.type,upsert:false})
- if(uploadError)throw new Error('Document uploaden mislukt.')
- const {error}=await s.rpc('upt_create_event_document',{
+ const args={
   p_event:eventId,
   p_workplace:(workplaceId??null) as unknown as string,
   p_kind:z.enum(['briefing','safety','map','procedure','permit','technical','crew']).parse(fd.get('kind')),
@@ -1158,9 +1157,10 @@ export async function createEventDocument(fd:FormData){
   p_mime_type:fileValue.type,
   p_file_size_bytes:fileValue.size,
   p_offline_critical:fd.get('offline_critical')==='on',
- })
- if(error)await s.storage.from('work-media').remove([storagePath])
- check(error)
+ }
+ const {error:uploadError}=await s.storage.from('work-media').upload(storagePath,fileValue,{contentType:fileValue.type,upsert:false})
+ if(uploadError)throw new Error('Document uploaden mislukt.')
+ await confirmUploadedEventDocument(s as unknown as DocumentDb,user.id,args,()=>s.rpc('upt_create_event_document',args))
  await revalidatePath('/events');await revalidatePath('/inventory');await revalidatePath('/notifications');await revalidatePath('/portals/administration/modules/documents')
 }
 export async function createInventoryTextEntry(fd:FormData){
@@ -1174,9 +1174,7 @@ export async function createInventoryTextEntry(fd:FormData){
  if(!workplace?.is_active||workplace.event_id!==eventId)throw new Error('Werkplek niet gevonden.')
  const storagePath=`${user.id}/document/${crypto.randomUUID()}.txt`
  const body=new Blob([content],{type:'text/plain'})
- const {error:uploadError}=await s.storage.from('work-media').upload(storagePath,body,{contentType:'text/plain',upsert:false})
- if(uploadError)throw new Error('Tekst opslaan mislukt.')
- const {error}=await s.rpc('upt_create_event_document',{
+ const args={
   p_event:eventId,
   p_workplace:workplaceId,
   p_kind:'technical',
@@ -1188,11 +1186,10 @@ export async function createInventoryTextEntry(fd:FormData){
   p_mime_type:'text/plain',
   p_file_size_bytes:new TextEncoder().encode(content).byteLength,
   p_offline_critical:true,
- })
- if(error){
-  await s.storage.from('work-media').remove([storagePath])
-  check(error)
  }
+ const {error:uploadError}=await s.storage.from('work-media').upload(storagePath,body,{contentType:'text/plain',upsert:false})
+ if(uploadError)throw new Error('Tekst opslaan mislukt.')
+ await confirmUploadedEventDocument(s as unknown as DocumentDb,user.id,args,()=>s.rpc('upt_create_event_document',args))
  await revalidatePath('/inventory');await revalidatePath('/workplaces')
 }
 
@@ -1207,16 +1204,16 @@ export async function createPriceListTextEntry(fd:FormData){
  if(!workplace?.is_active||workplace.event_id!==eventId)throw new Error('Werkplek niet gevonden.')
  const storagePath=`${user.id}/document/${crypto.randomUUID()}.txt`
  const body=new Blob([content],{type:'text/plain'})
- const {error:uploadError}=await s.storage.from('work-media').upload(storagePath,body,{contentType:'text/plain',upsert:false})
- if(uploadError)throw new Error('Prijslijst opslaan mislukt.')
- const title='Prijslijst · '+workplaceName
- const {error}=await s.rpc('upt_create_event_document',{
+ const title=text.parse('Prijslijst · '+workplaceName)
+ const args={
   p_event:eventId,p_workplace:workplaceId,p_kind:'technical',p_audience:'employee',
   p_title:title,p_description:content.slice(0,2000),p_storage_path:storagePath,
   p_file_name:`${workplaceName.replace(/[^a-z0-9-_]+/gi,'-').slice(0,60)||'prijslijst'}-prijzen.txt`,
   p_mime_type:'text/plain',p_file_size_bytes:new TextEncoder().encode(content).byteLength,p_offline_critical:true,
- })
- if(error){await s.storage.from('work-media').remove([storagePath]);check(error)}
+ }
+ const {error:uploadError}=await s.storage.from('work-media').upload(storagePath,body,{contentType:'text/plain',upsert:false})
+ if(uploadError)throw new Error('Prijslijst opslaan mislukt.')
+ await confirmUploadedEventDocument(s as unknown as DocumentDb,user.id,args,()=>s.rpc('upt_create_event_document',args))
  await revalidatePath('/sales');await revalidatePath('/workplaces')
 }
 
