@@ -7684,6 +7684,10 @@ export type Database = {
           profile_photo_url: string
         }[]
       }
+      upt_own_register_admin_close_review: {
+        Args: { p_confirmed: boolean; p_event: string; p_receipt: string; p_workplace: string }
+        Returns: Json
+      }
       upt_own_register_admin_photos: {
         Args: { p_event: string; p_tiles: string[]; p_workplace: string }
         Returns: Json

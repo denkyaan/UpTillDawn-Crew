@@ -43,7 +43,8 @@ WITH release_migrations(version,name) AS (
     ('20261207115000','driver_trip_status_once'),
     ('20261207232400','admin_own_receipt_evidence'),
     ('20261207235400','admin_register_review_intake'),
-    ('20261208005200','admin_register_review_pages')
+    ('20261208005200','admin_register_review_pages'),
+    ('20261208012200','admin_register_review_disposition')
 ), installed_release_migrations(version) AS (
   SELECT required.version
   FROM release_migrations required
@@ -732,9 +733,32 @@ WITH release_migrations(version,name) AS (
        AND NOT has_function_privilege('service_role',p.oid,'EXECUTE')
       FROM pg_proc p WHERE p.oid=to_regprocedure('public.upt_own_register_admin_review_page(uuid,uuid,uuid)')),false)
   UNION ALL
+  SELECT 'own_register_review_disposition_is_admin_confirmed', true,
+    EXISTS (SELECT 1 FROM installed_release_migrations WHERE version='20261208012200')
+    AND coalesce((
+      SELECT p.prosecdef AND p.provolatile='v' AND p.proconfig @> ARRAY['search_path=pg_catalog']::text[]
+       AND position('upt_private.own_register_assert_admin_event(p_event)' in p.prosrc)>0
+       AND position('upt_private.own_register_can_close_review() is not true' in p.prosrc)>0
+       AND position('p_confirmed is distinct from true' in p.prosrc)>0
+       AND position(('on conflict(case_id) d'||'o nothing') in p.prosrc)>0
+       AND has_function_privilege('authenticated',p.oid,'EXECUTE')
+       AND NOT has_function_privilege('anon',p.oid,'EXECUTE')
+       AND NOT has_function_privilege('service_role',p.oid,'EXECUTE')
+      FROM pg_proc p WHERE p.oid=to_regprocedure('public.upt_own_register_admin_close_review(uuid,uuid,uuid,boolean)')),false)
+    AND coalesce((SELECT r.relrowsecurity AND NOT EXISTS (
+      SELECT 1 FROM (VALUES ('anon'),('authenticated'),('service_role')) AS subject(role_name)
+      CROSS JOIN LATERAL aclexplode(coalesce(r.relacl,acldefault('r',r.relowner))) AS privilege
+      WHERE CASE WHEN privilege.grantee=0 THEN true
+                 ELSE pg_has_role(subject.role_name,privilege.grantee,'USAGE') END)
+      FROM pg_class r WHERE r.oid=(SELECT object_oid FROM private_relations WHERE relation_name='own_register_review_dispositions')),false)
+    AND coalesce((SELECT p.prosecdef AND p.provolatile='s' AND position('p.role=''admin''' in p.prosrc)>0
+      AND NOT EXISTS (SELECT 1 FROM (VALUES ('anon'),('authenticated'),('service_role')) AS subject(role_name)
+       WHERE has_function_privilege(subject.role_name,p.oid,'EXECUTE'))
+      FROM pg_proc p WHERE p.oid=(SELECT object_oid FROM private_functions WHERE signature='own_register_can_close_review()')),false)
+  UNION ALL
   SELECT 'main_tip_migration_in_history', false,
     EXISTS(SELECT 1 FROM installed_release_migrations
-      WHERE version='20261208005200')
+      WHERE version='20261208012200')
 )
 SELECT name,required,passed,
   CASE WHEN passed THEN 'PASS'

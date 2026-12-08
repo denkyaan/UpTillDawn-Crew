@@ -2,6 +2,7 @@ import {correctionReasons,type OwnRegisterAdminReport} from '@/lib/sales/own-reg
 import {ReloadRegisterReport} from './reload-register-report'
 import {OwnCashCount} from './own-cash-count'
 import {OwnRegisterReviewIntake} from './own-register-review-intake'
+import {OwnRegisterReviewDisposition} from './own-register-review-disposition'
 import {OwnRegisterCaseList,OwnRegisterReviewPages} from './own-register-review-pages'
 import type {OwnRegisterReceiptEvidence} from '@/lib/sales/own-register-receipt-evidence'
 
@@ -88,7 +89,9 @@ export function OwnRegisterTotals({locale,retryHref,closeHref,open,eventId,workp
        [t[8],euro.format(receiptEvidence.originalCents/100)],[t[9],euro.format(receiptEvidence.cashCents/100)],
        ...(receiptEvidence.station==='tokens'?[[t[10],vouchers.format(receiptEvidence.issuedVouchers)] as const]:[]),
       ])}
-      {receiptEvidence.correctionReason?<p>{c[0]+': '+c[4+correctionReasons.indexOf(receiptEvidence.correctionReason)]}</p>:
+      {receiptEvidence.correctionReason?<><p>{c[4+correctionReasons.indexOf(receiptEvidence.correctionReason)]}</p>
+       <OwnRegisterReviewDisposition key={[eventId,workplaceId,receiptEvidence.receiptId,receiptEvidence.reviewClosedAt].join(':')}
+        locale={locale} eventId={eventId} workplaceId={workplaceId} evidence={receiptEvidence}/></>:
        <OwnRegisterReviewIntake key={[eventId,workplaceId,receiptEvidence.receiptId].join(':')} locale={locale}
         eventId={eventId} workplaceId={workplaceId} evidence={receiptEvidence} reasons={c.slice(4)}/>}
      </div>}

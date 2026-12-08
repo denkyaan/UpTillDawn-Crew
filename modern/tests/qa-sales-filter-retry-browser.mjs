@@ -46,6 +46,8 @@ const reviewPaging={
  fr:['Signalements de caisse antérieurs','Page précédente'],
  de:['Ältere Kassenmeldungen','Vorherige Seite'],
 }
+const closureButton={nl:'Afsluiten zonder correctie',en:'Close without adjustment',fr:'Clôturer sans correction',de:'Ohne Korrektur abschließen'}
+const closedTime='2034-01-04T01:03:04Z'
 const lookupText={nl:'Bon opzoeken',en:'Find receipt',fr:'Rechercher le reçu',de:'Beleg suchen'}
 const words={
  nl:['Deze werkplek is niet beschikbaar voor dit evenement.','Werkplekken konden tijdelijk niet worden geladen.','Opnieuw proberen','Open het volledige evenement','Verkopen konden tijdelijk niet volledig worden geladen. Er wordt geen totaal getoond.','Geen transacties in de bestaande verkoopregistratie voor dit overzicht.','Prijslijst invoeren','Eén product en prijs per regel, bijvoorbeeld Cola: €3,00.','Prijslijstbestand','Kies een foto, PDF, Office-bestand, CSV of tekstbestand.'],
@@ -86,7 +88,7 @@ try{
     await ctx.addCookies([{name:'sb-127-auth-token',value:'base64-'+encode(session),url:origin},
      {name:'uptilldawn-language',value:locale,url:origin},{name:'uptilldawn-language-source',value:'account',url:origin}])
     await ctx.routeWebSocket('**/*',ws=>ws.close())
-    let olderReads=[],reviewWrites=[],reviewPending=false,receiptReads=[],receiptMode='exact',outage='',salesReads=[],documentReads=0,writes=[],registerReads=[],reportMode='inactive',priceMode='empty',priceReads=[],signReads=[],opened=[]
+    let closeMode=false,reviewClosed=false,closureWrites=[],olderReads=[],reviewWrites=[],reviewPending=false,receiptReads=[],receiptMode='exact',outage='',salesReads=[],documentReads=0,writes=[],registerReads=[],reportMode='inactive',priceMode='empty',priceReads=[],signReads=[],opened=[]
     const headers={'access-control-allow-origin':origin,'access-control-allow-headers':'*','access-control-allow-methods':'GET,POST,HEAD,OPTIONS',
       'access-control-expose-headers':'Content-Range, Retry-After','retry-after':'0'}
     await ctx.route('**/*',async r=>{
@@ -124,12 +126,23 @@ try{
       return r.fulfill({status:200,json:{eventId,workplaceId:workplace,receiptId:receiptRef,caseId:caseRef,
        requestedAt:recordedAt,reason:'wrong_items',station:'merch',status:'awaiting-manual-review'},headers})
      }
+     if(key==='upt_own_register_admin_close_review'){
+      const input=r.request().postDataJSON();closureWrites.push(input)
+      assert.deepEqual(input,{p_event:eventId,p_workplace:workplace,p_receipt:receiptRef,p_confirmed:true})
+      if(mobile||closureWrites.length===2)reviewClosed=true
+      if(closureWrites.length===1)return r.fulfill({status:503,json:{message:'unconfirmed fixture'},headers})
+      assert.equal(closureWrites.length,2,'no third closure attempt')
+      return r.fulfill({status:200,json:{eventId,workplaceId:workplace,receiptId:receiptRef,station:'merch',
+       recordedAt,originalCents:1238,cashCents:1240,issuedVouchers:0,redeemedHalfUnits:0,correctionReason:'wrong_items',
+       reviewClosedAt:closedTime,canCloseReview:false},headers})
+     }
      if(key==='upt_own_register_admin_receipt'){
       const input=r.request().postDataJSON();receiptReads.push(input)
       const receiptId=reportMode==='many-cases'?reviewRows[10].receiptId:receiptRef
       assert.deepEqual(input,{p_event:eventId,p_workplace:workplace,p_receipt:receiptId})
       const receipt={eventId,workplaceId:receiptMode==='wrong-place'?archived:workplace,receiptId,station:'merch',
-       recordedAt,originalCents:1238,cashCents:1240,issuedVouchers:0,redeemedHalfUnits:0,correctionReason:receiptMode==='unrecorded'&&!reviewPending?null:'wrong_items'}
+       recordedAt,originalCents:1238,cashCents:1240,issuedVouchers:0,redeemedHalfUnits:0,correctionReason:receiptMode==='unrecorded'&&!reviewPending?null:'wrong_items',
+       reviewClosedAt:closeMode&&reviewClosed?closedTime:null,canCloseReview:closeMode&&!reviewClosed}
       return r.fulfill({status:200,json:receipt,headers})
      }
      if(key==='upt_own_register_admin_report'){
@@ -387,6 +400,33 @@ try{
      await evidence.locator('[data-own-review-recorded]').waitFor()
      assert.equal(reviewWrites.length,mobile?1:2)
      if(!mobile)assert.deepEqual(reviewWrites[1],reviewWrites[0],'retry uses the identical confirmed request')
+     closeMode=true;reviewClosed=false;closureWrites=[]
+     await go(scoped+'&registerReport=1&receipt='+receiptRef)
+     const disposition=evidence.locator('[data-own-review-disposition]')
+     const close=disposition.getByRole('button',{name:closureButton[locale],exact:true})
+     const confirmClosure=disposition.getByRole('checkbox')
+     await disposition.waitFor()
+     assert.equal(await close.isDisabled(),true)
+     assert.equal(closureWrites.length,0)
+     await click(confirmClosure)
+     await click(close)
+     await disposition.locator('[data-own-review-closure-unknown]').waitFor()
+     assert.equal(await close.count(),0,'unknown outcome has no repeat closure')
+     await click(disposition.getByRole('button'))
+     if(!mobile){
+      await disposition.locator('[data-own-review-closure-retry]').waitFor()
+      assert.equal(closureWrites.length,1,'status verification may not write')
+      assert.equal(await close.isDisabled(),true,'confirmed absence still needs a fresh manual decision')
+      await click(confirmClosure)
+      await click(close)
+     }
+     await evidence.locator('[data-own-review-closed]').waitFor()
+     assert.equal(closureWrites.length,mobile?1:2)
+     assert.equal(await evidence.locator('[data-own-review-closed] time').getAttribute('datetime'),closedTime)
+     await go(scoped+'&registerReport=1&receipt='+receiptRef)
+     await evidence.locator('[data-own-review-closed]').waitFor()
+     assert.equal(await disposition.count(),0)
+     closeMode=false
      const count=registerReads.length
      await go(blocked+'&registerReport=1')
      await page.getByText(badScope,{exact:false}).waitFor()

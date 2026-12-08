@@ -21,7 +21,8 @@ export async function rehearseCandidateMigrationBatch({db,migration,preflight,ev
   ['20261207115000','driver_trip_status_once','driver_trip_status_is_serialized'],
   ['20261207232400','admin_own_receipt_evidence','own_register_admin_receipt_is_exact_read_only'],
   ['20261207235400','admin_register_review_intake','own_register_review_intake_requires_confirmation'],
- ['20261208005200','admin_register_review_pages','own_register_review_pages_are_scoped_read_only'],
+  ['20261208005200','admin_register_review_pages','own_register_review_pages_are_scoped_read_only'],
+  ['20261208012200','admin_register_review_disposition','own_register_review_disposition_is_admin_confirmed'],
  ]
  const query=db.query.bind(db)
  const get=async(sql,params)=> (await query(sql,params)).rows

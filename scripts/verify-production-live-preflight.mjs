@@ -43,6 +43,7 @@ const productionRequiredContracts=Object.freeze([
  'own_register_operator_photo_remains_private',
  'own_register_receipt_foundation_is_private',
  'own_register_report_remains_private',
+ 'own_register_review_disposition_is_admin_confirmed',
  'own_register_review_intake_requires_confirmation',
  'own_register_review_pages_are_scoped_read_only',
  'own_register_settlement_remains_private',

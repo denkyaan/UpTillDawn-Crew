@@ -56,6 +56,7 @@ try{
  alter default privileges in schema upt_private grant select,insert,update,delete on tables to service_role;
  alter default privileges in schema upt_private grant execute on functions to service_role;
  insert into profiles(id,approved,account_blocked) values ('${staff}',true,false),('${another}',true,false),('${manager}',true,false),('${assignedAdmin}',true,false);
+ update public.profiles set role='admin' where id='${manager}';
  insert into events values ('${event}','live',now()-interval '1 hour',now()+interval '1 hour'),
  ('${otherEvent}','live',now()-interval '1 hour',now()+interval '1 hour'),
  ('${preEvent}','draft',now()+interval '1 day',now()+interval '2 days');
@@ -86,6 +87,7 @@ try{
   '20261207232400_admin_own_receipt_evidence',
   '20261207235400_admin_register_review_intake',
   '20261208005200_admin_register_review_pages',
+  '20261208012200_admin_register_review_disposition',
   '20261206080600_private_own_register_operator_catalogue','20261206174800_admin_eco_cup_tariff',
   '20261207032100_private_own_register_operator_photo'])await db.exec(await migration(name))
  const measurePreflight=async name=>(await q(preflight)).rows.find(row=>row.name===name)?.passed
@@ -1000,7 +1002,7 @@ try{
  await localActor(assignedAdmin)
  await db.exec('set role authenticated')
  const immutablePreview={eventId:event,workplaceId:ownMerch,receiptId:rounded.receiptId,station:'merch',
-  originalCents:1238,cashCents:1240,issuedVouchers:0,redeemedHalfUnits:0,recordedAt:rounded.recordedAt,correctionReason:null}
+  originalCents:1238,cashCents:1240,issuedVouchers:0,redeemedHalfUnits:0,recordedAt:rounded.recordedAt,correctionReason:null,reviewClosedAt:null,canCloseReview:false}
  assert.deepEqual(await exactEvidence(),immutablePreview)
  assert.equal(await exactEvidence(rounded.receiptId,ownBar),null)
  assert.equal(await exactEvidence(uuid(815)),null)
@@ -1058,6 +1060,15 @@ try{
  assert.equal(await measurePreflight('own_register_review_pages_are_scoped_read_only'),false)
  await q("insert into supabase_migrations.schema_migrations(version,name) values ('20261208005200','admin_register_review_pages')")
  assert.equal(await measurePreflight('own_register_review_pages_are_scoped_read_only'),true)
+ assert.equal(await measurePreflight('own_register_review_disposition_is_admin_confirmed'),false)
+ await q("insert into supabase_migrations.schema_migrations(version,name) values ('20261208012200','admin_register_review_disposition')")
+ assert.equal(await measurePreflight('own_register_review_disposition_is_admin_confirmed'),true)
+ for(const role of ['anon','service_role']){
+  await db.exec('set role '+role)
+  await verify(single('select public.upt_own_register_admin_close_review($1,$2,$3,true) value',[event,ownMerch,rounded.receiptId]),{code:'42501'})
+  await db.exec('reset role')
+ }
+
  const more=(after,desk=ownMerch,target=event)=>single(
   'select public.upt_own_register_admin_review_page($1,$2,$3) value',[target,after,desk])
  for(const role of ['anon','service_role']){
@@ -1093,7 +1104,25 @@ try{
   assert.deepEqual(older.cases.map(row=>row.receiptId),Array.from({length:10},(_,i)=>uuid(212-i)))
   assert.ok(older.cases.every(row=>Object.keys(row).length===7&&row.eventId===event&&row.workplaceId===ownMerch))
   assert.deepEqual((await more(firstAnchor,null)).cases,older.cases)
-  const tail=await more(older.cases.at(-1).caseId)
+   // The head admin can close one of these pending fixture cases without
+  // any financial or inventory adjustment. Keep the write in the test transaction.
+  const close=(receipt,confirmed=true,desk=ownMerch,target=event)=>single(
+   'select public.upt_own_register_admin_close_review($1,$2,$3,$4) value',[target,desk,receipt,confirmed])
+  const oldest=uuid(201)
+  await localActor(assignedAdmin)
+  await db.exec('savepoint office_review')
+  await verify(close(oldest),{code:'42501'})
+  await db.exec('rollback to savepoint office_review; release savepoint office_review')
+  const officeOpen=await exactEvidence(oldest)
+  assert.equal(officeOpen.canCloseReview,false);assert.equal(officeOpen.reviewClosedAt,null)
+  await localActor(manager)
+  assert.equal((await exactEvidence(oldest)).canCloseReview,true)
+  for(const [args,code] of [[[oldest,false],'22023'],[[oldest,true,ownBar],'42501'],[[uuid(909)],'42501']]){
+   await db.exec('savepoint invalid_close')
+   await verify(close(...args),{code})
+   await db.exec('rollback to savepoint invalid_close; release savepoint invalid_close')
+  }
+ const tail=await more(older.cases.at(-1).caseId)
   assert.deepEqual(tail.cases.map(row=>row.receiptId),[uuid(202),uuid(201)])
   assert.equal(tail.hasOlder,false)
   assert.deepEqual((await more(tail.cases.at(-1).caseId)).cases,[])
@@ -1103,6 +1132,20 @@ try{
    await db.exec('rollback to savepoint denied_page; release savepoint denied_page')
   }
   assert.deepEqual((await adminAdapter(event,ownBar)).recentCorrections,[])
+  const beforeClose=await adminAdapter(event,ownMerch)
+  const closed=await close(oldest)
+  assert.ok(Date.parse(closed.reviewClosedAt))
+  assert.equal(closed.canCloseReview,false);assert.equal(closed.correctionReason,'wrong_tender')
+  assert.equal(closed.originalCents,1238);assert.equal(closed.cashCents,1240)
+  assert.deepEqual(await close(oldest),closed,'same final decision cannot change audit time')
+  assert.deepEqual(await exactEvidence(oldest),closed)
+  assert.deepEqual((await more(older.cases.at(-1).caseId)).cases.map(row=>row.receiptId),[uuid(202)])
+  const afterClose=await adminAdapter(event,ownMerch)
+  assert.equal(afterClose.correctionSummary.total,beforeClose.correctionSummary.total-1)
+  assert.deepEqual(afterClose.report,beforeClose.report)
+  await db.exec('reset role')
+  assert.equal(await single('select count(*)::int value from upt_private.own_register_review_dispositions'),1)
+  assert.equal(await single('select count(*)::int value from upt_private.own_register_correction_evidence'),22)
  }finally{await db.exec('rollback')}
  assert.deepEqual(await history(),historyBefore)
  assert.deepEqual(await bounds(),invBefore)
@@ -1135,7 +1178,8 @@ try{
    'own_register_receipt_foundation_is_private','own_register_settlement_remains_private',
    'own_register_report_remains_private','own_register_admin_report_is_signed_read_only',
    'own_register_correction_evidence_is_private','own_register_operator_catalogue_is_private','own_register_operator_photo_remains_private',
-   'own_register_admin_receipt_is_exact_read_only','own_register_review_intake_requires_confirmation',
+   'own_register_admin_receipt_is_exact_read_only','own_register_review_disposition_is_admin_confirmed',
+   'own_register_review_intake_requires_confirmation',
    'own_register_review_pages_are_scoped_read_only',
   ])assert.deepEqual(fullResult.find(row=>row.name===name),{name,required:true,passed:true,verdict:'PASS'})
   assert.ok(fullResult.some(row=>row.required&&row.passed===false&&row.verdict==='BLOCK RELEASE'),

@@ -30,6 +30,7 @@
     "20261207115000_driver_trip_status_once.sql": "ae4ef7f36ba6f9addc7a363470dd26b5f57a13b01f419f85d4df1cbd5fa378d1",
     "20261207232400_admin_own_receipt_evidence.sql": "0b0c2e31aeb00ffa0e56f56040e541d9c8b9af347a949cb02242e19128f6231e",
     "20261207235400_admin_register_review_intake.sql": "f76a9f9b40d9005936a8f258c9d3c4238c9cdf33e5151a93750b0e2c8e54262e",
-    "20261208005200_admin_register_review_pages.sql": "c50bd0dd61102c5c4ff5dbac79ff66735549d89ef43180a41a076a7b1bf1eee9"
+    "20261208005200_admin_register_review_pages.sql": "c50bd0dd61102c5c4ff5dbac79ff66735549d89ef43180a41a076a7b1bf1eee9",
+    "20261208012200_admin_register_review_disposition.sql": "d93329aa68ce07a3f2be993107806c4e51f5369711e5c876d860fc7a8eade35f"
   }
 }

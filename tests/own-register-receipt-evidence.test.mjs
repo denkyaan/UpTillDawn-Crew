@@ -4,15 +4,21 @@ import {parseOwnRegisterReceiptEvidence,confirmedOwnRegisterReview} from '../lib
 
 test('only exact receipt evidence with coherent immutable station amounts is shown',()=>{
  const input={eventId:'event',workplaceId:'desk',receiptId:'exact',station:'merch',originalCents:1238,cashCents:1240,
-  issuedVouchers:0,redeemedHalfUnits:0,recordedAt:'2034-01-03T23:30:09Z',correctionReason:'wrong_items'}
+  issuedVouchers:0,redeemedHalfUnits:0,recordedAt:'2034-01-03T23:30:09Z',correctionReason:'wrong_items',reviewClosedAt:null,canCloseReview:false}
  const preview=value=>parseOwnRegisterReceiptEvidence(value,'event','desk','exact')
  assert.deepEqual(preview(input),{receiptId:'exact',station:'merch',recordedAt:input.recordedAt,originalCents:1238,cashCents:1240,
-  issuedVouchers:0,redeemedHalfUnits:0,correctionReason:'wrong_items'})
+  issuedVouchers:0,redeemedHalfUnits:0,correctionReason:'wrong_items',reviewClosedAt:null,canCloseReview:false})
  for(const patch of [{workplaceId:'elsewhere'},{receiptId:'other'},{eventId:'other'},{cashCents:1238},
   {redeemedHalfUnits:2},{recordedAt:'2034-01-03T23:30:09'},{correctionReason:'refunded'},{operatorId:'private'}])
   assert.equal(preview({...input,...patch}),null)
  assert.ok(preview({...input,station:'bar',originalCents:0,cashCents:0,redeemedHalfUnits:1,correctionReason:null}))
  assert.ok(preview({...input,station:'tokens',originalCents:1000,cashCents:1000,issuedVouchers:5}))
+ assert.ok(preview({...input,canCloseReview:true}))
+ assert.ok(preview({...input,reviewClosedAt:'2034-01-04T11:00:00Z'}))
+ assert.equal(preview({...input,correctionReason:null,canCloseReview:true}),null)
+ assert.equal(preview({...input,reviewClosedAt:'tomorrow'}),null)
+ assert.equal(preview({...input,reviewClosedAt:'2034-01-04T11:00:00Z',canCloseReview:true}),null)
+
 })
 
 test('correction acknowledgement requires the exact receipt and a pending human-review case',()=>{
