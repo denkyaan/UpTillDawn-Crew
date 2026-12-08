@@ -107,6 +107,7 @@ export async function exerciseStaffRegisterBrowser({actorId,scope,privateBackend
  }):null
  let calls=[],lastIntent=null,badReceiptReads=0,failDiscovery=false,skipBooking=false
  let discoveryOverride=undefined,failSummary=false,malformedDiscovery=false,failPhoto=false,denyDiscovery=false
+ let summaryReadsCount=0
  let tariffChanged=false,merchChange=null,barChange=null
  let boundary
  const sameDesk=ref=>['station','eventId','workplaceId'].every(k=>ref[k]===scope[k])
@@ -142,6 +143,7 @@ export async function exerciseStaffRegisterBrowser({actorId,scope,privateBackend
    return privateBackend.photo(ref)
   },
   ...(ordinary?{async shiftSummary(ref){
+   summaryReadsCount++
    assert.deepEqual(ref,visibleScope)
    if(failSummary){failSummary=false;throw Error('Summary fixture unavailable')}
    return privateBackend.shiftSummary(ref)
@@ -376,6 +378,64 @@ export async function exerciseStaffRegisterBrowser({actorId,scope,privateBackend
      assert.equal(await button(checkout).count(),0)
      assert.deepEqual(calls,['discover'],'viewing a stale workpost never opens an unrelated sale')
     }
+    if(ordinary&&(process.env.UPT_DISPOSABLE_STAFF_SHIFT_SUMMARY==='1'||process.env.UPT_DISPOSABLE_STAFF_REDISCOVERY==='combined')){
+     assert.ok(endShift,'requires real disposable signed shift transition')
+     await page.clock.install()
+     await page.addInitScript(()=>{
+      let visible=true,online=true
+      Object.defineProperty(document,'visibilityState',{get:()=>visible?'visible':'hidden',configurable:true})
+      Object.defineProperty(navigator,'onLine',{get:()=>online,configurable:true})
+      window.fixtureVisible=value=>{visible=value;document.dispatchEvent(new Event('visibilitychange'))}
+      window.fixtureOnline=value=>{online=value;if(value)window.dispatchEvent(new Event('online'))}
+     })
+     await open(pageUrl)
+     await register().waitFor()
+     await activate(button(ordinaryName))
+     await verifyShiftTotal()
+     const tile=tokens?page.getByRole('button',{name:/^(?:€\s*5[.,]00|5[.,]00\s*€),/}):
+      page.getByRole('button',{name:merch?/^Shirt,/:/^Cola,/})
+     await activate(tile)
+     const basket=await tile.getAttribute('aria-label')
+     assert.match(basket,/: 1$/)
+     const panel=page.locator('[data-staff-shift-total]')
+     const summaryReads=()=>summaryReadsCount
+     const initialCount=summaryReads()
+     const refreshButton=panel.getByRole('button')
+     await activate(refreshButton)
+     await verifyShiftTotal()
+     assert.equal(summaryReads(),initialCount+1,'manual refresh reads the same live shift')
+     try{
+      await page.evaluate(()=>window.fixtureVisible(false))
+      await page.clock.fastForward(61_000)
+      assert.equal(summaryReads(),initialCount+1,'hidden tab does not poll')
+      await page.evaluate(()=>window.fixtureOnline(false))
+      await page.evaluate(()=>window.fixtureVisible(true))
+      await page.clock.fastForward(61_000)
+      assert.equal(summaryReads(),initialCount+1,'offline tab does not poll')
+      await endShift(true)
+      await page.evaluate(()=>window.fixtureOnline(true))
+      await panel.and(page.locator('[data-staff-shift-total="unavailable"]')).waitFor()
+      assert.equal(await panel.locator('[data-staff-shift-cash]').count(),0,'no stale current amount after the shift ends')
+      assert.equal(await tile.getAttribute('aria-label'),basket)
+      assert.equal(summaryReads(),initialCount+2)
+     }finally{await endShift(false)}
+     await page.clock.fastForward(31_000)
+     await verifyShiftTotal()
+     assert.equal(await tile.getAttribute('aria-label'),basket)
+     assert.equal(summaryReads(),initialCount+3)
+     assert.ok(!calls.includes('checkout'))
+     assert.deepEqual(await inspect(),before)
+     const last=summaryReads()
+     await activate(button(ordinaryName))
+     await panel.waitFor({state:'detached'})
+     await page.clock.fastForward(61_000)
+     assert.equal(summaryReads(),last,'closing the register stops summary polling')
+     console.log('Staff '+station+' signed Workplaces: current shift totals refreshed without touching basket or checkout',locale,mobile?'mobile':'desktop')
+     if(process.env.UPT_DISPOSABLE_STAFF_SHIFT_SUMMARY==='1')continue
+     await page.close()
+     page=await createPage()
+     calls=[]
+    }
     if(ordinary&&['1','combined'].includes(process.env.UPT_DISPOSABLE_STAFF_REDISCOVERY)){
      await page.clock.install()
      await page.addInitScript(()=>{
@@ -415,7 +475,7 @@ export async function exerciseStaffRegisterBrowser({actorId,scope,privateBackend
      assert.equal(calls.filter(call=>call==='discover').length,5)
      assert.ok(!calls.includes('checkout'))
      assert.deepEqual(await inspect(),before)
-     console.log('Staff '+station+' signed Workplaces: active shift refresh, no hidden/open polling, no checkout',locale,mobile?'mobile':'desktop')
+     console.log('Staff '+station+' signed Workplaces: active shift refresh, no hidden/open discovery, no checkout',locale,mobile?'mobile':'desktop')
      if(process.env.UPT_DISPOSABLE_STAFF_REDISCOVERY==='1')continue
      await page.close()
      page=await createPage()

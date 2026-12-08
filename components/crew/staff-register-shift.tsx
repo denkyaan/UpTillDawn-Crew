@@ -13,6 +13,8 @@ const copy={
  en:['Current register shift total','Checking…','Shift total unavailable.','Reload shift total','Recorded cash','Before rounding','Vouchers issued','Vouchers accepted','Based on register receipts, not on a physical count.'],
  de:['Summe der aktuellen Kassenschicht','Wird geprüft…','Schichtsumme nicht verfügbar.','Schichtsumme neu laden','Gebuchtes Bargeld','Vor Rundung','Ausgegebene Bons','Angenommene Bons','Aus Kassenbelegen, ohne physische Zählung.'],
 } as const
+const refreshIntervalMs=30_000
+const minimumRefreshGapMs=1_500
 const locales={nl:'nl-BE',fr:'fr-BE',en:'en-GB',de:'de-DE'} as const
 type ReadShift=(scope:CheckoutScope,signal:AbortSignal)=>Promise<unknown>
 
@@ -28,6 +30,7 @@ export function StaffRegisterShiftPanel({actorId,scope,locale,loadCatalogue,load
  const [report,setReport]=useState<StaffRegisterShift|'loading'|null>('loading')
  const active=useRef<AbortController|null>(null)
  const mounted=useRef(false)
+ const lastStarted=useRef(-Infinity)
  const [title,checking,unavailable,recheck,cash,before,issued,accepted,note]=copy[locale]
  const euro=(n:number)=>new Intl.NumberFormat(locales[locale],{style:'currency',currency:'EUR'}).format(n/100)
  const vouchers=(n:number)=>new Intl.NumberFormat(locales[locale]).format(n/2)
@@ -36,19 +39,34 @@ export function StaffRegisterShiftPanel({actorId,scope,locale,loadCatalogue,load
   active.current?.abort()
   const controller=new AbortController()
   active.current=controller
+  lastStarted.current=Date.now()
   setReport('loading')
   let timer:ReturnType<typeof setTimeout>|undefined
   try{
    const raw=await Promise.race([load(scope,controller.signal),new Promise<null>(r=>{timer=setTimeout(()=>r(null),8000)})])
    if(!controller.signal.aborted)setReport(readStaffRegisterShift(scope,raw))
   }catch{if(!controller.signal.aborted)setReport(null)}
-  finally{clearTimeout(timer);controller.abort()}
+  finally{clearTimeout(timer);controller.abort();if(active.current===controller)active.current=null}
  }
  useEffect(()=>{
   mounted.current=true
   let live=true
   queueMicrotask(()=>{if(live)void refresh()})
-  return ()=>{live=false;mounted.current=false;active.current?.abort()}
+  function refreshVisible(){
+   if(live&&document.visibilityState==='visible'&&navigator.onLine!==false&&!active.current&&
+      Date.now()-lastStarted.current>=minimumRefreshGapMs)void refresh()
+  }
+  window.addEventListener('focus',refreshVisible)
+  window.addEventListener('online',refreshVisible)
+  document.addEventListener('visibilitychange',refreshVisible)
+  const interval=setInterval(refreshVisible,refreshIntervalMs)
+  return ()=>{
+   live=false;mounted.current=false;active.current?.abort()
+   window.removeEventListener('focus',refreshVisible)
+   window.removeEventListener('online',refreshVisible)
+   document.removeEventListener('visibilitychange',refreshVisible)
+   clearInterval(interval)
+  }
  // Parent keys this panel on the verified station and work-session ID.
  // eslint-disable-next-line react-hooks/exhaustive-deps
  },[])
@@ -68,8 +86,7 @@ export function StaffRegisterShiftPanel({actorId,scope,locale,loadCatalogue,load
   <section className="space-y-2 rounded-xl border p-3" aria-label={title} aria-busy={report==='loading'} data-no-translate
    data-staff-shift-total={report==='loading'?'loading':report?'verified':'unavailable'}>
    <h3 className="font-bold">{title}</h3>
-   {report==='loading'?<p role="status">{checking}</p>:report===null?<><p role="status">{unavailable}</p>
-    <button className="rounded border px-3 py-1" type="button" onClick={()=>void refresh()}>{recheck}</button></>:<>
+   {report==='loading'?<p role="status">{checking}</p>:report===null?<p role="status">{unavailable}</p>:<>
     <dl className="grid grid-cols-2 gap-2">
      <div><dt>{cash}</dt><dd data-staff-shift-cash>{euro(report.totals.bookedCashCents)}</dd></div>
      {scope.station==='merch'&&<div><dt>{before}</dt><dd data-staff-shift-before>{euro(report.totals.originalCashSalesCents)}</dd></div>}
@@ -78,6 +95,7 @@ export function StaffRegisterShiftPanel({actorId,scope,locale,loadCatalogue,load
     </dl>
     <p className="text-sm text-muted-foreground">{note}</p>
    </>}
+   {report!=='loading'&&<button className="rounded border px-3 py-1" type="button" onClick={()=>void refresh()}>{recheck}</button>}
   </section>
   <StaffRegisterStation actorId={actorId} scope={scope} locale={locale} loadCatalogue={loadCatalogue} transport={operation}/>
  </>
