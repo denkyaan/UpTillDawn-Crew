@@ -102,6 +102,35 @@ export async function checkMixedRegisterXlsx({db,event,manager,ownMerch,legacyIt
   assert.equal(reconciliation.getCell('B12').value,'Niet ingesteld')
   assert.equal(reconciliation.getCell('D12').value,'Niet bevestigd')
   const paper=workbook.getWorksheet('Eigen kassa')
+  const desks=workbook.getWorksheet('Eigen kassa per werkplek')
+  assert.ok(desks,'cash closeout needs exact booked totals for each physical workplace')
+  assert.equal(desks.getCell('C4').value,'Werkplektype')
+  const rows=desks.getSheetValues().filter(row=>Array.isArray(row)&&row[3]==='Merch')
+  assert.equal(rows.length,1)
+  assert.deepEqual(rows[0].slice(2),[ownMerch,'Merch',2,34.73,34.75,0.02,0,0])
+  assert.equal(desks.getSheetValues().find(row=>row?.[3]==='Drank')[6],0)
+  assert.equal(desks.getSheetValues().find(row=>row?.[3]==='Drank')[9],4)
+  // A second Merch drawer's parity must remain independently verifiable even
+  // if it shares a station type. Fixture writes are savepoint-local.
+  await db.exec('savepoint second_own_drawer')
+  const second=uuid(122)
+  try{
+   await q("insert into public.workplaces(id,event_id,is_active,name) values ($1,$2,false,'Tweede Merch')",[second,event])
+   await q(`insert into upt_private.own_register_receipts(event_id,workplace_id,work_session_id,operator_id,
+     station,request_id,original_cents,cash_cents,issued_vouchers,redeemed_half_units,operation_lines)
+    select event_id,$3,work_session_id,operator_id,station,$4,1238,1240,0,0,operation_lines
+    from upt_private.own_register_receipts where event_id=$1 and workplace_id=$2 limit 1`,[event,ownMerch,second,uuid(123)])
+   const twoDrawers=await nativeSalesXlsx(client,new Request('https://uptilldawn-main.uptilldawn.workers.dev/api/uptilldawn/sales-export?event='+event),manager)
+   assert.equal(twoDrawers.status,200)
+   const scopedWorkbook=new ExcelJS.Workbook()
+   await scopedWorkbook.xlsx.load(Buffer.from(await twoDrawers.arrayBuffer()))
+   const scopedRows=scopedWorkbook.getWorksheet('Eigen kassa per werkplek').getSheetValues()
+    .filter(row=>Array.isArray(row)&&row[3]==='Merch')
+   assert.equal(scopedRows.length,2)
+   assert.deepEqual(scopedRows.find(row=>row[2]===second).slice(1),['Tweede Merch',second,'Merch',1,12.38,12.4,0.02,0,0])
+   assert.equal(scopedRows.find(row=>row[2]===ownMerch)[6],34.75)
+   assert.equal(scopedWorkbook.getWorksheet('Samenvatting').getCell('B5').value,14)
+  }finally{await db.exec('rollback to savepoint second_own_drawer; release savepoint second_own_drawer')}
   assert.equal(paper.getCell('B8').value,4)
   assert.equal(paper.getCell('C8').value,44.73)
   assert.equal(paper.getCell('D8').value,44.75)

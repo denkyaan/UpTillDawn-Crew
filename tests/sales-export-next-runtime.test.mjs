@@ -10,8 +10,14 @@ const time='2026-12-05T23:30:00Z'
 const request=new Request('https://crew.uptilldawn.workers.dev/api/uptilldawn/sales-export?event='+event)
 const total=(receiptCount,originalCashSalesCents,bookedCashCents,issuedHalfUnits,redeemedHalfUnits)=>
  ({receiptCount,originalCashSalesCents,bookedCashCents,issuedHalfUnits,redeemedHalfUnits})
+const desks=['11111111-1111-4111-8111-111111111112','11111111-1111-4111-8111-111111111113','11111111-1111-4111-8111-111111111114']
+const bookedWorkplaces=[
+ {workplaceId:desks[0],station:'tokens',...total(1,1000,1000,10,0)},
+ {workplaceId:desks[1],station:'bar',...total(1,0,0,0,8)},
+ {workplaceId:desks[2],station:'merch',...total(2,3473,3475,0,0)},
+]
 const paperReport={status:'confirmed',report:{source:'own-register-receipts',scope:'event',eventId:event,
- workplaceId:null,workSessionId:null,...total(4,4473,4475,10,8),outstandingHalfUnits:2,stations:{
+ workplaceId:null,workSessionId:null,bookedWorkplaces,...total(4,4473,4475,10,8),outstandingHalfUnits:2,stations:{
   tokens:total(1,1000,1000,10,0),bar:total(1,0,0,0,8),merch:total(2,3473,3475,0,0)
  }}}
 const rows=Array.from({length:1001},(_,i)=>({id:String(i),event_id:event,created_at:time,product_name:'Token '+i,workplace_id:'post',sale_category:'token',transaction_type:i===1000?'refund':'sale',quantity:1,unit_price_cents:200,total_cents:200,payment_method:'cash',notes:null,seller_id:null}))
@@ -111,6 +117,26 @@ test('Next XLSX includes same-time rows beyond the API cap, including a refund, 
   patch=null
   const paper=workbook.getWorksheet('Eigen kassa')
   assert.ok(paper,'a valid mixed export cannot leave out the separate signed register ledger')
+  const physicalDesks=workbook.getWorksheet('Eigen kassa per werkplek')
+  assert.deepEqual(physicalDesks.getRow(7).values.slice(2),[desks[2],'Merch',2,34.73,34.75,0.02,0,0])
+  assert.equal(physicalDesks.getCell('F6').value,0)
+  assert.equal(physicalDesks.getCell('I6').value,4)
+  for(const incomplete of [undefined,null,[],bookedWorkplaces.slice(0,2),
+   [bookedWorkplaces[0],bookedWorkplaces[0],bookedWorkplaces[2]],
+   [{...bookedWorkplaces[0],station:'invalid'},...bookedWorkplaces.slice(1)],
+   [{...bookedWorkplaces[0],bookedCashCents:999},{...bookedWorkplaces[1],bookedCashCents:1},bookedWorkplaces[2]]]){
+   own={...paperReport,report:{...paperReport.report,bookedWorkplaces:incomplete}}
+   const result=await GET(request)
+   assert.equal(result.status,200)
+   const unresolved=new ExcelJS.Workbook()
+   await unresolved.xlsx.load(Buffer.from(await result.arrayBuffer()))
+   const sheets=unresolved.getWorksheet('Eigen kassa per werkplek')
+   assert.match(sheets.getCell('A3').value,/niet bevestigd/)
+   assert.equal(sheets.rowCount,3,'no incomplete drawer amounts may be exported')
+   assert.equal(unresolved.getWorksheet('Eigen kassa').getCell('D8').value,44.75)
+   assert.equal(unresolved.getWorksheet('Samenvatting').getCell('B5').value,1998)
+  }
+  own=paperReport
   assert.equal(paper.getCell('C8').value,44.73)
   assert.equal(paper.getCell('D8').value,44.75)
   assert.equal(paper.getCell('E8').value,0.02)

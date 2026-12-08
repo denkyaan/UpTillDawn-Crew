@@ -543,6 +543,7 @@ WITH release_migrations(version,name) AS (
     EXISTS (SELECT 1 FROM installed_release_migrations WHERE version='20261205195500')
     AND coalesce((
       SELECT p.prosecdef AND p.provolatile='s' AND p.proconfig @> ARRAY['search_path=pg_catalog']::text[]
+        AND position('jsonb_build_object(''bookedWorkplaces'',desks)' in p.prosrc)>0
         AND position('recorded_issued::bigint*2' in p.prosrc)>0
         AND position('legacy_collected=0' in p.prosrc)>0
         AND position('jsonb_build_object(''outstandingHalfUnits'',null)' in p.prosrc)>0

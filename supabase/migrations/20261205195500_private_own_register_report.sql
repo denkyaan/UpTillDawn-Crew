@@ -4,7 +4,7 @@ create function upt_private.own_register_report(p_scope text,p_event uuid,p_work
 returns jsonb language plpgsql stable security definer set search_path=pg_catalog
 as $register$
 declare actor uuid:=auth.uid(); observed timestamptz:=statement_timestamp(); report jsonb;
- recorded_issued integer; legacy_collected integer; paper_balanced boolean;
+ recorded_issued integer; legacy_collected integer; paper_balanced boolean; desks jsonb;
 begin
  if actor is null or public.upt_is_approved() is not true or p_event is null
   or not coalesce(case p_scope
@@ -78,6 +78,20 @@ begin
  -- Only the authorized whole-event view can see historic paper counters.
  -- The cash and actual receipt totals remain independently usable.
  if p_scope='event' then
+  -- Same signed statement snapshot as the event/station totals. Immutable
+  -- receipt keys still identify drawers that are no longer active.
+  select case when count(*)<=500 then coalesce(jsonb_agg(jsonb_build_object(
+   'workplaceId',d.workplace_id,'station',d.station,'receiptCount',d.orders,
+   'originalCashSalesCents',d.original,'bookedCashCents',d.cash,
+   'issuedHalfUnits',d.issued,'redeemedHalfUnits',d.redeemed)
+   order by d.workplace_id,d.station),'[]'::jsonb) else null end
+  into desks from (
+   select r.workplace_id,r.station,count(*) orders,sum(r.original_cents) original,sum(r.cash_cents) cash,
+    sum(r.issued_vouchers)::numeric*2 issued,sum(r.redeemed_half_units) redeemed
+   from upt_private.own_register_receipts r where r.event_id=p_event
+   group by r.workplace_id,r.station order by r.workplace_id,r.station limit 501
+  ) d;
+  report:=report||jsonb_build_object('bookedWorkplaces',desks);
   select r.paper_issued,r.paper_collected into recorded_issued,legacy_collected
   from upt_private.paper_register_events r where r.event_id=p_event and r.mode='own';
   if found then

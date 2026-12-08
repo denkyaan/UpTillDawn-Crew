@@ -930,6 +930,7 @@ try{
  assert.equal(shiftReport.receiptCount,2)
  assert.equal(shiftReport.bookedCashCents,3475)
  assert.equal(shiftReport.outstandingHalfUnits,null)
+ assert.equal(shiftReport.bookedWorkplaces,undefined,'never widen a shift report')
  assert.equal(shiftReport.stations.tokens.receiptCount,0)
  await localActor(assignedAdmin)
  await verify(rollup('event'),{code:'42501'})
@@ -1003,6 +1004,11 @@ try{
  // The same condition that blocks the signed staff pre-tender check
  // must be shown as an unresolved paper balance, not a confirmed total.
  assert.deepEqual(totals.paperBalance,{recordedIssuedVouchers:5,legacyCollectedVouchers:0,state:'verified'})
+ assert.deepEqual(totals.bookedWorkplaces.find(desk=>desk.workplaceId===ownMerch),{
+  workplaceId:ownMerch,station:'merch',receiptCount:2,originalCashSalesCents:3473,
+  bookedCashCents:3475,issuedHalfUnits:0,redeemedHalfUnits:0})
+ assert.equal(barReport.bookedWorkplaces,undefined,'never widen a workplace report')
+
  await db.exec('begin')
  try{
   await q('update upt_private.paper_register_events set paper_issued=6,paper_collected=1 where event_id=$1',[event])

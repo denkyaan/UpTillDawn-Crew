@@ -24,7 +24,7 @@ function summary(label:string,totals:OwnRegisterAdminReport['totals']):ExportRow
 /** Keep original detailed sales and immutable cashier receipts in distinct
  * sheets. Cash booked in the ledger is not physical closing cash. */
 type ReviewPageReader=(afterCase:string,signal:AbortSignal)=>PromiseLike<{data:unknown;error:unknown}>
-export async function ownRegisterExport(input:unknown,eventId:string,readPage?:ReviewPageReader,requestSignal?:AbortSignal):Promise<{ledger:ExportRow[];corrections:ExportRow[]}|null>{
+export async function ownRegisterExport(input:unknown,eventId:string,readPage?:ReviewPageReader,requestSignal?:AbortSignal):Promise<{ledger:ExportRow[];corrections:ExportRow[];report:Pick<OwnRegisterAdminReport,'stations'>|'inactive'}|null>{
  const report=parseOwnRegisterAdminReport(input,eventId,null)
  if(report===null)return null
  const intro:ExportRow[]=[
@@ -33,7 +33,7 @@ export async function ownRegisterExport(input:unknown,eventId:string,readPage?:R
   [],
  ]
  if(report==='inactive')return {
-  ledger:[...intro,['Geen actieve eigen kassa of geboekte bonnen voor dit evenement.']],
+  report,ledger:[...intro,['Geen actieve eigen kassa of geboekte bonnen voor dit evenement.']],
   corrections:[['Geen actieve eigen kassa of geboekte bonnen voor dit evenement.']],
  }
  const outstanding=report.outstandingHalfUnits
@@ -56,7 +56,7 @@ export async function ownRegisterExport(input:unknown,eventId:string,readPage?:R
   ]:[]
  if(!balanceRows.length)return null
  return {
-  ledger:[...intro,['Werkplektype','Kassabonnen','Cash vóór afronding','Geboekte cash','Afrondingsverschil','Bonnen uitgegeven','Bonnen ingeleverd'],
+  report:{stations:report.stations},ledger:[...intro,['Werkplektype','Kassabonnen','Cash vóór afronding','Geboekte cash','Afrondingsverschil','Bonnen uitgegeven','Bonnen ingeleverd'],
    summary('Tokens',report.stations.tokens),summary('Drank',report.stations.bar),summary('Merch',report.stations.merch),
    summary('Totaal eigen kassa',report.totals),[],...balanceRows,...correctionRows],
   corrections:await correctionDetails(report,eventId,readPage,requestSignal),

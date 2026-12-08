@@ -7,6 +7,7 @@ import {exportSellerNames} from '@/lib/sales/export-seller-names'
 import {readSalesExportPages} from '@/lib/venue/sales-export-pages'
 import {ownRegisterExport,ownRegisterCorrectionsTitle,ownRegisterCorrectionsWidths,ownRegisterExportTitle,ownRegisterExportWidths,ownRegisterMoneyColumns,ownRegisterSourceNote} from '@/lib/sales/own-register-export'
 
+import {ownWorkplaceExportRows,ownWorkplaceExportTitle,ownWorkplaceExportWidths,ownWorkplaceHeaderRow,ownWorkplaceMoneyColumn} from '@/lib/sales/own-register-workplace-export'
 import {legacyCashExpectedUnknown,legacyCashOpeningUnknown,legacySalesCloseout} from '@/lib/sales/legacy-sales-closeout'
 
 export const runtime='nodejs'
@@ -147,6 +148,15 @@ export async function GET(request:Request){
   own.getRow(4).font={bold:true}
   for(let row=5;row<=8&&row<=ownRows.length;row++){
     for(const column of ownRegisterMoneyColumns)own.getRow(row).getCell(column).numFmt='€ #,##0.00'
+  }
+
+  const byWorkplace=wb.addWorksheet(ownWorkplaceExportTitle)
+  byWorkplace.addRows(ownWorkplaceExportRows(sales[4].data,ownReport.report,workplaceName))
+  ownWorkplaceExportWidths.forEach((width,index)=>{byWorkplace.getColumn(index+1).width=width})
+  if(byWorkplace.rowCount>=ownWorkplaceHeaderRow)byWorkplace.getRow(ownWorkplaceHeaderRow).font={bold:true}
+  for(let row=ownWorkplaceHeaderRow+1;row<=byWorkplace.rowCount;row++){
+    for(let column=1;column<=ownWorkplaceExportWidths.length;column++)
+      if(ownWorkplaceMoneyColumn(column))byWorkplace.getRow(row).getCell(column).numFmt='€ #,##0.00'
   }
 
   const corrections=wb.addWorksheet(ownRegisterCorrectionsTitle)
