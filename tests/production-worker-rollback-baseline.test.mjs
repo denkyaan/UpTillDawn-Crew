@@ -5,13 +5,18 @@ import { spawnSync } from 'node:child_process'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { collectRollbackBaseline,confirmAliasBaseline,productionDeploymentReader,releaseIdentity } from '../scripts/production-worker-rollback-baseline.mjs'
+import { collectRollbackBaseline,confirmAliasBaseline,productionDeploymentReader,readExactWranglerDeployment,releaseIdentity,verifyExactActiveProduction } from '../scripts/production-worker-rollback-baseline.mjs'
 
 const account='a'.repeat(32),token='synthetic-token-not-live'
 const identity={GITHUB_REPOSITORY:'denkyaan/UpTillDawn-Crew',GITHUB_EVENT_NAME:'workflow_dispatch',
  GITHUB_REF:'refs/heads/main',RELEASE_SHA:'e'.repeat(40),GITHUB_RUN_ID:'2000',GITHUB_RUN_ATTEMPT:'2'}
 const release=releaseIdentity(identity)
 const id=num=>'00000000-0000-4000-8000-'+String(num).padStart(12,'0')
+const receipt=(worker,version,args=['deploy'])=>[
+  {type:'wrangler-session',version:1,command_line_args:args},
+  {type:'deploy',version:1,worker_name:worker,worker_name_overridden:false,version_id:version},
+].map(row=>JSON.stringify(row)).join('\n')+'\n'
+
 function mockCloudflare(){
   const db=new Map([['crew',{deployment:id(11),version:id(12),previous:id(13)}],
     ['uptilldawn-crew',{deployment:id(21),version:id(22),previous:id(23)}]])
@@ -104,10 +109,16 @@ test('the production workflow requires the read-only capture before release and 
   const workflow=readFileSync(new URL('../.github/workflows/deploy-cloudflare.yml',import.meta.url),'utf8')
   const preflight=workflow.indexOf('node scripts/verify-production-live-preflight.mjs')
   const capture=workflow.indexOf('run: node scripts/production-worker-rollback-baseline.mjs --capture')
-  const push=workflow.indexOf('run: bash scripts/deploy-production-worker-with-secrets.sh')
+  const push=workflow.indexOf('bash scripts/deploy-production-worker-with-secrets.sh')
   const checkAlias=workflow.indexOf('node scripts/production-worker-rollback-baseline.mjs --verify-alias')
   const pushAlias=workflow.indexOf('npx wrangler deploy --config wrangler.alias.jsonc')
-  assert.ok(preflight>0&&preflight<capture&&capture<push&&push<checkAlias&&checkAlias<pushAlias)
+  const candidate=workflow.indexOf('node scripts/production-worker-rollback-baseline.mjs --verify-candidate')
+  const evidence=workflow.indexOf('name: Retain verified Production rollout evidence')
+  assert.ok(preflight>0&&preflight<capture&&capture<push&&push<checkAlias&&checkAlias<pushAlias&&pushAlias<candidate&&candidate<evidence)
+  for(const name of ['uptilldawn-crew','crew']){
+    assert.ok(workflow.includes(`WRANGLER_OUTPUT_FILE_PATH="$RUNNER_TEMP/upt-prod-${name}-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT.jsonl"`))
+  }
+  assert.equal(workflow.split('set -o noclobber; : > "$WRANGLER_OUTPUT_FILE_PATH"').length,3)
   assert.match(workflow.slice(workflow.indexOf('name: Deploy public Worker alias'),pushAlias),/set -euo pipefail/)
 })
 
@@ -142,4 +153,38 @@ globalThis.fetch=async (target,{method,headers})=>{
     assert.equal(invoke('--verify-alias').status,0)
     assert.equal(invoke('--verify-alias',{RELEASE_SHA:'f'.repeat(40)}).status,1)
   }finally{rmSync(work,{force:true,recursive:true})}
+})
+
+test('receipt binds candidate UUID to the production command and expected Worker; dry-run, duplicate and foreign outputs fail closed',()=>{
+  const candidate=receipt('crew',id(14),['deploy','--config','wrangler.alias.jsonc'])
+  assert.equal(readExactWranglerDeployment(candidate,'crew'),id(14))
+  for(const invalid of [
+    '',
+    candidate+candidate,
+    candidate.replace('false','true'),
+    candidate.replace('"version":1,"worker_name"', '"version":2,"worker_name"'),
+    receipt('crew',null,['deploy','--dry-run']),
+    receipt('crew',id(14),['deploy','--dry-run=false']),
+    receipt('crew',id(14),['versions','upload']),
+    receipt('uptilldawn-crew',id(22)),
+    receipt('crew',null),
+    candidate.replace('"version_id"', '"wrangler_environment":"staging","version_id"'),
+  ])assert.throws(()=>readExactWranglerDeployment(invalid,'crew'),/DEPLOY_RECEIPT/)
+})
+
+test('post-deploy verification trusts only the attempt receipt and both exact 100% current versions',async()=>{
+  const {db,read,calls}=mockCloudflare()
+  const baseline=await collectRollbackBaseline({read,release})
+  const receipts={crew:receipt('crew',id(14)),'uptilldawn-crew':receipt('uptilldawn-crew',id(24))}
+  await assert.rejects(verifyExactActiveProduction({read,release,baseline,receipts:{}}),/DEPLOY_RECEIPT/)
+  assert.equal(calls.length,6)
+  await assert.rejects(verifyExactActiveProduction({read,release,baseline,receipts}),/RELEASE_VERSION_NOT_ACTIVE/)
+  Object.assign(db.get('crew'),{deployment:id(15),version:id(14)})
+  Object.assign(db.get('uptilldawn-crew'),{deployment:id(25),version:id(24)})
+  const observed=await verifyExactActiveProduction({read,release,baseline,receipts})
+  assert.deepEqual(observed.workers,{crew:{deployment:id(15),version:id(14)},'uptilldawn-crew':{deployment:id(25),version:id(24)}})
+  db.get('crew').version=id(99)
+  await assert.rejects(verifyExactActiveProduction({read,release,baseline,receipts}),/RELEASE_VERSION_NOT_ACTIVE/)
+  Object.assign(db.get('crew'),{version:id(14),split:true})
+  await assert.rejects(verifyExactActiveProduction({read,release,baseline,receipts}),/AMBIGUOUS_ACTIVE_VERSION/)
 })

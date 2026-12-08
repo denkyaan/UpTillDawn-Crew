@@ -189,13 +189,21 @@ jobs:
           TRANSLATION_API_KEY: ${{ secrets.TRANSLATION_API_KEY }}
         # Upload the secrets additively with the release code. A standalone
         # Wrangler secret update would deploy the old Worker immediately.
-        run: bash scripts/deploy-production-worker-with-secrets.sh
+        run: |
+          set -euo pipefail
+          umask 077
+          export WRANGLER_OUTPUT_FILE_PATH="$RUNNER_TEMP/upt-prod-uptilldawn-crew-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT.jsonl"
+          (set -o noclobber; : > "$WRANGLER_OUTPUT_FILE_PATH")
+          bash scripts/deploy-production-worker-with-secrets.sh
 
       - name: Deploy public Worker alias
         shell: bash
         run: |
           set -euo pipefail
           node scripts/production-worker-rollback-baseline.mjs --verify-alias
+          umask 077
+          export WRANGLER_OUTPUT_FILE_PATH="$RUNNER_TEMP/upt-prod-crew-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT.jsonl"
+          (set -o noclobber; : > "$WRANGLER_OUTPUT_FILE_PATH")
           npx wrangler deploy --config wrangler.alias.jsonc
 
       - name: Capture upstream and alias Worker exceptions
@@ -243,6 +251,9 @@ jobs:
             echo "::error::Production service-worker smoke failed"
             exit 1
           fi
+
+      - name: Verify both exact active Production Worker versions
+        run: node scripts/production-worker-rollback-baseline.mjs --verify-candidate
 
       - name: Verify exact live Production marker
         run: node "$RUNNER_TEMP/upt-production-rollout-marker.mjs" --verify

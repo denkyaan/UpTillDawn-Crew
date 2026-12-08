@@ -62,13 +62,43 @@ export async function collectRollbackBaseline({read,release}){
   return {contract:1,...release,workers:Object.fromEntries(workers.map((worker,i)=>[worker,first[i]]))}
 }
 
-export async function confirmAliasBaseline({read,release,baseline}){
+function confirmBaselineIdentity(release,baseline){
   requireState(baseline?.contract===1&&['sha','runId','attempt'].every(k=>baseline[k]===release[k])&&
     workers.every(worker=>[baseline.workers?.[worker]?.deployment,baseline.workers?.[worker]?.version]
       .every(value=>typeof value==='string'&&uuid.test(value))),'BASELINE_IDENTITY')
+}
+
+export async function confirmAliasBaseline({read,release,baseline}){
+  confirmBaselineIdentity(release,baseline)
   const prior=baseline.workers.crew
   await confirmDeployable(read,'crew',prior)
   requireState(equal(prior,await activeVersion(read,'crew')),'ALIAS_CHANGED_SINCE_BASELINE')
+}
+
+// Parse only Wrangler's versioned machine receipt; dry runs do not have a
+// version UUID. A later listing alone does not identify this workflow's upload.
+export function readExactWranglerDeployment(receipt,worker){
+  requireState(workers.includes(worker)&&typeof receipt==='string'&&Buffer.byteLength(receipt)<=64*1024,'DEPLOY_RECEIPT')
+  let rows
+  try{rows=receipt.trim().split('\n').map(line=>JSON.parse(line))}
+  catch{throw Error('PRODUCTION_ROLLBACK_DEPLOY_RECEIPT')}
+  const [session,result]=rows
+  requireState(rows.length===2&&session?.type==='wrangler-session'&&session.version===1&&
+    Array.isArray(session.command_line_args)&&session.command_line_args[0]==='deploy'&&
+    !session.command_line_args.some(arg=>typeof arg!=='string'||/^--dry-run(?:=|$)/.test(arg))&&
+    result?.type==='deploy'&&result.version===1&&result.worker_name===worker&&
+    result.worker_name_overridden===false&&result.wrangler_environment==null&&
+    uuid.test(result.version_id??''),'DEPLOY_RECEIPT')
+  return result.version_id.toLowerCase()
+}
+
+export async function verifyExactActiveProduction({read,release,baseline,receipts}){
+  confirmBaselineIdentity(release,baseline)
+  const versions=workers.map(worker=>readExactWranglerDeployment(receipts?.[worker],worker))
+  const observed=await Promise.all(workers.map(worker=>activeVersion(read,worker)))
+  requireState(observed.every((active,i)=>active.version===versions[i]&&
+    active.deployment!==baseline.workers[workers[i]].deployment),'RELEASE_VERSION_NOT_ACTIVE')
+  return {contract:1,...release,workers:Object.fromEntries(workers.map((worker,i)=>[worker,observed[i]]))}
 }
 
 if(process.argv[1]===fileURLToPath(import.meta.url)){
@@ -85,6 +115,21 @@ if(process.argv[1]===fileURLToPath(import.meta.url)){
       const baseline=JSON.parse(await readFile(file,'utf8'))
       await confirmAliasBaseline({read,release,baseline})
       console.log('Production alias still matches the captured baseline. No traffic changed.')
+    }else if(process.argv[2]==='--verify-candidate'){
+      const baseline=JSON.parse(await readFile(file,'utf8'))
+      const paths=workers.map(worker=>join(process.env.RUNNER_TEMP,`upt-prod-${worker}-${release.runId}-${release.attempt}.jsonl`))
+      const results=await Promise.all(paths.map(path=>readFile(path,'utf8')))
+      const receipts=Object.fromEntries(workers.map((worker,i)=>[worker,results[i]]))
+      for(let attempt=0;;attempt++){
+        try{
+          await verifyExactActiveProduction({read,release,baseline,receipts})
+          break
+        }catch(error){
+          if(attempt===3||error?.message!=='PRODUCTION_ROLLBACK_RELEASE_VERSION_NOT_ACTIVE')throw error
+          await new Promise(resolve=>setTimeout(resolve,2000))
+        }
+      }
+      console.log('Both active Production versions match this release attempt. No traffic changed by verification.')
     }else throw Error('PRODUCTION_ROLLBACK_MODE')
   }catch(error){
     const code=/^PRODUCTION_ROLLBACK_[A-Z0-9_]+$/.test(error?.message??'')?error.message:'PRODUCTION_ROLLBACK_LOCAL_STATE'
