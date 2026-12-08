@@ -822,6 +822,14 @@ WITH release_migrations(version,name) AS (
         WHERE has_function_privilege(subject.role_name,p.oid,'EXECUTE'))
       FROM pg_proc p WHERE p.oid=(SELECT object_oid FROM private_functions
        WHERE signature='finish_maker_error_report(text,uuid,text,timestamp with time zone,integer,boolean)')),false)
+    AND coalesce((
+      SELECT p.prosecdef AND p.provolatile='s' AND p.proconfig @> ARRAY['search_path=pg_catalog']::text[]
+       AND position('upt_private.god_session_valid(p_token) is not true' in p.prosrc)>0
+       AND position('where r.id=p_report and r.status in' in p.prosrc)>0
+       AND has_function_privilege('authenticated',p.oid,'EXECUTE')
+       AND NOT has_function_privilege('anon',p.oid,'EXECUTE')
+       AND NOT has_function_privilege('service_role',p.oid,'EXECUTE')
+      FROM pg_proc p WHERE p.oid=to_regprocedure('public.upt_god_open_error_report(text,uuid)')),false)
   UNION ALL
   SELECT 'main_tip_migration_in_history', false,
     EXISTS(SELECT 1 FROM installed_release_migrations

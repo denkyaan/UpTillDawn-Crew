@@ -71,8 +71,12 @@ export async function rehearseCandidateMigrationBatch({db,migration,preflight,ev
      status text,confirmed_at timestamptz,updated_at timestamptz,unique(task_id,user_id));
     create table public.crew_notifications(user_id uuid,title text,body text,kind text,link text);
     create table public.user_error_reports(id uuid primary key,user_id uuid,status text,reported_count integer,
-     last_reported_at timestamptz,resolution_note text,resolved_at timestamptz,updated_at timestamptz);
-    insert into public.user_error_reports values('${makerReport}','${staff}','needs_maker',2,'${makerLast}',null,null,null);
+     last_reported_at timestamptz,resolution_note text,resolved_at timestamptz,updated_at timestamptz,
+     route text,error_name text,error_message text,ai_severity text,ai_summary text,maker_action text,created_at timestamptz);
+    insert into public.user_error_reports values('${makerReport}','${staff}','needs_maker',2,'${makerLast}',null,null,null,
+     '/fixture/old','Fictitious','Fictitious incident','high',null,null,'2026-01-01Z');
+    insert into public.user_error_reports (id,user_id,status,reported_count,last_reported_at,created_at)
+    select gen_random_uuid(),'${staff}','needs_maker',1,'2026-01-02Z','2026-01-02Z' from generate_series(1,105);
     create table public.driver_task_details(task_id uuid primary key,status text not null,estimated_drive_minutes int,
       passenger_name text,eta_at timestamptz,completed_at timestamptz);
     create table public.responsible_assignments(user_id uuid,event_id uuid,workplace_id uuid);
@@ -194,13 +198,25 @@ export async function rehearseCandidateMigrationBatch({db,migration,preflight,ev
    const latest=[fixtureMakerToken,makerReport,'Verified closure fixture note',makerLast,2]
    const notificationCount=()=>get("select count(*)::int count from public.crew_notifications where kind='error_report_resolved'")
    await localActor(staff)
+   const findIncident='select public.upt_god_open_error_report($1,$2) report'
    await db.exec('savepoint foreign_maker')
    try{
     await db.exec('set local role authenticated')
-    await assert.rejects(get(closeIncident,latest),{code:'42501'})
+    await assert.rejects(get(findIncident,latest.slice(0,2)),{code:'42501'})
    }finally{await db.exec('rollback to savepoint foreign_maker')}
+   await db.exec('savepoint foreign_maker_close')
+   try{
+    await db.exec('set local role authenticated')
+    await assert.rejects(get(closeIncident,latest),{code:'42501'})
+   }finally{await db.exec('rollback to savepoint foreign_maker_close')}
    await localActor(fixtureMaker)
    await db.exec('set local role authenticated')
+   const exactIncident=(await get(findIncident,latest.slice(0,2)))[0].report
+   assert.equal(exactIncident.id,makerReport)
+   assert.equal(exactIncident.reported_count,2)
+   assert.equal(exactIncident.route,'/fixture/old')
+   assert.equal('user_id' in exactIncident || 'stack_trace' in exactIncident,false)
+   assert.deepEqual(await get(findIncident,[fixtureMakerToken,'00000000-0000-4000-8000-00000000a321']),[{report:null}])
    for(const stale of [[...latest.slice(0,4),1],[...latest.slice(0,3),'2026-01-03T10:00:00.123455Z',2],
     [...latest.slice(0,3),null,2],[...latest.slice(0,4),null]]){
     assert.deepEqual(await get(closeIncident,stale),[{closed:false}])
@@ -210,6 +226,7 @@ export async function rehearseCandidateMigrationBatch({db,migration,preflight,ev
    assert.deepEqual(await get('select status,resolved_at from public.user_error_reports where id=$1',[makerReport]),[{status:'needs_maker',resolved_at:null}])
    await db.exec('set local role authenticated')
    assert.deepEqual(await get(closeIncident,latest),[{closed:true}])
+   assert.deepEqual(await get(findIncident,latest.slice(0,2)),[{report:null}])
    assert.deepEqual(await get(closeIncident,latest),[{closed:false}])
    await db.exec('reset role')
    assert.deepEqual(await notificationCount(),[{count:1}])

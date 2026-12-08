@@ -58,3 +58,30 @@ begin
  end if;
 end
 $maker_legacy$;
+
+-- A notification points to one open incident, not to the recent list window.
+-- No reporter identity, stack trace or arbitrary filters are returned here.
+create function public.upt_god_open_error_report(p_token text,p_report uuid)
+returns jsonb language plpgsql stable security definer
+set search_path='pg_catalog'
+as $maker_find$
+declare v_report jsonb;
+begin
+ if upt_private.god_session_valid(p_token) is not true then
+  raise exception 'Invalid God Mode session' using errcode='42501';
+ end if;
+ select jsonb_build_object(
+   'id',r.id,'route',r.route,'error_name',r.error_name,'error_message',r.error_message,
+   'status',r.status,'ai_severity',r.ai_severity,'ai_summary',r.ai_summary,'maker_action',r.maker_action,
+   'created_at',r.created_at,'last_reported_at',r.last_reported_at,'reported_count',r.reported_count
+ ) into v_report
+ from public.user_error_reports r
+ where r.id=p_report and r.status in ('reported','processing','needs_maker','maker_working','failed');
+ return v_report;
+end
+$maker_find$;
+
+revoke all on function public.upt_god_open_error_report(text,uuid)
+ from public,anon,authenticated,service_role;
+grant execute on function public.upt_god_open_error_report(text,uuid)
+ to authenticated;

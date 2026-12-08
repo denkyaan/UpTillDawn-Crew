@@ -23,7 +23,7 @@ const bundle=outputFiles.find(file=>file.path.endsWith('.js')).contents
 const ids=['40f46f8d-fa4f-4cab-bd35-ddc611a1d942','085269d9-ea47-4be6-a27b-980501b70d32']
 const reports=ids.map((id,i)=>({
  id,route:'/fixture/'+i,error_name:'Incident '+String.fromCharCode(65+i),error_message:'synthetic only '+i,
- status:'needs_maker',reported_count:1,created_at:'2026-01-01T00:00:00Z',
+ status:'needs_maker',reported_count:1,last_reported_at:'2026-01-01T00:00:00Z',created_at:'2026-01-01T00:00:00Z',
 }))
 let posts=[],closed=[],readMode='ok',closureMode='ok',reportReads=0
 const server=createServer(async(req,res)=>{
@@ -35,9 +35,17 @@ const server=createServer(async(req,res)=>{
   return json({head:'a'.repeat(40),files:[],connected:true,credentialStored:true,managedReadStatus:'not-configured'})
  }
  if(url.pathname==='/api/god/error-reports'&&req.method==='GET'){
+  if(url.searchParams.has('id')){
+   assert.equal(url.searchParams.get('id'),ids[0])
+   if (readMode==='down'||readMode==='exact-down')return json({error:'fixture exact unavailable'},503)
+   if (readMode==='closed')return json({report:null})
+   if (readMode==='mismatch')return json({report:reports[1]})
+   if (readMode==='slow')await new Promise(r=>setTimeout(r,700))
+   return json({report:reports[0]})
+  }
   reportReads++
   if(readMode==='down')return json({error:'fixture list unavailable'},503)
-  return json({reports:readMode==='closed'?[{...reports[0],status:'resolved'},reports[1]]:reports})
+  return json({reports:['closed','old','exact-down','mismatch','slow'].includes(readMode)?[reports[1]]:reports})
  }
  if(req.method==='POST'&&url.pathname==='/api/god/error-reports'){
   const chunks=[]
@@ -65,7 +73,7 @@ const recovery={nl:'AI & herstel',en:'AI & recovery',fr:'IA & réparation',de:'K
 let browser
 try{
  browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||undefined,args:['--no-sandbox']})
- for(const [locale,nav] of Object.entries(recovery))for(const mobile of [false,true]){
+ for(const locale of Object.keys(recovery))for(const mobile of [false,true]){
   const page=await browser.newPage({viewport:mobile?{width:390,height:844}:{width:1280,height:960},hasTouch:mobile,isMobile:mobile})
   page.setDefaultTimeout(5000)
   const tap=target=>mobile?target.tap():target.click()
@@ -78,13 +86,33 @@ try{
   const prompt=page.getByRole('textbox',{name:promptName})
   const refresh=async()=>{
    const before=reportReads
-   await tap(page.getByRole('button',{name:'Vernieuwen',exact:true}))
-   await page.waitForFunction(()=>!Array.from(document.querySelectorAll('button')).find(b=>b.textContent==='Vernieuwen')?.disabled)
+   const refreshName={nl:'Vernieuwen',en:'Refresh',fr:'Actualiser',de:'Aktualisieren'}[locale]
+   const refreshButton=page.getByRole('button',{name:refreshName,exact:true})
+   await tap(refreshButton)
+   await page.waitForFunction(name=>!Array.from(document.querySelectorAll('button')).find(b=>b.textContent===name)?.disabled,refreshName)
    assert.equal(reportReads,before+1)
   }
-  await visit('ok')
+  const copy={
+   nl:['Het gekoppelde foutrapport is niet meer open in deze omgeving.','Het gekoppelde foutrapport kon niet worden gecontroleerd. Kies Vernieuwen om het opnieuw te proberen.'],
+   en:['The linked incident is no longer open in this environment.','The linked incident could not be checked. Select Refresh to try again.'],
+   fr:['Le signalement lié n’est plus ouvert dans cet environnement.','Le signalement lié n’a pas pu être vérifié. Sélectionnez Actualiser pour réessayer.'],
+   de:['Der verknüpfte Fehlerbericht ist in dieser Umgebung nicht mehr offen.','Der verknüpfte Fehlerbericht konnte nicht geprüft werden. Wähle Aktualisieren, um es erneut zu versuchen.'],
+  }[locale]
+  await visit('slow')
+  await prompt.fill('A deliberate unrelated draft before the exact response')
+  await refresh()
+  assert.equal(await prompt.inputValue(),'A deliberate unrelated draft before the exact response')
+  assert.equal(await link(ids[0]).count(),0)
+  await visit('mismatch')
+  await page.getByText(copy[1],{exact:true}).waitFor()
+  assert.equal(await link(ids[1]).count(),0)
+  readMode='old'
+  await refresh()
+
   await link(ids[0]).waitFor()
   assert.match(await prompt.inputValue(),/synthetic only 0/)
+  await page.getByRole('article').filter({hasText:'Incident A'}).waitFor()
+  assert.equal(await page.getByRole('article').filter({hasText:'Incident A'}).count(),1)
   await tap(page.getByRole('article').filter({hasText:'Incident B'}).getByRole('button',{name:'AI OPLOSSEN',exact:true}))
   await link(ids[1]).waitFor()
   await prompt.fill('Explicit direction about incident B only')
@@ -99,11 +127,10 @@ try{
   await refresh()
   assert.equal(await link(ids[0]).count()+await link(ids[1]).count(),0,'an explicitly disconnected incident stays disconnected')
   await visit('closed')
-  await tap(page.getByRole('button',{name:nav,exact:true}))
+  await page.getByText(copy[0],{exact:true}).waitFor()
   await page.getByRole('article').filter({hasText:'Incident B'}).waitFor()
   assert.equal(await link(ids[0]).count(),0,'a closed incident is not auto-linked')
   await visit('down')
-  await tap(page.getByRole('button',{name:nav,exact:true}))
   await page.getByText(/Foutrapporten zijn tijdelijk niet beschikbaar/).waitFor()
   readMode='ok'
   await refresh()

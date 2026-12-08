@@ -1,3 +1,4 @@
+import {validExactMakerReport} from "../../../lib/god-mode-error-triage.ts"
 import {GodGitHubError,githubRetryHeaders} from "../../../lib/god-github-read.ts"
 import {ManagedGodGitHubError} from "../../../lib/god-github-installation.ts"
 import {godEvidenceReadCredential,type ManagedGodGitHubBindings} from "../../../lib/god-managed-github-read.ts"
@@ -116,14 +117,12 @@ async function errorReport(db:SupabaseClient,token:string,request:Request,env:Bu
  }
  // Main candidate is permanently pinned to Main QA Auth. It can inspect but
  // cannot write to a different environment's God Mode or close production bugs.
- const {data:reports,error:reportsError}=await db.rpc("upt_god_error_reports",{
-  p_token:token,p_limit:100
+ const {data,error:reportsError}=await db.rpc("upt_god_open_error_report",{
+  p_token:token,p_report:input.reportId
  })
- if(reportsError)throw new SourceError("Foutrapporten zijn tijdelijk niet controleerbaar.",503)
- const found=Array.isArray(reports)?reports.find(x=>x&&typeof x==="object"&&
-  (x as {id?:unknown}).id===input.reportId):undefined
- if(!found)throw new SourceError("Foutrapport niet meer gevonden. Vernieuw de lijst.",409)
- const report=found as ErrorReportEvidence
+ if(reportsError||!validExactMakerReport(data,input.reportId))throw new SourceError("Foutrapporten zijn tijdelijk niet controleerbaar.",503)
+ if(data===null)throw new SourceError("Foutrapport niet meer gevonden. Vernieuw de lijst.",409)
+ const report=data as ErrorReportEvidence
  const resolved=await godEvidenceReadCredential(async()=>{
   const {data:secret,error:secretError}=await db.rpc("upt_god_repository_secret",{p_token:token})
   if(secretError)throw new IncidentReleaseReadError()

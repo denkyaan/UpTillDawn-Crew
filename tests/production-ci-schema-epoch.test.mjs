@@ -42,7 +42,7 @@ test('fast validation catches missing or misplaced public RPC types for the new 
   '20261208191937_maker_error_closure_requires_current_occurrence.sql',
  ].map(file=>readFileSync('supabase/migrations/'+file,'utf8')).join('\n')
  const declared=[...migrations.matchAll(/^create function public\.([a-z0-9_]+)\(/gmi)].map(match=>match[1])
- assert.equal(declared.length,9)
+ assert.equal(declared.length,10)
  const types=readFileSync('types/crew-database.ts','utf8')
  const functions=types.slice(types.indexOf('    Functions: {'),types.indexOf('    Enums: {'))
  const names=[...functions.matchAll(/^      ([a-z0-9_]+):/gm)].map(match=>match[1])
@@ -51,6 +51,7 @@ test('fast validation catches missing or misplaced public RPC types for the new 
  assert.match(functions,/upt_own_register_admin_report: \{\n +Args: \{ p_event: string; p_workplace\?: string \}\n +Returns: Json\n/)
  assert.match(functions,/upt_own_register_admin_review_page: \{\n +Args: \{ p_after_case: string; p_event: string; p_workplace\?: string \}\n +Returns: Json\n/)
  assert.match(functions,/upt_own_register_admin_close_review: \{\n +Args: \{ p_confirmed: boolean; p_event: string; p_receipt: string; p_workplace: string \}\n +Returns: Json\n/)
+ assert.match(functions,/upt_god_open_error_report: \{\n +Args: \{ p_report: string; p_token: string \}\n +Returns: Json\n/)
  assert.match(functions,/upt_god_sql_diagnostics: \{\n +Args: \{ p_check: string; p_token: string \}\n +Returns: Json\n/)
  assert.match(functions,/upt_my_promotion_assignment_summary: \{\n +Args: never\n +Returns: \{\n +in_progress: number\n +not_started: number\n +unclassified: number\n +\}\[\]/)
 })

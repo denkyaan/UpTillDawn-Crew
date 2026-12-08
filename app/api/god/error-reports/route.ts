@@ -1,3 +1,4 @@
+import {validExactMakerReport} from '@/lib/god-mode-error-triage'
 import { z } from 'zod'
 import { authorizeStudio, StudioError, studioBody, studioFailure, studioManagedGitHubEnv, studioPublicRepositoryReader, studioResponse } from '@/lib/god-studio-server'
 import {godEvidenceReadCredential} from '@/lib/god-managed-github-read'
@@ -12,11 +13,19 @@ const postSchema=z.discriminatedUnion('action',[
 export async function GET(request:Request){
   try{
     const context=await authorizeStudio(request)
-    const limitRaw=new URL(request.url).searchParams.get('limit')
+    const query=new URL(request.url).searchParams
+    if(query.has('id')){
+      const id=z.string().uuid().safeParse(query.get('id'))
+      if(!id.success||query.getAll('id').length!==1)return studioResponse({error:'Ongeldig foutrapport.'},400)
+      const {data,error}=await context.client.rpc('upt_god_open_error_report',{p_token:context.token,p_report:id.data})
+      if(error||!validExactMakerReport(data,id.data))return studioResponse({error:'Foutrapport is tijdelijk niet controleerbaar.'},503)
+      return studioResponse({report:data})
+    }
+    const limitRaw=query.get('limit')
     const limit=Math.min(100,Math.max(1,Number(limitRaw||50)||50))
     const {data,error}=await context.client.rpc('upt_god_error_reports',{p_token:context.token,p_limit:limit})
-    if(error)throw error
-    return studioResponse({reports:Array.isArray(data)?data:[]})
+    if(error||!Array.isArray(data))return studioResponse({error:'Foutrapporten zijn tijdelijk niet controleerbaar.'},503)
+    return studioResponse({reports:data})
   }catch(error){
     return studioFailure(error)
   }
@@ -36,12 +45,10 @@ export async function POST(request:Request){
     // linked to the actual incident and a meaningful Maker verification note.
     const environment=currentGodEnvironment(process.env.NEXT_PUBLIC_SUPABASE_URL)
     if(!environment)throw new StudioError('Onbekende Maker-omgeving.',503)
-    const {data:items,error:readError}=await context.client.rpc('upt_god_error_reports',{p_token:context.token,p_limit:100})
-    if(readError)throw new StudioError('Foutrapporten zijn tijdelijk niet controleerbaar.',503)
-    const report=(Array.isArray(items)?items:[]).find((value:unknown)=>{
-      return Boolean(value&&typeof value==='object'&&'id' in value&&(value as {id:unknown}).id===body.reportId)
-    }) as ErrorReportEvidence|undefined
-    if(!report)throw new StudioError('Foutrapport niet meer gevonden. Vernieuw de lijst.',409)
+    const {data,error:readError}=await context.client.rpc('upt_god_open_error_report',{p_token:context.token,p_report:body.reportId})
+    if(readError||!validExactMakerReport(data,body.reportId))throw new StudioError('Foutrapporten zijn tijdelijk niet controleerbaar.',503)
+    if(data===null)throw new StudioError('Foutrapport niet meer gevonden. Vernieuw de lijst.',409)
+    const report=data as ErrorReportEvidence
     const resolved=await godEvidenceReadCredential(async()=>{
       const {data:secret,error:secretError}=await context.client.rpc('upt_god_repository_secret',{p_token:context.token})
       if(secretError)throw new IncidentReleaseReadError()

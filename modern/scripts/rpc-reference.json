@@ -100,6 +100,7 @@
     "upt_god_login_owner",
     "upt_god_logout",
     "upt_god_maker_log_snapshot",
+    "upt_god_open_error_report",
     "upt_god_repository_connect",
     "upt_god_repository_disconnect",
     "upt_god_repository_secret",
@@ -220,6 +221,12 @@
     "ownerAuthorizedProduction": true
   },
   "pendingLiveCatalogReverification": [
+    {
+      "rpc": "upt_god_open_error_report",
+      "migration": "20261208191937_maker_error_closure_requires_current_occurrence.sql",
+      "mainQaVerified": false,
+      "productionVerified": false
+    },
     {
       "rpc": "upt_god_error_report_resolve_verified",
       "migration": "20261208191937_maker_error_closure_requires_current_occurrence.sql",

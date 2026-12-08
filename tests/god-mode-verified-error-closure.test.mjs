@@ -79,7 +79,7 @@ test('God Mode: resolving a report requires a real manually entered retest and v
  const api=readFileSync('app/api/god/error-reports/route.ts','utf8')
  const ui=readFileSync('components/god-mode/god-studio.tsx','utf8')
  assert.match(api,/evaluateReleaseEvidence\(\{/)
- assert.match(api,/upt_god_error_reports/)
+ assert.match(api,/upt_god_open_error_report.*p_report:body.reportId/)
  assert.match(api,/p_note:verifiedIncidentNote\(body\.note,evidence\)/)
  assert.match(api,/p_expected_last_reported_at:report\.last_reported_at/)
  assert.match(api,/min\(30\)\.max\(4000\)/)

@@ -14,7 +14,7 @@ import {LANGUAGE_APPLIED_EVENT,initialUiLocale,parseUiLocale,type SupportedUiLoc
 import {editablePath,summarizeChanges,type SourceChange,type SourceEntry,type SourceTarget} from '@/lib/god-studio'
 import {humanizeAppError} from '@/lib/client-error-message'
 import {translateGodUi} from '@/lib/ui-translation-catalog-god'
-import {makerIncidentPrompt,pendingMakerIncidents} from '@/lib/god-mode-error-triage'
+import {makerIncidentPrompt,pendingMakerIncidents,validExactMakerReport} from '@/lib/god-mode-error-triage'
 import targets from '@/lib/god-source-index.json'
 
 const CodeEditor=dynamic(()=>import('./code-editor'),{ssr:false,loading:()=> <p>Code-editor laden…</p>})
@@ -52,6 +52,12 @@ const databaseAccessCopy={
  en:{intro:'Built-in checks use the server connection. Personal tokens for advanced actions are used only on the server.',heading:'Advanced SQL access',help:'Only needed to run custom SQL. The built-in checks above do not need a personal token.',linked:'Management token saved',unlinked:'No management token saved',unknown:'Management token status unverified',link:'Manage Supabase tokens',token:'Supabase Management API token',connect:'Connect SQL',disconnect:'Remove SQL token',saved:'SQL token saved.'},
  fr:{intro:'Les contrôles intégrés utilisent la connexion du serveur. Les jetons personnels des actions avancées sont utilisés uniquement sur le serveur.',heading:'Accès SQL avancé',help:'Nécessaire uniquement pour les requêtes SQL personnalisées. Les contrôles ci-dessus ne nécessitent aucun jeton personnel.',linked:'Jeton de gestion enregistré',unlinked:'Aucun jeton de gestion enregistré',unknown:'Statut du jeton de gestion non confirmé',link:'Gérer les jetons Supabase',token:'Jeton Supabase Management API',connect:'Connecter SQL',disconnect:'Supprimer le jeton SQL',saved:'Jeton SQL enregistré.'},
  de:{intro:'Integrierte Prüfungen nutzen die Serververbindung. Persönliche Token für erweiterte Aktionen werden nur auf dem Server verwendet.',heading:'Erweiterter SQL-Zugriff',help:'Nur für eigene SQL-Abfragen erforderlich. Die integrierten Prüfungen oben benötigen kein persönliches Token.',linked:'Verwaltungstoken gespeichert',unlinked:'Kein Verwaltungstoken gespeichert',unknown:'Status des Verwaltungstokens nicht bestätigt',link:'Supabase-Token verwalten',token:'Supabase-Management-API-Token',connect:'SQL verbinden',disconnect:'SQL-Token entfernen',saved:'SQL-Token gespeichert.'},
+} as const
+const incidentLinkCopy={
+  nl:{refresh:'Vernieuwen',loading:'Gekoppeld foutrapport controleren…',missing:'Het gekoppelde foutrapport is niet meer open in deze omgeving.',error:'Het gekoppelde foutrapport kon niet worden gecontroleerd. Kies Vernieuwen om het opnieuw te proberen.'},
+  en:{refresh:'Refresh',loading:'Checking the linked incident…',missing:'The linked incident is no longer open in this environment.',error:'The linked incident could not be checked. Select Refresh to try again.'},
+  fr:{refresh:'Actualiser',loading:'Vérification du signalement lié…',missing:'Le signalement lié n’est plus ouvert dans cet environnement.',error:'Le signalement lié n’a pas pu être vérifié. Sélectionnez Actualiser pour réessayer.'},
+  de:{refresh:'Aktualisieren',loading:'Verknüpften Fehlerbericht prüfen…',missing:'Der verknüpfte Fehlerbericht ist in dieser Umgebung nicht mehr offen.',error:'Der verknüpfte Fehlerbericht konnte nicht geprüft werden. Wähle Aktualisieren, um es erneut zu versuchen.'},
 } as const
 const proposalReadCopy={
  nl:['De AI heeft GitHub-leestoegang nodig om een concept te maken. Controleer de leesstatus bij Koppelingen.','AI tekstuitvoering opdracht','AI OPDRACHT UITVOEREN','AI maakt een concept…','Beschrijf de wijziging. De AI maakt een concept; niets wordt gepubliceerd.'],
@@ -92,19 +98,12 @@ type RecoveryReport={
   route:string
   error_name:string|null
   error_message:string
-  stack_trace:string|null
   status:string
-  ai_category:string|null
   ai_severity:string|null
   ai_summary:string|null
-  ai_user_message:string|null
-  maker_action_required:boolean
   maker_action:string|null
-  god_prompt:string|null
   reported_count:number
-  processing_attempts:number
   created_at:string
-  updated_at:string
 }
 type TextAiResult={
   base:string
@@ -174,6 +173,10 @@ export function GodStudio(){
   const [textAiResult,setTextAiResult]=useState<TextAiResult|null>(null)
   const [errorReports,setErrorReports]=useState<RecoveryReport[]>([])
   const [errorReportsStatus,setErrorReportsStatus]=useState<'loading'|'ready'|'error'>('loading')
+  const [linkedReport,setLinkedReport]=useState<RecoveryReport|null>(null)
+  const linkedReportId=useRef<string|null>(null)
+  const [incidentLinkStatus,setIncidentLinkStatus]=useState<'idle'|'loading'|'missing'|'error'>('idle')
+  const visibleErrorReports=linkedReport&&!errorReports.some(report=>report.id===linkedReport.id)?[linkedReport,...errorReports]:errorReports
   const [selectedErrorReport,setSelectedErrorReport]=useState<string|null>(null)
   const incidentIntent=useRef(false)
   const incidentRead=useRef(0)
@@ -273,26 +276,43 @@ export function GodStudio(){
     const timeout=AbortSignal.timeout(15_000)
     const signal=cancel?AbortSignal.any([cancel,timeout]):timeout
     const isCurrent=()=>!cancel?.aborted&&read===incidentRead.current
-    return api<{reports:RecoveryReport[]}>('/api/god/error-reports?limit=60',undefined,'GET',signal).then(data=>{
+    const requested=new URLSearchParams(window.location.search).get('error-report')
+    const recent=api<{reports:RecoveryReport[]}>('/api/god/error-reports?limit=60',undefined,'GET',signal).then(data=>{
       if(!isCurrent())return
-      const pending=pendingMakerIncidents(data.reports)
-      setErrorReports(pending)
+      if(!Array.isArray(data?.reports))throw new Error('Foutrapporten ontbreken.')
+      setErrorReports(pendingMakerIncidents(data.reports))
       setErrorReportsStatus('ready')
-      // A notification URL offers one initial selection. List refreshes
-      // must never replace a Maker's chosen incident or their draft prompt.
-      if(incidentIntent.current)return
-      incidentIntent.current=true
-      const requested=new URLSearchParams(window.location.search).get('error-report')
-      const report=pending.find(item=>item.id===requested)
-      if(!report)return
-      setSelectedErrorReport(report.id)
-      setTextAiPrompt(makerIncidentPrompt(report))
-      setTab('ai')
-    }).catch(error=>{
-      if(!isCurrent())return
-      setErrorReportsStatus('error')
-      throw error
+    }).catch(()=>{
+      if(isCurrent())setErrorReportsStatus('error')
     })
+    const offerLink=!incidentIntent.current&&requested!==null
+    const id=offerLink?requested:linkedReportId.current
+    if(id===null)return recent
+    if(offerLink)setTab('ai')
+    if(!/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(id)){
+      incidentIntent.current=true
+      setIncidentLinkStatus('missing')
+      return recent
+    }
+    if(offerLink)setIncidentLinkStatus('loading')
+    const exact=api<{report:RecoveryReport|null}>('/api/god/error-reports?id='+id.toLowerCase(),undefined,'GET',signal).then(data=>{
+      if(!isCurrent()||(offerLink?incidentIntent.current:linkedReportId.current!==id))return
+      if(!validExactMakerReport(data?.report,id))throw new Error('Onbevestigd foutrapport.')
+      linkedReportId.current=data.report?.id??null
+      setLinkedReport(data.report)
+      if(!offerLink){
+        if(!data.report)setSelectedErrorReport(current=>current===id?null:current)
+        return
+      }
+      incidentIntent.current=true
+      if(!data.report){setIncidentLinkStatus('missing');return}
+      setIncidentLinkStatus('idle')
+      setSelectedErrorReport(data.report.id)
+      setTextAiPrompt(makerIncidentPrompt(data.report))
+    }).catch(()=>{
+      if(isCurrent()&&offerLink&&!incidentIntent.current)setIncidentLinkStatus('error')
+    })
+    return Promise.all([recent,exact]).then(()=>{})
   },[])
   useEffect(()=>{
     const controller=new AbortController()
@@ -363,6 +383,7 @@ export function GodStudio(){
 
   function selectErrorReport(id:string,prompt:string){
     incidentIntent.current=true
+    setIncidentLinkStatus('idle')
     setSelectedErrorReport(id)
     setTextAiPrompt(prompt)
     setTextAiResult(null)
@@ -370,6 +391,7 @@ export function GodStudio(){
 
   function detachErrorReport(clearPrompt=false){
     incidentIntent.current=true
+    setIncidentLinkStatus('idle')
     setSelectedErrorReport(null)
     if(clearPrompt&&selectedErrorReport){setTextAiPrompt('');setTextAiResult(null)}
   }
@@ -429,6 +451,7 @@ export function GodStudio(){
        !Number.isSafeInteger(proof.runId)||proof.runId<=0){
       setMessage(incidentClosureUnconfirmed[locale]);return
     }
+    if(linkedReportId.current===reportId){linkedReportId.current=null;setLinkedReport(null)}
     setErrorReports(current=>current.filter(report=>report.id!==reportId))
     if(selectedErrorReport===reportId)detachErrorReport(true)
     setVerifyReportId(null);setVerifiedReleaseSha('');setVerificationNote('')
@@ -504,7 +527,7 @@ export function GodStudio(){
         <textarea
           aria-label={proposalReadCopy[locale][1]}
           value={textAiPrompt}
-          onChange={event=>{incidentIntent.current=true;setTextAiPrompt(event.target.value)}}
+          onChange={event=>{incidentIntent.current=true;setIncidentLinkStatus('idle');setTextAiPrompt(event.target.value)}}
           rows={7}
           maxLength={8000}
           placeholder="Bijvoorbeeld: voeg bij elke foutmelding een rapportageknop toe en laat de achtergrond-AI de oorzaak analyseren."
@@ -529,12 +552,15 @@ export function GodStudio(){
       <div className="space-y-3 rounded-2xl border p-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div><h2 className="text-xl font-black">AI foutherstel</h2><p className="text-sm text-muted-foreground">Gebruikersrapporten worden op de achtergrond geanalyseerd. Alleen fouten waarvoor makeractie nodig is komen hier bovenaan.</p></div>
-          <button type="button" disabled={busy} onClick={()=>void action(loadErrorReports)} className="rounded-xl border px-4 py-2">Vernieuwen</button>
+          <button type="button" disabled={busy} onClick={()=>void action(loadErrorReports)} className="rounded-xl border px-4 py-2">{incidentLinkCopy[locale].refresh}</button>
         </div>
+        {incidentLinkStatus!=='idle'&&<p role={incidentLinkStatus==='loading'?'status':'alert'} className="rounded-xl border p-4 text-sm">
+          {incidentLinkCopy[locale][incidentLinkStatus]}
+        </p>}
         {errorReportsStatus==='loading'&&<p role="status" className="rounded-xl border border-dashed p-4 text-sm">Foutrapporten laden…</p>}
         {errorReportsStatus==='error'&&<p role="alert" className="rounded-xl border border-red-500/40 p-4 text-sm">Foutrapporten zijn tijdelijk niet beschikbaar. Probeer opnieuw; dit betekent niet dat alle fouten zijn opgelost.</p>}
-        {errorReportsStatus==='ready'&&!errorReports.length&&<p className="rounded-xl border border-dashed p-4 text-sm text-muted-foreground">Geen open foutrapporten in de recente lijst.</p>}
-        {errorReports.map(report=><article key={report.id} className={"space-y-3 rounded-xl border p-4 "+(report.status==='needs_maker'?'border-amber-500/50':'')}>
+        {errorReportsStatus==='ready'&&!visibleErrorReports.length&&<p className="rounded-xl border border-dashed p-4 text-sm text-muted-foreground">Geen open foutrapporten in de recente lijst.</p>}
+        {visibleErrorReports.map(report=><article key={report.id} className={"space-y-3 rounded-xl border p-4 "+(report.status==='needs_maker'?'border-amber-500/50':'')}>
           <div className="flex flex-wrap items-start justify-between gap-2">
             <div>
               <p className="font-bold">{report.error_name||'Fout'} · {report.route}</p>

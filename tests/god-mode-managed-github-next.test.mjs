@@ -6,7 +6,7 @@ import {build} from 'esbuild'
 
 test('Next Maker source and SQL metadata use local read-only access without extending writes',async()=>{
  const {outputFiles}=await build({
-  stdin:{contents:"export {GET,POST} from './app/api/god/source/route';export {GET as SQL,POST as SQLPOST} from './app/api/god/sql/route';export {POST as ERRORPOST} from './app/api/god/error-reports/route';export {POST as TEXT} from './app/api/god/text-execution/route';export {GET as OVERVIEW} from './app/api/god/overview/route'",sourcefile:'maker-next-test.ts',resolveDir:process.cwd()},
+  stdin:{contents:"export {GET,POST} from './app/api/god/source/route';export {GET as SQL,POST as SQLPOST} from './app/api/god/sql/route';export {GET as ERRORGET,POST as ERRORPOST} from './app/api/god/error-reports/route';export {POST as TEXT} from './app/api/god/text-execution/route';export {GET as OVERVIEW} from './app/api/god/overview/route'",sourcefile:'maker-next-test.ts',resolveDir:process.cwd()},
   bundle:true,platform:'node',format:'esm',write:false,
   plugins:[{name:'mock-signed-edges',setup(builder){
    const mocks=new Map([
@@ -19,7 +19,7 @@ test('Next Maker source and SQL metadata use local read-only access without exte
    builder.onResolve({filter:/^@\//},async args=>builder.resolve(resolve(process.cwd(),args.path.slice(2)),{kind:args.kind,resolveDir:process.cwd()}))
   }}],
  })
- const {GET,POST,SQL,SQLPOST,ERRORPOST,TEXT,OVERVIEW}=await import('data:text/javascript;base64,'+Buffer.from(outputFiles[0].contents).toString('base64'))
+ const {GET,POST,SQL,SQLPOST,ERRORGET,ERRORPOST,TEXT,OVERVIEW}=await import('data:text/javascript;base64,'+Buffer.from(outputFiles[0].contents).toString('base64'))
  const original=globalThis.fetch
  const previousUrl=process.env.NEXT_PUBLIC_SUPABASE_URL
  const sha='a'.repeat(40)
@@ -253,10 +253,20 @@ test('Next Maker source and SQL metadata use local read-only access without exte
     legacyReads++
     return legacyStorageDown?{data:null,error:{code:'timeout'}}:{data:'expired-personal-fixture-key',error:null}
    }
-   if(name==='upt_god_error_reports')return {data:[{id:reportId,status:'failed',created_at:reportedAt,last_reported_at:recurrence??reportedAt,reported_count:recurrence?2:1}],error:null}
+   if(name==='upt_god_open_error_report'){assert.equal(body.p_report,reportId);return {data:{id:reportId,status:'failed',route:'/fixture',error_message:'synthetic only',created_at:reportedAt,last_reported_at:recurrence??reportedAt,reported_count:recurrence?2:1},error:null}}
    if(name==='upt_god_error_report_resolve_verified'){closures.push(body);return {data:stillCurrent,error:null}}
    return priorRpc(name,body)
   }
+  const readIncident=(query)=>ERRORGET(new Request('https://crew.uptilldawn.workers.dev/api/god/error-reports?'+query))
+  const exact=await readIncident('id='+reportId)
+  assert.equal(exact.status,200)
+  assert.equal((await exact.json()).report.id,reportId)
+  assert.equal((await readIncident('id='+reportId+'&id='+reportId)).status,400)
+  const exactRpc=globalThis.__makerRpc
+  globalThis.__makerRpc=async(name,args)=>name==='upt_god_open_error_report'||name==='upt_god_error_reports'?{data:null,error:null}:exactRpc(name,args)
+  assert.deepEqual(await (await readIncident('id='+reportId)).json(),{report:null})
+  assert.equal((await readIncident('limit=60')).status,503)
+  globalThis.__makerRpc=exactRpc
   globalThis.fetch=async (url,options)=>{
    assert.equal(options.method,'GET')
    proofReads.push(url)

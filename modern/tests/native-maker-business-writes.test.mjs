@@ -1,6 +1,7 @@
 import test from "node:test"
 import assert from "node:assert/strict"
 import {generateKeyPairSync} from "node:crypto"
+import {makerReadResponse} from "../src/api/native-maker-reads.ts"
 import app from "../src/api/worker.ts"
 import {nativeMakerBusinessResponse} from "../src/api/native-maker-business-writes.ts"
 
@@ -16,7 +17,7 @@ function request(path,method="POST",body=null,headers={}){
  return new Request(origin+path,{method,headers:h,
   ...(body===null?{}:{body:JSON.stringify(body)})})
 }
-function fixture({session=true,owner=true,changeError=null,repoSecret=null,repoError=null,stillCurrent=true,reports=[{id:uuid,status:"failed",created_at:date,last_reported_at:date,reported_count:1}]}={}){
+function fixture({session=true,owner=true,changeError=null,repoSecret=null,repoError=null,stillCurrent=true,reports=[{id:uuid,status:"failed",route:"/fixture",error_message:"synthetic only",created_at:date,last_reported_at:date,reported_count:1}]}={}){
  const calls=[]
  const db={
   rpc:async(name,args)=>{
@@ -24,7 +25,7 @@ function fixture({session=true,owner=true,changeError=null,repoSecret=null,repoE
    if(name==="upt_god_session_valid")return {data:session,error:null}
    if(name==="upt_current_is_owner")return {data:owner,error:null}
    if(name==="upt_god_repository_secret")return {data:repoSecret,error:repoError}
-   if(name==="upt_god_error_reports")return {data:reports,error:null}
+   if(name==="upt_god_open_error_report")return {data:reports.find(report=>report.id===args.p_report)??null,error:null}
    if(name==="upt_god_error_report_resolve_verified")return {data:stillCurrent,error:changeError}
    if(name==="upt_god_repository_connect"||name==="upt_god_repository_disconnect"||
       name==="upt_save_automation_rule"||name==="upt_god_data_mutate"||
@@ -172,7 +173,7 @@ test("Maker report closure requires latest successful Main deploy strictly newer
   assert.ok(calls[0].url.includes("/actions/workflows/deploy-main.yml/runs?"))
   assert.ok(calls.every(call=>call.auth==="Bearer synthetic-maker-evidence-read-key"))
   assert.doesNotMatch(JSON.stringify(end),/synthetic-maker-evidence-read-key/)
-  const stale=fixture({reports:[{id:uuid,status:"failed",created_at:date,last_reported_at:"2026-11-23T12:00:00Z",reported_count:2}]})
+  const stale=fixture({reports:[{id:uuid,status:"failed",route:"/fixture",error_message:"synthetic only",created_at:date,last_reported_at:"2026-11-23T12:00:00Z",reported_count:2}]})
   const no=await run(stale,"report",request("/api/god/error-reports","POST",payload))
   assert.equal(no.status,409)
   assert.ok(!stale.calls.some(x=>x.name==="upt_god_error_report_resolve_verified"))
@@ -357,4 +358,22 @@ test("signed Main incident proof uses the installed read-only GitHub App without
   assert.equal(provider.length,0)
   assert.ok(mismatch.calls.every(call=>call.name!=="upt_god_error_report_resolve_verified"&&call.name!=="upt_god_repository_secret"))
  }finally{globalThis.fetch=original}
+})
+
+test("an older exact open incident can be read without trusting the recent list or accepting an unexpected row",async()=>{
+ const f=fixture()
+ const route="/api/god/error-reports"
+ const read=(query="",signed=cookie)=>makerReadResponse(f.db,request(route+query,"GET"),signed,route)
+ assert.equal((await read("?id="+uuid,"")).status,401)
+ assert.equal((await read("?id="+uuid+"&id="+uuid)).status,400)
+ const exact=await read("?id="+uuid)
+ assert.equal(exact.status,200)
+ assert.equal((await exact.json()).report.id,uuid)
+ assert.deepEqual(f.calls.filter(x=>x.name==="upt_god_open_error_report"),[{name:"upt_god_open_error_report",args:{p_token:"signed-maker-token",p_report:uuid}}])
+ assert.deepEqual(await (await read("?id=00000000-0000-4000-8000-00000000a321")).json(),{report:null})
+ const raw=f.db.rpc
+ f.db.rpc=(name,args)=>name==="upt_god_error_reports"?Promise.resolve({data:null,error:null}):raw(name,args)
+ assert.equal((await read("?limit=60")).status,503)
+ f.db.rpc=(name,args)=>name==="upt_god_open_error_report"?raw(name,{...args,p_report:uuid}):raw(name,args)
+ assert.equal((await read("?id=00000000-0000-4000-8000-00000000a321")).status,503)
 })

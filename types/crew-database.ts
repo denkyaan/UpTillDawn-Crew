@@ -7385,6 +7385,10 @@ export type Database = {
         Args: { p_limit?: number; p_token: string }
         Returns: Json
       }
+      upt_god_open_error_report: {
+        Args: { p_report: string; p_token: string }
+        Returns: Json
+      }
       upt_god_repository_connect: {
         Args: { p_secret: string; p_token: string }
         Returns: undefined
