@@ -18,7 +18,7 @@ export type MerchTile=TileBase&{menu:MerchMenu;priceCents:number}
 type Line={productId:string;quantity:number}
 export type BarOrder={lines:Line[];collected:number;receivedHalfPieces:number;ecoCup?:BarEcoMark}
 const emptyReceived={halfUnits:0,halfPieces:0}
-export type MerchOrder={lines:Line[];tender:MerchTender;totalCents:number}
+export type MerchOrder={lines:(Line&{price:number})[];tender:MerchTender;totalCents:number}
 type CompletedOrder={lines:(Line&{name:string})[];total:number;tender:MerchTender|null;cashGrossCents?:number;practiceCups?:number;received?:number;receivedHalfPieces?:number}
 const words={
  nl:['Tik om toe te voegen. Houd ingedrukt of druk op min om er één weg te halen.','Geen producten in dit menu.','Uitverkocht','Afbreken','Afrekenen','bonnetje','bonnetjes','Bestelling niet geboekt. Probeer opnieuw.','Barkassa','Afgerekend','Totaal','Volgende'],
@@ -162,7 +162,7 @@ function TileRegister(props:RegisterProps){
  const cashOnly=props.mode==='merch'&&props.cashOnly===true
  const checkCash=props.mode==='merch'&&cashOnly?props.checkCash:undefined
  const [cashNotice,setCashNotice]=useState<'changed'|'unavailable'|null>(null)
- const tender=cashOnly&&chosenTender!=='cash'?null:chosenTender
+ const [verifiedCashOrder,setVerifiedCashOrder]=useState<string|null>(null)
  const [{basket,cups},setCart]=useState<{basket:ReadonlyMap<string,number>;cups:number}>(()=>({basket:new Map(),cups:0}))
  const [{halfUnits:receivedUnits,halfPieces:receivedHalfPieces},setReceived]=useState(emptyReceived)
  const checkVouchers=props.mode==='bar'&&!props.preview&&!props.cupPractice?props.checkVouchers:undefined
@@ -197,6 +197,9 @@ function TileRegister(props:RegisterProps){
   const quantity=basket.get(product.id)??0
   return quantity>0?[{productId:product.id,name:product.name,quantity,price:product.price,available:product.available}]:[]
  })
+ const cashLines=checkCash?lines.map(({productId,quantity,price})=>({productId,quantity,price})):[]
+ const cashOrder=checkCash?JSON.stringify(cashLines):null
+ const tender=cashOnly&&(chosenTender!=='cash'||checkCash&&verifiedCashOrder!==cashOrder)?null:chosenTender
  const practice=props.mode==='bar'&&props.cupPractice===true
  const signedBar=track&&!practice
  const eco= signedBar?voucherPolicy?.ecoCup:undefined
@@ -280,8 +283,8 @@ function TileRegister(props:RegisterProps){
   setCashNotice(null)
   setPending(true)
   try {
-   const result=await checkCash(lines.map(({productId,quantity,price})=>({productId,quantity,price})))
-   if(result==='matching')setTender(method)
+   const result=await checkCash(cashLines)
+   if(result==='matching'){setVerifiedCashOrder(cashOrder);setTender(method)}
    else{
     setCashNotice(result)
     if(result==='changed')setCart({basket:new Map(),cups:0})
@@ -298,7 +301,7 @@ function TileRegister(props:RegisterProps){
    const sale={total:displayedTotal,tender:mode==='merch'?tender:null,cashGrossCents,lines:lines.map(({productId,name,quantity})=>({productId,name,quantity})),practiceCups:settledCups?.chargedCups,received:track?receivedUnits/2:undefined,receivedHalfPieces:track?receivedHalfPieces:undefined}
    const items=sale.lines.map(({productId,quantity})=>({productId,quantity}))
    const saved=props.mode==='bar'?await props.recordOrder({collected:track?receivedUnits/2:total,receivedHalfPieces:track?receivedHalfPieces:0,lines:items,...(eco&&settledCups?{ecoCup:{revision:eco.revision,returned:settledCups.chargedCups}}:{})}):
-    tender!==null&&await props.recordOrder({tender,totalCents:displayedTotal,lines:items})
+    tender!==null&&await props.recordOrder({tender,totalCents:displayedTotal,lines:lines.map(({productId,quantity,price})=>({productId,quantity,price}))})
    if(saved){
     setCart({basket:new Map(),cups:0})
     setReceived(emptyReceived)

@@ -10,11 +10,12 @@ export type CheckoutScope={station:RegisterStation;eventId:string;workplaceId:st
 export type CheckoutReference=CheckoutScope&{requestId:string}
 type CashLine={amountCents:number;quantity:number}
 type ProductLine={tileId:string;quantity:number}
+type PricedProductLine=ProductLine&{unitCents:number}
 export type BarEcoMark={revision:number;returned:number}
 export type RegisterOrder=
  |{station:'tokens';tariffRevision:number;receivedCents:number;tiles:CashLine[]}
  |{station:'bar';receivedHalfUnits:number;receivedHalfPieces:number;tiles:ProductLine[];ecoCup?:BarEcoMark}
- |{station:'merch';receivedCents:number;tiles:ProductLine[]}
+ |{station:'merch';receivedCents:number;tiles:PricedProductLine[]}
 export type CheckoutIntent=CheckoutReference&RegisterOrder
 export type RegisterReceipt=CheckoutReference&{receiptId:string;barSummary?:{
  receivedHalfUnits:number;receivedHalfPieces?:number;ecoCup?:{eligible:number;returned:number;unitHalfUnits:number};lines:{tileId:string;label:string;quantity:number;unitHalfUnits:number}[]
@@ -191,6 +192,17 @@ export function prepareRegisterCheckout(scope:CheckoutScope,requestId:string,inp
   return {...ref,station:'tokens',tariffRevision:input.tariffRevision,receivedCents:input.receivedCents,
    tiles:lines.sort((a,b)=>a.amountCents-b.amountCents)}
  }
+ if(ref.station==='merch'){
+  if(!keys(input,['station','receivedCents','tiles'])||!whole(input.receivedCents,1,5_000_000))return null
+  const lines:PricedProductLine[]=[]
+  for(const item of input.tiles){
+   if(!row(item)||!keys(item,['tileId','quantity','unitCents'])||!uuid(item.tileId)||
+    !whole(item.quantity,1,1000)||!whole(item.unitCents,1,5_000_000))return null
+   lines.push({tileId:item.tileId,quantity:item.quantity,unitCents:item.unitCents})
+  }
+  if(new Set(lines.map(x=>x.tileId)).size!==lines.length)return null
+  return {...ref,station:'merch',receivedCents:input.receivedCents,tiles:lines.sort((a,b)=>a.tileId.localeCompare(b.tileId))}
+ }
  const lines:ProductLine[]=[]
  for(const item of input.tiles){
   if(!row(item)||!keys(item,['tileId','quantity'])||!uuid(item.tileId)||!whole(item.quantity,1,1000))return null
@@ -198,16 +210,12 @@ export function prepareRegisterCheckout(scope:CheckoutScope,requestId:string,inp
  }
  if(new Set(lines.map(x=>x.tileId)).size!==lines.length)return null
  lines.sort((a,b)=>a.tileId.localeCompare(b.tileId))
- if(ref.station==='bar'){
-  const withCup=Object.hasOwn(input,'ecoCup'),cup=input.ecoCup
-  if(withCup&&(!row(cup)||!keys(cup,['revision','returned'])||!whole(cup.revision,1,2_147_483_647)||!whole(cup.returned,0,1000)))return null
-  if(!keys(input,['station','receivedHalfUnits','receivedHalfPieces','tiles',...(withCup?['ecoCup']:[])])||
-   !whole(input.receivedHalfUnits,1,200_000)||!whole(input.receivedHalfPieces,0,input.receivedHalfUnits)||
-   (input.receivedHalfUnits-input.receivedHalfPieces)%2!==0)return null
-  return {...ref,station:'bar',receivedHalfUnits:input.receivedHalfUnits,receivedHalfPieces:input.receivedHalfPieces,tiles:lines,...(withCup?{ecoCup:cup as BarEcoMark}:{})}
- }
- if(!keys(input,['station','receivedCents','tiles'])||!whole(input.receivedCents,1,5_000_000))return null
- return {...ref,station:'merch',receivedCents:input.receivedCents,tiles:lines}
+ const withCup=Object.hasOwn(input,'ecoCup'),cup=input.ecoCup
+ if(withCup&&(!row(cup)||!keys(cup,['revision','returned'])||!whole(cup.revision,1,2_147_483_647)||!whole(cup.returned,0,1000)))return null
+ if(!keys(input,['station','receivedHalfUnits','receivedHalfPieces','tiles',...(withCup?['ecoCup']:[])])||
+  !whole(input.receivedHalfUnits,1,200_000)||!whole(input.receivedHalfPieces,0,input.receivedHalfUnits)||
+  (input.receivedHalfUnits-input.receivedHalfPieces)%2!==0)return null
+ return {...ref,station:'bar',receivedHalfUnits:input.receivedHalfUnits,receivedHalfPieces:input.receivedHalfPieces,tiles:lines,...(withCup?{ecoCup:cup as BarEcoMark}:{})}
 }
 
 export function registerSettlementItems(intent:CheckoutIntent){

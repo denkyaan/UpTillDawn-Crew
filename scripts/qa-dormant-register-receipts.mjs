@@ -427,6 +427,22 @@ try{
    const baseline=(await zero.json()).totals
    const otherStation=station==='bar'?'merch':'bar'
    assert.equal((await call('shift-summary?'+new URLSearchParams({...scope,station:otherStation}))).status,503)
+   if(station==='merch'){
+    const stale={...ref,requestId:uuid(64)}
+    const {tileId,unitCents}=body.tiles[0]
+    await q("update upt_private.own_register_merch_tiles set price_cents=$2 where id=$1",[tileId,unitCents+1])
+    try{
+     const rejected=await call('checkout',{body:{...stale,...body}})
+     assert.equal(rejected.status,503)
+     assert.deepEqual(await rejected.json(),{status:'unavailable'})
+     assert.equal(checkoutCalls,0,'stale product prices may not book in the signed runtime')
+     const evidence=await call('receipt?'+new URLSearchParams(stale))
+     assert.equal(evidence.status,200)
+     assert.deepEqual(await evidence.json(),{status:'absent'})
+     const unchanged=await call('shift-summary?'+new URLSearchParams(scope))
+     assert.deepEqual(await unchanged.json(),{...scope,totals:baseline})
+    }finally{await q("update upt_private.own_register_merch_tiles set price_cents=$2 where id=$1",[tileId,unitCents])}
+   }
    const lost=await call('checkout',{body:{...ref,...body}})
    assert.equal(lost.status,503)
    assert.deepEqual(await lost.json(),{status:'unavailable'})
@@ -773,12 +789,26 @@ try{
     'movements',(select count(*) from public.inventory_movements)) value`,[shirt]),
   })
  }
- const sold=[{tileId:shirtTile,quantity:1},{tileId:hatTile,quantity:1}]
+ const sold=[{tileId:shirtTile,quantity:1,unitCents:1238},{tileId:hatTile,quantity:1,unitCents:997}]
  const bounds=()=>single('select jsonb_agg(available_quantity order by id) value from public.inventory_items')
  assert.deepEqual(await bounds(),[1,2,1])
- await verify(book('merch',ownMerch,refId,2235,[sold[0],{tileId:foreignTile,quantity:1}]),{code:'22023',message:'own_register_unknown_product'})
+ await verify(book('merch',ownMerch,refId,2235,[sold[0],{tileId:foreignTile,quantity:1,unitCents:1238}]),{code:'22023',message:'own_register_unknown_product'})
  await verify(book('merch',ownMerch,refId,2000,sold),{code:'22023',message:'own_register_tender_mismatch'})
  assert.deepEqual(await bounds(),[1,2,1],'rejected late totals roll back ALL inventory movement')
+ // €12.38 and €12.39 both collect €12.40, but the price the operator saw
+ // must still match each locked catalogue row at settlement.
+ await q("update upt_private.own_register_merch_tiles set price_cents=1239 where id=$1",[shirtTile])
+ await verify(book('merch',ownMerch,uuid(61),1240,[{tileId:shirtTile,quantity:1,unitCents:1238}]),{code:'40001',message:'own_register_price_changed'})
+ assert.deepEqual(await bounds(),[1,2,1],'stale prices leave stock untouched')
+ assert.equal(await lookup('merch',ownMerch,session,uuid(61)),null)
+ await verify(book('merch',ownMerch,uuid(62),1240,[{tileId:shirtTile,quantity:1}]),{code:'22023',message:'own_register_bad_order_line'})
+ // Price edits that cancel out across two products still require a new confirmation.
+ await q("update upt_private.own_register_merch_tiles set price_cents=996 where id=$1",[hatTile])
+ await verify(book('merch',ownMerch,uuid(63),2235,sold),{code:'40001',message:'own_register_price_changed'})
+ assert.deepEqual(await bounds(),[1,2,1],'equal gross with changed lines leaves stock untouched')
+ await q("update upt_private.own_register_merch_tiles set price_cents=997 where id=$1",[hatTile])
+ await q("update upt_private.own_register_merch_tiles set price_cents=1238 where id=$1",[shirtTile])
+
  const soldReceipt=await book('merch',ownMerch,refId,2235,sold)
  assert.equal(soldReceipt.originalCents,2235)
  assert.deepEqual(await book('merch',ownMerch,refId,2235,[...sold].reverse()),soldReceipt)
@@ -786,8 +816,8 @@ try{
  assert.deepEqual((await catalogue('merch',ownMerch)).tiles.map(tile=>tile.available),[1,0])
  console.log('Main test register isolation: one signed operator and one marked test event, expired/renamed/foreign contexts denied; no grants by migration.')
  console.log('Private operator catalogue: Tokens → Drank → Merch reuses the actual shift scope, prices and fresh stock; no app grants or side effects.')
- await verify(book('merch',ownMerch,uuid(51),1240,[{tileId:hatTile,quantity:1}]),{code:'22023',message:'own_register_stock_unavailable'})
- const rounded=await throughNativeHttp('merch',ownMerch,uuid(52),{receivedCents:1240,tiles:[{tileId:shirtTile,quantity:1}]})
+ await verify(book('merch',ownMerch,uuid(51),1240,[{tileId:hatTile,quantity:1,unitCents:997}]),{code:'22023',message:'own_register_stock_unavailable'})
+ const rounded=await throughNativeHttp('merch',ownMerch,uuid(52),{receivedCents:1240,tiles:[{tileId:shirtTile,quantity:1,unitCents:1238}]})
  assert.equal(rounded.originalCents,1238);assert.equal(rounded.cashCents,1240)
  assert.deepEqual(await single('select operation_lines value from upt_private.own_register_receipts where id=$1',[rounded.receiptId]),
   [{tileId:shirtTile,label:'Shirt',quantity:1,unitCents:1238}])
@@ -798,7 +828,7 @@ try{
 
 
  assert.equal(await single('select count(*)::int value from public.inventory_movements'),4)
- await verify(book('merch',ownMerch,uuid(52),1240,[{tileId:shirtTile,quantity:2}]),{code:'22023',message:'own_register_conflicting_request'})
+ await verify(book('merch',ownMerch,uuid(52),1240,[{tileId:shirtTile,quantity:2,unitCents:1238}]),{code:'22023',message:'own_register_conflicting_request'})
  const report=await single(`select jsonb_build_object('orders',count(*),'cash',sum(cash_cents),'whole',sum(issued_vouchers),
   'halfSpent',sum(redeemed_half_units)) value from upt_private.own_register_receipts where event_id=$1`,[event])
  assert.deepEqual(report,{orders:4,cash:4475,whole:5,halfSpent:8})
@@ -1054,7 +1084,7 @@ try{
  console.log('Signed own-register report adapter: administrator and scoped Office only; inactive, confirmed and denied responses differ.')
  console.log('Private dormant register reporting: exact event/workplace/current shift, booked cash separate from vouchers, read-only snapshot, no new grants.')
  assert.deepEqual(await lookup('merch',ownMerch,session,uuid(52)),rounded)
- await verify(book('merch',ownMerch,uuid(52),1240,[{tileId:shirtTile,quantity:1}]),{code:'42501'})
+ await verify(book('merch',ownMerch,uuid(52),1240,[{tileId:shirtTile,quantity:1,unitCents:1238}]),{code:'42501'})
  await db.exec('revoke execute on function '+transportSignature+' from authenticated')
  await q('delete from upt_private.own_register_transport_release')
  assert.equal(await catalogPreflight(),true,'default permissions restored after signed transport fixture')

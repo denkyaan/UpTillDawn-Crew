@@ -97,7 +97,10 @@ begin
     or coalesce(element->>'amountCents','') !~ '^[1-9][0-9]{0,5}$'
     or (element->>'quantity')::integer>999 then raise exception 'own_register_bad_order_line' using errcode='22023';end if;
   else
-   if element-'quantity'-'tileId'<>'{}'::jsonb or jsonb_typeof(element->'tileId') is distinct from 'string'
+   if (case when p_station='merch' then element-'quantity'-'tileId'-'unitCents' else element-'quantity'-'tileId' end)<>'{}'::jsonb
+    or (p_station='merch' and (jsonb_typeof(element->'unitCents') is distinct from 'number'
+     or coalesce(element->>'unitCents','') !~ '^[1-9][0-9]{0,6}$' or (element->>'unitCents')::integer>5000000))
+    or jsonb_typeof(element->'tileId') is distinct from 'string'
     or coalesce(element->>'tileId','') !~ '^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$'
     or (element->>'quantity')::integer>1000 then raise exception 'own_register_bad_order_line' using errcode='22023';end if;
   end if;
@@ -178,6 +181,11 @@ begin
      where p_station='merch' and m.id=(element->>'tileId')::uuid and m.event_id=p_event and m.workplace_id=p_workplace and m.archived_at is null
    ) c;
    if not found then raise exception 'own_register_unknown_product' using errcode='22023';end if;
+   -- Match the operator's confirmed price under the same event lock, before
+   -- using the authoritative price. Equal rounded cash is not equal pricing.
+   if p_station='merch' and tile.price<>(element->>'unitCents')::integer then
+    raise exception 'own_register_price_changed' using errcode='40001';
+   end if;
    select i.* into stock from public.inventory_items i where i.id=tile.item_id and i.event_id=p_event
     and i.workplace_id=p_workplace and i.is_active for update;
    if not found or stock.available_quantity<units or stock.total_quantity<units then

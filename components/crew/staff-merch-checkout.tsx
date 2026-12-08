@@ -28,7 +28,7 @@ function MerchSession(props:Props){
  function submitMerch(order:MerchOrder){
   if(order.tender!=='cash')return Promise.resolve(false)
   return submit({station:'merch',receivedCents:order.totalCents,
-   tiles:order.lines.map(line=>({tileId:line.productId,quantity:line.quantity}))})
+   tiles:order.lines.map(line=>({tileId:line.productId,quantity:line.quantity,unitCents:line.price}))})
  }
  return <section aria-label={title} aria-busy={busy} className="space-y-3">
   <h2 className="text-xl font-black">{title}</h2>

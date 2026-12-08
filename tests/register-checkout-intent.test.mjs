@@ -7,7 +7,7 @@ const scope=(station='tokens',workSessionId=id(3))=>({station,eventId:id(1),work
 const order={
  tokens:{station:'tokens',tariffRevision:2,receivedCents:1000,tiles:[{amountCents:500,quantity:2}]},
  bar:{station:'bar',receivedHalfUnits:9,receivedHalfPieces:1,tiles:[{tileId:id(8),quantity:3}]},
- merch:{station:'merch',receivedCents:4500,tiles:[{tileId:id(7),quantity:2},{tileId:id(6),quantity:1}]},
+ merch:{station:'merch',receivedCents:4500,tiles:[{tileId:id(7),quantity:2,unitCents:1500},{tileId:id(6),quantity:1,unitCents:1500}]},
 }
 const ref=(role,session=id(3))=>({...scope(role,session),requestId:id(4)})
 const receipt=(role,session=id(3),receiptId=id(5))=>({...ref(role,session),receiptId})
@@ -29,6 +29,9 @@ test('strict intent preserves manual tender and canonical tiles without acceptin
  assert.deepEqual(prepareRegisterCheckout(scope(),id(4),order.tokens),{...ref('tokens'),...order.tokens})
  assert.deepEqual(prepareRegisterCheckout(scope('bar'),id(4),order.bar),{...ref('bar'),...order.bar})
  assert.deepEqual(prepareRegisterCheckout(scope('merch'),id(4),order.merch).tiles,[...order.merch.tiles].reverse())
+ for(const line of [{tileId:id(7),quantity:2},{...order.merch.tiles[0],unitCents:1238.5},{...order.merch.tiles[0],unitCents:0}]){
+  assert.equal(prepareRegisterCheckout(scope('merch'),id(4),{...order.merch,tiles:[line]}),null)
+ }
  for(const invalid of [{...order.tokens,quantity:10},{...order.tokens,provider:'PayPal'},
   {...order.tokens,receivedCents:1.02},{...order.tokens,tiles:[order.tokens.tiles[0],order.tokens.tiles[0]]},
   {...order.tokens,tiles:[{...order.tokens.tiles[0],stockId:id(20)}]}])

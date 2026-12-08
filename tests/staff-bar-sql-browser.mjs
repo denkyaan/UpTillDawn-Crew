@@ -610,7 +610,7 @@ export async function exerciseStaffRegisterBrowser({actorId,scope,privateBackend
      assert.equal(lastIntent.tariffRevision,1);assert.equal(lastIntent.receivedCents,1000)
     }else if(merch){
      assert.equal(lastIntent.receivedCents,1240)
-     assert.equal(lastIntent.tiles.length,1);assert.equal(lastIntent.tiles[0].quantity,1)
+     assert.equal(lastIntent.tiles.length,1);assert.equal(lastIntent.tiles[0].quantity,1);assert.equal(lastIntent.tiles[0].unitCents,1238)
     }else{
      assert.equal(lastIntent.receivedHalfPieces,2)
      if(ecoCup)assert.deepEqual(lastIntent.ecoCup,{revision:1,returned:1})
