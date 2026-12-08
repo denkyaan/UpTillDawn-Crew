@@ -136,6 +136,12 @@ type BarProps=ReceiptProps&{products:readonly BarTile[];locale:Locale;preview?:b
 const merchMethods=['cash','paypal_qr'] as const
 const cashOnlyLabel={nl:'Cash',en:'Cash',fr:'Espèces',de:'Bar'} as const
 const cashCheckoutLabel={nl:'Bevestig ontvangen cash',en:'Confirm cash received',fr:'Confirmer les espèces reçues',de:'Bargeldempfang bestätigen'} as const
+const merchCashReturn={
+ nl:['Geen cash ontvangen of cash teruggegeven','Verander de bestelling pas als je geen cash hebt ontvangen of het geld fysiek hebt teruggegeven. Deze knop boekt geen terugbetaling.'],
+ en:['No cash taken or cash returned','Change the order only if no cash was taken or you have physically returned it. This button does not book a refund.'],
+ fr:['Aucune espèce reçue ou espèces rendues','Modifiez la commande uniquement si vous n’avez pas reçu d’espèces ou si vous les avez rendues. Ce bouton n’enregistre aucun remboursement.'],
+ de:['Kein Bargeld angenommen oder Bargeld zurückgegeben','Ändere die Bestellung erst, wenn du kein Bargeld angenommen oder es tatsächlich zurückgegeben hast. Diese Schaltfläche bucht keine Erstattung.'],
+} as const
 const merchTenderStatus={
  nl:{unavailable:'Kassa niet bevestigd. Neem geen cash aan. Je keuze blijft staan; kies Cash om opnieuw te controleren.',changed:'De prijs of voorraad is gewijzigd. Stel de bestelling opnieuw samen voordat je cash aanneemt.'},
  en:{unavailable:'Register not confirmed. Do not take cash. Your selection is kept; select Cash to check again.',changed:'The price or stock changed. Rebuild the order before taking cash.'},
@@ -201,7 +207,8 @@ function TileRegister(props:RegisterProps){
  const cashLines=checkCash?lines.map(({productId,quantity,price})=>({productId,quantity,price})):[]
  const cashOrder=checkCash?JSON.stringify(cashLines):null
  const tender=cashOnly&&(chosenTender!=='cash'||checkCash&&verifiedCashOrder!==cashOrder)?null:chosenTender
- useStaffRegisterTenderGuard(!completed&&(voucherLocked||Boolean(checkCash&&tender==='cash')))
+ const cashLocked=Boolean(checkCash&&chosenTender==='cash'&&verifiedCashOrder!==null)
+ useStaffRegisterTenderGuard(!completed&&(voucherLocked||cashLocked))
  const practice=props.mode==='bar'&&props.cupPractice===true
  const signedBar=track&&!practice
  const eco= signedBar?voucherPolicy?.ecoCup:undefined
@@ -245,9 +252,9 @@ function TileRegister(props:RegisterProps){
   setCart(previous=>({...previous,cups:matchCups(previous.basket,Math.max(0,Math.min(1000,previous.cups+delta)))?.chargedCups??0}))
  }
  function change(product:RegisterTile,delta:number){
-  if(busy.current||voucherLocked)return
+  if(busy.current||voucherLocked||cashLocked)return
   if(checkVouchers){setVouchersVerified(false);setVoucherNotice(null)}
-  if(checkCash){setTender(null);setCashNotice(null)}
+  if(checkCash){setTender(null);setVerifiedCashOrder(null);setCashNotice(null)}
   setFailed(false)
   setCart(previous=>{
    const current=previous.basket.get(product.id)??0
@@ -276,12 +283,13 @@ function TileRegister(props:RegisterProps){
   finally{busy.current=false;setPending(false)}
  }
  async function selectTender(method:MerchTender){
-  if(busy.current)return
+  if(busy.current||cashLocked)return
   setFailed(false)
   if(!checkCash){setTender(method);return}
   if(!safe||!valid||method!=='cash')return
   busy.current=true
   setTender(null)
+  setVerifiedCashOrder(null)
   setCashNotice(null)
   setPending(true)
   try {
@@ -341,7 +349,7 @@ function TileRegister(props:RegisterProps){
   </div>
   <p id={helpId} className={styles.help}>{help}</p>
   {visible.length?<div className={styles.grid}>{visible.map(product=><Tile key={product.id}
-   product={product} count={basket.get(product.id)??0} disabled={pending||voucherLocked}
+   product={product} count={basket.get(product.id)??0} disabled={pending||voucherLocked||cashLocked}
    change={delta=>change(product,delta)} price={price(product.price)} soldOut={soldOut} helpId={helpId} quantityLabel={quantityLabels[locale]}/>)}</div>:
    <p>{empty}</p>}
   {useCups&&<fieldset className={styles.cupPractice} aria-describedby={helpId+'-cup'}>
@@ -377,7 +385,14 @@ function TileRegister(props:RegisterProps){
    {shortage&&<p role="status" id={helpId+'-shortage'}>{practiceShortage[locale]}</p>}
    {mode==='merch'&&!props.preview&&basket.size>0&&<div className={styles.tenders} role="group" aria-label={merchLabels[locale][3]}>
     {(cashOnly?merchMethods.slice(0,1):merchMethods).map(method=><button type="button" key={method} aria-pressed={tender===method}
-     disabled={pending||Boolean(checkCash&&(!safe||!valid))} onClick={()=>void selectTender(method)}>{cashOnly?cashOnlyLabel[locale]:merchTenderLabels[method]}</button>)}
+     disabled={pending||cashLocked||Boolean(checkCash&&(!safe||!valid))} onClick={()=>void selectTender(method)}>{cashOnly?cashOnlyLabel[locale]:merchTenderLabels[method]}</button>)}
+   </div>}
+   {cashLocked&&<div data-staff-merch-cash-reset>
+    <p id={helpId+'-cash-return'}>{merchCashReturn[locale][1]}</p>
+    <button type="button" disabled={pending} aria-describedby={helpId+'-cash-return'} onClick={()=>{
+     if(busy.current)return
+     setTender(null);setVerifiedCashOrder(null);setCashNotice(null);setFailed(false)
+    }}>{merchCashReturn[locale][0]}</button>
    </div>}
    {track?<dl className={styles.voucherTotals} aria-live="polite">
     <dt>{dueLabel}</dt><dd className={styles.total} data-bar-due>{price(displayedTotal)}</dd>
@@ -389,7 +404,7 @@ function TileRegister(props:RegisterProps){
     <dt>{cashLabel}</dt><dd><output className={styles.total} data-merch-rounded>{price(displayedTotal)}</output></dd>
    </dl>:<output className={styles.total}>{price(displayedTotal)}</output>}
    <div>
-    <button type="button" disabled={(!basket.size&&!receivedUnits)||pending||voucherLocked} onClick={()=>{if(!busy.current){setCart({basket:new Map(),cups:0});setReceived(emptyReceived);setTender(null);setCashNotice(null);setVouchersVerified(false);setVoucherNotice(null);setFailed(false)}}}>{cancel}</button>
+    <button type="button" disabled={(!basket.size&&!receivedUnits)||pending||voucherLocked||cashLocked} onClick={()=>{if(!busy.current&&!voucherLocked&&!cashLocked){setCart({basket:new Map(),cups:0});setReceived(emptyReceived);setTender(null);setCashNotice(null);setVouchersVerified(false);setVoucherNotice(null);setFailed(false)}}}>{cancel}</button>
     <button type="button" disabled={!canPay||pending} aria-describedby={shortage?helpId+'-shortage':undefined} onClick={()=>void finish()}>{cashOnly?cashCheckoutLabel[locale]:checkout}</button>
    </div>
   </footer>
