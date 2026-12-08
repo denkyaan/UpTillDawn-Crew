@@ -149,6 +149,8 @@ export function GodStudio(){
   const [githubChecking,setGitHubChecking]=useState(true)
   const githubCredentialVersion=useRef(0)
   const proposalBase=useRef<string|null>(null)
+  const manualDraftBase=useRef<string|null>(null)
+  const sourceRevision=useRef('')
   const [databaseConnected,setDatabaseConnected]=useState<boolean|null>(null)
   const databaseCredentialVersion=useRef(0)
   const [path,setPath]=useState('')
@@ -187,7 +189,28 @@ export function GodStudio(){
   const uploadRef=useRef<HTMLInputElement>(null)
   const changes=Object.entries(drafts).filter(([file,content])=>content===null||!files.some(f=>f.path===file)||content!==originals[file]).map(([file,content])=>({path:file,content}))
   const value=drafts[path]===null?'':drafts[path]??originals[path]??''
-  useEffect(()=>{if(changes.length===0)proposalBase.current=null},[changes.length])
+  useEffect(()=>{
+    if(changes.length===0){proposalBase.current=null;manualDraftBase.current=null}
+  },[drafts,changes.length])
+
+  const acceptSourceTree=useCallback((data:SourceTree)=>{
+    if(!/^[a-f0-9]{40}$/.test(data.head)||!Array.isArray(data.files))throw Error('De bronversie is niet bevestigd.')
+    // Refresh connection status independently from the editing snapshot. A
+    // draft authored against SHA A must never be resubmitted as if based on B.
+    if(proposalBase.current||manualDraftBase.current)return
+    if(sourceRevision.current!==data.head){
+      sourceRevision.current=data.head
+      requestId.current++
+      setOriginals({});setDrafts({});setAiReply(null);setPath('')
+    }
+    setBase(data.head);setFiles(data.files)
+  },[])
+
+  function pinManualBase(revision=base){
+    if(revision!==sourceRevision.current||!/^[a-f0-9]{40}$/.test(revision))return false
+    manualDraftBase.current=revision
+    return true
+  }
 
   async function action(task:()=>Promise<void>){
     if(busy)return
@@ -199,7 +222,7 @@ export function GodStudio(){
   async function load(){
     const version=githubCredentialVersion.current
     const data=await api<SourceTree>('/api/god/source')
-    if(!proposalBase.current){setBase(data.head);setFiles(data.files)}
+    acceptSourceTree(data)
     if(version===githubCredentialVersion.current){
       setConnected(data.connected);setGithubCredentialDenied(data.personalWriteStatus==='denied'||(!data.managedReadConnected&&data.credentialStored&&!data.connected))
       setManagedGitHubRead(data.managedReadConnected===true);setGitHubReadFailure(null)
@@ -218,8 +241,7 @@ export function GodStudio(){
       }).catch(()=>{if(credentialUnchanged()){setGithubCredentialStored(null);setManagedGitHubSetup(null)}})
     const checkProvider=api<SourceTree>('/api/god/source',undefined,'GET',signal).then(data=>{
       if(!credentialUnchanged())return
-      if(!/^[a-f0-9]{40}$/i.test(data.head)||!Array.isArray(data.files))throw Error('unconfirmed source')
-      if(!proposalBase.current){setBase(data.head);setFiles(data.files)}
+      acceptSourceTree(data)
       setConnected(data.connected===true);setGithubCredentialDenied(data.personalWriteStatus==='denied'||(!data.managedReadConnected&&data.credentialStored&&!data.connected))
       setManagedGitHubRead(data.managedReadConnected===true)
       setGitHubReadFailure(null)
@@ -231,7 +253,7 @@ export function GodStudio(){
     })
     void Promise.all([checkLocal,checkProvider]).finally(()=>{if(!controller.signal.aborted)setGitHubChecking(false)})
     return()=>controller.abort()
-  },[githubChecks])
+  },[githubChecks,acceptSourceTree])
   useEffect(()=>{
     const controller=new AbortController()
     const version=databaseCredentialVersion.current
@@ -276,12 +298,12 @@ export function GodStudio(){
   async function open(file:string,targetLine=1){
     const id=++requestId.current
     setPath(file);setLine(targetLine);setTab('source');setMessage('')
-    if(originals[file]!==undefined||drafts[file]!==undefined)return
+    if(!base||base!==sourceRevision.current||originals[file]!==undefined||drafts[file]!==undefined)return
     try{
       const sourceBase=base
       const purpose=proposalBase.current?'&purpose=proposal':''
       const data=await api<{content:string}>(`/api/god/source?action=file${purpose}&path=${encodeURIComponent(file)}&ref=${sourceBase}`)
-      if(proposalBase.current&&proposalBase.current!==sourceBase)return
+      if(sourceRevision.current!==sourceBase||typeof data.content!=='string')return
       setOriginals(current=>({...current,[file]:data.content}))
       if(requestId.current===id)setLine(targetLine)
     }catch(error){if(requestId.current===id)setMessage(error instanceof Error?humanizeAppError(error):'Bestand openen mislukt.')}
@@ -290,6 +312,7 @@ export function GodStudio(){
     const file=newPath.trim()
     if(!editablePath(file)){setMessage('Gebruik een geldig bronpad, bijvoorbeeld components/mijn-knop.tsx.');return}
     if(files.some(f=>f.path===file)||Object.hasOwn(drafts,file)){setMessage('Dit bestand bestaat al.');return}
+    if(!pinManualBase())return
     setOriginals(current=>({...current,[file]:''}));setDrafts(current=>({...current,[file]:''}));setPath(file);setTab('source');setLine(1);setNewPath('')
   }
   function exportDraft(){
@@ -302,11 +325,11 @@ export function GodStudio(){
     if(data.base!==base)throw new Error('Dit concept hoort bij een andere bronversie. Vergelijk de code voordat je wijzigingen overneemt.')
     const missing=data.changes.filter(c=>originals[c.path]===undefined&&files.some(f=>f.path===c.path))
     const loaded=await Promise.all(missing.map(async c=>[c.path,(await api<{content:string}>(`/api/god/source?action=file&path=${encodeURIComponent(c.path)}&ref=${base}`)).content] as const))
+    if(!pinManualBase(data.base))throw new Error('Dit concept hoort bij een andere bronversie. Vergelijk de code voordat je wijzigingen overneemt.')
     setOriginals(current=>({...current,...Object.fromEntries(loaded)}));setDrafts(current=>({...current,...Object.fromEntries(data.changes.map(c=>[c.path,c.content]))}));setTitle(data.title)
   }
   async function save(){
     const result=await api<{proposal:Proposal}>('/api/god/source',{action:'save',base,title,changes})
-    proposalBase.current=null
     setProposal(result.proposal);setDrafts({});setTab('versions');setMessage('Codevoorstel opgeslagen. GitHub voert de tests uit. De live app is nog niet gewijzigd.')
     await loadHistory()
   }
@@ -316,12 +339,14 @@ export function GodStudio(){
   async function askAi(){
     const selected=Array.from(new Set([path,...changes.map(c=>c.path)])).filter(Boolean)
     const context=selected.map(file=>({path:file,content:drafts[file]??originals[file]??''})).filter(f=>drafts[f.path]!==null)
-    setAiReply(await api('/api/god/code-assistant',{message:aiPrompt,files:context}))
+    const reply=await api<NonNullable<typeof aiReply>>('/api/god/code-assistant',{message:aiPrompt,files:context})
+    if(sourceRevision.current===base)setAiReply(reply)
   }
   async function applyAi(){
     if(!aiReply)return
     const existing=aiReply.changes.filter(c=>files.some(f=>f.path===c.path)&&originals[c.path]===undefined)
     if(existing.length)throw new Error('De AI wil een bestaand bestand wijzigen dat niet was geopend. Open dat bestand eerst en vraag een nieuw voorstel met die context.')
+    if(!pinManualBase())return
     setDrafts(current=>({...current,...Object.fromEntries(aiReply.changes.map(c=>[c.path,c.content]))}));setAiReply(null);setMessage('AI-voorstel in je concept gezet. Controleer de verschillen voordat je opslaat.')
   }
 
@@ -365,6 +390,8 @@ export function GodStudio(){
     if(tree.head!==result.base||!Array.isArray(tree.files))throw new Error('De bronversie van het concept is niet bevestigd.')
     const originalFiles=Object.fromEntries(loaded)
     if(result.changes.some(change=>change.content!==originalFiles[change.path]))proposalBase.current=result.base
+    sourceRevision.current=result.base
+    requestId.current++
     setBase(result.base)
     setFiles(tree.files)
     setOriginals(originalFiles)
@@ -520,7 +547,7 @@ export function GodStudio(){
     {tab==='automations'&&<GodAutomationBuilder onPrepareAi={prepareAiFromBuilder}/>}
     {tab==='source'&&<div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-2"><p className="text-sm text-muted-foreground">Volledige broncode · {base.slice(0,8)||'laden…'} · {changes.length} conceptwijzigingen</p><div className="flex gap-2"><button onClick={exportDraft} disabled={!changes.length} className="rounded-xl border px-3 py-2 text-sm">Concept downloaden</button><button onClick={()=>uploadRef.current?.click()} className="rounded-xl border px-3 py-2 text-sm">Concept importeren</button><input ref={uploadRef} type="file" accept="application/json" hidden onChange={e=>{const file=e.target.files?.[0];if(file)void action(()=>importDraft(file));e.target.value=''}}/></div></div>
-      <div className="grid min-w-0 gap-4 lg:grid-cols-[260px_minmax(0,1fr)]"><aside className="space-y-3 rounded-xl border p-3"><input aria-label="Bestand zoeken" placeholder="Bestand of map zoeken…" value={search} onChange={e=>setSearch(e.target.value)} className="w-full rounded-lg border bg-background p-2 text-sm"/><div className="max-h-[55vh] overflow-auto">{Array.from(new Set([...files.map(f=>f.path),...Object.keys(drafts)])).filter(f=>f.toLowerCase().includes(search.toLowerCase())).sort().map(file=><button key={file} disabled={!base||busy} onClick={()=>void open(file)} className={`block w-full break-all rounded p-2 text-left font-mono text-xs ${path===file?'bg-violet-600 text-white':'hover:bg-muted'}`}>{Object.hasOwn(drafts,file)?'● ':''}{file}</button>)}</div><input aria-label="Nieuw bestandspad" placeholder="components/nieuwe-knop.tsx" value={newPath} onChange={e=>setNewPath(e.target.value)} className="w-full rounded-lg border bg-background p-2 text-xs"/><button disabled={busy||!base} onClick={addFile} className="w-full rounded-lg border p-2 text-sm font-bold">Bestand toevoegen</button></aside><section className="min-w-0 space-y-3">{path?<><div className="flex flex-wrap items-center justify-between gap-2"><h2 className="break-all font-mono text-sm">{path}</h2><button disabled={busy} onClick={()=>{setDrafts(current=>({...current,[path]:null}));setMessage('Verwijdering staat klaar in je concept; pas definitief na publicatie.')}} className="rounded border border-red-500/50 px-3 py-2 text-xs text-red-500">Bestand verwijderen</button></div>{drafts[path]===null?<div className="rounded-xl border border-red-500 p-4">Bestand gemarkeerd voor verwijdering. <button onClick={()=>setDrafts(current=>{const next={...current};delete next[path];return next})} className="underline">Ongedaan maken</button></div>:<CodeEditor key={path} path={path} line={line} value={value} onChange={content=>setDrafts(current=>({...current,[path]:content}))} readOnly={busy||(!Object.hasOwn(originals,path)&&!Object.hasOwn(drafts,path))}/>}</>:<div className="grid min-h-80 place-items-center rounded-xl border border-dashed p-6 text-center text-muted-foreground">Open een bestand of kies een knop onder Knoppen & onderdelen.</div>}</section></div>
+      <div className="grid min-w-0 gap-4 lg:grid-cols-[260px_minmax(0,1fr)]"><aside className="space-y-3 rounded-xl border p-3"><input aria-label="Bestand zoeken" placeholder="Bestand of map zoeken…" value={search} onChange={e=>setSearch(e.target.value)} className="w-full rounded-lg border bg-background p-2 text-sm"/><div className="max-h-[55vh] overflow-auto">{Array.from(new Set([...files.map(f=>f.path),...Object.keys(drafts)])).filter(f=>f.toLowerCase().includes(search.toLowerCase())).sort().map(file=><button key={file} disabled={!base||busy} onClick={()=>void open(file)} className={`block w-full break-all rounded p-2 text-left font-mono text-xs ${path===file?'bg-violet-600 text-white':'hover:bg-muted'}`}>{Object.hasOwn(drafts,file)?'● ':''}{file}</button>)}</div><input aria-label="Nieuw bestandspad" placeholder="components/nieuwe-knop.tsx" value={newPath} onChange={e=>setNewPath(e.target.value)} className="w-full rounded-lg border bg-background p-2 text-xs"/><button disabled={busy||!base} onClick={addFile} className="w-full rounded-lg border p-2 text-sm font-bold">Bestand toevoegen</button></aside><section className="min-w-0 space-y-3">{path?<><div className="flex flex-wrap items-center justify-between gap-2"><h2 className="break-all font-mono text-sm">{path}</h2><button disabled={busy} onClick={()=>{if(!pinManualBase())return;setDrafts(current=>({...current,[path]:null}));setMessage('Verwijdering staat klaar in je concept; pas definitief na publicatie.')}} className="rounded border border-red-500/50 px-3 py-2 text-xs text-red-500">Bestand verwijderen</button></div>{drafts[path]===null?<div className="rounded-xl border border-red-500 p-4">Bestand gemarkeerd voor verwijdering. <button onClick={()=>setDrafts(current=>{const next={...current};delete next[path];return next})} className="underline">Ongedaan maken</button></div>:<CodeEditor key={path} path={path} line={line} value={value} onChange={content=>{if(pinManualBase())setDrafts(current=>({...current,[path]:content}))}} readOnly={busy||(!Object.hasOwn(originals,path)&&!Object.hasOwn(drafts,path))}/>}</>:<div className="grid min-h-80 place-items-center rounded-xl border border-dashed p-6 text-center text-muted-foreground">Open een bestand of kies een knop onder Knoppen & onderdelen.</div>}</section></div>
       <section className="space-y-3 rounded-xl border p-4"><h2 className="font-black">AI-programmeur</h2><p className="text-sm text-muted-foreground">De AI krijgt het geopende bestand en je gewijzigde bestanden. Open aanvullende bestanden en bewerk ze in het concept om die context mee te geven. Voorstellen worden nooit automatisch gepubliceerd.</p><textarea aria-label="Codeopdracht aan AI" rows={3} value={aiPrompt} onChange={e=>setAiPrompt(e.target.value)} placeholder="Voeg een knop toe die… / Verander deze workflow zodat…" className="w-full rounded-xl border bg-background p-3"/><button disabled={busy||!path||!aiPrompt.trim()} onClick={()=>void action(askAi)} className="rounded-xl bg-violet-600 px-4 py-2 font-bold text-white disabled:opacity-50">Codevoorstel maken</button>{aiReply&&<div className="space-y-3"><p className="whitespace-pre-wrap text-sm">{aiReply.answer}</p>{aiReply.changes.map(c=><details key={c.path} className="rounded border p-2"><summary>{c.content===null?'Verwijderen':'Wijzigen'}: {c.path}</summary><pre className="max-h-64 overflow-auto text-xs">{c.content??'Bestand verwijderen'}</pre></details>)}<button disabled={busy||!aiReply.changes.length} onClick={()=>void action(applyAi)} className="rounded border px-4 py-2">Voorstel in concept overnemen</button></div>}</section>
       {changes.length>0&&<section className="space-y-3 rounded-xl border border-amber-500/40 p-4"><h2 className="font-black">Wijzigingen controleren</h2>{changes.map(change=>{const diff=summarizeChanges(originals[change.path]||'',change.content||'');return <details key={change.path} className="rounded border p-3"><summary className="break-all font-mono text-xs">{change.content===null?'Verwijderen':files.some(f=>f.path===change.path)?'Wijzigen':'Toevoegen'} · {change.path}</summary><p className="mt-2 text-xs">Vanaf regel {diff.line}</p><pre className="max-h-60 overflow-auto text-xs text-red-400">{diff.removed.map(l=>'- '+l).join('\n')}</pre><pre className="max-h-60 overflow-auto text-xs text-green-400">{diff.added.map(l=>'+ '+l).join('\n')}</pre></details>})}<input aria-label="Beschrijving codewijziging" value={title} onChange={e=>setTitle(e.target.value)} placeholder="Beschrijf wat je verandert" className="w-full rounded-xl border bg-background p-3"/><button disabled={busy||title.trim().length<3||!connected} onClick={()=>void action(save)} className="rounded-xl bg-violet-600 px-5 py-3 font-black text-white disabled:opacity-50">Concept opslaan & tests starten</button>{!connected&&<p className="text-sm">Verbind GitHub onder Koppelingen om code op te slaan.</p>}</section>}
     </div>}

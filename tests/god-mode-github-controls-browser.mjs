@@ -15,7 +15,7 @@ const {outputFiles}=await build({
  plugins:[{name:'mock-unrelated-maker-panels',setup(builder){
   const paths=/^(next\/dynamic|\.\/(god-mode-editor|god-visual-builder|god-automation-builder|god-data-editor|maker-overview|maker-logs|code-editor))$/
   builder.onResolve({filter:paths},args=>({path:args.path,namespace:'unused-panel'}))
-  builder.onLoad({filter:/.*/,namespace:'unused-panel'},args=>({contents:args.path==='next/dynamic'?'export default ()=>()=>null':'export default function Placeholder(){return null}; export {Placeholder as GodModeEditor, Placeholder as GodVisualBuilder, Placeholder as GodAutomationBuilder, Placeholder as GodDataEditor, Placeholder as GodSqlEditor, Placeholder as MakerOverview, Placeholder as MakerLogs};',loader:'js'}))
+  builder.onLoad({filter:/.*/,namespace:'unused-panel'},args=>({contents:args.path==='next/dynamic'?`import {createElement} from 'react'; export default ()=>({value,onChange,readOnly})=>createElement('textarea',{'aria-label':'Fixture source editor',value,readOnly,onChange:e=>onChange(e.target.value)})`:'export default function Placeholder(){return null}; export {Placeholder as GodModeEditor, Placeholder as GodVisualBuilder, Placeholder as GodAutomationBuilder, Placeholder as GodDataEditor, Placeholder as GodSqlEditor, Placeholder as MakerOverview, Placeholder as MakerLogs};',loader:'js',resolveDir:process.cwd()}))
   builder.onResolve({filter:/^@\//},async args=>builder.resolve(resolve(process.cwd(),args.path.slice(2)),{kind:args.kind,resolveDir:process.cwd()}))
  }}],
 })
@@ -23,6 +23,8 @@ const bundle=outputFiles.find(file=>file.path.endsWith('.js')).contents
 let sqlDiagnosticAttempt=0; const sqlCalls=[]
 let stored=false,managedMode="off",statusReads=0,sourceReads=0,disconnects=0
 const proposalCalls=[]
+let sourceRevision='a'.repeat(40)
+const sourceFile='app/layout.tsx'
 const server=createServer(async(req,res)=>{
  const url=new URL(req.url,'http://127.0.0.1')
  if(url.pathname==='/fixture.js'){res.setHeader('content-type','text/javascript');return res.end(bundle)}
@@ -39,6 +41,17 @@ const server=createServer(async(req,res)=>{
     }
     assert.equal(url.searchParams.get('ref'),'a'.repeat(40),'refresh is pinned to the original draft, not a newer Main')
     return json({head:'a'.repeat(40),files:[{path:'app/layout.tsx',size:28}],connected:false,credentialStored:false,managedReadConnected:true})
+   }
+   if(managedMode==='source:roll-forward'){
+    if(url.searchParams.get('action')==='file'){
+     const revision=url.searchParams.get('ref')
+     assert.ok(['a'.repeat(40),'b'.repeat(40)].includes(revision))
+     assert.equal(url.searchParams.get('path'),sourceFile)
+     return json({content:'export const previous = "'+revision[0]+'"'})
+    }
+    sourceReads++
+    return json({head:sourceRevision,files:[{path:sourceFile,size:30}],connected:false,
+     credentialStored:false,managedReadConnected:true,personalWriteStatus:'none'})
    }
    sourceReads++
    if(managedMode==='on'||managedMode==='storage:on'||managedMode.startsWith('write:')){
@@ -170,7 +183,70 @@ try{
    assert.equal(await page.getByRole('button',{name:'Concept opslaan & tests starten',exact:true}).isDisabled(),!writeConfirmed,
     'only separate confirmed personal push access unlocks the existing write action')
   }
+  const programming={nl:'Programmering',en:'Programming',fr:'Programmation',de:'Programmierung'}[locale]
+  async function tab(group,label,value){
+   await tap(page.getByRole('button',{name:group,exact:true}))
+   if(mobile)await page.getByRole('combobox',{name:group,exact:true}).selectOption(value)
+   else await tap(page.getByRole('button',{name:label,exact:true}))
+  }
+  managedMode='source:roll-forward';sourceRevision='a'.repeat(40);stored=false
+  await page.goto('http://127.0.0.1:'+server.address().port+'/?locale='+locale)
+  await tab('App Studio',programming,'source')
+  await page.getByText('Volledige broncode · aaaaaaaa · 0 conceptwijzigingen',{exact:true}).waitFor()
+  await page.locator('input[type=file]').setInputFiles({name:'fixture.json',mimeType:'application/json',
+   buffer:Buffer.from(JSON.stringify({base:sourceRevision,title:'Origin draft',changes:[{path:sourceFile,content:'export const previous = "local"'}]}))})
+  await page.getByText('Volledige broncode · aaaaaaaa · 1 conceptwijzigingen',{exact:true}).waitFor()
+  await tab(advanced,connections,'connections')
+  sourceRevision='b'.repeat(40)
+  const again=page.getByRole('button',{name:statusWords[locale][0],exact:true})
+  const request=page.waitForResponse(response=>response.url().endsWith('/api/god/source'))
+  await tap(again)
+  await request
+  await again.and(page.locator('button:not([disabled])')).waitFor()
+  await tab('App Studio',programming,'source')
+  assert.match(await page.getByText(/^Volledige broncode/).textContent(),/aaaaaaaa · 1 conceptwijzigingen/,
+   'an imported draft must retain the SHA of its original file after a connection recheck')
+  const downloadPromise=page.waitForEvent('download')
+  await tap(page.getByRole('button',{name:'Concept downloaden',exact:true}))
+  const download=await downloadPromise
+  const stream=await download.createReadStream()
+  const buffers=[]
+  for await(const chunk of stream)buffers.push(chunk)
+  const saved=JSON.parse(Buffer.concat(buffers).toString())
+  assert.equal(saved.base,'a'.repeat(40),'download belongs to the source used for the draft, never the refreshed head')
+  assert.equal(saved.changes[0].content,'export const previous = "local"')
+  // No draft: when the head moves, an already opened file must be read
+  // again rather than editing a cached copy from the old SHA.
+  sourceRevision='a'.repeat(40)
+  await page.goto('http://127.0.0.1:'+server.address().port+'/?locale='+locale)
+  await tab('App Studio',programming,'source')
+  await page.getByText('Volledige broncode · aaaaaaaa · 0 conceptwijzigingen',{exact:true}).waitFor()
+  const file=page.getByRole('button',{name:sourceFile,exact:true})
+  const editor=page.getByRole('textbox',{name:'Fixture source editor',exact:true})
+  await tap(file)
+  await page.waitForFunction(()=>document.querySelector('[aria-label="Fixture source editor"]')?.value.includes('"a"'))
+  await tab(advanced,connections,'connections')
+  sourceRevision='b'.repeat(40)
+  const refresh=page.waitForResponse(response=>response.url().endsWith('/api/god/source'))
+  await tap(again)
+  await refresh
+  await again.and(page.locator('button:not([disabled])')).waitFor()
+  await tab('App Studio',programming,'source')
+  await page.getByText('Volledige broncode · bbbbbbbb · 0 conceptwijzigingen',{exact:true}).waitFor()
+  assert.equal(await editor.count(),0,'the previous snapshot is no longer editable')
+  await tap(file)
+  await page.waitForFunction(()=>document.querySelector('[aria-label="Fixture source editor"]')?.value.includes('"b"'))
+  await editor.fill('export const previous = "edited directly"')
+  await tab(advanced,connections,'connections')
+  sourceRevision='a'.repeat(40)
+  const secondRefresh=page.waitForResponse(response=>response.url().endsWith('/api/god/source'))
+  await tap(again)
+  await secondRefresh
+  await again.and(page.locator('button:not([disabled])')).waitFor()
+  await tab('App Studio',programming,'source')
+  assert.match(await page.getByText(/^Volledige broncode/).textContent(),/bbbbbbbb · 1 conceptwijzigingen/)
+  assert.equal(await editor.inputValue(),'export const previous = "edited directly"')
   await page.close()
-  console.log('PASS God Mode GitHub managed draft and read, unavailable, stored, missing and disconnect',locale,mobile?'mobile':'desktop')
+  console.log('PASS God Mode GitHub connection and stable source draft ref',locale,mobile?'mobile':'desktop')
  }
 }finally{await browser?.close();await new Promise(r=>server.close(r))}
