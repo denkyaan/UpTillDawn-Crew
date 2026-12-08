@@ -157,6 +157,52 @@ export function earlierRegisterAttempts(actorId:string,scope:EarlierRegisterScop
   a.reference.workplaceId.localeCompare(b.reference.workplaceId)||a.reference.eventId.localeCompare(b.reference.eventId))
 }
 
+type RegisterDesk=Omit<CheckoutScope,'workSessionId'>
+type EarlierTenderStorage=RegisterStorage&Pick<Storage,'length'|'key'>
+const tenderFlag='upt-register-tender-v1:'
+const intentFlag='upt-register-intent-v1:'
+const deskSuffix=(actorId:string,desk:RegisterDesk)=>[actorId,desk.station,desk.eventId,desk.workplaceId].join(':')
+
+/** No order is recoverable until an intent exists. Preserve the physical
+ * warning separately, scoped to this signed actor and the visible event. */
+export function earlierUnsubmittedTenders(actorId:string,scope:EarlierRegisterScope,storage:Pick<EarlierTenderStorage,'length'|'key'|'getItem'>):RegisterDesk[]{
+ if(!uuid(actorId))return []
+ const prefix=tenderFlag+actorId+':'
+ const events=new Set(scope.eventIds.filter(uuid))
+ const current=scope.active?tenderFlag+deskSuffix(actorId,scope.active):null
+ const found:RegisterDesk[]=[]
+ for(let i=0;i<storage.length;i++){
+  const key=storage.key(i)
+  if(!key?.startsWith(prefix)||key===current)continue
+  const [kind,eventId,workplaceId,extra]=key.slice(prefix.length).split(':')
+  if(!station(kind)||!events.has(eventId)||!uuid(workplaceId)||extra!==undefined)continue
+  const desk={station:kind,eventId,workplaceId}
+  // A submitted (even unreadable) pointer must never be treated as unsubmitted.
+  if(storage.getItem(intentFlag+deskSuffix(actorId,desk))!==null)continue
+  if(storage.getItem(key)==='1')found.push(desk)
+ }
+ return found
+}
+
+/** Clear only an unsubmitted local marker; no checkout, stock, refund or receipt action. */
+export async function resolveEarlierUnsubmittedTender(actorId:string,scope:EarlierRegisterScope,desk:RegisterDesk,
+ storage:EarlierTenderStorage,locks:RegisterLocks|undefined,returned:boolean):Promise<boolean>{
+ if(returned!==true||!locks)return false
+ try{
+  const suffix=deskSuffix(actorId,desk)
+  const pinnedKey=intentFlag+suffix
+  if(!earlierUnsubmittedTenders(actorId,scope,storage).some(candidate=>deskSuffix(actorId,candidate)===suffix))return false
+  return await locks.request(pinnedKey+':physical-tender',{ifAvailable:true},held=>{
+   if(!held)return false
+   return locks.request(pinnedKey,{ifAvailable:true},checkoutLock=>{
+    if(!checkoutLock||storage.getItem(pinnedKey)!==null||storage.getItem(tenderFlag+suffix)!=='1')return false
+    storage.removeItem(tenderFlag+suffix)
+    return storage.getItem(tenderFlag+suffix)===null
+   })
+  })
+ }catch{return false}
+}
+
 export function inspectEarlierRegisterReply(attempt:PinnedCheckout,reply:Reply){
  const {reference,receiptId}=attempt
  if(reply.status==='found'&&validRegisterReceipt(reply.receipt,reference)&&row(reply.receipt)&&
@@ -225,8 +271,8 @@ export function registerSettlementItems(intent:CheckoutIntent){
 
 /** For manual handoffs only: never silently resubmit after an unknown outcome.
  * Store only the reference, not the tender, product choice, or customer data. */
-export function createRegisterCheckoutHandoff({actorId,scope,storage,locks,transport,randomId=()=>crypto.randomUUID(),timeout=8_000}:{
- actorId:string;scope:CheckoutScope;storage:RegisterStorage;locks?:RegisterLocks;transport:RegisterCheckoutTransport;randomId?:()=>string;timeout?:number;
+export function createRegisterCheckoutHandoff({actorId,scope,storage,locks,transport,hasEarlierTender,randomId=()=>crypto.randomUUID(),timeout=8_000}:{
+ actorId:string;scope:CheckoutScope;storage:RegisterStorage;locks?:RegisterLocks;transport:RegisterCheckoutTransport;hasEarlierTender?:()=>boolean;randomId?:()=>string;timeout?:number;
 }){
  const context={...scope}
  const key=registerPendingKey(actorId,context)
@@ -252,7 +298,7 @@ export function createRegisterCheckoutHandoff({actorId,scope,storage,locks,trans
   tenderStarting=true
   return new Promise(resolve=>{
    void Promise.resolve().then(()=>locks.request(tenderLock,{ifAvailable:true},async held=>{
-    if(!held||signal.aborted||pinned()||tenderMarked())return
+    if(!held||signal.aborted||pinned()||tenderMarked()||hasEarlierTender?.())return
     await new Promise<void>(release=>{
      const done=()=>{
       signal.removeEventListener('abort',done)
@@ -271,7 +317,7 @@ export function createRegisterCheckoutHandoff({actorId,scope,storage,locks,trans
  // releases the lock, not this marker.
  function markTender():boolean{
   try{
-   if(!tenderRelease||pinned()||tenderMarked())return false
+   if(!tenderRelease||pinned()||tenderMarked()||hasEarlierTender?.())return false
    storage.setItem(tenderMarker,'1')
    return storage.getItem(tenderMarker)==='1'
   }catch{return false}

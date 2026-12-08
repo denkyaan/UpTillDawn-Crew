@@ -1,12 +1,13 @@
 'use client'
 
-import {useEffect,useId,useMemo,useRef,useState} from 'react'
+import {useCallback,useEffect,useId,useMemo,useRef,useState} from 'react'
 import {StaffRegisterTenderGuard} from './staff-register-tender-guard'
 import {StaffWorkplaceRegister} from './staff-workplace-register'
+import {StaffEarlierRegisterTender} from './staff-earlier-register-tender'
 import {StaffEarlierRegisterReceipts} from './staff-earlier-register-receipts'
 import {readCurrentOperatorRegister} from '../../lib/venue/current-operator-register'
 import {GOD_ENVIRONMENTS} from '../../lib/god-mode-environments'
-import type {CheckoutScope,RegisterCheckoutTransport} from '../../lib/venue/register-checkout-intent'
+import {earlierUnsubmittedTenders,type CheckoutScope,type RegisterCheckoutTransport} from '../../lib/venue/register-checkout-intent'
 import type {VoucherLocale} from '../../lib/venue/voucher-handout'
 
 const names={
@@ -32,6 +33,12 @@ const discoveryCopy={
  en:['The test register could not be verified. Your order has not changed.','Check test register again'],
  fr:['La caisse de test n’a pas pu être vérifiée. Votre commande reste inchangée.','Revérifier la caisse de test'],
  de:['Die Testkasse konnte nicht geprüft werden. Deine Bestellung bleibt unverändert.','Testkasse erneut prüfen'],
+} as const
+const priorTenderUnavailable={
+ nl:'De vorige ontvangststap kon niet worden gecontroleerd. Neem nog niets aan.',
+ en:'The previous tender step could not be checked. Do not accept payment yet.',
+ fr:'Impossible de vérifier l’encaissement précédent. N’acceptez aucun paiement pour le moment.',
+ de:'Die vorige Entgegennahme konnte nicht geprüft werden. Nimm noch keine Zahlung an.',
 } as const
 const prefix='/api/crew/register/'
 const registerNotAuthorized=Symbol('register-not-authorized')
@@ -82,8 +89,27 @@ function Entry({actorId,cards,locale}:Props){
  const [scope,setScope]=useState<CheckoutScope|null>(null)
  const [endedReceipts,setEndedReceipts]=useState(false)
  const receiptScope=useMemo(()=>({active:scope,eventIds:scope?[scope.eventId]:cards.map(card=>card.eventId)}),[scope,cards])
+ const [prior,setPrior]=useState<{scope:typeof receiptScope;items:ReturnType<typeof earlierUnsubmittedTenders>|null}|null>(null)
+ const refreshPrior=useCallback(()=>{
+  try{
+   const items=earlierUnsubmittedTenders(actorId,receiptScope,window.localStorage)
+   setPrior({scope:receiptScope,items})
+   return items.length===0
+  }catch{setPrior({scope:receiptScope,items:null});return false}
+ },[actorId,receiptScope])
+ useEffect(()=>{
+  if(!scope&&!endedReceipts)return
+  let live=true
+  queueMicrotask(()=>{if(live)refreshPrior()})
+  window.addEventListener('storage',refreshPrior)
+  window.addEventListener('focus',refreshPrior)
+  return ()=>{live=false;window.removeEventListener('storage',refreshPrior);window.removeEventListener('focus',refreshPrior)}
+ },[scope,endedReceipts,refreshPrior])
+ const priorCheck=prior?.scope===receiptScope?prior:null
+ const blockNewTender=Boolean(priorCheck&&priorCheck.items?.length!==0)
  const [opened,updateOpened]=useState(false)
  const tenderHelp=useId()
+ const priorTenderHelp=useId()
  const [tenderGuard,setTenderGuard]=useState(false)
  useEffect(()=>{
   if(!tenderGuard)return
@@ -210,12 +236,18 @@ function Entry({actorId,cards,locale}:Props){
    <p role="status">{unavailable}</p>
    <button type="button" className="rounded-md border px-3 py-2" onClick={()=>retryDiscovery.current?.()}>{retryLabel}</button>
   </div>}
+  {(scope||endedReceipts)&&priorCheck?.items===null&&<div data-no-translate>
+   <p id={priorTenderHelp} role="status">{priorTenderUnavailable[locale]}</p>
+   <button type="button" onClick={refreshPrior}>{retryLabel}</button>
+  </div>}
+  {(scope||endedReceipts)&&priorCheck?.items&&<StaffEarlierRegisterTender {...{actorId,locale}} scope={receiptScope}
+   names={names[locale]} headingId={priorTenderHelp} items={priorCheck.items} refresh={refreshPrior}/>}
   {(scope||endedReceipts)&&<StaffEarlierRegisterReceipts key={scope?scopeKey(scope):'ended'} {...{actorId,locale}} scope={receiptScope} receipt={transport.receipt} names={names[locale]}/>}
   {scope&&<section aria-label={names[locale][scope.station]} data-staff-app-register={scope.station}
   className="space-y-3 rounded-xl border p-4">
   <p data-staff-rehearsal-notice className="text-sm font-semibold">{rehearsalNotice[locale]}</p>
-  <button type="button" aria-expanded={opened} aria-disabled={tenderGuard||undefined}
-   aria-describedby={tenderGuard?tenderHelp:undefined} onClick={()=>{if(!tenderGuard)setOpened(!openedRef.current)}}
+  <button type="button" aria-expanded={opened} aria-disabled={tenderGuard||!opened&&blockNewTender||undefined}
+   aria-describedby={tenderGuard?tenderHelp:!opened&&blockNewTender?priorTenderHelp:undefined} onClick={()=>{if(!tenderGuard&&(openedRef.current||refreshPrior()))setOpened(!openedRef.current)}}
    className="rounded-md border px-3 py-2 font-semibold aria-disabled:cursor-not-allowed">{names[locale][scope.station]}</button>
   {tenderGuard&&<p id={tenderHelp} role="status" tabIndex={-1} data-staff-tender-pending>{tenderPending[locale]}</p>}
   {opened&&<StaffRegisterTenderGuard.Provider value={setTenderGuard}>

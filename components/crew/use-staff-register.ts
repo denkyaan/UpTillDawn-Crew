@@ -2,7 +2,7 @@
 
 import {useEffect,useRef,useState} from 'react'
 import {readOperatorCatalogue,type OperatorCatalogue} from '../../lib/venue/operator-register-catalogue'
-import {createRegisterCheckoutHandoff,type CheckoutScope,type RegisterCheckoutTransport,type RegisterReceipt,type RegisterOrder} from '../../lib/venue/register-checkout-intent'
+import {earlierUnsubmittedTenders,createRegisterCheckoutHandoff,type CheckoutScope,type RegisterCheckoutTransport,type RegisterReceipt,type RegisterOrder} from '../../lib/venue/register-checkout-intent'
 
 export type StaffRegisterProps<S extends CheckoutScope['station']>={actorId:string;scope:CheckoutScope&{station:S};
  loadCatalogue:(scope:CheckoutScope&{station:S},signal:AbortSignal)=>Promise<unknown>;transport:RegisterCheckoutTransport}
@@ -51,7 +51,13 @@ export function useStaffRegister<S extends CheckoutScope['station']>({actorId,sc
  useEffect(()=>{
   const controller=new AbortController()
   active.current=controller
-  try{handoff.current=createRegisterCheckoutHandoff({actorId,scope,transport,storage:window.localStorage,locks:navigator.locks})}
+  try{
+   const storage=window.localStorage
+   handoff.current=createRegisterCheckoutHandoff({
+    actorId,scope,transport,storage,locks:navigator.locks,
+    hasEarlierTender:()=>earlierUnsubmittedTenders(actorId,{active:scope,eventIds:[scope.eventId]},storage).length>0,
+   })
+  }
   catch{handoff.current=null}
   void check(controller.signal)
   return ()=>{controller.abort();active.current=null;handoff.current=null}

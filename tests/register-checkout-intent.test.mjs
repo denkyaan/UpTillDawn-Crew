@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {createRegisterCheckoutHandoff,earlierRegisterAttempts,inspectEarlierRegisterReply,prepareRegisterCheckout,registerPendingKey,registerSettlementItems,validRegisterReceipt} from '../lib/venue/register-checkout-intent.ts'
+import {createRegisterCheckoutHandoff,earlierRegisterAttempts,earlierUnsubmittedTenders,resolveEarlierUnsubmittedTender,inspectEarlierRegisterReply,prepareRegisterCheckout,registerPendingKey,registerSettlementItems,validRegisterReceipt} from '../lib/venue/register-checkout-intent.ts'
 
 const id=n=>'f0000000-0000-4000-8000-'+String(n).padStart(12,'0')
 const scope=(station='tokens',workSessionId=id(3))=>({station,eventId:id(1),workplaceId:id(2),workSessionId})
@@ -422,4 +422,45 @@ test('a submitted checkout always takes precedence over an unresolved physical m
  assert.equal(reads,1)
  assert.equal(await second.dismiss(id(5)),true)
  assert.equal(state.map.size,0)
+})
+
+
+test('an unsubmitted tender is still visible and blocks tender after transfer to another desk',async()=>{
+ const state=fake()
+ const storage={...state.storage,get length(){return state.map.size},key:i=>[...state.map.keys()][i]}
+ const prior=scope('bar'),current={...scope('merch'),workplaceId:id(75)}
+ const signed={active:current,eventIds:[current.eventId]}
+ const calls=[]
+ const transport={checkout:async()=>{calls.push('checkout');return {status:'absent'}},receipt:async()=>{calls.push('receipt');return {status:'absent'}}}
+ const list=()=>earlierUnsubmittedTenders(id(9),signed,storage)
+ const old=handoff(state,prior,transport),fresh=handoff(state,current,transport,{hasEarlierTender:()=>list().length>0})
+ const signal=new AbortController(),freshSignal=new AbortController()
+ assert.equal(await fresh.beginTender(freshSignal.signal),true)
+ assert.equal(await old.beginTender(signal.signal),true)
+ assert.equal(old.markTender(),true)
+ assert.equal(fresh.markTender(),false,'recheck after a prior desk records a marker during catalogue verification')
+ fresh.endTender()
+ await new Promise(resolve=>setImmediate(resolve))
+ const desk={station:'bar',eventId:prior.eventId,workplaceId:prior.workplaceId}
+ assert.deepEqual(list(),[desk])
+ assert.equal(await fresh.beginTender(freshSignal.signal),false)
+ assert.equal(await resolveEarlierUnsubmittedTender(id(9),signed,desk,storage,state.locks,false),false)
+ assert.equal(await resolveEarlierUnsubmittedTender(id(9),signed,desk,storage,state.locks,true),false,'not while previous tab holds the physical lock')
+ signal.abort()
+ await new Promise(resolve=>setImmediate(resolve))
+ const foreignActor='upt-register-tender-v1:'+id(8)+':bar:'+prior.eventId+':'+prior.workplaceId
+ const foreignEvent='upt-register-tender-v1:'+id(9)+':bar:'+id(13)+':'+prior.workplaceId
+ storage.setItem(foreignActor,'1')
+ storage.setItem(foreignEvent,'1')
+ assert.deepEqual(list(),[desk])
+ const pin=registerPendingKey(id(9),prior)
+ storage.setItem(pin,'unexpected submitted reference')
+ assert.deepEqual(list(),[],'submitted or unreadable pins supersede the tender warning')
+ assert.equal(await resolveEarlierUnsubmittedTender(id(9),signed,desk,storage,state.locks,true),false)
+ storage.removeItem(pin)
+ assert.equal(await resolveEarlierUnsubmittedTender(id(9),signed,desk,storage,state.locks,true),true)
+ assert.deepEqual([...state.map.keys()],[foreignActor,foreignEvent])
+ assert.equal(await fresh.beginTender(freshSignal.signal),true)
+ freshSignal.abort()
+ assert.deepEqual(calls,[])
 })

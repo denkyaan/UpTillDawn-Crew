@@ -719,11 +719,56 @@ export async function exerciseStaffRegisterBrowser({actorId,scope,privateBackend
      assert.deepEqual(await inspect(),before)
      console.log('Paper ledger pre-tender recovery, no checkout and basket retained:',station,locale,mobile?'mobile':'desktop')
     }
-    if(ordinary&&process.env.UPT_DISPOSABLE_STAFF_INTERRUPTED_TENDER==='1'){
+    if(ordinary&&['1','transfer'].includes(process.env.UPT_DISPOSABLE_STAFF_INTERRUPTED_TENDER)){
      await activate(tile())
      if(tokens)await activate(tile())
      await activate(button(tokens?checkout:merch?{nl:'Cash',en:'Cash',fr:'Espèces',de:'Bar'}[locale]:voucherCheck[locale]))
      await register().locator('[data-staff-tender-pending]').waitFor()
+     if(process.env.UPT_DISPOSABLE_STAFF_INTERRUPTED_TENDER==='transfer'){
+      assert.ok(transfer,'use a real fixture workplace transfer')
+      const previousTab=page,oldCalls=calls;calls=[]
+      visibleScope=await transfer(true)
+      try{
+       page=await createPage()
+       const newUrl=pageUrl.replace(scope.workplaceId,visibleScope.workplaceId)
+       await open(newUrl)
+       const newTab=()=>register().locator('button[aria-expanded]')
+       await newTab().waitFor()
+       const previous=()=>page.locator('[data-staff-previous-tender]')
+       const recovery=()=>previous().locator('[data-staff-interrupted-tender]')
+       await recovery().waitFor()
+       assert.equal(await newTab().getAttribute('aria-disabled'),'true','do not accept new tender while the old receipt-free cash step is unresolved')
+       assert.equal(await recovery().getByRole('button').isDisabled(),true)
+       await activate(recovery().getByRole('checkbox'))
+       await activate(recovery().getByRole('button'))
+       await recovery().getByRole('status').waitFor()
+       assert.equal(await newTab().getAttribute('aria-disabled'),'true','cannot clear the other live tab')
+       await previousTab.close({runBeforeUnload:false})
+       await page.close({runBeforeUnload:false})
+       page=await createPage()
+       await open(newUrl)
+       await recovery().waitFor()
+       assert.equal(await recovery().getByRole('checkbox').isChecked(),false)
+       await activate(recovery().getByRole('checkbox'))
+       await activate(recovery().getByRole('button'))
+       await previous().waitFor({state:'detached'})
+       assert.equal(await newTab().getAttribute('aria-disabled'),null)
+       assert.equal(await newTab().getAttribute('aria-expanded'),'false')
+       assert.ok(calls.every(call=>call==='discover'),'no opening, booking or mutation before a new deliberate choice')
+       assert.deepEqual(await inspect(),before)
+       const [openedCatalogue]=await Promise.all([
+        page.waitForResponse(r=>new URL(r.url()).pathname===apiPrefix+'/catalogue'),
+        activate(newTab()),
+       ])
+       assert.equal(openedCatalogue.status(),200)
+       assert.equal(new URL(openedCatalogue.url()).searchParams.get('workplaceId'),visibleScope.workplaceId)
+       await register().locator('[data-staff-shift-total="verified"]').waitFor()
+       assert.ok(!calls.includes('checkout')&&!calls.includes('receipt'))
+       assert.deepEqual(await inspect(),before)
+       console.log('Staff '+station+' prior physical tender: recovered after signed desk transfer, no booking or refund',locale,mobile?'mobile':'desktop')
+      }finally{await transfer(false);visibleScope=scope;calls=oldCalls}
+      continue
+     }
      const oldTab=page
      page=await createPage()
      await open(pageUrl)
