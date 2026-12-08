@@ -130,6 +130,7 @@
     "upt_operational_alerts",
     "upt_own_profile_details",
     "upt_own_register_admin_report",
+    "upt_own_register_admin_review_page",
     "upt_own_workplace_preference",
     "upt_profile_workplace_options",
     "upt_promotion_is_blocked",
@@ -245,6 +246,12 @@
     {
       "rpc": "upt_own_register_admin_report",
       "migration": "20261205232000_admin_own_register_report_read.sql",
+      "mainQaVerified": false,
+      "productionVerified": false
+    },
+    {
+      "rpc": "upt_own_register_admin_review_page",
+      "migration": "20261208012200_admin_register_review_disposition.sql",
       "mainQaVerified": false,
       "productionVerified": false
     }

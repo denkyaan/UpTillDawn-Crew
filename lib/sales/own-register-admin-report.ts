@@ -45,6 +45,14 @@ function parseCorrections(value:unknown[],event:string,workplace:string|null,sum
  }
  return rows
 }
+// PostgreSQL orders timestamptz to microseconds; Date.parse truncates to
+// milliseconds. Keep the remaining digits when comparing keyset boundaries.
+export function compareCorrectionOrder(a:Correction,b:Correction):number{
+ const subMilliseconds=(time:string)=>Number((time.match(/\.(\d+)/)?.[1]??'').padEnd(6,'0').slice(3))
+ return Date.parse(a.requestedAt)-Date.parse(b.requestedAt)||
+  subMilliseconds(a.requestedAt)-subMilliseconds(b.requestedAt)||
+  (a.caseId<b.caseId?-1:a.caseId>b.caseId?1:0)
+}
 export function parseOwnRegisterReviewPage(x:unknown,event:string,workplace:string|null,anchor:Correction){
  const r=record(x)
  if(!r||Object.keys(r).length!==5||r.eventId!==event||r.workplaceId!==workplace||r.afterCase!==anchor.caseId||
@@ -53,8 +61,7 @@ export function parseOwnRegisterReviewPage(x:unknown,event:string,workplace:stri
  let previous=anchor
  for(const row of rows??[]){
   if(row.caseId===anchor.caseId||row.receiptId===anchor.receiptId||
-   Date.parse(row.requestedAt)>Date.parse(previous.requestedAt)||
-   row.requestedAt===previous.requestedAt&&row.caseId>=previous.caseId)return null
+   compareCorrectionOrder(row,previous)>=0)return null
   previous=row
  }
  return rows?{rows,hasOlder:r.hasOlder}:null

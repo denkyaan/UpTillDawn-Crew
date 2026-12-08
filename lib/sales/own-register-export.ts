@@ -1,4 +1,4 @@
-import {parseOwnRegisterAdminReport,type OwnRegisterAdminReport} from './own-register-admin-report.ts'
+import {compareCorrectionOrder,correctionReasons,parseOwnRegisterAdminReport,parseOwnRegisterReviewPage,type Correction,type OwnRegisterAdminReport} from './own-register-admin-report.ts'
 import {salesExportTime,salesLocalTimeColumn,salesUtcTimeColumn} from './recorded-time.ts'
 
 type ExportRow=(string|number)[]
@@ -23,7 +23,8 @@ function summary(label:string,totals:OwnRegisterAdminReport['totals']):ExportRow
 
 /** Keep original detailed sales and immutable cashier receipts in distinct
  * sheets. Cash booked in the ledger is not physical closing cash. */
-export function ownRegisterExport(input:unknown,eventId:string):{ledger:ExportRow[];corrections:ExportRow[]}|null{
+type ReviewPageReader=(afterCase:string,signal:AbortSignal)=>PromiseLike<{data:unknown;error:unknown}>
+export async function ownRegisterExport(input:unknown,eventId:string,readPage?:ReviewPageReader,requestSignal?:AbortSignal):Promise<{ledger:ExportRow[];corrections:ExportRow[]}|null>{
  const report=parseOwnRegisterAdminReport(input,eventId,null)
  if(report===null)return null
  const intro:ExportRow[]=[
@@ -50,25 +51,44 @@ export function ownRegisterExport(input:unknown,eventId:string):{ledger:ExportRo
   ledger:[...intro,['Werkplektype','Kassabonnen','Cash vóór afronding','Geboekte cash','Afrondingsverschil','Bonnen uitgegeven','Bonnen ingeleverd'],
    summary('Tokens',report.stations.tokens),summary('Drank',report.stations.bar),summary('Merch',report.stations.merch),
    summary('Totaal eigen kassa',report.totals),[],['Uitstaande bonnen voor dit evenement',outstanding/2],...correctionRows],
-  corrections:correctionDetails(report),
+  corrections:await correctionDetails(report,eventId,readPage,requestSignal),
  }
 }
 
-function correctionDetails(report:OwnRegisterAdminReport):ExportRow[]{
+const maxCorrectionRows=200
+async function correctionDetails(report:OwnRegisterAdminReport,eventId:string,readPage?:ReviewPageReader,requestSignal?:AbortSignal):Promise<ExportRow[]>{
  const intro=['Alleen ter controle. Meldingen zijn niet verwerkt en wijzigen geen geboekte bedragen.']
- const total=report.correctionSummary?.total
+ const unavailable=[intro,['Details niet bevestigd.']]
+ const summary=report.correctionSummary
+ const recent=report.recentCorrections
+ if(!summary||!recent)return unavailable
+ if(summary.total===0)return [intro,['Geen open kassacorrecties.']]
+ if(summary.total>maxCorrectionRows)return [intro,['Meer dan 200 open meldingen. Bekijk de volledige lijst in de app.'],['Totaal open',summary.total]]
+ const found:Correction[]=[...recent]
+ if(found.some((row,i)=>i>0&&compareCorrectionOrder(row,found[i-1])>=0))return unavailable
+ const signal=requestSignal?AbortSignal.any([requestSignal,AbortSignal.timeout(8000)]):AbortSignal.timeout(8000)
+ try{
+  while(found.length<summary.total){
+   if(!readPage||signal.aborted)return unavailable
+   const anchor=found[found.length-1]
+   const {data,error}=await readPage(anchor.caseId,signal)
+   const page=error===null&&!signal.aborted?parseOwnRegisterReviewPage(data,eventId,null,anchor):null
+   const remaining=summary.total-found.length
+   if(!page||page.rows.length!==Math.min(remaining,10)||page.hasOlder!==(remaining>10))return unavailable
+   found.push(...page.rows)
+  }
+ }catch{return unavailable}
+ if(new Set(found.map(row=>row.caseId)).size!==summary.total||new Set(found.map(row=>row.receiptId)).size!==summary.total||
+  correctionReasons.some(reason=>found.filter(row=>row.reason===reason).length!==summary[reason]))return unavailable
  const rows:ExportRow[]=[]
- for(const detail of report.recentCorrections??[]){
+ for(const detail of found){
   const time=salesExportTime(detail.requestedAt)
-  if(!time)return [intro,['Details niet bevestigd.']]
-  // A fixed-width text date preserves the Brussels wall clock in both
-  // workbook writers and alongside UTC distinguishes a repeated DST hour.
+  if(!time)return unavailable
+  // Brussels wall-clock text and UTC distinguish the repeated DST hour.
   rows.push([time.wallClock.toISOString().slice(0,19).replace('T',' '),time.utc,
    stationLabels[detail.station],detail.workplaceId,reasonLabels[detail.reason],detail.receiptId])
  }
- if(total===undefined||!report.recentCorrections)return [intro,['Details niet bevestigd.']]
- if(total===0)return [intro,['Geen open kassacorrecties.']]
- return [intro,['Recentste meldingen',rows.length,'Totaal open',total],
-  ['Deze lijst toont maximaal de 10 recentste meldingen.'],
+ return [intro,['Geëxporteerde open meldingen',rows.length,'Totaal open',summary.total],
+  ['Stand bij de start van de export. Controleer nieuwere wijzigingen in de app.'],
   [salesLocalTimeColumn,salesUtcTimeColumn,'Werkplektype','Werkplek-ID','Reden','Bonreferentie'],...rows]
 }

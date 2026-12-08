@@ -30,7 +30,7 @@ test('Next XLSX includes same-time rows beyond the API cap, including a refund, 
  new Function('module','exports','require',outputFiles[0].text)(mod,mod.exports,createRequire(import.meta.url))
  const {GET}=mod.exports
  const calls=[]
- let personnelCalls=0,outage=false,approved=true,own=paperReport,patch=null,openingCash=500
+ let personnelCalls=0,outage=false,approved=true,own=paperReport,patch=null,openingCash=500,reviewPage=null
  globalThis.__salesExportDb={
   auth:{getUser:async()=>({data:{user:{id:event}}})},
   rpc(name,args){
@@ -42,6 +42,11 @@ test('Next XLSX includes same-time rows beyond the API cap, including a refund, 
      }}
     }}
    }
+   if(name==='upt_own_register_admin_review_page')return {abortSignal(signal){
+    assert.ok(signal instanceof AbortSignal)
+    assert.deepEqual(args,{p_event:event,p_after_case:reviewPage.afterCase})
+    return Promise.resolve({data:reviewPage,error:null})
+   }}
    return (async()=>{
    if(name==='upt_own_register_admin_report'){
     assert.deepEqual(args,{p_event:event})
@@ -143,6 +148,16 @@ test('Next XLSX includes same-time rows beyond the API cap, including a refund, 
   const foreign=await downloadCorrections()
   assert.equal(foreign.getCell('A2').value,'Details niet bevestigd.')
   assert.doesNotMatch(JSON.stringify(foreign.getSheetValues()),new RegExp(correction.receiptId))
+  const numbered=(prefix,n)=>prefix+'1111111-1111-4111-8111-'+String(n).padStart(12,'0')
+  const history=Array.from({length:11},(_,i)=>({...correction,caseId:numbered('3',11-i),receiptId:numbered('2',11-i)}))
+  own={...paperReport,report:{...paperReport.report,receiptCount:13,stations:{...paperReport.report.stations,
+   merch:{...paperReport.report.stations.merch,receiptCount:11}}},
+   correctionSummary:{total:11,wrong_items:11,wrong_tender:0,duplicate_suspected:0,other_discrepancy:0},recentCorrections:history.slice(0,10)}
+  reviewPage={eventId:event,workplaceId:null,afterCase:history[9].caseId,cases:history.slice(10),hasOlder:false}
+  const complete=await downloadCorrections()
+  assert.equal(complete.getCell('B2').value,11)
+  assert.equal(complete.getCell('F15').value,history[10].receiptId)
+
   for(const unavailable of [null,{...paperReport,report:{...paperReport.report,eventId:'other-event'}}]){
    own=unavailable
    const missing=await GET(request)

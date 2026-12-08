@@ -1143,6 +1143,14 @@ try{
   const afterClose=await adminAdapter(event,ownMerch)
   assert.equal(afterClose.correctionSummary.total,beforeClose.correctionSummary.total-1)
   assert.deepEqual(afterClose.report,beforeClose.report)
+  if(process.env.UPT_DISPOSABLE_MIXED_REGISTER_XLSX==='1'){
+   const {checkPagedRegisterXlsx}=await import('../tests/qa-mixed-register-xlsx.mjs')
+   await checkPagedRegisterXlsx({db,event,manager,expected:[
+    ...afterClose.recentCorrections.map(row=>row.receiptId),
+    ...older.cases.map(row=>row.receiptId),uuid(202),
+   ]})
+  }
+
   await db.exec('reset role')
   assert.equal(await single('select count(*)::int value from upt_private.own_register_review_dispositions'),1)
   assert.equal(await single('select count(*)::int value from upt_private.own_register_correction_evidence'),22)

@@ -77,7 +77,8 @@ export async function nativeSalesXlsx(db:SupabaseClient,request:Request,userId:s
    db.rpc("upt_own_register_admin_report",{p_event:eventId})
   ])
   const [evt,transactions,cash,posts,ownResult]=results
-  const ownReport=ownResult.error===null?ownRegisterExport(ownResult.data,eventId):null
+  const ownReport=ownResult.error===null?await ownRegisterExport(ownResult.data,eventId,(after,signal)=>
+   db.rpc("upt_own_register_admin_review_page",{p_event:eventId,p_after_case:after}).abortSignal(signal),request.signal):null
   if(!ownReport||evt.error||!evt.data)throw Error("data_unavailable")
   if(transactions.length+cash.length+posts.length>MAX_SOURCE_ROWS)throw Error("source_too_large")
   corrections=ownReport.corrections

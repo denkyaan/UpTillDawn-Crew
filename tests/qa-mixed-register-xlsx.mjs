@@ -129,3 +129,55 @@ export async function checkMixedRegisterXlsx({db,event,manager,ownMerch,legacyIt
   console.log('Mixed XLSX from actual PostgreSQL: €14 legacy net after refund; €44.73 original and €44.75 posted on own-register sheet; Drank four vouchers / €0; closed till; correction pending and unchanged.')
  }finally{await db.exec('rollback')}
 }
+
+// Called within the synthetic 22-case fixture after one case is closed.
+// The native workbook reads through the real signed report + pagination SQL.
+export async function checkPagedRegisterXlsx({db,event,manager,expected}){
+ const q=db.query.bind(db)
+ const pageCalls=[]
+ let rejectPage=false
+ const dbAdapter={
+  rpc(name,args){
+   const read=async(sql,params)=>({data:(await q(sql,params)).rows[0]?.value,error:null})
+   if(name==='upt_is_approved')return read('select public.upt_is_approved() value')
+   if(name==='upt_is_admin')return read('select public.upt_is_admin() value')
+   if(name==='upt_own_register_admin_report'){
+    assert.deepEqual(args,{p_event:event})
+    return read('select public.upt_own_register_admin_report($1) value',[event])
+   }
+   assert.equal(name,'upt_own_register_admin_review_page')
+   assert.equal(args.p_event,event)
+   return {abortSignal(signal){
+    assert.ok(signal instanceof AbortSignal)
+    pageCalls.push(args.p_after_case)
+    if(rejectPage&&pageCalls.length===2)return {data:null,error:{code:'timeout'}}
+    return read('select public.upt_own_register_admin_review_page($1,$2) value',[event,args.p_after_case])
+   }}
+  },
+  from(table){
+   const query={eq(_column,value){assert.equal(value,event);return query},order(){return query},
+    single:async()=>({data:{id:event,name:"Fixture event",start_at:"2026-12-05T20:00:00Z",end_at:"2026-12-06T04:00:00Z"},error:null}),
+    range:async()=>({data:[],count:0,error:null})}
+   assert.ok(['events','sales_registers','sales_transactions','workplaces'].includes(table))
+   return {select:()=>query}
+  }
+ }
+ for(const unavailable of [false,true]){
+  rejectPage=unavailable;pageCalls.length=0
+  const response=await nativeSalesXlsx(dbAdapter,new Request('https://uptilldawn-main.uptilldawn.workers.dev/api/uptilldawn/sales-export?event='+event),manager)
+  assert.equal(response.status,200)
+  const workbook=new ExcelJS.Workbook()
+  await workbook.xlsx.load(Buffer.from(await response.arrayBuffer()))
+  const sheet=workbook.getWorksheet('Kassacorrecties')
+  assert.equal(pageCalls.length,2)
+  if(unavailable){
+   assert.equal(sheet.getCell('A2').value,'Details niet bevestigd.')
+   assert.equal(sheet.rowCount,2,'second-page failure hides previously collected partial rows')
+  }else{
+   assert.equal(sheet.getCell('B2').value,expected.length)
+   assert.deepEqual(sheet.getRows(5,expected.length).map(row=>row.getCell(6).value),expected)
+  }
+  assert.equal(workbook.getWorksheet('Eigen kassa').getCell('B12').value,expected.length)
+ }
+ console.log('Paged native XLSX: signed PostgreSQL, all 21 open cases, closed case omitted; second-page outage suppresses all partial details.')
+}

@@ -46,7 +46,8 @@ export async function GET(request:Request){
     readSalesExportPages((from,to)=>s.from('workplaces').select('id,name',{count:'exact'}).eq('event_id',eventId.data).order('id').range(from,to),row=>row?.id),
     s.rpc('upt_own_register_admin_report',{p_event:eventId.data}),
   ]).catch(()=>null)
-  const ownReport=sales&&sales[4].error===null?ownRegisterExport(sales[4].data,eventId.data):null
+  const ownReport=sales&&sales[4].error===null?await ownRegisterExport(sales[4].data,eventId.data,(after,signal)=>
+    s.rpc('upt_own_register_admin_review_page',{p_event:eventId.data,p_after_case:after}).abortSignal(signal),request.signal):null
   if(!ownReport||!sales||sales[0].error||!sales[0].data){
     return fail('Salesexport kon niet volledig worden geladen.',503)
   }
