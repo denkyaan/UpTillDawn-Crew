@@ -4,6 +4,7 @@ create function upt_private.own_register_report(p_scope text,p_event uuid,p_work
 returns jsonb language plpgsql stable security definer set search_path=pg_catalog
 as $register$
 declare actor uuid:=auth.uid(); observed timestamptz:=statement_timestamp(); report jsonb;
+ recorded_issued integer; legacy_collected integer; paper_balanced boolean;
 begin
  if actor is null or public.upt_is_approved() is not true or p_event is null
   or not coalesce(case p_scope
@@ -74,6 +75,21 @@ begin
   'stations',jsonb_object_agg(station,jsonb_build_object('receiptCount',orders,'originalCashSalesCents',original,
     'bookedCashCents',cash,'issuedHalfUnits',issued,'redeemedHalfUnits',redeemed)))
  into report from station_totals;
+ -- Only the authorized whole-event view can see historic paper counters.
+ -- The cash and actual receipt totals remain independently usable.
+ if p_scope='event' then
+  select r.paper_issued,r.paper_collected into recorded_issued,legacy_collected
+  from upt_private.paper_register_events r where r.event_id=p_event and r.mode='own';
+  if found then
+   paper_balanced:=legacy_collected=0
+    and recorded_issued::bigint*2=(report->>'issuedHalfUnits')::bigint
+    and (report->>'redeemedHalfUnits')::bigint<=(report->>'issuedHalfUnits')::bigint;
+   report:=report||jsonb_build_object('paperBalance',jsonb_build_object(
+    'state',case when paper_balanced then 'verified' else 'review' end,
+    'recordedIssuedVouchers',recorded_issued,'legacyCollectedVouchers',legacy_collected));
+   if not paper_balanced then report:=report||jsonb_build_object('outstandingHalfUnits',null);end if;
+  end if;
+ end if;
  return report;
 end
 $register$;

@@ -1,3 +1,4 @@
+import {PaperBalanceWarning} from '@/components/sales/paper-balance-warning'
 import type {OwnRegisterAdminReport} from '@/lib/sales/own-register-admin-report'
 
 import {eventRegisterCopy as copy,eventRegisterCorrectionCopy} from '@/lib/events/event-register-copy'
@@ -15,6 +16,7 @@ export function EventRegisterTotal({register,locale,reportPath,salesPath}:{regis
    register===null?<><p role="status" className="text-sm text-muted-foreground">{c.unknown}</p><a href={reportPath} className="text-sm font-bold underline">{c.retry}</a></>:
    <>
     <p className="text-sm text-muted-foreground">{c.note}</p>
+    <PaperBalanceWarning locale={locale} balance={register.paperBalance}/>
     <dl className="mt-3 grid gap-2 sm:grid-cols-2 lg:grid-cols-5">
      <div><dt>{c.booked}</dt><dd data-register-booked>{euros(register.totals.bookedCashCents)}</dd></div>
      <div><dt>{c.before}</dt><dd data-register-before-rounding>{euros(register.totals.originalCashSalesCents)}</dd></div>

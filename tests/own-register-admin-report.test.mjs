@@ -54,6 +54,24 @@ test('register revenue never mixes paper vouchers with booked cash or crosses sc
 
 })
 
+test('paper mismatch preserves cash, hides unsupported outstanding vouchers and is strictly event-scoped',()=>{
+ const report={source:'own-register-receipts',scope:'event',eventId:'one',workplaceId:null,workSessionId:null,
+  ...value(3,2238,2240,10,8),outstandingHalfUnits:null,
+  stations:{tokens:value(1,1000,1000,10,0),bar:value(1,0,0,0,8),merch:value(1,1238,1240,0,0)}}
+ const mismatch={recordedIssuedVouchers:6,legacyCollectedVouchers:1,state:'review'}
+ const run=(r)=>parse({status:'confirmed',report:r},'one',null)
+ assert.equal(run({...report,paperBalance:mismatch})?.totals.bookedCashCents,2240)
+ assert.deepEqual(run({...report,paperBalance:mismatch})?.paperBalance,mismatch)
+ assert.equal(run({...report,paperBalance:mismatch})?.outstandingHalfUnits,null)
+ assert.equal(run({...report,outstandingHalfUnits:2,paperBalance:mismatch}),null)
+ const clear={recordedIssuedVouchers:5,legacyCollectedVouchers:0,state:'verified'}
+ assert.equal(run({...report,outstandingHalfUnits:2,paperBalance:clear})?.outstandingHalfUnits,2)
+ for(const paperBalance of [{...clear,state:'review'},{...mismatch,state:'verified'},
+  {...mismatch,legacyCollectedVouchers:9},{...mismatch,recordedIssuedVouchers:-1},{...mismatch,actorId:'private'}])
+  assert.equal(run({...report,paperBalance}),null)
+ assert.equal(parse({status:'confirmed',report:{...report,scope:'workplace',workplaceId:'desk',paperBalance:mismatch}},'one','desk'),null)
+})
+
 test('review pages require the scoped cursor, bounded rows and newer-to-older order',()=>{
  const id=n=>'f3500000-0000-4000-8000-'+String(n).padStart(12,'0')
  const row=(n,requestedAt='2026-12-06T16:30:12.123456+00:00')=>({

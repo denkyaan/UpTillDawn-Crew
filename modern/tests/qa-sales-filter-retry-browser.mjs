@@ -161,7 +161,8 @@ try{
       const own=reportMode==='bar-only'?values(1,0,0,0,8):merch
       const report={source:'own-register-receipts',scope:scoped?'workplace':'event',
        eventId:reportMode==='wrong-event'?archived:eventId,workplaceId:input.p_workplace,workSessionId:null,
-       ...(scoped?own:values(3,2238,2240,10,8)),outstandingHalfUnits:scoped?null:2,
+       ...(scoped?own:values(3,2238,2240,10,8)),outstandingHalfUnits:scoped||reportMode==='paper-mismatch'?null:2,
+       ...(!scoped&&reportMode==='paper-mismatch'?{paperBalance:{state:'review',recordedIssuedVouchers:6,legacyCollectedVouchers:1}}:{}),
        stations:{tokens:scoped?empty:values(1,1000,1000,10,0),bar:scoped&&reportMode!=='bar-only'?empty:values(1,0,0,0,8),merch:reportMode==='bar-only'?empty:merch},
       }
       const corrections=reportMode==='pending'?
@@ -351,6 +352,18 @@ try{
      await panel.getByText(outstanding,{exact:true}).waitFor()
      assert.deepEqual(registerReads.at(-1),{p_event:eventId,p_workplace:null})
      assert.equal(await cashCount.count(),0,'do not sum physical counts across all workplaces')
+     reportMode='paper-mismatch'
+     await go(base+'&registerReport=1')
+     const warning=panel.locator('[data-paper-balance-review]')
+     await warning.waitFor()
+     const paperHint={nl:'Bonnenregistratie nakijken',en:'Review the paper voucher balance',fr:'Vérifier le solde des bons papier',de:'Papierbon-Bestand prüfen'}[locale]
+     assert.equal(await warning.locator('strong').textContent(),paperHint)
+     assert.deepEqual(await warning.locator('dd').allTextContents(),['6','1'])
+     assert.equal(await panel.getByText(outstanding,{exact:true}).count(),0)
+     await go(scoped+'&registerReport=1')
+     await panel.locator('dd').first().waitFor()
+     assert.equal(await warning.count(),0,'workplace must not expose event-wide paper counters')
+     reportMode='confirmed'
      const evidence=panel.locator('[data-own-register-receipt]'),confirmedEvidence=evidence.locator('[data-own-register-receipt-confirmed]')
      receiptReads=[];receiptMode='exact'
      await go(base+'&registerReport=1&receipt='+receiptRef)

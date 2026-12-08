@@ -78,7 +78,7 @@ try{
      assert.deepEqual(input,stage==='register-correction'&&Object.hasOwn(input,'p_workplace')?{p_event:eventId,p_workplace:null}:{p_event:eventId})
      if(stage==='register-down')return r.fulfill({status:503,json:{code:'PGRST000',message:'PRIVATE diagnostic'},headers:{...headers,'retry-after':'0','access-control-expose-headers':'Retry-After'}})
      const empty=station(0,0,0,0,0)
-     const entry=stage==='register-wrong-event'?{...report,eventId:actorId}:stage==='register-zero'?{...report,...empty,outstandingHalfUnits:0,stations:{tokens:empty,bar:empty,merch:empty}}:report
+     const entry=stage==='register-paper-mismatch'?{...report,outstandingHalfUnits:null,paperBalance:{state:'review',recordedIssuedVouchers:11,legacyCollectedVouchers:1}}:stage==='register-wrong-event'?{...report,eventId:actorId}:stage==='register-zero'?{...report,...empty,outstandingHalfUnits:0,stations:{tokens:empty,bar:empty,merch:empty}}:report
      const correctionSummary=stage==='register-zero'?{total:0,wrong_items:0,wrong_tender:0,duplicate_suspected:0,other_discrepancy:0}:
       stage==='register-correction'?{total:2,wrong_items:1,wrong_tender:1,duplicate_suspected:0,other_discrepancy:0}:null
      const json=stage.startsWith('register-')?{status:'confirmed',report:entry,correctionSummary}:{status:'not_active'}
@@ -222,6 +222,13 @@ try{
     const correction=register.locator('[data-register-closeout-corrections]')
     await register.locator('[data-register-closeout-corrections="unknown"]').waitFor()
     assert.equal(await correction.getByRole('status').count(),1)
+    stage='register-paper-mismatch'
+    await page.reload()
+    const balanceWarning=register.locator('[data-paper-balance-review]')
+    await balanceWarning.waitFor()
+    assert.deepEqual(await balanceWarning.locator('dd').allTextContents(),['11','1'])
+    assert.equal(await register.locator('[data-register-outstanding]').count(),0)
+    assert.equal(await register.locator('[data-register-booked]').textContent(),money(4475))
     stage='register-correction'
     await page.reload()
     await correction.getByText(correctionLabels[0]+': 2',{exact:true}).waitFor()

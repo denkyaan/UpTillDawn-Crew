@@ -543,6 +543,9 @@ WITH release_migrations(version,name) AS (
     EXISTS (SELECT 1 FROM installed_release_migrations WHERE version='20261205195500')
     AND coalesce((
       SELECT p.prosecdef AND p.provolatile='s' AND p.proconfig @> ARRAY['search_path=pg_catalog']::text[]
+        AND position('recorded_issued::bigint*2' in p.prosrc)>0
+        AND position('legacy_collected=0' in p.prosrc)>0
+        AND position('jsonb_build_object(''outstandingHalfUnits'',null)' in p.prosrc)>0
         AND NOT EXISTS (SELECT 1 FROM (VALUES ('anon'),('authenticated'),('service_role')) AS subject(role_name)
           WHERE has_function_privilege(subject.role_name,p.oid,'EXECUTE'))
       FROM pg_proc p WHERE p.oid=(SELECT object_oid FROM private_functions WHERE signature='own_register_report(text,uuid,uuid,uuid)')),false)

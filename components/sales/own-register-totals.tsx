@@ -1,3 +1,4 @@
+import {PaperBalanceWarning} from '@/components/sales/paper-balance-warning'
 import {correctionReasons,type OwnRegisterAdminReport} from '@/lib/sales/own-register-admin-report'
 import {ReloadRegisterReport} from './reload-register-report'
 import {OwnCashCount} from './own-cash-count'
@@ -70,6 +71,7 @@ export function OwnRegisterTotals({locale,retryHref,closeHref,open,eventId,workp
    <p>{workplaceId?t[13]:t[14]} · {t[6]}</p>
    <div className="flex flex-wrap gap-3"><ReloadRegisterReport label={t[3]}/><a href={closeHref} className="underline">{t[2]}</a></div>
    {status==='inactive'?<p>{t[4]}</p>:!status?<p role="alert">{t[5]}</p>:<>
+    <PaperBalanceWarning locale={locale} balance={status.paperBalance}/>
     {list(status.outstandingHalfUnits===null?fields(status.totals):[...fields(status.totals),[t[12],vouchers.format(status.outstandingHalfUnits/2)]])}
     {!workplaceId&&<div className="grid gap-3 sm:grid-cols-3">
       {(['tokens','bar','merch'] as const).map((station,i)=><div className="rounded border p-2" key={station}><h3 className="font-bold">{['Tokens',t[15],'Merch'][i]}</h3>{list(fields(status.stations[station]))}</div>)}

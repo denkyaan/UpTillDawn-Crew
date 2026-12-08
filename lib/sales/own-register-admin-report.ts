@@ -4,7 +4,8 @@ export type CorrectionSummary={total:number}&Record<typeof correctionReasons[num
 type CorrectionReason=typeof correctionReasons[number]
 type Station='tokens'|'bar'|'merch'
 export type Correction={caseId:string;receiptId:string;workplaceId:string;station:Station;reason:CorrectionReason;requestedAt:string}
-export type OwnRegisterAdminReport={recentCorrections:Correction[]|null;correctionSummary:CorrectionSummary|null;totals:Totals;outstandingHalfUnits:number|null;stations:Record<'tokens'|'bar'|'merch',Totals>}
+export type PaperBalance={state:'verified'|'review';recordedIssuedVouchers:number;legacyCollectedVouchers:number}
+export type OwnRegisterAdminReport={paperBalance?:PaperBalance;recentCorrections:Correction[]|null;correctionSummary:CorrectionSummary|null;totals:Totals;outstandingHalfUnits:number|null;stations:Record<'tokens'|'bar'|'merch',Totals>}
 const record=(x:unknown):Record<string,unknown>|null=>x!==null&&typeof x==='object'&&!Array.isArray(x)?x as Record<string,unknown>:null
 const amount=(x:unknown):x is number=>typeof x==='number'&&Number.isSafeInteger(x)&&x>=0
 function totals(x:unknown):Totals|null{
@@ -80,7 +81,20 @@ export function parseOwnRegisterAdminReport(x:unknown,event:string,workplace:str
    tokens.issuedHalfUnits%2!==0||
    (Object.keys(t) as (keyof Totals)[]).some(k=>t[k]!==tokens[k]+bar[k]+merch[k]))return null
  const outstanding=r.outstandingHalfUnits
- if(workplace?outstanding!==null:(!amount(outstanding)||outstanding!==t.issuedHalfUnits-t.redeemedHalfUnits))return null
+ const paper=record(r.paperBalance)
+ let paperBalance:PaperBalance|undefined
+ if(Object.hasOwn(r,'paperBalance')){
+  if(workplace||!paper||Object.keys(paper).length!==3||
+   (paper.state!=='verified'&&paper.state!=='review')||
+   !amount(paper.recordedIssuedVouchers)||paper.recordedIssuedVouchers>2147483647||
+   !amount(paper.legacyCollectedVouchers)||paper.legacyCollectedVouchers>paper.recordedIssuedVouchers)return null
+  const consistent=paper.legacyCollectedVouchers===0&&paper.recordedIssuedVouchers*2===t.issuedHalfUnits&&t.redeemedHalfUnits<=t.issuedHalfUnits
+  if(consistent!==(paper.state==='verified'))return null
+  paperBalance={state:paper.state,recordedIssuedVouchers:paper.recordedIssuedVouchers,legacyCollectedVouchers:paper.legacyCollectedVouchers}
+ }
+ if(workplace||paperBalance?.state==='review'){
+  if(outstanding!==null)return null
+ }else if(!amount(outstanding)||outstanding!==t.issuedHalfUnits-t.redeemedHalfUnits)return null
  const summary=correctionSummary(envelope.correctionSummary,t.receiptCount)
- return {correctionSummary:summary,recentCorrections:parseRecentCorrections(envelope.recentCorrections,summary,event,workplace),totals:t,outstandingHalfUnits:typeof outstanding==='number'?outstanding:null,stations:{tokens,bar,merch}}
+ return {...(paperBalance?{paperBalance}:{}),correctionSummary:summary,recentCorrections:parseRecentCorrections(envelope.recentCorrections,summary,event,workplace),totals:t,outstandingHalfUnits:typeof outstanding==='number'?outstanding:null,stations:{tokens,bar,merch}}
 }

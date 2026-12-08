@@ -1000,6 +1000,21 @@ try{
  await db.exec('begin read only')
  assert.deepEqual(await adminAdapter(),{status:'confirmed',report:totals,correctionSummary:zeroCorrections,recentCorrections:[]})
  await db.exec('commit;reset role')
+ // The same condition that blocks the signed staff pre-tender check
+ // must be shown as an unresolved paper balance, not a confirmed total.
+ assert.deepEqual(totals.paperBalance,{recordedIssuedVouchers:5,legacyCollectedVouchers:0,state:'verified'})
+ await db.exec('begin')
+ try{
+  await q('update upt_private.paper_register_events set paper_issued=6,paper_collected=1 where event_id=$1',[event])
+  await db.exec('set local role authenticated')
+  const mismatch=await adminAdapter()
+  assert.equal(mismatch.report.outstandingHalfUnits,null)
+  assert.deepEqual(mismatch.report.paperBalance,{recordedIssuedVouchers:6,legacyCollectedVouchers:1,state:'review'})
+  assert.equal(mismatch.report.bookedCashCents,4475)
+  assert.equal((await adminAdapter(event,ownBar)).report.paperBalance,undefined,'never widen a workplace report')
+ }finally{await db.exec('rollback')}
+ assert.deepEqual((await adminAdapter()).report,totals)
+ console.log('Admin paper balance: signed mismatch, no confirmed outstanding count, unchanged booked cash and exact scope.')
  // Cash reconciliation is typically done after the event. Disabling the
  // register or retiring a workplace must not erase already booked receipts.
  await db.exec('begin')
@@ -1027,7 +1042,10 @@ try{
   await q("update upt_private.paper_register_events set mode='eventpay' where event_id=$1",[event])
   await localActor(manager)
   await db.exec('set local role authenticated')
-  assert.deepEqual(await adminAdapter(),{status:'confirmed',report:totals,correctionSummary:zeroCorrections,recentCorrections:[]},'a provider change cannot erase own-register history')
+  const historical=await adminAdapter()
+  assert.equal(historical.report.paperBalance,undefined,'never interpret provider counters as the internal paper balance')
+  assert.deepEqual({...historical,report:{...historical.report,paperBalance:totals.paperBalance}},
+   {status:'confirmed',report:totals,correctionSummary:zeroCorrections,recentCorrections:[]},'a provider change cannot erase own-register history')
  }finally{await db.exec('rollback')}
  const review=(receipt=rounded.receiptId,desk=ownMerch,evt=event)=>single(
   'select upt_private.own_register_correction_review($1,$2,$3) value',[evt,desk,receipt])

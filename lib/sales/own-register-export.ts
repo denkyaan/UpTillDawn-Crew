@@ -46,11 +46,19 @@ export async function ownRegisterExport(input:unknown,eventId:string,readPage?:R
   [reasonLabels.wrong_items,corrections.wrong_items],[reasonLabels.wrong_tender,corrections.wrong_tender],
   [reasonLabels.duplicate_suspected,corrections.duplicate_suspected],[reasonLabels.other_discrepancy,corrections.other_discrepancy],
  )
- if(outstanding===null)return null
+ const paper=report.paperBalance
+ const balanceRows:ExportRow[]=outstanding!==null?[['Uitstaande bonnen voor dit evenement',outstanding/2]]:
+  paper?.state==='review'?[
+   ['Uitstaande bonnen voor dit evenement','Niet bevestigd'],
+   ['Bonnenregistratie nakijken vóór afsluiten. De geboekte cash blijft ongewijzigd.'],
+   ['Uitgegeven volgens teller',paper.recordedIssuedVouchers],
+   ['Ingenomen volgens oude teller',paper.legacyCollectedVouchers],
+  ]:[]
+ if(!balanceRows.length)return null
  return {
   ledger:[...intro,['Werkplektype','Kassabonnen','Cash vóór afronding','Geboekte cash','Afrondingsverschil','Bonnen uitgegeven','Bonnen ingeleverd'],
    summary('Tokens',report.stations.tokens),summary('Drank',report.stations.bar),summary('Merch',report.stations.merch),
-   summary('Totaal eigen kassa',report.totals),[],['Uitstaande bonnen voor dit evenement',outstanding/2],...correctionRows],
+   summary('Totaal eigen kassa',report.totals),[],...balanceRows,...correctionRows],
   corrections:await correctionDetails(report,eventId,readPage,requestSignal),
  }
 }
