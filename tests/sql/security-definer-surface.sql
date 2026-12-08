@@ -50,6 +50,9 @@ BEGIN
 
   FOR entry IN SELECT * FROM (VALUES
     ('public.upt_admin_paper_token_tariff_get(uuid)', 'own_register_assert_admin_event(p_event)'),
+    ('public.upt_own_register_admin_receipt(uuid,uuid,uuid)', 'own_register_assert_admin_event(p_event)'),
+    ('public.upt_own_register_admin_report(uuid,uuid)', 'own_register_assert_admin_event(p_event)'),
+    ('public.upt_own_register_admin_review_page(uuid,uuid,uuid)', 'own_register_assert_admin_event(p_event)'),
     ('public.upt_own_register_admin_photos(uuid,uuid,uuid[])', 'own_register_assert_admin_event(p_event)'),
     ('public.upt_own_register_admin_save_tile(uuid,uuid,text,uuid,uuid,text,text,text,text,integer,text)', 'own_register_assert_admin_event(p_event)'),
     ('public.upt_register_layout_event_recheck(uuid,uuid,text)', 'own_register_assert_admin_event(p_event)'),
@@ -71,6 +74,73 @@ BEGIN
     END IF;
     INSERT INTO register_verified_delegates VALUES (entry_oid);
   END LOOP;
+
+  -- Two-step wrappers may be recognized only where the inner scope check
+  -- precedes all DML, and the outer body is precisely the reviewed call
+  -- (with no SQL before it or argument substitution).
+  FOR entry IN SELECT * FROM (VALUES
+    ('upt_private.save_paper_token_tariff(uuid,integer,integer,boolean,integer,integer[],integer,integer,boolean)',
+     'perform upt_private.own_register_assert_admin_event(p_event);'),
+    ('upt_private.own_register_request_correction(uuid,uuid,uuid,uuid,text)',
+     'perform upt_private.own_register_assert_admin_event(p_event);'),
+    ('upt_private.finish_maker_error_report(text,uuid,text,timestamptz,integer,boolean)',
+     'if upt_private.god_session_valid(p_token) is not true then raise exception ''Invalid God Mode session'' using errcode=''42501''; end if;')
+  ) AS internal(signature,guard_start) LOOP
+    guard_oid := to_regprocedure(entry.signature);
+    SELECT btrim(regexp_replace(regexp_replace(p.prosrc, '--[^
+]*', '', 'g'), '[[:space:]]+', ' ', 'g'))
+      INTO guard_body FROM pg_proc p
+      WHERE p.oid=guard_oid AND p.prosecdef AND p.proconfig @> ARRAY['search_path=pg_catalog'];
+    IF guard_body IS NULL
+       OR has_function_privilege('public', guard_oid, 'EXECUTE')
+       OR has_function_privilege('anon', guard_oid, 'EXECUTE')
+       OR has_function_privilege('authenticated', guard_oid, 'EXECUTE')
+       OR has_function_privilege('service_role', guard_oid, 'EXECUTE')
+       OR strpos(split_part(guard_body, 'begin ', 2), entry.guard_start) <> 1
+    THEN
+      RAISE EXCEPTION 'FAIL: exact private authorization delegate is missing, exposed or does not guard first: %', entry.signature;
+    END IF;
+  END LOOP;
+
+  -- Establish the nested Maker session boundary before accepting either
+  -- closure RPC. An ordinary signed account or expired token is not enough.
+  guard_oid := to_regprocedure('upt_private.god_session_valid(text)');
+  SELECT btrim(regexp_replace(p.prosrc, '[[:space:]]+', ' ', 'g'))
+    INTO guard_body FROM pg_proc p WHERE p.oid=guard_oid AND p.prosecdef
+    AND EXISTS (SELECT 1 FROM unnest(p.proconfig) setting WHERE setting LIKE 'search_path=pg_catalog%');
+  IF guard_body IS NULL
+     OR has_function_privilege('public', guard_oid, 'EXECUTE')
+     OR has_function_privilege('anon', guard_oid, 'EXECUTE')
+     OR has_function_privilege('authenticated', guard_oid, 'EXECUTE')
+     OR guard_body IS DISTINCT FROM
+        $maker_auth$select auth.uid() is not null and upt_private.is_app_owner(auth.uid()) and p_token is not null and length(p_token) between 32 and 256 and exists( select 1 from upt_private.god_mode_sessions s where s.token_hash=extensions.digest(p_token,'sha256') and s.expires_at>now() );$maker_auth$
+  THEN
+    RAISE EXCEPTION 'FAIL: Maker closure does not use a private owner-and-expiry-bound session verifier';
+  END IF;
+
+  FOR entry IN SELECT * FROM (VALUES
+    ('public.upt_admin_paper_token_tariff_save(uuid,integer,integer,boolean,integer,integer[],integer)',
+     'select upt_private.save_paper_token_tariff(p_event,p_voucher,p_strip,p_half,p_minimum,p_tiles,p_revision,null,true)'),
+    ('public.upt_admin_paper_token_tariff_eco_save(uuid,integer,integer,boolean,integer,integer[],integer,integer)',
+     'select upt_private.save_paper_token_tariff(p_event,p_voucher,p_strip,p_half,p_minimum,p_tiles,p_revision,p_cup_cents,false)'),
+    ('public.upt_god_error_report_resolve_verified(text,uuid,text,timestamptz,integer)',
+     'select upt_private.finish_maker_error_report(p_token,p_report,p_note,p_expected_last_reported_at,p_expected_reported_count,true)'),
+    ('public.upt_god_error_report_resolve(text,uuid,text)',
+     $body$begin if not upt_private.finish_maker_error_report(p_token,p_report,p_note,null,null,false) then raise exception 'Foutrapport niet meer open.' using errcode='55000'; end if; end$body$),
+    ('public.upt_own_register_admin_request_review(uuid,uuid,uuid,uuid,text,boolean)',
+     $body$begin if p_confirmed is distinct from true then raise exception 'own_register_review_confirmation_required' using errcode='22023'; end if; return upt_private.own_register_request_correction(p_event,p_workplace,p_receipt,p_request,p_reason); end$body$)
+  ) AS delegated(signature,exact_body) LOOP
+    entry_oid := to_regprocedure(entry.signature);
+    SELECT btrim(regexp_replace(regexp_replace(p.prosrc, '--[^
+]*', '', 'g'), '[[:space:]]+', ' ', 'g'))
+      INTO entry_body FROM pg_proc p WHERE p.oid=entry_oid AND p.prosecdef
+      AND p.proconfig @> ARRAY['search_path=pg_catalog'];
+    IF entry_body IS DISTINCT FROM entry.exact_body THEN
+      RAISE EXCEPTION 'FAIL: signed RPC must delegate exactly to the verified boundary: %', entry.signature;
+    END IF;
+    INSERT INTO register_verified_delegates VALUES (entry_oid);
+  END LOOP;
+
 END
 $register_guards$;
 

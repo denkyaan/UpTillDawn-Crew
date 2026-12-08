@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import {readFile} from 'node:fs/promises'
 
 // Called only inside the in-memory rehearsal, after creating the register
 // baseline. This proves an aborted transaction, not recovery of a deployed DB.
@@ -187,6 +188,21 @@ export async function rehearseCandidateMigrationBatch({db,migration,preflight,ev
    await db.exec('set local role upt_production_preflight')
    assert.deepEqual(await verdicts(),others.map(([, ,name])=>({name,required:true,passed:true,verdict:'PASS'})))
    await db.exec('reset role')
+   const surface=await readFile(new URL('../tests/sql/security-definer-surface.sql',import.meta.url),'utf8')
+   const guardStart=surface.indexOf('CREATE TEMP TABLE register_verified_delegates')
+   const guardEnd=surface.indexOf('DO $surface$')
+   assert.ok(guardStart>=0&&guardEnd>guardStart,'missing canonical release authorization checks')
+   const guardSql=surface.slice(guardStart,guardEnd)
+   // Negative fixture: changing the first executed private authorization
+   // call must still block registration of a public forwarding wrapper.
+   await db.exec('savepoint changed_register_guard')
+   try{
+    await db.exec('alter function upt_private.finish_maker_error_report(text,uuid,text,timestamptz,integer,boolean) reset search_path')
+    await assert.rejects(db.exec(guardSql),/exact private authorization delegate/)
+   }finally{await db.exec('rollback to changed_register_guard;release changed_register_guard')}
+   await db.exec(guardSql)
+   assert.deepEqual(await get('select count(*)::int count from register_verified_delegates'),[{count:18}])
+   await db.exec('drop table register_verified_delegates')
    // Actual signed SQL persists the address alongside its GPS values and is rolled back with the batch.
    await localActor(manager)
    await db.exec('set local role authenticated')
