@@ -39,6 +39,7 @@ begin
  perform upt_private.own_register_lock_operator(p_station,p_event,p_workplace,p_session);
 
  if p_station in ('tokens','bar') then
+  perform upt_private.own_register_assert_paper_balance(p_event);
   select case when p_station='tokens'
    then jsonb_build_object('voucherCents',t.voucher_cents,'vouchersPerStrip',t.vouchers_per_strip,
     'minimumCents',t.minimum_cents,'amounts',t.tile_amounts,'revision',t.revision)

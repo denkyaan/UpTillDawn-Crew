@@ -528,6 +528,15 @@ WITH release_migrations(version,name) AS (
         AND position('old.ended_at between old.started_at and active_started' in p.prosrc)>0
         AND position('upt_private.current_session_workplace(old.id)=p_workplace' in p.prosrc)>0
       FROM pg_proc p WHERE p.oid=(SELECT object_oid FROM private_functions WHERE signature='close_own_register_unbooked_request(text,uuid,uuid,uuid,uuid,boolean)')),false)
+    AND coalesce((
+      SELECT NOT p.prosecdef AND p.provolatile='s' AND p.proconfig @> ARRAY['search_path=pg_catalog']::text[]
+        AND NOT EXISTS (SELECT 1 FROM (VALUES ('anon'),('authenticated'),('service_role')) AS subject(role_name)
+          WHERE has_function_privilege(subject.role_name,p.oid,'EXECUTE'))
+      FROM pg_proc p WHERE p.oid=(SELECT object_oid FROM private_functions WHERE signature='own_register_assert_paper_balance(uuid)')),false)
+    AND coalesce((
+      SELECT position('upt_private.own_register_assert_paper_balance' in p.prosrc)>0
+      FROM pg_proc p WHERE p.oid=(SELECT object_oid FROM private_functions WHERE signature='settle_own_register_checkout(text,uuid,uuid,uuid,uuid,integer,jsonb,integer,integer)')),false)
+    AND to_regprocedure('public.upt_own_register_assert_paper_balance(uuid)') IS NULL
     AND to_regprocedure('public.upt_close_own_register_unbooked_request(text,uuid,uuid,uuid,uuid,boolean)') IS NULL
   UNION ALL
   SELECT 'own_register_report_remains_private', true,
@@ -671,6 +680,9 @@ WITH release_migrations(version,name) AS (
         WHERE has_function_privilege(subject.role_name,p.oid,'EXECUTE'))
       FROM pg_proc p WHERE p.oid=to_regprocedure(
        'public.upt_own_register_staff_transport(text,text,uuid,uuid,uuid,uuid,integer,jsonb,integer,integer,boolean)')),false)
+    AND coalesce((
+      SELECT position('upt_private.own_register_assert_paper_balance' in p.prosrc)>0
+      FROM pg_proc p WHERE p.oid=(SELECT object_oid FROM private_functions WHERE signature='own_register_operator_catalogue(text,uuid,uuid,uuid)')),false)
   UNION ALL
   SELECT 'backstage_checklist_updates_are_independent', true,
     EXISTS (SELECT 1 FROM installed_release_migrations WHERE version='20261207102200')

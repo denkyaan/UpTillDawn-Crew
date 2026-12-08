@@ -26,6 +26,26 @@ create table upt_private.own_register_request_outcomes(
 alter table upt_private.own_register_request_outcomes enable row level security;
 revoke all on table upt_private.own_register_request_outcomes from public,anon,authenticated,service_role;
 
+-- Both callers already hold the same exact event row lock. This private
+-- helper does not expose the event balance to staff or mutate any counter.
+create function upt_private.own_register_assert_paper_balance(p_event uuid)
+returns table(issued_vouchers bigint,redeemed_half_units bigint)
+language plpgsql stable security invoker set search_path=pg_catalog
+as $paper_balance$
+declare legacy_issued integer;
+begin
+ select r.paper_issued into legacy_issued from upt_private.paper_register_events r
+ where r.event_id=p_event and r.paper_collected=0;
+ select coalesce(sum(r.issued_vouchers),0),coalesce(sum(r.redeemed_half_units),0)
+ into issued_vouchers,redeemed_half_units from upt_private.own_register_receipts r where r.event_id=p_event;
+ if legacy_issued is distinct from issued_vouchers or redeemed_half_units>2*issued_vouchers then
+  raise exception 'own_register_ledger_needs_review' using errcode='22023';
+ end if;
+ return next;
+end
+$paper_balance$;
+revoke all on function upt_private.own_register_assert_paper_balance(uuid) from public,anon,authenticated,service_role;
+
 create function upt_private.settle_own_register_checkout(
  p_station text,p_event uuid,p_workplace uuid,p_session uuid,p_request uuid,p_received integer,p_tiles jsonb,
  p_revision integer default null,p_half_pieces integer default null)
@@ -56,7 +76,6 @@ declare
  issued bigint:=0;
  already_issued bigint;
  already_used bigint;
- legacy_issued integer;
  receipt_id uuid:=gen_random_uuid();
 begin
  actor:=upt_private.own_register_lock_operator(p_station,p_event,p_workplace,p_session);
@@ -130,12 +149,8 @@ begin
  if p_station in ('tokens','bar') then
   select t.* into tariff from upt_private.paper_token_tariffs t where t.event_id=p_event for share;
   if not found then raise exception 'own_register_tariff_unavailable' using errcode='22023';end if;
-  select r.paper_issued into legacy_issued from upt_private.paper_register_events r where r.event_id=p_event and r.paper_collected=0;
-  select coalesce(sum(r.issued_vouchers),0),coalesce(sum(r.redeemed_half_units),0) into already_issued,already_used
-   from upt_private.own_register_receipts r where r.event_id=p_event;
-  if legacy_issued is distinct from already_issued or already_used>2*already_issued then
-   raise exception 'own_register_ledger_needs_review' using errcode='22023';
-  end if;
+  select b.issued_vouchers,b.redeemed_half_units into already_issued,already_used
+  from upt_private.own_register_assert_paper_balance(p_event) b;
  end if;
 
  if p_station='bar' then

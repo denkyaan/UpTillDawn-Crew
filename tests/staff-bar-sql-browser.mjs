@@ -29,7 +29,7 @@ const closingLabels={
  fr:['Clôturer la tentative','Clôturer sans enregistrer de vente'],
  de:['Versuch abschließen','Versuch ohne Verkauf abschließen'],
 }
-export async function exerciseStaffRegisterBrowser({actorId,scope,privateBackend,book,lookup,inspect,resetCase,closeUnbooked,transfer,endShift,restartShift,ecoCup=false,photoProof}){
+export async function exerciseStaffRegisterBrowser({actorId,scope,privateBackend,book,lookup,inspect,resetCase,closeUnbooked,transfer,endShift,restartShift,paperMismatch,ecoCup=false,photoProof}){
  const nextOrigin=process.env.UPT_DISPOSABLE_STAFF_NEXT_ORIGIN
  if(nextOrigin&&!/^http:\/\/127\.0\.0\.1:[1-9]\d{3,4}$/.test(nextOrigin))throw Error('Next fixture requires a literal loopback origin')
  const appRoot=process.env.UPT_DISPOSABLE_STAFF_APP_ROOT||nextOrigin
@@ -582,12 +582,34 @@ export async function exerciseStaffRegisterBrowser({actorId,scope,privateBackend
     const reopenReads=ordinary?['discover','discover']:['discover']
     const tile=()=>tokens?page.getByRole('button',{name:/^(?:€\s*5[.,]00|5[.,]00\s*€),/}):page.getByRole('button',{name:merch?/^Shirt,/:/^Cola,/})
     const checkoutReads=tokens||merch?['catalogue','catalogue']:['catalogue','catalogue','catalogue']
+    async function verifyPaperMismatch(){
+     if(!ordinary||!paperMismatch)return
+     const reads=calls.length
+     try{
+      await paperMismatch(true)
+      const operation=page.waitForResponse(r=>new URL(r.url()).pathname===apiPrefix+'/catalogue')
+      await activate(button(tokens?checkout:voucherCheck[locale]))
+      assert.equal((await operation).status(),503,'signed SQL rejects a mismatch before accepting tender')
+      await page.locator('[data-staff-'+station+'-tender-status="unavailable"]').waitFor()
+      if(tokens)assert.equal(await button(confirm).count(),0)
+      else{
+       assert.equal(await button(whole).isDisabled(),true)
+       assert.equal(await button(half).isDisabled(),true)
+       assert.equal(await button(checkout).isDisabled(),true)
+      }
+      assert.match(await tile().getAttribute('aria-label'),tokens ? /: 2$/ : /: 1$/)
+      assert.deepEqual(calls.splice(reads),['catalogue'])
+     }finally{await paperMismatch(false)}
+     assert.deepEqual(await inspect(),before)
+     console.log('Paper ledger pre-tender recovery, no checkout and basket retained:',station,locale,mobile?'mobile':'desktop')
+    }
     if(tokens){
      await activate(tile())
      assert.equal(await button(checkout).isDisabled(),true,'five euros is below minimum')
      await activate(tile())
      const preview=page.locator('[data-staff-token-preview-handout]')
      assert.match(await preview.textContent(),/^1 /)
+     await verifyPaperMismatch()
      if(ordinary&&endShift){
       const reads=calls.length
       try{
@@ -670,6 +692,7 @@ export async function exerciseStaffRegisterBrowser({actorId,scope,privateBackend
       assert.ok(await page.locator('[data-bar-cup-deposit]').textContent())
       assert.equal(await page.locator('[data-bar-cup-deposit]').textContent(),await page.locator('[data-bar-cup-deduction]').textContent())
      }
+     await verifyPaperMismatch()
      if(ordinary&&endShift){
       const reads=calls.length
       try{

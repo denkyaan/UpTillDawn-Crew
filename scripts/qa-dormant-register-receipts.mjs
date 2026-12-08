@@ -529,6 +529,22 @@ try{
   tariff:{voucherCents:200,vouchersPerStrip:5,minimumCents:1000,amounts:[200,500,1000],revision:1},tiles:[]})
  assert.equal(await single('select count(*)::int value from public.inventory_movements'),0)
  assert.equal(await single('select count(*)::int value from upt_private.own_register_receipts'),0)
+ // The signed catalogue is the pre-tender check. Never let a mismatch
+ // in the paper ledger look ready when the same checkout must refuse it.
+ await db.exec('begin')
+ try{
+  await q('update upt_private.paper_register_events set paper_issued=1 where event_id=$1',[event])
+  const refusesCatalogue=async(station,desk)=>{
+   await db.exec('savepoint paper_gate')
+   try{await verify(catalogue(station,desk),{code:'22023',message:'own_register_ledger_needs_review'})}
+   finally{await db.exec('rollback to savepoint paper_gate');await db.exec('release savepoint paper_gate')}
+  }
+  await refusesCatalogue('tokens',ownTokens)
+  await q('select public.upt_confirm_workplace_transition($1,$2)',[session,ownBar])
+  await refusesCatalogue('bar',ownBar)
+ }finally{await db.exec('rollback')}
+ assert.deepEqual(await discover(),scopeFor('tokens',ownTokens))
+ console.log('Paper pre-tender gate: inconsistent vouchers block Tokens and Bar before any tender, exact scope and intact ledger.')
  const token=[{amountCents:500,quantity:2}],refId=uuid(50)
  await verify(book('tokens',ownTokens,refId,1000,token,2),{code:'40001',message:'own_register_tariff_changed'})
  await verify(book('tokens',ownTokens,refId,1200,[{amountCents:300,quantity:4}],1),{code:'22023',message:'own_register_unknown_amount'})
@@ -640,10 +656,23 @@ try{
   assert.equal(scope?.workplaceId,moved?to:from)
   return scope
  }
+ let fixturePaperCount
+ const browserPaperMismatch=broken=>onTransportConnection(async()=>{
+  if(process.env.UPT_DISPOSABLE_STAFF_SIGNED_UI!=='1')throw Error('Paper ledger fixture requires signed disposable UI')
+  if(broken){
+   assert.equal(fixturePaperCount,undefined)
+   fixturePaperCount=await single('select paper_issued value from upt_private.paper_register_events where event_id=$1',[event])
+   await q('update upt_private.paper_register_events set paper_issued=paper_issued+1 where event_id=$1',[event])
+  }else if(fixturePaperCount!==undefined){
+   assert.equal(await single(`update upt_private.paper_register_events set paper_issued=$2
+    where event_id=$1 and paper_issued=$2::integer+1 returning paper_issued value`,[event,fixturePaperCount]),fixturePaperCount)
+   fixturePaperCount=undefined
+  }
+ })
  if(process.env.UPT_DISPOSABLE_STAFF_TOKEN_BROWSER==='1'){
   const {exerciseStaffRegisterBrowser}=await import('../tests/staff-bar-sql-browser.mjs')
   await runStaffBrowser(exerciseStaffRegisterBrowser,{actorId:staff,privateBackend:signedTransportBackend,scope:{station:'tokens',eventId:event,workplaceId:ownTokens,workSessionId:session},
-   transfer:browserTransfer(ownTokens,ownBar), endShift:browserEndShift, restartShift:browserRestart,
+   transfer:browserTransfer(ownTokens,ownBar), endShift:browserEndShift, restartShift:browserRestart, paperMismatch:browserPaperMismatch,
    book:intent=>book('tokens',ownTokens,intent.requestId,intent.receivedCents,intent.tiles,intent.tariffRevision),
    lookup:(workSession,request)=>lookup('tokens',ownTokens,workSession,request),
    closeUnbooked:true,
@@ -749,7 +778,7 @@ try{
   const ecoBrowser=process.env.UPT_DISPOSABLE_STAFF_ECO_BROWSER==='1'
   if(ecoBrowser)await ecoSetup()
   try{await runStaffBrowser(exerciseStaffRegisterBrowser,{actorId:staff,privateBackend:signedTransportBackend,ecoCup:ecoBrowser,scope:{station:'bar',eventId:event,workplaceId:ownBar,workSessionId:session},
-   transfer:browserTransfer(ownBar,ownMerch), endShift:browserEndShift, restartShift:browserRestart,
+   transfer:browserTransfer(ownBar,ownMerch), endShift:browserEndShift, restartShift:browserRestart, paperMismatch:browserPaperMismatch,
    book:intent=>book('bar',ownBar,intent.requestId,intent.receivedHalfUnits,intent.ecoCup?{items:intent.tiles,ecoCup:intent.ecoCup}:intent.tiles,null,intent.receivedHalfPieces),
    lookup:(workSession,request)=>lookup('bar',ownBar,workSession,request),
    resetCase:async receipt=>{
