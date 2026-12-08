@@ -4,7 +4,7 @@ import {relative,resolve} from 'node:path'
 import {inspectMainRollbackTarget} from '../../scripts/main-rollback-target.mjs'
 import {sha256Bytes,parseMainStandaloneAssetEvidence} from './main-standalone-asset-evidence.mjs'
 import {parseVersionUpload,verifyUploadArtifact} from './main-standalone-upload-only.mjs'
-import {writableMainReleaseProfile,verifyWritableMainBindings} from './main-writable-release-profile.mjs'
+import {planWritableMainVars,writableMainReleaseProfile,verifyWritableMainBindings} from './main-writable-release-profile.mjs'
 
 const modern=resolve(import.meta.dirname,'..')
 const root=resolve(modern,'..')
@@ -56,20 +56,7 @@ async function publish(){
  const prior=await control('/versions/'+baseline.versionId)
  // Keep the live version's settings rather than inheriting the most recent
  // inactive upload, which may include the rehearsal-only read barrier.
- const rolloutVars=Object.create(null)
- requireMatch(Array.isArray(prior.resources?.bindings),'LIVE_BINDINGS')
- for(const binding of prior.resources.bindings){
-  const {name,type}=binding
-  if(Object.hasOwn(config.vars,name)||
-     ['MAIN_AUTH','MAIN_AUTH_RUNTIME','UPT_MIGRATION_INACTIVE_PREVIEW_READ_ONLY'].includes(name))continue
-  if(type==='plain_text'){
-   requireMatch(typeof binding.text==='string','LIVE_VAR_NOT_READABLE')
-   rolloutVars[name]=binding.text
-  }else if(type==='json'){
-   requireMatch(Object.hasOwn(binding,'json'),'LIVE_VAR_NOT_READABLE')
-   rolloutVars[name]=binding.json
-  }
- }
+ const rolloutVars=planWritableMainVars(prior.resources?.bindings,profile)
 
  const subdomain=await control('/subdomain')
  requireMatch(subdomain?.enabled===true&&subdomain.previews_enabled===false,'PUBLIC_ROUTE_STATE')
