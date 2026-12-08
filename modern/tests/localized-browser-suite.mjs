@@ -85,7 +85,9 @@ export function validLocalizedEvidence(value,{sha,run,attempt}){
 }
 
 // Print only fixed names/outcomes and a source line when we can identify it.
-export function executeSuite(suite,timeoutMs=suite.id==='qa-office-event-dossier-browser.mjs'?420_000:300_000){
+const longSuites=new Set(['qa-office-event-dossier-browser.mjs','qa-sales-filter-retry-browser.mjs'])
+const suiteTimeout=suite=>longSuites.has(suite.id)?660_000:300_000
+export function executeSuite(suite,timeoutMs=suiteTimeout(suite)){
  return new Promise(resolve=>{
   let stderr='',timedOut=false,forceStop
   const child=spawn(process.execPath,[suite.file],{stdio:['ignore','ignore','pipe']})

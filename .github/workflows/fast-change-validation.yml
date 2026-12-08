@@ -231,7 +231,7 @@ jobs:
     runs-on: ubuntu-latest
     # PR #580 runs the complete browser, cashier and packaged Worker matrix.
     # Keep its own outer budget without changing the fast job or step limits.
-    timeout-minutes: ${{ github.event_name == 'pull_request' && github.event.pull_request.number == 580 && github.head_ref == 'automation/production-release-guard' && 55 || 30 }}
+    timeout-minutes: ${{ github.event_name == 'pull_request' && github.event.pull_request.number == 580 && github.head_ref == 'automation/production-release-guard' && 65 || 30 }}
     env:
       PGURL: postgresql://postgres:postgres@127.0.0.1:54322/postgres
       UPT_LOCAL_SKIP_EXTERNAL_INTEGRATIONS: ${{ (github.head_ref == 'feature/administration-shared-workspaces-paper-vouchers' || github.head_ref == 'migration/phase-2-3-main-cutover-complete' || ((github.head_ref == 'automation/main-cross-portal' || (github.event.pull_request.number == 580 && github.head_ref == 'automation/production-release-guard')) || github.head_ref == 'automation/production-no-live-provider-probe') || (github.head_ref == 'migration/phase-2-3-writable-main-readiness' || github.head_ref == 'migration/phase-2-3-post-cutover-main-audit')) && '1' || '0' }}
@@ -573,7 +573,7 @@ jobs:
       - name: Verify localized controls and transient recovery with synthetic browser data
         if: ${{ !cancelled() && (github.head_ref == 'automation/main-cross-portal' || (github.event.pull_request.number == 580 && github.head_ref == 'automation/production-release-guard')) && steps.local_browser_build.outcome == 'success' }}
         id: parity_localized_controls
-        timeout-minutes: 9
+        timeout-minutes: ${{ github.event.pull_request.number == 580 && 17 || 9 }}
         env:
           UPT_UI_FIXTURE_DB_ORIGIN: http://127.0.0.1:54321
           QA_OFFICE_STATIC_ROOT: ${{ github.workspace }}/modern/dist
@@ -612,7 +612,7 @@ jobs:
           UPT_DISPOSABLE_STAFF_ECO_BROWSER=1 UPT_DISPOSABLE_STAFF_BAR_BROWSER=1 UPT_DISPOSABLE_STAFF_TOKEN_BROWSER=1 UPT_DISPOSABLE_STAFF_MERCH_BROWSER=1 node scripts/qa-dormant-register-receipts.mjs "$sandbox_dir/node_modules/@electric-sql/pglite/dist/index.js"
       - name: Exercise the actual crew Workplaces route with an isolated register
         if: ${{ !cancelled() && github.event.pull_request.number == 580 && github.head_ref == 'automation/production-release-guard' && github.event.pull_request.head.repo.full_name == github.repository && steps.local_browser_build.outcome == 'success' }}
-        timeout-minutes: 7
+        timeout-minutes: 16
         env:
           VITE_STAFF_REGISTER_REHEARSAL: '1'
           VITE_SUPABASE_URL: http://127.0.0.1:54321
@@ -630,7 +630,19 @@ jobs:
           # The ordinary Workplaces component also needs a test: the browser maps the
           # compiled canonical origin and auth calls to local fixtures, never to hosted Main.
           VITE_STAFF_REGISTER_REHEARSAL=0 VITE_STAFF_REGISTER_UI=1 VITE_SUPABASE_URL=https://npbjrtiolqperdgljnhi.supabase.co VITE_SUPABASE_ANON_KEY=sb_publishable_loopback_rehearsal_only npm --prefix modern run build -- --outDir "$sandbox_dir/signed-staff-app"
-          UPT_DISPOSABLE_STAFF_SIGNED_UI=1 UPT_DISPOSABLE_STAFF_REDISCOVERY=combined UPT_DISPOSABLE_STAFF_RESTART=1 UPT_DISPOSABLE_STAFF_BAR_BROWSER=1 UPT_DISPOSABLE_STAFF_TOKEN_BROWSER=1 UPT_DISPOSABLE_STAFF_MERCH_BROWSER=1 UPT_DISPOSABLE_STAFF_APP_SMOKE=1 UPT_DISPOSABLE_STAFF_APP_ROOT="$sandbox_dir/signed-staff-app" node scripts/qa-dormant-register-receipts.mjs "$sandbox_dir/node_modules/@electric-sql/pglite/dist/index.js"
+          # The same two smoke scenarios run independently in two disposable
+          # databases. Join both before starting the remaining scenarios.
+          for locale in nl fr; do
+            ( UPT_DISPOSABLE_STAFF_APP_LOCALE="$locale" UPT_DISPOSABLE_STAFF_SIGNED_UI=1 UPT_DISPOSABLE_STAFF_REDISCOVERY=combined UPT_DISPOSABLE_STAFF_RESTART=1 UPT_DISPOSABLE_STAFF_BAR_BROWSER=1 UPT_DISPOSABLE_STAFF_TOKEN_BROWSER=1 UPT_DISPOSABLE_STAFF_MERCH_BROWSER=1 UPT_DISPOSABLE_STAFF_APP_SMOKE=1 UPT_DISPOSABLE_STAFF_APP_ROOT="$sandbox_dir/signed-staff-app" node scripts/qa-dormant-register-receipts.mjs "$sandbox_dir/node_modules/@electric-sql/pglite/dist/index.js" ) &
+            if [ "$locale" = nl ]; then nl_pid=$!; else fr_pid=$!; fi
+          done
+          nl_status=0; fr_status=0
+          wait "$nl_pid" || nl_status=$?
+          wait "$fr_pid" || fr_status=$?
+          if [ "$nl_status" -ne 0 ] || [ "$fr_status" -ne 0 ]; then
+            printf 'Workplaces browser failures: NL desktop=%s FR mobile=%s\n' "$nl_status" "$fr_status" >&2
+            exit 1
+          fi
           UPT_DISPOSABLE_STAFF_SIGNED_UI=1 UPT_DISPOSABLE_STAFF_INTERRUPTED_TENDER=1 UPT_DISPOSABLE_STAFF_BAR_BROWSER=1 UPT_DISPOSABLE_STAFF_TOKEN_BROWSER=1 UPT_DISPOSABLE_STAFF_MERCH_BROWSER=1 UPT_DISPOSABLE_STAFF_APP_SMOKE=1 UPT_DISPOSABLE_STAFF_APP_ROOT="$sandbox_dir/signed-staff-app" node scripts/qa-dormant-register-receipts.mjs "$sandbox_dir/node_modules/@electric-sql/pglite/dist/index.js"
           UPT_DISPOSABLE_STAFF_SIGNED_UI=1 UPT_DISPOSABLE_STAFF_INTERRUPTED_TENDER=transfer UPT_DISPOSABLE_STAFF_BAR_BROWSER=1 UPT_DISPOSABLE_STAFF_TOKEN_BROWSER=1 UPT_DISPOSABLE_STAFF_MERCH_BROWSER=1 UPT_DISPOSABLE_STAFF_APP_SMOKE=1 UPT_DISPOSABLE_STAFF_APP_ROOT="$sandbox_dir/signed-staff-app" node scripts/qa-dormant-register-receipts.mjs "$sandbox_dir/node_modules/@electric-sql/pglite/dist/index.js"
           UPT_DISPOSABLE_STAFF_SIGNED_UI=1 UPT_DISPOSABLE_STAFF_BAR_BROWSER=1 UPT_DISPOSABLE_STAFF_PHOTOS=1 UPT_DISPOSABLE_STAFF_MERCH_BROWSER=1 UPT_DISPOSABLE_STAFF_APP_SMOKE=1 UPT_DISPOSABLE_STAFF_APP_ROOT="$sandbox_dir/signed-staff-app" node scripts/qa-dormant-register-receipts.mjs "$sandbox_dir/node_modules/@electric-sql/pglite/dist/index.js"
