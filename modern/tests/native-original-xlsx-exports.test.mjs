@@ -34,6 +34,7 @@ function fakeDb(overrides={}){
  return {
   calls,
   rpc:(name,args)=>{calls.push(name);
+   if(name==="upt_visible_operational_profiles")return {select:()=>({order:()=>({range:async()=>({data:[],count:0,error:null})})})}
    if(name==="upt_admin_personnel_details_v2")return {select(columns){
     assert.equal(columns,"id,full_name");return {in(column,ids){
      assert.equal(column,"id");assert.deepEqual(ids,[eventId]);return Promise.resolve({data:[{id:eventId,full_name:"Team"}],error:null})
@@ -197,7 +198,9 @@ test("native hours workbook preserves explanatory sheet and performs the mandato
  const entries=parts(new Uint8Array(await res.arrayBuffer()))
  assert.match(entries.get("xl/worksheets/sheet1.xml").content,/Werkplek/)
  assert.match(entries.get("xl/worksheets/sheet2.xml").content,/Overwerk is niet berekend/)
- assert.equal(db.calls.filter(x=>x.startsWith("from:")).length,13)
+ assert.equal(db.calls.filter(x=>x.startsWith("from:")).length,12)
+ assert.ok(db.calls.includes("upt_visible_operational_profiles"))
+ assert.ok(!db.calls.includes("from:profiles"))
 })
 test("hours export never sends an un-audited workbook",async()=>{
  const db=fakeDb({auditError:true})

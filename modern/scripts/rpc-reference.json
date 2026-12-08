@@ -186,6 +186,7 @@
     "upt_update_workplace_catalog",
     "upt_update_workplace_catalog_item",
     "upt_upsert_event_emergency_information",
+    "upt_visible_operational_profiles",
     "upt_weeztix_claim_refresh",
     "upt_weeztix_commit_refresh",
     "upt_weeztix_release_refresh",
@@ -246,6 +247,12 @@
     {
       "rpc": "upt_own_register_admin_report",
       "migration": "20261205232000_admin_own_register_report_read.sql",
+      "mainQaVerified": false,
+      "productionVerified": false
+    },
+    {
+      "rpc": "upt_visible_operational_profiles",
+      "migration": "20261204172000_scope_operational_profile_reads.sql",
       "mainQaVerified": false,
       "productionVerified": false
     },

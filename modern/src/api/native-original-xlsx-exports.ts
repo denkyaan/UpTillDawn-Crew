@@ -6,6 +6,7 @@ import {allocateTime,type TimeSession,type TimeBreak,type Transition} from "../.
 import {salesExportTime,salesLocalTimeColumn,salesUtcTimeColumn} from "../../../lib/sales/recorded-time.ts"
 import {exportSellerNames} from "../../../lib/sales/export-seller-names.ts"
 import {readSalesExportPages} from "../../../lib/venue/sales-export-pages.ts"
+import {hoursExportReader} from "../../../lib/timesheets/export-pages.ts"
 import {buildXlsx,type Cell,type Sheet} from "./worker-xlsx.ts"
 import {ownRegisterExport,ownRegisterCorrectionsTitle,ownRegisterCorrectionsWidths,ownRegisterExportTitle,ownRegisterExportWidths,ownRegisterMoneyColumns,ownRegisterSourceNote} from "../../../lib/sales/own-register-export.ts"
 
@@ -22,7 +23,6 @@ const money=(cents:unknown)=>Math.round(num(cents))/100
 const date=(value:unknown)=>new Date(str(value))
 const get=(row:Row,key:string)=>row[key]
 const MAX_SOURCE_ROWS=36000
-const MAX_TABLE_ROWS=15000
 
 async function authorizedAdmin(db:SupabaseClient,userId:string):Promise<boolean>{
  const [approved,admin]=await Promise.all([
@@ -31,22 +31,6 @@ async function authorizedAdmin(db:SupabaseClient,userId:string):Promise<boolean>
  return !approved.error&&!admin.error&&approved.data===true&&admin.data===true
 }
 
-// Supabase's default 1000-row cap can silently truncate an export; retrieve
-// all visible pages, never return an incomplete document and cap Worker memory.
-async function pages(db:SupabaseClient,table:string,columns:string,order:string,tracker:{total:number},eventId?:string){
- const output:Row[]=[]
- for(let offset=0;;offset+=500){
-  let query=db.from(table).select(columns)
-  if(eventId)query=query.eq("event_id",eventId)
-  const {data,error}=await query.order(order).range(offset,offset+499)
-  if(error)throw Error("data_unavailable")
-  const rows=(data??[]) as unknown as Row[]
-  tracker.total+=rows.length
-  if(output.length+rows.length>MAX_TABLE_ROWS||tracker.total>MAX_SOURCE_ROWS)throw Error("source_too_large")
-  output.push(...rows)
-  if(rows.length<500)return output
- }
-}
 function download(sheets:Sheet[],name:string){
  try{
   const bytes=buildXlsx(sheets)
@@ -148,7 +132,7 @@ const exportTables=[
  ["shifts","*","id"],
  ["workplaces","id,name","id"],
  ["responsible_assignments","*","id"],
- ["check_ins","user_id,event_id,status","id"],
+ ["check_ins","id,user_id,event_id,status","id"],
  ["briefings","*","id"],
  ["briefing_acknowledgements","*","id"],
  ["tasks","*","id"],
@@ -157,13 +141,19 @@ const exportTables=[
 
 export async function nativeWorkSessionsXlsx(db:SupabaseClient,userId:string):Promise<Response>{
  if(!await authorizedAdmin(db,userId))return fail("Geen toegang.",403)
- const tracker={total:0},tables=new Map<string,Row[]>()
+ const read=hoursExportReader(),tables=new Map<string,Row[]>()
  try{
   // Three source reads concurrently: avoid launching 13 full-table
   // pagination chains at once on Cloudflare Free/Supabase shared resources.
   for(let i=0;i<exportTables.length;i+=3){
    const batch=exportTables.slice(i,i+3)
-   const loaded=await Promise.all(batch.map(row=>pages(db,row[0],row[1],row[2],tracker)))
+   const loaded=await Promise.all(batch.map(([table,columns,order])=>read<Row>((from,to)=>{
+    const source=table==="profiles"
+     ?db.rpc("upt_visible_operational_profiles",undefined,{get:true,count:"exact"}).select(columns)
+     :db.from(table).select(columns,{count:"exact"})
+    const query=source.order(order)
+    return (order==="started_at"?query.order("id"):query).range(from,to) as unknown as PromiseLike<{data:Row[]|null;error:unknown;count:number|null}>
+   })))
    batch.forEach((row,j)=>tables.set(row[0],loaded[j]))
   }
  }catch{return fail("Exportgegevens konden niet volledig worden geladen.",503)}
