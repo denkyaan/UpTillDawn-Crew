@@ -88,8 +88,29 @@ function Entry({actorId,cards,locale}:Props){
  useEffect(()=>{
   if(!tenderGuard)return
   const confirmLeave=(event:BeforeUnloadEvent)=>{event.preventDefault();event.returnValue=true}
+  // The SPA can change page without firing beforeunload. Keep the current
+  // cash/voucher step open for normal in-app navigation, not urgent help.
+  const shell=host.current?.closest('[data-app-shell-ready="true"]')
+  const holdNavigation=(event:MouseEvent)=>{
+   if(event.defaultPrevented||event.button!==0||event.metaKey||event.ctrlKey||event.shiftKey||event.altKey||
+    !(event.target instanceof Element)||!shell?.contains(event.target))return
+   if(!event.target.closest('nav button[data-role-category="home"]')){
+    const link=event.target.closest<HTMLAnchorElement>('a[href]')
+    if(!link||link.hasAttribute('download')||link.target&&link.target!=='_self')return
+    const to=new URL(link.href,window.location.href),from=window.location
+    if(to.origin!==from.origin||to.pathname===from.pathname&&to.search===from.search||
+     /^\/(?:incidents|help|portals\/administration\/incidents)(?:\/|$)/.test(to.pathname))return
+   }
+   event.preventDefault()
+   event.stopPropagation()
+   host.current?.querySelector<HTMLElement>('[data-staff-tender-pending]')?.focus()
+  }
   window.addEventListener('beforeunload',confirmLeave)
-  return ()=>window.removeEventListener('beforeunload',confirmLeave)
+  window.addEventListener('click',holdNavigation,true)
+  return ()=>{
+   window.removeEventListener('beforeunload',confirmLeave)
+   window.removeEventListener('click',holdNavigation,true)
+  }
  },[tenderGuard])
  const openedRef=useRef(false)
  const setOpened=(next:boolean)=>{openedRef.current=next;updateOpened(next)}
@@ -196,7 +217,7 @@ function Entry({actorId,cards,locale}:Props){
   <button type="button" aria-expanded={opened} aria-disabled={tenderGuard||undefined}
    aria-describedby={tenderGuard?tenderHelp:undefined} onClick={()=>{if(!tenderGuard)setOpened(!openedRef.current)}}
    className="rounded-md border px-3 py-2 font-semibold aria-disabled:cursor-not-allowed">{names[locale][scope.station]}</button>
-  {tenderGuard&&<p id={tenderHelp} role="status" data-staff-tender-pending>{tenderPending[locale]}</p>}
+  {tenderGuard&&<p id={tenderHelp} role="status" tabIndex={-1} data-staff-tender-pending>{tenderPending[locale]}</p>}
   {opened&&<StaffRegisterTenderGuard.Provider value={setTenderGuard}>
    <StaffWorkplaceRegister actorId={actorId} eventId={scope.eventId} workplaceId={scope.workplaceId}
     locale={locale} discover={verifyOpening} recheckHost={recheckHost} loadCatalogue={catalogue} loadShift={shiftSummary} transport={transport}/>

@@ -308,12 +308,46 @@ export async function exerciseStaffRegisterBrowser({actorId,scope,privateBackend
      assert.equal(await register().locator('[data-staff-tender-pending]').count(),1)
      assert.equal(await page.evaluate(()=>!window.dispatchEvent(new Event('beforeunload',{cancelable:true}))),true)
      assert.ok(!calls.includes('checkout'),'guarding the tab must not book a sale')
+     const location=page.url()
+     const home=page.locator('nav [data-role-category="home"]:visible').first()
+     await home.waitFor()
+     await activate(home)
+     assert.equal(page.url(),location,'actual app home navigation cannot close an unresolved physical tender')
+     const linkChecks=await page.evaluate(()=>{
+      const shell=document.querySelector('[data-app-shell-ready="true"]')
+      const run=(href,{target='',ctrlKey=false,download=false}={})=>{
+       const a=document.createElement('a')
+       a.href=href;a.target=target
+       if(download)a.download=''
+       shell.append(a)
+       let allowed=false
+       a.addEventListener('click',event=>{allowed=!event.defaultPrevented;event.preventDefault()},{once:true})
+       a.dispatchEvent(new MouseEvent('click',{bubbles:true,cancelable:true,button:0,ctrlKey}))
+       a.remove()
+       return allowed
+      }
+      return [run('/tasks'),run('#register-fixture-anchor'),run('/incidents'),run('/help'),
+       run('/tasks',{target:'_blank'}),run('/tasks',{ctrlKey:true}),run('/tasks',{download:true})]
+     })
+     assert.deepEqual(linkChecks,[false,true,true,true,true,true,true],'guard only interrupts ordinary navigation, never help or separate tabs')
+     assert.equal(await register().locator('[data-staff-tender-pending]').evaluate(el=>document.activeElement===el),true)
+
     }
     const assertTenderTabReleased=async()=>{
      if(!ordinary)return
      await register().locator('[data-staff-tender-pending]').waitFor({state:'detached'})
      assert.equal(await button(ordinaryName).getAttribute('aria-disabled'),null)
      assert.equal(await page.evaluate(()=>window.dispatchEvent(new Event('beforeunload',{cancelable:true}))),true)
+     const linkReleases=await page.evaluate(()=>{
+      const a=document.createElement('a')
+      a.href='/tasks';document.querySelector('[data-app-shell-ready="true"]').append(a)
+      let allowed=false
+      a.addEventListener('click',event=>{allowed=!event.defaultPrevented;event.preventDefault()},{once:true})
+      a.dispatchEvent(new MouseEvent('click',{bubbles:true,cancelable:true,button:0}))
+      a.remove()
+      return allowed
+     })
+     assert.equal(linkReleases,true,'ordinary links are immediately usable after exiting tender')
     }
     const alert=()=>register().getByRole('alert')
     const open=location=>page.goto(location,{waitUntil:'domcontentloaded'})
