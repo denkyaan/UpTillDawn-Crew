@@ -42,7 +42,8 @@ WITH release_migrations(version,name) AS (
     ('20261207102200','independent_backstage_checklist_flags'),
     ('20261207115000','driver_trip_status_once'),
     ('20261207232400','admin_own_receipt_evidence'),
-    ('20261207235400','admin_register_review_intake')
+    ('20261207235400','admin_register_review_intake'),
+    ('20261208005200','admin_register_review_pages')
 ), installed_release_migrations(version) AS (
   SELECT required.version
   FROM release_migrations required
@@ -718,9 +719,22 @@ WITH release_migrations(version,name) AS (
        AND NOT has_function_privilege('service_role',p.oid,'EXECUTE')
       FROM pg_proc p WHERE p.oid=to_regprocedure('public.upt_own_register_admin_request_review(uuid,uuid,uuid,uuid,text,boolean)')),false)
   UNION ALL
+  SELECT 'own_register_review_pages_are_scoped_read_only', true,
+    EXISTS (SELECT 1 FROM installed_release_migrations WHERE version='20261208005200')
+    AND coalesce((
+      SELECT p.prosecdef AND p.provolatile='s' AND p.proconfig @> ARRAY['search_path=pg_catalog']::text[]
+       AND position('upt_private.own_register_assert_admin_event(p_event)' in p.prosrc)>0
+       AND position('(v.requested_at,v.id)<(anchor_time,p_after_case)' in p.prosrc)>0
+       AND position('limit 11' in p.prosrc)>0
+       AND position('requested_by' in p.prosrc)=0 AND position('operator_id' in p.prosrc)=0
+       AND has_function_privilege('authenticated',p.oid,'EXECUTE')
+       AND NOT has_function_privilege('anon',p.oid,'EXECUTE')
+       AND NOT has_function_privilege('service_role',p.oid,'EXECUTE')
+      FROM pg_proc p WHERE p.oid=to_regprocedure('public.upt_own_register_admin_review_page(uuid,uuid,uuid)')),false)
+  UNION ALL
   SELECT 'main_tip_migration_in_history', false,
     EXISTS(SELECT 1 FROM installed_release_migrations
-      WHERE version='20261207235400')
+      WHERE version='20261208005200')
 )
 SELECT name,required,passed,
   CASE WHEN passed THEN 'PASS'

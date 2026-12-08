@@ -85,6 +85,7 @@ try{
   '20261206000600_private_own_register_correction_evidence',
   '20261207232400_admin_own_receipt_evidence',
   '20261207235400_admin_register_review_intake',
+  '20261208005200_admin_register_review_pages',
   '20261206080600_private_own_register_operator_catalogue','20261206174800_admin_eco_cup_tariff',
   '20261207032100_private_own_register_operator_photo'])await db.exec(await migration(name))
  const measurePreflight=async name=>(await q(preflight)).rows.find(row=>row.name===name)?.passed
@@ -1054,27 +1055,58 @@ try{
  assert.deepEqual(await rollup('event'),totals)
  assert.equal(await single('select count(*)::int value from public.inventory_movements'),4)
  assert.equal(await single('select count(*)::int value from upt_private.own_register_correction_evidence'),1)
+ assert.equal(await measurePreflight('own_register_review_pages_are_scoped_read_only'),false)
+ await q("insert into supabase_migrations.schema_migrations(version,name) values ('20261208005200','admin_register_review_pages')")
+ assert.equal(await measurePreflight('own_register_review_pages_are_scoped_read_only'),true)
+ const more=(after,desk=ownMerch,target=event)=>single(
+  'select public.upt_own_register_admin_review_page($1,$2,$3) value',[target,after,desk])
+ for(const role of ['anon','service_role']){
+  await db.exec('set role '+role)
+  await verify(more(caseRecord.caseId),{code:'42501'})
+  await db.exec('reset role')
+ }
+ await localActor(staff)
+ await db.exec('set role authenticated')
+ await verify(more(caseRecord.caseId),{code:'42501'})
+ await db.exec('reset role')
+ await localActor(manager)
  // Seed distinct older correction evidence in a single test transaction only.
  await db.exec('begin')
  try{
-  for(let n=1;n<=11;n++){
+  for(let n=1;n<=21;n++){
    const receipt=uuid(200+n)
    await q(`insert into upt_private.own_register_receipts
     (id,event_id,workplace_id,work_session_id,operator_id,station,request_id,original_cents,cash_cents,issued_vouchers,redeemed_half_units,operation_lines)
     select $2,event_id,workplace_id,work_session_id,operator_id,station,$2,original_cents,cash_cents,issued_vouchers,redeemed_half_units,operation_lines
     from upt_private.own_register_receipts where id=$1`,[rounded.receiptId,receipt])
-   await q(`insert into upt_private.own_register_correction_evidence (receipt_id,request_id,requested_by,requested_at,reason)
-    values ($1,$1,$2,'2026-01-01'::timestamptz+($3::int*interval '1 minute'),'wrong_tender')`,[receipt,manager,n])
+   await q(`insert into upt_private.own_register_correction_evidence (id,receipt_id,request_id,requested_by,requested_at,reason)
+    values ($1,$1,$1,$2,'2026-01-01'::timestamptz+($3::int/2*interval '1 minute'),'wrong_tender')`,[receipt,manager,n])
   }
   await db.exec('set local role authenticated')
   const history=await adminAdapter(event,ownMerch)
-  assert.equal(history.correctionSummary.total,12)
-  assert.deepEqual(history.recentCorrections.map(row=>row.receiptId),[rounded.receiptId,...Array.from({length:9},(_,i)=>uuid(211-i))])
+  assert.equal(history.correctionSummary.total,22)
+  assert.deepEqual(history.recentCorrections.map(row=>row.receiptId),[rounded.receiptId,...Array.from({length:9},(_,i)=>uuid(221-i))])
+  const firstAnchor=history.recentCorrections.at(-1).caseId
+  const older=await more(firstAnchor)
+  assert.deepEqual(Object.keys(older).sort(),['afterCase','cases','eventId','hasOlder','workplaceId'])
+  assert.deepEqual({...older,cases:undefined},{afterCase:firstAnchor,eventId:event,workplaceId:ownMerch,hasOlder:true,cases:undefined})
+  assert.deepEqual(older.cases.map(row=>row.receiptId),Array.from({length:10},(_,i)=>uuid(212-i)))
+  assert.ok(older.cases.every(row=>Object.keys(row).length===7&&row.eventId===event&&row.workplaceId===ownMerch))
+  assert.deepEqual((await more(firstAnchor,null)).cases,older.cases)
+  const tail=await more(older.cases.at(-1).caseId)
+  assert.deepEqual(tail.cases.map(row=>row.receiptId),[uuid(202),uuid(201)])
+  assert.equal(tail.hasOlder,false)
+  assert.deepEqual((await more(tail.cases.at(-1).caseId)).cases,[])
+  for(const args of [[firstAnchor,ownBar],[firstAnchor,null,otherEvent],[uuid(908)]]){
+   await db.exec('savepoint denied_page')
+   await verify(more(...args),{code:'42501'})
+   await db.exec('rollback to savepoint denied_page; release savepoint denied_page')
+  }
   assert.deepEqual((await adminAdapter(event,ownBar)).recentCorrections,[])
  }finally{await db.exec('rollback')}
  assert.deepEqual(await history(),historyBefore)
  assert.deepEqual(await bounds(),invBefore)
- console.log('Cash correction review: exact event/workplace projection, 10 newest out of 12, no reporting actor or mutations.')
+ console.log('Cash correction review: exact event/workplace projection, all 22 through bounded pages; timestamp ties, wrong cursor and scope covered, no reporting actor or mutations.')
  if(process.env.UPT_DISPOSABLE_MIXED_REGISTER_XLSX==='1'){
   const {checkMixedRegisterXlsx}=await import('../tests/qa-mixed-register-xlsx.mjs')
   await checkMixedRegisterXlsx({db,event,manager,ownMerch,legacyItem:shirt,uuid,localActor})
@@ -1104,6 +1136,7 @@ try{
    'own_register_report_remains_private','own_register_admin_report_is_signed_read_only',
    'own_register_correction_evidence_is_private','own_register_operator_catalogue_is_private','own_register_operator_photo_remains_private',
    'own_register_admin_receipt_is_exact_read_only','own_register_review_intake_requires_confirmation',
+   'own_register_review_pages_are_scoped_read_only',
   ])assert.deepEqual(fullResult.find(row=>row.name===name),{name,required:true,passed:true,verdict:'PASS'})
   assert.ok(fullResult.some(row=>row.required&&row.passed===false&&row.verdict==='BLOCK RELEASE'),
    'required schema objects outside the fixture are missing and must fail closed')

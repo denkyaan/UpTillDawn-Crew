@@ -34,6 +34,18 @@ const event={id:eventId,name:'Synthetic visible event',status:'draft',start_at:'
 const workplace='84359cfb-67c5-4579-8994-efc8b7b589c8'
 const recordedAt='2034-01-03T23:30:09Z'
 const receiptRef='7b20851b-3560-4924-831c-cb6815bf3ab1',caseRef='fc108939-d9a4-4a81-acaa-6e2958d0d220'
+const reviewRows=Array.from({length:22},(_,i)=>({
+ caseId:'fc108939-d9a4-4a81-acaa-'+String(i+1).padStart(12,'0'),
+ receiptId:'7b20851b-3560-4924-831c-'+String(i+1).padStart(12,'0'),
+ eventId,workplaceId:workplace,station:'merch',
+ requestedAt:new Date(Date.parse(recordedAt)-i*60000).toISOString(),reason:'wrong_items',
+}))
+const reviewPaging={
+ nl:['Oudere kassameldingen','Vorige pagina'],
+ en:['Older register cases','Previous page'],
+ fr:['Signalements de caisse antérieurs','Page précédente'],
+ de:['Ältere Kassenmeldungen','Vorherige Seite'],
+}
 const lookupText={nl:'Bon opzoeken',en:'Find receipt',fr:'Rechercher le reçu',de:'Beleg suchen'}
 const words={
  nl:['Deze werkplek is niet beschikbaar voor dit evenement.','Werkplekken konden tijdelijk niet worden geladen.','Opnieuw proberen','Open het volledige evenement','Verkopen konden tijdelijk niet volledig worden geladen. Er wordt geen totaal getoond.','Geen transacties in de bestaande verkoopregistratie voor dit overzicht.','Prijslijst invoeren','Eén product en prijs per regel, bijvoorbeeld Cola: €3,00.','Prijslijstbestand','Kies een foto, PDF, Office-bestand, CSV of tekstbestand.'],
@@ -74,7 +86,7 @@ try{
     await ctx.addCookies([{name:'sb-127-auth-token',value:'base64-'+encode(session),url:origin},
      {name:'uptilldawn-language',value:locale,url:origin},{name:'uptilldawn-language-source',value:'account',url:origin}])
     await ctx.routeWebSocket('**/*',ws=>ws.close())
-    let reviewWrites=[],reviewPending=false,receiptReads=[],receiptMode='exact',outage='',salesReads=[],documentReads=0,writes=[],registerReads=[],reportMode='inactive',priceMode='empty',priceReads=[],signReads=[],opened=[]
+    let olderReads=[],reviewWrites=[],reviewPending=false,receiptReads=[],receiptMode='exact',outage='',salesReads=[],documentReads=0,writes=[],registerReads=[],reportMode='inactive',priceMode='empty',priceReads=[],signReads=[],opened=[]
     const headers={'access-control-allow-origin':origin,'access-control-allow-headers':'*','access-control-allow-methods':'GET,POST,HEAD,OPTIONS',
       'access-control-expose-headers':'Content-Range, Retry-After','retry-after':'0'}
     await ctx.route('**/*',async r=>{
@@ -92,6 +104,15 @@ try{
       return r.fulfill({status:200,body:'Fixture price list: Cola 3.00',headers:{...headers,'content-type':'text/plain'}})
      }
      if((method==='POST'||method==='PATCH'||method==='DELETE')&&!url.pathname.includes('/rpc/'))writes.push(key)
+     if(key==='upt_own_register_admin_review_page'){
+      const input=r.request().postDataJSON();olderReads.push(input)
+      assert.equal(input.p_event,eventId);assert.equal(input.p_workplace,workplace)
+      const ix=reviewRows.findIndex(row=>row.caseId===input.p_after_case)
+      assert.ok(ix===9||ix===19)
+      const rows=reviewRows.slice(ix+1,ix+11)
+      const cases=olderReads.length===1?rows.map(row=>({...row,workplaceId:archived})):rows
+      return r.fulfill({status:200,json:{eventId,workplaceId:workplace,afterCase:input.p_after_case,cases,hasOlder:ix===9},headers})
+     }
      if(key==='upt_own_register_admin_request_review'){
       const input=r.request().postDataJSON();reviewWrites.push(input)
       assert.match(input.p_request,/^[a-f0-9-]{36}$/)
@@ -105,8 +126,9 @@ try{
      }
      if(key==='upt_own_register_admin_receipt'){
       const input=r.request().postDataJSON();receiptReads.push(input)
-      assert.deepEqual(input,{p_event:eventId,p_workplace:workplace,p_receipt:receiptRef})
-      const receipt={eventId,workplaceId:receiptMode==='wrong-place'?archived:workplace,receiptId:receiptRef,station:'merch',
+      const receiptId=reportMode==='many-cases'?reviewRows[10].receiptId:receiptRef
+      assert.deepEqual(input,{p_event:eventId,p_workplace:workplace,p_receipt:receiptId})
+      const receipt={eventId,workplaceId:receiptMode==='wrong-place'?archived:workplace,receiptId,station:'merch',
        recordedAt,originalCents:1238,cashCents:1240,issuedVouchers:0,redeemedHalfUnits:0,correctionReason:receiptMode==='unrecorded'&&!reviewPending?null:'wrong_items'}
       return r.fulfill({status:200,json:receipt,headers})
      }
@@ -116,7 +138,7 @@ try{
       assert.equal(input.p_event,eventId)
       assert.ok(input.p_workplace===null||input.p_workplace===workplace)
       if(reportMode==='inactive')return r.fulfill({status:200,json:{status:'not_active'},headers})
-      const scoped=input.p_workplace!==null,empty=values(0,0,0,0,0),merch=reportMode==='cash-changed'?values(2,1338,1340,0,0):values(1,1238,1240,0,0)
+      const scoped=input.p_workplace!==null,empty=values(0,0,0,0,0),merch=reportMode==='many-cases'?values(22,1238,1240,0,0):reportMode==='cash-changed'?values(2,1338,1340,0,0):values(1,1238,1240,0,0)
       const own=reportMode==='bar-only'?values(1,0,0,0,8):merch
       const report={source:'own-register-receipts',scope:scoped?'workplace':'event',
        eventId:reportMode==='wrong-event'?archived:eventId,workplaceId:input.p_workplace,workSessionId:null,
@@ -125,7 +147,8 @@ try{
       }
       const corrections=reportMode==='pending'?
        {correctionSummary:{total:1,wrong_items:1,wrong_tender:0,duplicate_suspected:0,other_discrepancy:0},
-        recentCorrections:[{caseId:caseRef,eventId,workplaceId:workplace,receiptId:receiptRef,station:'merch',requestedAt:recordedAt,reason:'wrong_items'}]}:{}
+        recentCorrections:[{caseId:caseRef,eventId,workplaceId:workplace,receiptId:receiptRef,station:'merch',requestedAt:recordedAt,reason:'wrong_items'}]}:reportMode==='many-cases'?
+       {correctionSummary:{total:22,wrong_items:22,wrong_tender:0,duplicate_suspected:0,other_discrepancy:0},recentCorrections:reviewRows.slice(0,10)}:{}
       return r.fulfill({status:200,json:{status:'confirmed',report,...corrections},headers})
      }
      const body=key==='upt_current_session_context'?[profile]:url.pathname==='/auth/v1/user'?actor:
@@ -299,7 +322,33 @@ try{
      await go(base+'&registerReport=1&receipt='+receiptRef)
      await panel.getByText(outstanding,{exact:true}).waitFor()
      assert.equal(receiptReads.length,0,'event-wide links cannot query a receipt without a workplace')
-     reportMode='pending'
+     reportMode='many-cases';olderReads=[]
+     await go(scoped+'&registerReport=1')
+     const older=panel.locator('[data-own-correction-older]'),rows=older.locator('[data-own-correction-case]')
+     const next=older.getByRole('button',{name:reviewPaging[locale][0],exact:true})
+     const prev=older.getByRole('button',{name:reviewPaging[locale][1],exact:true})
+     await click(next)
+     await older.locator('[data-own-correction-older-error]').waitFor()
+     assert.equal(await rows.count(),0,'wrong workplace history does not render')
+     await click(next)
+     await rows.nth(9).waitFor()
+     assert.equal(await rows.count(),10)
+     assert.deepEqual(olderReads[0],olderReads[1],'retry uses the original cursor')
+     assert.ok((await rows.first().locator('a').getAttribute('href')).includes('receipt='+reviewRows[10].receiptId))
+     await click(next)
+     await rows.first().filter({hasText:reviewRows[20].receiptId}).waitFor()
+     assert.equal(await rows.count(),2);assert.equal(await next.count(),0)
+     await click(prev)
+     await rows.nth(9).waitFor()
+     assert.deepEqual(olderReads[1],olderReads[3])
+     await click(prev)
+     await rows.first().waitFor({state:'detached'})
+     await click(next)
+     await click(rows.first().locator('a'))
+     await confirmedEvidence.filter({hasText:reviewRows[10].receiptId}).waitFor()
+     assert.equal(receiptReads.at(-1).p_receipt,reviewRows[10].receiptId)
+     assert.equal(new URL(page.url()).pathname,portal)
+     receiptReads=[];reportMode='pending'
      await go(base+'&registerReport=1')
      await click(panel.locator('[data-own-correction-case] a'))
      await confirmedEvidence.waitFor()

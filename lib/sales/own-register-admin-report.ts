@@ -3,7 +3,7 @@ export const correctionReasons=['wrong_items','wrong_tender','duplicate_suspecte
 export type CorrectionSummary={total:number}&Record<typeof correctionReasons[number],number>
 type CorrectionReason=typeof correctionReasons[number]
 type Station='tokens'|'bar'|'merch'
-type Correction={caseId:string;receiptId:string;workplaceId:string;station:Station;reason:CorrectionReason;requestedAt:string}
+export type Correction={caseId:string;receiptId:string;workplaceId:string;station:Station;reason:CorrectionReason;requestedAt:string}
 export type OwnRegisterAdminReport={recentCorrections:Correction[]|null;correctionSummary:CorrectionSummary|null;totals:Totals;outstandingHalfUnits:number|null;stations:Record<'tokens'|'bar'|'merch',Totals>}
 const record=(x:unknown):Record<string,unknown>|null=>x!==null&&typeof x==='object'&&!Array.isArray(x)?x as Record<string,unknown>:null
 const amount=(x:unknown):x is number=>typeof x==='number'&&Number.isSafeInteger(x)&&x>=0
@@ -25,6 +25,9 @@ function correctionSummary(value:unknown,receiptCount:number):CorrectionSummary|
 const isId=(value:unknown):value is string=>typeof value==='string'&&/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(value)
 function parseRecentCorrections(value:unknown,summary:CorrectionSummary|null,event:string,workplace:string|null):Correction[]|null{
  if(!summary||!Array.isArray(value)||value.length!==Math.min(summary.total,10))return null
+ return parseCorrections(value,event,workplace,summary)
+}
+function parseCorrections(value:unknown[],event:string,workplace:string|null,summary?:CorrectionSummary):Correction[]|null{
  const seenCases=new Set<string>(),seenReceipts=new Set<string>()
  const counts:Record<CorrectionReason,number>={wrong_items:0,wrong_tender:0,duplicate_suspected:0,other_discrepancy:0}
  const rows:Correction[]=[]
@@ -36,11 +39,25 @@ function parseRecentCorrections(value:unknown,summary:CorrectionSummary|null,eve
   if(!isId(caseId)||!isId(receiptId)||!isId(workplaceId)||workplace&&workplaceId!==workplace||
     (station!=='tokens'&&station!=='bar'&&station!=='merch')||!reason||
     typeof requestedAt!=='string'||!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?(?:Z|[+-]\d{2}:\d{2})$/.test(requestedAt)||!Number.isFinite(Date.parse(requestedAt))||
-    seenCases.has(caseId)||seenReceipts.has(receiptId)||++counts[reason]>summary[reason])return null
+    seenCases.has(caseId)||seenReceipts.has(receiptId)||summary&&++counts[reason]>summary[reason])return null
   seenCases.add(caseId);seenReceipts.add(receiptId)
   rows.push({caseId,receiptId,workplaceId,station,reason,requestedAt})
  }
  return rows
+}
+export function parseOwnRegisterReviewPage(x:unknown,event:string,workplace:string|null,anchor:Correction){
+ const r=record(x)
+ if(!r||Object.keys(r).length!==5||r.eventId!==event||r.workplaceId!==workplace||r.afterCase!==anchor.caseId||
+  typeof r.hasOlder!=='boolean'||!Array.isArray(r.cases)||r.cases.length>10||r.hasOlder&&r.cases.length!==10)return null
+ const rows=parseCorrections(r.cases,event,workplace)
+ let previous=anchor
+ for(const row of rows??[]){
+  if(row.caseId===anchor.caseId||row.receiptId===anchor.receiptId||
+   Date.parse(row.requestedAt)>Date.parse(previous.requestedAt)||
+   row.requestedAt===previous.requestedAt&&row.caseId>=previous.caseId)return null
+  previous=row
+ }
+ return rows?{rows,hasOlder:r.hasOlder}:null
 }
 export function parseOwnRegisterAdminReport(x:unknown,event:string,workplace:string|null):OwnRegisterAdminReport|'inactive'|null{
  const envelope=record(x)

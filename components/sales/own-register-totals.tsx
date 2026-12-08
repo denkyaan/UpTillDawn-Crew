@@ -2,6 +2,7 @@ import {correctionReasons,type OwnRegisterAdminReport} from '@/lib/sales/own-reg
 import {ReloadRegisterReport} from './reload-register-report'
 import {OwnCashCount} from './own-cash-count'
 import {OwnRegisterReviewIntake} from './own-register-review-intake'
+import {OwnRegisterCaseList,OwnRegisterReviewPages} from './own-register-review-pages'
 import type {OwnRegisterReceiptEvidence} from '@/lib/sales/own-register-receipt-evidence'
 
 const copy={
@@ -44,6 +45,7 @@ export function OwnRegisterTotals({locale,retryHref,closeHref,open,eventId,workp
  const cases=status&&status!=='inactive'?status.recentCorrections:null
  const when=new Intl.DateTimeFormat(locale,{dateStyle:'short',timeStyle:'short',timeZone:'Europe/Brussels'})
  const stations={bar:t[15],tokens:'Tokens',merch:'Merch'}
+ const caseLabels={stations,reasons:c.slice(4),recorded:x[3],reference:x[2],view:evidenceText[6]}
  const euro=new Intl.NumberFormat(locale,{style:'currency',currency:'EUR'})
  const vouchers=new Intl.NumberFormat(locale,{maximumFractionDigits:1})
  const fields=(row:OwnRegisterAdminReport['totals'])=>[
@@ -103,14 +105,10 @@ export function OwnRegisterTotals({locale,retryHref,closeHref,open,eventId,workp
       {cases===null?<p role="status">{x[1]}</p>:<>
        <h4 className="font-bold">{x[0]}</h4>
        {cases.length<corrections.total&&<p>{x[4].replace('%1',vouchers.format(cases.length)).replace('%2',vouchers.format(corrections.total))}</p>}
-       <ul className="space-y-2" data-own-correction-cases>
-        {cases.map(entry=><li key={entry.caseId} className="space-y-1 rounded border p-2" data-own-correction-case>
-          <p className="font-bold">{stations[entry.station]} · {c[4+correctionReasons.indexOf(entry.reason)]}</p>
-          <p>{x[3]}: <time dateTime={entry.requestedAt}>{when.format(Date.parse(entry.requestedAt))}</time></p>
-          <p>{x[2]}: <code className="break-all">{entry.receiptId}</code></p>
-          <a className="underline" href={salesBase+'?'+new URLSearchParams({event:eventId,workplace:entry.workplaceId,registerReport:'1',receipt:entry.receiptId})+'#own-register-receipt'}>{evidenceText[6]}</a>
-        </li>)}
-       </ul>
+       <OwnRegisterCaseList cases={cases} locale={locale} eventId={eventId} salesBase={salesBase} labels={caseLabels}/>
+       {cases.length>0&&cases.length<corrections.total&&<OwnRegisterReviewPages
+        key={[eventId,workplaceId,cases.at(-1)?.caseId].join(':')}
+        locale={locale} eventId={eventId} workplaceId={workplaceId} salesBase={salesBase} latest={cases} labels={caseLabels}/>}
       </>}
      </>}
     </section>

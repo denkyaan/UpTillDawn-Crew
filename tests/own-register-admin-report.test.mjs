@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import {test} from 'node:test'
-import {parseOwnRegisterAdminReport as parse} from '../lib/sales/own-register-admin-report.ts'
+import {parseOwnRegisterAdminReport as parse, parseOwnRegisterReviewPage} from '../lib/sales/own-register-admin-report.ts'
 
 const value=(receiptCount,originalCashSalesCents,bookedCashCents,issuedHalfUnits,redeemedHalfUnits)=>
  ({receiptCount,originalCashSalesCents,bookedCashCents,issuedHalfUnits,redeemedHalfUnits})
@@ -52,4 +52,22 @@ test('register revenue never mixes paper vouchers with booked cash or crosses sc
  assert.equal(parse({status:'confirmed',report:reconfigured},'one','bar')?.totals.receiptCount,3,
   'historical receipts survive station type changes inside the same exact workplace')
 
+})
+
+test('review pages require the scoped cursor, bounded rows and newer-to-older order',()=>{
+ const id=n=>'f3500000-0000-4000-8000-'+String(n).padStart(12,'0')
+ const row=(n,requestedAt='2026-12-06T16:30:12.123456+00:00')=>({
+  eventId:id(100),workplaceId:id(101),caseId:id(n),receiptId:id(n+20),station:'merch',requestedAt,reason:'wrong_items',
+ })
+ const anchor=row(10),older=row(9),tail=row(8,'2026-12-06T16:30:11.123456+00:00')
+ const data={eventId:anchor.eventId,workplaceId:anchor.workplaceId,afterCase:anchor.caseId,cases:[older,tail],hasOlder:false}
+ const page=(input)=>parseOwnRegisterReviewPage(input,anchor.eventId,anchor.workplaceId,anchor)
+ assert.deepEqual(page(data)?.rows.map(x=>x.caseId),[older.caseId,tail.caseId])
+ for(const invalid of [{...data,eventId:id(99)},{...data,workplaceId:null},{...data,afterCase:id(77)},
+  {...data,hasOlder:true},{...data,cases:[tail,older]},{...data,cases:[anchor]},{...data,cases:[row(11)]},
+  {...data,cases:[older,{...tail,receiptId:older.receiptId}]},{...data,cases:[{...older,requestedBy:id(1)}]},
+  {...data,cases:[{...older,workplaceId:id(999)}]}]){
+  assert.equal(page(invalid),null)
+ }
+ assert.deepEqual(page({...data,cases:[]}),{rows:[],hasOlder:false})
 })
