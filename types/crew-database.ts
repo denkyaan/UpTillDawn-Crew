@@ -7712,7 +7712,12 @@ export type Database = {
         }[]
       }
       upt_own_register_admin_close_review: {
-        Args: { p_confirmed: boolean; p_event: string; p_receipt: string; p_workplace: string }
+        Args: {
+          p_confirmed: boolean
+          p_event: string
+          p_receipt: string
+          p_workplace: string
+        }
         Returns: Json
       }
       upt_own_register_admin_photos: {
@@ -7728,7 +7733,14 @@ export type Database = {
         Returns: Json
       }
       upt_own_register_admin_request_review: {
-        Args: { p_confirmed: boolean; p_event: string; p_reason: string; p_receipt: string; p_request: string; p_workplace: string }
+        Args: {
+          p_confirmed: boolean
+          p_event: string
+          p_reason: string
+          p_receipt: string
+          p_request: string
+          p_workplace: string
+        }
         Returns: Json
       }
       upt_own_register_admin_review_page: {
@@ -7806,6 +7818,22 @@ export type Database = {
           p_workplace: string
         }
         Returns: string
+      }
+      upt_own_register_staff_transport: {
+        Args: {
+          p_command: string
+          p_event?: string
+          p_half_pieces?: number
+          p_received?: number
+          p_request?: string
+          p_session?: string
+          p_station?: string
+          p_tariff?: number
+          p_tender_clear?: boolean
+          p_tiles?: Json
+          p_workplace?: string
+        }
+        Returns: Json
       }
       upt_own_register_template_edit: {
         Args: {
