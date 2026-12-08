@@ -31,7 +31,8 @@ function exactBuild(disposable=false){
  return {head,config,receipt,artifact,path}
 }
 
-export async function openPackedStaffRegisterRuntime(bindings,dispatch,disposable=false){
+export async function openPackedStaffRegisterRuntime(bindings,dispatch,disposable=false,withBrowserAssets=false){
+ assert.ok(!withBrowserAssets||disposable,'browser assets are available only in the disposable package')
  const {config,artifact,path}=exactBuild(disposable)
  const bin=process.env.MINIFLARE_WORKERD_PATH
  assert.ok(bin&&statSync(bin).isFile(),'compatible local workerd required')
@@ -47,7 +48,11 @@ export async function openPackedStaffRegisterRuntime(bindings,dispatch,disposabl
   host:'127.0.0.1',
   workers:[{name:config.name,modules:true,modulesRoot:artifact,scriptPath:path,
    compatibilityDate:config.compatibility_date,compatibilityFlags:config.compatibility_flags,
-   bindings:{...config.vars,...bindings},serviceBindings:{ASSETS:()=>new Response(null,{status:404})},
+   bindings:{...config.vars,...bindings},
+   ...(withBrowserAssets?{assets:{directory:resolve(artifact,'assets'),binding:config.assets.binding,
+    assetConfig:{not_found_handling:config.assets.not_found_handling},
+    run_worker_first:config.assets.run_worker_first,routerConfig:{has_user_worker:true}}}:
+    {serviceBindings:{ASSETS:()=>new Response(null,{status:404})}}),
    outboundService:service}],
  }))
  return {

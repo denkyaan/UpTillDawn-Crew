@@ -36,6 +36,9 @@ export async function exerciseStaffRegisterBrowser({actorId,scope,privateBackend
  const appRoot=process.env.UPT_DISPOSABLE_STAFF_APP_ROOT||nextOrigin
  if(nextOrigin&&process.env.UPT_DISPOSABLE_STAFF_APP_ROOT)throw Error('Choose exactly one app fixture')
  const ordinary=process.env.UPT_DISPOSABLE_STAFF_SIGNED_UI==='1'
+ const packedBrowser=process.env.UPT_DISPOSABLE_STAFF_PACKED_BROWSER==='1'
+ if(packedBrowser&&(!ordinary||nextOrigin||resolve(appRoot??'.')!==resolve('test-results/main-disposable-register/assets')))
+  throw Error('Packed browser requires the exact local disposable artifact')
  const localeFilter=process.env.UPT_DISPOSABLE_STAFF_APP_LOCALE
  if(localeFilter&&(!ordinary||!Object.hasOwn(labels,localeFilter)))throw Error('Use a supported locale in the signed disposable UI')
  if(photoProof&&!ordinary)throw Error('Photo fixture requires the compiled signed Workplaces route')
@@ -178,9 +181,75 @@ export async function exerciseStaffRegisterBrowser({actorId,scope,privateBackend
    throw Error('Lost close acknowledgement after commit')
   }}:{}),
  }
+ // Only the disposable package routes the same browser through Workerd for both
+ // assets and the cashier API. Browser auth and Worker REST terminate locally.
+ let packedRuntime
+ let packagedDocuments=0,packagedAssets=0
+ const packagedOperations=new Set()
+ const violations=[]
+ if(packedBrowser){
+  const {openPackedStaffRegisterRuntime}=await import('../modern/tests/packed-staff-register-runtime.mjs')
+  const {testEnvironment}=await import('../modern/tests/staff-register-http-fixture.mjs')
+  async function signedFixture(request){
+   const u=new URL(request.url)
+   if(u.origin!==authOrigin||request.method!=='POST'||request.headers.get('authorization')!=='Bearer '+authSession.access_token||
+      request.headers.get('apikey')!==testEnvironment.SUPABASE_ANON_KEY||
+      !['upt_current_session_context','upt_own_register_staff_transport'].some(name=>u.pathname==='/rest/v1/rpc/'+name)){
+    violations.push('non-fixture backend request')
+    return Response.json({}, {status:503})
+   }
+   if(u.pathname.endsWith('/upt_current_session_context'))return Response.json(denyDiscovery?[]:supabaseFixture(u))
+   const args=await request.json()
+   const ref={station:args.p_station,eventId:args.p_event,workplaceId:args.p_workplace,workSessionId:args.p_session,requestId:args.p_request}
+   packagedOperations.add(args.p_command)
+   try{
+    let result
+    switch(args.p_command){
+     case 'discover':result=await backend.discover();break
+     case 'catalogue':delete ref.requestId;result=await backend.catalogue(ref);break
+     case 'shift-summary':delete ref.requestId;result=await backend.shiftSummary(ref);break
+     case 'tile-photo':delete ref.requestId;result=await backend.photo({...ref,tileId:args.p_request});break
+     case 'receipt':{
+      const reply=await backend.receipt(ref)
+      result=reply.status==='absent'?{receipt:null,closure:null}:reply.status==='found'?{receipt:reply.receipt,closure:null}:
+       reply.status==='closed-unbooked'?{receipt:null,closure:reply.closure}:null
+      break
+     }
+     case 'close':result=await backend.closeUnbooked(ref,args.p_tender_clear);break
+     case 'checkout':result=await backend.checkout({...ref,tiles:args.p_tiles?.items??args.p_tiles,...(args.p_tiles?.ecoCup?{ecoCup:args.p_tiles.ecoCup}:{}),...(ref.station==='bar'?
+      {receivedHalfUnits:args.p_received,receivedHalfPieces:args.p_half_pieces}:
+      {receivedCents:args.p_received,...(ref.station==='tokens'?{tariffRevision:args.p_tariff}:{})})});break
+     default:violations.push('unknown register operation');return Response.json({}, {status:503})
+    }
+    return Response.json(result)
+   }catch(error){
+    if(error instanceof assert.AssertionError)violations.push(error.message)
+    return Response.json({code:'42501',message:'Disposable fixture operation unavailable'},{status:403})
+   }
+  }
+  packedRuntime=await openPackedStaffRegisterRuntime({...testEnvironment,UPT_STAFF_REGISTER_MAIN_TEST_EVENT:scope.eventId,
+   UPT_STAFF_REGISTER_MAIN_TEST_OPERATOR:actorId},signedFixture,true,true)
+ }
  const server=createServer(async(req,res)=>{
   const url=new URL(req.url,'http://127.0.0.1')
   const json=(status,data)=>{res.writeHead(status,{'content-type':'application/json','cache-control':'no-store'});res.end(JSON.stringify(data))}
+  if(packedRuntime){
+   try{
+    const target=new URL(req.url,mockOrigin)
+    if(target.origin!==mockOrigin)return json(403,{})
+    const method=req.method,headers=new Headers(req.headers)
+    if(!new Set(headers.get('cookie')?.split(/;\s*/)??[]).has('staff_register_fixture='+nonce))headers.delete('cookie')
+    const response=await packedRuntime.call(new Request(target,{method,headers,
+     ...(method==='POST'?{body:Readable.toWeb(req),duplex:'half'}:{})}))
+    if(response.ok&&url.pathname==='/workplaces')++packagedDocuments
+    if(response.ok&&url.pathname.startsWith('/assets/'))++packagedAssets
+    // Miniflare/Node may decompress internally; the loopback response is raw bytes.
+    const outgoing=new Headers(response.headers)
+    outgoing.delete('content-encoding');outgoing.delete('content-length')
+    res.writeHead(response.status,Object.fromEntries(outgoing))
+    return res.end(Buffer.from(await response.arrayBuffer()))
+   }catch{if(!res.headersSent)res.writeHead(500);return res.end()}
+  }
   if(nextOrigin&&!url.pathname.startsWith(apiPrefix)){
    if(!/^(?:GET|HEAD)$/.test(req.method))return json(405,{})
    const headers={...req.headers,host:new URL(nextOrigin).host}
@@ -1134,5 +1203,10 @@ export async function exerciseStaffRegisterBrowser({actorId,scope,privateBackend
     console.log('Staff '+(tokens?'Tokens':merch?'Merch':'Bar')+(ordinary?' normal /workplaces app':appRoot?' real /workplaces app':'')+' browser + disposable SQL: signed discovery, no cross-workplace fallback, one checkout after a lost reply',locale,mobile?'mobile':'desktop')
    }finally{await context?.close()}
   }
- }finally{await browser?.close();nextSupabase?.closeAllConnections();if(nextSupabase?.listening)await new Promise(resolve=>nextSupabase.close(resolve));await new Promise(resolve=>server.close(resolve))}
+  if(packedBrowser){
+   assert.ok(packagedDocuments>0&&packagedAssets>0&&['discover','catalogue','checkout','receipt'].every(op=>packagedOperations.has(op)),'same Workerd instance must serve SPA HTML, assets and signed cashier operations')
+   assert.deepEqual(violations,[])
+   console.log('INTEGRATED_DISPOSABLE_REGISTER_BROWSER '+scope.station+' signed browser → packaged assets, Workerd and disposable SQL')
+  }
+ }finally{await browser?.close();await packedRuntime?.close();nextSupabase?.closeAllConnections();if(nextSupabase?.listening)await new Promise(resolve=>nextSupabase.close(resolve));await new Promise(resolve=>server.close(resolve))}
 }

@@ -689,6 +689,23 @@ jobs:
           test -x "$MINIFLARE_WORKERD_PATH"
           QA_VALIDATED_SHA="$(git rev-parse HEAD)" node modern/scripts/build-main-writable-release.mjs
           UPT_DISPOSABLE_STAFF_SIGNED_HTTP=packed node scripts/qa-dormant-register-receipts.mjs "$sandbox_dir/node_modules/@electric-sql/pglite/dist/index.js"
+      - name: Exercise all three cashiers from browser to disposable database in one Workerd
+        id: parity_integrated_register
+        if: ${{ !cancelled() && steps.parity_packed_register.outcome == 'success' }}
+        timeout-minutes: 7
+        run: |
+          set -euo pipefail
+          test "$BOT_SUPABASE_URL" = "http://127.0.0.1:54321"
+          sandbox_dir="$(mktemp -d)"
+          trap 'rm -rf -- "$sandbox_dir"' EXIT
+          npm install --prefix "$sandbox_dir" --no-save --ignore-scripts --no-audit --no-fund @electric-sql/pglite@0.6.1 workerd@1.20261201.1
+          export MINIFLARE_WORKERD_PATH="$sandbox_dir/node_modules/@cloudflare/workerd-linux-64/bin/workerd"
+          test -x "$MINIFLARE_WORKERD_PATH"
+          QA_VALIDATED_SHA="$(git rev-parse HEAD)" node modern/scripts/build-main-writable-release.mjs --disposable-register
+          export UPT_DISPOSABLE_STAFF_SIGNED_UI=1 UPT_DISPOSABLE_STAFF_PACKED_BROWSER=1 UPT_DISPOSABLE_STAFF_APP_SMOKE=1
+          export UPT_DISPOSABLE_STAFF_TOKEN_BROWSER=1 UPT_DISPOSABLE_STAFF_BAR_BROWSER=1 UPT_DISPOSABLE_STAFF_MERCH_BROWSER=1
+          export UPT_DISPOSABLE_STAFF_APP_ROOT="$PWD/test-results/main-disposable-register/assets"
+          node scripts/qa-dormant-register-receipts.mjs "$sandbox_dir/node_modules/@electric-sql/pglite/dist/index.js"
       - name: Classify original local server failures without exposing log contents
         if: always()
         run: |
