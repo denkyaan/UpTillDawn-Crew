@@ -11,6 +11,7 @@ const files=[
   'modern/tests/qa-role-navigation-languages-browser.mjs',
   'modern/tests/qa-office-document-scope-browser.mjs',
   'tests/provider-mapping-recovery-browser.mjs',
+  'tests/provider-transaction-independence-browser.mjs',
   'tests/address-lookup-browser.mjs',
   'modern/tests/qa-backstage-independent-flags-browser.mjs',
   'modern/tests/qa-office-transient-access-browser.mjs',
