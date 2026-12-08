@@ -50,9 +50,6 @@ BEGIN
 
   FOR entry IN SELECT * FROM (VALUES
     ('public.upt_admin_paper_token_tariff_get(uuid)', 'own_register_assert_admin_event(p_event)'),
-    ('public.upt_own_register_admin_receipt(uuid,uuid,uuid)', 'own_register_assert_admin_event(p_event)'),
-    ('public.upt_own_register_admin_report(uuid,uuid)', 'own_register_assert_admin_event(p_event)'),
-    ('public.upt_own_register_admin_review_page(uuid,uuid,uuid)', 'own_register_assert_admin_event(p_event)'),
     ('public.upt_own_register_admin_photos(uuid,uuid,uuid[])', 'own_register_assert_admin_event(p_event)'),
     ('public.upt_own_register_admin_save_tile(uuid,uuid,text,uuid,uuid,text,text,text,text,integer,text)', 'own_register_assert_admin_event(p_event)'),
     ('public.upt_register_layout_event_recheck(uuid,uuid,text)', 'own_register_assert_admin_event(p_event)'),
@@ -67,6 +64,37 @@ BEGIN
     SELECT regexp_replace(regexp_replace(p.prosrc, '--[^
 ]*', '', 'g'), '[[:space:]]+', ' ', 'g')
       INTO entry_body FROM pg_proc p WHERE p.oid=entry_oid;
+    IF entry_body IS NULL
+       OR strpos(split_part(entry_body, 'begin ', 2), 'perform upt_private.' || entry.guard_call || ';') <> 1
+    THEN
+      RAISE EXCEPTION 'FAIL: register RPC must enforce its exact scope before touching data: %', entry.signature;
+    END IF;
+    INSERT INTO register_verified_delegates VALUES (entry_oid);
+  END LOOP;
+
+END
+$register_guards$;
+
+-- Candidate-only delegates are still mandatory in the full replay. The
+-- smaller register-layout fixture rehearses only the baseline block above.
+DO $candidate_delegates$
+DECLARE
+  guard_oid regprocedure;
+  guard_body text;
+  entry record;
+  entry_oid regprocedure;
+  entry_body text;
+BEGIN
+  FOR entry IN SELECT * FROM (VALUES
+    ('public.upt_own_register_admin_receipt(uuid,uuid,uuid)', 'own_register_assert_admin_event(p_event)'),
+    ('public.upt_own_register_admin_report(uuid,uuid)', 'own_register_assert_admin_event(p_event)'),
+    ('public.upt_own_register_admin_review_page(uuid,uuid,uuid)', 'own_register_assert_admin_event(p_event)')
+  ) AS delegated(signature, guard_call) LOOP
+    entry_oid := to_regprocedure(entry.signature);
+    SELECT btrim(regexp_replace(regexp_replace(p.prosrc, '--[^
+]*', '', 'g'), '[[:space:]]+', ' ', 'g'))
+      INTO entry_body FROM pg_proc p WHERE p.oid=entry_oid AND p.prosecdef
+      AND p.proconfig @> ARRAY['search_path=pg_catalog'];
     IF entry_body IS NULL
        OR strpos(split_part(entry_body, 'begin ', 2), 'perform upt_private.' || entry.guard_call || ';') <> 1
     THEN
@@ -142,7 +170,7 @@ BEGIN
   END LOOP;
 
 END
-$register_guards$;
+$candidate_delegates$;
 
 DO $surface$
 DECLARE

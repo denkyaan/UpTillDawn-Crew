@@ -45,11 +45,19 @@ try{
  for(const version of ['20261204194000_admin_register_catalog','20261204201700_admin_register_global_templates','20261204205200_register_saved_layout_library','20261204205400_register_link_layout_to_event_stock','20261204214500_admin_paper_token_tariffs','20261206222800_register_pending_layout_selection']){
   await db.exec(await readFile(new URL('../supabase/migrations/'+version+'.sql',import.meta.url),'utf8'))
  }
- // Execute the same signed delegation audit as the full migration replay.
+ // This fixture installs only the baseline template/tariff delegates.
+ // The batch fixture and the full SQL suite execute both mandatory blocks.
  const fullGate=await readFile(new URL('../tests/sql/security-definer-surface.sql',import.meta.url),'utf8')
- const registerGate=fullGate.split('DO $surface$')[0]
+ const candidateStart=fullGate.indexOf('DO $candidate_delegates$')
+ const surfaceStart=fullGate.indexOf('DO $surface$')
+ assert.ok(candidateStart>0&&surfaceStart>candidateStart&&fullGate.slice(candidateStart,surfaceStart).includes('$candidate_delegates$;'))
+ const registerGate=fullGate.slice(0,candidateStart)
  assert.ok(registerGate.includes('$register_guards$;'))
- const passGate=async()=>{await db.exec(registerGate);await db.exec('rollback')}
+ const passGate=async()=>{
+  await db.exec(registerGate)
+  assert.equal((await query('select count(*)::int count from register_verified_delegates')).rows[0].count,10)
+  await db.exec('rollback')
+ }
  const rejectGate=async (patch,original,pattern)=>{
   await db.exec(patch)
   await assert.rejects(db.exec(registerGate),{message:pattern})
