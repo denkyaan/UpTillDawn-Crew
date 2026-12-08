@@ -17,7 +17,7 @@ export const staffCookie=actor=>{
   access_token:token,token_type:'bearer',refresh_token:'fixture-refresh',expires_at,expires_in:3600,user,
  })}
 }
-export async function withSignedStaffWorker({actor,testEvent,lookupIdentity,replayRpc,packed=false},exercise){
+export async function withSignedStaffWorker({actor,testEvent,lookupIdentity,replayRpc,packed=false,disposable=false},exercise){
  const configured={...testEnvironment,UPT_STAFF_REGISTER_MAIN_TEST_EVENT:testEvent,UPT_STAFF_REGISTER_MAIN_TEST_OPERATOR:actor}
  const {token,cookie}=staffCookie(actor)
  const original=globalThis.fetch
@@ -50,13 +50,13 @@ export async function withSignedStaffWorker({actor,testEvent,lookupIdentity,repl
    const {openPackedStaffRegisterRuntime}=await import('./packed-staff-register-runtime.mjs')
    // Normal release profile + only a fictitious publishable key; no extra
    // entitlement or access when the isolated activation is absent.
-   disabledRuntime=await openPackedStaffRegisterRuntime({SUPABASE_ANON_KEY:testEnvironment.SUPABASE_ANON_KEY},fixtureFetch)
+   disabledRuntime=await openPackedStaffRegisterRuntime({SUPABASE_ANON_KEY:testEnvironment.SUPABASE_ANON_KEY},fixtureFetch,disposable)
    const disabled=await disabledRuntime.call(request('active-register'))
    assert.equal(disabled.status,404)
    assert.deepEqual(calls,[],'normal packaged release must not call the DB for inactive register')
    await disabledRuntime.close()
    disabledRuntime=null
-   runtime=await openPackedStaffRegisterRuntime(configured,fixtureFetch)
+   runtime=await openPackedStaffRegisterRuntime(configured,fixtureFetch,disposable)
   }else{
    globalThis.fetch=(input,init)=>fixtureFetch(new Request(input,init))
   }

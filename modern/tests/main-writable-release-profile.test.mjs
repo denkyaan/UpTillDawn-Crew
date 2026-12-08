@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {MAIN_ORIGIN, MAIN_QA_DATABASE, PRODUCTION_DATABASE, runtimeForRequest} from '../src/api/runtime-scope.ts'
 import {releaseTopology} from '../scripts/standalone-release-plan.mjs'
-import {planWritableMainVars,writableMainReleaseProfile,verifyWritableMainBindings} from '../scripts/main-writable-release-profile.mjs'
+import {disposableMainRegisterProfile,planWritableMainVars,writableMainReleaseProfile,verifyWritableMainBindings} from '../scripts/main-writable-release-profile.mjs'
 
 test('writable release uses canonical Main and a matched client and Worker profile',()=>{
  const topology=releaseTopology()
@@ -67,4 +67,21 @@ test('ordinary Main cannot inherit or stage the isolated staff-register pilot',(
   const topology=releaseTopology()
   assert.throws(()=>writableMainReleaseProfile({...topology,main:{...topology.main,vars:{...topology.main.vars,[binding.name]:'false'}}}),/PROFILE_SCOPE/)
  }
+})
+
+test('disposable pilot builds only its browser UI, with invalid fixture credentials and no grants',()=>{
+ const ordinary=writableMainReleaseProfile(),disposable=disposableMainRegisterProfile()
+ assert.notEqual(disposable.config.name,ordinary.config.name)
+ assert.notEqual(disposable.config.vars.SUPABASE_ANON_KEY,ordinary.config.vars.SUPABASE_ANON_KEY)
+ assert.equal(disposable.config.vars.SUPABASE_ANON_KEY,'sb_publishable_signed_register_fixture')
+ assert.equal(disposable.buildEnv.VITE_SUPABASE_ANON_KEY,disposable.config.vars.SUPABASE_ANON_KEY)
+ assert.equal(disposable.config.vars.SUPABASE_URL,MAIN_QA_DATABASE)
+ assert.equal(disposable.config.workers_dev,false)
+ assert.equal(disposable.config.preview_urls,false)
+ assert.equal(disposable.config.services,undefined)
+ assert.equal(disposable.buildEnv.VITE_STAFF_REGISTER_UI,'1')
+ assert.equal(disposable.buildEnv.VITE_STAFF_REGISTER_REHEARSAL,'0')
+ assert.ok(!Object.keys(disposable.config.vars).some(name=>name.startsWith('UPT_STAFF_REGISTER_')))
+ const candidate=Object.entries(disposable.config.vars).map(([name,text])=>({name,text,type:'plain_text'}))
+ assert.throws(()=>verifyWritableMainBindings({previous:[],candidate}),/RUNTIME_VARIABLE_MISMATCH/)
 })

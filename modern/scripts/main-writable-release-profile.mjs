@@ -61,6 +61,17 @@ export function writableMainReleaseProfile(topology=releaseTopology()){
  }}
 }
 
+// A local-only bundle for rehearsing browser assets and the Worker together.
+// It cannot be accepted by the ordinary Main publisher and knows no pilot
+// actor, event or database entitlement. Those exist only in the fixture.
+export function disposableMainRegisterProfile(){
+ const baseline=writableMainReleaseProfile()
+ const key='sb_publishable_signed_register_fixture'
+ const config={...baseline.config,name:'uptilldawn-main-register-disposable',workers_dev:false,
+  vars:{...baseline.config.vars,SUPABASE_ANON_KEY:key}}
+ return {config,buildEnv:{...baseline.buildEnv,VITE_SUPABASE_ANON_KEY:key,VITE_STAFF_REGISTER_UI:'1'}}
+}
+
 // Comparing names and types does not read or export existing secret values.
 export function verifyWritableMainBindings({previous,candidate,profile=writableMainReleaseProfile()}){
  const old=indexReleaseBindings(previous),next=indexReleaseBindings(candidate)

@@ -5,30 +5,34 @@ import {execFileSync} from 'node:child_process'
 import {mkdirSync,readFileSync,statSync,writeFileSync} from 'node:fs'
 import {resolve} from 'node:path'
 import {Miniflare,convertV4MiniflareOptions} from 'miniflare'
-import {writableMainReleaseProfile} from '../scripts/main-writable-release-profile.mjs'
+import {disposableMainRegisterProfile,writableMainReleaseProfile} from '../scripts/main-writable-release-profile.mjs'
 import {sha256Bytes,parseMainStandaloneAssetEvidence} from '../scripts/main-standalone-asset-evidence.mjs'
 import {packedRegisterStations} from './packed-staff-register-evidence.mjs'
 
 const root=resolve(import.meta.dirname,'../..')
-const artifact=resolve(root,'test-results/main-writable-release')
-const path=resolve(artifact,'worker.js')
 
-function exactBuild(){
+function exactBuild(disposable=false){
+ const artifact=resolve(root,disposable?'test-results/main-disposable-register':'test-results/main-writable-release')
+ const path=resolve(artifact,'worker.js')
  const head=execFileSync('git',['rev-parse','HEAD'],{cwd:root,encoding:'utf8'}).trim()
- const {config}=writableMainReleaseProfile()
+ const {config}=disposable?disposableMainRegisterProfile():writableMainReleaseProfile()
  const receipt=JSON.parse(readFileSync(resolve(artifact,'receipt.json'),'utf8'))
  assert.ok(receipt.validatedSha===head&&receipt.standalone===true&&receipt.writes===true&&
-  receipt.dryRunOnly===true&&receipt.versionUploaded===false&&receipt.trafficChanged===false&&
+  (disposable?receipt.disposableRegister===true:receipt.disposableRegister===undefined)&&receipt.dryRunOnly===true&&receipt.versionUploaded===false&&receipt.trafficChanged===false&&
   receipt.worker===config.name&&receipt.configSha256===sha256Bytes(JSON.stringify(config))&&
   receipt.workerSha256===sha256Bytes(readFileSync(path))&&
   Number.isSafeInteger(receipt.assetCount)&&
   receipt.assetCount===parseMainStandaloneAssetEvidence(receipt.assetManifest,receipt.assetsSha256)?.size,
  'fresh exact Canonical Main dry-run artifact required')
- return {head,config,receipt}
+ if(disposable){
+  for(const [name,sha] of receipt.assetManifest)
+   assert.equal(sha256Bytes(readFileSync(resolve(artifact,'assets',name))),sha,'pilot browser asset must match its packed receipt')
+ }
+ return {head,config,receipt,artifact,path}
 }
 
-export async function openPackedStaffRegisterRuntime(bindings,dispatch){
- const {config}=exactBuild()
+export async function openPackedStaffRegisterRuntime(bindings,dispatch,disposable=false){
+ const {config,artifact,path}=exactBuild(disposable)
  const bin=process.env.MINIFLARE_WORKERD_PATH
  assert.ok(bin&&statSync(bin).isFile(),'compatible local workerd required')
  const version=execFileSync(bin,['--version'],{encoding:'utf8'}).match(/\bworkerd (\d{4}-\d{2}-\d{2})\b/)?.[1]
