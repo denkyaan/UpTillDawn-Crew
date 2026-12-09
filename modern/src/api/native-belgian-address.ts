@@ -37,7 +37,9 @@ export async function searchBelgianAddresses(query:string,signal:AbortSignal){
  if(query.length>200)throw Error('invalid_belgian_lookup_length')
  const url=new URL(endpoint)
  url.search=new URLSearchParams({q:query,projection:'4326',count:'6',fullGeometries:'false'}).toString()
- const response=await fetch(url,{headers:{Accept:'application/json'},cache:'no-store',redirect:'error',
+ // Workers does not accept redirect:'error' under all compatibility profiles.
+ // Check non-2xx ourselves so the address query never goes to a redirect target.
+ const response=await fetch(url,{headers:{Accept:'application/json'},cache:'no-store',redirect:'manual',
   signal:AbortSignal.any([signal,AbortSignal.timeout(7000)])})
  if(!response.ok)throw Error('belgian_lookup_failed')
  const data=await readBoundedUpstreamJson(response,64*1024)
