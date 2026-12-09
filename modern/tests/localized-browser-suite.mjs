@@ -48,6 +48,11 @@ const portGroups={
 }
 const key=file=>file.split('/').at(-1)
 export const localizedBrowserSuites=Object.freeze(files.map(file=>Object.freeze({id:key(file),file,portGroup:portGroups[key(file)]??null})))
+const salesId='qa-sales-filter-retry-browser.mjs'
+export const localizedSalesLocales=Object.freeze(['nl','en','fr','de'])
+const salesShards=localizedSalesLocales.map((locale,index)=>Object.freeze({
+ locale,portGroup:String(55326+index),id:salesId+'/'+locale,
+}))
 const scope='disposable-localized-browser-controls'
 const bound=(sha,run,attempt)=>/^[a-f0-9]{40}$/.test(sha)&&/^[1-9]\d{0,17}$/.test(run)&&/^[1-9]\d{0,3}$/.test(attempt)
 
@@ -76,21 +81,63 @@ export async function collectChecks(suites,parallel,execute){
  return results.sort((a,b)=>a.id.localeCompare(b.id,'en'))
 }
 
+export async function collectLocalizedBrowserSuites(parallel,execute=executeSuite){
+ const plan=localizedBrowserSuites.flatMap(suite=>suite.id===salesId
+  ?salesShards.map(shard=>({...suite,...shard})): [suite])
+ const result=await collectChecks(plan,parallel,execute)
+ const byId=new Map(result.map(row=>[row.id,row]))
+ return localizedBrowserSuites.map(suite=>{
+  if(suite.id!==salesId)return byId.get(suite.id)
+  const shards=salesShards.map(({id,locale})=>{
+   const {status,durationMs}=byId.get(id)
+   return {locale,status,durationMs}
+  })
+  const status=shards.every(row=>row.status==='pass')?'pass':shards.some(row=>row.status==='timeout')?'timeout':'fail'
+  return {id:salesId,status,durationMs:Math.max(...shards.map(row=>row.durationMs)),shards}
+ }).sort((a,b)=>a.id.localeCompare(b.id,'en'))
+}
+
+const passed=row=>row?.status==='pass'&&Number.isSafeInteger(row?.durationMs)&&row.durationMs>=0
 export function validLocalizedEvidence(value,{sha,run,attempt}){
  if(!bound(sha,run,attempt)||value?.version!==1||value.scope!==scope||
     value.validatedSha!==sha||value.compiledSha!==sha||value.runId!==run||value.runAttempt!==attempt||
     !Array.isArray(value.suites)||value.suites.length!==localizedBrowserSuites.length)return false
  const expected=new Set(localizedBrowserSuites.map(s=>s.id))
- return value.suites.every(row=>row?.status==='pass'&&Number.isSafeInteger(row?.durationMs)&&row.durationMs>=0&&expected.delete(row.id))
+ return value.suites.every(row=>{
+  if(!passed(row)||!expected.delete(row.id))return false
+  if(row.id!==salesId)return true
+  const locales=new Set(localizedSalesLocales)
+  return Array.isArray(row.shards)&&row.shards.length===locales.size&&
+   row.shards.every(shard=>passed(shard)&&locales.delete(shard.locale))
+ })
 }
 
 // Print only fixed names/outcomes and a source line when we can identify it.
-const longSuites=new Set(['qa-office-event-dossier-browser.mjs','qa-sales-filter-retry-browser.mjs'])
-const suiteTimeout=suite=>longSuites.has(suite.id)?660_000:300_000
+const suiteTimeout=suite=>suite.id==='qa-office-event-dossier-browser.mjs'?660_000:suite.locale?540_000:300_000
 export function executeSuite(suite,timeoutMs=suiteTimeout(suite)){
  return new Promise(resolve=>{
-  let stderr='',timedOut=false,forceStop
-  const child=spawn(process.execPath,[suite.file],{stdio:['ignore','ignore','pipe']})
+  let stderr='',stdout='',timedOut=false,forceStop
+  const env={...process.env}
+  if(suite.locale){
+   delete env.UPT_SALES_EXPORT_BROWSER_ONLY
+   env.UPT_SALES_SCOPE_BROWSER_LOCALE=suite.locale
+   env.UPT_SALES_SCOPE_BROWSER_PORT=suite.portGroup
+  }
+  const child=spawn(process.execPath,[suite.file],{env,stdio:['ignore',suite.locale?'pipe':'ignore','pipe']})
+  const observed=new Set()
+  let lastStage='not-started'
+  child.stdout?.setEncoding('utf8')
+  child.stdout?.on('data',data=>{
+   const lines=(stdout+data).split('\n')
+   stdout=lines.pop().slice(-1024)
+   for(const line of lines){
+    const stage=/^LOCAL_SALES_CASE (nl|en|fr|de) (desktop|mobile) (admin|office) (start|download|price-list|register-balance|review-closure|pass)$/.exec(line)
+    if(!stage||stage[1]!==suite.locale)continue
+    lastStage=stage.slice(1).join(':')
+    if(stage[4]==='pass')observed.add(stage[2]+':'+stage[3])
+    console.log('LOCAL_BROWSER_STAGE',suite.id,lastStage)
+   }
+  })
   const deadline=setTimeout(()=>{
    timedOut=true
    child.kill('SIGTERM')
@@ -107,9 +154,12 @@ export function executeSuite(suite,timeoutMs=suiteTimeout(suite)){
     const position=stack?.match(/:(\d+):(\d+)\)?$/)
     const reason=timedOut?'suite-timeout':/EADDRINUSE/.test(stderr)?'port-in-use':/Executable doesn.t exist/.test(stderr)?'browser-unavailable':
      /TimeoutError/.test(stderr)?'browser-timeout':/AssertionError/.test(stderr)?'assertion':'unclassified'
-    console.log('LOCAL_BROWSER_FAILURE',suite.id,reason,position?position[1]+':'+position[2]:'no-source-line')
+    console.log('LOCAL_BROWSER_FAILURE',suite.id,reason,position?position[1]+':'+position[2]:'no-source-line',
+     ...(suite.locale?[lastStage]:[]))
    }
-   resolve(timedOut?'timeout':code===0?'pass':'fail')
+   const complete=!suite.locale||observed.size===4
+   if(code===0&&!complete)console.log('LOCAL_BROWSER_FAILURE',suite.id,'missing-four-case-evidence',lastStage)
+   resolve(timedOut?'timeout':code===0&&complete?'pass':'fail')
   })
  })
 }
@@ -126,7 +176,7 @@ if(process.argv[1]&&pathToFileURL(process.argv[1]).href===import.meta.url){
     (await readFile(join(dist,'.upt-fixture-build-sha'),'utf8')).trim()!==sha)
   throw Error('LOCALIZED_BROWSER_WRONG_BUILD')
  if(process.env.CHROMIUM_PATH)await access(process.env.CHROMIUM_PATH,constants.X_OK)
- const suites=await collectChecks(localizedBrowserSuites,parallel,executeSuite)
+ const suites=await collectLocalizedBrowserSuites(parallel)
  const record={version:1,scope,validatedSha:sha,compiledSha:sha,runId:run,runAttempt:attempt,suites}
  const dir=new URL('../../test-results/phase-two-three-local-native/',import.meta.url)
  await mkdir(dir,{recursive:true})

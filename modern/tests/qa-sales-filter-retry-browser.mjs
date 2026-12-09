@@ -228,6 +228,9 @@ try{
     const go=url=>page.goto(url,{waitUntil:'domcontentloaded'})
     const click=control=>mobile?control.tap():control.click()
     for(const portal of ['/sales','/portals/administration/sales']){
+     const caseProgress=stage=>console.log('LOCAL_SALES_CASE',locale,mobile?'mobile':'desktop',
+      portal==='/sales'?'admin':'office',stage)
+     caseProgress('start')
      const base=origin+portal+'?event='+eventId
      const blocked=base+'&workplace='+archived
      const scoped=base+'&workplace='+workplace
@@ -244,6 +247,7 @@ try{
      assert.equal(await exportLink.getAttribute('aria-describedby'),'sales-export-help')
      assert.ok((await page.locator('#sales-export-help').innerText()).trim())
      const observed=downloadRequests.length
+     caseProgress('download')
      const [download]=await Promise.all([page.waitForEvent('download'),click(exportLink)])
      assert.equal(download.suggestedFilename(),'synthetic-workplace.xlsx')
      assert.equal(downloadRequests.length,observed+1)
@@ -349,11 +353,13 @@ try{
      assert.match(await fileField.inputValue(),/local-draft\.txt$/)
      assert.deepEqual(priceReads.slice(-3),Array(3).fill(['eq.'+eventId,'in.('+workplace+')']))
      assert.deepEqual(signReads,[[pricePath],[pricePath]])
+     caseProgress('price-list')
      const [tab]=await Promise.all([ctx.waitForEvent('page'),click(link)])
      await tab.getByText('Fixture price list: Cola 3.00',{exact:true}).waitFor()
      await tab.close()
      assert.deepEqual(opened,['fixture-only'])
      priceMode='empty'
+     caseProgress('register-balance')
      const panel=page.locator('[data-own-register-report]')
      const [reportLink,inactive,unconfirmed,outstanding]=reportCopy[locale]
      registerReads=[];reportMode='inactive'
@@ -541,6 +547,7 @@ try{
      await evidence.locator('[data-own-review-recorded]').waitFor()
      assert.equal(reviewWrites.length,mobile?1:2)
      if(!mobile)assert.deepEqual(reviewWrites[1],reviewWrites[0],'retry uses the identical confirmed request')
+     caseProgress('review-closure')
      closeMode=true;reviewClosed=false;closureWrites=[]
      await go(scoped+'&registerReport=1&receipt='+receiptRef)
      const disposition=evidence.locator('[data-own-review-disposition]')
@@ -578,6 +585,7 @@ try{
      assert.equal(await panel.locator('dd').count(),0)
      assert.deepEqual(writes,[])
      checked++
+     caseProgress('pass')
      console.log(JSON.stringify({locale,mobile,portal,exactPriceListRetry:true,draftAndFilePreserved:true,openedExactFile:true,writes:0}))
     }
    }finally{await ctx.close()}

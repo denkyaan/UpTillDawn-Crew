@@ -6,7 +6,7 @@ import { join } from 'node:path'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { isolatedReleaseReceipt } from '../modern/tests/isolated-release-receipt.mjs'
-import { localizedBrowserSuites } from '../modern/tests/localized-browser-suite.mjs'
+import { localizedBrowserSuites, localizedSalesLocales } from '../modern/tests/localized-browser-suite.mjs'
 
 const s = c => c.repeat(40)
 const identity = {
@@ -28,7 +28,8 @@ function files(i = identity) {
         sourceControlsWithoutVerifiedInteraction: 1733, verifiedRouteRoleControlCases: 51,
         signedBackendActionsWithPersistence: 162 }, privateRow: 'fixture-must-not-be-copied' },
     {version:1,scope:'disposable-localized-browser-controls',validatedSha:i.checkout,compiledSha:i.checkout,runId:i.run,runAttempt:i.attempt,
-      suites:localizedBrowserSuites.map(({id})=>({id,status:'pass',durationMs:10,privateRow:'fixture-must-not-be-copied'}))},
+      suites:localizedBrowserSuites.map(({id})=>({id,status:'pass',durationMs:10,privateRow:'fixture-must-not-be-copied',
+       ...(id==='qa-sales-filter-retry-browser.mjs'?{shards:localizedSalesLocales.map(locale=>({locale,status:'pass',durationMs:10}))}:{})}))},
     {scope:'packed-main-workerd-disposable-cashier',validatedSha:i.checkout,runId:i.run,runAttempt:i.attempt,
       packagedWorkerSha256:'7'.repeat(64),releaseProfileSha256:'8'.repeat(64),stations:['tokens','bar','merch'],
       disabledDefaultVerified:true,wrongOriginAndAnonymousDenied:true,lostResponseNoReplayVerified:true,
