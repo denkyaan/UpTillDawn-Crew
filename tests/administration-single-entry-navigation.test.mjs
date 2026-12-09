@@ -75,7 +75,7 @@ test('Administration Events supports permission-scoped draft creation/edit witho
 test('Contracts tab can start a new agreement in the existing DJ workflow',()=>{
  const detail=read('app/(app)/portals/administration/modules/[slug]/page.tsx')
  const create=read('app/(app)/portals/administration/modules/artists/new/page.tsx')
- assert.match(detail,/artists\/new\?contract=1/)
+ assert.match(detail,/adminArtistRegisterPath:"\/portals\/administration\/modules\/artists"\)\+"\/new\?contract=1"/)
  assert.match(create,/contract_context/)
  assert.match(create,/booking\.id\+"\/agreement"/)
 })

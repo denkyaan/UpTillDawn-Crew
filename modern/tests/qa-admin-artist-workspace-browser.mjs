@@ -77,7 +77,7 @@ try {
     if(loc.origin===origin&&!loc.pathname.startsWith('/api'))return r.continue()
     if(loc.origin===origin&&loc.pathname==='/api/migration/view-data'&&method==='POST'){
      const key=r.request().postDataJSON().id
-     return r.fulfill({status:200,json:{value:key==='artist-signing-preflight'?{status:null,reasons:['dispatch_disabled']}:key.includes('connection')?{configured:false,healthy:false}:false}})
+     return r.fulfill({status:200,json:{value:key==='external-services'?[{id:'documenso',state:'needs_setup'}]:key==='external-services-view'?{access:{ok:false},lookup:{available:false,rows:[]},events:null,oauthStorageReady:false,weeztixReady:false,oauthReady:{sumup:false,peppol:false}}:key==='artist-signing-preflight'?{status:null,reasons:['dispatch_disabled']}:key.includes('connection')?{configured:false,healthy:false}:false}})
     }
     if(loc.origin===origin&&loc.pathname==='/api/migration/actions'&&method==='POST'){
      const action=r.request().headers()['x-uptilldawn-action-hint']
@@ -114,6 +114,28 @@ try {
    })
    const page=await ctx.newPage();page.setDefaultTimeout(7500)
    const click=locator=>mobile?locator.tap():locator.click()
+   const artists='/admin/management/artists',contracts='/admin/management/contracts'
+   await page.goto(origin+artists,{waitUntil:'domcontentloaded'})
+   await click(page.locator('a[href="'+artists+'/new"]'))
+   await page.locator('[name=artist_name]').fill('QA Artist')
+   const savedGeneral=page.waitForResponse(r=>r.request().headers()['x-uptilldawn-action-hint']===create)
+   await click(page.locator('form').filter({has:page.locator('[name=artist_name]')}).getByRole('button'))
+   assert.equal((await savedGeneral).status(),200)
+   await page.waitForURL(origin+artists)
+   await click(page.locator('a[href="'+view('booking')+'"]').first())
+   await page.waitForURL(origin+view('booking'))
+   await click(page.locator('a[href="'+view('list')+'"]'))
+   await page.getByRole('heading',{name:words[0],exact:true}).waitFor()
+   await click(page.locator('a[href="'+contracts+'?event='+eventId+'"]'))
+   await page.waitForURL(origin+contracts+'?event='+eventId)
+   await click(page.locator('a[href="'+artists+'/new?contract=1&event='+eventId+'"]')).catch(async error=>{console.error('contract roster',await page.locator('main').innerText({timeout:2000}).catch(()=>''),await page.locator('main a').evaluateAll(nodes=>nodes.map(x=>x.getAttribute('href'))));throw error})
+   await page.getByRole('heading',{name:words[1],exact:true}).waitFor()
+   await page.locator('[name=artist_name]').fill('QA Contract')
+   const savedContract=page.waitForResponse(r=>r.request().headers()['x-uptilldawn-action-hint']===create)
+   await click(page.locator('form').filter({has:page.locator('[name=artist_name]')}).getByRole('button'))
+   assert.equal((await savedContract).status(),200)
+   await page.waitForURL(origin+view('agreement'))
+   await page.getByRole('heading',{name:words[2],exact:true}).waitFor()
    for(const step of stages){
     await page.goto(origin+path,{waitUntil:'domcontentloaded'})
     const link=page.locator('#event-step-'+step+' a')
@@ -156,7 +178,7 @@ try {
    await rejected
    assert.equal(await page.getByRole('heading',{name:words[2],exact:true}).count(),0)
    assert.equal(leadReads,1)
-   assert.equal(inserts,1);assert.equal(updates,1);assert.equal(outsideNavigations,0)
+   assert.equal(inserts,3);assert.equal(updates,1);assert.equal(outsideNavigations,0)
    if(locale==='nl'&&!mobile){
     allowed=false
     const before=protectedReads

@@ -9,6 +9,7 @@ export const extraStaticByRole={
   '/admin/management/logistics','/admin/management/permits','/admin/management/inventory',
   '/admin/management/ticketing','/admin/management/documents',
   '/admin/management/counterparties','/admin/management/sponsors',
+  '/admin/management/artists','/admin/management/artists/new','/admin/management/contracts',
   '/admin/release','/audit','/exports','/guestlist','/operations','/personnel',
   '/portals','/portals/roles','/sales','/portals/administration/promotion-discipline',
   '/portals/administration/modules/briefings','/portals/administration/modules/guestlist',

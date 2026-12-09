@@ -1,5 +1,5 @@
 import {counterpartyWorkspacePath,wantsAdminCounterparties} from "../../../lib/administration/counterparty-workspace.ts"
-import {eventArtistContactFormScope,eventArtistFormEvent,eventArtistId,eventArtistWorkspacePath} from "../../../lib/events/event-artist-workspace.ts"
+import {adminArtistRegisterPath,eventArtistContactFormScope,eventArtistFormEvent,eventArtistId,eventArtistWorkspacePath,wantsAdminArtistRegister} from "../../../lib/events/event-artist-workspace.ts"
 // Final native administrative inline actions — customer/supplier directory,
 // artist bookings, Peppol identity, billing approval, inventory and work queue.
 import {bookingDraftDetails,bookingFollowUpUpdate,bookingPerformanceTime} from "../../../lib/administration/booking-performance-time.ts"
@@ -133,6 +133,11 @@ export async function finalAdminDetailsResponse(
    case "createBooking":{
     const adminEvent=eventArtistFormEvent(fd),event=eventArtistId(fd.get("event_id"))
     if(!event||adminEvent&&adminEvent!==event)throw Error("Event not found")
+    const adminTool=wantsAdminArtistRegister(fd)
+    if(adminTool){
+     if((actor.effective_role??actor.role)!=="admin"||actor.account_blocked)throw Error("Admin workspace required")
+     await administrative(client,actor,true)
+    }
     if(adminEvent)await administrative(client,actor,true)
     const artist=str(fd,"artist_name")
     const agency=str(fd,"agency_contact_id"),rider=str(fd,"rider_notes")
@@ -156,6 +161,7 @@ export async function finalAdminDetailsResponse(
     }).select("id").single()
     if(error||!data)throw Error("Booking failed")
     if(adminEvent)return redirect(eventArtistWorkspacePath(adminEvent,{view:"agreement",bookingId:uuid(data.id)}))
+    if(adminTool)return redirect(fd.get("contract_context")==="1"?eventArtistWorkspacePath(event,{view:"agreement",bookingId:uuid(data.id)}):adminArtistRegisterPath)
     return redirect(fd.get("contract_context")==="1"?artists+"/"+uuid(data.id)+"/agreement":artists)
    }
    case "updateBooking":{

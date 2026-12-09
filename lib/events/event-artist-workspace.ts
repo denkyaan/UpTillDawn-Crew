@@ -4,6 +4,12 @@ export function eventArtistId(value:unknown){
  return typeof value==="string"&&uuidPattern.test(value)?value.toLowerCase():null
 }
 export const eventArtistContextField="admin_artist_event"
+export const adminArtistRegisterField="admin_artist_register"
+export const adminArtistRegisterPath="/admin/management/artists"
+export const adminContractRegisterPath="/admin/management/contracts"
+export function wantsAdminArtistRegister(form:FormData){
+ return form.get(adminArtistRegisterField)==="admin"
+}
 type ArtistView={view:"list"|"new"}|{view:"booking"|"agreement"|"notes"|"contacts";bookingId:string}|{view:"signing";bookingId:string;versionId:string}
 
 export function eventArtistWorkspacePath(eventId:string,selection:ArtistView){
