@@ -1,3 +1,4 @@
+import {providerWorkspaceParameter} from "@/lib/administration/provider-return-workspace"
 import {loadExternalServicesView} from "@/lib/administration/external-services-view-data"
 import type {SupportedUiLocale} from "@/lib/locale-preferences"
 import {integrationProviders,type IntegrationProvider} from "@/lib/administration/integration-credentials"
@@ -16,7 +17,7 @@ const oauthProvider=(id:IntegrationId):id is "sumup"|"peppol"=>id==="sumup"||id=
 /** A contextual connection panel mounted only on its owning workflow page.
  * All roles use the same encrypted store; no global duplicate setup directory.
  */
-export async function ExternalServicesReadiness({locale,services}:{locale:SupportedUiLocale;services:readonly IntegrationReadiness[]}){
+export async function ExternalServicesReadiness({locale,services,adminTool=false}:{locale:SupportedUiLocale;services:readonly IntegrationReadiness[];adminTool?:boolean}){
  if(!services.length)return null
  const {access,lookup,events,oauthStorageReady,weeztixReady,oauthReady}=await loadExternalServicesView(services)
  const configured=new Set<string>(lookup.rows.map(row=>row.provider))
@@ -36,11 +37,12 @@ export async function ExternalServicesReadiness({locale,services}:{locale:Suppor
     {service.docsUrl&&<a href={service.docsUrl} rel="noopener noreferrer" target="_blank" className="inline-flex text-xs font-medium text-violet-400 underline">{t.link}</a>}
     {access.ok&&oauthProvider(service.id)&&
      (oauthReady[service.id]&&oauthStorageReady&&lookup.available?
-      <a href={"/api/administration/integrations/oauth/"+service.id+"/start"} className="inline-flex min-h-11 items-center justify-center rounded-lg bg-violet-700 px-4 py-2 text-sm font-semibold text-white">{labels.connect}</a>:
+      <a href={"/api/administration/integrations/oauth/"+service.id+"/start"+(adminTool?"?"+providerWorkspaceParameter+"=admin":"")} className="inline-flex min-h-11 items-center justify-center rounded-lg bg-violet-700 px-4 py-2 text-sm font-semibold text-white">{labels.connect}</a>:
       <p role="status" className="text-xs text-muted-foreground">{labels.appPending}</p>)}
     {access.ok&&service.id==="weeztix"&&
      (weeztixReady&&oauthStorageReady&&lookup.available&&!events?.error&&(events?.data?.length??0)>0?
       <form action="/api/administration/integrations/weeztix/start" method="GET" className="flex flex-wrap items-end gap-2">
+       {adminTool&&<input type="hidden" name={providerWorkspaceParameter} value="admin"/>}
        <label className="flex min-w-44 flex-1 flex-col gap-1 text-xs">{labels.choose}
         <select name="eventId" required className="min-h-11 rounded-lg border bg-background px-3 text-sm">
          <option value="">{labels.choose}</option>

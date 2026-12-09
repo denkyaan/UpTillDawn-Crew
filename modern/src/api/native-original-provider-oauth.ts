@@ -1,3 +1,4 @@
+import {providerReturnPath,providerWorkspacePayload,readProviderWorkspacePayload,wantsAdminProviderWorkspace} from "../../../lib/administration/provider-return-workspace.ts"
 // Source-compatible original Administration OAuth GET routes for SumUp, Billit
 // (Peppol) and Weeztix. Never rely on browser provider claims or on a legacy
 // Next.js service binding. The Worker guards every route before calling this
@@ -82,10 +83,16 @@ function redirect(target:string,scope:string,name:string,value:string,clear=fals
   "; HttpOnly; Secure; SameSite=Lax; Max-Age="+(clear?"0":"600"))
  return new Response(null,{status:303,headers})
 }
-function finish(request:Request,kind:"weeztix"|OAuthProvider,outcome:string){
- const path=kind==="weeztix"?"/portals/administration/modules/ticketing":
-  kind==="sumup"?"/portals/administration/modules/banking":
-   "/portals/administration/modules/invoices"
+async function activeAdmin(db:Db,userId:string){
+ try{
+  const {data,error}=await db.rpc("upt_current_session_context")
+  const actor=Array.isArray(data)?data[0]:null
+  return !error&&actor?.id===userId&&actor.approved===true&&actor.account_blocked===false&&
+   (actor.role==="admin"||actor.is_owner===true)&&(actor.effective_role??actor.role)==="admin"
+ }catch{return false}
+}
+function finish(request:Request,kind:"weeztix"|OAuthProvider,outcome:string,adminTool=false){
+ const path=providerReturnPath(kind,adminTool)
  const dest=new URL(path,request.url)
  dest.searchParams.set((kind==="weeztix"?"weeztix":kind)+"_oauth",outcome)
  const scope=kind==="weeztix"?"/api/administration/integrations/weeztix":
@@ -147,7 +154,7 @@ async function exchange(env:Env,kind:OAuthProvider,code:string,uri:string){
   client_id:kind==="sumup"?env.UPT_SUMUP_OAUTH_CLIENT_ID!:env.UPT_BILLIT_OAUTH_CLIENT_ID!,
   client_secret:kind==="sumup"?env.UPT_SUMUP_OAUTH_CLIENT_SECRET!:env.UPT_BILLIT_OAUTH_CLIENT_SECRET!}
  try{
-  const result=await fetch(endpoint,{method:"POST",cache:"no-store",redirect:"error",
+  const result=await fetch(endpoint,{method:"POST",cache:"no-store",redirect:"manual",
    signal:AbortSignal.timeout(8000),headers:{"Accept":"application/json",
     "Content-Type":kind==="sumup"?"application/x-www-form-urlencoded":"application/json"},
    body:kind==="sumup"?new URLSearchParams(body).toString():JSON.stringify(body)})
@@ -172,20 +179,20 @@ export async function nativeOriginalProviderOAuth(
   const s=state()
   return redirect(providerConsent(env,provider,uri,s),
    "/api/administration/integrations/oauth/"+provider,
-   "upt_provider_oauth_"+provider+"_state",s+":"+userId)
+   "upt_provider_oauth_"+provider+"_state",providerWorkspacePayload([s,userId],wantsAdminProviderWorkspace(new URL(request.url).searchParams)&&await activeAdmin(db,userId)))
  }
  const saved=cookie(request,"upt_provider_oauth_"+provider+"_state")
- const split=saved.indexOf(":")
+ const {parts:[expected="",account=""],adminTool:originatedInAdmin}=readProviderWorkspacePayload(saved,2)
  const stateParam=new URL(request.url).searchParams.get("state")||""
- if(split!==64||saved.slice(split+1)!==userId||!same(saved.slice(0,split),stateParam))
-  return finish(request,provider,"expired")
+ if(account!==userId||!same(expected,stateParam))return finish(request,provider,"expired")
+ const adminTool=originatedInAdmin&&await activeAdmin(db,userId)
  const query=new URL(request.url).searchParams
- if(query.has("error"))return finish(request,provider,"denied")
- if(!providerReady(env,provider))return finish(request,provider,"failed")
+ if(query.has("error"))return finish(request,provider,"denied",adminTool)
+ if(!providerReady(env,provider))return finish(request,provider,"failed",adminTool)
  const tokens=await exchange(env,provider,query.get("code")||"",uri)
- if(!tokens)return finish(request,provider,"failed")
+ if(!tokens)return finish(request,provider,"failed",adminTool)
  return finish(request,provider,await save(db,env,provider,
-  tokenConfiguration(provider,tokens,env))?"authorized":"failed")
+  tokenConfiguration(provider,tokens,env))?"authorized":"failed",adminTool)
 }
 
 export async function nativeOriginalWeeztixOAuth(
@@ -218,33 +225,31 @@ export async function nativeOriginalWeeztixOAuth(
   target.searchParams.set("response_type","code")
   target.searchParams.set("state",s)
   return redirect(target.toString(),"/api/administration/integrations/weeztix",
-   "upt_weeztix_oauth_state",s+":"+userId+":"+eventId)
+   "upt_weeztix_oauth_state",providerWorkspacePayload([s,userId,eventId],wantsAdminProviderWorkspace(new URL(request.url).searchParams)&&await activeAdmin(db,userId)))
  }
  const saved=cookie(request,"upt_weeztix_oauth_state")
- const first=saved.indexOf(":"),second=saved.indexOf(":",first+1)
- const user=first>=0&&second>first?saved.slice(first+1,second):""
- const eventId=second>0?saved.slice(second+1):""
+ const {parts:[expected="",user="",eventId=""],adminTool:originatedInAdmin}=readProviderWorkspacePayload(saved,3)
  const query=new URL(request.url).searchParams
- if(first!==64||user!==userId||!uuid.test(eventId)||
-  !same(saved.slice(0,first),query.get("state")||""))
+ if(user!==userId||!uuid.test(eventId)||!same(expected,query.get("state")||""))
   return finish(request,"weeztix","expired")
- if(query.has("error"))return finish(request,"weeztix","denied")
+ const adminTool=originatedInAdmin&&await activeAdmin(db,userId)
+ if(query.has("error"))return finish(request,"weeztix","denied",adminTool)
  const code=query.get("code")||""
  if(code.length<6||code.length>2048||/[\u0000-\u001f\u007f]/.test(code))
-  return finish(request,"weeztix","failed")
+  return finish(request,"weeztix","failed",adminTool)
  let config:Awaited<ReturnType<typeof vaultRead>>
- try{config=await vaultRead(db,env)}catch{return finish(request,"weeztix","failed")}
+ try{config=await vaultRead(db,env)}catch{return finish(request,"weeztix","failed",adminTool)}
  const clientId=env.UPT_WEEZTIX_OAUTH_CLIENT_ID||config?.WEEZTIX_CLIENT_ID
  const clientSecret=env.UPT_WEEZTIX_OAUTH_CLIENT_SECRET||config?.WEEZTIX_CLIENT_SECRET
- if(!clientId||!clientSecret)return finish(request,"weeztix","failed")
+ if(!clientId||!clientSecret)return finish(request,"weeztix","failed",adminTool)
  const {data:event,error}=await db.from("events").select("id").eq("id",eventId).maybeSingle()
- if(error||!event)return finish(request,"weeztix","failed")
+ if(error||!event)return finish(request,"weeztix","failed",adminTool)
  const tokens=await requestWeeztixOAuthTokens({
   grant_type:"authorization_code",client_id:clientId,client_secret:clientSecret,
   redirect_uri:uri,code
  })
- if(!tokens)return finish(request,"weeztix","failed")
+ if(!tokens)return finish(request,"weeztix","failed",adminTool)
  const next={WEEZTIX_CLIENT_ID:clientId,WEEZTIX_CLIENT_SECRET:clientSecret,
   WEEZTIX_ACTIVE_EVENT_ID:eventId,WEEZTIX_SCANNING_ENABLED:"true",...tokens}
- return finish(request,"weeztix",await save(db,env,"weeztix",next)?"connected":"failed")
+ return finish(request,"weeztix",await save(db,env,"weeztix",next)?"connected":"failed",adminTool)
 }

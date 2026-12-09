@@ -280,7 +280,7 @@ export default async function AdministrationModulePage({params,searchParams,admi
  if(!intro)notFound()
  return <main className="mx-auto w-full max-w-6xl space-y-6 p-4 sm:p-6">
   {adminTool?moduleHeading(adminModule.title[locale],intro[locale],locale,true):moduleHeading(adminModule.title[locale],intro[locale],locale)}
-  {["contracts","invoices","banking","ticketing","documents"].includes(slug)&&<ExternalServicesReadiness locale={locale} services={integrationServicesForWorkspace(slug,externalServicesReadiness(process.env))}/>} 
+  {["contracts","invoices","banking","ticketing","documents"].includes(slug)&&<ExternalServicesReadiness locale={locale} services={integrationServicesForWorkspace(slug,externalServicesReadiness(process.env))} adminTool={adminTool}/>}
   {slug==="banking"&&pontoSetupAccess?.ok&&<PontoBankImport initialLocale={locale}/>}
   {slug==="invoices"&&<section className="rounded-2xl border bg-card p-5">
    <h2 className="text-lg font-semibold">{({nl:"Facturenregister",fr:"Registre des factures",en:"Invoice register",de:"Rechnungsregister"} as const)[locale]}</h2>

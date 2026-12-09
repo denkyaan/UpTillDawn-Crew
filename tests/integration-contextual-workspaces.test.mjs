@@ -72,7 +72,7 @@ test("Weeztix event choice and OAuth callback return to Ticketing without unsafe
  assert.match(manager,/events\.map\(item=><option/)
  assert.match(manager,/WEEZTIX_ACTIVE_EVENT_ID/)
  assert.match(manager,/state\?\.weeztixOauthCallbackUrl/)
- assert.match(callback,/const SETTINGS="\/portals\/administration\/modules\/ticketing"/)
+ assert.match(callback,/providerReturnPath\("weeztix",adminTool\)/)
  assert.match(callback,/sameState\(/)
  assert.match(api,/weeztixCallbackUrl\(request\)/)
  assert.match(oauth,/UPT_WEEZTIX_OAUTH_ORIGIN/)

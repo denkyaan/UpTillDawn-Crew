@@ -1,19 +1,20 @@
+import {providerReturnPath,readProviderWorkspacePayload} from "@/lib/administration/provider-return-workspace"
+import {canUseAdminFinance} from "@/lib/administration/finance-workspace"
 import {NextRequest,NextResponse} from "next/server"
 import {integrationManagementAccess} from "@/lib/administration/integration-management-access"
 import {getManagedIntegrationConfig,saveIntegrationCredentials} from "@/lib/administration/integration-store"
 import {requestWeeztixOAuthTokens,WEEZTIX_OAUTH_STATE_COOKIE,weeztixCallbackUrl} from "@/lib/administration/weeztix-oauth"
 
 export const dynamic="force-dynamic"
-const SETTINGS="/portals/administration/modules/ticketing"
 function sameState(expected:string,received:string):boolean{
  if(expected.length!==64||received.length!==64)return false
  let diff=0
  for(let i=0;i<64;i++)diff|=expected.charCodeAt(i)^received.charCodeAt(i)
  return diff===0
 }
-function outcome(request:NextRequest,status:"connected"|"denied"|"expired"|"failed"){
+function outcome(request:NextRequest,status:"connected"|"denied"|"expired"|"failed",adminTool=false){
  // Only fixed internal target and small allowlisted statuses.
- const url=new URL(SETTINGS,request.url)
+ const url=new URL(providerReturnPath("weeztix",adminTool),request.url)
  url.searchParams.set("weeztix_oauth",status)
  const response=NextResponse.redirect(url,{status:303,headers:{"Cache-Control":"no-store","Referrer-Policy":"no-referrer"}})
  response.cookies.set(WEEZTIX_OAUTH_STATE_COOKIE,"",{httpOnly:true,secure:url.protocol==="https:",sameSite:"lax",maxAge:0,path:"/api/administration/integrations/weeztix"})
@@ -26,27 +27,25 @@ export async function GET(request:NextRequest){
  try{redirectUri=weeztixCallbackUrl(request)}
  catch{return outcome(request,"failed")}
  const expected=request.cookies.get(WEEZTIX_OAUTH_STATE_COOKIE)?.value||""
- const first=expected.indexOf(":"),second=expected.indexOf(":",first+1)
- const account=first>=0&&second>first?expected.slice(first+1,second):""
- const eventId=second>0?expected.slice(second+1):""
- if(first!==64||account!==access.user.id||
-    !/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}-[0-9a-f]{12}$/i.test(eventId))
+ const {parts:[savedState="",account="",eventId=""],adminTool:originatedInAdmin}=readProviderWorkspacePayload(expected,3)
+ if(account!==access.user.id||!/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(eventId))
   return outcome(request,"expired")
  const state=request.nextUrl.searchParams.get("state")||""
  const code=request.nextUrl.searchParams.get("code")||""
- if(!sameState(expected.slice(0,first),state))return outcome(request,"expired")
- if(request.nextUrl.searchParams.has("error"))return outcome(request,"denied")
- if(code.length<6||code.length>2048||/[\u0000-\u001f\u007f]/.test(code))return outcome(request,"failed")
+ if(!sameState(savedState,state))return outcome(request,"expired")
+ const adminTool=originatedInAdmin&&canUseAdminFinance(access.user)
+ if(request.nextUrl.searchParams.has("error"))return outcome(request,"denied",adminTool)
+ if(code.length<6||code.length>2048||/[\u0000-\u001f\u007f]/.test(code))return outcome(request,"failed",adminTool)
  // The provider application credentials are maintained once by the platform
  // (legacy managed config is supported to avoid breaking existing accounts).
  let config
  try{config=await getManagedIntegrationConfig(access.db,"weeztix")}
- catch{return outcome(request,"failed")}
+ catch{return outcome(request,"failed",adminTool)}
  const clientId=process.env.UPT_WEEZTIX_OAUTH_CLIENT_ID||config?.WEEZTIX_CLIENT_ID
  const clientSecret=process.env.UPT_WEEZTIX_OAUTH_CLIENT_SECRET||config?.WEEZTIX_CLIENT_SECRET
- if(!clientId||!clientSecret)return outcome(request,"failed")
+ if(!clientId||!clientSecret)return outcome(request,"failed",adminTool)
  const {data:event,error:eventError}=await access.db.from("events").select("id").eq("id",eventId).maybeSingle()
- if(eventError||!event)return outcome(request,"failed")
+ if(eventError||!event)return outcome(request,"failed",adminTool)
  const tokens=await requestWeeztixOAuthTokens({
   grant_type:"authorization_code",
   client_id:clientId,
@@ -54,12 +53,12 @@ export async function GET(request:NextRequest){
   redirect_uri:redirectUri,
   code
  })
- if(!tokens)return outcome(request,"failed")
+ if(!tokens)return outcome(request,"failed",adminTool)
  try{
   await saveIntegrationCredentials(access.db,"weeztix",{
    WEEZTIX_CLIENT_ID:clientId,WEEZTIX_CLIENT_SECRET:clientSecret,
    WEEZTIX_ACTIVE_EVENT_ID:eventId,WEEZTIX_SCANNING_ENABLED:"true",...tokens
   })
- }catch{return outcome(request,"failed")}
- return outcome(request,"connected")
+ }catch{return outcome(request,"failed",adminTool)}
+ return outcome(request,"connected",adminTool)
 }

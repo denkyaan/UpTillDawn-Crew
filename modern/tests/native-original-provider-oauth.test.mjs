@@ -21,11 +21,12 @@ const env={
  UPT_BILLIT_OAUTH_CLIENT_SECRET:"billit-secret-123456789"
 }
 const req=(path,cookie)=>new Request(origin+path,{headers:cookie?{Cookie:cookie}:{}})
-function fixture({permission=true,vault=null}={}){
+function fixture({permission=true,vault=null,session=null}={}){
  const calls=[]
  const db={
   rpc:async(name,args)=>{
    calls.push({name,args})
+   if(name==="upt_current_session_context")return {data:session?[session]:[],error:null}
    if(name==="upt_can_manage_integrations")return {data:permission,error:null}
    if(name==="upt_integration_credentials"&&args.p_action==="read")
     return {data:vault||{configured:false},error:null}
@@ -149,4 +150,59 @@ test("QA gates block all original provider OAuth starts and callbacks before leg
   assert.deepEqual(await result.json(),{error:"migration_writes_disabled"})
  }
  assert.equal(legacyCalls,0)
+})
+
+for(const provider of ["weeztix","sumup","peppol"])test("OAuth cancellation preserves the verified originating workspace: "+provider, async()=>{
+ const isTicket=provider==="weeztix"
+ const base="/api/administration/integrations/"+(isTicket?"weeztix":"oauth/"+provider)
+ const envForTest={...env,UPT_WEEZTIX_OAUTH_CLIENT_ID:"weeztix-app",UPT_WEEZTIX_OAUTH_CLIENT_SECRET:"weeztix-secret-long"}
+ const execute=(f,request,phase)=>isTicket?nativeOriginalWeeztixOAuth(f.db,user,request,envForTest,phase):
+  nativeOriginalProviderOAuth(f.db,user,request,envForTest,provider,phase)
+ const session={id:user,role:"admin",effective_role:"admin",approved:true,account_blocked:false,is_owner:false}
+ const destinations={weeztix:"ticketing",sumup:"banking",peppol:"invoices"}
+ for(const mode of ["admin","office","staff-marker","foreign-suffix","callback-only"]){
+  const f=fixture({session:mode==="staff-marker"?{...session,role:"staff",effective_role:"staff"}:session})
+  const query=new URLSearchParams(isTicket?{eventId:event}:{})
+  if(["admin","staff-marker","foreign-suffix"].includes(mode))query.set("workspace","admin")
+  const start=await execute(f,req(base+"/start?"+query),"start")
+  assert.equal(start.status,303)
+  const consent=new URL(start.headers.get("location"))
+  assert.equal(consent.searchParams.has("workspace"),false)
+  const state=consent.searchParams.get("state")
+  let cookie=start.headers.get("set-cookie").split(";")[0]
+  assert.equal(cookie.endsWith(":admin"),["admin","foreign-suffix"].includes(mode))
+  if(mode==="foreign-suffix")cookie=cookie.replace(user,event)
+  const returned=await execute(f,req(base+"/callback?state="+state+"&error=access_denied&workspace=admin&returnTo=https://example.invalid",cookie),"callback")
+  const target=new URL(returned.headers.get("location"))
+  assert.equal(target.origin,origin)
+  assert.equal(target.pathname,(mode==="admin"?"/admin/management/":"/portals/administration/modules/")+destinations[provider])
+  assert.equal(target.searchParams.get(provider+"_oauth"),mode==="foreign-suffix"?"expired":"denied")
+  assert.match(returned.headers.get("set-cookie"),/Max-Age=0/)
+  assert.ok(!f.calls.some(row=>row.args?.p_action==="save"))
+ }
+})
+
+test("Worker-compatible token exchange rejects redirects instead of forwarding authorization codes",async t=>{
+ let requests=0
+ t.mock.method(globalThis,"fetch",async(url,options)=>{
+  requests++
+  assert.match(new URL(url).pathname,/token/i)
+  assert.equal(options.redirect,"manual")
+  return new Response(null,{status:307,headers:{Location:"https://example.invalid"}})
+ })
+ const s="a".repeat(64)
+ const admin={id:user,role:"admin",effective_role:"admin",approved:true,account_blocked:false,is_owner:false}
+ for(const provider of ["weeztix","sumup","peppol"]){
+  const f=fixture({session:admin})
+  const isTicket=provider==="weeztix",base="/api/administration/integrations/"+(isTicket?"weeztix":"oauth/"+provider)
+  const cookie=(isTicket?"upt_weeztix_oauth_state":"upt_provider_oauth_"+provider+"_state")+"="+s+":"+user+(isTicket?":"+event:"")+":admin"
+  const callback=req(base+"/callback?state="+s+"&code=only-test-code",cookie)
+  const envForTest={...env,UPT_WEEZTIX_OAUTH_CLIENT_ID:"weeztix-app",UPT_WEEZTIX_OAUTH_CLIENT_SECRET:"weeztix-secret-long"}
+  const r=await (isTicket?nativeOriginalWeeztixOAuth(f.db,user,callback,envForTest,"callback"):
+   nativeOriginalProviderOAuth(f.db,user,callback,envForTest,provider,"callback"))
+  assert.equal(r.status,303)
+  assert.equal(new URL(r.headers.get("location")).searchParams.get(provider+"_oauth"),"failed")
+  assert.ok(!f.calls.some(row=>row.args?.p_action==="save"))
+ }
+ assert.equal(requests,3)
 })

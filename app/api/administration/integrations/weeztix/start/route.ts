@@ -1,3 +1,5 @@
+import {providerWorkspacePayload,wantsAdminProviderWorkspace} from "@/lib/administration/provider-return-workspace"
+import {canUseAdminFinance} from "@/lib/administration/finance-workspace"
 import {NextResponse} from "next/server"
 import {integrationManagementAccess} from "@/lib/administration/integration-management-access"
 import {getManagedIntegrationConfig} from "@/lib/administration/integration-store"
@@ -33,7 +35,7 @@ export async function GET(request:Request){
  target.searchParams.set("response_type","code")
  target.searchParams.set("state",state)
  const response=NextResponse.redirect(target.toString(),{status:303,headers:{"Cache-Control":"no-store","Referrer-Policy":"no-referrer"}})
- response.cookies.set(WEEZTIX_OAUTH_STATE_COOKIE,state+":"+access.user.id+":"+eventId,{
+ response.cookies.set(WEEZTIX_OAUTH_STATE_COOKIE,providerWorkspacePayload([state,access.user.id,eventId],wantsAdminProviderWorkspace(new URL(request.url).searchParams)&&canUseAdminFinance(access.user)),{
   httpOnly:true,secure:callback.startsWith("https:"),sameSite:"lax",maxAge:600,
   path:"/api/administration/integrations/weeztix"
  })
