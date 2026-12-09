@@ -32,7 +32,7 @@ function post(id,fields={},opts={}){
    "X-UpTillDawn-Action-Hint":id},body
  })
 }
-function fixture({role="admin",admin=true,assignments=[],accountBlocked=false}={}){
+function fixture({role="admin",admin=true,assignments=[],accountBlocked=false,roster=null}={}){
  const calls=[]
  const user={id:actorId,role,effective_role:role,approved:true,
   account_blocked:accountBlocked,is_owner:false}
@@ -44,7 +44,7 @@ function fixture({role="admin",admin=true,assignments=[],accountBlocked=false}={
    insert:value=>{calls.push(["insert",table,value]);return q},
    delete:()=>{calls.push(["delete",table]);return q},
    single:async()=>({data:{id:subject,event_id:event,workplace_id:null,status:"draft"},error:null}),
-   maybeSingle:async()=>({data:{id:subject,event_id:event,workplace_id:null,status:"draft"},error:null}),
+   maybeSingle:async()=>({data:table==="admin_roster_proposals"&&roster?roster:{id:subject,event_id:event,workplace_id:null,status:"draft"},error:null}),
    then:(resolve,reject)=>Promise.resolve({data:[{id:subject}],error:null}).then(resolve,reject)
   }
   return q
@@ -154,5 +154,25 @@ test("native invoice draft saves exact line precision and rejects excess precisi
   const denied=await finalFinanceResponse(post(id,{...values,unit_price:"0.01234"}),bad.db,id)
   assert.equal((await denied.json()).redirect,"/portals/administration/finance?error=1")
   assert.equal(bad.calls.some(x=>x[0]===verb),false)
+ }
+})
+
+test('signed native roster actions refresh their current source view rather than switching portals',async()=>{
+ for(const [name,fields,rpc] of [
+  ['createProposal',{event,title:'Fixture roster',start:'2035-01-10T12:00',end:'2035-01-10T13:00'},'upt_admin_roster_create'],
+  ['shiftAction',{id:subject,shift:event,action:'target'},'upt_admin_roster_target'],
+  ['shiftAction',{id:subject,action:'apply'},'upt_admin_roster_apply'],
+  ['planNewShift',{id:subject,workplace:event,staff:actorId,role:'Crew'},'upt_admin_roster_plan_new'],
+  ['changeStatus',{id:subject,action:'submit'},'upt_admin_roster_submit'],
+  ['changeStatus',{id:subject,action:'approve'},'upt_admin_roster_review'],
+ ]){
+  const id='app/(app)/portals/administration/rosters/page.tsx#'+name
+  const f=fixture({roster:{status:'submitted',created_by:subject}})
+  const result=await finalOperationsActionResponse(post(id,fields),f.db,id)
+  assert.equal(result.status,200,name+' '+rpc)
+  const response=await result.json()
+  assert.equal(response.refresh,true)
+  assert.equal(response.redirect,undefined)
+  assert.equal(f.calls.filter(x=>x[0]==='rpc'&&x[1]===rpc).length,1)
  }
 })

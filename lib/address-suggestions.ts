@@ -1,5 +1,12 @@
 import type {SupportedUiLocale} from './locale-preferences'
 
+export const addressLookupProviderNotice={
+ nl:'(zoektekst naar NGI/IGN of Geoapify)',
+ fr:'(recherche envoyée à l’IGN/NGI ou à Geoapify)',
+ en:'(search text sent to NGI/IGN or Geoapify)',
+ de:'(Suchtext an NGI/IGN oder Geoapify)',
+} as const
+
 export type AddressSuggestion={
  id:string;name:string;formatted:string;addressLine1:string;addressLine2:string
  latitude:number;longitude:number;resultType:string

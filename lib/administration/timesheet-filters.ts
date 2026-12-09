@@ -1,3 +1,5 @@
+import type {WorkflowWorkspace} from "./admin-workflow-scope.ts"
+
 /** Parse and normalize untrusted URL filters for the Administration timesheet workspace. */
 export const ADMINISTRATION_TIMESHEET_PAGE_SIZE=25
 export const ADMINISTRATION_TIMESHEET_STATUSES=['open','submitted','approved','rejected','locked'] as const
@@ -31,12 +33,18 @@ export function parseAdministrationTimesheetFilters(params:{
  }
 }
 
+export function administrationTimesheetPath(workspace:WorkflowWorkspace="administration"){
+ return workspace==="admin"?"/admin/management/timesheets":"/portals/administration/timesheets"
+}
+
 /** Canonical same-portal navigation for filters, pagination and review back-links. */
 export function administrationTimesheetHref(
  status:AdministrationTimesheetStatus|null,
  page:number,
  event:string|null,
  user:string|null,
+ workspace:WorkflowWorkspace="administration",
+ mode?:"review"|"corrections",
 ):string{
  const query=new URLSearchParams()
  const eventId=uuidOrNull(event)
@@ -45,6 +53,7 @@ export function administrationTimesheetHref(
  if(userId)query.set('user',userId)
  if(status&&ADMINISTRATION_TIMESHEET_STATUSES.includes(status))query.set('status',status)
  if(Number.isSafeInteger(page)&&page>1&&page<=10000)query.set('page',String(page))
+ if(mode==="review"||mode==="corrections")query.set("mode",mode)
  const suffix=query.toString()
- return '/portals/administration/timesheets'+(suffix?'?'+suffix:'')
+ return administrationTimesheetPath(workspace)+(suffix?'?'+suffix:'')
 }

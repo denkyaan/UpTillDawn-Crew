@@ -35,6 +35,14 @@ const server=createServer((req,res)=>{
   if(q?.startsWith("In-flight cancelled search"))return
   if(q?.startsWith("Stuck search")&&writes.filter(([text])=>text===q).length===1)return
   if(q==="Unavailable"){res.statusCode=503;return res.end(JSON.stringify({code:"lookup_unconfigured"}))}
+  if(q?.startsWith("NGI ")){
+   const exact=q.startsWith("NGI full")
+   return res.end(JSON.stringify({source:"ngi-be",results:[{id:exact?"ngi:addressId:1":"ngi:streetId:2",
+    name:exact?"Fixture street 3":"Fixture street",formatted:exact?"Fixture street 3, 1000 Fixture City":"Fixture street, 1000 Fixture City",
+    addressLine1:exact?"Fixture street 3":"Fixture street",streetAddress:exact?"Fixture street 3":"",
+    postalCode:"1000",city:"Fixture City",countryCode:"BE",latitude:50.8,longitude:4.3,
+    resultType:exact?"ngi-address":"ngi-street"}]}))
+  }
   return res.end(JSON.stringify({results:[{id:"fixture",name:"Provider Venue",addressLine1:"Fixture street",formatted:"Fixture street 3, 1000",latitude:50.8,longitude:4.3,streetAddress:"Fixture street 3",city:"Fixture City",countryCode:"BE"}]}))
  }
  res.setHeader("content-type","text/html");res.end('<!doctype html><html lang="'+(["nl","fr","en","de"].includes(url.searchParams.get("lang"))?url.searchParams.get("lang"):"de")+'"><meta name="viewport" content="width=device-width, initial-scale=1"><main></main><script src="/fixture.js"></script>')
@@ -139,6 +147,22 @@ try{
    assert.equal(await value(billing,"postal_code"),"9000")
    assert.equal(await value(billing,"city"),"Fixture City")
    assert.deepEqual(writes.slice(-4),["Event search ","Venue search ","Profile search ","Billing search "].map(q=>[q+lang,lang]))
+   await place.fill("NGI partial "+lang)
+   await eventOption.waitFor({timeout:2000})
+   if(mobile)await eventOption.tap();else await eventOption.click()
+   assert.equal(await value(event,"address"),"Fixture street, 1000 Fixture City")
+   assert.equal(await value(event,"latitude"),"","a street centroid is not the event pin")
+   assert.equal(await value(event,"longitude"),"")
+   await address.fill("NGI full "+lang)
+   await eventOption.waitFor({timeout:2000})
+   if(mobile)await eventOption.tap();else await eventOption.click()
+   assert.equal(await value(event,"latitude"),"50.8")
+   assert.equal(await value(event,"longitude"),"4.3")
+   await billingAddress.fill("NGI full "+lang)
+   const exactBilling=billing.getByRole("option")
+   await exactBilling.waitFor({timeout:2000})
+   if(mobile)await exactBilling.tap();else await exactBilling.click()
+   assert.equal(await value(billing,"postal_code"),"1000")
    const retryLabel={nl:"Zoeken opnieuw proberen",fr:"Relancer la recherche",en:"Retry lookup",de:"Suche erneut versuchen"}[lang]
    for(const [form,input,query] of [[event,address,"Event"],[profile,profileAddress,"Profile"],[billing,billingAddress,"Billing"]]){
     const broken="Broken search "+query+" "+lang+" "+mobile
@@ -152,7 +176,7 @@ try{
     assert.equal(writes.filter(([q,l])=>q===broken&&l===lang).length,2)
     assert.equal(await input.inputValue(),broken)
     if(query==="Event")assert.equal(await value(event,"latitude"),"","bad or retried results are not selected")
-    if(query==="Billing")assert.equal(await value(billing,"postal_code"),"9000")
+    if(query==="Billing")assert.equal(await value(billing,"postal_code"),"1000")
    }
    const driver=page.locator("#driver")
    const template=page.locator("#template")
