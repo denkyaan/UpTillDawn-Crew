@@ -53,6 +53,12 @@ const databaseAccessCopy={
  fr:{intro:'Les contrôles intégrés utilisent la connexion du serveur. Les jetons personnels des actions avancées sont utilisés uniquement sur le serveur.',heading:'Accès SQL avancé',help:'Nécessaire uniquement pour les requêtes SQL personnalisées. Les contrôles ci-dessus ne nécessitent aucun jeton personnel.',linked:'Jeton de gestion enregistré',unlinked:'Aucun jeton de gestion enregistré',unknown:'Statut du jeton de gestion non confirmé',link:'Gérer les jetons Supabase',token:'Jeton Supabase Management API',connect:'Connecter SQL',disconnect:'Supprimer le jeton SQL',saved:'Jeton SQL enregistré.'},
  de:{intro:'Integrierte Prüfungen nutzen die Serververbindung. Persönliche Token für erweiterte Aktionen werden nur auf dem Server verwendet.',heading:'Erweiterter SQL-Zugriff',help:'Nur für eigene SQL-Abfragen erforderlich. Die integrierten Prüfungen oben benötigen kein persönliches Token.',linked:'Verwaltungstoken gespeichert',unlinked:'Kein Verwaltungstoken gespeichert',unknown:'Status des Verwaltungstokens nicht bestätigt',link:'Supabase-Token verwalten',token:'Supabase-Management-API-Token',connect:'SQL verbinden',disconnect:'SQL-Token entfernen',saved:'SQL-Token gespeichert.'},
 } as const
+const databaseStatusCopy={
+ nl:{checking:'SQL-sleutelstatus controleren…',again:'SQL-sleutelstatus opnieuw controleren'},
+ en:{checking:'Checking SQL token status…',again:'Check SQL token status again'},
+ fr:{checking:'Vérification du statut du jeton SQL…',again:'Revérifier le statut du jeton SQL'},
+ de:{checking:'SQL-Tokenstatus wird geprüft…',again:'SQL-Tokenstatus erneut prüfen'},
+} as const
 const incidentLinkCopy={
   nl:{refresh:'Vernieuwen',loading:'Gekoppeld foutrapport controleren…',missing:'Het gekoppelde foutrapport is niet meer open in deze omgeving.',error:'Het gekoppelde foutrapport kon niet worden gecontroleerd. Kies Vernieuwen om het opnieuw te proberen.'},
   en:{refresh:'Refresh',loading:'Checking the linked incident…',missing:'The linked incident is no longer open in this environment.',error:'The linked incident could not be checked. Select Refresh to try again.'},
@@ -157,6 +163,8 @@ export function GodStudio(){
   const manualDraftBase=useRef<string|null>(null)
   const sourceRevision=useRef('')
   const [databaseConnected,setDatabaseConnected]=useState<boolean|null>(null)
+  const [databaseChecking,setDatabaseChecking]=useState(true)
+  const [databaseChecks,setDatabaseChecks]=useState(0)
   const databaseCredentialVersion=useRef(0)
   const [path,setPath]=useState('')
   const [line,setLine]=useState(1)
@@ -266,11 +274,14 @@ export function GodStudio(){
   useEffect(()=>{
     const controller=new AbortController()
     const version=databaseCredentialVersion.current
-    void api<{connected:unknown;environment?:unknown}>('/api/god/sql',undefined,'GET',controller.signal).then(data=>{
-      if(!controller.signal.aborted&&databaseCredentialVersion.current===version&&data.environment===localEnvironment&&typeof data.connected==='boolean')setDatabaseConnected(data.connected)
-    }).catch(()=>{})
+    const isCurrent=()=>!controller.signal.aborted&&databaseCredentialVersion.current===version
+    const signal=AbortSignal.any([controller.signal,AbortSignal.timeout(8_000)])
+    void api<{connected:unknown;environment?:unknown}>('/api/god/sql',undefined,'GET',signal).then(data=>{
+      if(isCurrent())setDatabaseConnected(data?.environment===localEnvironment&&typeof data.connected==='boolean'?data.connected:null)
+    }).catch(()=>{if(isCurrent())setDatabaseConnected(null)})
+      .finally(()=>{if(isCurrent())setDatabaseChecking(false)})
     return()=>controller.abort()
-  },[localEnvironment])
+  },[databaseChecks,localEnvironment])
   const readErrorReports=useCallback((cancel?:AbortSignal)=>{
     const read=++incidentRead.current
     const timeout=AbortSignal.timeout(15_000)
@@ -607,12 +618,13 @@ export function GodStudio(){
       <details className="space-y-3 rounded-xl border p-4">
         <summary className="cursor-pointer font-bold">{dbAccess.heading}</summary>
         <p className="text-sm">{dbAccess.help}</p>
-        <p className="text-sm" role="status">{databaseConnected===null?dbAccess.unknown:databaseConnected?dbAccess.linked:dbAccess.unlinked}</p>
+        <p className="text-sm" role="status" data-god-sql-token-status>{databaseChecking?databaseStatusCopy[locale].checking:databaseConnected===null?dbAccess.unknown:databaseConnected?dbAccess.linked:dbAccess.unlinked}</p>
+        <button type="button" disabled={busy||databaseChecking} onClick={()=>{setDatabaseChecking(true);setDatabaseChecks(count=>count+1)}} className="rounded-xl border px-4 py-2">{databaseStatusCopy[locale].again}</button>
         <a href="https://supabase.com/dashboard/account/tokens" target="_blank" rel="noreferrer" className="block text-sm text-violet-400 underline">{dbAccess.link}</a>
         <label className="block text-sm">{dbAccess.token}<input type="password" autoComplete="off" value={databaseKey} onChange={e=>setDatabaseKey(e.target.value)} className="w-full rounded-xl border bg-background p-3"/></label>
         <div className="flex flex-wrap gap-2">
-          <button type="button" disabled={busy||!databaseKey} onClick={()=>void action(async()=>{await api('/api/god/sql',{action:'connect',credential:databaseKey});databaseCredentialVersion.current++;setDatabaseKey('');setDatabaseConnected(true);setMessage(dbAccess.saved)})} className="rounded-xl bg-violet-600 px-4 py-2 text-white">{dbAccess.connect}</button>
-          <button type="button" disabled={busy||databaseConnected!==true} onClick={()=>void action(async()=>{await api('/api/god/sql',{action:'disconnect'});databaseCredentialVersion.current++;setDatabaseConnected(false)})} className="rounded-xl border px-4 py-2">{dbAccess.disconnect}</button>
+          <button type="button" disabled={busy||databaseChecking||!databaseKey} onClick={()=>void action(async()=>{await api('/api/god/sql',{action:'connect',credential:databaseKey});databaseCredentialVersion.current++;setDatabaseKey('');setDatabaseConnected(true);setMessage(dbAccess.saved)})} className="rounded-xl bg-violet-600 px-4 py-2 text-white">{dbAccess.connect}</button>
+          <button type="button" disabled={busy||databaseChecking||databaseConnected!==true} onClick={()=>void action(async()=>{await api('/api/god/sql',{action:'disconnect'});databaseCredentialVersion.current++;setDatabaseConnected(false)})} className="rounded-xl border px-4 py-2">{dbAccess.disconnect}</button>
         </div>
       </details></section>}
     </>}
