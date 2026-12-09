@@ -16,7 +16,7 @@ const actor={id,email:'head@example.invalid',aud:'authenticated',role:'authentic
 const profile={id,role:'staff',effective_role:'staff',approved:true,account_blocked:false,is_owner:false,full_name:'Fictieve beheerder',email:actor.email,verified_email:actor.email}
 const encode=o=>Buffer.from(JSON.stringify(o)).toString('base64url')
 const session={access_token:encode({alg:'HS256'})+'.'+encode({sub:id,exp:expires_at,role:'authenticated',aal:'aal1'})+'.fixture',token_type:'bearer',refresh_token:'fixture-refresh',expires_at,expires_in:3600,user:actor}
-const root=fileURLToPath(new URL('../dist',import.meta.url))
+const root=process.env.QA_OFFICE_STATIC_ROOT||fileURLToPath(new URL('../dist',import.meta.url))
 const server=createServer(async(req,res)=>{
  const {pathname}=new URL(req.url,origin)
  const file=pathname.startsWith('/assets/')||pathname.includes('.')?pathname:'/index.html'
@@ -140,11 +140,15 @@ for(const [locale,[gapMessage,firstLabel,secondLabel]] of promotionOnly||invento
   await ctx.routeWebSocket('**/*',ws=>ws.close())
   const headers={'access-control-allow-origin':origin,'access-control-allow-headers':'*','access-control-allow-methods':'GET,POST,HEAD,OPTIONS'}
   const oldDraft={id:eventId,name:'Existing synthetic draft',status:'draft',start_at:'2034-10-29T01:30:00Z',end_at:'2034-10-29T02:30:00Z',venue:'Existing hall',created_by:id}
-  let actionPosts=0,geocodes=0
+  let actionPosts=0
+  const geocodes=[]
   await ctx.route('**/*',async r=>{
    const url=new URL(r.request().url()),method=r.request().method(),key=url.pathname.split('/').at(-1)
    if(url.origin===origin&&!url.pathname.startsWith('/api'))return r.continue()
-   if(url.origin===origin&&url.pathname==='/api/geocode/autocomplete')geocodes++
+   if(url.origin===origin&&url.pathname==='/api/geocode/autocomplete'){
+    geocodes.push([url.searchParams.get('q'),url.searchParams.get('lang')])
+    return r.fulfill({status:200,json:{results:[{id:'office-fixture',name:'Synthetic lookup hall',addressLine1:'Synthetic road',formatted:'Synthetic road, 1000',latitude:50.8,longitude:4.3}]}})
+   }
    if(url.origin===origin&&url.pathname==='/api/migration/actions'&&method==='POST')actionPosts++
    if(url.origin!==database)return r.fulfill({status:404,json:{}})
    if(method==='OPTIONS')return r.fulfill({status:204,headers})
@@ -198,9 +202,21 @@ for(const [locale,[gapMessage,firstLabel,secondLabel]] of promotionOnly||invento
   assert.equal(await page.locator('input[name="venue"]').last().inputValue(),oldDraft.venue)
   assert.equal(await page.locator('input[name="start_at"]').last().inputValue(),oldDraft.start_at)
   assert.ok(await page.locator(draft.save).isEnabled())
-  assert.equal(actionPosts+geocodes,0)
+  assert.equal(actionPosts+geocodes.length,0)
+  const venue=page.locator(draft.venue)
+  await page.locator(draft.form).getByRole('checkbox').check()
+  await venue.focus()
+  await venue.evaluate(input=>{input.blur();input.focus()})
+  await venue.fill('Synthetic office venue')
+  const suggestion=page.locator(draft.form).getByRole('option',{name:/Synthetic road, 1000/})
+  await suggestion.waitFor()
+  await (mobile?suggestion.tap():suggestion.click())
+  assert.equal(await venue.inputValue(),'Synthetic lookup hall')
+  assert.equal(await page.locator('input[name="venue"]').last().inputValue(),oldDraft.venue)
+  assert.deepEqual(geocodes,[['Synthetic office venue',locale]])
+  assert.equal(actionPosts,0)
   assert.equal(page.url(),path)
-  console.log('PASS isolated signed draft controls with existing editable draft and both clock transitions',locale,mobile?'mobile':'desktop')
+  console.log('PASS isolated signed draft controls with venue lookup, existing editable draft and both clock transitions',locale,mobile?'mobile':'desktop')
  }finally{await ctx.close()}
 }
 

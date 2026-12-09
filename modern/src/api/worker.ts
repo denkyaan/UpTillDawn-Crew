@@ -1,3 +1,4 @@
+import type {ManagedGodGitHubBindings} from '../../../lib/god-managed-github-read.ts'
 import {canImportBriefing} from '../../../lib/briefing-session.ts'
 import {Hono} from "hono"
 import {originalApiAllowed} from "./main-source.ts"
@@ -67,9 +68,10 @@ import {nativeSalesXlsx,nativeWorkSessionsXlsx} from "./native-original-xlsx-exp
 import {nativeOriginalProviderOAuth,nativeOriginalWeeztixOAuth} from "./native-original-provider-oauth.ts"
 import {nativePortalSwitchResponse,nativeFacebookEventResponse,nativeGeoapifyAutocompleteResponse} from "./native-standalone-routes.ts"
 
+import {nativeStaffRegister,type NativeStaffRegisterEnvironment} from "./native-staff-register.ts"
 import {inactivePreviewDenial,type InactivePreviewEnvironment} from "./native-preview-read-only.ts"
 
-type Bindings={SUPABASE_URL:string;SUPABASE_ANON_KEY:string;UPT_WEEZTIX_OAUTH_ORIGIN?:string;CONTRACT_ISSUER_EMAIL?:string;CLOUDFLARE_OBSERVABILITY_CONFIG?:string;AI?:NativeTranslationAI;UPT_MIGRATION_ALLOW_WRITES?:string;GEOAPIFY_API_KEY?:string;DOCUMENSO_API_KEY?:string;DOCUMENSO_BASE_URL?:string;CLOUDMERSIVE_OCR_API_KEY?:string;UPT_ENABLE_EXTERNAL_BRIEFING_AI?:string;OPENAI_API_KEY?:string;ASSETS?:{fetch:(request:Request)=>Promise<Response>}}&OAuthBindings&ScannerBindings&Omit<MainAuthBindings,"MAIN_AUTH">&Pick<InactivePreviewEnvironment,"UPT_MIGRATION_INACTIVE_PREVIEW_READ_ONLY">
+type Bindings={SUPABASE_URL:string;SUPABASE_ANON_KEY:string;UPT_WEEZTIX_OAUTH_ORIGIN?:string;CONTRACT_ISSUER_EMAIL?:string;CLOUDFLARE_OBSERVABILITY_CONFIG?:string;AI?:NativeTranslationAI;UPT_MIGRATION_ALLOW_WRITES?:string;GEOAPIFY_API_KEY?:string;DOCUMENSO_API_KEY?:string;DOCUMENSO_BASE_URL?:string;CLOUDMERSIVE_OCR_API_KEY?:string;UPT_ENABLE_EXTERNAL_BRIEFING_AI?:string;OPENAI_API_KEY?:string;ASSETS?:{fetch:(request:Request)=>Promise<Response>}}&NativeStaffRegisterEnvironment&ManagedGodGitHubBindings&OAuthBindings&ScannerBindings&Omit<MainAuthBindings,"MAIN_AUTH">&Pick<InactivePreviewEnvironment,"UPT_MIGRATION_INACTIVE_PREVIEW_READ_ONLY">
 const app=new Hono<{Bindings:Bindings}>()
 
 // If a future rename accidentally binds the former Main service to THIS
@@ -904,6 +906,11 @@ app.post("/api/migration/actions",async c=>{
           :await megaMakerResponse(c.req.raw,db,hint as Parameters<typeof megaMakerResponse>[2])
  return attachSourceCookies(result,actor)
 })
+
+// A separate operational surface. Defaults to closed independently of the
+// existing bundle gates and calls no demo, legacy service or payment provider.
+app.get("/api/crew/register/:command",c=>nativeStaffRegister(c.req.raw,c.env))
+app.post("/api/crew/register/:command",c=>nativeStaffRegister(c.req.raw,c.env))
 
 // Candidate is intentionally read-only. Vite flags alone are not security
 // controls. Enforce the migration gate at the Worker boundary. Never proxy

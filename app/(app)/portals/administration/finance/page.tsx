@@ -12,6 +12,7 @@ import { randomUUID } from 'node:crypto'
 import { validateUploadSecurity, safeUploadName } from '@/lib/upload-security'
 import { financialAttachmentPayload } from '@/lib/administration/financial-attachment-integrity'
 import Link from 'next/link'
+import {parseDocumentBalanceEvidence} from '@/lib/administration/document-balance-evidence'
 import {boundedQueries} from '@/lib/administration/bounded-queries'
 import { revalidatePath } from 'next/cache'
 import { redirect } from 'next/navigation'
@@ -41,6 +42,12 @@ const uploadLabels = {
  fr:{upload:'Ajouter une pièce jointe',file:'Facture, bon de commande ou preuve de paiement (PDF ou image, 20 Mo max.)',attachments:'Pièces jointes',failed:'Impossible d’enregistrer le fichier.',duplicate:'Ce fichier est déjà joint à ce document. Aucune deuxième copie n’a été enregistrée.',fingerprint:'SHA-256',scanPending:'En attente du contrôle de sécurité',scanFailed:'Échec du scan ; contactez un administrateur',scanBlocked:'Pièce jointe bloquée',scanUnavailable:'État du scan indisponible'},
  en:{upload:'Attach document',file:'Invoice, purchase order or payment proof (PDF or image, max 20 MB)',attachments:'Attachments',failed:'Attachment could not be saved.',duplicate:'This file is already attached to this document. No duplicate copy was saved.',fingerprint:'SHA-256',scanPending:'Awaiting security scan',scanFailed:'Scan failed; contact an administrator',scanBlocked:'Attachment blocked',scanUnavailable:'Scan status unavailable'},
  de:{upload:'Beleg hinzufügen',file:'Rechnung, Bestellung oder Zahlungsnachweis (PDF oder Bild, max. 20 MB)',attachments:'Anhänge',failed:'Anhang konnte nicht gespeichert werden.',duplicate:'Diese Datei ist bereits angehängt. Es wurde keine zweite Kopie gespeichert.',fingerprint:'SHA-256',scanPending:'Warten auf Sicherheitsprüfung',scanFailed:'Scan fehlgeschlagen; Admin kontaktieren',scanBlocked:'Anhang gesperrt',scanUnavailable:'Scanstatus nicht verfügbar'},
+} as const
+const balanceStatus={
+ nl:['Documentstanden konden niet volledig worden gecontroleerd.','Opnieuw controleren'],
+ en:['Document balances could not be fully verified.','Check again'],
+ fr:['Les soldes des documents n’ont pas pu être vérifiés.','Vérifier à nouveau'],
+ de:['Die Dokumentensalden konnten nicht vollständig geprüft werden.','Erneut prüfen'],
 } as const
 const actionLabels = {
  nl: {review:'Ter controle indienen',approved:'Goedkeuren (Admin)',issued:'Als uitgereikt markeren',paid:'Als betaald markeren',void:'Annuleren'},
@@ -608,13 +615,16 @@ export default async function FinancePage({searchParams}:{searchParams:Promise<{
  const payments=(paymentRows??[]) as {id:string;document_id:string;amount:number;paid_on:string;bank_reference:string|null}[]
  const reminders=(reminderRows??[]) as {id:string;document_id:string;reminder_number:number;status:string;recipient_email:string;subject:string;body:string;created_at:string;revision:number}[]
  const documentBalances=noFinancialDocuments?{data:[],error:null}:await (supabase as unknown as SupabaseClient).rpc('upt_administration_document_balances',{p_ids:(documents??[]).map(d=>d.id)})
- if(ledgerSummary.error||documentBalances.error||!ledgerSummary.data||!Array.isArray(documentBalances.data)||documentBalances.data.length!==(documents?.length??0))throw new Error('Financial ledger unavailable')
- const balances=new Map<string,{paid_cents:string;credited_cents:string;outstanding_cents:string}>((documentBalances.data as {id:string;paid_cents:string;credited_cents:string;outstanding_cents:string}[]).map(row=>[row.id,row]))
+ const balances=error||!Array.isArray(documents)||documentBalances.error?null:parseDocumentBalanceEvidence(documents.map(d=>d.id),documentBalances.data)
+ const balance=(id:string)=>balances!.get(id)!
+ const retryQuery=new URLSearchParams()
+ for(const key of ['error','conflict','duplicate'] as const)if(params[key]==='1')retryQuery.set(key,'1')
+ const retryHref='/portals/administration/finance'+(retryQuery.size?'?'+retryQuery.toString():'')
  const exactMoney=(cents:string)=>{const value=BigInt(cents);return new Intl.NumberFormat(locale).format(value/BigInt(100))+(locale==='en'?'.':',')+String(value%BigInt(100)).padStart(2,'0')+' EUR'}
- const creditedFor=(id:string)=>Number(balances.get(id)?.credited_cents??'0')/100
- const outstandingFor=(id:string)=>Number(balances.get(id)?.outstanding_cents??'0')/100
+ const creditedFor=(id:string)=>Number(balance(id).credited_cents)/100
+ const outstandingFor=(id:string)=>Number(balance(id).outstanding_cents)/100
  const money = (amount:number) => new Intl.NumberFormat(locale==='nl'?'nl-BE':locale==='fr'?'fr-BE':locale==='de'?'de-BE':'en-BE',{style:'currency',currency:'EUR'}).format(amount)
- const paymentTotalFor=(id:string)=>Number(balances.get(id)?.paid_cents??'0')/100
+ const paymentTotalFor=(id:string)=>Number(balance(id).paid_cents)/100
  const paidTotal=ledgerSummary.data.paid_cents as string
  const unpaidTotal=ledgerSummary.data.outstanding_cents as string
  const overdueTotal=ledgerSummary.data.overdue_cents as string
@@ -682,10 +692,13 @@ export default async function FinancePage({searchParams}:{searchParams:Promise<{
    {params.duplicate==='1' && <p role="status" className="mt-3 text-sm text-amber-500">{uploadLabels[locale].duplicate}</p>}
    {params.conflict==='1' && <p role="alert" className="mt-3 text-sm text-red-400">{({nl:'Dit concept is intussen gewijzigd. Controleer de nieuwste inhoud voordat je opnieuw opslaat of goedkeurt.',fr:'Ce brouillon a été modifié entre-temps. Vérifiez son contenu actuel avant de l’enregistrer ou de l’approuver.',en:'This draft has changed. Review the latest content before saving or approving it again.',de:'Dieser Entwurf wurde inzwischen geändert. Prüfe den aktuellen Inhalt, bevor du ihn erneut speicherst oder genehmigst.'} as const)[locale]}</p>}
   </section>
-  <LocalDocumentOcrPreview locale={locale} invoices={(documents??[]).filter(d=>["purchase_invoice","sales_invoice"].includes(d.kind)&&d.status!=="void").map(d=>({id:d.id,reference:d.document_number}))}/>
-  <InvoiceLineCsvImport locale={locale} drafts={(documents??[]).filter(d=>d.status==='draft'&&d.currency==='EUR'&&['sales_invoice','purchase_invoice'].includes(d.kind)).map(d=>({id:d.id,label:(d.document_number||d.id.slice(0,8))+' · '+translatedLabel(kindLabels[locale],d.kind)}))}/>
-  <section className="rounded-2xl border bg-card p-5">
-   {error ? <p role="alert">{t.error}</p> : !documents?.length ? <p className="text-muted-foreground">{t.empty}</p> :
+  {balances&&<LocalDocumentOcrPreview locale={locale} invoices={(documents??[]).filter(d=>["purchase_invoice","sales_invoice"].includes(d.kind)&&d.status!=="void").map(d=>({id:d.id,reference:d.document_number}))}/>}
+  {balances&&<InvoiceLineCsvImport locale={locale} drafts={(documents??[]).filter(d=>d.status==='draft'&&d.currency==='EUR'&&['sales_invoice','purchase_invoice'].includes(d.kind)).map(d=>({id:d.id,label:(d.document_number||d.id.slice(0,8))+' · '+translatedLabel(kindLabels[locale],d.kind)}))}/>}
+  <section id="finance-document-list" className="scroll-mt-24 rounded-2xl border bg-card p-5">
+   {!balances?<div data-finance-document-balance-unavailable className="space-y-2">
+    <p role="alert">{balanceStatus[locale][0]}</p>
+    <a className="inline-block rounded-lg border px-3 py-2" href={retryHref}>{balanceStatus[locale][1]}</a>
+   </div>:!documents?.length ? <p className="text-muted-foreground">{t.empty}</p> :
     <div className="space-y-3">{documents.map(d=><article key={d.id} id={"finance-document-"+d.id} className="flex scroll-mt-24 flex-wrap items-center justify-between gap-2 border-b pb-3">
      <div><p className="font-semibold">{d.document_number || translatedLabel(kindLabels[locale],d.kind)}</p><p className="text-xs text-muted-foreground">{translatedLabel(kindLabels[locale],d.kind)} · {translatedLabel(statusLabels[locale],d.status)}{d.original_invoice_id&&<> · {({nl:'Factuur',fr:'Facture',en:'Invoice',de:'Rechnung'} as const)[locale]}: {documents?.find(invoice=>invoice.id===d.original_invoice_id)?.document_number||d.original_invoice_id}</>}</p></div>
      <div className="w-full space-y-2">

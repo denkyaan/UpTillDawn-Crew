@@ -1,0 +1,353 @@
+// Exact built Main candidate with synthetic signed roles and loopback RPCs only.
+// No credentials, real records, payments or hosted mutations.
+import assert from 'node:assert/strict'
+import {createServer} from 'node:http'
+import {fileURLToPath} from 'node:url'
+import {readFile} from 'node:fs/promises'
+import {chromium} from 'playwright'
+
+const origin='http://127.0.0.1:55320'
+const database=process.env.UPT_UI_FIXTURE_DB_ORIGIN||'http://127.0.0.1:55321'
+assert.ok(['http://127.0.0.1:55321','http://127.0.0.1:54321'].includes(database))
+if(database.endsWith(':54321'))assert.equal(process.env.BOT_SUPABASE_URL,database,'DISPOSABLE_CI_DATABASE_REQUIRED')
+const id='41c1d478-d738-4648-8824-f9ccf21ca701',eventId='d4e22682-f91f-4d6e-85ea-677123ef9161'
+const archived='0bcf6112-51f7-4e98-b6e7-6e9a1f2cfa0d',expires=Math.floor(Date.now()/1000)+3600
+const actor={id,email:'head@example.invalid',aud:'authenticated',role:'authenticated',app_metadata:{},user_metadata:{},identities:[],created_at:'2026-01-01T00:00:00Z'}
+const profile={id,role:'staff',effective_role:'staff',approved:true,account_blocked:false,is_owner:false,full_name:'Fictieve beheerder',email:actor.email,verified_email:actor.email}
+const encode=o=>Buffer.from(JSON.stringify(o)).toString('base64url')
+const session={access_token:encode({alg:'HS256'})+'.'+encode({sub:id,exp:expires,role:'authenticated',aal:'aal1'})+'.fixture',
+ token_type:'bearer',refresh_token:'fixture-refresh',expires_at:expires,expires_in:3600,user:actor}
+const root=process.env.QA_OFFICE_STATIC_ROOT||fileURLToPath(new URL('../dist',import.meta.url))
+const server=createServer(async(req,res)=>{
+ const {pathname}=new URL(req.url,origin)
+ const file=pathname.startsWith('/assets/')||pathname.includes('.')?pathname:'/index.html'
+ const types={js:'application/javascript',css:'text/css',html:'text/html',json:'application/json'}
+ try{res.setHeader('content-type',types[file.split('.').at(-1)]||'application/octet-stream');res.end(await readFile(root+file))}
+ catch{res.statusCode=404;res.end()}
+})
+await new Promise(r=>server.listen(55320,'127.0.0.1',r))
+const authz=[{portal:'administration',role:'administrative_staff',approved:true,revoked_at:null}]
+const event={id:eventId,name:'Synthetic visible event',status:'draft',start_at:'2034-01-03T19:00:00Z'}
+const defaultSettings={vouchersPerStrip:5,allowHalf:false,minimumCents:1000,amounts:[200,500,1000,2000,5000]}
+const wording={
+ nl:['Het gekozen evenement is niet beschikbaar. Kies zelf een ander evenement.','Prijs per bonnetje (€)','Instellingen opslaan','Laad opgeslagen instellingen','Behoud mijn concept','Neem opgeslagen instellingen over','Opgeslagen.','De nieuwere versie kon niet worden geladen. Je invoer is behouden.'],
+ en:['The selected event is unavailable. Choose another event.','Price per voucher (€)','Save settings','Load saved settings','Keep my draft','Use saved settings','Saved.','The newer version could not be loaded. Your draft is retained.'],
+ fr:['L’événement sélectionné est indisponible. Choisissez un autre événement.','Prix par ticket (€)','Enregistrer les paramètres','Charger les paramètres enregistrés','Garder mon brouillon','Utiliser les paramètres enregistrés','Enregistré.','La version plus récente n’a pas pu être chargée. Votre brouillon est conservé.'],
+ de:['Die gewählte Veranstaltung ist nicht verfügbar. Wähle eine andere Veranstaltung.','Preis pro Bon (€)','Einstellungen speichern','Gespeicherte Einstellungen laden','Meinen Entwurf behalten','Gespeicherte Einstellungen übernehmen','Gespeichert.','Die neuere Version konnte nicht geladen werden. Dein Entwurf bleibt erhalten.'],
+}
+const workplace='c3da1df0-9ba7-4eaf-92d0-f050092c479c',layout='a13a1df0-9ba7-4eaf-92d0-f050092c479c'
+const alternative='a13a1df0-9ba7-4eaf-92d0-f050092c479d'
+const generation='6be7114d-db40-4bfe-bcda-ef0547918ba0'
+const nextGeneration='6be7114d-db40-4bfe-bcda-ef0547918ba1'
+const pendingLabels={
+ nl:['Kies een indeling','Wachtende indeling vervangen','Wachtende indeling annuleren','Annulering bevestigen','Terug'],
+ en:['Choose a layout','Replace waiting layout','Cancel waiting layout','Confirm cancellation','Back'],
+ fr:['Choisir un modèle','Remplacer le modèle en attente','Annuler le modèle en attente','Confirmer l’annulation','Retour'],
+ de:['Vorlage auswählen','Wartende Vorlage ersetzen','Wartende Vorlage stornieren','Stornierung bestätigen','Zurück'],
+}
+const failedDesk='be14826b-35df-4b6a-9c52-2f19d7206260'
+const loadCatalogMessages={
+ nl:['Kon de kassa niet laden.','Opnieuw proberen'],
+ en:['Could not load the register.','Retry'],
+ fr:['Impossible de charger la caisse.','Réessayer'],
+ de:['Kasse konnte nicht geladen werden.','Erneut versuchen'],
+}
+const layouts={
+ nl:['Werkplek','Indeling toepassen','Opnieuw controleren','Voorraad opnieuw koppelen','Kon de indeling niet laden of toepassen.'],
+ en:['Workplace','Apply layout','Check again','Match stock again','Could not load or apply the layout.'],
+ fr:['Poste de travail','Appliquer le modèle','Vérifier de nouveau','Rapprocher le stock','Impossible de charger ou d’appliquer le modèle.'],
+ de:['Arbeitsplatz','Vorlage anwenden','Erneut prüfen','Bestand erneut zuordnen','Vorlage konnte nicht geladen oder angewendet werden.'],
+}
+const photoTile='0901f1b3-fe6e-4d80-8d85-af1878919a03'
+const otherTile='6d0f0b4d-f0a4-4e29-aaac-f18a1bc5d167'
+const image='/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/2wBDAQkJCQwLDBgNDRgyIRwhMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjL/wAARCAACAAIDASIAAhEBAxEB/8QAFQABAQAAAAAAAAAAAAAAAAAAAAb/xAAUEAEAAAAAAAAAAAAAAAAAAAAA/8QAFAEBAAAAAAAAAAAAAAAAAAAABf/EABQRAQAAAAAAAAAAAAAAAAAAAAD/2gAMAwEAAhEDEQA/AJoA6Ff/2Q=='
+const photoLabels={
+ nl:['Sommige tegelfoto’s zijn niet beschikbaar.','Foto’s opnieuw laden','Naam'],
+ en:['Some tile photos are unavailable.','Reload photos','Name'],
+ fr:['Certaines photos de tuiles sont indisponibles.','Recharger les photos','Nom'],
+ de:['Einige Kachelfotos sind nicht verfügbar.','Fotos erneut laden','Name'],
+}
+let browser
+try{
+ browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||undefined,args:['--no-sandbox']})
+ for(const [locale,[unavailable,priceLabel,saveLabel,loadLabel,keepLabel,useLabel,savedLabel,loadFailed]] of Object.entries(wording)){
+  for(const mobile of [false,true]){
+   const ctx=await browser.newContext({locale:locale==='en'?'en-IE':locale+'-BE',serviceWorkers:'block',
+    viewport:{width:mobile?390:1280,height:844},isMobile:mobile,hasTouch:mobile})
+   try{
+    await ctx.addCookies([{name:'sb-127-auth-token',value:'base64-'+encode(session),url:origin},
+     {name:'uptilldawn-language',value:locale,url:origin},{name:'uptilldawn-language-source',value:'account',url:origin}])
+    await ctx.routeWebSocket('**/*',ws=>ws.close())
+    const headers={'access-control-allow-origin':origin,'access-control-allow-headers':'*','access-control-allow-methods':'GET,POST,HEAD,OPTIONS'}
+    let revision=1,voucherCents=200,failRead=false,mode=null,locked=false
+    const requests=[],saves=[],readRequests=[]
+    let assigned=null,partialLayoutStatus=null;const layoutCalls=[]
+    let showPhotos=false,photoMode='unavailable',malformedCatalogue=false
+    await ctx.route('**/*',async r=>{
+     const url=new URL(r.request().url()),method=r.request().method(),key=url.pathname.split('/').at(-1)
+     if(url.origin===origin&&!url.pathname.startsWith('/api'))return r.continue()
+     if(url.origin!==database)return r.fulfill({status:404,body:'{}'})
+     if(method==='OPTIONS')return r.fulfill({status:204,headers})
+     const args=method==='POST'?r.request().postDataJSON():null
+     requests.push({key,method,args,params:url.searchParams})
+     const tariff=()=>({settings:mode==='eventpay'?null:{...defaultSettings,voucherCents},revision,locked,reason:mode})
+     let status=200,json=key==='upt_current_session_context'?[profile]:url.pathname==='/auth/v1/user'?actor:
+      key==='upt_can_manage_administration'?true:key==='upt_my_portal_assignments'?authz:key==='event_members'?[{event_id:eventId}]:
+      key==='events'?[event]:key==='upt_own_register_admin_snapshot'?{workplaces:[],tiles:[],stock:[],mode:null,station:null}:[],
+      contentRange
+     if(key==='upt_own_register_admin_snapshot'){
+      json={workplaces:[{id:workplace,name:'Synthetic bar'},{id:failedDesk,name:'Unavailable desk'}],tiles:[],stock:[],mode:'own',
+       station:args?.p_workplace===workplace?'bar':null,canConfigure:false,canArchive:true,canEdit:args?.p_workplace===workplace}
+      if(showPhotos&&args?.p_workplace===workplace)json.tiles=[{id:photoTile,name:'Synthetic water',description:'',inventoryItemId:'fixture-water',
+       menu:'softs',color:null,price:1,hasPhoto:true}]
+      if(malformedCatalogue&&args?.p_workplace===workplace){
+       const valid={id:photoTile,name:'Synthetic water',description:'',inventoryItemId:'fixture-water',
+        menu:'softs',color:null,price:1,hasPhoto:true}
+       json.tiles=[valid,{...valid,id:otherTile,name:'Obsolete menu',inventoryItemId:'different-stock',menu:'unrecognized'}]
+      }
+      if(args?.p_workplace===failedDesk){status=503;json={code:'PGRST000',message:'fixture catalogue unavailable'}}
+     }
+     if(key==='upt_own_register_admin_photos'){
+      if(photoMode==='unavailable'){status=503;json={code:'PGRST000',message:'fixture photo unavailable'}}
+      else if(photoMode==='wrong')json={[otherTile]:image}
+      else json={[photoTile]:image}
+     }
+     if(key==='upt_register_layout_library_list')json=[{id:layout,name:'Synthetic layout',isDefault:true},{id:alternative,name:'Replacement',isDefault:false}]
+     if(key==='upt_register_layout_event_status'||key==='upt_register_layout_event_recheck'||key==='upt_register_layout_event_assign'||key==='upt_register_layout_event_change_pending'){
+      layoutCalls.push({key,args})
+      if(key==='upt_register_layout_event_assign'){
+       assigned={id:layout,generation,name:'Synthetic layout',state:'pending',pending:[{name:'Water',stockName:null,state:'pending'}]}
+       status=503;json={code:'PGRST000',message:'fixture lost acknowledgement'}
+      } else if(key==='upt_register_layout_event_change_pending'){
+       assert.equal(args.p_generation,assigned?.generation)
+       if(args.p_layout===alternative){
+        assigned={id:alternative,generation:nextGeneration,name:'Replacement',state:'pending',
+         pending:[{name:'Lemonade',stockName:null,state:'pending'}]}
+        status=503;json={code:'PGRST000',message:'fixture lost replacement acknowledgement'}
+       }else{
+        assert.equal(args.p_layout,null);assigned=null;json=null
+       }
+      } else json=key==='upt_register_layout_event_status'&&partialLayoutStatus!==null?partialLayoutStatus:assigned
+     }
+     if(key==='upt_admin_paper_token_tariff_get'){
+      readRequests.push(args)
+      if(failRead){status=503;json={code:'PGRST000',message:'fixture unavailable'}}
+      else json=tariff()
+     }
+     if(key==='upt_admin_paper_token_tariff_save'){
+      saves.push(args)
+      if(args.p_revision!==revision){status=409;json={code:'40001',message:'paper_tokens_tariff_conflict'}}
+      else {voucherCents=args.p_voucher;revision++;json=tariff()}
+     }
+     if(key==='sales_transactions')contentRange='*/0'
+     if((r.request().headers().accept||'').includes('application/vnd.pgrst.object')&&Array.isArray(json))json=json[0]??null
+     return r.fulfill({status,json,headers:{...headers,...(contentRange?{'content-range':contentRange}:{}),...(status===503?{'retry-after':'0','access-control-expose-headers':'Retry-After'}:{})}})
+    })
+    const page=await ctx.newPage(),path=origin+'/portals/administration/sales'
+    page.setDefaultTimeout(7500)
+    const go=url=>page.goto(url,{waitUntil:'domcontentloaded'})
+    const click=button=>mobile?button.tap():button.click()
+    const button=name=>page.getByRole('button',{name,exact:true})
+    const tariffField=page.getByLabel(priceLabel,{exact:true})
+    const save=button(saveLabel)
+    const read=button(loadLabel)
+    for(const [suffix,control] of [['tab=tokens','[data-token-settings]'],['tab=register&scope=event','[data-live-register-catalog]'],['tab=sales','[data-tour="price-lists"]']]){
+     const start=requests.length
+     const target=path+'?'+suffix+'&event='+archived
+     await go(target)
+     await page.getByText(unavailable,{exact:true}).waitFor()
+     assert.equal(page.url(),target)
+     assert.equal(await page.locator('select[name=event]').inputValue(),'')
+     assert.equal(await page.locator(control).count(),0)
+     assert.deepEqual(requests.slice(start).filter(row=>['sales_transactions','upt_admin_paper_token_tariff_get',
+      'upt_own_register_admin_snapshot','event_documents','workplaces'].includes(row.key)),[],'no data read for any fallback event')
+    }
+
+    // The operator must explicitly select an available event, with no silent write.
+    await go(path+'?tab=tokens&event='+archived)
+    await page.getByText(unavailable,{exact:true}).waitFor()
+    const selector=page.locator('select[name=event]')
+    await selector.selectOption(eventId)
+    await click(page.locator('form').filter({has:selector}).getByRole('button'))
+    await tariffField.waitFor()
+    assert.equal(new URL(page.url()).searchParams.get('event'),eventId)
+    assert.equal(readRequests.at(-1).p_event,eventId)
+    assert.equal(saves.length,0)
+
+    // Competing admin changes the tariff after the current form was opened.
+    await tariffField.fill('3.00')
+    revision=2;voucherCents=400
+    await click(save)
+    await read.waitFor()
+    assert.equal(await save.isDisabled(),true)
+    assert.equal(await tariffField.inputValue(),'3.00')
+    assert.deepEqual(saves.map(row=>row.p_revision),[1])
+    failRead=true
+    await click(read)
+    await page.getByText(loadFailed,{exact:true}).waitFor()
+    assert.equal(await save.isDisabled(),true)
+    assert.equal(await tariffField.inputValue(),'3.00')
+    failRead=false
+    await click(read)
+    await button(keepLabel).waitFor()
+    assert.match(await page.locator('dl').filter({has:page.locator('dt')}).first().innerText(),/4[,.]00|4\s?€/u)
+    assert.deepEqual(saves.map(row=>row.p_revision),[1],'viewing latest never writes')
+    await click(button(keepLabel))
+    assert.equal(await tariffField.inputValue(),'3.00')
+    assert.deepEqual(saves.map(row=>row.p_revision),[1],'keeping draft never writes')
+    await click(save)
+    await page.getByText(savedLabel,{exact:true}).waitFor()
+    assert.deepEqual(saves.map(row=>[row.p_revision,row.p_voucher,row.p_event]),[[1,300,eventId],[2,300,eventId]])
+
+    if(locale==='nl'&&!mobile||locale==='fr'&&mobile){
+     await tariffField.fill('5.00')
+     revision=4;voucherCents=600
+     await click(save)
+     await read.waitFor()
+     await click(read)
+     await button(useLabel).waitFor()
+     await click(button(useLabel))
+     assert.equal(await tariffField.inputValue(),'6.00')
+     assert.deepEqual(saves.map(row=>row.p_revision),[1,2,3],'using saved settings cancels the draft without a fourth write')
+    }
+    if(locale==='en'&&mobile){
+     await tariffField.fill('5.00')
+     revision=4;mode='eventpay';locked=true
+     await click(save)
+     await read.waitFor()
+     await click(read)
+     await button(useLabel).waitFor()
+     assert.equal(await button(keepLabel).count(),0)
+     assert.equal(await save.isDisabled(),true)
+     assert.equal(await tariffField.inputValue(),'5.00','locked latest revision stays read-only until explicit discard')
+     await click(button(useLabel))
+     await page.locator('[data-token-settings]').waitFor({state:'detached'})
+     assert.deepEqual(saves.map(row=>row.p_revision),[1,2,3],'adopting EventPay never writes')
+    }
+    const [workLabel,applyLabel,checkLabel,reconcileLabel,applyFailed]=layouts[locale]
+    const registerUrl=path+'?tab=register&scope=event&event='+eventId
+    await go(registerUrl)
+    const catalog=page.locator('[data-live-register-catalog]')
+    const chooseWork=catalog.getByLabel(workLabel,{exact:true})
+    const [catalogFailed,retryCatalog]=loadCatalogMessages[locale]
+    await chooseWork.selectOption(failedDesk)
+    await catalog.getByRole('alert').getByText(catalogFailed,{exact:false}).waitFor()
+    assert.equal(page.url(),registerUrl)
+    assert.equal(await chooseWork.inputValue(),failedDesk)
+    assert.deepEqual(await chooseWork.locator('option').evaluateAll(nodes=>nodes.map(node=>node.value)),['',workplace,failedDesk])
+    assert.equal((await catalog.locator('[data-admin-register-grid]').filter({visible:true}).count()),0)
+    // Retrying reads only the selected workplace. The healthy workplace is
+    // still selectable even after a second failure, without a write/reload.
+    const retryStart=requests.length
+    await Promise.all([page.waitForResponse(response=>response.url().endsWith('/upt_own_register_admin_snapshot')),
+     click(catalog.getByRole('button',{name:retryCatalog,exact:true}))])
+    assert.deepEqual(requests.slice(retryStart).filter(x=>x.key==='upt_own_register_admin_snapshot').map(x=>x.args),
+     [{p_event:eventId,p_workplace:failedDesk}])
+    assert.deepEqual(layoutCalls,[])
+    malformedCatalogue=true
+    const corruptStart=requests.length
+    await chooseWork.selectOption(workplace)
+    const snapshotError=catalog.getByRole('alert').getByText(catalogFailed,{exact:false})
+    await snapshotError.waitFor({timeout:3500})
+    assert.equal(await catalog.locator('[data-admin-register-grid]').filter({visible:true}).count(),0,
+     'an invalid tile cannot be silently discarded to show an editable partial register')
+    assert.equal(page.url(),registerUrl)
+    assert.equal(await chooseWork.inputValue(),workplace)
+    assert.deepEqual(layoutCalls,[],'no layout access or write while the catalogue is uncertain')
+    assert.deepEqual(requests.slice(corruptStart).filter(x=>x.key.startsWith('upt_own_register_')).map(x=>x.key),
+     ['upt_own_register_admin_snapshot'],'a rejected catalogue must not load photos')
+    malformedCatalogue=false
+    await click(catalog.getByRole('button',{name:retryCatalog,exact:true}))
+    await snapshotError.waitFor({state:'hidden'})
+    assert.deepEqual(requests.slice(corruptStart).filter(x=>x.key==='upt_own_register_admin_snapshot').map(x=>x.args),
+     Array.from({length:2},()=>({p_event:eventId,p_workplace:workplace})))
+    assert.equal(await catalog.getByRole('alert').count(),0)
+    const apply=button(applyLabel),check=button(checkLabel)
+    await click(apply)
+    await page.getByText(applyFailed,{exact:false}).waitFor()
+    assert.equal(await apply.count(),0,'no write while assignment is unconfirmed')
+    // A successful HTTP status is not proof of an empty register. A partial
+    // response must never let a second mutation replace an unconfirmed layout.
+    for(const partial of [[],{id:layout,name:'Synthetic layout',state:'pending'}]){
+     partialLayoutStatus=partial
+     const beforePartial=layoutCalls.length
+     await Promise.all([page.waitForResponse(response=>response.url().endsWith('/upt_register_layout_event_status')),click(check)])
+     await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))))
+     assert.equal(await check.count(),1,'partial layout status keeps read-only recovery available')
+     assert.equal(await apply.count(),0,'partial layout status cannot reopen apply')
+     assert.equal(await button(reconcileLabel).count(),0,'partial layout status cannot reconcile')
+     assert.deepEqual(layoutCalls.slice(beforePartial).map(({key})=>key),['upt_register_layout_event_status'])
+    }
+    partialLayoutStatus=null
+    const afterUnknown=layoutCalls.length
+    await click(check)
+    await page.getByText('Synthetic layout:',{exact:false}).waitFor()
+    assert.deepEqual(layoutCalls.slice(afterUnknown).map(({key})=>key),['upt_register_layout_event_status'],'retry only reads the committed status')
+    assert.equal(await apply.count(),0)
+    await Promise.all([page.waitForResponse(response=>response.url().endsWith('/upt_register_layout_event_recheck')),click(button(reconcileLabel))])
+    assert.deepEqual(layoutCalls.filter(x=>x.key==='upt_register_layout_event_assign').map(x=>x.args),
+     [{p_event:eventId,p_workplace:workplace,p_station:'bar',p_layout:layout}])
+    assert.deepEqual(layoutCalls.filter(x=>x.key==='upt_register_layout_event_recheck').map(x=>x.args),
+     [{p_event:eventId,p_workplace:workplace,p_station:'bar'}],'only the explicit pending action may reconcile')
+    const [savedLayoutLabel,replaceLabel,cancelLabel,confirmLabel,backLabel]=pendingLabels[locale]
+    const picker=catalog.locator('[data-event-layout-picker]')
+    const chooseLayout=picker.getByLabel(savedLayoutLabel,{exact:true})
+    const replace=picker.getByRole('button',{name:replaceLabel,exact:true})
+    const cancel=picker.getByRole('button',{name:cancelLabel,exact:true})
+    assert.equal(await replace.isDisabled(),true,'an explicit different choice is mandatory')
+    await chooseLayout.selectOption(alternative)
+    await click(replace)
+    await picker.getByRole('alert').waitFor()
+    assert.equal(await replace.count(),0,'lost reply blocks repeating the write')
+    assert.equal(await cancel.count(),0)
+    const recoveryStart=layoutCalls.length
+    await click(check)
+    await picker.getByText('Replacement:',{exact:false}).waitFor()
+    assert.deepEqual(layoutCalls.slice(recoveryStart).map(x=>x.key),['upt_register_layout_event_status'])
+    const confirmation=picker.getByRole('button',{name:confirmLabel,exact:true})
+    const pendingWrites=()=>layoutCalls.filter(x=>x.key==='upt_register_layout_event_change_pending').map(x=>x.args)
+    await click(cancel)
+    await confirmation.waitFor()
+    await click(picker.getByRole('button',{name:backLabel,exact:true}))
+    assert.equal(pendingWrites().length,1,'back does not cancel the stored choice')
+    await click(cancel)
+    await click(confirmation)
+    await apply.waitFor()
+    assert.equal(await cancel.count(),0)
+    assert.deepEqual(pendingWrites(),[
+     {p_event:eventId,p_workplace:workplace,p_station:'bar',p_generation:generation,p_layout:alternative},
+     {p_event:eventId,p_workplace:workplace,p_station:'bar',p_generation:nextGeneration,p_layout:null},
+    ])
+    showPhotos=true
+    await go(registerUrl)
+    await chooseWork.selectOption(workplace)
+    const [photoWarning,reloadPhotos,tileName]=photoLabels[locale]
+    const warning=catalog.getByRole('alert').getByText(photoWarning,{exact:false})
+    await warning.waitFor()
+    const tile=catalog.getByRole('button',{name:'Synthetic water',exact:true})
+    await click(tile)
+    const name=catalog.getByLabel(tileName,{exact:true})
+    await name.fill('Unsaved tile label')
+    const photoRetryStart=requests.length
+    const reload=catalog.getByRole('button',{name:reloadPhotos,exact:true})
+    photoMode='wrong'
+    await Promise.all([page.waitForResponse(response=>response.url().endsWith('/upt_own_register_admin_photos')),click(reload)])
+    await page.waitForFunction(()=>!document.querySelector('[data-register-photo-retry]')?.disabled)
+    assert.equal(await warning.count(),1,'foreign photo does not confirm the requested image')
+    assert.equal(await tile.locator('img').count(),0)
+    photoMode='ok'
+    await click(reload)
+    await warning.waitFor({state:'hidden'})
+    assert.equal(await name.inputValue(),'Unsaved tile label','photo recovery keeps the open tile draft')
+    assert.equal(await tile.locator('img[src^="data:image/jpeg;base64,"]').count(),1)
+    await tile.locator('img').evaluate(img=>img.decode())
+    assert.equal(page.url(),registerUrl)
+    assert.deepEqual(requests.slice(photoRetryStart).filter(x=>x.key.startsWith('upt_own_register_')).map(({key,args})=>({key,args})),
+     Array.from({length:2},()=>({key:'upt_own_register_admin_photos',args:{p_event:eventId,p_workplace:workplace,p_tiles:[photoTile]}})),
+     'photo retry reads only the confirmed tile and never saves or reloads the catalog')
+    console.log('PASS isolated signed cash settings stale event, tariff revision, layout and photo recovery',locale,mobile?'mobile':'desktop')
+
+   }finally{await ctx.close()}
+  }
+ }
+}finally{await browser?.close();await new Promise(r=>server.close(r))}

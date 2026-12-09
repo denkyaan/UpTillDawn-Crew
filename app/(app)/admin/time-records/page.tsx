@@ -2,6 +2,8 @@ import { redirect } from 'next/navigation'
 import { createClient } from '@/lib/supabase/crew-server'
 import { TimeCorrectionForm } from '@/components/crew/time-correction-form'
 import { getCurrentUser } from '@/lib/actions/auth'
+import {requestUiLocale} from '@/lib/server-locale'
+import {brusselsRecordedTime} from '@/lib/administration/roster-local-time'
 
 export const dynamic = 'force-dynamic'
 
@@ -18,6 +20,8 @@ export default async function Page() {
   const current = await getCurrentUser()
   if (!current) redirect('/login')
   if (!current.isAdmin) redirect('/')
+  const locale=await requestUiLocale()
+  const format=(value:string)=>brusselsRecordedTime(value,{nl:'nl-BE',fr:'fr-BE',en:'en-GB',de:'de-DE'}[locale])
   const now = new Date().getTime()
   const { data: sessions, error: sessionsError } = await s
     .from('work_sessions')
@@ -81,15 +85,15 @@ export default async function Page() {
             {delta!==null&&<span className={`rounded-full px-3 py-1 text-xs font-black ${delta>0?'bg-amber-500/20 text-amber-300':'bg-muted text-muted-foreground'}`}>{delta>0?'OVER PLANNING ':'Planningverschil '}{durationLabel(delta)}</span>}
           </div>
           {scheduled!==null&&<p className="mt-1 text-xs text-muted-foreground">Netto gewerkt {durationLabel(net).slice(1)} · gepland {durationLabel(scheduled).slice(1)}</p>}
-          <TimeCorrectionForm targetType="work_session" targetId={session.id} startedAt={session.started_at} endedAt={session.ended_at}/>
-          {ownBreaks.map(pause => <div key={pause.id} className="ml-4 mt-3"><p className="text-sm font-semibold">Pauze</p><TimeCorrectionForm targetType="break_session" targetId={pause.id} startedAt={pause.started_at} endedAt={pause.ended_at}/></div>)}
+          <TimeCorrectionForm targetType="work_session" targetId={session.id} startedAt={session.started_at} endedAt={session.ended_at} locale={locale}/>
+          {ownBreaks.map(pause => <div key={pause.id} className="ml-4 mt-3"><p className="text-sm font-semibold">Pauze</p><TimeCorrectionForm targetType="break_session" targetId={pause.id} startedAt={pause.started_at} endedAt={pause.ended_at} locale={locale}/></div>)}
         </article>
       })}
       {!sessions?.length && <p className="rounded-xl border p-4 text-muted-foreground">Nog geen tijdregistraties.</p>}
     </section>
     <section className="space-y-2">
       <h2 className="text-xl font-bold">Recente correctiegeschiedenis</h2>
-      {(corrections || []).map(correction => <article key={correction.id} className="rounded-xl border p-3 text-sm"><p className="font-semibold">{name(correction.user_id)} · {fieldName(correction.field_name)}</p><p>{new Date(correction.original_value).toLocaleString('nl-BE')} → {new Date(correction.corrected_value).toLocaleString('nl-BE')}</p><p className="text-muted-foreground">{correction.reason} · {new Date(correction.corrected_at).toLocaleString('nl-BE')}</p></article>)}
+      {(corrections || []).map(correction => <article key={correction.id} className="rounded-xl border p-3 text-sm"><p className="font-semibold">{name(correction.user_id)} · {fieldName(correction.field_name)}</p><p>{format(correction.original_value)} → {format(correction.corrected_value)}</p><p className="text-muted-foreground">{correction.reason} · {format(correction.corrected_at)}</p></article>)}
     </section>
   </main>
 }

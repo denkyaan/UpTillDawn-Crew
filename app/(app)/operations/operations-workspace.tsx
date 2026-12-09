@@ -118,15 +118,26 @@ export async function OperationsWorkspace({searchParams,workspace='crew'}:{searc
   const activeWorkplace=activeShift?(workplaces.data||[]).find(row=>row.id===activeShift.workplace_id):null
   const isDriverSession=Boolean(session.data&&activeWorkplace&&/driver/i.test(activeWorkplace.name))
   const driverEvent=isDriverSession&&session.data?(candidateEvents||[]).find(event=>event.id===session.data?.event_id):null
-  const driverSession=isDriverSession&&session.data
-    ? await s.from('driver_sessions').select('*').eq('work_session_id',session.data.id).is('ended_at',null).maybeSingle()
-    : {data:null,error:null}
-  const driverSummary=isDriverSession&&session.data
-    ? await s.rpc('upt_driver_time_summary',{p_work_session:session.data.id})
-    : null
-  const driverTasks=isDriverSession&&session.data
-    ? await s.from('driver_task_details').select('task_id,direction,passenger_name,passenger_phone,address,scheduled_at,estimated_drive_minutes,expected_km,status,eta_at,guestlist_entry_id').order('scheduled_at')
-    : {data:[],error:null}
+  const rideColumns='id,task_id,user_id,work_session_id,event_id,ended_at,started_at' as const
+  const [driverSession,driverSummary,driverAssignments]=isDriverSession&&session.data
+    ?await Promise.all([
+      s.from('driver_sessions').select(rideColumns).eq('work_session_id',session.data.id)
+       .eq('user_id',current.id).eq('event_id',session.data.event_id).is('ended_at',null).maybeSingle(),
+      s.rpc('upt_driver_time_summary',{p_work_session:session.data.id}),
+      s.from('task_assignments').select('task_id,tasks!inner(event_id)').eq('user_id',current.id).eq('tasks.event_id',session.data.event_id),
+    ]):[{data:null,error:null},null,{data:[],error:null}] as const
+  const assignedDriverTaskIds=[...new Set((driverAssignments.data||[]).map(row=>row.task_id))]
+  const driverTasks=assignedDriverTaskIds.length
+    ?await s.from('driver_task_details').select('task_id,direction,passenger_name,passenger_phone,address,scheduled_at,estimated_drive_minutes,expected_km,status,eta_at,guestlist_entry_id')
+      .in('task_id',assignedDriverTaskIds).order('scheduled_at')
+    :{data:[],error:null}
+  const possibleRecoveryIds=(driverTasks.data||[]).filter(row=>row.status==='returning'||row.status==='arrived_event').map(row=>row.task_id)
+  const endedDriverRides=session.data&&possibleRecoveryIds.length
+    ?await s.from('driver_sessions').select(rideColumns).eq('work_session_id',session.data.id)
+      .eq('user_id',current.id).eq('event_id',session.data.event_id).in('task_id',possibleRecoveryIds)
+      .not('ended_at','is',null).order('ended_at',{ascending:false})
+    :{data:[],error:null}
+  const driverLoadFailed=Boolean(driverSession.error||driverAssignments.error||driverTasks.error||endedDriverRides.error)
 
   const driverDashboards=manager?await Promise.all(operationalEventIds.map(eventId=>s.rpc('upt_driver_dashboard',{p_event:eventId}))):[]
   const driverDashboard=driverDashboards.flatMap(result=>result.data||[])
@@ -278,6 +289,8 @@ export async function OperationsWorkspace({searchParams,workspace='crew'}:{searc
     focusKind={params.focus||null}
     isDriverSession={isDriverSession}
     activeDriverSession={driverSession.data}
+    endedDriverRides={endedDriverRides.data||[]}
+    driverLoadFailed={driverLoadFailed}
     driverSummary={driverSummary?.data?.[0]||null}
     driverTasks={driverTasks.data||[]}
     driverDashboard={driverDashboard}

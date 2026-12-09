@@ -44,12 +44,14 @@ export async function OperationalChecklistPanel({
   canManage,
   workplaceOptions,
   kinds,
+  scope,
   canClose = canManage,
 }:{
   userId:string
   canManage:boolean
   workplaceOptions:ChecklistWorkplaceOption[]
   kinds?:ChecklistKind[]
+  scope?:{eventId:string;workplaceId?:string}
   canClose?:boolean
 }){
   const s=await createClient()
@@ -61,6 +63,10 @@ export async function OperationalChecklistPanel({
     .select('id,event_id,workplace_id,kind,title,description,status,completed_at,created_at')
     .order('created_at',{ascending:false}).abortSignal(deadline)
   if(kinds?.length)checklistQuery.in('kind',kinds)
+  if(scope){
+    checklistQuery.eq('event_id',scope.eventId)
+    if(scope.workplaceId)checklistQuery.eq('workplace_id',scope.workplaceId)
+  }
   const [{data:checklists,error},{data:templates,error:templateError}]=await Promise.all([
     checklistQuery,
     s.from('operational_checklist_templates')
@@ -77,7 +83,8 @@ export async function OperationalChecklistPanel({
     </section>
   }
 
-  const visibleChecklists=(checklists||[]).filter(row=>!kinds||kinds.includes(row.kind as ChecklistKind))
+  const visibleChecklists=(checklists||[]).filter(row=>(!kinds||kinds.includes(row.kind as ChecklistKind)) &&
+    (!scope||(row.event_id===scope.eventId&&(!scope.workplaceId||row.workplace_id===scope.workplaceId))))
   const checklistIds=visibleChecklists.map(row=>row.id)
   const eventIds=[...new Set(visibleChecklists.map(row=>row.event_id))]
   const workplaceIds=[...new Set([...workplaceOptions.map(option=>option.id),...visibleChecklists.map(row=>row.workplace_id)])]

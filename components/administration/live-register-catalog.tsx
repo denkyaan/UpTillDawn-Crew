@@ -2,7 +2,8 @@
 
 import {useCallback,useEffect,useRef,useState} from 'react'
 import {createClient} from '@/lib/supabase/crew-client'
-import {normalizeCatalogDraft,type CatalogStock,type CatalogTile} from '../../lib/venue/register-catalog'
+import type {CatalogTile} from '../../lib/venue/register-catalog'
+import {readRegisterCatalogSnapshot} from '../../lib/venue/register-catalog-snapshot'
 import {registerPhotoJpeg} from '../../lib/venue/register-photo'
 import {RegisterCatalogEditor} from './register-catalog-editor'
 
@@ -15,12 +16,10 @@ const messages={
 
 type Locale=keyof typeof messages
 type Station='bar'|'merch'
-type Snapshot={mode:'own'|'eventpay'|null;station:Station|null;canConfigure:boolean;canArchive:boolean;canEdit:boolean;
- workplaces:{id:string;name:string}[];stock:CatalogStock[];
- tiles:{id:string;name:string;description:string;inventoryItemId:string;menu:string;color:string|null;price:number;hasPhoto:boolean}[]}
+type Snapshot=NonNullable<ReturnType<typeof readRegisterCatalogSnapshot>>
 type RpcName='upt_own_register_admin_snapshot'|'upt_own_register_admin_photos'|'upt_own_register_admin_save_tile'|
  'upt_own_register_configure'|'upt_own_register_archive_tile'|'upt_own_register_reorder'|
- 'upt_register_layout_library_list'|'upt_register_layout_event_assign'|'upt_register_layout_event_status'|'upt_register_layout_event_recheck'
+ 'upt_register_layout_library_list'|'upt_register_layout_event_assign'|'upt_register_layout_event_change_pending'|'upt_register_layout_event_status'|'upt_register_layout_event_recheck'
 type RpcArgs=Record<string,string|string[]|number|boolean|null>
 
 async function rpc(name:RpcName,args:RpcArgs):Promise<{data:unknown;error:unknown}>{
@@ -28,46 +27,80 @@ async function rpc(name:RpcName,args:RpcArgs):Promise<{data:unknown;error:unknow
  return (createClient().rpc as unknown as (name:RpcName,args:RpcArgs)=>PromiseLike<{data:unknown;error:unknown}>)(name,args)
 }
 
-async function load(event:string,workplace:string):Promise<{snapshot:Snapshot;tiles:CatalogTile[]}>{
- const scope={p_event:event,p_workplace:workplace||null}
- const response=await rpc('upt_own_register_admin_snapshot',scope)
- if(response.error||!response.data||typeof response.data!=='object')throw Error('catalogue unavailable')
- const snapshot=response.data as Snapshot
- const photoIds=snapshot.tiles.filter(row=>row.hasPhoto).map(row=>row.id)
+const photoCopy={
+ nl:['Sommige tegelfoto’s zijn niet beschikbaar.','Foto’s opnieuw laden'],
+ en:['Some tile photos are unavailable.','Reload photos'],
+ fr:['Certaines photos de tuiles sont indisponibles.','Recharger les photos'],
+ de:['Einige Kachelfotos sind nicht verfügbar.','Fotos erneut laden'],
+} as const
+
+async function loadPhotos(event:string,workplace:string,ids:string[]):Promise<Record<string,string>>{
  const photos:Record<string,string>={}
  // Bounded batches avoid oversized responses and browser connection bursts.
- for(let offset=0;offset<photoIds.length;offset+=16){
-  const photo=await rpc('upt_own_register_admin_photos',{...scope,p_tiles:photoIds.slice(offset,offset+16)})
-  if(!photo.error&&photo.data&&typeof photo.data==='object'){
-   for(const [id,value] of Object.entries(photo.data)){
-    if(typeof value==='string'&&value.length<=87384&&/^[A-Za-z0-9+/]+={0,2}$/.test(value))photos[id]='data:image/jpeg;base64,'+value
+ for(let offset=0;offset<ids.length;offset+=16){
+  const batch=ids.slice(offset,offset+16)
+  try{
+   const photo=await rpc('upt_own_register_admin_photos',{p_event:event,p_workplace:workplace,p_tiles:batch})
+   if(photo.error||!layoutRecord(photo.data))continue
+   for(const id of batch){
+    const value=photo.data[id]
+    if(typeof value==='string'&&value.length<=87384&&/^\/9j\/[A-Za-z0-9+/]+={0,2}$/.test(value))
+     photos[id]='data:image/jpeg;base64,'+value
    }
-  }
+  }catch{/* Leave only this batch missing so the same photos can be retried. */}
  }
- const station=snapshot.station
- const tiles=station?snapshot.tiles.flatMap(row=>{
-  const parsed=normalizeCatalogDraft({...row,station,color:row.color??undefined,
-   price:station==='bar'?String(row.price):(row.price/100).toFixed(2)})
-  return parsed?[{...parsed,id:row.id,imageSrc:photos[row.id]}]:[]
- }):[]
- return {snapshot,tiles}
+ return photos
+}
+
+type CatalogueResult={snapshot:Snapshot;tiles:CatalogTile[];missingPhotoIds:string[]}
+async function load(event:string,workplace:string):Promise<CatalogueResult>{
+ const scope={p_event:event,p_workplace:workplace||null}
+ const response=await rpc('upt_own_register_admin_snapshot',scope)
+ const snapshot=response.error?null:readRegisterCatalogSnapshot(response.data,workplace)
+ if(!snapshot)throw Error('catalogue unavailable')
+ const {tiles,photoIds}=snapshot
+ const photos=await loadPhotos(event,workplace,photoIds)
+ return {snapshot,tiles:tiles.map(tile=>photos[tile.id]?{...tile,imageSrc:photos[tile.id]}:tile),
+  missingPhotoIds:photoIds.filter(id=>!photos[id])}
 }
 
 type SavedLayout={id:string;name:string;isDefault:boolean}
-type EventLayoutStatus={id:string;name?:string;state:'pending'|'copied'|'conflict';pending:{name:string;stockName:string|null;state:'pending'|'ambiguous'}[]}
+type EventLayoutStatus={id:string;generation?:string;name:string;state:'pending'|'copied'|'conflict';pending:{name:string;stockName:string|null;state:'pending'|'ambiguous'}[]}
+const layoutGeneration=/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i
+const layoutRecord=(value:unknown):value is Record<string,unknown>=>typeof value==='object'&&value!==null&&!Array.isArray(value)
+function readLayoutStatus(value:unknown):EventLayoutStatus|null{
+ // Only an explicit SQL null confirms there is no selection. A truncated
+ // success response cannot make a pending selection replaceable.
+ if(value===null)return null
+ if(!layoutRecord(value)||typeof value.id!=='string'||!value.id||typeof value.name!=='string'||
+  (value.generation!==undefined&&(typeof value.generation!=='string'||!layoutGeneration.test(value.generation)))||
+  (value.state!=='pending'&&value.state!=='copied'&&value.state!=='conflict')||
+  !Array.isArray(value.pending)||!value.pending.every(item=>layoutRecord(item)&&typeof item.name==='string'&&
+   (item.stockName===null||typeof item.stockName==='string')&&(item.state==='pending'||item.state==='ambiguous'))||
+  (value.state!=='pending'&&value.pending.length!==0))throw Error('invalid layout status')
+ return value as EventLayoutStatus
+}
 type RegisterWorkspace='admin'|'administration'
 const templatePath=(workspace:RegisterWorkspace)=>workspace==='admin'?'/sales?tab=register&scope=template':'/portals/administration/sales?tab=register&scope=template'
 const layoutCopy={
- nl:{heading:'Opgeslagen indeling toepassen',choose:'Kies een indeling',apply:'Indeling toepassen',library:'Standaardindelingen beheren',default:'standaard',loading:'Indelingen laden…',failed:'Kon de indeling niet laden of toepassen.',refresh:'Opnieuw controleren',empty:'Er zijn geen opgeslagen indelingen.',existing:'Deze kassa heeft al tegels. Een indeling overschrijft ze niet.',pending:'Wacht op voorraad. Zodra alle artikelen eenduidig overeenkomen, kopieert de app de gekozen indeling automatisch.',copied:'Indeling gekopieerd naar deze kassa.',conflict:'De kassa bevat intussen tegels of is niet meer beschikbaar. Niets is overschreven.',missing:'Voorraad ontbreekt',ambiguous:'Meerdere mogelijke artikelen'},
- en:{heading:'Apply a saved layout',choose:'Choose a layout',apply:'Apply layout',library:'Manage default layouts',default:'default',loading:'Loading layouts…',failed:'Could not load or apply the layout.',refresh:'Check again',empty:'There are no saved layouts.',existing:'This register already has tiles. A layout will not overwrite them.',pending:'Waiting for stock. Once every product has an unambiguous match, the app copies the chosen layout automatically.',copied:'Layout copied to this register.',conflict:'This register now contains tiles or is no longer available. Nothing was overwritten.',missing:'Stock missing',ambiguous:'Multiple possible products'},
- fr:{heading:'Appliquer un modèle enregistré',choose:'Choisir un modèle',apply:'Appliquer le modèle',library:'Gérer les modèles standards',default:'par défaut',loading:'Chargement des modèles…',failed:'Impossible de charger ou d’appliquer le modèle.',refresh:'Vérifier de nouveau',empty:'Aucun modèle enregistré.',existing:'Cette caisse contient déjà des tuiles. Le modèle ne les remplace pas.',pending:'En attente du stock. Dès que chaque produit correspond sans ambiguïté, l’application copie automatiquement le modèle choisi.',copied:'Modèle copié dans cette caisse.',conflict:'La caisse contient désormais des tuiles ou n’est plus disponible. Rien n’a été remplacé.',missing:'Stock manquant',ambiguous:'Plusieurs produits possibles'},
- de:{heading:'Gespeicherte Vorlage anwenden',choose:'Vorlage auswählen',apply:'Vorlage anwenden',library:'Standardvorlagen verwalten',default:'Standard',loading:'Vorlagen werden geladen…',failed:'Vorlage konnte nicht geladen oder angewendet werden.',refresh:'Erneut prüfen',empty:'Keine gespeicherten Vorlagen.',existing:'Diese Kasse enthält bereits Kacheln. Eine Vorlage überschreibt sie nicht.',pending:'Warte auf Bestand. Sobald alle Artikel eindeutig passen, übernimmt die App die gewählte Vorlage automatisch.',copied:'Vorlage in diese Kasse kopiert.',conflict:'Die Kasse enthält inzwischen Kacheln oder ist nicht mehr verfügbar. Nichts wurde überschrieben.',missing:'Bestand fehlt',ambiguous:'Mehrere mögliche Artikel'},
+ nl:{heading:'Opgeslagen indeling toepassen',choose:'Kies een indeling',apply:'Indeling toepassen',library:'Standaardindelingen beheren',default:'standaard',loading:'Indelingen laden…',failed:'Kon de indeling niet laden of toepassen.',refresh:'Opnieuw controleren',reconcile:'Voorraad opnieuw koppelen',empty:'Er zijn geen opgeslagen indelingen.',existing:'Deze kassa heeft al tegels. Een indeling overschrijft ze niet.',pending:'Wacht op voorraad. Zodra alle artikelen eenduidig overeenkomen, kopieert de app de gekozen indeling automatisch.',copied:'Indeling gekopieerd naar deze kassa.',conflict:'De kassa bevat intussen tegels of is niet meer beschikbaar. Niets is overschreven.',missing:'Voorraad ontbreekt',ambiguous:'Meerdere mogelijke artikelen'},
+ en:{heading:'Apply a saved layout',choose:'Choose a layout',apply:'Apply layout',library:'Manage default layouts',default:'default',loading:'Loading layouts…',failed:'Could not load or apply the layout.',refresh:'Check again',reconcile:'Match stock again',empty:'There are no saved layouts.',existing:'This register already has tiles. A layout will not overwrite them.',pending:'Waiting for stock. Once every product has an unambiguous match, the app copies the chosen layout automatically.',copied:'Layout copied to this register.',conflict:'This register now contains tiles or is no longer available. Nothing was overwritten.',missing:'Stock missing',ambiguous:'Multiple possible products'},
+ fr:{heading:'Appliquer un modèle enregistré',choose:'Choisir un modèle',apply:'Appliquer le modèle',library:'Gérer les modèles standards',default:'par défaut',loading:'Chargement des modèles…',failed:'Impossible de charger ou d’appliquer le modèle.',refresh:'Vérifier de nouveau',reconcile:'Rapprocher le stock',empty:'Aucun modèle enregistré.',existing:'Cette caisse contient déjà des tuiles. Le modèle ne les remplace pas.',pending:'En attente du stock. Dès que chaque produit correspond sans ambiguïté, l’application copie automatiquement le modèle choisi.',copied:'Modèle copié dans cette caisse.',conflict:'La caisse contient désormais des tuiles ou n’est plus disponible. Rien n’a été remplacé.',missing:'Stock manquant',ambiguous:'Plusieurs produits possibles'},
+ de:{heading:'Gespeicherte Vorlage anwenden',choose:'Vorlage auswählen',apply:'Vorlage anwenden',library:'Standardvorlagen verwalten',default:'Standard',loading:'Vorlagen werden geladen…',failed:'Vorlage konnte nicht geladen oder angewendet werden.',refresh:'Erneut prüfen',reconcile:'Bestand erneut zuordnen',empty:'Keine gespeicherten Vorlagen.',existing:'Diese Kasse enthält bereits Kacheln. Eine Vorlage überschreibt sie nicht.',pending:'Warte auf Bestand. Sobald alle Artikel eindeutig passen, übernimmt die App die gewählte Vorlage automatisch.',copied:'Vorlage in diese Kasse kopiert.',conflict:'Die Kasse enthält inzwischen Kacheln oder ist nicht mehr verfügbar. Nichts wurde überschrieben.',missing:'Bestand fehlt',ambiguous:'Mehrere mögliche Artikel'},
+} as const
+
+const pendingLayoutCopy={
+ nl:['Wachtende indeling vervangen','Wachtende indeling annuleren','Hiermee annuleer je alleen de wachtende keuze; bestaande tegels en voorraad blijven staan.','Annulering bevestigen','Terug'],
+ en:['Replace waiting layout','Cancel waiting layout','This cancels only the waiting choice. Existing tiles and stock stay unchanged.','Confirm cancellation','Back'],
+ fr:['Remplacer le modèle en attente','Annuler le modèle en attente','Seul le modèle en attente sera annulé. Les tuiles existantes et le stock ne changent pas.','Confirmer l’annulation','Retour'],
+ de:['Wartende Vorlage ersetzen','Wartende Vorlage stornieren','Nur die wartende Auswahl wird storniert. Vorhandene Kacheln und der Bestand bleiben unverändert.','Stornierung bestätigen','Zurück'],
 } as const
 
 function EventNamedLayouts({event,workplace,station,locale,canApply,hasTiles,blocked,onCopied,workspace}:{
  event:string;workplace:string;station:Station;locale:Locale;canApply:boolean;hasTiles:boolean;blocked:boolean;onCopied:()=>void;workspace:RegisterWorkspace
 }){
  const copy=layoutCopy[locale]
+ const [replacePending,cancelPending,cancelHint,confirmCancel,back]=pendingLayoutCopy[locale]
  const [loaded,setLoaded]=useState(false)
  const [layouts,setLayouts]=useState<SavedLayout[]>([])
  const [choice,setChoice]=useState('')
@@ -75,6 +108,7 @@ function EventNamedLayouts({event,workplace,station,locale,canApply,hasTiles,blo
  const [report,setReport]=useState<'load'|'status'|'apply'|null>(null)
  const [refresh,setRefresh]=useState(0)
  const [writing,setWriting]=useState(false)
+ const [cancelGeneration,setCancelGeneration]=useState<string|null>(null)
  const request=useRef(false)
  const last=useRef(0)
  const mounted=useRef(false)
@@ -83,6 +117,9 @@ function EventNamedLayouts({event,workplace,station,locale,canApply,hasTiles,blo
   return ()=>{mounted.current=false}
  },[])
  const state=assignment?.state??null
+ const pendingGeneration=state==='pending'?assignment?.generation:undefined
+ const canChangePending=Boolean(pendingGeneration&&canApply&&!hasTiles&&!report)
+ const confirmingCancel=Boolean(pendingGeneration&&cancelGeneration===pendingGeneration)
  useEffect(()=>{
   let active=true
   const scope={p_event:event,p_workplace:workplace,p_station:station}
@@ -92,26 +129,27 @@ function EventNamedLayouts({event,workplace,station,locale,canApply,hasTiles,blo
   ]).then(([options,record])=>{
    if(!active)return
    if(options.error||record.error||!Array.isArray(options.data)){setReport('load');return}
+   const next=readLayoutStatus(record.data)
    const incoming=options.data as SavedLayout[]
    setLayouts(incoming)
    setChoice(previous=>incoming.some(item=>item.id===previous)?previous:incoming.find(item=>item.isDefault)?.id??'')
-   setAssignment(record.data as EventLayoutStatus|null)
+   setAssignment(next)
    setReport(null)
   }).catch(()=>{if(active)setReport('load')})
    .finally(()=>{if(active)setLoaded(true)})
   return ()=>{active=false}
  },[event,workplace,station,refresh])
- const check=useCallback(async (manual:boolean)=>{
-  if(request.current||(!manual&&Date.now()-last.current<2000))return
+ const check=useCallback(async (manual:boolean,reconcile=false)=>{
+  if(request.current||(reconcile&&blocked)||(!manual&&Date.now()-last.current<2000))return
   request.current=true;last.current=Date.now()
   try{
-   const result=await rpc(manual?'upt_register_layout_event_recheck':'upt_register_layout_event_status',{p_event:event,p_workplace:workplace,p_station:station})
+   const result=await rpc(reconcile?'upt_register_layout_event_recheck':'upt_register_layout_event_status',{p_event:event,p_workplace:workplace,p_station:station})
    if(result.error)throw Error('assignment not available')
-   const next=result.data as EventLayoutStatus|null
+   const next=readLayoutStatus(result.data)
    if(mounted.current){setAssignment(next);setReport(null)}
   }catch{if(mounted.current)setReport('status')}
   finally{request.current=false}
- },[event,workplace,station])
+ },[event,workplace,station,blocked])
  useEffect(()=>{if(state==='copied'&&!hasTiles)onCopied()},[state,hasTiles,onCopied])
  useEffect(()=>{
   if(state!=='pending')return
@@ -124,17 +162,40 @@ function EventNamedLayouts({event,workplace,station,locale,canApply,hasTiles,blo
   }
  },[state,check])
  async function assign(){
-  if(request.current||writing||blocked||!canApply||hasTiles||!choice||state==='pending')return
+  if(request.current||writing||blocked||report||!canApply||hasTiles||!choice||state==='pending'||state==='copied')return
   request.current=true;setWriting(true);setReport(null)
   try{
    const response=await rpc('upt_register_layout_event_assign',{p_event:event,p_workplace:workplace,p_station:station,p_layout:choice})
-   if(response.error||!response.data||typeof response.data!=='object')throw Error('layout not assigned')
-   const next=response.data as EventLayoutStatus
+   if(response.error)throw Error('layout not assigned')
+   const next=readLayoutStatus(response.data)
+   if(!next||next.id!==choice)throw Error('layout not confirmed')
    if(mounted.current)setAssignment(next)
   }catch{if(mounted.current)setReport('apply')}
   finally{request.current=false;if(mounted.current)setWriting(false)}
  }
- return <section className="space-y-2 rounded border p-3" data-event-layout-picker>
+ async function changePending(layout:string|null){
+  if(request.current||writing||blocked||!canChangePending||!pendingGeneration||
+   (layout===null&&!confirmingCancel)||(layout!==null&&(!layout||layout===assignment?.id)))return
+  request.current=true;setWriting(true);setCancelGeneration(null)
+  try{
+   const response=await rpc('upt_register_layout_event_change_pending',{p_event:event,p_workplace:workplace,p_station:station,
+    p_generation:pendingGeneration,p_layout:layout})
+   if(response.error)throw Error('layout change not confirmed')
+   const next=readLayoutStatus(response.data)
+   if(layout===null?next!==null:(!next||next.id!==layout||!next.generation||next.generation===pendingGeneration))throw Error('unexpected layout confirmation')
+   if(mounted.current){setAssignment(next);setReport(null)}
+  }catch{if(mounted.current)setReport('status')}
+  finally{request.current=false;if(mounted.current)setWriting(false)}
+ }
+ const chooseLayout=(pending:boolean)=><label className="grid gap-1">{copy.choose}
+  <select aria-label={copy.choose} value={pending&&choice===assignment?.id?'':choice} disabled={writing||blocked} className="rounded border bg-background p-2"
+   onChange={event=>setChoice(event.currentTarget.value)}>
+   <option value="">{copy.choose}</option>
+   {layouts.filter(layout=>!pending||layout.id!==assignment?.id).map(layout=><option key={layout.id} value={layout.id}>
+    {layout.name}{layout.isDefault?' · '+copy.default:''}
+   </option>)}
+  </select></label>
+ return <section className="space-y-2 rounded border p-3" data-event-layout-picker data-no-translate>
   <div className="flex flex-wrap justify-between gap-2"><h3 className="font-semibold">{copy.heading}</h3>
    <a className="underline" href={templatePath(workspace)}>{copy.library}</a>
   </div>
@@ -142,50 +203,93 @@ function EventNamedLayouts({event,workplace,station,locale,canApply,hasTiles,blo
   {report&&<div role="alert">{copy.failed} <button type="button" className="underline" onClick={()=>report==='load'?setRefresh(i=>i+1):void check(true)}>{copy.refresh}</button></div>}
   {hasTiles&&!assignment&&<p>{copy.existing}</p>}
   {loaded&&!report&&!layouts.length&&<p>{copy.empty}</p>}
-  {canApply&&!hasTiles&&state!=='pending'&&state!=='copied'&&report!=='load'&&layouts.length>0&&<div className="flex flex-wrap items-end gap-2">
-   <label className="grid gap-1">{copy.choose}<select aria-label={copy.choose} value={choice} disabled={writing||blocked} className="rounded border bg-background p-2" onChange={event=>setChoice(event.currentTarget.value)}>
-    <option value="">{copy.choose}</option>
-    {layouts.map(layout=><option key={layout.id} value={layout.id}>{layout.name}{layout.isDefault?' · '+copy.default:''}</option>)}
-   </select></label>
+  {canApply&&!hasTiles&&state!=='pending'&&state!=='copied'&&!report&&layouts.length>0&&<div className="flex flex-wrap items-end gap-2">
+   {chooseLayout(false)}
    <button type="button" className="rounded border px-3 py-2" disabled={!choice||writing||blocked} onClick={()=>void assign()}>{copy.apply}</button>
   </div>}
   {assignment&&<div className="space-y-1">
    <p role="status">{assignment.name&&<b>{assignment.name}: </b>}{copy[assignment.state]}</p>
    {state==='pending'&&<><ul className="list-inside list-disc">
     {assignment.pending.map((item,index)=><li key={item.name+index}>{item.name}{item.stockName&&item.stockName!==item.name?' → '+item.stockName:''} · {item.state==='pending'?copy.missing:copy.ambiguous}</li>)}
-   </ul><button type="button" className="underline" onClick={()=>void check(true)}>{copy.refresh}</button></>}
+   </ul>{!report&&!confirmingCancel&&<button type="button" className="underline" disabled={writing||blocked} onClick={()=>void check(true,true)}>{copy.reconcile}</button>}
+   {canChangePending&&(confirmingCancel?<div className="space-y-1">
+    <p>{cancelHint}</p>
+    <div className="flex flex-wrap gap-2">
+     <button type="button" disabled={writing||blocked} className="rounded border px-3 py-2" onClick={()=>void changePending(null)}>{confirmCancel}</button>
+     <button type="button" disabled={writing||blocked} className="underline" onClick={()=>setCancelGeneration(null)}>{back}</button>
+    </div>
+   </div>:<div className="flex flex-wrap items-end gap-2">
+    {layouts.some(layout=>layout.id!==assignment.id)&&<>{chooseLayout(true)}
+     <button type="button" className="rounded border px-3 py-2" disabled={!choice||choice===assignment.id||writing||blocked}
+      onClick={()=>void changePending(choice)}>{replacePending}</button></>}
+    <button type="button" className="rounded border px-3 py-2" disabled={writing||blocked}
+     onClick={()=>setCancelGeneration(pendingGeneration??null)}>{cancelPending}</button>
+   </div>)}</>}
   </div>}
  </section>
 }
 
-export function LiveRegisterCatalog({event,initialWorkplace,locale,workspace='administration'}:{event:string;initialWorkplace?:string;locale:Locale;workspace?:RegisterWorkspace}){
+type CatalogProps={event:string;initialWorkplace?:string;locale:Locale;workspace?:RegisterWorkspace}
+export function LiveRegisterCatalog(props:CatalogProps){
+ return <EventRegisterCatalog key={props.event} {...props}/>
+}
+
+function EventRegisterCatalog({event,initialWorkplace,locale,workspace='administration'}:CatalogProps){
  const [workplace,setWorkplace]=useState(initialWorkplace??'')
  const [state,setState]=useState<{workplace:string;result?:Awaited<ReturnType<typeof load>>;failed?:boolean}|null>(null)
+ const [choices,setChoices]=useState<{event:string;workplaces:Snapshot['workplaces']}|null>(null)
  const [refresh,setRefresh]=useState(0)
  const [pending,setPending]=useState(false)
  const [saveError,setSaveError]=useState(false)
+ const [photoRetrying,setPhotoRetrying]=useState(false)
  const busy=useRef(false)
+ const photoRetry=useRef(false)
  const refreshCopied=useCallback(()=>setRefresh(i=>i+1),[])
  const [title,stationLabel,choose,loading,failed,retry,unconfigured,eventpay,bar,merch,setup,dormant]=messages[locale]
+ const [photosUnavailable,reloadPhotos]=photoCopy[locale]
  useEffect(()=>{
   let active=true
-  void load(event,workplace).then(result=>{if(active)setState({workplace,result})})
-   .catch(()=>{if(active)setState(previous=>previous?.workplace===workplace&&previous.result?previous:{workplace,failed:true})})
+  void load(event,workplace).then(result=>{
+   if(!active)return
+   setChoices({event,workplaces:result.snapshot.workplaces})
+   setState({workplace,result})
+  }).catch(()=>{
+   if(active)setState(previous=>previous?.workplace===workplace&&previous.result?{...previous,failed:true}:{workplace,failed:true})
+  })
   return ()=>{active=false}
  },[event,workplace,refresh])
  const result=state?.workplace===workplace?state.result:undefined
- const options=state?.result?.snapshot.workplaces??[]
+ // A failed catalogue read says nothing about the known workplace choices.
+ const options=choices?.event===event?choices.workplaces:[]
+ const loadFailed=Boolean(state?.workplace===workplace&&state.failed)
  const current=Boolean(workplace&&result)
  const station=result?.snapshot.station
  const scope={p_event:event,p_workplace:workplace}
+ async function retryPhotos(){
+  if(!workplace||loadFailed||!result?.missingPhotoIds.length||photoRetry.current||busy.current)return
+  photoRetry.current=true;setPhotoRetrying(true)
+  try{
+   const photos=await loadPhotos(event,workplace,result.missingPhotoIds)
+   setState(current=>{
+    // Do not attach a late response to another workplace or a newer catalogue.
+    if(!current||current.workplace!==workplace||current.result!==result||current.failed)return current
+    return {...current,result:{...result,tiles:result.tiles.map(tile=>photos[tile.id]?{...tile,imageSrc:photos[tile.id]}:tile),
+     missingPhotoIds:result.missingPhotoIds.filter(id=>!photos[id])}}
+   })
+  }finally{photoRetry.current=false;setPhotoRetrying(false)}
+ }
+
  async function mutate(name:RpcName,args:RpcArgs){
-  if(busy.current)return false
+  if(busy.current||loadFailed||!result)return false
   busy.current=true;setPending(true);setSaveError(false)
   try{
    const response=await rpc(name,args)
    if(response.error){setSaveError(true);return false}
-   try{setState({workplace,result:await load(event,workplace)})}
-   catch{setState({workplace,failed:true})}
+   try{
+    const next=await load(event,workplace)
+    setChoices({event,workplaces:next.snapshot.workplaces})
+    setState({workplace,result:next})
+   }catch{setState(previous=>previous?.workplace===workplace?{...previous,failed:true}:{workplace,failed:true})}
    return true
   }catch{setSaveError(true);return false}
   finally{busy.current=false;setPending(false)}
@@ -197,12 +301,12 @@ export function LiveRegisterCatalog({event,initialWorkplace,locale,workspace='ad
     <option value="">{choose}</option>
     {options.map(w=><option key={w.id} value={w.id}>{w.name}</option>)}
    </select></label>
-   {state?.workplace===workplace&&state.failed?
-    <div role="alert">{failed} <button type="button" onClick={()=>{setState(null);setRefresh(i=>i+1)}}>{retry}</button></div>:
+   {loadFailed?
+    <div role="alert">{failed} <button type="button" onClick={()=>setRefresh(i=>i+1)}>{retry}</button></div>:
     !result&&<p role="status">{loading}</p>}
    {saveError&&<p role="alert">{failed}</p>}
-   {result?.snapshot.mode==='eventpay'&&<p>{eventpay}</p>}
-   {current&&!station&&result?.snapshot.mode!=='eventpay'&&<div className="space-y-2">
+   {!loadFailed&&result?.snapshot.mode==='eventpay'&&<p>{eventpay}</p>}
+   {!loadFailed&&current&&!station&&result?.snapshot.mode!=='eventpay'&&<div className="space-y-2">
     <p>{unconfigured}</p>
     {result?.snapshot.canConfigure&&<>
      <p>{dormant}</p>
@@ -212,7 +316,11 @@ export function LiveRegisterCatalog({event,initialWorkplace,locale,workspace='ad
      </button>)}
     </>}
    </div>}
-   {result&&station&&<>
+   {result&&station&&<div className="space-y-3" hidden={loadFailed} inert={loadFailed}>
+    {result.missingPhotoIds.length>0&&<div role="alert">{photosUnavailable}{' '}
+     <button type="button" className="underline" data-register-photo-retry disabled={photoRetrying||pending}
+      onClick={()=>void retryPhotos()}>{reloadPhotos}</button>
+    </div>}
     <EventNamedLayouts key={workplace+':'+station} event={event} workplace={workplace} station={station} locale={locale}
       canApply={result.snapshot.canEdit} hasTiles={result.snapshot.tiles.length>0} blocked={pending} onCopied={refreshCopied} workspace={workspace}/>
     <RegisterCatalogEditor key={workplace} station={station} tiles={result.tiles} inventory={result.snapshot.stock}
@@ -223,6 +331,6 @@ export function LiveRegisterCatalog({event,initialWorkplace,locale,workspace='ad
      p_color:input.color??null,p_price:input.station==='bar'?input.voucherPrice:input.priceCents,
      p_photo_jpeg:photo?await registerPhotoJpeg(photo):null})}
     archiveTile={tile=>mutate('upt_own_register_archive_tile',{...scope,p_station:station,p_tile:tile})}/>
-   </>}
+   </div>}
  </section>
 }

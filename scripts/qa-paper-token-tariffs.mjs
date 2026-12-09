@@ -11,9 +11,11 @@ const result=async(sql,args)=>(await db.query(sql,args)).rows[0].value
 const read=eventId=>result('select public.upt_admin_paper_token_tariff_get($1) as value',[eventId])
 const save=(eventId,rev,price=200,minimum=1000,amounts=[200,500,1000,2000,5000],strip=5,allowHalf=false)=>
  result('select public.upt_admin_paper_token_tariff_save($1,$2,$3,$4,$5,$6,$7) as value',[eventId,price,strip,allowHalf,minimum,amounts,rev])
+const saveCup=(eventId,rev,cup,price=300,half=true)=>
+ result('select public.upt_admin_paper_token_tariff_eco_save($1,$2,$3,$4,$5,$6,$7,$8) as value',[eventId,price,5,half,1000,[200,500,1000,2000,5000],rev,cup])
 try{
  await db.exec(`
- create role anon; create role authenticated;
+ create role anon; create role authenticated; create role service_role;
  create schema auth; create schema upt_private;
  create function auth.uid() returns uuid language sql stable as $f$select nullif(current_setting('qa.uid',true),'')::uuid$f$;
  create function public.upt_is_approved() returns boolean language sql stable as $f$select auth.uid() in ('${staff}','${office}','${admin}')$f$;
@@ -54,7 +56,28 @@ try{
  assert.deepEqual(await save(event,3,200,1000,[1000,500,200,2000]),{settings:{voucherCents:200,vouchersPerStrip:5,allowHalf:false,minimumCents:1000,amounts:[1000,500,200,2000]},revision:4,locked:false,reason:null})
  assert.deepEqual((await read(event)).settings.amounts,[1000,500,200,2000])
  await assert.rejects(db.query('select * from upt_private.paper_token_tariffs'),{code:'42501'})
+ await db.exec('reset role')
+ await db.exec(await readFile(new URL('../supabase/migrations/20261206174800_admin_eco_cup_tariff.sql',import.meta.url),'utf8'))
+ await auth(null)
+ await assert.rejects(saveCup(event,4,150),{code:'42501'})
+ await auth(staff)
+ await assert.rejects(saveCup(event,4,150),{code:'42501'})
+ await auth(office)
+ await assert.rejects(saveCup(unassigned,0,150),{code:'42501'})
+ assert.equal((await read(event)).settings.ecoCupCents,undefined)
+ await assert.rejects(saveCup(event,4,150,200),{message:'paper_tokens_cup_inexact'})
+ await assert.rejects(saveCup(event,4,150,300,false),{message:'paper_tokens_cup_inexact'})
+ await assert.rejects(saveCup(event,4,0),{message:'paper_tokens_cup_inexact'})
+ assert.equal((await read(event)).revision,4)
+ assert.equal((await saveCup(event,4,150)).settings.ecoCupCents,150)
+ await assert.rejects(saveCup(event,4,null),{code:'40001'})
+ await assert.rejects(save(event,5,200),{message:'paper_tokens_cup_inexact'})
+ assert.equal((await save(event,5,300,1000,[500,1000],5,true)).settings.ecoCupCents,150)
+ assert.equal((await saveCup(event,6,150,150,false)).settings.ecoCupCents,150)
+ assert.equal((await saveCup(event,7,null,200,false)).settings.ecoCupCents,undefined)
+ assert.equal((await read(event)).revision,8)
  await auth(admin)
+ await assert.rejects(saveCup(external,0,150),{message:'paper_tokens_eventpay'})
  assert.deepEqual(await read(external),{settings:null,revision:0,locked:true,reason:'eventpay'})
  await assert.rejects(save(external,0),{message:'paper_tokens_eventpay'})
  await db.exec('reset role')
@@ -64,12 +87,12 @@ try{
  await db.query("insert into upt_private.paper_register_events(event_id,mode,paper_issued) values ($1,'own',1)",[event])
  await auth(office)
  assert.equal((await read(event)).locked,true)
- await assert.rejects(save(event,4),{message:'paper_tokens_tariff_locked'})
+ await assert.rejects(saveCup(event,8,150),{message:'paper_tokens_tariff_locked'})
  await db.exec('reset role')
  await db.query('update upt_private.paper_register_events set paper_issued=0 where event_id=$1',[event])
  await db.query("update public.events set start_at=now()-interval '10 minutes' where id=$1",[event])
  await auth(office)
  assert.equal((await read(event)).locked,true)
- await assert.rejects(save(event,4),{message:'paper_tokens_tariff_locked'})
- console.log('Signed Administration token settings: price, minimum, strip size and an adjustable ordered tile layout, revisions, other events/roles denied, EventPay locked, no stock or settlement activation.')
+ await assert.rejects(saveCup(event,8,150),{message:'paper_tokens_tariff_locked'})
+ console.log('Signed Administration token settings: price, minimum, strip size and an adjustable ordered tile layout; optional compatible eco cup credit saves atomically and old clients preserve it; revisions, other events/roles denied, EventPay locked, no stock or settlement activation.')
 }finally{await db.close()}

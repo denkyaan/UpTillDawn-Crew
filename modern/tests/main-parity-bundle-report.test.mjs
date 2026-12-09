@@ -44,3 +44,39 @@ test('the writable browser build stays private and reports no release permission
  assert.match(local,/cleanupAndVerify/)
  assert.match(workflow,/UPT_LOCAL_WRITABLE_MAIN_QA:.*migration\/phase-2-3-writable-main-readiness/)
 })
+
+test('the draft PR full local bundle cannot be green with missing, stale or failed localized browser evidence',async()=>{
+ const {includeExactCandidateEvidence}=await import('./main-parity-bundle-report.mjs')
+ const {localizedBrowserSuites,localizedSalesLocales}=await import('./localized-browser-suite.mjs')
+ const report=assembleMainParityBundle({...binding,outcomes})
+ const valid={version:1,scope:'disposable-localized-browser-controls',validatedSha:report.sha,compiledSha:report.sha,runId:report.run,runAttempt:report.attempt,
+  suites:localizedBrowserSuites.map(({id})=>({id,status:'pass',durationMs:5,...(id==='qa-sales-filter-retry-browser.mjs'?
+   {shards:localizedSalesLocales.map(locale=>({locale,status:'pass',durationMs:5}))}:{})}))}
+ for(const input of [{},{localizedOutcome:'failure',localized:valid},{localizedOutcome:'success',localized:{...valid,runAttempt:'90'}}]){
+  const rejected=includeExactCandidateEvidence(report,{localizedRequired:true,...input})
+  assert.equal(rejected.isolatedBundlePassed,false)
+  assert.equal(rejected.exactCandidate.localizedBrowserControls,false)
+ }
+ const green=includeExactCandidateEvidence(report,{localizedRequired:true,localizedOutcome:'success',localized:valid})
+ assert.equal(green.isolatedBundlePassed,true)
+ assert.equal(green.mainCutoverAllowed,false)
+})
+
+test('required packaged cashier evidence needs exact Worker proof and an explicit successful step',async()=>{
+ const {includeExactCandidateEvidence}=await import('./main-parity-bundle-report.mjs')
+ const report={sha:'a'.repeat(40),run:'17',attempt:'2',isolatedBundlePassed:true,hosted:{},local:{},mainCutoverAllowed:false}
+ const valid={scope:'packed-main-workerd-disposable-cashier',validatedSha:report.sha,runId:report.run,runAttempt:report.attempt,
+  packagedWorkerSha256:'7'.repeat(64),releaseProfileSha256:'8'.repeat(64),stations:['tokens','bar','merch'],
+  disabledDefaultVerified:true,wrongOriginAndAnonymousDenied:true,lostResponseNoReplayVerified:true,
+  fixturePermissionsRestored:true,externalRequestsSent:0,versionUploaded:false}
+ for(const [packedRegisterOutcome,packedRegister] of [
+  ['skipped',valid],['success',null],['success',{...valid,runAttempt:'1'}],
+  ['success',{...valid,stations:['tokens','bar','bar']}],['success',{...valid,disabledDefaultVerified:false}],
+ ]){
+  assert.equal(includeExactCandidateEvidence(report,{packedRegisterRequired:true,packedRegisterOutcome,packedRegister}).isolatedBundlePassed,false)
+ }
+ const green=includeExactCandidateEvidence(report,{packedRegisterRequired:true,packedRegisterOutcome:'success',packedRegister:valid})
+ assert.equal(green.isolatedBundlePassed,true)
+ assert.equal(green.exactCandidate.packedRegisterWorkerd,true)
+ assert.equal(green.mainCutoverAllowed,false)
+})

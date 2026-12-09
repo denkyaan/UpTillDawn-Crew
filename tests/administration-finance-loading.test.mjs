@@ -5,6 +5,7 @@ import {createRequire} from 'node:module'
 import {runInNewContext} from 'node:vm'
 import ts from 'typescript'
 import {peppolFieldLabels,localeIndex} from '../lib/administration/peppol-copy.ts'
+import {parseDocumentBalanceEvidence} from '../lib/administration/document-balance-evidence.ts'
 import {boundedQueries} from '../lib/administration/bounded-queries.ts'
 
 const require=createRequire(import.meta.url)
@@ -16,7 +17,7 @@ function financePage(db){
  const exported={}
  const actions=Object.fromEntries([...source.matchAll(/async function (\w+)\(/g)].map(match=>[match[1],()=>null]))
  runInNewContext(compiled,{
-  ...actions,exports:exported,require,boundedQueries,
+  ...actions,exports:exported,require,boundedQueries,parseDocumentBalanceEvidence,URLSearchParams,
   financeAccess:async()=>({supabase:db,isAdmin:true}),requestUiLocale:async()=> 'en',
   Link:()=>null,PeppolDocumentFields:()=>null,InvoiceLineCsvImport:()=>null,CloudmersiveOcrPreview:()=>null,LocalDocumentOcrPreview:()=>null,BillingAddressFields:()=>null,peppolFieldLabels,localeIndex,
  })
@@ -67,12 +68,17 @@ test('finance limits register reads to three simultaneous queries and waits for 
  assert.equal(balanceRequested,true)
 })
 
-test('a failed document-balance lookup still prevents rendering incomplete financial totals',async()=>{
+test('a failed document-balance lookup suppresses document controls while leaving exact ledger totals',async()=>{
  const db={
   from:()=>query({data:[],error:null}),
   rpc:name=>Promise.resolve(name==='upt_administration_finance_summary'?{data:{...summary,documents:'1'},error:null}:{data:null,error:{message:'Denied'}}),
  }
- await assert.rejects(()=>financePage(db)({searchParams:Promise.resolve({})}),/Financial ledger unavailable/)
+ const result=await financePage(db)({searchParams:Promise.resolve({})})
+ const tree=JSON.stringify(result)
+ assert.match(tree,/data-finance-document-balance-unavailable/)
+ assert.match(tree,/Document balances could not be fully verified/)
+ assert.match(tree,/href":"\/portals\/administration\/finance"/)
+ assert.doesNotMatch(tree,/Denied|Mark as paid/)
 })
 
 test('empty RLS ledger renders without requesting document-scoped tables or balances',async()=>{
@@ -95,4 +101,15 @@ test('empty RLS ledger renders without requesting document-scoped tables or bala
  assert.deepEqual(started.sort(),['upt_administration_finance_summary','admin_counterparties','events'].sort(),
   'Empty finance ledger made unnecessary document-related reads')
  assert.equal(balances,0,'An empty ledger must not request per-document balances')
+})
+
+test('document balances match each exact identity and validate all three cent amounts',()=>{
+ const ids=['10000000-0000-4000-8000-000000000001','10000000-0000-4000-8000-000000000002']
+ const [a,b]=ids.map(id=>({id,paid_cents:'0',credited_cents:'0',outstanding_cents:'1000'}))
+ assert.deepEqual([...parseDocumentBalanceEvidence(ids,[b,a]).keys()],[b.id,a.id])
+ for(const data of [[a,a],[a,{...b,id:'10000000-0000-4000-8000-000000000003'}],[a,{...b,paid_cents:0}],
+  [a,{...b,credited_cents:'-1'}],[a,{...b,outstanding_cents:'9223372036854775808'}],[a],null]){
+  assert.equal(parseDocumentBalanceEvidence(ids,data),null)
+ }
+ assert.equal(parseDocumentBalanceEvidence([a.id,a.id],[a,a]),null)
 })

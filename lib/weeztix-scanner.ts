@@ -18,3 +18,11 @@ export function isEntranceWorkplace(name:string):boolean{
 export function validWeeztixBarcode(value:unknown):value is string{
  return typeof value==="string"&&value.length>=6&&value.length<=160&&/^[a-zA-Z0-9_-]+$/.test(value)
 }
+
+// Never attach an old online response to a new manual entry.
+export const WEEZTIX_CODE_CHANGED={
+ nl:'De controle hoort bij de vorige ticketcode. Controleer die ticketstatus vóór je opnieuw probeert.',
+ en:'The check belongs to the previous ticket code. Check that ticket’s status before trying again.',
+ fr:'La vérification concerne le code précédent. Vérifiez le statut de ce billet avant de réessayer.',
+ de:'Die Prüfung gehört zum vorherigen Ticketcode. Prüfe dessen Status vor einem erneuten Versuch.',
+} as const

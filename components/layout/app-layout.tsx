@@ -340,7 +340,8 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
   const showSettings=feature("settings",true)
   const showPlatform=feature("platform",Boolean(isAdmin))
   const featureVisibility={overview:showOverview,events:showEvents,operations:showOperations,workplaces:showWorkplaces,inventory:showInventory,guestlist:showGuestlist,sales:showSales,shifts:showShifts,briefings:showBriefings,tasks:showTasks,chat:showChat,crew:showCrew,incidents:showIncidents,exports:showExports,personnel:showPersonnel,platform:showPlatform,settings:showSettings}
-  const showUrgent=!pathname.startsWith("/chat")&&!isAdmin&&showIncidents&&effectiveContext.shiftActive
+  const officeIncidents="/portals/administration/modules/incidents"
+  const showUrgent=!pathname.startsWith("/chat")&&pathname!==officeIncidents&&!isAdmin&&showIncidents&&effectiveContext.shiftActive
   const inDedicatedPortal=pathname.startsWith("/portals/promotion")||pathname.startsWith("/portals/administration")
   const showFloatingChat=showChat&&!inDedicatedPortal&&!navigationExpanded
 
@@ -370,14 +371,14 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
             ? <div role={workplaceContextPending?"status":undefined} data-feature-hidden={!workplaceContextPending||undefined} className="m-4 rounded-2xl border p-6 text-muted-foreground">{workplaceContextPending?"LADEN…":"Deze functie is verborgen voor jouw rol of huidige context."}</div>
             : <>
                 {!currentUsable&&!previewAll&&<p className="m-3 rounded-xl border p-3 text-sm text-muted-foreground">Alleen-lezen: deze functie is zichtbaar, maar momenteel niet bruikbaar voor jouw rol.</p>}
-                <div inert={contentLocked&&!previewAll}>{children}</div>
+                <div inert={contentLocked&&!previewAll} data-workplace-context-ready={currentFeature==="workplaces"?verifiedWorkplaceAssignment===true:undefined}>{children}</div>
               </>}
         </main>
       </div>
     </div>
 
     {!pathname.startsWith("/chat")&&<>
-      {showUrgent&&<Link prefetch={false} href="/incidents" className="fixed bottom-20 left-4 z-50 rounded-full bg-red-600 px-5 py-4 font-black text-white print:hidden lg:hidden">{({nl:"HELP",en:"HELP",fr:"AIDE",de:"HILFE"} as Record<SupportedUiLocale,string>)[uiLocale]}<CountBadge count={incidentMissed}/></Link>}
+      {showUrgent&&<Link prefetch={false} href={administrationPortal?officeIncidents+"?help=1":"/incidents"} className="fixed bottom-20 left-4 z-50 rounded-full bg-red-600 px-5 py-4 font-black text-white print:hidden lg:hidden">{({nl:"HELP",en:"HELP",fr:"AIDE",de:"HILFE"} as Record<SupportedUiLocale,string>)[uiLocale]}<CountBadge count={incidentMissed}/></Link>}
     </>}
   </div>
 }

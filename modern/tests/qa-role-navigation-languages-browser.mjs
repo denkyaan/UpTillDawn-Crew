@@ -9,7 +9,7 @@ const origin='http://127.0.0.1:55350'
 const database=process.env.UPT_UI_FIXTURE_DB_ORIGIN||'http://127.0.0.1:55351'
 assert.ok(['http://127.0.0.1:55351','http://127.0.0.1:54321'].includes(database),'ISOLATED_UI_FIXTURE_DATABASE_ONLY')
 if(database.endsWith(':54321'))assert.equal(process.env.BOT_SUPABASE_URL,database,'DISPOSABLE_CI_DATABASE_REQUIRED')
-const dist=fileURLToPath(new URL('../dist',import.meta.url))
+const dist=process.env.QA_OFFICE_STATIC_ROOT||fileURLToPath(new URL('../dist',import.meta.url))
 const server=createServer(async(req,res)=>{
  const {pathname}=new URL(req.url,origin)
  const file=pathname.startsWith('/assets/')||pathname.includes('.')?pathname:'/index.html'

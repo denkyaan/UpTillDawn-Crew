@@ -1,0 +1,144 @@
+import assert from 'node:assert/strict'
+import {createServer} from 'node:http'
+import {readFile} from 'node:fs/promises'
+import {join,resolve} from 'node:path'
+import {chromium} from 'playwright'
+
+const port=55426, origin='http://127.0.0.1:'+port, database='http://127.0.0.1:54321'
+assert.equal(process.env.BOT_SUPABASE_URL,database,'DISPOSABLE_CI_DATABASE_REQUIRED')
+const root=resolve(process.env.QA_OFFICE_STATIC_ROOT||new URL('../dist',import.meta.url).pathname)
+const actorId='8bf9ce34-a2c7-4a1f-bfff-76b309e31be4', one='41c1d478-d738-4648-8824-f9ccf21ca701'
+const two='d4e22682-f91f-4d6e-85ea-677123ef9161', unavailable='0bcf6112-51f7-4e98-b6e7-6e9a1f2cfa0d'
+const actor={id:actorId,email:'qa@example.invalid',aud:'authenticated',role:'authenticated',app_metadata:{},user_metadata:{},identities:[],created_at:'2026-01-01T00:00:00Z'}
+const encode=o=>Buffer.from(JSON.stringify(o)).toString('base64url'), expires_at=Math.floor(Date.now()/1000)+3600
+const session={access_token:encode({alg:'HS256'})+'.'+encode({sub:actorId,exp:expires_at,role:'authenticated',aal:'aal1'})+'.fixture',
+ token_type:'bearer',refresh_token:'fixture-refresh',expires_at,expires_in:3600,user:actor}
+const record=(id,name)=>({id,name,status:'draft',start_at:'2034-01-01T10:00:00Z',end_at:'2034-01-01T12:00:00Z'})
+const events=[record(one,'Synthetic Alpha'),record(two,'Synthetic Beta')]
+const postOne='6ebe57fe-949f-4e31-bb5f-da5b0456de88',postTwo='6cebaa98-4a05-4d49-a0ac-5dd31f8afbed'
+const labels={
+ nl:['Het gekozen evenement of de werkplek is niet beschikbaar. Er wordt geen ander evenement geopend.','Opnieuw proberen'],
+ fr:['L’événement ou le poste sélectionné est indisponible. Aucun autre événement n’est ouvert.','Réessayer'],
+ en:['The selected event or workplace is unavailable. No other event has been opened.','Try again'],
+ de:['Die ausgewählte Veranstaltung oder der Arbeitsplatz ist nicht verfügbar. Es wird keine andere Veranstaltung geöffnet.','Erneut versuchen'],
+}
+const posts=[{id:postOne,event_id:one,name:'Fixture post A'},{id:postTwo,event_id:two,name:'Fixture post B'}]
+const lists=posts.map(({id,event_id},i)=>({id:i?'c-two':'c-one',workplace_id:id,event_id,kind:'opening',
+ title:i?'Checklist Bravo':'Checklist Alpha',status:'open',created_at:'2034-01-01T10:00:00Z'}))
+const server=createServer(async(req,res)=>{
+ const {pathname}=new URL(req.url,origin), asset=pathname.startsWith('/assets/')||pathname.includes('.')?pathname:'/index.html'
+ const types={js:'application/javascript',css:'text/css',html:'text/html',json:'application/json'}
+ try{res.setHeader('content-type',types[asset.split('.').at(-1)]||'application/octet-stream');res.end(await readFile(join(root,asset)))}
+ catch{res.statusCode=404;res.end()}
+})
+await new Promise(r=>server.listen(port,'127.0.0.1',r))
+let browser
+try{
+ browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||undefined,args:['--no-sandbox']})
+ const old=process.env.UPT_BRIEFING_BEFORE==='1'
+ const paths=['/briefings','/portals/administration/modules/briefings']
+ for(const [locale,[missing,retry]] of Object.entries(labels)){
+  await Promise.all((old?[false]:[false,true]).map(async mobile=>{
+   const ctx=await browser.newContext({locale,serviceWorkers:'block',viewport:{width:mobile?390:1280,height:844},isMobile:mobile,hasTouch:mobile})
+   try{
+    await ctx.addCookies([{name:'sb-127-auth-token',value:'base64-'+encode(session),url:origin},
+     {name:'uptilldawn-language',value:locale,url:origin},{name:'uptilldawn-language-source',value:'account',url:origin}])
+    await ctx.routeWebSocket('**/*',ws=>ws.close())
+    let role='admin', outage=false
+    const reads=[],writes=[]
+    const headers={'access-control-allow-origin':origin,'access-control-allow-headers':'*','access-control-allow-methods':'GET,POST,HEAD,OPTIONS'}
+    await ctx.route('**/*',async r=>{
+     const loc=new URL(r.request().url()), method=r.request().method(), key=loc.pathname.split('/').at(-1)
+     if(loc.origin===origin&&!loc.pathname.startsWith('/api'))return r.continue()
+     if(loc.origin!==database)return r.fulfill({status:404,json:{}})
+     if(method==='OPTIONS')return r.fulfill({status:204,headers})
+     if(key==='operational_checklists')reads.push([loc.searchParams.get('event_id'),loc.searchParams.get('workplace_id')])
+     if(method==='POST'&&/checklist.*(set|create|complete)|briefing.*create/.test(key))writes.push(key)
+     const scopeCatalogue=key==='events'&&loc.searchParams.get('select')?.includes('timezone')
+     if(scopeCatalogue&&outage)return r.fulfill({status:503,json:{code:'PGRST000',message:'PRIVATE diagnostic'},
+      headers:{...headers,'retry-after':'0','access-control-expose-headers':'Retry-After'}})
+     let json=key==='upt_current_session_context'?[{id:actorId,role,effective_role:role,approved:true,account_blocked:false,is_owner:false,full_name:'Fictieve medewerker',email:actor.email,verified_email:actor.email}]:
+      loc.pathname==='/auth/v1/user'?actor:
+      ['upt_is_admin','upt_can_manage_administration'].includes(key)?role==='admin':
+      key==='upt_my_portal_assignments'?[{portal:'administration',role:'administrative_staff',approved:true,revoked_at:null}]:
+      ['upt_chat_unread_total','upt_notification_badge_count'].includes(key)?0:
+      key==='responsible_assignments'?[{event_id:two,workplace_id:postTwo}]:
+      key==='event_members'?[{event_id:two,user_id:actorId}]:
+      key==='events'?(role==='admin'?events:[events[1]]):
+      key==='workplaces'?(role==='admin'?posts:[posts[1]]):
+      key==='operational_checklists'?lists:[]
+     // An extra row deliberately proves UI validation as well as the actual query's event filter.
+     if((r.request().headers().accept||'').includes('application/vnd.pgrst.object')&&Array.isArray(json))json=json[0]??null
+     return r.fulfill({status:200,json,headers})
+    })
+    const page=await ctx.newPage()
+    page.setDefaultTimeout(14000)
+    const goto=url=>page.goto(url,{waitUntil:'domcontentloaded'}), touch=target=>mobile?target.tap():target.click()
+    const blocked=page.locator('[data-briefing-scope-unavailable]')
+    const create=page.locator('form').filter({has:page.locator('[data-briefing-create]')})
+    const chooser=create.locator('select[name=event_id]')
+    const checklist=page.locator('[data-operational-checklist-ready]')
+    for(const path of paths){
+     const target=origin+path+'?event='+unavailable
+     reads.length=0
+     await goto(target)
+     if(old){
+      await chooser.waitFor()
+      await checklist.getByText('Checklist Alpha',{exact:true}).waitFor()
+      assert.equal(page.url(),target)
+      assert.equal(await chooser.inputValue(),one)
+      assert.ok(reads.some(([event])=>event===null))
+      console.log('Reproduced prior wrong-event briefing creation and unscoped checklists',path)
+      continue
+     }
+     await blocked.getByText(missing,{exact:true}).waitFor()
+     assert.equal(page.url(),target)
+     assert.equal(await create.count(),0)
+     assert.deepEqual(reads,[])
+     await goto(origin+path+'?event='+two+'&workplace='+postOne)
+     await blocked.getByText(missing,{exact:true}).waitFor()
+     assert.equal(await create.count(),0)
+     assert.deepEqual(reads,[])
+
+     const exact=origin+path+'?event='+two+'&workplace='+postTwo
+     await goto(exact)
+     await chooser.waitFor()
+     assert.equal(await chooser.inputValue(),two)
+     assert.deepEqual(await chooser.locator('option').evaluateAll(nodes=>nodes.map(node=>node.value)),['',two])
+     await checklist.getByText('Checklist Bravo',{exact:true}).waitFor()
+     assert.equal(await checklist.getByText('Checklist Alpha',{exact:true}).count(),0)
+     assert.ok(reads.length>0&&reads.every(([event,post])=>event==='eq.'+two&&post==='eq.'+postTwo))
+
+     outage=true
+     reads.length=0
+     await page.reload()
+     const retryLink=blocked.getByRole('link',{name:retry,exact:true})
+     await retryLink.waitFor()
+     assert.equal(await create.count(),0)
+     assert.deepEqual(reads,[])
+     assert.doesNotMatch(await blocked.textContent(),/PRIVATE/)
+     outage=false
+     await touch(retryLink)
+     await chooser.waitFor()
+     assert.equal(page.url(),exact)
+     assert.equal(await chooser.inputValue(),two)
+    }
+    if(!old){
+     role='responsible_lead'
+     reads.length=0
+     await goto(origin+'/briefings?event='+one)
+     await blocked.getByText(missing,{exact:true}).waitFor()
+     assert.deepEqual(reads,[])
+     await goto(origin+'/briefings?event='+two)
+     await chooser.waitFor()
+     await checklist.getByText('Checklist Bravo',{exact:true}).waitFor()
+     assert.equal(await chooser.inputValue(),two)
+     assert.ok(reads.length>0&&reads.every(([event,post])=>event==='eq.'+two&&post===null))
+     assert.deepEqual(writes,[])
+     console.log('PASS briefing event/workplace scope, retry and responsible role',locale,mobile?'mobile':'desktop')
+    }
+   }finally{await ctx.close()}
+  }))
+  if(old)break
+ }
+}finally{await browser?.close();await new Promise(r=>server.close(r))}

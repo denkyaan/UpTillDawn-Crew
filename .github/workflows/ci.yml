@@ -2,6 +2,11 @@ name: CI production
 
 on:
   workflow_dispatch:
+    inputs:
+      release_sha:
+        description: 'Exact Main commit authorized for production'
+        type: string
+        required: true
   workflow_call:
 
 # Revalidate the complete pipeline on the regenerated Next.js security lockfile.
@@ -23,8 +28,26 @@ jobs:
       BOT_TEST_BASE_URL: http://127.0.0.1:3000
       UPT_E2E_SESSION_BRIDGE: '1'
     steps:
+      - name: Require authorized snapshot before running production CI
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          REQUESTED_RELEASE_SHA: ${{ inputs.release_sha }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ "$GITHUB_REF" != refs/heads/main || ! "$REQUESTED_RELEASE_SHA" =~ ^[0-9a-f]{40}$ || "$GITHUB_SHA" != "$REQUESTED_RELEASE_SHA" ]]; then
+            echo "::error::Production CI blocked: the requested release is not the exact Main snapshot selected by GitHub."
+            exit 1
+          fi
+
       - name: Checkout
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          ref: ${{ github.sha }}
+
+      - name: Verify the tested checkout is the workflow snapshot
+        shell: bash
+        run: test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
 
       - name: Set up Node.js
         uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
@@ -664,10 +687,10 @@ jobs:
       - name: Start deployment for exact fully validated SHA
         env:
           GH_TOKEN: ${{ github.token }}
-          VALIDATED_SHA: ${{ github.sha }}
+          VALIDATED_SHA: ${{ inputs.release_sha }}
         shell: bash
         run: |
           set -euo pipefail
-          test "${#VALIDATED_SHA}" -eq 40
+          [[ "$VALIDATED_SHA" =~ ^[0-9a-f]{40}$ && "$VALIDATED_SHA" == "$GITHUB_SHA" ]]
           gh api -X POST "repos/${GITHUB_REPOSITORY}/actions/workflows/deploy-cloudflare.yml/dispatches" -f ref=main -f "inputs[release_sha]=${VALIDATED_SHA}"
           echo "Requested production deploy for fully validated SHA ${VALIDATED_SHA}"

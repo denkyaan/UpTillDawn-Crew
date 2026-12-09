@@ -17,7 +17,7 @@ on:
 concurrency:
   # A newer app-wide draft may run fast without canceling the acceptance
   # evidence already running on its reviewed predecessor.
-  group: fast-validation-${{ github.ref }}${{ github.event_name == 'pull_request' && (github.head_ref == 'automation/main-cross-portal' || github.head_ref == 'automation/production-no-live-provider-probe') && github.event.pull_request.draft == true && '-draft' || '' }}
+  group: fast-validation-${{ github.ref }}${{ github.event_name == 'pull_request' && ((github.head_ref == 'automation/main-cross-portal' || (github.event.pull_request.number == 580 && github.head_ref == 'automation/production-release-guard')) || github.head_ref == 'automation/production-no-live-provider-probe') && github.event.pull_request.draft == true && '-draft' || '' }}
   # Preserve in-flight isolated acceptance evidence when a newer phase PR
   # revision is queued; ordinary Main/other PR cancellation stays unchanged.
   cancel-in-progress: ${{ !(github.event_name == 'pull_request' && startsWith(github.head_ref, 'migration/phase-2-3-')) }}
@@ -63,7 +63,7 @@ jobs:
       - name: Install dependencies
         run: npm ci --prefer-offline --no-audit --no-fund
       - name: Exercise cross-portal automation in an empty PostgreSQL fixture
-        if: ${{ github.event_name == 'pull_request' && (github.head_ref == 'automation/main-cross-portal' || github.head_ref == 'automation/production-no-live-provider-probe') && github.event.pull_request.head.repo.full_name == github.repository }}
+        if: ${{ github.event_name == 'pull_request' && ((github.head_ref == 'automation/main-cross-portal' || (github.event.pull_request.number == 580 && github.head_ref == 'automation/production-release-guard')) || github.head_ref == 'automation/production-no-live-provider-probe') && github.event.pull_request.head.repo.full_name == github.repository }}
         timeout-minutes: 3
         shell: bash
         run: |
@@ -75,6 +75,11 @@ jobs:
           node scripts/qa-notification-inbox-bulk.mjs "$sandbox_dir/node_modules/@electric-sql/pglite/dist/index.js"
           node scripts/qa-draft-briefing-notices.mjs "$sandbox_dir/node_modules/@electric-sql/pglite/dist/index.js"
           node scripts/qa-available-crew-shift-matrix.mjs "$sandbox_dir/node_modules/@electric-sql/pglite/dist/index.js"
+          node scripts/qa-promotion-assignment-scope.mjs "$sandbox_dir/node_modules/@electric-sql/pglite/dist/index.js"
+          node scripts/qa-managed-god-sql-diagnostics.mjs "$sandbox_dir/node_modules/@electric-sql/pglite/dist/index.js"
+          node scripts/qa-dormant-register-receipts.mjs "$sandbox_dir/node_modules/@electric-sql/pglite/dist/index.js"
+          node scripts/qa-register-layout-library.mjs "$sandbox_dir/node_modules/@electric-sql/pglite/dist/index.js"
+          node scripts/qa-paper-token-tariffs.mjs "$sandbox_dir/node_modules/@electric-sql/pglite/dist/index.js"
       - name: Parallel lint, typecheck and unit tests
         shell: bash
         run: |
@@ -220,15 +225,17 @@ jobs:
   phase-two-three-local-acceptance:
     name: Uitgebreide Main-eindtest
     needs: fast
-    if: ${{ (github.event_name == 'pull_request' && startsWith(github.head_ref, 'migration/phase-2-3-') || github.event_name == 'pull_request' && github.event.pull_request.number == 577 && github.head_ref == 'feature/administration-shared-workspaces-paper-vouchers' || github.event_name == 'pull_request' && (github.head_ref == 'automation/main-cross-portal' || github.head_ref == 'automation/production-no-live-provider-probe') && github.event.pull_request.draft == false) && github.event.pull_request.head.repo.full_name == github.repository }}
+    if: ${{ (github.event_name == 'pull_request' && startsWith(github.head_ref, 'migration/phase-2-3-') || github.event_name == 'pull_request' && github.event.pull_request.number == 577 && github.head_ref == 'feature/administration-shared-workspaces-paper-vouchers' || github.event_name == 'pull_request' && ((github.head_ref == 'automation/main-cross-portal' || (github.event.pull_request.number == 580 && github.head_ref == 'automation/production-release-guard')) || github.head_ref == 'automation/production-no-live-provider-probe') && github.event.pull_request.draft == false) && github.event.pull_request.head.repo.full_name == github.repository }}
     permissions:
       contents: read
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    # PR #580 runs the complete browser, cashier and packaged Worker matrix.
+    # Keep its own outer budget without changing the fast job or step limits.
+    timeout-minutes: ${{ github.event_name == 'pull_request' && github.event.pull_request.number == 580 && github.head_ref == 'automation/production-release-guard' && 65 || 30 }}
     env:
       PGURL: postgresql://postgres:postgres@127.0.0.1:54322/postgres
-      UPT_LOCAL_SKIP_EXTERNAL_INTEGRATIONS: ${{ (github.head_ref == 'feature/administration-shared-workspaces-paper-vouchers' || github.head_ref == 'migration/phase-2-3-main-cutover-complete' || (github.head_ref == 'automation/main-cross-portal' || github.head_ref == 'automation/production-no-live-provider-probe') || (github.head_ref == 'migration/phase-2-3-writable-main-readiness' || github.head_ref == 'migration/phase-2-3-post-cutover-main-audit')) && '1' || '0' }}
-      UPT_DISPOSABLE_SIGNUP_MAIL: ${{ (github.head_ref == 'feature/administration-shared-workspaces-paper-vouchers' || github.head_ref == 'migration/phase-2-3-main-cutover-complete' || (github.head_ref == 'automation/main-cross-portal' || github.head_ref == 'automation/production-no-live-provider-probe') || (github.head_ref == 'migration/phase-2-3-writable-main-readiness' || github.head_ref == 'migration/phase-2-3-post-cutover-main-audit')) && '1' || (github.head_ref == 'migration/phase-2-3-local-signup-approval' || github.head_ref == 'migration/phase-2-3-assigned-responsible') && '1' || '0' }}
+      UPT_LOCAL_SKIP_EXTERNAL_INTEGRATIONS: ${{ (github.head_ref == 'feature/administration-shared-workspaces-paper-vouchers' || github.head_ref == 'migration/phase-2-3-main-cutover-complete' || ((github.head_ref == 'automation/main-cross-portal' || (github.event.pull_request.number == 580 && github.head_ref == 'automation/production-release-guard')) || github.head_ref == 'automation/production-no-live-provider-probe') || (github.head_ref == 'migration/phase-2-3-writable-main-readiness' || github.head_ref == 'migration/phase-2-3-post-cutover-main-audit')) && '1' || '0' }}
+      UPT_DISPOSABLE_SIGNUP_MAIL: ${{ (github.head_ref == 'feature/administration-shared-workspaces-paper-vouchers' || github.head_ref == 'migration/phase-2-3-main-cutover-complete' || ((github.head_ref == 'automation/main-cross-portal' || (github.event.pull_request.number == 580 && github.head_ref == 'automation/production-release-guard')) || github.head_ref == 'automation/production-no-live-provider-probe') || (github.head_ref == 'migration/phase-2-3-writable-main-readiness' || github.head_ref == 'migration/phase-2-3-post-cutover-main-audit')) && '1' || (github.head_ref == 'migration/phase-2-3-local-signup-approval' || github.head_ref == 'migration/phase-2-3-assigned-responsible') && '1' || '0' }}
     steps:
       - name: Checkout
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
@@ -515,6 +522,7 @@ jobs:
           npx playwright install --with-deps chromium
           npm run build:next
           npm --prefix modern run build
+          git rev-parse HEAD > modern/dist/.upt-fixture-build-sha
           UPT_LOCAL_AUTH_RPC_OBSERVER=1 NODE_OPTIONS="${NODE_OPTIONS:+$NODE_OPTIONS }--import=file://$PWD/modern/tests/qa-local-auth-rpc-observer.mjs" \
             npm start -- --hostname 127.0.0.1 > /tmp/phase23-original-app.log 2>&1 &
           echo $! > /tmp/phase23-original-app.pid
@@ -550,10 +558,10 @@ jobs:
         if: ${{ !cancelled() && steps.local_browser_build.outcome == 'success' }}
         env:
           UPT_LOCAL_BROWSER_PARALLELISM: '3'
-          UPT_LOCAL_EXTEND_STATIC_ROUTES: ${{ (github.head_ref == 'feature/administration-shared-workspaces-paper-vouchers' || github.head_ref == 'migration/phase-2-3-main-cutover-complete' || (github.head_ref == 'migration/phase-2-3-writable-main-readiness' || github.head_ref == 'migration/phase-2-3-post-cutover-main-audit' || (github.head_ref == 'automation/main-cross-portal' || github.head_ref == 'automation/production-no-live-provider-probe'))) && '1' || github.head_ref == 'migration/phase-2-3-main-parity-bundle' && '1' || ((github.head_ref == 'migration/phase-2-3-static-screen-coverage' || (github.head_ref == 'migration/phase-2-3-dynamic-screen-coverage' || github.head_ref == 'migration/phase-2-3-fallback-screen-coverage')) && '1' || '0') }}
-          UPT_LOCAL_EXTEND_DYNAMIC_ROUTES: ${{ (github.head_ref == 'feature/administration-shared-workspaces-paper-vouchers' || github.head_ref == 'migration/phase-2-3-main-cutover-complete' || (github.head_ref == 'migration/phase-2-3-writable-main-readiness' || github.head_ref == 'migration/phase-2-3-post-cutover-main-audit' || (github.head_ref == 'automation/main-cross-portal' || github.head_ref == 'automation/production-no-live-provider-probe'))) && '1' || github.head_ref == 'migration/phase-2-3-main-parity-bundle' && '1' || ((github.head_ref == 'migration/phase-2-3-dynamic-screen-coverage' || github.head_ref == 'migration/phase-2-3-fallback-screen-coverage') && '1' || '0') }}
-          UPT_LOCAL_EXTEND_FALLBACK_ROUTES: ${{ (github.head_ref == 'feature/administration-shared-workspaces-paper-vouchers' || github.head_ref == 'migration/phase-2-3-main-cutover-complete' || (github.head_ref == 'migration/phase-2-3-writable-main-readiness' || github.head_ref == 'migration/phase-2-3-post-cutover-main-audit' || (github.head_ref == 'automation/main-cross-portal' || github.head_ref == 'automation/production-no-live-provider-probe'))) && '1' || github.head_ref == 'migration/phase-2-3-main-parity-bundle' && '1' || (github.head_ref == 'migration/phase-2-3-fallback-screen-coverage' && '1' || '0') }}
-          UPT_LOCAL_EXTEND_PUBLIC_ENTRY_ROUTES: ${{ (github.head_ref == 'feature/administration-shared-workspaces-paper-vouchers' || github.head_ref == 'migration/phase-2-3-main-cutover-complete' || (github.head_ref == 'migration/phase-2-3-writable-main-readiness' || github.head_ref == 'migration/phase-2-3-post-cutover-main-audit' || (github.head_ref == 'automation/main-cross-portal' || github.head_ref == 'automation/production-no-live-provider-probe'))) && '1' || github.head_ref == 'migration/phase-2-3-main-parity-bundle' && '1' || (github.head_ref == 'migration/phase-2-3-public-entry-coverage' && '1' || '0') }}
+          UPT_LOCAL_EXTEND_STATIC_ROUTES: ${{ (github.head_ref == 'feature/administration-shared-workspaces-paper-vouchers' || github.head_ref == 'migration/phase-2-3-main-cutover-complete' || (github.head_ref == 'migration/phase-2-3-writable-main-readiness' || github.head_ref == 'migration/phase-2-3-post-cutover-main-audit' || ((github.head_ref == 'automation/main-cross-portal' || (github.event.pull_request.number == 580 && github.head_ref == 'automation/production-release-guard')) || github.head_ref == 'automation/production-no-live-provider-probe'))) && '1' || github.head_ref == 'migration/phase-2-3-main-parity-bundle' && '1' || ((github.head_ref == 'migration/phase-2-3-static-screen-coverage' || (github.head_ref == 'migration/phase-2-3-dynamic-screen-coverage' || github.head_ref == 'migration/phase-2-3-fallback-screen-coverage')) && '1' || '0') }}
+          UPT_LOCAL_EXTEND_DYNAMIC_ROUTES: ${{ (github.head_ref == 'feature/administration-shared-workspaces-paper-vouchers' || github.head_ref == 'migration/phase-2-3-main-cutover-complete' || (github.head_ref == 'migration/phase-2-3-writable-main-readiness' || github.head_ref == 'migration/phase-2-3-post-cutover-main-audit' || ((github.head_ref == 'automation/main-cross-portal' || (github.event.pull_request.number == 580 && github.head_ref == 'automation/production-release-guard')) || github.head_ref == 'automation/production-no-live-provider-probe'))) && '1' || github.head_ref == 'migration/phase-2-3-main-parity-bundle' && '1' || ((github.head_ref == 'migration/phase-2-3-dynamic-screen-coverage' || github.head_ref == 'migration/phase-2-3-fallback-screen-coverage') && '1' || '0') }}
+          UPT_LOCAL_EXTEND_FALLBACK_ROUTES: ${{ (github.head_ref == 'feature/administration-shared-workspaces-paper-vouchers' || github.head_ref == 'migration/phase-2-3-main-cutover-complete' || (github.head_ref == 'migration/phase-2-3-writable-main-readiness' || github.head_ref == 'migration/phase-2-3-post-cutover-main-audit' || ((github.head_ref == 'automation/main-cross-portal' || (github.event.pull_request.number == 580 && github.head_ref == 'automation/production-release-guard')) || github.head_ref == 'automation/production-no-live-provider-probe'))) && '1' || github.head_ref == 'migration/phase-2-3-main-parity-bundle' && '1' || (github.head_ref == 'migration/phase-2-3-fallback-screen-coverage' && '1' || '0') }}
+          UPT_LOCAL_EXTEND_PUBLIC_ENTRY_ROUTES: ${{ (github.head_ref == 'feature/administration-shared-workspaces-paper-vouchers' || github.head_ref == 'migration/phase-2-3-main-cutover-complete' || (github.head_ref == 'migration/phase-2-3-writable-main-readiness' || github.head_ref == 'migration/phase-2-3-post-cutover-main-audit' || ((github.head_ref == 'automation/main-cross-portal' || (github.event.pull_request.number == 580 && github.head_ref == 'automation/production-release-guard')) || github.head_ref == 'automation/production-no-live-provider-probe'))) && '1' || github.head_ref == 'migration/phase-2-3-main-parity-bundle' && '1' || (github.head_ref == 'migration/phase-2-3-public-entry-coverage' && '1' || '0') }}
           NEXT_PUBLIC_APP_URL: http://127.0.0.1:3000
           VITE_SUPABASE_URL: http://127.0.0.1:54321
           VITE_MIGRATION_ALLOW_WRITES: 'false'
@@ -563,25 +571,19 @@ jobs:
           export VITE_SUPABASE_ANON_KEY="$NEXT_PUBLIC_SUPABASE_ANON_KEY"
           node modern/tests/qa-local-release-browser.mjs
       - name: Verify localized controls and transient recovery with synthetic browser data
-        if: ${{ !cancelled() && github.head_ref == 'automation/main-cross-portal' && steps.local_browser_build.outcome == 'success' }}
-        timeout-minutes: 5
+        if: ${{ !cancelled() && (github.head_ref == 'automation/main-cross-portal' || (github.event.pull_request.number == 580 && github.head_ref == 'automation/production-release-guard')) && steps.local_browser_build.outcome == 'success' }}
+        id: parity_localized_controls
+        timeout-minutes: ${{ github.event.pull_request.number == 580 && 17 || 9 }}
         env:
           UPT_UI_FIXTURE_DB_ORIGIN: http://127.0.0.1:54321
-        run: |
-          set -uo pipefail
-          test "$BOT_SUPABASE_URL" = "$UPT_UI_FIXTURE_DB_ORIGIN" || exit 1
-          node modern/tests/qa-role-navigation-languages-browser.mjs > /tmp/upt-role-controls.log 2>&1 & roles=$!
-          node modern/tests/qa-office-transient-access-browser.mjs > /tmp/upt-office-controls.log 2>&1 & office=$!
-          node modern/tests/qa-local-error-report-browser.mjs > /tmp/upt-error-ai-controls.log 2>&1 & errors=$!
-          failed=0
-          for entry in "role:$roles" "office:$office" "error-ai:$errors"; do
-            name="${entry%%:*}"
-            if ! wait "${entry#*:}"; then failed=1; fi
-            cat "/tmp/upt-$name-controls.log"
-          done
-          exit "$failed"
+          QA_OFFICE_STATIC_ROOT: ${{ github.workspace }}/modern/dist
+        run: node modern/tests/localized-browser-suite.mjs
+      - name: Verify Belgian time corrections across device time zones
+        if: ${{ !cancelled() && github.event.pull_request.number == 580 && github.head_ref == 'automation/production-release-guard' && steps.local_browser_build.outcome == 'success' }}
+        timeout-minutes: 3
+        run: node modern/tests/qa-time-correction-browser.mjs
       - name: Exercise Maker mode choice and inbox controls using only fixture data
-        if: ${{ !cancelled() && github.head_ref == 'automation/main-cross-portal' && steps.local_browser_build.outcome == 'success' }}
+        if: ${{ !cancelled() && (github.head_ref == 'automation/main-cross-portal' || (github.event.pull_request.number == 580 && github.head_ref == 'automation/production-release-guard')) && steps.local_browser_build.outcome == 'success' }}
         timeout-minutes: 3
         run: |
           set -euo pipefail
@@ -590,12 +592,72 @@ jobs:
           trap 'rm -rf -- "$sandbox_dir"' EXIT
           npm install --prefix "$sandbox_dir" --no-save --ignore-scripts --no-audit --no-fund @electric-sql/pglite@0.6.1
           node tests/maker-notification-browser.mjs "$sandbox_dir/node_modules/@electric-sql/pglite/dist/index.js"
+          node tests/god-mode-github-controls-browser.mjs
+          node tests/god-mode-error-report-selection-browser.mjs
+          node tests/god-mode-observability-browser.mjs
+          node tests/god-mode-production-baseline-browser.mjs
+          node tests/god-mode-managed-sql-browser.mjs
+          node tests/driver-trip-recovery-browser.mjs
+          node tests/paper-bar-register-browser.mjs
+          node scripts/qa-role-automation-check-health.mjs "$sandbox_dir/node_modules/@electric-sql/pglite/dist/index.js"
+      - name: Exercise staff Bar, Tokens and Merch checkout recovery against disposable SQL
+        if: ${{ !cancelled() && github.event.pull_request.number == 580 && github.head_ref == 'automation/production-release-guard' && github.event.pull_request.head.repo.full_name == github.repository && steps.local_browser_build.outcome == 'success' }}
+        timeout-minutes: 2
+        run: |
+          set -euo pipefail
+          test "$BOT_SUPABASE_URL" = "http://127.0.0.1:54321"
+          sandbox_dir="$(mktemp -d)"
+          trap 'rm -rf -- "$sandbox_dir"' EXIT
+          npm install --prefix "$sandbox_dir" --no-save --ignore-scripts --no-audit --no-fund @electric-sql/pglite@0.6.1
+          UPT_DISPOSABLE_STAFF_ECO_BROWSER=1 UPT_DISPOSABLE_STAFF_BAR_BROWSER=1 UPT_DISPOSABLE_STAFF_TOKEN_BROWSER=1 UPT_DISPOSABLE_STAFF_MERCH_BROWSER=1 node scripts/qa-dormant-register-receipts.mjs "$sandbox_dir/node_modules/@electric-sql/pglite/dist/index.js"
+      - name: Exercise the actual crew Workplaces route with an isolated register
+        if: ${{ !cancelled() && github.event.pull_request.number == 580 && github.head_ref == 'automation/production-release-guard' && github.event.pull_request.head.repo.full_name == github.repository && steps.local_browser_build.outcome == 'success' }}
+        timeout-minutes: 16
+        env:
+          VITE_STAFF_REGISTER_REHEARSAL: '1'
+          VITE_SUPABASE_URL: http://127.0.0.1:54321
+          VITE_MIGRATION_ALLOW_WRITES: 'false'
+          VITE_MIGRATION_SCANNING_ENABLED: 'false'
+        run: |
+          set -euo pipefail
+          test "$BOT_SUPABASE_URL" = "http://127.0.0.1:54321"
+          sandbox_dir="$(mktemp -d)"
+          trap 'rm -rf -- "$sandbox_dir"' EXIT
+          export VITE_SUPABASE_ANON_KEY="$NEXT_PUBLIC_SUPABASE_ANON_KEY"
+          npm --prefix modern run build -- --outDir "$sandbox_dir/staff-app"
+          npm install --prefix "$sandbox_dir" --no-save --ignore-scripts --no-audit --no-fund @electric-sql/pglite@0.6.1
+          UPT_DISPOSABLE_STAFF_BAR_BROWSER=1 UPT_DISPOSABLE_STAFF_TOKEN_BROWSER=1 UPT_DISPOSABLE_STAFF_MERCH_BROWSER=1 UPT_DISPOSABLE_STAFF_APP_SMOKE=1 UPT_DISPOSABLE_STAFF_APP_ROOT="$sandbox_dir/staff-app" node scripts/qa-dormant-register-receipts.mjs "$sandbox_dir/node_modules/@electric-sql/pglite/dist/index.js"
+          # The ordinary Workplaces component also needs a test: the browser maps the
+          # compiled canonical origin and auth calls to local fixtures, never to hosted Main.
+          VITE_STAFF_REGISTER_REHEARSAL=0 VITE_STAFF_REGISTER_UI=1 VITE_SUPABASE_URL=https://npbjrtiolqperdgljnhi.supabase.co VITE_SUPABASE_ANON_KEY=sb_publishable_loopback_rehearsal_only npm --prefix modern run build -- --outDir "$sandbox_dir/signed-staff-app"
+          # The same two smoke scenarios run independently in two disposable
+          # databases. Join both before starting the remaining scenarios.
+          for locale in nl fr; do
+            ( UPT_DISPOSABLE_STAFF_APP_LOCALE="$locale" UPT_DISPOSABLE_STAFF_SIGNED_UI=1 UPT_DISPOSABLE_STAFF_REDISCOVERY=combined UPT_DISPOSABLE_STAFF_RESTART=1 UPT_DISPOSABLE_STAFF_BAR_BROWSER=1 UPT_DISPOSABLE_STAFF_TOKEN_BROWSER=1 UPT_DISPOSABLE_STAFF_MERCH_BROWSER=1 UPT_DISPOSABLE_STAFF_APP_SMOKE=1 UPT_DISPOSABLE_STAFF_APP_ROOT="$sandbox_dir/signed-staff-app" node scripts/qa-dormant-register-receipts.mjs "$sandbox_dir/node_modules/@electric-sql/pglite/dist/index.js" ) &
+            if [ "$locale" = nl ]; then nl_pid=$!; else fr_pid=$!; fi
+          done
+          nl_status=0; fr_status=0
+          wait "$nl_pid" || nl_status=$?
+          wait "$fr_pid" || fr_status=$?
+          if [ "$nl_status" -ne 0 ] || [ "$fr_status" -ne 0 ]; then
+            printf 'Workplaces browser failures: NL desktop=%s FR mobile=%s\n' "$nl_status" "$fr_status" >&2
+            exit 1
+          fi
+          UPT_DISPOSABLE_STAFF_SIGNED_UI=1 UPT_DISPOSABLE_STAFF_INTERRUPTED_TENDER=1 UPT_DISPOSABLE_STAFF_BAR_BROWSER=1 UPT_DISPOSABLE_STAFF_TOKEN_BROWSER=1 UPT_DISPOSABLE_STAFF_MERCH_BROWSER=1 UPT_DISPOSABLE_STAFF_APP_SMOKE=1 UPT_DISPOSABLE_STAFF_APP_ROOT="$sandbox_dir/signed-staff-app" node scripts/qa-dormant-register-receipts.mjs "$sandbox_dir/node_modules/@electric-sql/pglite/dist/index.js"
+          UPT_DISPOSABLE_STAFF_SIGNED_UI=1 UPT_DISPOSABLE_STAFF_INTERRUPTED_TENDER=transfer UPT_DISPOSABLE_STAFF_BAR_BROWSER=1 UPT_DISPOSABLE_STAFF_TOKEN_BROWSER=1 UPT_DISPOSABLE_STAFF_MERCH_BROWSER=1 UPT_DISPOSABLE_STAFF_APP_SMOKE=1 UPT_DISPOSABLE_STAFF_APP_ROOT="$sandbox_dir/signed-staff-app" node scripts/qa-dormant-register-receipts.mjs "$sandbox_dir/node_modules/@electric-sql/pglite/dist/index.js"
+          UPT_DISPOSABLE_STAFF_SIGNED_UI=1 UPT_DISPOSABLE_STAFF_BAR_BROWSER=1 UPT_DISPOSABLE_STAFF_PHOTOS=1 UPT_DISPOSABLE_STAFF_MERCH_BROWSER=1 UPT_DISPOSABLE_STAFF_APP_SMOKE=1 UPT_DISPOSABLE_STAFF_APP_ROOT="$sandbox_dir/signed-staff-app" node scripts/qa-dormant-register-receipts.mjs "$sandbox_dir/node_modules/@electric-sql/pglite/dist/index.js"
       - name: Verify the shipped QR camera with generated codes only
-        if: ${{ !cancelled() && (github.head_ref == 'feature/administration-shared-workspaces-paper-vouchers' || (github.head_ref == 'automation/main-cross-portal' || github.head_ref == 'automation/production-no-live-provider-probe') || github.head_ref == 'migration/phase-2-3-post-cutover-main-audit') && steps.local_browser_build.outcome == 'success' }}
+        if: ${{ !cancelled() && (github.head_ref == 'feature/administration-shared-workspaces-paper-vouchers' || ((github.head_ref == 'automation/main-cross-portal' || (github.event.pull_request.number == 580 && github.head_ref == 'automation/production-release-guard')) || github.head_ref == 'automation/production-no-live-provider-probe') || github.head_ref == 'migration/phase-2-3-post-cutover-main-audit') && steps.local_browser_build.outcome == 'success' }}
         timeout-minutes: 2
         run: |
           node modern/tests/qa-local-weeztix-camera.mjs
+          UPT_WEEZTIX_MANUAL_ONLY=native node modern/tests/qa-local-weeztix-camera.mjs
           node modern/tests/qa-local-qr-attendance.mjs
+          node modern/tests/qa-local-guestlist-recovery.mjs
+      - name: Verify backstage arrival and same-event reconnect
+        if: ${{ !cancelled() && github.event.pull_request.number == 580 && github.head_ref == 'automation/production-release-guard' && steps.local_browser_build.outcome == 'success' }}
+        timeout-minutes: 2
+        run: node modern/tests/qa-local-backstage-arrival.mjs
       - name: Compare actual original and generated native authentication across all eight accounts
         id: parity_auth_providers
         if: ${{ !cancelled() && steps.local_browser_build.outcome == 'success' }}
@@ -608,11 +670,11 @@ jobs:
         if: ${{ !cancelled() && steps.local_browser_build.outcome == 'success' }}
         timeout-minutes: 8
         env:
-          UPT_LOCAL_WRITABLE_MAIN_QA: ${{ (github.head_ref == 'migration/phase-2-3-writable-main-readiness' || github.head_ref == 'migration/phase-2-3-post-cutover-main-audit' || (github.head_ref == 'automation/main-cross-portal' || github.head_ref == 'automation/production-no-live-provider-probe')) && '1' || '0' }}
-          UPT_LOCAL_ASSIGNED_RESPONSIBLE_QA: ${{ (github.head_ref == 'feature/administration-shared-workspaces-paper-vouchers' || github.head_ref == 'migration/phase-2-3-main-cutover-complete' || (github.head_ref == 'migration/phase-2-3-writable-main-readiness' || github.head_ref == 'migration/phase-2-3-post-cutover-main-audit' || (github.head_ref == 'automation/main-cross-portal' || github.head_ref == 'automation/production-no-live-provider-probe'))) && '1' || github.head_ref == 'migration/phase-2-3-assigned-responsible' && '1' || '0' }}
+          UPT_LOCAL_WRITABLE_MAIN_QA: ${{ (github.head_ref == 'migration/phase-2-3-writable-main-readiness' || github.head_ref == 'migration/phase-2-3-post-cutover-main-audit' || ((github.head_ref == 'automation/main-cross-portal' || (github.event.pull_request.number == 580 && github.head_ref == 'automation/production-release-guard')) || github.head_ref == 'automation/production-no-live-provider-probe')) && '1' || '0' }}
+          UPT_LOCAL_ASSIGNED_RESPONSIBLE_QA: ${{ (github.head_ref == 'feature/administration-shared-workspaces-paper-vouchers' || github.head_ref == 'migration/phase-2-3-main-cutover-complete' || (github.head_ref == 'migration/phase-2-3-writable-main-readiness' || github.head_ref == 'migration/phase-2-3-post-cutover-main-audit' || ((github.head_ref == 'automation/main-cross-portal' || (github.event.pull_request.number == 580 && github.head_ref == 'automation/production-release-guard')) || github.head_ref == 'automation/production-no-live-provider-probe'))) && '1' || github.head_ref == 'migration/phase-2-3-assigned-responsible' && '1' || '0' }}
           VITE_SUPABASE_URL: https://npbjrtiolqperdgljnhi.supabase.co
           VITE_SUPABASE_ANON_KEY: sb_publishable_loopback_rehearsal_only
-          VITE_MIGRATION_ALLOW_WRITES: ${{ (github.head_ref == 'migration/phase-2-3-writable-main-readiness' || github.head_ref == 'migration/phase-2-3-post-cutover-main-audit' || (github.head_ref == 'automation/main-cross-portal' || github.head_ref == 'automation/production-no-live-provider-probe')) && 'true' || 'false' }}
+          VITE_MIGRATION_ALLOW_WRITES: ${{ (github.head_ref == 'migration/phase-2-3-writable-main-readiness' || github.head_ref == 'migration/phase-2-3-post-cutover-main-audit' || ((github.head_ref == 'automation/main-cross-portal' || (github.event.pull_request.number == 580 && github.head_ref == 'automation/production-release-guard')) || github.head_ref == 'automation/production-no-live-provider-probe')) && 'true' || 'false' }}
           VITE_MIGRATION_SCANNING_ENABLED: 'false'
         run: |
           set -euo pipefail
@@ -629,6 +691,37 @@ jobs:
           export MINIFLARE_WORKERD_PATH="$test_dir/node_modules/@cloudflare/workerd-linux-64/bin/workerd"
           test -x "$MINIFLARE_WORKERD_PATH"
           node modern/tests/qa-local-standalone-browser.mjs
+      - name: Exercise the packaged Main cashier in disposable workerd
+        id: parity_packed_register
+        if: ${{ !cancelled() && github.event.pull_request.number == 580 && github.head_ref == 'automation/production-release-guard' && github.event.pull_request.head.repo.full_name == github.repository && steps.local_browser_build.outcome == 'success' }}
+        timeout-minutes: 3
+        run: |
+          set -euo pipefail
+          test "$BOT_SUPABASE_URL" = "http://127.0.0.1:54321"
+          sandbox_dir="$(mktemp -d)"
+          trap 'rm -rf -- "$sandbox_dir"' EXIT
+          npm install --prefix "$sandbox_dir" --no-save --ignore-scripts --no-audit --no-fund @electric-sql/pglite@0.6.1 workerd@1.20261201.1
+          export MINIFLARE_WORKERD_PATH="$sandbox_dir/node_modules/@cloudflare/workerd-linux-64/bin/workerd"
+          test -x "$MINIFLARE_WORKERD_PATH"
+          QA_VALIDATED_SHA="$(git rev-parse HEAD)" node modern/scripts/build-main-writable-release.mjs
+          UPT_DISPOSABLE_STAFF_SIGNED_HTTP=packed node scripts/qa-dormant-register-receipts.mjs "$sandbox_dir/node_modules/@electric-sql/pglite/dist/index.js"
+      - name: Exercise all three cashiers from browser to disposable database in one Workerd
+        id: parity_integrated_register
+        if: ${{ !cancelled() && steps.parity_packed_register.outcome == 'success' }}
+        timeout-minutes: 7
+        run: |
+          set -euo pipefail
+          test "$BOT_SUPABASE_URL" = "http://127.0.0.1:54321"
+          sandbox_dir="$(mktemp -d)"
+          trap 'rm -rf -- "$sandbox_dir"' EXIT
+          npm install --prefix "$sandbox_dir" --no-save --ignore-scripts --no-audit --no-fund @electric-sql/pglite@0.6.1 workerd@1.20261201.1
+          export MINIFLARE_WORKERD_PATH="$sandbox_dir/node_modules/@cloudflare/workerd-linux-64/bin/workerd"
+          test -x "$MINIFLARE_WORKERD_PATH"
+          QA_VALIDATED_SHA="$(git rev-parse HEAD)" node modern/scripts/build-main-writable-release.mjs --disposable-register
+          export UPT_DISPOSABLE_STAFF_SIGNED_UI=1 UPT_DISPOSABLE_STAFF_PACKED_BROWSER=1 UPT_DISPOSABLE_STAFF_APP_SMOKE=1
+          export UPT_DISPOSABLE_STAFF_TOKEN_BROWSER=1 UPT_DISPOSABLE_STAFF_BAR_BROWSER=1 UPT_DISPOSABLE_STAFF_MERCH_BROWSER=1
+          export UPT_DISPOSABLE_STAFF_APP_ROOT="$PWD/test-results/main-disposable-register/assets"
+          node scripts/qa-dormant-register-receipts.mjs "$sandbox_dir/node_modules/@electric-sql/pglite/dist/index.js"
       - name: Classify original local server failures without exposing log contents
         if: always()
         run: |
@@ -655,17 +748,27 @@ jobs:
         if: always()
         run: npx --yes supabase@2.117.0 stop --no-backup
       - name: Assemble single Main parity evidence report without release permission
-        if: ${{ always() && (github.head_ref == 'migration/phase-2-3-main-parity-bundle' || (github.head_ref == 'migration/phase-2-3-main-cutover-complete' || (github.head_ref == 'migration/phase-2-3-writable-main-readiness' || github.head_ref == 'migration/phase-2-3-post-cutover-main-audit' || (github.head_ref == 'automation/main-cross-portal' || github.head_ref == 'automation/production-no-live-provider-probe')))) }}
+        if: ${{ always() && (github.head_ref == 'migration/phase-2-3-main-parity-bundle' || (github.head_ref == 'migration/phase-2-3-main-cutover-complete' || (github.head_ref == 'migration/phase-2-3-writable-main-readiness' || github.head_ref == 'migration/phase-2-3-post-cutover-main-audit' || ((github.head_ref == 'automation/main-cross-portal' || (github.event.pull_request.number == 580 && github.head_ref == 'automation/production-release-guard')) || github.head_ref == 'automation/production-no-live-provider-probe')))) }}
         env:
           PARITY_ACTIONS: ${{ steps.parity_actions.outcome }}
+          PARITY_LOCALIZED_REQUIRED: ${{ (github.head_ref == 'automation/main-cross-portal' || (github.event.pull_request.number == 580 && github.head_ref == 'automation/production-release-guard')) && '1' || '0' }}
+          PARITY_LOCALIZED_OUTCOME: ${{ steps.parity_localized_controls.outcome }}
+          PARITY_PACKED_REGISTER_REQUIRED: ${{ (github.event.pull_request.number == 580 && github.head_ref == 'automation/production-release-guard') && '1' || '0' }}
+          PARITY_PACKED_REGISTER_OUTCOME: ${{ steps.parity_packed_register.outcome }}
           PARITY_ALIGNMENT: ${{ steps.parity_alignment.outcome }}
           PARITY_REHEARSAL: ${{ steps.parity_rehearsal.outcome }}
           PARITY_SCREENS: ${{ steps.parity_screens.outcome }}
           PARITY_AUTH_PROVIDERS: ${{ steps.parity_auth_providers.outcome }}
           PARITY_STANDALONE: ${{ steps.parity_standalone.outcome }}
           PARITY_DESTROY: ${{ steps.parity_destroy.outcome }}
-          COMPLETE_MAIN_BUNDLE: ${{ (github.head_ref == 'migration/phase-2-3-main-cutover-complete' || (github.head_ref == 'migration/phase-2-3-writable-main-readiness' || github.head_ref == 'migration/phase-2-3-post-cutover-main-audit' || (github.head_ref == 'automation/main-cross-portal' || github.head_ref == 'automation/production-no-live-provider-probe'))) && '1' || '0' }}
+          COMPLETE_MAIN_BUNDLE: ${{ (github.head_ref == 'migration/phase-2-3-main-cutover-complete' || (github.head_ref == 'migration/phase-2-3-writable-main-readiness' || github.head_ref == 'migration/phase-2-3-post-cutover-main-audit' || ((github.head_ref == 'automation/main-cross-portal' || (github.event.pull_request.number == 580 && github.head_ref == 'automation/production-release-guard')) || github.head_ref == 'automation/production-no-live-provider-probe'))) && '1' || '0' }}
         run: node modern/tests/main-parity-bundle-report.mjs
+      - name: Record compact exact-commit evidence for retention before Cleanup
+        if: ${{ success() && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.number == 580 && github.head_ref == 'automation/production-release-guard' }}
+        run: |
+          set -euo pipefail
+          evidence=test-results/phase-two-three-local-native
+          node modern/tests/isolated-release-receipt.mjs "$evidence" "$evidence/isolated-release-receipt.json"
       - name: Upload local native action evidence
         if: ${{ always() && steps.isolate_db_start.outcome == 'success' && steps.local_native.outcome != 'skipped' && steps.local_native.outcome != '' }}
         uses: actions/upload-artifact@v4
@@ -697,6 +800,8 @@ jobs:
             echo "::error::Main advanced to ${current_sha}; explicit release SHA was ${GITHUB_SHA}"
             exit 1
           fi
-          gh api -X POST "repos/${GITHUB_REPOSITORY}/actions/workflows/ci.yml/dispatches" -f ref=main
+          # GitHub resolves ref=main again when creating the CI run. Pass
+          # the authorized snapshot separately so CI can reject branch drift.
+          gh api -X POST "repos/${GITHUB_REPOSITORY}/actions/workflows/ci.yml/dispatches" -f ref=main -f "inputs[release_sha]=${GITHUB_SHA}"
           echo "Explicit production CI requested for exact main ${current_sha}"
 

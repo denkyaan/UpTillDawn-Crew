@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import {test} from 'node:test'
-import {automaticEventSteps,eventSteps,lifecycleProgress,phases,suggestedLocalDay} from '../lib/events/event-lifecycle-checklist.ts'
+import {automaticEventSteps,closingChecklistEvidence,eventSteps,lifecycleProgress,phases,suggestedLocalDay} from '../lib/events/event-lifecycle-checklist.ts'
 const snapshot=()=>({
  event:{status:'draft',startAt:'2026-03-29T08:00:00Z',endAt:'2026-03-29T21:00:00Z',ended:false},
  staffing:{workplaces:0,responsibles:0},briefing:{required:0},
@@ -16,10 +16,10 @@ test('only evidenced facts are automatically complete; no physical checks or shi
  const s=snapshot()
  s.staffing={workplaces:2,responsibles:2};s.briefing.required=2
  s.checklists={openingTotal:2,openingCompleted:2,closingTotal:1,closingCompleted:1}
- assert.deepEqual(automaticEventSteps(s),{saved:true,workplaces:true,leads:true,briefingPrepared:true})
+ assert.deepEqual(automaticEventSteps(s),{saved:true,workplaces:true,leads:true,briefingPrepared:true,openingLists:'unknown'})
  assert.deepEqual(automaticEventSteps(s,{missingOpeningChecklists:[]}),{saved:true,workplaces:true,leads:true,briefingPrepared:true,openingLists:true})
  s.event.ended=true
- const result=automaticEventSteps(s,{missingOpeningChecklists:[]})
+ const result=automaticEventSteps(s,{missingOpeningChecklists:[]},true)
  assert.equal(result.closingLists,true);assert.equal(result.sessionClosure,true);assert.equal(result.shifts,undefined)
  assert.equal(result.doorsGo,undefined);assert.equal(result.dryRun,undefined);assert.equal(result.archive,undefined)
 })
@@ -45,4 +45,29 @@ test('preparation explicitly tracks artist booking, rider, transport and technic
  assert.equal(prep.find(x=>x.id==='artistContract').state,'open')
  assert.equal(prep.find(x=>x.id==='artistRider').state,'open')
  assert.ok(p.entries.find(x=>x.id==='soundcheck'&&x.phase==='technical'))
+})
+
+test('exact closing coverage distinguishes an unfinished workplace from unavailable evidence',()=>{
+ const s=snapshot()
+ s.event.ended=true
+ s.staffing.workplaces=2
+ s.checklists.closingTotal=2
+ s.checklists.closingCompleted=2
+ const known=data=>({data,count:data.length,error:null})
+ const posts=known([{id:'first'},{id:'second'}])
+ const onlyFirst=known([{id:'c1',workplace_id:'first',status:'completed'},{id:'c2',workplace_id:'first',status:'completed'}])
+ assert.equal(closingChecklistEvidence(posts,onlyFirst,s),false)
+ assert.equal(automaticEventSteps(s,undefined,false).closingLists,undefined)
+ assert.equal(automaticEventSteps(s,undefined,null).closingLists,'unknown')
+ assert.equal(closingChecklistEvidence(posts,{data:null,error:{},count:null},s),null)
+ assert.equal(closingChecklistEvidence(posts,{...onlyFirst,count:3},s),null)
+ assert.equal(closingChecklistEvidence(posts,known([onlyFirst.data[0],onlyFirst.data[0]]),s),null)
+ const both=known([onlyFirst.data[0],{...onlyFirst.data[1],workplace_id:'second'}])
+ assert.equal(closingChecklistEvidence(posts,both,s),true)
+ assert.equal(automaticEventSteps(s,{missingOpeningChecklists:null},true).openingLists,'unknown')
+ s.operations.activeSessions=null
+ assert.equal(automaticEventSteps(s,undefined,true).sessionClosure,'unknown')
+ const unavailable=lifecycleProgress({saved:true},{basics:{state:'complete'}},true)
+ assert.equal(unavailable.entries.find(x=>x.id==='basics').state,'unknown')
+ assert.equal(unavailable.done,1)
 })

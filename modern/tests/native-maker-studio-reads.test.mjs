@@ -8,13 +8,14 @@ const qa="https://npbjrtiolqperdgljnhi.supabase.co"
 const cookie="uptilldawn-god-session=test-god-session"
 const sha="a".repeat(40)
 const req=(route,headers={})=>new Request(origin+route,{headers})
-function fixture({session=true,repoSecret=null,dbSecret=null}={}){
+function fixture({session=true,repoSecret=null,repoError=null,dbSecret=null,diagnostic=null}={}){
  const calls=[]
  const db={rpc:async(name,args)=>{
   calls.push([name,args])
   if(name==="upt_god_session_valid")return {data:session,error:null}
-  if(name==="upt_god_repository_secret")return {data:repoSecret,error:null}
+  if(name==="upt_god_repository_secret")return {data:repoSecret,error:repoError}
   if(name==="upt_god_database_secret")return {data:dbSecret,error:null}
+  if(name==="upt_god_sql_diagnostics")return {data:diagnostic,error:null}
   throw Error("Unexpected Maker RPC: "+name)
  }}
  return {db,calls}
@@ -194,4 +195,188 @@ test("explicit GitHub throttling is not retried through public access",async()=>
   assert.equal(calls,1)
   assert.match((await response.json()).error,/API-limiet/)
  }finally{globalThis.fetch=original}
+})
+
+test("local GitHub connection status remains available on provider outage and never exposes the secret",async()=>{
+ const original=globalThis.fetch
+ let providerCalls=0
+ globalThis.fetch=async()=>{
+  providerCalls++
+  return Response.json({message:"provider unavailable"},{status:429})
+ }
+ try{
+  const path="/api/god/source?action=connection-status"
+  const stored=fixture({repoSecret:"synthetic-private-stored-key"})
+  assert.equal((await call(stored,"/api/god/source")).status,429)
+  const response=await call(stored,path)
+  assert.equal(response.status,200)
+  assert.equal(response.headers.get("cache-control"),"no-store")
+  assert.deepEqual(await response.json(),{credentialStored:true,managedReadStatus:'not-configured'})
+  const absent=await call(fixture(),path)
+  assert.deepEqual(await absent.json(),{credentialStored:false,managedReadStatus:'not-configured'})
+  const dbFailure=await call(fixture({repoError:{message:"private db detail"}}),path)
+  assert.equal(dbFailure.status,200)
+  assert.deepEqual(await dbFailure.json(),{credentialStored:null,managedReadStatus:'not-configured'})
+  assert.equal((await call(fixture({session:false}),path)).status,401)
+  assert.equal((await call(fixture(),path,"")).status,401)
+  assert.equal(providerCalls,1)
+ }finally{globalThis.fetch=original}
+})
+
+test("message-only secondary limitation does not retry and keeps local connection controls available",async()=>{
+ const original=globalThis.fetch
+ const fake=fixture({repoSecret:"fixture-secondary-limit-key"})
+ const requests=[]
+ globalThis.fetch=async (url,options)=>{
+  requests.push([String(url),options.headers.Authorization])
+  return Response.json({message:"You have exceeded a secondary rate limit; internal detail"},{status:403})
+ }
+ try{
+  for(let i=0;i<2;i++){
+   const response=await call(fake,"/api/god/source")
+   assert.equal(response.status,429)
+   assert.match(response.headers.get("retry-after"),/^(59|60)$/)
+   assert.doesNotMatch(await response.text(),/internal detail/)
+  }
+  assert.equal(requests.length,1)
+  assert.ok(requests[0][1].startsWith("Bearer "))
+  assert.deepEqual(await (await call(fake,"/api/god/source?action=connection-status")).json(),{credentialStored:true,managedReadStatus:'not-configured'})
+ }finally{globalThis.fetch=original}
+})
+
+test("signed Maker reads share one scoped installation; unsupported actions do not mint",async()=>{
+ const {generateKeyPairSync}=await import("node:crypto")
+ const key=generateKeyPairSync("rsa",{modulusLength:2048}).privateKey.export({format:"pem",type:"pkcs8"})
+ const env={SUPABASE_URL:qa,MAKER_GITHUB_APP_ID:"12",MAKER_GITHUB_INSTALLATION_ID:"981",MAKER_GITHUB_PRIVATE_KEY:key,MAKER_GITHUB_ENVIRONMENT:"main"}
+ const temporary="synthetic-github-installation-token"
+ const root="https://api.github.com/repos/denkyaan/UpTillDawn-Crew"
+ const original=globalThis.fetch
+ let mints=0,reads=0,deny=false
+ globalThis.fetch=async (url,options)=>{
+  if(url==="https://api.github.com/app/installations/981/access_tokens"){
+   mints++
+   assert.equal(options.method,"POST")
+   assert.deepEqual(JSON.parse(options.body),{repository_ids:[1380916685],
+    permissions:{contents:"read",pull_requests:"read",actions:"read"}})
+   return Response.json({token:temporary,expires_at:new Date(Date.now()+3600000).toISOString(),
+    permissions:{contents:"read",pull_requests:"read",actions:"read",metadata:"read"},
+    repositories:[{id:1380916685,full_name:"denkyaan/UpTillDawn-Crew"}]})
+  }
+  assert.ok(url.startsWith(root))
+  if(url===root){
+   assert.equal(options.method,undefined)
+   const key=options.headers.Authorization
+   if(key==="Bearer expired-personal-fixture-key")return Response.json({message:"Bad credentials"},{status:401})
+   assert.equal(key,"Bearer confirmed-personal-fixture-key")
+   return Response.json({full_name:"denkyaan/UpTillDawn-Crew",permissions:{push:true}})
+  }
+  assert.equal(options.headers.Authorization,"Bearer "+temporary)
+  assert.equal(options.method,undefined)
+  reads++
+  if(deny)return Response.json({message:"Resource not accessible"},{status:403})
+  if(url.includes("/git/ref/heads/main"))return Response.json({object:{sha}})
+  if(url.includes("/git/trees/"))return Response.json({tree:[]})
+  if(url.includes("/actions/workflows/")||url.includes("/actions/runs?"))return Response.json({workflow_runs:[]})
+  if(url.includes("/commits?")||url.includes("/pulls?"))return Response.json([])
+  if(url.includes("/contents/app/layout.tsx?"))return Response.json({content:btoa("confirmed file"),encoding:"base64",sha,size:14})
+  throw Error("unexpected request")
+ }
+ try{
+  const path="/api/god/source"
+  const f=fixture()
+  assert.equal((await call(fixture({session:false}),path,cookie,env)).status,401)
+  assert.equal((await call(f,path,cookie,env,{Origin:"https://other.invalid"})).status,403)
+  assert.equal((await call(f,path+"?action=file&path=..&ref=bad",cookie,env)).status,400)
+  assert.equal((await call(f,path+"?action=unknown",cookie,env)).status,400)
+  const status=await call(f,path+"?action=connection-status",cookie,env)
+  assert.deepEqual(await status.json(),{credentialStored:false,managedReadStatus:'configured'})
+  const personalOutage=await call(fixture({repoError:{message:"private db detail"}}),path+"?action=connection-status",cookie,env)
+  assert.equal(personalOutage.status,200)
+  assert.deepEqual(await personalOutage.json(),{credentialStored:null,managedReadStatus:'configured'})
+  const partial={...env,MAKER_GITHUB_PRIVATE_KEY:undefined}
+  assert.deepEqual(await (await call(f,path+"?action=connection-status",cookie,partial)).json(),{credentialStored:false,managedReadStatus:'invalid'})
+  const wrongEnvironment={...env,MAKER_GITHUB_ENVIRONMENT:'production'}
+  assert.deepEqual(await (await call(f,path+"?action=connection-status",cookie,wrongEnvironment)).json(),{credentialStored:false,managedReadStatus:'invalid'})
+
+  const wrongStage=await call(f,path,cookie,{...env,MAKER_GITHUB_ENVIRONMENT:"production"})
+  assert.equal(wrongStage.status,503)
+  assert.equal(mints,0)
+  assert.equal(reads,0)
+  const [a,b]=await Promise.all([call(f,path,cookie,env),call(f,path,cookie,env)])
+  for(const response of [a,b]){
+   assert.equal(response.status,200)
+   const result=await response.json()
+   assert.equal(result.managedReadConnected,true)
+   assert.equal(result.connected,false)
+   assert.equal(result.credentialStored,false)
+   assert.ok(!JSON.stringify(result).includes(temporary))
+  }
+  const fOverview=fixture({repoSecret:"expired-personal-fixture-key"})
+  const overview=await call(fOverview,"/api/god/overview",cookie,env)
+  const summary=await overview.json()
+  assert.ok(fOverview.calls.every(([name])=>name!=="upt_god_repository_secret"))
+  assert.equal(summary.head,sha)
+  assert.equal(summary.managedReadConnected,true)
+  assert.equal(summary.githubConnected,false)
+  assert.equal(mints,1)
+  assert.equal(reads,7)
+  deny=true
+  assert.equal((await call(f,path,cookie,env)).status,403)
+  assert.equal(reads,8)
+  assert.equal(mints,1)
+  deny=false
+  const files=fixture({repoSecret:"expired-personal-fixture-key"})
+  const history=fixture({repoError:{code:"timeout"}})
+  const checks=fixture({repoSecret:"expired-personal-fixture-key"})
+  for(const [actor,suffix,expected] of [
+   [files,"?action=file&path=app/layout.tsx&ref="+sha,{path:"app/layout.tsx",sha,content:"confirmed file"}],
+   [history,"?action=history",{commits:[],pulls:[]}],
+   [checks,"?action=checks&sha="+sha,{runs:[]}],
+  ]){
+   const response=await call(actor,path+suffix,cookie,env)
+   assert.equal(response.status,200)
+   assert.deepEqual(await response.json(),expected)
+   assert.ok(actor.calls.every(([name])=>name!=="upt_god_repository_secret"))
+  }
+  assert.equal(reads,12)
+  const invalid=fixture({repoSecret:"expired-personal-fixture-key"})
+  assert.equal((await call(invalid,path+"?action=history",cookie,wrongEnvironment)).status,503)
+  assert.ok(invalid.calls.every(([name])=>name!=="upt_god_repository_secret"))
+  assert.equal(reads,12)
+  assert.equal(mints,1)
+  for(const [actor,write] of [
+   [fixture({repoSecret:"expired-personal-fixture-key"}),"denied"],
+   [fixture({repoSecret:"confirmed-personal-fixture-key"}),"verified"],
+   [fixture({repoError:{code:"timeout"}}),"unavailable"],
+  ]){
+   const response=await call(actor,path,cookie,env)
+   assert.equal(response.status,200)
+   const tree=await response.json()
+   assert.equal(tree.head,sha)
+   assert.equal(tree.managedReadConnected,true)
+   assert.equal(tree.personalWriteStatus,write)
+   assert.equal(tree.connected,write==="verified")
+   assert.doesNotMatch(JSON.stringify(tree),/personal-fixture-key|synthetic-github-installation-token/)
+  }
+  assert.equal(reads,18)
+  assert.equal(mints,1)
+ }finally{globalThis.fetch=original}
+})
+
+test("signed SQL diagnostics are bound to project and allow-list; never read a management key",async()=>{
+ const sql="/api/god/sql?"
+ const trusted={ok:true,mode:"managed-diagnostics",readOnly:true,secret:"must not be serialized"}
+ const actor=fixture({diagnostic:trusted})
+ const scopes=["diagnostic=query&environment=main","diagnostic=connection&environment=main&query=foo",
+  "diagnostic=connection&diagnostic=schema&environment=main","diagnostic=connection&environment=main&environment=main"]
+ for(const invalid of scopes)assert.equal((await call(actor,sql+invalid)).status,400)
+ assert.equal((await call(actor,sql+"diagnostic=connection&environment=production")).status,403)
+ assert.equal((await call(fixture({session:false,diagnostic:trusted}),sql+"diagnostic=connection&environment=main")).status,401)
+ assert.ok(actor.calls.every(([name])=>name==="upt_god_session_valid"))
+ const response=await call(actor,sql+"diagnostic=connection&environment=main")
+ assert.equal(response.status,200)
+ assert.deepEqual(await response.json(),{environment:"main",diagnostic:{ok:true,mode:"managed-diagnostics",readOnly:true}})
+ assert.equal(response.headers.get("cache-control"),"no-store")
+ assert.deepEqual(actor.calls.at(-1),["upt_god_sql_diagnostics",{p_token:"test-god-session",p_check:"connection"}])
+ assert.equal((await call(fixture({diagnostic:{...trusted,readOnly:false}}),sql+"diagnostic=connection&environment=main")).status,503)
 })

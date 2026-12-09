@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {readFileSync} from 'node:fs'
+import {GOD_SCHEMA_BASELINE} from '../lib/god-schema-baseline.ts'
 import {checkProductionSchema} from '../scripts/production-schema-contract.mjs'
 
 const expectedTables=[
@@ -14,7 +14,7 @@ const expectedTables=[
 const origin='https://eakoavcieossazqzplke.supabase.co'
 const key='nonsecret-test-key'
 
-test('Deploy production and Maker readiness cover exactly the same 18 required relations',async()=>{
+test('Deploy production REST probe and Maker catalog baseline cover the same 18 relations',async()=>{
  const probed=[]
  const response=await checkProductionSchema({url:origin,key,fetcher:async u=>{
   probed.push(u.pathname.split('/').at(-1))
@@ -22,12 +22,9 @@ test('Deploy production and Maker readiness cover exactly the same 18 required r
  }})
  assert.equal(response.length,18)
  assert.deepEqual(probed.sort(),[...expectedTables].sort())
- const overview=readFileSync('app/api/god/overview/route.ts','utf8')
- const source=overview.split('const expected=[')[1]?.split('] as const')[0]
- assert.ok(source,'God Mode must retain a production readiness inventory')
- const actual=[...source.matchAll(/'([a-z0-9_]+):([a-z0-9_]+)'/g)].map(x=>x[1])
+ const actual=GOD_SCHEMA_BASELINE.map(entry=>entry.split(':')[0])
  assert.deepEqual(actual.sort(),[...expectedTables].sort(),
-  'Maker God Mode readiness should never contradict the production release preflight')
+  'Maker baseline covers the same relations as the limited deployment REST probe')
 })
 
 test('A missing November finance or dual-role contract cannot pass a production release',async()=>{

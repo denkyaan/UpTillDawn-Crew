@@ -37,6 +37,7 @@ export default async function Page({searchParams}:{searchParams?:Promise<{event?
   // RLS remains authoritative; manager-wide views are unchanged.
   const taskAssignmentQuery=s.from('task_assignments')
     .select('id,user_id,status,confirmed_at,tasks(id,title,description,event_id,workplace_id,updated_at)')
+    .or('portal_scope.is.null,portal_scope.eq.event_operations')
     .order('created_at')
   const roleTaskAssignments=isAdmin||isResponsible?taskAssignmentQuery:taskAssignmentQuery.eq('user_id',user.id)
 

@@ -19,13 +19,14 @@ const save=(station,id,name,revision,tiles)=>read('select public.upt_register_la
 const defaultTo=(station,id)=>query('select public.upt_register_layout_library_pick_default($1,$2)',[station,id])
 const photos=(id,tiles)=>read('select public.upt_register_layout_library_photos($1,$2) data',[id,tiles])
 const assign=(e,w,station,id)=>read('select public.upt_register_layout_event_assign($1,$2,$3,$4) data',[e,w,station,id])
+const changePending=(e,w,station,generation,id)=>read('select public.upt_register_layout_event_change_pending($1,$2,$3,$4,$5) data',[e,w,station,generation,id])
 const recheck=(e,w,station)=>read('select public.upt_register_layout_event_recheck($1,$2,$3) data',[e,w,station])
 const state=(e,w,station)=>read('select public.upt_register_layout_event_status($1,$2,$3) data',[e,w,station])
 const photoTile={id:a,name:'Cola rood',stockName:'Cola',menu:'softs',price:2,color:'#0044ff',description:'Pour froid',photo:jpeg}
 const otherTile={id:b,name:'Plat water',menu:'softs',price:1}
 try{
  await db.exec(`
- create role anon; create role authenticated;
+ create role anon; create role authenticated; create role service_role;
  create schema auth; create schema upt_private;
  create function auth.uid() returns uuid language sql stable as $f$select nullif(current_setting('qa.uid',true),'')::uuid$f$;
  create function public.upt_is_approved() returns boolean language sql stable as $f$select auth.uid() in ('${staff}','${office}','${admin}')$f$;
@@ -41,14 +42,22 @@ try{
  create table workplace_catalog_items(id uuid primary key,catalog_workplace_id uuid,name text,is_active boolean);
  grant usage on schema auth,upt_private to authenticated,anon;
  `)
- for(const version of ['20261204194000_admin_register_catalog','20261204201700_admin_register_global_templates','20261204205200_register_saved_layout_library','20261204205400_register_link_layout_to_event_stock','20261204214500_admin_paper_token_tariffs']){
+ for(const version of ['20261204194000_admin_register_catalog','20261204201700_admin_register_global_templates','20261204205200_register_saved_layout_library','20261204205400_register_link_layout_to_event_stock','20261204214500_admin_paper_token_tariffs','20261206222800_register_pending_layout_selection']){
   await db.exec(await readFile(new URL('../supabase/migrations/'+version+'.sql',import.meta.url),'utf8'))
  }
- // Execute the same signed delegation audit as the full migration replay.
+ // This fixture installs only the baseline template/tariff delegates.
+ // The batch fixture and the full SQL suite execute both mandatory blocks.
  const fullGate=await readFile(new URL('../tests/sql/security-definer-surface.sql',import.meta.url),'utf8')
- const registerGate=fullGate.split('DO $surface$')[0]
+ const candidateStart=fullGate.indexOf('DO $candidate_delegates$')
+ const surfaceStart=fullGate.indexOf('DO $surface$')
+ assert.ok(candidateStart>0&&surfaceStart>candidateStart&&fullGate.slice(candidateStart,surfaceStart).includes('$candidate_delegates$;'))
+ const registerGate=fullGate.slice(0,candidateStart)
  assert.ok(registerGate.includes('$register_guards$;'))
- const passGate=async()=>{await db.exec(registerGate);await db.exec('rollback')}
+ const passGate=async()=>{
+  await db.exec(registerGate)
+  assert.equal((await query('select count(*)::int count from register_verified_delegates')).rows[0].count,10)
+  await db.exec('rollback')
+ }
  const rejectGate=async (patch,original,pattern)=>{
   await db.exec(patch)
   await assert.rejects(db.exec(registerGate),{message:pattern})
@@ -110,7 +119,35 @@ try{
  await assert.rejects(recheck(foreign,foreignBar,'bar'),{code:'42501'})
  assert.equal(await recheck(event,eventBar,'bar'),null)
  await assert.rejects(assign(event,eventBar,'bar',empty.id),{message:'own_register_template_missing'})
+ const previous=await assign(event,eventBar,'bar',bar.id)
+ const alternative=await save('bar',null,'Alternative',null,[{...otherTile,name:'No stock alternative'}])
+ assert.equal(previous.state,'pending')
+ await assert.rejects(assign(event,eventBar,'bar',alternative.id),{code:'40001'})
+ await assert.rejects(changePending(event,eventBar,'bar',null,null),{code:'40001'})
+ await assert.rejects(changePending(foreign,foreignBar,'bar',previous.generation,null),{code:'42501'})
+ await assert.rejects(changePending(event,eventBar,'bar',previous.generation,merch.id),{message:'own_register_template_missing'})
+ assert.deepEqual(await state(event,eventBar,'bar'),previous,'invalid replacement rolls back')
+ await role(null)
+ await assert.rejects(changePending(event,eventBar,'bar',previous.generation,null),{code:'42501'})
+ await role(staff)
+ await assert.rejects(changePending(event,eventBar,'bar',previous.generation,null),{code:'42501'})
+ await role(office)
+ const replaced=await changePending(event,eventBar,'bar',previous.generation,alternative.id)
+ assert.equal(replaced.state,'pending')
+ assert.notEqual(replaced.generation,previous.generation)
+ assert.equal(replaced.id,alternative.id)
+ await assert.rejects(changePending(event,eventBar,'bar',previous.generation,null),{code:'40001'})
+ assert.deepEqual(await state(event,eventBar,'bar'),replaced)
+ assert.equal(await changePending(event,eventBar,'bar',replaced.generation,null),null)
+ assert.equal(await state(event,eventBar,'bar'),null)
+ await db.exec('reset role')
+ assert.deepEqual((await query('select count(*)::int n from upt_private.event_register_layout_tiles')).rows,[{n:0}])
+ assert.deepEqual((await query('select count(*)::int n from inventory_items')).rows,[{n:0}])
+ await role(office)
+ assert.equal((await load(alternative.id)).tiles.length,1,'cancellation preserves library')
  const snapshot=await assign(event,eventBar,'bar',bar.id)
+ assert.notEqual(snapshot.generation,previous.generation)
+ await assert.rejects(changePending(event,eventBar,'bar',previous.generation,alternative.id),{code:'40001'})
  assert.equal(snapshot.state,'pending')
  assert.equal(snapshot.name,'Vrijdag')
  assert.equal((await recheck(event,eventBar,'bar')).state,'pending')
@@ -131,6 +168,8 @@ try{
  assert.deepEqual((await query('select available_quantity from inventory_items where id=$1',[stock2])).rows,[{available_quantity:5}])
  await role(office)
  assert.equal((await state(event,eventBar,'bar')).state,'copied')
+ await assert.rejects(changePending(event,eventBar,'bar',snapshot.generation,null),{code:'40001'})
+ await assert.rejects(changePending(event,eventBar,'bar',snapshot.generation,alternative.id),{code:'40001'})
  await assert.rejects(assign(event,eventBar,'bar',bar.id),{message:'own_register_template_target_not_empty'})
  await db.exec('reset role')
  // Ambiguous names must not link; deactivating a duplicate does trigger re-check.
@@ -143,5 +182,49 @@ try{
  await role(office)
  assert.equal((await state(event,eventMerch,'merch')).state,'copied')
  assert.equal((await query("select to_regprocedure('public.upt_paper_bar_checkout(uuid,uuid,uuid,integer,jsonb)') as f")).rows[0].f,null)
+ if(process.env.UPT_REQUIRE_PG_LAYOUT_RACES==='1')assert.equal(typeof db.connect,'function','real PostgreSQL concurrent clients required')
+ if(typeof db.connect==='function'){
+  const [cancelDesk,copyDesk,cancelStock,copyStock]=[41,42,43,44].map(uuid)
+  const controls=await db.connect(),stockWorker=await db.connect()
+  const cancelSql='select public.upt_register_layout_event_change_pending($1,$2,$3,$4,null) data'
+  const stockSql="insert into inventory_items values($1,$2,$3,true,null,'No stock alternative',7)"
+  const awaitBlocked=async (worker)=>{
+   const deadline=Date.now()+2300
+   while(Date.now()<deadline){
+    const blocks=(await query('select cardinality(pg_blocking_pids($1)) as count',[worker.processID])).rows[0].count
+    if(blocks>0)return
+    await new Promise(resolve=>setTimeout(resolve,20))
+   }
+   assert.fail('stock projection and explicit cancellation did not block on the same lock')
+  }
+  await db.exec('reset role')
+  await query("insert into workplaces values($1,$3,true,'Race A'),($2,$3,true,'Race B')",[cancelDesk,copyDesk,event])
+  await role(admin)
+  for(const desk of [cancelDesk,copyDesk])await query("select public.upt_own_register_configure($1,$2,'own','bar',false)",[event,desk])
+  await role(office)
+  const toCancel=await assign(event,cancelDesk,'bar',alternative.id),toCopy=await assign(event,copyDesk,'bar',alternative.id)
+  await controls.query("select set_config('qa.uid',$1,false)",[office])
+  await controls.query('set role authenticated')
+  await controls.query('begin')
+  assert.equal((await controls.query(cancelSql,[event,cancelDesk,'bar',toCancel.generation])).rows[0].data,null)
+  const waitingStock=stockWorker.query(stockSql,[cancelStock,event,cancelDesk]).then(()=>null,e=>e)
+  await awaitBlocked(stockWorker)
+  await controls.query('commit')
+  assert.equal(await waitingStock,null)
+  assert.equal(await state(event,cancelDesk,'bar'),null)
+  await stockWorker.query('begin')
+  await stockWorker.query(stockSql,[copyStock,event,copyDesk])
+  const waitingCancel=controls.query(cancelSql,[event,copyDesk,'bar',toCopy.generation]).then(()=>null,e=>e)
+  await awaitBlocked(controls)
+  await stockWorker.query('commit')
+  assert.equal((await waitingCancel)?.code,'40001')
+  assert.equal((await state(event,copyDesk,'bar')).state,'copied')
+  await db.exec('reset role')
+  assert.deepEqual((await query('select workplace_id from upt_private.paper_register_bar_tiles where workplace_id in ($1,$2)',[cancelDesk,copyDesk])).rows,
+   [{workplace_id:copyDesk}])
+  assert.deepEqual((await query('select available_quantity from inventory_items where id in ($1,$2) order by id',[cancelStock,copyStock])).rows,
+   [{available_quantity:7},{available_quantity:7}])
+  console.log('PostgreSQL concurrent register layout: cancel-first stops projection; stock-first projects once and refuses the stale cancellation.')
+ }
  console.log('Named layouts save without any event or inventory; defaults/photos/revisions, signed roles, frozen scope, ambiguity resolution and automatic stock-only linking passed.')
 }finally{await db.close()}

@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {readFileSync,readdirSync} from 'node:fs'
+import {eventRegisterCopy,legacyEventRevenueLabel} from '../lib/events/event-register-copy.ts'
 
 const sql=readFileSync('supabase/migrations/20261118121230_redact_event_command_financial_totals_for_non_admins.sql','utf8')
 const testSql=readFileSync('tests/sql/event-command-financial-privacy.sql','utf8')
@@ -18,11 +19,24 @@ test('database never returns event revenue to an ordinary event member or Respon
 })
 
 test('non-admin UI hides the Revenue card but preserves its operational command center',()=>{
- assert.match(page,/\{isAdmin&&<article[^>]+><p[^>]+>Revenue<\/p>/)
+ assert.match(page,/\{isAdmin&&<article[^>]+><p[^>]+>\{legacyEventRevenueLabel\[locale\]\}<\/p>/)
  assert.match(page,/snapshot\.sales\.netCents/)
  assert.match(events,/COMMAND CENTER/)
  assert.match(page,/upt_event_command_snapshot/)
  assert.match(page,/Event readiness/)
+})
+
+test('closing balance uses only exact Admin event scope, and every register state has four-language copy',()=>{
+ assert.match(page,/if\(isAdmin&&closed\)\{/)
+ assert.match(page,/archived\|\|snapshot\.event\.id!==id\?null/)
+ assert.match(page,/s\.rpc\('upt_own_register_admin_report',\{p_event:id\}\)/)
+ assert.match(page,/parseOwnRegisterAdminReport\(registerResult\.data,id,null\)/)
+ assert.match(page,/\{isAdmin&&postEvent&&<section/)
+ for(const lang of ['nl','fr','en','de']){
+  assert.ok(legacyEventRevenueLabel[lang]?.length)
+  assert.deepEqual(Object.keys(eventRegisterCopy[lang]).sort(),Object.keys(eventRegisterCopy.nl).sort())
+  assert.ok(Object.values(eventRegisterCopy[lang]).every(v=>typeof v==='string'&&v.trim().length))
+ }
 })
 
 test('rollback-only SQL proves STAFF revenue denial, Admin revenue and operational continuity',()=>{

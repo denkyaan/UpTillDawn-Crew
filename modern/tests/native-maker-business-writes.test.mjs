@@ -1,5 +1,7 @@
 import test from "node:test"
 import assert from "node:assert/strict"
+import {generateKeyPairSync} from "node:crypto"
+import {makerReadResponse} from "../src/api/native-maker-reads.ts"
 import app from "../src/api/worker.ts"
 import {nativeMakerBusinessResponse} from "../src/api/native-maker-business-writes.ts"
 
@@ -15,17 +17,19 @@ function request(path,method="POST",body=null,headers={}){
  return new Request(origin+path,{method,headers:h,
   ...(body===null?{}:{body:JSON.stringify(body)})})
 }
-function fixture({session=true,owner=true,changeError=null,reports=[{id:uuid,status:"new",created_at:date}]}={}){
+function fixture({session=true,owner=true,changeError=null,repoSecret=null,repoError=null,stillCurrent=true,reports=[{id:uuid,status:"failed",route:"/fixture",error_message:"synthetic only",created_at:date,last_reported_at:date,reported_count:1}]}={}){
  const calls=[]
  const db={
   rpc:async(name,args)=>{
    calls.push({name,args})
    if(name==="upt_god_session_valid")return {data:session,error:null}
    if(name==="upt_current_is_owner")return {data:owner,error:null}
-   if(name==="upt_god_error_reports")return {data:reports,error:null}
+   if(name==="upt_god_repository_secret")return {data:repoSecret,error:repoError}
+   if(name==="upt_god_open_error_report")return {data:reports.find(report=>report.id===args.p_report)??null,error:null}
+   if(name==="upt_god_error_report_resolve_verified")return {data:stillCurrent,error:changeError}
    if(name==="upt_god_repository_connect"||name==="upt_god_repository_disconnect"||
       name==="upt_save_automation_rule"||name==="upt_god_data_mutate"||
-      name==="upt_god_error_report_mark_working"||name==="upt_god_error_report_resolve")
+      name==="upt_god_error_report_mark_working")
     return {data:{saved:true},error:changeError}
    throw Error("unexpected RPC "+name)
   },
@@ -143,8 +147,8 @@ test("Maker report closure requires latest successful Main deploy strictly newer
  const original=globalThis.fetch
  const calls=[]
  let auditOnly=false
- globalThis.fetch=async url=>{
-  calls.push(String(url))
+ globalThis.fetch=async (url,options)=>{
+  calls.push({url:String(url),auth:options.headers.Authorization})
   if(String(url).includes("/actions/runs/123/jobs?"))return Response.json({jobs:[
    {run_id:123,name:"Publiceer Main",status:"completed",conclusion:auditOnly?"skipped":"success"},
    {run_id:123,name:"Controleer Main met testaccounts",status:"completed",conclusion:"success"},
@@ -155,25 +159,78 @@ test("Maker report closure requires latest successful Main deploy strictly newer
   ]})
  }
  try{
-  const f=fixture()
+  const f=fixture({repoSecret:"synthetic-maker-evidence-read-key"})
   const payload={action:"resolve",reportId:uuid,note:"De root cause is bevestigd en de flow is opnieuw getest.",sha}
   const r=await run(f,"report",request("/api/god/error-reports","POST",payload))
   assert.equal(r.status,200)
   assert.deepEqual((await r.json()).evidence,{sha,runId:123,environment:"main"})
-  const end=f.calls.find(x=>x.name==="upt_god_error_report_resolve")
+  const end=f.calls.find(x=>x.name==="upt_god_error_report_resolve_verified")
   assert.equal(end.args.p_report,uuid)
+  assert.equal(end.args.p_expected_last_reported_at,date)
+  assert.equal(end.args.p_expected_reported_count,1)
   assert.ok(end.args.p_note.includes("main deployment verified: "+sha))
   assert.equal(calls.length,2)
-  assert.ok(calls[0].includes("/actions/workflows/deploy-main.yml/runs?"))
-  const stale=fixture({reports:[{id:uuid,status:"new",created_at:"2026-11-23T12:00:00Z"}]})
+  assert.ok(calls[0].url.includes("/actions/workflows/deploy-main.yml/runs?"))
+  assert.ok(calls.every(call=>call.auth==="Bearer synthetic-maker-evidence-read-key"))
+  assert.doesNotMatch(JSON.stringify(end),/synthetic-maker-evidence-read-key/)
+  const stale=fixture({reports:[{id:uuid,status:"failed",route:"/fixture",error_message:"synthetic only",created_at:date,last_reported_at:"2026-11-23T12:00:00Z",reported_count:2}]})
   const no=await run(stale,"report",request("/api/god/error-reports","POST",payload))
   assert.equal(no.status,409)
-  assert.ok(!stale.calls.some(x=>x.name==="upt_god_error_report_resolve"))
+  assert.ok(!stale.calls.some(x=>x.name==="upt_god_error_report_resolve_verified"))
+  const changed=fixture({stillCurrent:false})
+  const conflict=await run(changed,"report",request("/api/god/error-reports","POST",payload))
+  assert.equal(conflict.status,409,'a recurrence after the earlier read cannot be acknowledged as a repair')
+  assert.equal(changed.calls.filter(x=>x.name==="upt_god_error_report_resolve_verified").length,1)
   auditOnly=true
   const skipped=fixture()
   assert.equal((await run(skipped,"report",request("/api/god/error-reports","POST",payload))).status,409)
-  assert.ok(!skipped.calls.some(x=>x.name==="upt_god_error_report_resolve"))
+  assert.ok(!skipped.calls.some(x=>x.name==="upt_god_error_report_resolve_verified"))
 
+ }finally{globalThis.fetch=original}
+})
+test("Maker incident evidence is read-only and unavailable evidence cannot close the report",async()=>{
+ const original=globalThis.fetch
+ let scenario="repository-read-failed"
+ const calls=[]
+ globalThis.fetch=async (url,init)=>{
+  const path=new URL(String(url)).pathname
+  calls.push({path,auth:init.headers.Authorization,method:init.method??"GET"})
+  if(scenario==="expired-key"&&init.headers.Authorization)return Response.json({message:"private provider detail"},{status:401})
+  if(scenario==="unavailable-list")return Response.json({internal:"private"}, {status:200})
+  if(path.endsWith("/runs/123/jobs")){
+   if(scenario==="limited-jobs")return Response.json({message:"secondary rate limit, private detail"},{status:403,headers:{"Retry-After":"120"}})
+   if(scenario==="unavailable-jobs")return Response.json({jobs:[]})
+   return Response.json({jobs:[{run_id:123,name:"Publiceer Main",status:"completed",conclusion:"success"}]})
+  }
+  return Response.json({workflow_runs:[{id:123,head_sha:sha,head_branch:"main",event:"workflow_run",
+    status:"completed",conclusion:"success",created_at:"2026-11-22T12:00:00Z",updated_at:"2026-11-22T12:01:00Z"}]})
+ }
+ const payload={action:"resolve",reportId:uuid,note:"De oorzaak is bevestigd en de flow is opnieuw getest.",sha}
+ const req=()=>request("/api/god/error-reports","POST",payload)
+ try{
+  for(const [caseName,expected] of [
+   ["repository-read-failed",503],["limited-jobs",429],
+   ["unavailable-list",503],["unavailable-jobs",503],["expired-key",200],
+  ]){
+   scenario=caseName
+   calls.length=0
+   const f=fixture({repoSecret:"fixture-evidence-"+caseName,repoError:caseName==="repository-read-failed"?{message:"private"}:null})
+   const response=await run(f,"report",req())
+   assert.equal(response.status,expected,caseName)
+   assert.doesNotMatch(await response.text(),/private|fixture-evidence-/)
+   assert.ok(calls.every(call=>call.method==="GET"))
+   assert.equal(f.calls.some(x=>x.name==="upt_god_error_report_resolve_verified"),expected===200)
+   if(caseName==="repository-read-failed")assert.equal(calls.length,0)
+   if(caseName==="limited-jobs"){
+    assert.equal(response.headers.get("retry-after"),"120")
+    assert.equal(calls.length,2)
+    assert.ok(calls.every(call=>call.auth))
+    calls.length=0
+    assert.equal((await run(f,"report",req())).status,429)
+    assert.equal(calls.length,0,"warm cooldown blocks repeated requests")
+   }
+   if(caseName==="expired-key")assert.deepEqual(calls.map(call=>!!call.auth),[true,false,false])
+  }
  }finally{globalThis.fetch=original}
 })
 test("GitHub connect validates exact repo push permission and never exposes repository token",async()=>{
@@ -237,4 +294,86 @@ test("all seven candidate write methods are blocked before authentication or leg
   assert.deepEqual(await res.json(),{error:"migration_writes_disabled"})
  }
  assert.equal(oldWorker,0)
+})
+
+test("signed Main incident proof uses the installed read-only GitHub App without a personal key",async()=>{
+ const original=globalThis.fetch
+ const privateKey=generateKeyPairSync("rsa",{modulusLength:2048}).privateKey.export({format:"pem",type:"pkcs8"})
+ const env={SUPABASE_URL:qa,MAKER_GITHUB_ENVIRONMENT:"main",MAKER_GITHUB_APP_ID:"12",
+  MAKER_GITHUB_INSTALLATION_ID:"981",MAKER_GITHUB_PRIVATE_KEY:privateKey}
+ const close=f=>nativeMakerBusinessResponse(f.db,request("/api/god/error-reports","POST",{
+  action:"resolve",reportId:uuid,sha,note:"De oorzaak is bevestigd en de flow is opnieuw getest."
+ }),cookie,env,"report")
+ const provider=[]
+ let deny=false
+ globalThis.fetch=async (url,options)=>{
+  const path=new URL(String(url)).pathname
+  provider.push({path,method:options.method??"GET"})
+  if(path==="/app/installations/981/access_tokens"){
+   assert.equal(options.method,"POST")
+   assert.deepEqual(JSON.parse(options.body),{repository_ids:[1380916685],permissions:{contents:"read",pull_requests:"read",actions:"read"}})
+   return Response.json({token:"synthetic-native-installed-read",expires_at:new Date(Date.now()+3600000).toISOString(),
+    permissions:{contents:"read",pull_requests:"read",actions:"read"},repositories:[{id:1380916685,full_name:"denkyaan/UpTillDawn-Crew"}]})
+  }
+  assert.equal(options.method??"GET","GET")
+  assert.equal(options.headers.Authorization,"Bearer synthetic-native-installed-read")
+  if(deny)return Response.json({message:"private provider payload"},{status:401})
+  if(path.endsWith("/runs/123/jobs"))return Response.json({jobs:[
+   {run_id:123,name:"Publiceer Main",status:"completed",conclusion:"success"},
+   {run_id:123,name:"Controleer Main met testaccounts",status:"completed",conclusion:"success"},
+  ]})
+  assert.ok(path.endsWith("/workflows/deploy-main.yml/runs"))
+  return Response.json({workflow_runs:[{id:123,head_sha:sha,head_branch:"main",event:"workflow_run",
+    status:"completed",conclusion:"success",created_at:"2026-11-22T12:00:00Z",updated_at:"2026-11-22T12:01:00Z"}]})
+ }
+ try{
+  const blocked=fixture({session:false})
+  assert.equal((await close(blocked)).status,401)
+  assert.equal(provider.length,0)
+  const eligible=fixture({repoSecret:"expired-personal-fixture-key"})
+  const verified=await close(eligible)
+  assert.equal(verified.status,200,JSON.stringify(provider.map(({path,method})=>[path,method]))+" "+await verified.clone().text())
+  assert.deepEqual(provider.map(call=>call.method),["POST","GET","GET"])
+  assert.equal(eligible.calls.filter(call=>call.name==="upt_god_error_report_resolve_verified").length,1)
+  assert.ok(eligible.calls.every(call=>call.name!=="upt_god_repository_secret"))
+  assert.doesNotMatch(JSON.stringify(eligible.calls),/synthetic-native-installed-read|BEGIN PRIVATE KEY/)
+  provider.length=0
+  const storageDown=fixture({repoError:{code:"timeout"}})
+  assert.equal((await close(storageDown)).status,200)
+  assert.deepEqual(provider.map(call=>call.method),["GET","GET"])
+  assert.equal(storageDown.calls.filter(call=>call.name==="upt_god_error_report_resolve_verified").length,1)
+  assert.ok(storageDown.calls.every(call=>call.name!=="upt_god_repository_secret"))
+  provider.length=0
+  deny=true
+  const unavailable=fixture({repoSecret:"expired-personal-fixture-key"})
+  const failed=await close(unavailable)
+  assert.equal(failed.status,503)
+  assert.doesNotMatch(await failed.text(),/private provider payload/)
+  assert.equal(provider.length,1,"installed read denial never falls back to anonymous")
+  assert.ok(unavailable.calls.every(call=>call.name!=="upt_god_error_report_resolve_verified"))
+  provider.length=0
+  env.MAKER_GITHUB_ENVIRONMENT="production"
+  const mismatch=fixture()
+  assert.equal((await close(mismatch)).status,503)
+  assert.equal(provider.length,0)
+  assert.ok(mismatch.calls.every(call=>call.name!=="upt_god_error_report_resolve_verified"&&call.name!=="upt_god_repository_secret"))
+ }finally{globalThis.fetch=original}
+})
+
+test("an older exact open incident can be read without trusting the recent list or accepting an unexpected row",async()=>{
+ const f=fixture()
+ const route="/api/god/error-reports"
+ const read=(query="",signed=cookie)=>makerReadResponse(f.db,request(route+query,"GET"),signed,route)
+ assert.equal((await read("?id="+uuid,"")).status,401)
+ assert.equal((await read("?id="+uuid+"&id="+uuid)).status,400)
+ const exact=await read("?id="+uuid)
+ assert.equal(exact.status,200)
+ assert.equal((await exact.json()).report.id,uuid)
+ assert.deepEqual(f.calls.filter(x=>x.name==="upt_god_open_error_report"),[{name:"upt_god_open_error_report",args:{p_token:"signed-maker-token",p_report:uuid}}])
+ assert.deepEqual(await (await read("?id=00000000-0000-4000-8000-00000000a321")).json(),{report:null})
+ const raw=f.db.rpc
+ f.db.rpc=(name,args)=>name==="upt_god_error_reports"?Promise.resolve({data:null,error:null}):raw(name,args)
+ assert.equal((await read("?limit=60")).status,503)
+ f.db.rpc=(name,args)=>name==="upt_god_open_error_report"?raw(name,{...args,p_report:uuid}):raw(name,args)
+ assert.equal((await read("?id=00000000-0000-4000-8000-00000000a321")).status,503)
 })

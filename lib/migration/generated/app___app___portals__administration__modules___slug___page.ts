@@ -1,5 +1,6 @@
 // Generated from app/(app)/portals/administration/modules/[slug]/page.tsx by modern/scripts/generate-original-actions.mjs. Do not edit.
 import "server-only"
+import { administrationDraftLocation } from "@/lib/administration/event-draft-location";
 import { markAllNotificationsRead } from "@/lib/actions/uptilldawn";
 import { revalidatePath } from "next/cache";
 import type { SupabaseClient } from "@supabase/supabase-js";
@@ -7,6 +8,7 @@ import { redirect } from "next/navigation";
 import { getCurrentUser } from "@/lib/actions/auth";
 import { createClient } from "@/lib/supabase/crew-server";
 import { canOpenPortal, type PortalAssignment } from "@/lib/portal-access";
+import { administrationDraftReturnPath } from "@/lib/administration/event-draft-return";
 /** A dedicated Administration draft action. Publication still requires Admin. */
 export async function saveAdministrationEventDraft(formData: FormData) {
     'use server';
@@ -32,14 +34,15 @@ export async function saveAdministrationEventDraft(formData: FormData) {
         || (id && !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id))) {
         throw new Error('Controleer de evenementnaam, locatie, start- en eindtijd.');
     }
-    const { error } = await (db as unknown as SupabaseClient).rpc('upt_administration_save_event_draft', {
-        p_event_id: id || null, p_name: name, p_start_at: start.toISOString(), p_end_at: end.toISOString(), p_venue: venue || null
+    const location = administrationDraftLocation(formData);
+    const { data, error } = await (db as unknown as SupabaseClient).rpc(location ? 'upt_administration_save_located_event_draft' : 'upt_administration_save_event_draft', {
+        p_event_id: id || null, p_name: name, p_start_at: start.toISOString(), p_end_at: end.toISOString(), p_venue: venue || null, ...location
     });
     if (error)
         throw new Error('Evenementconcept kon niet worden opgeslagen. Controleer je rechten en probeer opnieuw.');
     revalidatePath('/portals/administration/modules/events');
     revalidatePath('/events');
-    redirect('/portals/administration/modules/events');
+    redirect(administrationDraftReturnPath(data));
 }
 export async function markAdministrationNotificationRead(formData: FormData) {
     'use server';

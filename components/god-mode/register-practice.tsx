@@ -1,22 +1,25 @@
 'use client'
 
-import {useState} from 'react'
+import {useRef,useState} from 'react'
 import {PaperBarRegister,MerchTileRegister,type BarTile,type MerchTile} from '../crew/paper-bar-register'
+import {PaperTokenPractice} from '../crew/paper-token-register'
 import {PaperTokenSettingsForm} from '../administration/paper-token-settings-form'
-import type {TokenSettings} from '../../lib/venue/paper-token-register'
+import {standardTokenAmounts,standardTokenMinimum,type TokenSettings} from '../../lib/venue/paper-token-register'
 import {RegisterCatalogEditor} from '../administration/register-catalog-editor'
 import {registerPhotoPreview} from '../../lib/venue/register-photo'
 import {matchRegisterTemplate,makeRegisterTemplate,shiftCatalogTile,type CatalogTile,type CatalogTileInput,type RegisterTemplateLine} from '../../lib/venue/register-catalog'
 import {expectedTenderTotal} from '../../lib/venue/paper-register'
 
 const copy={
- nl:['Kassa oefenen op Main','Dit is een oefenevenement. Geen echt geld, PayPal-verbinding of gedeelde voorraad.','Oefenshift starten','Oefenshift stoppen','Herbeginnen','Drank','Merch','Administratie','Bonnetjes uitgegeven','Bonnetjes ingenomen','Geef 10 oefenbonnetjes uit','Alles wordt in dit tabblad bijgehouden.'],
- en:['Register practice on Main','This is a practice event. No real money, PayPal connection or shared stock.','Start practice shift','End practice shift','Start over','Drinks','Merch','Administration','Vouchers issued','Vouchers redeemed','Issue 10 practice vouchers','Everything stays in this tab.'],
- fr:['Caisse d’essai sur Main','Événement d’essai. Pas de paiement réel, de connexion PayPal ou de stock partagé.','Démarrer le service d’essai','Arrêter le service d’essai','Recommencer','Boissons','Merch','Administration','Tickets distribués','Tickets utilisés','Distribuer 10 tickets d’essai','Tout reste dans cet onglet.'],
- de:['Kasse auf Main ausprobieren','Testveranstaltung. Kein Echtgeld, keine PayPal-Verbindung und kein gemeinsamer Bestand.','Testschicht starten','Testschicht beenden','Neu beginnen','Getränke','Merch','Verwaltung','Bons ausgegeben','Bons eingelöst','10 Testbons ausgeben','Alles bleibt in diesem Tab.'],
+ nl:['Kassa oefenen op Main','Dit is een oefenevenement. Geen echt geld, PayPal-verbinding of gedeelde voorraad.','Oefenshift starten','Oefenshift stoppen','Herbeginnen','Drank','Merch','Administratie','Bonnetjes uitgegeven','Bonnetjes ingenomen','Alles wordt in dit tabblad bijgehouden.'],
+ en:['Register practice on Main','This is a practice event. No real money, PayPal connection or shared stock.','Start practice shift','End practice shift','Start over','Drinks','Merch','Administration','Vouchers issued','Vouchers redeemed','Everything stays in this tab.'],
+ fr:['Caisse d’essai sur Main','Événement d’essai. Pas de paiement réel, de connexion PayPal ou de stock partagé.','Démarrer le service d’essai','Arrêter le service d’essai','Recommencer','Boissons','Merch','Administration','Tickets distribués','Tickets utilisés','Tout reste dans cet onglet.'],
+ de:['Kasse auf Main ausprobieren','Testveranstaltung. Kein Echtgeld, keine PayPal-Verbindung und kein gemeinsamer Bestand.','Testschicht starten','Testschicht beenden','Neu beginnen','Getränke','Merch','Verwaltung','Bons ausgegeben','Bons eingelöst','Alles bleibt in diesem Tab.'],
 } as const
 type Locale=keyof typeof copy
-type Panel='bar'|'merch'|'admin'
+type Panel='tokens'|'bar'|'merch'|'admin'
+const tokensLabel={nl:'Tokens',en:'Tokens',fr:'Jetons',de:'Token'} as const
+const practiceTariff:TokenSettings={voucherCents:200,vouchersPerStrip:5,allowHalf:false,minimumCents:standardTokenMinimum,amounts:standardTokenAmounts}
 type Media=Record<string,string>
 const starterCatalog: CatalogTile[]=[
  {id:'tile-cola',station:'bar',menu:'softs',name:'Cola',description:'',inventoryItemId:'stock-cola',voucherPrice:2},
@@ -41,16 +44,19 @@ export function RegisterPractice({locale,backLabel}:{locale:Locale;backLabel:str
  const [stock,setStock]=useState(startStock)
  const [issued,setIssued]=useState(0)
  const [redeemed,setRedeemed]=useState(0)
+ const [shiftRedeemed,setShiftRedeemed]=useState(0)
  const [images,setImages]=useState<Media>({})
  const [templates,setTemplates]=useState<Partial<Record<'bar'|'merch',RegisterTemplateLine[]>>>({})
  const [templateImages,setTemplateImages]=useState<Partial<Record<'bar'|'merch',Media>>>({})
  const [tokenSettings,setTokenSettings]=useState<TokenSettings>()
+ const tariff=tokenSettings??practiceTariff
+ const issuedNow=useRef(0)
  const [version,setVersion]=useState(0)
- const [title,warning,start,stop,reset,bar,merch,admin,out,incoming,issue,local]=copy[locale]
+ const [title,warning,start,stop,reset,bar,merch,admin,out,incoming,local]=copy[locale]
  const button='rounded-xl border px-3 py-2 font-semibold aria-pressed:border-violet-500 aria-pressed:bg-violet-500/20'
  function clear(){
-  setActive(false);setPanel('admin');setTiles(starterCatalog);setStock(startStock());setIssued(0)
-  setRedeemed(0);setTokenSettings(undefined);setImages({});setTemplates({});setTemplateImages({});setVersion(v=>v+1)
+  issuedNow.current=0;setActive(false);setPanel('admin');setTiles(starterCatalog);setStock(startStock());setIssued(0)
+  setRedeemed(0);setShiftRedeemed(0);setTokenSettings(undefined);setImages({});setTemplates({});setTemplateImages({});setVersion(v=>v+1)
  }
  function buy(station:'bar'|'merch',lines:{productId:string;quantity:number}[],total:number,tender?:'cash'|'paypal_qr'){
   if(!active)return false
@@ -68,6 +74,7 @@ export function RegisterPractice({locale,backLabel}:{locale:Locale;backLabel:str
   if(station==='bar'){
    if(price!==total||total>issued-redeemed)return false
    setRedeemed(value=>value+total)
+   setShiftRedeemed(value=>value+total)
   }else if(!tender||expectedTenderTotal(price,tender)!==total)return false
   setStock(quantities)
   return true
@@ -97,17 +104,21 @@ export function RegisterPractice({locale,backLabel}:{locale:Locale;backLabel:str
   <h1 className="text-2xl font-black">{title}</h1>
   <p className="rounded-xl border border-amber-500 p-3"><strong>{warning}</strong> {local}</p>
   <div className="flex flex-wrap gap-2">
-   <button className={button} type="button" onClick={()=>{setActive(!active);setPanel(active?'admin':'bar')}}>{active?stop:start}</button>
+   <button className={button} type="button" onClick={()=>{if(!active)setShiftRedeemed(0);setActive(!active);setPanel(active?'admin':'tokens')}}>{active?stop:start}</button>
    <button className={button} type="button" onClick={clear}>{reset}</button>
-   <button className={button} type="button" disabled={!active||issued>=1000} onClick={()=>setIssued(count=>Math.min(1000,count+10))}>{issue}</button>
   </div>
   <p aria-live="polite">{out}: {issued} · {incoming}: {redeemed}</p>
   <nav className="flex flex-wrap gap-2" aria-label={title}>
+   {active&&<button type="button" className={button} aria-pressed={panel==='tokens'} onClick={()=>setPanel('tokens')}>{tokensLabel[locale]}</button>}
    {active&&<button type="button" className={button} aria-pressed={panel==='bar'} onClick={()=>setPanel('bar')}>{bar}</button>}
    {active&&<button type="button" className={button} aria-pressed={panel==='merch'} onClick={()=>setPanel('merch')}>{merch}</button>}
    <button type="button" className={button} aria-pressed={panel==='admin'} onClick={()=>setPanel('admin')}>{admin}</button>
   </nav>
-  {active&&panel==='bar'&&<PaperBarRegister key={version} cupPractice voucherPolicy={tokenSettings} receivedShift={redeemed} locale={locale} products={forBar} recordOrder={async order=>buy('bar',order.lines,order.collected)}/>}
+  {active&&panel==='tokens'&&<PaperTokenPractice settings={tariff} locale={locale} recordPracticeHandout={count=>{
+   if(!active||!Number.isSafeInteger(count)||count<=0||issuedNow.current+count>1000)return false
+   issuedNow.current+=count;setIssued(issuedNow.current);return true
+  }}/>}
+  {active&&panel==='bar'&&<PaperBarRegister key={version} cupPractice voucherPolicy={tariff} availablePracticeVouchers={issued-redeemed} receivedShift={shiftRedeemed} locale={locale} products={forBar} recordOrder={async order=>buy('bar',order.lines,order.collected)}/>}
   {active&&panel==='merch'&&<MerchTileRegister key={version} locale={locale} products={forMerch} recordOrder={async order=>buy('merch',order.lines,order.totalCents,order.tender)}/>}
   {panel==='admin'&&<><RegisterCatalogEditor locale={locale} tiles={tiles.map(tile=>({...tile,imageSrc:images[tile.id]}))} inventory={inventory} saveTile={save}
    archiveTile={async id=>{setTiles(previous=>previous.filter(tile=>tile.id!==id));return true}}

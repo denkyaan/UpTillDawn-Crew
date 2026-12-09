@@ -8,7 +8,7 @@ function subscribeTimezone(update:()=>void){
  return()=>window.removeEventListener('focus',update)
 }
 
-export function DateInput({ name, initial, required = true,label }: { name: string; initial?: string; required?: boolean;label?:string }) {
+export function DateInput({ name, initial, required = true,label,timeZoneLabel='Lokale tijd' }: { name: string; initial?: string; required?: boolean;label?:string;timeZoneLabel?:string }) {
   const hintId=useId()
   const [validation,setValidation]=useState('')
   const [choice,setChoice]=useState<{instants:[string,string];labels:readonly [string,string,string]}|null>(null)
@@ -23,7 +23,7 @@ export function DateInput({ name, initial, required = true,label }: { name: stri
   const local=editedLocal??localDateInputValue(iso,offset)
 
   return <div className="grid min-w-0 gap-1 text-sm"><label className="grid min-w-0 gap-1">
-    <span>{label??localDateInputLabel(name)} <span className="text-xs text-muted-foreground">Lokale tijd</span></span>
+    <span>{label??localDateInputLabel(name)} <span className="text-xs text-muted-foreground">{timeZoneLabel}</span></span>
     <input
       type="datetime-local"
       required={required}

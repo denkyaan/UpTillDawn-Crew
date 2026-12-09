@@ -1,6 +1,8 @@
 // Wave seven A: eleven exact original crew-account/promotion/receipt actions.
 // No UI changes. The public Worker blocks all mutations before this module.
 import {z} from "zod"
+import {batchWriteOutcome,inspectInventoryBatch,type BulkReceiptState} from "../../../lib/administration/inventory-batch-outcome.ts"
+import {encode} from "../../../lib/migration/wire.ts"
 import {isAdministrationPersonnelAction,personnelActionReturn} from "../../../lib/personnel-workspace.ts"
 import type {NativeAdminActionDb} from "./native-admin-actions.ts"
 import {parseMegaRequest,hasAdminRole,approvedAdmin,uuid,option,done,redirect,failure} from "./native-mega-helpers.ts"
@@ -56,7 +58,7 @@ function rolePair(fd:FormData){
  return {p_role_one:first,p_role_two:second,p_confirm_head:fd.get("confirm_head")==="yes"}
 }
 function inventoryRows(fd:FormData){
- if(fd.get("confirm")!=="yes")throw Error("Confirm required")
+ if(fd.get("intent")!=="check"&&fd.get("confirm")!=="yes")throw Error("Confirm required")
  const raw=String(fd.get("rows")||"")
  if(raw.length>16000)throw Error("Too many receipt bytes")
  const rows:unknown=JSON.parse(raw)
@@ -72,6 +74,9 @@ function inventoryRows(fd:FormData){
  }
  return rows
 }
+const receiptOutcome=(state:BulkReceiptState)=>Response.json(
+ {value:encode(state,new FormData()),refresh:false},{headers:{"Cache-Control":"private, no-store"}},
+)
 export async function megaPeopleResponse(req:Request,db:NativeAdminActionDb,selected:MegaPeopleActionId):Promise<Response>{
  const stateIndex=selected==="lib/actions/admin-inventory-batch.ts#receiveAdminInventoryBatch"||
   selected==="lib/actions/personnel-dual-roles.ts#savePersonnelRoleSlot"?1:0
@@ -126,17 +131,23 @@ export async function megaPeopleResponse(req:Request,db:NativeAdminActionDb,sele
    }
    case "receiveAdminInventoryBatch":{
     const {data:allowed,error:gateError}=await client.rpc("upt_can_manage_administration")
-    if(gateError||allowed!==true)return done({ok:false,count:0,code:"denied"})
+    if(gateError||allowed!==true)return receiptOutcome({ok:false,count:0,code:"denied"})
+    let request:string,document:string,rows:ReturnType<typeof inventoryRows>
     try{
-     const request=uuid(fd.get("request")),document=uuid(fd.get("document"))
-     const rows=inventoryRows(fd)
-     const {data,error}=await client.rpc("upt_admin_receive_inventory_batch",{
-      p_request:request,p_document:document,p_rows:rows
-     })
-     if(error||typeof data!=="number"||data<1||data>50)
-      return done({ok:false,count:0,code:"rejected"})
-     return done({ok:true,count:data,code:null})
-    }catch{return done({ok:false,count:0,code:"invalid"})}
+     request=uuid(fd.get("request"));document=uuid(fd.get("document"));rows=inventoryRows(fd)
+    }catch{return receiptOutcome({ok:false,count:0,code:"invalid"})}
+    if(fd.get("intent")==="check"){
+     if(!await approvedAdmin(client,actor))return receiptOutcome({ok:false,count:0,code:"denied"})
+     const state=await inspectInventoryBatch(request,document,rows,actor.id,
+      (ids,doc)=>client.from("admin_financial_lines").select("id,document_id").eq("document_id",doc).in("id",ids),
+      (ids,uid)=>client.from("admin_inventory_receipts").select("request_id,line_id,item_id,quantity,received_by").eq("received_by",uid).in("request_id",ids))
+     return receiptOutcome(state)
+    }
+    try{
+     const {data,error}=await client.rpc("upt_admin_receive_inventory_batch",{p_request:request,p_document:document,p_rows:rows})
+     const state=batchWriteOutcome(data,error,rows.length)
+     return state.ok?done(state):receiptOutcome(state)
+    }catch{return receiptOutcome(batchWriteOutcome(null,null,rows.length))}
    }
    case "changePortalRole":{
     const portals={

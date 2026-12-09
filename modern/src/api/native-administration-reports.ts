@@ -3,6 +3,7 @@
 // per request, before any RLS-protected table is queried.
 import type {SupabaseClient} from "@supabase/supabase-js"
 import {eventPayRecordedCoverage,reportProviderTransactions} from "../../../lib/administration/provider-transaction-report.ts"
+import {readProviderMappingSnapshot} from "../../../lib/administration/provider-mapping-snapshot.ts"
 import {readProviderTransactionSnapshot} from "../../../lib/administration/provider-transaction-snapshot.ts"
 import {salesReconciliationCsv,salesReconciliationExceptionsCsv} from "../../../lib/administration/sales-reconciliation-report.ts"
 
@@ -25,11 +26,8 @@ export async function administrationReportResponse(
  if(allowed!==true)return reply({error:"access_denied"},403)
  try{
   if(kind==="provider-mappings"){
-   const {data,error}=await db.from("admin_provider_event_mappings")
-    .select("id,provider,external_event_id,event_id,enabled,created_at")
-    .order("created_at",{ascending:false}).limit(200)
-   return error?reply({error:"mapping_read_failed"},503):
-    reply({mappings:data??[],canActivate:true})
+   const mappings=await readProviderMappingSnapshot(db)
+   return mappings===null?reply({error:"mapping_read_failed"},503):reply({mappings,canActivate:true})
   }
   const format=new URL(requestUrl).searchParams.get("export")
   if(format!==null&&format!=="net"&&format!=="exceptions")

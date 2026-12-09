@@ -1,0 +1,340 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import {generateKeyPairSync} from 'node:crypto'
+import {resolve} from 'node:path'
+import {build} from 'esbuild'
+
+test('Next Maker source and SQL metadata use local read-only access without extending writes',async()=>{
+ const {outputFiles}=await build({
+  stdin:{contents:"export {GET,POST} from './app/api/god/source/route';export {GET as SQL,POST as SQLPOST} from './app/api/god/sql/route';export {GET as ERRORGET,POST as ERRORPOST} from './app/api/god/error-reports/route';export {POST as TEXT} from './app/api/god/text-execution/route';export {GET as OVERVIEW} from './app/api/god/overview/route'",sourcefile:'maker-next-test.ts',resolveDir:process.cwd()},
+  bundle:true,platform:'node',format:'esm',write:false,
+  plugins:[{name:'mock-signed-edges',setup(builder){
+   const mocks=new Map([
+    ['next/headers','export const cookies=async()=>({get:()=>globalThis.__makerCookie ? {value:globalThis.__makerCookie} : undefined})'],
+    ['@/lib/supabase/crew-server','export const createClient=async()=>({rpc:async(name,body)=>globalThis.__makerRpc(name,body)})'],
+    ['@opennextjs/cloudflare','export const getCloudflareContext=()=>({env:globalThis.__makerBindings})'],
+   ])
+   builder.onResolve({filter:/^(next\/headers|@\/lib\/supabase\/crew-server|@opennextjs\/cloudflare)$/},args=>({path:args.path,namespace:'maker-test-runtime'}))
+   builder.onLoad({filter:/.*/,namespace:'maker-test-runtime'},args=>({contents:mocks.get(args.path)}))
+   builder.onResolve({filter:/^@\//},async args=>builder.resolve(resolve(process.cwd(),args.path.slice(2)),{kind:args.kind,resolveDir:process.cwd()}))
+  }}],
+ })
+ const {GET,POST,SQL,SQLPOST,ERRORGET,ERRORPOST,TEXT,OVERVIEW}=await import('data:text/javascript;base64,'+Buffer.from(outputFiles[0].contents).toString('base64'))
+ const original=globalThis.fetch
+ const previousUrl=process.env.NEXT_PUBLIC_SUPABASE_URL
+ const sha='a'.repeat(40)
+ const request=(suffix='',options)=>new Request('https://crew.uptilldawn.workers.dev/api/god/source'+suffix,options)
+ const names=[]
+ let requests=[]
+ globalThis.__makerBindings={MAKER_GITHUB_ENVIRONMENT:'production',MAKER_GITHUB_APP_ID:'12',MAKER_GITHUB_INSTALLATION_ID:'982',
+  MAKER_GITHUB_PRIVATE_KEY:generateKeyPairSync('rsa',{modulusLength:2048}).privateKey.export({format:'pem',type:'pkcs8'})}
+ globalThis.__makerRpc=async(name,body)=>{
+  names.push(name)
+  assert.equal(body.p_token,'good-cookie')
+  if(name==='upt_god_sql_diagnostics'){
+   assert.equal(body.p_check,'connection')
+   return {data:{ok:true,mode:'managed-diagnostics',readOnly:true,neverReturn:'secret'},error:null}
+  }
+  return {data:name==='upt_god_session_valid'?true:null,error:null}
+ }
+ globalThis.fetch=async (url,options)=>{
+  requests.push([url,options.method])
+  if(url.endsWith('/982/access_tokens'))return Response.json({
+   token:'synthetic-managed-next-token',expires_at:new Date(Date.now()+3600000).toISOString(),
+   permissions:{contents:'read',pull_requests:'read',actions:'read'},repositories:[{id:1380916685,full_name:'denkyaan/UpTillDawn-Crew'}]
+  })
+  assert.equal(options.headers.Authorization,'Bearer synthetic-managed-next-token')
+  assert.equal(options.method,'GET')
+  if(url.includes('/git/ref/'))return Response.json({object:{sha}})
+  return Response.json({tree:[]})
+ }
+ try{
+  process.env.NEXT_PUBLIC_SUPABASE_URL='https://eakoavcieossazqzplke.supabase.co'
+  assert.equal((await GET(request())).status,401)
+  globalThis.__makerCookie='good-cookie'
+  assert.equal((await GET(request('',{headers:{Origin:'https://outside.invalid'}}))).status,403)
+  assert.equal((await GET(request('?action=file&path=bad&ref=bad'))).status,400)
+  const status=await GET(request('?action=connection-status'))
+  assert.deepEqual(await status.json(),{credentialStored:false,managedReadStatus:'configured'})
+  const lookup=globalThis.__makerRpc
+  try{
+   globalThis.__makerRpc=async (name,args)=>name==='upt_god_repository_secret'?
+    {data:null,error:{message:'private db detail'}}:lookup(name,args)
+   const personalOutage=await GET(request('?action=connection-status'))
+   assert.equal(personalOutage.status,200)
+   assert.deepEqual(await personalOutage.json(),{credentialStored:null,managedReadStatus:'configured'})
+  }finally{globalThis.__makerRpc=lookup}
+
+  const bindings=globalThis.__makerBindings
+  globalThis.__makerBindings={MAKER_GITHUB_APP_ID:'12',MAKER_GITHUB_ENVIRONMENT:'production'}
+  assert.deepEqual(await (await GET(request('?action=connection-status'))).json(),{credentialStored:false,managedReadStatus:'invalid'})
+  globalThis.__makerBindings={}
+  assert.deepEqual(await (await GET(request('?action=connection-status'))).json(),{credentialStored:false,managedReadStatus:'not-configured'})
+  globalThis.__makerBindings=bindings
+
+  assert.equal(requests.length,0)
+  process.env.NEXT_PUBLIC_SUPABASE_URL='https://npbjrtiolqperdgljnhi.supabase.co'
+  assert.equal((await GET(request())).status,503)
+  assert.deepEqual(await (await GET(request('?action=connection-status'))).json(),{credentialStored:false,managedReadStatus:'invalid'})
+
+  assert.equal(requests.length,0)
+  process.env.NEXT_PUBLIC_SUPABASE_URL='https://eakoavcieossazqzplke.supabase.co'
+  const response=await GET(request())
+  assert.equal(response.status,200)
+  const read=await response.json()
+  assert.equal(read.managedReadConnected,true)
+  assert.equal(read.connected,false)
+  assert.ok(!JSON.stringify(read).includes('synthetic-managed-next-token'))
+  assert.deepEqual(requests.map(x=>x[1]),['POST','GET','GET'])
+  requests=[]
+  const previousRead=globalThis.__makerRpc,previousFetch=globalThis.fetch
+  let personalMode='expired'
+  globalThis.__makerRpc=async (name,args)=>{
+   if(name!=='upt_god_repository_secret')return previousRead(name,args)
+   if(personalMode==='unavailable')return {data:null,error:{code:'timeout'}}
+   return {data:'personal-'+personalMode+'-fixture-key',error:null}
+  }
+  globalThis.fetch=async (url,options)=>{
+   if(url==='https://api.github.com/repos/denkyaan/UpTillDawn-Crew'){
+    assert.equal(options.method,'GET')
+    if(personalMode==='expired')return Response.json({message:'Bad credentials'},{status:401})
+    assert.equal(options.headers.Authorization,'Bearer personal-verified-fixture-key')
+    return Response.json({full_name:'denkyaan/UpTillDawn-Crew',permissions:{push:true}})
+   }
+   return previousFetch(url,options)
+  }
+  for(const [mode,write] of [['expired','denied'],['verified','verified'],['unavailable','unavailable']]){
+   personalMode=mode
+   const response=await GET(request())
+   assert.equal(response.status,200)
+   const tree=await response.json()
+   assert.equal(tree.head,sha)
+   assert.equal(tree.managedReadConnected,true)
+   assert.equal(tree.personalWriteStatus,write)
+   assert.equal(tree.connected,write==='verified')
+   assert.doesNotMatch(JSON.stringify(tree),/personal-.*-fixture-key|synthetic-managed-next-token/)
+  }
+  assert.equal(requests.length,6)
+  requests=[]
+  globalThis.__makerRpc=previousRead
+  globalThis.fetch=previousFetch
+  const overviewRpc=globalThis.__makerRpc
+  let personalRead=0
+  globalThis.__makerRpc=async (name,args)=>{
+   if(name==='upt_god_repository_secret'){personalRead++;return {data:'expired-personal-overview-key',error:null}}
+   if(name==='upt_god_error_reports')return {data:[],error:null}
+   return overviewRpc(name,args)
+  }
+  const overview=()=>OVERVIEW(new Request('https://crew.uptilldawn.workers.dev/api/god/overview?environment=main'))
+  const state=await (await overview()).json()
+  assert.equal(state.managedReadConnected,true)
+  assert.equal(state.githubConnected,false)
+  assert.equal(state.mainHead,sha)
+  assert.equal(personalRead,0,'overview never reads a personal key when the installation is configured')
+  assert.deepEqual(requests.map(x=>x[1]),['GET','GET','GET'])
+  requests=[]
+  const overviewFetch=globalThis.fetch
+  globalThis.fetch=async (url,options)=>{
+   assert.equal(options.headers.Authorization,'Bearer synthetic-managed-next-token')
+   assert.equal(options.method,'GET')
+   requests.push([url,options.method])
+   if(url.includes('/contents/'))return Response.json({content:Buffer.from('confirmed file').toString('base64'),encoding:'base64',sha,size:14})
+   if(url.includes('/actions/runs?'))return Response.json({workflow_runs:[]})
+   if(url.includes('/commits?')||url.includes('/pulls?'))return Response.json([])
+   throw Error('unexpected provider read')
+  }
+  for(const [suffix,expected] of [
+   ['?action=file&path=app/layout.tsx&ref='+sha,{path:'app/layout.tsx',sha,content:'confirmed file'}],
+   ['?action=history',{commits:[],pulls:[]}],
+   ['?action=checks&sha='+sha,{runs:[]}],
+  ]){
+   const result=await GET(request(suffix))
+   assert.equal(result.status,200)
+   assert.deepEqual(await result.json(),expected)
+  }
+  assert.equal(personalRead,0)
+  assert.equal(requests.length,4)
+  globalThis.fetch=overviewFetch
+  requests=[]
+  globalThis.__makerBindings={...bindings,MAKER_GITHUB_ENVIRONMENT:'main'}
+  const unavailable=await (await overview()).json()
+  assert.equal(unavailable.managedReadConnected,false)
+  assert.equal(unavailable.githubConnected,false)
+  assert.equal(unavailable.checks.code,false)
+  assert.equal(unavailable.checks.reports,true)
+  assert.equal(personalRead,0)
+  assert.deepEqual(requests,[])
+  globalThis.__makerBindings=bindings
+  globalThis.__makerRpc=overviewRpc
+  const write=await POST(request('',{method:'POST',body:'{"action":"save"}'}))
+  assert.equal(write.status,428)
+  assert.deepEqual(requests,[])
+  const draftFile='app/layout.tsx',baseSource='export const title = "Fixture"'
+  const modelReads=[],sourceReads=[]
+  const draftPrior=globalThis.__makerRpc
+  globalThis.__makerRpc=async(name,args)=>{
+   if(name==='upt_god_repository_secret')assert.fail('an installed read-only App must not fetch the stale personal key for a draft')
+   return draftPrior(name,args)
+  }
+  globalThis.__makerBindings={...bindings,AI:{async run(_model,input){
+   modelReads.push(input)
+   return modelReads.length===1?{response:{answer:'Fictieve bron gekozen',paths:[draftFile]}}:
+    {response:{title:'Fictief concept',answer:'Niet gepubliceerd',changes:[{path:draftFile,content:'export const title = "New"'}]}}
+  }}}
+  globalThis.fetch=async (url,options)=>{
+   assert.equal(options.method,'GET','source proposal must not write to GitHub')
+   assert.equal(options.headers.Authorization,'Bearer synthetic-managed-next-token')
+   sourceReads.push(url)
+   if(url.includes('/git/ref/'))return Response.json({object:{sha}})
+   if(url.includes('/git/trees/'))return Response.json({tree:[{type:'blob',path:draftFile}]})
+   return Response.json({content:Buffer.from(baseSource).toString('base64'),encoding:'base64',size:Buffer.byteLength(baseSource),sha})
+  }
+  const draft=await TEXT(new Request('https://crew.uptilldawn.workers.dev/api/god/text-execution',{
+   method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({message:'Pas de titel in layout aan.'})
+  }))
+  assert.equal(draft.status,200)
+  const proposed=await draft.json()
+  assert.equal(proposed.base,sha)
+  assert.deepEqual(proposed.selectedFiles,[draftFile])
+  assert.equal(modelReads.length,2)
+  assert.equal((await (await GET(request('?action=file&purpose=proposal&path=app/layout.tsx&ref='+sha))).json()).content,baseSource)
+  assert.equal((await (await GET(request('?purpose=proposal&ref='+sha))).json()).head,sha)
+  assert.equal(sourceReads.length,5)
+  assert.equal(sourceReads.filter(url=>url.includes('/git/ref/')).length,1,'review does not overwrite the draft base with a fresh Main head')
+  assert.equal((await GET(request('?purpose=proposal&ref=invalid'))).status,400)
+  assert.equal(sourceReads.length,5)
+  globalThis.__makerBindings=bindings
+  globalThis.__makerRpc=draftPrior
+  assert.ok(names.includes('upt_god_session_valid'))
+  assert.ok(names.includes('upt_god_repository_secret'))
+  const sql=suffix=>new Request('https://crew.uptilldawn.workers.dev/api/god/sql'+suffix)
+  names.length=0
+  assert.equal((await SQL(sql('?diagnostic=connection&environment=main'))).status,403)
+  assert.equal((await SQL(sql('?diagnostic=malformed&environment=production'))).status,400)
+  assert.deepEqual(names,['upt_god_session_valid','upt_god_session_valid'])
+  const diagnostics=await SQL(sql('?diagnostic=connection&environment=production'))
+  assert.equal(diagnostics.status,200)
+  assert.deepEqual(await diagnostics.json(),{environment:'production',diagnostic:{ok:true,mode:'managed-diagnostics',readOnly:true}})
+  assert.equal(names.at(-1),'upt_god_sql_diagnostics')
+  assert.ok(!names.includes('upt_god_database_secret'))
+  assert.deepEqual(requests,[])
+  const priorRpc=globalThis.__makerRpc
+  globalThis.__makerRpc=async(name,body)=>name==='upt_god_database_secret'
+   ?{data:'test-fixture-management-token',error:null}:priorRpc(name,body)
+  const query=()=>SQLPOST(new Request('https://crew.uptilldawn.workers.dev/api/god/sql',{
+   method:'POST',body:JSON.stringify({action:'query',query:'select null',write:false,environment:'production'}),
+  }))
+  let valid=false
+  globalThis.fetch=async(url,options)=>{
+   assert.equal(url,'https://api.supabase.com/v1/projects/eakoavcieossazqzplke/database/query')
+   assert.equal(JSON.parse(options.body).read_only,true)
+   return valid?Response.json(null):new Response('<html>gateway</html>',{status:200})
+  }
+  assert.equal((await query()).status,502)
+  valid=true
+  assert.deepEqual(await (await query()).json(),{environment:'production',data:null})
+  // The actual signed Production incident endpoint must not write closure
+  // even when an older release's tag and completed deployment are still valid.
+  const reportId='00000000-0000-4000-8000-00000000e2e1'
+  const close=()=>ERRORPOST(new Request('https://crew.uptilldawn.workers.dev/api/god/error-reports',{
+   method:'POST',body:JSON.stringify({action:'resolve',reportId,sha,note:'Fictieve handmatige hercontrole op exact dit herstel.'}),
+  }))
+  const released={id:12345,head_sha:sha,head_branch:'main',event:'workflow_dispatch',
+   status:'completed',conclusion:'success',run_attempt:2,created_at:'2026-11-12T10:20:00Z',updated_at:'2026-11-12T10:30:00Z'}
+  const failed={...released,id:12346,head_sha:'b'.repeat(40),conclusion:'failure',
+   created_at:'2026-11-12T10:32:00Z',updated_at:'2026-11-12T10:36:00Z'}
+  let latestFailed=true, reportedAt='2026-11-12T10:26:00Z'
+  let legacyStorageDown=false,denyManaged=false,legacyReads=0
+  let recurrence=null,stillCurrent=true
+  const proofReads=[],closures=[]
+  globalThis.__makerRpc=async(name,body)=>{
+   assert.equal(body.p_token,'good-cookie')
+   if(name==='upt_god_repository_secret'){
+    legacyReads++
+    return legacyStorageDown?{data:null,error:{code:'timeout'}}:{data:'expired-personal-fixture-key',error:null}
+   }
+   if(name==='upt_god_open_error_report'){assert.equal(body.p_report,reportId);return {data:{id:reportId,status:'failed',route:'/fixture',error_message:'synthetic only',created_at:reportedAt,last_reported_at:recurrence??reportedAt,reported_count:recurrence?2:1},error:null}}
+   if(name==='upt_god_error_report_resolve_verified'){closures.push(body);return {data:stillCurrent,error:null}}
+   return priorRpc(name,body)
+  }
+  const readIncident=(query)=>ERRORGET(new Request('https://crew.uptilldawn.workers.dev/api/god/error-reports?'+query))
+  const exact=await readIncident('id='+reportId)
+  assert.equal(exact.status,200)
+  assert.equal((await exact.json()).report.id,reportId)
+  assert.equal((await readIncident('id='+reportId+'&id='+reportId)).status,400)
+  const exactRpc=globalThis.__makerRpc
+  globalThis.__makerRpc=async(name,args)=>name==='upt_god_open_error_report'||name==='upt_god_error_reports'?{data:null,error:null}:exactRpc(name,args)
+  assert.deepEqual(await (await readIncident('id='+reportId)).json(),{report:null})
+  assert.equal((await readIncident('limit=60')).status,503)
+  globalThis.__makerRpc=exactRpc
+  globalThis.fetch=async (url,options)=>{
+   assert.equal(options.method,'GET')
+   proofReads.push(url)
+   assert.equal(options.headers.Authorization,'Bearer synthetic-managed-next-token')
+   if(denyManaged)return Response.json({message:'private managed detail'},{status:401})
+   if(url.includes('/workflows/deploy-cloudflare.yml/runs'))return Response.json({workflow_runs:latestFailed?[failed,released]:[released]})
+   if(url.endsWith('/production-current'))return Response.json({object:{sha}})
+   assert.ok(url.includes('/actions/runs/12345/attempts/2/jobs'))
+   const step=(name,number,start,end)=>({name,number,status:'completed',conclusion:'success',
+    started_at:'2026-11-12T10:'+start+':00Z',completed_at:'2026-11-12T10:'+end+':00Z'})
+   return Response.json({total_count:1,jobs:[{name:'deploy',run_id:12345,run_attempt:2,status:'completed',conclusion:'success',steps:[
+    step('Deploy production Worker',23,23,24),step('Deploy public Worker alias',24,24,25),
+    step('Production public-surface smoke',26,27,28),step('Verify exact live Production marker',27,28,29),
+    step('Retain verified Production rollout evidence',28,29,29),step('Record successfully verified production release '+sha,29,29,30),
+   ]}]})
+  }
+  assert.equal((await close()).status,409)
+  assert.equal(closures.length,0)
+  assert.equal(proofReads.length,1)
+  latestFailed=false
+  assert.equal((await close()).status,409)
+  assert.equal(closures.length,0,'post-publication error must remain open after later smoke and job completion')
+  reportedAt='2026-11-12T10:22:00Z'
+  recurrence='2026-11-12T10:25:00Z'
+  assert.equal((await close()).status,409,'a post-publication recurrence keeps even a pre-publication report open')
+  assert.equal(closures.length,0)
+  recurrence=null
+  stillCurrent=false
+  assert.equal((await close()).status,409,'a newer occurrence at the atomic write is not a successful closure')
+  assert.equal(closures.length,1)
+  closures.length=0
+  stillCurrent=true
+  const verified=await close()
+  assert.equal(verified.status,200)
+  assert.deepEqual((await verified.json()).evidence,{environment:'production',runId:12345,sha,runAttempt:2})
+  assert.equal(closures.length,1)
+  assert.equal(closures[0].p_report,reportId)
+  assert.equal(closures[0].p_expected_last_reported_at,reportedAt)
+  assert.equal(closures[0].p_expected_reported_count,1)
+  assert.match(closures[0].p_note,/production deployment verified:.*GitHub Actions #12345 \/ attempt 2/)
+  // A failure in legacy personal-secret storage must not block a verified installation.
+  legacyStorageDown=true
+  proofReads.length=0
+  closures.length=0
+  const managedClosure=await close()
+  assert.equal(managedClosure.status,200)
+  assert.equal(closures.length,1)
+  assert.equal(legacyReads,0,'proof must not read old personal secrets when a managed installation is configured')
+  assert.ok(!JSON.stringify(closures[0]).includes('synthetic-managed-next-token'))
+  assert.equal(proofReads.length,3)
+  proofReads.length=0
+  closures.length=0
+  denyManaged=true
+  assert.equal((await close()).status,503)
+  assert.equal(proofReads.length,1,'failed installed credential must not retry anonymously')
+  assert.equal(closures.length,0)
+  proofReads.length=0
+  globalThis.__makerBindings={...bindings,MAKER_GITHUB_ENVIRONMENT:'main'}
+  assert.equal((await close()).status,503)
+  assert.equal(proofReads.length,0,'wrong environment sends no provider request')
+  assert.equal(legacyReads,0,'a broken or mismatched installation cannot start a personal fallback')
+  assert.equal(closures.length,0)
+ }finally{
+  globalThis.fetch=original
+  delete globalThis.__makerBindings
+  delete globalThis.__makerRpc
+  delete globalThis.__makerCookie
+  if(previousUrl===undefined)delete process.env.NEXT_PUBLIC_SUPABASE_URL
+  else process.env.NEXT_PUBLIC_SUPABASE_URL=previousUrl
+ }
+})

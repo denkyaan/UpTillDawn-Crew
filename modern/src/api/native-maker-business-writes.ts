@@ -1,5 +1,7 @@
-import {GodGitHubError} from "../../../lib/god-github-read.ts"
-import {inspectMainPublications} from '../../../lib/main-publication-evidence.ts'
+import {validExactMakerReport} from "../../../lib/god-mode-error-triage.ts"
+import {GodGitHubError,githubRetryHeaders} from "../../../lib/god-github-read.ts"
+import {ManagedGodGitHubError} from "../../../lib/god-github-installation.ts"
+import {godEvidenceReadCredential,type ManagedGodGitHubBindings} from "../../../lib/god-managed-github-read.ts"
 // Original Maker Studio mutations, separated from the old Next runtime.
 // The Hono router enforces UPT_MIGRATION_ALLOW_WRITES before invoking this
 // module. Every invocation revalidates the signed user's separate, short-lived
@@ -8,16 +10,17 @@ import type {SupabaseClient} from "@supabase/supabase-js"
 import {parseCookieHeader} from "@supabase/ssr"
 import {z} from "zod"
 import {readStrictJson} from "../../../lib/strict-json-body.ts"
-import {evaluateReleaseEvidence,type DeployEvidence,type ErrorReportEvidence}
+import {evaluateReleaseEvidence,IncidentReleaseReadError,readIncidentDeploymentEvidence,verifiedIncidentNote,type ErrorReportEvidence}
  from "../../../lib/god-mode-resolution-evidence.ts"
-import {makerGithubRead} from "./native-maker-studio-reads.ts"
+import {makerGithubRead,makerPublicRepositoryReader} from "./native-maker-studio-reads.ts"
 import {godRequestCrossSite} from "./native-maker-reads.ts"
 
+type BusinessEnv=ManagedGodGitHubBindings&{SUPABASE_URL:string}
 export type MakerBusinessMethod="automation"|"data"|"report"|"connect"|"disconnect"
 const QA_URL="https://npbjrtiolqperdgljnhi.supabase.co"
 const REPOSITORY="denkyaan/UpTillDawn-Crew"
-const reply=(payload:unknown,status=200)=>Response.json(payload,{status,headers:{
- "Cache-Control":"no-store","X-Content-Type-Options":"nosniff"
+const reply=(payload:unknown,status=200,headers:Record<string,string>={})=>Response.json(payload,{status,headers:{
+ "Cache-Control":"no-store","X-Content-Type-Options":"nosniff",...headers
 }})
 const generic="De actie kon niet worden voltooid. Vernieuw de status voordat je opnieuw opslaat."
 class SourceError extends Error{
@@ -101,7 +104,7 @@ const reportSchema=z.discriminatedUnion("action",[
  z.object({action:z.literal("resolve"),reportId:uuid,
   note:z.string().trim().min(30).max(4000),sha}).strict()
 ])
-async function errorReport(db:SupabaseClient,token:string,request:Request){
+async function errorReport(db:SupabaseClient,token:string,request:Request,env:BusinessEnv){
  let input:z.infer<typeof reportSchema>
  try{input=reportSchema.parse(await makerBody(request,10_240))}
  catch(error){if(error instanceof SourceError)throw error;throw new SourceError("Ongeldige aanvraag.",400)}
@@ -114,29 +117,29 @@ async function errorReport(db:SupabaseClient,token:string,request:Request){
  }
  // Main candidate is permanently pinned to Main QA Auth. It can inspect but
  // cannot write to a different environment's God Mode or close production bugs.
- const {data:reports,error:reportsError}=await db.rpc("upt_god_error_reports",{
-  p_token:token,p_limit:100
+ const {data,error:reportsError}=await db.rpc("upt_god_open_error_report",{
+  p_token:token,p_report:input.reportId
  })
- if(reportsError)throw new SourceError("Foutrapporten zijn tijdelijk niet controleerbaar.",503)
- const found=Array.isArray(reports)?reports.find(x=>x&&typeof x==="object"&&
-  (x as {id?:unknown}).id===input.reportId):undefined
- if(!found)throw new SourceError("Foutrapport niet meer gevonden. Vernieuw de lijst.",409)
- const raw=await makerGithubRead("/actions/workflows/deploy-main.yml/runs?per_page=50") as
-  {workflow_runs?:DeployEvidence[]}
- const published=await inspectMainPublications(Array.isArray(raw?.workflow_runs)?raw.workflow_runs:[],path=>makerGithubRead(path))
+ if(reportsError||!validExactMakerReport(data,input.reportId))throw new SourceError("Foutrapporten zijn tijdelijk niet controleerbaar.",503)
+ if(data===null)throw new SourceError("Foutrapport niet meer gevonden. Vernieuw de lijst.",409)
+ const report=data as ErrorReportEvidence
+ const resolved=await godEvidenceReadCredential(async()=>{
+  const {data:secret,error:secretError}=await db.rpc("upt_god_repository_secret",{p_token:token})
+  if(secretError)throw new IncidentReleaseReadError()
+  return typeof secret==="string"&&secret?secret:undefined
+ },env,env.SUPABASE_URL)
+ const reader=makerPublicRepositoryReader(resolved.credential,!resolved.managed)
+ const release=await readIncidentDeploymentEvidence("main",path=>reader.read(path))
  const evidence=evaluateReleaseEvidence({
-  environment:"main",sha:input.sha,report:found as ErrorReportEvidence,
-  runs:published.successful,
-  productionCurrentSha:null
+  environment:"main",sha:input.sha,report,...release
  })
  if(!evidence.ok)throw new SourceError(evidence.reason,409)
- const note=input.note+" | main deployment verified: "+evidence.sha+
-  " / GitHub Actions #"+evidence.runId
- const {error}=await db.rpc("upt_god_error_report_resolve",{
-  p_token:token,p_report:input.reportId,p_note:note
+ const {data:closed,error}=await db.rpc("upt_god_error_report_resolve_verified",{
+  p_token:token,p_report:input.reportId,p_note:verifiedIncidentNote(input.note,evidence),
+  p_expected_last_reported_at:report.last_reported_at,p_expected_reported_count:report.reported_count,
  })
- if(error)throw new SourceError("Foutrapport kon niet worden afgesloten. Vernieuw de status.",409)
- return reply({ok:true,evidence:{sha:evidence.sha,runId:evidence.runId,environment:"main"}})
+ if(error||closed!==true)return reply({error:"Het foutrapport is intussen gewijzigd of de afsluiting is niet bevestigd. Vernieuw de status.",code:"maker_report_changed"},409)
+ return reply({ok:true,reportId:input.reportId,evidence:{sha:evidence.sha,runId:evidence.runId,environment:"main"}})
 }
 async function connection(db:SupabaseClient,token:string,request:Request,disconnect:boolean){
  if(disconnect){
@@ -159,16 +162,17 @@ async function connection(db:SupabaseClient,token:string,request:Request,disconn
  return reply({ok:true})
 }
 export async function nativeMakerBusinessResponse(
- db:SupabaseClient,request:Request,cookies:string,env:{SUPABASE_URL:string},method:MakerBusinessMethod
+ db:SupabaseClient,request:Request,cookies:string,env:BusinessEnv,method:MakerBusinessMethod
 ):Promise<Response>{
  try{
   const token=await authorized(db,request,cookies,env.SUPABASE_URL)
   if(method==="automation")return await automation(db,request)
   if(method==="data")return await dataMutation(db,token,request)
-  if(method==="report")return await errorReport(db,token,request)
+  if(method==="report")return await errorReport(db,token,request,env)
   return await connection(db,token,request,method==="disconnect")
  }catch(error){
-  if(error instanceof SourceError||error instanceof GodGitHubError)return reply({error:error.message},error.status)
+  if(error instanceof IncidentReleaseReadError||error instanceof ManagedGodGitHubError)return reply({error:error.message},503)
+  if(error instanceof SourceError||error instanceof GodGitHubError)return reply({error:error.message},error.status,githubRetryHeaders(error))
   // Never expose unknown provider response bodies or credentials.
   return reply({error:generic},500)
  }

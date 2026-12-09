@@ -5138,6 +5138,7 @@ export type Database = {
           confirmed_at: string | null
           created_at: string
           id: string
+          portal_scope: string | null
           status: string
           task_id: string
           updated_at: string
@@ -5148,6 +5149,7 @@ export type Database = {
           confirmed_at?: string | null
           created_at?: string
           id?: string
+          portal_scope?: string | null
           status?: string
           task_id: string
           updated_at?: string
@@ -5158,6 +5160,7 @@ export type Database = {
           confirmed_at?: string | null
           created_at?: string
           id?: string
+          portal_scope?: string | null
           status?: string
           task_id?: string
           updated_at?: string
@@ -6355,8 +6358,16 @@ export type Database = {
         }
         Returns: string
       }
+      upt_admin_assign_event_promotion_task: {
+        Args: { p_task: string; p_user: string }
+        Returns: string
+      }
       upt_admin_assign_promotion_task: {
         Args: { p_task: string; p_user: string }
+        Returns: string
+      }
+      upt_admin_classify_event_task_assignment: {
+        Args: { p_assignment: string; p_scope: string }
         Returns: string
       }
       upt_admin_correct_time: {
@@ -6435,6 +6446,19 @@ export type Database = {
           phone_number: string
           role: string
         }[]
+      }
+      upt_admin_paper_token_tariff_eco_save: {
+        Args: {
+          p_cup_cents: number
+          p_event: string
+          p_half: boolean
+          p_minimum: number
+          p_revision: number
+          p_strip: number
+          p_tiles: number[]
+          p_voucher: number
+        }
+        Returns: Json
       }
       upt_admin_paper_token_tariff_get: {
         Args: { p_event: string }
@@ -6745,6 +6769,19 @@ export type Database = {
           p_name: string
           p_start_at: string
           p_venue?: string
+        }
+        Returns: string
+      }
+      upt_administration_save_located_event_draft: {
+        Args: {
+          p_address: string
+          p_end_at: string
+          p_event_id: string
+          p_latitude: number
+          p_longitude: number
+          p_name: string
+          p_start_at: string
+          p_venue: string
         }
         Returns: string
       }
@@ -7323,6 +7360,16 @@ export type Database = {
         Args: { p_note?: string; p_report: string; p_token: string }
         Returns: undefined
       }
+      upt_god_error_report_resolve_verified: {
+        Args: {
+          p_expected_last_reported_at: string
+          p_expected_reported_count: number
+          p_note: string
+          p_report: string
+          p_token: string
+        }
+        Returns: boolean
+      }
       upt_god_error_reports: {
         Args: { p_limit?: number; p_token: string }
         Returns: Json
@@ -7336,6 +7383,10 @@ export type Database = {
       upt_god_logout: { Args: { p_token: string }; Returns: undefined }
       upt_god_maker_log_snapshot: {
         Args: { p_limit?: number; p_token: string }
+        Returns: Json
+      }
+      upt_god_open_error_report: {
+        Args: { p_report: string; p_token: string }
         Returns: Json
       }
       upt_god_repository_connect: {
@@ -7369,6 +7420,10 @@ export type Database = {
       upt_god_set_credentials: {
         Args: { p_login: string; p_password: string }
         Returns: undefined
+      }
+      upt_god_sql_diagnostics: {
+        Args: { p_check: string; p_token: string }
+        Returns: Json
       }
       upt_god_upload_security_audit: {
         Args: { p_limit?: number; p_token: string }
@@ -7615,6 +7670,14 @@ export type Database = {
           role: string
         }[]
       }
+      upt_my_promotion_assignment_summary: {
+        Args: never
+        Returns: {
+          in_progress: number
+          not_started: number
+          unclassified: number
+        }[]
+      }
       upt_notification_badge_count: { Args: never; Returns: number }
       upt_operational_alerts: {
         Args: never
@@ -7648,8 +7711,40 @@ export type Database = {
           profile_photo_url: string
         }[]
       }
+      upt_own_register_admin_close_review: {
+        Args: {
+          p_confirmed: boolean
+          p_event: string
+          p_receipt: string
+          p_workplace: string
+        }
+        Returns: Json
+      }
       upt_own_register_admin_photos: {
         Args: { p_event: string; p_tiles: string[]; p_workplace: string }
+        Returns: Json
+      }
+      upt_own_register_admin_receipt: {
+        Args: { p_event: string; p_receipt: string; p_workplace: string }
+        Returns: Json
+      }
+      upt_own_register_admin_report: {
+        Args: { p_event: string; p_workplace?: string }
+        Returns: Json
+      }
+      upt_own_register_admin_request_review: {
+        Args: {
+          p_confirmed: boolean
+          p_event: string
+          p_reason: string
+          p_receipt: string
+          p_request: string
+          p_workplace: string
+        }
+        Returns: Json
+      }
+      upt_own_register_admin_review_page: {
+        Args: { p_after_case: string; p_event: string; p_workplace?: string }
         Returns: Json
       }
       upt_own_register_admin_save_tile: {
@@ -7723,6 +7818,22 @@ export type Database = {
           p_workplace: string
         }
         Returns: string
+      }
+      upt_own_register_staff_transport: {
+        Args: {
+          p_command: string
+          p_event?: string
+          p_half_pieces?: number
+          p_received?: number
+          p_request?: string
+          p_session?: string
+          p_station?: string
+          p_tariff?: number
+          p_tender_clear?: boolean
+          p_tiles?: Json
+          p_workplace?: string
+        }
+        Returns: Json
       }
       upt_own_register_template_edit: {
         Args: {
@@ -7840,6 +7951,16 @@ export type Database = {
       upt_register_layout_event_assign: {
         Args: {
           p_event: string
+          p_layout: string
+          p_station: string
+          p_workplace: string
+        }
+        Returns: Json
+      }
+      upt_register_layout_event_change_pending: {
+        Args: {
+          p_event: string
+          p_generation: string
           p_layout: string
           p_station: string
           p_workplace: string

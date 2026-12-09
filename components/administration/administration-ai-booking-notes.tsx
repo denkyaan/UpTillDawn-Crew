@@ -10,7 +10,7 @@ const labels={
 type AuditEntry={id:string;actor_id:string|null;changed_at:string;previous_length:number;new_length:number}
 const editableNotes=(value:string|null)=>(value??"").split("\n").filter(line=>!/^\[\d{4}-\d{2}-\d{2}T.*\] \[(email_sent|reply_received|follow_up)\] \[[0-9a-f-]{36}\] /.test(line)).join("\n")
 type Booking={id:string;artist_name:string;status:string;internal_notes:string|null}
-export function AdministrationAiBookingNotes({locale,initialBookingId}:{locale:SupportedUiLocale;initialBookingId?:string}){
+export function AdministrationAiBookingNotes({locale,initialBookingId,lockedBooking=false}:{locale:SupportedUiLocale;initialBookingId?:string;lockedBooking?:boolean}){
  const t=labels[locale]
  const [id,setId]=useState(initialBookingId??"")
  const [manualId,setManualId]=useState(initialBookingId??"")
@@ -58,7 +58,7 @@ export function AdministrationAiBookingNotes({locale,initialBookingId}:{locale:S
    const response=await fetch("/api/administration/assistant/booking-notes?bookingId="+encodeURIComponent(targetId),{cache:"no-store"})
    const payload=await response.json() as {booking?:Booking;audit?:AuditEntry[]|null}
    if(selectionRef.current!==targetId||requestRef.current!==requestId)return
-   if(!response.ok||!payload.booking){setFeedback(t.error);return}
+   if(!response.ok||payload.booking?.id!==targetId){setFeedback(t.error);return}
    setBooking(payload.booking)
    setConflict(false);setSavedRefreshPending(false)
    setAudit(payload.audit??[])
@@ -122,12 +122,15 @@ export function AdministrationAiBookingNotes({locale,initialBookingId}:{locale:S
  }
  return <section className="space-y-3 rounded-2xl border bg-card p-5">
   <h2 className="text-lg font-semibold">{t.title}</h2>
+  {!lockedBooking&&<>
   <form onSubmit={event=>{event.preventDefault();void listBookings(0)}} className="flex flex-wrap items-end gap-2"><label className="min-w-0 flex-1 text-sm">{t.search}<input value={search} maxLength={80} onChange={event=>setSearch(event.target.value)} className="mt-1 w-full rounded-lg border bg-background p-2"/></label><button type="submit" disabled={busy} className="rounded-lg border px-3 py-2 text-sm">{t.refresh}</button></form>
   <div className="flex flex-wrap items-end gap-2"><label className="min-w-0 flex-1 text-sm">{t.choose}<select disabled={busy} value={choices.some(item=>item.id===id)?id:""} onChange={event=>chooseBooking(event.target.value)} className="mt-1 w-full rounded-lg border bg-background p-2"><option value="">{t.choose}</option>{choices.map(item=><option key={item.id} value={item.id}>{item.artist_name} · {item.status}</option>)}</select></label><button type="button" disabled={busy||page===0} onClick={()=>void listBookings(page-1)} className="rounded-lg border px-3 py-2 text-sm disabled:opacity-50">{t.previous}</button><button type="button" disabled={busy||!hasMore} onClick={()=>void listBookings(page+1)} className="rounded-lg border px-3 py-2 text-sm disabled:opacity-50">{t.next}</button></div>
   <form onSubmit={event=>{event.preventDefault();if(!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(manualId)){setFeedback(t.error);return}if(mayLeave()){setId(manualId);void load(manualId)}}} className="flex flex-wrap gap-2">
    <label className="min-w-0 flex-1 text-sm">{t.id}<input disabled={busy} value={manualId} onChange={event=>setManualId(event.target.value)} required maxLength={36} className="mt-1 w-full rounded-lg border bg-background p-2"/></label>
    <button type="submit" disabled={busy} className="self-end rounded-lg border px-3 py-2 text-sm disabled:opacity-50">{t.load}</button>
   </form>
+  </>}
+  {lockedBooking&&!booking&&!savedRefreshPending&&initialBookingId&&<button type="button" disabled={busy} onClick={()=>void load(initialBookingId)} className="rounded-lg border px-3 py-2 text-sm">{t.reload}</button>}
   {booking&&<div className="space-y-3 rounded-xl border p-3">
    <p className="font-semibold">{booking.artist_name}</p>
    {booking.status==="cancelled"?<p role="alert">{t.locked}</p>:<>

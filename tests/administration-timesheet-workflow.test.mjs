@@ -11,11 +11,13 @@ const types=readFileSync(new URL('../types/crew-database.ts',import.meta.url),'u
 test('admin timesheet event tabs remain in administration portal and include archived history',()=>{
  assert.match(admin,/navigationBasePath:'\/portals\/administration\/timesheets'/)
  assert.match(timesheets,/navigationBasePath='\/timesheets'/)
- assert.match(timesheets,/reviewMode\?'&mode=review':''/)
+ assert.match(timesheets,/if\(reviewMode\)query\.set\('mode','review'\)/)
  assert.doesNotMatch(timesheets,/\.neq\('status','archived'\)/)
- assert.match(timesheets,/\.eq\('id',eventId\)\.maybeSingle\(\)/)
- assert.match(timesheets,/\.eq\('event_id',eventId\)\.maybeSingle\(\)/)
- assert.match(timesheets,/if\(eventId&&!eventOptions\.some\(event=>event\.id===eventId\)\)eventId=undefined/)
+ assert.match(timesheets,/\.eq\('id',requestedId\)\.maybeSingle\(\)/)
+ assert.match(timesheets,/\.eq\('event_id',requestedId\)\.maybeSingle\(\)/)
+ assert.match(timesheets,/if\(explicit&&\(!requestedId\|\|!eventOptions\.some\(event=>event\.id===requestedId\)\)\)return unavailable\(false,eventOptions\)/)
+ assert.ok(timesheets.indexOf('return unavailable(false,eventOptions)')<timesheets.indexOf("s.from('timesheets')"))
+ assert.match(timesheets,/rows\.some\(row=>row\?\.event_id!==eventId\)/)
 })
 test('administration list paginates deterministic records with filtered total and boundary protection',()=>{
  assert.match(filters,/ADMINISTRATION_TIMESHEET_PAGE_SIZE=25/)

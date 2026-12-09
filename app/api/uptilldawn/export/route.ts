@@ -3,8 +3,10 @@ import ExcelJS from 'exceljs'
 import { createClient } from '@/lib/supabase/crew-server'
 import { allocateTime } from '@/lib/crew-time'
 import type { Tables } from '@/types/crew-database'
+import { hoursExportReader } from '@/lib/timesheets/export-pages'
 
-type PageResult<T> = { data: T[] | null; error: unknown }
+const safeHeaders = {'cache-control':'private, no-store', 'x-content-type-options':'nosniff'}
+const fail = (message:string,status:number) => new NextResponse(message,{status,headers:safeHeaders})
 
 // Spreadsheet applications can interpret leading =, +, -, or @ as formulas.
 // Prefix untrusted text with an apostrophe so exported domain data always stays text.
@@ -13,28 +15,16 @@ function safeSpreadsheetText(value: unknown): string {
   return /^[=+\-@]/.test(text) ? `'${text}` : text
 }
 
-async function allPages<T>(load: (from: number, to: number) => PromiseLike<PageResult<T>>, pageSize = 1000) {
-  const rows: T[] = []
-  for (let from = 0; ; from += pageSize) {
-    const { data, error } = await load(from, from + pageSize - 1)
-    if (error) throw error
-    const page = data || []
-    rows.push(...page)
-    if (page.length < pageSize) return rows
-    if (rows.length >= 250_000) throw new Error('Export is te groot om veilig in één bestand te verwerken.')
-  }
-}
-
 export async function GET() {
   const s = await createClient()
   const { data: { user } } = await s.auth.getUser()
-  if (!user) return new NextResponse('Aanmelden vereist.', { status: 401 })
+  if (!user) return fail('Aanmelden vereist.', 401)
 
-  const [{ data: isApproved }, { data: isAdmin }] = await Promise.all([
+  const [{ data: isApproved, error: approvalError }, { data: isAdmin, error: adminError }] = await Promise.all([
     s.rpc('upt_is_approved'),
     s.rpc('upt_is_admin', { uid: user.id }),
   ])
-  if (!isApproved || !isAdmin) return new NextResponse('Geen toegang.', { status: 403 })
+  if (approvalError || adminError || isApproved !== true || isAdmin !== true) return fail('Geen toegang.', 403)
 
   let sessions: Tables<'work_sessions'>[]
   let breaks: Tables<'break_sessions'>[]
@@ -44,37 +34,38 @@ export async function GET() {
   let shifts: Tables<'shifts'>[]
   let workplaces: Pick<Tables<'workplaces'>, 'id' | 'name'>[]
   let leads: Tables<'responsible_assignments'>[]
-  let checkins: Pick<Tables<'check_ins'>, 'user_id' | 'event_id' | 'status'>[]
+  let checkins: Pick<Tables<'check_ins'>, 'id' | 'user_id' | 'event_id' | 'status'>[]
   let briefings: Tables<'briefings'>[]
   let acks: Tables<'briefing_acknowledgements'>[]
   let tasks: Tables<'tasks'>[]
   let assignments: Tables<'task_assignments'>[]
 
+  const allPages = hoursExportReader()
   try {
     ;[sessions, breaks, transitions, events, people, shifts, workplaces, leads, checkins, briefings, acks, tasks, assignments] = await Promise.all([
-      allPages<Tables<'work_sessions'>>((from, to) => s.from('work_sessions').select('*').order('started_at').order('id').range(from, to)),
-      allPages<Tables<'break_sessions'>>((from, to) => s.from('break_sessions').select('*').order('id').range(from, to)),
-      allPages<Tables<'workplace_transitions'>>((from, to) => s.from('workplace_transitions').select('*').order('id').range(from, to)),
-      allPages<Tables<'events'>>((from, to) => s.from('events').select('*').order('id').range(from, to)),
-      allPages<Pick<Tables<'profiles'>, 'id' | 'full_name'>>((from, to) => s.rpc('upt_visible_operational_profiles',undefined,{get:true}).select('id,full_name').order('id').range(from, to)),
-      allPages<Tables<'shifts'>>((from, to) => s.from('shifts').select('*').order('id').range(from, to)),
-      allPages<Pick<Tables<'workplaces'>, 'id' | 'name'>>((from, to) => s.from('workplaces').select('id,name').order('id').range(from, to)),
-      allPages<Tables<'responsible_assignments'>>((from, to) => s.from('responsible_assignments').select('*').order('id').range(from, to)),
-      allPages<Pick<Tables<'check_ins'>, 'user_id' | 'event_id' | 'status'>>((from, to) => s.from('check_ins').select('user_id,event_id,status').order('id').range(from, to)),
-      allPages<Tables<'briefings'>>((from, to) => s.from('briefings').select('*').order('id').range(from, to)),
-      allPages<Tables<'briefing_acknowledgements'>>((from, to) => s.from('briefing_acknowledgements').select('*').order('id').range(from, to)),
-      allPages<Tables<'tasks'>>((from, to) => s.from('tasks').select('*').order('id').range(from, to)),
-      allPages<Tables<'task_assignments'>>((from, to) => s.from('task_assignments').select('*').order('id').range(from, to)),
+      allPages<Tables<'work_sessions'>>((from, to) => s.from('work_sessions').select('*',{count:'exact'}).order('started_at').order('id').range(from, to)),
+      allPages<Tables<'break_sessions'>>((from, to) => s.from('break_sessions').select('*',{count:'exact'}).order('id').range(from, to)),
+      allPages<Tables<'workplace_transitions'>>((from, to) => s.from('workplace_transitions').select('*',{count:'exact'}).order('id').range(from, to)),
+      allPages<Tables<'events'>>((from, to) => s.from('events').select('*',{count:'exact'}).order('id').range(from, to)),
+      allPages<Pick<Tables<'profiles'>, 'id' | 'full_name'>>((from, to) => s.rpc('upt_visible_operational_profiles',undefined,{get:true,count:'exact'}).select('id,full_name').order('id').range(from, to)),
+      allPages<Tables<'shifts'>>((from, to) => s.from('shifts').select('*',{count:'exact'}).order('id').range(from, to)),
+      allPages<Pick<Tables<'workplaces'>, 'id' | 'name'>>((from, to) => s.from('workplaces').select('id,name',{count:'exact'}).order('id').range(from, to)),
+      allPages<Tables<'responsible_assignments'>>((from, to) => s.from('responsible_assignments').select('*',{count:'exact'}).order('id').range(from, to)),
+      allPages<Pick<Tables<'check_ins'>, 'id' | 'user_id' | 'event_id' | 'status'>>((from, to) => s.from('check_ins').select('id,user_id,event_id,status',{count:'exact'}).order('id').range(from, to)),
+      allPages<Tables<'briefings'>>((from, to) => s.from('briefings').select('*',{count:'exact'}).order('id').range(from, to)),
+      allPages<Tables<'briefing_acknowledgements'>>((from, to) => s.from('briefing_acknowledgements').select('*',{count:'exact'}).order('id').range(from, to)),
+      allPages<Tables<'tasks'>>((from, to) => s.from('tasks').select('*',{count:'exact'}).order('id').range(from, to)),
+      allPages<Tables<'task_assignments'>>((from, to) => s.from('task_assignments').select('*',{count:'exact'}).order('id').range(from, to)),
     ])
   } catch {
-    return new NextResponse('Exportgegevens konden niet volledig worden geladen.', { status: 503 })
+    return fail('Exportgegevens konden niet volledig worden geladen.', 503)
   }
 
   let rows
   try {
     rows = allocateTime(sessions.map(x => ({ ...x, workplace_id: shifts.find(y => y.id === x.shift_id)?.workplace_id || null })), breaks, transitions, Date.now())
   } catch {
-    return new NextResponse('Tijdregistraties vereisen correctie voor export.', { status: 409 })
+    return fail('Tijdregistraties vereisen correctie voor export.', 409)
   }
 
   const wb = new ExcelJS.Workbook()
@@ -125,14 +116,18 @@ export async function GET() {
   notes.addRow(['Actieve sessies zijn een momentopname; controleer registraties voor loonverwerking.'])
 
   const buffer = await wb.xlsx.writeBuffer()
-  const { error } = await s.rpc('upt_audit_export')
-  if (error) return new NextResponse('Export kon niet worden geaudit.', { status: 503 })
+  try {
+    const { error } = await s.rpc('upt_audit_export')
+    if (error) return fail('Export kon niet worden geaudit.', 503)
+  } catch {
+    return fail('Export kon niet worden geaudit.', 503)
+  }
 
   return new NextResponse(new Uint8Array(buffer), {
     headers: {
+      ...safeHeaders,
       'content-type': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
       'content-disposition': 'attachment; filename="uptilldawn-uren.xlsx"',
-      'cache-control': 'private, no-store',
     },
   })
 }

@@ -31,13 +31,14 @@ const {outputFiles:[bundle]}=await build({
 
 const id='40f46f8d-fa4f-4cab-bd35-ddc611a1d942',attempt='085269d9-ea47-4be6-a27b-980501b70d32'
 const secret='fixture-must-not-reach-model'
-let actor='staff',report=null,posts=0,aiCalls=0,modelInput
+let actor='staff',report=null,posts=0,aiCalls=0,modelInput,throwOnAnalysisRead=false,finishCalls=0
 let releaseAI
 const modelWait=new Promise(r=>{releaseAI=r})
 const jobs=[]
 const approved=name=>name==='staff'||name==='other'
 const db=who=>({
- async rpc(name,input){
+ rpc(name,input){
+  const result=(async()=>{
   switch(name){
    case 'upt_is_approved':return {data:approved(who),error:null}
    case 'upt_report_client_error':
@@ -47,6 +48,7 @@ const db=who=>({
     return {data:{id,deduplicated:false},error:null}
    case 'upt_claim_error_report_ai':assert.equal(input.p_report,id);return {data:attempt,error:null}
    case 'upt_finish_error_report_ai_attempt':
+    finishCalls++
     assert.equal(input.p_attempt,attempt)
     assert.equal(input.p_status,'failed')
     assert.equal(input.p_auto_action,'none')
@@ -55,6 +57,8 @@ const db=who=>({
     return {data:true,error:null}
    default:throw Error('Unexpected fixture RPC: '+name)
   }
+  })()
+  return Object.assign(result,{abortSignal:()=>result})
  },
  from(table){
   assert.equal(table,'user_error_reports')
@@ -63,7 +67,11 @@ const db=who=>({
   return {
    select(columns){fields=columns;return this},
    eq(key,value){assert.equal(key,'id');assert.equal(value,id);return this},
-   async single(){return {data:report?.user_id===who?projected():null,error:null}},
+   abortSignal(){return this},
+   async single(){
+    if(throwOnAnalysisRead&&fields?.includes('error_message'))throw Error('fixture report transport interrupted')
+    return {data:report?.user_id===who?projected():null,error:null}
+   },
    async maybeSingle(){return this.single()},
   }
  },
@@ -154,6 +162,23 @@ try{
  }
  assert.equal(posts,2,'a captured desktop error may never submit automatically')
  console.log('PASS desktop capture label NL/FR/EN/DE; no telemetry submitted without user action')
+ actor='staff'
+ throwOnAnalysisRead=true
+ await desk.reload()
+ for(let i=0;i<5;i++){
+  await desk.evaluate(secret=>window.dispatchEvent(new ErrorEvent('error',{message:'New local fixture '+secret})),secret)
+  if(await desk.getByRole('button',{name:'Fout melden',exact:true}).isVisible())break
+  await desk.waitForTimeout(100)
+ }
+ await desk.getByRole('button',{name:'Fout melden',exact:true}).click()
+ await desk.getByRole('button',{name:'FOUT MELDEN',exact:true}).click()
+ await desk.getByRole('status').filter({hasText:'Het is nog niet opgelost'}).waitFor()
+ await Promise.all(jobs)
+ assert.equal(aiCalls,1,'malfunctioning storage must not send report content to a model')
+ assert.equal(posts,3)
+ assert.equal(finishCalls,2,'each report is finalized once')
+ assert.equal(report.status,'failed')
+ console.log('PASS desktop report stays explicitly unresolved when the real native analysis read throws')
 }finally{
  releaseAI()
  await browser.close()

@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {changeTokenBasket,emptyTokenBasket,normalizeTokenSettings,standardTokenAmounts,standardTokenMinimum,tokenBasketFor,splitTokenVouchers,tokenEurosToCents,tokenQuote} from '../lib/venue/paper-token-register.ts'
+import {changeTokenBasket,emptyTokenBasket,inspectTokenSettings,normalizeTokenSettings,standardTokenAmounts,standardTokenMinimum,tokenBasketFor,splitTokenVouchers,tokenEurosToCents,tokenQuote} from '../lib/venue/paper-token-register.ts'
 
 const defaults=['2','5','10','20','50']
 const settings={voucherCents:250,vouchersPerStrip:5,allowHalf:false,minimumCents:standardTokenMinimum,amounts:standardTokenAmounts}
@@ -58,4 +58,52 @@ test('the editable layout preserves order and requires unique positive tile valu
  assert.deepEqual(tokenQuote(reordered,changeTokenBasket(reordered,tokenBasketFor(reordered.amounts),0,1)),{status:'ready',totalCents:1000,vouchers:5})
  assert.equal(tokenQuote({...settings,amounts:[,500,1000,2000,5000]},emptyTokenBasket).status,'invalid')
  assert.equal(tokenQuote(settings,[,0,0,0,0]).status,'invalid')
+})
+
+test('numerically valid but unreachable checkout is distinct and never enables half issuance',()=>{
+ for(const allowHalf of [false,true]){
+  assert.deepEqual(inspectTokenSettings('5.01','10',['10','20','50'],'5',allowHalf),{status:'unreachable'})
+  assert.equal(normalizeTokenSettings('5.01','10',['10','20','50'],'5',allowHalf),null)
+ }
+ assert.deepEqual(inspectTokenSettings('5.01','10',['10','10','50'],'5'),{status:'invalid'})
+ assert.deepEqual(inspectTokenSettings('2500','4900',['4999.99'],'5'),{status:'unreachable'})
+ const boundary=inspectTokenSettings('2500','5000',['2500'],'5')
+ assert.equal(boundary.status,'ready')
+ assert.equal(tokenQuote(boundary.settings,[2]).status,'ready')
+})
+test('reachability supports mixed amounts even if neither tile alone can make a bounded purchase',()=>{
+ const mixed=inspectTokenSettings('750','4500',['2000','2500'],'5')
+ assert.equal(mixed.status,'ready')
+ assert.deepEqual(tokenQuote(mixed.settings,[1,1]),{status:'ready',totalCents:450000,vouchers:6})
+ for(const single of ['2000','2500'])assert.deepEqual(inspectTokenSettings('750','4500',[single],'5'),{status:'unreachable'})
+ const ordinary=normalizeTokenSettings('2.50','10',['10','20','50'],'5')
+ assert.deepEqual(tokenQuote(ordinary,[1,1,0]),{status:'ready',totalCents:3000,vouchers:12})
+})
+test('scaled search agrees with bounded exhaustive mixed-basket examples',()=>{
+ const asInput=cents=>(cents/100).toFixed(2)
+ for(const [amounts,price,lower] of [
+  [[90001,80000,40721],109361,205000],[[90001,80000,40721],131052,200000],
+  [[78000,110007,21000],68151,293225],[[143000,145221,21411],82308,420000],
+  [[7832,40511,219900],251075,299500],[[7832,40511,219900],500000,495000],
+ ]){
+  let expected=false
+  for(let a=0;a*amounts[0]<=500000;a++)for(let b=0;a*amounts[0]+b*amounts[1]<=500000;b++)
+   for(let c=0;a*amounts[0]+b*amounts[1]+c*amounts[2]<=500000;c++){
+    const total=a*amounts[0]+b*amounts[1]+c*amounts[2]
+    if(total>=lower&&total%price===0)expected=true
+   }
+  assert.equal(inspectTokenSettings(asInput(price),asInput(lower),amounts.map(asInput),'5').status==='ready',expected)
+ }
+})
+
+test('settings admit a reachable purchase under real register voucher and per-tile quantity caps',()=>{
+ assert.deepEqual(inspectTokenSettings('0.01','11',['11'],'5'),{status:'unreachable'})
+ assert.deepEqual(inspectTokenSettings('0.01','10',['0.01'],'5'),{status:'unreachable'})
+ // Bounded mixed combinations still work: 998 one-cent tiles + one two-cent tile.
+ const mixed=inspectTokenSettings('0.01','10',['0.01','0.02'],'5')
+ assert.equal(mixed.status,'ready')
+ assert.equal(tokenQuote(mixed.settings,[998,1]).vouchers,1000)
+ assert.equal(inspectTokenSettings('0.01','10',['10'],'5').status,'ready')
+ assert.equal(inspectTokenSettings('0.02','19.99',['0.01','0.02'],'5').status,'ready')
+ assert.deepEqual(inspectTokenSettings('0.02','19.99',['0.01'],'5'),{status:'unreachable'})
 })

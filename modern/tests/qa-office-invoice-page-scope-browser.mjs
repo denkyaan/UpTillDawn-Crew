@@ -1,0 +1,196 @@
+import assert from 'node:assert/strict'
+import {createServer} from 'node:http'
+import {readFile} from 'node:fs/promises'
+import {join,resolve} from 'node:path'
+import {chromium} from 'playwright'
+
+let origin
+const database='http://127.0.0.1:54321'
+assert.equal(process.env.BOT_SUPABASE_URL,database,'DISPOSABLE_CI_DATABASE_REQUIRED')
+const root=resolve(process.env.QA_OFFICE_STATIC_ROOT||new URL('../dist',import.meta.url).pathname)
+
+const actorId='8bf9ce34-a2c7-4a1f-bfff-76b309e31be4', eventId='77aa86bc-306a-4f69-be21-2fcff741642d', shiftId='22712aba-2273-4ad0-9c0f-d0e828eb86e2', workplaceId='20894b90-415e-4e06-9b9c-38405d9e2764'
+const actor={id:actorId,email:'office@example.invalid',aud:'authenticated',role:'authenticated',app_metadata:{},user_metadata:{},identities:[],created_at:'2026-01-01T00:00:00Z'}
+const profile={id:actorId,role:'admin',effective_role:'admin',approved:true,account_blocked:false,is_owner:false,full_name:'Fictieve medewerker',email:actor.email,verified_email:actor.email}
+const encode=o=>Buffer.from(JSON.stringify(o)).toString('base64url')
+const expires_at=Math.floor(Date.now()/1000)+3600
+const session={access_token:encode({alg:'HS256'})+'.'+encode({sub:actorId,exp:expires_at,role:'authenticated',aal:'aal1'})+'.fixture',token_type:'bearer',refresh_token:'fixture-refresh',expires_at,expires_in:3600,user:actor}
+const server=createServer(async(req,res)=>{
+ const {pathname}=new URL(req.url,origin)
+ const asset=pathname.startsWith('/assets/')||pathname.includes('.')?pathname:'/index.html'
+ const types={js:'application/javascript',css:'text/css',html:'text/html',json:'application/json'}
+ try{res.setHeader('content-type',types[asset.split('.').at(-1)]||'application/octet-stream');res.end(await readFile(join(root,asset)))}
+ catch{res.statusCode=404;res.end()}
+})
+await new Promise(r=>server.listen(0,'127.0.0.1',r))
+origin='http://127.0.0.1:'+server.address().port
+let browser
+try{
+ browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||undefined,args:['--no-sandbox']})
+ const copies={nl:['Vervallen openstaande facturen op deze pagina','Volgende'],fr:['Factures impayées échues sur cette page','Suivant'],en:['Overdue unpaid invoices on this page','Next'],de:['Überfällige unbezahlte Rechnungen auf dieser Seite','Weiter']}
+ const g=(i)=>'635fed14-00f9-4add-ae55-'+String(i).padStart(12,'0')
+ const records=Array.from({length:51},(_,i)=>({id:g(i+1),kind:'sales_invoice',status:i<50?'paid':'issued',gross_amount:10,currency:'EUR',due_date:'2025-01-01',issue_date:'2024-12-01',document_number:'INVOICE-FIXTURE-'+(i+1)}))
+ const balanceBefore=process.env.UPT_FINANCE_BALANCE_BEFORE==='1', balancePath='/portals/administration/finance'
+ const labels={
+  nl:['Documentstanden konden niet volledig worden gecontroleerd.','Opnieuw controleren','Als betaald markeren','Annuleren','Openstaand saldo'],
+  en:['Document balances could not be fully verified.','Check again','Mark as paid','Void','Outstanding balance'],
+  fr:['Les soldes des documents n’ont pas pu être vérifiés.','Vérifier à nouveau','Marquer comme payé','Annuler','Solde restant'],
+  de:['Die Dokumentensalden konnten nicht vollständig geprüft werden.','Erneut prüfen','Als bezahlt markieren','Stornieren','Offener Betrag'],
+ }
+ const data=records.slice(0,2).map((d,i)=>({...d,status:'issued',document_number:'BALANCE-FIXTURE-'+(i+1),net_amount:10,tax_amount:0,
+  counterparty_id:null,created_at:'2026-03-08T10:00:00Z',original_invoice_id:null,notes:null}))
+ const first={id:data[0].id,paid_cents:'0',credited_cents:'0',outstanding_cents:'1000'}
+ const second={id:data[1].id,paid_cents:'200',credited_cents:'0',outstanding_cents:'800'}
+ const summary={documents:'2',drafts:'0',paid_cents:'200',outstanding_cents:'1800',overdue_cents:'1800',overdue_1_30:'0',overdue_31_60:'0',overdue_61_plus:'2'}
+ const detailOnly=process.env.UPT_INVOICE_DETAIL_ONLY==='1',detailBefore=process.env.UPT_INVOICE_DETAIL_BEFORE==='1'
+ const detailLabels={
+  nl:['Opnieuw proberen','Historiek onvolledig','Afstemming niet beschikbaar zolang gegevens ontbreken','Nog openstaand na verrekening'],
+  en:['Try again','Incomplete history','Reconciliation unavailable until all records are loaded','Outstanding after credits'],
+  fr:['Réessayer','Historique incomplet','Rapprochement indisponible tant que les données sont incomplètes','Solde après compensation'],
+  de:['Erneut versuchen','Unvollständiger Verlauf','Abgleich erst bei vollständigen Daten verfügbar','Offen nach Verrechnung'],
+ }
+ const paymentRows=Array.from({length:101},(_,i)=>({id:g(200+i),amount:i===0?0.02:0.01,paid_on:'2026-03-08',bank_reference:null,note:null}))
+ const creditRows=Array.from({length:101},(_,i)=>({id:g(500+i),status:'issued',currency:'EUR',gross_amount:0.01,document_number:'CREDIT-'+i}))
+ for(const [locale,[invoice,next]] of Object.entries(copies))for(const mobile of [false,true]){
+  if(detailBefore&&(locale!=='nl'||mobile))continue
+  const ctx=await browser.newContext({locale,serviceWorkers:'block',viewport:{width:mobile?390:1280,height:844},isMobile:mobile,hasTouch:mobile})
+  try{
+   await ctx.addCookies([{name:'sb-127-auth-token',value:'base64-'+encode(session),url:origin},{name:'uptilldawn-language',value:locale,url:origin},{name:'uptilldawn-language-source',value:'account',url:origin}])
+   await ctx.routeWebSocket('**/*',ws=>ws.close())
+   let writes=0, finance=false, balanceCase='duplicate',detailCase=null
+   await ctx.route('**/*',async r=>{
+    const loc=new URL(r.request().url()), method=r.request().method(), key=loc.pathname.split('/').at(-1)
+    if(loc.origin===origin&&!loc.pathname.startsWith('/api'))return r.continue()
+    if(loc.origin===origin&&loc.pathname==='/api/migration/view-data'&&method==='POST'){
+     const body=r.request().postDataJSON(); assert.equal(body.id,'external-services');return r.fulfill({status:200,json:{value:[]}})
+    }
+    if(method==='POST'&&loc.pathname.startsWith('/api/'))writes++
+    if(loc.origin!==database){console.error('UNMAPPED',loc.pathname,loc.search,r.request().postData());return r.fulfill({status:404,json:{}})}
+    const headers={'access-control-allow-origin':origin,'access-control-allow-headers':'*','access-control-allow-methods':'GET,POST,HEAD,OPTIONS'}
+    if(method==='OPTIONS')return r.fulfill({status:204,headers})
+    if(detailCase&&['admin_financial_documents','admin_financial_payments','admin_payment_reminders'].includes(key)){
+     const select=loc.searchParams.get('select')??'', range=Number(loc.searchParams.get('offset'))||0
+     const counts=(start,end,count)=>({...headers,'content-range':count===0?'*/0':start+'-'+end+'/'+count,'access-control-expose-headers':'content-range'})
+     if(key==='admin_financial_documents'&&loc.searchParams.has('id')){
+      assert.equal(loc.searchParams.get('id'),'eq.'+first.id)
+      if(detailCase==='source-error')return r.fulfill({status:503,json:{code:'PGRST000',message:'PRIVATE diagnostic'},headers:{...headers,'retry-after':'0','access-control-expose-headers':'Retry-After'}})
+      const row={...data[0],gross_amount:detailCase==='no-total'?null:10,currency:'EUR'}
+      return r.fulfill({status:200,json:(r.request().headers().accept||'').includes('application/vnd.pgrst.object')?row:[row],headers})
+     }
+     if(key==='admin_payment_reminders')return r.fulfill({status:200,json:[],headers:counts(0,0,0)})
+     if(key==='admin_financial_payments'){
+      assert.equal(loc.searchParams.get('document_id'),'eq.'+first.id)
+      const page=range?(detailCase==='duplicate-payment'?[paymentRows[0]]:paymentRows.slice(100)):paymentRows.slice(0,100)
+      return r.fulfill({status:200,json:page,headers:counts(range,range+page.length-1,range&&detailCase==='changed-count'?102:101)})
+     }
+     assert.equal(loc.searchParams.get('original_invoice_id'),'eq.'+first.id)
+     assert.equal(loc.searchParams.get('kind'),'eq.credit_note')
+     const page=range?(detailCase==='foreign-credit'?[{...creditRows[100],currency:'USD'}]:
+      detailCase==='fraction-credit'?[{...creditRows[100],gross_amount:0.015}]:creditRows.slice(100)):creditRows.slice(0,100)
+     assert.ok(select.includes('gross_amount'))
+     return r.fulfill({status:200,json:page,headers:counts(range,range+page.length-1,101)})
+    }
+    if(finance&&key==='upt_administration_document_balances'){
+     assert.deepEqual(r.request().postDataJSON().p_ids,[first.id,second.id])
+     if(balanceCase==='error')return r.fulfill({status:503,json:{code:'PGRST000',message:'PRIVATE diagnostic'},headers:{...headers,'retry-after':'0','access-control-expose-headers':'Retry-After'}})
+     return r.fulfill({status:200,json:balanceCase==='duplicate'?[first,first]:balanceCase==='wrong'?[first,{...second,id:g(999)}]:
+      balanceCase==='malformed'?[first,{...second,outstanding_cents:'invalid'}]:balanceCase==='settled'?[first,{...second,paid_cents:'1000',outstanding_cents:'0'}]:[second,first],headers})
+    }
+    const balanceSet=finance&&['upt_administration_finance_summary','admin_financial_documents'].includes(key)
+    let json=balanceSet?(key==='upt_administration_finance_summary'?summary:data):key==='upt_current_session_context'?[profile]:loc.pathname==='/auth/v1/user'?actor:
+     key==='upt_is_admin'||key==='upt_can_manage_administration'?true:
+     key==='upt_my_portal_assignments'?[{portal:'administration',role:'administrative_staff',approved:true,revoked_at:null}]:
+     key==='upt_chat_unread_total'||key==='upt_notification_badge_count'?0:
+     key==='admin_financial_documents'&&loc.searchParams.get('select')?.includes('document_number,currency,issue_date')?records.slice(Number(loc.searchParams.get('offset'))||0,(Number(loc.searchParams.get('offset'))||0)+50):[]
+    if(key==='admin_financial_documents'&&json.length){headers['content-range']=json.length>1?'0-49/51':'50-50/51';headers['access-control-expose-headers']='content-range'}
+    if((r.request().headers().accept||'').includes('application/vnd.pgrst.object')&&Array.isArray(json))json=json[0]??null
+    return r.fulfill({status:200,json,headers})
+   })
+   const page=await ctx.newPage(), invoices='/portals/administration/modules/invoices'
+   page.setDefaultTimeout(7500)
+   if(!balanceBefore){
+    const detail='/portals/administration/modules/invoices/'+first.id
+    const [retry,incomplete,unavailable,outstanding]=detailLabels[locale]
+    const combined=page.locator('[data-invoice-combined]'), payment=page.locator('[data-invoice-payment-summary]')
+    if(detailBefore){
+     detailCase='duplicate-payment'
+     await page.goto(origin+detail,{waitUntil:'domcontentloaded'})
+     await page.getByText(outstanding,{exact:true}).waitFor()
+     assert.match(await page.getByText(outstanding,{exact:true}).locator('..').textContent(),/7[,.]96/u)
+     console.log('Reproduced false verified invoice balance with a duplicate payment',locale);continue
+    }
+    detailCase='source-error'
+    await page.goto(origin+detail+'?source=accounting',{waitUntil:'domcontentloaded'})
+    const retryLink=page.getByRole('link',{name:retry,exact:true})
+    await retryLink.waitFor()
+    assert.equal(await page.getByText('PRIVATE diagnostic',{exact:false}).count(),0)
+    detailCase='ok'
+    await (mobile?retryLink.tap():retryLink.click())
+    await combined.getByText(outstanding,{exact:true}).waitFor()
+    assert.equal(new URL(page.url()).pathname,detail)
+    assert.equal(new URL(page.url()).searchParams.get('source'),'accounting')
+    assert.match(await combined.getByText(outstanding,{exact:true}).locator('..').textContent(),/7[,.]97/u)
+    for(const failure of ['duplicate-payment','changed-count','foreign-credit','fraction-credit','no-total']){
+     detailCase=failure
+     await page.goto(origin+detail,{waitUntil:'domcontentloaded'})
+     await combined.getByText(unavailable,{exact:true}).waitFor()
+     assert.equal(await combined.getByText(outstanding,{exact:true}).count(),0)
+     if(['duplicate-payment','changed-count'].includes(failure))await payment.getByText(incomplete,{exact:true}).waitFor()
+     if(failure==='no-total')assert.doesNotMatch(await payment.textContent(),/0[,.]00/u)
+    }
+    assert.equal(writes,0)
+    detailCase=null
+    console.log('PASS Invoice detail retry and exact payment and credit history',locale,mobile?'mobile':'desktop')
+    if(detailOnly)continue
+   }
+   if(!balanceBefore){
+   await page.goto(origin+invoices+'?invoiceSort=issued_desc',{waitUntil:'domcontentloaded'})
+   await page.getByText(invoice+': 0',{exact:true}).waitFor()
+   const nextLink=page.getByRole('link',{name:next,exact:true})
+   await nextLink.waitFor()
+   await (mobile?nextLink.tap():nextLink.click())
+   await page.getByText(invoice+': 1',{exact:true}).waitFor()
+   assert.match(page.url(),/invoicePage=2/)
+   assert.equal(writes,0)
+   console.log('PASS Office invoice counts explicitly describe current page',locale,mobile?'mobile':'desktop')
+   }
+   finance=true
+   const [warning,retry,paid,voidLabel,outstanding]=labels[locale]
+   const secondCard=page.locator('#finance-document-'+second.id)
+   const guard=page.locator('[data-finance-document-balance-unavailable]')
+   for(const failure of ['duplicate','wrong','malformed','error']){
+    balanceCase=failure
+    await page.goto(origin+balancePath+'?conflict=1',{waitUntil:'domcontentloaded'})
+    if(balanceBefore){
+     await secondCard.getByRole('button',{name:paid,exact:true}).waitFor()
+     await secondCard.getByRole('button',{name:voidLabel,exact:true}).waitFor()
+     assert.match(await secondCard.getByText(outstanding,{exact:false}).textContent(),/0[,.]00/u)
+     console.log('Reproduced missing balance displayed as paid and voidable',locale,mobile?'mobile':'desktop')
+     break
+    }
+    await guard.getByText(warning,{exact:true}).waitFor()
+    assert.equal(await page.locator('article[id^="finance-document-"]').count(),0)
+    assert.equal(await page.getByRole('button',{name:paid,exact:true}).count(),0)
+    assert.doesNotMatch(await guard.textContent(),/PRIVATE diagnostic/)
+    balanceCase='ok'
+    const retryLink=guard.getByRole('link',{name:retry,exact:true})
+    await (mobile?retryLink.tap():retryLink.click())
+    await secondCard.getByText(outstanding,{exact:false}).waitFor()
+    assert.equal(new URL(page.url()).pathname,balancePath)
+    assert.equal(new URL(page.url()).searchParams.get('conflict'),'1')
+    assert.match(await secondCard.getByText(outstanding,{exact:false}).textContent(),/8[,.]00/u)
+    assert.equal(await secondCard.getByRole('button',{name:paid,exact:true}).count(),0)
+    assert.equal(await secondCard.getByRole('button',{name:voidLabel,exact:true}).count(),0)
+   }
+   if(!balanceBefore){
+    balanceCase='settled'
+    await page.goto(origin+balancePath,{waitUntil:'domcontentloaded'})
+    await secondCard.getByRole('button',{name:paid,exact:true}).waitFor()
+    assert.equal(await secondCard.getByRole('button',{name:voidLabel,exact:true}).count(),0)
+    assert.match(await secondCard.getByText(outstanding,{exact:false}).textContent(),/0[,.]00/u)
+   }
+   assert.equal(writes,0)
+   console.log('PASS documentary balances and retry scoped to financial administration',locale,mobile?'mobile':'desktop')
+  }finally{await ctx.close()}
+ }
+}finally{await browser?.close();await new Promise(r=>server.close(r))}

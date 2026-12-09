@@ -22,7 +22,7 @@ test('one bundled release contract accounts for ALL seven migration domains with
  const actions=report.workstreams.find(x=>x.id==='actions').available
  const e2e=report.workstreams.find(x=>x.id==='e2e').available
  assert.equal(ui.originalPages,108)
- assert.equal(e2e.originalApis,64)
+ assert.equal(e2e.originalApis,65)
  assert.ok(actions.transportMapped>=163)
  assert.equal(report.exactActionRegistryMapped,true)
  assert.deepEqual(JSON.parse(readFileSync('test-results/modern-seven-bundle/readiness.json','utf8')),report)

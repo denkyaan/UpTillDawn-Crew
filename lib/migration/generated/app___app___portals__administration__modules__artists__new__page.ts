@@ -1,34 +1,41 @@
 // Generated from app/(app)/portals/administration/modules/artists/new/page.tsx by modern/scripts/generate-original-actions.mjs. Do not edit.
 import "server-only"
 import { administrationPageAccess } from "@/lib/administration/page-access";
+import { eventArtistFormEvent, eventArtistId, eventArtistWorkspacePath } from "@/lib/events/event-artist-workspace";
+import { bookingPerformanceTime } from "@/lib/administration/booking-performance-time";
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 const path = "/portals/administration/modules/artists";
-async function authorizedDb() {
+async function authorizedDb(adminEvent: string | null) {
     const access = await administrationPageAccess("effective");
     if (!access.ok) {
         if (access.status === 503)
             throw Error("Administration access temporarily unavailable");
         redirect(access.status === 401 ? "/login/administration" : "/portals");
     }
+    if (adminEvent && !access.user.realIsAdmin && !access.user.isOwner)
+        throw new Error("Admin event workspace required");
     return access.db;
 }
 export async function createBooking(form: FormData) {
     "use server";
-    const db = await authorizedDb();
+    const adminEvent = eventArtistFormEvent(form);
+    const db = await authorizedDb(adminEvent);
     const artist_name = String(form.get("artist_name") ?? "").trim();
-    const event_id = String(form.get("event_id") ?? "");
+    const event_id = eventArtistId(form.get("event_id"));
+    if (!event_id || adminEvent && adminEvent !== event_id)
+        throw new Error("Event unavailable");
     const agency_contact_id = String(form.get("agency_contact_id") ?? "");
     const rider_notes = String(form.get("rider_notes") ?? "").trim();
     const internal_notes = String(form.get("internal_notes") ?? "").trim();
     const rawFee = String(form.get("fee_amount") ?? "").trim();
     const fee_amount = rawFee === "" ? null : Number(rawFee);
     const performance = String(form.get("performance_at") ?? "");
-    const performanceDate = performance ? new Date(performance) : null;
-    if (!artist_name || artist_name.length > 180 || !/^[0-9a-f-]{36}$/i.test(event_id) || rider_notes.length > 5000 || internal_notes.length > 5000 || agency_contact_id && !/^[0-9a-f-]{36}$/i.test(agency_contact_id) || fee_amount !== null && (!Number.isFinite(fee_amount) || fee_amount < 0 || fee_amount > 999999999) || performanceDate && Number.isNaN(performanceDate.getTime()))
+    const performanceDate = bookingPerformanceTime(performance);
+    if (!artist_name || artist_name.length > 180 || rider_notes.length > 5000 || internal_notes.length > 5000 || agency_contact_id && !/^[0-9a-f-]{36}$/i.test(agency_contact_id) || fee_amount !== null && (!Number.isFinite(fee_amount) || fee_amount < 0 || fee_amount > 999999999) || performanceDate === undefined)
         throw new Error("Invalid booking details");
-    const { data: event } = await db.from("events").select("id").eq("id", event_id).maybeSingle();
-    if (!event)
+    const { data: event, error: eventError } = await db.from("events").select("id").eq("id", event_id).maybeSingle();
+    if (eventError || event?.id !== event_id)
         throw new Error("Event unavailable");
     if (agency_contact_id) {
         const { data: agency } = await db.from("admin_counterparties").select("id").eq("id", agency_contact_id).maybeSingle();
@@ -37,7 +44,7 @@ export async function createBooking(form: FormData) {
     }
     const { data: booking, error } = await db.from("admin_artist_bookings").insert({
         artist_name, event_id, agency_contact_id: agency_contact_id || null,
-        fee_amount, performance_at: performanceDate?.toISOString() ?? null,
+        fee_amount, performance_at: performanceDate,
         rider_notes: rider_notes || null, internal_notes: internal_notes || null,
         status: "enquiry", currency: "EUR"
     }).select("id").single();
@@ -45,6 +52,8 @@ export async function createBooking(form: FormData) {
         throw new Error("Booking could not be saved");
     revalidatePath(path);
     revalidatePath("/portals/administration/modules/contracts");
+    if (adminEvent)
+        redirect(eventArtistWorkspacePath(adminEvent, { view: "agreement", bookingId: booking.id }));
     if (form.get("contract_context") === "1")
         redirect(path + "/" + booking.id + "/agreement");
     redirect(path);

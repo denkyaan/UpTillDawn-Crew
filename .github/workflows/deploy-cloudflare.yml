@@ -4,9 +4,9 @@ on:
   workflow_dispatch:
     inputs:
       release_sha:
-        description: 'Exact commit SHA with successful full CI production (optional; defaults to current main)'
+        description: 'Exact commit SHA approved for deployment with successful full CI production'
         type: string
-        required: false
+        required: true
       verify_email_transport_live:
         description: 'Opt in to sending a real email to verify the configured transport'
         type: boolean
@@ -26,7 +26,7 @@ jobs:
       contents: write
       actions: read
     env:
-      RELEASE_SHA: ${{ inputs.release_sha || github.sha }}
+      RELEASE_SHA: ${{ inputs.release_sha }}
       # Public production Supabase config. Keep this pinned so production cannot
       # accidentally deploy against the preview project.
       NEXT_PUBLIC_SUPABASE_URL: https://eakoavcieossazqzplke.supabase.co
@@ -48,6 +48,7 @@ jobs:
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           ref: ${{ env.RELEASE_SHA }}
+          fetch-depth: 0
 
       - name: Verify release source
         shell: bash
@@ -57,6 +58,18 @@ jobs:
           # Release the exact CI-validated snapshot even when main advances.
           # Later main commits cannot alter this checkout or its CI result.
           echo "Production release requested for validated snapshot $RELEASE_SHA."
+
+      - name: Verify release ancestry before any production change
+        shell: bash
+        env:
+          DISPATCH_MAIN_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          # Use the gate from the dispatch Main commit, not an older release checkout.
+          gate="$(mktemp)"
+          trap 'rm -f "$gate"' EXIT
+          git show "$DISPATCH_MAIN_SHA:scripts/verify-production-release-ancestry.sh" > "$gate"
+          bash "$gate" "$RELEASE_SHA" "$DISPATCH_MAIN_SHA"
 
       - name: Require successful full CI for exact release commit
         env:
@@ -75,9 +88,6 @@ jobs:
         env:
           GEOAPIFY_API_KEY: ${{ secrets.GEOAPIFY_API_KEY }}
           RESEND_API_KEY: ${{ secrets.RESEND_API_KEY }}
-          SECURITY_FROM_EMAIL: ${{ secrets.SECURITY_FROM_EMAIL }}
-          SECURITY_ALERT_EMAIL: ${{ secrets.SECURITY_ALERT_EMAIL }}
-          SELF_HEALING_GITHUB_TOKEN: ${{ secrets.SELF_HEALING_GITHUB_TOKEN }}
         run: |
           set -euo pipefail
           for name in NEXT_PUBLIC_SUPABASE_URL NEXT_PUBLIC_SUPABASE_ANON_KEY GEOAPIFY_API_KEY RESEND_API_KEY CLOUDFLARE_API_TOKEN CLOUDFLARE_ACCOUNT_ID; do
@@ -97,6 +107,14 @@ jobs:
           node-version: 24
           cache: npm
 
+      - name: Install PostgreSQL client for production metadata checks
+        run: command -v psql || (sudo apt-get update && sudo apt-get install -y postgresql-client)
+
+      - name: Require every pinned live Production check before any change
+        env:
+          PRODUCTION_PREFLIGHT_DATABASE_URL: ${{ secrets.PRODUCTION_PREFLIGHT_DATABASE_URL }}
+        run: node scripts/verify-production-live-preflight.mjs
+
       - name: Verify production administration schema before release
         run: node scripts/production-schema-contract.mjs
 
@@ -107,81 +125,32 @@ jobs:
       # Deployment retains production-specific runtime and RPC checks.
 
       - name: Production Supabase RPC contract
+        run: node scripts/production-schema-contract.mjs --signed-rpcs
+
+      - name: Stamp the exact release and attempt into the public build
         shell: bash
         run: |
           set -euo pipefail
-
-          check_rpc() {
-            local rpc="$1"
-            local payload="$2"
-            local body
-            body=$(mktemp)
-            local code
-            code=$(curl -sS -o "$body" -w "%{http_code}" -X POST \
-              "${NEXT_PUBLIC_SUPABASE_URL}/rest/v1/rpc/${rpc}" \
-              -H "apikey: ${NEXT_PUBLIC_SUPABASE_ANON_KEY}" \
-              -H "Content-Type: application/json" \
-              -d "$payload")
-
-            echo "${rpc}: HTTP ${code}"
-            cat "$body"
-            echo
-
-            if [ "$code" = "404" ] || grep -q 'PGRST202' "$body" || grep -qi 'could not find the function' "$body"; then
-              echo "::error::Production Supabase RPC contract missing: ${rpc}"
-              exit 1
-            fi
-          }
-
-          check_rpc upt_current_profile '{}'
-          check_rpc upt_current_is_owner '{}'
-          check_rpc upt_current_effective_role '{}'
-          check_rpc upt_set_admin_role_mode '{"p_role":"admin"}'
+          # Like the ancestry gate, take the proof script from dispatch Main
+          # even when this rollout uses an earlier CI-validated checkout.
+          gate="$RUNNER_TEMP/upt-production-rollout-marker.mjs"
+          git show "$GITHUB_SHA:scripts/production-rollout-marker.mjs" > "$gate"
+          node "$gate" --prepare
 
       - name: Build Cloudflare Worker
         run: npm run build:cloudflare
 
-      - name: Deployment dry-run
-        run: npx wrangler deploy --dry-run
+      - name: Check release marker is packaged before changing Production
+        run: node "$RUNNER_TEMP/upt-production-rollout-marker.mjs" --verify-build
 
-      - name: Inspect final Wrangler bundle before production deployment
+      - name: Dry-run and inspect final Wrangler bundle before production deployment
         shell: bash
         run: |
           set -euo pipefail
-          mkdir -p /tmp/upt-worker-inspection
-          npx wrangler deploy --dry-run --outdir /tmp/upt-worker-inspection
-          node <<'NODE'
-          const fs=require('node:fs');
-          const path=require('node:path');
-          const root='/tmp/upt-worker-inspection';
-          const files=[];
-          function walk(dir) {
-            for(const entry of fs.readdirSync(dir,{withFileTypes:true})){
-              const p=path.join(dir,entry.name);
-              if(entry.isDirectory())walk(p);
-              else if(/\\.(?:js|mjs|cjs)$/.test(entry.name))files.push(p);
-            }
-          }
-          walk(root);
-          let found=false;
-          for(const file of files){
-            const source=fs.readFileSync(file,'utf8');
-            for(const token of ['Unexpected loadManifest(', 'preview-props.json', 'getPreviewProps']){
-              const at=source.indexOf(token);
-              if(at<0)continue;
-              found=true;
-              console.log('FINAL_WORKER_MANIFEST',file,token,'offset',at);
-              console.log(source.slice(Math.max(0,at-350),at+550));
-            }
-          }
-          if(!found)console.log('No matching manifest strings in final dry-run bundle');
-          // The production stack already confirms this loader crashes on startup.
-          // Never replace the last working deployment with a known-broken bundle.
-          if(found){
-            console.error('BLOCKED: final Worker still contains the known failing preview-props manifest loader. Resolve adapter compatibility before production deployment.');
-            process.exitCode=1;
-          }
-          NODE
+          bundle_dir="$(mktemp -d)"
+          trap 'rm -rf "$bundle_dir"' EXIT
+          npx wrangler deploy --dry-run --outdir "$bundle_dir"
+          node scripts/inspect-production-worker.mjs "$bundle_dir"
 
       - name: Public alias dry-run
         run: npx wrangler deploy --dry-run --config wrangler.alias.jsonc
@@ -205,73 +174,37 @@ jobs:
             exit 1
           fi
 
-      - name: Configure Geoapify runtime secret
-        env:
-          GEOAPIFY_API_KEY: ${{ secrets.GEOAPIFY_API_KEY }}
-        run: printf '%s' "$GEOAPIFY_API_KEY" | npx wrangler secret put GEOAPIFY_API_KEY
+      - name: Capture current rollback targets for both Production Workers
+        run: node scripts/production-worker-rollback-baseline.mjs --capture
 
-      - name: Configure login-alert email secret
-        env:
-          RESEND_API_KEY: ${{ secrets.RESEND_API_KEY }}
-        run: printf '%s' "$RESEND_API_KEY" | npx wrangler secret put RESEND_API_KEY
-
-      - name: Configure admin-alert recipient
-        run: printf '%s' 'steegmans.kyani@icloud.com' | npx wrangler secret put SECURITY_ALERT_EMAIL
-
-      - name: Configure optional login-alert routing
-        env:
-          SECURITY_FROM_EMAIL: ${{ secrets.SECURITY_FROM_EMAIL }}
-          SECURITY_ALERT_EMAIL: ${{ secrets.SECURITY_ALERT_EMAIL }}
-        run: |
-          if [ -n "${SECURITY_FROM_EMAIL:-}" ]; then
-            printf '%s' "$SECURITY_FROM_EMAIL" | npx wrangler secret put SECURITY_FROM_EMAIL
-          fi
-          if [ -n "${SECURITY_ALERT_EMAIL:-}" ]; then
-            printf '%s' "$SECURITY_ALERT_EMAIL" | npx wrangler secret put SECURITY_ALERT_EMAIL
-          fi
-
-      - name: Configure self-healing GitHub credential when available
-        env:
-          SELF_HEALING_GITHUB_TOKEN: ${{ secrets.SELF_HEALING_GITHUB_TOKEN }}
-        run: |
-          if [ -n "${SELF_HEALING_GITHUB_TOKEN:-}" ]; then
-            printf '%s' "$SELF_HEALING_GITHUB_TOKEN" | npx wrangler secret put SELF_HEALING_GITHUB_TOKEN
-          else
-            echo "SELF_HEALING_GITHUB_TOKEN is not configured; normal deployment continues."
-          fi
-
-      - name: Configure optional live translation provider
+      - name: Deploy production Worker
         shell: bash
         env:
+          GEOAPIFY_API_KEY: ${{ secrets.GEOAPIFY_API_KEY }}
+          RESEND_API_KEY: ${{ secrets.RESEND_API_KEY }}
+          SECURITY_FROM_EMAIL: ${{ secrets.SECURITY_FROM_EMAIL }}
+          SECURITY_ALERT_EMAIL: ${{ secrets.SECURITY_ALERT_EMAIL }}
+          SELF_HEALING_GITHUB_TOKEN: ${{ secrets.SELF_HEALING_GITHUB_TOKEN }}
           TRANSLATION_API_URL: ${{ secrets.TRANSLATION_API_URL }}
           TRANSLATION_API_KEY: ${{ secrets.TRANSLATION_API_KEY }}
+        # Upload the secrets additively with the release code. A standalone
+        # Wrangler secret update would deploy the old Worker immediately.
         run: |
-          if [ -n "${TRANSLATION_API_URL:-}" ]; then
-            printf '%s' "$TRANSLATION_API_URL" | npx wrangler secret put TRANSLATION_API_URL
-          fi
-          if [ -n "${TRANSLATION_API_KEY:-}" ]; then
-            printf '%s' "$TRANSLATION_API_KEY" | npx wrangler secret put TRANSLATION_API_KEY
-          fi
+          set -euo pipefail
+          umask 077
+          export WRANGLER_OUTPUT_FILE_PATH="$RUNNER_TEMP/upt-prod-uptilldawn-crew-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT.jsonl"
+          (set -o noclobber; : > "$WRANGLER_OUTPUT_FILE_PATH")
+          bash scripts/deploy-production-worker-with-secrets.sh
 
-      - name: Prevent production rollback to an older validated commit
+      - name: Deploy public Worker alias
         shell: bash
         run: |
           set -euo pipefail
-          git fetch --no-tags origin "+refs/tags/production-current:refs/tags/production-current" 2>/dev/null || true
-          if git rev-parse -q --verify refs/tags/production-current >/dev/null; then
-            git fetch --unshallow origin 2>/dev/null || git fetch origin
-            deployed_sha="$(git rev-parse refs/tags/production-current^{commit})"
-            if ! git merge-base --is-ancestor "$deployed_sha" "$RELEASE_SHA"; then
-              echo "::error::Refusing rollback or divergent release: production-current=$deployed_sha candidate=$RELEASE_SHA"
-              exit 1
-            fi
-          fi
-
-      - name: Deploy production Worker
-        run: npm run deploy:cloudflare
-
-      - name: Deploy public Worker alias
-        run: npx wrangler deploy --config wrangler.alias.jsonc
+          node scripts/production-worker-rollback-baseline.mjs --verify-alias
+          umask 077
+          export WRANGLER_OUTPUT_FILE_PATH="$RUNNER_TEMP/upt-prod-crew-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT.jsonl"
+          (set -o noclobber; : > "$WRANGLER_OUTPUT_FILE_PATH")
+          npx wrangler deploy --config wrangler.alias.jsonc
 
       - name: Capture upstream and alias Worker exceptions
         shell: bash
@@ -319,7 +252,21 @@ jobs:
             exit 1
           fi
 
-      - name: Record successfully verified production release
+      - name: Verify both exact active Production Worker versions
+        run: node scripts/production-worker-rollback-baseline.mjs --verify-candidate
+
+      - name: Verify exact live Production marker
+        run: node "$RUNNER_TEMP/upt-production-rollout-marker.mjs" --verify
+
+      - name: Retain verified Production rollout evidence
+        uses: actions/upload-artifact@v4
+        with:
+          name: production-rollout-${{ github.run_id }}-${{ github.run_attempt }}-${{ env.RELEASE_SHA }}
+          path: test-results/production-rollout/verified-release.json
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Record successfully verified production release ${{ inputs.release_sha || github.sha }}
         env:
           GH_TOKEN: ${{ github.token }}
         shell: bash

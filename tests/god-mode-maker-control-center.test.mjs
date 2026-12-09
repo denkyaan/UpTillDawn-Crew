@@ -79,4 +79,5 @@ test('Maker status refresh has a deadline and isolates its selected environment'
 test('selected Maker environment remounts its status read without stale results',async()=>{
  const studio=await file('components/god-mode/god-studio.tsx')
  assert.match(studio,/<MakerOverview key=\{environment\} environment=\{environment\}/)
+ assert.match(studio,/<MakerLogs key=\{environment\} environment=\{environment\}/)
 })

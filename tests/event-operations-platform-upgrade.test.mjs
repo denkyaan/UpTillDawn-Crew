@@ -27,7 +27,7 @@ test('event operations architecture keeps templates readiness checklists audit a
   assert.match(eventsPage,/COMMAND CENTER/)
   assert.match(eventActions,/upt_apply_event_template_v2/)
   assert.match(commandPage,/Event readiness/)
-  assert.match(commandPage,/Post-event afsluiting/)
+  assert.match(commandPage,/isAdmin&&!closed&&<CloseEventForm/)
   assert.match(commandPage,/upt_event_command_snapshot/)
   assert.match(briefingPage,/OperationalChecklistPanel/)
   assert.match(checklistPanel,/Checklisttemplate toepassen/)

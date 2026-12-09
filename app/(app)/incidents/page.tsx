@@ -8,6 +8,7 @@ import { nlStatus } from '@/lib/ui-nl'
 import { redirect } from 'next/navigation'
 import { getCurrentUser } from '@/lib/actions/auth'
 import {requestUiLocale} from '@/lib/server-locale'
+import {incidentDossierCopy} from '@/lib/events/incident-dossier-copy'
 
 export const dynamic='force-dynamic'
 
@@ -15,44 +16,71 @@ function isVideo(path:string|null){
   return Boolean(path&&/\.(mp4|webm|mov)(?:$|\?)/i.test(path))
 }
 
-export default async function Page({searchParams}:{searchParams?:Promise<{event?:string;workplace?:string;user?:string;focus?:string;incident?:string}>}){
+export default async function Page({searchParams,officeHelp=false}:{searchParams?:Promise<{event?:string;workplace?:string;user?:string;focus?:string;incident?:string;scope?:string}>;officeHelp?:boolean}){
   const params=searchParams?await searchParams:{}
   const locale=await requestUiLocale()
+  const helpCopy=officeHelpCopy[locale]
   const s=await createClient()
   const current=await getCurrentUser()
   if(!current)return null
   const user={id:current.id}
   const now=new Date().toISOString()
+  const isAdmin=current.role==='admin'
+  const isResponsible=current.role==='responsible_lead'
+  const manager=isAdmin||isResponsible
+  // Notification links and the urgent Help flow intentionally keep their existing behavior.
+  const dossier=!officeHelp&&params.scope==='dossier'
+  const dossierEvent=dossier?notificationTargetId(params.event):null
+  const dossierCopy=incidentDossierCopy[locale]
+  const dossierUnavailable=(failed:boolean)=><main data-incident-dossier-unavailable data-no-translate className="mx-auto max-w-4xl space-y-3 p-4 md:p-8">
+    <h1 className="text-2xl font-bold">{dossierCopy.heading}</h1>
+    <p role="status">{failed?dossierCopy.load:dossierCopy.unavailable}</p>
+    <a href={failed?'':'?'} className="inline-flex rounded-xl border px-4 py-3 font-semibold">{failed?dossierCopy.retry:dossierCopy.overview}</a>
+  </main>
+  if(dossier&&!dossierEvent)return dossierUnavailable(false)
+
+  const eventQuery=s.from('events').select('id,name,address').neq('status','archived')
+  if(dossierEvent)eventQuery.eq('id',dossierEvent).limit(1)
+  if(!dossierEvent||!isAdmin)eventQuery.lte('start_at',now).gte('end_at',now)
+  const incidentQuery=s.from('incidents').select('id,user_id,reporter_id,message,status,created_at,acknowledged_at,resolved_at,escalated_at,escalation_reason,event_id,workplace_id,photo_path,category,urgency,people_involved,action_taken',dossier?{count:'exact'}:undefined).order('created_at',{ascending:false}).limit(100)
+  if(dossierEvent)incidentQuery.eq('event_id',dossierEvent)
+
 
   const [
-    {data:events},
-    {data:incidents,error},
+    {data:events,error:eventError},
+    {data:incidents,error,count:incidentCount},
     {data:shifts},
     {data:currentContexts,error:currentContextError},
     {data:emergencyRows,error:emergencyError},
   ]=await Promise.all([
-    s.from('events').select('id,name,address').lte('start_at',now).gte('end_at',now).neq('status','archived'),
-    s.from('incidents').select('id,user_id,reporter_id,message,status,created_at,acknowledged_at,resolved_at,escalated_at,escalation_reason,event_id,workplace_id,photo_path,category,urgency,people_involved,action_taken').order('created_at',{ascending:false}).limit(100),
+    eventQuery,
+    incidentQuery,
     s.from('shifts').select('id,event_id,workplace_id,scheduled_start,scheduled_end,events(name),workplaces(name)')
       .eq('user_id',user.id).neq('status','cancelled').neq('response_status','declined').lte('scheduled_start',now).gte('scheduled_end',now).order('scheduled_start'),
     s.rpc('upt_current_work_context'),
-    s.from('event_emergency_information').select('*'),
+    dossier?{data:[],error:null}:s.from('event_emergency_information').select('*'),
   ])
 
-  const isAdmin=current.role==='admin'
-  const isResponsible=current.role==='responsible_lead'
-  const manager=isAdmin||isResponsible
+  const scopedEvent=dossierEvent?(events||[]).find(event=>event.id===dossierEvent):null
+  if(dossier&&eventError)return dossierUnavailable(true)
+  if(dossier&&!scopedEvent)return dossierUnavailable(false)
+  if(dossier&&(error||!Array.isArray(incidents)||incidentCount===null||incidentCount<incidents.length))return dossierUnavailable(true)
   const activeEventIds=new Set((events||[]).map(event=>event.id))
   const activeShifts=(shifts||[]).filter(shift=>activeEventIds.has(shift.event_id))
   const currentContext=currentContexts?.[0]||null
   const emergencyByEvent=new Map((emergencyRows||[]).map(row=>[row.event_id,row]))
-  if(currentContextError||emergencyError)return <main className="mx-auto max-w-4xl p-4 md:p-8"><p className="rounded-xl border p-4 text-muted-foreground">Huidige werkcontext kon niet worden geladen.</p></main>
+  if(dossier&&currentContextError&&!isAdmin)return dossierUnavailable(true)
+  if(!dossier&&(currentContextError||emergencyError))return <main className="mx-auto max-w-4xl p-4 md:p-8"><p className="rounded-xl border p-4 text-muted-foreground">Huidige werkcontext kon niet worden geladen.</p></main>
 
-  const responsibleAssignments=isResponsible
-    ? (await s.from('responsible_assignments').select('event_id,workplace_id').eq('user_id',user.id)).data||[]
-    : []
+  const responsibleRead=isResponsible
+    ? await s.from('responsible_assignments').select('event_id,workplace_id').eq('user_id',user.id)
+    : {data:[],error:null}
+  const responsibleAssignments=responsibleRead.data||[]
+  if(dossier&&responsibleRead.error)return dossierUnavailable(true)
+  if(dossier&&!isAdmin&&currentContext?.event_id!==dossierEvent&&!activeShifts.some(shift=>shift.event_id===dossierEvent))return dossierUnavailable(false)
   const responsiblePairs=new Set(responsibleAssignments.map(row=>`${row.event_id}:${row.workplace_id}`))
 
+  if(officeHelp&&!isAdmin&&(!(events||[]).length||!activeShifts.length&&!currentContext))return <section className="mx-auto max-w-4xl space-y-3 p-4 md:p-8" data-no-translate><h1 className="text-2xl font-bold">{helpCopy.noShift}</h1><p role="status">{helpCopy.unavailable}</p></section>
   if(!isAdmin&&!activeShifts.length&&!currentContext)redirect('/events')
   if(!(events||[]).length){
     if(!isAdmin)redirect('/events')
@@ -60,7 +88,7 @@ export default async function Page({searchParams}:{searchParams?:Promise<{event?
   }
 
   let visibleIncidents=(incidents||[]).filter(incident=>{
-    if(!incident.event_id||!activeEventIds.has(incident.event_id))return false
+    if(!incident.event_id||!activeEventIds.has(incident.event_id)||(dossierEvent&&incident.event_id!==dossierEvent))return false
     if(isAdmin)return true
     if(isResponsible)return Boolean(incident.workplace_id&&responsiblePairs.has(`${incident.event_id}:${incident.workplace_id}`))
     return incident.reporter_id===user.id||incident.user_id===user.id
@@ -96,7 +124,7 @@ export default async function Page({searchParams}:{searchParams?:Promise<{event?
     },
   )
   const contexts=[...contextMap.values()]
-  const emergencyEvent=(events||[]).find(event=>event.id===(params.event||currentContext?.event_id||activeShift?.event_id))||null
+  const emergencyEvent=dossier?null:(events||[]).find(event=>event.id===(params.event||currentContext?.event_id||activeShift?.event_id))||null
   const emergencyInfo=emergencyEvent?emergencyByEvent.get(emergencyEvent.id)||null:null
 
   const signedMedia=new Map<string,string>()
@@ -106,7 +134,7 @@ export default async function Page({searchParams}:{searchParams?:Promise<{event?
   }))
 
   return <main className="mx-auto max-w-4xl space-y-5 p-4 pb-28 md:p-8">
-    <div><h1 className="text-3xl font-black">{manager?'Help':'Urgent melden'}</h1>{manager&&<p className="text-sm text-muted-foreground">Behandel hulpvragen en incidenten op urgentie. Niet erkende meldingen worden automatisch geëscaleerd en blijven volledig auditbaar.</p>}</div>
+    <div><h1 className="text-3xl font-black" data-no-translate={officeHelp||undefined}>{officeHelp?helpCopy.heading:manager?'Help':'Urgent melden'}</h1>{manager&&<p className="text-sm text-muted-foreground">Behandel hulpvragen en incidenten op urgentie. Niet erkende meldingen worden automatisch geëscaleerd en blijven volledig auditbaar.</p>}</div>
     {emergencyEvent&&<EmergencyInformationPanel
       info={{
         eventId:emergencyEvent.id,
@@ -120,7 +148,12 @@ export default async function Page({searchParams}:{searchParams?:Promise<{event?
         updatedAt:emergencyInfo?.updated_at||null,
       }}
     />}
-    {!isAdmin&&<IncidentForm
+    {scopedEvent&&<div data-incident-dossier data-no-translate className="rounded-xl border p-4">
+      <h2 className="font-bold">{dossierCopy.heading}: {scopedEvent.name}</h2>
+      <a href="?" className="underline">{dossierCopy.overview}</a>
+      {(incidentCount??0)>100&&<p role="status">{dossierCopy.capped}</p>}
+    </div>}
+    {!isAdmin&&!dossier&&<IncidentForm
       userId={user.id}
       events={(events||[]).filter(event=>activeShifts.some(shift=>shift.event_id===event.id))}
       contexts={contexts}
@@ -157,6 +190,13 @@ export default async function Page({searchParams}:{searchParams?:Promise<{event?
           </article>})}
   </main>
 }
+
+const officeHelpCopy={
+ nl:{heading:'Hulp melden',noShift:'Geen actieve shift',unavailable:'Hulp melden is beschikbaar tijdens je shift bij een lopend evenement.'},
+ fr:{heading:'Demander de l’aide',noShift:'Aucun service actif',unavailable:'Vous pouvez demander de l’aide pendant votre service à un événement en cours.'},
+ en:{heading:'Request help',noShift:'No active shift',unavailable:'You can request help during your shift at an ongoing event.'},
+ de:{heading:'Hilfe anfordern',noShift:'Keine aktive Schicht',unavailable:'Du kannst während deiner Schicht bei einer laufenden Veranstaltung Hilfe anfordern.'},
+} as const
 
 const mediaUnavailable={
  nl:'Incidentmedia wordt gecontroleerd of is niet beschikbaar.',

@@ -73,12 +73,15 @@ test('Office draft controls are bound to their real route and reused date fields
   exactSourceControlId(file,'summary',{'data-qa-control':'office-draft-disclosure'}),
   exactSourceControlId(file,'input',{'data-qa-control':'office-draft-name'}),
   exactSourceControlId(file,'button',{'data-qa-control':'office-draft-save'}),
-  exactSourceControlId('components/crew/address-autocomplete.tsx','input',{role:'combobox'}),
+  exactSourceControlId('components/events/geoapify-place-fields.tsx','input',{'data-qa-control':'event-place-venue'}),
+  exactSourceControlId('components/events/geoapify-place-fields.tsx','input',{'data-qa-control':'event-place-address'}),
+  exactSourceControlId('components/events/geoapify-place-fields.tsx','input',{name:'latitude'}),
+  exactSourceControlId('components/events/geoapify-place-fields.tsx','input',{name:'longitude'}),
   exactSourceControlId('components/crew/date-input.tsx','input',{type:'datetime-local'}),
  ]
  const path='/portals/administration/modules/events'
  assert.ok(widgets.every(id=>noClicks.routes.find(r=>r.route===path).candidateIds.includes(id)))
- const date={...scenario,path,controlId:widgets[4],role:'administration',kind:'input',interaction:'fill',effect:'input-value'}
+ const date={...scenario,path,controlId:widgets.at(-1),role:'administration',kind:'input',interaction:'fill',effect:'input-value'}
  const actual=buildControlLedger({binding,interactive:artifact([
   {...date,instance:'starts-at'},{...date,instance:'ends-at'},{...date,instance:'email@example.com'},
  ])})

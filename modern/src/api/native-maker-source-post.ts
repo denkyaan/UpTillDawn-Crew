@@ -1,4 +1,4 @@
-import {githubFailed,godBoundedJson} from "../../../lib/god-github-read.ts"
+import {godGitHubRequest,godBoundedJson} from "../../../lib/god-github-read.ts"
 // Original Maker source change proposals, history restore and CI-gated Main
 // publication. No Next/OpenNext or Node Buffer. The public QA write gate in
 // worker.ts denies every POST before user auth or external GitHub I/O.
@@ -33,7 +33,7 @@ type Run={id:number;event:string;head_branch:string;head_sha:string;
 async function githubMutation(url:string,credential:string,method:"POST"|"PUT",payload:unknown){
  if(!/^\/[a-z0-9/]+$/.test(url)||url.includes(".."))
   throw new MakerExecutionError("Ongeldige GitHub-aanvraag.",400)
- const response=await fetch("https://api.github.com/repos/"+repository+url,{
+ const response=await godGitHubRequest(credential,()=>fetch("https://api.github.com/repos/"+repository+url,{
   method,headers:{
    Accept:"application/vnd.github+json",
    "X-GitHub-Api-Version":"2022-11-28",
@@ -43,8 +43,7 @@ async function githubMutation(url:string,credential:string,method:"POST"|"PUT",p
   },
   body:JSON.stringify(payload),redirect:"manual",cache:"no-store",
   signal:AbortSignal.timeout(25_000)
- })
- if(!response.ok)githubFailed(response)
+ }))
  return godBoundedJson(response,500_000)
 }
 async function repositoryKey(db:Pick<SupabaseClient,"rpc">,token:string){

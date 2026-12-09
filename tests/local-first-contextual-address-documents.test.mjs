@@ -76,10 +76,10 @@ test("geoapify provides validated structured fields without client exposure of s
 
 test("unavailable online lookup leaves the profile address editable and date inputs fit the form",()=>{
  const input=read("components/crew/address-autocomplete.tsx")
- assert.match(input,/response\.status===503&&payload\.code==="lookup_unconfigured"/)
+ assert.match(read("lib/address-suggestions.ts"),/response\.status===503.*payload\.code==='lookup_unconfigured'/)
  assert.match(input,/setOnlineLookup\(false\);setLookupUnavailable\(true\)/)
  assert.match(input,/lookupUnavailable&&<p role="status"/)
- assert.match(input,/const lang=locale/)
+ assert.match(input,/fetchAddressSuggestions\(value\.trim\(\),locale,controller\.signal\)/)
  assert.match(input,/name=\{name\}/)
  assert.doesNotMatch(input,/readOnly=\{lookupUnavailable\}|disabled=\{lookupUnavailable\}/)
  assert.match(read("app/api/geocode/autocomplete/route.ts"),/code:"lookup_unconfigured"/)

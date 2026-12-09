@@ -4,9 +4,9 @@ import {readFile} from 'node:fs/promises'
 const read=p=>readFile(new URL('../'+p,import.meta.url),'utf8')
 
 test('event planning keeps Facebook import location suggestions and three-day setup breakdown governance',async()=>{
- const [events,fb,address,actions,migration]=await Promise.all([
+ const [events,fb,address,lookup,actions,migration]=await Promise.all([
   read('app/(app)/events/manager-page.tsx'),read('components/events/facebook-event-field.tsx'),
-  read('components/crew/address-autocomplete.tsx'),read('lib/actions/uptilldawn.ts'),
+  read('components/crew/address-autocomplete.tsx'),read('lib/address-suggestions.ts'),read('lib/actions/uptilldawn.ts'),
   read('supabase/migrations/20260925105232_god_mode_event_import_shift_windows.sql'),
  ])
  assert.match(events,/FacebookEventField/)
@@ -15,7 +15,8 @@ test('event planning keeps Facebook import location suggestions and three-day se
  assert.match(fb,/startAt/)
  assert.match(fb,/endAt/)
  assert.match(fb,/humanizeAppError\(error\)/)
- assert.match(address,/\/api\/geocode\/autocomplete/)
+ assert.match(address,/fetchAddressSuggestions\(value\.trim\(\),locale,controller\.signal\)/)
+ assert.match(lookup,/\/api\/geocode\/autocomplete/)
  assert.match(address,/role="combobox"/)
  assert.match(address,/setError\(true\)/);assert.match(address,/labels\.unavailable/);assert.match(address,/controller\.signal\.aborted/)
  assert.match(actions,/shiftKind=z\.enum\(\['event','setup','breakdown'\]\)/)

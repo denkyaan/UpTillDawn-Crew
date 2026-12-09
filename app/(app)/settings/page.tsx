@@ -4,6 +4,7 @@ import { ProfileForm } from '@/components/crew/profile-form'
 import { LanguageSwitcher } from '@/components/language-switcher'
 import { PushNotificationSettings } from '@/components/push-notification-settings'
 import { getCurrentUser } from '@/lib/actions/auth'
+import { requestUiLocale } from '@/lib/server-locale'
 
 export const dynamic='force-dynamic'
 
@@ -11,7 +12,7 @@ const AdminCard=({href,title,description}:{href:string;title:string;description:
 
 export default async function Page(){
   const s=await createClient()
-  const [{data:{user}},current]=await Promise.all([s.auth.getUser(),getCurrentUser()])
+  const [{data:{user}},current,locale]=await Promise.all([s.auth.getUser(),getCurrentUser(),requestUiLocale()])
   if(!user)return null
 
   const [{data,error},{data:preference},{data:workplaceOptions}]=await Promise.all([
@@ -50,7 +51,7 @@ export default async function Page(){
       <div className="mb-4"><h2 className="text-xl font-black">Mijn profiel</h2><p className="text-sm text-muted-foreground">{profile?.email||user.email}</p></div>
       {error||!profile
         ? <p>Profiel kon niet worden geladen.</p>
-        : <ProfileForm id={user.id} initial={profile} photoUrl={photoUrl} preferredWorkplaceId={preference||null} workplaceOptions={(workplaceOptions||[]).map(option=>({id:option.id,name:option.name}))} isAdminProfile={current?.realRole==='admin'}/>}
+        : <ProfileForm locale={locale} id={user.id} initial={profile} photoUrl={photoUrl} preferredWorkplaceId={preference||null} workplaceOptions={(workplaceOptions||[]).map(option=>({id:option.id,name:option.name}))} isAdminProfile={current?.realRole==='admin'}/>}
     </section>
 
     <PushNotificationSettings/>

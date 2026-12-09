@@ -84,6 +84,10 @@ export function clientSource(file){
     if(name.startsWith('NEXT_PUBLIC_')){
      // Only browser-transformed source uses these mappings. Server auth keeps
      // its separate, exact-origin and database-verified runtime scope.
+     if(name==='NEXT_PUBLIC_STAFF_REGISTER_REHEARSAL'&&file==='components/crew/workplace-workspace.tsx')return f.createPropertyAccessExpression(
+      f.createPropertyAccessExpression(f.createMetaProperty(ts.SyntaxKind.ImportKeyword,f.createIdentifier('meta')),'env'),'VITE_STAFF_REGISTER_REHEARSAL')
+     if(name==='NEXT_PUBLIC_STAFF_REGISTER_UI'&&file==='components/crew/workplace-workspace.tsx')return f.createPropertyAccessExpression(
+      f.createPropertyAccessExpression(f.createMetaProperty(ts.SyntaxKind.ImportKeyword,f.createIdentifier('meta')),'env'),'VITE_STAFF_REGISTER_UI')
      if(name==='NEXT_PUBLIC_SUPABASE_URL')return f.createPropertyAccessExpression(
       f.createPropertyAccessExpression(f.createMetaProperty(ts.SyntaxKind.ImportKeyword,f.createIdentifier('meta')),'env'),'VITE_SUPABASE_URL')
      if(name==='NEXT_PUBLIC_APP_URL')return f.createPropertyAccessExpression(

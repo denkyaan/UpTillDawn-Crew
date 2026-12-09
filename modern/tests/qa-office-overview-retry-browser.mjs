@@ -1,0 +1,95 @@
+import assert from 'node:assert/strict'
+import {createServer} from 'node:http'
+import {readFile} from 'node:fs/promises'
+import {join,resolve} from 'node:path'
+import {chromium} from 'playwright'
+
+const port=55415, origin='http://127.0.0.1:'+port, database='http://127.0.0.1:54321'
+assert.equal(process.env.BOT_SUPABASE_URL,database,'DISPOSABLE_CI_DATABASE_REQUIRED')
+const root=resolve(process.env.QA_OFFICE_STATIC_ROOT||new URL('../dist',import.meta.url).pathname)
+
+const actorId='8bf9ce34-a2c7-4a1f-bfff-76b309e31be4', caseId='77aa86bc-306a-4f69-be21-2fcff741642d'
+const actor={id:actorId,email:'office@example.invalid',aud:'authenticated',role:'authenticated',app_metadata:{},user_metadata:{},identities:[],created_at:'2026-01-01T00:00:00Z'}
+const profile={id:actorId,role:'admin',effective_role:'admin',approved:true,account_blocked:false,is_owner:false,full_name:'Fictieve medewerker',email:actor.email,verified_email:actor.email}
+const encode=o=>Buffer.from(JSON.stringify(o)).toString('base64url')
+const expires_at=Math.floor(Date.now()/1000)+3600
+const session={access_token:encode({alg:'HS256'})+'.'+encode({sub:actorId,exp:expires_at,role:'authenticated',aal:'aal1'})+'.fixture',token_type:'bearer',refresh_token:'fixture-refresh',expires_at,expires_in:3600,user:actor}
+const server=createServer(async(req,res)=>{
+ const {pathname}=new URL(req.url,origin)
+ const asset=pathname.startsWith('/assets/')||pathname.includes('.')?pathname:'/index.html'
+ const types={js:'application/javascript',css:'text/css',html:'text/html',json:'application/json'}
+ try{res.setHeader('content-type',types[asset.split('.').at(-1)]||'application/octet-stream');res.end(await readFile(join(root,asset)))}
+ catch{res.statusCode=404;res.end()}
+})
+await new Promise(r=>server.listen(port,'127.0.0.1',r))
+let browser
+try{
+ browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||undefined,args:['--no-sandbox']})
+
+ const copy={
+  nl:['Opnieuw laden','Status niet beschikbaar','Er zijn momenteel geen openstaande dossiers die opvolging vragen.'],
+  fr:['Recharger','Statut indisponible','Aucun dossier en attente de traitement pour le moment.'],
+  en:['Reload','Status unavailable','There are currently no cases awaiting attention.'],
+  de:['Neu laden','Status nicht verfügbar','Zurzeit sind keine Vorgänge zur Bearbeitung offen.'],
+ }
+ for(const [locale,[retry,unavailable,allClear]] of Object.entries(copy))for(const mobile of [false,true]){
+  const ctx=await browser.newContext({locale,serviceWorkers:'block',viewport:{width:mobile?390:1280,height:844},isMobile:mobile,hasTouch:mobile})
+  try{
+   await ctx.addCookies([{name:'sb-127-auth-token',value:'base64-'+encode(session),url:origin},{name:'uptilldawn-language',value:locale,url:origin},{name:'uptilldawn-language-source',value:'account',url:origin}])
+   await ctx.routeWebSocket('**/*',ws=>ws.close())
+   let stage='unknown',financeReads=0,writes=0
+   await ctx.route('**/*',async r=>{
+    const loc=new URL(r.request().url()), method=r.request().method(), key=loc.pathname.split('/').at(-1)
+    if(loc.origin===origin&&!loc.pathname.startsWith('/api'))return r.continue()
+    if(method==='POST'&&!loc.pathname.includes('/rpc/'))writes++
+    if(loc.origin!==database)return r.fulfill({status:404,json:{}})
+    const headers={'access-control-allow-origin':origin,'access-control-allow-headers':'*','access-control-allow-methods':'GET,POST,HEAD,OPTIONS',
+     'access-control-expose-headers':'content-range,retry-after'}
+    if(method==='OPTIONS')return r.fulfill({status:204,headers})
+    const prefer=r.request().headers().prefer||''
+    const unreadOverview=key==='crew_notifications'&&method==='HEAD'&&loc.searchParams.get('user_id')==='eq.'+actorId
+    const drafts=key==='admin_financial_documents'&&method==='HEAD'&&loc.searchParams.get('status')==='eq.draft'
+    if(drafts){financeReads++;if(stage==='broken')return r.fulfill({status:503,headers:{...headers,'retry-after':'0'}})}
+    if(prefer.includes('count=exact')&&!(stage==='unknown'&&(drafts||unreadOverview)))
+     headers['content-range']='*/'+(stage==='unknown'&&key==='inventory_items'&&method==='GET'?3:0)
+    let json=key==='upt_current_session_context'?[profile]:loc.pathname==='/auth/v1/user'?actor:
+     key==='upt_is_admin'||key==='upt_can_manage_administration'?true:
+     key==='upt_my_portal_assignments'?[{portal:'administration',role:'administrative_staff',approved:true,revoked_at:null}]:
+     key==='upt_chat_unread_total'||key==='upt_notification_badge_count'?0:[]
+    if(stage==='unknown'&&key==='inventory_items'&&method==='GET')
+     json=[{id:caseId,name:'Fictieve voorraad',missing_quantity:3,damaged_quantity:0}]
+    if((r.request().headers().accept||'').includes('application/vnd.pgrst.object')&&Array.isArray(json))json=json[0]??null
+    return r.fulfill({status:200,json,headers})
+   })
+   const page=await ctx.newPage()
+   page.setDefaultTimeout(9500)
+   const url=origin+'/portals/administration'
+   await page.goto(url,{waitUntil:'domcontentloaded'})
+   const home=page.locator('[data-administration-overview-ready]')
+   const finance=home.locator('[data-administration-priority="finance"]')
+   const notices=home.locator('[data-administration-priority="notifications"]')
+   const reload=home.getByRole('button',{name:retry,exact:true})
+   await home.waitFor().catch(async error=>{console.error(page.url(),(await page.locator("body").innerText()).slice(0,2000));throw error})
+   await finance.getByText(unavailable,{exact:true}).waitFor()
+   await notices.getByText(unavailable,{exact:true}).waitFor()
+   assert.equal(await finance.getByText('—',{exact:true}).count(),1)
+   assert.equal(await home.getByText('Fictieve voorraad',{exact:false}).count(),1)
+   assert.equal(await home.getByText(allClear,{exact:true}).count(),0)
+   const initial=financeReads
+   stage='broken'
+   await (mobile?reload.tap():reload.click())
+   await reload.and(home.locator('button:not([disabled])')).waitFor()
+   assert.ok(financeReads>initial)
+   await finance.getByText(unavailable,{exact:true}).waitFor()
+   stage='ready'
+   await (mobile?reload.tap():reload.click())
+   await home.getByText(allClear,{exact:true}).waitFor()
+   assert.equal(await finance.getByText('0',{exact:true}).count(),1)
+   assert.equal(await notices.getByText('0',{exact:true}).count(),1)
+   assert.equal(await reload.count(),0)
+   assert.equal(new URL(page.url()).pathname,'/portals/administration')
+   assert.equal(writes,0)
+   console.log('PASS Office overview: unknown count, failed same-page retry, then confirmed zero',locale,mobile?'mobile':'desktop')
+  }finally{await ctx.close()}
+ }
+}finally{await browser?.close();await new Promise(r=>server.close(r))}

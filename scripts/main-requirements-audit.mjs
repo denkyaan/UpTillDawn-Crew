@@ -95,8 +95,8 @@ export const requirements=[
   status:'not-demonstrated-by-existing-fixtures',source:[
    'scripts/seed-15-bot-users.mjs','scripts/e2e-all-portals.mjs',
   ],tests:['tests/portal-multi-role-entry-e2e-contract.test.mjs']},
- {id:'six-role-live-qa',name:'Live deployed Main acceptance with distinct QA credentials for six roles',
-  status:'blocked-on-main-qa-credentials',source:[
+ {id:'six-role-live-qa',name:'Live deployed Main acceptance with distinct signed roles',
+  status:'requires-bound-live-main-run-evidence',source:[
    '.github/workflows/fast-change-validation.yml',
   ],tests:['tests/main-live-qa-explicit-trigger.test.mjs']},
  {id:'live-external-transactions',name:'End-to-end real EventPay, Weeztix, bank and e-signature deliveries',

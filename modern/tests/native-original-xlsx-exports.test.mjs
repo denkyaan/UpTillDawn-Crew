@@ -33,12 +33,23 @@ function fakeDb(overrides={}){
  const result=(table)=>tables[table]??[]
  return {
   calls,
-  rpc:async(name)=>{calls.push(name);if(name==="upt_audit_export"&&overrides.auditError)return {error:{code:"42501"}}
-   if(name==="upt_admin_personnel_details_v2")return {data:[{id:eventId,full_name:"Team"}],error:null}
+  rpc:(name,args)=>{calls.push(name);
+   if(name==="upt_visible_operational_profiles")return {select:()=>({order:()=>({range:async()=>({data:[],count:0,error:null})})})}
+   if(name==="upt_admin_personnel_details_v2")return {select(columns){
+    assert.equal(columns,"id,full_name");return {in(column,ids){
+     assert.equal(column,"id");assert.deepEqual(ids,[eventId]);return Promise.resolve({data:[{id:eventId,full_name:"Team"}],error:null})
+    }}
+   }}
+   return (async()=>{if(name==="upt_audit_export"&&overrides.auditError)return {error:{code:"42501"}}
+   if(name==="upt_own_register_admin_report"){
+    assert.deepEqual(args,{p_event:eventId})
+    return overrides.registerRpc??{data:{status:"not_active"},error:null}
+   }
    if(name==="upt_is_approved"||name==="upt_is_admin")return {data:!overrides.denied,error:null}
-   return {data:null,error:null}},
+   return {data:null,error:null}})()},
   from:(table)=>{calls.push("from:"+table)
-   const query={eq:()=>query,order:()=>query,range:async()=>({data:result(table),error:null}),
+   const ordered=[]
+   const query={eq:()=>query,order:(column)=>{ordered.push(column);return query},range:async(from,to)=>table==="sales_registers"&&ordered.join()!=="workplace_id"?{data:null,error:{code:"42703"},count:null}:overrides.page?.(table,from,to,result(table))??({data:result(table).slice(from,to+1),count:result(table).length,error:null}),
     single:async()=>({data:result(table)[0]??null,error:null})}
    return {select:()=>query}
   }
@@ -69,17 +80,17 @@ test("Worker XLSX rejects non-finite numerical data, invalid sheet names and abu
  assert.throws(()=>buildXlsx([{name:"Valid",rows:[[Infinity]]}]),/invalid_workbook_number/)
  assert.throws(()=>buildXlsx([{name:"Valid",rows:Array.from({length:16001},()=>[1])}]),/workbook_too_large/)
 })
-test("native sales returns the original two XLSX sheets with refunds, cash, and safely escaped notes",async()=>{
+test("native sales preserves the original transaction and summary sheets with refunds, cash, and safely escaped notes",async()=>{
  const db=fakeDb({tables:{
   events:[{id:eventId,name:"Event & Crew",start_at:now,end_at:now}],
   sales_transactions:[
-   {id:"a",created_at:now,workplace_id:"post",product_name:"=bad",sale_category:"merch",
+   {id:"a",event_id:eventId,created_at:now,workplace_id:"post",product_name:"=bad",sale_category:"merch",
     transaction_type:"sale",quantity:2,unit_price_cents:500,total_cents:1000,
     payment_method:"cash",seller_id:eventId,notes:"<test>"},
-   {id:"b",created_at:now,workplace_id:"post",product_name:"Cap",sale_category:"token",
+   {id:"b",event_id:eventId,created_at:now,workplace_id:"post",product_name:"Cap",sale_category:"token",
     transaction_type:"refund",quantity:1,unit_price_cents:200,total_cents:200,
     payment_method:"card",notes:""}
-  ],sales_registers:[{id:"a",workplace_id:"post",opening_cash_cents:500}],
+  ],sales_registers:[{event_id:eventId,workplace_id:"post",opening_cash_cents:500}],
   workplaces:[{id:"post",name:"Bar"}]
  }})
  const res=await nativeSalesXlsx(db,new Request(origin+"/api/uptilldawn/sales-export?event="+eventId),eventId)
@@ -88,13 +99,87 @@ test("native sales returns the original two XLSX sheets with refunds, cash, and 
  assert.match(res.headers.get("content-disposition"),/uptilldawn-sales-/)
  const entries=parts(new Uint8Array(await res.arrayBuffer()))
  const tx=entries.get("xl/worksheets/sheet1.xml").content
+ assert.match(tx,/Datum\/tijd \(Brussel\)/)
+ assert.match(tx,/Oorspronkelijk tijdstip \(UTC\)/)
+ assert.match(tx,/<autoFilter ref="A1:M1"\/>/)
+ const shown=Number(tx.match(/<c r="A2" s="2"><v>([\d.]+)<\/v><\/c>/)[1])
+ const expected=Date.parse(now)/86400000+25569+1/24
+ assert.ok(Math.abs(shown-expected)<1e-8,'the native workbook date serial represents Brussels wall time')
+ assert.match(tx,/<c r="M2"[^>]*><is><t[^>]*>2026-11-20T20:00:00\.000Z<\/t>/)
+ assert.match(entries.get("xl/worksheets/sheet2.xml").content,/Start \(Brussel\)/)
  const sums=entries.get("xl/worksheets/sheet2.xml").content
  assert.match(tx,/<t xml:space="preserve">&apos;=bad<\/t>/)
  assert.match(tx,/&lt;test&gt;/)
  assert.match(tx,/<v>-2<\/v>/)
  assert.match(sums,/Samenvatting|Netto omzet/)
  assert.match(sums,/<v>8<\/v>/)
+ assert.match(sums,/<c r="D12" s="1"><v>15<\/v><\/c>/)
  assert.ok(db.calls.includes("upt_is_admin"))
+})
+test("native sales separates the signed cashier ledger and refuses incomplete mixed data",async()=>{
+ const total=(receiptCount,originalCashSalesCents,bookedCashCents,issuedHalfUnits,redeemedHalfUnits)=>
+  ({receiptCount,originalCashSalesCents,bookedCashCents,issuedHalfUnits,redeemedHalfUnits})
+ const paper={status:"confirmed",report:{source:"own-register-receipts",scope:"event",eventId,workplaceId:null,workSessionId:null,
+  ...total(4,4473,4475,10,8),outstandingHalfUnits:2,stations:{
+   tokens:total(1,1000,1000,10,0),bar:total(1,0,0,0,8),merch:total(2,3473,3475,0,0),
+  }}}
+ const txn={id:"sale",event_id:eventId,created_at:now,workplace_id:"post",product_name:"Legacy token",sale_category:"token",
+  transaction_type:"sale",quantity:1,unit_price_cents:1800,total_cents:1800,payment_method:"cash"}
+ const tables={events:[{id:eventId,name:"Mixed",start_at:now,end_at:now}],
+  sales_transactions:[txn,{...txn,id:"refund",transaction_type:"refund",unit_price_cents:400,total_cents:400}]}
+ const input=new Request(origin+"/api/uptilldawn/sales-export?event="+eventId)
+ const response=await nativeSalesXlsx(fakeDb({tables,registerRpc:{data:paper,error:null}}),input,eventId)
+ assert.equal(response.status,200)
+ const entries=parts(new Uint8Array(await response.arrayBuffer()))
+ assert.match(entries.get("xl/workbook.xml").content,/Eigen kassa/)
+ const old=entries.get("xl/worksheets/sheet2.xml").content
+ assert.match(old,/<c r="B5" s="1"><v>14<\/v><\/c>/)
+ assert.match(old,/<c r="C12" s="1"><v>14<\/v><\/c>/)
+ assert.match(old,/Niet ingesteld/)
+ assert.match(old,/Niet bevestigd/)
+ assert.match(old,/niet automatisch samen/)
+ const summary=entries.get("xl/worksheets/sheet3.xml").content
+ assert.match(summary,/<c r="C8" s="1"><v>44.73<\/v><\/c>/)
+ assert.match(summary,/<c r="D8" s="1"><v>44.75<\/v><\/c>/)
+ assert.match(summary,/<c r="D6" s="1"><v>0<\/v><\/c>/)
+ assert.match(summary,/<c r="G6"><v>4<\/v><\/c>/)
+ assert.match(summary,/<c r="B10"><v>1<\/v><\/c>/)
+ for(const registerRpc of [{data:null,error:{code:"503"}},
+  {data:{...paper,report:{...paper.report,workplaceId:"wrong"}},error:null}]){
+  const failed=await nativeSalesXlsx(fakeDb({tables,registerRpc}),input,eventId)
+  assert.equal(failed.status,503)
+  assert.equal(failed.headers.get("content-disposition"),null)
+ }
+})
+test("sales export includes transactions above the PostgREST cap and keeps net revenue exact",async()=>{
+ const rows=Array.from({length:1001},(_,i)=>({id:String(i),event_id:eventId,created_at:now,workplace_id:"post",product_name:"Same timestamp "+i,
+  sale_category:"token",transaction_type:"sale",quantity:1,unit_price_cents:200,total_cents:200,payment_method:"cash"}))
+ const input=new Request(origin+"/api/uptilldawn/sales-export?event="+eventId)
+ const tables={events:[{id:eventId,name:"Large event",start_at:now,end_at:now}],sales_transactions:rows}
+ const response=await nativeSalesXlsx(fakeDb({tables}),input,eventId)
+ assert.equal(response.status,200)
+ const entries=parts(new Uint8Array(await response.arrayBuffer()))
+ assert.match(entries.get("xl/worksheets/sheet1.xml").content,/Same timestamp 1000/)
+ assert.match(entries.get("xl/worksheets/sheet2.xml").content,/<v>2002<\/v>/)
+ for(const malformed of [{total_cents:null},{total_cents:'200.0'},{total_cents:-200},{total_cents:201},
+  {transaction_type:'unknown'},{sale_category:'unknown'},{payment_method:'unknown'},{quantity:0},{event_id:'other-event'}]){
+  const failed=await nativeSalesXlsx(fakeDb({tables,page:(table,from)=>table==="sales_transactions"&&from===1000
+   ?{data:[{...rows[1000],...malformed}],count:1001,error:null}:undefined}),input,eventId)
+  assert.equal(failed.status,503,JSON.stringify(malformed))
+  assert.equal(failed.headers.get("content-disposition"),null)
+ }
+ for(const badPage of [
+  ()=>({data:[],count:null,error:null}),
+  ()=>({data:[],count:1001,error:null}),
+  ()=>({data:[],count:1002,error:null}),
+  ()=>({data:[rows[10]],count:1001,error:null}),
+  ()=>({data:null,count:1001,error:{code:"503"}}),
+ ]){
+  const failed=await nativeSalesXlsx(fakeDb({tables,page:(table,from)=>table==="sales_transactions"&&from===1000?badPage():undefined}),input,eventId)
+  assert.equal(failed.status,503)
+  assert.equal(failed.headers.get("cache-control"),"private, no-store")
+  assert.equal(failed.headers.get("content-disposition"),null)
+ }
 })
 test("sales rejects unauthenticated admin grants and malformed event ids before table reads",async()=>{
  const denied=fakeDb({denied:true})
@@ -113,7 +198,9 @@ test("native hours workbook preserves explanatory sheet and performs the mandato
  const entries=parts(new Uint8Array(await res.arrayBuffer()))
  assert.match(entries.get("xl/worksheets/sheet1.xml").content,/Werkplek/)
  assert.match(entries.get("xl/worksheets/sheet2.xml").content,/Overwerk is niet berekend/)
- assert.equal(db.calls.filter(x=>x.startsWith("from:")).length,13)
+ assert.equal(db.calls.filter(x=>x.startsWith("from:")).length,12)
+ assert.ok(db.calls.includes("upt_visible_operational_profiles"))
+ assert.ok(!db.calls.includes("from:profiles"))
 })
 test("hours export never sends an un-audited workbook",async()=>{
  const db=fakeDb({auditError:true})

@@ -1,5 +1,6 @@
 // Generated from app/(app)/portals/administration/modules/artists/[id]/agreement/page.tsx by modern/scripts/generate-original-actions.mjs. Do not edit.
 import "server-only"
+import { eventArtistFormEvent, eventArtistWorkspacePath } from "@/lib/events/event-artist-workspace";
 import { revalidatePath } from "next/cache";
 import { notFound, redirect } from "next/navigation";
 import { getCurrentUser } from "@/lib/actions/auth";
@@ -7,6 +8,17 @@ import { createClient } from "@/lib/supabase/crew-server";
 import { canOpenPortal, type PortalAssignment } from "@/lib/portal-access";
 import { refreshContractSigningStatus } from "@/lib/administration/contract-signing-refresh";
 import { createApprovedArtistVersionVerifier, type ApprovedArtistVersionReader } from "@/lib/administration/contract-approval-verifier";
+async function verifiedAdminEvent(form: FormData, db: Awaited<ReturnType<typeof createClient>>, user: NonNullable<Awaited<ReturnType<typeof getCurrentUser>>>, bookingId: string) {
+    const event = eventArtistFormEvent(form);
+    if (!event)
+        return null;
+    if (!user.realIsAdmin && !user.isOwner)
+        throw new Error("Admin event workspace required");
+    const { data, error } = await db.from("admin_artist_bookings").select("id,event_id").eq("id", bookingId).eq("event_id", event).maybeSingle();
+    if (error || data?.id !== bookingId || data.event_id !== event)
+        throw new Error("Booking not found in this event");
+    return event;
+}
 export async function saveTerms(form: FormData) {
     "use server";
     const id = String(form.get("id") ?? "");
@@ -25,15 +37,17 @@ export async function saveTerms(form: FormData) {
         if (!canOpenPortal("administration", (data ?? []) as PortalAssignment[], { approved: user.approved, blocked: Boolean(user.account_blocked) }))
             redirect("/portals");
     }
+    const adminEvent = await verifiedAdminEvent(form, db, user, id);
     const fields = ["agreement_payment_terms", "agreement_cancellation_terms", "agreement_liability_terms", "agreement_governing_law"] as const;
     const values = Object.fromEntries(fields.map(field => [field, String(form.get(field) ?? "").trim() || null]));
     if (Object.values(values).some(value => value !== null && value.length > 3000))
         throw new Error("Agreement condition is too long");
-    const { data, error } = await db.from("admin_artist_bookings").update({ ...values, updated_at: new Date().toISOString() }).eq("id", id).in("status", ["enquiry", "negotiating"]).select("id").maybeSingle();
+    const update = db.from("admin_artist_bookings").update({ ...values, updated_at: new Date().toISOString() }).eq("id", id).in("status", ["enquiry", "negotiating"]);
+    const { data, error } = await (adminEvent ? update.eq("event_id", adminEvent) : update).select("id").maybeSingle();
     if (error || !data)
         throw new Error("Agreement terms cannot be changed for this booking");
     revalidatePath(base + "/" + id + "/agreement");
-    redirect(base + "/" + id + "/agreement");
+    redirect(adminEvent ? eventArtistWorkspacePath(adminEvent, { view: "agreement", bookingId: id }) : base + "/" + id + "/agreement");
 }
 export async function snapshotAgreement(form: FormData) {
     "use server";
@@ -53,7 +67,9 @@ export async function snapshotAgreement(form: FormData) {
         if (!canOpenPortal("administration", (data ?? []) as PortalAssignment[], { approved: user.approved, blocked: Boolean(user.account_blocked) }))
             redirect("/portals");
     }
-    const { data: booking, error } = await db.from("admin_artist_bookings").select("id,artist_name,status,event_id,agency_contact_id,performance_at,fee_amount,currency,rider_notes,agreement_payment_terms,agreement_cancellation_terms,agreement_liability_terms,agreement_governing_law").eq("id", id).single();
+    const adminEvent = await verifiedAdminEvent(form, db, user, id);
+    const bookingQuery = db.from("admin_artist_bookings").select("id,artist_name,status,event_id,agency_contact_id,performance_at,fee_amount,currency,rider_notes,agreement_payment_terms,agreement_cancellation_terms,agreement_liability_terms,agreement_governing_law").eq("id", id);
+    const { data: booking, error } = await (adminEvent ? bookingQuery.eq("event_id", adminEvent) : bookingQuery).single();
     if (error || !booking || booking.status === "cancelled")
         throw new Error("Agreement unavailable");
     if (!booking.artist_name?.trim() || !booking.agency_contact_id || !booking.performance_at || booking.fee_amount === null || !Number.isFinite(booking.fee_amount) || booking.fee_amount < 0 || !booking.currency || !booking.rider_notes?.trim() || !booking.agreement_payment_terms || !booking.agreement_cancellation_terms || !booking.agreement_liability_terms || !booking.agreement_governing_law)
@@ -77,7 +93,7 @@ export async function snapshotAgreement(form: FormData) {
     if (insertError)
         throw new Error("Agreement version could not be saved; retry if another user created a version");
     revalidatePath(base + "/" + id + "/agreement");
-    redirect(base + "/" + id + "/agreement");
+    redirect(adminEvent ? eventArtistWorkspacePath(adminEvent, { view: "agreement", bookingId: id }) : base + "/" + id + "/agreement");
 }
 export async function approveAgreement(form: FormData) {
     "use server";
@@ -101,6 +117,7 @@ export async function approveAgreement(form: FormData) {
         if (!canOpenPortal("administration", (data ?? []) as PortalAssignment[], { approved: user.approved, blocked: Boolean(user.account_blocked) }))
             redirect("/portals");
     }
+    const adminEvent = await verifiedAdminEvent(form, db, user, id);
     const { data: version, error: readError } = await db.from("admin_artist_agreement_versions").select("id,created_by,approved_at").eq("id", versionId).eq("booking_id", id).maybeSingle();
     if (readError || !version || version.approved_at || version.created_by === user.id)
         throw new Error("Approval requires a different authorized user");
@@ -108,7 +125,7 @@ export async function approveAgreement(form: FormData) {
     if (error || !data)
         throw new Error("Agreement approval was not saved");
     revalidatePath(base + "/" + id + "/agreement");
-    redirect(base + "/" + id + "/agreement");
+    redirect(adminEvent ? eventArtistWorkspacePath(adminEvent, { view: "agreement", bookingId: id }) : base + "/" + id + "/agreement");
 }
 export async function prepareSignature(form: FormData) {
     "use server";
@@ -132,6 +149,7 @@ export async function prepareSignature(form: FormData) {
         if (!canOpenPortal("administration", (data ?? []) as PortalAssignment[], { approved: user.approved, blocked: Boolean(user.account_blocked) }))
             redirect("/portals");
     }
+    const adminEvent = await verifiedAdminEvent(form, db, user, id);
     const { data: version, error: versionError } = await db.from("admin_artist_agreement_versions").select("id,version_number,approved_at").eq("id", versionId).eq("booking_id", id).maybeSingle();
     if (versionError || !version?.approved_at || !Number.isSafeInteger(version.version_number) || version.version_number < 1)
         throw new Error("Approved agreement version required");
@@ -150,7 +168,7 @@ export async function prepareSignature(form: FormData) {
     if (error)
         throw new Error("Unable to prepare signature");
     revalidatePath(base + "/" + id + "/agreement");
-    redirect(base + "/" + id + "/agreement");
+    redirect(adminEvent ? eventArtistWorkspacePath(adminEvent, { view: "agreement", bookingId: id }) : base + "/" + id + "/agreement");
 }
 export async function cancelSignaturePreparation(form: FormData) {
     "use server";
@@ -171,6 +189,7 @@ export async function cancelSignaturePreparation(form: FormData) {
         if (!canOpenPortal("administration", (data ?? []) as PortalAssignment[], { approved: user.approved, blocked: Boolean(user.account_blocked) }))
             redirect("/portals");
     }
+    const adminEvent = await verifiedAdminEvent(form, db, user, id);
     const { data: request, error: requestError } = await db.from("admin_artist_agreement_signature_requests").select("id,agreement_version_id,status").eq("id", requestId).maybeSingle();
     if (requestError || !request || request.status !== "prepared")
         throw new Error("Preparation unavailable");
@@ -181,7 +200,7 @@ export async function cancelSignaturePreparation(form: FormData) {
     if (error || !data)
         throw new Error("Preparation could not be cancelled");
     revalidatePath(base + "/" + id + "/agreement");
-    redirect(base + "/" + id + "/agreement");
+    redirect(adminEvent ? eventArtistWorkspacePath(adminEvent, { view: "agreement", bookingId: id }) : base + "/" + id + "/agreement");
 }
 export async function refreshSigning(form: FormData) {
     "use server";
@@ -204,6 +223,7 @@ export async function refreshSigning(form: FormData) {
         if (!canOpenPortal("administration", (data ?? []) as PortalAssignment[], { approved: user.approved, blocked: Boolean(user.account_blocked) }))
             redirect("/portals");
     }
+    const adminEvent = await verifiedAdminEvent(form, db, user, bookingId);
     const { data: approved } = await db.from("admin_artist_agreement_versions").select("id")
         .eq("id", versionId).eq("booking_id", bookingId).eq("version_number", version)
         .not("approved_at", "is", null).maybeSingle();
@@ -211,6 +231,6 @@ export async function refreshSigning(form: FormData) {
         throw new Error("Approved agreement version required");
     await refreshContractSigningStatus({ documentType: "artist", documentId: versionId, version });
     revalidatePath(base + "/" + bookingId + "/agreement");
-    redirect(base + "/" + bookingId + "/agreement");
+    redirect(adminEvent ? eventArtistWorkspacePath(adminEvent, { view: "agreement", bookingId: bookingId }) : base + "/" + bookingId + "/agreement");
 }
 const base = "/portals/administration/modules/artists";

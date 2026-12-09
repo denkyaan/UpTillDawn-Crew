@@ -1,3 +1,4 @@
+import {eventArtistFormEvent,eventArtistWorkspacePath} from "../../../lib/events/event-artist-workspace.ts"
 // Native artist-agreement actions. Server-side identity and RLS remain
 // authoritative, and remote signing status is read-only, never auto-approved.
 import type {NativeAdminActionDb} from "./native-admin-actions.ts"
@@ -26,7 +27,6 @@ async function administration(db:MegaDb,actor:AuthContext,adminOnly=false){
    ["administrative_staff","admin"].includes(r.role)&&r.approved===true&&r.revoked_at===null))
   throw Error("Missing Administration assignment")
 }
-const updated=(id:string)=>redirect(path+id+"/agreement")
 export async function finalAgreementsResponse(
  req:Request,db:NativeAdminActionDb,selected:FinalAgreementsActionId,
  config:{DOCUMENSO_API_KEY?:string;DOCUMENSO_BASE_URL?:string}={}
@@ -37,23 +37,32 @@ export async function finalAgreementsResponse(
  const name=selected.slice(source.length)
  try{
   await administration(client,actor)
+  const adminEvent=eventArtistFormEvent(fd)
+  if(adminEvent){
+   await administration(client,actor,true)
+   const scopedBooking=uuid(fd.get(name==="refreshSigning"?"booking_id":"id"))
+   const {data,error}=await client.from("admin_artist_bookings").select("id,event_id")
+    .eq("id",scopedBooking).eq("event_id",adminEvent).maybeSingle()
+   if(error||data?.id!==scopedBooking||data.event_id!==adminEvent)throw Error("Booking not found in this event")
+  }
+  const updated=(id:string)=>redirect(adminEvent?eventArtistWorkspacePath(adminEvent,{view:"agreement",bookingId:id}):path+id+"/agreement")
   if(name==="saveTerms"){
    const booking=uuid(fd.get("id"))
    const fields=["agreement_payment_terms","agreement_cancellation_terms",
     "agreement_liability_terms","agreement_governing_law"] as const
    const values=Object.fromEntries(fields.map(k=>[k,str(fd,k)||null])) as Record<string,string|null>
    if(Object.values(values).some(v=>v!==null&&v.length>3000))throw Error("Terms too long")
-   const {data,error}=await client.from("admin_artist_bookings")
-    .update({...values,updated_at:new Date().toISOString()}).eq("id",booking)
-    .in("status",["enquiry","negotiating"]).select("id").maybeSingle()
+   const update=client.from("admin_artist_bookings").update({...values,updated_at:new Date().toISOString()}).eq("id",booking).in("status",["enquiry","negotiating"])
+   const {data,error}=await (adminEvent?update.eq("event_id",adminEvent):update).select("id").maybeSingle()
    if(error||!data)throw Error("Agreement not editable")
    return updated(booking)
   }
   if(name==="snapshotAgreement"){
    const booking=uuid(fd.get("id"))
-   const {data,error}=await client.from("admin_artist_bookings")
+   const bookingQuery=client.from("admin_artist_bookings")
     .select("id,artist_name,status,event_id,agency_contact_id,performance_at,fee_amount,currency,rider_notes,agreement_payment_terms,agreement_cancellation_terms,agreement_liability_terms,agreement_governing_law")
-    .eq("id",booking).single()
+    .eq("id",booking)
+   const {data,error}=await (adminEvent?bookingQuery.eq("event_id",adminEvent):bookingQuery).single()
    if(error||!data||data.status==="cancelled"||!data.artist_name?.trim()||
       !data.agency_contact_id||!data.performance_at||data.fee_amount===null||
       !Number.isFinite(Number(data.fee_amount))||Number(data.fee_amount)<0||

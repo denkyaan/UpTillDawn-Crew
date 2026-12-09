@@ -69,7 +69,7 @@ export const stepLabels={
  coverage:['Bezetting, pauzes en overdrachten opvolgen','Monitor staffing, breaks and handovers','Suivre effectifs, pauses et passations','Besetzung, Pausen und Übergaben verfolgen'],
  replenishment:['Voorraad en bijvullingen opvolgen','Monitor stock and replenishment','Suivre stock et réapprovisionnement','Bestand und Nachschub verfolgen'],
  incidentHandover:['Incidenten registreren en restacties overdragen','Log incidents and hand over outstanding actions','Consigner les incidents et transmettre les suites','Vorfälle erfassen und offene Maßnahmen übergeben'],
- closingLists:['Geregistreerde sluitchecklists afgerond','Recorded closing checklists completed','Checklists de fermeture enregistrées terminées','Erfasste Schließchecklisten abgeschlossen'],
+ closingLists:['Sluitchecklists van alle actieve werkposten afgerond','Closing checklists completed for all active workplaces','Checklists de fermeture terminées pour tous les postes actifs','Schließchecklisten aller aktiven Arbeitsplätze abgeschlossen'],
  sessionClosure:['Geen open werksessies na het evenement','No open work sessions after the event','Aucune session de travail ouverte après l’événement','Keine offenen Arbeitszeiten nach der Veranstaltung'],
  counts:['Kassa, bonnetjes en voorraad tellen; verschillen noteren','Count register, vouchers and stock; record discrepancies','Compter caisse, tickets et stock ; noter les écarts','Kasse, Bons und Bestand zählen; Differenzen erfassen'],
  siteHandover:['Materiaal terugnemen en locatie opleveren','Collect equipment and hand back the venue','Récupérer le matériel et restituer le lieu','Material einsammeln und Gelände zurückgeben'],

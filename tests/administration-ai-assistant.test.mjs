@@ -74,11 +74,13 @@ test('operational AI identifies failed queries rather than claiming zero records
  assert.match(endpoint,/Meld expliciet de namen uit unavailableSources/)
 })
 
-test('operational sales AI never classifies unknown payments as card or sales as tokens',()=>{
- const endpoint=readFileSync('app/api/admin-assistant/route.ts','utf8')
- assert.match(endpoint,/tx\.payment_method==='card'/)
- assert.match(endpoint,/bucket\.otherPayment\+=amount/)
- assert.match(endpoint,/tx\.sale_category==='tokens'/)
- assert.match(endpoint,/bucket\.otherCategory\+=amount/)
- assert.match(endpoint,/salesClassification:/)
+test('operational sales AI validates and scopes both runtimes before building the model input',()=>{
+ for(const path of ['app/api/admin-assistant/route.ts','modern/src/api/native-final-ai-assistants.ts']){
+  const endpoint=readFileSync(path,'utf8')
+  assert.match(endpoint,/salesQuery\.eq\('event_id',eventId\).*limit\(operationalSalesLimit\)/)
+  assert.match(endpoint,/registersQuery\.eq\('event_id',eventId\).*limit\(operationalRegisterLimit\)/)
+  assert.match(endpoint,/operationalSalesSample\(sales,salesError,eventId\)/)
+  assert.match(endpoint,/\['sales',salesSample===null\],\['registers',registerSample===null\]/)
+  assert.match(endpoint,/salesClassification:operationalSalesClassification/)
+ }
 })

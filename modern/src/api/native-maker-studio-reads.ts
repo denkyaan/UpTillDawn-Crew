@@ -1,9 +1,12 @@
+import {godSqlDiagnosticRequest,godSqlDiagnosticResult} from '../../../lib/god-managed-sql.ts'
+import {godEvidenceReadCredential,godPersonalWriteStatus,godProposalReadCredential,godGitHubConnectionStatus,type ManagedGodGitHubBindings} from '../../../lib/god-managed-github-read.ts'
+import {ManagedGodGitHubError} from '../../../lib/god-github-installation.ts'
 // Original read-only Maker Studio endpoints without an expensive Next/SSR hop.
 // Never expose private GitHub or Supabase Management credentials to the browser.
 // The signed QA session AND the separate short-lived God Mode cookie are needed.
 import {parseCookieHeader} from "@supabase/ssr"
 import {z} from "zod"
-import {canReadPublicRepository,githubFailed,GodGitHubError,godBoundedJson,publicGodRepositoryReader,validGodGitHubPath} from "../../../lib/god-github-read.ts"
+import {canReadPublicRepository,githubRetryHeaders,godGitHubRequest,GodGitHubError,godBoundedJson,publicGodRepositoryReader,validGodGitHubPath} from "../../../lib/god-github-read.ts"
 import type {SupabaseClient} from "@supabase/supabase-js"
 // Exact, dependency-free copy of the original Maker source path contract.
 // Original lib/god-studio.ts imports Next-app dependency "zod" from the
@@ -26,10 +29,10 @@ import {nativeMakerOverviewResponse} from "./native-maker-overview.ts"
 
 export type NativeMakerStudioPath="/api/god/source"|"/api/god/sql"|"/api/god/overview"
 type Db=Pick<SupabaseClient,"rpc">
-type Env={SUPABASE_URL:string}
+type Env={SUPABASE_URL:string}&ManagedGodGitHubBindings
 const QA_DATABASE="https://npbjrtiolqperdgljnhi.supabase.co"
-const reply=(data:unknown,status=200)=>Response.json(data,{status,headers:{
- "Cache-Control":"no-store","X-Content-Type-Options":"nosniff"
+const reply=(data:unknown,status=200,headers:Record<string,string>={})=>Response.json(data,{status,headers:{
+ "Cache-Control":"no-store","X-Content-Type-Options":"nosniff",...headers
 }})
 class StudioError extends Error{
  readonly status:number
@@ -71,28 +74,28 @@ export async function makerBoundedJson(response:Response,limit=6_000_000):Promis
  try{return JSON.parse(new TextDecoder("utf-8",{fatal:true}).decode(bytes))}
  catch{throw new StudioError("GitHub gaf geen bruikbaar antwoord.",502)}
 }
-export async function makerGithubRead(path:string,credential?:string){
+export async function makerGithubRead(path:string,credential?:string,signal=AbortSignal.timeout(20_000)){
  // The endpoint is a literal repository allowlist, never a user-supplied URL.
  if(!validGodGitHubPath(path))
   throw new StudioError("Ongeldig repositorypad.")
- const response=await fetch("https://api.github.com/repos/"+STUDIO_REPOSITORY+path,{
+ const response=await godGitHubRequest(credential,()=>fetch("https://api.github.com/repos/"+STUDIO_REPOSITORY+path,{
   headers:{
    Accept:"application/vnd.github+json",
    "X-GitHub-Api-Version":"2022-11-28",
    "User-Agent":"UpTillDawn-GodMode",
    ...(credential?{Authorization:"Bearer "+credential}:{})
   },
-  cache:"no-store",redirect:"manual",signal:AbortSignal.timeout(20_000)
- })
- if(!response.ok)githubFailed(response)
+  cache:"no-store",redirect:"manual",signal
+ }))
  return godBoundedJson(response)
 }
 /**
  * Optional public reads only, on the one configured public repository.
  * Never use this wrapper from mutation or connection-validation code.
  */
-export function makerPublicRepositoryReader(credential?:string){
- return publicGodRepositoryReader(credential,makerGithubRead,canReadPublicRepository)
+export function makerPublicRepositoryReader(credential?:string,allowFallback=true,failure:unknown=null){
+ return publicGodRepositoryReader(credential,async (path,key)=>{if(failure)throw failure;return makerGithubRead(path,key)},
+  error=>allowFallback&&canReadPublicRepository(error))
 }
 type Tree={sha:string;truncated?:boolean;tree:Array<{path:string;type:string;mode:string;sha:string;size?:number}>}
 const shaValue=(input:unknown)=>shaSchema.parse(input)
@@ -104,30 +107,56 @@ function textFromBase64(value:string){
   return new TextDecoder("utf-8",{fatal:true}).decode(bytes)
  }catch{throw new StudioError("Het bronbestand kon niet veilig worden gelezen.",422)}
 }
-async function sourceRead(db:Db,token:string,request:Request){
- const {data:secret,error}=await db.rpc("upt_god_repository_secret",{p_token:token})
- const credential=!error&&typeof secret==="string"&&secret?secret:undefined
- const github=makerPublicRepositoryReader(credential)
+async function sourceRead(db:Db,token:string,request:Request,env:Env){
  const params=new URL(request.url).searchParams
  const action=params.get("action")||"tree"
+ const proposalRead=params.get("purpose")==="proposal"&&(action==="tree"||action==="file")
+ const readPersonal=()=>db.rpc("upt_god_repository_secret",{p_token:token})
+ const personalKey=async()=>{
+  const {data,error}=await readPersonal()
+  return !error&&typeof data==="string"&&data?data:undefined
+ }
+ if(action==="connection-status"){
+  return reply(await godGitHubConnectionStatus(readPersonal,env,env.SUPABASE_URL))
+ }
+ const sourceReader=async()=>{
+  const resolved=proposalRead?await godProposalReadCredential(async()=>{
+   const ownerKey=await personalKey()
+   if(!ownerKey)throw new StudioError("Koppel eerst GitHub in God Mode.",428)
+   return ownerKey
+  },env,env.SUPABASE_URL):await godEvidenceReadCredential(personalKey,env,env.SUPABASE_URL)
+  return {github:makerPublicRepositoryReader(resolved.credential,!proposalRead&&!resolved.managed),...resolved}
+ }
  if(action==="tree"){
-  const head=shaValue((await github.read("/git/ref/heads/main") as {object?:{sha?:string}}).object?.sha)
+  let pinned:string|null=null
+  if(proposalRead&&params.has("ref")){
+   try{pinned=shaValue(params.get("ref"))}catch{return reply({error:"Ongeldige bronversie."},400)}
+  }
+  const {github,managed,credential}=await sourceReader()
+  const writeCheck=managed&&!proposalRead?godPersonalWriteStatus(readPersonal,(key,signal)=>makerGithubRead("",key,signal)):null
+  const head=pinned??shaValue((await github.read("/git/ref/heads/main") as {object?:{sha?:string}}).object?.sha)
   const tree=await github.read("/git/trees/"+head+"?recursive=1") as Tree
   if(!tree||!Array.isArray(tree.tree))throw new StudioError("De repository kon niet worden geladen.",503)
   if(tree.truncated)throw new StudioError("De repository is te groot om volledig te laden.",413)
-  return reply({head,connected:Boolean(credential)&&!github.degraded,credentialStored:Boolean(credential),repository:STUDIO_REPOSITORY,
+  const write=await writeCheck
+  const legacyKey=!managed&&!proposalRead&&Boolean(credential)
+  return reply({head,connected:write?write==="verified":legacyKey&&!github.degraded,
+   credentialStored:write?write==="verified"||write==="denied":legacyKey,
+   ...(write?{personalWriteStatus:write}:{}),managedReadConnected:managed&&!github.degraded,repository:STUDIO_REPOSITORY,
    files:tree.tree.filter(item=>item?.type==="blob"&&editablePath(item.path))})
  }
  if(action==="file"){
   let path:string,ref:string
   try{path=sourcePath.parse(params.get("path"));ref=shaSchema.parse(params.get("ref"))}
   catch{return reply({error:"Ongeldige bestandsaanvraag."},400)}
+  const {github}=await sourceReader()
   const data=await github.read("/contents/"+path.split("/").map(encodeURIComponent).join("/")+"?ref="+ref) as {content?:unknown;encoding?:unknown;sha?:unknown;size?:unknown}
   if(typeof data.size!=="number"||data.size>MAX_SOURCE_BYTES||data.encoding!=="base64"||
      typeof data.content!=="string")throw new StudioError("Dit bestand is te groot voor de ingebouwde teksteditor.",413)
   return reply({path,sha:shaValue(data.sha),content:textFromBase64(data.content)})
  }
  if(action==="history"){
+  const {github}=await sourceReader()
   const [commits,pulls]=await Promise.all([
    github.read("/commits?sha=main&per_page=30"),
    github.read("/pulls?state=open&per_page=100")
@@ -145,6 +174,7 @@ async function sourceRead(db:Db,token:string,request:Request){
   let sha:string
   try{sha=shaValue(params.get("sha"))}
   catch{return reply({error:"Ongeldige bestandsaanvraag."},400)}
+  const {github}=await sourceReader()
   const data=await github.read("/actions/runs?head_sha="+sha+"&per_page=100") as {workflow_runs?:unknown}
   if(!Array.isArray(data?.workflow_runs))
    throw new StudioError("De CI-resultaten konden niet worden geladen.",503)
@@ -157,7 +187,16 @@ async function sourceRead(db:Db,token:string,request:Request){
  }
  throw new StudioError("Onbekende actie.")
 }
-async function sqlRead(db:Db,token:string){
+async function sqlRead(db:Db,token:string,request:Request){
+ const selection=godSqlDiagnosticRequest(new URL(request.url).searchParams,"main")
+ if(selection.kind==="invalid")throw new StudioError("Ongeldige databasecontrole.",400)
+ if(selection.kind==="other-environment")throw new StudioError("Meld aan in de gekozen omgeving.",403)
+ if(selection.kind==="diagnostic"){
+  const {data,error}=await db.rpc("upt_god_sql_diagnostics",{p_token:token,p_check:selection.check})
+  const diagnostic=error?null:godSqlDiagnosticResult(data,selection.check)
+  if(!diagnostic)throw new StudioError("Databasecontrole tijdelijk niet beschikbaar.",503)
+  return reply({environment:"main",diagnostic:{...diagnostic,mode:"managed-diagnostics",readOnly:true}})
+ }
  const {data,error}=await db.rpc("upt_god_database_secret",{p_token:token})
  if(error)throw new StudioError("Databasekoppeling niet beschikbaar.",503)
  // Same original read DTO, no query execution and no private value in response.
@@ -168,12 +207,13 @@ export async function nativeMakerStudioReadResponse(
 ):Promise<Response>{
  try{
   const token=await godToken(db,request,cookies,env)
-  return path==="/api/god/sql"?await sqlRead(db,token):
-   path==="/api/god/overview"?await nativeMakerOverviewResponse(db,token,request):
-   await sourceRead(db,token,request)
+  return path==="/api/god/sql"?await sqlRead(db,token,request):
+   path==="/api/god/overview"?await nativeMakerOverviewResponse(db,token,request,env):
+   await sourceRead(db,token,request,env)
  }catch(error){
+  if(error instanceof ManagedGodGitHubError)return reply({error:error.message},503)
   return error instanceof z.ZodError?reply({error:"Ongeldige bestandsaanvraag."},400):
-   (error instanceof StudioError || error instanceof GodGitHubError)?reply({error:error.message},error.status):
+   (error instanceof StudioError || error instanceof GodGitHubError)?reply({error:error.message},error.status,githubRetryHeaders(error)):
    reply({error:generic},500)
  }
 }

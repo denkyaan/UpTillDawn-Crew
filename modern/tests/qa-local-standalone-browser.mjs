@@ -245,7 +245,10 @@ async function proveWritableDraftFromForm(page,report){
  const form=page.locator(draft.form)
  const controls=[
   [draft.name,byAnchor('input','office-draft-name')],
-  [draft.venue,exactSourceControlId('components/crew/address-autocomplete.tsx','input',{role:'combobox'})],
+  [draft.venue,exactSourceControlId('components/events/geoapify-place-fields.tsx','input',{'data-qa-control':'event-place-venue'})],
+  [draft.address,exactSourceControlId('components/events/geoapify-place-fields.tsx','input',{'data-qa-control':'event-place-address'})],
+  [draft.latitude,exactSourceControlId('components/events/geoapify-place-fields.tsx','input',{name:'latitude'})],
+  [draft.longitude,exactSourceControlId('components/events/geoapify-place-fields.tsx','input',{name:'longitude'})],
   [draft.starts,exactSourceControlId('components/crew/date-input.tsx','input',{type:'datetime-local'})],
   [draft.ends,exactSourceControlId('components/crew/date-input.tsx','input',{type:'datetime-local'})],
  ]
@@ -265,8 +268,8 @@ async function proveWritableDraftFromForm(page,report){
  assert.equal(await form.count(),1,'WRITABLE_DRAFT_CREATE_FORM_UNIQUE')
  const label='Private writable browser QA '+randomUUID()
  assert.match(label,/^Private writable browser QA [a-f0-9-]{36}$/)
- const values=[label,'Disposable browser fixture','2034-01-03T19:00','2034-01-03T21:00']
- const stages=['event-name','venue','starts-at','ends-at']
+ const values=[label,'Disposable browser fixture','Fixture Street 42','0','4.125','2034-01-03T19:00','2034-01-03T21:00']
+ const stages=['event-name','venue','address','latitude','longitude','starts-at','ends-at']
  for(let i=0;i<controls.length;i++){
   const [selector,controlId]=controls[i]
   try{
@@ -277,7 +280,7 @@ async function proveWritableDraftFromForm(page,report){
  const expectedDates=await form.evaluate((node,[start,end])=>{
   const data=new FormData(node)
   return [start,end].map((date,index)=>({expected:new Date(date).toISOString(),submitted:data.get(index===0?'start_at':'end_at')}))
- },values.slice(2))
+ },values.slice(-2))
  assert.ok(expectedDates.every(({expected,submitted})=>expected===submitted&&/^2034-01-03T\d{2}:00:00\.000Z$/.test(expected)),'WRITABLE_DRAFT_DATE_SERIALIZATION')
  // The runner already verified a loopback-only database, and the marker is a
  // fresh UUID. Clean only this individual fixture, never a set of past drafts.
@@ -285,7 +288,7 @@ async function proveWritableDraftFromForm(page,report){
  const scope="name='"+label+"' AND status='draft' AND created_by=(SELECT id FROM auth.users WHERE email='bot-04-staff-de@bots.uptilldawn.test')"
  const count=()=>sql('SELECT count(*) FROM public.events WHERE '+scope)
  assert.equal(count(),'0','DRAFT_FIXTURE_MUST_BE_NEW')
- const savedFields=" AND venue='Disposable browser fixture' AND start_at='"+expectedDates[0].expected+"'::timestamptz AND end_at='"+expectedDates[1].expected+"'::timestamptz"
+ const savedFields=" AND venue='Disposable browser fixture' AND address='Fixture Street 42' AND latitude=0 AND longitude=4.125 AND start_at='"+expectedDates[0].expected+"'::timestamptz AND end_at='"+expectedDates[1].expected+"'::timestamptz"
  const fixture={owned:true,verifyPersisted:async()=>count()==='1'&&sql('SELECT count(*) FROM public.events WHERE '+scope+savedFields)==='1',
   cleanupAndVerify:async()=>{sql('DELETE FROM public.events WHERE '+scope);return count()==='0'}}
  const selector=draft.save

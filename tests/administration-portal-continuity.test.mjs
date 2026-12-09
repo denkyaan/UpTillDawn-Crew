@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {readFileSync as file} from 'node:fs'
+import ts from 'typescript'
 import {portalWorkspaceLinks} from '../lib/portal-workspace-links.ts'
 
 test('slow-load navigation and sync details keep the exact Administration portal',()=>{
@@ -49,4 +50,20 @@ test('transient Administration entitlement failure renders retry, never page dat
  for(const locale of ['nl','fr','en','de'])assert.ok(fallback.includes(locale+':['))
  assert.match(fallback,/role="alert"/)
  assert.match(fallback,/href=""/)
+})
+
+test('Admin dashboard and Administration pages accept the required Next route props object',()=>{
+ for(const path of [
+  'app/(app)/admin/page.tsx',
+  'app/(app)/portals/administration/page.tsx',
+  'app/(app)/portals/administration/personnel/page.tsx',
+ ]){
+  const tree=ts.createSourceFile(path,file(path,'utf8'),ts.ScriptTarget.Latest,true,ts.ScriptKind.TSX)
+  const route=tree.statements.find(node=>ts.isFunctionDeclaration(node)&&node.modifiers?.some(modifier=>modifier.kind===ts.SyntaxKind.DefaultKeyword))
+  assert.ok(route,path)
+  const props=route.parameters[0]
+  assert.ok(props&&ts.isObjectBindingPattern(props.name),path)
+  assert.equal(props.questionToken,undefined,path)
+  assert.equal(props.initializer,undefined,path)
+ }
 })

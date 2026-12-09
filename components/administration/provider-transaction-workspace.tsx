@@ -22,16 +22,32 @@ const eventPayCopy={
 } as const
 const uuid=/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i
 const external=/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,159}$/
-async function readWorkspace(signal?:AbortSignal):Promise<{mappings:Mapping[];overview:Overview}>{
- const [mapped,reported]=await Promise.all([
-  fetch("/api/administration/provider-mappings",{cache:"no-store",signal}),
-  fetch("/api/administration/provider-transactions",{cache:"no-store",signal})
- ])
- if(!mapped.ok||!reported.ok)throw Error("Provider report unavailable")
- const mappingsValue:unknown=await mapped.json()
- const reportValue:unknown=await reported.json()
+const reportCopy={
+ nl:['Overzicht opnieuw laden','Het transactieoverzicht is niet bevestigd. CSV-import blijft beschikbaar als de koppeling is bevestigd.','De laatste geregistreerde transacties zijn niet bevestigd.'],
+ en:['Reload report','The transaction report could not be confirmed. CSV import remains available if the mapping is confirmed.','The latest recorded transactions could not be confirmed.'],
+ fr:['Recharger le rapport','Le rapport de transactions n’est pas confirmé. L’import CSV reste disponible si l’association est confirmée.','Les dernières transactions enregistrées ne sont pas confirmées.'],
+ de:['Bericht neu laden','Der Transaktionsbericht konnte nicht bestätigt werden. Der CSV-Import bleibt bei bestätigter Zuordnung verfügbar.','Die zuletzt erfassten Transaktionen konnten nicht bestätigt werden.'],
+} as const
+async function readMappings(signal:AbortSignal):Promise<Mapping[]>{
+ const response=await fetch("/api/administration/provider-mappings",{cache:"no-store",signal})
+ if(!response.ok)throw Error("Provider mappings unavailable")
+ const mappingsValue:unknown=await response.json()
  if(!mappingsValue||typeof mappingsValue!=="object"||!Array.isArray((mappingsValue as {mappings?:unknown}).mappings))
   throw Error("Invalid mappings")
+ return (mappingsValue as {mappings:unknown[]}).mappings.filter((item):item is Mapping=>{
+  if(!item||typeof item!=="object")return false
+  const row=item as Record<string,unknown>
+  return typeof row.id==="string"&&uuid.test(row.id)
+   &&(row.provider==="eventix"||row.provider==="sumup"||row.provider==="eventpay")
+   &&typeof row.event_id==="string"&&uuid.test(row.event_id)
+   &&typeof row.external_event_id==="string"&&external.test(row.external_event_id)
+   &&row.enabled===true
+ })
+}
+async function readOverview(signal:AbortSignal):Promise<Overview>{
+ const response=await fetch("/api/administration/provider-transactions",{cache:"no-store",signal})
+ if(!response.ok)throw Error("Provider report unavailable")
+ const reportValue:unknown=await response.json()
  if(!reportValue||typeof reportValue!=="object")throw Error("Invalid report")
  const overview=reportValue as Overview
  if(!overview.report||!Array.isArray(overview.report.events)
@@ -44,43 +60,39 @@ async function readWorkspace(signal?:AbortSignal):Promise<{mappings:Mapping[];ov
  ))throw Error("Invalid EventPay recording coverage")
  if(new Set(overview.eventPayRecordedCoverage.map(row=>row.eventId)).size!==overview.eventPayRecordedCoverage.length)
   throw Error("Duplicate EventPay event coverage")
- const mappings=(mappingsValue as {mappings:unknown[]}).mappings.filter((item):item is Mapping=>{
-  if(!item||typeof item!=="object")return false
-  const row=item as Record<string,unknown>
-  return typeof row.id==="string"&&uuid.test(row.id)
-   &&(row.provider==="eventix"||row.provider==="sumup"||row.provider==="eventpay")
-   &&typeof row.event_id==="string"&&uuid.test(row.event_id)
-   &&typeof row.external_event_id==="string"&&external.test(row.external_event_id)
-   &&row.enabled===true
- })
- return {mappings,overview}
+ return overview
 }
 
 export default function ProviderTransactionWorkspace({locale,events}:{locale:SupportedUiLocale;events:{id:string;name:string}[]}){
  const t=copy[locale],eventPay=eventPayCopy[locale],revision=useRef(0)
+ const [retryReport,reportFailed,recordingUnknown]=reportCopy[locale]
  const [mappings,setMappings]=useState<Mapping[]>([]),[mappingId,setMappingId]=useState("")
- const [overview,setOverview]=useState<Overview|null>(null)
+ const [report,setReport]=useState<{status:"loading"|"failed"}|{status:"ready";overview:Overview}>({status:"loading"})
+ const [reportVersion,setReportVersion]=useState(0),[mappingVersion,setMappingVersion]=useState(0)
  const [loading,setLoading]=useState(true),[failure,setFailure]=useState(false),[busy,setBusy]=useState(false)
  const [file,setFile]=useState<File|null>(null),[csv,setCsv]=useState<string|null>(null),[feedback,setFeedback]=useState("")
- async function reload(){
-  setLoading(true)
-  try{
-   const state=await readWorkspace()
-   setMappings(state.mappings);setOverview(state.overview)
-   setMappingId(previous=>state.mappings.some(m=>m.id===previous)?previous:state.mappings[0]?.id??"")
-   setFailure(false)
-  }catch{setFailure(true)}finally{setLoading(false)}
+ function reloadReport(){
+  setReport({status:"loading"})
+  setReportVersion(version=>version+1)
  }
  useEffect(()=>{
   const controller=new AbortController()
-  void readWorkspace(controller.signal).then(state=>{
+  void readMappings(controller.signal).then(result=>{
    if(controller.signal.aborted)return
-   setMappings(state.mappings);setOverview(state.overview)
-   setMappingId(state.mappings[0]?.id??"")
+   setMappings(result)
+   setMappingId(previous=>result.some(m=>m.id===previous)?previous:result[0]?.id??"")
    setFailure(false);setLoading(false)
   }).catch(()=>{if(!controller.signal.aborted){setFailure(true);setLoading(false)}})
   return ()=>controller.abort()
- },[])
+ },[mappingVersion])
+ useEffect(()=>{
+  const controller=new AbortController()
+  void readOverview(controller.signal).then(overview=>{
+   if(!controller.signal.aborted)setReport({status:"ready",overview})
+  }).catch(()=>{if(!controller.signal.aborted)setReport({status:"failed"})})
+  return ()=>controller.abort()
+ },[reportVersion])
+ const overview=report.status==="ready"?report.overview:null
  const selected=mappings.find(m=>m.id===mappingId)??null
  const preview=selected&&csv!==null?validateProviderTransactionCsv(csv,selected.event_id,selected.external_event_id,500,selected.provider):null
  const money=(cents:number)=>new Intl.NumberFormat(locale,{style:"currency",currency:"EUR"}).format(cents/100)
@@ -110,7 +122,7 @@ export default function ProviderTransactionWorkspace({locale,events}:{locale:Sup
    if(!response.ok){setFeedback(response.status===409||response.status===403?t.conflict:t.error);return}
    if(!body.result||!Number.isSafeInteger(body.result.inserted)||!Number.isSafeInteger(body.result.skipped)){setFeedback(t.error);return}
    setFeedback(t.saved+": "+body.result.inserted+" · "+t.skipped+": "+body.result.skipped)
-   await reload()
+   reloadReport()
   }catch{setFeedback(t.error)}finally{setBusy(false)}
  }
  const example=selected
@@ -133,7 +145,7 @@ export default function ProviderTransactionWorkspace({locale,events}:{locale:Sup
  return <section className="space-y-4 rounded-2xl border bg-card p-5" aria-label={t.title}>
   <header className="space-y-2"><h2 className="text-lg font-semibold">{t.title}</h2>
    <p className="text-sm text-muted-foreground">{t.intro}</p></header>
-  <button type="button" disabled={loading||busy} onClick={()=>{resetFile();void reload()}} className="rounded-lg border px-3 py-2 text-sm disabled:opacity-50">{t.refresh}</button>
+  <button type="button" disabled={loading||busy} onClick={()=>{resetFile();setLoading(true);setFailure(false);setMappingVersion(version=>version+1);reloadReport()}} className="rounded-lg border px-3 py-2 text-sm disabled:opacity-50">{t.refresh}</button>
   {loading&&<p role="status">{t.loading}</p>}
   {failure&&<p role="alert" className="text-sm text-destructive">{t.failed}</p>}
   {!loading&&!failure&&selected&&<div className="space-y-3 rounded-xl border p-3">
@@ -147,7 +159,7 @@ export default function ProviderTransactionWorkspace({locale,events}:{locale:Sup
     {recorded?<dl className="space-y-1">
      <div><dt className="inline">{eventPay.latest}: </dt><dd className="inline"><time dateTime={recorded.lastTransactionAt}>{dateTime(recorded.lastTransactionAt)}</time></dd></div>
      <div><dt className="inline">{eventPay.recorded}: </dt><dd className="inline">{recorded.lastRecordedAt?<time dateTime={recorded.lastRecordedAt}>{dateTime(recorded.lastRecordedAt)}</time>:eventPay.unknown}</dd></div>
-    </dl>:<p>{eventPay.none}</p>}
+    </dl>:<p>{overview?eventPay.none:recordingUnknown}</p>}
    </aside>}
    <label className="grid gap-1 text-sm">{t.file}
     <input key={mappingId} type="file" accept=".csv,text/csv" disabled={busy} onChange={chooseFile} className="max-w-full rounded-lg border p-2"/>
@@ -157,10 +169,15 @@ export default function ProviderTransactionWorkspace({locale,events}:{locale:Sup
     ?<p>{t.invalid} ({preview.errors.slice(0,20).map(e=>e.line).join(", ")})</p>
     :<p>{t.valid}: {t.rows} {preview.rows.length} · {t.paid}: {money(preview.paidCents)} · {t.refund}: {money(preview.refundedCents)} · {t.pending}: {preview.pendingCount}</p>}</div>}
    <button type="button" disabled={busy||!file||!preview||preview.errors.length>0||!preview.rows.length} onClick={()=>void save()} className="rounded-lg bg-violet-600 px-4 py-2 font-semibold text-white disabled:opacity-50">{busy?t.busy:t.import}</button>
-   {feedback&&<p role="status" className="text-sm">{feedback}</p>}
+   {feedback&&<p role="status" className="text-sm" data-provider-import-feedback>{feedback}</p>}
   </div>}
   {!loading&&!mappings.length&&!failure&&<p className="text-sm">{t.emptyMapping}</p>}
-  {overview&&!failure&&<div className="space-y-3">
+  <div className="space-y-2" aria-busy={report.status==="loading"} data-provider-report-state={report.status}>
+   <button type="button" disabled={report.status==="loading"||busy} onClick={reloadReport} className="rounded-lg border px-3 py-2 text-sm disabled:opacity-50">{retryReport}</button>
+   {report.status==="loading"&&<p role="status">{t.loading}</p>}
+   {report.status==="failed"&&<p role="alert" className="text-sm text-destructive">{reportFailed}</p>}
+  </div>
+  {overview&&<div className="space-y-3">
    <h3 className="font-semibold">{t.report}</h3>
    <p className="text-sm text-muted-foreground">{t.limited}</p>
    <p className="text-xs text-muted-foreground">{t.normalizedFormat}</p>

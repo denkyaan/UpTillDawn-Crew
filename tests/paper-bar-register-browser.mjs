@@ -10,6 +10,7 @@ import {createRoot} from 'react-dom/client'
 import {PaperBarRegister,MerchTileRegister} from './components/crew/paper-bar-register'
 import {RegisterCatalogEditor} from './components/administration/register-catalog-editor'
 import {RegisterPractice} from './components/god-mode/register-practice'
+import {prepareRegisterCheckout} from './lib/venue/register-checkout-intent'
 import {useState} from 'react'
 const catalog=[
  {id:'cup',name:'Cup',menu:'softs',vouchers:1,available:4,imageSrc:${JSON.stringify(photo)}},
@@ -30,13 +31,29 @@ function Catalog(){
   return true
  }} archiveTile={async id=>{setTiles(tiles.filter(tile=>tile.id!==id));return true}}/>
 }
+function HalfPieces(){
+ const [allowHalf,setAllowHalf]=useState(true)
+ return <><button type="button" onClick={()=>setAllowHalf(false)}>Fixture: whole vouchers only</button>
+ <PaperBarRegister locale={query.get('locale')||'nl'}
+ voucherPolicy={{vouchersPerStrip:5,allowHalf}} receivedShift={5}
+ products={[{id:'sample',name:'Sample',menu:'softs',vouchers:2,available:4}]}
+ recordOrder={async order=>{
+  window.orders.push(order)
+  const id='00000000-0000-4000-8000-000000000001'
+  window.barIntent=prepareRegisterCheckout({station:'bar',eventId:id,workplaceId:id,workSessionId:id},id,
+   {station:'bar',receivedHalfUnits:order.collected*2,receivedHalfPieces:order.receivedHalfPieces,
+    tiles:order.lines.map(line=>({tileId:id,quantity:line.quantity,unitVouchers:line.price}))})
+  return true
+ }}/></>
+}
 const root=createRoot(document.querySelector('#root'))
-if(query.get('screen')==='practice')root.render(<RegisterPractice locale="nl" backLabel="God Mode"/>)
+if(query.get('screen')==='practice')root.render(<RegisterPractice locale={query.get('locale')||'nl'} backLabel="God Mode"/>)
 else if(query.get('screen')==='half')root.render(<PaperBarRegister locale="nl" voucherPolicy={{vouchersPerStrip:5,allowHalf:true}}
  receivedShift={5} products={[{id:'sample',name:'Voorbeeld',menu:'softs',vouchers:7.5,available:4}]}
  recordOrder={async order=>{window.orders.push(order);return true}}/>)
+else if(query.get('screen')==='pieces')root.render(<HalfPieces/>)
 else if(query.get('screen')==='admin')root.render(<Catalog/>)
-else if(query.get('screen')==='merch')root.render(<MerchTileRegister locale="nl" products={[
+else if(query.get('screen')==='merch')root.render(<MerchTileRegister locale={query.get('locale')||'nl'} products={[
  {id:'shirt',name:'Shirt',menu:'t-shirts',priceCents:1238,available:4},
  {id:'hoodie',name:'Hoodie',menu:'hoodies',priceCents:2495,available:2},
  {id:'cap',name:'Cap',menu:'accessories',priceCents:1000,available:2},
@@ -64,6 +81,61 @@ let browser
 try {
  browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||undefined,args:['--no-sandbox']})
  const desktop=await browser.newPage({viewport:{width:1280,height:850}})
+ const localeHalf={
+  nl:['1 halve bon ontvangen','1 bonnetje ontvangen','Ontvangen wissen','Afrekenen','Volgende'],
+  en:['Receive 1 half voucher','Receive 1 voucher','Clear received','Checkout','Next'],
+  fr:['Recevoir 1 demi-ticket','Recevoir 1 ticket','Effacer le montant reçu','Encaisser','Suivant'],
+  de:['1 halben Bon annehmen','1 Bon annehmen','Erhaltenen Betrag zurücksetzen','Abrechnen','Weiter'],
+ }
+ for(const [locale,[half,whole,erase,finish,next]] of Object.entries(localeHalf))for(const mobileMode of [false,true]){
+  const context=await browser.newContext({viewport:{width:mobileMode?390:1280,height:844},isMobile:mobileMode,hasTouch:mobileMode})
+  try{
+   const page=await context.newPage()
+   const button=name=>page.getByRole('button',{name,exact:true})
+   const activate=target=>mobileMode?target.tap():target.click()
+   await page.goto(url+'?screen=pieces&locale='+locale)
+   const sample=page.getByRole('button',{name:/^Sample,/})
+   await activate(sample)
+   // One invalid count is cleared, then pay the two-bon total using two
+   // physical half pieces plus one whole bon.
+   await activate(button(half))
+   await activate(button(erase))
+   await activate(button(half))
+   assert.equal(await button(finish).isDisabled(),true)
+   await activate(button(half))
+   await activate(button(whole))
+   assert.equal(await page.locator('[data-bar-half-pieces]').textContent(),'2')
+   await activate(button(finish))
+   await button(next).waitFor()
+   const [order]=await page.evaluate(()=>window.orders)
+   assert.equal(order.collected,2)
+   assert.equal(order.receivedHalfPieces,2,'two physical halves must not silently become one whole voucher')
+   assert.deepEqual(await page.evaluate(()=>[window.barIntent?.receivedHalfUnits,window.barIntent?.receivedHalfPieces,window.barIntent?.tiles[0].unitVouchers]),[4,2,2])
+   assert.equal(await page.locator('[data-bar-receipt-half-pieces]').textContent(),'2')
+   await activate(button(next))
+   await activate(sample)
+   await activate(button(whole))
+   await activate(button(whole))
+   await activate(button(finish))
+   await button(next).waitFor()
+   assert.deepEqual((await page.evaluate(()=>window.orders)).map(x=>[x.collected,x.receivedHalfPieces]),[[2,2],[2,0]])
+   await activate(button(next))
+   await activate(sample)
+   await activate(button(half))
+   await activate(button(half))
+   await activate(button(whole))
+   assert.equal(await button(finish).isEnabled(),true)
+   await activate(button('Fixture: whole vouchers only'))
+   assert.equal(await button(finish).isDisabled(),true,'a refreshed policy cannot accept previously counted halves')
+   await activate(button(erase))
+   await activate(button(whole))
+   await activate(button(whole))
+   await activate(button(finish))
+   await button(next).waitFor()
+   assert.deepEqual((await page.evaluate(()=>window.orders)).map(x=>[x.collected,x.receivedHalfPieces]),[[2,2],[2,0],[2,0]])
+   console.log('PASS isolated bar tender composition and reset',locale,mobileMode?'mobile':'desktop')
+  }finally{await context.close()}
+ }
  await desktop.goto(url)
  const cup=desktop.getByRole('button',{name:/^Cup/})
  const cola=desktop.getByRole('button',{name:/^Cola/})
@@ -101,7 +173,7 @@ try {
  assert.equal(await desktop.getByRole('button',{name:'Softs'}).getAttribute('aria-pressed'),'true')
  assert.equal(await checkout.isDisabled(),true)
  assert.equal(await desktop.locator('[data-bar-collected]').textContent(),'0 bonnetjes')
- assert.deepEqual(await desktop.evaluate(()=>window.orders),Array(2).fill({collected:7,lines:[{productId:'cola',quantity:1},{productId:'gin',quantity:1},{productId:'fries',quantity:1}]}))
+ assert.deepEqual(await desktop.evaluate(()=>window.orders),Array(2).fill({collected:7,receivedHalfPieces:0,lines:[{productId:'cola',quantity:1,price:2},{productId:'gin',quantity:1,price:3},{productId:'fries',quantity:1,price:2}]}))
  const mobile=await browser.newPage({viewport:{width:390,height:844},isMobile:true,hasTouch:true,deviceScaleFactor:1})
  await mobile.goto(url)
  const mobileCup=mobile.getByRole('button',{name:/^Cup/})
@@ -147,6 +219,45 @@ try {
  assert.equal(merchOrder.lines.length,3)
  assert.equal('collected' in merchOrder,false)
 
+ const merchCashLabels={
+  nl:['Afrekenen','Afgerekend','Volgende','Totaal vóór afronding','Contant na afronding','nl-BE'],
+  fr:['Encaisser','Commande encaissée','Suivant','Total avant arrondi','Espèces après arrondi','fr-BE'],
+  en:['Checkout','Order recorded','Next','Total before rounding','Cash after rounding','en-IE'],
+  de:['Abrechnen','Abgerechnet','Weiter','Gesamt vor Rundung','Barbetrag nach Rundung','de-BE'],
+ }
+ for(const [locale,[finish,recorded,next,original,rounded,currency]] of Object.entries(merchCashLabels))for(const mobileMode of [false,true]){
+  const page=mobileMode?mobile:desktop
+  const activate=target=>mobileMode?target.tap():target.click()
+  const euro=cents=>new Intl.NumberFormat(currency,{style:'currency',currency:'EUR'}).format(cents/100)
+  await page.goto(url+'?screen=merch&locale='+locale)
+  await activate(page.getByRole('button',{name:/^Shirt,/}))
+  await activate(page.getByRole('button',{name:'Cash',exact:true}))
+  const cash=page.locator('[data-merch-matching-cash]')
+  assert.equal(await cash.count(),1,'cash originally showed only the adjusted amount')
+  assert.deepEqual(await cash.locator('dt').allTextContents(),[original,rounded])
+  assert.equal(await cash.locator('[data-merch-unrounded]').textContent(),euro(1238))
+  assert.equal(await cash.locator('[data-merch-rounded]').textContent(),euro(1240))
+  await activate(page.getByRole('button',{name:'PayPal-QR',exact:true}))
+  assert.equal(await cash.count(),0)
+  assert.equal(await page.locator('output').textContent(),euro(1238),'do not round PayPal QR')
+  await activate(page.getByRole('button',{name:'Cash',exact:true}))
+  await activate(page.getByRole('button',{name:finish,exact:true}))
+  await page.getByRole('heading',{name:recorded,exact:true}).waitFor()
+  const slip=page.locator('[data-merch-receipt-cash]')
+  assert.deepEqual(await slip.locator('dt').allTextContents(),[original,rounded])
+  assert.equal(await slip.locator('[data-merch-unrounded]').textContent(),euro(1238))
+  assert.equal(await slip.locator('[data-merch-rounded]').textContent(),euro(1240))
+  assert.equal(await page.evaluate(()=>window.orders[0].totalCents),1240)
+  await activate(page.getByRole('button',{name:next,exact:true}))
+  await activate(page.getByRole('button',{name:/^Shirt,/}))
+  await activate(page.getByRole('button',{name:/^Shirt,/}))
+  await activate(page.getByRole('button',{name:'Cash',exact:true}))
+  assert.equal(await cash.locator('[data-merch-unrounded]').textContent(),euro(2476))
+  assert.equal(await cash.locator('[data-merch-rounded]').textContent(),euro(2475))
+  assert.equal(await page.locator('[data-merch-receipt-cash]').count(),0)
+  console.log('PASS isolated Merch cash before and after rounding, PayPal unchanged',locale,mobileMode?'mobile':'desktop')
+ }
+
  await desktop.goto(url+'?screen=admin')
  await desktop.getByRole('button',{name:'Tegel toevoegen'}).last().click()
  await desktop.getByLabel('Naam').fill('Shirt')
@@ -166,10 +277,17 @@ try {
   [null,'Shirt',1238,'shirt.png'],['tile-one','Zwart shirt',1238,null],
  ])
  await mobile.goto(url+'?screen=practice')
- assert.equal(await mobile.getByRole('button',{name:'Drank',exact:true}).count(),0)
+ for(const station of ['Tokens','Drank','Merch'])assert.equal(await mobile.getByRole('button',{name:station,exact:true}).count(),0)
  assert.equal(await mobile.getByText('Dit is een oefenevenement.',{exact:false}).isVisible(),true)
  await mobile.getByRole('button',{name:'Oefenshift starten'}).tap()
- await mobile.getByRole('button',{name:'Geef 10 oefenbonnetjes uit'}).tap()
+ for(const station of ['Tokens','Drank','Merch'])assert.equal(await mobile.getByRole('button',{name:station,exact:true}).count(),1)
+ await mobile.getByRole('button',{name:/20,00.*Aantal/}).tap()
+ const tokenConfirm=mobile.getByRole('button',{name:'Oefenafrekening'})
+ await tokenConfirm.tap()
+ assert.equal(await mobile.locator('[data-token-practice-receipt]').isVisible(),true)
+ assert.equal(await tokenConfirm.isDisabled(),true,'confirmed handout clears the basket without double-counting')
+ assert.equal(await mobile.getByText('Bonnetjes uitgegeven: 10 · Bonnetjes ingenomen: 0',{exact:true}).isVisible(),true)
+ await mobile.getByRole('button',{name:'Drank',exact:true}).tap()
  const cupCount=mobile.locator('[data-practice-cups]')
  const markCup=mobile.getByRole('button',{name:'Beker toevoegen'})
  const unmarkCup=mobile.getByRole('button',{name:'Beker wegnemen'})
@@ -178,11 +296,12 @@ try {
  assert.equal(await markCup.isDisabled(),true)
  for(let i=0;i<3;i++)await practiceCola.tap()
  assert.equal(await cupCount.textContent(),'0','drinks never add cups')
- for(let i=0;i<4;i++)await markCup.tap()
+ for(let i=0;i<3;i++)await markCup.tap()
+ assert.equal(await markCup.isDisabled(),true,'the cup control explains and disables its cap')
  assert.equal(await cupCount.textContent(),'3','one per eligible drink')
  await mobile.getByRole('button',{name:'Food',exact:true}).tap()
  await mobile.getByRole('button',{name:/^Food,/}).tap()
- await markCup.tap()
+ assert.equal(await markCup.isDisabled(),true)
  assert.equal(await cupCount.textContent(),'3','food does not add eligibility')
  await mobile.getByRole('button',{name:'Softs',exact:true}).tap()
  await practiceCola.press('-')
@@ -215,7 +334,7 @@ try {
  await mobile.getByRole('heading',{name:'Afgerekend'}).waitFor()
  assert.equal(await mobile.getByText('Bonnetjes uitgegeven: 10 · Bonnetjes ingenomen: 3',{exact:true}).isVisible(),true)
  await mobile.getByRole('button',{name:'Oefenshift stoppen'}).tap()
- assert.equal(await mobile.getByRole('button',{name:'Drank',exact:true}).count(),0)
+ for(const station of ['Tokens','Drank','Merch'])assert.equal(await mobile.getByRole('button',{name:station,exact:true}).count(),0)
  // Verify the exact Administration controls in the practice event on touch.
  await mobile.getByRole('button',{name:'Tegel toevoegen',exact:true}).first().tap()
  await mobile.getByLabel('Naam').fill('Fanta')
@@ -238,11 +357,25 @@ try {
  assert.match(firstBarTile,/^Fanta,/)
  assert.equal(await previewFanta.locator('img').evaluate(img=>img.naturalWidth>0),true)
  await mobile.getByRole('button',{name:'Oefenshift starten'}).tap()
+ await mobile.getByRole('button',{name:'Drank',exact:true}).tap()
+ assert.equal(await mobile.locator('[data-bar-shift-collected]').textContent(),'0 bonnetjes','the next shift starts at zero')
+ assert.equal(await mobile.getByText('Bonnetjes uitgegeven: 10 · Bonnetjes ingenomen: 3',{exact:true}).isVisible(),true,'event totals are retained')
  const saved=mobile.getByRole('button',{name:/^Fanta,/})
  await saved.waitFor()
  assert.equal(await saved.evaluate(btn=>getComputedStyle(btn).borderTopColor),'rgb(170, 85, 255)')
  assert.match(await mobile.getByRole('button',{name:/^(Cola|Fanta|Plat water),/}).first().getAttribute('aria-label'),/^Fanta,/)
 
+
+ await mobile.getByRole('button',{name:'Softs',exact:true}).tap()
+ const practiceStripCola=mobile.getByRole('button',{name:/^Cola,/})
+ await practiceStripCola.tap();await practiceStripCola.tap()
+ await mobile.getByRole('button',{name:/^Plat water,/}).tap()
+ assert.equal(await mobile.locator('[data-bar-due]').textContent(),'1 strip')
+ await mobile.getByRole('button',{name:'1 strip ontvangen',exact:true}).tap()
+ await mobile.getByRole('button',{name:'Afrekenen',exact:true}).tap()
+ await mobile.getByRole('heading',{name:'Afgerekend'}).waitFor()
+ assert.equal(await mobile.locator('[data-bar-shift-collected]').textContent(),'1 strip')
+ assert.equal(await mobile.getByText('Bonnetjes uitgegeven: 10 · Bonnetjes ingenomen: 8',{exact:true}).isVisible(),true)
 
  await mobile.goto(url+'?screen=half')
  await mobile.getByRole('button',{name:/^Voorbeeld,/}).tap()
@@ -261,7 +394,69 @@ try {
  assert.equal(await pay.isEnabled(),true)
  await pay.tap()
  assert.equal(await mobile.locator('[data-bar-receipt-collected]').textContent(),'1 strip + 2 bonnetjes + 1 halve bon')
- assert.deepEqual(await mobile.evaluate(()=>window.orders),[{collected:7.5,lines:[{productId:'sample',quantity:1}]}])
+ assert.deepEqual(await mobile.evaluate(()=>window.orders),[{collected:7.5,receivedHalfPieces:1,lines:[{productId:'sample',quantity:1,price:7.5}]}])
+ const tokenLabels={
+  nl:['Oefenshift starten','Oefenafrekening','Aantal','Voeg nog minstens','geheel aantal bonnetjes','1 strip'],
+  en:['Start practice shift','Practice checkout','Quantity','Add at least','whole number of vouchers','1 strip'],
+  fr:['Démarrer le service d’essai','Caisse de test','Quantité','Ajoutez au moins','nombre entier de tickets','1 bande'],
+  de:['Testschicht starten','Testkasse','Menge','Füge noch mindestens','ganze Anzahl Bons','1 Streifen'],
+ }
+ for(const [locale,[start,confirm,quantity,needed,whole,strip]] of Object.entries(tokenLabels)){
+  for(const [page,touch] of [[desktop,false],[mobile,true]]){
+   const click=button=>touch?button.tap():button.click()
+   await page.goto(url+'?screen=practice&locale='+locale)
+   await click(page.getByRole('button',{name:start,exact:true}))
+   const button=page.getByRole('button',{name:confirm,exact:true})
+   const tile=amount=>page.getByRole('button',{name:new RegExp(`(?:^|[^0-9])${amount}[,.]00.*${quantity}`)})
+   const minimum=page.locator('[data-token-minimum-needed]')
+   const wholeOnly=page.locator('[data-token-whole-only]')
+   assert.equal(await minimum.count(),0,'no warning on an empty order')
+   assert.equal(await tile(1).count(),0,'no €1 tile')
+   await click(tile(5))
+   await minimum.waitFor()
+   const remaining=await minimum.textContent()
+   assert.ok(remaining.includes(needed)&&/5[,.]00/.test(remaining),`localized amount due: ${locale} ${remaining}`)
+   assert.equal(await button.isDisabled(),true,'€5 is below the minimum')
+   await click(tile(10))
+   assert.equal(await minimum.count(),0)
+   assert.ok((await wholeOnly.textContent()).includes(whole),`€15 cannot buy whole €2 vouchers: ${locale}`)
+   assert.equal(await button.isDisabled(),true,'no fractional issuance')
+   await tile(5).press('-')
+   assert.equal(await wholeOnly.count(),0)
+   assert.equal(await button.isEnabled(),true)
+   assert.equal(await page.locator('[data-token-vouchers]').textContent(),strip)
+   await click(button)
+   assert.ok((await page.locator('[data-token-practice-receipt]').textContent()).startsWith(strip))
+   assert.equal(await button.isDisabled(),true)
+  }
+ }
+ console.log('Tokens: minimum and whole-voucher recovery, four languages × mobile and desktop.')
+ const practiceLabels={
+  nl:['Oefenshift starten','Drank','1 strip ontvangen','1 bonnetje ontvangen','Afrekenen','Beker toevoegen','Afbreken','Er zijn niet genoeg oefenbonnen in omloop.'],
+  en:['Start practice shift','Drinks','Receive 1 strip','Receive 1 voucher','Checkout','Add cup','Cancel','Not enough practice vouchers are in circulation.'],
+  fr:['Démarrer le service d’essai','Boissons','Recevoir 1 bande','Recevoir 1 ticket','Encaisser','Ajouter un gobelet','Annuler','Il n’y a pas assez de tickets d’essai en circulation.'],
+  de:['Testschicht starten','Getränke','1 Streifen annehmen','1 Bon annehmen','Abrechnen','Becher hinzufügen','Abbrechen','Es sind nicht genug Testbons im Umlauf.'],
+ }
+ for(const [locale,[start,drinks,strip,receiveOne,checkout,addCup,cancel,notice]] of Object.entries(practiceLabels)){
+  for(const [page,touch] of [[desktop,false],[mobile,true]]){
+   const click=button=>touch?button.tap():button.click()
+   const button=name=>page.getByRole('button',{name,exact:true})
+   await page.goto(url+'?screen=practice&locale='+locale)
+   await click(button(start));await click(button(drinks))
+   const cola=page.getByRole('button',{name:/^Cola,/})
+   await click(cola)
+   await click(button(addCup))
+   assert.equal(await button(addCup).isDisabled(),true)
+   assert.equal(await button(strip).isVisible(),true,'Drank uses the same default strip as Tokens')
+   const held=page.getByText(notice,{exact:false})
+   assert.equal(await held.isVisible(),true)
+   await click(button(receiveOne));await click(button(receiveOne))
+   assert.equal(await button(checkout).isDisabled(),true,'matching hand-count is not proof of issued vouchers')
+   assert.equal(await page.getByRole('alert').count(),0)
+   await click(button(cancel))
+   assert.equal(await held.count(),0)
+  }
+ }
  console.log('Desktop: tiles, image, stock, click/hold/keyboard, mixed checkout, retry, duplicate lock; mobile: 3 columns, tap/hold/touch cancel, abort; 4 locales, merch tenders and catalogue editor and in-memory practice event passed.')
 } finally {
  await browser?.close()

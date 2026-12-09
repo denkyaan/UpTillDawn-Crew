@@ -5,15 +5,16 @@ import {readFileSync} from "node:fs"
 const file=p=>readFileSync(p,"utf8")
 const metadata=JSON.parse(file("modern/scripts/rpc-reference.json"))
 test("all candidate RPCs are review-allowlisted without live credentials",()=>{
- assert.equal(metadata.requiredPublicRpcNames.length,185)
- assert.equal(new Set(metadata.requiredPublicRpcNames).size,185)
+ assert.equal(metadata.requiredPublicRpcNames.length,193)
+ assert.equal(new Set(metadata.requiredPublicRpcNames).size,193)
+ assert.ok(metadata.requiredPublicRpcNames.includes('upt_god_sql_diagnostics'))
  assert.ok(metadata.requiredPublicRpcNames.includes('upt_update_inventory_asset_form'))
  for(const rpc of ['upt_admin_pending_profiles','upt_admin_profiles'])
   assert.ok(metadata.requiredPublicRpcNames.includes(rpc),'Existing Admin-only personnel read must be explicitly reviewed: '+rpc)
- for(const rpc of ['upt_admin_personnel_details_v2','upt_audit_export'])
+ for(const rpc of ['upt_admin_personnel_details_v2','upt_visible_operational_profiles','upt_audit_export','upt_own_register_admin_report','upt_own_register_admin_review_page'])
   assert.ok(metadata.requiredPublicRpcNames.includes(rpc),'Original XLSX export requires explicit personnel and audit SQL contract: '+rpc)
  assert.ok(metadata.requiredPublicRpcNames.includes('upt_current_work_context'), 'Original signed incident access RPC must be explicitly reviewed')
- for(const rpc of ["upt_god_data_mutate","upt_god_error_report_mark_working","upt_god_error_report_resolve","upt_god_repository_connect","upt_god_repository_disconnect"])
+ for(const rpc of ["upt_god_data_mutate","upt_god_error_report_mark_working","upt_god_error_report_resolve_verified","upt_god_repository_connect","upt_god_repository_disconnect"])
   assert.ok(metadata.requiredPublicRpcNames.includes(rpc),'Native God Mode mutation RPC requires explicit SQL review: '+rpc)
  assert.ok(metadata.requiredPublicRpcNames.includes('upt_god_repository_secret'), 'Source Studio must use private Maker-session-scoped repository secret')
  assert.ok(metadata.requiredPublicRpcNames.includes('upt_integration_audit_recent'), 'Administration integration audit must use the original audited metadata RPC')
@@ -40,7 +41,7 @@ test("all candidate RPCs are review-allowlisted without live credentials",()=>{
   'upt_duplicate_event','upt_archive_event','upt_create_operational_checklist',
   'upt_sync_workplace_catalog_to_event'])
   assert.ok(metadata.requiredPublicRpcNames.includes(name),'Catalog/event SQL procedure not audited: '+name)
- for(const name of ['upt_admin_create_promotion_task','upt_admin_assign_promotion_task',
+ for(const name of ['upt_admin_assign_event_promotion_task','upt_admin_classify_event_task_assignment','upt_admin_create_promotion_task','upt_admin_assign_promotion_task',
   'upt_admin_update_promotion_task','upt_remove_task_assignment','upt_admin_receive_inventory_batch',
   'upt_admin_set_portal_role','upt_admin_set_two_personnel_roles','upt_admin_set_personnel_block',
   'upt_admin_set_account','upt_require_first_profile','upt_archive_event_document',
@@ -52,7 +53,7 @@ test("all candidate RPCs are review-allowlisted without live credentials",()=>{
  for(const rpc of ['upt_push_public_key','upt_notification_badge_count'])
   assert.ok(metadata.requiredPublicRpcNames.includes(rpc),'Original push read RPC needs an explicit native migration review: '+rpc)
  const out=JSON.parse(execFileSync(process.execPath,["modern/scripts/rpc-contract.mjs"],{encoding:"utf8"}))
- assert.equal(out.sourceRpcCount,185)
+ assert.equal(out.sourceRpcCount,193)
  assert.deepEqual(out.unreviewedRpc,[])
  assert.deepEqual(out.noLongerReferenced,[])
  assert.equal(out.liveDatabaseVerifiedInCi,false)
@@ -61,7 +62,7 @@ test("all candidate RPCs are review-allowlisted without live credentials",()=>{
 test("Production-missing session contract is recorded and cannot be silently released",()=>{
  assert.deepEqual(metadata.lastObserved.production.missing,["upt_current_session_context"])
  assert.deepEqual(metadata.lastObserved.mainQa.missing,[])
- for(const rpc of ['upt_update_inventory_asset_form','upt_admin_pending_profiles','upt_admin_profiles','upt_admin_set_responsible_assignment']){
+ for(const rpc of ['upt_god_open_error_report','upt_god_error_report_resolve_verified','upt_administration_save_located_event_draft','upt_update_inventory_asset_form','upt_admin_pending_profiles','upt_admin_profiles','upt_admin_set_responsible_assignment','upt_visible_operational_profiles','upt_own_register_admin_report','upt_own_register_admin_review_page']){
   const pending=metadata.pendingLiveCatalogReverification.find(x=>x.rpc===rpc)
   assert.ok(pending,rpc)
   assert.equal(pending.mainQaVerified,false)

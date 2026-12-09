@@ -21,7 +21,7 @@ function Stat({href,label,value,detail}:{href?:string;label:string;value:number|
  return href?<Link href={href} className={cls} aria-label={label+": "+(value===null?"status niet beschikbaar":value)}>{content}</Link>:<div className={cls}>{content}</div>
 }
 
-export default async function Page({searchParams}:{searchParams?:Promise<DashboardSearch>}={}){
+export default async function Page({searchParams}:{searchParams?:Promise<DashboardSearch>}){
  const office=usesOfficeDashboard(searchParams?await searchParams:{})
  const href=(path:string)=>adminDashboardHref(office,path)
  const dashboardStartedAt=dashboardTimestamp()

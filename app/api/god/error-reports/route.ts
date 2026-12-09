@@ -1,8 +1,9 @@
-import {inspectMainPublications} from '@/lib/main-publication-evidence'
+import {validExactMakerReport} from '@/lib/god-mode-error-triage'
 import { z } from 'zod'
-import { authorizeStudio, github, StudioError, studioBody, studioFailure, studioResponse } from '@/lib/god-studio-server'
+import { authorizeStudio, StudioError, studioBody, studioFailure, studioManagedGitHubEnv, studioPublicRepositoryReader, studioResponse } from '@/lib/god-studio-server'
+import {godEvidenceReadCredential} from '@/lib/god-managed-github-read'
 import {currentGodEnvironment} from '@/lib/god-mode-environments'
-import {evaluateReleaseEvidence,type DeployEvidence,type ErrorReportEvidence} from '@/lib/god-mode-resolution-evidence'
+import {evaluateReleaseEvidence,IncidentReleaseReadError,readIncidentDeploymentEvidence,verifiedIncidentNote,type ErrorReportEvidence} from '@/lib/god-mode-resolution-evidence'
 
 const postSchema=z.discriminatedUnion('action',[
   z.object({action:z.literal('mark_working'),reportId:z.string().uuid()}).strict(),
@@ -12,11 +13,19 @@ const postSchema=z.discriminatedUnion('action',[
 export async function GET(request:Request){
   try{
     const context=await authorizeStudio(request)
-    const limitRaw=new URL(request.url).searchParams.get('limit')
+    const query=new URL(request.url).searchParams
+    if(query.has('id')){
+      const id=z.string().uuid().safeParse(query.get('id'))
+      if(!id.success||query.getAll('id').length!==1)return studioResponse({error:'Ongeldig foutrapport.'},400)
+      const {data,error}=await context.client.rpc('upt_god_open_error_report',{p_token:context.token,p_report:id.data})
+      if(error||!validExactMakerReport(data,id.data))return studioResponse({error:'Foutrapport is tijdelijk niet controleerbaar.'},503)
+      return studioResponse({report:data})
+    }
+    const limitRaw=query.get('limit')
     const limit=Math.min(100,Math.max(1,Number(limitRaw||50)||50))
     const {data,error}=await context.client.rpc('upt_god_error_reports',{p_token:context.token,p_limit:limit})
-    if(error)throw error
-    return studioResponse({reports:Array.isArray(data)?data:[]})
+    if(error||!Array.isArray(data))return studioResponse({error:'Foutrapporten zijn tijdelijk niet controleerbaar.'},503)
+    return studioResponse({reports:data})
   }catch(error){
     return studioFailure(error)
   }
@@ -36,34 +45,30 @@ export async function POST(request:Request){
     // linked to the actual incident and a meaningful Maker verification note.
     const environment=currentGodEnvironment(process.env.NEXT_PUBLIC_SUPABASE_URL)
     if(!environment)throw new StudioError('Onbekende Maker-omgeving.',503)
-    const {data:items,error:readError}=await context.client.rpc('upt_god_error_reports',{p_token:context.token,p_limit:100})
-    if(readError)throw new StudioError('Foutrapporten zijn tijdelijk niet controleerbaar.',503)
-    const report=(Array.isArray(items)?items:[]).find((value:unknown)=>{
-      return Boolean(value&&typeof value==='object'&&'id' in value&&(value as {id:unknown}).id===body.reportId)
-    }) as ErrorReportEvidence|undefined
-    if(!report)throw new StudioError('Foutrapport niet meer gevonden. Vernieuw de lijst.',409)
-    const workflow=environment==='main'?'deploy-main.yml':'deploy-cloudflare.yml'
-    const data=await github<{workflow_runs:DeployEvidence[]}>(`/actions/workflows/${workflow}/runs?per_page=50`)
-    let productionCurrentSha:string|null=null
-    if(environment==='production'){
-      const tag=await github<{object:{sha:string}}>('/git/ref/tags/production-current')
-      productionCurrentSha=tag.object.sha
-    }
-    const candidates=Array.isArray(data.workflow_runs)?data.workflow_runs:[]
-    const runs=environment==='main'?(await inspectMainPublications(candidates,path=>github(path))).successful:candidates
-    const evidence=evaluateReleaseEvidence({
-      environment,sha:body.sha,report,runs,productionCurrentSha,
-    })
+    const {data,error:readError}=await context.client.rpc('upt_god_open_error_report',{p_token:context.token,p_report:body.reportId})
+    if(readError||!validExactMakerReport(data,body.reportId))throw new StudioError('Foutrapporten zijn tijdelijk niet controleerbaar.',503)
+    if(data===null)throw new StudioError('Foutrapport niet meer gevonden. Vernieuw de lijst.',409)
+    const report=data as ErrorReportEvidence
+    const resolved=await godEvidenceReadCredential(async()=>{
+      const {data:secret,error:secretError}=await context.client.rpc('upt_god_repository_secret',{p_token:context.token})
+      if(secretError)throw new IncidentReleaseReadError()
+      return typeof secret==='string'&&secret?secret:undefined
+    },studioManagedGitHubEnv(),process.env.NEXT_PUBLIC_SUPABASE_URL)
+    const reader=studioPublicRepositoryReader(resolved.credential,!resolved.managed)
+    const release=await readIncidentDeploymentEvidence(environment,path=>reader.read(path))
+    const evidence=evaluateReleaseEvidence({environment,sha:body.sha,report,...release})
     if(!evidence.ok)throw new StudioError(evidence.reason,409)
-    const note=body.note+' | '+environment+' deployment verified: '+evidence.sha+' / GitHub Actions #'+evidence.runId
-    const {error}=await context.client.rpc('upt_god_error_report_resolve',{
+    const {data:closed,error}=await context.client.rpc('upt_god_error_report_resolve_verified',{
       p_token:context.token,
       p_report:body.reportId,
-      p_note:note,
+      p_note:verifiedIncidentNote(body.note,evidence),
+      p_expected_last_reported_at:report.last_reported_at,
+      p_expected_reported_count:report.reported_count,
     })
-    if(error)throw new StudioError('Foutrapport kon niet worden afgesloten. Vernieuw de status.',409)
-    return studioResponse({ok:true,evidence:{sha:evidence.sha,runId:evidence.runId,environment}})
+    if(error||closed!==true)return studioResponse({error:'Het foutrapport is intussen gewijzigd of de afsluiting is niet bevestigd. Vernieuw de status.',code:'maker_report_changed'},409)
+    return studioResponse({ok:true,reportId:body.reportId,evidence:{sha:evidence.sha,runId:evidence.runId,environment,...(evidence.runAttempt?{runAttempt:evidence.runAttempt}:{})}})
   }catch(error){
+    if(error instanceof IncidentReleaseReadError)return studioResponse({error:error.message},503)
     if(error instanceof z.ZodError)return studioResponse({error:error.issues[0]?.message||'Ongeldige aanvraag.'},400)
     return studioFailure(error)
   }

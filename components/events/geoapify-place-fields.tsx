@@ -1,8 +1,10 @@
 "use client"
 
-import { useEffect, useId, useMemo, useState } from "react"
+import { useEffect, useId, useMemo, useRef, useState } from "react"
 import {activeUiLocale,LANGUAGE_APPLIED_EVENT,type SupportedUiLocale} from "@/lib/locale-preferences"
 
+
+import {fetchAddressSuggestions,type AddressSuggestion} from "@/lib/address-suggestions"
 
 const localCopy={
  nl:{venue:"Locatie",address:"Adres",venueSearch:"Zoek locatie",addressSearch:"Zoek adres",loading:"Locaties zoeken…",empty:"Geen locaties gevonden.",unavailable:"Online zoeken is niet beschikbaar. Vul de locatie en het adres handmatig in.",manual:"Locatie en adres kun je handmatig invullen.",maps:"Open adres in Google Maps",lookup:"Online locatie- en adressuggesties gebruiken (optioneel; kan API-verbruik veroorzaken)",latitude:"Breedtegraad (optioneel, handmatig)",longitude:"Lengtegraad (optioneel, handmatig)",hint:"Locatie en adres kun je zonder API handmatig invullen. Voor GPS-check-in zijn geverifieerde coördinaten nodig; zonder coördinaten kan de GPS-afstandscontrole niet werken. Online suggesties zijn optioneel."},
@@ -17,17 +19,6 @@ type Props = {
   defaultLatitude?: number | null
   withCoordinates?: boolean
   defaultLongitude?: number | null
-}
-
-type Suggestion = {
-  id:string
-  name:string
-  formatted:string
-  addressLine1:string
-  addressLine2:string
-  latitude:number
-  longitude:number
-  resultType:string
 }
 
 type Field="venue"|"address"
@@ -47,18 +38,26 @@ export function GeoapifyPlaceFields({
   const addressId=`${fieldId}-address`
   const venueListId=`${fieldId}-venue-list`
   const addressListId=`${fieldId}-address-list`
+  const blurTimer=useRef<number|undefined>(undefined)
+  const lookup=useRef<AbortController|null>(null)
+  const resumeOnRefocus=useRef(false)
+  useEffect(()=>()=>window.clearTimeout(blurTimer.current),[])
   const [venue,setVenue]=useState(defaultVenue||"")
   const [address,setAddress]=useState(defaultAddress||"")
   const [latitude,setLatitude]=useState(defaultLatitude?.toString()||"")
   const [longitude,setLongitude]=useState(defaultLongitude?.toString()||"")
   const [focused,setFocused]=useState<Field|null>(null)
-  const [suggestions,setSuggestions]=useState<Suggestion[]>([])
+  const [suggestions,setSuggestions]=useState<AddressSuggestion[]>([])
   const [activeIndex,setActiveIndex]=useState(-1)
   const [loading,setLoading]=useState(false)
   const [onlineLookup,setOnlineLookup]=useState(false)
   const [edited,setEdited]=useState(false)
   const [lookupUnavailable,setLookupUnavailable]=useState(false)
   const [error,setError]=useState(false)
+  const [retry,setRetry]=useState(0)
+  const [lookupDone,setLookupDone]=useState(false)
+  const retryId=fieldId+"-retry"
+  const tryAgain={nl:"Zoeken opnieuw proberen",fr:"Relancer la recherche",en:"Retry lookup",de:"Suche erneut versuchen"}[locale]
 
   const query=focused==="venue"?venue:focused==="address"?address:""
   const mapsUri=useMemo(()=>{
@@ -67,45 +66,26 @@ export function GeoapifyPlaceFields({
   },[withCoordinates,latitude,longitude])
 
   useEffect(()=>{
-    // Manual fields are the free/offline default; Geoapify is explicit opt-in.
-    if(!onlineLookup||!focused||!edited||query.trim().length<2||query.trim().length>200||!navigator.onLine)return
-
+    // Manual fields are the free/offline default; lookup is explicit opt-in.
+    if(!onlineLookup||!focused||!edited||query.trim().length<2||query.trim().length>200)return
     const controller=new AbortController()
+    lookup.current=controller
     const timer=window.setTimeout(async()=>{
-      try{
-        setLoading(true)
-        setError(false)
-        const lang=locale
-        const response=await fetch(`/api/geocode/autocomplete?q=${encodeURIComponent(query.trim())}&lang=${lang}`,{
-          signal:controller.signal,
-          headers:{Accept:"application/json"},
-        })
-        const payload=await response.json() as {results?:Suggestion[];code?:string}
-        if(controller.signal.aborted)return
-        if(response.status===503&&payload.code==="lookup_unconfigured"){
-          setLoading(false);setSuggestions([]);setLookupUnavailable(true);setOnlineLookup(false);return
-        }
-        if(!response.ok){
-          setSuggestions([])
-          setError(true)
-          return
-        }
-        setSuggestions(payload.results||[])
-        setActiveIndex(-1)
-      }catch(fetchError){
-        if(controller.signal.aborted||(fetchError instanceof DOMException&&fetchError.name==="AbortError"))return
-        setSuggestions([])
-        setError(true)
-      }finally{
-        if(!controller.signal.aborted)setLoading(false)
+      if(controller.signal.aborted)return
+      setLookupDone(false);setSuggestions([]);setActiveIndex(-1);setError(false)
+      if(!navigator.onLine){lookup.current=null;setError(true);setLoading(false);return}
+      setLoading(true)
+      const result=await fetchAddressSuggestions(query.trim(),locale,controller.signal)
+      if(controller.signal.aborted)return
+      lookup.current=null;setLoading(false)
+      if(result.kind==='unconfigured'){
+        setOnlineLookup(false);setLookupUnavailable(true);return
       }
+      if(result.kind==='unavailable'){setError(true);return}
+      setSuggestions(result.suggestions);setLookupDone(true)
     },300)
-
-    return()=>{
-      window.clearTimeout(timer)
-      controller.abort()
-    }
-  },[focused,query,onlineLookup,edited,locale])
+    return()=>{window.clearTimeout(timer);controller.abort();if(lookup.current===controller)lookup.current=null}
+  },[focused,query,onlineLookup,edited,locale,retry])
 
   const clearLink=()=>{
     setLatitude("")
@@ -113,6 +93,10 @@ export function GeoapifyPlaceFields({
   }
 
   const focusField=(field:Field)=>{
+    window.clearTimeout(blurTimer.current)
+    const resume=resumeOnRefocus.current
+    resumeOnRefocus.current=false
+    if(focused===field){if(resume)setRetry(n=>n+1);return}
     setFocused(field)
     setEdited(false)
     setLoading(false)
@@ -122,26 +106,41 @@ export function GeoapifyPlaceFields({
   }
 
   const editField=(field:Field,value:string)=>{
+    lookup.current?.abort()
     if(field==="venue")setVenue(value)
     else setAddress(value)
     if(field==="address"||!address.trim())clearLink()
     setFocused(field)
     setEdited(true)
+    setLookupDone(false)
     setActiveIndex(-1)
     setError(false)
     setSuggestions([])
     setLoading(false)
   }
 
-  const blurField=(field:Field)=>{
-    window.setTimeout(()=>{
-      setFocused(current=>current===field?null:current)
+  const blurField=(event:React.FocusEvent<HTMLElement>)=>{
+    window.clearTimeout(blurTimer.current)
+    if(event.relatedTarget?.id===retryId)return
+    // Keep an already rendered option tappable, but cancel any pending
+    // external lookup as soon as the user actually leaves the input.
+    if(lookup.current&&!lookup.current.signal.aborted){
+      resumeOnRefocus.current=true
+      lookup.current.abort()
+      setLoading(false)
+    }
+    blurTimer.current=window.setTimeout(()=>{
+      resumeOnRefocus.current=false
+      setFocused(null)
+      setEdited(false)
       setSuggestions([])
       setActiveIndex(-1)
+      setLoading(false)
+      setError(false)
     },120)
   }
 
-  const selectSuggestion=(suggestion:Suggestion)=>{
+  const selectSuggestion=(suggestion:AddressSuggestion)=>{
     if(focused==="venue"||!venue.trim())setVenue((suggestion.name||suggestion.addressLine1||suggestion.formatted).slice(0,200))
     setAddress(suggestion.formatted.slice(0,500))
     setEdited(false)
@@ -153,6 +152,12 @@ export function GeoapifyPlaceFields({
   }
 
   const handleKeyDown=(event:React.KeyboardEvent<HTMLInputElement>)=>{
+    if(event.key==="Escape"&&onlineLookup&&edited){
+      event.preventDefault()
+      lookup.current?.abort()
+      setEdited(false);setSuggestions([]);setActiveIndex(-1);setLoading(false);setError(false);setLookupDone(false)
+      return
+    }
     if(!suggestions.length)return
     if(event.key==="ArrowDown"){
       event.preventDefault()
@@ -163,18 +168,17 @@ export function GeoapifyPlaceFields({
     }else if(event.key==="Enter"&&activeIndex>=0){
       event.preventDefault()
       selectSuggestion(suggestions[activeIndex])
-    }else if(event.key==="Escape"){
-      setSuggestions([])
-      setActiveIndex(-1)
     }
   }
 
   const suggestionList=(field:Field)=>{
-    if(!onlineLookup||!edited||focused!==field||query.trim().length<2||query.trim().length>200)return null
-    return <div id={field==="venue"?venueListId:addressListId} className="absolute z-30 mt-1 max-h-72 w-full overflow-y-auto rounded-xl border bg-background shadow-xl" role="listbox">
+    if(!onlineLookup||!edited||error||focused!==field||query.trim().length<2||query.trim().length>200)return null
+    const listId=field==="venue"?venueListId:addressListId
+    return <div id={listId} className="absolute z-30 mt-1 max-h-72 w-full overflow-y-auto rounded-xl border bg-background shadow-xl" role="listbox">
       {loading&&<p className="p-3 text-sm text-muted-foreground">{t.loading}</p>}
       {!loading&&suggestions.map((suggestion,index)=><button
         key={suggestion.id}
+        id={listId+"-"+index}
         type="button"
         role="option"
         aria-selected={activeIndex===index}
@@ -185,13 +189,13 @@ export function GeoapifyPlaceFields({
         <span className="block font-semibold">{suggestion.name}</span>
         <span className="block text-xs text-muted-foreground">{suggestion.formatted}</span>
       </button>)}
-      {!loading&&query.trim().length>=2&&!suggestions.length&&!error&&<p className="p-3 text-sm text-muted-foreground">{t.empty}</p>}
+      {!loading&&lookupDone&&!suggestions.length&&<p className="p-3 text-sm text-muted-foreground">{t.empty}</p>}
     </div>
   }
 
-  return <div className="grid gap-3 md:grid-cols-2">
+  return <div data-no-translate className="grid gap-3 md:grid-cols-2">
     {!lookupUnavailable&&<label className="md:col-span-2 flex items-center gap-2 text-xs">
-      <input type="checkbox" checked={onlineLookup} onChange={event=>{setOnlineLookup(event.target.checked);setEdited(false);setSuggestions([]);setError(false);setLoading(false)}}/>
+      <input type="checkbox" checked={onlineLookup} onChange={event=>{lookup.current?.abort();setOnlineLookup(event.target.checked);setEdited(false);setSuggestions([]);setError(false);setLoading(false)}}/>
       {t.lookup}
     </label>}
     {lookupUnavailable&&<p role="status" className="md:col-span-2 text-xs">{t.unavailable}</p>}
@@ -199,10 +203,11 @@ export function GeoapifyPlaceFields({
       <label htmlFor={venueId}>{t.venue}</label>
       <input
         id={venueId}
+        data-qa-control="event-place-venue"
         value={venue}
         onChange={event=>editField("venue",event.target.value)}
         onFocus={()=>focusField("venue")}
-        onBlur={()=>blurField("venue")}
+        onBlur={blurField}
         onKeyDown={handleKeyDown}
         maxLength={200}
         placeholder={t.venueSearch}
@@ -211,6 +216,7 @@ export function GeoapifyPlaceFields({
         aria-autocomplete="list"
         aria-controls={venueListId}
         aria-expanded={focused==="venue"&&suggestions.length>0}
+        aria-activedescendant={focused==="venue"&&suggestions[activeIndex]?venueListId+"-"+activeIndex:undefined}
         className="rounded-lg border bg-background p-3"
       />
       {suggestionList("venue")}
@@ -220,10 +226,11 @@ export function GeoapifyPlaceFields({
       <label htmlFor={addressId}>{t.address}</label>
       <input
         id={addressId}
+        data-qa-control="event-place-address"
         value={address}
         onChange={event=>editField("address",event.target.value)}
         onFocus={()=>focusField("address")}
-        onBlur={()=>blurField("address")}
+        onBlur={blurField}
         onKeyDown={handleKeyDown}
         maxLength={500}
         placeholder={t.addressSearch}
@@ -232,6 +239,7 @@ export function GeoapifyPlaceFields({
         aria-autocomplete="list"
         aria-controls={addressListId}
         aria-expanded={focused==="address"&&suggestions.length>0}
+        aria-activedescendant={focused==="address"&&suggestions[activeIndex]?addressListId+"-"+activeIndex:undefined}
         className="rounded-lg border bg-background p-3"
       />
       {suggestionList("address")}
@@ -254,7 +262,12 @@ export function GeoapifyPlaceFields({
         {" · "}
         © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer" className="underline">OpenStreetMap contributors</a>
       </span>}
-      {error&&<span className="font-semibold text-red-500">{t.unavailable}</span>}
+      {error&&onlineLookup&&<div data-address-lookup-failed className="basis-full">
+        <p role="status">{t.unavailable}</p>
+        <button id={retryId} type="button" className="font-bold underline"
+          onMouseDown={event=>event.preventDefault()} onBlur={blurField}
+          onClick={()=>{document.getElementById(focused==="venue"?venueId:addressId)?.focus();setRetry(n=>n+1)}}>{tryAgain}</button>
+      </div>}
     </div>
   </div>
 }

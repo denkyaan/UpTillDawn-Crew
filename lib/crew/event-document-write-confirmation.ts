@@ -1,0 +1,62 @@
+import type {Database} from '../../types/crew-database'
+
+import {parseAcceptLanguage,parseUiLocale} from '../locale-preferences.ts'
+const uuid=/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i
+export const documentConfirmationMessage='Opslaan van het document is niet bevestigd. Herlaad de documentenlijst van dit evenement voordat je opnieuw uploadt.'
+export class EventDocumentUnconfirmed extends Error{
+ constructor(){super(documentConfirmationMessage);this.name='EventDocumentUnconfirmed'}
+}
+
+const copy={
+ nl:documentConfirmationMessage,
+ en:'Document saving could not be confirmed. Reload the documents for this event before uploading again.',
+ fr:'L’enregistrement du document n’est pas confirmé. Actualisez les documents de cet événement avant de téléverser à nouveau.',
+ de:'Das Speichern des Dokuments ist nicht bestätigt. Lade die Dokumente dieser Veranstaltung neu, bevor du es erneut hochlädst.',
+} as const
+export function eventDocumentUnconfirmedResponse(request:Request){
+ const cookie=request.headers.get('cookie')?.split(';').map(part=>part.trim())
+  .find(part=>part.startsWith('uptilldawn-language='))?.slice('uptilldawn-language='.length)
+ const locale=parseUiLocale(cookie)??parseAcceptLanguage(request.headers.get('accept-language'))??'nl'
+ return Response.json({code:'document_unconfirmed',error:copy[locale]},
+  {status:409,headers:{'Cache-Control':'private, no-store'}})
+}
+
+type Args=Database['public']['Functions']['upt_create_event_document']['Args']
+type CreateResult={data:unknown;error:unknown}
+type DocumentRow=Partial<Database['public']['Tables']['event_documents']['Row']>
+type ScopedLookup={
+ eq(column:string,value:string):ScopedLookup
+ is(column:string,value:null):ScopedLookup
+ retry(enabled:boolean):ScopedLookup
+ abortSignal(signal:AbortSignal):ScopedLookup
+ maybeSingle():PromiseLike<CreateResult>
+}
+export type DocumentDb={from(relation:'event_documents'):{select(columns:string):ScopedLookup}}
+
+/** Once metadata may have been committed, never remove its uploaded object
+ * based on a timeout, network failure or an empty follow-up read. */
+export async function confirmUploadedEventDocument(
+ db:DocumentDb,actor:string,args:Args,save:()=>PromiseLike<CreateResult>,
+){
+ let timer:ReturnType<typeof setTimeout>|undefined
+ try{
+  const result=await Promise.race([save(),new Promise<null>(resolve=>{timer=setTimeout(()=>resolve(null),8000)})])
+  if(result&&!result.error&&typeof result.data==='string'&&uuid.test(result.data))return
+ }catch{/* The transaction may have committed even if the response was lost. */}
+ finally{clearTimeout(timer)}
+
+ const expectedWorkplace=args.p_workplace??null
+ try{
+  const query=db.from('event_documents').select('id,event_id,workplace_id,uploaded_by,storage_path,kind,audience,title,file_name,file_size_bytes,is_active')
+   .eq('event_id',args.p_event).eq('uploaded_by',actor).eq('storage_path',args.p_storage_path)
+  const {data,error}=await (expectedWorkplace===null?query.is('workplace_id',null):query.eq('workplace_id',expectedWorkplace))
+   .retry(false).abortSignal(AbortSignal.timeout(6000)).maybeSingle()
+  const row=data&&typeof data==='object'&&!Array.isArray(data)?data as DocumentRow:null
+  if(!error&&row&&typeof row.id==='string'&&uuid.test(row.id)&&row.is_active===true&&
+     row.event_id===args.p_event&&row.workplace_id===expectedWorkplace&&
+     row.uploaded_by===actor&&row.storage_path===args.p_storage_path&&
+     row.kind===args.p_kind&&row.audience===args.p_audience&&row.title===args.p_title&&
+     row.file_name===args.p_file_name&&row.file_size_bytes===args.p_file_size_bytes)return
+ }catch{/* No further write or cleanup after an uncertain result. */}
+ throw new EventDocumentUnconfirmed()
+}

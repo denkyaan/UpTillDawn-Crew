@@ -1,6 +1,8 @@
+import {ArtistContractRoster} from "@/components/administration/artist-contract-roster"
 import {eventTasksHref} from '@/lib/event-tasks-workspace'
 import {eventCommandPath,eventManagementPath} from '@/lib/events/event-command-navigation'
-import { AddressAutocomplete } from "@/components/crew/address-autocomplete"
+import { GeoapifyPlaceFields } from "@/components/events/geoapify-place-fields"
+import { administrationDraftLocation } from "@/lib/administration/event-draft-location"
 import {AdministrationUnavailable} from '@/components/administration/administration-unavailable'
 import {NotificationDismissButton} from "@/components/notification-dismiss-button"
 import {readAdministrationInventorySummary} from "@/lib/administration/inventory-discrepancy-summary"
@@ -38,6 +40,8 @@ import { createClient } from "@/lib/supabase/crew-server"
 import { canOpenPortal, type PortalAssignment } from "@/lib/portal-access"
 import { currentPortalAssignments } from "@/lib/portal-access-server"
 import {administrationWorkspaceIntro} from "@/lib/administration/workspace-copy"
+import {administrationDraftReturnPath,selectedAdministrationDraft} from '@/lib/administration/event-draft-return'
+import {unavailableDocumentEvent} from '@/lib/administration/document-event-scope-copy'
 import {invoiceStatuses,invoiceStatusLabels,isOverdueInvoice} from "@/lib/administration/invoice-status"
 
 /** A dedicated Administration draft action. Publication still requires Admin. */
@@ -61,13 +65,15 @@ async function saveAdministrationEventDraft(formData:FormData){
   ||(id&&!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id))){
   throw new Error('Controleer de evenementnaam, locatie, start- en eindtijd.')
  }
- const {error}=await (db as unknown as SupabaseClient).rpc('upt_administration_save_event_draft',{
-  p_event_id:id||null,p_name:name,p_start_at:start.toISOString(),p_end_at:end.toISOString(),p_venue:venue||null
- })
+ const location=administrationDraftLocation(formData)
+ const {data,error}=await (db as unknown as SupabaseClient).rpc(
+  location?'upt_administration_save_located_event_draft':'upt_administration_save_event_draft',{
+   p_event_id:id||null,p_name:name,p_start_at:start.toISOString(),p_end_at:end.toISOString(),p_venue:venue||null,...location
+  })
  if(error)throw new Error('Evenementconcept kon niet worden opgeslagen. Controleer je rechten en probeer opnieuw.')
  revalidatePath('/portals/administration/modules/events')
  revalidatePath('/events')
- redirect('/portals/administration/modules/events')
+ redirect(administrationDraftReturnPath(data))
 }
 
 async function markAdministrationNotificationRead(formData:FormData){
@@ -135,9 +141,9 @@ function payrollSection(locale:keyof typeof ui,events:readonly {id:string;name:s
  return <section className="space-y-3 rounded-2xl border bg-card p-5"><h2 className="text-lg font-semibold">{({nl:"Payroll-export van goedgekeurde uren",fr:"Export des heures approuvées pour la paie",en:"Approved hours for payroll export",de:"Genehmigte Stunden für Lohnexport"} as const)[locale]}</h2><p className="text-sm text-muted-foreground">{({nl:"Alleen afgesloten sessies van goedgekeurde of vergrendelde werkstaten. De export bevat geregistreerde tijd en pauzes; loon en wettelijke overuren worden niet berekend.",fr:"Uniquement les sessions closes des feuilles approuvées ou verrouillées. Temps et pauses enregistrés, sans calcul salarial ni heures supplémentaires légales.",en:"Closed sessions from approved or locked timesheets only. Exports recorded time and breaks; wages and statutory overtime are not calculated.",de:"Nur abgeschlossene Sitzungen genehmigter oder gesperrter Zeitnachweise. Erfasste Zeit und Pausen; keine Lohn- oder gesetzliche Überstundenberechnung."} as const)[locale]}</p><div className="flex flex-wrap gap-2">{events.map(event=><a key={event.id} href={`/api/administration/payroll/export?event=${event.id}`} className="rounded-lg border px-3 py-2 text-sm">{event.name} · CSV</a>)}</div></section>
 }
 
-export default async function AdministrationModulePage({params,searchParams}:{params:Promise<{slug:string}>;searchParams?:Promise<{event?:string;page?:string;status?:string;case?:string;invoiceKind?:string;invoiceStatus?:string;invoicePage?:string;invoiceNumber?:string;invoiceFrom?:string;invoiceTo?:string;invoiceOverdue?:string;invoiceSort?:string;notificationPage?:string;create?:string}>}){
+export default async function AdministrationModulePage({params,searchParams}:{params:Promise<{slug:string}>;searchParams?:Promise<{event?:string;page?:string;status?:string;case?:string;invoiceKind?:string;invoiceStatus?:string;invoicePage?:string;invoiceNumber?:string;invoiceFrom?:string;invoiceTo?:string;invoiceOverdue?:string;invoiceSort?:string;notificationPage?:string;create?:string;draft?:string}>}){
  const {slug}=await params
- const {event:requestedEvent,page:requestedPage,status:requestedCaseStatus,case:requestedCase,invoiceKind,invoiceStatus,invoicePage,invoiceNumber,invoiceFrom,invoiceTo,invoiceOverdue,invoiceSort,notificationPage,create:requestedCreate}=await (searchParams??Promise.resolve({event:undefined,page:undefined,status:undefined,case:undefined,invoiceKind:undefined,invoiceStatus:undefined,invoicePage:undefined,invoiceNumber:undefined,invoiceFrom:undefined,invoiceTo:undefined,invoiceOverdue:undefined,invoiceSort:undefined,notificationPage:undefined,create:undefined}))
+ const {event:requestedEvent,page:requestedPage,status:requestedCaseStatus,case:requestedCase,invoiceKind,invoiceStatus,invoicePage,invoiceNumber,invoiceFrom,invoiceTo,invoiceOverdue,invoiceSort,notificationPage,create:requestedCreate,draft:requestedDraft}=await (searchParams??Promise.resolve({event:undefined,page:undefined,status:undefined,case:undefined,invoiceKind:undefined,invoiceStatus:undefined,invoicePage:undefined,invoiceNumber:undefined,invoiceFrom:undefined,invoiceTo:undefined,invoiceOverdue:undefined,invoiceSort:undefined,notificationPage:undefined,create:undefined,draft:undefined}))
  const adminModule=administrationModules.find(item=>item.slug===slug&&slug!=="dashboard"&&slug!=="finance")
  if(!adminModule)notFound()
  if(slug==="contacts")redirect("/portals/administration/counterparties")
@@ -183,18 +189,23 @@ export default async function AdministrationModulePage({params,searchParams}:{pa
   ? await supabase.rpc("upt_administration_inventory_discrepancy_summary",selectedEvent?{p_event:selectedEvent}:{},{get:true})
   : null
  const inventorySummary=inventorySummaryResponse?.error?null:readAdministrationInventorySummary(inventorySummaryResponse?.data)
-  const documentEventRows=slug==="documents"?await supabase.from("events").select("id,name").order("start_at",{ascending:false}).limit(100):null
- const documentEventId=slug==="documents"&&typeof requestedEvent==="string"&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(requestedEvent)&&documentEventRows?.data?.some(e=>e.id===requestedEvent)?requestedEvent:null
+ const documentEventRows=slug==="documents"?await supabase.from("events").select("id,name").order("start_at",{ascending:false}).limit(100):null
+ const requestedDocumentId=slug==="documents"&&typeof requestedEvent==="string"&&/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(requestedEvent)
+  ?requestedEvent.toLowerCase():null
+ const listedDocumentEvent=requestedDocumentId?documentEventRows?.data?.find(event=>event.id===requestedDocumentId):null
+ // Old saved event/document links are still meaningful outside the latest 100.
+ // Resolve only the requested ID through the signed event scope; never widen.
+ const olderDocumentEvent=requestedDocumentId&&!listedDocumentEvent
+  ?await supabase.from("events").select("id,name").eq("id",requestedDocumentId).maybeSingle():null
+ const confirmedDocumentEvent=listedDocumentEvent??(!olderDocumentEvent?.error&&olderDocumentEvent?.data?.id===requestedDocumentId?olderDocumentEvent.data:null)
+ const documentEventId=confirmedDocumentEvent?.id??null
+ const documentEventChoices=[...(documentEventRows?.data??[]),...(!listedDocumentEvent&&confirmedDocumentEvent?[confirmedDocumentEvent]:[])]
+ const documentScopeUnavailable=slug==="documents"&&Boolean(requestedEvent)&&!confirmedDocumentEvent
  const documentWorkplaceRows=documentEventId?await supabase.from("workplaces").select("id,name").eq("event_id",documentEventId).order("name"):null
  const financialRows=financeRelated.has(slug)?await supabase.from("admin_financial_documents").select("id,kind,status,gross_amount,due_date").order("due_date",{ascending:false}).limit(50):null
  const counterpartyRows=slug==="sponsors"?await supabase.from("admin_counterparties").select("id,name,kind").order("name",{ascending:true}).limit(100):null
  const movementRows=slug==="logistics"?await supabase.from("inventory_movements").select("*").limit(50):null
  const ticketEventRows=slug==="ticketing"?await supabase.from("events").select("id,name,status,start_at").order("start_at",{ascending:false,nullsFirst:false}).order("id",{ascending:true}).limit(50):null
- const requestedContractEvent=slug==="contracts"&&typeof requestedEvent==="string"?requestedEvent:null
- const contractEventId=requestedContractEvent&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(requestedContractEvent)?requestedContractEvent:null
- const contractQuery=slug==="contracts"?supabase.from("admin_artist_bookings").select("id,artist_name,status,performance_at"):null
- const contractBookingRows=contractQuery&&(!requestedContractEvent||contractEventId)
-  ?await (contractEventId?contractQuery.eq("event_id",contractEventId):contractQuery).order("created_at",{ascending:false}).limit(50):null
  const permitEventRows=slug==="permits"?await supabase.from("events").select("id,name,status,start_at").order("start_at",{ascending:false}).limit(50):null
  const marketingEventRows=slug==="marketing"?await supabase.from("events").select("id,name,status,start_at").order("start_at",{ascending:false}).limit(50):null
  const settingsAssignmentRows=slug==="settings"?await supabase.from("portal_role_assignments").select("id,user_id,approved,revoked_at").eq("portal","administration").order("created_at",{ascending:false}).order("id").limit(50):null
@@ -225,7 +236,16 @@ export default async function AdministrationModulePage({params,searchParams}:{pa
  const invoiceOffset=(currentInvoicePage-1)*invoicePageSize
  const invoiceSummaryRows=slug==="invoices"?await (()=>{let query=supabase.from("admin_financial_documents").select("id,kind,status,gross_amount,due_date,document_number,currency,issue_date",{count:"exact"}).in("kind",["sales_invoice","purchase_invoice"]);if(invoiceKindFilter)query=query.eq("kind",invoiceKindFilter);if(invoiceStatusFilter)query=query.eq("status",invoiceStatusFilter);if(invoiceNumberFilter)query=query.ilike("document_number",`%${invoiceNumberFilter.replace(/[%,_\\]/g,"")}%`);if(invoiceFromFilter)query=query.gte("issue_date",invoiceFromFilter);if(invoiceToFilter)query=query.lte("issue_date",invoiceToFilter);if(invoiceOverdueFilter)query=query.lt("due_date",invoiceToday).in("status",["approved","issued"]);return query.order(invoiceSortFilter.startsWith("amount")?"gross_amount":invoiceSortFilter==="issued_desc"?"issue_date":"due_date",{ascending:invoiceSortFilter==="due_asc"||invoiceSortFilter==="amount_asc",nullsFirst:false}).order("id",{ascending:true}).range(invoiceOffset,invoiceOffset+invoicePageSize-1)})():null
  const taskRows=slug==="tasks"?await supabase.from("tasks").select("id,title,status").limit(50):null
- const eventRows=slug==="events"?await supabase.from("events").select("id,name,status,start_at,end_at,venue,created_by").order("start_at",{ascending:false}).limit(50):null
+ const eventColumns='id,name,status,start_at,end_at,venue,address,latitude,longitude,created_by'
+ const eventRows=slug==="events"?await supabase.from("events").select(eventColumns).order("start_at",{ascending:false}).limit(50):null
+ const draftId=slug==='events'?selectedAdministrationDraft(requestedDraft):null
+ const listedDraft=eventRows?.data?.find(event=>event.id===draftId&&event.status==='draft'&&(event.created_by===current.id||current.isOwner||current.realIsAdmin))
+ const olderDraft=draftId&&!listedDraft?await (() => {
+  const request=supabase.from('events').select(eventColumns).eq('id',draftId).eq('status','draft')
+  return (current.isOwner||current.realIsAdmin?request:request.eq('created_by',current.id)).maybeSingle()
+ })():null
+ const selectedDraft=listedDraft??olderDraft?.data??null
+ const registerEvents=[...(selectedDraft?[selectedDraft]:[]),...(eventRows?.data??[]).filter(event=>event.id!==selectedDraft?.id)]
  const notificationPageNumber=listPage(notificationPage,99999)
  const notificationPageSize=50
  const notificationOffset=(notificationPageNumber-1)*notificationPageSize
@@ -269,8 +289,8 @@ export default async function AdministrationModulePage({params,searchParams}:{pa
    {invoiceSummaryRows?.error?<p role="alert" className="mt-3 text-sm text-muted-foreground">{({nl:"Facturen konden niet worden geladen.",fr:"Impossible de charger les factures.",en:"Unable to load invoices.",de:"Rechnungen konnten nicht geladen werden."} as const)[locale]}</p>:invoiceSummaryRows?.data?.length?<div className="mt-3 overflow-x-auto"><table className="w-full text-left text-sm"><thead><tr className="border-b"><th className="py-2 pr-3">{({nl:"Type",fr:"Type",en:"Type",de:"Typ"} as const)[locale]}</th><th className="py-2 pr-3">{({nl:"Nummer",fr:"Numéro",en:"Number",de:"Nummer"} as const)[locale]}</th><th className="py-2 pr-3">Status</th><th className="py-2 pr-3">{({nl:"Bedrag",fr:"Montant",en:"Amount",de:"Betrag"} as const)[locale]}</th><th className="py-2 pr-3">{({nl:"Factuurdatum",fr:"Date de facture",en:"Invoice date",de:"Rechnungsdatum"} as const)[locale]}</th><th className="py-2">{({nl:"Vervaldatum",fr:"Échéance",en:"Due date",de:"Fälligkeit"} as const)[locale]}</th></tr></thead><tbody>{invoiceSummaryRows.data.slice(0,invoicePageSize).map(doc=><tr key={doc.id} className="border-b"><td className="py-2 pr-3">{doc.kind==="sales_invoice"?({nl:"Verkoop",fr:"Vente",en:"Sales",de:"Verkauf"} as const)[locale]:({nl:"Aankoop",fr:"Achat",en:"Purchase",de:"Einkauf"} as const)[locale]}</td><td className="py-2 pr-3"><Link prefetch={false} className="font-medium text-violet-700 underline underline-offset-2 dark:text-violet-300" href={`/portals/administration/modules/invoices/${doc.id}`}>{doc.document_number??doc.id.slice(0,8)}</Link></td><td className="py-2 pr-3">{invoiceStatusLabels[locale][doc.status as keyof typeof invoiceStatusLabels.nl]??doc.status}</td><td className="py-2 pr-3">{Number(doc.gross_amount).toLocaleString(locale==="nl"?"nl-BE":locale==="fr"?"fr-BE":locale==="de"?"de-DE":"en-GB",{minimumFractionDigits:2,maximumFractionDigits:2})} {doc.currency??"EUR"}</td><td className="py-2 pr-3">{doc.issue_date??"—"}</td><td className="py-2">{doc.due_date??"—"}</td></tr>)}</tbody></table></div>:<p className="mt-3 text-sm text-muted-foreground">{({nl:"Geen facturen gevonden.",fr:"Aucune facture.",en:"No invoices found.",de:"Keine Rechnungen gefunden."} as const)[locale]}</p>}
    {!invoiceSummaryRows?.error&&Boolean(invoiceSummaryRows?.data?.length)&&<div className="mt-4 flex flex-wrap gap-3 text-sm">
     {[...new Set(invoiceSummaryRows?.data?.slice(0,invoicePageSize).map(doc=>doc.currency??"EUR")??[])].map(currency=><span key={currency} className="rounded-lg border px-3 py-2">{({nl:"Zichtbaar totaal",fr:"Total affiché",en:"Visible total",de:"Sichtbare Summe"} as const)[locale]} ({currency}): {invoiceSummaryRows?.data?.slice(0,invoicePageSize).filter(doc=>(doc.currency??"EUR")===currency).reduce((sum,doc)=>sum+Number(doc.gross_amount??0),0).toLocaleString(locale==="nl"?"nl-BE":locale==="fr"?"fr-BE":locale==="de"?"de-DE":"en-GB",{minimumFractionDigits:2,maximumFractionDigits:2})}</span>)}
-    <span className="rounded-lg border px-3 py-2">{({nl:"Vervallen openstaande facturen",fr:"Factures impayées échues",en:"Overdue unpaid invoices",de:"Überfällige unbezahlte Rechnungen"} as const)[locale]}: {invoiceSummaryRows?.data?.slice(0,invoicePageSize).filter(doc=>isOverdueInvoice(doc.status,doc.due_date,invoiceToday)).length}</span>
-    <span className="rounded-lg border px-3 py-2">{({nl:"Facturen zonder vervaldatum",fr:"Factures sans échéance",en:"Invoices without due date",de:"Rechnungen ohne Fälligkeitsdatum"} as const)[locale]}: {invoiceSummaryRows?.data?.slice(0,invoicePageSize).filter(doc=>!doc.due_date).length}</span>
+    <span className="rounded-lg border px-3 py-2">{({nl:"Vervallen openstaande facturen op deze pagina",fr:"Factures impayées échues sur cette page",en:"Overdue unpaid invoices on this page",de:"Überfällige unbezahlte Rechnungen auf dieser Seite"} as const)[locale]}: {invoiceSummaryRows?.data?.slice(0,invoicePageSize).filter(doc=>isOverdueInvoice(doc.status,doc.due_date,invoiceToday)).length}</span>
+    <span className="rounded-lg border px-3 py-2">{({nl:"Facturen zonder vervaldatum op deze pagina",fr:"Factures sans échéance sur cette page",en:"Invoices without a due date on this page",de:"Rechnungen ohne Fälligkeitsdatum auf dieser Seite"} as const)[locale]}: {invoiceSummaryRows?.data?.slice(0,invoicePageSize).filter(doc=>!doc.due_date).length}</span>
    </div>}
    {!invoiceSummaryRows?.error&&Boolean(invoiceSummaryRows?.data?.length)&&<div className="mt-3 flex flex-wrap gap-3 text-sm">
     <span className="rounded-lg border px-3 py-2">{({nl:"Zichtbare verkoopfacturen",fr:"Factures de vente affichées",en:"Visible sales invoices",de:"Angezeigte Verkaufsrechnungen"} as const)[locale]}: {invoiceSummaryRows?.data?.slice(0,invoicePageSize).filter(doc=>doc.kind==="sales_invoice").length}</span>
@@ -331,14 +351,10 @@ export default async function AdministrationModulePage({params,searchParams}:{pa
    {settingsAssignmentRows?.error?<p role="alert" className="mt-3 text-sm text-muted-foreground">{({nl:"Roltoewijzingen konden niet worden geladen.",fr:"Impossible de charger les rôles.",en:"Unable to load role assignments.",de:"Rollenzuweisungen konnten nicht geladen werden."} as const)[locale]}</p>:settingsAssignmentRows?.data?.length?<ul className="mt-3 divide-y">{settingsAssignmentRows.data.map(item=><li key={item.id} className="flex flex-wrap justify-between gap-2 py-3 text-sm"><span className="font-medium">{settingsUserNames.get(item.user_id)||item.user_id}</span><span className="text-muted-foreground">{item.revoked_at?({nl:"Ingetrokken",fr:"Révoqué",en:"Revoked",de:"Widerrufen"} as const)[locale]:item.approved?({nl:"Goedgekeurd",fr:"Approuvé",en:"Approved",de:"Genehmigt"} as const)[locale]:({nl:"In afwachting",fr:"En attente",en:"Pending",de:"Ausstehend"} as const)[locale]}</span></li>)}</ul>:<p className="mt-3 text-sm text-muted-foreground">{({nl:"Geen roltoewijzingen gevonden.",fr:"Aucune attribution.",en:"No role assignments found.",de:"Keine Rollenzuweisungen gefunden."} as const)[locale]}</p>}
   </section>}
 
-  {slug==="contracts"&&<section className="rounded-2xl border bg-card p-5">
-   <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
-    <p className="text-sm text-muted-foreground">{({nl:"Beheer je DJ-contracten vanuit het bestaande boekings- en goedkeuringsproces.",fr:"Gérez les contrats DJ dans le processus de réservation et de validation existant.",en:"Manage DJ contracts through the existing booking and approval workflow.",de:"Verwalten Sie DJ-Verträge im bestehenden Buchungs- und Freigabeprozess."} as const)[locale]}</p>
-    <Link prefetch={false} href={"/portals/administration/modules/artists/new?contract=1"+(contractEventId?"&event="+encodeURIComponent(contractEventId):"")} className="inline-flex rounded-xl bg-violet-600 px-4 py-2 text-sm font-bold text-white">{({nl:"Nieuw contract opstellen",fr:"Créer un contrat",en:"Create contract",de:"Vertrag erstellen"} as const)[locale]}</Link>
-   </div>
-   <h2 className="text-lg font-semibold">{({nl:"Artiesten en contractdossiers",fr:"Artistes et dossiers contractuels",en:"Artists and contract cases",de:"Künstler und Vertragsakten"} as const)[locale]}</h2>
-   {(requestedContractEvent&&!contractEventId)||contractBookingRows?.error?<p role="alert" className="mt-3 text-sm text-muted-foreground">{({nl:"Contractdossiers konden niet worden geladen.",fr:"Impossible de charger les dossiers.",en:"Unable to load contract cases.",de:"Vertragsakten konnten nicht geladen werden."} as const)[locale]}</p>:contractBookingRows?.data?.length?<ul className="mt-3 divide-y">{contractBookingRows.data.map(item=><li key={item.id} className="flex flex-wrap items-center justify-between gap-2 py-3 text-sm"><Link prefetch={false} href={`/portals/administration/modules/artists/${item.id}/agreement`} className="font-semibold text-violet-400 hover:underline">{item.artist_name}</Link><span className="text-muted-foreground">{item.status}</span></li>)}</ul>:<p className="mt-3 text-sm text-muted-foreground">{({nl:"Geen contractdossiers gevonden.",fr:"Aucun dossier contractuel.",en:"No contract cases found.",de:"Keine Vertragsakten gefunden."} as const)[locale]}</p>}
-  </section>}
+  {slug==="contracts"&&<ArtistContractRoster db={supabase} locale={locale} requestedEvent={requestedEvent}
+   clearHref="/portals/administration/modules/contracts"
+   createHref={eventId=>"/portals/administration/modules/artists/new?contract=1"+(eventId?"&event="+encodeURIComponent(eventId):"")}
+   agreementHref={bookingId=>`/portals/administration/modules/artists/${bookingId}/agreement`}/>}
   {["logistics","permits","tasks"].includes(slug)&&<OperationalWorkQueue kind={slug as "logistics"|"permits"|"tasks"} locale={locale} events={workQueueEvents?.data??[]} page={listPage(requestedPage,10000)} statusFilter={requestedCaseStatus} caseId={requestedCase}/>}
   {slug==="inventory"&&<InventoryBulkReceipts locale={locale}/>}
   {slug==="inventory"&&<InventoryReceipts locale={locale}/>}
@@ -373,9 +389,11 @@ export default async function AdministrationModulePage({params,searchParams}:{pa
   {slug==="documents"&&<section className="space-y-4 rounded-2xl border bg-card p-5">
    <h2 className="text-lg font-semibold">{({nl:"Eventdocumenten en bijlagen",fr:"Documents d’événement et pièces jointes",en:"Event documents and attachments",de:"Veranstaltungsdokumente und Anhänge"} as const)[locale]}</h2>
    <p className="text-sm text-muted-foreground">{({nl:"Gebruik de bestaande beveiligde documentbibliotheek. Een bijlage wordt pas toegankelijk na de veiligheidscontrole en volgens de rol- en eventrechten.",fr:"Utilisez la bibliothèque sécurisée existante. Une pièce jointe n’est disponible qu’après contrôle de sécurité et selon les droits du rôle et de l’événement.",en:"Use the existing protected document library. Attachments are released only after security checks and within event/role permissions.",de:"Die bestehende geschützte Dokumentbibliothek verwenden. Anhänge werden erst nach der Sicherheitsprüfung und gemäß Rollen- und Veranstaltungsrechten freigegeben."} as const)[locale]}</p>
-   {documentEventRows?.error?<p role="alert" className="text-sm text-red-500">{u.notAvailable}</p>:<form method="get" className="flex flex-wrap items-end gap-3">
+   {documentScopeUnavailable&&<p role="alert" className="text-sm text-red-500" data-no-translate>{unavailableDocumentEvent[locale]}</p>}
+   {documentEventRows?.error&&<p role="alert" className="text-sm text-red-500">{u.notAvailable}</p>}
+   {(!documentEventRows?.error||documentEventChoices.length>0)&&<form method="get" className="flex flex-wrap items-end gap-3">
     <label className="grid flex-1 gap-1 text-sm">{({nl:"Kies een evenement",fr:"Choisissez un événement",en:"Choose an event",de:"Veranstaltung wählen"} as const)[locale]}
-     <select name="event" defaultValue={documentEventId??""} className="rounded-lg border bg-background p-3" required><option value="">{({nl:"Evenement kiezen…",fr:"Choisir un événement…",en:"Select an event…",de:"Veranstaltung auswählen…"} as const)[locale]}</option>{(documentEventRows?.data??[]).map(event=><option key={event.id} value={event.id}>{event.name}</option>)}</select>
+     <select name="event" defaultValue={documentEventId??""} className="rounded-lg border bg-background p-3" required><option value="">{({nl:"Evenement kiezen…",fr:"Choisir un événement…",en:"Select an event…",de:"Veranstaltung auswählen…"} as const)[locale]}</option>{documentEventChoices.map(event=><option key={event.id} value={event.id}>{event.name}</option>)}</select>
     </label>
     <button className="rounded-lg border px-4 py-3 font-semibold">{({nl:"Open documenten",fr:"Ouvrir les documents",en:"Open documents",de:"Dokumente öffnen"} as const)[locale]}</button>
    </form>}
@@ -399,23 +417,25 @@ export default async function AdministrationModulePage({params,searchParams}:{pa
     <p className="mt-3 text-sm text-muted-foreground">{({nl:"Administratie kan een concept aanmaken en aanpassen. Admin keurt het evenement definitief goed en publiceert het.",fr:"L'administration crée et modifie un brouillon. L'Admin valide et publie.",en:"Administration can draft and edit. Admin handles final approval and publication.",de:"Die Verwaltung kann Entwürfe erstellen und ändern. Admin gibt sie frei und veröffentlicht."} as const)[locale]}</p>
     <form action={saveAdministrationEventDraft} className="mt-4 grid gap-3 sm:grid-cols-2">
      <label className="grid gap-1 text-sm font-semibold">{({nl:"Evenementnaam",fr:"Nom",en:"Event name",de:"Veranstaltungsname"} as const)[locale]}<input data-qa-control="office-draft-name" name="name" required minLength={3} maxLength={200} className="rounded-lg border bg-background p-3"/></label>
-     <AddressAutocomplete name="venue" label={({nl:"Locatie",fr:"Lieu",en:"Venue",de:"Ort"} as const)[locale]} maxLength={200} suggestionValue="name"/>
+     <div className="sm:col-span-2"><GeoapifyPlaceFields/></div>
      <DateInput name="start_at" label={({nl:"Evenement begint",fr:"Début de l’événement",en:"Event starts",de:"Veranstaltungsbeginn"} as const)[locale]} required/>
      <DateInput name="end_at" label={({nl:"Evenement eindigt",fr:"Fin de l’événement",en:"Event ends",de:"Veranstaltungsende"} as const)[locale]} required/>
      <button data-qa-control="office-draft-save" type="submit" className="rounded-xl bg-violet-600 px-4 py-3 font-bold text-white sm:col-span-2">{({nl:"Concept opslaan",fr:"Enregistrer le brouillon",en:"Save draft",de:"Entwurf speichern"} as const)[locale]}</button>
     </form>
    </details>
    <h2 className="text-lg font-semibold">{({nl:"Evenementenregister",fr:"Registre des événements",en:"Event register",de:"Veranstaltungsregister"} as const)[locale]}</h2>
-   {eventRows?.error?<p role="alert" className="mt-3 text-sm text-muted-foreground">{({nl:"Evenementen konden niet worden geladen.",fr:"Impossible de charger les événements.",en:"Unable to load events.",de:"Veranstaltungen konnten nicht geladen werden."} as const)[locale]}</p>:eventRows?.data?.length?<ul className="mt-3 divide-y">{eventRows.data.map(item=><li key={item.id} className="space-y-2 py-3 text-sm">
+   {eventRows?.error?<p role="alert" className="mt-3 text-sm text-muted-foreground">{({nl:"Evenementen konden niet worden geladen.",fr:"Impossible de charger les événements.",en:"Unable to load events.",de:"Veranstaltungen konnten nicht geladen werden."} as const)[locale]}</p>:null}
+   {requestedDraft&&!selectedDraft&&<p role="status" className="mt-3 text-sm text-muted-foreground">{({nl:"Dit concept is niet beschikbaar. Probeer opnieuw of open een concept uit het register.",fr:"Ce brouillon est indisponible. Réessayez ou ouvrez un brouillon du registre.",en:"This draft is unavailable. Try again or open a draft in the register.",de:"Dieser Entwurf ist nicht verfügbar. Versuche es erneut oder öffne einen Entwurf im Register."} as const)[locale]}</p>}
+   {registerEvents.length?<ul className="mt-3 divide-y">{registerEvents.map(item=><li key={item.id} className="space-y-2 py-3 text-sm">
      <div className="flex flex-wrap justify-between gap-2"><span className="font-medium">{item.name}</span><span className="text-muted-foreground">{item.status}</span></div>
      <p className="text-xs text-muted-foreground">{item.venue||"—"} · {new Date(item.start_at).toLocaleString(locale==="nl"?"nl-BE":locale==="fr"?"fr-BE":locale==="de"?"de-DE":"en-GB")}</p>
      {canUseAdminTools&&<Link prefetch={false} href={eventCommandPath('administration',item.id)} className="inline-flex rounded-lg border px-3 py-2 text-sm font-semibold">{({nl:'Dossier en checklist',fr:'Dossier et liste de contrôle',en:'Event dossier and checklist',de:'Veranstaltungsakte und Checkliste'} as const)[locale]}</Link>}
-     {item.status==="draft"&&(item.created_by===current.id||current.isOwner||current.realIsAdmin)&&<details className="rounded-lg border p-3">
+     {item.status==="draft"&&(item.created_by===current.id||current.isOwner||current.realIsAdmin)&&<details className="rounded-lg border p-3" open={item.id===selectedDraft?.id?true:undefined}>
       <summary className="cursor-pointer font-semibold text-violet-400">{({nl:"Concept aanpassen",fr:"Modifier le brouillon",en:"Edit draft",de:"Entwurf bearbeiten"} as const)[locale]}</summary>
       <form action={saveAdministrationEventDraft} className="mt-3 grid gap-3 sm:grid-cols-2">
        <input type="hidden" name="event_id" value={item.id}/>
        <label className="grid gap-1 font-semibold">{({nl:"Evenementnaam",fr:"Nom",en:"Event name",de:"Veranstaltungsname"} as const)[locale]}<input name="name" required minLength={3} maxLength={200} defaultValue={item.name} className="rounded-lg border bg-background p-3"/></label>
-       <AddressAutocomplete name="venue" label={({nl:"Locatie",fr:"Lieu",en:"Venue",de:"Ort"} as const)[locale]} maxLength={200} suggestionValue="name" defaultValue={item.venue??""}/>
+       <div className="sm:col-span-2"><GeoapifyPlaceFields defaultVenue={item.venue} defaultAddress={item.address} defaultLatitude={item.latitude} defaultLongitude={item.longitude}/></div>
        <DateInput name="start_at" label={({nl:"Evenement begint",fr:"Début de l’événement",en:"Event starts",de:"Veranstaltungsbeginn"} as const)[locale]} initial={item.start_at} required/>
        <DateInput name="end_at" label={({nl:"Evenement eindigt",fr:"Fin de l’événement",en:"Event ends",de:"Veranstaltungsende"} as const)[locale]} initial={item.end_at} required/>
        <button type="submit" className="rounded-lg bg-violet-600 px-4 py-2 font-bold text-white sm:col-span-2">{({nl:"Wijzigingen opslaan",fr:"Enregistrer",en:"Save changes",de:"Änderungen speichern"} as const)[locale]}</button>

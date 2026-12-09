@@ -30,3 +30,33 @@ test('production deploy is not modified or made dependent on an unvalidated epoc
  assert.match(deployment,/Require successful full CI for exact release commit/)
  assert.match(deployment,/Production Supabase RPC contract/)
 })
+
+test('fast validation catches missing or misplaced public RPC types for the new migration bundle',()=>{
+ const migrations=[
+  '20261205131000_distinguish_new_promotion_task_assignments.sql',
+  '20261205140000_owner_bound_god_sql_diagnostics.sql',
+  '20261205232000_admin_own_register_report_read.sql',
+  '20261206080600_private_own_register_operator_catalogue.sql',
+  '20261208005200_admin_register_review_pages.sql',
+  '20261208012200_admin_register_review_disposition.sql',
+  '20261208175001_administration_event_draft_location.sql',
+  '20261208191937_maker_error_closure_requires_current_occurrence.sql',
+ ].map(file=>readFileSync('supabase/migrations/'+file,'utf8')).join('\n')
+ const declared=[...migrations.matchAll(/^create function public\.([a-z0-9_]+)\(/gmi)].map(match=>match[1])
+ assert.equal(declared.length,11)
+ const types=readFileSync('types/crew-database.ts','utf8')
+ const functions=types.slice(types.indexOf('    Functions: {'),types.indexOf('    Enums: {'))
+ const names=[...functions.matchAll(/^      ([a-z0-9_]+):/gm)].map(match=>match[1])
+ assert.deepEqual(names,[...new Set(names)].sort(),'public RPCs must follow generated order, without duplicates')
+ for(const name of declared)assert.ok(names.includes(name),name+' missing from checked-in public database types')
+ assert.match(functions,/upt_own_register_admin_report: \{\n +Args: \{ p_event: string; p_workplace\?: string \}\n +Returns: Json\n/)
+ assert.match(functions,/upt_own_register_admin_review_page: \{\n +Args: \{ p_after_case: string; p_event: string; p_workplace\?: string \}\n +Returns: Json\n/)
+ assert.match(functions,/upt_own_register_admin_close_review: \{\n +Args: \{\n +p_confirmed: boolean\n +p_event: string\n +p_receipt: string\n +p_workplace: string\n +\}\n +Returns: Json\n/)
+ assert.match(functions,/upt_own_register_staff_transport: \{\n +Args: \{\n +p_command: string\n +p_event\?: string\n +p_half_pieces\?: number\n +p_received\?: number\n +p_request\?: string\n +p_session\?: string\n +p_station\?: string\n +p_tariff\?: number\n +p_tender_clear\?: boolean\n +p_tiles\?: Json\n +p_workplace\?: string\n +\}\n +Returns: Json\n/)
+ const rpcReference=JSON.parse(readFileSync('modern/scripts/rpc-reference.json','utf8'))
+ assert.ok(!rpcReference.requiredPublicRpcNames.includes('upt_own_register_staff_transport'),
+  'generation lists public-schema routines regardless of execute grants')
+ assert.match(functions,/upt_god_open_error_report: \{\n +Args: \{ p_report: string; p_token: string \}\n +Returns: Json\n/)
+ assert.match(functions,/upt_god_sql_diagnostics: \{\n +Args: \{ p_check: string; p_token: string \}\n +Returns: Json\n/)
+ assert.match(functions,/upt_my_promotion_assignment_summary: \{\n +Args: never\n +Returns: \{\n +in_progress: number\n +not_started: number\n +unclassified: number\n +\}\[\]/)
+})

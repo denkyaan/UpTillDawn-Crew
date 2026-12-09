@@ -3,7 +3,9 @@
 import {revalidatePath} from 'next/cache'
 import {administrationAccess} from '@/lib/administration/access'
 
-export type BulkReceiptState={ok:boolean;count:number;code:string|null}
+import {batchWriteOutcome,inspectInventoryBatch,type BulkReceiptState} from '@/lib/administration/inventory-batch-outcome'
+
+export type {BulkReceiptState} from '@/lib/administration/inventory-batch-outcome'
 const invalid:BulkReceiptState={ok:false,count:0,code:'invalid'}
 const uuid=/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i
 
@@ -19,7 +21,8 @@ export async function receiveAdminInventoryBatch(
  const document=String(form.get('document')??'')
  const raw=String(form.get('rows')??'')
  const confirmed=form.get('confirm')==='yes'
- if(!confirmed||!uuid.test(request)||!uuid.test(document)||raw.length>16000)
+ const check=form.get('intent')==='check'
+ if((!check&&!confirmed)||!uuid.test(request)||!uuid.test(document)||raw.length>16000)
   return invalid
  let rows:unknown
  try{rows=JSON.parse(raw)}catch{return invalid}
@@ -33,11 +36,15 @@ export async function receiveAdminInventoryBatch(
    seen.has(row.line))return invalid
   seen.add(row.line)
  }
- const {data,error}=await access.db.rpc('upt_admin_receive_inventory_batch' as never,{
-  p_request:request,p_document:document,p_rows:rows,
- } as never)
- if(error||typeof data!=='number'||data<1||data>50)
-  return {ok:false,count:0,code:'rejected'}
- revalidatePath('/portals/administration/modules/inventory')
- return {ok:true,count:data,code:null}
+ if(check)return inspectInventoryBatch(request,document,rows,access.user.id,
+  (ids,doc)=>access.db.from('admin_financial_lines').select('id,document_id').eq('document_id',doc).in('id',ids),
+  (ids,actor)=>access.db.from('admin_inventory_receipts').select('request_id,line_id,item_id,quantity,received_by').eq('received_by',actor).in('request_id',ids))
+ try{
+  const {data,error}=await access.db.rpc('upt_admin_receive_inventory_batch' as never,{
+   p_request:request,p_document:document,p_rows:rows,
+  } as never)
+  const result=batchWriteOutcome(data,error,rows.length)
+  if(result.ok)revalidatePath('/portals/administration/modules/inventory')
+  return result
+ }catch{return batchWriteOutcome(null,null,rows.length)}
 }

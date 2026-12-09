@@ -1,7 +1,9 @@
 'use client'
 
-import {useEffect,useMemo,useRef,useState} from 'react'
-import {maxTokenTiles,normalizeTokenSettings,standardTokenAmounts,standardTokenMinimum,type TokenSettings} from '../../lib/venue/paper-token-register'
+import {useEffect,useId,useMemo,useRef,useState} from 'react'
+import {ecoCupVoucherUnits} from '@/lib/venue/eco-cup-credit'
+import {EcoCupRatePreview} from './eco-cup-rate-preview'
+import {maxTokenTiles,inspectTokenSettings,standardTokenAmounts,standardTokenMinimum,tokenEurosToCents,type TokenSettings} from '../../lib/venue/paper-token-register'
 
 type Locale='nl'|'en'|'fr'|'de'
 const wording={
@@ -10,8 +12,20 @@ const wording={
  fr:['Paramètres des jetons','Prix par ticket (€)','Achat minimum (€)','Montants des tuiles (€)','Tuile','Enregistrer les paramètres','Enregistré.','Saisissez des montants valides et choisissez des valeurs différentes.','Enregistrement impossible. Votre saisie est conservée.','L’achat doit correspondre à un nombre entier de tickets.'],
  de:['Token-Einstellungen','Preis pro Bon (€)','Mindestkauf (€)','Kachelbeträge (€)','Kachel','Einstellungen speichern','Gespeichert.','Gib gültige Beträge ein und wähle unterschiedliche Kachelwerte.','Speichern fehlgeschlagen. Deine Eingaben bleiben erhalten.','An der Kasse ist eine ganze Anzahl Bons erforderlich.'],
 } as const
+const unreachableCopy={
+ nl:'Met deze tegelbedragen is geen aankoop in hele bonnetjes mogelijk binnen het bestelbereik. Pas de bonprijs, het minimum of de tegels aan.',
+ en:'These tiles cannot buy a whole number of vouchers within the order limits. Change the voucher price, minimum or tile amounts.',
+ fr:'Ces tuiles ne permettent aucun achat en tickets entiers dans les limites de commande. Modifiez le prix du ticket, le minimum ou les montants.',
+ de:'Diese Kachelbeträge ermöglichen innerhalb der Bestellgrenzen keinen Kauf ganzer Bons. Passe Bonpreis, Mindestbetrag oder Kachelwerte an.',
+} as const
 const asInput=(cents:number)=>(cents/100).toFixed(2)
 const stripLabels={nl:'Bonnetjes per strip',en:'Vouchers per strip',fr:'Tickets par bande',de:'Bons pro Streifen'} as const
+const fieldHints={
+ nl:{strip:'Bijvoorbeeld: vul 5 in als één papieren strip 5 bonnetjes telt. Dit verandert de prijs per bonnetje niet.',minimum:'Bedrag dat iemand minimaal in één aankoop betaalt. Bijvoorbeeld: bij €10 kan een bestelling van €5 niet worden afgerekend.'},
+ en:{strip:'For example, enter 5 if one paper strip holds 5 vouchers. This does not change the price per voucher.',minimum:'The lowest amount someone can pay in one purchase. For example, with a €10 minimum, a €5 order cannot be checked out.'},
+ fr:{strip:'Par exemple, saisissez 5 si une bande de papier contient 5 tickets. Cela ne change pas le prix par ticket.',minimum:'Montant minimum pour un achat. Par exemple, avec un minimum de 10 €, une commande de 5 € ne peut pas être payée.'},
+ de:{strip:'Gib z. B. 5 ein, wenn ein Papierstreifen 5 Bons enthält. Der Preis pro Bon ändert sich dadurch nicht.',minimum:'Niedrigster Betrag pro Einkauf. Bei einem Mindestbetrag von 10 € kann z. B. eine Bestellung über 5 € nicht bezahlt werden.'},
+} as const
 const halfLabels={
  nl:['Halve bonnetjes toestaan bij Drank','Tokens verkoopt alleen hele bonnetjes.'],
  en:['Allow half vouchers at the bar','The token desk still sells only whole vouchers.'],
@@ -24,12 +38,15 @@ const tileWords={
  fr:['Ajouter une tuile','Retirer la tuile','Avancer','Reculer','L’aperçu change au fil des modifications. Enregistrez pour conserver la disposition.'],
  de:['Betragskachel hinzufügen','Kachel entfernen','Nach vorne','Nach hinten','Die Vorschau aktualisiert sich beim Bearbeiten. Speichere das Layout.'],
 } as const
+export type TokenSettingsWithCup=TokenSettings & {ecoCupCents?:number}
 type SaveState='idle'|'pending'|'saved'|'invalid'|'failed'
 
-export function PaperTokenSettingsForm({saved,locale,locked=false,saveSettings,onDraft}:{
- saved?:TokenSettings;locale:Locale;locked?:boolean;saveSettings:(settings:TokenSettings)=>Promise<boolean>;onDraft?:(settings:TokenSettings|null)=>void
+export function PaperTokenSettingsForm({saved,locale,locked=false,saveBlocked=false,saveSettings,onDraft}:{
+ saved?:TokenSettingsWithCup;locale:Locale;locked?:boolean;saveBlocked?:boolean;saveSettings:(settings:TokenSettingsWithCup)=>Promise<boolean|'conflict'>;onDraft?:(settings:TokenSettings|null)=>void
 }){
+ const hintId=useId()
  const [voucher,setVoucher]=useState(saved?asInput(saved.voucherCents):'')
+ const [cup,setCup]=useState(saved?.ecoCupCents===undefined?'':asInput(saved.ecoCupCents))
  const [allowHalf,setAllowHalf]=useState(saved?.allowHalf??false)
  const [strip,setStrip]=useState(saved?String(saved.vouchersPerStrip):'')
  const [minimum,setMinimum]=useState(asInput(saved?.minimumCents??standardTokenMinimum))
@@ -38,7 +55,11 @@ export function PaperTokenSettingsForm({saved,locale,locked=false,saveSettings,o
  const busy=useRef(false)
  const [title,priceLabel,minLabel,tileGroup,tileLabel,save,savedLabel,invalid,failed,tips]=wording[locale]
  const [add,remove,earlier,later,previewNote]=tileWords[locale]
- const next=useMemo(()=>normalizeTokenSettings(voucher,minimum,amounts,strip,allowHalf),[voucher,minimum,amounts,strip,allowHalf])
+ const validation=useMemo(()=>inspectTokenSettings(voucher,minimum,amounts,strip,allowHalf),[voucher,minimum,amounts,strip,allowHalf])
+ const next=validation.status==='ready'?validation.settings:null
+ const cupCents=tokenEurosToCents(cup),voucherCents=tokenEurosToCents(voucher)
+ const invalidCup=Boolean(cup.trim()&&(cupCents===null||voucherCents===null||ecoCupVoucherUnits(cupCents,voucherCents,allowHalf)===null))
+ const unreachable=validation.status==='unreachable'
  useEffect(()=>{onDraft?.(next)},[next,onDraft])
  function changeAmounts(update:(previous:string[])=>string[]){
   setAmounts(update);setResult('idle')
@@ -54,10 +75,10 @@ export function PaperTokenSettingsForm({saved,locale,locked=false,saveSettings,o
  }
  const change=(setter:(n:string)=>void,value:string)=>{setter(value);setResult('idle')}
  async function submit(){
-  if(locked||busy.current)return
+  if(locked||saveBlocked||unreachable||invalidCup||busy.current)return
   if(!next){setResult('invalid');return}
   busy.current=true;setResult('pending')
-  try{setResult(await saveSettings(next)?'saved':'failed')}
+  try{const saved=await saveSettings(cupCents===null?next:{...next,ecoCupCents:cupCents});setResult(saved==='conflict'?'idle':saved?'saved':'failed')}
   catch{setResult('failed')}
   finally{busy.current=false}
  }
@@ -65,12 +86,15 @@ export function PaperTokenSettingsForm({saved,locale,locked=false,saveSettings,o
   <h2 className="font-bold">{title}</h2>
   <fieldset disabled={locked||result==='pending'} className="space-y-2">
    <label className="block">{priceLabel}<input inputMode="decimal" required maxLength={7} value={voucher} onChange={event=>change(setVoucher,event.currentTarget.value)} className="mt-1 block w-full rounded border p-2"/></label>
-   <label className="block">{stripLabels[locale]}<input inputMode="numeric" required maxLength={4} value={strip} onChange={event=>change(setStrip,event.currentTarget.value)} className="mt-1 block w-full rounded border p-2"/></label>
+   <label className="block">{stripLabels[locale]}<input inputMode="numeric" required maxLength={4} value={strip} aria-describedby={hintId+'-strip'} onChange={event=>change(setStrip,event.currentTarget.value)} className="mt-1 block w-full rounded border p-2"/></label>
+   <p id={hintId+'-strip'} className="text-sm text-muted-foreground">{fieldHints[locale].strip}</p>
    <div className="space-y-1">
     <label className="flex items-center gap-2"><input type="checkbox" checked={allowHalf} onChange={event=>{setAllowHalf(event.currentTarget.checked);setResult('idle')}}/>{halfLabels[locale][0]}</label>
     {allowHalf&&<p className="text-sm">{halfLabels[locale][1]}</p>}
    </div>
-   <label className="block">{minLabel}<input inputMode="decimal" required maxLength={7} value={minimum} onChange={event=>change(setMinimum,event.currentTarget.value)} className="mt-1 block w-full rounded border p-2"/></label>
+   <EcoCupRatePreview voucher={voucher} allowHalf={allowHalf} locale={locale} value={cup} onChange={value=>change(setCup,value)}/>
+   <label className="block">{minLabel}<input inputMode="decimal" required maxLength={7} value={minimum} aria-describedby={hintId+'-minimum'} onChange={event=>change(setMinimum,event.currentTarget.value)} className="mt-1 block w-full rounded border p-2"/></label>
+   <p id={hintId+'-minimum'} className="text-sm text-muted-foreground">{fieldHints[locale].minimum}</p>
    <fieldset className="grid grid-cols-1 gap-2 sm:grid-cols-2"><legend>{tileGroup}</legend>
     {amounts.map((amount,index)=><div key={index} className="rounded border p-2">
      <label className="block">{tileLabel} {index+1}<input required maxLength={7} inputMode="decimal" value={amount} className="mt-1 block w-full rounded border p-2"
@@ -85,7 +109,8 @@ export function PaperTokenSettingsForm({saved,locale,locked=false,saveSettings,o
    </fieldset>
    <p>{previewNote}</p>
    <p>{tips}</p>
-   <button type="submit" className="rounded border px-3 py-2">{save}</button>
+   {unreachable&&<p role="alert">{unreachableCopy[locale]}</p>}
+   <button type="submit" className="rounded border px-3 py-2" disabled={saveBlocked||unreachable||invalidCup}>{save}</button>
   </fieldset>
   {result==='saved'&&<p role="status">{savedLabel}</p>}
   {result==='invalid'||result==='failed'?<p role="alert">{result==='invalid'?invalid:failed}</p>:null}

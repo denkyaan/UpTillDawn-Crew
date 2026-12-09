@@ -15,7 +15,15 @@ import { administrationRoute } from '@/lib/administration/navigation'
 import { WeeztixScannerPanel } from '@/components/crew/weeztix-scanner-panel'
 import { isEntranceWorkplace } from '@/lib/weeztix-scanner'
 import { requestUiLocale } from '@/lib/server-locale'
+import { Suspense, lazy } from 'react'
 
+
+const StaffRegisterRehearsal=process.env.NEXT_PUBLIC_STAFF_REGISTER_REHEARSAL==='1'&&
+ process.env.NEXT_PUBLIC_SUPABASE_URL==='http://127.0.0.1:54321'
+ ?lazy(()=>import('./staff-register-rehearsal')):null
+
+const StaffRegisterLive=process.env.NEXT_PUBLIC_STAFF_REGISTER_UI==='1'
+ ?lazy(()=>import('./staff-register-live')):null
 
 type Person={id:string;full_name:string|null;role?:string|null}
 function StaffingFields({prefix,minimum=0,target=0,maximum=null}:{prefix:string;minimum?:number;target?:number;maximum?:number|null}){
@@ -27,7 +35,7 @@ function StaffingFields({prefix,minimum=0,target=0,maximum=null}:{prefix:string;
 }
 
 
-export async function WorkplaceWorkspace({searchParams,workspace="crew"}:{searchParams?:Promise<{event?:string;workplace?:string}>;workspace?:"crew"|"administration"}){
+export async function WorkplaceWorkspace({searchParams,workspace="crew"}:{searchParams?:Promise<{event?:string;workplace?:string;register?:string}>;workspace?:"crew"|"administration"}){
   const params=searchParams?await searchParams:{}
   const contextHref=(slug:string)=>workspace==="administration"?administrationRoute(slug):"/"+slug
   const locale=await requestUiLocale()
@@ -371,6 +379,17 @@ export async function WorkplaceWorkspace({searchParams,workspace="crew"}:{search
     return Number(bSelected)-Number(aSelected)||a.sort_order-b.sort_order||a.name.localeCompare(b.name,'nl')
   })
 
+  // The actual crew route can host the controlled rehearsal only on a
+  // disposable build. Selected context is the signed RLS-filtered card,
+  // never an arbitrary URL or a management portal in an alternate role.
+  const rehearsal=StaffRegisterRehearsal&&workspace==='crew'&&params.register==='rehearsal'&&isStaff&&!current.realIsAdmin&&!current.isOwner&&
+    displayWorkplaces.find(post=>post.is_active&&post.id===params.workplace&&post.event_id===params.event)
+
+  const registerCards=StaffRegisterLive&&workspace==='crew'&&params.register!=='rehearsal'&&
+    current.realRole==='staff'&&current.role==='staff'&&current.approved===true&&current.account_blocked===false&&current.isOwner===false
+    ?displayWorkplaces.filter(post=>post.is_active&&
+      (params.event===undefined||params.event===post.event_id)&&(params.workplace===undefined||params.workplace===post.id))
+      .map(post=>({eventId:post.event_id,workplaceId:post.id})):[]
   return <main id="werkplaatsbeheer" className="scroll-mt-24 space-y-5 p-4 md:p-8">
     <div>
       <h1 className="text-3xl font-black">Werkplaatsen & shifts</h1>
@@ -381,6 +400,11 @@ export async function WorkplaceWorkspace({searchParams,workspace="crew"}:{search
           : <p className="text-sm text-muted-foreground">Bekijk je toegewezen werkplek, shifturen en bevestig of weiger je dienst vanuit hetzelfde scherm.</p>}
     </div>
 
+    {StaffRegisterLive&&registerCards.length>0&&<Suspense fallback={null}><StaffRegisterLive
+      actorId={user.id} cards={registerCards} locale={locale}/></Suspense>}
+    {StaffRegisterRehearsal&&rehearsal&&<Suspense fallback={null}><StaffRegisterRehearsal
+      key={[user.id,rehearsal.event_id,rehearsal.id].join(':')} actorId={user.id} eventId={rehearsal.event_id}
+      workplaceId={rehearsal.id} locale={locale}/></Suspense>}
     {shiftChangeError&&<div className="rounded-xl border border-amber-500/40 bg-amber-500/5 p-4">
       <p className="text-sm font-bold text-amber-700">Planningwaarschuwing</p>
       <p className="mt-1 text-sm text-muted-foreground">Niet alle shiftwijzigingen konden worden geladen. Je bestaande planning blijft behouden. Vernieuw de pagina.</p>

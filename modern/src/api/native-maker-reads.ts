@@ -1,3 +1,4 @@
+import {validExactMakerReport} from "../../../lib/god-mode-error-triage.ts"
 // Original Maker/God Mode read paths extracted from Next. Every request still
 // needs the original signed Supabase session, the private God session cookie
 // AND upt_god_session_valid. No service-role key, GitHub token or management
@@ -56,11 +57,18 @@ export async function makerReadResponse(db:ReadDb,request:Request,cookieHeader:s
    return studio({rules:data||[]})
   }
   if(path==="/api/god/error-reports"){
+   if(url.searchParams.has("id")){
+    const id=z.string().uuid().safeParse(url.searchParams.get("id"))
+    if(!id.success||url.searchParams.getAll("id").length!==1)return studioMessage("Ongeldig foutrapport.",400)
+    const {data,error}=await db.rpc("upt_god_open_error_report",{p_token:token,p_report:id.data})
+    if(error||!validExactMakerReport(data,id.data))return studioMessage("Foutrapport is tijdelijk niet controleerbaar.",503)
+    return studio({report:data})
+   }
    const raw=url.searchParams.get("limit")
    const limit=Math.min(100,Math.max(1,Number(raw||50)||50))
    const {data,error}=await db.rpc("upt_god_error_reports",{p_token:token,p_limit:limit})
-   if(error)return failed()
-   return studio({reports:Array.isArray(data)?data:[]})
+   if(error||!Array.isArray(data))return studioMessage("Foutrapporten zijn tijdelijk niet controleerbaar.",503)
+   return studio({reports:data})
   }
   if(path==="/api/god/data"){
    const table=url.searchParams.get("table")

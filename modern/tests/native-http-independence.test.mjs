@@ -73,11 +73,11 @@ test("all 163 original action IDs reach a real guarded native dispatcher with no
  }
 })
 test("every source route is implemented in Hono or intentionally denied; config-only dependency is explicit",()=>{
- assert.equal(report.originalMethodPairs,84)
- assert.equal(report.nativeHttpMethodPairs,83)
+ assert.equal(report.originalMethodPairs,86)
+ assert.equal(report.nativeHttpMethodPairs,85)
  assert.equal(report.legacyHttpMethodPairs,0)
  assert.equal(report.deniedBySecurity,1)
- assert.equal(report.configurationDependentMethodPairs,5)
+ assert.equal(report.configurationDependentMethodPairs,7)
  assert.equal(report.fullCutoverAllowed,false)
  const config=JSON.parse(readFileSync(new URL("../wrangler.main-qa.jsonc",import.meta.url),"utf8"))
  assert.ok(!config.services.some(s=>s.binding==="MAIN_AUTH"))

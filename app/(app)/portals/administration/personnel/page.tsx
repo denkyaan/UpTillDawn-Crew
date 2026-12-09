@@ -16,7 +16,7 @@ const sectionNames={
  en:["Staff directory","Approvals and roles","Account management"],de:["Personalliste","Genehmigungen und Rollen","Kontoverwaltung"],
 } as const
 const base='/portals/administration/personnel'
-export default async function AdministrationPersonnel({searchParams}:{searchParams?:Promise<PersonnelApprovalSearch&{view?:string}>}={}){
+export default async function AdministrationPersonnel({searchParams}:{searchParams?:Promise<PersonnelApprovalSearch&{view?:string}>}){
  const user=await getCurrentUser()
  if(!user)redirect("/login")
  const locale=await requestUiLocale()

@@ -9,14 +9,18 @@ const {outputFiles}=await build({
  import {createRoot} from "react-dom/client"
  import {GeoapifyPlaceFields} from "./components/events/geoapify-place-fields"
  import {AddressAutocomplete} from "./components/crew/address-autocomplete"
+ import {BillingAddressFields} from "./components/administration/billing-address-fields"
+ import {DriverTransportForm} from "./components/crew/driver-transport-form"
  createRoot(document.querySelector("main")).render(<>
  <form id="event"><GeoapifyPlaceFields defaultVenue="Named Hall" defaultAddress="Existing private address" defaultLatitude={50} defaultLongitude={4}/></form>
  <form id="template"><GeoapifyPlaceFields withCoordinates={false}/></form>
  <form id="profile"><AddressAutocomplete name="address" defaultValue="Existing home"/></form>
+ <form id="billing"><BillingAddressFields locale={document.documentElement.lang} defaults={{street_address:"Private billing address",postal_code:"9000",city:"Existing city",country_code:"BE"}}/></form>
+ <section id="driver"><DriverTransportForm shiftId="11111111-1111-4111-8111-111111111111"/></section>
  </>)
  `},
  jsx:"automatic",bundle:true,write:false,
- plugins:[{name:"fixture-locale",setup(b){b.onResolve({filter:/^@\/lib\/locale-preferences$/},()=>({path:"locale",namespace:"fixture"}));b.onLoad({filter:/.*/,namespace:"fixture"},()=>({contents:'export const activeUiLocale=()=>document.documentElement.lang;export const LANGUAGE_APPLIED_EVENT="fixture-language"'}))}}],
+ plugins:[{name:"fixture-locale",setup(b){b.onResolve({filter:/^@\/lib\/locale-preferences$/},()=>({path:"locale",namespace:"fixture"}));b.onResolve({filter:/^@\/lib\/actions\/uptilldawn$/},()=>({path:"driver-action",namespace:"fixture"}));b.onLoad({filter:/.*/,namespace:"fixture"},({path})=>({contents:path==="driver-action"?'export const createDriverTransportTask=()=>{throw Error("No booking in address fixture")}':'export const activeUiLocale=()=>document.documentElement.lang;export const LANGUAGE_APPLIED_EVENT="fixture-language"'}))}}],
 })
 const server=createServer((req,res)=>{
  if(req.url==="/fixture.js"){res.setHeader("content-type","text/javascript");return res.end(outputFiles[0].contents)}
@@ -25,10 +29,15 @@ const server=createServer((req,res)=>{
   const q=url.searchParams.get("q")
   writes.push([q,url.searchParams.get("lang")])
   res.setHeader("content-type","application/json")
+  if(q?.startsWith("Broken search")&&writes.filter(([text])=>text===q).length===1){
+   return res.end(JSON.stringify({results:{incorrect:"not an array"}}))
+  }
+  if(q?.startsWith("In-flight cancelled search"))return
+  if(q?.startsWith("Stuck search")&&writes.filter(([text])=>text===q).length===1)return
   if(q==="Unavailable"){res.statusCode=503;return res.end(JSON.stringify({code:"lookup_unconfigured"}))}
-  return res.end(JSON.stringify({results:[{id:"fixture",name:"Provider Venue",addressLine1:"Fixture street",formatted:"Fixture street 3, 1000",latitude:50.8,longitude:4.3}]}))
+  return res.end(JSON.stringify({results:[{id:"fixture",name:"Provider Venue",addressLine1:"Fixture street",formatted:"Fixture street 3, 1000",latitude:50.8,longitude:4.3,streetAddress:"Fixture street 3",city:"Fixture City",countryCode:"BE"}]}))
  }
- res.setHeader("content-type","text/html");res.end('<!doctype html><html lang="de"><meta name="viewport" content="width=device-width, initial-scale=1"><main></main><script src="/fixture.js"></script>')
+ res.setHeader("content-type","text/html");res.end('<!doctype html><html lang="'+(["nl","fr","en","de"].includes(url.searchParams.get("lang"))?url.searchParams.get("lang"):"de")+'"><meta name="viewport" content="width=device-width, initial-scale=1"><main></main><script src="/fixture.js"></script>')
 })
 await new Promise(resolve=>server.listen(0,"127.0.0.1",resolve))
 let browser
@@ -67,10 +76,135 @@ try{
  await home.tap()
  await page.waitForTimeout(360)
  assert.ok(!writes.some(([q])=>q.includes("Existing")))
+ // Changing focus twice in the same gesture must not let an old blur
+ // cancel a new search (including switching back with a keyboard).
+ await home.evaluate(input=>{input.blur();input.focus()})
  await home.fill("Neue Wohnung")
+ await profile.getByRole("option").waitFor({timeout:2000})
  await profile.getByRole("option").tap()
  assert.equal(await value(profile,"address"),"Fixture street 3, 1000")
- console.log("German touch and keyboard location lookup, no saved address leak, venue retained, manual fallback and event template persistence: OK")
+ await page.close()
+ const labelByLocale={
+  nl:["Locatie","Adres","Adres opzoeken (optioneel)"],
+  fr:["Lieu","Adresse","Rechercher une adresse (facultatif)"],
+  en:["Venue","Address","Look up address (optional)"],
+  de:["Ort","Adresse","Adresse suchen (optional)"],
+ }
+ for(const [lang,[venueLabel,addressLabel,billingLabel]] of Object.entries(labelByLocale)){
+  for(const mobile of [false,true]){
+   const page=await browser.newPage({viewport:mobile?{width:390,height:844}:{width:1280,height:900},isMobile:mobile,hasTouch:mobile})
+   await page.goto("http://127.0.0.1:"+server.address().port+"?lang="+lang)
+   const profile=page.locator("#profile"), event=page.locator("#event"), billing=page.locator("#billing")
+   const place=event.getByRole("combobox",{name:venueLabel,exact:true})
+   const address=event.getByRole("combobox",{name:addressLabel,exact:true})
+   const profileAddress=profile.getByRole("combobox",{name:addressLabel,exact:true})
+   const billingAddress=billing.getByRole("combobox",{name:billingLabel,exact:true})
+   for(const form of [event,profile,billing])await form.getByRole("checkbox").check()
+   await address.focus()
+   await address.evaluate(input=>{input.blur();input.focus()})
+   await address.fill("Event search "+lang)
+   const eventOption=event.getByRole("option")
+   await eventOption.waitFor({timeout:2000})
+   await address.press("ArrowDown")
+   assert.equal(await address.getAttribute("aria-activedescendant"),await eventOption.getAttribute("id"))
+   await address.press("Enter")
+   assert.equal(await value(event,"venue"),"Named Hall")
+   assert.equal(await value(event,"address"),"Fixture street 3, 1000")
+   assert.equal(await value(event,"latitude"),"50.8")
+   await place.focus()
+   await place.evaluate(input=>{input.blur();input.focus()})
+   await place.fill("Venue search "+lang)
+   await eventOption.waitFor({timeout:2000})
+   if(mobile)await eventOption.tap();else await eventOption.click()
+   assert.equal(await value(event,"venue"),"Provider Venue")
+   for(const [form,input,query] of [[profile,profileAddress,"Profile search "],[billing,billingAddress,"Billing search "]]){
+    await input.focus()
+    await input.evaluate(node=>{node.blur();node.focus()})
+    await input.fill(query+lang)
+    const result=form.getByRole("option")
+    await result.waitFor({timeout:2000})
+    if(mobile)await result.tap();else await result.click()
+   }
+   assert.equal(await value(profile,"address"),"Fixture street 3, 1000")
+   assert.equal(await value(billing,"street_address"),"Fixture street 3")
+   assert.equal(await value(billing,"postal_code"),"9000")
+   assert.equal(await value(billing,"city"),"Fixture City")
+   assert.deepEqual(writes.slice(-4),["Event search ","Venue search ","Profile search ","Billing search "].map(q=>[q+lang,lang]))
+   const retryLabel={nl:"Zoeken opnieuw proberen",fr:"Relancer la recherche",en:"Retry lookup",de:"Suche erneut versuchen"}[lang]
+   for(const [form,input,query] of [[event,address,"Event"],[profile,profileAddress,"Profile"],[billing,billingAddress,"Billing"]]){
+    const broken="Broken search "+query+" "+lang+" "+mobile
+    await input.fill(broken)
+    await form.locator("[data-address-lookup-failed]").waitFor({timeout:2000})
+    assert.equal(await form.getByRole("option").count(),0)
+    assert.equal(await input.inputValue(),broken)
+    const retry=form.getByRole("button",{name:retryLabel,exact:true})
+    if(mobile)await retry.tap();else{await retry.focus();await retry.press("Enter")}
+    await form.getByRole("option").waitFor({timeout:2000})
+    assert.equal(writes.filter(([q,l])=>q===broken&&l===lang).length,2)
+    assert.equal(await input.inputValue(),broken)
+    if(query==="Event")assert.equal(await value(event,"latitude"),"","bad or retried results are not selected")
+    if(query==="Billing")assert.equal(await value(billing,"postal_code"),"9000")
+   }
+   const driver=page.locator("#driver")
+   const template=page.locator("#template")
+   await driver.locator("summary").click()
+   await driver.getByRole("checkbox").first().check()
+   await template.getByRole("checkbox").check()
+   const driverInput=driver.locator('input[name="address"]')
+   const templateInput=template.getByRole("combobox",{name:addressLabel,exact:true})
+   await page.clock.install({time:new Date("2026-12-01T12:00:00Z")})
+   await page.clock.pauseAt(new Date("2026-12-01T12:00:05Z"))
+   for(const [form,input,area] of [[event,place,"venue"],[profile,profileAddress,"profile"],[billing,billingAddress,"billing"],[driver,driverInput,"driver"],[template,templateInput,"template"]]){
+    const query="Cancelled search "+area+" "+lang+" "+mobile
+    await input.fill(query)
+    await page.clock.runFor(250)
+    await input.press("Escape")
+    await page.clock.runFor(300)
+    assert.equal(writes.filter(([q])=>q===query).length,0,query+": Escape cancels the queued online lookup")
+    assert.equal(await form.locator('button[role="option"]').count(),0)
+    assert.equal(await input.inputValue(),query)
+    const blurQuery="Blurred search "+area+" "+lang+" "+mobile
+    await input.fill(blurQuery)
+    await page.clock.runFor(250)
+    await input.evaluate(node=>node.blur())
+    await page.clock.runFor(300)
+    assert.equal(writes.filter(([q])=>q===blurQuery).length,0,blurQuery+": leaving the field cancels the queued lookup immediately")
+    assert.equal(await input.inputValue(),blurQuery)
+   }
+   const inFlight="In-flight cancelled search "+lang+" "+mobile
+   await driverInput.fill(inFlight)
+   await page.clock.runFor(350)
+   await driver.getByText({nl:"Adressen zoeken…",fr:"Recherche d’adresses…",en:"Searching addresses…",de:"Adressen werden gesucht…"}[lang],{exact:true}).waitFor()
+   const cancelled=page.waitForEvent("requestfailed",{predicate:r=>new URL(r.url()).searchParams.get("q")===inFlight})
+   await driverInput.press("Escape")
+   await cancelled
+   assert.equal(await driver.locator('button[role="option"]').count(),0)
+   assert.equal(await driverInput.inputValue(),inFlight)
+   const resumeQuery="Refocus pending "+lang+" "+mobile
+   await templateInput.fill(resumeQuery)
+   await page.clock.runFor(245)
+   await templateInput.evaluate(node=>{node.blur();node.focus()})
+   await page.clock.runFor(390)
+   await template.getByRole("option").waitFor({timeout:2000})
+   assert.equal(writes.filter(([q])=>q===resumeQuery).length,1)
+   const stuck="Stuck search "+lang+" "+mobile
+   await profileAddress.fill(stuck)
+   await page.clock.runFor(400)
+   await profile.getByText({nl:"Adressen zoeken…",fr:"Recherche d’adresses…",en:"Searching addresses…",de:"Adressen werden gesucht…"}[lang],{exact:true}).waitFor()
+   assert.equal(writes.filter(([q])=>q===stuck).length,1)
+   await page.clock.fastForward(10_100)
+   await profile.locator("[data-address-lookup-failed]").waitFor({timeout:2000})
+   assert.equal(await profileAddress.inputValue(),stuck)
+   const timedRetry=profile.getByRole("button",{name:retryLabel,exact:true})
+   if(mobile)await timedRetry.tap();else await timedRetry.click()
+   await page.clock.runFor(350)
+   await profile.getByRole("option").waitFor({timeout:2000})
+   assert.equal(writes.filter(([q])=>q===stuck).length,2)
+   await page.close()
+   console.log("PASS location focus recovery, malformed response retry and bounded lookup",lang,mobile?"mobile":"desktop")
+  }
+ }
+ console.log("Eight localized device scenarios and existing German manual fallback, template persistence and no saved-address lookup passed.")
 }finally{
  await browser?.close()
  await new Promise(resolve=>server.close(resolve))

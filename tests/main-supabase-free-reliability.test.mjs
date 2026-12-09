@@ -32,7 +32,7 @@ test('Chat terminates all six read-only Supabase queries on the same deadline',(
 test('Administration remains usable and truthful when status reads hang',()=>{
  assert.match(dashboard,/const stop=AbortSignal\.timeout\(16_000\)/)
  assert.match(dashboard,/Promise\.race\(\[loadOverviewData\(db,currentUserId\)\.catch\(\(\)=>null\),hardStop\]\)/)
- assert.match(dashboard,/else setLoadFailed\(true\)/)
+ assert.match(dashboard,/else \{setSnapshot\(null\);setLoadFailed\(true\)\}/)
  assert.match(dashboard,/data-administration-overview-loading="true"/)
  assert.match(dashboard,/loadFailed\?t\.error/)
  assert.match(dashboard,/data-administration-priority=\{item\.id\}/)

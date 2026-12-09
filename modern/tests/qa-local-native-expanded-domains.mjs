@@ -268,9 +268,11 @@ export async function runRemainingDomains(c){
    await invoke(officeAction,head,taskAction('updateAssignment'),{task_id:task.id,user_id:unrelated.id})
    assert.equal((await read(a.from('task_assignments').select('id').eq('task_id',task.id).eq('user_id',unrelated.id),'TASK_ASSIGN_OTHER')).length,1)
   })
+  await invoke(crewEvent,head,crew('assignAvailableCrewShift'),{event_id:e.id,workplace_id:post.id,user_id:promoter.id,role_name:'QA Promotion',start:e.start_at,end:e.end_at})
   await verified(promotionAdmin('assignPromotionTask'),async()=>{
    await invoke(officeAction,head,promotionAdmin('assignPromotionTask'),{task_id:task.id,user_id:promoter.id})
-   assert.equal((await read(a.from('task_assignments').select('id').eq('task_id',task.id).eq('user_id',promoter.id),'PROMO_ASSIGN')).length,1)
+   const assigned=await one(a.from('task_assignments').select('portal_scope').eq('task_id',task.id).eq('user_id',promoter.id),'PROMO_ASSIGN')
+   assert.equal(assigned.portal_scope,'promotion')
   })
   await verified(promotionAdmin('removePromotionAssignment'),async()=>{
    const r=await one(a.from('task_assignments').select('id').eq('task_id',task.id).eq('user_id',promoter.id),'PROMO_REMOVE_FIXTURE')

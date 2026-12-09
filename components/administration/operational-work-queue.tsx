@@ -4,6 +4,7 @@ import {redirect} from 'next/navigation'
 import {revalidatePath} from 'next/cache'
 import {administrationAccess} from '@/lib/administration/access'
 import {administrationDeadline} from '@/lib/administration/deadline'
+import {workQueueAvailability} from '@/lib/administration/operational-work-queue-availability'
 import type {SupportedUiLocale} from '@/lib/locale-preferences'
 
 const copy={
@@ -52,8 +53,18 @@ async function saveCase(form:FormData){
 }
 export default async function OperationalWorkQueue({kind,locale,events,page=1,statusFilter='all',caseId}:{kind:Kind;locale:SupportedUiLocale;events:{id:string;name:string}[];page?:number;statusFilter?:string;caseId?:string}){
  const access=await administrationAccess()
- if(!access.ok)return null
  const t=copy[locale]
+ if(!access.ok){
+  const availability=workQueueAvailability[locale]
+  const temporary=access.status===503
+  // The Office link still has a destination, but never load data or render
+  // actions until a freshly signed access check permits this work queue.
+  return <section id="administration-work-queue" tabIndex={-1} aria-labelledby="administration-work-queue-title" className="scroll-mt-24 space-y-3 rounded-2xl border bg-card p-5" data-no-translate>
+   <h2 id="administration-work-queue-title" className="text-lg font-semibold">{t.title}</h2>
+   <p role="alert">{temporary?availability.temporary:availability.denied}</p>
+   {temporary&&<a href="" className="inline-flex rounded-lg border px-3 py-2 text-sm font-semibold">{availability.retry}</a>}
+  </section>
+ }
  const knownStatuses=['open','submitted','approved','rejected','completed','cancelled'] as const
  const focus=typeof caseId==='string'&&/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(caseId)?caseId:null
  const status=!focus&&knownStatuses.some(value=>value===statusFilter)?statusFilter:'all'
@@ -67,7 +78,7 @@ export default async function OperationalWorkQueue({kind,locale,events,page=1,st
  const {data,error,count}=await query.order('due_at',{ascending:true})
   .order('id',{ascending:true}).range(offset,offset+pageSize-1)
  const pageHref=(target:number,filter=status)=>'/portals/administration/modules/'+kind+'?'+new URLSearchParams({page:String(target),...(filter==='all'?{}:{status:filter})}).toString()
- return <section id="administration-work-queue" className="space-y-4 rounded-2xl border bg-card p-5"><h2 className="text-lg font-semibold">{t.title}</h2><p className="text-sm text-muted-foreground">{t.intro}</p>
+ return <section id="administration-work-queue" tabIndex={-1} aria-labelledby="administration-work-queue-title" className="scroll-mt-24 space-y-4 rounded-2xl border bg-card p-5"><h2 id="administration-work-queue-title" className="text-lg font-semibold">{t.title}</h2><p className="text-sm text-muted-foreground">{t.intro}</p>
   <form action={saveCase} className="grid gap-3 sm:grid-cols-2"><input type="hidden" name="kind" value={kind}/>
    <label className="grid gap-1 text-sm">{t.name}<input required name="title" minLength={3} maxLength={180} className="rounded-lg border bg-background p-2"/></label>
    <label className="grid gap-1 text-sm">{t.deadline}<input required type="date" name="deadline" className="rounded-lg border bg-background p-2"/></label>

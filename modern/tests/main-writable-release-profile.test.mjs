@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {MAIN_ORIGIN, MAIN_QA_DATABASE, PRODUCTION_DATABASE, runtimeForRequest} from '../src/api/runtime-scope.ts'
 import {releaseTopology} from '../scripts/standalone-release-plan.mjs'
-import {writableMainReleaseProfile,verifyWritableMainBindings} from '../scripts/main-writable-release-profile.mjs'
+import {disposableMainRegisterProfile,planWritableMainVars,writableMainReleaseProfile,verifyWritableMainBindings} from '../scripts/main-writable-release-profile.mjs'
 
 test('writable release uses canonical Main and a matched client and Worker profile',()=>{
  const topology=releaseTopology()
@@ -43,4 +43,45 @@ test('candidate keeps existing bindings and rejects legacy auth and readonly bin
  for(const name of ['MAIN_AUTH','MAIN_AUTH_RUNTIME','UPT_MIGRATION_INACTIVE_PREVIEW_READ_ONLY']){
   assert.throws(()=>verifyWritableMainBindings({previous,candidate:[...candidate,{name,type:'plain_text',text:'false'}],profile}),/LEGACY_OR_READ_ONLY_BINDING/)
  }
+})
+
+test('ordinary Main cannot inherit or stage the isolated staff-register pilot',()=>{
+ const profile=writableMainReleaseProfile()
+ const original=[{name:'RESEND_API_KEY',type:'secret_text'},
+  {name:'SECURITY_FROM_EMAIL',type:'plain_text',text:'fixture@example.test'},
+  {name:'OPS_CONFIG',type:'json',json:{enabled:true}}]
+ const candidate=[...original,...Object.entries(profile.config.vars).map(([name,text])=>({name,text,type:'plain_text'}))]
+ assert.equal(profile.buildEnv.VITE_STAFF_REGISTER_UI,'0')
+ assert.equal(profile.buildEnv.VITE_STAFF_REGISTER_REHEARSAL,'0')
+ assert.deepEqual({...planWritableMainVars(original,profile)},{SECURITY_FROM_EMAIL:'fixture@example.test',OPS_CONFIG:{enabled:true}})
+ for(const binding of [
+  {name:'UPT_STAFF_REGISTER_RUNTIME',type:'plain_text',text:'main'},
+  {name:'UPT_STAFF_REGISTER_HTTP_ENABLED',type:'plain_text',text:'false'},
+  {name:'UPT_STAFF_REGISTER_MAIN_TEST_EVENT',type:'plain_text',text:'synthetic-event'},
+  {name:'UPT_STAFF_REGISTER_MAIN_TEST_OPERATOR',type:'secret_text'},
+  {name:'UPT_STAFF_REGISTER_FUTURE_FLAG',type:'json',json:{enabled:false}},
+ ]){
+  assert.throws(()=>planWritableMainVars([...original,binding],profile),/LIVE_STAFF_REGISTER_PILOT/)
+  assert.throws(()=>verifyWritableMainBindings({previous:[...original,binding],candidate,profile}),/LIVE_STAFF_REGISTER_PILOT/)
+  assert.throws(()=>verifyWritableMainBindings({previous:original,candidate:[...candidate,binding],profile}),/CANDIDATE_STAFF_REGISTER_PILOT/)
+  const topology=releaseTopology()
+  assert.throws(()=>writableMainReleaseProfile({...topology,main:{...topology.main,vars:{...topology.main.vars,[binding.name]:'false'}}}),/PROFILE_SCOPE/)
+ }
+})
+
+test('disposable pilot builds only its browser UI, with invalid fixture credentials and no grants',()=>{
+ const ordinary=writableMainReleaseProfile(),disposable=disposableMainRegisterProfile()
+ assert.notEqual(disposable.config.name,ordinary.config.name)
+ assert.notEqual(disposable.config.vars.SUPABASE_ANON_KEY,ordinary.config.vars.SUPABASE_ANON_KEY)
+ assert.equal(disposable.config.vars.SUPABASE_ANON_KEY,'sb_publishable_signed_register_fixture')
+ assert.equal(disposable.buildEnv.VITE_SUPABASE_ANON_KEY,disposable.config.vars.SUPABASE_ANON_KEY)
+ assert.equal(disposable.config.vars.SUPABASE_URL,MAIN_QA_DATABASE)
+ assert.equal(disposable.config.workers_dev,false)
+ assert.equal(disposable.config.preview_urls,false)
+ assert.equal(disposable.config.services,undefined)
+ assert.equal(disposable.buildEnv.VITE_STAFF_REGISTER_UI,'1')
+ assert.equal(disposable.buildEnv.VITE_STAFF_REGISTER_REHEARSAL,'0')
+ assert.ok(!Object.keys(disposable.config.vars).some(name=>name.startsWith('UPT_STAFF_REGISTER_')))
+ const candidate=Object.entries(disposable.config.vars).map(([name,text])=>({name,text,type:'plain_text'}))
+ assert.throws(()=>verifyWritableMainBindings({previous:[],candidate}),/RUNTIME_VARIABLE_MISMATCH/)
 })

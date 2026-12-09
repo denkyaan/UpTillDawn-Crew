@@ -12,10 +12,11 @@ test('Production readiness preflight is metadata-only, pinned to required schema
   'upt_administration_save_event_draft',
   'upt_current_effective_role',
   'upt_administration_timesheet_labels',
-  'upt_private.integration_connections',
   'upt_can_manage_integrations',
   'admin_provider_bank_settlements',
  ])assert.ok(source.includes(check),check)
+ assert.match(source,/private_relations\(relation_name,object_oid\)[\s\S]*?n\.nspname='upt_private'/)
+ assert.match(source,/FROM private_relations WHERE relation_name='integration_connections'/)
  assert.match(source,/BLOCK RELEASE/)
  assert.match(source,/main_tip_migration_in_history', false/)
  const baseline=read('lib/release-baseline.ts')

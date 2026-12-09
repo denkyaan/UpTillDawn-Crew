@@ -5,7 +5,7 @@
  * one/two hours. Never use the server's timezone for local roster inputs.
  *
  * DST gaps are invalid instants; the autumn repeated hour is ambiguous.
- * Reject both rather than choosing an offset without informing the planner.
+ * Reject gaps, and require an explicit occurrence before accepting a repeated time.
  */
 const BRUSSELS_TIME_ZONE = "Europe/Brussels"
 
@@ -28,7 +28,9 @@ export class RosterTimeError extends Error {
  }
 }
 
-export function parseBrusselsRosterTime(value:string):Date {
+export type BrusselsClockOccurrence="earlier"|"later"
+
+export function parseBrusselsRosterTime(value:string,occurrence?:BrusselsClockOccurrence):Date {
  // HTML datetime-local minute precision, future-oriented years 2000-2099.
  const match=/^(20\d{2})-(0[1-9]|1[0-2])-([0-2]\d|3[01])T([01]\d|2[0-3]):([0-5]\d)$/.exec(value)
  if(!match)throw new RosterTimeError("invalid")
@@ -50,6 +52,22 @@ export function parseBrusselsRosterTime(value:string):Date {
    Number(parts.minute)===minute
  })
  if(matches.length===0)throw new RosterTimeError("missing")
- if(matches.length>1)throw new RosterTimeError("ambiguous")
+ if(matches.length>1){
+  if(occurrence!=="earlier"&&occurrence!=="later")throw new RosterTimeError("ambiguous")
+  matches.sort((a,b)=>a.getTime()-b.getTime())
+  return matches[occurrence==="earlier"?0:1]
+ }
  return matches[0]
+}
+
+const recordedFormatters=new Map<string,Intl.DateTimeFormat>()
+
+export function brusselsRecordedTime(value:string,locale:string):string{
+ let format=recordedFormatters.get(locale)
+ if(!format){
+  format=new Intl.DateTimeFormat(locale,{timeZone:BRUSSELS_TIME_ZONE,
+   year:"numeric",month:"2-digit",day:"2-digit",hour:"2-digit",minute:"2-digit",timeZoneName:"shortOffset",hourCycle:"h23"})
+  recordedFormatters.set(locale,format)
+ }
+ return format.format(new Date(value))
 }

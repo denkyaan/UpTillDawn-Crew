@@ -35,8 +35,8 @@ export async function changePromotionTaskStatus(formData: FormData) {
     const { data: blocked, error: blockError } = await db.rpc("upt_promotion_is_blocked" as never);
     if (blockError || blocked)
         throw new Error("Promotion access blocked");
-    const { data: assigned, error: assignmentError } = await db.from("task_assignments").select("id,status,confirmed_at").eq("id", id).eq("user_id", user.id).maybeSingle();
-    if (assignmentError || !assigned || (assigned.status !== "NOT STARTED" && (assigned.status !== "IN PROGRESS" || assigned.confirmed_at !== null)))
+    const { data: assigned, error: assignmentError } = await db.from("task_assignments").select("id,status,confirmed_at,portal_scope").eq("id", id).eq("user_id", user.id).maybeSingle();
+    if (assignmentError || !assigned || assigned.portal_scope === "event_operations" || (assigned.status !== "NOT STARTED" && (assigned.status !== "IN PROGRESS" || assigned.confirmed_at !== null)))
         throw new Error("Only your open assignment can be started or confirmed");
     const { error } = await db.rpc("upt_start_promotion_task", { p_assignment: id });
     if (error)
@@ -55,8 +55,8 @@ export async function submitPromotionEvidence(formData: FormData) {
     const { data: blocked, error: blockError } = await db.rpc("upt_promotion_is_blocked" as never);
     if (blockError || blocked)
         throw new Error("Promotion access blocked");
-    const { data: assigned, error: assignmentError } = await db.from("task_assignments").select("id,status").eq("id", assignment).eq("user_id", user.id).maybeSingle();
-    if (assignmentError || !assigned || assigned.status !== "IN PROGRESS")
+    const { data: assigned, error: assignmentError } = await db.from("task_assignments").select("id,status,portal_scope").eq("id", assignment).eq("user_id", user.id).maybeSingle();
+    if (assignmentError || !assigned || assigned.portal_scope === "event_operations" || assigned.status !== "IN PROGRESS")
         throw new Error("Assignment must be in progress to submit evidence");
     const bytes = Buffer.from(await file.arrayBuffer());
     if (bytes.length !== file.size || bytes.length > 10 * 1024 * 1024)

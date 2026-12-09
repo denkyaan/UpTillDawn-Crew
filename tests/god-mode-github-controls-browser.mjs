@@ -1,0 +1,252 @@
+import assert from 'node:assert/strict'
+import {createServer} from 'node:http'
+import {build} from 'esbuild'
+import {chromium} from 'playwright'
+import {resolve} from 'node:path'
+
+const {outputFiles}=await build({
+ stdin:{sourcefile:'god-studio-browser-fixture.tsx',resolveDir:process.cwd(),loader:'tsx',contents:`
+  import {createRoot} from 'react-dom/client'
+  import {GodStudio} from './components/god-mode/god-studio'
+  createRoot(document.querySelector('main')).render(<GodStudio/>)
+ `},
+ define:{'process.env.NEXT_PUBLIC_SUPABASE_URL':'"http://127.0.0.1:54321"','process.env.NODE_ENV':'"development"'},
+ bundle:true,jsx:'automatic',write:false,outfile:'fixture.js',
+ plugins:[{name:'mock-unrelated-maker-panels',setup(builder){
+  const paths=/^(next\/dynamic|\.\/(god-mode-editor|god-visual-builder|god-automation-builder|god-data-editor|maker-overview|maker-logs|code-editor))$/
+  builder.onResolve({filter:paths},args=>({path:args.path,namespace:'unused-panel'}))
+  builder.onLoad({filter:/.*/,namespace:'unused-panel'},args=>({contents:args.path==='next/dynamic'?`import {createElement} from 'react'; export default ()=>({value,onChange,readOnly})=>createElement('textarea',{'aria-label':'Fixture source editor',value,readOnly,onChange:e=>onChange(e.target.value)})`:'export default function Placeholder(){return null}; export {Placeholder as GodModeEditor, Placeholder as GodVisualBuilder, Placeholder as GodAutomationBuilder, Placeholder as GodDataEditor, Placeholder as GodSqlEditor, Placeholder as MakerOverview, Placeholder as MakerLogs};',loader:'js',resolveDir:process.cwd()}))
+  builder.onResolve({filter:/^@\//},async args=>builder.resolve(resolve(process.cwd(),args.path.slice(2)),{kind:args.kind,resolveDir:process.cwd()}))
+ }}],
+})
+const bundle=outputFiles.find(file=>file.path.endsWith('.js')).contents
+let sqlDiagnosticAttempt=0; const sqlCalls=[]
+let stored=false,managedMode="off",statusReads=0,sourceReads=0,disconnects=0
+const proposalCalls=[]
+let sourceRevision='a'.repeat(40)
+const sourceFile='app/layout.tsx'
+const server=createServer(async(req,res)=>{
+ const url=new URL(req.url,'http://127.0.0.1')
+ if(url.pathname==='/fixture.js'){res.setHeader('content-type','text/javascript');return res.end(bundle)}
+ if(url.pathname.startsWith('/api/')){
+  const json=(value,code=200)=>{res.statusCode=code;res.setHeader('content-type','application/json');return res.end(JSON.stringify(value))}
+  if(url.pathname==='/api/god/source'){
+   if(url.searchParams.get('action')==='connection-status'){statusReads++;return json({credentialStored:managedMode.startsWith('storage:')?null:stored,managedReadStatus:managedMode==='off'?'not-configured':managedMode==='invalid'?'invalid':'configured'})}
+   if(url.searchParams.get('purpose')==='proposal'){
+    proposalCalls.push('read:'+String(url.searchParams.get('action')||'tree'))
+    if(url.searchParams.get('action')==='file'){
+     assert.equal(url.searchParams.get('path'),'app/layout.tsx')
+     assert.equal(url.searchParams.get('ref'),'a'.repeat(40))
+     return json({content:'export const title = "Fixture"'})
+    }
+    assert.equal(url.searchParams.get('ref'),'a'.repeat(40),'refresh is pinned to the original draft, not a newer Main')
+    return json({head:'a'.repeat(40),files:[{path:'app/layout.tsx',size:28}],connected:false,credentialStored:false,managedReadConnected:true})
+   }
+   if(managedMode==='source:roll-forward'){
+    if(url.searchParams.get('action')==='file'){
+     const revision=url.searchParams.get('ref')
+     assert.ok(['a'.repeat(40),'b'.repeat(40)].includes(revision))
+     assert.equal(url.searchParams.get('path'),sourceFile)
+     return json({content:'export const previous = "'+revision[0]+'"'})
+    }
+    sourceReads++
+    return json({head:sourceRevision,files:[{path:sourceFile,size:30}],connected:false,
+     credentialStored:false,managedReadConnected:true,personalWriteStatus:'none'})
+   }
+   sourceReads++
+   if(managedMode==='on'||managedMode==='storage:on'||managedMode.startsWith('write:')){
+    const write=managedMode==='on'?'none':managedMode==='storage:on'?'unavailable':managedMode.slice(6)
+    return json({head:'a'.repeat(40),files:[],connected:write==='verified',
+     credentialStored:write==='verified'||write==='denied',managedReadConnected:true,personalWriteStatus:write})
+   }
+   if(managedMode==='unavailable'||managedMode==='storage:down'||managedMode==='invalid')return json({error:'GitHub tijdelijk niet beschikbaar.'},503)
+   return json({error:'GitHub API-limiet bereikt.',code:'github_rate_limited',retryAfter:60},429)
+  }
+  if(url.pathname==='/api/god/text-execution'){
+   assert.equal(req.method,'POST')
+   let raw='';for await(const data of req)raw+=data
+   assert.deepEqual(JSON.parse(raw),{message:'Testvoorstel zonder publicatie'})
+   proposalCalls.push('draft')
+   return json({base:'a'.repeat(40),title:'Fictief concept',answer:'Niet gepubliceerd',
+    changes:[{path:'app/layout.tsx',content:'export const title = "New"'}],selectedFiles:['app/layout.tsx']})
+  }
+  if(url.pathname==='/api/god/sql'){
+   if(!url.searchParams.has('diagnostic'))return json({connected:false,environment:'main'})
+   sqlCalls.push([req.method,url.search])
+   sqlDiagnosticAttempt++
+   if(sqlDiagnosticAttempt===1)return json({},503)
+   return json({environment:sqlDiagnosticAttempt===2?'production':'main',diagnostic:{mode:'managed-diagnostics',readOnly:true,ok:true}})
+  }
+  if(url.pathname==='/api/god/error-reports')return json({reports:[]})
+  if(url.pathname==='/api/god/connection'){assert.equal(req.method,'DELETE');disconnects++;stored=false;return json({ok:true})}
+  return json({error:'unexpected fixture route'},404)
+ }
+ const locale=['nl','en','fr','de'].includes(url.searchParams.get('locale'))?url.searchParams.get('locale'):'nl'
+ res.setHeader('content-type','text/html');res.end('<!doctype html><html lang="'+locale+'"><meta name="viewport" content="width=device-width, initial-scale=1"><style>@media(max-width:639px){.hidden{display:none}}@media(min-width:640px){.sm\\:hidden{display:none}}</style><main></main><script>window.process={env:{}}</script><script src="/fixture.js"></script>')
+})
+await new Promise(r=>server.listen(0,'127.0.0.1',r))
+const words={nl:['Geavanceerd','Koppelingen'],en:['Advanced','Connections'],fr:['Avancé','Connexions'],de:['Erweitert','Verbindungen']}
+const managedWords={
+ nl:['De server leest GitHub','De beheerde verbinding is ingesteld'],
+ en:['The server reads GitHub','The managed connection is configured'],
+ fr:['Le serveur lit GitHub','La connexion gérée est configurée'],
+ de:['Der Server liest GitHub','Die verwaltete Verbindung ist eingerichtet'],
+}
+const statusWords={
+ nl:['GitHub-status opnieuw controleren','De GitHub-instelling op de server is onvolledig','GitHub kon tijdelijk niet worden gelezen.','GitHub beperkt de aanvragen.','Op deze server is geen beheerde GitHub-leestoegang ingesteld.'],
+ en:['Check GitHub status again','The server’s GitHub configuration is incomplete','GitHub reads are temporarily unavailable.','GitHub is limiting requests.','Managed GitHub reads are not configured on this server.'],
+ fr:['Revérifier le statut GitHub','La configuration GitHub du serveur est incomplète','La lecture de GitHub est temporairement indisponible.','GitHub limite les requêtes.','L’accès géré à GitHub n’est pas configuré sur ce serveur.'],
+ de:['GitHub-Status erneut prüfen','Die GitHub-Einrichtung des Servers ist unvollständig','GitHub kann vorübergehend nicht gelesen werden.','GitHub begrenzt die Anfragen.','Auf diesem Server ist kein verwalteter GitHub-Lesezugriff eingerichtet.'],
+}
+let browser
+try{
+ browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||undefined,args:['--no-sandbox']})
+ for(const [locale,[advanced,connections]] of Object.entries(words))for(const mobile of [false,true]){
+  const page=await browser.newPage({viewport:mobile?{width:390,height:844}:{width:1280,height:960},hasTouch:mobile,isMobile:mobile})
+  page.setDefaultTimeout(5000)
+  page.on('pageerror',error=>console.error('fixture page error:',error.message))
+  const tap=target=>mobile?target.tap():target.click()
+  for(const [initial,mode] of [[true,"off"],[false,"off"],[false,"on"],[false,"unavailable"],[false,"storage:on"],[false,"storage:down"],[false,"invalid"]]){
+   stored=initial;managedMode=mode
+   const before=[statusReads,sourceReads,disconnects]
+   await page.goto('http://127.0.0.1:'+server.address().port+'/?locale='+locale)
+   await tap(page.getByRole('button',{name:advanced,exact:true}))
+   // Both controls are intentionally rendered; choose the appropriate user entry.
+   if(mobile)await page.getByRole('combobox',{name:advanced,exact:true}).selectOption('connections')
+   else await tap(page.getByRole('button',{name:connections,exact:true}))
+   await page.getByRole('heading',{name:connections,exact:true}).waitFor()
+   const unlink=page.getByRole('button',{name:/^(Ontkoppelen|Disconnect|Déconnecter|Trennen)$/,exact:true}).first()
+   await unlink.waitFor()
+   const [again,invalid,unavailable,limited,absent]=statusWords[locale]
+   if(mode==="off"){
+    await page.getByText(absent,{exact:true}).waitFor()
+    await page.getByText(limited,{exact:false}).waitFor()
+   }else if(mode==="invalid"){
+    await page.getByText(invalid,{exact:false}).waitFor()
+   }else{
+    await page.getByText(managedWords[locale][mode==="on"||mode==="storage:on"?0:1],{exact:false}).waitFor()
+   }
+   if(mode==="unavailable"||mode==="storage:down"||mode==="invalid")await page.getByText(unavailable,{exact:true}).waitFor()
+   if(mode==="invalid"){
+    managedMode='on'
+    await tap(page.getByRole('button',{name:again,exact:true}))
+    await page.getByText(managedWords[locale][0],{exact:false}).waitFor()
+    assert.equal(await page.getByText(unavailable,{exact:true}).count(),0)
+   }
+   await page.getByRole('heading',{name:'GitHub',exact:true}).waitFor()
+   if(mode.startsWith('storage:')){
+    const unknown={nl:'Persoonlijke GitHub-koppeling · status niet bevestigd',en:'Personal GitHub connection · status unconfirmed',
+     fr:'Connexion GitHub personnelle · statut non confirmé',de:'Persönliche GitHub-Verbindung · Status nicht bestätigt'}[locale]
+    await page.getByText(unknown,{exact:true}).waitFor()
+   }
+   if(initial){await tap(unlink);await page.waitForFunction(()=>[...document.querySelectorAll('button')].find(x=>['Ontkoppelen','Disconnect','Déconnecter','Trennen'].includes(x.textContent))?.disabled)}
+   else assert.equal(await unlink.isDisabled(),true)
+   assert.deepEqual([statusReads,sourceReads,disconnects],[before[0]+1+Number(mode==='invalid'),before[1]+1+Number(mode==='invalid'),before[2]+Number(initial)],'no repeated provider load')
+  }
+  const [dbCheck,dbFailed,dbOK,dbAdvanced,dbToken]={
+   nl:['Verbinding controleren','De controle is niet beschikbaar. Probeer opnieuw.','Verbinding bevestigd.','Geavanceerde SQL-toegang','Supabase Management API-token'],
+   en:['Check connection','The check is unavailable. Try again.','Connection verified.','Advanced SQL access','Supabase Management API token'],
+   fr:['Vérifier la connexion','Contrôle indisponible. Réessayez.','Connexion confirmée.','Accès SQL avancé','Jeton Supabase Management API'],
+   de:['Verbindung prüfen','Die Prüfung ist nicht verfügbar. Versuche es erneut.','Verbindung bestätigt.','Erweiterter SQL-Zugriff','Supabase-Management-API-Token'],
+  }[locale]
+  sqlDiagnosticAttempt=0;sqlCalls.length=0
+  const advancedSql=page.getByText(dbAdvanced,{exact:true})
+  const sqlToken=page.getByLabel(dbToken,{exact:true})
+  assert.equal(await sqlToken.isVisible(),false)
+  for(let n=0;n<3;n++){
+   await tap(page.getByRole('button',{name:dbCheck,exact:true}))
+   await page.getByText(n===2?dbOK:dbFailed,{exact:true}).waitFor()
+   if(n<2)assert.equal(await page.getByText(dbOK,{exact:true}).count(),0)
+  }
+  assert.deepEqual(sqlCalls,Array.from({length:3},()=>['GET','?diagnostic=connection&environment=main']))
+  await tap(advancedSql)
+  await sqlToken.waitFor()
+  await page.getByText(dbOK,{exact:true}).waitFor()
+  const [recovery,field,execute]={
+   nl:['AI & herstel','AI tekstuitvoering opdracht','AI OPDRACHT UITVOEREN'],
+   en:['AI & recovery','AI change request','Run AI request'],
+   fr:['IA & réparation','Demande de modification pour l’IA','Exécuter la demande IA'],
+   de:['KI & Reparatur','KI-Änderungsauftrag','KI-Auftrag ausführen'],
+  }[locale]
+  for(const [fixtureStored,mode,writeConfirmed] of [[false,'on',false],[true,'unavailable',false],
+   [true,'write:denied',false],[true,'write:unavailable',false],[true,'write:verified',true]]){
+   stored=fixtureStored;managedMode=mode
+   proposalCalls.length=0
+   await page.goto('http://127.0.0.1:'+server.address().port+'/?locale='+locale)
+   await tap(page.getByRole('button',{name:recovery,exact:true}))
+   await page.getByRole('textbox',{name:field,exact:true}).fill('Testvoorstel zonder publicatie')
+   await tap(page.getByRole('button',{name:execute,exact:true}))
+   await page.getByText('Fictief concept',{exact:true}).waitFor()
+   await page.waitForFunction(()=>document.body.textContent.includes('AI tekstuitvoering is als concept klaargezet'))
+   assert.deepEqual(proposalCalls,['draft','read:file','read:tree'])
+   await tap(page.getByRole('button',{name:'CONCEPT CONTROLEREN',exact:true}))
+   assert.equal(await page.getByRole('button',{name:'Concept opslaan & tests starten',exact:true}).isDisabled(),!writeConfirmed,
+    'only separate confirmed personal push access unlocks the existing write action')
+  }
+  const programming={nl:'Programmering',en:'Programming',fr:'Programmation',de:'Programmierung'}[locale]
+  async function tab(group,label,value){
+   await tap(page.getByRole('button',{name:group,exact:true}))
+   if(mobile)await page.getByRole('combobox',{name:group,exact:true}).selectOption(value)
+   else await tap(page.getByRole('button',{name:label,exact:true}))
+  }
+  managedMode='source:roll-forward';sourceRevision='a'.repeat(40);stored=false
+  await page.goto('http://127.0.0.1:'+server.address().port+'/?locale='+locale)
+  await tab('App Studio',programming,'source')
+  await page.getByText('Volledige broncode · aaaaaaaa · 0 conceptwijzigingen',{exact:true}).waitFor()
+  await page.locator('input[type=file]').setInputFiles({name:'fixture.json',mimeType:'application/json',
+   buffer:Buffer.from(JSON.stringify({base:sourceRevision,title:'Origin draft',changes:[{path:sourceFile,content:'export const previous = "local"'}]}))})
+  await page.getByText('Volledige broncode · aaaaaaaa · 1 conceptwijzigingen',{exact:true}).waitFor()
+  await tab(advanced,connections,'connections')
+  sourceRevision='b'.repeat(40)
+  const again=page.getByRole('button',{name:statusWords[locale][0],exact:true})
+  const request=page.waitForResponse(response=>response.url().endsWith('/api/god/source'))
+  await tap(again)
+  await request
+  await again.and(page.locator('button:not([disabled])')).waitFor()
+  await tab('App Studio',programming,'source')
+  assert.match(await page.getByText(/^Volledige broncode/).textContent(),/aaaaaaaa · 1 conceptwijzigingen/,
+   'an imported draft must retain the SHA of its original file after a connection recheck')
+  const downloadPromise=page.waitForEvent('download')
+  await tap(page.getByRole('button',{name:'Concept downloaden',exact:true}))
+  const download=await downloadPromise
+  const stream=await download.createReadStream()
+  const buffers=[]
+  for await(const chunk of stream)buffers.push(chunk)
+  const saved=JSON.parse(Buffer.concat(buffers).toString())
+  assert.equal(saved.base,'a'.repeat(40),'download belongs to the source used for the draft, never the refreshed head')
+  assert.equal(saved.changes[0].content,'export const previous = "local"')
+  // No draft: when the head moves, an already opened file must be read
+  // again rather than editing a cached copy from the old SHA.
+  sourceRevision='a'.repeat(40)
+  await page.goto('http://127.0.0.1:'+server.address().port+'/?locale='+locale)
+  await tab('App Studio',programming,'source')
+  await page.getByText('Volledige broncode · aaaaaaaa · 0 conceptwijzigingen',{exact:true}).waitFor()
+  const file=page.getByRole('button',{name:sourceFile,exact:true})
+  const editor=page.getByRole('textbox',{name:'Fixture source editor',exact:true})
+  await tap(file)
+  await page.waitForFunction(()=>document.querySelector('[aria-label="Fixture source editor"]')?.value.includes('"a"'))
+  await tab(advanced,connections,'connections')
+  sourceRevision='b'.repeat(40)
+  const refresh=page.waitForResponse(response=>response.url().endsWith('/api/god/source'))
+  await tap(again)
+  await refresh
+  await again.and(page.locator('button:not([disabled])')).waitFor()
+  await tab('App Studio',programming,'source')
+  await page.getByText('Volledige broncode · bbbbbbbb · 0 conceptwijzigingen',{exact:true}).waitFor()
+  assert.equal(await editor.count(),0,'the previous snapshot is no longer editable')
+  await tap(file)
+  await page.waitForFunction(()=>document.querySelector('[aria-label="Fixture source editor"]')?.value.includes('"b"'))
+  await editor.fill('export const previous = "edited directly"')
+  await tab(advanced,connections,'connections')
+  sourceRevision='a'.repeat(40)
+  const secondRefresh=page.waitForResponse(response=>response.url().endsWith('/api/god/source'))
+  await tap(again)
+  await secondRefresh
+  await again.and(page.locator('button:not([disabled])')).waitFor()
+  await tab('App Studio',programming,'source')
+  assert.match(await page.getByText(/^Volledige broncode/).textContent(),/bbbbbbbb · 1 conceptwijzigingen/)
+  assert.equal(await editor.inputValue(),'export const previous = "edited directly"')
+  await page.close()
+  console.log('PASS God Mode GitHub connection and stable source draft ref',locale,mobile?'mobile':'desktop')
+ }
+}finally{await browser?.close();await new Promise(r=>server.close(r))}

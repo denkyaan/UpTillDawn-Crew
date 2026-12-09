@@ -79,33 +79,69 @@ type Readiness={
  operations:{activeSessions:number}
  readiness:{responsiblesReady:boolean;briefingReady:boolean;openingReady:boolean}
 }
+type ProofState=true|'unknown'
+type Proofs=Partial<Record<EventStep,ProofState>>
+type CheckSource<T>={data:T[]|null;error:unknown;count:number|null}
+type ClosingPost={id:string}
+type ClosingRecord={id:string;workplace_id:string;status:string}
+const validCount=(count:unknown):count is number=>typeof count==='number'&&Number.isSafeInteger(count)&&count>=0
+
+/** Only complete, matching evidence from the selected event may confirm its closing step. */
+export function closingChecklistEvidence(
+ posts:CheckSource<ClosingPost>,lists:CheckSource<ClosingRecord>,snapshot:Readiness,
+):boolean|null{
+ if(posts.error||lists.error||!Array.isArray(posts.data)||!Array.isArray(lists.data)||
+    !validCount(posts.count)||posts.count!==posts.data.length||posts.count!==snapshot.staffing.workplaces||
+    !validCount(lists.count)||lists.count!==lists.data.length||lists.count!==snapshot.checklists.closingTotal||
+    lists.data.some(x=>!x||!x.id||!x.workplace_id||!['open','completed'].includes(x.status))||
+    posts.data.some(x=>!x||!x.id)||
+    new Set(posts.data.map(x=>x.id)).size!==posts.count||new Set(lists.data.map(x=>x.id)).size!==lists.count||
+    lists.data.filter(x=>x.status==='completed').length!==snapshot.checklists.closingCompleted)return null
+ const active=new Set(posts.data.map(x=>x.id))
+ const covered=new Set<string>()
+ for(const list of lists.data){
+  if(list.status!=='completed')return false
+  if(active.has(list.workplace_id))covered.add(list.workplace_id)
+ }
+ return active.size>0&&covered.size===active.size
+}
+
 /** What data actually proves, not guesses about staffing per shift or physical/vendor readiness. */
-export function automaticEventSteps(input:Readiness,details?:{missingOpeningChecklists:readonly unknown[]}):Partial<Record<EventStep,true>>{
+export function automaticEventSteps(input:Readiness,details?:{missingOpeningChecklists:readonly unknown[]},closing?:boolean|null):Proofs{
  const start=Date.parse(input.event.startAt),end=Date.parse(input.event.endAt)
- const available:Partial<Record<EventStep,true>>={}
+ const available:Proofs={}
  if(Number.isFinite(start)&&Number.isFinite(end)&&start<end)available.saved=true
  const workplaces=input.staffing.workplaces
  if(workplaces>0)available.workplaces=true
  if(workplaces>0&&input.staffing.responsibles>=workplaces&&input.readiness.responsiblesReady===true)available.leads=true
  if(workplaces>0&&input.briefing.required>0&&input.readiness.briefingReady===true)available.briefingPrepared=true
- if(workplaces>0&&details?.missingOpeningChecklists.length===0&&input.checklists.openingTotal>=workplaces&&
+ if(workplaces>0){
+  if(!Array.isArray(details?.missingOpeningChecklists)||!validCount(input.checklists.openingTotal)||
+   !validCount(input.checklists.openingCompleted)||typeof input.readiness.openingReady!=='boolean')available.openingLists='unknown'
+  else if(details.missingOpeningChecklists.length===0&&input.checklists.openingTotal>=workplaces&&
     input.checklists.openingTotal===input.checklists.openingCompleted&&input.readiness.openingReady===true)available.openingLists=true
- if(input.event.ended===true&&input.checklists.closingTotal>0&&input.checklists.closingTotal===input.checklists.closingCompleted)available.closingLists=true
- if(input.event.ended===true&&input.operations.activeSessions===0)available.sessionClosure=true
+ }
+ if(input.event.ended===true){
+  if(closing===true)available.closingLists=true
+  else if(closing==null)available.closingLists='unknown'
+  if(!validCount(input.operations.activeSessions))available.sessionClosure='unknown'
+  else if(input.operations.activeSessions===0)available.sessionClosure=true
+ }
  if(input.event.status==='archived')available.archive=true
  return available
 }
 
-export function lifecycleProgress(automatic:Partial<Record<EventStep,true>>,manual:Partial<Record<EventStep,ManualConfirmation>>){
+export function lifecycleProgress(automatic:Proofs,manual:Partial<Record<EventStep,ManualConfirmation>>,manualUnavailable=false){
  const entries=(Object.entries(eventSteps) as [EventStep,StepConfig][]).map(([id,config])=>{
   const stored=manual[id]?.state
-  const state:StepState=config.source==='automatic'?(automatic[id]===true?'complete':'open'):
-   stored==='complete'||stored==='blocked'||(stored==='not_applicable'&&config.optional)?stored:'open'
+  const proof=automatic[id]
+  const state:StepState|'unknown'=config.source==='automatic'?(proof===true?'complete':proof==='unknown'?'unknown':'open'):
+   manualUnavailable?'unknown':stored==='complete'||stored==='blocked'||(stored==='not_applicable'&&config.optional)?stored:'open'
   return {id,...config,state,updatedAt:config.source==='manual'?manual[id]?.updatedAt:undefined}
  })
  const total=entries.filter(item=>item.state!=='not_applicable').length
  const done=entries.filter(item=>item.state==='complete').length
- const next=entries.find(item=>item.state==='blocked'||item.state==='open')?.id??null
+ const next=entries.find(item=>item.state==='blocked'||item.state==='open'||item.state==='unknown')?.id??null
  return {entries,total,done,next}
 }
 

@@ -6,7 +6,9 @@
     "upt_acknowledge_incident",
     "upt_acknowledge_personal_instruction",
     "upt_add_operational_checklist_item",
+    "upt_admin_assign_event_promotion_task",
     "upt_admin_assign_promotion_task",
+    "upt_admin_classify_event_task_assignment",
     "upt_admin_create_promotion_task",
     "upt_admin_ignore_bank_statement",
     "upt_admin_import_bank_statement_transactions",
@@ -37,6 +39,7 @@
     "upt_administration_finance_summary",
     "upt_administration_payroll_rows",
     "upt_administration_save_event_draft",
+    "upt_administration_save_located_event_draft",
     "upt_apply_event_template",
     "upt_apply_event_template_v2",
     "upt_apply_operational_checklist_template",
@@ -92,17 +95,19 @@
     "upt_god_database_disconnect",
     "upt_god_database_secret",
     "upt_god_error_report_mark_working",
-    "upt_god_error_report_resolve",
+    "upt_god_error_report_resolve_verified",
     "upt_god_error_reports",
     "upt_god_login_owner",
     "upt_god_logout",
     "upt_god_maker_log_snapshot",
+    "upt_god_open_error_report",
     "upt_god_repository_connect",
     "upt_god_repository_disconnect",
     "upt_god_repository_secret",
     "upt_god_role_rules",
     "upt_god_save_role_rules",
     "upt_god_session_valid",
+    "upt_god_sql_diagnostics",
     "upt_god_upload_security_audit",
     "upt_guestlist_add_entry",
     "upt_guestlist_import",
@@ -126,6 +131,8 @@
     "upt_notification_badge_count",
     "upt_operational_alerts",
     "upt_own_profile_details",
+    "upt_own_register_admin_report",
+    "upt_own_register_admin_review_page",
     "upt_own_workplace_preference",
     "upt_profile_workplace_options",
     "upt_promotion_is_blocked",
@@ -181,6 +188,7 @@
     "upt_update_workplace_catalog",
     "upt_update_workplace_catalog_item",
     "upt_upsert_event_emergency_information",
+    "upt_visible_operational_profiles",
     "upt_weeztix_claim_refresh",
     "upt_weeztix_commit_refresh",
     "upt_weeztix_release_refresh",
@@ -214,6 +222,24 @@
   },
   "pendingLiveCatalogReverification": [
     {
+      "rpc": "upt_god_open_error_report",
+      "migration": "20261208191937_maker_error_closure_requires_current_occurrence.sql",
+      "mainQaVerified": false,
+      "productionVerified": false
+    },
+    {
+      "rpc": "upt_god_error_report_resolve_verified",
+      "migration": "20261208191937_maker_error_closure_requires_current_occurrence.sql",
+      "mainQaVerified": false,
+      "productionVerified": false
+    },
+    {
+      "rpc": "upt_administration_save_located_event_draft",
+      "migration": "20261208175001_administration_event_draft_location.sql",
+      "mainQaVerified": false,
+      "productionVerified": false
+    },
+    {
       "rpc": "upt_update_inventory_asset_form",
       "migration": "20261126172500_inventory_asset_form_rpc.sql",
       "localAcceptanceVerifiedInRun": 45866266427,
@@ -235,6 +261,24 @@
     {
       "rpc": "upt_admin_set_responsible_assignment",
       "migration": "20261126210000_event_template_and_responsible_atomicity.sql",
+      "mainQaVerified": false,
+      "productionVerified": false
+    },
+    {
+      "rpc": "upt_own_register_admin_report",
+      "migration": "20261205232000_admin_own_register_report_read.sql",
+      "mainQaVerified": false,
+      "productionVerified": false
+    },
+    {
+      "rpc": "upt_visible_operational_profiles",
+      "migration": "20261204172000_scope_operational_profile_reads.sql",
+      "mainQaVerified": false,
+      "productionVerified": false
+    },
+    {
+      "rpc": "upt_own_register_admin_review_page",
+      "migration": "20261208012200_admin_register_review_disposition.sql",
       "mainQaVerified": false,
       "productionVerified": false
     }

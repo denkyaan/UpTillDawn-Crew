@@ -9,15 +9,23 @@ import {LiveRegisterCatalog} from '@/components/administration/live-register-cat
 import {PaperTokenSettingsWorkspace} from '@/components/administration/paper-token-settings-workspace'
 import {GlobalRegisterTemplate} from '@/components/administration/global-register-template'
 import {PlatformAiAssistant} from '@/components/admin/platform-ai-assistant'
+import {brusselsRecordedTime} from '@/lib/administration/roster-local-time'
 import {requestUiLocale} from '@/lib/server-locale'
+import {translateAppExtraUi} from '@/lib/ui-translation-catalog-app-extra'
 import {integrationManagementAccess} from '@/lib/administration/integration-management-access'
 import {externalServicesReadiness} from '@/lib/administration/external-services-readiness'
 import {integrationServicesForWorkspace} from '@/lib/administration/integration-placement'
 import {ExternalServicesReadiness} from '@/components/admin/external-services-readiness'
-import {createPriceListDocument,createPriceListTextEntry,archiveEventDocument} from '@/lib/actions/uptilldawn'
-import {MAX_REVENUE_TRANSACTIONS,revenueCoverageComplete,summarizeSalesRevenue,type SalesRevenueRow} from '@/lib/sales/revenue-summary'
+import {createPriceListDocument,createPriceListTextEntry} from '@/lib/actions/uptilldawn'
+import {OwnRegisterTotals} from '@/components/sales/own-register-totals'
+import {ReloadRegisterReport} from '@/components/sales/reload-register-report'
+import {parseOwnRegisterReceiptEvidence} from '@/lib/sales/own-register-receipt-evidence'
+import {SalesPriceListFiles} from '@/components/sales/price-list-files'
+import {readPriceListFiles,unavailablePriceListFiles} from '@/lib/sales/price-list-files'
+import {parseOwnRegisterAdminReport} from '@/lib/sales/own-register-admin-report'
+import {checkedLegacySale,MAX_REVENUE_TRANSACTIONS,revenueCoverageComplete,summarizeSalesRevenue,type SalesRevenueRow} from '@/lib/sales/revenue-summary'
 
-const money=(cents:number)=>new Intl.NumberFormat('nl-BE',{style:'currency',currency:'EUR'}).format(cents/100)
+const salesEventId=/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i
 
 type EventRow={id:string;name:string;status:string;start_at:string}
 type Transaction={
@@ -53,7 +61,7 @@ async function openSalesView(view:SalesView){
 export async function SalesReport({
   searchParams,view,
 }:{
-  searchParams:Promise<{event?:string;workplace?:string;tab?:string;scope?:string}>
+  searchParams:Promise<{event?:string;workplace?:string;tab?:string;scope?:string;registerReport?:string;receipt?:string}>
   view:SalesView
 }){
   const access=await openSalesView(view)
@@ -62,6 +70,11 @@ export async function SalesReport({
   const params=await searchParams
   const isAdmin=current.isAdmin===true
   const locale=await requestUiLocale()
+  const recordedLocale={nl:'nl-BE',en:'en-GB',fr:'fr-BE',de:'de-DE'}[locale]
+  const number=new Intl.NumberFormat(recordedLocale)
+  const currency=new Intl.NumberFormat(recordedLocale,{style:'currency',currency:'EUR'})
+  const money=(cents:number)=>currency.format(cents/100)
+  const timeLabel={nl:'Tijd (Brussel)',en:'Time (Brussels)',fr:'Heure (Bruxelles)',de:'Zeit (Brüssel)'}[locale]
   const salesBase=view==='admin'?'/sales':'/portals/administration/sales'
   const canOpenCatalogue=view==='administration'||Boolean(isAdmin&&!current.account_blocked&&(current.realIsAdmin&&current.approved||current.isOwner))
   const catalogueTab=canOpenCatalogue&&params.tab==='register'
@@ -87,13 +100,14 @@ export async function SalesReport({
     eventLoadError=Boolean(error)
     events=(data||[]) as EventRow[]
   }else if(!templateRequested){
-    const [{data:members},{data:shifts}]=await Promise.all([
+    const [membersResult,shiftsResult]=await Promise.all([
       s.from('event_members').select('event_id').eq('user_id',current.id),
       s.from('shifts').select('event_id').eq('user_id',current.id).neq('status','cancelled'),
     ])
+    eventLoadError=Boolean(membersResult.error||shiftsResult.error)
     const ids=[...new Set([
-      ...(members||[]).map(row=>row.event_id),
-      ...(shifts||[]).map(row=>row.event_id),
+      ...(membersResult.data||[]).map(row=>row.event_id),
+      ...(shiftsResult.data||[]).map(row=>row.event_id),
     ])]
     if(ids.length){
       const {data,error}=await s
@@ -102,19 +116,32 @@ export async function SalesReport({
         .in('id',ids)
         .neq('status','archived')
         .order('start_at',{ascending:false})
-      eventLoadError=Boolean(error)
+      eventLoadError ||= Boolean(error)
       events=(data||[]) as EventRow[]
     }
   }
 
-  const selected=events.find(event=>event.id===params.event)||events[0]||null
+  // An explicit URL may be stale, inaccessible, archived, or malformed.
+  // Never substitute another event in an editable catalogue or revenue view.
+  const eventRequested=params.event!==undefined
+  const requestedEvent=typeof params.event==='string'&&salesEventId.test(params.event)?params.event.toLowerCase():null
+  const selected=eventRequested?events.find(event=>event.id===requestedEvent)??null:events[0]??null
+  const unavailableEvent=!templateRequested&&eventRequested&&!selected&&!eventLoadError
+  const eventPrompt={
+    nl:['Het gekozen evenement is niet beschikbaar. Kies zelf een ander evenement.','Kies een evenement'],
+    en:['The selected event is unavailable. Choose another event.','Choose an event'],
+    fr:['L’événement sélectionné est indisponible. Choisissez un autre événement.','Choisissez un événement'],
+    de:['Die gewählte Veranstaltung ist nicht verfügbar. Wähle eine andere Veranstaltung.','Veranstaltung wählen'],
+  }[locale]
+  const eventOptions=<><option value="" disabled>{eventPrompt[1]}</option>
+    {events.map(event=><option key={event.id} value={event.id}>{event.name}</option>)}</>
   const labels={
     nl:['Verkopen','Kassategels','Evenement','Openen','Geen evenement beschikbaar.','Evenementen konden tijdelijk niet worden geladen.'],
     en:['Sales','Register tiles','Event','Open','No event available.','Events could not be loaded.'],
     fr:['Ventes','Tuiles de caisse','Événement','Ouvrir','Aucun événement disponible.','Impossible de charger les événements.'],
     de:['Verkäufe','Kassenkacheln','Veranstaltung','Öffnen','Keine Veranstaltung verfügbar.','Veranstaltungen konnten nicht geladen werden.'],
   }[locale]
-  const templatePane=catalogueTab&&(templateRequested||(!events.length&&!eventLoadError&&params.scope!=='event'))
+  const templatePane=catalogueTab&&(templateRequested||(!eventRequested&&!events.length&&!eventLoadError&&params.scope!=='event'))
   const templateLabels={
     nl:['Per evenement','Standaardindeling'],en:['Per event','Default layout'],fr:['Par événement','Modèle standard'],de:['Pro Veranstaltung','Standardlayout'],
   }[locale]
@@ -122,6 +149,7 @@ export async function SalesReport({
   const salesHref=(tab:'sales'|'register'|'tokens')=>{
     const query=new URLSearchParams()
     if(selected)query.set('event',selected.id)
+    else if(eventRequested)query.set('event',requestedEvent??'')
     if(tab!=='sales')query.set('tab',tab)
     return salesBase+(query.size?'?'+query.toString():'')
   }
@@ -135,13 +163,14 @@ export async function SalesReport({
     {salesTabs}
     <h1 className="text-3xl font-black">{tokensLabel[locale]}</h1>
     {eventLoadError&&<p role="alert">{labels[5]}</p>}
+    {unavailableEvent&&<p role="alert">{eventPrompt[0]}</p>}
     {events.length>0?<form method="get" className="flex flex-wrap items-end gap-2">
       <input type="hidden" name="tab" value="tokens"/>
-      <label className="grid gap-1">{labels[2]}<select className="rounded border bg-background p-2" name="event" defaultValue={selected?.id}>
-        {events.map(event=><option key={event.id} value={event.id}>{event.name}</option>)}
+      <label className="grid gap-1">{labels[2]}<select key={selected?.id??'unselected'} className="rounded border bg-background p-2" name="event" defaultValue={selected?.id??''} required>
+        {eventOptions}
       </select></label>
       <button className="rounded border px-3 py-2">{labels[3]}</button>
-    </form>:!eventLoadError&&<p>{labels[4]}</p>}
+    </form>:!eventLoadError&&!unavailableEvent&&<p>{labels[4]}</p>}
     {selected&&<PaperTokenSettingsWorkspace key={selected.id} event={selected.id} locale={locale}/>}
   </main>
 
@@ -154,13 +183,14 @@ export async function SalesReport({
     </nav>
     {templatePane?<GlobalRegisterTemplate locale={locale}/>:<>
     {eventLoadError&&<p role="alert">{labels[5]}</p>}
+    {unavailableEvent&&<p role="alert">{eventPrompt[0]}</p>}
     {events.length>0?<form method="get" className="flex flex-wrap items-end gap-2">
       <input type="hidden" name="tab" value="register"/><input type="hidden" name="scope" value="event"/>
-      <label className="grid gap-1">{labels[2]}<select className="rounded border bg-background p-2" name="event" defaultValue={selected?.id}>
-        {events.map(event=><option key={event.id} value={event.id}>{event.name}</option>)}
+      <label className="grid gap-1">{labels[2]}<select key={selected?.id??'unselected'} className="rounded border bg-background p-2" name="event" defaultValue={selected?.id??''} required>
+        {eventOptions}
       </select></label>
       <button className="rounded border px-3 py-2">{labels[3]}</button>
-    </form>:!eventLoadError&&<p>{labels[4]}</p>}
+    </form>:!eventLoadError&&!unavailableEvent&&<p>{labels[4]}</p>}
     {selected&&<LiveRegisterCatalog key={selected.id} event={selected.id} locale={locale} workspace={view}/>}
     </>}
   </main>
@@ -172,71 +202,87 @@ export async function SalesReport({
   let revenueRows:SalesRevenueRow[]=[]
   let revenueComplete=false
   let transactionCount:number|null=null
+  const workplaceRequested=params.workplace!==undefined
+  const requestedWorkplace=typeof params.workplace==='string'&&salesEventId.test(params.workplace)?params.workplace.toLowerCase():null
+  let workplaceUnavailable=false
+  let workplaceLoadError=false
   let selectedWorkplaceId:string|null=null
   let workplaceNames=new Map<string,string>()
   let salesWorkplaces:Array<{id:string;name:string}>=[]
-  let priceLists:Array<{id:string;workplace_id:string|null;title:string;file_name:string;storage_path:string}>=[]
-  const priceListUrls=new Map<string,string>()
+  let priceLists=unavailablePriceListFiles
 
-  if(selected){
+  if(selected&&!eventLoadError){
     // Resolve the workplace against the selected event BEFORE querying sales.
     // A stale workplace ID from another event must never produce a false €0 overview.
     const workplaceResult=await s.from('workplaces')
-      .select('id,name')
+      .select('id,name,is_active')
       .eq('event_id',selected.id)
-      .eq('is_active',true)
-    transactionLoadError=Boolean(workplaceResult.error)
+    workplaceLoadError=Boolean(workplaceResult.error)
     const workplaces=workplaceResult.data||[]
-    selectedWorkplaceId=workplaces.find(row=>row.id===params.workplace)?.id??null
-    salesWorkplaces=workplaces.filter(row=>/bar|toog|counter|comptoir|theke|merch|token|jeton/i.test(row.name))
+    selectedWorkplaceId=workplaces.find(row=>row.id===requestedWorkplace)?.id??null
+    workplaceUnavailable=workplaceRequested&&!workplaceLoadError&&!selectedWorkplaceId
+    salesWorkplaces=workplaces.filter(row=>row.is_active===true&&/bar|toog|counter|comptoir|theke|merch|token|jeton/i.test(row.name))
     if(selectedWorkplaceId)salesWorkplaces=salesWorkplaces.filter(row=>row.id===selectedWorkplaceId)
     workplaceNames=new Map(workplaces.map(row=>[row.id,row.name]))
 
-    // Filter in PostgreSQL BEFORE pagination, never after taking the first 1000
-    // event-wide rows. Count is exact under the caller's existing RLS policies.
-    const firstQuery=s.from('sales_transactions')
-      .select('id,event_id,workplace_id,transaction_type,product_name,sale_category,quantity,total_cents,payment_method,created_at',{count:'exact'})
-      .eq('event_id',selected.id)
-      .order('created_at',{ascending:false}).order('id',{ascending:false})
-      .range(0,999)
-    const firstPage=await (selectedWorkplaceId?firstQuery.eq('workplace_id',selectedWorkplaceId):firstQuery)
-    transactionLoadError ||= Boolean(firstPage.error)
-    transactions=(firstPage.data||[]) as Transaction[]
-    transactionCount=firstPage.count
-    revenueRows=[...transactions]
-    const seenTransactionIds=new Set(transactions.map(row=>row.id))
-    if(seenTransactionIds.size!==transactions.length)transactionLoadError=true
-
-    // The visible transaction list remains bounded. Fetch only the narrow
-    // accounting columns for the remaining pages so totals are not silently
-    // limited to the last 1000 entries. Fail closed on errors or huge datasets:
-    // a missing total is safer than publishing a partial amount as "total".
-    if(!transactionLoadError&&transactionCount!==null&&
-       transactionCount>transactions.length&&transactionCount<=MAX_REVENUE_TRANSACTIONS){
-      for(let offset=1000;offset<transactionCount;offset+=1000){
-        const pageQuery=s.from('sales_transactions')
-          .select('id,transaction_type,total_cents,payment_method,sale_category')
-          .eq('event_id',selected.id)
-          .order('created_at',{ascending:false}).order('id',{ascending:false})
-          .range(offset,Math.min(offset+999,transactionCount-1))
-        const next=await (selectedWorkplaceId?pageQuery.eq('workplace_id',selectedWorkplaceId):pageQuery)
-        const expected=Math.min(1000,transactionCount-offset)
-        if(next.error||!next.data||next.data.length!==expected||
-           next.data.some(row=>seenTransactionIds.has(row.id))){
-          // Offset pagination can repeat rows when concurrent inserts occur.
-          transactionLoadError=true
-          break
-        }
-        for(const row of next.data)seenTransactionIds.add(row.id)
-        revenueRows.push(...next.data)
+    if(!workplaceUnavailable&&!workplaceLoadError){
+      // Filter in PostgreSQL BEFORE pagination, never after taking the first 1000
+      // event-wide rows. Count is exact under the caller's existing RLS policies.
+      const firstQuery=s.from('sales_transactions')
+        .select('id,event_id,workplace_id,transaction_type,product_name,sale_category,quantity,unit_price_cents,total_cents,payment_method,created_at',{count:'exact'})
+        .eq('event_id',selected.id)
+        .order('created_at',{ascending:false}).order('id',{ascending:false})
+        .range(0,999)
+      const firstPage=await (selectedWorkplaceId?firstQuery.eq('workplace_id',selectedWorkplaceId):firstQuery)
+      transactionLoadError ||= Boolean(firstPage.error)
+      transactionCount=firstPage.count
+      if(!Array.isArray(firstPage.data)||transactionCount!==null&&
+         (!Number.isSafeInteger(transactionCount)||transactionCount<0||firstPage.data.length!==Math.min(transactionCount,1000))){
+        transactionLoadError=true
       }
-    }
-    revenueComplete=!transactionLoadError&&revenueCoverageComplete(transactionCount,revenueRows.length)
+      if(!transactionLoadError&&firstPage.data){
+        for(const row of firstPage.data){
+          const cents=row?checkedLegacySale(row,selected.id,selectedWorkplaceId):null
+          if(cents===null){transactionLoadError=true;break}
+          transactions.push({...row,total_cents:cents})
+        }
+      }
+      const seenTransactionIds=new Set(transactions.map(row=>row.id))
+      if(seenTransactionIds.size!==transactions.length)transactionLoadError=true
+      if(transactionLoadError)transactions=[]
+      revenueRows=[...transactions]
 
-    if(isAdmin&&salesWorkplaces.length){
-      const {data:docs}=await s.from('event_documents').select('id,workplace_id,title,file_name,storage_path').eq('event_id',selected.id).eq('kind','technical').eq('is_active',true).like('title','Prijslijst ·%').in('workplace_id',salesWorkplaces.map(row=>row.id)).order('created_at',{ascending:false})
-      priceLists=(docs||[]) as typeof priceLists
-      await Promise.all(priceLists.map(async doc=>{const {data:signed}=await s.storage.from('work-media').createSignedUrl(doc.storage_path,600);if(signed?.signedUrl)priceListUrls.set(doc.id,signed.signedUrl)}))
+      // The visible transaction list remains bounded. Fetch only the narrow
+      // accounting columns for the remaining pages so totals are not silently
+      // limited to the last 1000 entries. Fail closed on errors or huge datasets:
+      // a missing total is safer than publishing a partial amount as "total".
+      if(!transactionLoadError&&transactionCount!==null&&
+         transactionCount>transactions.length&&transactionCount<=MAX_REVENUE_TRANSACTIONS){
+        for(let offset=1000;offset<transactionCount;offset+=1000){
+          const pageQuery=s.from('sales_transactions')
+            .select('id,event_id,workplace_id,transaction_type,quantity,unit_price_cents,total_cents,payment_method,sale_category',{count:'exact'})
+            .eq('event_id',selected.id)
+            .order('created_at',{ascending:false}).order('id',{ascending:false})
+            .range(offset,Math.min(offset+999,transactionCount-1))
+          const next=await (selectedWorkplaceId?pageQuery.eq('workplace_id',selectedWorkplaceId):pageQuery)
+          const expected=Math.min(1000,transactionCount-offset)
+          if(next.error||!Array.isArray(next.data)||next.count!==transactionCount||next.data.length!==expected){
+            transactionLoadError=true
+            break
+          }
+          for(const row of next.data){
+            const cents=row?checkedLegacySale(row,selected.id,selectedWorkplaceId,false):null
+            // Offset pagination can repeat rows when concurrent inserts occur.
+            if(cents===null||seenTransactionIds.has(row.id)){transactionLoadError=true;break}
+            seenTransactionIds.add(row.id)
+            revenueRows.push({...row,total_cents:cents})
+          }
+          if(transactionLoadError)break
+        }
+      }
+      revenueComplete=!transactionLoadError&&revenueCoverageComplete(transactionCount,revenueRows.length)
+
+      if(isAdmin&&salesWorkplaces.length)priceLists=await readPriceListFiles(s,selected.id,salesWorkplaces.map(row=>row.id))
     }
   }
 
@@ -246,35 +292,120 @@ export async function SalesReport({
     catch{transactionLoadError=true;revenueComplete=false}
   }
 
+  const salesCopy={
+    nl:{scopeUnavailable:'Deze werkplek is niet beschikbaar voor dit evenement.',scopeRetry:'Werkplekken konden tijdelijk niet worden geladen.',retry:'Opnieuw proberen',eventTotals:'Open het volledige evenement',scopeHelp:'Open het gekozen evenement zonder werkplekfilter.',eventHelp:'Kies welk evenement je wilt bekijken.',transactionsRetry:'Verkopen konden tijdelijk niet volledig worden geladen. Er wordt geen totaal getoond.',unknown:'Het volledige aantal verkopen kon niet worden bevestigd. Er wordt geen totaal getoond.',large:'Er zijn te veel transacties om hier een volledig totaal te berekenen.'},
+    en:{scopeUnavailable:'This workplace is not available for this event.',scopeRetry:'Workplaces could not be loaded.',retry:'Try again',eventTotals:'Open the entire event',scopeHelp:'Open the selected event without a workplace filter.',eventHelp:'Choose which event to view.',transactionsRetry:'Sales could not be loaded in full. No total is shown.',unknown:'The full sales count could not be confirmed. No total is shown.',large:'There are too many transactions to calculate a complete total here.'},
+    fr:{scopeUnavailable:'Ce poste n’est pas disponible pour cet événement.',scopeRetry:'Impossible de charger les postes pour le moment.',retry:'Réessayer',eventTotals:'Ouvrir l’événement entier',scopeHelp:'Ouvre l’événement sélectionné sans filtrer par poste.',eventHelp:'Choisissez l’événement à consulter.',transactionsRetry:'Impossible de charger toutes les ventes. Aucun total n’est affiché.',unknown:'Le nombre total de ventes n’a pas pu être confirmé. Aucun total n’est affiché.',large:'Il y a trop de transactions pour calculer un total complet ici.'},
+    de:{scopeUnavailable:'Dieser Arbeitsplatz ist für die Veranstaltung nicht verfügbar.',scopeRetry:'Arbeitsplätze konnten vorübergehend nicht geladen werden.',retry:'Erneut versuchen',eventTotals:'Gesamte Veranstaltung öffnen',scopeHelp:'Öffnet die ausgewählte Veranstaltung ohne Arbeitsplatzfilter.',eventHelp:'Wähle die Veranstaltung aus, die du ansehen möchtest.',transactionsRetry:'Verkäufe konnten nicht vollständig geladen werden. Es wird keine Summe angezeigt.',unknown:'Die vollständige Anzahl der Verkäufe ist nicht bestätigt. Es wird keine Summe angezeigt.',large:'Es gibt zu viele Transaktionen, um hier eine vollständige Summe zu berechnen.'},
+  }[locale]
+  const priceListCopy={
+    nl:{intro:'Bewaar prijslijsten voor dit evenement bij de juiste werkplek: Bar / Toog, Merch of Tokens.',empty:'Dit evenement heeft geen beschikbare verkoopwerkplek.',text:'Prijslijst invoeren',textHelp:'Eén product en prijs per regel, bijvoorbeeld Cola: €3,00.',save:'Ingevoerde prijslijst opslaan',or:'Of upload een bestand',file:'Prijslijstbestand',fileHelp:'Kies een foto, PDF, Office-bestand, CSV of tekstbestand.',upload:'Prijslijst uploaden',open:'Openen',remove:'Verwijderen'},
+    en:{intro:'Save price lists under the correct workplace for this event: Bar, Merch or Tokens.',empty:'This event has no available sales workplace.',text:'Enter a price list',textHelp:'Use one product and price per line, for example Cola: €3.00.',save:'Save entered price list',or:'Or upload a file',file:'Price list file',fileHelp:'Choose a photo, PDF, Office file, CSV or text file.',upload:'Upload price list',open:'Open',remove:'Remove'},
+    fr:{intro:'Enregistrez les listes de prix au bon poste de cet événement : bar, produits dérivés ou jetons.',empty:'Cet événement n’a aucun poste de vente disponible.',text:'Saisir une liste de prix',textHelp:'Indiquez un produit et un prix par ligne, par exemple Cola : 3,00 €.',save:'Enregistrer la liste saisie',or:'Ou importer un fichier',file:'Fichier de liste de prix',fileHelp:'Choisissez une photo, un PDF, un fichier Office, un CSV ou un fichier texte.',upload:'Importer la liste de prix',open:'Ouvrir',remove:'Supprimer'},
+    de:{intro:'Speichere Preislisten beim richtigen Arbeitsplatz dieser Veranstaltung: Bar, Merch oder Token.',empty:'Für diese Veranstaltung gibt es keinen verfügbaren Verkaufsplatz.',text:'Preisliste eingeben',textHelp:'Gib pro Zeile ein Produkt mit Preis ein, zum Beispiel Cola: 3,00 €.',save:'Eingegebene Preisliste speichern',or:'Oder eine Datei hochladen',file:'Preislistendatei',fileHelp:'Wähle ein Foto, eine PDF-, Office-, CSV- oder Textdatei.',upload:'Preisliste hochladen',open:'Öffnen',remove:'Entfernen'},
+  }[locale]
+  const sourceCopy={
+    nl:{export:'Verkopen exporteren (Excel)',exportScope:'De export omvat het hele evenement. De eigen kassabonnen staan op een apart tabblad.',legacy:'Totale netto-inkomsten uit de bestaande verkoopregistratie. De eigen kassa staat apart.',empty:'Geen transacties in de bestaande verkoopregistratie voor dit overzicht.',revenue:'Bestaande verkoopregistratie'},
+    en:{export:'Export sales (Excel)',exportScope:'Export covers the entire event. Own-register receipts are on a separate sheet.',legacy:'Net revenue from existing sales records. The own register is reported separately.',empty:'No existing sales records in this view.',revenue:'Existing sales records'},
+    fr:{export:'Exporter les ventes (Excel)',exportScope:'L’export couvre tout l’événement. Les reçus de la caisse interne sont dans un onglet séparé.',legacy:'Recettes nettes du registre de ventes existant. La caisse interne est présentée séparément.',empty:'Aucune transaction du registre de ventes existant dans cette vue.',revenue:'Registre de ventes existant'},
+    de:{export:'Verkäufe exportieren (Excel)',exportScope:'Der Export enthält die gesamte Veranstaltung. Interne Kassenbelege stehen in einem separaten Tabellenblatt.',legacy:'Nettoeinnahmen aus der bestehenden Verkaufserfassung. Die interne Kasse wird separat ausgewiesen.',empty:'Keine Transaktionen der bestehenden Verkaufserfassung in dieser Ansicht.',revenue:'Bestehende Verkaufserfassung'},
+  }[locale]
+  const deskExportCopy={
+    nl:['Deze werkplek exporteren (Excel)','Alleen verkopen van deze werkplek. De eigen kassa staat apart.'],
+    en:['Export this workplace (Excel)','Only sales from this workplace. The own register is on a separate sheet.'],
+    fr:['Exporter ce poste (Excel)','Uniquement les ventes de ce poste. La caisse interne est dans un onglet séparé.'],
+    de:['Diesen Arbeitsplatz exportieren (Excel)','Nur Verkäufe dieses Arbeitsplatzes. Die interne Kasse steht auf einem separaten Tabellenblatt.'],
+  }[locale]
+  const chrome={
+    nl:{income:'Inkomsten',intro:'Bekijk de verkoop van merch en bonnetjes per evenement. Open je dit overzicht vanuit een werkplek, dan zie je alleen die werkplek.',workplace:'Werkplek',merch:'Merch',merchHelp:'Merchandise-inkomsten',tokens:'Kassa / Tokens',tokensHelp:'Token- en kassaverkoop',cash:'Contant',card:'Kaart',category:'Categorie',description:'Omschrijving',payment:'Betaling',amount:'Bedrag',one:'transactie',many:'transacties',recent:'%1 van %2 transacties (meest recente)'},
+    en:{income:'Income',intro:'View merchandise and voucher sales by event. When you open this report from a workplace, it shows only that workplace.',workplace:'Workplace',merch:'Merchandise',merchHelp:'Net revenue from merchandise sales',tokens:'Register / Tokens',tokensHelp:'Net revenue from token and register sales',cash:'Cash',card:'Card',category:'Category',description:'Description',payment:'Payment',amount:'Amount',one:'transaction',many:'transactions',recent:'%1 of %2 transactions (most recent)'},
+    fr:{income:'Recettes',intro:'Consultez les ventes de produits dérivés et de bons par événement. Si vous ouvrez ce rapport depuis un poste, seul ce poste est affiché.',workplace:'Poste',merch:'Produits dérivés',merchHelp:'Recettes nettes des produits dérivés',tokens:'Caisse / Jetons',tokensHelp:'Recettes nettes des ventes de jetons et en caisse',cash:'Espèces',card:'Carte',category:'Catégorie',description:'Description',payment:'Paiement',amount:'Montant',one:'transaction',many:'transactions',recent:'%1 transactions sur %2 (les plus récentes)'},
+    de:{income:'Einnahmen',intro:'Hier siehst du die Verkäufe von Merch und Bons pro Veranstaltung. Öffnest du diesen Bericht von einem Arbeitsplatz aus, wird nur dieser Arbeitsplatz angezeigt.',workplace:'Arbeitsplatz',merch:'Merch',merchHelp:'Nettoeinnahmen aus Merch-Verkäufen',tokens:'Kasse / Token',tokensHelp:'Nettoeinnahmen aus Token- und Kassenverkäufen',cash:'Bar',card:'Karte',category:'Kategorie',description:'Beschreibung',payment:'Zahlung',amount:'Betrag',one:'Transaktion',many:'Transaktionen',recent:'%1 von %2 Transaktionen (neueste)'},
+  }[locale]
+  const countLabel=transactionLoadError||transactionCount===null?null:transactionCount>transactions.length
+    ?chrome.recent.replace('%1',number.format(transactions.length)).replace('%2',number.format(transactionCount))
+    :number.format(transactionCount)+' '+(transactionCount===1?chrome.one:chrome.many)
+  const selectedEventHref=selected?salesBase+'?'+new URLSearchParams({event:selected.id}).toString():salesBase
+  const salesRetryHref=selected&&requestedWorkplace
+    ?selectedEventHref+'&'+new URLSearchParams({workplace:requestedWorkplace}).toString():selectedEventHref
+  const canShowSales=Boolean(selected&&!eventLoadError&&!workplaceLoadError&&!workplaceUnavailable)
+  const openOwnReport=params.registerReport==='1'
+  const receiptRequested=params.receipt!==undefined
+  const receiptId=typeof params.receipt==='string'&&salesEventId.test(params.receipt)?params.receipt.toLowerCase():null
+  const ownReportHref=salesRetryHref+'&registerReport=1#own-register-report'
+  // The current report may only differ by its fragment from a retry link.
+  // Force another read rather than scrolling to a stale section.
+  const salesReadRetry=openOwnReport?<ReloadRegisterReport label={salesCopy.retry}/>:
+    <a className="underline" href={salesRetryHref}>{salesCopy.retry}</a>
+  const reportRpc=s.rpc as unknown as (name:'upt_own_register_admin_report',args:{p_event:string;p_workplace:string|null})=>PromiseLike<{data:unknown;error:unknown}>
+  const report=openOwnReport&&selected&&canOpenCatalogue&&canShowSales?await (async()=>{
+    try{return await reportRpc.call(s,'upt_own_register_admin_report',{p_event:selected.id,p_workplace:selectedWorkplaceId})}
+    catch{return null}
+  })():null
+  const ownReport=report&&!report.error&&selected?parseOwnRegisterAdminReport(report.data,selected.id,selectedWorkplaceId):null
+  const receiptResult=selected&&selectedWorkplaceId&&receiptId&&ownReport&&ownReport!=='inactive'
+    ?await (async()=>{
+      try{
+        const {data,error}=await s.rpc('upt_own_register_admin_receipt',{p_event:selected.id,p_workplace:selectedWorkplaceId,p_receipt:receiptId})
+        if(error)return {unavailable:true,evidence:null}
+        // A confirmed absence is not an unavailable or mismatched response.
+        if(data===null)return {unavailable:false,evidence:null}
+        const evidence=parseOwnRegisterReceiptEvidence(data,selected.id,selectedWorkplaceId,receiptId)
+        return {unavailable:!evidence,evidence}
+      }catch{return {unavailable:true,evidence:null}}
+    })():null
+
+
+
   return <main className="mx-auto max-w-7xl space-y-6 p-4 pb-28 md:p-8">
     {salesTabs}
     <header className="space-y-3">
       <div>
-        <p className="text-xs font-black uppercase tracking-[.2em] text-violet-400">INKOMSTEN</p>
-        <h1 data-sales-report className="text-3xl font-black">Sales</h1>
-        <p className="mt-1 text-sm text-muted-foreground">Alleen inkomsten per evenement: merch en kassa/tokens. Vanuit een werkplekklik wordt het overzicht automatisch op die werkplek gefilterd.</p>
+        <p className="text-xs font-black uppercase tracking-[.2em] text-violet-400">{chrome.income}</p>
+        <h1 data-sales-report className="text-3xl font-black">{labels[0]}</h1>
+        <p className="mt-1 text-sm text-muted-foreground">{chrome.intro}</p>
       </div>
 
       {!isAdmin&&<p data-sales-scope="assigned" className="text-sm text-muted-foreground">{scopedNotice[locale]}</p>}
-      {eventLoadError&&<p className="rounded-xl border border-amber-500/40 p-3 text-sm text-amber-600">Evenementen konden tijdelijk niet volledig worden geladen.</p>}
+      {eventLoadError&&<p role="alert" className="rounded-xl border border-amber-500/40 p-3 text-sm text-amber-600">{labels[5]} <ReloadRegisterReport label={salesCopy.retry}/></p>}
+      {unavailableEvent&&<p role="alert">{eventPrompt[0]}</p>}
 
       <form method="get" className="flex flex-col gap-2 sm:flex-row">
-        <select name="event" defaultValue={selected?.id||''} className="min-w-0 flex-1 rounded-xl border bg-background p-3">
-          <option value="" disabled>Evenement…</option>
-          {events.map(event=><option key={event.id} value={event.id}>{event.name}</option>)}
+        <select key={selected?.id??'unselected'} name="event" aria-label={labels[2]} defaultValue={selected?.id??''}
+          required className="min-w-0 flex-1 rounded-xl border bg-background p-3">
+          {eventOptions}
         </select>
-        {selectedWorkplaceId&&<input type="hidden" name="workplace" value={selectedWorkplaceId}/>}<button className="rounded-xl border px-4 py-3 font-bold">EVENEMENT OPENEN</button>
+        <button aria-describedby="sales-open-event-help" className="rounded-xl border px-4 py-3 font-bold">{labels[3]}</button>
       </form>
+      <p id="sales-open-event-help" className="text-sm text-muted-foreground">{salesCopy.eventHelp}</p>
+      {isAdmin&&selected&&canShowSales&&<div className="space-y-1">
+        <div data-no-translate>
+          <a className="underline" aria-describedby="sales-export-help" download data-sales-export
+            href={'/api/uptilldawn/sales-export?'+new URLSearchParams({event:selected.id,...(selectedWorkplaceId?{workplace:selectedWorkplaceId}:{})})}>
+            {selectedWorkplaceId?deskExportCopy[0]:sourceCopy.export}</a>
+          <p id="sales-export-help" className="text-sm text-muted-foreground">{selectedWorkplaceId?deskExportCopy[1]:sourceCopy.exportScope}</p>
+        </div>
+        {selectedWorkplaceId&&<>
+          <a className="underline" aria-describedby="sales-open-entire-event-help" href={selectedEventHref}>{salesCopy.eventTotals}</a>
+          <p id="sales-open-entire-event-help" className="text-sm text-muted-foreground">{salesCopy.scopeHelp}</p>
+        </>}
+      </div>}
+      {workplaceLoadError&&<p role="alert">{salesCopy.scopeRetry} {(!workplaceRequested||requestedWorkplace)&&salesReadRetry}</p>}
+      {workplaceUnavailable&&<p role="alert">{salesCopy.scopeUnavailable} <a className="underline" href={selectedEventHref}>{salesCopy.eventTotals}</a></p>}
     </header>
 
-    {integrationAccess.ok&&<ExternalServicesReadiness locale={locale} services={integrationServicesForWorkspace('sales',externalServicesReadiness(process.env))}/>}
-    {isAdmin&&selected&&<PlatformAiAssistant eventId={selected.id} contextKey="sales" contextLabel={'Sales · '+selected.name}/>}
+    {selected&&canOpenCatalogue&&canShowSales&&<OwnRegisterTotals locale={locale} open={openOwnReport}
+      status={ownReport} eventId={selected.id} workplaceId={selectedWorkplaceId} retryHref={ownReportHref} closeHref={salesRetryHref}
+      salesBase={salesBase} receiptRequested={receiptRequested} receiptId={receiptId} receiptEvidence={receiptResult?.evidence??null} receiptUnavailable={receiptResult?.unavailable??false}/>}
 
-    {isAdmin&&selected&&<section className="space-y-4 rounded-2xl border border-violet-500/30 p-4" data-tour="price-lists">
-      <div><h2 className="text-xl font-black">Prijslijsten</h2><p className="text-sm text-muted-foreground">Voer per Bar / Toog, Merch of Tokens de actuele prijzen in, of upload een foto of bestand. De prijslijst is gekoppeld aan het evenement en de werkplek.</p></div>
-      {!salesWorkplaces.length&&<p className="rounded-xl border border-dashed p-3 text-sm text-muted-foreground">Geen Bar / Toog-, Merch- of Tokenswerkplek gevonden voor dit evenement.</p>}
+    {integrationAccess.ok&&<ExternalServicesReadiness locale={locale} services={integrationServicesForWorkspace('sales',externalServicesReadiness(process.env))}/>}
+    {isAdmin&&selected&&canShowSales&&<PlatformAiAssistant eventId={selected.id} contextKey="sales" contextLabel={labels[0]+' · '+selected.name}/>}
+
+    {isAdmin&&selected&&canShowSales&&<section className="space-y-4 rounded-2xl border border-violet-500/30 p-4" data-tour="price-lists">
+      <div><h2 className="text-xl font-black">{translateAppExtraUi('Prijslijsten',locale)}</h2><p className="text-sm text-muted-foreground">{priceListCopy.intro}</p></div>
+      {!salesWorkplaces.length&&<p className="rounded-xl border border-dashed p-3 text-sm text-muted-foreground">{priceListCopy.empty}</p>}
       <div className="grid gap-3 lg:grid-cols-3">{salesWorkplaces.map(workplace=>{
-        const docs=priceLists.filter(doc=>doc.workplace_id===workplace.id)
+        const files=priceLists.files.filter(doc=>doc.workplaceId===workplace.id)
         return <article key={workplace.id} className="space-y-3 rounded-xl border p-3">
           <h3 className="font-black">{workplace.name}</h3>
           <div className="grid gap-3">
@@ -282,83 +413,86 @@ export async function SalesReport({
               <input type="hidden" name="event_id" value={selected.id}/>
               <input type="hidden" name="workplace_id" value={workplace.id}/>
               <input type="hidden" name="workplace_name" value={workplace.name}/>
-              <label className="text-xs font-black uppercase tracking-wide text-muted-foreground">Prijslijst invoeren</label>
-              <textarea name="price_list_text" required maxLength={12000} rows={6} placeholder={"Voorbeeld:\nCola — €3,00\nWater — €2,50"} className="rounded-lg border bg-background p-3"/>
-              <button className="rounded-lg border border-violet-500 px-3 py-2 font-bold">INGEVOERDE PRIJSLIJST OPSLAAN</button>
+              <label htmlFor={'sales-price-text-'+workplace.id} className="text-xs font-black uppercase tracking-wide text-muted-foreground">{priceListCopy.text}</label>
+              <p id={'sales-price-text-help-'+workplace.id} className="text-sm text-muted-foreground">{priceListCopy.textHelp}</p>
+              <textarea id={'sales-price-text-'+workplace.id} aria-describedby={'sales-price-text-help-'+workplace.id} name="price_list_text" required maxLength={12000} rows={6} className="rounded-lg border bg-background p-3"/>
+              <button className="rounded-lg border border-violet-500 px-3 py-2 font-bold">{priceListCopy.save}</button>
             </form>
-            <div className="text-center text-xs font-black uppercase text-muted-foreground">of upload een foto of bestand</div>
+            <div className="text-center text-xs font-black uppercase text-muted-foreground">{priceListCopy.or}</div>
             <form action={createPriceListDocument} className="grid gap-2">
               <input type="hidden" name="event_id" value={selected.id}/>
               <input type="hidden" name="workplace_id" value={workplace.id}/>
               <input type="hidden" name="workplace_name" value={workplace.name}/>
-              <input name="document" type="file" required accept=".pdf,.docx,.pptx,.xlsx,.txt,.csv,.jpg,.jpeg,.png,.webp,application/pdf,text/plain,text/csv,image/jpeg,image/png,image/webp" className="rounded-lg border bg-background p-2"/>
-              <button className="rounded-lg bg-violet-600 px-3 py-2 font-bold text-white">PRIJSLIJST UPLOADEN</button>
+              <label htmlFor={'sales-price-file-'+workplace.id} className="text-xs font-black uppercase tracking-wide text-muted-foreground">{priceListCopy.file}</label>
+              <p id={'sales-price-file-help-'+workplace.id} className="text-sm text-muted-foreground">{priceListCopy.fileHelp}</p>
+              <input id={'sales-price-file-'+workplace.id} aria-describedby={'sales-price-file-help-'+workplace.id} name="document" type="file" required accept=".pdf,.docx,.pptx,.xlsx,.txt,.csv,.jpg,.jpeg,.png,.webp,application/pdf,text/plain,text/csv,image/jpeg,image/png,image/webp" className="rounded-lg border bg-background p-2"/>
+              <button className="rounded-lg bg-violet-600 px-3 py-2 font-bold text-white">{priceListCopy.upload}</button>
             </form>
           </div>
-          {docs.length>0&&<div className="space-y-2">{docs.map(doc=><div key={doc.id} className="flex items-center justify-between gap-2 rounded-lg border p-2 text-sm"><span className="min-w-0 truncate">{doc.file_name}</span><div className="flex gap-1">{priceListUrls.get(doc.id)&&<a href={priceListUrls.get(doc.id)} target="_blank" rel="noreferrer" className="rounded border px-2 py-1 font-bold">OPENEN</a>}<form action={archiveEventDocument}><input type="hidden" name="document_id" value={doc.id}/><button className="rounded border px-2 py-1 font-bold">VERWIJDEREN</button></form></div></div>)}</div>}
+          <SalesPriceListFiles key={selected.id+workplace.id} event={selected.id} workplace={workplace.id}
+            initial={{complete:priceLists.complete,files}} locale={locale} openLabel={priceListCopy.open} removeLabel={priceListCopy.remove}/>
         </article>
       })}</div>
     </section>}
 
     {!selected
-      ? <p className="rounded-2xl border p-5 text-muted-foreground">Geen evenement beschikbaar.</p>
-      : <>
+      ? (!eventLoadError&&!unavailableEvent&&<p className="rounded-2xl border p-5 text-muted-foreground">{labels[4]}</p>)
+      : canShowSales&&<>
         <section className="grid gap-3 md:grid-cols-3">
           <article className="rounded-2xl border p-5">
-            <p className="text-xs font-black uppercase tracking-wider text-muted-foreground">Evenement</p>
-            <h2 className="mt-2 text-2xl font-black">{selected.name}</h2>{selectedWorkplaceId&&<p className="mt-1 text-sm font-semibold text-violet-400">Werkplek: {workplaceNames.get(selectedWorkplaceId)}</p>}
+            <p className="text-xs font-black uppercase tracking-wider text-muted-foreground">{labels[2]}</p>
+            <h2 className="mt-2 text-2xl font-black">{selected.name}</h2>{selectedWorkplaceId&&<p className="mt-1 text-sm font-semibold text-violet-400">{chrome.workplace}: {workplaceNames.get(selectedWorkplaceId)}</p>}
             <p className="mt-3 text-3xl font-black">{revenueTotals?money(revenueTotals.event):'—'}</p>
-            <p className="text-sm text-muted-foreground">Totale netto-inkomsten uit geregistreerde verkopen</p>
+            <p className="text-sm text-muted-foreground">{sourceCopy.legacy}</p>
           </article>
 
           <article className="rounded-2xl border p-5">
-            <p className="text-xs font-black uppercase tracking-wider text-muted-foreground">Merch</p>
+            <p className="text-xs font-black uppercase tracking-wider text-muted-foreground">{chrome.merch}</p>
             <p className="mt-3 text-3xl font-black">{revenueTotals?money(revenueTotals.merch):'—'}</p>
-            <p className="text-sm text-muted-foreground">Merchandise-inkomsten</p>
+            <p className="text-sm text-muted-foreground">{chrome.merchHelp}</p>
           </article>
 
           <article className="rounded-2xl border p-5">
-            <p className="text-xs font-black uppercase tracking-wider text-muted-foreground">Kassa / Tokens</p>
+            <p className="text-xs font-black uppercase tracking-wider text-muted-foreground">{chrome.tokens}</p>
             <p className="mt-3 text-3xl font-black">{revenueTotals?money(revenueTotals.token):'—'}</p>
-            <p className="text-sm text-muted-foreground">Token- en kassaverkoop</p>
+            <p className="text-sm text-muted-foreground">{chrome.tokensHelp}</p>
           </article>
         </section>
 
         <section className="rounded-2xl border p-4">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
-              <h2 className="text-xl font-black">Inkomstenoverzicht</h2>
-              <p className="text-sm text-muted-foreground">Cash {revenueTotals?money(revenueTotals.cash):'—'} · kaart {revenueTotals?money(revenueTotals.card):'—'}</p>
+              <h2 className="text-xl font-black">{sourceCopy.revenue}</h2>
+              <p className="text-sm text-muted-foreground">{chrome.cash} {revenueTotals?money(revenueTotals.cash):'—'} · {chrome.card} {revenueTotals?money(revenueTotals.card):'—'}</p>
             </div>
-            <span className="rounded-full border px-3 py-2 text-sm font-bold">{transactionCount===null?transactions.length:transactions.length===transactionCount?transactionCount:`${transactions.length} van ${transactionCount}`} transacties{transactionCount!==null&&transactionCount>transactions.length?' (laatste)':''}</span>
+            {countLabel!==null&&<span data-sales-transaction-count className="rounded-full border px-3 py-2 text-sm font-bold">{countLabel}</span>}
           </div>
 
-          {transactionLoadError&&<p className="mt-3 rounded-xl border border-amber-500/40 p-3 text-sm text-amber-600">Transacties konden tijdelijk niet volledig worden geladen.</p>}
-          {!transactionLoadError&&!revenueComplete&&<p className="mt-3 rounded-xl border border-amber-500/40 p-3 text-sm text-amber-600">Er zijn te veel transacties om de volledige omzet hier veilig te berekenen. Daarom worden geen onvolledige totalen getoond.</p>}
-          {params.workplace&&!selectedWorkplaceId&&<p className="mt-3 text-sm text-muted-foreground">De vorige werkplekfilter hoort niet bij dit evenement; het volledige evenement wordt getoond.</p>}
+          {transactionLoadError&&<p role="alert" className="mt-3 rounded-xl border border-amber-500/40 p-3 text-sm text-amber-600">{salesCopy.transactionsRetry} {salesReadRetry}</p>}
+          {!transactionLoadError&&!revenueComplete&&<p role="status" className="mt-3 rounded-xl border border-amber-500/40 p-3 text-sm text-amber-600">{transactionCount!==null&&transactionCount>MAX_REVENUE_TRANSACTIONS?salesCopy.large:salesCopy.unknown}</p>}
 
           {!transactions.length
-            ? <p className="mt-4 rounded-xl border border-dashed p-4 text-sm text-muted-foreground">Nog geen inkomsten geregistreerd voor dit evenement.</p>
+            ? (revenueComplete&&<p className="mt-4 rounded-xl border border-dashed p-4 text-sm text-muted-foreground">{sourceCopy.empty}</p>)
             : <div className="mt-4 overflow-x-auto">
                 <table className="w-full min-w-[720px] text-left text-sm">
                   <thead>
                     <tr className="border-b text-xs uppercase text-muted-foreground">
-                      <th className="p-2">Tijd</th>
-                      <th className="p-2">Categorie</th>
-                      <th className="p-2">Omschrijving</th>
-                      <th className="p-2">Werkplek</th>
-                      <th className="p-2">Betaling</th>
-                      <th className="p-2 text-right">Bedrag</th>
+                      <th className="p-2">{timeLabel}</th>
+                      <th className="p-2">{chrome.category}</th>
+                      <th className="p-2">{chrome.description}</th>
+                      <th className="p-2">{chrome.workplace}</th>
+                      <th className="p-2">{chrome.payment}</th>
+                      <th className="p-2 text-right">{chrome.amount}</th>
                     </tr>
                   </thead>
                   <tbody>
                     {transactions.map(tx=><tr key={tx.id} className="border-b last:border-0">
-                      <td className="p-2">{new Date(tx.created_at).toLocaleString('nl-BE')}</td>
-                      <td className="p-2">{tx.sale_category==='merch'?'Merch':'Kassa / Tokens'}</td>
+                      <td className="p-2"><time dateTime={tx.created_at}>{brusselsRecordedTime(tx.created_at,recordedLocale)}</time></td>
+                      <td className="p-2">{tx.sale_category==='merch'?chrome.merch:chrome.tokens}</td>
                       <td className="p-2">{tx.product_name} × {tx.quantity}</td>
-                      <td className="p-2">{workplaceNames.get(tx.workplace_id)||'Werkplek'}</td>
-                      <td className="p-2">{tx.payment_method==='cash'?'Cash':tx.payment_method==='card'?'Kaart':tx.payment_method}</td>
-                      <td className="p-2 text-right font-bold">{tx.transaction_type==='refund'?'-':''}{tx.total_cents===null?'—':money(Math.abs(tx.total_cents))}</td>
+                      <td className="p-2">{workplaceNames.get(tx.workplace_id)||chrome.workplace}</td>
+                      <td className="p-2">{tx.payment_method==='cash'?chrome.cash:tx.payment_method==='card'?chrome.card:tx.payment_method}</td>
+                      <td className="p-2 text-right font-bold">{tx.total_cents===null?'—':money((tx.transaction_type==='refund'?-1:1)*Math.abs(tx.total_cents))}</td>
                     </tr>)}
                   </tbody>
                 </table>

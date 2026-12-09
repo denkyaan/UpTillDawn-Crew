@@ -39,3 +39,37 @@ test('workplaces is the single integrated workplace and shift surface',async()=>
   assert.match(legacyRoute,/redirect\('\/workplaces'\)/)
   assert.match(nav,/label:"Werkplaatsen & shifts"/)
 })
+
+test('the real workplace page mounts the staff register rehearsal only in a loopback opt-in build',async()=>{
+ const [page,workspace,entry,transform]=await Promise.all([
+  '../app/(app)/workplaces/page.tsx','../components/crew/workplace-workspace.tsx',
+  '../components/crew/staff-register-rehearsal.tsx','../modern/tooling/main-source.mjs',
+ ].map(path=>readFile(new URL(path,import.meta.url),'utf8')))
+ assert.match(page,/WorkplaceWorkspace searchParams=\{searchParams\}/)
+ assert.match(workspace,/NEXT_PUBLIC_STAFF_REGISTER_REHEARSAL==='1'/)
+ assert.match(workspace,/NEXT_PUBLIC_SUPABASE_URL==='http:\/\/127\.0\.0\.1:54321'/)
+ assert.match(workspace,/workspace==='crew'&&params\.register==='rehearsal'&&isStaff&&!current\.realIsAdmin&&!current\.isOwner/)
+ assert.match(workspace,/post\.is_active&&post\.id===params\.workplace&&post\.event_id===params\.event/)
+ assert.match(entry,/\.protocol==='http:'&&window\.location\.hostname==='127\.0\.0\.1'/)
+ assert.match(entry,/credentials:'same-origin',cache:'no-store',redirect:'error'/)
+ assert.match(transform,/name==='NEXT_PUBLIC_STAFF_REGISTER_REHEARSAL'&&file==='components\/crew\/workplace-workspace\.tsx'/)
+})
+
+test('the operational staff register is a separate lazy opt-in with a signed, exact shift recheck',async()=>{
+ const [workspace,entry,transform,nativeDefault,nextDefault]=await Promise.all([
+  '../components/crew/workplace-workspace.tsx','../components/crew/staff-register-live.tsx','../modern/tooling/main-source.mjs',
+  '../modern/wrangler.main-qa.jsonc','../.github/workflows/deploy-cloudflare.yml',
+ ].map(path=>readFile(new URL(path,import.meta.url),'utf8')))
+ assert.match(workspace,/NEXT_PUBLIC_STAFF_REGISTER_UI==='1'\s*\?lazy\(\(\)=>import\('\.\/staff-register-live'\)\)/)
+ assert.match(workspace,/workspace==='crew'&&params\.register!=='rehearsal'/)
+ assert.match(workspace,/current\.realRole==='staff'&&current\.role==='staff'.+current\.isOwner===false/)
+ assert.match(entry,/data-workplace-context-ready/)
+ assert.match(entry,/scopeKey\(current\.scope\)===scopeKey\(scope\)/)
+ assert.match(entry,/current\.status==='unavailable'\)throw/)
+ assert.match(entry,/setOpened\(false\);setScope\(null\);setEndedReceipts\(false\);retryDiscovery\.current\?\.\(\)/)
+ assert.match(entry,/recheckHost=\{recheckHost\}/)
+ assert.match(entry,/const prefix='\/api\/crew\/register\/'/)
+ assert.doesNotMatch(entry,/staff-register-rehearsal|localhost|127\.0\.0\.1/)
+ assert.match(transform,/name==='NEXT_PUBLIC_STAFF_REGISTER_UI'&&file==='components\/crew\/workplace-workspace\.tsx'/)
+ assert.doesNotMatch(nativeDefault+nextDefault,/STAFF_REGISTER_(?:UI|HTTP_ENABLED|RUNTIME)/)
+})

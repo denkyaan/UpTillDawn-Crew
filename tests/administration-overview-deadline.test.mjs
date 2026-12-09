@@ -11,7 +11,7 @@ test('Administration overview has a shared deadline across every data and label 
 })
 test('Timed-out overview queries display unavailable status, never invented zero counts',()=>{
  assert.match(dashboard,/const hasDataError=Boolean\(hours\.error/)
- assert.match(dashboard,/hasDataError&&<p role="alert"/)
+ assert.match(dashboard,/hasDataError&&<>\s*<p role="alert"/)
  assert.match(dashboard,/item\.error\?w\.loadError:item\.detail/)
  assert.match(dashboard,/item\.error\?"—":item\.count\?\?"—"/)
  assert.match(dashboard,/events\.error\?w\.loadError:w\.noEvents/)

@@ -17,7 +17,7 @@ const hasAccess=async()=>(await query('select public.upt_can_manage_administrati
 const grantCount=async id=>Number((await query("select count(*) n from public.portal_role_assignments where user_id=$1 and portal='administration' and approved and revoked_at is null",[id])).rows[0].n)
 try{
  await db.exec(`
- create role anon;create role authenticated;
+ create role anon;create role authenticated;create role service_role;
  create schema auth;create schema upt_private;create schema upt_administration_private;
  grant usage on schema auth,upt_private,upt_administration_private to authenticated,anon;
  create function auth.uid() returns uuid language sql stable as $f$select nullif(current_setting('qa.uid',true),'')::uuid$f$;
@@ -26,7 +26,7 @@ try{
  create table upt_organization_leadership(slot text primary key,user_id uuid unique,assigned_by uuid,assigned_at timestamptz default now(),managed_portal_grant boolean default false);
  create table upt_personnel_role_slots(user_id uuid primary key,role_one text,role_two text,updated_by uuid,updated_at timestamptz default now());
  create table upt_audit_logs(actor_id uuid,action text,entity_type text,entity_id uuid,metadata jsonb);
- create table events(id uuid primary key default gen_random_uuid(),name text,venue text,start_at timestamptz,end_at timestamptz,start_date timestamptz,end_date timestamptz,status text,created_by uuid,updated_at timestamptz);
+ create table events(id uuid primary key default gen_random_uuid(),name text,venue text,start_at timestamptz,end_at timestamptz,start_date timestamptz,end_date timestamptz,status text,created_by uuid,updated_at timestamptz,address text,latitude numeric(9,6),longitude numeric(9,6));
  create table crew_notifications(user_id uuid,title text,body text,link text,kind text);
  create table timesheets(id uuid primary key,event_id uuid,status text);
  create table admin_obligation_notifications(obligation_id uuid,user_id uuid,due_at timestamptz,unique(obligation_id,user_id,due_at));
@@ -76,6 +76,36 @@ try{
  await assert.rejects(query("select public.upt_leadership_assign('left_hand',$1)",[right]),{code:'42501'})
  await db.exec('reset role')
  assert.equal((await query('select status from events where id=$1',[draft])).rows[0].status,'draft')
+ // The located draft uses the exact same base leadership/portal guards as the original.
+ await db.exec(await readFile(new URL('../supabase/migrations/20261208175001_administration_event_draft_location.sql',import.meta.url),'utf8'))
+ const saveLocation="select public.upt_administration_save_located_event_draft($1,'Located draft',now(),now()+interval '1 day','Fixture Hall',$2,$3,$4) id"
+ const readLocation=id=>query('select name,status,created_by,address,latitude::float8,longitude::float8 from events where id=$1',[id]).then(r=>r.rows[0])
+ await actor(office)
+ const located=(await query(saveLocation,[null,'  Fixture Street 4  ',0,179.75])).rows[0].id
+ const previous=(await query("select public.upt_administration_save_event_draft($1,'Legacy name change',now(),now()+interval '1 day','New Hall') id",[located])).rows[0].id
+ assert.equal(previous,located)
+ for(const [address,lat,lon] of [['Partial',null,4],['Out of range',91,4],['Non-finite','NaN',4],['x'.repeat(501),null,null]]){
+  await assert.rejects(query(saveLocation,[located,address,lat,lon]),{code:'22023'})
+ }
+ for(const id of [null,staff,blocked,right]){
+  await actor(id)
+  await assert.rejects(query(saveLocation,[located,'Forbidden',null,null]),{code:'42501'})
+ }
+ await actor(head)
+ await assert.rejects(query(saveLocation,[event,'Published event',null,null]),{code:'42501'})
+ await db.exec('reset role')
+ await db.exec('set role service_role')
+ await assert.rejects(query(saveLocation,[located,'No service grants',null,null]),{code:'42501'})
+ await db.exec('reset role')
+ assert.deepEqual(await readLocation(located),{name:'Legacy name change',status:'draft',created_by:office,address:'Fixture Street 4',latitude:0,longitude:179.75})
+ await actor(left)
+ assert.equal((await query(saveLocation,[draft,'Deputy Street 7',50.12,4.62])).rows[0].id,draft)
+ await actor(head)
+ assert.equal((await query(saveLocation,[located,'Manually changed address',null,null])).rows[0].id,located)
+ await db.exec('reset role')
+ assert.deepEqual(await readLocation(located),{name:'Located draft',status:'draft',created_by:office,address:'Manually changed address',latitude:null,longitude:null})
+ assert.equal((await readLocation(event)).address,null)
+ console.log('Located event drafts: real database persisted and reloaded GPS, preserved legacy edits, rejected invalid and foreign/live changes.')
  await query("insert into timesheets values($1,$2,'submitted')",[uuid(30),event])
  await query("update timesheets set status='submitted' where id=$1",[uuid(30)])
  const all=(await query("select user_id from crew_notifications where kind='timesheet' order by user_id")).rows.map(x=>x.user_id)

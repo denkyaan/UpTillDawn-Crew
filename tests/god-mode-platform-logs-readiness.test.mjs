@@ -21,25 +21,28 @@ test('All four Maker locales can filter Supabase logs independently of stored ap
  const component=await read('components/god-mode/maker-logs.tsx')
  for(const l of ['nl','fr','en','de'])assert.ok(component.includes(' '+l+':{'),'missing '+l)
  assert.match(component,/platformLogs\.map/)
- assert.match(component,/kind==='platform'/)
+ assert.match(component,/source==='platform'\?platformPending/)
  assert.match(component,/platformUnavailable/)
  assert.match(component,/environment='\+environment/)
  assert.match(component,/platform-logs\?environment=/)
  assert.match(component,/onDiagnose/)
 })
 test('Production schema readiness is fail-closed and surfaced in Maker overview',async()=>{
- const [api,component,contract]=await Promise.all([
+ const [api,component,contract,baseline]=await Promise.all([
   read('app/api/god/overview/route.ts'),
   read('components/god-mode/maker-overview.tsx'),
   read('scripts/production-schema-contract.mjs'),
+  read('lib/god-schema-baseline.ts'),
  ])
  assert.match(api,/releaseSchemaReadiness/)
  assert.match(api,/read_only:true/)
  assert.match(api,/productionSchema:/)
  assert.match(component,/productionSchema\?\.ready===false/)
  assert.match(component,/schemaUnknown/)
+ assert.match(component,/schemaBasicPassed/)
+ assert.match(api,/parseGodSchemaBaseline/)
  for(const table of ['portal_role_assignments','admin_financial_documents','admin_ticket_sales','admin_provider_event_mappings']){
-  assert.ok(api.includes(table),'unverified '+table)
+  assert.ok(baseline.includes(table),'unverified '+table)
   assert.ok(contract.includes(table),'baseline lacks '+table)
  }
 })
