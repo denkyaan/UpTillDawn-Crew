@@ -1,3 +1,4 @@
+import {adminFinancePath,officeFinancePath} from '../lib/administration/finance-workspace.ts'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {readFileSync} from 'node:fs'
@@ -18,7 +19,8 @@ function action(name,next,db,overrides={}){
  assert.ok(source.startsWith(`async function ${name}(`))
  const compiled=ts.transpile(source,{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.None})
  return runInNewContext(`${compiled}\n${name}`,{
-  requireAdministration:async()=>({supabase:db,isAdmin:true}),
+  requireAdministration:async()=>({supabase:db,isAdmin:true,location:officeFinancePath}),
+  adminFinancePath,officeFinancePath,
   redirect:path=>{throw new Redirect(path)},
   revalidatePath:()=>{},
   financialAmountCents:amount=>Math.round(amount*100),

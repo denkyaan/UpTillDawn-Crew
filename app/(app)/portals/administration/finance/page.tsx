@@ -1,3 +1,4 @@
+import {canUseAdminFinance,financeWorkspaceField,financeWorkspacePath,officeFinancePath,adminFinancePath} from "@/lib/administration/finance-workspace"
 import {AdministrationUnavailable} from "@/components/administration/administration-unavailable"
 import {parseInvoiceLineForm} from '@/lib/administration/invoice-line-form'
 import {eligiblePaymentReminder,overdueCustomerInvoice,paymentReminderDraft,validReminderRecipient} from "@/lib/administration/payment-reminder-draft"
@@ -73,9 +74,10 @@ function translatedLabel<T extends string>(labels:Record<string,T>,value:string)
 }
 
 
-async function financeAccess() {
+async function financeAccess(adminTool=false) {
  const current = await getCurrentUser()
  if (!current) redirect('/login')
+ if(adminTool&&!canUseAdminFinance(current))redirect('/unauthorized')
  if ((!current.approved || Boolean(current.account_blocked)) && !current.isOwner) redirect('/portals')
  const supabase = await createClient()
  // The parent layout and PortalSwitcher reuse this verified read per request.
@@ -90,15 +92,16 @@ async function financeAccess() {
  return {supabase,isAdmin:current.realIsAdmin || current.isOwner}
 }
 
-async function requireAdministration() {
- const access=await financeAccess()
+async function requireAdministration(formData:FormData) {
+ const adminTool=formData.get(financeWorkspaceField)==="admin"
+ const access=await financeAccess(adminTool)
  if(!access)throw Error('Administration access temporarily unavailable')
- return access
+ return {...access,location:financeWorkspacePath(adminTool)}
 }
 
 async function createCounterparty(formData:FormData) {
  'use server'
- const {supabase}=await requireAdministration()
+ const {supabase,location}=await requireAdministration(formData)
  const name=String(formData.get('name')??'').trim()
  const kind=String(formData.get('kind')??'')
  const email=String(formData.get('email')??'').trim()
@@ -110,22 +113,23 @@ async function createCounterparty(formData:FormData) {
  const bic=String(formData.get('bic')??'').replace(/\s+/g,'').toUpperCase()
  const paymentTermsRaw=String(formData.get('payment_terms_days')??'').trim()
  const paymentTermsDays=paymentTermsRaw===''?null:Number(paymentTermsRaw)
- if(streetAddress.length>300||postalCode.length>32||city.length>120||(countryCode&&!/^[A-Z]{2}$/.test(countryCode))||(iban&&!/^[A-Z]{2}[0-9]{2}[A-Z0-9]{11,30}$/.test(iban))||(bic&&!/^[A-Z0-9]{8}([A-Z0-9]{3})?$/.test(bic))||(paymentTermsDays!==null&&(!Number.isInteger(paymentTermsDays)||paymentTermsDays<0||paymentTermsDays>365)))redirect('/portals/administration/finance?error=1')
+ if(streetAddress.length>300||postalCode.length>32||city.length>120||(countryCode&&!/^[A-Z]{2}$/.test(countryCode))||(iban&&!/^[A-Z]{2}[0-9]{2}[A-Z0-9]{11,30}$/.test(iban))||(bic&&!/^[A-Z0-9]{8}([A-Z0-9]{3})?$/.test(bic))||(paymentTermsDays!==null&&(!Number.isInteger(paymentTermsDays)||paymentTermsDays<0||paymentTermsDays>365)))redirect(location+'?error=1')
  const billingDetails={street_address:streetAddress||null,postal_code:postalCode||null,city:city||null,country_code:countryCode||null,iban:iban||null,bic:bic||null,payment_terms_days:paymentTermsDays}
  const vatNumber=String(formData.get('vat_number')??'').trim()
  const enterpriseNumber=String(formData.get('enterprise_number')??'').trim()
  const peppolEndpoint=String(formData.get('peppol_endpoint')??'').trim()
- if(peppolEndpoint.length>200||/[\u0000-\u001f]/.test(peppolEndpoint))redirect('/portals/administration/finance?error=1')
- if(!name||name.length>200||!['customer','supplier','both'].includes(kind)||email.length>320||(email&&!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))||vatNumber.length>32||enterpriseNumber.length>32)redirect('/portals/administration/finance?error=1')
+ if(peppolEndpoint.length>200||/[\u0000-\u001f]/.test(peppolEndpoint))redirect(location+'?error=1')
+ if(!name||name.length>200||!['customer','supplier','both'].includes(kind)||email.length>320||(email&&!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))||vatNumber.length>32||enterpriseNumber.length>32)redirect(location+'?error=1')
  const {error}=await (supabase as unknown as SupabaseClient).from('admin_counterparties').insert({name,kind,email:email||null,vat_number:vatNumber||null,enterprise_number:enterpriseNumber||null,peppol_endpoint:peppolEndpoint||null,...billingDetails})
- if(error)redirect('/portals/administration/finance?error=1')
- revalidatePath('/portals/administration/finance')
- redirect('/portals/administration/finance')
+ if(error)redirect(location+'?error=1')
+ revalidatePath(officeFinancePath)
+ revalidatePath(adminFinancePath)
+ redirect(location)
 }
 
 async function updateCounterparty(formData:FormData) {
  'use server'
- const {supabase}=await requireAdministration()
+ const {supabase,location}=await requireAdministration(formData)
  const id=String(formData.get('counterparty_id')??'')
  const name=String(formData.get('name')??'').trim()
  const kind=String(formData.get('kind')??'')
@@ -138,23 +142,24 @@ async function updateCounterparty(formData:FormData) {
  const bic=String(formData.get('bic')??'').replace(/\s+/g,'').toUpperCase()
  const paymentTermsRaw=String(formData.get('payment_terms_days')??'').trim()
  const paymentTermsDays=paymentTermsRaw===''?null:Number(paymentTermsRaw)
- if(streetAddress.length>300||postalCode.length>32||city.length>120||(countryCode&&!/^[A-Z]{2}$/.test(countryCode))||(iban&&!/^[A-Z]{2}[0-9]{2}[A-Z0-9]{11,30}$/.test(iban))||(bic&&!/^[A-Z0-9]{8}([A-Z0-9]{3})?$/.test(bic))||(paymentTermsDays!==null&&(!Number.isInteger(paymentTermsDays)||paymentTermsDays<0||paymentTermsDays>365)))redirect('/portals/administration/finance?error=1')
+ if(streetAddress.length>300||postalCode.length>32||city.length>120||(countryCode&&!/^[A-Z]{2}$/.test(countryCode))||(iban&&!/^[A-Z]{2}[0-9]{2}[A-Z0-9]{11,30}$/.test(iban))||(bic&&!/^[A-Z0-9]{8}([A-Z0-9]{3})?$/.test(bic))||(paymentTermsDays!==null&&(!Number.isInteger(paymentTermsDays)||paymentTermsDays<0||paymentTermsDays>365)))redirect(location+'?error=1')
  const billingDetails={street_address:streetAddress||null,postal_code:postalCode||null,city:city||null,country_code:countryCode||null,iban:iban||null,bic:bic||null,payment_terms_days:paymentTermsDays}
  const vatNumber=String(formData.get('vat_number')??'').trim()
  const enterpriseNumber=String(formData.get('enterprise_number')??'').trim()
  const peppolEndpoint=String(formData.get('peppol_endpoint')??'').trim()
- if(peppolEndpoint.length>200||/[\u0000-\u001f]/.test(peppolEndpoint))redirect('/portals/administration/finance?error=1')
+ if(peppolEndpoint.length>200||/[\u0000-\u001f]/.test(peppolEndpoint))redirect(location+'?error=1')
  const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
- if(!uuid.test(id)||!name||name.length>200||!['customer','supplier','both'].includes(kind)||email.length>320||(email&&!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))||vatNumber.length>32||enterpriseNumber.length>32)redirect('/portals/administration/finance?error=1')
+ if(!uuid.test(id)||!name||name.length>200||!['customer','supplier','both'].includes(kind)||email.length>320||(email&&!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))||vatNumber.length>32||enterpriseNumber.length>32)redirect(location+'?error=1')
  const {data,error}=await (supabase as unknown as SupabaseClient).from('admin_counterparties').update({name,kind,email:email||null,vat_number:vatNumber||null,enterprise_number:enterpriseNumber||null,peppol_endpoint:peppolEndpoint||null,...billingDetails}).eq('id',id).select('id')
- if(error||data?.length!==1)redirect('/portals/administration/finance?error=1')
- revalidatePath('/portals/administration/finance')
- redirect('/portals/administration/finance')
+ if(error||data?.length!==1)redirect(location+'?error=1')
+ revalidatePath(officeFinancePath)
+ revalidatePath(adminFinancePath)
+ redirect(location)
 }
 
 async function createDraft(formData:FormData) {
  'use server'
- const {supabase} = await requireAdministration()
+ const {supabase,location}=await requireAdministration(formData)
  const kind = String(formData.get('kind') ?? '')
  const allowed = ['sales_invoice','purchase_invoice','credit_note','expense','quote']
  if (!allowed.includes(kind)) return
@@ -162,7 +167,7 @@ async function createDraft(formData:FormData) {
  const taxRaw=String(formData.get('tax_amount')??'').trim()
  // Reject empty and over-precise amounts server-side, even when browser validation is bypassed.
  const validAmount=(value:string)=>/^(?:0|[1-9]\d{0,8})(?:\.\d{1,2})?$/.test(value)
- if(!validAmount(netRaw)||!validAmount(taxRaw))redirect('/portals/administration/finance?error=1')
+ if(!validAmount(netRaw)||!validAmount(taxRaw))redirect(location+'?error=1')
  const net=Number(netRaw)
  const tax=Number(taxRaw)
  const documentNumber = String(formData.get('document_number') ?? '').trim().slice(0,100)
@@ -170,17 +175,17 @@ async function createDraft(formData:FormData) {
  let dueDate=String(formData.get('due_date')??'')
  const datePattern=/^\d{4}-\d{2}-\d{2}$/
  const validDate=(value:string)=>!value||(datePattern.test(value)&&!Number.isNaN(Date.parse(value))&&new Date(value).toISOString().slice(0,10)===value)
- if(!validDate(issueDate)||!validDate(dueDate)||(dueDate&&(!issueDate||dueDate<issueDate)))redirect('/portals/administration/finance?error=1')
+ if(!validDate(issueDate)||!validDate(dueDate)||(dueDate&&(!issueDate||dueDate<issueDate)))redirect(location+'?error=1')
  const notes = String(formData.get('notes') ?? '').trim().slice(0,2000)
  const eventId=String(formData.get('event_id')??'')
  const counterpartyId=String(formData.get('counterparty_id')??'')
  const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
- if(eventId&&!uuid.test(eventId))redirect('/portals/administration/finance?error=1')
- if(eventId){const {data:event,error:eventError}=await supabase.from('events').select('id').eq('id',eventId).maybeSingle();if(eventError||!event)redirect('/portals/administration/finance?error=1')}
- if(counterpartyId&&!uuid.test(counterpartyId))redirect('/portals/administration/finance?error=1')
+ if(eventId&&!uuid.test(eventId))redirect(location+'?error=1')
+ if(eventId){const {data:event,error:eventError}=await supabase.from('events').select('id').eq('id',eventId).maybeSingle();if(eventError||!event)redirect(location+'?error=1')}
+ if(counterpartyId&&!uuid.test(counterpartyId))redirect(location+'?error=1')
  if(counterpartyId){
   const {data:party,error:partyError}=await (supabase as unknown as SupabaseClient).from('admin_counterparties').select('id,kind,payment_terms_days').eq('id',counterpartyId).single()
-  if(partyError||!party||(kind==='sales_invoice'&&!['customer','both'].includes(party.kind))||(kind==='purchase_invoice'&&!['supplier','both'].includes(party.kind)))redirect('/portals/administration/finance?error=1')
+  if(partyError||!party||(kind==='sales_invoice'&&!['customer','both'].includes(party.kind))||(kind==='purchase_invoice'&&!['supplier','both'].includes(party.kind)))redirect(location+'?error=1')
   if(!dueDate&&issueDate&&['sales_invoice','purchase_invoice'].includes(kind)&&Number.isInteger(party.payment_terms_days)&&party.payment_terms_days>=0&&party.payment_terms_days<=365){
    const due=new Date(issueDate+'T12:00:00Z')
    due.setUTCDate(due.getUTCDate()+party.payment_terms_days)
@@ -189,9 +194,9 @@ async function createDraft(formData:FormData) {
  }
  const originalInvoiceId=String(formData.get('original_invoice_id')??'')
  if(kind==='credit_note'){
-  if(!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(originalInvoiceId))redirect('/portals/administration/finance?error=1')
+  if(!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(originalInvoiceId))redirect(location+'?error=1')
   const {data:original}=await supabase.from('admin_financial_documents').select('id,kind,status').eq('id',originalInvoiceId).single()
-  if(!original||!['sales_invoice','purchase_invoice'].includes(original.kind)||!['approved','issued','paid'].includes(original.status))redirect('/portals/administration/finance?error=1')
+  if(!original||!['sales_invoice','purchase_invoice'].includes(original.kind)||!['approved','issued','paid'].includes(original.status))redirect(location+'?error=1')
  }
 
  const { error } = await supabase.from('admin_financial_documents').insert({
@@ -199,78 +204,82 @@ async function createDraft(formData:FormData) {
    notes:notes || null, status:'draft', currency:'EUR', counterparty_id:counterpartyId||null, issue_date:issueDate||null,due_date:dueDate||null,
    original_invoice_id:kind==='credit_note'?originalInvoiceId:null,
  })
- if (error) redirect('/portals/administration/finance?error=1')
- revalidatePath('/portals/administration/finance')
- redirect('/portals/administration/finance')
+ if (error) redirect(location+'?error=1')
+ revalidatePath(officeFinancePath)
+ revalidatePath(adminFinancePath)
+ redirect(location)
 }
 
 async function addInvoiceLine(formData:FormData) {
  'use server'
- const {supabase}=await requireAdministration()
+ const {supabase,location}=await requireAdministration(formData)
  const documentId=String(formData.get('document_id')??'')
  const line=parseInvoiceLineForm(formData)
  const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
- if(!uuid.test(documentId)||!line)redirect('/portals/administration/finance?error=1')
+ if(!uuid.test(documentId)||!line)redirect(location+'?error=1')
  const {data:document}=await supabase.from('admin_financial_documents').select('id,status').eq('id',documentId).single()
- if(!document||document.status!=='draft')redirect('/portals/administration/finance?error=1')
+ if(!document||document.status!=='draft')redirect(location+'?error=1')
  const {error}=await supabase.from('admin_financial_lines').insert({document_id:documentId,...line})
- if(error)redirect('/portals/administration/finance?error=1')
- revalidatePath('/portals/administration/finance')
- redirect('/portals/administration/finance')
+ if(error)redirect(location+'?error=1')
+ revalidatePath(officeFinancePath)
+ revalidatePath(adminFinancePath)
+ redirect(location)
 }
 
 async function updateInvoiceLine(formData:FormData) {
  'use server'
- const {supabase}=await requireAdministration()
+ const {supabase,location}=await requireAdministration(formData)
  const documentId=String(formData.get('document_id')??'')
  const lineId=String(formData.get('line_id')??'')
  const line=parseInvoiceLineForm(formData)
  const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
- if(!uuid.test(documentId)||!uuid.test(lineId)||!line)redirect('/portals/administration/finance?error=1')
+ if(!uuid.test(documentId)||!uuid.test(lineId)||!line)redirect(location+'?error=1')
  const {data:document,error:lookupError}=await supabase.from('admin_financial_documents').select('status').eq('id',documentId).maybeSingle()
- if(lookupError||document?.status!=='draft')redirect('/portals/administration/finance?error=1')
+ if(lookupError||document?.status!=='draft')redirect(location+'?error=1')
  const {data,error}=await supabase.from('admin_financial_lines').update(line).eq('id',lineId).eq('document_id',documentId).select('id')
- if(error||data?.length!==1)redirect('/portals/administration/finance?error=1')
- revalidatePath('/portals/administration/finance')
- redirect('/portals/administration/finance')
+ if(error||data?.length!==1)redirect(location+'?error=1')
+ revalidatePath(officeFinancePath)
+ revalidatePath(adminFinancePath)
+ redirect(location)
 }
 
 async function removeInvoiceLine(formData:FormData) {
  'use server'
- const {supabase}=await requireAdministration()
+ const {supabase,location}=await requireAdministration(formData)
  const documentId=String(formData.get('document_id')??'')
  const lineId=String(formData.get('line_id')??'')
  const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
- if(!uuid.test(documentId)||!uuid.test(lineId))redirect('/portals/administration/finance?error=1')
+ if(!uuid.test(documentId)||!uuid.test(lineId))redirect(location+'?error=1')
  const {data:document,error:lookupError}=await supabase.from('admin_financial_documents').select('id,status').eq('id',documentId).single()
- if(lookupError||document?.status!=='draft')redirect('/portals/administration/finance?error=1')
+ if(lookupError||document?.status!=='draft')redirect(location+'?error=1')
  const {data:deleted,error}=await supabase.from('admin_financial_lines').delete().eq('id',lineId).eq('document_id',documentId).select('id')
- if(error||deleted?.length!==1)redirect('/portals/administration/finance?error=1')
- revalidatePath('/portals/administration/finance')
- redirect('/portals/administration/finance')
+ if(error||deleted?.length!==1)redirect(location+'?error=1')
+ revalidatePath(officeFinancePath)
+ revalidatePath(adminFinancePath)
+ redirect(location)
 }
 
 async function updateDraftCounterparty(formData:FormData) {
  'use server'
- const {supabase}=await requireAdministration()
+ const {supabase,location}=await requireAdministration(formData)
  const id=String(formData.get('document_id')??'')
  const counterpartyId=String(formData.get('counterparty_id')??'')
  const useTerms=formData.get('use_payment_terms')==='on'
  const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
- if(!uuid.test(id)||(counterpartyId&&!uuid.test(counterpartyId)))redirect('/portals/administration/finance?error=1')
+ if(!uuid.test(id)||(counterpartyId&&!uuid.test(counterpartyId)))redirect(location+'?error=1')
  const {data:document,error:documentError}=await supabase.from('admin_financial_documents').select('kind,status,issue_date').eq('id',id).maybeSingle()
- if(documentError||!document||document.status!=='draft')redirect('/portals/administration/finance?error=1')
+ if(documentError||!document||document.status!=='draft')redirect(location+'?error=1')
  let calculatedDueDate:string|null=null
- if(useTerms&&(!counterpartyId||!document.issue_date||!['sales_invoice','purchase_invoice'].includes(document.kind)))redirect('/portals/administration/finance?error=1')
+ if(useTerms&&(!counterpartyId||!document.issue_date||!['sales_invoice','purchase_invoice'].includes(document.kind)))redirect(location+'?error=1')
  if(useTerms){
   const issueDate=document.issue_date as string
-  if(!/^\d{4}-\d{2}-\d{2}$/.test(issueDate)||Number.isNaN(Date.parse(issueDate))||new Date(issueDate).toISOString().slice(0,10)!==issueDate)redirect('/portals/administration/finance?error=1')
+  if(!/^\d{4}-\d{2}-\d{2}$/.test(issueDate)||Number.isNaN(Date.parse(issueDate))||new Date(issueDate).toISOString().slice(0,10)!==issueDate)redirect(location+'?error=1')
  }
  if(counterpartyId){
   const {data:party,error:partyError}=await (supabase as unknown as SupabaseClient).from('admin_counterparties').select('kind,payment_terms_days').eq('id',counterpartyId).maybeSingle()
-  if(partyError||!party||(document.kind==='sales_invoice'&&!['customer','both'].includes(party.kind))||(document.kind==='purchase_invoice'&&!['supplier','both'].includes(party.kind)))redirect('/portals/administration/finance?error=1')
+  if(partyError||!party||(document.kind==='sales_invoice'&&!['customer','both'].includes(party.kind))||(document.kind==='purchase_invoice'&&!['supplier','both'].includes(party.kind)))redirect(location+'?error=1')
   if(useTerms){
-   if(!Number.isInteger(party.payment_terms_days)||party.payment_terms_days<0||party.payment_terms_days>365)redirect('/portals/administration/finance?error=1')
+   if(!Number.isInteger(party.payment_terms_days)||party.payment_terms_days<0||party.payment_terms_days>365)redirect(location+'?error=1')
    const due=new Date(document.issue_date+'T12:00:00Z')
    due.setUTCDate(due.getUTCDate()+party.payment_terms_days)
    calculatedDueDate=due.toISOString().slice(0,10)
@@ -278,38 +287,41 @@ async function updateDraftCounterparty(formData:FormData) {
  }
  const patch=useTerms?{counterparty_id:counterpartyId||null,due_date:calculatedDueDate}:{counterparty_id:counterpartyId||null}
  const {data,error}=await supabase.from('admin_financial_documents').update(patch).eq('id',id).eq('status','draft').select('id')
- if(error||data?.length!==1)redirect('/portals/administration/finance?error=1')
- revalidatePath('/portals/administration/finance')
- redirect('/portals/administration/finance')
+ if(error||data?.length!==1)redirect(location+'?error=1')
+ revalidatePath(officeFinancePath)
+ revalidatePath(adminFinancePath)
+ redirect(location)
 }
 
 async function updateDraftNotes(formData:FormData) {
  'use server'
- const {supabase}=await requireAdministration()
+ const {supabase,location}=await requireAdministration(formData)
  const id=String(formData.get('document_id')??'')
  const notes=String(formData.get('notes')??'').trim()
- if(!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)||notes.length>2000)redirect('/portals/administration/finance?error=1')
+ if(!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)||notes.length>2000)redirect(location+'?error=1')
  const {data,error}=await supabase.from('admin_financial_documents').update({notes:notes||null}).eq('id',id).eq('status','draft').select('id')
- if(error||data?.length!==1)redirect('/portals/administration/finance?error=1')
- revalidatePath('/portals/administration/finance')
- redirect('/portals/administration/finance')
+ if(error||data?.length!==1)redirect(location+'?error=1')
+ revalidatePath(officeFinancePath)
+ revalidatePath(adminFinancePath)
+ redirect(location)
 }
 
 async function updateDraftDocumentNumber(formData:FormData) {
  'use server'
- const {supabase}=await requireAdministration()
+ const {supabase,location}=await requireAdministration(formData)
  const id=String(formData.get('document_id')??'')
  const documentNumber=String(formData.get('document_number')??'').trim()
- if(!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)||documentNumber.length>100)redirect('/portals/administration/finance?error=1')
+ if(!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)||documentNumber.length>100)redirect(location+'?error=1')
  const {data,error}=await supabase.from('admin_financial_documents').update({document_number:documentNumber||null}).eq('id',id).eq('status','draft').select('id')
- if(error||data?.length!==1)redirect('/portals/administration/finance?error=1')
- revalidatePath('/portals/administration/finance')
- redirect('/portals/administration/finance')
+ if(error||data?.length!==1)redirect(location+'?error=1')
+ revalidatePath(officeFinancePath)
+ revalidatePath(adminFinancePath)
+ redirect(location)
 }
 
 async function updateInvoiceDates(formData:FormData) {
  'use server'
- const {supabase}=await requireAdministration()
+ const {supabase,location}=await requireAdministration(formData)
  const id=String(formData.get('document_id')??'')
  const issueDate=String(formData.get('issue_date')??'')
  let dueDate=String(formData.get('due_date')??'')
@@ -317,21 +329,22 @@ async function updateInvoiceDates(formData:FormData) {
  const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
  const datePattern=/^\d{4}-\d{2}-\d{2}$/
  const validDate=(value:string)=>!value||(datePattern.test(value)&&!Number.isNaN(Date.parse(value))&&new Date(value).toISOString().slice(0,10)===value)
- if(!uuid.test(id)||!validDate(issueDate)||!validDate(dueDate)||(dueDate&&(!issueDate||dueDate<issueDate)))redirect('/portals/administration/finance?error=1')
+ if(!uuid.test(id)||!validDate(issueDate)||!validDate(dueDate)||(dueDate&&(!issueDate||dueDate<issueDate)))redirect(location+'?error=1')
  if(useTerms){
-  if(!issueDate)redirect('/portals/administration/finance?error=1')
+  if(!issueDate)redirect(location+'?error=1')
   const {data:document,error:documentError}=await supabase.from('admin_financial_documents').select('kind,counterparty_id').eq('id',id).eq('status','draft').maybeSingle()
-  if(documentError||!document||!['sales_invoice','purchase_invoice'].includes(document.kind)||!document.counterparty_id)redirect('/portals/administration/finance?error=1')
+  if(documentError||!document||!['sales_invoice','purchase_invoice'].includes(document.kind)||!document.counterparty_id)redirect(location+'?error=1')
   const {data:party,error:partyError}=await (supabase as unknown as SupabaseClient).from('admin_counterparties').select('payment_terms_days').eq('id',document.counterparty_id).maybeSingle()
-  if(partyError||!party||!Number.isInteger(party.payment_terms_days)||party.payment_terms_days<0||party.payment_terms_days>365)redirect('/portals/administration/finance?error=1')
+  if(partyError||!party||!Number.isInteger(party.payment_terms_days)||party.payment_terms_days<0||party.payment_terms_days>365)redirect(location+'?error=1')
   const due=new Date(issueDate+'T12:00:00Z')
   due.setUTCDate(due.getUTCDate()+party.payment_terms_days)
   dueDate=due.toISOString().slice(0,10)
  }
  const {data,error}=await supabase.from('admin_financial_documents').update({issue_date:issueDate||null,due_date:dueDate||null}).eq('id',id).eq('status','draft').select('id')
- if(error||data?.length!==1)redirect('/portals/administration/finance?error=1')
- revalidatePath('/portals/administration/finance')
- redirect('/portals/administration/finance')
+ if(error||data?.length!==1)redirect(location+'?error=1')
+ revalidatePath(officeFinancePath)
+ revalidatePath(adminFinancePath)
+ redirect(location)
 }
 
 async function reminderOutstanding(supabase:SupabaseClient,documentId:string):Promise<number|null>{
@@ -346,73 +359,76 @@ function belgianToday():string{
 
 async function createPaymentReminder(formData:FormData) {
  'use server'
- const {supabase}=await requireAdministration()
+ const {supabase,location}=await requireAdministration(formData)
  const documentId=String(formData.get('document_id')??'')
  const recipient=String(formData.get('recipient_email')??'').trim()
  const subject=String(formData.get('subject')??'').trim()
  const body=String(formData.get('body')??'').trim()
  const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
- if(!uuid.test(documentId)||!validReminderRecipient(recipient)||subject.length<1||subject.length>200||body.length<1||body.length>10000)redirect('/portals/administration/finance?error=1')
+ if(!uuid.test(documentId)||!validReminderRecipient(recipient)||subject.length<1||subject.length>200||body.length<1||body.length>10000)redirect(location+'?error=1')
  const {data:invoice,error:invoiceError}=await supabase.from('admin_financial_documents').select('id,kind,status,gross_amount,due_date').eq('id',documentId).maybeSingle()
  const today=belgianToday()
- if(invoiceError||!invoice||!overdueCustomerInvoice(invoice,today))redirect('/portals/administration/finance?error=1')
+ if(invoiceError||!invoice||!overdueCustomerInvoice(invoice,today))redirect(location+'?error=1')
  const outstanding=await reminderOutstanding(supabase as unknown as SupabaseClient,documentId)
- if(!eligiblePaymentReminder(invoice,today,outstanding??0))redirect('/portals/administration/finance?error=1')
+ if(!eligiblePaymentReminder(invoice,today,outstanding??0))redirect(location+'?error=1')
  const {data:existing,error:lookupError}=await (supabase as unknown as SupabaseClient).from('admin_payment_reminders').select('reminder_number').eq('document_id',documentId).order('reminder_number',{ascending:false}).limit(1)
- if(lookupError)redirect('/portals/administration/finance?error=1')
+ if(lookupError)redirect(location+'?error=1')
  const next=(Number(existing?.[0]?.reminder_number??0))+1
- if(next>9)redirect('/portals/administration/finance?error=1')
+ if(next>9)redirect(location+'?error=1')
  const {error}=await (supabase as unknown as SupabaseClient).from('admin_payment_reminders').insert({document_id:documentId,reminder_number:next,recipient_email:recipient,subject,body,status:'draft'})
- if(error)redirect('/portals/administration/finance?error=1')
- revalidatePath('/portals/administration/finance')
- redirect('/portals/administration/finance')
+ if(error)redirect(location+'?error=1')
+ revalidatePath(officeFinancePath)
+ revalidatePath(adminFinancePath)
+ redirect(location)
 }
 
 async function editPaymentReminderDraft(formData:FormData) {
  'use server'
- const {supabase}=await requireAdministration()
+ const {supabase,location}=await requireAdministration(formData)
  const id=String(formData.get('reminder_id')??'')
  const revisionRaw=String(formData.get('expected_revision')??'')
  const revision=Number(revisionRaw)
- if(!/^[1-9]\d{0,9}$/.test(revisionRaw)||!Number.isSafeInteger(revision)||revision>2147483647)redirect('/portals/administration/finance?error=1')
+ if(!/^[1-9]\d{0,9}$/.test(revisionRaw)||!Number.isSafeInteger(revision)||revision>2147483647)redirect(location+'?error=1')
  const recipient=String(formData.get('recipient_email')??'').trim()
  const subject=String(formData.get('subject')??'').trim()
  const body=String(formData.get('body')??'').trim()
  const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
- if(!uuid.test(id)||recipient.length>320||!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(recipient)||!subject||subject.length>200||!body||body.length>10000)redirect('/portals/administration/finance?error=1')
+ if(!uuid.test(id)||recipient.length>320||!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(recipient)||!subject||subject.length>200||!body||body.length>10000)redirect(location+'?error=1')
  const {data,error}=await (supabase as unknown as SupabaseClient).from('admin_payment_reminders').update({recipient_email:recipient,subject,body}).eq('id',id).eq('status','draft').eq('revision',revision).select('id')
- if(error)redirect('/portals/administration/finance?error=1')
- if(data?.length!==1)redirect('/portals/administration/finance?conflict=1')
- revalidatePath('/portals/administration/finance')
- redirect('/portals/administration/finance')
+ if(error)redirect(location+'?error=1')
+ if(data?.length!==1)redirect(location+'?conflict=1')
+ revalidatePath(officeFinancePath)
+ revalidatePath(adminFinancePath)
+ redirect(location)
 }
 
 async function updatePaymentReminder(formData:FormData) {
  'use server'
- const {supabase,isAdmin}=await requireAdministration()
+ const {supabase,isAdmin,location}=await requireAdministration(formData)
  const id=String(formData.get('reminder_id')??'')
  const revisionRaw=String(formData.get('expected_revision')??'')
  const revision=Number(revisionRaw)
- if(!/^[1-9]\d{0,9}$/.test(revisionRaw)||!Number.isSafeInteger(revision)||revision>2147483647)redirect('/portals/administration/finance?error=1')
+ if(!/^[1-9]\d{0,9}$/.test(revisionRaw)||!Number.isSafeInteger(revision)||revision>2147483647)redirect(location+'?error=1')
  const status=String(formData.get('status')??'')
- if(!isAdmin||!['approved','cancelled'].includes(status)||!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id))redirect('/portals/administration/finance?error=1')
+ if(!isAdmin||!['approved','cancelled'].includes(status)||!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id))redirect(location+'?error=1')
  if(status==='approved'){
   const {data:reminder,error:reminderError}=await (supabase as unknown as SupabaseClient).from('admin_payment_reminders').select('document_id').eq('id',id).eq('status','draft').maybeSingle()
-  if(reminderError)redirect('/portals/administration/finance?error=1')
-  if(!reminder)redirect('/portals/administration/finance?conflict=1')
+  if(reminderError)redirect(location+'?error=1')
+  if(!reminder)redirect(location+'?conflict=1')
   const {data:invoice,error:invoiceError}=await supabase.from('admin_financial_documents').select('kind,status,due_date,gross_amount').eq('id',reminder.document_id).maybeSingle()
-  if(invoiceError||!invoice||invoice.kind!=='sales_invoice'||!['approved','issued'].includes(invoice.status)||!invoice.due_date||invoice.due_date>=belgianToday())redirect('/portals/administration/finance?error=1')
+  if(invoiceError||!invoice||invoice.kind!=='sales_invoice'||!['approved','issued'].includes(invoice.status)||!invoice.due_date||invoice.due_date>=belgianToday())redirect(location+'?error=1')
   const outstanding=await reminderOutstanding(supabase as unknown as SupabaseClient,reminder.document_id)
-  if(outstanding===null||outstanding<=0.005)redirect('/portals/administration/finance?error=1')
+  if(outstanding===null||outstanding<=0.005)redirect(location+'?error=1')
  }
  const {data:{user}}=await supabase.auth.getUser()
  if(!user)redirect('/login')
  const patch=status==='approved'?{status,approved_by:user.id,approved_at:new Date().toISOString()}:{status}
  const {data,error}=await (supabase as unknown as SupabaseClient).from('admin_payment_reminders').update(patch).eq('id',id).eq('status','draft').eq('revision',revision).select('id')
- if(error)redirect('/portals/administration/finance?error=1')
- if(data?.length!==1)redirect('/portals/administration/finance?conflict=1')
- revalidatePath('/portals/administration/finance')
- redirect('/portals/administration/finance')
+ if(error)redirect(location+'?error=1')
+ if(data?.length!==1)redirect(location+'?conflict=1')
+ revalidatePath(officeFinancePath)
+ revalidatePath(adminFinancePath)
+ redirect(location)
 }
 
 
@@ -438,43 +454,44 @@ async function loadFinancialSettlement(db:SupabaseClient,documentId:string){
 
 async function recordFinancialPayment(formData:FormData) {
  'use server'
- const {supabase}=await requireAdministration()
+ const {supabase,location}=await requireAdministration(formData)
  const documentId=String(formData.get('document_id')??'')
  // Repeated submissions of this rendered form share a ledger primary key.
  // This also prevents duplicates when no bank reference was entered.
  const paymentId=String(formData.get('payment_id')??'')
  const amountRaw=String(formData.get('amount')??'').trim()
  // Financial payments must be entered as exact decimal cents, never rounded from excess precision.
- if(!/^(?:0|[1-9]\d{0,8})(?:\.\d{1,2})?$/.test(amountRaw))redirect('/portals/administration/finance?error=1')
+ if(!/^(?:0|[1-9]\d{0,8})(?:\.\d{1,2})?$/.test(amountRaw))redirect(location+'?error=1')
  const amount=Number(amountRaw)
  const paidOn=String(formData.get('paid_on')??'')
  const bankReference=String(formData.get('bank_reference')??'').trim()
  const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
- if(!uuid.test(documentId)||!uuid.test(paymentId)||!Number.isFinite(amount)||amount<=0||amount>999999999||!/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(paidOn)||bankReference.length>200)redirect('/portals/administration/finance?error=1')
+ if(!uuid.test(documentId)||!uuid.test(paymentId)||!Number.isFinite(amount)||amount<=0||amount>999999999||!/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(paidOn)||bankReference.length>200)redirect(location+'?error=1')
  const validDate=!Number.isNaN(Date.parse(paidOn))&&new Date(paidOn).toISOString().slice(0,10)===paidOn
- if(!validDate)redirect('/portals/administration/finance?error=1')
+ if(!validDate)redirect(location+'?error=1')
  let amountCents:number
- try {amountCents=financialAmountCents(amount)}catch{redirect('/portals/administration/finance?error=1')}
- if(amountCents<=0)redirect('/portals/administration/finance?error=1')
+ try {amountCents=financialAmountCents(amount)}catch{redirect(location+'?error=1')}
+ if(amountCents<=0)redirect(location+'?error=1')
  const db=supabase as unknown as SupabaseClient
  const matchesPayment=(payment:{document_id:string;amount:unknown;paid_on:string;bank_reference:string|null})=>
   payment.document_id===documentId&&Number(payment.amount)===amount&&payment.paid_on===paidOn&&payment.bank_reference===(bankReference||null)
  const existingPayment=async()=>{
   const {data,error}=await db.from('admin_financial_payments').select('document_id,amount,paid_on,bank_reference').eq('id',paymentId).maybeSingle()
-  if(error)redirect('/portals/administration/finance?error=1')
+  if(error)redirect(location+'?error=1')
   return data
  }
  // A response can be lost after a successful insert. Recognize an exact replay
  // before checking the now-reduced balance, without accepting altered payloads.
  const previous=await existingPayment()
  if(previous){
-  if(!matchesPayment(previous))redirect('/portals/administration/finance?error=1')
-  revalidatePath('/portals/administration/finance')
-  redirect('/portals/administration/finance')
+  if(!matchesPayment(previous))redirect(location+'?error=1')
+  revalidatePath(officeFinancePath)
+ revalidatePath(adminFinancePath)
+  redirect(location)
  }
  const requireRecordedReplay=async()=>{
   const recorded=await existingPayment()
-  if(!recorded||!matchesPayment(recorded))redirect('/portals/administration/finance?error=1')
+  if(!recorded||!matchesPayment(recorded))redirect(location+'?error=1')
  }
  const settlement=await loadFinancialSettlement(db,documentId)
  if(!settlement||!['approved','issued','paid'].includes(settlement.status)||amountCents>settlement.outstandingCents){
@@ -488,13 +505,14 @@ async function recordFinancialPayment(formData:FormData) {
   // balance check. Do not treat unrelated insert failures as successful replays.
   if(error)await requireRecordedReplay()
  }
- revalidatePath('/portals/administration/finance')
- redirect('/portals/administration/finance')
+ revalidatePath(officeFinancePath)
+ revalidatePath(adminFinancePath)
+ redirect(location)
 }
 
 async function updateFinancialStatus(formData:FormData) {
  'use server'
- const {supabase,isAdmin} = await requireAdministration()
+ const {supabase,isAdmin,location}=await requireAdministration(formData)
  const id = String(formData.get('document_id') ?? '')
  const status = String(formData.get('status') ?? '')
  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)) return
@@ -509,46 +527,47 @@ async function updateFinancialStatus(formData:FormData) {
  if(status==='paid'){
   const settlement=await loadFinancialSettlement(supabase as unknown as SupabaseClient,id)
   if(!settlement||settlement.grossCents<=0||settlement.outstandingCents!==0||settlement.overpaymentCents!==0)
-   redirect('/portals/administration/finance?error=1')
+   redirect(location+'?error=1')
  }
  const {data:{user}} = await supabase.auth.getUser()
  if (!user) return
  const patch:{status:string;approved_by?:string;approved_at?:string} = {status}
  if (status==='approved') {patch.approved_by=user.id;patch.approved_at=new Date().toISOString()}
  const {data:updated,error} = await supabase.from('admin_financial_documents').update(patch).eq('id',id).eq('status',existing.status).select('id')
- if (error||updated?.length!==1) redirect('/portals/administration/finance?error=1')
- revalidatePath('/portals/administration/finance')
- redirect('/portals/administration/finance')
+ if (error||updated?.length!==1) redirect(location+'?error=1')
+ revalidatePath(officeFinancePath)
+ revalidatePath(adminFinancePath)
+ redirect(location)
 }
 
 async function uploadFinancialAttachment(formData:FormData) {
  'use server'
- const {supabase} = await requireAdministration()
+ const {supabase,location}=await requireAdministration(formData)
  const documentId=String(formData.get('document_id')??'')
  const file=formData.get('file')
  if(!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(documentId) || !(file instanceof File)) return
  const {data:document}=await supabase.from('admin_financial_documents').select('id,status').eq('id',documentId).single()
  if(!document || !['draft','review'].includes(document.status)) return
  let validation
- try {validation=await validateUploadSecurity(file)} catch {redirect('/portals/administration/finance?error=1')}
- if(!['application/pdf','image/jpeg','image/png','image/webp'].includes(validation.mime)) redirect('/portals/administration/finance?error=1')
+ try {validation=await validateUploadSecurity(file)} catch {redirect(location+'?error=1')}
+ if(!['application/pdf','image/jpeg','image/png','image/webp'].includes(validation.mime)) redirect(location+'?error=1')
  const {data:{user}}=await supabase.auth.getUser()
  if(!user) return
  let payload
  try {payload=await financialAttachmentPayload(file)}
- catch {redirect('/portals/administration/finance?error=1')}
- if(payload.bytes.byteLength!==validation.size)redirect('/portals/administration/finance?error=1')
+ catch {redirect(location+'?error=1')}
+ if(payload.bytes.byteLength!==validation.size)redirect(location+'?error=1')
  // Check before uploading, then rely on the unique database index for
  // concurrent requests. Historical objects with unknown hashes remain
  // visible without claiming that their integrity has been established.
  const {data:existing,error:checkError}=await (supabase as unknown as SupabaseClient)
   .from('admin_financial_attachments').select('id')
   .eq('document_id',documentId).eq('sha256',payload.sha256).limit(1).maybeSingle()
- if(checkError)redirect('/portals/administration/finance?error=1')
- if(existing)redirect('/portals/administration/finance?duplicate=1')
+ if(checkError)redirect(location+'?error=1')
+ if(existing)redirect(location+'?duplicate=1')
  const path=user.id+'/'+randomUUID()+'.'+validation.extension
  const {error:uploadError}=await supabase.storage.from('admin-financial-attachments').upload(path,payload.bytes,{contentType:validation.mime,upsert:false})
- if(uploadError) redirect('/portals/administration/finance?error=1')
+ if(uploadError) redirect(location+'?error=1')
  const {error:linkError}=await (supabase as unknown as SupabaseClient).from('admin_financial_attachments').insert({
   document_id:documentId,storage_path:path,original_name:safeUploadName(file.name),
   mime_type:validation.mime,size_bytes:validation.size,uploaded_by:user.id,
@@ -559,15 +578,17 @@ async function uploadFinancialAttachment(formData:FormData) {
   // including the race where another request inserted the same checksum.
   const {error:cleanupError}=await supabase.storage.from('admin-financial-attachments').remove([path])
   if(cleanupError)console.error('[Finance] attachment cleanup failed',cleanupError.message)
-  redirect('/portals/administration/finance?'+(linkError.code==='23505'?'duplicate=1':'error=1'))
+  redirect(location+'?'+(linkError.code==='23505'?'duplicate=1':'error=1'))
  }
- revalidatePath('/portals/administration/finance')
- redirect('/portals/administration/finance')
+ revalidatePath(officeFinancePath)
+ revalidatePath(adminFinancePath)
+ redirect(location)
 }
 
 export const dynamic = 'force-dynamic'
-export default async function FinancePage({searchParams}:{searchParams:Promise<{error?:string;conflict?:string;duplicate?:string}>}) {
- const access=await financeAccess()
+export default async function FinancePage({searchParams,adminTool=false}:{searchParams:Promise<{error?:string;conflict?:string;duplicate?:string}>;adminTool?:boolean}) {
+ const access=await financeAccess(adminTool)
+ const workspaceField=adminTool?<input type="hidden" name={financeWorkspaceField} value="admin"/>:null
  const locale = await requestUiLocale()
  if(!access)return <AdministrationUnavailable locale={locale}/>
  const {supabase,isAdmin}=access
@@ -619,7 +640,7 @@ export default async function FinancePage({searchParams}:{searchParams:Promise<{
  const balance=(id:string)=>balances!.get(id)!
  const retryQuery=new URLSearchParams()
  for(const key of ['error','conflict','duplicate'] as const)if(params[key]==='1')retryQuery.set(key,'1')
- const retryHref='/portals/administration/finance'+(retryQuery.size?'?'+retryQuery.toString():'')
+ const retryHref=financeWorkspacePath(adminTool)+(retryQuery.size?'?'+retryQuery.toString():'')
  const exactMoney=(cents:string)=>{const value=BigInt(cents);return new Intl.NumberFormat(locale).format(value/BigInt(100))+(locale==='en'?'.':',')+String(value%BigInt(100)).padStart(2,'0')+' EUR'}
  const creditedFor=(id:string)=>Number(balance(id).credited_cents)/100
  const outstandingFor=(id:string)=>Number(balance(id).outstanding_cents)/100
@@ -632,7 +653,7 @@ export default async function FinancePage({searchParams}:{searchParams:Promise<{
  const draftCount=ledgerSummary.data.drafts as string
  const today=new Intl.DateTimeFormat('en-CA',{timeZone:'Europe/Brussels',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date())
  return <main className="mx-auto max-w-5xl space-y-6 p-4 pb-28 md:p-8">
-  <Link prefetch={false} className="text-violet-400" href="/portals/administration">← {t.back}</Link>
+  <Link prefetch={false} className="text-violet-400" href={adminTool?"/admin":"/portals/administration"}>← {adminTool?"Admin":t.back}</Link>
   <header><h1 className="text-3xl font-black">{t.title}</h1><p className="mt-2 text-muted-foreground">{t.intro}</p></header>
   <section className="rounded-2xl border bg-card p-5"><h2 className="mb-3 font-bold">{t.totals}</h2><div className="grid gap-3 sm:grid-cols-4">{[[t.count,String(ledgerSummary.data.documents)],[t.draft,String(draftCount)],[t.outstanding,exactMoney(unpaidTotal)],[t.paid,exactMoney(paidTotal)]].map(([label,value])=><div key={label} className="rounded-lg border p-3"><p className="text-sm text-muted-foreground">{label}</p><strong>{value}</strong></div>)}</div></section>
   <section className="rounded-2xl border bg-card p-5 space-y-3">
@@ -643,7 +664,7 @@ export default async function FinancePage({searchParams}:{searchParams:Promise<{
   </section>
   <section className="rounded-2xl border bg-card p-5 space-y-3">
    <h2 className="text-lg font-bold">{({nl:'Klanten en leveranciers',fr:'Clients et fournisseurs',en:'Customers and suppliers',de:'Kunden und Lieferanten'} as const)[locale]}</h2>
-   <form action={createCounterparty} className="grid gap-2 sm:grid-cols-2">
+   <form action={createCounterparty} className="grid gap-2 sm:grid-cols-2">{workspaceField}
     <input name="name" required maxLength={200} aria-label={({nl:'Naam',fr:'Nom',en:'Name',de:'Name'} as const)[locale]} placeholder={({nl:'Naam',fr:'Nom',en:'Name',de:'Name'} as const)[locale]} className="rounded border bg-background p-2"/>
     <select name="kind" required aria-label={({nl:'Type relatie',fr:'Type de relation',en:'Relationship type',de:'Beziehungstyp'} as const)[locale]} className="rounded border bg-background p-2"><option value="customer">{({nl:'Klant',fr:'Client',en:'Customer',de:'Kunde'} as const)[locale]}</option><option value="supplier">{({nl:'Leverancier',fr:'Fournisseur',en:'Supplier',de:'Lieferant'} as const)[locale]}</option><option value="both">{({nl:'Beide',fr:'Les deux',en:'Both',de:'Beides'} as const)[locale]}</option></select>
     <input name="email" type="email" maxLength={320} aria-label={({nl:'E-mailadres',fr:'Adresse e-mail',en:'Email address',de:'E-Mail-Adresse'} as const)[locale]} className="rounded border bg-background p-2"/>
@@ -657,7 +678,7 @@ export default async function FinancePage({searchParams}:{searchParams:Promise<{
     <label>{({nl:'Betaaltermijn (dagen)',fr:'Délai de paiement (jours)',en:'Payment terms (days)',de:'Zahlungsfrist (Tage)'} as const)[locale]}<input type="number" min={0} max={365} name="payment_terms_days" className="block w-full rounded border bg-background p-2"/></label>
     <button type="submit" className="rounded bg-violet-600 px-3 py-2 font-semibold text-white">{({nl:'Relatie toevoegen',fr:'Ajouter un contact',en:'Add counterparty',de:'Geschäftspartner hinzufügen'} as const)[locale]}</button>
    </form>
-   <div className="space-y-3 text-sm">{(counterparties??[]).map(party=><details key={party.id} className="rounded-lg border p-3"><summary className="cursor-pointer font-semibold">{party.name} · {party.kind} {party.email?'· '+party.email:''}</summary><form action={updateCounterparty} className="mt-3 grid gap-2 sm:grid-cols-2">
+   <div className="space-y-3 text-sm">{(counterparties??[]).map(party=><details key={party.id} className="rounded-lg border p-3"><summary className="cursor-pointer font-semibold">{party.name} · {party.kind} {party.email?'· '+party.email:''}</summary><form action={updateCounterparty} className="mt-3 grid gap-2 sm:grid-cols-2">{workspaceField}
     <input type="hidden" name="counterparty_id" value={party.id}/>
     <label>{({nl:'Naam',fr:'Nom',en:'Name',de:'Name'} as const)[locale]}<input name="name" defaultValue={party.name} required maxLength={200} className="block w-full rounded border bg-background p-2"/></label>
     <label>{({nl:'Type relatie',fr:'Type de relation',en:'Relationship type',de:'Beziehungstyp'} as const)[locale]}<select name="kind" defaultValue={party.kind} className="block w-full rounded border bg-background p-2"><option value="customer">{({nl:'Klant',fr:'Client',en:'Customer',de:'Kunde'} as const)[locale]}</option><option value="supplier">{({nl:'Leverancier',fr:'Fournisseur',en:'Supplier',de:'Lieferant'} as const)[locale]}</option><option value="both">{({nl:'Beide',fr:'Les deux',en:'Both',de:'Beides'} as const)[locale]}</option></select></label>
@@ -675,7 +696,7 @@ export default async function FinancePage({searchParams}:{searchParams:Promise<{
   </section>
   <section className="rounded-2xl border bg-card p-5">
    <h2 className="mb-4 text-lg font-bold">{t.new}</h2>
-   <form action={createDraft} className="grid gap-3 sm:grid-cols-2">
+   <form action={createDraft} className="grid gap-3 sm:grid-cols-2">{workspaceField}
     <label className="space-y-1 text-sm">{({nl:'Evenement',fr:'Événement',en:'Event',de:'Veranstaltung'} as const)[locale]}<select name="event_id" className="block w-full rounded-lg border bg-background p-3"><option value="">—</option>{(financeEvents??[]).map(event=><option key={event.id} value={event.id}>{event.name}</option>)}</select></label>
     <label className="space-y-1 text-sm">{t.kind}<select name="kind" required className="block w-full rounded-lg border bg-background p-3">{kindValues.map((kind,index)=><option key={kind} value={kind}>{documentKinds[locale][index]}</option>)}</select></label>
     <label className="space-y-1 text-sm sm:col-span-2">{({nl:'Klant of leverancier',fr:'Client ou fournisseur',en:'Customer or supplier',de:'Kunde oder Lieferant'} as const)[locale]}<select name="counterparty_id" className="block w-full rounded-lg border bg-background p-3"><option value="">—</option>{(counterparties??[]).map(party=><option key={party.id} value={party.id}>{party.name} · {party.kind}</option>)}</select></label>
@@ -712,17 +733,17 @@ export default async function FinancePage({searchParams}:{searchParams:Promise<{
        ].filter(Boolean)
        return <p className="rounded-lg border p-2 text-xs" role="status">{missing.length?<> {({nl:'Ontbreekt vóór controle',fr:'Manquant avant vérification',en:'Missing before review',de:'Fehlt vor der Prüfung'} as const)[locale]}: {missing.join(' · ')}</>:({nl:'Klaar om ter controle in te dienen',fr:'Prêt pour vérification',en:'Ready for review',de:'Bereit zur Prüfung'} as const)[locale]}</p>
       })()}
-      {d.status==='draft'&&<form action={updateDraftCounterparty} className="flex flex-wrap items-end gap-2 text-xs"><input type="hidden" name="document_id" value={d.id}/><label>{({nl:'Klant of leverancier',fr:'Client ou fournisseur',en:'Customer or supplier',de:'Kunde oder Lieferant'} as const)[locale]}<select name="counterparty_id" defaultValue={d.counterparty_id??''} className="block max-w-full rounded border bg-background p-2"><option value="">{({nl:'Geen relatie',fr:'Aucun contact',en:'No counterparty',de:'Kein Geschäftspartner'} as const)[locale]}</option>{(counterparties??[]).filter(p=>d.kind==='sales_invoice'?['customer','both'].includes(p.kind):d.kind==='purchase_invoice'?['supplier','both'].includes(p.kind):true).map(p=><option key={p.id} value={p.id}>{p.name}</option>)}</select></label><label className="flex items-center gap-2"><input type="checkbox" name="use_payment_terms"/>{({nl:'Vervaldatum herberekenen',fr:'Recalculer l’échéance',en:'Recalculate due date',de:'Fälligkeit neu berechnen'} as const)[locale]}</label><button type="submit" className="rounded border border-violet-500 px-3 py-2 text-violet-400">{({nl:'Relatie opslaan',fr:'Enregistrer le contact',en:'Save counterparty',de:'Geschäftspartner speichern'} as const)[locale]}</button></form>}
-      {d.status==='draft'&&<form action={updateDraftNotes} className="grid gap-2 text-xs sm:grid-cols-[1fr_auto] sm:items-end"><input type="hidden" name="document_id" value={d.id}/><label>{({nl:'Notities bij document',fr:'Notes du document',en:'Document notes',de:'Dokumentnotizen'} as const)[locale]}<textarea name="notes" maxLength={2000} defaultValue={d.notes??''} rows={2} className="block w-full rounded border bg-background p-2"/></label><button type="submit" className="rounded border border-violet-500 px-3 py-2 text-violet-400">{({nl:'Notities opslaan',fr:'Enregistrer les notes',en:'Save notes',de:'Notizen speichern'} as const)[locale]}</button></form>}
-      {d.status==='draft'&&<form action={updateDraftDocumentNumber} className="flex flex-wrap items-end gap-2 text-xs"><input type="hidden" name="document_id" value={d.id}/><label>{t.number}<input name="document_number" maxLength={100} defaultValue={d.document_number??''} className="block rounded border bg-background p-2"/></label><button type="submit" className="rounded border border-violet-500 px-3 py-2 text-violet-400">{({nl:'Nummer opslaan',fr:'Enregistrer le numéro',en:'Save number',de:'Nummer speichern'} as const)[locale]}</button></form>}
+      {d.status==='draft'&&<form action={updateDraftCounterparty} className="flex flex-wrap items-end gap-2 text-xs">{workspaceField}<input type="hidden" name="document_id" value={d.id}/><label>{({nl:'Klant of leverancier',fr:'Client ou fournisseur',en:'Customer or supplier',de:'Kunde oder Lieferant'} as const)[locale]}<select name="counterparty_id" defaultValue={d.counterparty_id??''} className="block max-w-full rounded border bg-background p-2"><option value="">{({nl:'Geen relatie',fr:'Aucun contact',en:'No counterparty',de:'Kein Geschäftspartner'} as const)[locale]}</option>{(counterparties??[]).filter(p=>d.kind==='sales_invoice'?['customer','both'].includes(p.kind):d.kind==='purchase_invoice'?['supplier','both'].includes(p.kind):true).map(p=><option key={p.id} value={p.id}>{p.name}</option>)}</select></label><label className="flex items-center gap-2"><input type="checkbox" name="use_payment_terms"/>{({nl:'Vervaldatum herberekenen',fr:'Recalculer l’échéance',en:'Recalculate due date',de:'Fälligkeit neu berechnen'} as const)[locale]}</label><button type="submit" className="rounded border border-violet-500 px-3 py-2 text-violet-400">{({nl:'Relatie opslaan',fr:'Enregistrer le contact',en:'Save counterparty',de:'Geschäftspartner speichern'} as const)[locale]}</button></form>}
+      {d.status==='draft'&&<form action={updateDraftNotes} className="grid gap-2 text-xs sm:grid-cols-[1fr_auto] sm:items-end">{workspaceField}<input type="hidden" name="document_id" value={d.id}/><label>{({nl:'Notities bij document',fr:'Notes du document',en:'Document notes',de:'Dokumentnotizen'} as const)[locale]}<textarea name="notes" maxLength={2000} defaultValue={d.notes??''} rows={2} className="block w-full rounded border bg-background p-2"/></label><button type="submit" className="rounded border border-violet-500 px-3 py-2 text-violet-400">{({nl:'Notities opslaan',fr:'Enregistrer les notes',en:'Save notes',de:'Notizen speichern'} as const)[locale]}</button></form>}
+      {d.status==='draft'&&<form action={updateDraftDocumentNumber} className="flex flex-wrap items-end gap-2 text-xs">{workspaceField}<input type="hidden" name="document_id" value={d.id}/><label>{t.number}<input name="document_number" maxLength={100} defaultValue={d.document_number??''} className="block rounded border bg-background p-2"/></label><button type="submit" className="rounded border border-violet-500 px-3 py-2 text-violet-400">{({nl:'Nummer opslaan',fr:'Enregistrer le numéro',en:'Save number',de:'Nummer speichern'} as const)[locale]}</button></form>}
       {(d.issue_date||d.due_date)&&<p className="text-xs text-muted-foreground">{({nl:'Factuurdatum',fr:'Date de facture',en:'Issue date',de:'Rechnungsdatum'} as const)[locale]}: {d.issue_date||'—'} · {({nl:'Vervaldatum',fr:'Date d’échéance',en:'Due date',de:'Fälligkeitsdatum'} as const)[locale]}: {d.due_date||'—'}</p>}
-      {d.status==='draft'&&<form action={updateInvoiceDates} className="flex flex-wrap items-end gap-2 text-xs"><input type="hidden" name="document_id" value={d.id}/><label>{({nl:'Factuurdatum',fr:'Date de facture',en:'Issue date',de:'Rechnungsdatum'} as const)[locale]}<input type="date" name="issue_date" defaultValue={d.issue_date??''} className="block rounded border bg-background p-2"/></label><label>{({nl:'Vervaldatum',fr:'Date d’échéance',en:'Due date',de:'Fälligkeitsdatum'} as const)[locale]}<input type="date" name="due_date" defaultValue={d.due_date??''} className="block rounded border bg-background p-2"/></label><label className="flex items-center gap-2"><input type="checkbox" name="use_payment_terms"/>{({nl:'Vervaldatum berekenen via betalingstermijn',fr:'Calculer l’échéance selon les conditions de paiement',en:'Calculate due date from payment terms',de:'Fälligkeit aus Zahlungsziel berechnen'} as const)[locale]}</label><button type="submit" className="rounded border border-violet-500 px-3 py-2 text-violet-400">{({nl:'Datums opslaan',fr:'Enregistrer les dates',en:'Save dates',de:'Daten speichern'} as const)[locale]}</button></form>}
+      {d.status==='draft'&&<form action={updateInvoiceDates} className="flex flex-wrap items-end gap-2 text-xs">{workspaceField}<input type="hidden" name="document_id" value={d.id}/><label>{({nl:'Factuurdatum',fr:'Date de facture',en:'Issue date',de:'Rechnungsdatum'} as const)[locale]}<input type="date" name="issue_date" defaultValue={d.issue_date??''} className="block rounded border bg-background p-2"/></label><label>{({nl:'Vervaldatum',fr:'Date d’échéance',en:'Due date',de:'Fälligkeitsdatum'} as const)[locale]}<input type="date" name="due_date" defaultValue={d.due_date??''} className="block rounded border bg-background p-2"/></label><label className="flex items-center gap-2"><input type="checkbox" name="use_payment_terms"/>{({nl:'Vervaldatum berekenen via betalingstermijn',fr:'Calculer l’échéance selon les conditions de paiement',en:'Calculate due date from payment terms',de:'Fälligkeit aus Zahlungsziel berechnen'} as const)[locale]}</label><button type="submit" className="rounded border border-violet-500 px-3 py-2 text-violet-400">{({nl:'Datums opslaan',fr:'Enregistrer les dates',en:'Save dates',de:'Daten speichern'} as const)[locale]}</button></form>}
       {d.counterparty_id&&<p className="text-xs text-muted-foreground">{({nl:'Relatie',fr:'Contact',en:'Counterparty',de:'Geschäftspartner'} as const)[locale]}: {counterparties?.find(p=>p.id===d.counterparty_id)?.name??d.counterparty_id}</p>}
       {['sales_invoice','purchase_invoice'].includes(d.kind)&&['approved','issued','paid'].includes(d.status)&&<div className="rounded-lg border p-3 text-xs">
        <p>{({nl:'Geregistreerde betalingen',fr:'Paiements enregistrés',en:'Recorded payments',de:'Erfasste Zahlungen'} as const)[locale]}: {money(paymentTotalFor(d.id))}</p>
        <p>{({nl:'Openstaand saldo',fr:'Solde restant',en:'Outstanding balance',de:'Offener Betrag'} as const)[locale]}: {money(outstandingFor(d.id))}</p>
        {payments.filter(p=>p.document_id===d.id).map(p=><p key={p.id}>{p.paid_on} · {money(Number(p.amount))} {p.bank_reference||''}</p>)}
-       {outstandingFor(d.id)>0&&<form action={recordFinancialPayment} className="mt-2 grid gap-2 sm:grid-cols-4">
+       {outstandingFor(d.id)>0&&<form action={recordFinancialPayment} className="mt-2 grid gap-2 sm:grid-cols-4">{workspaceField}
         <input type="hidden" name="document_id" value={d.id}/>
         <input type="hidden" name="payment_id" value={randomUUID()}/>
         <input name="amount" aria-label={({nl:'Betalingsbedrag',fr:'Montant du paiement',en:'Payment amount',de:'Zahlungsbetrag'} as const)[locale]} type="number" min="0.01" step="0.01" required className="rounded border bg-background p-2"/>
@@ -734,10 +755,10 @@ export default async function FinancePage({searchParams}:{searchParams:Promise<{
       {eligiblePaymentReminder(d,today,outstandingFor(d.id))&&<div className="space-y-2 rounded-lg border p-3 text-xs">
        <h3 className="font-semibold">{({nl:'Betalingsherinneringen (geen automatische verzending)',fr:'Rappels de paiement (aucun envoi automatique)',en:'Payment reminders (no automatic sending)',de:'Zahlungserinnerungen (kein automatischer Versand)'} as const)[locale]}</h3>
        {reminders.filter(r=>r.document_id===d.id).map(r=><div key={r.id} className="flex flex-wrap items-center gap-2"><span>#{r.reminder_number} · {r.subject} · {r.recipient_email} · {r.status}</span>{isAdmin&&r.status==='draft'&&(['approved','cancelled'] as const).map(status=><form key={status} action={updatePaymentReminder}><input type="hidden" name="reminder_id" value={r.id}/><input type="hidden" name="expected_revision" value={r.revision}/><input type="hidden" name="status" value={status}/><button type="submit" className="rounded border px-2 py-1">{status==='approved'?({nl:'Goedkeuren',fr:'Approuver',en:'Approve',de:'Genehmigen'} as const)[locale]:({nl:'Annuleren',fr:'Annuler',en:'Cancel',de:'Stornieren'} as const)[locale]}</button></form>)}</div>)}
-       {reminders.filter(r=>r.document_id===d.id&&r.status==='draft').map(r=><details key={r.id} className="rounded border p-2"><summary className="cursor-pointer text-xs">{({nl:'Herinneringsconcept bewerken',fr:'Modifier le brouillon de rappel',en:'Edit reminder draft',de:'Erinnerungsentwurf bearbeiten'} as const)[locale]} #{r.reminder_number}</summary><form action={editPaymentReminderDraft} className="mt-2 grid gap-2 sm:grid-cols-2"><input type="hidden" name="reminder_id" value={r.id}/><input type="hidden" name="expected_revision" value={r.revision}/><input type="email" name="recipient_email" required maxLength={320} defaultValue={r.recipient_email} aria-label={({nl:'Ontvanger',fr:'Destinataire',en:'Recipient',de:'Empfänger'} as const)[locale]} className="rounded border bg-background p-2"/><input name="subject" required maxLength={200} defaultValue={r.subject} aria-label={({nl:'Onderwerp',fr:'Objet',en:'Subject',de:'Betreff'} as const)[locale]} className="rounded border bg-background p-2"/><textarea name="body" required maxLength={10000} defaultValue={r.body} rows={3} aria-label={({nl:'Bericht',fr:'Message',en:'Message',de:'Nachricht'} as const)[locale]} className="rounded border bg-background p-2 sm:col-span-2"/><button type="submit" className="rounded border border-violet-500 px-3 py-2 text-violet-400 sm:col-span-2">{({nl:'Concept opslaan',fr:'Enregistrer le brouillon',en:'Save draft',de:'Entwurf speichern'} as const)[locale]}</button></form></details>)}
+       {reminders.filter(r=>r.document_id===d.id&&r.status==='draft').map(r=><details key={r.id} className="rounded border p-2"><summary className="cursor-pointer text-xs">{({nl:'Herinneringsconcept bewerken',fr:'Modifier le brouillon de rappel',en:'Edit reminder draft',de:'Erinnerungsentwurf bearbeiten'} as const)[locale]} #{r.reminder_number}</summary><form action={editPaymentReminderDraft} className="mt-2 grid gap-2 sm:grid-cols-2">{workspaceField}<input type="hidden" name="reminder_id" value={r.id}/><input type="hidden" name="expected_revision" value={r.revision}/><input type="email" name="recipient_email" required maxLength={320} defaultValue={r.recipient_email} aria-label={({nl:'Ontvanger',fr:'Destinataire',en:'Recipient',de:'Empfänger'} as const)[locale]} className="rounded border bg-background p-2"/><input name="subject" required maxLength={200} defaultValue={r.subject} aria-label={({nl:'Onderwerp',fr:'Objet',en:'Subject',de:'Betreff'} as const)[locale]} className="rounded border bg-background p-2"/><textarea name="body" required maxLength={10000} defaultValue={r.body} rows={3} aria-label={({nl:'Bericht',fr:'Message',en:'Message',de:'Nachricht'} as const)[locale]} className="rounded border bg-background p-2 sm:col-span-2"/><button type="submit" className="rounded border border-violet-500 px-3 py-2 text-violet-400 sm:col-span-2">{({nl:'Concept opslaan',fr:'Enregistrer le brouillon',en:'Save draft',de:'Entwurf speichern'} as const)[locale]}</button></form></details>)}
        {(()=>{
         const draft=paymentReminderDraft(locale,d.document_number,(counterparties??[]).find(p=>p.id===d.counterparty_id))
-        return <form action={createPaymentReminder} className="grid gap-2 sm:grid-cols-2">
+        return <form action={createPaymentReminder} className="grid gap-2 sm:grid-cols-2">{workspaceField}
         <input type="hidden" name="document_id" value={d.id}/>
         <input type="email" name="recipient_email" defaultValue={draft.recipient} required maxLength={320} aria-label={({nl:'E-mailadres ontvanger',fr:'E-mail du destinataire',en:'Recipient email',de:'Empfänger-E-Mail'} as const)[locale]} placeholder={({nl:"E-mailadres",fr:"Adresse e-mail",en:"Email address",de:"E-Mail-Adresse"} as const)[locale]} className="rounded border bg-background p-2"/>
         <input name="subject" defaultValue={draft.subject} required maxLength={200} aria-label={({nl:'Onderwerp herinnering',fr:'Objet du rappel',en:'Reminder subject',de:'Betreff der Erinnerung'} as const)[locale]} placeholder={({nl:'Betalingsherinnering',fr:'Rappel de paiement',en:'Payment reminder',de:'Zahlungserinnerung'} as const)[locale]} className="rounded border bg-background p-2"/>
@@ -747,8 +768,8 @@ export default async function FinancePage({searchParams}:{searchParams:Promise<{
        })()}
       </div>}
       {(attachments??[]).filter(a=>a.document_id===d.id).map(a=>{const scanLabel=attachmentScanLabel(a.storage_path);return <p key={a.id} className="text-xs text-muted-foreground">{uploadLabels[locale].attachments}: {scanLabel?<span className="inline-flex min-h-11 items-center break-all" title={scanLabel}>{a.original_name} · {scanLabel}</span>:<a href={'/api/administration/finance/attachments/'+a.id} className="inline-flex min-h-11 items-center break-all font-medium text-violet-700 underline underline-offset-2 dark:text-violet-300">{a.original_name}</a>}{a.sha256&&<span className="ml-2 font-mono" title={a.sha256}>{uploadLabels[locale].fingerprint}: {a.sha256.slice(0,12)}…</span>}</p>})}
-      {(lines??[]).filter(line=>line.document_id===d.id).map(line=><div key={line.id} className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground"><p>{line.description} · {line.quantity} × {money(Number(line.unit_price))} · {line.vat_rate}%</p>{d.status==='draft'&&<details className="w-full rounded border p-2"><summary className="cursor-pointer">{({nl:'Regel aanpassen',fr:'Modifier la ligne',en:'Edit line',de:'Position bearbeiten'} as const)[locale]}</summary><form action={updateInvoiceLine} className="mt-2 grid gap-2 sm:grid-cols-4"><input type="hidden" name="document_id" value={d.id}/><input type="hidden" name="line_id" value={line.id}/><label>{({nl:'Omschrijving',fr:'Description',en:'Description',de:'Beschreibung'} as const)[locale]}<input name="description" required maxLength={500} defaultValue={line.description} className="block w-full rounded border bg-background p-2"/></label><label>{({nl:'Aantal',fr:'Quantité',en:'Quantity',de:'Menge'} as const)[locale]}<input name="quantity" type="number" step="0.001" min="0.001" max="100000" required defaultValue={line.quantity} className="block w-full rounded border bg-background p-2"/></label><label>{({nl:'Eenheidsprijs',fr:'Prix unitaire',en:'Unit price',de:'Einzelpreis'} as const)[locale]}<input name="unit_price" type="number" step="0.0001" min="0" max="999999999" required defaultValue={line.unit_price} className="block w-full rounded border bg-background p-2"/></label><label>{({nl:'Btw-percentage',fr:'Taux TVA',en:'VAT rate',de:'MwSt.-Satz'} as const)[locale]}<input name="vat_rate" type="number" step="0.01" min="0" max="100" required defaultValue={line.vat_rate} className="block w-full rounded border bg-background p-2"/></label><button type="submit" className="rounded border border-violet-500 px-3 py-2 text-violet-400 sm:col-span-4">{({nl:'Regel opslaan',fr:'Enregistrer la ligne',en:'Save line',de:'Position speichern'} as const)[locale]}</button></form></details>}{d.status==='draft'&&<form action={removeInvoiceLine}><input type="hidden" name="document_id" value={d.id}/><input type="hidden" name="line_id" value={line.id}/><button type="submit" className="rounded border px-2 py-1 text-red-400">{({nl:'Regel verwijderen',fr:'Supprimer la ligne',en:'Remove line',de:'Position entfernen'} as const)[locale]}</button></form>}</div>)}
-      {d.status==='draft'&&<form action={addInvoiceLine} className="grid gap-2 rounded-lg border p-3 sm:grid-cols-5">
+      {(lines??[]).filter(line=>line.document_id===d.id).map(line=><div key={line.id} className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground"><p>{line.description} · {line.quantity} × {money(Number(line.unit_price))} · {line.vat_rate}%</p>{d.status==='draft'&&<details className="w-full rounded border p-2"><summary className="cursor-pointer">{({nl:'Regel aanpassen',fr:'Modifier la ligne',en:'Edit line',de:'Position bearbeiten'} as const)[locale]}</summary><form action={updateInvoiceLine} className="mt-2 grid gap-2 sm:grid-cols-4">{workspaceField}<input type="hidden" name="document_id" value={d.id}/><input type="hidden" name="line_id" value={line.id}/><label>{({nl:'Omschrijving',fr:'Description',en:'Description',de:'Beschreibung'} as const)[locale]}<input name="description" required maxLength={500} defaultValue={line.description} className="block w-full rounded border bg-background p-2"/></label><label>{({nl:'Aantal',fr:'Quantité',en:'Quantity',de:'Menge'} as const)[locale]}<input name="quantity" type="number" step="0.001" min="0.001" max="100000" required defaultValue={line.quantity} className="block w-full rounded border bg-background p-2"/></label><label>{({nl:'Eenheidsprijs',fr:'Prix unitaire',en:'Unit price',de:'Einzelpreis'} as const)[locale]}<input name="unit_price" type="number" step="0.0001" min="0" max="999999999" required defaultValue={line.unit_price} className="block w-full rounded border bg-background p-2"/></label><label>{({nl:'Btw-percentage',fr:'Taux TVA',en:'VAT rate',de:'MwSt.-Satz'} as const)[locale]}<input name="vat_rate" type="number" step="0.01" min="0" max="100" required defaultValue={line.vat_rate} className="block w-full rounded border bg-background p-2"/></label><button type="submit" className="rounded border border-violet-500 px-3 py-2 text-violet-400 sm:col-span-4">{({nl:'Regel opslaan',fr:'Enregistrer la ligne',en:'Save line',de:'Position speichern'} as const)[locale]}</button></form></details>}{d.status==='draft'&&<form action={removeInvoiceLine}>{workspaceField}<input type="hidden" name="document_id" value={d.id}/><input type="hidden" name="line_id" value={line.id}/><button type="submit" className="rounded border px-2 py-1 text-red-400">{({nl:'Regel verwijderen',fr:'Supprimer la ligne',en:'Remove line',de:'Position entfernen'} as const)[locale]}</button></form>}</div>)}
+      {d.status==='draft'&&<form action={addInvoiceLine} className="grid gap-2 rounded-lg border p-3 sm:grid-cols-5">{workspaceField}
        <input type="hidden" name="document_id" value={d.id}/>
        <input name="description" aria-label={({nl:"Omschrijving",fr:"Description",en:"Description",de:"Beschreibung"} as const)[locale]} placeholder={({nl:'Omschrijving',fr:'Description',en:'Description',de:'Beschreibung'} as const)[locale]} maxLength={500} required className="rounded border bg-background p-2 text-xs sm:col-span-2"/>
        <input name="quantity" aria-label={({nl:"Aantal",fr:"Quantité",en:"Quantity",de:"Menge"} as const)[locale]} type="number" min="0.001" max="100000" step="0.001" defaultValue="1" required className="rounded border bg-background p-2 text-xs"/>
@@ -756,13 +777,13 @@ export default async function FinancePage({searchParams}:{searchParams:Promise<{
        <input name="vat_rate" aria-label={({nl:"Btw-percentage",fr:"Pourcentage TVA",en:"VAT percentage",de:"Mehrwertsteuersatz"} as const)[locale]} type="number" min="0" max="100" step="0.01" defaultValue="21" required className="rounded border bg-background p-2 text-xs"/>
        <button type="submit" className="rounded-lg bg-violet-600 px-3 py-2 text-xs font-semibold text-white sm:col-span-5">{({nl:'Factuurregel toevoegen',fr:'Ajouter une ligne',en:'Add invoice line',de:'Rechnungsposition hinzufügen'} as const)[locale]}</button>
       </form>}
-      {['draft','review'].includes(d.status)&&<form action={uploadFinancialAttachment} encType="multipart/form-data" className="flex flex-wrap items-end gap-2">
+      {['draft','review'].includes(d.status)&&<form action={uploadFinancialAttachment} encType="multipart/form-data" className="flex flex-wrap items-end gap-2">{workspaceField}
        <input type="hidden" name="document_id" value={d.id}/>
        <label className="text-xs">{uploadLabels[locale].file}<input name="file" type="file" required accept=".pdf,.jpg,.jpeg,.png,.webp" className="block max-w-64 text-xs"/></label>
        <button className="rounded-lg border border-violet-500 px-3 py-2 text-xs font-semibold text-violet-400" type="submit">{uploadLabels[locale].upload}</button>
       </form>}
      </div>
-     <PeppolDocumentFields document={d} lines={(lines??[]).filter(line=>line.document_id===d.id)} canEnrich={isAdmin} locale={locale}/>
+     <PeppolDocumentFields document={d} lines={(lines??[]).filter(line=>line.document_id===d.id)} canEnrich={isAdmin} locale={locale} adminTool={adminTool}/>
      <div className="flex flex-wrap items-center gap-2">
      {(transitions[d.status]??[]).filter(next=>(isAdmin || next==='review') && (next!=='paid' || (Number(d.gross_amount)>0 && outstandingFor(d.id)===0)) && (next!=='void' || (paymentTotalFor(d.id)===0&&creditedFor(d.id)===0)) && (next!=='review' || !['sales_invoice','purchase_invoice'].includes(d.kind) || Boolean(d.counterparty_id&&d.document_number?.trim()&&d.issue_date&&d.due_date&&Number(d.gross_amount)>0))).map(next=><form key={next} action={updateFinancialStatus}><input type="hidden" name="document_id" value={d.id}/><input type="hidden" name="status" value={next}/><button type="submit" className="rounded-lg border border-violet-500 px-3 py-2 text-xs font-semibold text-violet-400">{translatedLabel(actionLabels[locale],next)}</button></form>)}
      <strong>{new Intl.NumberFormat(locale==='nl'?'nl-BE':locale==='fr'?'fr-BE':locale==='de'?'de-BE':'en-BE',{style:'currency',currency:d.currency}).format(Number(d.gross_amount))}</strong></div>

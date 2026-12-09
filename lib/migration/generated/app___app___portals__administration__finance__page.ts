@@ -1,5 +1,6 @@
 // Generated from app/(app)/portals/administration/finance/page.tsx by modern/scripts/generate-original-actions.mjs. Do not edit.
 import "server-only"
+import { canUseAdminFinance, financeWorkspaceField, financeWorkspacePath, officeFinancePath, adminFinancePath } from "@/lib/administration/finance-workspace";
 import { parseInvoiceLineForm } from "@/lib/administration/invoice-line-form";
 import { eligiblePaymentReminder, overdueCustomerInvoice, validReminderRecipient } from "@/lib/administration/payment-reminder-draft";
 import { financialAmountCents, totalFinancialCents, reconcileFinanceInvoice } from "@/lib/administration/finance-reconciliation";
@@ -13,10 +14,12 @@ import { getCurrentUser } from "@/lib/actions/auth";
 import { createClient } from "@/lib/supabase/crew-server";
 import { canOpenPortal, type PortalAssignment } from "@/lib/portal-access";
 import { currentPortalAssignments } from "@/lib/portal-access-server";
-async function financeAccess() {
+async function financeAccess(adminTool = false) {
     const current = await getCurrentUser();
     if (!current)
         redirect('/login');
+    if (adminTool && !canUseAdminFinance(current))
+        redirect('/unauthorized');
     if ((!current.approved || Boolean(current.account_blocked)) && !current.isOwner)
         redirect('/portals');
     const supabase = await createClient();
@@ -33,15 +36,16 @@ async function financeAccess() {
     }
     return { supabase, isAdmin: current.realIsAdmin || current.isOwner };
 }
-async function requireAdministration() {
-    const access = await financeAccess();
+async function requireAdministration(formData: FormData) {
+    const adminTool = formData.get(financeWorkspaceField) === "admin";
+    const access = await financeAccess(adminTool);
     if (!access)
         throw Error('Administration access temporarily unavailable');
-    return access;
+    return { ...access, location: financeWorkspacePath(adminTool) };
 }
 export async function createCounterparty(formData: FormData) {
     'use server';
-    const { supabase } = await requireAdministration();
+    const { supabase, location } = await requireAdministration(formData);
     const name = String(formData.get('name') ?? '').trim();
     const kind = String(formData.get('kind') ?? '');
     const email = String(formData.get('email') ?? '').trim();
@@ -54,24 +58,25 @@ export async function createCounterparty(formData: FormData) {
     const paymentTermsRaw = String(formData.get('payment_terms_days') ?? '').trim();
     const paymentTermsDays = paymentTermsRaw === '' ? null : Number(paymentTermsRaw);
     if (streetAddress.length > 300 || postalCode.length > 32 || city.length > 120 || (countryCode && !/^[A-Z]{2}$/.test(countryCode)) || (iban && !/^[A-Z]{2}[0-9]{2}[A-Z0-9]{11,30}$/.test(iban)) || (bic && !/^[A-Z0-9]{8}([A-Z0-9]{3})?$/.test(bic)) || (paymentTermsDays !== null && (!Number.isInteger(paymentTermsDays) || paymentTermsDays < 0 || paymentTermsDays > 365)))
-        redirect('/portals/administration/finance?error=1');
+        redirect(location + '?error=1');
     const billingDetails = { street_address: streetAddress || null, postal_code: postalCode || null, city: city || null, country_code: countryCode || null, iban: iban || null, bic: bic || null, payment_terms_days: paymentTermsDays };
     const vatNumber = String(formData.get('vat_number') ?? '').trim();
     const enterpriseNumber = String(formData.get('enterprise_number') ?? '').trim();
     const peppolEndpoint = String(formData.get('peppol_endpoint') ?? '').trim();
     if (peppolEndpoint.length > 200 || /[\u0000-\u001f]/.test(peppolEndpoint))
-        redirect('/portals/administration/finance?error=1');
+        redirect(location + '?error=1');
     if (!name || name.length > 200 || !['customer', 'supplier', 'both'].includes(kind) || email.length > 320 || (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) || vatNumber.length > 32 || enterpriseNumber.length > 32)
-        redirect('/portals/administration/finance?error=1');
+        redirect(location + '?error=1');
     const { error } = await (supabase as unknown as SupabaseClient).from('admin_counterparties').insert({ name, kind, email: email || null, vat_number: vatNumber || null, enterprise_number: enterpriseNumber || null, peppol_endpoint: peppolEndpoint || null, ...billingDetails });
     if (error)
-        redirect('/portals/administration/finance?error=1');
-    revalidatePath('/portals/administration/finance');
-    redirect('/portals/administration/finance');
+        redirect(location + '?error=1');
+    revalidatePath(officeFinancePath);
+    revalidatePath(adminFinancePath);
+    redirect(location);
 }
 export async function updateCounterparty(formData: FormData) {
     'use server';
-    const { supabase } = await requireAdministration();
+    const { supabase, location } = await requireAdministration(formData);
     const id = String(formData.get('counterparty_id') ?? '');
     const name = String(formData.get('name') ?? '').trim();
     const kind = String(formData.get('kind') ?? '');
@@ -85,25 +90,26 @@ export async function updateCounterparty(formData: FormData) {
     const paymentTermsRaw = String(formData.get('payment_terms_days') ?? '').trim();
     const paymentTermsDays = paymentTermsRaw === '' ? null : Number(paymentTermsRaw);
     if (streetAddress.length > 300 || postalCode.length > 32 || city.length > 120 || (countryCode && !/^[A-Z]{2}$/.test(countryCode)) || (iban && !/^[A-Z]{2}[0-9]{2}[A-Z0-9]{11,30}$/.test(iban)) || (bic && !/^[A-Z0-9]{8}([A-Z0-9]{3})?$/.test(bic)) || (paymentTermsDays !== null && (!Number.isInteger(paymentTermsDays) || paymentTermsDays < 0 || paymentTermsDays > 365)))
-        redirect('/portals/administration/finance?error=1');
+        redirect(location + '?error=1');
     const billingDetails = { street_address: streetAddress || null, postal_code: postalCode || null, city: city || null, country_code: countryCode || null, iban: iban || null, bic: bic || null, payment_terms_days: paymentTermsDays };
     const vatNumber = String(formData.get('vat_number') ?? '').trim();
     const enterpriseNumber = String(formData.get('enterprise_number') ?? '').trim();
     const peppolEndpoint = String(formData.get('peppol_endpoint') ?? '').trim();
     if (peppolEndpoint.length > 200 || /[\u0000-\u001f]/.test(peppolEndpoint))
-        redirect('/portals/administration/finance?error=1');
+        redirect(location + '?error=1');
     const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
     if (!uuid.test(id) || !name || name.length > 200 || !['customer', 'supplier', 'both'].includes(kind) || email.length > 320 || (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) || vatNumber.length > 32 || enterpriseNumber.length > 32)
-        redirect('/portals/administration/finance?error=1');
+        redirect(location + '?error=1');
     const { data, error } = await (supabase as unknown as SupabaseClient).from('admin_counterparties').update({ name, kind, email: email || null, vat_number: vatNumber || null, enterprise_number: enterpriseNumber || null, peppol_endpoint: peppolEndpoint || null, ...billingDetails }).eq('id', id).select('id');
     if (error || data?.length !== 1)
-        redirect('/portals/administration/finance?error=1');
-    revalidatePath('/portals/administration/finance');
-    redirect('/portals/administration/finance');
+        redirect(location + '?error=1');
+    revalidatePath(officeFinancePath);
+    revalidatePath(adminFinancePath);
+    redirect(location);
 }
 export async function createDraft(formData: FormData) {
     'use server';
-    const { supabase } = await requireAdministration();
+    const { supabase, location } = await requireAdministration(formData);
     const kind = String(formData.get('kind') ?? '');
     const allowed = ['sales_invoice', 'purchase_invoice', 'credit_note', 'expense', 'quote'];
     if (!allowed.includes(kind))
@@ -113,7 +119,7 @@ export async function createDraft(formData: FormData) {
     // Reject empty and over-precise amounts server-side, even when browser validation is bypassed.
     const validAmount = (value: string) => /^(?:0|[1-9]\d{0,8})(?:\.\d{1,2})?$/.test(value);
     if (!validAmount(netRaw) || !validAmount(taxRaw))
-        redirect('/portals/administration/finance?error=1');
+        redirect(location + '?error=1');
     const net = Number(netRaw);
     const tax = Number(taxRaw);
     const documentNumber = String(formData.get('document_number') ?? '').trim().slice(0, 100);
@@ -122,24 +128,24 @@ export async function createDraft(formData: FormData) {
     const datePattern = /^\d{4}-\d{2}-\d{2}$/;
     const validDate = (value: string) => !value || (datePattern.test(value) && !Number.isNaN(Date.parse(value)) && new Date(value).toISOString().slice(0, 10) === value);
     if (!validDate(issueDate) || !validDate(dueDate) || (dueDate && (!issueDate || dueDate < issueDate)))
-        redirect('/portals/administration/finance?error=1');
+        redirect(location + '?error=1');
     const notes = String(formData.get('notes') ?? '').trim().slice(0, 2000);
     const eventId = String(formData.get('event_id') ?? '');
     const counterpartyId = String(formData.get('counterparty_id') ?? '');
     const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
     if (eventId && !uuid.test(eventId))
-        redirect('/portals/administration/finance?error=1');
+        redirect(location + '?error=1');
     if (eventId) {
         const { data: event, error: eventError } = await supabase.from('events').select('id').eq('id', eventId).maybeSingle();
         if (eventError || !event)
-            redirect('/portals/administration/finance?error=1');
+            redirect(location + '?error=1');
     }
     if (counterpartyId && !uuid.test(counterpartyId))
-        redirect('/portals/administration/finance?error=1');
+        redirect(location + '?error=1');
     if (counterpartyId) {
         const { data: party, error: partyError } = await (supabase as unknown as SupabaseClient).from('admin_counterparties').select('id,kind,payment_terms_days').eq('id', counterpartyId).single();
         if (partyError || !party || (kind === 'sales_invoice' && !['customer', 'both'].includes(party.kind)) || (kind === 'purchase_invoice' && !['supplier', 'both'].includes(party.kind)))
-            redirect('/portals/administration/finance?error=1');
+            redirect(location + '?error=1');
         if (!dueDate && issueDate && ['sales_invoice', 'purchase_invoice'].includes(kind) && Number.isInteger(party.payment_terms_days) && party.payment_terms_days >= 0 && party.payment_terms_days <= 365) {
             const due = new Date(issueDate + 'T12:00:00Z');
             due.setUTCDate(due.getUTCDate() + party.payment_terms_days);
@@ -149,10 +155,10 @@ export async function createDraft(formData: FormData) {
     const originalInvoiceId = String(formData.get('original_invoice_id') ?? '');
     if (kind === 'credit_note') {
         if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(originalInvoiceId))
-            redirect('/portals/administration/finance?error=1');
+            redirect(location + '?error=1');
         const { data: original } = await supabase.from('admin_financial_documents').select('id,kind,status').eq('id', originalInvoiceId).single();
         if (!original || !['sales_invoice', 'purchase_invoice'].includes(original.kind) || !['approved', 'issued', 'paid'].includes(original.status))
-            redirect('/portals/administration/finance?error=1');
+            redirect(location + '?error=1');
     }
     const { error } = await supabase.from('admin_financial_documents').insert({
         kind, document_number: documentNumber || null, net_amount: net, tax_amount: tax, event_id: eventId || null,
@@ -160,89 +166,93 @@ export async function createDraft(formData: FormData) {
         original_invoice_id: kind === 'credit_note' ? originalInvoiceId : null,
     });
     if (error)
-        redirect('/portals/administration/finance?error=1');
-    revalidatePath('/portals/administration/finance');
-    redirect('/portals/administration/finance');
+        redirect(location + '?error=1');
+    revalidatePath(officeFinancePath);
+    revalidatePath(adminFinancePath);
+    redirect(location);
 }
 export async function addInvoiceLine(formData: FormData) {
     'use server';
-    const { supabase } = await requireAdministration();
+    const { supabase, location } = await requireAdministration(formData);
     const documentId = String(formData.get('document_id') ?? '');
     const line = parseInvoiceLineForm(formData);
     const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
     if (!uuid.test(documentId) || !line)
-        redirect('/portals/administration/finance?error=1');
+        redirect(location + '?error=1');
     const { data: document } = await supabase.from('admin_financial_documents').select('id,status').eq('id', documentId).single();
     if (!document || document.status !== 'draft')
-        redirect('/portals/administration/finance?error=1');
+        redirect(location + '?error=1');
     const { error } = await supabase.from('admin_financial_lines').insert({ document_id: documentId, ...line });
     if (error)
-        redirect('/portals/administration/finance?error=1');
-    revalidatePath('/portals/administration/finance');
-    redirect('/portals/administration/finance');
+        redirect(location + '?error=1');
+    revalidatePath(officeFinancePath);
+    revalidatePath(adminFinancePath);
+    redirect(location);
 }
 export async function updateInvoiceLine(formData: FormData) {
     'use server';
-    const { supabase } = await requireAdministration();
+    const { supabase, location } = await requireAdministration(formData);
     const documentId = String(formData.get('document_id') ?? '');
     const lineId = String(formData.get('line_id') ?? '');
     const line = parseInvoiceLineForm(formData);
     const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
     if (!uuid.test(documentId) || !uuid.test(lineId) || !line)
-        redirect('/portals/administration/finance?error=1');
+        redirect(location + '?error=1');
     const { data: document, error: lookupError } = await supabase.from('admin_financial_documents').select('status').eq('id', documentId).maybeSingle();
     if (lookupError || document?.status !== 'draft')
-        redirect('/portals/administration/finance?error=1');
+        redirect(location + '?error=1');
     const { data, error } = await supabase.from('admin_financial_lines').update(line).eq('id', lineId).eq('document_id', documentId).select('id');
     if (error || data?.length !== 1)
-        redirect('/portals/administration/finance?error=1');
-    revalidatePath('/portals/administration/finance');
-    redirect('/portals/administration/finance');
+        redirect(location + '?error=1');
+    revalidatePath(officeFinancePath);
+    revalidatePath(adminFinancePath);
+    redirect(location);
 }
 export async function removeInvoiceLine(formData: FormData) {
     'use server';
-    const { supabase } = await requireAdministration();
+    const { supabase, location } = await requireAdministration(formData);
     const documentId = String(formData.get('document_id') ?? '');
     const lineId = String(formData.get('line_id') ?? '');
     const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
     if (!uuid.test(documentId) || !uuid.test(lineId))
-        redirect('/portals/administration/finance?error=1');
+        redirect(location + '?error=1');
     const { data: document, error: lookupError } = await supabase.from('admin_financial_documents').select('id,status').eq('id', documentId).single();
     if (lookupError || document?.status !== 'draft')
-        redirect('/portals/administration/finance?error=1');
+        redirect(location + '?error=1');
     const { data: deleted, error } = await supabase.from('admin_financial_lines').delete().eq('id', lineId).eq('document_id', documentId).select('id');
     if (error || deleted?.length !== 1)
-        redirect('/portals/administration/finance?error=1');
-    revalidatePath('/portals/administration/finance');
-    redirect('/portals/administration/finance');
+        redirect(location + '?error=1');
+    revalidatePath(officeFinancePath);
+    revalidatePath(adminFinancePath);
+    redirect(location);
 }
 export async function updateDraftCounterparty(formData: FormData) {
     'use server';
-    const { supabase } = await requireAdministration();
+    const { supabase, location } = await requireAdministration(formData);
     const id = String(formData.get('document_id') ?? '');
     const counterpartyId = String(formData.get('counterparty_id') ?? '');
     const useTerms = formData.get('use_payment_terms') === 'on';
     const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
     if (!uuid.test(id) || (counterpartyId && !uuid.test(counterpartyId)))
-        redirect('/portals/administration/finance?error=1');
+        redirect(location + '?error=1');
     const { data: document, error: documentError } = await supabase.from('admin_financial_documents').select('kind,status,issue_date').eq('id', id).maybeSingle();
     if (documentError || !document || document.status !== 'draft')
-        redirect('/portals/administration/finance?error=1');
+        redirect(location + '?error=1');
     let calculatedDueDate: string | null = null;
     if (useTerms && (!counterpartyId || !document.issue_date || !['sales_invoice', 'purchase_invoice'].includes(document.kind)))
-        redirect('/portals/administration/finance?error=1');
+        redirect(location + '?error=1');
     if (useTerms) {
         const issueDate = document.issue_date as string;
         if (!/^\d{4}-\d{2}-\d{2}$/.test(issueDate) || Number.isNaN(Date.parse(issueDate)) || new Date(issueDate).toISOString().slice(0, 10) !== issueDate)
-            redirect('/portals/administration/finance?error=1');
+            redirect(location + '?error=1');
     }
     if (counterpartyId) {
         const { data: party, error: partyError } = await (supabase as unknown as SupabaseClient).from('admin_counterparties').select('kind,payment_terms_days').eq('id', counterpartyId).maybeSingle();
         if (partyError || !party || (document.kind === 'sales_invoice' && !['customer', 'both'].includes(party.kind)) || (document.kind === 'purchase_invoice' && !['supplier', 'both'].includes(party.kind)))
-            redirect('/portals/administration/finance?error=1');
+            redirect(location + '?error=1');
         if (useTerms) {
             if (!Number.isInteger(party.payment_terms_days) || party.payment_terms_days < 0 || party.payment_terms_days > 365)
-                redirect('/portals/administration/finance?error=1');
+                redirect(location + '?error=1');
             const due = new Date(document.issue_date + 'T12:00:00Z');
             due.setUTCDate(due.getUTCDate() + party.payment_terms_days);
             calculatedDueDate = due.toISOString().slice(0, 10);
@@ -251,39 +261,42 @@ export async function updateDraftCounterparty(formData: FormData) {
     const patch = useTerms ? { counterparty_id: counterpartyId || null, due_date: calculatedDueDate } : { counterparty_id: counterpartyId || null };
     const { data, error } = await supabase.from('admin_financial_documents').update(patch).eq('id', id).eq('status', 'draft').select('id');
     if (error || data?.length !== 1)
-        redirect('/portals/administration/finance?error=1');
-    revalidatePath('/portals/administration/finance');
-    redirect('/portals/administration/finance');
+        redirect(location + '?error=1');
+    revalidatePath(officeFinancePath);
+    revalidatePath(adminFinancePath);
+    redirect(location);
 }
 export async function updateDraftNotes(formData: FormData) {
     'use server';
-    const { supabase } = await requireAdministration();
+    const { supabase, location } = await requireAdministration(formData);
     const id = String(formData.get('document_id') ?? '');
     const notes = String(formData.get('notes') ?? '').trim();
     if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id) || notes.length > 2000)
-        redirect('/portals/administration/finance?error=1');
+        redirect(location + '?error=1');
     const { data, error } = await supabase.from('admin_financial_documents').update({ notes: notes || null }).eq('id', id).eq('status', 'draft').select('id');
     if (error || data?.length !== 1)
-        redirect('/portals/administration/finance?error=1');
-    revalidatePath('/portals/administration/finance');
-    redirect('/portals/administration/finance');
+        redirect(location + '?error=1');
+    revalidatePath(officeFinancePath);
+    revalidatePath(adminFinancePath);
+    redirect(location);
 }
 export async function updateDraftDocumentNumber(formData: FormData) {
     'use server';
-    const { supabase } = await requireAdministration();
+    const { supabase, location } = await requireAdministration(formData);
     const id = String(formData.get('document_id') ?? '');
     const documentNumber = String(formData.get('document_number') ?? '').trim();
     if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id) || documentNumber.length > 100)
-        redirect('/portals/administration/finance?error=1');
+        redirect(location + '?error=1');
     const { data, error } = await supabase.from('admin_financial_documents').update({ document_number: documentNumber || null }).eq('id', id).eq('status', 'draft').select('id');
     if (error || data?.length !== 1)
-        redirect('/portals/administration/finance?error=1');
-    revalidatePath('/portals/administration/finance');
-    redirect('/portals/administration/finance');
+        redirect(location + '?error=1');
+    revalidatePath(officeFinancePath);
+    revalidatePath(adminFinancePath);
+    redirect(location);
 }
 export async function updateInvoiceDates(formData: FormData) {
     'use server';
-    const { supabase } = await requireAdministration();
+    const { supabase, location } = await requireAdministration(formData);
     const id = String(formData.get('document_id') ?? '');
     const issueDate = String(formData.get('issue_date') ?? '');
     let dueDate = String(formData.get('due_date') ?? '');
@@ -292,25 +305,26 @@ export async function updateInvoiceDates(formData: FormData) {
     const datePattern = /^\d{4}-\d{2}-\d{2}$/;
     const validDate = (value: string) => !value || (datePattern.test(value) && !Number.isNaN(Date.parse(value)) && new Date(value).toISOString().slice(0, 10) === value);
     if (!uuid.test(id) || !validDate(issueDate) || !validDate(dueDate) || (dueDate && (!issueDate || dueDate < issueDate)))
-        redirect('/portals/administration/finance?error=1');
+        redirect(location + '?error=1');
     if (useTerms) {
         if (!issueDate)
-            redirect('/portals/administration/finance?error=1');
+            redirect(location + '?error=1');
         const { data: document, error: documentError } = await supabase.from('admin_financial_documents').select('kind,counterparty_id').eq('id', id).eq('status', 'draft').maybeSingle();
         if (documentError || !document || !['sales_invoice', 'purchase_invoice'].includes(document.kind) || !document.counterparty_id)
-            redirect('/portals/administration/finance?error=1');
+            redirect(location + '?error=1');
         const { data: party, error: partyError } = await (supabase as unknown as SupabaseClient).from('admin_counterparties').select('payment_terms_days').eq('id', document.counterparty_id).maybeSingle();
         if (partyError || !party || !Number.isInteger(party.payment_terms_days) || party.payment_terms_days < 0 || party.payment_terms_days > 365)
-            redirect('/portals/administration/finance?error=1');
+            redirect(location + '?error=1');
         const due = new Date(issueDate + 'T12:00:00Z');
         due.setUTCDate(due.getUTCDate() + party.payment_terms_days);
         dueDate = due.toISOString().slice(0, 10);
     }
     const { data, error } = await supabase.from('admin_financial_documents').update({ issue_date: issueDate || null, due_date: dueDate || null }).eq('id', id).eq('status', 'draft').select('id');
     if (error || data?.length !== 1)
-        redirect('/portals/administration/finance?error=1');
-    revalidatePath('/portals/administration/finance');
-    redirect('/portals/administration/finance');
+        redirect(location + '?error=1');
+    revalidatePath(officeFinancePath);
+    revalidatePath(adminFinancePath);
+    redirect(location);
 }
 async function reminderOutstanding(supabase: SupabaseClient, documentId: string): Promise<number | null> {
     // Reuse the same exact-cent settlement calculation used for recording payments.
@@ -324,78 +338,80 @@ function belgianToday(): string {
 }
 export async function createPaymentReminder(formData: FormData) {
     'use server';
-    const { supabase } = await requireAdministration();
+    const { supabase, location } = await requireAdministration(formData);
     const documentId = String(formData.get('document_id') ?? '');
     const recipient = String(formData.get('recipient_email') ?? '').trim();
     const subject = String(formData.get('subject') ?? '').trim();
     const body = String(formData.get('body') ?? '').trim();
     const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
     if (!uuid.test(documentId) || !validReminderRecipient(recipient) || subject.length < 1 || subject.length > 200 || body.length < 1 || body.length > 10000)
-        redirect('/portals/administration/finance?error=1');
+        redirect(location + '?error=1');
     const { data: invoice, error: invoiceError } = await supabase.from('admin_financial_documents').select('id,kind,status,gross_amount,due_date').eq('id', documentId).maybeSingle();
     const today = belgianToday();
     if (invoiceError || !invoice || !overdueCustomerInvoice(invoice, today))
-        redirect('/portals/administration/finance?error=1');
+        redirect(location + '?error=1');
     const outstanding = await reminderOutstanding(supabase as unknown as SupabaseClient, documentId);
     if (!eligiblePaymentReminder(invoice, today, outstanding ?? 0))
-        redirect('/portals/administration/finance?error=1');
+        redirect(location + '?error=1');
     const { data: existing, error: lookupError } = await (supabase as unknown as SupabaseClient).from('admin_payment_reminders').select('reminder_number').eq('document_id', documentId).order('reminder_number', { ascending: false }).limit(1);
     if (lookupError)
-        redirect('/portals/administration/finance?error=1');
+        redirect(location + '?error=1');
     const next = (Number(existing?.[0]?.reminder_number ?? 0)) + 1;
     if (next > 9)
-        redirect('/portals/administration/finance?error=1');
+        redirect(location + '?error=1');
     const { error } = await (supabase as unknown as SupabaseClient).from('admin_payment_reminders').insert({ document_id: documentId, reminder_number: next, recipient_email: recipient, subject, body, status: 'draft' });
     if (error)
-        redirect('/portals/administration/finance?error=1');
-    revalidatePath('/portals/administration/finance');
-    redirect('/portals/administration/finance');
+        redirect(location + '?error=1');
+    revalidatePath(officeFinancePath);
+    revalidatePath(adminFinancePath);
+    redirect(location);
 }
 export async function editPaymentReminderDraft(formData: FormData) {
     'use server';
-    const { supabase } = await requireAdministration();
+    const { supabase, location } = await requireAdministration(formData);
     const id = String(formData.get('reminder_id') ?? '');
     const revisionRaw = String(formData.get('expected_revision') ?? '');
     const revision = Number(revisionRaw);
     if (!/^[1-9]\d{0,9}$/.test(revisionRaw) || !Number.isSafeInteger(revision) || revision > 2147483647)
-        redirect('/portals/administration/finance?error=1');
+        redirect(location + '?error=1');
     const recipient = String(formData.get('recipient_email') ?? '').trim();
     const subject = String(formData.get('subject') ?? '').trim();
     const body = String(formData.get('body') ?? '').trim();
     const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
     if (!uuid.test(id) || recipient.length > 320 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(recipient) || !subject || subject.length > 200 || !body || body.length > 10000)
-        redirect('/portals/administration/finance?error=1');
+        redirect(location + '?error=1');
     const { data, error } = await (supabase as unknown as SupabaseClient).from('admin_payment_reminders').update({ recipient_email: recipient, subject, body }).eq('id', id).eq('status', 'draft').eq('revision', revision).select('id');
     if (error)
-        redirect('/portals/administration/finance?error=1');
+        redirect(location + '?error=1');
     if (data?.length !== 1)
-        redirect('/portals/administration/finance?conflict=1');
-    revalidatePath('/portals/administration/finance');
-    redirect('/portals/administration/finance');
+        redirect(location + '?conflict=1');
+    revalidatePath(officeFinancePath);
+    revalidatePath(adminFinancePath);
+    redirect(location);
 }
 export async function updatePaymentReminder(formData: FormData) {
     'use server';
-    const { supabase, isAdmin } = await requireAdministration();
+    const { supabase, isAdmin, location } = await requireAdministration(formData);
     const id = String(formData.get('reminder_id') ?? '');
     const revisionRaw = String(formData.get('expected_revision') ?? '');
     const revision = Number(revisionRaw);
     if (!/^[1-9]\d{0,9}$/.test(revisionRaw) || !Number.isSafeInteger(revision) || revision > 2147483647)
-        redirect('/portals/administration/finance?error=1');
+        redirect(location + '?error=1');
     const status = String(formData.get('status') ?? '');
     if (!isAdmin || !['approved', 'cancelled'].includes(status) || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id))
-        redirect('/portals/administration/finance?error=1');
+        redirect(location + '?error=1');
     if (status === 'approved') {
         const { data: reminder, error: reminderError } = await (supabase as unknown as SupabaseClient).from('admin_payment_reminders').select('document_id').eq('id', id).eq('status', 'draft').maybeSingle();
         if (reminderError)
-            redirect('/portals/administration/finance?error=1');
+            redirect(location + '?error=1');
         if (!reminder)
-            redirect('/portals/administration/finance?conflict=1');
+            redirect(location + '?conflict=1');
         const { data: invoice, error: invoiceError } = await supabase.from('admin_financial_documents').select('kind,status,due_date,gross_amount').eq('id', reminder.document_id).maybeSingle();
         if (invoiceError || !invoice || invoice.kind !== 'sales_invoice' || !['approved', 'issued'].includes(invoice.status) || !invoice.due_date || invoice.due_date >= belgianToday())
-            redirect('/portals/administration/finance?error=1');
+            redirect(location + '?error=1');
         const outstanding = await reminderOutstanding(supabase as unknown as SupabaseClient, reminder.document_id);
         if (outstanding === null || outstanding <= 0.005)
-            redirect('/portals/administration/finance?error=1');
+            redirect(location + '?error=1');
     }
     const { data: { user } } = await supabase.auth.getUser();
     if (!user)
@@ -403,11 +419,12 @@ export async function updatePaymentReminder(formData: FormData) {
     const patch = status === 'approved' ? { status, approved_by: user.id, approved_at: new Date().toISOString() } : { status };
     const { data, error } = await (supabase as unknown as SupabaseClient).from('admin_payment_reminders').update(patch).eq('id', id).eq('status', 'draft').eq('revision', revision).select('id');
     if (error)
-        redirect('/portals/administration/finance?error=1');
+        redirect(location + '?error=1');
     if (data?.length !== 1)
-        redirect('/portals/administration/finance?conflict=1');
-    revalidatePath('/portals/administration/finance');
-    redirect('/portals/administration/finance');
+        redirect(location + '?conflict=1');
+    revalidatePath(officeFinancePath);
+    revalidatePath(adminFinancePath);
+    redirect(location);
 }
 /** Query every relevant ledger entry, never assuming the first PostgREST page is complete.
  * Database triggers remain the authoritative protection against concurrent settlements. */
@@ -432,7 +449,7 @@ async function loadFinancialSettlement(db: SupabaseClient, documentId: string) {
 }
 export async function recordFinancialPayment(formData: FormData) {
     'use server';
-    const { supabase } = await requireAdministration();
+    const { supabase, location } = await requireAdministration(formData);
     const documentId = String(formData.get('document_id') ?? '');
     // Repeated submissions of this rendered form share a ledger primary key.
     // This also prevents duplicates when no bank reference was entered.
@@ -440,25 +457,25 @@ export async function recordFinancialPayment(formData: FormData) {
     const amountRaw = String(formData.get('amount') ?? '').trim();
     // Financial payments must be entered as exact decimal cents, never rounded from excess precision.
     if (!/^(?:0|[1-9]\d{0,8})(?:\.\d{1,2})?$/.test(amountRaw))
-        redirect('/portals/administration/finance?error=1');
+        redirect(location + '?error=1');
     const amount = Number(amountRaw);
     const paidOn = String(formData.get('paid_on') ?? '');
     const bankReference = String(formData.get('bank_reference') ?? '').trim();
     const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
     if (!uuid.test(documentId) || !uuid.test(paymentId) || !Number.isFinite(amount) || amount <= 0 || amount > 999999999 || !/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(paidOn) || bankReference.length > 200)
-        redirect('/portals/administration/finance?error=1');
+        redirect(location + '?error=1');
     const validDate = !Number.isNaN(Date.parse(paidOn)) && new Date(paidOn).toISOString().slice(0, 10) === paidOn;
     if (!validDate)
-        redirect('/portals/administration/finance?error=1');
+        redirect(location + '?error=1');
     let amountCents: number;
     try {
         amountCents = financialAmountCents(amount);
     }
     catch {
-        redirect('/portals/administration/finance?error=1');
+        redirect(location + '?error=1');
     }
     if (amountCents <= 0)
-        redirect('/portals/administration/finance?error=1');
+        redirect(location + '?error=1');
     const db = supabase as unknown as SupabaseClient;
     const matchesPayment = (payment: {
         document_id: string;
@@ -469,7 +486,7 @@ export async function recordFinancialPayment(formData: FormData) {
     const existingPayment = async () => {
         const { data, error } = await db.from('admin_financial_payments').select('document_id,amount,paid_on,bank_reference').eq('id', paymentId).maybeSingle();
         if (error)
-            redirect('/portals/administration/finance?error=1');
+            redirect(location + '?error=1');
         return data;
     };
     // A response can be lost after a successful insert. Recognize an exact replay
@@ -477,14 +494,15 @@ export async function recordFinancialPayment(formData: FormData) {
     const previous = await existingPayment();
     if (previous) {
         if (!matchesPayment(previous))
-            redirect('/portals/administration/finance?error=1');
-        revalidatePath('/portals/administration/finance');
-        redirect('/portals/administration/finance');
+            redirect(location + '?error=1');
+        revalidatePath(officeFinancePath);
+        revalidatePath(adminFinancePath);
+        redirect(location);
     }
     const requireRecordedReplay = async () => {
         const recorded = await existingPayment();
         if (!recorded || !matchesPayment(recorded))
-            redirect('/portals/administration/finance?error=1');
+            redirect(location + '?error=1');
     };
     const settlement = await loadFinancialSettlement(db, documentId);
     if (!settlement || !['approved', 'issued', 'paid'].includes(settlement.status) || amountCents > settlement.outstandingCents) {
@@ -500,12 +518,13 @@ export async function recordFinancialPayment(formData: FormData) {
         if (error)
             await requireRecordedReplay();
     }
-    revalidatePath('/portals/administration/finance');
-    redirect('/portals/administration/finance');
+    revalidatePath(officeFinancePath);
+    revalidatePath(adminFinancePath);
+    redirect(location);
 }
 export async function updateFinancialStatus(formData: FormData) {
     'use server';
-    const { supabase, isAdmin } = await requireAdministration();
+    const { supabase, isAdmin, location } = await requireAdministration(formData);
     const id = String(formData.get('document_id') ?? '');
     const status = String(formData.get('status') ?? '');
     if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id))
@@ -524,7 +543,7 @@ export async function updateFinancialStatus(formData: FormData) {
     if (status === 'paid') {
         const settlement = await loadFinancialSettlement(supabase as unknown as SupabaseClient, id);
         if (!settlement || settlement.grossCents <= 0 || settlement.outstandingCents !== 0 || settlement.overpaymentCents !== 0)
-            redirect('/portals/administration/finance?error=1');
+            redirect(location + '?error=1');
     }
     const { data: { user } } = await supabase.auth.getUser();
     if (!user)
@@ -540,13 +559,14 @@ export async function updateFinancialStatus(formData: FormData) {
     }
     const { data: updated, error } = await supabase.from('admin_financial_documents').update(patch).eq('id', id).eq('status', existing.status).select('id');
     if (error || updated?.length !== 1)
-        redirect('/portals/administration/finance?error=1');
-    revalidatePath('/portals/administration/finance');
-    redirect('/portals/administration/finance');
+        redirect(location + '?error=1');
+    revalidatePath(officeFinancePath);
+    revalidatePath(adminFinancePath);
+    redirect(location);
 }
 export async function uploadFinancialAttachment(formData: FormData) {
     'use server';
-    const { supabase } = await requireAdministration();
+    const { supabase, location } = await requireAdministration(formData);
     const documentId = String(formData.get('document_id') ?? '');
     const file = formData.get('file');
     if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(documentId) || !(file instanceof File))
@@ -559,10 +579,10 @@ export async function uploadFinancialAttachment(formData: FormData) {
         validation = await validateUploadSecurity(file);
     }
     catch {
-        redirect('/portals/administration/finance?error=1');
+        redirect(location + '?error=1');
     }
     if (!['application/pdf', 'image/jpeg', 'image/png', 'image/webp'].includes(validation.mime))
-        redirect('/portals/administration/finance?error=1');
+        redirect(location + '?error=1');
     const { data: { user } } = await supabase.auth.getUser();
     if (!user)
         return;
@@ -571,10 +591,10 @@ export async function uploadFinancialAttachment(formData: FormData) {
         payload = await financialAttachmentPayload(file);
     }
     catch {
-        redirect('/portals/administration/finance?error=1');
+        redirect(location + '?error=1');
     }
     if (payload.bytes.byteLength !== validation.size)
-        redirect('/portals/administration/finance?error=1');
+        redirect(location + '?error=1');
     // Check before uploading, then rely on the unique database index for
     // concurrent requests. Historical objects with unknown hashes remain
     // visible without claiming that their integrity has been established.
@@ -582,13 +602,13 @@ export async function uploadFinancialAttachment(formData: FormData) {
         .from('admin_financial_attachments').select('id')
         .eq('document_id', documentId).eq('sha256', payload.sha256).limit(1).maybeSingle();
     if (checkError)
-        redirect('/portals/administration/finance?error=1');
+        redirect(location + '?error=1');
     if (existing)
-        redirect('/portals/administration/finance?duplicate=1');
+        redirect(location + '?duplicate=1');
     const path = user.id + '/' + randomUUID() + '.' + validation.extension;
     const { error: uploadError } = await supabase.storage.from('admin-financial-attachments').upload(path, payload.bytes, { contentType: validation.mime, upsert: false });
     if (uploadError)
-        redirect('/portals/administration/finance?error=1');
+        redirect(location + '?error=1');
     const { error: linkError } = await (supabase as unknown as SupabaseClient).from('admin_financial_attachments').insert({
         document_id: documentId, storage_path: path, original_name: safeUploadName(file.name),
         mime_type: validation.mime, size_bytes: validation.size, uploaded_by: user.id,
@@ -600,8 +620,9 @@ export async function uploadFinancialAttachment(formData: FormData) {
         const { error: cleanupError } = await supabase.storage.from('admin-financial-attachments').remove([path]);
         if (cleanupError)
             console.error('[Finance] attachment cleanup failed', cleanupError.message);
-        redirect('/portals/administration/finance?' + (linkError.code === '23505' ? 'duplicate=1' : 'error=1'));
+        redirect(location + '?' + (linkError.code === '23505' ? 'duplicate=1' : 'error=1'));
     }
-    revalidatePath('/portals/administration/finance');
-    redirect('/portals/administration/finance');
+    revalidatePath(officeFinancePath);
+    revalidatePath(adminFinancePath);
+    redirect(location);
 }

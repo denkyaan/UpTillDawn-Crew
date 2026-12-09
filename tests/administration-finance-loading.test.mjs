@@ -1,3 +1,4 @@
+import {financeWorkspaceField,financeWorkspacePath} from '../lib/administration/finance-workspace.ts'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {readFileSync} from 'node:fs'
@@ -17,7 +18,7 @@ function financePage(db){
  const exported={}
  const actions=Object.fromEntries([...source.matchAll(/async function (\w+)\(/g)].map(match=>[match[1],()=>null]))
  runInNewContext(compiled,{
-  ...actions,exports:exported,require,boundedQueries,parseDocumentBalanceEvidence,URLSearchParams,
+  ...actions,exports:exported,require,boundedQueries,financeWorkspaceField,financeWorkspacePath,parseDocumentBalanceEvidence,URLSearchParams,
   financeAccess:async()=>({supabase:db,isAdmin:true}),requestUiLocale:async()=> 'en',
   Link:()=>null,PeppolDocumentFields:()=>null,InvoiceLineCsvImport:()=>null,CloudmersiveOcrPreview:()=>null,LocalDocumentOcrPreview:()=>null,BillingAddressFields:()=>null,peppolFieldLabels,localeIndex,
  })

@@ -1,6 +1,5 @@
 import type {SupportedUiLocale} from "@/lib/locale-preferences"
 import {administrationModules} from "./administration/modules.ts"
-import {administrationRoute} from "./administration/navigation.ts"
 
 /** The existing Admin categories expose distinct Administration workflows.
  * Shared workflows retain their sole existing shortcut (no duplicate entries).
@@ -48,26 +47,21 @@ export function adminAdministrationLabel(key:string,locale:SupportedUiLocale):st
  const special=specialTitles[entry.slug as keyof typeof specialTitles]
  return special?.[locale]??administrationModules.find(item=>item.slug===entry.slug)?.title[locale]??null
 }
+// A new shortcut has to choose an explicit in-Admin destination at compile time.
+const adminWorkspacePaths={
+ artists:"/admin/management/artists",contracts:"/admin/management/contracts",
+ rosters:"/admin/management/rosters",permits:"/admin/management/permits",
+ timesheets:"/admin/management/timesheets",staff:"/admin/management/payroll",
+ logistics:"/admin/management/logistics","promotion-tasks":"/admin/management/promotion-tasks",
+ "promotion-discipline":"/admin/management/promotion-discipline",counterparties:"/admin/management/counterparties",
+ sponsors:"/admin/management/sponsors",marketing:"/admin/management/marketing",
+ finance:"/admin/management/finance",invoices:"/admin/management/invoices",
+ banking:"/admin/management/banking",ticketing:"/admin/management/ticketing",
+ reports:"/admin/management/reports",documents:"/admin/management/documents",
+ automations:"/admin/management/automations",
+} satisfies Record<(typeof adminAdministrationSubtabs)[number]["slug"],string>
+
 export function adminAdministrationHref(key:string):string|null{
  const entry=adminAdministrationSubtabs.find(item=>item.key===key)
- if(!entry)return null
- // These workflows have signed Admin views; the Office URLs would replace
- // Admin navigation even though the same functionality is available here.
- if(entry.slug==="promotion-tasks")return "/admin/management/promotion-tasks"
- if(entry.slug==="promotion-discipline")return "/admin/management/promotion-discipline"
- if(entry.slug==="staff")return "/admin/management/payroll"
- if(entry.slug==="reports")return "/admin/management/reports"
- if(entry.slug==="automations")return "/admin/management/automations"
- if(entry.slug==="marketing")return "/admin/management/marketing"
- if(entry.slug==="rosters")return "/admin/management/rosters"
- if(entry.slug==="timesheets")return "/admin/management/timesheets"
- if(entry.slug==="permits")return "/admin/management/permits"
- if(entry.slug==="logistics")return "/admin/management/logistics"
- if(entry.slug==="ticketing")return "/admin/management/ticketing"
- if(entry.slug==="documents")return "/admin/management/documents"
- if(entry.slug==="counterparties")return "/admin/management/counterparties"
- if(entry.slug==="sponsors")return "/admin/management/sponsors"
- if(entry.slug==="artists")return "/admin/management/artists"
- if(entry.slug==="contracts")return "/admin/management/contracts"
- return administrationRoute(entry.slug)
+ return entry?adminWorkspacePaths[entry.slug]:null
 }

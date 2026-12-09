@@ -1,3 +1,4 @@
+import {billingWorkspacePath,financeWorkspacePath,wantsAdminFinance} from "../../../lib/administration/finance-workspace.ts"
 import {counterpartyWorkspacePath,wantsAdminCounterparties} from "../../../lib/administration/counterparty-workspace.ts"
 import {adminArtistRegisterPath,eventArtistContactFormScope,eventArtistFormEvent,eventArtistId,eventArtistWorkspacePath,wantsAdminArtistRegister} from "../../../lib/events/event-artist-workspace.ts"
 // Final native administrative inline actions — customer/supplier directory,
@@ -59,8 +60,6 @@ function counterparty(fd:FormData){
   email:email||null,...billingAddress(fd)}
 }
 const artists="/portals/administration/modules/artists"
-const settings="/portals/administration/modules/settings"
-const finance="/portals/administration/finance"
 function counterpartyReturn(fd:FormData,scope:ReturnType<typeof eventArtistContactFormScope>){
  const q=str(fd,"return_q").slice(0,100),kind=str(fd,"return_kind")
  const raw=Number.parseInt(str(fd,"return_page"),10)
@@ -87,7 +86,10 @@ export async function finalAdminDetailsResponse(
  const {fd,actor,db:client}=parsed
  try{
   const id=selected.split("#")[1],path=selected.split("#")[0]
-  if(id==="receive"||id==="approve"&&path.includes("billing-profile"))await administrative(client,actor,true)
+  const scopedFinance=(path.includes("billing-profile")||path.includes("peppol-document-fields"))&&wantsAdminFinance(fd)
+  const settings=billingWorkspacePath(scopedFinance),finance=financeWorkspacePath(scopedFinance)
+  if(scopedFinance&&((actor.effective_role??actor.role)!=="admin"||actor.account_blocked))throw Error("Admin workspace required")
+  if(scopedFinance||id==="receive"||id==="approve"&&path.includes("billing-profile"))await administrative(client,actor,true)
   else await administrative(client,actor)
   switch(id){
    case "addCounterparty":

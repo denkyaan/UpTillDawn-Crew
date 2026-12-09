@@ -51,7 +51,7 @@ test('failed financial attachment metadata insert cleans up uploaded private sto
  // The new workflow distinguishes duplicate fingerprints from unrelated
  // metadata failures; every failure path must clean private storage first.
  const cleanup=action.indexOf(".remove([path])",action.indexOf("if(linkError){"))
- const result=action.indexOf("redirect('/portals/administration/finance?'",action.indexOf("if(linkError){"))
+ const result=action.indexOf("redirect(location+'?'",action.indexOf("if(linkError){"))
  assert.ok(cleanup>=0&&result>cleanup)
 })
 
