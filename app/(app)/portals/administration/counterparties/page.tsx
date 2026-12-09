@@ -1,3 +1,4 @@
+import {companionCounterpartyPath,counterpartyWorkspaceField,counterpartyWorkspacePath,wantsAdminCounterparties} from "@/lib/administration/counterparty-workspace"
 import {eventArtistContactFormScope,eventArtistId,eventArtistWorkspacePath,eventArtistContextField} from "@/lib/events/event-artist-workspace"
 import {administrationPageAccess} from "@/lib/administration/page-access"
 import {AdministrationUnavailable} from "@/components/administration/administration-unavailable"
@@ -35,12 +36,13 @@ function CounterpartyNumberFields({locale,mode,values}:{locale:keyof typeof tran
  })}</>
 }
 
-async function authorizedClient(scope:ReturnType<typeof eventArtistContactFormScope>){
+async function authorizedClient(scope:ReturnType<typeof eventArtistContactFormScope>,adminTool=false){
  const access=await administrationPageAccess()
  if(!access.ok){
   if(access.status===503)throw Error("Administration access temporarily unavailable")
-  redirect(access.status===401?"/login/administration":"/portals")
+  redirect(adminTool?(access.status===401?"/login":"/unauthorized"):(access.status===401?"/login/administration":"/portals"))
  }
+ if(adminTool&&(access.user.role!=="admin"||access.user.account_blocked||(!access.user.isOwner&&(!access.user.realIsAdmin||!access.user.approved))))redirect("/unauthorized")
  if(scope){
   if(!access.user.realIsAdmin&&!access.user.isOwner)throw new Error("Admin event workspace required")
   const {data,error}=await access.db.from('admin_artist_bookings').select('id,event_id').eq('id',scope.bookingId).eq('event_id',scope.eventId).maybeSingle()
@@ -60,8 +62,8 @@ function checkedBillingAddress(fd:FormData){
 async function addCounterparty(formData:FormData) {
  'use server'
  const scope=eventArtistContactFormScope(formData)
- const db = await authorizedClient(scope)
- const target=scope?eventArtistWorkspacePath(scope.eventId,{view:"contacts",bookingId:scope.bookingId}):"/portals/administration/counterparties"
+ const db = await authorizedClient(scope,wantsAdminCounterparties(formData))
+ const target=scope?eventArtistWorkspacePath(scope.eventId,{view:"contacts",bookingId:scope.bookingId}):counterpartyWorkspacePath(wantsAdminCounterparties(formData))
  const onError=target+(scope?"&":"?")+"error=1"
  const name = String(formData.get('name') ?? '').trim()
  const kind = String(formData.get('kind') ?? '')
@@ -74,6 +76,7 @@ async function addCounterparty(formData:FormData) {
  const {error} = await db.from('admin_counterparties').insert({name,kind,vat_number:vat_number||null,enterprise_number:enterprise_number||null,email:email||null,...billing})
  if (error) redirect(onError)
  revalidatePath('/portals/administration/counterparties')
+ revalidatePath(companionCounterpartyPath)
  redirect(target)
 }
 
@@ -84,14 +87,14 @@ function counterpartyReturnPath(formData:FormData,scope:ReturnType<typeof eventA
  const rawPage=String(formData.get('return_page')??'')
  const page=listPage(rawPage,100000)
  const params=new URLSearchParams({...(q?{q}:{}),...(['customer','supplier','both'].includes(kind)?{kind}:{}),...(page>1?{page:String(page)}:{})})
- const target=scope?eventArtistWorkspacePath(scope.eventId,{view:'contacts',bookingId:scope.bookingId}):'/portals/administration/counterparties'
+ const target=scope?eventArtistWorkspacePath(scope.eventId,{view:'contacts',bookingId:scope.bookingId}):counterpartyWorkspacePath(wantsAdminCounterparties(formData))
  return target+(params.size?(scope?'&':'?')+params.toString():'')
 }
 
 async function updateCounterparty(formData:FormData) {
  'use server'
  const scope=eventArtistContactFormScope(formData)
- const db = await authorizedClient(scope)
+ const db = await authorizedClient(scope,wantsAdminCounterparties(formData))
  const returnPath=counterpartyReturnPath(formData,scope)
  const id = String(formData.get('id') ?? '')
  const name = String(formData.get('name') ?? '').trim()
@@ -105,22 +108,24 @@ async function updateCounterparty(formData:FormData) {
  const {data,error} = await db.from('admin_counterparties').update({name,kind,vat_number:vat_number||null,enterprise_number:enterprise_number||null,email:email||null,...billing}).eq('id',id).select('id').maybeSingle()
  if (error || !data) redirect(returnPath+(returnPath.includes('?')?'&':'?')+'error=1')
  revalidatePath('/portals/administration/counterparties')
+ revalidatePath(companionCounterpartyPath)
  redirect(returnPath)
 }
 
 export const dynamic = 'force-dynamic'
-export default async function CounterpartiesPage({params:actorScope,searchParams}:{params?:Promise<{adminArtistEvent?:string;artistBooking?:string}>;searchParams:Promise<{error?:string;edit?:string;q?:string;kind?:string;page?:string}>}) {
+export default async function CounterpartiesPage({params:actorScope,searchParams,adminTool=false}:{params?:Promise<{adminArtistEvent?:string;artistBooking?:string}>;searchParams:Promise<{error?:string;edit?:string;q?:string;kind?:string;page?:string}>;adminTool?:boolean}) {
  const access=await administrationPageAccess()
  if(!access.ok){
   if(access.status===503)return <AdministrationUnavailable locale={await requestUiLocale()}/>
-  redirect(access.status===401?"/login/administration":"/portals")
+  redirect(adminTool?(access.status===401?"/login":"/unauthorized"):(access.status===401?"/login/administration":"/portals"))
  }
+ if(adminTool&&(access.user.role!=="admin"||access.user.account_blocked||(!access.user.isOwner&&(!access.user.realIsAdmin||!access.user.approved))))redirect("/unauthorized")
  const scoped=await actorScope
  const event=eventArtistId(scoped?.adminArtistEvent),booking=eventArtistId(scoped?.artistBooking)
  const scope=event&&booking?{event,booking}:null
  if(scope&&!access.user.realIsAdmin&&!access.user.isOwner)redirect('/events')
- const root=scope?eventArtistWorkspacePath(scope.event,{view:'contacts',bookingId:scope.booking}):'/portals/administration/counterparties'
- const context=scope?<><input type="hidden" name={eventArtistContextField} value={scope.event}/><input type="hidden" name="admin_artist_booking" value={scope.booking}/></>:null
+ const root=scope?eventArtistWorkspacePath(scope.event,{view:'contacts',bookingId:scope.booking}):counterpartyWorkspacePath(adminTool)
+ const context=scope?<><input type="hidden" name={eventArtistContextField} value={scope.event}/><input type="hidden" name="admin_artist_booking" value={scope.booking}/></>:adminTool?<input type="hidden" name={counterpartyWorkspaceField} value="admin"/>:null
  const {db}=access
  const locale = await requestUiLocale()
  const t = translations[locale]
@@ -144,7 +149,7 @@ export default async function CounterpartiesPage({params:actorScope,searchParams
  const selected=selectedId?await db.from('admin_counterparties').select('id,name,kind,vat_number,enterprise_number,email,street_address,postal_code,city,country_code').eq('id',selectedId).maybeSingle():null
  const selectedError=Boolean(selectedId&&selected?.error)
  return <main className="mx-auto max-w-5xl space-y-6 p-4 pb-28 md:p-8">
-  <Link href={scope?eventArtistWorkspacePath(scope.event,{view:"booking",bookingId:scope.booking}):"/portals/administration"} className="text-violet-400">← {scope?({nl:'Terug naar boeking',fr:'Retour à la réservation',en:'Back to booking',de:'Zurück zur Buchung'} as const)[locale]:t.back}</Link>
+  <Link href={scope?eventArtistWorkspacePath(scope.event,{view:"booking",bookingId:scope.booking}):adminTool?"/admin":"/portals/administration"} className="text-violet-400">← {scope?({nl:'Terug naar boeking',fr:'Retour à la réservation',en:'Back to booking',de:'Zurück zur Buchung'} as const)[locale]:adminTool?"Admin":t.back}</Link>
   <h1 className="text-3xl font-bold">{t.title}</h1>
   <form method="get" action={scope?`/events/${scope.event}/command`:root} role="search" className="flex flex-wrap items-end gap-3 rounded-2xl border bg-card p-4">
    {scope&&<><input type="hidden" name="artists" value="contacts"/><input type="hidden" name="booking" value={scope.booking}/></>}

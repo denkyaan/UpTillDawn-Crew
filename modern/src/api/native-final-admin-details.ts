@@ -1,3 +1,4 @@
+import {counterpartyWorkspacePath,wantsAdminCounterparties} from "../../../lib/administration/counterparty-workspace.ts"
 import {eventArtistContactFormScope,eventArtistFormEvent,eventArtistId,eventArtistWorkspacePath} from "../../../lib/events/event-artist-workspace.ts"
 // Final native administrative inline actions — customer/supplier directory,
 // artist bookings, Peppol identity, billing approval, inventory and work queue.
@@ -67,7 +68,7 @@ function counterpartyReturn(fd:FormData,scope:ReturnType<typeof eventArtistConta
  const params=new URLSearchParams({...(q?{q}:{}),
   ...(["customer","supplier","both"].includes(kind)?{kind}:{}),
   ...(page>1?{page:String(page)}:{})})
- const target=scope?eventArtistWorkspacePath(scope.eventId,{view:"contacts",bookingId:scope.bookingId}):"/portals/administration/counterparties"
+ const target=scope?eventArtistWorkspacePath(scope.eventId,{view:"contacts",bookingId:scope.bookingId}):counterpartyWorkspacePath(wantsAdminCounterparties(fd))
  return target+(params.size?(scope?"&":"?")+params:"")
 }
 const billingFields=["name","street_address","postal_code","city","country_code",
@@ -92,6 +93,10 @@ export async function finalAdminDetailsResponse(
    case "addCounterparty":
    case "updateCounterparty":{
     const scope=eventArtistContactFormScope(fd)
+    if(wantsAdminCounterparties(fd)){
+     if((actor.effective_role??actor.role)!=="admin"||actor.account_blocked)throw Error("Admin workspace required")
+     await administrative(client,actor,true)
+    }
     if(scope){
      await administrative(client,actor,true)
      const {data,error}=await client.from("admin_artist_bookings").select("id,event_id").eq("id",scope.bookingId).eq("event_id",scope.eventId).maybeSingle()
@@ -104,7 +109,7 @@ export async function finalAdminDetailsResponse(
       .select("id").maybeSingle()
      if(r.error||!r.data)throw Error("Counterparty update rejected")
     }
-    return redirect(id==="addCounterparty"?(scope?eventArtistWorkspacePath(scope.eventId,{view:"contacts",bookingId:scope.bookingId}):"/portals/administration/counterparties"):counterpartyReturn(fd,scope))
+    return redirect(id==="addCounterparty"?(scope?eventArtistWorkspacePath(scope.eventId,{view:"contacts",bookingId:scope.bookingId}):counterpartyWorkspacePath(wantsAdminCounterparties(fd))):counterpartyReturn(fd,scope))
    }
    case "recordCommunication":{
     const adminEvent=eventArtistFormEvent(fd)
