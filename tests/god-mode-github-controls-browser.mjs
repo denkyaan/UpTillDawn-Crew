@@ -21,6 +21,7 @@ const {outputFiles}=await build({
 })
 const bundle=outputFiles.find(file=>file.path.endsWith('.js')).contents
 let sqlDiagnosticAttempt=0; const sqlCalls=[]
+let sqlStatusMode='absent'; const sqlStatusCalls=[]
 let stored=false,managedMode="off",statusReads=0,sourceReads=0,disconnects=0
 const proposalCalls=[]
 let sourceRevision='a'.repeat(40)
@@ -71,7 +72,11 @@ const server=createServer(async(req,res)=>{
     changes:[{path:'app/layout.tsx',content:'export const title = "New"'}],selectedFiles:['app/layout.tsx']})
   }
   if(url.pathname==='/api/god/sql'){
-   if(!url.searchParams.has('diagnostic'))return json({connected:false,environment:'main'})
+   if(!url.searchParams.has('diagnostic')){
+    sqlStatusCalls.push([req.method,url.search])
+    if(sqlStatusMode==='outage')return json({},503)
+    return json({connected:sqlStatusMode!=='absent',environment:sqlStatusMode==='other'?'production':'main'})
+   }
    sqlCalls.push([req.method,url.search])
    sqlDiagnosticAttempt++
    if(sqlDiagnosticAttempt===1)return json({},503)
@@ -161,6 +166,29 @@ try{
   assert.deepEqual(sqlCalls,Array.from({length:3},()=>['GET','?diagnostic=connection&environment=main']))
   await tap(advancedSql)
   await sqlToken.waitFor()
+  await page.getByText(dbOK,{exact:true}).waitFor()
+  const [statusUnknown,statusAgain,statusLinked,statusAbsent]={
+   nl:['Status van beheersleutel niet bevestigd','SQL-sleutelstatus opnieuw controleren','Beheersleutel opgeslagen','Geen beheersleutel opgeslagen'],
+   en:['Management token status unverified','Check SQL token status again','Management token saved','No management token saved'],
+   fr:['Statut du jeton de gestion non confirmé','Revérifier le statut du jeton SQL','Jeton de gestion enregistré','Aucun jeton de gestion enregistré'],
+   de:['Status des Verwaltungstokens nicht bestätigt','SQL-Tokenstatus erneut prüfen','Verwaltungstoken gespeichert','Kein Verwaltungstoken gespeichert'],
+  }[locale]
+  const retrySql=page.getByRole('button',{name:statusAgain,exact:true})
+  const sqlStatus=page.locator('[data-god-sql-token-status]')
+  sqlStatusCalls.length=0;sqlStatusMode='outage'
+  async function checkSqlStatus(expected){
+   await tap(retrySql)
+   await retrySql.and(page.locator('button:not([disabled])')).waitFor()
+   assert.equal(await sqlStatus.textContent(),expected)
+  }
+  await checkSqlStatus(statusUnknown)
+  sqlStatusMode='other'
+  await checkSqlStatus(statusUnknown)
+  sqlStatusMode='saved'
+  await checkSqlStatus(statusLinked)
+  sqlStatusMode='absent'
+  await checkSqlStatus(statusAbsent)
+  assert.deepEqual(sqlStatusCalls,Array.from({length:4},()=>['GET','']))
   await page.getByText(dbOK,{exact:true}).waitFor()
   const [recovery,field,execute]={
    nl:['AI & herstel','AI tekstuitvoering opdracht','AI OPDRACHT UITVOEREN'],
