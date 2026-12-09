@@ -7,7 +7,7 @@ const read=path=>readFile(new URL('../'+path,import.meta.url),'utf8')
 test('admin primary navigation stays consolidated and professional',async()=>{
   const [rules,help,settings,approvals,crew]=await Promise.all([
     read('lib/role-ui.ts'),
-    read('lib/ui-field-help.ts'),
+    Promise.all([read('lib/ui-field-help.ts'),read('lib/ui-navigation-help.ts')]).then(parts=>parts.join('\n')),
     read('app/(app)/settings/page.tsx'),
     read('components/admin/personnel-approvals.tsx'),
     read('app/(app)/crew/page.tsx'),

@@ -117,10 +117,7 @@ test('async original pages read their initial request cookies after client works
  assert.match(second,/other:promotion/);assert.equal(current,'account:events')
  for(const file of ['app/(app)/page.tsx','app/(app)/portals/page.tsx','app/god-mode/page.tsx']){
   const code=clientSource(file)
-  if(file==='app/god-mode/page.tsx'){
-   assert.match(code,/GodModePageSource\(props, __sourceRequest\)/)
-   assert.match(code,/await props\.searchParams/)
-  }else assert.match(code,/Source\(__sourceProps, __sourceRequest\)/)
+  assert.match(code,/Source\(__sourceProps, __sourceRequest\)/)
   assert.match(code,/cookies\((?:true|false), __sourceRequest\?\.cookies\)/)
  }
 })

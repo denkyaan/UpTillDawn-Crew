@@ -8,7 +8,7 @@ import { NAV_ITEMS, type NavigationItem } from "@/components/layout/navigation-i
 import { useAuth } from "@/lib/providers"
 import { cn } from "@/lib/utils"
 import { getDefaultRoleUiLabel, type RoleRuleRole } from "@/lib/role-ui"
-import { featureHelp } from "@/lib/ui-field-help"
+import { featureHelp } from "@/lib/ui-navigation-help"
 import { useAdminSelection } from "@/lib/admin-selection-context"
 import {adminAdministrationGroupKeys,adminAdministrationLabel} from "@/lib/admin-administration-navigation"
 import { LANGUAGE_APPLIED_EVENT, activeUiLocale, type SupportedUiLocale } from "@/lib/locale-preferences"

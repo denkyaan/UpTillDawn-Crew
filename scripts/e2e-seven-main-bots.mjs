@@ -1,6 +1,6 @@
 // Explicit opt-in real-browser QA for seven operational roles on isolated Main.
 // No product data mutations. Does NOT impersonate Maker, touch production,
-// change passwords, or exercise payments and third-party providers.
+// change passwords, or exercise payments. Optionally checks one public place lookup.
 import assert from 'node:assert/strict'
 import {mkdir,writeFile} from 'node:fs/promises'
 import {chromium} from 'playwright'
@@ -9,6 +9,7 @@ import {administrationNavigationGroups,administrationRoute} from '../lib/adminis
 
 const BASE='https://uptilldawn-main.uptilldawn.workers.dev'
 const published=process.argv.includes('--standalone-readonly')
+const addressLookup=published&&process.env.E2E_MAIN_QA_ADDRESS_LOOKUP==='1'
 const configUrl=process.env.E2E_MAIN_QA_BASE_URL
 const password=process.env.E2E_MAIN_QA_PASSWORD
 if(configUrl!==BASE||!password||password.length<24)
@@ -416,6 +417,24 @@ try{
      throw Error('App language mismatch after hydration: '+htmlLocale+' !== '+locale)
     }
     auditStage='authenticated-routes'
+    if(addressLookup&&role.role==='staff'&&i===0){
+     const addressPath='/api/geocode/autocomplete?q=Grote+Markt+Leuven+Belgium&lang=nl'
+     try{
+      // One fixed public landmark: no contact details and no real user's input.
+      const lookup=await page.evaluate(async path=>{
+       const response=await fetch(path,{cache:'no-store',signal:AbortSignal.timeout(10_000)})
+       const payload=await response.json().catch(()=>null)
+       const found=response.ok&&Array.isArray(payload?.results)&&payload.results.some(row=>
+        row?.countryCode==='BE'&&typeof row?.formatted==='string'&&/leuven/i.test(row.formatted)&&
+        Number.isFinite(row.latitude)&&Number.isFinite(row.longitude))
+       return {status:response.status,unconfigured:payload?.code==='lookup_unconfigured',found}
+      },addressPath)
+      const result=lookup.found?'verified':lookup.unconfigured?'unconfigured':'not-verified'
+      console.log('MAIN_PUBLIC_ADDRESS_LOOKUP '+JSON.stringify({result,status:lookup.status}))
+      assert.equal(lookup.found,true,'Signed Main address lookup not verified')
+      mark(role.role,locale,viewport,'public-address-lookup','/api/geocode/autocomplete')
+     }catch(error){await recordFailure(page,role.role,locale,viewport,'public-address-lookup',error)}
+    }
     for(const path of role.allowed){
      try{
       // Without a live assignment, the Tasks route deliberately redirects
@@ -451,10 +470,10 @@ try{
  const report={
   run_type:published?'published-main-readonly':'explicit-main-only-browser-qa',
   target:BASE,
-  scope:published?'14 separate sessions: 7 operational roles × 2 responsive viewports; 4 locales rotated; signed login and protected navigation, no business writes or external integrations':'14 separate sessions: 7 operational roles × 2 responsive viewports; locales rotated NL/FR/EN/DE; login, route access/denial plus real Administration category, subtab, event-draft and contract-create navigation (read-only)',
+  scope:published?'14 separate sessions: 7 operational roles × 2 responsive viewports; 4 locales rotated; signed login and protected navigation; no business writes'+(addressLookup?'; one public landmark lookup':''):'14 separate sessions: 7 operational roles × 2 responsive viewports; locales rotated NL/FR/EN/DE; login, route access/denial plus real Administration category, subtab, event-draft and contract-create navigation (read-only)',
   roles:roles.map(r=>r.role),locales,viewports,
   passed:results.length,failed:errors.length,results,errors,
-  limitations:'Not Maker; not production; creation forms are inspected but never submitted; no actual event, contract, payment, notification, provider or destructive E2E. Login may write expected Supabase sessions and login audit.'
+  limitations:'Not Maker; not production; creation forms are inspected but never submitted; no actual event, contract, payment, notification or destructive E2E. Login may write expected Supabase sessions and login audit. No external feature validation apart from an explicitly enabled public landmark lookup.'
  }
  await writeFile(dir+'/report.json',JSON.stringify(report,null,2)+'\n')
  console.log('QA MAIN BROWSER RESULT: '+JSON.stringify({roles:roles.length,sessions:roles.length*viewports.length,passed:results.length,failed:errors.length}))

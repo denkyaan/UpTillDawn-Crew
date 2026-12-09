@@ -2,10 +2,10 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {readFileSync} from 'node:fs'
 import {administrationNavigationGroups,administrationRoute} from '../lib/administration/navigation.ts'
+import {adminAdministrationHref,adminAdministrationSubtabs} from '../lib/admin-administration-navigation.ts'
 
 const overview=readFileSync(new URL('../components/administration/administration-overview-dashboard.tsx',import.meta.url),'utf8')
 const workspace=readFileSync(new URL('../app/(app)/portals/administration/modules/[slug]/page.tsx',import.meta.url),'utf8')
-const shared=readFileSync(new URL('../lib/admin-administration-navigation.ts',import.meta.url),'utf8')
 
 const eventsPage=readFileSync(new URL('../app/(app)/portals/administration/modules/events/page.tsx',import.meta.url),'utf8')
 
@@ -39,10 +39,10 @@ test('Administration keeps one navigation entry per workflow, with full capabili
  assert.ok(!slugs.includes('contacts'),'legacy Contacts must remain an alias, not a second workflow')
 })
 
-test('Admin accesses canonical Administration routes, not an independently reimplemented financial or contract workflow',()=>{
- assert.match(shared,/import \{administrationRoute\}/)
- assert.match(shared,/return entry\?administrationRoute\(entry\.slug\):null/)
- for(const slug of ['artists','contracts','rosters','timesheets','counterparties','finance','invoices','banking','ticketing']){
-  assert.match(shared,new RegExp('slug:"'+slug+'"'))
- }
+test('Admin-local shared tools reuse signed workflows; unrelated financial and contract routes stay canonical',()=>{
+ const native={staff:'payroll',reports:'reports',automations:'automations',marketing:'marketing','promotion-tasks':'promotion-tasks','promotion-discipline':'promotion-discipline'}
+ for(const {key,slug} of adminAdministrationSubtabs)
+  assert.equal(adminAdministrationHref(key),Object.hasOwn(native,slug)?'/admin/management/'+native[slug]:administrationRoute(slug),slug)
+ assert.match(workspace,/adminTool&&\!\(\["staff","reports","automations","marketing"\]/)
+ assert.match(workspace,/if\(adminTool&&\(current\.role!=="admin"[\s\S]*?redirect\("\/unauthorized"\)[\s\S]*?const supabase=await createClient\(\)/)
 })

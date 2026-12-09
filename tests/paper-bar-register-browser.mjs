@@ -10,7 +10,7 @@ const output = await build({stdin:{sourcefile:'paper-bar-fixture.tsx',resolveDir
 import {createRoot} from 'react-dom/client'
 import {PaperBarRegister,MerchTileRegister} from './components/crew/paper-bar-register'
 import {RegisterCatalogEditor} from './components/administration/register-catalog-editor'
-import {RegisterPractice} from './components/god-mode/register-practice'
+import {RegisterPractice} from './tests/fixtures/register-practice'
 import {prepareRegisterCheckout} from './lib/venue/register-checkout-intent'
 import {useState} from 'react'
 const catalog=[

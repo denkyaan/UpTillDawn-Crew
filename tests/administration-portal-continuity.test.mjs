@@ -4,18 +4,24 @@ import {readFileSync as file} from 'node:fs'
 import ts from 'typescript'
 import {portalWorkspaceLinks} from '../lib/portal-workspace-links.ts'
 
-test('slow-load navigation and sync details keep the exact Administration portal',()=>{
+test('slow-load navigation and sync details keep the exact Administration and Promotion portals',()=>{
  for(const route of ['/portals/administration','/portals/administration/modules/inventory','/portals/administration/sales']){
   assert.deepEqual(portalWorkspaceLinks(route),{
    home:'/portals/administration',events:'/portals/administration/modules/events',chat:'/portals/administration/chat',sync:'/portals/administration/sync',
   })
  }
- for(const route of ['/events','/portals/promotion','/portals/administration-other']){
+ for(const route of ['/portals/promotion','/portals/promotion/tasks','/portals/promotion/profile']){
+  assert.deepEqual(portalWorkspaceLinks(route),{
+   home:'/portals/promotion',events:'/portals/promotion/tasks',chat:'/portals/promotion/chats',sync:'/portals/promotion/sync',
+  })
+ }
+ for(const route of ['/events','/portals/promotion-other','/portals/administration-other']){
   assert.deepEqual(portalWorkspaceLinks(route),{home:'/',events:'/events',chat:'/chat',sync:'/sync'})
  }
- assert.match(file('components/layout/lazy-app-layout.tsx','utf8'),/portalWorkspaceLinks\(usePathname\(\)\)/)
+ assert.match(file('components/layout/lazy-app-layout.tsx','utf8'),/portalWorkspaceLinks\(pathname\)/)
  assert.match(file('components/crew/queue-status.tsx','utf8'),/href=\{syncHref\}/)
  assert.match(file('app/(app)/portals/administration/sync/page.tsx','utf8'),/export default SyncPage/)
+ assert.match(file('app/(app)/portals/promotion/sync/page.tsx','utf8'),/export default SyncPage/)
 })
 test('promotion moderation returns to its source, and standalone templates do not require stock or leave Administration',()=>{
  const page=file('app/(app)/portals/administration/promotion-discipline/page.tsx','utf8')

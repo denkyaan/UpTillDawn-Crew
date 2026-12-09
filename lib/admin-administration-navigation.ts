@@ -1,6 +1,6 @@
 import type {SupportedUiLocale} from "@/lib/locale-preferences"
-import {administrationModules} from "@/lib/administration/modules"
-import {administrationRoute} from "@/lib/administration/navigation"
+import {administrationModules} from "./administration/modules.ts"
+import {administrationRoute} from "./administration/navigation.ts"
 
 /** The existing Admin categories expose distinct Administration workflows.
  * Shared workflows retain their sole existing shortcut (no duplicate entries).
@@ -50,5 +50,14 @@ export function adminAdministrationLabel(key:string,locale:SupportedUiLocale):st
 }
 export function adminAdministrationHref(key:string):string|null{
  const entry=adminAdministrationSubtabs.find(item=>item.key===key)
- return entry?administrationRoute(entry.slug):null
+ if(!entry)return null
+ // These workflows have signed Admin views; the Office URLs would replace
+ // Admin navigation even though the same functionality is available here.
+ if(entry.slug==="promotion-tasks")return "/admin/management/promotion-tasks"
+ if(entry.slug==="promotion-discipline")return "/admin/management/promotion-discipline"
+ if(entry.slug==="staff")return "/admin/management/payroll"
+ if(entry.slug==="reports")return "/admin/management/reports"
+ if(entry.slug==="automations")return "/admin/management/automations"
+ if(entry.slug==="marketing")return "/admin/management/marketing"
+ return administrationRoute(entry.slug)
 }

@@ -28,7 +28,7 @@ export function Topbar({notificationMissed=0,adminAiAction}:{notificationMissed?
     <span className="hidden sm:inline">Meldingen</span><span className="sm:hidden" aria-label="Meldingen">🔔</span>
     {notificationMissed>0&&<span className="inline-flex h-5 min-w-5 items-center justify-center rounded-full bg-red-600 px-1 text-[10px] font-black leading-none text-white">{notificationMissed>99?"99+":notificationMissed}</span>}
    </Link>
-   <Link prefetch={false} href={administration?"/portals/administration/profile":"/settings"} className="hidden sm:inline">Profiel</Link>
+   <Link prefetch={false} href={administration?"/portals/administration/profile":promotion?"/portals/promotion/profile":"/settings"} className="hidden sm:inline">Profiel</Link>
    <button
     type="button"
     disabled={loggingOut}

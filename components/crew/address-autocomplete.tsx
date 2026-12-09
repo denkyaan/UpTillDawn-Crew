@@ -28,6 +28,7 @@ export function AddressAutocomplete({
   const blurTimer=useRef<number|undefined>(undefined)
   const lookup=useRef<AbortController|null>(null)
   const resumeOnRefocus=useRef(false)
+  const typedDraft=useRef(false)
   useEffect(()=>()=>window.clearTimeout(blurTimer.current),[])
   const [value,setValue]=useState(defaultValue||"")
   const [focused,setFocused]=useState(false)
@@ -81,6 +82,7 @@ export function AddressAutocomplete({
   }
 
   function choose(item:AddressSuggestion){
+    typedDraft.current=false
     setValue((suggestionValue==="name"?(item.name||item.addressLine1||item.formatted):item.formatted).slice(0,maxLength))
     setEdited(false)
     setSuggestions([])
@@ -122,6 +124,7 @@ export function AddressAutocomplete({
       onBlur={endFocus}
       onChange={e=>{
         lookup.current?.abort()
+        typedDraft.current=true
         const next=e.target.value
         setValue(next);setEdited(true);setLookupDone(false);setActive(-1);setError(false);setSuggestions([]);setLoading(false)
       }}
@@ -129,6 +132,7 @@ export function AddressAutocomplete({
         if(e.key==="Escape"&&onlineLookup&&edited){
           e.preventDefault()
           lookup.current?.abort()
+          typedDraft.current=false
           setEdited(false);setSuggestions([]);setActive(-1);setLoading(false);setError(false);setLookupDone(false)
           return
         }
@@ -140,7 +144,14 @@ export function AddressAutocomplete({
       placeholder={suggestionValue==="name"?labels.venue:labels.placeholder}
       className="mt-1 block w-full rounded-xl border bg-background p-3"
     />
-    {!lookupUnavailable&&<label className="mt-1 flex flex-wrap items-center gap-2 text-xs text-muted-foreground"><input type="checkbox" checked={onlineLookup} onChange={event=>{lookup.current?.abort();setOnlineLookup(event.target.checked);setEdited(false);setSuggestions([]);setError(false);setLoading(false)}}/> {labels.opt}</label>}
+    {!lookupUnavailable&&<label className="mt-1 flex flex-wrap items-center gap-2 text-xs text-muted-foreground"><input type="checkbox" checked={onlineLookup} onChange={event=>{
+      lookup.current?.abort()
+      const enabled=event.target.checked
+      setOnlineLookup(enabled);setSuggestions([]);setActive(-1);setError(false);setLoading(false);setLookupDone(false)
+      const queryTyped=enabled&&typedDraft.current&&value.trim().length>=2&&value.trim().length<=200
+      setEdited(queryTyped)
+      if(queryTyped){document.getElementById(id)?.focus();setFocused(true)}
+    }}/> {labels.opt}</label>}
     {lookupUnavailable&&<p role="status" className="mt-1 text-xs text-muted-foreground">{labels.unavailable}</p>}
     {onlineLookup&&focused&&edited&&value.trim().length>=2&&value.trim().length<=200&&!error&&<div id={listId} role="listbox" className="absolute z-40 mt-1 max-h-72 w-full overflow-y-auto rounded-xl border bg-background shadow-xl">
       {loading&&<p className="p-3 text-sm text-muted-foreground">{labels.loading}</p>}

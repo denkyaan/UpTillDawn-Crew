@@ -13,7 +13,7 @@ function catalogKeys(source){
 
 test('all field-help labels and descriptions have NL/FR/EN/DE runtime coverage',async()=>{
   const [help,extension,complete,app,appExtra,crew,crewExtra,god]=await Promise.all([
-    readFile(new URL('../lib/ui-field-help.ts',import.meta.url),'utf8'),
+    Promise.all(['ui-field-help.ts','ui-navigation-help.ts'].map(file=>readFile(new URL('../lib/'+file,import.meta.url),'utf8'))).then(parts=>parts.join('\n')),
     readFile(new URL('../lib/ui-translation-extensions.ts',import.meta.url),'utf8'),
     readFile(new URL('../lib/ui-translation-complete.ts',import.meta.url),'utf8'),
     readFile(new URL('../lib/ui-translation-catalog-app.ts',import.meta.url),'utf8'),

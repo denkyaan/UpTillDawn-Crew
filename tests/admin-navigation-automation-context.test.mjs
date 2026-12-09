@@ -79,7 +79,7 @@ test('automation manager is persistent, configurable, audited and keeps destruct
     read('supabase/migrations/20260929084633_persistent_admin_automation_engine.sql'),
     read('supabase/migrations/20260929085323_automation_rule_audit_rpc.sql'),
     read('components/admin/platform-workspace.tsx'),
-    read('lib/ui-field-help.ts'),
+    Promise.all([read('lib/ui-field-help.ts'),read('lib/ui-navigation-help.ts')]).then(parts=>parts.join('\n')),
   ])
 
   assert.match(manager,/AUTOMATION ENGINE/)

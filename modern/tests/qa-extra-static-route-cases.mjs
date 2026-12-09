@@ -5,6 +5,7 @@ export const extraStaticByRole={
  head_admin:[
   '/', '/admin/management/event-tasks','/admin/management/leadership',
   '/admin/management/promotion-discipline','/admin/management/promotion-tasks',
+  '/admin/management/payroll','/admin/management/automations','/admin/management/marketing','/admin/management/reports',
   '/admin/release','/audit','/exports','/guestlist','/operations','/personnel',
   '/portals','/portals/roles','/sales','/portals/administration/promotion-discipline',
   '/portals/administration/modules/briefings','/portals/administration/modules/guestlist',
@@ -20,7 +21,7 @@ export const extraStaticByRole={
   '/portals/administration/promotion-tasks','/portals/administration/sales','/portals/administration/sync',
  ],
  staff:['/chat','/onboarding'],
- promotion:['/portals/promotion']
+ promotion:['/portals/promotion','/portals/promotion/help','/portals/promotion/profile','/portals/promotion/sync']
 }
 export const extraStaticAliases={
  '/admin/management/leadership':'/personnel',

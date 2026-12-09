@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import {readFileSync} from 'node:fs'
 import {administrationModules} from '../lib/administration/modules.ts'
 import {administrationNavigationGroups,administrationRoute} from '../lib/administration/navigation.ts'
+import {adminAdministrationHref} from '../lib/admin-administration-navigation.ts'
 const read=path=>readFileSync(new URL('../'+path,import.meta.url),'utf8')
 test('Administration, crew and promotion use the same mobile bottom-tab styling',()=>{
  const [administration,crew,promotion]=['components/administration/administration-navigation.tsx','components/layout/mobile-nav.tsx','components/promotion/promotion-bottom-nav.tsx'].map(read)
@@ -38,7 +39,7 @@ test('distinct Administration tools are assigned to existing Admin groups only o
  assert.match(navItems,/\.\.\.adminAdministrationSubtabs\.map/)
  assert.match(navItems,/roles:\["admin"\]/)
 })
-test('payroll and automations share existing localized Administration destinations',()=>{
+test('payroll and automations keep unique localized entries and payroll has an Admin view',()=>{
  const navigationConfig=read('lib/admin-administration-navigation.ts')
  const navItems=read('components/layout/navigation-items.ts')
  const entries=[...navigationConfig.matchAll(/\{key:"(admin-[^"]+)",slug:"([^"]+)",group:"([^"]+)"\}/g)]
@@ -52,7 +53,33 @@ test('payroll and automations share existing localized Administration destinatio
   assert.deepEqual(administrationNavigationGroups.filter(group=>group.slugs.includes(slug)).map(group=>group.key),[administrationGroup])
   assert.equal(administrationRoute(slug),'/portals/administration/modules/'+slug)
  }
+ assert.equal(adminAdministrationHref('admin-payroll'),'/admin/management/payroll')
+ assert.equal(adminAdministrationHref('admin-automations'),'/admin/management/automations')
  assert.match(navItems,/\{ key:"exports", href:"\/exports"/)
+})
+test('Admin promotion shortcuts open their existing Admin pages and preserve in-portal actions',()=>{
+ const prefix='app/(app)/admin/management/'
+ const tasks=read('app/(app)/portals/administration/promotion-tasks/page.tsx')
+ const discipline=read('app/(app)/portals/administration/promotion-discipline/page.tsx')
+ for(const slug of ['promotion-tasks','promotion-discipline']){
+  assert.equal(adminAdministrationHref('admin-'+slug),'/admin/management/'+slug)
+  assert.equal(administrationRoute(slug),'/portals/administration/'+slug)
+ }
+ assert.match(read(prefix+'promotion-tasks/page.tsx'),/<AdministrationPromotionTasks[^>]+ adminView\/>/)
+ assert.match(read(prefix+'promotion-discipline/page.tsx'),/<PromotionDisciplinePage entry="admin"\/>/)
+ assert.match(read(prefix+'payroll/page.tsx'),/return AdministrationModulePage\(\{params:Promise\.resolve\(\{slug:"staff"\}\),adminTool:true\}\)/)
+ for(const slug of ['reports','automations','marketing']){
+  assert.equal(adminAdministrationHref('admin-'+slug),'/admin/management/'+slug)
+  assert.equal(administrationRoute(slug),'/portals/administration/modules/'+slug)
+  assert.ok(read(prefix+slug+'/page.tsx').includes('return AdministrationModulePage({params:Promise.resolve({slug:"'+slug+'"}),adminTool:true})'))
+ }
+ assert.match(tasks,/const basePath=adminView\?"\/admin\/management\/promotion-tasks":/)
+ assert.match(tasks,/method="get" action=\{basePath\}/)
+ assert.match(tasks,/adminView\?"\/admin\/management\/promotion-discipline":/)
+ assert.match(tasks,/Link href=\{adminView\?"\/tasks":/)
+ assert.match(discipline,/redirect\(entry==="admin"\?"\/unauthorized":"\/portals\/administration"\)/)
+ assert.match(discipline,/entry==="admin"\?"\/admin\/management":"\/portals\/administration\/modules\/marketing"/)
+ for(const action of ['unblock','reviewEvidence','registerReference'])assert.ok(discipline.includes('action={'+action+'}'))
 })
 test('chat is lower and respects iOS safe area above bottom navigation',()=>{
  const chat=read('components/layout/floating-chat-button.tsx')

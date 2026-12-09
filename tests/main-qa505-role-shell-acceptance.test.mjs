@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {readFileSync} from 'node:fs'
+import {portalWorkspaceLinks} from '../lib/portal-workspace-links.ts'
 
 const read=path=>readFileSync(path,'utf8')
 const shell=read('components/layout/app-layout.tsx')
@@ -30,9 +31,12 @@ test('unassigned Staff can view Tasks landing without bypassing configured role 
 test('full shell must hydrate and loading fallback provides safe authenticated links',()=>{
  assert.match(shell,/data-app-shell-ready="true"/)
  assert.match(fallback,/data-shell-fallback-navigation="true"/)
- assert.match(fallback,/portalWorkspaceLinks\(usePathname\(\)\)/)
+ assert.match(fallback,/const pathname=usePathname\(\)[\s\S]*portalWorkspaceLinks\(pathname\)/)
  assert.match(fallback,/href=\{workspace.events\}/)
  assert.match(fallback,/href=\{workspace.chat\}/)
+ for(const [path,prefix] of [['/portals/promotion/tasks','/portals/promotion'],['/portals/administration/sales','/portals/administration']]){
+  assert.ok(Object.values(portalWorkspaceLinks(path)).every(href=>href===prefix||href.startsWith(prefix+'/')))
+ }
  assert.match(browser,/data-app-shell-ready="true"/)
  assert.match(browser,/Worker exceeded resource limits/)
 })

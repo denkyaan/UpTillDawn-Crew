@@ -10,7 +10,7 @@ import {
   type RoleRuleRole,
   type RoleUiRule,
 } from "@/lib/role-ui"
-import { featureHelp } from "@/lib/ui-field-help"
+import { featureHelp } from "@/lib/ui-navigation-help"
 import { humanizeAppError } from "@/lib/client-error-message"
 
 const roles:Array<{value:RoleRuleRole;label:string}>=[
