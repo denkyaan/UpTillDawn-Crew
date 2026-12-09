@@ -146,9 +146,9 @@ export default async function InventoryPage({searchParams}:{searchParams?:Promis
           ? 'Beheer standaardwerkplekken vooraf en eventinventaris per werkplek.'
           : 'Bekijk de inventaris en informatie van je toegewezen werkplek.'}
       </p>
-      {receiptLocale&&<Link prefetch={false} href="/portals/administration/modules/inventory#inventory-receipts"
+      {receiptLocale&&<Link prefetch={false} href="/admin/management/inventory#inventory-receipts"
         className="mt-3 inline-flex rounded-xl border px-3 py-2 text-sm font-semibold text-violet-400 focus-visible:outline focus-visible:outline-2">
-        {({nl:'Aankopen ontvangen in Administratie',fr:'Réceptionner les achats dans Administration',en:'Receive purchases in Administration',de:'Einkäufe in der Verwaltung übernehmen'} as const)[receiptLocale]}
+        {({nl:'Aankopen ontvangen',fr:'Réceptionner les achats',en:'Receive purchases',de:'Einkäufe übernehmen'} as const)[receiptLocale]}
       </Link>}
     </div>
 

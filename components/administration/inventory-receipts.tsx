@@ -22,6 +22,7 @@ async function receive(form:FormData){
  const {error}=await (access.db as unknown as SupabaseClient).rpc('upt_receive_invoice_inventory',{p_request:request,p_line:line,p_item:item,p_quantity:quantity})
  if(error)throw Error('Receipt rejected: verify invoice approval, event and purchased quantity')
  revalidatePath('/portals/administration/modules/inventory')
+ revalidatePath('/admin/management/inventory')
 }
 export default async function InventoryReceipts({locale}:{locale:SupportedUiLocale}){
  const access=await administrationAccess()

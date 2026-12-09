@@ -143,7 +143,7 @@ function payrollSection(locale:keyof typeof ui,events:readonly {id:string;name:s
 
 export default async function AdministrationModulePage({params,searchParams,adminTool=false}:{params:Promise<{slug:string}>;searchParams?:Promise<{event?:string;page?:string;status?:string;case?:string;invoiceKind?:string;invoiceStatus?:string;invoicePage?:string;invoiceNumber?:string;invoiceFrom?:string;invoiceTo?:string;invoiceOverdue?:string;invoiceSort?:string;notificationPage?:string;create?:string;draft?:string}>;adminTool?:boolean}){
  const {slug}=await params
- if(adminTool&&!(["staff","reports","automations","marketing"] as readonly string[]).includes(slug))notFound()
+ if(adminTool&&!(["staff","reports","automations","marketing","logistics","permits","inventory"] as readonly string[]).includes(slug))notFound()
  const {event:requestedEvent,page:requestedPage,status:requestedCaseStatus,case:requestedCase,invoiceKind,invoiceStatus,invoicePage,invoiceNumber,invoiceFrom,invoiceTo,invoiceOverdue,invoiceSort,notificationPage,create:requestedCreate,draft:requestedDraft}=await (searchParams??Promise.resolve({event:undefined,page:undefined,status:undefined,case:undefined,invoiceKind:undefined,invoiceStatus:undefined,invoicePage:undefined,invoiceNumber:undefined,invoiceFrom:undefined,invoiceTo:undefined,invoiceOverdue:undefined,invoiceSort:undefined,notificationPage:undefined,create:undefined,draft:undefined}))
  const adminModule=administrationModules.find(item=>item.slug===slug&&slug!=="dashboard"&&slug!=="finance")
  if(!adminModule)notFound()
@@ -357,7 +357,7 @@ export default async function AdministrationModulePage({params,searchParams,admi
    clearHref="/portals/administration/modules/contracts"
    createHref={eventId=>"/portals/administration/modules/artists/new?contract=1"+(eventId?"&event="+encodeURIComponent(eventId):"")}
    agreementHref={bookingId=>`/portals/administration/modules/artists/${bookingId}/agreement`}/>}
-  {["logistics","permits","tasks"].includes(slug)&&<OperationalWorkQueue kind={slug as "logistics"|"permits"|"tasks"} locale={locale} events={workQueueEvents?.data??[]} page={listPage(requestedPage,10000)} statusFilter={requestedCaseStatus} caseId={requestedCase}/>}
+  {["logistics","permits","tasks"].includes(slug)&&<OperationalWorkQueue kind={slug as "logistics"|"permits"|"tasks"} locale={locale} events={workQueueEvents?.data??[]} page={listPage(requestedPage,10000)} statusFilter={requestedCaseStatus} caseId={requestedCase} adminTool={adminTool}/>}
   {slug==="inventory"&&<InventoryBulkReceipts locale={locale}/>}
   {slug==="inventory"&&<InventoryReceipts locale={locale}/>}
 
@@ -377,11 +377,11 @@ export default async function AdministrationModulePage({params,searchParams,admi
       ['briefings',{nl:'Briefings',fr:'Briefings',en:'Briefings',de:'Briefings'}],
       ['guestlist',{nl:'Inkom en gastenlijst',fr:'Entrée et liste d’invités',en:'Entrance and guest list',de:'Einlass und Gästeliste'}],
       ['incidents',{nl:'Incidenten',fr:'Incidents',en:'Incidents',de:'Vorfälle'}],
-    ] as const).map(([key,title])=><Link prefetch={false} key={key} data-qa-control="office-logistics-workspace" href={'/portals/administration/modules/'+key} className="rounded-lg border px-3 py-2 text-sm font-semibold">{title[locale]}</Link>)}
+    ] as const).map(([key,title])=><Link prefetch={false} key={key} data-qa-control="office-logistics-workspace" href={adminTool?'/'+key:'/portals/administration/modules/'+key} className="rounded-lg border px-3 py-2 text-sm font-semibold">{title[locale]}</Link>)}
    </nav>}
    <h2 className="text-lg font-semibold">{({nl:"Inventarisbewegingen",fr:"Mouvements de stock",en:"Inventory movements",de:"Lagerbewegungen"} as const)[locale]}</h2>
    {movementRows?.error?<p role="alert" className="mt-3 text-sm text-muted-foreground">{({nl:"Bewegingen konden niet worden geladen.",fr:"Impossible de charger les mouvements.",en:"Unable to load movements.",de:"Bewegungen konnten nicht geladen werden."} as const)[locale]}</p>:movementRows?.data?.length?<p className="mt-3 text-sm">{movementRows.data.length} {({nl:"recente bewegingen beschikbaar",fr:"mouvements récents disponibles",en:"recent movements available",de:"aktuelle Bewegungen verfügbar"} as const)[locale]}</p>:<p className="mt-3 text-sm text-muted-foreground">{({nl:"Geen inventarisbewegingen gevonden.",fr:"Aucun mouvement de stock.",en:"No inventory movements found.",de:"Keine Lagerbewegungen gefunden."} as const)[locale]}</p>}
-   <Link prefetch={false} href="/portals/administration/modules/inventory" className="mt-4 inline-flex rounded-lg border px-4 py-2 text-sm font-semibold">{({nl:"Inventaris openen",fr:"Ouvrir le stock",en:"Open inventory",de:"Inventar öffnen"} as const)[locale]}</Link>
+   <Link prefetch={false} href={adminTool?"/admin/management/inventory":"/portals/administration/modules/inventory"} className="mt-4 inline-flex rounded-lg border px-4 py-2 text-sm font-semibold">{({nl:"Inventaris openen",fr:"Ouvrir le stock",en:"Open inventory",de:"Inventar öffnen"} as const)[locale]}</Link>
   </section>}
   {(slug==="contacts"||slug==="sponsors")&&<section className="rounded-2xl border bg-card p-5">
    <h2 className="text-lg font-semibold">{({nl:"Relatieregister",fr:"Registre des relations",en:"Relationship register",de:"Kontaktregister"} as const)[locale]}</h2>

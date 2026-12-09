@@ -18,4 +18,5 @@ export async function receive(form: FormData) {
     if (error)
         throw Error('Receipt rejected: verify invoice approval, event and purchased quantity');
     revalidatePath('/portals/administration/modules/inventory');
+    revalidatePath('/admin/management/inventory');
 }

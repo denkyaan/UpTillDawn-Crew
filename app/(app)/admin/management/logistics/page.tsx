@@ -1,0 +1,7 @@
+import AdministrationModulePage from "@/app/(app)/portals/administration/modules/[slug]/page"
+
+export const dynamic = "force-dynamic"
+
+export default function Page({searchParams}:{searchParams?:Promise<{page?:string;status?:string;case?:string}>}){
+ return AdministrationModulePage({params:Promise.resolve({slug:"logistics"}),searchParams,adminTool:true})
+}

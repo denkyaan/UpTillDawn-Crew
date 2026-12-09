@@ -55,4 +55,6 @@ export async function saveCase(form: FormData) {
             throw Error('Case changed; reload before retrying');
     }
     revalidatePath('/portals/administration/modules/' + kind);
+    if (kind !== 'tasks')
+        revalidatePath('/admin/management/' + kind);
 }

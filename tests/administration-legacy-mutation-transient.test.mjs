@@ -71,7 +71,7 @@ test('inventory receipt still requires a real Admin and keeps the original bound
  await assert.rejects(allowed.run(form({...cases[3][2],quantity:'100001'})),{message:'Invalid receipt'})
  assert.deepEqual(allowed.effects,[])
  await allowed.run(form(cases[3][2]))
- assert.deepEqual(allowed.effects,[['rpc','upt_receive_invoice_inventory',{p_request:uuid,p_line:uuid,p_item:uuid,p_quantity:2}],['revalidate','/portals/administration/modules/inventory']])
+ assert.deepEqual(allowed.effects,[['rpc','upt_receive_invoice_inventory',{p_request:uuid,p_line:uuid,p_item:uuid,p_quantity:2}],['revalidate','/portals/administration/modules/inventory'],['revalidate','/admin/management/inventory']])
 })
 test('authorized event draft and operations case still write only via existing scoped paths',async()=>{
  const draft=extract(modulePath,'saveAdministrationEventDraft',{status:200})
@@ -82,7 +82,7 @@ test('authorized event draft and operations case still write only via existing s
  await assert.rejects(queue.run(form({kind:'logistics',id:uuid,action:'approved'})),{message:'Admin required'})
  assert.deepEqual(queue.effects,[])
  await queue.run(form(cases[4][2]))
- assert.deepEqual(queue.effects,[['insert','admin_operational_obligations','logistics'],['revalidate','/portals/administration/modules/logistics']])
+ assert.deepEqual(queue.effects,[['insert','admin_operational_obligations','logistics'],['revalidate','/portals/administration/modules/logistics'],['revalidate','/admin/management/logistics']])
 })
 test('authorized Office notification buttons keep single-record and bulk effects distinct',async()=>{
  const one=extract(modulePath,'markAdministrationNotificationRead',{status:200})
