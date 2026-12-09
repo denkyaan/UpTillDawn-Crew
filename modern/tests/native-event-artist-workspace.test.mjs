@@ -133,3 +133,35 @@ for(const [action,formValues,fromExpected,success] of [
    (action==='updateCounterparty'?'&q=QA+contact&kind=supplier&page=2':'')})
  })
 }
+
+for(const action of ['addCounterparty','updateCounterparty'])for(const variant of ['admin','office','office-claims-admin','admin-in-staff-mode']){
+ test('Counterparty '+action+' keeps the authenticated workspace: '+variant,async()=>{
+  const isAdmin=variant==='admin'||variant==='admin-in-staff-mode'
+  const role=isAdmin?'admin':'staff'
+  const user={id:actor,approved:true,account_blocked:false,is_owner:false,role,effective_role:variant==='admin'?'admin':'staff'}
+  const tables=[]
+  const db={
+   auth:{getUser:async()=>({data:{user:{id:actor}},error:null})},
+   rpc:async name=>({data:name==='upt_current_session_context'?[user]:name==='upt_is_admin'?isAdmin:
+    [{portal:'administration',role:'administrative_staff',approved:true,revoked_at:null}],error:null}),
+   from(table){
+    tables.push(table)
+    const q={update:()=>q,select:()=>q,eq:(key,id)=>{assert.equal(key,'id');assert.equal(id,other);return q},
+     maybeSingle:async()=>({data:{id:other},error:null}),insert:async()=>({error:null})}
+    return q
+   }
+  }
+  const endpoint='app/(app)/portals/administration/counterparties/page.tsx#'+action
+  const fd=new FormData()
+  for(const [k,v] of Object.entries({id:other,name:'QA contact',kind:'supplier',return_kind:'supplier',return_q:'QA contact',return_page:'2'}))fd.set(k,v)
+  if(variant!=='office')fd.set('admin_counterparty_workspace','admin')
+  const body=new FormData();body.set('_id',endpoint);body.set('_args',JSON.stringify(encode([fd],body)))
+  const result=await finalAdminDetailsResponse(new Request(MAIN_ORIGIN+'/api/migration/actions',{method:'POST',
+   headers:{Origin:MAIN_ORIGIN,'Sec-Fetch-Site':'same-origin'},body}),db,endpoint)
+  const allowed=variant==='admin'||variant==='office'
+  assert.equal(result.status,allowed?200:422)
+  assert.deepEqual(tables,allowed?['admin_counterparties']:[])
+  if(allowed)assert.deepEqual(await result.json(),{redirect:(variant==='admin'?'/admin/management/counterparties':'/portals/administration/counterparties')+
+   (action==='updateCounterparty'?'?q=QA+contact&kind=supplier&page=2':'')})
+ })
+}

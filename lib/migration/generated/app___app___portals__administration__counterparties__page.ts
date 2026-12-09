@@ -1,17 +1,20 @@
 // Generated from app/(app)/portals/administration/counterparties/page.tsx by modern/scripts/generate-original-actions.mjs. Do not edit.
 import "server-only"
+import { companionCounterpartyPath, counterpartyWorkspacePath, wantsAdminCounterparties } from "@/lib/administration/counterparty-workspace";
 import { eventArtistContactFormScope, eventArtistWorkspacePath } from "@/lib/events/event-artist-workspace";
 import { administrationPageAccess } from "@/lib/administration/page-access";
 import { listPage } from "@/lib/list-query";
 import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
-async function authorizedClient(scope: ReturnType<typeof eventArtistContactFormScope>) {
+async function authorizedClient(scope: ReturnType<typeof eventArtistContactFormScope>, adminTool = false) {
     const access = await administrationPageAccess();
     if (!access.ok) {
         if (access.status === 503)
             throw Error("Administration access temporarily unavailable");
-        redirect(access.status === 401 ? "/login/administration" : "/portals");
+        redirect(adminTool ? (access.status === 401 ? "/login" : "/unauthorized") : (access.status === 401 ? "/login/administration" : "/portals"));
     }
+    if (adminTool && (access.user.role !== "admin" || access.user.account_blocked || (!access.user.isOwner && (!access.user.realIsAdmin || !access.user.approved))))
+        redirect("/unauthorized");
     if (scope) {
         if (!access.user.realIsAdmin && !access.user.isOwner)
             throw new Error("Admin event workspace required");
@@ -33,8 +36,8 @@ function checkedBillingAddress(fd: FormData) {
 export async function addCounterparty(formData: FormData) {
     'use server';
     const scope = eventArtistContactFormScope(formData);
-    const db = await authorizedClient(scope);
-    const target = scope ? eventArtistWorkspacePath(scope.eventId, { view: "contacts", bookingId: scope.bookingId }) : "/portals/administration/counterparties";
+    const db = await authorizedClient(scope, wantsAdminCounterparties(formData));
+    const target = scope ? eventArtistWorkspacePath(scope.eventId, { view: "contacts", bookingId: scope.bookingId }) : counterpartyWorkspacePath(wantsAdminCounterparties(formData));
     const onError = target + (scope ? "&" : "?") + "error=1";
     const name = String(formData.get('name') ?? '').trim();
     const kind = String(formData.get('kind') ?? '');
@@ -50,6 +53,7 @@ export async function addCounterparty(formData: FormData) {
     if (error)
         redirect(onError);
     revalidatePath('/portals/administration/counterparties');
+    revalidatePath(companionCounterpartyPath);
     redirect(target);
 }
 function counterpartyReturnPath(formData: FormData, scope: ReturnType<typeof eventArtistContactFormScope>) {
@@ -58,13 +62,13 @@ function counterpartyReturnPath(formData: FormData, scope: ReturnType<typeof eve
     const rawPage = String(formData.get('return_page') ?? '');
     const page = listPage(rawPage, 100000);
     const params = new URLSearchParams({ ...(q ? { q } : {}), ...(['customer', 'supplier', 'both'].includes(kind) ? { kind } : {}), ...(page > 1 ? { page: String(page) } : {}) });
-    const target = scope ? eventArtistWorkspacePath(scope.eventId, { view: 'contacts', bookingId: scope.bookingId }) : '/portals/administration/counterparties';
+    const target = scope ? eventArtistWorkspacePath(scope.eventId, { view: 'contacts', bookingId: scope.bookingId }) : counterpartyWorkspacePath(wantsAdminCounterparties(formData));
     return target + (params.size ? (scope ? '&' : '?') + params.toString() : '');
 }
 export async function updateCounterparty(formData: FormData) {
     'use server';
     const scope = eventArtistContactFormScope(formData);
-    const db = await authorizedClient(scope);
+    const db = await authorizedClient(scope, wantsAdminCounterparties(formData));
     const returnPath = counterpartyReturnPath(formData, scope);
     const id = String(formData.get('id') ?? '');
     const name = String(formData.get('name') ?? '').trim();
@@ -81,5 +85,6 @@ export async function updateCounterparty(formData: FormData) {
     if (error || !data)
         redirect(returnPath + (returnPath.includes('?') ? '&' : '?') + 'error=1');
     revalidatePath('/portals/administration/counterparties');
+    revalidatePath(companionCounterpartyPath);
     redirect(returnPath);
 }

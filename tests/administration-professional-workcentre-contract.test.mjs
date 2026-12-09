@@ -40,9 +40,9 @@ test('Administration keeps one navigation entry per workflow, with full capabili
 })
 
 test('Admin-local shared tools reuse signed workflows; unrelated financial and contract routes stay canonical',()=>{
- const native={staff:'payroll',reports:'reports',automations:'automations',marketing:'marketing','promotion-tasks':'promotion-tasks','promotion-discipline':'promotion-discipline',rosters:'rosters',timesheets:'timesheets',logistics:'logistics',permits:'permits',ticketing:'ticketing',documents:'documents'}
+ const native={staff:'payroll',reports:'reports',automations:'automations',marketing:'marketing','promotion-tasks':'promotion-tasks','promotion-discipline':'promotion-discipline',rosters:'rosters',timesheets:'timesheets',logistics:'logistics',permits:'permits',ticketing:'ticketing',documents:'documents',counterparties:'counterparties',sponsors:'sponsors'}
  for(const {key,slug} of adminAdministrationSubtabs)
   assert.equal(adminAdministrationHref(key),Object.hasOwn(native,slug)?'/admin/management/'+native[slug]:administrationRoute(slug),slug)
- assert.match(workspace,/adminTool&&\!\(\["staff","reports","automations","marketing","logistics","permits","inventory","ticketing","documents"\]/)
+ assert.match(workspace,/adminTool&&\!\(\["staff","reports","automations","marketing","logistics","permits","inventory","ticketing","documents","sponsors"\]/)
  assert.match(workspace,/if\(adminTool&&\(current\.role!=="admin"[\s\S]*?redirect\("\/unauthorized"\)[\s\S]*?const supabase=await createClient\(\)/)
 })
