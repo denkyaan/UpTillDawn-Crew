@@ -53,7 +53,7 @@ export async function requestWeeztixOAuthTokens(body:Record<string,string>):Prom
   response=await fetch(WEEZTIX_TOKEN_ENDPOINT,{
    method:"POST",headers:{"Content-Type":"application/json","Accept":"application/json"},
    body:JSON.stringify(body),
-   redirect:"error",cache:"no-store",signal:AbortSignal.timeout(7000)
+   redirect:"manual",cache:"no-store",signal:AbortSignal.timeout(7000)
   })
  }catch{return null}
  if(!response.ok)return null

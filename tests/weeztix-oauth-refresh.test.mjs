@@ -61,7 +61,7 @@ test("OAuth uses a fixed main callback address and disallows arbitrary origins",
  assert.match(callback,/maxAge:0/)
  assert.match(callback,/grant_type:"authorization_code"/)
  assert.match(callback,/saveIntegrationCredentials\(/)
- assert.match(callback,/outcome\(request,"connected"\)/)
+ assert.match(callback,/outcome\(request,"connected",adminTool\)/)
  assert.doesNotMatch(callback,/console\.log\(|JSON\.stringify\(\{.*access_token/)
 })
 

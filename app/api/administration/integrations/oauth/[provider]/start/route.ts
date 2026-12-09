@@ -1,3 +1,5 @@
+import {providerWorkspacePayload,wantsAdminProviderWorkspace} from "@/lib/administration/provider-return-workspace"
+import {canUseAdminFinance} from "@/lib/administration/finance-workspace"
 import {NextRequest,NextResponse} from "next/server"
 import {integrationManagementAccess} from "@/lib/administration/integration-management-access"
 import {userOAuthCallbackUrl,userOAuthConsentUrl,userOAuthCookie,userOAuthReady,oauthRandomState} from "@/lib/administration/provider-user-oauth"
@@ -21,7 +23,7 @@ export async function GET(request:NextRequest,{params}:{params:Promise<{provider
   target=userOAuthConsentUrl(provider,callback,state)
  }catch{return fail("provider_callback_not_configured",503)}
  const response=NextResponse.redirect(target,{status:303,headers})
- response.cookies.set(userOAuthCookie(provider),state+":"+access.user.id,{
+ response.cookies.set(userOAuthCookie(provider),providerWorkspacePayload([state,access.user.id],wantsAdminProviderWorkspace(new URL(request.url).searchParams)&&canUseAdminFinance(access.user)),{
   path:"/api/administration/integrations/oauth/"+provider,
   httpOnly:true,secure:callback.startsWith("https:"),sameSite:"lax",maxAge:600
  })
