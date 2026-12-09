@@ -34,9 +34,16 @@ export async function checkMixedRegisterXlsx({db,event,manager,ownMerch,legacyIt
    seller_id uuid,product_name text,transaction_type text,sale_category text,quantity int,unit_price_cents int,
    total_cents bigint generated always as (quantity::bigint*unit_price_cents) stored,
    payment_method text,notes text,created_at timestamptz default now());`)
+  // Even an identical transaction ID in the old ledger must not reduce
+  // the original own-register receipt or clear its pending review.
+  const [matchingReceipt]=(await q(`select r.id,r.cash_cents from upt_private.own_register_receipts r
+   join upt_private.own_register_correction_evidence c on c.receipt_id=r.id
+   where r.event_id=$1 and r.workplace_id=$2`,[event,ownMerch])).rows
+  assert.ok(matchingReceipt?.id)
+  assert.equal(Number(matchingReceipt.cash_cents),1240)
   await q(`insert into fixture_legacy_sales (id,event_id,workplace_id,inventory_item_id,seller_id,product_name,transaction_type,sale_category,quantity,unit_price_cents,payment_method)
    values ($1,$3,$4,$5,$6,'Oude verkoop','sale','merch',1,1800,'cash'),($2,$3,$4,$5,$6,'Oude terugbetaling','refund','merch',1,400,'cash')`,
-  [uuid(120),uuid(121),event,ownMerch,legacyItem,manager])
+  [uuid(120),matchingReceipt.id,event,ownMerch,legacyItem,manager])
   // Simulate an actual close after the stored sale and correction request.
   await q('update upt_private.own_register_token_desks set enabled=false where event_id=$1',[event])
   await q('update upt_private.paper_register_bars set enabled=false where event_id=$1',[event])
@@ -157,6 +164,12 @@ export async function checkMixedRegisterXlsx({db,event,manager,ownMerch,legacyIt
   assert.equal(paper.getCell('A12').value,'Open kassacorrecties')
   assert.equal(paper.getCell('B12').value,1)
   const [detail]=(await q(signature,[event])).rows[0].value.recentCorrections
+  assert.equal(detail.receiptId,matchingReceipt.id)
+  const exact=(await q('select public.upt_own_register_admin_receipt($1,$2,$3) value',
+   [event,ownMerch,matchingReceipt.id])).rows[0].value
+  assert.equal(exact.cashCents,1240)
+  assert.equal(exact.reviewClosedAt,null)
+  assert.equal(exact.correctionReason,'wrong_items')
   const corrections=workbook.getWorksheet('Kassacorrecties')
   assert.equal(corrections.getCell('B2').value,1)
   assert.equal(corrections.getCell('D2').value,1)

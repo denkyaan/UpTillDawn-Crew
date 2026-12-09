@@ -59,6 +59,8 @@ const reviewPaging={
  de:['Ältere Kassenmeldungen','Vorherige Seite'],
 }
 const closureButton={nl:'Afsluiten zonder correctie',en:'Close without adjustment',fr:'Clôturer sans correction',de:'Ohne Korrektur abschließen'}
+const reviewOpen={nl:'Deze melding staat open voor handmatige controle.',en:'This case is open for manual review.',
+ fr:'Ce signalement reste ouvert pour vérification manuelle.',de:'Diese Meldung ist zur manuellen Prüfung offen.'}
 const closedTime='2034-01-04T01:03:04Z'
 const lookupText={nl:'Bon opzoeken',en:'Find receipt',fr:'Rechercher le reçu',de:'Beleg suchen'}
 const receiptLoadWords={
@@ -453,6 +455,7 @@ try{
      assert.equal(receiptReads.at(-1).p_receipt,reviewRows[10].receiptId)
      assert.equal(new URL(page.url()).pathname,portal)
      receiptReads=[];reportMode='pending'
+     const priorClosures=closureWrites.length
      await go(base+'&registerReport=1')
      await click(panel.locator('[data-own-correction-case] a'))
      await confirmedEvidence.waitFor()
@@ -462,6 +465,11 @@ try{
      const immutableLines=confirmedEvidence.locator('[data-own-register-receipt-lines]')
      assert.equal(await immutableLines.locator('li').count(),1)
      assert.match(await immutableLines.locator('li').textContent(),/1 × Original Shirt.*12[.,]38/)
+     const openReview=confirmedEvidence.locator('[data-own-review-open]')
+     await openReview.waitFor()
+     assert.ok((await openReview.textContent()).startsWith(reviewOpen[locale]))
+     assert.equal(await confirmedEvidence.locator('[data-own-review-disposition]').count(),0,'read-only review still shows the pending state')
+     assert.equal(closureWrites.length,priorClosures,'opening a case never closes or adjusts it')
 
      await go(scoped+'&registerReport=1')
      await evidence.locator('input[name=receipt]').fill(receiptRef)
@@ -554,12 +562,14 @@ try{
      const close=disposition.getByRole('button',{name:closureButton[locale],exact:true})
      const confirmClosure=disposition.getByRole('checkbox')
      await disposition.waitFor()
+     await disposition.locator('[data-own-review-open]').waitFor()
      assert.equal(await close.isDisabled(),true)
      assert.equal(closureWrites.length,0)
      await click(confirmClosure)
      await click(close)
      await disposition.locator('[data-own-review-closure-unknown]').waitFor()
      assert.equal(await close.count(),0,'unknown outcome has no repeat closure')
+     assert.equal(await disposition.locator('[data-own-review-open]').count(),0,'unknown closure cannot be labelled confirmed open')
      await click(disposition.getByRole('button'))
      if(!mobile){
       await disposition.locator('[data-own-review-closure-retry]').waitFor()
@@ -574,6 +584,7 @@ try{
      await go(scoped+'&registerReport=1&receipt='+receiptRef)
      await evidence.locator('[data-own-review-closed]').waitFor()
      assert.equal(await disposition.count(),0)
+     assert.equal(await evidence.locator('[data-own-review-open]').count(),0)
      closeMode=false
      const count=registerReads.length
      await go(blocked+'&registerReport=1')
