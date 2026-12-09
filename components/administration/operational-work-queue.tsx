@@ -50,8 +50,9 @@ async function saveCase(form:FormData){
   if(error||data?.length!==1)throw Error('Case changed; reload before retrying')
  }
  revalidatePath('/portals/administration/modules/'+kind)
+ if(kind!=='tasks')revalidatePath('/admin/management/'+kind)
 }
-export default async function OperationalWorkQueue({kind,locale,events,page=1,statusFilter='all',caseId}:{kind:Kind;locale:SupportedUiLocale;events:{id:string;name:string}[];page?:number;statusFilter?:string;caseId?:string}){
+export default async function OperationalWorkQueue({kind,locale,events,page=1,statusFilter='all',caseId,adminTool=false}:{kind:Kind;locale:SupportedUiLocale;events:{id:string;name:string}[];page?:number;statusFilter?:string;caseId?:string;adminTool?:boolean}){
  const access=await administrationAccess()
  const t=copy[locale]
  if(!access.ok){
@@ -77,7 +78,7 @@ export default async function OperationalWorkQueue({kind,locale,events,page=1,st
  else if(status!=='all')query=query.eq('status',status)
  const {data,error,count}=await query.order('due_at',{ascending:true})
   .order('id',{ascending:true}).range(offset,offset+pageSize-1)
- const pageHref=(target:number,filter=status)=>'/portals/administration/modules/'+kind+'?'+new URLSearchParams({page:String(target),...(filter==='all'?{}:{status:filter})}).toString()
+ const pageHref=(target:number,filter=status)=>(adminTool?'/admin/management/':'/portals/administration/modules/')+kind+'?'+new URLSearchParams({page:String(target),...(filter==='all'?{}:{status:filter})}).toString()
  return <section id="administration-work-queue" tabIndex={-1} aria-labelledby="administration-work-queue-title" className="scroll-mt-24 space-y-4 rounded-2xl border bg-card p-5"><h2 id="administration-work-queue-title" className="text-lg font-semibold">{t.title}</h2><p className="text-sm text-muted-foreground">{t.intro}</p>
   <form action={saveCase} className="grid gap-3 sm:grid-cols-2"><input type="hidden" name="kind" value={kind}/>
    <label className="grid gap-1 text-sm">{t.name}<input required name="title" minLength={3} maxLength={180} className="rounded-lg border bg-background p-2"/></label>
@@ -91,7 +92,7 @@ export default async function OperationalWorkQueue({kind,locale,events,page=1,st
    {['open','rejected'].includes(row.status)&&<details className="mt-3"><summary className="cursor-pointer text-sm text-violet-400">{t.edit}</summary><form action={saveCase} className="mt-2 grid gap-2"><input type="hidden" name="id" value={row.id}/><input type="hidden" name="kind" value={kind}/><input type="hidden" name="status" value={row.status}/><input type="hidden" name="updated_at" value={row.updated_at}/><label className="grid gap-1 text-sm">{t.name}<input required name="title" minLength={3} maxLength={180} defaultValue={row.title} className="rounded-lg border bg-background p-2"/></label><label className="grid gap-1 text-sm">{t.deadline}<input required type="date" name="deadline" defaultValue={new Intl.DateTimeFormat('en-CA',{timeZone:'Europe/Brussels',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date(row.due_at))} className="rounded-lg border bg-background p-2"/></label><label className="grid gap-1 text-sm">{t.details}<textarea name="details" maxLength={4000} defaultValue={row.details} className="rounded-lg border bg-background p-2"/></label><button name="action" value="edit" className="rounded-lg border px-3 py-2 text-sm">{t.save}</button></form></details>}
    <form action={saveCase} className="mt-3 flex flex-wrap gap-2"><input type="hidden" name="id" value={row.id}/><input type="hidden" name="kind" value={kind}/><input type="hidden" name="status" value={row.status}/><input type="hidden" name="updated_at" value={row.updated_at}/>
     {['open','rejected'].includes(row.status)&&<button name="action" value="submitted" className="rounded-lg border px-3 py-2 text-sm">{t.submit}</button>}
-    {row.status==='submitted'&&access.user.realIsAdmin&&<><input name="note" maxLength={2000} placeholder={t.reason} className="min-w-40 rounded-lg border bg-background p-2 text-sm"/><button name="action" value="approved" className="rounded-lg border px-3 py-2 text-sm">{t.approve}</button><button name="action" value="rejected" className="rounded-lg border px-3 py-2 text-sm">{t.reject}</button></>}
+    {row.status==='submitted'&&access.user.realIsAdmin&&<><label className="grid gap-1 text-sm">{t.reason}<input name="note" maxLength={2000} className="min-w-40 rounded-lg border bg-background p-2 text-sm"/></label><button name="action" value="approved" className="rounded-lg border px-3 py-2 text-sm">{t.approve}</button><button name="action" value="rejected" className="rounded-lg border px-3 py-2 text-sm">{t.reject}</button></>}
     {row.status==='approved'&&<button name="action" value="completed" className="rounded-lg border px-3 py-2 text-sm">{t.complete}</button>}
    </form>
   </article>)}</div>}

@@ -6,6 +6,7 @@ export const extraStaticByRole={
   '/', '/admin/management/event-tasks','/admin/management/leadership',
   '/admin/management/promotion-discipline','/admin/management/promotion-tasks',
   '/admin/management/rosters','/admin/management/timesheets','/admin/management/payroll','/admin/management/automations','/admin/management/marketing','/admin/management/reports',
+  '/admin/management/logistics','/admin/management/permits','/admin/management/inventory',
   '/admin/release','/audit','/exports','/guestlist','/operations','/personnel',
   '/portals','/portals/roles','/sales','/portals/administration/promotion-discipline',
   '/portals/administration/modules/briefings','/portals/administration/modules/guestlist',

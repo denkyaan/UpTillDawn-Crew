@@ -10,9 +10,9 @@ const office=read('app/(app)/portals/administration/modules/[slug]/page.tsx')
 
 test('Admin Inventory offers a single localized contextual link, not a second receipt workflow',()=>{
  assert.match(admin,/const receiptLocale=isAdmin&&current\.realIsAdmin\?await requestUiLocale\(\):null/)
- assert.equal([...admin.matchAll(/href="\/portals\/administration\/modules\/inventory#inventory-receipts"/g)].length,1)
- assert.match(admin,/\{receiptLocale&&<Link prefetch=\{false\} href="\/portals\/administration\/modules\/inventory#inventory-receipts"/)
- for(const copy of ['Aankopen ontvangen','Réceptionner les achats','Receive purchases','Einkäufe in der Verwaltung'])assert.ok(admin.includes(copy))
+ assert.equal([...admin.matchAll(/href="\/admin\/management\/inventory#inventory-receipts"/g)].length,1)
+ assert.match(admin,/\{receiptLocale&&<Link prefetch=\{false\} href="\/admin\/management\/inventory#inventory-receipts"/)
+ for(const copy of ['Aankopen ontvangen','Réceptionner les achats','Receive purchases','Einkäufe übernehmen'])assert.ok(admin.includes(copy))
  assert.doesNotMatch(admin,/upt_receive_invoice_inventory|<InventoryReceipts\b|\?event=[^"']*#inventory-receipts/)
  assert.equal([...office.matchAll(/<InventoryReceipts\b/g)].length,1)
 })

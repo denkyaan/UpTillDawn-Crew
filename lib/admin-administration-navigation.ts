@@ -61,5 +61,7 @@ export function adminAdministrationHref(key:string):string|null{
  if(entry.slug==="marketing")return "/admin/management/marketing"
  if(entry.slug==="rosters")return "/admin/management/rosters"
  if(entry.slug==="timesheets")return "/admin/management/timesheets"
+ if(entry.slug==="permits")return "/admin/management/permits"
+ if(entry.slug==="logistics")return "/admin/management/logistics"
  return administrationRoute(entry.slug)
 }
