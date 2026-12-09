@@ -442,6 +442,10 @@ jobs:
             npx playwright install --with-deps chromium
           fi
 
+      - name: Exercise the three practice registers with fictional transactions
+        timeout-minutes: 4
+        run: node tests/paper-bar-register-browser.mjs
+
       - name: Build application
         run: npm run build:next
 
