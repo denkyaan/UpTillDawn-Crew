@@ -3,7 +3,7 @@
 import { useEffect,useId,useRef,useState } from "react"
 import {activeUiLocale,LANGUAGE_APPLIED_EVENT,type SupportedUiLocale} from "@/lib/locale-preferences"
 
-import {fetchAddressSuggestions,type AddressSuggestion} from "@/lib/address-suggestions"
+import {addressLookupProviderNotice,fetchAddressSuggestions,type AddressSuggestion} from "@/lib/address-suggestions"
 export type {AddressSuggestion} from "@/lib/address-suggestions"
 
 export function AddressAutocomplete({
@@ -151,7 +151,7 @@ export function AddressAutocomplete({
       const queryTyped=enabled&&typedDraft.current&&value.trim().length>=2&&value.trim().length<=200
       setEdited(queryTyped)
       if(queryTyped){document.getElementById(id)?.focus();setFocused(true)}
-    }}/> {labels.opt}</label>}
+    }}/> {labels.opt} <span>{addressLookupProviderNotice[locale]}</span></label>}
     {lookupUnavailable&&<p role="status" className="mt-1 text-xs text-muted-foreground">{labels.unavailable}</p>}
     {onlineLookup&&focused&&edited&&value.trim().length>=2&&value.trim().length<=200&&!error&&<div id={listId} role="listbox" className="absolute z-40 mt-1 max-h-72 w-full overflow-y-auto rounded-xl border bg-background shadow-xl">
       {loading&&<p className="p-3 text-sm text-muted-foreground">{labels.loading}</p>}

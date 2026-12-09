@@ -7,6 +7,7 @@ import type {SupabaseClient} from "@supabase/supabase-js"
 import {resolveVisiblePortals,type Portal} from "../../../lib/portal-access.ts"
 import {fetchFacebookEventInfo} from "../../../lib/facebook-event.ts"
 import {readBoundedUpstreamJson} from "./native-bounded-upstream.ts"
+import {searchBelgianAddresses} from "./native-belgian-address.ts"
 import type {VerifiedIdentity} from "../shared/identity.ts"
 
 const destinations:Record<Portal,string>={
@@ -92,7 +93,7 @@ async function providerResponse(url:string){
  return data.results.slice(0,6).map(normalizeGeoapifyRow).filter(x=>x!==null)
 }
 export async function nativeGeoapifyAutocompleteResponse(
- db:SupabaseClient,request:Request,keySource:string|(()=>Promise<string>)
+ db:SupabaseClient,request:Request,keySource:string|(()=>Promise<string>),keylessBelgian=false
 ):Promise<Response>{
  // Validate approved identity and input before calling the per-user limiter or provider.
  const {data:approved,error:approvalError}=await db.rpc("upt_is_approved")
@@ -111,7 +112,11 @@ export async function nativeGeoapifyAutocompleteResponse(
  let key:string
  try{key=typeof keySource==="string"?keySource:await keySource()}
  catch{return result({error:"Locatiezoeker tijdelijk niet beschikbaar."},503)}
- if(!key.trim())return result({error:"Locatiezoeker is nog niet geconfigureerd.",code:"lookup_unconfigured"},503)
+ if(!key.trim()){
+  if(!keylessBelgian)return result({error:"Locatiezoeker is nog niet geconfigureerd.",code:"lookup_unconfigured"},503)
+  try{return result({results:await searchBelgianAddresses(query,request.signal),source:"ngi-be"})}
+  catch{return result({error:"Locaties konden niet worden opgezocht."},502)}
+ }
  const params=new URLSearchParams({
   text:query,format:"json",limit:"6",
   lang:["nl","fr","en","de"].includes(lang)?lang:"nl",

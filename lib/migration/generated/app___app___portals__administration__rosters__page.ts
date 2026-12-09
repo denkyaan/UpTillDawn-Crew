@@ -6,6 +6,7 @@ import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { parseBrusselsRosterTime } from "@/lib/administration/roster-local-time";
 const route = "/portals/administration/rosters";
+const adminRoute = "/admin/management/rosters";
 async function context() {
     const access = await administrationPageAccess();
     if (!access.ok) {
@@ -34,6 +35,7 @@ export async function createProposal(form: FormData) {
     if (error)
         throw new Error("Roster proposal could not be created");
     revalidatePath(route);
+    revalidatePath(adminRoute);
 }
 export async function shiftAction(form: FormData) {
     "use server";
@@ -55,6 +57,7 @@ export async function shiftAction(form: FormData) {
     if (error)
         throw new Error("Roster shift action failed");
     revalidatePath(route);
+    revalidatePath(adminRoute);
 }
 export async function planNewShift(form: FormData) {
     "use server";
@@ -76,6 +79,7 @@ export async function planNewShift(form: FormData) {
     if (error)
         throw Error("New shift proposal could not be prepared");
     revalidatePath(route);
+    revalidatePath(adminRoute);
 }
 export async function changeStatus(form: FormData) {
     "use server";
@@ -102,4 +106,5 @@ export async function changeStatus(form: FormData) {
     if (result.error)
         throw new Error("Roster transition failed");
     revalidatePath(route);
+    revalidatePath(adminRoute);
 }

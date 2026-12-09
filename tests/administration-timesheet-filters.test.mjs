@@ -46,3 +46,10 @@ test('administration timesheet URL helpers keep user and event context independe
  assert.equal(new URL(eventOnly,'https://example.com').searchParams.get('event'),event)
  assert.equal(new URL(staffOnly,'https://example.com').searchParams.get('user'),user)
 })
+
+test('Admin timesheet filters, review and corrections cannot switch to an arbitrary portal',()=>{
+ assert.equal(administrationTimesheetHref('submitted',2,event,user,'admin'),'/admin/management/timesheets?event='+event+'&user='+user+'&status=submitted&page=2')
+ assert.equal(administrationTimesheetHref(null,1,event,null,'admin','review'),'/admin/management/timesheets?event='+event+'&mode=review')
+ assert.equal(administrationTimesheetHref(null,1,null,null,'admin','corrections'),'/admin/management/timesheets?mode=corrections')
+ assert.equal(administrationTimesheetHref(null,1,'bad',null,'https://example.invalid','redirect'),'/portals/administration/timesheets')
+})

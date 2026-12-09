@@ -9,7 +9,7 @@ const migration=readFileSync(new URL('../supabase/migrations/20261108194000_admi
 const types=readFileSync(new URL('../types/crew-database.ts',import.meta.url),'utf8')
 
 test('admin timesheet event tabs remain in administration portal and include archived history',()=>{
- assert.match(admin,/navigationBasePath:'\/portals\/administration\/timesheets'/)
+ assert.match(admin,/navigationBasePath:administrationTimesheetPath\(workspace\)/)
  assert.match(timesheets,/navigationBasePath='\/timesheets'/)
  assert.match(timesheets,/if\(reviewMode\)query\.set\('mode','review'\)/)
  assert.doesNotMatch(timesheets,/\.neq\('status','archived'\)/)
@@ -58,7 +58,7 @@ test('Admin uses the same searchable list and can enter event review while admin
  assert.match(admin,/const canReview=Boolean\(access\.user\.realIsAdmin\|\|access\.user\.isOwner\)/)
  assert.match(admin,/if\(canReview&&params\.mode==='review'\)/)
  assert.match(admin,/reviewMode:true/)
- assert.match(admin,/href=\{'\/portals\/administration\/timesheets\?mode=review&event='\+encodeURIComponent\(row\.event_id\)\}/)
+ assert.match(admin,/href=\{modeHref\("review",row\.event_id\)\}/)
  assert.match(admin,/canReview&&!hasPayrollReviewAction&&<Link/)
  assert.doesNotMatch(admin,/upt_review_timesheet|upt_lock_timesheet/)
  assert.match(timesheets,/navigationBasePath/)

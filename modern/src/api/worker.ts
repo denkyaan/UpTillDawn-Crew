@@ -16,7 +16,7 @@ import {
 import {scannerReady,scannerOrigin,validScanRequest,scanWeeztix,type ScannerBindings,type RpcDb} from "./weeztix-scan.ts"
 import {nativeMainAuthResponse,type MainAuthBindings} from "./main-auth.ts"
 import {resolveMainGeoapifyKey} from "./native-main-private-config.ts"
-import {runtimeForRequest} from "./runtime-scope.ts"
+import {MAIN_ORIGIN,runtimeForRequest} from "./runtime-scope.ts"
 import {makerReadResponse,userErrorReportReadResponse,type GodReadPath,type ReadDb} from "./native-maker-reads.ts"
 import {nativeAdminActionAllowed,nativeAdminActionResponse,type NativeAdminActionDb} from "./native-admin-actions.ts"
 import {nativeWaveTwoAllowed,nativeWaveTwoActionResponse} from "./native-platform-actions.ts"
@@ -405,8 +405,9 @@ app.get("/api/geocode/autocomplete",async c=>{
  // may be requested after approval, rate and input guards.
  const actor=await sourceReadSession(c.req.raw,c.env)
  if(!actor.ok)return c.json({error:"Aanmelden vereist."},actor.status)
+ const scope=runtimeForRequest(c.req.raw.url,c.env)
  return attachSourceCookies(await nativeGeoapifyAutocompleteResponse(
-  actor.db,c.req.raw,()=>resolveMainGeoapifyKey(c.env)
+  actor.db,c.req.raw,()=>resolveMainGeoapifyKey(c.env),scope?.standalone===true&&scope.requestOrigin===MAIN_ORIGIN
  ),actor)
 })
 app.get("/portals/switch/:portal",async c=>{

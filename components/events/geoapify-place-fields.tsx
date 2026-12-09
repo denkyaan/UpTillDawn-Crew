@@ -4,7 +4,7 @@ import { useEffect, useId, useMemo, useRef, useState } from "react"
 import {activeUiLocale,LANGUAGE_APPLIED_EVENT,type SupportedUiLocale} from "@/lib/locale-preferences"
 
 
-import {fetchAddressSuggestions,type AddressSuggestion} from "@/lib/address-suggestions"
+import {addressLookupProviderNotice,fetchAddressSuggestions,type AddressSuggestion} from "@/lib/address-suggestions"
 
 const localCopy={
  nl:{venue:"Locatie",address:"Adres",venueSearch:"Zoek locatie",addressSearch:"Zoek adres",loading:"Locaties zoeken…",empty:"Geen locaties gevonden.",unavailable:"Online zoeken is niet beschikbaar. Vul de locatie en het adres handmatig in.",manual:"Locatie en adres kun je handmatig invullen.",maps:"Open adres in Google Maps",lookup:"Online locatie- en adressuggesties gebruiken (optioneel; kan API-verbruik veroorzaken)",latitude:"Breedtegraad (optioneel, handmatig)",longitude:"Lengtegraad (optioneel, handmatig)",hint:"Locatie en adres kun je zonder API handmatig invullen. Voor GPS-check-in zijn geverifieerde coördinaten nodig; zonder coördinaten kan de GPS-afstandscontrole niet werken. Online suggesties zijn optioneel."},
@@ -147,7 +147,12 @@ export function GeoapifyPlaceFields({
     if(focused==="venue"||!venue.trim())setVenue((suggestion.name||suggestion.addressLine1||suggestion.formatted).slice(0,200))
     setAddress(suggestion.formatted.slice(0,500))
     setEdited(false)
-    if(withCoordinates){setLatitude(String(suggestion.latitude));setLongitude(String(suggestion.longitude))}
+    if(withCoordinates){
+      // The national register returns centroids for streets, cities and POIs.
+      // Only a specific registered address may set the check-in pin.
+      if(suggestion.resultType.startsWith("ngi-")&&suggestion.resultType!=="ngi-address")clearLink()
+      else{setLatitude(String(suggestion.latitude));setLongitude(String(suggestion.longitude))}
+    }
     setSuggestions([])
     setActiveIndex(-1)
     setFocused(null)
@@ -210,7 +215,7 @@ export function GeoapifyPlaceFields({
         document.getElementById(field==="venue"?venueId:addressId)?.focus()
         setFocused(field);setEdited(true)
       }}/>
-      {t.lookup}
+      {t.lookup} <span>{addressLookupProviderNotice[locale]}</span>
     </label>}
     {lookupUnavailable&&<p role="status" className="md:col-span-2 text-xs">{t.unavailable}</p>}
     <div className="relative grid gap-1 text-sm">
@@ -272,6 +277,8 @@ export function GeoapifyPlaceFields({
       <span>{withCoordinates?t.hint:t.manual}</span>
       {mapsUri&&<a href={mapsUri} target="_blank" rel="noreferrer" className="underline">{t.maps}</a>}
       {onlineLookup&&<span>
+        <a href="https://ngi.be/online-resources/geosearch/" target="_blank" rel="noreferrer" className="underline">NGI / IGN Geosearch</a>
+        {" · "}
         Powered by <a href="https://www.geoapify.com/" target="_blank" rel="noreferrer" className="underline">Geoapify</a>
         {" · "}
         © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer" className="underline">OpenStreetMap contributors</a>

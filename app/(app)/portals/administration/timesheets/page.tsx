@@ -4,11 +4,13 @@ import {redirect} from 'next/navigation'
 import TimeRecordsPage from '@/app/(app)/admin/time-records/page'
 import TimesheetsPage from '@/app/(app)/timesheets/page'
 import {administrationAccess} from '@/lib/administration/access'
+import {canOpenAdminWorkflow,type WorkflowWorkspace} from '@/lib/administration/admin-workflow-scope'
 import {parsePayrollReadiness} from '@/lib/administration/payroll-readiness'
 import {
  ADMINISTRATION_TIMESHEET_PAGE_SIZE,
  ADMINISTRATION_TIMESHEET_STATUSES,
  administrationTimesheetHref,
+ administrationTimesheetPath,
  parseAdministrationTimesheetFilters,
  type AdministrationTimesheetStatus,
 } from '@/lib/administration/timesheet-filters'
@@ -20,12 +22,13 @@ export const dynamic='force-dynamic'
 
 type Search={event?:string;user?:string;status?:string;page?:string;mode?:string}
 
-export default async function AdministrationTimesheets({searchParams}:{searchParams:Promise<Search>}){
+export default async function AdministrationTimesheets({searchParams,workspace="administration"}:{searchParams:Promise<Search>;workspace?:WorkflowWorkspace}){
  const access=await administrationAccess()
  if(!access.ok){
   if(access.status===503)return <AdministrationUnavailable locale={await requestUiLocale()}/>
-  redirect(access.status===401?'/login/administration':'/portals')
+  redirect(workspace==='admin'?(access.status===401?'/login/admin':'/unauthorized'):(access.status===401?'/login/administration':'/portals'))
  }
+ if(workspace==="admin"&&!canOpenAdminWorkflow(access.user))redirect("/unauthorized")
  const params=await searchParams
  const {eventFilter,userFilter,statusFilter,page}=parseAdministrationTimesheetFilters(params)
  const canReview=Boolean(access.user.realIsAdmin||access.user.isOwner)
@@ -45,7 +48,8 @@ export default async function AdministrationTimesheets({searchParams}:{searchPar
   de:{scope:'Die CSV enthält nur Stunden aus genehmigten oder gesperrten Stundenzetteln des gesamten Events. Es wird keine Zahlung ausgeführt.',download:'Genehmigte Stunden exportieren (CSV)',sessions:'Arbeitsaufzeichnungen in der CSV',submitted:'Zu prüfen',rejected:'Erneut einzureichen',no_approved:'Genehmige zuerst mindestens einen Stundenzettel.',no_sessions:'Es gibt genehmigte Stundenzettel, aber keine passenden Arbeitsaufzeichnungen.',correction_required:'Prüfe genehmigte Start- und Endzeiten sowie Pausen vor dem Export.',too_large:'Dieses Event überschreitet das Limit von 10.000 Aufzeichnungen. Es wird keine Teil-CSV erstellt.',unavailable:'Exportverfügbarkeit konnte nicht geprüft werden. Lade die Seite erneut.'},
  } as const)[locale]
  const href=(status:AdministrationTimesheetStatus|null,targetPage:number,eventId=eventFilter,userId=userFilter)=>
-  administrationTimesheetHref(status,targetPage,eventId,userId)
+  administrationTimesheetHref(status,targetPage,eventId,userId,workspace)
+ const modeHref=(mode:"review"|"corrections",eventId:string|null)=>administrationTimesheetHref(null,1,eventId,null,workspace,mode)
 
  // An Admin can enter the existing submit/review/lock workflow without leaving
  // the Administration portal; ordinary Administration users remain read-only.
@@ -62,7 +66,7 @@ export default async function AdministrationTimesheets({searchParams}:{searchPar
    <div className="mx-auto max-w-5xl px-5 pt-5">
     <Link href={href(null,1,eventFilter,null)} className="inline-flex rounded-lg border px-4 py-2 text-sm font-semibold">{t.back}</Link>
    </div>
-   {await TimesheetsPage({searchParams,navigationBasePath:'/portals/administration/timesheets',reviewMode:true})}
+   {await TimesheetsPage({searchParams,navigationBasePath:administrationTimesheetPath(workspace),reviewMode:true})}
   </div>
  }
 
@@ -100,7 +104,7 @@ export default async function AdministrationTimesheets({searchParams}:{searchPar
  return <main className="mx-auto max-w-5xl space-y-4 p-5 pb-28">
   <div className="flex flex-wrap items-center justify-between gap-2">
    <h1 className="text-2xl font-bold">{t.title}</h1>
-   {canCorrect&&<Link prefetch={false} href="/portals/administration/timesheets?mode=corrections" className="rounded-lg border px-3 py-2 text-sm font-semibold">{correctionLabel}</Link>}
+   {canCorrect&&<Link prefetch={false} href={modeHref("corrections",null)} className="rounded-lg border px-3 py-2 text-sm font-semibold">{correctionLabel}</Link>}
   </div>
   <nav aria-label={t.filter} className="flex flex-wrap gap-2">
    {[null,...ADMINISTRATION_TIMESHEET_STATUSES].map(status=><Link key={status??'all'} href={href(status,1)} aria-current={status===statusFilter?'page':undefined} className={status===statusFilter?'rounded-lg bg-violet-600 px-3 py-2 text-sm font-semibold text-white':'rounded-lg border px-3 py-2 text-sm'}>{status?translateRuntimeUi(nlStatus(status),locale):t.all}</Link>)}
@@ -124,7 +128,7 @@ export default async function AdministrationTimesheets({searchParams}:{searchPar
      {readiness.submitted>0&&<Link href={href('submitted',1,eventFilter,null)} className="rounded-lg border px-3 py-2 text-sm">{payroll.submitted}: {formatCount(readiness.submitted)}</Link>}
      {readiness.rejected>0&&<Link href={href('rejected',1,eventFilter,null)} className="rounded-lg border px-3 py-2 text-sm">{payroll.rejected}: {formatCount(readiness.rejected)}</Link>}
     </div>}
-    {hasPayrollReviewAction&&<Link href={'/portals/administration/timesheets?mode=review&event='+encodeURIComponent(eventFilter)} className="inline-block rounded-lg border px-3 py-2 text-sm font-semibold">{t.review}</Link>}
+    {hasPayrollReviewAction&&<Link href={modeHref("review",eventFilter)} className="inline-block rounded-lg border px-3 py-2 text-sm font-semibold">{t.review}</Link>}
    </>}
   </section>}
   {!error&&!labelsError&&<><p className="text-sm text-muted-foreground">{t.total}: {total} · {t.page}: {page}</p>
@@ -136,7 +140,7 @@ export default async function AdministrationTimesheets({searchParams}:{searchPar
    {row.submitted_at&&<p className="text-xs text-muted-foreground">{t.submitted}: {formatDate(row.submitted_at)}</p>}
    {row.reviewed_at&&<p className="text-xs text-muted-foreground">{t.reviewed}: {formatDate(row.reviewed_at)}</p>}
    {row.rejection_reason&&<p className="text-sm">{row.rejection_reason}</p>}
-   {canReview&&!hasPayrollReviewAction&&<Link href={'/portals/administration/timesheets?mode=review&event='+encodeURIComponent(row.event_id)} className="inline-block rounded-lg border px-3 py-2 text-sm font-semibold">{t.review}</Link>}
+   {canReview&&!hasPayrollReviewAction&&<Link href={modeHref("review",row.event_id)} className="inline-block rounded-lg border px-3 py-2 text-sm font-semibold">{t.review}</Link>}
   </article>)}
   {!error&&!labelsError&&total>ADMINISTRATION_TIMESHEET_PAGE_SIZE&&<nav className="flex items-center justify-between gap-3" aria-label={t.page}>
    {page>1?<Link href={href(statusFilter,page-1)} className="rounded-lg border px-4 py-2">{t.previous}</Link>:<span/>}

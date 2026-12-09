@@ -418,7 +418,7 @@ try{
     }
     auditStage='authenticated-routes'
     if(addressLookup&&role.role==='staff'&&i===0){
-     const addressPath='/api/geocode/autocomplete?q=Grote+Markt+Leuven+Belgium&lang=nl'
+     const addressPath='/api/geocode/autocomplete?q=Grote+Markt+Leuven&lang=nl'
      try{
       // One fixed public landmark: no contact details and no real user's input.
       const lookup=await page.evaluate(async path=>{
@@ -427,10 +427,11 @@ try{
        const found=response.ok&&Array.isArray(payload?.results)&&payload.results.some(row=>
         row?.countryCode==='BE'&&typeof row?.formatted==='string'&&/leuven/i.test(row.formatted)&&
         Number.isFinite(row.latitude)&&Number.isFinite(row.longitude))
-       return {status:response.status,unconfigured:payload?.code==='lookup_unconfigured',found}
+       return {status:response.status,unconfigured:payload?.code==='lookup_unconfigured',found,
+        source:response.ok?(payload?.source==='ngi-be'?'ngi-be':'geoapify'):null}
       },addressPath)
       const result=lookup.found?'verified':lookup.unconfigured?'unconfigured':'not-verified'
-      console.log('MAIN_PUBLIC_ADDRESS_LOOKUP '+JSON.stringify({result,status:lookup.status}))
+      console.log('MAIN_PUBLIC_ADDRESS_LOOKUP '+JSON.stringify({result,status:lookup.status,source:lookup.source}))
       assert.equal(lookup.found,true,'Signed Main address lookup not verified')
       mark(role.role,locale,viewport,'public-address-lookup','/api/geocode/autocomplete')
      }catch(error){await recordFailure(page,role.role,locale,viewport,'public-address-lookup',error)}

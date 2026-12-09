@@ -40,7 +40,7 @@ test('Administration keeps one navigation entry per workflow, with full capabili
 })
 
 test('Admin-local shared tools reuse signed workflows; unrelated financial and contract routes stay canonical',()=>{
- const native={staff:'payroll',reports:'reports',automations:'automations',marketing:'marketing','promotion-tasks':'promotion-tasks','promotion-discipline':'promotion-discipline'}
+ const native={staff:'payroll',reports:'reports',automations:'automations',marketing:'marketing','promotion-tasks':'promotion-tasks','promotion-discipline':'promotion-discipline',rosters:'rosters',timesheets:'timesheets'}
  for(const {key,slug} of adminAdministrationSubtabs)
   assert.equal(adminAdministrationHref(key),Object.hasOwn(native,slug)?'/admin/management/'+native[slug]:administrationRoute(slug),slug)
  assert.match(workspace,/adminTool&&\!\(\["staff","reports","automations","marketing"\]/)

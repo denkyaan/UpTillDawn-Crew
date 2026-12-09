@@ -1,4 +1,5 @@
 import {administrationPageAccess} from "@/lib/administration/page-access"
+import {canOpenAdminWorkflow,type WorkflowWorkspace} from "@/lib/administration/admin-workflow-scope"
 import {AdministrationUnavailable} from "@/components/administration/administration-unavailable"
 import type { SupabaseClient } from "@supabase/supabase-js"
 import { revalidatePath } from "next/cache"
@@ -6,6 +7,7 @@ import { redirect } from "next/navigation"
 import { requestUiLocale } from "@/lib/server-locale"
 import { parseBrusselsRosterTime } from "@/lib/administration/roster-local-time"
 const route="/portals/administration/rosters"
+const adminRoute="/admin/management/rosters"
 async function context(){
  const access=await administrationPageAccess()
  if(!access.ok){
@@ -29,6 +31,7 @@ async function createProposal(form:FormData){
  const {error}=await (db as unknown as SupabaseClient).rpc("upt_admin_roster_create",{p_event:event,p_title:title,p_details:details,p_start:startAt.toISOString(),p_end:endAt.toISOString()})
  if(error)throw new Error("Roster proposal could not be created")
  revalidatePath(route)
+ revalidatePath(adminRoute)
 }
 async function shiftAction(form:FormData){
  "use server"
@@ -45,6 +48,7 @@ async function shiftAction(form:FormData){
  const {error}=await (db as unknown as SupabaseClient).rpc(rpc,args)
  if(error)throw new Error("Roster shift action failed")
  revalidatePath(route)
+ revalidatePath(adminRoute)
 }
 async function planNewShift(form:FormData){
  "use server"
@@ -64,6 +68,7 @@ async function planNewShift(form:FormData){
  })
  if(error)throw Error("New shift proposal could not be prepared")
  revalidatePath(route)
+ revalidatePath(adminRoute)
 }
 async function changeStatus(form:FormData){
  "use server"
@@ -83,14 +88,16 @@ async function changeStatus(form:FormData){
  const result=action==="submit"?await (db as unknown as SupabaseClient).rpc("upt_admin_roster_submit",{p_id:id}):await (db as unknown as SupabaseClient).rpc("upt_admin_roster_review",{p_id:id,p_approve:action==="approve",p_note:note})
  if(result.error)throw new Error("Roster transition failed")
  revalidatePath(route)
+ revalidatePath(adminRoute)
 }
 export const dynamic="force-dynamic"
-export default async function RostersPage(){
+export default async function RostersPage({workspace="administration"}:{workspace?:WorkflowWorkspace}={}){
  const access=await administrationPageAccess()
  if(!access.ok){
   if(access.status===503)return <AdministrationUnavailable locale={await requestUiLocale()}/>
-  redirect(access.status===401?"/login/administration":"/portals")
+  redirect(workspace==="admin"?(access.status===401?"/login/admin":"/unauthorized"):(access.status===401?"/login/administration":"/portals"))
  }
+ if(workspace==="admin"&&!canOpenAdminWorkflow(access.user))redirect("/unauthorized")
  const {db,user}=access
  const locale=await requestUiLocale()
  const l=({
