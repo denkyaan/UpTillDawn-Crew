@@ -1,18 +1,20 @@
 // Generated from app/(app)/portals/administration/modules/artists/new/page.tsx by modern/scripts/generate-original-actions.mjs. Do not edit.
 import "server-only"
 import { administrationPageAccess } from "@/lib/administration/page-access";
-import { eventArtistFormEvent, eventArtistId, eventArtistWorkspacePath } from "@/lib/events/event-artist-workspace";
+import { adminArtistRegisterPath, adminContractRegisterPath, eventArtistFormEvent, eventArtistId, eventArtistWorkspacePath, wantsAdminArtistRegister } from "@/lib/events/event-artist-workspace";
 import { bookingPerformanceTime } from "@/lib/administration/booking-performance-time";
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 const path = "/portals/administration/modules/artists";
-async function authorizedDb(adminEvent: string | null) {
+async function authorizedDb(adminEvent: string | null, adminTool = false) {
     const access = await administrationPageAccess("effective");
     if (!access.ok) {
         if (access.status === 503)
             throw Error("Administration access temporarily unavailable");
-        redirect(access.status === 401 ? "/login/administration" : "/portals");
+        redirect(adminTool ? (access.status === 401 ? "/login" : "/unauthorized") : (access.status === 401 ? "/login/administration" : "/portals"));
     }
+    if (adminTool && (access.user.role !== "admin" || access.user.account_blocked || (!access.user.isOwner && (!access.user.realIsAdmin || !access.user.approved))))
+        redirect("/unauthorized");
     if (adminEvent && !access.user.realIsAdmin && !access.user.isOwner)
         throw new Error("Admin event workspace required");
     return access.db;
@@ -20,7 +22,8 @@ async function authorizedDb(adminEvent: string | null) {
 export async function createBooking(form: FormData) {
     "use server";
     const adminEvent = eventArtistFormEvent(form);
-    const db = await authorizedDb(adminEvent);
+    const adminTool = wantsAdminArtistRegister(form);
+    const db = await authorizedDb(adminEvent, adminTool);
     const artist_name = String(form.get("artist_name") ?? "").trim();
     const event_id = eventArtistId(form.get("event_id"));
     if (!event_id || adminEvent && adminEvent !== event_id)
@@ -52,8 +55,12 @@ export async function createBooking(form: FormData) {
         throw new Error("Booking could not be saved");
     revalidatePath(path);
     revalidatePath("/portals/administration/modules/contracts");
+    revalidatePath(adminArtistRegisterPath);
+    revalidatePath(adminContractRegisterPath);
     if (adminEvent)
         redirect(eventArtistWorkspacePath(adminEvent, { view: "agreement", bookingId: booking.id }));
+    if (adminTool)
+        redirect(form.get("contract_context") === "1" ? eventArtistWorkspacePath(event_id, { view: "agreement", bookingId: booking.id }) : adminArtistRegisterPath);
     if (form.get("contract_context") === "1")
         redirect(path + "/" + booking.id + "/agreement");
     redirect(path);

@@ -24,17 +24,17 @@ test('artist navigation stays at the exact Admin event and denies invalid explic
  assert.throws(()=>eventArtistFormEvent(form))
 })
 
-for(const variant of ['admin','owner','ordinary-office','unsigned-admin','wrong-event','hidden-event','wrong-event-response','duplicate','legacy-office']){
+for(const variant of ['admin','owner','ordinary-office','unsigned-admin','wrong-event','hidden-event','wrong-event-response','duplicate','legacy-office','admin-register','admin-contract-register','office-claims-register','staff-mode-register']){
  test('signed creation in Admin artist workspace: '+variant,async()=>{
   const scope=variant==='wrong-event'?other:event
-  const role=['ordinary-office','legacy-office','owner'].includes(variant)?'staff':'admin'
+  const role=['ordinary-office','legacy-office','owner','office-claims-register'].includes(variant)?'staff':'admin'
   const is_owner=variant==='owner'
   const checks=[]
   const db={
    auth:{getUser:async()=>({data:{user:{id:actor}},error:null})},
    rpc:async(name)=>{
     if(name==='upt_current_session_context')return {data:[{
-     id:actor,approved:true,account_blocked:false,is_owner,role,effective_role:role
+     id:actor,approved:true,account_blocked:false,is_owner,role,effective_role:variant==="staff-mode-register"?"staff":role
     }],error:null}
     if(name==='upt_is_admin')return {data:variant!=='unsigned-admin',error:null}
     assert.equal(name,'upt_my_portal_assignments')
@@ -55,15 +55,17 @@ for(const variant of ['admin','owner','ordinary-office','unsigned-admin','wrong-
   }
   const fd=new FormData()
   for(const [k,v] of Object.entries({artist_name:'Synthetic',event_id:event.toUpperCase(),contract_context:'1'}))fd.set(k,v)
-  if(variant!=='legacy-office')fd.set('admin_artist_event',scope)
+  if(variant.endsWith('-register'))fd.set('admin_artist_register','admin')
+  else if(variant!=='legacy-office')fd.set('admin_artist_event',scope)
+  if(variant==='admin-register')fd.delete('contract_context')
   if(variant==='duplicate')fd.append('admin_artist_event',scope)
   const body=new FormData();body.set('_id',create);body.set('_args',JSON.stringify(encode([fd],body)))
   const reply=await finalAdminDetailsResponse(new Request(MAIN_ORIGIN+'/api/migration/actions',{method:'POST',
    headers:{Origin:MAIN_ORIGIN,'Sec-Fetch-Site':'same-origin'},body}),db,create)
-  const valid=['admin','owner','legacy-office'].includes(variant)
+  const valid=['admin','owner','legacy-office','admin-register','admin-contract-register'].includes(variant)
   assert.equal(reply.status,valid?200:422)
   assert.deepEqual(checks,valid?['events','admin_artist_bookings']:['hidden-event','wrong-event-response'].includes(variant)?['events']:[])
-  if(valid)assert.deepEqual(await reply.json(),{redirect:variant==='legacy-office'?'/portals/administration/modules/artists/'+booking+'/agreement':'/events/'+event+'/command?artists=agreement&booking='+booking})
+  if(valid)assert.deepEqual(await reply.json(),{redirect:variant==='admin-register'?'/admin/management/artists':variant==='legacy-office'?'/portals/administration/modules/artists/'+booking+'/agreement':'/events/'+event+'/command?artists=agreement&booking='+booking})
  })
 }
 

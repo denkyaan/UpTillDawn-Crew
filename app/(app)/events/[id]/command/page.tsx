@@ -1,7 +1,7 @@
 import Link from 'next/link'
 import {notFound,redirect} from 'next/navigation'
 import {EventCommand} from '@/components/events/event-command'
-import {eventArtistId,eventArtistWorkspacePath,eventArtistWorkspaceSelection} from '@/lib/events/event-artist-workspace'
+import {adminArtistRegisterPath,adminContractRegisterPath,eventArtistId,eventArtistWorkspacePath,eventArtistWorkspaceSelection} from '@/lib/events/event-artist-workspace'
 import {getCurrentUser} from '@/lib/actions/auth'
 import {createClient} from '@/lib/supabase/crew-server'
 import {requestUiLocale} from '@/lib/server-locale'
@@ -54,6 +54,10 @@ export default async function EventCommandPage({params,searchParams}:{params:Pro
  const back=({nl:'Terug naar evenementdossier',fr:'Retour au dossier de l’événement',en:'Back to event dossier',de:'Zurück zur Veranstaltungsakte'} as const)[locale]
  return <main className="mx-auto max-w-6xl space-y-4 p-4 pb-28 md:p-8">
   <Link href={`/events/${event}/command`} className="font-semibold text-violet-400">← {back}</Link>
+  <nav className="flex flex-wrap gap-3 text-sm text-violet-400">
+   <Link href={adminArtistRegisterPath}>{({nl:"Alle boekingen",fr:"Toutes les réservations",en:"All bookings",de:"Alle Buchungen"} as const)[locale]}</Link>
+   <Link href={adminContractRegisterPath+"?event="+event}>{({nl:"Contractregister",fr:"Registre des contrats",en:"Contract register",de:"Vertragsregister"} as const)[locale]}</Link>
+  </nav>
   <ArtistContractRoster db={db} requestedEvent={event} locale={locale}
    createHref={()=>eventArtistWorkspacePath(event,{view:'new'})}
    agreementHref={bookingId=>eventArtistWorkspacePath(event,{view:'agreement',bookingId})}/>
