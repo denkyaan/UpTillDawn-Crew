@@ -59,10 +59,10 @@ test('all 65 original API routes and exact HTTP methods remain exposed only thro
  }
 })
 test('all original application routes, screens, roles and locale sources remain present',()=>{
- assert.equal(pageFiles.length,120,'Every original page change requires a fresh 1:1 parity review')
+ assert.equal(pageFiles.length,122,'Every original page change requires a fresh 1:1 parity review')
  const appPages=pageFiles.filter(f=>f.startsWith('app/(app)/'))
- assert.equal(appPages.length,100)
- for(const path of ['/admin/management/logistics','/admin/management/permits','/admin/management/inventory','/admin/management/rosters','/admin/management/timesheets','/admin/management/payroll','/admin/management/automations','/admin/management/marketing','/admin/management/reports',
+ assert.equal(appPages.length,102)
+ for(const path of ['/admin/management/ticketing','/admin/management/documents','/admin/management/logistics','/admin/management/permits','/admin/management/inventory','/admin/management/rosters','/admin/management/timesheets','/admin/management/payroll','/admin/management/automations','/admin/management/marketing','/admin/management/reports',
   '/portals/promotion/help','/portals/promotion/profile','/portals/promotion/sync']){
   assert.ok(pages.some(page=>routePath(page)===path),'Portal-local page missing: '+path)
  }

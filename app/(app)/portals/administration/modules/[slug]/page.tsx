@@ -143,7 +143,7 @@ function payrollSection(locale:keyof typeof ui,events:readonly {id:string;name:s
 
 export default async function AdministrationModulePage({params,searchParams,adminTool=false}:{params:Promise<{slug:string}>;searchParams?:Promise<{event?:string;page?:string;status?:string;case?:string;invoiceKind?:string;invoiceStatus?:string;invoicePage?:string;invoiceNumber?:string;invoiceFrom?:string;invoiceTo?:string;invoiceOverdue?:string;invoiceSort?:string;notificationPage?:string;create?:string;draft?:string}>;adminTool?:boolean}){
  const {slug}=await params
- if(adminTool&&!(["staff","reports","automations","marketing","logistics","permits","inventory"] as readonly string[]).includes(slug))notFound()
+ if(adminTool&&!(["staff","reports","automations","marketing","logistics","permits","inventory","ticketing","documents"] as readonly string[]).includes(slug))notFound()
  const {event:requestedEvent,page:requestedPage,status:requestedCaseStatus,case:requestedCase,invoiceKind,invoiceStatus,invoicePage,invoiceNumber,invoiceFrom,invoiceTo,invoiceOverdue,invoiceSort,notificationPage,create:requestedCreate,draft:requestedDraft}=await (searchParams??Promise.resolve({event:undefined,page:undefined,status:undefined,case:undefined,invoiceKind:undefined,invoiceStatus:undefined,invoicePage:undefined,invoiceNumber:undefined,invoiceFrom:undefined,invoiceTo:undefined,invoiceOverdue:undefined,invoiceSort:undefined,notificationPage:undefined,create:undefined,draft:undefined}))
  const adminModule=administrationModules.find(item=>item.slug===slug&&slug!=="dashboard"&&slug!=="finance")
  if(!adminModule)notFound()
