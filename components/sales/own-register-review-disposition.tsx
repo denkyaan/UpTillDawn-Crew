@@ -5,10 +5,10 @@ import {createClient} from '@/lib/supabase/crew-client'
 import {parseOwnRegisterReceiptEvidence,type OwnRegisterReceiptEvidence} from '@/lib/sales/own-register-receipt-evidence'
 
 const copy={
- nl:['Beoordeling afronden','Ik heb deze kassamelding gecontroleerd. Er is geen correctie of terugbetaling nodig.','Afsluiten zonder correctie','Gecontroleerd en afgesloten zonder correctie','De afhandeling is niet bevestigd. Controleer dezelfde bon opnieuw.','Afhandeling opnieuw controleren','De melding staat nog open. Bevestig opnieuw als je haar wilt afsluiten.'],
- en:['Finish review','I reviewed this register case. No adjustment or refund is needed.','Close without adjustment','Reviewed and closed without adjustment','The outcome is unconfirmed. Check the same receipt again.','Check outcome again','The case is still open. Confirm again if you want to close it.'],
- fr:['Terminer la vérification','J’ai vérifié ce signalement. Aucune correction ni aucun remboursement ne sont nécessaires.','Clôturer sans correction','Vérifié et clôturé sans correction','La décision n’est pas confirmée. Vérifiez le même reçu.','Revérifier la décision','Le signalement est toujours ouvert. Confirmez à nouveau pour le clôturer.'],
- de:['Prüfung abschließen','Ich habe die Kassenmeldung geprüft. Es sind keine Korrektur oder Erstattung nötig.','Ohne Korrektur abschließen','Geprüft und ohne Korrektur abgeschlossen','Der Abschluss ist nicht bestätigt. Prüfe denselben Beleg erneut.','Abschluss erneut prüfen','Die Meldung ist noch offen. Bestätige erneut, wenn du sie abschließen willst.'],
+ nl:['Beoordeling afronden','Ik heb deze kassamelding gecontroleerd. Er is geen correctie of terugbetaling nodig.','Afsluiten zonder correctie','Gecontroleerd en afgesloten zonder correctie','De afhandeling is niet bevestigd. Controleer dezelfde bon opnieuw.','Afhandeling opnieuw controleren','De melding staat nog open. Bevestig opnieuw als je haar wilt afsluiten.','Deze melding staat open voor handmatige controle. Laat ze open als een correctie of terugbetaling nodig is.'],
+ en:['Finish review','I reviewed this register case. No adjustment or refund is needed.','Close without adjustment','Reviewed and closed without adjustment','The outcome is unconfirmed. Check the same receipt again.','Check outcome again','The case is still open. Confirm again if you want to close it.','This case is open for manual review. Leave it open if an adjustment or refund is needed.'],
+ fr:['Terminer la vérification','J’ai vérifié ce signalement. Aucune correction ni aucun remboursement ne sont nécessaires.','Clôturer sans correction','Vérifié et clôturé sans correction','La décision n’est pas confirmée. Vérifiez le même reçu.','Revérifier la décision','Le signalement est toujours ouvert. Confirmez à nouveau pour le clôturer.','Ce signalement reste ouvert pour vérification manuelle. Laissez-le ouvert si une correction ou un remboursement est nécessaire.'],
+ de:['Prüfung abschließen','Ich habe die Kassenmeldung geprüft. Es sind keine Korrektur oder Erstattung nötig.','Ohne Korrektur abschließen','Geprüft und ohne Korrektur abgeschlossen','Der Abschluss ist nicht bestätigt. Prüfe denselben Beleg erneut.','Abschluss erneut prüfen','Die Meldung ist noch offen. Bestätige erneut, wenn du sie abschließen willst.','Diese Meldung ist zur manuellen Prüfung offen. Lass sie offen, wenn eine Korrektur oder Erstattung nötig ist.'],
 } as const
 
 export function OwnRegisterReviewDisposition({locale,eventId,workplaceId,evidence}:{
@@ -47,13 +47,15 @@ export function OwnRegisterReviewDisposition({locale,eventId,workplaceId,evidenc
  if(closed)return <p role="status" data-own-review-closed>{t[3]} · <time dateTime={closed}>{
   new Intl.DateTimeFormat(locale,{dateStyle:'short',timeStyle:'short',timeZone:'Europe/Brussels'}).format(Date.parse(closed))
  }</time></p>
- if(!mayClose)return null
+ const openStatus=<p role="status" data-own-review-open>{t[7]}</p>
+ if(!mayClose)return openStatus
  return <fieldset aria-busy={phase==='pending'} className="space-y-2 rounded border p-3" data-own-review-disposition>
   <legend className="font-bold">{t[0]}</legend>
   {phase==='unknown'?<>
    <p role="status" data-own-review-closure-unknown>{t[4]}</p>
    <button type="button" className="rounded border p-2" onClick={()=>void run(true)}>{t[5]}</button>
   </>:<>
+   {openStatus}
    {phase==='retry'&&<p role="status" data-own-review-closure-retry>{t[6]}</p>}
    <label className="flex items-start gap-2"><input type="checkbox" checked={confirm} disabled={phase==='pending'} onChange={e=>setConfirm(e.target.checked)}/>{t[1]}</label>
    <button type="button" className="rounded border p-2" disabled={!confirm||phase==='pending'} onClick={()=>void run(false)}>{t[2]}</button>
