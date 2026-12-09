@@ -81,9 +81,9 @@ test("Main finance read: redundant middleware RPCs skipped ONLY on safe GET, aut
  assert.match(administration,/await getCurrentUser\(\)/)
  assert.match(administration,/currentPortalAssignments\(\)/)
  assert.match(administration,/!canOpenPortal\("administration"/)
- assert.match(finance,/async function requireAdministration\(\)/)
+ assert.match(finance,/async function requireAdministration\(formData:FormData\)/)
  assert.match(finance,/!canOpenPortal\('administration'/)
- assert.match(finance,/const access=await financeAccess\(\)\s+const locale = await requestUiLocale\(\)\s+if\(!access\)return <AdministrationUnavailable locale=\{locale\}\/>/)
+ assert.match(finance,/const access=await financeAccess\(adminTool\)\s+[\s\S]*?const locale = await requestUiLocale\(\)\s+if\(!access\)return <AdministrationUnavailable locale=\{locale\}\/>/)
 })
 
 test("Main: staff UI labels remain in all 4 supported languages",()=>{

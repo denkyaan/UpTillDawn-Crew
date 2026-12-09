@@ -1,3 +1,4 @@
+import * as financeWorkspace from '../lib/administration/finance-workspace.ts'
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
 import {readFileSync} from 'node:fs'
@@ -22,6 +23,7 @@ function extract(path,grants=transient,role=staff,additionalExport=''){
  }
  const unavailable=()=>null
  const bindings={
+  '@/lib/administration/finance-workspace':financeWorkspace,
   '@/lib/events/event-artist-workspace':artistWorkspace,
   '@/lib/actions/auth':{getCurrentUser:async()=>role},
   '@/lib/supabase/crew-server':{createClient:async()=>db},

@@ -1,14 +1,17 @@
 // Generated from components/administration/peppol-document-fields.tsx by modern/scripts/generate-original-actions.mjs. Do not edit.
 import "server-only"
+import { adminFinancePath, canUseAdminFinance, financeWorkspacePath, invoiceWorkspacePath, officeFinancePath, wantsAdminFinance } from "@/lib/administration/finance-workspace";
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { administrationPageAccess } from "@/lib/administration/page-access";
 import { peppolVatCategories } from "@/lib/administration/peppol";
-const path = '/portals/administration/finance';
 export async function saveReferences(form: FormData) {
     'use server';
     const access = await administrationPageAccess(), id = String(form.get('document_id') ?? '');
+    const adminTool = wantsAdminFinance(form), path = financeWorkspacePath(adminTool);
+    if (adminTool && (!access.ok || !canUseAdminFinance(access.user)))
+        redirect("/unauthorized");
     if (!access.ok || !/^[0-9a-f-]{36}$/i.test(id))
         redirect(path + '?error=1');
     const db = access.db as unknown as SupabaseClient;
@@ -21,12 +24,17 @@ export async function saveReferences(form: FormData) {
     const { data, error } = await db.from('admin_financial_documents').update({ buyer_reference: buyer || null, order_reference: order || null, delivery_date: date || null, delivery_country: country || null }).eq('id', id).eq('status', doc.status).select('id');
     if (error || data?.length !== 1)
         redirect(path + '?error=1');
-    revalidatePath(path);
-    revalidatePath(`/portals/administration/modules/invoices/${id}/peppol`);
+    revalidatePath(officeFinancePath);
+    revalidatePath(adminFinancePath);
+    revalidatePath(`${invoiceWorkspacePath(false)}/${id}/peppol`);
+    revalidatePath(`${invoiceWorkspacePath(true)}/${id}/peppol`);
 }
 export async function saveLine(form: FormData) {
     'use server';
     const access = await administrationPageAccess(), id = String(form.get('line_id') ?? ''), documentId = String(form.get('document_id') ?? '');
+    const adminTool = wantsAdminFinance(form), path = financeWorkspacePath(adminTool);
+    if (adminTool && (!access.ok || !canUseAdminFinance(access.user)))
+        redirect("/unauthorized");
     if (!access.ok || ![id, documentId].every(value => /^[0-9a-f-]{36}$/i.test(value)))
         redirect(path + '?error=1');
     const db = access.db as unknown as SupabaseClient, unit = String(form.get('unit_code') ?? 'C62'), category = String(form.get('vat_category') ?? ''), reason = String(form.get('vat_exemption_reason') ?? '').trim();
@@ -38,6 +46,8 @@ export async function saveLine(form: FormData) {
     const { data, error } = await db.from('admin_financial_lines').update({ unit_code: unit, vat_category: category || null, vat_exemption_reason: reason || null }).eq('id', id).eq('document_id', documentId).select('id');
     if (error || data?.length !== 1)
         redirect(path + '?error=1');
-    revalidatePath(path);
-    revalidatePath(`/portals/administration/modules/invoices/${documentId}/peppol`);
+    revalidatePath(officeFinancePath);
+    revalidatePath(adminFinancePath);
+    revalidatePath(`${invoiceWorkspacePath(false)}/${documentId}/peppol`);
+    revalidatePath(`${invoiceWorkspacePath(true)}/${documentId}/peppol`);
 }

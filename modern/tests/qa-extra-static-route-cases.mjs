@@ -10,6 +10,7 @@ export const extraStaticByRole={
   '/admin/management/ticketing','/admin/management/documents',
   '/admin/management/counterparties','/admin/management/sponsors',
   '/admin/management/artists','/admin/management/artists/new','/admin/management/contracts',
+  '/admin/management/finance','/admin/management/finance/billing','/admin/management/invoices','/admin/management/banking',
   '/admin/release','/audit','/exports','/guestlist','/operations','/personnel',
   '/portals','/portals/roles','/sales','/portals/administration/promotion-discipline',
   '/portals/administration/modules/briefings','/portals/administration/modules/guestlist',
@@ -38,7 +39,8 @@ export const uncoveredDynamicProtectedRoutes=[
  '/events/:id/command','/portals/administration/modules/events/:id/command','/portals/:portal','/portals/administration/modules/:slug',
  '/portals/administration/modules/artists/:id','/portals/administration/modules/artists/:id/agreement',
  '/portals/administration/modules/artists/:id/agreement/signing-check/:versionId',
- '/portals/administration/modules/invoices/:id','/portals/administration/modules/invoices/:id/peppol'
+ '/portals/administration/modules/invoices/:id','/portals/administration/modules/invoices/:id/peppol',
+ '/admin/management/invoices/:id','/admin/management/invoices/:id/peppol'
 ]
 
 export function expectedExtraStaticAlias(role,kind,path){

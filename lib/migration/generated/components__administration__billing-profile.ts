@@ -1,15 +1,18 @@
 // Generated from components/administration/billing-profile.tsx by modern/scripts/generate-original-actions.mjs. Do not edit.
 import "server-only"
+import { adminBillingPath, billingWorkspacePath, canUseAdminFinance, officeBillingPath, wantsAdminFinance } from "@/lib/administration/finance-workspace";
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { administrationPageAccess } from "@/lib/administration/page-access";
 import { billingParty, billingFields } from "@/lib/administration/peppol-server";
 import { peppolPartyIssues, normalizeEnterprise } from "@/lib/administration/peppol";
-const path = '/portals/administration/modules/settings';
 export async function save(form: FormData) {
     'use server';
     const access = await administrationPageAccess();
+    const adminTool = wantsAdminFinance(form), path = billingWorkspacePath(adminTool);
+    if (adminTool && (!access.ok || !canUseAdminFinance(access.user)))
+        redirect("/unauthorized");
     if (!access.ok)
         redirect(path + '?billing=error');
     const db = access.db as unknown as SupabaseClient;
@@ -26,11 +29,15 @@ export async function save(form: FormData) {
     const result = existing ? await db.from('admin_billing_profile').update(values).eq('singleton', true).eq('updated_at', existing.updated_at).select('singleton') : await db.from('admin_billing_profile').insert({ ...values, singleton: true }).select('singleton');
     if (result.error || result.data?.length !== 1)
         redirect(path + '?billing=error');
-    revalidatePath(path);
+    revalidatePath(officeBillingPath);
+    revalidatePath(adminBillingPath);
 }
 export async function approve(form: FormData) {
     'use server';
     const access = await administrationPageAccess();
+    const adminTool = wantsAdminFinance(form), path = billingWorkspacePath(adminTool);
+    if (adminTool && (!access.ok || !canUseAdminFinance(access.user)))
+        redirect("/unauthorized");
     if (!access.ok || (!access.user.isAdmin && !access.user.isOwner))
         redirect(path + '?billing=error');
     const db = access.db as unknown as SupabaseClient;
@@ -40,5 +47,6 @@ export async function approve(form: FormData) {
     const { data, error: updateError } = await db.from('admin_billing_profile').update({ approved_by: access.user.id, approved_at: new Date().toISOString() }).eq('singleton', true).eq('updated_at', profile.updated_at).select('singleton');
     if (updateError || data?.length !== 1)
         redirect(path + '?billing=error');
-    revalidatePath(path);
+    revalidatePath(officeBillingPath);
+    revalidatePath(adminBillingPath);
 }

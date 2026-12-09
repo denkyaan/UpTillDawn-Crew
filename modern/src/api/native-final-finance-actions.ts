@@ -1,3 +1,4 @@
+import {financeWorkspacePath,wantsAdminFinance} from "../../../lib/administration/finance-workspace.ts"
 import {parseInvoiceLineForm} from "../../../lib/administration/invoice-line-form.ts"
 // Source-exact finance actions — draft documents, counterparties, invoice lines,
 // settlement, reminder approvals, and signed storage attachments. The QA public
@@ -31,7 +32,6 @@ const decimal=/^(?:0|[1-9]\d{0,8})(?:\.\d{1,2})?$/
 const email=/^[^\s@]+@[^\s@]+\.[^\s@]+$/
 const isDate=(value:string)=>!value||/^\d{4}-\d{2}-\d{2}$/.test(value)&&
  Number.isFinite(Date.parse(value))&&new Date(value).toISOString().slice(0,10)===value
-const location="/portals/administration/finance"
 async function access(db:MegaDb,a:AuthContext,adminOnly=false){
  if((!a.approved||a.account_blocked)&&!a.is_owner)throw Error("Account disabled")
  if(a.is_owner)return
@@ -43,9 +43,6 @@ async function access(db:MegaDb,a:AuthContext,adminOnly=false){
   ["administrative_staff","admin"].includes(r.role)&&r.approved===true&&r.revoked_at===null))
   throw Error("Administration access required")
 }
-const save=()=>redirect(location)
-const error=()=>redirect(location+"?error=1")
-const conflict=()=>redirect(location+"?conflict=1")
 async function settlement(db:MegaDb,id:string){
  const [d,p,c]=await Promise.all([
   db.from("admin_financial_documents").select("kind,status,gross_amount").eq("id",id).maybeSingle(),
@@ -145,9 +142,16 @@ export async function finalFinanceResponse(
  const parsed=await parseMegaRequest(req,db,selected,0,name==="uploadFinancialAttachment"?22*1024*1024:64*1024)
  if(!parsed.ok)return parsed.response
  const {fd,actor,db:client}=parsed
+ const adminTool=wantsAdminFinance(fd),location=financeWorkspacePath(adminTool)
+ const save=()=>redirect(location)
+ const error=()=>redirect(location+"?error=1")
+ const conflict=()=>redirect(location+"?conflict=1")
  // A signed but unauthorized session must never return an apparently
  // successful redirect; reject it before any finance data is accessed.
- try{await access(client,actor)}
+ try{
+  if(adminTool&&((actor.effective_role??actor.role)!=="admin"||actor.account_blocked))throw Error("Admin workspace required")
+  await access(client,actor,adminTool)
+ }
  catch{return failure(422,"action_failed")}
  try{
   switch(name){
