@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import {createServer} from 'node:http'
 import {build} from 'esbuild'
 import {chromium} from 'playwright'
+import {voucherHandout} from '../lib/venue/voucher-handout.ts'
 
 const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAEElEQVR4nGP4ryQIRAwQCgAlPgTJW9ynigAAAABJRU5ErkJggg==','base64')
 const photo = 'data:image/svg+xml,%3Csvg xmlns="http://www.w3.org/2000/svg" width="100" height="100"%3E%3Cpath fill="%2356cfff" d="M25 25h50l-10 55H35z"/%3E%3C/svg%3E'
@@ -457,6 +458,57 @@ try {
    assert.equal(await held.count(),0)
   }
  }
+ const practiceEcoLabels={
+  nl:['Halve bonnetjes toestaan bij Drank','Bedrag per beker (€)','Instellingen opslaan','Tokens','Oefenafrekening','Aantal','1 halve bon ontvangen'],
+  en:['Allow half vouchers at the bar','Amount per cup (€)','Save settings','Tokens','Practice checkout','Quantity','Receive 1 half voucher'],
+  fr:['Autoriser les demi-tickets au bar','Montant par gobelet (€)','Enregistrer les paramètres','Jetons','Caisse de test','Quantité','Recevoir 1 demi-ticket'],
+  de:['Halbe Bons an der Bar erlauben','Betrag pro Becher (€)','Einstellungen speichern','Token','Testkasse','Menge','1 halben Bon annehmen'],
+ }
+ for(const [locale,[allowHalf,cup,save,tokens,issue,qty,receiveHalf]] of Object.entries(practiceEcoLabels)){
+  const [start,drinks,,receiveOne,checkout,addCup]=practiceLabels[locale]
+  for(const [page,touch] of [[desktop,false],[mobile,true]]){
+   const click=button=>touch?button.tap():button.click()
+   const button=name=>page.getByRole('button',{name,exact:true})
+   const display=n=>voucherHandout(locale,n,5)
+   await page.goto(url+'?screen=practice&locale='+locale)
+   const settings=page.locator('[data-token-settings]')
+   // A €1.50 deposit is exactly half a €3 voucher.
+   await settings.locator('input').first().fill('3')
+   await settings.getByRole('checkbox',{name:allowHalf,exact:true}).check()
+   await click(settings.locator('[data-eco-cup-preview] summary'))
+   await settings.getByRole('textbox',{name:cup,exact:true}).fill('1.50')
+   await click(button(save))
+   await settings.getByRole('status').waitFor()
+   await click(button(start))
+   const tokenGrid=page.locator('[data-token-register]')
+   for(const amount of [10,20])await click(tokenGrid.getByRole('button',{name:new RegExp(amount+'[,.]00.*'+qty)}))
+   await click(button(issue))
+   assert.ok((await tokenGrid.locator('[data-token-practice-receipt]').textContent()).startsWith(display(10)))
+   await click(button(drinks))
+   const cola=page.getByRole('button',{name:/^Cola,/})
+   const water=page.getByRole('button',{name:/^Plat water,/})
+   const due=page.locator('[data-bar-due]')
+   await click(cola);await click(water)
+   assert.equal(await due.textContent(),display(4),'two deposits are charged before any return')
+   assert.equal(await page.locator('[data-bar-cup-deposit]').textContent(),display(1))
+   await click(button(addCup));await click(button(addCup))
+   assert.equal(await button(addCup).isDisabled(),true,'a third return is impossible for two drinks')
+   assert.equal(await due.textContent(),display(3),'two returns clear only the deposit')
+   await water.press('-')
+   assert.equal(await page.locator('[data-practice-cups]').textContent(),'1')
+   await click(water)
+   assert.equal(await due.textContent(),display(3.5),'re-adding a drink does not restore a prior return')
+   assert.equal(await page.locator('[data-bar-cup-deduction]').textContent(),display(.5))
+   for(let i=0;i<3;i++)await click(button(receiveOne))
+   assert.equal(await button(checkout).isDisabled(),true,'underpayment cannot complete an exercise order')
+   await click(button(receiveHalf));await click(button(checkout))
+   await page.locator('[data-bar-receipt-collected]').waitFor()
+   assert.equal(await page.locator('[data-bar-receipt-collected]').textContent(),display(3.5))
+   assert.equal(await page.locator('[data-bar-shift-collected]').textContent(),display(3.5))
+   assert.equal(await button(tokens).isVisible(),true)
+  }
+ }
+ console.log('Configured eco deposit in God Mode practice: exact half vouchers, automatic return cap, issued vouchers and shift totals in four languages × mobile and desktop.')
  console.log('Desktop: tiles, image, stock, click/hold/keyboard, mixed checkout, retry, duplicate lock; mobile: 3 columns, tap/hold/touch cancel, abort; 4 locales, merch tenders and catalogue editor and in-memory practice event passed.')
 } finally {
  await browser?.close()

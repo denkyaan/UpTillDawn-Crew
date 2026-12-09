@@ -207,7 +207,7 @@ function TileRegister(props:RegisterProps){
  useStaffRegisterTenderGuard(!completed&&(voucherLocked||cashLocked))
  const practice=props.mode==='bar'&&props.cupPractice===true
  const signedBar=track&&!practice
- const eco= signedBar?voucherPolicy?.ecoCup:undefined
+ const eco=(signedBar||practice)?voucherPolicy?.ecoCup:undefined
  const useCups=Boolean(eco)||practice
  const [cupLabel,addCup,removeCup,cupHelp]=cupWords[locale]
  const cupProducts=useCups?products.map(p=>({id:p.id,kind:p.menu==='food'?'food' as const:'drink' as const,requiresCup:p.requiresCup})):[]
@@ -221,7 +221,7 @@ function TileRegister(props:RegisterProps){
  const cupDeduction=eco&&settledCups?settledCups.chargedCups*eco.unitHalfUnits:0
  const lineUnits=(n:number)=>mode==='bar'?barVoucherHalfUnits(n,allowHalf):Number.isSafeInteger(n)?n:null
  const accountingTotal=lines.reduce((sum,line)=>sum+line.quantity*(lineUnits(line.price)??0),0)+cupDeposit-cupDeduction
- const tooBig=signedBar&&(lines.length>100||accountingTotal>200_000||(eco!==undefined&&settledCups===null))
+ const tooBig=(signedBar||Boolean(eco))&&(lines.length>100||accountingTotal>200_000||(eco!==undefined&&settledCups===null))
  const valid=!tooBig&&lines.length===basket.size&&(!cashOnly||lines.length<=100)&&lines.every(line=>
   line.quantity<=line.available&&(!(cashOnly||signedBar)||line.quantity<=1000)&&line.price>0&&lineUnits(line.price)!==null)
  const total=mode==='bar'?accountingTotal/2:accountingTotal
@@ -352,7 +352,7 @@ function TileRegister(props:RegisterProps){
    <legend>{cupLabel}</legend>
    <div>
     <button type="button" aria-label={removeCup} disabled={pending||voucherLocked||!settledCups?.chargedCups} onClick={()=>changeCup(-1)}>−</button>
-    <span aria-live="polite" data-practice-cups={practice?true:undefined} data-signed-cups={eco?true:undefined}>{settledCups?.chargedCups??0}</span>
+    <span aria-live="polite" data-practice-cups={practice?true:undefined} data-signed-cups={signedBar&&eco?true:undefined}>{settledCups?.chargedCups??0}</span>
     <button type="button" aria-label={addCup} disabled={pending||voucherLocked||!canMarkCup} onClick={()=>changeCup(1)}>+</button>
    </div>
    <p id={helpId+'-cup'} className={styles.help}>{eco?signedCupHelp:cupHelp}</p>

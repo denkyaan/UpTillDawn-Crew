@@ -3,12 +3,15 @@
 import {useRef,useState} from 'react'
 import {PaperBarRegister,MerchTileRegister,type BarTile,type MerchTile} from '../crew/paper-bar-register'
 import {PaperTokenPractice} from '../crew/paper-token-register'
-import {PaperTokenSettingsForm} from '../administration/paper-token-settings-form'
+import {PaperTokenSettingsForm,type TokenSettingsWithCup} from '../administration/paper-token-settings-form'
 import {standardTokenAmounts,standardTokenMinimum,type TokenSettings} from '../../lib/venue/paper-token-register'
 import {RegisterCatalogEditor} from '../administration/register-catalog-editor'
 import {registerPhotoPreview} from '../../lib/venue/register-photo'
 import {matchRegisterTemplate,makeRegisterTemplate,shiftCatalogTile,type CatalogTile,type CatalogTileInput,type RegisterTemplateLine} from '../../lib/venue/register-catalog'
 import {expectedTenderTotal} from '../../lib/venue/paper-register'
+import {ecoCupVoucherUnits,reconcileBarCups} from '../../lib/venue/eco-cup-credit'
+import type {BarEcoMark} from '../../lib/venue/register-checkout-intent'
+import {barVoucherHalfUnits} from '../../lib/venue/voucher-handout'
 
 const copy={
  nl:['Kassa oefenen op Main','Dit is een oefenevenement. Geen echt geld, PayPal-verbinding of gedeelde voorraad.','Oefenshift starten','Oefenshift stoppen','Herbeginnen','Drank','Merch','Administratie','Bonnetjes uitgegeven','Bonnetjes ingenomen','Alles wordt in dit tabblad bijgehouden.'],
@@ -48,8 +51,11 @@ export function RegisterPractice({locale,backLabel}:{locale:Locale;backLabel:str
  const [images,setImages]=useState<Media>({})
  const [templates,setTemplates]=useState<Partial<Record<'bar'|'merch',RegisterTemplateLine[]>>>({})
  const [templateImages,setTemplateImages]=useState<Partial<Record<'bar'|'merch',Media>>>({})
- const [tokenSettings,setTokenSettings]=useState<TokenSettings>()
+ const [tokenSettings,setTokenSettings]=useState<TokenSettingsWithCup>()
  const tariff=tokenSettings??practiceTariff
+ const configuredCup=tokenSettings?.ecoCupCents
+ const cupUnits=configuredCup===undefined?null:ecoCupVoucherUnits(configuredCup,tariff.voucherCents,tariff.allowHalf)
+ const practiceEco=cupUnits===null?undefined:{revision:1,unitHalfUnits:cupUnits}
  const issuedNow=useRef(0)
  const [version,setVersion]=useState(0)
  const [title,warning,start,stop,reset,bar,merch,admin,out,incoming,local]=copy[locale]
@@ -58,7 +64,7 @@ export function RegisterPractice({locale,backLabel}:{locale:Locale;backLabel:str
   issuedNow.current=0;setActive(false);setPanel('admin');setTiles(starterCatalog);setStock(startStock());setIssued(0)
   setRedeemed(0);setShiftRedeemed(0);setTokenSettings(undefined);setImages({});setTemplates({});setTemplateImages({});setVersion(v=>v+1)
  }
- function buy(station:'bar'|'merch',lines:{productId:string;quantity:number}[],total:number,tender?:'cash'|'paypal_qr'){
+ function buy(station:'bar'|'merch',lines:{productId:string;quantity:number}[],total:number,tender?:'cash'|'paypal_qr',markedCup?:BarEcoMark){
   if(!active)return false
   let price=0
   const quantities={...stock}
@@ -68,11 +74,21 @@ export function RegisterPractice({locale,backLabel}:{locale:Locale;backLabel:str
    if(!tile||seen.has(tile.inventoryItemId)||!Number.isSafeInteger(line.quantity)||line.quantity<1||quantities[tile.inventoryItemId]<line.quantity)return false
    seen.add(tile.inventoryItemId)
    quantities[tile.inventoryItemId]-=line.quantity
-   price+=line.quantity*(tile.station==='bar'?tile.voucherPrice:tile.priceCents)
+   const unit=tile.station==='bar'?barVoucherHalfUnits(tile.voucherPrice,tariff.allowHalf):tile.priceCents
+   if(unit===null)return false
+   price+=line.quantity*unit
   }
   if(!lines.length)return false
   if(station==='bar'){
-   if(price!==total||total>issued-redeemed)return false
+   if(practiceEco){
+    if(markedCup?.revision!==practiceEco.revision)return false
+    const cups=reconcileBarCups(tiles.flatMap(tile=>tile.station==='bar'?[{
+     id:tile.id,kind:tile.menu==='food'?'food' as const:'drink' as const,
+    }]:[]),lines,markedCup.returned)
+    if(!cups||cups.removedCups>0)return false
+    price+=(cups.drinksRequiringCup-cups.chargedCups)*practiceEco.unitHalfUnits
+   }else if(markedCup)return false
+   if(price!==total*2||total>issued-redeemed)return false
    setRedeemed(value=>value+total)
    setShiftRedeemed(value=>value+total)
   }else if(!tender||expectedTenderTotal(price,tender)!==total)return false
@@ -118,7 +134,7 @@ export function RegisterPractice({locale,backLabel}:{locale:Locale;backLabel:str
    if(!active||!Number.isSafeInteger(count)||count<=0||issuedNow.current+count>1000)return false
    issuedNow.current+=count;setIssued(issuedNow.current);return true
   }}/>}
-  {active&&panel==='bar'&&<PaperBarRegister key={version} cupPractice voucherPolicy={tariff} availablePracticeVouchers={issued-redeemed} receivedShift={shiftRedeemed} locale={locale} products={forBar} recordOrder={async order=>buy('bar',order.lines,order.collected)}/>}
+  {active&&panel==='bar'&&<PaperBarRegister key={version} cupPractice voucherPolicy={{...tariff,ecoCup:practiceEco}} availablePracticeVouchers={issued-redeemed} receivedShift={shiftRedeemed} locale={locale} products={forBar} recordOrder={async order=>buy('bar',order.lines,order.collected,undefined,order.ecoCup)}/>}
   {active&&panel==='merch'&&<MerchTileRegister key={version} locale={locale} products={forMerch} recordOrder={async order=>buy('merch',order.lines,order.totalCents,order.tender)}/>}
   {panel==='admin'&&<><RegisterCatalogEditor locale={locale} tiles={tiles.map(tile=>({...tile,imageSrc:images[tile.id]}))} inventory={inventory} saveTile={save}
    archiveTile={async id=>{setTiles(previous=>previous.filter(tile=>tile.id!==id));return true}}
@@ -146,7 +162,7 @@ export function RegisterPractice({locale,backLabel}:{locale:Locale;backLabel:str
     }
     setImages(current=>({...current,...photos}));setTiles(previous=>[...previous,...creates]);return true
    }}}/>
-   <PaperTokenSettingsForm saved={tokenSettings} locked={issued>0} locale={locale} saveSettings={async settings=>{setTokenSettings(settings);return true}}/>
+   <PaperTokenSettingsForm key={version} saved={tariff} locked={issued>0} locale={locale} saveSettings={async settings=>{setTokenSettings(settings);return true}}/>
   </>}
  </main>
 }
