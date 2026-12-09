@@ -33,7 +33,7 @@ test('keyless Belgian lookup stays signed and throttled; only the fixed public p
  assert.equal(url.pathname,'/suggestions')
  assert.deepEqual(Object.fromEntries(url.searchParams),{q,projection:'4326',count:'6',fullGeometries:'false'})
  assert.deepEqual(init.headers,{Accept:'application/json'})
- assert.equal(init.redirect,'error')
+ assert.equal(init.redirect,'manual')
  const body=await out.json()
  assert.equal(body.source,'ngi-be')
  assert.deepEqual(body.results.map(x=>[x.streetAddress,x.postalCode,x.city,x.resultType]),[
@@ -46,11 +46,14 @@ test('keyless Belgian lookup stays signed and throttled; only the fixed public p
 test('keeps preferred configured Geoapify and treats invalid Belgian payloads as errors, not false no-results',async t=>{
  let data
  const urls=[]
- t.mock.method(globalThis,'fetch',async url=>{
+ t.mock.method(globalThis,'fetch',async (url,init)=>{
   const u=new URL(url)
   urls.push(u.origin)
   if(u.origin==='https://api.geoapify.com')return response({results:[]})
-  if(data==='redirect')return new Response('',{status:302,headers:{Location:'https://example.test'}})
+  if(data==='redirect'){
+   assert.equal(init.redirect,'manual')
+   return new Response('',{status:302,headers:{Location:'https://example.test'}})
+  }
   return response(data)
  })
  assert.deepEqual(await (await nativeGeoapifyAutocompleteResponse(signed(),request('Leuven'),'existing-test-key',true)).json(),{results:[]})
@@ -60,6 +63,7 @@ test('keeps preferred configured Geoapify and treats invalid Belgian payloads as
   data=bad
   await assert.rejects(searchBelgianAddresses('Leuven',new AbortController().signal))
  }
+ assert.ok(urls.slice(1).every(origin=>origin==='https://geosearch.ngi.be'))
  data=[cities[0],cities[0]]
  assert.equal((await searchBelgianAddresses('Leuven',new AbortController().signal)).length,1)
  data=[]
