@@ -15,7 +15,10 @@ test('subtab actions are unique and do not repeat generic links or footer button
  assert.match(source,/<ProviderBankSettlementWorkspace locale=\{locale\}/)
 })
 
-test('marketing instructions keep users in administration',()=>{
- assert.match(source,/Beheer promotietaken binnen Administratie/)
+test('the marketing tools keep readers in their existing Admin or Administration workspace',()=>{
+ assert.match(source,/Beheer promotietaken hier/)
+ for(const slug of ['promotion-tasks','promotion-discipline']){
+  assert.ok(source.includes('href={adminTool?"/admin/management/'+slug+'":"/portals/administration/'+slug+'"}'))
+ }
  assert.doesNotMatch(source,/Beheer promotietaken via het promotieportaal/)
 })

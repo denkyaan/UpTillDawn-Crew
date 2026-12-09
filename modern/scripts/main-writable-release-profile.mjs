@@ -18,12 +18,17 @@ function rejectPilot(bindings,code){
 }
 
 // The ordinary release cannot replace, copy or alter a separate cash pilot.
-export function planWritableMainVars(previous,profile=writableMainReleaseProfile()){
+function checkedSecretNames(secretNames){
+ if(!Array.isArray(secretNames)||secretNames.length>1||secretNames.some(name=>name!=='GEOAPIFY_API_KEY'))fail('OPTIONAL_SECRET_SCOPE')
+ return new Set(secretNames)
+}
+export function planWritableMainVars(previous,profile=writableMainReleaseProfile(),secretNames=[]){
  const old=indexReleaseBindings(previous)
  rejectPilot(old,'LIVE_STAFF_REGISTER_PILOT')
+ const secrets=checkedSecretNames(secretNames)
  const rolloutVars=Object.create(null)
  for(const [name,binding] of old){
-  if(excluded.has(name)||Object.hasOwn(profile.config.vars,name))continue
+  if(excluded.has(name)||Object.hasOwn(profile.config.vars,name)||secrets.has(name))continue
   if(binding.type==='plain_text'){
    if(typeof binding.text!=='string')fail('LIVE_VAR_NOT_READABLE')
    rolloutVars[name]=binding.text
@@ -73,8 +78,9 @@ export function disposableMainRegisterProfile(){
 }
 
 // Comparing names and types does not read or export existing secret values.
-export function verifyWritableMainBindings({previous,candidate,profile=writableMainReleaseProfile()}){
+export function verifyWritableMainBindings({previous,candidate,profile=writableMainReleaseProfile(),secretNames=[]}){
  const old=indexReleaseBindings(previous),next=indexReleaseBindings(candidate)
+ const secrets=checkedSecretNames(secretNames)
  rejectPilot(old,'LIVE_STAFF_REGISTER_PILOT')
  rejectPilot(next,'CANDIDATE_STAFF_REGISTER_PILOT')
  for(const name of excluded){
@@ -84,8 +90,9 @@ export function verifyWritableMainBindings({previous,candidate,profile=writableM
   const entry=next.get(name)
   if(entry?.type!=='plain_text'||entry.text!==text)fail('RUNTIME_VARIABLE_MISMATCH')
  }
+ for(const name of secrets)if(next.get(name)?.type!=='secret_text')fail('MISSING_OPTIONAL_SECRET')
  for(const [name,entry] of old){
-  if(excluded.has(name)||Object.hasOwn(profile.config.vars,name))continue
+  if(excluded.has(name)||Object.hasOwn(profile.config.vars,name)||secrets.has(name))continue
   const retained=next.get(name)
   if(retained?.type!==entry.type)fail('CONFIG_NOT_RETAINED')
   if((entry.type==='plain_text'||entry.type==='json')&&

@@ -341,7 +341,8 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
   const showPlatform=feature("platform",Boolean(isAdmin))
   const featureVisibility={overview:showOverview,events:showEvents,operations:showOperations,workplaces:showWorkplaces,inventory:showInventory,guestlist:showGuestlist,sales:showSales,shifts:showShifts,briefings:showBriefings,tasks:showTasks,chat:showChat,crew:showCrew,incidents:showIncidents,exports:showExports,personnel:showPersonnel,platform:showPlatform,settings:showSettings}
   const officeIncidents="/portals/administration/modules/incidents"
-  const showUrgent=!pathname.startsWith("/chat")&&pathname!==officeIncidents&&!isAdmin&&showIncidents&&effectiveContext.shiftActive
+  const promotionHelp="/portals/promotion/help"
+  const showUrgent=!pathname.startsWith("/chat")&&pathname!==officeIncidents&&pathname!==promotionHelp&&!isAdmin&&showIncidents&&effectiveContext.shiftActive
   const inDedicatedPortal=pathname.startsWith("/portals/promotion")||pathname.startsWith("/portals/administration")
   const showFloatingChat=showChat&&!inDedicatedPortal&&!navigationExpanded
 
@@ -378,7 +379,7 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
     </div>
 
     {!pathname.startsWith("/chat")&&<>
-      {showUrgent&&<Link prefetch={false} href={administrationPortal?officeIncidents+"?help=1":"/incidents"} className="fixed bottom-20 left-4 z-50 rounded-full bg-red-600 px-5 py-4 font-black text-white print:hidden lg:hidden">{({nl:"HELP",en:"HELP",fr:"AIDE",de:"HILFE"} as Record<SupportedUiLocale,string>)[uiLocale]}<CountBadge count={incidentMissed}/></Link>}
+      {showUrgent&&<Link prefetch={false} href={administrationPortal?officeIncidents+"?help=1":inDedicatedPortal?promotionHelp:"/incidents"} className="fixed bottom-20 left-4 z-50 rounded-full bg-red-600 px-5 py-4 font-black text-white print:hidden lg:hidden">{({nl:"HELP",en:"HELP",fr:"AIDE",de:"HILFE"} as Record<SupportedUiLocale,string>)[uiLocale]}<CountBadge count={incidentMissed}/></Link>}
     </>}
   </div>
 }

@@ -69,6 +69,21 @@ test('ordinary Main cannot inherit or stage the isolated staff-register pilot',(
  }
 })
 
+test('only the configured Geoapify key can be introduced into canonical Main as a secret',()=>{
+ const profile=writableMainReleaseProfile()
+ const oldKey={name:'GEOAPIFY_API_KEY',type:'plain_text',text:'former-fixture-binding'}
+ const previous=[oldKey,{name:'RESEND_API_KEY',type:'secret_text'}]
+ const config=Object.entries(profile.config.vars).map(([name,text])=>({name,text,type:'plain_text'}))
+ const candidate=[previous[1],...config,{name:'GEOAPIFY_API_KEY',type:'secret_text'}]
+ const secretNames=['GEOAPIFY_API_KEY']
+ assert.equal(Object.hasOwn(planWritableMainVars(previous,profile,secretNames),'GEOAPIFY_API_KEY'),false)
+ assert.equal(verifyWritableMainBindings({previous,candidate,profile,secretNames}),true)
+ assert.throws(()=>verifyWritableMainBindings({previous,candidate:candidate.slice(0,-1),profile,secretNames}),/MISSING_OPTIONAL_SECRET/)
+ assert.throws(()=>verifyWritableMainBindings({previous,candidate:[...candidate.slice(0,-1),oldKey],profile,secretNames}),/MISSING_OPTIONAL_SECRET/)
+ assert.throws(()=>planWritableMainVars(previous,profile,['RESEND_API_KEY']),/OPTIONAL_SECRET_SCOPE/)
+ assert.equal(Object.hasOwn(profile.buildEnv,'GEOAPIFY_API_KEY'),false)
+})
+
 test('disposable pilot builds only its browser UI, with invalid fixture credentials and no grants',()=>{
  const ordinary=writableMainReleaseProfile(),disposable=disposableMainRegisterProfile()
  assert.notEqual(disposable.config.name,ordinary.config.name)

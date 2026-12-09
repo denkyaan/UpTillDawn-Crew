@@ -123,11 +123,11 @@ const financeRelated=new Set(["documents"])
 export const dynamic = "force-dynamic"
 
 // Preserve the same output on both the staff fast path and shared modules.
-function moduleHeading(title:string,intro:string,locale:keyof typeof ui){
+function moduleHeading(title:string,intro:string,locale:keyof typeof ui,adminTool=false){
  const u=ui[locale]
  return <>
   <div className="flex flex-wrap items-center justify-between gap-3">
-   <Link prefetch={false} href="/portals/administration" className="text-sm font-semibold text-violet-400 hover:underline">← {u.back}</Link>
+   <Link prefetch={false} href={adminTool?"/admin":"/portals/administration"} className="text-sm font-semibold text-violet-400 hover:underline">← {u.back}</Link>
   </div>
   <header className="rounded-2xl border bg-card p-5 sm:p-7">
    <p className="text-xs font-semibold uppercase tracking-wider text-violet-400">{u.section}</p>
@@ -141,14 +141,16 @@ function payrollSection(locale:keyof typeof ui,events:readonly {id:string;name:s
  return <section className="space-y-3 rounded-2xl border bg-card p-5"><h2 className="text-lg font-semibold">{({nl:"Payroll-export van goedgekeurde uren",fr:"Export des heures approuvées pour la paie",en:"Approved hours for payroll export",de:"Genehmigte Stunden für Lohnexport"} as const)[locale]}</h2><p className="text-sm text-muted-foreground">{({nl:"Alleen afgesloten sessies van goedgekeurde of vergrendelde werkstaten. De export bevat geregistreerde tijd en pauzes; loon en wettelijke overuren worden niet berekend.",fr:"Uniquement les sessions closes des feuilles approuvées ou verrouillées. Temps et pauses enregistrés, sans calcul salarial ni heures supplémentaires légales.",en:"Closed sessions from approved or locked timesheets only. Exports recorded time and breaks; wages and statutory overtime are not calculated.",de:"Nur abgeschlossene Sitzungen genehmigter oder gesperrter Zeitnachweise. Erfasste Zeit und Pausen; keine Lohn- oder gesetzliche Überstundenberechnung."} as const)[locale]}</p><div className="flex flex-wrap gap-2">{events.map(event=><a key={event.id} href={`/api/administration/payroll/export?event=${event.id}`} className="rounded-lg border px-3 py-2 text-sm">{event.name} · CSV</a>)}</div></section>
 }
 
-export default async function AdministrationModulePage({params,searchParams}:{params:Promise<{slug:string}>;searchParams?:Promise<{event?:string;page?:string;status?:string;case?:string;invoiceKind?:string;invoiceStatus?:string;invoicePage?:string;invoiceNumber?:string;invoiceFrom?:string;invoiceTo?:string;invoiceOverdue?:string;invoiceSort?:string;notificationPage?:string;create?:string;draft?:string}>}){
+export default async function AdministrationModulePage({params,searchParams,adminTool=false}:{params:Promise<{slug:string}>;searchParams?:Promise<{event?:string;page?:string;status?:string;case?:string;invoiceKind?:string;invoiceStatus?:string;invoicePage?:string;invoiceNumber?:string;invoiceFrom?:string;invoiceTo?:string;invoiceOverdue?:string;invoiceSort?:string;notificationPage?:string;create?:string;draft?:string}>;adminTool?:boolean}){
  const {slug}=await params
+ if(adminTool&&!(["staff","reports","automations","marketing"] as readonly string[]).includes(slug))notFound()
  const {event:requestedEvent,page:requestedPage,status:requestedCaseStatus,case:requestedCase,invoiceKind,invoiceStatus,invoicePage,invoiceNumber,invoiceFrom,invoiceTo,invoiceOverdue,invoiceSort,notificationPage,create:requestedCreate,draft:requestedDraft}=await (searchParams??Promise.resolve({event:undefined,page:undefined,status:undefined,case:undefined,invoiceKind:undefined,invoiceStatus:undefined,invoicePage:undefined,invoiceNumber:undefined,invoiceFrom:undefined,invoiceTo:undefined,invoiceOverdue:undefined,invoiceSort:undefined,notificationPage:undefined,create:undefined,draft:undefined}))
  const adminModule=administrationModules.find(item=>item.slug===slug&&slug!=="dashboard"&&slug!=="finance")
  if(!adminModule)notFound()
  if(slug==="contacts")redirect("/portals/administration/counterparties")
  const current=await getCurrentUser()
  if(!current)redirect("/login")
+ if(adminTool&&(current.role!=="admin"||current.account_blocked||(!current.isOwner&&(!current.realIsAdmin||!current.approved))))redirect("/unauthorized")
  if((!current.approved||Boolean(current.account_blocked))&&!current.isOwner)redirect("/portals")
  const supabase=await createClient()
  // The signed session already establishes real Admin/Maker authority. Only
@@ -169,7 +171,7 @@ export default async function AdministrationModulePage({params,searchParams}:{pa
    supabase.from("events").select("id,name").order("start_at",{ascending:false}).limit(100),
   ])
   return <main className="mx-auto w-full max-w-6xl space-y-6 p-4 sm:p-6">
-   {moduleHeading(adminModule.title[locale],intro[locale],locale)}
+   {moduleHeading(adminModule.title[locale],intro[locale],locale,adminTool)}
    {payrollSection(locale,payrollEvents.data??[])}
    {canUseAdminTools&&<a href="/api/uptilldawn/export" className="inline-flex rounded-lg border px-4 py-2 text-sm font-semibold">{({nl:'Uren exporteren (Excel)',fr:'Exporter les heures (Excel)',en:'Export work hours (Excel)',de:'Arbeitsstunden exportieren (Excel)'} as const)[locale]}</a>}
   </main>
@@ -270,7 +272,7 @@ export default async function AdministrationModulePage({params,searchParams}:{pa
  const intro=administrationWorkspaceIntro[slug]
  if(!intro)notFound()
  return <main className="mx-auto w-full max-w-6xl space-y-6 p-4 sm:p-6">
-  {moduleHeading(adminModule.title[locale],intro[locale],locale)}
+  {adminTool?moduleHeading(adminModule.title[locale],intro[locale],locale,true):moduleHeading(adminModule.title[locale],intro[locale],locale)}
   {["contracts","invoices","banking","ticketing","documents"].includes(slug)&&<ExternalServicesReadiness locale={locale} services={integrationServicesForWorkspace(slug,externalServicesReadiness(process.env))}/>} 
   {slug==="banking"&&pontoSetupAccess?.ok&&<PontoBankImport initialLocale={locale}/>}
   {slug==="invoices"&&<section className="rounded-2xl border bg-card p-5">
@@ -478,10 +480,10 @@ export default async function AdministrationModulePage({params,searchParams}:{pa
   </section>}
   {slug==="marketing"&&<section className="rounded-2xl border bg-card p-5">
    <h2 className="text-lg font-semibold">{({nl:"Promotiebeheer",fr:"Gestion de la promotion",en:"Promotion management",de:"Promotion verwalten"} as const)[locale]}</h2>
-   <p className="mt-2 text-sm text-muted-foreground">{({nl:"Beheer promotietaken binnen Administratie. Strikes en blokkeringen worden afzonderlijk beheerd.",fr:"Gérez les tâches promotionnelles dans Administration. Les avertissements et blocages sont gérés séparément.",en:"Manage promotion tasks inside Administration. Strikes and restrictions are managed separately.",de:"Promotionsaufgaben werden in der Verwaltung verwaltet. Verwarnungen und Sperren werden separat verwaltet."} as const)[locale]}</p>
+   <p className="mt-2 text-sm text-muted-foreground">{({nl:"Beheer promotietaken hier. Strikes en blokkeringen worden afzonderlijk beheerd.",fr:"Gérez les tâches promotionnelles ici. Les avertissements et blocages sont gérés séparément.",en:"Manage promotion tasks here. Strikes and restrictions are managed separately.",de:"Promotionsaufgaben werden hier verwaltet. Verwarnungen und Sperren werden separat verwaltet."} as const)[locale]}</p>
    <div className="mt-4 flex flex-wrap gap-3">
-    <Link prefetch={false} href="/portals/administration/promotion-tasks" className="rounded-lg border px-4 py-2 text-sm font-semibold hover:border-violet-400">{({nl:"Promotietaken",fr:"Tâches promotionnelles",en:"Promotion tasks",de:"Promotionsaufgaben"} as const)[locale]}</Link>
-    {(current.realIsAdmin||current.isOwner)&&<Link prefetch={false} href="/portals/administration/promotion-discipline" className="rounded-lg border px-4 py-2 text-sm font-semibold hover:border-violet-400">{({nl:"Strikes en blokkeringen",fr:"Avertissements et blocages",en:"Strikes and restrictions",de:"Verwarnungen und Sperren"} as const)[locale]}</Link>}
+    <Link prefetch={false} href={adminTool?"/admin/management/promotion-tasks":"/portals/administration/promotion-tasks"} className="rounded-lg border px-4 py-2 text-sm font-semibold hover:border-violet-400">{({nl:"Promotietaken",fr:"Tâches promotionnelles",en:"Promotion tasks",de:"Promotionsaufgaben"} as const)[locale]}</Link>
+    {(current.realIsAdmin||current.isOwner)&&<Link prefetch={false} href={adminTool?"/admin/management/promotion-discipline":"/portals/administration/promotion-discipline"} className="rounded-lg border px-4 py-2 text-sm font-semibold hover:border-violet-400">{({nl:"Strikes en blokkeringen",fr:"Avertissements et blocages",en:"Strikes and restrictions",de:"Verwarnungen und Sperren"} as const)[locale]}</Link>}
    </div>
   </section>}
   {inventoryScopeUnavailable&&<p role="status" data-inventory-scope-unavailable="true" className="rounded-xl border p-4 text-sm">

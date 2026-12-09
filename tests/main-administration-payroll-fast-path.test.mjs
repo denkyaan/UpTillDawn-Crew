@@ -9,11 +9,12 @@ import {renderToStaticMarkup} from 'react-dom/server'
 const file='app/(app)/portals/administration/modules/[slug]/page.tsx'
 const source=readFileSync(file,'utf8')
 const compiled=ts.transpileModule(source,{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022,jsx:ts.JsxEmit.ReactJSX}}).outputText
-const roles={right:{id:'right-id',approved:true,realIsAdmin:false,isOwner:false},blocked:{id:'right-id',approved:true,account_blocked:true,realIsAdmin:false,isOwner:false}}
+const roles={right:{id:'right-id',approved:true,realIsAdmin:false,isOwner:false},blocked:{id:'right-id',approved:true,account_blocked:true,realIsAdmin:false,isOwner:false},head:{id:'head-id',approved:true,role:'admin',realIsAdmin:true,isOwner:false}}
 const titles={nl:'Loonexport',fr:'Export paie',en:'Payroll export',de:'Lohnexport'}
 const headings={nl:'Payroll-export van goedgekeurde uren',fr:'Export des heures approuvées pour la paie',en:'Approved hours for payroll export',de:'Genehmigte Stunden für Lohnexport'}
+const otherTools=['reports','automations','marketing']
 
-function fixture({user=roles.right,canOpen=true,locale='nl',events=[{id:'sample-id',name:'QA event'}]}={}){
+function fixture({user=roles.right,canOpen=true,locale='nl',events=[{id:'sample-id',name:'QA event'}],adminTool=false,slug='staff'}={}){
  const calls=[]
  const redirect=path=>{throw Error('REDIRECT:'+path)}
  const query={select(fields){calls.push('select:'+fields);return query},order(col,options){calls.push('order:'+col+':'+options.ascending);return query},limit(n){calls.push('limit:'+n);return Promise.resolve({data:events})}}
@@ -23,16 +24,26 @@ function fixture({user=roles.right,canOpen=true,locale='nl',events=[{id:'sample-
   'next/navigation':{redirect,notFound:()=>{throw Error('NOT_FOUND')}},
   '@/lib/actions/auth':{getCurrentUser:async()=>user},
   '@/lib/server-locale':{requestUiLocale:async()=>locale},
-  '@/lib/supabase/crew-server':{createClient:async()=>({from(table){calls.push('table:'+table);assert.equal(table,'events');return query}})},
+  '@/lib/supabase/crew-server':{createClient:async()=>({from(table){
+   calls.push('table:'+table)
+   assert.ok(slug==='staff'?table==='events':['reports','automations','marketing'].includes(slug)&&['events','admin_automation_runs','tasks','timesheets'].includes(table))
+   return table==='events'?query:{
+    select(fields){calls.push('select:'+fields);return this},
+    order(col,options){calls.push('order:'+col+':'+options.ascending);return this},
+    limit(n){calls.push('limit:'+n);return Promise.resolve({data:[]})},
+   }
+  }})},
   '@/lib/portal-access-server':{currentPortalAssignments:async()=>{calls.push('assignments');return {data:[],error:null}}},
   '@/lib/portal-access':{canOpenPortal:()=>canOpen},
-  '@/lib/administration/modules':{administrationModules:[{slug:'staff',title:titles}]},
-  '@/lib/administration/workspace-copy':{administrationWorkspaceIntro:{staff:titles}},
-  '@/lib/administration/invoice-filter-validation':{invoiceDateRange:()=>{throw Error('INVOICE_INITIALIZED_ON_STAFF_ROUTE')}},
+  '@/lib/administration/modules':{administrationModules:['staff',...otherTools].map(slug=>({slug,title:titles}))},
+  '@/lib/administration/workspace-copy':{administrationWorkspaceIntro:Object.fromEntries(['staff',...otherTools].map(slug=>[slug,titles]))},
+  '@/lib/administration/invoice-filter-validation':{invoiceDateRange:()=>{if(slug==='staff')throw Error('INVOICE_INITIALIZED_ON_STAFF_ROUTE');return {from:null,to:null}}},
+  '@/lib/administration/inventory-discrepancy-summary':{readAdministrationInventorySummary:()=>null},
+  '@/lib/list-query':{listPage:()=>1},
  }
  const exports={}
  runInNewContext(compiled,{exports,require:name=>modules[name]??{}})
- return {calls,render:async()=>renderToStaticMarkup(await exports.default({params:Promise.resolve({slug:'staff'})}))}
+ return {calls,render:async()=>renderToStaticMarkup(await exports.default({params:Promise.resolve({slug}),adminTool}))}
 }
 
 test('authorized deputy renders exactly the usual localized payroll link with one event query',async()=>{
@@ -41,9 +52,53 @@ test('authorized deputy renders exactly the usual localized payroll link with on
   const html=await page.render()
   assert.ok(html.includes('>'+headings[locale]+'</h2>'))
   assert.ok(html.includes('href="/api/administration/payroll/export?event=sample-id"'))
+  assert.ok(html.includes('href="/portals/administration"'))
   assert.match(html,/>QA event · CSV<\/a>/)
   assert.deepEqual(page.calls,['assignments','table:events','select:id,name','order:start_at:false','limit:100'])
  }
+})
+
+test('shared Admin reports, automations and marketing render existing data and stay in the source portal',async()=>{
+ for(const [slug,expectedTables] of [['reports',['timesheets']],['automations',['admin_automation_runs','tasks']],['marketing',['events']]]){
+  for(const adminTool of [false,true]){
+   const page=fixture({user:roles.head,adminTool,slug})
+   const html=await page.render()
+   assert.ok(html.includes('href="'+(adminTool?'/admin':'/portals/administration')+'"'))
+   assert.deepEqual(page.calls.filter(call=>call.startsWith('table:')).map(call=>call.slice(6)),expectedTables)
+   if(slug==='marketing'){
+    const prefix=adminTool?'/admin/management/':'/portals/administration/'
+    const other=adminTool?'/portals/administration/':'/admin/management/'
+    for(const action of ['promotion-tasks','promotion-discipline']){
+     assert.ok(html.includes('href="'+prefix+action+'"'))
+     assert.ok(!html.includes('href="'+other+action+'"'))
+    }
+   }
+  }
+  const denied=fixture({user:roles.right,adminTool:true,slug})
+  await assert.rejects(denied.render,/REDIRECT:\/unauthorized/)
+  assert.deepEqual(denied.calls,[])
+ }
+})
+
+test('the signed Admin payroll view renders the same downloads and stays in Admin',async()=>{
+ for(const locale of Object.keys(headings)){
+  const page=fixture({user:roles.head,adminTool:true,locale})
+  const html=await page.render()
+  assert.ok(html.includes('>'+headings[locale]+'</h2>'))
+  assert.ok(html.includes('href="/api/administration/payroll/export?event=sample-id"'))
+  assert.ok(html.includes('href="/api/uptilldawn/export"'))
+  assert.ok(html.includes('href="/admin"'))
+  assert.ok(!html.includes('/portals/administration'))
+  assert.deepEqual(page.calls,['table:events','select:id,name','order:start_at:false','limit:100'])
+ }
+ for(const user of [roles.right,roles.blocked,{...roles.head,role:'staff'}, {...roles.head,approved:false}]){
+  const page=fixture({user,adminTool:true})
+  await assert.rejects(page.render,/REDIRECT:\/unauthorized/)
+  assert.deepEqual(page.calls,[])
+ }
+ const invalid=fixture({user:roles.head,adminTool:true,slug:'finance'})
+ await assert.rejects(invalid.render,/NOT_FOUND/)
+ assert.deepEqual(invalid.calls,[])
 })
 
 test('anonymous, blocked and unassigned users cannot query payroll events',async()=>{

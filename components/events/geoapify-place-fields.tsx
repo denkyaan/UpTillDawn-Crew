@@ -41,6 +41,7 @@ export function GeoapifyPlaceFields({
   const blurTimer=useRef<number|undefined>(undefined)
   const lookup=useRef<AbortController|null>(null)
   const resumeOnRefocus=useRef(false)
+  const typedField=useRef<Field|null>(null)
   useEffect(()=>()=>window.clearTimeout(blurTimer.current),[])
   const [venue,setVenue]=useState(defaultVenue||"")
   const [address,setAddress]=useState(defaultAddress||"")
@@ -107,6 +108,7 @@ export function GeoapifyPlaceFields({
 
   const editField=(field:Field,value:string)=>{
     lookup.current?.abort()
+    typedField.current=field
     if(field==="venue")setVenue(value)
     else setAddress(value)
     if(field==="address"||!address.trim())clearLink()
@@ -141,6 +143,7 @@ export function GeoapifyPlaceFields({
   }
 
   const selectSuggestion=(suggestion:AddressSuggestion)=>{
+    typedField.current=null
     if(focused==="venue"||!venue.trim())setVenue((suggestion.name||suggestion.addressLine1||suggestion.formatted).slice(0,200))
     setAddress(suggestion.formatted.slice(0,500))
     setEdited(false)
@@ -155,6 +158,7 @@ export function GeoapifyPlaceFields({
     if(event.key==="Escape"&&onlineLookup&&edited){
       event.preventDefault()
       lookup.current?.abort()
+      typedField.current=null
       setEdited(false);setSuggestions([]);setActiveIndex(-1);setLoading(false);setError(false);setLookupDone(false)
       return
     }
@@ -195,7 +199,17 @@ export function GeoapifyPlaceFields({
 
   return <div data-no-translate className="grid gap-3 md:grid-cols-2">
     {!lookupUnavailable&&<label className="md:col-span-2 flex items-center gap-2 text-xs">
-      <input type="checkbox" checked={onlineLookup} onChange={event=>{lookup.current?.abort();setOnlineLookup(event.target.checked);setEdited(false);setSuggestions([]);setError(false);setLoading(false)}}/>
+      <input type="checkbox" checked={onlineLookup} onChange={event=>{
+        lookup.current?.abort()
+        const enabled=event.target.checked
+        setOnlineLookup(enabled);setEdited(false);setSuggestions([]);setActiveIndex(-1);setError(false);setLoading(false);setLookupDone(false)
+        const field=typedField.current
+        if(!enabled||!field)return
+        const text=(field==="venue"?venue:address).trim()
+        if(text.length<2||text.length>200)return
+        document.getElementById(field==="venue"?venueId:addressId)?.focus()
+        setFocused(field);setEdited(true)
+      }}/>
       {t.lookup}
     </label>}
     {lookupUnavailable&&<p role="status" className="md:col-span-2 text-xs">{t.unavailable}</p>}

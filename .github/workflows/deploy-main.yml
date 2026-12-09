@@ -92,6 +92,7 @@ jobs:
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          MAIN_GEOAPIFY_API_KEY: ${{ secrets.MAIN_QA_GEOAPIFY_API_KEY || secrets.GEOAPIFY_API_KEY }}
         run: node modern/scripts/publish-main-writable-release.mjs
       - name: Confirm public Main routes and session boundary
         timeout-minutes: 1
@@ -134,6 +135,7 @@ jobs:
         env:
           E2E_MAIN_QA_BASE_URL: https://uptilldawn-main.uptilldawn.workers.dev
           E2E_MAIN_QA_PASSWORD: ${{ secrets.MAIN_QA_BOT_PASSWORD }}
+          E2E_MAIN_QA_ADDRESS_LOOKUP: '1'
         run: node scripts/e2e-seven-main-bots.mjs --standalone-readonly
       - name: Keep the Main audit verdict without signed screenshots
         if: always()

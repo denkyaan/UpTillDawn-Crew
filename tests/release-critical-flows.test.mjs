@@ -58,7 +58,7 @@ test('release gate keeps role-aware mobile navigation and help discoverability',
   const [mobile,roles,help]=await Promise.all([
     read('components/layout/mobile-nav.tsx'),
     read('lib/role-ui.ts'),
-    read('lib/ui-field-help.ts'),
+    Promise.all([read('lib/ui-field-help.ts'),read('lib/ui-navigation-help.ts')]).then(parts=>parts.join('\n')),
   ])
   for(const role of ['staff','responsible_lead','admin'])assert.ok(roles.includes(role),role)
   for(const key of ['ASSIGNED_EVENT_KEYS','STAFF_ACTIVE_SHIFT_KEYS','RESPONSIBLE_ACTIVE_SHIFT_KEYS'])assert.ok(mobile.includes(key),key)

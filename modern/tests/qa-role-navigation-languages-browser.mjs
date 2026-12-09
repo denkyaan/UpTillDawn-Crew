@@ -21,6 +21,8 @@ const server=createServer(async(req,res)=>{
 })
 await new Promise(r=>server.listen(55350,'127.0.0.1',r))
 const id='41c1d478-d738-4648-8824-f9ccf21ca701'
+const promotionEvent='41c1d478-d738-4648-8824-f9ccf21ca702'
+const promotionDesk='41c1d478-d738-4648-8824-f9ccf21ca703'
 const signedUser={id,email:'fixture@example.invalid',aud:'authenticated',role:'authenticated',app_metadata:{},user_metadata:{},identities:[],created_at:'2026-01-01T00:00:00Z'}
 const encode=value=>Buffer.from(JSON.stringify(value)).toString('base64url')
 const expires_at=Math.floor(Date.now()/1000)+3600
@@ -39,7 +41,7 @@ try{
   try{
    await ctx.addCookies([{name:'sb-127-auth-token',value:'base64-'+encode(session),url:origin},{name:'uptilldawn-language',value:language,url:origin},{name:'uptilldawn-language-source',value:'account',url:origin}])
    await ctx.routeWebSocket('**/*',socket=>socket.close())
-   let unavailable=false,directoryReads=0
+   let unavailable=false,directoryReads=0,activePromotionShift=false
    const userRole=role==='promotion'?'staff':role
    const profile={id,role:userRole,effective_role:userRole,full_name:'Fictieve medewerker',approved:true,account_blocked:false,is_owner:false,verified_email:signedUser.email}
    await ctx.route('**/*',async r=>{
@@ -50,6 +52,15 @@ try{
     if(key==='upt_promotion_directory')directoryReads++
     let status=200
     let response=key==='upt_current_session_context'?[profile]:loc.pathname==='/auth/v1/user'?signedUser:key==='upt_promotion_is_blocked'?false:key==='upt_my_portal_assignments'&&role==='promotion'?[{portal:'promotion',role:'promoter',approved:true,revoked_at:null}]:[]
+    if(role==='promotion'){
+     if(key==='upt_own_profile_details')response=[{...profile,home_address:'Fixture Street 42',email:signedUser.email}]
+     if(key==='upt_current_profile_completion')response=[{required:false,completed:true}]
+     if(activePromotionShift&&key==='shifts')response=[{id:promotionDesk,event_id:promotionEvent,workplace_id:promotionDesk,
+      scheduled_start:'2026-01-01T00:00:00Z',scheduled_end:'2099-01-01T00:00:00Z',events:{name:'Fictional event'},workplaces:{name:'Fictional floor'}}]
+     if(activePromotionShift&&key==='events')response=[{id:promotionEvent,name:'Fictional event',address:''}]
+     if(activePromotionShift&&key==='upt_current_work_context')response=[{event_id:promotionEvent,workplace_id:promotionDesk,
+      event_name:'Fictional event',workplace_name:'Fictional floor'}]
+    }
     if(unavailable&&key==='upt_my_portal_assignments'){status=503;response={code:'PGRST000',message:'fixture unavailable'}}
     if((r.request().headers().accept||'').includes('application/vnd.pgrst.object')&&Array.isArray(response))response=response[0]??null
     return r.fulfill({status,json:response,headers:{'access-control-allow-origin':origin,'access-control-allow-headers':'*','access-control-allow-methods':'GET,POST,HEAD,OPTIONS','content-range':'0-0/0'}})
@@ -82,6 +93,26 @@ try{
     await tapOrClick(page.getByRole('link',{name:copy.retry,exact:true}))
     await page.getByRole('heading',{name:copy.teamTitle,exact:true}).waitFor()
     assert.equal(page.url(),saved,'retry preserves the selected path and query')
+    const profilePath='/portals/promotion/profile'
+    if(mobile)await page.goto(origin+profilePath)
+    else await page.locator('header a[href="'+profilePath+'"]').click()
+    await page.waitForURL(origin+profilePath)
+    await page.locator('[data-own-profile-form]').waitFor()
+    assert.equal(await page.locator('[data-own-profile-form] input[name="address"]').inputValue(),'Fixture Street 42')
+    activePromotionShift=true
+    await page.goto(origin+'/portals/promotion')
+    const helpPath='/portals/promotion/help'
+    if(mobile)await page.locator('a[href="'+helpPath+'"]').tap()
+    else await page.goto(origin+helpPath)
+    await page.waitForURL(origin+helpPath)
+    await page.locator('[data-action="incident-submit"]').waitFor()
+    assert.equal(await page.locator('form select[name="event"]').inputValue(),promotionEvent)
+    assert.equal(await page.locator('form select[name="workplace"]').inputValue(),promotionDesk)
+    assert.equal(await page.locator('a[href="/incidents"]').count(),0)
+    await app.waitFor()
+    await page.evaluate(()=>window.dispatchEvent(new Event('offline')))
+    await tapOrClick(page.locator('[data-sync-state="offline"] a[href="/portals/promotion/sync"]'))
+    await page.waitForURL(origin+'/portals/promotion/sync')
    }else{
     await page.goto(origin+'/events')
     const btn=page.locator('button[data-role-category=events]:visible')
