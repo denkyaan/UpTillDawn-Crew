@@ -20,6 +20,14 @@ const EMPTY:AdminSelection={eventId:null,workplaceId:null,userId:null,shiftId:nu
 const KEY="uptilldawn-admin-selection-v1"
 const Context=createContext<Value|null>(null)
 
+function selectionId(value:unknown){
+  return typeof value==="string"&&/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(value)?value.toLowerCase():null
+}
+function checkedSelection(value:AdminSelection):AdminSelection{
+  return {...value,eventId:selectionId(value.eventId),workplaceId:selectionId(value.workplaceId),
+    userId:selectionId(value.userId),shiftId:selectionId(value.shiftId)}
+}
+
 function encodeHref(base:string,selection:AdminSelection){
   const [path,hashPart]=base.split("#",2)
   const [pathname,queryPart]=path.split("?",2)
@@ -54,14 +62,14 @@ export function AdminSelectionProvider({children}:{children:React.ReactNode}){
           shiftId:params.get("shift"),
           focus:params.get("focus"),
         }
-        setState({...EMPTY,...saved,...Object.fromEntries(Object.entries(fromUrl).filter(([,value])=>Boolean(value)))})
+        setState(checkedSelection({...EMPTY,...saved,...Object.fromEntries(Object.entries(fromUrl).filter(([,value])=>value!==null))}))
       }catch{setState(EMPTY)}
     })
   },[])
 
   const setSelection=useCallback((patch:Patch)=>{
     setState(current=>{
-      const next={...current,...patch}
+      const next=checkedSelection({...current,...patch})
       try{window.localStorage.setItem(KEY,JSON.stringify(next))}catch{}
       return next
     })
@@ -72,7 +80,7 @@ export function AdminSelectionProvider({children}:{children:React.ReactNode}){
     try{window.localStorage.removeItem(KEY)}catch{}
   },[])
 
-  const href=useCallback((base:string,patch:Patch={})=>encodeHref(base,{...selection,...patch}),[selection])
+  const href=useCallback((base:string,patch:Patch={})=>encodeHref(base,checkedSelection({...selection,...patch})),[selection])
   const value=useMemo(()=>({selection,setSelection,clearSelection,href}),[selection,setSelection,clearSelection,href])
   return <Context.Provider value={value}>{children}</Context.Provider>
 }

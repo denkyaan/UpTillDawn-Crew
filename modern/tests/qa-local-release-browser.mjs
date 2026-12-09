@@ -62,8 +62,8 @@ assert.equal(cases.reduce((n,c)=>n+c.paths.length,0),44)
 const extendedStatic=process.env.UPT_LOCAL_EXTEND_STATIC_ROUTES==='1'
 if(extendedStatic){
  const additions=Object.values(extraStaticByRole).flat()
- assert.equal(additions.length,51)
- assert.equal(new Set(additions).size,51)
+ assert.equal(additions.length,53)
+ assert.equal(new Set(additions).size,53)
  const baseline=new Set(cases.flatMap(role=>role.paths))
  assert.ok(additions.every(path=>!baseline.has(path)),'EXTRA_STATIC_MUST_NOT_DUPLICATE_ORIGINAL_COMPARISONS')
  for(const role of cases){
@@ -102,9 +102,9 @@ const scenarioKey=x=>[x.role,x.kind,x.language,x.device,x.kind==='landing'?'land
 const planned=allRoles.flatMap(role=>role.role==='maker'?devices.map(d=>scenarioKey({role:role.role,kind:'maker-choice',language:'nl',device:d.name,path:'/maker-mode'})):[...locales.flatMap(language=>devices.map(d=>scenarioKey({role:role.role,kind:'landing',language,device:d.name}))),...devices.flatMap(d=>role.paths.map(path=>scenarioKey({role:role.role,kind:'deep',language:'nl',device:d.name,path})))])
 for(const device of devices)for(const path of fallbackPaths)planned.push(scenarioKey({role:'administration',kind:'fallback',language:'nl',device:device.name,path}))
 const plannedLogins=allRoles.flatMap(r=>['browser-form','original-http-session'].map(kind=>r.role+'|'+kind))
-// 146 original comparisons, plus desktop/mobile coverage of 51 signed
+// 146 original comparisons, plus desktop/mobile coverage of 53 signed
 // static paths, seven data-bound routes and two unknown-route outcomes.
-assert.equal(planned.length,146+(extendedStatic?102:0)+(extendedDynamic?14:0)+fallbackPaths.length*2)
+assert.equal(planned.length,146+(extendedStatic?106:0)+(extendedDynamic?14:0)+fallbackPaths.length*2)
 assert.equal(new Set(planned).size,planned.length)
 const reportDir=resolve(root,'test-results/phase-two-three-local-native')
 mkdirSync(reportDir,{recursive:true})
