@@ -321,18 +321,23 @@ async function assertAdministrationClickWorkflows(page,role,locale,viewport){
      '/portals/administration/modules/artists/new?contract=1')
    }
   }
-  const home=page.locator('nav [data-administration-category="overview"]')
-  await Promise.all([
-   page.waitForURL(target=>target.pathname==='/portals/administration',{waitUntil:'commit',timeout:40000}),
-   home.click({timeout:20000}),
-  ])
   try{
+   const home=page.locator('nav a[data-administration-category="overview"]')
+   await home.waitFor({state:'visible',timeout:15000})
+   const overview=administrationRoute('dashboard')
+   assert.equal(await home.getAttribute('href'),overview,'Overview must link to the current portal')
+   await Promise.all([
+    page.waitForURL(url(overview),{waitUntil:'commit',timeout:30000}),
+    home.click({timeout:15000}),
+   ])
    await page.locator('[data-administration-overview-ready="true"] h1').waitFor({state:'visible',timeout:30000})
   }catch(error){
    const body=(await page.locator('body').innerText().catch(()=>''))||''
    if(/Error 1102|Worker exceeded resource limits/i.test(body))
     throw Error('Cloudflare Worker 1102 while returning to Administration overview; Worker resource limits exceeded')
-   throw error
+   if(!published)throw error
+   // Keep the failing step in the public verdict, not a possibly private URL or page content.
+   throw Object.assign(new Error('Overview route not confirmed'),{name:'OverviewReturnAfter-'+slug})
   }
   mark(role,locale,viewport,'administration-return-overview','/portals/administration')
  }

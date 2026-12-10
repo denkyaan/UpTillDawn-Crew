@@ -5,8 +5,7 @@ const admin=readFileSync('components/administration/administration-navigation.ts
 const mobile=readFileSync('components/layout/mobile-nav.tsx','utf8')
 const shell=readFileSync('components/layout/app-layout.tsx','utf8')
 test('administration overview navigates client-side without a full page reload',()=>{
- assert.match(admin,/usePathname,useRouter/)
- assert.match(admin,/router\.push\("\/portals\/administration"\)/)
+ assert.match(admin,/<Link key=\{group\.key\} data-administration-category=\{group\.key\} href=\{route\("dashboard"\)\}/)
  assert.doesNotMatch(admin,/window\.location\.(?:assign|href|replace)/)
 })
 test('mobile and administration tabs communicate their expansion to the AI overlay',()=>{

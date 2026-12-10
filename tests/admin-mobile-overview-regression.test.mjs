@@ -17,7 +17,7 @@ test('mobile admin AI and chat leave room for each portal navigation',async()=>{
  assert.match(administration,/id="administration-subtabs"/)
  assert.match(administration,/previous=>previous\?\.pathname===pathname&&previous\.key===group\.key\?\{key:"overview",pathname\}/)
  assert.match(administration,/selectedCategory\?\.pathname===pathname/)
- assert.match(administration,/aria-expanded=\{group\.key==="overview"\?undefined:visible&&selected\.key===group\.key\}/)
+ assert.match(administration,/aria-expanded=\{visible&&selected\.key===group\.key\}/)
  assert.match(administration,/id="administration-subtabs"/)
  assert.match(layout,/stackedAboveAdminAi=\{Boolean\(isAdmin\)\}/)
  assert.match(chat,/stackedAboveAdminAi \? "calc\(5\.5rem \+ env\(safe-area-inset-bottom\)\)"/)
