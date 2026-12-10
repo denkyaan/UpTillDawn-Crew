@@ -11,7 +11,7 @@ test('registered sales are calculated over the entire selected scope, with refun
     {transaction_type:'sale',total_cents:700,payment_method:'cash',sale_category:'token'},
     {transaction_type:'refund',total_cents:200,payment_method:'card',sale_category:'merch'},
   ]
-  assert.deepEqual(summarizeSalesRevenue(rows),{event:1700,merch:1000,token:700,cash:700,card:1000})
+  assert.deepEqual(summarizeSalesRevenue(rows),{event:1700,merch:1000,token:700,cash:700,card:1000,gross:1900,refundedCash:0,refundedCard:200})
   assert.equal(revenueCoverageComplete(rows.length,rows.length),true)
 })
 

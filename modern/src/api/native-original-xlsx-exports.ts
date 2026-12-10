@@ -12,7 +12,7 @@ import {ownRegisterExport,ownRegisterCorrectionsTitle,ownRegisterCorrectionsWidt
 
 import {ownWorkplaceExportRows,scopedOwnWorkplaceExportRows,ownWorkplaceExportTitle,ownWorkplaceExportWidths,ownWorkplaceHeaderRow,ownWorkplaceMoneyColumn} from "../../../lib/sales/own-register-workplace-export.ts"
 import {confirmedSalesExportDesk,salesExportFilename,salesExportScope} from "../../../lib/sales/sales-export-scope.ts"
-import {legacyCashExpectedUnknown,legacyCashOpeningUnknown,legacySalesCloseout} from "../../../lib/sales/legacy-sales-closeout.ts"
+import {legacyCashExpectedUnknown,legacyCashOpeningUnknown,legacyRefundSummary,legacySalesCloseout} from "../../../lib/sales/legacy-sales-closeout.ts"
 
 type Row=Record<string,unknown>
 const mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
@@ -119,11 +119,13 @@ export async function nativeSalesXlsx(db:SupabaseClient,request:Request,userId:s
    {value:money(till.netCashCents),style:1},
    till.expectedCents===null?legacyCashExpectedUnknown:{value:money(till.expectedCents),style:1}])
  }
+ summary.push([])
+ for(const [label,cents] of legacyRefundSummary(net))summary.push([label,{value:money(cents),style:1}])
  if(desk)summary.push(["Bereik: alleen deze werkplek",desk.name,desk.id])
  return download([
   {name:"Transacties",rows,widths:[25,28,24,28,14,14,10,14,14,16,24,36,29],
    boldRows:[1],freezeHeader:true,autoFilter:"A1:M1"},
-  {name:"Samenvatting",rows:summary,widths:[28,28,28,20],boldRows:[11]},
+  {name:"Samenvatting",rows:summary,widths:[36,28,28,20],boldRows:[11]},
   {name:ownRegisterExportTitle,rows:own,widths:[...ownRegisterExportWidths],boldRows:[4]},
   {name:ownWorkplaceExportTitle,rows:byWorkplace,widths:[...ownWorkplaceExportWidths],boldRows:byWorkplace.length>=ownWorkplaceHeaderRow?[ownWorkplaceHeaderRow]:[]},
   {name:ownRegisterCorrectionsTitle,rows:corrections,widths:[...ownRegisterCorrectionsWidths],boldRows:corrections.length>=4?[4]:[]}

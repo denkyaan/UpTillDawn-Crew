@@ -94,6 +94,13 @@ const exportWorkplaceCopy={
  nl:'Deze werkplek exporteren (Excel)',en:'Export this workplace (Excel)',
  fr:'Exporter ce poste (Excel)',de:'Diesen Arbeitsplatz exportieren (Excel)',
 }
+const refundOnly=process.env.UPT_SALES_REFUNDS_BROWSER_ONLY==='1'
+const refundTitles={
+ nl:['Bruto verkoop vóór terugbetalingen','Terugbetaald via cash','Terugbetaald via kaart'],
+ en:['Gross sales before refunds','Refunded in cash','Refunded by card'],
+ fr:['Ventes brutes avant remboursements','Remboursé en espèces','Remboursé par carte'],
+ de:['Bruttoumsatz vor Erstattungen','Bar erstattet','Per Karte erstattet'],
+}
 const exportOnly=process.env.UPT_SALES_EXPORT_BROWSER_ONLY==='1'
 const salesExportPath='/api/uptilldawn/sales-export'
 const exportBytes=Buffer.from(buildXlsx([{name:'Synthetic register',rows:[['Selected workplace',workplace]]}]))
@@ -215,6 +222,13 @@ try{
      if(outage==='events'&&key==='events'||outage==='places'&&key==='workplaces'||outage==='sales'&&key==='sales_transactions'){
       return r.fulfill({status:503,json:{code:'PGRST000',message:'fixture unavailable'},headers})
      }
+     if(key==='sales_transactions'&&outage==='refunds'){
+      const fixture={event_id:eventId,workplace_id:workplace,created_at:recordedAt,sale_category:'merch',quantity:1}
+      const ledger=[['sale','cash',1238],['refund','cash',200],['refund','card',50]]
+      return r.fulfill({status:200,json:ledger.map(([type,method,cents],i)=>({...fixture,id:'refund-fixture-'+i,
+       product_name:'Fixture '+type,transaction_type:type,payment_method:method,total_cents:cents,unit_price_cents:cents})),
+       headers:{...headers,'content-range':'0-2/3'}})
+     }
      if(key==='sales_transactions'&&['bad-sale','good-sale','wrong-post','missing-count','inconsistent-count'].includes(outage)){
       return r.fulfill({status:200,json:[{id:'proof-row',event_id:eventId,workplace_id:outage==='wrong-post'?archived:workplace,
        product_name:'Fixture exact sale',created_at:recordedAt,transaction_type:'sale',sale_category:'merch',
@@ -237,6 +251,27 @@ try{
      const blocked=base+'&workplace='+archived
      const scoped=base+'&workplace='+workplace
      salesReads=[];documentReads=0;outage=''
+     if(!exportOnly){
+      const amounts=page.locator('[data-legacy-refund-breakdown]')
+      outage='refunds'
+      await go(scoped)
+      await amounts.waitFor()
+      assert.deepEqual(await amounts.locator('dt').allInnerTexts(),refundTitles[locale])
+      const numberLocale={nl:'nl-BE',en:'en-GB',fr:'fr-BE',de:'de-DE'}[locale]
+      const euro=new Intl.NumberFormat(numberLocale,{style:'currency',currency:'EUR'})
+      for(const [kind,value] of [['gross',12.38],['cash',2],['card',0.50]]){
+       assert.equal((await amounts.locator('[data-legacy-amount="'+kind+'"]').innerText()).normalize('NFKC'),euro.format(value).normalize('NFKC'))
+      }
+      assert.equal(page.url(),scoped)
+      assert.deepEqual(salesReads.at(-1),['eq.'+eventId,'eq.'+workplace])
+      outage='missing-count'
+      await go(scoped)
+      await page.getByRole('row').filter({hasText:'Fixture exact sale'}).waitFor()
+      assert.equal(await amounts.count(),0,'refund totals require the exact count')
+      outage=''
+      if(refundOnly){checked++;console.log('PASS isolated refund breakdown',locale,mobile?'mobile':'desktop',portal);continue}
+      salesReads=[];documentReads=0
+     }
      await go(blocked)
      await page.getByText(badScope,{exact:false}).waitFor()
      assert.equal(page.url(),blocked)

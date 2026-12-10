@@ -44,11 +44,14 @@ export function validLegacyRegister(row:Record<string,unknown>,event:string):boo
 }
 
 export function summarizeSalesRevenue(rows:readonly SalesRevenueRow[]){
-  const totals={event:0,merch:0,token:0,cash:0,card:0}
+  const totals={event:0,merch:0,token:0,cash:0,card:0,gross:0,refundedCash:0,refundedCard:0}
   for(const row of rows){
     const cents=legacyCents(row)
     if(cents===null)throw Error('Invalid recorded sale amount')
-    const signed=(row.transaction_type==='refund'?-1:1)*cents
+    const refund=row.transaction_type==='refund'
+    const signed=refund?-cents:cents
+    if(refund)totals[row.payment_method==='cash'?'refundedCash':'refundedCard']+=cents
+    else totals.gross+=cents
     totals.event+=signed
     if(row.sale_category==='merch')totals.merch+=signed
     if(row.sale_category==='token')totals.token+=signed

@@ -114,6 +114,10 @@ test("native sales preserves the original transaction and summary sheets with re
  assert.match(sums,/Samenvatting|Netto omzet/)
  assert.match(sums,/<v>8<\/v>/)
  assert.match(sums,/<c r="D12" s="1"><v>15<\/v><\/c>/)
+ assert.match(sums,/Bruto verkoop vóór terugbetalingen/)
+ assert.match(sums,/<c r="B14" s="1"><v>10<\/v><\/c>/)
+ assert.match(sums,/<c r="B15" s="1"><v>0<\/v><\/c>/)
+ assert.match(sums,/<c r="B16" s="1"><v>2<\/v><\/c>/)
  assert.ok(db.calls.includes("upt_is_admin"))
 })
 test("native sales separates the signed cashier ledger and refuses incomplete mixed data",async()=>{

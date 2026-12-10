@@ -16,7 +16,7 @@ test('closeout keeps cash sales without an opening float and distinguishes expli
   transaction('refund-only','E',300,'cash','refund'),
  ]
  assert.deepEqual(legacySalesCloseout(rows,[register('C',0),register('D',500)],event),{
-  net:{event:2225,cash:1325,card:900,merch:2225,token:0},
+  net:{event:2225,cash:1325,card:900,merch:2225,token:0,gross:2925,refundedCash:700,refundedCard:0},
   tills:[
    {workplaceId:'A',openingCents:null,netCashCents:1400,expectedCents:null},
    {workplaceId:'C',openingCents:0,netCashCents:225,expectedCents:225},
