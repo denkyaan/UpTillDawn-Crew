@@ -56,9 +56,15 @@ jobs:
           npm --prefix modern ci --prefer-offline --no-audit --no-fund
           npx playwright install --with-deps chromium
       - name: Prove Tokens, Drank and Merch using disposable data
+        if: ${{ !startsWith(github.head_ref, 'qa/main-register-staff-pilot-') }}
         env:
           QA_EXPECTED_PROPOSAL_SHA: ${{ github.event.pull_request.head.sha }}
         run: bash scripts/qa-main-register-package.sh
+      - name: Prove Staff-only trial artifact and Admin remains off
+        if: startsWith(github.head_ref, 'qa/main-register-staff-pilot-')
+        env:
+          QA_EXPECTED_PROPOSAL_SHA: ${{ github.event.pull_request.head.sha }}
+        run: bash scripts/qa-main-staff-only-artifact.sh
 
   fast:
     name: Snelle Main-controle

@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {MAIN_ORIGIN, MAIN_QA_DATABASE, PRODUCTION_DATABASE, runtimeForRequest} from '../src/api/runtime-scope.ts'
 import {releaseTopology} from '../scripts/standalone-release-plan.mjs'
-import {disposableMainRegisterProfile,planWritableMainVars,writableMainReleaseProfile,verifyWritableMainBindings} from '../scripts/main-writable-release-profile.mjs'
+import {disposableMainRegisterProfile,staffOnlyMainTrialDryRunProfile,planWritableMainVars,writableMainReleaseProfile,verifyWritableMainBindings} from '../scripts/main-writable-release-profile.mjs'
 
 test('writable release uses canonical Main and a matched client and Worker profile',()=>{
  const topology=releaseTopology()
@@ -100,5 +100,22 @@ test('disposable pilot builds only its browser UI, with invalid fixture credenti
  assert.equal(disposable.buildEnv.VITE_REGISTER_CLOSEOUT_REHEARSAL,'1')
  assert.ok(!Object.keys(disposable.config.vars).some(name=>name.startsWith('UPT_STAFF_REGISTER_')))
  const candidate=Object.entries(disposable.config.vars).map(([name,text])=>({name,text,type:'plain_text'}))
+ assert.throws(()=>verifyWritableMainBindings({previous:[],candidate}),/RUNTIME_VARIABLE_MISMATCH/)
+})
+
+test('Staff-only pilot dry run cannot alter ordinary publish or enable Admin cash closeout',()=>{
+ const ordinary=writableMainReleaseProfile(),combined=disposableMainRegisterProfile(),pilot=staffOnlyMainTrialDryRunProfile()
+ assert.equal(pilot.config.name,'uptilldawn-main-staff-trial-dry-run')
+ assert.notEqual(pilot.config.name,ordinary.config.name)
+ assert.notEqual(pilot.config.name,combined.config.name)
+ assert.equal(pilot.config.workers_dev,false)
+ assert.equal(pilot.config.preview_urls,false)
+ assert.equal(pilot.config.vars.SUPABASE_ANON_KEY,'sb_publishable_signed_register_fixture')
+ assert.equal(pilot.buildEnv.VITE_STAFF_REGISTER_UI,'1')
+ assert.equal(pilot.buildEnv.VITE_STAFF_REGISTER_REHEARSAL,'0')
+ assert.equal(pilot.buildEnv.VITE_REGISTER_CLOSEOUT_REHEARSAL,'0')
+ assert.ok(!Object.keys(pilot.config.vars).some(name=>name.startsWith('UPT_STAFF_REGISTER_')))
+ assert.equal(ordinary.buildEnv.VITE_STAFF_REGISTER_UI,'0')
+ const candidate=Object.entries(pilot.config.vars).map(([name,text])=>({name,text,type:'plain_text'}))
  assert.throws(()=>verifyWritableMainBindings({previous:[],candidate}),/RUNTIME_VARIABLE_MISMATCH/)
 })

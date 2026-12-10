@@ -1,26 +1,29 @@
 import {execFileSync} from 'node:child_process'
 import {lstatSync,mkdirSync,mkdtempSync,readdirSync,readFileSync,rmSync,writeFileSync} from 'node:fs'
 import {relative,resolve} from 'node:path'
-import {disposableMainRegisterProfile,writableMainReleaseProfile} from './main-writable-release-profile.mjs'
+import {disposableMainRegisterProfile,staffOnlyMainTrialDryRunProfile,writableMainReleaseProfile} from './main-writable-release-profile.mjs'
 import {sha256Bytes,parseMainStandaloneAssetEvidence} from './main-standalone-asset-evidence.mjs'
 
 const modern=resolve(import.meta.dirname,'..')
 const root=resolve(modern,'..')
 const args=process.argv.slice(2)
 const disposable=args.length===1&&args[0]==='--disposable-register'
-if(args.length&&!disposable)throw Error('MAIN_WRITABLE_WRONG_ARGUMENTS')
-const output=resolve(root,disposable?'test-results/main-disposable-register':'test-results/main-writable-release')
+const staffPilot=args.length===1&&args[0]==='--staff-pilot-dry-run'
+const fixture=disposable||staffPilot
+if(args.length&&!fixture)throw Error('MAIN_WRITABLE_WRONG_ARGUMENTS')
+const output=resolve(root,staffPilot?'test-results/main-staff-trial-dry-run':
+ disposable?'test-results/main-disposable-register':'test-results/main-writable-release')
 const sha=execFileSync('git',['rev-parse','HEAD'],{cwd:root,encoding:'utf8'}).trim()
 if(!/^[a-f0-9]{40}$/.test(sha)||process.env.QA_VALIDATED_SHA!==sha)throw Error('MAIN_WRITABLE_WRONG_SHA')
-if((disposable||process.env.GITHUB_ACTIONS==='true')&&
+if((fixture||process.env.GITHUB_ACTIONS==='true')&&
    execFileSync('git',['status','--porcelain','--untracked-files=no'],{cwd:root,encoding:'utf8'}).trim())
  throw Error('MAIN_WRITABLE_DIRTY_CHECKOUT')
-const {config,buildEnv}=disposable?disposableMainRegisterProfile():writableMainReleaseProfile()
+const {config,buildEnv}=staffPilot?staffOnlyMainTrialDryRunProfile():disposable?disposableMainRegisterProfile():writableMainReleaseProfile()
 const withoutCloudCredentials=Object.fromEntries(Object.entries(process.env)
  .filter(([name])=>!name.startsWith('VITE_')&&!name.startsWith('CLOUDFLARE_')&&name!=='CF_API_TOKEN'))
 const env={...withoutCloudCredentials,...buildEnv,WRANGLER_SEND_METRICS:'false'}
 const tmp=mkdtempSync(resolve(modern,'.wrangler-standalone-writable-'))
-const dist=disposable?resolve(output,'assets'):resolve(modern,'dist')
+const dist=fixture?resolve(output,'assets'):resolve(modern,'dist')
 function assets(dir){
  return readdirSync(dir).sort().flatMap(name=>{
   const path=resolve(dir,name),stat=lstatSync(path)
@@ -32,7 +35,7 @@ function assets(dir){
 try{
  // The practice build never overwrites the ordinary publishable dist or
  // release receipt, even if they already exist in the same checkout.
- execFileSync('npm',['run','build',...(disposable?['--','--outDir',dist,'--emptyOutDir']:[])],{cwd:modern,env,stdio:'inherit',timeout:240000})
+ execFileSync('npm',['run','build',...(fixture?['--','--outDir',dist,'--emptyOutDir']:[])],{cwd:modern,env,stdio:'inherit',timeout:240000})
  const file=resolve(tmp,'wrangler.json')
  const entry=resolve(modern,config.main)
  const concrete={...config,main:entry,assets:{...config.assets,directory:dist}}
@@ -46,6 +49,7 @@ try{
  mkdirSync(output,{recursive:true})
  const receipt={validatedSha:sha,worker:config.name,standalone:true,writes:true,dryRunOnly:true,
   ...(disposable?{disposableRegister:true}:{}),
+  ...(staffPilot?{staffPilotDryRun:true,deploymentAllowed:false}:{}),
   versionUploaded:false,trafficChanged:false,configSha256:sha256Bytes(JSON.stringify(config)),
   workerSha256:sha256Bytes(worker),assetsSha256,assetCount:manifest.length}
  writeFileSync(resolve(output,'worker.js'),worker,{mode:0o600})
