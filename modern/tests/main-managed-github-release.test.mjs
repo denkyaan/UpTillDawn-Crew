@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {generateKeyPairSync} from 'node:crypto'
+import {createPrivateKey,generateKeyPairSync} from 'node:crypto'
 import {mainMakerGitHubRelease,verifyMainMakerGitHubRead} from '../scripts/main-managed-github-release.mjs'
 
 const key=generateKeyPairSync('rsa',{modulusLength:2048,privateKeyEncoding:{type:'pkcs8',format:'pem'},publicKeyEncoding:{type:'spki',format:'pem'}}).privateKey
@@ -10,6 +10,13 @@ test('Main release treats secrets as all-or-none and ignores production inputs',
  assert.equal(mainMakerGitHubRelease({PRODUCTION_MAKER_GITHUB_PRIVATE_KEY:key}),null)
  for(const name of Object.keys(env))assert.throws(()=>mainMakerGitHubRelease({...env,[name]:''}),/MAKER_GITHUB_CONFIG/)
  assert.equal(mainMakerGitHubRelease(env).appId,'1001')
+})
+test('accepts a GitHub download without a manual PEM conversion; rejects a different algorithm',()=>{
+ const original=String(createPrivateKey(key).export({format:'pem',type:'pkcs1'}))
+ const config=mainMakerGitHubRelease({...env,MAIN_MAKER_GITHUB_PRIVATE_KEY:original})
+ assert.match(config.privateKey,/^-----BEGIN PRIVATE KEY-----/)
+ const wrong=generateKeyPairSync('ec',{namedCurve:'prime256v1'}).privateKey.export({format:'pem',type:'pkcs8'})
+ assert.throws(()=>mainMakerGitHubRelease({...env,MAIN_MAKER_GITHUB_PRIVATE_KEY:wrong}),/MAKER_GITHUB_CONFIG/)
 })
 test('pre-publish verification demands the exact scoped repository, commit and read-only token',async()=>{
  const token='installation-token-just-for-this-fixture'
