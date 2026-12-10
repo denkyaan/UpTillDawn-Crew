@@ -475,3 +475,76 @@ end
 $cash_closeout$;
 revoke all on function upt_private.own_register_confirm_cash_shift_closeout(uuid,uuid,text,uuid,uuid,text,integer,integer,boolean)
  from public,anon,authenticated,service_role;
+
+-- Disposable pilot scope only, empty and private by default. Application
+-- users cannot arm or extend a pilot. This does not enable the Staff till.
+create table upt_private.own_register_cash_closeout_candidate_scopes(
+ event_id uuid not null,
+ workplace_id uuid not null,
+ station text not null check(station in ('tokens','merch')),
+ scheduled_shift_id uuid not null,
+ enabled_at timestamptz not null default clock_timestamp(),
+ expires_at timestamptz not null check(expires_at>enabled_at and expires_at<=enabled_at+interval '8 hours'),
+ primary key(event_id,workplace_id)
+);
+alter table upt_private.own_register_cash_closeout_candidate_scopes enable row level security;
+revoke all on table upt_private.own_register_cash_closeout_candidate_scopes from public,anon,authenticated,service_role;
+
+create function public.upt_own_register_admin_closeout_candidate(
+ p_command text,p_event uuid,p_workplace uuid,p_station text default null,p_shift uuid default null,
+ p_request uuid default null,p_fingerprint text default null,p_opening integer default null,
+ p_counted integer default null,p_confirmed boolean default null)
+returns jsonb language plpgsql volatile security definer set search_path=pg_catalog
+as $candidate$
+declare setup upt_private.own_register_cash_closeout_candidate_scopes%rowtype;
+begin
+ perform upt_private.own_register_assert_admin_event(p_event);
+ if public.upt_is_admin() is not true or upt_private.is_app_owner(auth.uid()) is not false then
+  raise exception 'own_register_not_authorized' using errcode='42501';
+ end if;
+ select c.* into setup
+ from upt_private.own_register_cash_closeout_candidate_scopes c
+ join public.events e on e.id=c.event_id
+ join public.workplaces w on w.event_id=e.id and w.id=c.workplace_id
+ join public.shifts s on s.event_id=e.id and s.workplace_id=w.id and s.id=c.scheduled_shift_id
+ where c.event_id=p_event and c.workplace_id=p_workplace
+  and clock_timestamp()>=c.enabled_at and clock_timestamp()<c.expires_at
+  and e.name like 'UPT-QA-REGISTER-%' and e.status='closed'
+  and e.end_at<=clock_timestamp() and s.shift_kind='event' and s.scheduled_end<=clock_timestamp();
+ if not found then raise exception 'own_register_scope_unavailable' using errcode='42501';end if;
+ if p_command='scope' and p_station is null and p_shift is null
+  and p_request is null and p_fingerprint is null and p_opening is null and p_counted is null and p_confirmed is null then
+  return jsonb_build_object('eventId',setup.event_id,'workplaceId',setup.workplace_id,
+   'station',setup.station,'scheduledShiftId',setup.scheduled_shift_id);
+ end if;
+ if (p_station,p_shift) is distinct from (setup.station,setup.scheduled_shift_id) then
+  raise exception 'own_register_scope_unavailable' using errcode='42501';
+ end if;
+ if p_command in ('read','preview') and p_request is null and p_fingerprint is null
+  and p_opening is null and p_counted is null and p_confirmed is null then
+  if p_command='read' then
+   return upt_private.own_register_read_cash_shift_closeout(p_event,p_workplace,p_station,p_shift);
+  end if;
+  return upt_private.own_register_cash_shift_evidence(p_event,p_workplace,p_station,p_shift);
+ end if;
+ if p_command='confirm' then
+  -- Keep activation/expiry and physical confirmation in the same booking
+  -- lock domain, including time spent waiting on an in-flight sale.
+  perform 1 from upt_private.paper_register_events e where e.event_id=p_event for update;
+  if not found or not exists(
+   select 1 from upt_private.own_register_cash_closeout_candidate_scopes c
+   join public.events e on e.id=c.event_id
+   where c.event_id=p_event and c.workplace_id=p_workplace and c.station=p_station and c.scheduled_shift_id=p_shift
+    and clock_timestamp()>=c.enabled_at and clock_timestamp()<c.expires_at
+    and e.name like 'UPT-QA-REGISTER-%' and e.status='closed' and e.end_at<=clock_timestamp()
+  ) then raise exception 'own_register_scope_unavailable' using errcode='42501';end if;
+  return upt_private.own_register_confirm_cash_shift_closeout(
+   p_event,p_workplace,p_station,p_shift,p_request,p_fingerprint,p_opening,p_counted,p_confirmed);
+ end if;
+ raise exception 'own_register_cash_closeout_invalid' using errcode='22023';
+end
+$candidate$;
+-- Even schema installation does not open the signed transport. The local
+-- fixture alone adds a temporary authenticated grant and removes it.
+revoke all on function public.upt_own_register_admin_closeout_candidate(text,uuid,uuid,text,uuid,uuid,text,integer,integer,boolean)
+ from public,anon,authenticated,service_role;

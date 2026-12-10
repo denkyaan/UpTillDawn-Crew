@@ -1067,24 +1067,45 @@ try{
  if(process.env.UPT_DISPOSABLE_CASH_CLOSEOUT_BROWSER==='1'){
   const {proveOwnShiftCloseoutInBrowser}=await import('../tests/qa-own-shift-closeout-sql-browser.mjs')
   const browserScope={eventId:event,workplaceId:ownMerch,station:'merch',scheduledShiftId:nextMerchShift}
+  const candidateSignature='public.upt_own_register_admin_closeout_candidate(text,uuid,uuid,text,uuid,uuid,text,integer,integer,boolean)'
+  const candidate=async (actor,name,args={})=>{
+   await localActor(actor)
+   await db.exec('set role authenticated')
+   try{return await single('select '+candidateSignature.split('(')[0]+'($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) value',
+    [name,event,ownMerch,name==='scope'?null:'merch',name==='scope'?null:nextMerchShift,
+     args.requestId??null,args.fingerprint??null,args.openingCents??null,args.countedCents??null,args.confirmed??null])}
+   finally{await db.exec('reset role')}
+  }
+  await verify(candidate(manager,'scope'),{code:'42501'})
+  const savedEvent=(await q('select status,end_at from public.events where id=$1',[event])).rows[0]
   await q(`insert into public.shifts values
     ($1,$2,$3,$4,'confirmed','accepted','event',now()-interval '10 minutes',now()-interval '1 second')`,
     [nextMerchShift,staff,event,ownMerch])
   try{
+   await db.exec('grant execute on function '+candidateSignature+' to authenticated')
+   await verify(candidate(manager,'scope'),{code:'42501'},'grant alone cannot enable the pilot')
+   await q("update public.events set status='closed',end_at=now()-interval '1 second' where id=$1",[event])
+   await q(`insert into upt_private.own_register_cash_closeout_candidate_scopes(event_id,workplace_id,station,scheduled_shift_id,expires_at)
+    values ($1,$2,'merch',$3,now()+interval '10 minutes')`,[event,ownMerch,nextMerchShift])
+   assert.deepEqual(await candidate(manager,'scope'),browserScope)
+   await verify(candidate(staff,'scope'),{code:'42501'})
+   await q('insert into upt_private.app_owners(user_id) values ($1)',[manager])
+   await verify(candidate(manager,'scope'),{code:'42501'})
+   await q('delete from upt_private.app_owners where user_id=$1',[manager])
    await proveOwnShiftCloseoutInBrowser({scope:browserScope,manager,staff,
     inspect:()=>single('select count(*)::int value from upt_private.own_register_cash_shift_closeouts where event_id=$1 and workplace_id=$2 and scheduled_shift_id=$3',
       [event,ownMerch,nextMerchShift]),
-    runSql:async (actor,name,attempt)=>{
-     await localActor(actor)
-     const scopeParams=[event,ownMerch,'merch',nextMerchShift]
-     if(name==='read')return readSaved(nextMerchShift)
-     if(name==='preview')return shiftCash('merch',ownMerch,nextMerchShift)
-     return single('select upt_private.own_register_confirm_cash_shift_closeout($1,$2,$3,$4,$5,$6,$7,$8,$9) value',
-       [...scopeParams,attempt.requestId,attempt.fingerprint,attempt.openingCents,attempt.countedCents,attempt.confirmed])
-    },
+    runSql:candidate,
    })
+   await q("update upt_private.own_register_cash_closeout_candidate_scopes set enabled_at=now()-interval '2 hours',expires_at=now()-interval '1 hour' where event_id=$1 and workplace_id=$2",[event,ownMerch])
+   await verify(candidate(manager,'scope'),{code:'42501'})
+   await verify(candidate(manager,'read'),{code:'42501'})
+   console.log('SIGNED_CASH_CLOSEOUT_CANDIDATE '+JSON.stringify({defaultDenied:true,unarmedDenied:true,expiredDenied:true,makerDenied:true,hosted:false}))
   }finally{
    await localActor(manager)
+   await db.exec('revoke execute on function '+candidateSignature+' from authenticated')
+   await q('delete from upt_private.own_register_cash_closeout_candidate_scopes where event_id=$1 and workplace_id=$2',[event,ownMerch])
+   await q('update public.events set status=$2,end_at=$3 where id=$1',[event,savedEvent.status,savedEvent.end_at])
    await q("delete from upt_private.own_register_cash_shift_closeouts where event_id=$1 and workplace_id=$2 and station='merch' and scheduled_shift_id=$3",
     [event,ownMerch,nextMerchShift])
    await q('delete from public.shifts where id=$1',[nextMerchShift])

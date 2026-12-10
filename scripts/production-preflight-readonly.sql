@@ -536,6 +536,22 @@ WITH release_migrations(version,name) AS (
             WHERE has_function_privilege(subject.role_name,p.oid,'EXECUTE'))
         FROM pg_proc p WHERE p.oid=(SELECT object_oid FROM private_functions WHERE signature='own_register_read_cash_shift_closeout(uuid,uuid,text,uuid)')),false)
       AND coalesce((
+        SELECT p.prosecdef AND p.provolatile='v' AND p.proconfig @> ARRAY['search_path=pg_catalog']::text[]
+          AND position('public.upt_is_admin() is not true' in p.prosrc)>0
+          AND position('clock_timestamp()<c.expires_at' in p.prosrc)>0
+          AND position('UPT-QA-REGISTER-' in p.prosrc)>0
+          AND NOT EXISTS (SELECT 1 FROM (VALUES ('anon'),('authenticated'),('service_role')) AS subject(role_name)
+            WHERE has_function_privilege(subject.role_name,p.oid,'EXECUTE'))
+        FROM pg_proc p WHERE p.oid=to_regprocedure(
+          'public.upt_own_register_admin_closeout_candidate(text,uuid,uuid,text,uuid,uuid,text,integer,integer,boolean)')),false)
+      AND coalesce((
+        SELECT rel.relrowsecurity AND NOT EXISTS(
+          SELECT 1 FROM (VALUES ('anon'),('authenticated'),('service_role')) AS subject(role_name)
+          CROSS JOIN LATERAL aclexplode(coalesce(rel.relacl,acldefault('r',rel.relowner))) privilege
+          WHERE CASE WHEN privilege.grantee=0 THEN true
+                     ELSE pg_has_role(subject.role_name,privilege.grantee,'USAGE') END)
+        FROM pg_class rel WHERE rel.oid=(SELECT object_oid FROM private_relations WHERE relation_name='own_register_cash_closeout_candidate_scopes')),false)
+      AND coalesce((
         SELECT rel.relrowsecurity AND NOT EXISTS(
           SELECT 1 FROM (VALUES ('anon'),('authenticated'),('service_role')) AS subject(role_name)
           CROSS JOIN LATERAL aclexplode(coalesce(rel.relacl,acldefault('r',rel.relowner))) privilege
@@ -546,7 +562,8 @@ WITH release_migrations(version,name) AS (
         WHERE k.conrelid=(SELECT object_oid FROM private_relations WHERE relation_name='own_register_cash_shift_closeouts')
           AND k.contype='p' AND i.indisvalid
           AND pg_get_constraintdef(k.oid)='PRIMARY KEY (event_id, workplace_id, station, scheduled_shift_id)')
-    ELSE NOT EXISTS (SELECT 1 FROM private_relations WHERE relation_name='own_register_cash_shift_closeouts')
+    ELSE to_regprocedure('public.upt_own_register_admin_closeout_candidate(text,uuid,uuid,text,uuid,uuid,text,integer,integer,boolean)') IS NULL
+      AND NOT EXISTS (SELECT 1 FROM private_relations WHERE relation_name IN ('own_register_cash_shift_closeouts','own_register_cash_closeout_candidate_scopes'))
       AND NOT EXISTS (SELECT 1 FROM private_functions WHERE signature IN (
         'own_register_lock_operator_evidence(text,uuid,uuid,uuid)','own_register_cash_shift_evidence(uuid,uuid,text,uuid)',
         'own_register_confirm_cash_shift_closeout(uuid,uuid,text,uuid,uuid,text,integer,integer,boolean)',

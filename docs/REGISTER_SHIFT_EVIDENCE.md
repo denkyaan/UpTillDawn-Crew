@@ -38,7 +38,13 @@ using fixture endpoints. The signed loopback fixture also connects the actual
 Admin component to a disposable PostgreSQL ledger. It drops a successful
 write response, verifies exactly one saved count after a browser reload and
 on another device profile, and confirms that Staff cannot read, preview or
-save it. No hosted route is enabled by the candidate.
+save it. The component is mounted in the existing Admin Sales report only by an
+explicit disposable build. It requires the signed SQL dispatcher to return
+the same event and workplace. The dispatcher has no execute grants by
+default, requires a short-expiry, private scope, and only accepts a marked,
+closed fixture event and one ended shift. The ordinary Main build does not
+ask for the dispatcher, even when passed a cash report URL. No hosted route
+is enabled by the candidate.
 
 ## Release status
 
@@ -58,10 +64,11 @@ versions.
 
 1. Confirm this exact candidate in fast CI and the packaged disposable
    register job; retain the SQL and signed Admin browser results.
-2. Connect the component inside the existing Admin sales workspace, using
-   the authenticated Admin session and an exact event/workplace/shift selection.
-   Do not grant direct table or helper access, expose a service key, or enable
-   the existing Personnel till as part of this admin-only publication.
+2. Verify the default-off behavior and exact signed scope in Admin Sales.
+   The tested dispatcher is disposable, not a permission grant for real
+   events. A separate release must choose how an authorized Admin opens an
+   exact cash drawer shift in ordinary Main. No direct table/helper access,
+   service key or Personnel till activation is needed for this Admin feature.
 3. Rehearse the full candidate schema transition on a disposable snapshot
    of the verified Main schema, including the read-only migration check,
    historical receipts remaining unattributed, and rollback of app traffic.

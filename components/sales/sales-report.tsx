@@ -23,6 +23,8 @@ import {parseOwnRegisterReceiptEvidence} from '@/lib/sales/own-register-receipt-
 import {SalesPriceListFiles} from '@/components/sales/price-list-files'
 import {readPriceListFiles,unavailablePriceListFiles} from '@/lib/sales/price-list-files'
 import {parseOwnRegisterAdminReport} from '@/lib/sales/own-register-admin-report'
+import {CashCloseoutCandidate} from '@/components/sales/cash-closeout-candidate'
+import {discoverCashCloseoutCandidate,type CashCloseoutCandidateRpc} from '@/lib/sales/own-cash-closeout-candidate'
 import {checkedLegacySale,MAX_REVENUE_TRANSACTIONS,revenueCoverageComplete,summarizeSalesRevenue,type SalesRevenueRow} from '@/lib/sales/revenue-summary'
 
 const salesEventId=/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i
@@ -336,6 +338,12 @@ export async function SalesReport({
     ?selectedEventHref+'&'+new URLSearchParams({workplace:requestedWorkplace}).toString():selectedEventHref
   const canShowSales=Boolean(selected&&!eventLoadError&&!workplaceLoadError&&!workplaceUnavailable)
   const openOwnReport=params.registerReport==='1'
+  const closeoutScope=process.env.NEXT_PUBLIC_STAFF_REGISTER_REHEARSAL==='1'&&view==='admin'&&
+    selected&&selectedWorkplaceId&&canShowSales&&openOwnReport?
+    await discoverCashCloseoutCandidate(s.rpc.bind(s) as unknown as CashCloseoutCandidateRpc,{
+     enabled:true,approvedAdmin:isAdmin&&current.realIsAdmin&&current.approved&&!current.account_blocked&&!current.isOwner,
+     eventId:selected.id,workplaceId:selectedWorkplaceId,
+    }):null
   const receiptRequested=params.receipt!==undefined
   const receiptId=typeof params.receipt==='string'&&salesEventId.test(params.receipt)?params.receipt.toLowerCase():null
   const ownReportHref=salesRetryHref+'&registerReport=1#own-register-report'
@@ -403,6 +411,9 @@ export async function SalesReport({
     {selected&&canOpenCatalogue&&canShowSales&&<OwnRegisterTotals locale={locale} open={openOwnReport}
       status={ownReport} eventId={selected.id} workplaceId={selectedWorkplaceId} retryHref={ownReportHref} closeHref={salesRetryHref}
       salesBase={salesBase} receiptRequested={receiptRequested} receiptId={receiptId} receiptEvidence={receiptResult?.evidence??null} receiptUnavailable={receiptResult?.unavailable??false}/>}
+
+    {closeoutScope&&selected&&<CashCloseoutCandidate scope={closeoutScope} locale={locale}
+      label={selected.name+' · '+(workplaceNames.get(closeoutScope.workplaceId)??chrome.workplace)}/>}
 
     {integrationAccess.ok&&<ExternalServicesReadiness locale={locale} services={integrationServicesForWorkspace('sales',externalServicesReadiness(process.env))}/>}
     {isAdmin&&selected&&canShowSales&&<PlatformAiAssistant eventId={selected.id} contextKey="sales" contextLabel={labels[0]+' · '+selected.name}/>}

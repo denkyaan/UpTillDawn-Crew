@@ -95,6 +95,10 @@ const exportWorkplaceCopy={
  fr:'Exporter ce poste (Excel)',de:'Diesen Arbeitsplatz exportieren (Excel)',
 }
 const refundOnly=process.env.UPT_SALES_REFUNDS_BROWSER_ONLY==='1'
+const closeoutSurface=process.env.UPT_CASH_CLOSEOUT_SURFACE
+if(closeoutSurface)assert.ok(['off','on'].includes(closeoutSurface))
+const cashShift='b7a56c67-db13-46a9-9d40-948b28a5c19d'
+
 const refundTitles={
  nl:['Bruto verkoop vóór terugbetalingen','Terugbetaald via cash','Terugbetaald via kaart'],
  en:['Gross sales before refunds','Refunded in cash','Refunded by card'],
@@ -129,6 +133,7 @@ try{
      {name:'uptilldawn-language',value:locale,url:origin},{name:'uptilldawn-language-source',value:'account',url:origin}])
     await ctx.routeWebSocket('**/*',ws=>ws.close())
     let closeMode=false,reviewClosed=false,closureWrites=[],olderReads=[],reviewWrites=[],reviewPending=false,receiptReads=[],receiptMode='exact',outage='',salesReads=[],documentReads=0,writes=[],registerReads=[],reportMode='inactive',priceMode='empty',priceReads=[],signReads=[],opened=[]
+    let closeoutReads=[],closeoutStored=null
     const headers={'access-control-allow-origin':origin,'access-control-allow-headers':'*','access-control-allow-methods':'GET,POST,HEAD,OPTIONS',
       'access-control-expose-headers':'Content-Range, Retry-After','retry-after':'0'}
     await ctx.route('**/*',async r=>{
@@ -146,6 +151,18 @@ try{
       return r.fulfill({status:200,body:'Fixture price list: Cola 3.00',headers:{...headers,'content-type':'text/plain'}})
      }
      if((method==='POST'||method==='PATCH'||method==='DELETE')&&!url.pathname.includes('/rpc/'))writes.push(key)
+     if(key==='upt_own_register_admin_closeout_candidate'){
+      const input=r.request().postDataJSON()
+      closeoutReads.push(input)
+      const shared={eventId,workplaceId:workplace,station:'merch',scheduledShiftId:cashShift}
+      if(input.p_command==='scope')return r.fulfill({status:200,json:shared,headers})
+      if(input.p_command==='read')return r.fulfill({status:200,json:closeoutStored,headers})
+      if(input.p_command==='preview')return r.fulfill({status:200,json:{...shared,status:'confirmed',
+        attributedBookedCashCents:2235,attributedReceiptCount:1,fingerprint:'b'.repeat(64)},headers})
+      closeoutStored={...shared,status:'confirmed',requestId:input.p_request,bookedCashCents:2235,openingCents:input.p_opening,
+       countedCents:input.p_counted,differenceCents:input.p_counted-input.p_opening-2235,receiptCount:1,confirmedAt:recordedAt}
+      return r.fulfill({status:200,json:closeoutStored,headers})
+     }
      if(key==='upt_own_register_admin_review_page'){
       const input=r.request().postDataJSON();olderReads.push(input)
       assert.equal(input.p_event,eventId);assert.equal(input.p_workplace,workplace)
@@ -251,6 +268,37 @@ try{
      const blocked=base+'&workplace='+archived
      const scoped=base+'&workplace='+workplace
      salesReads=[];documentReads=0;outage=''
+     if(closeoutSurface){
+      closeoutReads=[];closeoutStored=null;reportMode='confirmed'
+      const path=scoped+'&registerReport=1'
+      await go(path)
+      await page.locator('[data-own-register-report] dd').first().waitFor()
+      const control=page.locator('[data-shift-closeout]')
+      if(closeoutSurface==='off'||portal!=='/sales'){
+       assert.equal(await control.count(),0)
+       assert.deepEqual(closeoutReads,[],'no candidate RPC outside opted-in Admin')
+      }else{
+       await control.waitFor()
+       await click(control.getByRole('button'))
+       await control.locator('input').nth(0).fill('5,00')
+       await control.locator('input').nth(1).fill('27,35')
+       await control.getByRole('checkbox').check()
+       await click(control.locator('button[type="submit"]'))
+       await control.locator('[data-shift-closeout-difference]').waitFor()
+       assert.equal(page.url(),path)
+       const scopeArgs={p_event:eventId,p_workplace:workplace}
+       const exactArgs={...scopeArgs,p_station:'merch',p_shift:cashShift}
+       assert.deepEqual(closeoutReads.map(x=>x.p_command),['scope','read','preview','confirm','read'])
+       assert.deepEqual(closeoutReads[0],{p_command:'scope',...scopeArgs})
+       for(const ix of [1,2,4])assert.deepEqual(closeoutReads[ix],{p_command:closeoutReads[ix].p_command,...exactArgs})
+       assert.match(closeoutReads[3].p_request,/^[a-f0-9-]{36}$/)
+       assert.deepEqual(closeoutReads[3],{p_command:'confirm',...exactArgs,p_request:closeoutReads[3].p_request,
+        p_opening:500,p_counted:2735,p_confirmed:true,p_fingerprint:'b'.repeat(64)})
+      }
+      checked++
+      console.log('PASS cash closeout surface',closeoutSurface,locale,mobile?'mobile':'desktop',portal)
+      continue
+     }
      if(!exportOnly){
       const amounts=page.locator('[data-legacy-refund-breakdown]')
       outage='refunds'
