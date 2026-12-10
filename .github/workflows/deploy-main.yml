@@ -197,6 +197,10 @@ jobs:
           case "$commit_subject" in
             '[main-audit-standalone-readonly]'|'[main-audit-standalone-readonly] '*)
               echo 'published_standalone_audit_only=true' >> "$GITHUB_OUTPUT"
+              case "$commit_subject" in
+                '[main-audit-standalone-readonly] [main-cashier-readiness] '*)
+                  echo 'cashier_readiness=true' >> "$GITHUB_OUTPUT" ;;
+              esac
               echo 'Run the read-only audit without publishing any Worker.'
               ;;
             '[main-audit-standalone]'|'[main-audit-standalone] '*)
@@ -207,3 +211,22 @@ jobs:
               echo 'standalone_eligible=true' >> "$GITHUB_OUTPUT"
               ;;
           esac
+      - name: Checkout only the verified Main commit
+        if: steps.check.outputs.cashier_readiness == 'true'
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }}
+          persist-credentials: false
+      - name: Set up Node
+        if: steps.check.outputs.cashier_readiness == 'true'
+        uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
+        with:
+          node-version: 24
+      - name: Identify the existing rollback version without changing it
+        if: steps.check.outputs.cashier_readiness == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          QA_VALIDATED_SHA: ${{ github.event.workflow_run.head_sha }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_MAIN_READ_TOKEN || secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: node scripts/main-cashier-readonly-readiness.mjs

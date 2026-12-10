@@ -29,16 +29,15 @@ test('aborts on source drift and noncanonical cloud observations',async()=>{
  }
 })
 
-test('the operational read-only verifier keeps its credential out of the browser and fast CI',()=>{
- const workflow=readFileSync('.github/workflows/main-cashier-readiness.yml','utf8')
+test('the operational verifier remains in the Main release gate, not a browser or new workflow',()=>{
  const deploy=readFileSync('.github/workflows/deploy-main.yml','utf8')
- const audit=deploy.split('  qa-published-standalone-main:')[1].split('  validate-trigger:')[0]
+ const [audit,gate]=deploy.split('  qa-published-standalone-main:')[1].split('  validate-trigger:')
  assert.doesNotMatch(audit,/CLOUDFLARE_API_TOKEN|CLOUDFLARE_MAIN_READ_TOKEN|main-cashier-readonly-readiness/)
- assert.match(workflow,/workflow_run\.event == 'push'/)
- assert.match(workflow,/workflow_run\.head_repository\.full_name == github\.repository/)
- assert.match(workflow,/workflow_run\.conclusion == 'success'/)
- assert.match(workflow,/\[main-audit-standalone-readonly\] \[main-cashier-readiness\]/)
- assert.match(workflow,/persist-credentials: false/)
- assert.match(workflow,/run: node scripts\/main-cashier-readonly-readiness\.mjs/)
- assert.doesNotMatch(workflow,/playwright|npm ci|wrangler|apply_migration|SUPABASE.*KEY/)
+ assert.match(gate,/SOURCE_EVENT.*push.*SOURCE_BRANCH.*main/)
+ assert.match(gate,/SOURCE_RESULT.*success/)
+ assert.match(gate,/\[main-audit-standalone-readonly\] \[main-cashier-readiness\]/)
+ assert.match(gate,/steps\.check\.outputs\.cashier_readiness == 'true'/)
+ assert.match(gate,/persist-credentials: false/)
+ assert.match(gate,/run: node scripts\/main-cashier-readonly-readiness\.mjs/)
+ assert.doesNotMatch(gate,/playwright|npm ci|wrangler|apply_migration|SUPABASE.*KEY/)
 })

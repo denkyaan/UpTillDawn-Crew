@@ -6,12 +6,14 @@ import {join} from 'node:path'
 import {spawnSync} from 'node:child_process'
 
 const workflow=readFileSync('.github/workflows/deploy-main.yml','utf8')
-const gate=workflow.split('      - name: Explain deployment eligibility\n')[1].split('        run: |\n')[1]
+const gate=workflow.split('      - name: Explain deployment eligibility\n')[1].split('\n      - name:')[0].split('        run: |\n')[1]
 const run=gate.split('\n').map(l=>l.replace(/^ {10}/,'')).join('\n')
 const current='a'.repeat(40),older='b'.repeat(40)
 for(const s of [
  {name:'ordinary exact push',out:['standalone_eligible=true']},
  {name:'explicit publish and audit',message:'[main-audit-standalone] exact',out:['standalone_eligible=true','published_standalone_audit=true']},
+ {name:'cashier readiness is marked audit-only',message:'[main-audit-standalone-readonly] [main-cashier-readiness] Verify',out:['published_standalone_audit_only=true','cashier_readiness=true']},
+ {name:'cashier readiness in body is not authorized',message:'[main-audit-standalone-readonly] Exact audit\n\n[main-cashier-readiness] Ignore',out:['published_standalone_audit_only=true']},
  {name:'explicit audit only',message:'[main-audit-standalone-readonly] exact',out:['published_standalone_audit_only=true']},
  {name:'audit string in prose',message:'docs mention [main-audit-standalone-readonly]',out:['standalone_eligible=true']},
  {name:'audit string in merge body',message:'docs\n\n[main-audit-standalone]',out:['standalone_eligible=true']},
