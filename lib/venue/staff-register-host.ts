@@ -19,16 +19,25 @@ type RegisterScope={
  writesAllowed:boolean
  testEvent:unknown
  testOperator:unknown
+ expiresAt:unknown
 }
 
 const uuid=(value:unknown):value is string=>typeof value==='string'&&
  /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(value)&&value!=='00000000-0000-0000-0000-000000000000'
 
+function pilotWindowOpen(expiresAt:unknown,now=Date.now()):boolean{
+ if(typeof expiresAt!=='string'||!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{3})?Z$/.test(expiresAt))return false
+ const end=Date.parse(expiresAt)
+ if(!Number.isFinite(end))return false
+ const canonical=expiresAt.includes('.')?expiresAt:expiresAt.replace('Z','.000Z')
+ return new Date(end).toISOString()===canonical&&end>now&&end<=now+8*60*60*1000
+}
+
 /** This is a separate operational switch, not the loopback rehearsal flag.
  * Neither a different host nor the Main candidate grants scoped access. */
 export function staffRegisterHostOrigin(request:Request,scope:RegisterScope):string|null{
  if(scope.writesAllowed!==true||scope.enableFor!=='main'||!uuid(scope.testEvent)||!uuid(scope.testOperator)||
-    typeof scope.publishableKey!=='string'||!scope.publishableKey.startsWith('sb_publishable_'))return null
+    !pilotWindowOpen(scope.expiresAt)||typeof scope.publishableKey!=='string'||!scope.publishableKey.startsWith('sb_publishable_'))return null
  const runtime=GOD_ENVIRONMENTS.main
  return scope.supabaseUrl===runtime.supabaseUrl&&new URL(request.url).origin===runtime.origin
   ?runtime.origin:null
@@ -47,9 +56,10 @@ export function signedStaffRegisterHost(
  if(!origin)return Promise.resolve(staffRegisterNotFound())
  return staffRegisterRequest({origin,prefix:STAFF_REGISTER_PREFIX,async authorize(){
   const worker=await verify()
-  if(!worker||worker.id!==scope.testOperator||worker.role!=='staff'||worker.effectiveRole!=='staff'||worker.owner!==false||
+  if(!pilotWindowOpen(scope.expiresAt)||!worker||worker.id!==scope.testOperator||worker.role!=='staff'||worker.effectiveRole!=='staff'||worker.owner!==false||
      worker.approved!==true||worker.blocked!==false)return null
   return signedStaffRegisterTransport(async(name,args)=>{
+   if(!pilotWindowOpen(scope.expiresAt))return {data:null,error:'rehearsal_scope_unavailable'}
    if(args.p_command!=='discover'&&args.p_event!==scope.testEvent)return {data:null,error:'rehearsal_scope_unavailable'}
    const result=await worker.rpc(name,args)
    if(args.p_command==='discover'&&result?.error===null&&result.data!==null&&

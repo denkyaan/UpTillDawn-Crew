@@ -14,6 +14,8 @@ test('the real native cashier route is closed before session lookup by default a
  await withSignedStaffWorker({actor:staff.id,testEvent:scope.eventId,lookupIdentity:()=>[staff],replayRpc:()=>scope},async ({call,calls,configured})=>{
   for(const {env,origin,status} of [
    {env:{...configured,UPT_STAFF_REGISTER_HTTP_ENABLED:undefined},status:404},
+   {env:{...configured,UPT_STAFF_REGISTER_PILOT_EXPIRES_AT:undefined},status:404},
+   {env:{...configured,UPT_STAFF_REGISTER_PILOT_EXPIRES_AT:'2000-01-01T00:00:00Z'},status:404},
    {env:{...configured,UPT_STAFF_REGISTER_RUNTIME:undefined},status:404},
    {env:{...configured,UPT_STAFF_REGISTER_RUNTIME:'production'},status:404},
    {env:{...configured,UPT_MIGRATION_ALLOW_WRITES:'false'},status:404},

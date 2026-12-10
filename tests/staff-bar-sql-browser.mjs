@@ -79,16 +79,18 @@ export async function exerciseStaffRegisterBrowser({actorId,scope,privateBackend
  const nonce=randomUUID()
  const signedCookie=cookieName+'=base64-'+encode(authSession)
  let visibleScope=scope
+ const syntheticEventName='UPT-QA-REGISTER-'+scope.eventId
+ let fixtureEventName=ordinary?syntheticEventName:'Fixture event'
  function supabaseFixture(u,accept){
   const name=u.pathname.split('/').at(-1)
   const shift={id:visibleScope.workSessionId,event_id:scope.eventId,workplace_id:visibleScope.workplaceId,user_id:actorId,status:'active',role_name:'Crew',
    shift_kind:'event',response_status:'accepted',scheduled_start:'2026-01-01T00:00:00Z',scheduled_end:'2035-01-01T00:00:00Z',
-   events:{name:'Fixture event'},workplaces:{name:'Fixture till'}}
+   events:{name:fixtureEventName},workplaces:{name:'Fixture till'}}
   const profile={id:actorId,role:'staff',effective_role:'staff',approved:true,account_blocked:false,is_owner:false,full_name:'Fictieve medewerker',
    email:fixtureUser.email,verified_email:fixtureUser.email}
   let result=name==='upt_current_session_context'||name==='upt_visible_operational_profiles'?[profile]:
    u.pathname==='/auth/v1/user'?fixtureUser:
-   name==='events'?[{id:scope.eventId,name:'Fixture event',status:'active',start_at:'2026-01-01T00:00:00Z',end_at:'2035-01-01T00:00:00Z'}]:
+   name==='events'?[{id:scope.eventId,name:fixtureEventName,status:'active',start_at:'2026-01-01T00:00:00Z',end_at:'2035-01-01T00:00:00Z'}]:
    name==='workplaces'?[{id:visibleScope.workplaceId,event_id:scope.eventId,name:'Fixture till',sort_order:1,is_active:true,minimum_staff:0,target_staff:0,maximum_staff:null}]:
    name==='shifts'?[shift]:
    name==='upt_chat_unread_total'||name==='upt_notification_badge_count'?0:[]
@@ -189,7 +191,7 @@ export async function exerciseStaffRegisterBrowser({actorId,scope,privateBackend
  const violations=[]
  if(packedBrowser){
   const {openPackedStaffRegisterRuntime}=await import('../modern/tests/packed-staff-register-runtime.mjs')
-  const {testEnvironment}=await import('../modern/tests/staff-register-http-fixture.mjs')
+  const {testEnvironment,fixturePilotExpiry}=await import('../modern/tests/staff-register-http-fixture.mjs')
   async function signedFixture(request){
    const u=new URL(request.url)
    if(u.origin!==authOrigin||request.method!=='POST'||request.headers.get('authorization')!=='Bearer '+authSession.access_token||
@@ -227,7 +229,7 @@ export async function exerciseStaffRegisterBrowser({actorId,scope,privateBackend
     return Response.json({code:'42501',message:'Disposable fixture operation unavailable'},{status:403})
    }
   }
-  packedRuntime=await openPackedStaffRegisterRuntime({...testEnvironment,UPT_STAFF_REGISTER_MAIN_TEST_EVENT:scope.eventId,
+  packedRuntime=await openPackedStaffRegisterRuntime({...testEnvironment,UPT_STAFF_REGISTER_PILOT_EXPIRES_AT:fixturePilotExpiry(),UPT_STAFF_REGISTER_MAIN_TEST_EVENT:scope.eventId,
    UPT_STAFF_REGISTER_MAIN_TEST_OPERATOR:actorId},signedFixture,true,true)
  }
  const server=createServer(async(req,res)=>{
@@ -449,6 +451,24 @@ export async function exerciseStaffRegisterBrowser({actorId,scope,privateBackend
      else assert.equal(await verified.locator('[data-staff-shift-vouchers]').textContent(),
       formattedVouchers(tokens?previousTotals.issuedHalfUnits+(receipt?.issuedVouchers??0)*2:
        previousTotals.redeemedHalfUnits+(receipt?.redeemedHalfUnits??0)))
+    }
+    if(ordinary){
+     fixtureEventName='Ordinary synthetic event'
+     const premature=[]
+     const capture=request=>{if(new URL(request.url()).pathname.startsWith(apiPrefix+'/'))premature.push(request.url())}
+     page.on('request',capture)
+     try{
+      await open(pageUrl)
+      await page.getByText(fixtureEventName,{exact:true}).first().waitFor()
+      // The visible card proves app routing and fixture reads completed.
+      // Let React settle before asserting there is no register request.
+      await page.evaluate(()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r))))
+      assert.equal(await register().count(),0)
+      assert.deepEqual(premature,[],'ordinary event must not request the trial transport')
+     }finally{
+      fixtureEventName=syntheticEventName
+      page.off('request',capture)
+     }
     }
     if(photoProof){
      failPhoto=!photoProof.beforePhoto&&locale==='nl'&&!mobile
