@@ -41,6 +41,12 @@ const tabNames:Record<SupportedUiLocale,Record<Tab,string>>={
  en:{overview:"Overview",ai:"AI execution",logs:"System logs",builder:"Live Builder",source:"Programming",elements:"Buttons and components",versions:"Versions and releases",automations:"Automations",data:"Data",sql:"Logic and workflows",roles:"Roles and navigation",connections:"Connections"},
  de:{overview:"Übersicht",ai:"KI-Ausführung",logs:"Systemprotokolle",builder:"Visueller Editor",source:"Programmierung",elements:"Schaltflächen und Komponenten",versions:"Versionen und Freigabe",automations:"Automatisierungen",data:"Daten",sql:"Logik und Abläufe",roles:"Rollen und Navigation",connections:"Verbindungen"},
 }
+const releaseChecksCopy={
+ nl:{check:'Tests bekijken',refresh:'Status vernieuwen',loading:'Teststatus ophalen…',failed:'Teststatus niet bevestigd. Probeer opnieuw.',empty:'Nog geen tests gevonden voor deze versie.',log:'log openen'},
+ en:{check:'View tests',refresh:'Refresh status',loading:'Loading test status…',failed:'Test status could not be confirmed. Try again.',empty:'No tests found for this version yet.',log:'open log'},
+ fr:{check:'Voir les tests',refresh:'Actualiser le statut',loading:'Chargement du statut des tests…',failed:'Statut des tests non confirmé. Réessayez.',empty:'Aucun test trouvé pour cette version.',log:'ouvrir le journal'},
+ de:{check:'Tests ansehen',refresh:'Status aktualisieren',loading:'Teststatus wird geladen…',failed:'Teststatus nicht bestätigt. Versuche es erneut.',empty:'Für diese Version wurden noch keine Tests gefunden.',log:'Protokoll öffnen'},
+} as const
 const managedGitHubCopy={
  nl:{on:'De server leest GitHub zonder persoonlijk token. Schrijftoegang staat hier los van.',pending:'De beheerde verbinding is ingesteld, maar lezen is nog niet bevestigd.',invalid:'De GitHub-instelling op de server is onvolledig of hoort bij een andere omgeving.',absent:'Op deze server is geen beheerde GitHub-leestoegang ingesteld.',unavailable:'GitHub kon tijdelijk niet worden gelezen.',limited:'GitHub beperkt de aanvragen. Probeer het later opnieuw.',check:'GitHub-status opnieuw controleren'},
  fr:{on:'Le serveur lit GitHub sans jeton personnel. L’accès en écriture reste distinct.',pending:'La connexion gérée est configurée, mais la lecture n’est pas encore vérifiée.',invalid:'La configuration GitHub du serveur est incomplète ou vise un autre environnement.',absent:'L’accès géré à GitHub n’est pas configuré sur ce serveur.',unavailable:'La lecture de GitHub est temporairement indisponible.',limited:'GitHub limite les requêtes. Réessayez plus tard.',check:'Revérifier le statut GitHub'},
@@ -98,7 +104,8 @@ const githubStatusCopy={
 type Proposal={number:number;url:string;sha:string;branch:string}
 type Commit={sha:string;html_url:string;commit:{message:string;author:{date:string}}}
 type Pull={number:number;html_url:string;title:string;head:{sha:string;ref:string}}
-type Run={id:number;name:string;status:string;conclusion:string|null;html_url:string}
+type Run={id:number;name:string;head_sha:string;status:string;conclusion:string|null;html_url:string}
+type PullChecks={number:number;sha:string}&({state:'loading'|'failed'}|{state:'loaded';runs:Run[]})
 type RecoveryReport={
   id:string
   route:string
@@ -145,6 +152,7 @@ export function GodStudio(){
   )
   const t=navNames[locale]
   const dbAccess=databaseAccessCopy[locale]
+  const checksCopy=releaseChecksCopy[locale]
   const [environment,setEnvironment]=useState<'main'|'production'>(currentGodEnvironment(process.env.NEXT_PUBLIC_SUPABASE_URL)||'main')
   const localEnvironment=currentGodEnvironment(process.env.NEXT_PUBLIC_SUPABASE_URL)||'main'
   const [tab,setTab]=useState<Tab>('overview')
@@ -194,7 +202,7 @@ export function GodStudio(){
   const [proposal,setProposal]=useState<Proposal|null>(null)
   const [history,setHistory]=useState<Commit[]>([])
   const [pulls,setPulls]=useState<Pull[]>([])
-  const [runs,setRuns]=useState<Run[]>([])
+  const [pullChecks,setPullChecks]=useState<PullChecks|null>(null)
   const [credential,setCredential]=useState('')
   const [databaseKey,setDatabaseKey]=useState('')
   const [elementSearch,setElementSearch]=useState('')
@@ -370,7 +378,19 @@ export function GodStudio(){
     setProposal(result.proposal);setDrafts({});setTab('versions');setMessage('Codevoorstel opgeslagen. GitHub voert de tests uit. De live app is nog niet gewijzigd.')
     await loadHistory()
   }
+  async function loadPullChecks(pull:Pull){
+    const target={number:pull.number,sha:pull.head.sha}
+    setPullChecks({...target,state:'loading'})
+    try{
+      const data=await api<{runs:Run[]}>(`/api/god/source?action=checks&sha=${target.sha}`,undefined,'GET',AbortSignal.timeout(12_000))
+      if(!Array.isArray(data.runs)||data.runs.some(run=>run?.head_sha!==target.sha))throw new Error('Unconfirmed check revision')
+      setPullChecks({...target,state:'loaded',runs:data.runs})
+    }catch{
+      setPullChecks({...target,state:'failed'})
+    }
+  }
   async function loadHistory(){
+    setPullChecks(null)
     const data=await api<{commits:Commit[];pulls:Pull[]}>('/api/god/source?action=history');setHistory(data.commits);setPulls(data.pulls)
   }
   async function askAi(){
@@ -612,7 +632,24 @@ export function GodStudio(){
     {tab==='data'&&<GodDataEditor/>}
     {tab==='sql'&&<GodSqlEditor key={environment} environment={environment}/>}
     {tab==='roles'&&<GodModeEditor/>}
-    {tab==='versions'&&<section className="space-y-4"><h2 className="text-xl font-black">Versies, tests & publicatie</h2><p className="text-sm text-muted-foreground">Concept → automatische tests → publiceren op main → Cloudflare-build. Bij een mislukte build blijft de vorige appversie live. Databasewijzigingen staan los van broncodeherstel.</p><button disabled={busy} onClick={()=>void action(loadHistory)} className="rounded-xl border px-4 py-2">Status vernieuwen</button>{proposal&&<a href={proposal.url} target="_blank" rel="noreferrer" className="block text-violet-400 underline">Laatst opgeslagen voorstel #{proposal.number}</a>}{pulls.map(p=><article key={p.number} className="space-y-3 rounded-xl border p-4"><a href={p.html_url} target="_blank" rel="noreferrer" className="font-bold underline">#{p.number} {p.title}</a><p className="font-mono text-xs">{p.head.sha.slice(0,8)}</p><div className="flex flex-wrap gap-2"><button disabled={busy} onClick={()=>void action(async()=>{const data=await api<{runs:Run[]}>(`/api/god/source?action=checks&sha=${p.head.sha}`);setRuns(data.runs);setMessage(data.runs.length?'Teststatus geladen.':'Tests zijn nog niet gestart. Controleer de Actions-koppeling op GitHub.')})} className="rounded-xl border px-4 py-2">Tests bekijken</button><button disabled={busy||!connected} onClick={()=>void action(async()=>{const data=await api<{notice:string}>('/api/god/source',{action:'publish',number:p.number,sha:p.head.sha});setMessage(data.notice);await loadHistory();await load()})} className="rounded-xl bg-violet-600 px-4 py-2 font-bold text-white disabled:opacity-50">Geteste versie publiceren</button></div></article>)}{runs.map(r=><a key={r.id} href={r.html_url} target="_blank" rel="noreferrer" className="block rounded-xl border p-3 text-sm">{r.name}: {r.conclusion||r.status} · log openen</a>)}<h3 className="pt-3 font-black">Broncodegeschiedenis</h3>{history.map(c=><article key={c.sha} className="flex flex-wrap items-center justify-between gap-3 rounded-xl border p-3"><div><a href={c.html_url} target="_blank" rel="noreferrer" className="text-sm font-bold underline">{c.commit.message.split('\n')[0]}</a><p className="text-xs text-muted-foreground">{c.sha.slice(0,8)} · {new Date(c.commit.author.date).toLocaleString('nl-BE')}</p></div><button disabled={busy||!connected} onClick={()=>setRestore(c.sha)} className="rounded border px-3 py-2 text-xs">Herstelvoorstel</button></article>)}{restore&&<div className="space-y-2 rounded-xl border border-amber-500 p-4"><p>Broncode naar {restore.slice(0,8)} herstellen? Dit maakt een nieuw voorstel dat eerst getest moet worden. Gegevens worden niet teruggezet.</p><button disabled={busy} onClick={()=>void action(async()=>{const data=await api<{proposal:Proposal}>('/api/god/source',{action:'restore',target:restore,base});setProposal(data.proposal);setRestore('');await loadHistory()})} className="rounded bg-violet-600 px-4 py-2 text-white">Herstelvoorstel maken</button><button onClick={()=>setRestore('')} className="ml-2 rounded border px-4 py-2">Annuleren</button></div>}</section>}
+    {tab==='versions'&&<section className="space-y-4"><h2 className="text-xl font-black">Versies, tests & publicatie</h2><p className="text-sm text-muted-foreground">Concept → automatische tests → publiceren op main → Cloudflare-build. Bij een mislukte build blijft de vorige appversie live. Databasewijzigingen staan los van broncodeherstel.</p><button disabled={busy} onClick={()=>void action(loadHistory)} className="rounded-xl border px-4 py-2">{checksCopy.refresh}</button>
+      {proposal&&<a href={proposal.url} target="_blank" rel="noreferrer" className="block text-violet-400 underline">Laatst opgeslagen voorstel #{proposal.number}</a>}
+      {pulls.map(p=>{
+        const result=pullChecks?.number===p.number&&pullChecks.sha===p.head.sha?pullChecks:null
+        return <article key={p.number} className="space-y-3 rounded-xl border p-4">
+          <a href={p.html_url} target="_blank" rel="noreferrer" className="font-bold underline">#{p.number} {p.title}</a>
+          <p className="font-mono text-xs">{p.head.sha.slice(0,8)}</p>
+          <div className="flex flex-wrap gap-2">
+            <button type="button" disabled={busy} onClick={()=>void action(()=>loadPullChecks(p))} className="rounded-xl border px-4 py-2">{checksCopy.check}</button>
+            <button disabled={busy||!connected} onClick={()=>void action(async()=>{const data=await api<{notice:string}>('/api/god/source',{action:'publish',number:p.number,sha:p.head.sha});setMessage(data.notice);await loadHistory();await load()})} className="rounded-xl bg-violet-600 px-4 py-2 font-bold text-white disabled:opacity-50">Geteste versie publiceren</button>
+          </div>
+          {result&&<div role="status" className="space-y-2 text-sm">
+            {result.state==='loading'?checksCopy.loading:result.state==='failed'?checksCopy.failed:
+              result.state==='loaded'&&(result.runs.length?result.runs.map(r=><a key={r.id} href={r.html_url} target="_blank" rel="noreferrer" className="block rounded-xl border p-3">{r.name}: {r.conclusion||r.status} · {checksCopy.log}</a>):checksCopy.empty)}
+          </div>}
+        </article>
+      })}
+      <h3 className="pt-3 font-black">Broncodegeschiedenis</h3>{history.map(c=><article key={c.sha} className="flex flex-wrap items-center justify-between gap-3 rounded-xl border p-3"><div><a href={c.html_url} target="_blank" rel="noreferrer" className="text-sm font-bold underline">{c.commit.message.split('\n')[0]}</a><p className="text-xs text-muted-foreground">{c.sha.slice(0,8)} · {new Date(c.commit.author.date).toLocaleString('nl-BE')}</p></div><button disabled={busy||!connected} onClick={()=>setRestore(c.sha)} className="rounded border px-3 py-2 text-xs">Herstelvoorstel</button></article>)}{restore&&<div className="space-y-2 rounded-xl border border-amber-500 p-4"><p>Broncode naar {restore.slice(0,8)} herstellen? Dit maakt een nieuw voorstel dat eerst getest moet worden. Gegevens worden niet teruggezet.</p><button disabled={busy} onClick={()=>void action(async()=>{const data=await api<{proposal:Proposal}>('/api/god/source',{action:'restore',target:restore,base});setProposal(data.proposal);setRestore('');await loadHistory()})} className="rounded bg-violet-600 px-4 py-2 text-white">Herstelvoorstel maken</button><button onClick={()=>setRestore('')} className="ml-2 rounded border px-4 py-2">Annuleren</button></div>}</section>}
     {tab==='connections'&&<section className="space-y-5"><h2 className="text-xl font-black">{tabNames[locale].connections}</h2><p className="text-sm text-muted-foreground">{dbAccess.intro}</p><div className="space-y-3 rounded-xl border p-4"><h3 className="font-bold">GitHub</h3><p className="text-sm">{githubStatusCopy[locale].personal} · {connected?githubStatusCopy[locale].linked:githubCredentialStored===false?githubStatusCopy[locale].unlinked:githubStatusCopy[locale].unknown}</p>{githubCredentialStored&&!connected&&<p role="status" className="text-sm text-amber-600 dark:text-amber-400">{githubCredentialDenied?rejectedGitHubKey[locale]:githubStatusCopy[locale].unverified}</p>}{(managedGitHubRead||managedGitHubSetup)&&<p role="status" className="text-sm">{managedGitHubCopy[locale][managedGitHubRead?'on':managedGitHubSetup==='configured'?'pending':managedGitHubSetup==='invalid'?'invalid':'absent']}</p>}{githubReadFailure&&<p role="status" className="text-sm">{managedGitHubCopy[locale][githubReadFailure]}</p>}<button type="button" disabled={githubChecking||busy} onClick={()=>{setMessage('');setGitHubChecking(true);setGitHubChecks(n=>n+1)}} className="rounded border px-3 py-2 text-sm">{managedGitHubCopy[locale].check}</button><a href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noreferrer" className="block text-sm text-violet-400 underline">{githubStatusCopy[locale].setup}</a><input aria-label={translateGodUi('Persoonlijke GitHub-sleutel',locale)} type="password" autoComplete="off" value={credential} onChange={e=>setCredential(e.target.value)} placeholder={translateGodUi('Persoonlijke GitHub-sleutel',locale)} className="w-full rounded-xl border bg-background p-3"/><div className="flex gap-2"><button disabled={busy||!credential} onClick={()=>void action(async()=>{await api('/api/god/connection',{credential});githubCredentialVersion.current++;setCredential('');setConnected(true);setGithubCredentialDenied(false);setGithubCredentialStored(true);setMessage(githubStatusCopy[locale].saved)})} className="rounded-xl bg-violet-600 px-4 py-2 text-white">{githubStatusCopy[locale].link}</button><button disabled={busy||!githubCredentialStored} onClick={()=>void action(async()=>{await api('/api/god/connection',undefined,'DELETE');githubCredentialVersion.current++;setConnected(false);setGithubCredentialDenied(false);setGithubCredentialStored(false)})} className="rounded-xl border px-4 py-2">{githubStatusCopy[locale].unlink}</button></div></div>
       <ManagedDatabaseChecks key={environment} locale={locale} environment={environment}/>
       <details className="space-y-3 rounded-xl border p-4">

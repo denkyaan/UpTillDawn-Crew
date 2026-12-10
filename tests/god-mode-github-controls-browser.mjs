@@ -26,6 +26,10 @@ let stored=false,managedMode="off",statusReads=0,sourceReads=0,disconnects=0
 const proposalCalls=[]
 let sourceRevision='a'.repeat(40)
 const sourceFile='app/layout.tsx'
+const pullBase='https://github.com/example/fixture'
+const pull=(number,sha)=>({number,title:'Fixture '+number,html_url:pullBase+'/pull/'+number,head:{sha:sha.repeat(40),ref:'fixture-'+number}})
+let currentPulls=[], checksMode='ok'
+const checkReads=[]
 const server=createServer(async(req,res)=>{
  const url=new URL(req.url,'http://127.0.0.1')
  if(url.pathname==='/fixture.js'){res.setHeader('content-type','text/javascript');return res.end(bundle)}
@@ -33,6 +37,13 @@ const server=createServer(async(req,res)=>{
   const json=(value,code=200)=>{res.statusCode=code;res.setHeader('content-type','application/json');return res.end(JSON.stringify(value))}
   if(url.pathname==='/api/god/source'){
    if(url.searchParams.get('action')==='connection-status'){statusReads++;return json({credentialStored:managedMode.startsWith('storage:')?null:stored,managedReadStatus:managedMode==='off'?'not-configured':managedMode==='invalid'?'invalid':'configured'})}
+   if(url.searchParams.get('action')==='history')return json({commits:[],pulls:currentPulls})
+   if(url.searchParams.get('action')==='checks'){
+    assert.equal(req.method,'GET')
+    const sha=url.searchParams.get('sha');checkReads.push(sha)
+    if(checksMode==='outage')return json({error:'Transient fixture failure'},503)
+    return json({runs:checksMode==='empty'?[]:[{id:sha[0].charCodeAt(0),name:'Fixture CI '+sha[0],head_sha:checksMode==='mismatch'?'d'.repeat(40):sha,status:'completed',conclusion:'success',html_url:pullBase+'/actions/runs/'+sha[0].charCodeAt(0)}]})
+   }
    if(url.searchParams.get('purpose')==='proposal'){
     proposalCalls.push('read:'+String(url.searchParams.get('action')||'tree'))
     if(url.searchParams.get('action')==='file'){
@@ -274,6 +285,44 @@ try{
   await tab('App Studio',programming,'source')
   assert.match(await page.getByText(/^Volledige broncode/).textContent(),/bbbbbbbb · 1 conceptwijzigingen/)
   assert.equal(await editor.inputValue(),'export const previous = "edited directly"')
+  managedMode='on';stored=false;currentPulls=[pull(101,'a'),pull(102,'b')];checkReads.length=0
+  checksMode='ok'
+  await page.goto('http://127.0.0.1:'+server.address().port+'/?locale='+locale)
+  const [release,check,refreshHistory,unavailable,empty]={
+   nl:['Versies & CI','Tests bekijken','Status vernieuwen','Teststatus niet bevestigd. Probeer opnieuw.','Nog geen tests gevonden voor deze versie.'],
+   en:['Versions & CI','View tests','Refresh status','Test status could not be confirmed. Try again.','No tests found for this version yet.'],
+   fr:['Versions & CI','Voir les tests','Actualiser le statut','Statut des tests non confirmé. Réessayez.','Aucun test trouvé pour cette version.'],
+   de:['Versionen & CI','Tests ansehen','Status aktualisieren','Teststatus nicht bestätigt. Versuche es erneut.','Für diese Version wurden noch keine Tests gefunden.'],
+  }[locale]
+  await tap(page.getByRole('button',{name:release,exact:true}))
+  const card=n=>page.locator('article').filter({has:page.getByRole('link',{name:'#'+n+' Fixture '+n,exact:true})})
+  const button=n=>card(n).getByRole('button',{name:check,exact:true})
+  const runA=page.getByRole('link',{name:/Fixture CI a/})
+  await tap(button(101))
+  await runA.waitFor()
+  assert.equal(await card(101).getByRole('link',{name:/Fixture CI a/}).count(),1,'CI evidence must appear with its own PR')
+  checksMode='outage'
+  await tap(button(102))
+  await card(102).getByText(unavailable,{exact:true}).waitFor()
+  assert.equal(await runA.count(),0,'a failed read must not leave the previous result visible')
+  checksMode='mismatch'
+  await tap(button(102))
+  await card(102).getByText(unavailable,{exact:true}).waitFor()
+  assert.equal(await page.getByRole('link',{name:/Fixture CI b/}).count(),0,'a run for a different commit cannot be shown')
+  checksMode='empty'
+  await tap(button(102))
+  await card(102).getByText(empty,{exact:true}).waitFor()
+  checksMode='ok'
+  await tap(button(102))
+  const runB=card(102).getByRole('link',{name:/Fixture CI b/})
+  await runB.waitFor()
+  currentPulls=[pull(101,'a'),pull(102,'c')]
+  await tap(page.getByRole('button',{name:refreshHistory,exact:true}))
+  await card(102).getByText('cccccccc',{exact:true}).waitFor()
+  assert.equal(await runB.count(),0,'a refreshed PR head invalidates test evidence from its previous commit')
+  await tap(button(102))
+  await card(102).getByRole('link',{name:/Fixture CI c/}).waitFor()
+  assert.deepEqual(checkReads,['a','b','b','b','b','c'].map(sha=>sha.repeat(40)))
   await page.close()
   console.log('PASS God Mode GitHub connection and stable source draft ref',locale,mobile?'mobile':'desktop')
  }
