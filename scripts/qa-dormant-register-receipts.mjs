@@ -241,8 +241,23 @@ try{
  assert.equal(await measure(),true)
  assert.equal(await single('select count(*)::int value from upt_private.own_register_receipts where scheduled_shift_id is not null'),0,'no historical backfill')
  assert.deepEqual(await lookup('merch',ownMerch,session,request),legacyBefore,'historical receipt still has the same recovery payload')
+ const shiftCash=(station,desk,shift,targetEvent=event)=>single(
+   'select upt_private.own_register_cash_shift_evidence($1,$2,$3,$4) value',[targetEvent,desk,station,shift])
+ await verify(shiftCash('merch',ownMerch,merchShift),{code:'42501'})
+ await localActor(manager)
+ const legacyCash=await shiftCash('merch',ownMerch,merchShift)
+ assert.deepEqual(legacyCash,{status:'unattributed-history',eventId:event,workplaceId:ownMerch,station:'merch',
+   scheduledShiftId:merchShift,attributedReceiptCount:0,attributedBookedCashCents:0})
+ for(const args of [['bar',ownBar,barShift],['merch',ownMerch,origShift],['merch',otherDesk,merchShift],
+    ['tokens',ownTokens,origShift,otherEvent],['merch',ownMerch,null]]){
+  await verify(shiftCash(...args),{code:'42501'})
+ }
+ await localActor(assignedAdmin)
+ await verify(shiftCash('merch',ownMerch,merchShift),{code:'42501'})
+ await localActor(staff)
  for(const role of ['authenticated','anon','service_role']){
   assert.equal(await single("select has_function_privilege($1,'upt_private.own_register_lock_operator_evidence(text,uuid,uuid,uuid)','execute') value",[role]),false)
+  assert.equal(await single("select has_function_privilege($1,'upt_private.own_register_cash_shift_evidence(uuid,uuid,text,uuid)','execute') value",[role]),false)
  }
  await q('delete from upt_private.own_register_receipts where event_id=$1',[event])
  // A fixture owner can prepare compatible stock/cash, never through an app account.
@@ -958,6 +973,40 @@ try{
  await q('delete from public.shifts where id=$1',[nextMerchShift])
  await q('update public.shifts set scheduled_end=$2 where id=$1',[merchShift,oldEnd])
  assert.deepEqual(await evidence(),expectedEvidence,'later edits to or removal of roster dates cannot change booked ownership')
+ await localActor(manager)
+ await db.exec('begin read only')
+ let firstCloseout,nextCloseout
+ try{
+  firstCloseout=await shiftCash('merch',ownMerch,merchShift)
+  nextCloseout=await shiftCash('merch',ownMerch,nextMerchShift)
+ }finally{await db.exec('rollback')}
+ assert.deepEqual([firstCloseout,nextCloseout].map(x=>[x.status,x.attributedReceiptCount,x.attributedBookedCashCents]),
+   [['confirmed',1,2235],['confirmed',1,1240]])
+ assert.match(nextCloseout.fingerprint,/^[a-f0-9]{64}$/)
+ assert.notEqual(nextCloseout.fingerprint,firstCloseout.fingerprint)
+ assert.deepEqual(await shiftCash('merch',ownMerch,nextMerchShift),nextCloseout)
+ const nextScope={eventId:event,workplaceId:ownMerch,station:'merch',scheduledShiftId:nextMerchShift}
+ await db.exec('begin')
+ try{
+  await q(`insert into upt_private.own_register_receipts
+   (event_id,workplace_id,work_session_id,operator_id,station,request_id,original_cents,cash_cents,
+    issued_vouchers,redeemed_half_units,operation_lines,scheduled_shift_id)
+   select event_id,workplace_id,work_session_id,operator_id,station,gen_random_uuid(),original_cents,cash_cents,
+    issued_vouchers,redeemed_half_units,operation_lines,scheduled_shift_id
+   from upt_private.own_register_receipts cross join generate_series(1,10000) where id=$1`,[rounded.receiptId])
+  assert.deepEqual(await shiftCash('merch',ownMerch,nextMerchShift),{status:'limit-exceeded',...nextScope})
+ }finally{await db.exec('rollback')}
+ await db.exec('begin')
+ try{
+  await q('update upt_private.own_register_receipts set id=$1 where id=$2',[uuid(973),rounded.receiptId])
+  const swapped=await shiftCash('merch',ownMerch,nextMerchShift)
+  assert.equal(swapped.attributedBookedCashCents,nextCloseout.attributedBookedCashCents)
+  assert.equal(swapped.attributedReceiptCount,nextCloseout.attributedReceiptCount)
+  assert.notEqual(swapped.fingerprint,nextCloseout.fingerprint,'same amount and count cannot hide a changed receipt')
+ }finally{await db.exec('rollback')}
+ await localActor(staff)
+ console.log('Own register exact cash closeout preview: read-only scope, immutable history, no fingerprint for unknown receipts, changed identity invalidates same-amount preview.')
+
  console.log('Own register shift evidence: consecutive shifts in one work session, replay and roster edits preserve original receipt ownership.')
  assert.equal(rounded.originalCents,1238);assert.equal(rounded.cashCents,1240)
  assert.deepEqual(await single('select operation_lines value from upt_private.own_register_receipts where id=$1',[rounded.receiptId]),

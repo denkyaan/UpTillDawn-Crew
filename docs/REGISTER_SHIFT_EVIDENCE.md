@@ -21,8 +21,12 @@ roster change or removal cannot change appended evidence. It also checks
 that anonymous, authenticated and service roles have no direct execution
 access to the new private guard.
 
-A future cash closeout needs a separate exact-shift read and an authorized
-manual count tied to a confirmed receipt set, not just matching totals.
+The new private read-only preview separates two shifts in one drawer. It
+returns only the selected shift totals and a fingerprint of its exact receipt
+set. Unattributed history suppresses that fingerprint; scans above 10,000
+receipts do not return partial totals. It is not a public RPC. The next
+step is an authorized manual count tied to this fingerprint, rechecked
+under the same booking lock before any final save.
 
 ## Release status
 

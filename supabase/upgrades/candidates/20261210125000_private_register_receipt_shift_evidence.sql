@@ -279,3 +279,71 @@ end
 $settle$;
 revoke all on function upt_private.settle_own_register_checkout(text,uuid,uuid,uuid,uuid,integer,jsonb,integer,integer)
  from public,anon,authenticated,service_role;
+
+-- Scope the scan by the original drawer and recorded assignment. No roster
+-- date inference and no lookup of legacy sales or other payment ledgers.
+create index own_register_receipts_scheduled_shift
+ on upt_private.own_register_receipts(event_id,workplace_id,station,scheduled_shift_id,id);
+
+-- A read-only preview for a future, explicitly confirmed human count. This
+-- function is not a public RPC and must not be used to approve a refund.
+create function upt_private.own_register_cash_shift_evidence(
+ p_event uuid,p_workplace uuid,p_station text,p_shift uuid)
+returns jsonb language plpgsql stable security definer set search_path=pg_catalog
+as $cash_snapshot$
+declare
+ receipt_count bigint;
+ booked bigint;
+ fingerprint text;
+ has_unattributed boolean;
+begin
+ if p_event is null or p_workplace is null or p_shift is null
+  or p_station is null or p_station not in ('tokens','merch') then
+  raise exception 'own_register_scope_unavailable' using errcode='42501';
+ end if;
+ perform upt_private.own_register_assert_admin_event(p_event);
+ if not exists(select 1 from public.workplaces w where w.id=p_workplace and w.event_id=p_event) then
+  raise exception 'own_register_scope_unavailable' using errcode='42501';
+ end if;
+
+ with exact as materialized (
+  select r.id,r.original_cents,r.cash_cents
+  from upt_private.own_register_receipts r
+  where r.event_id=p_event and r.workplace_id=p_workplace
+   and r.station=p_station and r.scheduled_shift_id=p_shift
+  order by r.id limit 10001
+ )
+ select count(*),coalesce(sum(cash_cents),0),
+   encode(sha256(convert_to(concat_ws('|','own-register-shift-v1',p_event,p_workplace,p_station,p_shift,
+     coalesce(string_agg(concat_ws(':',id,original_cents,cash_cents),',' order by id),'')),'UTF8')),'hex')
+ into receipt_count,booked,fingerprint from exact;
+
+ -- A historical assignment survives roster edits. For an empty result,
+ -- require a known shift and exactly one enabled own-mode cash station.
+ if receipt_count=0 and not (
+  exists(select 1 from public.shifts s where s.id=p_shift and s.event_id=p_event
+   and s.workplace_id=p_workplace and s.shift_kind='event')
+  and exists(select 1 from upt_private.paper_register_events e where e.event_id=p_event and e.mode='own')
+  and (select count(*)=1 and bool_and(d.station=p_station and d.enabled) from (
+   select 'tokens' station,t.enabled from upt_private.own_register_token_desks t where t.event_id=p_event and t.workplace_id=p_workplace
+   union all select 'merch',m.enabled from upt_private.own_register_merch_desks m where m.event_id=p_event and m.workplace_id=p_workplace
+   union all select 'bar',b.enabled from upt_private.paper_register_bars b where b.event_id=p_event and b.workplace_id=p_workplace
+  ) d) is true
+ ) then raise exception 'own_register_scope_unavailable' using errcode='42501';end if;
+
+ if receipt_count>10000 then
+  return jsonb_build_object('status','limit-exceeded','eventId',p_event,'workplaceId',p_workplace,
+   'station',p_station,'scheduledShiftId',p_shift);
+ end if;
+ select exists(select 1 from upt_private.own_register_receipts r where r.event_id=p_event
+  and r.workplace_id=p_workplace and r.station=p_station and r.scheduled_shift_id is null)
+ into has_unattributed;
+ return jsonb_strip_nulls(jsonb_build_object(
+  'status',case when has_unattributed then 'unattributed-history' else 'confirmed' end,
+  'eventId',p_event,'workplaceId',p_workplace,'station',p_station,'scheduledShiftId',p_shift,
+  'attributedReceiptCount',receipt_count,'attributedBookedCashCents',booked,
+  'fingerprint',case when not has_unattributed then fingerprint end));
+end
+$cash_snapshot$;
+revoke all on function upt_private.own_register_cash_shift_evidence(uuid,uuid,text,uuid)
+ from public,anon,authenticated,service_role;

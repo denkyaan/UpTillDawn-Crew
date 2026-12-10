@@ -509,7 +509,15 @@ WITH release_migrations(version,name) AS (
           AND NOT EXISTS (SELECT 1 FROM (VALUES ('anon'),('authenticated'),('service_role')) AS subject(role_name)
             WHERE has_function_privilege(subject.role_name,p.oid,'EXECUTE'))
         FROM pg_proc p WHERE p.oid=(SELECT object_oid FROM private_functions WHERE signature='own_register_lock_operator_evidence(text,uuid,uuid,uuid)')),false)
-    ELSE NOT EXISTS (SELECT 1 FROM private_functions WHERE signature='own_register_lock_operator_evidence(text,uuid,uuid,uuid)')
+      AND coalesce((
+        SELECT p.prosecdef AND p.provolatile='s' AND p.proconfig @> ARRAY['search_path=pg_catalog']::text[]
+          AND position('upt_private.own_register_assert_admin_event(p_event)' in p.prosrc)>0
+          AND position('r.scheduled_shift_id=p_shift' in p.prosrc)>0
+          AND position('when not has_unattributed then fingerprint end' in p.prosrc)>0
+          AND NOT EXISTS (SELECT 1 FROM (VALUES ('anon'),('authenticated'),('service_role')) AS subject(role_name)
+            WHERE has_function_privilege(subject.role_name,p.oid,'EXECUTE'))
+        FROM pg_proc p WHERE p.oid=(SELECT object_oid FROM private_functions WHERE signature='own_register_cash_shift_evidence(uuid,uuid,text,uuid)')),false)
+    ELSE NOT EXISTS (SELECT 1 FROM private_functions WHERE signature IN ('own_register_lock_operator_evidence(text,uuid,uuid,uuid)','own_register_cash_shift_evidence(uuid,uuid,text,uuid)'))
       AND NOT EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid=(SELECT object_oid FROM private_relations WHERE relation_name='own_register_receipts')
         AND attname='scheduled_shift_id' AND NOT attisdropped)
     END)
