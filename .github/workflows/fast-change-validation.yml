@@ -27,6 +27,39 @@ permissions:
   actions: write
 
 jobs:
+  register-rehearsal:
+    name: Geïsoleerde Main-kassaproef
+    if: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'qa/main-register-') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    env:
+      BOT_SUPABASE_URL: http://127.0.0.1:54321
+    steps:
+      - name: Checkout the exact same-repository proposal
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - name: Set up Node
+        uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            modern/package-lock.json
+      - name: Install isolated fixtures and browser
+        run: |
+          npm ci --prefer-offline --no-audit --no-fund
+          npm --prefix modern ci --prefer-offline --no-audit --no-fund
+          npx playwright install --with-deps chromium
+      - name: Prove Tokens, Drank and Merch using disposable data
+        env:
+          QA_EXPECTED_PROPOSAL_SHA: ${{ github.event.pull_request.head.sha }}
+        run: bash scripts/qa-main-register-package.sh
+
   fast:
     name: Snelle Main-controle
     runs-on: ubuntu-latest
