@@ -5,7 +5,7 @@ This runbook covers Tokens and Merch, not Bar, EventPay or Production. It is not
 ## Order and decision points
 
 1. Confirm exact CI and the disposable browser/SQL proof for the release revision. Verify the destination is the existing Main Worker, `uptilldawn-main`, and its database is `npbjrtiolqperdgljnhi`. Do not reuse the Production connection, or treat a database name or a preview URL as proof of identity.
-   - Separately verify the forward ACL migration `20261210223300_restrict_artist_signature_cancellation_execute.sql` on Main: anonymous execution denied, authenticated execution retained. It changes only routine permissions, not artist or agreement data.
+   - Separately verify the forward ACL candidate `supabase/upgrades/candidates/20261210223300_restrict_artist_signature_cancellation_execute.sql` on Main: anonymous execution denied, authenticated execution retained. It changes only routine permissions, not artist or agreement data.
 2. Keep the GitHub variable `MAIN_ORDINARY_DRAWER_CLOSEOUT` unset or `0`. Live read-only Main inspection found the ordinary staff migration and receipt ledger present, no drawer tables, and `btree_gist` available but not installed. Confirm those facts again immediately before applying migrations. Do not retry a partial install blindly.
 3. At a quiet moment with no active own-register checkout, review and apply the following exact candidate files as one coordinated batch on **Main only**, using a transaction with an appropriate lock timeout. If a lock or migration fails, roll back and leave the UI off. Do not put these in automatic Production migration discovery.
    - `20261210203200_ordinary_cash_drawer_windows.sql`: prospective receipt attribution and nonoverlapping physical periods.

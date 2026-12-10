@@ -414,6 +414,12 @@ jobs:
             sleep $((attempt * 4))
           done
 
+      - name: Apply Main-only artist signature ACL candidate to disposable PostgreSQL
+        run: |
+          set -euo pipefail
+          psql 'postgresql://postgres:postgres@127.0.0.1:54322/postgres' -v ON_ERROR_STOP=1 -1 \
+            -f supabase/upgrades/candidates/20261210223300_restrict_artist_signature_cancellation_execute.sql
+
       - name: Run SQL regression suites
         env:
           PGURL: postgresql://postgres:postgres@127.0.0.1:54322/postgres
