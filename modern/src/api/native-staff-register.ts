@@ -9,6 +9,7 @@ export type NativeStaffRegisterEnvironment=RuntimeEnvironment&{
  UPT_STAFF_REGISTER_HTTP_ENABLED?:string
  UPT_STAFF_REGISTER_MAIN_TEST_EVENT?:string
  UPT_STAFF_REGISTER_MAIN_TEST_OPERATOR?:string
+ UPT_STAFF_REGISTER_PILOT_EXPIRES_AT?:string
 }
 export async function nativeStaffRegister(request:Request,env:NativeStaffRegisterEnvironment){
  const scope=runtimeForRequest(request.url,env)
@@ -20,6 +21,7 @@ export async function nativeStaffRegister(request:Request,env:NativeStaffRegiste
   publishableKey:env.SUPABASE_ANON_KEY,
   testEvent:env.UPT_STAFF_REGISTER_MAIN_TEST_EVENT,
   testOperator:env.UPT_STAFF_REGISTER_MAIN_TEST_OPERATOR,
+  expiresAt:env.UPT_STAFF_REGISTER_PILOT_EXPIRES_AT,
   writesAllowed:env.UPT_MIGRATION_ALLOW_WRITES==='true'&&env.UPT_STAFF_REGISTER_HTTP_ENABLED==='true',
  },async()=>{
   const actor=await sourceReadSession(request,env)

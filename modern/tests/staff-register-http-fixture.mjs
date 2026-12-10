@@ -7,6 +7,7 @@ export const testEnvironment={
  UPT_MIGRATION_RUNTIME_TARGET:'main-standalone',UPT_MIGRATION_NATIVE_AUTH_ENABLED:'true',
  UPT_MIGRATION_ALLOW_WRITES:'true',UPT_STAFF_REGISTER_HTTP_ENABLED:'true',UPT_STAFF_REGISTER_RUNTIME:'main',
 }
+export const fixturePilotExpiry=()=>new Date(Date.now()+60*60*1000).toISOString()
 export const staffCookie=actor=>{
  const b64=value=>Buffer.from(JSON.stringify(value)).toString('base64url')
  const user={id:actor,email:'qa@example.invalid',aud:'authenticated',role:'authenticated',
@@ -18,7 +19,7 @@ export const staffCookie=actor=>{
  })}
 }
 export async function withSignedStaffWorker({actor,testEvent,lookupIdentity,replayRpc,packed=false,disposable=false},exercise){
- const configured={...testEnvironment,UPT_STAFF_REGISTER_MAIN_TEST_EVENT:testEvent,UPT_STAFF_REGISTER_MAIN_TEST_OPERATOR:actor}
+ const configured={...testEnvironment,UPT_STAFF_REGISTER_PILOT_EXPIRES_AT:fixturePilotExpiry(),UPT_STAFF_REGISTER_MAIN_TEST_EVENT:testEvent,UPT_STAFF_REGISTER_MAIN_TEST_OPERATOR:actor}
  const {token,cookie}=staffCookie(actor)
  const original=globalThis.fetch
  const calls=[],violations=[]

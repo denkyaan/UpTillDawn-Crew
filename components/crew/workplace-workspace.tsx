@@ -385,9 +385,10 @@ export async function WorkplaceWorkspace({searchParams,workspace="crew"}:{search
   const rehearsal=StaffRegisterRehearsal&&workspace==='crew'&&params.register==='rehearsal'&&isStaff&&!current.realIsAdmin&&!current.isOwner&&
     displayWorkplaces.find(post=>post.is_active&&post.id===params.workplace&&post.event_id===params.event)
 
+  // A normal event must not mount the trial register or poll its signed API.
   const registerCards=StaffRegisterLive&&workspace==='crew'&&params.register!=='rehearsal'&&
     current.realRole==='staff'&&current.role==='staff'&&current.approved===true&&current.account_blocked===false&&current.isOwner===false
-    ?displayWorkplaces.filter(post=>post.is_active&&
+    ?displayWorkplaces.filter(post=>post.is_active&&post.events?.name==='UPT-QA-REGISTER-'+post.event_id&&
       (params.event===undefined||params.event===post.event_id)&&(params.workplace===undefined||params.workplace===post.id))
       .map(post=>({eventId:post.event_id,workplaceId:post.id})):[]
   return <main id="werkplaatsbeheer" className="scroll-mt-24 space-y-5 p-4 md:p-8">

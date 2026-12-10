@@ -12,6 +12,7 @@ async function handle(request:Request){
   publishableKey:process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY,
   testEvent:process.env.UPT_STAFF_REGISTER_MAIN_TEST_EVENT,
   testOperator:process.env.UPT_STAFF_REGISTER_MAIN_TEST_OPERATOR,
+  expiresAt:process.env.UPT_STAFF_REGISTER_PILOT_EXPIRES_AT,
   writesAllowed:process.env.UPT_STAFF_REGISTER_HTTP_ENABLED==='true',
  },async()=>{
   const user=await getCurrentUser()
