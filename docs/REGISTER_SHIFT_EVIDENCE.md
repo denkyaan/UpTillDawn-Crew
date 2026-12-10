@@ -34,8 +34,11 @@ The stored count does not move cash or inventory, and is not a refund.
 The isolated Admin component handles decimal input, manual confirmation,
 a changed receipt set, a lost response and authoritative readback. Its
 eight local-browser combinations cover NL/EN/FR/DE and desktop/mobile
-using fixture endpoints. Readback from the private PostgreSQL ledger is
-tested separately. No hosted route is enabled by the candidate.
+using fixture endpoints. The signed loopback fixture also connects the actual
+Admin component to a disposable PostgreSQL ledger. It drops a successful
+write response, verifies exactly one saved count after a browser reload and
+on another device profile, and confirms that Staff cannot read, preview or
+save it. No hosted route is enabled by the candidate.
 
 ## Release status
 
@@ -49,3 +52,22 @@ Neither merging the test candidate nor running its CI applies it to Main or
 Production. The read-only audit recognizes both the existing schema and
 the fully installed candidate shape, but rejects half-installed or exposed
 versions.
+
+
+## Main release sequence
+
+1. Confirm this exact candidate in fast CI and the packaged disposable
+   register job; retain the SQL and signed Admin browser results.
+2. Connect the component inside the existing Admin sales workspace, using
+   the authenticated Admin session and an exact event/workplace/shift selection.
+   Do not grant direct table or helper access, expose a service key, or enable
+   the existing Personnel till as part of this admin-only publication.
+3. Rehearse the full candidate schema transition on a disposable snapshot
+   of the verified Main schema, including the read-only migration check,
+   historical receipts remaining unattributed, and rollback of app traffic.
+   Coordinate the additive migration and the release baseline; don't stamp
+   an unapplied migration as installed.
+4. Verify the signed read and explicit save only with an isolated Main test
+   event, without real money or provider calls, before enabling the Admin
+   control. Regress the existing sales, Admin and Staff flows. Production
+   remains a separate release and is not changed by this process.

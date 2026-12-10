@@ -29,5 +29,6 @@ node tests/own-shift-closeout-browser.mjs
 QA_VALIDATED_SHA="$git_sha" node modern/scripts/build-main-writable-release.mjs --disposable-register
 export UPT_DISPOSABLE_STAFF_SIGNED_UI=1 UPT_DISPOSABLE_STAFF_PACKED_BROWSER=1 UPT_DISPOSABLE_STAFF_APP_SMOKE=1
 export UPT_DISPOSABLE_STAFF_TOKEN_BROWSER=1 UPT_DISPOSABLE_STAFF_BAR_BROWSER=1 UPT_DISPOSABLE_STAFF_MERCH_BROWSER=1
+export UPT_DISPOSABLE_CASH_CLOSEOUT_BROWSER=1
 export UPT_DISPOSABLE_STAFF_APP_ROOT="$PWD/test-results/main-disposable-register/assets"
 node scripts/qa-dormant-register-receipts.mjs "$fixture_db"

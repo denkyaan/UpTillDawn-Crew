@@ -1064,6 +1064,32 @@ try{
  assert.deepEqual(await readSaved(),finalCount,'read path independently confirms the persisted record')
  assert.equal(await readSaved(nextMerchShift),null)
  assert.equal(await readSaved(merchShift,ownTokens),null)
+ if(process.env.UPT_DISPOSABLE_CASH_CLOSEOUT_BROWSER==='1'){
+  const {proveOwnShiftCloseoutInBrowser}=await import('../tests/qa-own-shift-closeout-sql-browser.mjs')
+  const browserScope={eventId:event,workplaceId:ownMerch,station:'merch',scheduledShiftId:nextMerchShift}
+  await q(`insert into public.shifts values
+    ($1,$2,$3,$4,'confirmed','accepted','event',now()-interval '10 minutes',now()-interval '1 second')`,
+    [nextMerchShift,staff,event,ownMerch])
+  try{
+   await proveOwnShiftCloseoutInBrowser({scope:browserScope,manager,staff,
+    inspect:()=>single('select count(*)::int value from upt_private.own_register_cash_shift_closeouts where event_id=$1 and workplace_id=$2 and scheduled_shift_id=$3',
+      [event,ownMerch,nextMerchShift]),
+    runSql:async (actor,name,attempt)=>{
+     await localActor(actor)
+     const scopeParams=[event,ownMerch,'merch',nextMerchShift]
+     if(name==='read')return readSaved(nextMerchShift)
+     if(name==='preview')return shiftCash('merch',ownMerch,nextMerchShift)
+     return single('select upt_private.own_register_confirm_cash_shift_closeout($1,$2,$3,$4,$5,$6,$7,$8,$9) value',
+       [...scopeParams,attempt.requestId,attempt.fingerprint,attempt.openingCents,attempt.countedCents,attempt.confirmed])
+    },
+   })
+  }finally{
+   await localActor(manager)
+   await q("delete from upt_private.own_register_cash_shift_closeouts where event_id=$1 and workplace_id=$2 and station='merch' and scheduled_shift_id=$3",
+    [event,ownMerch,nextMerchShift])
+   await q('delete from public.shifts where id=$1',[nextMerchShift])
+  }
+ }
  await localActor(assignedAdmin)
  await verify(readSaved(),{code:'42501'})
  await localActor(manager)
