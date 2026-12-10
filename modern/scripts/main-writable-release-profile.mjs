@@ -77,6 +77,14 @@ export function disposableMainRegisterProfile(){
  return {config,buildEnv:{...baseline.buildEnv,VITE_SUPABASE_ANON_KEY:key,VITE_STAFF_REGISTER_UI:'1',VITE_REGISTER_CLOSEOUT_REHEARSAL:'1'}}
 }
 
+// Separate exact Staff-only test artifact for the scoped rollout path.
+// Like the combined fixture, it has a nonworking public key and no grants.
+export function staffOnlyMainTrialDryRunProfile(){
+ const baseline=disposableMainRegisterProfile()
+ return {config:{...baseline.config,name:'uptilldawn-main-staff-trial-dry-run'},
+  buildEnv:{...baseline.buildEnv,VITE_REGISTER_CLOSEOUT_REHEARSAL:'0'}}
+}
+
 // Comparing names and types does not read or export existing secret values.
 export function verifyWritableMainBindings({previous,candidate,profile=writableMainReleaseProfile(),secretNames=[]}){
  const old=indexReleaseBindings(previous),next=indexReleaseBindings(candidate)

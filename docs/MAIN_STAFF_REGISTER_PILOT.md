@@ -31,3 +31,17 @@ normal Personnel Workplaces route. An ordinary event card must cause zero
 register requests; missing, expired and mismatched scope must not make
 a new booking. Existing signed DB itinerary and rollback checks remain
 required. Neither merging this source nor its CI activates the trial.
+
+## Staff-only artifact rehearsal
+
+Use the exact checked-out SHA with
+`node modern/scripts/build-main-writable-release.mjs --staff-pilot-dry-run`.
+It writes only `test-results/main-staff-trial-dry-run`, not normal Main assets.
+The separate Worker is unrouted with an invalid fixture key. Only the Staff
+UI is bundled; the Admin cash-closeout UI stays off. An exact manifest and
+Worker digest prove what the tests ran. The ordinary publisher explicitly
+rejects this receipt type, independently of its Worker name and bindings.
+A protected hosted activation still needs verified Main credentials, a
+run-bound synthetic Staff/event, retained active version, approved short
+window, and a way to confirm closure. Do not copy fixture credentials into
+the hosted environment or change the normal publisher to accept this bundle.
