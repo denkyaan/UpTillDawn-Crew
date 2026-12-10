@@ -338,7 +338,7 @@ export async function SalesReport({
     ?selectedEventHref+'&'+new URLSearchParams({workplace:requestedWorkplace}).toString():selectedEventHref
   const canShowSales=Boolean(selected&&!eventLoadError&&!workplaceLoadError&&!workplaceUnavailable)
   const openOwnReport=params.registerReport==='1'
-  const closeoutScope=process.env.NEXT_PUBLIC_STAFF_REGISTER_REHEARSAL==='1'&&view==='admin'&&
+  const closeoutScope=process.env.NEXT_PUBLIC_REGISTER_CLOSEOUT_REHEARSAL==='1'&&view==='admin'&&
     selected&&selectedWorkplaceId&&canShowSales&&openOwnReport?
     await discoverCashCloseoutCandidate(s.rpc.bind(s) as unknown as CashCloseoutCandidateRpc,{
      enabled:true,approvedAdmin:isAdmin&&current.realIsAdmin&&current.approved&&!current.account_blocked&&!current.isOwner,

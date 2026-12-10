@@ -53,6 +53,7 @@ test('ordinary Main cannot inherit or stage the isolated staff-register pilot',(
  const candidate=[...original,...Object.entries(profile.config.vars).map(([name,text])=>({name,text,type:'plain_text'}))]
  assert.equal(profile.buildEnv.VITE_STAFF_REGISTER_UI,'0')
  assert.equal(profile.buildEnv.VITE_STAFF_REGISTER_REHEARSAL,'0')
+ assert.equal(profile.buildEnv.VITE_REGISTER_CLOSEOUT_REHEARSAL,'0')
  assert.deepEqual({...planWritableMainVars(original,profile)},{SECURITY_FROM_EMAIL:'fixture@example.test',OPS_CONFIG:{enabled:true}})
  for(const binding of [
   {name:'UPT_STAFF_REGISTER_RUNTIME',type:'plain_text',text:'main'},
@@ -96,6 +97,7 @@ test('disposable pilot builds only its browser UI, with invalid fixture credenti
  assert.equal(disposable.config.services,undefined)
  assert.equal(disposable.buildEnv.VITE_STAFF_REGISTER_UI,'1')
  assert.equal(disposable.buildEnv.VITE_STAFF_REGISTER_REHEARSAL,'0')
+ assert.equal(disposable.buildEnv.VITE_REGISTER_CLOSEOUT_REHEARSAL,'1')
  assert.ok(!Object.keys(disposable.config.vars).some(name=>name.startsWith('UPT_STAFF_REGISTER_')))
  const candidate=Object.entries(disposable.config.vars).map(([name,text])=>({name,text,type:'plain_text'}))
  assert.throws(()=>verifyWritableMainBindings({previous:[],candidate}),/RUNTIME_VARIABLE_MISMATCH/)

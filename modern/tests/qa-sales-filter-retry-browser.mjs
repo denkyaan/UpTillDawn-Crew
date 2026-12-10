@@ -6,14 +6,18 @@ import {fileURLToPath} from 'node:url'
 import {readFile} from 'node:fs/promises'
 import {chromium} from 'playwright'
 import {buildXlsx} from '../src/api/worker-xlsx.ts'
+import {disposableMainRegisterProfile} from '../scripts/main-writable-release-profile.mjs'
 
 const port=Number(process.env.UPT_SALES_SCOPE_BROWSER_PORT||55324)
 assert.ok(Number.isInteger(port)&&port>=55324&&port<=55339)
 const origin='http://127.0.0.1:'+port
-const database=process.env.UPT_UI_FIXTURE_DB_ORIGIN||'http://127.0.0.1:55325'
-assert.ok(['http://127.0.0.1:55325','http://127.0.0.1:54321'].includes(database))
+const packaged=process.env.UPT_SALES_PACKAGED_FIXTURE==='1'
+if(packaged)assert.equal(process.env.BOT_SUPABASE_URL,'http://127.0.0.1:54321','DISPOSABLE_CI_DATABASE_REQUIRED')
+// The packaged assets retain Main's configured database origin. Intercept
+// that exact origin and seed its session namespace, without any real traffic.
+const database=packaged?disposableMainRegisterProfile().buildEnv.VITE_SUPABASE_URL:'http://127.0.0.1:55325'
+const authCookie='sb-'+new URL(database).hostname.split('.')[0]+'-auth-token'
 assert.notEqual(origin,database,'UI fixture and database stand-in must use separate origins')
-if(database.endsWith(':54321'))assert.equal(process.env.BOT_SUPABASE_URL,database,'DISPOSABLE_CI_DATABASE_REQUIRED')
 const id='41c1d478-d738-4648-8824-f9ccf21ca701',eventId='d4e22682-f91f-4d6e-85ea-677123ef9161'
 const archived='0bcf6112-51f7-4e98-b6e7-6e9a1f2cfa0d',expires=Math.floor(Date.now()/1000)+3600
 const actor={id,email:'head@example.invalid',aud:'authenticated',role:'authenticated',app_metadata:{},user_metadata:{},identities:[],created_at:'2026-01-01T00:00:00Z'}
@@ -129,7 +133,7 @@ try{
    const ctx=await browser.newContext({locale:locale==='en'?'en-IE':locale+'-BE',serviceWorkers:'block',timezoneId:mobile?'Asia/Tokyo':'America/New_York',
     viewport:{width:mobile?390:1280,height:844},isMobile:mobile,hasTouch:mobile})
    try{
-    await ctx.addCookies([{name:'sb-127-auth-token',value:'base64-'+encode(session),url:origin},
+    await ctx.addCookies([{name:authCookie,value:'base64-'+encode(session),url:origin},
      {name:'uptilldawn-language',value:locale,url:origin},{name:'uptilldawn-language-source',value:'account',url:origin}])
     await ctx.routeWebSocket('**/*',ws=>ws.close())
     let closeMode=false,reviewClosed=false,closureWrites=[],olderReads=[],reviewWrites=[],reviewPending=false,receiptReads=[],receiptMode='exact',outage='',salesReads=[],documentReads=0,writes=[],registerReads=[],reportMode='inactive',priceMode='empty',priceReads=[],signReads=[],opened=[]
