@@ -17,18 +17,33 @@ function rejectPilot(bindings,code){
  for(const name of bindings.keys())if(pilot(name))fail(code)
 }
 
-// The ordinary release cannot replace, copy or alter a separate cash pilot.
+// Production/pilot settings never enter this Main-only publication path.
+const allowedReleaseSecrets=new Set(['GEOAPIFY_API_KEY','MAKER_GITHUB_PRIVATE_KEY'])
+const makerReleaseVars=['MAKER_GITHUB_APP_ID','MAKER_GITHUB_INSTALLATION_ID','MAKER_GITHUB_ENVIRONMENT']
 function checkedSecretNames(secretNames){
- if(!Array.isArray(secretNames)||secretNames.length>1||secretNames.some(name=>name!=='GEOAPIFY_API_KEY'))fail('OPTIONAL_SECRET_SCOPE')
+ if(!Array.isArray(secretNames)||new Set(secretNames).size!==secretNames.length||secretNames.some(name=>!allowedReleaseSecrets.has(name)))fail('OPTIONAL_SECRET_SCOPE')
  return new Set(secretNames)
 }
-export function planWritableMainVars(previous,profile=writableMainReleaseProfile(),secretNames=[]){
+function checkedMakerVars(vars,secrets){
+ const names=Object.keys(vars)
+ if(!secrets.has('MAKER_GITHUB_PRIVATE_KEY')){
+  if(names.length)fail('MAKER_GITHUB_SCOPE')
+  return vars
+ }
+ const id=value=>typeof value==='string'&&/^[1-9]\d{0,19}$/.test(value)
+ if(names.length!==makerReleaseVars.length||!makerReleaseVars.every(name=>Object.hasOwn(vars,name))||
+   vars.MAKER_GITHUB_ENVIRONMENT!=='main'||!id(vars.MAKER_GITHUB_APP_ID)||!id(vars.MAKER_GITHUB_INSTALLATION_ID))
+  fail('MAKER_GITHUB_SCOPE')
+ return vars
+}
+export function planWritableMainVars(previous,profile=writableMainReleaseProfile(),secretNames=[],makerVars={}){
  const old=indexReleaseBindings(previous)
  rejectPilot(old,'LIVE_STAFF_REGISTER_PILOT')
  const secrets=checkedSecretNames(secretNames)
- const rolloutVars=Object.create(null)
+ const managed=checkedMakerVars(makerVars,secrets)
+ const rolloutVars=Object.assign(Object.create(null),managed)
  for(const [name,binding] of old){
-  if(excluded.has(name)||Object.hasOwn(profile.config.vars,name)||secrets.has(name))continue
+  if(excluded.has(name)||Object.hasOwn(profile.config.vars,name)||secrets.has(name)||Object.hasOwn(managed,name))continue
   if(binding.type==='plain_text'){
    if(typeof binding.text!=='string')fail('LIVE_VAR_NOT_READABLE')
    rolloutVars[name]=binding.text
@@ -86,21 +101,22 @@ export function staffOnlyMainTrialDryRunProfile(){
 }
 
 // Comparing names and types does not read or export existing secret values.
-export function verifyWritableMainBindings({previous,candidate,profile=writableMainReleaseProfile(),secretNames=[]}){
+export function verifyWritableMainBindings({previous,candidate,profile=writableMainReleaseProfile(),secretNames=[],makerVars={}}){
  const old=indexReleaseBindings(previous),next=indexReleaseBindings(candidate)
  const secrets=checkedSecretNames(secretNames)
+ const managed=checkedMakerVars(makerVars,secrets)
  rejectPilot(old,'LIVE_STAFF_REGISTER_PILOT')
  rejectPilot(next,'CANDIDATE_STAFF_REGISTER_PILOT')
  for(const name of excluded){
   if(next.has(name))fail('LEGACY_OR_READ_ONLY_BINDING')
  }
- for(const [name,text] of Object.entries(profile.config.vars)){
+ for(const [name,text] of Object.entries({...profile.config.vars,...managed})){
   const entry=next.get(name)
   if(entry?.type!=='plain_text'||entry.text!==text)fail('RUNTIME_VARIABLE_MISMATCH')
  }
  for(const name of secrets)if(next.get(name)?.type!=='secret_text')fail('MISSING_OPTIONAL_SECRET')
  for(const [name,entry] of old){
-  if(excluded.has(name)||Object.hasOwn(profile.config.vars,name)||secrets.has(name))continue
+  if(excluded.has(name)||Object.hasOwn(profile.config.vars,name)||secrets.has(name)||Object.hasOwn(managed,name))continue
   const retained=next.get(name)
   if(retained?.type!==entry.type)fail('CONFIG_NOT_RETAINED')
   if((entry.type==='plain_text'||entry.type==='json')&&

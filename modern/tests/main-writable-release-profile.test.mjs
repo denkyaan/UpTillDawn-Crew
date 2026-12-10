@@ -119,3 +119,21 @@ test('Staff-only pilot dry run cannot alter ordinary publish or enable Admin cas
  const candidate=Object.entries(pilot.config.vars).map(([name,text])=>({name,text,type:'plain_text'}))
  assert.throws(()=>verifyWritableMainBindings({previous:[],candidate}),/RUNTIME_VARIABLE_MISMATCH/)
 })
+
+test('managed Maker GitHub can be provisioned on canonical Main only, with the key as an encrypted binding',()=>{
+ const profile=writableMainReleaseProfile()
+ const previous=[{name:'MAKER_GITHUB_APP_ID',type:'plain_text',text:'81'},
+  {name:'MAKER_GITHUB_INSTALLATION_ID',type:'plain_text',text:'82'},{name:'MAKER_GITHUB_PRIVATE_KEY',type:'secret_text'},
+  {name:'GEOAPIFY_API_KEY',type:'secret_text'}]
+ const makerVars={MAKER_GITHUB_APP_ID:'11',MAKER_GITHUB_INSTALLATION_ID:'22',MAKER_GITHUB_ENVIRONMENT:'main'}
+ const secretNames=['MAKER_GITHUB_PRIVATE_KEY']
+ const rollout=planWritableMainVars(previous,profile,secretNames,makerVars)
+ assert.deepEqual({...rollout},makerVars)
+ const candidate=[previous[2],previous[3],...Object.entries({...profile.config.vars,...rollout}).map(([name,text])=>({name,text,type:'plain_text'}))]
+ assert.equal(verifyWritableMainBindings({previous,candidate,profile,secretNames,makerVars}),true)
+ assert.throws(()=>planWritableMainVars(previous,profile,secretNames,{...makerVars,MAKER_GITHUB_ENVIRONMENT:'production'}),/MAKER_GITHUB_SCOPE/)
+ assert.throws(()=>planWritableMainVars(previous,profile,[],makerVars),/MAKER_GITHUB_SCOPE/)
+ assert.throws(()=>planWritableMainVars(previous,profile,secretNames,{}),/MAKER_GITHUB_SCOPE/)
+ assert.throws(()=>verifyWritableMainBindings({previous,candidate:candidate.map(row=>row===previous[2]?{...row,type:'plain_text'}:row),profile,secretNames,makerVars}),/MISSING_OPTIONAL_SECRET/)
+ assert.ok(Object.keys(profile.buildEnv).every(name=>!name.includes('MAKER_GITHUB')))
+})

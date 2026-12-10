@@ -6,6 +6,8 @@ import {sha256Bytes,parseMainStandaloneAssetEvidence} from './main-standalone-as
 import {parseVersionUpload,verifyUploadArtifact} from './main-standalone-upload-only.mjs'
 import {planWritableMainVars,writableMainReleaseProfile,verifyWritableMainBindings} from './main-writable-release-profile.mjs'
 
+import {mainMakerGitHubInputs,mainMakerGitHubRelease,verifyMainMakerGitHubRead} from './main-managed-github-release.mjs'
+
 const modern=resolve(import.meta.dirname,'..')
 const root=resolve(modern,'..')
 const output=resolve(root,'test-results/main-writable-release')
@@ -63,11 +65,18 @@ async function publish(){
  // The app build never gets a provider key. Only the server-side version
  // upload can set it, together with the exact code; no separate secret deploy.
  const geoKey=process.env.MAIN_GEOAPIFY_API_KEY?.trim()||''
- const secretNames=geoKey?['GEOAPIFY_API_KEY']:[]
+ const maker=mainMakerGitHubRelease(process.env)
+ const makerVars=maker?{MAKER_GITHUB_ENVIRONMENT:'main',MAKER_GITHUB_APP_ID:maker.appId,MAKER_GITHUB_INSTALLATION_ID:maker.installationId}:{}
+ const runtimeSecrets={...(geoKey?{GEOAPIFY_API_KEY:geoKey}:{}),...(maker?{MAKER_GITHUB_PRIVATE_KEY:maker.privateKey}:{})}
+ const secretNames=Object.keys(runtimeSecrets)
+ if(maker){
+  await verifyMainMakerGitHubRead(maker,sha)
+  console.log('MAIN_MAKER_GITHUB_READ_VERIFIED')
+ }
  requireMatch(!geoKey||geoKey.length<=512&&!/[\s\x00-\x1f\x7f]/.test(geoKey),'GEOAPIFY_SECRET_FORMAT')
  // Keep the live version's settings rather than inheriting the most recent
  // inactive upload, which may include the rehearsal-only read barrier.
- const rolloutVars=planWritableMainVars(prior.resources?.bindings,profile,secretNames)
+ const rolloutVars=planWritableMainVars(prior.resources?.bindings,profile,secretNames,makerVars)
 
  const subdomain=await control('/subdomain')
  requireMatch(subdomain?.enabled===true&&subdomain.previews_enabled===false,'PUBLIC_ROUTE_STATE')
@@ -81,14 +90,14 @@ async function publish(){
   const configPath=resolve(tmp,'wrangler.json')
   const wranglerOutput=resolve(tmp,'wrangler.jsonl')
   const secretsPath=resolve(tmp,'runtime-secrets.json')
-  if(geoKey)writeFileSync(secretsPath,JSON.stringify({GEOAPIFY_API_KEY:geoKey}),{mode:0o600})
+  if(secretNames.length)writeFileSync(secretsPath,JSON.stringify(runtimeSecrets),{mode:0o600})
   const {$schema,...rest}=config
   writeFileSync(configPath,JSON.stringify({...rest,main:entry,vars:{...rolloutVars,...rest.vars},keep_vars:false,assets:{...rest.assets,directory:dist}}),{mode:0o600})
   requireCurrentMain()
   execFileSync(process.execPath,[resolve(modern,'node_modules/wrangler/bin/wrangler.js'),'versions','upload','--config',configPath,
-   ...(geoKey?['--secrets-file',secretsPath]:[]),
+   ...(secretNames.length?['--secrets-file',secretsPath]:[]),
    '--no-bundle','--tag','main-writable-'+sha.slice(0,12)],{cwd:modern,encoding:'utf8',timeout:150000,
-   maxBuffer:4*1024*1024,env:{...Object.fromEntries(Object.entries(process.env).filter(([name])=>name!=='MAIN_GEOAPIFY_API_KEY')),
+   maxBuffer:4*1024*1024,env:{...Object.fromEntries(Object.entries(process.env).filter(([name])=>name!=='MAIN_GEOAPIFY_API_KEY'&&!mainMakerGitHubInputs.includes(name))),
     CI:'true',WRANGLER_SEND_METRICS:'false',WRANGLER_OUTPUT_FILE_PATH:wranglerOutput}})
   versionId=parseVersionUpload(readFileSync(wranglerOutput,'utf8'),config.name)
  }finally{rmSync(tmp,{recursive:true,force:true})}
@@ -96,7 +105,7 @@ async function publish(){
  const candidate=await control('/versions/'+versionId)
  requireMatch(candidate?.id===versionId&&candidate.resources?.script.handlers?.includes('fetch')&&
   candidate.resources?.script_runtime?.compatibility_date?.slice(0,10)===config.compatibility_date,'VERSION_METADATA')
- verifyWritableMainBindings({previous:prior.resources?.bindings,candidate:candidate.resources?.bindings,profile,secretNames})
+ verifyWritableMainBindings({previous:prior.resources?.bindings,candidate:candidate.resources?.bindings,profile,secretNames,makerVars})
  requireMatch(alignment(baseline,await inspectMainRollbackTarget({account,token,expectedVersion:baseline.versionId})),'ACTIVE_VERSION_DRIFT')
  const prepublishSubdomain=await control('/subdomain')
  requireMatch(prepublishSubdomain?.enabled===subdomain.enabled&&prepublishSubdomain?.previews_enabled===subdomain.previews_enabled,'ROUTE_DRIFT')

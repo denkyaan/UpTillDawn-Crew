@@ -102,6 +102,9 @@ jobs:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           MAIN_GEOAPIFY_API_KEY: ${{ secrets.MAIN_QA_GEOAPIFY_API_KEY || secrets.GEOAPIFY_API_KEY }}
+          MAIN_MAKER_GITHUB_APP_ID: ${{ vars.MAIN_MAKER_GITHUB_APP_ID }}
+          MAIN_MAKER_GITHUB_INSTALLATION_ID: ${{ vars.MAIN_MAKER_GITHUB_INSTALLATION_ID }}
+          MAIN_MAKER_GITHUB_PRIVATE_KEY: ${{ secrets.MAIN_MAKER_GITHUB_PRIVATE_KEY }}
         run: node modern/scripts/publish-main-writable-release.mjs
       - name: Confirm public Main routes and session boundary
         timeout-minutes: 1
