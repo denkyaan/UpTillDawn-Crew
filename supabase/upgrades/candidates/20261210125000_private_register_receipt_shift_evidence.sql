@@ -65,6 +65,26 @@ end
 $register$;
 revoke all on function upt_private.own_register_lock_operator_evidence(text,uuid,uuid,uuid) from public,anon,authenticated,service_role;
 
+-- One immutable physical count for an explicitly confirmed cash drawer shift.
+-- This ledger stores evidence only; it has no refund or stock side effects.
+create table upt_private.own_register_cash_shift_closeouts(
+ event_id uuid not null,
+ workplace_id uuid not null,
+ station text not null check(station in ('tokens','merch')),
+ scheduled_shift_id uuid not null,
+ request_id uuid not null unique,
+ confirmed_by uuid not null,
+ confirmed_at timestamptz not null default clock_timestamp(),
+ fingerprint text not null check(fingerprint ~ '^[0-9a-f]{64}$'),
+ receipt_count integer not null check(receipt_count between 0 and 10000),
+ booked_cash_cents bigint not null check(booked_cash_cents between 0 and 50000000000),
+ opening_cents integer not null check(opening_cents between 0 and 999999999),
+ counted_cents integer not null check(counted_cents between 0 and 999999999),
+ primary key(event_id,workplace_id,station,scheduled_shift_id)
+);
+alter table upt_private.own_register_cash_shift_closeouts enable row level security;
+revoke all on table upt_private.own_register_cash_shift_closeouts from public,anon,authenticated,service_role;
+
 -- Keep existing catalog, discovery and reconciliation callers on the same contract.
 create or replace function upt_private.own_register_lock_operator(p_station text,p_event uuid,p_workplace uuid,p_session uuid)
 returns uuid language sql volatile security definer set search_path=pg_catalog
@@ -177,6 +197,12 @@ begin
  if exists(select 1 from upt_private.own_register_request_outcomes r
   where r.event_id=p_event and r.station=p_station and r.request_id=p_request and r.outcome='closed-unbooked') then
   raise exception 'own_register_attempt_closed_unbooked' using errcode='22023';
+ end if;
+ -- Check after original-receipt recovery, before a fresh sale or stock change.
+ if exists(select 1 from upt_private.own_register_cash_shift_closeouts k
+  where k.event_id=p_event and k.workplace_id=p_workplace and k.station=p_station
+   and k.scheduled_shift_id=booked_shift_id) then
+  raise exception 'own_register_cash_shift_closed' using errcode='22023';
  end if;
  if p_station in ('tokens','bar') then
   select t.* into tariff from upt_private.paper_token_tariffs t where t.event_id=p_event for share;
@@ -346,4 +372,74 @@ begin
 end
 $cash_snapshot$;
 revoke all on function upt_private.own_register_cash_shift_evidence(uuid,uuid,text,uuid)
+ from public,anon,authenticated,service_role;
+
+-- The explicit confirmation means the drawer was separately and physically
+-- counted for this shift without any movement outside these recorded sales.
+create function upt_private.own_register_confirm_cash_shift_closeout(
+ p_event uuid,p_workplace uuid,p_station text,p_shift uuid,p_request uuid,p_fingerprint text,
+ p_opening integer,p_counted integer,p_confirmed boolean)
+returns jsonb language plpgsql volatile security definer set search_path=pg_catalog
+as $cash_closeout$
+declare
+ actor uuid:=auth.uid();
+ saved upt_private.own_register_cash_shift_closeouts%rowtype;
+ snapshot jsonb;
+ closed_at timestamptz;
+begin
+ if p_confirmed is not true or p_event is null or p_workplace is null or p_shift is null
+  or p_request is null or p_station is null or p_station not in ('tokens','merch')
+  or p_fingerprint is null or p_fingerprint !~ '^[0-9a-f]{64}$'
+  or p_opening is null or p_opening not between 0 and 999999999
+  or p_counted is null or p_counted not between 0 and 999999999 then
+  raise exception 'own_register_cash_closeout_invalid' using errcode='22023';
+ end if;
+ perform upt_private.own_register_assert_admin_event(p_event);
+ if actor is null or public.upt_is_admin() is not true then
+  raise exception 'own_register_not_authorized' using errcode='42501';
+ end if;
+ -- A repeatable-read outer snapshot might not see a checkout committed while
+ -- it waits on this unchanged row. Require a fresh statement snapshot here.
+ if current_setting('transaction_isolation')<>'read committed' then
+  raise exception 'own_register_cash_closeout_retry' using errcode='40001';
+ end if;
+ perform 1 from upt_private.paper_register_events e where e.event_id=p_event for update;
+ if not found then raise exception 'own_register_scope_unavailable' using errcode='42501';end if;
+ perform upt_private.own_register_assert_admin_event(p_event);
+ if public.upt_is_admin() is not true then
+  raise exception 'own_register_not_authorized' using errcode='42501';
+ end if;
+ select * into saved from upt_private.own_register_cash_shift_closeouts k
+ where k.event_id=p_event and k.workplace_id=p_workplace and k.station=p_station and k.scheduled_shift_id=p_shift;
+ if found then
+  if (saved.request_id,saved.confirmed_by,saved.fingerprint,saved.opening_cents,saved.counted_cents)
+     is distinct from (p_request,actor,p_fingerprint,p_opening,p_counted) then
+   raise exception 'own_register_cash_shift_closed' using errcode='22023';
+  end if;
+ else
+  select s.scheduled_end into closed_at
+   from public.shifts s where s.id=p_shift and s.event_id=p_event and s.workplace_id=p_workplace
+    and s.shift_kind='event' and s.status is distinct from 'cancelled'
+   for share;
+  if not found or closed_at is null or closed_at>clock_timestamp() then
+   raise exception 'own_register_cash_shift_not_ended' using errcode='22023';
+  end if;
+  snapshot:=upt_private.own_register_cash_shift_evidence(p_event,p_workplace,p_station,p_shift);
+  if snapshot->>'status' is distinct from 'confirmed' or snapshot->>'fingerprint' is distinct from p_fingerprint then
+   raise exception 'own_register_cash_snapshot_changed' using errcode='40001';
+  end if;
+  insert into upt_private.own_register_cash_shift_closeouts(event_id,workplace_id,station,scheduled_shift_id,
+   request_id,confirmed_by,fingerprint,receipt_count,booked_cash_cents,opening_cents,counted_cents)
+  values(p_event,p_workplace,p_station,p_shift,p_request,actor,p_fingerprint,(snapshot->>'attributedReceiptCount')::integer,
+   (snapshot->>'attributedBookedCashCents')::bigint,p_opening,p_counted)
+  returning * into saved;
+ end if;
+ return jsonb_build_object('status','confirmed','eventId',saved.event_id,'workplaceId',saved.workplace_id,
+  'station',saved.station,'scheduledShiftId',saved.scheduled_shift_id,'requestId',saved.request_id,
+  'confirmedAt',saved.confirmed_at,'receiptCount',saved.receipt_count,'bookedCashCents',saved.booked_cash_cents,
+  'openingCents',saved.opening_cents,'countedCents',saved.counted_cents,
+  'differenceCents',saved.counted_cents-saved.opening_cents-saved.booked_cash_cents);
+end
+$cash_closeout$;
+revoke all on function upt_private.own_register_confirm_cash_shift_closeout(uuid,uuid,text,uuid,uuid,text,integer,integer,boolean)
  from public,anon,authenticated,service_role;

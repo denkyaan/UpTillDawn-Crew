@@ -12,8 +12,8 @@ or deletion do not rewrite a recorded receipt.
 
 Historical receipts without a verified shift remain unknown. They still
 count in existing event, workplace and session reports. There is no
-timestamp-based backfill, refund, register activation or physical count
-persistence in this migration.
+timestamp-based backfill, refund or register activation. The physical count
+write is private and can only run in the disposable candidate.
 
 The disposable register suite books real fixture receipts across two
 consecutive roster shifts within one work session and proves that a retry,
@@ -24,9 +24,14 @@ access to the new private guard.
 The new private read-only preview separates two shifts in one drawer. It
 returns only the selected shift totals and a fingerprint of its exact receipt
 set. Unattributed history suppresses that fingerprint; scans above 10,000
-receipts do not return partial totals. It is not a public RPC. The next
-step is an authorized manual count tied to this fingerprint, rechecked
-under the same booking lock before any final save.
+receipts do not return partial totals. It is not a public RPC. A private
+confirmation accepts only an authorized Admin, an ended shift, the verified
+snapshot and explicit confirmation of a separately counted cash drawer. It
+keeps one immutable opening/count/difference record per drawer and shift.
+The same event lock serializes it with a checkout. An identical retry recovers
+the recorded result; a late booking cannot change the confirmed receipt set.
+The stored count does not move cash or inventory, and is not a refund.
+No UI or hosted route is enabled by the candidate.
 
 ## Release status
 

@@ -258,6 +258,8 @@ try{
  for(const role of ['authenticated','anon','service_role']){
   assert.equal(await single("select has_function_privilege($1,'upt_private.own_register_lock_operator_evidence(text,uuid,uuid,uuid)','execute') value",[role]),false)
   assert.equal(await single("select has_function_privilege($1,'upt_private.own_register_cash_shift_evidence(uuid,uuid,text,uuid)','execute') value",[role]),false)
+  assert.equal(await single("select has_function_privilege($1,'upt_private.own_register_confirm_cash_shift_closeout(uuid,uuid,text,uuid,uuid,text,integer,integer,boolean)','execute') value",[role]),false)
+  assert.equal(await single("select has_table_privilege($1,'upt_private.own_register_cash_shift_closeouts','select,insert,update,delete') value",[role]),false)
  }
  await q('delete from upt_private.own_register_receipts where event_id=$1',[event])
  // A fixture owner can prepare compatible stock/cash, never through an app account.
@@ -1004,8 +1006,72 @@ try{
   assert.equal(swapped.attributedReceiptCount,nextCloseout.attributedReceiptCount)
   assert.notEqual(swapped.fingerprint,nextCloseout.fingerprint,'same amount and count cannot hide a changed receipt')
  }finally{await db.exec('rollback')}
+ const confirmShiftCash=(requestId=uuid(974),fingerprint=firstCloseout.fingerprint,opening=500,counted=2730,confirmed=true)=>
+   single('select upt_private.own_register_confirm_cash_shift_closeout($1,$2,$3,$4,$5,$6,$7,$8,$9) value',
+    [event,ownMerch,'merch',merchShift,requestId,fingerprint,opening,counted,confirmed])
+ await verify(confirmShiftCash(uuid(974),firstCloseout.fingerprint,500,2730,false),{message:'own_register_cash_closeout_invalid'})
+ await verify(confirmShiftCash(),{message:'own_register_cash_shift_not_ended'})
  await localActor(staff)
+ await verify(confirmShiftCash(),{code:'42501'})
+ await localActor(manager)
+ await q("update public.shifts set scheduled_end=now()-interval '1 second' where id=$1",[merchShift])
+ await verify(confirmShiftCash(uuid(974),'0'.repeat(64)),{code:'40001',message:'own_register_cash_snapshot_changed'})
+ await q('update upt_private.own_register_receipts set scheduled_shift_id=null where id=$1',[soldReceipt.receiptId])
+ await verify(confirmShiftCash(),{code:'40001',message:'own_register_cash_snapshot_changed'})
+ await q('update upt_private.own_register_receipts set scheduled_shift_id=$2 where id=$1',[soldReceipt.receiptId,merchShift])
+ if(typeof db.connect==='function'){
+  const confirmer=await db.connect(),delayedReceipt=uuid(977)
+  const pid=(await confirmer.query('select pg_backend_pid() value')).rows[0].value
+  await confirmer.query("select set_config('qa.uid',$1,false)",[manager])
+  await db.exec('begin')
+  let pending
+  try{
+   await q('select 1 from upt_private.paper_register_events where event_id=$1 for update',[event])
+   // Stand-in for a booking already being committed under the existing event lock.
+   await q(`insert into upt_private.own_register_receipts
+    (id,event_id,workplace_id,work_session_id,operator_id,station,request_id,original_cents,cash_cents,
+    issued_vouchers,redeemed_half_units,operation_lines,scheduled_shift_id)
+    select $1,event_id,workplace_id,work_session_id,operator_id,station,gen_random_uuid(),original_cents,cash_cents,
+     issued_vouchers,redeemed_half_units,operation_lines,scheduled_shift_id
+    from upt_private.own_register_receipts where id=$2`,[delayedReceipt,soldReceipt.receiptId])
+   pending=assert.rejects(confirmer.query(
+    'select upt_private.own_register_confirm_cash_shift_closeout($1,$2,$3,$4,$5,$6,$7,$8,$9)',
+    [event,ownMerch,'merch',merchShift,uuid(974),firstCloseout.fingerprint,500,2730,true]),
+    {code:'40001',message:'own_register_cash_snapshot_changed'})
+   pending.catch(()=>{})
+   let waiting=false
+   for(let i=0;i<60&&!waiting;i++){
+    await q('select pg_stat_clear_snapshot()')
+    waiting=await single("select wait_event_type='Lock' value from pg_stat_activity where pid=$1",[pid])
+    if(!waiting)await new Promise(r=>setTimeout(r,20))
+   }
+   assert.equal(waiting,true,'cash count must wait for the booking lock')
+   await db.exec('commit')
+   await pending
+   assert.equal(await single('select count(*)::int value from upt_private.own_register_cash_shift_closeouts'),0)
+   await q('delete from upt_private.own_register_receipts where id=$1',[delayedReceipt])
+   console.log('Own register physical closeout concurrency: an in-flight booking commits first; stale snapshot was rejected.')
+  }finally{await db.exec('rollback');await pending?.catch(()=>{});await confirmer.end()}
+ }
+ const finalCount=await confirmShiftCash()
+ assert.deepEqual(finalCount,{status:'confirmed',eventId:event,workplaceId:ownMerch,station:'merch',
+  scheduledShiftId:merchShift,requestId:uuid(974),confirmedAt:finalCount.confirmedAt,receiptCount:1,
+  bookedCashCents:2235,openingCents:500,countedCents:2730,differenceCents:-5})
+ assert.ok(Number.isFinite(Date.parse(finalCount.confirmedAt)))
+ assert.deepEqual(await confirmShiftCash(),finalCount,'retry returns the original closeout')
+ await verify(confirmShiftCash(uuid(975)),{message:'own_register_cash_shift_closed'})
+ await verify(confirmShiftCash(uuid(974),firstCloseout.fingerprint,500,2731),{message:'own_register_cash_shift_closed'})
+ assert.equal(await single('select count(*)::int value from upt_private.own_register_cash_shift_closeouts'),1)
+ assert.equal(await single('select confirmed_by value from upt_private.own_register_cash_shift_closeouts'),manager)
+ // A later timetable edit cannot reopen a closed drawer shift.
+ await q('update public.shifts set scheduled_end=$2 where id=$1',[merchShift,oldEnd])
+ await localActor(staff)
+ assert.deepEqual(await book('merch',ownMerch,refId,2235,sold),soldReceipt,'existing receipt recovery remains available')
+ await verify(book('merch',ownMerch,uuid(976),2235,sold),{message:'own_register_cash_shift_closed'})
+ assert.equal(await single('select count(*)::int value from upt_private.own_register_receipts where event_id=$1',[event]),4)
+ assert.equal(await single('select count(*)::int value from public.inventory_movements'),4)
  console.log('Own register exact cash closeout preview: read-only scope, immutable history, no fingerprint for unknown receipts, changed identity invalidates same-amount preview.')
+ console.log('Own register physical closeout: authorized and explicitly confirmed; exact snapshot and one outcome, no replay, late booking, sales or inventory change.')
 
  console.log('Own register shift evidence: consecutive shifts in one work session, replay and roster edits preserve original receipt ownership.')
  assert.equal(rounded.originalCents,1238);assert.equal(rounded.cashCents,1240)
