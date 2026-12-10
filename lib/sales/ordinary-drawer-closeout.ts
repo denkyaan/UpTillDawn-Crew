@@ -2,7 +2,8 @@ const uuid=/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/
 const digest=/^[0-9a-f]{64}$/
 export type DrawerScope={eventId:string;workplaceId:string|null}
 export type DrawerWindow={id:string;workplaceId:string;station:'tokens'|'merch';startsAt:string;endsAt:string}
-export type DrawerListing={status:'inactive'|'limit-exceeded'}|{status:'listed';windows:DrawerWindow[];hasOrphans:boolean}
+export type DrawerDesk=Pick<DrawerWindow,'workplaceId'|'station'>
+export type DrawerListing={status:'inactive'|'limit-exceeded'}|{status:'listed';windows:DrawerWindow[];hasOrphans:boolean;desks:DrawerDesk[]}
 type Totals={receiptCount:number;bookedCents:number}
 export type DrawerResult={status:'window-open'|'unattributed-history'|'limit-exceeded'}|
  ({status:'ready';fingerprint:string}&Totals)|
@@ -30,7 +31,17 @@ export function parseDrawerListing(value:unknown,scope:DrawerScope):DrawerListin
   seen.add(row.id)
   windows.push({id:row.id,workplaceId:row.workplaceId,station:row.station,startsAt:row.startsAt,endsAt:row.endsAt})
  }
- return {status:'listed',windows,hasOrphans:data.hasOrphans}
+ if(!Array.isArray(data.desks)||data.desks.length>500)return null
+ const desks:DrawerDesk[]=[]
+ const deskIds=new Set<string>()
+ for(const raw of data.desks){
+  const desk=object(raw)
+  if(!desk||!id(desk.workplaceId)||!station(desk.station)||deskIds.has(desk.workplaceId)||
+    (scope.workplaceId&&scope.workplaceId!==desk.workplaceId))return null
+  deskIds.add(desk.workplaceId)
+  desks.push({workplaceId:desk.workplaceId,station:desk.station})
+ }
+ return {status:'listed',windows,hasOrphans:data.hasOrphans,desks}
 }
 
 export function parseDrawerResult(value:unknown,eventId:string,window:DrawerWindow):DrawerResult|null{
@@ -46,4 +57,11 @@ export function parseDrawerResult(value:unknown,eventId:string,window:DrawerWind
    row.differenceCents===row.countedCents-row.openingCents-row.bookedCents)
   return {status:row.status,requestId:row.requestId,confirmedAt:row.confirmedAt,openingCents:row.openingCents,countedCents:row.countedCents,differenceCents:row.differenceCents,...totals}
  return null
+}
+
+export function exactPlannedDrawer(value:unknown,eventId:string,expected:DrawerWindow):boolean{
+ const row=object(value)
+ return Boolean(row&&row.status==='planned'&&row.eventId===eventId&&row.id===expected.id&&
+   row.workplaceId===expected.workplaceId&&row.station===expected.station&&instant(row.startsAt)&&instant(row.endsAt)&&
+   Date.parse(row.startsAt)===Date.parse(expected.startsAt)&&Date.parse(row.endsAt)===Date.parse(expected.endsAt))
 }

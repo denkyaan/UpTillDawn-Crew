@@ -3,7 +3,8 @@
 import {useId,useRef,useState,type FormEvent} from 'react'
 import {createClient} from '@/lib/supabase/crew-client'
 import {compareOwnCashCount,ownCashCountAmount} from '@/lib/sales/own-cash-count'
-import {parseDrawerListing,parseDrawerResult,type DrawerListing,type DrawerResult,type DrawerScope} from '@/lib/sales/ordinary-drawer-closeout'
+import {OrdinaryDrawerPlanner} from './ordinary-drawer-planner'
+import {exactPlannedDrawer,parseDrawerListing,parseDrawerResult,type DrawerListing,type DrawerResult,type DrawerScope,type DrawerWindow} from '@/lib/sales/ordinary-drawer-closeout'
 
 const copy={
  nl:['Kassa afsluiten','Kies een exact kasvenster voor Tokens of Merch. Alleen fysiek geteld cashgeld telt mee, geen bonnetjes of kaartbetalingen.','Kasvensters laden','Kasvenster','Kies een kasvenster','Bekijk telling','Deze eigen kassa is niet actief.','Er is geen kasvenster ingesteld voor deze selectie.','Er zijn cashbonnen zonder kasvenster. Die zitten niet in de telling.','Dit kasvenster loopt nog. Probeer opnieuw wanneer het afgelopen is.','Dit venster bevat niet-toegewezen cashbonnen. De telling kan niet worden bevestigd.','De lijst of telling is te groot om betrouwbaar te tonen.','De gegevens konden niet worden bevestigd. Bekijk de telling opnieuw voordat je iets opslaat.','Geboekte cash','Geteld startbedrag','Geteld eindbedrag','Vul euro’s en maximaal twee decimalen in, zonder duizendtallen. Vul 0 in als het bedrag echt nul is.','Ik heb één aparte lade geteld. Buiten de getoonde verkopen is er geen geld in- of uitgegaan.','Verwacht in de lade','Verschil: geteld min verwacht','Telling definitief bevestigen','Telling opgeslagen','Opgeslagen telling','Tokens','Merch'],
@@ -12,7 +13,7 @@ const copy={
  de:['Barkasse abschließen','Wähle einen genauen Kassenzeitraum für Token oder Merch. Zähle nur Bargeld, keine Bons oder Kartenzahlungen.','Kassenzeiträume laden','Kassenzeitraum','Kassenzeitraum wählen','Zählung prüfen','Die eigene Kasse ist nicht aktiv.','Für diese Auswahl ist kein Kassenzeitraum eingerichtet.','Einige Barbelege wurden keinem Kassenzeitraum zugeordnet. Sie sind in der Zählung nicht enthalten.','Dieser Kassenzeitraum ist noch offen. Versuche es nach Ablauf erneut.','Dieser Zeitraum enthält nicht zugeordnete Barbelege. Die Zählung kann nicht bestätigt werden.','Die Liste oder Zählung ist zu groß für eine zuverlässige Anzeige.','Das Ergebnis konnte nicht geprüft werden. Prüfe die Zählung erneut, bevor du etwas speicherst.','Gebuchtes Bargeld','Gezählter Anfangsbestand','Gezählter Endbestand','Gib Euro mit höchstens zwei Nachkommastellen ein, ohne Tausendertrennzeichen. Gib 0 nur ein, wenn der Betrag tatsächlich null ist.','Ich habe eine separate Kasse gezählt. Außer den gezeigten Verkäufen gab es keine Bargeldbewegungen.','Erwarteter Kassenbestand','Differenz: gezählt minus erwartet','Zählung endgültig bestätigen','Zählung gespeichert','Gespeicherte Zählung','Token','Merch'],
 } as const
 
-type DrawerRpc=(name:'upt_own_register_admin_drawer_windows'|'upt_own_register_admin_drawer_count',args:Record<string,string|number|boolean|null>)=>PromiseLike<{data:unknown;error:unknown}>
+type DrawerRpc=(name:'upt_own_register_admin_drawer_windows'|'upt_own_register_admin_drawer_count'|'upt_own_register_admin_plan_drawer',args:Record<string,string|number|boolean|null>)=>PromiseLike<{data:unknown;error:unknown}>
 
 export function OrdinaryDrawerCloseout({scope,locale,names,rpc}:{
  scope:DrawerScope;locale:keyof typeof copy;names:Record<string,string>;rpc?:DrawerRpc
@@ -20,6 +21,7 @@ export function OrdinaryDrawerCloseout({scope,locale,names,rpc}:{
  const text=copy[locale],id=useId(),lock=useRef(false)
  const [listing,setListing]=useState<DrawerListing|null>(null),[selection,select]=useState('')
  const [result,setResult]=useState<DrawerResult|null>(null),[busy,setBusy]=useState(false),[failed,setFailed]=useState(false)
+ const [planPending,setPlanPending]=useState(false)
  const [opening,setOpening]=useState(''),[counted,setCounted]=useState(''),[isolated,setIsolated]=useState(false)
  const dateTime=new Intl.DateTimeFormat({nl:'nl-BE',fr:'fr-BE',en:'en-GB',de:'de-DE'}[locale],{
   timeZone:'Europe/Brussels',dateStyle:'short',timeStyle:'short',
@@ -42,14 +44,36 @@ export function OrdinaryDrawerCloseout({scope,locale,names,rpc}:{
   lock.current=true;setBusy(true);setFailed(false)
   try{await work()}catch{setFailed(true)}finally{lock.current=false;setBusy(false)}
  }
- async function call(name:Parameters<DrawerRpc>[0],args:Parameters<DrawerRpc>[1]){
+ async function sendRpc(name:Parameters<DrawerRpc>[0],args:Parameters<DrawerRpc>[1]){
   const send=rpc??((name,args)=>{
    const client=createClient()
    return (client.rpc.bind(client) as unknown as DrawerRpc)(name,args)
   })
-  const response=await send(name,args)
+  return send(name,args)
+ }
+ async function call(name:Parameters<DrawerRpc>[0],args:Parameters<DrawerRpc>[1]){
+  const response=await sendRpc(name,args)
   if(response.error)throw new Error('drawer_unavailable')
   return response.data
+ }
+ async function plan(window:DrawerWindow){
+  if(lock.current)return 'unverified' as const
+  lock.current=true;setBusy(true);setFailed(false)
+  try{
+   const response=await sendRpc('upt_own_register_admin_plan_drawer',{
+    p_event:scope.eventId,p_workplace:window.workplaceId,p_station:window.station,p_window:window.id,p_start:window.startsAt,p_end:window.endsAt,
+   })
+   if(response.error){
+    const code=typeof response.error==='object'?(response.error as {code?:unknown}).code:null
+    if(code==='23P01'||code==='23505')return 'overlap' as const
+    if(code==='22023'||code==='23514')return 'invalid' as const
+    if(code==='42501')return 'unavailable' as const
+    return 'unverified' as const
+   }
+   if(!exactPlannedDrawer(response.data,scope.eventId,window))return 'unverified' as const
+   setListing(previous=>previous?.status==='listed'?{...previous,windows:[window,...previous.windows.filter(item=>item.id!==window.id)]}:previous)
+   return 'saved' as const
+  }finally{lock.current=false;setBusy(false)}
  }
  async function load(){
   await request(async()=>{
@@ -92,7 +116,7 @@ export function OrdinaryDrawerCloseout({scope,locale,names,rpc}:{
  const status=result?.status
  return <section className="space-y-3 rounded-xl border p-4" aria-labelledby={id+'-title'} aria-busy={busy} data-ordinary-drawer-closeout>
   <h2 id={id+'-title'} className="text-xl font-bold">{text[0]}</h2><p>{text[1]}</p>
-  <button type="button" disabled={busy} onClick={load} className="rounded border px-3 py-2">{text[2]}</button>
+  <button type="button" disabled={busy||planPending} onClick={load} className="rounded border px-3 py-2">{text[2]}</button>
   {listing?.status==='inactive'&&<p role="status">{text[6]}</p>}
   {listing?.status==='listed'&&listing.hasOrphans&&<p role="status">{text[8]}</p>}
   {listing?.status==='listed'&&!listing.windows.length&&<p role="status" data-drawer-empty>{text[7]}</p>}
@@ -105,6 +129,7 @@ export function OrdinaryDrawerCloseout({scope,locale,names,rpc}:{
    </select></label>
    <button type="button" className="rounded border px-3 py-2" onClick={preview} disabled={!selected||busy}>{text[5]}</button>
   </div>}
+  {listing?.status==='listed'&&<OrdinaryDrawerPlanner desks={listing.desks} locale={locale} names={names} busy={busy} plan={plan} onPending={setPlanPending}/>}
   {status==='window-open'&&<p role="status">{text[9]}</p>}
   {status==='unattributed-history'&&<p role="alert">{text[10]}</p>}
   {(listing?.status==='limit-exceeded'||status==='limit-exceeded')&&<p role="alert">{text[11]}</p>}

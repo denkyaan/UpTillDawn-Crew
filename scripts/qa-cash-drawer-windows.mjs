@@ -15,6 +15,7 @@ const db=new PGlite({extensions:{btree_gist}})
 const scalar=async(sql,params=[]) => (await db.query(sql,params)).rows[0].result
 const deny=(fn,code)=>assert.rejects(fn,error=>error.code===code)
 const admin=uid(90),maker=uid(91),secondAdmin=uid(92)
+const planSignature='public.upt_own_register_admin_plan_drawer(uuid,uuid,text,uuid,timestamptz,timestamptz)'
 const countSignature='public.upt_own_register_admin_drawer_count(text,uuid,uuid,text,uuid,uuid,text,integer,integer,boolean)'
 const actor=id=>db.query("select set_config('qa.uid',$1,false)",[id??''])
 try{
@@ -26,8 +27,12 @@ try{
   create function upt_private.is_app_owner(id uuid) returns boolean language sql stable as $owner$select id='${maker}'$owner$;
   create function upt_private.own_register_assert_admin_event(e uuid) returns void language plpgsql as $gate$
    begin if e<>'${event}' or public.upt_is_admin() is not true then raise exception 'denied' using errcode='42501';end if;end$gate$;
-  create table public.events(id uuid primary key,name text not null);
-  create table public.workplaces(id uuid primary key,event_id uuid not null);
+  create table public.events(id uuid primary key,name text not null,status text default 'published',
+   start_at timestamptz default '2026-07-01T22:00:00Z',end_at timestamptz default '2100-01-01T00:00:00Z');
+  create table public.workplaces(id uuid primary key,event_id uuid not null,is_active boolean default true);
+  create table upt_private.own_register_token_desks(event_id uuid,workplace_id uuid,enabled boolean);
+  create table upt_private.own_register_merch_desks(event_id uuid,workplace_id uuid,enabled boolean);
+  create table upt_private.paper_register_bars(event_id uuid,workplace_id uuid,enabled boolean);
   create table upt_private.paper_register_events(event_id uuid primary key,mode text not null);
   create table upt_private.own_register_receipts(id uuid primary key,event_id uuid not null,workplace_id uuid not null,
    station text not null,operator_id uuid not null,recorded_at timestamptz not null,cash_cents integer not null default 400);
@@ -35,6 +40,8 @@ try{
  await db.query("insert into public.events values($1,'Ordinary event'),($2,'Other event')",[event,foreignEvent])
  await db.query("insert into upt_private.paper_register_events values($1,'own'),($2,'eventpay')",[event,foreignEvent])
  await db.query('insert into public.workplaces values($1,$2),($3,$2)',[desk,event,otherDesk])
+ await db.query('insert into upt_private.own_register_merch_desks values($1,$2,true)',[event,desk])
+ await db.query('insert into upt_private.own_register_token_desks values($1,$2,false)',[event,otherDesk])
  const insert=(id,eventId,workplace,station,actor,at)=>db.query(
   'insert into upt_private.own_register_receipts(id,event_id,workplace_id,station,operator_id,recorded_at) values($1,$2,$3,$4,$5,$6)',
   [uid(id),eventId,workplace,station,actor,at])
@@ -83,9 +90,12 @@ try{
  const listSignature='public.upt_own_register_admin_drawer_windows(uuid,uuid)'
  for(const role of ['anon','authenticated','service_role']){
   assert.equal(await scalar("select has_function_privilege($1,$2,'execute') result",[role,listSignature]),false)
+  assert.equal(await scalar("select has_function_privilege($1,$2,'execute') result",[role,planSignature]),false)
  }
- await db.exec('grant execute on function '+countSignature+' to authenticated; grant execute on function '+listSignature+' to authenticated')
+ await db.exec('grant execute on function '+countSignature+' to authenticated; grant execute on function '+listSignature+' to authenticated; grant execute on function '+planSignature+' to authenticated')
  const list=(eventId=event,workplace=null)=>scalar('select public.upt_own_register_admin_drawer_windows($1,$2) result',[eventId,workplace])
+ const plan=(window=uid(70),from='2098-12-01T22:00:00Z',to='2098-12-02T03:00:00Z',workplace=desk,station='merch',evt=event)=>
+  scalar('select public.upt_own_register_admin_plan_drawer($1,$2,$3,$4,$5,$6) result',[evt,workplace,station,window,from,to])
  const send=(command,period=secondWindow,request=null,fingerprint=null,opening=null,counted=null,confirmed=null,workplace=desk,station='merch',eventId=event)=>
   scalar('select public.upt_own_register_admin_drawer_count($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) result',
    [command,eventId,workplace,station,period,request,fingerprint,opening,counted,confirmed])
@@ -94,6 +104,7 @@ try{
   await actor(deniedActor)
   await deny(()=>send('preview'),'42501')
   await deny(()=>list(),'42501')
+  await deny(()=>plan(),'42501')
  }
  await actor(admin)
  const listed=await list()
@@ -101,13 +112,30 @@ try{
  assert.equal(listed.eventId,event)
  assert.equal(listed.workplaceId,null)
  assert.equal(listed.hasOrphans,true)
+ assert.deepEqual(listed.desks,[{workplaceId:desk,station:'merch'}])
  assert.deepEqual(new Set(listed.windows.map(row=>row.id)),new Set([firstWindow,secondWindow,otherWindow,uid(16)]))
  const scoped=await list(event,otherDesk)
  assert.equal(scoped.workplaceId,otherDesk)
  assert.equal(scoped.hasOrphans,false)
+ assert.deepEqual(scoped.desks,[])
  assert.deepEqual(scoped.windows.map(row=>row.id),[otherWindow])
  await deny(()=>list(event,uid(98)),'42501')
  await deny(()=>list(foreignEvent),'42501')
+ await deny(()=>plan(uid(71),start,seam),'22023')
+ await deny(()=>plan(uid(71),'2099-12-31T23:59:00Z','2100-01-01T00:01:00Z'),'22023')
+ await deny(()=>plan(uid(71),'infinity','infinity'),'22023')
+ await deny(()=>plan(uid(71),undefined,undefined,otherDesk,'tokens'),'42501')
+ await deny(()=>plan(uid(71),undefined,undefined,desk,'bar'),'42501')
+ const planned=await plan()
+ assert.equal(planned.status,'planned')
+ assert.equal(planned.id,uid(70))
+ assert.deepEqual(await plan(),planned)
+ await deny(()=>plan(uid(71)),'23P01')
+ await deny(()=>plan(uid(70),undefined,'2098-12-02T02:00:00Z'),'23505')
+ await actor(secondAdmin)
+ await deny(()=>plan(),'23505')
+ await actor(admin)
+ assert.equal((await list(event,desk)).windows.filter(row=>row.id===uid(70)).length,1)
  assert.equal((await send('preview',firstWindow)).status,'unattributed-history')
  assert.equal((await send('preview',uid(16))).status,'window-open')
  await deny(()=>send('confirm',uid(16),uid(52),'a'.repeat(64),0,0,true),'22023')
@@ -141,6 +169,7 @@ try{
  await deny(()=>insert(30,event,desk,'merch',staffB,'2026-07-02T01:00:00Z'),'55000')
  assert.equal(await scalar('select count(*)::int result from upt_private.own_register_drawer_counts'),1)
  await db.query('delete from upt_private.own_register_drawer_windows where id=$1',[uid(16)])
+ console.log('PASS drawer setup: scope, enabled exact station, future bounds, overlap and exact signed replay')
  console.log('PASS drawer listing: admin scope, workplace filter, unassigned cash warning and no operational grants')
  console.log('PASS drawer confirmation: role and exact scope, open/unattributed denial, stale preview, single stored count, replay and late-booking guard')
 }finally{await db.close()}
