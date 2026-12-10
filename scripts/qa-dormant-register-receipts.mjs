@@ -1,12 +1,16 @@
 import assert from 'node:assert/strict'
 import {readFile} from 'node:fs/promises'
+import {dirname,join} from 'node:path'
 import {pathToFileURL} from 'node:url'
 import {rehearseCandidateMigrationBatch} from './qa-candidate-migration-rollback.mjs'
 import {readOperatorCatalogue} from '../lib/venue/operator-register-catalogue.ts'
 import {signedStaffRegisterTransport,STAFF_REGISTER_RPC} from '../lib/venue/signed-staff-register-transport.ts'
 
 const {PGlite}=await import(process.argv[2]?pathToFileURL(process.argv[2]).href:'@electric-sql/pglite')
-const db=new PGlite()
+const integratedDrawer=process.env.UPT_DISPOSABLE_ORDINARY_DRAWER_BROWSER==='1'
+const fixtureExtension=integratedDrawer?(await import(process.argv[2]?
+ pathToFileURL(join(dirname(process.argv[2]),'contrib/btree_gist.js')).href:'@electric-sql/pglite/contrib/btree_gist')).btree_gist:null
+const db=new PGlite(fixtureExtension?{extensions:{btree_gist:fixtureExtension}}:undefined)
 const uuid=n=>`f0400000-0000-4000-8000-${String(n).padStart(12,'0')}`
 const [staff,manager,another,event,ownTokens,ownBar,ownMerch,origShift,barShift,merchShift,session,otherEvent,otherDesk,preEvent,preDesk]=Array.from({length:15},(_,i)=>uuid(i+1))
 const assignedAdmin=uuid(60)
@@ -244,6 +248,20 @@ try{
    assert.ok((await read('shift-summary')).totals)
   }finally{await db.exec('rollback')}
   console.log('Ordinary Staff SQL: signed discovery, shift totals and receipt recovery with only normal tracked migrations.')
+ }
+ if(integratedDrawer){
+  await db.exec('begin')
+  try{
+   if(!exerciseOrdinary)await db.exec(await migration('20261210164858_ordinary_staff_cashier'))
+   await q("update public.events set name='Ordinary drawer fixture',end_at='2098-01-01T00:00:00Z' where id=$1",[event])
+   await q("update public.events set name='External mode fixture' where id=$1",[otherEvent])
+   for(const name of ['20261210203200_ordinary_cash_drawer_windows','20261210203600_ordinary_cash_drawer_confirmation',
+     '20261210205000_ordinary_cash_drawer_listing']){
+    await db.exec(await readFile(new URL('../supabase/upgrades/candidates/'+name+'.sql',import.meta.url),'utf8'))
+   }
+   const {checkOrdinaryDrawerSqlBrowser}=await import('../tests/qa-ordinary-drawer-sql-browser.mjs')
+   await checkOrdinaryDrawerSqlBrowser({db,q,single,localActor,uuid,event,otherEvent,otherDesk,ownTokens,staff,another,manager,session})
+  }finally{await db.exec('rollback')}
  }
  const legacyBefore=await lookup('merch',ownMerch,session,request)
  await db.exec(await readFile(new URL('../supabase/upgrades/candidates/20261210125000_private_register_receipt_shift_evidence.sql',import.meta.url),'utf8'))
