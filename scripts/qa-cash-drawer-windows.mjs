@@ -8,6 +8,7 @@ const {PGlite}=await import(pkg?pathToFileURL(pkg).href:'@electric-sql/pglite')
 const {btree_gist}=await import(pkg?pathToFileURL(join(dirname(pkg),'contrib/btree_gist.js')).href:'@electric-sql/pglite/contrib/btree_gist')
 const sql=await readFile(new URL('../supabase/upgrades/candidates/20261210203200_ordinary_cash_drawer_windows.sql',import.meta.url),'utf8')
 const countSql=await readFile(new URL('../supabase/upgrades/candidates/20261210203600_ordinary_cash_drawer_confirmation.sql',import.meta.url),'utf8')
+const listSql=await readFile(new URL('../supabase/upgrades/candidates/20261210205000_ordinary_cash_drawer_listing.sql',import.meta.url),'utf8')
 const uid=n=>'40000000-0000-4000-8000-'+String(n).padStart(12,'0')
 const [event,foreignEvent,desk,otherDesk,firstWindow,secondWindow,otherWindow,staffA,staffB]=Array.from({length:9},(_,i)=>uid(i+1))
 const db=new PGlite({extensions:{btree_gist}})
@@ -68,6 +69,7 @@ try{
  await deny(()=>db.query('delete from upt_private.own_register_drawer_windows where id=$1',[secondWindow]),'55000')
  await window(uid(16),desk,'merch','2099-01-01T22:00:00Z','2099-01-02T00:00:00Z')
  await db.exec(countSql)
+ await db.exec(listSql)
  for(const role of ['anon','authenticated','service_role']){
   assert.equal(await scalar("select has_table_privilege($1,'upt_private.own_register_drawer_windows','insert,select,update,delete') result",[role]),false)
   assert.equal(await scalar("select has_function_privilege($1,'upt_private.own_register_assign_drawer_window()','execute') result",[role]),false)
@@ -78,7 +80,12 @@ try{
  console.log('PASS drawer windows: shared operators, adjacent boundaries, overlap denial, unchanged history, exact scope and private grants')
 
  // The authenticated grant exists only inside this disposable test, never in the candidate.
- await db.exec('grant execute on function '+countSignature+' to authenticated')
+ const listSignature='public.upt_own_register_admin_drawer_windows(uuid,uuid)'
+ for(const role of ['anon','authenticated','service_role']){
+  assert.equal(await scalar("select has_function_privilege($1,$2,'execute') result",[role,listSignature]),false)
+ }
+ await db.exec('grant execute on function '+countSignature+' to authenticated; grant execute on function '+listSignature+' to authenticated')
+ const list=(eventId=event,workplace=null)=>scalar('select public.upt_own_register_admin_drawer_windows($1,$2) result',[eventId,workplace])
  const send=(command,period=secondWindow,request=null,fingerprint=null,opening=null,counted=null,confirmed=null,workplace=desk,station='merch',eventId=event)=>
   scalar('select public.upt_own_register_admin_drawer_count($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) result',
    [command,eventId,workplace,station,period,request,fingerprint,opening,counted,confirmed])
@@ -86,8 +93,21 @@ try{
  for(const deniedActor of [null,staffA,maker]){
   await actor(deniedActor)
   await deny(()=>send('preview'),'42501')
+  await deny(()=>list(),'42501')
  }
  await actor(admin)
+ const listed=await list()
+ assert.equal(listed.status,'listed')
+ assert.equal(listed.eventId,event)
+ assert.equal(listed.workplaceId,null)
+ assert.equal(listed.hasOrphans,true)
+ assert.deepEqual(new Set(listed.windows.map(row=>row.id)),new Set([firstWindow,secondWindow,otherWindow,uid(16)]))
+ const scoped=await list(event,otherDesk)
+ assert.equal(scoped.workplaceId,otherDesk)
+ assert.equal(scoped.hasOrphans,false)
+ assert.deepEqual(scoped.windows.map(row=>row.id),[otherWindow])
+ await deny(()=>list(event,uid(98)),'42501')
+ await deny(()=>list(foreignEvent),'42501')
  assert.equal((await send('preview',firstWindow)).status,'unattributed-history')
  assert.equal((await send('preview',uid(16))).status,'window-open')
  await deny(()=>send('confirm',uid(16),uid(52),'a'.repeat(64),0,0,true),'22023')
@@ -121,5 +141,6 @@ try{
  await deny(()=>insert(30,event,desk,'merch',staffB,'2026-07-02T01:00:00Z'),'55000')
  assert.equal(await scalar('select count(*)::int result from upt_private.own_register_drawer_counts'),1)
  await db.query('delete from upt_private.own_register_drawer_windows where id=$1',[uid(16)])
+ console.log('PASS drawer listing: admin scope, workplace filter, unassigned cash warning and no operational grants')
  console.log('PASS drawer confirmation: role and exact scope, open/unattributed denial, stale preview, single stored count, replay and late-booking guard')
 }finally{await db.close()}

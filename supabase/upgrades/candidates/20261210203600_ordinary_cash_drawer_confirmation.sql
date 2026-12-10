@@ -15,7 +15,7 @@ alter table upt_private.own_register_drawer_counts enable row level security;
 revoke all on table upt_private.own_register_drawer_counts from public,anon,authenticated,service_role;
 create index own_register_receipts_unattributed_drawer_period
  on upt_private.own_register_receipts(event_id,workplace_id,station,recorded_at)
- where drawer_window_id is null and station in ('tokens','merch');
+ where drawer_window_id is null and station in ('tokens','merch') and cash_cents>0;
 
 create function upt_private.own_register_reject_closed_drawer_receipt()
 returns trigger language plpgsql volatile security definer set search_path=pg_catalog
@@ -46,7 +46,7 @@ returns jsonb language sql stable set search_path=pg_catalog
 as $register$
  with bounded as materialized (
   select r.id,r.cash_cents from upt_private.own_register_receipts r
-   where r.drawer_window_id=p_window and r.event_id=p_event and r.workplace_id=p_workplace and r.station=p_station
+   where r.drawer_window_id=p_window and r.event_id=p_event and r.workplace_id=p_workplace and r.station=p_station and r.cash_cents>0
    order by r.id limit 10001
  ), tally as (
   select count(*) n,coalesce(sum(cash_cents),0) booked,
@@ -57,7 +57,7 @@ as $register$
   select *,case when n>10000 then 'limit-exceeded' when exists(
    select 1 from upt_private.own_register_receipts r where r.drawer_window_id is null
     and r.event_id=p_event and r.workplace_id=p_workplace and r.station=p_station
-    and r.recorded_at>=p_start and r.recorded_at<p_end
+    and r.cash_cents>0 and r.recorded_at>=p_start and r.recorded_at<p_end
   ) then 'unattributed-history' else 'ready' end status from tally
  )
  select jsonb_strip_nulls(jsonb_build_object('status',status,'drawerWindowId',p_window,
@@ -121,7 +121,7 @@ begin
  if p_command='read' and saved.drawer_window_id is null then return null;end if;
  if saved.drawer_window_id is null then
   if drawer.ends_at>clock_timestamp() then
-   if dry_run then return jsonb_build_object('status','window-open','drawerWindowId',drawer.id);end if;
+   if dry_run then return jsonb_build_object('status','window-open','drawerWindowId',drawer.id,'eventId',p_event,'workplaceId',p_workplace,'station',p_station);end if;
    raise exception 'own_register_drawer_not_ended' using errcode='22023';
   end if;
   snapshot:=upt_private.own_register_drawer_snapshot(p_event,p_workplace,p_station,drawer.id,drawer.starts_at,drawer.ends_at);

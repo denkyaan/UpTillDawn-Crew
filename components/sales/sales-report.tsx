@@ -23,6 +23,7 @@ import {parseOwnRegisterReceiptEvidence} from '@/lib/sales/own-register-receipt-
 import {SalesPriceListFiles} from '@/components/sales/price-list-files'
 import {readPriceListFiles,unavailablePriceListFiles} from '@/lib/sales/price-list-files'
 import {parseOwnRegisterAdminReport} from '@/lib/sales/own-register-admin-report'
+import {OrdinaryDrawerCloseout} from '@/components/sales/ordinary-drawer-closeout'
 import {CashCloseoutCandidate} from '@/components/sales/cash-closeout-candidate'
 import {discoverCashCloseoutCandidate,type CashCloseoutCandidateRpc} from '@/lib/sales/own-cash-closeout-candidate'
 import {checkedLegacySale,MAX_REVENUE_TRANSACTIONS,revenueCoverageComplete,summarizeSalesRevenue,type SalesRevenueRow} from '@/lib/sales/revenue-summary'
@@ -344,6 +345,9 @@ export async function SalesReport({
      enabled:true,approvedAdmin:isAdmin&&current.realIsAdmin&&current.approved&&!current.account_blocked&&!current.isOwner,
      eventId:selected.id,workplaceId:selectedWorkplaceId,
     }):null
+  // Remain dormant until the signed RPCs and the period setup are released together.
+  const canCountDrawer=process.env.NEXT_PUBLIC_ORDINARY_DRAWER_CLOSEOUT==='1'&&openOwnReport&&canShowSales&&
+    isAdmin&&current.realIsAdmin&&current.approved&&!current.account_blocked&&!current.isOwner
   const receiptRequested=params.receipt!==undefined
   const receiptId=typeof params.receipt==='string'&&salesEventId.test(params.receipt)?params.receipt.toLowerCase():null
   const ownReportHref=salesRetryHref+'&registerReport=1#own-register-report'
@@ -411,6 +415,9 @@ export async function SalesReport({
     {selected&&canOpenCatalogue&&canShowSales&&<OwnRegisterTotals locale={locale} open={openOwnReport}
       status={ownReport} eventId={selected.id} workplaceId={selectedWorkplaceId} retryHref={ownReportHref} closeHref={salesRetryHref}
       salesBase={salesBase} receiptRequested={receiptRequested} receiptId={receiptId} receiptEvidence={receiptResult?.evidence??null} receiptUnavailable={receiptResult?.unavailable??false}/>}
+
+    {canCountDrawer&&selected&&<OrdinaryDrawerCloseout key={selected.id+':'+(selectedWorkplaceId??'all')}
+      scope={{eventId:selected.id,workplaceId:selectedWorkplaceId}} locale={locale} names={Object.fromEntries(workplaceNames)}/>}
 
     {closeoutScope&&selected&&<CashCloseoutCandidate scope={closeoutScope} locale={locale}
       label={selected.name+' · '+(workplaceNames.get(closeoutScope.workplaceId)??chrome.workplace)}/>}

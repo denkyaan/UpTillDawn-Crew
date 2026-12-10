@@ -1,0 +1,49 @@
+const uuid=/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/
+const digest=/^[0-9a-f]{64}$/
+export type DrawerScope={eventId:string;workplaceId:string|null}
+export type DrawerWindow={id:string;workplaceId:string;station:'tokens'|'merch';startsAt:string;endsAt:string}
+export type DrawerListing={status:'inactive'|'limit-exceeded'}|{status:'listed';windows:DrawerWindow[];hasOrphans:boolean}
+type Totals={receiptCount:number;bookedCents:number}
+export type DrawerResult={status:'window-open'|'unattributed-history'|'limit-exceeded'}|
+ ({status:'ready';fingerprint:string}&Totals)|
+ ({status:'confirmed';requestId:string;confirmedAt:string;openingCents:number;countedCents:number;differenceCents:number}&Totals)
+
+function object(value:unknown):Record<string,unknown>|null{
+ return value&&typeof value==='object'&&!Array.isArray(value)?value as Record<string,unknown>:null
+}
+const id=(value:unknown):value is string=>typeof value==='string'&&uuid.test(value)
+const station=(value:unknown):value is DrawerWindow['station']=>value==='tokens'||value==='merch'
+const instant=(value:unknown):value is string=>typeof value==='string'&&/^\d{4}-\d{2}-\d{2}T.*(?:Z|[+-]\d\d:\d\d)$/.test(value)&&Number.isFinite(Date.parse(value))
+const cent=(value:unknown,max:number):value is number=>typeof value==='number'&&Number.isSafeInteger(value)&&value>=0&&value<=max
+
+export function parseDrawerListing(value:unknown,scope:DrawerScope):DrawerListing|null{
+ const data=object(value)
+ if(!data||data.eventId!==scope.eventId||data.workplaceId!==scope.workplaceId)return null
+ if(data.status==='inactive'||data.status==='limit-exceeded')return {status:data.status}
+ if(data.status!=='listed'||!Array.isArray(data.windows)||data.windows.length>500||typeof data.hasOrphans!=='boolean')return null
+ const windows:DrawerWindow[]=[]
+ const seen=new Set<string>()
+ for(const raw of data.windows){
+  const row=object(raw)
+  if(!row||!id(row.id)||seen.has(row.id)||!id(row.workplaceId)||(scope.workplaceId&&scope.workplaceId!==row.workplaceId)||
+    !station(row.station)||!instant(row.startsAt)||!instant(row.endsAt)||Date.parse(row.startsAt)>=Date.parse(row.endsAt))return null
+  seen.add(row.id)
+  windows.push({id:row.id,workplaceId:row.workplaceId,station:row.station,startsAt:row.startsAt,endsAt:row.endsAt})
+ }
+ return {status:'listed',windows,hasOrphans:data.hasOrphans}
+}
+
+export function parseDrawerResult(value:unknown,eventId:string,window:DrawerWindow):DrawerResult|null{
+ const row=object(value)
+ if(!row||row.drawerWindowId!==window.id)return null
+ if(row.eventId!==eventId||row.workplaceId!==window.workplaceId||row.station!==window.station)return null
+ if(row.status==='window-open'||row.status==='unattributed-history'||row.status==='limit-exceeded')return {status:row.status}
+ if(!cent(row.receiptCount,10000)||!cent(row.bookedCents,Number.MAX_SAFE_INTEGER-999999999))return null
+ const totals={receiptCount:row.receiptCount,bookedCents:row.bookedCents}
+ if(row.status==='ready'&&typeof row.fingerprint==='string'&&digest.test(row.fingerprint))
+  return {status:row.status,fingerprint:row.fingerprint,...totals}
+ if(row.status==='confirmed'&&id(row.requestId)&&instant(row.confirmedAt)&&cent(row.openingCents,999999999)&&cent(row.countedCents,999999999)&&
+   row.differenceCents===row.countedCents-row.openingCents-row.bookedCents)
+  return {status:row.status,requestId:row.requestId,confirmedAt:row.confirmedAt,openingCents:row.openingCents,countedCents:row.countedCents,differenceCents:row.differenceCents,...totals}
+ return null
+}
