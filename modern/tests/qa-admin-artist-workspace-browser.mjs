@@ -95,7 +95,7 @@ try {
     const headers={'access-control-allow-origin':origin,'access-control-allow-headers':'*','access-control-allow-methods':'GET,POST,HEAD,OPTIONS'}
     if(method==='OPTIONS')return r.fulfill({status:204,headers})
     const id=loc.searchParams.get('id'),event=loc.searchParams.get('event_id')
-    if(key==='events'&&officeEventMode==='retry')return r.fulfill({status:503,json:{message:'fixture unavailable'},headers})
+    if(key==='events'&&officeEventMode==='retry')return r.fulfill({status:400,json:{code:'PGRST100',message:'fixture read error'},headers})
     if(key==='admin_artist_bookings'||key==='events')protectedReads++
     if(key==='admin_artist_bookings'&&id==='eq.'+foreign){assert.equal(event,'eq.'+eventId);leadReads++}
     let json=key==='upt_current_session_context'?[allowed?profile:{...profile,role:'staff',effective_role:'staff'}]:loc.pathname==='/auth/v1/user'?actor:
