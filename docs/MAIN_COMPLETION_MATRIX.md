@@ -13,3 +13,5 @@ Working checklist for the existing Main Worker, not approval of a Production rel
 | App automation | Existing scheduled error escalation observed | Match each promised automation to its trigger, state transition, duplicate prevention, failure and retry behavior; preserve explicit approval for sensitive actions |
 
 The Error AI fix in this bundle adds a bounded retry for one rejected model invocation and restores fenced-JSON parsing. If an analysis times out, it must not start a parallel call. Neither a suggested remedy nor AI output closes an incident or executes code. The running database schedule escalates stuck reports without asserting that repairs were performed.
+
+First Error AI verification also covers localized report controls, dialog labels, and unresolved status in NL/FR/EN/DE with a local Chromium browser. It exercises a dropped submit response, saved-report polling, a failed analysis read, and rejection of access to another person's report. This uses synthetic reports and a local model fixture, not a live vendor call.

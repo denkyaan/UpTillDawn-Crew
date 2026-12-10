@@ -59,20 +59,25 @@ export function ErrorReportBridge(){
 
   if(!open||!captured)return null
 
-  const label={nl:'Fout melden',en:'Report error',fr:'Signaler une erreur',de:'Fehler melden'}[locale]
+  const copy={
+    nl:{label:'Fout melden',description:'De AI helpt het rapport te beoordelen. Een diagnose betekent niet dat de fout is opgelost.',close:'Foutrapport sluiten',detected:'Gedetecteerde fout'},
+    en:{label:'Report error',description:'AI helps assess the report. A diagnosis does not mean the error is fixed.',close:'Close error report',detected:'Detected error'},
+    fr:{label:'Signaler une erreur',description:'L’IA aide à évaluer le signalement. Un diagnostic ne signifie pas que l’erreur est corrigée.',close:'Fermer le signalement',detected:'Erreur détectée'},
+    de:{label:'Fehler melden',description:'Die KI hilft bei der Auswertung. Eine Diagnose bedeutet nicht, dass der Fehler behoben wurde.',close:'Fehlerbericht schließen',detected:'Erkannter Fehler'},
+  }[locale]
   return <div className="pointer-events-none fixed top-16 right-4 z-[90] max-w-[calc(100vw-2rem)]">
-    {!expanded?<button type="button" onClick={()=>{activeCapture.current=true;setExpanded(true)}} aria-expanded={false} data-no-translate className="pointer-events-auto rounded-lg border border-amber-500/50 bg-background/95 px-3 py-2 text-xs font-bold">{label}</button>:<div className="pointer-events-auto max-h-[70dvh] overflow-y-auto">
+    {!expanded?<button type="button" onClick={()=>{activeCapture.current=true;setExpanded(true)}} aria-expanded={false} data-no-translate className="pointer-events-auto rounded-lg border border-amber-500/50 bg-background/95 px-3 py-2 text-xs font-bold">{copy.label}</button>:<div className="pointer-events-auto max-h-[70dvh] overflow-y-auto">
       <section className="w-[min(360px,calc(100vw-2rem))] space-y-3 rounded-2xl border bg-background/95 p-4 shadow-2xl backdrop-blur">
           <div className="flex items-start justify-between gap-3">
-            <div>
-              <h2 className="font-black">Fout melden</h2>
-              <p className="text-xs text-muted-foreground">De AI-assistent helpt het rapport te beoordelen. Een diagnose betekent niet dat de fout is opgelost.</p>
+            <div data-no-translate>
+              <h2 className="font-black">{copy.label}</h2>
+              <p className="text-xs text-muted-foreground">{copy.description}</p>
             </div>
-            <button type="button" aria-label="Foutrapport sluiten" data-no-translate onClick={()=>{activeCapture.current=false;setOpen(false);setExpanded(false);setCaptured(null)}} className="rounded-lg border px-2 py-1">×</button>
+            <button type="button" aria-label={copy.close} data-no-translate onClick={()=>{activeCapture.current=false;setOpen(false);setExpanded(false);setCaptured(null)}} className="rounded-lg border px-2 py-1">×</button>
           </div>
 
           <div className="rounded-xl border border-amber-500/30 p-3 text-sm">
-            <b>Gedetecteerde fout</b>
+            <b data-no-translate>{copy.detected}</b>
             <p className="mt-1 max-h-24 overflow-auto break-words text-muted-foreground">{captured.message}</p>
           </div>
 
