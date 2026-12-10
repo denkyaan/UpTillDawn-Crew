@@ -23,7 +23,7 @@ export function scopedMainStaffTrialProfile(scope,{now=Date.now()}={}){
   UPT_STAFF_REGISTER_MAIN_TEST_EVENT:scope.event,
   UPT_STAFF_REGISTER_MAIN_TEST_OPERATOR:scope.actor,
   UPT_STAFF_REGISTER_PILOT_EXPIRES_AT:scope.endsAt,
- }},buildEnv:{...base.buildEnv,VITE_STAFF_REGISTER_UI:'1'}}
+ }},buildEnv:{...base.buildEnv,VITE_STAFF_REGISTER_UI:'1',VITE_ORDINARY_STAFF_REGISTER_UI:'0'}}
 }
 const sameVersion=(a,b)=>a?.target==='main-standalone'&&b?.target==='main-standalone'&&a.percentage===100&&b.percentage===100&&
  ['versionId','deploymentId','scriptEtag','head'].every(k=>a[k]===b[k])

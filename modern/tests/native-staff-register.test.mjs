@@ -91,3 +91,26 @@ test('a different signed account cannot use the test event, and a mismatched dis
   assert.equal(await foreign.json(),null)
  })
 })
+
+test('ordinary Main uses only the signed operational RPC, never a fixture binding or role hint',async()=>{
+ let identity=staff
+ const seen=[]
+ await withSignedStaffWorker({actor:staff.id,operational:true,lookupIdentity:()=>[identity],replayRpc:args=>{
+  seen.push(args)
+  return args.p_command==='discover'?scope:receipt
+ }},async({call,calls,configured})=>{
+  assert.equal(configured.UPT_STAFF_REGISTER_HTTP_ENABLED,undefined)
+  assert.equal(configured.UPT_STAFF_REGISTER_MAIN_TEST_OPERATOR,undefined)
+  assert.deepEqual(await (await call('active-register')).json(),scope)
+  assert.deepEqual(seen,[{p_command:'discover'}])
+  assert.ok(calls.includes('/rest/v1/rpc/upt_own_register_staff_operational'))
+  assert.ok(!calls.includes('/rest/v1/rpc/upt_own_register_staff_transport'))
+  for(const denial of [{approved:false},{account_blocked:true},{effective_role:'admin'},{is_owner:true}]){
+   identity={...staff,...denial}
+   assert.equal((await call('checkout',{body:order})).status,401)
+  }
+  identity=staff
+  assert.equal((await call('checkout',{body:order,env:{...configured,UPT_MIGRATION_ALLOW_WRITES:'false'}})).status,404)
+  assert.deepEqual(seen,[{p_command:'discover'}])
+ })
+})

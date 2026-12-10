@@ -88,6 +88,8 @@ export function clientSource(file){
       f.createPropertyAccessExpression(f.createMetaProperty(ts.SyntaxKind.ImportKeyword,f.createIdentifier('meta')),'env'),'VITE_STAFF_REGISTER_REHEARSAL')
      if(name==='NEXT_PUBLIC_REGISTER_CLOSEOUT_REHEARSAL'&&file==='components/sales/sales-report.tsx')return f.createPropertyAccessExpression(
       f.createPropertyAccessExpression(f.createMetaProperty(ts.SyntaxKind.ImportKeyword,f.createIdentifier('meta')),'env'),'VITE_REGISTER_CLOSEOUT_REHEARSAL')
+     if(name==='NEXT_PUBLIC_ORDINARY_STAFF_REGISTER_UI'&&file==='components/crew/workplace-workspace.tsx')return f.createPropertyAccessExpression(
+      f.createPropertyAccessExpression(f.createMetaProperty(ts.SyntaxKind.ImportKeyword,f.createIdentifier('meta')),'env'),'VITE_ORDINARY_STAFF_REGISTER_UI')
      if(name==='NEXT_PUBLIC_STAFF_REGISTER_UI'&&file==='components/crew/workplace-workspace.tsx')return f.createPropertyAccessExpression(
       f.createPropertyAccessExpression(f.createMetaProperty(ts.SyntaxKind.ImportKeyword,f.createIdentifier('meta')),'env'),'VITE_STAFF_REGISTER_UI')
      if(name==='NEXT_PUBLIC_SUPABASE_URL')return f.createPropertyAccessExpression(

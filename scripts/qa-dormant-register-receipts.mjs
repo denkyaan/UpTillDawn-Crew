@@ -229,6 +229,22 @@ try{
  await q("update public.profiles set account_blocked=false where id=$1",[staff])
  await q("update public.work_sessions set ended_at=null,status='active' where id=$1",[session])
  await q("update public.shifts set response_status='accepted' where id=$1",[barShift])
+ const exerciseOrdinary=process.env.UPT_DISPOSABLE_STAFF_OPERATIONAL_UI==='1'
+ if(exerciseOrdinary){
+  await db.exec(await migration('20261210164858_ordinary_staff_cashier'))
+  await db.exec('begin')
+  try{
+   await q("update public.events set name='Ordinary register' where id=$1",[event])
+   await db.exec('set local role authenticated')
+   const read=(command,requestId=null)=>single(
+    "select public.upt_own_register_staff_operational($1,'merch',$2,$3,$4,$5) value",[command,event,ownMerch,session,requestId])
+   const found=await single("select public.upt_own_register_staff_operational('discover') value")
+   assert.equal(found.station,'merch')
+   assert.equal((await read('receipt',request)).receipt.receiptId,merchReceipt)
+   assert.ok((await read('shift-summary')).totals)
+  }finally{await db.exec('rollback')}
+  console.log('Ordinary Staff SQL: signed discovery, shift totals and receipt recovery with only normal tracked migrations.')
+ }
  const legacyBefore=await lookup('merch',ownMerch,session,request)
  await db.exec(await readFile(new URL('../supabase/upgrades/candidates/20261210125000_private_register_receipt_shift_evidence.sql',import.meta.url),'utf8'))
  assert.equal(await measure(),false,'schema is not accepted before recording the migration')
@@ -309,15 +325,41 @@ try{
  const scopeFor=(station,workplaceId)=>({station,eventId:event,workplaceId,workSessionId:session})
  const catalogPreflight=()=>measurePreflight('own_register_operator_catalogue_is_private')
  const photoPreflight=()=>measurePreflight('own_register_operator_photo_remains_private')
+ const ordinarySignature='public.upt_own_register_staff_operational(text,text,uuid,uuid,uuid,uuid,integer,jsonb,integer,integer,boolean)'
+ if(exerciseOrdinary){
+  const configure=(station,enabled)=>q("select public.upt_own_register_configure($1,$2,'own',$3,$4)",[preEvent,preDesk,station,enabled])
+  const setupSnapshot=()=>single('select public.upt_own_register_admin_snapshot($1,$2) value',[preEvent,preDesk])
+  await localActor(staff)
+  await assert.rejects(configure('tokens',false),{message:'own_register_not_authorized'})
+  await localActor(manager)
+  assert.equal((await setupSnapshot()).checkoutEnabled,null)
+  await assert.rejects(configure('tokens',true),{message:'own_register_tariff_required'})
+  await q('select public.upt_admin_paper_token_tariff_save($1,200,5,false,1000,array[200,500,1000,2000,5000],0)',[preEvent])
+  await assert.rejects(configure('bar',true),{message:'own_register_tiles_required'})
+  await assert.rejects(configure('merch',true),{message:'own_register_tiles_required'})
+  await configure('tokens',false)
+  assert.deepEqual(await setupSnapshot().then(({station,checkoutEnabled,tariffReady,canEdit})=>({station,checkoutEnabled,tariffReady,canEdit})),
+   {station:'tokens',checkoutEnabled:false,tariffReady:true,canEdit:false})
+  await configure('tokens',true)
+  assert.equal((await setupSnapshot()).checkoutEnabled,true)
+  await assert.rejects(configure('bar',false),{message:'own_register_station_conflict'})
+  await configure('tokens',false)
+  assert.equal((await setupSnapshot()).checkoutEnabled,false)
+  await assert.rejects(q("select public.upt_own_register_configure($1,$2,'own','tokens',true)",[event,ownTokens]),{message:'own_register_closed_configuration'})
+  await localActor(staff)
+  console.log('Ordinary setup: signed admin-only prepared and activated Tokens, safe tariff and tile guards, exclusive station, disabled again.')
+  for(const [role,allowed] of [['authenticated',true],['anon',false],['service_role',false]])
+   assert.equal(await single('select has_function_privilege($1,$2,\'execute\') value',[role,ordinarySignature]),allowed)
+ }
  const transportSignature='public.upt_own_register_staff_transport(text,text,uuid,uuid,uuid,uuid,integer,jsonb,integer,integer,boolean)'
  const transportKeys=['p_command','p_station','p_event','p_workplace','p_session','p_request','p_received','p_tiles','p_tariff','p_half_pieces','p_tender_clear']
- const invokeTransport=(args)=>single('select public.upt_own_register_staff_transport($1,$2,$3,$4,$5,$6,$7,$8::jsonb,$9,$10,$11) value',
+ const invokeTransport=(args,operational=false)=>single('select public.upt_own_register_staff_'+(operational?'operational':'transport')+'($1,$2,$3,$4,$5,$6,$7,$8::jsonb,$9,$10,$11) value',
    transportKeys.map(key=>key==='p_tiles'&&args[key]!=null?JSON.stringify(args[key]):args[key]??null))
- const asSignedTransport=async(role,args)=>{
+ const asSignedTransport=async(role,args,operational=false)=>{
   await db.exec('begin')
   try{
    await db.exec('set local role '+role)
-   const result=await invokeTransport(args)
+   const result=await invokeTransport(args,operational)
    await db.exec('commit')
    return result
   }catch(error){await db.exec('rollback');throw error}
@@ -333,11 +375,25 @@ try{
  // Browser HTTP requests and exact ledger probes share one synthetic SQL
  // connection. A probe must wait until the signed transaction has reset its
  // role; never make the probes pass by granting private table access.
- const runStaffBrowser=(exercise,{inspect,lookup,resetCase,...options})=>exercise({
-  ...options,inspect:()=>onTransportConnection(inspect),
-  ...(lookup?{lookup:(...args)=>onTransportConnection(()=>lookup(...args))}:{}),
-  ...(resetCase?{resetCase:receipt=>onTransportConnection(()=>resetCase(receipt))}:{}),
+ const operationalBrowserBackend=signedStaffRegisterTransport((name,args)=>{
+  assert.equal(name,STAFF_REGISTER_RPC)
+  return onTransportConnection(()=>asSignedTransport('authenticated',args,true))
+   .then(data=>({data,error:null}),error=>({data:null,error:{code:error.code}}))
  })
+ const runStaffBrowser=async(exercise,{inspect,lookup,resetCase,...options})=>{
+  const exerciseSigned=()=>exercise({
+   ...options,inspect:()=>onTransportConnection(inspect),
+   ...(exerciseOrdinary?{privateBackend:operationalBrowserBackend}:{}),
+   ...(lookup?{lookup:(...args)=>onTransportConnection(()=>lookup(...args))}:{}),
+   ...(resetCase?{resetCase:receipt=>onTransportConnection(()=>resetCase(receipt))}:{}),
+  })
+  if(!exerciseOrdinary)return exerciseSigned()
+  assert.equal(await asSignedTransport('authenticated',{p_command:'discover'},true),null,'fixture marker cannot appear in the ordinary cashier')
+  await q("update public.events set name='Ordinary local event' where id=$1",[event])
+  try{return await exerciseSigned()}
+  finally{await q("update public.events set name='UPT-QA-REGISTER-'||id::text where id=$1",[event])}
+ }
+
  const signedTransportBackend=signedStaffRegisterTransport((name,args)=>{
   assert.equal(name,STAFF_REGISTER_RPC)
   const pending=onTransportConnection(()=>asSignedTransport('authenticated',args))
@@ -646,16 +702,17 @@ try{
   const {exerciseRegisterOutcomeRace}=await import('../tests/register-outcome-concurrency.mjs')
   await exerciseRegisterOutcomeRace({db,staff,event,workplace:ownTokens,session,token,uuid})
  }
+ const browserSignedBackend=exerciseOrdinary?operationalBrowserBackend:signedTransportBackend
  const browserEndShift=async ended=>{
   if(process.env.UPT_DISPOSABLE_STAFF_SIGNED_UI!=='1')throw Error('Shift closure requires the signed disposable UI')
   await q("update public.work_sessions set ended_at=case when $2::boolean then now() else null end,status=case when $2 then 'completed' else 'active' end where id=$1",[session,ended])
-  if(ended)assert.equal(await signedTransportBackend.discover(),null,'real SQL no longer considers the shift active')
+  if(ended)assert.equal(await browserSignedBackend.discover(),null,'real SQL no longer considers the shift active')
  }
  const browserRestart=async started=>{
   if(process.env.UPT_DISPOSABLE_STAFF_SIGNED_UI!=='1')throw Error('Shift restart requires the signed disposable UI')
   const replacement=uuid(170)
   if(started){
-   const earlier=await signedTransportBackend.discover()
+   const earlier=await browserSignedBackend.discover()
    assert.ok(earlier?.workplaceId)
    await browserEndShift(true)
    await q(`insert into public.work_sessions(id,user_id,event_id,shift_id,status,started_at,ended_at)
@@ -666,7 +723,7 @@ try{
    await q('delete from public.work_sessions where id=$1',[replacement])
    await browserEndShift(false)
   }
-  const scope=await signedTransportBackend.discover()
+  const scope=await browserSignedBackend.discover()
   assert.equal(scope?.workSessionId,started?replacement:session)
   return scope
  }
@@ -705,7 +762,7 @@ try{
  const browserTransfer=(from,to)=>async moved=>{
   if(process.env.UPT_DISPOSABLE_STAFF_SIGNED_UI!=='1')throw Error('Desk transfer requires the signed disposable UI')
   await q('select public.upt_confirm_workplace_transition($1,$2)',[session,moved?to:from])
-  const scope=await signedTransportBackend.discover()
+  const scope=await browserSignedBackend.discover()
   assert.equal(scope?.workplaceId,moved?to:from)
   return scope
  }

@@ -36,6 +36,7 @@ export async function exerciseStaffRegisterBrowser({actorId,scope,privateBackend
  const appRoot=process.env.UPT_DISPOSABLE_STAFF_APP_ROOT||nextOrigin
  if(nextOrigin&&process.env.UPT_DISPOSABLE_STAFF_APP_ROOT)throw Error('Choose exactly one app fixture')
  const ordinary=process.env.UPT_DISPOSABLE_STAFF_SIGNED_UI==='1'
+ const liveMode=ordinary&&process.env.UPT_DISPOSABLE_STAFF_OPERATIONAL_UI==='1'
  const packedBrowser=process.env.UPT_DISPOSABLE_STAFF_PACKED_BROWSER==='1'
  if(packedBrowser&&(!ordinary||nextOrigin||resolve(appRoot??'.')!==resolve('test-results/main-disposable-register/assets')))
   throw Error('Packed browser requires the exact local disposable artifact')
@@ -80,7 +81,8 @@ export async function exerciseStaffRegisterBrowser({actorId,scope,privateBackend
  const signedCookie=cookieName+'=base64-'+encode(authSession)
  let visibleScope=scope
  const syntheticEventName='UPT-QA-REGISTER-'+scope.eventId
- let fixtureEventName=ordinary?syntheticEventName:'Fixture event'
+ const activeEventName=ordinary&&!liveMode?syntheticEventName:'Ordinary local event'
+ let fixtureEventName=activeEventName
  function supabaseFixture(u,accept){
   const name=u.pathname.split('/').at(-1)
   const shift={id:visibleScope.workSessionId,event_id:scope.eventId,workplace_id:visibleScope.workplaceId,user_id:actorId,status:'active',role_name:'Crew',
@@ -453,7 +455,7 @@ export async function exerciseStaffRegisterBrowser({actorId,scope,privateBackend
        previousTotals.redeemedHalfUnits+(receipt?.redeemedHalfUnits??0)))
     }
     if(ordinary){
-     fixtureEventName='Ordinary synthetic event'
+     fixtureEventName=liveMode?syntheticEventName:'Ordinary synthetic event'
      const premature=[]
      const capture=request=>{if(new URL(request.url()).pathname.startsWith(apiPrefix+'/'))premature.push(request.url())}
      page.on('request',capture)
@@ -466,7 +468,7 @@ export async function exerciseStaffRegisterBrowser({actorId,scope,privateBackend
       assert.equal(await register().count(),0)
       assert.deepEqual(premature,[],'ordinary event must not request the trial transport')
      }finally{
-      fixtureEventName=syntheticEventName
+      fixtureEventName=activeEventName
       page.off('request',capture)
      }
     }
@@ -676,7 +678,8 @@ export async function exerciseStaffRegisterBrowser({actorId,scope,privateBackend
      await discoveryError.getByRole('status').waitFor()
      assert.equal(await register().count(),0)
      assert.deepEqual(calls,['discover'],'initial discovery failure exposes no checkout or automatic retry')
-     const retryText={nl:'Proefkassa opnieuw controleren',en:'Check test register again',fr:'Revérifier la caisse de test',de:'Testkasse erneut prüfen'}[locale]
+     const retryText=(liveMode?{nl:'Kassa opnieuw controleren',en:'Check register again',fr:'Revérifier la caisse',de:'Kasse erneut prüfen'}
+      :{nl:'Proefkassa opnieuw controleren',en:'Check test register again',fr:'Revérifier la caisse de test',de:'Testkasse erneut prüfen'})[locale]
      await activate(discoveryError.getByRole('button',{name:retryText,exact:true}))
      await register().waitFor()
      assert.equal(await discoveryError.count(),0)
@@ -684,8 +687,9 @@ export async function exerciseStaffRegisterBrowser({actorId,scope,privateBackend
      assert.deepEqual(await inspect(),before)
      assert.equal(await button(checkout).count(),0,'register actions stay closed until the tab is opened')
      const notice=page.locator('[data-staff-rehearsal-notice]')
-     await notice.waitFor()
-     assert.match(await notice.textContent(),{nl:/Proefkassa.*geen echt geld/,en:/test register.*real money/,fr:/Caisse de test.*argent réel/,de:/Testkasse.*echtes Geld/}[locale])
+     if(liveMode)assert.equal(await notice.count(),0)
+     else {await notice.waitFor()
+     assert.match(await notice.textContent(),{nl:/Proefkassa.*geen echt geld/,en:/test register.*real money/,fr:/Caisse de test.*argent réel/,de:/Testkasse.*echtes Geld/}[locale])}
      if(process.env.UPT_DISPOSABLE_STAFF_DISCOVERY_ONLY==='1'){
       console.log('Staff '+station+' signed Workplaces: shift change recovery, manual initial retry, confirmed tab, no checkout',locale,mobile?'mobile':'desktop')
       continue

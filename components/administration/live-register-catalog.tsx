@@ -14,6 +14,13 @@ const messages={
  de:['Kassenkacheln verwalten','Arbeitsplatz','Arbeitsplatz wählen','Wird geladen…','Kasse konnte nicht geladen werden.','Erneut versuchen','Keine eigene Kasse für diesen Arbeitsplatz.','EventPay verwaltet die Kasse dieses Events.','Getränke','Merch','Eigene Kasse wählen','Dies wählt die eigene Kasse und richtet Kacheln ein. Verkäufe werden nicht aktiviert.'],
 } as const
 
+const checkoutCopy={
+ nl:['Tokens','Verkopen inschakelen','Verkopen uitschakelen','Verkopen staan aan. Personeel gebruikt de kassa tijdens een actieve dienst.','Verkopen staan uit.','Sla eerst het tarief voor de bonnetjes op.','Voeg eerst minstens één tegel toe.'],
+ en:['Tokens','Enable sales','Disable sales','Sales are enabled. Staff use the register during an active shift.','Sales are disabled.','Save the paper voucher tariff first.','Add at least one tile first.'],
+ fr:['Jetons','Activer les ventes','Désactiver les ventes','Les ventes sont activées. Le personnel utilise la caisse durant un service actif.','Les ventes sont désactivées.','Enregistrez d’abord le tarif des bons papier.','Ajoutez d’abord au moins une tuile.'],
+ de:['Wertmarken','Verkauf aktivieren','Verkauf deaktivieren','Der Verkauf ist aktiv. Mitarbeitende nutzen die Kasse während einer laufenden Schicht.','Der Verkauf ist deaktiviert.','Speichere zuerst den Tarif für Papierwertmarken.','Füge zuerst mindestens eine Kachel hinzu.'],
+} as const
+
 type Locale=keyof typeof messages
 type Station='bar'|'merch'
 type Snapshot=NonNullable<ReturnType<typeof readRegisterCatalogSnapshot>>
@@ -265,6 +272,11 @@ function EventRegisterCatalog({event,initialWorkplace,locale,workspace='administ
  const current=Boolean(workplace&&result)
  const station=result?.snapshot.station
  const scope={p_event:event,p_workplace:workplace}
+ const [tokens,enableSales,disableSales,salesOn,salesOff,tariffRequired,tilesRequired]=checkoutCopy[locale]
+ const checkoutSupported=result?.snapshot.tariffReady!=null
+ const checkoutEnabled=result?.snapshot.checkoutEnabled
+ const checkoutBlock=!result?.snapshot.tariffReady?tariffRequired:
+  station!=='tokens'&&!result?.tiles.length?tilesRequired:null
  async function retryPhotos(){
   if(!workplace||loadFailed||!result?.missingPhotoIds.length||photoRetry.current||busy.current)return
   photoRetry.current=true;setPhotoRetrying(true)
@@ -310,13 +322,23 @@ function EventRegisterCatalog({event,initialWorkplace,locale,workspace='administ
     <p>{unconfigured}</p>
     {result?.snapshot.canConfigure&&<>
      <p>{dormant}</p>
-     {(['bar','merch'] as const).map(s=><button type="button" key={s} disabled={pending} className="mr-2 rounded border p-2"
+     {(checkoutSupported?(['tokens','bar','merch'] as const):(['bar','merch'] as const)).map(s=><button type="button" key={s} disabled={pending} className="mr-2 rounded border p-2"
       onClick={()=>void mutate('upt_own_register_configure',{...scope,p_station:s,p_mode:'own',p_enabled:false})}>
-      {setup} · {s==='bar'?bar:merch}
+      {setup} · {s==='tokens'?tokens:s==='bar'?bar:merch}
      </button>)}
     </>}
    </div>}
-   {result&&station&&<div className="space-y-3" hidden={loadFailed} inert={loadFailed}>
+   {!loadFailed&&station&&checkoutSupported&&checkoutEnabled!=null&&<div className="space-y-2 rounded border p-3">
+    <p role="status">{checkoutEnabled?salesOn:salesOff}</p>
+    {result?.snapshot.canConfigure&&<>
+     {!checkoutEnabled&&checkoutBlock&&<p className="text-sm">{checkoutBlock}</p>}
+     <button type="button" className="rounded border p-2" disabled={pending||(!checkoutEnabled&&Boolean(checkoutBlock))}
+      onClick={()=>void mutate('upt_own_register_configure',{...scope,p_station:station,p_mode:'own',p_enabled:!checkoutEnabled})}>
+      {checkoutEnabled?disableSales:enableSales}
+     </button>
+    </>}
+   </div>}
+   {result&&station&&station!=='tokens'&&<div className="space-y-3" hidden={loadFailed} inert={loadFailed}>
     {result.missingPhotoIds.length>0&&<div role="alert">{photosUnavailable}{' '}
      <button type="button" className="underline" data-register-photo-retry disabled={photoRetrying||pending}
       onClick={()=>void retryPhotos()}>{reloadPhotos}</button>

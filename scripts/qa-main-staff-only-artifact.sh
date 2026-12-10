@@ -7,9 +7,14 @@ git_sha="$(git rev-parse HEAD)"
 [[ "${QA_EXPECTED_PROPOSAL_SHA:-}" == "$git_sha" ]] || exit 1
 export QA_VALIDATED_SHA="$git_sha"
 node modern/scripts/build-main-writable-release.mjs
-node modern/scripts/build-main-writable-release.mjs --staff-pilot-dry-run
-node modern/tests/qa-staff-only-pilot-artifact.mjs
-export QA_OFFICE_STATIC_ROOT="$PWD/test-results/main-staff-trial-dry-run/assets"
+if [[ "${UPT_QA_ORDINARY_CASHIER:-}" == 1 ]]; then
+  export QA_OFFICE_STATIC_ROOT="$PWD/modern/dist"
+  export UPT_DISPOSABLE_STAFF_OPERATIONAL_UI=1
+else
+  node modern/scripts/build-main-writable-release.mjs --staff-pilot-dry-run
+  node modern/tests/qa-staff-only-pilot-artifact.mjs
+  export QA_OFFICE_STATIC_ROOT="$PWD/test-results/main-staff-trial-dry-run/assets"
+fi
 UPT_CASH_CLOSEOUT_SURFACE=off UPT_SALES_PACKAGED_FIXTURE=1 UPT_SALES_SCOPE_BROWSER_LOCALE=nl \
  node modern/tests/qa-sales-filter-retry-browser.mjs
 sandbox_dir="$(mktemp -d)"

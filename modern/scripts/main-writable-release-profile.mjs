@@ -53,7 +53,7 @@ export function writableMainReleaseProfile(topology=releaseTopology()){
     base.vars.UPT_MIGRATION_INACTIVE_PREVIEW_READ_ONLY!==undefined||Object.keys(base.vars).some(pilot))fail('PROFILE_SCOPE')
  const config={...base,name:topology.mainExistingName,workers_dev:true,preview_urls:false,
   vars:{...base.vars,UPT_MIGRATION_ALLOW_WRITES:'true',UPT_MIGRATION_OAUTH_ENABLED:'true',
-   UPT_MIGRATION_SCANNING_ENABLED:'true',UPT_MIGRATION_EMAIL_CALLBACK_READY:'false'}}
+   UPT_MIGRATION_SCANNING_ENABLED:'true',UPT_MIGRATION_EMAIL_CALLBACK_READY:'false',UPT_MAIN_OWN_REGISTER_ENABLED:'true'}}
  // Alternate-origin callbacks remain forbidden; canonical Main callbacks work
  // without this flag. No auth bridge to the previous Main is allowed.
  const scope=nativeRuntimeScope(config.vars)
@@ -62,7 +62,7 @@ export function writableMainReleaseProfile(topology=releaseTopology()){
   VITE_SUPABASE_URL:config.vars.SUPABASE_URL,VITE_SUPABASE_ANON_KEY:config.vars.SUPABASE_ANON_KEY,
   VITE_MIGRATION_ALLOW_WRITES:config.vars.UPT_MIGRATION_ALLOW_WRITES,
   VITE_MIGRATION_SCANNING_ENABLED:config.vars.UPT_MIGRATION_SCANNING_ENABLED,
-  VITE_STAFF_REGISTER_UI:'0',VITE_STAFF_REGISTER_REHEARSAL:'0',VITE_REGISTER_CLOSEOUT_REHEARSAL:'0'
+  VITE_STAFF_REGISTER_UI:'0',VITE_ORDINARY_STAFF_REGISTER_UI:'1',VITE_STAFF_REGISTER_REHEARSAL:'0',VITE_REGISTER_CLOSEOUT_REHEARSAL:'0'
  }}
 }
 
@@ -73,8 +73,8 @@ export function disposableMainRegisterProfile(){
  const baseline=writableMainReleaseProfile()
  const key='sb_publishable_signed_register_fixture'
  const config={...baseline.config,name:'uptilldawn-main-register-disposable',workers_dev:false,
-  vars:{...baseline.config.vars,SUPABASE_ANON_KEY:key}}
- return {config,buildEnv:{...baseline.buildEnv,VITE_SUPABASE_ANON_KEY:key,VITE_STAFF_REGISTER_UI:'1',VITE_REGISTER_CLOSEOUT_REHEARSAL:'1'}}
+  vars:{...baseline.config.vars,SUPABASE_ANON_KEY:key,UPT_MAIN_OWN_REGISTER_ENABLED:'false'}}
+ return {config,buildEnv:{...baseline.buildEnv,VITE_SUPABASE_ANON_KEY:key,VITE_STAFF_REGISTER_UI:'1',VITE_ORDINARY_STAFF_REGISTER_UI:'0',VITE_REGISTER_CLOSEOUT_REHEARSAL:'1'}}
 }
 
 // Separate exact Staff-only test artifact for the scoped rollout path.
