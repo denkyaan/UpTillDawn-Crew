@@ -102,13 +102,19 @@ test('read-only acceptance checks real draft forms but never submits them',()=>{
  assert.doesNotMatch(source,/draft\.locator\('form button\[type="submit"\]'\)\.click\(\)/)
 })
 
-test('DJ-contract prerequisite checks the nested page main, never ambiguous shell and page landmarks',()=>{
- assert.match(source,/const contentMain=page\.locator\('main'\)\.last\(\)/)
+test('DJ-contract acceptance waits for its own settled form or verified empty state',()=>{
+ assert.match(source,/const contentMain=page\.locator\('main\[data-booking-create="contract"\]'\)/)
  assert.match(source,/contentMain\.locator\('h1'\)\.first\(\)\.waitFor/)
  assert.match(source,/const bookingForm=contentMain\.locator\('form'\)\.first\(\)/)
- assert.match(source,/const notice=\(await contentMain\.innerText\(\)\)\.toLowerCase\(\)/)
+ assert.match(source,/const notice=\(await contentMain\.getByRole\('status'\)\.innerText\(\)\)\.toLowerCase\(\)/)
  assert.doesNotMatch(source,/page\.locator\('main'\)\.innerText\(\)/)
  assert.match(source,/Contract creation is blocked without an actionable prerequisite message/)
+ assert.match(source,/ContractCreateReadRetry/)
+ assert.match(source,/administration-contract-return/)
+ const booking=readFileSync('app/(app)/portals/administration/modules/artists/new/page.tsx','utf8')
+ assert.match(booking,/contractContext\|\|scope\?contractPath\+contractQuery:localPath/)
+ assert.match(booking,/data-booking-create-state=\{state\}/)
+ assert.match(booking,/href="\/portals\/administration\/modules\/events#administration-event-draft"/)
 })
 
 test('Main login QA retries only classified transient Auth and transport failures, never role/credential denials',()=>{

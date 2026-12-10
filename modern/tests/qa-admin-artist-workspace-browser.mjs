@@ -48,6 +48,7 @@ try {
    await ctx.addCookies([{name:'sb-127-auth-token',value:'base64-'+encode(session),url:origin},{name:'uptilldawn-language',value:locale,url:origin},{name:'uptilldawn-language-source',value:'account',url:origin}])
    await ctx.routeWebSocket('**/*',ws=>ws.close())
    let inserts=0,updates=0,leadReads=0,outsideNavigations=0,protectedReads=0,allowed=true
+   let officeEventMode='ready'
    const book={id:bookingId,artist_name:'QA Artist',event_id:eventId,agency_contact_id:null,fee_amount:null,performance_at:null,status:'enquiry',currency:'EUR',internal_notes:null,updated_at:'2026-12-05T12:23:00Z'}
    const fakeDb={
     auth:{getUser:async()=>({data:{user:actor},error:null})},
@@ -94,6 +95,7 @@ try {
     const headers={'access-control-allow-origin':origin,'access-control-allow-headers':'*','access-control-allow-methods':'GET,POST,HEAD,OPTIONS'}
     if(method==='OPTIONS')return r.fulfill({status:204,headers})
     const id=loc.searchParams.get('id'),event=loc.searchParams.get('event_id')
+    if(key==='events'&&officeEventMode==='retry')return r.fulfill({status:503,json:{message:'fixture unavailable'},headers})
     if(key==='admin_artist_bookings'||key==='events')protectedReads++
     if(key==='admin_artist_bookings'&&id==='eq.'+foreign){assert.equal(event,'eq.'+eventId);leadReads++}
     let json=key==='upt_current_session_context'?[allowed?profile:{...profile,role:'staff',effective_role:'staff'}]:loc.pathname==='/auth/v1/user'?actor:
@@ -103,7 +105,7 @@ try {
      key==='upt_event_command_snapshot'?snapshot:
      key==='upt_admin_event_lifecycle_get'?{}:
      key==='upt_event_readiness_details'?{missingResponsibles:[],missingBriefings:[],missingOpeningChecklists:[]}:
-     key==='events'?[{id:eventId,name:record.name,status:record.status,created_by:actorId,start_at:record.startAt,end_at:record.endAt,venue:'Fictieve zaal'}]:
+     key==='events'?(officeEventMode==='no-events'?[]:[{id:eventId,name:record.name,status:record.status,created_by:actorId,start_at:record.startAt,end_at:record.endAt,venue:'Fictieve zaal'}]):
      key==='admin_artist_bookings'&&id!=='eq.'+foreign?[book]:
      key==='admin_artist_agreement_versions'?[{id:version,version_number:1,created_at:'2026-12-05T10:00:00Z',approved_at:'2026-12-05T11:00:00Z',created_by:actorId,snapshot:{}}]:[]
     if((r.request().headers().accept||'').includes('application/vnd.pgrst.object')&&Array.isArray(json)){
@@ -179,6 +181,30 @@ try {
    assert.equal(await page.getByRole('heading',{name:words[2],exact:true}).count(),0)
    assert.equal(leadReads,1)
    assert.equal(inserts,3);assert.equal(updates,1);assert.equal(outsideNavigations,0)
+   const officeContracts='/portals/administration/modules/contracts'
+   const officeNew='/portals/administration/modules/artists/new?contract=1'
+   await page.goto(origin+officeContracts,{waitUntil:'domcontentloaded'})
+   await click(page.locator('a[href="'+officeNew+'"]'))
+   await page.waitForURL(origin+officeNew)
+   const ready=page.locator('main[data-booking-create="contract"][data-booking-create-state="ready"]')
+   await ready.locator('input[name=artist_name]').waitFor()
+   assert.equal(await ready.locator('input[name=contract_context]').inputValue(),'1')
+   assert.equal(await ready.locator('select[name=event_id]').inputValue(),eventId)
+   const back=ready.locator('[data-booking-create-back]')
+   assert.equal(await back.getAttribute('href'),officeContracts)
+   await click(back)
+   await page.waitForURL(origin+officeContracts)
+   for(const state of ['no-events','retry']){
+    officeEventMode=state
+    await page.goto(origin+officeNew,{waitUntil:'domcontentloaded'})
+    const content=page.locator('main[data-booking-create="contract"][data-booking-create-state="'+state+'"]')
+    await content.getByRole(state==='retry'?'alert':'status').waitFor()
+    assert.equal(await content.locator('form').count(),0)
+    if(state==='no-events')assert.equal(await content.getByRole('status').getByRole('link').getAttribute('href'),'/portals/administration/modules/events#administration-event-draft')
+    else assert.equal(await content.getByRole('alert').getByRole('link').getAttribute('href'),'')
+   }
+   officeEventMode='ready'
+   assert.equal(inserts,3,'read-only office journeys do not submit any form')
    if(locale==='nl'&&!mobile){
     allowed=false
     const before=protectedReads
@@ -188,7 +214,7 @@ try {
     await page.locator('main').getByText(/404|niet gevonden|not found/i).first().waitFor()
     assert.equal(protectedReads,before)
    }
-   console.log(JSON.stringify({locale,mobile,checked:stages.length,scopedCreateTerms:true,signingReadOnly:true,contactsAndNotes:true,foreignDenied:true}))
+   console.log(JSON.stringify({locale,mobile,checked:stages.length,scopedCreateTerms:true,signingReadOnly:true,contactsAndNotes:true,foreignDenied:true,officeContractStates:true}))
   }finally{await ctx.close()}
  }
 }finally{await browser?.close();await new Promise(r=>server.close(r))}

@@ -96,12 +96,18 @@ export default async function NewArtistBooking({params:routeParams,searchParams,
  const contractPath=adminTool?adminContractRegisterPath:"/portals/administration/modules/contracts"
  const contractQuery=scope?"?event="+encodeURIComponent(scope):""
  const temporary=Boolean(events.error||agencies?.error||bookings?.error)
- return <main className="mx-auto w-full max-w-3xl space-y-5 p-4 sm:p-6">
-  <Link href={adminEvent?eventArtistWorkspacePath(adminEvent,{view:"list"}):(adminTool&&contractContext)||scope?contractPath+contractQuery:localPath} className="text-sm font-semibold text-violet-400">← {l.back}</Link>
+ const state=temporary?"retry":events.data?.length?"ready":requestedEvent?"event-unavailable":"no-events"
+ const backHref=adminEvent?eventArtistWorkspacePath(adminEvent,{view:"list"}):
+  contractContext||scope?contractPath+contractQuery:localPath
+ const backLabel=contractContext&&!adminEvent?({nl:"Terug naar contracten",fr:"Retour aux contrats",en:"Back to contracts",de:"Zurück zu Verträgen"} as const)[locale]:l.back
+ const eventDraft=({nl:"Evenement aanmaken",fr:"Créer un événement",en:"Create an event",de:"Veranstaltung erstellen"} as const)[locale]
+ return <main data-booking-create={contractContext?"contract":"booking"} data-booking-create-state={state} className="mx-auto w-full max-w-3xl space-y-5 p-4 sm:p-6">
+  <Link href={backHref} data-booking-create-back className="text-sm font-semibold text-violet-400">← {backLabel}</Link>
   <h1 className="text-2xl font-bold">{contractContext?({nl:"Nieuw DJ-contract",fr:"Nouveau contrat DJ",en:"New DJ contract",de:"Neuer DJ-Vertrag"} as const)[locale]:l.title}</h1>
   {contractContext&&<p className="text-sm text-muted-foreground">{({nl:"Leg de boekingsgegevens vast. Daarna opent automatisch het contractconcept voor voorwaarden en goedkeuring.",fr:"Enregistrez la réservation, puis complétez le projet de contrat.",en:"Save the booking details, then complete the agreement draft for approval.",de:"Buchungsdaten speichern, danach den Vertragsentwurf vervollständigen."} as const)[locale]}</p>}
   {temporary?<div role="alert" className="space-y-2 rounded-xl border p-4"><p>{recovery.temporary}</p><a href="" className="font-semibold text-violet-400">{recovery.retry}</a></div>:
-  !events.data?.length?requestedEvent?<div role="status" className="space-y-2 rounded-xl border p-4"><p>{recovery.unavailable}</p><Link href={adminEvent?"/events":localPath+"/new"+(contractContext?"?contract=1":"")} className="font-semibold text-violet-400">{recovery.choose}</Link></div>:<p className="rounded-xl border p-4">{l.empty}</p>:
+  !events.data?.length?requestedEvent?<div role="status" className="space-y-2 rounded-xl border p-4"><p>{recovery.unavailable}</p><Link href={adminEvent?"/events":localPath+"/new"+(contractContext?"?contract=1":"")} className="font-semibold text-violet-400">{recovery.choose}</Link></div>:
+  <div role="status" className="space-y-2 rounded-xl border p-4"><p>{l.empty}</p>{!adminTool&&<Link href="/portals/administration/modules/events#administration-event-draft" className="font-semibold text-violet-400">{eventDraft}</Link>}</div>:
   <form action={createBooking} className="grid gap-4 rounded-2xl border bg-card p-5 sm:grid-cols-2">
    {contractContext&&<input type="hidden" name="contract_context" value="1"/>}
    {adminTool&&<input type="hidden" name={adminArtistRegisterField} value="admin"/>}
