@@ -3,8 +3,8 @@
 import {useId,useRef,useState,type FormEvent} from 'react'
 import {createClient} from '@/lib/supabase/crew-client'
 import {compareOwnCashCount,ownCashCountAmount} from '@/lib/sales/own-cash-count'
-import {OrdinaryDrawerPlanner} from './ordinary-drawer-planner'
-import {exactPlannedDrawer,parseDrawerListing,parseDrawerResult,type DrawerListing,type DrawerResult,type DrawerScope,type DrawerWindow} from '@/lib/sales/ordinary-drawer-closeout'
+import {changeCopy,OrdinaryDrawerPlanner,type PlanOutcome} from './ordinary-drawer-planner'
+import {exactDrawerChange,exactPlannedDrawer,type DrawerChange,parseDrawerListing,parseDrawerResult,type DrawerListing,type DrawerResult,type DrawerScope,type DrawerWindow} from '@/lib/sales/ordinary-drawer-closeout'
 
 const copy={
  nl:['Kassa afsluiten','Kies een exact kasvenster voor Tokens of Merch. Alleen fysiek geteld cashgeld telt mee, geen bonnetjes of kaartbetalingen.','Kasvensters laden','Kasvenster','Kies een kasvenster','Bekijk telling','Deze eigen kassa is niet actief.','Er is geen kasvenster ingesteld voor deze selectie.','Er zijn cashbonnen zonder kasvenster. Die zitten niet in de telling.','Dit kasvenster loopt nog. Probeer opnieuw wanneer het afgelopen is.','Dit venster bevat niet-toegewezen cashbonnen. De telling kan niet worden bevestigd.','De lijst of telling is te groot om betrouwbaar te tonen.','De gegevens konden niet worden bevestigd. Bekijk de telling opnieuw voordat je iets opslaat.','Geboekte cash','Geteld startbedrag','Geteld eindbedrag','Vul euro’s en maximaal twee decimalen in, zonder duizendtallen. Vul 0 in als het bedrag echt nul is.','Ik heb één aparte lade geteld. Buiten de getoonde verkopen is er geen geld in- of uitgegaan.','Verwacht in de lade','Verschil: geteld min verwacht','Telling definitief bevestigen','Telling opgeslagen','Opgeslagen telling','Tokens','Merch'],
@@ -13,7 +13,7 @@ const copy={
  de:['Barkasse abschließen','Wähle einen genauen Kassenzeitraum für Token oder Merch. Zähle nur Bargeld, keine Bons oder Kartenzahlungen.','Kassenzeiträume laden','Kassenzeitraum','Kassenzeitraum wählen','Zählung prüfen','Die eigene Kasse ist nicht aktiv.','Für diese Auswahl ist kein Kassenzeitraum eingerichtet.','Einige Barbelege wurden keinem Kassenzeitraum zugeordnet. Sie sind in der Zählung nicht enthalten.','Dieser Kassenzeitraum ist noch offen. Versuche es nach Ablauf erneut.','Dieser Zeitraum enthält nicht zugeordnete Barbelege. Die Zählung kann nicht bestätigt werden.','Die Liste oder Zählung ist zu groß für eine zuverlässige Anzeige.','Das Ergebnis konnte nicht geprüft werden. Prüfe die Zählung erneut, bevor du etwas speicherst.','Gebuchtes Bargeld','Gezählter Anfangsbestand','Gezählter Endbestand','Gib Euro mit höchstens zwei Nachkommastellen ein, ohne Tausendertrennzeichen. Gib 0 nur ein, wenn der Betrag tatsächlich null ist.','Ich habe eine separate Kasse gezählt. Außer den gezeigten Verkäufen gab es keine Bargeldbewegungen.','Erwarteter Kassenbestand','Differenz: gezählt minus erwartet','Zählung endgültig bestätigen','Zählung gespeichert','Gespeicherte Zählung','Token','Merch'],
 } as const
 
-type DrawerRpc=(name:'upt_own_register_admin_drawer_windows'|'upt_own_register_admin_drawer_count'|'upt_own_register_admin_plan_drawer',args:Record<string,string|number|boolean|null>)=>PromiseLike<{data:unknown;error:unknown}>
+type DrawerRpc=(name:'upt_own_register_admin_drawer_windows'|'upt_own_register_admin_drawer_count'|'upt_own_register_admin_plan_drawer'|'upt_own_register_admin_change_drawer',args:Record<string,string|number|boolean|null>)=>PromiseLike<{data:unknown;error:unknown}>
 
 export function OrdinaryDrawerCloseout({scope,locale,names,rpc}:{
  scope:DrawerScope;locale:keyof typeof copy;names:Record<string,string>;rpc?:DrawerRpc
@@ -22,6 +22,9 @@ export function OrdinaryDrawerCloseout({scope,locale,names,rpc}:{
  const [listing,setListing]=useState<DrawerListing|null>(null),[selection,select]=useState('')
  const [result,setResult]=useState<DrawerResult|null>(null),[busy,setBusy]=useState(false),[failed,setFailed]=useState(false)
  const [planPending,setPlanPending]=useState(false)
+ const [edit,setEdit]=useState<'replace'|'cancel'|null>(null)
+ const [changeNotice,setChangeNotice]=useState<'corrected'|'cancelled'|null>(null)
+ const changeText=changeCopy[locale]
  const [opening,setOpening]=useState(''),[counted,setCounted]=useState(''),[isolated,setIsolated]=useState(false)
  const dateTime=new Intl.DateTimeFormat({nl:'nl-BE',fr:'fr-BE',en:'en-GB',de:'de-DE'}[locale],{
   timeZone:'Europe/Brussels',dateStyle:'short',timeStyle:'short',
@@ -71,13 +74,40 @@ export function OrdinaryDrawerCloseout({scope,locale,names,rpc}:{
     return 'unverified' as const
    }
    if(!exactPlannedDrawer(response.data,scope.eventId,window))return 'unverified' as const
-   setListing(previous=>previous?.status==='listed'?{...previous,windows:[window,...previous.windows.filter(item=>item.id!==window.id)]}:previous)
+   setListing(previous=>previous?.status==='listed'?{...previous,windows:[{...window,canChange:true},...previous.windows.filter(item=>item.id!==window.id)]}:previous)
    return 'saved' as const
+  }finally{lock.current=false;setBusy(false)}
+ }
+ async function change(attempt:DrawerChange):Promise<PlanOutcome>{
+  if(lock.current)return 'unverified'
+  lock.current=true;setBusy(true);setFailed(false)
+  const {original,requestId,replacement}=attempt
+  try{
+   const response=await sendRpc('upt_own_register_admin_change_drawer',{
+    p_event:scope.eventId,p_workplace:original.workplaceId,p_station:original.station,p_window:original.id,
+    p_change:requestId,p_start:replacement?.startsAt??null,p_end:replacement?.endsAt??null,p_confirmed:true,
+   })
+   if(response.error){
+    const code=typeof response.error==='object'?(response.error as {code?:unknown}).code:null
+    if(code==='23P01')return 'overlap'
+    if(code==='22023'||code==='23514')return 'invalid'
+    if(code==='55000'||code==='23505')return 'immutable'
+    if(code==='42501')return 'unavailable'
+    return 'unverified'
+   }
+   if(!exactDrawerChange(response.data,scope.eventId,attempt))return 'unverified'
+   const updated=parseDrawerListing(await call('upt_own_register_admin_drawer_windows',{
+    p_event:scope.eventId,p_workplace:scope.workplaceId,
+   }),scope)
+   if(!updated)throw new Error('drawer_unverified')
+   setListing(updated);setEdit(null);select('');clearCount()
+   setChangeNotice(replacement?'corrected':'cancelled')
+   return 'saved'
   }finally{lock.current=false;setBusy(false)}
  }
  async function load(){
   await request(async()=>{
-   clearCount();setListing(null);select('')
+   clearCount();setListing(null);select('');setEdit(null);setChangeNotice(null)
    const next=parseDrawerListing(await call('upt_own_register_admin_drawer_windows',{
     p_event:scope.eventId,p_workplace:scope.workplaceId,
    }),scope)
@@ -114,6 +144,8 @@ export function OrdinaryDrawerCloseout({scope,locale,names,rpc}:{
   })
  }
  const status=result?.status
+ const windowLabel=(item:DrawerWindow)=>(names[item.workplaceId]??item.workplaceId)+' · '+
+  (item.station==='tokens'?text[22]:text[23])+' · '+endpoint(item.startsAt)+' → '+endpoint(item.endsAt)
  return <section className="space-y-3 rounded-xl border p-4" aria-labelledby={id+'-title'} aria-busy={busy} data-ordinary-drawer-closeout>
   <h2 id={id+'-title'} className="text-xl font-bold">{text[0]}</h2><p>{text[1]}</p>
   <button type="button" disabled={busy||planPending} onClick={load} className="rounded border px-3 py-2">{text[2]}</button>
@@ -121,15 +153,22 @@ export function OrdinaryDrawerCloseout({scope,locale,names,rpc}:{
   {listing?.status==='listed'&&listing.hasOrphans&&<p role="status">{text[8]}</p>}
   {listing?.status==='listed'&&!listing.windows.length&&<p role="status" data-drawer-empty>{text[7]}</p>}
   {listing?.status==='listed'&&listing.windows.length>0&&<div className="flex flex-col items-start gap-2 sm:flex-row sm:items-end">
-   <label className="grid w-full min-w-0 gap-1 sm:w-auto">{text[3]}<select value={selection} disabled={busy} className="w-full min-w-0 rounded border bg-background p-2"
+   <label className="grid w-full min-w-0 gap-1 sm:w-auto">{text[3]}<select value={selection} disabled={busy||planPending||Boolean(edit)} className="w-full min-w-0 rounded border bg-background p-2"
     onChange={event=>{if(!lock.current){select(event.target.value);clearCount()}}}>
     <option value="" disabled>{text[4]}</option>{listing.windows.map(item=><option key={item.id} value={item.id}>
-     {names[item.workplaceId]??item.workplaceId} · {item.station==='tokens'?text[22]:text[23]} · {endpoint(item.startsAt)} → {endpoint(item.endsAt)}
+     {windowLabel(item)}
     </option>)}
    </select></label>
-   <button type="button" className="rounded border px-3 py-2" onClick={preview} disabled={!selected||busy}>{text[5]}</button>
+   <button type="button" className="rounded border px-3 py-2" onClick={preview} disabled={!selected||busy||planPending||Boolean(edit)}>{text[5]}</button>
   </div>}
-  {listing?.status==='listed'&&<OrdinaryDrawerPlanner desks={listing.desks} locale={locale} names={names} busy={busy} plan={plan} onPending={setPlanPending}/>}
+  {selected?.canChange&&!edit&&<div className="flex flex-wrap gap-2">
+   <button type="button" className="rounded border px-3 py-2" disabled={busy||planPending} data-drawer-change="replace" onClick={()=>{clearCount();setChangeNotice(null);setEdit('replace')}}>{changeText[0]}</button>
+   <button type="button" className="rounded border px-3 py-2" disabled={busy||planPending} data-drawer-change="cancel" onClick={()=>{clearCount();setChangeNotice(null);setEdit('cancel')}}>{changeText[1]}</button>
+  </div>}
+  {listing?.status==='listed'&&<OrdinaryDrawerPlanner key={edit&&selected?edit+':'+selected.id:'plan'} desks={listing.desks}
+   locale={locale} names={names} busy={busy} plan={plan} onPending={setPlanPending}
+   edit={edit&&selected?{mode:edit,original:selected,label:windowLabel(selected),submit:change,back:()=>setEdit(null)}:undefined}/>}
+  {changeNotice&&<p role="status" data-drawer-change-notice={changeNotice}>{changeText[changeNotice==='corrected'?7:8]}</p>}
   {status==='window-open'&&<p role="status">{text[9]}</p>}
   {status==='unattributed-history'&&<p role="alert">{text[10]}</p>}
   {(listing?.status==='limit-exceeded'||status==='limit-exceeded')&&<p role="alert">{text[11]}</p>}

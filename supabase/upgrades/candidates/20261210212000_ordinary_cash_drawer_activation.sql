@@ -4,6 +4,7 @@
 grant execute on function public.upt_own_register_admin_drawer_windows(uuid,uuid) to authenticated;
 grant execute on function public.upt_own_register_admin_drawer_count(text,uuid,uuid,text,uuid,uuid,text,integer,integer,boolean) to authenticated;
 grant execute on function public.upt_own_register_admin_plan_drawer(uuid,uuid,text,uuid,timestamptz,timestamptz) to authenticated;
+grant execute on function public.upt_own_register_admin_change_drawer(uuid,uuid,text,uuid,uuid,timestamptz,timestamptz,boolean) to authenticated;
 
 -- An intentionally anonymous boolean: metadata only, no identifiers, data
 -- access, schema details or operational privileges in the response.
@@ -13,7 +14,8 @@ as $register$
  with expected_api(function_id) as (values
   (to_regprocedure('public.upt_own_register_admin_drawer_windows(uuid,uuid)')),
   (to_regprocedure('public.upt_own_register_admin_drawer_count(text,uuid,uuid,text,uuid,uuid,text,integer,integer,boolean)')),
-  (to_regprocedure('public.upt_own_register_admin_plan_drawer(uuid,uuid,text,uuid,timestamptz,timestamptz)'))
+  (to_regprocedure('public.upt_own_register_admin_plan_drawer(uuid,uuid,text,uuid,timestamptz,timestamptz)')),
+  (to_regprocedure('public.upt_own_register_admin_change_drawer(uuid,uuid,text,uuid,uuid,timestamptz,timestamptz,boolean)'))
  ), expected_private(name,relation_id) as (
   select candidates.name,c.oid
   from (values('own_register_drawer_windows'),('own_register_drawer_counts'),('own_register_receipts')) candidates(name)
@@ -37,7 +39,8 @@ as $register$
  select api_state.ok and table_state.ok
   and exists(select from pg_constraint c
    where c.conrelid=(select relation_id from expected_private where name='own_register_drawer_windows')
-    and c.conname='own_register_drawer_windows_no_overlap' and c.contype='x' and c.convalidated)
+    and c.conname='own_register_drawer_windows_no_overlap' and c.contype='x' and c.convalidated
+    and pg_get_expr((select i.indpred from pg_index i where i.indexrelid=c.conindid),c.conrelid)='(cancelled_at IS NULL)')
   and exists(select from pg_constraint c
    where c.conrelid=(select relation_id from expected_private where name='own_register_receipts')
     and c.conname='own_register_receipts_exact_drawer_window' and c.contype='f' and c.convalidated)

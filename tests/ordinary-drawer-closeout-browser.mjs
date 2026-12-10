@@ -20,7 +20,7 @@ const bundle=await build({stdin:{sourcefile:'fixture.tsx',resolveDir:process.cwd
    names={${JSON.stringify(Object.fromEntries(windows.map(w=>[w.workplaceId,'Desk '+w.station])))}} locale={page.searchParams.get('locale')} rpc={rpc}/>)
 `},jsx:'automatic',bundle:true,write:false,platform:'browser',define:{'process.env.NODE_ENV':'"production"'}})
 const desks=windows.map(({workplaceId,station})=>({workplaceId,station}))
-let mode='missing',saved=null,writes=[],planCalls=[]
+let mode='missing',saved=null,writes=[],planCalls=[],changeCalls=[],active=[]
 const server=createServer(async(req,res)=>{
  if(req.url==='/fixture.js'){res.setHeader('content-type','text/javascript');return res.end(bundle.outputFiles[0].contents)}
  if(req.method!=='POST'){res.setHeader('content-type','text/html');return res.end('<!doctype html><meta name="viewport" content="width=device-width"><main></main><script src="/fixture.js"></script>')}
@@ -30,7 +30,7 @@ const server=createServer(async(req,res)=>{
  assert.equal(args.p_event,scope.eventId)
  if(name==='upt_own_register_admin_drawer_windows'){
   assert.equal(args.p_workplace,null)
-  return output({status:'listed',...scope,windows:mode==='missing'?[]:windows,hasOrphans:true,desks})
+  return output({status:'listed',...scope,windows:mode==='missing'?[]:active,hasOrphans:true,desks})
  }
  if(name==='upt_own_register_admin_plan_drawer'){
   assert.equal(args.p_workplace,desks[0].workplaceId);assert.equal(args.p_station,'merch')
@@ -39,8 +39,24 @@ const server=createServer(async(req,res)=>{
   if(planCalls.length===1)return output(null,{code:'23P01'})
   if(planCalls.length===2)return output(null,{code:'transport'})
   assert.deepEqual(args,planCalls[1])
-  return output({status:'planned',eventId:args.p_event,id:args.p_window,workplaceId:args.p_workplace,station:args.p_station,
-   startsAt:args.p_start,endsAt:args.p_end})
+  const next={id:args.p_window,workplaceId:args.p_workplace,station:args.p_station,startsAt:args.p_start,endsAt:args.p_end,canChange:true}
+  active.push(next)
+  return output({status:'planned',eventId:args.p_event,...next})
+ }
+ if(name==='upt_own_register_admin_change_drawer'){
+  assert.equal(args.p_confirmed,true);assert.equal(args.p_workplace,desks[0].workplaceId);assert.equal(args.p_station,'merch')
+  changeCalls.push(args)
+  const n=changeCalls.length,correcting=n!==3
+  const result={status:correcting?'corrected':'cancelled',eventId:args.p_event,workplaceId:args.p_workplace,station:args.p_station,
+   originalId:args.p_window,changeId:args.p_change,startsAt:args.p_start,endsAt:args.p_end}
+  if(n!==2){
+   active=active.filter(row=>row.id!==args.p_window)
+   if(correcting)active.push({id:args.p_change,workplaceId:args.p_workplace,station:args.p_station,startsAt:args.p_start,endsAt:args.p_end,canChange:true})
+  }
+  if(n===1)return output(null,{code:'transport'})
+  if(n===2)assert.deepEqual(args,changeCalls[0])
+  if(n===3){assert.equal(args.p_start,null);assert.equal(args.p_end,null)}
+  return output(result)
  }
  assert.equal(name,'upt_own_register_admin_drawer_count')
  const win=windows.find(w=>w.id===args.p_window)
@@ -75,7 +91,7 @@ try{
   try{
    await context.route('**/*',r=>new URL(r.request().url()).origin===url?r.continue():r.abort())
    const page=await context.newPage()
-   mode='missing';saved=null;writes=[];planCalls=[]
+   mode='missing';saved=null;writes=[];planCalls=[];changeCalls=[];active=[...windows]
    const route=url+(mobile?'/portals/administration/sales':'/sales')+'?locale='+locale
    await page.goto(route)
    const list=page.getByRole('button',{name:load,exact:true}),check=page.getByRole('button',{name:review,exact:true})
@@ -118,6 +134,23 @@ try{
    await plan.click();await planner.getByRole('status').waitFor()
    assert.equal(planCalls.length,3);assert.notEqual(planCalls[0].p_window,planCalls[1].p_window)
    assert.equal(await select.locator('option[value="'+planCalls[2].p_window+'"]').count(),1)
+   await select.selectOption(planCalls[2].p_window)
+   await page.locator('[data-drawer-change=replace]').click()
+   await planner.locator('input[type=datetime-local]').nth(0).fill('2027-11-02T22:10')
+   await planner.locator('input[type=datetime-local]').nth(1).fill('2027-11-03T02:10')
+   const sendChange=planner.locator('button[type=submit]')
+   assert.equal(await sendChange.isEnabled(),false)
+   await planner.getByRole('checkbox').check();await sendChange.click()
+   await planner.getByRole('alert').waitFor()
+   assert.equal(await planner.getByRole('checkbox').isEnabled(),false)
+   await sendChange.click();await page.locator('[data-drawer-change-notice=corrected]').waitFor()
+   assert.equal(await select.locator('option[value="'+planCalls[2].p_window+'"]').count(),0)
+   await select.selectOption(changeCalls[1].p_change)
+   await page.locator('[data-drawer-change=cancel]').click()
+   assert.equal(await sendChange.isEnabled(),false)
+   await planner.getByRole('checkbox').check();await sendChange.click()
+   await page.locator('[data-drawer-change-notice=cancelled]').waitFor()
+   assert.equal(await select.locator('option[value="'+changeCalls[1].p_change+'"]').count(),0)
    assert.equal(page.url(),route)
    console.log('PASS ordinary drawer',locale,mobile?'mobile':'desktop')
   }finally{await context.close()}

@@ -18,6 +18,14 @@ begin
    starts_at timestamptz not null,
    ends_at timestamptz not null,
    registered_at timestamptz not null default clock_timestamp(),
+   cancelled_at timestamptz,
+   cancelled_by uuid,
+   change_id uuid unique,
+   has_replacement boolean,
+   constraint own_register_drawer_cancellation_exact check(
+     num_nonnulls(cancelled_at,cancelled_by,change_id,has_replacement) in (0,4)
+     and (cancelled_at is null or (cancelled_at>=registered_at and cancelled_at<starts_at))
+   ),
    constraint own_register_drawer_window_finite check(
     isfinite(starts_at) and isfinite(ends_at) and isfinite(registered_at)
     and starts_at<ends_at and registered_at<=starts_at
@@ -28,7 +36,7 @@ begin
    -- not part of this key; even differently labelled stations cannot overlap.
    constraint own_register_drawer_windows_no_overlap exclude using gist(
     workplace_id %I.gist_uuid_ops with =, tstzrange(starts_at,ends_at,'[)') with &&
-   )
+   ) where (cancelled_at is null)
   )
  $sql$,extension_schema);
 end
@@ -50,7 +58,7 @@ as $register$
 begin
  -- Once a window starts, its business boundary is part of the receipt
  -- evidence; even a window with no known receipts cannot be retrofitted.
- if old.starts_at<=clock_timestamp() or exists(
+ if old.cancelled_at is not null or old.starts_at<=clock_timestamp() or exists(
   select 1 from upt_private.own_register_receipts r where r.drawer_window_id=old.id
  ) then raise exception 'own_register_drawer_window_immutable' using errcode='55000'; end if;
  if tg_op='DELETE' then return old; end if;
@@ -76,7 +84,7 @@ begin
   select w.id into new.drawer_window_id
   from upt_private.own_register_drawer_windows w
   join public.workplaces p on p.id=w.workplace_id and p.event_id=new.event_id
-  where w.workplace_id=new.workplace_id and w.station=new.station
+  where w.workplace_id=new.workplace_id and w.station=new.station and w.cancelled_at is null
    and tstzrange(w.starts_at,w.ends_at,'[)') @> new.recorded_at;
  end if;
  return new;

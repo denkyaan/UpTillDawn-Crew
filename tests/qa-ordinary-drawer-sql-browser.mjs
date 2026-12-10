@@ -38,8 +38,9 @@ export async function checkOrdinaryDrawerSqlBrowser({db,q,single,localActor,uuid
  const listSql='select public.upt_own_register_admin_drawer_windows($1,$2) value'
  const countSql='select public.upt_own_register_admin_drawer_count($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) value'
  const planSql='select public.upt_own_register_admin_plan_drawer($1,$2,$3,$4,$5,$6) value'
+ const changeSql='select public.upt_own_register_admin_change_drawer($1,$2,$3,$4,$5,$6,$7,$8) value'
  const count=(actor,command,period)=>signed(actor,countSql,[command,event,ownTokens,station,period,null,null,null,null,null])
- let savedPlan, responseLost=false, stale=false, submitted=0, queue=Promise.resolve()
+ let savedPlan, correction, responseLost=false, stale=false, submitted=0, queue=Promise.resolve()
  const server=createServer(async(req,res)=>{
   if(req.url==='/fixture.js'){res.setHeader('content-type','text/javascript');return res.end(bundle.outputFiles[0].contents)}
   if(req.method!=='POST'){
@@ -57,6 +58,11 @@ export async function checkOrdinaryDrawerSqlBrowser({db,q,single,localActor,uuid
    if(name==='upt_own_register_admin_plan_drawer'){
     savedPlan=await signed(manager,planSql,[args.p_event,args.p_workplace,args.p_station,args.p_window,args.p_start,args.p_end])
     return savedPlan
+   }
+   if(name==='upt_own_register_admin_change_drawer'){
+    const result=await signed(manager,changeSql,[args.p_event,args.p_workplace,args.p_station,args.p_window,args.p_change,args.p_start,args.p_end,args.p_confirmed])
+    if(args.p_start)correction=result
+    return result
    }
    assert.equal(name,'upt_own_register_admin_drawer_count')
    if(args.p_command==='confirm'){
@@ -117,6 +123,17 @@ export async function checkOrdinaryDrawerSqlBrowser({db,q,single,localActor,uuid
   assert.equal((await signed(manager,listSql,[otherEvent,otherDesk])).status,'inactive')
   await assert.rejects(signed(manager,planSql,[otherEvent,otherDesk,station,uuid(920),savedPlan.startsAt,savedPlan.endsAt]),{code:'42501'})
 
+  await page.locator('[data-drawer-change=replace]').click()
+  await date.nth(0).fill('2097-06-01T22:15');await date.nth(1).fill('2097-06-02T03:00')
+  await planner.getByRole('checkbox').check()
+  await planner.getByRole('button',{name:'Correctie opslaan',exact:true}).click()
+  await page.locator('[data-drawer-change-notice=corrected]').waitFor()
+  await select.selectOption(correction.changeId)
+  await page.locator('[data-drawer-change=cancel]').click()
+  await planner.getByRole('checkbox').check()
+  await planner.getByRole('button',{name:'Annulering bevestigen',exact:true}).click()
+  await page.locator('[data-drawer-change-notice=cancelled]').waitFor()
+  assert.equal(await single('select count(*)::int value from upt_private.own_register_drawer_windows where cancelled_at is not null'),2)
   // Preserve the unrelated historical receipt and display its own explicit
   // warning. The synthetic period, not the historical sale, is set up here.
   const orphan=uuid(924)

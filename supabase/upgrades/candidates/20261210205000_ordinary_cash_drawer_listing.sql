@@ -37,10 +37,10 @@ begin
  ) then return jsonb_build_object('status','inactive','eventId',p_event,'workplaceId',p_workplace);end if;
 
  select coalesce(jsonb_agg(jsonb_build_object('id',w.id,'workplaceId',w.workplace_id,'station',w.station,
-  'startsAt',w.starts_at,'endsAt',w.ends_at) order by w.starts_at desc,w.id),'[]'::jsonb) into windows
+  'startsAt',w.starts_at,'endsAt',w.ends_at,'canChange',w.starts_at>statement_timestamp()) order by w.starts_at desc,w.id),'[]'::jsonb) into windows
  from (select d.* from upt_private.own_register_drawer_windows d
    join public.workplaces p on p.id=d.workplace_id and p.event_id=p_event
-   where p_workplace is null or d.workplace_id=p_workplace order by d.starts_at desc,d.id limit 501) w;
+   where d.cancelled_at is null and (p_workplace is null or d.workplace_id=p_workplace) order by d.starts_at desc,d.id limit 501) w;
  if jsonb_array_length(windows)>500 then
   return jsonb_build_object('status','limit-exceeded','eventId',p_event,'workplaceId',p_workplace);
  end if;
@@ -90,7 +90,7 @@ begin
  select * into saved from upt_private.own_register_drawer_windows d
   where d.id=p_window and d.workplace_id=p_workplace;
  if found then
-  if (saved.planned_by,saved.station,saved.starts_at,saved.ends_at) is distinct from (actor,p_station,p_start,p_end)
+  if saved.cancelled_at is not null or (saved.planned_by,saved.station,saved.starts_at,saved.ends_at) is distinct from (actor,p_station,p_start,p_end)
    then raise exception 'own_register_drawer_conflict' using errcode='23505';end if;
  else
   if not exists(select 1 from upt_private.own_register_plannable_drawers(p_event,p_workplace) d where d.station=p_station)
@@ -106,4 +106,68 @@ begin
 end
 $register$;
 revoke all on function public.upt_own_register_admin_plan_drawer(uuid,uuid,text,uuid,timestamptz,timestamptz)
+ from public,anon,authenticated,service_role;
+
+-- Cancellation preserves the original schedule and actor. Correction is one
+-- transaction: the original is soft-cancelled and replaced, or neither changes.
+create function public.upt_own_register_admin_change_drawer(
+ p_event uuid,p_workplace uuid,p_station text,p_window uuid,p_change uuid,
+ p_start timestamptz default null,p_end timestamptz default null,p_confirmed boolean default false)
+returns jsonb language plpgsql volatile security definer set search_path=pg_catalog
+as $register$
+declare
+ actor uuid:=auth.uid();
+ original upt_private.own_register_drawer_windows%rowtype;
+ replacement upt_private.own_register_drawer_windows%rowtype;
+ correction boolean:=p_start is not null and p_end is not null;
+ planned jsonb;
+begin
+ if actor is null or public.upt_is_admin() is not true or upt_private.is_app_owner(actor) is not false
+  or p_event is null or p_workplace is null or p_window is null or p_station is null
+  or p_station not in ('tokens','merch') then raise exception 'own_register_drawer_unavailable' using errcode='42501';end if;
+ if p_confirmed is not true or p_change is null or p_change=p_window
+  or num_nonnulls(p_start,p_end)=1 then raise exception 'own_register_drawer_invalid_period' using errcode='22023';end if;
+ perform upt_private.own_register_assert_admin_event(p_event);
+ if current_setting('transaction_isolation')<>'read committed' then
+  raise exception 'own_register_drawer_retry' using errcode='40001'; end if;
+ perform 1 from upt_private.paper_register_events c where c.event_id=p_event and c.mode='own' for update;
+ if not found then raise exception 'own_register_drawer_unavailable' using errcode='42501';end if;
+ perform upt_private.own_register_assert_admin_event(p_event);
+ if public.upt_is_admin() is not true or upt_private.is_app_owner(actor) is not false then
+  raise exception 'own_register_drawer_unavailable' using errcode='42501';end if;
+ perform 1 from public.events e join public.workplaces p on p.event_id=e.id and p.id=p_workplace
+ where e.id=p_event and e.name not like 'UPT-QA-REGISTER-%' for share of e,p;
+ if not found then raise exception 'own_register_drawer_unavailable' using errcode='42501';end if;
+ select * into original from upt_private.own_register_drawer_windows w
+ where w.id=p_window and w.workplace_id=p_workplace and w.station=p_station for update;
+ if not found then raise exception 'own_register_drawer_unavailable' using errcode='42501';end if;
+
+ if original.cancelled_at is not null then
+  if (original.change_id,original.cancelled_by,original.has_replacement) is distinct from (p_change,actor,correction)
+   then raise exception 'own_register_drawer_conflict' using errcode='23505';end if;
+  if correction then
+   select * into replacement from upt_private.own_register_drawer_windows w where w.id=p_change
+     and w.workplace_id=p_workplace and w.station=p_station and w.planned_by=actor;
+   if not found or (replacement.starts_at,replacement.ends_at) is distinct from (p_start,p_end)
+    then raise exception 'own_register_drawer_conflict' using errcode='23505';end if;
+  end if;
+ else
+  if original.starts_at<=clock_timestamp() or exists(select from upt_private.own_register_drawer_counts c where c.drawer_window_id=p_window)
+   then raise exception 'own_register_drawer_window_immutable' using errcode='55000';end if;
+  if exists(select from upt_private.own_register_drawer_windows d where d.id=p_change)
+   then raise exception 'own_register_drawer_conflict' using errcode='23505';end if;
+  update upt_private.own_register_drawer_windows set cancelled_at=clock_timestamp(),cancelled_by=actor,
+   change_id=p_change,has_replacement=correction where id=original.id;
+  if correction then
+   planned:=public.upt_own_register_admin_plan_drawer(p_event,p_workplace,p_station,p_change,p_start,p_end);
+   if planned->>'id' is distinct from p_change::text then
+    raise exception 'own_register_drawer_conflict' using errcode='23505';end if;
+  end if;
+ end if;
+ return jsonb_build_object('status',case when correction then 'corrected' else 'cancelled' end,
+  'eventId',p_event,'workplaceId',p_workplace,'station',p_station,'originalId',p_window,'changeId',p_change,
+  'startsAt',p_start,'endsAt',p_end);
+end
+$register$;
+revoke all on function public.upt_own_register_admin_change_drawer(uuid,uuid,text,uuid,uuid,timestamptz,timestamptz,boolean)
  from public,anon,authenticated,service_role;

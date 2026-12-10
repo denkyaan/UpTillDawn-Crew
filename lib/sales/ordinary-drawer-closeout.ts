@@ -1,7 +1,7 @@
 const uuid=/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/
 const digest=/^[0-9a-f]{64}$/
 export type DrawerScope={eventId:string;workplaceId:string|null}
-export type DrawerWindow={id:string;workplaceId:string;station:'tokens'|'merch';startsAt:string;endsAt:string}
+export type DrawerWindow={id:string;workplaceId:string;station:'tokens'|'merch';startsAt:string;endsAt:string;canChange?:boolean}
 export type DrawerDesk=Pick<DrawerWindow,'workplaceId'|'station'>
 export type DrawerListing={status:'inactive'|'limit-exceeded'}|{status:'listed';windows:DrawerWindow[];hasOrphans:boolean;desks:DrawerDesk[]}
 type Totals={receiptCount:number;bookedCents:number}
@@ -27,9 +27,9 @@ export function parseDrawerListing(value:unknown,scope:DrawerScope):DrawerListin
  for(const raw of data.windows){
   const row=object(raw)
   if(!row||!id(row.id)||seen.has(row.id)||!id(row.workplaceId)||(scope.workplaceId&&scope.workplaceId!==row.workplaceId)||
-    !station(row.station)||!instant(row.startsAt)||!instant(row.endsAt)||Date.parse(row.startsAt)>=Date.parse(row.endsAt))return null
+    (row.canChange!==undefined&&typeof row.canChange!=='boolean')||!station(row.station)||!instant(row.startsAt)||!instant(row.endsAt)||Date.parse(row.startsAt)>=Date.parse(row.endsAt))return null
   seen.add(row.id)
-  windows.push({id:row.id,workplaceId:row.workplaceId,station:row.station,startsAt:row.startsAt,endsAt:row.endsAt})
+  windows.push({id:row.id,workplaceId:row.workplaceId,station:row.station,startsAt:row.startsAt,endsAt:row.endsAt,...(row.canChange===true?{canChange:true}:{})})
  }
  if(!Array.isArray(data.desks)||data.desks.length>500)return null
  const desks:DrawerDesk[]=[]
@@ -64,4 +64,14 @@ export function exactPlannedDrawer(value:unknown,eventId:string,expected:DrawerW
  return Boolean(row&&row.status==='planned'&&row.eventId===eventId&&row.id===expected.id&&
    row.workplaceId===expected.workplaceId&&row.station===expected.station&&instant(row.startsAt)&&instant(row.endsAt)&&
    Date.parse(row.startsAt)===Date.parse(expected.startsAt)&&Date.parse(row.endsAt)===Date.parse(expected.endsAt))
+}
+
+export type DrawerChange={original:DrawerWindow;requestId:string;replacement:DrawerWindow|null}
+export function exactDrawerChange(value:unknown,eventId:string,expected:DrawerChange):boolean{
+ const row=object(value),{original,replacement,requestId}=expected
+ if(!row||row.eventId!==eventId||row.workplaceId!==original.workplaceId||row.station!==original.station||
+  row.originalId!==original.id||row.changeId!==requestId)return false
+ if(!replacement)return row.status==='cancelled'&&row.startsAt===null&&row.endsAt===null
+ return row.status==='corrected'&&instant(row.startsAt)&&instant(row.endsAt)&&
+  Date.parse(row.startsAt)===Date.parse(replacement.startsAt)&&Date.parse(row.endsAt)===Date.parse(replacement.endsAt)
 }

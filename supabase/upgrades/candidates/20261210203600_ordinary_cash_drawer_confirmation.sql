@@ -114,7 +114,7 @@ begin
  join public.workplaces p on p.id=w.workplace_id and p.event_id=p_event
  join public.events e on e.id=p.event_id and e.name not like 'UPT-QA-REGISTER-%'
  join upt_private.paper_register_events c on c.event_id=e.id and c.mode='own'
- where w.id=p_window and w.workplace_id=p_workplace and w.station=p_station;
+ where w.id=p_window and w.workplace_id=p_workplace and w.station=p_station and w.cancelled_at is null;
  if not found then raise exception 'own_register_drawer_unavailable' using errcode='42501';end if;
  select * into saved from upt_private.own_register_drawer_counts c where c.drawer_window_id=drawer.id;
 
