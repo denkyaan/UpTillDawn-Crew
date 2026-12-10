@@ -229,6 +229,21 @@ try{
  await q("update public.profiles set account_blocked=false where id=$1",[staff])
  await q("update public.work_sessions set ended_at=null,status='active' where id=$1",[session])
  await q("update public.shifts set response_status='accepted' where id=$1",[barShift])
+ const legacyBefore=await lookup('merch',ownMerch,session,request)
+ await db.exec(await readFile(new URL('../supabase/upgrades/candidates/20261210125000_private_register_receipt_shift_evidence.sql',import.meta.url),'utf8'))
+ assert.equal(await measure(),false,'schema is not accepted before recording the migration')
+ await q("insert into supabase_migrations.schema_migrations(version,name) values ('20261210125000','private_register_receipt_shift_evidence')")
+ assert.equal(await measure(),true)
+ assert.equal(await writerMeasure(),true)
+ await db.exec('grant execute on function upt_private.own_register_lock_operator_evidence(text,uuid,uuid,uuid) to authenticated')
+ assert.equal(await measure(),false,'a grant on the new helper would block a release')
+ await db.exec('revoke execute on function upt_private.own_register_lock_operator_evidence(text,uuid,uuid,uuid) from authenticated')
+ assert.equal(await measure(),true)
+ assert.equal(await single('select count(*)::int value from upt_private.own_register_receipts where scheduled_shift_id is not null'),0,'no historical backfill')
+ assert.deepEqual(await lookup('merch',ownMerch,session,request),legacyBefore,'historical receipt still has the same recovery payload')
+ for(const role of ['authenticated','anon','service_role']){
+  assert.equal(await single("select has_function_privilege($1,'upt_private.own_register_lock_operator_evidence(text,uuid,uuid,uuid)','execute') value",[role]),false)
+ }
  await q('delete from upt_private.own_register_receipts where event_id=$1',[event])
  // A fixture owner can prepare compatible stock/cash, never through an app account.
  const cola=uuid(41),shirt=uuid(42),hat=uuid(43),colaTile=uuid(44),shirtTile=uuid(45),hatTile=uuid(46),foreignTile=uuid(47)
@@ -923,7 +938,27 @@ try{
  console.log('Main test register isolation: one signed operator and one marked test event, expired/renamed/foreign contexts denied; no grants by migration.')
  console.log('Private operator catalogue: Tokens → Drank → Merch reuses the actual shift scope, prices and fresh stock; no app grants or side effects.')
  await verify(book('merch',ownMerch,uuid(51),1240,[{tileId:hatTile,quantity:1,unitCents:997}]),{code:'22023',message:'own_register_stock_unavailable'})
+ // One open work session covers two consecutive roster shifts at this same
+ // drawer. The server captures the shift at checkout, not at reporting time.
+ const nextMerchShift=uuid(972)
+ const oldEnd=await single('select scheduled_end::text value from public.shifts where id=$1',[merchShift])
+ await q("update public.shifts set scheduled_end=now()-interval '1 second' where id=$1",[merchShift])
+ await q(`insert into public.shifts values
+  ($1,$2,$3,$4,'confirmed','accepted','event',now()-interval '1 second',now()+interval '10 minutes')`,
+  [nextMerchShift,staff,event,ownMerch])
  const rounded=await throughNativeHttp('merch',ownMerch,uuid(52),{receivedCents:1240,tiles:[{tileId:shirtTile,quantity:1,unitCents:1238}]})
+ assert.deepEqual(await book('merch',ownMerch,refId,2235,sold),soldReceipt,'retry after the next shift must not reassign the original booking')
+ const evidence=async ()=>(await q(`select id,scheduled_shift_id,cash_cents from upt_private.own_register_receipts
+   where id=any($1::uuid[]) order by cash_cents`,[[soldReceipt.receiptId,rounded.receiptId]])).rows
+ const expectedEvidence=[
+  {id:rounded.receiptId,scheduled_shift_id:nextMerchShift,cash_cents:1240},
+  {id:soldReceipt.receiptId,scheduled_shift_id:merchShift,cash_cents:2235},
+ ]
+ assert.deepEqual(await evidence(),expectedEvidence)
+ await q('delete from public.shifts where id=$1',[nextMerchShift])
+ await q('update public.shifts set scheduled_end=$2 where id=$1',[merchShift,oldEnd])
+ assert.deepEqual(await evidence(),expectedEvidence,'later edits to or removal of roster dates cannot change booked ownership')
+ console.log('Own register shift evidence: consecutive shifts in one work session, replay and roster edits preserve original receipt ownership.')
  assert.equal(rounded.originalCents,1238);assert.equal(rounded.cashCents,1240)
  assert.deepEqual(await single('select operation_lines value from upt_private.own_register_receipts where id=$1',[rounded.receiptId]),
   [{tileId:shirtTile,label:'Shirt',quantity:1,unitCents:1238}])
@@ -938,6 +973,11 @@ try{
  const report=await single(`select jsonb_build_object('orders',count(*),'cash',sum(cash_cents),'whole',sum(issued_vouchers),
   'halfSpent',sum(redeemed_half_units)) value from upt_private.own_register_receipts where event_id=$1`,[event])
  assert.deepEqual(report,{orders:4,cash:4475,whole:5,halfSpent:8})
+ assert.deepEqual((await q(`select station,scheduled_shift_id from upt_private.own_register_receipts
+   where event_id=$1 and station in ('bar','tokens') order by station`,[event])).rows,[
+  {station:'bar',scheduled_shift_id:barShift},{station:'tokens',scheduled_shift_id:origShift},
+ ])
+
  const rollup=(scope,target=event,desk=null,sid=null)=>single(
   'select upt_private.own_register_report($1,$2,$3,$4) value',[scope,target,desk,sid])
  const reportMeasure=()=>measurePreflight('own_register_report_remains_private')

@@ -46,7 +46,8 @@ WITH release_migrations(version,name) AS (
     ('20261208005200','admin_register_review_pages'),
     ('20261208012200','admin_register_review_disposition'),
     ('20261208175001','administration_event_draft_location'),
-    ('20261208191937','maker_error_closure_requires_current_occurrence')
+    ('20261208191937','maker_error_closure_requires_current_occurrence'),
+    ('20261210125000','private_register_receipt_shift_evidence')
 ), installed_release_migrations(version) AS (
   SELECT required.version
   FROM release_migrations required
@@ -487,6 +488,9 @@ WITH release_migrations(version,name) AS (
     AND coalesce((
       SELECT count(p.oid)=3 AND bool_and(p.prosecdef AND p.proconfig @> ARRAY['search_path=pg_catalog']::text[]
         AND (CASE WHEN p.proname='own_register_signed_staff' THEN p.provolatile='s' AND position('upt_private.is_app_owner' in p.prosrc)>0
+                  WHEN p.proname='own_register_lock_operator'
+                    AND EXISTS (SELECT 1 FROM installed_release_migrations WHERE version='20261210125000')
+                  THEN p.provolatile='v' AND position('upt_private.own_register_lock_operator_evidence(p_station,p_event,p_workplace,p_session)' in p.prosrc)>0
                   ELSE position('upt_private.own_register_signed_staff()' in p.prosrc)>0 END)
         AND NOT EXISTS (SELECT 1 FROM (VALUES ('anon'),('authenticated'),('service_role')) AS subject(role_name)
          WHERE has_function_privilege(subject.role_name,p.oid,'EXECUTE')))
@@ -494,6 +498,21 @@ WITH release_migrations(version,name) AS (
                    ((SELECT object_oid FROM private_functions WHERE signature='own_register_signed_staff()')),
                    ((SELECT object_oid FROM private_functions WHERE signature='own_register_receipt_for_operator(text,uuid,uuid,uuid,uuid)'))) AS required(oid)
       LEFT JOIN pg_proc p ON p.oid=required.oid),false)
+    AND (CASE WHEN EXISTS (SELECT 1 FROM installed_release_migrations WHERE version='20261210125000') THEN
+      EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid=(SELECT object_oid FROM private_relations WHERE relation_name='own_register_receipts')
+        AND attname='scheduled_shift_id' AND atttypid='uuid'::regtype AND NOT attnotnull AND NOT atthasdef AND NOT attisdropped)
+      AND coalesce((
+        SELECT p.prosecdef AND p.provolatile='v' AND p.proconfig @> ARRAY['search_path=pg_catalog']::text[]
+          AND position('upt_private.own_register_signed_staff()' in p.prosrc)>0
+          AND position('for share of s' in p.prosrc)>0
+          AND position('return query select actor,current_shift;' in p.prosrc)>0
+          AND NOT EXISTS (SELECT 1 FROM (VALUES ('anon'),('authenticated'),('service_role')) AS subject(role_name)
+            WHERE has_function_privilege(subject.role_name,p.oid,'EXECUTE'))
+        FROM pg_proc p WHERE p.oid=(SELECT object_oid FROM private_functions WHERE signature='own_register_lock_operator_evidence(text,uuid,uuid,uuid)')),false)
+    ELSE NOT EXISTS (SELECT 1 FROM private_functions WHERE signature='own_register_lock_operator_evidence(text,uuid,uuid,uuid)')
+      AND NOT EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid=(SELECT object_oid FROM private_relations WHERE relation_name='own_register_receipts')
+        AND attname='scheduled_shift_id' AND NOT attisdropped)
+    END)
   UNION ALL
   SELECT 'own_register_settlement_remains_private', true,
     EXISTS (SELECT 1 FROM installed_release_migrations WHERE version='20261205192000')
@@ -504,6 +523,9 @@ WITH release_migrations(version,name) AS (
         AND position('own_register_price_changed' in p.prosrc)>0
         AND position('tile.price<>(element->>''unitVouchers'')::integer' in p.prosrc)>0
         AND position('tile.price<>(element->>''unitCents'')::integer' in p.prosrc)>0
+        AND (NOT EXISTS (SELECT 1 FROM installed_release_migrations WHERE version='20261210125000')
+          OR (position('upt_private.own_register_lock_operator_evidence(p_station,p_event,p_workplace,p_session)' in p.prosrc)>0
+            AND position('eco_receipt,booked_shift_id);' in p.prosrc)>0))
         AND NOT EXISTS (SELECT 1 FROM (VALUES ('anon'),('authenticated'),('service_role')) AS subject(role_name)
           WHERE has_function_privilege(subject.role_name,p.oid,'EXECUTE'))
       FROM pg_proc p WHERE p.oid=(SELECT object_oid FROM private_functions WHERE signature='settle_own_register_checkout(text,uuid,uuid,uuid,uuid,integer,jsonb,integer,integer)')),false)
