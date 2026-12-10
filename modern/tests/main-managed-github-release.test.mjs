@@ -36,3 +36,19 @@ test('pre-publish verification demands the exact scoped repository, commit and r
  await assert.rejects(verifyMainMakerGitHubRead(mainMakerGitHubRelease(env),sha,fixture('b'.repeat(40))),/MAKER_GITHUB_READ/)
  await assert.rejects(verifyMainMakerGitHubRead(mainMakerGitHubRelease(env),sha,fixture(sha,{contents:'write'})),/MAKER_GITHUB_READ/)
 })
+
+test('accepts one complete GitHub key across copy and encoding formats; never reports the submitted content',()=>{
+ const original=String(createPrivateKey(key).export({format:'pem',type:'pkcs1'}))
+ const der=createPrivateKey(key).export({format:'der',type:'pkcs8'})
+ for(const copied of ['\ufeff'+original.replaceAll('\n','\r\n'),original.replaceAll('\n','\\n'),
+   original.replaceAll('\n',' '),original.replaceAll('\n','\u200b\n'),Buffer.from(original).toString('base64'),der.toString('base64')]){
+  assert.equal(mainMakerGitHubRelease({...env,MAIN_MAKER_GITHUB_PRIVATE_KEY:copied}).privateKey.trim(),key.trim())
+ }
+ for(const [invalid,code] of [['up-till-dawn.pem','KEY_NOT_PEM'],
+  [original.replace(/-----END RSA PRIVATE KEY-----/,''),'KEY_INCOMPLETE'],
+  [original+original,'KEY_INCOMPLETE'],
+  [original.replace(/\n([a-zA-Z0-9])/, '\n$1!'),'KEY_INCOMPLETE']]){
+  assert.throws(()=>mainMakerGitHubRelease({...env,MAIN_MAKER_GITHUB_PRIVATE_KEY:invalid}),
+   err=>err.message==='MAIN_WRITABLE_PUBLISH_MAKER_GITHUB_CONFIG_'+code)
+ }
+})
