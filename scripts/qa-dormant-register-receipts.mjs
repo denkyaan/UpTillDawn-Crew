@@ -1616,3 +1616,7 @@ try{
  }
 
 }finally{await db.close()}
+
+// Reuse the fast register CI's isolated PostgreSQL harness for the new
+// candidate. The drawer check owns a fresh local database, never Main.
+await import('./qa-cash-drawer-windows.mjs')
