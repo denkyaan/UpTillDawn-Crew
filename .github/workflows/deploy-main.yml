@@ -123,6 +123,15 @@ jobs:
         with:
           node-version: 24
           cache: npm
+      - name: Verify the exact live Main rollback target before a scoped cashier trial
+        if: needs.validate-trigger.outputs.cashier_readiness == 'true'
+        timeout-minutes: 2
+        env:
+          GH_TOKEN: ${{ github.token }}
+          QA_VALIDATED_SHA: ${{ github.event.workflow_run.head_sha }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: node scripts/main-cashier-readonly-readiness.mjs
       - name: Install browser QA dependencies
         run: |
           npm ci --prefer-offline --no-audit --no-fund
@@ -155,6 +164,7 @@ jobs:
       standalone_eligible: ${{ steps.check.outputs.standalone_eligible }}
       published_standalone_audit: ${{ steps.check.outputs.published_standalone_audit }}
       published_standalone_audit_only: ${{ steps.check.outputs.published_standalone_audit_only }}
+      cashier_readiness: ${{ steps.check.outputs.cashier_readiness }}
     steps:
       - name: Explain deployment eligibility
         id: check
@@ -197,6 +207,10 @@ jobs:
           case "$commit_subject" in
             '[main-audit-standalone-readonly]'|'[main-audit-standalone-readonly] '*)
               echo 'published_standalone_audit_only=true' >> "$GITHUB_OUTPUT"
+              case "$commit_subject" in
+                '[main-audit-standalone-readonly] [main-cashier-readiness] '*)
+                  echo 'cashier_readiness=true' >> "$GITHUB_OUTPUT" ;;
+              esac
               echo 'Run the read-only audit without publishing any Worker.'
               ;;
             '[main-audit-standalone]'|'[main-audit-standalone] '*)
