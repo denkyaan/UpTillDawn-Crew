@@ -7,18 +7,32 @@ const pkg=process.argv[2]
 const {PGlite}=await import(pkg?pathToFileURL(pkg).href:'@electric-sql/pglite')
 const {btree_gist}=await import(pkg?pathToFileURL(join(dirname(pkg),'contrib/btree_gist.js')).href:'@electric-sql/pglite/contrib/btree_gist')
 const sql=await readFile(new URL('../supabase/upgrades/candidates/20261210203200_ordinary_cash_drawer_windows.sql',import.meta.url),'utf8')
+const countSql=await readFile(new URL('../supabase/upgrades/candidates/20261210203600_ordinary_cash_drawer_confirmation.sql',import.meta.url),'utf8')
 const uid=n=>'40000000-0000-4000-8000-'+String(n).padStart(12,'0')
 const [event,foreignEvent,desk,otherDesk,firstWindow,secondWindow,otherWindow,staffA,staffB]=Array.from({length:9},(_,i)=>uid(i+1))
 const db=new PGlite({extensions:{btree_gist}})
 const scalar=async(sql,params=[]) => (await db.query(sql,params)).rows[0].result
 const deny=(fn,code)=>assert.rejects(fn,error=>error.code===code)
+const admin=uid(90),maker=uid(91),secondAdmin=uid(92)
+const countSignature='public.upt_own_register_admin_drawer_count(text,uuid,uuid,text,uuid,uuid,text,integer,integer,boolean)'
+const actor=id=>db.query("select set_config('qa.uid',$1,false)",[id??''])
 try{
  await db.exec(`create role anon; create role authenticated; create role service_role;
+  create schema auth;
+  create function auth.uid() returns uuid language sql stable as $uid$select nullif(current_setting('qa.uid',true),'')::uuid$uid$;
+  create function public.upt_is_admin() returns boolean language sql stable as $gate$select auth.uid() in ('${admin}','${secondAdmin}','${maker}')$gate$;
   create schema upt_private; grant usage on schema upt_private to anon,authenticated,service_role;
+  create function upt_private.is_app_owner(id uuid) returns boolean language sql stable as $owner$select id='${maker}'$owner$;
+  create function upt_private.own_register_assert_admin_event(e uuid) returns void language plpgsql as $gate$
+   begin if e<>'${event}' or public.upt_is_admin() is not true then raise exception 'denied' using errcode='42501';end if;end$gate$;
+  create table public.events(id uuid primary key,name text not null);
   create table public.workplaces(id uuid primary key,event_id uuid not null);
+  create table upt_private.paper_register_events(event_id uuid primary key,mode text not null);
   create table upt_private.own_register_receipts(id uuid primary key,event_id uuid not null,workplace_id uuid not null,
-   station text not null,operator_id uuid not null,recorded_at timestamptz not null);
+   station text not null,operator_id uuid not null,recorded_at timestamptz not null,cash_cents integer not null default 400);
   alter table upt_private.own_register_receipts enable row level security;`)
+ await db.query("insert into public.events values($1,'Ordinary event'),($2,'Other event')",[event,foreignEvent])
+ await db.query("insert into upt_private.paper_register_events values($1,'own'),($2,'eventpay')",[event,foreignEvent])
  await db.query('insert into public.workplaces values($1,$2),($3,$2)',[desk,event,otherDesk])
  const insert=(id,eventId,workplace,station,actor,at)=>db.query(
   'insert into upt_private.own_register_receipts(id,event_id,workplace_id,station,operator_id,recorded_at) values($1,$2,$3,$4,$5,$6)',
@@ -45,7 +59,7 @@ try{
  await insert(25,event,otherDesk,'tokens',staffB,start)
  await insert(26,event,desk,'bar',staffB,start)
  await insert(27,foreignEvent,desk,'merch',staffB,start)
- await db.query('insert into upt_private.own_register_receipts values($1,$2,$3,$4,$5,$6,$7)',
+ await db.query('insert into upt_private.own_register_receipts(id,event_id,workplace_id,station,operator_id,recorded_at,drawer_window_id) values($1,$2,$3,$4,$5,$6,$7)',
   [uid(28),event,desk,'merch',staffB,start,otherWindow])
  const got=await db.query('select drawer_window_id from upt_private.own_register_receipts order by id')
  assert.deepEqual(got.rows.map(r=>r.drawer_window_id),[null,firstWindow,firstWindow,secondWindow,null,otherWindow,null,null,firstWindow])
@@ -53,11 +67,59 @@ try{
  await deny(()=>db.query("update upt_private.own_register_drawer_windows set ends_at=ends_at-interval '1 minute' where id=$1",[firstWindow]),'55000')
  await deny(()=>db.query('delete from upt_private.own_register_drawer_windows where id=$1',[secondWindow]),'55000')
  await window(uid(16),desk,'merch','2099-01-01T22:00:00Z','2099-01-02T00:00:00Z')
- await db.query('delete from upt_private.own_register_drawer_windows where id=$1',[uid(16)])
+ await db.exec(countSql)
  for(const role of ['anon','authenticated','service_role']){
   assert.equal(await scalar("select has_table_privilege($1,'upt_private.own_register_drawer_windows','insert,select,update,delete') result",[role]),false)
   assert.equal(await scalar("select has_function_privilege($1,'upt_private.own_register_assign_drawer_window()','execute') result",[role]),false)
   assert.equal(await scalar("select has_function_privilege($1,'upt_private.own_register_protect_drawer_window()','execute') result",[role]),false)
+  assert.equal(await scalar("select has_function_privilege($1,$2,'execute') result",[role,countSignature]),false)
+  assert.equal(await scalar("select has_table_privilege($1,'upt_private.own_register_drawer_counts','insert,select,update,delete') result",[role]),false)
  }
  console.log('PASS drawer windows: shared operators, adjacent boundaries, overlap denial, unchanged history, exact scope and private grants')
+
+ // The authenticated grant exists only inside this disposable test, never in the candidate.
+ await db.exec('grant execute on function '+countSignature+' to authenticated')
+ const send=(command,period=secondWindow,request=null,fingerprint=null,opening=null,counted=null,confirmed=null,workplace=desk,station='merch',eventId=event)=>
+  scalar('select public.upt_own_register_admin_drawer_count($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) result',
+   [command,eventId,workplace,station,period,request,fingerprint,opening,counted,confirmed])
+ await db.exec('set role authenticated')
+ for(const deniedActor of [null,staffA,maker]){
+  await actor(deniedActor)
+  await deny(()=>send('preview'),'42501')
+ }
+ await actor(admin)
+ assert.equal((await send('preview',firstWindow)).status,'unattributed-history')
+ assert.equal((await send('preview',uid(16))).status,'window-open')
+ await deny(()=>send('confirm',uid(16),uid(52),'a'.repeat(64),0,0,true),'22023')
+ await deny(()=>send('confirm',firstWindow,uid(53),'a'.repeat(64),0,0,true),'40001')
+ await deny(()=>send('preview',otherWindow),'42501')
+ await deny(()=>send('preview',secondWindow,null,null,null,null,null,desk,'bar'),'42501')
+ assert.equal(await send('read'),null)
+ const prior=await send('preview')
+ assert.equal(prior.receiptCount,1)
+ assert.equal(prior.bookedCents,400)
+ await deny(()=>send('confirm',secondWindow,uid(50),prior.fingerprint,300,1105,false),'22023')
+
+ await db.exec('reset role')
+ await insert(29,event,desk,'merch',staffB,'2026-07-02T00:01:00Z')
+ await db.exec('set role authenticated')
+ await deny(()=>send('confirm',secondWindow,uid(50),prior.fingerprint,300,1105,true),'40001')
+ const fresh=await send('preview')
+ assert.notEqual(fresh.fingerprint,prior.fingerprint)
+ assert.equal(fresh.bookedCents,800)
+ const confirm=()=>send('confirm',secondWindow,uid(50),fresh.fingerprint,300,1105,true)
+ const saved=await confirm()
+ assert.equal(saved.differenceCents,5)
+ assert.equal(saved.receiptCount,2)
+ assert.deepEqual(await confirm(),saved)
+ assert.deepEqual(await send('read'),saved)
+ await deny(()=>send('confirm',secondWindow,uid(51),fresh.fingerprint,300,1105,true),'55000')
+ await actor(secondAdmin)
+ await deny(confirm,'55000')
+ assert.deepEqual(await send('read'),saved)
+ await db.exec('reset role')
+ await deny(()=>insert(30,event,desk,'merch',staffB,'2026-07-02T01:00:00Z'),'55000')
+ assert.equal(await scalar('select count(*)::int result from upt_private.own_register_drawer_counts'),1)
+ await db.query('delete from upt_private.own_register_drawer_windows where id=$1',[uid(16)])
+ console.log('PASS drawer confirmation: role and exact scope, open/unattributed denial, stale preview, single stored count, replay and late-booking guard')
 }finally{await db.close()}
