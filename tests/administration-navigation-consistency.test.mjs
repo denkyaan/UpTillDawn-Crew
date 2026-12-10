@@ -7,7 +7,7 @@ const mobile=readFileSync(new URL('../components/administration/administration-m
 const routes=readFileSync(new URL('../lib/administration/navigation.ts',import.meta.url),'utf8')
 
 test('administration overview does not navigate again when already on overview',()=>{
- assert.match(navigation,/pathname!=="\/portals\/administration"&&router\.push\("\/portals\/administration"\)/)
+ assert.match(navigation,/window\.location\.pathname===route\("dashboard"\)&&!window\.location\.search&&!window\.location\.hash\)event\.preventDefault\(\)/)
 })
 
 test('mobile administration subtabs use canonical routes',()=>{
