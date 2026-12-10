@@ -2,6 +2,7 @@ import {execFileSync} from 'node:child_process'
 import {lstatSync,mkdirSync,mkdtempSync,readdirSync,readFileSync,rmSync,writeFileSync} from 'node:fs'
 import {relative,resolve} from 'node:path'
 import {disposableMainRegisterProfile,staffOnlyMainTrialDryRunProfile,writableMainReleaseProfile} from './main-writable-release-profile.mjs'
+import {assertMainDrawerSchema,mainDrawerReleaseRequested} from './main-ordinary-drawer-release.mjs'
 import {scopedMainStaffTrialProfile} from './main-staff-trial-stage.mjs'
 import {sha256Bytes,parseMainStandaloneAssetEvidence} from './main-standalone-asset-evidence.mjs'
 
@@ -20,7 +21,9 @@ if(!/^[a-f0-9]{40}$/.test(sha)||process.env.QA_VALIDATED_SHA!==sha)throw Error('
 if((fixture||process.env.GITHUB_ACTIONS==='true')&&
    execFileSync('git',['status','--porcelain','--untracked-files=no'],{cwd:root,encoding:'utf8'}).trim())
  throw Error('MAIN_WRITABLE_DIRTY_CHECKOUT')
-const {config,buildEnv}=scoped?scopedMainStaffTrialProfile(JSON.parse(readFileSync(args[1],'utf8'))):staffPilot?staffOnlyMainTrialDryRunProfile():disposable?disposableMainRegisterProfile():writableMainReleaseProfile()
+const profile=scoped?scopedMainStaffTrialProfile(JSON.parse(readFileSync(args[1],'utf8'))):staffPilot?staffOnlyMainTrialDryRunProfile():disposable?disposableMainRegisterProfile():writableMainReleaseProfile(undefined,{ordinaryDrawer:mainDrawerReleaseRequested(process.env)})
+const {config,buildEnv}=profile
+if(!fixture)await assertMainDrawerSchema(profile)
 const withoutCloudCredentials=Object.fromEntries(Object.entries(process.env)
  .filter(([name])=>!name.startsWith('VITE_')&&!name.startsWith('CLOUDFLARE_')&&name!=='CF_API_TOKEN'))
 const env={...withoutCloudCredentials,...buildEnv,WRANGLER_SEND_METRICS:'false'}

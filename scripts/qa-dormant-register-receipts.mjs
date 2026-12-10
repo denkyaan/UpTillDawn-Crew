@@ -256,7 +256,7 @@ try{
    await q("update public.events set name='Ordinary drawer fixture',end_at='2098-01-01T00:00:00Z' where id=$1",[event])
    await q("update public.events set name='External mode fixture' where id=$1",[otherEvent])
    for(const name of ['20261210203200_ordinary_cash_drawer_windows','20261210203600_ordinary_cash_drawer_confirmation',
-     '20261210205000_ordinary_cash_drawer_listing']){
+     '20261210205000_ordinary_cash_drawer_listing','20261210212000_ordinary_cash_drawer_activation']){
     await db.exec(await readFile(new URL('../supabase/upgrades/candidates/'+name+'.sql',import.meta.url),'utf8'))
    }
    const {checkOrdinaryDrawerSqlBrowser}=await import('../tests/qa-ordinary-drawer-sql-browser.mjs')

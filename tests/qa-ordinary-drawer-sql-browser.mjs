@@ -4,14 +4,10 @@ import {setTimeout as delay} from 'node:timers/promises'
 import {build} from 'esbuild'
 import {chromium} from 'playwright'
 
-const plans='public.upt_own_register_admin_plan_drawer(uuid,uuid,text,uuid,timestamptz,timestamptz)'
-const listings='public.upt_own_register_admin_drawer_windows(uuid,uuid)'
-const counts='public.upt_own_register_admin_drawer_count(text,uuid,uuid,text,uuid,uuid,text,integer,integer,boolean)'
-
 export async function checkOrdinaryDrawerSqlBrowser({db,q,single,localActor,uuid,event,otherEvent,otherDesk,ownTokens,staff,another,manager,session}){
- // Only isolated PGlite receives these temporary grants and records; the harness
- // caller rolls back this entire fixture before continuing its normal checks.
- await db.exec([plans,listings,counts].map(signature=>'grant execute on function '+signature+' to authenticated').join(';'))
+ // Only isolated PGlite receives the activation SQL and these test records.
+ // The caller rolls back the entire fixture before continuing normal checks.
+ assert.equal(await single('select public.upt_ordinary_drawer_closeout_ready() value'),true)
  const signed=async(actor,sql,params=[])=>{
   await db.exec('savepoint signed_drawer_call')
   try{
@@ -175,6 +171,10 @@ export async function checkOrdinaryDrawerSqlBrowser({db,q,single,localActor,uuid
   assert.equal(submitted,2,'stale attempt plus stored count; rechecking never writes')
   assert.equal(await single('select count(*)::int value from upt_private.own_register_drawer_counts where drawer_window_id=$1',[short]),1)
   assert.equal((await count(manager,'read',short)).receiptCount,3)
+  const outside=await book(staff,staffPairs[0][2],uuid(927))
+  assert.ok(outside.receiptId,'normal cashier works even when no drawer is planned')
+  assert.equal(await single('select drawer_window_id value from upt_private.own_register_receipts where id=$1',[outside.receiptId]),null)
+  assert.equal((await count(manager,'read',short)).receiptCount,3,'a later outside sale must not change an already confirmed count')
   assert.equal(page.url(),route)
   console.log('PASS signed browser and ordinary staff settlement: plan, two active staff, external/Maker/crew restrictions, open/orphan/stale, one saved confirmation after lost response')
  }finally{

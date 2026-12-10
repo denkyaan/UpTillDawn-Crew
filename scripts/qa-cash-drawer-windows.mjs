@@ -9,6 +9,7 @@ const {btree_gist}=await import(pkg?pathToFileURL(join(dirname(pkg),'contrib/btr
 const sql=await readFile(new URL('../supabase/upgrades/candidates/20261210203200_ordinary_cash_drawer_windows.sql',import.meta.url),'utf8')
 const countSql=await readFile(new URL('../supabase/upgrades/candidates/20261210203600_ordinary_cash_drawer_confirmation.sql',import.meta.url),'utf8')
 const listSql=await readFile(new URL('../supabase/upgrades/candidates/20261210205000_ordinary_cash_drawer_listing.sql',import.meta.url),'utf8')
+const activationSql=await readFile(new URL('../supabase/upgrades/candidates/20261210212000_ordinary_cash_drawer_activation.sql',import.meta.url),'utf8')
 const uid=n=>'40000000-0000-4000-8000-'+String(n).padStart(12,'0')
 const [event,foreignEvent,desk,otherDesk,firstWindow,secondWindow,otherWindow,staffA,staffB]=Array.from({length:9},(_,i)=>uid(i+1))
 const db=new PGlite({extensions:{btree_gist}})
@@ -172,4 +173,28 @@ try{
  console.log('PASS drawer setup: scope, enabled exact station, future bounds, overlap and exact signed replay')
  console.log('PASS drawer listing: admin scope, workplace filter, unassigned cash warning and no operational grants')
  console.log('PASS drawer confirmation: role and exact scope, open/unattributed denial, stale preview, single stored count, replay and late-booking guard')
+ // Run the actual opt-in activation SQL on the disposable database, not on Main.
+ await db.exec(activationSql)
+ await db.exec('revoke usage on schema upt_private from anon')
+ const ready=async()=>{
+  await db.exec('set role anon')
+  try{return await scalar('select public.upt_ordinary_drawer_closeout_ready() result')}
+  finally{await db.exec('reset role')}
+ }
+ assert.equal(await ready(),true)
+ await db.exec('alter table upt_private.own_register_receipts disable trigger own_register_receipt_drawer_window_closed')
+ assert.equal(await ready(),false)
+ await db.exec('alter table upt_private.own_register_receipts enable trigger own_register_receipt_drawer_window_closed')
+ await db.exec('grant select(opening_cents) on upt_private.own_register_drawer_counts to authenticated')
+ assert.equal(await ready(),false)
+ await db.exec('revoke select(opening_cents) on upt_private.own_register_drawer_counts from authenticated')
+ await db.exec('grant execute on function '+planSignature+' to service_role')
+ assert.equal(await ready(),false)
+ await db.exec('revoke execute on function '+planSignature+' from service_role')
+ assert.equal(await ready(),true)
+ await db.exec([listSignature,planSignature,countSignature].map(sig=>'revoke execute on function '+sig+' from authenticated').join(';'))
+ assert.equal(await ready(),false)
+ assert.equal(await scalar('select count(*)::int result from upt_private.own_register_drawer_counts'),1)
+ console.log('PASS drawer release: metadata-only anon check, exact narrow grants, trigger/column drift denied, disable preserves saved count')
+
 }finally{await db.close()}
