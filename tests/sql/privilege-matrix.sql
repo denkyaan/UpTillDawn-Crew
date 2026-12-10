@@ -71,6 +71,12 @@ BEGIN
     RAISE EXCEPTION 'FAIL ordinary staff cashier readiness probe is missing or incorrectly scoped';
   END IF;
 
+  IF NOT has_function_privilege(
+      'authenticated','public.upt_cancel_artist_signature_preparation(uuid)','EXECUTE'
+  ) THEN
+    RAISE EXCEPTION 'FAIL artist signature preparation cancellation is unavailable to signed callers';
+  END IF;
+
   SELECT string_agg(p.oid::regprocedure::text, ', ' ORDER BY p.oid::regprocedure::text)
   INTO v_executable_triggers
   FROM pg_proc p
