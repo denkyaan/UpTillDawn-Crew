@@ -18,7 +18,7 @@ test('authenticated app exposes user-controlled error reporting and blocked-acco
   assert.match(boundary,/source="boundary"/)
   assert.match(bridge,/unhandledrejection/)
   assert.match(bridge,/window\.addEventListener\('error'/)
-  assert.match(bridge,/Fout melden/)
+  assert.match(bridge,/errorReportDialogCopy/)
   assert.match(button,/postgres_changes/)
   assert.match(button,/user_error_reports/)
   assert.match(button,/copy\.reload/)

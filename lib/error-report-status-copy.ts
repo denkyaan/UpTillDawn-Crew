@@ -64,3 +64,21 @@ export const errorReportStatusCopy = {
     "reload": "SEITE MANUELL NEU LADEN"
   }
 } as const
+
+export const errorReportDialogCopy={
+    nl:{label:'Fout melden',description:'De AI helpt het rapport te beoordelen. Een diagnose betekent niet dat de fout is opgelost.',close:'Foutrapport sluiten',detected:'Gedetecteerde fout'},
+    en:{label:'Report error',description:'AI helps assess the report. A diagnosis does not mean the error is fixed.',close:'Close error report',detected:'Detected error'},
+    fr:{label:'Signaler une erreur',description:'L’IA aide à évaluer le signalement. Un diagnostic ne signifie pas que l’erreur est corrigée.',close:'Fermer le signalement',detected:'Erreur détectée'},
+    de:{label:'Fehler melden',description:'Die KI hilft bei der Auswertung. Eine Diagnose bedeutet nicht, dass der Fehler behoben wurde.',close:'Fehlerbericht schließen',detected:'Erkannter Fehler'},
+  } as const
+
+export const errorReportMessage = {
+  unavailable:'unavailable',
+  submitting:'submitting',
+  failed:'failed',
+  confirmed:'confirmed',
+  noConfirmation:'noConfirmation',
+  resolved:'resolved',
+  dismissed:'dismissed',
+  unresolved:'unresolved',
+} as const

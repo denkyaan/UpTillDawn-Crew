@@ -3,7 +3,7 @@
 import { useEffect,useRef,useState } from 'react'
 import { createClient } from '@/lib/supabase/crew-client'
 import { activeUiLocale,LANGUAGE_APPLIED_EVENT } from '@/lib/locale-preferences'
-import { errorReportStatusCopy } from '@/lib/error-report-status-copy'
+import { errorReportMessage,errorReportStatusCopy } from '@/lib/error-report-status-copy'
 
 type ErrorSource='boundary'|'runtime'|'promise'|'manual'|'api'
 const TERMINAL_STATUSES=new Set(['auto_resolved','needs_maker','resolved','failed','dismissed'])
@@ -62,9 +62,9 @@ export function ErrorReportButton({
       if(stop.signal.aborted||next.id!==reportId||next.updated_at<lastUpdated)return
       lastUpdated=next.updated_at
       setReport(next)
-      if(next.status==='resolved'||next.status==='auto_resolved')setMessage('resolved')
-      else if(next.status==='dismissed')setMessage('dismissed')
-      else if(isTerminal(next.status))setMessage('unresolved')
+      if(next.status==='resolved'||next.status==='auto_resolved')setMessage(errorReportMessage.resolved)
+      else if(next.status==='dismissed')setMessage(errorReportMessage.dismissed)
+      else if(isTerminal(next.status))setMessage(errorReportMessage.unresolved)
       if(isTerminal(next.status)){
         setBusy(false)
         stop.abort()
@@ -99,7 +99,7 @@ export function ErrorReportButton({
       if(timer!==undefined)window.clearTimeout(timer)
       void s.removeChannel(channel)
       setBusy(false)
-      setMessage('unavailable')
+      setMessage(errorReportMessage.unavailable)
     },45000)
     return()=>{
       stop.abort()
@@ -114,7 +114,7 @@ export function ErrorReportButton({
     const request=new AbortController()
     submitting.current=request
     const timeout=window.setTimeout(()=>request.abort(),submissionTimeoutMs)
-    setBusy(true);setMessage('submitting');setReport(null);setReportId(null)
+    setBusy(true);setMessage(errorReportMessage.submitting);setReport(null);setReportId(null)
     try{
       const route=window.location.pathname
       const response=await fetch('/api/error-reports',{
@@ -139,17 +139,17 @@ export function ErrorReportButton({
       if(submitting.current!==request)return
       if(request.signal.aborted)throw new Error('ERROR_REPORT_SUBMIT_TIMEOUT')
       if(!response.ok||typeof payload?.id!=='string'||!reportUuid.test(payload.id)){
-        setMessage('failed')
+        setMessage(errorReportMessage.failed)
         setBusy(false)
         return
       }
       setReportId(payload.id)
-      setMessage('confirmed')
+      setMessage(errorReportMessage.confirmed)
     }catch{
       if(submitting.current!==request)return
       setMessage(request.signal.aborted
-        ?'noConfirmation'
-        :'failed')
+        ?errorReportMessage.noConfirmation
+        :errorReportMessage.failed)
       setBusy(false)
     }finally{
       window.clearTimeout(timeout)

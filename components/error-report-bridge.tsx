@@ -2,6 +2,7 @@
 
 import { useEffect,useRef,useState } from 'react'
 import {activeUiLocale,LANGUAGE_APPLIED_EVENT} from '@/lib/locale-preferences'
+import { errorReportDialogCopy } from '@/lib/error-report-status-copy'
 import { ErrorReportButton } from '@/components/error-report-button'
 
 type CapturedError={
@@ -59,12 +60,7 @@ export function ErrorReportBridge(){
 
   if(!open||!captured)return null
 
-  const copy={
-    nl:{label:'Fout melden',description:'De AI helpt het rapport te beoordelen. Een diagnose betekent niet dat de fout is opgelost.',close:'Foutrapport sluiten',detected:'Gedetecteerde fout'},
-    en:{label:'Report error',description:'AI helps assess the report. A diagnosis does not mean the error is fixed.',close:'Close error report',detected:'Detected error'},
-    fr:{label:'Signaler une erreur',description:'L’IA aide à évaluer le signalement. Un diagnostic ne signifie pas que l’erreur est corrigée.',close:'Fermer le signalement',detected:'Erreur détectée'},
-    de:{label:'Fehler melden',description:'Die KI hilft bei der Auswertung. Eine Diagnose bedeutet nicht, dass der Fehler behoben wurde.',close:'Fehlerbericht schließen',detected:'Erkannter Fehler'},
-  }[locale]
+  const copy=errorReportDialogCopy[locale]
   return <div className="pointer-events-none fixed top-16 right-4 z-[90] max-w-[calc(100vw-2rem)]">
     {!expanded?<button type="button" onClick={()=>{activeCapture.current=true;setExpanded(true)}} aria-expanded={false} data-no-translate className="pointer-events-auto rounded-lg border border-amber-500/50 bg-background/95 px-3 py-2 text-xs font-bold">{copy.label}</button>:<div className="pointer-events-auto max-h-[70dvh] overflow-y-auto">
       <section className="w-[min(360px,calc(100vw-2rem))] space-y-3 rounded-2xl border bg-background/95 p-4 shadow-2xl backdrop-blur">

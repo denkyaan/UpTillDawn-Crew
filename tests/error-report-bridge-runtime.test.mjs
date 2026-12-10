@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import {readFile} from 'node:fs/promises'
 import vm from 'node:vm'
 import ts from 'typescript'
+import {errorReportDialogCopy,errorReportStatusCopy} from '../lib/error-report-status-copy.ts'
 
 const source=await readFile(new URL('../components/error-report-bridge.tsx',import.meta.url),'utf8')
 const compiled=ts.transpileModule(source,{compilerOptions:{module:ts.ModuleKind.CommonJS,jsx:ts.JsxEmit.ReactJSX,target:ts.ScriptTarget.ES2022}}).outputText
@@ -21,6 +22,7 @@ test('background errors remain compact until the user opens the report',()=>{
       }
       if(name==='react/jsx-runtime')return {jsx,jsxs:jsx}
       if(name==='@/lib/locale-preferences')return {activeUiLocale:()=>locale,LANGUAGE_APPLIED_EVENT:'language'}
+      if(name==='@/lib/error-report-status-copy')return {errorReportDialogCopy}
       if(name==='@/components/error-report-button')return {ErrorReportButton:'report-submit'}
       throw Error(name)
     },
@@ -55,4 +57,14 @@ test('background errors remain compact until the user opens the report',()=>{
   assert.equal(button.props.children,'Fehler melden')
   button.props.onClick();render()
   assert.equal(nodes(tree).find(node=>node.type==='report-submit').props.errorMessage,'A new error after closing')
+})
+
+test('error report catalog supplies every dialog and status key in all four languages',()=>{
+ for(const table of [errorReportDialogCopy,errorReportStatusCopy]){
+  assert.deepEqual(Object.keys(table).sort(),['de','en','fr','nl'])
+  for(const copy of Object.values(table)){
+   assert.deepEqual(Object.keys(copy).sort(),Object.keys(table.nl).sort())
+   assert.ok(Object.values(copy).every(text=>typeof text==='string'&&text.trim()))
+  }
+ }
 })
