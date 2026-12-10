@@ -273,7 +273,7 @@ async function assertAdministrationClickWorkflows(page,role,locale,viewport){
   ])
   await page.locator('#administration-subtabs').waitFor({state:'detached',timeout:15000})
   await page.locator('main h1').first().waitFor({state:'visible',timeout:30000})
-  assert.equal(new URL(page.url()).pathname,href,'Subtab click did not reach its page')
+  assert.equal(page.url(),url(href),'Subtab click did not stay on its Administration route')
   const text=(await page.locator('main').first().innerText()).trim()
   assert.ok(text.length>24&&!/Application error: a server-side exception/i.test(text),
    'Clicked Administration subtab failed to render')
@@ -445,7 +445,8 @@ try{
       mark(role.role,locale,viewport,'allowed',path)
      }catch(error){await recordFailure(page,role.role,locale,viewport,'allow-'+path,error)}
     }
-    if((role.role==='head_admin'||role.role==='administration')&&!published){
+    if(role.role==='head_admin'||role.role==='administration'||
+      published&&(role.role==='left_hand'||role.role==='right_hand')){
      try{
       await assertAdministrationClickWorkflows(page,role.role,locale,viewport)
      }catch(error){
@@ -471,7 +472,7 @@ try{
  const report={
   run_type:published?'published-main-readonly':'explicit-main-only-browser-qa',
   target:BASE,
-  scope:published?'14 separate sessions: 7 operational roles × 2 responsive viewports; 4 locales rotated; signed login and protected navigation; no business writes'+(addressLookup?'; one public landmark lookup':''):'14 separate sessions: 7 operational roles × 2 responsive viewports; locales rotated NL/FR/EN/DE; login, route access/denial plus real Administration category, subtab, event-draft and contract-create navigation (read-only)',
+  scope:published?'14 separate sessions: 7 operational roles × 2 responsive viewports; 4 locales rotated; signed login, protected navigation and read-only Administration clicks; no business writes'+(addressLookup?'; one public landmark lookup':''):'14 separate sessions: 7 operational roles × 2 responsive viewports; locales rotated NL/FR/EN/DE; login, route access/denial plus real Administration category, subtab, event-draft and contract-create navigation (read-only)',
   roles:roles.map(r=>r.role),locales,viewports,
   passed:results.length,failed:errors.length,results,errors,
   limitations:'Not Maker; not production; creation forms are inspected but never submitted; no actual event, contract, payment, notification or destructive E2E. Login may write expected Supabase sessions and login audit. No external feature validation apart from an explicitly enabled public landmark lookup.'
