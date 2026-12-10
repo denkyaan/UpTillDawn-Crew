@@ -297,29 +297,39 @@ async function assertAdministrationClickWorkflows(page,role,locale,viewport){
      &&target.searchParams.get('contract')==='1',{waitUntil:'commit',timeout:40000}),
     create.click({noWaitAfter:true,timeout:20000}),
    ])
-   // The app shell and the Administration page each render a nested <main>.
-   // Target only the innermost page content, never an ambiguous global locator.
-   const contentMain=page.locator('main').last()
+   // Only count the settled contract-create screen, never a heading from the previous route.
+   const contentMain=page.locator('main[data-booking-create="contract"]')
    await contentMain.locator('h1').first().waitFor({state:'visible',timeout:30000})
+   const state=await contentMain.getAttribute('data-booking-create-state')
+   if(state!=='ready'&&state!=='no-events')
+    throw Object.assign(new Error('Contract creation data could not be verified'),{name:state==='retry'?'ContractCreateReadRetry':'ContractCreateUnverified'})
    const bookingForm=contentMain.locator('form').first()
-   const exists=await bookingForm.count()
-   if(exists){
+   if(state==='ready'){
     await bookingForm.locator('input[name="artist_name"]').waitFor({state:'visible',timeout:10000})
-    assert.equal(await bookingForm.locator('select[name="event_id"]').count(),1,
+    assert.equal(await bookingForm.locator('select[name="event_id"] option').count()>0,true,
      'Contract creation form has no event selection')
     assert.equal(await bookingForm.locator('input[name="contract_context"][value="1"]').count(),1,
      'Contract creation lost its contract-draft context')
     mark(role,locale,viewport,'administration-contract-create-form',
      '/portals/administration/modules/artists/new?contract=1')
    }else{
-    // A legitimate empty event catalogue requires creating an event first.
-    // Verify that the app explains the dependency instead of showing a blank page.
-    const notice=(await contentMain.innerText()).toLowerCase()
+    assert.equal(await bookingForm.count(),0,'Do not offer a contract form without an event')
+    const notice=(await contentMain.getByRole('status').innerText()).toLowerCase()
     assert.match(notice,/maak eerst een evenement|créez d’abord un événement|create an event first|erstellen sie zuerst eine veranstaltung/,
      'Contract creation is blocked without an actionable prerequisite message')
+    assert.equal(await contentMain.getByRole('status').getByRole('link').getAttribute('href'),
+     '/portals/administration/modules/events#administration-event-draft')
     mark(role,locale,viewport,'administration-contract-prerequisite-visible',
      '/portals/administration/modules/artists/new?contract=1')
    }
+   const back=contentMain.locator('a[data-booking-create-back]')
+   assert.equal(await back.getAttribute('href'),href,'Back must return to the Contracts list, not Artist bookings')
+   await Promise.all([
+    page.waitForURL(url(href),{waitUntil:'commit',timeout:30000}),
+    back.click({timeout:15000}),
+   ])
+   await create.waitFor({state:'visible',timeout:15000})
+   mark(role,locale,viewport,'administration-contract-return',href)
   }
   try{
    const home=page.locator('nav a[data-administration-category="overview"]')
