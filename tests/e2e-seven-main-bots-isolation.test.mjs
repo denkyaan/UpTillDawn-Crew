@@ -82,6 +82,16 @@ test('seven-role Main acceptance exercises real Administration categories and ca
  assert.match(source,/administration-return-overview/)
  assert.match(source,/administration-toggle-/)
 })
+test('published Main exercises real portal clicks under the existing read-only transport restrictions',()=>{
+ assert.match(source,/if\(published\)await context\.route\('\*\*\/\*',async route=>await mainAuditRequestAllowed/)
+ const entry=source.slice(source.indexOf("    if(role.role==='head_admin'"),source.indexOf('    for(const path of role.denied)'))
+ assert.match(entry,/await assertAdministrationClickWorkflows/)
+ assert.doesNotMatch(entry,/!published/,'the live browser must click the same controls instead of only opening URLs')
+ assert.match(entry,/published&&\(role\.role==='left_hand'\|\|role\.role==='right_hand'\)/)
+ assert.match(source,/assert\.equal\(page\.url\(\),url\(href\),/)
+ assert.match(source,/published[\s\S]*read-only Administration clicks/)
+})
+
 test('read-only acceptance checks real draft forms but never submits them',()=>{
  assert.match(source,/administration-event-draft-form/)
  assert.match(source,/draft\.locator\('form input\[name="name"\]'\)/)

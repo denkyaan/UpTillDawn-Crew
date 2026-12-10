@@ -9,6 +9,11 @@ target is published. A missing marker fails closed, not back to the old setup.
 The optional read-only live check remains: a leading `[main-audit-standalone]`
 commit subject checks seven test-account roles after publication;
 `[main-audit-standalone-readonly]` checks the existing Main without publishing.
+The signed audit clicks Administration categories, Banking, Events, Contracts
+and the return link under the four Administration-capable test roles. It
+checks real navigation, reads the draft forms without submitting them, and
+keeps the existing Main-only read-only transport restrictions. It does not
+test the Maker account or external provider transactions.
 The explicit manual action to manage Main test accounts also remains separate.
 
 The CI main isolated acceptance, not the deploy, retains the browser/locale,
