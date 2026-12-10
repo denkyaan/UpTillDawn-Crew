@@ -29,7 +29,7 @@ async function publish(){
  const profile=writableMainReleaseProfile()
  const {config}=profile
  const receipt=JSON.parse(readFileSync(resolve(output,'receipt.json'),'utf8'))
- requireMatch(receipt?.disposableRegister===undefined&&receipt?.staffPilotDryRun===undefined&&receipt?.validatedSha===sha&&receipt.worker===config.name&&receipt.writes===true&&receipt.dryRunOnly===true&&
+ requireMatch(receipt?.disposableRegister===undefined&&receipt?.staffPilotDryRun===undefined&&receipt?.staffTrialScoped===undefined&&receipt?.validatedSha===sha&&receipt.worker===config.name&&receipt.writes===true&&receipt.dryRunOnly===true&&
   receipt.versionUploaded===false&&receipt.trafficChanged===false&&receipt.configSha256===sha256Bytes(JSON.stringify(config))&&
   parseMainStandaloneAssetEvidence(receipt.assetManifest,receipt.assetsSha256),'ARTIFACT')
  const workerBytes=readFileSync(resolve(output,'worker.js'))
