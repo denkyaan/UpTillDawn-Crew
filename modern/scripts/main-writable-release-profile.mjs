@@ -62,7 +62,7 @@ export function writableMainReleaseProfile(topology=releaseTopology()){
   VITE_SUPABASE_URL:config.vars.SUPABASE_URL,VITE_SUPABASE_ANON_KEY:config.vars.SUPABASE_ANON_KEY,
   VITE_MIGRATION_ALLOW_WRITES:config.vars.UPT_MIGRATION_ALLOW_WRITES,
   VITE_MIGRATION_SCANNING_ENABLED:config.vars.UPT_MIGRATION_SCANNING_ENABLED,
-  VITE_STAFF_REGISTER_UI:'0',VITE_STAFF_REGISTER_REHEARSAL:'0'
+  VITE_STAFF_REGISTER_UI:'0',VITE_STAFF_REGISTER_REHEARSAL:'0',VITE_REGISTER_CLOSEOUT_REHEARSAL:'0'
  }}
 }
 
@@ -74,7 +74,7 @@ export function disposableMainRegisterProfile(){
  const key='sb_publishable_signed_register_fixture'
  const config={...baseline.config,name:'uptilldawn-main-register-disposable',workers_dev:false,
   vars:{...baseline.config.vars,SUPABASE_ANON_KEY:key}}
- return {config,buildEnv:{...baseline.buildEnv,VITE_SUPABASE_ANON_KEY:key,VITE_STAFF_REGISTER_UI:'1'}}
+ return {config,buildEnv:{...baseline.buildEnv,VITE_SUPABASE_ANON_KEY:key,VITE_STAFF_REGISTER_UI:'1',VITE_REGISTER_CLOSEOUT_REHEARSAL:'1'}}
 }
 
 // Comparing names and types does not read or export existing secret values.

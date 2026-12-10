@@ -229,6 +229,38 @@ try{
  await q("update public.profiles set account_blocked=false where id=$1",[staff])
  await q("update public.work_sessions set ended_at=null,status='active' where id=$1",[session])
  await q("update public.shifts set response_status='accepted' where id=$1",[barShift])
+ const legacyBefore=await lookup('merch',ownMerch,session,request)
+ await db.exec(await readFile(new URL('../supabase/upgrades/candidates/20261210125000_private_register_receipt_shift_evidence.sql',import.meta.url),'utf8'))
+ assert.equal(await measure(),false,'schema is not accepted before recording the migration')
+ await q("insert into supabase_migrations.schema_migrations(version,name) values ('20261210125000','private_register_receipt_shift_evidence')")
+ assert.equal(await measure(),true)
+ assert.equal(await writerMeasure(),true)
+ await db.exec('grant execute on function upt_private.own_register_lock_operator_evidence(text,uuid,uuid,uuid) to authenticated')
+ assert.equal(await measure(),false,'a grant on the new helper would block a release')
+ await db.exec('revoke execute on function upt_private.own_register_lock_operator_evidence(text,uuid,uuid,uuid) from authenticated')
+ assert.equal(await measure(),true)
+ assert.equal(await single('select count(*)::int value from upt_private.own_register_receipts where scheduled_shift_id is not null'),0,'no historical backfill')
+ assert.deepEqual(await lookup('merch',ownMerch,session,request),legacyBefore,'historical receipt still has the same recovery payload')
+ const shiftCash=(station,desk,shift,targetEvent=event)=>single(
+   'select upt_private.own_register_cash_shift_evidence($1,$2,$3,$4) value',[targetEvent,desk,station,shift])
+ await verify(shiftCash('merch',ownMerch,merchShift),{code:'42501'})
+ await localActor(manager)
+ const legacyCash=await shiftCash('merch',ownMerch,merchShift)
+ assert.deepEqual(legacyCash,{status:'unattributed-history',eventId:event,workplaceId:ownMerch,station:'merch',
+   scheduledShiftId:merchShift,attributedReceiptCount:0,attributedBookedCashCents:0})
+ for(const args of [['bar',ownBar,barShift],['merch',ownMerch,origShift],['merch',otherDesk,merchShift],
+    ['tokens',ownTokens,origShift,otherEvent],['merch',ownMerch,null]]){
+  await verify(shiftCash(...args),{code:'42501'})
+ }
+ await localActor(assignedAdmin)
+ await verify(shiftCash('merch',ownMerch,merchShift),{code:'42501'})
+ await localActor(staff)
+ for(const role of ['authenticated','anon','service_role']){
+  assert.equal(await single("select has_function_privilege($1,'upt_private.own_register_lock_operator_evidence(text,uuid,uuid,uuid)','execute') value",[role]),false)
+  assert.equal(await single("select has_function_privilege($1,'upt_private.own_register_cash_shift_evidence(uuid,uuid,text,uuid)','execute') value",[role]),false)
+  assert.equal(await single("select has_function_privilege($1,'upt_private.own_register_confirm_cash_shift_closeout(uuid,uuid,text,uuid,uuid,text,integer,integer,boolean)','execute') value",[role]),false)
+  assert.equal(await single("select has_table_privilege($1,'upt_private.own_register_cash_shift_closeouts','select,insert,update,delete') value",[role]),false)
+ }
  await q('delete from upt_private.own_register_receipts where event_id=$1',[event])
  // A fixture owner can prepare compatible stock/cash, never through an app account.
  const cola=uuid(41),shirt=uuid(42),hat=uuid(43),colaTile=uuid(44),shirtTile=uuid(45),hatTile=uuid(46),foreignTile=uuid(47)
@@ -923,7 +955,180 @@ try{
  console.log('Main test register isolation: one signed operator and one marked test event, expired/renamed/foreign contexts denied; no grants by migration.')
  console.log('Private operator catalogue: Tokens → Drank → Merch reuses the actual shift scope, prices and fresh stock; no app grants or side effects.')
  await verify(book('merch',ownMerch,uuid(51),1240,[{tileId:hatTile,quantity:1,unitCents:997}]),{code:'22023',message:'own_register_stock_unavailable'})
+ // One open work session covers two consecutive roster shifts at this same
+ // drawer. The server captures the shift at checkout, not at reporting time.
+ const nextMerchShift=uuid(972)
+ const oldEnd=await single('select scheduled_end::text value from public.shifts where id=$1',[merchShift])
+ await q("update public.shifts set scheduled_end=now()-interval '1 second' where id=$1",[merchShift])
+ await q(`insert into public.shifts values
+  ($1,$2,$3,$4,'confirmed','accepted','event',now()-interval '1 second',now()+interval '10 minutes')`,
+  [nextMerchShift,staff,event,ownMerch])
  const rounded=await throughNativeHttp('merch',ownMerch,uuid(52),{receivedCents:1240,tiles:[{tileId:shirtTile,quantity:1,unitCents:1238}]})
+ assert.deepEqual(await book('merch',ownMerch,refId,2235,sold),soldReceipt,'retry after the next shift must not reassign the original booking')
+ const evidence=async ()=>(await q(`select id,scheduled_shift_id,cash_cents from upt_private.own_register_receipts
+   where id=any($1::uuid[]) order by cash_cents`,[[soldReceipt.receiptId,rounded.receiptId]])).rows
+ const expectedEvidence=[
+  {id:rounded.receiptId,scheduled_shift_id:nextMerchShift,cash_cents:1240},
+  {id:soldReceipt.receiptId,scheduled_shift_id:merchShift,cash_cents:2235},
+ ]
+ assert.deepEqual(await evidence(),expectedEvidence)
+ await q('delete from public.shifts where id=$1',[nextMerchShift])
+ await q('update public.shifts set scheduled_end=$2 where id=$1',[merchShift,oldEnd])
+ assert.deepEqual(await evidence(),expectedEvidence,'later edits to or removal of roster dates cannot change booked ownership')
+ await localActor(manager)
+ await db.exec('begin read only')
+ let firstCloseout,nextCloseout
+ try{
+  firstCloseout=await shiftCash('merch',ownMerch,merchShift)
+  nextCloseout=await shiftCash('merch',ownMerch,nextMerchShift)
+ }finally{await db.exec('rollback')}
+ assert.deepEqual([firstCloseout,nextCloseout].map(x=>[x.status,x.attributedReceiptCount,x.attributedBookedCashCents]),
+   [['confirmed',1,2235],['confirmed',1,1240]])
+ assert.match(nextCloseout.fingerprint,/^[a-f0-9]{64}$/)
+ assert.notEqual(nextCloseout.fingerprint,firstCloseout.fingerprint)
+ assert.deepEqual(await shiftCash('merch',ownMerch,nextMerchShift),nextCloseout)
+ const nextScope={eventId:event,workplaceId:ownMerch,station:'merch',scheduledShiftId:nextMerchShift}
+ await db.exec('begin')
+ try{
+  await q(`insert into upt_private.own_register_receipts
+   (event_id,workplace_id,work_session_id,operator_id,station,request_id,original_cents,cash_cents,
+    issued_vouchers,redeemed_half_units,operation_lines,scheduled_shift_id)
+   select event_id,workplace_id,work_session_id,operator_id,station,gen_random_uuid(),original_cents,cash_cents,
+    issued_vouchers,redeemed_half_units,operation_lines,scheduled_shift_id
+   from upt_private.own_register_receipts cross join generate_series(1,10000) where id=$1`,[rounded.receiptId])
+  assert.deepEqual(await shiftCash('merch',ownMerch,nextMerchShift),{status:'limit-exceeded',...nextScope})
+ }finally{await db.exec('rollback')}
+ await db.exec('begin')
+ try{
+  await q('update upt_private.own_register_receipts set id=$1 where id=$2',[uuid(973),rounded.receiptId])
+  const swapped=await shiftCash('merch',ownMerch,nextMerchShift)
+  assert.equal(swapped.attributedBookedCashCents,nextCloseout.attributedBookedCashCents)
+  assert.equal(swapped.attributedReceiptCount,nextCloseout.attributedReceiptCount)
+  assert.notEqual(swapped.fingerprint,nextCloseout.fingerprint,'same amount and count cannot hide a changed receipt')
+ }finally{await db.exec('rollback')}
+ const confirmShiftCash=(requestId=uuid(974),fingerprint=firstCloseout.fingerprint,opening=500,counted=2730,confirmed=true)=>
+   single('select upt_private.own_register_confirm_cash_shift_closeout($1,$2,$3,$4,$5,$6,$7,$8,$9) value',
+    [event,ownMerch,'merch',merchShift,requestId,fingerprint,opening,counted,confirmed])
+ await verify(confirmShiftCash(uuid(974),firstCloseout.fingerprint,500,2730,false),{message:'own_register_cash_closeout_invalid'})
+ await verify(confirmShiftCash(),{message:'own_register_cash_shift_not_ended'})
+ await localActor(staff)
+ await verify(confirmShiftCash(),{code:'42501'})
+ await localActor(manager)
+ await q("update public.shifts set scheduled_end=now()-interval '1 second' where id=$1",[merchShift])
+ await verify(confirmShiftCash(uuid(974),'0'.repeat(64)),{code:'40001',message:'own_register_cash_snapshot_changed'})
+ await q('update upt_private.own_register_receipts set scheduled_shift_id=null where id=$1',[soldReceipt.receiptId])
+ await verify(confirmShiftCash(),{code:'40001',message:'own_register_cash_snapshot_changed'})
+ await q('update upt_private.own_register_receipts set scheduled_shift_id=$2 where id=$1',[soldReceipt.receiptId,merchShift])
+ if(typeof db.connect==='function'){
+  const confirmer=await db.connect(),delayedReceipt=uuid(977)
+  const pid=(await confirmer.query('select pg_backend_pid() value')).rows[0].value
+  await confirmer.query("select set_config('qa.uid',$1,false)",[manager])
+  await db.exec('begin')
+  let pending
+  try{
+   await q('select 1 from upt_private.paper_register_events where event_id=$1 for update',[event])
+   // Stand-in for a booking already being committed under the existing event lock.
+   await q(`insert into upt_private.own_register_receipts
+    (id,event_id,workplace_id,work_session_id,operator_id,station,request_id,original_cents,cash_cents,
+    issued_vouchers,redeemed_half_units,operation_lines,scheduled_shift_id)
+    select $1,event_id,workplace_id,work_session_id,operator_id,station,gen_random_uuid(),original_cents,cash_cents,
+     issued_vouchers,redeemed_half_units,operation_lines,scheduled_shift_id
+    from upt_private.own_register_receipts where id=$2`,[delayedReceipt,soldReceipt.receiptId])
+   pending=assert.rejects(confirmer.query(
+    'select upt_private.own_register_confirm_cash_shift_closeout($1,$2,$3,$4,$5,$6,$7,$8,$9)',
+    [event,ownMerch,'merch',merchShift,uuid(974),firstCloseout.fingerprint,500,2730,true]),
+    {code:'40001',message:'own_register_cash_snapshot_changed'})
+   pending.catch(()=>{})
+   let waiting=false
+   for(let i=0;i<60&&!waiting;i++){
+    await q('select pg_stat_clear_snapshot()')
+    waiting=await single("select wait_event_type='Lock' value from pg_stat_activity where pid=$1",[pid])
+    if(!waiting)await new Promise(r=>setTimeout(r,20))
+   }
+   assert.equal(waiting,true,'cash count must wait for the booking lock')
+   await db.exec('commit')
+   await pending
+   assert.equal(await single('select count(*)::int value from upt_private.own_register_cash_shift_closeouts'),0)
+   await q('delete from upt_private.own_register_receipts where id=$1',[delayedReceipt])
+   console.log('Own register physical closeout concurrency: an in-flight booking commits first; stale snapshot was rejected.')
+  }finally{await db.exec('rollback');await pending?.catch(()=>{});await confirmer.end()}
+ }
+ const finalCount=await confirmShiftCash()
+ assert.deepEqual(finalCount,{status:'confirmed',eventId:event,workplaceId:ownMerch,station:'merch',
+  scheduledShiftId:merchShift,requestId:uuid(974),confirmedAt:finalCount.confirmedAt,receiptCount:1,
+  bookedCashCents:2235,openingCents:500,countedCents:2730,differenceCents:-5})
+ assert.ok(Number.isFinite(Date.parse(finalCount.confirmedAt)))
+ assert.deepEqual(await confirmShiftCash(),finalCount,'retry returns the original closeout')
+ const readSaved=(target=merchShift,desk=ownMerch)=>single(
+   "select upt_private.own_register_read_cash_shift_closeout($1,$2,'merch',$3) value",[event,desk,target])
+ assert.deepEqual(await readSaved(),finalCount,'read path independently confirms the persisted record')
+ assert.equal(await readSaved(nextMerchShift),null)
+ assert.equal(await readSaved(merchShift,ownTokens),null)
+ if(process.env.UPT_DISPOSABLE_CASH_CLOSEOUT_BROWSER==='1'){
+  const {proveOwnShiftCloseoutInBrowser}=await import('../tests/qa-own-shift-closeout-sql-browser.mjs')
+  const browserScope={eventId:event,workplaceId:ownMerch,station:'merch',scheduledShiftId:nextMerchShift}
+  const candidateSignature='public.upt_own_register_admin_closeout_candidate(text,uuid,uuid,text,uuid,uuid,text,integer,integer,boolean)'
+  const candidate=async (actor,name,args={})=>{
+   await localActor(actor)
+   await db.exec('set role authenticated')
+   try{return await single('select '+candidateSignature.split('(')[0]+'($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) value',
+    [name,event,ownMerch,name==='scope'?null:'merch',name==='scope'?null:nextMerchShift,
+     args.requestId??null,args.fingerprint??null,args.openingCents??null,args.countedCents??null,args.confirmed??null])}
+   finally{await db.exec('reset role')}
+  }
+  await verify(candidate(manager,'scope'),{code:'42501'})
+  const savedEvent=(await q('select status,end_at from public.events where id=$1',[event])).rows[0]
+  await q(`insert into public.shifts values
+    ($1,$2,$3,$4,'confirmed','accepted','event',now()-interval '10 minutes',now()-interval '1 second')`,
+    [nextMerchShift,staff,event,ownMerch])
+  try{
+   await db.exec('grant execute on function '+candidateSignature+' to authenticated')
+   await verify(candidate(manager,'scope'),{code:'42501'},'grant alone cannot enable the pilot')
+   await q("update public.events set status='closed',end_at=now()-interval '1 second' where id=$1",[event])
+   await q(`insert into upt_private.own_register_cash_closeout_candidate_scopes(event_id,workplace_id,station,scheduled_shift_id,expires_at)
+    values ($1,$2,'merch',$3,now()+interval '10 minutes')`,[event,ownMerch,nextMerchShift])
+   assert.deepEqual(await candidate(manager,'scope'),browserScope)
+   await verify(candidate(staff,'scope'),{code:'42501'})
+   await q('insert into upt_private.app_owners(user_id) values ($1)',[manager])
+   await verify(candidate(manager,'scope'),{code:'42501'})
+   await q('delete from upt_private.app_owners where user_id=$1',[manager])
+   await proveOwnShiftCloseoutInBrowser({scope:browserScope,manager,staff,
+    inspect:()=>single('select count(*)::int value from upt_private.own_register_cash_shift_closeouts where event_id=$1 and workplace_id=$2 and scheduled_shift_id=$3',
+      [event,ownMerch,nextMerchShift]),
+    runSql:candidate,
+   })
+   await q("update upt_private.own_register_cash_closeout_candidate_scopes set enabled_at=now()-interval '2 hours',expires_at=now()-interval '1 hour' where event_id=$1 and workplace_id=$2",[event,ownMerch])
+   await verify(candidate(manager,'scope'),{code:'42501'})
+   await verify(candidate(manager,'read'),{code:'42501'})
+   console.log('SIGNED_CASH_CLOSEOUT_CANDIDATE '+JSON.stringify({defaultDenied:true,unarmedDenied:true,expiredDenied:true,makerDenied:true,hosted:false}))
+  }finally{
+   await localActor(manager)
+   await db.exec('revoke execute on function '+candidateSignature+' from authenticated')
+   await q('delete from upt_private.own_register_cash_closeout_candidate_scopes where event_id=$1 and workplace_id=$2',[event,ownMerch])
+   await q('update public.events set status=$2,end_at=$3 where id=$1',[event,savedEvent.status,savedEvent.end_at])
+   await q("delete from upt_private.own_register_cash_shift_closeouts where event_id=$1 and workplace_id=$2 and station='merch' and scheduled_shift_id=$3",
+    [event,ownMerch,nextMerchShift])
+   await q('delete from public.shifts where id=$1',[nextMerchShift])
+  }
+ }
+ await localActor(assignedAdmin)
+ await verify(readSaved(),{code:'42501'})
+ await localActor(manager)
+ await verify(confirmShiftCash(uuid(975)),{message:'own_register_cash_shift_closed'})
+ await verify(confirmShiftCash(uuid(974),firstCloseout.fingerprint,500,2731),{message:'own_register_cash_shift_closed'})
+ assert.equal(await single('select count(*)::int value from upt_private.own_register_cash_shift_closeouts'),1)
+ assert.equal(await single('select confirmed_by value from upt_private.own_register_cash_shift_closeouts'),manager)
+ // A later timetable edit cannot reopen a closed drawer shift.
+ await q('update public.shifts set scheduled_end=$2 where id=$1',[merchShift,oldEnd])
+ await localActor(staff)
+ assert.deepEqual(await book('merch',ownMerch,refId,2235,sold),soldReceipt,'existing receipt recovery remains available')
+ await verify(book('merch',ownMerch,uuid(976),2235,sold),{message:'own_register_cash_shift_closed'})
+ assert.equal(await single('select count(*)::int value from upt_private.own_register_receipts where event_id=$1',[event]),4)
+ assert.equal(await single('select count(*)::int value from public.inventory_movements'),4)
+ console.log('Own register exact cash closeout preview: read-only scope, immutable history, no fingerprint for unknown receipts, changed identity invalidates same-amount preview.')
+ console.log('Own register physical closeout: authorized and explicitly confirmed; exact snapshot and one outcome, no replay, late booking, sales or inventory change.')
+
+ console.log('Own register shift evidence: consecutive shifts in one work session, replay and roster edits preserve original receipt ownership.')
  assert.equal(rounded.originalCents,1238);assert.equal(rounded.cashCents,1240)
  assert.deepEqual(await single('select operation_lines value from upt_private.own_register_receipts where id=$1',[rounded.receiptId]),
   [{tileId:shirtTile,label:'Shirt',quantity:1,unitCents:1238}])
@@ -938,6 +1143,11 @@ try{
  const report=await single(`select jsonb_build_object('orders',count(*),'cash',sum(cash_cents),'whole',sum(issued_vouchers),
   'halfSpent',sum(redeemed_half_units)) value from upt_private.own_register_receipts where event_id=$1`,[event])
  assert.deepEqual(report,{orders:4,cash:4475,whole:5,halfSpent:8})
+ assert.deepEqual((await q(`select station,scheduled_shift_id from upt_private.own_register_receipts
+   where event_id=$1 and station in ('bar','tokens') order by station`,[event])).rows,[
+  {station:'bar',scheduled_shift_id:barShift},{station:'tokens',scheduled_shift_id:origShift},
+ ])
+
  const rollup=(scope,target=event,desk=null,sid=null)=>single(
   'select upt_private.own_register_report($1,$2,$3,$4) value',[scope,target,desk,sid])
  const reportMeasure=()=>measurePreflight('own_register_report_remains_private')
