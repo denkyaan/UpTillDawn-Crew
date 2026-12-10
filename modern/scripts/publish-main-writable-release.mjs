@@ -42,6 +42,12 @@ async function publish(){
  }
  verifyUploadArtifact({candidate:{assetManifest:receipt.assetManifest,assetsSha256:receipt.assetsSha256,bundleSha256:receipt.workerSha256}},
   new Map(walk(dist)),workerBytes)
+ // Never change cloud traffic until the exact Main database can serve the
+ // ordinary cashier contract. This anon boolean does not touch app records.
+ const schemaResponse=await fetch(config.vars.SUPABASE_URL+'/rest/v1/rpc/upt_ordinary_staff_cashier_ready',{
+  method:'GET',redirect:'error',signal:AbortSignal.timeout(8000),headers:{apikey:config.vars.SUPABASE_ANON_KEY,Accept:'application/json'},
+ })
+ requireMatch(schemaResponse.ok&&await schemaResponse.json()===true,'CASHIER_SCHEMA')
  const endpoint='https://api.cloudflare.com/client/v4/accounts/'+account+'/workers/scripts/uptilldawn-main'
  async function control(path,body){
   const res=await fetch(endpoint+path,{method:body?'POST':'GET',redirect:'error',signal:AbortSignal.timeout(10000),

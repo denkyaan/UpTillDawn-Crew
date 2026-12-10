@@ -131,6 +131,7 @@
     "upt_notification_badge_count",
     "upt_operational_alerts",
     "upt_own_profile_details",
+    "upt_own_register_staff_operational",
     "upt_own_register_admin_report",
     "upt_own_register_admin_review_page",
     "upt_own_workplace_preference",

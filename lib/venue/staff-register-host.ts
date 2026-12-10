@@ -12,6 +12,7 @@ type RegisterWorker={
  blocked:unknown
  rpc:StaffRegisterRpc
 }
+type OperationalScope=Pick<RegisterScope,'supabaseUrl'|'publishableKey'|'writesAllowed'>
 type RegisterScope={
  enableFor:unknown
  supabaseUrl:unknown
@@ -67,5 +68,22 @@ export function signedStaffRegisterHost(
     return {data:null,error:null}
    return result
   })
+ }})(request)
+}
+
+/** Operational Main route. No test accounts or experimental bindings participate.
+ * The signed, server-derived role and the configured event/workplace/shift are
+ * checked again in the separate operational database RPC. */
+export function signedOperationalStaffRegisterHost(
+ request:Request,scope:OperationalScope,verify:()=>Promise<RegisterWorker|null>,
+):Promise<Response>{
+ const runtime=GOD_ENVIRONMENTS.main
+ if(!scope.writesAllowed||scope.supabaseUrl!==runtime.supabaseUrl||new URL(request.url).origin!==runtime.origin||
+    typeof scope.publishableKey!=='string'||!scope.publishableKey.startsWith('sb_publishable_'))return Promise.resolve(staffRegisterNotFound())
+ return staffRegisterRequest({origin:runtime.origin,prefix:STAFF_REGISTER_PREFIX,async authorize(){
+  const worker=await verify()
+  if(!worker||!uuid(worker.id)||worker.role!=='staff'||worker.effectiveRole!=='staff'||worker.owner!==false||
+     worker.approved!==true||worker.blocked!==false)return null
+  return signedStaffRegisterTransport(worker.rpc)
  }})(request)
 }

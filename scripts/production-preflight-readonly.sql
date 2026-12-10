@@ -47,7 +47,8 @@ WITH release_migrations(version,name) AS (
     ('20261208012200','admin_register_review_disposition'),
     ('20261208175001','administration_event_draft_location'),
     ('20261208191937','maker_error_closure_requires_current_occurrence'),
-    ('20261210125000','private_register_receipt_shift_evidence')
+    ('20261210125000','private_register_receipt_shift_evidence'),
+    ('20261210164858','ordinary_staff_cashier')
 ), installed_release_migrations(version) AS (
   SELECT required.version
   FROM release_migrations required
@@ -916,7 +917,7 @@ WITH release_migrations(version,name) AS (
   UNION ALL
   SELECT 'main_tip_migration_in_history', false,
     EXISTS(SELECT 1 FROM installed_release_migrations
-      WHERE version='20261208191937')
+      WHERE version='20261210164858')
 )
 SELECT name,required,passed,
   CASE WHEN passed THEN 'PASS'

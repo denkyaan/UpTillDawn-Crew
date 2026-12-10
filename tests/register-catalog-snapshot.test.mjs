@@ -27,3 +27,12 @@ test('incomplete data, wrong workplace and repeated identities never enable the 
  assert.equal(read(base,'another-desk'),null)
  assert.equal(read(base,''),null)
 })
+
+test('ordinary Tokens setup has a status but no inventory editor; old snapshots remain readable',()=>{
+ const token={...base,station:'tokens',canEdit:false,tiles:[],checkoutEnabled:true,tariffReady:true}
+ assert.equal(read(base,'desk').checkoutEnabled,null)
+ assert.equal(read(token,'desk').checkoutEnabled,true)
+ assert.equal(read({...token,tiles:[bar]},'desk'),null)
+ assert.equal(read({...token,canEdit:true},'desk'),null)
+ assert.equal(read({...token,checkoutEnabled:'true'},'desk'),null)
+})

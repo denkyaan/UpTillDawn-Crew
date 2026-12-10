@@ -18,8 +18,11 @@ export const staffCookie=actor=>{
   access_token:token,token_type:'bearer',refresh_token:'fixture-refresh',expires_at,expires_in:3600,user,
  })}
 }
-export async function withSignedStaffWorker({actor,testEvent,lookupIdentity,replayRpc,packed=false,disposable=false},exercise){
- const configured={...testEnvironment,UPT_STAFF_REGISTER_PILOT_EXPIRES_AT:fixturePilotExpiry(),UPT_STAFF_REGISTER_MAIN_TEST_EVENT:testEvent,UPT_STAFF_REGISTER_MAIN_TEST_OPERATOR:actor}
+export async function withSignedStaffWorker({actor,testEvent,lookupIdentity,replayRpc,packed=false,disposable=false,operational=false},exercise){
+ const configured=operational?{...testEnvironment,UPT_STAFF_REGISTER_RUNTIME:undefined,UPT_STAFF_REGISTER_HTTP_ENABLED:undefined,
+  UPT_MAIN_OWN_REGISTER_ENABLED:'true'}:{...testEnvironment,UPT_STAFF_REGISTER_PILOT_EXPIRES_AT:fixturePilotExpiry(),
+  UPT_STAFF_REGISTER_MAIN_TEST_EVENT:testEvent,UPT_STAFF_REGISTER_MAIN_TEST_OPERATOR:actor}
+ const rpcName=operational?'upt_own_register_staff_operational':'upt_own_register_staff_transport'
  const {token,cookie}=staffCookie(actor)
  const original=globalThis.fetch
  const calls=[],violations=[]
@@ -27,7 +30,7 @@ export async function withSignedStaffWorker({actor,testEvent,lookupIdentity,repl
   const u=new URL(req.url)
   if(u.origin!==MAIN_QA_DATABASE||req.method!=='POST'||req.headers.get('authorization')!=='Bearer '+token||
      req.headers.get('apikey')!==testEnvironment.SUPABASE_ANON_KEY||
-     !['/rest/v1/rpc/upt_current_session_context','/rest/v1/rpc/upt_own_register_staff_transport'].includes(u.pathname)){
+     !['/rest/v1/rpc/upt_current_session_context','/rest/v1/rpc/'+rpcName].includes(u.pathname)){
    violations.push('non-fixture backend request')
    return Response.json({message:'Not an approved fixture request'},{status:503})
   }

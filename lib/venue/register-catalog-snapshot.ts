@@ -1,7 +1,8 @@
 import {normalizeCatalogDraft,type CatalogStock,type CatalogTile} from './register-catalog.ts'
 
-type Station='bar'|'merch'
+type Station='bar'|'merch'|'tokens'
 type Snapshot={mode:'own'|'eventpay'|null;station:Station|null;canConfigure:boolean;canArchive:boolean;canEdit:boolean;
+ checkoutEnabled:boolean|null;tariffReady:boolean|null;
  workplaces:{id:string;name:string}[];stock:CatalogStock[];tiles:CatalogTile[];photoIds:string[]}
 const record=(v:unknown):v is Record<string,unknown>=>v!==null&&typeof v==='object'&&!Array.isArray(v)
 const id=(v:unknown):v is string=>typeof v==='string'&&v.length>0&&v.length<=100&&v.trim()===v
@@ -25,16 +26,20 @@ function namedRows(v:unknown,stock:boolean):CatalogStock[]|null{
 export function readRegisterCatalogSnapshot(input:unknown,workplace:string):Snapshot|null{
  if(!record(input))return null
  const {mode,station,canConfigure,canArchive,canEdit}=input
- if((mode!==null&&mode!=='own'&&mode!=='eventpay')||(station!==null&&station!=='bar'&&station!=='merch')||
+ if((mode!==null&&mode!=='own'&&mode!=='eventpay')||(station!==null&&station!=='bar'&&station!=='merch'&&station!=='tokens')||
   typeof canConfigure!=='boolean'||typeof canArchive!=='boolean'||typeof canEdit!=='boolean'||
-  (station!==null&&(!workplace||mode!=='own'))||(station===null&&canEdit)||(mode==='eventpay'&&canConfigure))return null
+  (station!==null&&(!workplace||mode!=='own'))||((station===null||station==='tokens')&&canEdit)||(mode==='eventpay'&&canConfigure))return null
+ const checkoutEnabled=input.checkoutEnabled===undefined?null:input.checkoutEnabled
+ const tariffReady=input.tariffReady===undefined?null:input.tariffReady
+ if((checkoutEnabled!==null&&typeof checkoutEnabled!=='boolean')||(tariffReady!==null&&typeof tariffReady!=='boolean')||
+  (station===null&&checkoutEnabled!==null))return null
  const workplaces=namedRows(input.workplaces,false),stock=namedRows(input.stock,true)
  if(!workplaces||!stock||(workplace&&!workplaces.some(row=>row.id===workplace))||!Array.isArray(input.tiles)||
-  (station===null&&(stock.length||input.tiles.length)))return null
+  ((station===null||station==='tokens')&&(stock.length||input.tiles.length)))return null
  const tiles:CatalogTile[]=[],photoIds:string[]=[]
  const tileIds=new Set<string>(),inventoryIds=new Set<string>()
  for(const tile of input.tiles){
-  if(!station||!record(tile)||!id(tile.id)||!id(tile.inventoryItemId)||typeof tile.name!=='string'||typeof tile.description!=='string'||
+  if(!station||station==='tokens'||!record(tile)||!id(tile.id)||!id(tile.inventoryItemId)||typeof tile.name!=='string'||typeof tile.description!=='string'||
    typeof tile.menu!=='string'||(tile.color!==null&&typeof tile.color!=='string')||
    typeof tile.price!=='number'||!Number.isSafeInteger(tile.price)||tile.price<1||tile.price>(station==='bar'?9999:9999999)||
    typeof tile.hasPhoto!=='boolean'||tileIds.has(tile.id)||inventoryIds.has(tile.inventoryItemId))return null
@@ -46,5 +51,5 @@ export function readRegisterCatalogSnapshot(input:unknown,workplace:string):Snap
   tiles.push({...parsed,id:tile.id})
   if(tile.hasPhoto)photoIds.push(tile.id)
  }
- return {mode,station,canConfigure,canArchive,canEdit,workplaces,stock,tiles,photoIds}
+ return {mode,station,canConfigure,canArchive,canEdit,checkoutEnabled,tariffReady,workplaces,stock,tiles,photoIds}
 }

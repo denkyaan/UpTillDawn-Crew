@@ -34,6 +34,12 @@ const discoveryCopy={
  fr:['La caisse de test n’a pas pu être vérifiée. Votre commande reste inchangée.','Revérifier la caisse de test'],
  de:['Die Testkasse konnte nicht geprüft werden. Deine Bestellung bleibt unverändert.','Testkasse erneut prüfen'],
 } as const
+const ordinaryDiscoveryCopy={
+ nl:['De kassa kon niet worden gecontroleerd. Je bestelling blijft ongewijzigd.','Kassa opnieuw controleren'],
+ en:['The register could not be verified. Your order has not changed.','Check register again'],
+ fr:['La caisse n’a pas pu être vérifiée. Votre commande reste inchangée.','Revérifier la caisse'],
+ de:['Die Kasse konnte nicht geprüft werden. Deine Bestellung bleibt unverändert.','Kasse erneut prüfen'],
+} as const
 const priorTenderUnavailable={
  nl:'De vorige ontvangststap kon niet worden gecontroleerd. Neem nog niets aan.',
  en:'The previous tender step could not be checked. Do not accept payment yet.',
@@ -66,7 +72,7 @@ const transport:RegisterCheckoutTransport={
  closeUnbooked:(ref,tenderClear,signal)=>request('close-unbooked',signal,{ref,tenderClear}),
 }
 type Card=Pick<CheckoutScope,'eventId'|'workplaceId'>
-type Props={actorId:string;cards:Card[];locale:VoucherLocale}
+type Props={actorId:string;cards:Card[];locale:VoucherLocale;ordinary?:boolean}
 
 function matchCard(cards:Card[],data:unknown){
  for(const card of cards){
@@ -84,7 +90,7 @@ export default function StaffRegisterLive(props:Props){
  const key=props.cards.map(card=>card.eventId+':'+card.workplaceId).sort().join(',')
  return <Entry key={props.actorId+':'+key} {...props}/>
 }
-function Entry({actorId,cards,locale}:Props){
+function Entry({actorId,cards,locale,ordinary=false}:Props){
  const host=useRef<HTMLDivElement>(null)
  const [scope,setScope]=useState<CheckoutScope|null>(null)
  const [endedReceipts,setEndedReceipts]=useState(false)
@@ -142,7 +148,7 @@ function Entry({actorId,cards,locale}:Props){
  const setOpened=(next:boolean)=>{openedRef.current=next;updateOpened(next)}
  const [discoveryUnavailable,setDiscoveryUnavailable]=useState(false)
  const retryDiscovery=useRef<(()=>void)|null>(null)
- const [unavailable,retryLabel]=discoveryCopy[locale]
+ const [unavailable,retryLabel]=(ordinary?ordinaryDiscoveryCopy:discoveryCopy)[locale]
  useEffect(()=>{
   if(!supportsRegister())return
   const marker=host.current
@@ -245,7 +251,7 @@ function Entry({actorId,cards,locale}:Props){
   {(scope||endedReceipts)&&<StaffEarlierRegisterReceipts key={scope?scopeKey(scope):'ended'} {...{actorId,locale}} scope={receiptScope} receipt={transport.receipt} names={names[locale]}/>}
   {scope&&<section aria-label={names[locale][scope.station]} data-staff-app-register={scope.station}
   className="space-y-3 rounded-xl border p-4">
-  <p data-staff-rehearsal-notice className="text-sm font-semibold">{rehearsalNotice[locale]}</p>
+  {!ordinary&&<p data-staff-rehearsal-notice className="text-sm font-semibold">{rehearsalNotice[locale]}</p>}
   <button type="button" aria-expanded={opened} aria-disabled={tenderGuard||!opened&&blockNewTender||undefined}
    aria-describedby={tenderGuard?tenderHelp:!opened&&blockNewTender?priorTenderHelp:undefined} onClick={()=>{if(!tenderGuard&&(openedRef.current||refreshPrior()))setOpened(!openedRef.current)}}
    className="rounded-md border px-3 py-2 font-semibold aria-disabled:cursor-not-allowed">{names[locale][scope.station]}</button>

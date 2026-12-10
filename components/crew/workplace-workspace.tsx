@@ -22,7 +22,9 @@ const StaffRegisterRehearsal=process.env.NEXT_PUBLIC_STAFF_REGISTER_REHEARSAL===
  process.env.NEXT_PUBLIC_SUPABASE_URL==='http://127.0.0.1:54321'
  ?lazy(()=>import('./staff-register-rehearsal')):null
 
-const StaffRegisterLive=process.env.NEXT_PUBLIC_STAFF_REGISTER_UI==='1'
+const ordinaryRegister=process.env.NEXT_PUBLIC_ORDINARY_STAFF_REGISTER_UI==='1'
+const fixtureRegister=process.env.NEXT_PUBLIC_STAFF_REGISTER_UI==='1'
+const StaffRegisterLive=ordinaryRegister||fixtureRegister
  ?lazy(()=>import('./staff-register-live')):null
 
 type Person={id:string;full_name:string|null;role?:string|null}
@@ -385,10 +387,12 @@ export async function WorkplaceWorkspace({searchParams,workspace="crew"}:{search
   const rehearsal=StaffRegisterRehearsal&&workspace==='crew'&&params.register==='rehearsal'&&isStaff&&!current.realIsAdmin&&!current.isOwner&&
     displayWorkplaces.find(post=>post.is_active&&post.id===params.workplace&&post.event_id===params.event)
 
-  // A normal event must not mount the trial register or poll its signed API.
+  // The disabled test route stays separate from ordinary configured events.
   const registerCards=StaffRegisterLive&&workspace==='crew'&&params.register!=='rehearsal'&&
     current.realRole==='staff'&&current.role==='staff'&&current.approved===true&&current.account_blocked===false&&current.isOwner===false
-    ?displayWorkplaces.filter(post=>post.is_active&&post.events?.name==='UPT-QA-REGISTER-'+post.event_id&&
+    ?displayWorkplaces.filter(post=>post.is_active&&post.events&&(ordinaryRegister
+      ?!post.events.name.startsWith('UPT-QA-REGISTER-')&&Date.parse(post.events.start_at)<=Date.parse(requestNow)
+      :post.events.name==='UPT-QA-REGISTER-'+post.event_id)&&
       (params.event===undefined||params.event===post.event_id)&&(params.workplace===undefined||params.workplace===post.id))
       .map(post=>({eventId:post.event_id,workplaceId:post.id})):[]
   return <main id="werkplaatsbeheer" className="scroll-mt-24 space-y-5 p-4 md:p-8">
@@ -402,7 +406,7 @@ export async function WorkplaceWorkspace({searchParams,workspace="crew"}:{search
     </div>
 
     {StaffRegisterLive&&registerCards.length>0&&<Suspense fallback={null}><StaffRegisterLive
-      actorId={user.id} cards={registerCards} locale={locale}/></Suspense>}
+      actorId={user.id} cards={registerCards} locale={locale} ordinary={ordinaryRegister}/></Suspense>}
     {StaffRegisterRehearsal&&rehearsal&&<Suspense fallback={null}><StaffRegisterRehearsal
       key={[user.id,rehearsal.event_id,rehearsal.id].join(':')} actorId={user.id} eventId={rehearsal.event_id}
       workplaceId={rehearsal.id} locale={locale}/></Suspense>}
