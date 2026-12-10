@@ -20,3 +20,11 @@ The CI main isolated acceptance, not the deploy, retains the browser/locale,
 signed-action/persistence, QR, offline, rollback and concurrency suites. The
 older dual-Worker deploy and temporary QA jobs are retired. Existing workflow
 runs show the job graph they originally ran and are not rewritten.
+
+## Geïsoleerde kassaproef
+Een PR op een branch met voorvoegsel `qa/main-register-` in dezelfde
+repository start naast de gewone snelle CI de verpakte kassaproef. De job
+test Tokens, Drank en Merch in Chromium en Workerd met wegwerpgegevens.
+Hij gebruikt uitsluitend een lokale databasefixture, publiceert geen Worker
+en activeert op Main geen kassa. Gewone pushes naar Main voeren deze proef
+niet uit.
