@@ -26,7 +26,7 @@ type AiResult=z.infer<typeof aiResultSchema>
 function parseJsonLike(value:string){
   const trimmed=value.trim()
   try{return JSON.parse(trimmed)}catch{}
-  const fenced=trimmed.match(/\`\`\`(?:json)?\\s*([\\s\\S]*?)\`\`\`/i)?.[1]
+  const fenced=trimmed.match(/```(?:json)?\s*([\s\S]*?)```/i)?.[1]
   if(fenced){
     try{return JSON.parse(fenced.trim())}catch{}
   }
@@ -156,20 +156,27 @@ async function analyzeWithRetry(ai:ErrorAiBinding,report:ErrorAiReport):Promise<
   const context=JSON.stringify(errorAiDiagnosticContext(report))
 
   for(let attempt=0;attempt<2;attempt++){
-    const raw=await boundedErrorAiCall(()=>ai.run('@cf/meta/llama-3.3-70b-instruct-fp8-fast',{
+    let raw:unknown
+    try{
+      raw=await boundedErrorAiCall(()=>ai.run('@cf/meta/llama-3.3-70b-instruct-fp8-fast',{
       messages:[
         {
           role:'system',
           content:attempt===0
             ? baseSystem
-            : baseSystem+'\nJe vorige antwoord voldeed niet aan het schema. Geef nu ALLEEN één geldig JSON-object zonder markdown of extra tekst.',
+            : baseSystem+'\nGeef ALLEEN één geldig JSON-object zonder markdown of extra tekst.',
         },
         {role:'user',content:context},
       ],
       response_format:{type:'json_object'},
       max_tokens:1400,
       temperature:attempt===0?0.1:0,
-    }))
+      }))
+    }catch(error){
+      // The timer does not cancel Workers AI. Never overlap it with a retry.
+      if(attempt!==0||(error&&typeof error==='object'&&'message' in error&&error.message==='ERROR_AI_TIMEOUT'))throw error
+      continue
+    }
     const parsed=parseAiResult(raw)
     if(parsed)return parsed
   }
