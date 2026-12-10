@@ -2,6 +2,7 @@ import {execFileSync} from 'node:child_process'
 import {lstatSync,mkdirSync,mkdtempSync,readdirSync,readFileSync,rmSync,writeFileSync} from 'node:fs'
 import {relative,resolve} from 'node:path'
 import {disposableMainRegisterProfile,staffOnlyMainTrialDryRunProfile,writableMainReleaseProfile} from './main-writable-release-profile.mjs'
+import {scopedMainStaffTrialProfile} from './main-staff-trial-stage.mjs'
 import {sha256Bytes,parseMainStandaloneAssetEvidence} from './main-standalone-asset-evidence.mjs'
 
 const modern=resolve(import.meta.dirname,'..')
@@ -9,16 +10,17 @@ const root=resolve(modern,'..')
 const args=process.argv.slice(2)
 const disposable=args.length===1&&args[0]==='--disposable-register'
 const staffPilot=args.length===1&&args[0]==='--staff-pilot-dry-run'
-const fixture=disposable||staffPilot
+const scoped=args.length===2&&args[0]==='--scoped-staff-pilot-prepare'
+const fixture=disposable||staffPilot||scoped
 if(args.length&&!fixture)throw Error('MAIN_WRITABLE_WRONG_ARGUMENTS')
-const output=resolve(root,staffPilot?'test-results/main-staff-trial-dry-run':
+const output=resolve(root,scoped?'test-results/main-scoped-staff-trial':staffPilot?'test-results/main-staff-trial-dry-run':
  disposable?'test-results/main-disposable-register':'test-results/main-writable-release')
 const sha=execFileSync('git',['rev-parse','HEAD'],{cwd:root,encoding:'utf8'}).trim()
 if(!/^[a-f0-9]{40}$/.test(sha)||process.env.QA_VALIDATED_SHA!==sha)throw Error('MAIN_WRITABLE_WRONG_SHA')
 if((fixture||process.env.GITHUB_ACTIONS==='true')&&
    execFileSync('git',['status','--porcelain','--untracked-files=no'],{cwd:root,encoding:'utf8'}).trim())
  throw Error('MAIN_WRITABLE_DIRTY_CHECKOUT')
-const {config,buildEnv}=staffPilot?staffOnlyMainTrialDryRunProfile():disposable?disposableMainRegisterProfile():writableMainReleaseProfile()
+const {config,buildEnv}=scoped?scopedMainStaffTrialProfile(JSON.parse(readFileSync(args[1],'utf8'))):staffPilot?staffOnlyMainTrialDryRunProfile():disposable?disposableMainRegisterProfile():writableMainReleaseProfile()
 const withoutCloudCredentials=Object.fromEntries(Object.entries(process.env)
  .filter(([name])=>!name.startsWith('VITE_')&&!name.startsWith('CLOUDFLARE_')&&name!=='CF_API_TOKEN'))
 const env={...withoutCloudCredentials,...buildEnv,WRANGLER_SEND_METRICS:'false'}
@@ -50,6 +52,7 @@ try{
  const receipt={validatedSha:sha,worker:config.name,standalone:true,writes:true,dryRunOnly:true,
   ...(disposable?{disposableRegister:true}:{}),
   ...(staffPilot?{staffPilotDryRun:true,deploymentAllowed:false}:{}),
+  ...(scoped?{staffTrialScoped:true,deploymentAllowed:false,buildEnvSha256:sha256Bytes(JSON.stringify(buildEnv)),tree:execFileSync('git',['rev-parse','HEAD^{tree}'],{cwd:root,encoding:'utf8'}).trim()}:{}),
   versionUploaded:false,trafficChanged:false,configSha256:sha256Bytes(JSON.stringify(config)),
   workerSha256:sha256Bytes(worker),assetsSha256,assetCount:manifest.length}
  writeFileSync(resolve(output,'worker.js'),worker,{mode:0o600})

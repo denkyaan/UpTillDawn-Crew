@@ -12,6 +12,15 @@ on:
         type: boolean
         required: true
         default: false
+      stage_scoped_staff_trial:
+        description: 'Owner only: stage a bounded Main staff trial version without traffic or database changes'
+        type: boolean
+        required: false
+        default: false
+      staff_trial_scope:
+        description: 'Run-bound synthetic event, actor, three desks, QA tag and exact UTC window (JSON; no credentials)'
+        type: string
+        required: false
 
 permissions:
   contents: read
@@ -23,7 +32,7 @@ concurrency:
 jobs:
   provision-qa-bots:
     name: Testaccounts op Main beheren
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.provision_qa_bots == true
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.provision_qa_bots == true && inputs.stage_scoped_staff_trial != true
     runs-on: ubuntu-latest
     timeout-minutes: 12
     env:
@@ -148,15 +157,20 @@ jobs:
 
   validate-trigger:
     name: Controleer of Main mag publiceren
-    if: github.event_name == 'workflow_run'
+    if: >-
+      ${{ github.event_name == 'workflow_run' ||
+          (github.event_name == 'workflow_dispatch' && github.repository == 'denkyaan/UpTillDawn-Crew' &&
+           github.ref == 'refs/heads/main' && github.actor == 'denkyaan' &&
+           inputs.stage_scoped_staff_trial == true && inputs.provision_qa_bots != true) }}
     runs-on: ubuntu-latest
-    timeout-minutes: 3
+    timeout-minutes: 9
     outputs:
       standalone_eligible: ${{ steps.check.outputs.standalone_eligible }}
       published_standalone_audit: ${{ steps.check.outputs.published_standalone_audit }}
       published_standalone_audit_only: ${{ steps.check.outputs.published_standalone_audit_only }}
     steps:
       - name: Explain deployment eligibility
+        if: github.event_name == 'workflow_run'
         id: check
         env:
           SOURCE_EVENT: ${{ github.event.workflow_run.event }}
@@ -230,3 +244,32 @@ jobs:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_MAIN_READ_TOKEN || secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
         run: node scripts/main-cashier-readonly-readiness.mjs
+      - name: Checkout the owner-approved Main trial source
+        if: github.event_name == 'workflow_dispatch'
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Set up Node for scoped staging
+        if: github.event_name == 'workflow_dispatch'
+        uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: modern/package-lock.json
+      - name: Prepare scoped staging dependencies without credentials
+        if: github.event_name == 'workflow_dispatch'
+        run: npm --prefix modern ci --prefer-offline --no-audit --no-fund
+      - name: Stage the verified bounded Main trial at zero traffic
+        if: github.event_name == 'workflow_dispatch'
+        timeout-minutes: 6
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MAIN_STAFF_TRIAL_SCOPE: ${{ inputs.staff_trial_scope }}
+          UPT_MAIN_STAFF_TRIAL_STAGE: '1'
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          MAIN_STAFF_TRIAL_DB_READER: upt_main_trial_readonly
+          MAIN_STAFF_TRIAL_DB_PASSWORD: ${{ secrets.MAIN_STAFF_TRIAL_DB_PASSWORD }}
+          MAIN_STAFF_TRIAL_DB_ROOT_PEM: ${{ secrets.MAIN_STAFF_TRIAL_DB_ROOT_PEM }}
+        run: node modern/scripts/run-main-staff-trial-stage.mjs

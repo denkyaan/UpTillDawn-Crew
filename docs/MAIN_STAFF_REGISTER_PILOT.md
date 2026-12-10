@@ -45,3 +45,26 @@ A protected hosted activation still needs verified Main credentials, a
 run-bound synthetic Staff/event, retained active version, approved short
 window, and a way to confirm closure. Do not copy fixture credentials into
 the hosted environment or change the normal publisher to accept this bundle.
+
+## Stage a bounded version at zero traffic
+
+The owner-only `stage_scoped_staff_trial` input in **Deploy main** uses one
+reviewed current Main SHA. It cannot run alongside account provisioning and
+never takes the production or normal Main publishing path. Supply just the
+synthetic event, Staff UUID, exact three desks, matching run-bound QA tag,
+and a UTC window no longer than 30 minutes. Build subprocesses receive no
+production, database or Cloudflare credentials. The separate upload step
+only calls version upload after confirming the prior active Worker, exact
+artifact bytes and the closed isolated fixture; it confirms the existing
+traffic state afterward and never assigns traffic or opens the database.
+Any unconfirmed upload is reported as unconfirmed, never retried automatically.
+
+The Main-only `upt_main_trial_readonly` login, trusted database root certificate,
+and private fixture boolean reader must be provisioned independently before
+the workflow can stage a hosted candidate. The reader migration is deliberately
+outside automatic migrations. It must not be copied to Production and should
+not get direct access to account, fixture or other private tables. All queries
+are in a read-only transaction and return only eight booleans. At this point
+there is no live test account/event, published pilot, grant or claimed
+checkout proof. A successful zero-traffic stage is not a live cashier;
+separately controlled opening, acceptance and closing are still required.
