@@ -8,7 +8,7 @@ import {ownRegisterExport,ownRegisterCorrectionsTitle,ownRegisterCorrectionsWidt
 
 import {ownWorkplaceExportRows,scopedOwnWorkplaceExportRows,ownWorkplaceExportTitle,ownWorkplaceExportWidths,ownWorkplaceHeaderRow,ownWorkplaceMoneyColumn} from '@/lib/sales/own-register-workplace-export'
 import {confirmedSalesExportDesk,salesExportFilename,salesExportScope} from '@/lib/sales/sales-export-scope'
-import {legacyCashExpectedUnknown,legacyCashOpeningUnknown,legacySalesCloseout} from '@/lib/sales/legacy-sales-closeout'
+import {legacyCashExpectedUnknown,legacyCashOpeningUnknown,legacyRefundSummary,legacySalesCloseout} from '@/lib/sales/legacy-sales-closeout'
 
 export const runtime='nodejs'
 export const dynamic='force-dynamic'
@@ -131,7 +131,7 @@ export async function GET(request:Request){
     ['Merch',money(net.merch)],
     ['Tokens',money(net.token)],
   ])
-  summary.getColumn(1).width=28
+  summary.getColumn(1).width=36
   summary.getColumn(2).width=28
   summary.getColumn(3).width=28
   summary.getCell('B2').numFmt=summary.getCell('B3').numFmt='yyyy-mm-dd hh:mm'
@@ -148,6 +148,11 @@ export async function GET(request:Request){
       till.expectedCents===null?legacyCashExpectedUnknown:money(till.expectedCents),
     ])
     for(let col=2;col<=4;col++)if(typeof row.getCell(col).value==='number')row.getCell(col).numFmt='€ #,##0.00'
+  }
+
+  summary.addRow([])
+  for(const [label,cents] of legacyRefundSummary(net)){
+    summary.addRow([label,money(cents)]).getCell(2).numFmt='€ #,##0.00'
   }
 
   if(desk)summary.addRow(['Bereik: alleen deze werkplek',safe(desk.name),desk.id])

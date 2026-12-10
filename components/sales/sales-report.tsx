@@ -322,6 +322,12 @@ export async function SalesReport({
     fr:{income:'Recettes',intro:'Consultez les ventes de produits dérivés et de bons par événement. Si vous ouvrez ce rapport depuis un poste, seul ce poste est affiché.',workplace:'Poste',merch:'Produits dérivés',merchHelp:'Recettes nettes des produits dérivés',tokens:'Caisse / Jetons',tokensHelp:'Recettes nettes des ventes de jetons et en caisse',cash:'Espèces',card:'Carte',category:'Catégorie',description:'Description',payment:'Paiement',amount:'Montant',one:'transaction',many:'transactions',recent:'%1 transactions sur %2 (les plus récentes)'},
     de:{income:'Einnahmen',intro:'Hier siehst du die Verkäufe von Merch und Bons pro Veranstaltung. Öffnest du diesen Bericht von einem Arbeitsplatz aus, wird nur dieser Arbeitsplatz angezeigt.',workplace:'Arbeitsplatz',merch:'Merch',merchHelp:'Nettoeinnahmen aus Merch-Verkäufen',tokens:'Kasse / Token',tokensHelp:'Nettoeinnahmen aus Token- und Kassenverkäufen',cash:'Bar',card:'Karte',category:'Kategorie',description:'Beschreibung',payment:'Zahlung',amount:'Betrag',one:'Transaktion',many:'Transaktionen',recent:'%1 von %2 Transaktionen (neueste)'},
   }[locale]
+  const refundCopy={
+    nl:['Bruto verkoop vóór terugbetalingen','Terugbetaald via cash','Terugbetaald via kaart','Deze bedragen horen bij de bestaande verkoopregistratie, niet bij de eigen kassa.'],
+    en:['Gross sales before refunds','Refunded in cash','Refunded by card','These amounts are from existing sales records, not the own register.'],
+    fr:['Ventes brutes avant remboursements','Remboursé en espèces','Remboursé par carte','Ces montants concernent le registre de ventes existant, pas la caisse interne.'],
+    de:['Bruttoumsatz vor Erstattungen','Bar erstattet','Per Karte erstattet','Diese Beträge stammen aus der bestehenden Verkaufserfassung, nicht aus der internen Kasse.'],
+  }[locale]
   const countLabel=transactionLoadError||transactionCount===null?null:transactionCount>transactions.length
     ?chrome.recent.replace('%1',number.format(transactions.length)).replace('%2',number.format(transactionCount))
     :number.format(transactionCount)+' '+(transactionCount===1?chrome.one:chrome.many)
@@ -467,6 +473,14 @@ export async function SalesReport({
             </div>
             {countLabel!==null&&<span data-sales-transaction-count className="rounded-full border px-3 py-2 text-sm font-bold">{countLabel}</span>}
           </div>
+
+          {revenueTotals&&<div data-legacy-refund-breakdown className="mt-3 space-y-1">
+            <dl className="grid gap-2 sm:grid-cols-3">
+              {([['gross',revenueTotals.gross],['cash',revenueTotals.refundedCash],['card',revenueTotals.refundedCard]] as const).map(([kind,cents],index)=>
+                <div key={kind}><dt className="text-sm text-muted-foreground">{refundCopy[index]}</dt><dd data-legacy-amount={kind} className="font-semibold">{money(cents)}</dd></div>)}
+            </dl>
+            <p className="text-sm text-muted-foreground">{refundCopy[3]}</p>
+          </div>}
 
           {transactionLoadError&&<p role="alert" className="mt-3 rounded-xl border border-amber-500/40 p-3 text-sm text-amber-600">{salesCopy.transactionsRetry} {salesReadRetry}</p>}
           {!transactionLoadError&&!revenueComplete&&<p role="status" className="mt-3 rounded-xl border border-amber-500/40 p-3 text-sm text-amber-600">{transactionCount!==null&&transactionCount>MAX_REVENUE_TRANSACTIONS?salesCopy.large:salesCopy.unknown}</p>}

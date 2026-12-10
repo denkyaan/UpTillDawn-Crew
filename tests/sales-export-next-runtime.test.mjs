@@ -103,6 +103,10 @@ test('Next XLSX includes same-time rows beyond the API cap, including a refund, 
   assert.equal(workbook.getWorksheet('Transacties').getCell('D1002').value,'Token 1000')
   assert.equal(workbook.getWorksheet('Samenvatting').getCell('B5').value,1998)
   assert.equal(workbook.getWorksheet('Samenvatting').getCell('D12').value,2003)
+  const refundSummary=workbook.getWorksheet('Samenvatting')
+  assert.deepEqual([14,15,16].map(row=>refundSummary.getRow(row).values.slice(1)),[
+   ['Bruto verkoop vóór terugbetalingen',2000],['Terugbetaald via cash',2],['Terugbetaald via kaart',0],
+  ])
   for(const [opening,expected] of [[null,'Niet bevestigd'],[0,1998]]){
    openingCash=opening
    const response=await GET(request)
