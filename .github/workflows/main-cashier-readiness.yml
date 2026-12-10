@@ -1,0 +1,58 @@
+name: Main kassavrijgave controleren
+
+on:
+  workflow_run:
+    workflows: ["CI main"]
+    types: [completed]
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  verify-live-main-rollback:
+    name: Controleer terugvalversie Main
+    if: >-
+      ${{ github.repository == 'denkyaan/UpTillDawn-Crew' &&
+          github.ref == 'refs/heads/main' &&
+          github.event.workflow_run.event == 'push' &&
+          github.event.workflow_run.head_repository.full_name == github.repository &&
+          github.event.workflow_run.head_branch == 'main' &&
+          github.event.workflow_run.conclusion == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Require the audited current Main and exact opt-in
+        id: eligible
+        env:
+          GH_TOKEN: ${{ github.token }}
+          QA_VALIDATED_SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          set -euo pipefail
+          [[ "$QA_VALIDATED_SHA" =~ ^[a-f0-9]{40}$ ]] || exit 1
+          current_sha="$(gh api /repos/denkyaan/UpTillDawn-Crew/git/ref/heads/main --jq .object.sha)"
+          [[ "$current_sha" == "$QA_VALIDATED_SHA" ]] || exit 0
+          message="$(gh api "/repos/denkyaan/UpTillDawn-Crew/commits/$QA_VALIDATED_SHA" --jq .commit.message)"
+          IFS= read -r subject <<< "$message"
+          case "$subject" in
+            '[main-audit-standalone-readonly] [main-cashier-readiness] '*) echo 'ready=true' >> "$GITHUB_OUTPUT" ;;
+          esac
+      - name: Checkout only the verified Main commit
+        if: steps.eligible.outputs.ready == 'true'
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }}
+          persist-credentials: false
+      - name: Set up Node
+        if: steps.eligible.outputs.ready == 'true'
+        uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
+        with:
+          node-version: 24
+      - name: Identify the existing rollback version without changing it
+        if: steps.eligible.outputs.ready == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          QA_VALIDATED_SHA: ${{ github.event.workflow_run.head_sha }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_MAIN_READ_TOKEN || secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: node scripts/main-cashier-readonly-readiness.mjs

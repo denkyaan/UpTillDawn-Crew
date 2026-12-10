@@ -1,5 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import {readFileSync} from 'node:fs'
 import {inspectCashierReadiness} from '../scripts/main-cashier-readonly-readiness.mjs'
 
 const sha='a'.repeat(40)
@@ -26,4 +27,18 @@ test('aborts on source drift and noncanonical cloud observations',async()=>{
  for(const change of [{worker:'uptilldawn-production'},{percentage:95},{readOnly:false},{versionMetadataVerified:false}]){
   await assert.rejects(inspectCashierReadiness({...options,readCloud:()=>({...options.readCloud(),...change})}),/VERSION/)
  }
+})
+
+test('the operational read-only verifier keeps its credential out of the browser and fast CI',()=>{
+ const workflow=readFileSync('.github/workflows/main-cashier-readiness.yml','utf8')
+ const deploy=readFileSync('.github/workflows/deploy-main.yml','utf8')
+ const audit=deploy.split('  qa-published-standalone-main:')[1].split('  validate-trigger:')[0]
+ assert.doesNotMatch(audit,/CLOUDFLARE_API_TOKEN|CLOUDFLARE_MAIN_READ_TOKEN|main-cashier-readonly-readiness/)
+ assert.match(workflow,/workflow_run\.event == 'push'/)
+ assert.match(workflow,/workflow_run\.head_repository\.full_name == github\.repository/)
+ assert.match(workflow,/workflow_run\.conclusion == 'success'/)
+ assert.match(workflow,/\[main-audit-standalone-readonly\] \[main-cashier-readiness\]/)
+ assert.match(workflow,/persist-credentials: false/)
+ assert.match(workflow,/run: node scripts\/main-cashier-readonly-readiness\.mjs/)
+ assert.doesNotMatch(workflow,/playwright|npm ci|wrangler|apply_migration|SUPABASE.*KEY/)
 })
