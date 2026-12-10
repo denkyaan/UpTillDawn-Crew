@@ -528,6 +528,14 @@ WITH release_migrations(version,name) AS (
         FROM pg_proc p WHERE p.oid=(SELECT object_oid FROM private_functions
          WHERE signature='own_register_confirm_cash_shift_closeout(uuid,uuid,text,uuid,uuid,text,integer,integer,boolean)')),false)
       AND coalesce((
+        SELECT p.prosecdef AND p.provolatile='s' AND p.proconfig @> ARRAY['search_path=pg_catalog']::text[]
+          AND position('upt_private.own_register_assert_admin_event(p_event)' in p.prosrc)>0
+          AND position('public.upt_is_admin() is not true' in p.prosrc)>0
+          AND position('k.scheduled_shift_id=p_shift' in p.prosrc)>0
+          AND NOT EXISTS (SELECT 1 FROM (VALUES ('anon'),('authenticated'),('service_role')) AS subject(role_name)
+            WHERE has_function_privilege(subject.role_name,p.oid,'EXECUTE'))
+        FROM pg_proc p WHERE p.oid=(SELECT object_oid FROM private_functions WHERE signature='own_register_read_cash_shift_closeout(uuid,uuid,text,uuid)')),false)
+      AND coalesce((
         SELECT rel.relrowsecurity AND NOT EXISTS(
           SELECT 1 FROM (VALUES ('anon'),('authenticated'),('service_role')) AS subject(role_name)
           CROSS JOIN LATERAL aclexplode(coalesce(rel.relacl,acldefault('r',rel.relowner))) privilege
@@ -541,7 +549,8 @@ WITH release_migrations(version,name) AS (
     ELSE NOT EXISTS (SELECT 1 FROM private_relations WHERE relation_name='own_register_cash_shift_closeouts')
       AND NOT EXISTS (SELECT 1 FROM private_functions WHERE signature IN (
         'own_register_lock_operator_evidence(text,uuid,uuid,uuid)','own_register_cash_shift_evidence(uuid,uuid,text,uuid)',
-        'own_register_confirm_cash_shift_closeout(uuid,uuid,text,uuid,uuid,text,integer,integer,boolean)'))
+        'own_register_confirm_cash_shift_closeout(uuid,uuid,text,uuid,uuid,text,integer,integer,boolean)',
+        'own_register_read_cash_shift_closeout(uuid,uuid,text,uuid)'))
       AND NOT EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid=(SELECT object_oid FROM private_relations WHERE relation_name='own_register_receipts')
         AND attname='scheduled_shift_id' AND NOT attisdropped)
     END)

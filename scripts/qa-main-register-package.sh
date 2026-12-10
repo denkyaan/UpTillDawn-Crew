@@ -24,6 +24,8 @@ QA_VALIDATED_SHA="$git_sha" node modern/scripts/build-main-writable-release.mjs
 # GitHub's default GITHUB_SHA is the PR merge ref. Bind the report to the
 # proposal commit actually checked out above, keeping run ID and attempt.
 UPT_DISPOSABLE_STAFF_SIGNED_HTTP=packed GITHUB_SHA="$git_sha" node scripts/qa-dormant-register-receipts.mjs "$fixture_db"
+# Exercise the candidate Admin count controls without introducing a live route.
+node tests/own-shift-closeout-browser.mjs
 QA_VALIDATED_SHA="$git_sha" node modern/scripts/build-main-writable-release.mjs --disposable-register
 export UPT_DISPOSABLE_STAFF_SIGNED_UI=1 UPT_DISPOSABLE_STAFF_PACKED_BROWSER=1 UPT_DISPOSABLE_STAFF_APP_SMOKE=1
 export UPT_DISPOSABLE_STAFF_TOKEN_BROWSER=1 UPT_DISPOSABLE_STAFF_BAR_BROWSER=1 UPT_DISPOSABLE_STAFF_MERCH_BROWSER=1

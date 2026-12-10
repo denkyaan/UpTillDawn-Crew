@@ -31,7 +31,11 @@ keeps one immutable opening/count/difference record per drawer and shift.
 The same event lock serializes it with a checkout. An identical retry recovers
 the recorded result; a late booking cannot change the confirmed receipt set.
 The stored count does not move cash or inventory, and is not a refund.
-No UI or hosted route is enabled by the candidate.
+The isolated Admin component handles decimal input, manual confirmation,
+a changed receipt set, a lost response and authoritative readback. Its
+eight local-browser combinations cover NL/EN/FR/DE and desktop/mobile
+using fixture endpoints. Readback from the private PostgreSQL ledger is
+tested separately. No hosted route is enabled by the candidate.
 
 ## Release status
 

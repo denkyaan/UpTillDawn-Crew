@@ -374,6 +374,42 @@ $cash_snapshot$;
 revoke all on function upt_private.own_register_cash_shift_evidence(uuid,uuid,text,uuid)
  from public,anon,authenticated,service_role;
 
+-- Both confirmation and recovery return amounts read from the same ledger row.
+create function upt_private.own_register_cash_closeout_payload(saved upt_private.own_register_cash_shift_closeouts)
+returns jsonb language sql stable strict set search_path=pg_catalog
+as $payload$
+ select jsonb_build_object('status','confirmed','eventId',saved.event_id,'workplaceId',saved.workplace_id,
+  'station',saved.station,'scheduledShiftId',saved.scheduled_shift_id,'requestId',saved.request_id,
+  'confirmedAt',saved.confirmed_at,'receiptCount',saved.receipt_count,'bookedCashCents',saved.booked_cash_cents,
+  'openingCents',saved.opening_cents,'countedCents',saved.counted_cents,
+  'differenceCents',saved.counted_cents-saved.opening_cents-saved.booked_cash_cents);
+$payload$;
+revoke all on function upt_private.own_register_cash_closeout_payload(upt_private.own_register_cash_shift_closeouts)
+ from public,anon,authenticated,service_role;
+
+create function upt_private.own_register_read_cash_shift_closeout(
+ p_event uuid,p_workplace uuid,p_station text,p_shift uuid)
+returns jsonb language plpgsql stable security definer set search_path=pg_catalog
+as $read_cash_closeout$
+declare saved upt_private.own_register_cash_shift_closeouts%rowtype;
+begin
+ if p_event is null or p_workplace is null or p_shift is null
+  or p_station is null or p_station not in ('tokens','merch') then
+  raise exception 'own_register_scope_unavailable' using errcode='42501';
+ end if;
+ perform upt_private.own_register_assert_admin_event(p_event);
+ if public.upt_is_admin() is not true then
+  raise exception 'own_register_not_authorized' using errcode='42501';
+ end if;
+ select * into saved from upt_private.own_register_cash_shift_closeouts k
+ where k.event_id=p_event and k.workplace_id=p_workplace and k.station=p_station and k.scheduled_shift_id=p_shift;
+ if not found then return null;end if;
+ return upt_private.own_register_cash_closeout_payload(saved);
+end
+$read_cash_closeout$;
+revoke all on function upt_private.own_register_read_cash_shift_closeout(uuid,uuid,text,uuid)
+ from public,anon,authenticated,service_role;
+
 -- The explicit confirmation means the drawer was separately and physically
 -- counted for this shift without any movement outside these recorded sales.
 create function upt_private.own_register_confirm_cash_shift_closeout(
@@ -434,11 +470,7 @@ begin
    (snapshot->>'attributedBookedCashCents')::bigint,p_opening,p_counted)
   returning * into saved;
  end if;
- return jsonb_build_object('status','confirmed','eventId',saved.event_id,'workplaceId',saved.workplace_id,
-  'station',saved.station,'scheduledShiftId',saved.scheduled_shift_id,'requestId',saved.request_id,
-  'confirmedAt',saved.confirmed_at,'receiptCount',saved.receipt_count,'bookedCashCents',saved.booked_cash_cents,
-  'openingCents',saved.opening_cents,'countedCents',saved.counted_cents,
-  'differenceCents',saved.counted_cents-saved.opening_cents-saved.booked_cash_cents);
+ return upt_private.own_register_cash_closeout_payload(saved);
 end
 $cash_closeout$;
 revoke all on function upt_private.own_register_confirm_cash_shift_closeout(uuid,uuid,text,uuid,uuid,text,integer,integer,boolean)
