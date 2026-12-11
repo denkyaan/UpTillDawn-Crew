@@ -15,6 +15,7 @@ const files=[
   'tests/address-lookup-browser.mjs',
   'modern/tests/qa-address-keyboard-submit-browser.mjs',
   'modern/tests/qa-staff-event-capacity-browser.mjs',
+  'modern/tests/qa-staff-document-retry-browser.mjs',
   'modern/tests/qa-backstage-independent-flags-browser.mjs',
   'modern/tests/qa-office-transient-access-browser.mjs',
   'modern/tests/qa-office-help-browser.mjs',

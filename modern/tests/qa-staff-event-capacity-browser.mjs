@@ -2,8 +2,10 @@ import assert from 'node:assert/strict'
 import {chromium} from 'playwright'
 import {build} from 'esbuild'
 import {resolve} from 'node:path'
+import {browserEvidencePlan} from '../tooling/chromium-source-evidence.mjs'
 
 const root=resolve(import.meta.dirname,'../..')
+const evidencePlan=browserEvidencePlan({root,fixture:'staff-event-capacity',tracked:['components/crew/staff-events-client.tsx'],bundleUrl:'http://127.0.0.1:39582/bundle.js'})
 const stubs={
  'next/link':'export default function Link(){return null}',
  'next/navigation':'export const useRouter=()=>({refresh(){}})',
@@ -29,11 +31,12 @@ const stubs={
    },rpc(name,args){
     window.fixture.calls.push({name,args})
     if(window.fixture.mode==="failure")return query(null,{message:"Fixture read failed"})
+    if(window.fixture.mode==="missing")return query([])
     return query([{event_id:"limited-event",confirmed:window.fixture.mode==="full"?2:0}])
    }}
   }`,
 }
-const {outputFiles:[bundle]}=await build({bundle:true,absWorkingDir:root,write:false,jsx:'automatic',
+const {outputFiles}=await build({...evidencePlan.buildOptions,bundle:true,absWorkingDir:root,write:false,jsx:'automatic',
  stdin:{resolveDir:root,loader:'tsx',contents:`
   import {createRoot} from 'react-dom/client'
   import {StaffEventsClient} from './components/crew/staff-events-client'
@@ -52,16 +55,19 @@ const locales={
  en:{limit:'Up to 2 confirmed participants',full:/The waitlist takes priority/},
  de:{limit:'Höchstens 2 bestätigte Teilnehmende',full:/Die Warteliste hat Vorrang/},
 }
+const bundle=outputFiles.find(file=>!file.path.endsWith('.map'))
+const evidence=evidencePlan.track(outputFiles)
 const browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||undefined,headless:true,args:['--no-sandbox']})
 try{
  for(const [lang,copy] of Object.entries(locales)){
   const page=await browser.newPage({viewport:lang==='nl'||lang==='de'?{width:390,height:844}:{width:1280,height:800}})
+  await evidence?.start(page)
   const errors=[]
   page.on('pageerror',e=>errors.push(e.message))
   await page.route('http://127.0.0.1:39582/**',route=>route.fulfill(route.request().url().endsWith('/bundle.js')
    ?{contentType:'text/javascript; charset=utf-8',body:Buffer.from(bundle.contents)}
    :{contentType:'text/html; charset=utf-8',body:'<!doctype html><html lang="'+lang+'"><main></main><script src="/bundle.js"></script></html>'}))
-  for(const mode of ['full','empty','failure']){
+  for(const mode of ['full','empty','failure','missing']){
    await page.goto('http://127.0.0.1:39582/events?mode='+mode)
    await page.getByText('Fixture event',{exact:true}).waitFor()
    await page.waitForFunction(()=>window.fixture.calls.length===1)
@@ -81,7 +87,9 @@ try{
    ])
   }
   assert.deepEqual(errors,[])
+  await evidence?.finish(page)
   await page.close()
  }
- console.log('PASS: 12 Staff Events browser cases (full, empty, unavailable in NL/FR/EN/DE)')
+ evidence?.write()
+ console.log('PASS: 16 Staff Events browser cases (full, empty, unavailable, missing in NL/FR/EN/DE)')
 }finally{await browser.close()}
