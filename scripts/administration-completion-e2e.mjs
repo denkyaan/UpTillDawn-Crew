@@ -4,7 +4,7 @@ import {readFile,mkdir,writeFile} from 'node:fs/promises'
 import {randomUUID} from 'node:crypto'
 import {createClient} from '@supabase/supabase-js'
 import {chromium} from 'playwright'
-import {gotoReady,browserTimeoutMs,openInventoryReceiptForm} from './browser-navigation.mjs'
+import {gotoInteractiveWorkspace as gotoReady,browserTimeoutMs,openInventoryReceiptForm} from './browser-navigation.mjs'
 import {promotionTaskWorkflow} from './promotion-task-workflow-e2e.mjs'
 
 const base=process.env.BOT_TEST_BASE_URL||'http://localhost:3000'
@@ -39,14 +39,21 @@ async function clickAndSettle(page,button){
  const path=new URL(page.url()).pathname
  const form=button.locator('xpath=ancestor::form[1]')
  const formHandle=await form.elementHandle()
- const fields=await form.evaluate(form=>Object.fromEntries([...new FormData(form)].filter(([name])=>!name.startsWith('$ACTION_'))))
+ const {fields,workspaceReady,invalidFields}=await form.evaluate(form=>({
+  fields:Object.fromEntries([...new FormData(form)].filter(([name])=>!name.startsWith('$ACTION_'))),
+  workspaceReady:Boolean(form.closest('[data-app-shell-ready="true"]'))&&!form.closest('[inert]'),
+  invalidFields:[...form.elements].filter(field=>field.willValidate&&!field.validity.valid).map(field=>field.name),
+ }))
+ lastAction={path,fields,workspaceReady,invalidFields}
+ assert.ok(workspaceReady,'submission targets a temporary or unavailable workspace')
+ assert.deepEqual(invalidFields,[],'form fields failed browser validation before submit')
  const response=page.waitForResponse(r=>{
   const request=r.request(),target=new URL(r.url())
   return request.method()==='POST'&&target.origin===new URL(base).origin&&target.pathname===path
    &&(request.isNavigationRequest()||Boolean(request.headers()['next-action']))
  },{timeout:Math.max(45000,browserTimeoutMs)})
  const [result]=await Promise.all([response,button.click()])
- lastAction={path,fields,status:result.status(),redirect:result.headers()['x-action-redirect']??result.headers()['location']??null}
+ lastAction={...lastAction,status:result.status(),redirect:result.headers()['x-action-redirect']??result.headers()['location']??null}
  assert.ok(result.status()<400,'server action returned '+result.status())
  assert.ok(!lastAction.redirect?.includes('error=1'),'server action rejected the form: '+JSON.stringify(lastAction))
  // RSC action responses can stay streamed after the UI commit. Wait for the
@@ -71,7 +78,7 @@ try{
  let response=await gotoReady(page,base+'/portals/administration/finance')
  assert.equal(response.status(),200)
  assert.equal(new URL(page.url()).pathname,'/portals/administration/finance')
- const counterpartyForm=page.locator('form:visible').filter({has:page.locator('input[name="name"]')}).first()
+ const counterpartyForm=page.locator('[data-app-shell-ready="true"] form:visible:has(input[name="name"]):has(input[name="iban"]):not(:has(input[name="counterparty_id"]))')
  await counterpartyForm.locator('input[name="name"]').fill(prefix+' Supplier')
  await counterpartyForm.locator('select[name="kind"]').selectOption('both')
  await counterpartyForm.locator('input[name="email"]').fill('sales@artist.agency')
