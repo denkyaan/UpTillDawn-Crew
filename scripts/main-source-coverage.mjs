@@ -1,0 +1,114 @@
+import {execFileSync,spawnSync} from 'node:child_process'
+import {mkdirSync,readFileSync,writeFileSync} from 'node:fs'
+import {isAbsolute,relative,resolve,sep} from 'node:path'
+import {fileURLToPath,pathToFileURL} from 'node:url'
+
+const root=fileURLToPath(new URL('../',import.meta.url))
+const buckets=['app','components','lib','modern/src']
+const sourceFile=path=>buckets.some(prefix=>path.startsWith(prefix+'/'))&&/\.(?:ts|tsx)$/.test(path)&&!path.endsWith('.d.ts')
+const asGitPath=(rootPath,cwd,path)=>{
+ const resolved=path.startsWith('file:')?fileURLToPath(path):isAbsolute(path)?path:resolve(cwd,path)
+ return relative(rootPath,resolved).split(sep).join('/')
+}
+const ratio=(n,d)=>d?Math.round(n/d*10000)/100:null
+
+export function summarizeSourceLines({rootPath,files,inputs}){
+ const source=[...new Set(files.filter(sourceFile))].sort()
+ const scope=new Set(source)
+ const seen=new Map()
+ const inputReports=[]
+ for(const {name,cwd,lcov} of inputs){
+  let current=null
+  const filesSeen=new Set()
+  for(const entry of lcov.split(/\r?\n/)){
+   if(entry.startsWith('SF:')){
+    const name=asGitPath(rootPath,cwd,entry.slice(3))
+    current=scope.has(name)?name:null
+    continue
+   }
+   if(entry==='end_of_record'){current=null;continue}
+   if(!current||!entry.startsWith('DA:'))continue
+   const [,line,count]=/^DA:([1-9]\d*),(\d+)(?:,.*)?$/.exec(entry)??[]
+   if(!line||!Number.isSafeInteger(Number(line))||!Number.isSafeInteger(Number(count)))throw Error('Invalid LCOV source line record')
+   if(!seen.has(current))seen.set(current,new Map())
+   const lines=seen.get(current)
+   lines.set(Number(line),Math.max(lines.get(Number(line))??0,Number(count)))
+   filesSeen.add(current)
+  }
+  inputReports.push({name,sourceFilesWithLineRecords:filesSeen.size})
+ }
+ const rows=source.map(path=>{
+  const lines=seen.get(path)
+  const uncovered=lines?[...lines.entries()].filter(([,hits])=>hits===0).map(([line])=>line).sort((a,b)=>a-b):[]
+  const reported=lines?.size??0,covered=reported-uncovered.length
+  return {path,status:!reported?'not-reported':!covered?'not-executed':covered===reported?'all-reported-lines-executed':'partially-executed',
+   lines:{covered,reported,percentage:ratio(covered,reported)},uncovered}
+ })
+ const totals=part=>{
+  const covered=part.reduce((sum,row)=>sum+row.lines.covered,0)
+  const reported=part.reduce((sum,row)=>sum+row.lines.reported,0)
+  return {trackedFiles:part.length,filesWithLineRecords:part.filter(row=>row.lines.reported).length,
+   filesWithoutLineRecords:part.filter(row=>!row.lines.reported).length,
+   filesWithNoExecutedLine:part.filter(row=>row.status==='not-executed').length,
+   filesWithExecutedLines:part.filter(row=>row.lines.covered).length,
+   lines:{covered,reported,percentage:ratio(covered,reported)}}
+ }
+ return {metric:'line coverage of reported tracked TypeScript sources',inputs:inputReports,summary:totals(rows),
+  byDirectory:Object.fromEntries(buckets.map(dir=>[dir,totals(rows.filter(row=>row.path.startsWith(dir+'/')))])),files:rows}
+}
+
+export function hasCompleteSourceLines({summary,inputs},results){
+ return summary.trackedFiles>0&&summary.filesWithoutLineRecords===0&&summary.lines.reported>0&&
+  summary.lines.covered===summary.lines.reported&&inputs.length===2&&
+  inputs.every(input=>input.sourceFilesWithLineRecords>0)&&results.length===2&&
+  results.every(result=>result.exitCode===0&&result.tests>0)
+}
+
+function main(){
+ const flags=process.argv.slice(2)
+ if(flags.some(x=>x!=='--require-complete-lines'&&!x.startsWith('--out='))||flags.filter(x=>x.startsWith('--out=')).length>1)
+  throw Error('Usage: npm run test:coverage -- [--out=directory] [--require-complete-lines]')
+ if(Number(process.versions.node.split('.')[0])<24)throw Error('This coverage command needs Node.js 24+; the regular test command is unchanged.')
+ const dir=resolve(root,flags.find(x=>x.startsWith('--out='))?.slice(6)||'artifacts/main-source-coverage')
+ mkdirSync(dir,{recursive:true})
+ const git=(...args)=>execFileSync('git',args,{cwd:root,encoding:'utf8'}).trim()
+ const sha=git('rev-parse','HEAD')
+ const sourcePaths=git('ls-files','-z').split('\0')
+ const scopeChanges=git('status','--porcelain','--untracked-files=all','--',...buckets)
+ const run=(name,cwd,tests,patterns)=>{
+  const lcov=resolve(dir,name+'.lcov'),log=resolve(dir,name+'.log')
+  // Refuse to read leftovers when a suite fails before writing reports.
+  writeFileSync(lcov,'')
+  writeFileSync(log,'')
+  const args=['--experimental-test-coverage','--test-coverage-include-all',
+   ...patterns.map(p=>'--test-coverage-include='+p),
+   '--test-reporter=spec','--test-reporter-destination='+log,
+   '--test-reporter=lcov','--test-reporter-destination='+lcov,
+   '--test','--test-concurrency=4',tests]
+  const result=spawnSync(process.execPath,args,{cwd,stdio:'inherit',timeout:300000})
+  const logText=readFileSync(log,'utf8')
+  return {name,cwd,lcov:readFileSync(lcov,'utf8'),exitCode:result.status??1,
+   tests:Number(/^ℹ tests (\d+)/m.exec(logText)?.[1]??0),passed:Number(/^ℹ pass (\d+)/m.exec(logText)?.[1]??0)}
+ }
+ const original=run('original',root,'tests/**/*.test.mjs',buckets.map(p=>p+'/**/*.{ts,tsx}'))
+ const modern=resolve(root,'modern')
+ const setup=spawnSync(process.execPath,['scripts/build-native-auth.mjs'],{cwd:modern,stdio:'inherit',timeout:60000})
+ if(setup.status!==0)throw Error('Main Worker test preparation failed; no combined coverage report was issued.')
+ const worker=run('worker',modern,'tests/*.test.mjs',['src/**/*.{ts,tsx}','../lib/**/*.{ts,tsx}'])
+ const results=[original,worker]
+ const report=summarizeSourceLines({rootPath:root,files:sourcePaths,inputs:results})
+ const complete=hasCompleteSourceLines(report,results)
+ const sameTree=scopeChanges===''&&sha===git('rev-parse','HEAD')&&git('status','--porcelain','--untracked-files=all','--',...buckets)===''
+ const limits=[
+  'Reported line percentage uses only instrumented tracked lines. Files missing from LCOV are separately listed, not treated as covered.',
+  'A line hit is not branch, control, workflow, provider or real-device evidence. Browser, SQL and production parity are separate.',
+ ]
+ const value={commit:sha,sourceTreeMatchesCommit:sameTree,node:process.version,completeReportedLineInventory:complete,
+  suites:results.map(({name,tests,passed,exitCode})=>({name,tests,passed,exitCode})),...report,limits}
+ writeFileSync(resolve(dir,'summary.json'),JSON.stringify(value,null,2)+'\n')
+ console.log(JSON.stringify({commit:sha,sourceTreeMatchesCommit:value.sourceTreeMatchesCommit,suites:value.suites,summary:report.summary,byDirectory:report.byDirectory,completeReportedLineInventory:complete,limits},null,2))
+ if(results.some(suite=>suite.exitCode!==0||suite.tests===0||!suite.lcov.length)||
+  (flags.includes('--require-complete-lines')&&(!complete||!sameTree)))process.exitCode=1
+}
+
+if(process.argv[1]&&pathToFileURL(resolve(process.argv[1])).href===import.meta.url)main()
