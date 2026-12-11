@@ -2,6 +2,8 @@
 // templates, event duplication/archive aliases and checklist creation.
 // The original Next UI and production remain unchanged; Hono writes stay OFF.
 import {z} from "zod"
+import {eventWorkplaceRecoveryPath} from "../../../lib/events/event-command-navigation.ts"
+import {tryEventWorkplaceSetup} from "../../../lib/events/workplace-setup.ts"
 import {boundedMigrationForm} from "../../../lib/migration/bounded-form.ts"
 import {decode,encode} from "../../../lib/migration/wire.ts"
 import type {NativeAdminActionDb} from "./native-admin-actions.ts"
@@ -203,8 +205,11 @@ export async function nativeCatalogActionResponse(
   if(error)return fail(422,"action_failed")
   if(command.post==="sync-created"){
    if(!data)return fail(422,"action_failed")
-   // Same original post-template catalog update; source ignores its error.
-   await db.rpc("upt_sync_workplace_catalog_to_event",{p_event:data})
+   const eventId=uuid.parse(data)
+   const setupComplete=await tryEventWorkplaceSetup(()=>db.rpc("upt_sync_workplace_catalog_to_event",{p_event:eventId}))
+   if(!setupComplete)return Response.json({
+    redirect:eventWorkplaceRecoveryPath(args[0].get("event_workspace"),eventId,true)
+   },{headers:noStore})
   }else if(command.post==="sync-future")await syncFutureEvents(db)
   return Response.json({value:encode(undefined,new FormData()),refresh:true},{headers:noStore})
  }catch{return fail(422,"action_failed")}

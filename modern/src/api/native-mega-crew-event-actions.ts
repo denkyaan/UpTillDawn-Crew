@@ -1,10 +1,12 @@
 // Eighth source-exact original action wave: event creation, safe staffing,
 // responsible coverage and lifecycle state. Same screens; QA writes disabled.
 import {z} from "zod"
+import {eventWorkplaceRecoveryPath} from "../../../lib/events/event-command-navigation.ts"
+import {tryEventWorkplaceSetup} from "../../../lib/events/workplace-setup.ts"
 import {fetchFacebookEventInfo} from "../../../lib/facebook-event.ts"
 import {workplaceCapacityIsValid} from "../../../lib/workplace-capacity.ts"
 import type {NativeAdminActionDb} from "./native-admin-actions.ts"
-import {approvedAdmin,parseMegaRequest,uuid,option,done,failure} from "./native-mega-helpers.ts"
+import {approvedAdmin,parseMegaRequest,uuid,option,done,failure,redirect} from "./native-mega-helpers.ts"
 
 export const megaCrewEventActionIds=[
  "lib/actions/events.ts#createEvent",
@@ -80,8 +82,9 @@ async function makeEvent(fd:FormData,db:any,actor:string,variant:"events"|"uptil
  if(variant==="events"){
   const {data,error}=await db.from("events").insert(row).select("id").single()
   if(error||!data)throw Error("Event insertion failed")
-  // Source logs but ignores failed catalog initialization.
-  await db.rpc("upt_sync_workplace_catalog_to_event",{p_event:uuid(data.id)})
+  const eventId=uuid(data.id)
+  const setupComplete=await tryEventWorkplaceSetup(()=>db.rpc("upt_sync_workplace_catalog_to_event",{p_event:eventId}))
+  if(!setupComplete)return eventWorkplaceRecoveryPath(fd.get("event_workspace"),eventId,true)
  }else requireValid(await db.from("events").insert(row))
 }
 async function addMember(fd:FormData,db:any,bulk:boolean){
@@ -148,8 +151,12 @@ export async function megaCrewEventResponse(
  const action=selected.split("#")[1]
  try{
   switch(action){
-   case "createEvent":await makeEvent(fd,client,actor.id,
-    selected.startsWith("lib/actions/events.ts")?"events":"uptilldawn");break
+   case "createEvent":{
+    const recovery=await makeEvent(fd,client,actor.id,
+     selected.startsWith("lib/actions/events.ts")?"events":"uptilldawn")
+    if(recovery)return redirect(recovery)
+    break
+   }
    case "archiveEventWithState":
    case "restoreEventWithState":{
     const event=uuid(fd.get("event_id"))

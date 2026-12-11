@@ -98,6 +98,20 @@ test("exact original event-template redirect only when SQL returns a new event U
  const none=await nativeWaveTwoActionResponse(post(id,fields),fixture({data:null}).db,id)
  assert.deepEqual(await none.json(),{value:["undefined"],refresh:true})
 })
+test("recovery reruns only catalog setup on the original event, clears the notice only on success",async()=>{
+ const id=action("workplace-catalog.ts#syncCatalogToEvent")
+ const fields={event_id:event,event_workspace:"administration",workplace_setup:"retry"}
+ for(const [options,status] of [[{},200],[{error:{message:"sync rejected"}},422],[{admin:false},422]]){
+  const f=fixture(options)
+  const response=await nativeWaveTwoActionResponse(post(id,fields),f.db,id)
+  assert.equal(response.status,status)
+  const writes=f.calls.filter(x=>!["upt_is_approved","upt_is_admin"].includes(x[0]))
+  assert.deepEqual(writes,options.admin===false?[]:[["upt_sync_workplace_catalog_to_event",{p_event:event}]])
+  const payload=await response.json()
+  if(status===200)assert.deepEqual(payload,{redirect:"/portals/administration/modules/events?view=management&event="+event})
+  else assert.equal(payload.redirect,undefined)
+ }
+})
 test("all action DB errors are redacted and no success/refresh is fabricated",async()=>{
  for(const [name,fields]of cases){
   const id=action(name)

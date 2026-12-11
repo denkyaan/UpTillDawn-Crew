@@ -1,5 +1,8 @@
 'use server'
 
+import { redirect } from 'next/navigation'
+import { eventWorkplaceRecoveryPath } from '@/lib/events/event-command-navigation'
+
 import { revalidatePath } from '@/lib/save-success'
 import { z } from 'zod'
 import { createClient } from '@/lib/supabase/crew-server'
@@ -105,7 +108,9 @@ export async function updateCatalogItem(fd:FormData){
 
 export async function syncCatalogToEvent(fd:FormData){
   const s=await adminClient()
-  const {error}=await s.rpc('upt_sync_workplace_catalog_to_event',{p_event:uuid.parse(fd.get('event_id'))})
+  const eventId=uuid.parse(fd.get('event_id'))
+  const {error}=await s.rpc('upt_sync_workplace_catalog_to_event',{p_event:eventId})
   if(error)throw new Error(error.message)
   await refresh()
+  if(fd.get('workplace_setup')==='retry')redirect(eventWorkplaceRecoveryPath(fd.get('event_workspace'),eventId,false))
 }
