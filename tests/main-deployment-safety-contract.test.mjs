@@ -10,7 +10,7 @@ const productionCi=readFileSync(".github/workflows/ci.yml","utf8")
 test("main deployment runs only after CI main and cancels superseded runs",()=>{
  assert.match(main,/workflow_run:\s*\n\s*workflows: \["CI main"\]/)
  assert.match(main,/branches: \[main\]/)
- assert.match(main,/group: uptilldawn-main-app\s*\n\s*cancel-in-progress: true/)
+ assert.match(main,/group: uptilldawn-main-app\s*\n\s*cancel-in-progress: \$\{\{ github\.event_name != 'workflow_dispatch' \|\| inputs\.audit_existing_main != true \}\}/)
  assert.match(main,/SOURCE_RESULT.*success/)
  assert.match(main,/SOURCE_SHA.*current_sha/)
  assert.match(main,/needs: \[validate-trigger\]/)

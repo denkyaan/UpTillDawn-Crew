@@ -17,6 +17,15 @@ on:
         type: boolean
         required: false
         default: false
+      audit_existing_main:
+        description: 'Owner only: run the existing seven-role read-only Main audit; never publish'
+        type: boolean
+        required: false
+        default: false
+      expected_main_sha:
+        description: 'Exact current Main Git commit required for a manual read-only audit'
+        type: string
+        required: false
       staff_trial_scope:
         description: 'Run-bound synthetic event, actor, three desks, QA tag and exact UTC window (JSON; no credentials)'
         type: string
@@ -27,12 +36,12 @@ permissions:
 
 concurrency:
   group: uptilldawn-main-app
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name != 'workflow_dispatch' || inputs.audit_existing_main != true }}
 
 jobs:
   provision-qa-bots:
     name: Testaccounts op Main beheren
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.provision_qa_bots == true && inputs.stage_scoped_staff_trial != true
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.provision_qa_bots == true && inputs.stage_scoped_staff_trial != true && inputs.audit_existing_main != true
     runs-on: ubuntu-latest
     timeout-minutes: 12
     env:
@@ -120,16 +129,34 @@ jobs:
           ((needs.validate-trigger.outputs.published_standalone_audit == 'true' &&
             needs.publish-standalone-main.result == 'success') ||
            (needs.validate-trigger.outputs.published_standalone_audit_only == 'true' &&
-            needs.publish-standalone-main.result == 'skipped')) }}
+            needs.publish-standalone-main.result == 'skipped') ||
+           (github.event_name == 'workflow_dispatch' && github.actor == 'denkyaan' &&
+            inputs.audit_existing_main == true && inputs.provision_qa_bots != true &&
+            inputs.stage_scoped_staff_trial != true)) }}
     runs-on: ubuntu-latest
     timeout-minutes: 16
     permissions:
       contents: read
     steps:
+      - name: Require the exact existing Main commit for manual audit
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          EXPECTED_MAIN_SHA: ${{ inputs.expected_main_sha }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$REPO" == "denkyaan/UpTillDawn-Crew" ]]
+          [[ "$EXPECTED_MAIN_SHA" =~ ^[0-9a-f]{40}$ ]]
+          [[ "$EXPECTED_MAIN_SHA" == "$GITHUB_SHA" ]]
+          current_sha="$(gh api "/repos/$REPO/commits/main" --jq '.sha')"
+          [[ "$current_sha" == "$EXPECTED_MAIN_SHA" ]]
+          echo "MAIN_MANUAL_READONLY_AUDIT_SHA=$EXPECTED_MAIN_SHA"
       - name: Checkout the audited Main commit
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
-          ref: ${{ github.event.workflow_run.head_sha }}
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
           persist-credentials: false
       - name: Set up Node
         uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
@@ -165,7 +192,7 @@ jobs:
       ${{ github.event_name == 'workflow_run' ||
           (github.event_name == 'workflow_dispatch' && github.repository == 'denkyaan/UpTillDawn-Crew' &&
            github.ref == 'refs/heads/main' && github.actor == 'denkyaan' &&
-           inputs.stage_scoped_staff_trial == true && inputs.provision_qa_bots != true) }}
+           inputs.stage_scoped_staff_trial == true && inputs.provision_qa_bots != true && inputs.audit_existing_main != true) }}
     runs-on: ubuntu-latest
     timeout-minutes: 9
     outputs:
