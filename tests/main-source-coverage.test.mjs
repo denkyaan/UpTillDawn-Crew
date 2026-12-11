@@ -1,6 +1,10 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import {hasCompleteSourceLines,summarizeSourceLines} from '../scripts/main-source-coverage.mjs'
+import {execFileSync} from 'node:child_process'
+import {mkdtempSync,mkdirSync,rmSync,writeFileSync} from 'node:fs'
+import {tmpdir} from 'node:os'
+import {join} from 'node:path'
+import {coverageReportPaths,coverageStatusArgs,hasCompleteSourceLines,summarizeSourceLines,supportsCoverageRuntime} from '../scripts/main-source-coverage.mjs'
 
 const rootPath='/fixture/main'
 const read=(files,inputs)=>summarizeSourceLines({rootPath,files,inputs})
@@ -37,4 +41,41 @@ test('the strict check does not round a missed line up to completeness',()=>{
  assert.equal(hasCompleteSourceLines(report,results),false)
  assert.equal(hasCompleteSourceLines({...report,summary:{...summary,lines:{...summary.lines,covered:20001}}},results),true)
  assert.equal(hasCompleteSourceLines({...report,summary:{...summary,lines:{...summary.lines,covered:20001}}},[results[0],{exitCode:0,tests:0}]),false)
+})
+
+
+test('coverage refuses Node releases without the required include-all switch',()=>{
+ const help='  --test-coverage-include-all include source files that were never loaded'
+ assert.equal(supportsCoverageRuntime('24.22.0',help),false)
+ assert.equal(supportsCoverageRuntime('24.23.0',help),true)
+ assert.equal(supportsCoverageRuntime('24.24.0',help),true)
+ assert.equal(supportsCoverageRuntime('26.1.0','no flag'),false)
+ assert.equal(supportsCoverageRuntime('26.1.0',help),true)
+ assert.equal(supportsCoverageRuntime('24.23.0',help.replace('-all','-all-something')),false)
+})
+
+test('checkout evidence detects edited tests and lockfiles but ignores only its own reports',()=>{
+ const checkout=mkdtempSync(join(tmpdir(),'upt-coverage-checkout-'))
+ try{
+  const git=(...args)=>execFileSync('git',args,{cwd:checkout,encoding:'utf8',stdio:['ignore','pipe','pipe']}).trim()
+  git('init','-q')
+  mkdirSync(join(checkout,'tests'))
+  writeFileSync(join(checkout,'tests','app.test.mjs'),'baseline')
+  writeFileSync(join(checkout,'package-lock.json'),'{}')
+  git('add','.')
+  git('-c','user.name=Coverage Fixture','-c','user.email=fixture@example.invalid','commit','-qm','Fixture')
+  const dir=join(checkout,'artifacts','main-source-coverage')
+  mkdirSync(dir,{recursive:true})
+  const args=coverageStatusArgs(coverageReportPaths(checkout,dir))
+  writeFileSync(join(dir,'summary.json'),'{}')
+  assert.equal(git(...args),'')
+  writeFileSync(join(checkout,'tests','app.test.mjs'),'changed expectation')
+  writeFileSync(join(checkout,'tests','extra.test.mjs'),'untracked test')
+  writeFileSync(join(checkout,'package-lock.json'),'{"changed":true}')
+  assert.match(git(...args),/package-lock\.json/)
+  assert.match(git(...args),/tests\/app\.test\.mjs/)
+  assert.match(git(...args),/tests\/extra\.test\.mjs/)
+  assert.doesNotMatch(git(...args),/summary\.json/)
+  assert.deepEqual(coverageReportPaths(checkout,join(tmpdir(),'coverage-elsewhere')),[])
+ }finally{rmSync(checkout,{recursive:true,force:true})}
 })
