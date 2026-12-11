@@ -8590,24 +8590,38 @@
   },
   {
     "file": "components/crew/address-autocomplete.tsx",
-    "line": 17,
+    "line": 9,
     "kind": "functie",
     "label": "AddressAutocomplete",
     "handler": "AddressAutocomplete"
   },
   {
     "file": "components/crew/address-autocomplete.tsx",
-    "line": 68,
+    "line": 105,
     "kind": "input",
-    "label": "0} value={value} onFocus={()=>setFocused(true)} onBlur={()=>window.setTimeout(()=>{setFocused(false);setSuggestions([])},120)} onChange={e=>{ const next=e.target.value setValue(nex",
+    "label": "0} aria-activedescendant={onlineLookup&&focused&&suggestions[active]?listId+\"-\"+active:undefined} value={value} onFocus={()=>{ // A delayed blur keeps touch/click selection usable.",
     "handler": ""
   },
   {
     "file": "components/crew/address-autocomplete.tsx",
-    "line": 97,
+    "line": 154,
+    "kind": "input",
+    "label": "{ lookup.current?.abort() const enabled=event.target.checked setOnlineLookup(enabled);setSuggestions([]);setActive(-1);setError(false);setLoading(false);setLookupDone(false) const ",
+    "handler": ""
+  },
+  {
+    "file": "components/crew/address-autocomplete.tsx",
+    "line": 165,
     "kind": "button",
     "label": "{item.addressLine1||item.name} {item.formatted}",
     "handler": "onClick={()=>choose(item)}"
+  },
+  {
+    "file": "components/crew/address-autocomplete.tsx",
+    "line": 182,
+    "kind": "button",
+    "label": "{tryAgain}",
+    "handler": "onClick={()=>{document.getElementById(id)?.focus();setRetry(n=>n+1)}}"
   },
   {
     "file": "components/crew/assignment-scope-fields.tsx",
@@ -12083,80 +12097,101 @@
   },
   {
     "file": "components/events/geoapify-place-fields.tsx",
-    "line": 25,
+    "line": 26,
     "kind": "functie",
     "label": "GeoapifyPlaceFields",
     "handler": "GeoapifyPlaceFields"
   },
   {
     "file": "components/events/geoapify-place-fields.tsx",
-    "line": 154,
+    "line": 194,
     "kind": "button",
     "label": "{suggestion.name} {suggestion.formatted}",
     "handler": "onClick={()=>selectSuggestion(suggestion)}"
   },
   {
     "file": "components/events/geoapify-place-fields.tsx",
-    "line": 173,
-    "kind": "input",
-    "label": "editField(\"venue\",event.target.value)} onFocus={()=>focusField(\"venue\")} onBlur={()=>blurField(\"venue\")} onKeyDown={handleKeyDown} maxLength={200} placeholder=\"Zoek locatie\" autoCo",
-    "handler": ""
-  },
-  {
-    "file": "components/events/geoapify-place-fields.tsx",
-    "line": 194,
-    "kind": "input",
-    "label": "editField(\"address\",event.target.value)} onFocus={()=>focusField(\"address\")} onBlur={()=>blurField(\"address\")} onKeyDown={handleKeyDown} maxLength={500} placeholder=\"Zoek adres\" au",
-    "handler": ""
-  },
-  {
-    "file": "components/events/geoapify-place-fields.tsx",
     "line": 213,
     "kind": "input",
-    "label": "",
+    "label": "{ lookup.current?.abort() const enabled=event.target.checked setOnlineLookup(enabled);setEdited(false);setSuggestions([]);setActiveIndex(-1);setError(false);setLoading(false);setLo",
     "handler": ""
   },
   {
     "file": "components/events/geoapify-place-fields.tsx",
-    "line": 214,
+    "line": 229,
+    "kind": "input",
+    "label": "editField(\"venue\",event.target.value)} onFocus={()=>focusField(\"venue\")} onBlur={blurField} onKeyDown={handleKeyDown} maxLength={200} placeholder={t.venueSearch} autoComplete=\"off\"",
+    "handler": ""
+  },
+  {
+    "file": "components/events/geoapify-place-fields.tsx",
+    "line": 252,
+    "kind": "input",
+    "label": "editField(\"address\",event.target.value)} onFocus={()=>focusField(\"address\")} onBlur={blurField} onKeyDown={handleKeyDown} maxLength={500} placeholder={t.addressSearch} autoComplete",
+    "handler": ""
+  },
+  {
+    "file": "components/events/geoapify-place-fields.tsx",
+    "line": 273,
     "kind": "input",
     "label": "",
     "handler": ""
   },
   {
     "file": "components/events/geoapify-place-fields.tsx",
-    "line": 215,
+    "line": 274,
     "kind": "input",
     "label": "",
     "handler": ""
   },
   {
     "file": "components/events/geoapify-place-fields.tsx",
-    "line": 216,
+    "line": 276,
     "kind": "input",
-    "label": "",
+    "label": "setLatitude(event.target.value)} className=\"rounded-lg border bg-background p-3\"/>",
     "handler": ""
   },
   {
     "file": "components/events/geoapify-place-fields.tsx",
-    "line": 220,
+    "line": 279,
+    "kind": "input",
+    "label": "setLongitude(event.target.value)} className=\"rounded-lg border bg-background p-3\"/>",
+    "handler": ""
+  },
+  {
+    "file": "components/events/geoapify-place-fields.tsx",
+    "line": 284,
     "kind": "a",
-    "label": "Open adres in Google Maps",
+    "label": "{t.maps}",
     "handler": "href={mapsUri}"
   },
   {
     "file": "components/events/geoapify-place-fields.tsx",
-    "line": 222,
+    "line": 286,
+    "kind": "a",
+    "label": "NGI / IGN Geosearch",
+    "handler": "href=\"https://ngi.be/online-resources/geosearch/\""
+  },
+  {
+    "file": "components/events/geoapify-place-fields.tsx",
+    "line": 288,
     "kind": "a",
     "label": "Geoapify",
     "handler": "href=\"https://www.geoapify.com/\""
   },
   {
     "file": "components/events/geoapify-place-fields.tsx",
-    "line": 224,
+    "line": 290,
     "kind": "a",
     "label": "OpenStreetMap contributors",
     "handler": "href=\"https://www.openstreetmap.org/copyright\""
+  },
+  {
+    "file": "components/events/geoapify-place-fields.tsx",
+    "line": 294,
+    "kind": "button",
+    "label": "{tryAgain}",
+    "handler": "onClick={()=>{document.getElementById(focused===\"venue\"?venueId:addressId)?.focus();setRetry(n=>n+1)}}"
   },
   {
     "file": "components/first-use-install-prompt.tsx",

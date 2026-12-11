@@ -160,6 +160,15 @@ export function GeoapifyPlaceFields({
   }
 
   const handleKeyDown=(event:React.KeyboardEvent<HTMLInputElement>)=>{
+    if(event.nativeEvent.isComposing)return
+    if(event.key==="Enter"&&onlineLookup&&edited&&focused){
+      // A lookup is not permission to submit the parent event form.
+      // Enter is reserved for choosing an explicitly highlighted result.
+      event.preventDefault()
+      const chosen=suggestions[activeIndex]
+      if(chosen)selectSuggestion(chosen)
+      return
+    }
     if(event.key==="Escape"&&onlineLookup&&edited){
       event.preventDefault()
       lookup.current?.abort()
@@ -174,9 +183,6 @@ export function GeoapifyPlaceFields({
     }else if(event.key==="ArrowUp"){
       event.preventDefault()
       setActiveIndex(index=>Math.max(index-1,0))
-    }else if(event.key==="Enter"&&activeIndex>=0){
-      event.preventDefault()
-      selectSuggestion(suggestions[activeIndex])
     }
   }
 

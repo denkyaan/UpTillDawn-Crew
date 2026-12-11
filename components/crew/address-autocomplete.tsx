@@ -129,6 +129,14 @@ export function AddressAutocomplete({
         setValue(next);setEdited(true);setLookupDone(false);setActive(-1);setError(false);setSuggestions([]);setLoading(false)
       }}
       onKeyDown={e=>{
+        if(e.nativeEvent.isComposing)return
+        if(e.key==="Enter"&&onlineLookup&&edited&&focused){
+          // Do not save an enclosing form while the address is still in lookup.
+          e.preventDefault()
+          const chosen=suggestions[active]
+          if(chosen)choose(chosen)
+          return
+        }
         if(e.key==="Escape"&&onlineLookup&&edited){
           e.preventDefault()
           lookup.current?.abort()
@@ -139,7 +147,6 @@ export function AddressAutocomplete({
         if(!suggestions.length)return
         if(e.key==="ArrowDown"){e.preventDefault();setActive(i=>Math.min(i+1,suggestions.length-1))}
         else if(e.key==="ArrowUp"){e.preventDefault();setActive(i=>Math.max(i-1,0))}
-        else if(e.key==="Enter"&&active>=0){e.preventDefault();choose(suggestions[active])}
       }}
       placeholder={suggestionValue==="name"?labels.venue:labels.placeholder}
       className="mt-1 block w-full rounded-xl border bg-background p-3"
