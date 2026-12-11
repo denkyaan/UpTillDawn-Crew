@@ -51,3 +51,20 @@ external providers. For each confirmed bug, keep a regression case, re-run on
 the fixed code and repeat until two consecutive reviewed rounds find no new
 defect in the tested scope. This is a stopping criterion, not a guarantee about
 unbounded input values, action sequences or real networks.
+
+## Repeatable line-coverage baseline
+
+With Node.js 24+, run `npm run test:coverage` with the root and Main Worker
+dependencies installed. The command keeps both unit-test reports and LCOV inputs,
+and writes `artifacts/main-source-coverage/summary.json` with the resolved commit,
+scope cleanliness, deduplicated covered lines, and files that produced no line
+records. It separates pages, components, shared code and the standalone Worker.
+Use `-- --out=another-directory` to keep multiple revisions side by side.
+
+Zero executions and missing instrumentation are different gaps. The percentage
+uses reported lines only. It is not interactive coverage or proof that Main is
+fault-free. For a strict **line inventory** check, `-- --require-complete-lines`
+fails if there are missing tracked sources, missed reported lines, a changed source
+tree, or missing/failed test output. This opt-in check does not alter fast Main CI.
+Continue to record browser actions, SQL outcomes and provider/real-device
+verification in their own evidence reports.
