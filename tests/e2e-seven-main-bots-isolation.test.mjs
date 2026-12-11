@@ -97,7 +97,8 @@ test('read-only acceptance checks real draft forms but never submits them',()=>{
  assert.match(source,/draft\.locator\('form input\[name="name"\]'\)/)
  assert.match(source,/administration-contract-create-form/)
  assert.match(source,/contract_context/)
- assert.match(source,/administration-contract-prerequisite-visible/)
+ assert.match(source,/administration-contract-prerequisite-opens-event-form/)
+ assert.match(source,/eventLink\.click[\s\S]*administration-event-draft\[open\] form input/)
  assert.doesNotMatch(source,/bookingForm\.locator\([^\n]+\.click\(\)/)
  assert.doesNotMatch(source,/draft\.locator\('form button\[type="submit"\]'\)\.click\(\)/)
 })
@@ -114,7 +115,7 @@ test('DJ-contract acceptance waits for its own settled form or verified empty st
  const booking=readFileSync('app/(app)/portals/administration/modules/artists/new/page.tsx','utf8')
  assert.match(booking,/contractContext\|\|scope\?contractPath\+contractQuery:localPath/)
  assert.match(booking,/data-booking-create-state=\{state\}/)
- assert.match(booking,/href="\/portals\/administration\/modules\/events#administration-event-draft"/)
+ assert.match(booking,/href="\/portals\/administration\/modules\/events\?create=1#administration-event-draft"/)
 })
 
 test('Main login QA retries only classified transient Auth and transport failures, never role/credential denials',()=>{
