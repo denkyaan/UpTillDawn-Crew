@@ -21,3 +21,27 @@ test('sale timestamps cannot silently use the browser or server timezone',()=>{
   assert.equal(salesExportTime(invalid),null)
  }
 })
+
+test('impossible calendar dates must not move receipts into another accounting day',()=>{
+ for(const value of [
+  '2026-02-29T12:00:00Z',
+  '2026-02-30T12:00:00+01:00',
+  '2026-04-31T23:59:59-05:00',
+  '1900-02-29T12:00:00Z',
+  '2026-00-01T12:00:00Z',
+  '2026-01-00T12:00:00Z',
+  '2026-13-01T12:00:00Z',
+ ]){
+  assert.equal(salesInstant(value),null,value)
+  assert.equal(salesExportTime(value),null,value)
+ }
+})
+
+test('valid leap days and offset crossings preserve the receipt timestamp',()=>{
+ for(const [input,utc] of [
+  ['2024-02-29T23:59:59.999999-01:00','2024-03-01T00:59:59.999Z'],
+  ['2000-02-29T00:00:00+14:00','2000-02-28T10:00:00.000Z'],
+  ['2026-04-30T23:59:59Z','2026-04-30T23:59:59.000Z'],
+  ['2026-12-31T23:59:59-03:30','2027-01-01T03:29:59.000Z'],
+ ]) assert.equal(salesInstant(input)?.toISOString(),utc,input)
+})
