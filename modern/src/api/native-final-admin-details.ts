@@ -142,22 +142,23 @@ export async function finalAdminDetailsResponse(
     }
     if(adminEvent)await administrative(client,actor,true)
     const artist=str(fd,"artist_name")
-    const agency=str(fd,"agency_contact_id"),rider=str(fd,"rider_notes")
+    const agencyInput=fd.get("agency_contact_id"),agency=eventArtistId(agencyInput),rider=str(fd,"rider_notes")
     const notes=str(fd,"internal_notes"),feeRaw=str(fd,"fee_amount")
     const fee=feeRaw?Number(feeRaw):null,performance=str(fd,"performance_at")
     const date=bookingPerformanceTime(performance)
     if(!artist||artist.length>180||rider.length>5000||notes.length>5000||
+     (agencyInput!==null&&agencyInput!==""&&!agency)||
      (fee!==null&&(!Number.isFinite(fee)||fee<0||fee>999999999))||
      date===undefined)throw Error("Invalid booking")
     const {data:exists,error:e}=await client.from("events").select("id").eq("id",event).maybeSingle()
     if(e||exists?.id!==event)throw Error("Event not found")
     if(agency){
-     const {data}=await client.from("admin_counterparties").select("id")
-      .eq("id",uuid(agency)).maybeSingle()
-     if(!data)throw Error("Agency not found")
+     const {data,error:agencyError}=await client.from("admin_counterparties").select("id,kind")
+      .eq("id",agency).maybeSingle()
+     if(agencyError||data?.id!==agency||!["supplier","both"].includes(data.kind))throw Error("Agency not found")
     }
     const {data,error}=await client.from("admin_artist_bookings").insert({
-     artist_name:artist,event_id:event,agency_contact_id:agency?uuid(agency):null,
+     artist_name:artist,event_id:event,agency_contact_id:agency,
      rider_notes:rider||null,internal_notes:notes||null,fee_amount:fee,
      performance_at:date,status:"enquiry",currency:"EUR"
     }).select("id").single()
