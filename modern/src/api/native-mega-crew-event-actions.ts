@@ -70,14 +70,13 @@ async function makeEvent(fd:FormData,db:any,actor:string,variant:"events"|"uptil
   checkin_radius_m:z.coerce.number().int().min(10).max(10000).parse(fd.get("radius")||100),
   created_by:actor
  }
+ const reg=String(fd.get("registration_deadline")||"").trim()
+ const deadline=reg?datetime.parse(reg):start
+ if(Date.parse(deadline)>Date.parse(start))throw Error("Registration cutoff after start")
+ const capacity=String(fd.get("max_joiners")||"").trim()
+ row.registration_deadline=deadline
+ row.max_joiners=capacity?num().min(1).parse(capacity):null
  if(variant==="events")row.image_url=imported?.imageUrl||null
- else{
-  const reg=String(fd.get("registration_deadline")||"").trim()
-  row.registration_deadline=reg?datetime.parse(reg):start
-  if(Date.parse(row.registration_deadline as string)>Date.parse(start))throw Error("Registration cutoff after start")
-  const capacity=String(fd.get("max_joiners")||"").trim()
-  row.max_joiners=capacity?num().min(1).parse(capacity):null
- }
  if(variant==="events"){
   const {data,error}=await db.from("events").insert(row).select("id").single()
   if(error||!data)throw Error("Event insertion failed")
