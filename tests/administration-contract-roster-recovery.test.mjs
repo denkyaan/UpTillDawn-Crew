@@ -13,7 +13,7 @@ const js=ts.transpileModule(source,{compilerOptions:{
 }}).outputText
 const exports={}
 runInNewContext(js,{exports,require(name){
- if(name==='next/link')return ({prefetch,...props})=>require('react').createElement('a',props)
+ if(name==='next/link')return ({href,className,children})=>require('react').createElement('a',{href,className},children)
  return require(name)
 }})
 const render=async ({locale='en',requestedEvent,event,cases,reads})=>renderToStaticMarkup(await exports.ArtistContractRoster({
