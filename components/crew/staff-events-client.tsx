@@ -14,11 +14,14 @@ type Availability={event_id:string;response:string;setup_available:boolean|null;
 type Emergency={event_id:string;emergency_number:string|null;first_aid_contact:string|null;security_contact:string|null;assembly_point:string|null;procedure:string|null;updated_at:string|null}
 type Document={id:string;title:string;kind:string;description:string|null;file_name:string;file_size_bytes:number|null;storage_path:string;offline_critical:boolean;audience:string;workplace_id:string|null}
 const textCopy={
- nl:{linkUnavailable:"Documentlink niet beschikbaar. Probeer opnieuw.",linkLoading:"Documentlink laden…",title:"Evenementen",subtitle:"Bekijk evenementen, bevestig je beschikbaarheid en open briefings en documenten.",loading:"Evenementen laden…",retry:"Opnieuw proberen",error:"Evenementen konden niet worden geladen.",none:"Geen evenementen beschikbaar.",unknown:"Locatie nog niet ingesteld",future:"Toekomstig",ongoing:"LOPEND",assigned:"Toegewezen",deadline:"Aanmelddeadline",expired:"Aanmelddeadline verstreken. Je kunt dit evenement nog bekijken, maar niet meer joinen.",capacityLimit:"Maximaal {limit} bevestigde deelnemers",capacity:"Maximum aantal bevestigde deelnemers bereikt. Als er een plaats vrijkomt, krijgt de wachtlijst voorrang.",availability:"Beschikbaarheid bevestigen",event:"Evenement",setup:"Opbouw",breakdown:"Afbouw",yes:"Ja",no:"Nee",save:"BESCHIKBAARHEID OPSLAAN",cancel:"IK KAN TOCH NIET",cancelQuestion:"Kun je toch niet meer deelnemen? Afmelden blijft mogelijk na de aanmelddeadline.",cancelReason:"Reden van afmelding",reasonHint:"Geef kort aan waarom je niet meer kunt deelnemen.",briefing:"Briefing",chat:"Chats openen",timesheets:"Werkstaten",command:"COMMAND CENTER",emergency:"Noodinformatie",docs:"Documenten",noDocs:"Geen toegankelijke documenten voor dit evenement.",open:"OPENEN",offline:"OFFLINE BELANGRIJK",scan:"Bijlage wacht op veiligheidscontrole",loadDocs:"Documenten laden…",docError:"Documenten konden niet worden geladen.",recheck:"Vernieuwen",closedChat:"Na afloop blijft de eventchat beschikbaar tot",saveFailed:"Beschikbaarheid kon niet worden opgeslagen.",saving:"Opslaan…"},
- fr:{linkUnavailable:"Lien du document indisponible. Réessayez.",linkLoading:"Chargement du lien du document…",title:"Événements",subtitle:"Consultez les événements, confirmez vos disponibilités et ouvrez briefings et documents.",loading:"Chargement des événements…",retry:"Réessayer",error:"Impossible de charger les événements.",none:"Aucun événement disponible.",unknown:"Lieu à définir",future:"À venir",ongoing:"EN COURS",assigned:"Affecté",deadline:"Date limite d'inscription",expired:"La date limite est passée. Vous pouvez consulter l'événement, mais plus vous inscrire.",capacityLimit:"Maximum de {limit} participants confirmés",capacity:"Nombre maximum de participants confirmé. La liste d'attente est prioritaire.",availability:"Confirmer les disponibilités",event:"Événement",setup:"Montage",breakdown:"Démontage",yes:"Oui",no:"Non",save:"ENREGISTRER LA DISPONIBILITÉ",cancel:"JE NE PEUX PLUS",cancelQuestion:"Vous ne pouvez plus participer ? Le désistement reste possible.",cancelReason:"Motif du désistement",reasonHint:"Expliquez brièvement votre désistement.",briefing:"Briefing",chat:"Ouvrir les chats",timesheets:"Feuilles de temps",command:"CENTRE DE COMMANDE",emergency:"Informations d'urgence",docs:"Documents",noDocs:"Aucun document accessible pour cet événement.",open:"OUVRIR",offline:"IMPORTANT HORS LIGNE",scan:"Pièce jointe en attente de validation",loadDocs:"Chargement des documents…",docError:"Impossible de charger les documents.",recheck:"Actualiser",closedChat:"Le chat reste disponible jusqu'au",saveFailed:"Impossible d'enregistrer la disponibilité.",saving:"Enregistrement…"},
- en:{linkUnavailable:"Document link unavailable. Try again.",linkLoading:"Loading document link…",title:"Events",subtitle:"See events, confirm availability and open briefings and documents.",loading:"Loading events…",retry:"Try again",error:"Could not load events.",none:"No events available.",unknown:"Venue not set",future:"Upcoming",ongoing:"LIVE",assigned:"Assigned",deadline:"Registration deadline",expired:"Registration deadline has passed. You can still view this event, but cannot join.",capacityLimit:"Up to {limit} confirmed participants",capacity:"Maximum confirmed participants reached. The waitlist takes priority.",availability:"Confirm availability",event:"Event",setup:"Setup",breakdown:"Breakdown",yes:"Yes",no:"No",save:"SAVE AVAILABILITY",cancel:"I CANNOT ATTEND",cancelQuestion:"No longer able to attend? You can still cancel after the deadline.",cancelReason:"Cancellation reason",reasonHint:"Briefly explain why you cannot attend.",briefing:"Briefing",chat:"Open chats",timesheets:"Timesheets",command:"COMMAND CENTER",emergency:"Emergency information",docs:"Documents",noDocs:"No accessible documents for this event.",open:"OPEN",offline:"OFFLINE IMPORTANT",scan:"Attachment pending security scan",loadDocs:"Loading documents…",docError:"Could not load documents.",recheck:"Refresh",closedChat:"Event chat stays available until",saveFailed:"Could not save availability.",saving:"Saving…"},
- de:{linkUnavailable:"Dokumentlink nicht verfügbar. Versuche es erneut.",linkLoading:"Dokumentlink wird geladen…",title:"Veranstaltungen",subtitle:"Veranstaltungen ansehen, Verfügbarkeit bestätigen und Briefings und Dokumente öffnen.",loading:"Veranstaltungen werden geladen…",retry:"Erneut versuchen",error:"Veranstaltungen konnten nicht geladen werden.",none:"Keine Veranstaltungen verfügbar.",unknown:"Ort noch nicht festgelegt",future:"Bevorstehend",ongoing:"LÄUFT",assigned:"Zugewiesen",deadline:"Anmeldefrist",expired:"Die Anmeldefrist ist abgelaufen. Du kannst das Event noch sehen, dich aber nicht mehr anmelden.",capacityLimit:"Höchstens {limit} bestätigte Teilnehmende",capacity:"Maximale Teilnehmerzahl erreicht. Die Warteliste hat Vorrang.",availability:"Verfügbarkeit bestätigen",event:"Veranstaltung",setup:"Aufbau",breakdown:"Abbau",yes:"Ja",no:"Nein",save:"VERFÜGBARKEIT SPEICHERN",cancel:"ICH KANN DOCH NICHT",cancelQuestion:"Du kannst nicht mehr teilnehmen? Eine Absage bleibt möglich.",cancelReason:"Absagegrund",reasonHint:"Erkläre kurz, warum du nicht teilnehmen kannst.",briefing:"Briefing",chat:"Chats öffnen",timesheets:"Stundenzettel",command:"KOMMANDOZENTRALE",emergency:"Notfallinformationen",docs:"Dokumente",noDocs:"Keine zugänglichen Dokumente für diese Veranstaltung.",open:"ÖFFNEN",offline:"OFFLINE WICHTIG",scan:"Anhang wartet auf Sicherheitsprüfung",loadDocs:"Dokumente werden geladen…",docError:"Dokumente konnten nicht geladen werden.",recheck:"Aktualisieren",closedChat:"Eventchat verfügbar bis",saveFailed:"Verfügbarkeit konnte nicht gespeichert werden.",saving:"Speichern…"},
+ nl:{linkUnavailable:"Documentlink niet beschikbaar. Probeer opnieuw.",linkLoading:"Documentlink laden…",title:"Evenementen",subtitle:"Bekijk evenementen, bevestig je beschikbaarheid en open briefings en documenten.",loading:"Evenementen laden…",retry:"Opnieuw proberen",error:"Evenementen konden niet worden geladen.",none:"Geen evenementen beschikbaar.",unknown:"Locatie nog niet ingesteld",future:"Toekomstig",ongoing:"LOPEND",assigned:"Toegewezen",deadline:"Aanmelddeadline",expired:"Aanmelddeadline verstreken. Je kunt dit evenement nog bekijken, maar niet meer joinen.",capacityLimit:"Maximaal {limit} bevestigde deelnemers",capacity:"Maximum aantal bevestigde deelnemers bereikt. Als er een plaats vrijkomt, krijgt de wachtlijst voorrang.",availability:"Beschikbaarheid bevestigen",event:"Evenement",setup:"Opbouw",breakdown:"Afbouw",yes:"Ja",no:"Nee",save:"BESCHIKBAARHEID OPSLAAN",cancel:"IK KAN TOCH NIET",cancelQuestion:"Kun je toch niet meer deelnemen? Afmelden blijft mogelijk na de aanmelddeadline.",cancelReason:"Reden van afmelding",reasonHint:"Geef kort aan waarom je niet meer kunt deelnemen.",briefing:"Briefing",chat:"Chats openen",timesheets:"Werkstaten",command:"COMMAND CENTER",emergency:"Noodinformatie",docs:"Documenten",noDocs:"Geen toegankelijke documenten voor dit evenement.",open:"OPENEN",offline:"OFFLINE BELANGRIJK",loadDocs:"Documenten laden…",docError:"Documenten konden niet worden geladen.",recheck:"Vernieuwen",closedChat:"Na afloop blijft de eventchat beschikbaar tot",saveFailed:"Beschikbaarheid kon niet worden opgeslagen.",saving:"Opslaan…"},
+ fr:{linkUnavailable:"Lien du document indisponible. Réessayez.",linkLoading:"Chargement du lien du document…",title:"Événements",subtitle:"Consultez les événements, confirmez vos disponibilités et ouvrez briefings et documents.",loading:"Chargement des événements…",retry:"Réessayer",error:"Impossible de charger les événements.",none:"Aucun événement disponible.",unknown:"Lieu à définir",future:"À venir",ongoing:"EN COURS",assigned:"Affecté",deadline:"Date limite d'inscription",expired:"La date limite est passée. Vous pouvez consulter l'événement, mais plus vous inscrire.",capacityLimit:"Maximum de {limit} participants confirmés",capacity:"Nombre maximum de participants confirmé. La liste d'attente est prioritaire.",availability:"Confirmer les disponibilités",event:"Événement",setup:"Montage",breakdown:"Démontage",yes:"Oui",no:"Non",save:"ENREGISTRER LA DISPONIBILITÉ",cancel:"JE NE PEUX PLUS",cancelQuestion:"Vous ne pouvez plus participer ? Le désistement reste possible.",cancelReason:"Motif du désistement",reasonHint:"Expliquez brièvement votre désistement.",briefing:"Briefing",chat:"Ouvrir les chats",timesheets:"Feuilles de temps",command:"CENTRE DE COMMANDE",emergency:"Informations d'urgence",docs:"Documents",noDocs:"Aucun document accessible pour cet événement.",open:"OUVRIR",offline:"IMPORTANT HORS LIGNE",loadDocs:"Chargement des documents…",docError:"Impossible de charger les documents.",recheck:"Actualiser",closedChat:"Le chat reste disponible jusqu'au",saveFailed:"Impossible d'enregistrer la disponibilité.",saving:"Enregistrement…"},
+ en:{linkUnavailable:"Document link unavailable. Try again.",linkLoading:"Loading document link…",title:"Events",subtitle:"See events, confirm availability and open briefings and documents.",loading:"Loading events…",retry:"Try again",error:"Could not load events.",none:"No events available.",unknown:"Venue not set",future:"Upcoming",ongoing:"LIVE",assigned:"Assigned",deadline:"Registration deadline",expired:"Registration deadline has passed. You can still view this event, but cannot join.",capacityLimit:"Up to {limit} confirmed participants",capacity:"Maximum confirmed participants reached. The waitlist takes priority.",availability:"Confirm availability",event:"Event",setup:"Setup",breakdown:"Breakdown",yes:"Yes",no:"No",save:"SAVE AVAILABILITY",cancel:"I CANNOT ATTEND",cancelQuestion:"No longer able to attend? You can still cancel after the deadline.",cancelReason:"Cancellation reason",reasonHint:"Briefly explain why you cannot attend.",briefing:"Briefing",chat:"Open chats",timesheets:"Timesheets",command:"COMMAND CENTER",emergency:"Emergency information",docs:"Documents",noDocs:"No accessible documents for this event.",open:"OPEN",offline:"OFFLINE IMPORTANT",loadDocs:"Loading documents…",docError:"Could not load documents.",recheck:"Refresh",closedChat:"Event chat stays available until",saveFailed:"Could not save availability.",saving:"Saving…"},
+ de:{linkUnavailable:"Dokumentlink nicht verfügbar. Versuche es erneut.",linkLoading:"Dokumentlink wird geladen…",title:"Veranstaltungen",subtitle:"Veranstaltungen ansehen, Verfügbarkeit bestätigen und Briefings und Dokumente öffnen.",loading:"Veranstaltungen werden geladen…",retry:"Erneut versuchen",error:"Veranstaltungen konnten nicht geladen werden.",none:"Keine Veranstaltungen verfügbar.",unknown:"Ort noch nicht festgelegt",future:"Bevorstehend",ongoing:"LÄUFT",assigned:"Zugewiesen",deadline:"Anmeldefrist",expired:"Die Anmeldefrist ist abgelaufen. Du kannst das Event noch sehen, dich aber nicht mehr anmelden.",capacityLimit:"Höchstens {limit} bestätigte Teilnehmende",capacity:"Maximale Teilnehmerzahl erreicht. Die Warteliste hat Vorrang.",availability:"Verfügbarkeit bestätigen",event:"Veranstaltung",setup:"Aufbau",breakdown:"Abbau",yes:"Ja",no:"Nein",save:"VERFÜGBARKEIT SPEICHERN",cancel:"ICH KANN DOCH NICHT",cancelQuestion:"Du kannst nicht mehr teilnehmen? Eine Absage bleibt möglich.",cancelReason:"Absagegrund",reasonHint:"Erkläre kurz, warum du nicht teilnehmen kannst.",briefing:"Briefing",chat:"Chats öffnen",timesheets:"Stundenzettel",command:"KOMMANDOZENTRALE",emergency:"Notfallinformationen",docs:"Dokumente",noDocs:"Keine zugänglichen Dokumente für diese Veranstaltung.",open:"ÖFFNEN",offline:"OFFLINE WICHTIG",loadDocs:"Dokumente werden geladen…",docError:"Dokumente konnten nicht geladen werden.",recheck:"Aktualisieren",closedChat:"Eventchat verfügbar bis",saveFailed:"Verfügbarkeit konnte nicht gespeichert werden.",saving:"Speichern…"},
 } as const
+
+const documentLinkTtlSeconds=600
+const documentLinkExpiryBufferMs=5000
 
 function EventDocuments({eventId,locale}:{eventId:string;locale:SupportedUiLocale}){
  const db=useMemo(()=>createClient(),[])
@@ -29,7 +32,29 @@ function EventDocuments({eventId,locale}:{eventId:string;locale:SupportedUiLocal
  const [version,setVersion]=useState(0)
  const [signing,setSigning]=useState(false)
  const [missingLinks,setMissingLinks]=useState(false)
- const reload=()=>{setError(false);setRows(null);setUrls({});setMissingLinks(false);setVersion(x=>x+1)}
+ const [expiresAt,setExpiresAt]=useState<number|null>(null)
+ const reload=()=>{setError(false);setRows(null);setUrls({});setExpiresAt(null);setMissingLinks(false);setVersion(x=>x+1)}
+ useEffect(()=>{
+  if(expiresAt===null)return
+  const clearIfExpired=()=>{
+   if(Date.now()<expiresAt)return
+   setUrls({});setExpiresAt(null);setMissingLinks(true)
+  }
+  const timer=window.setTimeout(clearIfExpired,Math.max(0,expiresAt-Date.now()))
+  window.addEventListener("focus",clearIfExpired)
+  document.addEventListener("visibilitychange",clearIfExpired)
+  return()=>{
+   window.clearTimeout(timer)
+   window.removeEventListener("focus",clearIfExpired)
+   document.removeEventListener("visibilitychange",clearIfExpired)
+  }
+ },[expiresAt])
+ const guardLink=(event:React.MouseEvent<HTMLAnchorElement>)=>{
+  if(expiresAt!==null&&Date.now()>=expiresAt){
+   event.preventDefault()
+   setUrls({});setExpiresAt(null);setMissingLinks(true)
+  }
+ }
  useEffect(()=>{
   let alive=true
   void(async()=>{
@@ -41,24 +66,32 @@ function EventDocuments({eventId,locale}:{eventId:string;locale:SupportedUiLocal
     setRows(data);setError(false);setMissingLinks(false);setSigning(true)
     const paths=[...new Set(data.map(x=>x.storage_path).filter(Boolean))]
     const signed:Record<string,string>={}
+    let earliestExpiry:number|null=null
     for(let i=0;i<paths.length&&alive;i+=80){
      const batch=paths.slice(i,i+80)
      let timeout:number|undefined
      try{
+      const requestedAt=Date.now()
       const response=await Promise.race([
-       db.storage.from("work-media").createSignedUrls(batch,600),
+       db.storage.from("work-media").createSignedUrls(batch,documentLinkTtlSeconds),
        new Promise<null>(resolve=>{timeout=window.setTimeout(()=>resolve(null),8000)}),
       ])
       if(!response||response.error)continue
       for(const item of response.data??[]){
-       if(item.path&&item.signedUrl&&batch.includes(item.path))signed[item.path]=item.signedUrl
+       if(item.path&&item.signedUrl&&batch.includes(item.path)){
+        signed[item.path]=item.signedUrl
+        const safeExpiry=requestedAt+documentLinkTtlSeconds*1000-documentLinkExpiryBufferMs
+        earliestExpiry=earliestExpiry===null?safeExpiry:Math.min(earliestExpiry,safeExpiry)
+       }
       }
      }catch{/* An unavailable document stays closed and can be retried. */}
      finally{window.clearTimeout(timeout)}
     }
     if(alive){
-     setUrls(signed)
-     setMissingLinks(data.some(doc=>!signed[doc.storage_path]))
+     const current=earliestExpiry===null||Date.now()<earliestExpiry
+     setUrls(current?signed:{})
+     setExpiresAt(current?earliestExpiry:null)
+     setMissingLinks(data.some(doc=>!current||!signed[doc.storage_path]))
      setSigning(false)
     }
    }catch{if(alive){setError(true);setSigning(false)}}
@@ -78,7 +111,7 @@ function EventDocuments({eventId,locale}:{eventId:string;locale:SupportedUiLocal
     <p className="text-xs text-muted-foreground">{doc.file_name} · {doc.file_size_bytes?Math.ceil(doc.file_size_bytes/1024)+" KB":""}</p>
     {doc.offline_critical?<span className="text-xs font-semibold text-amber-500">{t.offline}</span>:null}
    </div>
-   {urls[doc.storage_path]?<a href={urls[doc.storage_path]} target="_blank" rel="noreferrer" className="rounded-lg border px-3 py-2 text-sm font-bold">{t.open}</a>:signing?<span role="status" className="text-xs text-muted-foreground">{t.linkLoading}</span>:null}
+   {urls[doc.storage_path]?<a href={urls[doc.storage_path]} target="_blank" rel="noreferrer" onClick={guardLink} onAuxClick={guardLink} className="rounded-lg border px-3 py-2 text-sm font-bold">{t.open}</a>:signing?<span role="status" className="text-xs text-muted-foreground">{t.linkLoading}</span>:null}
    </div>
   </article>)}
  </section>

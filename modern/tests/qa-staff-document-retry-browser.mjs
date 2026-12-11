@@ -31,6 +31,7 @@ const stubs={
     return query([])
    }, storage:{from(){return {async createSignedUrls(){
     window.fixture.storageCalls++
+    if(window.fixture.expiry)return {data:[{path:"fixture.pdf",signedUrl:"http://127.0.0.1:39582/download/"+window.fixture.storageCalls}],error:null}
     if(window.fixture.storageCalls===1)return {data:null,error:{message:"Fixture temporary Storage failure"}}
     return {data:[{path:"fixture.pdf",signedUrl:"http://127.0.0.1:39582/download"}],error:null}
    }}}},rpc(){return query([])}}
@@ -40,7 +41,7 @@ const {outputFiles}=await build({...evidencePlan.buildOptions,bundle:true,absWor
  stdin:{resolveDir:root,loader:'tsx',contents:`
   import {createRoot} from 'react-dom/client'
   import {StaffEventsClient} from './components/crew/staff-events-client'
-  window.fixture={storageCalls:0}
+  window.fixture={storageCalls:0,expiry:new URL(location.href).searchParams.has("expiry")}
   createRoot(document.querySelector('main')).render(<StaffEventsClient userId="fixture-staff" focusEvent="limited-event"/>)
  `},
  define:{'process.env.NODE_ENV':'"production"'},
@@ -77,7 +78,27 @@ try{
   assert.deepEqual(errors,[])
   await evidence?.finish(page)
   await page.close()
+  const expiry=await browser.newPage({viewport:lang==='nl'||lang==='de'?{width:390,height:844}:{width:1280,height:800}})
+  await expiry.clock.install({time:new Date('2026-12-11T12:00:00Z')})
+  await expiry.route('http://127.0.0.1:39582/**',route=>route.fulfill(route.request().url().endsWith('/bundle.js')
+   ?{contentType:'text/javascript; charset=utf-8',body:Buffer.from(bundle.contents)}
+   :{contentType:'text/html; charset=utf-8',body:'<!doctype html><html lang="'+lang+'"><main></main><script src="/bundle.js"></script></html>'}))
+  await evidence?.start(expiry)
+  await expiry.goto('http://127.0.0.1:39582/events?expiry=1')
+  const first=expiry.locator('a[href="http://127.0.0.1:39582/download/1"]')
+  await first.waitFor()
+  await expiry.clock.fastForward(9*60_000)
+  assert.equal(await first.count(),1,'A current authorized link remains usable')
+  await expiry.clock.fastForward(61_000)
+  const retryExpired=expiry.getByRole('button',{name:retryName,exact:true})
+  await expiry.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))))
+  assert.equal(await first.count(),0,'Expired Storage links must not stay clickable')
+  await retryExpired.click()
+  await expiry.locator('a[href="http://127.0.0.1:39582/download/2"]').waitFor()
+  assert.equal(await expiry.evaluate(()=>window.fixture.storageCalls),2)
+  await evidence?.finish(expiry)
+  await expiry.close()
  }
  evidence?.write()
- console.log('PASS: an interrupted Staff document link can be requested again in NL/FR/EN/DE')
+ console.log('PASS: interrupted and expired Staff document links can be requested again in NL/FR/EN/DE')
 }finally{await browser.close()}

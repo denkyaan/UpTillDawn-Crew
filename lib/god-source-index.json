@@ -18285,161 +18285,161 @@
   },
   {
     "file": "components/crew/staff-events-client.tsx",
-    "line": 69,
+    "line": 102,
     "kind": "h3",
     "label": "{t.docs}",
     "handler": ""
   },
   {
     "file": "components/crew/staff-events-client.tsx",
-    "line": 71,
+    "line": 104,
     "kind": "button",
     "label": "{t.retry}",
     "handler": "onClick={reload}"
   },
   {
     "file": "components/crew/staff-events-client.tsx",
-    "line": 72,
+    "line": 105,
     "kind": "button",
     "label": "{t.retry}",
     "handler": "onClick={reload}"
   },
   {
     "file": "components/crew/staff-events-client.tsx",
-    "line": 81,
+    "line": 114,
     "kind": "a",
     "label": "{t.open}",
-    "handler": "href={urls[doc.storage_path]}"
+    "handler": "href={urls[doc.storage_path]} onClick={guardLink}"
   },
   {
     "file": "components/crew/staff-events-client.tsx",
-    "line": 101,
+    "line": 134,
     "kind": "form",
     "label": "{([ [\"response\",t.event,previous?.response===\"can\",previous?.response===\"cannot\",\"can\",\"cannot\"], [\"setup_available\",t.setup,previous?.setup_available===true,previous?.setup_availa",
     "handler": "action={submit}"
   },
   {
     "file": "components/crew/staff-events-client.tsx",
-    "line": 102,
+    "line": 135,
     "kind": "input",
     "label": "",
     "handler": ""
   },
   {
     "file": "components/crew/staff-events-client.tsx",
-    "line": 109,
+    "line": 142,
     "kind": "input",
     "label": "",
     "handler": ""
   },
   {
     "file": "components/crew/staff-events-client.tsx",
-    "line": 110,
+    "line": 143,
     "kind": "input",
     "label": "",
     "handler": ""
   },
   {
     "file": "components/crew/staff-events-client.tsx",
-    "line": 112,
+    "line": 145,
     "kind": "button",
     "label": "{saving?t.saving:t.save}",
     "handler": ""
   },
   {
     "file": "components/crew/staff-events-client.tsx",
-    "line": 114,
+    "line": 147,
     "kind": "form",
     "label": "{t.cancelQuestion} {t.cancelReason} {t.cancel}",
     "handler": "action={submit}"
   },
   {
     "file": "components/crew/staff-events-client.tsx",
-    "line": 115,
+    "line": 148,
     "kind": "input",
     "label": "",
     "handler": ""
   },
   {
     "file": "components/crew/staff-events-client.tsx",
-    "line": 116,
+    "line": 149,
     "kind": "input",
     "label": "",
     "handler": ""
   },
   {
     "file": "components/crew/staff-events-client.tsx",
-    "line": 117,
+    "line": 150,
     "kind": "input",
     "label": "",
     "handler": ""
   },
   {
     "file": "components/crew/staff-events-client.tsx",
-    "line": 118,
+    "line": 151,
     "kind": "input",
     "label": "",
     "handler": ""
   },
   {
     "file": "components/crew/staff-events-client.tsx",
-    "line": 120,
+    "line": 153,
     "kind": "textarea",
     "label": "",
     "handler": ""
   },
   {
     "file": "components/crew/staff-events-client.tsx",
-    "line": 121,
+    "line": 154,
     "kind": "button",
     "label": "{t.cancel}",
     "handler": ""
   },
   {
     "file": "components/crew/staff-events-client.tsx",
-    "line": 127,
+    "line": 160,
     "kind": "functie",
     "label": "StaffEventsClient",
     "handler": "StaffEventsClient"
   },
   {
     "file": "components/crew/staff-events-client.tsx",
-    "line": 184,
+    "line": 217,
     "kind": "h1",
     "label": "{t.title}",
     "handler": ""
   },
   {
     "file": "components/crew/staff-events-client.tsx",
-    "line": 186,
+    "line": 219,
     "kind": "button",
     "label": "{t.retry}",
     "handler": "onClick={()=>{setLoading(true);setError(false);setRevision(x=>x+1)}}"
   },
   {
     "file": "components/crew/staff-events-client.tsx",
-    "line": 207,
+    "line": 240,
     "kind": "Link",
     "label": "{t.command}",
     "handler": "href={\"/events/\"+event.id+\"/command\"}"
   },
   {
     "file": "components/crew/staff-events-client.tsx",
-    "line": 208,
+    "line": 241,
     "kind": "Link",
     "label": "{t.timesheets}",
     "handler": "href={\"/timesheets?event=\"+encodeURIComponent(event.id)}"
   },
   {
     "file": "components/crew/staff-events-client.tsx",
-    "line": 209,
+    "line": 242,
     "kind": "Link",
     "label": "{t.briefing}",
     "handler": "href={\"/briefings?event=\"+encodeURIComponent(event.id)}"
   },
   {
     "file": "components/crew/staff-events-client.tsx",
-    "line": 222,
+    "line": 255,
     "kind": "Link",
     "label": "{t.chat}",
     "handler": "href=\"/chat\""
