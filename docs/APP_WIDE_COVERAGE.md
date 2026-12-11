@@ -71,13 +71,14 @@ verification in their own evidence reports.
 
 ### Chromium component evidence
 
-The existing local address-keyboard and Staff capacity fixtures can also record
+The existing local address-keyboard, Staff capacity and Staff document fixtures can also record
 source-mapped Chromium execution. The evidence is opt-in and does not change
 the default browser suite or publish anything. From the repository root:
 
 ```sh
 UPT_BROWSER_SOURCE_EVIDENCE_DIR=artifacts/ui-evidence node modern/tests/qa-address-keyboard-submit-browser.mjs
 UPT_BROWSER_SOURCE_EVIDENCE_DIR=artifacts/ui-evidence node modern/tests/qa-staff-event-capacity-browser.mjs
+UPT_BROWSER_SOURCE_EVIDENCE_DIR=artifacts/ui-evidence node modern/tests/qa-staff-document-retry-browser.mjs
 ```
 
 The JSON reports bind observations to the checkout, the tested bundle and the
