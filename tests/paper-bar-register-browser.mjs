@@ -53,6 +53,11 @@ else if(query.get('screen')==='half')root.render(<PaperBarRegister locale="nl" v
  receivedShift={5} products={[{id:'sample',name:'Voorbeeld',menu:'softs',vouchers:7.5,available:4}]}
  recordOrder={async order=>{window.orders.push(order);return true}}/>)
 else if(query.get('screen')==='pieces')root.render(<HalfPieces/>)
+else if(query.get('screen')==='signed-keyboard')root.render(<PaperBarRegister locale={query.get('locale')||'nl'}
+ voucherPolicy={{vouchersPerStrip:5,allowHalf:true}}
+ products={[{id:'sample',name:'Sample',menu:'softs',vouchers:2,available:4}]}
+ checkVouchers={()=>new Promise(resolve=>{window.completeCheck=()=>resolve('matching')})}
+ recordOrder={async order=>{window.orders.push(order);return true}}/>)
 else if(query.get('screen')==='admin')root.render(<Catalog/>)
 else if(query.get('screen')==='merch')root.render(<MerchTileRegister locale={query.get('locale')||'nl'} products={[
  {id:'shirt',name:'Shirt',menu:'t-shirts',priceCents:1238,available:4},
@@ -136,6 +141,41 @@ try {
    assert.deepEqual((await page.evaluate(()=>window.orders)).map(x=>[x.collected,x.receivedHalfPieces]),[[2,2],[2,0],[2,0]])
    console.log('PASS isolated bar tender composition and reset',locale,mobileMode?'mobile':'desktop')
   }finally{await context.close()}
+ }
+ const voucherCheckLabels={nl:'Controleer vóór ontvangst',en:'Check before accepting',fr:'Vérifier avant de recevoir',de:'Vor Annahme prüfen'}
+ for(const [locale,check] of Object.entries(voucherCheckLabels)){
+  const [,whole,,finish,next]=localeHalf[locale]
+  await desktop.goto(url+'?screen=signed-keyboard&locale='+locale)
+  const button=name=>desktop.getByRole('button',{name,exact:true})
+  const sample=desktop.getByRole('button',{name:/^Sample,/})
+  await sample.press('Enter')
+  assert.equal(await button(whole).isDisabled(),true)
+  await button(check).press('Enter')
+  await desktop.waitForFunction(()=>typeof window.completeCheck==='function')
+  await desktop.evaluate(()=>window.completeCheck())
+  await button(whole).and(desktop.locator('button:not([disabled])')).waitFor()
+  assert.equal(await button(whole).evaluate(b=>b===document.activeElement),true,
+   locale+': precheck must hand keyboard focus to the first voucher count')
+  await desktop.keyboard.press('Enter')
+  await desktop.keyboard.press('Enter')
+  assert.equal(await button(finish).isEnabled(),true)
+  await button(finish).press('Enter')
+  await button(next).waitFor()
+  assert.deepEqual((await desktop.evaluate(()=>window.orders)).map(o=>o.collected),[2])
+  await button(next).press('Enter')
+  assert.equal(await desktop.getByRole('button',{name:'Softs',exact:true}).evaluate(b=>b===document.activeElement),true)
+  await desktop.goto(url+'?screen=signed-keyboard&locale='+locale)
+  await sample.press('Enter')
+  await button(check).press('Enter')
+  await desktop.waitForFunction(()=>typeof window.completeCheck==='function')
+  const menu=button('Softs')
+  await menu.focus()
+  await desktop.evaluate(()=>window.completeCheck())
+  await button(whole).and(desktop.locator('button:not([disabled])')).waitFor()
+  assert.equal(await menu.evaluate(b=>b===document.activeElement),true,
+   locale+': precheck must not steal focus after the operator moves it')
+  assert.equal(await desktop.evaluate(()=>window.orders.length),0)
+  console.log('PASS signed bar keyboard precheck, count, receipt and next',locale)
  }
  await desktop.goto(url)
  const cup=desktop.getByRole('button',{name:/^Cup/})

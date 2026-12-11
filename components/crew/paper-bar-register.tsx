@@ -179,6 +179,15 @@ function TileRegister(props:RegisterProps){
  const busy=useRef(false)
  const receiptHeading=useRef<HTMLHeadingElement>(null)
  const firstMenu=useRef<HTMLButtonElement>(null)
+ const firstVoucherCount=useRef<HTMLButtonElement>(null)
+ const voucherFocusSource=useRef<HTMLButtonElement|null>(null)
+ useEffect(()=>{
+  if(pending||!voucherFocusSource.current)return
+  const source=voucherFocusSource.current
+  voucherFocusSource.current=null
+  const active=source.ownerDocument.activeElement
+  if(vouchersVerified&&(active===source||active===source.ownerDocument.body))firstVoucherCount.current?.focus()
+ },[pending,vouchersVerified])
  const restoreMenuFocus=useRef(false)
  useEffect(()=>{
   if(completed)receiptHeading.current?.focus()
@@ -262,8 +271,9 @@ function TileRegister(props:RegisterProps){
    return {basket:copy,cups:useCups?matchCups(copy,previous.cups)?.chargedCups??0:0}
   })
  }
- async function verifyVouchers(){
+ async function verifyVouchers(source:HTMLButtonElement){
   if(!checkVouchers||busy.current||voucherLocked||!safe||!valid)return
+  voucherFocusSource.current=source.ownerDocument.activeElement===source?source:null
   busy.current=true
   setVoucherNotice(null)
   setVouchersVerified(false)
@@ -363,10 +373,10 @@ function TileRegister(props:RegisterProps){
   </fieldset>}
   {track&&(basket.size>0||receivedUnits>0)&&<fieldset className={styles.cupPractice}>
    <legend>{receivedLabel}</legend>
-   {checkVouchers&&!vouchersVerified&&<button type="button" disabled={pending||!safe||!valid} onClick={()=>void verifyVouchers()}>{barTenderWords[locale][0]}</button>}
+   {checkVouchers&&!vouchersVerified&&<button type="button" disabled={pending||!safe||!valid} onClick={event=>void verifyVouchers(event.currentTarget)}>{barTenderWords[locale][0]}</button>}
    {voucherLocked&&<p className={styles.help}>{barTenderWords[locale][3]}</p>}
    <div className="flex flex-wrap">
-    <button type="button" disabled={pending||voucherDisabled} aria-label={oneLabel} onClick={()=>receive(1)}>+ {price(1)}</button>
+    <button type="button" ref={firstVoucherCount} disabled={pending||voucherDisabled} aria-label={oneLabel} onClick={()=>receive(1)}>+ {price(1)}</button>
     {voucherPolicy&&voucherPolicy.vouchersPerStrip>1&&<button type="button" disabled={pending||voucherDisabled} aria-label={stripLabel} onClick={()=>receive(voucherPolicy.vouchersPerStrip)}>+ {price(voucherPolicy.vouchersPerStrip)}</button>}
     {allowHalf&&<button type="button" disabled={pending||voucherDisabled} aria-label={halfLabel} onClick={()=>receive(.5)}>+ {price(.5)}</button>}
     <button type="button" disabled={pending||!(checkVouchers?voucherLocked:receivedUnits>0)}
