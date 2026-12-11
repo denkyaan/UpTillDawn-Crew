@@ -27,22 +27,23 @@ async function createBooking(form:FormData){
  const artist_name=String(form.get("artist_name")??"").trim()
  const event_id=eventArtistId(form.get("event_id"))
  if(!event_id||adminEvent&&adminEvent!==event_id)throw new Error("Event unavailable")
- const agency_contact_id=String(form.get("agency_contact_id")??"")
+ const agencyInput=form.get("agency_contact_id")
+ const agency_contact_id=eventArtistId(agencyInput)
  const rider_notes=String(form.get("rider_notes")??"").trim()
  const internal_notes=String(form.get("internal_notes")??"").trim()
  const rawFee=String(form.get("fee_amount")??"").trim()
  const fee_amount=rawFee===""?null:Number(rawFee)
  const performance=String(form.get("performance_at")??"")
  const performanceDate=bookingPerformanceTime(performance)
- if(!artist_name||artist_name.length>180||rider_notes.length>5000||internal_notes.length>5000||agency_contact_id&&!/^[0-9a-f-]{36}$/i.test(agency_contact_id)||fee_amount!==null&&(!Number.isFinite(fee_amount)||fee_amount<0||fee_amount>999999999)||performanceDate===undefined)throw new Error("Invalid booking details")
+ if(!artist_name||artist_name.length>180||rider_notes.length>5000||internal_notes.length>5000||(agencyInput!==null&&agencyInput!==""&&!agency_contact_id)||fee_amount!==null&&(!Number.isFinite(fee_amount)||fee_amount<0||fee_amount>999999999)||performanceDate===undefined)throw new Error("Invalid booking details")
  const {data:event,error:eventError}=await db.from("events").select("id").eq("id",event_id).maybeSingle()
  if(eventError||event?.id!==event_id)throw new Error("Event unavailable")
  if(agency_contact_id){
-  const {data:agency}=await db.from("admin_counterparties").select("id").eq("id",agency_contact_id).maybeSingle()
-  if(!agency)throw new Error("Agency unavailable")
+  const {data:agency,error:agencyError}=await db.from("admin_counterparties").select("id,kind").eq("id",agency_contact_id).maybeSingle()
+  if(agencyError||agency?.id!==agency_contact_id||!["supplier","both"].includes(agency.kind))throw new Error("Agency unavailable")
  }
  const {data:booking,error}=await db.from("admin_artist_bookings").insert({
-  artist_name,event_id,agency_contact_id:agency_contact_id||null,
+  artist_name,event_id,agency_contact_id,
   fee_amount,performance_at:performanceDate,
   rider_notes:rider_notes||null,internal_notes:internal_notes||null,
   status:"enquiry",currency:"EUR"
