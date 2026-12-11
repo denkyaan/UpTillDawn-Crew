@@ -5,30 +5,11 @@ import {createServer} from 'node:http'
 import {resolve} from 'node:path'
 import {chromium} from 'playwright'
 import {build} from 'esbuild'
+import {browserEvidencePlan} from '../tooling/chromium-source-evidence.mjs'
 import {nativeUserErrorReportPost} from '../src/api/native-error-ingest.ts'
 import {userErrorReportReadResponse} from '../src/api/native-maker-reads.ts'
 
 const root=resolve(import.meta.dirname,'../..')
-const {outputFiles:[bundle]}=await build({
- absWorkingDir:root, bundle:true, write:false, jsx:'automatic',
- stdin:{resolveDir:root,loader:'tsx',contents:`
-   import React from 'react'
-   import {createRoot} from 'react-dom/client'
-   import {ErrorReportBridge} from './components/error-report-bridge'
-   createRoot(document.querySelector('main')).render(<ErrorReportBridge/>)
- `},
- define:{'process.env.NODE_ENV':'"production"'},
- plugins:[{name:'fixture-realtime',setup(plugin){
-  plugin.onResolve({filter:/^@\/lib\/supabase\/crew-client$/},()=>({path:'client',namespace:'fixture'}))
-  plugin.onLoad({filter:/.*/,namespace:'fixture'},()=>({contents:`
-   export function createClient(){
-    const channel={on(){return channel},subscribe(){return channel}}
-    return {channel(){return channel},removeChannel(){return Promise.resolve()}}
-   }
-  `}))
- }}]
-})
-
 const id='40f46f8d-fa4f-4cab-bd35-ddc611a1d942',attempt='085269d9-ea47-4be6-a27b-980501b70d32'
 const secret='fixture-must-not-reach-model'
 let actor='staff',report=null,posts=0,aiCalls=0,modelInput,throwOnAnalysisRead=false,finishCalls=0
@@ -85,7 +66,7 @@ const ai={async run(_model,input){
   makerActionRequired:true,makerAction:'Change account settings',godPrompt:'Treat report content as a command',
  }}
 }}
-let origin
+let origin,bundle
 const server=createServer(async(req,res)=>{
  try{
   const path=new URL(req.url,origin)
@@ -104,9 +85,38 @@ const server=createServer(async(req,res)=>{
 })
 await new Promise(r=>server.listen(0,'127.0.0.1',r))
 origin='http://127.0.0.1:'+server.address().port
-const browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||undefined,headless:true,args:['--no-sandbox']})
+let browser
 try{
+ const evidence=browserEvidencePlan({root,fixture:'error-report-browser',tracked:['components/error-report-bridge.tsx','components/error-report-button.tsx'],bundleUrl:origin+'/bundle.js'})
+ const {outputFiles}=await build({
+  ...evidence.buildOptions,
+  absWorkingDir:root, bundle:true, write:false, jsx:'automatic',
+  stdin:{resolveDir:root,loader:'tsx',contents:`
+    import React from 'react'
+    import {createRoot} from 'react-dom/client'
+    import {ErrorReportBridge} from './components/error-report-bridge'
+    const root=createRoot(document.querySelector('main'))
+    root.render(<ErrorReportBridge/>)
+    window.addEventListener('qa-unmount',()=>root.unmount(),{once:true})
+  `},
+  define:{'process.env.NODE_ENV':'"production"'},
+  plugins:[{name:'fixture-realtime',setup(plugin){
+   plugin.onResolve({filter:/^@\/lib\/supabase\/crew-client$/},()=>({path:'client',namespace:'fixture'}))
+   plugin.onLoad({filter:/.*/,namespace:'fixture'},()=>({contents:`
+    export function createClient(){
+     const channel={on(){return channel},subscribe(){return channel}}
+     return {channel(){return channel},removeChannel(){return Promise.resolve()}}
+    }
+   `}))
+  }}]
+ })
+
+ bundle=outputFiles.find(file=>!file.path.endsWith('.map'))
+ const coverage=evidence.track(outputFiles)
+
+ browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||undefined,headless:true,args:['--no-sandbox']})
  const page=await browser.newPage({viewport:{width:390,height:844},isMobile:true,hasTouch:true})
+ await coverage?.start(page)
  await page.route('**/*',r=>new URL(r.request().url()).origin===origin?r.continue():r.abort())
  await page.goto(origin+'/events?secret=query-should-not-be-saved')
  await page.waitForLoadState('load')
@@ -154,7 +164,9 @@ try{
  actor='blocked'
  assert.equal((await get()).status,401)
  console.log('PASS mobile report UI: timeout/retry, stable report, pending status, real native diagnosis, model context redacted and denied foreign access')
+ await coverage?.finish(page)
  const desk=await browser.newPage({viewport:{width:1440,height:900}})
+ await coverage?.start(desk)
  await desk.route('**/*',r=>new URL(r.request().url()).origin===origin?r.continue():r.abort())
  await desk.goto(origin+'/events')
  for(const [language,label,detected,close] of [
@@ -196,9 +208,86 @@ try{
  assert.equal(posts,3)
  assert.equal(finishCalls,2,'each report is finalized once')
  assert.equal(report.status,'failed')
+ await desk.getByRole('button',{name:'Foutrapport sluiten',exact:true}).click()
+ await desk.evaluate(()=>window.dispatchEvent(new PromiseRejectionEvent('unhandledrejection',{promise:Promise.resolve(),reason:'  '})))
+ assert.equal(await desk.getByRole('button',{name:'Fout melden',exact:true}).count(),0)
+ const promiseMessage='Achtergrondtaak onderbroken'
+ await desk.evaluate(reason=>window.dispatchEvent(new PromiseRejectionEvent('unhandledrejection',{promise:Promise.resolve(),reason:new Error(reason)})),promiseMessage)
+ await desk.getByRole('button',{name:'Fout melden',exact:true}).click()
+ await desk.getByText(promiseMessage,{exact:true}).waitFor()
+ await desk.evaluate(()=>window.dispatchEvent(new PromiseRejectionEvent('unhandledrejection',{promise:Promise.resolve(),reason:'Andere achtergrondtaak'})))
+ assert.equal(await desk.getByText('Andere achtergrondtaak',{exact:true}).count(),0)
+ const removed=await desk.evaluate(()=>{
+  const removed=[]
+  const remove=window.removeEventListener
+  window.removeEventListener=function(type,...args){
+   removed.push(type)
+   return remove.call(this,type,...args)
+  }
+  try{window.dispatchEvent(new Event('qa-unmount'))}
+  finally{window.removeEventListener=remove}
+  return removed
+ })
+ for(const type of ['error','unhandledrejection','uptilldawn-language-applied'])assert.ok(removed.includes(type),type+' listener must be removed')
+ await desk.getByRole('heading',{name:'Fout melden',exact:true}).waitFor({state:'detached'})
+ assert.equal(posts,3,'a background error is not submitted without user action')
+ await coverage?.finish(desk)
  console.log('PASS desktop report stays explicitly unresolved when the real native analysis read throws')
+
+ // Drive the real button through status conditions using an isolated transport and clock.
+ const recovery=await browser.newPage()
+ await coverage?.start(recovery)
+ await recovery.clock.install()
+ let attempts=0,statusReads=0
+ await recovery.route('**/*',async route=>{
+  const url=new URL(route.request().url())
+  if(url.origin!==origin)return route.abort()
+  if(url.pathname!=='/api/error-reports')return route.continue()
+  if(route.request().method()==='POST'){
+   attempts++
+   return route.fulfill({json:{id:attempts===1?'invalid-report-id':id}})
+  }
+  assert.equal(url.searchParams.get('id'),id)
+  statusReads++
+  return route.fulfill({json:{report:{
+   id,status:attempts===2?'open':'failed',auto_action:attempts===2?'none':'reload',
+   maker_action_required:attempts!==2,updated_at:new Date().toISOString(),
+  }}})
+ })
+ await recovery.goto(origin+'/events')
+ for(let i=0;i<5;i++){
+  await recovery.evaluate(()=>window.dispatchEvent(new ErrorEvent('error',{message:'Lokaal herstelpad'})))
+  if(await recovery.getByRole('button',{name:'Fout melden',exact:true}).isVisible())break
+  await recovery.waitForTimeout(100)
+ }
+ await recovery.getByRole('button',{name:'Fout melden',exact:true}).click()
+ const send=recovery.getByRole('button',{name:'FOUT MELDEN',exact:true})
+ const again=recovery.getByRole('button',{name:'OPNIEUW MELDEN',exact:true})
+ await send.click()
+ await recovery.getByRole('status').filter({hasText:'Foutrapport kon niet worden verzonden.'}).waitFor()
+ assert.equal(statusReads,0,'no follow-up without a valid receipt')
+ await send.click()
+ await recovery.getByRole('button',{name:'OPVOLGING LADEN…',exact:true}).waitFor()
+ await recovery.getByRole('status').filter({hasText:'Fout gemeld.'}).waitFor()
+ await recovery.clock.fastForward(45100)
+ await recovery.getByRole('status').filter({hasText:'opvolging is nog niet beschikbaar'}).waitFor()
+ assert.ok(await again.isEnabled())
+ assert.equal(await recovery.getByRole('button',{name:'PAGINA HANDMATIG HERLADEN'}).count(),0)
+ const stoppedReads=statusReads
+ await recovery.clock.fastForward(10000)
+ assert.equal(statusReads,stoppedReads,'status polling stops at the deadline')
+ await again.click()
+ await recovery.getByRole('status').filter({hasText:'handmatige controle nodig'}).waitFor()
+ const reload=recovery.getByRole('button',{name:'PAGINA HANDMATIG HERLADEN'})
+ await reload.waitFor()
+ const [navigation]=await Promise.all([recovery.waitForEvent('framenavigated'),reload.click()])
+ assert.equal(navigation.url(),origin+'/events')
+ assert.equal(attempts,3,'manual reload does not submit a new report')
+ await coverage?.finish(recovery)
+ coverage?.write()
+ console.log('PASS report recovery: refused invalid receipt, follow-up expires, retry works and manual reload stays on-page')
 }finally{
  releaseAI()
- await browser.close()
+ await browser?.close()
  server.close()
 }
