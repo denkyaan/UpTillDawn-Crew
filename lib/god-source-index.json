@@ -11026,45 +11026,45 @@
   },
   {
     "file": "components/crew/sync-center.tsx",
-    "line": 31,
+    "line": 33,
     "kind": "functie",
     "label": "SyncCenter",
     "handler": "SyncCenter"
   },
   {
     "file": "components/crew/sync-center.tsx",
-    "line": 113,
+    "line": 141,
     "kind": "button",
     "label": "OPNIEUW SYNCHRONISEREN",
     "handler": "onClick={retry}"
   },
   {
     "file": "components/crew/sync-center.tsx",
-    "line": 121,
+    "line": 149,
     "kind": "h2",
     "label": "{labels[op.type] || op.type}",
     "handler": ""
   },
   {
     "file": "components/crew/sync-center.tsx",
-    "line": 131,
+    "line": 159,
     "kind": "button",
     "label": "Definitief uit wachtrij verwijderen",
-    "handler": "onClick={() => discardOperation(op)}"
+    "handler": "onClick={() => void discard('operation', op.id)}"
   },
   {
     "file": "components/crew/sync-center.tsx",
-    "line": 137,
+    "line": 165,
     "kind": "h2",
     "label": "{labels[upload.kind]}",
     "handler": ""
   },
   {
     "file": "components/crew/sync-center.tsx",
-    "line": 143,
+    "line": 171,
     "kind": "button",
     "label": "Bestand definitief verwijderen",
-    "handler": "onClick={() => discardUpload(upload)}"
+    "handler": "onClick={() => void discard('upload', upload.id)}"
   },
   {
     "file": "components/crew/task-controls.tsx",
@@ -17676,7 +17676,7 @@
   },
   {
     "file": "lib/ui-translation-catalog-crew-extra.ts",
-    "line": 193,
+    "line": 255,
     "kind": "functie",
     "label": "translateCrewExtraUi",
     "handler": "translateCrewExtraUi"

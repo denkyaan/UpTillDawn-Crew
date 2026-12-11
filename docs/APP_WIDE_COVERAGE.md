@@ -71,7 +71,7 @@ verification in their own evidence reports.
 ### Chromium component evidence
 
 The local address-keyboard, Staff capacity, Staff document, notification removal
-and Error AI report fixtures can also record source-mapped Chromium execution. The evidence is opt-in and does not change
+offline queue removal and Error AI report fixtures can also record source-mapped Chromium execution. The evidence is opt-in and does not change
 the default browser suite or publish anything. From the repository root:
 
 ```sh
@@ -80,6 +80,7 @@ UPT_BROWSER_SOURCE_EVIDENCE_DIR=artifacts/ui-evidence node modern/tests/qa-staff
 UPT_BROWSER_SOURCE_EVIDENCE_DIR=artifacts/ui-evidence node modern/tests/qa-staff-document-retry-browser.mjs
 UPT_BROWSER_SOURCE_EVIDENCE_DIR=artifacts/ui-evidence node modern/tests/qa-local-error-report-browser.mjs
 UPT_BROWSER_SOURCE_EVIDENCE_DIR=artifacts/ui-evidence node modern/tests/qa-notification-dismiss-keyboard-browser.mjs
+UPT_BROWSER_SOURCE_EVIDENCE_DIR=artifacts/ui-evidence node modern/tests/qa-sync-discard-browser.mjs
 ```
 
 The JSON reports bind observations to the checkout, the tested bundle and the
@@ -94,3 +95,7 @@ and background failures, a missing or invalid receipt, status timeout, retry,
 manual reload, localized labels, unresolved analysis and listener cleanup. The
 report store and AI response are fixtures. The result
 does not verify a live model, the escalation schedule or Maker diagnostics.
+
+The offline queue fixture uses actual local IndexedDB transactions on a fake
+account in Chromium. It tests cancellation, aborted removal, a retry, and items
+removed elsewhere without contacting production storage or a remote server.
