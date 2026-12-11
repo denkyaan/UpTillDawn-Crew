@@ -87,7 +87,7 @@ export function AddressAutocomplete({
     setEdited(false)
     setSuggestions([])
     setActive(-1)
-    setFocused(false)
+    // Keep actual focus so a subsequent edit can start another lookup.
     setError(false)
     onSelect?.(item)
   }
