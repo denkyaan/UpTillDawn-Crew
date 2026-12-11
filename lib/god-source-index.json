@@ -8751,273 +8751,273 @@
   },
   {
     "file": "components/crew/chat-client.tsx",
-    "line": 37,
+    "line": 45,
     "kind": "a",
     "label": "",
     "handler": "href={attachment.url}"
   },
   {
     "file": "components/crew/chat-client.tsx",
-    "line": 38,
+    "line": 46,
     "kind": "a",
     "label": "Document openen",
     "handler": "href={attachment.url}"
   },
   {
     "file": "components/crew/chat-client.tsx",
-    "line": 80,
+    "line": 88,
     "kind": "functie",
     "label": "ChatClient",
     "handler": "ChatClient"
   },
   {
     "file": "components/crew/chat-client.tsx",
-    "line": 830,
+    "line": 845,
     "kind": "h1",
     "label": "Chat",
     "handler": ""
   },
   {
     "file": "components/crew/chat-client.tsx",
-    "line": 832,
+    "line": 847,
     "kind": "h2",
     "label": "{translateRuntimeUi('Gelezen door',uiLocale)}",
     "handler": ""
   },
   {
     "file": "components/crew/chat-client.tsx",
-    "line": 832,
+    "line": 847,
     "kind": "button",
     "label": "",
     "handler": "onClick={()=>setReadersMessage(null)}"
   },
   {
     "file": "components/crew/chat-client.tsx",
-    "line": 835,
+    "line": 850,
     "kind": "button",
     "label": "{channelName(selectedChannel)} Tik om van chat te wisselen",
     "handler": "onClick={()=>setPickerOpen(open=>!open)}"
   },
   {
     "file": "components/crew/chat-client.tsx",
-    "line": 840,
+    "line": 855,
     "kind": "button",
     "label": "",
     "handler": "onClick={()=>{setPrivatePickerOpen(open=>!open);setPickerOpen(false)}}"
   },
   {
     "file": "components/crew/chat-client.tsx",
-    "line": 841,
+    "line": 856,
     "kind": "button",
     "label": "",
     "handler": "onClick={()=>void deletePrivateChat()}"
   },
   {
     "file": "components/crew/chat-client.tsx",
-    "line": 848,
+    "line": 863,
     "kind": "select",
     "label": "{translateRuntimeUi('Alle berichten',uiLocale)} {translateRuntimeUi('Alleen @mentions en antwoorden',uiLocale)} {translateRuntimeUi('Gedempt',uiLocale)}",
     "handler": ""
   },
   {
     "file": "components/crew/chat-client.tsx",
-    "line": 854,
+    "line": 869,
     "kind": "button",
     "label": "",
     "handler": "onClick={()=>{setSearchOpen(open=>!open);setPinsOpen(false);setProfileOpen(false)}}"
   },
   {
     "file": "components/crew/chat-client.tsx",
-    "line": 855,
+    "line": 870,
     "kind": "button",
     "label": "{currentPins.length>0&& {currentPins.length} }",
     "handler": "onClick={()=>{setPinsOpen(open=>!open);setSearchOpen(false);setProfileOpen(false);void loadPins(effectiveSelected)}}"
   },
   {
     "file": "components/crew/chat-client.tsx",
-    "line": 856,
+    "line": 871,
     "kind": "button",
     "label": "",
     "handler": "onClick={()=>{setProfileOpen(open=>!open);setSearchOpen(false);setPinsOpen(false)}}"
   },
   {
     "file": "components/crew/chat-client.tsx",
-    "line": 863,
+    "line": 878,
     "kind": "button",
     "label": "{pin.body||translateRuntimeUi('Bestand',uiLocale)} {new Date(pin.pinned_at).toLocaleString()}",
     "handler": "onClick={()=>{void ensureMessageVisible(pin.message_id);setPinsOpen(false)}}"
   },
   {
     "file": "components/crew/chat-client.tsx",
-    "line": 870,
+    "line": 885,
     "kind": "input",
     "label": "setSearchQuery(event.target.value)} placeholder={translateRuntimeUi('Zoek in chat…',uiLocale)} className=\"rounded-xl border bg-background px-3 py-2 text-sm sm:col-span-2\"/>",
     "handler": ""
   },
   {
     "file": "components/crew/chat-client.tsx",
-    "line": 871,
+    "line": 886,
     "kind": "select",
     "label": "{translateRuntimeUi('Iedereen',uiLocale)} {currentPeople.map(person=> {person.full_name} )}",
     "handler": ""
   },
   {
     "file": "components/crew/chat-client.tsx",
-    "line": 872,
+    "line": 887,
     "kind": "select",
     "label": "{translateRuntimeUi('Alle berichten',uiLocale)} {translateRuntimeUi('Elke bijlage',uiLocale)} {translateRuntimeUi('Afbeeldingen/video',uiLocale)} {translateRuntimeUi('Documenten',u",
     "handler": ""
   },
   {
     "file": "components/crew/chat-client.tsx",
-    "line": 873,
+    "line": 888,
     "kind": "input",
     "label": "setSearchFrom(event.target.value)} className=\"mt-1 block w-full rounded-xl border bg-background px-3 py-2 text-sm text-foreground\"/>",
     "handler": ""
   },
   {
     "file": "components/crew/chat-client.tsx",
-    "line": 874,
+    "line": 889,
     "kind": "input",
     "label": "setSearchTo(event.target.value)} className=\"mt-1 block w-full rounded-xl border bg-background px-3 py-2 text-sm text-foreground\"/>",
     "handler": ""
   },
   {
     "file": "components/crew/chat-client.tsx",
-    "line": 876,
+    "line": 891,
     "kind": "button",
     "label": "{searchBusy?translateRuntimeUi('Zoeken…',uiLocale):translateRuntimeUi('Zoek',uiLocale)}",
     "handler": "onClick={()=>void runSearch()}"
   },
   {
     "file": "components/crew/chat-client.tsx",
-    "line": 877,
+    "line": 892,
     "kind": "button",
     "label": "{result.body||translateRuntimeUi('Bestand',uiLocale)} {result.sender_id?directory.get(result.sender_id)?.full_name||translateRuntimeUi('Personeelslid',uiLocale):'Up Till Dawn'} · {",
     "handler": "onClick={()=>{void ensureMessageVisible(result.id);setSearchOpen(false)}}"
   },
   {
     "file": "components/crew/chat-client.tsx",
-    "line": 880,
+    "line": 895,
     "kind": "button",
     "label": "",
     "handler": "onClick={()=>setPickerOpen(false)}"
   },
   {
     "file": "components/crew/chat-client.tsx",
-    "line": 889,
+    "line": 904,
     "kind": "button",
     "label": "",
     "handler": "onClick={()=>setPrivatePickerOpen(false)}"
   },
   {
     "file": "components/crew/chat-client.tsx",
-    "line": 890,
+    "line": 905,
     "kind": "input",
     "label": "setPrivateSearch(event.target.value)} placeholder=\"Zoek persoon…\" className=\"mt-3 w-full rounded-xl border bg-background px-3 py-2 text-sm\"/>",
     "handler": ""
   },
   {
     "file": "components/crew/chat-client.tsx",
-    "line": 892,
+    "line": 907,
     "kind": "button",
     "label": "{profilePhotoUrls[member.id]? : {(member.full_name||'').split(/\\s+/).map(part=>part[0]).join('').slice(0,2).toUpperCase()} } {member.full_name}",
     "handler": "onClick={()=>void startPrivateChat(member.id)}"
   },
   {
     "file": "components/crew/chat-client.tsx",
-    "line": 901,
+    "line": 922,
     "kind": "button",
     "label": "{loadingOlder?translateRuntimeUi('Oudere berichten laden…',uiLocale):translateRuntimeUi('Oudere berichten laden',uiLocale)}",
     "handler": "onClick={()=>void loadOlder()}"
   },
   {
     "file": "components/crew/chat-client.tsx",
-    "line": 944,
+    "line": 965,
     "kind": "button",
     "label": "{translateRuntimeUi('Gelezen door',uiLocale)}",
     "handler": "onClick={()=>void showReaders(message.id)}"
   },
   {
     "file": "components/crew/chat-client.tsx",
-    "line": 945,
+    "line": 966,
     "kind": "button",
     "label": "{translateRuntimeUi(translated!==undefined?'Origineel':translating===translationKey?'Vertalen…':'Vertaal',uiLocale)}",
     "handler": "onClick={()=>translated!==undefined\n                  ?setOriginalMessages(previous=>rememberChatTranslation(previous,originalKey,true))\n                  :void translateMessage(message.id,message.body||'',cachedTranslat"
   },
   {
     "file": "components/crew/chat-client.tsx",
-    "line": 948,
+    "line": 969,
     "kind": "button",
     "label": "{translateRuntimeUi('Antwoorden',uiLocale)}",
     "handler": "onClick={()=>{setReplyTo(message);setPendingDraftReplyId(null);requestAnimationFrame(()=>textareaRef.current?.focus())}}"
   },
   {
     "file": "components/crew/chat-client.tsx",
-    "line": 949,
+    "line": 970,
     "kind": "button",
     "label": "{translateRuntimeUi(isPinned?'Pin verwijderen':'Vastpinnen',uiLocale)}",
     "handler": "onClick={()=>void togglePin(message.id,!isPinned)}"
   },
   {
     "file": "components/crew/chat-client.tsx",
-    "line": 950,
+    "line": 971,
     "kind": "button",
     "label": "Modereer",
     "handler": "onClick={()=>moderate(message.id)}"
   },
   {
     "file": "components/crew/chat-client.tsx",
-    "line": 962,
+    "line": 983,
     "kind": "button",
     "label": "{profilePhotoUrls[person.id]? : {person.full_name.split(/\\s+/).map(part=>part[0]).join('').slice(0,2).toUpperCase()} } {person.full_name}",
     "handler": "onClick={()=>selectMention(person)}"
   },
   {
     "file": "components/crew/chat-client.tsx",
-    "line": 974,
+    "line": 995,
     "kind": "button",
     "label": "",
     "handler": "onClick={()=>{setReplyTo(null);setPendingDraftReplyId(null)}}"
   },
   {
     "file": "components/crew/chat-client.tsx",
-    "line": 977,
+    "line": 998,
     "kind": "button",
     "label": "",
     "handler": "onClick={()=>{setFile(null);setFileKey(key=>key+1)}}"
   },
   {
     "file": "components/crew/chat-client.tsx",
-    "line": 978,
+    "line": 999,
     "kind": "form",
     "label": "{const nextFile=event.target.files?.[0]||null;setFile(nextFile);draftFilesRef.current.set(effectiveSelected,nextFile)}} className=\"sr-only\"/> {const value=event.target.value;setBod",
     "handler": "onSubmit={event=>{event.preventDefault();void sendMessage()}}"
   },
   {
     "file": "components/crew/chat-client.tsx",
-    "line": 979,
+    "line": 1000,
     "kind": "input",
     "label": "{const nextFile=event.target.files?.[0]||null;setFile(nextFile);draftFilesRef.current.set(effectiveSelected,nextFile)}} className=\"sr-only\"/>",
     "handler": ""
   },
   {
     "file": "components/crew/chat-client.tsx",
-    "line": 980,
+    "line": 1001,
     "kind": "textarea",
     "label": "{const value=event.target.value;setBody(value);const present=new Set(mentionIdsForText(value,currentPeople,userId));setSelectedMentionIds(previous=>previous.filter(id=>present.has(",
     "handler": ""
   },
   {
     "file": "components/crew/chat-client.tsx",
-    "line": 990,
+    "line": 1011,
     "kind": "button",
     "label": "",
     "handler": ""
   },
   {
     "file": "components/crew/chat-client.tsx",
-    "line": 999,
+    "line": 1020,
     "kind": "button",
     "label": "{name} {mentions>0&& @ {mentions>99?'99+':mentions} } {unread>0&& {unread>99?'99+':unread} }",
     "handler": "onClick={()=>onChoose(channel.id)}"
@@ -17694,5 +17694,40 @@
     "kind": "button",
     "label": "{title} {text.slice(0,160)}",
     "handler": "onClick={onJump}"
+  },
+  {
+    "file": "components/crew/chat-focused-message.tsx",
+    "line": 5,
+    "kind": "functie",
+    "label": "ChatFocusedMessage",
+    "handler": "ChatFocusedMessage"
+  },
+  {
+    "file": "components/crew/chat-focused-message.tsx",
+    "line": 11,
+    "kind": "h2",
+    "label": "{title}",
+    "handler": ""
+  },
+  {
+    "file": "components/crew/chat-focused-message.tsx",
+    "line": 11,
+    "kind": "button",
+    "label": "{close}",
+    "handler": "onClick={onClose}"
+  },
+  {
+    "file": "lib/chat-history-order.ts",
+    "line": 8,
+    "kind": "functie",
+    "label": "compareChatHistory",
+    "handler": "compareChatHistory"
+  },
+  {
+    "file": "lib/chat-history-order.ts",
+    "line": 15,
+    "kind": "functie",
+    "label": "olderChatHistoryFilter",
+    "handler": "olderChatHistoryFilter"
   }
 ]
