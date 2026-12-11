@@ -1,5 +1,5 @@
 -- The staff card needs totals, not other people's membership rows.
--- Match the existing non-admin event visibility window and return no identities.
+-- Return no identities; limit to the pre-event and active visibility window.
 create or replace function public.upt_event_staff_capacity(p_event_ids uuid[])
 returns table(event_id uuid, confirmed integer)
 language sql stable security definer
@@ -18,7 +18,7 @@ as $function$
     and (
       actor.current_time<e.start_at
       or (
-        actor.current_time between e.start_at and e.end_at+interval '3 days'
+        actor.current_time between e.start_at and e.end_at
         and (
           exists (
             select 1 from public.event_members as em
@@ -28,6 +28,7 @@ as $function$
             select 1 from public.shifts as sh
             where sh.event_id=e.id and sh.user_id=actor.user_id
               and sh.status<>'cancelled' and coalesce(sh.response_status,'')<>'declined'
+              and public.upt_feature_visible('shifts',e.id,sh.workplace_id)
           )
           or exists (
             select 1 from public.responsible_assignments as ra
