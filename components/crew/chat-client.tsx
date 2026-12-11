@@ -11,6 +11,8 @@ import {liveTranslateText,type LiveTranslationLocale} from '@/lib/browser-live-t
 import {chatTranslationKey,createChatTranslationQueue,rememberChatTranslation} from '@/lib/chat-translation-queue'
 import {translateRuntimeUi,translateSystemMessage} from '@/lib/ui-translation-runtime'
 import {ChatReplyPreview} from './chat-reply-preview'
+import {ChatFocusedMessage} from './chat-focused-message'
+import {compareChatHistory,olderChatHistoryFilter} from '@/lib/chat-history-order'
 
 type CrewMember=Database['public']['Functions']['upt_crew_directory']['Returns'][number]
 type ChatPerson=Database['public']['Functions']['upt_chat_channel_people']['Returns'][number]
@@ -64,7 +66,7 @@ function mentionIdsForText(text:string,people:ChatPerson[],userId:string){
 function mergeMessages(...sets:Tables<'messages'>[][]){
   const byId=new Map<string,Tables<'messages'>>()
   for(const set of sets)for(const message of set)byId.set(message.id,message)
-  return [...byId.values()].sort((a,b)=>Date.parse(a.created_at)-Date.parse(b.created_at))
+  return [...byId.values()].sort(compareChatHistory)
 }
 
 function detectMention(value:string,cursor:number):MentionState|null{
@@ -123,6 +125,8 @@ export function ChatClient({channels,defaultChannelId,userId,crewDirectory,isAdm
     setReadersLoading(false)
   }
   const [highlightedMessageId,setHighlightedMessageId]=useState<string|null>(null)
+  const [messageFocus,setMessageFocus]=useState<{scope:string;row:Tables<'messages'>;attachments:Attachment[]}|null>(null)
+  const focusRequest=useRef<AbortController|null>(null)
   const unreadCutoffs=useRef<Record<string,string|null>>(Object.fromEntries(Object.entries(initialChannelStates).map(([id,state])=>[id,state.last_read_at||null])))
   const endRef=useRef<HTMLDivElement>(null)
   const messageListRef=useRef<HTMLDivElement>(null)
@@ -142,6 +146,8 @@ export function ChatClient({channels,defaultChannelId,userId,crewDirectory,isAdm
   const effectiveSelected=selected&&channels.some(channel=>channel.id===selected)?selected:defaultChannelId||channels[0]?.id||''
   const current=cache[effectiveSelected]||{messages:EMPTY_MESSAGES,attachments:{},replyTargets:{},hasMore:false}
   const translationScope=JSON.stringify([userId,effectiveSelected])
+  const activeMessageFocus=messageFocus?.scope===translationScope?messageFocus:null
+  useEffect(()=>()=>{focusRequest.current?.abort();focusRequest.current=null},[translationScope])
   const [translationQueue]=useState(()=>createChatTranslationQueue())
   const selectedChannel=channels.find(channel=>channel.id===effectiveSelected)
   const currentPeople=peopleByChannel[effectiveSelected]||EMPTY_PEOPLE
@@ -299,7 +305,7 @@ export function ChatClient({channels,defaultChannelId,userId,crewDirectory,isAdm
       inFlight=true;lastAttempt=Date.now()
       try{
         const {data,error}=await db.from('messages').select('*').eq('channel_id',channelId)
-          .order('created_at',{ascending:false}).limit(100).abortSignal(AbortSignal.timeout(9000))
+          .order('created_at',{ascending:false}).order('id',{ascending:false}).limit(100).abortSignal(AbortSignal.timeout(9000))
         if(!alive)return
         if(error){setStatus('Berichten konden niet worden geladen.');return}
         const ordered=((data||[]) as Tables<'messages'>[]).reverse()
@@ -334,11 +340,12 @@ export function ChatClient({channels,defaultChannelId,userId,crewDirectory,isAdm
         }
         if(alive)setCache(previous=>{
           const prior=previous[channelId]
+          const olderHistoryLoaded=Boolean(prior?.messages[0]&&ordered[0]&&compareChatHistory(prior.messages[0],ordered[0])<0)
           return {...previous,[channelId]:{
             messages:mergeMessages(prior?.messages||[],ordered),
             attachments:{...(prior?.attachments||{}),...grouped},
             replyTargets:{...(prior?.replyTargets||{}),...replyTargets},
-            hasMore:ordered.length===100,
+            hasMore:olderHistoryLoaded&&prior?prior.hasMore:ordered.length===100,
           }}
         })
       }catch{if(alive)setStatus('Berichten konden niet worden geladen.')}
@@ -458,6 +465,8 @@ export function ChatClient({channels,defaultChannelId,userId,crewDirectory,isAdm
 
   function chooseChannel(id:string){
     saveDraft(effectiveSelected)
+    focusRequest.current?.abort()
+    setMessageFocus(null)
     setSelected(id)
     restoreDraft(id)
     setPickerOpen(false)
@@ -569,7 +578,7 @@ export function ChatClient({channels,defaultChannelId,userId,crewDirectory,isAdm
     const oldest=current.messages[0]
     try{
       const s=createClient()
-      const {data,error}=await s.from('messages').select('*').eq('channel_id',effectiveSelected).lt('created_at',oldest.created_at).order('created_at',{ascending:false}).limit(100)
+      const {data,error}=await s.from('messages').select('*').eq('channel_id',effectiveSelected).or(olderChatHistoryFilter(oldest)).order('created_at',{ascending:false}).order('id',{ascending:false}).limit(100)
       if(error)throw error
       const older=((data||[]) as Tables<'messages'>[]).reverse()
       const ids=older.map(message=>message.id)
@@ -613,40 +622,40 @@ export function ChatClient({channels,defaultChannelId,userId,crewDirectory,isAdm
   }
 
   async function ensureMessageVisible(messageId:string){
-    if(messageLookup.has(messageId)){setHighlightedMessageId(messageId);requestAnimationFrame(()=>scrollToMessage(messageId));return}
-    const s=createClient()
-    const {data}=await s.from('messages').select('*').eq('id',messageId).eq('channel_id',effectiveSelected).maybeSingle()
-    if(!data)return
-    const target=data as Tables<'messages'>
-    const targetAttachments:Record<string,Attachment[]>={}
-    const {data:attachmentRows}=await s.from('message_attachments').select('message_id,storage_path,mime_type').eq('message_id',messageId)
-    const paths=[...new Set((attachmentRows||[]).map(row=>row.storage_path).filter((path):path is string=>Boolean(path)))]
-    const byPath=new Map<string,string>()
-    for(let i=0;i<paths.length;i+=80){
-      const {data:batch}=await s.storage.from('chat-attachments').createSignedUrls(paths.slice(i,i+80),300)
-      for(const item of batch||[])if(!item.error&&item.path&&item.signedUrl)byPath.set(item.path,item.signedUrl)
+    focusRequest.current?.abort()
+    const request=new AbortController()
+    focusRequest.current=request
+    setMessageFocus(null)
+    setStatus('')
+    if(displayedMessageIds.has(messageId)){
+      setHighlightedMessageId(messageId)
+      requestAnimationFrame(()=>{if(!request.signal.aborted)scrollToMessage(messageId)})
+      window.setTimeout(()=>setHighlightedMessageId(value=>value===messageId?null:value),2500)
+      return
     }
-    for(const row of attachmentRows||[]){
-      const signedUrl=row.storage_path?byPath.get(row.storage_path):null
-      if(signedUrl)(targetAttachments[row.message_id]||=[]).push({url:signedUrl,mimeType:row.mime_type})
-    }
-    let replyTarget:Tables<'messages'>|null=null
-    if(target.reply_to_message_id&&!messageLookup.has(target.reply_to_message_id)){
-      const {data:reply}=await s.from('messages').select('*').eq('id',target.reply_to_message_id).maybeSingle()
-      replyTarget=reply as Tables<'messages'>|null
-    }
-    setCache(previous=>{
-      const existing=previous[effectiveSelected]||current
-      return {...previous,[effectiveSelected]:{
-        ...existing,
-        messages:mergeMessages(existing.messages,[target]),
-        attachments:{...existing.attachments,...targetAttachments},
-        replyTargets:replyTarget?{...existing.replyTargets,[replyTarget.id]:replyTarget}:existing.replyTargets,
-      }}
-    })
-    setHighlightedMessageId(messageId)
-    window.setTimeout(()=>scrollToMessage(messageId),100)
-    window.setTimeout(()=>setHighlightedMessageId(value=>value===messageId?null:value),2500)
+    const signal=AbortSignal.any([request.signal,AbortSignal.timeout(9000)])
+    try{
+      const s=createClient()
+      const {data,error}=await s.from('messages').select('*').eq('id',messageId).eq('channel_id',effectiveSelected).abortSignal(signal).maybeSingle()
+      if(request.signal.aborted)return
+      if(error)throw error
+      if(!data){setStatus(translateRuntimeUi('Dit bericht is niet meer beschikbaar.',uiLocale));return}
+      const row=data as Tables<'messages'>
+      const attachments:Attachment[]=[]
+      if(!row.moderated_at){
+        const {data:rows}=await s.from('message_attachments').select('storage_path,mime_type').eq('message_id',messageId).abortSignal(signal)
+        const files=(rows||[]).filter((file):file is typeof file & {storage_path:string}=>Boolean(file.storage_path)).slice(0,20)
+        if(files.length&&!signal.aborted){
+          const {data:signed}=await s.storage.from('chat-attachments').createSignedUrls(files.map(file=>file.storage_path),300)
+          const byPath=new Map((signed||[]).filter(file=>!file.error&&file.path&&file.signedUrl).map(file=>[file.path,file.signedUrl]))
+          for(const file of files){
+            const url=byPath.get(file.storage_path)
+            if(url)attachments.push({url,mimeType:file.mime_type})
+          }
+        }
+      }
+      if(!request.signal.aborted)setMessageFocus({scope:translationScope,row,attachments})
+    }catch{if(!request.signal.aborted)setStatus(translateRuntimeUi('Bericht kon niet worden geopend. Probeer opnieuw.',uiLocale))}
   }
 
   async function runSearch(){
@@ -897,6 +906,12 @@ export function ChatClient({channels,defaultChannelId,userId,crewDirectory,isAdm
       </div>}
     </header>
 
+    {activeMessageFocus&&<ChatFocusedMessage id={activeMessageFocus.row.id} title={translateRuntimeUi('Gevonden bericht',uiLocale)} sender={senderName(activeMessageFocus.row)}
+      body={activeMessageFocus.row.moderated_at?translateRuntimeUi('Bericht verwijderd door beheerder',uiLocale):
+        activeMessageFocus.row.sender_id===null?translateSystemMessage(activeMessageFocus.row.body||'',activeMessageFocus.row.content,uiLocale):activeMessageFocus.row.body||translateRuntimeUi('Bestand',uiLocale)}
+      close={translateRuntimeUi('Sluiten',uiLocale)} onClose={()=>setMessageFocus(null)}>
+      {activeMessageFocus.attachments.map((file,index)=><AttachmentView key={index} attachment={file} mine={false} uiLocale={uiLocale}/>)}
+    </ChatFocusedMessage>}
     <div ref={messageListRef} onScroll={event=>{if(event.currentTarget.scrollTop<80&&current.hasMore&&!loadingOlder)void loadOlder()}} className="flex-1 space-y-3 overflow-y-auto px-3 py-4 md:px-5">
       {current.hasMore&&<div className="text-center"><button type="button" disabled={loadingOlder} onClick={()=>void loadOlder()} className="rounded-full border bg-card px-3 py-1.5 text-xs font-semibold">{loadingOlder?translateRuntimeUi('Oudere berichten laden…',uiLocale):translateRuntimeUi('Oudere berichten laden',uiLocale)}</button></div>}
       {!current.messages.length&&<p className="py-10 text-center text-sm text-muted-foreground">Nog geen berichten in deze chat.</p>}
@@ -990,7 +1005,7 @@ export function ChatClient({channels,defaultChannelId,userId,crewDirectory,isAdm
         <button data-action="chat-send" type="submit" disabled={busy||(!body.trim()&&!file)} className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-violet-600 text-white disabled:opacity-40"><Send className="h-5 w-5"/></button>
       </form>
       <p className="mt-1 text-center text-[10px] text-muted-foreground">Enter = nieuwe regel · verzenden gebeurt met de knop.</p>
-      {status&&<p className="mt-2 text-center text-xs text-muted-foreground">{status}</p>}
+      {status&&<p role="status" className="mt-2 text-center text-xs text-muted-foreground">{status}</p>}
     </div>}
   </section></>
 }
