@@ -10318,6 +10318,132 @@
     "handler": ""
   },
   {
+    "file": "components/crew/paper-bar-register.tsx",
+    "line": 78,
+    "kind": "button",
+    "label": "",
+    "handler": "onClick={event=>{\n   if(event.detail>0&&skipClick.current)return\n   change(1)\n  }}"
+  },
+  {
+    "file": "components/crew/paper-bar-register.tsx",
+    "line": 112,
+    "kind": "functie",
+    "label": "RegisterTileFace",
+    "handler": "RegisterTileFace"
+  },
+  {
+    "file": "components/crew/paper-bar-register.tsx",
+    "line": 153,
+    "kind": "functie",
+    "label": "PaperBarRegister",
+    "handler": "PaperBarRegister"
+  },
+  {
+    "file": "components/crew/paper-bar-register.tsx",
+    "line": 156,
+    "kind": "functie",
+    "label": "MerchTileRegister",
+    "handler": "MerchTileRegister"
+  },
+  {
+    "file": "components/crew/paper-bar-register.tsx",
+    "line": 331,
+    "kind": "h2",
+    "label": "{recorded}",
+    "handler": ""
+  },
+  {
+    "file": "components/crew/paper-bar-register.tsx",
+    "line": 345,
+    "kind": "button",
+    "label": "{next}",
+    "handler": "onClick={()=>{restoreMenuFocus.current=true;setMenu(menus[0]);setTender(null);setCompleted(null)}}"
+  },
+  {
+    "file": "components/crew/paper-bar-register.tsx",
+    "line": 351,
+    "kind": "button",
+    "label": "{labels[index]}",
+    "handler": "onClick={()=>setMenu(category)}"
+  },
+  {
+    "file": "components/crew/paper-bar-register.tsx",
+    "line": 364,
+    "kind": "button",
+    "label": "−",
+    "handler": "onClick={()=>changeCup(-1)}"
+  },
+  {
+    "file": "components/crew/paper-bar-register.tsx",
+    "line": 366,
+    "kind": "button",
+    "label": "+",
+    "handler": "onClick={()=>changeCup(1)}"
+  },
+  {
+    "file": "components/crew/paper-bar-register.tsx",
+    "line": 376,
+    "kind": "button",
+    "label": "{barTenderWords[locale][0]}",
+    "handler": "onClick={event=>void verifyVouchers(event.currentTarget)}"
+  },
+  {
+    "file": "components/crew/paper-bar-register.tsx",
+    "line": 379,
+    "kind": "button",
+    "label": "+ {price(1)}",
+    "handler": "onClick={()=>receive(1)}"
+  },
+  {
+    "file": "components/crew/paper-bar-register.tsx",
+    "line": 380,
+    "kind": "button",
+    "label": "+ {price(voucherPolicy.vouchersPerStrip)}",
+    "handler": "onClick={()=>receive(voucherPolicy.vouchersPerStrip)}"
+  },
+  {
+    "file": "components/crew/paper-bar-register.tsx",
+    "line": 381,
+    "kind": "button",
+    "label": "+ {price(.5)}",
+    "handler": "onClick={()=>receive(.5)}"
+  },
+  {
+    "file": "components/crew/paper-bar-register.tsx",
+    "line": 382,
+    "kind": "button",
+    "label": "{checkVouchers?barTenderWords[locale][4]:clearReceivedLabel}",
+    "handler": "onClick={()=>{if(!busy.current){props.releaseTender?.();setReceived(emptyReceived);setVouchersVerified(false);setFailed(false)}}}"
+  },
+  {
+    "file": "components/crew/paper-bar-register.tsx",
+    "line": 395,
+    "kind": "button",
+    "label": "{cashOnly?cashOnlyLabel[locale]:merchTenderLabels[method]}",
+    "handler": "onClick={()=>void selectTender(method)}"
+  },
+  {
+    "file": "components/crew/paper-bar-register.tsx",
+    "line": 400,
+    "kind": "button",
+    "label": "{staffCashReturn[locale][0]}",
+    "handler": "onClick={()=>{\n     if(busy.current)return\n     props.releaseTender?.();setTender(null);setVerifiedCashOrder(null);setCashNotice(null);setFailed(false)\n    }}"
+  },
+  {
+    "file": "components/crew/paper-bar-register.tsx",
+    "line": 415,
+    "kind": "button",
+    "label": "{cancel}",
+    "handler": "onClick={()=>{if(!busy.current&&!voucherLocked&&!cashLocked){props.releaseTender?.();setCart({basket:new Map(),cups:0});setReceived(emptyReceived);setTender(null);setCashNotice(null);setVouchersVerified(false);setVoucher"
+  },
+  {
+    "file": "components/crew/paper-bar-register.tsx",
+    "line": 416,
+    "kind": "button",
+    "label": "{cashOnly?cashCheckoutLabel[locale]:checkout}",
+    "handler": "onClick={()=>void finish()}"
+  },
+  {
     "file": "components/crew/profile-form.tsx",
     "line": 19,
     "kind": "functie",
