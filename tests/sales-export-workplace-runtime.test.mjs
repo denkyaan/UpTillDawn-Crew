@@ -65,6 +65,7 @@ const state=(mode='normal')=>{
      let result=rows
      if(mode==='bad_sales_scope'&&table==='sales_transactions')result=[transactions[2]]
      if(mode==='bad_cash_scope'&&table==='sales_registers')result=[registers[1]]
+     if(mode==='bad_calendar_date'&&table==='sales_transactions')result=rows.map((row,index)=>index===0?{...row,created_at:'2026-02-29T12:00:00+01:00'}:row)
      return {data:result.slice(from,to+1),count:result.length,error:null}
     }}
    return request
@@ -127,5 +128,14 @@ for(const [runtime,read] of Object.entries(readers)){
    assert.equal(result.headers.get('content-disposition'),null)
    if(['denied','place_down'].includes(mode)||suffix)assert.ok(observations.every(row=>row[0]==='confirm'))
   }
+ })
+}
+
+for(const [runtime,read] of Object.entries(readers)){
+ test(runtime+' refuses to export receipts with impossible calendar dates',async()=>{
+  const {db}=state('bad_calendar_date')
+  const result=await read(db,mkRequest())
+  assert.equal(result.status,503)
+  assert.equal(result.headers.get('content-disposition'),null)
  })
 }

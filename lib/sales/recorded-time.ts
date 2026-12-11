@@ -4,7 +4,7 @@ export const salesLocalTimeColumn='Datum/tijd (Brussel)'
 export const salesUtcTimeColumn='Oorspronkelijk tijdstip (UTC)'
 
 export function salesInstant(value:unknown):Date|null{
- if(typeof value!=='string'||!explicitOffset.test(value))return null
+ if(typeof value!=='string'||!explicitOffset.test(value)||!hasCalendarDay(value))return null
  const dt=new Date(value)
  return Number.isFinite(dt.getTime())?dt:null
 }
@@ -19,4 +19,13 @@ export function salesExportTime(value:unknown):{wallClock:Date;utc:string}|null{
  if(!parts&&offset!=='GMT')return null
  const minutes=parts?(parts[1]==='-'?-1:1)*(Number(parts[2])*60+Number(parts[3])):0
  return {wallClock:new Date(date.getTime()+minutes*60_000),utc:date.toISOString()}
+}
+
+// Date accepts some impossible ISO dates by rolling them into the next month.
+// Check the date as written, before applying the timezone's offset.
+function hasCalendarDay(value:string):boolean{
+ const year=Number(value.slice(0,4)),month=Number(value.slice(5,7)),day=Number(value.slice(8,10))
+ if(month<1||month>12||day<1)return false
+ const leap=year%4===0&&(year%100!==0||year%400===0)
+ return day<=[31,leap?29:28,31,30,31,30,31,31,30,31,30,31][month-1]
 }
