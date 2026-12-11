@@ -2,6 +2,9 @@ export type CrewExtraLocale='nl'|'fr'|'en'|'de'
 type Row={fr:string;en:string;de:string}
 
 export const CREW_EXTRA_TRANSLATIONS:Record<string,Row>={
+  "Gevonden bericht":{fr:"Message trouvé",en:"Found message",de:"Gefundene Nachricht"},
+  "Dit bericht is niet meer beschikbaar.":{fr:"Ce message n’est plus disponible.",en:"This message is no longer available.",de:"Diese Nachricht ist nicht mehr verfügbar."},
+  "Bericht kon niet worden geopend. Probeer opnieuw.":{fr:"Impossible d’ouvrir le message. Réessayez.",en:"Could not open the message. Try again.",de:"Nachricht konnte nicht geöffnet werden. Versuche es erneut."},
   "Weeztix veilig verbinden":{fr:"Connecter Weeztix en sécurité",en:"Connect Weeztix securely",de:"Weeztix sicher verbinden"},
   "Connecter Weeztix en sécurité":{fr:"Connecter Weeztix en sécurité",en:"Connect Weeztix securely",de:"Weeztix sicher verbinden"},
   "Connect Weeztix securely":{fr:"Connecter Weeztix en sécurité",en:"Connect Weeztix securely",de:"Weeztix sicher verbinden"},

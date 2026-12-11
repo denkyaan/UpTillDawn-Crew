@@ -16,7 +16,7 @@ test('focused messages keep the page cursor intact and withdrawn messages give f
  const source=readFileSync('components/crew/chat-client.tsx','utf8')
  const focus=source.slice(source.indexOf('async function ensureMessageVisible'),source.indexOf('async function runSearch'))
  assert.match(focus,/displayedMessageIds\.has/)
- assert.match(focus,/setStatus\(focusCopy\[uiLocale\]\.missing\)/)
+ assert.match(focus,/setStatus\(translateRuntimeUi\('Dit bericht is niet meer beschikbaar\.',uiLocale\)\)/)
  assert.match(focus,/\.eq\('channel_id',effectiveSelected\)/)
  assert.match(focus,/setMessageFocus\(\{scope:translationScope,row,attachments\}\)/)
  assert.doesNotMatch(focus,/setCache|mergeMessages/)

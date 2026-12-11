@@ -24,12 +24,6 @@ type ChannelCache={messages:Tables<'messages'>[];attachments:Record<string,Attac
 type MentionState={start:number;end:number;query:string}
 const EMPTY_PEOPLE:ChatPerson[]=[]
 const EMPTY_MESSAGES:Tables<'messages'>[]=[]
-const focusCopy={
- nl:{title:'Gevonden bericht',missing:'Dit bericht is niet meer beschikbaar.',failed:'Bericht kon niet worden geopend. Probeer opnieuw.'},
- fr:{title:'Message trouvé',missing:'Ce message n’est plus disponible.',failed:'Impossible d’ouvrir le message. Réessayez.'},
- en:{title:'Found message',missing:'This message is no longer available.',failed:'Could not open the message. Try again.'},
- de:{title:'Gefundene Nachricht',missing:'Diese Nachricht ist nicht mehr verfügbar.',failed:'Nachricht konnte nicht geöffnet werden. Versuche es erneut.'},
-} as const
 const ACCEPT='image/jpeg,image/png,image/webp,video/mp4,video/webm,video/quicktime,application/pdf,text/plain,text/csv,application/vnd.openxmlformats-officedocument.wordprocessingml.document,application/vnd.openxmlformats-officedocument.presentationml.presentation,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
 
 function ChannelAvatar({src,size='lg'}:{src?:string;size?:'sm'|'lg'}){
@@ -645,7 +639,7 @@ export function ChatClient({channels,defaultChannelId,userId,crewDirectory,isAdm
       const {data,error}=await s.from('messages').select('*').eq('id',messageId).eq('channel_id',effectiveSelected).abortSignal(signal).maybeSingle()
       if(request.signal.aborted)return
       if(error)throw error
-      if(!data){setStatus(focusCopy[uiLocale].missing);return}
+      if(!data){setStatus(translateRuntimeUi('Dit bericht is niet meer beschikbaar.',uiLocale));return}
       const row=data as Tables<'messages'>
       const attachments:Attachment[]=[]
       if(!row.moderated_at){
@@ -661,7 +655,7 @@ export function ChatClient({channels,defaultChannelId,userId,crewDirectory,isAdm
         }
       }
       if(!request.signal.aborted)setMessageFocus({scope:translationScope,row,attachments})
-    }catch{if(!request.signal.aborted)setStatus(focusCopy[uiLocale].failed)}
+    }catch{if(!request.signal.aborted)setStatus(translateRuntimeUi('Bericht kon niet worden geopend. Probeer opnieuw.',uiLocale))}
   }
 
   async function runSearch(){
@@ -912,7 +906,7 @@ export function ChatClient({channels,defaultChannelId,userId,crewDirectory,isAdm
       </div>}
     </header>
 
-    {activeMessageFocus&&<ChatFocusedMessage id={activeMessageFocus.row.id} title={focusCopy[uiLocale].title} sender={senderName(activeMessageFocus.row)}
+    {activeMessageFocus&&<ChatFocusedMessage id={activeMessageFocus.row.id} title={translateRuntimeUi('Gevonden bericht',uiLocale)} sender={senderName(activeMessageFocus.row)}
       body={activeMessageFocus.row.moderated_at?translateRuntimeUi('Bericht verwijderd door beheerder',uiLocale):
         activeMessageFocus.row.sender_id===null?translateSystemMessage(activeMessageFocus.row.body||'',activeMessageFocus.row.content,uiLocale):activeMessageFocus.row.body||translateRuntimeUi('Bestand',uiLocale)}
       close={translateRuntimeUi('Sluiten',uiLocale)} onClose={()=>setMessageFocus(null)}>
