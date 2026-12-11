@@ -1,6 +1,7 @@
 "use client"
 
-import {useEffect,useRef,useState} from "react"
+import {type RefObject,useEffect,useRef,useState} from "react"
+import {useFormStatus} from "react-dom"
 import {PendingSubmitButton} from "@/components/ui/pending-submit-button"
 
 const confirmation={nl:["Verwijderen bevestigen","Annuleren"],fr:["Confirmer la suppression","Annuler"],en:["Confirm removal","Cancel"],de:["Entfernen bestätigen","Abbrechen"]} as const
@@ -33,18 +34,25 @@ export function NotificationDismissButton({action,locale,id}:{action:(form:FormD
   setArmed(false)
  }
  if(!armed)return <button type="button" ref={trigger} className="rounded-lg border px-3 py-2 text-sm text-red-400" onClick={openConfirmation}>{id?t.one:t.all}</button>
- return <form action={action} className="flex flex-wrap gap-2" aria-label={id?t.askOne:t.askAll} onKeyDown={event=>{
-  if(event.key!=="Escape"||event.nativeEvent.isComposing)return
-  event.preventDefault()
-  cancelConfirmation()
- }}>
+ return <form action={action} className="flex flex-wrap gap-2" aria-label={id?t.askOne:t.askAll}>
   <span className="basis-full text-sm">{id?t.askOne:t.askAll}</span>
   <input type="hidden" name="notification_action" value={id?"dismiss_one":"dismiss_all"}/>
   <input type="hidden" name="confirm" value="yes"/>
   {id&&<input type="hidden" name="notification_id" value={id}/>}
-  <PendingSubmitButton pendingLabel={t.busy} className="rounded-lg border px-3 py-2 text-sm text-red-400">
+  <NotificationDismissControls locale={locale} cancel={cancel} onCancel={cancelConfirmation}/>
+ </form>
+}
+
+function NotificationDismissControls({locale,cancel,onCancel}:{locale:keyof typeof labels;cancel:RefObject<HTMLButtonElement|null>;onCancel:()=>void}){
+ const {pending}=useFormStatus()
+ return <div className="contents" onKeyDown={event=>{
+  if(event.key!=="Escape"||event.nativeEvent.isComposing)return
+  event.preventDefault()
+  if(!pending)onCancel()
+ }}>
+  <PendingSubmitButton pendingLabel={labels[locale].busy} className="rounded-lg border px-3 py-2 text-sm text-red-400">
    {confirmation[locale][0]}
   </PendingSubmitButton>
-  <button ref={cancel} type="button" className="rounded-lg border px-3 py-2 text-sm" onClick={cancelConfirmation}>{confirmation[locale][1]}</button>
- </form>
+  <button ref={cancel} type="button" disabled={pending} className="rounded-lg border px-3 py-2 text-sm disabled:opacity-50" onClick={onCancel}>{confirmation[locale][1]}</button>
+ </div>
 }
