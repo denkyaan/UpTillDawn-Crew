@@ -96,12 +96,36 @@ try{
   await simple.press('Enter')
   assert.equal(await simple.inputValue(),'Fixture street 12')
   assert.equal(await saves(),0)
+  assert.ok(await simple.evaluate(input=>input===document.activeElement))
+  await simple.fill('Second address')
+  await page.waitForFunction(()=>window.fixture.requests.length===2,undefined,{timeout:3500})
+  assert.equal(await page.evaluate(()=>window.fixture.requests[1].query),'Second address')
+  await page.evaluate(()=>window.fixture.requests[1].resolve({kind:'ok',suggestions:[{
+   id:'test-3',name:'Second hall',formatted:'Second address 20',latitude:50.1,longitude:4.2,resultType:'ngi-address',
+  }]}))
+  await page.getByRole('option').click()
+  assert.equal(await simple.inputValue(),'Second address 20')
+  assert.ok(await simple.evaluate(input=>input===document.activeElement))
+  await simple.fill('Third address')
+  await page.waitForFunction(()=>window.fixture.requests.length===3,undefined,{timeout:3500})
+  await page.evaluate(()=>window.fixture.requests[2].resolve({kind:'unavailable'}))
+  await page.locator('[data-address-lookup-failed] button').click()
+  await page.waitForFunction(()=>window.fixture.requests.length===4,undefined,{timeout:3500})
+  assert.equal(await page.evaluate(()=>window.fixture.requests[3].query),'Third address')
+  await page.evaluate(()=>window.fixture.requests[3].resolve({kind:'ok',suggestions:[{
+   id:'test-4',name:'Third hall',formatted:'Third address 30',latitude:50.1,longitude:4.2,resultType:'ngi-address',
+  }]}))
+  await page.getByRole('option').waitFor()
+  await simple.press('ArrowDown')
+  await simple.press('Enter')
+  assert.equal(await simple.inputValue(),'Third address 30')
+  assert.equal(await saves(),0,'Selecting after a retry must not submit')
   await page.getByRole('button',{name:'Save fixture'}).click()
-  assert.deepEqual(await page.evaluate(()=>window.fixture.submits),[{address:'Fixture street 12'}])
+  assert.deepEqual(await page.evaluate(()=>window.fixture.submits),[{address:'Third address 30'}])
   assert.deepEqual(errors,[])
   await evidence?.finish(page)
   await page.close()
  }
  evidence?.write()
- console.log('PASS: online lookup does not submit the form; keyboard selection and manual Save work in NL/FR/EN/DE')
+ console.log('PASS: online lookup does not submit the form; keyboard/pointer selection, repeat lookup, retry, and manual Save work in NL/FR/EN/DE')
 }finally{await browser.close()}
