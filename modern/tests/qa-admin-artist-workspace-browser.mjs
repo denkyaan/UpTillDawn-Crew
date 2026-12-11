@@ -200,7 +200,7 @@ try {
     const content=page.locator('main[data-booking-create="contract"][data-booking-create-state="'+state+'"]')
     await content.getByRole(state==='retry'?'alert':'status').waitFor()
     assert.equal(await content.locator('form').count(),0)
-    if(state==='no-events')assert.equal(await content.getByRole('status').getByRole('link').getAttribute('href'),'/portals/administration/modules/events#administration-event-draft')
+    if(state==='no-events')assert.equal(await content.getByRole('status').getByRole('link').getAttribute('href'),'/portals/administration/modules/events?create=1#administration-event-draft')
     else assert.equal(await content.getByRole('alert').getByRole('link').getAttribute('href'),'')
    }
    officeEventMode='ready'

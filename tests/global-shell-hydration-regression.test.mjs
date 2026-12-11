@@ -14,7 +14,9 @@ test('global shell first render is independent of browser-only state',async()=>{
   assert.ok(app.includes('useState<SupportedUiLocale>("nl")'))
   assert.ok(mobile.includes('useState<SupportedUiLocale>("nl")'))
   assert.ok(queue.includes("useState<SupportedUiLocale>('nl')"))
-  assert.ok(queue.includes('useState(true)'))
+  assert.match(queue,/const serverOnlineSnapshot=\(\)=>true/)
+  assert.match(queue,/useSyncExternalStore\(subscribeOnline,onlineSnapshot,serverOnlineSnapshot\)/)
+  assert.match(queue,/const onlineSnapshot=\(\)=>navigator\.onLine/)
   assert.ok(admin.includes('useState<AdminSelection>(EMPTY)'))
   for(const source of [app,mobile,queue,admin]){
     assert.doesNotMatch(source,/useState[^\n]*typeof window[^\n]*(activeUiLocale|localStorage|sessionStorage)/)

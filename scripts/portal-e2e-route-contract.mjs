@@ -26,6 +26,7 @@ export async function clickAdministrationOfflineDetails(tab){
  // after hydration; the brief mount-time "syncing" banner is not a fixture.
  const link=tab.locator('[data-sync-state="offline"] a[href="'+administrationSync+'"]')
  await tab.waitForFunction(path=>{
+  Object.defineProperty(navigator,'onLine',{configurable:true,get:()=>false})
   window.dispatchEvent(new Event('offline'))
   return Boolean(document.querySelector('[data-sync-state="offline"] a[href="'+path+'"]'))
  },administrationSync,{polling:100,timeout:15000})

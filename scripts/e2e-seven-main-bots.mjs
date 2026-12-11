@@ -318,10 +318,17 @@ async function assertAdministrationClickWorkflows(page,role,locale,viewport){
     const notice=(await contentMain.getByRole('status').innerText()).toLowerCase()
     assert.match(notice,/maak eerst een evenement|créez d’abord un événement|create an event first|erstellen sie zuerst eine veranstaltung/,
      'Contract creation is blocked without an actionable prerequisite message')
-    assert.equal(await contentMain.getByRole('status').getByRole('link').getAttribute('href'),
-     '/portals/administration/modules/events#administration-event-draft')
-    mark(role,locale,viewport,'administration-contract-prerequisite-visible',
-     '/portals/administration/modules/artists/new?contract=1')
+    const eventDraft='/portals/administration/modules/events?create=1#administration-event-draft'
+    const eventLink=contentMain.getByRole('status').getByRole('link')
+    assert.equal(await eventLink.getAttribute('href'),eventDraft)
+    await Promise.all([
+     page.waitForURL(url(eventDraft),{waitUntil:'commit',timeout:30000}),
+     eventLink.click({timeout:15000}),
+    ])
+    await page.locator('#administration-event-draft[open] form input[name="name"]').waitFor({state:'visible',timeout:15000})
+    mark(role,locale,viewport,'administration-contract-prerequisite-opens-event-form',eventDraft)
+    await page.goBack({waitUntil:'commit',timeout:30000})
+    await contentMain.locator('a[data-booking-create-back]').waitFor({state:'visible',timeout:15000})
    }
    const back=contentMain.locator('a[data-booking-create-back]')
    assert.equal(await back.getAttribute('href'),href,'Back must return to the Contracts list, not Artist bookings')
