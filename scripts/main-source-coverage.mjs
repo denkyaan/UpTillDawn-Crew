@@ -64,17 +64,45 @@ export function hasCompleteSourceLines({summary,inputs},results){
   results.every(result=>result.exitCode===0&&result.tests>0)
 }
 
+const outputNames=['original.lcov','original.log','worker.lcov','worker.log','summary.json']
+
+export function supportsCoverageRuntime(version,help){
+ const match=/^(\d+)\.(\d+)\.(\d+)$/.exec(version)
+ if(!match)return false
+ const major=Number(match[1]),minor=Number(match[2])
+ return (major>24||(major===24&&minor>=23))&&/^\s*--test-coverage-include-all(?:\s|$)/m.test(help)
+}
+
+// Exclude only the reports this command owns. Tests, lockfiles, scripts,
+// configuration and untracked sources remain part of the checkout check.
+export function coverageReportPaths(rootPath,dir){
+ const path=relative(rootPath,dir).split(sep).join('/')
+ if(path==='..'||path.startsWith('../')||isAbsolute(path))return []
+ return outputNames.map(name=>path?path+'/'+name:name)
+}
+export function coverageStatusArgs(reportPaths){
+ return ['status','--porcelain','--untracked-files=all','--','.',
+  ...reportPaths.map(path=>':(exclude,literal)'+path)]
+}
+
 function main(){
  const flags=process.argv.slice(2)
  if(flags.some(x=>x!=='--require-complete-lines'&&!x.startsWith('--out='))||flags.filter(x=>x.startsWith('--out=')).length>1)
   throw Error('Usage: npm run test:coverage -- [--out=directory] [--require-complete-lines]')
- if(Number(process.versions.node.split('.')[0])<24)throw Error('This coverage command needs Node.js 24+; the regular test command is unchanged.')
+ const help=execFileSync(process.execPath,['--help'],{encoding:'utf8'})
+ if(!supportsCoverageRuntime(process.versions.node,help))
+  throw Error('This coverage command needs Node.js 24.23.0 or newer with --test-coverage-include-all; regular tests are unchanged.')
  const dir=resolve(root,flags.find(x=>x.startsWith('--out='))?.slice(6)||'artifacts/main-source-coverage')
- mkdirSync(dir,{recursive:true})
  const git=(...args)=>execFileSync('git',args,{cwd:root,encoding:'utf8'}).trim()
+ if(resolve(git('rev-parse','--show-toplevel'))!==resolve(root))throw Error('Coverage requires a complete Git checkout.')
+ const reportPaths=coverageReportPaths(root,dir)
+ if(reportPaths.length&&git('ls-files','--',...reportPaths.map(path=>':(literal)'+path)))
+  throw Error('Coverage report paths overlap tracked files. Choose a different --out directory.')
+ const statusArgs=coverageStatusArgs(reportPaths)
  const sha=git('rev-parse','HEAD')
  const sourcePaths=git('ls-files','-z').split('\0')
- const scopeChanges=git('status','--porcelain','--untracked-files=all','--',...buckets)
+ const scopeChanges=git(...statusArgs)
+ mkdirSync(dir,{recursive:true})
  const run=(name,cwd,tests,patterns)=>{
   const lcov=resolve(dir,name+'.lcov'),log=resolve(dir,name+'.log')
   // Refuse to read leftovers when a suite fails before writing reports.
@@ -98,7 +126,7 @@ function main(){
  const results=[original,worker]
  const report=summarizeSourceLines({rootPath:root,files:sourcePaths,inputs:results})
  const complete=hasCompleteSourceLines(report,results)
- const sameTree=scopeChanges===''&&sha===git('rev-parse','HEAD')&&git('status','--porcelain','--untracked-files=all','--',...buckets)===''
+ const sameTree=scopeChanges===''&&sha===git('rev-parse','HEAD')&&git(...statusArgs)===''
  const limits=[
   'Reported line percentage uses only instrumented tracked lines. Files missing from LCOV are separately listed, not treated as covered.',
   'A line hit is not branch, control, workflow, provider or real-device evidence. Browser, SQL and production parity are separate.',
