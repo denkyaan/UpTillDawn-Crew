@@ -27,13 +27,14 @@ export async function ArtistContractRoster({db,locale,requestedEvent,clearHref,c
  const query=missing||event?.error?null:db.from("admin_artist_bookings").select("id,artist_name,status,event_id")
  const cases=query?await (scoped?query.eq("event_id",scoped.id):query).order("created_at",{ascending:false}).order("id").limit(50):null
  const failed=Boolean(event?.error||cases?.error)
- return <section className="space-y-3 rounded-2xl border bg-card p-5">
+ const state=failed?"retry":missing?"missing":"ready"
+ return <section data-contract-roster-state={state} className="space-y-3 rounded-2xl border bg-card p-5">
   <h2 className="text-lg font-semibold">{c.heading}</h2>
   <p className="text-sm text-muted-foreground">{c.intro}</p>
   {scoped&&<p className="text-sm">{c.events}: <strong>{scoped.name}</strong></p>}
+  {(!missing&&!event?.error)&&<Link prefetch={false} href={createHref(scoped?.id??null)} className="inline-flex rounded-xl bg-violet-600 px-4 py-2 text-sm font-bold text-white">{c.add}</Link>}
   {failed?<div role="alert" className="space-y-2"><p>{c.error}</p><a href="" className="font-semibold text-violet-400 underline">{c.retry}</a></div>:
    missing?<div role="status" className="space-y-2"><p>{c.missing}</p>{clearHref&&<Link prefetch={false} href={clearHref} className="font-semibold text-violet-400 underline">{c.clear}</Link>}</div>:<>
-    <Link prefetch={false} href={createHref(scoped?.id??null)} className="inline-flex rounded-xl bg-violet-600 px-4 py-2 text-sm font-bold text-white">{c.add}</Link>
     {cases?.data?.length?<ul className="divide-y">{cases.data.map(item=>{const href=agreementHref(item.id,item.event_id);return <li key={item.id} className="flex flex-wrap items-center justify-between gap-2 py-3 text-sm">{href?<Link prefetch={false} href={href} className="font-semibold text-violet-400 hover:underline">{item.artist_name}</Link>:<span className="font-semibold">{item.artist_name}</span>}<span className="text-muted-foreground">{c[item.status as "enquiry"|"negotiating"|"confirmed"|"cancelled"]??item.status}</span></li>})}</ul>:<p className="text-sm text-muted-foreground">{c.empty}</p>}
    </>}
  </section>
