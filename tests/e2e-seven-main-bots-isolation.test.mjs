@@ -115,7 +115,7 @@ test('DJ-contract acceptance waits for its own settled form or verified empty st
  const booking=readFileSync('app/(app)/portals/administration/modules/artists/new/page.tsx','utf8')
  assert.match(booking,/contractContext\|\|scope\?contractPath\+contractQuery:localPath/)
  assert.match(booking,/data-booking-create-state=\{state\}/)
- assert.match(booking,/href="\/portals\/administration\/modules\/events\?create=1#administration-event-draft"/)
+ assert.match(booking,/href=\{adminTool\?"\/events#event-aanmaken":"\/portals\/administration\/modules\/events\?create=1#administration-event-draft"\}/)
 })
 
 test('Main login QA retries only classified transient Auth and transport failures, never role/credential denials',()=>{
