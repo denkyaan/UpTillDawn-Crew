@@ -7254,10 +7254,6 @@ export type Database = {
       }
       upt_effective_role: { Args: { uid?: string }; Returns: string }
       upt_event_command_snapshot: { Args: { p_event: string }; Returns: Json }
-      upt_event_staff_capacity: {
-        Args: { p_event_ids: string[] }
-        Returns: { event_id: string; confirmed: number }[]
-      }
       upt_event_onboarding_status: { Args: { p_event: string }; Returns: Json }
       upt_event_payroll_summary: {
         Args: { p_event: string }
@@ -7274,6 +7270,10 @@ export type Database = {
         }[]
       }
       upt_event_readiness_details: { Args: { p_event: string }; Returns: Json }
+      upt_event_staff_capacity: {
+        Args: { p_event_ids: string[] }
+        Returns: { event_id: string; confirmed: number }[]
+      }
       upt_feature_allowed: {
         Args: { p_event?: string; p_feature: string; p_workplace?: string }
         Returns: boolean
