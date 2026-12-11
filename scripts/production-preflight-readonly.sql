@@ -917,7 +917,7 @@ WITH release_migrations(version,name) AS (
       FROM pg_proc p WHERE p.oid=to_regprocedure('public.upt_god_open_error_report(text,uuid)')),false)
   UNION ALL
   SELECT 'artist_signature_cancellation_requires_authenticated_rpc', true,
-    coalesce((SELECT p.prosecdef
+    coalesce((SELECT NOT p.prosecdef
       AND has_function_privilege('authenticated',p.oid,'EXECUTE')
       AND NOT has_function_privilege('anon',p.oid,'EXECUTE')
       FROM pg_proc p WHERE p.oid=to_regprocedure(
