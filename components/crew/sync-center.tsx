@@ -1,7 +1,9 @@
 'use client'
 
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useAuth } from '@/lib/providers'
+import { activeUiLocale } from '@/lib/locale-preferences'
+import { translateCrewExtraUi } from '@/lib/ui-translation-catalog-crew-extra'
 import {
   discardQueuedOperation,
   discardQueuedUpload,
@@ -35,6 +37,7 @@ export function SyncCenter() {
   const [uploads, setUploads] = useState<QueuedUpload[]>([])
   const [online, setOnline] = useState(true)
   const [busy, setBusy] = useState(false)
+  const activeAction = useRef(false)
   const [message, setMessage] = useState('')
 
   async function refresh() {
@@ -74,9 +77,21 @@ export function SyncCenter() {
 
   const total = ops.length + uploads.length
 
-  async function retry() {
+  function beginAction() {
+    if (activeAction.current) return false
+    activeAction.current = true
     setBusy(true)
     setMessage('')
+    return true
+  }
+
+  function endAction() {
+    activeAction.current = false
+    setBusy(false)
+  }
+
+  async function retry() {
+    if (!beginAction()) return
     try {
       await synchronize(authenticatedUserId)
       await refresh()
@@ -87,24 +102,34 @@ export function SyncCenter() {
         ? 'Je sessie is gewijzigd. Meld je opnieuw aan; acties en bestanden blijven lokaal bewaard.'
         : 'Synchronisatie werd onderbroken. Acties en bestanden blijven lokaal bewaard.')
     } finally {
-      setBusy(false)
+      endAction()
     }
   }
 
-  async function discardOperation(op: QueuedOperation) {
-    const ok = window.confirm(`Deze ${labels[op.type] || op.type}-actie is NIET door de server bevestigd. Definitief verwijderen?`)
-    if (!ok) return
-    await discardQueuedOperation(authenticatedUserId, op.id)
-    await refresh()
-    setMessage('Actie expliciet verwijderd uit de lokale wachtrij.')
-  }
-
-  async function discardUpload(upload: QueuedUpload) {
-    const ok = window.confirm('Dit bestand is mogelijk nog NIET door de server verwerkt. Definitief lokaal verwijderen?')
-    if (!ok) return
-    await discardQueuedUpload(authenticatedUserId, upload.id)
-    await refresh()
-    setMessage('Bestand expliciet verwijderd uit de lokale wachtrij.')
+  async function discard(kind: 'operation' | 'upload', id: string) {
+    if (activeAction.current) return
+    const question = kind === 'operation'
+      ? 'Deze actie is nog niet door de server bevestigd. Definitief verwijderen?'
+      : 'Dit bestand is mogelijk nog NIET door de server verwerkt. Definitief lokaal verwijderen?'
+    if (!window.confirm(translateCrewExtraUi(question, activeUiLocale())) || !beginAction()) return
+    try {
+      // The local write resolves only after its transaction commits. The
+      // queue-change listener refreshes the full list independently.
+      const removed = kind === 'operation'
+        ? await discardQueuedOperation(authenticatedUserId, id)
+        : await discardQueuedUpload(authenticatedUserId, id)
+      if (kind === 'operation') setOps(rows => rows.filter(row => row.id !== id))
+      else setUploads(rows => rows.filter(row => row.id !== id))
+      setMessage(removed
+        ? kind === 'operation'
+          ? 'Actie expliciet verwijderd uit de lokale wachtrij.'
+          : 'Bestand expliciet verwijderd uit de lokale wachtrij.'
+        : 'Dit item staat niet meer in de lokale wachtrij.')
+    } catch {
+      setMessage('Verwijderen kon niet worden bevestigd. Probeer opnieuw.')
+    } finally {
+      endAction()
+    }
   }
 
   return <div className="space-y-4">
@@ -131,7 +156,7 @@ export function SyncCenter() {
         <summary className="cursor-pointer text-sm underline">Technische actiedetails</summary>
         <pre className="mt-2 max-h-52 overflow-auto rounded-lg border p-3 text-xs">{JSON.stringify(op.payload, null, 2)}</pre>
       </details>
-      <button onClick={() => discardOperation(op)} className="mt-3 rounded-lg border border-red-500/50 px-3 py-2 text-sm text-red-300">Definitief uit wachtrij verwijderen</button>
+      <button disabled={busy} onClick={() => void discard('operation', op.id)} className="mt-3 rounded-lg border border-red-500/50 px-3 py-2 text-sm text-red-300">Definitief uit wachtrij verwijderen</button>
     </article>)}
 
     {uploads.map(upload => <article key={upload.id} className={`rounded-xl border p-4 ${upload.error ? 'border-amber-500' : ''}`}>
@@ -143,7 +168,7 @@ export function SyncCenter() {
         <span className="rounded-full border px-2 py-1 text-xs font-bold">{upload.error ? 'CONTROLE NODIG' : 'WACHTEND'}</span>
       </div>
       {upload.error && <p className="mt-3 rounded-lg bg-amber-500/10 p-3 text-sm">{upload.error}</p>}
-      <button onClick={() => discardUpload(upload)} className="mt-3 rounded-lg border border-red-500/50 px-3 py-2 text-sm text-red-300">Bestand definitief verwijderen</button>
+      <button disabled={busy} onClick={() => void discard('upload', upload.id)} className="mt-3 rounded-lg border border-red-500/50 px-3 py-2 text-sm text-red-300">Bestand definitief verwijderen</button>
     </article>)}
 
     {message && <p role="status" className="rounded-xl border p-4">{message}</p>}

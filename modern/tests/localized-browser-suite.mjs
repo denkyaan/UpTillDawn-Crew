@@ -41,6 +41,7 @@ const files=[
   'modern/tests/qa-office-contract-roster-browser.mjs',
   'modern/tests/qa-admin-artist-workspace-browser.mjs',
   'modern/tests/qa-promotion-assignment-scope-browser.mjs',
+  'modern/tests/qa-sync-discard-browser.mjs',
   'modern/tests/qa-local-error-report-browser.mjs',
 ]
 const portGroups={
