@@ -18247,5 +18247,159 @@
     "kind": "functie",
     "label": "tryEventWorkplaceSetup",
     "handler": "tryEventWorkplaceSetup"
+  },
+  {
+    "file": "components/crew/staff-events-client.tsx",
+    "line": 54,
+    "kind": "h3",
+    "label": "{t.docs}",
+    "handler": ""
+  },
+  {
+    "file": "components/crew/staff-events-client.tsx",
+    "line": 56,
+    "kind": "button",
+    "label": "{t.retry}",
+    "handler": "onClick={()=>{setError(false);setRows(null);setVersion(x=>x+1)}}"
+  },
+  {
+    "file": "components/crew/staff-events-client.tsx",
+    "line": 65,
+    "kind": "a",
+    "label": "{t.open}",
+    "handler": "href={urls[doc.storage_path]}"
+  },
+  {
+    "file": "components/crew/staff-events-client.tsx",
+    "line": 85,
+    "kind": "form",
+    "label": "{([ [\"response\",t.event,previous?.response===\"can\",previous?.response===\"cannot\",\"can\",\"cannot\"], [\"setup_available\",t.setup,previous?.setup_available===true,previous?.setup_availa",
+    "handler": "action={submit}"
+  },
+  {
+    "file": "components/crew/staff-events-client.tsx",
+    "line": 86,
+    "kind": "input",
+    "label": "",
+    "handler": ""
+  },
+  {
+    "file": "components/crew/staff-events-client.tsx",
+    "line": 93,
+    "kind": "input",
+    "label": "",
+    "handler": ""
+  },
+  {
+    "file": "components/crew/staff-events-client.tsx",
+    "line": 94,
+    "kind": "input",
+    "label": "",
+    "handler": ""
+  },
+  {
+    "file": "components/crew/staff-events-client.tsx",
+    "line": 96,
+    "kind": "button",
+    "label": "{saving?t.saving:t.save}",
+    "handler": ""
+  },
+  {
+    "file": "components/crew/staff-events-client.tsx",
+    "line": 98,
+    "kind": "form",
+    "label": "{t.cancelQuestion} {t.cancelReason} {t.cancel}",
+    "handler": "action={submit}"
+  },
+  {
+    "file": "components/crew/staff-events-client.tsx",
+    "line": 99,
+    "kind": "input",
+    "label": "",
+    "handler": ""
+  },
+  {
+    "file": "components/crew/staff-events-client.tsx",
+    "line": 100,
+    "kind": "input",
+    "label": "",
+    "handler": ""
+  },
+  {
+    "file": "components/crew/staff-events-client.tsx",
+    "line": 101,
+    "kind": "input",
+    "label": "",
+    "handler": ""
+  },
+  {
+    "file": "components/crew/staff-events-client.tsx",
+    "line": 102,
+    "kind": "input",
+    "label": "",
+    "handler": ""
+  },
+  {
+    "file": "components/crew/staff-events-client.tsx",
+    "line": 104,
+    "kind": "textarea",
+    "label": "",
+    "handler": ""
+  },
+  {
+    "file": "components/crew/staff-events-client.tsx",
+    "line": 105,
+    "kind": "button",
+    "label": "{t.cancel}",
+    "handler": ""
+  },
+  {
+    "file": "components/crew/staff-events-client.tsx",
+    "line": 111,
+    "kind": "functie",
+    "label": "StaffEventsClient",
+    "handler": "StaffEventsClient"
+  },
+  {
+    "file": "components/crew/staff-events-client.tsx",
+    "line": 168,
+    "kind": "h1",
+    "label": "{t.title}",
+    "handler": ""
+  },
+  {
+    "file": "components/crew/staff-events-client.tsx",
+    "line": 170,
+    "kind": "button",
+    "label": "{t.retry}",
+    "handler": "onClick={()=>{setLoading(true);setError(false);setRevision(x=>x+1)}}"
+  },
+  {
+    "file": "components/crew/staff-events-client.tsx",
+    "line": 191,
+    "kind": "Link",
+    "label": "{t.command}",
+    "handler": "href={\"/events/\"+event.id+\"/command\"}"
+  },
+  {
+    "file": "components/crew/staff-events-client.tsx",
+    "line": 192,
+    "kind": "Link",
+    "label": "{t.timesheets}",
+    "handler": "href={\"/timesheets?event=\"+encodeURIComponent(event.id)}"
+  },
+  {
+    "file": "components/crew/staff-events-client.tsx",
+    "line": 193,
+    "kind": "Link",
+    "label": "{t.briefing}",
+    "handler": "href={\"/briefings?event=\"+encodeURIComponent(event.id)}"
+  },
+  {
+    "file": "components/crew/staff-events-client.tsx",
+    "line": 206,
+    "kind": "Link",
+    "label": "{t.chat}",
+    "handler": "href=\"/chat\""
   }
 ]
