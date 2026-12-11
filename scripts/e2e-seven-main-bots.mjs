@@ -2,6 +2,7 @@
 // No product data mutations. Does NOT impersonate Maker, touch production,
 // change passwords, or exercise payments. Optionally checks one public place lookup.
 import assert from 'node:assert/strict'
+import {randomUUID} from 'node:crypto'
 import {mkdir,writeFile} from 'node:fs/promises'
 import {chromium} from 'playwright'
 import {mainAuditRequestAllowed} from './main-audit-readonly-transport.mjs'
@@ -366,7 +367,17 @@ try{
    const page=await context.newPage()
    let auditStage='login-navigation'
    const browserErrors=[]
+   const failedRequests=new Set()
    page.on('pageerror',error=>browserErrors.push(scrub(error)))
+   page.on('response',response=>{
+    if(!published||response.status()<500)return
+    const requestUrl=new URL(response.url())
+    if(requestUrl.origin!==BASE)return
+    // Keep endpoint classes and codes only, never URL parameters or IDs.
+    const route=requestUrl.pathname.startsWith('/api/')?'api':
+     response.request().isNavigationRequest()?'document':'asset'
+    failedRequests.add(route+'-'+response.status())
+   })
    try{
     let signedIn=false
     for(let attempt=1;attempt<=2&&!signedIn;attempt++){
@@ -473,6 +484,25 @@ try{
       await assertDenied(page,path)
       mark(role.role,locale,viewport,'denied',path)
      }catch(error){await recordFailure(page,role.role,locale,viewport,'deny-'+path,error)}
+    }
+    if(published){
+     // Dedicated read-only checks: denied Maker views must not leak data,
+     // and an unknown report must return not-found without creating a report.
+     for(const [name,path,expected] of [
+      ['maker-source-access','/api/god/source',[401,403]],
+      ['maker-sql-access','/api/god/sql',[401,403]],
+      ['maker-error-report-access','/api/god/error-reports',[401,403]],
+      ['unknown-own-error-report','/api/error-reports?id='+randomUUID(),[404]],
+     ]){
+      try{
+       const status=await page.evaluate(async path=>
+        (await fetch(path,{cache:'no-store',credentials:'same-origin',redirect:'error',signal:AbortSignal.timeout(10000)})).status,path)
+       if(!expected.includes(status))throw Object.assign(new Error('Unexpected HTTP verdict'),{name:'HTTP-'+status})
+       mark(role.role,locale,viewport,name,path.split('?')[0])
+      }catch(error){await recordFailure(page,role.role,locale,viewport,name,error)}
+     }
+     if(failedRequests.size)await recordFailure(page,role.role,locale,viewport,'same-origin-server-errors',
+      Object.assign(new Error('A Main request failed'),{name:[...failedRequests].sort().join(',')}))
     }
     if(browserErrors.length)throw Error('Browser runtime exceptions: '+browserErrors.slice(0,3).join('; '))
    }catch(error){
