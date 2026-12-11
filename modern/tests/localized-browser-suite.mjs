@@ -15,6 +15,7 @@ const files=[
   'tests/provider-transaction-independence-browser.mjs',
   'tests/address-lookup-browser.mjs',
   'modern/tests/qa-address-keyboard-submit-browser.mjs',
+  'modern/tests/qa-pwa-install-fallback-browser.mjs',
   'modern/tests/qa-staff-event-capacity-browser.mjs',
   'modern/tests/qa-staff-document-retry-browser.mjs',
   'modern/tests/qa-backstage-independent-flags-browser.mjs',
