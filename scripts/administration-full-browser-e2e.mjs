@@ -1,6 +1,6 @@
 import {loginBrowserContext} from './local-portal-login.mjs'
 import { chromium } from 'playwright'
-import { expectedPortalDestination, browserDestination } from './portal-e2e-route-contract.mjs'
+import { expectedPortalDestination, browserDestination, administrationSync, clickAdministrationOfflineDetails } from './portal-e2e-route-contract.mjs'
 import { mkdir, writeFile } from 'node:fs/promises'
 
 const base=process.env.BOT_TEST_BASE_URL||'http://127.0.0.1:3000'
@@ -32,6 +32,7 @@ const failures=[]
 const findings=[]
 const interactionInventory=[]
 const clickedNavigation=[]
+const administrationEvents='/portals/administration/modules/events'
 await mkdir('test-results/portal-e2e',{recursive:true})
 const browser=await chromium.launch({headless:true})
 try{
@@ -70,7 +71,7 @@ try{
      const controls=await page.locator('button,input,select,textarea,[role="button"],[role="switch"],[role="checkbox"]').evaluateAll(elements=>elements.map(el=>({tag:el.tagName.toLowerCase(),type:el.getAttribute('type')||'',action:el.getAttribute('data-action')||'',label:(el.getAttribute('aria-label')||el.getAttribute('name')||el.textContent||'').trim().slice(0,100),disabled:el.matches(':disabled')||el.getAttribute('aria-disabled')==='true'})))
      // Event creation belongs to the existing Events subtab; it is not a
      // duplicate shortcut on Overview. Verify the actual authenticated form.
-     if(route==='/portals/administration/modules/events'&&['admin','administration'].includes(role.name)){
+     if(route===administrationEvents&&['admin','administration'].includes(role.name)){
       const draft=await context.newPage()
       try{
        const draftTarget=route+'?create=1#administration-event-draft'
@@ -79,12 +80,21 @@ try{
        await draft.locator('details#administration-event-draft[open] form').waitFor({state:'visible',timeout:15000})
        if(browserDestination(draft.url())!==draftTarget)throw Error('event draft deep link changed destination')
       }finally{await draft.close()}
+      const offline=await context.newPage()
+      try{
+       const response=await offline.goto(base+route,{waitUntil:'domcontentloaded',timeout:45000})
+       if(!response||response.status()>=400||browserDestination(offline.url())!==route)throw Error('offline details fixture could not open Administration Events')
+       await clickAdministrationOfflineDetails(offline)
+       clickedNavigation.push({role:role.name,from:route,to:administrationSync,actual:browserDestination(offline.url())})
+      }finally{await offline.close()}
      }
      interactionInventory.push({role:role.name,route,controls})
      findings.push({role:role.name,route,actual:path,links:links.length,buttons,forms,controls:controls.length})
      if((['admin','administration'].includes(role.name)&&route.startsWith('/portals/administration'))||(role.name==='promotion'&&route.startsWith('/portals/promotion'))){
       // Exercise actual user clicks, rather than treating direct URL requests as navigation coverage.
-      const visibleLinks=await page.locator('a[href]:visible').evaluateAll(els=>els.map(el=>el.getAttribute('href')).filter(Boolean))
+      // Queue status can appear/disappear between independent page loads.
+      // Its navigation is covered by the explicit connection-state test above.
+      const visibleLinks=await page.locator('a[href]:visible').evaluateAll(els=>els.filter(el=>!el.closest('[data-sync-state]')).map(el=>el.getAttribute('href')).filter(Boolean))
       // Click only links exposed to the authenticated role. Permissions on
       // every destination remain enforced by the server and RLS.
       const portalPrefix=role.name==='promotion'?'/portals/promotion/':'/portals/administration/'

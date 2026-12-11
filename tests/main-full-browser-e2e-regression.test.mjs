@@ -29,3 +29,14 @@ test('Peppol E2E targets only one currently visible invoice reference panel',()=
  assert.match(peppol,/\.unit_code,'DAY'/)
  assert.match(peppol,/paidXml\.includes/)
 })
+
+test('temporary queue links are exercised in an explicit offline state',()=>{
+ const contract=readFileSync('scripts/portal-e2e-route-contract.mjs','utf8')
+ assert.match(browser,/await clickAdministrationOfflineDetails\(offline\)/)
+ assert.match(browser,/clickedNavigation.push\(\{role:role.name,from:route,to:administrationSync/)
+ assert.match(browser,/!el.closest\('\[data-sync-state\]'\)/)
+ assert.match(contract,/dispatchEvent\(new Event\('offline'\)\)/)
+ assert.match(contract,/\[data-sync-state="offline"\]/)
+ assert.match(contract,/browserDestination\(tab.url\(\)\)!==administrationSync/)
+ assert.match(contract,/tab.locator\('\[data-sync-center\]'\)/)
+})
