@@ -129,6 +129,34 @@ test("original 11 event/crew paths use signed DB role checks and source-specific
    x[0]==="rpc"&&["upt_archive_event","upt_restore_event","upt_force_archive_event","upt_assign_available_crew_shift","upt_create_shift","upt_admin_set_account","upt_admin_set_responsible_assignment"].includes(x[1])),name)
  }
 })
+test("both event creation forms persist the registration deadline and participant limit",async()=>{
+ const deadline="2026-12-01T14:00:00+01:00"
+ for(const name of ["events.ts#createEvent","uptilldawn.ts#createEvent"]){
+  const fields={name:"QA event",start_at:start,end_at:end}
+  for(const [extras,expectedDeadline,expectedLimit] of [
+   [{registration_deadline:deadline,max_joiners:"20"},deadline,20],
+   [{registration_deadline:"",max_joiners:""},start,null],
+   [{registration_deadline:"2026-12-01T15:00:00Z",max_joiners:"1"},"2026-12-01T15:00:00Z",1],
+  ]){
+   const f=fixture()
+   const r=await megaCrewEventResponse(post(name,{...fields,...extras}),f.db,id(name))
+   assert.equal(r.status,200,name)
+   const inserts=f.calls.filter(x=>x[0]==="insert"&&x[1]==="events")
+   assert.equal(inserts.length,1,name)
+   assert.equal(inserts[0][2].registration_deadline,expectedDeadline,name)
+   assert.equal(inserts[0][2].max_joiners,expectedLimit,name)
+  }
+  for(const extras of [
+   {registration_deadline:"2026-12-01T15:01:00Z"},{registration_deadline:"not-a-date"},
+   {max_joiners:"0"},{max_joiners:"2.5"},{max_joiners:"10001"},
+  ]){
+   const f=fixture()
+   const r=await megaCrewEventResponse(post(name,{...fields,...extras}),f.db,id(name))
+   assert.equal(r.status,422,name)
+   assert.equal(f.calls.some(x=>x[0]==="insert"),false,name)
+  }
+ }
+})
 test("responsible assignment and demotion use exactly one atomic signed RPC and fail closed",async()=>{
  for(const [name,assign] of [["uptilldawn.ts#assignResponsible",true],["uptilldawn.ts#demoteResponsibleToStaff",false]]){
   const fields={workplace_id:workplace,user_id:target},action=id(name)

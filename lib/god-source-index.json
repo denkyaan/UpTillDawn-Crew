@@ -13854,56 +13854,56 @@
   },
   {
     "file": "lib/actions/events.ts",
-    "line": 42,
+    "line": 38,
     "kind": "functie",
     "label": "createEvent",
     "handler": "createEvent"
   },
   {
     "file": "lib/actions/events.ts",
-    "line": 65,
+    "line": 66,
     "kind": "functie",
     "label": "captureEventTemplate",
     "handler": "captureEventTemplate"
   },
   {
     "file": "lib/actions/events.ts",
-    "line": 76,
+    "line": 77,
     "kind": "functie",
     "label": "applyEventTemplate",
     "handler": "applyEventTemplate"
   },
   {
     "file": "lib/actions/events.ts",
-    "line": 93,
+    "line": 94,
     "kind": "functie",
     "label": "closeEvent",
     "handler": "closeEvent"
   },
   {
     "file": "lib/actions/events.ts",
-    "line": 104,
+    "line": 105,
     "kind": "functie",
     "label": "archiveEvent",
     "handler": "archiveEvent"
   },
   {
     "file": "lib/actions/events.ts",
-    "line": 117,
+    "line": 118,
     "kind": "functie",
     "label": "restoreEvent",
     "handler": "restoreEvent"
   },
   {
     "file": "lib/actions/events.ts",
-    "line": 129,
+    "line": 130,
     "kind": "functie",
     "label": "archiveEventWithState",
     "handler": "archiveEventWithState"
   },
   {
     "file": "lib/actions/events.ts",
-    "line": 132,
+    "line": 133,
     "kind": "functie",
     "label": "restoreEventWithState",
     "handler": "restoreEventWithState"

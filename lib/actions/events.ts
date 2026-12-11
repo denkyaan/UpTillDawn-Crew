@@ -44,10 +44,15 @@ export async function createEvent(fd:FormData){
  const end=imported?.endAt||optionalIso(fd,'end_at')
  if(!start||!end)throw new Error('Vul start- en einduur in wanneer Facebook deze niet openbaar meegeeft.')
  if(Date.parse(end)<=Date.parse(start))throw new Error('Einde moet na begin liggen.')
+ const registrationDeadline=optionalIso(fd,'registration_deadline')||start
+ if(Date.parse(registrationDeadline)>Date.parse(start))throw new Error('De aanmelddeadline moet vóór of op de start van het evenement liggen.')
+ const rawCapacity=String(fd.get('max_joiners')||'').trim()
+ const maxJoiners=rawCapacity?z.coerce.number().int().min(1).max(10000).parse(rawCapacity):null
  const location=await eventLocation(fd,{venue:imported?.venue||undefined,address:imported?.address||undefined})
  const {data:created,error}=await s.from('events').insert({
   name,venue:location.venue,address:location.address,latitude:location.latitude,longitude:location.longitude,
   start_at:start,end_at:end,start_date:start,end_date:end,
+  registration_deadline:registrationDeadline,max_joiners:maxJoiners,
   facebook_event_url:facebookUrl?(imported?.sourceUrl||facebookUrl):null,
   image_url:imported?.imageUrl||null,
   checkin_radius_m:z.coerce.number().int().min(10).max(10000).parse(fd.get('radius')||100),created_by:user.id,
