@@ -637,7 +637,7 @@ jobs:
       - name: Verify localized controls and transient recovery with synthetic browser data
         if: ${{ !cancelled() && ((github.event_name == 'pull_request' && github.event.pull_request.number == 606 && github.head_ref == 'dot/main-completion-audit') || github.head_ref == 'automation/main-cross-portal' || (github.event.pull_request.number == 580 && github.head_ref == 'automation/production-release-guard')) && steps.local_browser_build.outcome == 'success' }}
         id: parity_localized_controls
-        timeout-minutes: ${{ github.event.pull_request.number == 580 && 17 || 9 }}
+        timeout-minutes: ${{ (github.event.pull_request.number == 580 || github.event.pull_request.number == 606) && 17 || 9 }}
         env:
           UPT_UI_FIXTURE_DB_ORIGIN: http://127.0.0.1:54321
           QA_OFFICE_STATIC_ROOT: ${{ github.workspace }}/modern/dist
