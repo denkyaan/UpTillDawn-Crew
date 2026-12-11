@@ -2,6 +2,14 @@
 const requestedTimeout=Number(process.env.UPT_BROWSER_TIMEOUT_MS??30000)
 export const browserTimeoutMs=Number.isInteger(requestedTimeout)&&requestedTimeout>=1000&&requestedTimeout<=120000?requestedTimeout:30000
 
+/** Only the permanent authenticated shell may accept edits during a streamed navigation. */
+export async function gotoInteractiveWorkspace(page,url){
+ const response=await gotoReady(page,url)
+ await page.locator('[data-app-shell-ready="true"]').waitFor({state:'visible',timeout:browserTimeoutMs})
+ await page.locator('[data-shell-hydrating="true"]').waitFor({state:'detached',timeout:browserTimeoutMs})
+ return response
+}
+
 /** RSC streams can retain hidden copies; operate on the visible invoice panel. */
 export async function openInventoryReceiptForm(page,lineId){
  const panel=page.locator(`details:visible:has(input[name="line"][value="${lineId}"])`)

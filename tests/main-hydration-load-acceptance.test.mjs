@@ -29,3 +29,18 @@ test('30-user acceptance keeps all 30 sessions and RLS checks with bounded 14s r
  assert.equal((source.match(/AbortSignal\.timeout\(14000\)/g)||[]).length,7)
  assert.match(source,/report\.http5xx===0&&errors\.length===0&&report\.cleanupVerified/)
 })
+
+test('streamed workspace exposes content but keeps provisional forms inert',()=>{
+ const shell=read('components/layout/lazy-app-layout.tsx')
+ const preview=shell.indexOf('<div inert data-shell-preview="true">{content}</div>')
+ assert.ok(preview>shell.indexOf('</nav>'))
+ assert.ok(preview<shell.indexOf('const ClientShell='))
+ const testNavigation=read('scripts/browser-navigation.mjs')
+ assert.match(testNavigation,/gotoInteractiveWorkspace/)
+ assert.match(testNavigation,/locator\('\[data-app-shell-ready="true"\]'\).waitFor\(\{state:'visible'/)
+ assert.match(testNavigation,/locator\('\[data-shell-hydrating="true"\]'\).waitFor\(\{state:'detached'/)
+ const transactional=read('scripts/administration-completion-e2e.mjs')
+ assert.match(transactional,/gotoInteractiveWorkspace as gotoReady/)
+ assert.match(transactional,/assert.deepEqual\(invalidFields,\[\]/)
+ assert.match(transactional,/await Promise.all\(\[response,button.click\(\)\]\)/)
+})

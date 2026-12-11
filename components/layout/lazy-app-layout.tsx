@@ -30,7 +30,9 @@ function ShellLoading(){
    <Link prefetch={false} href={workspace.events} className="rounded-lg border px-3 py-2">{activity[locale]}</Link>
    <Link prefetch={false} href={workspace.chat} className="rounded-lg border px-3 py-2">{({nl:"Chat",fr:"Discussion",en:"Chat",de:"Chat"} as const)[locale]}</Link>
   </nav>
-  {content}
+  {/* The dynamic shell replaces this subtree, not just its chrome. Keep it
+      readable but prevent edits and submissions until the real shell owns it. */}
+  <div inert data-shell-preview="true">{content}</div>
  </div>
 }
 const ClientShell=dynamic<Props>(
