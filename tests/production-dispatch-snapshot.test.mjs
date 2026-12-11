@@ -77,3 +77,10 @@ test('only the authorized, tested SHA can be passed from full CI to deployment',
  assert.equal(bash(guard, { RELEASE_SHA: '' }).status, 1)
  assert.equal(bash(guard, { RELEASE_SHA: selected, GITHUB_SHA: advanced }).status, 0)
 })
+
+test('validation-only CI never requests deployment unless the operator opts in',()=>{
+ assert.match(ci,/deploy_after_ci:\n[^\n]*\n\s*type: boolean\n\s*default: false/)
+ const dispatch=ci.slice(ci.indexOf('  dispatch-production-deploy:'))
+ assert.match(dispatch,/inputs\.deploy_after_ci == true/)
+ assert.match(bash(step(main,'Dispatch production CI after successful main CI')).stdout,/^POST inputs\[deploy_after_ci\]=true$/m)
+})

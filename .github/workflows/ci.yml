@@ -7,6 +7,10 @@ on:
         description: 'Exact Main commit authorized for production'
         type: string
         required: true
+      deploy_after_ci:
+        description: 'Also request production deployment after all CI checks pass'
+        type: boolean
+        default: false
   workflow_call:
 
 # Revalidate the complete pipeline on the regenerated Next.js security lockfile.
@@ -682,7 +686,7 @@ jobs:
   dispatch-production-deploy:
     name: Dispatch verified production release
     needs: build
-    if: ${{ needs.build.result == 'success' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' }}
+    if: ${{ needs.build.result == 'success' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.deploy_after_ci == true }}
     runs-on: ubuntu-latest
     permissions:
       actions: write

@@ -49,7 +49,8 @@ WITH release_migrations(version,name) AS (
     ('20261208191937','maker_error_closure_requires_current_occurrence'),
     ('20261210125000','private_register_receipt_shift_evidence'),
     ('20261210164858','ordinary_staff_cashier'),
-    ('20261210180749','deduplicate_workplace_event_name_index')
+    ('20261210180749','deduplicate_workplace_event_name_index'),
+    ('20261211011000','restrict_artist_signature_cancellation_execute')
 ), installed_release_migrations(version) AS (
   SELECT required.version
   FROM release_migrations required
@@ -916,9 +917,16 @@ WITH release_migrations(version,name) AS (
        AND NOT has_function_privilege('service_role',p.oid,'EXECUTE')
       FROM pg_proc p WHERE p.oid=to_regprocedure('public.upt_god_open_error_report(text,uuid)')),false)
   UNION ALL
+  SELECT 'artist_signature_cancellation_requires_authenticated_rpc', true,
+    coalesce((SELECT NOT p.prosecdef
+      AND has_function_privilege('authenticated',p.oid,'EXECUTE')
+      AND NOT has_function_privilege('anon',p.oid,'EXECUTE')
+      FROM pg_proc p WHERE p.oid=to_regprocedure(
+       'public.upt_cancel_artist_signature_preparation(uuid)')),false)
+  UNION ALL
   SELECT 'main_tip_migration_in_history', false,
     EXISTS(SELECT 1 FROM installed_release_migrations
-      WHERE version='20261210180749')
+      WHERE version='20261211011000')
 )
 SELECT name,required,passed,
   CASE WHEN passed THEN 'PASS'
