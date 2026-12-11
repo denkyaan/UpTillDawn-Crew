@@ -1,0 +1,101 @@
+import assert from 'node:assert/strict'
+import {chromium} from 'playwright'
+import {build} from 'esbuild'
+import {resolve} from 'node:path'
+import {browserEvidencePlan} from '../tooling/chromium-source-evidence.mjs'
+
+const root=resolve(import.meta.dirname,'../..')
+const url='http://127.0.0.1:39591'
+const evidencePlan=browserEvidencePlan({root,fixture:'pwa-install-fallback',
+ tracked:['components/first-use-install-prompt.tsx','lib/pwa-install-prompt.ts'],bundleUrl:url+'/bundle.js'})
+const stubs={
+ '@/lib/supabase/crew-client':'export const createClient=()=>({auth:{updateUser:async x=>{window.proof.updates.push(x);return {error:null}}}})',
+ '@/lib/providers':'export const useAuth=()=>({loading:false,user:{user_metadata:{}}})',
+ '@/lib/push-client':'export const isInstalledPwa=()=>false',
+ '@/lib/locale-preferences':'export const parseUiLocale=value=>value;export const LANGUAGE_APPLIED_EVENT="fixture-language"',
+}
+const {outputFiles}=await build({...evidencePlan.buildOptions,bundle:true,absWorkingDir:root,write:false,jsx:'automatic',
+ stdin:{resolveDir:root,loader:'tsx',contents:`
+  import {createRoot} from 'react-dom/client'
+  import {FirstUseInstallPrompt} from './components/first-use-install-prompt'
+  import {queuePwaInstallPrompt} from './lib/pwa-install-prompt'
+  window.proof={calls:0,updates:[],errors:[],queue:queuePwaInstallPrompt}
+  window.addEventListener('unhandledrejection',event=>window.proof.errors.push(event.reason?.name))
+  createRoot(document.querySelector('main')).render(<FirstUseInstallPrompt/>)
+ `},
+ define:{'process.env.NODE_ENV':'"production"'},
+ plugins:[{name:'fixture-local-install',setup(plugin){
+  plugin.onResolve({filter:/.*/},({path})=>Object.hasOwn(stubs,path)?{path,namespace:'fixture'}:undefined)
+  plugin.onResolve({filter:/^@\/lib\/pwa-install-prompt$/},()=>({path:resolve(root,'lib/pwa-install-prompt.ts')}))
+  plugin.onLoad({filter:/.*/,namespace:'fixture'},({path})=>({contents:stubs[path]}))
+ }}],
+})
+const bundle=outputFiles.find(file=>!file.path.endsWith('.map'))
+const evidence=evidencePlan.track(outputFiles)
+const browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||undefined,headless:true,args:['--no-sandbox']})
+const copy={
+ nl:['TOEVOEGEN ALS APP',/Open het browsermenu/,/Apple één handmatige bevestiging/,'BEGREPEN'],
+ en:['ADD AS APP',/Open the browser menu/,/Apple requires one manual confirmation/,'GOT IT'],
+ fr:['AJOUTER COMME APP',/Ouvrez le menu du navigateur/,/Apple exige une confirmation manuelle/,'COMPRIS'],
+ de:['ALS APP HINZUFÜGEN',/Öffnen Sie das Browsermenü/,/verlangt Apple eine manuelle Bestätigung/,'VERSTANDEN'],
+}
+async function run(lang,mode){
+ const ios=mode==='choice-error'
+ const ctx=await browser.newContext({locale:lang,viewport:ios?{width:390,height:844}:{width:1280,height:800},
+  ...(ios?{isMobile:true,hasTouch:true,userAgent:'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X)'}:{})})
+ try{
+  const page=await ctx.newPage()
+  await evidence?.start(page)
+  await ctx.route('**/*',r=>{
+   const target=new URL(r.request().url())
+   if(target.origin!==url)return r.abort()
+   return r.fulfill(target.pathname==='/bundle.js'
+    ?{contentType:'text/javascript; charset=utf-8',body:Buffer.from(bundle.contents)}
+    :{contentType:'text/html; charset=utf-8',body:'<!doctype html><meta name="viewport" content="width=device-width, initial-scale=1"><main></main><script src="/bundle.js"></script>'})
+  })
+  await page.addInitScript(()=>localStorage.setItem('upt-pwa-install-prompt-pending','1'))
+  await page.goto(url)
+  const dialog=page.getByRole('dialog')
+  await dialog.waitFor()
+  await page.evaluate(({lang,mode})=>{
+   window.dispatchEvent(new CustomEvent('fixture-language',{detail:lang}))
+   const e=new Event('beforeinstallprompt',{cancelable:true})
+   e.prompt=async()=>{window.proof.calls++;if(mode==='prompt-error')throw new Error('fixture refusal')}
+   Object.defineProperty(e,'userChoice',{get(){
+    return mode==='choice-error'?Promise.reject(new Error('fixture unavailable')):
+     Promise.resolve({outcome:mode==='accept'?'accepted':'dismissed',platform:'fixture'})
+   }})
+   window.dispatchEvent(e)
+  },{lang,mode})
+  const [confirm,manual,iosNotice,done]=copy[lang]
+  await dialog.getByRole('button',{name:confirm,exact:true}).click()
+  if(mode==='prompt-error'||mode==='choice-error'){
+   await dialog.getByRole('status').filter({hasText:ios?iosNotice:manual}).waitFor({timeout:3000})
+   await dialog.getByRole('button',{name:ios?done:confirm,exact:true}).click()
+   if(ios){
+    await dialog.waitFor({state:'hidden',timeout:3000})
+    assert.equal(await page.evaluate(()=>window.proof.updates.length),1)
+   }else{
+    await dialog.getByRole('status').filter({hasText:manual}).waitFor()
+    assert.equal(await page.evaluate(()=>window.proof.updates.length),0)
+   }
+  }else{
+   await dialog.waitFor({state:'hidden',timeout:3500})
+   assert.equal(await page.evaluate(()=>localStorage.getItem('upt-pwa-install-prompt-pending')),null)
+   assert.equal(await page.evaluate(()=>window.proof.updates.length),mode==='accept'?1:0)
+  }
+  assert.equal(await page.evaluate(()=>window.proof.calls),1)
+  assert.deepEqual(await page.evaluate(()=>window.proof.errors),[])
+  await evidence?.finish(page)
+ }finally{await ctx.close()}
+}
+try{
+ for(const lang of Object.keys(copy)){
+  await run(lang,'prompt-error')
+  await run(lang,'choice-error')
+ }
+ await run('en','accept')
+ await run('en','dismiss')
+ evidence?.write()
+ console.log('PASS: 10 local install scenarios; rejected native prompts recover in NL/EN/FR/DE')
+}finally{await browser.close()}

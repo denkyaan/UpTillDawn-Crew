@@ -164,18 +164,24 @@ export function FirstUseInstallPrompt(){
         return
       }
       if(deferred){
-        await deferred.prompt()
-        const choice=await deferred.userChoice
+        const prompt=deferred
         setDeferred(null)
-        if(choice.outcome==="accepted"){
-          setMessage(t("accepted"))
-          window.setTimeout(()=>void finish(),1200)
-        }else{
-          localStorage.setItem("upt-pwa-install-dismissed",String(Date.now()))
-          clearQueuedPwaInstallPrompt()
-          setVisible(false)
+        let choice:Awaited<InstallPromptEvent["userChoice"]>|null=null
+        try{
+          await prompt.prompt()
+          choice=await prompt.userChoice
+        }catch{/* A stale or refused native prompt must fall back to manual installation. */}
+        if(choice){
+          if(choice.outcome==="accepted"){
+            setMessage(t("accepted"))
+            window.setTimeout(()=>void finish(),1200)
+          }else{
+            localStorage.setItem("upt-pwa-install-dismissed",String(Date.now()))
+            clearQueuedPwaInstallPrompt()
+            setVisible(false)
+          }
+          return
         }
-        return
       }
       if(isIos()){
         setIosHelp(true)

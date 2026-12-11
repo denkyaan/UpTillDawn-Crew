@@ -12328,21 +12328,21 @@
   },
   {
     "file": "components/first-use-install-prompt.tsx",
-    "line": 200,
+    "line": 206,
     "kind": "button",
     "label": "",
     "handler": "onClick={dismiss}"
   },
   {
     "file": "components/first-use-install-prompt.tsx",
-    "line": 206,
+    "line": 212,
     "kind": "h2",
     "label": "{t(\"heading\")}",
     "handler": ""
   },
   {
     "file": "components/first-use-install-prompt.tsx",
-    "line": 216,
+    "line": 222,
     "kind": "button",
     "label": "{busy?t(\"working\"):iosHelp?t(\"done\"):t(\"confirm\")}",
     "handler": "onClick={iosHelp?dismiss:()=>void confirm()}"
