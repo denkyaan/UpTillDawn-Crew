@@ -19,6 +19,7 @@ const productionRequiredContracts=Object.freeze([
  'administration_register_catalog_is_signed_and_dormant',
  'administration_timesheet_label_rpc',
  'approved_gate_rejects_blocked_accounts',
+ 'artist_signature_cancellation_requires_authenticated_rpc',
  'atomic_available_crew_shift_contract',
  'atomic_responsible_assignment_rpc',
  'automation_scheduler_and_timesheet_trigger_are_private',

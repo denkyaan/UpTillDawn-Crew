@@ -916,6 +916,13 @@ WITH release_migrations(version,name) AS (
        AND NOT has_function_privilege('service_role',p.oid,'EXECUTE')
       FROM pg_proc p WHERE p.oid=to_regprocedure('public.upt_god_open_error_report(text,uuid)')),false)
   UNION ALL
+  SELECT 'artist_signature_cancellation_requires_authenticated_rpc', true,
+    coalesce((SELECT p.prosecdef
+      AND has_function_privilege('authenticated',p.oid,'EXECUTE')
+      AND NOT has_function_privilege('anon',p.oid,'EXECUTE')
+      FROM pg_proc p WHERE p.oid=to_regprocedure(
+       'public.upt_cancel_artist_signature_preparation(uuid)')),false)
+  UNION ALL
   SELECT 'main_tip_migration_in_history', false,
     EXISTS(SELECT 1 FROM installed_release_migrations
       WHERE version='20261210180749')
