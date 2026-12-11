@@ -65,3 +65,24 @@ test('the SQL cannot omit, downgrade or replace a required contract even with a 
   assert.equal(calls,0,'a changed contract must fail before attempting database access')
  }
 })
+
+test('ordinary mode is explicit and requires the independently pinned cashier metadata',()=>{
+ const response='ROLE_GUARD|t\n'+completeRows.join('\n')
+ const base=productionLivePreflight({connection:location,release:exact,execute:(_bin,_args,{input})=>{
+  assert.doesNotMatch(input,/ordinary_register_release_checks/)
+  return response
+ }})
+ const active=productionLivePreflight({connection:location,release:exact,registerMode:'ordinary',
+  execute:(_bin,_args,{input})=>{
+   assert.match(input,/count\(DISTINCT name\)=17 AND bool_and\(passed IS TRUE\)/)
+   assert.match(input,/legacy_refund/)
+   assert.match(input,/retained_site_workplace_unique_index/)
+   assert.match(input,/own_register_reject_closed_drawer_receipt/)
+   assert.match(input,/administration_register_catalog_is_signed_and_dormant', true/)
+   assert.doesNotMatch(input,/position\('own_register_checkout_not_available' IN/)
+   return response
+  }})
+ assert.equal(active.passed,base.passed)
+ assert.notEqual(active.preflightSha256,base.preflightSha256)
+ assert.throws(()=>productionLivePreflight({connection:location,release:exact,registerMode:'automatic',execute:assert.fail}),/Unrecognized/)
+})

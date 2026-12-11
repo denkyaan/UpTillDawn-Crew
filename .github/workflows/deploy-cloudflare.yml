@@ -7,6 +7,14 @@ on:
         description: 'Exact commit SHA approved for deployment with successful full CI production'
         type: string
         required: true
+      register_mode:
+        description: 'Ordinary register only after the separate database cutover is prepared'
+        type: choice
+        options:
+          - dormant
+          - ordinary
+        default: dormant
+        required: false
       verify_email_transport_live:
         description: 'Opt in to sending a real email to verify the configured transport'
         type: boolean
@@ -27,6 +35,7 @@ jobs:
       actions: read
     env:
       RELEASE_SHA: ${{ inputs.release_sha }}
+      UPT_PRODUCTION_REGISTER_RELEASE_MODE: ${{ inputs.register_mode || 'dormant' }}
       # Public production Supabase config. Keep this pinned so production cannot
       # accidentally deploy against the preview project.
       NEXT_PUBLIC_SUPABASE_URL: https://eakoavcieossazqzplke.supabase.co
@@ -113,7 +122,17 @@ jobs:
       - name: Require every pinned live Production check before any change
         env:
           PRODUCTION_PREFLIGHT_DATABASE_URL: ${{ secrets.PRODUCTION_PREFLIGHT_DATABASE_URL }}
-        run: node scripts/verify-production-live-preflight.mjs
+        shell: bash
+        run: |
+          set -euo pipefail
+          result="$(node scripts/verify-production-live-preflight.mjs)"
+          printf '%s\n' "$result"
+          if [ "$UPT_PRODUCTION_REGISTER_RELEASE_MODE" = ordinary ]; then
+            # Earlier snapshots do not implement the active verifier and may
+            # never be deployed using the ordinary switch.
+            printf '%s\n' "${result#PRODUCTION_LIVE_PREFLIGHT }" | jq -e --arg sha "$RELEASE_SHA" \
+              '.release == $sha and .registerMode == "ordinary" and .passed == .required and .required == 60' >/dev/null
+          fi
 
       - name: Verify production administration schema before release
         run: node scripts/production-schema-contract.mjs
@@ -136,6 +155,18 @@ jobs:
           gate="$RUNNER_TEMP/upt-production-rollout-marker.mjs"
           git show "$GITHUB_SHA:scripts/production-rollout-marker.mjs" > "$gate"
           node "$gate" --prepare
+
+      - name: Bind cashier surfaces to the validated Productie mode
+        shell: bash
+        run: |
+          set -euo pipefail
+          case "$UPT_PRODUCTION_REGISTER_RELEASE_MODE" in
+            dormant) ;;
+            ordinary)
+              printf '%s\n' 'NEXT_PUBLIC_ORDINARY_STAFF_REGISTER_UI=1' 'NEXT_PUBLIC_ORDINARY_DRAWER_CLOSEOUT=1' >> "$GITHUB_ENV"
+              ;;
+            *) echo "::error::Unrecognized Productie register mode"; exit 1 ;;
+          esac
 
       - name: Build Cloudflare Worker
         run: npm run build:cloudflare
@@ -251,6 +282,19 @@ jobs:
             echo "::error::Production service-worker smoke failed"
             exit 1
           fi
+
+      - name: Confirm the ordinary register signed boundary on the public alias
+        if: ${{ inputs.register_mode == 'ordinary' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          result="$(mktemp -d)"
+          trap 'rm -rf "$result"' EXIT
+          code="$(curl -sS --max-time 15 -D "$result/headers" -o "$result/body" -w '%{http_code}' \
+            -H 'Sec-Fetch-Site: same-origin' "${NEXT_PUBLIC_APP_URL}/api/crew/register/active-register")"
+          test "$code" = 401
+          grep -Eiq '^cache-control: *private, *no-store' "$result/headers"
+          jq -e '.status == "unavailable"' "$result/body" >/dev/null
 
       - name: Verify both exact active Production Worker versions
         run: node scripts/production-worker-rollback-baseline.mjs --verify-candidate

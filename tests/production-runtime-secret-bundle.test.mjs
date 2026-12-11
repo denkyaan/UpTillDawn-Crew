@@ -16,9 +16,10 @@ function withRunner(run){
   writeFileSync(join(dir,'npm'),`#!/usr/bin/env node
 const fs=require('node:fs')
 const args=process.argv.slice(2)
-if(args.length!==5 || args.slice(0,4).join(' ')!=='run deploy:cloudflare -- --secrets-file') process.exit(98)
+if(args.length!==7 || args.slice(0,4).join(' ')!=='run deploy:cloudflare -- --secrets-file' ||
+ args[5]!=='--var' || !/^UPT_PRODUCTION_OWN_REGISTER_ENABLED:(true|false)$/.test(args[6])) process.exit(98)
 const path=args[4]
-fs.appendFileSync(process.env.EVIDENCE,JSON.stringify({path, mode:fs.statSync(path).mode & 0o777,
+fs.appendFileSync(process.env.EVIDENCE,JSON.stringify({path, binding:args[6], mode:fs.statSync(path).mode & 0o777,
   values:JSON.parse(fs.readFileSync(path,'utf8')),
   forwarded:${JSON.stringify(credentials)}.filter(name=>name in process.env)})+'\\n')
 process.exit(Number(process.env.DEPLOY_STATUS || '0'))
@@ -29,7 +30,7 @@ process.exit(Number(process.env.DEPLOY_STATUS || '0'))
         DEPLOY_STATUS:String(status),...values},encoding:'utf8'})
       const requests=existsSync(evidence)?readFileSync(evidence,'utf8').trim().split('\n').map(JSON.parse):[]
       rmSync(evidence,{force:true})
-      for(const value of Object.values(values).filter(Boolean)){
+      for(const value of credentials.map(name=>values[name]).filter(Boolean)){
         assert.ok(!result.stdout.includes(value)&&!result.stderr.includes(value),'secret must not appear in output')
       }
       return {result,requests}
@@ -47,6 +48,7 @@ test('one deploy carries exactly the intended bindings and does not forward valu
   assert.equal(requests.length,1)
   assert.deepEqual(requests[0].values,values)
   assert.deepEqual(requests[0].forwarded,[])
+  assert.equal(requests[0].binding,'UPT_PRODUCTION_OWN_REGISTER_ENABLED:false')
   assert.equal(requests[0].mode,0o600)
   assert.equal(existsSync(requests[0].path),false)
 }))
@@ -62,5 +64,27 @@ test('an absent required value prevents any deploy; an upload failure is propaga
   assert.equal(requests.length,1)
   assert.deepEqual(Object.keys(requests[0].values).sort(),[...Object.keys(values),'SECURITY_ALERT_EMAIL'].sort())
   assert.match(requests[0].values.SECURITY_ALERT_EMAIL,/@/)
+  assert.equal(existsSync(requests[0].path),false)
+}))
+
+test('ordinary deploy requires both matching build flags before its one runtime binding',()=>withRunner(run=>{
+  const values={GEOAPIFY_API_KEY:'synthetic-geo',RESEND_API_KEY:'synthetic-mail'}
+  const ordinary={UPT_PRODUCTION_REGISTER_RELEASE_MODE:'ordinary',NEXT_PUBLIC_ORDINARY_STAFF_REGISTER_UI:'1',
+    NEXT_PUBLIC_ORDINARY_DRAWER_CLOSEOUT:'1'}
+  for(const flags of [
+    {...ordinary,NEXT_PUBLIC_ORDINARY_STAFF_REGISTER_UI:''},
+    {...ordinary,NEXT_PUBLIC_ORDINARY_DRAWER_CLOSEOUT:''},
+    {...ordinary,UPT_PRODUCTION_REGISTER_RELEASE_MODE:'unexpected'},
+    {...ordinary,UPT_PRODUCTION_REGISTER_RELEASE_MODE:'dormant'},
+  ]){
+    const rejected=run({...values,...flags})
+    assert.notEqual(rejected.result.status,0)
+    assert.deepEqual(rejected.requests,[])
+  }
+  const {result,requests}=run({...values,...ordinary})
+  assert.equal(result.status,0,result.stderr)
+  assert.equal(requests.length,1)
+  assert.equal(requests[0].binding,'UPT_PRODUCTION_OWN_REGISTER_ENABLED:true')
+  assert.deepEqual(requests[0].forwarded,[])
   assert.equal(existsSync(requests[0].path),false)
 }))

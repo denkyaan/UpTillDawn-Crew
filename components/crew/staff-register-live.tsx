@@ -50,29 +50,31 @@ const prefix='/api/crew/register/'
 const registerNotAuthorized=Symbol('register-not-authorized')
 const foregroundRefreshMs=30_000
 const coalesceRefreshMs=1500
-const supportsRegister=()=>typeof window!=='undefined'&&
- window.location.origin===GOD_ENVIRONMENTS.main.origin
-
-async function request(path:string,signal:AbortSignal,body?:unknown){
- if(!supportsRegister())throw new Error('Staff register unavailable')
- const response=await fetch(prefix+path,{signal,credentials:'same-origin',cache:'no-store',redirect:'error',
-  ...(body===undefined?{}:{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)})})
- if(path==='active-register'&&[401,403,404].includes(response.status))return registerNotAuthorized
- if(!response.ok||response.headers.get('content-type')?.split(';')[0].trim().toLowerCase()!=='application/json')
-  throw new Error('Staff register unavailable')
- return response.json()
-}
-const discover=(signal:AbortSignal)=>request('active-register',signal)
-const shiftSummary=(scope:CheckoutScope,signal:AbortSignal)=>request('shift-summary?'+new URLSearchParams(scope),signal)
-const catalogue=(scope:CheckoutScope,signal:AbortSignal)=>request('catalogue?'+new URLSearchParams(scope),signal)
-const transport:RegisterCheckoutTransport={
- closePreviousUnbooked:true,
- checkout:(intent,signal)=>request('checkout',signal,intent),
- receipt:(ref,signal)=>request('receipt?'+new URLSearchParams(ref),signal),
- closeUnbooked:(ref,tenderClear,signal)=>request('close-unbooked',signal,{ref,tenderClear}),
+type RegisterEnvironment=keyof typeof GOD_ENVIRONMENTS
+function registerClient(environment:RegisterEnvironment){
+ const supportsRegister=()=>typeof window!=='undefined'&&window.location.origin===GOD_ENVIRONMENTS[environment].origin
+ async function request(path:string,signal:AbortSignal,body?:unknown){
+  if(!supportsRegister())throw new Error('Staff register unavailable')
+  const response=await fetch(prefix+path,{signal,credentials:'same-origin',cache:'no-store',redirect:'error',
+   ...(body===undefined?{}:{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)})})
+  if(path==='active-register'&&[401,403,404].includes(response.status))return registerNotAuthorized
+  if(!response.ok||response.headers.get('content-type')?.split(';')[0].trim().toLowerCase()!=='application/json')
+   throw new Error('Staff register unavailable')
+  return response.json()
+ }
+ const transport:RegisterCheckoutTransport={
+  closePreviousUnbooked:true,
+  checkout:(intent,signal)=>request('checkout',signal,intent),
+  receipt:(ref,signal)=>request('receipt?'+new URLSearchParams(ref),signal),
+  closeUnbooked:(ref,tenderClear,signal)=>request('close-unbooked',signal,{ref,tenderClear}),
+ }
+ return {supportsRegister,transport,discover:(signal:AbortSignal)=>request('active-register',signal),
+  shiftSummary:(scope:CheckoutScope,signal:AbortSignal)=>request('shift-summary?'+new URLSearchParams(scope),signal),
+  catalogue:(scope:CheckoutScope,signal:AbortSignal)=>request('catalogue?'+new URLSearchParams(scope),signal),
+ }
 }
 type Card=Pick<CheckoutScope,'eventId'|'workplaceId'>
-type Props={actorId:string;cards:Card[];locale:VoucherLocale;ordinary?:boolean}
+type Props={actorId:string;cards:Card[];locale:VoucherLocale;ordinary?:boolean;environment?:RegisterEnvironment}
 
 function matchCard(cards:Card[],data:unknown){
  for(const card of cards){
@@ -88,9 +90,10 @@ const scopeKey=({eventId,workplaceId,workSessionId,station}:CheckoutScope)=>
  * belonging to a card this employee can currently see. No fixture fallbacks. */
 export default function StaffRegisterLive(props:Props){
  const key=props.cards.map(card=>card.eventId+':'+card.workplaceId).sort().join(',')
- return <Entry key={props.actorId+':'+key} {...props}/>
+ return <Entry key={(props.environment??'main')+':'+props.actorId+':'+key} {...props}/>
 }
-function Entry({actorId,cards,locale,ordinary=false}:Props){
+function Entry({actorId,cards,locale,ordinary=false,environment='main'}:Props){
+ const {supportsRegister,transport,discover,shiftSummary,catalogue}=useMemo(()=>registerClient(environment),[environment])
  const host=useRef<HTMLDivElement>(null)
  const [scope,setScope]=useState<CheckoutScope|null>(null)
  const [endedReceipts,setEndedReceipts]=useState(false)

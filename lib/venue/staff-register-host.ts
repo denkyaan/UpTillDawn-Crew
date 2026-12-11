@@ -77,7 +77,20 @@ export function signedStaffRegisterHost(
 export function signedOperationalStaffRegisterHost(
  request:Request,scope:OperationalScope,verify:()=>Promise<RegisterWorker|null>,
 ):Promise<Response>{
- const runtime=GOD_ENVIRONMENTS.main
+ return signedOrdinaryStaffRegister(request,scope,verify,GOD_ENVIRONMENTS.main)
+}
+
+/** Production is a distinct trust boundary, never an extension of the Main pilot. */
+export function signedProductionStaffRegisterHost(
+ request:Request,scope:OperationalScope,verify:()=>Promise<RegisterWorker|null>,
+):Promise<Response>{
+ return signedOrdinaryStaffRegister(request,scope,verify,GOD_ENVIRONMENTS.production)
+}
+
+function signedOrdinaryStaffRegister(
+ request:Request,scope:OperationalScope,verify:()=>Promise<RegisterWorker|null>,
+ runtime:(typeof GOD_ENVIRONMENTS)[keyof typeof GOD_ENVIRONMENTS],
+):Promise<Response>{
  if(!scope.writesAllowed||scope.supabaseUrl!==runtime.supabaseUrl||new URL(request.url).origin!==runtime.origin||
     typeof scope.publishableKey!=='string'||!scope.publishableKey.startsWith('sb_publishable_'))return Promise.resolve(staffRegisterNotFound())
  return staffRegisterRequest({origin:runtime.origin,prefix:STAFF_REGISTER_PREFIX,async authorize(){
