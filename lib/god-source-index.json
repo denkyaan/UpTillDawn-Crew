@@ -18443,5 +18443,54 @@
     "kind": "Link",
     "label": "{t.chat}",
     "handler": "href=\"/chat\""
+  },
+  {
+    "file": "components/notification-dismiss-button.tsx",
+    "line": 15,
+    "kind": "functie",
+    "label": "NotificationDismissButton",
+    "handler": "NotificationDismissButton"
+  },
+  {
+    "file": "components/notification-dismiss-button.tsx",
+    "line": 35,
+    "kind": "button",
+    "label": "{id?t.one:t.all}",
+    "handler": "onClick={openConfirmation}"
+  },
+  {
+    "file": "components/notification-dismiss-button.tsx",
+    "line": 36,
+    "kind": "form",
+    "label": "{id?t.askOne:t.askAll} {id&& } {confirmation[locale][0]} {confirmation[locale][1]}",
+    "handler": "action={action}"
+  },
+  {
+    "file": "components/notification-dismiss-button.tsx",
+    "line": 42,
+    "kind": "input",
+    "label": "",
+    "handler": ""
+  },
+  {
+    "file": "components/notification-dismiss-button.tsx",
+    "line": 43,
+    "kind": "input",
+    "label": "",
+    "handler": ""
+  },
+  {
+    "file": "components/notification-dismiss-button.tsx",
+    "line": 44,
+    "kind": "input",
+    "label": "",
+    "handler": ""
+  },
+  {
+    "file": "components/notification-dismiss-button.tsx",
+    "line": 48,
+    "kind": "button",
+    "label": "{confirmation[locale][1]}",
+    "handler": "onClick={cancelConfirmation}"
   }
 ]

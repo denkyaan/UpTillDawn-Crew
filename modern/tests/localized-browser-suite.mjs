@@ -9,6 +9,7 @@ const files=[
   'modern/tests/qa-office-event-dossier-browser.mjs',
   'modern/tests/qa-sales-filter-retry-browser.mjs',
   'modern/tests/qa-role-navigation-languages-browser.mjs',
+  'modern/tests/qa-notification-dismiss-keyboard-browser.mjs',
   'modern/tests/qa-office-document-scope-browser.mjs',
   'tests/provider-mapping-recovery-browser.mjs',
   'tests/provider-transaction-independence-browser.mjs',
