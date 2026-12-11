@@ -68,3 +68,21 @@ fails if there are missing tracked sources, missed reported lines, a changed sou
 tree, or missing/failed test output. This opt-in check does not alter fast Main CI.
 Continue to record browser actions, SQL outcomes and provider/real-device
 verification in their own evidence reports.
+
+### Chromium component evidence
+
+The existing local address-keyboard and Staff capacity fixtures can also record
+source-mapped Chromium execution. The evidence is opt-in and does not change
+the default browser suite or publish anything. From the repository root:
+
+```sh
+UPT_BROWSER_SOURCE_EVIDENCE_DIR=artifacts/ui-evidence node modern/tests/qa-address-keyboard-submit-browser.mjs
+UPT_BROWSER_SOURCE_EVIDENCE_DIR=artifacts/ui-evidence node modern/tests/qa-staff-event-capacity-browser.mjs
+```
+
+The JSON reports bind observations to the checkout, the tested bundle and the
+allowlisted source content. They distinguish executed generated-code mapping
+points, original lines touched, and mapped lines without a hit. Keep these
+observations separate from the Node line inventory: bundling can remove source
+and multiple mapping points can refer to one line. These are isolated functional
+fixtures with no live accounts, sales or external provider calls.

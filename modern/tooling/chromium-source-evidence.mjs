@@ -1,0 +1,93 @@
+import {createHash} from 'node:crypto'
+import {execFileSync} from 'node:child_process'
+import {mkdirSync,readFileSync,writeFileSync} from 'node:fs'
+import {dirname,relative,resolve,sep} from 'node:path'
+import {TraceMap,decodedMappings} from '@jridgewell/trace-mapping'
+
+const digest=text=>createHash('sha256').update(text).digest('hex')
+
+/** Most-specific half-open interval wins: an executed outer function does
+ * not make a nested never-executed function/branch into a hit. */
+export function executedMappingPoint(offset,ranges){
+ let selected=null
+ for(const range of ranges){
+  const {startOffset:start,endOffset:end,count}=range
+  if(![start,end,count].every(Number.isSafeInteger)||start<0||end<=start||count<0||
+   offset<start||offset>=end)continue
+  if(!selected||end-start<selected.endOffset-selected.startOffset||
+   (end-start===selected.endOffset-selected.startOffset&&count===0))selected=range
+ }
+ return Boolean(selected?.count)
+}
+
+export function exactMappedLocations({root,bundleText,mapText,mapFile,tracked,loadSource}){
+ const map=new TraceMap(JSON.parse(mapText))
+ const original=map.sources.map(path=>relative(root,resolve(dirname(mapFile),path)).split(sep).join('/'))
+ const sourceHashes=new Map(),wanted=new Set(tracked)
+ for(const [index,path] of original.entries()){
+  if(!wanted.has(path))continue
+  const exact=map.sourcesContent?.[index]
+  if(typeof exact!=='string'||exact!==loadSource(path))throw Error('BROWSER_SOURCE_EVIDENCE_STALE_MAP: '+path)
+  sourceHashes.set(path,digest(exact))
+ }
+ const starts=[0]
+ for(let offset=0;offset<bundleText.length;offset++)if(bundleText.charCodeAt(offset)===10)starts.push(offset+1)
+ const locations=decodedMappings(map).flatMap((segments,ln)=>{
+  const start=starts[ln],end=starts[ln+1]??bundleText.length
+  if(start===undefined)return []
+  return segments.flatMap(segment=>{
+   const offset=start+segment[0],file=original[segment[1]]
+   if(segment.length<4||offset>=end||!wanted.has(file))return []
+   return [{offset,file,line:segment[2]+1,hit:false}]
+  })
+ })
+ if(!tracked.every(path=>sourceHashes.has(path)&&locations.some(loc=>loc.file===path)))
+  throw Error('BROWSER_SOURCE_EVIDENCE_MISSING_SOURCE')
+ return {locations,sourceHashes}
+}
+
+export function browserEvidencePlan({root,fixture,tracked,bundleUrl,outputDirectory=process.env.UPT_BROWSER_SOURCE_EVIDENCE_DIR}){
+ if(!outputDirectory)return {buildOptions:{},track:()=>null}
+ if(!/^[a-z][a-z0-9-]+$/.test(fixture)||!bundleUrl.startsWith('http://127.0.0.1:'))throw Error('BROWSER_SOURCE_EVIDENCE_SCOPE')
+ const bundlePath=resolve(root,'artifacts/browser-source-map',fixture,'bundle.js')
+ return {buildOptions:{outfile:bundlePath,sourcemap:'external',sourcesContent:true},track(outputFiles){
+  const bundle=outputFiles.find(file=>file.path===bundlePath)
+  const map=outputFiles.find(file=>file.path===bundlePath+'.map')
+  if(!bundle||!map)throw Error('BROWSER_SOURCE_EVIDENCE_MISSING_BUNDLE')
+  const bundleText=bundle.text
+  const {locations,sourceHashes}=exactMappedLocations({root,bundleText,mapText:map.text,mapFile:map.path,tracked,
+   loadSource:path=>readFileSync(resolve(root,path),'utf8')})
+  let successfulSamples=0
+  return {
+   async start(page){await page.coverage.startJSCoverage({resetOnNavigation:false})},
+   async finish(page){
+    const scripts=(await page.coverage.stopJSCoverage()).filter(script=>script.url===bundleUrl)
+    if(!scripts.length||scripts.some(script=>script.source!==bundleText))throw Error('BROWSER_SOURCE_EVIDENCE_WRONG_BUNDLE')
+    for(const script of scripts){
+     const ranges=script.functions.flatMap(fn=>fn.ranges)
+     for(const loc of locations)if(!loc.hit&&executedMappingPoint(loc.offset,ranges))loc.hit=true
+    }
+    successfulSamples++
+   },
+   write(){
+    if(!successfulSamples||!tracked.every(path=>locations.some(loc=>loc.file===path&&loc.hit)))
+     throw Error('BROWSER_SOURCE_EVIDENCE_NO_EXECUTION')
+    const git=(...args)=>execFileSync('git',args,{cwd:root,encoding:'utf8'}).trim()
+    if(resolve(git('rev-parse','--show-toplevel'))!==resolve(root))throw Error('BROWSER_SOURCE_EVIDENCE_CHECKOUT_MISMATCH')
+    const files=tracked.map(path=>{
+     const items=locations.filter(loc=>loc.file===path),touched=items.filter(loc=>loc.hit)
+     const lines=[...new Set(items.map(loc=>loc.line))].sort((a,b)=>a-b)
+     const executedLines=[...new Set(touched.map(loc=>loc.line))].sort((a,b)=>a-b)
+     return {path,sourceSha256:sourceHashes.get(path),mappedSegments:items.length,executedSegments:touched.length,
+      originalLinesWithExecution:executedLines,mappedLinesWithoutExecution:lines.filter(line=>!executedLines.includes(line))}
+    })
+    const out=resolve(root,outputDirectory,fixture+'.json')
+    mkdirSync(dirname(out),{recursive:true})
+    writeFileSync(out,JSON.stringify({scope:'chromium-fixture-mapped-source-segments',fixture,commit:git('rev-parse','HEAD'),
+     sourceTreeMatchesCommit:git('status','--porcelain','--',...tracked)==='',bundleSha256:digest(bundleText),
+     browserSamplesRecorded:successfulSamples,files,
+     limits:'Only mapped browser execution points from this fixture and exact bundle. Not whole-file or app-wide line, branch, device or provider coverage.'},null,2)+'\n')
+   },
+  }
+ }}
+}

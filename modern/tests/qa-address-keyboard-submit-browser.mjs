@@ -2,8 +2,10 @@ import assert from 'node:assert/strict'
 import {chromium} from 'playwright'
 import {build} from 'esbuild'
 import {resolve} from 'node:path'
+import {browserEvidencePlan} from '../tooling/chromium-source-evidence.mjs'
 
 const root=resolve(import.meta.dirname,'../..')
+const evidencePlan=browserEvidencePlan({root,fixture:'address-keyboard',tracked:['components/events/geoapify-place-fields.tsx', 'components/crew/address-autocomplete.tsx'],bundleUrl:'http://127.0.0.1:39589/bundle.js'})
 const stubs={
  '@/lib/locale-preferences':'export const activeUiLocale=()=>document.documentElement.lang; export const LANGUAGE_APPLIED_EVENT="fixture-language"',
  '@/lib/address-suggestions':`
@@ -12,7 +14,7 @@ const stubs={
    return new Promise(resolve=>window.fixture.requests.push({query,locale,resolve}))
   }`,
 }
-const {outputFiles:[bundle]}=await build({bundle:true,absWorkingDir:root,write:false,jsx:'automatic',
+const {outputFiles}=await build({...evidencePlan.buildOptions,bundle:true,absWorkingDir:root,write:false,jsx:'automatic',
  stdin:{resolveDir:root,loader:'tsx',contents:`
   import {createRoot} from 'react-dom/client'
   import {GeoapifyPlaceFields} from './components/events/geoapify-place-fields'
@@ -30,10 +32,13 @@ const {outputFiles:[bundle]}=await build({bundle:true,absWorkingDir:root,write:f
   plugin.onLoad({filter:/.*/,namespace:'fixture'},({path})=>({contents:stubs[path]}))
  }}],
 })
+const bundle=outputFiles.find(file=>!file.path.endsWith('.map'))
+const evidence=evidencePlan.track(outputFiles)
 const browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||undefined,headless:true,args:['--no-sandbox']})
 try{
  for(const lang of ['nl','fr','en','de']){
   const page=await browser.newPage({viewport:lang==='nl'||lang==='de'?{width:390,height:844}:{width:1280,height:800}})
+  await evidence?.start(page)
   const errors=[]
   page.on('pageerror',e=>errors.push(e.message))
   await page.route('http://127.0.0.1:39589/**',route=>route.fulfill(route.request().url().endsWith('/bundle.js')
@@ -94,7 +99,9 @@ try{
   await page.getByRole('button',{name:'Save fixture'}).click()
   assert.deepEqual(await page.evaluate(()=>window.fixture.submits),[{address:'Fixture street 12'}])
   assert.deepEqual(errors,[])
+  await evidence?.finish(page)
   await page.close()
  }
+ evidence?.write()
  console.log('PASS: online lookup does not submit the form; keyboard selection and manual Save work in NL/FR/EN/DE')
 }finally{await browser.close()}
