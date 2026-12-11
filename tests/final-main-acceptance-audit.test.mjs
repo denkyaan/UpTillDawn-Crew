@@ -42,8 +42,9 @@ test('CI main records static inventory and dispatches production only after expl
  assert.doesNotMatch(inventory,/productionReady\s*:\s*true|endToEndVerified\s*:\s*true/)
  for(const role of ['Admin','Administratie','Promotie','Personeel','Verantwoordelijke','Maker'])
   assert.ok(inventory.includes("name:'"+role+"'"),role)
- for(const provider of ['Peppol live aflevering','Bankkoppeling','Documenso','OCR','Eventix','Weeztix','SumUp','Disaster recovery','leaked-password'])
+ for(const provider of ['Peppol live aflevering','Bankkoppeling','Documenso','Lokale OCR','Ticketing/Weeztix-koppeling','SumUp','Disaster recovery','leaked-password'])
   assert.ok(inventory.includes(provider),provider)
+ assert.doesNotMatch(inventory,/eventix-integration\.tsx|cloudmersive-ocr-preview\.tsx/)
  assert.match(inventory,/liveVerified:false/)
 })
 

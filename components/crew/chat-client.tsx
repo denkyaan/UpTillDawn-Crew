@@ -10,6 +10,7 @@ import type {Database,Tables} from '@/types/crew-database'
 import {liveTranslateText,type LiveTranslationLocale} from '@/lib/browser-live-translation'
 import {chatTranslationKey,createChatTranslationQueue,rememberChatTranslation} from '@/lib/chat-translation-queue'
 import {translateRuntimeUi,translateSystemMessage} from '@/lib/ui-translation-runtime'
+import {ChatReplyPreview} from './chat-reply-preview'
 
 type CrewMember=Database['public']['Functions']['upt_crew_directory']['Returns'][number]
 type ChatPerson=Database['public']['Functions']['upt_chat_channel_people']['Returns'][number]
@@ -376,6 +377,7 @@ export function ChatClient({channels,defaultChannelId,userId,crewDirectory,isAdm
   useEffect(()=>{endRef.current?.scrollIntoView({block:'end'})},[effectiveSelected])
 
   const directory=useMemo(()=>new Map(crewDirectory.map(member=>[member.id,member])),[crewDirectory])
+  const displayedMessageIds=useMemo(()=>new Set(current.messages.map(message=>message.id)),[current.messages])
   const messageLookup=useMemo(()=>{
     const map=new Map<string,Tables<'messages'>>()
     for(const message of current.messages)map.set(message.id,message)
@@ -929,10 +931,8 @@ export function ChatClient({channels,defaultChannelId,userId,crewDirectory,isAdm
           <div className={`max-w-[82%] ${mine?'items-end':'items-start'} flex flex-col`}>
             {!mine&&<p className="mb-1 px-1 text-xs font-bold text-muted-foreground">{displaySender}</p>}
             <div className={`rounded-2xl px-3.5 py-2.5 shadow-sm ${mine?'rounded-br-md bg-violet-600 text-white':'rounded-bl-md border bg-card'}`}>
-              {replyTarget&&<button type="button" onClick={()=>scrollToMessage(replyTarget.id)} className={`mb-2 block w-full rounded-xl border-l-4 px-3 py-2 text-left text-xs ${mine?'border-white/70 bg-white/10':'border-violet-500 bg-muted/60'}`}>
-                <span className="block font-bold">{translateRuntimeUi('Antwoord op',uiLocale)} {senderName(replyTarget)}</span>
-                <span className="mt-0.5 block max-w-full truncate opacity-80">{replyText.slice(0,160)}</span>
-              </button>}
+              {replyTarget&&<ChatReplyPreview title={translateRuntimeUi('Antwoord op',uiLocale)+' '+senderName(replyTarget)} text={replyText||translateRuntimeUi('Bestand',uiLocale)} mine={mine}
+                onJump={displayedMessageIds.has(replyTarget.id)?()=>scrollToMessage(replyTarget.id):undefined}/>}
               {moderated
                 ?<p className="whitespace-pre-wrap break-words text-sm leading-relaxed">Bericht verwijderd door beheerder</p>
                 :<p data-no-translate className="whitespace-pre-wrap break-words text-sm leading-relaxed"><MentionedText text={displayBody} people={crewDirectory} userId={userId}/></p>}

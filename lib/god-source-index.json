@@ -4705,86 +4705,121 @@
   },
   {
     "file": "app/(app)/portals/administration/modules/artists/new/page.tsx",
-    "line": 51,
+    "line": 61,
     "kind": "functie",
     "label": "NewArtistBooking",
     "handler": "NewArtistBooking"
   },
   {
     "file": "app/(app)/portals/administration/modules/artists/new/page.tsx",
-    "line": 66,
+    "line": 105,
     "kind": "Link",
-    "label": "← {l.back}",
-    "handler": "href={path}"
+    "label": "← {backLabel}",
+    "handler": "href={backHref}"
   },
   {
     "file": "app/(app)/portals/administration/modules/artists/new/page.tsx",
-    "line": 67,
+    "line": 106,
     "kind": "h1",
-    "label": "{l.title}",
+    "label": "{contractContext?({nl:\"Nieuw DJ-contract\",fr:\"Nouveau contrat DJ\",en:\"New DJ contract\",de:\"Neuer DJ-Vertrag\"} as const)[locale]:l.title}",
     "handler": ""
   },
   {
     "file": "app/(app)/portals/administration/modules/artists/new/page.tsx",
-    "line": 69,
+    "line": 108,
+    "kind": "a",
+    "label": "{recovery.retry}",
+    "handler": "href=\"\""
+  },
+  {
+    "file": "app/(app)/portals/administration/modules/artists/new/page.tsx",
+    "line": 109,
+    "kind": "Link",
+    "label": "{recovery.choose}",
+    "handler": "href={adminEvent?\"/events\":localPath+\"/new\"+(contractContext?\"?contract=1\":\"\")}"
+  },
+  {
+    "file": "app/(app)/portals/administration/modules/artists/new/page.tsx",
+    "line": 110,
+    "kind": "Link",
+    "label": "{eventDraft}",
+    "handler": "href=\"/portals/administration/modules/events?create=1#administration-event-draft\""
+  },
+  {
+    "file": "app/(app)/portals/administration/modules/artists/new/page.tsx",
+    "line": 111,
     "kind": "form",
-    "label": "{l.artist} {l.event} {events.data.map(event=> {event.name} )} {l.agency} {l.none} {(agencies.data??[]).map(agency=> {agency.name} )} {l.date} {l.fee} {l.rider} {l.notes} {l.save}",
+    "label": "{contractContext&& } {adminTool&& } {adminEvent&& } {l.artist} {l.event} {events.data.map(event=> {event.name} )} {l.agency} {l.none} {(agencies?.data??[]).map(agency=> {agency.nam",
     "handler": "action={createBooking}"
   },
   {
     "file": "app/(app)/portals/administration/modules/artists/new/page.tsx",
-    "line": 70,
+    "line": 112,
     "kind": "input",
     "label": "",
     "handler": ""
   },
   {
     "file": "app/(app)/portals/administration/modules/artists/new/page.tsx",
-    "line": 71,
+    "line": 113,
+    "kind": "input",
+    "label": "",
+    "handler": ""
+  },
+  {
+    "file": "app/(app)/portals/administration/modules/artists/new/page.tsx",
+    "line": 114,
+    "kind": "input",
+    "label": "",
+    "handler": ""
+  },
+  {
+    "file": "app/(app)/portals/administration/modules/artists/new/page.tsx",
+    "line": 115,
+    "kind": "input",
+    "label": "",
+    "handler": ""
+  },
+  {
+    "file": "app/(app)/portals/administration/modules/artists/new/page.tsx",
+    "line": 116,
     "kind": "select",
     "label": "{events.data.map(event=> {event.name} )}",
     "handler": ""
   },
   {
     "file": "app/(app)/portals/administration/modules/artists/new/page.tsx",
-    "line": 72,
+    "line": 117,
     "kind": "select",
-    "label": "{l.none} {(agencies.data??[]).map(agency=> {agency.name} )}",
+    "label": "{l.none} {(agencies?.data??[]).map(agency=> {agency.name} )}",
     "handler": ""
   },
   {
     "file": "app/(app)/portals/administration/modules/artists/new/page.tsx",
-    "line": 73,
+    "line": 119,
     "kind": "input",
     "label": "",
     "handler": ""
   },
   {
     "file": "app/(app)/portals/administration/modules/artists/new/page.tsx",
-    "line": 74,
-    "kind": "input",
-    "label": "",
-    "handler": ""
-  },
-  {
-    "file": "app/(app)/portals/administration/modules/artists/new/page.tsx",
-    "line": 75,
+    "line": 120,
     "kind": "textarea",
     "label": "",
     "handler": ""
   },
   {
     "file": "app/(app)/portals/administration/modules/artists/new/page.tsx",
-    "line": 76,
+    "line": 121,
     "kind": "textarea",
     "label": "",
     "handler": ""
   },
   {
     "file": "app/(app)/portals/administration/modules/artists/new/page.tsx",
-    "line": 77,
+    "line": 122,
     "kind": "button",
-    "label": "{l.save}",
+    "label": "{contractContext?({nl:\"Contractdossier aanmaken\",fr:\"Créer le dossier\",en:\"Create contract case\",de:\"Vertragsakte erstellen\"} as const)[locale]:l.save}",
     "handler": ""
   },
   {
@@ -7378,20 +7413,6 @@
     "handler": "href={href}"
   },
   {
-    "file": "components/admin/health-latency-probe.tsx",
-    "line": 8,
-    "kind": "functie",
-    "label": "HealthLatencyProbe",
-    "handler": "HealthLatencyProbe"
-  },
-  {
-    "file": "components/admin/health-latency-probe.tsx",
-    "line": 39,
-    "kind": "h2",
-    "label": "Database & API",
-    "handler": ""
-  },
-  {
     "file": "components/admin/live-operations-timers.tsx",
     "line": 53,
     "kind": "functie",
@@ -8730,287 +8751,273 @@
   },
   {
     "file": "components/crew/chat-client.tsx",
-    "line": 33,
+    "line": 37,
     "kind": "a",
     "label": "",
     "handler": "href={attachment.url}"
   },
   {
     "file": "components/crew/chat-client.tsx",
-    "line": 34,
+    "line": 38,
     "kind": "a",
     "label": "Document openen",
     "handler": "href={attachment.url}"
   },
   {
     "file": "components/crew/chat-client.tsx",
-    "line": 76,
+    "line": 80,
     "kind": "functie",
     "label": "ChatClient",
     "handler": "ChatClient"
   },
   {
     "file": "components/crew/chat-client.tsx",
-    "line": 674,
+    "line": 830,
     "kind": "h1",
     "label": "Chat",
     "handler": ""
   },
   {
     "file": "components/crew/chat-client.tsx",
-    "line": 676,
+    "line": 832,
     "kind": "h2",
     "label": "{translateRuntimeUi('Gelezen door',uiLocale)}",
     "handler": ""
   },
   {
     "file": "components/crew/chat-client.tsx",
-    "line": 676,
+    "line": 832,
     "kind": "button",
     "label": "",
     "handler": "onClick={()=>setReadersMessage(null)}"
   },
   {
     "file": "components/crew/chat-client.tsx",
-    "line": 679,
+    "line": 835,
     "kind": "button",
     "label": "{channelName(selectedChannel)} Tik om van chat te wisselen",
     "handler": "onClick={()=>setPickerOpen(open=>!open)}"
   },
   {
     "file": "components/crew/chat-client.tsx",
-    "line": 685,
-    "kind": "input",
-    "label": "{const enabled=event.target.checked;setAutoTranslate(enabled);window.localStorage.setItem('uptilldawn-chat-auto-translate',enabled?'1':'0')}}/>",
-    "handler": ""
-  },
-  {
-    "file": "components/crew/chat-client.tsx",
-    "line": 688,
+    "line": 840,
     "kind": "button",
     "label": "",
     "handler": "onClick={()=>{setPrivatePickerOpen(open=>!open);setPickerOpen(false)}}"
   },
   {
     "file": "components/crew/chat-client.tsx",
-    "line": 689,
+    "line": 841,
     "kind": "button",
     "label": "",
     "handler": "onClick={()=>void deletePrivateChat()}"
   },
   {
     "file": "components/crew/chat-client.tsx",
-    "line": 696,
+    "line": 848,
     "kind": "select",
     "label": "{translateRuntimeUi('Alle berichten',uiLocale)} {translateRuntimeUi('Alleen @mentions en antwoorden',uiLocale)} {translateRuntimeUi('Gedempt',uiLocale)}",
     "handler": ""
   },
   {
     "file": "components/crew/chat-client.tsx",
-    "line": 702,
+    "line": 854,
     "kind": "button",
     "label": "",
     "handler": "onClick={()=>{setSearchOpen(open=>!open);setPinsOpen(false);setProfileOpen(false)}}"
   },
   {
     "file": "components/crew/chat-client.tsx",
-    "line": 703,
+    "line": 855,
     "kind": "button",
     "label": "{currentPins.length>0&& {currentPins.length} }",
     "handler": "onClick={()=>{setPinsOpen(open=>!open);setSearchOpen(false);setProfileOpen(false);void loadPins(effectiveSelected)}}"
   },
   {
     "file": "components/crew/chat-client.tsx",
-    "line": 704,
+    "line": 856,
     "kind": "button",
     "label": "",
     "handler": "onClick={()=>{setProfileOpen(open=>!open);setSearchOpen(false);setPinsOpen(false)}}"
   },
   {
     "file": "components/crew/chat-client.tsx",
-    "line": 711,
+    "line": 863,
     "kind": "button",
     "label": "{pin.body||translateRuntimeUi('Bestand',uiLocale)} {new Date(pin.pinned_at).toLocaleString()}",
     "handler": "onClick={()=>{void ensureMessageVisible(pin.message_id);setPinsOpen(false)}}"
   },
   {
     "file": "components/crew/chat-client.tsx",
-    "line": 718,
+    "line": 870,
     "kind": "input",
     "label": "setSearchQuery(event.target.value)} placeholder={translateRuntimeUi('Zoek in chat…',uiLocale)} className=\"rounded-xl border bg-background px-3 py-2 text-sm sm:col-span-2\"/>",
     "handler": ""
   },
   {
     "file": "components/crew/chat-client.tsx",
-    "line": 719,
+    "line": 871,
     "kind": "select",
     "label": "{translateRuntimeUi('Iedereen',uiLocale)} {currentPeople.map(person=> {person.full_name} )}",
     "handler": ""
   },
   {
     "file": "components/crew/chat-client.tsx",
-    "line": 720,
+    "line": 872,
     "kind": "select",
     "label": "{translateRuntimeUi('Alle berichten',uiLocale)} {translateRuntimeUi('Elke bijlage',uiLocale)} {translateRuntimeUi('Afbeeldingen/video',uiLocale)} {translateRuntimeUi('Documenten',u",
     "handler": ""
   },
   {
     "file": "components/crew/chat-client.tsx",
-    "line": 721,
+    "line": 873,
     "kind": "input",
     "label": "setSearchFrom(event.target.value)} className=\"mt-1 block w-full rounded-xl border bg-background px-3 py-2 text-sm text-foreground\"/>",
     "handler": ""
   },
   {
     "file": "components/crew/chat-client.tsx",
-    "line": 722,
+    "line": 874,
     "kind": "input",
     "label": "setSearchTo(event.target.value)} className=\"mt-1 block w-full rounded-xl border bg-background px-3 py-2 text-sm text-foreground\"/>",
     "handler": ""
   },
   {
     "file": "components/crew/chat-client.tsx",
-    "line": 724,
+    "line": 876,
     "kind": "button",
     "label": "{searchBusy?translateRuntimeUi('Zoeken…',uiLocale):translateRuntimeUi('Zoek',uiLocale)}",
     "handler": "onClick={()=>void runSearch()}"
   },
   {
     "file": "components/crew/chat-client.tsx",
-    "line": 725,
+    "line": 877,
     "kind": "button",
     "label": "{result.body||translateRuntimeUi('Bestand',uiLocale)} {result.sender_id?directory.get(result.sender_id)?.full_name||translateRuntimeUi('Personeelslid',uiLocale):'Up Till Dawn'} · {",
     "handler": "onClick={()=>{void ensureMessageVisible(result.id);setSearchOpen(false)}}"
   },
   {
     "file": "components/crew/chat-client.tsx",
-    "line": 728,
+    "line": 880,
     "kind": "button",
     "label": "",
     "handler": "onClick={()=>setPickerOpen(false)}"
   },
   {
     "file": "components/crew/chat-client.tsx",
-    "line": 737,
+    "line": 889,
     "kind": "button",
     "label": "",
     "handler": "onClick={()=>setPrivatePickerOpen(false)}"
   },
   {
     "file": "components/crew/chat-client.tsx",
-    "line": 738,
+    "line": 890,
     "kind": "input",
     "label": "setPrivateSearch(event.target.value)} placeholder=\"Zoek persoon…\" className=\"mt-3 w-full rounded-xl border bg-background px-3 py-2 text-sm\"/>",
     "handler": ""
   },
   {
     "file": "components/crew/chat-client.tsx",
-    "line": 740,
+    "line": 892,
     "kind": "button",
     "label": "{profilePhotoUrls[member.id]? : {(member.full_name||'').split(/\\s+/).map(part=>part[0]).join('').slice(0,2).toUpperCase()} } {member.full_name}",
     "handler": "onClick={()=>void startPrivateChat(member.id)}"
   },
   {
     "file": "components/crew/chat-client.tsx",
-    "line": 749,
+    "line": 901,
     "kind": "button",
     "label": "{loadingOlder?translateRuntimeUi('Oudere berichten laden…',uiLocale):translateRuntimeUi('Oudere berichten laden',uiLocale)}",
     "handler": "onClick={()=>void loadOlder()}"
   },
   {
     "file": "components/crew/chat-client.tsx",
-    "line": 779,
-    "kind": "button",
-    "label": "{translateRuntimeUi('Antwoord op',uiLocale)} {senderName(replyTarget)} {replyText.slice(0,160)}",
-    "handler": "onClick={()=>scrollToMessage(replyTarget.id)}"
-  },
-  {
-    "file": "components/crew/chat-client.tsx",
-    "line": 791,
+    "line": 944,
     "kind": "button",
     "label": "{translateRuntimeUi('Gelezen door',uiLocale)}",
     "handler": "onClick={()=>void showReaders(message.id)}"
   },
   {
     "file": "components/crew/chat-client.tsx",
-    "line": 792,
+    "line": 945,
     "kind": "button",
-    "label": "{translated?'Origineel':translating===message.id?'Vertalen…':'Vertaal'}",
-    "handler": "onClick={()=>translated?setTranslations(previous=>{const next={...previous};delete next[message.id];return next}):void translateMessage(message.id,message.body||'')}"
+    "label": "{translateRuntimeUi(translated!==undefined?'Origineel':translating===translationKey?'Vertalen…':'Vertaal',uiLocale)}",
+    "handler": "onClick={()=>translated!==undefined\n                  ?setOriginalMessages(previous=>rememberChatTranslation(previous,originalKey,true))\n                  :void translateMessage(message.id,message.body||'',cachedTranslat"
   },
   {
     "file": "components/crew/chat-client.tsx",
-    "line": 793,
+    "line": 948,
     "kind": "button",
     "label": "{translateRuntimeUi('Antwoorden',uiLocale)}",
     "handler": "onClick={()=>{setReplyTo(message);setPendingDraftReplyId(null);requestAnimationFrame(()=>textareaRef.current?.focus())}}"
   },
   {
     "file": "components/crew/chat-client.tsx",
-    "line": 794,
+    "line": 949,
     "kind": "button",
     "label": "{translateRuntimeUi(isPinned?'Pin verwijderen':'Vastpinnen',uiLocale)}",
     "handler": "onClick={()=>void togglePin(message.id,!isPinned)}"
   },
   {
     "file": "components/crew/chat-client.tsx",
-    "line": 795,
+    "line": 950,
     "kind": "button",
     "label": "Modereer",
     "handler": "onClick={()=>moderate(message.id)}"
   },
   {
     "file": "components/crew/chat-client.tsx",
-    "line": 807,
+    "line": 962,
     "kind": "button",
     "label": "{profilePhotoUrls[person.id]? : {person.full_name.split(/\\s+/).map(part=>part[0]).join('').slice(0,2).toUpperCase()} } {person.full_name}",
     "handler": "onClick={()=>selectMention(person)}"
   },
   {
     "file": "components/crew/chat-client.tsx",
-    "line": 819,
+    "line": 974,
     "kind": "button",
     "label": "",
     "handler": "onClick={()=>{setReplyTo(null);setPendingDraftReplyId(null)}}"
   },
   {
     "file": "components/crew/chat-client.tsx",
-    "line": 822,
+    "line": 977,
     "kind": "button",
     "label": "",
     "handler": "onClick={()=>{setFile(null);setFileKey(key=>key+1)}}"
   },
   {
     "file": "components/crew/chat-client.tsx",
-    "line": 823,
+    "line": 978,
     "kind": "form",
     "label": "{const nextFile=event.target.files?.[0]||null;setFile(nextFile);draftFilesRef.current.set(effectiveSelected,nextFile)}} className=\"sr-only\"/> {const value=event.target.value;setBod",
     "handler": "onSubmit={event=>{event.preventDefault();void sendMessage()}}"
   },
   {
     "file": "components/crew/chat-client.tsx",
-    "line": 824,
+    "line": 979,
     "kind": "input",
     "label": "{const nextFile=event.target.files?.[0]||null;setFile(nextFile);draftFilesRef.current.set(effectiveSelected,nextFile)}} className=\"sr-only\"/>",
     "handler": ""
   },
   {
     "file": "components/crew/chat-client.tsx",
-    "line": 825,
+    "line": 980,
     "kind": "textarea",
     "label": "{const value=event.target.value;setBody(value);const present=new Set(mentionIdsForText(value,currentPeople,userId));setSelectedMentionIds(previous=>previous.filter(id=>present.has(",
     "handler": ""
   },
   {
     "file": "components/crew/chat-client.tsx",
-    "line": 835,
+    "line": 990,
     "kind": "button",
     "label": "",
     "handler": ""
   },
   {
     "file": "components/crew/chat-client.tsx",
-    "line": 844,
+    "line": 999,
     "kind": "button",
     "label": "{name} {mentions>0&& @ {mentions>99?'99+':mentions} } {unread>0&& {unread>99?'99+':unread} }",
     "handler": "onClick={()=>onChoose(channel.id)}"
@@ -10024,20 +10031,6 @@
     "handler": ""
   },
   {
-    "file": "components/crew/offline-content-sync.tsx",
-    "line": 6,
-    "kind": "functie",
-    "label": "OfflineBriefingSync",
-    "handler": "OfflineBriefingSync"
-  },
-  {
-    "file": "components/crew/offline-content-sync.tsx",
-    "line": 11,
-    "kind": "functie",
-    "label": "OfflineTaskSync",
-    "handler": "OfflineTaskSync"
-  },
-  {
     "file": "components/crew/operational-checklists.tsx",
     "line": 32,
     "kind": "functie",
@@ -10515,24 +10508,24 @@
   },
   {
     "file": "components/crew/queue-status.tsx",
-    "line": 10,
+    "line": 19,
     "kind": "functie",
     "label": "QueueStatus",
     "handler": "QueueStatus"
   },
   {
     "file": "components/crew/queue-status.tsx",
-    "line": 71,
+    "line": 96,
     "kind": "button",
     "label": "{t(l,'Opnieuw proberen','Retry','Réessayer','Erneut versuchen')}",
-    "handler": "onClick={() => user && (()=>{setSyncing(true);void synchronize(user.id).then(()=>setLastSynced(Date.now())).finally(()=>setSyncing(false))})()}"
+    "handler": "onClick={()=>retry.current?.()}"
   },
   {
     "file": "components/crew/queue-status.tsx",
-    "line": 72,
+    "line": 97,
     "kind": "Link",
     "label": "{t(l,'Details / probleem oplossen','Details / resolve issue','Détails / résoudre','Details / Problem lösen')}",
-    "handler": "href=\"/sync\""
+    "handler": "href={syncHref}"
   },
   {
     "file": "components/crew/role-guide-briefing.tsx",
@@ -15372,13 +15365,6 @@
     "handler": "capabilityHasConsent"
   },
   {
-    "file": "lib/crew-gps.ts",
-    "line": 2,
-    "kind": "functie",
-    "label": "captureLocation",
-    "handler": "captureLocation"
-  },
-  {
     "file": "lib/crew-offline-snapshot.ts",
     "line": 24,
     "kind": "functie",
@@ -17694,5 +17680,19 @@
     "kind": "functie",
     "label": "workplaceForTime",
     "handler": "workplaceForTime"
+  },
+  {
+    "file": "components/crew/chat-reply-preview.tsx",
+    "line": 3,
+    "kind": "functie",
+    "label": "ChatReplyPreview",
+    "handler": "ChatReplyPreview"
+  },
+  {
+    "file": "components/crew/chat-reply-preview.tsx",
+    "line": 6,
+    "kind": "button",
+    "label": "{title} {text.slice(0,160)}",
+    "handler": "onClick={onJump}"
   }
 ]
