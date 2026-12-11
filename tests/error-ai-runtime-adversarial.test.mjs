@@ -254,3 +254,38 @@ test('fallback messages do not claim a model completed a diagnosis',async()=>{
   }
  }
 })
+
+test('Main recovers from a rejected first model call without replaying writes',async()=>{
+ const f=fixture('Unexpected rendering failure')
+ let calls=0
+ await nativeProcessErrorReport(f.client,f.report.id,{run:async()=>{
+  if(++calls===1)throw Error('Temporary model transport error')
+  return model({category:'code'})
+ }})
+ assert.equal(calls,2)
+ assert.equal(finalized(f.calls)?.p_category,'code')
+ assert.equal(finalized(f.calls)?.p_status,'failed')
+ assert.deepEqual(f.calls.map(x=>x.name),['upt_claim_error_report_ai','upt_finish_error_report_ai_attempt'])
+})
+
+test('Main accepts fenced JSON even when surrounding text contains braces',async()=>{
+ const f=fixture('Unexpected rendering failure')
+ const response='Output schema {diagnosis}:\n```json\n'+JSON.stringify(model().response)+'\n```'
+ let calls=0
+ await nativeProcessErrorReport(f.client,f.report.id,{run:async()=>{calls++;return {response}}})
+ assert.equal(calls,1)
+ assert.equal(finalized(f.calls)?.p_category,'code')
+ assert.equal(finalized(f.calls)?.p_auto_action,'none')
+})
+
+test('Main does not start a second call after the first timed out',async()=>{
+ const f=fixture('Unexpected rendering failure')
+ let calls=0
+ await nativeProcessErrorReport(f.client,f.report.id,{run:async()=>{
+  calls++
+  throw new Error('ERROR_AI_TIMEOUT')
+ }})
+ assert.equal(calls,1)
+ assert.equal(finalized(f.calls)?.p_category,'unknown')
+ assert.equal(finalized(f.calls)?.p_status,'failed')
+})

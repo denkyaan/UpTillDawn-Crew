@@ -86,6 +86,8 @@ export function clientSource(file){
      // its separate, exact-origin and database-verified runtime scope.
      if(name==='NEXT_PUBLIC_STAFF_REGISTER_REHEARSAL'&&file==='components/crew/workplace-workspace.tsx')return f.createPropertyAccessExpression(
       f.createPropertyAccessExpression(f.createMetaProperty(ts.SyntaxKind.ImportKeyword,f.createIdentifier('meta')),'env'),'VITE_STAFF_REGISTER_REHEARSAL')
+     if(name==='NEXT_PUBLIC_ORDINARY_DRAWER_CLOSEOUT'&&file==='components/sales/sales-report.tsx')return f.createPropertyAccessExpression(
+      f.createPropertyAccessExpression(f.createMetaProperty(ts.SyntaxKind.ImportKeyword,f.createIdentifier('meta')),'env'),'VITE_ORDINARY_DRAWER_CLOSEOUT')
      if(name==='NEXT_PUBLIC_REGISTER_CLOSEOUT_REHEARSAL'&&file==='components/sales/sales-report.tsx')return f.createPropertyAccessExpression(
       f.createPropertyAccessExpression(f.createMetaProperty(ts.SyntaxKind.ImportKeyword,f.createIdentifier('meta')),'env'),'VITE_REGISTER_CLOSEOUT_REHEARSAL')
      if(name==='NEXT_PUBLIC_ORDINARY_STAFF_REGISTER_UI'&&file==='components/crew/workplace-workspace.tsx')return f.createPropertyAccessExpression(

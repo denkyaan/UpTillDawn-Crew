@@ -12,7 +12,8 @@ const branches=new Set([
 export function isDisposableWritableBrowserJob(env,event){
  const pull=event?.pull_request
  const head=env.GITHUB_HEAD_REF
- const approvedBranch=branches.has(head)||(head==='automation/production-release-guard'&&pull?.number===580)
+ const completion=head==='dot/main-completion-audit'&&pull?.number===606
+ const approvedBranch=branches.has(head)||completion||(head==='automation/production-release-guard'&&pull?.number===580)
  return env.GITHUB_ACTIONS==='true'&&env.GITHUB_EVENT_NAME==='pull_request'&&
   env.GITHUB_REPOSITORY===repo&&approvedBranch&&
   pull?.head?.repo?.full_name===repo&&pull?.base?.repo?.full_name===repo&&

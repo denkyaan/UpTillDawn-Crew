@@ -35,7 +35,9 @@ test('God Mode is reachable only through the authenticated maker flow',async()=>
   // must fail here, before the slower local Supabase replay starts.
   assert.match(securitySurface,/has_function_privilege\('anon','public\.upt_admin_login_guard\(text\)','EXECUTE'\)/)
   assert.match(securitySurface,/has_function_privilege\('anon','public\.upt_admin_login_failure\(text,text,text,text\)','EXECUTE'\)/)
-  assert.match(privilegeMatrix,/anonymous Uptilldawn RPC execution is closed/)
+  assert.match(privilegeMatrix,/to_regprocedure\('public\.upt_ordinary_staff_cashier_ready\(\)'\)/)
+  assert.match(privilegeMatrix,/has_function_privilege\('anon',p\.oid,'EXECUTE'\)\s+AND p\.oid IS DISTINCT FROM v_cashier_probe::oid/)
+  assert.match(privilegeMatrix,/AND NOT has_function_privilege\('public',p\.oid,'EXECUTE'\)/)
   assert.doesNotMatch(securitySurface,/token-gated God Mode|anonymous God Mode|owner configuration RPC/i)
   assert.doesNotMatch(privilegeMatrix,/token-gated God Mode|Dedicated God Mode error queue/i)
   assert.match(securitySurface,/permanent-maker-only God Mode/)

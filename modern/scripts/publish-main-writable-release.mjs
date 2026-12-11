@@ -6,6 +6,7 @@ import {sha256Bytes,parseMainStandaloneAssetEvidence} from './main-standalone-as
 import {parseVersionUpload,verifyUploadArtifact} from './main-standalone-upload-only.mjs'
 import {planWritableMainVars,writableMainReleaseProfile,verifyWritableMainBindings} from './main-writable-release-profile.mjs'
 
+import {assertMainDrawerSchema,mainDrawerReleaseRequested} from './main-ordinary-drawer-release.mjs'
 import {mainMakerGitHubInputs,mainMakerGitHubRelease,verifyMainMakerGitHubRead} from './main-managed-github-release.mjs'
 
 const modern=resolve(import.meta.dirname,'..')
@@ -28,7 +29,7 @@ async function publish(){
   requireMatch(checkout===sha&&upstream===sha,'MAIN_ADVANCED')
  }
  requireCurrentMain()
- const profile=writableMainReleaseProfile()
+ const profile=writableMainReleaseProfile(undefined,{ordinaryDrawer:mainDrawerReleaseRequested(process.env)})
  const {config}=profile
  const receipt=JSON.parse(readFileSync(resolve(output,'receipt.json'),'utf8'))
  requireMatch(receipt?.disposableRegister===undefined&&receipt?.staffPilotDryRun===undefined&&receipt?.staffTrialScoped===undefined&&receipt?.validatedSha===sha&&receipt.worker===config.name&&receipt.writes===true&&receipt.dryRunOnly===true&&
@@ -50,6 +51,7 @@ async function publish(){
   method:'GET',redirect:'error',signal:AbortSignal.timeout(8000),headers:{apikey:config.vars.SUPABASE_ANON_KEY,Accept:'application/json'},
  })
  requireMatch(schemaResponse.ok&&await schemaResponse.json()===true,'CASHIER_SCHEMA')
+ await assertMainDrawerSchema(profile)
  const endpoint='https://api.cloudflare.com/client/v4/accounts/'+account+'/workers/scripts/uptilldawn-main'
  async function control(path,body){
   const res=await fetch(endpoint+path,{method:body?'POST':'GET',redirect:'error',signal:AbortSignal.timeout(10000),
@@ -110,6 +112,7 @@ async function publish(){
  const prepublishSubdomain=await control('/subdomain')
  requireMatch(prepublishSubdomain?.enabled===subdomain.enabled&&prepublishSubdomain?.previews_enabled===subdomain.previews_enabled,'ROUTE_DRIFT')
  console.log('MAIN_WRITABLE_VERSION_STAGED '+JSON.stringify({sha,bindingsRetained:true,priorVersionRetained:true,trafficChanged:false}))
+ await assertMainDrawerSchema(profile)
  requireCurrentMain()
  // Exactly one write to the deployment endpoint. Never upload via wrangler deploy,
  // delete apps, or modify databases. Read actual state after ambiguous responses.

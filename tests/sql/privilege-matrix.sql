@@ -8,6 +8,7 @@ DECLARE
   v_public_policies text;
   v_anon_rpcs text;
   v_executable_triggers text;
+  v_cashier_probe regprocedure := to_regprocedure('public.upt_ordinary_staff_cashier_ready()');
 BEGIN
   SELECT string_agg(format('%I.%I', n.nspname, c.relname), ', ')
   INTO v_missing_rls
@@ -41,16 +42,39 @@ BEGIN
     RAISE EXCEPTION 'FAIL RLS policies still granted to PUBLIC: %', v_public_policies;
   END IF;
 
-  SELECT string_agg(routine_name, ', ' ORDER BY routine_name)
+  -- The deployment gate reads this exact no-argument, non-sensitive boolean.
+  -- No overload or other RPC may inherit its exception.
+  SELECT string_agg(p.oid::regprocedure::text, ', ' ORDER BY p.oid::regprocedure::text)
   INTO v_anon_rpcs
-  FROM information_schema.role_routine_grants
-  WHERE routine_schema='public'
-    AND grantee='anon'
-    AND routine_name LIKE 'upt_%'
-;
+  FROM pg_proc p
+  JOIN pg_namespace n ON n.oid=p.pronamespace
+  WHERE n.nspname='public'
+    AND left(p.proname,4)='upt_'
+    AND has_function_privilege('anon',p.oid,'EXECUTE')
+    AND p.oid IS DISTINCT FROM v_cashier_probe::oid;
 
   IF v_anon_rpcs IS NOT NULL THEN
     RAISE EXCEPTION 'FAIL unexpected anonymous Uptilldawn RPC execute grants: %', v_anon_rpcs;
+  END IF;
+
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_proc p
+    WHERE p.oid=v_cashier_probe::oid
+      AND p.prorettype='boolean'::regtype AND NOT p.proretset
+      AND p.provolatile='s' AND NOT p.prosecdef
+      AND p.proconfig=ARRAY['search_path=pg_catalog']
+      AND has_function_privilege('anon',p.oid,'EXECUTE')
+      AND has_function_privilege('authenticated',p.oid,'EXECUTE')
+      AND NOT has_function_privilege('public',p.oid,'EXECUTE')
+      AND NOT has_function_privilege('service_role',p.oid,'EXECUTE')
+  ) THEN
+    RAISE EXCEPTION 'FAIL ordinary staff cashier readiness probe is missing or incorrectly scoped';
+  END IF;
+
+  IF NOT has_function_privilege(
+      'authenticated','public.upt_cancel_artist_signature_preparation(uuid)','EXECUTE'
+  ) THEN
+    RAISE EXCEPTION 'FAIL artist signature preparation cancellation is unavailable to signed callers';
   END IF;
 
   SELECT string_agg(p.oid::regprocedure::text, ', ' ORDER BY p.oid::regprocedure::text)
@@ -117,4 +141,4 @@ BEGIN
   END IF;
 END $matrix$;
 
-SELECT 'PASS: public RLS/anon surface is locked down, anonymous Uptilldawn RPC execution is closed, God Mode requires the maker session, legacy bootstrap is absent, trigger functions are non-callable and RPC-only tables have no direct mutation grants' AS result;
+SELECT 'PASS: public RLS/anon surface is locked down, anonymous Uptilldawn RPC execution is limited to the boolean deployment probe, God Mode requires the maker session, legacy bootstrap is absent, trigger functions are non-callable and RPC-only tables have no direct mutation grants' AS result;

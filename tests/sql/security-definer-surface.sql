@@ -176,7 +176,37 @@ DO $surface$
 DECLARE
   v_count integer;
   v_unauthorized_rpc_list text;
+  staff_guard regprocedure := to_regprocedure('upt_private.own_register_signed_staff()');
+  staff_entry regprocedure := to_regprocedure('public.upt_own_register_staff_operational(text,text,uuid,uuid,uuid,uuid,integer,jsonb,integer,integer,boolean)');
+  staff_body text;
 BEGIN
+  -- Ordinary cashier: prove the private actor/role predicate and the exact
+  -- first executable statement in its public entry point before accepting it.
+  SELECT btrim(regexp_replace(p.prosrc, '[[:space:]]+', ' ', 'g'))
+    INTO staff_body FROM pg_proc p WHERE p.oid=staff_guard AND p.prosecdef
+    AND p.proconfig=ARRAY['search_path=pg_catalog'];
+  IF staff_body IS DISTINCT FROM
+      $staff$select auth.uid() is not null and upt_private.is_app_owner(auth.uid()) is false and exists(select 1 from public.profiles p where p.id=auth.uid() and p.role='staff' and p.approved is true and coalesce(p.account_blocked,false) is false);$staff$
+     OR has_function_privilege('public',staff_guard,'EXECUTE')
+     OR has_function_privilege('anon',staff_guard,'EXECUTE')
+     OR has_function_privilege('authenticated',staff_guard,'EXECUTE')
+     OR has_function_privilege('service_role',staff_guard,'EXECUTE')
+  THEN
+    RAISE EXCEPTION 'FAIL: ordinary cashier staff predicate is missing, unscoped or directly callable';
+  END IF;
+
+  SELECT btrim(regexp_replace(regexp_replace(p.prosrc, '--[^
+]*', '', 'g'), '[[:space:]]+', ' ', 'g'))
+    INTO staff_body FROM pg_proc p WHERE p.oid=staff_entry AND p.prosecdef
+    AND p.proconfig=ARRAY['search_path=pg_catalog'];
+  IF staff_body IS NULL OR
+     strpos(staff_body, $staff$declare discovered jsonb; begin if upt_private.own_register_signed_staff() is not true then raise exception 'own_register_transport_unavailable' using errcode='42501'; end if;$staff$) <> 1
+     OR NOT has_function_privilege('authenticated',staff_entry,'EXECUTE')
+  THEN
+    RAISE EXCEPTION 'FAIL: ordinary cashier must check the exact staff predicate before dispatch';
+  END IF;
+  INSERT INTO register_verified_delegates VALUES (staff_entry);
+
   SELECT count(*) INTO v_count
   FROM pg_proc p
   JOIN pg_namespace n ON n.oid = p.pronamespace

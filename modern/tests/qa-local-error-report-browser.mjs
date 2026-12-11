@@ -138,6 +138,15 @@ try{
  assert.match(report.ai_summary,/nog niet onafhankelijk geverifieerd/)
  assert.equal(await page.getByRole('button',{name:'PAGINA HANDMATIG HERLADEN'}).count(),0)
  assert.equal(await page.getByRole('button',{name:'OPNIEUW MELDEN',exact:true}).isEnabled(),true)
+ for(const [language,label,status] of [
+  ['fr','SIGNALER À NOUVEAU','Aucune correction n’a encore été confirmée.'],
+  ['en','REPORT AGAIN','A fix has not been confirmed yet.'],
+  ['de','ERNEUT MELDEN','Eine Korrektur wurde noch nicht bestätigt.'],
+ ]){
+  await page.evaluate(lang=>{document.documentElement.lang=lang;window.dispatchEvent(new Event('uptilldawn-language-applied'))},language)
+  await page.getByRole('button',{name:label,exact:true}).waitFor()
+  await page.getByRole('status').filter({hasText:status}).waitFor()
+ }
  assert.equal(posts,2)
  const get=()=>fetch(origin+'/api/error-reports?id='+id)
  actor='other'
@@ -148,7 +157,12 @@ try{
  const desk=await browser.newPage({viewport:{width:1440,height:900}})
  await desk.route('**/*',r=>new URL(r.request().url()).origin===origin?r.continue():r.abort())
  await desk.goto(origin+'/events')
- for(const [language,label] of [['nl','Fout melden'],['fr','Signaler une erreur'],['en','Report error'],['de','Fehler melden']]){
+ for(const [language,label,detected,close] of [
+  ['nl','Fout melden','Gedetecteerde fout','Foutrapport sluiten'],
+  ['fr','Signaler une erreur','Erreur détectée','Fermer le signalement'],
+  ['en','Report error','Detected error','Close error report'],
+  ['de','Fehler melden','Erkannter Fehler','Fehlerbericht schließen'],
+ ]){
   for(let i=0;i<5;i++){
    await desk.evaluate(language=>{
     document.documentElement.lang=language
@@ -159,6 +173,10 @@ try{
    await desk.waitForTimeout(100)
   }
   assert.ok(await desk.getByRole('button',{name:label,exact:true}).isVisible(),language)
+  await desk.getByRole('button',{name:label,exact:true}).click()
+  await desk.getByRole('heading',{name:label,exact:true}).waitFor()
+  await desk.getByText(detected,{exact:true}).waitFor()
+  await desk.getByRole('button',{name:close,exact:true}).click()
  }
  assert.equal(posts,2,'a captured desktop error may never submit automatically')
  console.log('PASS desktop capture label NL/FR/EN/DE; no telemetry submitted without user action')

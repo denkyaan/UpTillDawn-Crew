@@ -3,6 +3,7 @@
 // disposable schema. This tests repeatability, NOT divergent live DB repair.
 import assert from 'node:assert/strict'
 import {requiredPreflightChecks} from './required-preflight-checks.mjs'
+import {localMainSchemaPreflight} from './local-main-schema-preflight.mjs'
 import {readFileSync,writeFileSync,mkdirSync} from 'node:fs'
 import {execFileSync} from 'node:child_process'
 import {createHash} from 'node:crypto'
@@ -12,7 +13,7 @@ const pg='postgresql://postgres:postgres@127.0.0.1:54322/postgres'
 assert.equal(process.env.BOT_DB_URL,pg)
 assert.equal(process.env.BOT_SUPABASE_URL,'http://127.0.0.1:54321')
 const manifest=JSON.parse(readFileSync(resolve(root,'scripts/phase23-environment-alignment.json'),'utf8'))
-const preflight=readFileSync(resolve(root,'scripts/production-preflight-readonly.sql'),'utf8')
+const preflight=localMainSchemaPreflight(readFileSync(resolve(root,'scripts/production-preflight-readonly.sql'),'utf8'),process.env)
 const psql=input=>execFileSync('psql',[pg,'-X','-v','ON_ERROR_STOP=1','-At','-F','|'],{input,encoding:'utf8',timeout:45000,maxBuffer:4*1024*1024})
 const required=value=>requiredPreflightChecks(preflight,value).required
 const before=required(psql('BEGIN READ ONLY;\n'+preflight+'\nROLLBACK;'))

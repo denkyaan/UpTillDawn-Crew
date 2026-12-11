@@ -7697,6 +7697,7 @@ export type Database = {
           workplace_id: string
         }[]
       }
+      upt_ordinary_staff_cashier_ready: { Args: never; Returns: boolean }
       upt_own_profile_details: {
         Args: never
         Returns: {
@@ -7818,6 +7819,22 @@ export type Database = {
           p_workplace: string
         }
         Returns: string
+      }
+      upt_own_register_staff_operational: {
+        Args: {
+          p_command: string
+          p_event?: string
+          p_half_pieces?: number
+          p_received?: number
+          p_request?: string
+          p_session?: string
+          p_station?: string
+          p_tariff?: number
+          p_tender_clear?: boolean
+          p_tiles?: Json
+          p_workplace?: string
+        }
+        Returns: Json
       }
       upt_own_register_staff_transport: {
         Args: {

@@ -20,8 +20,14 @@ test("production-shaped build is isolated, dry-run only, and does not rebuild Ma
  assert.match(standalone,/VITE_SUPABASE_ANON_KEY: sb_publishable_loopback_rehearsal_only/)
  assert.match(fast,/VITE_MIGRATION_ALLOW_WRITES: 'false'/)
  assert.ok(isolated.split('\n    steps:')[0].includes("github.event.pull_request.head.repo.full_name == github.repository"), 'writable test must be restricted to same-repository pull requests')
- assert.ok(standalone.includes("UPT_LOCAL_WRITABLE_MAIN_QA: ${{ (github.head_ref == 'migration/phase-2-3-writable-main-readiness' || github.head_ref == 'migration/phase-2-3-post-cutover-main-audit' || ((github.head_ref == 'automation/main-cross-portal' || (github.event.pull_request.number == 580 && github.head_ref == 'automation/production-release-guard')) || github.head_ref == 'automation/production-no-live-provider-probe')) && '1' || '0' }}"))
- assert.ok(standalone.includes("VITE_MIGRATION_ALLOW_WRITES: ${{ (github.head_ref == 'migration/phase-2-3-writable-main-readiness' || github.head_ref == 'migration/phase-2-3-post-cutover-main-audit' || ((github.head_ref == 'automation/main-cross-portal' || (github.event.pull_request.number == 580 && github.head_ref == 'automation/production-release-guard')) || github.head_ref == 'automation/production-no-live-provider-probe')) && 'true' || 'false' }}"), 'write flag must default to false outside the disposable fixture')
+ const exactCompletion="(github.event_name == 'pull_request' && github.event.pull_request.number == 606 && github.head_ref == 'dot/main-completion-audit')"
+ const writable=standalone.split('\n').find(line=>line.includes('UPT_LOCAL_WRITABLE_MAIN_QA:'))
+ const mainWriteFlag=standalone.split('\n').find(line=>line.includes('VITE_MIGRATION_ALLOW_WRITES:'))
+ assert.ok(writable&&mainWriteFlag)
+ assert.ok(writable.includes(exactCompletion))
+ assert.equal(writable.split('${{')[1].trim().replace("&& '1' || '0'", "&& 'true' || 'false'"),mainWriteFlag.split('${{')[1].trim(),
+  'the verifier and disposable Worker must enable writes under exactly the same scope')
+ assert.match(mainWriteFlag,/&& 'true' \|\| 'false' \}\}$/)
  assert.match(standalone,/npm exec -- vite build/)
  assert.match(standalone,/node modern\/tests\/qa-local-standalone-browser\.mjs/)
  assert.match(isolated,/github.event_name == 'pull_request' && startsWith\(github.head_ref, 'migration\/phase-2-3-'\)/)
@@ -49,4 +55,19 @@ test("the app-wide draft receives fast CI but only the ready candidate gets disp
  const fast=ci.split("\n  fast:\n")[1]?.split("\n  phase-two-three-local-acceptance:\n")[0]
  assert.match(fast,/qa-app-wide-automation\.mjs/)
  assert.doesNotMatch(fast,/github\.event\.pull_request\.draft/)
+})
+
+
+test("completion PR can run deep acceptance, without providers or deploy authority",()=>{
+ const ci=read(".github/workflows/fast-change-validation.yml")
+ const endTest=ci.split("\n  phase-two-three-local-acceptance:\n")[1]?.split("\n  release-production:\n")[0]
+ const exact="(github.event_name == 'pull_request' && github.event.pull_request.number == 606 && github.head_ref == 'dot/main-completion-audit')"
+ const meta=endTest.split('\n    steps:')[0]
+ assert.ok(meta.split('\n').find(line=>line.includes('if:')&&line.includes(exact)&&line.includes('head.repo.full_name == github.repository')))
+ assert.ok(meta.split('\n').find(line=>line.includes('UPT_LOCAL_SKIP_EXTERNAL_INTEGRATIONS:')&&line.includes(exact)&&line.includes("&& '1' || '0'")))
+ const fixture=endTest.split('Check ordinary drawer and Error AI without live services')[1].split('- name:')[0]
+ assert.ok(fixture.includes(exact)&&fixture.includes('127.0.0.1:54321'))
+ assert.match(fixture,/UPT_DISPOSABLE_ORDINARY_DRAWER_BROWSER=1/)
+ assert.match(fixture,/qa-local-error-report-browser\.mjs/)
+ assert.doesNotMatch(fixture,/secrets\.|wrangler deploy|workflow_dispatch/)
 })

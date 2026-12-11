@@ -57,7 +57,8 @@ export function planWritableMainVars(previous,profile=writableMainReleaseProfile
 
 // This creates a *build profile*, not a deployment. Native integration paths
 // stay available, but still enforce their normal credentials/settings checks.
-export function writableMainReleaseProfile(topology=releaseTopology()){
+export function writableMainReleaseProfile(topology=releaseTopology(),{ordinaryDrawer=false}={}){
+ if(typeof ordinaryDrawer!=='boolean')fail('DRAWER_FLAG')
  const base=topology.main
  if(!base||topology.mainExistingName!=='uptilldawn-main'||topology.mainOrigin!==MAIN_ORIGIN||
     base.services||base.vars?.SUPABASE_URL!==MAIN_QA_DATABASE||
@@ -68,7 +69,8 @@ export function writableMainReleaseProfile(topology=releaseTopology()){
     base.vars.UPT_MIGRATION_INACTIVE_PREVIEW_READ_ONLY!==undefined||Object.keys(base.vars).some(pilot))fail('PROFILE_SCOPE')
  const config={...base,name:topology.mainExistingName,workers_dev:true,preview_urls:false,
   vars:{...base.vars,UPT_MIGRATION_ALLOW_WRITES:'true',UPT_MIGRATION_OAUTH_ENABLED:'true',
-   UPT_MIGRATION_SCANNING_ENABLED:'true',UPT_MIGRATION_EMAIL_CALLBACK_READY:'false',UPT_MAIN_OWN_REGISTER_ENABLED:'true'}}
+   UPT_MIGRATION_SCANNING_ENABLED:'true',UPT_MIGRATION_EMAIL_CALLBACK_READY:'false',UPT_MAIN_OWN_REGISTER_ENABLED:'true',
+   UPT_MAIN_ORDINARY_DRAWER_CLOSEOUT:ordinaryDrawer?'true':'false'}}
  // Alternate-origin callbacks remain forbidden; canonical Main callbacks work
  // without this flag. No auth bridge to the previous Main is allowed.
  const scope=nativeRuntimeScope(config.vars)
@@ -77,6 +79,7 @@ export function writableMainReleaseProfile(topology=releaseTopology()){
   VITE_SUPABASE_URL:config.vars.SUPABASE_URL,VITE_SUPABASE_ANON_KEY:config.vars.SUPABASE_ANON_KEY,
   VITE_MIGRATION_ALLOW_WRITES:config.vars.UPT_MIGRATION_ALLOW_WRITES,
   VITE_MIGRATION_SCANNING_ENABLED:config.vars.UPT_MIGRATION_SCANNING_ENABLED,
+  VITE_ORDINARY_DRAWER_CLOSEOUT:ordinaryDrawer?'1':'0',
   VITE_STAFF_REGISTER_UI:'0',VITE_ORDINARY_STAFF_REGISTER_UI:'1',VITE_STAFF_REGISTER_REHEARSAL:'0',VITE_REGISTER_CLOSEOUT_REHEARSAL:'0'
  }}
 }

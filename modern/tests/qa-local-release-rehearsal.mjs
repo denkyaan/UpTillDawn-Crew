@@ -3,6 +3,7 @@
 // runtime metrics, physical restore or Worker version rollback.
 import assert from 'node:assert/strict'
 import {requiredPreflightChecks} from './required-preflight-checks.mjs'
+import {localMainSchemaPreflight} from './local-main-schema-preflight.mjs'
 import {createClient} from '@supabase/supabase-js'
 import {execFileSync} from 'node:child_process'
 import {readFileSync,mkdirSync,writeFileSync} from 'node:fs'
@@ -21,7 +22,7 @@ const psql=statement=>execFileSync('psql',[pg,'-X','-v','ON_ERROR_STOP=1','-At',
 async function check(name,fn){try{report.checks[name]=await fn();console.log('PASS local release '+name)}catch(error){report.failures.push({name,reason:String(error?.message||'FAILED').split('\n')[0].slice(0,120)});console.error('FAIL local release '+name+' '+report.failures.at(-1).reason)}}
 try{
  await check('schemaPreflight',async()=>{
-  const sql=readFileSync(resolve(root,'scripts/production-preflight-readonly.sql'),'utf8')
+  const sql=localMainSchemaPreflight(readFileSync(resolve(root,'scripts/production-preflight-readonly.sql'),'utf8'),process.env)
   const {rows,required}=requiredPreflightChecks(sql,psql('BEGIN READ ONLY;\n'+sql+'\nROLLBACK;'))
   return {required:required.length,passed:required.length,rows,productionVerified:false}
  })

@@ -56,3 +56,15 @@ test('the exact #580 same-repository candidate is bound in both workflow and loc
   assert.equal(isDisposableWritableBrowserJob(e,{pull_request:rejected}),false)
  }
 })
+
+test('Main completion can exercise writes only in the exact same-repository local fixture',()=>{
+ const head='dot/main-completion-audit', e={...env,GITHUB_HEAD_REF:head}
+ const accepted=event(head,true)
+ accepted.pull_request.number=606
+ assert.equal(isDisposableWritableBrowserJob(e,accepted),true)
+ for(const rejected of [{...accepted.pull_request,number:605},
+  {...accepted.pull_request,head:{ref:head,repo:{full_name:'fork/UpTillDawn-Crew'}}},
+  {...accepted.pull_request,base:{ref:'production',repo:{full_name:repo}}}]){
+  assert.equal(isDisposableWritableBrowserJob(e,{pull_request:rejected}),false)
+ }
+})

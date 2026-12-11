@@ -15,7 +15,9 @@ const packaged=process.env.UPT_SALES_PACKAGED_FIXTURE==='1'
 if(packaged)assert.equal(process.env.BOT_SUPABASE_URL,'http://127.0.0.1:54321','DISPOSABLE_CI_DATABASE_REQUIRED')
 // The packaged assets retain Main's configured database origin. Intercept
 // that exact origin and seed its session namespace, without any real traffic.
-const database=packaged?disposableMainRegisterProfile().buildEnv.VITE_SUPABASE_URL:'http://127.0.0.1:55325'
+const fixtureDb=process.env.UPT_UI_FIXTURE_DB_ORIGIN
+if(fixtureDb)assert.equal(fixtureDb,'http://127.0.0.1:54321','DISPOSABLE_FIXTURE_ORIGIN_REQUIRED')
+const database=packaged?disposableMainRegisterProfile().buildEnv.VITE_SUPABASE_URL:fixtureDb||'http://127.0.0.1:55325'
 const authCookie='sb-'+new URL(database).hostname.split('.')[0]+'-auth-token'
 assert.notEqual(origin,database,'UI fixture and database stand-in must use separate origins')
 const id='41c1d478-d738-4648-8824-f9ccf21ca701',eventId='d4e22682-f91f-4d6e-85ea-677123ef9161'

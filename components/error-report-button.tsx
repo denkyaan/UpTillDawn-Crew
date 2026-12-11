@@ -2,6 +2,8 @@
 
 import { useEffect,useRef,useState } from 'react'
 import { createClient } from '@/lib/supabase/crew-client'
+import { activeUiLocale,LANGUAGE_APPLIED_EVENT } from '@/lib/locale-preferences'
+import { errorReportMessage,errorReportStatusCopy } from '@/lib/error-report-status-copy'
 
 type ErrorSource='boundary'|'runtime'|'promise'|'manual'|'api'
 const TERMINAL_STATUSES=new Set(['auto_resolved','needs_maker','resolved','failed','dismissed'])
@@ -15,7 +17,6 @@ type ReportState={
   ai_category:string|null
   ai_severity:string|null
   ai_summary:string|null
-  ai_user_message:string|null
   auto_action:string
   maker_action_required:boolean
   updated_at:string
@@ -39,7 +40,15 @@ export function ErrorReportButton({
   const [busy,setBusy]=useState(false)
   const [reportId,setReportId]=useState<string|null>(null)
   const [report,setReport]=useState<ReportState|null>(null)
-  const [message,setMessage]=useState('')
+  const [locale,setLocale]=useState<keyof typeof errorReportStatusCopy>('nl')
+  const [message,setMessage]=useState<keyof (typeof errorReportStatusCopy)['nl']|null>(null)
+  const copy=errorReportStatusCopy[locale]
+  useEffect(()=>{
+    const apply=()=>setLocale(activeUiLocale())
+    apply()
+    window.addEventListener(LANGUAGE_APPLIED_EVENT,apply)
+    return()=>window.removeEventListener(LANGUAGE_APPLIED_EVENT,apply)
+  },[])
   const submitting=useRef<AbortController|null>(null)
   useEffect(()=>()=>{submitting.current?.abort();submitting.current=null},[])
   const terminal=report!==null&&isTerminal(report.status)
@@ -53,7 +62,9 @@ export function ErrorReportButton({
       if(stop.signal.aborted||next.id!==reportId||next.updated_at<lastUpdated)return
       lastUpdated=next.updated_at
       setReport(next)
-      if(next.ai_user_message)setMessage(next.ai_user_message)
+      if(next.status==='resolved'||next.status==='auto_resolved')setMessage(errorReportMessage.resolved)
+      else if(next.status==='dismissed')setMessage(errorReportMessage.dismissed)
+      else if(isTerminal(next.status))setMessage(errorReportMessage.unresolved)
       if(isTerminal(next.status)){
         setBusy(false)
         stop.abort()
@@ -88,7 +99,7 @@ export function ErrorReportButton({
       if(timer!==undefined)window.clearTimeout(timer)
       void s.removeChannel(channel)
       setBusy(false)
-      setMessage('Je fout is opgeslagen. De opvolging is nog niet beschikbaar.')
+      setMessage(errorReportMessage.unavailable)
     },45000)
     return()=>{
       stop.abort()
@@ -103,7 +114,7 @@ export function ErrorReportButton({
     const request=new AbortController()
     submitting.current=request
     const timeout=window.setTimeout(()=>request.abort(),submissionTimeoutMs)
-    setBusy(true);setMessage('Fout wordt gemeld…');setReport(null);setReportId(null)
+    setBusy(true);setMessage(errorReportMessage.submitting);setReport(null);setReportId(null)
     try{
       const route=window.location.pathname
       const response=await fetch('/api/error-reports',{
@@ -124,21 +135,21 @@ export function ErrorReportButton({
           },
         }),
       })
-      const payload=await response.json().catch(()=>null) as {id?:string;message?:string;error?:string}|null
+      const payload=await response.json().catch(()=>null) as {id?:string}|null
       if(submitting.current!==request)return
       if(request.signal.aborted)throw new Error('ERROR_REPORT_SUBMIT_TIMEOUT')
       if(!response.ok||typeof payload?.id!=='string'||!reportUuid.test(payload.id)){
-        setMessage(payload?.error||'Foutrapport kon niet worden verzonden.')
+        setMessage(errorReportMessage.failed)
         setBusy(false)
         return
       }
       setReportId(payload.id)
-      setMessage(payload.message||'Fout gemeld. Je kunt de opvolging hier bekijken.')
+      setMessage(errorReportMessage.confirmed)
     }catch{
       if(submitting.current!==request)return
       setMessage(request.signal.aborted
-        ?'Geen bevestiging van het foutrapport. Je kunt opnieuw proberen.'
-        :'Foutrapport kon niet worden verzonden.')
+        ?errorReportMessage.noConfirmation
+        :errorReportMessage.failed)
       setBusy(false)
     }finally{
       window.clearTimeout(timeout)
@@ -150,7 +161,7 @@ export function ErrorReportButton({
   const canApply=report?.status==='failed'&&action==='reload'
 
 
-  return <div className={compact?'space-y-2':'space-y-3'}>
+  return <div data-no-translate className={compact?'space-y-2':'space-y-3'}>
     <button
       type="button"
       onClick={()=>void submit()}
@@ -159,19 +170,19 @@ export function ErrorReportButton({
         ? 'rounded-lg border border-amber-500/50 px-3 py-2 text-sm font-bold'
         : 'rounded-xl border border-amber-500/50 px-4 py-3 font-bold'}
     >
-      {busy&&!reportId?'MELDEN…':busy?'OPVOLGING LADEN…':reportId?'OPNIEUW MELDEN':'FOUT MELDEN'}
+      {busy&&!reportId?copy.sending:busy?copy.loading:reportId?copy.again:copy.send}
     </button>
 
     {message&&<div role="status" className="rounded-xl border p-3 text-sm">
-      <p className="whitespace-pre-wrap">{message}</p>
-      {report?.maker_action_required&&<p className="mt-2 font-semibold text-amber-500">Voor dit rapport is nog een handmatige controle nodig.</p>}
+      <p className="whitespace-pre-wrap">{copy[message]}</p>
+      {report?.maker_action_required&&<p className="mt-2 font-semibold text-amber-500">{copy.manual}</p>}
       {canApply&&<button
         type="button"
         onClick={()=>{
           if(action==='reload')window.location.reload()
         }}
         className="mt-3 rounded-lg bg-violet-600 px-3 py-2 font-bold text-white"
-      >PAGINA HANDMATIG HERLADEN</button>}
+      >{copy.reload}</button>}
     </div>}
   </div>
 }
