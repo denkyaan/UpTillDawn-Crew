@@ -3,6 +3,7 @@ import {createHash} from 'node:crypto'
 import {readFileSync} from 'node:fs'
 import {pathToFileURL} from 'node:url'
 import {requiredPreflightChecks} from '../modern/tests/required-preflight-checks.mjs'
+import {productionRegisterPreflightSql} from './production-register-release-mode.mjs'
 
 const project='eakoavcieossazqzplke'
 const reader='upt_production_preflight'
@@ -102,14 +103,16 @@ export function productionPreflightConnection(connection){
   PGOPTIONS:'-c default_transaction_read_only=on -c statement_timeout=20000 -c lock_timeout=5000'}
 }
 
-export function productionLivePreflight({connection,release,execute=execFileSync,sql=readFileSync(declarations,'utf8')}){
+export function productionLivePreflight({connection,release,registerMode='dormant',execute=execFileSync,sql=readFileSync(declarations,'utf8')}){
  if(!/^[a-f0-9]{40}$/.test(release??''))throw Error('Production preflight requires exact release SHA')
  requireExactProductionContracts(sql)
+ const preflight=productionRegisterPreflightSql(sql,registerMode)
+ requireExactProductionContracts(preflight)
  const env=productionPreflightConnection(connection)
  let result
  try{
   result=execute('psql',['-X','--no-password','-qAt','-F','|','-v','ON_ERROR_STOP=1'],{
-   input:'BEGIN READ ONLY;\n'+guard+'\n'+sql+'\nROLLBACK;\n',timeout:45_000,maxBuffer:512_000,encoding:'utf8',
+   input:'BEGIN READ ONLY;\n'+guard+'\n'+preflight+'\nROLLBACK;\n',timeout:45_000,maxBuffer:512_000,encoding:'utf8',
    env:{...env,PATH:process.env.PATH??'/usr/bin:/bin',LC_ALL:'C'},stdio:['pipe','pipe','pipe'],
   })
  }catch{
@@ -120,13 +123,13 @@ export function productionLivePreflight({connection,release,execute=execFileSync
  const [guardResult,...rows]=result.trim().split(/\r?\n/)
  if(guardResult!=='ROLE_GUARD|t')throw Error('Production preflight database role is not read-only and isolated')
  if(rows.some(line=>!/^[a-z0-9_]+\|(?:t\|t\|PASS|t\|f\|BLOCK RELEASE|f\|t\|PASS|f\|f\|REVIEW ALIGNMENT)$/.test(line)))throw Error('Malformed Production preflight result')
- const {required}=requiredPreflightChecks(sql,rows.join('\n'))
- return {release,required:required.length,passed:required.length,preflightSha256:createHash('sha256').update(sql).digest('hex')}
+ const {required}=requiredPreflightChecks(preflight,rows.join('\n'))
+ return {release,registerMode,required:required.length,passed:required.length,preflightSha256:createHash('sha256').update(preflight).digest('hex')}
 }
 
 if(process.argv[1]&&pathToFileURL(process.argv[1]).href===import.meta.url){
  try{
-  const result=productionLivePreflight({connection:process.env.PRODUCTION_PREFLIGHT_DATABASE_URL,release:process.env.RELEASE_SHA})
+  const result=productionLivePreflight({connection:process.env.PRODUCTION_PREFLIGHT_DATABASE_URL,release:process.env.RELEASE_SHA,registerMode:process.env.UPT_PRODUCTION_REGISTER_RELEASE_MODE??'dormant'})
   console.log('PRODUCTION_LIVE_PREFLIGHT '+JSON.stringify(result))
  }catch(error){console.error(error.message);process.exitCode=1}
 }

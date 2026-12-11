@@ -15,6 +15,7 @@ import { administrationRoute } from '@/lib/administration/navigation'
 import { WeeztixScannerPanel } from '@/components/crew/weeztix-scanner-panel'
 import { isEntranceWorkplace } from '@/lib/weeztix-scanner'
 import { requestUiLocale } from '@/lib/server-locale'
+import { GOD_ENVIRONMENTS } from '@/lib/god-mode-environments'
 import { Suspense, lazy } from 'react'
 
 
@@ -406,7 +407,8 @@ export async function WorkplaceWorkspace({searchParams,workspace="crew"}:{search
     </div>
 
     {StaffRegisterLive&&registerCards.length>0&&<Suspense fallback={null}><StaffRegisterLive
-      actorId={user.id} cards={registerCards} locale={locale} ordinary={ordinaryRegister}/></Suspense>}
+      actorId={user.id} cards={registerCards} locale={locale} ordinary={ordinaryRegister}
+      environment={ordinaryRegister&&process.env.NEXT_PUBLIC_SUPABASE_URL===GOD_ENVIRONMENTS.production.supabaseUrl?'production':'main'}/></Suspense>}
     {StaffRegisterRehearsal&&rehearsal&&<Suspense fallback={null}><StaffRegisterRehearsal
       key={[user.id,rehearsal.event_id,rehearsal.id].join(':')} actorId={user.id} eventId={rehearsal.event_id}
       workplaceId={rehearsal.id} locale={locale}/></Suspense>}

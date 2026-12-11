@@ -6,9 +6,12 @@ import {rehearseCandidateMigrationBatch} from './qa-candidate-migration-rollback
 import {readOperatorCatalogue} from '../lib/venue/operator-register-catalogue.ts'
 import {signedStaffRegisterTransport,STAFF_REGISTER_RPC} from '../lib/venue/signed-staff-register-transport.ts'
 
-const {PGlite}=await import(process.argv[2]?pathToFileURL(process.argv[2]).href:'@electric-sql/pglite')
+const {PGlite,fixtureUsesServerExtensions}=await import(process.argv[2]?pathToFileURL(process.argv[2]).href:'@electric-sql/pglite')
+const fullDormantAlignment=process.env.QA_COMPLETE_DORMANT_PRODUCTION_ALIGNMENT==='1'
 const integratedDrawer=process.env.UPT_DISPOSABLE_ORDINARY_DRAWER_BROWSER==='1'
-const fixtureExtension=integratedDrawer?(await import(process.argv[2]?
+const fullOrdinaryCutover=process.env.QA_COMPLETE_ORDINARY_PRODUCTION_CUTOVER==='1'
+assert.ok(!fullOrdinaryCutover||fullDormantAlignment,'ordinary proof requires the combined dormant bundle first')
+const fixtureExtension=(integratedDrawer||fullOrdinaryCutover)&&fixtureUsesServerExtensions!==true?(await import(process.argv[2]?
  pathToFileURL(join(dirname(process.argv[2]),'contrib/btree_gist.js')).href:'@electric-sql/pglite/contrib/btree_gist')).btree_gist:null
 const db=new PGlite(fixtureExtension?{extensions:{btree_gist:fixtureExtension}}:undefined)
 const uuid=n=>`f0400000-0000-4000-8000-${String(n).padStart(12,'0')}`
@@ -81,10 +84,11 @@ try{
   /create or replace function upt_private\.current_session_workplace[\s\S]+?from public,anon,authenticated;/))
  await db.exec(extract(await migration('20260922210724_uptilldawn_operational_security'),
   /CREATE OR REPLACE FUNCTION public\.upt_confirm_workplace_transition[\s\S]+?\$function\$\s*;/))
- for(const name of ['20261204194000_admin_register_catalog','20261204201700_admin_register_global_templates',
+ if(!fullDormantAlignment)for(const name of ['20261204194000_admin_register_catalog','20261204201700_admin_register_global_templates',
   '20261204205200_register_saved_layout_library','20261204205400_register_link_layout_to_event_stock','20261204214500_admin_paper_token_tariffs'])await db.exec(await migration(name))
  const preflight=await readFile(new URL('./production-preflight-readonly.sql',import.meta.url),'utf8')
- await rehearseCandidateMigrationBatch({db,migration,preflight,event,staff,manager,localActor})
+ await rehearseCandidateMigrationBatch({db,migration,preflight,event,staff,manager,localActor,fullDormantAlignment,fullOrdinaryCutover})
+ if(!fullDormantAlignment){
  for(const name of ['20261205185000_dormant_own_register_receipts','20261205192000_private_own_register_settlement',
   '20261205195500_private_own_register_report','20261205232000_admin_own_register_report_read',
   '20261206000600_private_own_register_correction_evidence',
@@ -1633,8 +1637,9 @@ try{
   recordPackedStaffRegisterRuntime(packedStations)
  }
 
+ }
 }finally{await db.close()}
 
 // Reuse the fast register CI's isolated PostgreSQL harness for the new
 // candidate. The drawer check owns a fresh local database, never Main.
-await import('./qa-cash-drawer-windows.mjs')
+if(!fullDormantAlignment)await import('./qa-cash-drawer-windows.mjs')

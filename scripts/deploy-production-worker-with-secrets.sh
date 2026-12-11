@@ -28,4 +28,15 @@ writeFileSync(process.argv[2], JSON.stringify(payload), { mode: 0o600 });
 NODE
 unset GEOAPIFY_API_KEY RESEND_API_KEY SECURITY_FROM_EMAIL SECURITY_ALERT_EMAIL \
   SELF_HEALING_GITHUB_TOKEN TRANSLATION_API_URL TRANSLATION_API_KEY
-npm run deploy:cloudflare -- --secrets-file "$bundle"
+# The same mode was used by the database gate and the browser build; never
+# let a retained runtime setting silently open the register in dormant mode.
+case "${UPT_PRODUCTION_REGISTER_RELEASE_MODE:-dormant}" in
+  dormant) ordinary=false ;;
+  ordinary)
+    test "${NEXT_PUBLIC_ORDINARY_STAFF_REGISTER_UI:-}" = 1
+    test "${NEXT_PUBLIC_ORDINARY_DRAWER_CLOSEOUT:-}" = 1
+    ordinary=true
+    ;;
+  *) echo "Unrecognized Productie register mode." >&2; exit 1 ;;
+esac
+npm run deploy:cloudflare -- --secrets-file "$bundle" --var "UPT_PRODUCTION_OWN_REGISTER_ENABLED:$ordinary"

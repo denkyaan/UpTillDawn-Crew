@@ -15,7 +15,7 @@ type StaffRegisterCommand=
  | (Scope & {p_command:'catalogue'|'shift-summary'})
  | (Reference & {p_command:'receipt'|'tile-photo'})
  | (Reference & {p_command:'close';p_tender_clear:true})
- | (Reference & {p_command:'checkout';p_received:number;p_tiles:unknown;p_tariff?:number;p_half_pieces?:number})
+ | (Reference & {p_command:'checkout';p_received:number;p_tiles:ReturnType<typeof registerSettlementItems>;p_tariff?:number;p_half_pieces?:number})
 export type StaffRegisterRpc=(name:typeof STAFF_REGISTER_RPC,args:StaffRegisterCommand)=>
  PromiseLike<{data:unknown;error:unknown}>
 

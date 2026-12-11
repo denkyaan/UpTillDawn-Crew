@@ -73,5 +73,21 @@ test('the operational staff register is a separate lazy opt-in with a signed, ex
  assert.match(entry,/const prefix='\/api\/crew\/register\/'/)
  assert.doesNotMatch(entry,/staff-register-rehearsal|localhost|127\.0\.0\.1/)
  assert.match(transform,/name==='NEXT_PUBLIC_STAFF_REGISTER_UI'&&file==='components\/crew\/workplace-workspace\.tsx'/)
- assert.doesNotMatch(nativeDefault+nextDefault,/STAFF_REGISTER_(?:UI|HTTP_ENABLED|RUNTIME)|UPT_MAIN_OWN_REGISTER_ENABLED/)
+ assert.doesNotMatch(nativeDefault+nextDefault,/NEXT_PUBLIC_STAFF_REGISTER_UI|UPT_STAFF_REGISTER_(?:HTTP_ENABLED|RUNTIME)|UPT_MAIN_OWN_REGISTER_ENABLED/)
+})
+
+test('OpenNext uses the ordinary register only for the corresponding project and browser origin',async()=>{
+ const [workspace,entry,api,workflow]=await Promise.all([
+  '../components/crew/workplace-workspace.tsx','../components/crew/staff-register-live.tsx',
+  '../app/api/crew/register/[command]/route.ts','../.github/workflows/deploy-cloudflare.yml',
+ ].map(path=>readFile(new URL(path,import.meta.url),'utf8')))
+ assert.match(workspace,/ordinaryRegister&&process\.env\.NEXT_PUBLIC_SUPABASE_URL===GOD_ENVIRONMENTS\.production\.supabaseUrl\?'production':'main'/)
+ assert.match(entry,/window\.location\.origin===GOD_ENVIRONMENTS\[environment\]\.origin/)
+ assert.match(entry,/credentials:'same-origin',cache:'no-store',redirect:'error'/)
+ assert.match(api,/UPT_PRODUCTION_OWN_REGISTER_ENABLED==='true'/)
+ assert.match(api,/writesAllowed:process\.env\.UPT_STAFF_REGISTER_HTTP_ENABLED!=='true'/)
+ assert.match(workflow,/default: dormant/)
+ assert.match(workflow,/ordinary\)\s+printf [^\n]+NEXT_PUBLIC_ORDINARY_STAFF_REGISTER_UI=1/)
+ assert.ok(workflow.indexOf('node scripts/verify-production-live-preflight.mjs')<workflow.indexOf('NEXT_PUBLIC_ORDINARY_STAFF_REGISTER_UI=1'))
+ assert.doesNotMatch(workflow,/UPT_PRODUCTION_OWN_REGISTER_ENABLED/)
 })

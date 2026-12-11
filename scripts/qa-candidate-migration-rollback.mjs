@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict'
+import {createHash} from 'node:crypto'
 import {readFile} from 'node:fs/promises'
 
 // Called only inside the in-memory rehearsal, after creating the register
 // baseline. This proves an aborted transaction, not recovery of a deployed DB.
-export async function rehearseCandidateMigrationBatch({db,migration,preflight,event,staff,manager,localActor}){
+export async function rehearseCandidateMigrationBatch({db,migration,preflight,event,staff,manager,localActor,fullDormantAlignment=false,fullOrdinaryCutover=false}){
  const others=[
   ['20261205084500','record_role_watcher_successful_checks','role_watcher_health_checks_are_private'],
   ['20261205122900','event_onboarding_current_briefings','event_onboarding_requires_current_briefings'],
@@ -27,6 +28,24 @@ export async function rehearseCandidateMigrationBatch({db,migration,preflight,ev
   ['20261208175001','administration_event_draft_location','administration_event_draft_location_is_signed'],
   ['20261208191937','maker_error_closure_requires_current_occurrence','maker_error_closure_checks_latest_occurrence'],
  ]
+ const alignment=[
+  ['20261204172000','scope_operational_profile_reads','scoped_profiles_and_portal_role_reads'],
+  ['20261204194000','admin_register_catalog','administration_register_catalog_is_signed_and_dormant'],
+  ['20261204201500','admin_event_lifecycle_checklist','admin_event_lifecycle_checklist_is_private'],
+  ['20261204201700','admin_register_global_templates','register_global_templates_use_signed_rpc_only'],
+  ['20261204204200','administration_access_from_leadership','administration_checks_verified_leadership'],
+  ['20261204205200','register_saved_layout_library',null],
+  ['20261204205400','register_link_layout_to_event_stock','register_layout_library_and_scoped_stock_trigger'],
+  ['20261204214500','admin_paper_token_tariffs','paper_token_tariffs_are_scoped_and_checkout_dormant'],
+ ]
+ const acl=['20261211011000','restrict_artist_signature_cancellation_execute','artist_signature_cancellation_requires_authenticated_rpc']
+ const bundle=fullDormantAlignment?[...alignment,...others,acl]:others
+ const checks=bundle.filter(([, ,name])=>name)
+ const review=fullDormantAlignment?JSON.parse(await readFile(new URL('./reviewed-pr580-migrations.json',import.meta.url),'utf8')):null
+ if(review){
+  assert.deepEqual(alignment.map(([v,n])=>v+'_'+n+'.sql'),Object.keys(review.productionAlignment).sort())
+  assert.deepEqual(others.map(([v,n])=>v+'_'+n+'.sql'),Object.keys(review.candidateAdditions).sort())
+ }
  const query=db.query.bind(db)
  const get=async(sql,params)=> (await query(sql,params)).rows
  assert.deepEqual(others.map(([version])=>version),[...new Set(others.map(([version])=>version))].sort())
@@ -105,6 +124,36 @@ export async function rehearseCandidateMigrationBatch({db,migration,preflight,ev
     insert into public.task_assignments(id,user_id,task_id,status) values ('${fixtureAssignment}','${staff}','${fixtureTask}','NOT STARTED');
     grant select on public.tasks,public.task_assignments to authenticated;
   `)
+  if(fullDormantAlignment)await db.exec(`
+   alter table public.profiles add column full_name text, add column phone_number text, add column profile_photo_url text, add column preferred_workplace_id uuid, add column national_register_number text;
+   alter table public.portal_role_assignments enable row level security;
+   grant select on public.portal_role_assignments to authenticated;
+   create policy portal_role_self on public.portal_role_assignments for select to authenticated using(user_id=auth.uid());
+   create policy portal_role_admin_read on public.portal_role_assignments for select to authenticated using(public.upt_is_admin());
+   create table public.upt_organization_leadership(slot text primary key,user_id uuid unique,assigned_by uuid,assigned_at timestamptz,managed_portal_grant boolean);
+   insert into public.upt_organization_leadership(slot,user_id,assigned_by) values('head','${manager}','${manager}');
+   create table public.upt_personnel_role_slots(user_id uuid primary key,role_one text,role_two text,updated_by uuid,updated_at timestamptz);
+   create table public.timesheets(id uuid primary key,event_id uuid,status text);
+   create table public.admin_obligation_notifications(obligation_id uuid,user_id uuid,due_at timestamptz,unique(obligation_id,user_id,due_at));
+   create table public.admin_operational_obligations(id uuid,title text,kind text,status text,due_at timestamptz);
+   create table public.admin_automation_runs(delivered integer,error_code text);
+   create table public.push_subscriptions(user_id uuid,locale text,updated_at timestamptz);
+   create table public.chat_channels(id uuid primary key,name text,kind text);
+   create schema upt_administration_private;
+   create function public.upt_manager_live_sessions()
+    returns table(session_id uuid,user_id uuid,event_id uuid,shift_id uuid,workplace_id uuid,workplace_name text,started_at timestamptz)
+    language sql as $f$select null::uuid,null::uuid,null::uuid,null::uuid,null::uuid,null::text,null::timestamptz where false$f$;
+   create function public.upt_staff_workplace_live_status()
+    returns table(session_id uuid,user_id uuid,full_name text,workplace_id uuid,workplace_name text,status text)
+    language sql as $f$select null::uuid,null::uuid,null::text,null::uuid,null::text,null::text where false$f$;
+   create unique index idx_upt_workplaces_event_name on public.workplaces(event_id,name);
+  `)
+  if(fullDormantAlignment){
+   const priorCancellation=await migration('20261030145023_administration_restore_booking_schema')
+   await db.exec(wholeRoutine(priorCancellation,'create or replace function public.upt_cancel_artist_signature_preparation(','$$'))
+  }
+  const activeProof=fullOrdinaryCutover?await import('./qa-production-ordinary-branch.mjs'):null
+  if(activeProof)await activeProof.prepareProductionLegacyFixture(db)
   const oldDraft=await migration('20261204204200_administration_access_from_leadership')
   await db.exec(wholeRoutine(oldDraft,'CREATE OR REPLACE FUNCTION public.upt_administration_save_event_draft(','$$'))
   const onboarding=await migration('20260928072444_platform_operations_intelligence')
@@ -150,7 +199,9 @@ export async function rehearseCandidateMigrationBatch({db,migration,preflight,ev
       where a.attrelid=c.oid and a.attnum>0 and not a.attisdropped) cols,
      (select jsonb_agg(pg_get_indexdef(i.indexrelid) order by i.indexrelid) from pg_index i where i.indrelid=c.oid) indexes,
      (select jsonb_agg(pg_get_constraintdef(ct.oid) order by ct.conname) from pg_constraint ct where ct.conrelid=c.oid) constraints,
-     (select jsonb_agg(pg_get_triggerdef(t.oid) order by t.tgname) from pg_trigger t where t.tgrelid=c.oid and not t.tgisinternal) triggers
+     (select jsonb_agg(pg_get_triggerdef(t.oid) order by t.tgname) from pg_trigger t where t.tgrelid=c.oid and not t.tgisinternal) triggers,
+     (select jsonb_agg(jsonb_build_array(p.polname,p.polcmd,p.polroles,pg_get_expr(p.polqual,p.polrelid),pg_get_expr(p.polwithcheck,p.polrelid))
+        order by p.polname) from pg_policy p where p.polrelid=c.oid) policies
      from pg_class c join pg_namespace n on n.oid=c.relnamespace
      where n.nspname in ('public','upt_private') and c.relkind in ('r','p') order by 1,2`),
    get('select * from cron.job order by jobid'),
@@ -177,18 +228,39 @@ export async function rehearseCandidateMigrationBatch({db,migration,preflight,ev
   const before=await snapshot()
   const verdicts=async()=>{
    const results=new Map((await get(preflight)).map(r=>[r.name,r]))
-   return others.map(([, ,name])=>results.get(name))
+   return checks.map(([, ,name])=>results.get(name))
   }
   assert.ok((await verdicts()).every(r=>r?.passed===false),'candidate contracts must not pre-exist')
   await db.exec('savepoint candidate_batch')
   try{
-   for(const [version,name] of others){
-    await db.exec(await migration(version+'_'+name))
+   for(const [version,name] of bundle){
+    const file=version+'_'+name
+    const sql=await migration(file)
+    if(review)assert.equal(createHash('sha256').update(sql).digest('hex'),
+     (review.productionAlignment[file+'.sql']??review.candidateAdditions[file+'.sql']??(name===acl[1]?'38fbec4b3adf6cb88ed5bd7fe6d3f08a15a871c9b3c977c6574a8d7f51216d41':null)))
+    await db.exec(sql)
     await query('insert into supabase_migrations.schema_migrations(version,name) values($1,$2)',[version,name])
    }
    await db.exec('set local role upt_production_preflight')
-   assert.deepEqual(await verdicts(),others.map(([, ,name])=>({name,required:true,passed:true,verdict:'PASS'})))
+   assert.deepEqual(await verdicts(),checks.map(([, ,name])=>({name,required:true,passed:true,verdict:'PASS'})))
    await db.exec('reset role')
+   if(fullDormantAlignment){
+    assert.deepEqual(await get("select to_regclass('public.idx_upt_workplaces_event_name')::text as index_name,to_regclass('public.workplaces_event_id_name_key') is null as canonical_absent"),
+     [{index_name:'idx_upt_workplaces_event_name',canonical_absent:true}])
+    assert.deepEqual(await get("select to_regprocedure('public.upt_own_register_staff_operational(text,text,uuid,uuid,uuid,uuid,integer,jsonb,integer,integer,boolean)') is null as dormant"),
+     [{dormant:true}])
+    await localActor(staff)
+    await db.exec('set local role authenticated')
+    assert.deepEqual(await get('select id from public.upt_visible_operational_profiles()'),[{id:staff}])
+    assert.deepEqual(await get('select public.upt_can_manage_administration() allowed'),[{allowed:false}])
+    await db.exec('reset role')
+    await localActor(manager)
+    await db.exec('set local role authenticated')
+    assert.deepEqual(await get('select public.upt_can_manage_administration() allowed'),[{allowed:true}])
+    assert.deepEqual(await get("select portal,role from public.upt_my_portal_assignments() where portal='administration'"),
+     [{portal:'administration',role:'administrative_staff'}])
+    await db.exec('reset role')
+   }
    const surface=await readFile(new URL('../tests/sql/security-definer-surface.sql',import.meta.url),'utf8')
    const guardStart=surface.indexOf('CREATE TEMP TABLE register_verified_delegates')
    const guardEnd=surface.indexOf('DO $surface$')
@@ -334,10 +406,12 @@ export async function rehearseCandidateMigrationBatch({db,migration,preflight,ev
    await localActor(manager)
    await db.exec('set local role authenticated')
    assert.deepEqual(await get('select public.upt_own_register_admin_report($1) result',[event]),[{result:{status:'not_active'}}])
+   await db.exec('reset role')
+   if(activeProof)await activeProof.rehearseProductionOrdinaryBranch({db,get,verdicts,alignedNames:checks.map(([, ,name])=>name)})
   }finally{await db.exec('rollback to savepoint candidate_batch')}
   assert.deepEqual(await flags(),legacy)
   assert.deepEqual(await snapshot(),before,'aborted batch must restore schema, ACLs, jobs, migration history and old rows exactly')
   assert.ok((await verdicts()).every(r=>r?.passed===false),'rollback must remove all new release contracts')
-  console.log(`Candidate transaction: ${others.length} exact migration files applied together; ${others.length}/${others.length} scoped contracts passed; original definitions, ACLs, cron, history and rows restored on rollback.`)
+  console.log(`Candidate transaction: ${bundle.length} exact migration files applied together; ${checks.length}/${checks.length} scoped contracts passed; original definitions, ACLs, cron, history and rows restored on rollback.`)
  }finally{await db.exec('rollback')}
 }
