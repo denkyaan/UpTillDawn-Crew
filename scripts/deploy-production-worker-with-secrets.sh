@@ -31,7 +31,11 @@ unset GEOAPIFY_API_KEY RESEND_API_KEY SECURITY_FROM_EMAIL SECURITY_ALERT_EMAIL \
 # The same mode was used by the database gate and the browser build; never
 # let a retained runtime setting silently open the register in dormant mode.
 case "${UPT_PRODUCTION_REGISTER_RELEASE_MODE:-dormant}" in
-  dormant) ordinary=false ;;
+  dormant)
+    test "${NEXT_PUBLIC_ORDINARY_STAFF_REGISTER_UI:-}" != 1
+    test "${NEXT_PUBLIC_ORDINARY_DRAWER_CLOSEOUT:-}" != 1
+    ordinary=false
+    ;;
   ordinary)
     test "${NEXT_PUBLIC_ORDINARY_STAFF_REGISTER_UI:-}" = 1
     test "${NEXT_PUBLIC_ORDINARY_DRAWER_CLOSEOUT:-}" = 1
