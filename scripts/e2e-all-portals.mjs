@@ -14,6 +14,13 @@ const MATRIX=[
  {role:'maker',login:'admin',routes:['/maker-mode'],denied:[]},
 ]
 const LOCALES=['nl','fr','en','de']
+const MAKER_CHOICES={
+ nl:['Kies je modus','Normale app'],
+ fr:['Choisissez votre mode','Application normale'],
+ en:['Choose your mode','Normal app'],
+ de:['Wähle deinen Modus','Normale App'],
+}
+
 const VIEWPORTS=[{width:390,height:844},{width:1280,height:800}]
 const required=['E2E_BASE_URL',...MATRIX.flatMap(({role})=>['E2E_'+role.toUpperCase()+'_EMAIL','E2E_'+role.toUpperCase()+'_PASSWORD'])]
 const missing=required.filter(key=>!process.env[key])
@@ -118,25 +125,28 @@ try{
      await page.locator('#email').fill(email)
      await page.locator('#password').fill(password)
      try{
-      await Promise.all([
-       page.waitForURL(url=>!url.pathname.startsWith('/login'),{timeout:timeOut}),
-       page.locator('button[type="submit"]').click(),
-      ])
+      await page.locator('form[data-login-hydrated="true"] button[type="submit"]').click()
      }catch(error){
-      // A successful Next.js Server Action redirect can abort an intermediate
-      // document request. Accept only that transport race, then independently
-      // require the final authenticated destination; never waive a login failure.
+      // Navigation can abort the click response. The outcome below still
+      // independently requires an authenticated destination.
       if(!/ERR_ABORTED|frame was detached|navigation interrupted/i.test(String(error)))throw error
-      await page.waitForFunction(()=>!location.pathname.startsWith('/login'),null,{timeout:timeOut})
      }
-     assert.ok(!new URL(page.url()).pathname.startsWith('/login'),'Login did not leave the authentication route')
+     // Wait for application state, not the browser's load event for every
+     // destination asset. Surface an explicit app error as soon as it renders.
+     await page.waitForFunction(()=>!location.pathname.startsWith('/login')||
+      !!document.querySelector('[data-login-error-code]'),null,{timeout:timeOut})
+     if(new URL(page.url()).pathname.startsWith('/login')){
+      const code=await page.locator('[data-login-error-code]').getAttribute('data-login-error-code')
+      throw Error('Login stayed on the authentication route: '+(/^[a-z0-9_]{1,60}$/.test(code??'')?code:'unknown'))
+     }
      await assertAppliedLocale(page,locale)
      records.push({...meta,step:'authenticated',actual:new URL(page.url()).pathname})
      if(role==='maker'){
       assert.equal(new URL(page.url()).pathname,'/maker-mode',
        'Maker login must lead to the choice screen before entering an Admin or God Mode session')
-      await page.getByRole('heading',{name:'Kies je modus'}).waitFor({state:'visible',timeout:timeOut})
-      await page.getByRole('button',{name:/Normale app/}).waitFor({state:'visible',timeout:timeOut})
+      const [heading,normal]=MAKER_CHOICES[locale]
+      await page.getByRole('heading',{name:heading,exact:true}).waitFor({state:'visible',timeout:timeOut})
+      await page.getByRole('button',{name:normal}).waitFor({state:'visible',timeout:timeOut})
       await page.getByRole('button',{name:/God Mode/}).waitFor({state:'visible',timeout:timeOut})
       records.push({...meta,step:'maker-mode-choice-visible',path:'/maker-mode'})
      }
