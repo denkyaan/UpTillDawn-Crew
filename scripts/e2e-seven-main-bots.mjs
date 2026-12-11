@@ -225,6 +225,30 @@ async function assertDenied(page,path){
 // Real read-only click acceptance, over and above direct URL checks.
 // Reuse the seven isolated QA identities; do not create additional bots,
 // access Maker/production or submit draft, contract or payment mutations.
+async function assertAdminBookingPrerequisite(page,role,locale,viewport){
+ const path='/admin/management/artists/new?contract=1'
+ const response=await goto(page,path)
+ assert.ok(response&&response.status()<400,'Admin contract entry failed')
+ const create=page.locator('main[data-booking-create="contract"]')
+ await create.locator('h1').first().waitFor({state:'visible',timeout:15000})
+ const state=await create.getAttribute('data-booking-create-state')
+ if(state==='ready'){
+  await create.locator('input[name="artist_name"]').waitFor({state:'visible',timeout:15000})
+  mark(role,locale,viewport,'admin-contract-create-form',path)
+  return
+ }
+ assert.equal(state,'no-events','Admin contract did not reach a verified empty or ready state')
+ const target='/events#event-aanmaken'
+ const link=create.getByRole('status').getByRole('link')
+ assert.equal(await link.getAttribute('href'),target)
+ await Promise.all([
+  page.waitForURL(url(target),{waitUntil:'commit',timeout:30000}),
+  link.click({timeout:15000}),
+ ])
+ await page.locator('#event-aanmaken input[name="name"]').waitFor({state:'visible',timeout:15000})
+ mark(role,locale,viewport,'admin-contract-prerequisite-opens-event-form',target)
+}
+
 async function assertAdministrationClickWorkflows(page,role,locale,viewport){
  await assertAllowed(page,'/portals/administration')
  const buttons=page.locator('nav [data-administration-category]')
@@ -477,6 +501,10 @@ try{
       await assertAllowed(page,path,acceptedPaths)
       mark(role.role,locale,viewport,'allowed',path)
      }catch(error){await recordFailure(page,role.role,locale,viewport,'allow-'+path,error)}
+    }
+    if(published&&role.role==='head_admin'){
+     try{await assertAdminBookingPrerequisite(page,role.role,locale,viewport)}
+     catch(error){await recordFailure(page,role.role,locale,viewport,'admin-contract-prerequisite',error)}
     }
     if(role.role==='head_admin'||role.role==='administration'||
       published&&(role.role==='left_hand'||role.role==='right_hand')){
