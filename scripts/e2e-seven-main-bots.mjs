@@ -315,8 +315,17 @@ async function assertAdministrationClickWorkflows(page,role,locale,viewport){
    mark(role,locale,viewport,'administration-event-draft-form',href)
   }
   if(slug==='contracts'){
-   const create=page.locator('a[href="/portals/administration/modules/artists/new?contract=1"]')
-   await create.waitFor({state:'visible',timeout:15000})
+   const roster=page.locator('[data-contract-roster-state]')
+   await roster.waitFor({state:'visible',timeout:15000}).catch(()=>{
+    throw Object.assign(new Error('Contract roster did not render'),{name:'ContractRosterNotVisible'})
+   })
+   const stateBeforeCreate=await roster.getAttribute('data-contract-roster-state')
+   if(stateBeforeCreate!=='ready')
+    throw Object.assign(new Error('Contract roster is not ready'),{name:stateBeforeCreate==='retry'?'ContractRosterReadRetry':'ContractRosterNotReady'})
+   const create=roster.locator('a[href="/portals/administration/modules/artists/new?contract=1"]')
+   await create.waitFor({state:'visible',timeout:15000}).catch(()=>{
+    throw Object.assign(new Error('Create contract link did not render'),{name:'ContractCreateLinkNotVisible'})
+   })
    await Promise.all([
     page.waitForURL(target=>target.pathname==='/portals/administration/modules/artists/new'
      &&target.searchParams.get('contract')==='1',{waitUntil:'commit',timeout:40000}),
