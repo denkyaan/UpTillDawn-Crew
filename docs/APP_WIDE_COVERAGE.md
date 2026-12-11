@@ -70,8 +70,8 @@ verification in their own evidence reports.
 
 ### Chromium component evidence
 
-The local address-keyboard, Staff capacity, Staff document and Error AI report
-fixtures can also record source-mapped Chromium execution. The evidence is opt-in and does not change
+The local address-keyboard, Staff capacity, Staff document, notification removal
+and Error AI report fixtures can also record source-mapped Chromium execution. The evidence is opt-in and does not change
 the default browser suite or publish anything. From the repository root:
 
 ```sh
@@ -79,6 +79,7 @@ UPT_BROWSER_SOURCE_EVIDENCE_DIR=artifacts/ui-evidence node modern/tests/qa-addre
 UPT_BROWSER_SOURCE_EVIDENCE_DIR=artifacts/ui-evidence node modern/tests/qa-staff-event-capacity-browser.mjs
 UPT_BROWSER_SOURCE_EVIDENCE_DIR=artifacts/ui-evidence node modern/tests/qa-staff-document-retry-browser.mjs
 UPT_BROWSER_SOURCE_EVIDENCE_DIR=artifacts/ui-evidence node modern/tests/qa-local-error-report-browser.mjs
+UPT_BROWSER_SOURCE_EVIDENCE_DIR=artifacts/ui-evidence node modern/tests/qa-notification-dismiss-keyboard-browser.mjs
 ```
 
 The JSON reports bind observations to the checkout, the tested bundle and the
