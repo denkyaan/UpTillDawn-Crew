@@ -13854,56 +13854,56 @@
   },
   {
     "file": "lib/actions/events.ts",
-    "line": 38,
+    "line": 41,
     "kind": "functie",
     "label": "createEvent",
     "handler": "createEvent"
   },
   {
     "file": "lib/actions/events.ts",
-    "line": 66,
+    "line": 69,
     "kind": "functie",
     "label": "captureEventTemplate",
     "handler": "captureEventTemplate"
   },
   {
     "file": "lib/actions/events.ts",
-    "line": 77,
+    "line": 80,
     "kind": "functie",
     "label": "applyEventTemplate",
     "handler": "applyEventTemplate"
   },
   {
     "file": "lib/actions/events.ts",
-    "line": 94,
+    "line": 98,
     "kind": "functie",
     "label": "closeEvent",
     "handler": "closeEvent"
   },
   {
     "file": "lib/actions/events.ts",
-    "line": 105,
+    "line": 109,
     "kind": "functie",
     "label": "archiveEvent",
     "handler": "archiveEvent"
   },
   {
     "file": "lib/actions/events.ts",
-    "line": 118,
+    "line": 122,
     "kind": "functie",
     "label": "restoreEvent",
     "handler": "restoreEvent"
   },
   {
     "file": "lib/actions/events.ts",
-    "line": 130,
+    "line": 134,
     "kind": "functie",
     "label": "archiveEventWithState",
     "handler": "archiveEventWithState"
   },
   {
     "file": "lib/actions/events.ts",
-    "line": 133,
+    "line": 137,
     "kind": "functie",
     "label": "restoreEventWithState",
     "handler": "restoreEventWithState"
@@ -14561,35 +14561,35 @@
   },
   {
     "file": "lib/actions/workplace-catalog.ts",
-    "line": 44,
+    "line": 48,
     "kind": "functie",
     "label": "createCatalogWorkplace",
     "handler": "createCatalogWorkplace"
   },
   {
     "file": "lib/actions/workplace-catalog.ts",
-    "line": 60,
+    "line": 64,
     "kind": "functie",
     "label": "updateCatalogWorkplace",
     "handler": "updateCatalogWorkplace"
   },
   {
     "file": "lib/actions/workplace-catalog.ts",
-    "line": 78,
+    "line": 82,
     "kind": "functie",
     "label": "createCatalogItem",
     "handler": "createCatalogItem"
   },
   {
     "file": "lib/actions/workplace-catalog.ts",
-    "line": 91,
+    "line": 95,
     "kind": "functie",
     "label": "updateCatalogItem",
     "handler": "updateCatalogItem"
   },
   {
     "file": "lib/actions/workplace-catalog.ts",
-    "line": 105,
+    "line": 109,
     "kind": "functie",
     "label": "syncCatalogToEvent",
     "handler": "syncCatalogToEvent"
@@ -17729,5 +17729,523 @@
     "kind": "functie",
     "label": "olderChatHistoryFilter",
     "handler": "olderChatHistoryFilter"
+  },
+  {
+    "file": "app/(app)/events/manager-page.tsx",
+    "line": 29,
+    "kind": "functie",
+    "label": "Page",
+    "handler": "Page"
+  },
+  {
+    "file": "app/(app)/events/manager-page.tsx",
+    "line": 132,
+    "kind": "h1",
+    "label": "Evenementen",
+    "handler": ""
+  },
+  {
+    "file": "app/(app)/events/manager-page.tsx",
+    "line": 137,
+    "kind": "form",
+    "label": "Handmatige gegevens / fallback Maximum bevestigde deelnemers GPS-radius (m) Bij een openbare Facebook-link worden gevonden naam, locatie en evenementuren automatisch gebruikt. Ontb",
+    "handler": "action={createEvent}"
+  },
+  {
+    "file": "app/(app)/events/manager-page.tsx",
+    "line": 138,
+    "kind": "input",
+    "label": "",
+    "handler": ""
+  },
+  {
+    "file": "app/(app)/events/manager-page.tsx",
+    "line": 143,
+    "kind": "input",
+    "label": "",
+    "handler": ""
+  },
+  {
+    "file": "app/(app)/events/manager-page.tsx",
+    "line": 149,
+    "kind": "input",
+    "label": "",
+    "handler": ""
+  },
+  {
+    "file": "app/(app)/events/manager-page.tsx",
+    "line": 150,
+    "kind": "input",
+    "label": "",
+    "handler": ""
+  },
+  {
+    "file": "app/(app)/events/manager-page.tsx",
+    "line": 155,
+    "kind": "button",
+    "label": "EVENEMENT AANMAKEN",
+    "handler": ""
+  },
+  {
+    "file": "app/(app)/events/manager-page.tsx",
+    "line": 161,
+    "kind": "h2",
+    "label": "Event hergebruiken",
+    "handler": ""
+  },
+  {
+    "file": "app/(app)/events/manager-page.tsx",
+    "line": 165,
+    "kind": "form",
+    "label": "Template maken van bestaand event Bron-event… {activeEvents.map(event=> {event.name} )} {['workplaces','briefing','tasks','checklists','inventory'].map(section=> {section} )} TEMPL",
+    "handler": "action={captureEventTemplate}"
+  },
+  {
+    "file": "app/(app)/events/manager-page.tsx",
+    "line": 167,
+    "kind": "select",
+    "label": "Bron-event… {activeEvents.map(event=> {event.name} )}",
+    "handler": ""
+  },
+  {
+    "file": "app/(app)/events/manager-page.tsx",
+    "line": 168,
+    "kind": "input",
+    "label": "",
+    "handler": ""
+  },
+  {
+    "file": "app/(app)/events/manager-page.tsx",
+    "line": 170,
+    "kind": "input",
+    "label": "",
+    "handler": ""
+  },
+  {
+    "file": "app/(app)/events/manager-page.tsx",
+    "line": 172,
+    "kind": "button",
+    "label": "TEMPLATE OPSLAAN",
+    "handler": ""
+  },
+  {
+    "file": "app/(app)/events/manager-page.tsx",
+    "line": 174,
+    "kind": "form",
+    "label": "Nieuw event vanuit template Template… {(templateResult.data||[]).map(template=> {template.name} )} EVENT VAN TEMPLATE MAKEN",
+    "handler": "action={applyEventTemplate}"
+  },
+  {
+    "file": "app/(app)/events/manager-page.tsx",
+    "line": 175,
+    "kind": "input",
+    "label": "",
+    "handler": ""
+  },
+  {
+    "file": "app/(app)/events/manager-page.tsx",
+    "line": 177,
+    "kind": "select",
+    "label": "Template… {(templateResult.data||[]).map(template=> {template.name} )}",
+    "handler": ""
+  },
+  {
+    "file": "app/(app)/events/manager-page.tsx",
+    "line": 178,
+    "kind": "input",
+    "label": "",
+    "handler": ""
+  },
+  {
+    "file": "app/(app)/events/manager-page.tsx",
+    "line": 182,
+    "kind": "button",
+    "label": "EVENT VAN TEMPLATE MAKEN",
+    "handler": ""
+  },
+  {
+    "file": "app/(app)/events/manager-page.tsx",
+    "line": 242,
+    "kind": "h2",
+    "label": "{event.name}",
+    "handler": ""
+  },
+  {
+    "file": "app/(app)/events/manager-page.tsx",
+    "line": 258,
+    "kind": "form",
+    "label": "{workplaceSetup.retry}",
+    "handler": "action={syncCatalogToEvent}"
+  },
+  {
+    "file": "app/(app)/events/manager-page.tsx",
+    "line": 259,
+    "kind": "input",
+    "label": "",
+    "handler": ""
+  },
+  {
+    "file": "app/(app)/events/manager-page.tsx",
+    "line": 260,
+    "kind": "input",
+    "label": "",
+    "handler": ""
+  },
+  {
+    "file": "app/(app)/events/manager-page.tsx",
+    "line": 261,
+    "kind": "input",
+    "label": "",
+    "handler": ""
+  },
+  {
+    "file": "app/(app)/events/manager-page.tsx",
+    "line": 262,
+    "kind": "button",
+    "label": "{workplaceSetup.retry}",
+    "handler": ""
+  },
+  {
+    "file": "app/(app)/events/manager-page.tsx",
+    "line": 272,
+    "kind": "Link",
+    "label": "Briefing",
+    "handler": "href={'/briefings?event='+encodeURIComponent(event.id)}"
+  },
+  {
+    "file": "app/(app)/events/manager-page.tsx",
+    "line": 304,
+    "kind": "form",
+    "label": "Evenement Ja Nee Opbouw Ja Nee Afbouw Ja Nee BESCHIKBAARHEID OPSLAAN",
+    "handler": "action={setEventAvailability}"
+  },
+  {
+    "file": "app/(app)/events/manager-page.tsx",
+    "line": 305,
+    "kind": "input",
+    "label": "",
+    "handler": ""
+  },
+  {
+    "file": "app/(app)/events/manager-page.tsx",
+    "line": 308,
+    "kind": "input",
+    "label": "",
+    "handler": ""
+  },
+  {
+    "file": "app/(app)/events/manager-page.tsx",
+    "line": 309,
+    "kind": "input",
+    "label": "",
+    "handler": ""
+  },
+  {
+    "file": "app/(app)/events/manager-page.tsx",
+    "line": 313,
+    "kind": "input",
+    "label": "",
+    "handler": ""
+  },
+  {
+    "file": "app/(app)/events/manager-page.tsx",
+    "line": 314,
+    "kind": "input",
+    "label": "",
+    "handler": ""
+  },
+  {
+    "file": "app/(app)/events/manager-page.tsx",
+    "line": 318,
+    "kind": "input",
+    "label": "",
+    "handler": ""
+  },
+  {
+    "file": "app/(app)/events/manager-page.tsx",
+    "line": 319,
+    "kind": "input",
+    "label": "",
+    "handler": ""
+  },
+  {
+    "file": "app/(app)/events/manager-page.tsx",
+    "line": 321,
+    "kind": "button",
+    "label": "BESCHIKBAARHEID OPSLAAN",
+    "handler": ""
+  },
+  {
+    "file": "app/(app)/events/manager-page.tsx",
+    "line": 325,
+    "kind": "form",
+    "label": "Kun je toch niet meer deelnemen? Afmelden blijft mogelijk na de aanmelddeadline. Reden van afmelding IK KAN TOCH NIET",
+    "handler": "action={setEventAvailability}"
+  },
+  {
+    "file": "app/(app)/events/manager-page.tsx",
+    "line": 326,
+    "kind": "input",
+    "label": "",
+    "handler": ""
+  },
+  {
+    "file": "app/(app)/events/manager-page.tsx",
+    "line": 327,
+    "kind": "input",
+    "label": "",
+    "handler": ""
+  },
+  {
+    "file": "app/(app)/events/manager-page.tsx",
+    "line": 328,
+    "kind": "input",
+    "label": "",
+    "handler": ""
+  },
+  {
+    "file": "app/(app)/events/manager-page.tsx",
+    "line": 329,
+    "kind": "input",
+    "label": "",
+    "handler": ""
+  },
+  {
+    "file": "app/(app)/events/manager-page.tsx",
+    "line": 332,
+    "kind": "textarea",
+    "label": "",
+    "handler": ""
+  },
+  {
+    "file": "app/(app)/events/manager-page.tsx",
+    "line": 334,
+    "kind": "button",
+    "label": "IK KAN TOCH NIET",
+    "handler": ""
+  },
+  {
+    "file": "app/(app)/events/manager-page.tsx",
+    "line": 339,
+    "kind": "Link",
+    "label": "Chats openen",
+    "handler": "href=\"/chat\""
+  },
+  {
+    "file": "app/(app)/events/manager-page.tsx",
+    "line": 346,
+    "kind": "h3",
+    "label": "Beschikbare mensen",
+    "handler": ""
+  },
+  {
+    "file": "app/(app)/events/manager-page.tsx",
+    "line": 354,
+    "kind": "form",
+    "label": "WERKPLEK TOEVOEGEN",
+    "handler": "action={addWorkplace}"
+  },
+  {
+    "file": "app/(app)/events/manager-page.tsx",
+    "line": 355,
+    "kind": "input",
+    "label": "",
+    "handler": ""
+  },
+  {
+    "file": "app/(app)/events/manager-page.tsx",
+    "line": 356,
+    "kind": "input",
+    "label": "",
+    "handler": ""
+  },
+  {
+    "file": "app/(app)/events/manager-page.tsx",
+    "line": 357,
+    "kind": "input",
+    "label": "",
+    "handler": ""
+  },
+  {
+    "file": "app/(app)/events/manager-page.tsx",
+    "line": 358,
+    "kind": "input",
+    "label": "",
+    "handler": ""
+  },
+  {
+    "file": "app/(app)/events/manager-page.tsx",
+    "line": 359,
+    "kind": "button",
+    "label": "WERKPLEK TOEVOEGEN",
+    "handler": ""
+  },
+  {
+    "file": "app/(app)/events/manager-page.tsx",
+    "line": 398,
+    "kind": "form",
+    "label": "Werkplek Werkplek kiezen… {eventWorkplaces.map(workplace=> {workplace.name} )} Rol / functie Shift-type {row.response==='can'&& Evenement } {row.setup_available&& Opbouw — max. 3 d",
+    "handler": "action={assignAvailableCrewShift}"
+  },
+  {
+    "file": "app/(app)/events/manager-page.tsx",
+    "line": 399,
+    "kind": "input",
+    "label": "",
+    "handler": ""
+  },
+  {
+    "file": "app/(app)/events/manager-page.tsx",
+    "line": 400,
+    "kind": "input",
+    "label": "",
+    "handler": ""
+  },
+  {
+    "file": "app/(app)/events/manager-page.tsx",
+    "line": 402,
+    "kind": "select",
+    "label": "Werkplek kiezen… {eventWorkplaces.map(workplace=> {workplace.name} )}",
+    "handler": ""
+  },
+  {
+    "file": "app/(app)/events/manager-page.tsx",
+    "line": 408,
+    "kind": "input",
+    "label": "",
+    "handler": ""
+  },
+  {
+    "file": "app/(app)/events/manager-page.tsx",
+    "line": 411,
+    "kind": "select",
+    "label": "{row.response==='can'&& Evenement } {row.setup_available&& Opbouw — max. 3 dagen vooraf } {row.breakdown_available&& Afbouw — max. 3 dagen nadien }",
+    "handler": ""
+  },
+  {
+    "file": "app/(app)/events/manager-page.tsx",
+    "line": 420,
+    "kind": "input",
+    "label": "",
+    "handler": ""
+  },
+  {
+    "file": "app/(app)/events/manager-page.tsx",
+    "line": 422,
+    "kind": "button",
+    "label": "{alreadyAdded?'DIENST TOEVOEGEN':'TOEWIJZEN + DIENST AANMAKEN'}",
+    "handler": ""
+  },
+  {
+    "file": "app/(app)/events/manager-page.tsx",
+    "line": 433,
+    "kind": "form",
+    "label": "Maximum bevestigde deelnemers GPS-radius (m) WIJZIGINGEN OPSLAAN",
+    "handler": "action={updateEvent}"
+  },
+  {
+    "file": "app/(app)/events/manager-page.tsx",
+    "line": 434,
+    "kind": "input",
+    "label": "",
+    "handler": ""
+  },
+  {
+    "file": "app/(app)/events/manager-page.tsx",
+    "line": 435,
+    "kind": "input",
+    "label": "",
+    "handler": ""
+  },
+  {
+    "file": "app/(app)/events/manager-page.tsx",
+    "line": 441,
+    "kind": "input",
+    "label": "",
+    "handler": ""
+  },
+  {
+    "file": "app/(app)/events/manager-page.tsx",
+    "line": 442,
+    "kind": "input",
+    "label": "",
+    "handler": ""
+  },
+  {
+    "file": "app/(app)/events/manager-page.tsx",
+    "line": 444,
+    "kind": "button",
+    "label": "WIJZIGINGEN OPSLAAN",
+    "handler": ""
+  },
+  {
+    "file": "app/(app)/events/manager-page.tsx",
+    "line": 450,
+    "kind": "form",
+    "label": "Configuratie kopiëren",
+    "handler": "action={duplicateEvent}"
+  },
+  {
+    "file": "app/(app)/events/manager-page.tsx",
+    "line": 451,
+    "kind": "input",
+    "label": "",
+    "handler": ""
+  },
+  {
+    "file": "app/(app)/events/manager-page.tsx",
+    "line": 452,
+    "kind": "input",
+    "label": "",
+    "handler": ""
+  },
+  {
+    "file": "app/(app)/events/manager-page.tsx",
+    "line": 455,
+    "kind": "button",
+    "label": "Configuratie kopiëren",
+    "handler": ""
+  },
+  {
+    "file": "lib/events/event-command-navigation.ts",
+    "line": 17,
+    "kind": "functie",
+    "label": "eventCommandDestination",
+    "handler": "eventCommandDestination"
+  },
+  {
+    "file": "lib/events/event-command-navigation.ts",
+    "line": 23,
+    "kind": "functie",
+    "label": "eventManagementPath",
+    "handler": "eventManagementPath"
+  },
+  {
+    "file": "lib/events/event-command-navigation.ts",
+    "line": 30,
+    "kind": "functie",
+    "label": "eventCommandPath",
+    "handler": "eventCommandPath"
+  },
+  {
+    "file": "lib/events/event-command-navigation.ts",
+    "line": 35,
+    "kind": "functie",
+    "label": "platformEventTemplateDestination",
+    "handler": "platformEventTemplateDestination"
+  },
+  {
+    "file": "lib/events/event-command-navigation.ts",
+    "line": 40,
+    "kind": "functie",
+    "label": "eventWorkplaceRecoveryPath",
+    "handler": "eventWorkplaceRecoveryPath"
+  },
+  {
+    "file": "lib/events/workplace-setup.ts",
+    "line": 4,
+    "kind": "functie",
+    "label": "tryEventWorkplaceSetup",
+    "handler": "tryEventWorkplaceSetup"
   }
 ]

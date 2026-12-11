@@ -89,7 +89,7 @@ function post(key,fields={},options={}){
 function fixture({
  signed=true,approved=true,admin=true,blocked=false,role="responsible_lead",
  effectiveRole=role,events=[{id:event},{id:other}],workplaceEvent=event,
- businessError=null,createdEvent=created
+ businessError=null,createdEvent=created,catalogError=null
 }={}){
  const calls=[]
  const db={
@@ -100,6 +100,7 @@ function fixture({
    if(name==="upt_is_admin")return {data:admin,error:null}
    if(name==="upt_current_profile")return {data:[{approved,account_blocked:blocked,role}],error:null}
    if(name==="upt_current_effective_role")return {data:effectiveRole,error:null}
+   if(name==="upt_sync_workplace_catalog_to_event"&&catalogError)return {data:null,error:catalogError}
    if(name==="upt_apply_event_template_v2")return {data:businessError?null:createdEvent,error:businessError}
    return {data:null,error:businessError&&name!=="upt_sync_workplace_catalog_to_event"?businessError:null}
   },
@@ -179,6 +180,15 @@ test("template create applies original v2 procedure and synchronizes only the ne
  const failed=fixture({createdEvent:null})
  assert.equal((await nativeCatalogActionResponse(post(key,fields),failed.db,key)).status,422)
  assert.equal(failed.calls.some(x=>x[0]==="upt_sync_workplace_catalog_to_event"),false)
+})
+test("template saves once and opens the same portal's recovery when the catalog step fails",async()=>{
+ const [name,fields,rpc]=cases[5],key=id(name),f=fixture({catalogError:{message:"sync rejected"}})
+ const response=await nativeCatalogActionResponse(post(key,{...fields,event_workspace:"administration"}),f.db,key)
+ assert.equal(response.status,200)
+ assert.deepEqual(await response.json(),{redirect:"/portals/administration/modules/events?view=management&event="+created+"&workplace_setup=retry"})
+ assert.equal(f.calls.filter(x=>x[0]===rpc).length,1)
+ assert.deepEqual(f.calls.filter(x=>x[0]==="upt_sync_workplace_catalog_to_event"),
+  [["upt_sync_workplace_catalog_to_event",{p_event:created}]])
 })
 test("checklist derives event id only from the signed workplace lookup and original responsible role",async()=>{
  const [name,fields,rpc,args]=cases[9],key=id(name)

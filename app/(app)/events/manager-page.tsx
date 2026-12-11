@@ -14,11 +14,11 @@ import { requestUiLocale } from '@/lib/server-locale'
 import { createClient } from '@/lib/supabase/crew-server'
 import { boundedQueries } from '@/lib/administration/bounded-queries'
 import { getCurrentUser } from '@/lib/actions/auth'
-import { applyEventTemplate, captureEventTemplate } from '@/lib/actions/events'
+import { applyEventTemplate, captureEventTemplate, createEvent } from '@/lib/actions/events'
+import { syncCatalogToEvent } from '@/lib/actions/workplace-catalog'
 import {
   addWorkplace,
   assignAvailableCrewShift,
-  createEvent,
   duplicateEvent,
   setEventAvailability,
   updateEvent,
@@ -26,7 +26,7 @@ import {
 
 const input='rounded-lg border bg-background p-3'
 
-export default async function Page({searchParams,workspace='crew'}:{searchParams?:Promise<{event?:string}>;workspace?:EventCommandWorkspace}){
+export default async function Page({searchParams,workspace='crew'}:{searchParams?:Promise<{event?:string;workplace_setup?:string}>;workspace?:EventCommandWorkspace}){
   const params=searchParams?await searchParams:{}
   const user=await getCurrentUser()
   if(!user||(workspace==='administration'&&(!user.isAdmin||user.account_blocked)))return null
@@ -47,7 +47,14 @@ export default async function Page({searchParams,workspace='crew'}:{searchParams
     s.from('responsible_assignments').select('event_id,workplace_id,workplaces(name,is_active)').eq('user_id',user.id),
     s.from('event_emergency_information').select('*'),
   ],3)
-  const checklistLabel=user.isAdmin?({nl:"Dossier & checklist",en:"Dossier & checklist",fr:"Dossier et checklist",de:"Dossier und Checkliste"})[await requestUiLocale()]:"COMMAND CENTER"
+  const locale=await requestUiLocale()
+  const workplaceSetup={
+    nl:{saved:"Evenement opgeslagen. De standaardwerkplekken en bijbehorende voorraad konden niet worden gekopieerd.",retry:"Standaardwerkplekken opnieuw toepassen",help:"Dit maakt geen nieuw evenement aan. Het past de huidige standaardinstellingen toe op gekoppelde werkplekken."},
+    fr:{saved:"Événement enregistré. Les postes de travail par défaut et leur stock n’ont pas pu être copiés.",retry:"Réappliquer les postes de travail par défaut",help:"Aucun nouvel événement ne sera créé. Les réglages par défaut actuels seront appliqués aux postes liés."},
+    en:{saved:"Event saved. The default workplaces and their inventory could not be copied.",retry:"Reapply default workplaces",help:"This does not create another event. It applies the current defaults to linked workplaces."},
+    de:{saved:"Veranstaltung gespeichert. Die Standardarbeitsplätze und ihr Bestand konnten nicht kopiert werden.",retry:"Standardarbeitsplätze erneut anwenden",help:"Dadurch wird keine weitere Veranstaltung erstellt. Die aktuellen Vorgaben werden auf verknüpfte Arbeitsplätze angewendet."},
+  }[locale]
+  const checklistLabel=user.isAdmin?({nl:"Dossier & checklist",en:"Dossier & checklist",fr:"Dossier et checklist",de:"Dossier und Checkliste"})[locale]:"COMMAND CENTER"
   const templateResult=user.isAdmin
     ? await s.from('event_templates').select('id,name,sections,source_event_id,created_at').order('updated_at',{ascending:false})
     : {data:[],error:null}
@@ -128,6 +135,7 @@ export default async function Page({searchParams,workspace='crew'}:{searchParams
 
     {focusedArchiveId&&archiveCenter}
     {user.isAdmin&&<AdminOnly><form id="event-aanmaken" action={createEvent} className="grid scroll-mt-24 gap-3 rounded-2xl border p-4">
+      <input type="hidden" name="event_workspace" value={workspace}/>
       <FacebookEventField/>
       <div className="rounded-xl border p-3">
         <p className="mb-3 text-sm font-semibold">Handmatige gegevens / fallback</p>
@@ -164,6 +172,7 @@ export default async function Page({searchParams,workspace='crew'}:{searchParams
           <button className="rounded-xl bg-violet-600 p-3 font-bold text-white">TEMPLATE OPSLAAN</button>
         </form>
         <form action={applyEventTemplate} className="grid gap-2 rounded-xl border p-3">
+          <input type="hidden" name="event_workspace" value={workspace}/>
           <b>Nieuw event vanuit template</b>
           <select name="template_id" required className={input}><option value="">Template…</option>{(templateResult.data||[]).map(template=><option key={template.id} value={template.id}>{template.name}</option>)}</select>
           <input name="name" required maxLength={200} placeholder="Naam nieuw evenement" className={input}/>
@@ -242,6 +251,18 @@ export default async function Page({searchParams,workspace='crew'}:{searchParams
         </summary>
 
         <div className="space-y-4 border-t p-4">
+          {user.isAdmin&&params.event===event.id&&params.workplace_setup==='retry'&&<AdminOnly>
+            <section className="grid gap-2 rounded-xl border border-amber-500/60 p-3">
+              <p role="status" className="font-semibold">{workplaceSetup.saved}</p>
+              <p className="text-sm text-muted-foreground">{workplaceSetup.help}</p>
+              <form action={syncCatalogToEvent}>
+                <input type="hidden" name="event_id" value={event.id}/>
+                <input type="hidden" name="event_workspace" value={workspace}/>
+                <input type="hidden" name="workplace_setup" value="retry"/>
+                <button className="rounded-xl border px-3 py-2 text-sm font-bold">{workplaceSetup.retry}</button>
+              </form>
+            </section>
+          </AdminOnly>}
           <div className="flex flex-wrap gap-2">
             <ContextLink href={eventCommandPath(workspace,event.id)} context={{eventId:event.id}} className="inline-flex rounded-xl bg-violet-600 px-3 py-2 text-sm font-bold text-white">{checklistLabel}</ContextLink>
             {user.isAdmin&&<ContextLink href={eventCommandDestination(workspace,'briefings')} context={{eventId:event.id,focus:'briefing'}} className="inline-flex rounded-xl border px-3 py-2 text-sm font-bold" title="Beheer briefing, bevestigingen en eventchecklists.">Briefing beheren</ContextLink>}

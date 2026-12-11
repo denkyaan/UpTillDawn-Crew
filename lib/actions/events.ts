@@ -2,6 +2,9 @@
 
 import { markSaveSuccess, revalidatePath } from '@/lib/save-success'
 import { z } from 'zod'
+import { redirect } from 'next/navigation'
+import { eventWorkplaceRecoveryPath } from '@/lib/events/event-command-navigation'
+import { tryEventWorkplaceSetup } from '@/lib/events/workplace-setup'
 import { createClient } from '@/lib/supabase/crew-server'
 import { fetchFacebookEventInfo } from '@/lib/facebook-event'
 
@@ -58,9 +61,9 @@ export async function createEvent(fd:FormData){
   checkin_radius_m:z.coerce.number().int().min(10).max(10000).parse(fd.get('radius')||100),created_by:user.id,
  }).select('id').single()
  if(error||!created){console.error('[Event create]',{code:error?.code});throw new Error('Evenement aanmaken mislukt.')}
- const {error:catalogError}=await s.rpc('upt_sync_workplace_catalog_to_event',{p_event:created.id})
- if(catalogError)console.error('[Event workplace catalog sync]',{code:catalogError.code})
+ const setupComplete=await tryEventWorkplaceSetup(()=>s.rpc('upt_sync_workplace_catalog_to_event',{p_event:created.id}))
  await revalidatePath('/events');await revalidatePath('/chat');await revalidatePath('/workplaces');await revalidatePath('/inventory')
+ if(!setupComplete)redirect(eventWorkplaceRecoveryPath(fd.get('event_workspace'),created.id,true))
 }
 
 export async function captureEventTemplate(fd:FormData){
@@ -87,8 +90,9 @@ export async function applyEventTemplate(fd:FormData){
   p_template:templateId,p_name:name,p_start:start,p_end:end,p_venue:venue,p_address:address,
  })
  if(error||!data)throw new Error(error?.message||'Template toepassen mislukt.')
- await s.rpc('upt_sync_workplace_catalog_to_event',{p_event:data})
+ const setupComplete=await tryEventWorkplaceSetup(()=>s.rpc('upt_sync_workplace_catalog_to_event',{p_event:data}))
  await revalidatePath('/events');await revalidatePath('/workplaces');await revalidatePath('/inventory');await revalidatePath('/briefings')
+ if(!setupComplete)redirect(eventWorkplaceRecoveryPath(fd.get('event_workspace'),data,true))
 }
 
 export async function closeEvent(fd:FormData){

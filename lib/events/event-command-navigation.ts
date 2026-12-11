@@ -35,3 +35,9 @@ export function eventCommandPath(workspace:EventCommandWorkspace,eventId:string)
 export function platformEventTemplateDestination(origin:FormDataEntryValue|null){
  return origin==='administration'?paths.administration.events+'?view=management':paths.crew.events
 }
+
+/** Focus the saved event, with a recovery notice only when its setup needs retry. */
+export function eventWorkplaceRecoveryPath(origin:FormDataEntryValue|null,eventId:string,needsRetry:boolean){
+ const workspace=origin==='administration'?'administration':'crew'
+ return eventManagementPath(workspace,eventId)+(needsRetry?'&workplace_setup=retry':'')
+}

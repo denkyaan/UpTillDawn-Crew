@@ -99,6 +99,7 @@ function fixture({owner=false,admin=true,approved=true,blocked=false,verified=tr
    if(name==="upt_set_admin_role_mode")return {data:args?.p_role,error:null}
    if(name==="upt_god_login_owner")return {data:"qa-synthetic-owner-token",error:null}
    if(name==="upt_god_logout")return {data:null,error:null}
+   if(name==="upt_sync_workplace_catalog_to_event"&&rpcError instanceof Error)throw rpcError
    return {data:null,error:rpcError}
   },
   from:name=>{calls.push(["from",name]);return queries(name)}
@@ -156,6 +157,25 @@ test("both event creation forms persist the registration deadline and participan
    assert.equal(f.calls.some(x=>x[0]==="insert"),false,name)
   }
  }
+})
+test("event creation preserves exactly one save and focuses recovery on transport or catalog rejection",async()=>{
+ const name="events.ts#createEvent",action=id(name),fields={name:"QA event",start_at:start,end_at:end}
+ for(const [rpcError,workspace,path] of [
+  [{message:"write rejected"},"crew","/events?event="],
+  [new Error("connection interrupted"),"administration","/portals/administration/modules/events?view=management&event="],
+  [{message:"write rejected"},"https://external.invalid","/events?event="],
+ ]){
+  const f=fixture({rpcError})
+  const response=await megaCrewEventResponse(post(name,{...fields,event_workspace:workspace}),f.db,action)
+  assert.equal(response.status,200)
+  assert.deepEqual(await response.json(),{redirect:path+event+"&workplace_setup=retry"})
+  assert.equal(f.calls.filter(x=>x[0]==="insert"&&x[1]==="events").length,1)
+  assert.deepEqual(f.calls.filter(x=>x[1]==="upt_sync_workplace_catalog_to_event"),
+   [["rpc","upt_sync_workplace_catalog_to_event",{p_event:event}]])
+ }
+ const ok=fixture()
+ const result=await megaCrewEventResponse(post(name,fields),ok.db,action)
+ assert.deepEqual(await result.json(),{value:["undefined"],refresh:true})
 })
 test("responsible assignment and demotion use exactly one atomic signed RPC and fail closed",async()=>{
  for(const [name,assign] of [["uptilldawn.ts#assignResponsible",true],["uptilldawn.ts#demoteResponsibleToStaff",false]]){
