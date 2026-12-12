@@ -9108,59 +9108,17 @@
   },
   {
     "file": "components/crew/driver-transport-form.tsx",
-    "line": 7,
+    "line": 8,
     "kind": "functie",
     "label": "DriverTransportForm",
     "handler": "DriverTransportForm"
   },
   {
     "file": "components/crew/driver-transport-form.tsx",
-    "line": 13,
-    "kind": "form",
-    "label": "{t(l,\"Ophalen\",\"Pick up\",\"Prendre en charge\",\"Abholen\")} {t(l,\"Afzetten\",\"Drop off\",\"Déposer\",\"Absetzen\")} {setArtistId(e.target.value);const a=artists.find(x=>x.id===e.target.valu",
-    "handler": "action={createDriverTransportTask}"
-  },
-  {
-    "file": "components/crew/driver-transport-form.tsx",
-    "line": 14,
-    "kind": "input",
-    "label": "",
-    "handler": ""
-  },
-  {
-    "file": "components/crew/driver-transport-form.tsx",
-    "line": 15,
-    "kind": "select",
-    "label": "{t(l,\"Ophalen\",\"Pick up\",\"Prendre en charge\",\"Abholen\")} {t(l,\"Afzetten\",\"Drop off\",\"Déposer\",\"Absetzen\")}",
-    "handler": ""
-  },
-  {
-    "file": "components/crew/driver-transport-form.tsx",
-    "line": 16,
-    "kind": "select",
-    "label": "{t(l,\"Andere persoon / geen artiest\",\"Other person / not an artist\",\"Autre personne / pas un artiste\",\"Andere Person / kein Künstler\")} {artists.map(a=> {t(l,\"Artiest\",\"Artist\",\"Ar",
-    "handler": ""
-  },
-  {
-    "file": "components/crew/driver-transport-form.tsx",
-    "line": 20,
-    "kind": "input",
-    "label": "setName(e.target.value)} placeholder={t(l,\"Naam persoon\",\"Person name\",\"Nom de la personne\",\"Name der Person\")} className=\"rounded-lg border bg-background p-3\"/>",
-    "handler": ""
-  },
-  {
-    "file": "components/crew/driver-transport-form.tsx",
-    "line": 21,
-    "kind": "input",
-    "label": "",
-    "handler": ""
-  },
-  {
-    "file": "components/crew/driver-transport-form.tsx",
     "line": 22,
-    "kind": "input",
-    "label": "",
-    "handler": ""
+    "kind": "form",
+    "label": "{t(l,\"Ritrichting\",\"Trip direction\",\"Sens du trajet\",\"Fahrtrichtung\")} {t(l,\"Ophalen\",\"Pick up\",\"Prendre en charge\",\"Abholen\")} {t(l,\"Afzetten\",\"Drop off\",\"Déposer\",\"Absetzen\")} {t",
+    "handler": "action={save}"
   },
   {
     "file": "components/crew/driver-transport-form.tsx",
@@ -9172,6 +9130,62 @@
   {
     "file": "components/crew/driver-transport-form.tsx",
     "line": 25,
+    "kind": "select",
+    "label": "{t(l,\"Ophalen\",\"Pick up\",\"Prendre en charge\",\"Abholen\")} {t(l,\"Afzetten\",\"Drop off\",\"Déposer\",\"Absetzen\")}",
+    "handler": ""
+  },
+  {
+    "file": "components/crew/driver-transport-form.tsx",
+    "line": 28,
+    "kind": "select",
+    "label": "{t(l,\"Andere persoon / geen artiest\",\"Other person / not an artist\",\"Autre personne / pas un artiste\",\"Andere Person / kein Künstler\")} {artists.map(a=> {t(l,\"Artiest\",\"Artist\",\"Ar",
+    "handler": ""
+  },
+  {
+    "file": "components/crew/driver-transport-form.tsx",
+    "line": 34,
+    "kind": "input",
+    "label": "{if(artistId)setArtistName(e.target.value);else setManualName(e.target.value)}} className=\"rounded-lg border bg-background p-3\"/>",
+    "handler": ""
+  },
+  {
+    "file": "components/crew/driver-transport-form.tsx",
+    "line": 37,
+    "kind": "input",
+    "label": "",
+    "handler": ""
+  },
+  {
+    "file": "components/crew/driver-transport-form.tsx",
+    "line": 40,
+    "kind": "input",
+    "label": "setOnlineRoute(e.target.checked)}/>",
+    "handler": ""
+  },
+  {
+    "file": "components/crew/driver-transport-form.tsx",
+    "line": 41,
+    "kind": "input",
+    "label": "",
+    "handler": ""
+  },
+  {
+    "file": "components/crew/driver-transport-form.tsx",
+    "line": 41,
+    "kind": "input",
+    "label": "",
+    "handler": ""
+  },
+  {
+    "file": "components/crew/driver-transport-form.tsx",
+    "line": 42,
+    "kind": "input",
+    "label": "",
+    "handler": ""
+  },
+  {
+    "file": "components/crew/driver-transport-form.tsx",
+    "line": 44,
     "kind": "button",
     "label": "{t(l,\"RIT TOEVOEGEN\",\"ADD TRIP\",\"AJOUTER LE TRAJET\",\"FAHRT HINZUFÜGEN\")}",
     "handler": ""
