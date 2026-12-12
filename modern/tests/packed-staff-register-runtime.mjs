@@ -73,7 +73,7 @@ export function recordPackedStaffRegisterRuntime(stations){
   /^[1-9][0-9]{0,17}$/.test(runId??'')&&/^[1-9][0-9]{0,3}$/.test(runAttempt??''),'unbound packed register evidence')
  const report={scope:'packed-main-workerd-disposable-cashier',validatedSha:head,runId,runAttempt,
   packagedWorkerSha256:receipt.workerSha256,releaseProfileSha256:receipt.configSha256,
-  stations,disabledDefaultVerified:true,wrongOriginAndAnonymousDenied:true,
+  stations,disabledSwitchesVerified:true,wrongOriginAndAnonymousDenied:true,
   lostResponseNoReplayVerified:true,fixturePermissionsRestored:true,externalRequestsSent:0,versionUploaded:false}
  // Local manual runs print evidence without writing a CI proof artifact.
  if(process.env.GITHUB_ACTIONS==='true'){

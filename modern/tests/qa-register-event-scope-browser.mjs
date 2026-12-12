@@ -67,6 +67,12 @@ const loadCatalogMessages={
  fr:['Impossible de charger la caisse.','Réessayer'],
  de:['Kasse konnte nicht geladen werden.','Erneut versuchen'],
 }
+const checkoutLabels={
+ nl:['Kies eigen kassa','Drank','Verkopen inschakelen','Verkopen uitschakelen','Verkopen staan uit.','Verkopen staan aan. Personeel gebruikt de kassa tijdens een actieve dienst.','Sla eerst het tarief voor de bonnetjes op.','Voeg eerst minstens één tegel toe.'],
+ en:['Choose in-house register','Drinks','Enable sales','Disable sales','Sales are disabled.','Sales are enabled. Staff use the register during an active shift.','Save the paper voucher tariff first.','Add at least one tile first.'],
+ fr:['Choisir la caisse interne','Boissons','Activer les ventes','Désactiver les ventes','Les ventes sont désactivées.','Les ventes sont activées. Le personnel utilise la caisse durant un service actif.','Enregistrez d’abord le tarif des bons papier.','Ajoutez d’abord au moins une tuile.'],
+ de:['Eigene Kasse wählen','Getränke','Verkauf aktivieren','Verkauf deaktivieren','Der Verkauf ist deaktiviert.','Der Verkauf ist aktiv. Mitarbeitende nutzen die Kasse während einer laufenden Schicht.','Speichere zuerst den Tarif für Papierwertmarken.','Füge zuerst mindestens eine Kachel hinzu.'],
+}
 const layouts={
  nl:['Werkplek','Indeling toepassen','Opnieuw controleren','Voorraad opnieuw koppelen','Kon de indeling niet laden of toepassen.'],
  en:['Workplace','Apply layout','Check again','Match stock again','Could not load or apply the layout.'],
@@ -98,6 +104,8 @@ try{
     const requests=[],saves=[],readRequests=[]
     let assigned=null,partialLayoutStatus=null;const layoutCalls=[]
     let showPhotos=false,photoMode='unavailable',malformedCatalogue=false
+    const configureCalls=[]
+    let checkoutFixture=null
     await ctx.route('**/*',async r=>{
      const url=new URL(r.request().url()),method=r.request().method(),key=url.pathname.split('/').at(-1)
      if(url.origin===origin&&!url.pathname.startsWith('/api'))return r.continue()
@@ -121,6 +129,28 @@ try{
        json.tiles=[valid,{...valid,id:otherTile,name:'Obsolete menu',inventoryItemId:'different-stock',menu:'unrecognized'}]
       }
       if(args?.p_workplace===failedDesk){status=503;json={code:'PGRST000',message:'fixture catalogue unavailable'}}
+      if(checkoutFixture){
+       const selected=args?.p_workplace===workplace
+       const {station,enabled,tariffReady,hasTile,configuredBy}=checkoutFixture
+       json={workplaces:json.workplaces,tiles:[],stock:[],mode:configuredBy?'own':null,station:selected?station:null,
+        canConfigure:true,canArchive:true,canEdit:selected&&station==='bar',tariffReady,
+        checkoutEnabled:selected&&station?enabled:null}
+       if(selected&&station==='bar'&&hasTile)json.tiles=[{id:photoTile,name:'Synthetic water',description:'',inventoryItemId:'fixture-water',
+        menu:'softs',color:null,price:1,hasPhoto:false}]
+       if(selected&&checkoutFixture.failRead){status=503;json={code:'PGRST000',message:'fixture snapshot unavailable'}}
+      }
+     }
+     if(key==='upt_own_register_configure'){
+      configureCalls.push(args)
+      assert.ok(checkoutFixture,'only the checkout fixture may configure a register')
+      if(checkoutFixture.reject){status=409;json={code:'40001',message:'fixture rejected config'}}
+      else {
+       checkoutFixture.configuredBy=id
+       checkoutFixture.station=args.p_station
+       checkoutFixture.enabled=args.p_enabled
+       if(checkoutFixture.loseRead)checkoutFixture.failRead=true
+       json=true
+      }
      }
      if(key==='upt_own_register_admin_photos'){
       if(photoMode==='unavailable'){status=503;json={code:'PGRST000',message:'fixture photo unavailable'}}
@@ -367,6 +397,66 @@ try{
      'photo retry reads only the confirmed tile and never saves or reloads the catalog')
     await registerEvidence?.finish(page)
 
+    // Choosing an in-house register only prepares it. Two prerequisites
+    // must be satisfied before the separate explicit activation can write.
+    checkoutFixture={station:null,configuredBy:null,enabled:false,tariffReady:false,hasTile:false}
+    const [prepareLabel,drinkLabel,enableLabel,disableLabel,salesOff,salesOn,needTariff,needTile]=checkoutLabels[locale]
+    const prepare=catalog.getByRole('button',{name:prepareLabel+' · '+drinkLabel,exact:true})
+    const activate=catalog.getByRole('button',{name:enableLabel,exact:true})
+    const deactivate=catalog.getByRole('button',{name:disableLabel,exact:true})
+    const makeArgs=p_enabled=>({p_event:eventId,p_workplace:workplace,p_station:'bar',p_mode:'own',p_enabled})
+    await registerEvidence?.start(page)
+    await go(registerUrl)
+    await chooseWork.selectOption(workplace)
+    assert.equal(await activate.count(),0)
+    await click(prepare)
+    await catalog.getByText(salesOff,{exact:true}).waitFor()
+    await catalog.getByText(needTariff,{exact:true}).waitFor()
+    assert.equal(await activate.isDisabled(),true)
+    assert.deepEqual(configureCalls,[makeArgs(false)])
+    await registerEvidence?.finish(page)
+
+    checkoutFixture.tariffReady=true
+    await registerEvidence?.start(page)
+    await go(registerUrl)
+    await chooseWork.selectOption(workplace)
+    await catalog.getByText(needTile,{exact:true}).waitFor()
+    assert.equal(await activate.isDisabled(),true)
+    assert.deepEqual(configureCalls,[makeArgs(false)])
+    await registerEvidence?.finish(page)
+
+    checkoutFixture.hasTile=true
+    checkoutFixture.reject=true
+    await registerEvidence?.start(page)
+    await go(registerUrl)
+    await chooseWork.selectOption(workplace)
+    await click(activate)
+    await catalog.getByRole('alert').getByText(catalogFailed,{exact:true}).waitFor()
+    assert.equal(await deactivate.count(),0)
+    assert.deepEqual(configureCalls,[makeArgs(false),makeArgs(true)])
+    checkoutFixture.reject=false
+    checkoutFixture.loseRead=true
+    await click(activate)
+    const retrySnapshot=catalog.getByRole('button',{name:retryCatalog,exact:true})
+    await retrySnapshot.waitFor()
+    assert.equal(await activate.count(),0)
+    assert.equal(await deactivate.count(),0,'no write options until persisted state is confirmed')
+    checkoutFixture.failRead=false
+    checkoutFixture.loseRead=false
+    const beforeRead=requests.length
+    await click(retrySnapshot)
+    await catalog.getByText(salesOn,{exact:true}).waitFor()
+    assert.deepEqual(requests.slice(beforeRead).filter(({key})=>key.startsWith('upt_own_register_')).map(({key,args})=>({key,args})),
+     [{key:'upt_own_register_admin_snapshot',args:{p_event:eventId,p_workplace:workplace}}])
+    assert.deepEqual(configureCalls,[makeArgs(false),makeArgs(true),makeArgs(true)])
+    await click(deactivate)
+    await catalog.getByText(salesOff,{exact:true}).waitFor()
+    assert.equal(await activate.isEnabled(),true)
+    assert.deepEqual(configureCalls,[makeArgs(false),makeArgs(true),makeArgs(true),makeArgs(false)])
+    assert.equal(page.url(),registerUrl)
+    await registerEvidence?.finish(page)
+    checkoutFixture=null
+
     // Start from a saved plan and verify the actual editor controls without
     // affecting previous fixture revisions or a real register.
     mode=null;locked=false;revision=10;voucherCents=300;amounts=defaultSettings.amounts
@@ -405,7 +495,7 @@ try{
     await go(validTariffUrl)
     await tileField(5).waitFor()
     assert.deepEqual(await tileValues(),['2.00','10.00','20.00','15.00','50.00'])
-    console.log('PASS isolated signed cash settings stale event, token tile edits, tariff revision, layout and photo recovery',locale,mobile?'mobile':'desktop')
+    console.log('PASS isolated signed cash settings stale event, token tile edits, tariff revision, layout, photo and activation recovery',locale,mobile?'mobile':'desktop')
 
    }finally{await ctx.close()}
   }

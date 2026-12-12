@@ -32,7 +32,7 @@ function files(i = identity) {
        ...(id==='qa-sales-filter-retry-browser.mjs'?{shards:localizedSalesLocales.map(locale=>({locale,status:'pass',durationMs:10}))}:{})}))},
     {scope:'packed-main-workerd-disposable-cashier',validatedSha:i.checkout,runId:i.run,runAttempt:i.attempt,
       packagedWorkerSha256:'7'.repeat(64),releaseProfileSha256:'8'.repeat(64),stations:['tokens','bar','merch'],
-      disabledDefaultVerified:true,wrongOriginAndAnonymousDenied:true,lostResponseNoReplayVerified:true,
+      disabledSwitchesVerified:true,wrongOriginAndAnonymousDenied:true,lostResponseNoReplayVerified:true,
       fixturePermissionsRestored:true,externalRequestsSent:0,versionUploaded:false,privateRow:'fixture-must-not-be-copied'},
   ]
 }
