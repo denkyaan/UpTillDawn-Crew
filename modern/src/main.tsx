@@ -2,9 +2,12 @@ import {StrictMode,Suspense,lazy,useEffect} from 'react'
 import {createRoot} from 'react-dom/client'
 import {BrowserRouter,Route,Routes,useNavigate} from 'react-router-dom'
 import {trackRoutePreloadFailure} from './shared/route-load-recovery'
+import {StartupRecovery} from './shared/startup-recovery'
 window.addEventListener('vite:preloadError',trackRoutePreloadFailure)
-const OriginalAuth=lazy(()=>import('./screens/original-auth'))
-const OriginalApplication=lazy(()=>import('./screens/original-application'))
+// The outer bundles load before the routes' own error boundaries exist.
+const recoverStartup=()=>({default:StartupRecovery})
+const OriginalAuth=lazy(()=>import('./screens/original-auth').catch(recoverStartup))
+const OriginalApplication=lazy(()=>import('./screens/original-application').catch(recoverStartup))
 function NavigationBridge(){
  const navigate=useNavigate()
  useEffect(()=>{
@@ -13,16 +16,17 @@ function NavigationBridge(){
  },[navigate])
  return null
 }
-function Metadata(){
- useEffect(()=>{
-  const update=()=>{const language=document.documentElement.lang.split('-')[0];const link=document.querySelector<HTMLLinkElement>('link[rel="manifest"]');if(link&&['nl','fr','en','de'].includes(language))link.href='/manifest-'+language+'.webmanifest'}
-  const observer=new MutationObserver(update);observer.observe(document.documentElement,{attributes:true,attributeFilter:['lang']});update();return()=>observer.disconnect()
- },[])
- return null
-}
+const html=document.documentElement
+new MutationObserver(()=>{
+ const language=html.lang.split('-')[0]
+ const link=document.querySelector<HTMLLinkElement>('link[rel="manifest"]')
+ if(link&&['nl','fr','en','de'].includes(language))link.href='/manifest-'+language+'.webmanifest'
+}).observe(html,{attributeFilter:['lang']})
+const authPaths=['/login','/login/:portal','/signup','/forgot-password','/auth/reset-password','/verify-email','/pending-approval','/disabled','/unauthorized','/auth/recovery','/auth/confirm']
+const authScreen=<OriginalAuth/>
 function App(){
- return <BrowserRouter><NavigationBridge/><Metadata/><Suspense fallback={null}><Routes>
-  {['/login','/login/:portal','/signup','/forgot-password','/auth/reset-password','/verify-email','/pending-approval','/disabled','/unauthorized','/auth/recovery','/auth/confirm'].map(path=><Route key={path} path={path} element={<OriginalAuth/>}/>)}
+ return <BrowserRouter><NavigationBridge/><Suspense fallback={null}><Routes>
+  {authPaths.map(path=><Route key={path} path={path} element={authScreen}/>)}
   <Route path="*" element={<OriginalApplication/>}/>
  </Routes></Suspense></BrowserRouter>
 }
