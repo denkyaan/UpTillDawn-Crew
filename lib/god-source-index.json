@@ -5727,28 +5727,35 @@
   },
   {
     "file": "app/(app)/portals/promotion/page.tsx",
-    "line": 8,
+    "line": 9,
     "kind": "functie",
     "label": "PromotionHome",
     "handler": "PromotionHome"
   },
   {
     "file": "app/(app)/portals/promotion/page.tsx",
-    "line": 28,
+    "line": 30,
     "kind": "h1",
     "label": "{t.heading}",
     "handler": ""
   },
   {
     "file": "app/(app)/portals/promotion/page.tsx",
-    "line": 36,
+    "line": 35,
+    "kind": "a",
+    "label": "{recovery.retry}",
+    "handler": "href=\"\""
+  },
+  {
+    "file": "app/(app)/portals/promotion/page.tsx",
+    "line": 42,
     "kind": "Link",
     "label": "{t.tasks} {t.tasksDetail}",
     "handler": "href=\"/portals/promotion/tasks\""
   },
   {
     "file": "app/(app)/portals/promotion/page.tsx",
-    "line": 37,
+    "line": 43,
     "kind": "Link",
     "label": "{t.chat} {t.chatDetail}",
     "handler": "href=\"/portals/promotion/chats\""
@@ -5776,91 +5783,91 @@
   },
   {
     "file": "app/(app)/portals/promotion/tasks/page.tsx",
-    "line": 86,
+    "line": 87,
     "kind": "functie",
     "label": "PromotionTasks",
     "handler": "PromotionTasks"
   },
   {
     "file": "app/(app)/portals/promotion/tasks/page.tsx",
-    "line": 124,
+    "line": 126,
     "kind": "Link",
     "label": "← {t.back}",
     "handler": "href=\"/portals/promotion\""
   },
   {
     "file": "app/(app)/portals/promotion/tasks/page.tsx",
-    "line": 125,
+    "line": 127,
     "kind": "h1",
     "label": "{t.title}",
     "handler": ""
   },
   {
     "file": "app/(app)/portals/promotion/tasks/page.tsx",
-    "line": 129,
+    "line": 134,
     "kind": "a",
     "label": "{recovery.retry}",
     "handler": "href=\"\""
   },
   {
     "file": "app/(app)/portals/promotion/tasks/page.tsx",
-    "line": 132,
+    "line": 138,
     "kind": "h2",
     "label": "{item.tasks?.title??\"—\"}",
     "handler": ""
   },
   {
     "file": "app/(app)/portals/promotion/tasks/page.tsx",
-    "line": 132,
+    "line": 138,
     "kind": "form",
     "label": "{item.status===\"NOT STARTED\"?t.start:({nl:\"Wijzigingen bevestigen\",fr:\"Confirmer les modifications\",en:\"Confirm changes\",de:\"Änderungen bestätigen\"} as const)[locale]}",
     "handler": "action={changePromotionTaskStatus}"
   },
   {
     "file": "app/(app)/portals/promotion/tasks/page.tsx",
-    "line": 132,
+    "line": 138,
     "kind": "input",
     "label": "",
     "handler": ""
   },
   {
     "file": "app/(app)/portals/promotion/tasks/page.tsx",
-    "line": 132,
+    "line": 138,
     "kind": "form",
-    "label": "{recovery.photo} {recovery.help} {({nl:\"Bewijs indienen\",fr:\"Envoyer la preuve\",en:\"Submit evidence\",de:\"Nachweis senden\"} as const)[locale]} {(()=>{const status=evidenceByAssignme",
+    "label": "{photoCopy.photo} {photoCopy.help} {({nl:\"Bewijs indienen\",fr:\"Envoyer la preuve\",en:\"Submit evidence\",de:\"Nachweis senden\"} as const)[locale]} {(()=>{const status=evidenceByAssign",
     "handler": "action={submitPromotionEvidence}"
   },
   {
     "file": "app/(app)/portals/promotion/tasks/page.tsx",
-    "line": 132,
+    "line": 138,
     "kind": "input",
     "label": "",
     "handler": ""
   },
   {
     "file": "app/(app)/portals/promotion/tasks/page.tsx",
-    "line": 134,
+    "line": 140,
     "kind": "input",
     "label": "",
     "handler": ""
   },
   {
     "file": "app/(app)/portals/promotion/tasks/page.tsx",
-    "line": 137,
+    "line": 143,
     "kind": "button",
     "label": "{({nl:\"Bewijs indienen\",fr:\"Envoyer la preuve\",en:\"Submit evidence\",de:\"Nachweis senden\"} as const)[locale]}",
     "handler": ""
   },
   {
     "file": "app/(app)/portals/promotion/tasks/page.tsx",
-    "line": 138,
+    "line": 144,
     "kind": "Link",
     "label": "{({nl:\"Vorige\",fr:\"Précédent\",en:\"Previous\",de:\"Zurück\"} as const)[locale]}",
     "handler": "href={`/portals/promotion/tasks?page=${page-1}`}"
   },
   {
     "file": "app/(app)/portals/promotion/tasks/page.tsx",
-    "line": 138,
+    "line": 144,
     "kind": "Link",
     "label": "{({nl:\"Volgende\",fr:\"Suivant\",en:\"Next\",de:\"Weiter\"} as const)[locale]}",
     "handler": "href={`/portals/promotion/tasks?page=${page+1}`}"

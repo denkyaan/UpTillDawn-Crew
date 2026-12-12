@@ -182,6 +182,7 @@ const mappedRouteSources=[
  'components/administration/administration-overview-dashboard.tsx',
  'components/administration/operational-work-queue.tsx',
  'app/(app)/portals/promotion/tasks/page.tsx',
+ 'app/(app)/portals/promotion/page.tsx',
  'components/administration/paper-token-settings-form.tsx',
  'components/administration/paper-token-settings-workspace.tsx',
  'components/administration/live-register-catalog.tsx',
