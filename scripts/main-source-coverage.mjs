@@ -174,7 +174,7 @@ function main(){
  const value={commit:sha,sourceTreeMatchesCommit:sameTree,node:process.version,completeReportedLineInventory:complete,
   suites:results.map(({name,tests,passed,exitCode})=>({name,tests,passed,exitCode})),...report,branchesBySuite,limits}
  writeFileSync(resolve(dir,'summary.json'),JSON.stringify(value,null,2)+'\n')
- console.log(JSON.stringify({commit:sha,sourceTreeMatchesCommit:value.sourceTreeMatchesCommit,suites:value.suites,summary:report.summary,byDirectory:report.byDirectory,completeReportedLineInventory:complete,branchesBySuite:branchesBySuite.map(({files,...totals})=>totals),limits},null,2))
+ console.log(JSON.stringify({commit:sha,sourceTreeMatchesCommit:value.sourceTreeMatchesCommit,suites:value.suites,summary:report.summary,byDirectory:report.byDirectory,completeReportedLineInventory:complete,branchesBySuite:branchesBySuite.map(({name,filesWithBranchRecords,trackedFilesWithoutBranchRecords,branches})=>({name,filesWithBranchRecords,trackedFilesWithoutBranchRecords,branches})),limits},null,2))
  if(results.some(suite=>suite.exitCode!==0||suite.tests===0||!suite.lcov.length)||
   (flags.includes('--require-complete-lines')&&(!complete||!sameTree)))process.exitCode=1
 }
