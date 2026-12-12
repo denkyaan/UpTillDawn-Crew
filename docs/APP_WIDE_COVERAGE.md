@@ -250,6 +250,16 @@ catalogue page remains selectable. No stock or financial records are written.
 The optional hidden-map run covers the original receipt panel and its
 quantity calculation separately from the other coverage totals.
 
+### Roster catalogue and unavailable assignments
+
+The real roster form is checked in Admin and Administration with a loopback
+catalogue beyond one result page, including a failed read and same-page retry.
+The test confirms that a draft with an unavailable staff member is not offered
+for submission and that its valid controls return after the options recover.
+It also preserves the existing synthetic roster and timesheet flow. The
+localized suite carries these and the purchase receipt checks; no additional
+remote workflow is required. No live proposals, shifts or reviews are written.
+
 ### Node branch inventory
 
 The coverage report lists branch counts and missed `[line, block, branch]`

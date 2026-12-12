@@ -183,6 +183,7 @@ const mappedRouteSources=[
  'app/(app)/incidents/page.tsx',
  'components/crew/workplace-workspace.tsx',
  'app/(app)/timesheets/page.tsx',
+ 'app/(app)/portals/administration/rosters/page.tsx',
  'components/crew/timesheet-controls.tsx',
  'components/administration/inventory-receipts.tsx',
  'lib/administration/inventory-receipt-remaining.ts',

@@ -3,6 +3,7 @@ import {createServer} from 'node:http'
 import {readFile} from 'node:fs/promises'
 import {resolve} from 'node:path'
 import {chromium} from 'playwright'
+import {builtBrowserChunkEvidence} from '../tooling/chromium-source-evidence.mjs'
 import {adminAdministrationHref,adminAdministrationLabel} from '../../lib/admin-administration-navigation.ts'
 
 const database='http://127.0.0.1:54321'
@@ -26,6 +27,20 @@ const server=createServer(async(req,res)=>{
 await new Promise(r=>server.listen(0,'127.0.0.1',r))
 const origin='http://127.0.0.1:'+server.address().port
 const rosterPath=adminAdministrationHref('admin-rosters'), timesheetsPath=adminAdministrationHref('admin-timesheets')
+const rosterOnly=process.env.UPT_ROSTER_CATALOGUE_ONLY==='1'
+const rosterEvidence=process.env.UPT_LOCAL_ROUTE_SOURCE_MAP==='1'?builtBrowserChunkEvidence({
+ root:resolve(import.meta.dirname,'../..'),dist:root,origin,fixture:'administration-roster-routed',
+ tracked:['app/(app)/portals/administration/rosters/page.tsx'],
+}):null
+const permittedId='05574bc2-a83e-4e00-b07a-2d55bb63b374'
+const postId='b67211d4-be27-4529-ac55-a699f725bea5'
+const draftId='a03ea317-41a3-4ba2-96d2-62910e5d7ccb'
+const catalogueCopy={
+ nl:['Evenementen konden niet worden geladen.','Opnieuw proberen','Voorleggen aan Admin','Het gekozen personeelslid of de werkplek is niet meer beschikbaar. Maak een nieuwe keuze.'],
+ fr:['Impossible de charger les événements.','Réessayer','Soumettre','Le membre du personnel ou le poste choisi n’est plus disponible. Faites un nouveau choix.'],
+ en:['Unable to load events.','Try again','Submit to Admin','The selected staff member or workplace is no longer available. Choose again.'],
+ de:['Veranstaltungen konnten nicht geladen werden.','Erneut versuchen','Einreichen','Der gewählte Mitarbeiter oder Arbeitsplatz ist nicht mehr verfügbar. Wähle erneut.'],
+}
 let browser
 try{
  browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||undefined,args:['--no-sandbox']})
@@ -33,7 +48,7 @@ try{
   const context=await browser.newContext({locale,viewport:{width:mobile?390:1280,height:844},serviceWorkers:'block',isMobile:mobile,hasTouch:mobile})
   const page=await context.newPage()
   page.setDefaultTimeout(12_000)
-  let rosterWrites=0,reviewWrites=0,reviewed=false
+  let rosterWrites=0,reviewWrites=0,reviewed=false,catalogueOutage=false,restoreStaff=false,catalogueFixture=false
   const headers={'access-control-allow-origin':origin,'access-control-allow-headers':'*','access-control-allow-methods':'GET,POST,HEAD,OPTIONS','access-control-expose-headers':'Content-Range'}
   try{
    await context.addCookies([{name:'sb-127-auth-token',value:'base64-'+encode(session),url:origin},{name:'uptilldawn-language',value:locale,url:origin},{name:'uptilldawn-language-source',value:'account',url:origin}])
@@ -53,15 +68,26 @@ try{
      reviewWrites++;reviewed=true
      return r.fulfill({status:200,json:true,headers})
     }
+    if(catalogueFixture&&key==='events'&&loc.searchParams.get('select')==='id,name'){
+     if(catalogueOutage)return r.fulfill({status:503,json:{code:'PGRST000',message:'PRIVATE diagnostic'},headers:{...headers,'retry-after':'0','access-control-expose-headers':'Retry-After'}})
+     const offset=Number(loc.searchParams.get('offset')||0),limit=Number(loc.searchParams.get('limit')||1000)
+     const catalog=Array.from({length:501},(_,n)=>n===500?event:{...event,id:'synthetic-event-'+n,name:'Another event '+n})
+     const rows=catalog.slice(offset,offset+limit)
+     const range=(rows.length?`${offset}-${offset+rows.length-1}`:'*')+'/'+catalog.length
+     return r.fulfill({status:200,json:rows,headers:{...headers,'content-range':range}})
+    }
     let json=key==='upt_current_session_context'?[profile]:loc.pathname==='/auth/v1/user'?actor:
      key==='upt_is_admin'||key==='upt_can_manage_administration'?true:
      key==='upt_chat_unread_total'||key==='upt_notification_badge_count'?0:
      key==='events'?[event]:
+     catalogueFixture&&key==='admin_roster_proposals'?[{id:draftId,title:'Fixture unavailable crew',status:'draft',event_id:eventId,proposed_start:'2035-01-01T10:00:00Z',proposed_end:'2035-01-01T12:00:00Z',plan_kind:'create',planned_user_id:staffId,planned_workplace_id:postId,planned_role_name:'Crew',planned_shift_kind:'event'}]:
+     catalogueFixture&&key==='upt_admin_roster_staff_options'?[{event_id:eventId,user_id:permittedId,full_name:'Fixture available crew'},...(restoreStaff?[{event_id:eventId,user_id:staffId,full_name:'Fixture original crew'}]:[])]:
+     catalogueFixture&&key==='upt_admin_roster_workplace_options'?[{event_id:eventId,workplace_id:postId,name:'Fixture post'}]:
      key==='timesheets'?[{id:sheetId,event_id:eventId,user_id:staffId,status:reviewed?'approved':'submitted',submitted_at:'2034-01-03T14:00:00Z'}]:
      key==='upt_administration_timesheet_labels'?[{event_id:eventId,event_name:event.name,user_id:staffId,crew_name:'Fixture medewerker'}]:
      key==='admin_roster_proposals'&&rosterWrites?[{id:'ca33f575-24f3-4f11-829e-8ee3ae3b416e',title:'Fixture roster',status:'draft',event_id:eventId,proposed_start:'2035-01-01T10:00:00Z',proposed_end:'2035-01-01T12:00:00Z'}]:[]
     if((r.request().headers().accept||'').includes('application/vnd.pgrst.object')&&Array.isArray(json))json=json[0]??null
-    return r.fulfill({status:200,json,headers:{...headers,'content-range':key==='timesheets'?'0-0/26':'0-0/'+(Array.isArray(json)?json.length:1)}})
+    return r.fulfill({status:200,json,headers:{...headers,'content-range':key==='timesheets'&&!loc.searchParams.get('select')?.includes('updated_at')?'0-0/26':Array.isArray(json)?(json.length?`0-${json.length-1}/${json.length}`:'*/0'):'0-0/1'}})
    })
    const tap=target=>mobile?target.tap({timeout:15_000}):target.click({timeout:15_000})
    const path=target=>page.waitForURL(u=>u.pathname===target,{timeout:12_000})
@@ -74,6 +100,39 @@ try{
     await tap(link)
     await path(adminAdministrationHref(key))
    }
+   const checkRoster=async routes=>{
+    catalogueFixture=true
+    const [warn,retry,submit,unavailable]=catalogueCopy[locale]
+    for(const route of routes){
+     const url=origin+route+'?fixture=events'
+     catalogueOutage=false;restoreStaff=false
+     await page.goto(url,{waitUntil:'domcontentloaded'})
+     const form=page.locator('main form').filter({has:page.locator('input[name="title"]')})
+     const selector=form.locator('select[name="event"]')
+     await selector.waitFor()
+     assert.equal(await selector.locator(`option[value="${eventId}"]`).count(),1,'the 501st event remains selectable')
+     const draft=page.locator('article').filter({hasText:'Fixture unavailable crew'})
+     await draft.waitFor()
+     assert.equal(await draft.getByRole('button',{name:submit,exact:true}).count(),0,'do not invite submission of an unavailable assignment')
+     await draft.getByText(unavailable,{exact:true}).waitFor()
+     catalogueOutage=true;restoreStaff=true
+     await page.reload({waitUntil:'domcontentloaded'})
+     await page.getByText(warn,{exact:true}).waitFor()
+     assert.equal(await form.locator('button').isDisabled(),true)
+     catalogueOutage=false
+     await tap(page.getByRole('link',{name:retry,exact:true}).first())
+     await selector.waitFor()
+     await draft.getByRole('button',{name:submit,exact:true}).waitFor()
+     assert.equal(page.url(),url)
+     assert.equal(rosterWrites,0)
+     console.log('PASS roster complete event list, same-portal retry and unavailable candidate recovery',route,locale,mobile?'mobile':'desktop')
+    }
+    catalogueFixture=false
+   }
+   await rosterEvidence?.start(page)
+   await checkRoster(rosterOnly?[rosterPath,'/portals/administration/rosters']:[rosterPath])
+   await rosterEvidence?.finish(page)
+   if(rosterOnly)continue
    const otherPortals=[]
    page.on('framenavigated',frame=>{if(frame===page.mainFrame()&&frame.url().startsWith(origin+'/portals/'))otherPortals.push(frame.url())})
    await page.goto(origin+'/admin')
@@ -109,4 +168,5 @@ try{
   }catch(error){console.error('Admin-only roster/timesheet fixture failure',locale,mobile?'mobile':'desktop',new URL(page.url()).pathname);throw error}
   finally{await context.close()}
  }
+ rosterEvidence?.write()
 }finally{await browser?.close();await new Promise(r=>server.close(r))}
