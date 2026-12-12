@@ -260,6 +260,23 @@ It also preserves the existing synthetic roster and timesheet flow. The
 localized suite carries these and the purchase receipt checks; no additional
 remote workflow is required. No live proposals, shifts or reviews are written.
 
+### Earlier cashier receipt recovery
+
+The original previous-receipt widget is exercised in a local Chromium mount.
+A blocked storage listing or unreadable local receipt is not presented as an
+empty history. Recovering storage on retry or focus restores the visible,
+verifiable references. Only the exact selected receipt is checked through a
+fixture response; no payment, checkout, stock movement or local receipt edit
+is performed. The fixture covers all four languages on desktop and mobile.
+
+### Error report status without resubmission
+
+Once the browser has a valid report ID, a status deadline offers a same-report
+status retry, not another report. The Chromium fixture checks the four labels
+and asserts that the retry only reads the saved ID, terminates each polling
+subscription once, and does not issue another submission on manual reload.
+The exercise uses only loopback report fixtures and no live model or data.
+
 ### Node branch inventory
 
 The coverage report lists branch counts and missed `[line, block, branch]`

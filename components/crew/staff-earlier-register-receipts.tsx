@@ -1,7 +1,7 @@
 'use client'
 
-import {useEffect,useRef,useState} from 'react'
-import {earlierRegisterAttempts,inspectEarlierRegisterReply,type EarlierRegisterScope,type RegisterCheckoutTransport,type RegisterStation} from '../../lib/venue/register-checkout-intent'
+import {useCallback,useEffect,useRef,useState} from 'react'
+import {earlierRegisterAttempts,scanEarlierRegisterReceipts,inspectEarlierRegisterReply,type EarlierRegisterScope,type RegisterCheckoutTransport,type RegisterStation} from '../../lib/venue/register-checkout-intent'
 import {StaffBarReceiptDetails,StaffMerchReceiptDetails} from './staff-register-receipt-details'
 import {voucherHandout,type VoucherLocale} from '../../lib/venue/voucher-handout'
 
@@ -11,6 +11,12 @@ const copy={
  fr:['Reçu de votre caisse précédente','Vérifiez l’encaissement précédent sans le répéter.','Vérifier le reçu','Enregistré','Clôturé sans vente','Non confirmé. N’encaissez pas à nouveau cette commande.','Espèces enregistrées'],
  de:['Beleg deiner vorherigen Kasse','Prüfe den vorherigen Vorgang, ohne erneut abzurechnen.','Beleg prüfen','Gebucht','Ohne Verkauf abgeschlossen','Nicht bestätigt. Rechne diese Bestellung nicht erneut ab.','Gebuchtes Bargeld'],
 } as const
+const recovery={
+ nl:['Eerdere bonnetjes konden niet volledig worden gelezen. Reken een onbevestigde bestelling niet opnieuw af.','Bonnetjes opnieuw laden'],
+ fr:['Impossible de lire tous les anciens reçus. N’encaissez pas à nouveau une commande non confirmée.','Recharger les reçus'],
+ en:['Earlier receipts could not all be read. Do not check out an unconfirmed order again.','Reload receipts'],
+ de:['Nicht alle früheren Belege konnten geladen werden. Rechne eine unbestätigte Bestellung nicht erneut ab.','Belege erneut laden'],
+} as const
 const locales={nl:'nl-BE',fr:'fr-BE',en:'en-GB',de:'de-DE'} as const
 type ReadReceipt=RegisterCheckoutTransport['receipt']
 type Attempts=ReturnType<typeof earlierRegisterAttempts>
@@ -18,27 +24,35 @@ type Attempts=ReturnType<typeof earlierRegisterAttempts>
 export function StaffEarlierRegisterReceipts({actorId,scope,locale,receipt,names}:{
  actorId:string;scope:EarlierRegisterScope;locale:VoucherLocale;receipt:ReadReceipt;names:Record<RegisterStation,string>
 }){
- const [attempts,setAttempts]=useState<Attempts>([])
+ const [scan,setScan]=useState<{actorId:string;scope:EarlierRegisterScope;attempts:Attempts;incomplete:boolean}|null>(null)
+ const read=useCallback(()=>{
+  try{setScan({actorId,scope,...scanEarlierRegisterReceipts(actorId,scope,window.localStorage)})}
+  catch{setScan({actorId,scope,attempts:[],incomplete:true})}
+ },[actorId,scope])
  useEffect(()=>{
   let mounted=true
-  function read(){
-   if(!mounted)return
-   try{setAttempts(earlierRegisterAttempts(actorId,scope,localStorage))}
-   catch{setAttempts([])}
-  }
-  queueMicrotask(read)
+  queueMicrotask(()=>{if(mounted)read()})
   window.addEventListener('storage',read)
-  return ()=>{mounted=false;window.removeEventListener('storage',read)}
- },[actorId,scope])
+  window.addEventListener('focus',read)
+  return ()=>{mounted=false;window.removeEventListener('storage',read);window.removeEventListener('focus',read)}
+ },[read])
+ const current=scan?.actorId===actorId&&scan.scope===scope?scan:null
+ if(!current||(!current.incomplete&&current.attempts.length===0))return null
  const [title,help]=copy[locale]
- if(attempts.length===0)return null
- return <details className="rounded-xl border p-4" data-staff-earlier-register data-no-translate>
-  <summary className="cursor-pointer font-semibold">{title}</summary>
-  <p className="my-2 text-sm text-muted-foreground">{help}</p>
-  <ul className="space-y-2">{attempts.map(attempt=><li key={[attempt.reference.eventId,attempt.reference.station,attempt.reference.workplaceId,attempt.reference.requestId].join(':')}>
-   <EarlierReceipt {...{actorId,scope,locale,receipt,attempt}} name={names[attempt.reference.station]}/>
-  </li>)}</ul>
- </details>
+ const [warning,retry]=recovery[locale]
+ return <>
+  {current.incomplete&&<div className="space-y-2 rounded-xl border p-4" data-no-translate>
+   <p role="alert">{warning}</p>
+   <button type="button" className="rounded border px-3 py-1" onClick={read}>{retry}</button>
+  </div>}
+  {current.attempts.length>0&&<details className="rounded-xl border p-4" data-staff-earlier-register data-no-translate>
+   <summary className="cursor-pointer font-semibold">{title}</summary>
+   <p className="my-2 text-sm text-muted-foreground">{help}</p>
+   <ul className="space-y-2">{current.attempts.map(attempt=><li key={[attempt.reference.eventId,attempt.reference.station,attempt.reference.workplaceId,attempt.reference.requestId].join(':')}>
+    <EarlierReceipt {...{actorId,scope,locale,receipt,attempt}} name={names[attempt.reference.station]}/>
+   </li>)}</ul>
+  </details>}
+ </>
 }
 function EarlierReceipt({actorId,scope,locale,receipt,attempt,name}:{
  actorId:string;scope:EarlierRegisterScope;locale:VoucherLocale;receipt:ReadReceipt;attempt:Attempts[number];name:string

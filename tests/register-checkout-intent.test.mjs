@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {createRegisterCheckoutHandoff,earlierRegisterAttempts,earlierUnsubmittedTenders,resolveEarlierUnsubmittedTender,inspectEarlierRegisterReply,prepareRegisterCheckout,registerPendingKey,registerSettlementItems,validRegisterReceipt} from '../lib/venue/register-checkout-intent.ts'
+import {createRegisterCheckoutHandoff,earlierRegisterAttempts,scanEarlierRegisterReceipts,earlierUnsubmittedTenders,resolveEarlierUnsubmittedTender,inspectEarlierRegisterReply,prepareRegisterCheckout,registerPendingKey,registerSettlementItems,validRegisterReceipt} from '../lib/venue/register-checkout-intent.ts'
 
 const id=n=>'f0000000-0000-4000-8000-'+String(n).padStart(12,'0')
 const scope=(station='tokens',workSessionId=id(3))=>({station,eventId:id(1),workplaceId:id(2),workSessionId})
@@ -309,6 +309,10 @@ test('earlier cashier attempts are confined to the same operator and event, excl
  const ended=earlierRegisterAttempts(actor,{eventIds:[current.eventId],active:null},storage)
  assert.deepEqual(ended.map(x=>x.reference),[{...current,requestId:id(4)},earlier])
  assert.deepEqual(reads,[registerPendingKey(actor,earlier),registerPendingKey(actor,malformed),registerPendingKey(actor,current)])
+ const scan=scanEarlierRegisterReceipts(actor,{eventIds:[current.eventId],active:current},storage)
+ assert.equal(scan.incomplete,true)
+ assert.deepEqual(scan.attempts.map(entry=>entry.reference),[earlier])
+ assert.deepEqual(scanEarlierRegisterReceipts(actor,{eventIds:[],active:null},storage),{attempts:[],incomplete:false})
  assert.deepEqual(earlierRegisterAttempts(actor,{eventIds:[],active:null},storage),[])
  assert.equal(JSON.stringify([...map]),unchanged)
 })

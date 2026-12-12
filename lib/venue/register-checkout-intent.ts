@@ -138,12 +138,13 @@ export type EarlierRegisterScope={eventIds:readonly string[];active:CheckoutScop
 /** Limit local pointers to the signed page's visible events. Opening a
  * checkout excludes that desk's pointer; after a shift no desk is excluded.
  * A local pointer is not authorization: the RPC verifies its original actor. */
-export function earlierRegisterAttempts(actorId:string,scope:EarlierRegisterScope,storage:Pick<Storage,'length'|'key'|'getItem'>){
- if(!uuid(actorId))return []
+export function scanEarlierRegisterReceipts(actorId:string,scope:EarlierRegisterScope,storage:Pick<Storage,'length'|'key'|'getItem'>){
+ if(!uuid(actorId))return {attempts:[],incomplete:false}
  const prefix='upt-register-intent-v1:'+actorId+':'
  const events=new Set(scope.eventIds.filter(uuid))
  const current=scope.active?registerPendingKey(actorId,scope.active):null
  const found:PinnedCheckout[]=[]
+ let incomplete=false
  for(let i=0;i<storage.length;i++){
   const key=storage.key(i)
   if(!key?.startsWith(prefix)||key===current)continue
@@ -152,10 +153,13 @@ export function earlierRegisterAttempts(actorId:string,scope:EarlierRegisterScop
   try{
    const raw=storage.getItem(key)
    if(raw!==null)found.push(parsePinnedCheckout(actorId,key,raw))
-  }catch{/* Corrupt pointers are never sent or repaired here. */}
+  }catch{incomplete=true} // Never send or repair an unreadable pointer.
  }
- return found.sort((a,b)=>a.reference.station.localeCompare(b.reference.station)||
-  a.reference.workplaceId.localeCompare(b.reference.workplaceId)||a.reference.eventId.localeCompare(b.reference.eventId))
+ return {attempts:found.sort((a,b)=>a.reference.station.localeCompare(b.reference.station)||
+  a.reference.workplaceId.localeCompare(b.reference.workplaceId)||a.reference.eventId.localeCompare(b.reference.eventId)),incomplete}
+}
+export function earlierRegisterAttempts(actorId:string,scope:EarlierRegisterScope,storage:Pick<Storage,'length'|'key'|'getItem'>){
+ return scanEarlierRegisterReceipts(actorId,scope,storage).attempts
 }
 
 type RegisterDesk=Omit<CheckoutScope,'workSessionId'>

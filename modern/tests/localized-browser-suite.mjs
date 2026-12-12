@@ -47,6 +47,7 @@ const files=[
   'modern/tests/qa-incident-location-recovery-browser.mjs',
   'modern/tests/qa-register-event-scope-browser.mjs',
   'modern/tests/qa-staff-token-limit-browser.mjs',
+  'modern/tests/qa-staff-earlier-receipt-retry-browser.mjs',
   'tests/global-register-template-browser.mjs',
   'modern/tests/qa-register-correction-summary-browser.mjs',
   'modern/tests/qa-office-work-queue-browser.mjs',
