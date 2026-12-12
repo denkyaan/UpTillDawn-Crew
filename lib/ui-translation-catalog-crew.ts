@@ -2,6 +2,7 @@ export type CrewCatalogLocale = 'nl' | 'fr' | 'en' | 'de'
 type Row = { fr:string; en:string; de:string }
 
 export const CREW_TRANSLATIONS: Record<string,Row> = {
+  "Gelezen door": { fr:"Lu par", en:"Read by", de:"Gelesen von" },
   "Database & API": { fr:"Base de données et API", en:"Database & API", de:"Datenbank & API" },
   "Live round-trip naar de admin health-RPC.": { fr:"Aller-retour en direct vers le RPC de santé admin.", en:"Live round trip to the admin health RPC.", de:"Live-Roundtrip zum Admin-Health-RPC." },
   "RPC latency": { fr:"Latence RPC", en:"RPC latency", de:"RPC-Latenz" },

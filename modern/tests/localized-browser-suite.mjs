@@ -19,6 +19,8 @@ const files=[
   'modern/tests/qa-shift-change-localized-browser.mjs',
   'modern/tests/qa-workplace-shift-read-recovery-browser.mjs',
   'modern/tests/qa-chat-route-recovery-browser.mjs',
+  'modern/tests/qa-chat-receipts-browser.mjs',
+  'modern/tests/qa-chat-send-lock-browser.mjs',
   'modern/tests/qa-address-keyboard-submit-browser.mjs',
   'modern/tests/qa-pwa-install-fallback-browser.mjs',
   'modern/tests/qa-staff-event-capacity-browser.mjs',

@@ -88,6 +88,7 @@ export function ChatClient({channels,defaultChannelId,userId,crewDirectory,isAdm
   const [fileKey,setFileKey]=useState(0)
   const [status,setStatus]=useState('')
   const [busy,setBusy]=useState(false)
+  const sendInFlight=useRef(false)
   const [pickerOpen,setPickerOpen]=useState(false)
   const [privatePickerOpen,setPrivatePickerOpen]=useState(false)
   const [privateSearch,setPrivateSearch]=useState('')
@@ -115,14 +116,29 @@ export function ChatClient({channels,defaultChannelId,userId,crewDirectory,isAdm
   const [searchBusy,setSearchBusy]=useState(false)
   const [pinsOpen,setPinsOpen]=useState(false)
   const [profileOpen,setProfileOpen]=useState(false)
-  const [readersMessage,setReadersMessage]=useState<string|null>(null)
-  const [readers,setReaders]=useState<{user_id:string;full_name:string;read_at:string}[]>([])
-  const [readersLoading,setReadersLoading]=useState(false)
+  const [readerState,setReaderState]=useState<{scope:string;messageId:string;phase:'loading'|'ready'|'error';people:{user_id:string;full_name:string;read_at:string}[]}|null>(null)
+  const readerRequest=useRef<AbortController|null>(null)
+  function closeReaders(){
+    readerRequest.current?.abort()
+    readerRequest.current=null
+    setReaderState(null)
+  }
   async function showReaders(messageId:string){
-    setReadersMessage(messageId);setReaders([]);setReadersLoading(true)
-    const {data,error}=await createClient().rpc('upt_chat_message_readers' as never,{p_message:messageId} as never)
-    if(!error)setReaders((data||[]) as {user_id:string;full_name:string;read_at:string}[])
-    setReadersLoading(false)
+    readerRequest.current?.abort()
+    const request=new AbortController()
+    readerRequest.current=request
+    const scope=translationScope
+    setReaderState({scope,messageId,phase:'loading',people:[]})
+    try{
+      const {data,error}=await createClient().rpc('upt_chat_message_readers' as never,{p_message:messageId} as never)
+        .abortSignal(AbortSignal.any([request.signal,AbortSignal.timeout(8000)]))
+      if(error||!Array.isArray(data))throw error||Error('READ_RECEIPTS_UNAVAILABLE')
+      if(readerRequest.current===request)setReaderState({scope,messageId,phase:'ready',people:data as {user_id:string;full_name:string;read_at:string}[]})
+    }catch{
+      if(readerRequest.current===request)setReaderState({scope,messageId,phase:'error',people:[]})
+    }finally{
+      if(readerRequest.current===request)readerRequest.current=null
+    }
   }
   const [highlightedMessageId,setHighlightedMessageId]=useState<string|null>(null)
   const [messageFocus,setMessageFocus]=useState<{scope:string;row:Tables<'messages'>;attachments:Attachment[]}|null>(null)
@@ -146,6 +162,13 @@ export function ChatClient({channels,defaultChannelId,userId,crewDirectory,isAdm
   const effectiveSelected=selected&&channels.some(channel=>channel.id===selected)?selected:defaultChannelId||channels[0]?.id||''
   const current=cache[effectiveSelected]||{messages:EMPTY_MESSAGES,attachments:{},replyTargets:{},hasMore:false}
   const translationScope=JSON.stringify([userId,effectiveSelected])
+  const currentReaders=readerState?.scope===translationScope?readerState:null
+  useEffect(()=>{
+    return()=>{
+      readerRequest.current?.abort()
+      readerRequest.current=null
+    }
+  },[translationScope])
   const activeMessageFocus=messageFocus?.scope===translationScope?messageFocus:null
   useEffect(()=>()=>{focusRequest.current?.abort();focusRequest.current=null},[translationScope])
   const [translationQueue]=useState(()=>createChatTranslationQueue())
@@ -464,6 +487,7 @@ export function ChatClient({channels,defaultChannelId,userId,crewDirectory,isAdm
   }
 
   function chooseChannel(id:string){
+    if(sendInFlight.current)return
     saveDraft(effectiveSelected)
     focusRequest.current?.abort()
     setMessageFocus(null)
@@ -741,7 +765,8 @@ export function ChatClient({channels,defaultChannelId,userId,crewDirectory,isAdm
 
   async function sendMessage(){
     const trimmed=body.trim()
-    if(busy||!effectiveSelected||(!trimmed&&!file))return
+    if(sendInFlight.current||busy||!effectiveSelected||(!trimmed&&!file))return
+    sendInFlight.current=true
     setBusy(true)
     setStatus(translateRuntimeUi('Verzenden…',uiLocale))
     try{
@@ -777,7 +802,7 @@ export function ChatClient({channels,defaultChannelId,userId,crewDirectory,isAdm
             ?'Je sessie is gewijzigd. Meld opnieuw aan voordat je het bestand opnieuw verzendt.'
             :message||'Bericht kon niet worden bewaard.')
       console.error('[chat-upload]',error)
-    }finally{setBusy(false)}
+    }finally{sendInFlight.current=false;setBusy(false)}
   }
 
   async function startPrivateChat(peerId:string){
@@ -838,7 +863,14 @@ export function ChatClient({channels,defaultChannelId,userId,crewDirectory,isAdm
 
   if(!selectedChannel)return <section className="rounded-2xl border p-6"><h1 className="text-2xl font-black">Chat</h1><p className="mt-2 text-muted-foreground">Er zijn momenteel geen beschikbare chats.</p></section>
 
-  return <><div role="dialog" aria-label={translateRuntimeUi('Gelezen door',uiLocale)} className={readersMessage?"fixed inset-0 z-[100] flex items-end justify-center bg-black/60 p-4 sm:items-center":"hidden"}>{readersMessage&&<div className="w-full max-w-md rounded-2xl border bg-background p-5 shadow-xl"><div className="mb-4 flex items-center justify-between"><h2 className="font-bold">{translateRuntimeUi('Gelezen door',uiLocale)}</h2><button type="button" onClick={()=>setReadersMessage(null)} aria-label={translateRuntimeUi("Sluiten",uiLocale)}><X className="h-5 w-5"/></button></div>{readersLoading?<p className="text-sm text-muted-foreground">…</p>:readers.length?readers.map(person=><div key={person.user_id} className="flex items-center gap-3 border-t py-3"><ChannelAvatar src={profilePhotoUrls[person.user_id]} size="sm"/><span className="font-medium">{person.full_name}</span></div>):<p className="text-sm text-muted-foreground">{translateRuntimeUi('Nog niet gelezen',uiLocale)}</p>}</div>}</div><section className="relative flex min-h-[calc(100dvh-9rem)] flex-col overflow-hidden bg-background md:min-h-[70vh] md:rounded-3xl md:border">
+  const receiptLabel=translateRuntimeUi('Gelezen door',uiLocale)
+  const receiptCopy={
+    nl:{empty:'Nog niet gelezen',failed:'Leesbevestigingen konden niet worden geladen.',retry:'Opnieuw proberen'},
+    fr:{empty:'Pas encore lu',failed:'Impossible de charger les confirmations de lecture.',retry:'Réessayer'},
+    en:{empty:'Not read yet',failed:'Could not load read receipts.',retry:'Try again'},
+    de:{empty:'Noch nicht gelesen',failed:'Lesebestätigungen konnten nicht geladen werden.',retry:'Erneut versuchen'},
+  }[uiLocale]
+  return <>{currentReaders&&<div role="dialog" aria-modal="true" aria-label={receiptLabel} className="fixed inset-0 z-[100] flex items-end justify-center bg-black/60 p-4 sm:items-center"><div className="w-full max-w-md rounded-2xl border bg-background p-5 shadow-xl"><div className="mb-4 flex items-center justify-between"><h2 className="font-bold">{receiptLabel}</h2><button type="button" onClick={closeReaders} aria-label={translateRuntimeUi("Sluiten",uiLocale)}><X className="h-5 w-5"/></button></div>{currentReaders.phase==='loading'?<p role="status" className="text-sm text-muted-foreground">…</p>:currentReaders.phase==='error'?<div data-no-translate className="space-y-2"><p role="alert" className="text-sm text-muted-foreground">{receiptCopy.failed}</p><button type="button" className="rounded-xl border px-3 py-2 text-sm" onClick={()=>void showReaders(currentReaders.messageId)}>{receiptCopy.retry}</button></div>:currentReaders.people.length?currentReaders.people.map(person=><div key={person.user_id} className="flex items-center gap-3 border-t py-3"><ChannelAvatar src={profilePhotoUrls[person.user_id]} size="sm"/><span className="font-medium">{person.full_name}</span></div>):<p className="text-sm text-muted-foreground">{receiptCopy.empty}</p>}</div></div>}<section className="relative flex min-h-[calc(100dvh-9rem)] flex-col overflow-hidden bg-background md:min-h-[70vh] md:rounded-3xl md:border">
     <header className="sticky top-0 z-30 border-b bg-background/95 px-3 py-3 backdrop-blur md:px-4">
       <div className="flex items-center gap-2">
         <button type="button" onClick={()=>setPickerOpen(open=>!open)} className="flex min-w-0 flex-1 items-center gap-3 rounded-2xl p-1 text-left hover:bg-muted/60">
@@ -891,7 +923,7 @@ export function ChatClient({channels,defaultChannelId,userId,crewDirectory,isAdm
           .filter(([group])=>(group as Tables<'chat_channels'>[]).length>0)
           .map(([group,label])=><div key={label as string} className="mt-2">
             <p className="px-2 py-1 text-[11px] font-bold uppercase tracking-[.16em] text-muted-foreground">{label as string}</p>
-            {(group as Tables<'chat_channels'>[]).map(channel=><ChannelButton key={channel.id} channel={channel} selected={effectiveSelected} onChoose={chooseChannel} name={channelName(channel)} image={channelImages[channel.id]} unread={Number(channelStates[channel.id]?.unread_count||0)} mentions={Number(channelStates[channel.id]?.mention_count||0)}/>)}
+            {(group as Tables<'chat_channels'>[]).map(channel=><ChannelButton key={channel.id} channel={channel} selected={effectiveSelected} onChoose={chooseChannel} disabled={busy&&sendInFlight.current} name={channelName(channel)} image={channelImages[channel.id]} unread={Number(channelStates[channel.id]?.unread_count||0)} mentions={Number(channelStates[channel.id]?.mention_count||0)}/>)}
           </div>)}
       </div>}
       {privatePickerOpen&&<div className="absolute left-3 right-3 top-[4.5rem] z-50 rounded-2xl border bg-card p-3 shadow-2xl">
@@ -956,7 +988,7 @@ export function ChatClient({channels,defaultChannelId,userId,crewDirectory,isAdm
                 <time>{timestamp}</time>
                 {isPinned&&<span className="inline-flex items-center gap-0.5 font-semibold"><Pin className="h-3 w-3"/>{translateRuntimeUi('Vastgepind',uiLocale)}</span>}
                 {mine&&selectedChannel.kind==='private'&&selectedChannel.name!=='Up Till Dawn · persoonlijk'&&<span className="inline-flex items-center gap-1 font-semibold">{peerRead&&privatePeerIds[selectedChannel.id]&&profilePhotoUrls[privatePeerIds[selectedChannel.id]]?<img src={profilePhotoUrls[privatePeerIds[selectedChannel.id]]} alt={privatePeerNames[selectedChannel.id]||''} className="h-5 w-5 rounded-full border object-cover"/>:null}{translateRuntimeUi(peerRead?'Gelezen':'Afgeleverd',uiLocale)}</span>}
-                {mine&&!moderated&&<button type="button" onClick={()=>void showReaders(message.id)} className="font-semibold underline">{translateRuntimeUi('Gelezen door',uiLocale)}</button>}
+                {mine&&!moderated&&<button type="button" onClick={()=>void showReaders(message.id)} className="font-semibold underline">{receiptLabel}</button>}
                 {!moderated&&!isSystem&&message.body&&<button type="button" disabled={translating===translationKey} onClick={()=>translated!==undefined
                   ?setOriginalMessages(previous=>rememberChatTranslation(previous,originalKey,true))
                   :void translateMessage(message.id,message.body||'',cachedTranslation)} className="underline">{translateRuntimeUi(translated!==undefined?'Origineel':translating===translationKey?'Vertalen…':'Vertaal',uiLocale)}</button>}
@@ -1010,8 +1042,8 @@ export function ChatClient({channels,defaultChannelId,userId,crewDirectory,isAdm
   </section></>
 }
 
-function ChannelButton({channel,selected,onChoose,name,image,unread,mentions}:{channel:Tables<'chat_channels'>;selected:string;onChoose:(id:string)=>void;name:string;image?:string;unread:number;mentions:number}){
-  return <button type="button" onClick={()=>onChoose(channel.id)} className={`flex w-full items-center gap-3 rounded-xl px-3 py-2 text-left ${channel.id===selected?'bg-violet-600 text-white':'hover:bg-muted'}`}>
+function ChannelButton({channel,selected,onChoose,disabled,name,image,unread,mentions}:{channel:Tables<'chat_channels'>;selected:string;onChoose:(id:string)=>void;disabled:boolean;name:string;image?:string;unread:number;mentions:number}){
+  return <button type="button" disabled={disabled} onClick={()=>onChoose(channel.id)} className={`flex w-full items-center gap-3 rounded-xl px-3 py-2 text-left ${channel.id===selected?'bg-violet-600 text-white':'hover:bg-muted'}`}>
     <ChannelAvatar src={image} size="sm"/>
     <span className="min-w-0 flex-1 truncate text-sm font-bold">{name}</span>
     {mentions>0&&<span className="rounded-full bg-amber-300 px-1.5 py-0.5 text-[10px] font-black text-black">@ {mentions>99?'99+':mentions}</span>}

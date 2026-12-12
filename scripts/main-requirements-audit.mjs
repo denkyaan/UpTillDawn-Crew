@@ -35,7 +35,7 @@ export const requirements=[
   ],tests:['tests/crew-briefing-runtime.test.mjs','tests/crew-event-briefing-entry.test.mjs']},
  {id:'role-chat-promotion',name:'Role-scoped chats, promotion messages and read status',
   status:'code-and-isolated-tests',source:[
-   'components/promotion/promotion-chats-client.tsx',
+   'app/(app)/portals/promotion/chats/page.tsx',
    'components/crew/chat-client.tsx',
   ],tests:['tests/promotion-chat-private-replies-read-security.test.mjs','tests/role-scoped-standard-chat-contract.test.mjs']},
  {id:'promotion-evidence',name:'Promotion tasks, proof and strike safeguards',

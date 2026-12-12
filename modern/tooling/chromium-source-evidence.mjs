@@ -66,6 +66,16 @@ export function browserEvidencePlan({root,fixture,tracked,bundleUrl,allowMappedZ
   const bundleText=bundle.text
   const {locations,sourceHashes}=exactMappedLocations({root,bundleText,mapText:map.text,mapFile:map.path,tracked,
    loadSource:path=>readFileSync(resolve(root,path),'utf8')})
+  const git=(...args)=>execFileSync('git',args,{cwd:root,encoding:'utf8',stdio:['ignore','pipe','pipe']}).trim()
+  function checkout(){
+   try{
+    if(resolve(git('rev-parse','--show-toplevel'))!==resolve(root))return null
+    return {commit:git('rev-parse','HEAD'),clean:git('status','--porcelain','--',...tracked)===''}
+   }catch{return null}
+  }
+  // An in-flight browser test must never acquire a different checkout's
+  // revision merely because it finished after an unrelated local commit.
+  const initialCheckout=checkout()
   let successfulSamples=0
   return {
    async start(page){await page.coverage.startJSCoverage({resetOnNavigation:false})},
@@ -87,8 +97,11 @@ export function browserEvidencePlan({root,fixture,tracked,bundleUrl,allowMappedZ
    write(){
     if(!successfulSamples||(!allowMappedZero&&!tracked.every(path=>locations.some(loc=>loc.file===path&&loc.hit))))
      throw Error('BROWSER_SOURCE_EVIDENCE_NO_EXECUTION')
-    const git=(...args)=>execFileSync('git',args,{cwd:root,encoding:'utf8'}).trim()
-    if(resolve(git('rev-parse','--show-toplevel'))!==resolve(root))throw Error('BROWSER_SOURCE_EVIDENCE_CHECKOUT_MISMATCH')
+    const currentCheckout=checkout()
+    if(!initialCheckout||!currentCheckout)throw Error('BROWSER_SOURCE_EVIDENCE_CHECKOUT_MISMATCH')
+    if(initialCheckout.commit!==currentCheckout.commit||
+     !tracked.every(path=>sourceHashes.get(path)===digest(readFileSync(resolve(root,path),'utf8'))))
+     throw Error('BROWSER_SOURCE_EVIDENCE_CHECKOUT_CHANGED')
     const files=tracked.map(path=>{
      const items=locations.filter(loc=>loc.file===path),touched=items.filter(loc=>loc.hit)
      const lines=[...new Set(items.map(loc=>loc.line))].sort((a,b)=>a-b)
@@ -98,8 +111,8 @@ export function browserEvidencePlan({root,fixture,tracked,bundleUrl,allowMappedZ
     })
     const out=resolve(root,outputDirectory,fixture+'.json')
     mkdirSync(dirname(out),{recursive:true})
-    writeFileSync(out,JSON.stringify({scope:'chromium-fixture-mapped-source-segments',fixture,commit:git('rev-parse','HEAD'),
-     sourceTreeMatchesCommit:git('status','--porcelain','--',...tracked)==='',bundleSha256:digest(bundleText),
+    writeFileSync(out,JSON.stringify({scope:'chromium-fixture-mapped-source-segments',fixture,commit:initialCheckout.commit,
+     sourceTreeMatchesCommit:initialCheckout.clean&&currentCheckout.clean,bundleSha256:digest(bundleText),
      browserSamplesRecorded:successfulSamples,...(allowMappedZero?{capture:'allow-mapped-zero'}:{}),files,
      limits:'Only mapped browser execution points from this fixture and exact bundle. Not whole-file or app-wide line, branch, device or provider coverage.'},null,2)+'\n')
    },
