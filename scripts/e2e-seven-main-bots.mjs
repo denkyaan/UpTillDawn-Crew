@@ -7,11 +7,13 @@ import {mkdir,writeFile} from 'node:fs/promises'
 import {chromium} from 'playwright'
 import {roleTimeoutDom} from '../modern/tests/qa-role-timeout-diagnostics.mjs'
 import {mainAuditRequestAllowed} from './main-audit-readonly-transport.mjs'
+import {mainAuditLocale,mainAuditLocalePhase,mainAuditLocales} from './main-audit-session-matrix.mjs'
 import {administrationNavigationGroups,administrationRoute} from '../lib/administration/navigation.ts'
 
 const BASE='https://uptilldawn-main.uptilldawn.workers.dev'
 const published=process.argv.includes('--standalone-readonly')
-const addressLookup=published&&process.env.E2E_MAIN_QA_ADDRESS_LOOKUP==='1'
+const localePhase=mainAuditLocalePhase(process.env.E2E_MAIN_QA_LOCALE_PHASE,published)
+const addressLookup=published&&localePhase===0&&process.env.E2E_MAIN_QA_ADDRESS_LOOKUP==='1'
 const configUrl=process.env.E2E_MAIN_QA_BASE_URL
 const password=process.env.E2E_MAIN_QA_PASSWORD
 if(configUrl!==BASE||!password||password.length<24)
@@ -26,7 +28,7 @@ const roles=[
  {role:'responsible',email:'e2e-responsible@uptilldawn.test',login:'responsible',allowed:['/events','/chat'],denied:['/admin','/portals/administration/finance','/god-mode']},
  {role:'staff',email:'e2e-staff@uptilldawn.test',login:'staff',allowed:['/events','/tasks'],denied:['/admin','/portals/administration/finance','/god-mode']},
 ]
-const locales=['nl','fr','en','de']
+const locales=mainAuditLocales
 const viewports=[{width:390,height:844},{width:1280,height:800}]
 const dir='test-results/seven-main-qa'
 await mkdir(dir,{recursive:true})
@@ -408,7 +410,7 @@ try{
   for(const [i,viewport] of viewports.entries()){
    // Rotate locales across the independent sessions: all four are exercised,
    // while keeping opt-in Main QA fast and avoiding 56 redundant logins.
-   const locale=locales[(index+i)%locales.length]
+   const locale=mainAuditLocale(index,i,localePhase)
    const context=await browser.newContext({locale,viewport,reducedMotion:'reduce',
     serviceWorkers:published?'block':undefined})
    if(published)await context.route('**/*',async route=>await mainAuditRequestAllowed(route.request())
@@ -572,8 +574,9 @@ try{
   run_type:published?'published-main-readonly':'explicit-main-only-browser-qa',
   target:BASE,
   scope:published?'14 separate sessions: 7 operational roles × 2 responsive viewports; 4 locales rotated; signed login, protected navigation and read-only Administration clicks; no business writes'+(addressLookup?'; one public landmark lookup':''):'14 separate sessions: 7 operational roles × 2 responsive viewports; locales rotated NL/FR/EN/DE; login, route access/denial plus real Administration category, subtab, event-draft and contract-create navigation (read-only)',
-  roles:roles.map(r=>r.role),locales,viewports,startedSessions,
+  roles:roles.map(r=>r.role),locales,viewports,startedSessions,localePhase,
   roleLocaleViewportSlots:roles.length*locales.length*viewports.length,
+  revisionEvidence:published?'Workflow verifies and records the intended Git revision. The browser checks the stable Main origin, which does not itself attest to a Worker version.':undefined,
   passed:results.length,failed:errors.length,results,errors,
   limitations:'Not Maker; not production; creation forms are inspected but never submitted; no actual event, contract, payment, notification or destructive E2E. Login may write expected Supabase sessions and login audit. No external feature validation apart from an explicitly enabled public landmark lookup.'
  }

@@ -22,6 +22,12 @@ on:
         type: boolean
         required: false
         default: false
+      audit_locale_phase:
+        description: 'Optional owner-only read-only audit locale tranche (0 is the normal fast rotation)'
+        type: choice
+        options: ['0','1','2','3']
+        required: false
+        default: '0'
       expected_main_sha:
         description: 'Exact current Main Git commit required for a manual read-only audit'
         type: string
@@ -176,7 +182,19 @@ jobs:
           E2E_MAIN_QA_BASE_URL: https://uptilldawn-main.uptilldawn.workers.dev
           E2E_MAIN_QA_PASSWORD: ${{ secrets.MAIN_QA_BOT_PASSWORD }}
           E2E_MAIN_QA_ADDRESS_LOOKUP: '1'
+          E2E_MAIN_QA_LOCALE_PHASE: ${{ github.event_name == 'workflow_dispatch' && inputs.audit_locale_phase || needs.validate-trigger.outputs.audit_locale_phase || '0' }}
         run: node scripts/e2e-seven-main-bots.mjs --standalone-readonly
+      - name: Confirm Main did not change during the manual audit
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          EXPECTED_MAIN_SHA: ${{ inputs.expected_main_sha }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$(gh api "/repos/$REPO/commits/main" --jq '.sha')" == "$EXPECTED_MAIN_SHA" ]]
+          echo "MAIN_MANUAL_READONLY_AUDIT_SHA_AT_END=$EXPECTED_MAIN_SHA"
       - name: Keep the Main audit verdict without signed screenshots
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
@@ -199,6 +217,7 @@ jobs:
       standalone_eligible: ${{ steps.check.outputs.standalone_eligible }}
       published_standalone_audit: ${{ steps.check.outputs.published_standalone_audit }}
       published_standalone_audit_only: ${{ steps.check.outputs.published_standalone_audit_only }}
+      audit_locale_phase: ${{ steps.check.outputs.audit_locale_phase }}
     steps:
       - name: Explain deployment eligibility
         if: github.event_name == 'workflow_run'
@@ -245,6 +264,11 @@ jobs:
               case "$commit_subject" in
                 '[main-audit-standalone-readonly] [main-cashier-readiness] '*)
                   echo 'cashier_readiness=true' >> "$GITHUB_OUTPUT" ;;
+              esac
+              case "$commit_subject" in
+                '[main-audit-standalone-readonly] [main-locale-phase-1] '*) echo 'audit_locale_phase=1' >> "$GITHUB_OUTPUT" ;;
+                '[main-audit-standalone-readonly] [main-locale-phase-2] '*) echo 'audit_locale_phase=2' >> "$GITHUB_OUTPUT" ;;
+                '[main-audit-standalone-readonly] [main-locale-phase-3] '*) echo 'audit_locale_phase=3' >> "$GITHUB_OUTPUT" ;;
               esac
               echo 'Run the read-only audit without publishing any Worker.'
               ;;
