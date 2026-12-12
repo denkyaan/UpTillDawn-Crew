@@ -57,3 +57,13 @@ test('Administration contract entry, shared page and draft map their original fi
  }
  assert.equal(plugin.resolveId('main-source/app/(app)/events/page.tsx'),'\0main-source/app/(app)/events/page.tsx')
 })
+
+test('assignment scope fields emit exact unchanged JavaScript and original maps',()=>{
+ const plugin=mainSourcePlugin({sourceMapPilot:true})
+ for(const path of ['components/crew/assignment-scope-fields.tsx']){
+  const {code,map}=plugin.load(plugin.resolveId('main-source/'+path))
+  assert.equal(code,clientSource(path))
+  assert.deepEqual(map.sources,[resolve(root,path)])
+  assert.deepEqual(map.sourcesContent,[readFileSync(resolve(root,path),'utf8')])
+ }
+})

@@ -3,6 +3,7 @@ import {createServer} from 'node:http'
 import {readFile} from 'node:fs/promises'
 import {join,resolve} from 'node:path'
 import {chromium} from 'playwright'
+import {builtBrowserChunkEvidence} from '../tooling/chromium-source-evidence.mjs'
 
 const port=55426, origin='http://127.0.0.1:'+port, database='http://127.0.0.1:54321'
 assert.equal(process.env.BOT_SUPABASE_URL,database,'DISPOSABLE_CI_DATABASE_REQUIRED')
@@ -16,6 +17,10 @@ const session={access_token:encode({alg:'HS256'})+'.'+encode({sub:actorId,exp:ex
 const record=(id,name)=>({id,name,status:'draft',start_at:'2034-01-01T10:00:00Z',end_at:'2034-01-01T12:00:00Z'})
 const events=[record(one,'Synthetic Alpha'),record(two,'Synthetic Beta')]
 const postOne='6ebe57fe-949f-4e31-bb5f-da5b0456de88',postTwo='6cebaa98-4a05-4d49-a0ac-5dd31f8afbed'
+const evidence=process.env.UPT_LOCAL_ROUTE_SOURCE_MAP==='1'?builtBrowserChunkEvidence({
+ root:resolve(import.meta.dirname,'../..'),dist:root,origin,fixture:'routed-briefing-scope',
+ tracked:['components/crew/assignment-scope-fields.tsx'],
+}):null
 const labels={
  nl:['Het gekozen evenement of de werkplek is niet beschikbaar. Er wordt geen ander evenement geopend.','Opnieuw proberen'],
  fr:['L’événement ou le poste sélectionné est indisponible. Aucun autre événement n’est ouvert.','Réessayer'],
@@ -101,6 +106,7 @@ try{
      assert.deepEqual(reads,[])
 
      const exact=origin+path+'?event='+two+'&workplace='+postTwo
+     await evidence?.start(page)
      await goto(exact)
      await chooser.waitFor()
      assert.equal(await chooser.inputValue(),two)
@@ -109,6 +115,7 @@ try{
      assert.equal(await checklist.getByText('Checklist Alpha',{exact:true}).count(),0)
      assert.ok(reads.length>0&&reads.every(([event,post])=>event==='eq.'+two&&post==='eq.'+postTwo))
 
+     await evidence?.finish(page)
      outage=true
      reads.length=0
      await page.reload()
@@ -129,16 +136,19 @@ try{
      await goto(origin+'/briefings?event='+one)
      await blocked.getByText(missing,{exact:true}).waitFor()
      assert.deepEqual(reads,[])
+     await evidence?.start(page)
      await goto(origin+'/briefings?event='+two)
      await chooser.waitFor()
      await checklist.getByText('Checklist Bravo',{exact:true}).waitFor()
      assert.equal(await chooser.inputValue(),two)
      assert.ok(reads.length>0&&reads.every(([event,post])=>event==='eq.'+two&&post===null))
      assert.deepEqual(writes,[])
+     await evidence?.finish(page)
      console.log('PASS briefing event/workplace scope, retry and responsible role',locale,mobile?'mobile':'desktop')
     }
    }finally{await ctx.close()}
   }))
   if(old)break
  }
+ evidence?.write()
 }finally{await browser?.close();await new Promise(r=>server.close(r))}
