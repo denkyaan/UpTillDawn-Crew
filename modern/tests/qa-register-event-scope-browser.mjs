@@ -54,6 +54,12 @@ const pendingLabels={
  fr:['Choisir un modèle','Remplacer le modèle en attente','Annuler le modèle en attente','Confirmer l’annulation','Retour'],
  de:['Vorlage auswählen','Wartende Vorlage ersetzen','Wartende Vorlage stornieren','Stornierung bestätigen','Zurück'],
 }
+const tileEditLabels={
+ nl:['Tegel','Tegel toevoegen','Naar voren','Naar achteren','Tegel verwijderen','Vul geldige bedragen in en kies verschillende tegelbedragen.'],
+ en:['Tile','Add amount tile','Move earlier','Move later','Remove tile','Enter valid amounts and choose different tile values.'],
+ fr:['Tuile','Ajouter une tuile','Avancer','Reculer','Retirer la tuile','Saisissez des montants valides et choisissez des valeurs différentes.'],
+ de:['Kachel','Betragskachel hinzufügen','Nach vorne','Nach hinten','Kachel entfernen','Gib gültige Beträge ein und wähle unterschiedliche Kachelwerte.'],
+}
 const failedDesk='be14826b-35df-4b6a-9c52-2f19d7206260'
 const loadCatalogMessages={
  nl:['Kon de kassa niet laden.','Opnieuw proberen'],
@@ -88,7 +94,7 @@ try{
      {name:'uptilldawn-language',value:locale,url:origin},{name:'uptilldawn-language-source',value:'account',url:origin}])
     await ctx.routeWebSocket('**/*',ws=>ws.close())
     const headers={'access-control-allow-origin':origin,'access-control-allow-headers':'*','access-control-allow-methods':'GET,POST,HEAD,OPTIONS'}
-    let revision=1,voucherCents=200,failRead=false,mode=null,locked=false
+    let revision=1,voucherCents=200,failRead=false,mode=null,locked=false,amounts=defaultSettings.amounts
     const requests=[],saves=[],readRequests=[]
     let assigned=null,partialLayoutStatus=null;const layoutCalls=[]
     let showPhotos=false,photoMode='unavailable',malformedCatalogue=false
@@ -99,7 +105,7 @@ try{
      if(method==='OPTIONS')return r.fulfill({status:204,headers})
      const args=method==='POST'?r.request().postDataJSON():null
      requests.push({key,method,args,params:url.searchParams})
-     const tariff=()=>({settings:mode==='eventpay'?null:{...defaultSettings,voucherCents},revision,locked,reason:mode})
+     const tariff=()=>({settings:mode==='eventpay'?null:{...defaultSettings,voucherCents,amounts},revision,locked,reason:mode})
      let status=200,json=key==='upt_current_session_context'?[profile]:url.pathname==='/auth/v1/user'?actor:
       key==='upt_can_manage_administration'?true:key==='upt_my_portal_assignments'?authz:key==='event_members'?[{event_id:eventId}]:
       key==='events'?[event]:key==='upt_own_register_admin_snapshot'?{workplaces:[],tiles:[],stock:[],mode:null,station:null}:[],
@@ -146,7 +152,7 @@ try{
      if(key==='upt_admin_paper_token_tariff_save'){
       saves.push(args)
       if(args.p_revision!==revision){status=409;json={code:'40001',message:'paper_tokens_tariff_conflict'}}
-      else {voucherCents=args.p_voucher;revision++;json=tariff()}
+      else {voucherCents=args.p_voucher;amounts=args.p_tiles;revision++;json=tariff()}
      }
      if(key==='sales_transactions')contentRange='*/0'
      if((r.request().headers().accept||'').includes('application/vnd.pgrst.object')&&Array.isArray(json))json=json[0]??null
@@ -360,7 +366,46 @@ try{
      Array.from({length:2},()=>({key:'upt_own_register_admin_photos',args:{p_event:eventId,p_workplace:workplace,p_tiles:[photoTile]}})),
      'photo retry reads only the confirmed tile and never saves or reloads the catalog')
     await registerEvidence?.finish(page)
-    console.log('PASS isolated signed cash settings stale event, tariff revision, layout and photo recovery',locale,mobile?'mobile':'desktop')
+
+    // Start from a saved plan and verify the actual editor controls without
+    // affecting previous fixture revisions or a real register.
+    mode=null;locked=false;revision=10;voucherCents=300;amounts=defaultSettings.amounts
+    const beforeEdits=saves.length,validTariffUrl=path+'?tab=tokens&event='+eventId
+    await tariffEvidence?.start(page)
+    await go(validTariffUrl)
+    const [tileLabel,addLabel,earlierLabel,laterLabel,removeLabel,invalidLabel]=tileEditLabels[locale]
+    const form=page.locator('[data-token-settings]')
+    const tileField=(index)=>form.getByLabel(tileLabel+' '+index,{exact:true})
+    const tileAction=(label,index)=>form.getByRole('button',{name:label+' · '+tileLabel+' '+index,exact:true})
+    const tileValues=()=>form.locator('fieldset fieldset input').evaluateAll(nodes=>nodes.map(node=>node.value))
+    await tileField(5).waitFor()
+    assert.equal(await tileAction(earlierLabel,1).isDisabled(),true)
+    assert.equal(await tileAction(laterLabel,5).isDisabled(),true)
+    await click(form.getByRole('button',{name:addLabel,exact:true}))
+    await tileField(6).fill('15.00')
+    await click(tileAction(earlierLabel,6))
+    assert.deepEqual(await tileValues(),['2.00','5.00','10.00','20.00','15.00','50.00'])
+    await click(tileAction(laterLabel,5))
+    assert.deepEqual(await tileValues(),['2.00','5.00','10.00','20.00','50.00','15.00'])
+    await click(tileAction(earlierLabel,6))
+    await click(tileAction(removeLabel,2))
+    assert.deepEqual(await tileValues(),['2.00','10.00','20.00','15.00','50.00'])
+    await tileField(4).fill('20.00')
+    await click(save)
+    await form.getByRole('alert').getByText(invalidLabel,{exact:true}).waitFor()
+    assert.equal(saves.length,beforeEdits)
+    await tileField(4).fill('15.00')
+    await click(save)
+    await form.getByText(savedLabel,{exact:true}).waitFor()
+    assert.equal(saves.length,beforeEdits+1)
+    assert.equal(saves.at(-1).p_event,eventId)
+    assert.equal(saves.at(-1).p_revision,10)
+    assert.deepEqual(saves.at(-1).p_tiles,[200,1000,2000,1500,5000])
+    await tariffEvidence?.finish(page)
+    await go(validTariffUrl)
+    await tileField(5).waitFor()
+    assert.deepEqual(await tileValues(),['2.00','10.00','20.00','15.00','50.00'])
+    console.log('PASS isolated signed cash settings stale event, token tile edits, tariff revision, layout and photo recovery',locale,mobile?'mobile':'desktop')
 
    }finally{await ctx.close()}
   }

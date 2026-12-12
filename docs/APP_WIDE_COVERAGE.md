@@ -335,3 +335,9 @@ existing scenarios exercise stale revision handling, draft preservation,
 event and workplace isolation, and lost layout acknowledgements. Source
 evidence covers only the three mapped components. All requests are
 synthetic; no real checkout, money, or inventory is handled.
+
+The same real token form also exercises adding, moving and removing amount
+tiles, suppressing a save for duplicate amounts, and opening the form
+again with the submitted tile order. The order is verified at the signed
+RPC boundary and through the simulated storage round trip in four
+languages on mobile and desktop. No real tariff is edited.
