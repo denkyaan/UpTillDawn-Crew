@@ -152,3 +152,15 @@ alert, retries on the same URL with the selected channel, then leaves private
 avatar signing unresolved while the composer becomes usable. No real account,
 messages, storage, or provider is used. This is a journey result, not a source
 line, role-matrix, or live reliability percentage.
+
+### Maker technical overview fixture
+
+`modern/tests/qa-maker-overview-evidence-browser.mjs` mounts the original
+overview component with local GET-only responses and tests all five navigation
+callbacks in NL/FR/EN/DE on mobile and desktop. It distinguishes current and
+older revisions, CI and report problems, partial data, retry, disconnected
+results and an independently unverified Production revision. Main and
+Production are only fixture labels: no live Maker account, service, production
+database or deployment is contacted. Opt-in Chromium source evidence counts
+mapped lines and points in the component; this does not prove live Maker
+access, source branches, or an app-wide coverage percentage.
