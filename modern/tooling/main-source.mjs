@@ -178,6 +178,7 @@ export function clientSource(file,options={}){
 }
 const mappedRouteSources=[
  'components/crew/chat-client.tsx',
+ 'app/(app)/operations/operations-workspace.tsx',
  'app/(app)/incidents/page.tsx',
  'components/crew/workplace-workspace.tsx',
  'app/(app)/settings/page.tsx',

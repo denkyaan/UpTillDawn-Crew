@@ -18,6 +18,7 @@ const files=[
   'modern/tests/qa-driver-transport-form-browser.mjs',
   'modern/tests/qa-shift-change-localized-browser.mjs',
   'modern/tests/qa-workplace-shift-read-recovery-browser.mjs',
+  'modern/tests/qa-operations-read-recovery-browser.mjs',
   'modern/tests/qa-chat-route-recovery-browser.mjs',
   'modern/tests/qa-chat-receipts-browser.mjs',
   'modern/tests/qa-chat-send-lock-browser.mjs',

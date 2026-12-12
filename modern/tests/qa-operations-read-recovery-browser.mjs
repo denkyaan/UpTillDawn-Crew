@@ -1,0 +1,132 @@
+import assert from 'node:assert/strict'
+import {createServer} from 'node:http'
+import {readFile} from 'node:fs/promises'
+import {join,resolve} from 'node:path'
+import {chromium} from 'playwright'
+import {builtBrowserChunkEvidence} from '../tooling/chromium-source-evidence.mjs'
+
+let origin
+const database='http://127.0.0.1:54321'
+assert.equal(process.env.BOT_SUPABASE_URL,database,'DISPOSABLE_CI_DATABASE_REQUIRED')
+const root=resolve(process.env.QA_OFFICE_STATIC_ROOT||new URL('../dist',import.meta.url).pathname)
+const actorId='8bf9ce34-a2c7-4a1f-bfff-76b309e31be4', one='41c1d478-d738-4648-8824-f9ccf21ca701'
+const two='d4e22682-f91f-4d6e-85ea-677123ef9161', unavailable='0bcf6112-51f7-4e98-b6e7-6e9a1f2cfa0d'
+const actor={id:actorId,email:'qa@example.invalid',aud:'authenticated',role:'authenticated',app_metadata:{},user_metadata:{},identities:[],created_at:'2026-01-01T00:00:00Z'}
+const encode=o=>Buffer.from(JSON.stringify(o)).toString('base64url'), expires_at=Math.floor(Date.now()/1000)+3600
+const session={access_token:encode({alg:'HS256'})+'.'+encode({sub:actorId,exp:expires_at,role:'authenticated',aal:'aal1'})+'.fixture',
+ token_type:'bearer',refresh_token:'fixture-refresh',expires_at,expires_in:3600,user:actor}
+const record=(id,name)=>({id,name,status:'published',start_at:new Date(Date.now()-3600000).toISOString(),end_at:new Date(Date.now()+3600000).toISOString()})
+const events=[record(one,'Synthetic Alpha'),record(two,'Synthetic Beta')]
+const workplace='6cebaa98-4a05-4d49-a0ac-5dd31f8afbed'
+const labels={
+ nl:['Werkgegevens konden niet worden geladen. Probeer opnieuw.','Opnieuw proberen'],
+ fr:['Les données de travail n’ont pas pu être chargées. Réessayez.','Réessayer'],
+ en:['Work data could not be loaded. Try again.','Try again'],
+ de:['Arbeitsdaten konnten nicht geladen werden. Versuche es erneut.','Erneut versuchen'],
+}
+const server=createServer(async(req,res)=>{
+ const {pathname}=new URL(req.url,origin), asset=pathname.startsWith('/assets/')||pathname.includes('.')?pathname:'/index.html'
+ const types={js:'application/javascript; charset=utf-8',css:'text/css',html:'text/html; charset=utf-8',json:'application/json'}
+ try{res.setHeader('content-type',types[asset.split('.').at(-1)]||'application/octet-stream');res.end(await readFile(join(root,asset)))}
+ catch{res.statusCode=404;res.end()}
+})
+await new Promise(r=>server.listen(0,'127.0.0.1',r))
+origin='http://127.0.0.1:'+server.address().port
+const evidence=process.env.UPT_LOCAL_ROUTE_SOURCE_MAP==='1'?builtBrowserChunkEvidence({
+ root:resolve(import.meta.dirname,'../..'),dist:root,origin,fixture:'operations-read-recovery-routed',
+ tracked:['app/(app)/operations/operations-workspace.tsx'],
+}):null
+let browser
+try{
+ browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||undefined,args:['--no-sandbox']})
+ const before=process.env.UPT_OPERATIONS_WORK_BEFORE==='1'
+ for(const [locale,[failed,retry]] of Object.entries(labels)){
+  await Promise.all((before?[false]:[false,true]).map(async mobile=>{
+   const ctx=await browser.newContext({locale,serviceWorkers:'block',viewport:{width:mobile?390:1280,height:844},isMobile:mobile,hasTouch:mobile})
+   try{
+    await ctx.addCookies([{name:'sb-127-auth-token',value:'base64-'+encode(session),url:origin},
+     {name:'uptilldawn-language',value:locale,url:origin},{name:'uptilldawn-language-source',value:'account',url:origin}])
+    await ctx.routeWebSocket('**/*',ws=>ws.close())
+    let role='admin', outage=''
+    const changes=[]
+    const headers={'access-control-allow-origin':origin,'access-control-allow-headers':'*','access-control-allow-methods':'GET,POST,HEAD,OPTIONS'}
+    await ctx.route('**/*',async r=>{
+     const loc=new URL(r.request().url()), method=r.request().method(), key=loc.pathname.split('/').at(-1)
+     if(loc.origin===origin&&!loc.pathname.startsWith('/api'))return r.continue()
+     if(loc.origin!==database)return r.fulfill({status:404,json:{}})
+     if(method==='OPTIONS')return r.fulfill({status:204,headers})
+     if((key==='events'&&outage==='events'&&loc.searchParams.get('select')==='*'&&loc.searchParams.has('start_at'))||
+       (key==='responsible_assignments'&&outage==='scope'&&loc.searchParams.get('select')==='event_id'&&loc.searchParams.has('event_id'))||
+       (key==='upt_shift_handovers'&&outage==='handover')||
+       (key==='upt_manager_live_sessions'&&outage==='manager')||
+       (key==='upt_operational_alerts'&&outage==='alerts')||
+       (key==='break_sessions'&&outage==='pause'&&loc.searchParams.get('select')==='*'&&loc.searchParams.has('user_id')))
+      return r.fulfill({status:503,json:{code:'PGRST000',message:'PRIVATE diagnostic'},headers:{...headers,'retry-after':'0','access-control-expose-headers':'Retry-After'}})
+     if(['PATCH','PUT','DELETE'].includes(method)||(method==='POST'&&!loc.pathname.includes('/rpc/')))changes.push(key)
+     let json=key==='upt_current_session_context'?[{id:actorId,role,effective_role:role,approved:true,account_blocked:false,is_owner:false,full_name:'Fictieve medewerker',email:actor.email,verified_email:actor.email}]:
+      loc.pathname==='/auth/v1/user'?actor:
+      ['upt_is_admin','upt_can_manage_administration'].includes(key)?role==='admin':
+      key==='upt_my_portal_assignments'?[{portal:'administration',role:'administrative_staff',approved:true,revoked_at:null},{portal:'events',role:'event_responsible',approved:true,revoked_at:null}]:
+      ['upt_chat_unread_total','upt_notification_badge_count'].includes(key)?0:
+      key==='responsible_assignments'?[{event_id:two,workplace_id:workplace}]:
+      key==='workplaces'?[{id:workplace,event_id:two,name:'Fixture post B'}]:
+      key==='events'?events:[]
+     if((r.request().headers().accept||'').includes('application/vnd.pgrst.object')&&Array.isArray(json))json=json[0]??null
+     return r.fulfill({status:200,json,headers})
+    })
+    const page=await ctx.newPage()
+    page.setDefaultTimeout(14000)
+    const goto=url=>page.goto(url,{waitUntil:'domcontentloaded'}), touch=target=>mobile?target.tap():target.click()
+    const query='?event='+two+'&workplace='+workplace+'&handover='+unavailable
+    const target=origin+'/operations'+query
+    const office=origin+'/portals/administration/modules/operations'+query
+    const start=async path=>{await evidence?.start(page);await goto(path)}
+    outage='events'
+    await start(target)
+    if(before){
+     await page.getByText('Werkgegevens konden niet worden geladen. Probeer opnieuw.',{exact:true}).waitFor()
+     assert.equal(await page.getByRole('link',{name:retry,exact:true}).count(),0)
+     console.log('Reproduced operations read failure yielding instructions with no recovery control')
+     role='responsible_lead'
+     outage='scope'
+     await goto(target)
+     await page.waitForURL(/\/events(?:$|\?)/)
+     console.log('Reproduced lead falsely redirected to Events on assignment read failure')
+     assert.deepEqual(changes,[])
+     return
+    }
+    const recover=async (path,kind)=>{
+     const panel=page.locator('[data-operations-read-retry="'+kind+'"]')
+     const link=panel.getByRole('link',{name:retry,exact:true})
+     await link.waitFor()
+     assert.equal(page.url(),path)
+     assert.doesNotMatch(await panel.textContent(),/PRIVATE/)
+     if(kind==='operations')await panel.getByText(failed,{exact:true}).waitFor()
+     if(kind==='handover')await page.locator('main h1').first().waitFor()
+     outage=''
+     await evidence?.finish(page)
+     await evidence?.start(page)
+     await touch(link)
+     await panel.waitFor({state:'detached'})
+     await page.locator('main h1').first().waitFor()
+     assert.equal(page.url(),path)
+     await evidence?.finish(page)
+    }
+    await recover(target,'operations')
+    outage='events'
+    await start(office)
+    await recover(office,'operations')
+    role='responsible_lead'
+    for(const [failure,kind] of [['scope','scope'],['handover','handover'],['manager','manager'],['alerts','alerts'],['pause','operations']]){
+     outage=failure
+     await start(target)
+     await recover(target,kind)
+    }
+    assert.deepEqual(changes,[])
+    console.log('PASS work hours and shift handover recover on same route',locale,mobile?'mobile':'desktop')
+   }finally{await ctx.close()}
+  }))
+  if(before)break
+ }
+ evidence?.write()
+}finally{await browser?.close();await new Promise(r=>server.close(r))}

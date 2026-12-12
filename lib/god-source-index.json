@@ -2457,6 +2457,34 @@
     "handler": "onClick={()=>run(stopDriving)}"
   },
   {
+    "file": "app/(app)/operations/operations-workspace.tsx",
+    "line": 15,
+    "kind": "functie",
+    "label": "OperationsWorkspace",
+    "handler": "OperationsWorkspace"
+  },
+  {
+    "file": "app/(app)/operations/operations-workspace.tsx",
+    "line": 26,
+    "kind": "a",
+    "label": "{translateRuntimeUi('Opnieuw proberen',locale)}",
+    "handler": "href=\"\""
+  },
+  {
+    "file": "app/(app)/operations/operations-workspace.tsx",
+    "line": 271,
+    "kind": "Link",
+    "label": "Tijdcorrecties",
+    "handler": "href={operationsDestination(workspace,'timeRecords')}"
+  },
+  {
+    "file": "app/(app)/operations/operations-workspace.tsx",
+    "line": 272,
+    "kind": "Link",
+    "label": "Excel exporteren",
+    "handler": "href={operationsDestination(workspace,'export')}"
+  },
+  {
     "file": "app/(app)/operations/page.tsx",
     "line": 11,
     "kind": "functie",
