@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import {test} from 'node:test'
-import {automaticEventSteps,closingChecklistEvidence,eventSteps,lifecycleProgress,phases,suggestedLocalDay} from '../lib/events/event-lifecycle-checklist.ts'
+import {automaticEventSteps,closingChecklistEvidence,eventSteps,lifecycleProgress,parseEventConfirmations,phases,suggestedLocalDay} from '../lib/events/event-lifecycle-checklist.ts'
 const snapshot=()=>({
  event:{status:'draft',startAt:'2026-03-29T08:00:00Z',endAt:'2026-03-29T21:00:00Z',ended:false},
  staffing:{workplaces:0,responsibles:0},briefing:{required:0},
@@ -70,4 +70,15 @@ test('exact closing coverage distinguishes an unfinished workplace from unavaila
  const unavailable=lifecycleProgress({saved:true},{basics:{state:'complete'}},true)
  assert.equal(unavailable.entries.find(x=>x.id==='basics').state,'unknown')
  assert.equal(unavailable.done,1)
+})
+
+
+test('checklist receipts recognize only known, permitted manual states',()=>{
+ const date='2026-12-04T20:00:00Z'
+ assert.deepEqual(parseEventConfirmations({}),{})
+ assert.deepEqual(parseEventConfirmations({concept:{state:'blocked',updatedAt:date},guestlist:{state:'not_applicable'}}),
+  {concept:{state:'blocked',updatedAt:date},guestlist:{state:'not_applicable'}})
+ for(const bad of [null,[],{unknown:{state:'complete'}},{saved:{state:'complete'}},{concept:'complete'},
+  {concept:{state:'not_applicable'}},{concept:{state:'complete',updatedAt:'unknown'}},{concept:{state:'open'}}])
+  assert.equal(parseEventConfirmations(bad),null)
 })

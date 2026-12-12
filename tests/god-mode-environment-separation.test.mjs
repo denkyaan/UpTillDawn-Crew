@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {readFile} from 'node:fs/promises'
+import {godReportHref,GOD_ENVIRONMENTS} from '../lib/god-mode-environments.ts'
 
 const read=path=>readFile(new URL('../'+path,import.meta.url),'utf8')
 
@@ -54,4 +55,17 @@ test('God Mode change publication validates exact CI main PR SHA, not production
  assert.match(source,/event === 'pull_request'/)
  assert.doesNotMatch(source,/\/actions\/workflows\/ci\.yml\/runs/)
  assert.match(source,/Cloudflare|main-test/)
+})
+
+
+test('a remote diagnosis links only the exact report to the selected authenticated environment',()=>{
+ const id='40f46f8d-fa4f-4cab-bd35-ddc611a1d942'
+ for(const environment of ['main','production']){
+  const url=new URL(godReportHref(environment,id.toUpperCase()))
+  assert.equal(url.origin,GOD_ENVIRONMENTS[environment].origin)
+  assert.equal(url.pathname,'/god-mode')
+  assert.deepEqual([...url.searchParams],[['error-report',id]])
+  for(const candidate of [null,'','unknown report',id.slice(0,-1),{id}])
+   assert.equal(godReportHref(environment,candidate),null)
+ }
 })

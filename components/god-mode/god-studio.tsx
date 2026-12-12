@@ -543,7 +543,7 @@ export function GodStudio(){
         else{detachErrorReport();setTextAiPrompt(prompt);setTextAiResult(null)}
       }
       setTab('ai')
-    }}/>}
+    }} externalDiagnosis={environment!==localEnvironment}/>}
     {tab==='builder'&&<GodVisualBuilder onOpenSource={(file,line)=>void open(file,line)} onPrepareAi={prepareAiFromBuilder}/>}
     {tab==='ai'&&<section className="space-y-5">
       <div className="space-y-3 rounded-2xl border border-violet-500/40 bg-violet-500/5 p-4">

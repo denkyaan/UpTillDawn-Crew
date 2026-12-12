@@ -12789,6 +12789,188 @@
     "handler": ""
   },
   {
+    "file": "components/events/event-command.tsx",
+    "line": 26,
+    "kind": "Link",
+    "label": "{content}",
+    "handler": "href={href}"
+  },
+  {
+    "file": "components/events/event-command.tsx",
+    "line": 29,
+    "kind": "functie",
+    "label": "EventCommand",
+    "handler": "EventCommand"
+  },
+  {
+    "file": "components/events/event-command.tsx",
+    "line": 57,
+    "kind": "h1",
+    "label": "{unavailable}",
+    "handler": ""
+  },
+  {
+    "file": "components/events/event-command.tsx",
+    "line": 58,
+    "kind": "a",
+    "label": "{retry}",
+    "handler": "href={dossierPath}"
+  },
+  {
+    "file": "components/events/event-command.tsx",
+    "line": 102,
+    "kind": "h1",
+    "label": "{snapshot.event.name}",
+    "handler": ""
+  },
+  {
+    "file": "components/events/event-command.tsx",
+    "line": 107,
+    "kind": "Link",
+    "label": "TERUG NAAR EVENTS",
+    "handler": "href={events}"
+  },
+  {
+    "file": "components/events/event-command.tsx",
+    "line": 108,
+    "kind": "Link",
+    "label": "BRIEFING",
+    "handler": "href={destination('briefings')}"
+  },
+  {
+    "file": "components/events/event-command.tsx",
+    "line": 109,
+    "kind": "Link",
+    "label": "Werkstaten",
+    "handler": "href={destination('timesheets')}"
+  },
+  {
+    "file": "components/events/event-command.tsx",
+    "line": 110,
+    "kind": "Link",
+    "label": "INVENTORY",
+    "handler": "href={destination('inventory')}"
+  },
+  {
+    "file": "components/events/event-command.tsx",
+    "line": 111,
+    "kind": "Link",
+    "label": "GUESTLIST",
+    "handler": "href={destination('guestlist')}"
+  },
+  {
+    "file": "components/events/event-command.tsx",
+    "line": 112,
+    "kind": "Link",
+    "label": "SALES",
+    "handler": "href={destination('sales')}"
+  },
+  {
+    "file": "components/events/event-command.tsx",
+    "line": 117,
+    "kind": "h2",
+    "label": "{alertCopy.title}",
+    "handler": ""
+  },
+  {
+    "file": "components/events/event-command.tsx",
+    "line": 119,
+    "kind": "a",
+    "label": "{alertCopy.retry}",
+    "handler": "href={eventCommandPath(workspace,id)}"
+  },
+  {
+    "file": "components/events/event-command.tsx",
+    "line": 123,
+    "kind": "h2",
+    "label": "Operationele anomalieën",
+    "handler": ""
+  },
+  {
+    "file": "components/events/event-command.tsx",
+    "line": 145,
+    "kind": "h2",
+    "label": "Event readiness",
+    "handler": ""
+  },
+  {
+    "file": "components/events/event-command.tsx",
+    "line": 152,
+    "kind": "h2",
+    "label": "Bezetting",
+    "handler": ""
+  },
+  {
+    "file": "components/events/event-command.tsx",
+    "line": 175,
+    "kind": "a",
+    "label": "{retry}",
+    "handler": "href={dossierPath}"
+  },
+  {
+    "file": "components/events/event-command.tsx",
+    "line": 178,
+    "kind": "h2",
+    "label": "Nog te regelen per werkplek",
+    "handler": ""
+  },
+  {
+    "file": "components/events/event-command.tsx",
+    "line": 196,
+    "kind": "h2",
+    "label": "{reportCopy.title}",
+    "handler": ""
+  },
+  {
+    "file": "components/events/event-lifecycle-panel.tsx",
+    "line": 44,
+    "kind": "functie",
+    "label": "EventLifecyclePanel",
+    "handler": "EventLifecyclePanel"
+  },
+  {
+    "file": "components/events/event-lifecycle-panel.tsx",
+    "line": 73,
+    "kind": "h2",
+    "label": "{t('title')}",
+    "handler": ""
+  },
+  {
+    "file": "components/events/event-lifecycle-panel.tsx",
+    "line": 79,
+    "kind": "a",
+    "label": "{t('retry')}",
+    "handler": "href=\"\""
+  },
+  {
+    "file": "components/events/event-lifecycle-panel.tsx",
+    "line": 80,
+    "kind": "a",
+    "label": "{t('next')} : {text(progress.next)}",
+    "handler": "href={'#event-step-'+progress.next}"
+  },
+  {
+    "file": "components/events/event-lifecycle-panel.tsx",
+    "line": 86,
+    "kind": "h3",
+    "label": "{t(group)}",
+    "handler": ""
+  },
+  {
+    "file": "components/events/event-lifecycle-panel.tsx",
+    "line": 102,
+    "kind": "a",
+    "label": "{t('local')}",
+    "handler": "href={href}"
+  },
+  {
+    "file": "components/events/event-lifecycle-panel.tsx",
+    "line": 105,
+    "kind": "select",
+    "label": "{(['open','complete','blocked',...(x.optional?['not_applicable']:[])] as StepState[]).map(state=> {t(state)} )}",
+    "handler": ""
+  },
+  {
     "file": "components/events/facebook-event-field.tsx",
     "line": 7,
     "kind": "functie",
@@ -13343,402 +13525,465 @@
   },
   {
     "file": "components/god-mode/god-studio.tsx",
-    "line": 66,
+    "line": 147,
     "kind": "functie",
     "label": "GodStudio",
     "handler": "GodStudio"
   },
   {
     "file": "components/god-mode/god-studio.tsx",
-    "line": 268,
+    "line": 520,
     "kind": "button",
-    "label": "{label}",
+    "label": "{t[target]}",
+    "handler": "onClick={()=>{setEnvironment(target);detachErrorReport(true);setTab('overview')}}"
+  },
+  {
+    "file": "components/god-mode/god-studio.tsx",
+    "line": 521,
+    "kind": "a",
+    "label": "{environmentLinks[locale]}",
+    "handler": "href={GOD_ENVIRONMENTS[environment].origin+'/god-mode'}"
+  },
+  {
+    "file": "components/god-mode/god-studio.tsx",
+    "line": 523,
+    "kind": "button",
+    "label": "{t[section]}",
+    "handler": "onClick={()=>{const destination=sections[section][0] as Tab;setTab(destination);if(destination==='versions')void action(loadHistory)}}"
+  },
+  {
+    "file": "components/god-mode/god-studio.tsx",
+    "line": 526,
+    "kind": "select",
+    "label": "{tabs.filter(([key])=>(sections[section] as readonly string[]).includes(key)).map(([key])=> {tabNames[locale][key]} )}",
+    "handler": ""
+  },
+  {
+    "file": "components/god-mode/god-studio.tsx",
+    "line": 530,
+    "kind": "button",
+    "label": "{tabNames[locale][key]}",
     "handler": "onClick={()=>{setTab(key);if(key==='versions')void action(loadHistory)}}"
   },
   {
     "file": "components/god-mode/god-studio.tsx",
-    "line": 274,
+    "line": 536,
+    "kind": "a",
+    "label": "{GOD_ENVIRONMENTS[environment].label}",
+    "handler": "href={GOD_ENVIRONMENTS[environment].origin+'/god-mode'}"
+  },
+  {
+    "file": "components/god-mode/god-studio.tsx",
+    "line": 551,
     "kind": "h2",
-    "label": "AI tekstuitvoering",
+    "label": "{tabNames[locale].ai}",
     "handler": ""
   },
   {
     "file": "components/god-mode/god-studio.tsx",
-    "line": 279,
+    "line": 556,
     "kind": "button",
     "label": "Loskoppelen",
-    "handler": "onClick={()=>setSelectedErrorReport(null)}"
+    "handler": "onClick={()=>detachErrorReport()}"
   },
   {
     "file": "components/god-mode/god-studio.tsx",
-    "line": 281,
+    "line": 558,
     "kind": "textarea",
-    "label": "setTextAiPrompt(event.target.value)} rows={7} maxLength={8000} placeholder=\"Bijvoorbeeld: voeg bij elke foutmelding een rapportageknop toe en laat de achtergrond-AI de oorzaak anal",
+    "label": "{incidentIntent.current=true;setIncidentLinkStatus('idle');setTextAiPrompt(event.target.value)}} rows={7} maxLength={8000} placeholder=\"Bijvoorbeeld: voeg bij elke foutmelding een ",
     "handler": ""
   },
   {
     "file": "components/god-mode/god-studio.tsx",
-    "line": 290,
+    "line": 567,
     "kind": "button",
-    "label": "{busy?'AI VOERT UIT…':'AI OPDRACHT UITVOEREN'}",
+    "label": "{busy?proposalReadCopy[locale][3]:proposalReadCopy[locale][2]}",
     "handler": "onClick={()=>void action(executeTextAi)}"
   },
   {
     "file": "components/god-mode/god-studio.tsx",
-    "line": 302,
+    "line": 579,
     "kind": "button",
     "label": "CONCEPT CONTROLEREN",
     "handler": "onClick={()=>setTab('source')}"
   },
   {
     "file": "components/god-mode/god-studio.tsx",
-    "line": 308,
+    "line": 585,
     "kind": "h2",
     "label": "AI foutherstel",
     "handler": ""
   },
   {
     "file": "components/god-mode/god-studio.tsx",
-    "line": 309,
+    "line": 586,
     "kind": "button",
-    "label": "Vernieuwen",
+    "label": "{incidentLinkCopy[locale].refresh}",
     "handler": "onClick={()=>void action(loadErrorReports)}"
   },
   {
     "file": "components/god-mode/god-studio.tsx",
-    "line": 323,
+    "line": 605,
     "kind": "button",
     "label": "AI OPLOSSEN",
-    "handler": "onClick={()=>{\n              setSelectedErrorReport(report.id)\n              setTextAiPrompt(recoveryPrompt(report))\n              setTextAiResult(null)\n              window.scrollTo({top:0,behavior:'smooth'})\n          "
+    "handler": "onClick={()=>{\n              selectErrorReport(report.id,makerIncidentPrompt(report))\n              window.scrollTo({top:0,behavior:'smooth'})\n            }}"
   },
   {
     "file": "components/god-mode/god-studio.tsx",
-    "line": 329,
+    "line": 609,
     "kind": "button",
-    "label": "OPGELOST MARKEREN",
+    "label": "HERSTEL CONTROLEREN",
+    "handler": "onClick={()=>{setVerifyReportId(id=>id===report.id?null:report.id);setVerifiedReleaseSha('');setVerificationNote('')}}"
+  },
+  {
+    "file": "components/god-mode/god-studio.tsx",
+    "line": 614,
+    "kind": "input",
+    "label": "setVerifiedReleaseSha(event.target.value)} maxLength={40} spellCheck={false} autoComplete=\"off\" className=\"mt-1 block w-full rounded border bg-background p-2 font-mono text-xs\"/>",
+    "handler": ""
+  },
+  {
+    "file": "components/god-mode/god-studio.tsx",
+    "line": 617,
+    "kind": "textarea",
+    "label": "setVerificationNote(event.target.value)} maxLength={4000} rows={3} className=\"mt-1 block w-full rounded border bg-background p-2 text-sm\" placeholder=\"Welke fout kwam voor, welke s",
+    "handler": ""
+  },
+  {
+    "file": "components/god-mode/god-studio.tsx",
+    "line": 619,
+    "kind": "button",
+    "label": "BEVESTIG GECONTROLEERD HERSTEL",
     "handler": "onClick={()=>void action(()=>resolveErrorReport(report.id))}"
   },
   {
     "file": "components/god-mode/god-studio.tsx",
-    "line": 336,
+    "line": 626,
     "kind": "button",
     "label": "Concept downloaden",
     "handler": "onClick={exportDraft}"
   },
   {
     "file": "components/god-mode/god-studio.tsx",
-    "line": 336,
+    "line": 626,
     "kind": "button",
     "label": "Concept importeren",
     "handler": "onClick={()=>uploadRef.current?.click()}"
   },
   {
     "file": "components/god-mode/god-studio.tsx",
-    "line": 336,
+    "line": 626,
     "kind": "input",
     "label": "{const file=e.target.files?.[0];if(file)void action(()=>importDraft(file));e.target.value=''}}/>",
     "handler": ""
   },
   {
     "file": "components/god-mode/god-studio.tsx",
-    "line": 337,
+    "line": 627,
     "kind": "input",
     "label": "setSearch(e.target.value)} className=\"w-full rounded-lg border bg-background p-2 text-sm\"/>",
     "handler": ""
   },
   {
     "file": "components/god-mode/god-studio.tsx",
-    "line": 337,
+    "line": 627,
     "kind": "button",
     "label": "{Object.hasOwn(drafts,file)?'● ':''} {file}",
     "handler": "onClick={()=>void open(file)}"
   },
   {
     "file": "components/god-mode/god-studio.tsx",
-    "line": 337,
+    "line": 627,
     "kind": "input",
     "label": "setNewPath(e.target.value)} className=\"w-full rounded-lg border bg-background p-2 text-xs\"/>",
     "handler": ""
   },
   {
     "file": "components/god-mode/god-studio.tsx",
-    "line": 337,
+    "line": 627,
     "kind": "button",
     "label": "Bestand toevoegen",
     "handler": "onClick={addFile}"
   },
   {
     "file": "components/god-mode/god-studio.tsx",
-    "line": 337,
+    "line": 627,
     "kind": "h2",
     "label": "{path}",
     "handler": ""
   },
   {
     "file": "components/god-mode/god-studio.tsx",
-    "line": 337,
+    "line": 627,
     "kind": "button",
     "label": "Bestand verwijderen",
-    "handler": "onClick={()=>{setDrafts(current=>({...current,[path]:null}));setMessage('Verwijdering staat klaar in je concept; pas definitief na publicatie.')}}"
+    "handler": "onClick={()=>{if(!pinManualBase())return;setDrafts(current=>({...current,[path]:null}));setMessage('Verwijdering staat klaar in je concept; pas definitief na publicatie.')}}"
   },
   {
     "file": "components/god-mode/god-studio.tsx",
-    "line": 337,
+    "line": 627,
     "kind": "button",
     "label": "Ongedaan maken",
     "handler": "onClick={()=>setDrafts(current=>{const next={...current};delete next[path];return next})}"
   },
   {
     "file": "components/god-mode/god-studio.tsx",
-    "line": 338,
+    "line": 628,
     "kind": "h2",
     "label": "AI-programmeur",
     "handler": ""
   },
   {
     "file": "components/god-mode/god-studio.tsx",
-    "line": 338,
+    "line": 628,
     "kind": "textarea",
     "label": "setAiPrompt(e.target.value)} placeholder=\"Voeg een knop toe die… / Verander deze workflow zodat…\" className=\"w-full rounded-xl border bg-background p-3\"/>",
     "handler": ""
   },
   {
     "file": "components/god-mode/god-studio.tsx",
-    "line": 338,
+    "line": 628,
     "kind": "button",
     "label": "Codevoorstel maken",
     "handler": "onClick={()=>void action(askAi)}"
   },
   {
     "file": "components/god-mode/god-studio.tsx",
-    "line": 338,
+    "line": 628,
     "kind": "button",
     "label": "Voorstel in concept overnemen",
     "handler": "onClick={()=>void action(applyAi)}"
   },
   {
     "file": "components/god-mode/god-studio.tsx",
-    "line": 339,
+    "line": 629,
     "kind": "h2",
     "label": "Wijzigingen controleren",
     "handler": ""
   },
   {
     "file": "components/god-mode/god-studio.tsx",
-    "line": 339,
+    "line": 629,
     "kind": "input",
     "label": "setTitle(e.target.value)} placeholder=\"Beschrijf wat je verandert\" className=\"w-full rounded-xl border bg-background p-3\"/>",
     "handler": ""
   },
   {
     "file": "components/god-mode/god-studio.tsx",
-    "line": 339,
+    "line": 629,
     "kind": "button",
     "label": "Concept opslaan & tests starten",
     "handler": "onClick={()=>void action(save)}"
   },
   {
     "file": "components/god-mode/god-studio.tsx",
-    "line": 341,
+    "line": 631,
     "kind": "h2",
     "label": "Van knop naar programmering",
     "handler": ""
   },
   {
     "file": "components/god-mode/god-studio.tsx",
-    "line": 341,
+    "line": 631,
     "kind": "input",
     "label": "setPreviewPath(e.target.value)} className=\"min-w-0 flex-1 rounded-xl border bg-background p-3\"/>",
     "handler": ""
   },
   {
     "file": "components/god-mode/god-studio.tsx",
-    "line": 341,
+    "line": 631,
     "kind": "button",
     "label": "Pagina inspecteren",
     "handler": "onClick={()=>{if(!previewPath.startsWith('/')||previewPath.startsWith('//')||previewPath.startsWith('/god-mode')){setMessage('Gebruik een intern app-pad, bijvoorbeeld /events.');return}setPreview(previewPath)}}"
   },
   {
     "file": "components/god-mode/god-studio.tsx",
-    "line": 341,
+    "line": 631,
     "kind": "select",
     "label": "Desktop Mobiel Tablet",
     "handler": ""
   },
   {
     "file": "components/god-mode/god-studio.tsx",
-    "line": 341,
+    "line": 631,
     "kind": "input",
     "label": "setElementSearch(e.target.value)} placeholder=\"Zoek knoptekst, functienaam of bestand…\" className=\"w-full rounded-xl border bg-background p-3\"/>",
     "handler": ""
   },
   {
     "file": "components/god-mode/god-studio.tsx",
-    "line": 341,
+    "line": 631,
     "kind": "button",
     "label": "{t.kind} {t.label||t.handler} {t.file}:{t.line} {t.handler}",
     "handler": "onClick={()=>void open(t.file,t.line)}"
   },
   {
     "file": "components/god-mode/god-studio.tsx",
-    "line": 345,
+    "line": 635,
     "kind": "h2",
     "label": "Versies, tests & publicatie",
     "handler": ""
   },
   {
     "file": "components/god-mode/god-studio.tsx",
-    "line": 345,
+    "line": 635,
     "kind": "button",
-    "label": "Status vernieuwen",
+    "label": "{checksCopy.refresh}",
     "handler": "onClick={()=>void action(loadHistory)}"
   },
   {
     "file": "components/god-mode/god-studio.tsx",
-    "line": 345,
+    "line": 636,
     "kind": "a",
     "label": "Laatst opgeslagen voorstel # {proposal.number}",
     "handler": "href={proposal.url}"
   },
   {
     "file": "components/god-mode/god-studio.tsx",
-    "line": 345,
+    "line": 640,
     "kind": "a",
     "label": "# {p.number} {p.title}",
     "handler": "href={p.html_url}"
   },
   {
     "file": "components/god-mode/god-studio.tsx",
-    "line": 345,
+    "line": 643,
     "kind": "button",
-    "label": "Tests bekijken",
-    "handler": "onClick={()=>void action(async()=>{const data=await api<{runs:Run[]}>(`/api/god/source?action=checks&sha=${p.head.sha}`);setRuns(data.runs);setMessage(data.runs.length?'Teststatus geladen.':'Tests zijn nog niet gestart. "
+    "label": "{checksCopy.check}",
+    "handler": "onClick={()=>void action(()=>loadPullChecks(p))}"
   },
   {
     "file": "components/god-mode/god-studio.tsx",
-    "line": 345,
+    "line": 644,
     "kind": "button",
     "label": "Geteste versie publiceren",
     "handler": "onClick={()=>void action(async()=>{const data=await api<{notice:string}>('/api/god/source',{action:'publish',number:p.number,sha:p.head.sha});setMessage(data.notice);await loadHistory();await load()})}"
   },
   {
     "file": "components/god-mode/god-studio.tsx",
-    "line": 345,
+    "line": 648,
     "kind": "a",
-    "label": "{r.name} : {r.conclusion||r.status} · log openen",
+    "label": "{r.name} : {r.conclusion||r.status} · {checksCopy.log}",
     "handler": "href={r.html_url}"
   },
   {
     "file": "components/god-mode/god-studio.tsx",
-    "line": 345,
+    "line": 652,
     "kind": "h3",
     "label": "Broncodegeschiedenis",
     "handler": ""
   },
   {
     "file": "components/god-mode/god-studio.tsx",
-    "line": 345,
+    "line": 652,
     "kind": "a",
     "label": "{c.commit.message.split('\\n')[0]}",
     "handler": "href={c.html_url}"
   },
   {
     "file": "components/god-mode/god-studio.tsx",
-    "line": 345,
+    "line": 652,
     "kind": "button",
     "label": "Herstelvoorstel",
     "handler": "onClick={()=>setRestore(c.sha)}"
   },
   {
     "file": "components/god-mode/god-studio.tsx",
-    "line": 345,
+    "line": 652,
     "kind": "button",
     "label": "Herstelvoorstel maken",
     "handler": "onClick={()=>void action(async()=>{const data=await api<{proposal:Proposal}>('/api/god/source',{action:'restore',target:restore,base});setProposal(data.proposal);setRestore('');await loadHistory()})}"
   },
   {
     "file": "components/god-mode/god-studio.tsx",
-    "line": 345,
+    "line": 652,
     "kind": "button",
     "label": "Annuleren",
     "handler": "onClick={()=>setRestore('')}"
   },
   {
     "file": "components/god-mode/god-studio.tsx",
-    "line": 346,
+    "line": 653,
     "kind": "h2",
-    "label": "Schrijftoegang koppelen",
+    "label": "{tabNames[locale].connections}",
     "handler": ""
   },
   {
     "file": "components/god-mode/god-studio.tsx",
-    "line": 346,
+    "line": 653,
     "kind": "h3",
-    "label": "GitHub · {connected?'gekoppeld':'nog niet gekoppeld'}",
+    "label": "GitHub",
     "handler": ""
   },
   {
     "file": "components/god-mode/god-studio.tsx",
-    "line": 346,
+    "line": 653,
+    "kind": "button",
+    "label": "{managedGitHubCopy[locale].check}",
+    "handler": "onClick={()=>{setMessage('');setGitHubChecking(true);setGitHubChecks(n=>n+1)}}"
+  },
+  {
+    "file": "components/god-mode/god-studio.tsx",
+    "line": 653,
     "kind": "a",
-    "label": "GitHub-toegang instellen",
+    "label": "{githubStatusCopy[locale].setup}",
     "handler": "href=\"https://github.com/settings/personal-access-tokens/new\""
   },
   {
     "file": "components/god-mode/god-studio.tsx",
-    "line": 346,
+    "line": 653,
     "kind": "input",
-    "label": "setCredential(e.target.value)} placeholder=\"GitHub-token\" className=\"w-full rounded-xl border bg-background p-3\"/>",
+    "label": "setCredential(e.target.value)} placeholder={translateGodUi('Persoonlijke GitHub-sleutel',locale)} className=\"w-full rounded-xl border bg-background p-3\"/>",
     "handler": ""
   },
   {
     "file": "components/god-mode/god-studio.tsx",
-    "line": 346,
+    "line": 653,
     "kind": "button",
-    "label": "GitHub koppelen",
-    "handler": "onClick={()=>void action(async()=>{await api('/api/god/connection',{credential});setCredential('');setConnected(true);setMessage('GitHub gekoppeld.')})}"
+    "label": "{githubStatusCopy[locale].link}",
+    "handler": "onClick={()=>void action(async()=>{await api('/api/god/connection',{credential});githubCredentialVersion.current++;setCredential('');setConnected(true);setGithubCredentialDenied(false);setGithubCredentialStored(true);set"
   },
   {
     "file": "components/god-mode/god-studio.tsx",
-    "line": 346,
+    "line": 653,
     "kind": "button",
-    "label": "Ontkoppelen",
-    "handler": "onClick={()=>void action(async()=>{await api('/api/god/connection',undefined,'DELETE');setConnected(false)})}"
+    "label": "{githubStatusCopy[locale].unlink}",
+    "handler": "onClick={()=>void action(async()=>{await api('/api/god/connection',undefined,'DELETE');githubCredentialVersion.current++;setConnected(false);setGithubCredentialDenied(false);setGithubCredentialStored(false)})}"
   },
   {
     "file": "components/god-mode/god-studio.tsx",
-    "line": 346,
-    "kind": "h3",
-    "label": "SQL-werkruimte · {databaseConnected?'gekoppeld':'nog niet gekoppeld'}",
-    "handler": ""
+    "line": 659,
+    "kind": "button",
+    "label": "{databaseStatusCopy[locale].again}",
+    "handler": "onClick={()=>{setDatabaseChecking(true);setDatabaseChecks(count=>count+1)}}"
   },
   {
     "file": "components/god-mode/god-studio.tsx",
-    "line": 346,
+    "line": 660,
     "kind": "a",
-    "label": "Supabase-toegang instellen",
+    "label": "{dbAccess.link}",
     "handler": "href=\"https://supabase.com/dashboard/account/tokens\""
   },
   {
     "file": "components/god-mode/god-studio.tsx",
-    "line": 346,
+    "line": 661,
     "kind": "input",
-    "label": "setDatabaseKey(e.target.value)} placeholder=\"Supabase Management API-token\" className=\"w-full rounded-xl border bg-background p-3\"/>",
+    "label": "setDatabaseKey(e.target.value)} className=\"w-full rounded-xl border bg-background p-3\"/>",
     "handler": ""
   },
   {
     "file": "components/god-mode/god-studio.tsx",
-    "line": 346,
+    "line": 663,
     "kind": "button",
-    "label": "SQL koppelen",
-    "handler": "onClick={()=>void action(async()=>{await api('/api/god/sql',{action:'connect',credential:databaseKey});setDatabaseKey('');setDatabaseConnected(true);setMessage('SQL-werkruimte gekoppeld.')})}"
+    "label": "{dbAccess.connect}",
+    "handler": "onClick={()=>void action(async()=>{await api('/api/god/sql',{action:'connect',credential:databaseKey});databaseCredentialVersion.current++;setDatabaseKey('');setDatabaseConnected(true);setMessage(dbAccess.saved)})}"
   },
   {
     "file": "components/god-mode/god-studio.tsx",
-    "line": 346,
+    "line": 664,
     "kind": "button",
-    "label": "Ontkoppelen",
-    "handler": "onClick={()=>void action(async()=>{await api('/api/god/sql',{action:'disconnect'});setDatabaseConnected(false)})}"
+    "label": "{dbAccess.disconnect}",
+    "handler": "onClick={()=>void action(async()=>{await api('/api/god/sql',{action:'disconnect'});databaseCredentialVersion.current++;setDatabaseConnected(false)})}"
   },
   {
     "file": "components/god-mode/god-visual-builder.tsx",
@@ -13949,6 +14194,55 @@
     "kind": "button",
     "label": "Thema als codevoorstel",
     "handler": "onClick={()=>onPrepareAi(`Pas het globale thema in app/globals.css aan. Primaire kleur: ${themePrimary}; achtergrond: ${themeBackground}; kaartkleur: ${themeCard}; globale radius: ${themeRadius}. Werk zowel light als dar"
+  },
+  {
+    "file": "components/god-mode/maker-logs.tsx",
+    "line": 70,
+    "kind": "functie",
+    "label": "MakerLogs",
+    "handler": "MakerLogs"
+  },
+  {
+    "file": "components/god-mode/maker-logs.tsx",
+    "line": 158,
+    "kind": "h2",
+    "label": "{t.heading}",
+    "handler": ""
+  },
+  {
+    "file": "components/god-mode/maker-logs.tsx",
+    "line": 159,
+    "kind": "button",
+    "label": "{t.refresh}",
+    "handler": "onClick={refresh}"
+  },
+  {
+    "file": "components/god-mode/maker-logs.tsx",
+    "line": 163,
+    "kind": "button",
+    "label": "{kind==='all'?t.all:t[kind]} {kind!=='all'&&counts[kind]!==undefined?' · '+counts[kind]:''}",
+    "handler": "onClick={()=>setSource(kind)}"
+  },
+  {
+    "file": "components/god-mode/maker-logs.tsx",
+    "line": 167,
+    "kind": "input",
+    "label": "setSearch(e.target.value)} className=\"w-full rounded-xl border bg-background p-3\"/>",
+    "handler": ""
+  },
+  {
+    "file": "components/god-mode/maker-logs.tsx",
+    "line": 184,
+    "kind": "a",
+    "label": "{openIncident[locale][environment]}",
+    "handler": "href={handoff}"
+  },
+  {
+    "file": "components/god-mode/maker-logs.tsx",
+    "line": 185,
+    "kind": "button",
+    "label": "{t.diagnose}",
+    "handler": "onClick={()=>onDiagnose(report.id,\n       makerIncidentPrompt(report))}"
   },
   {
     "file": "components/god-mode/upload-security-audit.tsx",
@@ -16527,6 +16821,41 @@
     "handler": "templateIncludes"
   },
   {
+    "file": "lib/events/event-lifecycle-checklist.ts",
+    "line": 77,
+    "kind": "functie",
+    "label": "parseEventConfirmations",
+    "handler": "parseEventConfirmations"
+  },
+  {
+    "file": "lib/events/event-lifecycle-checklist.ts",
+    "line": 108,
+    "kind": "functie",
+    "label": "closingChecklistEvidence",
+    "handler": "closingChecklistEvidence"
+  },
+  {
+    "file": "lib/events/event-lifecycle-checklist.ts",
+    "line": 128,
+    "kind": "functie",
+    "label": "automaticEventSteps",
+    "handler": "automaticEventSteps"
+  },
+  {
+    "file": "lib/events/event-lifecycle-checklist.ts",
+    "line": 152,
+    "kind": "functie",
+    "label": "lifecycleProgress",
+    "handler": "lifecycleProgress"
+  },
+  {
+    "file": "lib/events/event-lifecycle-checklist.ts",
+    "line": 169,
+    "kind": "functie",
+    "label": "suggestedLocalDay",
+    "handler": "suggestedLocalDay"
+  },
+  {
     "file": "lib/facebook-event.ts",
     "line": 11,
     "kind": "functie",
@@ -16658,6 +16987,27 @@
     "kind": "functie",
     "label": "godModeChangeIsRollbackable",
     "handler": "godModeChangeIsRollbackable"
+  },
+  {
+    "file": "lib/god-mode-environments.ts",
+    "line": 30,
+    "kind": "functie",
+    "label": "godReportHref",
+    "handler": "godReportHref"
+  },
+  {
+    "file": "lib/god-mode-environments.ts",
+    "line": 35,
+    "kind": "functie",
+    "label": "currentGodEnvironment",
+    "handler": "currentGodEnvironment"
+  },
+  {
+    "file": "lib/god-mode-environments.ts",
+    "line": 46,
+    "kind": "functie",
+    "label": "requiredGodEnvironment",
+    "handler": "requiredGodEnvironment"
   },
   {
     "file": "lib/god-studio-server.ts",

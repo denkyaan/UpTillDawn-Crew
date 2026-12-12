@@ -71,6 +71,24 @@ export type EventStep=keyof typeof eventSteps
 export type ManualState='complete'|'blocked'|'not_applicable'
 export type StepState='open'|ManualState
 export type ManualConfirmation={state:ManualState;updatedAt?:string}
+export type EventConfirmations=Partial<Record<EventStep,ManualConfirmation>>
+
+/** Use only confirmed manual entries, not a null, partial or malformed receipt. */
+export function parseEventConfirmations(value:unknown):EventConfirmations|null{
+ if(!value||typeof value!=='object'||Array.isArray(value))return null
+ const parsed:EventConfirmations={}
+ for(const [name,entry] of Object.entries(value)){
+  if(!Object.hasOwn(eventSteps,name))return null
+  const step=name as EventStep,config:StepConfig=eventSteps[step]
+  if(config.source!=='manual'||!entry||typeof entry!=='object'||Array.isArray(entry))return null
+  const {state,updatedAt}=entry as {state?:unknown;updatedAt?:unknown}
+  if(state!=='complete'&&state!=='blocked'&&!(state==='not_applicable'&&config.optional))return null
+  if(updatedAt!==undefined&&(typeof updatedAt!=='string'||!Number.isFinite(Date.parse(updatedAt))))return null
+  parsed[step]=updatedAt===undefined?{state}:{state,updatedAt}
+ }
+ return parsed
+}
+
 type Readiness={
  event:{status:string;startAt:string;endAt:string;ended:boolean}
  staffing:{workplaces:number;responsibles:number}
