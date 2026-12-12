@@ -14,6 +14,13 @@ const messages={
  de:['Kassenkacheln verwalten','Arbeitsplatz','Arbeitsplatz wählen','Wird geladen…','Kasse konnte nicht geladen werden.','Erneut versuchen','Keine eigene Kasse für diesen Arbeitsplatz.','EventPay verwaltet die Kasse dieses Events.','Getränke','Merch','Eigene Kasse wählen','Dies wählt die eigene Kasse und richtet Kacheln ein. Verkäufe werden nicht aktiviert.'],
 } as const
 
+const saveErrorCopy={
+ nl:'Kon de wijziging aan de kassa niet opslaan.',
+ en:'Could not save the register change.',
+ fr:'Impossible d’enregistrer la modification de la caisse.',
+ de:'Die Kassenänderung konnte nicht gespeichert werden.',
+} as const
+
 const checkoutCopy={
  nl:['Tokens','Verkopen inschakelen','Verkopen uitschakelen','Verkopen staan aan. Personeel gebruikt de kassa tijdens een actieve dienst.','Verkopen staan uit.','Sla eerst het tarief voor de bonnetjes op.','Voeg eerst minstens één tegel toe.'],
  en:['Tokens','Enable sales','Disable sales','Sales are enabled. Staff use the register during an active shift.','Sales are disabled.','Save the paper voucher tariff first.','Add at least one tile first.'],
@@ -316,7 +323,7 @@ function EventRegisterCatalog({event,initialWorkplace,locale,workspace='administ
    {loadFailed?
     <div role="alert">{failed} <button type="button" onClick={()=>setRefresh(i=>i+1)}>{retry}</button></div>:
     !result&&<p role="status">{loading}</p>}
-   {saveError&&<p role="alert">{failed}</p>}
+   {saveError&&<p role="alert">{saveErrorCopy[locale]}</p>}
    {!loadFailed&&result?.snapshot.mode==='eventpay'&&<p>{eventpay}</p>}
    {!loadFailed&&current&&!station&&result?.snapshot.mode!=='eventpay'&&<div className="space-y-2">
     <p>{unconfigured}</p>
