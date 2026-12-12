@@ -95,6 +95,15 @@ observations separate from the Node line inventory: bundling can remove source
 and multiple mapping points can refer to one line. These are isolated functional
 fixtures with no live accounts, sales or external provider calls.
 
+The offline language fixture also measures the exact inline scripts served
+from the actual local service worker's public and signed-session fallbacks.
+Its mapped lines point back to the original offline HTML source. The two
+templates are explicitly inventoried for browser evidence only; they are not
+JavaScript files in the Node denominator. HTML markup and browser-generated
+inline event handlers are not counted as mapped script lines. No runtime
+assets or service worker behavior are changed to collect these measurements.
+
+
 The Weeztix fixture uses a real browser video element and QR decoder with
 local canvas streams and generated codes. It includes denied camera permission,
 a stream ending unexpectedly, manual fallback, camera restart, and withholding

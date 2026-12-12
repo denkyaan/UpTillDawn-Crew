@@ -8,7 +8,9 @@ test('offline shell script is syntactically valid and keeps ordered dependency r
   assert.ok(match, 'offline shell must contain an inline script')
   assert.doesNotThrow(() => new Function(match[1]))
 
-  assert.match(match[1], /session_operation_id/)
+  assert.match(match[1], /session_id:state\.active\.serverId/)
+  assert.doesNotMatch(match[1], /putOperation\(['"](?:start_work|stop_work)/)
+  assert.match(match[1], /retiredClock\.has\(op\.type\)/)
   assert.match(match[1], /break_operation_id/)
   assert.match(match[1], /incident_photo/)
   assert.match(match[1], /uptilldawn-offline-shell/)
@@ -17,7 +19,7 @@ test('offline shell script is syntactically valid and keeps ordered dependency r
 
 test('service worker caches the current offline shell version', async () => {
   const sw = await readFile(new URL('../public/sw.js', import.meta.url), 'utf8')
-  assert.match(sw, /uptilldawn-public-v14/)
+  assert.match(sw, /uptilldawn-public-v15/)
   assert.match(sw, /\/offline\.html/)
   assert.match(sw, /\/offline-public\.html/)
   assert.match(sw, /event\.request\.mode==='navigate'/)
