@@ -4,6 +4,7 @@
 import {spawn} from "node:child_process"
 import {resolve} from "node:path"
 import {chromium} from "playwright"
+import {runRolePool,verifyExactCoverage} from "./qa-role-pool.mjs"
 
 const root=resolve(import.meta.dirname,"../..")
 const publishedMain=process.argv.includes("--published-main")
@@ -18,7 +19,9 @@ const preview=publishedMain?null:spawn(process.execPath,[resolve(root,"modern/no
  cwd:resolve(root,"modern"),stdio:"ignore"
 })
 let browser
-let count=0
+const completed=[]
+const scenarios=Object.entries(languageLabels).flatMap(([language,label])=>
+ views.map(device=>({language,label,device,key:language+"/"+device.name})))
 try{
  let up=false
  for(let i=0;i<80;i++){
@@ -34,8 +37,8 @@ try{
   headless:true,executablePath:process.env.UPT_TEST_CHROMIUM_PATH||undefined,
   proxy:publishedMain&&process.env.UPT_TEST_BROWSER_PROXY?{server:process.env.UPT_TEST_BROWSER_PROXY}:undefined,
  })
- for(const [language,label] of Object.entries(languageLabels)){
-  for(const device of views){
+ const scenarioStart=performance.now()
+ const workers=await runRolePool(scenarios,2,async ({language,label,device,key})=>{
    const context=await browser.newContext({
     viewport:device.viewport,isMobile:device.isMobile,
     hasTouch:device.hasTouch||false,locale:language,
@@ -164,12 +167,13 @@ try{
     if(await page.locator("button").filter({hasText:"Haal makerdiagnostiek op"}).count())
      throw Error("Anonymous access to maker diagnostics")
     if(errors.length)throw Error(device.name+"/"+language+" route errors: "+errors.join("; ").slice(0,500))
-    count++
+    completed.push(key)
     console.log("PASS "+(publishedMain?"published Main":"candidate")+" anonymous browser: "+language+" / "+device.name)
    }finally{await context.close()}
-  }
- }
- console.log(JSON.stringify({publishedMain,anonymousBrowserScenarios:count,locales:4,deviceProfiles:2,authenticatedRoleScenarios:0,productionReady:false}))
+ })
+ if(workers.errors.length)throw workers.errors[0].error
+ if(!verifyExactCoverage(scenarios.map(scenario=>scenario.key),completed).complete)throw Error("ANONYMOUS_BROWSER_SCENARIO_COVERAGE_INCOMPLETE")
+ console.log(JSON.stringify({publishedMain,anonymousBrowserScenarios:completed.length,locales:4,deviceProfiles:2,anonymousPeakParallel:workers.peak,anonymousElapsedMs:Math.round(performance.now()-scenarioStart),authenticatedRoleScenarios:0,productionReady:false}))
 }finally{
  if(browser)await browser.close()
  preview?.kill("SIGTERM")
