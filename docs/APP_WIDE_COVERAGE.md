@@ -164,3 +164,16 @@ Production are only fixture labels: no live Maker account, service, production
 database or deployment is contacted. Opt-in Chromium source evidence counts
 mapped lines and points in the component; this does not prove live Maker
 access, source branches, or an app-wide coverage percentage.
+
+### Physical kassacount fixture
+
+`tests/own-shift-closeout-browser.mjs`, already part of the disposable Main
+register package, exercises the actual count component in four languages on
+mobile and desktop. It covers unusable receipt history, a capped calculation,
+a mismatched shift, invalid cash input, a stale receipt fingerprint, recovery
+after an ambiguous save, and switching to a different shift while the old
+read is still pending. More saved-state reads do not submit another count.
+`UPT_BROWSER_SOURCE_EVIDENCE_DIR` optionally records precise mapped execution
+for the count component, its response parser and cent arithmetic. All
+transactions and amounts are local fixtures; this does not enable physical
+cash closeout or confirm live sales, cashier access or provider integration.
