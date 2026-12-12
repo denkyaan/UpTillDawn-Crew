@@ -3,11 +3,11 @@ import {createHash} from 'node:crypto'
 import {mkdirSync,readdirSync,readFileSync,writeFileSync} from 'node:fs'
 import {dirname,resolve} from 'node:path'
 import {fileURLToPath,pathToFileURL} from 'node:url'
+import {isMainOwnedSource as sourceFile} from './main-coverage-source-inventory.mjs'
 
 const root=fileURLToPath(new URL('../',import.meta.url))
 const sha1=/^[a-f0-9]{40}$/
 const sha256=/^[a-f0-9]{64}$/
-const sourceFile=path=>/^(?:app|components|lib|modern\/src)\/.+\.tsx?$/.test(path)&&!path.endsWith('.d.ts')
 const inspectError=reason=>new Error('Browser source evidence: '+reason)
 const validCount=x=>Number.isSafeInteger(x)&&x>0
 
@@ -20,6 +20,7 @@ export function summarizeBrowserSourceCoverage({commit,files,readSource,receipts
  for(const receipt of receipts){
   if(receipt?.scope!=='chromium-fixture-mapped-source-segments'||receipt.commit!==commit||
    receipt.sourceTreeMatchesCommit!==true||!sha256.test(receipt.bundleSha256)||
+   (receipt.capture!==undefined&&receipt.capture!=='allow-mapped-zero')||
    typeof receipt.fixture!=='string'||!/^[a-z][a-z0-9-]+$/.test(receipt.fixture)||fixtures.has(receipt.fixture)||
    !validCount(receipt.browserSamplesRecorded)||!Array.isArray(receipt.files)||!receipt.files.length)
    throw inspectError('unbound or repeated fixture')
@@ -38,8 +39,9 @@ export function summarizeBrowserSourceCoverage({commit,files,readSource,receipts
    }
    if(evidence.hash!==entry.sourceSha256)throw inspectError('stale original source: '+path)
    const hit=entry.originalLinesWithExecution,miss=entry.mappedLinesWithoutExecution
-   if(!Array.isArray(hit)||!hit.length||!Array.isArray(miss)||
-    !validCount(entry.mappedSegments)||!validCount(entry.executedSegments)||
+   if(!Array.isArray(hit)||!Array.isArray(miss)||!(hit.length+miss.length)||
+    (!hit.length&&(receipt.capture!=='allow-mapped-zero'||entry.executedSegments!==0))||
+    (hit.length&&!validCount(entry.executedSegments))||!validCount(entry.mappedSegments)||
     entry.executedSegments>entry.mappedSegments||
     entry.executedSegments<hit.length||entry.mappedSegments<hit.length+miss.length)
     throw inspectError('invalid mapped evidence: '+path)
@@ -64,7 +66,8 @@ export function summarizeBrowserSourceCoverage({commit,files,readSource,receipts
  return {commit,scope:'observed-chromium-mapped-original-lines',reports:reports.sort((a,b)=>a.fixture.localeCompare(b.fixture)),
   summary:{trackedSourceFiles:tracked.length,filesWithBrowserMappings:measured.size,
    filesWithoutBrowserMappings:tracked.length-measured.size,mappedLines,executedMappedLines},
-  filesWithEvidence,pathsWithoutBrowserMappings:tracked.filter(path=>!measured.has(path)),
+  filesWithEvidence,pathsMappedWithoutExecution:filesWithEvidence.filter(file=>file.executedMappedLines===0).map(file=>file.path),
+  pathsWithoutBrowserMappings:tracked.filter(path=>!measured.has(path)),
   limits:'This combines observed Chromium mappings only. It does not measure source branches, every original line, all workflows, real devices, or deployed artifact parity.'}
 }
 

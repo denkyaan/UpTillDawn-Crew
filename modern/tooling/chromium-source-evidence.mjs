@@ -56,7 +56,7 @@ export function exactMappedLocations({root,bundleText,mapText,mapFile,tracked,lo
  return {locations,sourceHashes}
 }
 
-export function browserEvidencePlan({root,fixture,tracked,bundleUrl,outputDirectory=process.env.UPT_BROWSER_SOURCE_EVIDENCE_DIR,bundlePath=resolve(root,'artifacts/browser-source-map',fixture,'bundle.js')}){
+export function browserEvidencePlan({root,fixture,tracked,bundleUrl,allowMappedZero=false,outputDirectory=process.env.UPT_BROWSER_SOURCE_EVIDENCE_DIR,bundlePath=resolve(root,'artifacts/browser-source-map',fixture,'bundle.js')}){
  if(!outputDirectory)return {buildOptions:{},track:()=>null}
  if(!/^[a-z][a-z0-9-]+$/.test(fixture)||!bundleUrl.startsWith('http://127.0.0.1:'))throw Error('BROWSER_SOURCE_EVIDENCE_SCOPE')
  return {buildOptions:{outfile:bundlePath,sourcemap:'external',sourcesContent:true},track(outputFiles){
@@ -73,16 +73,19 @@ export function browserEvidencePlan({root,fixture,tracked,bundleUrl,outputDirect
    prepare(entries){
     const scripts=entries.filter(script=>script.url===bundleUrl)
     if(!scripts.length||scripts.some(script=>script.source!==bundleText))throw Error('BROWSER_SOURCE_EVIDENCE_WRONG_BUNDLE')
+    const coverage=scripts.map(script=>script.functions.flatMap(fn=>fn.ranges))
+    if(allowMappedZero&&coverage.some(ranges=>!ranges.length||ranges.some(({startOffset,endOffset,count})=>
+     ![startOffset,endOffset,count].every(Number.isSafeInteger)||startOffset<0||endOffset<=startOffset||endOffset>bundleText.length||count<0)))
+     throw Error('BROWSER_SOURCE_EVIDENCE_INVALID_CAPTURE')
     return ()=>{
-     for(const script of scripts){
-      const ranges=script.functions.flatMap(fn=>fn.ranges)
+     for(const ranges of coverage){
       for(const loc of locations)if(!loc.hit&&executedMappingPoint(loc.offset,ranges))loc.hit=true
      }
      successfulSamples++
     }
    },
    write(){
-    if(!successfulSamples||!tracked.every(path=>locations.some(loc=>loc.file===path&&loc.hit)))
+    if(!successfulSamples||(!allowMappedZero&&!tracked.every(path=>locations.some(loc=>loc.file===path&&loc.hit))))
      throw Error('BROWSER_SOURCE_EVIDENCE_NO_EXECUTION')
     const git=(...args)=>execFileSync('git',args,{cwd:root,encoding:'utf8'}).trim()
     if(resolve(git('rev-parse','--show-toplevel'))!==resolve(root))throw Error('BROWSER_SOURCE_EVIDENCE_CHECKOUT_MISMATCH')
@@ -97,7 +100,7 @@ export function browserEvidencePlan({root,fixture,tracked,bundleUrl,outputDirect
     mkdirSync(dirname(out),{recursive:true})
     writeFileSync(out,JSON.stringify({scope:'chromium-fixture-mapped-source-segments',fixture,commit:git('rev-parse','HEAD'),
      sourceTreeMatchesCommit:git('status','--porcelain','--',...tracked)==='',bundleSha256:digest(bundleText),
-     browserSamplesRecorded:successfulSamples,files,
+     browserSamplesRecorded:successfulSamples,...(allowMappedZero?{capture:'allow-mapped-zero'}:{}),files,
      limits:'Only mapped browser execution points from this fixture and exact bundle. Not whole-file or app-wide line, branch, device or provider coverage.'},null,2)+'\n')
    },
   }
@@ -106,7 +109,7 @@ export function browserEvidencePlan({root,fixture,tracked,bundleUrl,outputDirect
 
 // Instrument the existing routed Vite fixture only when requested. A generated
 // or unmapped source is deliberately not accepted as an original source match.
-export function builtBrowserChunkEvidence({root,dist,fixture,tracked,origin,outputDirectory=process.env.UPT_BROWSER_SOURCE_EVIDENCE_DIR}){
+export function builtBrowserChunkEvidence({root,dist,fixture,tracked,origin,allowMappedZero=false,outputDirectory=process.env.UPT_BROWSER_SOURCE_EVIDENCE_DIR}){
  if(!outputDirectory)return null
  const assets=resolve(dist,'assets')
  const pathToChunk=new Map(),allowed=new Set(tracked)
@@ -130,7 +133,7 @@ export function builtBrowserChunkEvidence({root,dist,fixture,tracked,origin,outp
  const plans=[...groups].map(([{file,path,text},sources],i)=>{
   const bundlePath=path.slice(0,-4),bundleUrl=origin+'/assets/'+file.slice(0,-4)
   const plan=browserEvidencePlan({root,fixture:groups.size===1?fixture:fixture+'-'+(i+1),
-   tracked:sources,bundleUrl,bundlePath,outputDirectory})
+   tracked:sources,bundleUrl,bundlePath,outputDirectory,allowMappedZero})
   return plan.track([{path,text},{path:bundlePath,text:readFileSync(bundlePath,'utf8')}])
  })
  return {

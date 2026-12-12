@@ -4,6 +4,7 @@ import {execFileSync} from 'node:child_process'
 import {mkdtempSync,mkdirSync,rmSync,writeFileSync} from 'node:fs'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
+import {isMainOwnedSource} from '../scripts/main-coverage-source-inventory.mjs'
 import {coverageReportPaths,coverageStatusArgs,hasCompleteSourceLines,summarizeSourceLines,summarizeSuiteBranches,supportsCoverageRuntime} from '../scripts/main-source-coverage.mjs'
 
 const rootPath='/fixture/main'
@@ -97,4 +98,14 @@ test('reports separate source-branch verdicts with explicit misses and no silent
  assert.throws(()=>summarizeSuiteBranches({rootPath,files:['lib/shared.ts'],inputs:[
   {name:'invalid',cwd:rootPath,lcov:branches('lib/shared.ts','7,0,0,unknown')},
  ]}),/Invalid LCOV source branch/)
+})
+
+test('includes canonical runtime JavaScript and offline scripts without double-counting generated copies',()=>{
+ const js='lib/administration/sepa-csv.mjs',sw='public/sw.js'
+ const files=[js,sw,'modern/public/sw.js','modern/src/api/native-auth.generated.mjs','lib/ambient.d.ts','public/vendor/jsqr-1.4.0.js']
+ assert.deepEqual(files.filter(isMainOwnedSource),[js,sw])
+ const r=read(files,[{name:'original',cwd:rootPath,lcov:lcov(js,[[2,1]])+lcov('modern/public/sw.js',[[10,1]])}])
+ assert.equal(r.summary.trackedFiles,2)
+ assert.equal(r.summary.filesWithoutLineRecords,1)
+ assert.equal(r.byDirectory.public.filesWithoutLineRecords,1)
 })
