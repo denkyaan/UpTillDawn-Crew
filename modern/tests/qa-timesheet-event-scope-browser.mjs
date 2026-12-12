@@ -3,6 +3,7 @@ import {createServer} from 'node:http'
 import {readFile} from 'node:fs/promises'
 import {join,resolve} from 'node:path'
 import {chromium} from 'playwright'
+import {builtBrowserChunkEvidence} from '../tooling/chromium-source-evidence.mjs'
 
 const database='http://127.0.0.1:54321'
 assert.equal(process.env.BOT_SUPABASE_URL,database,'DISPOSABLE_CI_DATABASE_REQUIRED')
@@ -17,12 +18,14 @@ const first={id:one,name:'Fixture Alpha'}, previous={id:historical,name:'Fixture
 const actionBefore=process.env.UPT_TIMESHEET_ACTION_BEFORE==='1', actionOnly=process.env.UPT_TIMESHEET_ACTION_ONLY==='1'||actionBefore
 const reviewId='2aae9a09-eec9-4089-b9fa-53ed1b76c3d0', staffId='eeae4381-c1be-458c-bc65-f43c83f64561'
 const ownSheet='dfa1f58a-fdf3-4a2d-b910-c666f513d254'
+const reasonCopy={nl:'Reden van afwijzing',en:'Rejection reason',fr:'Motif du refus',de:'Ablehnungsgrund'}
 const statusCopy={
  nl:{submitted:'Ingediend',approved:'Goedgekeurd',rejected:'Afgewezen',locked:'Vergrendeld'},
  en:{submitted:'Submitted',approved:'Approved',rejected:'Rejected',locked:'Locked'},
  fr:{submitted:'Soumis',approved:'Approuvé',rejected:'Refusé',locked:'Verrouillé'},
  de:{submitted:'Eingereicht',approved:'Genehmigt',rejected:'Abgelehnt',locked:'Gesperrt'},
 }
+const truncationOnly=process.env.UPT_TIMESHEET_TRUNCATION_ONLY==='1'
 const priorDriver=process.env.UPT_TIMESHEET_DRIVER_BEFORE==='1', driverOnly=process.env.UPT_TIMESHEET_DRIVER_ONLY==='1'||priorDriver
 const driverWarning={
  nl:'Rijtijd en kilometers konden niet volledig worden gecontroleerd.',
@@ -47,6 +50,10 @@ const server=createServer(async(req,res)=>{
 })
 await new Promise(r=>server.listen(0,'127.0.0.1',r))
 origin='http://127.0.0.1:'+server.address().port
+const evidence=process.env.UPT_LOCAL_ROUTE_SOURCE_MAP==='1'?builtBrowserChunkEvidence({
+ root:resolve(import.meta.dirname,'../..'),dist:root,origin,fixture:'timesheet-event-scope-routed',
+ tracked:['app/(app)/timesheets/page.tsx','components/crew/timesheet-controls.tsx'],
+}):null
 let browser
 try{
  browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||undefined,args:['--no-sandbox']})
@@ -59,9 +66,9 @@ try{
     await ctx.addCookies([{name:'sb-127-auth-token',value:'base64-'+encode(session),url:origin},
      {name:'uptilldawn-language',value:locale,url:origin},{name:'uptilldawn-language-source',value:'account',url:origin}])
     await ctx.routeWebSocket('**/*',ws=>ws.close())
-    let role='admin', outage=false, wrongCatalogue=false, wrongRows=false
+    let role='admin', outage=false, wrongCatalogue=false, wrongRows=false, missingPage=false, cappedSheets=false
     let driverCase='off', actionStatus=null, actionExpected=null, actionTest=false, staleAcknowledgement=false, resolveOnNavigation=false
-    const reads=[],writes=[],workOffsets=[]
+    const reads=[],writes=[],workOffsets=[],timesheetOffsets=[]
     const headers={'access-control-allow-origin':origin,'access-control-allow-headers':'*','access-control-allow-methods':'GET,POST,HEAD,OPTIONS'}
     await ctx.route('**/*',async r=>{
      const loc=new URL(r.request().url()), method=r.request().method(), key=loc.pathname.split('/').at(-1)
@@ -85,6 +92,14 @@ try{
       if(staleAcknowledgement)return r.fulfill({status:200,json:key==='upt_submit_timesheet'?ownSheet:null,headers})
       actionStatus=actionExpected
       return r.fulfill({status:503,json:{code:'PGRST000',message:'PRIVATE diagnostic'},headers:{...headers,'retry-after':'0','access-control-expose-headers':'Retry-After'}})
+     }
+     if(cappedSheets&&key==='timesheets'){
+      const offset=Number(loc.searchParams.get('offset')||0), limit=Number(loc.searchParams.get('limit')||1000)
+      const filter=loc.searchParams.get('user_id')?.slice(3)
+      const rows=Array.from({length:1001},(_,i)=>({id:i===1000?ownSheet:'fixture-sheet-'+i,event_id:event,user_id:i===1000?actorId:'staff-'+i,status:i===1000?'approved':'submitted',rejection_reason:null})).filter(row=>!filter||row.user_id===filter)
+      timesheetOffsets.push(offset)
+      const pageRows=missingPage&&offset>=500?[]:rows.slice(offset,offset+limit)
+      return r.fulfill({status:200,json:pageRows,headers:{...headers,'content-range':`${pageRows.length?`${offset}-${offset+pageRows.length-1}`:'*'}/${rows.length}`,'access-control-expose-headers':'Content-Range'}})
      }
      if(driverCase!=='off'&&['work_sessions','driver_sessions'].includes(key)){
       const isWork=key==='work_sessions'
@@ -112,9 +127,10 @@ try{
       key==='timesheets'&&actionTest&&actionStatus?[{id:role==='admin'?reviewId:ownSheet,event_id:event,user_id:role==='admin'?staffId:actorId,status:actionStatus,rejection_reason:actionStatus==='rejected'?'Fixture only':null}]:
       key==='timesheets'&&wrongRows?[{id:'foreign-sheet',event_id:one,user_id:'foreign-fixture',status:'submitted',rejection_reason:null}]:[]
      if((r.request().headers().accept||'').includes('application/vnd.pgrst.object')&&Array.isArray(json))json=json[0]??null
-     return r.fulfill({status:200,json,headers:key==='driver_sessions'?{...headers,'content-range':'*/0','access-control-expose-headers':'Content-Range'}:headers})
+     return r.fulfill({status:200,json,headers:['driver_sessions','timesheets'].includes(key)?{...headers,'content-range':json.length?`0-${json.length-1}/${json.length}`:'*/0','access-control-expose-headers':'Content-Range'}:headers})
     })
     const page=await ctx.newPage()
+    await evidence?.start(page)
     page.setDefaultTimeout(13000)
     const goto=url=>page.goto(url,{waitUntil:'domcontentloaded'}), touch=target=>mobile?target.tap():target.click()
     const blocked=page.locator('[data-timesheet-scope-unavailable]')
@@ -124,6 +140,29 @@ try{
      role=isOffice?'admin':'staff'
      const urlFor=id=>origin+path+'?event='+id+(isOffice?'&mode=review':'')
      const target=urlFor(unavailable), exact=urlFor(historical)
+     if(truncationOnly||(!old&&!actionOnly&&!driverOnly)){
+      cappedSheets=true
+      timesheetOffsets.length=0
+      await goto(exact)
+      const state=page.locator('[data-timesheet-own-status]')
+      await state.waitFor()
+      assert.equal(await state.textContent(),statusCopy[locale].approved,'show confirmed timesheet beyond first REST response, not a false Open state')
+      assert.equal(await submit.count(),0)
+      assert.equal(writes.length,0)
+      assert.deepEqual(timesheetOffsets,isOffice?[0,500,1000]:[0])
+      if(isOffice){
+       missingPage=true
+       await goto(exact)
+       await blocked.waitFor()
+       assert.equal(await state.count(),0)
+       assert.equal(await page.locator('[data-action="timesheet-approve"]').count(),0)
+       assert.equal(new URL(await blocked.locator('a').getAttribute('href'),origin).href,exact)
+       missingPage=false
+      }
+      console.log(locale,mobile?'mobile':'desktop','timesheet exact read covers capped response',path)
+      cappedSheets=false;reads.length=0
+      if(truncationOnly)continue
+     }
      if(actionOnly||(!old&&!driverOnly)){
       actionTest=true
       const scenarios=isOffice?[['approve','submitted','approved'],['reject','submitted','rejected'],['lock','approved','locked']]:[['submit',null,'submitted'],...(!actionBefore?[['submit',null,'submitted','stale']]:[])]
@@ -132,7 +171,14 @@ try{
        const before=writes.length
        await goto(exact)
        const button=page.locator('[data-action="timesheet-'+name+'"]')
-       if(name==='reject')await page.locator('[data-timesheet-id="'+reviewId+'"] input').fill('Fixture only')
+       if(name==='reject'){
+        const review=page.locator('[data-timesheet-id="'+reviewId+'"]')
+        if(!actionBefore){
+         assert.equal(await button.isDisabled(),true)
+         await review.getByText(reasonCopy[locale],{exact:true}).waitFor()
+         await review.getByLabel(reasonCopy[locale],{exact:true}).fill('Fixture only')
+        }else await review.locator('input').fill('Fixture only')
+       }
        const readback=staleAcknowledgement?page.waitForResponse(response=>response.request().method()==='GET'&&new URL(response.url()).pathname.endsWith('/timesheets')&&new URL(response.url()).origin===database):null
        await touch(button)
        if(readback)await readback
@@ -268,8 +314,10 @@ try{
      wrongRows=false
     }
     console.log(locale,mobile?'mobile':'desktop','Crew and Office timesheet scope / driving source recovery')
+    await evidence?.finish(page)
    }finally{await ctx.close()}
   }))
   if(old||priorDriver||actionBefore)break
  }
+ evidence?.write()
 }finally{await browser?.close();await new Promise(r=>server.close(r))}

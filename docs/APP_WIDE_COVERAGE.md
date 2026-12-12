@@ -226,6 +226,19 @@ the four feedback locales, and exact Brussels time conversion. It does not
 approve a real timesheet. Source evidence supports the literal Next
 `(app)` route group even when the map writes `%28app%29`.
 
+### Large timesheet lists and incomplete reads
+
+The routed timesheet fixture checks Crew and Administration on desktop and
+mobile in all four languages. A confirmed work record beyond a capped response
+must never be treated as Open. An incomplete team page must withhold review
+controls and offer a retry for the same event. The rejection field label must
+be visible. The same fixture verifies recovery after unconfirmed writes and
+verifies the separate driving totals. No live sheet is submitted or reviewed.
+
+The optional local hidden source-map run reports the original timesheet route
+and controls separately from Node coverage. It does not imply live payroll
+verification or complete branch coverage.
+
 ### Node branch inventory
 
 The coverage report lists branch counts and missed `[line, block, branch]`

@@ -182,6 +182,8 @@ const mappedRouteSources=[
  'app/(app)/operations/operations-workspace.tsx',
  'app/(app)/incidents/page.tsx',
  'components/crew/workplace-workspace.tsx',
+ 'app/(app)/timesheets/page.tsx',
+ 'components/crew/timesheet-controls.tsx',
  'app/(app)/settings/page.tsx',
  'app/(app)/portals/promotion/profile/page.tsx',
  'app/(app)/portals/administration/profile/page.tsx',
