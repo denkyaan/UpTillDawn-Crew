@@ -307,3 +307,19 @@ and fenced JSON with surrounding explanation. The legacy handler now
 recognizes ordinary fenced JSON like the Worker handler. Diagnosis remains
 unresolved until separately verified. Only synthetic reports, model replies
 and storage calls are used; outbound network calls are forbidden.
+
+### Combine measured Chromium source lines without hiding missing files
+
+Store the existing Chromium JSON receipts for one commit in a fresh directory
+using `UPT_BROWSER_SOURCE_EVIDENCE_DIR`. Then run:
+
+```sh
+node scripts/main-browser-source-coverage.mjs --from=/tmp/upt-browser-receipts --out=/tmp/upt-browser-union.json
+```
+
+The report accepts only receipts tied to that exact checkout revision and
+original source hash. It unions mapped original line numbers, records which
+fixtures observed each file and lists every tracked TypeScript source without
+browser mappings. Captures of different bundles are not pooled into segment
+or branch percentages. This is measured browser evidence separate from Node
+coverage, not a claim about all lines, all workflows, or the live deployment.
