@@ -67,6 +67,8 @@ const files=[
   'modern/tests/qa-chromium-zero-hit-browser.mjs',
   'modern/tests/qa-offline-shell-actions-browser.mjs',
   'modern/tests/qa-offline-language-browser.mjs',
+  'modern/tests/qa-offline-work-clock-browser.mjs',
+  'modern/tests/qa-offline-urgent-receipt-browser.mjs',
   'modern/tests/qa-offline-worker-cache-refresh-browser.mjs',
   'modern/tests/qa-local-weeztix-camera.mjs',
 ]

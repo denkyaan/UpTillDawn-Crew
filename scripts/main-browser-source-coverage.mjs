@@ -3,7 +3,7 @@ import {createHash} from 'node:crypto'
 import {mkdirSync,readdirSync,readFileSync,writeFileSync} from 'node:fs'
 import {dirname,resolve} from 'node:path'
 import {fileURLToPath,pathToFileURL} from 'node:url'
-import {isMainOwnedSource as sourceFile} from './main-coverage-source-inventory.mjs'
+import {isBrowserOwnedSource as sourceFile} from './main-coverage-source-inventory.mjs'
 
 const root=fileURLToPath(new URL('../',import.meta.url))
 const sha1=/^[a-f0-9]{40}$/

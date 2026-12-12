@@ -2,6 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {createHash} from 'node:crypto'
 import {summarizeBrowserSourceCoverage} from '../scripts/main-browser-source-coverage.mjs'
+import {isBrowserOwnedSource,isMainOwnedSource} from '../scripts/main-coverage-source-inventory.mjs'
 
 const commit='a'.repeat(40),path='components/crew/check-in.tsx',missing='app/(app)/events/page.tsx'
 const source='line1\nline2\nline3\nline4\n'
@@ -52,4 +53,21 @@ test('explicit zero hits add measured misses without turning unloaded files into
  assert.equal(combined.summary.executedMappedLines,1)
  assert.deepEqual(combined.pathsMappedWithoutExecution,[])
  assert.deepEqual(combined.filesWithEvidence[0].mappedLinesWithoutExecution,[2,4])
+})
+
+
+test('the two real offline inline scripts extend browser inventory, not Node coverage',()=>{
+ const path='public/offline.html', missing='public/offline-public.html'
+ for(const file of [path,missing]){
+  assert.equal(isBrowserOwnedSource(file),true)
+  assert.equal(isMainOwnedSource(file),false)
+ }
+ assert.equal(isBrowserOwnedSource('public/unknown.html'),false)
+ const source='<main></main>\n<script>action()</script>\n'
+ const report=summarizeBrowserSourceCoverage({commit,files:[path,missing,'public/unknown.html'],
+  readSource:()=>source,
+  receipts:[receipt('inline-template',[{path,sourceSha256:createHash('sha256').update(source).digest('hex'),
+   originalLinesWithExecution:[2],mappedLinesWithoutExecution:[],mappedSegments:1,executedSegments:1}])]})
+ assert.deepEqual(report.summary,{trackedSourceFiles:2,filesWithBrowserMappings:1,filesWithoutBrowserMappings:1,mappedLines:1,executedMappedLines:1})
+ assert.deepEqual(report.pathsWithoutBrowserMappings,[missing])
 })

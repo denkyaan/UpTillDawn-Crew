@@ -2,11 +2,14 @@ import assert from 'node:assert/strict'
 import {readFileSync} from 'node:fs'
 import {createServer} from 'node:http'
 import {chromium} from 'playwright'
+import {resolve} from 'node:path'
+import {offlineInlineScriptEvidence} from '../tooling/html-inline-coverage.mjs'
 
 const read=name=>readFileSync(new URL('../../public/'+name,import.meta.url),'utf8')
 const before=process.env.UPT_OFFLINE_LANGUAGE_BEFORE==='1'
 const full=read('offline.html')
 const publicShell=read('offline-public.html'), content=read('offline-content.js'),worker=read('sw.js')
+let networkAvailable=false
 const server=createServer((req,res)=>{
  res.setHeader('cache-control','no-store')
  if(req.url==='/setup')return res.end('<main></main>')
@@ -18,11 +21,17 @@ const server=createServer((req,res)=>{
  }
  if(req.url==='/up-till-dawn-mark.webp')return res.end('local fixture')
  // A transport failure triggers the actual worker's navigation fallback.
- if(req.url==='/offline'||req.url==='/login')return req.socket.destroy()
+ if(req.url==='/offline'||req.url==='/login'){
+  if(!networkAvailable)return req.socket.destroy()
+  return res.end('Fixture connection restored: '+req.url)
+ }
  res.statusCode=404;res.end()
 })
 await new Promise(r=>server.listen(0,'127.0.0.1',r))
 const origin='http://127.0.0.1:'+server.address().port
+const root=resolve(import.meta.dirname,'../..')
+const privateEvidence=before?null:offlineInlineScriptEvidence({root,path:'public/offline.html',fixture:'offline-inline-private',documentUrl:origin+'/offline'})
+const publicEvidence=before?null:offlineInlineScriptEvidence({root,path:'public/offline-public.html',fixture:'offline-inline-public',documentUrl:origin+'/login'})
 const cases={
  nl:{banner:'GEEN VERBINDING',event:'Selecteer evenement',empty:'Geen opgeslagen diensten.',file:'OFFLINE BESTAND OPENEN',assembly:'Verzamelpunt',emptySales:'Geen verkoopitems offline beschikbaar.'},
  fr:{banner:'PAS DE CONNEXION',event:'Sélectionner un événement',empty:'Aucun service enregistré.',file:'OUVRIR LE FICHIER HORS LIGNE',assembly:'Point de rassemblement',emptySales:'Aucun article en vente disponible hors ligne.'},
@@ -64,6 +73,7 @@ for(const [locale,labels] of Object.entries(cases))for(const mobile of [false,tr
   })
   await page.evaluate(async()=>{await navigator.serviceWorker.register('/sw.js');await navigator.serviceWorker.ready})
   await page.waitForFunction(()=>navigator.serviceWorker.controller)
+  await privateEvidence?.start(page)
   await page.goto(origin+'/offline')
   await page.getByText('Fixture document',{exact:false}).waitFor()
   assert.equal(await page.locator('html').getAttribute('lang'),locale)
@@ -80,12 +90,25 @@ for(const [locale,labels] of Object.entries(cases))for(const mobile of [false,tr
   await page.getByRole('link',{name:labels.file,exact:true}).waitFor()
   await page.getByText(labels.emptySales,{exact:true}).waitFor()
   await page.getByText(labels.assembly+':',{exact:true}).waitFor()
+  await privateEvidence?.finish(page)
+  const activate=target=>mobile?target.tap():target.click()
+  networkAvailable=true
+  await activate(page.locator('.fixed button'))
+  await page.getByText('Fixture connection restored: /offline',{exact:true}).waitFor()
+  networkAvailable=false
+  await publicEvidence?.start(page)
   await page.goto(origin+'/login')
   assert.equal(await page.locator('#urgentForm').count(),0)
   assert.equal(await page.getByText('Fixture document',{exact:false}).count(),0)
   assert.equal(await page.locator('html').getAttribute('lang'),locale)
   assert.deepEqual(blocked,[])
+  await publicEvidence?.finish(page)
+  networkAvailable=true
+  await activate(page.locator('#retry'))
+  await page.getByText('Fixture connection restored: /login',{exact:true}).waitFor()
+  networkAvailable=false
   console.log('PASS offline operations and documents remain in the selected device language',locale,mobile?'mobile':'desktop')
  }finally{await ctx.close()}
 }
+ privateEvidence?.write();publicEvidence?.write()
 }finally{await browser.close();await new Promise(r=>server.close(r))}

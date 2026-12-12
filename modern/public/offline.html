@@ -52,12 +52,19 @@ const rawLocale=(navigator.languages?.[0]||navigator.language||"nl").toLowerCase
 const offlineLocale=rawLocale.startsWith("fr")?"fr":rawLocale.startsWith("de")?"de":rawLocale.startsWith("en")?"en":"nl";
 const oc=OFFLINE_COPY[offlineLocale], localeTag={nl:'nl-BE',fr:'fr-BE',en:'en-GB',de:'de-BE'}[offlineLocale];
 const offlineDetails={
- nl:{"loading":"Offline gegevens laden…","queueLoading":"Wachtrij laden…","privacy":"De lokale momentopname bevat alleen je eigen werkstatus, diensten, evenementnamen en werkplekken. Goedkeuring voor inklokken blijft door de server bepaald. Selfies voor inklokken op afstand kunnen offline niet worden hergebruikt.","eventName":"Evenement","workplaceName":"Werkplek","noSnapshot":"Geen lokale momentopname beschikbaar. Open Werk & pauze minstens één keer online op dit toestel.","confirmed":"Laatst bevestigd of opgeslagen: ","blocked":"Een eerdere tijdactie vereist controle. Nieuwe tijdacties zijn geblokkeerd tot synchronisatie.","inactive":"Geen actieve werksessie volgens de bevestigde status en de lokale wachtrij.","active":"WERK ACTIEF","breakTag":"PAUZE","stopBreak":"PAUZE STOPPEN","startBreak":"PAUZE STARTEN","stopWork":"WERK STOPPEN","startWork":"WERK STARTEN","noShifts":"Geen opgeslagen diensten.","notApproved":"Inklokken niet goedgekeurd","transition":"WISSEL","queueEmpty":"Geen lokale acties of bestanden.","actions":"actie(s)","files":"bestand(en)","waiting":"wachten op serverbevestiging.","needsReview":"CONTROLE NODIG","photo":"Incidentfoto (optioneel)","tooLarge":"Foto is groter dan 10 MB.","photoType":"Gebruik JPG, PNG of WEBP.","saving":"Lokaal bewaren…","noUser":"Geen lokale gebruikersmomentopname beschikbaar.","required":"Evenement en melding zijn verplicht.","savedUrgent":"URGENT-melding lokaal bewaard. Serverbevestiging volgt na synchronisatie.","failed":"Lokaal bewaren mislukt.","storageError":"Offline opslag kon niet worden geopend."},
- fr:{"loading":"Chargement des données hors ligne…","queueLoading":"Chargement de la file d’attente…","privacy":"La copie locale ne contient que votre état de travail, vos services, les noms des événements et vos postes. Le serveur valide les pointages. Les selfies de pointage à distance ne peuvent pas être réutilisés hors ligne.","eventName":"Événement","workplaceName":"Poste","noSnapshot":"Aucune copie locale disponible. Ouvrez Travail et pause au moins une fois en ligne sur cet appareil.","confirmed":"Dernière confirmation ou sauvegarde : ","blocked":"Une action de pointage précédente doit être vérifiée. Le pointage est bloqué jusqu’à la synchronisation.","inactive":"Aucune session de travail active selon l’état confirmé et la file d’attente locale.","active":"TRAVAIL EN COURS","breakTag":"PAUSE","stopBreak":"TERMINER LA PAUSE","startBreak":"COMMENCER LA PAUSE","stopWork":"TERMINER LE TRAVAIL","startWork":"COMMENCER LE TRAVAIL","noShifts":"Aucun service enregistré.","notApproved":"Pointage non approuvé","transition":"CHANGER DE POSTE","queueEmpty":"Aucune action ni fichier local.","actions":"action(s)","files":"fichier(s)","waiting":"en attente de confirmation du serveur.","needsReview":"VÉRIFICATION NÉCESSAIRE","photo":"Photo de l’incident (facultative)","tooLarge":"La photo dépasse 10 Mo.","photoType":"Utilisez JPG, PNG ou WEBP.","saving":"Enregistrement local…","noUser":"Aucune copie locale du profil disponible.","required":"L’événement et le signalement sont obligatoires.","savedUrgent":"Signalement URGENT enregistré localement. Le serveur le confirmera après synchronisation.","failed":"Échec de l’enregistrement local.","storageError":"Impossible d’ouvrir le stockage hors ligne."},
- en:{"loading":"Loading offline data…","queueLoading":"Loading the queue…","privacy":"The local snapshot contains only your work status, shifts, event names and workplaces. The server still approves check-ins. Remote check-in selfies cannot be reused offline.","eventName":"Event","workplaceName":"Workplace","noSnapshot":"No local snapshot is available. Open Work & break online at least once on this device.","confirmed":"Last confirmed or saved: ","blocked":"An earlier time entry needs review. New time entries are blocked until synchronization.","inactive":"No active work session in the confirmed state and local queue.","active":"WORK IN PROGRESS","breakTag":"BREAK","stopBreak":"END BREAK","startBreak":"START BREAK","stopWork":"STOP WORK","startWork":"START WORK","noShifts":"No saved shifts.","notApproved":"Check-in not approved","transition":"SWITCH WORKPLACE","queueEmpty":"No local actions or files.","actions":"action(s)","files":"file(s)","waiting":"awaiting server confirmation.","needsReview":"REVIEW NEEDED","photo":"Incident photo (optional)","tooLarge":"The photo exceeds 10 MB.","photoType":"Use JPG, PNG or WebP.","saving":"Saving locally…","noUser":"No local user snapshot is available.","required":"An event and a report are required.","savedUrgent":"URGENT report saved locally. Server confirmation follows after synchronization.","failed":"Could not save locally.","storageError":"Could not open offline storage."},
- de:{"loading":"Offline-Daten werden geladen…","queueLoading":"Warteschlange wird geladen…","privacy":"Die lokale Momentaufnahme enthält nur deinen Arbeitsstatus, deine Schichten, Veranstaltungsnamen und Arbeitsplätze. Der Server genehmigt weiterhin das Einstempeln. Selfies für das Einstempeln aus der Ferne können offline nicht erneut verwendet werden.","eventName":"Veranstaltung","workplaceName":"Arbeitsplatz","noSnapshot":"Keine lokale Momentaufnahme verfügbar. Öffne Arbeit und Pause auf diesem Gerät mindestens einmal online.","confirmed":"Zuletzt bestätigt oder gespeichert: ","blocked":"Ein früherer Zeiteintrag muss geprüft werden. Neue Zeiteinträge sind bis zur Synchronisierung gesperrt.","inactive":"Laut bestätigtem Status und lokaler Warteschlange ist keine Arbeitssitzung aktiv.","active":"ARBEIT LÄUFT","breakTag":"PAUSE","stopBreak":"PAUSE BEENDEN","startBreak":"PAUSE STARTEN","stopWork":"ARBEIT BEENDEN","startWork":"ARBEIT STARTEN","noShifts":"Keine gespeicherten Schichten.","notApproved":"Einstempeln nicht genehmigt","transition":"ARBEITSPLATZ WECHSELN","queueEmpty":"Keine lokalen Aktionen oder Dateien.","actions":"Aktion(en)","files":"Datei(en)","waiting":"warten auf die Serverbestätigung.","needsReview":"PRÜFUNG ERFORDERLICH","photo":"Vorfallfoto (optional)","tooLarge":"Das Foto ist größer als 10 MB.","photoType":"Verwende JPG, PNG oder WebP.","saving":"Wird lokal gespeichert…","noUser":"Keine lokale Momentaufnahme des Benutzers verfügbar.","required":"Veranstaltung und Meldung sind Pflichtfelder.","savedUrgent":"DRINGENDE Meldung lokal gespeichert. Die Serverbestätigung folgt nach der Synchronisierung.","failed":"Lokales Speichern fehlgeschlagen.","storageError":"Offline-Speicher konnte nicht geöffnet werden."}
+ nl:{"loading":"Offline gegevens laden…","queueLoading":"Wachtrij laden…","privacy":"De lokale momentopname bevat alleen je eigen werkstatus, diensten, evenementnamen en werkplekken. Goedkeuring voor inklokken blijft door de server bepaald. Selfies voor inklokken op afstand kunnen offline niet worden hergebruikt.","eventName":"Evenement","workplaceName":"Werkplek","noSnapshot":"Geen lokale momentopname beschikbaar. Open Werk & pauze minstens één keer online op dit toestel.","confirmed":"Laatst bevestigd of opgeslagen: ","blocked":"Een eerdere tijdactie vereist controle. Nieuwe tijdacties zijn geblokkeerd tot synchronisatie.","inactive":"Geen actieve werksessie volgens de bevestigde status en de lokale wachtrij.","active":"WERK ACTIEF","breakTag":"PAUZE","stopBreak":"PAUZE STOPPEN","startBreak":"PAUZE STARTEN","qrStop":"Vraag stopuren online aan via QR.","qrStart":"Vraag starturen online aan via QR.","noShifts":"Geen opgeslagen diensten.","notApproved":"Inklokken niet goedgekeurd","transition":"WISSEL","queueEmpty":"Geen lokale acties of bestanden.","actions":"actie(s)","files":"bestand(en)","waiting":"wachten op serverbevestiging.","needsReview":"CONTROLE NODIG","photo":"Incidentfoto (optioneel)","tooLarge":"Foto is groter dan 10 MB.","photoType":"Gebruik JPG, PNG of WEBP.","saving":"Lokaal bewaren…","noUser":"Geen lokale gebruikersmomentopname beschikbaar.","required":"Evenement en melding zijn verplicht.","savedUrgent":"URGENT-melding lokaal bewaard. Serverbevestiging volgt na synchronisatie.","failed":"Lokaal bewaren mislukt.","storageError":"Offline opslag kon niet worden geopend."},
+ fr:{"loading":"Chargement des données hors ligne…","queueLoading":"Chargement de la file d’attente…","privacy":"La copie locale ne contient que votre état de travail, vos services, les noms des événements et vos postes. Le serveur valide les pointages. Les selfies de pointage à distance ne peuvent pas être réutilisés hors ligne.","eventName":"Événement","workplaceName":"Poste","noSnapshot":"Aucune copie locale disponible. Ouvrez Travail et pause au moins une fois en ligne sur cet appareil.","confirmed":"Dernière confirmation ou sauvegarde : ","blocked":"Une action de pointage précédente doit être vérifiée. Le pointage est bloqué jusqu’à la synchronisation.","inactive":"Aucune session de travail active selon l’état confirmé et la file d’attente locale.","active":"TRAVAIL EN COURS","breakTag":"PAUSE","stopBreak":"TERMINER LA PAUSE","startBreak":"COMMENCER LA PAUSE","qrStop":"Demandez votre heure de fin en ligne via QR.","qrStart":"Demandez votre heure de début en ligne via QR.","noShifts":"Aucun service enregistré.","notApproved":"Pointage non approuvé","transition":"CHANGER DE POSTE","queueEmpty":"Aucune action ni fichier local.","actions":"action(s)","files":"fichier(s)","waiting":"en attente de confirmation du serveur.","needsReview":"VÉRIFICATION NÉCESSAIRE","photo":"Photo de l’incident (facultative)","tooLarge":"La photo dépasse 10 Mo.","photoType":"Utilisez JPG, PNG ou WEBP.","saving":"Enregistrement local…","noUser":"Aucune copie locale du profil disponible.","required":"L’événement et le signalement sont obligatoires.","savedUrgent":"Signalement URGENT enregistré localement. Le serveur le confirmera après synchronisation.","failed":"Échec de l’enregistrement local.","storageError":"Impossible d’ouvrir le stockage hors ligne."},
+ en:{"loading":"Loading offline data…","queueLoading":"Loading the queue…","privacy":"The local snapshot contains only your work status, shifts, event names and workplaces. The server still approves check-ins. Remote check-in selfies cannot be reused offline.","eventName":"Event","workplaceName":"Workplace","noSnapshot":"No local snapshot is available. Open Work & break online at least once on this device.","confirmed":"Last confirmed or saved: ","blocked":"An earlier time entry needs review. New time entries are blocked until synchronization.","inactive":"No active work session in the confirmed state and local queue.","active":"WORK IN PROGRESS","breakTag":"BREAK","stopBreak":"END BREAK","startBreak":"START BREAK","qrStop":"Request your end time online via QR.","qrStart":"Request your start time online via QR.","noShifts":"No saved shifts.","notApproved":"Check-in not approved","transition":"SWITCH WORKPLACE","queueEmpty":"No local actions or files.","actions":"action(s)","files":"file(s)","waiting":"awaiting server confirmation.","needsReview":"REVIEW NEEDED","photo":"Incident photo (optional)","tooLarge":"The photo exceeds 10 MB.","photoType":"Use JPG, PNG or WebP.","saving":"Saving locally…","noUser":"No local user snapshot is available.","required":"An event and a report are required.","savedUrgent":"URGENT report saved locally. Server confirmation follows after synchronization.","failed":"Could not save locally.","storageError":"Could not open offline storage."},
+ de:{"loading":"Offline-Daten werden geladen…","queueLoading":"Warteschlange wird geladen…","privacy":"Die lokale Momentaufnahme enthält nur deinen Arbeitsstatus, deine Schichten, Veranstaltungsnamen und Arbeitsplätze. Der Server genehmigt weiterhin das Einstempeln. Selfies für das Einstempeln aus der Ferne können offline nicht erneut verwendet werden.","eventName":"Veranstaltung","workplaceName":"Arbeitsplatz","noSnapshot":"Keine lokale Momentaufnahme verfügbar. Öffne Arbeit und Pause auf diesem Gerät mindestens einmal online.","confirmed":"Zuletzt bestätigt oder gespeichert: ","blocked":"Ein früherer Zeiteintrag muss geprüft werden. Neue Zeiteinträge sind bis zur Synchronisierung gesperrt.","inactive":"Laut bestätigtem Status und lokaler Warteschlange ist keine Arbeitssitzung aktiv.","active":"ARBEIT LÄUFT","breakTag":"PAUSE","stopBreak":"PAUSE BEENDEN","startBreak":"PAUSE STARTEN","qrStop":"Beantrage deine Endzeit online per QR.","qrStart":"Beantrage deine Startzeit online per QR.","noShifts":"Keine gespeicherten Schichten.","notApproved":"Einstempeln nicht genehmigt","transition":"ARBEITSPLATZ WECHSELN","queueEmpty":"Keine lokalen Aktionen oder Dateien.","actions":"Aktion(en)","files":"Datei(en)","waiting":"warten auf die Serverbestätigung.","needsReview":"PRÜFUNG ERFORDERLICH","photo":"Vorfallfoto (optional)","tooLarge":"Das Foto ist größer als 10 MB.","photoType":"Verwende JPG, PNG oder WebP.","saving":"Wird lokal gespeichert…","noUser":"Keine lokale Momentaufnahme des Benutzers verfügbar.","required":"Veranstaltung und Meldung sind Pflichtfelder.","savedUrgent":"DRINGENDE Meldung lokal gespeichert. Die Serverbestätigung folgt nach der Synchronisierung.","failed":"Lokales Speichern fehlgeschlagen.","storageError":"Offline-Speicher konnte nicht geöffnet werden."}
 }[offlineLocale]
 const od=offlineDetails
+const savedQueueUnavailable={
+ nl:'De actie is lokaal bewaard, maar de wachtrij kon niet opnieuw worden geladen.',
+ fr:'L’action a été enregistrée localement, mais la file d’attente n’a pas pu être rechargée.',
+ en:'The action was saved locally, but the queue could not be refreshed.',
+ de:'Die Aktion wurde lokal gespeichert, aber die Warteschlange konnte nicht neu geladen werden.',
+}[offlineLocale]
+class OfflineInputError extends Error {}
 document.documentElement.lang=offlineLocale;
 document.title=oc.title
 document.getElementById('statusBody').textContent=od.loading
@@ -69,7 +76,8 @@ document.querySelector(".top h1").textContent=oc.title;document.querySelector(".
 document.getElementById("notice").textContent=oc.notice;document.querySelector("#status h2").textContent=oc.work;document.querySelector("#shifts h2").textContent=oc.shifts;
 document.querySelector(".urgent h2").textContent=oc.urgent;document.querySelector("#urgentEvent option").textContent=oc.event;document.querySelector("#urgentWorkplace option").textContent=oc.workplace;
 document.getElementById("urgentMessage").placeholder=oc.message;document.querySelector("#urgentForm button").textContent=oc.save;document.querySelector("#queue h2").textContent=oc.queue;document.querySelector(".fixed button").textContent=oc.retry;
-const TIME_TYPES=new Set(['start_work','start_break','stop_break','stop_work','transition'])
+const TIME_TYPES=new Set(['start_break','stop_break','transition'])
+const retiredClock=new Set(['start_work','stop_work'])
 let snapshot=null,userId='',ops=[],uploads=[]
 
 function req(request){return new Promise((resolve,reject)=>{request.onsuccess=()=>resolve(request.result);request.onerror=()=>reject(request.error)})}
@@ -96,16 +104,25 @@ async function loadQueue(){
 async function putOperation(type,payload){
  const op={id:crypto.randomUUID(),userId,type,payload,createdAt:Date.now(),attempts:0}
  const db=await queueDb();try{const tx=db.transaction('operations','readwrite');tx.objectStore('operations').put(op);await txDone(tx)}finally{db.close()}
- await refresh();return op
+ await refreshAfterLocalSave();return op
 }
 async function putIncidentUpload(payload,file){
- if(file.size>10*1024*1024)throw new Error(od.tooLarge)
+ if(file.size>10*1024*1024)throw new OfflineInputError(od.tooLarge)
  const ext=file.type==='image/jpeg'?'jpg':file.type==='image/png'?'png':file.type==='image/webp'?'webp':''
- if(!ext)throw new Error(od.photoType)
+ if(!ext)throw new OfflineInputError(od.photoType)
  const id=crypto.randomUUID()
  const upload={id,userId,kind:'incident_photo',payload:{incident_operation_id:crypto.randomUUID(),incident_payload:payload},storagePath:userId+'/'+id+'.'+ext,mimeType:file.type,blob:file,createdAt:Date.now(),attempts:0}
  const db=await queueDb();try{const tx=db.transaction('uploads','readwrite');tx.objectStore('uploads').put(upload);await txDone(tx)}finally{db.close()}
- await refresh()
+ await refreshAfterLocalSave()
+}
+async function refreshAfterLocalSave(){
+ try{await refresh()}
+ catch{
+  const queue=document.getElementById('queueBody')
+  queue.textContent=savedQueueUnavailable
+  queue.setAttribute('role','status')
+  for(const control of document.querySelectorAll('#statusBody button,#shiftBody button'))control.disabled=true
+ }
 }
 async function gps(){
  if(!navigator.geolocation)return {gps_status:'unavailable'}
@@ -116,15 +133,14 @@ async function gps(){
  ))
 }
 function derive(){
- let active=snapshot?.activeSession?{serverId:snapshot.activeSession.id,operationId:null,eventId:snapshot.activeSession.event_id,shiftId:snapshot.activeSession.shift_id}:null
- let brk=snapshot?.activeBreak?{serverId:snapshot.activeBreak.id,operationId:null}:null
+ const active=snapshot?.activeSession?.id?{serverId:snapshot.activeSession.id,eventId:snapshot.activeSession.event_id,shiftId:snapshot.activeSession.shift_id}:null
+ let brk=active&&snapshot.activeBreak?.work_session_id===active.serverId?{serverId:snapshot.activeBreak.id,operationId:null}:null
  let workplace=active?shiftById(active.shiftId)?.workplace_id:null
- for(const op of ops.filter(x=>TIME_TYPES.has(x.type))){
-  if(op.type==='start_work'){active={serverId:null,operationId:op.id,eventId:op.payload.event_id,shiftId:op.payload.shift_id};brk=null;workplace=shiftById(op.payload.shift_id)?.workplace_id||null}
-  if(op.type==='start_break'&&active)brk={serverId:null,operationId:op.id}
-  if(op.type==='stop_break')brk=null
-  if(op.type==='transition'&&active)workplace=op.payload.workplace_id||workplace
-  if(op.type==='stop_work'){active=null;brk=null;workplace=null}
+ if(active)for(const op of ops.filter(x=>TIME_TYPES.has(x.type))){
+  if(op.type==='start_break'&&op.payload?.session_id===active.serverId)brk={serverId:null,operationId:op.id}
+  if(op.type==='stop_break'&&brk&&
+   ((brk.serverId&&op.payload?.break_id===brk.serverId)||(brk.operationId&&op.payload?.break_operation_id===brk.operationId)))brk=null
+  if(op.type==='transition'&&op.payload?.session_id===active.serverId)workplace=op.payload.workplace_id||workplace
  }
  return {active,brk,workplace}
 }
@@ -135,24 +151,15 @@ function approved(shift){return snapshot?.checkins?.some(x=>x.event_id===shift.e
 function dateTime(v){try{return new Date(v).toLocaleString(localeTag)}catch{return v}}
 function button(label,cls,handler,disabled=false){const b=document.createElement('button');b.textContent=label;if(cls)b.className=cls;b.disabled=disabled;b.onclick=handler;return b}
 
-async function queueStartWork(shift){
- const p=await gps();await putOperation('start_work',{event_id:shift.event_id,shift_id:shift.id,...p})
-}
 async function queueStartBreak(state){
- const payload=state.active.serverId?{session_id:state.active.serverId}:{session_operation_id:state.active.operationId}
- await putOperation('start_break',payload)
+ await putOperation('start_break',{session_id:state.active.serverId})
 }
 async function queueStopBreak(state){
  const payload=state.brk.serverId?{break_id:state.brk.serverId}:{break_operation_id:state.brk.operationId}
  await putOperation('stop_break',payload)
 }
-async function queueStopWork(state){
- const p=await gps();const ref=state.active.serverId?{session_id:state.active.serverId}:{session_operation_id:state.active.operationId}
- await putOperation('stop_work',{...ref,...p})
-}
 async function queueTransition(state,shift){
- const ref=state.active.serverId?{session_id:state.active.serverId}:{session_operation_id:state.active.operationId}
- await putOperation('transition',{...ref,workplace_id:shift.workplace_id})
+ await putOperation('transition',{session_id:state.active.serverId,workplace_id:shift.workplace_id})
 }
 function renderStatus(state,blocked){
  const el=document.getElementById('statusBody');el.innerHTML=''
@@ -163,8 +170,8 @@ function renderStatus(state,blocked){
  const p=document.createElement('p'),heading=document.createElement('strong');heading.textContent=od.active+(state.brk?' — '+od.breakTag:'');p.append(heading,document.createElement('br'),eventName(state.active.eventId)+' · '+workplaceName(state.workplace));el.append(p)
  const a=document.createElement('div');a.className='actions'
  a.append(state.brk?button(od.stopBreak,'secondary',()=>queueStopBreak(state),blocked):button(od.startBreak,'secondary',()=>queueStartBreak(state),blocked))
- a.append(button(od.stopWork,'danger',()=>queueStopWork(state),blocked))
- el.append(a)
+ const hint=document.createElement('p');hint.textContent=od.qrStop
+ el.append(a,hint)
 }
 function renderShifts(state,blocked){
  const el=document.getElementById('shiftBody');el.innerHTML=''
@@ -173,7 +180,7 @@ function renderShifts(state,blocked){
   const row=document.createElement('div');row.className='row'
   const left=document.createElement('div'),heading=document.createElement('strong'),when=document.createElement('small');heading.textContent=eventName(s.event_id)+' · '+workplaceName(s.workplace_id);when.textContent=dateTime(s.scheduled_start)+' → '+dateTime(s.scheduled_end)+(s.role_name?' · '+s.role_name:'');left.append(heading,when)
   const actions=document.createElement('div')
-  if(!state.active&&approved(s))actions.append(button(od.startWork,'',()=>queueStartWork(s),blocked))
+  if(!state.active&&approved(s)){const hint=document.createElement('small');hint.textContent=od.qrStart;actions.append(hint)}
   else if(!state.active&&!approved(s)){const sm=document.createElement('small');sm.textContent=od.notApproved;actions.append(sm)}
   else if(state.active&&state.active.eventId===s.event_id&&state.workplace!==s.workplace_id)actions.append(button(od.transition,'secondary',()=>queueTransition(state,s),blocked))
   row.append(left,actions);el.append(row)
@@ -184,7 +191,7 @@ function renderQueue(){
  const total=ops.length+uploads.length
  if(!total){el.className='empty';el.textContent=od.queueEmpty;return}
  const p=document.createElement('p'),count=document.createElement('strong');count.textContent=ops.length+' '+od.actions+' + '+uploads.length+' '+od.files;p.append(count,' '+od.waiting);el.append(p)
- for(const op of ops){const r=document.createElement('small');r.textContent=(op.error?od.needsReview+' · ':'')+op.type+' · '+dateTime(op.createdAt);el.append(r)}
+ for(const op of ops){const r=document.createElement('small');r.textContent=(op.error||retiredClock.has(op.type)?od.needsReview+' · ':'')+op.type+' · '+dateTime(op.createdAt);el.append(r)}
  for(const up of uploads){const r=document.createElement('small');r.textContent=(up.error?od.needsReview+' · ':'')+up.kind+' · '+dateTime(up.createdAt);el.append(r)}
 }
 function renderUrgentOptions(){
@@ -196,19 +203,32 @@ function renderUrgentOptions(){
 }
 async function refresh(){
  await loadQueue()
- const blocked=ops.some(x=>TIME_TYPES.has(x.type)&&x.error)
+ const blocked=ops.some(x=>retiredClock.has(x.type)||(TIME_TYPES.has(x.type)&&x.error))
  const state=derive();renderStatus(state,blocked);renderShifts(state,blocked);renderQueue()
 }
-document.getElementById('urgentForm').addEventListener('submit',async e=>{
- e.preventDefault();const result=document.getElementById('urgentResult');result.textContent=od.saving
+const urgentForm=document.getElementById('urgentForm')
+let urgentSaving=false
+urgentForm.addEventListener('submit',async e=>{
+ e.preventDefault()
+ if(urgentSaving)return
+ urgentSaving=true
+ const fields=[...urgentForm.elements].filter(field=>!field.disabled)
+ for(const field of fields)field.disabled=true
+ urgentForm.setAttribute('aria-busy','true')
+ const result=document.getElementById('urgentResult');result.textContent=od.saving
  try{
-  if(!snapshot||!userId)throw new Error(od.noUser)
+  if(!snapshot||!userId)throw new OfflineInputError(od.noUser)
   const event_id=document.getElementById('urgentEvent').value,workplace_id=document.getElementById('urgentWorkplace').value,message=document.getElementById('urgentMessage').value.trim(),file=document.getElementById('urgentPhoto').files[0]
-  if(!event_id||!message)throw new Error(od.required)
+  if(!event_id||!message)throw new OfflineInputError(od.required)
   const location=await gps();const payload={event_id,message,...location,...(workplace_id?{workplace_id}:{})}
   if(file)await putIncidentUpload(payload,file);else await putOperation('incident',payload)
-  e.target.reset();renderUrgentOptions();result.className='ok';result.textContent=od.savedUrgent
- }catch(err){result.className='bad';result.textContent=err instanceof Error?err.message:od.failed}
+  urgentForm.reset();renderUrgentOptions();result.className='ok';result.textContent=od.savedUrgent
+ }catch(err){result.className='bad';result.textContent=err instanceof OfflineInputError?err.message:od.failed}
+ finally{
+  for(const field of fields)field.disabled=false
+  urgentForm.removeAttribute('aria-busy')
+  urgentSaving=false
+ }
 })
 ;(async()=>{try{await loadSnapshot();renderUrgentOptions();await refresh()}catch{document.getElementById('statusBody').textContent=od.storageError}})()
 </script>
