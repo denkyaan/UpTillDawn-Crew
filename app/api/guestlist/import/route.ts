@@ -2,6 +2,7 @@ import {getCloudflareContext} from '@opennextjs/cloudflare'
 import ExcelJS from 'exceljs'
 import {z} from 'zod'
 import {createClient} from '@/lib/supabase/crew-server'
+import {parseGuestlistDelimited} from '../../../../lib/events/guestlist-delimited'
 import { validateUploadSecurity } from '@/lib/upload-security'
 
 export const runtime='nodejs'
@@ -70,14 +71,6 @@ function rowsFromMatrix(matrix:string[][]){
     headers.forEach((header,index)=>{row[header]=values[index]||''})
     return mapRow(row)
   }).filter(row=>row.name)
-}
-
-function parseDelimited(text:string){
-  const lines=text.replace(/^\uFEFF/,'').split(/\r?\n/).filter(line=>line.trim())
-  if(!lines.length)return []
-  const sample=lines[0]
-  const delimiter=sample.includes('\t')?'\t':sample.includes(';')?';':','
-  return rowsFromMatrix(lines.map(line=>line.split(delimiter).map(cell=>cell.trim().replace(/^"(.*)"$/,'$1').replace(/""/g,'"'))))
 }
 
 function parseAiJson(raw:unknown){
@@ -172,7 +165,7 @@ async function parseUpload(file:File){
   }
 
   if(name.endsWith('.csv')||name.endsWith('.txt')){
-    const rows=parseDelimited(await file.text())
+    const rows=rowsFromMatrix(parseGuestlistDelimited(await file.text()))
     if(rows.length)return rows
   }
 

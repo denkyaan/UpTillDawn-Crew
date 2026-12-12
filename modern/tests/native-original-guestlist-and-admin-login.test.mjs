@@ -105,3 +105,22 @@ test("QA guestlist writes are disabled before original backend, SQL or AI execut
  assert.deepEqual(await res.json(),{error:"migration_writes_disabled"})
  assert.equal(calls,0)
 })
+
+test("guestlist keeps quoted separators and multiline notes in the correct column",async()=>{
+ const csv='\uFEFFartiest;plaatsen;drank;notitie;backstage\r\n"DJ Test; Duo";2;Water;"VIP first line\r\nsecond ""line""";"Quiet; room"\r\n'
+ const f=db()
+ const result=await nativeGuestlistImport(f,event,request("/api/guestlist/import",form(new File([csv],"guests.csv",{type:"text/csv"}))))
+ assert.equal(result.status,200)
+ assert.deepEqual(f.calls.at(-1).args.p_entries,[{
+  name:"DJ Test; Duo",type:"artist",spots:"2",notes:'VIP first line\r\nsecond "line"',drinks:"Water",hospitality_notes:"Quiet; room"
+ }])
+})
+
+test("malformed guestlist does not import valid prefix rows",async()=>{
+ const csv='name,spots\nGood,2\n"missing closing quote,1'
+ const f=db()
+ const result=await nativeGuestlistImport(f,event,request("/api/guestlist/import",form(new File([csv],"guests.csv",{type:"text/csv"}))))
+ assert.equal(result.status,400)
+ assert.match((await result.json()).error,/aanhalingstekens/)
+ assert.deepEqual(f.calls.map(x=>x.name),["upt_is_approved","upt_is_admin"])
+})

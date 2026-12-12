@@ -33,6 +33,8 @@ const ROWS:Record<string,Row>={
   "Gebruik een XLSX-, CSV- of TXT-bestand.":{fr:"Utilisez un fichier XLSX, CSV ou TXT.",en:"Use an XLSX, CSV, or TXT file.",de:"Verwende eine XLSX-, CSV- oder TXT-Datei."},
   "Evenement en bestand zijn verplicht.":{fr:"L’événement et le fichier sont obligatoires.",en:"Event and file are required.",de:"Veranstaltung und Datei sind erforderlich."},
   "Geen bruikbare guestlistregels gevonden.":{fr:"Aucune ligne de guestlist exploitable trouvée.",en:"No usable guestlist rows found.",de:"Keine brauchbaren Gästelistenzeilen gefunden."},
+  "Ongeldig CSV- of tekstbestand. Controleer de aanhalingstekens.":{fr:"Fichier CSV ou texte invalide. Vérifiez les guillemets.",en:"Invalid CSV or text file. Check the quotation marks.",de:"Ungültige CSV- oder Textdatei. Prüfen Sie die Anführungszeichen."},
+  "Het importbestand bevat te veel kolommen.":{fr:"Le fichier d’import contient trop de colonnes.",en:"The import file has too many columns.",de:"Die Importdatei enthält zu viele Spalten."},
   "Maximaal 1000 regels per import.":{fr:"Maximum 1000 lignes par import.",en:"Maximum 1000 rows per import.",de:"Maximal 1000 Zeilen pro Import."},
   "Geef een geldig bedrag.":{fr:"Saisissez un montant valide.",en:"Enter a valid amount.",de:"Gib einen gültigen Betrag ein."},
   "Alleen admin kan de guestlist beheren.":{fr:"Seul un admin peut gérer la guestlist.",en:"Only an admin can manage the guestlist.",de:"Nur ein Admin kann die Gästeliste verwalten."},
