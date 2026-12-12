@@ -1,0 +1,129 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import {readFileSync} from 'node:fs'
+import {fileURLToPath} from 'node:url'
+import {createContext,Script} from 'node:vm'
+
+const swPath=fileURLToPath(new URL('../public/sw.js',import.meta.url))
+const source=readFileSync(swPath,'utf8')
+const origin='http://127.0.0.1:8000'
+const assets=['/offline.html','/offline-public.html','/offline-content.js','/up-till-dawn-mark.webp']
+function fixture(){
+ const handlers=new Map(),history=[],cacheName=source.match(/const CACHE='([^']+)'/)?.[1]
+ let network=async()=>{throw new Error('test network offline')},ocrCached=null
+ const cache={addAll:async paths=>{history.push(['precache',Array.from(paths)])},
+  match:async()=>ocrCached,put:async(request,response)=>{history.push(['put',request.url,response.status])}}
+ const caches={
+  open:async name=>{history.push(['open',name]);return cache},
+  keys:async()=>['uptilldawn-public-v12','uptilldawn-ocr-v1',cacheName,'unrelated'],
+  delete:async key=>{history.push(['delete',key]);return true},
+  match:async input=>typeof input!=='string'?null:new Response(input==='/offline.html'?'<main>Private fixture</main></body>':'<main>Public fixture</main>',{headers:{'content-type':'text/html'}}),
+ }
+ let windows=[]
+ const self={location:{origin},addEventListener:(type,fn)=>handlers.set(type,fn),skipWaiting:async()=>{history.push(['skip'])},
+  clients:{claim:async()=>{history.push(['claim'])},matchAll:async()=>windows,
+   openWindow:async url=>history.push(['window',url])},
+  registration:{update:async()=>history.push(['update']),showNotification:async(title,options)=>history.push(['notification',title,options]),
+   pushManager:{subscribe:async()=>({endpoint:'http://127.0.0.1:8000/local-subscription',toJSON:()=>({endpoint:'http://127.0.0.1:8000/local-subscription',keys:{p256dh:'fixture-a',auth:'fixture-b'}})})}},
+  navigator:{setAppBadge:async n=>history.push(['badge',n]),clearAppBadge:async()=>history.push(['badge-cleared'])}}
+ new Script(source,{filename:swPath}).runInContext(createContext({self,caches,URL,Response,atob,fetch:(...args)=>network(...args)}))
+ const dispatch=(name,fields={})=>{
+  const promises=[]
+  let response
+  handlers.get(name)({...fields,waitUntil:promise=>promises.push(promise),respondWith:value=>{response=value}})
+  return {pending:Promise.all(promises),response}
+ }
+ return {cacheName,history,dispatch,setNetwork:handler=>{network=handler},setOcrCache:value=>{ocrCached=value},setWindows:value=>{windows=value}}
+}
+
+test('offline Worker waits for activation and removes only replaced app cache',async()=>{
+ const {cacheName,history,dispatch}=fixture()
+ await dispatch('install').pending
+ assert.deepEqual(history,[['open',cacheName],['precache',assets]])
+ await dispatch('message',{data:{type:'other'}}).pending
+ assert.equal(history.some(([action])=>action==='skip'),false)
+ await dispatch('message',{data:{type:'UPT_ACTIVATE_UPDATE'}}).pending
+ await dispatch('activate').pending
+ assert.deepEqual(history.slice(2),[['skip'],['delete','uptilldawn-public-v12'],['claim']])
+})
+
+test('offline Worker keeps public fallback separate and injects operational content for private navigation',async()=>{
+ const {dispatch}=fixture()
+ const request=path=>({url:origin+path,method:'GET',mode:'navigate'})
+ const open=path=>dispatch('fetch',{request:request(path)}).response
+ for(const route of ['/login','/login/administration','/auth/reset']){
+  const response=await open(route)
+  assert.equal(await response.text(),'<main>Public fixture</main>')
+ }
+ const privatePage=await open('/events')
+ assert.equal(privatePage.headers.get('cache-control'),'no-store')
+ assert.equal(await privatePage.text(),'<main>Private fixture</main><script src="/offline-content.js"></script></body>')
+ assert.equal(dispatch('fetch',{request:{...request('/events'),method:'POST'}}).response,undefined)
+ assert.equal(dispatch('fetch',{request:{...request('/events'),url:'https://example.invalid/events'}}).response,undefined)
+})
+
+test('offline Worker serves OCR cache hits and stores only successful local responses',async()=>{
+ const {dispatch,setNetwork,setOcrCache,history}=fixture()
+ const request={url:origin+'/vendor/ocr/model',method:'GET',mode:'cors'}
+ setOcrCache(new Response('cached'))
+ assert.equal(await (await dispatch('fetch',{request}).response).text(),'cached')
+ setOcrCache(null)
+ setNetwork(async()=>new Response('no file',{status:404}))
+ assert.equal((await dispatch('fetch',{request}).response).status,404)
+ assert.equal(history.some(([action])=>action==='put'),false)
+ setNetwork(async()=>new Response('updated'))
+ assert.equal(await (await dispatch('fetch',{request}).response).text(),'updated')
+ assert.deepEqual(history.at(-1),['put',request.url,200])
+})
+
+test('offline Worker shows a scoped notification and focuses or opens its same-origin page',async()=>{
+ const {dispatch,history,setWindows}=fixture()
+ setWindows([{url:origin+'/events',postMessage:message=>history.push(['refresh',message.type]),
+  navigate:async url=>history.push(['navigate',url]),focus:async()=>history.push(['focus'])}])
+ await dispatch('push',{data:{json:()=>({title:'Fixture',body:'Offline notice',link:'/tasks',notificationId:'n1',badgeCount:2})}}).pending
+ const call=history.find(([action])=>action==='notification')
+ assert.equal(call[1],'Fixture')
+ assert.equal(call[2].tag,'uptilldawn-n1')
+ assert.equal(call[2].data.url,'/tasks')
+ assert.ok(history.some(([action,n])=>action==='badge'&&n===2))
+ assert.ok(history.some(([action,value])=>action==='refresh'&&value==='UPT_PUSH_REFRESH'))
+ const notification={data:{url:'/tasks'},close:()=>history.push(['close'])}
+ await dispatch('notificationclick',{notification}).pending
+ assert.deepEqual(history.slice(-3),[['close'],['navigate',origin+'/tasks'],['focus']])
+ setWindows([])
+ await dispatch('notificationclick',{notification:{data:{},close:()=>{}}}).pending
+ assert.deepEqual(history.at(-1),['window',origin+'/notifications'])
+})
+
+test('offline Worker renews a synthetic subscription and falls back to refreshing open clients on failure',async()=>{
+ const {dispatch,history,setNetwork,setWindows}=fixture()
+ let saved
+ setWindows([{url:origin,postMessage:message=>history.push(['refresh',message.type])}])
+ setNetwork(async(path,options)=>{
+  if(path==='/api/push/config')return new Response(JSON.stringify({publicKey:'AQ'}))
+  assert.equal(path,'/api/push/subscription')
+  assert.equal(options.method,'POST')
+  saved=JSON.parse(options.body);return new Response('{}')
+ })
+ await dispatch('pushsubscriptionchange').pending
+ assert.equal(saved.endpoint,origin+'/local-subscription')
+ assert.equal(history.some(([action])=>action==='refresh'),false)
+ setNetwork(async()=>new Response('{}',{status:503}))
+ await dispatch('pushsubscriptionchange').pending
+ assert.deepEqual(history.at(-1),['refresh','UPT_PUSH_REFRESH'])
+})
+
+test('only the configured periodic refresh tag checks the manifest and signals synthetic clients',async()=>{
+ const {dispatch,history,setNetwork,setWindows}=fixture()
+ setWindows([{url:origin,postMessage:message=>history.push(['refresh',message.type])}])
+ setNetwork(async(path,options)=>{
+  assert.equal(path,'/manifest.webmanifest')
+  assert.equal(options.cache,'no-store')
+  history.push(['manifest'])
+  return new Response('{}')
+ })
+ await dispatch('periodicsync',{tag:'not-the-refresh-tag'}).pending
+ assert.deepEqual(history,[])
+ await dispatch('periodicsync',{tag:'uptilldawn-app-refresh'}).pending
+ assert.deepEqual(history,[['update'],['manifest'],['refresh','UPT_PUSH_REFRESH']])
+})
