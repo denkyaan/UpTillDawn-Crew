@@ -280,3 +280,19 @@ uploaded record’s exact event and fields. Malformed files are rejected
 without importing even valid prefix rows. Tests also cover spreadsheet
 imports and unchanged strict comma-only invoice/ticket parsing. All test
 records and database replies are synthetic; no provider or live events.
+
+### Shared client error guidance
+
+Functional tests import the real shared error handler and UI translation
+runtime. The error-specific copy is shipped with that handler, not in the
+initial application shell. They verify localized feedback for offline/timeout, conflicting
+data, sign-in, permissions, duplicates, validation and inactive event or
+shift paths in NL/FR/EN/DE. Safe domain guidance is preserved and known
+technical database diagnostics are not surfaced directly. This checks
+client feedback, not the live Error AI model or escalation scheduler.
+The loopback guestlist browser suite runs the actual upload form and Worker
+parser on desktop and mobile in all four languages. It cuts the first
+request before it reaches the handler, checks the localized offline
+message, blocks an invalid CSV without writing and then verifies the
+exact corrected upload. Optional Chromium evidence measures only the
+original import form, not the app-wide browser footprint.
