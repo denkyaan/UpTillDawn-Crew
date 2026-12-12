@@ -177,6 +177,7 @@ export function clientSource(file,options={}){
  return {code:js,map}
 }
 const mappedRouteSources=[
+ 'app/(app)/crew/page.tsx',
  'app/(app)/notifications/page.tsx',
  'app/(app)/portals/administration/modules/invoices/[id]/page.tsx',
  'components/administration/administration-overview-dashboard.tsx',

@@ -5,9 +5,16 @@ import { getCurrentUser } from '@/lib/actions/auth'
 import { setPersonnelBlock } from '@/lib/actions/personnel'
 import { nlRole } from '@/lib/ui-nl'
 import { PendingSubmitButton } from '@/components/ui/pending-submit-button'
+import { requestUiLocale } from '@/lib/server-locale'
 import { PersonnelDeleteButton } from '@/components/admin/personnel-delete-button'
 
 export const dynamic='force-dynamic'
+const crewDirectoryCopy={
+ nl:{heading:'Personeel',staffError:'Personeelslijst kon niet worden geladen.',adminError:'Personeelsgegevens konden niet worden geladen.',retry:'Opnieuw proberen',noColleagues:'Geen medewerkers beschikbaar in je personeelslijst.',active:(n:number)=>`${n} actief`,shifts:(n:number)=>`${n} komende shifts`,tasks:(n:number)=>`${n} openstaande toewijzingen`,shiftsUnknown:'Komende shifts niet beschikbaar',tasksUnknown:'Openstaande toewijzingen niet beschikbaar',portalsUnknown:'Portaalrollen niet beschikbaar',reason:'Reden voor blokkering (optioneel)',reasonHelp:'Noteer waarom je de toegang van deze medewerker blokkeert.'},
+ fr:{heading:'Personnel',staffError:'Impossible de charger la liste du personnel.',adminError:'Impossible de charger les données du personnel.',retry:'Réessayer',noColleagues:'Aucun membre du personnel disponible dans votre liste.',active:(n:number)=>`${n} en service`,shifts:(n:number)=>`${n} services à venir`,tasks:(n:number)=>`${n} missions ouvertes`,shiftsUnknown:'Services à venir indisponibles',tasksUnknown:'Missions ouvertes indisponibles',portalsUnknown:'Rôles des portails indisponibles',reason:'Motif du blocage (facultatif)',reasonHelp:'Indiquez pourquoi vous bloquez l’accès de cette personne.'},
+ en:{heading:'Staff',staffError:'Could not load the staff directory.',adminError:'Could not load staff details.',retry:'Try again',noColleagues:'No staff members are available in your directory.',active:(n:number)=>`${n} active`,shifts:(n:number)=>`${n} upcoming shifts`,tasks:(n:number)=>`${n} open assignments`,shiftsUnknown:'Upcoming shifts unavailable',tasksUnknown:'Open assignments unavailable',portalsUnknown:'Portal roles unavailable',reason:'Reason for blocking (optional)',reasonHelp:'Explain why you are blocking this staff member’s access.'},
+ de:{heading:'Personal',staffError:'Die Personalliste konnte nicht geladen werden.',adminError:'Personaldaten konnten nicht geladen werden.',retry:'Erneut versuchen',noColleagues:'In deiner Personalliste sind keine Mitarbeitenden verfügbar.',active:(n:number)=>`${n} aktiv`,shifts:(n:number)=>`${n} anstehende Schichten`,tasks:(n:number)=>`${n} offene Zuweisungen`,shiftsUnknown:'Anstehende Schichten nicht verfügbar',tasksUnknown:'Offene Zuweisungen nicht verfügbar',portalsUnknown:'Portalrollen nicht verfügbar',reason:'Grund für die Sperre (optional)',reasonHelp:'Gib an, warum du den Zugang dieser Person sperrst.'},
+} as const
 
 export default async function Page({searchParams}:{searchParams?:Promise<{user?:string}>}){
   const params=searchParams?await searchParams:{}
@@ -15,10 +22,12 @@ export default async function Page({searchParams}:{searchParams?:Promise<{user?:
   if(!current)redirect('/login')
   const s=await createClient()
   const isAdmin=current.isAdmin===true
+  const t=crewDirectoryCopy[await requestUiLocale()]
+  const retryLink=<a href="" className="inline-flex rounded-lg border px-3 py-2 text-sm font-semibold" data-no-translate>{t.retry}</a>
 
   if(!isAdmin){
     const {data:crew,error}=await s.rpc('upt_crew_directory')
-    if(error)return <main className="mx-auto max-w-4xl p-4 md:p-8"><h1 className="text-3xl font-black">Personeel</h1><p className="mt-4">Personeelslijst kon niet worden geladen.</p></main>
+    if(error||!Array.isArray(crew))return <main className="mx-auto max-w-4xl space-y-4 p-4 md:p-8" data-no-translate><h1 className="text-3xl font-black">{t.heading}</h1><div className="space-y-2 rounded-xl border p-4"><p role="alert">{t.staffError}</p>{retryLink}</div></main>
     const photos=new Map<string,string>()
     await Promise.all((crew||[]).filter(member=>member.profile_photo_url).map(async member=>{
       const {data}=await s.storage.from('profile-photos').createSignedUrl(member.profile_photo_url!,300)
@@ -26,6 +35,7 @@ export default async function Page({searchParams}:{searchParams?:Promise<{user?:
     }))
     return <main className="mx-auto max-w-4xl space-y-5 p-4 pb-28 md:p-8">
       <div><h1 className="text-3xl font-black">Personeel</h1><p className="text-sm text-muted-foreground">Contactgegevens van personeel waarmee je operationeel kunt samenwerken.</p></div>
+      {crew.length===0&&<p data-no-translate>{t.noColleagues}</p>}
       <div className="grid gap-3 sm:grid-cols-2">{(crew||[]).map(member=><article key={member.id} className="flex items-center gap-4 rounded-2xl border p-4">
         <div className="relative grid h-16 w-16 shrink-0 place-items-center overflow-hidden rounded-xl border bg-muted text-xl font-black">{photos.get(member.id)?<Image src={photos.get(member.id)!} alt="" fill sizes="64px" unoptimized className="object-cover"/>:(member.full_name||'?').trim().charAt(0).toUpperCase()}</div>
         <div className="min-w-0"><h2 className="truncate font-bold">{member.full_name||'Naam ontbreekt'}</h2>{member.phone_number?<a href={`tel:${member.phone_number}`} className="break-all text-sm underline">{member.phone_number}</a>:<p className="text-sm text-muted-foreground">Geen telefoonnummer</p>}</div>
@@ -33,7 +43,7 @@ export default async function Page({searchParams}:{searchParams?:Promise<{user?:
     </main>
   }
 
-  const [{data,error},{data:shiftRows},{data:taskRows},{data:portalAssignments}]=await Promise.all([
+  const [{data,error},{data:shiftRows,error:shiftError},{data:taskRows,error:taskError},{data:portalAssignments,error:portalError}]=await Promise.all([
     s.rpc('upt_admin_personnel_details_v2'),
     s.from('shifts')
       .select('id,user_id,event_id,workplace_id,role_name,scheduled_start,scheduled_end,status,response_status,events(name),workplaces(name)')
@@ -44,20 +54,25 @@ export default async function Page({searchParams}:{searchParams?:Promise<{user?:
     s.from('task_assignments').select('id,user_id,status').neq('status','COMPLETED').limit(2000),
     s.from('portal_role_assignments').select('user_id,portal,role,approved,revoked_at').limit(5000),
   ])
-  const crew=(data||[]).filter(person=>person.approved).sort((a,b)=>Number(b.id===params.user)-Number(a.id===params.user))
+  if(error||!Array.isArray(data))return <main className="mx-auto max-w-7xl space-y-4 p-4 md:p-8" data-no-translate><h1 className="text-3xl font-black">{t.heading}</h1><div className="space-y-2 rounded-xl border p-4"><p role="alert">{t.adminError}</p>{retryLink}</div></main>
+  const shiftsLoaded=!shiftError&&Array.isArray(shiftRows)
+  const tasksLoaded=!taskError&&Array.isArray(taskRows)
+  const portalsLoaded=!portalError&&Array.isArray(portalAssignments)
+  const partialDirectory=!shiftsLoaded||!tasksLoaded||!portalsLoaded
+  const crew=data.filter(person=>person.approved).sort((a,b)=>Number(b.id===params.user)-Number(a.id===params.user))
   const photos=new Map<string,string>()
   await Promise.all(crew.filter(person=>person.profile_photo_url).map(async person=>{
     const {data:signed}=await s.storage.from('profile-photos').createSignedUrl(person.profile_photo_url!,300)
     if(signed?.signedUrl)photos.set(person.id,signed.signedUrl)
   }))
   const shiftsByUser=new Map<string,typeof shiftRows>()
-  for(const shift of shiftRows||[]){
+  for(const shift of shiftsLoaded?shiftRows:[]){
     const currentRows=shiftsByUser.get(shift.user_id)||[]
     currentRows.push(shift)
     shiftsByUser.set(shift.user_id,currentRows)
   }
   const taskCount=new Map<string,number>()
-  for(const task of taskRows||[])taskCount.set(task.user_id,(taskCount.get(task.user_id)||0)+1)
+  for(const task of tasksLoaded?taskRows:[])taskCount.set(task.user_id,(taskCount.get(task.user_id)||0)+1)
 
   return <main className="mx-auto max-w-7xl space-y-5 p-4 pb-28 md:p-8">
     <header className="flex flex-wrap items-end justify-between gap-3">
@@ -66,22 +81,26 @@ export default async function Page({searchParams}:{searchParams?:Promise<{user?:
         <h1 className="text-3xl font-black">Personeel</h1>
         <p className="mt-1 text-sm text-muted-foreground">Beheer goedgekeurde medewerkers, rollen, toegang, contactgegevens en komende planning. Nieuwe accounts staan onder Goedkeuringen.</p>
       </div>
-      <span className="rounded-full border px-3 py-2 text-sm font-black">{crew.length} actief</span>
+      <span className="rounded-full border px-3 py-2 text-sm font-black"><span data-no-translate>{t.active(crew.length)}</span></span>
     </header>
 
-    {error&&<p className="rounded-xl border border-red-500/40 p-4 text-red-500">Personeelsgegevens konden niet worden geladen.</p>}
+    {partialDirectory&&<div className="space-y-2 rounded-xl border border-amber-500 p-4" data-no-translate>
+      <ul className="space-y-1 text-sm" role="status">{!shiftsLoaded&&<li>{t.shiftsUnknown}</li>}{!tasksLoaded&&<li>{t.tasksUnknown}</li>}{!portalsLoaded&&<li>{t.portalsUnknown}</li>}</ul>
+      {retryLink}
+    </div>}
     <div className="grid gap-4 xl:grid-cols-2">{crew.map(person=>{
       const own=person.id===current.id
       const future=shiftsByUser.get(person.id)||[]
       const next=future[0]
       const focused=person.id===params.user
+      const assignedPortals=portalsLoaded?portalAssignments.filter(a=>a.user_id===person.id&&a.approved&&!a.revoked_at):[]
       return <article id={focused?'personnel-focus':undefined} key={person.id} className={'rounded-2xl border p-4 '+(focused?'border-violet-500/70 ring-1 ring-violet-500/20':'')}>
         <div className="flex gap-4">
           <div className="relative grid h-20 w-20 shrink-0 place-items-center overflow-hidden rounded-xl border bg-muted text-xl font-black">{photos.get(person.id)?<Image src={photos.get(person.id)!} alt="" fill sizes="80px" unoptimized className="object-cover"/>:(person.full_name||'?').trim().charAt(0).toUpperCase()}</div>
           <div className="min-w-0 flex-1">
             <div className="flex flex-wrap items-center gap-2"><h2 className="text-lg font-black">{person.full_name||'Naam ontbreekt'}</h2>{person.account_blocked&&<span className="rounded-full border border-red-500/50 px-2 py-1 text-xs font-black text-red-500">GEBLOKKEERD</span>}</div>
             <p className="break-all text-sm text-muted-foreground">{person.email||'Geen e-mail'}</p>
-            <p className="text-sm text-muted-foreground">{nlRole(person.role)} · {(portalAssignments||[]).filter(a=>a.user_id===person.id&&a.approved&&!a.revoked_at).map(a=>a.portal==="promotion"?"Promotie":a.portal==="administration"?"Administratie":a.role==="event_responsible"?"Evenementverantwoordelijke":"Evenementpersoneel").join(" · ")}{(portalAssignments||[]).some(a=>a.user_id===person.id&&a.approved&&!a.revoked_at)?" · ":""}{future.length} komende shift(s) · {taskCount.get(person.id)||0} open taak/toewijzing(en)</p>
+            <p className="text-sm text-muted-foreground">{nlRole(person.role)}{assignedPortals.length>0&&<> · {assignedPortals.map(a=>a.portal==="promotion"?"Promotie":a.portal==="administration"?"Administratie":a.role==="event_responsible"?"Evenementverantwoordelijke":"Evenementpersoneel").join(" · ")}</>} · <span data-no-translate>{shiftsLoaded?t.shifts(future.length):t.shiftsUnknown}</span> · <span data-no-translate>{tasksLoaded?t.tasks(taskCount.get(person.id)||0):t.tasksUnknown}</span></p>
           </div>
         </div>
 
@@ -108,7 +127,7 @@ export default async function Page({searchParams}:{searchParams?:Promise<{user?:
           <div className="space-y-2 rounded-xl border p-3">
             {own?<p className="text-xs text-muted-foreground">Je eigen beheeraccount kan hier niet worden geblokkeerd, gedegradeerd of verwijderd.</p>:person.account_blocked
               ? <form action={setPersonnelBlock}><input type="hidden" name="user_id" value={person.id}/><input type="hidden" name="blocked" value="false"/><PendingSubmitButton pendingLabel="DEBLOKKEREN…" className="rounded-lg border border-emerald-500/50 px-4 py-2 font-semibold text-emerald-600">DEBLOKKEREN</PendingSubmitButton></form>
-              : <form action={setPersonnelBlock} className="grid gap-2"><input type="hidden" name="user_id" value={person.id}/><input type="hidden" name="blocked" value="true"/><input name="reason" maxLength={1000} placeholder="Reden blokkering (optioneel)" className="rounded-lg border bg-background p-2"/><PendingSubmitButton pendingLabel="BLOKKEREN…" className="rounded-lg border border-amber-500/60 px-4 py-2 font-semibold text-amber-600">BLOKKEREN</PendingSubmitButton></form>}
+              : <form action={setPersonnelBlock} className="grid gap-2"><input type="hidden" name="user_id" value={person.id}/><input type="hidden" name="blocked" value="true"/><div className="grid gap-1 text-sm" data-no-translate><label htmlFor={`crew-block-reason-${person.id}`}>{t.reason}</label><input id={`crew-block-reason-${person.id}`} name="reason" maxLength={1000} aria-describedby={`crew-block-help-${person.id}`} className="rounded-lg border bg-background p-2"/><p id={`crew-block-help-${person.id}`} className="text-xs text-muted-foreground">{t.reasonHelp}</p></div><PendingSubmitButton pendingLabel="BLOKKEREN…" className="rounded-lg border border-amber-500/60 px-4 py-2 font-semibold text-amber-600">BLOKKEREN</PendingSubmitButton></form>}
             {!own&&<div><PersonnelDeleteButton userId={person.id} name={person.full_name||'Naam ontbreekt'}/><p className="mt-1 text-xs text-muted-foreground">Alleen gebruiken wanneer het account echt moet verdwijnen. Operationele auditgegevens blijven waar vereist behouden.</p></div>}
           </div>
         </div>

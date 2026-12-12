@@ -967,119 +967,112 @@
   },
   {
     "file": "app/(app)/crew/page.tsx",
-    "line": 13,
+    "line": 19,
     "kind": "functie",
     "label": "Page",
     "handler": "Page"
   },
   {
     "file": "app/(app)/crew/page.tsx",
-    "line": 22,
+    "line": 26,
+    "kind": "a",
+    "label": "{t.retry}",
+    "handler": "href=\"\""
+  },
+  {
+    "file": "app/(app)/crew/page.tsx",
+    "line": 30,
+    "kind": "h1",
+    "label": "{t.heading}",
+    "handler": ""
+  },
+  {
+    "file": "app/(app)/crew/page.tsx",
+    "line": 37,
     "kind": "h1",
     "label": "Personeel",
     "handler": ""
   },
   {
     "file": "app/(app)/crew/page.tsx",
-    "line": 29,
-    "kind": "h1",
-    "label": "Personeel",
-    "handler": ""
-  },
-  {
-    "file": "app/(app)/crew/page.tsx",
-    "line": 32,
+    "line": 41,
     "kind": "h2",
     "label": "{member.full_name||'Naam ontbreekt'}",
     "handler": ""
   },
   {
     "file": "app/(app)/crew/page.tsx",
-    "line": 32,
+    "line": 41,
     "kind": "a",
     "label": "{member.phone_number}",
     "handler": "href={`tel:${member.phone_number}`}"
   },
   {
     "file": "app/(app)/crew/page.tsx",
-    "line": 67,
+    "line": 57,
+    "kind": "h1",
+    "label": "{t.heading}",
+    "handler": ""
+  },
+  {
+    "file": "app/(app)/crew/page.tsx",
+    "line": 81,
     "kind": "h1",
     "label": "Personeel",
     "handler": ""
   },
   {
     "file": "app/(app)/crew/page.tsx",
-    "line": 83,
+    "line": 101,
     "kind": "h2",
     "label": "{person.full_name||'Naam ontbreekt'}",
     "handler": ""
   },
   {
     "file": "app/(app)/crew/page.tsx",
-    "line": 108,
-    "kind": "form",
-    "label": "Rol Personeel Verantwoordelijke Beheerder ROL OPSLAAN",
-    "handler": "action={setPersonnelRole}"
-  },
-  {
-    "file": "app/(app)/crew/page.tsx",
-    "line": 109,
-    "kind": "input",
-    "label": "",
-    "handler": ""
-  },
-  {
-    "file": "app/(app)/crew/page.tsx",
-    "line": 111,
-    "kind": "select",
-    "label": "Personeel Verantwoordelijke Beheerder",
-    "handler": ""
-  },
-  {
-    "file": "app/(app)/crew/page.tsx",
-    "line": 120,
+    "line": 129,
     "kind": "form",
     "label": "DEBLOKKEREN",
     "handler": "action={setPersonnelBlock}"
   },
   {
     "file": "app/(app)/crew/page.tsx",
-    "line": 120,
+    "line": 129,
     "kind": "input",
     "label": "",
     "handler": ""
   },
   {
     "file": "app/(app)/crew/page.tsx",
-    "line": 120,
+    "line": 129,
     "kind": "input",
     "label": "",
     "handler": ""
   },
   {
     "file": "app/(app)/crew/page.tsx",
-    "line": 121,
+    "line": 130,
     "kind": "form",
-    "label": "BLOKKEREN",
+    "label": "{t.reason} {t.reasonHelp} BLOKKEREN",
     "handler": "action={setPersonnelBlock}"
   },
   {
     "file": "app/(app)/crew/page.tsx",
-    "line": 121,
+    "line": 130,
     "kind": "input",
     "label": "",
     "handler": ""
   },
   {
     "file": "app/(app)/crew/page.tsx",
-    "line": 121,
+    "line": 130,
     "kind": "input",
     "label": "",
     "handler": ""
   },
   {
     "file": "app/(app)/crew/page.tsx",
-    "line": 121,
+    "line": 130,
     "kind": "input",
     "label": "",
     "handler": ""

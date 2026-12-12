@@ -1,0 +1,110 @@
+import assert from 'node:assert/strict'
+import {createServer} from 'node:http'
+import {readFile} from 'node:fs/promises'
+import {join,resolve} from 'node:path'
+import {chromium} from 'playwright'
+import {builtBrowserChunkEvidence} from '../tooling/chromium-source-evidence.mjs'
+
+const port=55446, origin='http://127.0.0.1:'+port, database='http://127.0.0.1:54321'
+assert.equal(process.env.BOT_SUPABASE_URL,database,'DISPOSABLE_CI_DATABASE_REQUIRED')
+const root=resolve(process.env.QA_OFFICE_STATIC_ROOT||new URL('../dist',import.meta.url).pathname)
+const evidence=process.env.UPT_LOCAL_ROUTE_SOURCE_MAP==='1'?builtBrowserChunkEvidence({
+ root:resolve(import.meta.dirname,'../..'),dist:root,origin,fixture:'crew-directory-read-recovery-routed',
+ tracked:['app/(app)/crew/page.tsx'],
+}):null
+const actorId='8bf9ce34-a2c7-4a1f-bfff-76b309e31be4'
+const actor={id:actorId,email:'office@example.invalid',aud:'authenticated',role:'authenticated',app_metadata:{},user_metadata:{},identities:[],created_at:'2026-01-01T00:00:00Z'}
+const profile={id:actorId,role:'staff',effective_role:'staff',approved:true,account_blocked:false,is_owner:false,full_name:'Fictieve medewerker',email:actor.email,verified_email:actor.email}
+const encode=o=>Buffer.from(JSON.stringify(o)).toString('base64url')
+const expires_at=Math.floor(Date.now()/1000)+3600
+const session={access_token:encode({alg:'HS256'})+'.'+encode({sub:actorId,exp:expires_at,role:'authenticated',aal:'aal1'})+'.fixture',token_type:'bearer',refresh_token:'fixture-refresh',expires_at,expires_in:3600,user:actor}
+const server=createServer(async(req,res)=>{
+ const {pathname}=new URL(req.url,origin)
+ const asset=pathname.startsWith('/assets/')||pathname.includes('.')?pathname:'/index.html'
+ const types={js:'application/javascript; charset=utf-8',css:'text/css; charset=utf-8',html:'text/html; charset=utf-8',json:'application/json'}
+ try{res.setHeader('content-type',types[asset.split('.').at(-1)]||'application/octet-stream');res.end(await readFile(join(root,asset)))}
+ catch{res.statusCode=404;res.end()}
+})
+await new Promise(r=>server.listen(port,'127.0.0.1',r))
+const colleague={id:'f2ce260f-a0de-46ab-a168-ddc9ed585b53',full_name:'Crew fixture',approved:true,role:'staff',account_blocked:false,profile_photo_url:null}
+const copy={
+ nl:['Personeelslijst kon niet worden geladen.','Personeelsgegevens konden niet worden geladen.','Opnieuw proberen','actief','Komende shifts niet beschikbaar','Openstaande toewijzingen niet beschikbaar','Portaalrollen niet beschikbaar','komende shifts','openstaande toewijzingen','Reden voor blokkering (optioneel)'],
+ fr:['Impossible de charger la liste du personnel.','Impossible de charger les données du personnel.','Réessayer','en service','Services à venir indisponibles','Missions ouvertes indisponibles','Rôles des portails indisponibles','services à venir','missions ouvertes','Motif du blocage (facultatif)'],
+ en:['Could not load the staff directory.','Could not load staff details.','Try again','active','Upcoming shifts unavailable','Open assignments unavailable','Portal roles unavailable','upcoming shifts','open assignments','Reason for blocking (optional)'],
+ de:['Die Personalliste konnte nicht geladen werden.','Personaldaten konnten nicht geladen werden.','Erneut versuchen','aktiv','Anstehende Schichten nicht verfügbar','Offene Zuweisungen nicht verfügbar','Portalrollen nicht verfügbar','anstehende Schichten','offene Zuweisungen','Grund für die Sperre (optional)'],
+}
+let browser
+try{
+ browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||undefined,args:['--no-sandbox']})
+ for(const [locale,words] of Object.entries(copy))for(const mobile of [false,true]){
+ const ctx=await browser.newContext({locale,serviceWorkers:'block',viewport:{width:mobile?390:1280,height:844},isMobile:mobile,hasTouch:mobile})
+ try{
+  await ctx.addCookies([{name:'sb-127-auth-token',value:'base64-'+encode(session),url:origin},{name:'uptilldawn-language',value:locale,url:origin},{name:'uptilldawn-language-source',value:'account',url:origin}])
+  await ctx.routeWebSocket('**/*',ws=>ws.close())
+  let stage='',isAdmin=false,writes=0
+  await ctx.route('**/*',async r=>{
+   const loc=new URL(r.request().url()), method=r.request().method(), key=loc.pathname.split('/').at(-1)
+   if(loc.origin===origin&&!loc.pathname.startsWith('/api'))return r.continue()
+   if(!['GET','HEAD','OPTIONS'].includes(method)&&(loc.origin===origin||!loc.pathname.includes('/rpc/')))writes++
+   if(loc.origin!==database)return r.fulfill({status:404,json:{}})
+   const headers={'access-control-allow-origin':origin,'access-control-allow-headers':'*','access-control-allow-methods':'GET,POST,HEAD,OPTIONS','access-control-expose-headers':'Retry-After','retry-after':'0'}
+   if(method==='OPTIONS')return r.fulfill({status:204,headers})
+   if(stage===key)return r.fulfill({status:503,json:{code:'PGRST000',message:'PRIVATE diagnostic'},headers})
+   const json=key==='upt_current_session_context'?[isAdmin?{...profile,role:'admin',effective_role:'admin'}:profile]:loc.pathname==='/auth/v1/user'?actor:
+    key==='upt_is_admin'?isAdmin:key==='upt_my_portal_assignments'?[{portal:'events',role:'event_staff',approved:true,revoked_at:null}]:
+    key==='upt_chat_unread_total'||key==='upt_notification_badge_count'?0:
+    ['upt_crew_directory','upt_admin_personnel_details_v2'].includes(key)?[colleague]:[]
+   return r.fulfill({status:200,json,headers})
+  })
+  const page=await ctx.newPage();page.setDefaultTimeout(7500)
+  const url=origin+'/crew?user='+colleague.id
+  const [staffError,adminError,retryLabel,active,shiftsUnknown,tasksUnknown,portalsUnknown,shifts,tasks,reason]=words
+  const retry=page.getByRole('link',{name:retryLabel,exact:true})
+  const card=page.locator('article').filter({has:page.getByRole('heading',{name:colleague.full_name,exact:true})})
+  for(const [failed,text] of [['upt_crew_directory',staffError],['upt_admin_personnel_details_v2',adminError]]){
+   isAdmin=failed==='upt_admin_personnel_details_v2'
+   stage=failed
+   await evidence?.start(page)
+   await page.goto(url,{waitUntil:'domcontentloaded'})
+   await page.getByRole('alert').getByText(text,{exact:true}).waitFor()
+   assert.equal(await page.getByText('0 '+active,{exact:true}).count(),0)
+   assert.equal(await card.count(),0)
+   stage=''
+   await evidence?.finish(page)
+   await evidence?.start(page)
+   await (mobile?retry.tap():retry.click())
+   await card.waitFor()
+   assert.equal(await retry.count(),0)
+   assert.equal(page.url(),url)
+   await evidence?.finish(page)
+  }
+  assert.equal(await page.getByText('1 '+active,{exact:true}).count(),1)
+  await page.getByLabel(reason,{exact:true}).waitFor()
+  assert.ok(await page.getByLabel(reason,{exact:true}).getAttribute('aria-describedby'))
+  for(const [failed,label] of [['shifts',shiftsUnknown],['task_assignments',tasksUnknown],['portal_role_assignments',portalsUnknown]]){
+   stage=failed
+   await evidence?.start(page)
+   await page.goto(url,{waitUntil:'domcontentloaded'})
+   await page.getByRole('status').getByText(label,{exact:true}).waitFor()
+   await card.waitFor()
+   assert.equal(await page.getByText('1 '+active,{exact:true}).count(),1)
+   if(failed==='shifts')assert.equal(await card.getByText('0 '+shifts,{exact:true}).count(),0)
+   if(failed==='task_assignments')assert.equal(await card.getByText('0 '+tasks,{exact:true}).count(),0)
+   stage=''
+   await evidence?.finish(page)
+   await evidence?.start(page)
+   await (mobile?retry.tap():retry.click())
+   await card.getByText('0 '+shifts,{exact:true}).waitFor()
+   await card.getByText('0 '+tasks,{exact:true}).waitFor()
+   assert.equal(await retry.count(),0)
+   assert.equal(await card.getAttribute('id'),'personnel-focus')
+   assert.equal(page.url(),url)
+   await evidence?.finish(page)
+   assert.equal(await page.getByText('PRIVATE diagnostic',{exact:false}).count(),0)
+  }
+  assert.equal(writes,0)
+  console.log('PASS Actual Crew directory failure, Admin partial data recovery, correct active count and optional reason',locale,mobile?'mobile':'desktop')
+ }finally{await ctx.close()}
+ }
+ evidence?.write()
+}finally{await browser?.close();await new Promise(r=>server.close(r))}
