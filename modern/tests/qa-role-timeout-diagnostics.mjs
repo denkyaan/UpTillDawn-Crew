@@ -41,5 +41,7 @@ export function roleTimeoutDom() {
   nav: has('nav'),
   loginForm: has('form input[name="password"]'),
   hidden: document.hidden,
+  chatReadError: has('[data-chat-read-error="true"]'),
+  chatComposer: has('section textarea'),
  }
 }

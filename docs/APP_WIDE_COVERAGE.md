@@ -142,3 +142,13 @@ does not verify a live model, the escalation schedule or Maker diagnostics.
 The offline queue fixture uses actual local IndexedDB transactions on a fake
 account in Chromium. It tests cancellation, aborted removal, a retry, and items
 removed elsewhere without contacting production storage or a remote server.
+
+### Chat route recovery fixture
+
+`modern/tests/qa-chat-route-recovery-browser.mjs` opens the canonical Vite
+`/chat` route as a responsible lead against loopback fixtures, in NL/FR/EN/DE
+and mobile/desktop. It injects a channel-list failure, checks the translated
+alert, retries on the same URL with the selected channel, then leaves private
+avatar signing unresolved while the composer becomes usable. No real account,
+messages, storage, or provider is used. This is a journey result, not a source
+line, role-matrix, or live reliability percentage.

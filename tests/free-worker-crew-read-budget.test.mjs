@@ -55,3 +55,34 @@ test('null URL from a partially denied Supabase batch is ignored without exposin
  const urls=await signedDirectoryPhotoUrls([{id:'denied',profile_photo_url:'profile.png'}],async()=>({data:[{path:'profile.png',signedUrl:null,error:null}],error:null}))
  assert.deepEqual(urls,{})
 })
+
+test('chat can use its first signed avatar batch when a later batch stalls',async()=>{
+ const members=Array.from({length:250},(_,i)=>({id:String(i),profile_photo_url:i+'.jpg'}))
+ const stop=new AbortController()
+ let calls=0
+ let finishLate
+ const late=new Promise(resolve=>{finishLate=resolve})
+ const result=await signedDirectoryPhotoUrls(members,async(paths)=>{
+  calls++
+  if(calls===2){
+   queueMicrotask(()=>stop.abort())
+   return late
+  }
+  return {data:paths.map(path=>({path,signedUrl:'accepted/'+path,error:null})),error:null}
+ },stop.signal)
+ assert.equal(calls,2,'no new storage request after the deadline')
+ assert.equal(Object.keys(result).length,100)
+ assert.equal(result['99'],'accepted/99.jpg')
+ finishLate({data:[{path:'100.jpg',signedUrl:'late',error:null}],error:null})
+ await Promise.resolve()
+ assert.equal(result['100'],undefined,'a stale batch cannot update the delivered map')
+})
+
+test('an expired optional avatar deadline never starts a storage call',async()=>{
+ let called=false
+ assert.deepEqual(await signedDirectoryPhotoUrls([{id:'one',profile_photo_url:'one.jpg'}],async()=>{
+  called=true
+  throw Error('Must not call')
+ },AbortSignal.abort()),{})
+ assert.equal(called,false)
+})

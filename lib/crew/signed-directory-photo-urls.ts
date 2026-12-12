@@ -11,6 +11,7 @@ export type BatchSigner=(paths:string[],expiresIn:number)=>Promise<SignedPhotoBa
 export async function signedDirectoryPhotoUrls(
  members:readonly DirectoryPhotoMember[],
  signMany:BatchSigner,
+ stop?:AbortSignal,
 ):Promise<Record<string,string>>{
  const idsByPath=new Map<string,string[]>()
  for(const member of members){
@@ -25,9 +26,25 @@ export async function signedDirectoryPhotoUrls(
  // Bound batch size to avoid large response bodies, while keeping every
  // authorized directory member eligible for the same private photo.
  for(let i=0;i<paths.length;i+=100){
-  let batch:SignedPhotoBatch
-  try{batch=await signMany(paths.slice(i,i+100),3600)}
-  catch{continue}
+  if(stop?.aborted)break
+  let batch:SignedPhotoBatch|undefined
+  try{
+   if(!stop)batch=await signMany(paths.slice(i,i+100),3600)
+   else{
+    const request=signMany(paths.slice(i,i+100),3600)
+    // Storage's batch API does not expose a caller signal. Stop waiting for
+    // this optional batch and do not start a later one after the deadline.
+    let abort=()=>{}
+    const deadline=new Promise<undefined>(resolve=>{
+     abort=()=>resolve(undefined)
+     stop.addEventListener('abort',abort,{once:true})
+     if(stop.aborted)abort()
+    })
+    try{batch=await Promise.race([request,deadline])}
+    finally{stop.removeEventListener('abort',abort)}
+   }
+  }catch{continue}
+  if(!batch)break
   if(batch.error||!batch.data)continue
   for(const row of batch.data){
    if(row.error||!row.path||!row.signedUrl)continue

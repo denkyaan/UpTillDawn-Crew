@@ -946,7 +946,7 @@
   },
   {
     "file": "app/(app)/chat/page.tsx",
-    "line": 7,
+    "line": 13,
     "kind": "functie",
     "label": "Page",
     "handler": "Page"
@@ -18884,5 +18884,26 @@
     "kind": "button",
     "label": "VERANTWOORDELIJKHEID TOEWIJZEN",
     "handler": ""
+  },
+  {
+    "file": "components/crew/chat-load-recovery.tsx",
+    "line": 5,
+    "kind": "functie",
+    "label": "ChatLoadRecovery",
+    "handler": "ChatLoadRecovery"
+  },
+  {
+    "file": "components/crew/chat-load-recovery.tsx",
+    "line": 9,
+    "kind": "button",
+    "label": "{retry}",
+    "handler": "onClick={()=>router.refresh()}"
+  },
+  {
+    "file": "lib/crew/signed-directory-photo-urls.ts",
+    "line": 11,
+    "kind": "functie",
+    "label": "signedDirectoryPhotoUrls",
+    "handler": "signedDirectoryPhotoUrls"
   }
 ]
