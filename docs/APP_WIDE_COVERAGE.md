@@ -201,3 +201,14 @@ a queue-write failure. It checks that an urgent submission is queued once
 without location if necessary, with the selected event and no stale workplace.
 Only local queue fixtures are used, not live incident creation or dispatch.
 The timeout is accelerated in browser tests; the app uses a 2.5-second budget.
+
+### Early start review after a rejected request
+
+`modern/tests/qa-early-start-review-recovery-browser.mjs` uses the real
+Operations panel with a local review transport. A thrown transport failure
+must restore the controls, preserve the entered time, and request a status
+refresh without resubmitting. A confirmed rejection and successful correction
+are separate scenarios. Eight local Chromium cases check mobile and desktop,
+the four feedback locales, and exact Brussels time conversion. It does not
+approve a real timesheet. Source evidence supports the literal Next
+`(app)` route group even when the map writes `%28app%29`.
