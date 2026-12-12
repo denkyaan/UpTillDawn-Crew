@@ -70,8 +70,8 @@ let origin,bundle
 const server=createServer(async(req,res)=>{
  try{
   const path=new URL(req.url,origin)
-  if(path.pathname==='/bundle.js'){res.writeHead(200,{'Content-Type':'application/javascript'});res.end(bundle.contents);return}
-  if(path.pathname==='/events'){res.writeHead(200,{'Content-Type':'text/html'});res.end('<!doctype html><html lang="nl"><main></main><script src="/bundle.js"></script>');return}
+  if(path.pathname==='/bundle.js'){res.writeHead(200,{'Content-Type':'application/javascript; charset=utf-8'});res.end(bundle.contents);return}
+  if(path.pathname==='/events'){res.writeHead(200,{'Content-Type':'text/html; charset=utf-8'});res.end('<!doctype html><html lang="nl"><main></main><script src="/bundle.js"></script>');return}
   if(path.pathname!=='/api/error-reports'){res.writeHead(404);res.end();return}
   const chunks=[]
   for await(const part of req)chunks.push(part)
@@ -194,6 +194,8 @@ try{
  console.log('PASS desktop capture label NL/FR/EN/DE; no telemetry submitted without user action')
  actor='staff'
  throwOnAnalysisRead=true
+ await coverage?.finish(desk)
+ await coverage?.start(desk)
  await desk.reload()
  for(let i=0;i<5;i++){
   await desk.evaluate(secret=>window.dispatchEvent(new ErrorEvent('error',{message:'New local fixture '+secret})),secret)
@@ -280,8 +282,13 @@ try{
  await recovery.getByRole('status').filter({hasText:'handmatige controle nodig'}).waitFor()
  const reload=recovery.getByRole('button',{name:'PAGINA HANDMATIG HERLADEN'})
  await reload.waitFor()
+ // Chromium can discard the outgoing document's scripts during a reload.
+ // Record its recovery controls before navigating and the fresh script after load.
+ await coverage?.finish(recovery)
+ await coverage?.start(recovery)
  const [navigation]=await Promise.all([recovery.waitForEvent('framenavigated'),reload.click()])
  assert.equal(navigation.url(),origin+'/events')
+ await recovery.waitForLoadState('load')
  assert.equal(attempts,3,'manual reload does not submit a new report')
  await coverage?.finish(recovery)
  coverage?.write()
