@@ -104,8 +104,9 @@ try{
    plugin.onResolve({filter:/^@\/lib\/supabase\/crew-client$/},()=>({path:'client',namespace:'fixture'}))
    plugin.onLoad({filter:/.*/,namespace:'fixture'},()=>({contents:`
     export function createClient(){
-     const channel={on(){return channel},subscribe(){return channel}}
-     return {channel(){return channel},removeChannel(){return Promise.resolve()}}
+     const activity=window.fixtureReportChannels??={opened:0,closed:0}
+     const channel={on(){return channel},subscribe(){activity.opened++;return channel}}
+     return {channel(){return channel},removeChannel(){activity.closed++;return Promise.resolve()}}
     }
    `}))
   }}]
@@ -240,7 +241,7 @@ try{
  const recovery=await browser.newPage()
  await coverage?.start(recovery)
  await recovery.clock.install()
- let attempts=0,statusReads=0
+ let attempts=0,statusReads=0,statusReady=false
  await recovery.route('**/*',async route=>{
   const url=new URL(route.request().url())
   if(url.origin!==origin)return route.abort()
@@ -252,8 +253,8 @@ try{
   assert.equal(url.searchParams.get('id'),id)
   statusReads++
   return route.fulfill({json:{report:{
-   id,status:attempts===2?'open':'failed',auto_action:attempts===2?'none':'reload',
-   maker_action_required:attempts!==2,updated_at:new Date().toISOString(),
+   id,status:statusReady?'failed':'open',auto_action:statusReady?'reload':'none',
+   maker_action_required:statusReady,updated_at:new Date().toISOString(),
   }}})
  })
  await recovery.goto(origin+'/events')
@@ -264,7 +265,7 @@ try{
  }
  await recovery.getByRole('button',{name:'Fout melden',exact:true}).click()
  const send=recovery.getByRole('button',{name:'FOUT MELDEN',exact:true})
- const again=recovery.getByRole('button',{name:'OPNIEUW MELDEN',exact:true})
+ const recheck=recovery.getByRole('button',{name:'OPVOLGING OPNIEUW CONTROLEREN',exact:true})
  await send.click()
  await recovery.getByRole('status').filter({hasText:'Foutrapport kon niet worden verzonden.'}).waitFor()
  assert.equal(statusReads,0,'no follow-up without a valid receipt')
@@ -273,15 +274,26 @@ try{
  await recovery.getByRole('status').filter({hasText:'Fout gemeld.'}).waitFor()
  await recovery.clock.fastForward(45100)
  await recovery.getByRole('status').filter({hasText:'opvolging is nog niet beschikbaar'}).waitFor()
- assert.ok(await again.isEnabled())
+ assert.ok(await recheck.isEnabled())
  assert.equal(await recovery.getByRole('button',{name:'PAGINA HANDMATIG HERLADEN'}).count(),0)
  const stoppedReads=statusReads
  await recovery.clock.fastForward(10000)
  assert.equal(statusReads,stoppedReads,'status polling stops at the deadline')
- await again.click()
+ for(const [language,label] of [['fr','VÉRIFIER À NOUVEAU LE STATUT'],['en','CHECK STATUS AGAIN'],['de','STATUS ERNEUT PRÜFEN'],['nl','OPVOLGING OPNIEUW CONTROLEREN']]){
+  await recovery.evaluate(language=>{
+   document.documentElement.lang=language
+   window.dispatchEvent(new Event('uptilldawn-language-applied'))
+  },language)
+  await recovery.getByRole('button',{name:label,exact:true}).waitFor()
+ }
+ statusReady=true
+ await recheck.click()
  await recovery.getByRole('status').filter({hasText:'handmatige controle nodig'}).waitFor()
  const reload=recovery.getByRole('button',{name:'PAGINA HANDMATIG HERLADEN'})
  await reload.waitFor()
+ await recovery.waitForFunction(()=>window.fixtureReportChannels?.closed>=2)
+ assert.deepEqual(await recovery.evaluate(()=>window.fixtureReportChannels),{opened:2,closed:2},'each polling period removes its subscription once')
+
  // Chromium can discard the outgoing document's scripts during a reload.
  // Record its recovery controls before navigating and the fresh script after load.
  await coverage?.finish(recovery)
@@ -289,7 +301,8 @@ try{
  const [navigation]=await Promise.all([recovery.waitForEvent('framenavigated'),reload.click()])
  assert.equal(navigation.url(),origin+'/events')
  await recovery.waitForLoadState('load')
- assert.equal(attempts,3,'manual reload does not submit a new report')
+ assert.ok(statusReads>stoppedReads,'status retry must read the same saved receipt')
+ assert.equal(attempts,2,'neither status retry nor manual reload submits a new report')
  await coverage?.finish(recovery)
  coverage?.write()
  console.log('PASS report recovery: refused invalid receipt, follow-up expires, retry works and manual reload stays on-page')

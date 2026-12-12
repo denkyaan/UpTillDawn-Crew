@@ -39,6 +39,8 @@ export function ErrorReportButton({
 }){
   const [busy,setBusy]=useState(false)
   const [reportId,setReportId]=useState<string|null>(null)
+  const [followUpRevision,setFollowUpRevision]=useState(0)
+  const watermark=useRef<{id:string;updatedAt:string}|null>(null)
   const [report,setReport]=useState<ReportState|null>(null)
   const [locale,setLocale]=useState<keyof typeof errorReportStatusCopy>('nl')
   const [message,setMessage]=useState<keyof (typeof errorReportStatusCopy)['nl']|null>(null)
@@ -56,11 +58,12 @@ export function ErrorReportButton({
     if(!reportId||terminal)return
     const s=createClient()
     const stop=new AbortController()
-    let lastUpdated=''
     let timer:number|undefined
     const accept=(next:ReportState)=>{
-      if(stop.signal.aborted||next.id!==reportId||next.updated_at<lastUpdated)return
-      lastUpdated=next.updated_at
+      const previous=watermark.current
+      if(stop.signal.aborted||next.id!==reportId||!next.updated_at||
+        previous?.id===reportId&&next.updated_at<previous.updatedAt)return
+      watermark.current={id:reportId,updatedAt:next.updated_at}
       setReport(next)
       if(next.status==='resolved'||next.status==='auto_resolved')setMessage(errorReportMessage.resolved)
       else if(next.status==='dismissed')setMessage(errorReportMessage.dismissed)
@@ -78,6 +81,12 @@ export function ErrorReportButton({
         filter:'id=eq.'+reportId,
       },payload=>accept(payload.new as ReportState))
       .subscribe()
+    let removed=false
+    const remove=()=>{
+      if(removed)return
+      removed=true
+      void s.removeChannel(channel)
+    }
 
     const poll=async()=>{
       if(stop.signal.aborted)return
@@ -97,7 +106,7 @@ export function ErrorReportButton({
       if(stop.signal.aborted)return
       stop.abort()
       if(timer!==undefined)window.clearTimeout(timer)
-      void s.removeChannel(channel)
+      remove()
       setBusy(false)
       setMessage(errorReportMessage.unavailable)
     },45000)
@@ -105,15 +114,16 @@ export function ErrorReportButton({
       stop.abort()
       window.clearTimeout(timeout)
       if(timer!==undefined)window.clearTimeout(timer)
-      void s.removeChannel(channel)
+      remove()
     }
-  },[reportId,terminal])
+  },[reportId,terminal,followUpRevision])
 
   async function submit(){
     if(busy||submitting.current)return
     const request=new AbortController()
     submitting.current=request
     const timeout=window.setTimeout(()=>request.abort(),submissionTimeoutMs)
+    watermark.current=null
     setBusy(true);setMessage(errorReportMessage.submitting);setReport(null);setReportId(null)
     try{
       const route=window.location.pathname
@@ -157,6 +167,14 @@ export function ErrorReportButton({
     }
   }
 
+  const canRefreshStatus=reportId!==null&&message===errorReportMessage.unavailable
+  function refreshStatus(){
+    if(!canRefreshStatus||busy)return
+    setBusy(true)
+    setMessage(errorReportMessage.confirmed)
+    setFollowUpRevision(revision=>revision+1)
+  }
+
   const action=report?.auto_action
   const canApply=report?.status==='failed'&&action==='reload'
 
@@ -164,13 +182,13 @@ export function ErrorReportButton({
   return <div data-no-translate className={compact?'space-y-2':'space-y-3'}>
     <button
       type="button"
-      onClick={()=>void submit()}
+      onClick={()=>{if(canRefreshStatus)refreshStatus();else void submit()}}
       disabled={busy}
       className={compact
         ? 'rounded-lg border border-amber-500/50 px-3 py-2 text-sm font-bold'
         : 'rounded-xl border border-amber-500/50 px-4 py-3 font-bold'}
     >
-      {busy&&!reportId?copy.sending:busy?copy.loading:reportId?copy.again:copy.send}
+      {busy&&!reportId?copy.sending:busy?copy.loading:canRefreshStatus?copy.recheck:reportId?copy.again:copy.send}
     </button>
 
     {message&&<div role="status" className="rounded-xl border p-3 text-sm">
