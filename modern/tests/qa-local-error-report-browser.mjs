@@ -8,6 +8,7 @@ import {build} from 'esbuild'
 import {browserEvidencePlan} from '../tooling/chromium-source-evidence.mjs'
 import {nativeUserErrorReportPost} from '../src/api/native-error-ingest.ts'
 import {userErrorReportReadResponse} from '../src/api/native-maker-reads.ts'
+import {errorReportDialogCopy,errorReportStatusCopy} from '../../lib/error-report-status-copy.ts'
 
 const root=resolve(import.meta.dirname,'../..')
 const id='40f46f8d-fa4f-4cab-bd35-ddc611a1d942',attempt='085269d9-ea47-4be6-a27b-980501b70d32'
@@ -105,8 +106,15 @@ try{
    plugin.onLoad({filter:/.*/,namespace:'fixture'},()=>({contents:`
     export function createClient(){
      const activity=window.fixtureReportChannels??={opened:0,closed:0}
-     const channel={on(){return channel},subscribe(){activity.opened++;return channel}}
-     return {channel(){return channel},removeChannel(){activity.closed++;return Promise.resolve()}}
+     const channel={on(){return channel},subscribe(){
+      activity.opened++
+      if(window.fixtureBrokenReportRealtime)throw Error('Fixture: realtime transport unavailable')
+      return channel
+     }}
+     return {channel(){return channel},removeChannel(){
+      activity.closed++
+      return window.fixtureBrokenReportRealtime?Promise.reject(Error('Fixture: channel already disconnected')):Promise.resolve()
+     }}
     }
    `}))
   }}]
@@ -116,6 +124,52 @@ try{
  const coverage=evidence.track(outputFiles)
 
  browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||undefined,headless:true,args:['--no-sandbox']})
+ for(const language of ['nl','fr','en','de']){
+  const fallback=await browser.newPage({viewport:{width:390,height:844},isMobile:true,hasTouch:true,locale:language})
+  try{
+   await fallback.addInitScript(()=>{window.fixtureBrokenReportRealtime=true})
+   const errors=[]
+   fallback.on('pageerror',error=>errors.push(error.message))
+   let submissions=0,reads=0
+   await fallback.route('**/*',async route=>{
+    const url=new URL(route.request().url())
+    if(url.origin!==origin)return route.abort()
+    if(url.pathname!=='/api/error-reports')return route.continue()
+    if(route.request().method()==='POST'){
+     submissions++
+     return route.fulfill({json:{id}})
+    }
+    assert.equal(url.searchParams.get('id'),id)
+    reads++
+    return route.fulfill({json:{report:{id,status:'failed',auto_action:'none',maker_action_required:false,updated_at:new Date().toISOString()}}})
+   })
+   await coverage?.start(fallback)
+   await fallback.goto(origin+'/events')
+   fallback.setDefaultTimeout(5000)
+   const {label}=errorReportDialogCopy[language]
+   const labels=errorReportStatusCopy[language]
+   for(let i=0;i<5;i++){
+    await fallback.evaluate(language=>{
+     document.documentElement.lang=language
+     window.dispatchEvent(new Event('uptilldawn-language-applied'))
+     window.dispatchEvent(new ErrorEvent('error',{message:'Local realtime fallback fixture'}))
+    },language)
+    if(await fallback.getByRole('button',{name:label,exact:true}).isVisible())break
+    await fallback.waitForTimeout(100)
+   }
+   await fallback.getByRole('button',{name:label,exact:true}).click()
+   await fallback.getByRole('button',{name:labels.send,exact:true}).click()
+   await fallback.getByRole('status').filter({hasText:labels.unresolved}).waitFor()
+   assert.equal(await fallback.getByRole('button',{name:labels.again,exact:true}).isEnabled(),true)
+   assert.equal(submissions,1)
+   assert.equal(reads,1)
+   assert.deepEqual(await fallback.evaluate(()=>window.fixtureReportChannels),{opened:1,closed:1})
+   assert.deepEqual(errors,[],'optional realtime failure never opens another error boundary')
+   await coverage?.finish(fallback)
+   console.log('PASS saved report follow-up without realtime',language)
+  }finally{await fallback.close()}
+ }
+ if(process.env.UPT_REPORT_REALTIME_ONLY!=='1'){
  const page=await browser.newPage({viewport:{width:390,height:844},isMobile:true,hasTouch:true})
  await coverage?.start(page)
  await page.route('**/*',r=>new URL(r.request().url()).origin===origin?r.continue():r.abort())
@@ -304,8 +358,9 @@ try{
  assert.ok(statusReads>stoppedReads,'status retry must read the same saved receipt')
  assert.equal(attempts,2,'neither status retry nor manual reload submits a new report')
  await coverage?.finish(recovery)
- coverage?.write()
  console.log('PASS report recovery: refused invalid receipt, follow-up expires, retry works and manual reload stays on-page')
+ }
+ coverage?.write()
 }finally{
  releaseAI()
  await browser?.close()

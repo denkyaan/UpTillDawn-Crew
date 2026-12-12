@@ -56,12 +56,11 @@ export function ErrorReportButton({
   const terminal=report!==null&&isTerminal(report.status)
   useEffect(()=>{
     if(!reportId||terminal)return
-    const s=createClient()
     const stop=new AbortController()
     let timer:number|undefined
-    const accept=(next:ReportState)=>{
+    const accept=(next:ReportState|null|undefined)=>{
       const previous=watermark.current
-      if(stop.signal.aborted||next.id!==reportId||!next.updated_at||
+      if(stop.signal.aborted||next?.id!==reportId||typeof next.updated_at!=='string'||!next.updated_at||
         previous?.id===reportId&&next.updated_at<previous.updatedAt)return
       watermark.current={id:reportId,updatedAt:next.updated_at}
       setReport(next)
@@ -73,20 +72,27 @@ export function ErrorReportButton({
         stop.abort()
       }
     }
-    const channel=s.channel('error-report:'+reportId)
-      .on('postgres_changes',{
+    // Realtime can be unavailable (for example if a browser blocks its
+    // transport). The saved receipt must still be followed via HTTP.
+    let disposeSubscription:(()=>void)|undefined
+    const remove=()=>{
+      const dispose=disposeSubscription
+      disposeSubscription=undefined
+      dispose?.()
+    }
+    try{
+      const s=createClient()
+      const channel=s.channel('error-report:'+reportId)
+      disposeSubscription=()=>{
+        try{void s.removeChannel(channel).catch(()=>{})}catch{/* Already disconnected. */}
+      }
+      channel.on('postgres_changes',{
         event:'UPDATE',
         schema:'public',
         table:'user_error_reports',
         filter:'id=eq.'+reportId,
-      },payload=>accept(payload.new as ReportState))
-      .subscribe()
-    let removed=false
-    const remove=()=>{
-      if(removed)return
-      removed=true
-      void s.removeChannel(channel)
-    }
+      },payload=>accept(payload.new as ReportState)).subscribe()
+    }catch{remove()}
 
     const poll=async()=>{
       if(stop.signal.aborted)return
