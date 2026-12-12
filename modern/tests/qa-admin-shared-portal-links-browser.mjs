@@ -9,6 +9,7 @@ const database='http://127.0.0.1:54321'
 assert.equal(process.env.BOT_SUPABASE_URL,database,'DISPOSABLE_CI_DATABASE_REQUIRED')
 const root=resolve(process.env.QA_OFFICE_STATIC_ROOT||new URL('../dist',import.meta.url).pathname)
 const actorId='8bf9ce34-a2c7-4a1f-bfff-76b309e31be4',eventId='77aa86bc-306a-4f69-be21-2fcff741642d'
+const previousEventId='79aa86bc-306a-4f69-be21-2fcff741642d'
 const actor={id:actorId,email:'admin@example.invalid',aud:'authenticated',role:'authenticated',app_metadata:{},user_metadata:{},identities:[],created_at:'2026-01-01T00:00:00Z'}
 const profile={id:actorId,role:'admin',effective_role:'admin',approved:true,account_blocked:false,is_owner:false,full_name:'Fictieve beheerder',email:actor.email,verified_email:actor.email}
 const event={id:eventId,name:'Fictief evenement',status:'draft',venue:'Fictieve zaal',created_by:actorId,start_at:'2035-01-01T10:00:00Z',end_at:'2035-01-01T12:00:00Z'}
@@ -60,7 +61,7 @@ try{
     let json=key==='upt_current_session_context'?[profile]:loc.pathname==='/auth/v1/user'?actor:
      key==='upt_is_admin'||key==='upt_can_manage_administration'?true:
      key==='upt_chat_unread_total'||key==='upt_notification_badge_count'?0:
-     key==='events'?[event]:[]
+     key==='events'?[event,{...event,id:previousEventId,name:'Fictief vorig evenement'}]:[]
     if((r.request().headers().accept||'').includes('application/vnd.pgrst.object')&&Array.isArray(json))json=json[0]??null
     return r.fulfill({status:200,json,headers})
    })
@@ -84,10 +85,21 @@ try{
    assert.equal(await page.locator('aside a[href="/admin?event='+eventId+'"]').count()>0,true,'navigation keeps the linked event without saved storage')
    await clear.click()
    await clear.waitFor({state:'hidden',timeout:5000})
+   const homeContext=id=>page.locator('aside a[href="/admin?event='+id+'"]').first()
+   await page.goto(origin+'/admin?event='+previousEventId)
+   await adminDashboard()
+   await homeContext(previousEventId).waitFor({state:'attached'})
    const command='/events/'+eventId+'/command'
    await page.locator('main a[href^="'+command+'"]').first().click()
    await route(command)
    await clear.waitFor({timeout:5000})
+   await homeContext(eventId).waitFor({state:'attached'})
+   await page.goBack()
+   await adminDashboard()
+   await homeContext(previousEventId).waitFor({state:'attached',timeout:5000})
+   await page.goForward()
+   await route(command)
+   await page.locator('aside a[href="/events?event='+eventId+'"]').first().waitFor({state:'attached',timeout:5000})
    await page.goto(origin+'/admin')
    await adminDashboard()
    await group('team').waitFor()

@@ -28,6 +28,16 @@ function checkedSelection(value:AdminSelection):AdminSelection{
     userId:selectionId(value.userId),shiftId:selectionId(value.shiftId)}
 }
 
+function selectionFromUrl():AdminSelection{
+  const {pathname,search}=window.location
+  const params=new URLSearchParams(search)
+  const commandEvent=pathname.match(/^\/(?:portals\/administration\/modules\/)?events\/([0-9a-f-]{36})\/command\/?$/i)?.[1]??null
+  return {
+    eventId:commandEvent??params.get("event"),workplaceId:params.get("workplace"),
+    userId:params.get("user"),shiftId:params.get("shift"),focus:params.get("focus"),
+  }
+}
+
 function encodeHref(base:string,selection:AdminSelection){
   const [path,hashPart]=base.split("#",2)
   const [pathname,queryPart]=path.split("?",2)
@@ -51,14 +61,7 @@ export function AdminSelectionProvider({children}:{children:React.ReactNode}){
 
   useEffect(()=>{
     queueMicrotask(()=>{
-      const params=new URLSearchParams(window.location.search)
-      const fromUrl:Patch={
-        eventId:params.get("event"),
-        workplaceId:params.get("workplace"),
-        userId:params.get("user"),
-        shiftId:params.get("shift"),
-        focus:params.get("focus"),
-      }
+      const fromUrl=selectionFromUrl()
       let saved:Patch={}
       try{
         const stored=window.localStorage.getItem(KEY)
@@ -76,6 +79,16 @@ export function AdminSelectionProvider({children}:{children:React.ReactNode}){
       return next
     })
   },[])
+
+  useEffect(()=>{
+    const onHistory=()=>{
+      const next=selectionFromUrl()
+      // Only a history entry with explicit context replaces the current selection.
+      if(Object.values(next).some(value=>value!==null))setSelection(next)
+    }
+    window.addEventListener("popstate",onHistory)
+    return()=>window.removeEventListener("popstate",onHistory)
+  },[setSelection])
 
   const clearSelection=useCallback(()=>{
     setState(EMPTY)
