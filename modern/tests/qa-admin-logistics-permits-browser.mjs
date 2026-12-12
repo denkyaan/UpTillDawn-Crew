@@ -3,6 +3,7 @@ import {createServer} from 'node:http'
 import {readFile} from 'node:fs/promises'
 import {resolve} from 'node:path'
 import {chromium} from 'playwright'
+import {builtBrowserChunkEvidence} from '../tooling/chromium-source-evidence.mjs'
 import {adminAdministrationHref,adminAdministrationLabel} from '../../lib/admin-administration-navigation.ts'
 
 const database='http://127.0.0.1:54321'
@@ -24,7 +25,25 @@ const server=createServer(async(req,res)=>{
 })
 await new Promise(r=>server.listen(0,'127.0.0.1',r))
 const origin='http://127.0.0.1:'+server.address().port
+const receiptEvidence=process.env.UPT_LOCAL_ROUTE_SOURCE_MAP==='1'?builtBrowserChunkEvidence({
+ root:resolve(import.meta.dirname,'../..'),dist:root,origin,fixture:'inventory-receipt-routed',
+ tracked:['components/administration/inventory-receipts.tsx','lib/administration/inventory-receipt-remaining.ts'],
+}):null
 const caseId='b2750f5e-ca56-4d3e-83cf-63ccaeb2a722'
+const receiptOnly=process.env.UPT_INVENTORY_RECEIPT_ONLY==='1'
+const fixtureInvoice='cc7e8795-5f8c-4368-b743-30fa3af49539'
+const fixtureItem='d9299af3-a024-4acd-be05-aa1e9d8a84bf'
+const receiptLabels={
+ nl:['Volledig ontvangen.','Geen hele eenheid meer te ontvangen.','Ontvangsten konden niet worden gecontroleerd.'],
+ fr:['Réception complète.','Il ne reste aucune unité entière à réceptionner.','Impossible de vérifier les réceptions.'],
+ en:['Fully received.','No whole unit remains to receive.','Unable to verify receipts.'],
+ de:['Vollständig erhalten.','Keine ganze Einheit mehr offen.','Wareneingänge konnten nicht geprüft werden.'],
+}
+const receiptLines=[
+ {id:'ad031431-5c0c-4c8c-8dd1-2bc0f67edeb1',document_id:fixtureInvoice,description:'Fixture Partly Received',quantity:8},
+ {id:'ad031431-5c0c-4c8c-8dd1-2bc0f67edeb2',document_id:fixtureInvoice,description:'Fixture Already Received',quantity:2},
+ {id:'ad031431-5c0c-4c8c-8dd1-2bc0f67edeb3',document_id:fixtureInvoice,description:'Fixture Fractional Unit',quantity:0.5},
+]
 const openedAt='2034-01-03T14:00:00Z'
 const kinds=['permits','logistics']
 let browser
@@ -35,6 +54,7 @@ try{
   const page=await context.newPage()
   page.setDefaultTimeout(12_000)
   const writes=[]
+  let receiptFixture=receiptOnly, badReceiptHistory=false
   const headers={'access-control-allow-origin':origin,'access-control-allow-headers':'*','access-control-allow-methods':'GET,POST,HEAD,OPTIONS','access-control-expose-headers':'Content-Range'}
   try{
    await context.addCookies([{name:'sb-127-auth-token',value:'base64-'+encode(session),url:origin},{name:'uptilldawn-language',value:locale,url:origin},{name:'uptilldawn-language-source',value:'account',url:origin}])
@@ -49,13 +69,25 @@ try{
     }
     if(loc.origin!==database)return r.fulfill({status:404,json:{}})
     if(method==='OPTIONS')return r.fulfill({status:204,headers})
+    if(receiptFixture&&key==='inventory_items'&&loc.searchParams.get('select')==='id,event_id,name'){
+     const offset=Number(loc.searchParams.get('offset')||0),limit=Number(loc.searchParams.get('limit')||500)
+     const all=Array.from({length:501},(_,n)=>({id:n===500?fixtureItem:'other-stock-'+n,event_id:event.id,name:n===500?'Fixture equipment':'Other stock '+n,is_active:true}))
+     const rows=all.slice(offset,offset+limit)
+     const range=(rows.length?`${offset}-${offset+rows.length-1}`:'*')+'/'+all.length
+     return r.fulfill({status:200,json:rows,headers:{...headers,'content-range':range}})
+    }
+    if(receiptFixture&&badReceiptHistory&&key==='admin_inventory_receipts')return r.fulfill({status:503,json:{code:'PGRST000',message:'PRIVATE diagnostic'},headers:{...headers,'retry-after':'0','access-control-expose-headers':'Retry-After'}})
     let json=key==='upt_current_session_context'?[profile]:loc.pathname==='/auth/v1/user'?actor:
      key==='upt_is_admin'||key==='upt_can_manage_administration'?true:
      key==='upt_chat_unread_total'||key==='upt_notification_badge_count'?0:
      key==='events'?[event]:
+     receiptFixture&&key==='admin_financial_documents'?[{id:fixtureInvoice,document_number:'Fixture Purchase',event_id:event.id,kind:'purchase_invoice',status:'approved'}]:
+     receiptFixture&&key==='admin_financial_lines'?receiptLines:
+     receiptFixture&&key==='inventory_items'?[{id:fixtureItem,event_id:event.id,name:'Fixture equipment',is_active:true,total_quantity:10,available_quantity:10}]:
+     receiptFixture&&key==='admin_inventory_receipts'?[{request_id:'2f4d0dca-394d-4caf-b7f0-d6c94e0548ba',line_id:receiptLines[0].id,quantity:3},{request_id:'2f4d0dca-394d-4caf-b7f0-d6c94e0548bb',line_id:receiptLines[1].id,quantity:2}]:
      key==='admin_operational_obligations'?[{id:caseId,title:'Fixture dossier',status:'open',due_at:openedAt,updated_at:openedAt,created_by:actorId,details:'Fixture'}]:[]
     if((r.request().headers().accept||'').includes('application/vnd.pgrst.object')&&Array.isArray(json))json=json[0]??null
-    return r.fulfill({status:200,json,headers:{...headers,'content-range':key==='admin_operational_obligations'?'0-0/51':'0-0/'+(Array.isArray(json)?json.length:1)}})
+    return r.fulfill({status:200,json,headers:{...headers,'content-range':key==='admin_operational_obligations'?'0-0/51':Array.isArray(json)?(json.length?`0-${json.length-1}/${json.length}`:'*/0'):'0-0/1'}})
    })
    const tap=target=>mobile?target.tap({timeout:15_000}):target.click({timeout:15_000})
    const path=target=>page.waitForURL(u=>u.pathname===target,{timeout:12_000})
@@ -67,6 +99,47 @@ try{
     assert.equal(await link.getAttribute('href'),adminAdministrationHref(key))
     await tap(link)
     await path(adminAdministrationHref(key))
+   }
+   const checkReceipt=async target=>{
+    receiptFixture=true
+    const before=writes.length
+    const landing=origin+target+'?fixture=receipt#inventory-receipts'
+    await page.goto(landing,{waitUntil:'domcontentloaded'})
+    const panel=page.locator('#inventory-receipts')
+    const openInvoice=async()=>await tap(panel.locator('summary').filter({hasText:'Fixture Purchase'}))
+    await openInvoice()
+    const lines=receiptLines.map(line=>panel.getByText(line.description,{exact:false}).locator('..'))
+    const quantity=lines[0].locator('input[name="quantity"]')
+    await quantity.waitFor()
+    assert.equal(await quantity.getAttribute('max'),'5','already received units must not remain bookable')
+    const options=lines[0].locator('select[name="item"] option')
+    assert.equal(await options.count(),501,'inventory items beyond the first REST page must remain usable')
+    assert.equal(await options.filter({hasText:'Fixture equipment'}).getAttribute('value'),fixtureItem)
+    assert.equal(await lines[1].locator('button').count(),0)
+    await lines[1].getByText(receiptLabels[locale][0],{exact:true}).waitFor()
+    assert.equal(await lines[2].locator('button').count(),0)
+    await lines[2].getByText(receiptLabels[locale][1],{exact:true}).waitFor()
+    badReceiptHistory=true
+    await page.reload({waitUntil:'domcontentloaded'})
+    await panel.getByText(receiptLabels[locale][2],{exact:true}).waitFor()
+    assert.equal(await panel.locator('form').count(),0)
+    badReceiptHistory=false
+    await tap(panel.locator('a').first())
+    await panel.waitFor()
+    await openInvoice()
+    assert.equal(await quantity.getAttribute('max'),'5')
+    assert.equal(new URL(page.url()).pathname,target)
+    assert.equal(new URL(page.url()).searchParams.get('fixture'),'receipt')
+    assert.equal(writes.length,before)
+    receiptFixture=false
+    console.log('PASS inventory partial, fully received, fractional and same-route recovery',target,locale,mobile?'mobile':'desktop')
+   }
+   if(receiptOnly){
+    await receiptEvidence?.start(page)
+    await checkReceipt('/admin/management/inventory')
+    await checkReceipt('/portals/administration/modules/inventory')
+    await receiptEvidence?.finish(page)
+    continue
    }
    const otherPortals=[]
    page.on('framenavigated',frame=>{if(frame===page.mainFrame()&&frame.url().startsWith(origin+'/portals/'))otherPortals.push(frame.url())})
@@ -95,6 +168,9 @@ try{
    await tap(page.locator('main a[href="/admin/management/inventory"]'))
    await path('/admin/management/inventory')
    await page.locator('#inventory-receipts').waitFor()
+   await receiptEvidence?.start(page)
+   await checkReceipt('/admin/management/inventory')
+   await receiptEvidence?.finish(page)
    await tap(page.locator('main a[href="/admin"]').first())
    await path('/admin')
    assert.deepEqual(otherPortals,[])
@@ -102,4 +178,5 @@ try{
   }catch(error){console.error('Admin-only operations fixture failure',locale,mobile?'mobile':'desktop',new URL(page.url()).pathname);throw error}
   finally{await context.close()}
  }
+ receiptEvidence?.write()
 }finally{await browser?.close();await new Promise(r=>server.close(r))}
