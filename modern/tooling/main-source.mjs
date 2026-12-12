@@ -53,7 +53,7 @@ function target(spec,file){
  return spec
 }
 function hasJsx(node){let found=false;function walk(n){if(ts.isJsxElement(n)||ts.isJsxSelfClosingElement(n)||ts.isJsxFragment(n))found=true;else ts.forEachChild(n,walk)}walk(node);return found}
-export function clientSource(file){
+export function clientSource(file,options={}){
  const ast=parse(file),f=ts.factory
  const serverModule=ast.statements.some(s=>ts.isExpressionStatement(s)&&ts.isStringLiteral(s.expression)&&s.expression.text==='use server')
  if(serverModule){
@@ -140,18 +140,58 @@ export function clientSource(file){
   }
   return node=>ts.visitNode(node,visit)
  }
- const transformed=ts.transform(ast,[rewrite]);let printed=ts.createPrinter().printFile(transformed.transformed[0]);transformed.dispose()
+ const transformed=ts.transform(ast,[rewrite])
+ const printer=ts.createPrinter()
+ let printed,printMap
+ try{
+  printed=printer.printFile(transformed.transformed[0])
+  if(options.sourceMap){
+   const writer=ts.createTextWriter('\n')
+   const generator=ts.createSourceMapGenerator({getCurrentDirectory:()=>root,getCanonicalFileName:path=>path},'printed.tsx','',root,{})
+   printer.writeFile(transformed.transformed[0],writer,generator)
+   printMap=generator.toJSON()
+   if(writer.getText()!==printed||JSON.stringify(printMap.sources)!==JSON.stringify([file])||!printMap.mappings)
+    throw Error('MAIN_SOURCE_EVIDENCE_PRINT_MISMATCH: '+file)
+   printMap.sources=[resolve(root,file)]
+   printMap.sourcesContent=[ast.text]
+  }
+ }finally{transformed.dispose()}
  const imports=[]
  if(usesDate)imports.push(`import {originalDateString as __originalDateString,originalDateTimeFormat as __originalDateTimeFormat} from ${JSON.stringify(resolve(root,'modern/src/compat/server-date.ts'))};`)
  if(usesView||usesLoad)imports.push(`import {${[usesView?'sourceView as __originalView':null,usesLoad?'loadSourceView as __loadOriginalView':null].filter(Boolean).join(',')}} from ${JSON.stringify(resolve(root,'modern/src/original/runtime.tsx'))};`)
  if(usesAction||usesRead)imports.push(`import {${[usesAction?'invokeOriginalAction as __originalAction':null,usesRead?'invokeOriginalRead as __originalRead':null].filter(Boolean).join(',')}} from ${JSON.stringify(resolve(root,'modern/src/original/transport.ts'))};`)
- printed=imports.join('\n')+'\n'+printed
- const js=ts.transpileModule(printed,{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.ESNext,jsx:ts.JsxEmit.ReactJSX,isolatedModules:true}}).outputText
+ const headers=imports.join('\n')+'\n'
+ printed=headers+printed
+ const compilerOptions={target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.ESNext,jsx:ts.JsxEmit.ReactJSX,isolatedModules:true}
+ const js=ts.transpileModule(printed,{compilerOptions}).outputText
  if(/process\.env|(?:from|import\s*\()\s*['"](?:node:|server-only)/.test(js))throw Error('Private runtime dependency blocked: '+file)
- return js
+ if(!printMap)return js
+ const mapped=ts.transpileModule(printed,{compilerOptions:{...compilerOptions,sourceMap:true}})
+ if(mapped.outputText.replace(/\/\/# sourceMappingURL=[^\n]+\s*$/,'')!==js||!mapped.sourceMapText)
+  throw Error('MAIN_SOURCE_EVIDENCE_EMIT_MISMATCH: '+file)
+ printMap.mappings=';'.repeat(headers.split('\n').length-1)+printMap.mappings
+ const remap=createRequire(resolve(root,'modern/package.json'))('@jridgewell/remapping')
+ const map=remap([JSON.parse(mapped.sourceMapText),printMap],()=>null)
+ if(!map.mappings||JSON.stringify(map.sources)!==JSON.stringify([resolve(root,file)])||map.sourcesContent?.[0]!==ast.text)
+  throw Error('MAIN_SOURCE_EVIDENCE_COMPOSE_MISMATCH: '+file)
+ return {code:js,map}
 }
-export function mainSourcePlugin(){
- return {name:'authoritative-main-source',enforce:'pre',resolveId(id){if(id.startsWith(prefix))return '\0'+id},load(id){
+const pilotSource='components/administration/artist-contract-roster.tsx'
+export function mainSourcePlugin({sourceMapPilot=process.env.UPT_LOCAL_ROUTE_SOURCE_MAP==='1'}={}){
+ const pilot=sourceMapPilot
+ const pilotId=resolve(root,pilotSource)+'?upt-local-route-map'
+ return {name:'authoritative-main-source',enforce:'pre',configResolved(config){
+  if(pilot&&(config.command!=='build'||config.build.sourcemap!=='hidden'||
+   config.env.VITE_SUPABASE_URL!=='http://127.0.0.1:54321'||
+   config.env.VITE_SUPABASE_ANON_KEY!=='sb_publishable_loopback_only'||
+   config.env.VITE_MIGRATION_ALLOW_WRITES!=='false'))
+   throw Error('MAIN_SOURCE_EVIDENCE_LOOPBACK_BUILD_REQUIRED')
+ },resolveId(id){
+  // A virtual NUL id is dropped from the bundler's original-source maps.
+  if(pilot&&id===prefix+pilotSource)return pilotId
+  if(id.startsWith(prefix))return '\0'+id
+ },load(id){
+  if(pilot&&id===pilotId)return clientSource(pilotSource,{sourceMap:true})
   if(id==='\0main-source/routes')return 'export const routes=['+pages.map(file=>`{path:${JSON.stringify(routePath(file))},load:()=>import(${JSON.stringify(prefix+file)})}`).join(',')+'];'
   if(id.startsWith('\0'+prefix))return {code:clientSource(id.slice(prefix.length+1)),map:null}
  }}

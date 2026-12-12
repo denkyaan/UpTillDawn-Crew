@@ -107,8 +107,13 @@ with `VITE_SUPABASE_URL=http://127.0.0.1:54321`,
 BOT_SUPABASE_URL=http://127.0.0.1:54321 UPT_BROWSER_SOURCE_EVIDENCE_DIR=artifacts/ui-evidence node modern/tests/qa-office-contract-roster-browser.mjs
 ```
 
-This reports the route runtime, not the transformed contract page or component.
-The Main source adapter does not emit original mappings for those files.
+By default this reports the shared route runtime only. To measure the actual
+`ArtistContractRoster` source, set `UPT_LOCAL_ROUTE_SOURCE_MAP=1` for both
+the hidden-map build and this browser command. The opt-in rejects non-loopback,
+write-enabled, or publicly referenced source-map builds. It only maps this
+component and keeps the emitted module code unchanged. The rest of the virtual
+Main source adapter, including the parent route page, is still unmeasured by
+this fixture. Keep the hidden maps and reports local; do not deploy them.
 The fixture tests a verified event with a failed dossier-list read separately
 from an unverifiable event: only the verified event retains the draft link.
 

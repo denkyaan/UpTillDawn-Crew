@@ -8,8 +8,10 @@ import {builtBrowserChunkEvidence} from '../tooling/chromium-source-evidence.mjs
 const port=55421, origin='http://127.0.0.1:'+port, database='http://127.0.0.1:54321'
 assert.equal(process.env.BOT_SUPABASE_URL,database,'DISPOSABLE_CI_DATABASE_REQUIRED')
 const root=resolve(process.env.QA_OFFICE_STATIC_ROOT||new URL('../dist',import.meta.url).pathname)
+const rosterMapping=process.env.UPT_LOCAL_ROUTE_SOURCE_MAP==='1'
 const evidence=builtBrowserChunkEvidence({root:resolve(import.meta.dirname,'../..'),dist:root,origin,
- fixture:'office-contract-route-runtime',tracked:['modern/src/original/runtime.tsx']})
+ fixture:rosterMapping?'office-contract-roster-original':'office-contract-route-runtime',
+ tracked:[rosterMapping?'components/administration/artist-contract-roster.tsx':'modern/src/original/runtime.tsx']})
 
 const actorId='8bf9ce34-a2c7-4a1f-bfff-76b309e31be4', eventId='77aa86bc-306a-4f69-be21-2fcff741642d'
 const actor={id:actorId,email:'office@example.invalid',aud:'authenticated',role:'authenticated',app_metadata:{},user_metadata:{},identities:[],created_at:'2026-01-01T00:00:00Z'}
