@@ -277,6 +277,15 @@ and asserts that the retry only reads the saved ID, terminates each polling
 subscription once, and does not issue another submission on manual reload.
 The exercise uses only loopback report fixtures and no live model or data.
 
+### Invoice lines in the finance workspace
+
+A protected browser fixture supplies 500 older, unrelated lines to demonstrate
+why an organization-wide cutoff must not be used to display the current invoices.
+Both portals must show all the lines for the exact displayed invoices, hold back
+line-dependent controls when a response is incomplete, and offer a retry
+without changing portal. A temporary ledger-summary failure also offers a
+same-page retry. The fixture writes no finance or invoice records.
+
 ### Node branch inventory
 
 The coverage report lists branch counts and missed `[line, block, branch]`

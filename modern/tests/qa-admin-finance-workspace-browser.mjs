@@ -3,6 +3,7 @@ import {createServer} from 'node:http'
 import {readFile} from 'node:fs/promises'
 import {resolve} from 'node:path'
 import {chromium} from 'playwright'
+import {builtBrowserChunkEvidence} from '../tooling/chromium-source-evidence.mjs'
 import {adminAdministrationHref,adminAdministrationLabel} from '../../lib/admin-administration-navigation.ts'
 
 const database='http://127.0.0.1:54321'
@@ -28,6 +29,19 @@ const finance='/admin/management/finance',invoices='/admin/management/invoices',
 const id='bbb16c71-1399-436e-a5ea-a2f3eacc965d'
 const invoice={id,kind:'sales_invoice',status:'draft',gross_amount:10,net_amount:10,tax_amount:0,currency:'EUR',
  document_number:'INVOICE-FIXTURE',issue_date:'2026-03-08',due_date:'2026-04-08',created_at:'2026-03-08T10:00:00Z'}
+const linesOnly=process.env.UPT_FINANCE_LINES_ONLY==='1'
+const financeEvidence=process.env.UPT_LOCAL_ROUTE_SOURCE_MAP==='1'?builtBrowserChunkEvidence({
+ root:resolve(import.meta.dirname,'../..'),dist:root,origin,fixture:'finance-lines-routed',
+ tracked:['app/(app)/portals/administration/finance/page.tsx'],
+}):null
+const fullLine={id:'ab82a3fe-203a-420f-9f67-9d26a0939814',document_id:id,description:'Fixture visible invoice line',quantity:1,unit_price:5,vat_rate:0,created_at:'2026-03-08T10:00:00Z'}
+const otherLine={...fullLine,id:'ab82a3fe-203a-420f-9f67-9d26a0939815',description:'Fixture second visible line'}
+const lineCopy={
+ nl:['Factuurregels konden niet volledig worden geladen.','Factuurregels opnieuw laden','Factuurregel toevoegen'],
+ fr:['Impossible de charger toutes les lignes de facture.','Recharger les lignes de facture','Ajouter une ligne'],
+ en:['Invoice lines could not all be loaded.','Reload invoice lines','Add invoice line'],
+ de:['Nicht alle Rechnungspositionen konnten geladen werden.','Rechnungspositionen erneut laden','Rechnungsposition hinzufügen'],
+}
 let browser
 try{
  browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||undefined,args:['--no-sandbox']})
@@ -35,7 +49,7 @@ try{
   const context=await browser.newContext({locale,viewport:{width:mobile?390:1280,height:844},serviceWorkers:'block',isMobile:mobile,hasTouch:mobile})
   const page=await context.newPage()
   page.setDefaultTimeout(12_000)
-  let draftSaves=0,unexpectedWrites=0
+  let draftSaves=0,unexpectedWrites=0,lineFixture=false,incompleteLines=false,ledgerOutage=false
   const headers={'access-control-allow-origin':origin,'access-control-allow-headers':'*','access-control-allow-methods':'GET,POST,HEAD,OPTIONS','access-control-expose-headers':'Content-Range'}
   try{
    await context.addCookies([{name:'sb-127-auth-token',value:'base64-'+encode(session),url:origin},{name:'uptilldawn-language',value:locale,url:origin},{name:'uptilldawn-language-source',value:'account',url:origin}])
@@ -61,11 +75,20 @@ try{
     if(loc.origin===origin&&method==='POST')unexpectedWrites++
     if(loc.origin!==database)return r.fulfill({status:404,json:{}})
     if(method==='OPTIONS')return r.fulfill({status:204,headers})
+    if(lineFixture&&ledgerOutage&&key==='upt_administration_finance_summary')return r.fulfill({status:503,json:{code:'PGRST000',message:'PRIVATE diagnostic'},headers:{...headers,'retry-after':'0','access-control-expose-headers':'Retry-After'}})
+    if(lineFixture&&key==='admin_financial_lines'){
+     const scope=loc.searchParams.get('document_id'),start=Number(loc.searchParams.get('offset')||0),limit=Number(loc.searchParams.get('limit')||500)
+     if(scope)assert.equal(scope,`in.(${id})`)
+     const outside=Array.from({length:500},(_,i)=>({...fullLine,id:'other-'+i,document_id:eventId,description:'Unrelated line'}))
+     const rows=(scope?[fullLine,otherLine]:[...outside,fullLine,otherLine]).slice(start,start+(incompleteLines?1:limit))
+     return r.fulfill({status:200,json:rows,headers:{...headers,'content-range':`${start}-${start+rows.length-1}/${scope?2:502}`}})
+    }
     let json=key==='upt_current_session_context'?[profile]:loc.pathname==='/auth/v1/user'?actor:
      key==='upt_is_admin'||key==='upt_can_manage_administration'?true:
      key==='upt_chat_unread_total'||key==='upt_notification_badge_count'?0:
      key==='events'?[event]:
-     key==='upt_administration_finance_summary'?{documents:'0',drafts:'0',paid_cents:'0',outstanding_cents:'0',overdue_cents:'0',overdue_1_30:'0',overdue_31_60:'0',overdue_61_plus:'0'}:
+     key==='upt_administration_finance_summary'?{documents:lineFixture?'1':'0',drafts:lineFixture?'1':'0',paid_cents:'0',outstanding_cents:'0',overdue_cents:'0',overdue_1_30:'0',overdue_31_60:'0',overdue_61_plus:'0'}:
+     lineFixture&&key==='upt_administration_document_balances'?[{id,paid_cents:'0',credited_cents:'0',outstanding_cents:'1000'}]:
      key==='admin_financial_documents'&&loc.searchParams.get('kind')!=='eq.credit_note'?[invoice]:[]
     if((r.request().headers().accept||'').includes('application/vnd.pgrst.object')&&Array.isArray(json))json=json[0]??null
     return r.fulfill({status:200,json,headers:{...headers,'content-range':Array.isArray(json)&&json.length===0?'*/0':'0-0/'+(Array.isArray(json)?json.length:1)}})
@@ -81,6 +104,48 @@ try{
     await tap(link)
     await path(adminAdministrationHref(key))
    }
+   const checkLines=async routes=>{
+    const [warn,retry,add]=lineCopy[locale]
+    for(const target of routes){
+     const url=origin+target+'?fixture=finance#finance-document-list'
+     lineFixture=true;incompleteLines=false
+     await page.goto(url,{waitUntil:'domcontentloaded'})
+     const record=page.locator('#finance-document-'+id)
+     await record.waitFor()
+     const line=record.locator('[data-finance-line="'+fullLine.id+'"]').getByText('Fixture visible invoice line',{exact:false})
+     assert.equal(await line.count(),1,'older lines from other invoices must not hide this invoice line')
+     assert.equal(await record.locator('[data-finance-line="'+otherLine.id+'"]').getByText('Fixture second visible line',{exact:false}).count(),1)
+     assert.equal(await page.getByText('Unrelated line',{exact:false}).count(),0)
+     incompleteLines=true
+     await page.reload({waitUntil:'domcontentloaded'})
+     const warning=page.getByText(warn,{exact:true})
+     await warning.waitFor()
+     assert.equal(await line.count(),0)
+     assert.equal(await record.getByRole('button',{name:add,exact:true}).count(),0)
+     incompleteLines=false
+     await tap(page.getByRole('link',{name:retry,exact:true}))
+     await line.waitFor()
+     assert.equal(new URL(page.url()).pathname,target)
+     assert.equal(new URL(page.url()).searchParams.get('fixture'),'finance')
+     ledgerOutage=true
+     await page.reload({waitUntil:'domcontentloaded'})
+     const unavailable=page.locator('[data-finance-ledger-unavailable]')
+     await unavailable.getByRole('alert').waitFor()
+     assert.equal(await record.count(),0)
+     assert.equal(await page.getByText('PRIVATE diagnostic',{exact:false}).count(),0)
+     ledgerOutage=false
+     await tap(unavailable.getByRole('link'))
+     await line.waitFor()
+     assert.equal(new URL(page.url()).pathname,target)
+     assert.equal(draftSaves+unexpectedWrites,0)
+     console.log('PASS finance lines are scoped and incomplete data can be reloaded',target,locale,mobile?'mobile':'desktop')
+    }
+    lineFixture=false
+   }
+   await financeEvidence?.start(page)
+   await checkLines(linesOnly?[finance,'/portals/administration/finance']:[finance])
+   await financeEvidence?.finish(page)
+   if(linesOnly)continue
    const otherPortals=[]
    page.on('framenavigated',frame=>{if(frame===page.mainFrame()&&frame.url().startsWith(origin+'/portals/'))otherPortals.push(frame.url())})
    await page.goto(origin+'/admin')
@@ -121,4 +186,5 @@ try{
   }catch(error){console.error('Admin-only finance fixture route',locale,mobile?'mobile':'desktop',new URL(page.url()).pathname);throw error}
   finally{await context.close()}
  }
+ financeEvidence?.write()
 }finally{await browser?.close();await new Promise(r=>server.close(r))}

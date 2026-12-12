@@ -109,6 +109,7 @@ try{
      assert.ok(select.includes('gross_amount'))
      return r.fulfill({status:200,json:page,headers:counts(range,range+page.length-1,101)})
     }
+    if(finance&&key==='admin_financial_lines')return r.fulfill({status:200,json:[],headers:{...headers,'content-range':'*/0','access-control-expose-headers':'Content-Range'}})
     if(finance&&key==='upt_administration_document_balances'){
      assert.deepEqual(r.request().postDataJSON().p_ids,[first.id,second.id])
      if(balanceCase==='error')return r.fulfill({status:503,json:{code:'PGRST000',message:'PRIVATE diagnostic'},headers:{...headers,'retry-after':'0','access-control-expose-headers':'Retry-After'}})
