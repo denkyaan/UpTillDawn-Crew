@@ -7,7 +7,6 @@ import { BriefingAnalysisFields } from '@/components/crew/briefing-analysis-fiel
 import { acknowledgeBriefing, acknowledgeInstruction, createBriefing, createPersonalInstruction, updateBriefing, updatePersonalInstruction } from '@/lib/actions/uptilldawn'
 import { AssignmentScopeFields, type AssignmentEvent, type AssignmentMembership, type AssignmentPerson, type AssignmentWorkplace } from '@/components/crew/assignment-scope-fields'
 import { OperationalChecklistPanel } from '@/components/crew/operational-checklists'
-import { ChecklistTemplatePanel } from '@/components/crew/checklist-template-panel'
 import { PlatformAiAssistant } from '@/components/admin/platform-ai-assistant'
 import type { Tables } from '@/types/crew-database'
 import { RoleGuideBriefing } from '@/components/crew/role-guide-briefing'
@@ -96,29 +95,9 @@ export default async function Page({searchParams}:{searchParams?:Promise<{event?
  const shiftEventId=ownActiveShifts?.find(shift=>events.some(event=>event.id===shift.event_id))?.event_id||''
  const currentEventId=activeEvents?.find(event=>events.some(option=>option.id===event.id))?.id||''
  const defaultEventId=contextEventId||shiftEventId||currentEventId
- const templateWorkplaceIds=workplaces.map(workplace=>workplace.id)
- const [{data:templateWorkplaceRows},{data:checklistTemplates}]=manager&&templateWorkplaceIds.length
-  ? await Promise.all([
-      s.from('workplaces').select('id,event_id,name,catalog_workplace_id').in('id',templateWorkplaceIds).eq('is_active',true).order('sort_order'),
-      s.from('operational_checklist_templates').select('id,catalog_workplace_id,kind,title').eq('is_active',true).order('kind').order('title'),
-    ])
-  : [{data:[]},{data:[]}]
  const eventContexts=events.map(event=>{const row=event as AssignmentEvent & {start_at?:string;end_at?:string;timezone?:string;address?:string|null;venue?:string|null;location?:string|null};const timezone=row.timezone||'Europe/Brussels';const format=(value?:string,options?:Intl.DateTimeFormatOptions)=>{if(!value)return undefined;const date=new Date(value);if(Number.isNaN(date.getTime()))return undefined;try{return new Intl.DateTimeFormat('nl-BE',{timeZone:timezone,...options}).format(date)}catch{return new Intl.DateTimeFormat('nl-BE',{timeZone:'Europe/Brussels',...options}).format(date)}};return {id:event.id,name:event.name,date:format(row.start_at,{day:'2-digit',month:'2-digit',year:'numeric'}),startTime:format(row.start_at,{hour:'2-digit',minute:'2-digit',hour12:false}),endTime:format(row.end_at,{hour:'2-digit',minute:'2-digit',hour12:false}),endDate:format(row.end_at,{day:'2-digit',month:'2-digit',year:'numeric'}),address:row.address||row.venue||row.location||undefined}})
  const workplaceContexts=workplaces.map(workplace=>({id:workplace.id,event_id:workplace.event_id,name:workplace.name}))
  const eventNames=new Map(events.map(event=>[event.id,event.name]))
- const templateWorkplaces=(templateWorkplaceRows||[]).map(workplace=>({
-  id:workplace.id,
-  eventId:workplace.event_id,
-  eventName:eventNames.get(workplace.event_id)||'Evenement',
-  name:workplace.name,
-  catalogWorkplaceId:workplace.catalog_workplace_id,
- }))
- const templateOptions=(checklistTemplates||[]).map(template=>({
-  id:template.id,
-  catalogWorkplaceId:template.catalog_workplace_id,
-  kind:template.kind,
-  title:template.title,
- }))
  const attachments:Tables<'work_attachments'>[]=[];const briefingIds=visibleBriefs.map(item=>item.id),personalIds=visiblePersonal.map(item=>item.id)
  if(briefingIds.length){const {data}=await s.from('work_attachments').select('*').in('briefing_id',briefingIds).order('created_at');attachments.push(...(data||[]))}if(personalIds.length){const {data}=await s.from('work_attachments').select('*').in('personal_instruction_id',personalIds).order('created_at');attachments.push(...(data||[]))}
  const signedAttachments=signedWorkMedia(attachments.map(attachment=>attachment.storage_path),(paths,seconds)=>s.storage.from('work-media').createSignedUrls(paths,seconds))
@@ -138,10 +117,9 @@ export default async function Page({searchParams}:{searchParams?:Promise<{event?
  {isAdmin&&<PlatformAiAssistant eventId={defaultEventId||undefined} contextKey="briefing" contextLabel="Briefing & checklists"/>}
  {manager&&(isAdmin||events.length>0)&&<ManagerOnly><div className="grid gap-4 lg:grid-cols-2"><form action={createBriefing} className="grid gap-3 rounded-xl border p-4"><h2 className="font-bold">Nieuwe algemene instructie</h2><AssignmentScopeFields events={events} workplaces={workplaces} people={people} memberships={memberships} isAdmin={isAdmin} showEventSelect requirePerson={false} workplaceRequired={false} defaultEventId={defaultEventId} defaultWorkplaceId={params.workplace||''}/><BriefingAnalysisFields eventName={eventNames.get(defaultEventId)} eventContexts={eventContexts} workplaceContexts={workplaceContexts}/><MediaInput/><button data-briefing-create="true" className="rounded-xl bg-violet-600 p-3">Instructie aanmaken</button></form>
  <form action={createPersonalInstruction} className="grid gap-3 rounded-xl border border-violet-500 p-4"><h2 className="font-bold">Persoonlijke instructie</h2><AssignmentScopeFields events={events} workplaces={workplaces} people={people} memberships={memberships} isAdmin={isAdmin} showEventSelect workplaceRequired={false} defaultEventId={defaultEventId} defaultWorkplaceId={params.workplace||''} defaultPersonId={params.user||''}/><BriefingAnalysisFields bodyPlaceholder="Persoonlijke instructie" eventContexts={eventContexts} workplaceContexts={workplaceContexts}/><MediaInput/><button className="rounded-xl bg-violet-600 p-3">Instructie toewijzen</button></form></div></ManagerOnly>}
- {manager&&<ChecklistTemplatePanel workplaces={templateWorkplaces} templates={templateOptions}/>}
  {manager&&checklistOptions.length>0&&<div data-briefing-checklists="true">
   <Suspense fallback={<p role="status" data-briefing-checklists-pending="true" className="rounded-2xl border p-4 text-sm text-muted-foreground">{checklistLoading}</p>}>
-   <OperationalChecklistPanel userId={user.id} canManage={manager} canClose={manager} workplaceOptions={checklistOptions} scope={contextEventId?{eventId:contextEventId,workplaceId:scopeWorkplaceId||undefined}:undefined} kinds={['opening','closing','safety','custom']}/>
+   <OperationalChecklistPanel userId={user.id} canManage={manager} canClose={manager} workplaceOptions={checklistOptions} locale={locale} templatesExpanded scope={contextEventId?{eventId:contextEventId,workplaceId:scopeWorkplaceId||undefined}:undefined} kinds={['opening','closing','safety','custom']}/>
   </Suspense>
  </div>}
  {error&&<p>Instructies konden niet worden geladen.</p>}{!manager&&assignedEventIds.size>0&&!hasStaffInstruction&&<p className="rounded-xl border p-4 text-muted-foreground">Nog geen instructies voor jouw evenement.</p>}
