@@ -258,3 +258,15 @@ builds have byte-identical JavaScript. Only the assignment component is
 measured here; mapping the entire route changed build output and is not
 presented as coverage of the deployed route source. Failed or unauthorized
 scopes never fall back to another event.
+
+### Promotion, personnel and inventory receipt recovery
+
+`modern/tests/native-mega-21-actions.test.mjs` now sends the real multipart
+form-action envelope to the Worker handlers with a synthetic signed session
+and database replies. It checks deduplicated promotion recipients, stale
+edits and filtered return paths, protection of event-specific assignments,
+approval focus within Administration, role-change feedback, and cases where
+a receipt outcome is not known and must not be retried automatically.
+Targeted Node line evidence for the people-action module increased from
+227/248 to 241/248; this is not browser or app-wide coverage. No live staff,
+tasks or inventory are changed.
