@@ -5,6 +5,8 @@ import { visibleOperationsAlerts } from '@/lib/operations-alert-followup'
 import { redirect } from 'next/navigation'
 import OperationsClient from './operations-client'
 import {operationsDestination,type OperationsWorkspaceKind} from '@/lib/operations/workspace-navigation'
+import {requestUiLocale} from '@/lib/server-locale'
+import {translateRuntimeUi} from '@/lib/ui-translation-runtime'
 import type { Tables, Database } from '@/types/crew-database'
 import { ShiftHandoverPanel, type HandoverCandidate, type HandoverScope, type HandoverView } from '@/components/responsible/shift-handover-panel'
 
@@ -16,6 +18,15 @@ export async function OperationsWorkspace({searchParams,workspace='crew'}:{searc
   if(!current)redirect(operationsDestination(workspace,'login'))
   if(workspace==='administration'&&current.role!=='admin')redirect(operationsDestination(workspace,'back'))
   const s=await createClient()
+  const locale=await requestUiLocale()
+  const workReadFailure='Werkgegevens konden niet worden geladen. Probeer opnieuw.'
+  const readRetry=(kind:string,message:string,inline=false)=>{
+    const panel=<section data-operations-read-retry={kind} data-no-translate className="space-y-3 rounded-xl border p-4">
+      <p role="status">{translateRuntimeUi(message,locale)}</p>
+      <a href="" className="inline-flex rounded-xl border px-4 py-3 font-semibold">{translateRuntimeUi('Opnieuw proberen',locale)}</a>
+    </section>
+    return inline?<div className="mx-auto max-w-4xl px-4 pt-4 md:px-8">{panel}</div>:<main className="mx-auto max-w-4xl p-4 md:p-8">{panel}</main>
+  }
   const role=current.role
   const isAdmin=role==='admin'
   const isResponsible=role==='responsible_lead'
@@ -33,7 +44,7 @@ export async function OperationsWorkspace({searchParams,workspace='crew'}:{searc
     .neq('status','archived')
     .order('start_at')
 
-  if(eventError)return <main className="p-8">Werkgegevens konden niet worden geladen. Probeer opnieuw.</main>
+  if(eventError)return readRetry('operations',workReadFailure)
 
   const candidateEventIds=(candidateEvents||[]).map(event=>event.id)
   const shifts=candidateEventIds.length
@@ -54,10 +65,14 @@ export async function OperationsWorkspace({searchParams,workspace='crew'}:{searc
     .maybeSingle()
 
   if(shifts.error||session.error){
-    return <main className="p-8">Werkgegevens konden niet worden geladen. Probeer opnieuw.</main>
+    return readRetry('operations',workReadFailure)
   }
 
-  const responsibleEventRows=isResponsible&&candidateEventIds.length?(await s.from('responsible_assignments').select('event_id').eq('user_id',current.id).in('event_id',candidateEventIds)).data||[]:[]
+  const responsibility=isResponsible&&candidateEventIds.length
+    ? await s.from('responsible_assignments').select('event_id').eq('user_id',current.id).in('event_id',candidateEventIds)
+    : {data:[],error:null}
+  if(responsibility.error)return readRetry('scope',workReadFailure)
+  const responsibleEventRows=responsibility.data||[]
   let operationalEventIds=isAdmin
     ? candidateEventIds
     : [...new Set([
@@ -81,7 +96,7 @@ export async function OperationsWorkspace({searchParams,workspace='crew'}:{searc
   ])
 
   if([workplaces,pause,checkins,checkouts].some(query=>query.error)){
-    return <main className="p-8">Werkgegevens konden niet worden geladen. Probeer opnieuw.</main>
+    return readRetry('operations',workReadFailure)
   }
 
   const personalWork=!isAdmin&&Boolean(shifts.data?.length||session.data)
@@ -90,9 +105,11 @@ export async function OperationsWorkspace({searchParams,workspace='crew'}:{searc
   const hasResponsibleAssignment=isResponsible&&responsibleEventRows.length>0
   if(!isAdmin&&!personalWork&&!hasResponsibleAssignment&&!current.isEditMode)redirect(operationsDestination(workspace,'events'))
 
-  const responsibleScope=!isAdmin&&manager
-    ? (await s.from('responsible_assignments').select('event_id,workplace_id').eq('user_id',current.id).in('event_id',operationalEventIds)).data||[]
-    : []
+  const scopedAssignments=!isAdmin&&manager
+    ? await s.from('responsible_assignments').select('event_id,workplace_id').eq('user_id',current.id).in('event_id',operationalEventIds)
+    : {data:[],error:null}
+  if(scopedAssignments.error)return readRetry('scope',workReadFailure)
+  const responsibleScope=scopedAssignments.data||[]
   const scopedWorkplaceIds=new Set([
     ...(shifts.data||[]).map(shift=>shift.workplace_id),
     ...responsibleScope.map(row=>row.workplace_id),
@@ -152,13 +169,14 @@ export async function OperationsWorkspace({searchParams,workspace='crew'}:{searc
   ])
 
   if(timeReviews.error||operationalAlerts.error){
-    return <main className="p-8">Operationele controles konden niet worden geladen. Probeer opnieuw.</main>
+    return readRetry('alerts','Operationele controles konden niet worden geladen. Probeer opnieuw.')
   }
 
   type ManagerLiveSession=Database['public']['Functions']['upt_manager_live_sessions']['Returns'][number]
   let handoverScopes:HandoverScope[]=[]
   let handoverCandidates:HandoverCandidate[]=[]
   let handovers:HandoverView[]=[]
+  let handoversUnavailable=false
 
   if(isResponsible){
     handoverScopes=responsibleScope.map(scope=>({
@@ -176,42 +194,41 @@ export async function OperationsWorkspace({searchParams,workspace='crew'}:{searc
       )),
     ])
 
-    if(handoverResult.error||snapshotResult.error||candidateResults.some(result=>result.error)){
-      return <main className="p-8">Shift overdrachten konden niet worden geladen. Probeer opnieuw.</main>
+    handoversUnavailable=Boolean(handoverResult.error||snapshotResult.error||candidateResults.some(result=>result.error))
+    if(!handoversUnavailable){
+      const inventorySnapshots=new Map((snapshotResult.data||[]).map(row=>[row.handover_id,row.inventory_snapshot]))
+      handovers=(handoverResult.data||[])
+        .filter(row=>operationalEventIds.includes(row.event_id))
+        .map(row=>({
+          id:row.id,
+          eventId:row.event_id,
+          workplaceId:row.workplace_id,
+          outgoingResponsibleId:row.outgoing_responsible_id,
+          outgoingName:row.outgoing_name||'Verantwoordelijke',
+          incomingResponsibleId:row.incoming_responsible_id||null,
+          incomingName:row.incoming_name||null,
+          status:row.status==='accepted'?'accepted':row.status==='ready'?'ready':'draft',
+          openTaskIds:row.open_task_ids||[],
+          openIncidentIds:row.open_incident_ids||[],
+          equipmentNotes:row.equipment_notes||null,
+          notes:row.notes||null,
+          createdAt:row.created_at,
+          updatedAt:row.updated_at,
+          readyAt:row.ready_at||null,
+          acceptedAt:row.accepted_at||null,
+          inventorySnapshot:inventorySnapshots.get(row.id)||null,
+        }))
+
+      handoverCandidates=candidateResults.flatMap((result,index)=>{
+        const scope=responsibleScope[index]
+        return (result.data||[]).map(candidate=>({
+          eventId:scope.event_id,
+          workplaceId:scope.workplace_id,
+          userId:candidate.user_id,
+          fullName:candidate.full_name||'Verantwoordelijke',
+        }))
+      })
     }
-
-    const inventorySnapshots=new Map((snapshotResult.data||[]).map(row=>[row.handover_id,row.inventory_snapshot]))
-    handovers=(handoverResult.data||[])
-      .filter(row=>operationalEventIds.includes(row.event_id))
-      .map(row=>({
-        id:row.id,
-        eventId:row.event_id,
-        workplaceId:row.workplace_id,
-        outgoingResponsibleId:row.outgoing_responsible_id,
-        outgoingName:row.outgoing_name||'Verantwoordelijke',
-        incomingResponsibleId:row.incoming_responsible_id||null,
-        incomingName:row.incoming_name||null,
-        status:row.status==='accepted'?'accepted':row.status==='ready'?'ready':'draft',
-        openTaskIds:row.open_task_ids||[],
-        openIncidentIds:row.open_incident_ids||[],
-        equipmentNotes:row.equipment_notes||null,
-        notes:row.notes||null,
-        createdAt:row.created_at,
-        updatedAt:row.updated_at,
-        readyAt:row.ready_at||null,
-        acceptedAt:row.accepted_at||null,
-        inventorySnapshot:inventorySnapshots.get(row.id)||null,
-      }))
-
-    handoverCandidates=candidateResults.flatMap((result,index)=>{
-      const scope=responsibleScope[index]
-      return (result.data||[]).map(candidate=>({
-        eventId:scope.event_id,
-        workplaceId:scope.workplace_id,
-        userId:candidate.user_id,
-        fullName:candidate.full_name||'Verantwoordelijke',
-      }))
-    })
   }
 
   let liveSessions:ManagerLiveSession[]=[]
@@ -221,7 +238,7 @@ export async function OperationsWorkspace({searchParams,workspace='crew'}:{searc
   if(manager){
     const liveResult=await s.rpc('upt_manager_live_sessions')
     if(liveResult.error){
-      return <main className="p-8">Live personeelstatus kon niet worden geladen. Probeer opnieuw.</main>
+      return readRetry('manager','Live personeelstatus kon niet worden geladen. Probeer opnieuw.')
     }
     liveSessions=(liveResult.data||[]).filter(row=>operationalEventIds.includes(row.event_id))
     const liveSessionIds=liveSessions.map(row=>row.session_id)
@@ -231,7 +248,7 @@ export async function OperationsWorkspace({searchParams,workspace='crew'}:{searc
         .in('work_session_id',liveSessionIds)
         .order('started_at')
       if(breaksResult.error){
-        return <main className="p-8">Live pauzestatus kon niet worden geladen. Probeer opnieuw.</main>
+        return readRetry('breaks','Live pauzestatus kon niet worden geladen. Probeer opnieuw.')
       }
       liveBreaks=breaksResult.data||[]
     }
@@ -255,7 +272,8 @@ export async function OperationsWorkspace({searchParams,workspace='crew'}:{searc
       <Link id="excel-export" href={operationsDestination(workspace,'export')} className="scroll-mt-24 rounded-xl border px-4 py-3 text-sm font-bold">Excel exporteren</Link>
       <span className="self-center text-xs text-muted-foreground">Werkuren, correcties en export horen bij dezelfde tijdregistratieworkflow.</span>
     </div>}
-    {isResponsible&&handoverScopes.length>0&&<div className="mx-auto max-w-4xl px-4 pt-4 md:px-8 md:pt-8">
+    {handoversUnavailable&&readRetry('handover','Shift overdrachten konden niet worden geladen. Probeer opnieuw.',true)}
+    {isResponsible&&!handoversUnavailable&&handoverScopes.length>0&&<div className="mx-auto max-w-4xl px-4 pt-4 md:px-8 md:pt-8">
       <ShiftHandoverPanel
         userId={current.id}
         scopes={handoverScopes}
