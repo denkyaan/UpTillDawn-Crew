@@ -11,15 +11,17 @@ import {LoginForm} from "@/components/auth/login-form"
 
 import {LocaleSync} from "@/components/locale-sync"
 import {ExactAuthStyles,hasExactAuthStyles} from "./exact-auth-styles"
+import {StartupRecovery} from "../shared/startup-recovery"
+const recoverScreen=()=>({default:StartupRecovery})
 const FallbackAuthStyles=lazy(()=>import("./fallback-auth-styles"))
 
 // Non-login routes keep the exact original components and behavior, but do
 // not inflate the critical login payload for every visitor. React Router's
 // existing Suspense boundary loads these only when the user navigates there.
-const SignupPage=lazy(()=>import("@/app/(auth)/signup/page"))
-const ResetPasswordPage=lazy(()=>import("@/app/auth/reset-password/page"))
-const VerifyEmailClient=lazy(()=>import("@/app/(auth)/verify-email/verify-email-client"))
-const ForgotPasswordForm=lazy(()=>import("@/components/auth/forgot-password-form"))
+const SignupPage=lazy(()=>import("@/app/(auth)/signup/page").catch(recoverScreen))
+const ResetPasswordPage=lazy(()=>import("@/app/auth/reset-password/page").catch(recoverScreen))
+const VerifyEmailClient=lazy(()=>import("@/app/(auth)/verify-email/verify-email-client").catch(recoverScreen))
+const ForgotPasswordForm=lazy(()=>import("@/components/auth/forgot-password-form").catch(recoverScreen))
 
 const additionalPublic={
  '/disabled':lazy(()=>import('main-source/app/(auth)/disabled/page.tsx')),
@@ -44,7 +46,7 @@ function PendingApproval(){
   })
   return()=>{mounted=false}
  },[])
- return failed?<p role="alert">De aanmeldservice is tijdelijk niet bereikbaar. Probeer opnieuw.</p>:content
+ return failed?<StartupRecovery/>:content
 }
 
 export default function OriginalAuth(){
