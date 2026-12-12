@@ -4,6 +4,8 @@ import {createServer} from "node:http"
 import {resolve} from "node:path"
 import {build} from "esbuild"
 import {chromium} from "playwright"
+import {qrAttendanceCopy} from "../../lib/qr-attendance-copy.ts"
+import {browserEvidencePlan} from "../tooling/chromium-source-evidence.mjs"
 const root=resolve(import.meta.dirname,"../..")
 const mocks={
  "next/link":'import React from "react";export default function Link(props){return React.createElement("a",props)}',
@@ -19,6 +21,14 @@ const mocks={
    if(scenario()==="malformed"&&window.calls.length===1)return {data:{action:"confirm_required",kind:"shift",items:[]},error:null}
    if(scenario()==="unavailable"&&window.calls.length===1)throw Error("network error")
    if(["outside","malformed","unavailable"].includes(scenario()))return {data:{action:"outside_window",next_start:null},error:null}
+   if(scenario()==="remote-stop"){
+    if(window.requested)return {data:{action:"pending",kind:"stop",request_id:id},error:null}
+    if(args?.p_remote===true){
+     window.requested=true
+     return {data:{action:"requested",kind:"stop",request_id:id,reviewer:"admin"},error:null}
+    }
+    return {data:{action:"remote_required",kind:"stop",shift_id:null,reviewer:"admin",no_responsible:true},error:null}
+   }
    if(scenario()==="early"){
     if(!args?.p_early_reason)return {data:{action:"early_reason_required",shift_id:shift},error:null}
     return {data:{action:"contact",kind:"start",shift_id:shift},error:null}
@@ -54,7 +64,17 @@ const mocks={
   }}
  `
 }
-const fixture=await build({stdin:{contents:`
+let javascript
+const server=createServer((req,res)=>{
+ if(req.url==="/fixture.js"){res.setHeader("Content-Type","text/javascript; charset=utf-8");res.end(javascript)}
+ else{res.setHeader("Content-Type","text/html; charset=utf-8");res.end('<!doctype html><meta name="viewport" content="width=device-width, initial-scale=1"><div id="root"></div><script src="/fixture.js"></script>')}
+})
+await new Promise((ok,fail)=>{server.once("error",fail);server.listen(0,"127.0.0.1",ok)})
+const origin=`http://127.0.0.1:${server.address().port}`
+let browser
+try{
+ const plan=browserEvidencePlan({root,fixture:"qr-attendance-status",tracked:["components/crew/qr-shift-request.tsx","lib/qr-attendance-copy.ts"],bundleUrl:origin+"/fixture.js"})
+ const fixture=await build({...plan.buildOptions,absWorkingDir:root,stdin:{contents:`
  import React from "react"
  import {createRoot} from "react-dom/client"
  import Attendance from "./components/crew/qr-shift-request"
@@ -68,15 +88,9 @@ const fixture=await build({stdin:{contents:`
  plugin.onResolve({filter:/^(next\/(link|navigation)|@\/lib\/supabase\/crew-(client|server))$/},args=>({path:args.path,namespace:"fixture"}))
  plugin.onLoad({filter:/.*/,namespace:"fixture"},args=>({contents:mocks[args.path],resolveDir:root,loader:"js"}))
 }}],alias:{"@":root},nodePaths:[resolve(root,"modern/node_modules")],jsx:"automatic",bundle:true,write:false,platform:"browser",logLevel:"silent"})
-const server=createServer((req,res)=>{
- if(req.url==="/fixture.js"){res.setHeader("Content-Type","text/javascript");res.end(fixture.outputFiles[0].contents)}
- else{res.setHeader("Content-Type","text/html");res.end('<!doctype html><meta name="viewport" content="width=device-width, initial-scale=1"><div id="root"></div><script src="/fixture.js"></script>')}
-})
-await new Promise((ok,fail)=>{server.once("error",fail);server.listen(0,"127.0.0.1",ok)})
-const origin=`http://127.0.0.1:${server.address().port}`
-let browser
-try{
- browser=await chromium.launch({executablePath:process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH||undefined,args:["--no-sandbox"]})
+ javascript=fixture.outputFiles.find(file=>!file.path.endsWith(".map")).contents
+ const evidence=plan.track(fixture.outputFiles)
+ browser=await chromium.launch({executablePath:process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH||process.env.CHROMIUM_PATH||undefined,args:["--no-sandbox"]})
  const words={
   nl:{main:"Mijn werkuren",outside:"Geen aanvraag mogelijk",retry:"Status opnieuw ophalen",pending:"Aanvraag in behandeling",sent:"Aanvraag verzonden",link:"Mijn werkuren openen"},
   en:{main:"My work hours",outside:"No request available",retry:"Check status again",pending:"Request awaiting review",sent:"Request sent",link:"Open my work hours"},
@@ -87,13 +101,27 @@ try{
  for(const [language,t] of Object.entries(words))for(const {name,...options} of [{name:"desktop",viewport:{width:1280,height:900}},{name:"mobile",viewport:{width:390,height:844},isMobile:true,hasTouch:true}]){
   const ctx=await browser.newContext({...options,locale:language+"-BE"})
   await ctx.route("**/*",route=>new URL(route.request().url()).origin===origin?route.continue():route.abort("blockedbyclient"))
+  await ctx.addInitScript(()=>{
+   window.locationAttempts=0
+   Object.defineProperty(navigator,'geolocation',{configurable:true,value:{
+    getCurrentPosition(_success,denied){window.locationAttempts++;denied?.({code:1,message:'Permission denied in local fixture'})},
+    watchPosition(_success,denied){window.locationAttempts++;denied?.({code:1,message:'Permission denied in local fixture'});return 1},
+    clearWatch(){},
+   }})
+  })
   const page=await ctx.newPage(),errors=[]
   page.setDefaultTimeout(5000);page.on("pageerror",error=>errors.push(error.message))
   const calls=()=>page.evaluate(()=>window.calls)
   const button=(action)=>page.locator(`[data-action="${action}"]`)
   const retry=()=>page.getByRole("button",{name:t.retry,exact:true})
   const heading=(name)=>page.getByRole("heading",{name,exact:true})
-  const view=(name)=>page.goto(origin+"/qr?case="+name)
+  const tap=target=>name==="mobile"?target.tap():target.click()
+  // Browser precise coverage may lose a prior script when navigating.
+  let tracking=false
+  const capture=async()=>{if(tracking)await evidence?.finish(page)}
+  const view=async name=>{await capture();await evidence?.start(page);tracking=true;await page.goto(origin+"/qr?case="+name)}
+  const assertLocationUnused=async()=>assert.equal(await page.evaluate(()=>window.locationAttempts),0)
+
   const assertRead=(call)=>{
    assert.equal(call.name,"upt_qr_request")
    assert.equal(call.args?.p_contact_confirmed,undefined)
@@ -116,13 +144,25 @@ try{
   await view("normal")
   await button("qr-confirm-shift").click()
   await button("qr-contact-no").click()
-  await button("qr-remote-request").click()
+  await tap(button("qr-remote-request"))
   await heading(t.sent).waitFor()
   const normal=await calls()
   assert.deepEqual(normal.map(x=>x.name),["upt_qr_request","upt_confirm_shift","upt_qr_request","upt_qr_request","upt_qr_request"])
   assert.deepEqual(normal[1].args,{p_shift:shift})
   assert.equal(normal.at(-1).args.p_remote,true)
   assert.equal(normal.at(-1).args.p_contact_confirmed,false)
+  assert.deepEqual(normal.at(-1).args,{p_remote:true,p_contact_confirmed:false,p_early_reason:undefined})
+  await assertLocationUnused()
+  await view("remote-stop")
+  const local=qrAttendanceCopy[language]
+  await page.getByText(local.remoteAdmin,{exact:true}).waitFor()
+  await tap(button("qr-remote-request"))
+  await heading(t.sent).waitFor()
+  await page.getByText(local.byAdmin,{exact:true}).waitFor()
+  await page.getByText(local.timer,{exact:true}).waitFor()
+  assert.deepEqual((await calls())[1].args,{p_remote:true,p_contact_confirmed:false,p_early_reason:undefined})
+  assert.equal((await calls()).length,2)
+  await assertLocationUnused()
   await view("early")
   const reason=page.locator("#qr-early-reason")
   await reason.waitFor()
@@ -165,6 +205,7 @@ try{
    assertRead(seen[0]);assertRead(seen[2])
    assert.equal(seen[1].args.p_contact_confirmed,true)
   }
+  await capture()
   for(const [suffix,redirect,expectedCalls] of [
    ["","/inventory",[{name:"upt_resolve_qr_resource",args:{p_code:"crew-fixture-inventory"}}]],
    ["?missing","/qr",[{name:"upt_resolve_qr_resource",args:{p_code:"crew-fixture-inventory"}}]],
@@ -178,4 +219,5 @@ try{
   await ctx.close()
   console.log("PASS local QR attendance and resource links:",language,name)
  }
-}finally{try{await browser?.close()}finally{server.close()}}
+ evidence?.write()
+}finally{try{await browser?.close()}finally{server.closeAllConnections();server.close()}}
