@@ -229,9 +229,13 @@ export function mainSourcePlugin({sourceMapPilot,sourceMapAll}={}){
    config.env.VITE_SUPABASE_ANON_KEY!=='sb_publishable_loopback_only'||
    config.env.VITE_MIGRATION_ALLOW_WRITES!=='false'))
    throw Error('MAIN_SOURCE_EVIDENCE_LOOPBACK_BUILD_REQUIRED')
-  if(all&&(typeof config.root!=='string'||typeof config.build.outDir!=='string'||
-   !resolve(config.root,config.build.outDir).startsWith(resolve(tmpdir())+sep)))
-   throw Error('MAIN_SOURCE_EVIDENCE_EXTERNAL_OUTPUT_REQUIRED')
+  if(all){
+   const output=typeof config.root==='string'&&typeof config.build.outDir==='string'
+    ?resolve(config.root,config.build.outDir):''
+   if(!output.startsWith(resolve(tmpdir())+sep)||output===root||
+    output.startsWith(root+sep)||root.startsWith(output+sep))
+    throw Error('MAIN_SOURCE_EVIDENCE_EXTERNAL_OUTPUT_REQUIRED')
+  }
  },resolveId(id){
   // A virtual NUL id is dropped from the bundler's original-source maps.
   if(pilot&&sourceIds.has(id))return sourceIds.get(id)
