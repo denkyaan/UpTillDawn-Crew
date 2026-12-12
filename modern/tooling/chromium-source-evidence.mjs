@@ -59,14 +59,17 @@ export function browserEvidencePlan({root,fixture,tracked,bundleUrl,outputDirect
   let successfulSamples=0
   return {
    async start(page){await page.coverage.startJSCoverage({resetOnNavigation:false})},
-   async finish(page){
-    const scripts=(await page.coverage.stopJSCoverage()).filter(script=>script.url===bundleUrl)
+   async finish(page){this.prepare(await page.coverage.stopJSCoverage())()},
+   prepare(entries){
+    const scripts=entries.filter(script=>script.url===bundleUrl)
     if(!scripts.length||scripts.some(script=>script.source!==bundleText))throw Error('BROWSER_SOURCE_EVIDENCE_WRONG_BUNDLE')
-    for(const script of scripts){
-     const ranges=script.functions.flatMap(fn=>fn.ranges)
-     for(const loc of locations)if(!loc.hit&&executedMappingPoint(loc.offset,ranges))loc.hit=true
+    return ()=>{
+     for(const script of scripts){
+      const ranges=script.functions.flatMap(fn=>fn.ranges)
+      for(const loc of locations)if(!loc.hit&&executedMappingPoint(loc.offset,ranges))loc.hit=true
+     }
+     successfulSamples++
     }
-    successfulSamples++
    },
    write(){
     if(!successfulSamples||!tracked.every(path=>locations.some(loc=>loc.file===path&&loc.hit)))
@@ -96,17 +99,37 @@ export function browserEvidencePlan({root,fixture,tracked,bundleUrl,outputDirect
 export function builtBrowserChunkEvidence({root,dist,fixture,tracked,origin,outputDirectory=process.env.UPT_BROWSER_SOURCE_EVIDENCE_DIR}){
  if(!outputDirectory)return null
  const assets=resolve(dist,'assets')
- const expected=new Set(tracked.map(path=>resolve(root,path)))
- const matching=[]
+ const pathToChunk=new Map()
  for(const file of readdirSync(assets).filter(name=>/^[A-Za-z0-9_.-]+\.js\.map$/.test(name))){
   const path=resolve(assets,file),text=readFileSync(path,'utf8')
   const map=new TraceMap(JSON.parse(text))
   const sources=new Set(map.sources.map(source=>resolve(assets,source)))
-  if([...expected].every(source=>sources.has(source)))matching.push({file,path,text})
+  const chunk={file,path,text}
+  for(const source of tracked.filter(source=>sources.has(resolve(root,source)))){
+   if(pathToChunk.has(source))throw Error('BROWSER_SOURCE_EVIDENCE_BUILT_CHUNK_UNRESOLVED: '+source)
+   pathToChunk.set(source,chunk)
+  }
  }
- if(expected.size===0||matching.length!==1)throw Error('BROWSER_SOURCE_EVIDENCE_BUILT_CHUNK_UNRESOLVED')
- const {file,path,text}=matching[0]
- const bundlePath=path.slice(0,-4),bundleUrl=origin+'/assets/'+file.slice(0,-4)
- const plan=browserEvidencePlan({root,fixture,tracked,bundleUrl,bundlePath,outputDirectory})
- return plan.track([{path,text},{path:bundlePath,text:readFileSync(bundlePath,'utf8')}])
+ if(!tracked.length||pathToChunk.size!==tracked.length)throw Error('BROWSER_SOURCE_EVIDENCE_BUILT_CHUNK_UNRESOLVED')
+ const groups=new Map()
+ for(const source of tracked){
+  const chunk=pathToChunk.get(source)
+  if(!groups.has(chunk))groups.set(chunk,[])
+  groups.get(chunk).push(source)
+ }
+ const plans=[...groups].map(([{file,path,text},sources],i)=>{
+  const bundlePath=path.slice(0,-4),bundleUrl=origin+'/assets/'+file.slice(0,-4)
+  const plan=browserEvidencePlan({root,fixture:groups.size===1?fixture:fixture+'-'+(i+1),
+   tracked:sources,bundleUrl,bundlePath,outputDirectory})
+  return plan.track([{path,text},{path:bundlePath,text:readFileSync(bundlePath,'utf8')}])
+ })
+ return {
+  async start(page){await page.coverage.startJSCoverage({resetOnNavigation:false})},
+  async finish(page){
+   const entries=await page.coverage.stopJSCoverage()
+   // Reject the whole sample before accumulating any hits if a chunk is missing or stale.
+   for(const record of plans.map(plan=>plan.prepare(entries)))record()
+  },
+  write(){for(const plan of plans)plan.write()},
+ }
 }

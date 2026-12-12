@@ -107,15 +107,19 @@ with `VITE_SUPABASE_URL=http://127.0.0.1:54321`,
 BOT_SUPABASE_URL=http://127.0.0.1:54321 UPT_BROWSER_SOURCE_EVIDENCE_DIR=artifacts/ui-evidence node modern/tests/qa-office-contract-roster-browser.mjs
 ```
 
-By default this reports the shared route runtime only. To measure the actual
-`ArtistContractRoster` source, set `UPT_LOCAL_ROUTE_SOURCE_MAP=1` for both
-the hidden-map build and this browser command. The opt-in rejects non-loopback,
-write-enabled, or publicly referenced source-map builds. It only maps this
-component and keeps the emitted module code unchanged. The rest of the virtual
-Main source adapter, including the parent route page, is still unmeasured by
-this fixture. Keep the hidden maps and reports local; do not deploy them.
+By default this reports the shared route runtime only. To measure original
+contract sources, set `UPT_LOCAL_ROUTE_SOURCE_MAP=1` for both the hidden-map
+build and browser command. The opt-in rejects non-loopback, write-enabled, or
+publicly referenced source-map builds. The allowlist includes the contract
+entry page, shared Administration module page, contract roster, and new
+artist/draft page. One Chromium coverage session checks all the chunks loaded
+by a sample, verifying exact original sources and served JavaScript, and writes
+one report per chunk. Only those routes and executed states are covered. Keep
+the hidden maps and reports local; do not deploy them.
 The fixture tests a verified event with a failed dossier-list read separately
-from an unverifiable event: only the verified event retains the draft link.
+from an unverifiable event. It also opens the actual draft form during a scoped
+list outage, checks the preselected event, and returns to the same event without
+creating a dossier.
 
 The Error AI fixture covers the report bridge and submit/status button: runtime
 and background failures, a missing or invalid receipt, status timeout, retry,

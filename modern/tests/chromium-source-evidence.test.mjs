@@ -49,3 +49,35 @@ test('a routed browser sample accepts one exact local built chunk, not a stale o
   assert.throws(()=>builtBrowserChunkEvidence(args),/BUILT_CHUNK_UNRESOLVED/)
  }finally{rmSync(root,{recursive:true,force:true})}
 })
+
+test('one routed browser sample measures distinct chunks and rejects an incomplete sample',async()=>{
+ const root=mkdtempSync(join(tmpdir(),'upt-browser-chunks-'))
+ try{
+  const args={root,dist:join(root,'dist'),fixture:'unit-chunks',tracked:['entry.ts','shared.ts'],
+   origin:'http://127.0.0.1:7777',outputDirectory:join(root,'out')}
+  const dir=join(args.dist,'assets')
+  mkdirSync(dir,{recursive:true})
+  const entries=['entry','shared'].map(name=>{
+   writeFileSync(join(root,name+'.ts'),name)
+   writeFileSync(join(dir,name+'.js.map'),JSON.stringify({
+    version:3,sources:['../../'+name+'.ts'],sourcesContent:[name],names:[],mappings:'AAAA',
+   }))
+   writeFileSync(join(dir,name+'.js'),name.toUpperCase())
+   return {url:args.origin+'/assets/'+name+'.js',source:name.toUpperCase(),
+    functions:[{ranges:[{startOffset:0,endOffset:name.length,count:1}]}]}
+  })
+  let starts=0,stops=0,snapshot=entries.slice(0,1)
+  const page={coverage:{
+   startJSCoverage:async options=>{assert.deepEqual(options,{resetOnNavigation:false});starts++},
+   stopJSCoverage:async()=>{stops++;return snapshot},
+  }}
+  const evidence=builtBrowserChunkEvidence(args)
+  await evidence.start(page)
+  await assert.rejects(evidence.finish(page),/WRONG_BUNDLE/)
+  assert.throws(()=>evidence.write(),/NO_EXECUTION/)
+  snapshot=entries
+  await evidence.start(page)
+  await evidence.finish(page)
+  assert.deepEqual([starts,stops],[2,2])
+ }finally{rmSync(root,{recursive:true,force:true})}
+})

@@ -176,10 +176,16 @@ export function clientSource(file,options={}){
   throw Error('MAIN_SOURCE_EVIDENCE_COMPOSE_MISMATCH: '+file)
  return {code:js,map}
 }
-const pilotSource='components/administration/artist-contract-roster.tsx'
+const mappedRouteSources=[
+ 'components/administration/artist-contract-roster.tsx',
+ 'app/(app)/portals/administration/modules/contracts/page.tsx',
+ 'app/(app)/portals/administration/modules/[slug]/page.tsx',
+ 'app/(app)/portals/administration/modules/artists/new/page.tsx',
+]
 export function mainSourcePlugin({sourceMapPilot=process.env.UPT_LOCAL_ROUTE_SOURCE_MAP==='1'}={}){
  const pilot=sourceMapPilot
- const pilotId=resolve(root,pilotSource)+'?upt-local-route-map'
+ const sourceIds=new Map(mappedRouteSources.map(path=>[prefix+path,resolve(root,path)+'?upt-local-route-map']))
+ const sourcePaths=new Map(mappedRouteSources.map(path=>[sourceIds.get(prefix+path),path]))
  return {name:'authoritative-main-source',enforce:'pre',configResolved(config){
   if(pilot&&(config.command!=='build'||config.build.sourcemap!=='hidden'||
    config.env.VITE_SUPABASE_URL!=='http://127.0.0.1:54321'||
@@ -188,10 +194,10 @@ export function mainSourcePlugin({sourceMapPilot=process.env.UPT_LOCAL_ROUTE_SOU
    throw Error('MAIN_SOURCE_EVIDENCE_LOOPBACK_BUILD_REQUIRED')
  },resolveId(id){
   // A virtual NUL id is dropped from the bundler's original-source maps.
-  if(pilot&&id===prefix+pilotSource)return pilotId
+  if(pilot&&sourceIds.has(id))return sourceIds.get(id)
   if(id.startsWith(prefix))return '\0'+id
  },load(id){
-  if(pilot&&id===pilotId)return clientSource(pilotSource,{sourceMap:true})
+  if(pilot&&sourcePaths.has(id))return clientSource(sourcePaths.get(id),{sourceMap:true})
   if(id==='\0main-source/routes')return 'export const routes=['+pages.map(file=>`{path:${JSON.stringify(routePath(file))},load:()=>import(${JSON.stringify(prefix+file)})}`).join(',')+'];'
   if(id.startsWith('\0'+prefix))return {code:clientSource(id.slice(prefix.length+1)),map:null}
  }}

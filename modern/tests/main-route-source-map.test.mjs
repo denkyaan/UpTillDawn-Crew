@@ -40,3 +40,20 @@ test('the byte-identical route module maps the actual original verification and 
   assert.ok(mappings[j].some(s=>s.length>=4&&s[2]===t),anchor)
  }
 })
+
+test('Administration contract entry, shared page and draft map their original files without changing emitted code',()=>{
+ const plugin=mainSourcePlugin({sourceMapPilot:true})
+ for(const path of [
+  'app/(app)/portals/administration/modules/contracts/page.tsx',
+  'app/(app)/portals/administration/modules/[slug]/page.tsx',
+  'app/(app)/portals/administration/modules/artists/new/page.tsx',
+ ]){
+  const id=plugin.resolveId('main-source/'+path)
+  assert.equal(id,resolve(root,path)+'?upt-local-route-map')
+  const {code,map}=plugin.load(id)
+  assert.equal(code,clientSource(path))
+  assert.deepEqual(map.sources,[resolve(root,path)])
+  assert.deepEqual(map.sourcesContent,[readFileSync(resolve(root,path),'utf8')])
+ }
+ assert.equal(plugin.resolveId('main-source/app/(app)/events/page.tsx'),'\0main-source/app/(app)/events/page.tsx')
+})
