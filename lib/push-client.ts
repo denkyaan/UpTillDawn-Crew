@@ -108,7 +108,7 @@ export async function getPushState():Promise<PushState>{
   if(Notification.permission==="denied")return "denied"
   if(Notification.permission==="default")return "default"
   try{
-    return await pushRuntime(async signal=>{
+    return await pushRuntime<PushState>(async signal=>{
       const registration=await pushRegistration(signal)
       return await pushStep(signal,()=>registration.pushManager.getSubscription())?"granted":"default"
     })
@@ -125,7 +125,7 @@ export async function enablePushNotifications({requestPermission=true}:{requestP
     if(permission==="denied")return "denied"
     if(permission!=="granted")return "default"
 
-    return await pushRuntime(async signal=>{
+    return await pushRuntime<PushState>(async signal=>{
       const [registration,config]=await Promise.all([
         pushRegistration(signal),
         pushStep(signal,()=>fetchPushConfig(signal)),
@@ -156,7 +156,7 @@ export async function clearLocalPushSubscription():Promise<void>{
 export async function disablePushNotifications(timeout=pushTimeout):Promise<PushState>{
   if(!supportsWebPush())return "unsupported"
   try{
-    return await pushRuntime(async signal=>{
+    return await pushRuntime<PushState>(async signal=>{
       const registration=await pushRegistration(signal)
       const subscription=await pushStep(signal,()=>registration.pushManager.getSubscription())
       if(subscription)await detach(subscription,signal)
