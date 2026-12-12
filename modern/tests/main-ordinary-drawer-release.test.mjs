@@ -37,3 +37,24 @@ test('enabled drawer rejects drift, exact Main mismatch, redirects and unexpecte
  }
  await assert.rejects(assertMainDrawerSchema(profile,async()=>{throw Error('private upstream details')}),/DRAWER_SCHEMA/)
 })
+
+test('drawer readiness retries a transient timeout or service response once and never skips an explicit failure',async()=>{
+ const profile=writableMainReleaseProfile(undefined,{ordinaryDrawer:true})
+ for(const first of [
+  ()=>{throw new DOMException('private upstream timeout','TimeoutError')},
+  ()=>{throw new TypeError('private fetch details')},
+  ()=>new Response('private service body',{status:503}),
+ ]){
+  let requests=0
+  await assertMainDrawerSchema(profile,async()=>++requests===1?first():new Response('true'))
+  assert.equal(requests,2)
+ }
+ for(const [status,count] of [[503,2],[429,2],[403,1],[404,1],[200,1]]){
+  let requests=0
+  await assert.rejects(assertMainDrawerSchema(profile,async()=>{
+   requests++
+   return new Response(status===200?'false':'private service body',{status})
+  }),error=>error.message.startsWith('MAIN_WRITABLE_RELEASE_DRAWER_SCHEMA')&&!error.message.includes('private'))
+  assert.equal(requests,count)
+ }
+})
