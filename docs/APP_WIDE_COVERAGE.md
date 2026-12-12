@@ -177,3 +177,16 @@ read is still pending. More saved-state reads do not submit another count.
 for the count component, its response parser and cent arithmetic. All
 transactions and amounts are local fixtures; this does not enable physical
 cash closeout or confirm live sales, cashier access or provider integration.
+
+### QR start and stop requests without location access
+
+`modern/tests/qa-local-qr-attendance.mjs` now exercises the start and stop
+request controls with a location-denied fixture in NL/FR/EN/DE on desktop
+and mobile. It confirms the QR flow does not call geolocation or send
+coordinates; the existing remote request goes to the configured reviewer.
+If there is no shift lead, the fixture verifies the Admin message and that
+the timer stays running until approval. The existing lost-response check
+still requires a status read without automatically submitting again.
+Opt-in Chromium source evidence tracks the original QR component and its
+translation catalog across document navigations. The test simulates RPC
+responses; it does not test a real scan, a geofence or payroll changes.
