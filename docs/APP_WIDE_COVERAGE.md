@@ -127,6 +127,12 @@ accessible labels, separating an artist from a manually entered passenger,
 retaining estimates when toggling route modes, and the exact submitted fields.
 It does not create live trips or call a routing provider.
 
+The shift-change form fixture exercises the actual controls for the requester,
+the nominated colleague and the administrator in four languages on desktop and
+mobile. It checks localized dates and labels, pending and stale restrictions,
+open-shift approvals, and exact form submissions to a local action stub. It
+does not change live shifts.
+
 The Error AI fixture covers the report bridge and submit/status button: runtime
 and background failures, a missing or invalid receipt, status timeout, retry,
 manual reload, localized labels, unresolved analysis and listener cleanup. The

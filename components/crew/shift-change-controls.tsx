@@ -1,3 +1,4 @@
+import type { SupportedUiLocale } from '@/lib/locale-preferences'
 import {
   cancelShiftChange,
   claimOpenShift,
@@ -57,51 +58,235 @@ export type ClaimableShift={
   scheduledEnd:string
 }
 
-function typeLabel(type:ShiftChangeType){
-  if(type==='swap')return 'RUIL'
-  if(type==='replacement')return 'VERVANGING'
-  return 'OPEN DIENST'
+export const shiftChangeCopy={
+  nl:{
+    format:"nl-BE",
+    heading:"Shiftwijzigingen",
+    intro:"Vervanging, ruil en open diensten verlopen met expliciete bevestiging en Admin-goedkeuring.",
+    pending:"Open aanvragen",
+    swap:"RUIL",
+    cover:"VERVANGING",
+    claim:"OPEN DIENST",
+    approved:"GOEDGEKEURD",
+    rejected:"AFGEWEZEN",
+    cancelled:"GEANNULEERD",
+    stale:"VEROUDERD",
+    waitingColleague:"WACHT OP COLLEGA",
+    waitingAdmin:"WACHT OP ADMIN",
+    swapShift:"Ruildienst",
+    workplace:"Werkplek",
+    reason:"Reden",
+    accept:"ACCEPTEREN",
+    decline:"WEIGEREN",
+    cancel:"AANVRAAG ANNULEREN",
+    approve:"GOEDKEUREN",
+    changed:"Planning is intussen gewijzigd.",
+    awaitConfirmation:"Wacht op bevestiging van de andere medewerker.",
+    invalidRequest:"Deze aanvraag kan niet worden goedgekeurd.",
+    rejectionReason:"Reden voor afwijzing",
+    reject:"AFWIJZEN",
+    openShifts:"Open diensten",
+    claimReason:"Reden om deze dienst te claimen",
+    available:"Ik ben beschikbaar voor deze dienst.",
+    claimButton:"DIENST CLAIMEN",
+    recent:"Recente beslissingen",
+    hasRequest:"Er staat al een wijzigingsaanvraag open voor deze dienst.",
+    requestChange:"Vervanging of ruil aanvragen",
+    coverTitle:"Vervanging",
+    colleague:"Collega",
+    selectColleague:"Kies een collega",
+    coverReason:"Reden voor vervanging",
+    coverButton:"VERVANGING AANVRAGEN",
+    swapTitle:"Dienst ruilen",
+    swapReason:"Reden voor de ruil",
+    swapButton:"DEZE RUIL AANVRAGEN",
+    warning:"Planningwaarschuwing",
+    warningText:"Niet alle shiftwijzigingen konden worden geladen. Je bestaande planning blijft behouden. Vernieuw de pagina.",
+  },
+  en:{
+    format:"en-GB",
+    heading:"Shift changes",
+    intro:"Cover, swaps and open shifts require confirmation and admin approval.",
+    pending:"Open requests",
+    swap:"SWAP",
+    cover:"COVER",
+    claim:"OPEN SHIFT",
+    approved:"APPROVED",
+    rejected:"REJECTED",
+    cancelled:"CANCELLED",
+    stale:"OUTDATED",
+    waitingColleague:"WAITING FOR COLLEAGUE",
+    waitingAdmin:"WAITING FOR ADMIN",
+    swapShift:"Shift to swap",
+    workplace:"Workplace",
+    reason:"Reason",
+    accept:"ACCEPT",
+    decline:"DECLINE",
+    cancel:"CANCEL REQUEST",
+    approve:"APPROVE",
+    changed:"The schedule has changed.",
+    awaitConfirmation:"Waiting for the other crew member to confirm.",
+    invalidRequest:"This request cannot be approved.",
+    rejectionReason:"Reason for rejection",
+    reject:"REJECT",
+    openShifts:"Open shifts",
+    claimReason:"Reason for claiming",
+    available:"I am available for this shift.",
+    claimButton:"CLAIM SHIFT",
+    recent:"Recent decisions",
+    hasRequest:"A change request is already open for this shift.",
+    requestChange:"Request cover or a swap",
+    coverTitle:"Cover",
+    colleague:"Colleague",
+    selectColleague:"Choose a colleague",
+    coverReason:"Reason for cover",
+    coverButton:"REQUEST COVER",
+    swapTitle:"Swap a shift",
+    swapReason:"Reason for swap",
+    swapButton:"REQUEST THIS SWAP",
+    warning:"Scheduling warning",
+    warningText:"Some shift changes could not load. Your schedule is unchanged. Refresh the page.",
+  },
+  fr:{
+    format:"fr-BE",
+    heading:"Modifications de service",
+    intro:"Les remplacements, échanges et services ouverts nécessitent une confirmation et l’approbation d’un administrateur.",
+    pending:"Demandes en cours",
+    swap:"ÉCHANGE",
+    cover:"REMPLACEMENT",
+    claim:"SERVICE OUVERT",
+    approved:"APPROUVÉ",
+    rejected:"REJETÉ",
+    cancelled:"ANNULÉ",
+    stale:"EXPIRÉ",
+    waitingColleague:"EN ATTENTE DU COLLÈGUE",
+    waitingAdmin:"EN ATTENTE D’APPROBATION",
+    swapShift:"Service à échanger",
+    workplace:"Poste",
+    reason:"Motif",
+    accept:"ACCEPTER",
+    decline:"REFUSER",
+    cancel:"ANNULER LA DEMANDE",
+    approve:"APPROUVER",
+    changed:"Le planning a changé.",
+    awaitConfirmation:"En attente de la confirmation de l’autre membre de l’équipe.",
+    invalidRequest:"Cette demande ne peut pas être approuvée.",
+    rejectionReason:"Motif du rejet",
+    reject:"REJETER",
+    openShifts:"Services ouverts",
+    claimReason:"Motif de la demande de service",
+    available:"Je suis disponible pour ce service.",
+    claimButton:"DEMANDER CE SERVICE",
+    recent:"Décisions récentes",
+    hasRequest:"Une demande de modification est déjà ouverte pour ce service.",
+    requestChange:"Demander un remplacement ou un échange",
+    coverTitle:"Remplacement",
+    colleague:"Collègue",
+    selectColleague:"Choisissez un collègue",
+    coverReason:"Motif du remplacement",
+    coverButton:"DEMANDER UN REMPLACEMENT",
+    swapTitle:"Échanger un service",
+    swapReason:"Motif de l’échange",
+    swapButton:"DEMANDER CET ÉCHANGE",
+    warning:"Avertissement de planning",
+    warningText:"Certaines modifications n’ont pas pu être chargées. Le planning reste inchangé. Actualisez la page.",
+  },
+  de:{
+    format:"de-DE",
+    heading:"Dienständerungen",
+    intro:"Vertretungen, Diensttausch und offene Dienste erfordern eine Bestätigung und die Genehmigung der Administration.",
+    pending:"Offene Anfragen",
+    swap:"TAUSCH",
+    cover:"VERTRETUNG",
+    claim:"OFFENER DIENST",
+    approved:"GENEHMIGT",
+    rejected:"ZURÜCKGEWIESEN",
+    cancelled:"STORNIERT",
+    stale:"VERALTET",
+    waitingColleague:"WARTET AUF RÜCKMELDUNG",
+    waitingAdmin:"WARTET AUF GENEHMIGUNG",
+    swapShift:"Tauschdienst",
+    workplace:"Einsatzort",
+    reason:"Grund",
+    accept:"ANNEHMEN",
+    decline:"ABLEHNEN",
+    cancel:"ANFRAGE STORNIEREN",
+    approve:"GENEHMIGEN",
+    changed:"Der Dienstplan wurde inzwischen geändert.",
+    awaitConfirmation:"Die Bestätigung durch das andere Teammitglied steht noch aus.",
+    invalidRequest:"Diese Anfrage kann nicht genehmigt werden.",
+    rejectionReason:"Grund für die Zurückweisung",
+    reject:"ZURÜCKWEISEN",
+    openShifts:"Offene Dienste",
+    claimReason:"Grund für die Dienstanfrage",
+    available:"Ich bin für diesen Dienst verfügbar.",
+    claimButton:"DIENST BEANTRAGEN",
+    recent:"Letzte Entscheidungen",
+    hasRequest:"Für diesen Dienst liegt bereits eine Änderungsanfrage vor.",
+    requestChange:"Vertretung oder Tausch anfragen",
+    coverTitle:"Vertretung",
+    colleague:"Kollege oder Kollegin",
+    selectColleague:"Teammitglied auswählen",
+    coverReason:"Grund für die Vertretung",
+    coverButton:"VERTRETUNG ANFRAGEN",
+    swapTitle:"Dienst tauschen",
+    swapReason:"Grund für den Tausch",
+    swapButton:"DIESEN TAUSCH ANFRAGEN",
+    warning:"Hinweis zum Dienstplan",
+    warningText:"Einige Dienständerungen konnten nicht geladen werden. Der Dienstplan bleibt unverändert. Laden Sie die Seite neu.",
+  },
+} as const
+
+type ShiftChangeCopy=(typeof shiftChangeCopy)[SupportedUiLocale]
+
+function typeLabel(type:ShiftChangeType,c:ShiftChangeCopy){
+  if(type==='swap')return c.swap
+  if(type==='replacement')return c.cover
+  return c.claim
 }
 
-function statusLabel(row:ShiftChangeRequestView){
-  if(row.status==='approved')return 'GOEDGEKEURD'
-  if(row.status==='rejected')return 'AFGEWEZEN'
-  if(row.status==='cancelled')return 'GEANNULEERD'
-  if(row.isStale)return 'VEROUDERD'
-  if(row.replacementResponse==='pending')return 'WACHT OP COLLEGA'
-  return 'WACHT OP ADMIN'
+function statusLabel(row:ShiftChangeRequestView,c:ShiftChangeCopy){
+  if(row.status==='approved')return c.approved
+  if(row.status==='rejected')return c.rejected
+  if(row.status==='cancelled')return c.cancelled
+  if(row.isStale)return c.stale
+  if(row.replacementResponse==='pending')return c.waitingColleague
+  return c.waitingAdmin
 }
 
-function fmt(value:string){
-  return new Date(value).toLocaleString('nl-BE')
+function fmt(value:string,c:ShiftChangeCopy){
+  return new Date(value).toLocaleString(c.format)
 }
 
 export function ShiftChangeCenter({
+  locale,
   userId,
   isAdmin,
   requests,
   claimableShifts,
 }:{
+  locale:SupportedUiLocale
   userId:string
   isAdmin:boolean
   requests:ShiftChangeRequestView[]
   claimableShifts:ClaimableShift[]
 }){
+  const c=shiftChangeCopy[locale]
   const pending=requests.filter(row=>row.status==='pending')
   const recent=requests.filter(row=>row.status!=='pending').slice(0,6)
   if(!pending.length&&!recent.length&&!claimableShifts.length)return null
 
   return <section className="space-y-4 rounded-2xl border p-4">
     <div>
-      <h2 className="text-xl font-black">Shiftwijzigingen</h2>
-      <p className="text-sm text-muted-foreground">Vervanging, ruil en open diensten verlopen met expliciete bevestiging en Admin-goedkeuring.</p>
+      <h2 className="text-xl font-black">{c.heading}</h2>
+      <p className="text-sm text-muted-foreground">{c.intro}</p>
     </div>
 
     {pending.length>0&&<div className="space-y-3">
-      <h3 className="text-sm font-black uppercase tracking-wide">Open aanvragen</h3>
+      <h3 className="text-sm font-black uppercase tracking-wide">{c.pending}</h3>
       {pending.map(row=>{
         const nominee=row.replacementUserId===userId&&row.requesterId!==userId
-        const ready=shiftChangeIsReadyForApproval({
+        const valid=shiftChangeIsReadyForApproval({
           id:row.id,
           type:row.type,
           shiftId:row.shiftId,
@@ -109,50 +294,51 @@ export function ShiftChangeCenter({
           replacementUserId:row.replacementUserId,
           status:row.status,
           createdAt:0,
-        })&&row.replacementResponse==='accepted'&&!row.isStale
+        })
+        const ready=valid&&row.replacementResponse==='accepted'&&!row.isStale
         return <article key={row.id} className="space-y-3 rounded-xl border p-4">
           <div className="flex flex-wrap items-start justify-between gap-3">
             <div>
-              <p className="font-bold">{typeLabel(row.type)} · {row.sourceWorkplaceName}</p>
-              <p className="text-sm text-muted-foreground">{fmt(row.sourceScheduledStart)} → {fmt(row.sourceScheduledEnd)} · {row.sourceRoleName}</p>
+              <p className="font-bold">{typeLabel(row.type,c)} · {row.sourceWorkplaceName}</p>
+              <p className="text-sm text-muted-foreground">{fmt(row.sourceScheduledStart,c)} → {fmt(row.sourceScheduledEnd,c)} · {row.sourceRoleName}</p>
               <p className="mt-1 text-sm">{row.requesterName}{row.replacementName?' → '+row.replacementName:''}</p>
-              {row.type==='swap'&&row.targetScheduledStart&&<p className="text-sm text-muted-foreground">Ruildienst: {row.targetWorkplaceName||'Werkplek'} · {fmt(row.targetScheduledStart)} → {fmt(row.targetScheduledEnd||row.targetScheduledStart)}</p>}
-              <p className="mt-2 text-sm text-muted-foreground">Reden: {row.reason}</p>
+              {row.type==='swap'&&row.targetScheduledStart&&<p className="text-sm text-muted-foreground">{c.swapShift}: {row.targetWorkplaceName||c.workplace} · {fmt(row.targetScheduledStart,c)} → {fmt(row.targetScheduledEnd||row.targetScheduledStart,c)}</p>}
+              <p className="mt-2 text-sm text-muted-foreground">{c.reason}: {row.reason}</p>
               {row.decisionReason&&<p className="mt-1 text-sm text-muted-foreground">{row.decisionReason}</p>}
             </div>
-            <span className="rounded-full border px-3 py-1 text-xs font-black">{statusLabel(row)}</span>
+            <span className="rounded-full border px-3 py-1 text-xs font-black">{statusLabel(row,c)}</span>
           </div>
 
           {nominee&&row.replacementResponse==='pending'&&!row.isStale&&<div className="grid gap-2 sm:grid-cols-2">
             <form action={respondShiftChange}>
               <input type="hidden" name="request_id" value={row.id}/>
               <input type="hidden" name="response" value="accepted"/>
-              <button className="w-full rounded-lg bg-emerald-600 p-3 font-bold text-white">ACCEPTEREN</button>
+              <button className="w-full rounded-lg bg-emerald-600 p-3 font-bold text-white">{c.accept}</button>
             </form>
             <form action={respondShiftChange}>
               <input type="hidden" name="request_id" value={row.id}/>
               <input type="hidden" name="response" value="declined"/>
-              <button className="w-full rounded-lg border border-red-500/50 p-3 font-bold text-red-600">WEIGEREN</button>
+              <button className="w-full rounded-lg border border-red-500/50 p-3 font-bold text-red-600">{c.decline}</button>
             </form>
           </div>}
 
           {row.requesterId===userId&&<form action={cancelShiftChange}>
             <input type="hidden" name="request_id" value={row.id}/>
-            <button className="rounded-lg border px-3 py-2 text-sm font-bold">AANVRAAG ANNULEREN</button>
+            <button className="rounded-lg border px-3 py-2 text-sm font-bold">{c.cancel}</button>
           </form>}
 
           {isAdmin&&<div className="grid gap-2 border-t pt-3 sm:grid-cols-2">
             <form action={decideShiftChange} className="grid gap-2">
               <input type="hidden" name="request_id" value={row.id}/>
               <input type="hidden" name="decision" value="approved"/>
-              <button disabled={!ready} className="rounded-lg bg-violet-600 p-3 font-bold text-white disabled:opacity-40">GOEDKEUREN</button>
-              {!ready&&<p className="text-xs text-muted-foreground">{row.isStale?'Planning is intussen gewijzigd.':'Wacht op bevestiging van de andere medewerker.'}</p>}
+              <button disabled={!ready} className="rounded-lg bg-violet-600 p-3 font-bold text-white disabled:opacity-40">{c.approve}</button>
+              {!ready&&<p className="text-xs text-muted-foreground">{row.isStale?c.changed:!valid||row.replacementResponse!=='pending'?c.invalidRequest:c.awaitConfirmation}</p>}
             </form>
             <form action={decideShiftChange} className="grid gap-2">
               <input type="hidden" name="request_id" value={row.id}/>
               <input type="hidden" name="decision" value="rejected"/>
-              <input name="reason" required minLength={3} maxLength={500} placeholder="Reden afwijzing" className="rounded-lg border bg-background p-3"/>
-              <button className="rounded-lg border border-red-500/50 p-3 font-bold text-red-600">AFWIJZEN</button>
+              <label className="grid gap-1">{c.rejectionReason}<input name="reason" required minLength={3} maxLength={500} className="rounded-lg border bg-background p-3"/></label>
+              <button className="rounded-lg border border-red-500/50 p-3 font-bold text-red-600">{c.reject}</button>
             </form>
           </div>}
         </article>
@@ -160,27 +346,27 @@ export function ShiftChangeCenter({
     </div>}
 
     {!isAdmin&&claimableShifts.length>0&&<details className="rounded-xl border p-3">
-      <summary className="cursor-pointer font-semibold">Open diensten ({claimableShifts.length})</summary>
+      <summary className="cursor-pointer font-semibold">{c.openShifts} ({claimableShifts.length})</summary>
       <div className="mt-3 space-y-3">
         {claimableShifts.map(shift=><article key={shift.shiftId} className="rounded-lg border p-3">
           <p className="font-bold">{shift.eventName} · {shift.workplaceName}</p>
-          <p className="text-sm text-muted-foreground">{fmt(shift.scheduledStart)} → {fmt(shift.scheduledEnd)} · {shift.roleName}</p>
-          <form action={claimOpenShift} className="mt-3 grid gap-2 sm:grid-cols-[minmax(0,1fr)_auto]">
+          <p className="text-sm text-muted-foreground">{fmt(shift.scheduledStart,c)} → {fmt(shift.scheduledEnd,c)} · {shift.roleName}</p>
+          <form action={claimOpenShift} className="mt-3 grid items-end gap-2 sm:grid-cols-[minmax(0,1fr)_auto]">
             <input type="hidden" name="shift_id" value={shift.shiftId}/>
-            <input name="reason" required minLength={3} maxLength={500} defaultValue="Ik ben beschikbaar voor deze dienst." className="rounded-lg border bg-background p-3"/>
-            <button className="rounded-lg bg-violet-600 px-4 py-3 font-bold text-white">DIENST CLAIMEN</button>
+            <label className="grid gap-1">{c.claimReason}<input name="reason" required minLength={3} maxLength={500} defaultValue={c.available} className="rounded-lg border bg-background p-3"/></label>
+            <button className="rounded-lg bg-violet-600 px-4 py-3 font-bold text-white">{c.claimButton}</button>
           </form>
         </article>)}
       </div>
     </details>}
 
     {recent.length>0&&<details className="rounded-xl border p-3">
-      <summary className="cursor-pointer font-semibold">Recente beslissingen</summary>
+      <summary className="cursor-pointer font-semibold">{c.recent}</summary>
       <div className="mt-3 space-y-2">
         {recent.map(row=><div key={row.id} className="rounded-lg border p-3 text-sm">
           <div className="flex flex-wrap justify-between gap-2">
-            <span className="font-semibold">{typeLabel(row.type)} · {row.sourceWorkplaceName}</span>
-            <span className="font-bold">{statusLabel(row)}</span>
+            <span className="font-semibold">{typeLabel(row.type,c)} · {row.sourceWorkplaceName}</span>
+            <span className="font-bold">{statusLabel(row,c)}</span>
           </div>
           <p className="text-muted-foreground">{row.requesterName}{row.replacementName?' → '+row.replacementName:''}</p>
           {row.decisionReason&&<p className="mt-1 text-muted-foreground">{row.decisionReason}</p>}
@@ -191,43 +377,46 @@ export function ShiftChangeCenter({
 }
 
 export function OwnShiftChangeControls({
+  locale,
   shiftId,
   replacementCandidates,
   swapCandidates,
   hasOpenRequest,
 }:{
+  locale:SupportedUiLocale
   shiftId:string
   replacementCandidates:ShiftReplacementCandidate[]
   swapCandidates:ShiftSwapCandidate[]
   hasOpenRequest:boolean
 }){
-  if(hasOpenRequest)return <p className="mt-3 rounded-lg border p-3 text-sm text-muted-foreground">Er staat al een wijzigingsaanvraag open voor deze dienst.</p>
+  const c=shiftChangeCopy[locale]
+  if(hasOpenRequest)return <p className="mt-3 rounded-lg border p-3 text-sm text-muted-foreground">{c.hasRequest}</p>
   if(!replacementCandidates.length&&!swapCandidates.length)return null
 
   return <details className="mt-3 rounded-lg border p-3">
-    <summary className="cursor-pointer text-sm font-semibold">Vervanging of ruil aanvragen</summary>
+    <summary className="cursor-pointer text-sm font-semibold">{c.requestChange}</summary>
     <div className="mt-3 grid gap-4 lg:grid-cols-2">
       {replacementCandidates.length>0&&<form action={requestShiftReplacement} className="grid gap-2 rounded-lg border p-3">
-        <p className="font-semibold">Vervanging</p>
+        <p className="font-semibold">{c.coverTitle}</p>
         <input type="hidden" name="shift_id" value={shiftId}/>
-        <select name="replacement_user_id" required className="rounded-lg border bg-background p-3">
-          <option value="">Collega…</option>
+        <label className="grid gap-1">{c.colleague}<select aria-label={c.colleague} name="replacement_user_id" required className="rounded-lg border bg-background p-3">
+          <option value="">{c.selectColleague}</option>
           {replacementCandidates.map(candidate=><option key={candidate.userId} value={candidate.userId}>{candidate.fullName}</option>)}
-        </select>
-        <textarea name="reason" required minLength={3} maxLength={500} placeholder="Waarom heb je vervanging nodig?" className="min-h-20 rounded-lg border bg-background p-3"/>
-        <button className="rounded-lg border p-3 font-bold">VERVANGING AANVRAGEN</button>
+        </select></label>
+        <label className="grid gap-1">{c.coverReason}<textarea name="reason" required minLength={3} maxLength={500} className="min-h-20 rounded-lg border bg-background p-3"/></label>
+        <button className="rounded-lg border p-3 font-bold">{c.coverButton}</button>
       </form>}
 
       {swapCandidates.length>0&&<div className="grid gap-2 rounded-lg border p-3">
-        <p className="font-semibold">Dienst ruilen</p>
+        <p className="font-semibold">{c.swapTitle}</p>
         {swapCandidates.map(candidate=><form key={candidate.targetShiftId} action={requestShiftSwap} className="grid gap-2 rounded-lg border p-3">
           <input type="hidden" name="shift_id" value={shiftId}/>
           <input type="hidden" name="target_shift_id" value={candidate.targetShiftId}/>
           <input type="hidden" name="replacement_user_id" value={candidate.userId}/>
           <p className="text-sm font-semibold">{candidate.fullName} · {candidate.workplaceName}</p>
-          <p className="text-xs text-muted-foreground">{new Date(candidate.scheduledStart).toLocaleString('nl-BE')} → {new Date(candidate.scheduledEnd).toLocaleString('nl-BE')} · {candidate.roleName}</p>
-          <textarea name="reason" required minLength={3} maxLength={500} placeholder="Waarom wil je deze diensten ruilen?" className="min-h-20 rounded-lg border bg-background p-3"/>
-          <button className="rounded-lg border p-3 font-bold">DEZE RUIL AANVRAGEN</button>
+          <p className="text-xs text-muted-foreground">{fmt(candidate.scheduledStart,c)} → {fmt(candidate.scheduledEnd,c)} · {candidate.roleName}</p>
+          <label className="grid gap-1">{c.swapReason}<textarea name="reason" required minLength={3} maxLength={500} className="min-h-20 rounded-lg border bg-background p-3"/></label>
+          <button className="rounded-lg border p-3 font-bold">{c.swapButton}</button>
         </form>)}
       </div>}
     </div>
