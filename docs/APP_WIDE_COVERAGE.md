@@ -233,3 +233,15 @@ is returned. In particular, individually valid payment and credit totals
 can exceed the exact-cent range when combined; both export handlers now
 return a clear rejection instead of an unhandled error. No live finance
 records, gateways or actual export downloads are involved.
+
+### Local briefing import
+
+`tests/offline-free-api-bundle.test.mjs` also exercises normal stored and
+compressed Office entries, embedded image recognition, numeric entity text,
+empty or invalid inputs, and inline spreadsheet strings. The separate
+`modern/tests/qa-briefing-local-media-browser.mjs` runs in real Chromium
+desktop and mobile viewports for all four languages. It uses actual browser
+canvas/bitmap decoding and resizing for WebP, JPEG and PNG, checks that
+PDF remains a local input, and that blank OCR output does not create a draft.
+Only OCR text extraction is stubbed; no documents are shared with an external
+provider. The browser evidence is separate from the Node branch count.

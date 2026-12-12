@@ -1,0 +1,78 @@
+import assert from 'node:assert/strict'
+import {resolve} from 'node:path'
+import {build} from 'esbuild'
+import {chromium} from 'playwright'
+import {browserEvidencePlan} from '../tooling/chromium-source-evidence.mjs'
+
+const root=resolve(import.meta.dirname,'../..')
+const origin='http://127.0.0.1:39599',bundleUrl=origin+'/bundle.js'
+const plan=browserEvidencePlan({root,fixture:'briefing-local-media',tracked:['lib/briefing-local-import.ts'],bundleUrl})
+const {outputFiles}=await build({...plan.buildOptions,absWorkingDir:root,bundle:true,write:false,
+ stdin:{resolveDir:root,loader:'ts',contents:`
+ import {importBriefingLocally} from './lib/briefing-local-import'
+ window.importLocally=importBriefingLocally
+ `},
+ plugins:[{name:'fixture-ocr',setup(b){
+  b.onResolve({filter:/^\.\/administration\/local-document-ocr\.ts$/},()=>({path:'ocr-fixture',namespace:'stub'}))
+  b.onLoad({filter:/.*/,namespace:'stub'},()=>({loader:'js',contents:`
+   export async function recognizeLocally(file,language,_progress,_signal,options){
+    let size=null
+    if(file.type==='image/png'){
+     const bitmap=await createImageBitmap(file)
+     size=[bitmap.width,bitmap.height]
+     bitmap.close()
+    }
+    window.ocr.push({name:file.name,type:file.type,language,size,limit:options.maxBytes})
+    return {text:window.outcome??'Fixture transcription\\nCheck labels before saving.'}
+   }
+  `}))
+ }}],define:{'process.env.NODE_ENV':'"production"'}})
+const bundle=outputFiles.find(file=>!file.path.endsWith('.map')),evidence=plan.track(outputFiles)
+const locales={nl:'nld',fr:'fra',en:'eng',de:'deu'}
+const browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||undefined,args:['--no-sandbox']})
+try{
+ for(const [locale,language] of Object.entries(locales))for(const mobile of [false,true]){
+  const page=await browser.newPage({locale,viewport:{width:mobile?390:1280,height:844},isMobile:mobile,hasTouch:mobile,
+   serviceWorkers:'block'})
+  try{
+   const unexpected=[]
+   await page.route('**/*',r=>{
+    const url=r.request().url()
+    if(url===bundleUrl)return r.fulfill({contentType:'text/javascript; charset=utf-8',body:Buffer.from(bundle.contents)})
+    if(url===origin+'/briefing')return r.fulfill({contentType:'text/html; charset=utf-8',body:'<!doctype html><meta name="viewport" content="width=device-width, initial-scale=1"><script src="/bundle.js"></script>'})
+    unexpected.push(url);return r.abort()
+   })
+   await page.addInitScript(()=>{window.ocr=[]})
+   await evidence?.start(page)
+   await page.goto(origin+'/briefing')
+   const result=await page.evaluate(async locale=>{
+    const outcomes=[]
+    const canvas=document.createElement('canvas')
+    canvas.width=2400;canvas.height=120
+    const context=canvas.getContext('2d')
+    context.fillStyle='purple';context.fillRect(0,0,canvas.width,canvas.height)
+    for(const [filename,mime] of [['preview.webp','image/webp'],['preview.jpg','image/jpeg'],['preview.png','image/png']]){
+     const image=await new Promise(r=>canvas.toBlob(r,mime))
+     if(!image||image.type!==mime)throw Error('Missing fixture image encoder')
+     outcomes.push(await window.importLocally(new File([image],filename,{type:mime}),locale))
+    }
+    const pdf=new File(['%PDF-1.7'], 'briefing.pdf',{type:'application/pdf'})
+    outcomes.push(await window.importLocally(pdf,locale))
+    window.outcome='   '
+    let noDraft
+    try{await window.importLocally(pdf,locale)}catch(e){noDraft=e.message}
+    return {ocr:window.ocr,outcomes,noDraft}
+   },locale)
+   assert.deepEqual(result.ocr.map(x=>[x.name,x.type,x.language,x.size,x.limit]),[
+    ...['preview.png','preview.jpg','preview.png'].map(name=>[name,'image/png',language,[2200,110],20*1024*1024]),
+    ...Array.from({length:2},()=>['briefing.pdf','application/pdf',language,null,20*1024*1024]),
+   ])
+   assert.deepEqual(result.outcomes,Array.from({length:4},()=>({title:'Fixture transcription',instructions:'Fixture transcription\nCheck labels before saving.',images:[]})))
+   assert.equal(result.noDraft,'No readable briefing text found')
+   assert.deepEqual(unexpected,[])
+   await evidence?.finish(page)
+   console.log(JSON.stringify({locale,mobile,realCanvasConversions:3,ocr:'local fixture only'}))
+  }finally{await page.close()}
+ }
+ evidence?.write()
+}finally{await browser.close()}
