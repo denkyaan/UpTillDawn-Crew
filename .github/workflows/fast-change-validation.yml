@@ -841,6 +841,44 @@ jobs:
           path: test-results/phase-two-three-local-native/*.json
           if-no-files-found: error
           retention-days: 5
+  main-private-rollback-drill:
+    # Explicit same-repository diagnostic only. This does not run on Main
+    # pushes, release workflows, forks, or any of the public app Workers.
+    if: >-
+      github.event_name == 'pull_request' &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      github.head_ref == 'diagnostic/main-private-rollback-drill'
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout exact private rollback diagnostic revision
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+      - name: Set up Node.js
+        uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444
+        with:
+          node-version: 24
+      - name: Test fixture scope and install the pinned Worker CLI
+        run: |
+          node --test tests/main-private-rollback-drill.test.mjs
+          npm --prefix modern ci --prefer-offline --no-audit --no-fund
+      - name: Rehearse two private fixture versions and independently verify cleanup
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          UPT_PRIVATE_ROLLBACK_DRILL: 'true'
+        run: node scripts/main-private-rollback-drill.mjs
+      - name: Upload private control-plane proof (not Main cutover)
+        uses: actions/upload-artifact@v4
+        with:
+          name: main-private-rollback-drill
+          path: test-results/main-private-rollback-drill/result.json
+          if-no-files-found: error
+          retention-days: 7
+
   release-production:
     name: Handmatige productievrijgave
     needs: fast
