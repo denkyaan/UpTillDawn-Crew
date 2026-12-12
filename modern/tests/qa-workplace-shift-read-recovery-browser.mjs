@@ -96,4 +96,5 @@ try{
   console.log('PASS workplace shift read failures recover on the same event/workplace',locale,mobile?'mobile':'desktop')
  }finally{await ctx.close()}
  }
+ evidence?.write()
 }finally{await browser.close();await new Promise(r=>server.close(r))}
