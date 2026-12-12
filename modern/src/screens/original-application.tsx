@@ -22,6 +22,7 @@ import {routes} from 'main-source/routes'
 import {OriginalRequest,originalRoutePromise} from '../original/runtime'
 import {IncidentAccessRedirect} from '../original/incident-access-redirect'
 import {godModeEntryRedirect} from '../shared/god-mode-entry'
+import {needsRouteReload} from '../shared/route-load-recovery'
 import styles from '../app.css?inline'
 
 const pages=routes.map(r=>({...r,Page:lazy(r.load)}))
@@ -29,7 +30,7 @@ class Boundary extends Component<{children:ReactNode;reset:()=>void;revision:str
  state={error:null as Error|null,revision:this.props.revision}
  static getDerivedStateFromProps(props:{revision:string},state:{revision:string}){return props.revision!==state.revision?{error:null,revision:props.revision}:null}
  static getDerivedStateFromError(error:Error){return {error}}
- render(){if(this.state.error?.message==='DOCUMENT_NOT_FOUND')return <NotFound/>;if(this.state.error?.message==='DOCUMENT_REDIRECT')return null;return this.state.error?<OriginalError error={this.state.error} reset={()=>{this.setState({error:null});this.props.reset()}}/>:this.props.children}
+ render(){if(this.state.error?.message==='DOCUMENT_NOT_FOUND')return <NotFound/>;if(this.state.error?.message==='DOCUMENT_REDIRECT')return null;return this.state.error?<OriginalError error={this.state.error} reset={()=>{if(needsRouteReload(this.state.error)){window.location.reload();return}this.setState({error:null});this.props.reset()}}/>:this.props.children}
 }
 function Page({Screen,revision}:{Screen:ComponentType<Record<string,unknown>>;revision:string}){
  const values=useParams(),location=useLocation()

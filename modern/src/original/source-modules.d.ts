@@ -11,6 +11,11 @@ export const AuthProvider:import('react').ComponentType<{children?:import('react
 export function useAuth():{user:{id:string}|null;profile:object|null;loading:boolean;roleMode:string|null;isOwner:boolean}
 }
 
+declare module 'main-source/lib/locale-preferences.ts' {
+ export const activeUiLocale:typeof import('@/lib/locale-preferences').activeUiLocale
+ export const LANGUAGE_APPLIED_EVENT:typeof import('@/lib/locale-preferences').LANGUAGE_APPLIED_EVENT
+}
+
 declare module 'main-source/lib/admin-selection-context.tsx' {
 export const AdminSelectionProvider:import('react').ComponentType<{children?:import('react').ReactNode}>
 }
