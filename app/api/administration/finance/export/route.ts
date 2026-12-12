@@ -89,11 +89,15 @@ export async function GET(){
  for(const doc of documents){
   const grossCents=safeFinancialCents(doc.gross_amount)
   if(grossCents===null)return NextResponse.json({error:'Invalid financial amount in export'},{status:422})
-  const gross=grossCents/100
-  const paid=(byDocument.get(doc.id)??0)/100
-  const credits=doc.kind==='sales_invoice'||doc.kind==='purchase_invoice'?(creditsByInvoice.get(doc.id)??0)/100:0
   const invoice=doc.kind==='sales_invoice'||doc.kind==='purchase_invoice'
-  const reconciliation=invoice?reconcileFinanceInvoice(grossCents,byDocument.get(doc.id)??0,creditsByInvoice.get(doc.id)??0,doc.status):null
+  const paidCents=byDocument.get(doc.id)??0,creditCents=invoice?(creditsByInvoice.get(doc.id)??0):0
+  // Each subtotal can fit in a safe integer while their combination does not.
+  // Never start a CSV download when any invoice cannot be reconciled exactly.
+  if(invoice&&!Number.isSafeInteger(paidCents+creditCents))return NextResponse.json({error:'Financial settlement total overflow'},{status:422})
+  const gross=grossCents/100
+  const paid=paidCents/100
+  const credits=creditCents/100
+  const reconciliation=invoice?reconcileFinanceInvoice(grossCents,paidCents,creditCents,doc.status):null
   const outstanding=reconciliation?reconciliation.outstandingCents/100:0
   const overpayment=reconciliation?reconciliation.overpaymentCents/100:0
   rows.push([doc.id,doc.document_number,doc.kind,doc.status,doc.issue_date,doc.due_date,doc.currency,gross.toFixed(2),paid.toFixed(2),credits.toFixed(2),outstanding.toFixed(2),overpayment.toFixed(2),doc.kind==='sales_invoice'||doc.kind==='purchase_invoice'?(outstanding>0?financialAging(doc.due_date,today):'settled'):'not_applicable',reconciliation?.issues.join('; ')??''])

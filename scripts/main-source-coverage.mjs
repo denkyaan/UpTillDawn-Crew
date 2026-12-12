@@ -57,6 +57,44 @@ export function summarizeSourceLines({rootPath,files,inputs}){
   byDirectory:Object.fromEntries(buckets.map(dir=>[dir,totals(rows.filter(row=>row.path.startsWith(dir+'/')))])),files:rows}
 }
 
+// Branch IDs are local to the instrumented build and suite. Identical
+// source paths and positions do not establish that the generated branch
+// IDs represent the same control-flow decision across two test runners.
+export function summarizeSuiteBranches({rootPath,files,inputs}){
+ const scope=new Set(files.filter(sourceFile))
+ return inputs.map(({name,cwd,lcov})=>{
+  const seen=new Map()
+  let current=null
+  for(const entry of lcov.split(/\r?\n/)){
+   if(entry.startsWith('SF:')){
+    const path=asGitPath(rootPath,cwd,entry.slice(3))
+    current=scope.has(path)?path:null
+    continue
+   }
+   if(entry==='end_of_record'){current=null;continue}
+   if(!current||!entry.startsWith('BRDA:'))continue
+   const [,line,block,branch,taken]=/^BRDA:([1-9]\d*),(\d+),(\d+),(-|\d+)$/.exec(entry)??[]
+   if(!line||![line,block,branch].every(value=>Number.isSafeInteger(Number(value)))||
+    (taken!=='-'&&!Number.isSafeInteger(Number(taken))))throw Error('Invalid LCOV source branch record')
+   if(!seen.has(current))seen.set(current,new Map())
+   const branches=seen.get(current)
+   const id=[Number(line),Number(block),Number(branch)].join(':')
+   const executed=taken!=='-'&&Number(taken)>0
+   branches.set(id,(branches.get(id)??false)||executed)
+  }
+  const rows=[...seen].sort(([a],[b])=>a.localeCompare(b,'en')).map(([path,branches])=>{
+   const missed=[...branches].filter(([,hit])=>!hit).map(([id])=>id.split(':').map(Number))
+    .sort(([l,b,r],[l2,b2,r2])=>l-l2||b-b2||r-r2)
+   const reported=branches.size,covered=reported-missed.length
+   return {path,covered,reported,percentage:ratio(covered,reported),missed}
+  })
+  const reported=rows.reduce((sum,row)=>sum+row.reported,0)
+  const covered=rows.reduce((sum,row)=>sum+row.covered,0)
+  return {name,filesWithBranchRecords:rows.length,trackedFilesWithoutBranchRecords:scope.size-rows.length,
+   branches:{covered,reported,percentage:ratio(covered,reported)},files:rows}
+ })
+}
+
 export function hasCompleteSourceLines({summary,inputs},results){
  return summary.trackedFiles>0&&summary.filesWithoutLineRecords===0&&summary.lines.reported>0&&
   summary.lines.covered===summary.lines.reported&&inputs.length===2&&
@@ -126,15 +164,17 @@ function main(){
  const results=[original,worker]
  const report=summarizeSourceLines({rootPath:root,files:sourcePaths,inputs:results})
  const complete=hasCompleteSourceLines(report,results)
+ const branchesBySuite=summarizeSuiteBranches({rootPath:root,files:sourcePaths,inputs:results})
  const sameTree=scopeChanges===''&&sha===git('rev-parse','HEAD')&&git(...statusArgs)===''
  const limits=[
   'Reported line percentage uses only instrumented tracked lines. Files missing from LCOV are separately listed, not treated as covered.',
+  'Branch percentages use only branch records within each Node suite; missing records are not proof of coverage, and suites are never pooled.',
   'A line hit is not branch, control, workflow, provider or real-device evidence. Browser, SQL and production parity are separate.',
  ]
  const value={commit:sha,sourceTreeMatchesCommit:sameTree,node:process.version,completeReportedLineInventory:complete,
-  suites:results.map(({name,tests,passed,exitCode})=>({name,tests,passed,exitCode})),...report,limits}
+  suites:results.map(({name,tests,passed,exitCode})=>({name,tests,passed,exitCode})),...report,branchesBySuite,limits}
  writeFileSync(resolve(dir,'summary.json'),JSON.stringify(value,null,2)+'\n')
- console.log(JSON.stringify({commit:sha,sourceTreeMatchesCommit:value.sourceTreeMatchesCommit,suites:value.suites,summary:report.summary,byDirectory:report.byDirectory,completeReportedLineInventory:complete,limits},null,2))
+ console.log(JSON.stringify({commit:sha,sourceTreeMatchesCommit:value.sourceTreeMatchesCommit,suites:value.suites,summary:report.summary,byDirectory:report.byDirectory,completeReportedLineInventory:complete,branchesBySuite:branchesBySuite.map(({files,...totals})=>totals),limits},null,2))
  if(results.some(suite=>suite.exitCode!==0||suite.tests===0||!suite.lcov.length)||
   (flags.includes('--require-complete-lines')&&(!complete||!sameTree)))process.exitCode=1
 }

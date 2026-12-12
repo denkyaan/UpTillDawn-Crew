@@ -4,7 +4,7 @@ import {execFileSync} from 'node:child_process'
 import {mkdtempSync,mkdirSync,rmSync,writeFileSync} from 'node:fs'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
-import {coverageReportPaths,coverageStatusArgs,hasCompleteSourceLines,summarizeSourceLines,supportsCoverageRuntime} from '../scripts/main-source-coverage.mjs'
+import {coverageReportPaths,coverageStatusArgs,hasCompleteSourceLines,summarizeSourceLines,summarizeSuiteBranches,supportsCoverageRuntime} from '../scripts/main-source-coverage.mjs'
 
 const rootPath='/fixture/main'
 const read=(files,inputs)=>summarizeSourceLines({rootPath,files,inputs})
@@ -78,4 +78,23 @@ test('checkout evidence detects edited tests and lockfiles but ignores only its 
   assert.doesNotMatch(git(...args),/summary\.json/)
   assert.deepEqual(coverageReportPaths(checkout,join(tmpdir(),'coverage-elsewhere')),[])
  }finally{rmSync(checkout,{recursive:true,force:true})}
+})
+
+
+test('reports separate source-branch verdicts with explicit misses and no silent pooling',()=>{
+ const branches=(path,...records)=>'SF:'+path+'\n'+records.map(r=>'BRDA:'+r).join('\n')+'\nend_of_record\n'
+ const result=summarizeSuiteBranches({rootPath,files:['lib/shared.ts','app/uninstrumented.tsx'],inputs:[
+  {name:'original',cwd:rootPath,lcov:branches('lib/shared.ts','7,0,0,1','7,0,1,-')+branches('lib/shared.ts','7,0,0,0')},
+  {name:'worker',cwd:rootPath+'/modern',lcov:branches('../lib/shared.ts','7,0,0,0','7,0,1,3')+branches('../../outside.ts','1,0,0,5')},
+  {name:'empty',cwd:rootPath,lcov:lcov('lib/shared.ts',[[7,7]])},
+ ]})
+ assert.deepEqual(result.map(x=>x.branches),[
+  {covered:1,reported:2,percentage:50},{covered:1,reported:2,percentage:50},{covered:0,reported:0,percentage:null},
+ ])
+ assert.deepEqual(result.map(x=>x.trackedFilesWithoutBranchRecords),[1,1,2])
+ assert.deepEqual(result[0].files[0].missed,[[7,0,1]])
+ assert.deepEqual(result[1].files[0].missed,[[7,0,0]])
+ assert.throws(()=>summarizeSuiteBranches({rootPath,files:['lib/shared.ts'],inputs:[
+  {name:'invalid',cwd:rootPath,lcov:branches('lib/shared.ts','7,0,0,unknown')},
+ ]}),/Invalid LCOV source branch/)
 })
