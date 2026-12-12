@@ -1,3 +1,4 @@
+import type { SupportedUiLocale } from '@/lib/locale-preferences'
 import {DateInput} from '@/components/crew/date-input'
 import {assignAvailableCrewShift,cancelShift,confirmShift,declineShift,reassignShift,updateShift} from '@/lib/actions/uptilldawn'
 import { OwnShiftChangeControls, type ShiftReplacementCandidate, type ShiftSwapCandidate } from '@/components/crew/shift-change-controls'
@@ -36,6 +37,7 @@ export function WorkplaceShiftPlanner({
  workplaceName,
  people,
  shifts,
+ locale,
  replacementCandidatesByShift,
  swapCandidatesByShift,
  openRequestShiftIds,
@@ -50,6 +52,7 @@ export function WorkplaceShiftPlanner({
  workplaceName:string
  people:WorkplacePlannerPerson[]
  shifts:WorkplacePlannerShift[]
+ locale:SupportedUiLocale
  replacementCandidatesByShift:Map<string,ShiftReplacementCandidate[]>
  swapCandidatesByShift:Map<string,ShiftSwapCandidate[]>
  openRequestShiftIds:string[]
@@ -151,6 +154,7 @@ export function WorkplaceShiftPlanner({
     </div>}
 
     {!isAdmin&&shift.userId===currentUserId&&shift.status!=='cancelled'&&shift.responseStatus!=='declined'&&<OwnShiftChangeControls
+      locale={locale}
       shiftId={shift.id}
       replacementCandidates={replacementCandidatesByShift.get(shift.id)||[]}
       swapCandidates={swapCandidatesByShift.get(shift.id)||[]}

@@ -114,8 +114,10 @@ test('replacement approval requires a distinct nominated colleague',()=>{
  assert.equal(shiftChangeIsReadyForApproval(base),true)
  assert.equal(shiftChangeIsReadyForApproval({...base,type:'replacement'}),true)
 })
-test('open shift claims cannot carry an unexpected replacement identity',()=>{
- const base={id:'request-1',type:'claim-open-shift',shiftId:'shift-1',requesterId:'user-1',status:'pending',createdAt:0}
+test('open shift claims require the accepted claimant in the persisted replacement field',async()=>{
+ const base={id:'request-1',type:'claim-open-shift',replacementUserId:'user-1',shiftId:'shift-1',requesterId:'user-1',status:'pending',createdAt:0}
  assert.equal(shiftChangeIsReadyForApproval(base),true)
- assert.equal(shiftChangeIsReadyForApproval({...base,replacementUserId:'user-2'}),false)
+ for(const replacementUserId of [null,'','user-2'])assert.equal(shiftChangeIsReadyForApproval({...base,replacementUserId}),false)
+ const sql=await readFile(new URL('../supabase/migrations/20260927102235_shift_change_request_workflow.sql',import.meta.url),'utf8')
+ assert.match(sql,/v_replacement:=v_actor;\s*v_replacement_response:='accepted';/)
 })

@@ -22,7 +22,8 @@ export function shiftChangeNeedsReplacement(request: ShiftChangeRequest): boolea
 export function shiftChangeIsReadyForApproval(request: ShiftChangeRequest): boolean {
   if(!shiftChangeIsActionable(request)||!request.id?.trim()||!request.shiftId?.trim()||!request.requesterId?.trim()||!Number.isFinite(request.createdAt)||request.createdAt<0)return false
   if(!['swap','replacement','claim-open-shift'].includes(request.type))return false
-  if(!shiftChangeNeedsReplacement(request))return request.replacementUserId==null || request.replacementUserId.trim()===''
   const replacement=request.replacementUserId?.trim()
+  // The database stores a claim as already accepted by the claimant.
+  if(!shiftChangeNeedsReplacement(request))return replacement===request.requesterId.trim()
   return Boolean(replacement&&replacement!==request.requesterId.trim())
 }

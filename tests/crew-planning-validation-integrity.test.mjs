@@ -4,7 +4,7 @@ import {shiftChangeIsReadyForApproval} from '../lib/shift-change-requests.ts'
 import {coverageCount,coverageShortfall,requirementIsCovered,coverageWindows} from '../lib/staffing-coverage.ts'
 import {canTransitionEvent} from '../lib/event-lifecycle.ts'
 test('shift changes reject negative timestamps and malformed claims',()=>{
- const request={id:'r1',type:'claim-open-shift',shiftId:'s1',requesterId:'u1',status:'pending',createdAt:0}
+ const request={id:'r1',type:'claim-open-shift',replacementUserId:'u1',shiftId:'s1',requesterId:'u1',status:'pending',createdAt:0}
  assert.equal(shiftChangeIsReadyForApproval(request),true)
  assert.equal(shiftChangeIsReadyForApproval({...request,createdAt:-1}),false)
  assert.equal(shiftChangeIsReadyForApproval({...request,replacementUserId:'u2'}),false)

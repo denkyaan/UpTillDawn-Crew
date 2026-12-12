@@ -9,7 +9,7 @@ import { coverageWindows } from '@/lib/staffing-coverage'
 import { staffNeededForTarget, workplaceStaffingState } from '@/lib/workplace-capacity'
 import { WorkplaceShiftPlanner, type WorkplacePlannerPerson, type WorkplacePlannerShift } from '@/components/crew/workplace-shift-planner'
 import { DateInput } from '@/components/crew/date-input'
-import { ShiftChangeCenter, type ClaimableShift, type ShiftChangeRequestView, type ShiftReplacementCandidate, type ShiftSwapCandidate } from '@/components/crew/shift-change-controls'
+import { ShiftChangeCenter, shiftChangeCopy, type ClaimableShift, type ShiftChangeRequestView, type ShiftReplacementCandidate, type ShiftSwapCandidate } from '@/components/crew/shift-change-controls'
 import { ContextLink } from '@/components/admin/context-link'
 import { administrationRoute } from '@/lib/administration/navigation'
 import { WeeztixScannerPanel } from '@/components/crew/weeztix-scanner-panel'
@@ -413,10 +413,11 @@ export async function WorkplaceWorkspace({searchParams,workspace="crew"}:{search
       key={[user.id,rehearsal.event_id,rehearsal.id].join(':')} actorId={user.id} eventId={rehearsal.event_id}
       workplaceId={rehearsal.id} locale={locale}/></Suspense>}
     {shiftChangeError&&<div className="rounded-xl border border-amber-500/40 bg-amber-500/5 p-4">
-      <p className="text-sm font-bold text-amber-700">Planningwaarschuwing</p>
-      <p className="mt-1 text-sm text-muted-foreground">Niet alle shiftwijzigingen konden worden geladen. Je bestaande planning blijft behouden. Vernieuw de pagina.</p>
+      <p className="text-sm font-bold text-amber-700">{shiftChangeCopy[locale].warning}</p>
+      <p className="mt-1 text-sm text-muted-foreground">{shiftChangeCopy[locale].warningText}</p>
     </div>}
     <ShiftChangeCenter
+      locale={locale}
       userId={user.id}
       isAdmin={isAdmin}
       requests={shiftChangeRequests}
@@ -546,6 +547,7 @@ export async function WorkplaceWorkspace({searchParams,workspace="crew"}:{search
 
           <div className="mt-3 space-y-3">
             <WorkplaceShiftPlanner
+              locale={locale}
               workplaceId={workplace.id}
               eventId={workplace.event_id}
               isAdmin={isAdmin}
