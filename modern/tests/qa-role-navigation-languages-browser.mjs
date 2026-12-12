@@ -110,7 +110,12 @@ try{
     assert.equal(await page.locator('form select[name="workplace"]').inputValue(),promotionDesk)
     assert.equal(await page.locator('a[href="/incidents"]').count(),0)
     await app.waitFor()
-    await page.evaluate(()=>window.dispatchEvent(new Event('offline')))
+    await page.evaluate(()=>{
+     // The offline event alone does not alter navigator.onLine in a fixture.
+     // Keep the loopback transport available to verify the recovery link.
+     Object.defineProperty(navigator,'onLine',{configurable:true,value:false})
+     window.dispatchEvent(new Event('offline'))
+    })
     await tapOrClick(page.locator('[data-sync-state="offline"] a[href="/portals/promotion/sync"]'))
     await page.waitForURL(origin+'/portals/promotion/sync')
    }else{

@@ -1,0 +1,65 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import {readFileSync,readdirSync} from 'node:fs'
+import {runInNewContext} from 'node:vm'
+import ts from 'typescript'
+import {compactTranslationRows} from '../modern/tooling/compact-ui-catalog.mjs'
+
+function evaluate(source){
+ const exports={}
+ const js=ts.transpileModule(source,{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.CommonJS}}).outputText
+ runInNewContext(js,{exports,require:()=>assert.fail('Catalogs should not acquire external runtime dependencies')})
+ return exports
+}
+
+test('translation row compaction keeps original text, keys, property order and object independence',()=>{
+ const row="{de:'Auszahlung wurde mit Zeilenumbruch\\n und Umlaut gespeichert.',fr:'Le versement est enregistré, sans modification.',en:'The payment was recorded with this exact punctuation.'}"
+ const base='"use strict";export const words = {"first":'+row+',"second":'+row+'}'
+ const smaller=compactTranslationRows(base,'/lib/ui-translation-catalog-app.ts')
+ assert.ok(smaller?.startsWith('"use strict";'))
+ assert.ok(smaller.length<base.length)
+ const original=evaluate(base).words,optimized=evaluate(smaller).words
+ assert.equal(JSON.stringify(optimized),JSON.stringify(original))
+ assert.notEqual(optimized.first,optimized.second)
+ optimized.first.fr='Fixture mutation'
+ assert.equal(optimized.second.fr,original.second.fr)
+ assert.equal(compactTranslationRows(base,'/lib/other.ts'),null)
+})
+
+function catalogKeys(source){
+ const roots=ts.createSourceFile('catalog.ts',source,ts.ScriptTarget.Latest,true,ts.ScriptKind.TS)
+ const keys=new Set(['Fixture unknown key'])
+ function visit(node){
+  if(ts.isPropertyAssignment(node)&&ts.isStringLiteral(node.name)&&ts.isObjectLiteralExpression(node.initializer)){
+   const names=new Set(node.initializer.properties.filter(ts.isPropertyAssignment).map(prop=>prop.name.getText(roots).replace(/^['"]|['"]$/g,'')))
+   if(['fr','en','de'].every(locale=>names.has(locale)))keys.add(node.name.text)
+  }
+  ts.forEachChild(node,visit)
+ }
+ visit(roots)
+ return keys
+}
+test('translated catalog exports and lookup results are unchanged for every supported language',t=>{
+ const files=readdirSync('lib').filter(name=>/^ui-translation-(catalog-.*|extensions|complete)\.ts$/.test(name))
+ let compacted=0,lookups=0
+ for(const file of files){
+  const source=readFileSync('lib/'+file,'utf8')
+  const transformed=compactTranslationRows(source,'lib/'+file)
+  if(transformed)compacted++
+  const before=evaluate(source),after=evaluate(transformed??source)
+  assert.deepEqual(Object.keys(after),Object.keys(before),file)
+  assert.equal(JSON.stringify(after),JSON.stringify(before),file)
+  const keys=catalogKeys(source)
+  for(const value of Object.values(before))if(value&&typeof value==='object')for(const key of Object.keys(value))keys.add(key)
+  for(const [name,lookup] of Object.entries(before)){
+   if(typeof lookup!=='function'||!/^translate.*(?:Ui|Extension)$/.test(name))continue
+   for(const key of keys)for(const locale of ['nl','fr','en','de']){
+    assert.equal(after[name](key,locale),lookup(key,locale),file+' / '+name+' / '+locale+' / '+key)
+    lookups++
+   }
+  }
+ }
+ assert.ok(compacted>=3)
+ assert.ok(lookups>=12000)
+ t.diagnostic(lookups+' exact locale/key lookups matched across '+files.length+' catalogs')
+})
