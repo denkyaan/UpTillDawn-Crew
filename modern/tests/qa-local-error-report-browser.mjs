@@ -88,16 +88,22 @@ await new Promise(r=>server.listen(0,'127.0.0.1',r))
 origin='http://127.0.0.1:'+server.address().port
 let browser
 try{
- const evidence=browserEvidencePlan({root,fixture:'error-report-browser',tracked:['components/error-report-bridge.tsx','components/error-report-button.tsx'],bundleUrl:origin+'/bundle.js'})
+ const evidence=browserEvidencePlan({root,fixture:'error-report-browser',tracked:['app/(app)/error.tsx','components/error-report-bridge.tsx','components/error-report-button.tsx'],bundleUrl:origin+'/bundle.js'})
  const {outputFiles}=await build({
   ...evidence.buildOptions,
   absWorkingDir:root, bundle:true, write:false, jsx:'automatic',
   stdin:{resolveDir:root,loader:'tsx',contents:`
     import React from 'react'
     import {createRoot} from 'react-dom/client'
+    import ErrorBoundaryScreen from './app/(app)/error'
     import {ErrorReportBridge} from './components/error-report-bridge'
+    function BoundaryScenario(){
+     const [retries,setRetries]=React.useState(0)
+     return retries?<output data-qa-reset={retries}>{retries}</output>:
+      <ErrorBoundaryScreen error={new Error('Synthetic route failure')} reset={()=>setRetries(n=>n+1)}/>
+    }
     const root=createRoot(document.querySelector('main'))
-    root.render(<ErrorReportBridge/>)
+    root.render(location.search==='?boundary=1'?<BoundaryScenario/>:<ErrorReportBridge/>)
     window.addEventListener('qa-unmount',()=>root.unmount(),{once:true})
   `},
   define:{'process.env.NODE_ENV':'"production"'},
@@ -124,6 +130,56 @@ try{
  const coverage=evidence.track(outputFiles)
 
  browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||undefined,headless:true,args:['--no-sandbox']})
+ const boundaryCopy=[
+  ['nl','De actie kon niet worden voltooid.','Controleer je invoer en verbinding.','Opnieuw proberen'],
+  ['fr','L’action n’a pas pu être terminée.','Vérifiez votre saisie et votre connexion.','Réessayer'],
+  ['en','The action could not be completed.','Check your input and connection.','Try again'],
+  ['de','Die Aktion konnte nicht abgeschlossen werden.','Prüfen Sie Ihre Eingabe und Verbindung.','Erneut versuchen'],
+ ]
+ if(process.env.UPT_REPORT_REALTIME_ONLY!=='1'){
+ for(const mobile of [false,true]){
+  const layout=mobile?{viewport:{width:390,height:844},isMobile:true,hasTouch:true}:{viewport:{width:1280,height:800}}
+  for(const [language,...expected] of boundaryCopy){
+   const page=await browser.newPage({...layout,locale:language})
+   try{
+    let reportRequests=0
+    await page.route('**/*',route=>{
+     const url=new URL(route.request().url())
+     if(url.origin!==origin)return route.abort()
+     if(url.pathname==='/api/error-reports'){reportRequests++;return route.abort()}
+     return route.continue()
+    })
+    await coverage?.start(page)
+    await page.goto(origin+'/events?boundary=1')
+    page.setDefaultTimeout(4000)
+    const panel=page.locator('[data-app-error]')
+    await panel.waitFor()
+    const apply=async locale=>{
+     await page.evaluate(value=>{
+      document.documentElement.lang=value
+      window.dispatchEvent(new Event('uptilldawn-language-applied'))
+     },locale)
+    }
+    const check=async ([heading,help,retry])=>{
+     await panel.getByRole('heading',{name:heading,exact:true}).waitFor()
+     await panel.getByText(help,{exact:true}).waitFor()
+     await panel.getByRole('button',{name:retry,exact:true}).waitFor()
+    }
+    await apply(language)
+    await check(expected)
+    const [changed,...changedText]=boundaryCopy[(boundaryCopy.findIndex(row=>row[0]===language)+1)%boundaryCopy.length]
+    await apply(changed)
+    await check(changedText)
+    await panel.getByRole('button',{name:changedText[2],exact:true}).click()
+    await page.locator('[data-qa-reset="1"]').waitFor()
+    assert.equal(await panel.count(),0)
+    assert.equal(reportRequests,0,'retry only restores the failed view; reporting stays explicit')
+    await coverage?.finish(page)
+    console.log('PASS route error screen changes language and retries exactly once',language,mobile?'mobile':'desktop')
+   }finally{await page.close()}
+  }
+ }
+ }
  for(const language of ['nl','fr','en','de']){
   const fallback=await browser.newPage({viewport:{width:390,height:844},isMobile:true,hasTouch:true,locale:language})
   try{
