@@ -43,6 +43,7 @@ const files=[
   'modern/tests/qa-promotion-assignment-scope-browser.mjs',
   'modern/tests/qa-sync-discard-browser.mjs',
   'modern/tests/qa-local-error-report-browser.mjs',
+  'modern/tests/qa-local-weeztix-camera.mjs',
 ]
 const portGroups={
   'qa-office-transient-access-browser.mjs':'55320',

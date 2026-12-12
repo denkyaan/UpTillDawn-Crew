@@ -71,7 +71,7 @@ verification in their own evidence reports.
 ### Chromium component evidence
 
 The local address-keyboard, Staff capacity, Staff document, notification removal
-offline queue removal and Error AI report fixtures can also record source-mapped Chromium execution. The evidence is opt-in and does not change
+offline queue removal, Error AI report and Weeztix camera fixtures can also record source-mapped Chromium execution. The evidence is opt-in and does not change
 the default browser suite or publish anything. From the repository root:
 
 ```sh
@@ -81,6 +81,7 @@ UPT_BROWSER_SOURCE_EVIDENCE_DIR=artifacts/ui-evidence node modern/tests/qa-staff
 UPT_BROWSER_SOURCE_EVIDENCE_DIR=artifacts/ui-evidence node modern/tests/qa-local-error-report-browser.mjs
 UPT_BROWSER_SOURCE_EVIDENCE_DIR=artifacts/ui-evidence node modern/tests/qa-notification-dismiss-keyboard-browser.mjs
 UPT_BROWSER_SOURCE_EVIDENCE_DIR=artifacts/ui-evidence node modern/tests/qa-sync-discard-browser.mjs
+UPT_BROWSER_SOURCE_EVIDENCE_DIR=artifacts/ui-evidence node modern/tests/qa-local-weeztix-camera.mjs
 ```
 
 The JSON reports bind observations to the checkout, the tested bundle and the
@@ -89,6 +90,11 @@ points, original lines touched, and mapped lines without a hit. Keep these
 observations separate from the Node line inventory: bundling can remove source
 and multiple mapping points can refer to one line. These are isolated functional
 fixtures with no live accounts, sales or external provider calls.
+
+The Weeztix fixture uses a real browser video element and QR decoder with
+local canvas streams and generated codes. It includes denied camera permission,
+a stream ending unexpectedly, manual fallback, camera restart, and withholding
+old admissions. Provider responses are local fixtures, not a live Weeztix test.
 
 The Error AI fixture covers the report bridge and submit/status button: runtime
 and background failures, a missing or invalid receipt, status timeout, retry,

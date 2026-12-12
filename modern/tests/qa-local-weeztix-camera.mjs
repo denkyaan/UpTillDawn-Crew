@@ -4,6 +4,7 @@ import {createServer} from "node:http"
 import {resolve} from "node:path"
 import {build} from "esbuild"
 import {chromium} from "playwright"
+import {browserEvidencePlan} from "../tooling/chromium-source-evidence.mjs"
 const root=resolve(import.meta.dirname,"../..")
 const eventId="11111111-1111-4111-8111-111111111111",workplaceId="22222222-2222-4222-8222-222222222222"
 const first="WEEZTIX_123456",second="WEEZTIX_654321"
@@ -74,18 +75,10 @@ const matrices={
 }
 const nativeManual=process.env.UPT_WEEZTIX_MANUAL_ONLY==='native'
 const scanPath=nativeManual?"/api/v1/tickets/weeztix/scan":"/api/weeztix/scan"
-const fixture=await build({stdin:{contents:`
- import React from "react"
- import {createRoot} from "react-dom/client"
- ${nativeManual?'import Scanner from "./modern/src/components/weeztix-scanner"':'import {WeeztixScannerPanel as Scanner} from "./components/crew/weeztix-scanner-panel"'}
- createRoot(document.querySelector("#root")).render(React.createElement(Scanner,${JSON.stringify({eventName:"Synthetic entrance",eventId,workplaceId})}))
-`,resolveDir:root,loader:"tsx"},alias:{"@":root,...(nativeManual?{react:resolve(root,"node_modules/react"),"react-dom":resolve(root,"node_modules/react-dom")}: {})},nodePaths:[resolve(root,"modern/node_modules")],
- define:nativeManual?Object.fromEntries(Object.entries({VITE_MIGRATION_ALLOW_WRITES:"true",VITE_MIGRATION_SCANNING_ENABLED:"true",
-  VITE_SUPABASE_URL:"http://127.0.0.1:54321",VITE_SUPABASE_ANON_KEY:"sb_publishable_loopback_only"}).map(([k,v])=>["import.meta.env."+k,JSON.stringify(v)])):undefined,
- jsx:"automatic",bundle:true,write:false,platform:"browser",logLevel:"silent"})
+let bundle
 const decoder=readFileSync(resolve(root,"public/vendor/jsqr-1.4.0.js"))
 const server=createServer((req,res)=>{
- if(req.url==="/fixture.js"){res.setHeader("Content-Type","text/javascript");res.end(fixture.outputFiles[0].contents)}
+ if(req.url==="/fixture.js"){res.setHeader("Content-Type","text/javascript");res.end(bundle.contents)}
  else if(req.url==="/vendor/jsqr-1.4.0.js"){res.setHeader("Content-Type","text/javascript");res.end(decoder)}
  else if(req.url==="/"||req.url.startsWith("/?locale=")){const locale=new URL(req.url,"http://127.0.0.1").searchParams.get("locale")||"en";res.setHeader("Content-Type","text/html");res.end('<!doctype html><html lang="'+locale+'"><meta name="viewport" content="width=device-width, initial-scale=1"><style>.hidden{display:none}video{width:100%;max-width:640px}</style><div id="root"></div><script src="/fixture.js"></script>')}
  else{res.statusCode=404;res.end()}
@@ -104,6 +97,12 @@ const localized={
  fr:['Démarrer la caméra','Arrêter la caméra','BILLET ACCEPTÉ · ENTRÉE','BILLET REFUSÉ · Vérification nécessaire.','Saisir le code manuellement','Vérifier le billet','Code billet Weeztix invalide.','Vérification en ligne…','Weeztix inaccessible. Ne pas autoriser l’entrée.','Billet traité, mais plus visible. Vérifiez son statut actuel.'],
  de:['Kamera starten','Kamera stoppen','TICKET GÜLTIG · EINLASS','TICKET ABGELEHNT · Nicht ohne Prüfung einlassen.','Ticketcode eingeben','Ticket prüfen','Ungültiger Weeztix-Ticketcode.','Onlineprüfung läuft…','Weeztix nicht erreichbar. Kein Einlass.','Ticket verarbeitet, aber nicht mehr im Bild. Prüfe den aktuellen Ticketstatus.'],
 }
+const cameraUnavailable={
+ nl:'Camera niet beschikbaar. Voer de ticketcode handmatig in.',
+ en:'Camera unavailable. Enter the code manually.',
+ fr:'Caméra indisponible. Saisissez le code manuellement.',
+ de:'Kamera nicht verfügbar. Code manuell eingeben.',
+}
 const before=process.env.UPT_WEEZTIX_CAMERA_BEFORE==='1'
 const manualOnly=nativeManual||process.env.UPT_WEEZTIX_MANUAL_ONLY==='1'
 const nativeLabels={
@@ -114,7 +113,19 @@ const nativeLabels={
 }
 let browser
 try{
- browser=await chromium.launch({executablePath:process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH||undefined,args:["--no-sandbox"]})
+ const plan=browserEvidencePlan({root,fixture:"weeztix-camera",tracked:["components/crew/weeztix-scanner-panel.tsx"],bundleUrl:origin+"/fixture.js",...(nativeManual?{outputDirectory:null}:{})})
+ const fixture=await build({...plan.buildOptions,stdin:{contents:`
+  import React from "react"
+  import {createRoot} from "react-dom/client"
+  ${nativeManual?'import Scanner from "./modern/src/components/weeztix-scanner"':'import {WeeztixScannerPanel as Scanner} from "./components/crew/weeztix-scanner-panel"'}
+  createRoot(document.querySelector("#root")).render(React.createElement(Scanner,${JSON.stringify({eventName:"Synthetic entrance",eventId,workplaceId})}))
+ `,resolveDir:root,loader:"tsx"},alias:{"@":root,...(nativeManual?{react:resolve(root,"node_modules/react"),"react-dom":resolve(root,"node_modules/react-dom")}: {})},nodePaths:[resolve(root,"modern/node_modules")],
+  define:nativeManual?Object.fromEntries(Object.entries({VITE_MIGRATION_ALLOW_WRITES:"true",VITE_MIGRATION_SCANNING_ENABLED:"true",
+   VITE_SUPABASE_URL:"http://127.0.0.1:54321",VITE_SUPABASE_ANON_KEY:"sb_publishable_loopback_only"}).map(([k,v])=>["import.meta.env."+k,JSON.stringify(v)])):undefined,
+  jsx:"automatic",bundle:true,write:false,platform:"browser",logLevel:"silent"})
+ bundle=fixture.outputFiles.find(file=>!file.path.endsWith(".map"))
+ const coverage=plan.track(fixture.outputFiles)
+ browser=await chromium.launch({executablePath:process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH||process.env.CHROMIUM_PATH||undefined,args:["--no-sandbox"]})
  for(const [locale,labels] of Object.entries(localized))for(const {name,...options} of [{name:"desktop",viewport:{width:1280,height:900}},{name:"mobile",viewport:{width:390,height:844},isMobile:true,hasTouch:true}]){
   if(before&&(locale!=="en"||name!=="desktop"))continue
   const [start,stop,sourceAccepted,rejected,sourceManual,sourceVerify,invalid,sourceWaiting,offline,notInView]=labels
@@ -137,6 +148,7 @@ try{
   const deferredManual=new Promise(resolve=>{releaseManual=resolve})
   const deferred=new Promise(resolve=>{release=resolve})
   const page=await context.newPage()
+  await coverage?.start(page)
   const posted=[],pageErrors=[]
   page.setDefaultTimeout(5000)
   page.on("pageerror",error=>pageErrors.push(error.message))
@@ -154,6 +166,7 @@ try{
   await page.addInitScript(({matrices,first})=>{
    window.qaCode=first
    Object.defineProperty(navigator.mediaDevices,"getUserMedia",{value:async()=>{
+    if(window.qaDenyCamera)throw new DOMException("Test permission denied","NotAllowedError")
     const canvas=document.createElement("canvas")
     canvas.width=canvas.height=290
     const ctx=canvas.getContext("2d"),stream=canvas.captureStream(25)
@@ -172,6 +185,29 @@ try{
   },{matrices,first})
   await page.goto(origin+"/?locale="+locale)
   if(!manualOnly){
+  if(!before){
+   const startButton=page.getByRole("button",{name:start,exact:true})
+   const stopButton=page.getByRole("button",{name:stop,exact:true})
+   const cameraWarning=page.getByRole("alert").filter({hasText:cameraUnavailable[locale]})
+   await page.evaluate(()=>{window.qaDenyCamera=true;window.qaCode=""})
+   await startButton.click()
+   await cameraWarning.waitFor()
+   assert.equal(await page.getByRole("textbox",{name:manual}).isEnabled(),true)
+   await page.evaluate(()=>{window.qaDenyCamera=false})
+   await startButton.click()
+   await stopButton.waitFor()
+   await cameraWarning.waitFor({state:"hidden"})
+   await page.evaluate(()=>{
+    // stop() alone does not fire ended; model an externally ended camera.
+    window.qaTrack.stop()
+    window.qaTrack.dispatchEvent(new Event("ended"))
+   })
+   await cameraWarning.waitFor()
+   assert.equal(await startButton.isEnabled(),true)
+   assert.equal(await page.locator("video").evaluate(video=>video.srcObject),null)
+   assert.deepEqual(posted,[],"losing camera permission or the stream must not submit a ticket")
+   await page.evaluate(code=>{window.qaCode=code},first)
+  }
   await page.getByRole("button",{name:start}).click()
   await page.getByText(accepted,{exact:true}).waitFor()
   await new Promise(resolve=>setTimeout(resolve,3900))
@@ -239,7 +275,9 @@ try{
   await page.getByText(accepted,{exact:true}).waitFor({state:"hidden"})
   assert.equal(await textbox.inputValue(),manualThird)
   assert.deepEqual(pageErrors,[])
+  await coverage?.finish(page)
   await context.close()
   console.log("PASS local "+(nativeManual?"native manual ticket":manualOnly?"compatible manual ticket":"QR camera and manual ticket")+":",locale,name)
  }
+ if(!before)coverage?.write()
 }finally{try{await browser?.close()}finally{server.close()}}
