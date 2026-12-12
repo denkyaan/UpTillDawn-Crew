@@ -1,37 +1,53 @@
 'use client'
 
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { createClient } from '@/lib/supabase/crew-client'
 
-export function IncidentControls({ id, status, resolved }: { id: string; status: string; resolved: boolean }) {
+import type { SupportedUiLocale } from '@/lib/locale-preferences'
+
+const incidentCopy = {
+  nl: { acknowledge: 'ERKENNEN', resolve: 'OPGELOST', done: 'Opgelost', acknowledged: 'Incident erkend.', resolved: 'Incident opgelost.', failed: 'Actie kon niet worden bevestigd.' },
+  en: { acknowledge: 'ACKNOWLEDGE', resolve: 'MARK RESOLVED', done: 'Resolved', acknowledged: 'Incident acknowledged.', resolved: 'Incident resolved.', failed: 'Could not confirm the action.' },
+  fr: { acknowledge: 'ACCUSER RÉCEPTION', resolve: 'MARQUER COMME RÉSOLU', done: 'Résolu', acknowledged: 'Réception de l’incident confirmée.', resolved: 'Incident résolu.', failed: 'Impossible de confirmer l’action.' },
+  de: { acknowledge: 'BESTÄTIGEN', resolve: 'ALS GELÖST MARKIEREN', done: 'Gelöst', acknowledged: 'Vorfall bestätigt.', resolved: 'Vorfall gelöst.', failed: 'Die Aktion konnte nicht bestätigt werden.' },
+} as const
+
+export function IncidentControls({ id, status, resolved, locale }: { id: string; status: string; resolved: boolean; locale: SupportedUiLocale }) {
   const router = useRouter()
   const [busy, setBusy] = useState(false)
-  const [message, setMessage] = useState('')
+  const [message, setMessage] = useState<'acknowledged' | 'resolved' | 'failed' | null>(null)
+  const request = useRef(false)
+  const copy = incidentCopy[locale]
 
   async function run(kind: 'acknowledge' | 'resolve') {
-    if (busy) return
+    if (request.current) return
+    request.current = true
     setBusy(true)
-    setMessage('')
-    const s = createClient()
-    const result = kind === 'acknowledge'
-      ? await s.rpc('upt_acknowledge_incident', { p_incident: id })
-      : await s.rpc('upt_resolve_incident', { p_incident: id })
-    if (result.error) setMessage('Actie kon niet worden bevestigd.')
-    else {
-      setMessage(kind === 'acknowledge' ? 'Incident erkend.' : 'Incident opgelost.')
+    setMessage(null)
+    try {
+      const s = createClient()
+      const result = kind === 'acknowledge'
+        ? await s.rpc('upt_acknowledge_incident', { p_incident: id })
+        : await s.rpc('upt_resolve_incident', { p_incident: id })
+      if (result.error) throw result.error
+      setMessage(kind === 'acknowledge' ? 'acknowledged' : 'resolved')
       router.refresh()
+    } catch {
+      setMessage('failed')
+    } finally {
+      request.current = false
+      setBusy(false)
     }
-    setBusy(false)
   }
 
-  if (resolved) return <p className="mt-3 text-sm text-emerald-300">Opgelost</p>
+  if (resolved) return <p data-no-translate className="mt-3 text-sm text-emerald-300">{copy.done}</p>
 
-  return <div className="mt-3 space-y-2">
+  return <div data-no-translate className="mt-3 space-y-2">
     <div className="flex flex-wrap gap-2">
-      {status === 'open' && <button disabled={busy} className="rounded-lg border px-3 py-2 font-semibold" onClick={() => run('acknowledge')}>ERKENNEN</button>}
-      <button disabled={busy} className="rounded-lg bg-emerald-700 px-3 py-2 font-semibold text-white" onClick={() => run('resolve')}>OPGELOST</button>
+      {status === 'open' && <button disabled={busy} className="rounded-lg border px-3 py-2 font-semibold" onClick={() => void run('acknowledge')}>{copy.acknowledge}</button>}
+      <button disabled={busy} className="rounded-lg bg-emerald-700 px-3 py-2 font-semibold text-white" onClick={() => void run('resolve')}>{copy.resolve}</button>
     </div>
-    {message && <p role="status" className="text-sm text-muted-foreground">{message}</p>}
+    {message && <p role={message === 'failed' ? 'alert' : 'status'} className="text-sm text-muted-foreground">{copy[message]}</p>}
   </div>
 }
