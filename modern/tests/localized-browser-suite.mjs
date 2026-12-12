@@ -25,6 +25,7 @@ const files=[
   'modern/tests/qa-office-transient-access-browser.mjs',
   'modern/tests/qa-office-help-browser.mjs',
   'modern/tests/qa-timesheet-event-scope-browser.mjs',
+  'modern/tests/qa-early-start-review-recovery-browser.mjs',
   'modern/tests/qa-staff-task-target-browser.mjs',
   'modern/tests/qa-own-profile-save-browser.mjs',
   'modern/tests/qa-onboarding-effective-state-browser.mjs',

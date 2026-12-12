@@ -81,3 +81,14 @@ test('one routed browser sample measures distinct chunks and rejects an incomple
   assert.deepEqual([starts,stops],[2,2])
  }finally{rmSync(root,{recursive:true,force:true})}
 })
+
+test('esbuild route-group paths map to exact original source, not a lookalike or stale file',()=>{
+ const source='app/(app)/operations/operations-client.tsx'
+ const relative='../app/%28app%29/operations/operations-client.tsx'
+ const opts={root:'/project',bundleText:'xy',mapFile:'/project/local/bundle.js.map',tracked:[source],
+  mapText:JSON.stringify({version:3,sources:[relative],sourcesContent:['ab'],names:[],mappings:'AAAA,CAAC'}),
+  loadSource:path=>{assert.equal(path,source);return 'ab'}}
+ assert.deepEqual(exactMappedLocations(opts).locations.map(row=>row.file),[source,source])
+ assert.throws(()=>exactMappedLocations({...opts,loadSource:()=> 'different'}),/STALE_MAP/)
+ assert.throws(()=>exactMappedLocations({...opts,tracked:['app/(auth)/operations/operations-client.tsx']}),/MISSING_SOURCE/)
+})

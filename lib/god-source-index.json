@@ -2122,140 +2122,140 @@
   },
   {
     "file": "app/(app)/operations/operations-client.tsx",
-    "line": 21,
+    "line": 24,
     "kind": "functie",
     "label": "OperationsClient",
     "handler": "OperationsClient"
   },
   {
     "file": "app/(app)/operations/operations-client.tsx",
-    "line": 84,
+    "line": 97,
     "kind": "h1",
     "label": "{p.personalWork?'Mijn werkuren':'Werkuren'}",
     "handler": ""
   },
   {
     "file": "app/(app)/operations/operations-client.tsx",
-    "line": 85,
+    "line": 98,
     "kind": "h2",
     "label": "WERK ACTIEF",
     "handler": ""
   },
   {
     "file": "app/(app)/operations/operations-client.tsx",
-    "line": 89,
+    "line": 102,
     "kind": "button",
     "label": "{p.activeBreak?'PAUZE STOPPEN':'PAUZE STARTEN'}",
     "handler": "onClick={()=>run(()=>p.activeBreak?work('stop_break',{break_id:p.activeBreak.id}):work('start_break',{session_id:p.activeSession!.id}))}"
   },
   {
     "file": "app/(app)/operations/operations-client.tsx",
-    "line": 92,
+    "line": 105,
     "kind": "Link",
     "label": "STOPUREN AANVRAGEN",
     "handler": "href=\"/qr\""
   },
   {
     "file": "app/(app)/operations/operations-client.tsx",
-    "line": 94,
+    "line": 107,
     "kind": "h2",
     "label": "Mijn diensten",
     "handler": ""
   },
   {
     "file": "app/(app)/operations/operations-client.tsx",
-    "line": 94,
+    "line": 107,
     "kind": "h3",
     "label": "{p.events.find(e=>e.id===shift.event_id)?.name} · {p.workplaces.find(w=>w.id===shift.workplace_id)?.name}",
     "handler": ""
   },
   {
     "file": "app/(app)/operations/operations-client.tsx",
-    "line": 97,
+    "line": 110,
     "kind": "Link",
     "label": "STARTUREN AANVRAGEN",
     "handler": "href=\"/qr\""
   },
   {
     "file": "app/(app)/operations/operations-client.tsx",
-    "line": 99,
+    "line": 112,
     "kind": "button",
     "label": "NIEUWE WERKPLEK — OVERGANG BEVESTIGEN",
     "handler": "onClick={()=>run(()=>work('transition',{session_id:p.activeSession!.id,workplace_id:shift.workplace_id}))}"
   },
   {
     "file": "app/(app)/operations/operations-client.tsx",
-    "line": 102,
+    "line": 115,
     "kind": "h2",
     "label": "Operationele waarschuwingen",
     "handler": ""
   },
   {
     "file": "app/(app)/operations/operations-client.tsx",
-    "line": 106,
+    "line": 119,
     "kind": "h2",
     "label": "Actuele personeelstatus",
     "handler": ""
   },
   {
     "file": "app/(app)/operations/operations-client.tsx",
-    "line": 106,
+    "line": 119,
     "kind": "a",
     "label": "{crew.phone_number}",
     "handler": "href={`tel:${crew.phone_number}`}"
   },
   {
     "file": "app/(app)/operations/operations-client.tsx",
-    "line": 107,
+    "line": 120,
     "kind": "h2",
     "label": "Goedkeuringen",
     "handler": ""
   },
   {
     "file": "app/(app)/operations/operations-client.tsx",
-    "line": 107,
+    "line": 120,
     "kind": "input",
     "label": "setRejectionReasons(current=>({...current,[request.id]:event.target.value}))} maxLength={500} placeholder=\"Reden bij afwijzing (verplicht)\" className=\"w-full rounded-lg border bg-b",
     "handler": ""
   },
   {
     "file": "app/(app)/operations/operations-client.tsx",
-    "line": 107,
+    "line": 120,
     "kind": "button",
     "label": "GOEDKEUREN",
     "handler": "onClick={()=>run(()=>decide(request.kind,request.id,true))}"
   },
   {
     "file": "app/(app)/operations/operations-client.tsx",
-    "line": 107,
+    "line": 120,
     "kind": "button",
     "label": "AFWIJZEN",
     "handler": "onClick={()=>run(()=>decide(request.kind,request.id,false))}"
   },
   {
     "file": "app/(app)/operations/operations-client.tsx",
-    "line": 108,
+    "line": 121,
     "kind": "h2",
     "label": "Tijdcorrectie — vroegstartcontrole",
     "handler": ""
   },
   {
     "file": "app/(app)/operations/operations-client.tsx",
-    "line": 126,
+    "line": 139,
     "kind": "Link",
     "label": "Open juiste onderdeel",
     "handler": "href={href}"
   },
   {
     "file": "app/(app)/operations/operations-client.tsx",
-    "line": 139,
+    "line": 148,
     "kind": "a",
-    "label": "{crew.phone_number}",
-    "handler": "href={`tel:${crew.phone_number}`}"
+    "label": "{followup.open}",
+    "handler": "href={'#operations-approval-'+approvalId}"
   },
   {
     "file": "app/(app)/operations/operations-client.tsx",
-    "line": 143,
+    "line": 156,
     "kind": "a",
     "label": "{crew.phone_number}",
     "handler": "href={`tel:${crew.phone_number}`}"
@@ -2263,76 +2263,97 @@
   {
     "file": "app/(app)/operations/operations-client.tsx",
     "line": 160,
+    "kind": "a",
+    "label": "{crew.phone_number}",
+    "handler": "href={`tel:${crew.phone_number}`}"
+  },
+  {
+    "file": "app/(app)/operations/operations-client.tsx",
+    "line": 191,
     "kind": "input",
     "label": "setAdjusted(event.target.value)} className=\"rounded-lg border bg-background p-3\"/>",
     "handler": ""
   },
   {
     "file": "app/(app)/operations/operations-client.tsx",
-    "line": 160,
+    "line": 191,
     "kind": "button",
     "label": "GOEDKEUREN",
     "handler": "onClick={()=>submit()}"
   },
   {
     "file": "app/(app)/operations/operations-client.tsx",
-    "line": 160,
+    "line": 191,
     "kind": "button",
     "label": "TIJD AANPASSEN",
     "handler": "onClick={()=>submit(adjusted)}"
   },
   {
     "file": "app/(app)/operations/operations-client.tsx",
-    "line": 202,
+    "line": 233,
     "kind": "h2",
     "label": "{tx(\"Driver-overzicht\",\"Driver overview\",\"Aperçu chauffeurs\",\"Fahrerübersicht\")}",
     "handler": ""
   },
   {
     "file": "app/(app)/operations/operations-client.tsx",
-    "line": 250,
+    "line": 343,
+    "kind": "button",
+    "label": "{tx(\"Rit hervatten\",\"Resume trip\",\"Reprendre le trajet\",\"Fahrt fortsetzen\")}",
+    "handler": "onClick={()=>run(()=>recoverTrip(activeDriving.id,selected.task_id,'driving'))}"
+  },
+  {
+    "file": "app/(app)/operations/operations-client.tsx",
+    "line": 345,
+    "kind": "button",
+    "label": "{tx(\"Afgesloten rit bevestigen\",\"Confirm closed trip\",\"Confirmer le trajet clôturé\",\"Beendete Fahrt bestätigen\")} · {tasks.find(item=>item.task_id===task)?.passenger_name}",
+    "handler": "onClick={()=>run(()=>recoverTrip(ride.id,task,'completed'))}"
+  },
+  {
+    "file": "app/(app)/operations/operations-client.tsx",
+    "line": 347,
     "kind": "select",
-    "label": "{tx(\"Rit selecteren\",\"Select trip\",\"Sélectionner le trajet\",\"Fahrt auswählen\")} {tasks.filter(task=>task.status!==\"completed\").map(task=> {task.direction===\"pickup\"?tx(\"Ophalen\",\"P",
+    "label": "{tx(\"Rit selecteren\",\"Select trip\",\"Sélectionner le trajet\",\"Fahrt auswählen\")} {startable.map(task=> {task.direction===\"pickup\"?tx(\"Ophalen\",\"Pick up\",\"Prendre en charge\",\"Abholen",
     "handler": ""
   },
   {
     "file": "app/(app)/operations/operations-client.tsx",
-    "line": 250,
+    "line": 347,
     "kind": "a",
     "label": "{selected.passenger_phone}",
     "handler": "href={`tel:${selected.passenger_phone}`}"
   },
   {
     "file": "app/(app)/operations/operations-client.tsx",
-    "line": 250,
+    "line": 347,
     "kind": "a",
     "label": "{tx(\"NAVIGEREN\",\"NAVIGATE\",\"NAVIGUER\",\"NAVIGIEREN\")}",
     "handler": "href={`https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(selected.address)}`}"
   },
   {
     "file": "app/(app)/operations/operations-client.tsx",
-    "line": 250,
+    "line": 347,
     "kind": "button",
     "label": "START DRIVING",
     "handler": "onClick={()=>run(startDriving)}"
   },
   {
     "file": "app/(app)/operations/operations-client.tsx",
-    "line": 251,
+    "line": 348,
     "kind": "button",
     "label": "{tx(\"AANGEKOMEN BIJ PERSOON\",\"ARRIVED AT PERSON\",\"ARRIVÉ CHEZ LA PERSONNE\",\"BEI PERSON ANGEKOMMEN\")}",
     "handler": "onClick={()=>run(()=>setStatus(\"at_passenger\"))}"
   },
   {
     "file": "app/(app)/operations/operations-client.tsx",
-    "line": 251,
+    "line": 348,
     "kind": "button",
     "label": "{tx(\"TERUGRIT STARTEN\",\"START RETURN TRIP\",\"DÉMARRER LE RETOUR\",\"RÜCKFAHRT STARTEN\")}",
     "handler": "onClick={()=>run(returning)}"
   },
   {
     "file": "app/(app)/operations/operations-client.tsx",
-    "line": 251,
+    "line": 348,
     "kind": "button",
     "label": "{tx(\"STOP DRIVING · TERUG OP EVENT\",\"STOP DRIVING · BACK AT EVENT\",\"STOP DRIVING · RETOUR À L’ÉVÉNEMENT\",\"STOP DRIVING · ZURÜCK AM EVENT\")}",
     "handler": "onClick={()=>run(stopDriving)}"

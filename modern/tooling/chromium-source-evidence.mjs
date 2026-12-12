@@ -5,6 +5,15 @@ import {dirname,relative,resolve,sep} from 'node:path'
 import {TraceMap,decodedMappings} from '@jridgewell/trace-mapping'
 
 const digest=text=>createHash('sha256').update(text).digest('hex')
+// esbuild URL-encodes the literal parentheses in Next route-group paths.
+// Only those encodings are normalized; filenames still have to match
+// the allowlist and sourcesContent exactly.
+const unescapeRouteGroup=path=>path.replace(/%28/gi,'(').replace(/%29/gi,')')
+const repoSourcePath=(root,dir,raw,allowed)=>{
+ const local=path=>relative(root,resolve(dir,path)).split(sep).join('/')
+ const exact=local(raw)
+ return allowed.has(exact)?exact:local(unescapeRouteGroup(raw))
+}
 
 /** Most-specific half-open interval wins: an executed outer function does
  * not make a nested never-executed function/branch into a hit. */
@@ -22,8 +31,9 @@ export function executedMappingPoint(offset,ranges){
 
 export function exactMappedLocations({root,bundleText,mapText,mapFile,tracked,loadSource}){
  const map=new TraceMap(JSON.parse(mapText))
- const original=map.sources.map(path=>relative(root,resolve(dirname(mapFile),path)).split(sep).join('/'))
- const sourceHashes=new Map(),wanted=new Set(tracked)
+ const wanted=new Set(tracked)
+ const original=map.sources.map(path=>repoSourcePath(root,dirname(mapFile),path,wanted))
+ const sourceHashes=new Map()
  for(const [index,path] of original.entries()){
   if(!wanted.has(path))continue
   const exact=map.sourcesContent?.[index]
@@ -99,13 +109,13 @@ export function browserEvidencePlan({root,fixture,tracked,bundleUrl,outputDirect
 export function builtBrowserChunkEvidence({root,dist,fixture,tracked,origin,outputDirectory=process.env.UPT_BROWSER_SOURCE_EVIDENCE_DIR}){
  if(!outputDirectory)return null
  const assets=resolve(dist,'assets')
- const pathToChunk=new Map()
+ const pathToChunk=new Map(),allowed=new Set(tracked)
  for(const file of readdirSync(assets).filter(name=>/^[A-Za-z0-9_.-]+\.js\.map$/.test(name))){
   const path=resolve(assets,file),text=readFileSync(path,'utf8')
   const map=new TraceMap(JSON.parse(text))
-  const sources=new Set(map.sources.map(source=>resolve(assets,source)))
+  const sources=new Set(map.sources.map(source=>repoSourcePath(root,assets,source,allowed)))
   const chunk={file,path,text}
-  for(const source of tracked.filter(source=>sources.has(resolve(root,source)))){
+  for(const source of tracked.filter(source=>sources.has(source))){
    if(pathToChunk.has(source))throw Error('BROWSER_SOURCE_EVIDENCE_BUILT_CHUNK_UNRESOLVED: '+source)
    pathToChunk.set(source,chunk)
   }
