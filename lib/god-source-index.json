@@ -18940,5 +18940,117 @@
     "kind": "functie",
     "label": "parseGuestlistDelimited",
     "handler": "parseGuestlistDelimited"
+  },
+  {
+    "file": "components/administration/live-register-catalog.tsx",
+    "line": 205,
+    "kind": "select",
+    "label": "{copy.choose} {layouts.filter(layout=>!pending||layout.id!==assignment?.id).map(layout=> {layout.name}{layout.isDefault?' · '+copy.default:''} )}",
+    "handler": ""
+  },
+  {
+    "file": "components/administration/live-register-catalog.tsx",
+    "line": 213,
+    "kind": "h3",
+    "label": "{copy.heading}",
+    "handler": ""
+  },
+  {
+    "file": "components/administration/live-register-catalog.tsx",
+    "line": 214,
+    "kind": "a",
+    "label": "{copy.library}",
+    "handler": "href={templatePath(workspace)}"
+  },
+  {
+    "file": "components/administration/live-register-catalog.tsx",
+    "line": 217,
+    "kind": "button",
+    "label": "{copy.refresh}",
+    "handler": "onClick={()=>report==='load'?setRefresh(i=>i+1):void check(true)}"
+  },
+  {
+    "file": "components/administration/live-register-catalog.tsx",
+    "line": 222,
+    "kind": "button",
+    "label": "{copy.apply}",
+    "handler": "onClick={()=>void assign()}"
+  },
+  {
+    "file": "components/administration/live-register-catalog.tsx",
+    "line": 228,
+    "kind": "button",
+    "label": "{copy.reconcile}",
+    "handler": "onClick={()=>void check(true,true)}"
+  },
+  {
+    "file": "components/administration/live-register-catalog.tsx",
+    "line": 232,
+    "kind": "button",
+    "label": "{confirmCancel}",
+    "handler": "onClick={()=>void changePending(null)}"
+  },
+  {
+    "file": "components/administration/live-register-catalog.tsx",
+    "line": 233,
+    "kind": "button",
+    "label": "{back}",
+    "handler": "onClick={()=>setCancelGeneration(null)}"
+  },
+  {
+    "file": "components/administration/live-register-catalog.tsx",
+    "line": 237,
+    "kind": "button",
+    "label": "{replacePending}",
+    "handler": "onClick={()=>void changePending(choice)}"
+  },
+  {
+    "file": "components/administration/live-register-catalog.tsx",
+    "line": 239,
+    "kind": "button",
+    "label": "{cancelPending}",
+    "handler": "onClick={()=>setCancelGeneration(pendingGeneration??null)}"
+  },
+  {
+    "file": "components/administration/live-register-catalog.tsx",
+    "line": 247,
+    "kind": "functie",
+    "label": "LiveRegisterCatalog",
+    "handler": "LiveRegisterCatalog"
+  },
+  {
+    "file": "components/administration/live-register-catalog.tsx",
+    "line": 318,
+    "kind": "select",
+    "label": "{choose} {options.map(w=> {w.name} )}",
+    "handler": ""
+  },
+  {
+    "file": "components/administration/live-register-catalog.tsx",
+    "line": 324,
+    "kind": "button",
+    "label": "{retry}",
+    "handler": "onClick={()=>setRefresh(i=>i+1)}"
+  },
+  {
+    "file": "components/administration/live-register-catalog.tsx",
+    "line": 332,
+    "kind": "button",
+    "label": "{setup} · {s==='tokens'?tokens:s==='bar'?bar:merch}",
+    "handler": "onClick={()=>void mutate('upt_own_register_configure',{...scope,p_station:s,p_mode:'own',p_enabled:false})}"
+  },
+  {
+    "file": "components/administration/live-register-catalog.tsx",
+    "line": 342,
+    "kind": "button",
+    "label": "{checkoutEnabled?disableSales:enableSales}",
+    "handler": "onClick={()=>void mutate('upt_own_register_configure',{...scope,p_station:station,p_mode:'own',p_enabled:!checkoutEnabled})}"
+  },
+  {
+    "file": "components/administration/live-register-catalog.tsx",
+    "line": 350,
+    "kind": "button",
+    "label": "{reloadPhotos}",
+    "handler": "onClick={()=>void retryPhotos()}"
   }
 ]

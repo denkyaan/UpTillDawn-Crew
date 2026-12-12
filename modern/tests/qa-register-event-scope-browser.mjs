@@ -73,6 +73,12 @@ const checkoutLabels={
  fr:['Choisir la caisse interne','Boissons','Activer les ventes','Désactiver les ventes','Les ventes sont désactivées.','Les ventes sont activées. Le personnel utilise la caisse durant un service actif.','Enregistrez d’abord le tarif des bons papier.','Ajoutez d’abord au moins une tuile.'],
  de:['Eigene Kasse wählen','Getränke','Verkauf aktivieren','Verkauf deaktivieren','Der Verkauf ist deaktiviert.','Der Verkauf ist aktiv. Mitarbeitende nutzen die Kasse während einer laufenden Schicht.','Speichere zuerst den Tarif für Papierwertmarken.','Füge zuerst mindestens eine Kachel hinzu.'],
 }
+const catalogMutationLabels={
+ nl:['Kon de wijziging aan de kassa niet opslaan.','Tegelkleur','Opslaan'],
+ en:['Could not save the register change.','Tile colour','Save'],
+ fr:['Impossible d’enregistrer la modification de la caisse.','Couleur de la tuile','Enregistrer'],
+ de:['Die Kassenänderung konnte nicht gespeichert werden.','Kachelfarbe','Speichern'],
+}
 const layouts={
  nl:['Werkplek','Indeling toepassen','Opnieuw controleren','Voorraad opnieuw koppelen','Kon de indeling niet laden of toepassen.'],
  en:['Workplace','Apply layout','Check again','Match stock again','Could not load or apply the layout.'],
@@ -104,7 +110,8 @@ try{
     const requests=[],saves=[],readRequests=[]
     let assigned=null,partialLayoutStatus=null;const layoutCalls=[]
     let showPhotos=false,photoMode='unavailable',malformedCatalogue=false
-    const configureCalls=[]
+    const configureCalls=[],tileWrites=[]
+    let tileEdit=null,rejectTileSave=false
     let checkoutFixture=null
     await ctx.route('**/*',async r=>{
      const url=new URL(r.request().url()),method=r.request().method(),key=url.pathname.split('/').at(-1)
@@ -121,8 +128,11 @@ try{
      if(key==='upt_own_register_admin_snapshot'){
       json={workplaces:[{id:workplace,name:'Synthetic bar'},{id:failedDesk,name:'Unavailable desk'}],tiles:[],stock:[],mode:'own',
        station:args?.p_workplace===workplace?'bar':null,canConfigure:false,canArchive:true,canEdit:args?.p_workplace===workplace}
-      if(showPhotos&&args?.p_workplace===workplace)json.tiles=[{id:photoTile,name:'Synthetic water',description:'',inventoryItemId:'fixture-water',
-       menu:'softs',color:null,price:1,hasPhoto:true}]
+      if(showPhotos&&args?.p_workplace===workplace){
+       json.stock=[{id:'fixture-water',name:'Synthetic water stock'}]
+       json.tiles=[{id:photoTile,name:tileEdit?.p_label??'Synthetic water',description:'',inventoryItemId:'fixture-water',
+        menu:'softs',color:tileEdit?.p_color??null,price:1,hasPhoto:true}]
+      }
       if(malformedCatalogue&&args?.p_workplace===workplace){
        const valid={id:photoTile,name:'Synthetic water',description:'',inventoryItemId:'fixture-water',
         menu:'softs',color:null,price:1,hasPhoto:true}
@@ -151,6 +161,11 @@ try{
        if(checkoutFixture.loseRead)checkoutFixture.failRead=true
        json=true
       }
+     }
+     if(key==='upt_own_register_admin_save_tile'){
+      tileWrites.push(args)
+      if(rejectTileSave){status=409;json={code:'40001',message:'fixture rejected tile save'}}
+      else {tileEdit=args;json=true}
      }
      if(key==='upt_own_register_admin_photos'){
       if(photoMode==='unavailable'){status=503;json={code:'PGRST000',message:'fixture photo unavailable'}}
@@ -372,6 +387,7 @@ try{
     await go(registerUrl)
     await chooseWork.selectOption(workplace)
     const [photoWarning,reloadPhotos,tileName]=photoLabels[locale]
+    const [saveRejected,tileColor,saveTileLabel]=catalogMutationLabels[locale]
     const warning=catalog.getByRole('alert').getByText(photoWarning,{exact:false})
     await warning.waitFor()
     const tile=catalog.getByRole('button',{name:'Synthetic water',exact:true})
@@ -395,6 +411,26 @@ try{
     assert.deepEqual(requests.slice(photoRetryStart).filter(x=>x.key.startsWith('upt_own_register_')).map(({key,args})=>({key,args})),
      Array.from({length:2},()=>({key:'upt_own_register_admin_photos',args:{p_event:eventId,p_workplace:workplace,p_tiles:[photoTile]}})),
      'photo retry reads only the confirmed tile and never saves or reloads the catalog')
+    // Changing visible tile details must require an explicit save. Refused
+    // writes preserve the draft and give a save error rather than a load error.
+    await catalog.getByLabel(tileColor,{exact:true}).fill('#0055aa')
+    const saveTile=catalog.getByRole('button',{name:saveTileLabel,exact:true})
+    const write={p_event:eventId,p_workplace:workplace,p_station:'bar',p_tile:photoTile,p_inventory:'fixture-water',
+     p_menu:'softs',p_label:'Unsaved tile label',p_description:'',p_color:'#0055aa',p_price:1,p_photo_jpeg:null}
+    assert.deepEqual(tileWrites,[])
+    rejectTileSave=true
+    await click(saveTile)
+    await catalog.getByRole('alert').getByText(saveRejected,{exact:true}).waitFor()
+    assert.equal(await name.inputValue(),'Unsaved tile label')
+    assert.equal(await catalog.getByLabel(tileColor,{exact:true}).inputValue(),'#0055aa')
+    assert.equal(await tile.count(),1)
+    assert.deepEqual(tileWrites,[write])
+    rejectTileSave=false
+    await click(saveTile)
+    await catalog.getByRole('button',{name:'Unsaved tile label',exact:true}).waitFor()
+    await name.waitFor({state:'detached'})
+    assert.equal(await catalog.getByRole('alert').count(),0)
+    assert.deepEqual(tileWrites,[write,write])
     await registerEvidence?.finish(page)
 
     // Choosing an in-house register only prepares it. Two prerequisites
@@ -431,7 +467,7 @@ try{
     await go(registerUrl)
     await chooseWork.selectOption(workplace)
     await click(activate)
-    await catalog.getByRole('alert').getByText(catalogFailed,{exact:true}).waitFor()
+    await catalog.getByRole('alert').getByText(saveRejected,{exact:true}).waitFor()
     assert.equal(await deactivate.count(),0)
     assert.deepEqual(configureCalls,[makeArgs(false),makeArgs(true)])
     checkoutFixture.reject=false
