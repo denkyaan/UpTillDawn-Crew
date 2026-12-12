@@ -63,7 +63,10 @@ test('roster: notification lifecycle only reports committed state transitions',(
 test('roster: UI exposes eligible shifts to administrative staff and never offers unlinked submit',()=>{
  assert.match(ui,/\.rpc\("upt_admin_roster_shift_options"\)/)
  assert.doesNotMatch(ui,/db\.from\("shifts"\)\.select/)
- assert.match(ui,/available\.find\(x=>x\.id===p\.target_shift_id\)/)
+ assert.match(ui,/rosterShifts\.filter\(shift=>shift\.event_id===p\.event_id\)/)
+ assert.match(ui,/available\.find\(shift=>shift\.id===p\.target_shift_id\)/)
+ assert.match(ui,/staffFor\.find\(person=>person\.user_id===p\.planned_user_id\)/)
+ assert.match(ui,/workplacesFor\.find\(post=>post\.workplace_id===p\.planned_workplace_id\)/)
  assert.match(ui,/const canSubmit=creating\?Boolean\(/)
  assert.match(ui,/:Boolean\(chosen\)/)
  assert.match(ui,/canSubmit&&!optionsFailed\\?/)
