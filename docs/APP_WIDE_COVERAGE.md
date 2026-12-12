@@ -212,3 +212,24 @@ are separate scenarios. Eight local Chromium cases check mobile and desktop,
 the four feedback locales, and exact Brussels time conversion. It does not
 approve a real timesheet. Source evidence supports the literal Next
 `(app)` route group even when the map writes `%28app%29`.
+
+### Node branch inventory
+
+The coverage report lists branch counts and missed `[line, block, branch]`
+entries separately in `branchesBySuite`. An unreported branch population
+has no percentage. The Original and Main Worker suite totals are not
+combined: matching file paths do not guarantee that generated branch IDs
+refer to the same decision. Files without branch records may have no reported
+instrumentation or no branches in that suite; neither is proof of complete
+coverage. Browser, role and live integration evidence remain separate.
+
+### Finance export reconciliation
+
+`modern/tests/native-finance-export-evidence.test.mjs` checks the existing
+read-only CSV handler with synthetic documents, payments and credit notes.
+It exercises signed delegation, row caps, unstable pagination, incomplete
+results, invalid amounts, currency mismatches and overflow before a file
+is returned. In particular, individually valid payment and credit totals
+can exceed the exact-cent range when combined; both export handlers now
+return a clear rejection instead of an unhandled error. No live finance
+records, gateways or actual export downloads are involved.
