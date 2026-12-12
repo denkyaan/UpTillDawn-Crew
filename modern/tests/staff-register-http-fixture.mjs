@@ -52,12 +52,15 @@ export async function withSignedStaffWorker({actor,testEvent,lookupIdentity,repl
  try{
   if(packed){
    const {openPackedStaffRegisterRuntime}=await import('./packed-staff-register-runtime.mjs')
-   // Normal release profile + only a fictitious publishable key; no extra
-   // entitlement or access when the isolated activation is absent.
-   disabledRuntime=await openPackedStaffRegisterRuntime({SUPABASE_ANON_KEY:testEnvironment.SUPABASE_ANON_KEY},fixtureFetch,disposable)
+   // The ordinary cashier is now enabled in the canonical release. Test
+   // the closed route with that independent feature explicitly off as well
+   // as no pilot activation, while keeping the exact packaged Worker.
+   disabledRuntime=await openPackedStaffRegisterRuntime({
+    SUPABASE_ANON_KEY:testEnvironment.SUPABASE_ANON_KEY,UPT_MAIN_OWN_REGISTER_ENABLED:'false',
+   },fixtureFetch,disposable)
    const disabled=await disabledRuntime.call(request('active-register'))
    assert.equal(disabled.status,404)
-   assert.deepEqual(calls,[],'normal packaged release must not call the DB for inactive register')
+   assert.deepEqual(calls,[],'packaged register with both entry points off must not call the DB')
    await disabledRuntime.close()
    disabledRuntime=null
    runtime=await openPackedStaffRegisterRuntime(configured,fixtureFetch,disposable)

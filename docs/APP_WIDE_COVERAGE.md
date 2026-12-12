@@ -329,7 +329,7 @@ coverage, not a claim about all lines, all workflows, or the live deployment.
 `modern/tests/qa-register-event-scope-browser.mjs` can capture source maps
 from the actual Administration sales route using the same loopback-only
 hidden-map opt-in. It measures the paper-token form and dispute workspace
-as one scope, and the live register catalog in two phases so Chromium keeps
+as one scope, and the live register catalog in separate phases so Chromium keeps
 both the catalog/load-retry and photo-retry samples across reloads. The
 existing scenarios exercise stale revision handling, draft preservation,
 event and workplace isolation, and lost layout acknowledgements. Source
@@ -341,3 +341,11 @@ tiles, suppressing a save for duplicate amounts, and opening the form
 again with the submitted tile order. The order is verified at the signed
 RPC boundary and through the simulated storage round trip in four
 languages on mobile and desktop. No real tariff is edited.
+
+The catalog scenario also checks the two distinct actions: preparing an
+in-house register without enabling sales, then explicitly enabling only
+after the voucher tariff and first bar tile are present. It verifies
+rejection, an acknowledged configuration followed by a failed refresh,
+read-only recovery of the saved state without repeating the write, and
+explicit deactivation. The same signed loopback fixture runs on mobile
+and desktop in NL, EN, FR and DE; no real workplace is changed.
