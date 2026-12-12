@@ -15,7 +15,9 @@ test('admin profile policy and birthday automation stay wired together', async (
     readFile(new URL('../supabase/migrations/20261006115500_birthday_private_and_varied_messages.sql',import.meta.url),'utf8'),
   ])
 
-  assert.ok(settings.includes("isAdminProfile={current?.realRole==='admin'}"))
+  assert.ok(settings.includes("const isAdminProfile=current?.realRole==='admin'"))
+  assert.ok(settings.includes("isAdminProfile={isAdminProfile}"))
+  assert.ok(settings.includes("const workplaceReadFailed=!isAdminProfile&&"))
   assert.ok(profile.includes("!isAdminProfile&&<AddressAutocomplete"))
   assert.ok(profile.includes("name=\"preferred_workplace\" required"))
   assert.ok(profile.includes("Voor- en achternaam"))

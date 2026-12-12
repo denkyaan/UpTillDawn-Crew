@@ -5293,21 +5293,21 @@
   },
   {
     "file": "app/(app)/portals/administration/profile/page.tsx",
-    "line": 9,
+    "line": 12,
     "kind": "functie",
     "label": "AdministrationProfile",
     "handler": "AdministrationProfile"
   },
   {
     "file": "app/(app)/portals/administration/profile/page.tsx",
-    "line": 18,
+    "line": 26,
     "kind": "h1",
     "label": "{t.title}",
     "handler": ""
   },
   {
     "file": "app/(app)/portals/administration/profile/page.tsx",
-    "line": 20,
+    "line": 28,
     "kind": "h2",
     "label": "{t.language}",
     "handler": ""
@@ -6161,70 +6161,56 @@
   },
   {
     "file": "app/(app)/settings/page.tsx",
-    "line": 9,
+    "line": 12,
     "kind": "Link",
     "label": "{title} {description}",
     "handler": "href={href}"
   },
   {
     "file": "app/(app)/settings/page.tsx",
-    "line": 9,
+    "line": 12,
     "kind": "h2",
     "label": "{title}",
     "handler": ""
   },
   {
     "file": "app/(app)/settings/page.tsx",
-    "line": 11,
+    "line": 14,
     "kind": "functie",
     "label": "Page",
     "handler": "Page"
   },
   {
     "file": "app/(app)/settings/page.tsx",
-    "line": 32,
+    "line": 38,
     "kind": "h1",
     "label": "{isAdmin?'Beheer':'Profiel'}",
     "handler": ""
   },
   {
     "file": "app/(app)/settings/page.tsx",
-    "line": 37,
+    "line": 43,
     "kind": "h2",
     "label": "Platform & administratie",
     "handler": ""
   },
   {
     "file": "app/(app)/settings/page.tsx",
-    "line": 39,
-    "kind": "h3",
-    "label": "Operationeel",
-    "handler": ""
-  },
-  {
-    "file": "app/(app)/settings/page.tsx",
     "line": 45,
-    "kind": "h3",
-    "label": "Personeel",
-    "handler": ""
-  },
-  {
-    "file": "app/(app)/settings/page.tsx",
-    "line": 49,
     "kind": "h3",
     "label": "Platform & controle",
     "handler": ""
   },
   {
     "file": "app/(app)/settings/page.tsx",
-    "line": 60,
+    "line": 54,
     "kind": "h2",
     "label": "Mijn profiel",
     "handler": ""
   },
   {
     "file": "app/(app)/settings/page.tsx",
-    "line": 67,
+    "line": 64,
     "kind": "h2",
     "label": "Taal",
     "handler": ""
@@ -19647,5 +19633,40 @@
     "kind": "functie",
     "label": "Page",
     "handler": "Page"
+  },
+  {
+    "file": "app/(app)/portals/promotion/profile/page.tsx",
+    "line": 11,
+    "kind": "functie",
+    "label": "PromotionProfile",
+    "handler": "PromotionProfile"
+  },
+  {
+    "file": "app/(app)/portals/promotion/profile/page.tsx",
+    "line": 29,
+    "kind": "h1",
+    "label": "{t[0]}",
+    "handler": ""
+  },
+  {
+    "file": "app/(app)/portals/promotion/profile/page.tsx",
+    "line": 34,
+    "kind": "h2",
+    "label": "{t[1]}",
+    "handler": ""
+  },
+  {
+    "file": "components/crew/profile-read-feedback.tsx",
+    "line": 8,
+    "kind": "functie",
+    "label": "ProfileReadFeedback",
+    "handler": "ProfileReadFeedback"
+  },
+  {
+    "file": "components/crew/profile-read-feedback.tsx",
+    "line": 12,
+    "kind": "a",
+    "label": "{t.retry}",
+    "handler": "href=\"\""
   }
 ]
