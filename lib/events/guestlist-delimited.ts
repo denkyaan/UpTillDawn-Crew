@@ -1,0 +1,36 @@
+import {parseCsv} from '../administration/ticket-import.ts'
+
+/** Guess the spreadsheet convention from the first nonempty logical record;
+ * punctuation inside quoted fields is not a delimiter. */
+function delimiter(source:string):','|';'|'\t' {
+ let quoted=false,record=false,tab=false,semicolon=false
+ for(let i=0;i<source.length;i++){
+  const ch=source[i]
+  if(ch==='"'){
+   if(quoted&&source[i+1]==='"'){i++;continue}
+   quoted=!quoted
+  }else if(quoted){
+   if(ch.trim())record=true
+  }else{
+   if(ch==='\r'||ch==='\n'){
+    if(record)break
+    tab=false;semicolon=false
+   }else if(ch==='\t')tab=true
+   else if(ch===';')semicolon=true
+   else if(ch!==','&&ch.trim())record=true
+  }
+ }
+ return tab?'\t':semicolon?';':','
+}
+
+export function parseGuestlistDelimited(text:string):string[][] {
+ const input=text.replace(/^\uFEFF/,'')
+ try{return parseCsv(input,{delimiter:delimiter(input),maxRows:1001,maxColumns:256,allowPadding:true})}
+ catch(error){
+  if(error instanceof RangeError){
+   if(error.message==='Too many rows')throw Error('Maximaal 1000 regels per import.')
+   if(error.message==='Too many columns')throw Error('Het importbestand bevat te veel kolommen.')
+  }
+  throw Error('Ongeldig CSV- of tekstbestand. Controleer de aanhalingstekens.')
+ }
+}

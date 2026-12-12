@@ -6,6 +6,7 @@ import {inflateRawSync} from "node:zlib"
 import type {SupabaseClient} from "@supabase/supabase-js"
 import {validateUploadSecurity} from "../../../lib/upload-security.ts"
 import {readBoundedFormData} from "../../../lib/bounded-form-data.ts"
+import {parseGuestlistDelimited} from "../../../lib/events/guestlist-delimited.ts"
 import {requestHasSameOrigin} from "../../../lib/request-origin.ts"
 
 type Row=Record<string,string>
@@ -45,12 +46,6 @@ function matrixRows(matrix:string[][]):Entry[]{
   headers.forEach((header,i)=>{row[header]=cols[i]||""})
   return mapRow(row)
  }).filter(x=>x.name)
-}
-function csvRows(text:string):Entry[]{
- const lines=text.replace(/^\uFEFF/,"").split(/\r?\n/).filter(x=>x.trim())
- if(!lines.length)return []
- const d=lines[0].includes("\t")?"\t":lines[0].includes(";")?";":","
- return matrixRows(lines.map(x=>x.split(d).map(v=>v.trim().replace(/^"(.*)"$/,"$1").replace(/""/g,'"'))))
 }
 type Part={name:string;method:number;compressed:number;uncompressed:number;offset:number}
 function zipFiles(bytes:Buffer):Map<string,Part>{
@@ -209,7 +204,7 @@ async function uploadRows(file:File,ai:GuestlistAI|undefined):Promise<Entry[]>{
  if(file.size>MAX_FILE)throw Error("Bestand is groter dan 10 MB.")
  if(ext.endsWith(".xlsx")){const rows=await nativeGuestlistXlsx(file);if(rows.length)return rows}
  if(ext.endsWith(".csv")||ext.endsWith(".txt")){
-  const rows=csvRows(await file.text());if(rows.length)return rows
+  const rows=matrixRows(parseGuestlistDelimited(await file.text()));if(rows.length)return rows
  }
  if(richExt.some(extension=>ext.endsWith(extension))){
   if(!ai)throw Error("AI-documentimport is tijdelijk niet beschikbaar.")

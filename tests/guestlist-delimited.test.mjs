@@ -1,0 +1,24 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import {parseGuestlistDelimited} from '../lib/events/guestlist-delimited.ts'
+import {parseCsv} from '../lib/administration/ticket-import.ts'
+
+test('guestlist detects comma, semicolon and tab outside quotes in the first nonempty record',()=>{
+ assert.deepEqual(parseGuestlistDelimited('\uFEFF\r\n"DJ; One",artist,2,"First, note"\r\n'),[['DJ; One','artist','2','First, note']])
+ assert.deepEqual(parseGuestlistDelimited('  \nname\tspots\tnotes\n DJ\t2\t"Quiet; room"\n'),[['name','spots','notes'],[' DJ','2','Quiet; room']])
+ assert.deepEqual(parseGuestlistDelimited('name;spots\n "DJ; Duo" ;2\n'),[['name','spots'],['DJ; Duo','2']])
+ assert.deepEqual(parseGuestlistDelimited('DJ Test\r\nCrew Test\n'),[['DJ Test'],['Crew Test']])
+ assert.deepEqual(parseGuestlistDelimited('\uFEFF\n \n'),[])
+})
+test('CSV quote errors and guestlist limits reject the entire document',()=>{
+ assert.throws(()=>parseGuestlistDelimited('name;spots\nCrew;2\n"Unclosed;1'),/aanhalingstekens/)
+ assert.throws(()=>parseGuestlistDelimited('name;spots\n"Crew"x;2'),/aanhalingstekens/)
+ assert.throws(()=>parseGuestlistDelimited('name\n'+('Guest\n'.repeat(1001))),/1000 regels/)
+ assert.throws(()=>parseGuestlistDelimited(Array(257).fill('col').join(';')),/te veel kolommen/)
+ assert.equal(parseGuestlistDelimited('name\n'+('Guest\n'.repeat(1000))).length,1001)
+})
+test('ticket and invoice CSV retain their strict comma-only defaults',()=>{
+ assert.deepEqual(parseCsv('a;b,c\r\n"d,e",f'),[['a;b','c'],['d,e','f']])
+ assert.throws(()=>parseCsv(' "bad",sample'),/Unexpected quote/)
+ assert.throws(()=>parseCsv('"bad" ,sample'),/Unexpected characters/)
+})

@@ -270,3 +270,13 @@ a receipt outcome is not known and must not be retried automatically.
 Targeted Node line evidence for the people-action module increased from
 227/248 to 241/248; this is not browser or app-wide coverage. No live staff,
 tasks or inventory are changed.
+
+### Guestlist import with quoted CSV and TXT fields
+
+Both the Main Worker and Original signed upload paths use the same local
+parser for comma, semicolon and tab-delimited text. Regression tests verify
+quoted separators, escaped quotes, multiline notes and preserving the
+uploaded record’s exact event and fields. Malformed files are rejected
+without importing even valid prefix rows. Tests also cover spreadsheet
+imports and unchanged strict comma-only invoice/ticket parsing. All test
+records and database replies are synthetic; no provider or live events.

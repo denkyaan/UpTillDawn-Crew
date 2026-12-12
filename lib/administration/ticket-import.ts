@@ -2,8 +2,20 @@
 export type TicketSale = {externalId:string;eventId:string;quantity:number;grossCents:number;currency:string;soldAt:string}
 export type TicketImportResult = {rows:TicketSale[];errors:{line:number;message:string}[];grossCents:number;quantity:number}
 
-export function parseCsv(input:string):string[][] {
+type CsvDelimiter=','|';'|'\t'
+type CsvOptions={delimiter?:CsvDelimiter;maxRows?:number;maxColumns?:number;allowPadding?:boolean}
+export function parseCsv(input:string,{delimiter=',',maxRows=Infinity,maxColumns=Infinity,allowPadding=false}:CsvOptions={}):string[][] {
  const rows:string[][]=[];let row:string[]=[];let cell="";let state:"start"|"plain"|"quoted"|"closed"="start"
+ const endField=()=>{
+  if(row.length>=maxColumns)throw new RangeError('Too many columns')
+  row.push(cell)
+ }
+ const endRow=()=>{
+  endField()
+  if(!row.some(x=>x.trim()))return
+  if(rows.length>=maxRows)throw new RangeError('Too many rows')
+  rows.push(row)
+ }
  const source=input.replace(/^\uFEFF/,"")
  for(let i=0;i<source.length;i++){
   const ch=source[i]
@@ -13,24 +25,27 @@ export function parseCsv(input:string):string[][] {
    else cell+=ch
    continue
   }
-  if(state==='closed'&&ch!==','&&ch!=='\n'&&ch!=='\r')throw Error('Unexpected characters after closing quote')
+  if(state==='closed'&&ch!==delimiter&&ch!=='\n'&&ch!=='\r'){
+   if(allowPadding&&(ch===' '||ch==='\t'))continue
+   throw Error('Unexpected characters after closing quote')
+  }
   if(ch==='"'){
-   if(state==="start"){state="quoted";continue}
+   if(state==="start"||(allowPadding&&state==="plain"&&!cell.trim())){cell="";state="quoted";continue}
    throw Error('Unexpected quote')
   }
-  if(ch===','){
-   row.push(cell);cell="";state="start";continue
+  if(ch===delimiter){
+   endField();cell="";state="start";continue
   }
   if(ch==='\n'||ch==='\r'){
    if(ch==='\r'&&source[i+1]==='\n')i++
-   row.push(cell);if(row.some(x=>x.trim()))rows.push(row)
+   endRow()
    row=[];cell="";state="start";continue
   }
   if(state==="start")state="plain"
   cell+=ch
  }
  if(state==="quoted")throw Error('Unterminated quoted field')
- row.push(cell);if(row.some(x=>x.trim()))rows.push(row)
+ endRow()
  return rows
 }
 function moneyToCents(value:string):number|null {
