@@ -1,7 +1,7 @@
 import test from "node:test"
 import assert from "node:assert/strict"
 import {readFileSync} from "node:fs"
-import {encode} from "../../lib/migration/wire.ts"
+import {decode,encode} from "../../lib/migration/wire.ts"
 import app from "../src/api/worker.ts"
 import {megaPeopleActionIds,megaPeopleAllowed,megaPeopleResponse} from "../src/api/native-mega-people-actions.ts"
 import {megaOperationsActionIds,megaOperationsAllowed,megaOperationsResponse} from "../src/api/native-mega-operations-actions.ts"
@@ -63,7 +63,7 @@ function request(name,fields={},opts={}){
    "Sec-Fetch-Site":opts.site??"same-origin","X-UpTillDawn-Action-Hint":action},body
  })
 }
-function fixture({role="admin",effectiveRole=role,approved=true,blocked=false,owner=false,auth=true,error=null}={}){
+function fixture({role="admin",effectiveRole=role,approved=true,blocked=false,owner=false,auth=true,error=null,rpcResults={},assignment}={}){
  const calls=[]
  const actor={id:user,role,approved,account_blocked:blocked,is_owner:owner,effective_role:effectiveRole}
  function query(table){
@@ -76,7 +76,7 @@ function fixture({role="admin",effectiveRole=role,approved=true,blocked=false,ow
    single:async()=>({data:table==="task_assignments"?
     {tasks:{event_id:event,workplace_id:workplace}}:null,error}),
    maybeSingle:async()=>({data:table==="task_assignments"?
-    {tasks:{promotion_only:true,event_id:null}}:
+    (assignment===undefined?{tasks:{promotion_only:true,event_id:null}}:assignment):
     table==="checklist_items"?{photo_path:null}:null,error}),
    then:(ok,no)=>Promise.resolve({
     data:table==="crew_notifications"?[]:null,error
@@ -88,6 +88,11 @@ function fixture({role="admin",effectiveRole=role,approved=true,blocked=false,ow
   auth:{getUser:async()=>({data:{user:auth?{id:user}:null},error:null})},
   rpc:async(name,args)=>{
    calls.push(["rpc",name,args])
+   if(Object.hasOwn(rpcResults,name)){
+    const result=rpcResults[name]
+    if(result instanceof Error)throw result
+    return result
+   }
    if(name==="upt_current_session_context")return {data:[actor],error:null}
    if(name==="upt_is_admin")return {data:role==="admin"||owner,error:null}
    if(name==="upt_can_manage_administration")return {data:role==="admin"||owner,error:null}
@@ -229,4 +234,132 @@ test("personnel writes preserve the Administration destination without broadenin
   assert.equal(result.status,200)
   assert.equal(new URL((await result.json()).redirect,origin).pathname,"/personnel")
  }
+})
+
+async function peopleResult(name,fields,options){
+ const {db,calls}=fixture(options)
+ const response=await megaPeopleResponse(request(name,fields),db,id(name))
+ assert.equal(response.headers.get("cache-control"),"private, no-store")
+ return {status:response.status,body:await response.json(),calls:calls.slice(1)}
+}
+const success=data=>({data,error:null})
+const failed=(code)=>({data:null,error:{code,message:"internal fixture details"}})
+
+test("promotion creation deduplicates selected staff and returns to the filtered Admin view",async()=>{
+ const [name,fields,rpc]=people[0]
+ const {body,calls}=await peopleResult(name,{
+  ...fields,title:"  Social  ",user_id:[target,target,workplace],
+  return_q:"  a & b  ",return_scope:"general",return_page:"2"
+ })
+ assert.deepEqual(calls,[["rpc",rpc,{
+  p_request:receiptRequest,p_title:"Social",p_description:"Share promotion",p_users:[target,workplace]
+ }]])
+ assert.deepEqual(body,{redirect:"/admin/management/promotion-tasks?q=a+%26+b&scope=general&page=2&saved=1"})
+})
+
+test("promotion edit distinguishes stale edits, save errors and invalid versions without losing filters",async()=>{
+ const [name,fields,rpc]=people[2]
+ const browsing={return_q:"Artist",return_scope:"event",return_page:"999999"}
+ for(const [code,feedback] of [["40001","conflict"],["P0001","save"]]){
+  const {body,calls}=await peopleResult(name,{...fields,...browsing},{rpcResults:{[rpc]:failed(code)}})
+  assert.deepEqual(body,{redirect:"/portals/administration/promotion-tasks?q=Artist&scope=event&page=99999&action_error="+feedback})
+  assert.deepEqual(calls,[["rpc",rpc,{p_task:task,p_title:"Social",p_description:"Promote",p_expected_updated_at:time}]])
+ }
+ for(const values of [{expected_updated_at:""},{expected_updated_at:"not a date"},{title:"   "}]){
+  const {body,calls}=await peopleResult(name,{...fields,...values,return_scope:"",return_page:"first"})
+  assert.deepEqual(body,{redirect:"/portals/administration/promotion-tasks?action_error=invalid"})
+  assert.deepEqual(calls,[])
+ }
+})
+
+test("promotion deletion retains event-bound and non-promotion assignments",async()=>{
+ const [name,fields,rpc]=people[3]
+ for(const assignment of [null,{tasks:null},{tasks:{promotion_only:false,event_id:null}},{tasks:{promotion_only:true,event_id:event}}]){
+  const {body,calls}=await peopleResult(name,fields,{assignment})
+  assert.deepEqual(body,{redirect:"/portals/administration/promotion-tasks?action_error=invalid"})
+  assert.deepEqual(calls,[["from","task_assignments"]])
+ }
+ const {body,calls}=await peopleResult(name,fields,{rpcResults:{[rpc]:failed("P0001")}})
+ assert.deepEqual(body,{redirect:"/portals/administration/promotion-tasks?action_error=save"})
+ assert.deepEqual(calls,[["from","task_assignments"],["rpc",rpc,{p_assignment:task}]])
+})
+
+test("personnel account approval opens the next pending profile in the same workspace",async()=>{
+ const [name,fields,rpc]=people[9]
+ const {body,calls}=await peopleResult(name,{...fields,personnel_origin:"administration"},{
+  rpcResults:{upt_admin_pending_profiles:success([{id:target},null,{id:5},{id:workplace},{id:event}])}
+ })
+ assert.deepEqual(body,{redirect:"/portals/administration/personnel?view=approvals&feedback=approved&user="+workplace+"&focus=approval"})
+ assert.deepEqual(calls,[
+  ["rpc","upt_is_admin",{uid:user}],["rpc",rpc,{p_user:target,p_approved:true,p_role:"staff"}],
+  ["rpc","upt_require_first_profile",{p_user:target}],["rpc","upt_admin_pending_profiles",undefined]
+ ])
+})
+
+test("personnel account approval does not report success when the profile gate fails",async()=>{
+ const [name,fields,rpc]=people[9]
+ for(const [step,expected] of [[rpc,["upt_is_admin",rpc]],["upt_require_first_profile",["upt_is_admin",rpc,"upt_require_first_profile"]]]){
+  const {status,body,calls}=await peopleResult(name,fields,{rpcResults:{[step]:failed("P0001")}})
+  assert.equal(status,422)
+  assert.equal(body.code,"action_failed")
+  assert.equal(body.redirect,undefined)
+  assert.deepEqual(calls.map(x=>x[1]),expected)
+ }
+})
+
+test("dual-role editing keeps explicit removal, confirmation and known recovery messages distinct",async()=>{
+ const [name,fields,rpc]=people[6]
+ for(const [code,message] of [
+  ["23514","Draag eerst de Hoofdadminrechten over."],
+  ["42501","Alleen de Hoofdadmin kan deze wijziging uitvoeren."],
+  ["23505","Deze leidinggevende functie is al toegewezen."],
+  ["22023","Deze rolcombinatie is niet toegestaan of vereist extra bevestiging."],
+  ["P0001","Rolwijziging niet uitgevoerd."]
+ ]){
+  const {body,calls}=await peopleResult(name,{...fields,role_one:"head",role_two:"none",save_slot:"2",confirm_head:"yes"},{
+   rpcResults:{[rpc]:failed(code)}
+  })
+  assert.equal(body.refresh,true)
+  assert.deepEqual(decode(body.value,new FormData()),{error:message})
+  assert.deepEqual(calls,[["rpc",rpc,{p_user:target,p_role_one:"head",p_role_two:null,p_confirm_head:true}]])
+ }
+ for(const [one,two] of [
+  ["staff","staff"],["staff","responsible_lead"],["responsible_lead","staff"],
+  ["head","left_hand"],["administration","head"],["right_hand","administration"]
+ ]){
+  const {body,calls}=await peopleResult(name,{...fields,role_one:one,role_two:two})
+  assert.deepEqual(decode(body.value,new FormData()),{error:"Ongeldige rolkeuze. Controleer de velden."})
+  assert.deepEqual(calls,[])
+ }
+})
+
+test("administrative account status preserves pending, default role and error feedback without duplicate writes",async()=>{
+ const [name,fields,rpc]=people[10]
+ const pending=await peopleResult(name,{...fields,status:"pending",role:""})
+ assert.deepEqual(pending.body,{redirect:"/personnel?feedback=role_saved"})
+ assert.deepEqual(pending.calls,[["rpc","upt_is_admin",{uid:user}],["rpc",rpc,{p_user:target,p_approved:false,p_role:"staff"}]])
+ const denied=await peopleResult(name,{...fields,status:"pending"},{rpcResults:{upt_is_admin:success(false)}})
+ assert.deepEqual(denied.body,{redirect:"/personnel?feedback=role_error"})
+ assert.deepEqual(denied.calls,[["rpc","upt_is_admin",{uid:user}]])
+ const unavailable=await peopleResult(name,fields,{rpcResults:{[rpc]:failed("P0001")}})
+ assert.deepEqual(unavailable.body,{redirect:"/personnel?feedback=role_error"})
+ assert.equal(unavailable.calls.filter(x=>x[1]===rpc).length,1)
+})
+
+test("inventory receipt responses distinguish rejected, denied and ambiguous outcomes without retrying",async()=>{
+ const [name,fields,rpc]=people[4]
+ for(const [reply,code,called] of [
+  [[ "upt_can_manage_administration",success(false) ],"denied",false],
+  [[ rpc,failed("22023") ],"rejected",true],
+  [[ rpc,success(0) ],"unknown",true],
+  [[ rpc,new Error("lost reply") ],"unknown",true]
+ ]){
+  const {body,calls}=await peopleResult(name,fields,{rpcResults:{[reply[0]]:reply[1]}})
+  assert.equal(body.refresh,false)
+  assert.deepEqual(decode(body.value,new FormData()),{ok:false,count:0,code})
+  assert.equal(calls.filter(x=>x[1]===rpc).length,Number(called))
+ }
+ const {body,calls}=await peopleResult(name,{...fields,confirm:""})
+ assert.deepEqual(decode(body.value,new FormData()),{ok:false,count:0,code:"invalid"})
+ assert.deepEqual(calls,[["rpc","upt_can_manage_administration",undefined]])
 })
