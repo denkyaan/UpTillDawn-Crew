@@ -10977,59 +10977,38 @@
   },
   {
     "file": "components/crew/shift-change-controls.tsx",
-    "line": 261,
+    "line": 265,
     "kind": "functie",
     "label": "ShiftChangeCenter",
     "handler": "ShiftChangeCenter"
   },
   {
     "file": "components/crew/shift-change-controls.tsx",
-    "line": 281,
+    "line": 285,
     "kind": "h2",
     "label": "{c.heading}",
     "handler": ""
   },
   {
     "file": "components/crew/shift-change-controls.tsx",
-    "line": 286,
+    "line": 290,
     "kind": "h3",
     "label": "{c.pending}",
     "handler": ""
   },
   {
     "file": "components/crew/shift-change-controls.tsx",
-    "line": 313,
+    "line": 317,
     "kind": "form",
     "label": "{c.accept}",
     "handler": "action={respondShiftChange}"
-  },
-  {
-    "file": "components/crew/shift-change-controls.tsx",
-    "line": 314,
-    "kind": "input",
-    "label": "",
-    "handler": ""
-  },
-  {
-    "file": "components/crew/shift-change-controls.tsx",
-    "line": 315,
-    "kind": "input",
-    "label": "",
-    "handler": ""
-  },
-  {
-    "file": "components/crew/shift-change-controls.tsx",
-    "line": 316,
-    "kind": "button",
-    "label": "{c.accept}",
-    "handler": ""
   },
   {
     "file": "components/crew/shift-change-controls.tsx",
     "line": 318,
-    "kind": "form",
-    "label": "{c.decline}",
-    "handler": "action={respondShiftChange}"
+    "kind": "input",
+    "label": "",
+    "handler": ""
   },
   {
     "file": "components/crew/shift-change-controls.tsx",
@@ -11041,195 +11020,202 @@
   {
     "file": "components/crew/shift-change-controls.tsx",
     "line": 320,
+    "kind": "button",
+    "label": "{c.accept}",
+    "handler": ""
+  },
+  {
+    "file": "components/crew/shift-change-controls.tsx",
+    "line": 322,
+    "kind": "form",
+    "label": "{c.decline}",
+    "handler": "action={respondShiftChange}"
+  },
+  {
+    "file": "components/crew/shift-change-controls.tsx",
+    "line": 323,
     "kind": "input",
     "label": "",
     "handler": ""
   },
   {
     "file": "components/crew/shift-change-controls.tsx",
-    "line": 321,
+    "line": 324,
+    "kind": "input",
+    "label": "",
+    "handler": ""
+  },
+  {
+    "file": "components/crew/shift-change-controls.tsx",
+    "line": 325,
     "kind": "button",
     "label": "{c.decline}",
     "handler": ""
   },
   {
     "file": "components/crew/shift-change-controls.tsx",
-    "line": 325,
+    "line": 329,
     "kind": "form",
     "label": "{c.cancel}",
     "handler": "action={cancelShiftChange}"
   },
   {
     "file": "components/crew/shift-change-controls.tsx",
-    "line": 326,
+    "line": 330,
     "kind": "input",
     "label": "",
     "handler": ""
   },
   {
     "file": "components/crew/shift-change-controls.tsx",
-    "line": 327,
+    "line": 331,
     "kind": "button",
     "label": "{c.cancel}",
     "handler": ""
   },
   {
     "file": "components/crew/shift-change-controls.tsx",
-    "line": 331,
+    "line": 335,
     "kind": "form",
     "label": "{c.approve} {!ready&& {row.isStale?c.changed:!valid||row.replacementResponse!=='pending'?c.invalidRequest:c.awaitConfirmation} }",
     "handler": "action={decideShiftChange}"
   },
   {
     "file": "components/crew/shift-change-controls.tsx",
-    "line": 332,
+    "line": 336,
     "kind": "input",
     "label": "",
     "handler": ""
   },
   {
     "file": "components/crew/shift-change-controls.tsx",
-    "line": 333,
+    "line": 337,
     "kind": "input",
     "label": "",
     "handler": ""
   },
   {
     "file": "components/crew/shift-change-controls.tsx",
-    "line": 334,
+    "line": 338,
     "kind": "button",
     "label": "{c.approve}",
     "handler": ""
   },
   {
     "file": "components/crew/shift-change-controls.tsx",
-    "line": 337,
+    "line": 341,
     "kind": "form",
     "label": "{c.rejectionReason} {c.reject}",
     "handler": "action={decideShiftChange}"
   },
   {
     "file": "components/crew/shift-change-controls.tsx",
-    "line": 338,
+    "line": 342,
     "kind": "input",
     "label": "",
     "handler": ""
   },
   {
     "file": "components/crew/shift-change-controls.tsx",
-    "line": 339,
+    "line": 343,
     "kind": "input",
     "label": "",
     "handler": ""
   },
   {
     "file": "components/crew/shift-change-controls.tsx",
-    "line": 340,
+    "line": 344,
     "kind": "input",
     "label": "",
     "handler": ""
   },
   {
     "file": "components/crew/shift-change-controls.tsx",
-    "line": 341,
+    "line": 345,
     "kind": "button",
     "label": "{c.reject}",
     "handler": ""
   },
   {
     "file": "components/crew/shift-change-controls.tsx",
-    "line": 354,
+    "line": 358,
     "kind": "form",
     "label": "{c.claimReason} {c.claimButton}",
     "handler": "action={claimOpenShift}"
   },
   {
     "file": "components/crew/shift-change-controls.tsx",
-    "line": 355,
+    "line": 359,
     "kind": "input",
     "label": "",
     "handler": ""
   },
   {
     "file": "components/crew/shift-change-controls.tsx",
-    "line": 356,
+    "line": 360,
     "kind": "input",
     "label": "",
     "handler": ""
   },
   {
     "file": "components/crew/shift-change-controls.tsx",
-    "line": 357,
+    "line": 361,
     "kind": "button",
     "label": "{c.claimButton}",
     "handler": ""
   },
   {
     "file": "components/crew/shift-change-controls.tsx",
-    "line": 379,
+    "line": 383,
     "kind": "functie",
     "label": "OwnShiftChangeControls",
     "handler": "OwnShiftChangeControls"
   },
   {
     "file": "components/crew/shift-change-controls.tsx",
-    "line": 399,
+    "line": 403,
     "kind": "form",
     "label": "{c.coverTitle} {c.colleague} {c.selectColleague} {replacementCandidates.map(candidate=> {candidate.fullName} )} {c.coverReason} {c.coverButton}",
     "handler": "action={requestShiftReplacement}"
   },
   {
     "file": "components/crew/shift-change-controls.tsx",
-    "line": 401,
+    "line": 405,
     "kind": "input",
     "label": "",
     "handler": ""
   },
   {
     "file": "components/crew/shift-change-controls.tsx",
-    "line": 402,
+    "line": 406,
     "kind": "select",
     "label": "{c.selectColleague} {replacementCandidates.map(candidate=> {candidate.fullName} )}",
     "handler": ""
   },
   {
     "file": "components/crew/shift-change-controls.tsx",
-    "line": 406,
+    "line": 410,
     "kind": "textarea",
     "label": "",
     "handler": ""
   },
   {
     "file": "components/crew/shift-change-controls.tsx",
-    "line": 407,
+    "line": 411,
     "kind": "button",
     "label": "{c.coverButton}",
     "handler": ""
   },
   {
     "file": "components/crew/shift-change-controls.tsx",
-    "line": 412,
+    "line": 416,
     "kind": "form",
     "label": "{candidate.fullName} · {candidate.workplaceName} {fmt(candidate.scheduledStart,c)} → {fmt(candidate.scheduledEnd,c)} · {candidate.roleName} {c.swapReason} {c.swapButton}",
     "handler": "action={requestShiftSwap}"
   },
   {
     "file": "components/crew/shift-change-controls.tsx",
-    "line": 413,
-    "kind": "input",
-    "label": "",
-    "handler": ""
-  },
-  {
-    "file": "components/crew/shift-change-controls.tsx",
-    "line": 414,
-    "kind": "input",
-    "label": "",
-    "handler": ""
-  },
-  {
-    "file": "components/crew/shift-change-controls.tsx",
-    "line": 415,
+    "line": 417,
     "kind": "input",
     "label": "",
     "handler": ""
@@ -11237,13 +11223,27 @@
   {
     "file": "components/crew/shift-change-controls.tsx",
     "line": 418,
-    "kind": "textarea",
+    "kind": "input",
     "label": "",
     "handler": ""
   },
   {
     "file": "components/crew/shift-change-controls.tsx",
     "line": 419,
+    "kind": "input",
+    "label": "",
+    "handler": ""
+  },
+  {
+    "file": "components/crew/shift-change-controls.tsx",
+    "line": 422,
+    "kind": "textarea",
+    "label": "",
+    "handler": ""
+  },
+  {
+    "file": "components/crew/shift-change-controls.tsx",
+    "line": 423,
     "kind": "button",
     "label": "{c.swapButton}",
     "handler": ""
@@ -18964,154 +18964,161 @@
   },
   {
     "file": "components/crew/workplace-workspace.tsx",
-    "line": 401,
+    "line": 404,
     "kind": "h1",
     "label": "Werkplaatsen & shifts",
     "handler": ""
   },
   {
     "file": "components/crew/workplace-workspace.tsx",
-    "line": 430,
+    "line": 421,
+    "kind": "a",
+    "label": "{shiftChangeCopy[locale].retryLoad}",
+    "handler": "href=\"\""
+  },
+  {
+    "file": "components/crew/workplace-workspace.tsx",
+    "line": 434,
     "kind": "h2",
     "label": "Standaardwerkposten",
     "handler": ""
   },
   {
     "file": "components/crew/workplace-workspace.tsx",
-    "line": 440,
+    "line": 444,
     "kind": "form",
     "label": "Evenement Evenement… {events.map(event=> {event.name} )} Werkpleknaam Omschrijving (optioneel) Beschrijf wat deze werkplek doet of waarvoor ze wordt gebruikt. Bezettingsregels (opt",
     "handler": "action={addWorkplace}"
   },
   {
     "file": "components/crew/workplace-workspace.tsx",
-    "line": 441,
+    "line": 445,
     "kind": "select",
     "label": "Evenement… {events.map(event=> {event.name} )}",
     "handler": ""
   },
   {
     "file": "components/crew/workplace-workspace.tsx",
-    "line": 445,
+    "line": 449,
     "kind": "input",
     "label": "",
     "handler": ""
   },
   {
     "file": "components/crew/workplace-workspace.tsx",
-    "line": 446,
+    "line": 450,
     "kind": "input",
     "label": "",
     "handler": ""
   },
   {
     "file": "components/crew/workplace-workspace.tsx",
-    "line": 460,
+    "line": 464,
     "kind": "button",
     "label": "EXTRA WERKPLEK TOEVOEGEN",
     "handler": ""
   },
   {
     "file": "components/crew/workplace-workspace.tsx",
-    "line": 521,
+    "line": 525,
     "kind": "form",
     "label": "Werkpleknaam Omschrijving (optioneel) Nieuwe personeelsdiensten op deze werkplek nemen deze uren standaard over. Actief WIJZIGINGEN OPSLAAN",
     "handler": "action={updateWorkplace}"
   },
   {
     "file": "components/crew/workplace-workspace.tsx",
-    "line": 522,
+    "line": 526,
     "kind": "input",
     "label": "",
     "handler": ""
   },
   {
     "file": "components/crew/workplace-workspace.tsx",
-    "line": 523,
+    "line": 527,
     "kind": "input",
     "label": "",
     "handler": ""
   },
   {
     "file": "components/crew/workplace-workspace.tsx",
-    "line": 524,
+    "line": 528,
     "kind": "textarea",
     "label": "",
     "handler": ""
   },
   {
     "file": "components/crew/workplace-workspace.tsx",
-    "line": 525,
+    "line": 529,
     "kind": "input",
     "label": "",
     "handler": ""
   },
   {
     "file": "components/crew/workplace-workspace.tsx",
-    "line": 532,
+    "line": 536,
     "kind": "input",
     "label": "",
     "handler": ""
   },
   {
     "file": "components/crew/workplace-workspace.tsx",
-    "line": 533,
+    "line": 537,
     "kind": "button",
     "label": "WIJZIGINGEN OPSLAAN",
     "handler": ""
   },
   {
     "file": "components/crew/workplace-workspace.tsx",
-    "line": 602,
+    "line": 606,
     "kind": "form",
     "label": "PERSONEEL MAKEN",
     "handler": "action={demoteResponsibleToStaff}"
   },
   {
     "file": "components/crew/workplace-workspace.tsx",
-    "line": 603,
+    "line": 607,
     "kind": "input",
     "label": "",
     "handler": ""
   },
   {
     "file": "components/crew/workplace-workspace.tsx",
-    "line": 604,
+    "line": 608,
     "kind": "input",
     "label": "",
     "handler": ""
   },
   {
     "file": "components/crew/workplace-workspace.tsx",
-    "line": 605,
+    "line": 609,
     "kind": "button",
     "label": "PERSONEEL MAKEN",
     "handler": ""
   },
   {
     "file": "components/crew/workplace-workspace.tsx",
-    "line": 629,
+    "line": 633,
     "kind": "form",
     "label": "Kies toegewezen persoon… {crew.map(person=>{ const responsible=responsibleKeys.has(`${workplace.id}:${person.id}`) return {person.full_name||'Naam ontbreekt'}{person.id===user.id?'",
     "handler": "action={assignResponsible}"
   },
   {
     "file": "components/crew/workplace-workspace.tsx",
-    "line": 630,
+    "line": 634,
     "kind": "input",
     "label": "",
     "handler": ""
   },
   {
     "file": "components/crew/workplace-workspace.tsx",
-    "line": 631,
+    "line": 635,
     "kind": "select",
     "label": "Kies toegewezen persoon… {crew.map(person=>{ const responsible=responsibleKeys.has(`${workplace.id}:${person.id}`) return {person.full_name||'Naam ontbreekt'}{person.id===user.id?'",
     "handler": ""
   },
   {
     "file": "components/crew/workplace-workspace.tsx",
-    "line": 640,
+    "line": 644,
     "kind": "button",
     "label": "VERANTWOORDELIJKHEID TOEWIJZEN",
     "handler": ""

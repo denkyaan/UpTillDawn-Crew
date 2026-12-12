@@ -1,0 +1,99 @@
+import assert from 'node:assert/strict'
+import {createServer} from 'node:http'
+import {readFile} from 'node:fs/promises'
+import {join,resolve} from 'node:path'
+import {chromium} from 'playwright'
+import {builtBrowserChunkEvidence} from '../tooling/chromium-source-evidence.mjs'
+
+let origin
+const database='http://127.0.0.1:54321'
+assert.equal(process.env.BOT_SUPABASE_URL,database,'DISPOSABLE_CI_DATABASE_REQUIRED')
+const root=resolve(process.env.QA_OFFICE_STATIC_ROOT||new URL('../dist',import.meta.url).pathname)
+const actorId='8bf9ce34-a2c7-4a1f-bfff-76b309e31be4'
+const actor={id:actorId,email:'office@example.invalid',aud:'authenticated',role:'authenticated',app_metadata:{},user_metadata:{},identities:[],created_at:'2026-01-01T00:00:00Z'}
+const profile={id:actorId,role:'staff',effective_role:'staff',approved:true,account_blocked:false,is_owner:false,full_name:'Fictieve medewerker',email:actor.email,verified_email:actor.email}
+const encode=o=>Buffer.from(JSON.stringify(o)).toString('base64url')
+const expires_at=Math.floor(Date.now()/1000)+3600
+const session={access_token:encode({alg:'HS256'})+'.'+encode({sub:actorId,exp:expires_at,role:'authenticated',aal:'aal1'})+'.fixture',token_type:'bearer',refresh_token:'fixture-refresh',expires_at,expires_in:3600,user:actor}
+const server=createServer(async(req,res)=>{
+ const {pathname}=new URL(req.url,origin)
+ const asset=pathname.startsWith('/assets/')||pathname.includes('.')?pathname:'/index.html'
+ const types={js:'application/javascript; charset=utf-8',css:'text/css; charset=utf-8',html:'text/html; charset=utf-8',json:'application/json'}
+ try{res.setHeader('content-type',types[asset.split('.').at(-1)]||'application/octet-stream');res.end(await readFile(join(root,asset)))}
+ catch{res.statusCode=404;res.end()}
+})
+await new Promise(r=>server.listen(0,'127.0.0.1',r))
+origin='http://127.0.0.1:'+server.address().port
+const evidence=process.env.UPT_LOCAL_ROUTE_SOURCE_MAP==='1'?builtBrowserChunkEvidence({
+ root:resolve(import.meta.dirname,'../..'),dist:root,origin,fixture:'workplace-shift-read-recovery-routed',
+ tracked:['components/crew/workplace-workspace.tsx'],
+}):null
+const eventId='635fed14-00f9-4add-ae55-000000000001',postId='635fed14-00f9-4add-ae55-000000000002',shiftId='635fed14-00f9-4add-ae55-000000000003'
+const event={id:eventId,name:'Fictief evenement',start_at:'2026-12-01T10:00:00Z',end_at:'2034-01-02T18:00:00Z'}
+const work={id:postId,name:'Fictieve werkplek',event_id:eventId,sort_order:1,is_active:true,minimum_staff:0,target_staff:1,maximum_staff:3,
+ default_shift_start:null,default_shift_end:null}
+const shift={id:shiftId,event_id:eventId,workplace_id:postId,user_id:actorId,role_name:'Fixture shift',shift_kind:'event',status:'scheduled',
+ response_status:'accepted',scheduled_start:event.start_at,scheduled_end:event.end_at}
+const knownRequest={id:'635fed14-00f9-4add-ae55-000000000004',type:'replacement',shift_id:shiftId,requester_id:actorId,requester_name:'Verified shift request fixture',
+ status:'pending',replacement_response:'pending',reason:'Fixture only',source_scheduled_start:event.start_at,source_scheduled_end:event.end_at,
+ source_role_name:'Fixture shift',source_workplace_name:work.name,is_stale:false}
+const copy={
+ nl:['Planningwaarschuwing','Opnieuw proberen'],
+ fr:['Avertissement de planning','Réessayer'],
+ en:['Scheduling warning','Try again'],
+ de:['Hinweis zum Dienstplan','Erneut versuchen'],
+}
+const browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||undefined,args:['--no-sandbox']})
+try{
+ for(const [locale,[title,retry]] of Object.entries(copy))for(const mobile of [false,true]){
+ const ctx=await browser.newContext({locale,serviceWorkers:'block',viewport:{width:mobile?390:1280,height:844},isMobile:mobile,hasTouch:mobile})
+ try{
+  await ctx.addCookies([{name:'sb-127-auth-token',value:'base64-'+encode(session),url:origin},{name:'uptilldawn-language',value:locale,url:origin},{name:'uptilldawn-language-source',value:'account',url:origin}])
+  await ctx.routeWebSocket('**/*',ws=>ws.close())
+  let stage='',isAdmin=false,writes=0
+  await ctx.route('**/*',async r=>{
+   const loc=new URL(r.request().url()), method=r.request().method(), key=loc.pathname.split('/').at(-1)
+   if(loc.origin===origin&&!loc.pathname.startsWith('/api'))return r.continue()
+   if(!['GET','HEAD','OPTIONS'].includes(method)&&(loc.origin===origin||!loc.pathname.includes('/rpc/')))writes++
+   if(loc.origin!==database)return r.fulfill({status:404,json:{}})
+   const headers={'access-control-allow-origin':origin,'access-control-allow-headers':'*','access-control-allow-methods':'GET,POST,HEAD,OPTIONS','access-control-expose-headers':'Retry-After','retry-after':'0'}
+   if(method==='OPTIONS')return r.fulfill({status:204,headers})
+   if(stage===key)return r.fulfill({status:503,json:{code:'PGRST000',message:'PRIVATE diagnostic'},headers})
+   const mode=isAdmin?'admin':'staff'
+   let json=key==='upt_current_session_context'?[{...profile,role:mode,effective_role:mode}]:loc.pathname==='/auth/v1/user'?actor:
+    key==='upt_is_admin'?isAdmin:key==='upt_my_portal_assignments'?[{portal:'events',role:'event_staff',approved:true,revoked_at:null}]:
+    key==='upt_chat_unread_total'||key==='upt_notification_badge_count'?0:
+    key==='events'?[event]:key==='workplaces'?[work]:key==='shifts'?[shift]:
+    key==='upt_visible_operational_profiles'?[{id:actorId,full_name:profile.full_name,role:mode}]:key==='upt_shift_change_requests'?[knownRequest]:[]
+   if((r.request().headers().accept||'').includes('application/vnd.pgrst.object')&&Array.isArray(json))json=json[0]??null
+   return r.fulfill({status:200,json,headers})
+  })
+  const page=await ctx.newPage();page.setDefaultTimeout(7500)
+  const url=origin+'/workplaces?event='+eventId+'&workplace='+postId
+  const verified=page.locator('input[name="request_id"][value="'+knownRequest.id+'"]').first()
+  for(const [failure,admin] of [['upt_shift_change_requests',true],['upt_claimable_shifts',false],['upt_shift_change_candidates',false]]){
+   stage=failure
+   isAdmin=admin
+   await evidence?.start(page)
+   await page.goto(url,{waitUntil:'domcontentloaded'})
+   const warning=page.locator('[data-shift-change-load-failure]')
+   await warning.getByText(title,{exact:true}).waitFor()
+   const recovery=warning.getByRole('link',{name:retry,exact:true})
+   assert.equal(await warning.getByRole('status').count(),1)
+   assert.equal(await page.getByText('PRIVATE diagnostic',{exact:false}).count(),0)
+   if(failure!=='upt_shift_change_requests')await verified.waitFor({state:'attached'})
+   else assert.equal(await verified.count(),0)
+   stage=''
+   await evidence?.finish(page)
+   await evidence?.start(page)
+   await (mobile?recovery.tap():recovery.click())
+   await verified.waitFor({state:'attached'})
+   assert.equal(await warning.count(),0)
+   assert.equal(page.url(),url)
+   await evidence?.finish(page)
+  }
+  assert.equal(writes,0)
+  console.log('PASS workplace shift read failures recover on the same event/workplace',locale,mobile?'mobile':'desktop')
+ }finally{await ctx.close()}
+ }
+}finally{await browser.close();await new Promise(r=>server.close(r))}

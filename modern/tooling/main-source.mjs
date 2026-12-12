@@ -177,6 +177,7 @@ export function clientSource(file,options={}){
  return {code:js,map}
 }
 const mappedRouteSources=[
+ 'components/crew/workplace-workspace.tsx',
  'app/(app)/settings/page.tsx',
  'app/(app)/portals/promotion/profile/page.tsx',
  'app/(app)/portals/administration/profile/page.tsx',
