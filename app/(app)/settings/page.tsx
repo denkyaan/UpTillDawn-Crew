@@ -58,7 +58,7 @@ export default async function Page(){
         : <ProfileForm locale={locale} id={user.id} initial={profile} photoUrl={photoUrl} preferredWorkplaceId={preference||null} workplaceOptions={(workplaceOptions||[]).map(option=>({id:option.id,name:option.name}))} isAdminProfile={isAdminProfile}/>}
     </section>
 
-    <PushNotificationSettings/>
+    <PushNotificationSettings locale={locale}/>
 
     <section className="rounded-2xl border p-4">
       <h2 className="mb-2 text-xl font-black">Taal</h2>

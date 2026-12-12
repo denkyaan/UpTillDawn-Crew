@@ -1,10 +1,13 @@
 "use client"
 
 import { activeUiLocale } from "@/lib/locale-preferences"
+import {pushRuntime,pushStep,pushTimeout} from "./push-request-deadline"
 
 export type PushState="unsupported"|"needs_install"|"default"|"denied"|"granted"|"error"
 
 type PushConfig={publicKey:string;unreadCount:number}
+const pushRegistration=(signal:AbortSignal)=>pushStep(signal,()=>navigator.serviceWorker.ready)
+
 
 function base64UrlToUint8Array(value:string){
   const padding="=".repeat((4-(value.length%4))%4)
@@ -34,8 +37,8 @@ export function supportsWebPush(){
     && "Notification" in window
 }
 
-async function fetchPushConfig():Promise<PushConfig>{
-  const response=await fetch("/api/push/config",{credentials:"include",cache:"no-store"})
+async function fetchPushConfig(signal:AbortSignal):Promise<PushConfig>{
+  const response=await fetch("/api/push/config",{credentials:"include",cache:"no-store",signal})
   if(!response.ok)throw new Error("Push-configuratie kon niet worden geladen.")
   return response.json() as Promise<PushConfig>
 }
@@ -49,13 +52,14 @@ function sameApplicationServerKey(subscription:PushSubscription,publicKey:string
   return actual.every((value,index)=>value===expected[index])
 }
 
-async function saveSubscription(subscription:PushSubscription){
+async function saveSubscription(subscription:PushSubscription,signal:AbortSignal){
   const json=subscription.toJSON()
   const p256dh=json.keys?.p256dh
   const auth=json.keys?.auth
   if(!json.endpoint||!p256dh||!auth)throw new Error("Ongeldige push-subscriptie.")
   const response=await fetch("/api/push/subscription",{
     method:"POST",
+    signal,
     credentials:"include",
     headers:{"content-type":"application/json"},
     body:JSON.stringify({endpoint:json.endpoint,keys:{p256dh,auth},locale:activeUiLocale()}),
@@ -63,10 +67,11 @@ async function saveSubscription(subscription:PushSubscription){
   if(!response.ok)throw new Error("Push-subscriptie kon niet worden opgeslagen.")
 }
 
-async function removeServerSubscription(endpoint:string){
+async function removeServerSubscription(endpoint:string,signal:AbortSignal){
   try{
     const response=await fetch("/api/push/subscription",{
       method:"DELETE",
+      signal,
       credentials:"include",
       headers:{"content-type":"application/json"},
       body:JSON.stringify({endpoint}),
@@ -75,6 +80,15 @@ async function removeServerSubscription(endpoint:string){
   }catch{
     return false
   }
+}
+
+async function detach(subscription:PushSubscription,signal:AbortSignal){
+  // Start local removal even if server deletion cannot answer. Both operations
+  // are scoped to this subscription and share the same finite budget.
+  await Promise.all([
+    pushStep(signal,()=>subscription.unsubscribe()),
+    pushStep(signal,()=>removeServerSubscription(subscription.endpoint,signal)),
+  ])
 }
 
 export async function syncAppBadgeCount(unreadCount:number){
@@ -94,83 +108,63 @@ export async function getPushState():Promise<PushState>{
   if(Notification.permission==="denied")return "denied"
   if(Notification.permission==="default")return "default"
   try{
-    const registration=await navigator.serviceWorker.ready
-    const subscription=await registration.pushManager.getSubscription()
-    return subscription?"granted":"default"
-  }catch{
-    return "error"
-  }
+    return await pushRuntime<PushState>(async signal=>{
+      const registration=await pushRegistration(signal)
+      return await pushStep(signal,()=>registration.pushManager.getSubscription())?"granted":"default"
+    })
+  }catch{return "error"}
 }
 
 export async function enablePushNotifications({requestPermission=true}:{requestPermission?:boolean}={}):Promise<PushState>{
   if(!supportsWebPush())return "unsupported"
   if(isIosDevice()&&!isInstalledPwa())return "needs_install"
 
-  let permission=Notification.permission
-  if(permission==="default"&&requestPermission)permission=await Notification.requestPermission()
-  if(permission==="denied")return "denied"
-  if(permission!=="granted")return "default"
-
   try{
-    const [registration,config]=await Promise.all([
-      navigator.serviceWorker.ready,
-      fetchPushConfig(),
-    ])
-    let subscription=await registration.pushManager.getSubscription()
-    if(subscription&&!sameApplicationServerKey(subscription,config.publicKey)){
-      await removeServerSubscription(subscription.endpoint)
-      await subscription.unsubscribe()
-      subscription=null
-    }
-    if(!subscription){
-      subscription=await registration.pushManager.subscribe({
-        userVisibleOnly:true,
-        applicationServerKey:base64UrlToUint8Array(config.publicKey),
-      })
-    }
-    await saveSubscription(subscription)
-    await syncAppBadgeCount(config.unreadCount)
-    return "granted"
-  }catch(error){
-    console.error("[Push] enable failed",error)
+    let permission=Notification.permission
+    if(permission==="default"&&requestPermission)permission=await Notification.requestPermission()
+    if(permission==="denied")return "denied"
+    if(permission!=="granted")return "default"
+
+    return await pushRuntime<PushState>(async signal=>{
+      const [registration,config]=await Promise.all([
+        pushRegistration(signal),
+        pushStep(signal,()=>fetchPushConfig(signal)),
+      ])
+      let subscription=await pushStep(signal,()=>registration.pushManager.getSubscription())
+      if(subscription&&!sameApplicationServerKey(subscription,config.publicKey)){
+        await detach(subscription,signal)
+        subscription=null
+      }
+      subscription??=await pushStep(signal,()=>registration.pushManager.subscribe({
+        userVisibleOnly:true,applicationServerKey:base64UrlToUint8Array(config.publicKey),
+      }))
+      const current=subscription
+      await pushStep(signal,()=>saveSubscription(current,signal))
+      await pushStep(signal,()=>syncAppBadgeCount(config.unreadCount))
+      return "granted"
+    })
+  }catch{
+    console.error("[Push] enable failed")
     return "error"
   }
 }
 
 export async function clearLocalPushSubscription():Promise<void>{
-  if(!supportsWebPush())return
-  try{
-    const registration=await navigator.serviceWorker.ready
-    const subscription=await registration.pushManager.getSubscription()
-    if(subscription){
-      // Best effort while the current auth session still exists. If cleanup is
-      // triggered after sign-out, unsubscribe locally so this device can no
-      // longer receive pushes; stale server rows are independently pruned when
-      // delivery reports an expired endpoint.
-      await removeServerSubscription(subscription.endpoint)
-      await subscription.unsubscribe()
-    }
-    const badgeNavigator=navigator as Navigator&{clearAppBadge?:()=>Promise<void>}
-    await badgeNavigator.clearAppBadge?.().catch(()=>{})
-  }catch(error){
-    console.error("[Push] local cleanup failed",error)
-  }
+  await disablePushNotifications()
 }
 
-export async function disablePushNotifications():Promise<PushState>{
+export async function disablePushNotifications(timeout=pushTimeout):Promise<PushState>{
   if(!supportsWebPush())return "unsupported"
   try{
-    const registration=await navigator.serviceWorker.ready
-    const subscription=await registration.pushManager.getSubscription()
-    if(subscription){
-      await removeServerSubscription(subscription.endpoint)
-      await subscription.unsubscribe()
-    }
-    const badgeNavigator=navigator as Navigator&{clearAppBadge?:()=>Promise<void>}
-    await badgeNavigator.clearAppBadge?.().catch(()=>{})
-    return Notification.permission==="denied"?"denied":"default"
-  }catch(error){
-    console.error("[Push] disable failed",error)
+    return await pushRuntime<PushState>(async signal=>{
+      const registration=await pushRegistration(signal)
+      const subscription=await pushStep(signal,()=>registration.pushManager.getSubscription())
+      if(subscription)await detach(subscription,signal)
+      await pushStep(signal,()=>syncAppBadgeCount(0))
+      return Notification.permission==="denied"?"denied":"default"
+    },timeout)
+  }catch{
+    console.error("[Push] disable failed")
     return "error"
   }
 }
@@ -178,7 +172,9 @@ export async function disablePushNotifications():Promise<PushState>{
 export async function refreshPushBadge(){
   if(!supportsWebPush()||Notification.permission!=="granted")return
   try{
-    const config=await fetchPushConfig()
-    await syncAppBadgeCount(config.unreadCount)
+    await pushRuntime(async signal=>{
+      const config=await pushStep(signal,()=>fetchPushConfig(signal))
+      await pushStep(signal,()=>syncAppBadgeCount(config.unreadCount))
+    })
   }catch{}
 }

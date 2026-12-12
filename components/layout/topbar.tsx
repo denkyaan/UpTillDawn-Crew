@@ -33,7 +33,7 @@ export function Topbar({notificationMissed=0,adminAiAction}:{notificationMissed?
     type="button"
     disabled={loggingOut}
     onClick={()=>startLogout(async()=>{
-      await disablePushNotifications().catch(()=>{})
+      await disablePushNotifications(1800).catch(()=>{})
       await signOut()
     })}
     className="rounded-lg border px-2 py-1.5 text-[11px] disabled:opacity-50 sm:p-2 sm:text-sm"

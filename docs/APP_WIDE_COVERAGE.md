@@ -286,6 +286,15 @@ line-dependent controls when a response is incomplete, and offer a retry
 without changing portal. A temporary ledger-summary failure also offers a
 same-page retry. The fixture writes no finance or invoice records.
 
+### Push settings and sign-out recovery
+
+A browser fixture mounts the original push controls and sign-out button.
+If worker readiness never settles, settings must return to a retryable state
+and sign-out must still complete. When the worker becomes available, settings
+can retry without reloading. A stalled subscription-removal request still
+permits local unsubscribe and sign-out. The fixture tests four languages and
+two viewports, without real accounts, browser push endpoints or network writes.
+
 ### Node branch inventory
 
 The coverage report lists branch counts and missed `[line, block, branch]`

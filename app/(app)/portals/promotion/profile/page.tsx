@@ -32,6 +32,6 @@ export default async function PromotionProfile(){
    <ProfileForm locale={locale} id={user.id} initial={profile} photoUrl={photo?.data?.signedUrl} preferredWorkplaceId={preference.data||null}
     workplaceOptions={(options.data??[]).map(option=>({id:option.id,name:option.name}))} isAdminProfile={isAdminProfile}/>}</section>
   <section className="rounded-xl border p-4"><h2 className="mb-3 text-xl font-bold" data-no-translate>{t[1]}</h2><LanguageSwitcher/></section>
-  <PushNotificationSettings/>
+  <PushNotificationSettings locale={locale}/>
  </main>
 }

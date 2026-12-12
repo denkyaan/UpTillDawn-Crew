@@ -35,7 +35,7 @@ test('reuse the same official time, profile and sales controls without broadenin
  assert.match(time,/const canCorrect=canReview&&access\.user\.isAdmin&&!access\.user\.account_blocked/)
  assert.match(time,/canCorrect&&params\.mode==='corrections'/)
  assert.match(time,/await TimeRecordsPage\(\)/)
- assert.match(profile,/<PushNotificationSettings\/>/)
+ assert.match(profile,/<PushNotificationSettings locale=\{locale\}\/>/)
  assert.match(sale,/salesBase=view==='admin'\?'\/sales':'\/portals\/administration\/sales'/)
  assert.match(sale,/isAdmin&&!current\.account_blocked&&\(current\.realIsAdmin&&current\.approved\|\|current\.isOwner\)/)
  assert.match(sale,/workspace=\{view\}/)

@@ -1,0 +1,137 @@
+import assert from 'node:assert/strict'
+import {createServer} from 'node:http'
+import {resolve} from 'node:path'
+import {build} from 'esbuild'
+import {chromium} from 'playwright'
+import {browserEvidencePlan} from '../tooling/chromium-source-evidence.mjs'
+
+const root=resolve(import.meta.dirname,'../..')
+const before=process.env.UPT_PUSH_WORKER_BEFORE==='1'
+let asset
+const server=createServer((req,res)=>{
+ if(req.url==='/fixture.js'){
+  res.setHeader('content-type','text/javascript; charset=utf-8')
+  return res.end(asset)
+ }
+ res.setHeader('content-type','text/html; charset=utf-8')
+ res.end('<!doctype html><meta name="viewport" content="width=device-width, initial-scale=1"><main></main><script src="/fixture.js"></script>')
+})
+await new Promise(r=>server.listen(0,'127.0.0.1',r))
+const origin='http://127.0.0.1:'+server.address().port
+const plan=browserEvidencePlan({root,fixture:'push-worker-settings-and-logout',bundleUrl:origin+'/fixture.js',
+ tracked:['lib/push-client.ts','components/push-notification-settings.tsx','components/layout/topbar.tsx']})
+const swaps={
+ 'next/link':"export default function Link(){return null}",
+ 'next/image':"export default function Image(){return null}",
+ 'next/navigation':"export function usePathname(){return '/settings'}",
+ '@/lib/providers':"export function useAuth(){return {roles:['staff'],isAdmin:false}}; export function useDisplayName(){return 'Fixture'}",
+ '@/lib/actions/auth':"export async function signOut(){window.fixtureLogouts++}",
+}
+const {outputFiles}=await build({
+ absWorkingDir:root,bundle:true,write:false,jsx:'automatic',outfile:'fixture.js',...plan.buildOptions,
+ plugins:[{name:'fixture-auth',setup(plugin){
+  plugin.onResolve({filter:/.*/},({path})=>Object.hasOwn(swaps,path)?{path,namespace:'fixture'}:null)
+  plugin.onLoad({filter:/.*/,namespace:'fixture'},({path})=>({contents:swaps[path]}))
+ }}],
+ stdin:{sourcefile:'push-worker-recovery.tsx',resolveDir:root,loader:'tsx',contents:`
+ import {createRoot} from 'react-dom/client'
+ import {Topbar} from './components/layout/topbar'
+ import {PushNotificationSettings} from './components/push-notification-settings'
+ const locale=new URLSearchParams(location.search).get('locale')
+ document.documentElement.lang=locale
+ window.fixtureReadyReads=0
+ window.fixtureLogouts=0
+ window.fixturePushCalls=[]
+ window.fixtureUnsubscribe=0
+ let local=null,open
+ const pending=new Promise(resolve=>{open=resolve})
+ const subscription={
+  endpoint:'https://fixture.invalid/endpoint',
+  options:{applicationServerKey:new Uint8Array([1]).buffer},
+  toJSON:()=>({endpoint:'https://fixture.invalid/endpoint',keys:{p256dh:'fake',auth:'fake'}}),
+  unsubscribe:async()=>{window.fixtureUnsubscribe++;local=null;return true},
+ }
+ const registration={pushManager:{
+  getSubscription:async()=>local,
+  subscribe:async()=>{local=subscription;return subscription},
+ }}
+ window.fixtureResolveWorker=()=>open(registration)
+ Object.defineProperty(navigator,'serviceWorker',{configurable:true,value:{get ready(){window.fixtureReadyReads++;return pending}}})
+ Object.defineProperty(window,'PushManager',{configurable:true,value:class {}})
+ Object.defineProperty(window,'Notification',{configurable:true,value:{permission:'granted'}})
+ window.fetch=async (resource,options={})=>{
+  const method=options.method||'GET'
+  window.fixturePushCalls.push([method,String(resource)])
+  if(String(resource)==='/api/push/config')return new Response(JSON.stringify({publicKey:'AQ',unreadCount:0}))
+  if(method==='POST')return new Response('{}')
+  if(method==='DELETE')return new Promise((_resolve,reject)=>options.signal?.addEventListener('abort',()=>reject(Error('Fixture fetch aborted')),{once:true}))
+  throw Error('Unexpected request')
+ }
+ createRoot(document.querySelector('main')).render(<><Topbar/><PushNotificationSettings locale={locale}/></>)
+ `},
+})
+asset=outputFiles.find(file=>file.path.endsWith('.js')).contents
+const evidence=plan.track(outputFiles)
+const labels={
+ nl:['PUSHMELDINGEN INSCHAKELEN','De pushinstellingen konden niet worden geladen.','UITSCHAKELEN'],
+ fr:['ACTIVER LES NOTIFICATIONS PUSH','Impossible de charger les paramètres push.','DÉSACTIVER'],
+ en:['ENABLE PUSH NOTIFICATIONS','Unable to load push settings.','DISABLE'],
+ de:['PUSH-BENACHRICHTIGUNGEN AKTIVIEREN','Push-Einstellungen konnten nicht geladen werden.','DEAKTIVIEREN'],
+}
+let browser
+try{
+ browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||undefined,args:['--no-sandbox']})
+ for(const [locale,[enable,error,disable]] of Object.entries(labels))for(const mobile of [false,true]){
+  if(before&&(locale!=='nl'||mobile))continue
+  const context=await browser.newContext({locale,viewport:{width:mobile?390:1280,height:844},isMobile:mobile,hasTouch:mobile,serviceWorkers:'block'})
+  try{
+   const external=[]
+   await context.route('**/*',r=>new URL(r.request().url()).origin===origin?r.continue():(external.push(r.request().url()),r.abort()))
+   const page=await context.newPage()
+   page.setDefaultTimeout(7500)
+   await page.clock.install()
+   await evidence?.start(page)
+   await page.goto(origin+'/?locale='+locale)
+   await page.waitForFunction(()=>window.fixtureReadyReads>0)
+   const hit=target=>mobile?target.tap():target.click()
+   const logout=page.getByRole('button',{name:'Uitloggen',exact:true})
+   await hit(logout)
+   await page.clock.fastForward(11000)
+   if(before){
+    assert.equal(await page.getByRole('button',{name:'LADEN…',exact:true}).isDisabled(),true)
+    assert.equal(await page.evaluate(()=>window.fixtureLogouts),0)
+    console.log('Reproduced both push settings and logout stuck while service worker readiness never settles')
+    continue
+   }
+   await page.getByRole('status').filter({hasText:error}).waitFor()
+   assert.equal(await page.evaluate(()=>window.fixtureLogouts),1)
+   if(locale==='nl'&&!mobile){
+    await page.evaluate(()=>{
+     document.documentElement.lang='en'
+     window.dispatchEvent(new Event('uptilldawn-language-applied'))
+    })
+    await page.getByRole('status').filter({hasText:labels.en[1]}).waitFor()
+    await page.evaluate(()=>{
+     document.documentElement.lang='nl'
+     window.dispatchEvent(new Event('uptilldawn-language-applied'))
+    })
+   }
+
+   const activate=page.getByRole('button',{name:enable,exact:true})
+   assert.equal(await activate.isEnabled(),true)
+   await page.evaluate(()=>window.fixtureResolveWorker())
+   await hit(activate)
+   await page.getByRole('button',{name:disable,exact:true}).waitFor()
+   await page.evaluate(()=>{window.fixturePushCalls=[];window.fixtureLogouts=0})
+   await hit(logout)
+   await page.waitForFunction(()=>window.fixturePushCalls.some(([method])=>method==='DELETE'))
+   await page.clock.fastForward(8000)
+   await page.waitForFunction(()=>window.fixtureLogouts===1)
+   assert.equal(await page.evaluate(()=>window.fixtureUnsubscribe),1)
+   assert.deepEqual(external,[])
+   await evidence?.finish(page)
+   console.log('PASS push readiness and hung cleanup recover without trapping logout',locale,mobile?'mobile':'desktop')
+  }finally{await context.close()}
+ }
+ evidence?.write()
+}finally{await browser?.close();await new Promise(r=>server.close(r))}
