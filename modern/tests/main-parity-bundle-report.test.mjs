@@ -67,11 +67,11 @@ test('required packaged cashier evidence needs exact Worker proof and an explici
  const report={sha:'a'.repeat(40),run:'17',attempt:'2',isolatedBundlePassed:true,hosted:{},local:{},mainCutoverAllowed:false}
  const valid={scope:'packed-main-workerd-disposable-cashier',validatedSha:report.sha,runId:report.run,runAttempt:report.attempt,
   packagedWorkerSha256:'7'.repeat(64),releaseProfileSha256:'8'.repeat(64),stations:['tokens','bar','merch'],
-  disabledDefaultVerified:true,wrongOriginAndAnonymousDenied:true,lostResponseNoReplayVerified:true,
+  disabledSwitchesVerified:true,wrongOriginAndAnonymousDenied:true,lostResponseNoReplayVerified:true,
   fixturePermissionsRestored:true,externalRequestsSent:0,versionUploaded:false}
  for(const [packedRegisterOutcome,packedRegister] of [
   ['skipped',valid],['success',null],['success',{...valid,runAttempt:'1'}],
-  ['success',{...valid,stations:['tokens','bar','bar']}],['success',{...valid,disabledDefaultVerified:false}],
+  ['success',{...valid,stations:['tokens','bar','bar']}],['success',{...valid,disabledSwitchesVerified:false}],
  ]){
   assert.equal(includeExactCandidateEvidence(report,{packedRegisterRequired:true,packedRegisterOutcome,packedRegister}).isolatedBundlePassed,false)
  }

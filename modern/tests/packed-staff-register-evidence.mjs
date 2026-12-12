@@ -7,6 +7,6 @@ export function validPackedRegisterEvidence(report,{sha,run,attempt}){
   /^[a-f0-9]{64}$/.test(report.releaseProfileSha256??'')&&
   Array.isArray(report.stations)&&report.stations.length===packedRegisterStations.length&&
   packedRegisterStations.every((station,i)=>report.stations[i]===station)&&
-  ['disabledDefaultVerified','wrongOriginAndAnonymousDenied','lostResponseNoReplayVerified','fixturePermissionsRestored']
+  ['disabledSwitchesVerified','wrongOriginAndAnonymousDenied','lostResponseNoReplayVerified','fixturePermissionsRestored']
    .every(check=>report[check]===true)&&report.externalRequestsSent===0&&report.versionUploaded===false)
 }
