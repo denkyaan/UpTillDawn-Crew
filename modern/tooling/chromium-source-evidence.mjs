@@ -1,6 +1,6 @@
 import {createHash} from 'node:crypto'
 import {execFileSync} from 'node:child_process'
-import {mkdirSync,readFileSync,writeFileSync} from 'node:fs'
+import {mkdirSync,readFileSync,readdirSync,writeFileSync} from 'node:fs'
 import {dirname,relative,resolve,sep} from 'node:path'
 import {TraceMap,decodedMappings} from '@jridgewell/trace-mapping'
 
@@ -46,10 +46,9 @@ export function exactMappedLocations({root,bundleText,mapText,mapFile,tracked,lo
  return {locations,sourceHashes}
 }
 
-export function browserEvidencePlan({root,fixture,tracked,bundleUrl,outputDirectory=process.env.UPT_BROWSER_SOURCE_EVIDENCE_DIR}){
+export function browserEvidencePlan({root,fixture,tracked,bundleUrl,outputDirectory=process.env.UPT_BROWSER_SOURCE_EVIDENCE_DIR,bundlePath=resolve(root,'artifacts/browser-source-map',fixture,'bundle.js')}){
  if(!outputDirectory)return {buildOptions:{},track:()=>null}
  if(!/^[a-z][a-z0-9-]+$/.test(fixture)||!bundleUrl.startsWith('http://127.0.0.1:'))throw Error('BROWSER_SOURCE_EVIDENCE_SCOPE')
- const bundlePath=resolve(root,'artifacts/browser-source-map',fixture,'bundle.js')
  return {buildOptions:{outfile:bundlePath,sourcemap:'external',sourcesContent:true},track(outputFiles){
   const bundle=outputFiles.find(file=>file.path===bundlePath)
   const map=outputFiles.find(file=>file.path===bundlePath+'.map')
@@ -90,4 +89,24 @@ export function browserEvidencePlan({root,fixture,tracked,bundleUrl,outputDirect
    },
   }
  }}
+}
+
+// Instrument the existing routed Vite fixture only when requested. A generated
+// or unmapped source is deliberately not accepted as an original source match.
+export function builtBrowserChunkEvidence({root,dist,fixture,tracked,origin,outputDirectory=process.env.UPT_BROWSER_SOURCE_EVIDENCE_DIR}){
+ if(!outputDirectory)return null
+ const assets=resolve(dist,'assets')
+ const expected=new Set(tracked.map(path=>resolve(root,path)))
+ const matching=[]
+ for(const file of readdirSync(assets).filter(name=>/^[A-Za-z0-9_.-]+\.js\.map$/.test(name))){
+  const path=resolve(assets,file),text=readFileSync(path,'utf8')
+  const map=new TraceMap(JSON.parse(text))
+  const sources=new Set(map.sources.map(source=>resolve(assets,source)))
+  if([...expected].every(source=>sources.has(source)))matching.push({file,path,text})
+ }
+ if(expected.size===0||matching.length!==1)throw Error('BROWSER_SOURCE_EVIDENCE_BUILT_CHUNK_UNRESOLVED')
+ const {file,path,text}=matching[0]
+ const bundlePath=path.slice(0,-4),bundleUrl=origin+'/assets/'+file.slice(0,-4)
+ const plan=browserEvidencePlan({root,fixture,tracked,bundleUrl,bundlePath,outputDirectory})
+ return plan.track([{path,text},{path:bundlePath,text:readFileSync(bundlePath,'utf8')}])
 }
