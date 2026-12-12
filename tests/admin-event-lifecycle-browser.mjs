@@ -3,6 +3,7 @@ import {createServer} from 'node:http'
 import {build} from 'esbuild'
 import {chromium} from 'playwright'
 const persisted={}
+const firstEvent='41c1d478-d738-4648-8824-f9ccf21ca701',secondEvent='d4e22682-f91f-4d6e-85ea-677123ef9161'
 const requests=[]
 const plugin={name:'checklist-fixture',setup(b){
  b.onResolve({filter:/^@\/lib\/supabase\/crew-client$/},()=>({path:'test-client',namespace:'fixture'}))
@@ -13,7 +14,7 @@ const plugin={name:'checklist-fixture',setup(b){
 const {outputFiles}=await build({stdin:{sourcefile:'event-checklist-fixture.tsx',resolveDir:process.cwd(),loader:'tsx',contents:`
  import {createRoot} from 'react-dom/client'
  import {EventLifecyclePanel} from './components/events/event-lifecycle-panel'
- const p=new URLSearchParams(location.search),id=p.get('event')??'event-a'
+ const p=new URLSearchParams(location.search),id=p.get('event')??'${firstEvent}'
  const initial=await (await fetch('/initial?event='+id)).json()
  createRoot(document.querySelector('main')).render(<EventLifecyclePanel event={{id,status:p.get('status')??'draft',startAt:'2026-12-29T20:00:00Z',endAt:'2026-12-30T04:30:00Z'}}
  locale={p.get('lang')??'nl'} automatic={{saved:true}} initial={initial} unavailable={p.has('unavailable')}/>)
@@ -57,7 +58,7 @@ try{
  await booking.getByRole('combobox').selectOption('blocked')
  await booking.getByRole('status').waitFor()
  assert.equal(await booking.getByRole('combobox').inputValue(),'blocked')
- assert.match(await booking.getByRole('link').getAttribute('href'),/contracts\?event=event-a/)
+ assert.equal(await booking.getByRole('link').getAttribute('href'),'/events/'+firstEvent+'/command?artists=list')
  await desktop.locator('summary').filter({hasText:'Budget en afspraken'}).click()
  const budget=desktop.locator('#event-step-budget')
  await budget.getByRole('combobox').selectOption('complete')
@@ -68,9 +69,9 @@ try{
  assert.equal(await booking.getByRole('combobox').inputValue(),'blocked')
  await booking.getByRole('combobox').selectOption('complete')
  await booking.getByRole('status').waitFor()
- assert.equal(persisted['event-a'].artistContract.state,'complete')
+ assert.equal(persisted[firstEvent].artistContract.state,'complete')
  const phone=await browser.newPage({viewport:{width:390,height:844},isMobile:true,hasTouch:true,deviceScaleFactor:1})
- await phone.goto(url+'?event=event-b')
+ await phone.goto(url+'?event='+secondEvent)
  await phone.locator('summary').filter({hasText:'Artiesten boeken'}).tap()
  assert.equal(await phone.locator('#event-step-artistContract').getByRole('combobox').inputValue(),'open')
  await phone.goto(url+'?lang=fr&status=archived')
@@ -79,6 +80,6 @@ try{
  await phone.goto(url+'?unavailable')
  await phone.getByRole('alert').waitFor()
  assert.equal(await phone.getByRole('combobox').count(),0)
- assert.deepEqual(requests.map(r=>[r.p_event,r.p_step,r.p_state]),[['event-a','artistContract','blocked'],['event-a','budget','complete'],['event-a','artistContract','complete']])
+ assert.deepEqual(requests.map(r=>[r.p_event,r.p_step,r.p_state]),[[firstEvent,'artistContract','blocked'],[firstEvent,'budget','complete'],[firstEvent,'artistContract','complete']])
  console.log('Event lifecycle UI: preparation, next step, separate artist actions, event-specific persistence, recoverable failure, mobile sections and read-only archives.')
 }finally{await browser?.close();await new Promise(resolve=>server.close(resolve))}

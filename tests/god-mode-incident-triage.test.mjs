@@ -44,7 +44,9 @@ test('God Mode displays genuine incident-load failure rather than false success'
  assert.match(studio,/setIncidentLinkStatus\('error'\)/)
  assert.doesNotMatch(studio,/return report\.god_prompt\|\|/)
  const explorer=readFileSync('components/god-mode/maker-logs.tsx','utf8')
- assert.match(explorer,/makerIncidentPrompt\(item\.report\)/)
+ assert.match(explorer,/const report=item\.report/)
+ assert.match(explorer,/report&&!externalDiagnosis\?<button[\s\S]*?makerIncidentPrompt\(report\)/)
+ assert.match(explorer,/externalDiagnosis&&report\?godReportHref\(environment,report\.id\)/)
  assert.doesNotMatch(explorer,/Analyseer dit app-foutrapport: '\+item\.report\.error_message/)
 })
 

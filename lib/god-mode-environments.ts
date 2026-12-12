@@ -26,6 +26,12 @@ export const GOD_ENVIRONMENTS={
 
 export type GodEnvironment=keyof typeof GOD_ENVIRONMENTS
 
+/** The destination authenticates the Maker and verifies the exact open report. */
+export function godReportHref(environment:GodEnvironment,reportId:unknown):string|null{
+ if(typeof reportId!=='string'||!/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(reportId))return null
+ return GOD_ENVIRONMENTS[environment].origin+'/god-mode?error-report='+reportId.toLowerCase()
+}
+
 export function currentGodEnvironment(url:string|undefined):GodEnvironment|null{
  // The disposable local Supabase stack can exercise the real God Mode owner
  // journey during CI. Never recognize a remote, arbitrary or production DB as

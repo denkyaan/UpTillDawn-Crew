@@ -3,6 +3,7 @@
 import {useEffect,useMemo,useState,useSyncExternalStore} from 'react'
 import {LANGUAGE_APPLIED_EVENT,initialUiLocale,parseUiLocale,type SupportedUiLocale} from '@/lib/locale-preferences'
 import {makerIncidentPrompt} from '@/lib/god-mode-error-triage'
+import {godReportHref} from '@/lib/god-mode-environments'
 
 type ErrorLog={id:string;error_name?:string|null;error_message:string;route:string;status:string;created_at:string}
 type RecoveryLog={id:string;check_type:string;status:string;checked_at:string}
@@ -59,7 +60,14 @@ async function logPayload(response:Response,environment:'main'|'production'){
  return json.logs
 }
 
-export function MakerLogs({onDiagnose,environment}:{onDiagnose:(id:string,prompt:string)=>void;environment:'main'|'production'}){
+const openIncident={
+ nl:{main:'Foutrapport openen in Main',production:'Foutrapport openen in Productie'},
+ fr:{main:'Ouvrir le signalement dans Main',production:'Ouvrir le signalement en production'},
+ en:{main:'Open incident in Main',production:'Open incident in Production'},
+ de:{main:'Fehlerbericht in Main öffnen',production:'Fehlerbericht in Produktion öffnen'},
+} as const
+
+export function MakerLogs({onDiagnose,environment,externalDiagnosis=false}:{onDiagnose:(id:string,prompt:string)=>void;environment:'main'|'production';externalDiagnosis?:boolean}){
  const locale=useSyncExternalStore(
   notify=>{window.addEventListener(LANGUAGE_APPLIED_EVENT,notify);return()=>window.removeEventListener(LANGUAGE_APPLIED_EVENT,notify)},
   ()=>parseUiLocale(document.documentElement.lang)||initialUiLocale(),
@@ -163,17 +171,21 @@ export function MakerLogs({onDiagnose,environment}:{onDiagnose:(id:string,prompt
   {cloudflareError&&<p role="status" className="rounded-xl border border-amber-500/40 p-3 text-sm">{t.cloudflareUnavailable}</p>}
   {!relevantPending&&!relevantError&&!rows.length&&<p className="rounded-xl border border-dashed p-4 text-sm">{t.empty}</p>}
   <div className="space-y-2">
-   {rows.map(item=><article key={item.kind+'-'+item.key} className="rounded-xl border p-3">
+   {rows.map(item=>{
+    const report=item.report
+    const handoff=externalDiagnosis&&report?godReportHref(environment,report.id):null
+    return <article key={item.kind+'-'+item.key} className="rounded-xl border p-3">
     <div className="flex flex-wrap items-start justify-between gap-3">
      <div className="min-w-0 flex-1">
       <p className="break-words font-bold">{item.heading} · {t[item.kind]}</p>
       <p className="mt-1 break-words text-sm">{item.message}</p>
       <p className="mt-1 break-all text-xs text-muted-foreground">{t.timestamp}: {new Date(item.date).toLocaleString(locale==='nl'?'nl-BE':locale)} · {t.status}: {item.level||'—'} {item.detail&&' · '+t.route+': '+item.detail}</p>
      </div>
-     {item.report&&<button type="button" onClick={()=>onDiagnose(item.report.id,
-      makerIncidentPrompt(item.report))} className="rounded-lg border border-violet-500/50 px-3 py-2 text-sm font-bold">{t.diagnose}</button>}
+     {handoff?<a href={handoff} data-no-translate className="rounded-lg border border-violet-500/50 px-3 py-2 text-sm font-bold">{openIncident[locale][environment]}</a>:
+      report&&!externalDiagnosis?<button type="button" onClick={()=>onDiagnose(report.id,
+       makerIncidentPrompt(report))} className="rounded-lg border border-violet-500/50 px-3 py-2 text-sm font-bold">{t.diagnose}</button>:null}
     </div>
-   </article>)}
+   </article>})}
   </div>
   <p className="text-xs text-muted-foreground">{t.limited}. {t.note}</p>
  </section>

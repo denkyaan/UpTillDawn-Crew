@@ -275,6 +275,13 @@ jobs:
             '[main-audit-standalone]'|'[main-audit-standalone] '*)
               echo 'standalone_eligible=true' >> "$GITHUB_OUTPUT"
               echo 'published_standalone_audit=true' >> "$GITHUB_OUTPUT"
+              # A release can use a missing locale slice in the existing
+              # post-deploy job, without starting a second audit or deploy.
+              case "$commit_subject" in
+                '[main-audit-standalone] [main-locale-phase-1] '*) echo 'audit_locale_phase=1' >> "$GITHUB_OUTPUT" ;;
+                '[main-audit-standalone] [main-locale-phase-2] '*) echo 'audit_locale_phase=2' >> "$GITHUB_OUTPUT" ;;
+                '[main-audit-standalone] [main-locale-phase-3] '*) echo 'audit_locale_phase=3' >> "$GITHUB_OUTPUT" ;;
+              esac
               ;;
             *)
               echo 'standalone_eligible=true' >> "$GITHUB_OUTPUT"

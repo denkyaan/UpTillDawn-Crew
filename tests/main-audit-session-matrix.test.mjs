@@ -1,6 +1,9 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {readFileSync} from 'node:fs'
+import {mkdtempSync,readFileSync,rmSync,writeFileSync} from 'node:fs'
+import {tmpdir} from 'node:os'
+import {join} from 'node:path'
+import {execFileSync} from 'node:child_process'
 import {mainAuditLocale,mainAuditLocalePhase,mainAuditLocales} from '../scripts/main-audit-session-matrix.mjs'
 
 test('default Main audit keeps the fast 14-session selection unchanged',()=>{
@@ -21,7 +24,7 @@ test('four explicit read-only tranches can measure all 56 tuples exactly once',(
  assert.throws(()=>mainAuditLocalePhase('1',false),/Invalid/)
 })
 
-test('new locale selection is manual owner read-only and the automatic audit stays phase zero',()=>{
+test('manual locale selection stays owner read-only and unmarked deploys keep phase zero',()=>{
  const workflow=readFileSync('.github/workflows/deploy-main.yml','utf8')
  const script=readFileSync('scripts/e2e-seven-main-bots.mjs','utf8')
  assert.match(workflow,/options: \['0','1','2','3'\]/)
@@ -34,4 +37,32 @@ test('new locale selection is manual owner read-only and the automatic audit sta
  assert.match(script,/published&&localePhase===0&&process.env.E2E_MAIN_QA_ADDRESS_LOOKUP/)
  assert.match(script,/localePhase,\s+roleLocaleViewportSlots:/)
  assert.match(script,/does not itself attest to a Worker version/)
+})
+
+
+test('explicit release locale marker reuses the already scheduled publication audit',()=>{
+ const workflow=readFileSync('.github/workflows/deploy-main.yml','utf8')
+ // Use the outer selector rather than its two internal case statements.
+ const selectorStart=workflow.lastIndexOf('          case "$commit_subject" in\n',workflow.indexOf("echo 'published_standalone_audit_only=true'"))
+ const end=workflow.indexOf('\n      - name: Checkout only the verified Main commit',selectorStart)
+ assert.ok(selectorStart>=0&&end>selectorStart)
+ const selector=workflow.slice(selectorStart,end).trim()
+ const run=subject=>{
+  const dir=mkdtempSync(join(tmpdir(),'upt-main-audit-marker-'))
+  const output=join(dir,'outputs')
+  try{
+   writeFileSync(output,'')
+   execFileSync('bash',['-euc','commit_subject="$1"; GITHUB_OUTPUT="$2"; '+selector,'test',subject,output])
+   return readFileSync(output,'utf8').trim().split('\n')
+  }finally{rmSync(dir,{recursive:true,force:true})}
+ }
+ const standard=['standalone_eligible=true','published_standalone_audit=true']
+ assert.deepEqual(run('[main-audit-standalone] ordinary repair'),standard)
+ for(const phase of [1,2,3])
+  assert.deepEqual(run('[main-audit-standalone] [main-locale-phase-'+phase+'] repair'),[...standard,'audit_locale_phase='+phase])
+ assert.deepEqual(run('[main-audit-standalone] [main-locale-phase-4] ignored'),standard)
+ const readonly=run('[main-audit-standalone-readonly] [main-locale-phase-3] control')
+ assert.ok(readonly.includes('audit_locale_phase=3'))
+ assert.ok(!readonly.includes('standalone_eligible=true'))
+ assert.ok(!readonly.includes('published_standalone_audit=true'))
 })
