@@ -30,6 +30,7 @@ const files=[
   'modern/tests/qa-own-profile-save-browser.mjs',
   'modern/tests/qa-onboarding-effective-state-browser.mjs',
   'modern/tests/qa-guestlist-event-scope-browser.mjs',
+  'modern/tests/qa-guestlist-import-form-browser.mjs',
   'modern/tests/qa-briefing-event-scope-browser.mjs',
   'modern/tests/qa-briefing-local-media-browser.mjs',
   'modern/tests/qa-incident-dossier-browser.mjs',

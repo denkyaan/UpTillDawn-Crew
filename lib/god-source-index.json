@@ -17774,7 +17774,7 @@
   },
   {
     "file": "lib/ui-translation-catalog-actions.ts",
-    "line": 259,
+    "line": 270,
     "kind": "functie",
     "label": "translateActionUi",
     "handler": "translateActionUi"
