@@ -145,8 +145,20 @@ function moduleHeading(title:string,intro:string,locale:keyof typeof ui,adminToo
  </>
 }
 
-function payrollSection(locale:keyof typeof ui,events:readonly {id:string;name:string}[]|null){
- return <section className="space-y-3 rounded-2xl border bg-card p-5"><h2 className="text-lg font-semibold">{({nl:"Payroll-export van goedgekeurde uren",fr:"Export des heures approuvées pour la paie",en:"Approved hours for payroll export",de:"Genehmigte Stunden für Lohnexport"} as const)[locale]}</h2><p className="text-sm text-muted-foreground">{({nl:"Alleen afgesloten sessies van goedgekeurde of vergrendelde werkstaten. De export bevat geregistreerde tijd en pauzes; loon en wettelijke overuren worden niet berekend.",fr:"Uniquement les sessions closes des feuilles approuvées ou verrouillées. Temps et pauses enregistrés, sans calcul salarial ni heures supplémentaires légales.",en:"Closed sessions from approved or locked timesheets only. Exports recorded time and breaks; wages and statutory overtime are not calculated.",de:"Nur abgeschlossene Sitzungen genehmigter oder gesperrter Zeitnachweise. Erfasste Zeit und Pausen; keine Lohn- oder gesetzliche Überstundenberechnung."} as const)[locale]}</p>{events===null?<EventChoiceReadFailure locale={locale}/>:events.length?<div className="flex flex-wrap gap-2">{events.map(event=><a key={event.id} href={`/api/administration/payroll/export?event=${event.id}`} className="rounded-lg border px-3 py-2 text-sm">{event.name} · CSV</a>)}</div>:<p data-no-translate className="text-sm">{({nl:'Geen evenementen beschikbaar voor loonexport.',fr:'Aucun événement disponible pour l’export de paie.',en:'No events are available for payroll export.',de:'Keine Veranstaltungen für den Lohnexport verfügbar.'} as const)[locale]}</p>}</section>
+const payrollPageSize=100
+const payrollMaxPage=10000
+const payrollPageCopy={
+ nl:{nav:'Pagina’s met loonexport',previous:'Vorige',next:'Volgende',empty:'Geen evenementen op deze pagina.'},
+ fr:{nav:'Pages d’export de paie',previous:'Précédent',next:'Suivant',empty:'Aucun événement sur cette page.'},
+ en:{nav:'Payroll export pages',previous:'Previous',next:'Next',empty:'No events on this page.'},
+ de:{nav:'Seiten für den Lohnexport',previous:'Zurück',next:'Weiter',empty:'Keine Veranstaltungen auf dieser Seite.'},
+} as const
+
+function payrollSection(locale:keyof typeof ui,events:readonly {id:string;name:string}[]|null,page:number,route:string){
+ return <section className="space-y-3 rounded-2xl border bg-card p-5"><h2 className="text-lg font-semibold">{({nl:"Payroll-export van goedgekeurde uren",fr:"Export des heures approuvées pour la paie",en:"Approved hours for payroll export",de:"Genehmigte Stunden für Lohnexport"} as const)[locale]}</h2><p className="text-sm text-muted-foreground">{({nl:"Alleen afgesloten sessies van goedgekeurde of vergrendelde werkstaten. De export bevat geregistreerde tijd en pauzes; loon en wettelijke overuren worden niet berekend.",fr:"Uniquement les sessions closes des feuilles approuvées ou verrouillées. Temps et pauses enregistrés, sans calcul salarial ni heures supplémentaires légales.",en:"Closed sessions from approved or locked timesheets only. Exports recorded time and breaks; wages and statutory overtime are not calculated.",de:"Nur abgeschlossene Sitzungen genehmigter oder gesperrter Zeitnachweise. Erfasste Zeit und Pausen; keine Lohn- oder gesetzliche Überstundenberechnung."} as const)[locale]}</p>{events===null?<EventChoiceReadFailure locale={locale}/>:events.length?<div className="flex flex-wrap gap-2">{events.slice(0,payrollPageSize).map(event=><a key={event.id} href={`/api/administration/payroll/export?event=${event.id}`} className="rounded-lg border px-3 py-2 text-sm">{event.name} · CSV</a>)}</div>:<p data-no-translate className="text-sm">{page>1?payrollPageCopy[locale].empty:({nl:'Geen evenementen beschikbaar voor loonexport.',fr:'Aucun événement disponible pour l’export de paie.',en:'No events are available for payroll export.',de:'Keine Veranstaltungen für den Lohnexport verfügbar.'} as const)[locale]}</p>}{events!==null&&(page>1||events.length>payrollPageSize)&&<nav data-no-translate aria-label={payrollPageCopy[locale].nav} className="flex flex-wrap gap-2">
+  {page>1&&<Link prefetch={false} href={route+'?page='+(page-1)} className="rounded-lg border px-3 py-2 text-sm">{payrollPageCopy[locale].previous}</Link>}
+  {page<payrollMaxPage&&events.length>payrollPageSize&&<Link prefetch={false} href={route+'?page='+(page+1)} className="rounded-lg border px-3 py-2 text-sm">{payrollPageCopy[locale].next}</Link>}
+ </nav>}</section>
 }
 
 export default async function AdministrationModulePage({params,searchParams,adminTool=false}:{params:Promise<{slug:string}>;searchParams?:Promise<{event?:string;page?:string;status?:string;case?:string;invoiceKind?:string;invoiceStatus?:string;invoicePage?:string;invoiceNumber?:string;invoiceFrom?:string;invoiceTo?:string;invoiceOverdue?:string;invoiceSort?:string;notificationPage?:string;create?:string;draft?:string}>;adminTool?:boolean}){
@@ -174,13 +186,16 @@ export default async function AdministrationModulePage({params,searchParams,admi
  if(slug==="staff"){
   const intro=administrationWorkspaceIntro.staff
   if(!intro)notFound()
+  const page=listPage(requestedPage,payrollMaxPage)
+  const offset=(page-1)*payrollPageSize
+  const route=adminTool?'/admin/management/payroll':'/portals/administration/modules/staff'
   const [locale,payrollEvents]=await Promise.all([
    requestUiLocale(),
-   supabase.from("events").select("id,name").order("start_at",{ascending:false}).limit(100),
+   supabase.from("events").select("id,name").order("start_at",{ascending:false,nullsFirst:false}).order("id",{ascending:true}).range(offset,offset+payrollPageSize),
   ])
   return <main className="mx-auto w-full max-w-6xl space-y-6 p-4 sm:p-6">
    {moduleHeading(adminModule.title[locale],intro[locale],locale,adminTool)}
-   {payrollSection(locale,payrollEvents.error?null:payrollEvents.data)}
+   {payrollSection(locale,payrollEvents.error?null:payrollEvents.data,page,route)}
    {canUseAdminTools&&<a href="/api/uptilldawn/export" className="inline-flex rounded-lg border px-4 py-2 text-sm font-semibold">{({nl:'Uren exporteren (Excel)',fr:'Exporter les heures (Excel)',en:'Export work hours (Excel)',de:'Arbeitsstunden exportieren (Excel)'} as const)[locale]}</a>}
   </main>
  }
