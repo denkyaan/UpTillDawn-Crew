@@ -3795,528 +3795,612 @@
   },
   {
     "file": "app/(app)/portals/administration/modules/[slug]/page.tsx",
-    "line": 71,
-    "kind": "functie",
-    "label": "AdministrationModulePage",
-    "handler": "AdministrationModulePage"
-  },
-  {
-    "file": "app/(app)/portals/administration/modules/[slug]/page.tsx",
-    "line": 168,
+    "line": 137,
     "kind": "Link",
     "label": "← {u.back}",
-    "handler": "href=\"/portals/administration\""
+    "handler": "href={adminTool?\"/admin\":\"/portals/administration\"}"
   },
   {
     "file": "app/(app)/portals/administration/modules/[slug]/page.tsx",
-    "line": 173,
+    "line": 141,
     "kind": "h1",
-    "label": "{adminModule.title[locale]}",
+    "label": "{title}",
     "handler": ""
   },
   {
     "file": "app/(app)/portals/administration/modules/[slug]/page.tsx",
-    "line": 177,
-    "kind": "h2",
-    "label": "{({nl:\"Facturenregister\",fr:\"Registre des factures\",en:\"Invoice register\",de:\"Rechnungsregister\"} as const)[locale]}",
-    "handler": ""
-  },
-  {
-    "file": "app/(app)/portals/administration/modules/[slug]/page.tsx",
-    "line": 178,
-    "kind": "form",
-    "label": "{({nl:\"Factuurtype\",fr:\"Type de facture\",en:\"Invoice type\",de:\"Rechnungstyp\"} as const)[locale]} {({nl:\"Alle types\",fr:\"Tous les types\",en:\"All types\",de:\"Alle Typen\"} as const)[lo",
-    "handler": ""
-  },
-  {
-    "file": "app/(app)/portals/administration/modules/[slug]/page.tsx",
-    "line": 179,
-    "kind": "select",
-    "label": "{({nl:\"Alle types\",fr:\"Tous les types\",en:\"All types\",de:\"Alle Typen\"} as const)[locale]} {({nl:\"Verkoop\",fr:\"Vente\",en:\"Sales\",de:\"Verkauf\"} as const)[locale]} {({nl:\"Aankoop\",fr:",
-    "handler": ""
-  },
-  {
-    "file": "app/(app)/portals/administration/modules/[slug]/page.tsx",
-    "line": 180,
-    "kind": "select",
-    "label": "{({nl:\"Alle statussen\",fr:\"Tous les statuts\",en:\"All statuses\",de:\"Alle Status\"} as const)[locale]} {[\"draft\",\"review\",\"approved\",\"issued\",\"paid\",\"cancelled\"].map(status=> {status}",
-    "handler": ""
-  },
-  {
-    "file": "app/(app)/portals/administration/modules/[slug]/page.tsx",
-    "line": 181,
-    "kind": "input",
-    "label": "",
-    "handler": ""
-  },
-  {
-    "file": "app/(app)/portals/administration/modules/[slug]/page.tsx",
-    "line": 182,
-    "kind": "input",
-    "label": "",
-    "handler": ""
-  },
-  {
-    "file": "app/(app)/portals/administration/modules/[slug]/page.tsx",
-    "line": 183,
-    "kind": "input",
-    "label": "",
-    "handler": ""
-  },
-  {
-    "file": "app/(app)/portals/administration/modules/[slug]/page.tsx",
-    "line": 184,
-    "kind": "input",
-    "label": "",
-    "handler": ""
-  },
-  {
-    "file": "app/(app)/portals/administration/modules/[slug]/page.tsx",
-    "line": 185,
-    "kind": "select",
-    "label": "{({nl:\"Vervaldatum (oudste eerst)\",fr:\"Échéance (croissante)\",en:\"Due date (earliest first)\",de:\"Fälligkeit (aufsteigend)\"} as const)[locale]} {({nl:\"Vervaldatum (nieuwste eerst)\",",
-    "handler": ""
-  },
-  {
-    "file": "app/(app)/portals/administration/modules/[slug]/page.tsx",
-    "line": 186,
-    "kind": "button",
-    "label": "{({nl:\"Filter toepassen\",fr:\"Appliquer les filtres\",en:\"Apply filters\",de:\"Filter anwenden\"} as const)[locale]}",
-    "handler": ""
-  },
-  {
-    "file": "app/(app)/portals/administration/modules/[slug]/page.tsx",
-    "line": 187,
-    "kind": "Link",
-    "label": "{({nl:\"Wissen\",fr:\"Effacer\",en:\"Clear\",de:\"Zurücksetzen\"} as const)[locale]}",
-    "handler": "href=\"/portals/administration/modules/invoices\""
-  },
-  {
-    "file": "app/(app)/portals/administration/modules/[slug]/page.tsx",
-    "line": 189,
-    "kind": "Link",
-    "label": "{doc.document_number??doc.id.slice(0,8)}",
-    "handler": "href={`/portals/administration/modules/invoices/${doc.id}`}"
-  },
-  {
-    "file": "app/(app)/portals/administration/modules/[slug]/page.tsx",
-    "line": 209,
-    "kind": "Link",
-    "label": "{({nl:\"Vorige\",fr:\"Précédent\",en:\"Previous\",de:\"Zurück\"} as const)[locale]}",
-    "handler": "href={`/portals/administration/modules/invoices?${new URLSearchParams({...(invoiceKindFilter?{invoiceKind:invoiceKindFilter}:{}),...(invoiceStatusFilter?{invoiceStatus:invoiceStatusFilter}:{}),...(invoiceNumberFilter?{in"
-  },
-  {
-    "file": "app/(app)/portals/administration/modules/[slug]/page.tsx",
-    "line": 211,
-    "kind": "Link",
-    "label": "{({nl:\"Volgende\",fr:\"Suivant\",en:\"Next\",de:\"Weiter\"} as const)[locale]}",
-    "handler": "href={`/portals/administration/modules/invoices?${new URLSearchParams({...(invoiceKindFilter?{invoiceKind:invoiceKindFilter}:{}),...(invoiceStatusFilter?{invoiceStatus:invoiceStatusFilter}:{}),...(invoiceNumberFilter?{in"
-  },
-  {
-    "file": "app/(app)/portals/administration/modules/[slug]/page.tsx",
-    "line": 217,
-    "kind": "h2",
-    "label": "{({nl:\"Betalingen en herinneringen\",fr:\"Paiements et rappels\",en:\"Payments and reminders\",de:\"Zahlungen und Mahnungen\"} as const)[locale]}",
-    "handler": ""
-  },
-  {
-    "file": "app/(app)/portals/administration/modules/[slug]/page.tsx",
-    "line": 219,
-    "kind": "h3",
-    "label": "{({nl:\"Recente betalingen\",fr:\"Paiements récents\",en:\"Recent payments\",de:\"Letzte Zahlungen\"} as const)[locale]}",
-    "handler": ""
-  },
-  {
-    "file": "app/(app)/portals/administration/modules/[slug]/page.tsx",
-    "line": 220,
-    "kind": "h3",
-    "label": "{({nl:\"Recente betalingsherinneringen\",fr:\"Rappels récents\",en:\"Recent payment reminders\",de:\"Letzte Zahlungserinnerungen\"} as const)[locale]}",
-    "handler": ""
-  },
-  {
-    "file": "app/(app)/portals/administration/modules/[slug]/page.tsx",
-    "line": 222,
-    "kind": "Link",
-    "label": "{({nl:\"Betalingen beheren\",fr:\"Gérer les paiements\",en:\"Manage payments\",de:\"Zahlungen verwalten\"} as const)[locale]}",
-    "handler": "href=\"/portals/administration/finance\""
-  },
-  {
-    "file": "app/(app)/portals/administration/modules/[slug]/page.tsx",
-    "line": 225,
-    "kind": "h2",
-    "label": "{({nl:\"Dossiers voor menselijke controle\",fr:\"Dossiers à vérifier\",en:\"Cases requiring human review\",de:\"Vorgänge zur menschlichen Prüfung\"} as const)[locale]}",
-    "handler": ""
-  },
-  {
-    "file": "app/(app)/portals/administration/modules/[slug]/page.tsx",
-    "line": 230,
-    "kind": "h2",
-    "label": "{({nl:\"Op te volgen taken\",fr:\"Tâches à suivre\",en:\"Tasks to follow up\",de:\"Nachzuverfolgende Aufgaben\"} as const)[locale]}",
-    "handler": ""
-  },
-  {
-    "file": "app/(app)/portals/administration/modules/[slug]/page.tsx",
-    "line": 234,
+    "line": 148,
     "kind": "h2",
     "label": "{({nl:\"Payroll-export van goedgekeurde uren\",fr:\"Export des heures approuvées pour la paie\",en:\"Approved hours for payroll export\",de:\"Genehmigte Stunden für Lohnexport\"} as const)",
     "handler": ""
   },
   {
     "file": "app/(app)/portals/administration/modules/[slug]/page.tsx",
-    "line": 234,
+    "line": 148,
     "kind": "a",
     "label": "{event.name} · CSV",
     "handler": "href={`/api/administration/payroll/export?event=${event.id}`}"
   },
   {
     "file": "app/(app)/portals/administration/modules/[slug]/page.tsx",
-    "line": 235,
+    "line": 151,
+    "kind": "functie",
+    "label": "AdministrationModulePage",
+    "handler": "AdministrationModulePage"
+  },
+  {
+    "file": "app/(app)/portals/administration/modules/[slug]/page.tsx",
+    "line": 183,
+    "kind": "a",
+    "label": "{({nl:'Uren exporteren (Excel)',fr:'Exporter les heures (Excel)',en:'Export work hours (Excel)',de:'Arbeitsstunden exportieren (Excel)'} as const)[locale]}",
+    "handler": "href=\"/api/uptilldawn/export\""
+  },
+  {
+    "file": "app/(app)/portals/administration/modules/[slug]/page.tsx",
+    "line": 289,
+    "kind": "h2",
+    "label": "{({nl:\"Facturenregister\",fr:\"Registre des factures\",en:\"Invoice register\",de:\"Rechnungsregister\"} as const)[locale]}",
+    "handler": ""
+  },
+  {
+    "file": "app/(app)/portals/administration/modules/[slug]/page.tsx",
+    "line": 290,
+    "kind": "form",
+    "label": "{({nl:\"Factuurtype\",fr:\"Type de facture\",en:\"Invoice type\",de:\"Rechnungstyp\"} as const)[locale]} {({nl:\"Alle types\",fr:\"Tous les types\",en:\"All types\",de:\"Alle Typen\"} as const)[lo",
+    "handler": ""
+  },
+  {
+    "file": "app/(app)/portals/administration/modules/[slug]/page.tsx",
+    "line": 291,
+    "kind": "select",
+    "label": "{({nl:\"Alle types\",fr:\"Tous les types\",en:\"All types\",de:\"Alle Typen\"} as const)[locale]} {({nl:\"Verkoop\",fr:\"Vente\",en:\"Sales\",de:\"Verkauf\"} as const)[locale]} {({nl:\"Aankoop\",fr:",
+    "handler": ""
+  },
+  {
+    "file": "app/(app)/portals/administration/modules/[slug]/page.tsx",
+    "line": 292,
+    "kind": "select",
+    "label": "{({nl:\"Alle statussen\",fr:\"Tous les statuts\",en:\"All statuses\",de:\"Alle Status\"} as const)[locale]} {invoiceStatuses.map(status=> {invoiceStatusLabels[locale][status]} )}",
+    "handler": ""
+  },
+  {
+    "file": "app/(app)/portals/administration/modules/[slug]/page.tsx",
+    "line": 293,
+    "kind": "input",
+    "label": "",
+    "handler": ""
+  },
+  {
+    "file": "app/(app)/portals/administration/modules/[slug]/page.tsx",
+    "line": 294,
+    "kind": "input",
+    "label": "",
+    "handler": ""
+  },
+  {
+    "file": "app/(app)/portals/administration/modules/[slug]/page.tsx",
+    "line": 295,
+    "kind": "input",
+    "label": "",
+    "handler": ""
+  },
+  {
+    "file": "app/(app)/portals/administration/modules/[slug]/page.tsx",
+    "line": 296,
+    "kind": "input",
+    "label": "",
+    "handler": ""
+  },
+  {
+    "file": "app/(app)/portals/administration/modules/[slug]/page.tsx",
+    "line": 297,
+    "kind": "select",
+    "label": "{({nl:\"Vervaldatum (oudste eerst)\",fr:\"Échéance (croissante)\",en:\"Due date (earliest first)\",de:\"Fälligkeit (aufsteigend)\"} as const)[locale]} {({nl:\"Vervaldatum (nieuwste eerst)\",",
+    "handler": ""
+  },
+  {
+    "file": "app/(app)/portals/administration/modules/[slug]/page.tsx",
+    "line": 298,
+    "kind": "button",
+    "label": "{({nl:\"Filter toepassen\",fr:\"Appliquer les filtres\",en:\"Apply filters\",de:\"Filter anwenden\"} as const)[locale]}",
+    "handler": ""
+  },
+  {
+    "file": "app/(app)/portals/administration/modules/[slug]/page.tsx",
+    "line": 299,
+    "kind": "Link",
+    "label": "{({nl:\"Wissen\",fr:\"Effacer\",en:\"Clear\",de:\"Zurücksetzen\"} as const)[locale]}",
+    "handler": "href={invoiceWorkspacePath(adminTool)}"
+  },
+  {
+    "file": "app/(app)/portals/administration/modules/[slug]/page.tsx",
+    "line": 301,
+    "kind": "Link",
+    "label": "{doc.document_number??doc.id.slice(0,8)}",
+    "handler": "href={`${invoiceWorkspacePath(adminTool)}/${doc.id}`}"
+  },
+  {
+    "file": "app/(app)/portals/administration/modules/[slug]/page.tsx",
+    "line": 321,
+    "kind": "Link",
+    "label": "{({nl:\"Vorige\",fr:\"Précédent\",en:\"Previous\",de:\"Zurück\"} as const)[locale]}",
+    "handler": "href={`${invoiceWorkspacePath(adminTool)}?${new URLSearchParams({...(invoiceKindFilter?{invoiceKind:invoiceKindFilter}:{}),...(invoiceStatusFilter?{invoiceStatus:invoiceStatusFilter}:{}),...(invoiceNumberFilter?{invoiceN"
+  },
+  {
+    "file": "app/(app)/portals/administration/modules/[slug]/page.tsx",
+    "line": 323,
+    "kind": "Link",
+    "label": "{({nl:\"Volgende\",fr:\"Suivant\",en:\"Next\",de:\"Weiter\"} as const)[locale]}",
+    "handler": "href={`${invoiceWorkspacePath(adminTool)}?${new URLSearchParams({...(invoiceKindFilter?{invoiceKind:invoiceKindFilter}:{}),...(invoiceStatusFilter?{invoiceStatus:invoiceStatusFilter}:{}),...(invoiceNumberFilter?{invoiceN"
+  },
+  {
+    "file": "app/(app)/portals/administration/modules/[slug]/page.tsx",
+    "line": 332,
+    "kind": "h2",
+    "label": "{({nl:\"Betalingen en herinneringen\",fr:\"Paiements et rappels\",en:\"Payments and reminders\",de:\"Zahlungen und Mahnungen\"} as const)[locale]}",
+    "handler": ""
+  },
+  {
+    "file": "app/(app)/portals/administration/modules/[slug]/page.tsx",
+    "line": 334,
+    "kind": "h3",
+    "label": "{({nl:\"Recente betalingen\",fr:\"Paiements récents\",en:\"Recent payments\",de:\"Letzte Zahlungen\"} as const)[locale]}",
+    "handler": ""
+  },
+  {
+    "file": "app/(app)/portals/administration/modules/[slug]/page.tsx",
+    "line": 335,
+    "kind": "h3",
+    "label": "{({nl:\"Recente betalingsherinneringen\",fr:\"Rappels récents\",en:\"Recent payment reminders\",de:\"Letzte Zahlungserinnerungen\"} as const)[locale]}",
+    "handler": ""
+  },
+  {
+    "file": "app/(app)/portals/administration/modules/[slug]/page.tsx",
+    "line": 337,
+    "kind": "Link",
+    "label": "{({nl:\"Betalingen beheren\",fr:\"Gérer les paiements\",en:\"Manage payments\",de:\"Zahlungen verwalten\"} as const)[locale]}",
+    "handler": "href={financeWorkspacePath(adminTool)}"
+  },
+  {
+    "file": "app/(app)/portals/administration/modules/[slug]/page.tsx",
+    "line": 340,
+    "kind": "h2",
+    "label": "{({nl:\"Dossiers voor menselijke controle\",fr:\"Dossiers à vérifier\",en:\"Cases requiring human review\",de:\"Vorgänge zur menschlichen Prüfung\"} as const)[locale]}",
+    "handler": ""
+  },
+  {
+    "file": "app/(app)/portals/administration/modules/[slug]/page.tsx",
+    "line": 345,
+    "kind": "h2",
+    "label": "{({nl:\"Op te volgen taken\",fr:\"Tâches à suivre\",en:\"Tasks to follow up\",de:\"Nachzuverfolgende Aufgaben\"} as const)[locale]}",
+    "handler": ""
+  },
+  {
+    "file": "app/(app)/portals/administration/modules/[slug]/page.tsx",
+    "line": 349,
     "kind": "h2",
     "label": "{({nl:\"Automatische deadlineopvolging\",fr:\"Suivi automatique des échéances\",en:\"Automatic deadline tracking\",de:\"Automatische Fristüberwachung\"} as const)[locale]}",
     "handler": ""
   },
   {
     "file": "app/(app)/portals/administration/modules/[slug]/page.tsx",
-    "line": 237,
+    "line": 351,
     "kind": "h2",
     "label": "{({nl:\"Werkstaten voor rapportage\",fr:\"Feuilles de temps pour rapports\",en:\"Timesheets for reporting\",de:\"Arbeitszeitnachweise für Berichte\"} as const)[locale]}",
     "handler": ""
   },
   {
     "file": "app/(app)/portals/administration/modules/[slug]/page.tsx",
-    "line": 241,
+    "line": 355,
     "kind": "h2",
     "label": "{slug===\"permits\"?({nl:\"Evenementen voor vergunningen\",fr:\"Événements pour les permis\",en:\"Events for permits\",de:\"Veranstaltungen für Genehmigungen\"} as const)[locale]:({nl:\"Evene",
     "handler": ""
   },
   {
     "file": "app/(app)/portals/administration/modules/[slug]/page.tsx",
-    "line": 245,
+    "line": 359,
+    "kind": "Link",
+    "label": "{({nl:'Platformbeheer',fr:'Gestion de la plateforme',en:'Platform management',de:'Plattformverwaltung'} as const)[locale]}",
+    "handler": "href=\"/portals/administration/modules/settings?platform=1\""
+  },
+  {
+    "file": "app/(app)/portals/administration/modules/[slug]/page.tsx",
+    "line": 360,
+    "kind": "Link",
+    "label": "{({nl:'Wijzigingslog',fr:'Journal des modifications',en:'Change log',de:'Änderungsprotokoll'} as const)[locale]}",
+    "handler": "href=\"/portals/administration/modules/settings?audit=1\""
+  },
+  {
+    "file": "app/(app)/portals/administration/modules/[slug]/page.tsx",
+    "line": 362,
     "kind": "h2",
     "label": "{({nl:\"Administratieve roltoewijzingen\",fr:\"Attributions des rôles administratifs\",en:\"Administration role assignments\",de:\"Verwaltungsrollenzuweisungen\"} as const)[locale]}",
     "handler": ""
   },
   {
     "file": "app/(app)/portals/administration/modules/[slug]/page.tsx",
-    "line": 249,
-    "kind": "h2",
-    "label": "{({nl:\"Artiesten en contractdossiers\",fr:\"Artistes et dossiers contractuels\",en:\"Artists and contract cases\",de:\"Künstler und Vertragsakten\"} as const)[locale]}",
-    "handler": ""
-  },
-  {
-    "file": "app/(app)/portals/administration/modules/[slug]/page.tsx",
-    "line": 250,
-    "kind": "Link",
-    "label": "{item.artist_name}",
-    "handler": "href={`/portals/administration/modules/artists/${item.id}/agreement`}"
-  },
-  {
-    "file": "app/(app)/portals/administration/modules/[slug]/page.tsx",
-    "line": 257,
+    "line": 379,
     "kind": "h2",
     "label": "{({nl:\"Evenementen voor ticketopvolging\",fr:\"Événements pour le suivi des billets\",en:\"Events for ticket tracking\",de:\"Veranstaltungen zur Ticketverfolgung\"} as const)[locale]}",
     "handler": ""
   },
   {
     "file": "app/(app)/portals/administration/modules/[slug]/page.tsx",
-    "line": 261,
+    "line": 390,
+    "kind": "Link",
+    "label": "{title[locale]}",
+    "handler": "href={adminTool?'/'+key:'/portals/administration/modules/'+key}"
+  },
+  {
+    "file": "app/(app)/portals/administration/modules/[slug]/page.tsx",
+    "line": 392,
     "kind": "h2",
     "label": "{({nl:\"Inventarisbewegingen\",fr:\"Mouvements de stock\",en:\"Inventory movements\",de:\"Lagerbewegungen\"} as const)[locale]}",
     "handler": ""
   },
   {
     "file": "app/(app)/portals/administration/modules/[slug]/page.tsx",
-    "line": 263,
+    "line": 394,
     "kind": "Link",
     "label": "{({nl:\"Inventaris openen\",fr:\"Ouvrir le stock\",en:\"Open inventory\",de:\"Inventar öffnen\"} as const)[locale]}",
-    "handler": "href=\"/portals/administration/modules/inventory\""
+    "handler": "href={adminTool?\"/admin/management/inventory\":\"/portals/administration/modules/inventory\"}"
   },
   {
     "file": "app/(app)/portals/administration/modules/[slug]/page.tsx",
-    "line": 266,
+    "line": 397,
     "kind": "h2",
     "label": "{({nl:\"Relatieregister\",fr:\"Registre des relations\",en:\"Relationship register\",de:\"Kontaktregister\"} as const)[locale]}",
     "handler": ""
   },
   {
     "file": "app/(app)/portals/administration/modules/[slug]/page.tsx",
-    "line": 268,
+    "line": 399,
     "kind": "Link",
     "label": "{({nl:\"Relaties beheren\",fr:\"Gérer les contacts\",en:\"Manage relationships\",de:\"Kontakte verwalten\"} as const)[locale]}",
-    "handler": "href=\"/portals/administration/counterparties\""
+    "handler": "href={adminTool?\"/admin/management/counterparties\":\"/portals/administration/counterparties\"}"
   },
   {
     "file": "app/(app)/portals/administration/modules/[slug]/page.tsx",
-    "line": 271,
+    "line": 402,
+    "kind": "h2",
+    "label": "{({nl:\"Eventdocumenten en bijlagen\",fr:\"Documents d’événement et pièces jointes\",en:\"Event documents and attachments\",de:\"Veranstaltungsdokumente und Anhänge\"} as const)[locale]}",
+    "handler": ""
+  },
+  {
+    "file": "app/(app)/portals/administration/modules/[slug]/page.tsx",
+    "line": 407,
+    "kind": "a",
+    "label": "{documentRetryLabel}",
+    "handler": "href=\"\""
+  },
+  {
+    "file": "app/(app)/portals/administration/modules/[slug]/page.tsx",
+    "line": 409,
+    "kind": "form",
+    "label": "{({nl:\"Kies een evenement\",fr:\"Choisissez un événement\",en:\"Choose an event\",de:\"Veranstaltung wählen\"} as const)[locale]} {({nl:\"Evenement kiezen…\",fr:\"Choisir un événement…\",en:\"",
+    "handler": ""
+  },
+  {
+    "file": "app/(app)/portals/administration/modules/[slug]/page.tsx",
+    "line": 411,
+    "kind": "select",
+    "label": "{({nl:\"Evenement kiezen…\",fr:\"Choisir un événement…\",en:\"Select an event…\",de:\"Veranstaltung auswählen…\"} as const)[locale]} {documentEventChoices.map(event=> {event.name} )}",
+    "handler": ""
+  },
+  {
+    "file": "app/(app)/portals/administration/modules/[slug]/page.tsx",
+    "line": 413,
+    "kind": "button",
+    "label": "{({nl:\"Open documenten\",fr:\"Ouvrir les documents\",en:\"Open documents\",de:\"Dokumente öffnen\"} as const)[locale]}",
+    "handler": ""
+  },
+  {
+    "file": "app/(app)/portals/administration/modules/[slug]/page.tsx",
+    "line": 418,
     "kind": "h2",
     "label": "{({nl:\"Financieel documentenregister\",fr:\"Registre des documents financiers\",en:\"Financial document register\",de:\"Finanzdokumentenregister\"} as const)[locale]}",
     "handler": ""
   },
   {
     "file": "app/(app)/portals/administration/modules/[slug]/page.tsx",
-    "line": 273,
-    "kind": "Link",
-    "label": "{({nl:\"Documenten en betalingen beheren\",fr:\"Gérer documents et paiements\",en:\"Manage documents and payments\",de:\"Dokumente und Zahlungen verwalten\"} as const)[locale]}",
-    "handler": "href=\"/portals/administration/finance\""
+    "line": 419,
+    "kind": "a",
+    "label": "{documentRetryLabel}",
+    "handler": "href=\"\""
   },
   {
     "file": "app/(app)/portals/administration/modules/[slug]/page.tsx",
-    "line": 276,
+    "line": 420,
+    "kind": "Link",
+    "label": "{({nl:\"Documenten en betalingen beheren\",fr:\"Gérer documents et paiements\",en:\"Manage documents and payments\",de:\"Dokumente und Zahlungen verwalten\"} as const)[locale]}",
+    "handler": "href={financeWorkspacePath(adminTool)}"
+  },
+  {
+    "file": "app/(app)/portals/administration/modules/[slug]/page.tsx",
+    "line": 423,
+    "kind": "Link",
+    "label": "{({nl:'Evenementtaken beheren',fr:'Gérer les tâches événementielles',en:'Manage event tasks',de:'Veranstaltungsaufgaben verwalten'} as const)[locale]}",
+    "handler": "href={eventTasksHref(true)}"
+  },
+  {
+    "file": "app/(app)/portals/administration/modules/[slug]/page.tsx",
+    "line": 424,
     "kind": "h2",
     "label": "{({nl:\"Actuele taken\",fr:\"Tâches actuelles\",en:\"Current tasks\",de:\"Aktuelle Aufgaben\"} as const)[locale]}",
     "handler": ""
   },
   {
     "file": "app/(app)/portals/administration/modules/[slug]/page.tsx",
-    "line": 278,
+    "line": 426,
     "kind": "Link",
     "label": "{({nl:\"Taken beheren\",fr:\"Gérer les tâches\",en:\"Manage tasks\",de:\"Aufgaben verwalten\"} as const)[locale]}",
     "handler": "href=\"#administration-work-queue\""
   },
   {
     "file": "app/(app)/portals/administration/modules/[slug]/page.tsx",
-    "line": 281,
+    "line": 429,
+    "kind": "Link",
+    "label": "{({nl:'Volledig evenementbeheer',fr:'Gestion complète des événements',en:'Full event management',de:'Vollständige Veranstaltungsverwaltung'} as const)[locale]}",
+    "handler": "href=\"/portals/administration/modules/events?view=management\""
+  },
+  {
+    "file": "app/(app)/portals/administration/modules/[slug]/page.tsx",
+    "line": 433,
+    "kind": "form",
+    "label": "{({nl:\"Evenementnaam\",fr:\"Nom\",en:\"Event name\",de:\"Veranstaltungsname\"} as const)[locale]} {({nl:\"Concept opslaan\",fr:\"Enregistrer le brouillon\",en:\"Save draft\",de:\"Entwurf speiche",
+    "handler": "action={saveAdministrationEventDraft}"
+  },
+  {
+    "file": "app/(app)/portals/administration/modules/[slug]/page.tsx",
+    "line": 434,
+    "kind": "input",
+    "label": "",
+    "handler": ""
+  },
+  {
+    "file": "app/(app)/portals/administration/modules/[slug]/page.tsx",
+    "line": 438,
+    "kind": "button",
+    "label": "{({nl:\"Concept opslaan\",fr:\"Enregistrer le brouillon\",en:\"Save draft\",de:\"Entwurf speichern\"} as const)[locale]}",
+    "handler": ""
+  },
+  {
+    "file": "app/(app)/portals/administration/modules/[slug]/page.tsx",
+    "line": 441,
     "kind": "h2",
     "label": "{({nl:\"Evenementenregister\",fr:\"Registre des événements\",en:\"Event register\",de:\"Veranstaltungsregister\"} as const)[locale]}",
     "handler": ""
   },
   {
     "file": "app/(app)/portals/administration/modules/[slug]/page.tsx",
-    "line": 285,
+    "line": 447,
+    "kind": "Link",
+    "label": "{({nl:'Dossier en checklist',fr:'Dossier et liste de contrôle',en:'Event dossier and checklist',de:'Veranstaltungsakte und Checkliste'} as const)[locale]}",
+    "handler": "href={eventCommandPath('administration',item.id)}"
+  },
+  {
+    "file": "app/(app)/portals/administration/modules/[slug]/page.tsx",
+    "line": 450,
+    "kind": "form",
+    "label": "{({nl:\"Evenementnaam\",fr:\"Nom\",en:\"Event name\",de:\"Veranstaltungsname\"} as const)[locale]} {({nl:\"Wijzigingen opslaan\",fr:\"Enregistrer\",en:\"Save changes\",de:\"Änderungen speichern\"}",
+    "handler": "action={saveAdministrationEventDraft}"
+  },
+  {
+    "file": "app/(app)/portals/administration/modules/[slug]/page.tsx",
+    "line": 451,
+    "kind": "input",
+    "label": "",
+    "handler": ""
+  },
+  {
+    "file": "app/(app)/portals/administration/modules/[slug]/page.tsx",
+    "line": 452,
+    "kind": "input",
+    "label": "",
+    "handler": ""
+  },
+  {
+    "file": "app/(app)/portals/administration/modules/[slug]/page.tsx",
+    "line": 456,
+    "kind": "button",
+    "label": "{({nl:\"Wijzigingen opslaan\",fr:\"Enregistrer\",en:\"Save changes\",de:\"Änderungen speichern\"} as const)[locale]}",
+    "handler": ""
+  },
+  {
+    "file": "app/(app)/portals/administration/modules/[slug]/page.tsx",
+    "line": 459,
+    "kind": "Link",
+    "label": "{({nl:\"Evenement beheren\",fr:\"Gérer l’événement\",en:\"Manage event\",de:\"Veranstaltung verwalten\"} as const)[locale]}",
+    "handler": "href={eventManagementPath('administration',item.id)}"
+  },
+  {
+    "file": "app/(app)/portals/administration/modules/[slug]/page.tsx",
+    "line": 463,
     "kind": "h2",
     "label": "{({nl:\"Mijn meldingen\",fr:\"Mes notifications\",en:\"My notifications\",de:\"Meine Benachrichtigungen\"} as const)[locale]}",
     "handler": ""
   },
   {
     "file": "app/(app)/portals/administration/modules/[slug]/page.tsx",
-    "line": 287,
-    "kind": "Link",
-    "label": "{({nl:\"Alle meldingen beheren\",fr:\"Gérer toutes les notifications\",en:\"Manage all notifications\",de:\"Alle Benachrichtigungen verwalten\"} as const)[locale]}",
-    "handler": "href=\"/portals/administration/modules/notifications\""
+    "line": 463,
+    "kind": "form",
+    "label": "{({nl:\"Alle meldingen als gelezen markeren (ook andere pagina’s)\",fr:\"Marquer toutes les notifications comme lues (toutes les pages)\",en:\"Mark all notifications as read (all pages)",
+    "handler": "action={markAllAdministrationNotificationsRead}"
   },
   {
     "file": "app/(app)/portals/administration/modules/[slug]/page.tsx",
-    "line": 290,
-    "kind": "h2",
-    "label": "{({nl:\"Ingediende werkuren\",fr:\"Heures soumises\",en:\"Submitted timesheets\",de:\"Eingereichte Arbeitszeiten\"} as const)[locale]}",
+    "line": 463,
+    "kind": "button",
+    "label": "{({nl:\"Alle meldingen als gelezen markeren (ook andere pagina’s)\",fr:\"Marquer toutes les notifications comme lues (toutes les pages)\",en:\"Mark all notifications as read (all pages)",
     "handler": ""
   },
   {
     "file": "app/(app)/portals/administration/modules/[slug]/page.tsx",
-    "line": 292,
+    "line": 464,
     "kind": "Link",
-    "label": "{({nl:\"Werkroosters beheren\",fr:\"Gérer les plannings\",en:\"Manage rosters\",de:\"Dienstpläne verwalten\"} as const)[locale]}",
-    "handler": "href=\"/portals/administration/rosters\""
+    "label": "{({nl:\"Openen\",fr:\"Ouvrir\",en:\"Open\",de:\"Öffnen\"} as const)[locale]}",
+    "handler": "href={administrationNotificationHref(item.link)!}"
   },
   {
     "file": "app/(app)/portals/administration/modules/[slug]/page.tsx",
-    "line": 295,
+    "line": 464,
+    "kind": "form",
+    "label": "{({nl:\"Markeer gelezen\",fr:\"Marquer comme lu\",en:\"Mark read\",de:\"Als gelesen markieren\"} as const)[locale]}",
+    "handler": "action={markAdministrationNotificationRead}"
+  },
+  {
+    "file": "app/(app)/portals/administration/modules/[slug]/page.tsx",
+    "line": 464,
+    "kind": "input",
+    "label": "",
+    "handler": ""
+  },
+  {
+    "file": "app/(app)/portals/administration/modules/[slug]/page.tsx",
+    "line": 464,
+    "kind": "button",
+    "label": "{({nl:\"Markeer gelezen\",fr:\"Marquer comme lu\",en:\"Mark read\",de:\"Als gelesen markieren\"} as const)[locale]}",
+    "handler": ""
+  },
+  {
+    "file": "app/(app)/portals/administration/modules/[slug]/page.tsx",
+    "line": 465,
+    "kind": "Link",
+    "label": "{({nl:\"Vorige\",fr:\"Précédent\",en:\"Previous\",de:\"Zurück\"} as const)[locale]}",
+    "handler": "href={`/portals/administration/modules/notifications?notificationPage=${notificationPageNumber-1}`}"
+  },
+  {
+    "file": "app/(app)/portals/administration/modules/[slug]/page.tsx",
+    "line": 465,
+    "kind": "Link",
+    "label": "{({nl:\"Volgende\",fr:\"Suivant\",en:\"Next\",de:\"Weiter\"} as const)[locale]}",
+    "handler": "href={`/portals/administration/modules/notifications?notificationPage=${notificationPageNumber+1}`}"
+  },
+  {
+    "file": "app/(app)/portals/administration/modules/[slug]/page.tsx",
+    "line": 469,
     "kind": "Link",
     "label": "{({nl:\"DJ-boeking toevoegen\",fr:\"Ajouter une réservation DJ\",en:\"Add DJ booking\",de:\"DJ-Buchung hinzufügen\"} as const)[locale]}",
-    "handler": "href=\"/portals/administration/modules/artists/new\""
+    "handler": "href={(adminTool?adminArtistRegisterPath:\"/portals/administration/modules/artists\")+\"/new\"}"
   },
   {
     "file": "app/(app)/portals/administration/modules/[slug]/page.tsx",
-    "line": 297,
+    "line": 471,
     "kind": "h3",
     "label": "{({nl:\"Openstaande DJ-opvolgingen\",fr:\"Suivis DJ en attente\",en:\"Pending DJ follow-ups\",de:\"Offene DJ-Nachverfolgungen\"} as const)[locale]}",
     "handler": ""
   },
   {
     "file": "app/(app)/portals/administration/modules/[slug]/page.tsx",
-    "line": 302,
+    "line": 477,
     "kind": "Link",
     "label": "{item.artist_name}",
-    "handler": "href={`/portals/administration/modules/artists/${item.id}`}"
+    "handler": "href={detailHref}"
   },
   {
     "file": "app/(app)/portals/administration/modules/[slug]/page.tsx",
-    "line": 307,
+    "line": 482,
     "kind": "h2",
     "label": "{({nl:\"DJ-boekingsregister\",fr:\"Registre des réservations DJ\",en:\"DJ booking register\",de:\"DJ-Buchungsregister\"} as const)[locale]}",
     "handler": ""
   },
   {
     "file": "app/(app)/portals/administration/modules/[slug]/page.tsx",
-    "line": 309,
+    "line": 484,
     "kind": "Link",
     "label": "{booking.artist_name}",
-    "handler": "href={`/portals/administration/modules/artists/${booking.id}`}"
+    "handler": "href={href}"
   },
   {
     "file": "app/(app)/portals/administration/modules/[slug]/page.tsx",
-    "line": 313,
+    "line": 488,
     "kind": "h2",
     "label": "{({nl:\"DJ-bookings voorbereiden\",fr:\"Préparer les réservations DJ\",en:\"Prepare DJ bookings\",de:\"DJ-Buchungen vorbereiten\"} as const)[locale]}",
     "handler": ""
   },
   {
     "file": "app/(app)/portals/administration/modules/[slug]/page.tsx",
-    "line": 316,
+    "line": 491,
     "kind": "Link",
     "label": "{({nl:\"Contacten openen\",fr:\"Ouvrir les contacts\",en:\"Open contacts\",de:\"Kontakte öffnen\"} as const)[locale]}",
-    "handler": "href=\"/portals/administration/contacts\""
+    "handler": "href={adminTool?\"/admin/management/counterparties\":\"/portals/administration/counterparties\"}"
   },
   {
     "file": "app/(app)/portals/administration/modules/[slug]/page.tsx",
-    "line": 317,
+    "line": 492,
     "kind": "Link",
     "label": "{({nl:\"Evenementen openen\",fr:\"Ouvrir les événements\",en:\"Open events\",de:\"Veranstaltungen öffnen\"} as const)[locale]}",
-    "handler": "href=\"/portals/administration/modules/events\""
+    "handler": "href={adminTool?\"/events\":\"/portals/administration/modules/events\"}"
   },
   {
     "file": "app/(app)/portals/administration/modules/[slug]/page.tsx",
-    "line": 322,
-    "kind": "h2",
-    "label": "{({nl:\"Evenementen voor boekingsplanning\",fr:\"Événements pour les réservations\",en:\"Events for booking planning\",de:\"Veranstaltungen für Buchungen\"} as const)[locale]}",
-    "handler": ""
-  },
-  {
-    "file": "app/(app)/portals/administration/modules/[slug]/page.tsx",
-    "line": 328,
+    "line": 496,
     "kind": "h2",
     "label": "{({nl:\"Promotiebeheer\",fr:\"Gestion de la promotion\",en:\"Promotion management\",de:\"Promotion verwalten\"} as const)[locale]}",
     "handler": ""
   },
   {
     "file": "app/(app)/portals/administration/modules/[slug]/page.tsx",
-    "line": 331,
+    "line": 499,
     "kind": "Link",
     "label": "{({nl:\"Promotietaken\",fr:\"Tâches promotionnelles\",en:\"Promotion tasks\",de:\"Promotionsaufgaben\"} as const)[locale]}",
-    "handler": "href=\"/portals/promotion/tasks\""
+    "handler": "href={adminTool?\"/admin/management/promotion-tasks\":\"/portals/administration/promotion-tasks\"}"
   },
   {
     "file": "app/(app)/portals/administration/modules/[slug]/page.tsx",
-    "line": 332,
+    "line": 500,
     "kind": "Link",
     "label": "{({nl:\"Strikes en blokkeringen\",fr:\"Avertissements et blocages\",en:\"Strikes and restrictions\",de:\"Verwarnungen und Sperren\"} as const)[locale]}",
-    "handler": "href=\"/portals/administration/promotion-discipline\""
+    "handler": "href={adminTool?\"/admin/management/promotion-discipline\":\"/portals/administration/promotion-discipline\"}"
   },
   {
     "file": "app/(app)/portals/administration/modules/[slug]/page.tsx",
-    "line": 337,
+    "line": 507,
     "kind": "h2",
     "label": "{({nl:\"Filter op evenement\",fr:\"Filtrer par événement\",en:\"Filter by event\",de:\"Nach Veranstaltung filtern\"} as const)[locale]}",
     "handler": ""
   },
   {
     "file": "app/(app)/portals/administration/modules/[slug]/page.tsx",
-    "line": 340,
+    "line": 510,
     "kind": "Link",
     "label": "{({nl:\"Alle evenementen\",fr:\"Tous les événements\",en:\"All events\",de:\"Alle Veranstaltungen\"} as const)[locale]}",
-    "handler": "href=\"/portals/administration/modules/inventory\""
+    "handler": "href={inventoryPath}"
   },
   {
     "file": "app/(app)/portals/administration/modules/[slug]/page.tsx",
-    "line": 341,
+    "line": 511,
     "kind": "Link",
     "label": "{event.name}",
-    "handler": "href={`/portals/administration/modules/inventory?event=${encodeURIComponent(event.id)}`}"
+    "handler": "href={`${inventoryPath}?event=${encodeURIComponent(event.id)}`}"
   },
   {
     "file": "app/(app)/portals/administration/modules/[slug]/page.tsx",
-    "line": 347,
+    "line": 516,
     "kind": "h2",
     "label": "{({nl:\"Afwijkingen per evenement\",fr:\"Écarts par événement\",en:\"Discrepancies by event\",de:\"Abweichungen pro Veranstaltung\"} as const)[locale]}",
     "handler": ""
   },
   {
     "file": "app/(app)/portals/administration/modules/[slug]/page.tsx",
-    "line": 354,
+    "line": 523,
     "kind": "h2",
     "label": "{({nl:\"Actuele gegevens\",fr:\"Données actuelles\",en:\"Live records\",de:\"Aktuelle Daten\"} as const)[locale]}",
     "handler": ""
   },
   {
     "file": "app/(app)/portals/administration/modules/[slug]/page.tsx",
-    "line": 362,
+    "line": 531,
     "kind": "Link",
     "label": "{({nl:\"Vorige\",fr:\"Précédente\",en:\"Previous\",de:\"Zurück\"} as const)[locale]}",
-    "handler": "href={`/portals/administration/modules/inventory?page=${inventoryPage-1}${selectedEvent?`&event=${encodeURIComponent(selectedEvent)}`:\"\"}`}"
+    "handler": "href={`${inventoryPath}?page=${inventoryPage-1}${selectedEvent?`&event=${encodeURIComponent(selectedEvent)}`:\"\"}`}"
   },
   {
     "file": "app/(app)/portals/administration/modules/[slug]/page.tsx",
-    "line": 363,
+    "line": 532,
     "kind": "Link",
     "label": "{({nl:\"Volgende\",fr:\"Suivante\",en:\"Next\",de:\"Weiter\"} as const)[locale]}",
-    "handler": "href={`/portals/administration/modules/inventory?page=${inventoryPage+1}${selectedEvent?`&event=${encodeURIComponent(selectedEvent)}`:\"\"}`}"
-  },
-  {
-    "file": "app/(app)/portals/administration/modules/[slug]/page.tsx",
-    "line": 368,
-    "kind": "h2",
-    "label": "{section[locale]}",
-    "handler": ""
-  },
-  {
-    "file": "app/(app)/portals/administration/modules/[slug]/page.tsx",
-    "line": 371,
-    "kind": "Link",
-    "label": "{operationalModuleLabels[locale]} →",
-    "handler": "href={operationalModuleLinks[slug]}"
-  },
-  {
-    "file": "app/(app)/portals/administration/modules/[slug]/page.tsx",
-    "line": 376,
-    "kind": "h2",
-    "label": "{({nl:\"Financiële documenten beheren\",fr:\"Gérer les documents financiers\",en:\"Manage financial documents\",de:\"Finanzdokumente verwalten\"} as const)[locale]}",
-    "handler": ""
-  },
-  {
-    "file": "app/(app)/portals/administration/modules/[slug]/page.tsx",
-    "line": 378,
-    "kind": "Link",
-    "label": "{u.finance} →",
-    "handler": "href=\"/portals/administration/finance\""
-  },
-  {
-    "file": "app/(app)/portals/administration/modules/[slug]/page.tsx",
-    "line": 381,
-    "kind": "h2",
-    "label": "{({nl:\"Meldingen beheren\",fr:\"Gérer les notifications\",en:\"Manage notifications\",de:\"Benachrichtigungen verwalten\"} as const)[locale]}",
-    "handler": ""
-  },
-  {
-    "file": "app/(app)/portals/administration/modules/[slug]/page.tsx",
-    "line": 383,
-    "kind": "Link",
-    "label": "{({nl:\"Open meldingen\",fr:\"Ouvrir les notifications\",en:\"Open notifications\",de:\"Benachrichtigungen öffnen\"} as const)[locale]} →",
-    "handler": "href=\"/portals/administration/modules/notifications\""
-  },
-  {
-    "file": "app/(app)/portals/administration/modules/[slug]/page.tsx",
-    "line": 386,
-    "kind": "h2",
-    "label": "{({nl:\"Taken opvolgen\",fr:\"Suivi des tâches\",en:\"Track tasks\",de:\"Aufgaben verfolgen\"} as const)[locale]}",
-    "handler": ""
-  },
-  {
-    "file": "app/(app)/portals/administration/modules/[slug]/page.tsx",
-    "line": 387,
-    "kind": "Link",
-    "label": "{({nl:\"Open taken\",fr:\"Ouvrir les tâches\",en:\"Open tasks\",de:\"Aufgaben öffnen\"} as const)[locale]} →",
-    "handler": "href=\"#administration-work-queue\""
-  },
-  {
-    "file": "app/(app)/portals/administration/modules/[slug]/page.tsx",
-    "line": 389,
-    "kind": "Link",
-    "label": "{({nl:\"Administratieve werkroosters\",fr:\"Plannings administratifs\",en:\"Administrative rosters\",de:\"Administrative Dienstpläne\"} as const)[locale]} →",
-    "handler": "href=\"/portals/administration/rosters\""
-  },
-  {
-    "file": "app/(app)/portals/administration/modules/[slug]/page.tsx",
-    "line": 391,
-    "kind": "h2",
-    "label": "{u.related}",
-    "handler": ""
-  },
-  {
-    "file": "app/(app)/portals/administration/modules/[slug]/page.tsx",
-    "line": 392,
-    "kind": "Link",
-    "label": "{u.finance} →",
-    "handler": "href=\"/portals/administration/finance\""
+    "handler": "href={`${inventoryPath}?page=${inventoryPage+1}${selectedEvent?`&event=${encodeURIComponent(selectedEvent)}`:\"\"}`}"
   },
   {
     "file": "app/(app)/portals/administration/modules/ai/page.tsx",
@@ -19514,5 +19598,12 @@
     "kind": "functie",
     "label": "taskStatusLabel",
     "handler": "taskStatusLabel"
+  },
+  {
+    "file": "app/(app)/admin/management/inventory/page.tsx",
+    "line": 5,
+    "kind": "functie",
+    "label": "Page",
+    "handler": "Page"
   }
 ]
