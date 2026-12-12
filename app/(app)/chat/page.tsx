@@ -1,4 +1,6 @@
 import { createClient } from '@/lib/supabase/crew-server'
+import { ChatLoadRecovery } from '@/components/crew/chat-load-recovery'
+import { translateRuntimeUi } from '@/lib/ui-translation-runtime'
 import { LazyChatClient } from '@/components/crew/lazy-chat-client'
 import { PromotionPrivateChatStarter } from '@/components/promotion/promotion-private-chat-starter'
 import { requestUiLocale } from '@/lib/server-locale'
@@ -25,7 +27,14 @@ export default async function Page({searchParams,promotionOnly=false}:{searchPar
     s.from('events').select('id,start_at,end_at,status,image_url').order('start_at').abortSignal(chatSignal),
   ],3)
 
-  const promotionDirectory=promotionOnly?await s.rpc('upt_promotion_directory'):null
+  if(error){
+    const locale=await requestUiLocale()
+    return <main className="mx-auto max-w-4xl p-4 md:p-8">
+      <ChatLoadRecovery message={translateRuntimeUi('Gesprekken konden niet worden geladen.',locale)} retry={translateRuntimeUi('Opnieuw proberen',locale)}/>
+    </main>
+  }
+
+  const promotionDirectory=promotionOnly?await s.rpc('upt_promotion_directory').abortSignal(chatSignal):null
   // The private-chat UI in Promotion shows only peers granted to that portal.
   // The existing chat RPCs and RLS remain the authority for actual messages.
   const eligiblePromotionIds=new Set((promotionDirectory?.data??[]).filter(person=>person.portal_label==='promotion').map(person=>person.id))
@@ -37,6 +46,7 @@ export default async function Page({searchParams,promotionOnly=false}:{searchPar
   const profilePhotoUrls=await signedDirectoryPhotoUrls(
     chatDirectory,
     (paths,expiresIn)=>s.storage.from('profile-photos').createSignedUrls(paths,expiresIn),
+    AbortSignal.any([chatSignal,AbortSignal.timeout(2_000)]),
   )
 
   // chat_channels is already protected by upt_can_read_channel RLS. Do not apply a
@@ -84,11 +94,12 @@ export default async function Page({searchParams,promotionOnly=false}:{searchPar
 
   if(promotionOnly&&!ordered.length){
     const locale=await requestUiLocale()
+    if(promotionDirectory?.error)return <ChatLoadRecovery message={translateRuntimeUi('Gesprekken konden niet worden geladen.',locale)} retry={translateRuntimeUi('Opnieuw proberen',locale)}/>
     return <PromotionPrivateChatStarter locale={locale} members={promotionDirectory?.data??[]} userId={user.id}/>
   }
 
   return <main className={promotionOnly?"mx-auto max-w-4xl p-0 pb-2":"mx-auto max-w-4xl p-0 pb-24 md:p-8 md:pb-8"}>
     {promotionOnly&&promotionDirectory?.error&&<p role="alert" className="rounded-xl border border-amber-500/40 p-3 text-sm">{({nl:"De namenlijst kon niet worden geladen. Sommige afzenders worden mogelijk zonder naam weergegeven.",fr:"La liste des noms est indisponible. Certains expéditeurs peuvent apparaître sans nom.",en:"The member directory is unavailable. Some senders may appear without names.",de:"Das Mitgliederverzeichnis ist nicht verfügbar. Einige Absender werden möglicherweise ohne Namen angezeigt."} as const)[await requestUiLocale()]}</p>}
-    {error?<p className="p-4">Gesprekken konden niet worden geladen.</p>:<LazyChatClient channels={ordered} defaultChannelId={defaultChannelId} userId={user.id} crewDirectory={chatDirectory} isAdmin={current.realIsAdmin||current.isOwner} profilePhotoUrls={profilePhotoUrls} channelImages={channelImages} privatePeerNames={privatePeerNames} privatePeerIds={privatePeerIds} initialChannelStates={initialChannelStates} focusMessageId={params.message||null} chatBasePath={promotionOnly?'/portals/promotion/chats':params.administration==='1'?'/portals/administration/chat':'/chat'}/>} 
+    <LazyChatClient channels={ordered} defaultChannelId={defaultChannelId} userId={user.id} crewDirectory={chatDirectory} isAdmin={current.realIsAdmin||current.isOwner} profilePhotoUrls={profilePhotoUrls} channelImages={channelImages} privatePeerNames={privatePeerNames} privatePeerIds={privatePeerIds} initialChannelStates={initialChannelStates} focusMessageId={params.message||null} chatBasePath={promotionOnly?'/portals/promotion/chats':params.administration==='1'?'/portals/administration/chat':'/chat'}/>
   </main>
 }

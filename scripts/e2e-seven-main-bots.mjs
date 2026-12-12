@@ -5,6 +5,7 @@ import assert from 'node:assert/strict'
 import {randomUUID} from 'node:crypto'
 import {mkdir,writeFile} from 'node:fs/promises'
 import {chromium} from 'playwright'
+import {roleTimeoutDom} from '../modern/tests/qa-role-timeout-diagnostics.mjs'
 import {mainAuditRequestAllowed} from './main-audit-readonly-transport.mjs'
 import {administrationNavigationGroups,administrationRoute} from '../lib/administration/navigation.ts'
 
@@ -46,8 +47,9 @@ async function recordFailure(page,role,locale,viewport,step,error){
  // console strings or database error bodies in a public CI artifact.
  const screenshot=published?undefined:dir+'/'+name+'.png'
  if(screenshot)await page.screenshot({path:screenshot,fullPage:true,timeout:10000}).catch(()=>{})
+ const diagnostic=published&&step==='allow-/chat'?await page.evaluate(roleTimeoutDom).catch(()=>null):null
  const issue={role,locale,viewport:viewport.width,step,
-  description:published?(error?.name||'journey failed'):scrub(error),screenshot}
+  description:published?(error?.name||'journey failed'):scrub(error),screenshot,...(diagnostic?{diagnostic}:{})}
  errors.push(issue)
  console.error('FAIL '+JSON.stringify(issue))
 }
@@ -88,13 +90,16 @@ async function assertAllowed(page,path,validPaths=[path]){
  if(published){
   // Wait on the actual protected-page outcome. A fixed shell, hidden first
   // heading, React skeleton and login redirects are not successful pages.
-  await page.waitForFunction(({allowed,route})=>{
+  const verdict=await page.waitForFunction(({allowed,route})=>{
    const visible=node=>node instanceof HTMLElement&&node.getClientRects().length>0
     &&getComputedStyle(node).visibility!=='hidden'
    if(!allowed.includes(location.pathname))return false
    const shell=[...document.querySelectorAll('[data-app-shell-ready="true"]')].find(visible)
    if(!shell||shell.querySelector('[data-route-loading="true"],[data-app-error="true"]'))return false
    const actual=location.pathname
+   // Leave the audit red on a readable recovery screen, but do not disguise
+   // a real data-read failure as an unexplained twelve-second route timeout.
+   if(actual==='/chat'&&shell.querySelector('[data-chat-read-error="true"]'))return 'chat-read-error'
    const selectors=actual==='/chat'?'section textarea,section h1,main h1'
     :actual==='/tasks'?'[data-staff-tasks-hydrated="true"]'
     :actual==='/portals/administration'?'[data-administration-overview-ready="true"] h1'
@@ -106,6 +111,9 @@ async function assertAllowed(page,path,validPaths=[path]){
    }
    return true
   },{allowed:validPaths,route:path},{timeout:12000})
+  const state=await verdict.jsonValue()
+  await verdict.dispose()
+  if(state==='chat-read-error')throw Object.assign(new Error('Chat route reported a read failure'),{name:'ChatReadUnavailable'})
  }else{
  const ready=path==='/chat'?'section textarea, section h1'
   :path==='/portals/administration'?'[data-administration-overview-ready="true"] h1'
