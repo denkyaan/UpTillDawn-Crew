@@ -1,6 +1,8 @@
 import {StrictMode,Suspense,lazy,useEffect} from 'react'
 import {createRoot} from 'react-dom/client'
 import {BrowserRouter,Route,Routes,useNavigate} from 'react-router-dom'
+import {trackRoutePreloadFailure} from './shared/route-load-recovery'
+window.addEventListener('vite:preloadError',trackRoutePreloadFailure)
 const OriginalAuth=lazy(()=>import('./screens/original-auth'))
 const OriginalApplication=lazy(()=>import('./screens/original-application'))
 function NavigationBridge(){
