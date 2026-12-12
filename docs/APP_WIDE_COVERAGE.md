@@ -284,7 +284,8 @@ records and database replies are synthetic; no provider or live events.
 ### Shared client error guidance
 
 Functional tests import the real shared error handler and UI translation
-runtime. They verify localized feedback for offline/timeout, conflicting
+runtime. The error-specific copy is shipped with that handler, not in the
+initial application shell. They verify localized feedback for offline/timeout, conflicting
 data, sign-in, permissions, duplicates, validation and inactive event or
 shift paths in NL/FR/EN/DE. Safe domain guidance is preserved and known
 technical database diagnostics are not surfaced directly. This checks
