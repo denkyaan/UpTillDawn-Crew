@@ -5,13 +5,13 @@ import { createTask, removeTaskAssignment } from '@/lib/actions/uptilldawn'
 import { createClient } from '@/lib/supabase/crew-server'
 import { boundedQueries } from '@/lib/administration/bounded-queries'
 import { TaskControls } from '@/components/crew/task-controls'
+import { taskStatusLabel } from '@/lib/crew-task-copy'
 import { ManagerOnly } from '@/components/auth/manager-only'
 import { StaffAvailability, StaffUnavailableMessage } from '@/components/auth/staff-availability'
 import {
   AssignmentScopeFields,
   type AssignmentMembership,
 } from '@/components/crew/assignment-scope-fields'
-import { nlStatus } from '@/lib/ui-nl'
 import type { Tables } from '@/types/crew-database'
 import { redirect } from 'next/navigation'
 import { getCurrentUser } from '@/lib/actions/auth'
@@ -26,6 +26,7 @@ export default async function Page({searchParams}:{searchParams?:Promise<{event?
   const params=searchParams?await searchParams:{}
   const current = await getCurrentUser()
   if (!current) return null
+  const locale=await requestUiLocale()
   // Staff task status, checklists and equipment now run through browser
   // RLS; never SSR the large manager form/checklist tree on Workers Free.
   const s = await createClient()
@@ -114,7 +115,7 @@ export default async function Page({searchParams}:{searchParams?:Promise<{event?
   const exactAssignment=findResponsibleNotificationTarget(visibleAssignments,requestedTask,params,item=>item.tasks)
   const taskAnchor=!error&&exactAssignment&&requestedTask?'task-'+requestedTask:null
   const unavailableCopy=params.task!==undefined&&!taskAnchor&&!error
-    ?responsibleNotificationUnavailable[await requestUiLocale()]
+    ?responsibleNotificationUnavailable[locale]
     :null
   visibleAssignments=[...visibleAssignments].sort((a,b)=>{
     const score=(item:typeof visibleAssignments[number])=>Number(Boolean(params.user&&item.user_id===params.user))*4+Number(Boolean(params.workplace&&item.tasks?.workplace_id===params.workplace))*2+Number(Boolean(params.event&&item.tasks?.event_id===params.event))
@@ -291,9 +292,9 @@ export default async function Page({searchParams}:{searchParams?:Promise<{event?
                     </a>
               })}
             </div>}
-            <p className="mt-2 text-sm text-muted-foreground">Voor: {t.user_id === user.id ? 'Jij' : people.find(p => p.id === t.user_id)?.full_name || 'Personeelslid'} · {t.confirmed_at ? nlStatus(t.status) : 'Wacht op bevestiging'}</p>
+            <p className="mt-2 text-sm text-muted-foreground">Voor: {t.user_id === user.id ? 'Jij' : people.find(p => p.id === t.user_id)?.full_name || 'Personeelslid'} · {t.confirmed_at ? taskStatusLabel(locale,t.status) : 'Wacht op bevestiging'}</p>
           </div>
-          {t.user_id === user.id && <TaskControls id={t.id} userId={user.id} confirmed={Boolean(t.confirmed_at)}/>}
+          {t.user_id === user.id && <TaskControls id={t.id} userId={user.id} confirmed={Boolean(t.confirmed_at)} locale={locale}/>}
         </div>
         {canManage && <ManagerOnly><form action={removeTaskAssignment} className="mt-3 border-t pt-3">
           <input type="hidden" name="assignment_id" value={t.id}/>

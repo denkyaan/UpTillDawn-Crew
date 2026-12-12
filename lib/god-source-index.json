@@ -1912,28 +1912,63 @@
   },
   {
     "file": "app/(app)/incidents/page.tsx",
-    "line": 15,
+    "line": 19,
     "kind": "functie",
     "label": "Page",
     "handler": "Page"
   },
   {
     "file": "app/(app)/incidents/page.tsx",
-    "line": 98,
+    "line": 33,
     "kind": "h1",
-    "label": "{manager?'Help':'Urgent melden'}",
+    "label": "{helpCopy.noShift}",
     "handler": ""
   },
   {
     "file": "app/(app)/incidents/page.tsx",
-    "line": 120,
+    "line": 39,
+    "kind": "h1",
+    "label": "{dossierCopy.heading}",
+    "handler": ""
+  },
+  {
+    "file": "app/(app)/incidents/page.tsx",
+    "line": 41,
+    "kind": "a",
+    "label": "{failed?dossierCopy.retry:dossierCopy.overview}",
+    "handler": "href={failed?'':'?'}"
+  },
+  {
+    "file": "app/(app)/incidents/page.tsx",
+    "line": 157,
+    "kind": "h1",
+    "label": "{scopedHelp?helpCopy.heading:manager?'Help':'Urgent melden'}",
+    "handler": ""
+  },
+  {
+    "file": "app/(app)/incidents/page.tsx",
+    "line": 172,
+    "kind": "h2",
+    "label": "{dossierCopy.heading} : {scopedEvent.name}",
+    "handler": ""
+  },
+  {
+    "file": "app/(app)/incidents/page.tsx",
+    "line": 173,
+    "kind": "a",
+    "label": "{dossierCopy.overview}",
+    "handler": "href=\"?\""
+  },
+  {
+    "file": "app/(app)/incidents/page.tsx",
+    "line": 185,
     "kind": "h2",
     "label": "{manager?'Open help oproepen':'Mijn help oproepen'}",
     "handler": ""
   },
   {
     "file": "app/(app)/incidents/page.tsx",
-    "line": 148,
+    "line": 231,
     "kind": "a",
     "label": "{/* eslint-disable-next-line @next/next/no-img-element */}",
     "handler": "href={url}"
@@ -9605,24 +9640,24 @@
   },
   {
     "file": "components/crew/incident-controls.tsx",
-    "line": 7,
+    "line": 18,
     "kind": "functie",
     "label": "IncidentControls",
     "handler": "IncidentControls"
   },
   {
     "file": "components/crew/incident-controls.tsx",
-    "line": 32,
+    "line": 50,
     "kind": "button",
-    "label": "ERKENNEN",
-    "handler": "onClick={() => run('acknowledge')}"
+    "label": "{copy.acknowledge}",
+    "handler": "onClick={() => void run('acknowledge')}"
   },
   {
     "file": "components/crew/incident-controls.tsx",
-    "line": 33,
+    "line": 51,
     "kind": "button",
-    "label": "OPGELOST",
-    "handler": "onClick={() => run('resolve')}"
+    "label": "{copy.resolve}",
+    "handler": "onClick={() => void run('resolve')}"
   },
   {
     "file": "components/crew/incident-form.tsx",
@@ -11103,24 +11138,24 @@
   },
   {
     "file": "components/crew/task-controls.tsx",
-    "line": 14,
+    "line": 13,
     "kind": "functie",
     "label": "TaskControls",
     "handler": "TaskControls"
   },
   {
     "file": "components/crew/task-controls.tsx",
-    "line": 43,
+    "line": 63,
     "kind": "button",
-    "label": "TAAK BEVESTIGEN",
-    "handler": "onClick={confirm}"
+    "label": "{copy.confirm}",
+    "handler": "onClick={() => void run()}"
   },
   {
     "file": "components/crew/task-controls.tsx",
-    "line": 56,
+    "line": 76,
     "kind": "button",
-    "label": "{status.label}",
-    "handler": "onClick={async () => {\n        setBusy(true)\n        setError('')\n        try {\n          if (navigator.onLine) {\n            const { error: statusError } = await s.rpc('upt_update_task_status', { p_assignment: id, p_sta"
+    "label": "{copy.names[index]}",
+    "handler": "onClick={() => void run(status)}"
   },
   {
     "file": "components/crew/time-correction-form.tsx",
@@ -19108,5 +19143,320 @@
     "kind": "button",
     "label": "{copy.save}",
     "handler": "onClick={()=>void save()}"
+  },
+  {
+    "file": "app/(app)/tasks/manager-page.tsx",
+    "line": 25,
+    "kind": "functie",
+    "label": "Page",
+    "handler": "Page"
+  },
+  {
+    "file": "app/(app)/tasks/manager-page.tsx",
+    "line": 86,
+    "kind": "h1",
+    "label": "Taken",
+    "handler": ""
+  },
+  {
+    "file": "app/(app)/tasks/manager-page.tsx",
+    "line": 220,
+    "kind": "h1",
+    "label": "Taken",
+    "handler": ""
+  },
+  {
+    "file": "app/(app)/tasks/manager-page.tsx",
+    "line": 222,
+    "kind": "a",
+    "label": "Evenementtaken beheren",
+    "handler": "href=\"/admin/management/event-tasks\""
+  },
+  {
+    "file": "app/(app)/tasks/manager-page.tsx",
+    "line": 223,
+    "kind": "a",
+    "label": "Promotietaken beheren",
+    "handler": "href=\"/admin/management/promotion-tasks\""
+  },
+  {
+    "file": "app/(app)/tasks/manager-page.tsx",
+    "line": 230,
+    "kind": "form",
+    "label": "({ id: workplace.id, name: workplace.name, event_id: workplace.event_id }))} people={people} memberships={memberships} isAdmin={isAdmin} showEventSelect workplaceRequired={!isAdmin",
+    "handler": "action={createTask}"
+  },
+  {
+    "file": "app/(app)/tasks/manager-page.tsx",
+    "line": 245,
+    "kind": "input",
+    "label": "",
+    "handler": ""
+  },
+  {
+    "file": "app/(app)/tasks/manager-page.tsx",
+    "line": 246,
+    "kind": "textarea",
+    "label": "",
+    "handler": ""
+  },
+  {
+    "file": "app/(app)/tasks/manager-page.tsx",
+    "line": 249,
+    "kind": "input",
+    "label": "",
+    "handler": ""
+  },
+  {
+    "file": "app/(app)/tasks/manager-page.tsx",
+    "line": 252,
+    "kind": "button",
+    "label": "TAAK AANMAKEN & TOEWIJZEN",
+    "handler": ""
+  },
+  {
+    "file": "app/(app)/tasks/manager-page.tsx",
+    "line": 281,
+    "kind": "h2",
+    "label": "{task?.title}",
+    "handler": ""
+  },
+  {
+    "file": "app/(app)/tasks/manager-page.tsx",
+    "line": 289,
+    "kind": "a",
+    "label": "{/* eslint-disable-next-line @next/next/no-img-element */}",
+    "handler": "href={url}"
+  },
+  {
+    "file": "app/(app)/tasks/manager-page.tsx",
+    "line": 299,
+    "kind": "form",
+    "label": "Toewijzing verwijderen",
+    "handler": "action={removeTaskAssignment}"
+  },
+  {
+    "file": "app/(app)/tasks/manager-page.tsx",
+    "line": 300,
+    "kind": "input",
+    "label": "",
+    "handler": ""
+  },
+  {
+    "file": "app/(app)/tasks/manager-page.tsx",
+    "line": 301,
+    "kind": "button",
+    "label": "Toewijzing verwijderen",
+    "handler": ""
+  },
+  {
+    "file": "components/crew/staff-tasks-client.tsx",
+    "line": 31,
+    "kind": "functie",
+    "label": "StaffTasksClient",
+    "handler": "StaffTasksClient"
+  },
+  {
+    "file": "components/crew/staff-tasks-client.tsx",
+    "line": 131,
+    "kind": "h1",
+    "label": "{t.title}",
+    "handler": ""
+  },
+  {
+    "file": "components/crew/staff-tasks-client.tsx",
+    "line": 131,
+    "kind": "button",
+    "label": "{t.reload}",
+    "handler": "onClick={()=>{setLoading(true);refresh()}}"
+  },
+  {
+    "file": "components/crew/staff-tasks-client.tsx",
+    "line": 133,
+    "kind": "button",
+    "label": "{t.retry}",
+    "handler": "onClick={()=>{setError(false);setLoading(true);refresh()}}"
+  },
+  {
+    "file": "components/crew/staff-tasks-client.tsx",
+    "line": 136,
+    "kind": "Link",
+    "label": "{t.event}",
+    "handler": "href=\"/events\""
+  },
+  {
+    "file": "components/crew/staff-tasks-client.tsx",
+    "line": 140,
+    "kind": "h2",
+    "label": "{row.tasks?.title}",
+    "handler": ""
+  },
+  {
+    "file": "components/crew/staff-tasks-client.tsx",
+    "line": 145,
+    "kind": "a",
+    "label": "{t.openFile}",
+    "handler": "href={urls[att.storage_path]}"
+  },
+  {
+    "file": "components/crew/staff-tasks-client.tsx",
+    "line": 150,
+    "kind": "h2",
+    "label": "{t.check}",
+    "handler": ""
+  },
+  {
+    "file": "components/crew/staff-tasks-client.tsx",
+    "line": 152,
+    "kind": "h3",
+    "label": "{check.title}",
+    "handler": ""
+  },
+  {
+    "file": "components/crew/staff-tasks-client.tsx",
+    "line": 156,
+    "kind": "a",
+    "label": "{t.proof}",
+    "handler": "href={urls[item.photo_path]}"
+  },
+  {
+    "file": "components/crew/staff-tasks-client.tsx",
+    "line": 157,
+    "kind": "form",
+    "label": "{item.requires_photo? :null} {t.complete}",
+    "handler": "action={fd=>submit(completeOperationalChecklistItem,fd)}"
+  },
+  {
+    "file": "components/crew/staff-tasks-client.tsx",
+    "line": 158,
+    "kind": "input",
+    "label": "",
+    "handler": ""
+  },
+  {
+    "file": "components/crew/staff-tasks-client.tsx",
+    "line": 159,
+    "kind": "input",
+    "label": "",
+    "handler": ""
+  },
+  {
+    "file": "components/crew/staff-tasks-client.tsx",
+    "line": 160,
+    "kind": "button",
+    "label": "{t.complete}",
+    "handler": ""
+  },
+  {
+    "file": "components/crew/staff-tasks-client.tsx",
+    "line": 162,
+    "kind": "form",
+    "label": "{t.reopen}",
+    "handler": "action={fd=>submit(reopenOperationalChecklistItem,fd)}"
+  },
+  {
+    "file": "components/crew/staff-tasks-client.tsx",
+    "line": 163,
+    "kind": "input",
+    "label": "",
+    "handler": ""
+  },
+  {
+    "file": "components/crew/staff-tasks-client.tsx",
+    "line": 164,
+    "kind": "button",
+    "label": "{t.reopen}",
+    "handler": ""
+  },
+  {
+    "file": "components/crew/staff-tasks-client.tsx",
+    "line": 169,
+    "kind": "h2",
+    "label": "{t.material}",
+    "handler": ""
+  },
+  {
+    "file": "components/crew/staff-tasks-client.tsx",
+    "line": 171,
+    "kind": "h3",
+    "label": "{inventoryById.get(issue.item_id)||t.material}",
+    "handler": ""
+  },
+  {
+    "file": "components/crew/staff-tasks-client.tsx",
+    "line": 175,
+    "kind": "form",
+    "label": "{t.cancel}",
+    "handler": "action={fd=>submit(cancelInventorySettlement,fd)}"
+  },
+  {
+    "file": "components/crew/staff-tasks-client.tsx",
+    "line": 176,
+    "kind": "input",
+    "label": "",
+    "handler": ""
+  },
+  {
+    "file": "components/crew/staff-tasks-client.tsx",
+    "line": 177,
+    "kind": "button",
+    "label": "{t.cancel}",
+    "handler": ""
+  },
+  {
+    "file": "components/crew/staff-tasks-client.tsx",
+    "line": 179,
+    "kind": "form",
+    "label": "{t.returned} {t.damaged} {t.missing}",
+    "handler": "action={fd=>submit(requestInventorySettlement,fd)}"
+  },
+  {
+    "file": "components/crew/staff-tasks-client.tsx",
+    "line": 180,
+    "kind": "input",
+    "label": "",
+    "handler": ""
+  },
+  {
+    "file": "components/crew/staff-tasks-client.tsx",
+    "line": 182,
+    "kind": "input",
+    "label": "",
+    "handler": ""
+  },
+  {
+    "file": "components/crew/staff-tasks-client.tsx",
+    "line": 183,
+    "kind": "input",
+    "label": "",
+    "handler": ""
+  },
+  {
+    "file": "components/crew/staff-tasks-client.tsx",
+    "line": 186,
+    "kind": "button",
+    "label": "{t.returned}",
+    "handler": ""
+  },
+  {
+    "file": "components/crew/staff-tasks-client.tsx",
+    "line": 187,
+    "kind": "button",
+    "label": "{t.damaged}",
+    "handler": ""
+  },
+  {
+    "file": "components/crew/staff-tasks-client.tsx",
+    "line": 188,
+    "kind": "button",
+    "label": "{t.missing}",
+    "handler": ""
+  },
+  {
+    "file": "lib/crew-task-copy.ts",
+    "line": 11,
+    "kind": "functie",
+    "label": "taskStatusLabel",
+    "handler": "taskStatusLabel"
   }
 ]

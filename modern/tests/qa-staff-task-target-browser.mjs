@@ -19,6 +19,7 @@ const translations={
  en:'This notification is not available in your current work context. Available items are shown below.',
  de:'Diese Meldung ist in deinem aktuellen Arbeitskontext nicht verfügbar. Unten findest du die verfügbaren Einträge.',
 }
+const confirmLabels={nl:'TAAK BEVESTIGEN',en:'CONFIRM TASK',fr:'CONFIRMER LA TÂCHE',de:'AUFGABE BESTÄTIGEN'}
 const path=(task=target,eventId=event,workplace=post)=>'/tasks?event='+eventId+'&workplace='+workplace+'&task='+task+'#task-'+task
 const task=(taskId,eventId,title,portal_scope='event_operations',user_id=actorId)=>({
  id:id(100+Number(taskId.slice(-2))),user_id,portal_scope,status:'NOT STARTED',confirmed_at:null,
@@ -31,7 +32,7 @@ const sheet=(checkId,eventId,title)=>({id:checkId,event_id:eventId,workplace_id:
 let origin
 const server=createServer(async(req,res)=>{
  const {pathname}=new URL(req.url,origin), asset=pathname.startsWith('/assets/')||pathname.includes('.')?pathname:'/index.html'
- const types={js:'application/javascript',css:'text/css',html:'text/html',json:'application/json'}
+ const types={js:'application/javascript; charset=utf-8',css:'text/css',html:'text/html; charset=utf-8',json:'application/json'}
  try{res.setHeader('content-type',types[asset.split('.').at(-1)]||'application/octet-stream');res.end(await readFile(join(root,asset)))}
  catch{res.statusCode=404;res.end()}
 })
@@ -93,7 +94,7 @@ try{
     await page.waitForFunction(targetId=>document.activeElement?.id==='task-'+targetId,target)
     assert.equal(page.url(),origin+path())
     assert.equal(await taskArticle.getByText('Fixture notified task',{exact:true}).count(),1)
-    assert.equal(await taskArticle.locator('[data-action="task-confirm"]').count(),1)
+    assert.equal(await taskArticle.getByRole('button',{name:confirmLabels[locale],exact:true}).count(),1)
     assert.equal(await blocked.count(),0)
     await page.getByText('Fixture current checklist',{exact:true}).waitFor()
     for(const unrelated of ['Fixture wrong event task','Fixture other checklist','Fixture promotion task','Fixture other user task']){

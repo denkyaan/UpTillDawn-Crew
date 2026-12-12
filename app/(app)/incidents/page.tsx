@@ -207,7 +207,7 @@ export default async function Page({searchParams,officeHelp=false,promotionHelp=
             {i.acknowledged_at&&<p className="text-sm text-muted-foreground">Erkend: {new Date(i.acknowledged_at).toLocaleString('nl-BE')}</p>}
             {i.resolved_at&&<p className="text-sm text-muted-foreground">Opgelost: {new Date(i.resolved_at).toLocaleString('nl-BE')}</p>}
             {i.photo_path&&<IncidentMedia url={signedMedia.get(i.id)} video={isVideo(i.photo_path)} locale={locale}/>}
-            {manager&&<IncidentControls id={i.id} status={i.status} resolved={Boolean(i.resolved_at)}/>}
+            {manager&&<IncidentControls id={i.id} status={i.status} resolved={Boolean(i.resolved_at)} locale={locale}/>}
           </article>})}
   </main>
 }

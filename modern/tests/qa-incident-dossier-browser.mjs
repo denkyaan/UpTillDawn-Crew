@@ -26,9 +26,10 @@ const labels={
  en:['Incident review is unavailable for this event. Reports from other events are not shown.','Try again'],
  de:['Für diese Veranstaltung können keine Vorfälle geprüft werden. Meldungen anderer Veranstaltungen werden nicht angezeigt.','Erneut versuchen'],
 }
+const actionLabels={nl:['ERKENNEN','OPGELOST'],en:['ACKNOWLEDGE','MARK RESOLVED'],fr:['ACCUSER RÉCEPTION','MARQUER COMME RÉSOLU'],de:['BESTÄTIGEN','ALS GELÖST MARKIEREN']}
 const server=createServer(async(req,res)=>{
  const {pathname}=new URL(req.url,origin), asset=pathname.startsWith('/assets/')||pathname.includes('.')?pathname:'/index.html'
- const types={js:'application/javascript',css:'text/css',html:'text/html',json:'application/json'}
+ const types={js:'application/javascript; charset=utf-8',css:'text/css',html:'text/html; charset=utf-8',json:'application/json'}
  try{res.setHeader('content-type',types[asset.split('.').at(-1)]||'application/octet-stream');res.end(await readFile(join(root,asset)))}
  catch{res.statusCode=404;res.end()}
 })
@@ -101,6 +102,7 @@ try{
      assert.ok(reads.length>0&&reads.every(([event,limit])=>event==='eq.'+two&&limit==='100'))
      assert.equal(await page.getByText(alpha.message,{exact:true}).count(),0)
      await page.locator('[data-incident-dossier]').waitFor()
+     for(const label of actionLabels[locale])await list.getByRole('button',{name:label,exact:true}).waitFor()
      outage=true
      await page.reload()
      const retryLink=blocked.getByRole('link',{name:retry,exact:true})
@@ -132,6 +134,7 @@ try{
      await goto(origin+'/incidents?event='+two)
      await list.waitFor()
      assert.equal(await page.locator('[data-incident-dossier]').count(),0)
+     for(const label of actionLabels[locale])assert.equal(await list.getByRole('button',{name:label,exact:true}).count(),0)
      assert.deepEqual(writes,[])
      console.log('PASS incident dossier event read, same-portal retry, notifications and role boundaries',locale,mobile?'mobile':'desktop')
     }

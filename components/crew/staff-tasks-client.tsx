@@ -8,6 +8,7 @@ import {boundedQueries} from "@/lib/administration/bounded-queries"
 import {ResponsibleNotificationFocus} from "@/components/responsible/responsible-notification-focus"
 import {findResponsibleNotificationTarget,notificationTargetId,responsibleNotificationUnavailable} from "@/lib/responsible-notification-target"
 import {TaskControls} from "@/components/crew/task-controls"
+import {taskStatusLabel} from "@/lib/crew-task-copy"
 import {completeOperationalChecklistItem,reopenOperationalChecklistItem,requestInventorySettlement,cancelInventorySettlement} from "@/lib/actions/uptilldawn"
 import {activeUiLocale,LANGUAGE_APPLIED_EVENT,type SupportedUiLocale} from "@/lib/locale-preferences"
 
@@ -138,13 +139,13 @@ export function StaffTasksClient({userId,context}:{userId:string;context?:TaskCo
    {liveTasks.length===0?<p>{t.noTasks}</p>:liveTasks.map(row=><article key={row.id} id={row===exact&&anchor?anchor:undefined} tabIndex={row===exact?-1:undefined} className="scroll-mt-24 space-y-3 rounded-xl border p-4">
     <h2 className="font-bold">{row.tasks?.title}</h2>
     <p className="whitespace-pre-wrap text-sm">{row.tasks?.description}</p>
-    <p className="text-xs text-muted-foreground">{row.confirmed_at?t.confirmed:t.waiting} · {row.status}</p>
+    <p className="text-xs text-muted-foreground">{row.confirmed_at?t.confirmed:t.waiting} · {taskStatusLabel(locale,row.status)}</p>
     {attachments.filter(x=>x.task_id===row.tasks?.id).length>0?<div className="flex flex-wrap gap-2">
      {attachments.filter(x=>x.task_id===row.tasks?.id).map(att=>urls[att.storage_path]
       ?<a key={att.id} href={urls[att.storage_path]} target="_blank" rel="noreferrer" className="rounded-lg border px-3 py-2 text-sm">{t.openFile}</a>
       :<span key={att.id} className="text-xs text-muted-foreground">{t.filePending}</span>)}
     </div>:null}
-    <TaskControls id={row.id} userId={userId} confirmed={Boolean(row.confirmed_at)} onSaved={refresh}/>
+    <TaskControls id={row.id} userId={userId} confirmed={Boolean(row.confirmed_at)} locale={locale} onSaved={refresh}/>
    </article>)}
    <section className="space-y-3 rounded-xl border p-4"><h2 className="text-xl font-bold">{t.check}</h2>
     {checklists.length===0?<p className="text-sm text-muted-foreground">{t.noCheck}</p>:checklists.map(check=><article key={check.id} className="space-y-3 rounded-lg border p-3">
