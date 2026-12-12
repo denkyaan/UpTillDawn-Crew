@@ -36,6 +36,7 @@ const files=[
   'modern/tests/qa-incident-dossier-browser.mjs',
   'modern/tests/qa-incident-location-recovery-browser.mjs',
   'modern/tests/qa-register-event-scope-browser.mjs',
+  'tests/global-register-template-browser.mjs',
   'modern/tests/qa-register-correction-summary-browser.mjs',
   'modern/tests/qa-office-work-queue-browser.mjs',
   'modern/tests/qa-office-overview-retry-browser.mjs',
