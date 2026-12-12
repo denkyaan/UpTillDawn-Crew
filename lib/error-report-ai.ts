@@ -25,7 +25,7 @@ type AiResult=z.infer<typeof aiResultSchema>
 function parseJsonLike(value:string){
   const trimmed=value.trim()
   try{return JSON.parse(trimmed)}catch{}
-  const fenced=trimmed.match(/\`\`\`(?:json)?\\s*([\\s\\S]*?)\`\`\`/i)?.[1]
+  const fenced=trimmed.match(/```(?:json)?\s*([\s\S]*?)```/i)?.[1]
   if(fenced){
     try{return JSON.parse(fenced.trim())}catch{}
   }

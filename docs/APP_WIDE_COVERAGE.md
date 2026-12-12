@@ -296,3 +296,14 @@ request before it reaches the handler, checks the localized offline
 message, blocks an invalid CSV without writing and then verifies the
 exact corrected upload. Optional Chromium evidence measures only the
 original import form, not the app-wide browser footprint.
+
+### Error AI diagnosis transport and deadlines
+
+`tests/error-ai-runtime-adversarial.test.mjs` now imports both original
+TypeScript diagnosis handlers directly. It drives the real four-second
+storage and eight-second model deadlines with a test clock, checks that
+uncertain writes are not replayed, and verifies provider response wrappers
+and fenced JSON with surrounding explanation. The legacy handler now
+recognizes ordinary fenced JSON like the Worker handler. Diagnosis remains
+unresolved until separately verified. Only synthetic reports, model replies
+and storage calls are used; outbound network calls are forbidden.
