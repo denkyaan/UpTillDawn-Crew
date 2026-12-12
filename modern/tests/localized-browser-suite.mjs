@@ -64,6 +64,7 @@ const files=[
   'modern/tests/qa-administration-field-hints-browser.mjs',
   'modern/tests/qa-counterparty-recovery-browser.mjs',
   'modern/tests/qa-administration-artist-time-browser.mjs',
+  'modern/tests/qa-date-language-recovery-browser.mjs',
   'modern/tests/qa-office-contract-roster-browser.mjs',
   'modern/tests/qa-admin-artist-workspace-browser.mjs',
   'modern/tests/qa-promotion-assignment-scope-browser.mjs',
