@@ -94,7 +94,8 @@ test('emergency information is cached per user and rendered in the private offli
   assert.match(sync,/event_emergency_information/)
   assert.match(sync,/saveOfflineEmergency/)
   assert.match(offline,/Noodinformatie offline/)
-  assert.match(offline,/Verzamelpunt:/)
+  assert.match(offline,/assembly":"Verzamelpunt"/)
+  assert.match(offline,/escape\(C\.assembly\)[\s\S]*?escape\(item\.assembly_point\)/)
   assert.match(sw,/const CACHE='uptilldawn-public-v[0-9]+'/)
 })
 

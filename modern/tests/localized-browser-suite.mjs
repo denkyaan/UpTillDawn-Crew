@@ -38,6 +38,7 @@ const files=[
   'modern/tests/qa-briefing-event-scope-browser.mjs',
   'modern/tests/qa-briefing-local-media-browser.mjs',
   'modern/tests/qa-incident-dossier-browser.mjs',
+  'modern/tests/qa-incident-read-recovery-browser.mjs',
   'modern/tests/qa-incident-location-recovery-browser.mjs',
   'modern/tests/qa-register-event-scope-browser.mjs',
   'tests/global-register-template-browser.mjs',
@@ -58,6 +59,7 @@ const files=[
   'modern/tests/qa-maker-overview-evidence-browser.mjs',
   'modern/tests/qa-chromium-zero-hit-browser.mjs',
   'modern/tests/qa-offline-shell-actions-browser.mjs',
+  'modern/tests/qa-offline-language-browser.mjs',
   'modern/tests/qa-offline-worker-cache-refresh-browser.mjs',
   'modern/tests/qa-local-weeztix-camera.mjs',
 ]

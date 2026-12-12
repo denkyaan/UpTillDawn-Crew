@@ -1926,56 +1926,70 @@
   },
   {
     "file": "app/(app)/incidents/page.tsx",
-    "line": 33,
+    "line": 32,
     "kind": "h1",
     "label": "{helpCopy.noShift}",
     "handler": ""
   },
   {
     "file": "app/(app)/incidents/page.tsx",
-    "line": 39,
+    "line": 35,
+    "kind": "a",
+    "label": "{incidentDossierCopy[locale].retry}",
+    "handler": "href=\"\""
+  },
+  {
+    "file": "app/(app)/incidents/page.tsx",
+    "line": 38,
+    "kind": "h1",
+    "label": "{helpCopy.heading}",
+    "handler": ""
+  },
+  {
+    "file": "app/(app)/incidents/page.tsx",
+    "line": 45,
     "kind": "h1",
     "label": "{dossierCopy.heading}",
     "handler": ""
   },
   {
     "file": "app/(app)/incidents/page.tsx",
-    "line": 41,
+    "line": 47,
     "kind": "a",
     "label": "{failed?dossierCopy.retry:dossierCopy.overview}",
     "handler": "href={failed?'':'?'}"
   },
   {
     "file": "app/(app)/incidents/page.tsx",
-    "line": 157,
+    "line": 164,
     "kind": "h1",
     "label": "{scopedHelp?helpCopy.heading:manager?'Help':'Urgent melden'}",
     "handler": ""
   },
   {
     "file": "app/(app)/incidents/page.tsx",
-    "line": 172,
+    "line": 180,
     "kind": "h2",
     "label": "{dossierCopy.heading} : {scopedEvent.name}",
     "handler": ""
   },
   {
     "file": "app/(app)/incidents/page.tsx",
-    "line": 173,
+    "line": 181,
     "kind": "a",
     "label": "{dossierCopy.overview}",
     "handler": "href=\"?\""
   },
   {
     "file": "app/(app)/incidents/page.tsx",
-    "line": 185,
+    "line": 193,
     "kind": "h2",
     "label": "{manager?'Open help oproepen':'Mijn help oproepen'}",
     "handler": ""
   },
   {
     "file": "app/(app)/incidents/page.tsx",
-    "line": 231,
+    "line": 239,
     "kind": "a",
     "label": "{/* eslint-disable-next-line @next/next/no-img-element */}",
     "handler": "href={url}"

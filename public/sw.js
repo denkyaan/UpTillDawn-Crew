@@ -1,4 +1,4 @@
-const CACHE='uptilldawn-public-v13'
+const CACHE='uptilldawn-public-v14'
 const LOCAL_OCR_CACHE='uptilldawn-ocr-v1'
 const PUBLIC_ASSETS=['/offline.html','/offline-public.html','/offline-content.js','/up-till-dawn-mark.webp']
 

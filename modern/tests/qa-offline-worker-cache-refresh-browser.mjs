@@ -8,14 +8,15 @@ const root=resolve(import.meta.dirname,'../..')
 const worker=readFileSync(resolve(root,'public/sw.js'),'utf8')
 const script=readFileSync(resolve(root,'public/offline-content.js'),'utf8')
 const active=worker.match(/const CACHE='(uptilldawn-public-v\d+)'/)?.[1]
-assert.notEqual(active,'uptilldawn-public-v12')
 assert.ok(active)
+const previous=active.replace(/\d+$/,version=>String(Number(version)-1))
+assert.notEqual(active,previous)
 let release=false
 const server=createServer((req,res)=>{
  res.setHeader('cache-control','no-store')
  if(req.url==='/sw.js'){
   res.setHeader('content-type','text/javascript')
-  return res.end(release?worker:worker.replace(active,'uptilldawn-public-v12'))
+  return res.end(release?worker:worker.replace(active,previous))
  }
  if(req.url==='/offline-content.js'){
   res.setHeader('content-type','text/javascript')

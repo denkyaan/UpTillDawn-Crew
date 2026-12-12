@@ -38,7 +38,7 @@ small{display:block;color:#a1a1aa;line-height:1.45}.urgent{border-color:#7f1d1d}
     <small id="urgentResult"></small>
   </section>
   <section id="queue" class="card"><h2>Lokale wachtrij</h2><div id="queueBody" class="empty">Wachtrij laden…</div></section>
-  <section class="card"><small>De lokale momentopname bevat alleen je eigen operationele status, diensten, evenementnamen en werkplekken. Goedkeuringen voor inklokken blijven door de server bepaald. Selfies voor inklokken op afstand kunnen zonder verbinding niet worden hergebruikt.</small></section>
+  <section class="card"><small id="offlinePrivacy">De lokale momentopname bevat alleen je eigen operationele status, diensten, evenementnamen en werkplekken. Goedkeuringen voor inklokken blijven door de server bepaald. Selfies voor inklokken op afstand kunnen zonder verbinding niet worden hergebruikt.</small></section>
 </main>
 <div class="fixed"><div><button class="secondary" onclick="location.reload()">OPNIEUW VERBINDEN</button></div></div>
 <script>
@@ -50,7 +50,21 @@ const OFFLINE_COPY={
 };
 const rawLocale=(navigator.languages?.[0]||navigator.language||"nl").toLowerCase();
 const offlineLocale=rawLocale.startsWith("fr")?"fr":rawLocale.startsWith("de")?"de":rawLocale.startsWith("en")?"en":"nl";
-const oc=OFFLINE_COPY[offlineLocale];document.documentElement.lang=offlineLocale;
+const oc=OFFLINE_COPY[offlineLocale], localeTag={nl:'nl-BE',fr:'fr-BE',en:'en-GB',de:'de-BE'}[offlineLocale];
+const offlineDetails={
+ nl:{"loading":"Offline gegevens laden…","queueLoading":"Wachtrij laden…","privacy":"De lokale momentopname bevat alleen je eigen werkstatus, diensten, evenementnamen en werkplekken. Goedkeuring voor inklokken blijft door de server bepaald. Selfies voor inklokken op afstand kunnen offline niet worden hergebruikt.","eventName":"Evenement","workplaceName":"Werkplek","noSnapshot":"Geen lokale momentopname beschikbaar. Open Werk & pauze minstens één keer online op dit toestel.","confirmed":"Laatst bevestigd of opgeslagen: ","blocked":"Een eerdere tijdactie vereist controle. Nieuwe tijdacties zijn geblokkeerd tot synchronisatie.","inactive":"Geen actieve werksessie volgens de bevestigde status en de lokale wachtrij.","active":"WERK ACTIEF","breakTag":"PAUZE","stopBreak":"PAUZE STOPPEN","startBreak":"PAUZE STARTEN","stopWork":"WERK STOPPEN","startWork":"WERK STARTEN","noShifts":"Geen opgeslagen diensten.","notApproved":"Inklokken niet goedgekeurd","transition":"WISSEL","queueEmpty":"Geen lokale acties of bestanden.","actions":"actie(s)","files":"bestand(en)","waiting":"wachten op serverbevestiging.","needsReview":"CONTROLE NODIG","photo":"Incidentfoto (optioneel)","tooLarge":"Foto is groter dan 10 MB.","photoType":"Gebruik JPG, PNG of WEBP.","saving":"Lokaal bewaren…","noUser":"Geen lokale gebruikersmomentopname beschikbaar.","required":"Evenement en melding zijn verplicht.","savedUrgent":"URGENT-melding lokaal bewaard. Serverbevestiging volgt na synchronisatie.","failed":"Lokaal bewaren mislukt.","storageError":"Offline opslag kon niet worden geopend."},
+ fr:{"loading":"Chargement des données hors ligne…","queueLoading":"Chargement de la file d’attente…","privacy":"La copie locale ne contient que votre état de travail, vos services, les noms des événements et vos postes. Le serveur valide les pointages. Les selfies de pointage à distance ne peuvent pas être réutilisés hors ligne.","eventName":"Événement","workplaceName":"Poste","noSnapshot":"Aucune copie locale disponible. Ouvrez Travail et pause au moins une fois en ligne sur cet appareil.","confirmed":"Dernière confirmation ou sauvegarde : ","blocked":"Une action de pointage précédente doit être vérifiée. Le pointage est bloqué jusqu’à la synchronisation.","inactive":"Aucune session de travail active selon l’état confirmé et la file d’attente locale.","active":"TRAVAIL EN COURS","breakTag":"PAUSE","stopBreak":"TERMINER LA PAUSE","startBreak":"COMMENCER LA PAUSE","stopWork":"TERMINER LE TRAVAIL","startWork":"COMMENCER LE TRAVAIL","noShifts":"Aucun service enregistré.","notApproved":"Pointage non approuvé","transition":"CHANGER DE POSTE","queueEmpty":"Aucune action ni fichier local.","actions":"action(s)","files":"fichier(s)","waiting":"en attente de confirmation du serveur.","needsReview":"VÉRIFICATION NÉCESSAIRE","photo":"Photo de l’incident (facultative)","tooLarge":"La photo dépasse 10 Mo.","photoType":"Utilisez JPG, PNG ou WEBP.","saving":"Enregistrement local…","noUser":"Aucune copie locale du profil disponible.","required":"L’événement et le signalement sont obligatoires.","savedUrgent":"Signalement URGENT enregistré localement. Le serveur le confirmera après synchronisation.","failed":"Échec de l’enregistrement local.","storageError":"Impossible d’ouvrir le stockage hors ligne."},
+ en:{"loading":"Loading offline data…","queueLoading":"Loading the queue…","privacy":"The local snapshot contains only your work status, shifts, event names and workplaces. The server still approves check-ins. Remote check-in selfies cannot be reused offline.","eventName":"Event","workplaceName":"Workplace","noSnapshot":"No local snapshot is available. Open Work & break online at least once on this device.","confirmed":"Last confirmed or saved: ","blocked":"An earlier time entry needs review. New time entries are blocked until synchronization.","inactive":"No active work session in the confirmed state and local queue.","active":"WORK IN PROGRESS","breakTag":"BREAK","stopBreak":"END BREAK","startBreak":"START BREAK","stopWork":"STOP WORK","startWork":"START WORK","noShifts":"No saved shifts.","notApproved":"Check-in not approved","transition":"SWITCH WORKPLACE","queueEmpty":"No local actions or files.","actions":"action(s)","files":"file(s)","waiting":"awaiting server confirmation.","needsReview":"REVIEW NEEDED","photo":"Incident photo (optional)","tooLarge":"The photo exceeds 10 MB.","photoType":"Use JPG, PNG or WebP.","saving":"Saving locally…","noUser":"No local user snapshot is available.","required":"An event and a report are required.","savedUrgent":"URGENT report saved locally. Server confirmation follows after synchronization.","failed":"Could not save locally.","storageError":"Could not open offline storage."},
+ de:{"loading":"Offline-Daten werden geladen…","queueLoading":"Warteschlange wird geladen…","privacy":"Die lokale Momentaufnahme enthält nur deinen Arbeitsstatus, deine Schichten, Veranstaltungsnamen und Arbeitsplätze. Der Server genehmigt weiterhin das Einstempeln. Selfies für das Einstempeln aus der Ferne können offline nicht erneut verwendet werden.","eventName":"Veranstaltung","workplaceName":"Arbeitsplatz","noSnapshot":"Keine lokale Momentaufnahme verfügbar. Öffne Arbeit und Pause auf diesem Gerät mindestens einmal online.","confirmed":"Zuletzt bestätigt oder gespeichert: ","blocked":"Ein früherer Zeiteintrag muss geprüft werden. Neue Zeiteinträge sind bis zur Synchronisierung gesperrt.","inactive":"Laut bestätigtem Status und lokaler Warteschlange ist keine Arbeitssitzung aktiv.","active":"ARBEIT LÄUFT","breakTag":"PAUSE","stopBreak":"PAUSE BEENDEN","startBreak":"PAUSE STARTEN","stopWork":"ARBEIT BEENDEN","startWork":"ARBEIT STARTEN","noShifts":"Keine gespeicherten Schichten.","notApproved":"Einstempeln nicht genehmigt","transition":"ARBEITSPLATZ WECHSELN","queueEmpty":"Keine lokalen Aktionen oder Dateien.","actions":"Aktion(en)","files":"Datei(en)","waiting":"warten auf die Serverbestätigung.","needsReview":"PRÜFUNG ERFORDERLICH","photo":"Vorfallfoto (optional)","tooLarge":"Das Foto ist größer als 10 MB.","photoType":"Verwende JPG, PNG oder WebP.","saving":"Wird lokal gespeichert…","noUser":"Keine lokale Momentaufnahme des Benutzers verfügbar.","required":"Veranstaltung und Meldung sind Pflichtfelder.","savedUrgent":"DRINGENDE Meldung lokal gespeichert. Die Serverbestätigung folgt nach der Synchronisierung.","failed":"Lokales Speichern fehlgeschlagen.","storageError":"Offline-Speicher konnte nicht geöffnet werden."}
+}[offlineLocale]
+const od=offlineDetails
+document.documentElement.lang=offlineLocale;
+document.title=oc.title
+document.getElementById('statusBody').textContent=od.loading
+document.getElementById('shiftBody').textContent=od.loading
+document.getElementById('queueBody').textContent=od.queueLoading
+document.getElementById('offlinePrivacy').textContent=od.privacy
+for(const [id,label] of [['urgentEvent',oc.event],['urgentWorkplace',oc.workplace],['urgentMessage',oc.message],['urgentPhoto',od.photo]])document.getElementById(id).setAttribute('aria-label',label)
 document.querySelector(".top h1").textContent=oc.title;document.querySelector(".top .muted").textContent=oc.subtitle;document.querySelector(".pill").textContent=oc.offline;
 document.getElementById("notice").textContent=oc.notice;document.querySelector("#status h2").textContent=oc.work;document.querySelector("#shifts h2").textContent=oc.shifts;
 document.querySelector(".urgent h2").textContent=oc.urgent;document.querySelector("#urgentEvent option").textContent=oc.event;document.querySelector("#urgentWorkplace option").textContent=oc.workplace;
@@ -85,9 +99,9 @@ async function putOperation(type,payload){
  await refresh();return op
 }
 async function putIncidentUpload(payload,file){
- if(file.size>10*1024*1024)throw new Error('Foto is groter dan 10 MB.')
+ if(file.size>10*1024*1024)throw new Error(od.tooLarge)
  const ext=file.type==='image/jpeg'?'jpg':file.type==='image/png'?'png':file.type==='image/webp'?'webp':''
- if(!ext)throw new Error('Gebruik JPG, PNG of WEBP.')
+ if(!ext)throw new Error(od.photoType)
  const id=crypto.randomUUID()
  const upload={id,userId,kind:'incident_photo',payload:{incident_operation_id:crypto.randomUUID(),incident_payload:payload},storagePath:userId+'/'+id+'.'+ext,mimeType:file.type,blob:file,createdAt:Date.now(),attempts:0}
  const db=await queueDb();try{const tx=db.transaction('uploads','readwrite');tx.objectStore('uploads').put(upload);await txDone(tx)}finally{db.close()}
@@ -115,10 +129,10 @@ function derive(){
  return {active,brk,workplace}
 }
 function shiftById(id){return snapshot?.shifts?.find(x=>x.id===id)}
-function eventName(id){return snapshot?.events?.find(x=>x.id===id)?.name||'Evenement'}
-function workplaceName(id){return snapshot?.workplaces?.find(x=>x.id===id)?.name||'Werkplek'}
+function eventName(id){return snapshot?.events?.find(x=>x.id===id)?.name||od.eventName}
+function workplaceName(id){return snapshot?.workplaces?.find(x=>x.id===id)?.name||od.workplaceName}
 function approved(shift){return snapshot?.checkins?.some(x=>x.event_id===shift.event_id&&x.workplace_id===shift.workplace_id&&x.status==='approved')}
-function dateTime(v){try{return new Date(v).toLocaleString('nl-BE')}catch{return v}}
+function dateTime(v){try{return new Date(v).toLocaleString(localeTag)}catch{return v}}
 function button(label,cls,handler,disabled=false){const b=document.createElement('button');b.textContent=label;if(cls)b.className=cls;b.disabled=disabled;b.onclick=handler;return b}
 
 async function queueStartWork(shift){
@@ -142,40 +156,40 @@ async function queueTransition(state,shift){
 }
 function renderStatus(state,blocked){
  const el=document.getElementById('statusBody');el.innerHTML=''
- if(!snapshot){el.className='bad';el.textContent='Geen lokale momentopname beschikbaar. Open Werk & pauze minstens één keer online op dit toestel.';return}
- const saved=document.createElement('small');saved.textContent='Laatst bevestigd/opgeslagen: '+dateTime(snapshot.savedAt);el.append(saved)
- if(blocked){const p=document.createElement('p');p.className='bad';p.textContent='Een eerdere tijdactie vereist controle. Nieuwe tijdacties zijn geblokkeerd tot synchronisatie.';el.append(p)}
- if(!state.active){const p=document.createElement('p');p.textContent='Geen actieve werksessie volgens bevestigde status + lokale wachtrij.';el.append(p);return}
- const p=document.createElement('p');p.innerHTML='<strong>WERK ACTIEF'+(state.brk?' — PAUZE':'')+'</strong><br>'+eventName(state.active.eventId)+' · '+workplaceName(state.workplace);el.append(p)
+ if(!snapshot){el.className='bad';el.textContent=od.noSnapshot;return}
+ const saved=document.createElement('small');saved.textContent=od.confirmed+dateTime(snapshot.savedAt);el.append(saved)
+ if(blocked){const p=document.createElement('p');p.className='bad';p.textContent=od.blocked;el.append(p)}
+ if(!state.active){const p=document.createElement('p');p.textContent=od.inactive;el.append(p);return}
+ const p=document.createElement('p'),heading=document.createElement('strong');heading.textContent=od.active+(state.brk?' — '+od.breakTag:'');p.append(heading,document.createElement('br'),eventName(state.active.eventId)+' · '+workplaceName(state.workplace));el.append(p)
  const a=document.createElement('div');a.className='actions'
- a.append(state.brk?button('PAUZE STOPPEN','secondary',()=>queueStopBreak(state),blocked):button('PAUZE STARTEN','secondary',()=>queueStartBreak(state),blocked))
- a.append(button('WERK STOPPEN','danger',()=>queueStopWork(state),blocked))
+ a.append(state.brk?button(od.stopBreak,'secondary',()=>queueStopBreak(state),blocked):button(od.startBreak,'secondary',()=>queueStartBreak(state),blocked))
+ a.append(button(od.stopWork,'danger',()=>queueStopWork(state),blocked))
  el.append(a)
 }
 function renderShifts(state,blocked){
  const el=document.getElementById('shiftBody');el.innerHTML=''
- if(!snapshot?.shifts?.length){el.className='empty';el.textContent='Geen opgeslagen diensten.';return}
+ if(!snapshot?.shifts?.length){el.className='empty';el.textContent=od.noShifts;return}
  for(const s of snapshot.shifts){
   const row=document.createElement('div');row.className='row'
-  const left=document.createElement('div');left.innerHTML='<strong>'+eventName(s.event_id)+' · '+workplaceName(s.workplace_id)+'</strong><small>'+dateTime(s.scheduled_start)+' → '+dateTime(s.scheduled_end)+(s.role_name?' · '+s.role_name:'')+'</small>'
+  const left=document.createElement('div'),heading=document.createElement('strong'),when=document.createElement('small');heading.textContent=eventName(s.event_id)+' · '+workplaceName(s.workplace_id);when.textContent=dateTime(s.scheduled_start)+' → '+dateTime(s.scheduled_end)+(s.role_name?' · '+s.role_name:'');left.append(heading,when)
   const actions=document.createElement('div')
-  if(!state.active&&approved(s))actions.append(button('WERK STARTEN','',()=>queueStartWork(s),blocked))
-  else if(!state.active&&!approved(s)){const sm=document.createElement('small');sm.textContent='Inklokken niet goedgekeurd';actions.append(sm)}
-  else if(state.active&&state.active.eventId===s.event_id&&state.workplace!==s.workplace_id)actions.append(button('WISSEL','secondary',()=>queueTransition(state,s),blocked))
+  if(!state.active&&approved(s))actions.append(button(od.startWork,'',()=>queueStartWork(s),blocked))
+  else if(!state.active&&!approved(s)){const sm=document.createElement('small');sm.textContent=od.notApproved;actions.append(sm)}
+  else if(state.active&&state.active.eventId===s.event_id&&state.workplace!==s.workplace_id)actions.append(button(od.transition,'secondary',()=>queueTransition(state,s),blocked))
   row.append(left,actions);el.append(row)
  }
 }
 function renderQueue(){
  const el=document.getElementById('queueBody');el.innerHTML=''
  const total=ops.length+uploads.length
- if(!total){el.className='empty';el.textContent='Geen lokale acties of bestanden.';return}
- const p=document.createElement('p');p.innerHTML='<strong>'+ops.length+' actie(s) + '+uploads.length+' bestand(en)</strong> wachten op serverbevestiging.';el.append(p)
- for(const op of ops){const r=document.createElement('small');r.textContent=(op.error?'CONTROLE NODIG · ':'')+op.type+' · '+dateTime(op.createdAt);el.append(r)}
- for(const up of uploads){const r=document.createElement('small');r.textContent=(up.error?'CONTROLE NODIG · ':'')+up.kind+' · '+dateTime(up.createdAt);el.append(r)}
+ if(!total){el.className='empty';el.textContent=od.queueEmpty;return}
+ const p=document.createElement('p'),count=document.createElement('strong');count.textContent=ops.length+' '+od.actions+' + '+uploads.length+' '+od.files;p.append(count,' '+od.waiting);el.append(p)
+ for(const op of ops){const r=document.createElement('small');r.textContent=(op.error?od.needsReview+' · ':'')+op.type+' · '+dateTime(op.createdAt);el.append(r)}
+ for(const up of uploads){const r=document.createElement('small');r.textContent=(up.error?od.needsReview+' · ':'')+up.kind+' · '+dateTime(up.createdAt);el.append(r)}
 }
 function renderUrgentOptions(){
  const event=document.getElementById('urgentEvent'),work=document.getElementById('urgentWorkplace')
- event.innerHTML='<option value="">Selecteer evenement</option>';work.innerHTML='<option value="">Geen specifieke werkplek</option>'
+ event.replaceChildren(new Option(oc.event,''));work.replaceChildren(new Option(oc.workplace,''))
  for(const e of snapshot?.events||[]){const o=document.createElement('option');o.value=e.id;o.textContent=e.name;event.append(o)}
  for(const w of snapshot?.workplaces||[]){const o=document.createElement('option');o.value=w.id;o.dataset.event=w.event_id;o.textContent=eventName(w.event_id)+' — '+w.name;work.append(o)}
  event.onchange=()=>{for(const o of [...work.options])if(o.value)o.hidden=!!event.value&&o.dataset.event!==event.value;if(work.selectedOptions[0]?.hidden)work.value=''}
@@ -186,17 +200,17 @@ async function refresh(){
  const state=derive();renderStatus(state,blocked);renderShifts(state,blocked);renderQueue()
 }
 document.getElementById('urgentForm').addEventListener('submit',async e=>{
- e.preventDefault();const result=document.getElementById('urgentResult');result.textContent='Lokaal bewaren…'
+ e.preventDefault();const result=document.getElementById('urgentResult');result.textContent=od.saving
  try{
-  if(!snapshot||!userId)throw new Error('Geen lokale gebruikersmomentopname beschikbaar.')
+  if(!snapshot||!userId)throw new Error(od.noUser)
   const event_id=document.getElementById('urgentEvent').value,workplace_id=document.getElementById('urgentWorkplace').value,message=document.getElementById('urgentMessage').value.trim(),file=document.getElementById('urgentPhoto').files[0]
-  if(!event_id||!message)throw new Error('Evenement en melding zijn verplicht.')
+  if(!event_id||!message)throw new Error(od.required)
   const location=await gps();const payload={event_id,message,...location,...(workplace_id?{workplace_id}:{})}
   if(file)await putIncidentUpload(payload,file);else await putOperation('incident',payload)
-  e.target.reset();renderUrgentOptions();result.className='ok';result.textContent='URGENT melding is lokaal bewaard. Ze wordt pas serverbevestigd na synchronisatie.'
- }catch(err){result.className='bad';result.textContent=err?.message||'Lokaal bewaren mislukt.'}
+  e.target.reset();renderUrgentOptions();result.className='ok';result.textContent=od.savedUrgent
+ }catch(err){result.className='bad';result.textContent=err instanceof Error?err.message:od.failed}
 })
-;(async()=>{try{await loadSnapshot();renderUrgentOptions();await refresh()}catch{document.getElementById('statusBody').textContent='Offline opslag kon niet worden geopend.'}})()
+;(async()=>{try{await loadSnapshot();renderUrgentOptions();await refresh()}catch{document.getElementById('statusBody').textContent=od.storageError}})()
 </script>
 </body>
 </html>
