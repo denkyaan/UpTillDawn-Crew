@@ -7,10 +7,10 @@ import {registerPhotoJpeg} from '../../lib/venue/register-photo'
 import {RegisterCatalogEditor} from './register-catalog-editor'
 
 const messages={
- nl:{stations:['Drank','Merch'],intro:'Maak, bewerk en bewaar meerdere standaardindelingen zonder evenement of voorraad. Voorraden koppel je pas later. Een nieuwe standaard verandert geen bestaande evenementkassa.',choose:'Opgeslagen indeling',new:'Nieuwe indeling',name:'Naam van de indeling',defaultLabel:'Standaard',pick:'Instellen als standaard',save:'Indeling opslaan',saved:'Indeling opgeslagen.',selected:'Standaardindeling ingesteld.',loading:'Indelingen laden…',failed:'Kon de indeling niet laden.',error:'Kon de wijziging niet opslaan. Je ontwerp blijft behouden.',conflict:'Iemand anders heeft de indeling gewijzigd. Vernieuw om de laatste versie te laden.',reload:'Opnieuw laden',discard:'Je hebt wijzigingen die nog niet zijn opgeslagen. Wil je die weggooien?',dirty:'Niet-opgeslagen wijzigingen',finish:'Rond eerst de tegelbewerking af of annuleer ze.',review:'Een evenement koppelt alleen artikelen die eenduidig overeenkomen. Controleer twijfelgevallen zelf.',matched:'Passend standaardartikel',ambiguous:'Meerdere mogelijke artikelen',unmatched:'Nog te koppelen',size:'Te veel nieuwe foto’s voor één opslag. Bewaar de indeling en voeg de foto’s daarna in kleinere groepen toe.'},
- en:{stations:['Drinks','Merch'],intro:'Create, edit and save multiple layouts without an event or stock. Link stock later. A new default never changes existing event registers.',choose:'Saved layout',new:'New layout',name:'Layout name',defaultLabel:'Default',pick:'Set as default',save:'Save layout',saved:'Layout saved.',selected:'Default layout set.',loading:'Loading layouts…',failed:'Could not load the layout.',error:'Could not save the change. Your draft is retained.',conflict:'Someone else changed the layout. Reload to view the latest version.',reload:'Reload',discard:'There are unsaved changes. Discard them?',dirty:'Unsaved changes',finish:'Finish or cancel the current tile edit first.',review:'An event only links unambiguous product matches. Review uncertain matches yourself.',matched:'Matching standard item',ambiguous:'Multiple possible items',unmatched:'Still to link',size:'Too many new photos for one save. Save the layout and add the photos in smaller batches.'},
- fr:{stations:['Boissons','Merch'],intro:'Créez, modifiez et enregistrez plusieurs modèles sans événement ni stock. Le stock sera lié plus tard. Le nouveau modèle par défaut ne modifie aucune caisse existante.',choose:'Modèle enregistré',new:'Nouveau modèle',name:'Nom du modèle',defaultLabel:'Par défaut',pick:'Définir par défaut',save:'Enregistrer le modèle',saved:'Modèle enregistré.',selected:'Modèle par défaut défini.',loading:'Chargement des modèles…',failed:'Impossible de charger le modèle.',error:'Impossible d’enregistrer la modification. Votre brouillon est conservé.',conflict:'Une autre personne a modifié le modèle. Rechargez la dernière version.',reload:'Recharger',discard:'Des modifications ne sont pas enregistrées. Les abandonner ?',dirty:'Modifications non enregistrées',finish:'Terminez ou annulez d’abord la modification de la tuile.',review:'Un événement ne lie que les produits correspondant sans ambiguïté. Vérifiez les cas incertains.',matched:'Article standard correspondant',ambiguous:'Plusieurs articles possibles',unmatched:'À lier',size:'Trop de nouvelles photos à enregistrer ensemble. Enregistrez le modèle et ajoutez les photos par petits groupes.'},
- de:{stations:['Getränke','Merch'],intro:'Erstelle und bearbeite mehrere Vorlagen ohne Veranstaltung oder Bestand. Bestand kannst du später verknüpfen. Ein neuer Standard ändert keine bestehende Veranstaltungskasse.',choose:'Gespeicherte Vorlage',new:'Neue Vorlage',name:'Name der Vorlage',defaultLabel:'Standard',pick:'Als Standard festlegen',save:'Vorlage speichern',saved:'Vorlage gespeichert.',selected:'Standardvorlage festgelegt.',loading:'Vorlagen werden geladen…',failed:'Vorlage konnte nicht geladen werden.',error:'Änderung konnte nicht gespeichert werden. Dein Entwurf bleibt erhalten.',conflict:'Jemand hat die Vorlage geändert. Lade die aktuelle Version neu.',reload:'Neu laden',discard:'Du hast ungespeicherte Änderungen. Möchtest du sie verwerfen?',dirty:'Ungespeicherte Änderungen',finish:'Beende zuerst die Kachelbearbeitung oder brich sie ab.',review:'Eine Veranstaltung verknüpft nur eindeutige Treffer. Prüfe unsichere Treffer selbst.',matched:'Passender Standardartikel',ambiguous:'Mehrere mögliche Artikel',unmatched:'Noch zu verknüpfen',size:'Zu viele neue Fotos für einen Speichervorgang. Speichere die Vorlage und füge Fotos in kleinen Gruppen hinzu.'},
+ nl:{stations:['Drank','Merch'],intro:'Maak, bewerk en bewaar meerdere standaardindelingen zonder evenement of voorraad. Voorraden koppel je pas later. Een nieuwe standaard verandert geen bestaande evenementkassa.',choose:'Opgeslagen indeling',new:'Nieuwe indeling',name:'Naam van de indeling',defaultLabel:'Standaard',pick:'Instellen als standaard',save:'Indeling opslaan',saved:'Indeling opgeslagen.',selected:'Standaardindeling ingesteld.',loading:'Indelingen laden…',failed:'Kon de indeling niet laden.',error:'Kon de wijziging niet opslaan. Je ontwerp blijft behouden.',unconfirmed:'Opslag niet bevestigd. Controleer de opgeslagen versie voordat je opnieuw opslaat.',conflict:'Iemand anders heeft de indeling gewijzigd. Vernieuw om de laatste versie te laden.',reload:'Opnieuw laden',discard:'Je hebt wijzigingen die nog niet zijn opgeslagen. Wil je die weggooien?',dirty:'Niet-opgeslagen wijzigingen',finish:'Rond eerst de tegelbewerking af of annuleer ze.',review:'Een evenement koppelt alleen artikelen die eenduidig overeenkomen. Controleer twijfelgevallen zelf.',matched:'Passend standaardartikel',ambiguous:'Meerdere mogelijke artikelen',unmatched:'Nog te koppelen',size:'Te veel nieuwe foto’s voor één opslag. Bewaar de indeling en voeg de foto’s daarna in kleinere groepen toe.'},
+ en:{stations:['Drinks','Merch'],intro:'Create, edit and save multiple layouts without an event or stock. Link stock later. A new default never changes existing event registers.',choose:'Saved layout',new:'New layout',name:'Layout name',defaultLabel:'Default',pick:'Set as default',save:'Save layout',saved:'Layout saved.',selected:'Default layout set.',loading:'Loading layouts…',failed:'Could not load the layout.',error:'Could not save the change. Your draft is retained.',unconfirmed:'Save not confirmed. Check the saved version before saving again.',conflict:'Someone else changed the layout. Reload to view the latest version.',reload:'Reload',discard:'There are unsaved changes. Discard them?',dirty:'Unsaved changes',finish:'Finish or cancel the current tile edit first.',review:'An event only links unambiguous product matches. Review uncertain matches yourself.',matched:'Matching standard item',ambiguous:'Multiple possible items',unmatched:'Still to link',size:'Too many new photos for one save. Save the layout and add the photos in smaller batches.'},
+ fr:{stations:['Boissons','Merch'],intro:'Créez, modifiez et enregistrez plusieurs modèles sans événement ni stock. Le stock sera lié plus tard. Le nouveau modèle par défaut ne modifie aucune caisse existante.',choose:'Modèle enregistré',new:'Nouveau modèle',name:'Nom du modèle',defaultLabel:'Par défaut',pick:'Définir par défaut',save:'Enregistrer le modèle',saved:'Modèle enregistré.',selected:'Modèle par défaut défini.',loading:'Chargement des modèles…',failed:'Impossible de charger le modèle.',error:'Impossible d’enregistrer la modification. Votre brouillon est conservé.',unconfirmed:'Enregistrement non confirmé. Vérifiez la version enregistrée avant de réessayer.',conflict:'Une autre personne a modifié le modèle. Rechargez la dernière version.',reload:'Recharger',discard:'Des modifications ne sont pas enregistrées. Les abandonner ?',dirty:'Modifications non enregistrées',finish:'Terminez ou annulez d’abord la modification de la tuile.',review:'Un événement ne lie que les produits correspondant sans ambiguïté. Vérifiez les cas incertains.',matched:'Article standard correspondant',ambiguous:'Plusieurs articles possibles',unmatched:'À lier',size:'Trop de nouvelles photos à enregistrer ensemble. Enregistrez le modèle et ajoutez les photos par petits groupes.'},
+ de:{stations:['Getränke','Merch'],intro:'Erstelle und bearbeite mehrere Vorlagen ohne Veranstaltung oder Bestand. Bestand kannst du später verknüpfen. Ein neuer Standard ändert keine bestehende Veranstaltungskasse.',choose:'Gespeicherte Vorlage',new:'Neue Vorlage',name:'Name der Vorlage',defaultLabel:'Standard',pick:'Als Standard festlegen',save:'Vorlage speichern',saved:'Vorlage gespeichert.',selected:'Standardvorlage festgelegt.',loading:'Vorlagen werden geladen…',failed:'Vorlage konnte nicht geladen werden.',error:'Änderung konnte nicht gespeichert werden. Dein Entwurf bleibt erhalten.',unconfirmed:'Speichern nicht bestätigt. Prüfe die gespeicherte Version, bevor du erneut speicherst.',conflict:'Jemand hat die Vorlage geändert. Lade die aktuelle Version neu.',reload:'Neu laden',discard:'Du hast ungespeicherte Änderungen. Möchtest du sie verwerfen?',dirty:'Ungespeicherte Änderungen',finish:'Beende zuerst die Kachelbearbeitung oder brich sie ab.',review:'Eine Veranstaltung verknüpft nur eindeutige Treffer. Prüfe unsichere Treffer selbst.',matched:'Passender Standardartikel',ambiguous:'Mehrere mögliche Artikel',unmatched:'Noch zu verknüpfen',size:'Zu viele neue Fotos für einen Speichervorgang. Speichere die Vorlage und füge Fotos in kleinen Gruppen hinzu.'},
 } as const
 
 type Locale=keyof typeof messages
@@ -21,8 +21,8 @@ type LayoutTile=CatalogTile&{stockName?:string;photo?:string;matchState?:MatchSt
 type TileRow={id:string;name:string;stockName?:string|null;menu:string;description:string;color:string|null;price:number;hasPhoto:boolean;matchState?:MatchState}
 type LayoutDraft={key:string;id:string|null;name:string;revision:number|null;isDefault:boolean;tiles:LayoutTile[];dirty:boolean}
 type Library={station:Station;layouts:LayoutSummary[];draft:LayoutDraft}
-type Status='failed'|'error'|'conflict'|'saved'|'selected'|'size'
-const layoutStatus={failed:"failed", error:"error", size:"size", conflict:"conflict", saved:"saved", selected:"selected"} as const
+type Status='failed'|'error'|'conflict'|'saved'|'selected'|'size'|'unconfirmed'
+const layoutStatus={failed:"failed", error:"error", size:"size", conflict:"conflict", saved:"saved", selected:"selected", unconfirmed:"unconfirmed"} as const
 
 const layoutRpcs={
  list:'upt_register_layout_library_list',
@@ -31,6 +31,14 @@ const layoutRpcs={
  save:'upt_register_layout_library_save',
  pick:'upt_register_layout_library_pick_default',
 } as const
+function confirmedSave(value:unknown,expected:{p_layout:string|null;p_name:string;p_revision:number|null}):LayoutSummary|null{
+ if(!value||typeof value!=='object'||Array.isArray(value))return null
+ const {id,name,revision,isDefault}=value as Record<string,unknown>
+ if(typeof id!=='string'||!id||id.length>100||id.trim()!==id||(expected.p_layout!==null&&id!==expected.p_layout)||
+  name!==expected.p_name||typeof revision!=='number'||!Number.isSafeInteger(revision)||revision!==(expected.p_revision??0)+1||
+  typeof isDefault!=='boolean')return null
+ return {id,name:expected.p_name,revision,isDefault}
+}
 const blank=():LayoutDraft=>({key:crypto.randomUUID(),id:null,name:'',revision:null,isDefault:false,tiles:[],dirty:false})
 
 async function rpc(name:keyof typeof layoutRpcs,args:Record<string,unknown>){
@@ -78,6 +86,7 @@ export function GlobalRegisterTemplate({locale}:{locale:Locale}){
  const copy=messages[locale]
  const current=library?.station===station?library:null
  const draft=current?.draft
+ const mustReload=status==='conflict'||status==='unconfirmed'
  useEffect(()=>{
   let active=true
   void (async()=>{
@@ -118,7 +127,7 @@ export function GlobalRegisterTemplate({locale}:{locale:Locale}){
   finally{busy.current=false;setPending(false)}
  }
  async function save(){
-  if(!current||!draft||busy.current||editing||status==='conflict'||!draft.name.trim())return
+  if(!current||!draft||busy.current||editing||mustReload||!draft.name.trim())return
   busy.current=true;setPending(true);setStatus(null)
   try{
    const payload={p_station:station,p_layout:draft.id,p_name:draft.name.trim(),p_revision:draft.revision,
@@ -128,8 +137,14 @@ export function GlobalRegisterTemplate({locale}:{locale:Locale}){
    if(new TextEncoder().encode(JSON.stringify(payload)).length>2*1024*1024){setStatus(layoutStatus.size);return}
    const response=await rpc('save',payload)
    if(response.error?.code==='40001'){setStatus(layoutStatus.conflict);return}
-   if(response.error||!response.data||typeof response.data!=='object')throw Error('layout not saved')
-   const saved=response.data as LayoutSummary
+   if(response.error)throw Error('layout not saved')
+   const saved=confirmedSave(response.data,payload)
+   if(!saved||(!payload.p_layout&&current.layouts.some(x=>x.id===saved.id))){
+    // An ambiguous acknowledgement is not proof of failure or success. Keep
+    // the local draft and require a fresh read before permitting another write.
+    setStatus(layoutStatus.unconfirmed)
+    return
+   }
    const layouts=current.layouts.filter(x=>x.id!==saved.id).map(x=>saved.isDefault?{...x,isDefault:false}:x)
    const fallback={...draft,...saved,dirty:false,tiles:draft.tiles.map(tile=>({...tile,photo:undefined}))}
    const verified=await load(saved.id,station).then(value=>({...value,key:draft.key})).catch(()=>fallback)
@@ -159,7 +174,7 @@ export function GlobalRegisterTemplate({locale}:{locale:Locale}){
    {(['bar','merch'] as const).map((id,i)=><button type="button" key={id} disabled={pending} aria-pressed={station===id}
     className="rounded border px-3 py-2 aria-pressed:border-violet-500 aria-pressed:font-bold" onClick={()=>switchStation(id)}>{copy.stations[i]}</button>)}
   </div>
-  {status&&<div role={['saved','selected'].includes(status)?'status':'alert'}>{copy[status]} {['failed','conflict'].includes(status)&&
+  {status&&<div role={['saved','selected'].includes(status)?'status':'alert'}>{copy[status]} {['failed','conflict','unconfirmed'].includes(status)&&
    <button disabled={pending} type="button" className="underline" onClick={reload}>{copy.reload}</button>}</div>}
   {!draft&&status!=='failed'&&<p role="status">{copy.loading}</p>}
   {draft&&current&&<>
@@ -171,13 +186,13 @@ export function GlobalRegisterTemplate({locale}:{locale:Locale}){
     </select></label>
     <button type="button" className="rounded border px-3 py-2" disabled={pending} onClick={()=>void choose(null)}>{copy.new}</button>
     <label className="grid gap-1">{copy.name}<input value={draft.name} maxLength={80} disabled={pending} className="rounded border bg-background p-2"
-     onChange={event=>{const name=event.currentTarget.value;update(draft.key,d=>({...d,name,dirty:true}));if(status!=='conflict')setStatus(null)}}/></label>
+     onChange={event=>{const name=event.currentTarget.value;update(draft.key,d=>({...d,name,dirty:true}));if(!mustReload)setStatus(null)}}/></label>
     {draft.id&&<button type="button" className="rounded border px-3 py-2" disabled={pending||editing||draft.dirty||draft.isDefault}
      onClick={()=>void pickDefault()}>{draft.isDefault?copy.defaultLabel:copy.pick}</button>}
    </div>
    <div className="flex flex-wrap items-center gap-2">
     <button type="button" className="rounded border border-violet-500 px-3 py-2 font-semibold" onClick={()=>void save()}
-     disabled={pending||editing||!draft.name.trim()||(!draft.dirty&&draft.id!==null)||status==='conflict'}>{copy.save}</button>
+     disabled={pending||editing||!draft.name.trim()||(!draft.dirty&&draft.id!==null)||mustReload}>{copy.save}</button>
     {draft.dirty&&<span>{copy.dirty}</span>}
     {editing&&<span>{copy.finish}</span>}
    </div>
@@ -192,12 +207,12 @@ export function GlobalRegisterTemplate({locale}:{locale:Locale}){
      if(ids.length!==rows.length||new Set(ids).size!==ids.length||selected.some(tile=>!tile))return false
      let index=0
      update(draft.key,d=>({...d,dirty:true,tiles:d.tiles.map(tile=>tile.menu===menu?selected[index++]!:tile)}))
-     if(status!=='conflict')setStatus(null)
+     if(!mustReload)setStatus(null)
      return true
     }}
     archiveTile={async id=>{
      update(draft.key,d=>({...d,dirty:true,tiles:d.tiles.filter(tile=>tile.id!==id)}))
-     if(status!=='conflict')setStatus(null)
+     if(!mustReload)setStatus(null)
      return true
     }}
     saveTile={async(id,input,file,stockName)=>{
@@ -208,7 +223,7 @@ export function GlobalRegisterTemplate({locale}:{locale:Locale}){
       matchState:old?.name===input.name&&old.stockName===(stockName||undefined)?old.matchState:undefined,
       imageSrc:photo?'data:image/jpeg;base64,'+photo:old?.imageSrc}
      update(draft.key,d=>({...d,dirty:true,tiles:id?d.tiles.map(t=>t.id===id?tile:t):[...d.tiles,tile]}))
-     if(status!=='conflict')setStatus(null)
+     if(!mustReload)setStatus(null)
      return true
     }}/>
   </>}

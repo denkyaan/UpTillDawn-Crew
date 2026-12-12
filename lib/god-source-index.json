@@ -19052,5 +19052,61 @@
     "kind": "button",
     "label": "{reloadPhotos}",
     "handler": "onClick={()=>void retryPhotos()}"
+  },
+  {
+    "file": "components/administration/global-register-template.tsx",
+    "line": 78,
+    "kind": "functie",
+    "label": "GlobalRegisterTemplate",
+    "handler": "GlobalRegisterTemplate"
+  },
+  {
+    "file": "components/administration/global-register-template.tsx",
+    "line": 174,
+    "kind": "button",
+    "label": "{copy.stations[i]}",
+    "handler": "onClick={()=>switchStation(id)}"
+  },
+  {
+    "file": "components/administration/global-register-template.tsx",
+    "line": 178,
+    "kind": "button",
+    "label": "{copy.reload}",
+    "handler": "onClick={reload}"
+  },
+  {
+    "file": "components/administration/global-register-template.tsx",
+    "line": 182,
+    "kind": "select",
+    "label": "{copy.new} {current.layouts.map(layout=> {layout.name}{layout.isDefault?' · '+copy.defaultLabel:''} )}",
+    "handler": ""
+  },
+  {
+    "file": "components/administration/global-register-template.tsx",
+    "line": 187,
+    "kind": "button",
+    "label": "{copy.new}",
+    "handler": "onClick={()=>void choose(null)}"
+  },
+  {
+    "file": "components/administration/global-register-template.tsx",
+    "line": 188,
+    "kind": "input",
+    "label": "{const name=event.currentTarget.value;update(draft.key,d=>({...d,name,dirty:true}));if(!mustReload)setStatus(null)}}/>",
+    "handler": ""
+  },
+  {
+    "file": "components/administration/global-register-template.tsx",
+    "line": 190,
+    "kind": "button",
+    "label": "{draft.isDefault?copy.defaultLabel:copy.pick}",
+    "handler": "onClick={()=>void pickDefault()}"
+  },
+  {
+    "file": "components/administration/global-register-template.tsx",
+    "line": 194,
+    "kind": "button",
+    "label": "{copy.save}",
+    "handler": "onClick={()=>void save()}"
   }
 ]

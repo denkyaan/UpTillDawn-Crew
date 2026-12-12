@@ -1,10 +1,20 @@
 import assert from 'node:assert/strict'
 import {createServer} from 'node:http'
+import {resolve} from 'node:path'
 import {build} from 'esbuild'
 import {chromium} from 'playwright'
+import {browserEvidencePlan} from '../modern/tooling/chromium-source-evidence.mjs'
+
+const root=resolve(import.meta.dirname,'..')
+const url='http://127.0.0.1:39602'
+const plan=browserEvidencePlan({root,fixture:'register-layout-templates',bundleUrl:url+'/fixture.js',tracked:[
+ 'components/administration/global-register-template.tsx',
+ 'components/administration/register-catalog-editor.tsx',
+ 'components/administration/register-catalog-grid.tsx',
+]})
 
 const stores={bar:[],merch:[]}
-const writes=[]
+const writes=[],saveAttempts=[]
 let sequence=0
 const fixture={name:'register-layouts-fixture',setup(b){
  b.onResolve({filter:/^@\/lib\/supabase\/crew-client$/},()=>({path:'test-rpc',namespace:'register'}))
@@ -17,12 +27,13 @@ const {outputFiles}=await build({stdin:{sourcefile:'register-layout-fixture.tsx'
  const requested=new URLSearchParams(location.search).get('locale')
  const locale=requested==='en'||requested==='fr'||requested==='de'?requested:'nl'
  createRoot(document.querySelector('main')).render(<GlobalRegisterTemplate locale={locale}/>)
-`},jsx:'automatic',bundle:true,write:false,outfile:'fixture.js',plugins:[fixture]})
-const assets=new Map(outputFiles.map(file=>[file.path.endsWith('.css')?'/fixture.css':'/fixture.js',file.contents]))
+`},jsx:'automatic',bundle:true,write:false,outfile:'fixture.js',...plan.buildOptions,plugins:[fixture]})
+const evidence=plan.track(outputFiles)
+const assets=new Map(outputFiles.filter(file=>!file.path.endsWith('.map')).map(file=>[file.path.endsWith('.css')?'/fixture.css':'/fixture.js',file.contents]))
 const header=({id,name,isDefault,revision})=>({id,name,isDefault,revision})
 const server=createServer(async(req,res)=>{
  if(assets.has(req.url)){
-  res.setHeader('content-type',req.url.endsWith('.css')?'text/css':'text/javascript');res.end(assets.get(req.url));return
+  res.setHeader('content-type',req.url.endsWith('.css')?'text/css':'text/javascript; charset=utf-8');res.end(assets.get(req.url));return
  }
  if(req.url.startsWith('/rpc/')){
   const name=req.url.slice(5)
@@ -33,16 +44,17 @@ const server=createServer(async(req,res)=>{
   const reply=(data,error=null)=>{res.setHeader('content-type','application/json');res.end(JSON.stringify({data,error}))}
   if(p.p_event!==undefined||p.p_inventory!==undefined)return reply(null,{code:'invalid-scope'})
   if(name==='upt_register_layout_library_list')return reply(station.map(header))
-  if(name==='upt_register_layout_library_load')return reply({...header(found),station:found.station,tiles:found.tiles.map(({photo,...tile})=>({...tile,hasPhoto:Boolean(photo),matchState:tile.stockName==='Cola'?'matched':'pending'}))})
+  if(name==='upt_register_layout_library_load')return found?reply({...header(found),station:found.station,tiles:found.tiles.map(({photo,...tile})=>({...tile,hasPhoto:Boolean(photo),matchState:tile.stockName==='Cola'?'matched':'pending'}))}):reply(null,{code:'missing'})
   if(name==='upt_register_layout_library_photos')return reply(Object.fromEntries(found.tiles.filter(t=>p.p_items.includes(t.id)&&t.photo).map(t=>[t.id,t.photo])))
   if(name==='upt_register_layout_library_save'){
+   saveAttempts.push(p)
    if(found&&found.revision!==p.p_revision)return reply(null,{code:'40001'})
    assert.ok(p.p_tiles.every(tile=>tile.inventoryItemId===undefined))
    const data={id:found?.id??'layout-'+ ++sequence,name:p.p_name,station:p.p_station,isDefault:found?.isDefault??false,revision:(found?.revision??0)+1,
     tiles:p.p_tiles.map(tile=>({...tile,photo:tile.photo??found?.tiles.find(t=>t.id===tile.id)?.photo}))}
    if(found)station.splice(station.indexOf(found),1)
    station.push(data);writes.push(['save',p.p_station,p.p_name,p.p_tiles.length])
-   return reply(header(data))
+   return reply(p.p_name==='Synthetic unconfirmed layout'?{...header(data),revision:0}:header(data))
   }
   if(name==='upt_register_layout_library_pick_default'){
    station.forEach(x=>{x.isDefault=x.id===p.p_layout})
@@ -50,15 +62,15 @@ const server=createServer(async(req,res)=>{
   }
   return reply(null,{code:'unexpected'})
  }
- res.setHeader('content-type','text/html')
+ res.setHeader('content-type','text/html; charset=utf-8')
  res.end('<!doctype html><meta name="viewport" content="width=device-width, initial-scale=1"><link rel="stylesheet" href="/fixture.css"><main></main><script src="/fixture.js"></script>')
 })
-await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve))
-const url=`http://127.0.0.1:${server.address().port}`
+await new Promise(resolve=>server.listen(39602,'127.0.0.1',resolve))
 let browser
 try{
  browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||undefined,args:['--no-sandbox']})
  const desktop=await browser.newPage({viewport:{width:1280,height:850}})
+ await evidence?.start(desktop)
  await desktop.goto(url)
  const grid=desktop.locator('[data-admin-register-grid]')
  const name=desktop.getByLabel('Naam van de indeling',{exact:true})
@@ -116,7 +128,9 @@ try{
  assert.equal(stores.merch[0].tiles[0].price,1495)
  assert.equal(stores.merch[0].isDefault,false)
 
+ await evidence?.finish(desktop)
  const mobile=await browser.newPage({viewport:{width:390,height:844},isMobile:true,hasTouch:true,deviceScaleFactor:1})
+ await evidence?.start(mobile)
  await mobile.goto(url)
  const mobileGrid=mobile.locator('[data-admin-register-grid]')
  const first=mobileGrid.getByRole('button',{name:'Cola met foto',exact:true})
@@ -131,6 +145,8 @@ try{
  assert.equal(stores.bar.find(x=>x.id===hdr.id).tiles[0].name,'Cola met foto')
  await mobile.getByRole('button',{name:'Indeling opslaan',exact:true}).tap()
  await mobile.getByText('Indeling opgeslagen.',{exact:true}).waitFor()
+ await evidence?.finish(mobile)
+ await evidence?.start(mobile)
  await mobile.reload()
  await first.waitFor()
  assert.deepEqual(await mobileGrid.locator('button[data-selected]').evaluateAll(nodes=>nodes.map(b=>b.getAttribute('aria-label'))),['Water','Cola met foto'])
@@ -143,6 +159,34 @@ try{
  await mobile.getByRole('alert').getByText(/Iemand anders/).waitFor()
  assert.equal(await mobile.getByLabel('Naam van de indeling',{exact:true}).inputValue(),'Mijn onbewaarde ontwerp')
  assert.equal(stores.bar.find(x=>x.id===hdr.id).name,'Weekendbar')
+ await evidence?.finish(mobile)
+
+ // Removing a tile changes the local preview first, and only the explicit
+ // layout save persists the removal. Cancellation leaves the stored tile.
+ await evidence?.start(desktop)
+ const shirt=grid.getByRole('button',{name:'Shirt',exact:true})
+ const openRemoval=async()=>{
+  await shirt.click()
+  await desktop.getByRole('button',{name:'Uit de kassa halen',exact:true}).click()
+  return desktop.getByRole('group',{name:'Verwijderen uit de kassa bevestigen'})
+ }
+ const beforeRemoval=writes.length
+ let removal=await openRemoval()
+ await removal.getByRole('button',{name:'Annuleren',exact:true}).click()
+ assert.equal(await shirt.count(),1)
+ assert.equal(writes.length,beforeRemoval)
+ removal=await openRemoval()
+ await removal.getByRole('button',{name:'Verwijderen uit de kassa bevestigen',exact:true}).click()
+ await shirt.waitFor({state:'detached'})
+ assert.equal(stores.merch[0].tiles.length,1)
+ assert.equal(writes.length,beforeRemoval)
+ await save.click()
+ await desktop.getByText('Indeling opgeslagen.',{exact:true}).waitFor()
+ assert.equal(stores.merch[0].tiles.length,0)
+ assert.equal(stores.bar.find(x=>x.id===hdr.id).tiles.length,2)
+ assert.equal(writes.length,beforeRemoval+1)
+ await evidence?.finish(desktop)
+
  // The former duplicate "Bar" heading became "Cash" under the Main English translation.
  for(const [locale,drinks,addTile] of [
   ['nl','Drank','Tegel toevoegen'],['en','Drinks','Add tile'],
@@ -159,5 +203,45 @@ try{
   await mobile.locator('legend').waitFor()
   assert.equal(await mobile.locator('legend').textContent(),drinks,locale)
  }
+ for(const [locale,fieldLabel,saveLabel,reloadLabel,unknown,saved] of [
+  ['nl','Naam van de indeling','Indeling opslaan','Opnieuw laden','Opslag niet bevestigd. Controleer de opgeslagen versie voordat je opnieuw opslaat.','Indeling opgeslagen.'],
+  ['en','Layout name','Save layout','Reload','Save not confirmed. Check the saved version before saving again.','Layout saved.'],
+  ['fr','Nom du modèle','Enregistrer le modèle','Recharger','Enregistrement non confirmé. Vérifiez la version enregistrée avant de réessayer.','Modèle enregistré.'],
+  ['de','Name der Vorlage','Vorlage speichern','Neu laden','Speichern nicht bestätigt. Prüfe die gespeicherte Version, bevor du erneut speicherst.','Vorlage gespeichert.'],
+ ]){
+  for(const isMobile of [false,true]){
+   stores.bar.length=0
+   const page=await browser.newPage({viewport:{width:isMobile?390:1280,height:850},isMobile,hasTouch:isMobile})
+   const name=page.getByLabel(fieldLabel,{exact:true})
+   const save=page.getByRole('button',{name:saveLabel,exact:true})
+   const click=button=>isMobile?button.tap():button.click()
+   await evidence?.start(page)
+   await page.goto(url+'?locale='+locale)
+   await name.waitFor()
+   const before=saveAttempts.length
+   await name.fill('Synthetic unconfirmed layout')
+   await click(save)
+   const notice=page.getByRole('alert')
+   await notice.waitFor({timeout:4000})
+   assert.ok((await notice.textContent()).startsWith(unknown))
+   assert.equal(await page.getByText(saved,{exact:true}).count(),0)
+   assert.equal(await name.inputValue(),'Synthetic unconfirmed layout')
+   assert.equal(await save.isDisabled(),true)
+   await name.fill('Keep this local draft')
+   assert.equal(await save.isDisabled(),true,'changing the draft cannot reopen a write after an unconfirmed save')
+   assert.equal(saveAttempts.length,before+1)
+   page.once('dialog',dialog=>dialog.accept())
+   await click(page.getByRole('button',{name:reloadLabel,exact:true}))
+   await name.waitFor()
+   assert.equal(await name.inputValue(),'Synthetic unconfirmed layout','reload reads the persisted version')
+   assert.equal(await save.isDisabled(),true)
+   assert.equal(await page.getByRole('alert').count(),0)
+   assert.equal(saveAttempts.length,before+1,'recovery does not send a second save')
+   await evidence?.finish(page)
+   await page.close()
+  }
+ }
+ evidence?.write()
+ console.log('PASS unconfirmed layout revision preserves draft and requires read-only verification in four languages on desktop and mobile.')
  console.log('Named register layout browser: no event or stock, explicit save, two named layouts, default, separate stations, JPEG/color, touch reorder, reload, stale draft retained.')
 }finally{await browser?.close();await new Promise(resolve=>server.close(resolve))}
