@@ -46,6 +46,7 @@ export function WeeztixScannerPanel({eventName,eventId,workplaceId,canManage=fal
  const video=useRef<HTMLVideoElement>(null)
  const canvas=useRef<HTMLCanvasElement>(null)
  const media=useRef<MediaStream|null>(null)
+ const detachCameraEnd=useRef<(()=>void)|null>(null)
  const frame=useRef<number|null>(null)
  const lastDecode=useRef(0)
  const lastAttempt=useRef<{barcode:string;at:number}>({barcode:"",at:0})
@@ -61,13 +62,15 @@ export function WeeztixScannerPanel({eventName,eventId,workplaceId,canManage=fal
   observation.current={code:"",revision:observation.current.revision+1,seenAt:0}
   setResult(previous=>previous?.camera&&previous.ok?null:previous)
  },[])
- const stop=useCallback(()=>{
-  forgetView()
+ const releaseCamera=useCallback(()=>{
+  detachCameraEnd.current?.();detachCameraEnd.current=null
   if(frame.current!==null){cancelAnimationFrame(frame.current);frame.current=null}
   media.current?.getTracks().forEach(track=>track.stop());media.current=null
   if(video.current)video.current.srcObject=null
-  setCameraActive(false)
- },[forgetView])
+ },[])
+ const stop=useCallback(()=>{
+  forgetView();releaseCamera();setCameraActive(false)
+ },[forgetView,releaseCamera])
  useEffect(()=>{
   mounted.current=true
   const onVisibility=()=>{if(document.hidden)forgetView()}
@@ -75,10 +78,9 @@ export function WeeztixScannerPanel({eventName,eventId,workplaceId,canManage=fal
   return ()=>{
    mounted.current=false
    document.removeEventListener("visibilitychange",onVisibility)
-   if(frame.current!==null)cancelAnimationFrame(frame.current)
-   media.current?.getTracks().forEach(track=>track.stop())
+   releaseCamera()
   }
- },[forgetView])
+ },[forgetView,releaseCamera])
  const send=useCallback(async(value:string,cameraRevision?:number)=>{
   const code=value.trim()
   if(busy.current)return
@@ -152,10 +154,18 @@ export function WeeztixScannerPanel({eventName,eventId,workplaceId,canManage=fal
    const stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:"environment"},width:{ideal:1280}},audio:false})
    if(!mounted.current){stream.getTracks().forEach(track=>track.stop());return}
    media.current=stream
+   const tracks=stream.getVideoTracks()
+   const onCameraEnded=()=>{
+    if(!mounted.current||media.current!==stream)return
+    stop();setCameraProblem(true)
+   }
+   for(const track of tracks)track.addEventListener("ended",onCameraEnded)
+   detachCameraEnd.current=()=>{for(const track of tracks)track.removeEventListener("ended",onCameraEnded)}
+   if(!tracks.some(track=>track.readyState==="live"))throw new Error("camera_ended")
    if(!video.current)throw new Error("video_missing")
    video.current.srcObject=stream
    await video.current.play()
-   if(!mounted.current)return
+   if(!mounted.current||media.current!==stream)return
    setCameraActive(true)
    tick()
   }catch{stop();if(mounted.current)setCameraProblem(true)}

@@ -11186,6 +11186,83 @@
     "handler": "onClick={()=>lock(r.id)}"
   },
   {
+    "file": "components/crew/weeztix-scanner-panel.tsx",
+    "line": 38,
+    "kind": "functie",
+    "label": "WeeztixScannerPanel",
+    "handler": "WeeztixScannerPanel"
+  },
+  {
+    "file": "components/crew/weeztix-scanner-panel.tsx",
+    "line": 177,
+    "kind": "h2",
+    "label": "{t.title}",
+    "handler": ""
+  },
+  {
+    "file": "components/crew/weeztix-scanner-panel.tsx",
+    "line": 180,
+    "kind": "button",
+    "label": "{cameraLoading?t.cameraLoading:t.camera}",
+    "handler": "onClick={()=>void start()}"
+  },
+  {
+    "file": "components/crew/weeztix-scanner-panel.tsx",
+    "line": 180,
+    "kind": "button",
+    "label": "{t.stop}",
+    "handler": "onClick={stop}"
+  },
+  {
+    "file": "components/crew/weeztix-scanner-panel.tsx",
+    "line": 181,
+    "kind": "a",
+    "label": "{t.setup}",
+    "handler": "href={WEEZTIX_SCANNER_LINKS.dashboard}"
+  },
+  {
+    "file": "components/crew/weeztix-scanner-panel.tsx",
+    "line": 187,
+    "kind": "form",
+    "label": "{t.manual} {inputRevision.current++;setBarcode(e.target.value);setResult(null)}}/> {t.submit}",
+    "handler": "onSubmit={e=>{e.preventDefault();void send(barcode)}}"
+  },
+  {
+    "file": "components/crew/weeztix-scanner-panel.tsx",
+    "line": 188,
+    "kind": "input",
+    "label": "{inputRevision.current++;setBarcode(e.target.value);setResult(null)}}/>",
+    "handler": ""
+  },
+  {
+    "file": "components/crew/weeztix-scanner-panel.tsx",
+    "line": 189,
+    "kind": "button",
+    "label": "{t.submit}",
+    "handler": ""
+  },
+  {
+    "file": "components/crew/weeztix-scanner-panel.tsx",
+    "line": 196,
+    "kind": "a",
+    "label": "iPhone",
+    "handler": "href={WEEZTIX_SCANNER_LINKS.ios}"
+  },
+  {
+    "file": "components/crew/weeztix-scanner-panel.tsx",
+    "line": 197,
+    "kind": "a",
+    "label": "Android",
+    "handler": "href={WEEZTIX_SCANNER_LINKS.android}"
+  },
+  {
+    "file": "components/crew/weeztix-scanner-panel.tsx",
+    "line": 198,
+    "kind": "a",
+    "label": "{t.fallback}",
+    "handler": "href={WEEZTIX_SCANNER_LINKS.help}"
+  },
+  {
     "file": "components/crew/workplace-catalog-inventory.tsx",
     "line": 30,
     "kind": "functie",
