@@ -3,6 +3,7 @@ import {execFileSync} from 'node:child_process'
 import {mkdirSync,readFileSync,readdirSync,writeFileSync} from 'node:fs'
 import {dirname,relative,resolve,sep} from 'node:path'
 import {TraceMap,decodedMappings} from '@jridgewell/trace-mapping'
+import {isBrowserOwnedSource} from '../../scripts/main-coverage-source-inventory.mjs'
 
 const digest=text=>createHash('sha256').update(text).digest('hex')
 // esbuild URL-encodes the literal parentheses in Next route-group paths.
@@ -27,6 +28,47 @@ export function executedMappingPoint(offset,ranges){
    (end-start===selected.endOffset-selected.startOffset&&count===0))selected=range
  }
  return Boolean(selected?.count)
+}
+
+// Sweep the mapped points once. A minimum heap selects the most-specific
+// active interval without rescanning all V8 ranges for every browser point.
+export function markExecutedLocations(locations,ranges){
+ const ordered=ranges.filter(({startOffset:start,endOffset:end,count})=>
+  [start,end,count].every(Number.isSafeInteger)&&start>=0&&end>start&&count>=0)
+  .sort((a,b)=>a.startOffset-b.startOffset)
+ const heap=[]
+ const before=(a,b)=>{
+  const left=a.endOffset-a.startOffset,right=b.endOffset-b.startOffset
+  return left<right||(left===right&&a.count===0&&b.count!==0)
+ }
+ function push(value){
+  let index=heap.length
+  heap.push(value)
+  while(index>0){
+   const parent=Math.floor((index-1)/2)
+   if(!before(value,heap[parent]))break
+   heap[index]=heap[parent];index=parent
+  }
+  heap[index]=value
+ }
+ function removeTop(){
+  const last=heap.pop()
+  if(!heap.length)return
+  let index=0
+  while(index*2+1<heap.length){
+   const left=index*2+1,right=left+1
+   const child=right<heap.length&&before(heap[right],heap[left])?right:left
+   if(!before(heap[child],last))break
+   heap[index]=heap[child];index=child
+  }
+  heap[index]=last
+ }
+ let index=0
+ for(const loc of locations.filter(point=>!point.hit).sort((a,b)=>a.offset-b.offset)){
+  while(index<ordered.length&&ordered[index].startOffset<=loc.offset)push(ordered[index++])
+  while(heap.length&&heap[0].endOffset<=loc.offset)removeTop()
+  if(heap[0]?.count)loc.hit=true
+ }
 }
 
 export function exactMappedLocations({root,bundleText,mapText,mapFile,tracked,loadSource}){
@@ -88,9 +130,7 @@ export function browserEvidencePlan({root,fixture,tracked,bundleUrl,allowMappedZ
      ![startOffset,endOffset,count].every(Number.isSafeInteger)||startOffset<0||endOffset<=startOffset||endOffset>bundleText.length||count<0)))
      throw Error('BROWSER_SOURCE_EVIDENCE_INVALID_CAPTURE')
     return ()=>{
-     for(const ranges of coverage){
-      for(const loc of locations)if(!loc.hit&&executedMappingPoint(loc.offset,ranges))loc.hit=true
-     }
+     for(const ranges of coverage)markExecutedLocations(locations,ranges)
      successfulSamples++
     }
    },
@@ -122,8 +162,14 @@ export function browserEvidencePlan({root,fixture,tracked,bundleUrl,allowMappedZ
 
 // Instrument the existing routed Vite fixture only when requested. A generated
 // or unmapped source is deliberately not accepted as an original source match.
-export function builtBrowserChunkEvidence({root,dist,fixture,tracked,origin,allowMappedZero=false,outputDirectory=process.env.UPT_BROWSER_SOURCE_EVIDENCE_DIR}){
+export function builtBrowserChunkEvidence({
+ root,dist,fixture,tracked,origin,allowMappedZero=false,
+ allSources=process.env.UPT_LOCAL_ROUTE_SOURCE_MAP==='all'||process.env.UPT_BROWSER_EVIDENCE_ALL==='1',
+ outputDirectory=process.env.UPT_BROWSER_SOURCE_EVIDENCE_DIR,
+}){
  if(!outputDirectory)return null
+ if(allSources)
+  return observedBrowserBundleEvidence({root,dist,fixture,origin,outputDirectory})
  const assets=resolve(dist,'assets')
  const pathToChunk=new Map(),allowed=new Set(tracked)
  for(const file of readdirSync(assets).filter(name=>/^[A-Za-z0-9_.-]+\.js\.map$/.test(name))){
@@ -157,5 +203,75 @@ export function builtBrowserChunkEvidence({root,dist,fixture,tracked,origin,allo
    for(const record of plans.map(plan=>plan.prepare(entries)))record()
   },
   write(){for(const plan of plans)plan.write()},
+ }
+}
+
+export function assertBrowserAssetParity(dist,referenceDist){
+ if(!referenceDist||resolve(dist)===resolve(referenceDist))throw Error('BROWSER_SOURCE_EVIDENCE_REFERENCE_BUILD_REQUIRED')
+ const list=directory=>{
+  const assets=resolve(directory,'assets')
+  return new Map(readdirSync(assets).filter(name=>/^[A-Za-z0-9_.-]+\.(?:js|css)$/.test(name))
+   .map(name=>[name,digest(readFileSync(resolve(assets,name)))]))
+ }
+ const instrumented=list(dist),standard=list(referenceDist)
+ if(!standard.size||instrumented.size!==standard.size||
+  [...instrumented].some(([name,hash])=>standard.get(name)!==hash))throw Error('BROWSER_SOURCE_EVIDENCE_ASSET_PARITY_FAILED')
+ return standard.size
+}
+
+// Report every app-owned source we can verify in the bundles *observed* in a
+// successful loopback fixture. Unvisited bundles never count as exercised.
+export function observedBrowserBundleEvidence({
+ root,dist,fixture,origin,referenceDist=process.env.UPT_REFERENCE_BROWSER_ASSETS,
+ outputDirectory=process.env.UPT_BROWSER_SOURCE_EVIDENCE_DIR,
+}){
+ if(!outputDirectory)return null
+ if(!/^http:\/\/127\.0\.0\.1:[1-9]\d{0,4}$/.test(origin)||!/^[a-z][a-z0-9-]+$/.test(fixture))
+  throw Error('BROWSER_SOURCE_EVIDENCE_SCOPE')
+ const verifiedAssets=assertBrowserAssetParity(dist,referenceDist)
+ const git=(...args)=>execFileSync('git',args,{cwd:root,encoding:'utf8',stdio:['ignore','pipe','pipe']}).trim()
+ if(resolve(git('rev-parse','--show-toplevel'))!==resolve(root))throw Error('BROWSER_SOURCE_EVIDENCE_CHECKOUT_MISMATCH')
+ const commit=git('rev-parse','HEAD')
+ const allowed=new Set(git('ls-tree','-r','--name-only','-z',commit).split('\0').filter(isBrowserOwnedSource))
+ const assets=resolve(dist,'assets'),inventory=new Set(),definitions=new Map(),plans=new Map()
+ for(const file of readdirSync(assets).filter(name=>/^[A-Za-z0-9_.-]+\.js\.map$/.test(name)).sort()){
+  const path=resolve(assets,file),map=new TraceMap(JSON.parse(readFileSync(path,'utf8')))
+  const mappedIndices=new Set(decodedMappings(map).flatMap(segments=>segments.filter(segment=>segment.length>=4).map(segment=>segment[1])))
+  const tracked=[...new Set(map.sources.flatMap((source,index)=>{
+   const canonical=repoSourcePath(root,assets,source,allowed)
+   if(!mappedIndices.has(index)||!allowed.has(canonical)||
+    map.sourcesContent?.[index]!==readFileSync(resolve(root,canonical),'utf8'))return []
+   inventory.add(canonical)
+   return [canonical]
+  }))]
+  if(tracked.length)definitions.set(origin+'/assets/'+file.slice(0,-4),{path,tracked})
+ }
+ if(!definitions.size)throw Error('BROWSER_SOURCE_EVIDENCE_MISSING_SOURCE')
+ return {
+  verifiedAssets,mappableSources:inventory.size,
+  async start(page){await page.coverage.startJSCoverage({resetOnNavigation:false})},
+  async finish(page){
+   const entries=await page.coverage.stopJSCoverage(),records=[]
+   for(const url of new Set(entries.map(entry=>entry.url))){
+    const chunk=definitions.get(url)
+    if(!chunk)continue
+    let plan=plans.get(url)
+    if(!plan){
+     const {path,tracked}=chunk,bundlePath=path.slice(0,-4)
+     plan=browserEvidencePlan({root,fixture:fixture+'-'+(plans.size+1),tracked,
+      bundleUrl:url,bundlePath,outputDirectory,allowMappedZero:true}).track([
+      {path,text:readFileSync(path,'utf8')},{path:bundlePath,text:readFileSync(bundlePath,'utf8')},
+     ])
+     plans.set(url,plan)
+    }
+    records.push(plan.prepare(entries))
+   }
+   for(const record of records)record()
+  },
+  write(){
+   if(git('rev-parse','HEAD')!==commit)throw Error('BROWSER_SOURCE_EVIDENCE_CHECKOUT_CHANGED')
+   if(!plans.size)throw Error('BROWSER_SOURCE_EVIDENCE_NO_EXECUTION')
+   for(const plan of plans.values())plan.write()
+  },
  }
 }

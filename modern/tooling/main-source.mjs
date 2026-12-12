@@ -1,5 +1,6 @@
 import {readFileSync,existsSync,readdirSync,statSync} from 'node:fs'
-import {resolve,dirname,relative} from 'node:path'
+import {resolve,dirname,relative,sep} from 'node:path'
+import {tmpdir} from 'node:os'
 import {fileURLToPath} from 'node:url'
 import {createRequire} from 'node:module'
 const require=createRequire(import.meta.url)
@@ -209,8 +210,17 @@ const mappedRouteSources=[
  'app/(app)/portals/administration/modules/[slug]/page.tsx',
  'app/(app)/portals/administration/modules/artists/new/page.tsx',
 ]
-export function mainSourcePlugin({sourceMapPilot=process.env.UPT_LOCAL_ROUTE_SOURCE_MAP==='1'}={}){
- const pilot=sourceMapPilot
+// Physical source IDs make original mappings survive bundling. These two
+// class-heavy modules currently emit different minified JS with a physical
+// ID, so keep their canonical virtual IDs in the broad evidence build too.
+const virtualOnlyEvidenceSources=new Set([
+ 'components/god-mode/god-studio.tsx',
+ 'lib/administration/roster-local-time.ts',
+])
+export function mainSourcePlugin({sourceMapPilot,sourceMapAll}={}){
+ const mode=process.env.UPT_LOCAL_ROUTE_SOURCE_MAP
+ const all=sourceMapAll??(sourceMapPilot===undefined&&mode==='all')
+ const pilot=all||(sourceMapPilot??mode==='1')
  const sourceIds=new Map(mappedRouteSources.map(path=>[prefix+path,resolve(root,path)+'?upt-local-route-map']))
  const sourcePaths=new Map(mappedRouteSources.map(path=>[sourceIds.get(prefix+path),path]))
  return {name:'authoritative-main-source',enforce:'pre',configResolved(config){
@@ -219,9 +229,21 @@ export function mainSourcePlugin({sourceMapPilot=process.env.UPT_LOCAL_ROUTE_SOU
    config.env.VITE_SUPABASE_ANON_KEY!=='sb_publishable_loopback_only'||
    config.env.VITE_MIGRATION_ALLOW_WRITES!=='false'))
    throw Error('MAIN_SOURCE_EVIDENCE_LOOPBACK_BUILD_REQUIRED')
+  if(all&&(typeof config.root!=='string'||typeof config.build.outDir!=='string'||
+   !resolve(config.root,config.build.outDir).startsWith(resolve(tmpdir())+sep)))
+   throw Error('MAIN_SOURCE_EVIDENCE_EXTERNAL_OUTPUT_REQUIRED')
  },resolveId(id){
   // A virtual NUL id is dropped from the bundler's original-source maps.
   if(pilot&&sourceIds.has(id))return sourceIds.get(id)
+  if(all&&id.startsWith(prefix)&&id!==prefix+'routes'){
+   const path=id.slice(prefix.length),full=sourceFile(path)
+   if(full&&relative(root,full)===path&&/\.[cm]?[tj]sx?$/.test(path)&&!virtualOnlyEvidenceSources.has(path)){
+    const mapped=full+'?upt-local-route-map'
+    sourceIds.set(id,mapped)
+    sourcePaths.set(mapped,path)
+    return mapped
+   }
+  }
   if(id.startsWith(prefix))return '\0'+id
  },load(id){
   if(pilot&&sourcePaths.has(id))return clientSource(sourcePaths.get(id),{sourceMap:true})

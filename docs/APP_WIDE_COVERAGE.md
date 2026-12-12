@@ -453,3 +453,34 @@ rejection, an acknowledged configuration followed by a failed refresh,
 read-only recovery of the saved state without repeating the write, and
 explicit deactivation. The same signed loopback fixture runs on mobile
 and desktop in NL, EN, FR and DE; no real workplace is changed.
+
+### Broad local browser source mapping
+
+The selective mapped build remains the default when opting in with
+`UPT_LOCAL_ROUTE_SOURCE_MAP=1`. For a wider local inventory, use mode `all`
+with a hidden source map and an output subdirectory of the OS temporary
+directory. Keep a standard build for comparison. The broad fixture refuses
+to collect if any generated JavaScript or CSS filename or bytes differ
+between those builds.
+
+```sh
+export VITE_SUPABASE_URL=http://127.0.0.1:54321
+export VITE_SUPABASE_ANON_KEY=sb_publishable_loopback_only
+export VITE_MIGRATION_ALLOW_WRITES=false
+npm --prefix modern run build
+MAPS_DIR="$(mktemp -d)"
+UPT_LOCAL_ROUTE_SOURCE_MAP=all npm --prefix modern run build -- --sourcemap hidden --outDir "$MAPS_DIR"
+BOT_SUPABASE_URL="$VITE_SUPABASE_URL" QA_OFFICE_STATIC_ROOT="$MAPS_DIR" \
+UPT_REFERENCE_BROWSER_ASSETS="$PWD/modern/dist" UPT_LOCAL_ROUTE_SOURCE_MAP=1 UPT_BROWSER_EVIDENCE_ALL=1 \
+UPT_BROWSER_SOURCE_EVIDENCE_DIR=artifacts/ui-evidence \
+node modern/tests/qa-office-event-list-recovery-browser.mjs
+```
+
+The fixture uses the existing selective-map opt-in, with the extra
+`UPT_BROWSER_EVIDENCE_ALL=1` flag selecting the verified broad collector.
+
+Receipts include only app-owned original sources with exact matching map
+content in chunks observed by the fixture, including verified zero-hit
+sources. Unvisited bundles remain unmeasured, not covered. The broad maps
+are local diagnostics, never release artifacts; the canonical source
+inventory is also not a line- or branch-coverage result.
