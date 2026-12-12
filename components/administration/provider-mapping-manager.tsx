@@ -1,4 +1,6 @@
 "use client"
+
+import {withRequestDeadline} from '@/lib/request-deadline'
 import {useEffect,useState} from "react"
 import type {SupportedUiLocale} from "@/lib/locale-preferences"
 type Mapping={id:string;provider:"eventix"|"sumup"|"eventpay";external_event_id:string;event_id:string;enabled:boolean}
@@ -22,7 +24,7 @@ export default function ProviderMappingManager({locale,events}:{locale:Supported
  async function refresh(){
   setLoading(true)
   try{
-   const data=await getMappings(AbortSignal.timeout(12000))
+   const data=await withRequestDeadline(12000,getMappings)
    setMappings(data.mappings);setCanActivate(data.canActivate===true);setReadFailed(false);setError(false)
    return true
   }catch{setReadFailed(true);setCanActivate(false);return false}
@@ -30,7 +32,7 @@ export default function ProviderMappingManager({locale,events}:{locale:Supported
  }
  useEffect(()=>{
   const controller=new AbortController()
-  void getMappings(AbortSignal.any([controller.signal,AbortSignal.timeout(12000)])).then(data=>{
+  void withRequestDeadline(12000,getMappings,controller.signal).then(data=>{
    if(controller.signal.aborted)return
    setMappings(data.mappings);setCanActivate(data.canActivate===true);setReadFailed(false)
   }).catch(()=>{if(!controller.signal.aborted)setReadFailed(true)})

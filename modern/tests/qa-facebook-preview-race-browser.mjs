@@ -37,6 +37,10 @@ const {outputFiles:[bundle]}=await build({bundle:true,absWorkingDir:root,write:f
 const browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||undefined,headless:true,args:['--no-sandbox']})
 try{
  const page=await browser.newPage({viewport:{width:390,height:844},locale:'nl-BE'})
+ await page.addInitScript(()=>{
+  Object.defineProperty(AbortSignal,'any',{configurable:true,value:undefined})
+  Object.defineProperty(AbortSignal,'timeout',{configurable:true,value:undefined})
+ })
  const errors=[]
  page.on('pageerror',error=>errors.push(error.message))
  await page.route('http://127.0.0.1:39581/**',route=>route.fulfill(route.request().url().endsWith('/bundle.js')

@@ -112,8 +112,10 @@ try{
  }
  const timeoutPage=await browser.newPage()
  await timeoutPage.addInitScript(()=>{
-  const timeout=AbortSignal.timeout.bind(AbortSignal)
-  AbortSignal.timeout=ms=>timeout(ms===35000?240:ms)
+  const timeout=window.setTimeout.bind(window)
+  window.setTimeout=(fn,ms,...rest)=>timeout(fn,ms===35000?240:ms,...rest)
+  Object.defineProperty(AbortSignal,'any',{configurable:true,value:undefined})
+  Object.defineProperty(AbortSignal,'timeout',{configurable:true,value:undefined})
  })
  await timeoutPage.goto('http://127.0.0.1:'+server.address().port+'/?locale=en')
  posts=[];writeResult='timeout'

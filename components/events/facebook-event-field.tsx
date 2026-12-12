@@ -1,4 +1,6 @@
 "use client"
+
+import {withRequestDeadline} from '@/lib/request-deadline'
 import Image from "next/image"
 import { useEffect, useRef, useState } from "react"
 import { humanizeAppError } from "@/lib/client-error-message"
@@ -26,9 +28,11 @@ export function FacebookEventField(){
   request.current=controller
   setMessage("");setEvent(null);setBusy(true)
   try{
-   const signal=AbortSignal.any([controller.signal,AbortSignal.timeout(10000)])
-   const response=await fetch("/api/facebook-event?url="+encodeURIComponent(value),{signal,cache:"no-store",headers:{Accept:"application/json"}})
-   const payload=await response.json().catch(()=>null) as {event?:ImportedEvent;error?:string}|null
+   const {response,payload}=await withRequestDeadline(10000,async signal=>{
+    const response=await fetch("/api/facebook-event?url="+encodeURIComponent(value),{signal,cache:"no-store",headers:{Accept:"application/json"}})
+    const payload=await response.json().catch(()=>null) as {event?:ImportedEvent;error?:string}|null
+    return {response,payload}
+   },controller.signal)
    if(request.current!==controller||controller.signal.aborted)return
    if(!response.ok||!payload?.event){setMessage(humanizeAppError(payload?.error||"Facebook-evenement kon niet worden geïmporteerd."));return}
    setEvent(payload.event)

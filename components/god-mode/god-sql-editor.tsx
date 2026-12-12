@@ -1,4 +1,6 @@
 'use client'
+
+import {withRequestDeadline} from '@/lib/request-deadline'
 import {useId,useRef,useState,useSyncExternalStore} from 'react'
 import {GOD_SQL_CHECKS,godSqlDiagnosticResult,type GodSqlCheck} from '@/lib/god-managed-sql'
 import { showSaveSuccess } from '@/lib/client-save-success'
@@ -43,10 +45,11 @@ export function ManagedDatabaseChecks({locale,environment}:{locale:SupportedUiLo
   if(inFlight.current)return
   inFlight.current=true;setBusy(true);setFailed(false);setResult(null)
   try{
-   const response=await fetch('/api/god/sql?diagnostic='+kind+'&environment='+environment,
-    {cache:'no-store',signal:AbortSignal.timeout(12_000)})
-   if(!response.ok)throw Error('diagnostics')
-   const body=await response.json()
+   const body=await withRequestDeadline(12_000,async signal=>{
+    const response=await fetch('/api/god/sql?diagnostic='+kind+'&environment='+environment,{cache:'no-store',signal})
+    if(!response.ok)throw Error('diagnostics')
+    return response.json()
+   })
    const parsed=body?.environment===environment?godSqlDiagnosticResult(body.diagnostic,kind):null
    if(!parsed)throw Error('diagnostics')
    setResult(parsed)
@@ -106,11 +109,13 @@ export function GodSqlEditor({environment='main'}:{environment?:'main'|'producti
     inFlight.current=true
     setBusy(true);setResult('');setFailure('');clearConfirmation()
     try{
-      const response=await fetch('/api/god/sql',{method:'POST',headers:{'Content-Type':'application/json'},
-        signal:AbortSignal.timeout(35_000),body:JSON.stringify({action:'query',query:sql,write,environment,...(write&&inProduction?{productionConfirmation}:{})})})
-      // These statuses are issued by the app before the SQL provider is called.
-      if(write&&[401,403,428].includes(response.status))setMarker(false)
-      const data=await response.json()
+      const {response,data}=await withRequestDeadline(35_000,async signal=>{
+        const response=await fetch('/api/god/sql',{method:'POST',headers:{'Content-Type':'application/json'},
+          signal,body:JSON.stringify({action:'query',query:sql,write,environment,...(write&&inProduction?{productionConfirmation}:{})})})
+        // These statuses are issued by the app before the SQL provider is called.
+        if(!signal.aborted&&write&&[401,403,428].includes(response.status))setMarker(false)
+        return {response,data:await response.json()}
+      })
       if(!response.ok){setFailure(typeof data?.error==='string'?humanizeAppError(data.error):ui.failed);return}
       if(data?.environment!==environment||!Object.hasOwn(data,'data'))throw Error('unconfirmed SQL result')
       if(write)setMarker(false)

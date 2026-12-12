@@ -56,10 +56,14 @@ try{
   const page=await browser.newPage({viewport:mobile?{width:390,height:844}:{width:1280,height:960},hasTouch:mobile,isMobile:mobile})
   try{
    page.setDefaultTimeout(5000)
-   await page.addInitScript(()=>{
-    const realTimeout=AbortSignal.timeout.bind(AbortSignal)
-    AbortSignal.timeout=ms=>realTimeout(ms===25_000?400:ms)
-   })
+   await page.addInitScript((legacy)=>{
+    const realTimeout=window.setTimeout.bind(window)
+    window.setTimeout=(fn,ms,...rest)=>realTimeout(fn,ms===25_000?400:ms,...rest)
+    if(legacy){
+     Object.defineProperty(AbortSignal,'any',{configurable:true,value:undefined})
+     Object.defineProperty(AbortSignal,'timeout',{configurable:true,value:undefined})
+    }
+   },mobile)
    await page.goto('http://127.0.0.1:'+server.address().port+'/?locale='+locale)
    const action=page.getByRole('button',{name:refresh,exact:true})
    const button=label=>page.getByRole('button',{name:new RegExp('^'+label)})

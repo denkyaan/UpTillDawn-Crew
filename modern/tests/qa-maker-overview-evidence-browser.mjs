@@ -70,6 +70,10 @@ try{
   const page=await browser.newPage({locale,timezoneId:'Europe/Brussels',viewport:{width:mobile?390:1280,height:844},isMobile:mobile,hasTouch:mobile})
   try{
    page.setDefaultTimeout(5000)
+   if(mobile)await page.addInitScript(()=>{
+    Object.defineProperty(AbortSignal,'any',{configurable:true,value:undefined})
+    Object.defineProperty(AbortSignal,'timeout',{configurable:true,value:undefined})
+   })
    let phase='healthy',releasePending
    const calls=[],unexpected=[]
    const initial=origin+'/god-mode'

@@ -4,6 +4,7 @@ import {useEffect,useMemo,useState,useSyncExternalStore} from 'react'
 import {LANGUAGE_APPLIED_EVENT,initialUiLocale,parseUiLocale,type SupportedUiLocale} from '@/lib/locale-preferences'
 import {makerIncidentPrompt} from '@/lib/god-mode-error-triage'
 import {godReportHref} from '@/lib/god-mode-environments'
+import {withRequestDeadline} from '@/lib/request-deadline'
 
 type ErrorLog={id:string;error_name?:string|null;error_message:string;route:string;status:string;created_at:string}
 type RecoveryLog={id:string;check_type:string;status:string;checked_at:string}
@@ -51,13 +52,17 @@ const validSnapshot=(value:unknown):value is Snapshot=>record(value)&&
  rowsMatch(value.audit,['id','action','entity_type','created_at'],'created_at')
 const validPlatformLogs=(value:unknown):value is PlatformLog[]=>rowsMatch(value,['timestamp','source','message'],'timestamp')
 
-const signalFor=(controller:AbortController)=>AbortSignal.any([controller.signal,AbortSignal.timeout(25_000)])
-
 async function logPayload(response:Response,environment:'main'|'production'){
  if(!response.ok)throw Error('Logs unavailable')
  const json:unknown=await response.json()
  if(!record(json)||json.environment!==environment)throw Error('Unconfirmed log environment')
  return json.logs
+}
+
+function readLogs(url:string,environment:'main'|'production',cancel:AbortSignal){
+ return withRequestDeadline(25_000,async signal=>logPayload(
+  await fetch(url,{signal,cache:'no-store'}),environment
+ ),cancel)
 }
 
 const openIncident={
@@ -100,9 +105,8 @@ export function MakerLogs({onDiagnose,environment,externalDiagnosis=false}:{onDi
   source==='all'?error||platformError||cloudflareError:error
  useEffect(()=>{
   const controller=new AbortController()
-  fetch('/api/god/platform-logs?environment='+environment+'&limit=100',{signal:signalFor(controller),cache:'no-store'})
-   .then(async response=>{
-    const value=await logPayload(response,environment)
+  void readLogs('/api/god/platform-logs?environment='+environment+'&limit=100',environment,controller.signal)
+   .then(value=>{
     if(!validPlatformLogs(value))throw Error('Unconfirmed platform logs')
     return value
    })
@@ -112,9 +116,8 @@ export function MakerLogs({onDiagnose,environment,externalDiagnosis=false}:{onDi
  },[generation,environment])
  useEffect(()=>{
   const controller=new AbortController()
-  fetch('/api/god/cloudflare-logs?environment='+environment+'&limit=100',{signal:signalFor(controller),cache:'no-store'})
-   .then(async response=>{
-    const value=await logPayload(response,environment)
+  void readLogs('/api/god/cloudflare-logs?environment='+environment+'&limit=100',environment,controller.signal)
+   .then(value=>{
     if(!validPlatformLogs(value))throw Error('Unconfirmed Cloudflare logs')
     return value
    })
@@ -124,9 +127,8 @@ export function MakerLogs({onDiagnose,environment,externalDiagnosis=false}:{onDi
  },[generation,environment])
  useEffect(()=>{
   const controller=new AbortController()
-  fetch('/api/god/logs?environment='+environment+'&limit=100',{signal:signalFor(controller),cache:'no-store'})
-   .then(async response=>{
-    const value=await logPayload(response,environment)
+  void readLogs('/api/god/logs?environment='+environment+'&limit=100',environment,controller.signal)
+   .then(value=>{
     if(!validSnapshot(value))throw Error('Unconfirmed logs')
     return value
    })

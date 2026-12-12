@@ -13,6 +13,7 @@ import {GOD_ENVIRONMENTS,currentGodEnvironment} from '@/lib/god-mode-environment
 import {LANGUAGE_APPLIED_EVENT,initialUiLocale,parseUiLocale,type SupportedUiLocale} from '@/lib/locale-preferences'
 import {editablePath,summarizeChanges,type SourceChange,type SourceEntry,type SourceTarget} from '@/lib/god-studio'
 import {humanizeAppError} from '@/lib/client-error-message'
+import {withRequestDeadline} from '@/lib/request-deadline'
 import {translateGodUi} from '@/lib/ui-translation-catalog-god'
 import {makerIncidentPrompt,pendingMakerIncidents,validExactMakerReport} from '@/lib/god-mode-error-triage'
 import targets from '@/lib/god-source-index.json'
@@ -255,16 +256,15 @@ export function GodStudio(){
   }
   useEffect(()=>{
     const controller=new AbortController()
-    const signal=AbortSignal.any([controller.signal,AbortSignal.timeout(25_000)])
     const version=githubCredentialVersion.current
     const credentialUnchanged=()=>!controller.signal.aborted&&version===githubCredentialVersion.current
-    const checkLocal=api<GitHubStatus>('/api/god/source?action=connection-status',undefined,'GET',signal)
+    const checkLocal=withRequestDeadline(25_000,signal=>api<GitHubStatus>('/api/god/source?action=connection-status',undefined,'GET',signal),controller.signal)
       .then(data=>{
         if(!credentialUnchanged())return
         setGithubCredentialStored(typeof data.credentialStored==='boolean'?data.credentialStored:null)
         setManagedGitHubSetup(data.managedReadStatus==='configured'||data.managedReadStatus==='not-configured'||data.managedReadStatus==='invalid'?data.managedReadStatus:null)
       }).catch(()=>{if(credentialUnchanged()){setGithubCredentialStored(null);setManagedGitHubSetup(null)}})
-    const checkProvider=api<SourceTree>('/api/god/source',undefined,'GET',signal).then(data=>{
+    const checkProvider=withRequestDeadline(25_000,signal=>api<SourceTree>('/api/god/source',undefined,'GET',signal),controller.signal).then(data=>{
       if(!credentialUnchanged())return
       acceptSourceTree(data)
       setConnected(data.connected===true);setGithubCredentialDenied(data.personalWriteStatus==='denied'||(!data.managedReadConnected&&data.credentialStored&&!data.connected))
@@ -283,8 +283,7 @@ export function GodStudio(){
     const controller=new AbortController()
     const version=databaseCredentialVersion.current
     const isCurrent=()=>!controller.signal.aborted&&databaseCredentialVersion.current===version
-    const signal=AbortSignal.any([controller.signal,AbortSignal.timeout(8_000)])
-    void api<{connected:unknown;environment?:unknown}>('/api/god/sql',undefined,'GET',signal).then(data=>{
+    void withRequestDeadline(8_000,signal=>api<{connected:unknown;environment?:unknown}>('/api/god/sql',undefined,'GET',signal),controller.signal).then(data=>{
       if(isCurrent())setDatabaseConnected(data?.environment===localEnvironment&&typeof data.connected==='boolean'?data.connected:null)
     }).catch(()=>{if(isCurrent())setDatabaseConnected(null)})
       .finally(()=>{if(isCurrent())setDatabaseChecking(false)})
@@ -292,11 +291,9 @@ export function GodStudio(){
   },[databaseChecks,localEnvironment])
   const readErrorReports=useCallback((cancel?:AbortSignal)=>{
     const read=++incidentRead.current
-    const timeout=AbortSignal.timeout(15_000)
-    const signal=cancel?AbortSignal.any([cancel,timeout]):timeout
     const isCurrent=()=>!cancel?.aborted&&read===incidentRead.current
     const requested=new URLSearchParams(window.location.search).get('error-report')
-    const recent=api<{reports:RecoveryReport[]}>('/api/god/error-reports?limit=60',undefined,'GET',signal).then(data=>{
+    const recent=withRequestDeadline(15_000,signal=>api<{reports:RecoveryReport[]}>('/api/god/error-reports?limit=60',undefined,'GET',signal),cancel).then(data=>{
       if(!isCurrent())return
       if(!Array.isArray(data?.reports))throw new Error('Foutrapporten ontbreken.')
       setErrorReports(pendingMakerIncidents(data.reports))
@@ -314,7 +311,7 @@ export function GodStudio(){
       return recent
     }
     if(offerLink)setIncidentLinkStatus('loading')
-    const exact=api<{report:RecoveryReport|null}>('/api/god/error-reports?id='+id.toLowerCase(),undefined,'GET',signal).then(data=>{
+    const exact=withRequestDeadline(15_000,signal=>api<{report:RecoveryReport|null}>('/api/god/error-reports?id='+id.toLowerCase(),undefined,'GET',signal),cancel).then(data=>{
       if(!isCurrent()||(offerLink?incidentIntent.current:linkedReportId.current!==id))return
       if(!validExactMakerReport(data?.report,id))throw new Error('Onbevestigd foutrapport.')
       linkedReportId.current=data.report?.id??null
@@ -382,7 +379,7 @@ export function GodStudio(){
     const target={number:pull.number,sha:pull.head.sha}
     setPullChecks({...target,state:'loading'})
     try{
-      const data=await api<{runs:Run[]}>(`/api/god/source?action=checks&sha=${target.sha}`,undefined,'GET',AbortSignal.timeout(12_000))
+      const data=await withRequestDeadline(12_000,signal=>api<{runs:Run[]}>(`/api/god/source?action=checks&sha=${target.sha}`,undefined,'GET',signal))
       if(!Array.isArray(data.runs)||data.runs.some(run=>run?.head_sha!==target.sha))throw new Error('Unconfirmed check revision')
       setPullChecks({...target,state:'loaded',runs:data.runs})
     }catch{

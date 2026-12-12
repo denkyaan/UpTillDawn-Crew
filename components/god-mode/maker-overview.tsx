@@ -2,6 +2,7 @@
 
 import {useEffect,useState,useSyncExternalStore} from 'react'
 import {parseGodOverviewReportCounts} from '@/lib/god-overview-report-evidence'
+import {withRequestDeadline} from '@/lib/request-deadline'
 import {LANGUAGE_APPLIED_EVENT,initialUiLocale,parseUiLocale,type SupportedUiLocale} from '@/lib/locale-preferences'
 
 type Destination='ai'|'builder'|'versions'|'connections'|'logs'
@@ -144,8 +145,11 @@ export function MakerOverview({navigate,environment}:{navigate:(tab:Destination)
  const [serial,setSerial]=useState(0)
  useEffect(()=>{
   const controller=new AbortController()
-  fetch('/api/god/overview?environment='+environment,{cache:'no-store',signal:AbortSignal.any([controller.signal,AbortSignal.timeout(35_000)])})
-   .then(async response=>{if(!response.ok)throw Error('overview');return readOverview(await response.json(),environment)})
+  void withRequestDeadline(35_000,async signal=>{
+   const response=await fetch('/api/god/overview?environment='+environment,{cache:'no-store',signal})
+   if(!response.ok)throw Error('overview')
+   return readOverview(await response.json(),environment)
+  },controller.signal)
    .then(data=>{if(!controller.signal.aborted){setState({environment,data});setError(false)}})
    .catch(()=>{if(!controller.signal.aborted){setState(null);setError(true)}})
    .finally(()=>{if(!controller.signal.aborted)setLoading(false)})
