@@ -7,6 +7,7 @@ import { requestUiLocale } from '@/lib/server-locale'
 import { getCurrentUser } from '@/lib/actions/auth'
 import { boundedQueries } from '@/lib/administration/bounded-queries'
 import { signedDirectoryPhotoUrls } from '@/lib/crew/signed-directory-photo-urls'
+import { withRequestDeadline } from '@/lib/request-deadline'
 
 export const dynamic='force-dynamic'
 
@@ -43,11 +44,11 @@ export default async function Page({searchParams,promotionOnly=false}:{searchPar
   // Batch private signed photo URLs. A separate storage request for every
   // member exhausts the 50-subrequest budget of Cloudflare Workers Free.
   // Storage RLS still approves each path; failed paths remain hidden.
-  const profilePhotoUrls=await signedDirectoryPhotoUrls(
+  const profilePhotoUrls=await withRequestDeadline(2_000,signal=>signedDirectoryPhotoUrls(
     chatDirectory,
     (paths,expiresIn)=>s.storage.from('profile-photos').createSignedUrls(paths,expiresIn),
-    AbortSignal.any([chatSignal,AbortSignal.timeout(2_000)]),
-  )
+    signal,
+  ),chatSignal).catch(():Record<string,string>=>({}))
 
   // chat_channels is already protected by upt_can_read_channel RLS. Do not apply a
   // second assignment policy in the UI: that can only hide channels the database

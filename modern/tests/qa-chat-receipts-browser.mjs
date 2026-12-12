@@ -46,6 +46,9 @@ try{
  for(const [locale,[label,error,retry]] of Object.entries(wording)){
   await Promise.all((before?[390]:[390,1280]).map(async width=>{
    const ctx=await browser.newContext({locale,serviceWorkers:'block',viewport:{width,height:844},isMobile:width===390,hasTouch:width===390})
+   if(width===390)await ctx.addInitScript(()=>{
+    Object.defineProperty(AbortSignal,'any',{configurable:true,value:undefined})
+   })
    try{
     await ctx.addCookies([{name:'sb-127-auth-token',value:'base64-'+encode(session),url:origin},
      {name:'uptilldawn-language',value:locale,url:origin},{name:'uptilldawn-language-source',value:'account',url:origin}])

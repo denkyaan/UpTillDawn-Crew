@@ -62,6 +62,9 @@ const origin='http://127.0.0.1:'+server.address().port
 const browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||undefined,headless:true,args:['--no-sandbox']})
 try{
  const page=await browser.newPage({viewport:{width:390,height:844},locale:'nl-BE'})
+ await page.addInitScript(()=>{
+  Object.defineProperty(AbortSignal,'any',{configurable:true,value:undefined})
+ })
  const errors=[]
  page.on('pageerror',error=>{errors.push(error.message);console.error(error.message,error.stack)})
  await page.goto(origin+'/chat')

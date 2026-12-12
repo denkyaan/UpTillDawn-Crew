@@ -1,4 +1,6 @@
 'use client'
+
+import {withRequestDeadline} from '@/lib/request-deadline'
 /* eslint-disable @next/next/no-img-element */
 // Regression contract: Enter = nieuwe regel · verzenden gebeurt met de knop.
 import {useEffect,useMemo,useRef,useState} from 'react'
@@ -133,8 +135,8 @@ export function ChatClient({channels,defaultChannelId,userId,crewDirectory,isAdm
     const scope=translationScope
     setReaderState({scope,messageId,phase:'loading',people:[]})
     try{
-      const {data,error}=await createClient().rpc('upt_chat_message_readers' as never,{p_message:messageId} as never)
-        .abortSignal(AbortSignal.any([request.signal,AbortSignal.timeout(8000)]))
+      const {data,error}=await withRequestDeadline(8000,signal=>createClient()
+        .rpc('upt_chat_message_readers' as never,{p_message:messageId} as never).abortSignal(signal),request.signal)
       if(error||!Array.isArray(data))throw error||Error('READ_RECEIPTS_UNAVAILABLE')
       if(readerRequest.current===request)setReaderState({scope,messageId,phase:'ready',people:data as {user_id:string;full_name:string;read_at:string}[]})
     }catch{
@@ -661,28 +663,33 @@ export function ChatClient({channels,defaultChannelId,userId,crewDirectory,isAdm
       window.setTimeout(()=>setHighlightedMessageId(value=>value===messageId?null:value),2500)
       return
     }
-    const signal=AbortSignal.any([request.signal,AbortSignal.timeout(9000)])
     try{
-      const s=createClient()
-      const {data,error}=await s.from('messages').select('*').eq('id',messageId).eq('channel_id',effectiveSelected).abortSignal(signal).maybeSingle()
-      if(request.signal.aborted)return
-      if(error)throw error
-      if(!data){setStatus(translateRuntimeUi('Dit bericht is niet meer beschikbaar.',uiLocale));return}
-      const row=data as Tables<'messages'>
-      const attachments:Attachment[]=[]
-      if(!row.moderated_at){
-        const {data:rows}=await s.from('message_attachments').select('storage_path,mime_type').eq('message_id',messageId).abortSignal(signal)
-        const files=(rows||[]).filter((file):file is typeof file & {storage_path:string}=>Boolean(file.storage_path)).slice(0,20)
-        if(files.length&&!signal.aborted){
-          const {data:signed}=await s.storage.from('chat-attachments').createSignedUrls(files.map(file=>file.storage_path),300)
-          const byPath=new Map((signed||[]).filter(file=>!file.error&&file.path&&file.signedUrl).map(file=>[file.path,file.signedUrl]))
-          for(const file of files){
-            const url=byPath.get(file.storage_path)
-            if(url)attachments.push({url,mimeType:file.mime_type})
+      const focus=await withRequestDeadline(9000,async signal=>{
+        const s=createClient()
+        const {data,error}=await s.from('messages').select('*').eq('id',messageId).eq('channel_id',effectiveSelected).abortSignal(signal).maybeSingle()
+        if(signal.aborted)return null
+        if(error)throw error
+        if(!data)return null
+        const row=data as Tables<'messages'>
+        const attachments:Attachment[]=[]
+        if(!row.moderated_at){
+          const {data:rows}=await s.from('message_attachments').select('storage_path,mime_type').eq('message_id',messageId).abortSignal(signal)
+          const files=(rows||[]).filter((file):file is typeof file & {storage_path:string}=>Boolean(file.storage_path)).slice(0,20)
+          if(files.length&&!signal.aborted){
+            const {data:signed}=await s.storage.from('chat-attachments').createSignedUrls(files.map(file=>file.storage_path),300)
+            const byPath=new Map((signed||[]).filter(file=>!file.error&&file.path&&file.signedUrl).map(file=>[file.path,file.signedUrl]))
+            for(const file of files){
+              const url=byPath.get(file.storage_path)
+              if(url)attachments.push({url,mimeType:file.mime_type})
+            }
           }
         }
-      }
-      if(!request.signal.aborted)setMessageFocus({scope:translationScope,row,attachments})
+        return {row,attachments}
+      },request.signal)
+      if(request.signal.aborted)return
+      if(!focus){setStatus(translateRuntimeUi('Dit bericht is niet meer beschikbaar.',uiLocale));return}
+      const {row,attachments}=focus
+      setMessageFocus({scope:translationScope,row,attachments})
     }catch{if(!request.signal.aborted)setStatus(translateRuntimeUi('Bericht kon niet worden geopend. Probeer opnieuw.',uiLocale))}
   }
 

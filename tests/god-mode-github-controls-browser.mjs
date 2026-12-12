@@ -119,6 +119,10 @@ try{
  browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||undefined,args:['--no-sandbox']})
  for(const [locale,[advanced,connections]] of Object.entries(words))for(const mobile of [false,true]){
   const page=await browser.newPage({viewport:mobile?{width:390,height:844}:{width:1280,height:960},hasTouch:mobile,isMobile:mobile})
+  if(mobile)await page.addInitScript(()=>{
+   Object.defineProperty(AbortSignal,'any',{configurable:true,value:undefined})
+   Object.defineProperty(AbortSignal,'timeout',{configurable:true,value:undefined})
+  })
   page.setDefaultTimeout(5000)
   page.on('pageerror',error=>console.error('fixture page error:',error.message))
   const tap=target=>mobile?target.tap():target.click()

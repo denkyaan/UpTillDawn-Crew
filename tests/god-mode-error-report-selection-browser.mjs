@@ -75,6 +75,10 @@ try{
  browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||undefined,args:['--no-sandbox']})
  for(const locale of Object.keys(recovery))for(const mobile of [false,true]){
   const page=await browser.newPage({viewport:mobile?{width:390,height:844}:{width:1280,height:960},hasTouch:mobile,isMobile:mobile})
+  if(mobile)await page.addInitScript(()=>{
+   Object.defineProperty(AbortSignal,'any',{configurable:true,value:undefined})
+   Object.defineProperty(AbortSignal,'timeout',{configurable:true,value:undefined})
+  })
   page.setDefaultTimeout(5000)
   const tap=target=>mobile?target.tap():target.click()
   const visit=async mode=>{readMode=mode;await page.goto('http://127.0.0.1:'+server.address().port+'/?locale='+locale+'&error-report='+ids[0])}

@@ -29,6 +29,10 @@ try{
  for(const [locale,[failed,retry,empty,add,disable]] of Object.entries(labels)){
   for(const mobile of [false,true]){
    const page=await browser.newPage({viewport:mobile?{width:390,height:844}:{width:1280,height:800},hasTouch:mobile})
+   if(mobile)await page.addInitScript(()=>{
+    Object.defineProperty(AbortSignal,'any',{configurable:true,value:undefined})
+    Object.defineProperty(AbortSignal,'timeout',{configurable:true,value:undefined})
+   })
    let reads=0,writes=0,isEnabled=true
    try{
     await page.route('**/api/administration/provider-mappings**',async route=>{
