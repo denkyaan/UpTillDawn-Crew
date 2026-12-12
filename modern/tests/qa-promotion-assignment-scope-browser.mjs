@@ -13,6 +13,10 @@ const evidence=process.env.UPT_LOCAL_ROUTE_SOURCE_MAP==='1'?builtBrowserChunkEvi
  root:resolve(import.meta.dirname,'../..'),dist:root,origin,fixture:'promotion-assignment-routed',
  tracked:['app/(app)/portals/promotion/tasks/page.tsx'],
 }):null
+const homeEvidence=process.env.UPT_LOCAL_ROUTE_SOURCE_MAP==='1'?builtBrowserChunkEvidence({
+ root:resolve(import.meta.dirname,'../..'),dist:root,origin,fixture:'promotion-home-read-recovery-routed',
+ tracked:['app/(app)/portals/promotion/page.tsx'],
+}):null
 const recoveryCopy={
  nl:['Bewijsfoto','Je promotietoegang kon niet worden gecontroleerd. Probeer opnieuw voordat je een taak start of bewijs indient.','Opnieuw proberen'],
  en:['Evidence photo','Could not check your promotion access. Try again before starting a task or submitting evidence.','Try again'],
@@ -39,6 +43,12 @@ const copies={
  en:['Promotion tasks','Earlier event assignment: type not confirmed','Earlier open assignments with an unconfirmed type','Open assignments'],
  de:['Promotionaufgaben','Älterer Veranstaltungsauftrag: Typ nicht bestätigt','Ältere offene Aufträge ohne bestätigten Typ','Offene Aufgaben'],
 }
+const readErrors={
+ nl:['Taken kunnen momenteel niet worden geladen.','Bewijsstatussen konden niet geladen worden. Controleer je indieningen later opnieuw.'],
+ fr:['Impossible de charger les tâches.','Les statuts des preuves sont indisponibles. Réessayez plus tard.'],
+ en:['Tasks are currently unavailable.','Evidence statuses are unavailable. Check your submissions again later.'],
+ de:['Aufgaben derzeit nicht verfügbar.','Nachweisstatus nicht verfügbar. Bitte später erneut prüfen.'],
+}
 const path=origin+'/portals/promotion/tasks', home=origin+'/portals/promotion'
 const fixtures=[
  {id:'72bc7c55-3b08-49dc-bcf2-bcceaa4c80d8',portal_scope:'promotion',status:'NOT STARTED',title:'QA confirmed event promo',event:eventId},
@@ -54,7 +64,7 @@ try{
   try{
    await ctx.addCookies([{name:'sb-127-auth-token',value:'base64-'+encode(session),url:origin},{name:'uptilldawn-language',value:locale,url:origin},{name:'uptilldawn-language-source',value:'account',url:origin}])
    await ctx.routeWebSocket('**/*',ws=>ws.close())
-   let summary=0,lists=0,writes=0,restriction='normal'
+   let summary=0,lists=0,writes=0,restriction='normal',failure=''
    await ctx.route('**/*',async r=>{
     const loc=new URL(r.request().url()), method=r.request().method(), key=loc.pathname.split('/').at(-1)
     if(loc.origin===origin&&!loc.pathname.startsWith('/api'))return r.continue()
@@ -71,6 +81,7 @@ try{
     if(key==='upt_start_promotion_task'||key==='upt_submit_promotion_evidence')writes++
     if(key==='upt_promotion_is_blocked'&&restriction==='unknown')return r.fulfill({status:503,json:{code:'PGRST000',message:'PRIVATE diagnostic'},
      headers:{...headers,'retry-after':'0','access-control-expose-headers':'Retry-After'}})
+    if((failure==='assignments'&&key==='task_assignments')||(failure==='evidence'&&key==='promotion_evidence'))return r.fulfill({status:503,json:{code:'PGRST000',message:'PRIVATE diagnostic'},headers:{...headers,'retry-after':'0','access-control-expose-headers':'Retry-After'}})
     let json=key==='upt_current_session_context'?[profile]:loc.pathname==='/auth/v1/user'?actor:
      key==='upt_is_admin'?false:key==='upt_promotion_is_blocked'?restriction==='blocked':
      key==='upt_my_portal_assignments'?[{portal:'promotion',role:'promoter',approved:true,revoked_at:null},{portal:'administration',role:'administrative_staff',approved:true,revoked_at:null}]:
@@ -81,10 +92,12 @@ try{
     return r.fulfill({status:200,json,headers})
    })
    const page=await ctx.newPage();page.setDefaultTimeout(7500)
+   await homeEvidence?.start(page)
    await page.goto(home,{waitUntil:'domcontentloaded'})
    await page.getByText(words[2]+': 1',{exact:true}).waitFor()
    const count=page.getByRole('region',{name:words[3],exact:true})
    assert.equal(await count.getByText('2',{exact:true}).count(),1)
+   await homeEvidence?.finish(page)
    await evidence?.start(page)
    await page.locator('a[href="/portals/promotion/tasks"]').last().click()
    await page.waitForURL(path)
@@ -122,8 +135,40 @@ try{
    assert.equal(await page.getByRole('alert').getByText(notVerified,{exact:true}).count(),0)
    assert.equal(writes,0)
    await evidence?.finish(page)
+   restriction='unknown'
+   await homeEvidence?.start(page)
+   await page.goto(home,{waitUntil:'domcontentloaded'})
+   await page.getByText(notVerified,{exact:true}).waitFor()
+   assert.equal(await retry.count(),1)
+   restriction='normal'
+   await homeEvidence?.finish(page)
+   await homeEvidence?.start(page)
+   await (mobile?retry.tap():retry.click())
+   await page.getByRole('region',{name:words[3],exact:true}).waitFor()
+   assert.equal(await page.getByText(notVerified,{exact:true}).count(),0)
+   assert.equal(await retry.count(),0)
+   await homeEvidence?.finish(page)
+   for(const stage of ['assignments','evidence']){
+    failure=stage
+    const url=path+'?page=2'
+    await evidence?.start(page)
+    await page.goto(url,{waitUntil:'domcontentloaded'})
+    await page.getByRole('alert').getByText(readErrors[locale][stage==='assignments'?0:1],{exact:true}).waitFor()
+    assert.equal(await retry.count(),1)
+    if(stage==='assignments')assert.equal(await page.locator('form input[name=assignment_id]').count(),0)
+    await evidence?.finish(page)
+    failure=''
+    await evidence?.start(page)
+    await (mobile?retry.tap():retry.click())
+    await upload.waitFor()
+    assert.equal(page.url(),url)
+    assert.equal(await retry.count(),0)
+    await evidence?.finish(page)
+   }
+   assert.equal(writes,0)
    console.log(JSON.stringify({locale,mobile,scopedList:true,knownGeneral:true,legacyClearlySeparate:true,countsExcludeCrew:true}))
   }finally{await ctx.close()}
  }
  evidence?.write()
+ homeEvidence?.write()
 }finally{await browser?.close();await new Promise(r=>server.close(r))}

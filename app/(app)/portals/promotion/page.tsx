@@ -1,3 +1,4 @@
+import {promotionRestrictionRecovery} from "@/lib/promotion-recovery-copy"
 import Link from "next/link"
 import {MessagesSquare,ClipboardCheck,ArrowUpRight,Clock3,CheckCircle2} from "lucide-react"
 import {redirect} from "next/navigation"
@@ -11,7 +12,7 @@ export default async function PromotionHome(){
  const locale=await requestUiLocale()
  const db=await createClient()
  const {data:blocked,error:blockError}=await db.rpc("upt_promotion_is_blocked" as never)
- const isBlocked=blockError!==null||blocked!==false
+ const restrictionUnavailable=blockError!==null||typeof blocked!=="boolean"
  const {data:summary,error}=await db.rpc("upt_my_promotion_assignment_summary").maybeSingle()
  const summaryUnavailable=error!==null||!summary
  const notStarted=summary?.not_started??0
@@ -24,10 +25,15 @@ export default async function PromotionHome(){
   de:{heading:"Promotionübersicht",intro:"Kommuniziere mit dem Team und verfolge deine Aufgaben.",chat:"Chats",chatDetail:"Promotion- und Event-Chats öffnen.",tasks:"Aufgabenliste",tasksDetail:"Aufgaben, Fristen und Nachweise ansehen.",open:"Offene Aufgaben",notStarted:"Noch nicht begonnen",inProgress:"In Bearbeitung",partial:"Mindestens (maximal 500 Aufgaben geladen)",blocked:"Dein Promotionzugang ist gesperrt. Neue Aufgaben und Nachweise sind nicht verfügbar.",error:"Aufgaben konnten nicht geladen werden."}
  } as const
  const t=copy[locale]
+ const recovery=promotionRestrictionRecovery[locale]
  return <main className="mx-auto max-w-5xl space-y-6 px-4 py-6 sm:px-8 sm:py-8">
   <header className="space-y-2"><p className="text-xs font-semibold uppercase tracking-[0.18em] text-violet-400">{({nl:"Up Till Dawn / Promotie",fr:"Up Till Dawn / Promotion",en:"Up Till Dawn / Promotion",de:"Up Till Dawn / Promotion"} as const)[locale]}</p><h1 className="text-2xl font-bold tracking-tight sm:text-3xl">{t.heading}</h1><p className="max-w-2xl text-sm text-muted-foreground">{t.intro}</p></header>
-  {isBlocked&&<p role="alert" className="rounded-xl border border-amber-500/60 bg-amber-500/10 p-4 text-sm">{t.blocked}</p>}
-  {summaryUnavailable&&<div role="alert" className="rounded-xl border border-destructive/60 p-4 text-sm"><p>{t.error}</p><a href="" className="mt-1 inline-block font-semibold underline">{({nl:"Opnieuw proberen",fr:"Réessayer",en:"Try again",de:"Erneut versuchen"} as const)[locale]}</a></div>}
+  {!restrictionUnavailable&&blocked&&<p role="alert" className="rounded-xl border border-amber-500/60 bg-amber-500/10 p-4 text-sm">{t.blocked}</p>}
+  {(summaryUnavailable||restrictionUnavailable)&&<div data-no-translate className="space-y-2 rounded-xl border border-amber-500/60 p-4 text-sm">
+   {restrictionUnavailable&&<p role="alert">{recovery.verification}</p>}
+   {summaryUnavailable&&<p role="alert">{t.error}</p>}
+   <a href="" className="inline-flex rounded-lg border px-3 py-2 font-semibold">{recovery.retry}</a>
+  </div>}
   <section aria-label={t.open} className="grid grid-cols-3 gap-2 sm:gap-4">
    {[{label:t.open,value:open,icon:ClipboardCheck},{label:t.notStarted,value:notStarted,icon:Clock3},{label:t.inProgress,value:inProgress,icon:CheckCircle2}].map(stat=>{const Icon=stat.icon;return <div key={stat.label} className="min-w-0 rounded-2xl border bg-card p-3 sm:p-5"><Icon aria-hidden="true" className="mb-3 h-5 w-5 text-violet-400"/><p className="text-2xl font-bold tabular-nums">{summaryUnavailable?"—":stat.value}</p><p className="mt-1 text-xs leading-snug text-muted-foreground">{stat.label}</p></div>})}
   </section>

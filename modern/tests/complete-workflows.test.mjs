@@ -5,20 +5,19 @@ import {workflowCopy} from "../src/shared/workflow-copy.ts"
 import {languages} from "../src/shared/i18n.ts"
 import {validReviewReason,validateCheckinDecision} from "../src/shared/approval-validation.ts"
 const read=p=>readFileSync(new URL("../src/"+p,import.meta.url),"utf8")
-test("promotion proof uses own assignment, local SHA256, private media bucket and audited RPC",()=>{
- const src=read("lib/promotion-evidence.ts"),screen=read("screens/promotion.tsx")
+test("mounted promotion proof uses an owned started assignment and cleans up failed registration",()=>{
+ const src=read("api/native-final-operations-actions.ts")
+ const screen=readFileSync(new URL("../../app/(app)/portals/promotion/tasks/page.tsx",import.meta.url),"utf8")
  assert.ok(src.includes('db.storage.from("work-media").upload(path,file'))
- assert.ok(src.includes('uid+"/promotion/"+crypto.randomUUID()'))
- assert.ok(src.includes('crypto.subtle.digest("SHA-256",raw)'))
- assert.ok(src.includes('p_storage_path:path,p_sha256:hash'))
+ assert.ok(src.includes('crypto.subtle.digest("SHA-256",bytes)'))
+ assert.ok(src.includes('p_assignment:id,p_storage_path:proof.path,p_sha256:proof.hash'))
  assert.ok(src.includes('rpc("upt_submit_promotion_evidence"'))
- assert.ok(src.includes("validPhotoSignature(file.type"))
- assert.ok(src.includes("await verifyOwnSession()"))
- assert.ok(src.includes("if(actor!==uid)"))
- assert.ok(src.includes("file.size>10*1024*1024"))
- assert.ok(!src.includes("remove([path])"))
- assert.ok(screen.includes('await uploadOwnPromotionEvidence(uid,id,file)'))
- assert.ok(screen.includes("writesAvailable()&&"))
+ assert.ok(src.includes('.eq("id",id).eq("user_id",actor.id).maybeSingle()'))
+ assert.ok(src.includes('assignment.status!=="IN PROGRESS"'))
+ assert.ok(src.includes('client.storage.from("work-media").remove([proof.path])'))
+ assert.ok(screen.includes("action={submitPromotionEvidence}"))
+ assert.ok(screen.includes('accept="image/png,image/jpeg,image/webp"'))
+ assert.ok(screen.includes("file.size>10*1024*1024"))
 })
 test("evidence review is admin-only, self read is scoped, and rationale validated",()=>{
  const src=read("lib/promotion-evidence.ts"),component=read("components/promotion-evidence-review.tsx")
