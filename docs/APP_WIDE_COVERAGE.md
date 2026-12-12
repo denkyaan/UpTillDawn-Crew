@@ -121,6 +121,12 @@ from an unverifiable event. It also opens the actual draft form during a scoped
 list outage, checks the preselected event, and returns to the same event without
 creating a dossier.
 
+The Driver transport form fixture tests the real form with an in-browser
+submission stub. Across four locales on desktop and mobile, it verifies
+accessible labels, separating an artist from a manually entered passenger,
+retaining estimates when toggling route modes, and the exact submitted fields.
+It does not create live trips or call a routing provider.
+
 The Error AI fixture covers the report bridge and submit/status button: runtime
 and background failures, a missing or invalid receipt, status timeout, retry,
 manual reload, localized labels, unresolved analysis and listener cleanup. The
