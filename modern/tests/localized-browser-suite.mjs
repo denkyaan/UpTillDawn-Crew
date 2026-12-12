@@ -31,6 +31,7 @@ const files=[
   'modern/tests/qa-onboarding-effective-state-browser.mjs',
   'modern/tests/qa-guestlist-event-scope-browser.mjs',
   'modern/tests/qa-briefing-event-scope-browser.mjs',
+  'modern/tests/qa-briefing-local-media-browser.mjs',
   'modern/tests/qa-incident-dossier-browser.mjs',
   'modern/tests/qa-incident-location-recovery-browser.mjs',
   'modern/tests/qa-register-event-scope-browser.mjs',

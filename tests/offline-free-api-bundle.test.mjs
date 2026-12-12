@@ -10,17 +10,17 @@ const types={
  pptx:"application/vnd.openxmlformats-officedocument.presentationml.presentation",
  xlsx:"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
 }
-function makeZip(files){
+function makeZip(files,{stored=false}={}){
  const local=[],central=[]
  let offset=0
  for(const [name,source] of files){
   const filename=Buffer.from(name)
   const uncompressed=Buffer.from(source)
-  const compressed=deflateRawSync(uncompressed)
+  const compressed=stored?uncompressed:deflateRawSync(uncompressed)
   const header=Buffer.alloc(30)
   header.writeUInt32LE(0x04034b50,0)
   header.writeUInt16LE(20,4)
-  header.writeUInt16LE(8,8)
+  header.writeUInt16LE(stored?0:8,8)
   header.writeUInt32LE(compressed.length,18)
   header.writeUInt32LE(uncompressed.length,22)
   header.writeUInt16LE(filename.length,26)
@@ -29,7 +29,7 @@ function makeZip(files){
   entry.writeUInt32LE(0x02014b50,0)
   entry.writeUInt16LE(20,4)
   entry.writeUInt16LE(20,6)
-  entry.writeUInt16LE(8,10)
+  entry.writeUInt16LE(stored?0:8,10)
   entry.writeUInt32LE(compressed.length,20)
   entry.writeUInt32LE(uncompressed.length,24)
   entry.writeUInt16LE(filename.length,28)
@@ -121,4 +121,60 @@ test("malware quarantine, external payment delivery and production boundaries ar
  assert.match(scan,/scanner_indeterminate/)
  assert.match(scan,/CleanResult/)
  assert.doesNotMatch(deploy,/wrangler deploy --config wrangler\.jsonc/)
+})
+
+
+const png=Buffer.from([137,80,78,71,13,10,26,10])
+const jpg=Buffer.from([255,216,255])
+const webp=Buffer.from('RIFF0000WEBP')
+test("ordinary stored DOCX entries, media types and missing optional image previews retain the text",async()=>{
+ const parts=[
+  ["word/document.xml",'<w:document><w:t>Bar &#x1F374; briefing</w:t><w:t> &lt; &gt; &quot; &apos; &#31;</w:t></w:document>'],
+  ["word/footer1.xml",'<w:p><w:t>End of briefing</w:t></w:p>'],
+  ["word/media/false.png",Buffer.from('Not an image')],
+  ["word/media/été.jpg",jpg],
+  ["word/media/tile.png",png],
+  ["word/media/tile.webp",webp],
+ ]
+ const file=new File([makeZip(parts,{stored:true})],"crew.docx",{type:types.docx})
+ const r=await importBriefingLocally(file,"fr")
+ assert.match(r.title,/Bar 🍴 briefing/)
+ assert.match(r.instructions,/ < > "/)
+ assert.equal(r.instructions.includes(String.fromCharCode(31)),false)
+ assert.match(r.instructions,/End of briefing/)
+ assert.deepEqual(r.images.map(x=>[x.name,x.type]),[["_t_.jpg","image/jpeg"],["tile.png","image/png"],["tile.webp","image/webp"]])
+})
+
+test("offline workbook preserves inline text and still extracts other cells when a shared value is missing",async()=>{
+ const file=office("crew.xlsx",types.xlsx,[
+  ["xl/worksheets/sheet10.xml",'<worksheet><row><c t="inlineStr"><is><t>Last shift</t></is></c><c><v>20</v></c></row></worksheet>'],
+  ["xl/worksheets/sheet2.xml",'<worksheet><row><c t="s"><v>99</v></c><c t="inlineStr"><is><t>First shift</t></is></c><c></c></row></worksheet>'],
+ ])
+ const r=await importBriefingLocally(file,"de")
+ assert.equal(r.title,"First shift")
+ assert.equal(r.instructions,"First shift\nLast shift | 20")
+})
+
+test("a plain-text briefing cleans line breaks and uses a readable title when the first row is too short",async()=>{
+ const draft=await importBriefingLocally(new File(["A\rEerste ronde\r\nTweede ronde"],"avond_shift.txt",{type:"text/plain"}),"nl")
+ assert.deepEqual(draft,{title:"avond shift",instructions:"A\nEerste ronde\nTweede ronde",images:[]})
+ assert.deepEqual(briefingDraftFromText("   ",".csv"),{title:"",instructions:""})
+ assert.equal(briefingDraftFromText("A","_.csv").title,"Crewbriefing")
+})
+
+test("unsupported, empty and unreadable briefings are rejected before creating a draft",async()=>{
+ const plain=(body,name="x.txt")=>new File([body],name,{type:"text/plain"})
+ for(const [file,message] of [
+  [plain(""),/20 MB/],
+  [plain(" \n "),/No readable briefing text/],
+  [plain(Uint8Array.from([0,2,3])),/Invalid text file/],
+  [new File(["notes"],"notes.rtf",{type:"application/rtf"}),/Unsupported briefing document/],
+  [office("wrong.txt",types.docx,[["word/document.xml","hello"]]),/Unsupported Office file/],
+  [office("no-text.docx",types.docx,[["word/media/logo.png",png]]),/No readable Office content/],
+  [new File(["not a PNG"],"image.png",{type:"image/png"}),/Invalid image signature/],
+  [new File(["not a JPEG"],"image.jpg",{type:"image/jpeg"}),/Invalid image signature/],
+  [new File(["not a WebP"],"image.webp",{type:"image/webp"}),/Invalid image signature/],
+ ]){
+  await assert.rejects(importBriefingLocally(file,"en"),message)
+ }
 })
