@@ -34,3 +34,22 @@ test('stale content, unknown sources and malformed mapped lines are not counted'
   assert.throws(()=>run(receipt('desktop',[bad])),/invalid mapped line/)
  assert.throws(()=>run(receipt('desktop',[{...file([1],[2]),executedSegments:9}])),/invalid mapped evidence/)
 })
+
+test('explicit zero hits add measured misses without turning unloaded files into measured evidence',()=>{
+ const zero={...file([],[3,4]),executedSegments:0}
+ const observed={...receipt('zero-observed',[zero]),capture:'allow-mapped-zero'}
+ assert.throws(()=>run(receipt('strict',[zero])),/invalid mapped evidence/)
+ assert.throws(()=>run({...observed,files:[{...zero,mappedLinesWithoutExecution:[]}]}),/invalid mapped evidence/)
+ assert.throws(()=>run({...observed,files:[{...zero,executedSegments:1}]}),/invalid mapped evidence/)
+ assert.throws(()=>run({...observed,files:[{...zero,sourceSha256:'c'.repeat(64)}]}),/stale original/)
+ const first=run(observed)
+ assert.equal(first.summary.mappedLines,2)
+ assert.equal(first.summary.executedMappedLines,0)
+ assert.deepEqual(first.pathsMappedWithoutExecution,[path])
+ assert.deepEqual(first.pathsWithoutBrowserMappings,[missing])
+ const combined=run(observed,receipt('positive',[file([3],[2])]))
+ assert.equal(combined.summary.mappedLines,3)
+ assert.equal(combined.summary.executedMappedLines,1)
+ assert.deepEqual(combined.pathsMappedWithoutExecution,[])
+ assert.deepEqual(combined.filesWithEvidence[0].mappedLinesWithoutExecution,[2,4])
+})

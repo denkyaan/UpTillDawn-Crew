@@ -32,6 +32,7 @@ const dir='test-results/seven-main-qa'
 await mkdir(dir,{recursive:true})
 const results=[]
 const errors=[]
+const startedSessions=[]
 const browser=await chromium.launch({headless:true})
 const timeout=40000
 const url=path=>new URL(path,BASE).href
@@ -413,6 +414,7 @@ try{
    if(published)await context.route('**/*',async route=>await mainAuditRequestAllowed(route.request())
     ?route.continue():route.abort('blockedbyclient'))
    const page=await context.newPage()
+   startedSessions.push({role:role.role,locale,viewport:{width:viewport.width,height:viewport.height}})
    let auditStage='login-navigation'
    const browserErrors=[]
    const failedRequests=new Set()
@@ -570,11 +572,12 @@ try{
   run_type:published?'published-main-readonly':'explicit-main-only-browser-qa',
   target:BASE,
   scope:published?'14 separate sessions: 7 operational roles × 2 responsive viewports; 4 locales rotated; signed login, protected navigation and read-only Administration clicks; no business writes'+(addressLookup?'; one public landmark lookup':''):'14 separate sessions: 7 operational roles × 2 responsive viewports; locales rotated NL/FR/EN/DE; login, route access/denial plus real Administration category, subtab, event-draft and contract-create navigation (read-only)',
-  roles:roles.map(r=>r.role),locales,viewports,
+  roles:roles.map(r=>r.role),locales,viewports,startedSessions,
+  roleLocaleViewportSlots:roles.length*locales.length*viewports.length,
   passed:results.length,failed:errors.length,results,errors,
   limitations:'Not Maker; not production; creation forms are inspected but never submitted; no actual event, contract, payment, notification or destructive E2E. Login may write expected Supabase sessions and login audit. No external feature validation apart from an explicitly enabled public landmark lookup.'
  }
  await writeFile(dir+'/report.json',JSON.stringify(report,null,2)+'\n')
- console.log('QA MAIN BROWSER RESULT: '+JSON.stringify({roles:roles.length,sessions:roles.length*viewports.length,passed:results.length,failed:errors.length}))
+ console.log('QA MAIN BROWSER RESULT: '+JSON.stringify({roles:roles.length,sessions:startedSessions.length,passed:results.length,failed:errors.length}))
 }
 if(errors.length)process.exitCode=1

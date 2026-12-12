@@ -19668,5 +19668,61 @@
     "kind": "a",
     "label": "{t.retry}",
     "handler": "href=\"\""
+  },
+  {
+    "file": "components/god-mode/maker-overview.tsx",
+    "line": 132,
+    "kind": "functie",
+    "label": "MakerOverview",
+    "handler": "MakerOverview"
+  },
+  {
+    "file": "components/god-mode/maker-overview.tsx",
+    "line": 188,
+    "kind": "h2",
+    "label": "{t.heading}",
+    "handler": ""
+  },
+  {
+    "file": "components/god-mode/maker-overview.tsx",
+    "line": 189,
+    "kind": "button",
+    "label": "{t.refresh}",
+    "handler": "onClick={()=>{setLoading(true);setSerial(x=>x+1)}}"
+  },
+  {
+    "file": "components/god-mode/maker-overview.tsx",
+    "line": 204,
+    "kind": "h3",
+    "label": "{t.next}",
+    "handler": ""
+  },
+  {
+    "file": "components/god-mode/maker-overview.tsx",
+    "line": 208,
+    "kind": "h3",
+    "label": "{t.reports}",
+    "handler": ""
+  },
+  {
+    "file": "components/god-mode/maker-overview.tsx",
+    "line": 213,
+    "kind": "h3",
+    "label": "{t.ci} / {t.deploy}",
+    "handler": ""
+  },
+  {
+    "file": "components/god-mode/maker-overview.tsx",
+    "line": 214,
+    "kind": "a",
+    "label": "{run.name} · {label(run)} · {t.openLogs}",
+    "handler": "href={run.url}"
+  },
+  {
+    "file": "components/god-mode/maker-overview.tsx",
+    "line": 219,
+    "kind": "button",
+    "label": "{action.heading} {action.hint}",
+    "handler": "onClick={()=>navigate(action.tab)}"
   }
 ]

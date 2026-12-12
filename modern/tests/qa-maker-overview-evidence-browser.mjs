@@ -51,6 +51,12 @@ const copy={
   failed:'Prüfe zuerst den CI-Fehler vor einer Veröffentlichung.',prod:'Die Live-Version ist nicht unabhängig bestätigt.',
   schema:'Produktionsfreigabe blockiert: Datenbankstruktur fehlt',actions:['KI & Wiederherstellung','Visueller Editor','Systemprotokolle','Versionen & CI','Verbindungen']},
 }
+const currentGreen={
+ nl:'CI en deployment zijn groen voor dezelfde main-versie. Geen Makeracties in de gecontroleerde foutmeldingen.',
+ fr:'CI et déploiement réussis sur la même version main. Aucune intervention signalée.',
+ en:'CI and deploy passed for the same main version. No Maker actions in the checked errors.',
+ de:'CI und Deployment sind für dieselbe Main-Version erfolgreich. Keine Maker-Aufgaben in den geprüften Fehlern.',
+}
 const destinations=['ai','builder','logs','versions','connections']
 const reportPriorities={
  nl:['Er staan foutrapporten open waarvoor Makeractie nodig is.','Analyse van een foutmelding is mislukt.','Er staan nog foutmeldingen open.'],
@@ -64,10 +70,10 @@ try{
   const page=await browser.newPage({locale,timezoneId:'Europe/Brussels',viewport:{width:mobile?390:1280,height:844},isMobile:mobile,hasTouch:mobile})
   try{
    page.setDefaultTimeout(5000)
-   let phase='healthy'
+   let phase='healthy',releasePending
    const calls=[],unexpected=[]
    const initial=origin+'/god-mode'
-   await page.route('**/*',route=>{
+   await page.route('**/*',async route=>{
     const url=new URL(route.request().url()),method=route.request().method()
     if(url.href===bundleUrl)return route.fulfill({contentType:'text/javascript',body:Buffer.from(bundle.contents)})
     if(url.href===initial)return route.fulfill({contentType:'text/html',body:'<!doctype html><html lang="'+locale+'"><meta name="viewport" content="width=device-width, initial-scale=1"><main></main><script src="/bundle.js"></script></html>'})
@@ -78,6 +84,10 @@ try{
     assert.deepEqual([...url.searchParams.keys()],['environment'])
     calls.push(environment)
     if(phase==='http-failure')return route.fulfill({status:503,json:{error:'fixture transport details'}})
+    if(phase==='held'){
+     await new Promise(resolve=>{releasePending=resolve})
+     return route.fulfill({status:503,json:{error:'fixture transport details'}})
+    }
     const data=good(environment)
     if(phase==='outdated'){
      data.deployedSha=other
@@ -117,6 +127,24 @@ try{
     assert.equal(await page.locator('#destination').textContent(),destinations[i])
     assert.equal(page.url(),initial)
    }
+   await text(currentGreen[locale])
+   phase='held'
+   await tap(refresh)
+   await refresh.and(page.locator('button[disabled]')).waitFor()
+   try{
+    await nothing(currentGreen[locale]);await nothing(main.slice(0,8))
+    assert.equal(await overview.getByRole('link').count(),0)
+    assert.equal(await overview.getByRole('alert').count(),0)
+   }finally{
+    await new Promise((resolve,reject)=>{
+     const deadline=Date.now()+5000
+     const poll=()=>{if(releasePending){releasePending();resolve()}else if(Date.now()>deadline)reject(new Error('Refresh not requested'));else setTimeout(poll,10)}
+     poll()
+    })
+   }
+   await overview.getByRole('alert').waitFor()
+   await change('healthy')
+   await text(currentGreen[locale])
    await change('outdated')
    await text(words.pending);await text(words.outdated);await text(words.cooldown)
    await text(other.slice(0,8))
@@ -144,7 +172,7 @@ try{
    await text(words.schema);await text('fixture_view')
    await change('healthy')
    await text(live.slice(0,8));await nothing(words.prod)
-   assert.deepEqual(calls,Array(10).fill('main').concat(Array(3).fill('production')))
+   assert.deepEqual(calls,Array(12).fill('main').concat(Array(3).fill('production')))
    assert.deepEqual(unexpected,[])
    await evidence?.finish(page)
    console.log(JSON.stringify({locale,mobile,readStates:calls.length,navigation:destinations.length,writes:0}))

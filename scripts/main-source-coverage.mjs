@@ -2,10 +2,10 @@ import {execFileSync,spawnSync} from 'node:child_process'
 import {mkdirSync,readFileSync,writeFileSync} from 'node:fs'
 import {isAbsolute,relative,resolve,sep} from 'node:path'
 import {fileURLToPath,pathToFileURL} from 'node:url'
+import {coverageExtensions,coverageSourceRoots,isMainOwnedSource as sourceFile,standaloneAppScripts} from './main-coverage-source-inventory.mjs'
 
 const root=fileURLToPath(new URL('../',import.meta.url))
-const buckets=['app','components','lib','modern/src']
-const sourceFile=path=>buckets.some(prefix=>path.startsWith(prefix+'/'))&&/\.(?:ts|tsx)$/.test(path)&&!path.endsWith('.d.ts')
+const buckets=[...coverageSourceRoots,'public']
 const asGitPath=(rootPath,cwd,path)=>{
  const resolved=path.startsWith('file:')?fileURLToPath(path):isAbsolute(path)?path:resolve(cwd,path)
  return relative(rootPath,resolved).split(sep).join('/')
@@ -53,7 +53,7 @@ export function summarizeSourceLines({rootPath,files,inputs}){
    filesWithExecutedLines:part.filter(row=>row.lines.covered).length,
    lines:{covered,reported,percentage:ratio(covered,reported)}}
  }
- return {metric:'line coverage of reported tracked TypeScript sources',inputs:inputReports,summary:totals(rows),
+ return {metric:'line coverage of reported tracked app-owned sources',inputs:inputReports,summary:totals(rows),
   byDirectory:Object.fromEntries(buckets.map(dir=>[dir,totals(rows.filter(row=>row.path.startsWith(dir+'/')))])),files:rows}
 }
 
@@ -156,11 +156,11 @@ function main(){
   return {name,cwd,lcov:readFileSync(lcov,'utf8'),exitCode:result.status??1,
    tests:Number(/^ℹ tests (\d+)/m.exec(logText)?.[1]??0),passed:Number(/^ℹ pass (\d+)/m.exec(logText)?.[1]??0)}
  }
- const original=run('original',root,'tests/**/*.test.mjs',buckets.map(p=>p+'/**/*.{ts,tsx}'))
+ const original=run('original',root,'tests/**/*.test.mjs',[...coverageSourceRoots.map(p=>p+'/**/*.'+coverageExtensions),...standaloneAppScripts])
  const modern=resolve(root,'modern')
  const setup=spawnSync(process.execPath,['scripts/build-native-auth.mjs'],{cwd:modern,stdio:'inherit',timeout:60000})
  if(setup.status!==0)throw Error('Main Worker test preparation failed; no combined coverage report was issued.')
- const worker=run('worker',modern,'tests/*.test.mjs',['src/**/*.{ts,tsx}','../lib/**/*.{ts,tsx}'])
+ const worker=run('worker',modern,'tests/*.test.mjs',['src/**/*.'+coverageExtensions,'../lib/**/*.'+coverageExtensions,...standaloneAppScripts.map(path=>'../'+path)])
  const results=[original,worker]
  const report=summarizeSourceLines({rootPath:root,files:sourcePaths,inputs:results})
  const complete=hasCompleteSourceLines(report,results)

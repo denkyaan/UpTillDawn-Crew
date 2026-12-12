@@ -137,9 +137,10 @@ export function MakerOverview({navigate,environment}:{navigate:(tab:Destination)
  )
  const t=dictionary[locale]
  const [overviewState,setState]=useState<{environment:'main'|'production';data:Overview}|null>(null)
- const state=overviewState?.environment===environment?overviewState.data:null
  const [error,setError]=useState(false)
  const [loading,setLoading]=useState(true)
+ // A previous successful snapshot is not the result of the refresh in flight.
+ const state=!loading&&overviewState?.environment===environment?overviewState.data:null
  const [serial,setSerial]=useState(0)
  useEffect(()=>{
   const controller=new AbortController()
@@ -160,7 +161,7 @@ export function MakerOverview({navigate,environment}:{navigate:(tab:Destination)
   if(run.conclusion==='cancelled')return t.cancelled
   return t.unknown
  }
- let priority:string=t.partial
+ let priority:string=loading?t.unknown:t.partial
  if(state){
   if(environment==='production'&&state.productionSchema?.ready===false)priority=t.schemaBlocked
   else if(environment==='production'&&state.productionSchema===null)priority=t.schemaUnknown
@@ -189,7 +190,7 @@ export function MakerOverview({navigate,environment}:{navigate:(tab:Destination)
   </div>
   {loading&&<p role="status" className="text-sm">{t.loading}</p>}
   {state?.githubRetryAt&&<p role="status" className="rounded-xl border border-amber-500/40 p-3 text-sm">{gitHubRetryNotice[locale]} {new Intl.DateTimeFormat(locale,{dateStyle:'short',timeStyle:'short'}).format(state.githubRetryAt)}.</p>}
-  {error&&<p role="alert" className="rounded-xl border border-red-500/50 p-3 text-sm">{t.error}</p>}
+  {!loading&&error&&<p role="alert" className="rounded-xl border border-red-500/50 p-3 text-sm">{t.error}</p>}
   <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
    {[
     {heading:environment==='production'?t.productionCode:t.source,result:(environment==='production'?state?.deployedSha:state?.head)?.slice(0,8)||t.unknown},
@@ -202,7 +203,7 @@ export function MakerOverview({navigate,environment}:{navigate:(tab:Destination)
   </div>
   <div className="rounded-2xl border border-amber-500/30 p-4"><h3 className="font-black">{t.next}</h3><p role="status" className="mt-2 text-sm">{priority}</p></div>
   {environment==='production'&&state&&<p role="status" className={'rounded-xl border p-4 text-sm '+(state.productionSchema?.ready===false?'border-red-500/60 text-red-400':'border-amber-500/30')}>{state.productionSchema?.ready===false?t.schemaBlocked+': '+state.productionSchema.missing.join(', '):state.productionSchema?.ready===true?t.schemaBasicPassed:t.schemaUnknown}</p>}
-  {environment==='production'&&state?.productionReleaseShaVerified!==true&&<p role="status" className="rounded-xl border border-amber-500/40 bg-amber-500/5 p-4 text-sm">{t.productionUnverified}</p>}
+  {!loading&&environment==='production'&&state?.productionReleaseShaVerified!==true&&<p role="status" className="rounded-xl border border-amber-500/40 bg-amber-500/5 p-4 text-sm">{t.productionUnverified}</p>}
   {state&&<section className="grid gap-3 sm:grid-cols-2">
     <div className="rounded-xl border p-4"><h3 className="font-bold">{t.reports}</h3>
       <p className="mt-1 text-sm">{t.errors}: {state.reports?.open??t.unknown}</p>

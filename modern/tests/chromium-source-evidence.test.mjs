@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {mkdirSync,mkdtempSync,rmSync,writeFileSync} from 'node:fs'
+import {execFileSync} from 'node:child_process'
+import {mkdirSync,mkdtempSync,rmSync,writeFileSync,readFileSync} from 'node:fs'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import {builtBrowserChunkEvidence,exactMappedLocations,executedMappingPoint} from '../tooling/chromium-source-evidence.mjs'
@@ -91,4 +92,45 @@ test('esbuild route-group paths map to exact original source, not a lookalike or
  assert.deepEqual(exactMappedLocations(opts).locations.map(row=>row.file),[source,source])
  assert.throws(()=>exactMappedLocations({...opts,loadSource:()=> 'different'}),/STALE_MAP/)
  assert.throws(()=>exactMappedLocations({...opts,tracked:['app/(auth)/operations/operations-client.tsx']}),/MISSING_SOURCE/)
+})
+
+test('the exact captured bundle can explicitly record a mapped file with zero hits',async()=>{
+ const root=mkdtempSync(join(tmpdir(),'upt-browser-zero-'))
+ try{
+  const args={root,dist:join(root,'dist'),fixture:'unit-zero',tracked:['app/runtime.ts'],
+   origin:'http://127.0.0.1:7777',outputDirectory:join(root,'out')}
+  const dir=join(args.dist,'assets')
+  mkdirSync(dir,{recursive:true})
+  mkdirSync(join(root,'app'))
+  writeFileSync(join(root,'app/runtime.ts'),'ab\ncd')
+  writeFileSync(join(dir,'route.js.map'),JSON.stringify({
+   version:3,sources:['../../app/runtime.ts'],sourcesContent:['ab\ncd'],names:[],mappings:'AAAA,CACA',
+  }))
+  writeFileSync(join(dir,'route.js'),'abc')
+  const git=(...args)=>execFileSync('git',args,{cwd:root,stdio:'ignore'})
+  git('init','-q')
+  git('add','app/runtime.ts')
+  git('-c','user.name=Coverage Test','-c','user.email=coverage@example.invalid','commit','-qm','Fixture')
+  const script={url:args.origin+'/assets/route.js',source:'abc',functions:[{ranges:[{startOffset:0,endOffset:3,count:0}]}]}
+  let entries=[]
+  const page={coverage:{stopJSCoverage:async()=>entries}}
+  const permitted=builtBrowserChunkEvidence({...args,allowMappedZero:true})
+  const strict=builtBrowserChunkEvidence(args)
+  await assert.rejects(permitted.finish(page),/WRONG_BUNDLE/)
+  assert.throws(()=>permitted.write(),/NO_EXECUTION/)
+  entries=[{...script,functions:[]}]
+  await assert.rejects(permitted.finish(page),/INVALID_CAPTURE/)
+  entries=[script]
+  await strict.finish(page)
+  assert.throws(()=>strict.write(),/NO_EXECUTION/)
+  await permitted.finish(page)
+  permitted.write()
+  const receipt=JSON.parse(readFileSync(join(args.outputDirectory,'unit-zero.json'),'utf8'))
+  assert.equal(receipt.capture,'allow-mapped-zero')
+  assert.equal(receipt.browserSamplesRecorded,1)
+  assert.equal(receipt.sourceTreeMatchesCommit,true)
+  assert.equal(receipt.files[0].executedSegments,0)
+  assert.deepEqual(receipt.files[0].originalLinesWithExecution,[])
+  assert.deepEqual(receipt.files[0].mappedLinesWithoutExecution,[1,2])
+ }finally{rmSync(root,{recursive:true,force:true})}
 })

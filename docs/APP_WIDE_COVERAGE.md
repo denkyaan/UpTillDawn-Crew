@@ -58,7 +58,11 @@ With [Node.js 24.23.0](https://nodejs.org/en/blog/release/v24.23.0) or newer sup
 dependencies installed. The command keeps both unit-test reports and LCOV inputs,
 and writes `artifacts/main-source-coverage/summary.json` with the resolved commit,
 checkout cleanliness (including tests, scripts, lockfiles and untracked source),
-deduplicated covered lines, and files that produced no line records. It separates pages, components, shared code and the standalone Worker.
+deduplicated covered lines, and files that produced no line records. It separates
+pages, components, shared code, the standalone Worker and the app-owned offline
+scripts in `public`. Canonical TypeScript and JavaScript sources are included;
+generated auth output, copied Worker assets, declarations and vendored code are
+not counted twice. The TypeScript-only baseline has a different denominator.
 Use `-- --out=another-directory` to keep multiple revisions side by side.
 
 Zero executions and missing instrumentation are different gaps. The percentage
@@ -319,8 +323,10 @@ node scripts/main-browser-source-coverage.mjs --from=/tmp/upt-browser-receipts -
 
 The report accepts only receipts tied to that exact checkout revision and
 original source hash. It unions mapped original line numbers, records which
-fixtures observed each file and lists every tracked TypeScript source without
-browser mappings. Captures of different bundles are not pooled into segment
+fixtures observed each file and lists canonical app sources without browser
+mappings. Optional verified-zero captures distinguish a loaded mapped source
+with no execution from a lazy chunk the browser did not load. The default
+fixture contract still requires a positive hit for each expected source. Captures of different bundles are not pooled into segment
 or branch percentages. This is measured browser evidence separate from Node
 coverage, not a claim about all lines, all workflows, or the live deployment.
 
