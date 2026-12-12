@@ -97,6 +97,7 @@ test('critical documents are stored per user offline and cleared on logout', asy
   assert.match(sync,/storage\.from\('work-media'\)\.download/)
   assert.match(sync,/replaceOfflineDocuments/)
   assert.match(offline,/Documenten offline/)
-  assert.match(offline,/OPEN OFFLINE BESTAND/)
+  assert.match(offline,/openFile":"OFFLINE BESTAND OPENEN"/)
+  assert.match(offline,/escape\(C\.openFile\)/)
   assert.match(sw,/const CACHE='uptilldawn-public-v[0-9]+'/)
 })

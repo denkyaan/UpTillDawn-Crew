@@ -28,10 +28,16 @@ export default async function Page({searchParams,officeHelp=false,promotionHelp=
   const isAdmin=!promotionHelp&&current.role==='admin'
   const isResponsible=!promotionHelp&&current.role==='responsible_lead'
   const manager=isAdmin||isResponsible
-  // Notification links and the urgent Help flow intentionally keep their existing behavior.
   const scopedHelp=officeHelp||promotionHelp
   const noShift=()=> <section className="mx-auto max-w-4xl space-y-3 p-4 md:p-8" data-no-translate><h1 className="text-2xl font-bold">{helpCopy.noShift}</h1><p role="status">{helpCopy.unavailable}</p></section>
-  const helpLoadFailed=()=> <main className="mx-auto max-w-4xl p-4 md:p-8" data-no-translate><p role="status" className="rounded-xl border p-4 text-muted-foreground">{helpCopy.load}</p></main>
+  const retryRead=(kind:'context'|'list'|'emergency')=><section data-incident-read-retry={kind} data-no-translate className="space-y-3 rounded-xl border p-4">
+    <p role="status" className="text-muted-foreground">{kind==='context'?helpCopy.load:kind==='list'?helpCopy.listFailed:helpCopy.emergencyFailed}</p>
+    <a href="" className="inline-flex rounded-xl border px-4 py-3 font-semibold">{incidentDossierCopy[locale].retry}</a>
+  </section>
+  const helpLoadFailed=()=> <main className="mx-auto max-w-4xl space-y-3 p-4 md:p-8" data-no-translate>
+    <h1 className="text-2xl font-bold">{helpCopy.heading}</h1>
+    {retryRead('context')}
+  </main>
   const dossier=!scopedHelp&&params.scope==='dossier'
   const dossierEvent=dossier?notificationTargetId(params.event):null
   const dossierCopy=incidentDossierCopy[locale]
@@ -67,7 +73,7 @@ export default async function Page({searchParams,officeHelp=false,promotionHelp=
   const [
     {data:events,error:eventError},
     {data:incidents,error,count:incidentCount},
-    {data:shifts},
+    {data:shifts,error:shiftError},
     {data:currentContexts,error:currentContextError},
     {data:emergencyRows,error:emergencyError},
   ]=await Promise.all([
@@ -83,11 +89,11 @@ export default async function Page({searchParams,officeHelp=false,promotionHelp=
   if(dossier&&!scopedEvent)return dossierUnavailable(false)
   if(dossier&&(error||!Array.isArray(incidents)||incidentCount===null||incidentCount<incidents.length))return dossierUnavailable(true)
   const activeEventIds=new Set((events||[]).map(event=>event.id))
-  const activeShifts=(shifts||[]).filter(shift=>activeEventIds.has(shift.event_id))
+  const activeShifts=(shiftError?[]:shifts||[]).filter(shift=>activeEventIds.has(shift.event_id))
   const currentContext=currentContexts?.find(row=>!promotionHelp||activeEventIds.has(row.event_id))||null
   const emergencyByEvent=new Map((emergencyRows||[]).map(row=>[row.event_id,row]))
-  if(dossier&&currentContextError&&!isAdmin)return dossierUnavailable(true)
-  if(!dossier&&(currentContextError||emergencyError||(promotionHelp&&eventError)))return helpLoadFailed()
+  if(dossier&&!isAdmin&&(currentContextError||(shiftError&&currentContext?.event_id!==dossierEvent)))return dossierUnavailable(true)
+  if(!dossier&&(eventError||currentContextError||(!isAdmin&&shiftError&&!currentContext)))return helpLoadFailed()
 
   const responsibleRead=isResponsible
     ? await s.from('responsible_assignments').select('event_id,workplace_id').eq('user_id',user.id)
@@ -104,7 +110,8 @@ export default async function Page({searchParams,officeHelp=false,promotionHelp=
     return <main className="mx-auto max-w-4xl p-4 md:p-8"><p className="rounded-xl border p-4 text-muted-foreground">Incidenten zijn beschikbaar vanaf de start van een lopend evenement.</p></main>
   }
 
-  let visibleIncidents=(incidents||[]).filter(incident=>{
+  const listFailed=Boolean(error||responsibleRead.error||!Array.isArray(incidents))
+  let visibleIncidents=(listFailed?[]:incidents??[]).filter(incident=>{
     if(!incident.event_id||!activeEventIds.has(incident.event_id)||(dossierEvent&&incident.event_id!==dossierEvent))return false
     if(isAdmin)return true
     if(isResponsible)return Boolean(incident.workplace_id&&responsiblePairs.has(`${incident.event_id}:${incident.workplace_id}`))
@@ -118,7 +125,7 @@ export default async function Page({searchParams,officeHelp=false,promotionHelp=
     ||(params.user&&(i.reporter_id===params.user||i.user_id===params.user)))
   const requestedIncident=notificationTargetId(params.incident)
   const exactIncident=findResponsibleNotificationTarget(visibleIncidents,requestedIncident,params,i=>i)
-  const incidentAnchor=!error&&exactIncident?'incident-'+exactIncident.id:null
+  const incidentAnchor=!listFailed&&exactIncident?'incident-'+exactIncident.id:null
   visibleIncidents=[...visibleIncidents].sort((a,b)=>{
     const score=(incident:typeof visibleIncidents[number])=>Number(Boolean(params.event&&incident.event_id===params.event))*4+Number(Boolean(params.workplace&&incident.workplace_id===params.workplace))*2+Number(Boolean(params.user&&(incident.reporter_id===params.user||incident.user_id===params.user)))
     return (Number(b===exactIncident)-Number(a===exactIncident))||score(b)-score(a)||Date.parse(b.created_at)-Date.parse(a.created_at)
@@ -155,7 +162,8 @@ export default async function Page({searchParams,officeHelp=false,promotionHelp=
 
   return <main className="mx-auto max-w-4xl space-y-5 p-4 pb-28 md:p-8">
     <div><h1 className="text-3xl font-black" data-no-translate={scopedHelp||undefined}>{scopedHelp?helpCopy.heading:manager?'Help':'Urgent melden'}</h1>{manager&&<p className="text-sm text-muted-foreground">Behandel hulpvragen en incidenten op urgentie. Niet erkende meldingen worden automatisch geëscaleerd en blijven volledig auditbaar.</p>}</div>
-    {emergencyEvent&&<EmergencyInformationPanel
+    {!dossier&&emergencyError&&retryRead('emergency')}
+    {emergencyEvent&&!emergencyError&&<EmergencyInformationPanel
       info={{
         eventId:emergencyEvent.id,
         eventName:emergencyEvent.name,
@@ -184,9 +192,9 @@ export default async function Page({searchParams,officeHelp=false,promotionHelp=
 
     <h2 className="text-xl font-bold">{manager?'Open help oproepen':'Mijn help oproepen'}</h2>
     {incidentAnchor&&<ResponsibleNotificationFocus anchor={incidentAnchor}/>}
-    {!error&&params.incident!==undefined&&!incidentAnchor&&<p role="status" className="rounded-xl border p-3 text-sm text-muted-foreground">{responsibleNotificationUnavailable[locale]}</p>}
-    {error
-      ? <p>Meldingen konden niet worden geladen.</p>
+    {!listFailed&&params.incident!==undefined&&!incidentAnchor&&<p role="status" className="rounded-xl border p-3 text-sm text-muted-foreground">{responsibleNotificationUnavailable[locale]}</p>}
+    {listFailed
+      ? retryRead('list')
       : !visibleIncidents.length
         ? <p className="text-muted-foreground">Geen help oproepen.</p>
         : visibleIncidents.map(i=>{
@@ -213,10 +221,10 @@ export default async function Page({searchParams,officeHelp=false,promotionHelp=
 }
 
 const officeHelpCopy={
- nl:{heading:'Hulp melden',noShift:'Geen actieve shift',unavailable:'Hulp melden is beschikbaar tijdens je shift bij een lopend evenement.',load:'Huidige werkcontext kon niet worden geladen.'},
- fr:{heading:'Demander de l’aide',noShift:'Aucun service actif',unavailable:'Vous pouvez demander de l’aide pendant votre service à un événement en cours.',load:'Impossible de charger le contexte de travail actuel.'},
- en:{heading:'Request help',noShift:'No active shift',unavailable:'You can request help during your shift at an ongoing event.',load:'Unable to load your current work context.'},
- de:{heading:'Hilfe anfordern',noShift:'Keine aktive Schicht',unavailable:'Du kannst während deiner Schicht bei einer laufenden Veranstaltung Hilfe anfordern.',load:'Der aktuelle Arbeitskontext konnte nicht geladen werden.'},
+ nl:{heading:'Hulp melden',noShift:'Geen actieve shift',unavailable:'Hulp melden is beschikbaar tijdens je shift bij een lopend evenement.',load:'Huidige werkcontext kon niet worden geladen.',listFailed:'Incidentmeldingen konden niet worden geladen.',emergencyFailed:'Noodinformatie kon niet worden geladen.'},
+ fr:{heading:'Demander de l’aide',noShift:'Aucun service actif',unavailable:'Vous pouvez demander de l’aide pendant votre service à un événement en cours.',load:'Impossible de charger le contexte de travail actuel.',listFailed:'Impossible de charger les signalements d’incident.',emergencyFailed:'Impossible de charger les informations d’urgence.'},
+ en:{heading:'Request help',noShift:'No active shift',unavailable:'You can request help during your shift at an ongoing event.',load:'Unable to load your current work context.',listFailed:'Unable to load incident reports.',emergencyFailed:'Unable to load emergency information.'},
+ de:{heading:'Hilfe anfordern',noShift:'Keine aktive Schicht',unavailable:'Du kannst während deiner Schicht bei einer laufenden Veranstaltung Hilfe anfordern.',load:'Der aktuelle Arbeitskontext konnte nicht geladen werden.',listFailed:'Vorfallmeldungen konnten nicht geladen werden.',emergencyFailed:'Notfallinformationen konnten nicht geladen werden.'},
 } as const
 
 const mediaUnavailable={
