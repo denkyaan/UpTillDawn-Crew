@@ -79,7 +79,10 @@ test('editing a counterparty retains the active search, kind and page context',(
 
 test('counterparty edit lookup failures are visible rather than silently hidden',()=>{
  assert.ok(counterparties.includes('const selectedError=Boolean(selectedId&&selected?.error)'))
- assert.ok(counterparties.includes('{selectedError&&<p role="alert"'))
+ assert.ok(counterparties.includes("selectedError?readState('record'):selectedId&&!selected?.data?readState('missing'):null"))
+ assert.ok(counterparties.includes("selectedId&&!selected?.data"))
+ assert.match(counterparties,/href=\{kind==='missing'\?pageHref\(page\):''\}/)
+ assert.match(counterparties,/role=\{kind==='missing'\?'status':'alert'\}/)
 })
 
 test('counterparty edits return to the same filtered page after saving or validation failure',()=>{

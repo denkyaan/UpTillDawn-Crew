@@ -177,6 +177,7 @@ export function clientSource(file,options={}){
  return {code:js,map}
 }
 const mappedRouteSources=[
+ 'app/(app)/portals/administration/counterparties/page.tsx',
  'components/crew/chat-client.tsx',
  'app/(app)/operations/operations-workspace.tsx',
  'app/(app)/incidents/page.tsx',

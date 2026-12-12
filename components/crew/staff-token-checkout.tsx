@@ -24,6 +24,12 @@ const tenderStatus={
  fr:{unavailable:'Caisse non confirmée. Ne prenez pas d’espèces. Votre sélection est conservée ; réessayez.',changed:'Le tarif a changé. Recomposez la commande avant de prendre des espèces.'},
  de:{unavailable:'Kasse nicht bestätigt. Nimm kein Bargeld an. Deine Auswahl bleibt erhalten; versuche es erneut.',changed:'Der Tarif hat sich geändert. Stelle die Bestellung neu zusammen, bevor du Bargeld annimmst.'},
 } as const
+const rejectedAmount={
+ nl:{explain:'Het extra bedrag is niet toegevoegd: de bestelling zou de limiet overschrijden.',keep:'Behoud huidig bedrag'},
+ en:{explain:'The extra amount was not added: the order would exceed the limit.',keep:'Keep current amount'},
+ fr:{explain:'Le montant supplémentaire n’a pas été ajouté : la commande dépasserait la limite.',keep:'Conserver le montant actuel'},
+ de:{explain:'Der Zusatzbetrag wurde nicht hinzugefügt: Die Bestellung würde das Limit überschreiten.',keep:'Aktuellen Betrag behalten'},
+} as const
 type Locale=keyof typeof copy
 type Props=StaffRegisterProps<'tokens'>&{locale:Locale}
 const eur=(locale:Locale,n:number)=>new Intl.NumberFormat({nl:'nl-BE',fr:'fr-BE',en:'en-IE',de:'de-BE'}[locale],{style:'currency',currency:'EUR'}).format(n/100)
@@ -70,7 +76,7 @@ function TokenSession(props:Props){
 }
 
 function TokenBasket({tariff,locale,busy,verifyTender,releaseTender,submit}:{tariff:Parameters<typeof tokenCashQuote>[0];locale:Locale;busy:boolean;verifyTender:()=>Promise<boolean>;releaseTender:()=>void;submit:(order:RegisterOrder)=>Promise<boolean>}){
- const [basket,setBasket]=useState(()=>tokenBasketFor(tariff.amounts))
+ const [{basket,rejected},setSelection]=useState(()=>({basket:tokenBasketFor(tariff.amounts),rejected:false}))
  const [confirm,setConfirm]=useState(false)
  useStaffRegisterTenderGuard(confirm)
  const id=useId()
@@ -79,11 +85,21 @@ function TokenBasket({tariff,locale,busy,verifyTender,releaseTender,submit}:{tar
  const amount=tariff.amounts.reduce((sum,cents,i)=>sum+cents*basket[i],0)
  const euro=(n:number)=>eur(locale,n)
  const settings={...tariff,allowHalf:false}
+ function change(index:number,delta:1|-1){
+  setSelection(previous=>{
+   const next=changeTokenBasket(settings,previous.basket,index,delta)
+   const unchanged=next[index]===previous.basket[index]
+   if(delta===1&&(unchanged||tokenCashQuote(tariff,next).status==='limit')){
+    return previous.rejected?previous:{...previous,rejected:true}
+   }
+   return unchanged?previous:{basket:next,rejected:false}
+  })
+ }
  return <>
   <p id={id}>{help}</p>
   {!confirm&&<fieldset disabled={busy} className="grid grid-cols-2 gap-3 sm:grid-cols-4">
    {tariff.amounts.map((cents,i)=><TokenAmountTile key={cents} amount={euro(cents)} count={basket[i]} quantity={quantity} helpId={id}
-    change={delta=>setBasket(b=>changeTokenBasket(settings,b,i,delta))}/>)}
+    change={delta=>change(i,delta)}/>)}
   </fieldset>}
   <p>{minimum}: {euro(tariff.minimumCents)}</p>
   <div role="status">
@@ -96,6 +112,10 @@ function TokenBasket({tariff,locale,busy,verifyTender,releaseTender,submit}:{tar
    {quote.status==='limit'&&<p>{limit}</p>}
    {amount>0&&quote.status==='below-minimum'&&<p>{below}</p>}
   </div>
+  {rejected&&!confirm&&<div data-staff-token-rejected-tile data-no-translate className="space-y-2 rounded-xl border p-3">
+   <p role="alert">{rejectedAmount[locale].explain}</p>
+   <button type="button" disabled={busy} className="rounded-lg border px-3 py-2" onClick={()=>setSelection(previous=>({...previous,rejected:false}))}>{rejectedAmount[locale].keep}</button>
+  </div>}
   {confirm&&quote.status==='ready'?
    <><p id={id+'-cash-return'}>{staffCashReturn[locale][1]}</p>
     <button type="button" disabled={busy} aria-describedby={id+'-cash-return'}
@@ -104,7 +124,7 @@ function TokenBasket({tariff,locale,busy,verifyTender,releaseTender,submit}:{tar
      const order=prepareTokenCashOrder(tariff,basket,quote.cashCents)
      if(order)void submit(order)
     }}>{confirmLabel}</button></>:
-   <><button type="button" disabled={busy} onClick={()=>setBasket(tokenBasketFor(tariff.amounts))}>{clear}</button>
-    <button type="button" disabled={busy||quote.status!=='ready'} onClick={()=>void verifyTender().then(valid=>{if(valid)setConfirm(true)})}>{checkout}</button></>}
+   <><button type="button" disabled={busy} onClick={()=>setSelection({basket:tokenBasketFor(tariff.amounts),rejected:false})}>{clear}</button>
+    <button type="button" disabled={busy||rejected||quote.status!=='ready'} onClick={()=>void verifyTender().then(valid=>{if(valid)setConfirm(true)})}>{checkout}</button></>}
  </>
 }
