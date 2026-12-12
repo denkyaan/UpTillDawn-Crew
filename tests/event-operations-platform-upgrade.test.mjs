@@ -8,6 +8,7 @@ test('event operations architecture keeps templates readiness checklists audit a
     commandPage,
     briefingPage,
     checklistPanel,
+    templatePanel,
     eventActions,
     auditPage,
     offlineMigration,
@@ -17,6 +18,7 @@ test('event operations architecture keeps templates readiness checklists audit a
     readFile(new URL('../components/events/event-command.tsx',import.meta.url),'utf8'),
     readFile(new URL('../app/(app)/briefings/page.tsx',import.meta.url),'utf8'),
     readFile(new URL('../components/crew/operational-checklists.tsx',import.meta.url),'utf8'),
+    readFile(new URL('../components/crew/checklist-template-panel.tsx',import.meta.url),'utf8'),
     readFile(new URL('../lib/actions/events.ts',import.meta.url),'utf8'),
     readFile(new URL('../app/(app)/audit/page.tsx',import.meta.url),'utf8'),
     readFile(new URL('../supabase/migrations/20260928213000_offline_guestlist_checklist_sales_queue.sql',import.meta.url),'utf8'),
@@ -30,8 +32,10 @@ test('event operations architecture keeps templates readiness checklists audit a
   assert.match(commandPage,/isAdmin&&!closed&&<CloseEventForm/)
   assert.match(commandPage,/upt_event_command_snapshot/)
   assert.match(briefingPage,/OperationalChecklistPanel/)
-  assert.match(checklistPanel,/Checklisttemplate toepassen/)
-  assert.match(checklistPanel,/upt_apply_operational_checklist_template|applyOperationalChecklistTemplate/)
+  assert.match(checklistPanel,/<ChecklistTemplatePanel/)
+  assert.doesNotMatch(briefingPage,/<ChecklistTemplatePanel/)
+  assert.match(templatePanel,/Checklisttemplate toepassen/)
+  assert.match(templatePanel,/action=\{applyOperationalChecklistTemplate\}/)
   assert.match(auditPage,/Wijzigingslog/)
   assert.match(offlineMigration,/when 'checklist_item'/)
   assert.match(offlineMigration,/when 'guestlist_checkin'/)

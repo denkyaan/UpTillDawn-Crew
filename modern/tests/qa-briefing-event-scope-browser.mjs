@@ -19,7 +19,7 @@ const events=[record(one,'Synthetic Alpha'),record(two,'Synthetic Beta')]
 const postOne='6ebe57fe-949f-4e31-bb5f-da5b0456de88',postTwo='6cebaa98-4a05-4d49-a0ac-5dd31f8afbed'
 const evidence=process.env.UPT_LOCAL_ROUTE_SOURCE_MAP==='1'?builtBrowserChunkEvidence({
  root:resolve(import.meta.dirname,'../..'),dist:root,origin,fixture:'routed-briefing-scope',
- tracked:['components/crew/assignment-scope-fields.tsx'],
+ tracked:['components/crew/assignment-scope-fields.tsx','components/crew/checklist-template-panel.tsx'],
 }):null
 const labels={
  nl:['Het gekozen evenement of de werkplek is niet beschikbaar. Er wordt geen ander evenement geopend.','Opnieuw proberen'],
@@ -27,12 +27,25 @@ const labels={
  en:['The selected event or workplace is unavailable. No other event has been opened.','Try again'],
  de:['Die ausgewählte Veranstaltung oder der Arbeitsplatz ist nicht verfügbar. Es wird keine andere Veranstaltung geöffnet.','Erneut versuchen'],
 }
-const posts=[{id:postOne,event_id:one,name:'Fixture post A'},{id:postTwo,event_id:two,name:'Fixture post B'}]
+const firstCatalog='catalog-a',secondCatalog='catalog-b'
+const posts=[{id:postOne,event_id:one,name:'Fixture post A',catalog_workplace_id:firstCatalog},
+ {id:postTwo,event_id:two,name:'Fixture post B',catalog_workplace_id:secondCatalog}]
+const templates=[
+ {id:'template-general',title:'General template',kind:'safety',catalog_workplace_id:null},
+ {id:'template-unrelated',title:'Unrelated template',kind:'closing',catalog_workplace_id:firstCatalog},
+ {id:'template-specific',title:'This workplace template',kind:'opening',catalog_workplace_id:secondCatalog},
+]
+const templateCopy={
+ nl:['Checklisttemplate','Voor deze werkplek is geen passend template beschikbaar.','De checklisttemplates konden niet worden geladen. Vernieuw deze pagina en probeer opnieuw.'],
+ en:['Checklist template','No matching template is available for this workplace.','Could not load checklist templates. Refresh this page and try again.'],
+ fr:['Modèle de checklist','Aucun modèle correspondant n’est disponible pour ce poste.','Impossible de charger les modèles de checklist. Actualisez cette page et réessayez.'],
+ de:['Checklistenvorlage','Für diesen Arbeitsplatz ist keine passende Vorlage verfügbar.','Checklistenvorlagen konnten nicht geladen werden. Lade die Seite neu und versuche es erneut.'],
+}
 const lists=posts.map(({id,event_id},i)=>({id:i?'c-two':'c-one',workplace_id:id,event_id,kind:'opening',
  title:i?'Checklist Bravo':'Checklist Alpha',status:'open',created_at:'2034-01-01T10:00:00Z'}))
 const server=createServer(async(req,res)=>{
  const {pathname}=new URL(req.url,origin), asset=pathname.startsWith('/assets/')||pathname.includes('.')?pathname:'/index.html'
- const types={js:'application/javascript',css:'text/css',html:'text/html',json:'application/json'}
+ const types={js:'application/javascript; charset=utf-8',css:'text/css',html:'text/html; charset=utf-8',json:'application/json'}
  try{res.setHeader('content-type',types[asset.split('.').at(-1)]||'application/octet-stream');res.end(await readFile(join(root,asset)))}
  catch{res.statusCode=404;res.end()}
 })
@@ -49,7 +62,8 @@ try{
     await ctx.addCookies([{name:'sb-127-auth-token',value:'base64-'+encode(session),url:origin},
      {name:'uptilldawn-language',value:locale,url:origin},{name:'uptilldawn-language-source',value:'account',url:origin}])
     await ctx.routeWebSocket('**/*',ws=>ws.close())
-    let role='admin', outage=false
+    let role='admin', outage=false,templateMode='normal'
+    const [templateField,notMatched,templateFailed]=templateCopy[locale]
     const reads=[],writes=[]
     const headers={'access-control-allow-origin':origin,'access-control-allow-headers':'*','access-control-allow-methods':'GET,POST,HEAD,OPTIONS'}
     await ctx.route('**/*',async r=>{
@@ -58,7 +72,9 @@ try{
      if(loc.origin!==database)return r.fulfill({status:404,json:{}})
      if(method==='OPTIONS')return r.fulfill({status:204,headers})
      if(key==='operational_checklists')reads.push([loc.searchParams.get('event_id'),loc.searchParams.get('workplace_id')])
-     if(method==='POST'&&/checklist.*(set|create|complete)|briefing.*create/.test(key))writes.push(key)
+     if(method==='POST'&&/checklist.*(set|create|complete|apply)|briefing.*create/.test(key))writes.push(key)
+     if(key==='operational_checklist_templates'&&templateMode==='outage')return r.fulfill({status:503,json:{code:'PGRST000',message:'PRIVATE diagnostic'},
+      headers:{...headers,'retry-after':'0','access-control-expose-headers':'Retry-After'}})
      const scopeCatalogue=key==='events'&&loc.searchParams.get('select')?.includes('timezone')
      if(scopeCatalogue&&outage)return r.fulfill({status:503,json:{code:'PGRST000',message:'PRIVATE diagnostic'},
       headers:{...headers,'retry-after':'0','access-control-expose-headers':'Retry-After'}})
@@ -71,7 +87,7 @@ try{
       key==='event_members'?[{event_id:two,user_id:actorId}]:
       key==='events'?(role==='admin'?events:[events[1]]):
       key==='workplaces'?(role==='admin'?posts:[posts[1]]):
-      key==='operational_checklists'?lists:[]
+      key==='operational_checklists'?lists:key==='operational_checklist_templates'?(templateMode==='foreign'?[templates[1]]:templates):[]
      // An extra row deliberately proves UI validation as well as the actual query's event filter.
      if((r.request().headers().accept||'').includes('application/vnd.pgrst.object')&&Array.isArray(json))json=json[0]??null
      return r.fulfill({status:200,json,headers})
@@ -114,6 +130,19 @@ try{
      await checklist.getByText('Checklist Bravo',{exact:true}).waitFor()
      assert.equal(await checklist.getByText('Checklist Alpha',{exact:true}).count(),0)
      assert.ok(reads.length>0&&reads.every(([event,post])=>event==='eq.'+two&&post==='eq.'+postTwo))
+     assert.equal(await page.locator('select[name=template_id]').count(),1,'one template action for the selected workplace')
+     const panel=checklist.locator('[data-checklist-template-panel]')
+     const pick=panel.getByLabel(templateField,{exact:true})
+     await pick.waitFor()
+     assert.ok(await pick.getAttribute('aria-describedby'))
+     await pick.selectOption(templates[2].id)
+     assert.deepEqual(await pick.locator('option').evaluateAll(nodes=>nodes.map(node=>node.value)),
+      ['',templates[0].id,templates[2].id])
+     const form=panel.locator('form')
+     assert.deepEqual(await form.evaluate(node=>Object.fromEntries(new FormData(node))),{
+      event_id:two,workplace_id:postTwo,template_id:templates[2].id,
+     })
+     assert.deepEqual(writes,[],'selecting does not apply the template')
 
      await evidence?.finish(page)
      outage=true
@@ -129,6 +158,21 @@ try{
      await chooser.waitFor()
      assert.equal(page.url(),exact)
      assert.equal(await chooser.inputValue(),two)
+     templateMode='foreign'
+     await goto(exact)
+     await checklist.getByText(notMatched,{exact:true}).waitFor()
+     assert.equal(await page.locator('select[name=template_id]').count(),0)
+     templateMode='outage'
+     await goto(exact)
+     await checklist.getByRole('status').getByText(templateFailed,{exact:true}).waitFor()
+     assert.equal(await page.locator('select[name=template_id]').count(),0)
+     assert.doesNotMatch(await checklist.textContent(),/PRIVATE/)
+     assert.equal(page.url(),exact)
+     templateMode='normal'
+     await touch(checklist.locator('[data-checklist-template-panel]').getByRole('link',{name:retry,exact:true}))
+     await checklist.getByLabel(templateField,{exact:true}).waitFor()
+     assert.equal(page.url(),exact)
+     assert.deepEqual(writes,[])
     }
     if(!old){
      role='responsible_lead'

@@ -743,203 +743,217 @@
   },
   {
     "file": "app/(app)/briefings/page.tsx",
-    "line": 14,
+    "line": 17,
     "kind": "input",
     "label": "",
     "handler": ""
   },
   {
     "file": "app/(app)/briefings/page.tsx",
-    "line": 27,
+    "line": 30,
     "kind": "a",
     "label": "{/* eslint-disable-next-line @next/next/no-img-element */}",
     "handler": "href={url}"
   },
   {
     "file": "app/(app)/briefings/page.tsx",
-    "line": 42,
+    "line": 45,
     "kind": "a",
     "label": "{type} Document openen",
     "handler": "href={url}"
   },
   {
     "file": "app/(app)/briefings/page.tsx",
-    "line": 56,
+    "line": 59,
     "kind": "functie",
     "label": "Page",
     "handler": "Page"
   },
   {
     "file": "app/(app)/briefings/page.tsx",
-    "line": 99,
+    "line": 84,
+    "kind": "h1",
+    "label": "{copy.heading}",
+    "handler": ""
+  },
+  {
+    "file": "app/(app)/briefings/page.tsx",
+    "line": 86,
+    "kind": "a",
+    "label": "{scopeReadError?copy.retry:copy.overview}",
+    "handler": "href={scopeReadError?'':'?'}"
+  },
+  {
+    "file": "app/(app)/briefings/page.tsx",
+    "line": 115,
     "kind": "h1",
     "label": "Briefing & checklists",
     "handler": ""
   },
   {
     "file": "app/(app)/briefings/page.tsx",
-    "line": 102,
+    "line": 118,
     "kind": "form",
     "label": "Nieuwe algemene instructie Instructie aanmaken",
     "handler": "action={createBriefing}"
   },
   {
     "file": "app/(app)/briefings/page.tsx",
-    "line": 102,
+    "line": 118,
     "kind": "h2",
     "label": "Nieuwe algemene instructie",
     "handler": ""
   },
   {
     "file": "app/(app)/briefings/page.tsx",
-    "line": 102,
+    "line": 118,
     "kind": "button",
     "label": "Instructie aanmaken",
     "handler": ""
   },
   {
     "file": "app/(app)/briefings/page.tsx",
-    "line": 103,
+    "line": 119,
     "kind": "form",
     "label": "Persoonlijke instructie Instructie toewijzen",
     "handler": "action={createPersonalInstruction}"
   },
   {
     "file": "app/(app)/briefings/page.tsx",
-    "line": 103,
+    "line": 119,
     "kind": "h2",
     "label": "Persoonlijke instructie",
     "handler": ""
   },
   {
     "file": "app/(app)/briefings/page.tsx",
-    "line": 103,
+    "line": 119,
     "kind": "button",
     "label": "Instructie toewijzen",
     "handler": ""
   },
   {
     "file": "app/(app)/briefings/page.tsx",
-    "line": 117,
+    "line": 126,
     "kind": "h2",
     "label": "{briefing.title} · v {briefing.version}",
     "handler": ""
   },
   {
     "file": "app/(app)/briefings/page.tsx",
-    "line": 117,
+    "line": 126,
     "kind": "form",
     "label": "Wijzig instructie + nieuwe bevestiging",
     "handler": "action={updateBriefing}"
   },
   {
     "file": "app/(app)/briefings/page.tsx",
-    "line": 117,
+    "line": 126,
     "kind": "input",
     "label": "",
     "handler": ""
   },
   {
     "file": "app/(app)/briefings/page.tsx",
-    "line": 117,
+    "line": 126,
     "kind": "input",
     "label": "",
     "handler": ""
   },
   {
     "file": "app/(app)/briefings/page.tsx",
-    "line": 117,
+    "line": 126,
     "kind": "textarea",
     "label": "",
     "handler": ""
   },
   {
     "file": "app/(app)/briefings/page.tsx",
-    "line": 117,
+    "line": 126,
     "kind": "button",
     "label": "Wijzig instructie + nieuwe bevestiging",
     "handler": ""
   },
   {
     "file": "app/(app)/briefings/page.tsx",
-    "line": 117,
+    "line": 126,
     "kind": "form",
     "label": "INSTRUCTIE GELEZEN",
     "handler": "action={acknowledgeBriefing}"
   },
   {
     "file": "app/(app)/briefings/page.tsx",
-    "line": 117,
+    "line": 126,
     "kind": "input",
     "label": "",
     "handler": ""
   },
   {
     "file": "app/(app)/briefings/page.tsx",
-    "line": 117,
+    "line": 126,
     "kind": "button",
     "label": "INSTRUCTIE GELEZEN",
     "handler": ""
   },
   {
     "file": "app/(app)/briefings/page.tsx",
-    "line": 118,
+    "line": 127,
     "kind": "h2",
     "label": "Persoonlijk: {instruction.title} · v {instruction.version}",
     "handler": ""
   },
   {
     "file": "app/(app)/briefings/page.tsx",
-    "line": 118,
+    "line": 127,
     "kind": "form",
     "label": "Wijzig instructie + nieuwe bevestiging",
     "handler": "action={updatePersonalInstruction}"
   },
   {
     "file": "app/(app)/briefings/page.tsx",
-    "line": 118,
+    "line": 127,
     "kind": "input",
     "label": "",
     "handler": ""
   },
   {
     "file": "app/(app)/briefings/page.tsx",
-    "line": 118,
+    "line": 127,
     "kind": "input",
     "label": "",
     "handler": ""
   },
   {
     "file": "app/(app)/briefings/page.tsx",
-    "line": 118,
+    "line": 127,
     "kind": "textarea",
     "label": "",
     "handler": ""
   },
   {
     "file": "app/(app)/briefings/page.tsx",
-    "line": 118,
+    "line": 127,
     "kind": "button",
     "label": "Wijzig instructie + nieuwe bevestiging",
     "handler": ""
   },
   {
     "file": "app/(app)/briefings/page.tsx",
-    "line": 118,
+    "line": 127,
     "kind": "form",
     "label": "Gelezen bevestigen",
     "handler": "action={acknowledgeInstruction}"
   },
   {
     "file": "app/(app)/briefings/page.tsx",
-    "line": 118,
+    "line": 127,
     "kind": "input",
     "label": "",
     "handler": ""
   },
   {
     "file": "app/(app)/briefings/page.tsx",
-    "line": 118,
+    "line": 127,
     "kind": "button",
     "label": "Gelezen bevestigen",
     "handler": ""
@@ -9094,35 +9108,35 @@
   },
   {
     "file": "components/crew/checklist-template-panel.tsx",
-    "line": 18,
+    "line": 14,
     "kind": "functie",
     "label": "ChecklistTemplatePanel",
     "handler": "ChecklistTemplatePanel"
   },
   {
     "file": "components/crew/checklist-template-panel.tsx",
-    "line": 29,
-    "kind": "h2",
-    "label": "Checklist-template toepassen",
-    "handler": ""
+    "line": 28,
+    "kind": "a",
+    "label": "{copy.retry}",
+    "handler": "href=\"\""
   },
   {
     "file": "components/crew/checklist-template-panel.tsx",
-    "line": 39,
+    "line": 37,
     "kind": "form",
-    "label": "{workplace.eventName} — {workplace.name} Template… {choices.map(template=> {template.kind.toUpperCase()} · {template.title} )} TEMPLATE TOEPASSEN",
+    "label": "{workplace.label} {copy.field} {copy.choose} {choices.map(template => {template.title} · {copy.kinds[template.kind as keyof typeof copy.kinds] ?? copy.kinds.custom} )} {copy.hint} ",
     "handler": "action={applyOperationalChecklistTemplate}"
   },
   {
     "file": "components/crew/checklist-template-panel.tsx",
-    "line": 40,
+    "line": 38,
     "kind": "input",
     "label": "",
     "handler": ""
   },
   {
     "file": "components/crew/checklist-template-panel.tsx",
-    "line": 41,
+    "line": 39,
     "kind": "input",
     "label": "",
     "handler": ""
@@ -9131,14 +9145,14 @@
     "file": "components/crew/checklist-template-panel.tsx",
     "line": 43,
     "kind": "select",
-    "label": "Template… {choices.map(template=> {template.kind.toUpperCase()} · {template.title} )}",
+    "label": "{copy.choose} {choices.map(template => {template.title} · {copy.kinds[template.kind as keyof typeof copy.kinds] ?? copy.kinds.custom} )}",
     "handler": ""
   },
   {
     "file": "components/crew/checklist-template-panel.tsx",
-    "line": 47,
+    "line": 51,
     "kind": "button",
-    "label": "TEMPLATE TOEPASSEN",
+    "label": "{copy.apply}",
     "handler": ""
   },
   {
@@ -10116,157 +10130,94 @@
   },
   {
     "file": "components/crew/operational-checklists.tsx",
-    "line": 32,
+    "line": 43,
     "kind": "functie",
     "label": "OperationalChecklistPanel",
     "handler": "OperationalChecklistPanel"
   },
   {
     "file": "components/crew/operational-checklists.tsx",
-    "line": 60,
+    "line": 86,
     "kind": "h2",
     "label": "Operationele checklists",
     "handler": ""
   },
   {
     "file": "components/crew/operational-checklists.tsx",
-    "line": 82,
+    "line": 109,
     "kind": "h2",
     "label": "Operationele checklists",
     "handler": ""
   },
   {
     "file": "components/crew/operational-checklists.tsx",
-    "line": 97,
+    "line": 119,
     "kind": "h2",
     "label": "Operationele checklists",
     "handler": ""
   },
   {
     "file": "components/crew/operational-checklists.tsx",
-    "line": 104,
-    "kind": "form",
-    "label": "{option.label} Werkplek Template… {(templates||[]) .filter(template=>!template.catalog_workplace_id||template.catalog_workplace_id===catalogByWorkplace.get(option.id)) .map(templat",
-    "handler": "action={applyOperationalChecklistTemplate}"
-  },
-  {
-    "file": "components/crew/operational-checklists.tsx",
-    "line": 105,
-    "kind": "input",
-    "label": "",
-    "handler": ""
-  },
-  {
-    "file": "components/crew/operational-checklists.tsx",
-    "line": 106,
-    "kind": "input",
-    "label": "",
-    "handler": ""
-  },
-  {
-    "file": "components/crew/operational-checklists.tsx",
-    "line": 108,
-    "kind": "select",
-    "label": "Template… {(templates||[]) .filter(template=>!template.catalog_workplace_id||template.catalog_workplace_id===catalogByWorkplace.get(option.id)) .map(template=> {template.title} · {",
-    "handler": ""
-  },
-  {
-    "file": "components/crew/operational-checklists.tsx",
-    "line": 114,
-    "kind": "button",
-    "label": "TOEPASSEN",
-    "handler": ""
-  },
-  {
-    "file": "components/crew/operational-checklists.tsx",
-    "line": 121,
+    "line": 129,
     "kind": "form",
     "label": "Werkplek… {workplaceOptions.map(option=> {option.label} )} {(!kinds||kinds.includes(\"opening\"))&& Opstart } {(!kinds||kinds.includes(\"closing\"))&& Sluiting } {(!kinds||kinds.includ",
     "handler": "action={createOperationalChecklist}"
   },
   {
     "file": "components/crew/operational-checklists.tsx",
-    "line": 122,
+    "line": 130,
     "kind": "select",
     "label": "Werkplek… {workplaceOptions.map(option=> {option.label} )}",
     "handler": ""
   },
   {
     "file": "components/crew/operational-checklists.tsx",
-    "line": 126,
+    "line": 134,
     "kind": "select",
     "label": "{(!kinds||kinds.includes(\"opening\"))&& Opstart } {(!kinds||kinds.includes(\"closing\"))&& Sluiting } {(!kinds||kinds.includes(\"safety\"))&& Veiligheid } {(!kinds||kinds.includes(\"cust",
     "handler": ""
   },
   {
     "file": "components/crew/operational-checklists.tsx",
-    "line": 132,
+    "line": 140,
     "kind": "input",
     "label": "",
     "handler": ""
   },
   {
     "file": "components/crew/operational-checklists.tsx",
-    "line": 133,
+    "line": 141,
     "kind": "textarea",
     "label": "",
     "handler": ""
   },
   {
     "file": "components/crew/operational-checklists.tsx",
-    "line": 134,
+    "line": 142,
     "kind": "button",
     "label": "CHECKLIST AANMAKEN",
     "handler": ""
   },
   {
     "file": "components/crew/operational-checklists.tsx",
-    "line": 162,
+    "line": 170,
     "kind": "h3",
     "label": "{checklist.title}",
     "handler": ""
   },
   {
     "file": "components/crew/operational-checklists.tsx",
-    "line": 194,
+    "line": 202,
     "kind": "a",
     "label": "Bekijk bewijsfoto",
     "handler": "href={photoUrl}"
   },
   {
     "file": "components/crew/operational-checklists.tsx",
-    "line": 196,
+    "line": 204,
     "kind": "form",
     "label": "{item.requires_photo ? : Geen foto vereist. } PUNT VOLTOOIEN",
     "handler": "action={completeOperationalChecklistItem}"
-  },
-  {
-    "file": "components/crew/operational-checklists.tsx",
-    "line": 197,
-    "kind": "input",
-    "label": "",
-    "handler": ""
-  },
-  {
-    "file": "components/crew/operational-checklists.tsx",
-    "line": 199,
-    "kind": "input",
-    "label": "",
-    "handler": ""
-  },
-  {
-    "file": "components/crew/operational-checklists.tsx",
-    "line": 201,
-    "kind": "button",
-    "label": "PUNT VOLTOOIEN",
-    "handler": ""
-  },
-  {
-    "file": "components/crew/operational-checklists.tsx",
-    "line": 204,
-    "kind": "form",
-    "label": "PUNT HEROPENEN",
-    "handler": "action={reopenOperationalChecklistItem}"
   },
   {
     "file": "components/crew/operational-checklists.tsx",
@@ -10277,38 +10228,45 @@
   },
   {
     "file": "components/crew/operational-checklists.tsx",
-    "line": 206,
-    "kind": "button",
-    "label": "PUNT HEROPENEN",
-    "handler": ""
-  },
-  {
-    "file": "components/crew/operational-checklists.tsx",
-    "line": 209,
-    "kind": "form",
-    "label": "Punt verwijderen",
-    "handler": "action={removeOperationalChecklistItem}"
-  },
-  {
-    "file": "components/crew/operational-checklists.tsx",
-    "line": 210,
+    "line": 207,
     "kind": "input",
     "label": "",
     "handler": ""
   },
   {
     "file": "components/crew/operational-checklists.tsx",
-    "line": 211,
+    "line": 209,
     "kind": "button",
-    "label": "Punt verwijderen",
+    "label": "PUNT VOLTOOIEN",
+    "handler": ""
+  },
+  {
+    "file": "components/crew/operational-checklists.tsx",
+    "line": 212,
+    "kind": "form",
+    "label": "PUNT HEROPENEN",
+    "handler": "action={reopenOperationalChecklistItem}"
+  },
+  {
+    "file": "components/crew/operational-checklists.tsx",
+    "line": 213,
+    "kind": "input",
+    "label": "",
+    "handler": ""
+  },
+  {
+    "file": "components/crew/operational-checklists.tsx",
+    "line": 214,
+    "kind": "button",
+    "label": "PUNT HEROPENEN",
     "handler": ""
   },
   {
     "file": "components/crew/operational-checklists.tsx",
     "line": 217,
     "kind": "form",
-    "label": "Verplicht Foto PUNT TOEVOEGEN",
-    "handler": "action={addOperationalChecklistItem}"
+    "label": "Punt verwijderen",
+    "handler": "action={removeOperationalChecklistItem}"
   },
   {
     "file": "components/crew/operational-checklists.tsx",
@@ -10320,37 +10278,30 @@
   {
     "file": "components/crew/operational-checklists.tsx",
     "line": 219,
-    "kind": "input",
-    "label": "",
-    "handler": ""
-  },
-  {
-    "file": "components/crew/operational-checklists.tsx",
-    "line": 220,
-    "kind": "input",
-    "label": "",
-    "handler": ""
-  },
-  {
-    "file": "components/crew/operational-checklists.tsx",
-    "line": 221,
-    "kind": "input",
-    "label": "",
-    "handler": ""
-  },
-  {
-    "file": "components/crew/operational-checklists.tsx",
-    "line": 222,
     "kind": "button",
-    "label": "PUNT TOEVOEGEN",
+    "label": "Punt verwijderen",
+    "handler": ""
+  },
+  {
+    "file": "components/crew/operational-checklists.tsx",
+    "line": 225,
+    "kind": "form",
+    "label": "Verplicht Foto PUNT TOEVOEGEN",
+    "handler": "action={addOperationalChecklistItem}"
+  },
+  {
+    "file": "components/crew/operational-checklists.tsx",
+    "line": 226,
+    "kind": "input",
+    "label": "",
     "handler": ""
   },
   {
     "file": "components/crew/operational-checklists.tsx",
     "line": 227,
-    "kind": "form",
-    "label": "CHECKLIST AFRONDEN",
-    "handler": "action={closeOperationalChecklist}"
+    "kind": "input",
+    "label": "",
+    "handler": ""
   },
   {
     "file": "components/crew/operational-checklists.tsx",
@@ -10362,27 +10313,55 @@
   {
     "file": "components/crew/operational-checklists.tsx",
     "line": 229,
-    "kind": "button",
-    "label": "CHECKLIST AFRONDEN",
-    "handler": ""
-  },
-  {
-    "file": "components/crew/operational-checklists.tsx",
-    "line": 231,
-    "kind": "form",
-    "label": "CHECKLIST HEROPENEN",
-    "handler": "action={reopenOperationalChecklist}"
-  },
-  {
-    "file": "components/crew/operational-checklists.tsx",
-    "line": 232,
     "kind": "input",
     "label": "",
     "handler": ""
   },
   {
     "file": "components/crew/operational-checklists.tsx",
-    "line": 233,
+    "line": 230,
+    "kind": "button",
+    "label": "PUNT TOEVOEGEN",
+    "handler": ""
+  },
+  {
+    "file": "components/crew/operational-checklists.tsx",
+    "line": 235,
+    "kind": "form",
+    "label": "CHECKLIST AFRONDEN",
+    "handler": "action={closeOperationalChecklist}"
+  },
+  {
+    "file": "components/crew/operational-checklists.tsx",
+    "line": 236,
+    "kind": "input",
+    "label": "",
+    "handler": ""
+  },
+  {
+    "file": "components/crew/operational-checklists.tsx",
+    "line": 237,
+    "kind": "button",
+    "label": "CHECKLIST AFRONDEN",
+    "handler": ""
+  },
+  {
+    "file": "components/crew/operational-checklists.tsx",
+    "line": 239,
+    "kind": "form",
+    "label": "CHECKLIST HEROPENEN",
+    "handler": "action={reopenOperationalChecklist}"
+  },
+  {
+    "file": "components/crew/operational-checklists.tsx",
+    "line": 240,
+    "kind": "input",
+    "label": "",
+    "handler": ""
+  },
+  {
+    "file": "components/crew/operational-checklists.tsx",
+    "line": 241,
     "kind": "button",
     "label": "CHECKLIST HEROPENEN",
     "handler": ""

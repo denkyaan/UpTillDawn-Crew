@@ -1,11 +1,12 @@
 import { signedWorkMedia } from '@/lib/crew/signed-work-media'
 import { createClient } from '@/lib/supabase/crew-server'
+import { ChecklistTemplatePanel } from './checklist-template-panel'
+import type { SupportedUiLocale } from '@/lib/locale-preferences'
 import {
   addOperationalChecklistItem,
   closeOperationalChecklist,
   completeOperationalChecklistItem,
   createOperationalChecklist,
-  applyOperationalChecklistTemplate,
   removeOperationalChecklistItem,
   reopenOperationalChecklist,
   reopenOperationalChecklistItem,
@@ -46,6 +47,8 @@ export async function OperationalChecklistPanel({
   kinds,
   scope,
   canClose = canManage,
+  locale = 'nl',
+  templatesExpanded = false,
 }:{
   userId:string
   canManage:boolean
@@ -53,6 +56,8 @@ export async function OperationalChecklistPanel({
   kinds?:ChecklistKind[]
   scope?:{eventId:string;workplaceId?:string}
   canClose?:boolean
+  locale?:SupportedUiLocale
+  templatesExpanded?:boolean
 }){
   const s=await createClient()
   const deadline=AbortSignal.timeout(7000)
@@ -69,11 +74,11 @@ export async function OperationalChecklistPanel({
   }
   const [{data:checklists,error},{data:templates,error:templateError}]=await Promise.all([
     checklistQuery,
-    s.from('operational_checklist_templates')
+    canManage&&workplaceOptions.length?s.from('operational_checklist_templates')
       .select('id,catalog_workplace_id,kind,title,description')
       .eq('is_active',true)
       .order('kind')
-      .order('title').abortSignal(deadline),
+      .order('title').abortSignal(deadline):{data:[],error:null},
   ])
 
   if(error){
@@ -115,23 +120,9 @@ export async function OperationalChecklistPanel({
       <p className="text-sm text-muted-foreground">Opening, sluiting en veiligheid per werkplek. Verplichte punten blokkeren afsluiten totdat ze volledig zijn uitgevoerd.</p>
     </div>
 
-    {canManage&&workplaceOptions.length>0&&!templateError&&(templates||[]).length>0&&<details className="rounded-xl border border-violet-500/30 p-3">
-      <summary className="cursor-pointer font-semibold">Checklisttemplate toepassen</summary>
-      <div className="mt-3 grid gap-3">
-        {workplaceOptions.map(option=><form key={option.id} action={applyOperationalChecklistTemplate} className="grid gap-2 rounded-lg border p-3 md:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto]">
-          <input type="hidden" name="event_id" value={option.eventId}/>
-          <input type="hidden" name="workplace_id" value={option.id}/>
-          <div><b className="text-sm">{option.label}</b><p className="text-xs text-muted-foreground">Werkplek</p></div>
-          <select name="template_id" required className="rounded-lg border bg-background p-3">
-            <option value="">Template…</option>
-            {(templates||[])
-              .filter(template=>!template.catalog_workplace_id||template.catalog_workplace_id===workplacesById.get(option.id)?.catalog_workplace_id)
-              .map(template=><option key={template.id} value={template.id}>{template.title} · {kindLabel(template.kind)}</option>)}
-          </select>
-          <button className="rounded-lg bg-violet-600 px-4 py-3 font-bold text-white">TOEPASSEN</button>
-        </form>)}
-      </div>
-    </details>}
+    {canManage&&<ChecklistTemplatePanel
+      workplaces={workplaceOptions.map(option=>({...option,catalogWorkplaceId:workplacesById.get(option.id)?.catalog_workplace_id??null}))}
+      templates={templates||[]} failed={Boolean(templateError)} locale={locale} expanded={templatesExpanded}/>}
 
     {canManage&&workplaceOptions.length>0&&<details className="rounded-xl border p-3">
       <summary className="cursor-pointer font-semibold">Nieuwe checklist</summary>
