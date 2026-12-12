@@ -48,10 +48,12 @@ export default async function Page({searchParams}:{searchParams?:Promise<{page?:
   // read, and when they open an out-of-range page. RLS hides dismissed rows.
   const hasVisibleRows=Boolean(visibleRows?.length)
   const visibleUnread=Boolean(visibleRows?.some(row=>!row.read_at))
-  const inboxSample=!error&&(!hasVisibleRows||(badgeError&&!visibleUnread))
-    ? (await s.from('crew_notifications').select('read_at').eq('user_id',user.id)
-      .neq('kind','error_report').order('read_at',{ascending:true,nullsFirst:true}).limit(1).maybeSingle()).data
+  const inboxSampleResult=!error&&(!hasVisibleRows||(badgeError&&!visibleUnread))
+    ? await s.from('crew_notifications').select('read_at').eq('user_id',user.id)
+      .neq('kind','error_report').order('read_at',{ascending:true,nullsFirst:true}).limit(1).maybeSingle()
     : null
+  const inboxSample=inboxSampleResult?.error?null:inboxSampleResult?.data
+  const inboxStatusError=Boolean(badgeError||inboxSampleResult?.error)
   const inboxHasRows=hasVisibleRows||Boolean(inboxSample)
   // A transient count failure is not an empty inbox. Preserve the existing
   // device badge until a successful signed count is available again.
@@ -63,10 +65,10 @@ export default async function Page({searchParams}:{searchParams?:Promise<{page?:
   const pageHref=(target:number)=>prefix+'?page='+target+'&view='+selectedView+scopedSuffix
   const viewHref=(view:'unread'|'all')=>prefix+'?view='+view+scopedSuffix
   const labels={
-    nl:{unread:'Ongelezen',all:'Alle meldingen',empty:'Geen ongelezen meldingen.',emptyPage:'Geen meldingen op deze pagina.',clearAll:'Alles als gelezen (alle pagina’s)',clearing:'Verwerken…'},
-    fr:{unread:'Non lues',all:'Toutes les notifications',empty:'Aucune notification non lue.',emptyPage:'Aucune notification sur cette page.',clearAll:'Tout marquer comme lu (toutes les pages)',clearing:'Traitement…'},
-    en:{unread:'Unread',all:'All notifications',empty:'No unread notifications.',emptyPage:'No notifications on this page.',clearAll:'Mark all as read (all pages)',clearing:'Processing…'},
-    de:{unread:'Ungelesen',all:'Alle Mitteilungen',empty:'Keine ungelesenen Mitteilungen.',emptyPage:'Keine Mitteilungen auf dieser Seite.',clearAll:'Alle als gelesen markieren (alle Seiten)',clearing:'Wird verarbeitet…'},
+    nl:{retry:'Opnieuw proberen',summaryError:'De status van je volledige inbox kon niet worden gecontroleerd.',unread:'Ongelezen',all:'Alle meldingen',empty:'Geen ongelezen meldingen.',emptyPage:'Geen meldingen op deze pagina.',clearAll:'Alles als gelezen (alle pagina’s)',clearing:'Verwerken…'},
+    fr:{retry:'Réessayer',summaryError:'Impossible de vérifier l’état complet de votre boîte de réception.',unread:'Non lues',all:'Toutes les notifications',empty:'Aucune notification non lue.',emptyPage:'Aucune notification sur cette page.',clearAll:'Tout marquer comme lu (toutes les pages)',clearing:'Traitement…'},
+    en:{retry:'Try again',summaryError:'Could not check the status of your entire inbox.',unread:'Unread',all:'All notifications',empty:'No unread notifications.',emptyPage:'No notifications on this page.',clearAll:'Mark all as read (all pages)',clearing:'Processing…'},
+    de:{retry:'Erneut versuchen',summaryError:'Der Status deines gesamten Posteingangs konnte nicht geprüft werden.',unread:'Ungelesen',all:'Alle Mitteilungen',empty:'Keine ungelesenen Mitteilungen.',emptyPage:'Keine Mitteilungen auf dieser Seite.',clearAll:'Alle als gelesen markieren (alle Seiten)',clearing:'Wird verarbeitet…'},
   }[locale]
   if(badgeError)console.error('[Notifications] badge count',badgeError.code)
 
@@ -77,13 +79,17 @@ export default async function Page({searchParams}:{searchParams?:Promise<{page?:
       <Link prefetch={false} href={viewHref('unread')} aria-current={selectedView==='unread'?'page':undefined} className={`rounded-xl border px-4 py-2 text-sm font-semibold ${selectedView==='unread'?'border-violet-500 bg-violet-500/10':'hover:bg-muted/30'}`}>{labels.unread}{unreadCount!==null?` (${unreadCount})`:''}</Link>
       <Link prefetch={false} href={viewHref('all')} aria-current={selectedView==='all'?'page':undefined} className={`rounded-xl border px-4 py-2 text-sm font-semibold ${selectedView==='all'?'border-violet-500 bg-violet-500/10':'hover:bg-muted/30'}`}>{labels.all}</Link>
     </nav>
+    {(error||inboxStatusError)&&<div className="space-y-2 rounded-xl border p-4" data-no-translate>
+      <p role="alert">{error?translateRuntimeUi("Meldingen konden niet worden geladen.",locale):labels.summaryError}</p>
+      <a href="" className="inline-flex rounded-lg border px-3 py-2 text-sm font-semibold">{labels.retry}</a>
+    </div>}
     {!error&&<div className="flex flex-wrap justify-end gap-2">
     {canMarkAllRead&&<form action={markAllNotificationsRead}>
       <PendingSubmitButton pendingLabel={labels.clearing} className="rounded-lg border px-4 py-2 text-sm font-semibold">{labels.clearAll}</PendingSubmitButton>
     </form>}
     {inboxHasRows&&<NotificationDismissButton action={markAllNotificationsRead} locale={locale}/>}
     </div>}
-    {error ? <p role="alert">{translateRuntimeUi("Meldingen konden niet worden geladen.",locale)}</p> : !visibleRows?.length ? <p>{page>1?labels.emptyPage:selectedView==='unread'?labels.empty:translateRuntimeUi("Geen meldingen.",locale)}</p> : visibleRows.map(n => {
+    {error ? null : !visibleRows?.length ? <p>{page>1?labels.emptyPage:selectedView==='unread'?labels.empty:translateRuntimeUi("Geen meldingen.",locale)}</p> : visibleRows.map(n => {
       const safeLink=params.scope==='administration'?administrationNotificationHref(n.link):safeNotificationLink(n.link)
       return <article key={n.id} className={`rounded-xl border p-4 ${n.read_at ? '' : 'border-violet-500'}`}>
         <div className="flex flex-wrap items-start justify-between gap-3">

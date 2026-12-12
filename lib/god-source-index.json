@@ -2024,45 +2024,87 @@
   },
   {
     "file": "app/(app)/notifications/page.tsx",
-    "line": 21,
+    "line": 23,
     "kind": "functie",
     "label": "Page",
     "handler": "Page"
   },
   {
     "file": "app/(app)/notifications/page.tsx",
-    "line": 39,
+    "line": 77,
     "kind": "h1",
     "label": "{translateRuntimeUi(\"Meldingen\",locale)}",
     "handler": ""
   },
   {
     "file": "app/(app)/notifications/page.tsx",
-    "line": 46,
+    "line": 79,
+    "kind": "Link",
+    "label": "{labels.unread} {unreadCount!==null?` (${unreadCount})`:''}",
+    "handler": "href={viewHref('unread')}"
+  },
+  {
+    "file": "app/(app)/notifications/page.tsx",
+    "line": 80,
+    "kind": "Link",
+    "label": "{labels.all}",
+    "handler": "href={viewHref('all')}"
+  },
+  {
+    "file": "app/(app)/notifications/page.tsx",
+    "line": 84,
+    "kind": "a",
+    "label": "{labels.retry}",
+    "handler": "href=\"\""
+  },
+  {
+    "file": "app/(app)/notifications/page.tsx",
+    "line": 87,
+    "kind": "form",
+    "label": "{labels.clearAll}",
+    "handler": "action={markAllNotificationsRead}"
+  },
+  {
+    "file": "app/(app)/notifications/page.tsx",
+    "line": 97,
     "kind": "h2",
     "label": "{translateRuntimeUi(n.title,locale)}",
     "handler": ""
   },
   {
     "file": "app/(app)/notifications/page.tsx",
-    "line": 54,
+    "line": 106,
     "kind": "form",
     "label": "{translateRuntimeUi(\"Markeer gelezen\",locale)}",
     "handler": "action={markNotificationRead}"
   },
   {
     "file": "app/(app)/notifications/page.tsx",
-    "line": 55,
+    "line": 107,
     "kind": "input",
     "label": "",
     "handler": ""
   },
   {
     "file": "app/(app)/notifications/page.tsx",
-    "line": 56,
+    "line": 108,
     "kind": "button",
     "label": "{translateRuntimeUi(\"Markeer gelezen\",locale)}",
     "handler": ""
+  },
+  {
+    "file": "app/(app)/notifications/page.tsx",
+    "line": 113,
+    "kind": "Link",
+    "label": "{translateRuntimeUi('Vorige',locale)}",
+    "handler": "href={pageHref(page-1)}"
+  },
+  {
+    "file": "app/(app)/notifications/page.tsx",
+    "line": 113,
+    "kind": "Link",
+    "label": "{translateRuntimeUi('Volgende',locale)}",
+    "handler": "href={pageHref(page+1)}"
   },
   {
     "file": "app/(app)/onboarding/page.tsx",
