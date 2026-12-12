@@ -182,6 +182,7 @@ jobs:
           E2E_MAIN_QA_BASE_URL: https://uptilldawn-main.uptilldawn.workers.dev
           E2E_MAIN_QA_PASSWORD: ${{ secrets.MAIN_QA_BOT_PASSWORD }}
           E2E_MAIN_QA_ADDRESS_LOOKUP: '1'
+          E2E_MAIN_QA_ROLE_CONCURRENCY: '2'
           E2E_MAIN_QA_LOCALE_PHASE: ${{ github.event_name == 'workflow_dispatch' && inputs.audit_locale_phase || needs.validate-trigger.outputs.audit_locale_phase || '0' }}
         run: node scripts/e2e-seven-main-bots.mjs --standalone-readonly
       - name: Confirm Main did not change during the manual audit

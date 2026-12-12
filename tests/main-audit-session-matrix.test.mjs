@@ -4,7 +4,8 @@ import {mkdtempSync,readFileSync,rmSync,writeFileSync} from 'node:fs'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import {execFileSync} from 'node:child_process'
-import {mainAuditLocale,mainAuditLocalePhase,mainAuditLocales} from '../scripts/main-audit-session-matrix.mjs'
+import {mainAuditLocale,mainAuditLocalePhase,mainAuditLocales,mainAuditRoleConcurrency,mainAuditSessionKey} from '../scripts/main-audit-session-matrix.mjs'
+import {runRolePool,verifyExactCoverage} from '../modern/tests/qa-role-pool.mjs'
 
 test('default Main audit keeps the fast 14-session selection unchanged',()=>{
  assert.deepEqual(mainAuditLocales,['nl','fr','en','de'])
@@ -65,4 +66,42 @@ test('explicit release locale marker reuses the already scheduled publication au
  assert.ok(readonly.includes('audit_locale_phase=3'))
  assert.ok(!readonly.includes('standalone_eligible=true'))
  assert.ok(!readonly.includes('published_standalone_audit=true'))
+})
+
+
+test('only the read-only Main release workflow uses two parallel role lanes',()=>{
+ assert.equal(mainAuditRoleConcurrency(undefined,true),1)
+ assert.equal(mainAuditRoleConcurrency('1',false),1)
+ assert.equal(mainAuditRoleConcurrency('2',true),2)
+ for(const raw of ['','0','3','7','02','2.0','2\n','2 '])assert.throws(()=>mainAuditRoleConcurrency(raw,true),/Invalid/)
+ assert.throws(()=>mainAuditRoleConcurrency('2',false),/Invalid/)
+ const workflow=readFileSync('.github/workflows/deploy-main.yml','utf8')
+ const script=readFileSync('scripts/e2e-seven-main-bots.mjs','utf8')
+ assert.match(workflow,/E2E_MAIN_QA_ROLE_CONCURRENCY: '2'[\s\S]*?e2e-seven-main-bots\.mjs --standalone-readonly/)
+ assert.match(script,/runRolePool\(auditRoles,roleConcurrency,auditRole/)
+ assert.match(script,/sessionCoverage=verifyExactCoverage\(expected,actual\)/)
+ assert.match(script,/if\(!sessionCoverage\.complete\)/)
+})
+
+test('two lanes keep both devices serial per account and reach the same 14 unique sessions',async()=>{
+ const accounts=Array.from({length:7},(_,i)=>'role-'+i)
+ const devices=[{width:390,height:844},{width:1280,height:800}]
+ const expected=accounts.flatMap((role,index)=>devices.map((screen,i)=>
+  mainAuditSessionKey(role,mainAuditLocale(index,i,0),screen)))
+ for(const concurrency of [1,2]){
+  const active=new Set(),visited=[]
+  const result=await runRolePool(accounts,concurrency,async role=>{
+   for(const [i,screen] of devices.entries()){
+    assert.equal(active.has(role),false,'no concurrent login for the same role account')
+    active.add(role)
+    await new Promise(resolve=>setImmediate(resolve))
+    visited.push(mainAuditSessionKey(role,mainAuditLocale(accounts.indexOf(role),i,0),screen))
+    active.delete(role)
+   }
+  })
+  assert.equal(result.peak,concurrency)
+  assert.deepEqual(result.errors,[])
+  assert.equal(verifyExactCoverage(expected,visited).complete,true)
+  assert.equal(verifyExactCoverage(expected,[...visited.slice(0,-1),visited[0]]).complete,false)
+ }
 })
