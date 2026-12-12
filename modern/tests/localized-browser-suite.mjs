@@ -31,6 +31,7 @@ const files=[
   'modern/tests/qa-office-help-browser.mjs',
   'modern/tests/qa-timesheet-event-scope-browser.mjs',
   'modern/tests/qa-admin-rosters-timesheets-browser.mjs',
+  'modern/tests/qa-admin-finance-workspace-browser.mjs',
   'modern/tests/qa-admin-logistics-permits-browser.mjs',
   'modern/tests/qa-early-start-review-recovery-browser.mjs',
   'modern/tests/qa-staff-task-target-browser.mjs',

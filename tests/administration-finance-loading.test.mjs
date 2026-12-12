@@ -8,6 +8,8 @@ import ts from 'typescript'
 import {peppolFieldLabels,localeIndex} from '../lib/administration/peppol-copy.ts'
 import {parseDocumentBalanceEvidence} from '../lib/administration/document-balance-evidence.ts'
 import {boundedQueries} from '../lib/administration/bounded-queries.ts'
+import {readCompleteRowPages} from '../lib/complete-row-pages.ts'
+import {eligiblePaymentReminder} from '../lib/administration/payment-reminder-draft.ts'
 
 const require=createRequire(import.meta.url)
 const source=readFileSync('app/(app)/portals/administration/finance/page.tsx','utf8')
@@ -18,18 +20,18 @@ function financePage(db){
  const exported={}
  const actions=Object.fromEntries([...source.matchAll(/async function (\w+)\(/g)].map(match=>[match[1],()=>null]))
  runInNewContext(compiled,{
-  ...actions,exports:exported,require,boundedQueries,financeWorkspaceField,financeWorkspacePath,parseDocumentBalanceEvidence,URLSearchParams,
+  ...actions,exports:exported,require,boundedQueries,readCompleteRowPages,eligiblePaymentReminder,financeWorkspaceField,financeWorkspacePath,parseDocumentBalanceEvidence,URLSearchParams,
   financeAccess:async()=>({supabase:db,isAdmin:true}),requestUiLocale:async()=> 'en',
   Link:()=>null,PeppolDocumentFields:()=>null,InvoiceLineCsvImport:()=>null,CloudmersiveOcrPreview:()=>null,LocalDocumentOcrPreview:()=>null,BillingAddressFields:()=>null,peppolFieldLabels,localeIndex,
  })
  return exported.default
 }
 const summary={documents:'0',drafts:'0',paid_cents:'0',outstanding_cents:'0',overdue_cents:'0',overdue_1_30:'0',overdue_31_60:'0',overdue_61_plus:'0'}
-function query(result,onStart){
+function query(result,onStart,onQuery){
  let builder
  builder=new Proxy({}, {get(_target,key){
   if(key==='then')return resolve=>onStart?onStart(resolve):Promise.resolve(result).then(resolve)
-  return ()=>builder
+  return (...args)=>{onQuery?.(key,args);return builder}
  }})
  return builder
 }
@@ -38,9 +40,13 @@ test('finance limits register reads to three simultaneous queries and waits for 
  const required=new Set(['admin_financial_documents','admin_counterparties','events','admin_financial_payments','admin_payment_reminders','admin_financial_lines','admin_financial_attachments','upt_administration_finance_summary'])
  const started=new Set()
  let active=0,peak=0,documentsReturned=false,balanceRequested=false
+ const id='10000000-0000-4000-8000-000000000001'
+ const document={id,kind:'sales_invoice',status:'void',gross_amount:10,currency:'EUR',document_number:'FIXTURE'}
+ let lineScope=null
  function load(name){
-  const result={data:name==='upt_administration_finance_summary'?{...summary,documents:'1'}:[],error:null}
+  const result={data:name==='upt_administration_finance_summary'?{...summary,documents:'1'}:name==='admin_financial_documents'?[document]:[],error:null,count:0}
   return query(result,resolve=>{
+   if(name==='admin_financial_lines')assert.equal(documentsReturned,true)
    started.add(name)
    active++
    peak=Math.max(peak,active)
@@ -49,14 +55,16 @@ test('finance limits register reads to three simultaneous queries and waits for 
     active--
     resolve(result)
    },8)
+  },(key,args)=>{
+   if(name==='admin_financial_lines'&&key==='in')lineScope=[args[0],Array.from(args[1])]
   })
  }
  const db={from:load,rpc:(name,args)=>{
   if(name==='upt_administration_document_balances'){
    assert.equal(documentsReturned,true,'Document balances were requested before document IDs were loaded')
-   assert.deepEqual(Array.from(args.p_ids),[])
+   assert.deepEqual(Array.from(args.p_ids),[id])
    balanceRequested=true
-   return Promise.resolve({data:[],error:null})
+   return Promise.resolve({data:[{id,paid_cents:'0',credited_cents:'0',outstanding_cents:'1000'}],error:null})
   }
   return load(name)
  }}
@@ -67,6 +75,7 @@ test('finance limits register reads to three simultaneous queries and waits for 
  assert.equal(peak,3,'Finance reads must use at most three concurrent PostgREST requests')
  assert.equal(active,0,'Finance queries were still in flight after render')
  assert.equal(balanceRequested,true)
+ assert.deepEqual(lineScope,['document_id',[id]])
 })
 
 test('a failed document-balance lookup suppresses document controls while leaving exact ledger totals',async()=>{
@@ -80,6 +89,18 @@ test('a failed document-balance lookup suppresses document controls while leavin
  assert.match(tree,/Document balances could not be fully verified/)
  assert.match(tree,/href":"\/portals\/administration\/finance"/)
  assert.doesNotMatch(tree,/Denied|Mark as paid/)
+})
+
+test('an unavailable ledger offers an in-place retry before querying more finance data',async()=>{
+ const db={
+  from:()=>assert.fail('document data must not load before the ledger is available'),
+  rpc:name=>{assert.equal(name,'upt_administration_finance_summary');return Promise.resolve({data:null,error:{message:'PRIVATE diagnostic'}})},
+ }
+ const result=await financePage(db)({searchParams:Promise.resolve({})})
+ const tree=JSON.stringify(result)
+ assert.match(tree,/data-finance-ledger-unavailable/)
+ assert.match(tree,/href":""/)
+ assert.doesNotMatch(tree,/PRIVATE diagnostic|Mark as paid/)
 })
 
 test('empty RLS ledger renders without requesting document-scoped tables or balances',async()=>{

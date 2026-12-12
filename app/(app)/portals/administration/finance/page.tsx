@@ -15,6 +15,7 @@ import { financialAttachmentPayload } from '@/lib/administration/financial-attac
 import Link from 'next/link'
 import {parseDocumentBalanceEvidence} from '@/lib/administration/document-balance-evidence'
 import {boundedQueries} from '@/lib/administration/bounded-queries'
+import {readCompleteRowPages} from '@/lib/complete-row-pages'
 import { revalidatePath } from 'next/cache'
 import { redirect } from 'next/navigation'
 import { getCurrentUser } from '@/lib/actions/auth'
@@ -602,9 +603,14 @@ export default async function FinancePage({searchParams,adminTool=false}:{search
  // and document listings must also be empty: avoid five RLS/PostgREST reads.
  // Counterparty and event lookups remain live so new drafts work normally.
  const ledgerSummary=await (supabase as unknown as SupabaseClient).rpc('upt_administration_finance_summary')
- if(ledgerSummary.error||!ledgerSummary.data)throw new Error('Financial ledger unavailable')
+ if(ledgerSummary.error||!ledgerSummary.data)return <main className="mx-auto max-w-5xl space-y-3 p-4 pb-28 md:p-8">
+  <h1 className="text-3xl font-black">{t.title}</h1>
+  <div data-finance-ledger-unavailable className="space-y-2 rounded-lg border p-3">
+   <p role="alert">{balanceStatus[locale][0]}</p><a className="underline" href="">{balanceStatus[locale][1]}</a>
+  </div>
+ </main>
  const noFinancialDocuments=Number(ledgerSummary.data.documents)===0
- const [{data:documents,error},{data:counterparties},{data:financeEvents},{data:paymentRows},{data:reminderRows},{data:lines},{data:attachments}]=await boundedQueries([
+ const [{data:documents,error},{data:counterparties},{data:financeEvents},{data:paymentRows},{data:reminderRows},{data:attachments}]=await boundedQueries([
   noFinancialDocuments?Promise.resolve({data:[],error:null}):supabase.from('admin_financial_documents')
    .select('id,kind,document_number,net_amount,tax_amount,gross_amount,currency,status,created_at,original_invoice_id,due_date,issue_date,counterparty_id,notes,buyer_reference,order_reference,delivery_date,delivery_country')
    .order('created_at',{ascending:false}).limit(100),
@@ -612,7 +618,6 @@ export default async function FinancePage({searchParams,adminTool=false}:{search
   supabase.from('events').select('id,name').order('start_at',{ascending:false}).limit(200),
   noFinancialDocuments?Promise.resolve({data:[],error:null}):(supabase as unknown as SupabaseClient).from('admin_financial_payments').select('id,document_id,amount,paid_on,bank_reference').order('created_at',{ascending:false}).limit(1000),
   noFinancialDocuments?Promise.resolve({data:[],error:null}):(supabase as unknown as SupabaseClient).from('admin_payment_reminders').select('id,document_id,reminder_number,status,recipient_email,subject,body,created_at,revision').order('created_at',{ascending:false}).limit(500),
-  noFinancialDocuments?Promise.resolve({data:[],error:null}):supabase.from('admin_financial_lines').select('id,document_id,description,quantity,unit_price,vat_rate,unit_code,vat_category,vat_exemption_reason').order('created_at',{ascending:true}).limit(500),
   noFinancialDocuments?Promise.resolve({data:[],error:null}):(supabase as unknown as SupabaseClient).from('admin_financial_attachments').select('id,document_id,storage_path,original_name,sha256,created_at').order('created_at',{ascending:false}).limit(200),
  ],3)
  // RLS exposes only registered finance scan status to authorized staff.
@@ -637,6 +642,20 @@ export default async function FinancePage({searchParams,adminTool=false}:{search
  const reminders=(reminderRows??[]) as {id:string;document_id:string;reminder_number:number;status:string;recipient_email:string;subject:string;body:string;created_at:string;revision:number}[]
  const documentBalances=noFinancialDocuments?{data:[],error:null}:await (supabase as unknown as SupabaseClient).rpc('upt_administration_document_balances',{p_ids:(documents??[]).map(d=>d.id)})
  const balances=error||!Array.isArray(documents)||documentBalances.error?null:parseDocumentBalanceEvidence(documents.map(d=>d.id),documentBalances.data)
+ // Only request invoice lines for the exact document set rendered here. An
+ // organization-wide cap could otherwise hide recent invoices behind old lines.
+ const documentScope=(documents??[]).map(doc=>doc.id)
+ const lines=balances&&documentScope.length?await readCompleteRowPages((from,to)=>supabase.from('admin_financial_lines')
+  .select('id,document_id,description,quantity,unit_price,vat_rate,unit_code,vat_category,vat_exemption_reason,created_at',{count:'exact'})
+  .in('document_id',documentScope).order('id').range(from,to),row=>row?.id).catch(()=>null):[]
+ const documentIds=new Set(documentScope)
+ const lineList=lines?.every(line=>documentIds.has(line.document_id)&&typeof line.created_at==='string')?lines.sort((a,b)=>a.created_at.localeCompare(b.created_at)):null
+ const lineCopy={
+  nl:['Factuurregels konden niet volledig worden geladen.','Factuurregels opnieuw laden'],
+  fr:['Impossible de charger toutes les lignes de facture.','Recharger les lignes de facture'],
+  en:['Invoice lines could not all be loaded.','Reload invoice lines'],
+  de:['Nicht alle Rechnungspositionen konnten geladen werden.','Rechnungspositionen erneut laden'],
+ }[locale]
  const balance=(id:string)=>balances!.get(id)!
  const retryQuery=new URLSearchParams()
  for(const key of ['error','conflict','duplicate'] as const)if(params[key]==='1')retryQuery.set(key,'1')
@@ -714,8 +733,11 @@ export default async function FinancePage({searchParams,adminTool=false}:{search
    {params.conflict==='1' && <p role="alert" className="mt-3 text-sm text-red-400">{({nl:'Dit concept is intussen gewijzigd. Controleer de nieuwste inhoud voordat je opnieuw opslaat of goedkeurt.',fr:'Ce brouillon a été modifié entre-temps. Vérifiez son contenu actuel avant de l’enregistrer ou de l’approuver.',en:'This draft has changed. Review the latest content before saving or approving it again.',de:'Dieser Entwurf wurde inzwischen geändert. Prüfe den aktuellen Inhalt, bevor du ihn erneut speicherst oder genehmigst.'} as const)[locale]}</p>}
   </section>
   {balances&&<LocalDocumentOcrPreview locale={locale} invoices={(documents??[]).filter(d=>["purchase_invoice","sales_invoice"].includes(d.kind)&&d.status!=="void").map(d=>({id:d.id,reference:d.document_number}))}/>}
-  {balances&&<InvoiceLineCsvImport locale={locale} drafts={(documents??[]).filter(d=>d.status==='draft'&&d.currency==='EUR'&&['sales_invoice','purchase_invoice'].includes(d.kind)).map(d=>({id:d.id,label:(d.document_number||d.id.slice(0,8))+' · '+translatedLabel(kindLabels[locale],d.kind)}))}/>}
+  {balances&&lineList!==null&&<InvoiceLineCsvImport locale={locale} drafts={(documents??[]).filter(d=>d.status==='draft'&&d.currency==='EUR'&&['sales_invoice','purchase_invoice'].includes(d.kind)).map(d=>({id:d.id,label:(d.document_number||d.id.slice(0,8))+' · '+translatedLabel(kindLabels[locale],d.kind)}))}/>}
   <section id="finance-document-list" className="scroll-mt-24 rounded-2xl border bg-card p-5">
+   {balances&&lineList===null&&<div data-finance-lines-unavailable className="space-y-2 rounded-lg border p-3">
+    <p role="alert">{lineCopy[0]}</p><a className="underline" href="">{lineCopy[1]}</a>
+   </div>}
    {!balances?<div data-finance-document-balance-unavailable className="space-y-2">
     <p role="alert">{balanceStatus[locale][0]}</p>
     <a className="inline-block rounded-lg border px-3 py-2" href={retryHref}>{balanceStatus[locale][1]}</a>
@@ -723,7 +745,7 @@ export default async function FinancePage({searchParams,adminTool=false}:{search
     <div className="space-y-3">{documents.map(d=><article key={d.id} id={"finance-document-"+d.id} className="flex scroll-mt-24 flex-wrap items-center justify-between gap-2 border-b pb-3">
      <div><p className="font-semibold">{d.document_number || translatedLabel(kindLabels[locale],d.kind)}</p><p className="text-xs text-muted-foreground">{translatedLabel(kindLabels[locale],d.kind)} · {translatedLabel(statusLabels[locale],d.status)}{d.original_invoice_id&&<> · {({nl:'Factuur',fr:'Facture',en:'Invoice',de:'Rechnung'} as const)[locale]}: {documents?.find(invoice=>invoice.id===d.original_invoice_id)?.document_number||d.original_invoice_id}</>}</p></div>
      <div className="w-full space-y-2">
-      {d.status==='draft'&&['sales_invoice','purchase_invoice'].includes(d.kind)&&(()=>{
+      {d.status==='draft'&&lineList!==null&&['sales_invoice','purchase_invoice'].includes(d.kind)&&(()=>{
        const missing=[
         !d.counterparty_id&&({nl:'Klant of leverancier',fr:'Client ou fournisseur',en:'Customer or supplier',de:'Kunde oder Lieferant'} as const)[locale],
         !d.document_number?.trim()&&({nl:'Factuurnummer',fr:'Numéro de facture',en:'Invoice number',de:'Rechnungsnummer'} as const)[locale],
@@ -768,8 +790,8 @@ export default async function FinancePage({searchParams,adminTool=false}:{search
        })()}
       </div>}
       {(attachments??[]).filter(a=>a.document_id===d.id).map(a=>{const scanLabel=attachmentScanLabel(a.storage_path);return <p key={a.id} className="text-xs text-muted-foreground">{uploadLabels[locale].attachments}: {scanLabel?<span className="inline-flex min-h-11 items-center break-all" title={scanLabel}>{a.original_name} · {scanLabel}</span>:<a href={'/api/administration/finance/attachments/'+a.id} className="inline-flex min-h-11 items-center break-all font-medium text-violet-700 underline underline-offset-2 dark:text-violet-300">{a.original_name}</a>}{a.sha256&&<span className="ml-2 font-mono" title={a.sha256}>{uploadLabels[locale].fingerprint}: {a.sha256.slice(0,12)}…</span>}</p>})}
-      {(lines??[]).filter(line=>line.document_id===d.id).map(line=><div key={line.id} className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground"><p>{line.description} · {line.quantity} × {money(Number(line.unit_price))} · {line.vat_rate}%</p>{d.status==='draft'&&<details className="w-full rounded border p-2"><summary className="cursor-pointer">{({nl:'Regel aanpassen',fr:'Modifier la ligne',en:'Edit line',de:'Position bearbeiten'} as const)[locale]}</summary><form action={updateInvoiceLine} className="mt-2 grid gap-2 sm:grid-cols-4">{workspaceField}<input type="hidden" name="document_id" value={d.id}/><input type="hidden" name="line_id" value={line.id}/><label>{({nl:'Omschrijving',fr:'Description',en:'Description',de:'Beschreibung'} as const)[locale]}<input name="description" required maxLength={500} defaultValue={line.description} className="block w-full rounded border bg-background p-2"/></label><label>{({nl:'Aantal',fr:'Quantité',en:'Quantity',de:'Menge'} as const)[locale]}<input name="quantity" type="number" step="0.001" min="0.001" max="100000" required defaultValue={line.quantity} className="block w-full rounded border bg-background p-2"/></label><label>{({nl:'Eenheidsprijs',fr:'Prix unitaire',en:'Unit price',de:'Einzelpreis'} as const)[locale]}<input name="unit_price" type="number" step="0.0001" min="0" max="999999999" required defaultValue={line.unit_price} className="block w-full rounded border bg-background p-2"/></label><label>{({nl:'Btw-percentage',fr:'Taux TVA',en:'VAT rate',de:'MwSt.-Satz'} as const)[locale]}<input name="vat_rate" type="number" step="0.01" min="0" max="100" required defaultValue={line.vat_rate} className="block w-full rounded border bg-background p-2"/></label><button type="submit" className="rounded border border-violet-500 px-3 py-2 text-violet-400 sm:col-span-4">{({nl:'Regel opslaan',fr:'Enregistrer la ligne',en:'Save line',de:'Position speichern'} as const)[locale]}</button></form></details>}{d.status==='draft'&&<form action={removeInvoiceLine}>{workspaceField}<input type="hidden" name="document_id" value={d.id}/><input type="hidden" name="line_id" value={line.id}/><button type="submit" className="rounded border px-2 py-1 text-red-400">{({nl:'Regel verwijderen',fr:'Supprimer la ligne',en:'Remove line',de:'Position entfernen'} as const)[locale]}</button></form>}</div>)}
-      {d.status==='draft'&&<form action={addInvoiceLine} className="grid gap-2 rounded-lg border p-3 sm:grid-cols-5">{workspaceField}
+      {(lineList??[]).filter(line=>line.document_id===d.id).map(line=><div key={line.id} data-finance-line={line.id} className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground"><p>{line.description} · {line.quantity} × {money(Number(line.unit_price))} · {line.vat_rate}%</p>{d.status==='draft'&&<details className="w-full rounded border p-2"><summary className="cursor-pointer">{({nl:'Regel aanpassen',fr:'Modifier la ligne',en:'Edit line',de:'Position bearbeiten'} as const)[locale]}</summary><form action={updateInvoiceLine} className="mt-2 grid gap-2 sm:grid-cols-4">{workspaceField}<input type="hidden" name="document_id" value={d.id}/><input type="hidden" name="line_id" value={line.id}/><label>{({nl:'Omschrijving',fr:'Description',en:'Description',de:'Beschreibung'} as const)[locale]}<input name="description" required maxLength={500} defaultValue={line.description} className="block w-full rounded border bg-background p-2"/></label><label>{({nl:'Aantal',fr:'Quantité',en:'Quantity',de:'Menge'} as const)[locale]}<input name="quantity" type="number" step="0.001" min="0.001" max="100000" required defaultValue={line.quantity} className="block w-full rounded border bg-background p-2"/></label><label>{({nl:'Eenheidsprijs',fr:'Prix unitaire',en:'Unit price',de:'Einzelpreis'} as const)[locale]}<input name="unit_price" type="number" step="0.0001" min="0" max="999999999" required defaultValue={line.unit_price} className="block w-full rounded border bg-background p-2"/></label><label>{({nl:'Btw-percentage',fr:'Taux TVA',en:'VAT rate',de:'MwSt.-Satz'} as const)[locale]}<input name="vat_rate" type="number" step="0.01" min="0" max="100" required defaultValue={line.vat_rate} className="block w-full rounded border bg-background p-2"/></label><button type="submit" className="rounded border border-violet-500 px-3 py-2 text-violet-400 sm:col-span-4">{({nl:'Regel opslaan',fr:'Enregistrer la ligne',en:'Save line',de:'Position speichern'} as const)[locale]}</button></form></details>}{d.status==='draft'&&<form action={removeInvoiceLine}>{workspaceField}<input type="hidden" name="document_id" value={d.id}/><input type="hidden" name="line_id" value={line.id}/><button type="submit" className="rounded border px-2 py-1 text-red-400">{({nl:'Regel verwijderen',fr:'Supprimer la ligne',en:'Remove line',de:'Position entfernen'} as const)[locale]}</button></form>}</div>)}
+      {d.status==='draft'&&lineList!==null&&<form action={addInvoiceLine} className="grid gap-2 rounded-lg border p-3 sm:grid-cols-5">{workspaceField}
        <input type="hidden" name="document_id" value={d.id}/>
        <input name="description" aria-label={({nl:"Omschrijving",fr:"Description",en:"Description",de:"Beschreibung"} as const)[locale]} placeholder={({nl:'Omschrijving',fr:'Description',en:'Description',de:'Beschreibung'} as const)[locale]} maxLength={500} required className="rounded border bg-background p-2 text-xs sm:col-span-2"/>
        <input name="quantity" aria-label={({nl:"Aantal",fr:"Quantité",en:"Quantity",de:"Menge"} as const)[locale]} type="number" min="0.001" max="100000" step="0.001" defaultValue="1" required className="rounded border bg-background p-2 text-xs"/>
@@ -783,9 +805,9 @@ export default async function FinancePage({searchParams,adminTool=false}:{search
        <button className="rounded-lg border border-violet-500 px-3 py-2 text-xs font-semibold text-violet-400" type="submit">{uploadLabels[locale].upload}</button>
       </form>}
      </div>
-     <PeppolDocumentFields document={d} lines={(lines??[]).filter(line=>line.document_id===d.id)} canEnrich={isAdmin} locale={locale} adminTool={adminTool}/>
+     {lineList!==null&&<PeppolDocumentFields document={d} lines={lineList.filter(line=>line.document_id===d.id)} canEnrich={isAdmin} locale={locale} adminTool={adminTool}/>}
      <div className="flex flex-wrap items-center gap-2">
-     {(transitions[d.status]??[]).filter(next=>(isAdmin || next==='review') && (next!=='paid' || (Number(d.gross_amount)>0 && outstandingFor(d.id)===0)) && (next!=='void' || (paymentTotalFor(d.id)===0&&creditedFor(d.id)===0)) && (next!=='review' || !['sales_invoice','purchase_invoice'].includes(d.kind) || Boolean(d.counterparty_id&&d.document_number?.trim()&&d.issue_date&&d.due_date&&Number(d.gross_amount)>0))).map(next=><form key={next} action={updateFinancialStatus}><input type="hidden" name="document_id" value={d.id}/><input type="hidden" name="status" value={next}/><button type="submit" className="rounded-lg border border-violet-500 px-3 py-2 text-xs font-semibold text-violet-400">{translatedLabel(actionLabels[locale],next)}</button></form>)}
+     {(transitions[d.status]??[]).filter(next=>(isAdmin || next==='review') && (next!=='paid' || (Number(d.gross_amount)>0 && outstandingFor(d.id)===0)) && (next!=='void' || (paymentTotalFor(d.id)===0&&creditedFor(d.id)===0)) && (next!=='review' || !['sales_invoice','purchase_invoice'].includes(d.kind) || Boolean(lineList!==null&&d.counterparty_id&&d.document_number?.trim()&&d.issue_date&&d.due_date&&Number(d.gross_amount)>0))).map(next=><form key={next} action={updateFinancialStatus}><input type="hidden" name="document_id" value={d.id}/><input type="hidden" name="status" value={next}/><button type="submit" className="rounded-lg border border-violet-500 px-3 py-2 text-xs font-semibold text-violet-400">{translatedLabel(actionLabels[locale],next)}</button></form>)}
      <strong>{new Intl.NumberFormat(locale==='nl'?'nl-BE':locale==='fr'?'fr-BE':locale==='de'?'de-BE':'en-BE',{style:'currency',currency:d.currency}).format(Number(d.gross_amount))}</strong></div>
     </article>)}</div>}
   </section>
