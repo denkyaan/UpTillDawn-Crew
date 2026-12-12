@@ -3,6 +3,7 @@ import {readFileSync} from "node:fs"
 import {fileURLToPath} from "node:url"
 import tailwind from "@tailwindcss/vite"
 import {mainSourcePlugin} from "./tooling/main-source.mjs"
+import {compactUiCatalogPlugin} from "./tooling/compact-ui-catalog.mjs"
 
 const root=fileURLToPath(new URL("..",import.meta.url))
 const local=(path:string)=>fileURLToPath(new URL(path,import.meta.url))
@@ -24,7 +25,7 @@ if(expectedLoginCssSha){
 }
 export default defineConfig({
  define:{__UPT_EXACT_MAIN_LOGIN_CSS__:JSON.stringify(exactLoginCss)},
- plugins:[mainSourcePlugin(),tailwind()],
+ plugins:[mainSourcePlugin(),compactUiCatalogPlugin(),tailwind()],
  resolve:{
   dedupe:["react","react-dom"],
   alias:[

@@ -305,6 +305,15 @@ portal's verified channel. The shared Chat picker uses the same bounded request
 and also cancels when the picker closes. No live conversations or messages are
 created by these checks.
 
+### Translation bundle and shell size
+
+The standalone build shares repeated static translation row constants within
+each catalog but still constructs independent entries for the original keys.
+The source catalogs stay unchanged. A whole-catalog test compares every
+lookup in NL, FR, EN and DE, including unexported maps, and checks row identity,
+key order and exact punctuation. The standard build retains its existing shell
+gzip budget. These checks do not replace the localized browser flows.
+
 ### Node branch inventory
 
 The coverage report lists branch counts and missed `[line, block, branch]`
