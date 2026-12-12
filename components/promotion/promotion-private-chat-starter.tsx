@@ -4,6 +4,7 @@ import {useState} from "react"
 import {useRouter} from "next/navigation"
 import {MessageCirclePlus,Search,UserRound} from "lucide-react"
 import {createClient} from "@/lib/supabase/crew-client"
+import {usePrivateChatOpening} from "@/components/crew/use-private-chat-opening"
 import type {SupportedUiLocale} from "@/lib/locale-preferences"
 
 type Member={id:string;full_name:string;portal_label:string;profile_photo_url:string|null}
@@ -17,21 +18,19 @@ const labels={
 export function PromotionPrivateChatStarter({locale,members,userId}:{locale:SupportedUiLocale;members:Member[];userId:string}){
  const router=useRouter()
  const [query,setQuery]=useState("")
- const [busy,setBusy]=useState(false)
+ const {open:openPrivate,pending:busy}=usePrivateChatOpening(userId)
  const [error,setError]=useState("")
  const t=labels[locale]
  // The server-issued directory contains only accessible accounts. Do not
  // permit a manually entered user ID or infer private account membership.
  const candidates=members.filter(person=>person.id!==userId&&person.portal_label==="promotion"&&person.full_name.toLocaleLowerCase(locale).includes(query.trim().toLocaleLowerCase(locale))).slice(0,100)
- async function open(user:string){
+ function open(user:string){
   if(busy||!candidates.some(person=>person.id===user))return
-  setBusy(true);setError("")
-  try{
-   const {data,error:failure}=await createClient().rpc("upt_create_private_chat",{p_user:user})
-   if(failure||!data)throw new Error("Private chat unavailable")
-   router.push("/portals/promotion/chats?channel="+encodeURIComponent(data))
-   router.refresh()
-  }catch{setError(t.error)}finally{setBusy(false)}
+  return openPrivate(signal=>createClient().rpc("upt_create_private_chat",{p_user:user}).abortSignal(signal),{
+   start:()=>setError(""),
+   opened:channel=>{router.push("/portals/promotion/chats?channel="+encodeURIComponent(channel));router.refresh()},
+   failed:()=>setError(t.error),
+  })
  }
  return <section className="rounded-2xl border bg-card p-4" aria-label={t.title}>
   <div className="flex items-center gap-2"><MessageCirclePlus className="h-5 w-5 text-violet-400"/><h2 className="text-base font-bold">{t.title}</h2></div>

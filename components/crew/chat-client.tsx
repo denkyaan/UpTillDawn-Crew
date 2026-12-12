@@ -12,6 +12,7 @@ import {chatTranslationKey,createChatTranslationQueue,rememberChatTranslation} f
 import {translateRuntimeUi,translateSystemMessage} from '@/lib/ui-translation-runtime'
 import {ChatReplyPreview} from './chat-reply-preview'
 import {ChatFocusedMessage} from './chat-focused-message'
+import {usePrivateChatOpening} from './use-private-chat-opening'
 import {compareChatHistory,olderChatHistoryFilter} from '@/lib/chat-history-order'
 
 type CrewMember=Database['public']['Functions']['upt_crew_directory']['Returns'][number]
@@ -87,7 +88,9 @@ export function ChatClient({channels,defaultChannelId,userId,crewDirectory,isAdm
   const [file,setFile]=useState<File|null>(null)
   const [fileKey,setFileKey]=useState(0)
   const [status,setStatus]=useState('')
-  const [busy,setBusy]=useState(false)
+  const [activityBusy,setBusy]=useState(false)
+  const privateOpening=usePrivateChatOpening(userId+':'+chatBasePath)
+  const busy=activityBusy||privateOpening.pending
   const sendInFlight=useRef(false)
   const [pickerOpen,setPickerOpen]=useState(false)
   const [privatePickerOpen,setPrivatePickerOpen]=useState(false)
@@ -494,6 +497,7 @@ export function ChatClient({channels,defaultChannelId,userId,crewDirectory,isAdm
     setSelected(id)
     restoreDraft(id)
     setPickerOpen(false)
+    privateOpening.cancel()
     setPrivatePickerOpen(false)
     setStatus('')
     setMentionState(null)
@@ -807,20 +811,16 @@ export function ChatClient({channels,defaultChannelId,userId,crewDirectory,isAdm
 
   async function startPrivateChat(peerId:string){
     if(busy)return
-    setBusy(true)
-    setStatus('')
-    try{
-      const s=createClient()
-      const {data,error}=await s.rpc('upt_create_private_chat',{p_user:peerId})
-      if(error)throw error
-      if(!data)throw new Error('Privéchat kon niet worden gestart.')
-      setPrivatePickerOpen(false)
-      setPrivateSearch('')
-      router.push(`${chatBasePath}${chatBasePath.includes("?")?"&":"?"}channel=${encodeURIComponent(data)}`)
-      router.refresh()
-    }catch{
-      setStatus('Privéchat kon niet worden gestart.')
-    }finally{setBusy(false)}
+    await privateOpening.open(signal=>createClient().rpc('upt_create_private_chat',{p_user:peerId}).abortSignal(signal),{
+      start:()=>setStatus(''),
+      opened:channel=>{
+        setPrivatePickerOpen(false)
+        setPrivateSearch('')
+        router.push(`${chatBasePath}${chatBasePath.includes("?")?"&":"?"}channel=${encodeURIComponent(channel)}`)
+        router.refresh()
+      },
+      failed:()=>setStatus(translateRuntimeUi('Privéchat kon niet worden gestart.',uiLocale)),
+    })
   }
 
   async function deletePrivateChat(){
@@ -878,7 +878,7 @@ export function ChatClient({channels,defaultChannelId,userId,crewDirectory,isAdm
           <div className="min-w-0 flex-1"><p className="truncate text-base font-black">{channelName(selectedChannel)}</p><p className="text-xs text-muted-foreground">Tik om van chat te wisselen</p></div>
           <ChevronDown className={`h-5 w-5 shrink-0 ${pickerOpen?'rotate-180':''}`}/>
         </button>
-        <button type="button" onClick={()=>{setPrivatePickerOpen(open=>!open);setPickerOpen(false)}} className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border bg-card" aria-label={translateRuntimeUi('Nieuwe privéchat',uiLocale)} title={translateRuntimeUi('Nieuwe privéchat',uiLocale)}><MessageCirclePlus className="h-5 w-5"/></button>
+        <button type="button" onClick={()=>{if(privatePickerOpen)privateOpening.cancel();setPrivatePickerOpen(!privatePickerOpen);setPickerOpen(false)}} className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border bg-card" aria-label={translateRuntimeUi('Nieuwe privéchat',uiLocale)} title={translateRuntimeUi('Nieuwe privéchat',uiLocale)}><MessageCirclePlus className="h-5 w-5"/></button>
         {selectedChannel.kind==='private'&&selectedChannel.name!=='Up Till Dawn · persoonlijk'&&<button type="button" disabled={busy} onClick={()=>void deletePrivateChat()} className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border bg-card" aria-label={translateRuntimeUi('Privéchat verwijderen',uiLocale)} title={translateRuntimeUi('Privéchat verwijderen',uiLocale)}><Trash2 className="h-5 w-5"/></button>}
       </div>
       <div className="mt-2 flex flex-wrap items-center gap-2 text-xs">
@@ -927,7 +927,7 @@ export function ChatClient({channels,defaultChannelId,userId,crewDirectory,isAdm
           </div>)}
       </div>}
       {privatePickerOpen&&<div className="absolute left-3 right-3 top-[4.5rem] z-50 rounded-2xl border bg-card p-3 shadow-2xl">
-        <div className="flex items-center justify-between gap-3"><div><p className="text-sm font-black">Nieuwe privéchat</p><p className="text-xs text-muted-foreground">Kies iemand om een privéchat te starten.</p></div><button type="button" onClick={()=>setPrivatePickerOpen(false)} className="rounded-full p-2"><X className="h-4 w-4"/></button></div>
+        <div className="flex items-center justify-between gap-3"><div><p className="text-sm font-black">Nieuwe privéchat</p><p className="text-xs text-muted-foreground">Kies iemand om een privéchat te starten.</p></div><button type="button" onClick={()=>{privateOpening.cancel();setPrivatePickerOpen(false)}} className="rounded-full p-2"><X className="h-4 w-4"/></button></div>
         <input value={privateSearch} onChange={event=>setPrivateSearch(event.target.value)} placeholder="Zoek persoon…" className="mt-3 w-full rounded-xl border bg-background px-3 py-2 text-sm"/>
         <div className="mt-2 max-h-64 overflow-y-auto">
           {privateCandidates.length?privateCandidates.map(member=><button key={member.id} type="button" disabled={busy} onClick={()=>void startPrivateChat(member.id)} className="flex w-full items-center gap-3 rounded-xl px-3 py-2 text-left hover:bg-muted disabled:opacity-50">
