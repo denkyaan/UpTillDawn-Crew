@@ -62,7 +62,7 @@ test('date validation copy is explicit in the four app languages',()=>{
 test('server rendering is independent of the server time zone and retains the stored UTC value',()=>{
  const compiled=ts.transpileModule(readFileSync('components/crew/date-input.tsx','utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022,jsx:ts.JsxEmit.ReactJSX}}).outputText
  const exported={exports:{}},require=createRequire(import.meta.url)
- runInNewContext(compiled,{module:exported,exports:exported.exports,Date,require:name=>name==='@/lib/date-input'?{enteredLocalDateIso,localDateInputValue,localDateInputLabel,localDateInputMessages,repeatedLocalDateIso}:require(name)})
+ runInNewContext(compiled,{module:exported,exports:exported.exports,Date,require:name=>name==='@/lib/date-input'?{enteredLocalDateIso,localDateInputValue,localDateInputLabel,localDateInputMessages,repeatedLocalDateIso}:name==='@/lib/locale-preferences'?{LANGUAGE_APPLIED_EVENT:'uptilldawn-language-applied'}:require(name)})
  const original=process.env.TZ,instant='2026-07-04T18:15:00.000Z'
  try{
   const output=[]
