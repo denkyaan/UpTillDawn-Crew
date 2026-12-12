@@ -1,0 +1,42 @@
+import {readFileSync} from 'node:fs'
+import {resolve} from 'node:path'
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import {TraceMap,decodedMappings} from '@jridgewell/trace-mapping'
+import {clientSource,mainSourcePlugin,root} from '../tooling/main-source.mjs'
+
+const file='components/administration/artist-contract-roster.tsx'
+const local={command:'build',build:{sourcemap:'hidden'},env:{
+ VITE_SUPABASE_URL:'http://127.0.0.1:54321',VITE_SUPABASE_ANON_KEY:'sb_publishable_loopback_only',
+ VITE_MIGRATION_ALLOW_WRITES:'false',
+}}
+
+test('routed coverage opt-in requires a hidden map, loopback and no writes',()=>{
+ const plugin=mainSourcePlugin({sourceMapPilot:true})
+ assert.doesNotThrow(()=>plugin.configResolved(local))
+ for(const wrong of [{...local,command:'serve'},{...local,build:{sourcemap:true}},...[
+  ['VITE_SUPABASE_URL','https://fixture.invalid'],['VITE_SUPABASE_ANON_KEY','not-a-fixture'],
+  ['VITE_MIGRATION_ALLOW_WRITES','true'],
+ ].map(([k,v])=>({...local,env:{...local.env,[k]:v}}))])
+  assert.throws(()=>plugin.configResolved(wrong),/LOOPBACK_BUILD_REQUIRED/)
+ const standard=mainSourcePlugin({sourceMapPilot:false})
+ const id=standard.resolveId('main-source/'+file)
+ assert.equal(standard.load(id).map,null)
+ assert.equal(standard.load(id).code,plugin.load(plugin.resolveId('main-source/'+file)).code)
+})
+
+test('the byte-identical route module maps the actual original verification and retry statements',()=>{
+ const emitted=clientSource(file,{sourceMap:true})
+ const source=readFileSync(resolve(root,file),'utf8')
+ assert.equal(emitted.code,clientSource(file))
+ assert.deepEqual(emitted.map.sources,[resolve(root,file)])
+ assert.deepEqual(emitted.map.sourcesContent,[source])
+ const mappings=decodedMappings(new TraceMap(emitted.map))
+ const js=emitted.code.split('\n'), ts=source.split('\n')
+ for(const anchor of ['const scoped =','const query =','const failed =']){
+  const j=js.findIndex(line=>line.includes(anchor))
+  const t=ts.findIndex(line=>line.includes(anchor.replace(' =','=')))
+  assert.ok(j>=0&&t>=0,anchor)
+  assert.ok(mappings[j].some(s=>s.length>=4&&s[2]===t),anchor)
+ }
+})
