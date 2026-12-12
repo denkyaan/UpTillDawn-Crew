@@ -192,6 +192,7 @@ export default async function AdministrationModulePage({params,searchParams,admi
  const listedEvent=candidateEvent?inventoryFilterEvents?.data?.find(event=>event.id===candidateEvent):null
  const olderEvent=candidateEvent&&!listedEvent?await supabase.from("events").select("id,name").eq("id",candidateEvent).maybeSingle():null
  const selectedEvent=listedEvent?.id??olderEvent?.data?.id??null
+ const inventoryPath=adminTool?"/admin/management/inventory":"/portals/administration/modules/inventory"
  const inventoryScopeUnavailable=slug==="inventory"&&Boolean(requestedEvent)&&!selectedEvent
  const inventoryEventChoices=[...(inventoryFilterEvents?.data??[]),...(olderEvent?.data?[olderEvent.data]:[])]
  const inventorySummaryResponse=slug==="inventory"&&!inventoryScopeUnavailable
@@ -209,7 +210,8 @@ export default async function AdministrationModulePage({params,searchParams,admi
  const confirmedDocumentEvent=listedDocumentEvent??(!olderDocumentEvent?.error&&olderDocumentEvent?.data?.id===requestedDocumentId?olderDocumentEvent.data:null)
  const documentEventId=confirmedDocumentEvent?.id??null
  const documentEventChoices=[...(documentEventRows?.data??[]),...(!listedDocumentEvent&&confirmedDocumentEvent?[confirmedDocumentEvent]:[])]
- const documentScopeUnavailable=slug==="documents"&&Boolean(requestedEvent)&&!confirmedDocumentEvent
+ const documentScopeReadFailed=Boolean(olderDocumentEvent?.error)
+ const documentScopeUnavailable=slug==="documents"&&Boolean(requestedEvent)&&!documentScopeReadFailed&&!confirmedDocumentEvent
  const documentWorkplaceRows=documentEventId?await supabase.from("workplaces").select("id,name").eq("event_id",documentEventId).order("name"):null
  const financialRows=financeRelated.has(slug)?await supabase.from("admin_financial_documents").select("id,kind,status,gross_amount,due_date").order("due_date",{ascending:false}).limit(50):null
  const counterpartyRows=slug==="sponsors"?await supabase.from("admin_counterparties").select("id,name,kind").order("name",{ascending:true}).limit(100):null
@@ -276,9 +278,10 @@ export default async function AdministrationModulePage({params,searchParams,admi
  const locale=await requestUiLocale()
  const pontoSetupAccess=slug==="banking"?await integrationManagementAccess():null
  const u=ui[locale]
+ const documentRetryLabel=({nl:"Opnieuw proberen",fr:"Réessayer",en:"Try again",de:"Erneut versuchen"} as const)[locale]
  const intro=administrationWorkspaceIntro[slug]
  if(!intro)notFound()
- return <main className="mx-auto w-full max-w-6xl space-y-6 p-4 sm:p-6">
+ return <main className={`mx-auto w-full max-w-6xl space-y-6 p-4 sm:p-6 ${slug==="inventory"?"max-lg:pb-40":""}`}>
   {adminTool?moduleHeading(adminModule.title[locale],intro[locale],locale,true):moduleHeading(adminModule.title[locale],intro[locale],locale)}
   {["contracts","invoices","banking","ticketing","documents"].includes(slug)&&<ExternalServicesReadiness locale={locale} services={integrationServicesForWorkspace(slug,externalServicesReadiness(process.env))} adminTool={adminTool}/>}
   {slug==="banking"&&pontoSetupAccess?.ok&&<PontoBankImport initialLocale={locale}/>}
@@ -399,18 +402,21 @@ export default async function AdministrationModulePage({params,searchParams,admi
    <h2 className="text-lg font-semibold">{({nl:"Eventdocumenten en bijlagen",fr:"Documents d’événement et pièces jointes",en:"Event documents and attachments",de:"Veranstaltungsdokumente und Anhänge"} as const)[locale]}</h2>
    <p className="text-sm text-muted-foreground">{({nl:"Gebruik de bestaande beveiligde documentbibliotheek. Een bijlage wordt pas toegankelijk na de veiligheidscontrole en volgens de rol- en eventrechten.",fr:"Utilisez la bibliothèque sécurisée existante. Une pièce jointe n’est disponible qu’après contrôle de sécurité et selon les droits du rôle et de l’événement.",en:"Use the existing protected document library. Attachments are released only after security checks and within event/role permissions.",de:"Die bestehende geschützte Dokumentbibliothek verwenden. Anhänge werden erst nach der Sicherheitsprüfung und gemäß Rollen- und Veranstaltungsrechten freigegeben."} as const)[locale]}</p>
    {documentScopeUnavailable&&<p role="alert" className="text-sm text-red-500" data-no-translate>{unavailableDocumentEvent[locale]}</p>}
-   {documentEventRows?.error&&<p role="alert" className="text-sm text-red-500">{u.notAvailable}</p>}
+   {(documentEventRows?.error||documentScopeReadFailed||documentWorkplaceRows?.error)&&<div className="space-y-2" data-no-translate>
+    <p role="alert" className="text-sm text-red-500">{u.notAvailable}</p>
+    <a href="" className="inline-flex rounded-lg border px-3 py-2 text-sm font-semibold">{documentRetryLabel}</a>
+   </div>}
    {(!documentEventRows?.error||documentEventChoices.length>0)&&<form method="get" className="flex flex-wrap items-end gap-3">
     <label className="grid flex-1 gap-1 text-sm">{({nl:"Kies een evenement",fr:"Choisissez un événement",en:"Choose an event",de:"Veranstaltung wählen"} as const)[locale]}
      <select name="event" defaultValue={documentEventId??""} className="rounded-lg border bg-background p-3" required><option value="">{({nl:"Evenement kiezen…",fr:"Choisir un événement…",en:"Select an event…",de:"Veranstaltung auswählen…"} as const)[locale]}</option>{documentEventChoices.map(event=><option key={event.id} value={event.id}>{event.name}</option>)}</select>
     </label>
     <button className="rounded-lg border px-4 py-3 font-semibold">{({nl:"Open documenten",fr:"Ouvrir les documents",en:"Open documents",de:"Dokumente öffnen"} as const)[locale]}</button>
    </form>}
-   {documentEventId&&(documentWorkplaceRows?.error?<p role="alert" className="text-sm text-red-500">{u.notAvailable}</p>:<EventDocumentsPanel eventId={documentEventId} canManage={Boolean(current.realIsAdmin||current.isOwner)} allowEventWide={Boolean(current.realIsAdmin||current.isOwner)} workplaceOptions={(documentWorkplaceRows?.data??[]).map(w=>({id:w.id,label:w.name}))}/>)}
+   {documentEventId&&!documentWorkplaceRows?.error&&<EventDocumentsPanel eventId={documentEventId} canManage={Boolean(current.realIsAdmin||current.isOwner)} allowEventWide={Boolean(current.realIsAdmin||current.isOwner)} workplaceOptions={(documentWorkplaceRows?.data??[]).map(w=>({id:w.id,label:w.name}))}/>}
   </section>}
   {financeRelated.has(slug)&&<section className="rounded-2xl border bg-card p-5">
    <h2 className="text-lg font-semibold">{({nl:"Financieel documentenregister",fr:"Registre des documents financiers",en:"Financial document register",de:"Finanzdokumentenregister"} as const)[locale]}</h2>
-   {financialRows?.error?<p role="alert" className="mt-3 text-sm text-muted-foreground">{({nl:"Financiële gegevens konden niet worden geladen.",fr:"Impossible de charger les données financières.",en:"Unable to load financial records.",de:"Finanzdaten konnten nicht geladen werden."} as const)[locale]}</p>:financialRows?.data?.length?<ul className="mt-3 divide-y">{financialRows.data.filter(item=>slug!=="invoices"||["purchase_invoice","sales_invoice","credit_note"].includes(item.kind)).map(item=><li key={item.id} className="flex flex-wrap items-center justify-between gap-3 py-3 text-sm"><span className="font-medium">{item.kind} · {item.status}</span><span className="text-muted-foreground">{item.gross_amount??"—"} · {item.due_date??"—"}</span></li>)}</ul>:<p className="mt-3 text-sm text-muted-foreground">{({nl:"Geen financiële documenten gevonden.",fr:"Aucun document financier.",en:"No financial documents found.",de:"Keine Finanzdokumente gefunden."} as const)[locale]}</p>}
+   {financialRows?.error?<div className="mt-3 space-y-2" data-no-translate><p role="alert" className="text-sm text-muted-foreground">{({nl:"Financiële gegevens konden niet worden geladen.",fr:"Impossible de charger les données financières.",en:"Unable to load financial records.",de:"Finanzdaten konnten nicht geladen werden."} as const)[locale]}</p><a href="" className="inline-flex rounded-lg border px-3 py-2 text-sm font-semibold">{documentRetryLabel}</a></div>:financialRows?.data?.length?<ul className="mt-3 divide-y">{financialRows.data.filter(item=>slug!=="invoices"||["purchase_invoice","sales_invoice","credit_note"].includes(item.kind)).map(item=><li key={item.id} className="flex flex-wrap items-center justify-between gap-3 py-3 text-sm"><span className="font-medium">{item.kind} · {item.status}</span><span className="text-muted-foreground">{item.gross_amount??"—"} · {item.due_date??"—"}</span></li>)}</ul>:<p className="mt-3 text-sm text-muted-foreground">{({nl:"Geen financiële documenten gevonden.",fr:"Aucun document financier.",en:"No financial documents found.",de:"Keine Finanzdokumente gefunden."} as const)[locale]}</p>}
    <Link prefetch={false} href={financeWorkspacePath(adminTool)} className="mt-4 inline-flex rounded-lg border px-4 py-2 text-sm font-semibold">{({nl:"Documenten en betalingen beheren",fr:"Gérer documents et paiements",en:"Manage documents and payments",de:"Dokumente und Zahlungen verwalten"} as const)[locale]}</Link>
   </section>}
   {slug==="tasks"&&<section className="rounded-2xl border bg-card p-5">
@@ -497,12 +503,12 @@ export default async function AdministrationModulePage({params,searchParams,admi
   {inventoryScopeUnavailable&&<p role="status" data-inventory-scope-unavailable="true" className="rounded-xl border p-4 text-sm">
    {({nl:"Dit evenement is niet beschikbaar. Kies een ander evenement of open alle materialen.",fr:"Cet événement n’est pas disponible. Choisissez un autre événement ou ouvrez tous les articles.",en:"This event is unavailable. Choose another event or open all items.",de:"Diese Veranstaltung ist nicht verfügbar. Wähle eine andere Veranstaltung oder öffne alle Artikel."} as const)[locale]}
   </p>}
-  {slug==="inventory"&&<section className="rounded-2xl border bg-card p-5">
+  {slug==="inventory"&&<section className="rounded-2xl border bg-card p-5" data-no-translate>
    <h2 className="text-lg font-semibold">{({nl:"Filter op evenement",fr:"Filtrer par événement",en:"Filter by event",de:"Nach Veranstaltung filtern"} as const)[locale]}</h2>
    {inventoryFilterEvents?.error&&<p className="mt-2 text-sm text-muted-foreground">{({nl:"Evenementen konden niet worden geladen.",fr:"Impossible de charger les événements.",en:"Events could not be loaded.",de:"Veranstaltungen konnten nicht geladen werden."} as const)[locale]}</p>}
    <div className="mt-3 flex flex-wrap gap-2">
-    <Link prefetch={false} href="/portals/administration/modules/inventory" aria-current={!selectedEvent&&!inventoryScopeUnavailable?"page":undefined} className={`rounded-lg border px-3 py-2 text-sm ${!selectedEvent&&!inventoryScopeUnavailable?"border-violet-500 font-semibold":"hover:border-violet-400"}`}>{({nl:"Alle evenementen",fr:"Tous les événements",en:"All events",de:"Alle Veranstaltungen"} as const)[locale]}</Link>
-    {inventoryEventChoices.map(event=><Link prefetch={false} key={event.id} href={`/portals/administration/modules/inventory?event=${encodeURIComponent(event.id)}`} aria-current={selectedEvent===event.id?"page":undefined} className={`rounded-lg border px-3 py-2 text-sm ${selectedEvent===event.id?"border-violet-500 font-semibold":"hover:border-violet-400"}`}>{event.name}</Link>)}
+    <Link prefetch={false} href={inventoryPath} aria-current={!selectedEvent&&!inventoryScopeUnavailable?"page":undefined} className={`rounded-lg border px-3 py-2 text-sm ${!selectedEvent&&!inventoryScopeUnavailable?"border-violet-500 font-semibold":"hover:border-violet-400"}`}>{({nl:"Alle evenementen",fr:"Tous les événements",en:"All events",de:"Alle Veranstaltungen"} as const)[locale]}</Link>
+    {inventoryEventChoices.map(event=><Link prefetch={false} key={event.id} href={`${inventoryPath}?event=${encodeURIComponent(event.id)}`} aria-current={selectedEvent===event.id?"page":undefined} className={`rounded-lg border px-3 py-2 text-sm ${selectedEvent===event.id?"border-violet-500 font-semibold":"hover:border-violet-400"}`}>{event.name}</Link>)}
    </div>
   </section>}
   {slug==="inventory"&&!inventoryScopeUnavailable&&!inventorySummary&&!liveRecords?.error&&<p role="status" className="rounded-xl border p-3 text-sm text-muted-foreground">{({nl:"Afwijkingstotalen zijn tijdelijk niet beschikbaar. De materialenlijst blijft bruikbaar.",fr:"Les totaux des écarts sont temporairement indisponibles. La liste reste accessible.",en:"Discrepancy totals are temporarily unavailable. The item list remains available.",de:"Abweichungssummen sind vorübergehend nicht verfügbar. Die Artikelliste bleibt verfügbar."} as const)[locale]}</p>}
@@ -519,11 +525,11 @@ export default async function AdministrationModulePage({params,searchParams,admi
     :!liveRecords.data?.length?<p className="mt-3 text-sm text-muted-foreground">{({nl:"Geen records gevonden.",fr:"Aucun enregistrement trouvé.",en:"No records found.",de:"Keine Einträge gefunden."} as const)[locale]}</p>
     :<div className="mt-3 space-y-2">{liveRecords.data.map((record,index)=><div key={String(record.id??index)} className="flex items-center justify-between gap-3 rounded-lg border p-3 text-sm"><span className="min-w-0 truncate font-medium">{String(record.name ?? record.id)}{slug==="inventory"&&"event_id" in record&&record.event_id&&<span className="block text-xs font-normal text-muted-foreground">{({nl:"Evenement",fr:"Événement",en:"Event",de:"Veranstaltung"} as const)[locale]}: {inventoryEvents?.error ? ({nl:"Evenementgegevens niet beschikbaar",fr:"Données événement indisponibles",en:"Event details unavailable",de:"Veranstaltungsdaten nicht verfügbar"} as const)[locale] : inventoryEventNames.get(record.event_id)??({nl:"Onbekend evenement",fr:"Événement inconnu",en:"Unknown event",de:"Unbekannte Veranstaltung"} as const)[locale]}</span>}</span><span className="shrink-0 text-xs text-muted-foreground">{slug==="inventory" ? `${({nl:"Ontbreekt",fr:"Manquant",en:"Missing",de:"Fehlt"} as const)[locale]}: ${"missing_quantity" in record ? record.missing_quantity ?? 0 : 0} · ${({nl:"Beschadigd",fr:"Endommagé",en:"Damaged",de:"Beschädigt"} as const)[locale]}: ${"damaged_quantity" in record ? record.damaged_quantity ?? 0 : 0}` : String("status" in record ? record.status ?? "—" : "—")}</span></div>)}</div>}
   </section>}
-  {slug==="inventory"&&liveRecords&&!liveRecords.error&&<nav aria-label={({nl:"Inventarispagina's",fr:"Pages d’inventaire",en:"Inventory pages",de:"Inventarseiten"} as const)[locale]} className="flex flex-wrap items-center justify-between gap-3 rounded-xl border p-3 text-sm">
+  {slug==="inventory"&&liveRecords&&!liveRecords.error&&<nav data-no-translate aria-label={({nl:"Inventarispagina's",fr:"Pages d’inventaire",en:"Inventory pages",de:"Inventarseiten"} as const)[locale]} className="flex flex-wrap items-center justify-between gap-3 rounded-xl border p-3 text-sm">
    <span>{({nl:"Pagina",fr:"Page",en:"Page",de:"Seite"} as const)[locale]} {inventoryPage}{inventorySummary?` · ${inventorySummary.totalItems} ${({nl:"materialen",fr:"articles",en:"items",de:"Artikel"} as const)[locale]}`:""}</span>
    <div className="flex gap-2">
-    {inventoryPage>1&&<Link prefetch={false} className="rounded-lg border px-3 py-2" href={`/portals/administration/modules/inventory?page=${inventoryPage-1}${selectedEvent?`&event=${encodeURIComponent(selectedEvent)}`:""}`}>{({nl:"Vorige",fr:"Précédente",en:"Previous",de:"Zurück"} as const)[locale]}</Link>}
-    {(inventorySummary?BigInt(inventoryPage*inventoryPageSize)<BigInt(inventorySummary.totalItems):(liveRecords.data?.length??0)===inventoryPageSize)&&<Link prefetch={false} className="rounded-lg border px-3 py-2" href={`/portals/administration/modules/inventory?page=${inventoryPage+1}${selectedEvent?`&event=${encodeURIComponent(selectedEvent)}`:""}`}>{({nl:"Volgende",fr:"Suivante",en:"Next",de:"Weiter"} as const)[locale]}</Link>}
+    {inventoryPage>1&&<Link prefetch={false} className="rounded-lg border px-3 py-2" href={`${inventoryPath}?page=${inventoryPage-1}${selectedEvent?`&event=${encodeURIComponent(selectedEvent)}`:""}`}>{({nl:"Vorige",fr:"Précédente",en:"Previous",de:"Zurück"} as const)[locale]}</Link>}
+    {(inventorySummary?BigInt(inventoryPage*inventoryPageSize)<BigInt(inventorySummary.totalItems):(liveRecords.data?.length??0)===inventoryPageSize)&&<Link prefetch={false} className="rounded-lg border px-3 py-2" href={`${inventoryPath}?page=${inventoryPage+1}${selectedEvent?`&event=${encodeURIComponent(selectedEvent)}`:""}`}>{({nl:"Volgende",fr:"Suivante",en:"Next",de:"Weiter"} as const)[locale]}</Link>}
    </div>
   </nav>}
  </main>
