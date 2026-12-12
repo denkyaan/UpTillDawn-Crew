@@ -67,3 +67,18 @@ test('assignment scope fields emit exact unchanged JavaScript and original maps'
   assert.deepEqual(map.sourcesContent,[readFileSync(resolve(root,path),'utf8')])
  }
 })
+
+test('Admin register and paper token controls map only in the opt-in build',()=>{
+ const pilot=mainSourcePlugin({sourceMapPilot:true}),standard=mainSourcePlugin({sourceMapPilot:false})
+ for(const path of [
+  'components/administration/live-register-catalog.tsx',
+  'components/administration/paper-token-settings-form.tsx',
+  'components/administration/paper-token-settings-workspace.tsx',
+ ]){
+  const sourceId='main-source/'+path
+  const emitted=pilot.load(pilot.resolveId(sourceId))
+  assert.equal(standard.load(standard.resolveId(sourceId)).map,null)
+  assert.equal(emitted.code,clientSource(path))
+  assert.deepEqual(emitted.map.sourcesContent,[readFileSync(resolve(root,path),'utf8')])
+ }
+})

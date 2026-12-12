@@ -177,6 +177,9 @@ export function clientSource(file,options={}){
  return {code:js,map}
 }
 const mappedRouteSources=[
+ 'components/administration/paper-token-settings-form.tsx',
+ 'components/administration/paper-token-settings-workspace.tsx',
+ 'components/administration/live-register-catalog.tsx',
  'components/crew/assignment-scope-fields.tsx',
  'components/administration/artist-contract-roster.tsx',
  'app/(app)/portals/administration/modules/contracts/page.tsx',

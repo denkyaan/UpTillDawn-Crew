@@ -323,3 +323,15 @@ fixtures observed each file and lists every tracked TypeScript source without
 browser mappings. Captures of different bundles are not pooled into segment
 or branch percentages. This is measured browser evidence separate from Node
 coverage, not a claim about all lines, all workflows, or the live deployment.
+
+### Routed Administration cash controls
+
+`modern/tests/qa-register-event-scope-browser.mjs` can capture source maps
+from the actual Administration sales route using the same loopback-only
+hidden-map opt-in. It measures the paper-token form and dispute workspace
+as one scope, and the live register catalog in two phases so Chromium keeps
+both the catalog/load-retry and photo-retry samples across reloads. The
+existing scenarios exercise stale revision handling, draft preservation,
+event and workplace isolation, and lost layout acknowledgements. Source
+evidence covers only the three mapped components. All requests are
+synthetic; no real checkout, money, or inventory is handled.

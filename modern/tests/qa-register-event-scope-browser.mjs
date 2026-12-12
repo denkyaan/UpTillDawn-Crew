@@ -5,6 +5,8 @@ import {createServer} from 'node:http'
 import {fileURLToPath} from 'node:url'
 import {readFile} from 'node:fs/promises'
 import {chromium} from 'playwright'
+import {resolve} from 'node:path'
+import {builtBrowserChunkEvidence} from '../tooling/chromium-source-evidence.mjs'
 
 const origin='http://127.0.0.1:55320'
 const database=process.env.UPT_UI_FIXTURE_DB_ORIGIN||'http://127.0.0.1:55321'
@@ -18,10 +20,17 @@ const encode=o=>Buffer.from(JSON.stringify(o)).toString('base64url')
 const session={access_token:encode({alg:'HS256'})+'.'+encode({sub:id,exp:expires,role:'authenticated',aal:'aal1'})+'.fixture',
  token_type:'bearer',refresh_token:'fixture-refresh',expires_at:expires,expires_in:3600,user:actor}
 const root=process.env.QA_OFFICE_STATIC_ROOT||fileURLToPath(new URL('../dist',import.meta.url))
+const routedEvidence=(fixture,tracked)=>process.env.UPT_LOCAL_ROUTE_SOURCE_MAP==='1'?builtBrowserChunkEvidence({
+ root:resolve(import.meta.dirname,'../..'),dist:root,origin,fixture,tracked,
+}):null
+const tariffEvidence=routedEvidence('register-tariff-routed',[
+ 'components/administration/paper-token-settings-form.tsx','components/administration/paper-token-settings-workspace.tsx',
+])
+const registerEvidence=routedEvidence('register-catalog-routed',['components/administration/live-register-catalog.tsx'])
 const server=createServer(async(req,res)=>{
  const {pathname}=new URL(req.url,origin)
  const file=pathname.startsWith('/assets/')||pathname.includes('.')?pathname:'/index.html'
- const types={js:'application/javascript',css:'text/css',html:'text/html',json:'application/json'}
+ const types={js:'application/javascript; charset=utf-8',css:'text/css',html:'text/html; charset=utf-8',json:'application/json'}
  try{res.setHeader('content-type',types[file.split('.').at(-1)]||'application/octet-stream');res.end(await readFile(root+file))}
  catch{res.statusCode=404;res.end()}
 })
@@ -164,6 +173,7 @@ try{
     }
 
     // The operator must explicitly select an available event, with no silent write.
+    await tariffEvidence?.start(page)
     await go(path+'?tab=tokens&event='+archived)
     await page.getByText(unavailable,{exact:true}).waitFor()
     const selector=page.locator('select[name=event]')
@@ -224,8 +234,10 @@ try{
      await page.locator('[data-token-settings]').waitFor({state:'detached'})
      assert.deepEqual(saves.map(row=>row.p_revision),[1,2,3],'adopting EventPay never writes')
     }
+    await tariffEvidence?.finish(page)
     const [workLabel,applyLabel,checkLabel,reconcileLabel,applyFailed]=layouts[locale]
     const registerUrl=path+'?tab=register&scope=event&event='+eventId
+    await registerEvidence?.start(page)
     await go(registerUrl)
     const catalog=page.locator('[data-live-register-catalog]')
     const chooseWork=catalog.getByLabel(workLabel,{exact:true})
@@ -318,6 +330,8 @@ try{
      {p_event:eventId,p_workplace:workplace,p_station:'bar',p_generation:generation,p_layout:alternative},
      {p_event:eventId,p_workplace:workplace,p_station:'bar',p_generation:nextGeneration,p_layout:null},
     ])
+    await registerEvidence?.finish(page)
+    await registerEvidence?.start(page)
     showPhotos=true
     await go(registerUrl)
     await chooseWork.selectOption(workplace)
@@ -345,9 +359,12 @@ try{
     assert.deepEqual(requests.slice(photoRetryStart).filter(x=>x.key.startsWith('upt_own_register_')).map(({key,args})=>({key,args})),
      Array.from({length:2},()=>({key:'upt_own_register_admin_photos',args:{p_event:eventId,p_workplace:workplace,p_tiles:[photoTile]}})),
      'photo retry reads only the confirmed tile and never saves or reloads the catalog')
+    await registerEvidence?.finish(page)
     console.log('PASS isolated signed cash settings stale event, tariff revision, layout and photo recovery',locale,mobile?'mobile':'desktop')
 
    }finally{await ctx.close()}
   }
  }
+ tariffEvidence?.write()
+ registerEvidence?.write()
 }finally{await browser?.close();await new Promise(r=>server.close(r))}
