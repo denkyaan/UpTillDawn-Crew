@@ -96,6 +96,22 @@ local canvas streams and generated codes. It includes denied camera permission,
 a stream ending unexpectedly, manual fallback, camera restart, and withholding
 old admissions. Provider responses are local fixtures, not a live Weeztix test.
 
+The routed Administration contract fixture also supports an opt-in measurement
+of `modern/src/original/runtime.tsx` from the real built browser chunk. Build
+with `VITE_SUPABASE_URL=http://127.0.0.1:54321`,
+`VITE_SUPABASE_ANON_KEY=sb_publishable_loopback_only`,
+`VITE_MIGRATION_ALLOW_WRITES=false`, and
+`npm --prefix modern run build -- --sourcemap hidden`, then run:
+
+```sh
+BOT_SUPABASE_URL=http://127.0.0.1:54321 UPT_BROWSER_SOURCE_EVIDENCE_DIR=artifacts/ui-evidence node modern/tests/qa-office-contract-roster-browser.mjs
+```
+
+This reports the route runtime, not the transformed contract page or component.
+The Main source adapter does not emit original mappings for those files.
+The fixture tests a verified event with a failed dossier-list read separately
+from an unverifiable event: only the verified event retains the draft link.
+
 The Error AI fixture covers the report bridge and submit/status button: runtime
 and background failures, a missing or invalid receipt, status timeout, retry,
 manual reload, localized labels, unresolved analysis and listener cleanup. The
