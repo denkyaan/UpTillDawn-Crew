@@ -3,6 +3,7 @@ import {createServer} from 'node:http'
 import {readFile} from 'node:fs/promises'
 import {join,resolve} from 'node:path'
 import {chromium} from 'playwright'
+import {builtBrowserChunkEvidence} from '../tooling/chromium-source-evidence.mjs'
 
 let origin
 const database='http://127.0.0.1:54321'
@@ -18,12 +19,16 @@ const session={access_token:encode({alg:'HS256'})+'.'+encode({sub:actorId,exp:ex
 const server=createServer(async(req,res)=>{
  const {pathname}=new URL(req.url,origin)
  const asset=pathname.startsWith('/assets/')||pathname.includes('.')?pathname:'/index.html'
- const types={js:'application/javascript',css:'text/css',html:'text/html',json:'application/json'}
+ const types={js:'application/javascript; charset=utf-8',css:'text/css; charset=utf-8',html:'text/html; charset=utf-8',json:'application/json'}
  try{res.setHeader('content-type',types[asset.split('.').at(-1)]||'application/octet-stream');res.end(await readFile(join(root,asset)))}
  catch{res.statusCode=404;res.end()}
 })
 await new Promise(r=>server.listen(0,'127.0.0.1',r))
 origin='http://127.0.0.1:'+server.address().port
+const evidence=process.env.UPT_LOCAL_ROUTE_SOURCE_MAP==='1'?builtBrowserChunkEvidence({
+ root:resolve(import.meta.dirname,'../..'),dist:root,origin,fixture:'office-invoice-detail-routed',
+ tracked:['app/(app)/portals/administration/modules/invoices/[id]/page.tsx'],
+}):null
 let browser
 try{
  browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||undefined,args:['--no-sandbox']})
@@ -42,6 +47,13 @@ try{
  const first={id:data[0].id,paid_cents:'0',credited_cents:'0',outstanding_cents:'1000'}
  const second={id:data[1].id,paid_cents:'200',credited_cents:'0',outstanding_cents:'800'}
  const summary={documents:'2',drafts:'0',paid_cents:'200',outstanding_cents:'1800',overdue_cents:'1800',overdue_1_30:'0',overdue_31_60:'0',overdue_61_plus:'2'}
+ const partialBefore=process.env.UPT_INVOICE_PARTIAL_BEFORE==='1'
+ const loadCopy={
+  nl:['Gegevens konden niet geladen worden','Betalingen getoond',"Creditnota's getoond",'Herinneringen getoond'],
+  en:['Unable to load data','Payments displayed','Credit notes displayed','Reminders displayed'],
+  fr:['Impossible de charger les données','Paiements affichés','Notes de crédit affichées','Rappels affichés'],
+  de:['Daten konnten nicht geladen werden','Angezeigte Zahlungen','Angezeigte Gutschriften','Angezeigte Erinnerungen'],
+ }
  const detailOnly=process.env.UPT_INVOICE_DETAIL_ONLY==='1',detailBefore=process.env.UPT_INVOICE_DETAIL_BEFORE==='1'
  const detailLabels={
   nl:['Opnieuw proberen','Historiek onvolledig','Afstemming niet beschikbaar zolang gegevens ontbreken','Nog openstaand na verrekening'],
@@ -52,7 +64,7 @@ try{
  const paymentRows=Array.from({length:101},(_,i)=>({id:g(200+i),amount:i===0?0.02:0.01,paid_on:'2026-03-08',bank_reference:null,note:null}))
  const creditRows=Array.from({length:101},(_,i)=>({id:g(500+i),status:'issued',currency:'EUR',gross_amount:0.01,document_number:'CREDIT-'+i}))
  for(const [locale,[invoice,next]] of Object.entries(copies))for(const mobile of [false,true]){
-  if(detailBefore&&(locale!=='nl'||mobile))continue
+  if((detailBefore||partialBefore)&&(locale!=='nl'||mobile))continue
   const ctx=await browser.newContext({locale,serviceWorkers:'block',viewport:{width:mobile?390:1280,height:844},isMobile:mobile,hasTouch:mobile})
   try{
    await ctx.addCookies([{name:'sb-127-auth-token',value:'base64-'+encode(session),url:origin},{name:'uptilldawn-language',value:locale,url:origin},{name:'uptilldawn-language-source',value:'account',url:origin}])
@@ -64,7 +76,7 @@ try{
     if(loc.origin===origin&&loc.pathname==='/api/migration/view-data'&&method==='POST'){
      const body=r.request().postDataJSON(); assert.equal(body.id,'external-services');return r.fulfill({status:200,json:{value:[]}})
     }
-    if(method==='POST'&&loc.pathname.startsWith('/api/'))writes++
+    if(!['GET','HEAD','OPTIONS'].includes(method)&&(loc.pathname.startsWith('/api/')||(loc.pathname.startsWith('/rest/v1/')&&!loc.pathname.includes('/rpc/'))))writes++
     if(loc.origin!==database){console.error('UNMAPPED',loc.pathname,loc.search,r.request().postData());return r.fulfill({status:404,json:{}})}
     const headers={'access-control-allow-origin':origin,'access-control-allow-headers':'*','access-control-allow-methods':'GET,POST,HEAD,OPTIONS'}
     if(method==='OPTIONS')return r.fulfill({status:204,headers})
@@ -77,11 +89,18 @@ try{
       const row={...data[0],gross_amount:detailCase==='no-total'?null:10,currency:'EUR'}
       return r.fulfill({status:200,json:(r.request().headers().accept||'').includes('application/vnd.pgrst.object')?row:[row],headers})
      }
-     if(key==='admin_payment_reminders')return r.fulfill({status:200,json:[],headers:counts(0,0,0)})
+     const failed=key==='admin_payment_reminders'?detailCase==='reminder-fault':
+      key==='admin_financial_payments'?detailCase===(range?'payment-totals-fault':'payment-fault'):
+      detailCase===(range?'credit-totals-fault':'credit-fault')
+     if(failed)return r.fulfill({status:503,json:{code:'PGRST000',message:'PRIVATE diagnostic'},headers:{...headers,'retry-after':'0','access-control-expose-headers':'Retry-After'}})
+     if(key==='admin_payment_reminders'){
+      assert.equal(loc.searchParams.get('document_id'),'eq.'+first.id)
+      return r.fulfill({status:200,json:[{id:g(800),reminder_number:1,subject:'Reminder fixture',status:'draft',created_at:'2026-03-08T10:00:00Z'}],headers:counts(0,0,1)})
+     }
      if(key==='admin_financial_payments'){
       assert.equal(loc.searchParams.get('document_id'),'eq.'+first.id)
       const page=range?(detailCase==='duplicate-payment'?[paymentRows[0]]:paymentRows.slice(100)):paymentRows.slice(0,100)
-      return r.fulfill({status:200,json:page,headers:counts(range,range+page.length-1,range&&detailCase==='changed-count'?102:101)})
+      return r.fulfill({status:200,json:page,headers:counts(range,range+page.length-1,detailCase==='capped-payments'?1001:range&&detailCase==='changed-count'?102:101)})
      }
      assert.equal(loc.searchParams.get('original_invoice_id'),'eq.'+first.id)
      assert.equal(loc.searchParams.get('kind'),'eq.credit_note')
@@ -120,25 +139,63 @@ try{
      console.log('Reproduced false verified invoice balance with a duplicate payment',locale);continue
     }
     detailCase='source-error'
+    await evidence?.start(page)
     await page.goto(origin+detail+'?source=accounting',{waitUntil:'domcontentloaded'})
     const retryLink=page.getByRole('link',{name:retry,exact:true})
     await retryLink.waitFor()
     assert.equal(await page.getByText('PRIVATE diagnostic',{exact:false}).count(),0)
     detailCase='ok'
+    await evidence?.finish(page)
+    await evidence?.start(page)
     await (mobile?retryLink.tap():retryLink.click())
     await combined.getByText(outstanding,{exact:true}).waitFor()
     assert.equal(new URL(page.url()).pathname,detail)
     assert.equal(new URL(page.url()).searchParams.get('source'),'accounting')
     assert.match(await combined.getByText(outstanding,{exact:true}).locator('..').textContent(),/7[,.]97/u)
-    for(const failure of ['duplicate-payment','changed-count','foreign-credit','fraction-credit','no-total']){
+    const [loadError,paymentCount,creditCount,reminderCount]=loadCopy[locale]
+    for(const [failure,failedCount] of [['payment-fault',paymentCount],['credit-fault',creditCount],['reminder-fault',reminderCount],['payment-totals-fault',null],['credit-totals-fault',null]]){
      detailCase=failure
+     const url=origin+detail+'?source=accounting'
+     await evidence?.finish(page)
+     await evidence?.start(page)
+     await page.goto(url,{waitUntil:'domcontentloaded'})
+     if(failure==='reminder-fault')await page.getByText(loadError,{exact:true}).first().waitFor()
+     else{
+      await combined.getByText(unavailable,{exact:true}).waitFor()
+      assert.equal(await combined.getByText(outstanding,{exact:true}).count(),0)
+     }
+     if(partialBefore){
+      assert.equal(await retryLink.count(),0)
+      console.log('REPRO: invoice failed read has no retry',failure);continue
+     }
+     await retryLink.waitFor()
+     assert.equal(await retryLink.count(),1)
+     assert.equal(await page.getByText('PRIVATE diagnostic',{exact:false}).count(),0)
+     if(failedCount)assert.equal(await page.getByText(failedCount+':',{exact:false}).count(),0)
+     detailCase='ok'
+     await evidence?.finish(page)
+     await evidence?.start(page)
+     await (mobile?retryLink.tap():retryLink.click())
+     await combined.getByText(outstanding,{exact:true}).waitFor()
+     await page.getByText('Reminder fixture',{exact:true}).waitFor()
+     assert.equal(page.url(),url)
+     assert.match(await combined.getByText(outstanding,{exact:true}).locator('..').textContent(),/7[,.]97/u)
+     assert.equal(await retryLink.count(),0)
+    }
+    if(partialBefore){assert.equal(writes,0);continue}
+    for(const failure of ['duplicate-payment','changed-count','foreign-credit','fraction-credit','no-total','capped-payments']){
+     detailCase=failure
+     await evidence?.finish(page)
+     await evidence?.start(page)
      await page.goto(origin+detail,{waitUntil:'domcontentloaded'})
      await combined.getByText(unavailable,{exact:true}).waitFor()
      assert.equal(await combined.getByText(outstanding,{exact:true}).count(),0)
      if(['duplicate-payment','changed-count'].includes(failure))await payment.getByText(incomplete,{exact:true}).waitFor()
+     assert.equal(await retryLink.count(),0)
      if(failure==='no-total')assert.doesNotMatch(await payment.textContent(),/0[,.]00/u)
     }
     assert.equal(writes,0)
+    await evidence?.finish(page)
     detailCase=null
     console.log('PASS Invoice detail retry and exact payment and credit history',locale,mobile?'mobile':'desktop')
     if(detailOnly)continue
@@ -193,4 +250,5 @@ try{
    console.log('PASS documentary balances and retry scoped to financial administration',locale,mobile?'mobile':'desktop')
   }finally{await ctx.close()}
  }
+ evidence?.write()
 }finally{await browser?.close();await new Promise(r=>server.close(r))}

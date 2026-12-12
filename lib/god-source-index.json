@@ -4950,87 +4950,101 @@
   },
   {
     "file": "app/(app)/portals/administration/modules/invoices/[id]/page.tsx",
-    "line": 9,
+    "line": 11,
     "kind": "functie",
     "label": "InvoiceDetails",
     "handler": "InvoiceDetails"
   },
   {
     "file": "app/(app)/portals/administration/modules/invoices/[id]/page.tsx",
-    "line": 75,
+    "line": 90,
     "kind": "Link",
     "label": "{labels.back}",
-    "handler": "href=\"/portals/administration/modules/invoices\""
+    "handler": "href={invoiceWorkspacePath(adminTool)}"
   },
   {
     "file": "app/(app)/portals/administration/modules/invoices/[id]/page.tsx",
-    "line": 75,
+    "line": 90,
     "kind": "h1",
     "label": "{labels.title}",
     "handler": ""
   },
   {
     "file": "app/(app)/portals/administration/modules/invoices/[id]/page.tsx",
-    "line": 75,
+    "line": 90,
+    "kind": "a",
+    "label": "{retryLabel}",
+    "handler": "href=\"\""
+  },
+  {
+    "file": "app/(app)/portals/administration/modules/invoices/[id]/page.tsx",
+    "line": 90,
     "kind": "h2",
     "label": "{labels.paymentSummary}",
     "handler": ""
   },
   {
     "file": "app/(app)/portals/administration/modules/invoices/[id]/page.tsx",
-    "line": 75,
+    "line": 90,
     "kind": "h2",
     "label": "{labels.dueStatus}",
     "handler": ""
   },
   {
     "file": "app/(app)/portals/administration/modules/invoices/[id]/page.tsx",
-    "line": 75,
+    "line": 90,
     "kind": "h2",
     "label": "{labels.payments}",
     "handler": ""
   },
   {
     "file": "app/(app)/portals/administration/modules/invoices/[id]/page.tsx",
-    "line": 75,
+    "line": 90,
     "kind": "h2",
     "label": "{labels.creditNotes}",
     "handler": ""
   },
   {
     "file": "app/(app)/portals/administration/modules/invoices/[id]/page.tsx",
-    "line": 75,
+    "line": 90,
     "kind": "h2",
     "label": "{labels.combined}",
     "handler": ""
   },
   {
     "file": "app/(app)/portals/administration/modules/invoices/[id]/page.tsx",
-    "line": 75,
+    "line": 90,
     "kind": "h2",
     "label": "{labels.reconciliation}",
     "handler": ""
   },
   {
     "file": "app/(app)/portals/administration/modules/invoices/[id]/page.tsx",
-    "line": 75,
+    "line": 90,
     "kind": "h2",
     "label": "{labels.checks}",
     "handler": ""
   },
   {
     "file": "app/(app)/portals/administration/modules/invoices/[id]/page.tsx",
-    "line": 75,
+    "line": 90,
     "kind": "h2",
     "label": "{labels.reminders}",
     "handler": ""
   },
   {
     "file": "app/(app)/portals/administration/modules/invoices/[id]/page.tsx",
-    "line": 75,
+    "line": 90,
     "kind": "Link",
     "label": "{labels.finance}",
-    "handler": "href=\"/portals/administration/finance\""
+    "handler": "href={financeWorkspacePath(adminTool)}"
+  },
+  {
+    "file": "app/(app)/portals/administration/modules/invoices/[id]/page.tsx",
+    "line": 90,
+    "kind": "Link",
+    "label": "{peppolCopy[locale].title}",
+    "handler": "href={`${invoiceWorkspacePath(true)}/${id}/peppol`}"
   },
   {
     "file": "app/(app)/portals/administration/modules/invoices/[id]/peppol/page.tsx",
