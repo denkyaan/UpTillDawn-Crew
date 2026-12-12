@@ -1,36 +1,33 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {readFileSync} from 'node:fs'
-import {createRequire} from 'node:module'
-import vm from 'node:vm'
-import ts from 'typescript'
-import {boundedErrorAiCall,boundedErrorAiStore,errorAiClaimedReport,errorAiDiagnosticContext,errorReportPath,validErrorAiId} from '../lib/error-ai-diagnostic-context.ts'
-import {calibrateErrorDecision} from '../lib/error-ai-calibration.ts'
+import {registerHooks} from 'node:module'
+import {boundedErrorAiCall,errorReportPath} from '../lib/error-ai-diagnostic-context.ts'
 
-const require=createRequire(import.meta.url)
+const hook=registerHooks({resolve(specifier,context,nextResolve){
+ if(/^@\/lib\/error-ai-(?:diagnostic-context|calibration)$/.test(specifier))
+  return nextResolve(new URL('../'+specifier.slice(2)+'.ts',import.meta.url).href,context)
+ return nextResolve(specifier,context)
+}})
+let processErrorReport,nativeProcessErrorReport
+try{
+ ({processErrorReport}=await import('../lib/error-report-ai.ts'))
+ ;({processErrorReport:nativeProcessErrorReport}=await import('../modern/src/api/native-error-ai.ts'))
+}finally{hook.deregister()}
 const diagnostic=[]
-function loadPipeline(path){
- const source=readFileSync(path,'utf8')
- const compiled=ts.transpileModule(source,{compilerOptions:{
-  module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022,
- }}).outputText
- const context={
-  exports:{},process:{env:{}},
-  console:{error:(...args)=>diagnostic.push(args),info:(...args)=>diagnostic.push(args)},
-  require(name){
-   if(name==='zod')return require('zod')
-   if(name.endsWith('error-ai-diagnostic-context')||name.endsWith('error-ai-diagnostic-context.ts'))return {boundedErrorAiCall,boundedErrorAiStore:run=>boundedErrorAiStore(run,25),errorAiClaimedReport,errorAiDiagnosticContext,validErrorAiId}
-   if(name==='@/lib/error-ai-calibration'||name==='../../../lib/error-ai-calibration.ts')return {calibrateErrorDecision}
-   throw Error('Unexpected module imported by Error-AI: '+name)
-  },
-  fetch(){throw Error('Unexpected external workflow dispatch')},
- }
- vm.runInNewContext(compiled,context,{filename:path})
- assert.equal(typeof context.exports.processErrorReport,'function')
- return context.exports.processErrorReport
+test.beforeEach(t=>{
+ diagnostic.length=0
+ t.mock.method(console,'error',(...args)=>diagnostic.push(args))
+ t.mock.method(console,'info',(...args)=>diagnostic.push(args))
+ t.mock.method(globalThis,'fetch',()=>{throw Error('Unexpected external workflow dispatch')})
+})
+test.afterEach(()=>{
+ assert.equal(globalThis.fetch.mock.callCount(),0,'no production fetch or dispatch')
+})
+
+async function turnUntil(condition){
+ for(let attempt=0;!condition()&&attempt<100;attempt++)await Promise.resolve()
+ assert.ok(condition(),'the expected transport call did not start')
 }
-const processErrorReport=loadPipeline('lib/error-report-ai.ts')
-const nativeProcessErrorReport=loadPipeline('modern/src/api/native-error-ai.ts')
 const attempt='00000000-0000-4000-8000-00000000e2e2'
 
 function fixture(message='Unexpected error',options={}){
@@ -39,9 +36,10 @@ function fixture(message='Unexpected error',options={}){
   route:'/events',error_name:'Error',error_message:message,stack_trace:null,
   source:'runtime',client_context:{},reported_count:1,...options,
  }
- const calls=[],aborted=[],selected=[]
+ const calls=[],aborted=[],selected=[],waiting=[]
  const wait=(signal,phase,resolve)=>{
   if(options.hang!==phase)return resolve()
+  waiting.push(phase)
   signal.addEventListener('abort',()=>aborted.push(phase),{once:true})
   return new Promise(()=>{})
  }
@@ -69,7 +67,7 @@ function fixture(message='Unexpected error',options={}){
     })}
   },
  }
- return {client,calls,report,aborted,selected}
+ return {client,calls,report,aborted,selected,waiting}
 
 }
 const model=(overrides={})=>({
@@ -221,12 +219,18 @@ test('never classify a returned report that does not match the held lease',async
 })
 
 
-test('storage deadlines abort the exact exchange and never replay uncertain claims or finishes',async()=>{
+test('storage deadlines abort the exact exchange and never replay uncertain claims or finishes',async t=>{
+ t.mock.timers.enable({apis:['setTimeout']})
  for(const pipeline of [processErrorReport,nativeProcessErrorReport]){
   for(const phase of ['claim','read','finish']){
    const f=fixture('Local fixture',{hang:phase})
    let modelRuns=0
-   await pipeline(f.client,f.report.id,{run:async()=>{modelRuns++;return model()}})
+   const work=pipeline(f.client,f.report.id,{run:async()=>{modelRuns++;return model()}})
+   await turnUntil(()=>f.waiting.includes(phase))
+   t.mock.timers.tick(3999)
+   assert.deepEqual(f.aborted,[])
+   t.mock.timers.tick(1)
+   await work
    assert.deepEqual(f.aborted,[phase])
    assert.equal(modelRuns,phase==='finish'?1:0)
    assert.deepEqual(f.calls.map(x=>x.name),phase==='claim'?[]:phase==='read'?
@@ -278,14 +282,68 @@ test('Main accepts fenced JSON even when surrounding text contains braces',async
  assert.equal(finalized(f.calls)?.p_auto_action,'none')
 })
 
-test('Main does not start a second call after the first timed out',async()=>{
+test('Main does not start a second call after the actual model deadline',async t=>{
+ t.mock.timers.enable({apis:['setTimeout']})
  const f=fixture('Unexpected rendering failure')
  let calls=0
- await nativeProcessErrorReport(f.client,f.report.id,{run:async()=>{
+ const pending=nativeProcessErrorReport(f.client,f.report.id,{run:async()=>{
   calls++
-  throw new Error('ERROR_AI_TIMEOUT')
+  return new Promise(()=>{})
  }})
+ await turnUntil(()=>calls===1)
+ t.mock.timers.tick(7999)
+ assert.equal(finalized(f.calls),undefined)
+ t.mock.timers.tick(1)
+ await pending
  assert.equal(calls,1)
  assert.equal(finalized(f.calls)?.p_category,'unknown')
  assert.equal(finalized(f.calls)?.p_status,'failed')
+})
+
+test('both implementations classify network interruptions without replaying the user action',async()=>{
+ for(const pipeline of [processErrorReport,nativeProcessErrorReport]){
+  const f=fixture('Failed to fetch')
+  let modelRuns=0
+  await pipeline(f.client,f.report.id,{run:async()=>{modelRuns++;return model()}})
+  assert.equal(modelRuns,0)
+  assert.deepEqual(f.calls.map(x=>x.name),['upt_claim_error_report_ai','upt_finish_error_report_ai_attempt'])
+  assert.equal(finalized(f.calls)?.p_category,'network')
+  assert.equal(finalized(f.calls)?.p_auto_action,'none')
+  assert.equal(finalized(f.calls)?.p_status,'failed')
+  assert.match(finalized(f.calls)?.p_user_message,/geen automatische actie/)
+ }
+})
+
+test('normal provider wrappers and boundaries are decoded identically by both implementations',async()=>{
+ const diagnosis=model({category:'configuration'}).response
+ for(const wrapped of [
+  {response:{result:diagnosis}},
+  {response:JSON.stringify({output:diagnosis})},
+  {response:'Diagnostic {schema} follows:\n```json\n'+JSON.stringify(diagnosis)+'\n```'},
+  {response:'Diagnosis: '+JSON.stringify(diagnosis)+' end.'},
+ ]){
+  for(const pipeline of [processErrorReport,nativeProcessErrorReport]){
+   const f=fixture('Unexpected rendering failure')
+   let calls=0
+   await pipeline(f.client,f.report.id,{run:async()=>{calls++;return wrapped}})
+   assert.equal(calls,1)
+   assert.equal(finalized(f.calls)?.p_category,'configuration')
+   assert.equal(finalized(f.calls)?.p_status,'failed')
+   assert.equal(finalized(f.calls)?.p_auto_action,'none')
+  }
+ }
+})
+
+test('known React boundary recovery and ordinary runtime errors never trigger automatic replay',async()=>{
+ for(const pipeline of [processErrorReport,nativeProcessErrorReport]){
+  for(const [source,expected] of [['boundary','reload'],['runtime','none']]){
+   const f=fixture('React error #418: hydration failed',{source})
+   let modelRuns=0
+   await pipeline(f.client,f.report.id,{run:async()=>{modelRuns++;return model()}})
+   assert.equal(finalized(f.calls)?.p_category,'client_state')
+   assert.equal(finalized(f.calls)?.p_auto_action,expected)
+   assert.equal(finalized(f.calls)?.p_status,'failed')
+   assert.equal(modelRuns,0)
+  }
+ }
 })
