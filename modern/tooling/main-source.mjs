@@ -177,6 +177,7 @@ export function clientSource(file,options={}){
  return {code:js,map}
 }
 const mappedRouteSources=[
+ 'components/crew/assignment-scope-fields.tsx',
  'components/administration/artist-contract-roster.tsx',
  'app/(app)/portals/administration/modules/contracts/page.tsx',
  'app/(app)/portals/administration/modules/[slug]/page.tsx',

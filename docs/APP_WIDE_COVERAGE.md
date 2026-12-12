@@ -245,3 +245,16 @@ canvas/bitmap decoding and resizing for WebP, JPEG and PNG, checks that
 PDF remains a local input, and that blank OCR output does not create a draft.
 Only OCR text extraction is stubbed; no documents are shared with an external
 provider. The browser evidence is separate from the Node branch count.
+
+### Routed briefing assignment controls
+
+The standard briefing scope browser suite can also capture the exact
+`components/crew/assignment-scope-fields.tsx` code used by the Crew and
+Administration briefing routes. Build the unchanged loopback fixture with
+hidden maps and `UPT_LOCAL_ROUTE_SOURCE_MAP=1`, then use that flag and
+`UPT_BROWSER_SOURCE_EVIDENCE_DIR` with
+`modern/tests/qa-briefing-event-scope-browser.mjs`. The control and mapped
+builds have byte-identical JavaScript. Only the assignment component is
+measured here; mapping the entire route changed build output and is not
+presented as coverage of the deployed route source. Failed or unauthorized
+scopes never fall back to another event.
