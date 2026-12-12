@@ -3,11 +3,16 @@ import {createServer} from 'node:http'
 import {readFile} from 'node:fs/promises'
 import {join,resolve} from 'node:path'
 import {chromium} from 'playwright'
+import {builtBrowserChunkEvidence} from '../tooling/chromium-source-evidence.mjs'
 
 const port=55415, origin='http://127.0.0.1:'+port, database='http://127.0.0.1:54321'
 assert.equal(process.env.BOT_SUPABASE_URL,database,'DISPOSABLE_CI_DATABASE_REQUIRED')
 const root=resolve(process.env.QA_OFFICE_STATIC_ROOT||new URL('../dist',import.meta.url).pathname)
 
+const evidence=process.env.UPT_LOCAL_ROUTE_SOURCE_MAP==='1'?builtBrowserChunkEvidence({
+ root:resolve(import.meta.dirname,'../..'),dist:root,origin,fixture:'office-overview-routed',
+ tracked:['components/administration/administration-overview-dashboard.tsx'],
+}):null
 const actorId='8bf9ce34-a2c7-4a1f-bfff-76b309e31be4', caseId='77aa86bc-306a-4f69-be21-2fcff741642d'
 const actor={id:actorId,email:'office@example.invalid',aud:'authenticated',role:'authenticated',app_metadata:{},user_metadata:{},identities:[],created_at:'2026-01-01T00:00:00Z'}
 const profile={id:actorId,role:'admin',effective_role:'admin',approved:true,account_blocked:false,is_owner:false,full_name:'Fictieve medewerker',email:actor.email,verified_email:actor.email}
@@ -17,7 +22,7 @@ const session={access_token:encode({alg:'HS256'})+'.'+encode({sub:actorId,exp:ex
 const server=createServer(async(req,res)=>{
  const {pathname}=new URL(req.url,origin)
  const asset=pathname.startsWith('/assets/')||pathname.includes('.')?pathname:'/index.html'
- const types={js:'application/javascript',css:'text/css',html:'text/html',json:'application/json'}
+ const types={js:'application/javascript; charset=utf-8',css:'text/css',html:'text/html; charset=utf-8',json:'application/json'}
  try{res.setHeader('content-type',types[asset.split('.').at(-1)]||'application/octet-stream');res.end(await readFile(join(root,asset)))}
  catch{res.statusCode=404;res.end()}
 })
@@ -64,6 +69,7 @@ try{
    const page=await ctx.newPage()
    page.setDefaultTimeout(9500)
    const url=origin+'/portals/administration'
+   await evidence?.start(page)
    await page.goto(url,{waitUntil:'domcontentloaded'})
    const home=page.locator('[data-administration-overview-ready]')
    const finance=home.locator('[data-administration-priority="finance"]')
@@ -89,7 +95,9 @@ try{
    assert.equal(await reload.count(),0)
    assert.equal(new URL(page.url()).pathname,'/portals/administration')
    assert.equal(writes,0)
+   await evidence?.finish(page)
    console.log('PASS Office overview: unknown count, failed same-page retry, then confirmed zero',locale,mobile?'mobile':'desktop')
   }finally{await ctx.close()}
  }
+ evidence?.write()
 }finally{await browser?.close();await new Promise(r=>server.close(r))}

@@ -3,11 +3,22 @@ import {createServer} from 'node:http'
 import {readFile} from 'node:fs/promises'
 import {join,resolve} from 'node:path'
 import {chromium} from 'playwright'
+import {builtBrowserChunkEvidence} from '../tooling/chromium-source-evidence.mjs'
 
 const port=55414, origin='http://127.0.0.1:'+port, database='http://127.0.0.1:54321'
 assert.equal(process.env.BOT_SUPABASE_URL,database,'DISPOSABLE_CI_DATABASE_REQUIRED')
 const root=resolve(process.env.QA_OFFICE_STATIC_ROOT||new URL('../dist',import.meta.url).pathname)
 
+const evidence=process.env.UPT_LOCAL_ROUTE_SOURCE_MAP==='1'?builtBrowserChunkEvidence({
+ root:resolve(import.meta.dirname,'../..'),dist:root,origin,fixture:'office-work-queue-routed',
+ tracked:['components/administration/operational-work-queue.tsx'],
+}):null
+const recoveryCopy={
+ nl:['Dossiers konden niet worden geladen.','Dit dossier is niet beschikbaar binnen je huidige toegang.','Terug naar dossiers'],
+ en:['Unable to load cases.','This case is unavailable with your current access.','Back to cases'],
+ fr:['Impossible de charger les dossiers.','Ce dossier est indisponible avec votre accès actuel.','Retour aux dossiers'],
+ de:['Vorgänge konnten nicht geladen werden.','Dieser Vorgang ist mit deinem aktuellen Zugriff nicht verfügbar.','Zurück zu den Vorgängen'],
+}
 const actorId='8bf9ce34-a2c7-4a1f-bfff-76b309e31be4', caseId='77aa86bc-306a-4f69-be21-2fcff741642d'
 const actor={id:actorId,email:'office@example.invalid',aud:'authenticated',role:'authenticated',app_metadata:{},user_metadata:{},identities:[],created_at:'2026-01-01T00:00:00Z'}
 const profile={id:actorId,role:'admin',effective_role:'admin',approved:true,account_blocked:false,is_owner:false,full_name:'Fictieve medewerker',email:actor.email,verified_email:actor.email}
@@ -17,7 +28,7 @@ const session={access_token:encode({alg:'HS256'})+'.'+encode({sub:actorId,exp:ex
 const server=createServer(async(req,res)=>{
  const {pathname}=new URL(req.url,origin)
  const asset=pathname.startsWith('/assets/')||pathname.includes('.')?pathname:'/index.html'
- const types={js:'application/javascript',css:'text/css',html:'text/html',json:'application/json'}
+ const types={js:'application/javascript; charset=utf-8',css:'text/css',html:'text/html; charset=utf-8',json:'application/json'}
  try{res.setHeader('content-type',types[asset.split('.').at(-1)]||'application/octet-stream');res.end(await readFile(join(root,asset)))}
  catch{res.statusCode=404;res.end()}
 })
@@ -48,21 +59,24 @@ try{
     if(method==='OPTIONS')return r.fulfill({status:204,headers})
     if(key==='upt_can_manage_administration'&&stage==='temporary')return r.fulfill({status:503,json:{code:'PGRST000',message:'fixture role unavailable'},headers})
     let json=key==='upt_current_session_context'?[profile]:loc.pathname==='/auth/v1/user'?actor:
-     key==='upt_is_admin'?true:key==='upt_can_manage_administration'?stage==='ready':
+     key==='upt_is_admin'?true:key==='upt_can_manage_administration'?stage!=='denied':
      key==='upt_my_portal_assignments'?[{portal:'administration',role:'administrative_staff',approved:true,revoked_at:null}]:
      key==='upt_chat_unread_total'||key==='upt_notification_badge_count'?0:[]
     if(key==='admin_operational_obligations'){
      protectedReads++
-     assert.equal(stage,'ready')
+     assert.ok(['ready','readFault','missing','overview'].includes(stage))
      assert.equal(loc.searchParams.get('kind'),'eq.tasks')
-     assert.equal(loc.searchParams.get('id'),'eq.'+caseId)
-     json=[{id:caseId,title,details:'Only a signed fixture',due_at:'2034-01-19T13:00:00Z',status:'open',review_note:null,created_by:actorId,updated_at:'2026-01-01T10:00:00Z'}]
+     assert.equal(loc.searchParams.get('id'),stage==='overview'?null:'eq.'+caseId)
+     if(stage==='readFault')return r.fulfill({status:503,json:{code:'PGRST000',message:'PRIVATE diagnostic'},
+      headers:{...headers,'retry-after':'0','access-control-expose-headers':'Retry-After'}})
+     json=stage==='missing'?[]:[{id:caseId,title,details:'Only a signed fixture',due_at:'2034-01-19T13:00:00Z',status:'open',review_note:null,created_by:actorId,updated_at:'2026-01-01T10:00:00Z'}]
     }
     if((r.request().headers().accept||'').includes('application/vnd.pgrst.object')&&Array.isArray(json))json=json[0]??null
     return r.fulfill({status:200,json,headers})
    })
    const page=await ctx.newPage()
    page.setDefaultTimeout(15000)
+   await evidence?.start(page)
    await page.goto(originPath,{waitUntil:'domcontentloaded'})
    const queue=page.locator('#administration-work-queue'), button=page.getByRole('link',{name:tasks,exact:true})
    await queue.getByRole('alert').getByText(temporary,{exact:true}).waitFor()
@@ -72,13 +86,43 @@ try{
    await page.waitForURL(originPath+'#administration-work-queue')
    const retryLink=queue.getByRole('link',{name:retry,exact:true})
    stage='ready'
+   await evidence?.finish(page)
+   await evidence?.start(page)
    await (mobile?retryLink.tap():retryLink.click())
    await queue.getByText(title,{exact:true}).waitFor()
    assert.equal(page.url().split('#')[0],originPath)
    assert.ok(await queue.locator('form').count()>0)
    assert.ok(protectedReads>0)
+   await evidence?.finish(page)
+   const [readFailed,unavailable,back]=recoveryCopy[locale]
+   stage='readFault'
+   await evidence?.start(page)
+   await page.reload()
+   await queue.getByRole('alert').getByText(readFailed,{exact:true}).waitFor()
+   assert.equal(await queue.getByText(title,{exact:true}).count(),0)
+   assert.doesNotMatch(await queue.textContent(),/PRIVATE/)
+   await evidence?.finish(page)
+   stage='ready'
+   await (mobile?retryLink.tap():retryLink.click())
+   await queue.getByText(title,{exact:true}).waitFor()
+   assert.equal(page.url().split('#')[0],originPath)
+   stage='missing'
+   await evidence?.start(page)
+   await page.reload()
+   await queue.getByRole('status').getByText(unavailable,{exact:true}).waitFor()
+   const backLink=queue.getByRole('link',{name:back,exact:true})
+   assert.equal(await backLink.getAttribute('href'),'/portals/administration/modules/tasks?page=1')
+   await evidence?.finish(page)
+   stage='overview'
+   await (mobile?backLink.tap():backLink.click())
+   await queue.getByText(title,{exact:true}).waitFor()
+   assert.equal(page.url().split('#')[0],origin+'/portals/administration/modules/tasks?page=1')
+   stage='ready'
+   await page.goto(originPath,{waitUntil:'domcontentloaded'})
+   await queue.getByText(title,{exact:true}).waitFor()
    stage='denied'
    const previousReads=protectedReads
+   await evidence?.start(page)
    await page.reload()
    await queue.getByRole('alert').getByText(denial,{exact:true}).waitFor()
    assert.equal(await queue.locator('form').count(),0)
@@ -87,7 +131,9 @@ try{
    assert.equal(protectedReads,previousReads)
    assert.equal(writes,0)
    assert.equal(page.url().split('#')[0],originPath)
+   await evidence?.finish(page)
    console.log('PASS Office work queue anchor, retry, case scope, confirmed denial:',locale,mobile?'mobile':'desktop')
   }finally{await ctx.close()}
  }
+ evidence?.write()
 }finally{await browser?.close();await new Promise(r=>server.close(r))}
