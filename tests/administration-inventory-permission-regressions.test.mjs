@@ -4,6 +4,7 @@ import {readFileSync} from 'node:fs'
 
 const modulePage=readFileSync('app/(app)/portals/administration/modules/[slug]/page.tsx','utf8')
 const inventoryPage=readFileSync('app/(app)/portals/administration/modules/inventory/page.tsx','utf8')
+const adminInventoryPage=readFileSync('app/(app)/admin/management/inventory/page.tsx','utf8')
 const disciplinePage=readFileSync('app/(app)/portals/administration/promotion-discipline/page.tsx','utf8')
 const browserTest=readFileSync('scripts/administration-full-browser-e2e.mjs','utf8')
 
@@ -13,7 +14,12 @@ test('inventory preserves event search params and applies event scope to records
  assert.match(modulePage,/const candidateEvent=slug==="inventory"/)
  assert.match(modulePage,/upt_administration_inventory_discrepancy_summary",selectedEvent\?\{p_event:selectedEvent\}:\{\},\{get:true\}/)
  assert.match(modulePage,/inventory_items"\)\.select\("id,name,missing_quantity,damaged_quantity,event_id"\)\.eq\("event_id",selectedEvent\)/)
- assert.match(modulePage,/inventory\?event=\$\{encodeURIComponent\(event\.id\)\}/)
+ assert.match(adminInventoryPage,/searchParams,adminTool:true/)
+ assert.match(modulePage,/const inventoryPath=adminTool\?"\/admin\/management\/inventory":"\/portals\/administration\/modules\/inventory"/)
+ assert.match(modulePage,/href=\{inventoryPath\}/)
+ assert.match(modulePage,/\$\{inventoryPath\}\?event=\$\{encodeURIComponent\(event\.id\)\}/)
+ assert.match(modulePage,/\$\{inventoryPath\}\?page=\$\{inventoryPage-1\}\$\{selectedEvent\?/)
+ assert.match(modulePage,/\$\{inventoryPath\}\?page=\$\{inventoryPage\+1\}\$\{selectedEvent\?/)
  assert.match(browserTest,/browserDestination\(u\)===expectedClickedPath/)
 })
 
