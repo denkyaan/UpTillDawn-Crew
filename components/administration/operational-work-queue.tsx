@@ -5,6 +5,7 @@ import {revalidatePath} from 'next/cache'
 import {administrationAccess} from '@/lib/administration/access'
 import {administrationDeadline} from '@/lib/administration/deadline'
 import {workQueueAvailability} from '@/lib/administration/operational-work-queue-availability'
+import {EventChoiceReadFailure} from '@/components/administration/event-choice-read-failure'
 import type {SupportedUiLocale} from '@/lib/locale-preferences'
 
 const copy={
@@ -58,7 +59,7 @@ async function saveCase(form:FormData){
  revalidatePath('/portals/administration/modules/'+kind)
  if(kind!=='tasks')revalidatePath('/admin/management/'+kind)
 }
-export default async function OperationalWorkQueue({kind,locale,events,page=1,statusFilter='all',caseId,adminTool=false}:{kind:Kind;locale:SupportedUiLocale;events:{id:string;name:string}[];page?:number;statusFilter?:string;caseId?:string;adminTool?:boolean}){
+export default async function OperationalWorkQueue({kind,locale,events,page=1,statusFilter='all',caseId,adminTool=false}:{kind:Kind;locale:SupportedUiLocale;events:readonly {id:string;name:string}[]|null;page?:number;statusFilter?:string;caseId?:string;adminTool?:boolean}){
  const access=await administrationAccess()
  const t=copy[locale]
  if(!access.ok){
@@ -86,13 +87,13 @@ export default async function OperationalWorkQueue({kind,locale,events,page=1,st
   .order('id',{ascending:true}).range(offset,offset+pageSize-1)
  const pageHref=(target:number,filter=status)=>(adminTool?'/admin/management/':'/portals/administration/modules/')+kind+'?'+new URLSearchParams({page:String(target),...(filter==='all'?{}:{status:filter})}).toString()
  return <section id="administration-work-queue" tabIndex={-1} aria-labelledby="administration-work-queue-title" className="scroll-mt-24 space-y-4 rounded-2xl border bg-card p-5"><h2 id="administration-work-queue-title" className="text-lg font-semibold">{t.title}</h2><p className="text-sm text-muted-foreground">{t.intro}</p>
-  <form action={saveCase} className="grid gap-3 sm:grid-cols-2"><input type="hidden" name="kind" value={kind}/>
+  {events===null?<EventChoiceReadFailure locale={locale}/>:<form action={saveCase} className="grid gap-3 sm:grid-cols-2"><input type="hidden" name="kind" value={kind}/>
    <label className="grid gap-1 text-sm">{t.name}<input required name="title" minLength={3} maxLength={180} className="rounded-lg border bg-background p-2"/></label>
    <label className="grid gap-1 text-sm">{t.deadline}<input required type="date" name="deadline" className="rounded-lg border bg-background p-2"/></label>
    <label className="grid gap-1 text-sm">{t.event}<select name="event" className="rounded-lg border bg-background p-2"><option value="">{t.none}</option>{events.map(e=><option key={e.id} value={e.id}>{e.name}</option>)}</select></label>
    <label className="grid gap-1 text-sm">{t.details}<textarea name="details" maxLength={4000} className="rounded-lg border bg-background p-2"/></label>
    <button className="rounded-lg bg-violet-600 px-4 py-2 font-semibold text-white">{t.create}</button>
-  </form>
+  </form>}
   <nav aria-label={t.filter} className="flex flex-wrap gap-2">{(['all',...knownStatuses] as const).map(value=><Link key={value} href={pageHref(1,value)} aria-current={!focus&&status===value?'page':undefined} className={'rounded-lg border px-3 py-2 text-xs '+(status===value?'border-violet-500 font-semibold':'')}>{value==='all'?t.all:t[value]}</Link>)}</nav>
   {error?<div data-no-translate className="space-y-2"><p role="alert">{t.error}</p>
    <a href="" className="underline">{workQueueAvailability[locale].retry}</a></div>:

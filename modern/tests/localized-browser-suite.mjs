@@ -54,6 +54,7 @@ const files=[
   'tests/global-register-template-browser.mjs',
   'modern/tests/qa-register-correction-summary-browser.mjs',
   'modern/tests/qa-office-work-queue-browser.mjs',
+  'modern/tests/qa-office-event-list-recovery-browser.mjs',
   'modern/tests/qa-office-overview-retry-browser.mjs',
   'modern/tests/qa-office-invoice-page-scope-browser.mjs',
   'modern/tests/qa-inventory-batch-recovery-browser.mjs',
