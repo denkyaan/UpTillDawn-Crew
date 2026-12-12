@@ -32,6 +32,21 @@ try{
   const ctx=await browser.newContext({locale,viewport:{width:mobile?390:1280,height:844},serviceWorkers:'block',isMobile:mobile,hasTouch:mobile})
   const page=await ctx.newPage()
   try{
+   await page.addInitScript(disable=>{
+    const get=Storage.prototype.getItem
+    Storage.prototype.getItem=function(key){
+     if(key==='uptilldawn-admin-selection-v1'){
+      if(disable)throw new Error('fixture: selection storage blocked')
+      return '{damaged saved selection'
+     }
+     return get.call(this,key)
+    }
+    const set=Storage.prototype.setItem
+    Storage.prototype.setItem=function(key,value){
+     if(disable&&key==='uptilldawn-admin-selection-v1')throw new Error('fixture: selection storage blocked')
+     return set.call(this,key,value)
+    }
+   },mobile)
    await ctx.addCookies([{name:'sb-127-auth-token',value:'base64-'+encode(session),url:origin},{name:'uptilldawn-language',value:locale,url:origin},{name:'uptilldawn-language-source',value:'account',url:origin}])
    await ctx.routeWebSocket('**/*',ws=>ws.close())
    let changes=0
@@ -61,6 +76,18 @@ try{
    }
    const otherPortals=[]
    page.on('framenavigated',frame=>{if(frame===page.mainFrame()&&frame.url().startsWith(origin+'/portals/'))otherPortals.push(frame.url())})
+   await page.goto(origin+'/admin?event='+eventId)
+   await adminDashboard()
+   const clearContext={nl:'Context wissen',fr:'Effacer le contexte',en:'Clear context',de:'Kontext löschen'}[locale]
+   const clear=page.getByRole('button',{name:clearContext,exact:true})
+   await clear.waitFor({timeout:5000})
+   assert.equal(await page.locator('aside a[href="/admin?event='+eventId+'"]').count()>0,true,'navigation keeps the linked event without saved storage')
+   await clear.click()
+   await clear.waitFor({state:'hidden',timeout:5000})
+   const command='/events/'+eventId+'/command'
+   await page.locator('main a[href^="'+command+'"]').first().click()
+   await route(command)
+   await clear.waitFor({timeout:5000})
    await page.goto(origin+'/admin')
    await adminDashboard()
    await group('team').waitFor()

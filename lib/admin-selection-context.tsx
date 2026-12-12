@@ -51,19 +51,21 @@ export function AdminSelectionProvider({children}:{children:React.ReactNode}){
 
   useEffect(()=>{
     queueMicrotask(()=>{
+      const params=new URLSearchParams(window.location.search)
+      const fromUrl:Patch={
+        eventId:params.get("event"),
+        workplaceId:params.get("workplace"),
+        userId:params.get("user"),
+        shiftId:params.get("shift"),
+        focus:params.get("focus"),
+      }
+      let saved:Patch={}
       try{
         const stored=window.localStorage.getItem(KEY)
-        const saved=stored?JSON.parse(stored):{}
-        const params=new URLSearchParams(window.location.search)
-        const fromUrl:Patch={
-          eventId:params.get("event"),
-          workplaceId:params.get("workplace"),
-          userId:params.get("user"),
-          shiftId:params.get("shift"),
-          focus:params.get("focus"),
-        }
-        setState(checkedSelection({...EMPTY,...saved,...Object.fromEntries(Object.entries(fromUrl).filter(([,value])=>value!==null))}))
-      }catch{setState(EMPTY)}
+        const candidate=stored?JSON.parse(stored):null
+        if(candidate&&typeof candidate==="object"&&!Array.isArray(candidate))saved=candidate
+      }catch{}
+      setState(checkedSelection({...EMPTY,...saved,...Object.fromEntries(Object.entries(fromUrl).filter(([,value])=>value!==null))}))
     })
   },[])
 
