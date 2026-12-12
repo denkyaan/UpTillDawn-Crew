@@ -1,9 +1,11 @@
-import {readFileSync} from 'node:fs'
+import {readFileSync,mkdtempSync,mkdirSync,rmSync,writeFileSync} from 'node:fs'
+import {tmpdir} from 'node:os'
 import {resolve} from 'node:path'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {TraceMap,decodedMappings} from '@jridgewell/trace-mapping'
 import {clientSource,mainSourcePlugin,root} from '../tooling/main-source.mjs'
+import {assertBrowserAssetParity} from '../tooling/chromium-source-evidence.mjs'
 
 const file='components/administration/artist-contract-roster.tsx'
 const local={command:'build',build:{sourcemap:'hidden'},env:{
@@ -81,4 +83,40 @@ test('Admin register and paper token controls map only in the opt-in build',()=>
   assert.equal(emitted.code,clientSource(path))
   assert.deepEqual(emitted.map.sourcesContent,[readFileSync(resolve(root,path),'utf8')])
  }
+})
+
+
+test('broad source mapping uses only an opt-in hidden loopback build in a temporary directory',()=>{
+ const plugin=mainSourcePlugin({sourceMapPilot:false,sourceMapAll:true})
+ const config={...local,root,build:{...local.build,outDir:resolve(tmpdir(),'example-mapped-build')}}
+ assert.doesNotThrow(()=>plugin.configResolved(config))
+ assert.throws(()=>plugin.configResolved({...config,build:{...config.build,outDir:'modern/dist'}}),/EXTERNAL_OUTPUT_REQUIRED/)
+ assert.throws(()=>plugin.configResolved({...config,env:{...config.env,VITE_MIGRATION_ALLOW_WRITES:'true'}}),/LOOPBACK_BUILD_REQUIRED/)
+ const path='components/error-report-button.tsx'
+ const emitted=plugin.load(plugin.resolveId('main-source/'+path))
+ assert.equal(emitted.code,clientSource(path))
+ assert.deepEqual(emitted.map.sourcesContent,[readFileSync(resolve(root,path),'utf8')])
+ for(const excluded of ['lib/administration/roster-local-time.ts','components/god-mode/god-studio.tsx']){
+  const name='main-source/'+excluded
+  assert.equal(plugin.resolveId(name),'\0'+name)
+  assert.equal(plugin.load(plugin.resolveId(name)).map,null)
+ }
+})
+
+test('broad evidence rejects a changed executable asset or absent reference',()=>{
+ const base=mkdtempSync(resolve(tmpdir(),'upt-asset-parity-'))
+ const standard=resolve(base,'standard'),mapped=resolve(base,'mapped')
+ try{
+  for(const directory of [standard,mapped]){
+   mkdirSync(resolve(directory,'assets'),{recursive:true})
+   writeFileSync(resolve(directory,'assets','root.js'),'export const example=1')
+   writeFileSync(resolve(directory,'assets','root.css'),'.example{}')
+  }
+  writeFileSync(resolve(mapped,'assets','root.js.map'),'a hidden map is not executable')
+  assert.equal(assertBrowserAssetParity(mapped,standard),2)
+  assert.throws(()=>assertBrowserAssetParity(mapped),/REFERENCE_BUILD_REQUIRED/)
+  assert.throws(()=>assertBrowserAssetParity(mapped,mapped),/REFERENCE_BUILD_REQUIRED/)
+  writeFileSync(resolve(mapped,'assets','root.js'),'export const example=2')
+  assert.throws(()=>assertBrowserAssetParity(mapped,standard),/ASSET_PARITY_FAILED/)
+ }finally{rmSync(base,{recursive:true,force:true})}
 })

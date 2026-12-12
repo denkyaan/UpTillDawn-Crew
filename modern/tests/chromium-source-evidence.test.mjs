@@ -4,7 +4,7 @@ import {execFileSync} from 'node:child_process'
 import {mkdirSync,mkdtempSync,rmSync,writeFileSync,readFileSync} from 'node:fs'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
-import {builtBrowserChunkEvidence,exactMappedLocations,executedMappingPoint} from '../tooling/chromium-source-evidence.mjs'
+import {builtBrowserChunkEvidence,exactMappedLocations,executedMappingPoint,markExecutedLocations} from '../tooling/chromium-source-evidence.mjs'
 
 test('inner zero-count ranges mask executed outer ranges using half-open offsets',()=>{
  const ranges=[{startOffset:0,endOffset:100,count:1},{startOffset:10,endOffset:20,count:0},
@@ -29,7 +29,7 @@ test('only exact source contents map to an allowlisted repository path',()=>{
 test('a routed browser sample accepts one exact local built chunk, not a stale or ambiguous map',async()=>{
  const root=mkdtempSync(join(tmpdir(),'upt-browser-chunk-'))
  try{
-  const args={root,dist:join(root,'dist'),fixture:'unit-chunk',tracked:['runtime.ts'],
+  const args={allSources:false,root,dist:join(root,'dist'),fixture:'unit-chunk',tracked:['runtime.ts'],
    origin:'http://127.0.0.1:7777',outputDirectory:join(root,'out')}
   const dir=join(args.dist,'assets')
   mkdirSync(dir,{recursive:true})
@@ -54,7 +54,7 @@ test('a routed browser sample accepts one exact local built chunk, not a stale o
 test('one routed browser sample measures distinct chunks and rejects an incomplete sample',async()=>{
  const root=mkdtempSync(join(tmpdir(),'upt-browser-chunks-'))
  try{
-  const args={root,dist:join(root,'dist'),fixture:'unit-chunks',tracked:['entry.ts','shared.ts'],
+  const args={allSources:false,root,dist:join(root,'dist'),fixture:'unit-chunks',tracked:['entry.ts','shared.ts'],
    origin:'http://127.0.0.1:7777',outputDirectory:join(root,'out')}
   const dir=join(args.dist,'assets')
   mkdirSync(dir,{recursive:true})
@@ -97,7 +97,7 @@ test('esbuild route-group paths map to exact original source, not a lookalike or
 test('the exact captured bundle can explicitly record a mapped file with zero hits',async()=>{
  const root=mkdtempSync(join(tmpdir(),'upt-browser-zero-'))
  try{
-  const args={root,dist:join(root,'dist'),fixture:'unit-zero',tracked:['app/runtime.ts'],
+  const args={allSources:false,root,dist:join(root,'dist'),fixture:'unit-zero',tracked:['app/runtime.ts'],
    origin:'http://127.0.0.1:7777',outputDirectory:join(root,'out')}
   const dir=join(args.dist,'assets')
   mkdirSync(dir,{recursive:true})
@@ -137,4 +137,24 @@ test('the exact captured bundle can explicitly record a mapped file with zero hi
   git('-c','user.name=Coverage Test','-c','user.email=coverage@example.invalid','commit','--allow-empty','-qm','Different fixture revision')
   assert.throws(()=>permitted.write(),/BROWSER_SOURCE_EVIDENCE_CHECKOUT_CHANGED/)
  }finally{rmSync(root,{recursive:true,force:true})}
+})
+
+
+test('batched browser marking matches the exact narrowest-interval rule',()=>{
+ let seed=173
+ const next=()=>{seed=(seed*1664525+1013904223)>>>0;return seed}
+ for(let trial=0;trial<20;trial++){
+  const ranges=Array.from({length:80},()=>{
+   const startOffset=next()%180
+   return {startOffset,endOffset:startOffset+1+next()%50,count:next()%3}
+  })
+  ranges.push(
+   {startOffset:5,endOffset:9,count:5},{startOffset:5,endOffset:9,count:0},
+   {startOffset:-1,endOffset:100,count:1},{startOffset:70,endOffset:70,count:1},
+  )
+  const points=Array.from({length:220},(_,i)=>({offset:219-i,hit:i%13===0}))
+  const wanted=points.map(point=>point.hit||executedMappingPoint(point.offset,ranges))
+  markExecutedLocations(points,ranges)
+  assert.deepEqual(points.map(point=>point.hit),wanted)
+ }
 })
