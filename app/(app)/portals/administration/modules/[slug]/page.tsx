@@ -6,6 +6,7 @@ import {eventCommandPath,eventManagementPath} from '@/lib/events/event-command-n
 import { GeoapifyPlaceFields } from "@/components/events/geoapify-place-fields"
 import { administrationDraftLocation } from "@/lib/administration/event-draft-location"
 import {AdministrationUnavailable} from '@/components/administration/administration-unavailable'
+import {EventChoiceReadFailure} from '@/components/administration/event-choice-read-failure'
 import {NotificationDismissButton} from "@/components/notification-dismiss-button"
 import {readAdministrationInventorySummary} from "@/lib/administration/inventory-discrepancy-summary"
 import {listPage} from "@/lib/list-query"
@@ -144,8 +145,8 @@ function moduleHeading(title:string,intro:string,locale:keyof typeof ui,adminToo
  </>
 }
 
-function payrollSection(locale:keyof typeof ui,events:readonly {id:string;name:string}[]){
- return <section className="space-y-3 rounded-2xl border bg-card p-5"><h2 className="text-lg font-semibold">{({nl:"Payroll-export van goedgekeurde uren",fr:"Export des heures approuvées pour la paie",en:"Approved hours for payroll export",de:"Genehmigte Stunden für Lohnexport"} as const)[locale]}</h2><p className="text-sm text-muted-foreground">{({nl:"Alleen afgesloten sessies van goedgekeurde of vergrendelde werkstaten. De export bevat geregistreerde tijd en pauzes; loon en wettelijke overuren worden niet berekend.",fr:"Uniquement les sessions closes des feuilles approuvées ou verrouillées. Temps et pauses enregistrés, sans calcul salarial ni heures supplémentaires légales.",en:"Closed sessions from approved or locked timesheets only. Exports recorded time and breaks; wages and statutory overtime are not calculated.",de:"Nur abgeschlossene Sitzungen genehmigter oder gesperrter Zeitnachweise. Erfasste Zeit und Pausen; keine Lohn- oder gesetzliche Überstundenberechnung."} as const)[locale]}</p><div className="flex flex-wrap gap-2">{events.map(event=><a key={event.id} href={`/api/administration/payroll/export?event=${event.id}`} className="rounded-lg border px-3 py-2 text-sm">{event.name} · CSV</a>)}</div></section>
+function payrollSection(locale:keyof typeof ui,events:readonly {id:string;name:string}[]|null){
+ return <section className="space-y-3 rounded-2xl border bg-card p-5"><h2 className="text-lg font-semibold">{({nl:"Payroll-export van goedgekeurde uren",fr:"Export des heures approuvées pour la paie",en:"Approved hours for payroll export",de:"Genehmigte Stunden für Lohnexport"} as const)[locale]}</h2><p className="text-sm text-muted-foreground">{({nl:"Alleen afgesloten sessies van goedgekeurde of vergrendelde werkstaten. De export bevat geregistreerde tijd en pauzes; loon en wettelijke overuren worden niet berekend.",fr:"Uniquement les sessions closes des feuilles approuvées ou verrouillées. Temps et pauses enregistrés, sans calcul salarial ni heures supplémentaires légales.",en:"Closed sessions from approved or locked timesheets only. Exports recorded time and breaks; wages and statutory overtime are not calculated.",de:"Nur abgeschlossene Sitzungen genehmigter oder gesperrter Zeitnachweise. Erfasste Zeit und Pausen; keine Lohn- oder gesetzliche Überstundenberechnung."} as const)[locale]}</p>{events===null?<EventChoiceReadFailure locale={locale}/>:events.length?<div className="flex flex-wrap gap-2">{events.map(event=><a key={event.id} href={`/api/administration/payroll/export?event=${event.id}`} className="rounded-lg border px-3 py-2 text-sm">{event.name} · CSV</a>)}</div>:<p data-no-translate className="text-sm">{({nl:'Geen evenementen beschikbaar voor loonexport.',fr:'Aucun événement disponible pour l’export de paie.',en:'No events are available for payroll export.',de:'Keine Veranstaltungen für den Lohnexport verfügbar.'} as const)[locale]}</p>}</section>
 }
 
 export default async function AdministrationModulePage({params,searchParams,adminTool=false}:{params:Promise<{slug:string}>;searchParams?:Promise<{event?:string;page?:string;status?:string;case?:string;invoiceKind?:string;invoiceStatus?:string;invoicePage?:string;invoiceNumber?:string;invoiceFrom?:string;invoiceTo?:string;invoiceOverdue?:string;invoiceSort?:string;notificationPage?:string;create?:string;draft?:string}>;adminTool?:boolean}){
@@ -179,7 +180,7 @@ export default async function AdministrationModulePage({params,searchParams,admi
   ])
   return <main className="mx-auto w-full max-w-6xl space-y-6 p-4 sm:p-6">
    {moduleHeading(adminModule.title[locale],intro[locale],locale,adminTool)}
-   {payrollSection(locale,payrollEvents.data??[])}
+   {payrollSection(locale,payrollEvents.error?null:payrollEvents.data)}
    {canUseAdminTools&&<a href="/api/uptilldawn/export" className="inline-flex rounded-lg border px-4 py-2 text-sm font-semibold">{({nl:'Uren exporteren (Excel)',fr:'Exporter les heures (Excel)',en:'Export work hours (Excel)',de:'Arbeitsstunden exportieren (Excel)'} as const)[locale]}</a>}
   </main>
  }
@@ -367,7 +368,7 @@ export default async function AdministrationModulePage({params,searchParams,admi
    clearHref={adminTool?adminContractRegisterPath:"/portals/administration/modules/contracts"}
    createHref={eventId=>(adminTool?adminArtistRegisterPath:"/portals/administration/modules/artists")+"/new?contract=1"+(eventId?"&event="+encodeURIComponent(eventId):"")}
    agreementHref={(bookingId,eventId)=>adminTool?adminArtistDetail(eventId,bookingId,"agreement"):`/portals/administration/modules/artists/${bookingId}/agreement`}/>}
-  {["logistics","permits","tasks"].includes(slug)&&<OperationalWorkQueue kind={slug as "logistics"|"permits"|"tasks"} locale={locale} events={workQueueEvents?.data??[]} page={listPage(requestedPage,10000)} statusFilter={requestedCaseStatus} caseId={requestedCase} adminTool={adminTool}/>}
+  {["logistics","permits","tasks"].includes(slug)&&<OperationalWorkQueue kind={slug as "logistics"|"permits"|"tasks"} locale={locale} events={workQueueEvents?.error?null:workQueueEvents?.data??null} page={listPage(requestedPage,10000)} statusFilter={requestedCaseStatus} caseId={requestedCase} adminTool={adminTool}/>}
   {slug==="inventory"&&<InventoryBulkReceipts locale={locale}/>}
   {slug==="inventory"&&<InventoryReceipts locale={locale}/>}
 
