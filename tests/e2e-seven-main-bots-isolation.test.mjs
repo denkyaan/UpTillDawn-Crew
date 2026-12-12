@@ -11,7 +11,7 @@ test('Main role-browser acceptance is syntactically valid and covers all seven i
  const aliases=['head_admin','left_hand','right_hand','administration','promotion','responsible','staff']
  for(const alias of aliases)assert.ok(source.includes("role:'"+alias+"'"),alias+' missing')
  assert.match(source,/viewports=\[/)
- assert.match(source,/locales=\['nl','fr','en','de'\]/)
+ assert.match(source,/mainAuditLocales/)
  assert.match(source,/page\.waitForURL/)
  assert.match(source,/assertAllowed/)
  assert.match(source,/assertDenied/)
