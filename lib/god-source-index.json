@@ -9605,77 +9605,77 @@
   },
   {
     "file": "components/crew/incident-form.tsx",
-    "line": 15,
+    "line": 35,
     "kind": "functie",
     "label": "IncidentForm",
     "handler": "IncidentForm"
   },
   {
     "file": "components/crew/incident-form.tsx",
-    "line": 36,
+    "line": 57,
     "kind": "form",
     "label": "URGENT MELDEN { const next=e.target.value setEventId(next) if(!contexts.some(context=>context.event_id===next&&context.workplace_id===workplaceId))setWorkplaceId('') }} className=\"",
-    "handler": "onSubmit={async e=>{\n    e.preventDefault()\n    if(busy)return\n    setBusy(true);setStatus('')\n    const fd=new FormData(e.currentTarget)\n    const selectedEvent=String(fd.get('event')||'')\n    const selectedWorkplace=St"
+    "handler": "onSubmit={async e=>{\n    e.preventDefault()\n    if(submitting.current)return\n    submitting.current=true\n    setBusy(true);setStatus('')\n    const fd=new FormData(e.currentTarget)\n    const selectedEvent=String(fd.get('e"
   },
   {
     "file": "components/crew/incident-form.tsx",
-    "line": 80,
+    "line": 95,
     "kind": "h2",
     "label": "URGENT MELDEN",
     "handler": ""
   },
   {
     "file": "components/crew/incident-form.tsx",
-    "line": 81,
+    "line": 96,
     "kind": "select",
     "label": "Selecteer evenement {events.map(e=> {e.name} )}",
     "handler": ""
   },
   {
     "file": "components/crew/incident-form.tsx",
-    "line": 89,
+    "line": 104,
     "kind": "select",
     "label": "Geen specifieke werkplek {contexts.filter(context=>!eventId||context.event_id===eventId).map(context=> {context.workplace_name} )}",
     "handler": ""
   },
   {
     "file": "components/crew/incident-form.tsx",
-    "line": 97,
+    "line": 112,
     "kind": "select",
     "label": "Algemeen Medisch Veiligheid Security Materiaal Technisch Personeel",
     "handler": ""
   },
   {
     "file": "components/crew/incident-form.tsx",
-    "line": 102,
+    "line": 117,
     "kind": "select",
     "label": "Normaal Hoog Urgent",
     "handler": ""
   },
   {
     "file": "components/crew/incident-form.tsx",
-    "line": 107,
+    "line": 122,
     "kind": "input",
     "label": "",
     "handler": ""
   },
   {
     "file": "components/crew/incident-form.tsx",
-    "line": 108,
+    "line": 123,
     "kind": "textarea",
     "label": "",
     "handler": ""
   },
   {
     "file": "components/crew/incident-form.tsx",
-    "line": 110,
+    "line": 125,
     "kind": "input",
     "label": "setFile(e.target.files?.[0]||null)} className=\"mt-1 block w-full rounded-lg border bg-background p-3\"/>",
     "handler": ""
   },
   {
     "file": "components/crew/incident-form.tsx",
-    "line": 113,
+    "line": 128,
     "kind": "button",
     "label": "{busy?'BEWAREN…':'URGENT VERSTUREN'}",
     "handler": ""

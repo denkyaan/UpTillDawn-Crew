@@ -1,8 +1,28 @@
 'use client'
 
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { enqueue, enqueueIncidentPhoto } from '@/lib/crew-queue'
+
+type IncidentLocation = {latitude:number;longitude:number;accuracy:number}
+const LOCATION_BUDGET_MS=2500
+
+function optionalIncidentLocation():Promise<IncidentLocation|null>{
+  if(!navigator.onLine||!navigator.geolocation)return Promise.resolve(null)
+  return new Promise(resolve=>{
+    // The browser's own position timeout does not bound a permission dialog.
+    // Finish the urgent report even if the device never calls back.
+    const timer=setTimeout(()=>resolve(null),LOCATION_BUDGET_MS)
+    const finish=(location:IncidentLocation|null)=>{clearTimeout(timer);resolve(location)}
+    try{
+      navigator.geolocation.getCurrentPosition(
+        ({coords})=>finish({latitude:coords.latitude,longitude:coords.longitude,accuracy:coords.accuracy}),
+        ()=>finish(null),
+        {timeout:LOCATION_BUDGET_MS,maximumAge:0,enableHighAccuracy:true},
+      )
+    }catch{finish(null)}
+  })
+}
 
 type EventOption = { id: string; name: string }
 type WorkplaceContext = {
@@ -26,6 +46,7 @@ export function IncidentForm({
   defaultWorkplaceId?: string
 }) {
   const [busy,setBusy]=useState(false)
+  const submitting=useRef(false)
   const [status,setStatus]=useState('')
   const [eventId,setEventId]=useState(defaultEventId||'')
   const [workplaceId,setWorkplaceId]=useState(defaultWorkplaceId||'')
@@ -35,7 +56,8 @@ export function IncidentForm({
 
   return <form className="space-y-3 rounded-2xl border border-red-500 p-5" onSubmit={async e=>{
     e.preventDefault()
-    if(busy)return
+    if(submitting.current)return
+    submitting.current=true
     setBusy(true);setStatus('')
     const fd=new FormData(e.currentTarget)
     const selectedEvent=String(fd.get('event')||'')
@@ -45,14 +67,7 @@ export function IncidentForm({
     const urgency=String(fd.get('urgency')||'normal')
     const peopleInvolved=String(fd.get('people_involved')||'').trim()
     try{
-      let location:{latitude:number;longitude:number;accuracy:number}|null=null
-      if(navigator.geolocation&&navigator.onLine){
-        location=await new Promise(resolve=>navigator.geolocation.getCurrentPosition(
-          p=>resolve({latitude:p.coords.latitude,longitude:p.coords.longitude,accuracy:p.coords.accuracy}),
-          ()=>resolve(null),
-          {timeout:6000,maximumAge:0,enableHighAccuracy:true},
-        ))
-      }
+      const location=await optionalIncidentLocation()
       const payload={
         event_id:selectedEvent,
         ...(selectedWorkplace?{workplace_id:selectedWorkplace}:{}),
@@ -75,7 +90,7 @@ export function IncidentForm({
       router.refresh()
     }catch(error){
       setStatus(error instanceof Error?error.message:'Melding kon niet worden bewaard. Probeer opnieuw.')
-    }finally{setBusy(false)}
+    }finally{submitting.current=false;setBusy(false)}
   }}>
     <h2 className="text-xl font-black text-red-400">URGENT MELDEN</h2>
     <select name="event" required value={eventId} onChange={e=>{

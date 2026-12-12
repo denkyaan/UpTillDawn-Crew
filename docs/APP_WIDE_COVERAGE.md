@@ -190,3 +190,14 @@ still requires a status read without automatically submitting again.
 Opt-in Chromium source evidence tracks the original QR component and its
 translation catalog across document navigations. The test simulates RPC
 responses; it does not test a real scan, a geofence or payroll changes.
+
+### Urgent incident reporting with unavailable location
+
+`modern/tests/qa-incident-location-recovery-browser.mjs` mounts the original
+urgent report form on desktop and mobile in four browser locales. It exercises
+a location request with no callback, late coordinates, a device error, an
+explicit denial, successful optional coordinates, an offline attachment and
+a queue-write failure. It checks that an urgent submission is queued once
+without location if necessary, with the selected event and no stale workplace.
+Only local queue fixtures are used, not live incident creation or dispatch.
+The timeout is accelerated in browser tests; the app uses a 2.5-second budget.
