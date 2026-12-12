@@ -239,6 +239,17 @@ The optional local hidden source-map run reports the original timesheet route
 and controls separately from Node coverage. It does not imply live payroll
 verification or complete branch coverage.
 
+### Individual purchase receipts
+
+The real receipt panel is checked inside both Admin and Administration against
+loopback fixtures only. A partial receipt reduces the maximum that the form can
+offer, a fully received or sub-unit line has an explanation instead of a dead
+submit button, and a failed history read withholds forms. The retry stays on the
+same portal and preserves the URL query. An inventory choice on the second
+catalogue page remains selectable. No stock or financial records are written.
+The optional hidden-map run covers the original receipt panel and its
+quantity calculation separately from the other coverage totals.
+
 ### Node branch inventory
 
 The coverage report lists branch counts and missed `[line, block, branch]`
