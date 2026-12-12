@@ -132,5 +132,9 @@ test('the exact captured bundle can explicitly record a mapped file with zero hi
   assert.equal(receipt.files[0].executedSegments,0)
   assert.deepEqual(receipt.files[0].originalLinesWithExecution,[])
   assert.deepEqual(receipt.files[0].mappedLinesWithoutExecution,[1,2])
+  // The mapped-file bytes did not change; even an unrelated commit must
+  // not absorb measurements that began on another revision.
+  git('-c','user.name=Coverage Test','-c','user.email=coverage@example.invalid','commit','--allow-empty','-qm','Different fixture revision')
+  assert.throws(()=>permitted.write(),/BROWSER_SOURCE_EVIDENCE_CHECKOUT_CHANGED/)
  }finally{rmSync(root,{recursive:true,force:true})}
 })

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import {readFileSync} from 'node:fs'
 const source=p=>readFileSync(p,'utf8')
 const chat=source('components/crew/chat-client.tsx')
-const promo=source('components/promotion/promotion-chats-client.tsx')
+const promo=source('app/(app)/portals/promotion/chats/page.tsx')
 const queue=source('lib/crew-queue.ts')
 const shell=source('components/layout/app-layout.tsx')
 const auth=source('lib/providers.tsx')
@@ -23,14 +23,12 @@ test('chat no longer hammers PostgREST typing, messages and summary reads',()=>{
  assert.match(chat,/createSignedUrls\(unsigned\.slice\(i,i\+80\),300\)/)
  assert.doesNotMatch(chat,/\.createSignedUrl\(row\.storage_path/)
 })
-test('promotion chat supports realtime updates and guarded fallback rather than 10 second snapshots',()=>{
- assert.match(promo,/postgres_changes/)
- assert.match(promo,/table:'promotion_chat_messages'/)
- assert.match(promo,/lastFetchAt\.current>=60_000/)
- assert.match(promo,/inflight\.current/)
- assert.match(promo,/readersMessage/)
- assert.match(promo,/reply_to_message_id:replyId/)
- assert.doesNotMatch(promo,/setInterval\(\(\)=>\{if\(document\.visibilityState==="visible"\)\{void load\(\);void refreshUnread\(\)\}\},10000\)/)
+test('Promotion uses the same bounded realtime chat implementation instead of a separate poller',()=>{
+ assert.match(promo,/<SharedChatPage promotionOnly/)
+ assert.doesNotMatch(promo,/PromotionChatsClient|setInterval/)
+ assert.match(chat,/stateInFlightRef\.current/)
+ assert.match(chat,/reply_to_message_id:replyId/)
+ assert.match(chat,/upt_chat_message_readers/)
 })
 test('empty offline queues make ZERO Auth network requests, but existing writes still validate user',()=>{
  assert.match(queue,/const pending=await queuedUploads\(userId\);if\(!pending\.length\)return;const s=createClient\(\)/)

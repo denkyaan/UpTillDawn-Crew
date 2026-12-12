@@ -1,30 +1,23 @@
-import test from "node:test"
-import assert from "node:assert/strict"
-import {readFileSync} from "node:fs"
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import {readFileSync} from 'node:fs'
 
-const source=readFileSync("components/promotion/promotion-chats-client.tsx","utf8")
+const source=readFileSync('components/crew/chat-client.tsx','utf8')
+const send=source.slice(source.indexOf('async function sendMessage()'),source.indexOf('async function startPrivateChat'))
 
-test("promotion chat prevents duplicate submissions before React state updates",()=>{
- assert.match(source,/if\(!message\|\|sending\.current\|\|/)
- assert.match(source,/sending\.current=true/)
- assert.match(source,/sending\.current=false/)
+test('shared chat locks submission synchronously before enqueuing a message',()=>{
+ assert.match(send,/if\(sendInFlight\.current\|\|busy\|\|!effectiveSelected/)
+ assert.match(send,/sendInFlight\.current=true[\s\S]*?await enqueue/)
 })
-
-test("room switching is disabled while a message is being submitted",()=>{
- assert.match(source,/disabled=\{busy\} onClick=\{\(\)=>\{if\(sending\.current\)return/)
- assert.doesNotMatch(source,/setBusy\(false\)\}\} className/)
+test('channel switching cannot discard a different compose draft while send is pending',()=>{
+ assert.match(source,/function chooseChannel\(id:string\)\{\s*if\(sendInFlight\.current\)return\s*saveDraft/)
+ assert.match(source,/onChoose=\{chooseChannel\} disabled=\{busy&&sendInFlight\.current\}/)
 })
-
-test("chat send lock is released even if the database request rejects",()=>{
- assert.match(source,/async function send\(\)[\s\S]*?try\{/)
- assert.match(source,/catch\{\s*setError\(l\.error\)/)
- assert.match(source,/finally\{\s*sending\.current=false\s*setBusy\(false\)/)
+test('shared chat releases the send lock after all outcomes',()=>{
+ assert.match(send,/catch\([a-z]+\)\{[\s\S]*?finally\{sendInFlight\.current=false;setBusy\(false\)\}/)
 })
-
-test("chat distinguishes failed history loading from an empty room",()=>{
- assert.match(source,/const \[loaded,setLoaded\]=useState\(false\)/)
- assert.match(source,/const \[loadFailed,setLoadFailed\]=useState\(false\)/)
- assert.match(source,/if\(failure\)\{setLoadFailed\(true\);setError\(l\.load\);retryAfter\.current=Date\.now\(\)\+5000;return\}/)
- assert.match(source,/catch\{\s*retryAfter\.current=Date\.now\(\)\+5000\s*if\(current!==sequence\.current\)return\s*setLoadFailed\(true\)/)
- assert.match(source,/!messages\.length&&loaded&&!loadFailed/)
+test('shared chat distinguishes missing read receipts from a successful empty read',()=>{
+ assert.match(source,/if\(error\|\|!Array\.isArray\(data\)\)throw/)
+ assert.match(source,/currentReaders\.phase==='error'/)
+ assert.match(source,/showReaders\(currentReaders\.messageId\)/)
 })
