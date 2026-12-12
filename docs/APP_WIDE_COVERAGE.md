@@ -86,6 +86,7 @@ UPT_BROWSER_SOURCE_EVIDENCE_DIR=artifacts/ui-evidence node modern/tests/qa-local
 UPT_BROWSER_SOURCE_EVIDENCE_DIR=artifacts/ui-evidence node modern/tests/qa-notification-dismiss-keyboard-browser.mjs
 UPT_BROWSER_SOURCE_EVIDENCE_DIR=artifacts/ui-evidence node modern/tests/qa-sync-discard-browser.mjs
 UPT_BROWSER_SOURCE_EVIDENCE_DIR=artifacts/ui-evidence node modern/tests/qa-local-weeztix-camera.mjs
+UPT_BROWSER_SOURCE_EVIDENCE_DIR=artifacts/ui-evidence node modern/tests/qa-operational-admin-ai-browser.mjs
 ```
 
 The JSON reports bind observations to the checkout, the tested bundle and the
