@@ -90,7 +90,8 @@ test('broad source mapping uses only an opt-in hidden loopback build in a tempor
  const plugin=mainSourcePlugin({sourceMapPilot:false,sourceMapAll:true})
  const config={...local,root,build:{...local.build,outDir:resolve(tmpdir(),'example-mapped-build')}}
  assert.doesNotThrow(()=>plugin.configResolved(config))
- assert.throws(()=>plugin.configResolved({...config,build:{...config.build,outDir:'modern/dist'}}),/EXTERNAL_OUTPUT_REQUIRED/)
+ for(const outDir of ['modern/dist',resolve(root,'modern/dist'),root])
+  assert.throws(()=>plugin.configResolved({...config,build:{...config.build,outDir}}),/EXTERNAL_OUTPUT_REQUIRED/)
  assert.throws(()=>plugin.configResolved({...config,env:{...config.env,VITE_MIGRATION_ALLOW_WRITES:'true'}}),/LOOPBACK_BUILD_REQUIRED/)
  const path='components/error-report-button.tsx'
  const emitted=plugin.load(plugin.resolveId('main-source/'+path))
