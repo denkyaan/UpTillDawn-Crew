@@ -13,6 +13,8 @@ const incidentCopy = {
   de: { acknowledge: 'BESTÄTIGEN', resolve: 'ALS GELÖST MARKIEREN', done: 'Gelöst', acknowledged: 'Vorfall bestätigt.', resolved: 'Vorfall gelöst.', failed: 'Die Aktion konnte nicht bestätigt werden.' },
 } as const
 
+const incidentOutcome = { ack: 'acknowledged', done: 'resolved', error: 'failed' } as const
+
 export function IncidentControls({ id, status, resolved, locale }: { id: string; status: string; resolved: boolean; locale: SupportedUiLocale }) {
   const router = useRouter()
   const [busy, setBusy] = useState(false)
@@ -31,10 +33,10 @@ export function IncidentControls({ id, status, resolved, locale }: { id: string;
         ? await s.rpc('upt_acknowledge_incident', { p_incident: id })
         : await s.rpc('upt_resolve_incident', { p_incident: id })
       if (result.error) throw result.error
-      setMessage(kind === 'acknowledge' ? 'acknowledged' : 'resolved')
+      setMessage(kind === 'acknowledge' ? incidentOutcome.ack : incidentOutcome.done)
       router.refresh()
     } catch {
-      setMessage('failed')
+      setMessage(incidentOutcome.error)
     } finally {
       request.current = false
       setBusy(false)

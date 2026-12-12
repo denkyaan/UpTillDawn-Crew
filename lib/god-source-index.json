@@ -9640,21 +9640,21 @@
   },
   {
     "file": "components/crew/incident-controls.tsx",
-    "line": 16,
+    "line": 18,
     "kind": "functie",
     "label": "IncidentControls",
     "handler": "IncidentControls"
   },
   {
     "file": "components/crew/incident-controls.tsx",
-    "line": 48,
+    "line": 50,
     "kind": "button",
     "label": "{copy.acknowledge}",
     "handler": "onClick={() => void run('acknowledge')}"
   },
   {
     "file": "components/crew/incident-controls.tsx",
-    "line": 49,
+    "line": 51,
     "kind": "button",
     "label": "{copy.resolve}",
     "handler": "onClick={() => void run('resolve')}"
@@ -11138,21 +11138,21 @@
   },
   {
     "file": "components/crew/task-controls.tsx",
-    "line": 11,
+    "line": 13,
     "kind": "functie",
     "label": "TaskControls",
     "handler": "TaskControls"
   },
   {
     "file": "components/crew/task-controls.tsx",
-    "line": 61,
+    "line": 63,
     "kind": "button",
     "label": "{copy.confirm}",
     "handler": "onClick={() => void run()}"
   },
   {
     "file": "components/crew/task-controls.tsx",
-    "line": 74,
+    "line": 76,
     "kind": "button",
     "label": "{copy.names[index]}",
     "handler": "onClick={() => void run(status)}"

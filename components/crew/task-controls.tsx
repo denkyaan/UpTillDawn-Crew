@@ -8,6 +8,8 @@ import { createClient } from '@/lib/supabase/crew-client'
 import type { SupportedUiLocale } from '@/lib/locale-preferences'
 import { statuses, taskCopy } from '@/lib/crew-task-copy'
 
+const taskOutcome = { confirm: 'confirmError', status: 'statusError' } as const
+
 export function TaskControls({
   id,
   userId,
@@ -46,7 +48,7 @@ export function TaskControls({
       onSaved?.()
       router.refresh()
     } catch {
-      setError(status ? 'statusError' : 'confirmError')
+      setError(status ? taskOutcome.status : taskOutcome.confirm)
     } finally {
       request.current = false
       setBusy(false)
