@@ -67,7 +67,7 @@ test('Admin promotion shortcuts open their existing Admin pages and preserve in-
  }
  assert.match(read(prefix+'promotion-tasks/page.tsx'),/<AdministrationPromotionTasks[^>]+ adminView\/>/)
  assert.match(read(prefix+'promotion-discipline/page.tsx'),/<PromotionDisciplinePage entry="admin"\/>/)
- assert.match(read(prefix+'payroll/page.tsx'),/return AdministrationModulePage\(\{params:Promise\.resolve\(\{slug:"staff"\}\),adminTool:true\}\)/)
+ assert.match(read(prefix+'payroll/page.tsx'),/return AdministrationModulePage\(\{params:Promise\.resolve\(\{slug:"staff"\}\),searchParams,adminTool:true\}\)/)
  for(const slug of ['reports','automations','marketing']){
   assert.equal(adminAdministrationHref('admin-'+slug),'/admin/management/'+slug)
   assert.equal(administrationRoute(slug),'/portals/administration/modules/'+slug)

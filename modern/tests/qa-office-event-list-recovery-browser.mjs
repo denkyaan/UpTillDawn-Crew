@@ -23,6 +23,14 @@ const id='41c1d478-d738-4648-8824-f9ccf21ca701',eventId='41c1d478-d738-4648-8824
 const signed={id,email:'fixture@example.invalid',aud:'authenticated',role:'authenticated',app_metadata:{},user_metadata:{},identities:[],created_at:'2026-01-01T00:00:00Z'}
 const encode=x=>Buffer.from(JSON.stringify(x)).toString('base64url'),exp=Math.floor(Date.now()/1000)+3600
 const sess={access_token:encode({alg:'HS256'})+'.'+encode({sub:id,exp,role:'authenticated',aal:'aal1'})+'.fixture',token_type:'bearer',refresh_token:'fixture-refresh',expires_at:exp,expires_in:3600,user:signed}
+const pagedOnly=process.env.UPT_PAYROLL_PAGINATION_ONLY==='1'
+const pageControls={
+ nl:['Volgende','Vorige'],fr:['Suivant','Précédent'],en:['Next','Previous'],de:['Weiter','Zurück'],
+}
+const oldEventId='41c1d478-d738-4648-8824-f9ccf21ca900'
+const pagedEvents=[...Array.from({length:100},(_,i)=>({
+ id:'41c1d478-d738-4648-8824-f9ccf21cb'+String(i).padStart(3,'0'),name:'Fictional recent fixture '+i,
+})),{id:oldEventId,name:'Fictional older payroll event'}]
 const copy={
  nl:['Evenementen konden niet worden geladen.','Opnieuw proberen','Geen evenementen beschikbaar voor loonexport.','Payroll-export van goedgekeurde uren'],
  fr:['Impossible de charger les événements.','Réessayer','Aucun événement disponible pour l’export de paie.','Export des heures approuvées pour la paie'],
@@ -61,6 +69,7 @@ try{
      ['upt_chat_unread_total','upt_notification_badge_count'].includes(key)?0:
      key==='upt_my_portal_assignments'?[{portal:'administration',role:'administrative_staff',approved:true,revoked_at:null}]:
      key==='events'&&state==='ready'?[{id:eventId,name:'Fictional selected event',status:'draft',start_at:'2026-01-02T00:00:00Z'}]:
+     key==='events'&&state==='paged'?pagedEvents.slice(Number(loc.searchParams.get('offset')||0),Number(loc.searchParams.get('offset')||0)+Number(loc.searchParams.get('limit')||101)):
      key==='admin_operational_obligations'?[{id:caseId,title:'Fictional existing case',status:'open',details:'Fixture note',due_at:'2026-01-04T00:00:00Z',review_note:null,created_by:id,updated_at:'2026-01-02T00:00:00Z'}]:[]
     if((r.request().headers().accept||'').includes('application/vnd.pgrst.object')&&Array.isArray(json))json=json[0]??null
     return r.fulfill({json,headers:{...headers,'content-range':'0-0/1'}})
@@ -70,7 +79,7 @@ try{
    const tap=target=>mobile?target.tap():target.click()
    for(const role of ['administration','admin']){
     adminMode=role==='admin'
-    for(const slug of availableRoutes){
+    for(const slug of (pagedOnly?['staff']:availableRoutes)){
      if(adminMode&&slug==='tasks')continue
      const path=adminMode?'/admin/management/'+(slug==='staff'?'payroll':slug):'/portals/administration/modules/'+slug
      const target=origin+path+(slug==='staff'?'?view=confirm':'?status=open&page=1')
@@ -78,6 +87,42 @@ try{
      const retryLink=scope.getByRole('link',{name:retry,exact:true})
      const events=scope.locator('select[name="event"]')
      const exportLink=scope.locator('a[href^="/api/administration/payroll/export"]')
+     if(slug==='staff'){
+      state='paged'
+      await evidence?.start(p)
+      await p.goto(origin+path,{waitUntil:'domcontentloaded'})
+      await exportLink.first().waitFor()
+      assert.equal(await exportLink.count(),100)
+      assert.equal(await exportLink.filter({hasText:'Fictional older payroll event'}).count(),0)
+      const [next,previous]=pageControls[lang]
+      const paging=scope.getByRole('navigation')
+      await paging.getByRole('link',{name:next,exact:true}).waitFor()
+      await tap(paging.getByRole('link',{name:next,exact:true}))
+      await exportLink.filter({hasText:'Fictional older payroll event'}).waitFor()
+      assert.equal(await exportLink.count(),1)
+      assert.equal(await exportLink.getAttribute('href'),'/api/administration/payroll/export?event='+oldEventId)
+      assert.equal(p.url(),origin+path+'?page=2')
+      assert.equal(await paging.getByRole('link',{name:next,exact:true}).count(),0)
+      state='error'
+      await evidence?.finish(p)
+      await evidence?.start(p)
+      await p.reload({waitUntil:'domcontentloaded'})
+      await scope.getByRole('alert').filter({hasText:failure}).waitFor()
+      assert.equal(await exportLink.count(),0)
+      state='paged'
+      await evidence?.finish(p)
+      await evidence?.start(p)
+      await tap(retryLink)
+      await exportLink.filter({hasText:'Fictional older payroll event'}).waitFor()
+      assert.equal(p.url(),origin+path+'?page=2','retry keeps the older payroll page')
+      await tap(paging.getByRole('link',{name:previous,exact:true}))
+      await exportLink.filter({hasText:'Fictional recent fixture 0 · CSV'}).waitFor()
+      assert.equal(await exportLink.count(),100)
+      assert.equal(p.url(),origin+path+'?page=1')
+      await evidence?.finish(p)
+      console.log('PASS older payroll event pagination',lang,mobile?'mobile':'desktop',role)
+      if(pagedOnly)continue
+     }
      state='error'
      const before=reads
      await evidence?.start(p)
