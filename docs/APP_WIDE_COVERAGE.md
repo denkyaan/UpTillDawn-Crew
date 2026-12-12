@@ -295,6 +295,16 @@ can retry without reloading. A stalled subscription-removal request still
 permits local unsubscribe and sign-out. The fixture tests four languages and
 two viewports, without real accounts, browser push endpoints or network writes.
 
+### Private chat start and cancellation
+
+Original Admin-office and Promotion chat starters are mounted with synthetic
+users and a stubbed chat service. A rejected or stalled request unlocks the
+control, an invalid reply does not navigate, and a late reply after timeout or
+leaving the page cannot open a chat. A successful response opens the original
+portal's verified channel. The shared Chat picker uses the same bounded request
+and also cancels when the picker closes. No live conversations or messages are
+created by these checks.
+
 ### Node branch inventory
 
 The coverage report lists branch counts and missed `[line, block, branch]`

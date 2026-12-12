@@ -3,6 +3,7 @@
 import {useEffect,useState} from "react"
 import {useRouter} from "next/navigation"
 import {createClient} from "@/lib/supabase/crew-client"
+import {usePrivateChatOpening} from "@/components/crew/use-private-chat-opening"
 import {MessageCircle,UserRound} from "lucide-react"
 import {browserPromotionPresenceEnvironment,promotionPresenceMinutes,watchPromotionPresence} from "@/lib/promotion-presence"
 
@@ -33,17 +34,15 @@ function PromotionStaffList({members,photos,locale,empty,userId,lastSeen,clock}:
  members:Member[];lastSeen:Record<string,string>;clock:number
 }){
  const router=useRouter()
- const [chatBusy,setChatBusy]=useState<string|null>(null)
+ const {open,pending:chatBusy}=usePrivateChatOpening(userId)
  const [chatError,setChatError]=useState(false)
- const startChat=async(id:string)=>{
+ const startChat=(id:string)=>{
   if(id===userId||chatBusy)return
-  setChatBusy(id);setChatError(false)
-  try{
-   const {data,error}=await createClient().rpc("upt_create_private_chat",{p_user:id})
-   if(error||!data)throw new Error("Chat unavailable")
-   router.push("/portals/promotion/chats?channel="+encodeURIComponent(data))
-   router.refresh()
-  }catch{setChatError(true)}finally{setChatBusy(null)}
+  return open(signal=>createClient().rpc("upt_create_private_chat",{p_user:id}).abortSignal(signal),{
+   start:()=>setChatError(false),
+   opened:channel=>{router.push("/portals/promotion/chats?channel="+encodeURIComponent(channel));router.refresh()},
+   failed:()=>setChatError(true),
+  })
  }
  const minutes=(id:string)=>promotionPresenceMinutes(lastSeen[id],clock)
  const rank=(id:string)=>{const m=minutes(id);return m===null?3:m<3?0:m<15?1:2}
