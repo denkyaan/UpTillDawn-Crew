@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import {createRequire} from 'node:module'
 import {resolve} from 'node:path'
 import {build} from 'esbuild'
+import {nativeOperationalAdminAssistant as native} from '../modern/src/api/native-final-ai-assistants.ts'
 
 const current='11111111-1111-4111-8111-111111111111'
 const newer='22222222-2222-4222-8222-222222222222'
@@ -23,9 +24,8 @@ async function exported(entry,key){
  new Function('module','exports','require',outputFiles[0].text)(mod,mod.exports,createRequire(import.meta.url))
  return mod.exports[key]
 }
-test('both Admin AI handlers validate and scope the legacy financial sample before it reaches the model',async t=>{
+test('Admin AI scopes operations and validates legacy financial samples before model submission',async t=>{
  const next=await exported('app/api/admin-assistant/route.ts','POST')
- const native=await exported('modern/src/api/native-final-ai-assistants.ts','nativeOperationalAdminAssistant')
  for(const runtime of ['Next','Main'])await t.test(runtime,async()=>{
   const selected=[sale('sale',current,{total_cents:'200'}),sale('refund',current,{transaction_type:'refund'}),
    sale('merch',current,{sale_category:'merch',unit_price_cents:350,total_cents:350,payment_method:'card'}),
@@ -34,34 +34,52 @@ test('both Admin AI handlers validate and scope the legacy financial sample befo
   const otherRegisters=Array.from({length:100},(_,i)=>({event_id:newer,workplace_id:'other-'+i,opening_cash_cents:500}))
   let posted
   let sales=selected, saleError=false, registerError=false, ignoreSalesScope=false, rows=[{event_id:current,workplace_id:'till',opening_cash_cents:0}]
+  const selectedEvent={id:current,name:'Selected event'}
+  const selectedIncident={event_id:current,category:'test incident'}
+  const selectedInventory={event_id:current,name:'Needs replenishing',available_quantity:0,reorder_threshold:2,missing_quantity:0,damaged_quantity:0}
+  const selectedArtist={id:'artist-a',event_id:current,name:'Sample Artist',entry_type:'artist',spots_total:1,spots_checked_in:1}
+  const selectedBackstage={event_id:current,guestlist_entry_id:selectedArtist.id,artist_received:true}
+  const contextRows={
+   events:[20,selectedEvent],incidents:[50,selectedIncident],inventory_items:[100,selectedInventory],
+   event_guestlist_entries:[500,selectedArtist],artist_backstage_checklists:[500,selectedBackstage],
+  }
+  let modelAnswer='local fixture only',rejectModel=false,failedSource=null
   const calls=[]
-  const ai={run:async(_model,input)=>{posted=JSON.parse(input.messages[1].content);return {response:'local fixture only'}}}
+  const ai={run:async(_model,input)=>{posted=JSON.parse(input.messages[1].content);if(rejectModel)throw Error('local provider failure');return {response:modelAnswer}}}
   const db={
-   rpc:async(name)=>({error:null,data:name==='upt_is_admin'?true:[]}),
+   rpc:async(name)=>failedSource===name?{error:{code:'unavailable'},data:null}:{error:null,data:name==='upt_is_admin'?true:[]},
    from(table){
-    let event,limit=Infinity,fields
+    let event,limit=Infinity,fields,scopeKey
     const orders=[]
-    const qb={select(value){fields=value;return qb},eq(key,value){if(key==='event_id')event=value;return qb},neq(){return qb},is(){return qb},order(key){orders.push(key);return qb},
+    const qb={select(value){fields=value;return qb},eq(key,value){if(key==='event_id'||key==='id'){event=value;scopeKey=key}return qb},neq(){return qb},is(){return qb},order(key){orders.push(key);return qb},
      limit(n){limit=n;return qb},
      then(done){
       const selling=table==='sales_transactions',register=table==='sales_registers'
-      const error=(selling&&saleError)||(register&&registerError)
-      const fixture=selling?[...other,...sales]:register?[...otherRegisters,...rows]:[]
+      const error=failedSource===table||(selling&&saleError)||(register&&registerError)
+      const scopedSource=contextRows[table]
+      const fixture=selling?[...other,...sales]:register?[...otherRegisters,...rows]:scopedSource?
+       [...Array.from({length:scopedSource[0]},(_,i)=>({id:table==='events'?newer+'-'+i:'unrelated-'+i,event_id:newer})),scopedSource[1]]:[]
       calls.push({table,event,limit,orders,fields})
-      return done({data:fixture.filter(r=>!event||r.event_id===event||(selling&&ignoreSalesScope)).slice(0,limit),error:error?{code:'unavailable'}:null})
+      return done({data:error?null:fixture.filter(r=>!event||r[scopeKey]===event||(selling&&ignoreSalesScope)).slice(0,limit),error:error?{code:'unavailable'}:null})
      }}
     return qb
    },
   }
   globalThis.__operationsFixture={db,ai}
-  const read=async(locale='nl',scoped=true)=>{
+  const read=async(locale='nl',scoped=true,expected=200)=>{
    posted=undefined
    calls.length=0
    const req=new Request('https://crew.example.test/api/admin-assistant',{method:'POST',
     headers:{origin:'https://crew.example.test','content-type':'application/json'},
     body:JSON.stringify({eventId:scoped?current:undefined,message:'Cash and tokens?',locale})})
    const result=runtime==='Next'?await next(req):await native(db,req,ai)
-   assert.equal(result.status,200)
+   assert.equal(result.status,expected)
+   if(expected!==200){
+    const body=await result.json()
+    assert.equal(typeof body.error,'string')
+    assert.equal('answer' in body,false)
+    return
+   }
    assert.equal(result.headers.get('cache-control'),'no-store')
    assert.equal(posted.locale,locale)
    return posted.context
@@ -71,6 +89,13 @@ test('both Admin AI handlers validate and scope the legacy financial sample befo
     const context=await read(locale)
     assert.deepEqual(context.sales,[{eventId:current,net:350,cash:0,card:350,merch:350,tokens:0}])
     assert.deepEqual(context.cashRegisters,rows)
+    assert.deepEqual(context.events,[selectedEvent])
+    assert.deepEqual(context.openIncidents,[selectedIncident])
+    assert.deepEqual(context.inventoryExceptions,[selectedInventory])
+    assert.deepEqual(context.guestlist,[selectedArtist])
+    assert.deepEqual(context.backstageHospitality,[selectedBackstage])
+    assert.deepEqual(context.artistPresence,[{eventId:current,name:selectedArtist.name,present:true,checkedIn:1,totalSpots:1,backstage:true}])
+    for(const table of Object.keys(contextRows))assert.equal(calls.find(x=>x.table===table).event,current)
     assert.deepEqual(context.unavailableSources,[])
     assert.match(context.salesClassification,/legacy/i)
     const saleCall=calls.find(x=>x.table==='sales_transactions'), registerCall=calls.find(x=>x.table==='sales_registers')
@@ -82,7 +107,27 @@ test('both Admin AI handlers validate and scope the legacy financial sample befo
     assert.deepEqual(registerCall.orders,['event_id','workplace_id'])
     assert.equal(registerCall.limit,100)
    }
+   for(const locale of ['nl','fr','en','de']){
+    for(const unusable of [undefined,'',' \n ']){
+     modelAnswer=unusable
+     await read(locale,true,502)
+    }
+   }
+   modelAnswer='local fixture only'
+   rejectModel=true
+   await read('nl',true,502)
+   rejectModel=false
+   for(const [table,source] of Object.entries({events:'events',incidents:'incidents',inventory_items:'inventory',
+    event_guestlist_entries:'guestlist',artist_backstage_checklists:'backstage',
+    upt_operational_alerts:'operationalAlerts',upt_recovery_readiness:'recovery'})){
+    failedSource=table
+    const outage=await read()
+    assert.deepEqual(outage.unavailableSources,[source])
+    assert.equal(outage.sales[0].net,350)
+   }
+   failedSource=null
    const all=await read('nl',false)
+   for(const table of Object.keys(contextRows))assert.equal(calls.find(x=>x.table===table).event,undefined)
    assert.equal(all.activeEventId,null)
    assert.deepEqual(all.sales,[{eventId:newer,net:100000,cash:100000,card:0,merch:0,tokens:100000}])
    assert.equal(all.cashRegisters.length,100)
