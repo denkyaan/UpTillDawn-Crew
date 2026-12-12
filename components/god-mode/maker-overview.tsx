@@ -51,7 +51,7 @@ const reportPriority={
 const dictionary={
  nl:{managedRead:'Beheerde leestoegang',schemaBasicPassed:'Alle basiscontroles van de database geslaagd. Geen vrijgavebewijs.',deployedMain:"Laatste geslaagde Main-deployment",schemaBlocked:'Productierelease geblokkeerd: ontbrekende databasestructuur',schemaUnknown:'Basiscontrole database niet bevestigd.',productionCode:'Laatst bevestigde productieversie',ciProduction:'CI production',deployProduction:'Deploy production',productionEnvironment:'Productie · live-omgeving · wijzigingen vereisen een afzonderlijke release',productionUnverified:'Productiecode niet onafhankelijk bevestigd. Een geslaagde CI is geen bewijs dat die versie live staat.',heading:'Technisch overzicht',intro:'De status van main-test, CI, deployments en foutherstel op één plaats. Personeelsbeheer blijft in Admin.',
   refresh:'Vernieuwen',loading:'Status controleren…',error:'De status kon niet worden opgehaald.',unknown:'Niet gecontroleerd',
-  passed:'Geslaagd',failed:'Mislukt',running:'Bezig',queued:'Wacht',cancelled:'Geannuleerd',outdated:'Andere commit',
+  passed:'Geslaagd',failed:'Mislukt',running:'Bezig',queued:'Wacht',cancelled:'Geannuleerd',timedOut:'Time-out',outdated:'Andere commit',
   source:'Broncode main',ci:'CI main',deploy:'Deploy main',reports:'Foutrapporten',needsMaker:'Makeractie nodig',
   errors:'Open fouten',inspected:'Meldingen gecontroleerd',none:'Geen Makeracties in de gecontroleerde lijst',
   openLogs:'Bekijk CI-logs',noRun:'Nog geen geverifieerde run voor deze versie',
@@ -69,7 +69,7 @@ const dictionary={
   environment:'Main-test · productie staat los van deze omgeving'},
  fr:{managedRead:'Lecture gérée',schemaBasicPassed:'Contrôles de base réussis. Cela ne valide pas la mise en production.',deployedMain:"Dernier déploiement Main réussi",schemaBlocked:'Version bloquée : structure de base de données manquante',schemaUnknown:'Vérification de base de la base de données non confirmée.',productionCode:'Dernière version de production confirmée',ciProduction:'CI production',deployProduction:'Deploy production',productionEnvironment:'Production · environnement réel · version validée séparément',productionUnverified:'La version en ligne n’est pas vérifiée indépendamment. Une CI réussie ne prouve pas la publication.',heading:'Tableau technique',intro:'État de main-test, CI, déploiements et réparation des erreurs au même endroit. Le personnel reste dans Admin.',
   refresh:'Actualiser',loading:'Vérification des états…',error:'Impossible de récupérer les états.',unknown:'Non vérifié',
-  passed:'Réussi',failed:'Échec',running:'En cours',queued:'En attente',cancelled:'Annulé',outdated:'Autre commit',
+  passed:'Réussi',failed:'Échec',running:'En cours',queued:'En attente',cancelled:'Annulé',timedOut:'Délai dépassé',outdated:'Autre commit',
   source:'Code main',ci:'CI main',deploy:'Deploy main',reports:'Rapports d’erreurs',needsMaker:'Action Créateur requise',
   errors:'Erreurs ouvertes',inspected:'Rapports vérifiés',none:'Aucune action requise dans les résultats vérifiés',
   openLogs:'Voir les journaux CI',noRun:'Aucune exécution vérifiée pour cette version',
@@ -87,7 +87,7 @@ const dictionary={
   environment:'Main-test · production distincte'},
  en:{managedRead:'Managed read access',schemaBasicPassed:'Basic database checks passed. This does not verify release readiness.',deployedMain:"Last successful Main deployment",schemaBlocked:'Production release blocked: missing database structure',schemaUnknown:'Basic database check not verified.',productionCode:'Last confirmed production version',ciProduction:'CI production',deployProduction:'Deploy production',productionEnvironment:'Production · live environment · separate release approval required',productionUnverified:'Live production revision has not been independently verified. Passing CI does not prove deployment.',heading:'Technical overview',intro:'Main-test status, CI, deployments and error recovery in one place. Personnel is managed in Admin.',
   refresh:'Refresh',loading:'Checking status…',error:'Unable to load status.',unknown:'Unverified',
-  passed:'Passed',failed:'Failed',running:'Running',queued:'Queued',cancelled:'Cancelled',outdated:'Different commit',
+  passed:'Passed',failed:'Failed',running:'Running',queued:'Queued',cancelled:'Cancelled',timedOut:'Timed out',outdated:'Different commit',
   source:'Main source',ci:'CI main',deploy:'Deploy main',reports:'Error reports',needsMaker:'Maker action needed',
   errors:'Open errors',inspected:'Reports checked',none:'No Maker actions in the checked reports',
   openLogs:'View CI logs',noRun:'No verified run for this version',
@@ -105,7 +105,7 @@ const dictionary={
   environment:'Main-test · production is separate'},
  de:{managedRead:'Verwalteter Lesezugriff',schemaBasicPassed:'Datenbank-Basisprüfungen erfolgreich. Keine Produktionsfreigabe.',deployedMain:"Letztes erfolgreiches Main-Deployment",schemaBlocked:'Produktionsfreigabe blockiert: Datenbankstruktur fehlt',schemaUnknown:'Datenbank-Basisprüfung nicht bestätigt.',productionCode:'Letzte bestätigte Produktionsversion',ciProduction:'CI production',deployProduction:'Deploy production',productionEnvironment:'Produktion · Live-Umgebung · separate Freigabe erforderlich',productionUnverified:'Die Live-Version ist nicht unabhängig bestätigt. Erfolgreiche CI beweist keine Bereitstellung.',heading:'Technische Übersicht',intro:'Main-Teststatus, CI, Deployments und Fehlerbehebung an einem Ort. Personalverwaltung bleibt in Admin.',
   refresh:'Aktualisieren',loading:'Status wird geprüft…',error:'Status konnte nicht geladen werden.',unknown:'Nicht geprüft',
-  passed:'Erfolgreich',failed:'Fehler',running:'Läuft',queued:'Wartet',cancelled:'Abgebrochen',outdated:'Anderer Commit',
+  passed:'Erfolgreich',failed:'Fehler',running:'Läuft',queued:'Wartet',cancelled:'Abgebrochen',timedOut:'Zeitüberschreitung',outdated:'Anderer Commit',
   source:'Main-Quellcode',ci:'CI main',deploy:'Deploy main',reports:'Fehlerberichte',needsMaker:'Maker-Aktion nötig',
   errors:'Offene Fehler',inspected:'Geprüfte Meldungen',none:'Keine Maker-Aufgaben in den geprüften Berichten',
   openLogs:'CI-Logs ansehen',noRun:'Kein verifizierter Lauf für diese Version',
@@ -155,13 +155,15 @@ export function MakerOverview({navigate,environment}:{navigate:(tab:Destination)
    .finally(()=>{if(!controller.signal.aborted)setLoading(false)})
   return()=>controller.abort()
  },[serial,environment])
+ const failed=(run:Run|null)=>['failure','timed_out','startup_failure'].includes(run?.conclusion??'')
  const label=(run:Run|null)=>{
   if(!run)return t.unknown
   if(!run.current)return t.outdated
   if(run.status==='in_progress')return t.running
   if(run.status==='queued'||run.status==='pending')return t.queued
   if(run.conclusion==='success')return t.passed
-  if(run.conclusion==='failure')return t.failed
+  if(run.conclusion==='timed_out')return t.timedOut
+  if(failed(run))return t.failed
   if(run.conclusion==='cancelled')return t.cancelled
   return t.unknown
  }
@@ -170,7 +172,7 @@ export function MakerOverview({navigate,environment}:{navigate:(tab:Destination)
   if(environment==='production'&&state.productionSchema?.ready===false)priority=t.schemaBlocked
   else if(environment==='production'&&state.productionSchema===null)priority=t.schemaUnknown
   else if(environment==='production'&&state.productionReleaseShaVerified!==true)priority=t.productionUnverified
-  else if(state.ci?.current&&state.ci.conclusion==='failure')priority=t.ciFailure
+  else if(state.ci?.current&&failed(state.ci))priority=t.ciFailure
   else if((state.reports?.needsMaker||0)>0)priority=t.required
   else if((state.reports?.failed||0)>0)priority=reportPriority[locale][0]
   else if((state.reports?.open||0)>0)priority=reportPriority[locale][1]

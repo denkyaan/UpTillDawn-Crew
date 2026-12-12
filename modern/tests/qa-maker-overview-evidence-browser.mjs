@@ -74,7 +74,7 @@ try{
     Object.defineProperty(AbortSignal,'any',{configurable:true,value:undefined})
     Object.defineProperty(AbortSignal,'timeout',{configurable:true,value:undefined})
    })
-   let phase='healthy',releasePending
+   let phase='healthy',releasePending,conclusion
    const calls=[],unexpected=[]
    const initial=origin+'/god-mode'
    await page.route('**/*',async route=>{
@@ -97,6 +97,10 @@ try{
      data.deployedSha=other
      data.deploy=run(105,main,'completed','success',other)
      data.githubRetryAt=Date.UTC(2026,11,12,10,20)
+    }else if(phase==='ci-conclusion'){
+     data.ci=run(104,main,'completed',conclusion)
+    }else if(phase==='deploy-timed-out'){
+     data.deploy=run(105,main,'completed','timed_out')
     }else if(phase==='ci-failed'){
      data.ci=run(104,main,'completed','failure')
     }else if(phase==='needs-maker'||phase==='report-failed'||phase==='report-open'){
@@ -154,6 +158,26 @@ try{
    await text(other.slice(0,8))
    await change('ci-failed')
    await text(words.failed);await nothing(words.cooldown)
+   const [timeout,stop,failed]={
+    nl:['Time-out','Geannuleerd','Mislukt'],fr:['Délai dépassé','Annulé','Échec'],
+    en:['Timed out','Cancelled','Failed'],de:['Zeitüberschreitung','Abgebrochen','Fehler'],
+   }[locale]
+   const ciBadge=overview.getByRole('link').filter({hasText:'Fixture run 104'})
+   for(const [result,label,needsInvestigation] of [
+    ['timed_out',timeout,true],['startup_failure',failed,true],
+    ['cancelled',stop,false],['neutral',words.unknown,false],
+   ]){
+    conclusion=result
+    await change('ci-conclusion')
+    assert.ok((await ciBadge.textContent()).includes('· '+label+' ·'))
+    if(needsInvestigation)await text(words.failed)
+    else await nothing(words.failed)
+    await nothing(currentGreen[locale])
+   }
+   await change('deploy-timed-out')
+   assert.ok((await overview.getByRole('link').filter({hasText:'Fixture run 105'}).textContent()).includes('· '+timeout+' ·'))
+   await text(words.pending);await nothing(currentGreen[locale])
+
    for(const [index,stage] of ['needs-maker','report-failed','report-open'].entries()){
     await change(stage);await text(reportPriorities[locale][index])
    }
@@ -176,7 +200,7 @@ try{
    await text(words.schema);await text('fixture_view')
    await change('healthy')
    await text(live.slice(0,8));await nothing(words.prod)
-   assert.deepEqual(calls,Array(12).fill('main').concat(Array(3).fill('production')))
+   assert.deepEqual(calls,Array(17).fill('main').concat(Array(3).fill('production')))
    assert.deepEqual(unexpected,[])
    await evidence?.finish(page)
    console.log(JSON.stringify({locale,mobile,readStates:calls.length,navigation:destinations.length,writes:0}))
