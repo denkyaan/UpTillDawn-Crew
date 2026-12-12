@@ -8,6 +8,12 @@
   en:{saved:'Action saved locally. Synchronization resumes when the connection returns.',event:'Event',workplace:'Workplace',operations:'Offline operational actions',updated:'Last updated online',events:'Events offline',workplaces:'Workplaces offline',shifts:'Shifts offline',emergency:'Emergency information offline',documents:'Documents offline',instructions:'Instructions offline',tasks:'Tasks offline',help:'Help offline',inventory:'Inventory offline',checklists:'Checklists offline',guestlist:'Entrance & Guestlist offline',sales:'Sales offline',wait:'WAITING FOR SYNC'},
   de:{saved:'Aktion lokal gespeichert. Die Synchronisierung wird fortgesetzt, sobald die Verbindung zurück ist.',event:'Veranstaltung',workplace:'Arbeitsplatz',operations:'Offline-Betriebsaktionen',updated:'Zuletzt online aktualisiert',events:'Veranstaltungen offline',workplaces:'Arbeitsplätze offline',shifts:'Schichten offline',emergency:'Notfallinformationen offline',documents:'Dokumente offline',instructions:'Anweisungen offline',tasks:'Aufgaben offline',help:'Hilfe offline',inventory:'Material offline',checklists:'Checklisten offline',guestlist:'Einlass & Gästeliste offline',sales:'Verkauf offline',wait:'WARTET AUF SYNC'}
  }[locale]
+ const A={
+  nl:{complete:'Afvinken',reopen:'Heropenen',guest:'Inchecken +1',cash:'Cash +1',card:'Kaart +1',failed:'Actie kon niet lokaal worden bewaard. Probeer opnieuw.'},
+  fr:{complete:'Cocher',reopen:'Rouvrir',guest:'Enregistrer une entrée +1',cash:'Espèces +1',card:'Carte +1',failed:'Impossible d’enregistrer l’action localement. Réessayez.'},
+  en:{complete:'Check off',reopen:'Reopen',guest:'Check in +1',cash:'Cash +1',card:'Card +1',failed:'Could not save this action locally. Try again.'},
+  de:{complete:'Abhaken',reopen:'Wieder öffnen',guest:'Einchecken +1',cash:'Bar +1',card:'Karte +1',failed:'Aktion konnte nicht lokal gespeichert werden. Versuche es erneut.'},
+ }[locale]
  function req(r){return new Promise((resolve,reject)=>{r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error)})}
  function txDone(tx){return new Promise((resolve,reject)=>{tx.oncomplete=()=>resolve();tx.onerror=()=>reject(tx.error);tx.onabort=()=>reject(tx.error)})}
  function shellDb(){return new Promise((resolve,reject)=>{const r=indexedDB.open('uptilldawn-offline-shell',1);r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error)})}
@@ -16,6 +22,27 @@
  function escape(value){return String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
  function section(title,html){const el=document.createElement('section');el.className='card';el.innerHTML='<h2>'+escape(title)+'</h2>'+html;return el}
  function btn(label,onClick,disabled=false){const b=document.createElement('button');b.type='button';b.textContent=label;b.disabled=disabled;b.onclick=onClick;return b}
+ function queuedButton(label,save,disabled=false){
+  const host=document.createElement('div')
+  host.dataset.offlineAction=label
+  const feedback=document.createElement('p')
+  feedback.className='bad'
+  feedback.setAttribute('role','status')
+  const button=btn(label,async()=>{
+   if(button.disabled)return
+   button.disabled=true
+   feedback.textContent=''
+   try{
+    await save()
+    button.textContent=T.wait
+   }catch{
+    feedback.textContent=A.failed
+    button.disabled=false
+   }
+  },disabled)
+  host.append(button,feedback)
+  return host
+ }
  function euro(cents){return new Intl.NumberFormat(localeTag,{style:'currency',currency:'EUR'}).format(Number(cents||0)/100)}
  async function enqueue(userId,type,payload){
   const db=await queueDb()
@@ -40,6 +67,7 @@
    documents=(await req(db.transaction('documents').objectStore('documents').getAll())||[]).filter(item=>item.userId===userId)
   }finally{db.close()}
   if(!data&&!documents.length)return
+  data=data??{}
 
   const main=document.querySelector('main')
   if(!main)return
@@ -49,7 +77,9 @@
 
   const stamp=document.createElement('section')
   stamp.className='card'
-  stamp.innerHTML='<h2>'+escape(T.operations)+'</h2><small>'+escape(T.updated)+': '+new Date(data.savedAt).toLocaleString(localeTag)+'</small><p id="offlineActionStatus" class="ok"></p>'
+  const savedAt=data.savedAt?new Date(data.savedAt):null
+  const updated=savedAt&&Number.isFinite(savedAt.getTime())?'<small>'+escape(T.updated)+': '+escape(savedAt.toLocaleString(localeTag))+'</small>':''
+  stamp.innerHTML='<h2>'+escape(T.operations)+'</h2>'+updated+'<p id="offlineActionStatus" class="ok" role="status"></p>'
   if(queue)main.insertBefore(stamp,queue);else main.append(stamp)
 
   const eventHtml=(data.events||[]).length?(data.events||[]).map(item=>'<article class="row" style="display:block"><strong>'+escape(item.name)+'</strong>'+(item.address?'<p>'+escape(item.address)+'</p>':'')+'<small>'+new Date(item.start_at).toLocaleString(localeTag)+' → '+new Date(item.end_at).toLocaleString(localeTag)+' · '+escape(item.status)+'</small></article>').join(''):'<p class="empty">Geen opgeslagen evenementen.</p>'
@@ -88,11 +118,9 @@
    for(const point of checklist.items||[]){
     const row=document.createElement('div');row.className='row'
     const label=document.createElement('span');label.textContent=(point.completed_at?'✓ ':'')+point.label
-    const action=btn(point.completed_at?'HEROPENEN':'AFVINKEN',async()=>{
-      await enqueue(userId,'checklist_item',{item_id:point.id,complete:!point.completed_at})
-      action.disabled=true
-      action.textContent=T.wait
-    },Boolean(point.requires_photo&&!point.completed_at))
+    const action=queuedButton(point.completed_at?A.reopen:A.complete,
+     ()=>enqueue(userId,'checklist_item',{item_id:point.id,complete:!point.completed_at}),
+     Boolean(point.requires_photo&&!point.completed_at))
     row.append(label,action);article.append(row)
    }
    checklistHost.append(article)
@@ -106,10 +134,8 @@
    const row=document.createElement('div');row.className='row'
    const left=document.createElement('div')
    left.innerHTML='<strong>'+escape(entry.name)+'</strong><small>'+escape(eventName(entry.event_id))+' · '+escape(entry.entry_type)+' · '+escape(entry.spots_checked_in)+'/'+escape(entry.spots_total)+' binnen</small>'
-   const action=btn('CHECK-IN +1',async()=>{
-    await enqueue(userId,'guestlist_checkin',{entry_id:entry.id,delta:1})
-    action.disabled=true;action.textContent=T.wait
-   },entry.spots_checked_in>=entry.spots_total)
+   const action=queuedButton(A.guest,()=>enqueue(userId,'guestlist_checkin',{entry_id:entry.id,delta:1}),
+    entry.spots_checked_in>=entry.spots_total)
    row.append(left,action);guestHost.append(row)
   }
   if(queue)main.insertBefore(guestSection,queue);else main.append(guestSection)
@@ -123,10 +149,7 @@
    const meta=document.createElement('small');meta.textContent=eventName(item.event_id)+' · '+workplaceName(item.workplace_id)+' · '+item.available_quantity+' beschikbaar'
    const controls=document.createElement('div');controls.className='actions'
    for(const method of ['cash','card']){
-    const action=btn(method==='cash'?'CASH +1':'KAART +1',async()=>{
-      await enqueue(userId,'sale',{item_id:item.id,quantity:1,payment_method:method})
-      action.disabled=true;action.textContent=T.wait
-    })
+    const action=queuedButton(A[method],()=>enqueue(userId,'sale',{item_id:item.id,quantity:1,payment_method:method}))
     controls.append(action)
    }
    article.append(title,meta,controls);saleHost.append(article)

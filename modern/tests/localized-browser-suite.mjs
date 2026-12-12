@@ -56,6 +56,8 @@ const files=[
   'modern/tests/qa-local-error-report-browser.mjs',
   'modern/tests/qa-maker-overview-evidence-browser.mjs',
   'modern/tests/qa-chromium-zero-hit-browser.mjs',
+  'modern/tests/qa-offline-shell-actions-browser.mjs',
+  'modern/tests/qa-offline-worker-cache-refresh-browser.mjs',
   'modern/tests/qa-local-weeztix-camera.mjs',
 ]
 const portGroups={
