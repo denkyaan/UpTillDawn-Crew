@@ -1,6 +1,9 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {exactMappedLocations,executedMappingPoint} from '../tooling/chromium-source-evidence.mjs'
+import {mkdirSync,mkdtempSync,rmSync,writeFileSync} from 'node:fs'
+import {tmpdir} from 'node:os'
+import {join} from 'node:path'
+import {builtBrowserChunkEvidence,exactMappedLocations,executedMappingPoint} from '../tooling/chromium-source-evidence.mjs'
 
 test('inner zero-count ranges mask executed outer ranges using half-open offsets',()=>{
  const ranges=[{startOffset:0,endOffset:100,count:1},{startOffset:10,endOffset:20,count:0},
@@ -20,4 +23,29 @@ test('only exact source contents map to an allowlisted repository path',()=>{
  assert.deepEqual(locations.map(x=>[x.file,x.offset,x.line]),[['app/page.tsx',0,1],['app/page.tsx',1,1]])
  assert.throws(()=>exactMappedLocations({...opts,loadSource:()=> 'stale'}),/STALE_MAP/)
  assert.throws(()=>exactMappedLocations({...opts,tracked:['app/other.tsx']}),/MISSING_SOURCE/)
+})
+
+test('a routed browser sample accepts one exact local built chunk, not a stale or ambiguous map',async()=>{
+ const root=mkdtempSync(join(tmpdir(),'upt-browser-chunk-'))
+ try{
+  const args={root,dist:join(root,'dist'),fixture:'unit-chunk',tracked:['runtime.ts'],
+   origin:'http://127.0.0.1:7777',outputDirectory:join(root,'out')}
+  const dir=join(args.dist,'assets')
+  mkdirSync(dir,{recursive:true})
+  const map=source=>JSON.stringify({version:3,sources:['../../runtime.ts'],sourcesContent:[source],names:[],mappings:'AAAA'})
+  writeFileSync(join(root,'runtime.ts'),'original')
+  writeFileSync(join(dir,'route.js.map'),map('original'))
+  writeFileSync(join(dir,'route.js'),'abc')
+  assert.equal(builtBrowserChunkEvidence({...args,outputDirectory:null}),null)
+  assert.throws(()=>builtBrowserChunkEvidence({...args,tracked:['unmapped.ts']}),/BUILT_CHUNK_UNRESOLVED/)
+  const evidence=builtBrowserChunkEvidence(args)
+  const script={url:args.origin+'/assets/route.js',source:'abc',
+   functions:[{ranges:[{startOffset:0,endOffset:3,count:1}]}]}
+  await assert.rejects(evidence.finish({coverage:{stopJSCoverage:async()=>[{...script,source:'unrelated'}]}}),/WRONG_BUNDLE/)
+  await evidence.finish({coverage:{stopJSCoverage:async()=>[script]}})
+  writeFileSync(join(dir,'route.js.map'),map('stale'))
+  assert.throws(()=>builtBrowserChunkEvidence(args),/STALE_MAP/)
+  writeFileSync(join(dir,'second.js.map'),map('original'))
+  assert.throws(()=>builtBrowserChunkEvidence(args),/BUILT_CHUNK_UNRESOLVED/)
+ }finally{rmSync(root,{recursive:true,force:true})}
 })

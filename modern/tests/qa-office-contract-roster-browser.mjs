@@ -3,10 +3,13 @@ import {createServer} from 'node:http'
 import {readFile} from 'node:fs/promises'
 import {join,resolve} from 'node:path'
 import {chromium} from 'playwright'
+import {builtBrowserChunkEvidence} from '../tooling/chromium-source-evidence.mjs'
 
 const port=55421, origin='http://127.0.0.1:'+port, database='http://127.0.0.1:54321'
 assert.equal(process.env.BOT_SUPABASE_URL,database,'DISPOSABLE_CI_DATABASE_REQUIRED')
 const root=resolve(process.env.QA_OFFICE_STATIC_ROOT||new URL('../dist',import.meta.url).pathname)
+const evidence=builtBrowserChunkEvidence({root:resolve(import.meta.dirname,'../..'),dist:root,origin,
+ fixture:'office-contract-route-runtime',tracked:['modern/src/original/runtime.tsx']})
 
 const actorId='8bf9ce34-a2c7-4a1f-bfff-76b309e31be4', eventId='77aa86bc-306a-4f69-be21-2fcff741642d'
 const actor={id:actorId,email:'office@example.invalid',aud:'authenticated',role:'authenticated',app_metadata:{},user_metadata:{},identities:[],created_at:'2026-01-01T00:00:00Z'}
@@ -63,6 +66,7 @@ try {
     return r.fulfill({status:200,json,headers})
    })
    const page=await ctx.newPage();page.setDefaultTimeout(7500)
+   await evidence?.start(page)
    const roster=page.locator('section').filter({has:page.getByRole('heading',{name:words[0],exact:true})})
    const create=roster.getByRole('link',{name:words[5],exact:true})
    for(const invalid of ['?event='+missingId,'?event=invalid','?event=','?event='+eventId+'&event='+missingId]){
@@ -77,6 +81,7 @@ try {
    await page.goto(selected,{waitUntil:'domcontentloaded'})
    await roster.getByRole('alert').getByText(words[2],{exact:true}).waitFor()
    assert.deepEqual(caseReads,[])
+   assert.equal(await create.count(),0,'no draft when the event itself could not be verified')
    errorAt='admin_artist_bookings'
    const retry=roster.getByRole('link',{name:words[3],exact:true})
    await (mobile?retry.tap():retry.click())
@@ -84,7 +89,9 @@ try {
    assert.equal(page.url(),selected)
    const retries=caseReads.length
    assert.ok(retries>=1&&caseReads.every(x=>x==='eq.'+eventId))
-   assert.equal(await create.count(),0)
+   assert.equal(await create.count(),1,'a list outage must not block drafting for a verified event')
+   assert.equal(await create.getAttribute('href'),'/portals/administration/modules/artists/new?contract=1&event='+eventId)
+   assert.equal(await roster.getByText(words[4],{exact:true}).count(),0,'a failed read is never presented as an empty list')
    empty=true;errorAt=''
    await (mobile?retry.tap():retry.click())
    await roster.getByText(words[4],{exact:true}).waitFor()
@@ -98,7 +105,9 @@ try {
    assert.equal(caseReads.length,retries+2)
    assert.ok(caseReads.every(x=>x==='eq.'+eventId))
    assert.equal(writes,0)
+   await evidence?.finish(page)
    console.log(JSON.stringify({locale,mobile,exactEventOnly:true,neverFallBack:true,outageRetry:true,trueEmpty:true,casesLinked:true}))
   }finally{await ctx.close()}
  }
+ evidence?.write()
 }finally{await browser?.close();await new Promise(r=>server.close(r))}
