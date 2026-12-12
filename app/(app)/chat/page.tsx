@@ -11,14 +11,29 @@ import { withRequestDeadline } from '@/lib/request-deadline'
 
 export const dynamic='force-dynamic'
 
-export default async function Page({searchParams,promotionOnly=false}:{searchParams?:Promise<{event?:string;workplace?:string;private?:string;channel?:string;message?:string;administration?:string}>;promotionOnly?:boolean}){
+type ChatPageProps={searchParams?:Promise<{event?:string;workplace?:string;private?:string;channel?:string;message?:string;administration?:string}>;promotionOnly?:boolean}
+
+async function chatRecovery(){
+  const locale=await requestUiLocale()
+  return <main className="mx-auto max-w-4xl p-4 md:p-8">
+    <ChatLoadRecovery message={translateRuntimeUi('Gesprekken konden niet worden geladen.',locale)} retry={translateRuntimeUi('Opnieuw proberen',locale)}/>
+  </main>
+}
+
+export default async function Page(props:ChatPageProps){
+  // Bound the whole initial read, even if a session lookup or query never settles after abort.
+  return withRequestDeadline(8_500,signal=>readChatPage(props,signal)).catch(error=>{
+    if(error?.name==='TimeoutError')return chatRecovery()
+    throw error
+  })
+}
+
+async function readChatPage({searchParams,promotionOnly=false}:ChatPageProps,chatSignal:AbortSignal){
   const params=searchParams?await searchParams:{}
-  const s=await createClient();const current=await getCurrentUser();if(!current)return null
+  const s=await createClient();const current=await getCurrentUser()
+  if(chatSignal.aborted)return null
+  if(!current)return null
   const user={id:current.id}
-  // Each request shares a deadline: an overloaded Main Supabase must not
-  // leave the entire Chat page streaming a skeleton indefinitely.
-  // RLS is unchanged; unavailable data never becomes visible to another role.
-  const chatSignal=AbortSignal.timeout(10_000)
   const [{data:channels,error},{data:directory},{data:privatePeers},{data:channelSummaries},{data:activeEvents},{data:chatEvents}]=await boundedQueries([
     s.from('chat_channels').select('*').in('kind',['organization','event','workplace','private']).order('created_at').abortSignal(chatSignal),
     s.rpc('upt_crew_directory').abortSignal(chatSignal),
@@ -28,12 +43,7 @@ export default async function Page({searchParams,promotionOnly=false}:{searchPar
     s.from('events').select('id,start_at,end_at,status,image_url').order('start_at').abortSignal(chatSignal),
   ],3)
 
-  if(error){
-    const locale=await requestUiLocale()
-    return <main className="mx-auto max-w-4xl p-4 md:p-8">
-      <ChatLoadRecovery message={translateRuntimeUi('Gesprekken konden niet worden geladen.',locale)} retry={translateRuntimeUi('Opnieuw proberen',locale)}/>
-    </main>
-  }
+  if(error)return chatRecovery()
 
   const promotionDirectory=promotionOnly?await s.rpc('upt_promotion_directory').abortSignal(chatSignal):null
   // The private-chat UI in Promotion shows only peers granted to that portal.

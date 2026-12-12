@@ -4,6 +4,7 @@ import {createServer} from 'node:http'
 import {readFile} from 'node:fs/promises'
 import {join,resolve} from 'node:path'
 import {chromium} from 'playwright'
+import {builtBrowserChunkEvidence} from '../tooling/chromium-source-evidence.mjs'
 
 const db='http://127.0.0.1:54321'
 assert.equal(process.env.BOT_SUPABASE_URL,db,'DISPOSABLE_CI_DATABASE_REQUIRED')
@@ -30,6 +31,9 @@ const server=createServer(async(req,res)=>{
 })
 await new Promise(r=>server.listen(0,'127.0.0.1',r))
 origin='http://127.0.0.1:'+server.address().port
+const evidence=process.env.UPT_BROWSER_EVIDENCE_ALL==='1'?builtBrowserChunkEvidence({
+ root:resolve(import.meta.dirname,'../..'),dist:root,origin,fixture:'chat-route-recovery',allSources:true,
+}):null
 let browser
 try{
  browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||undefined,args:['--no-sandbox']})
@@ -40,7 +44,7 @@ try{
     await ctx.addCookies([{name:'sb-127-auth-token',value:'base64-'+encode(session),url:origin},
      {name:'uptilldawn-language',value:locale,url:origin},{name:'uptilldawn-language-source',value:'account',url:origin}])
     await ctx.routeWebSocket('**/*',ws=>ws.close())
-    let failed=true, attempts=0, signing=0
+    let phase='unavailable', attempts=0, signing=0
     const writes=[]
     const headers={'access-control-allow-origin':origin,'access-control-allow-headers':'*','access-control-allow-methods':'GET,POST,HEAD,OPTIONS'}
     await ctx.route('**/*',async r=>{
@@ -56,7 +60,8 @@ try{
      }
      if(key==='chat_channels'){
       attempts++
-      if(failed)return respond(503,{code:'PGRST000',message:'fixture private error details'})
+      if(phase==='unavailable')return respond(503,{code:'PGRST000',message:'fixture private error details'})
+      if(phase==='stalled')return
      }
      if((method==='POST'&&!loc.pathname.includes('/rpc/'))||['PATCH','DELETE','PUT'].includes(method))writes.push(key)
      let json=key==='upt_current_session_context'?[profile]:
@@ -71,6 +76,11 @@ try{
     })
     const page=await ctx.newPage()
     page.setDefaultTimeout(15000)
+    await page.addInitScript(()=>{
+     const schedule=window.setTimeout.bind(window)
+     window.setTimeout=(fn,ms,...args)=>schedule(fn,ms===8500&&sessionStorage.getItem("fixture-chat-stalled")==="1"?700:ms,...args)
+    })
+    await evidence?.start(page)
     const target=origin+'/chat?channel='+channel.id
     await page.goto(target,{waitUntil:'domcontentloaded'})
     const recovery=page.locator('[data-chat-read-error="true"]')
@@ -78,17 +88,26 @@ try{
     assert.equal(await recovery.getByRole('alert').textContent(),message)
     assert.equal(signing,0,'mandatory read failure must not wait on avatars')
     const previous=attempts
-    failed=false
     const button=recovery.getByRole('button',{name:retry,exact:true})
-    if(width===390)await button.tap();else await button.click()
+    const activate=()=>width===390?button.tap():button.click()
+    phase='stalled'
+    await page.evaluate(()=>sessionStorage.setItem('fixture-chat-stalled','1'))
+    await page.goto(target,{waitUntil:'domcontentloaded'})
+    await recovery.getByRole('alert').filter({hasText:message}).waitFor({timeout:4000})
+    assert.equal(signing,0,'stalled mandatory data must not start a later read')
+    phase='healthy'
+    await page.evaluate(()=>sessionStorage.removeItem('fixture-chat-stalled'))
+    await activate()
     await page.locator('section textarea[maxlength="4000"]').waitFor({state:'visible'})
     assert.equal(await recovery.count(),0)
     assert.equal(page.url(),target,'same route, channel and portal')
     assert.ok(attempts>previous,'retry re-reads the existing channel state')
     assert.equal(signing,1,'workspace opens even when its private avatar read stalls')
     assert.deepEqual(writes,[])
+    await evidence?.finish(page)
     console.log('PASS chat route recovery '+locale+' '+width)
    }finally{await ctx.close()}
   }))
  }
+ evidence?.write()
 }finally{await browser?.close();await new Promise(r=>server.close(r))}

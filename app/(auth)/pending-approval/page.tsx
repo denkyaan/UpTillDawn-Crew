@@ -12,40 +12,56 @@ const COPY = {
     body: 'Je registratie is voltooid. Een beheerder moet je account nog goedkeuren voordat je het crewplatform kunt gebruiken.',
     info: 'Je hoeft geen nieuw account te maken. Zodra je account is goedgekeurd, krijg je bij je volgende bezoek automatisch toegang.',
     logout: 'Uitloggen',
+    unavailable: 'De goedkeuringsstatus kon niet worden gecontroleerd.',
+    retry: 'Controleer opnieuw',
   },
   fr: {
     heading: 'Compte en attente d’approbation',
     body: 'Votre inscription est terminée. Un administrateur doit encore approuver votre compte avant que vous puissiez utiliser la plateforme crew.',
     info: 'Vous ne devez pas créer un nouveau compte. Dès que votre compte est approuvé, vous aurez automatiquement accès lors de votre prochaine visite.',
     logout: 'Se déconnecter',
+    unavailable: 'Le statut d’approbation n’a pas pu être vérifié.',
+    retry: 'Vérifier à nouveau',
   },
   en: {
     heading: 'Account awaiting approval',
     body: 'Your registration is complete. An administrator still needs to approve your account before you can use the crew platform.',
     info: 'You do not need to create another account. Once approved, you will automatically get access on your next visit.',
     logout: 'Log out',
+    unavailable: 'The approval status could not be checked.',
+    retry: 'Check again',
   },
   de: {
     heading: 'Konto wartet auf Freigabe',
     body: 'Deine Registrierung ist abgeschlossen. Ein Administrator muss dein Konto noch freigeben, bevor du die Crew-Plattform verwenden kannst.',
     info: 'Du musst kein neues Konto erstellen. Sobald dein Konto freigegeben wurde, erhältst du beim nächsten Besuch automatisch Zugriff.',
     logout: 'Abmelden',
+    unavailable: 'Der Freigabestatus konnte nicht geprüft werden.',
+    retry: 'Erneut prüfen',
   },
 } as const
 
-export default async function PendingApprovalPage() {
-  const supabase = await createClient()
-  const { data: { user } } = await supabase.auth.getUser()
+function ApprovalRecovery({copy}:{copy:(typeof COPY)[keyof typeof COPY]}){
+  return <Card className="w-full max-w-md rounded-2xl border-border shadow-lg">
+    <CardHeader><h1 role="alert" className="text-xl font-bold">{copy.unavailable}</h1></CardHeader>
+    <CardContent><Button asChild variant="outline" className="w-full rounded-xl">
+      <a href="/pending-approval">{copy.retry}</a>
+    </Button></CardContent>
+  </Card>
+}
 
+export default async function PendingApprovalPage() {
+  const copy = COPY[await requestUiLocale()]
+  const supabase = await createClient()
+  const {data:{user},error:userError} = await supabase.auth.getUser()
+  if(userError?.name==='AuthRetryableFetchError')return <ApprovalRecovery copy={copy}/>
   if (!user) redirect('/login')
 
   const { data: rows, error } = await supabase.rpc('upt_current_session_context')
   const profile = error ? null : rows?.find(row => row.id === user.id)
-  if (profile?.account_blocked && !profile.is_owner) redirect('/disabled')
-  if (profile?.approved || profile?.is_owner) redirect('/')
-
-  const locale = await requestUiLocale()
-  const copy = COPY[locale]
+  if(!profile)return <ApprovalRecovery copy={copy}/>
+  if (profile.account_blocked && !profile.is_owner) redirect('/disabled')
+  if (profile.approved || profile.is_owner) redirect('/')
 
   return (
     <Card className="w-full max-w-md rounded-2xl border-border shadow-lg">

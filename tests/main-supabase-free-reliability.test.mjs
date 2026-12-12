@@ -23,7 +23,9 @@ test('QA retriable Auth failures remain narrowly bounded, with hard role-denial 
  assert.match(browser,/Supabase SSR authentication cookie/)
 })
 test('Chat terminates read-only Supabase queries, including the optional Promotion directory on the same deadline',()=>{
- assert.match(chat,/const chatSignal=AbortSignal\.timeout\(10_000\)/)
+ assert.match(chat,/withRequestDeadline\(8_500,signal=>readChatPage\(props,signal\)\)/)
+ assert.match(chat,/if\(error\?\.name==='TimeoutError'\)return chatRecovery\(\)/)
+ assert.match(chat,/await getCurrentUser\(\)\s+if\(chatSignal\.aborted\)return null/)
  assert.equal((chat.match(/\.abortSignal\(chatSignal\)/g)||[]).length,7)
  assert.match(chat,/boundedQueries\(\[/)
  assert.match(chat,/signedDirectoryPhotoUrls/)
