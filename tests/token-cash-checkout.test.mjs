@@ -29,3 +29,12 @@ test('tokens refuses fractional vouchers, stale or invalid input, and database c
  assert.equal(tokenCashQuote(counts,[998,1]).status,'ready')
  assert.equal(tokenCashQuote(counts,[999,1]).status,'limit')
 })
+
+test('real checkout limits are reported even before divisibility and minimum hints',()=>{
+ const mixed={...tariff,voucherCents:100,amounts:[200,1]}
+ assert.equal(tokenCashQuote(mixed,[500,1]).status,'limit')
+ assert.equal(tokenCashQuote(mixed,[499,1]).status,'not-divisible')
+ const tiny={...tariff,voucherCents:500,minimumCents:2000,amounts:[1,2000]}
+ assert.equal(tokenCashQuote(tiny,[999,0]).status,'below-minimum')
+ assert.equal(tokenCashQuote(tiny,[1000,0]).status,'limit')
+})

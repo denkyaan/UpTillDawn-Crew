@@ -2948,80 +2948,241 @@
   },
   {
     "file": "app/(app)/portals/administration/counterparties/page.tsx",
-    "line": 41,
+    "line": 34,
+    "kind": "input",
+    "label": "",
+    "handler": ""
+  },
+  {
+    "file": "app/(app)/portals/administration/counterparties/page.tsx",
+    "line": 117,
     "kind": "functie",
     "label": "CounterpartiesPage",
     "handler": "CounterpartiesPage"
   },
   {
     "file": "app/(app)/portals/administration/counterparties/page.tsx",
-    "line": 48,
-    "kind": "Link",
-    "label": "← {t.back}",
-    "handler": "href=\"/portals/administration\""
+    "line": 129,
+    "kind": "input",
+    "label": "",
+    "handler": ""
   },
   {
     "file": "app/(app)/portals/administration/counterparties/page.tsx",
-    "line": 49,
+    "line": 129,
+    "kind": "input",
+    "label": "",
+    "handler": ""
+  },
+  {
+    "file": "app/(app)/portals/administration/counterparties/page.tsx",
+    "line": 129,
+    "kind": "input",
+    "label": "",
+    "handler": ""
+  },
+  {
+    "file": "app/(app)/portals/administration/counterparties/page.tsx",
+    "line": 160,
+    "kind": "a",
+    "label": "{kind==='missing'?unavailableCopy.back:translateRuntimeUi('Opnieuw proberen',locale)}",
+    "handler": "href={kind==='missing'?pageHref(page):''}"
+  },
+  {
+    "file": "app/(app)/portals/administration/counterparties/page.tsx",
+    "line": 163,
+    "kind": "Link",
+    "label": "← {scope?({nl:'Terug naar boeking',fr:'Retour à la réservation',en:'Back to booking',de:'Zurück zur Buchung'} as const)[locale]:adminTool?\"Admin\":t.back}",
+    "handler": "href={scope?eventArtistWorkspacePath(scope.event,{view:\"booking\",bookingId:scope.booking}):adminTool?\"/admin\":\"/portals/administration\"}"
+  },
+  {
+    "file": "app/(app)/portals/administration/counterparties/page.tsx",
+    "line": 164,
     "kind": "h1",
     "label": "{t.title}",
     "handler": ""
   },
   {
     "file": "app/(app)/portals/administration/counterparties/page.tsx",
-    "line": 51,
+    "line": 165,
+    "kind": "form",
+    "label": "{scope&& } {t.search} {t.kind} {t.allKinds} {t.customer} {t.supplier} {t.both} {t.searchButton} {(query||kindFilter)&& {t.clear} }",
+    "handler": "action={scope?`/events/${scope.event}/command`:root}"
+  },
+  {
+    "file": "app/(app)/portals/administration/counterparties/page.tsx",
+    "line": 166,
+    "kind": "input",
+    "label": "",
+    "handler": ""
+  },
+  {
+    "file": "app/(app)/portals/administration/counterparties/page.tsx",
+    "line": 166,
+    "kind": "input",
+    "label": "",
+    "handler": ""
+  },
+  {
+    "file": "app/(app)/portals/administration/counterparties/page.tsx",
+    "line": 167,
+    "kind": "input",
+    "label": "",
+    "handler": ""
+  },
+  {
+    "file": "app/(app)/portals/administration/counterparties/page.tsx",
+    "line": 168,
+    "kind": "select",
+    "label": "{t.allKinds} {t.customer} {t.supplier} {t.both}",
+    "handler": ""
+  },
+  {
+    "file": "app/(app)/portals/administration/counterparties/page.tsx",
+    "line": 169,
+    "kind": "button",
+    "label": "{t.searchButton}",
+    "handler": ""
+  },
+  {
+    "file": "app/(app)/portals/administration/counterparties/page.tsx",
+    "line": 170,
+    "kind": "Link",
+    "label": "{t.clear}",
+    "handler": "href={root}"
+  },
+  {
+    "file": "app/(app)/portals/administration/counterparties/page.tsx",
+    "line": 173,
     "kind": "h2",
     "label": "{t.new}",
     "handler": ""
   },
   {
     "file": "app/(app)/portals/administration/counterparties/page.tsx",
-    "line": 52,
+    "line": 174,
     "kind": "form",
-    "label": "{t.name} {t.kind} {t.customer} {t.supplier} {t.both} {t.vat} {t.enterprise} {t.email} {t.save}",
+    "label": "{context} {t.name} {t.kind} {t.customer} {t.supplier} {t.both} {t.email} {t.save}",
     "handler": "action={addCounterparty}"
   },
   {
     "file": "app/(app)/portals/administration/counterparties/page.tsx",
-    "line": 53,
+    "line": 176,
     "kind": "input",
     "label": "",
     "handler": ""
   },
   {
     "file": "app/(app)/portals/administration/counterparties/page.tsx",
-    "line": 54,
+    "line": 177,
     "kind": "select",
     "label": "{t.customer} {t.supplier} {t.both}",
     "handler": ""
   },
   {
     "file": "app/(app)/portals/administration/counterparties/page.tsx",
-    "line": 55,
+    "line": 179,
     "kind": "input",
     "label": "",
     "handler": ""
   },
   {
     "file": "app/(app)/portals/administration/counterparties/page.tsx",
-    "line": 56,
-    "kind": "input",
-    "label": "",
-    "handler": ""
-  },
-  {
-    "file": "app/(app)/portals/administration/counterparties/page.tsx",
-    "line": 57,
-    "kind": "input",
-    "label": "",
-    "handler": ""
-  },
-  {
-    "file": "app/(app)/portals/administration/counterparties/page.tsx",
-    "line": 58,
+    "line": 181,
     "kind": "button",
     "label": "{t.save}",
     "handler": ""
+  },
+  {
+    "file": "app/(app)/portals/administration/counterparties/page.tsx",
+    "line": 187,
+    "kind": "h2",
+    "label": "{t.edit} : {selected.data.name}",
+    "handler": ""
+  },
+  {
+    "file": "app/(app)/portals/administration/counterparties/page.tsx",
+    "line": 188,
+    "kind": "form",
+    "label": "{context} {t.name} {t.kind} {t.customer} {t.supplier} {t.both} {t.email} {t.update}",
+    "handler": "action={updateCounterparty}"
+  },
+  {
+    "file": "app/(app)/portals/administration/counterparties/page.tsx",
+    "line": 190,
+    "kind": "input",
+    "label": "",
+    "handler": ""
+  },
+  {
+    "file": "app/(app)/portals/administration/counterparties/page.tsx",
+    "line": 191,
+    "kind": "input",
+    "label": "",
+    "handler": ""
+  },
+  {
+    "file": "app/(app)/portals/administration/counterparties/page.tsx",
+    "line": 191,
+    "kind": "input",
+    "label": "",
+    "handler": ""
+  },
+  {
+    "file": "app/(app)/portals/administration/counterparties/page.tsx",
+    "line": 191,
+    "kind": "input",
+    "label": "",
+    "handler": ""
+  },
+  {
+    "file": "app/(app)/portals/administration/counterparties/page.tsx",
+    "line": 192,
+    "kind": "input",
+    "label": "",
+    "handler": ""
+  },
+  {
+    "file": "app/(app)/portals/administration/counterparties/page.tsx",
+    "line": 193,
+    "kind": "select",
+    "label": "{t.customer} {t.supplier} {t.both}",
+    "handler": ""
+  },
+  {
+    "file": "app/(app)/portals/administration/counterparties/page.tsx",
+    "line": 195,
+    "kind": "input",
+    "label": "",
+    "handler": ""
+  },
+  {
+    "file": "app/(app)/portals/administration/counterparties/page.tsx",
+    "line": 197,
+    "kind": "button",
+    "label": "{t.update}",
+    "handler": ""
+  },
+  {
+    "file": "app/(app)/portals/administration/counterparties/page.tsx",
+    "line": 201,
+    "kind": "Link",
+    "label": "{t.edit}",
+    "handler": "href={editHref(item.id)}"
+  },
+  {
+    "file": "app/(app)/portals/administration/counterparties/page.tsx",
+    "line": 203,
+    "kind": "Link",
+    "label": "{t.previous}",
+    "handler": "href={pageHref(page-1)}"
+  },
+  {
+    "file": "app/(app)/portals/administration/counterparties/page.tsx",
+    "line": 203,
+    "kind": "Link",
+    "label": "{t.next}",
+    "handler": "href={pageHref(page+1)}"
   },
   {
     "file": "app/(app)/portals/administration/finance/page.tsx",
@@ -11298,6 +11459,69 @@
     "handler": ""
   },
   {
+    "file": "components/crew/staff-token-checkout.tsx",
+    "line": 37,
+    "kind": "functie",
+    "label": "StaffTokenCheckout",
+    "handler": "StaffTokenCheckout"
+  },
+  {
+    "file": "components/crew/staff-token-checkout.tsx",
+    "line": 58,
+    "kind": "h2",
+    "label": "{title}",
+    "handler": ""
+  },
+  {
+    "file": "components/crew/staff-token-checkout.tsx",
+    "line": 62,
+    "kind": "button",
+    "label": "{recheck}",
+    "handler": "onClick={()=>void retry()}"
+  },
+  {
+    "file": "components/crew/staff-token-checkout.tsx",
+    "line": 73,
+    "kind": "button",
+    "label": "{nextLabel}",
+    "handler": "onClick={()=>void next()}"
+  },
+  {
+    "file": "components/crew/staff-token-checkout.tsx",
+    "line": 117,
+    "kind": "button",
+    "label": "{rejectedAmount[locale].keep}",
+    "handler": "onClick={()=>setSelection(previous=>({...previous,rejected:false}))}"
+  },
+  {
+    "file": "components/crew/staff-token-checkout.tsx",
+    "line": 121,
+    "kind": "button",
+    "label": "{staffCashReturn[locale][0]}",
+    "handler": "onClick={()=>{releaseTender();setConfirm(false)}}"
+  },
+  {
+    "file": "components/crew/staff-token-checkout.tsx",
+    "line": 123,
+    "kind": "button",
+    "label": "{confirmLabel}",
+    "handler": "onClick={()=>{\n     const order=prepareTokenCashOrder(tariff,basket,quote.cashCents)\n     if(order)void submit(order)\n    }}"
+  },
+  {
+    "file": "components/crew/staff-token-checkout.tsx",
+    "line": 127,
+    "kind": "button",
+    "label": "{clear}",
+    "handler": "onClick={()=>setSelection({basket:tokenBasketFor(tariff.amounts),rejected:false})}"
+  },
+  {
+    "file": "components/crew/staff-token-checkout.tsx",
+    "line": 128,
+    "kind": "button",
+    "label": "{checkout}",
+    "handler": "onClick={()=>void verifyTender().then(valid=>{if(valid)setConfirm(true)})}"
+  },
+  {
     "file": "components/crew/staff-workplace-personnel.tsx",
     "line": 14,
     "kind": "functie",
@@ -18100,6 +18324,20 @@
     "kind": "functie",
     "label": "cn",
     "handler": "cn"
+  },
+  {
+    "file": "lib/venue/token-cash-checkout.ts",
+    "line": 10,
+    "kind": "functie",
+    "label": "tokenCashQuote",
+    "handler": "tokenCashQuote"
+  },
+  {
+    "file": "lib/venue/token-cash-checkout.ts",
+    "line": 25,
+    "kind": "functie",
+    "label": "prepareTokenCashOrder",
+    "handler": "prepareTokenCashOrder"
   },
   {
     "file": "lib/version-compatibility.ts",

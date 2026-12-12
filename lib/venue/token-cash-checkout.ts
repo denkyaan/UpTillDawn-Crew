@@ -11,8 +11,10 @@ export function tokenCashQuote(tariff:TokenTariff,basket:TokenBasket){
  const quote=tokenQuote({...tariff,allowHalf:false},basket)
  if(!Number.isSafeInteger(tariff.revision)||tariff.revision<1||tariff.revision>2_147_483_647)
   return {status:'invalid' as const}
+ if(quote.status==='invalid'||quote.status==='limit')return {status:quote.status}
+ if(quote.totalCents>tariff.voucherCents*maxTokenOrderVouchers||basket.some(count=>count>maxTokenTileQuantity))
+  return {status:'limit' as const}
  if(quote.status!=='ready')return {status:quote.status}
- if(quote.vouchers>maxTokenOrderVouchers||basket.some(count=>count>maxTokenTileQuantity))return {status:'limit' as const}
  const tiles=tariff.amounts.flatMap((amountCents,index)=>{
   const quantity=basket[index]
   return quantity>0?[{amountCents,quantity}]:[]

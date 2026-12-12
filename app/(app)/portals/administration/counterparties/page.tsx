@@ -7,6 +7,7 @@ import Link from 'next/link'
 import { redirect } from 'next/navigation'
 import { revalidatePath } from 'next/cache'
 import { requestUiLocale } from '@/lib/server-locale'
+import {translateRuntimeUi} from '@/lib/ui-translation-runtime'
 import {BillingAddressFields} from "@/components/administration/billing-address-fields"
 
 const translations = {
@@ -148,6 +149,16 @@ export default async function CounterpartiesPage({params:actorScope,searchParams
  const selectedId=typeof params.edit==='string'&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(params.edit)?params.edit:null
  const selected=selectedId?await db.from('admin_counterparties').select('id,name,kind,vat_number,enterprise_number,email,street_address,postal_code,city,country_code').eq('id',selectedId).maybeSingle():null
  const selectedError=Boolean(selectedId&&selected?.error)
+ const unavailableCopy={
+  nl:{list:'Relaties konden niet worden geladen.',record:'De gekozen relatie kon niet worden geladen.',missing:'Deze relatie is niet meer beschikbaar.',back:'Terug naar de lijst'},
+  fr:{list:'Impossible de charger les contacts.',record:'Impossible de charger le contact sélectionné.',missing:'Ce contact n’est plus disponible.',back:'Retour à la liste'},
+  en:{list:'Could not load counterparties.',record:'Could not load the selected counterparty.',missing:'This counterparty is no longer available.',back:'Back to the list'},
+  de:{list:'Kontakte konnten nicht geladen werden.',record:'Der ausgewählte Kontakt konnte nicht geladen werden.',missing:'Dieser Kontakt ist nicht mehr verfügbar.',back:'Zurück zur Liste'},
+ }[locale]
+ const readState=(kind:'list'|'record'|'missing')=><div data-counterparty-read-state={kind} data-no-translate className="space-y-2 rounded-xl border p-3">
+  <p role={kind==='missing'?'status':'alert'}>{unavailableCopy[kind]}</p>
+  <a href={kind==='missing'?pageHref(page):''} className="inline-flex rounded-lg border px-3 py-2 text-sm font-semibold">{kind==='missing'?unavailableCopy.back:translateRuntimeUi('Opnieuw proberen',locale)}</a>
+ </div>
  return <main className="mx-auto max-w-5xl space-y-6 p-4 pb-28 md:p-8">
   <Link href={scope?eventArtistWorkspacePath(scope.event,{view:"booking",bookingId:scope.booking}):adminTool?"/admin":"/portals/administration"} className="text-violet-400">← {scope?({nl:'Terug naar boeking',fr:'Retour à la réservation',en:'Back to booking',de:'Zurück zur Buchung'} as const)[locale]:adminTool?"Admin":t.back}</Link>
   <h1 className="text-3xl font-bold">{t.title}</h1>
@@ -171,7 +182,7 @@ export default async function CounterpartiesPage({params:actorScope,searchParams
    </form>
    {params.error==='1' && <p role="alert" className="mt-3 text-red-400">{t.error}</p>}
   </section>
-  {selectedError&&<p role="alert" className="rounded-xl border p-3 text-red-400">{t.error}</p>}
+  {selectedError?readState('record'):selectedId&&!selected?.data?readState('missing'):null}
   {selected?.data&&<section className="rounded-2xl border bg-card p-5">
    <h2 className="mb-4 font-semibold">{t.edit}: {selected.data.name}</h2>
    <form action={updateCounterparty} className="grid gap-3 sm:grid-cols-2">
@@ -187,7 +198,7 @@ export default async function CounterpartiesPage({params:actorScope,searchParams
    </form>
   </section>}
   <section className="rounded-2xl border bg-card p-5">
-   {error ? <p role="alert">{t.error}</p> : !rows?.length ? <p className="text-muted-foreground">{t.empty}</p> : <div className="space-y-3">{rows.map(item=><article key={item.id} className="border-b pb-3"><div className="flex items-center justify-between gap-3"><p className="font-semibold">{item.name}</p><Link href={editHref(item.id)} className="rounded-lg border px-3 py-2 text-sm text-violet-400">{t.edit}</Link></div><p className="text-sm text-muted-foreground">{item.kind} · {[item.vat_number,item.enterprise_number,item.email].filter(Boolean).join(' · ')}</p></article>)}</div>}
+   {error ? readState('list') : !rows?.length ? <p className="text-muted-foreground">{t.empty}</p> : <div className="space-y-3">{rows.map(item=><article key={item.id} className="border-b pb-3"><div className="flex items-center justify-between gap-3"><p className="font-semibold">{item.name}</p><Link href={editHref(item.id)} className="rounded-lg border px-3 py-2 text-sm text-violet-400">{t.edit}</Link></div><p className="text-sm text-muted-foreground">{item.kind} · {[item.vat_number,item.enterprise_number,item.email].filter(Boolean).join(' · ')}</p></article>)}</div>}
   </section>
   {!error&&(page>1||hasNext)&&<nav aria-label={t.page} className="flex items-center justify-between gap-3 rounded-xl border p-3"><span className="text-sm">{t.page} {page}</span><div className="flex gap-2">{page>1&&<Link href={pageHref(page-1)} className="rounded-lg border px-3 py-2 text-sm">{t.previous}</Link>}{hasNext&&<Link href={pageHref(page+1)} className="rounded-lg border px-3 py-2 text-sm">{t.next}</Link>}</div></nav>}
  </main>
