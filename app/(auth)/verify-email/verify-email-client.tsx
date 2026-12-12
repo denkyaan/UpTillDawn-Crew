@@ -52,14 +52,14 @@ export default function VerifyEmailClient() {
 
       <CardContent className="space-y-4 pt-2">
         {error && (
-          <div className="flex items-start gap-3 rounded-xl border border-destructive/30 bg-destructive/5 p-3">
+          <div role="alert" className="flex items-start gap-3 rounded-xl border border-destructive/30 bg-destructive/5 p-3">
             <AlertCircle className="h-5 w-5 shrink-0 text-destructive mt-0.5" />
-            <p className="text-sm text-destructive">{decodeURIComponent(error)}</p>
+            <p className="text-sm text-destructive">{error}</p>
           </div>
         )}
 
         {sent && (
-          <div className="flex items-start gap-3 rounded-xl border border-green-500/30 bg-green-500/5 p-3">
+          <div role="status" className="flex items-start gap-3 rounded-xl border border-green-500/30 bg-green-500/5 p-3">
             <CheckCircle2 className="h-5 w-5 shrink-0 text-green-600 mt-0.5" />
             <p className="text-sm text-green-700 dark:text-green-400">
               Verificatiemail verzonden. Controleer je inbox.
