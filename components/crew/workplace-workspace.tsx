@@ -303,8 +303,10 @@ export async function WorkplaceWorkspace({searchParams,workspace="crew"}:{search
     s.rpc('upt_shift_change_requests'),
     isAdmin?Promise.resolve({data:[],error:null}):s.rpc('upt_claimable_shifts'),
   ])
-  shiftChangeError=Boolean(shiftChangeRowsError||claimableRowsError)
-  shiftChangeRequests=(shiftChangeRows||[]).map(row=>({
+  const shiftRequestsLoaded=!shiftChangeRowsError&&Array.isArray(shiftChangeRows)
+  const claimableShiftsLoaded=!claimableRowsError&&Array.isArray(claimableRows)
+  shiftChangeError=!shiftRequestsLoaded||!claimableShiftsLoaded
+  shiftChangeRequests=(shiftRequestsLoaded?shiftChangeRows:[]).map(row=>({
     id:row.id,
     type:row.type==='swap'?'swap':row.type==='claim-open-shift'?'claim-open-shift':'replacement',
     shiftId:row.shift_id,
@@ -327,7 +329,7 @@ export async function WorkplaceWorkspace({searchParams,workspace="crew"}:{search
     targetWorkplaceName:row.target_workplace_name||null,
     isStale:row.is_stale,
   }))
-  claimableShifts=(claimableRows||[]).map(row=>({
+  claimableShifts=(claimableShiftsLoaded?claimableRows:[]).map(row=>({
     shiftId:row.shift_id,
     eventName:row.event_name,
     workplaceName:row.workplace_name,
@@ -349,7 +351,8 @@ export async function WorkplaceWorkspace({searchParams,workspace="crew"}:{search
       return {shiftId:shift.id,replacementResult,swapResult}
     }))
     for(const result of candidateResults){
-      if(result.replacementResult.error||result.swapResult.error){
+      if(result.replacementResult.error||result.swapResult.error||
+         !Array.isArray(result.replacementResult.data)||!Array.isArray(result.swapResult.data)){
         shiftChangeError=true
         continue
       }
@@ -412,9 +415,10 @@ export async function WorkplaceWorkspace({searchParams,workspace="crew"}:{search
     {StaffRegisterRehearsal&&rehearsal&&<Suspense fallback={null}><StaffRegisterRehearsal
       key={[user.id,rehearsal.event_id,rehearsal.id].join(':')} actorId={user.id} eventId={rehearsal.event_id}
       workplaceId={rehearsal.id} locale={locale}/></Suspense>}
-    {shiftChangeError&&<div className="rounded-xl border border-amber-500/40 bg-amber-500/5 p-4">
+    {shiftChangeError&&<div data-shift-change-load-failure data-no-translate className="space-y-2 rounded-xl border border-amber-500/40 bg-amber-500/5 p-4">
       <p className="text-sm font-bold text-amber-700">{shiftChangeCopy[locale].warning}</p>
-      <p className="mt-1 text-sm text-muted-foreground">{shiftChangeCopy[locale].warningText}</p>
+      <p role="status" className="text-sm text-muted-foreground">{shiftChangeCopy[locale].warningText}</p>
+      <a href="" className="inline-flex rounded-lg border px-3 py-2 text-sm font-semibold">{shiftChangeCopy[locale].retryLoad}</a>
     </div>}
     <ShiftChangeCenter
       locale={locale}

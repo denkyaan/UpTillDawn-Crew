@@ -101,6 +101,7 @@ export const shiftChangeCopy={
     swapReason:"Reden voor de ruil",
     swapButton:"DEZE RUIL AANVRAGEN",
     warning:"Planningwaarschuwing",
+    retryLoad:"Opnieuw proberen",
     warningText:"Niet alle shiftwijzigingen konden worden geladen. Je bestaande planning blijft behouden. Vernieuw de pagina.",
   },
   en:{
@@ -145,6 +146,7 @@ export const shiftChangeCopy={
     swapReason:"Reason for swap",
     swapButton:"REQUEST THIS SWAP",
     warning:"Scheduling warning",
+    retryLoad:"Try again",
     warningText:"Some shift changes could not load. Your schedule is unchanged. Refresh the page.",
   },
   fr:{
@@ -189,6 +191,7 @@ export const shiftChangeCopy={
     swapReason:"Motif de l’échange",
     swapButton:"DEMANDER CET ÉCHANGE",
     warning:"Avertissement de planning",
+    retryLoad:"Réessayer",
     warningText:"Certaines modifications n’ont pas pu être chargées. Le planning reste inchangé. Actualisez la page.",
   },
   de:{
@@ -233,6 +236,7 @@ export const shiftChangeCopy={
     swapReason:"Grund für den Tausch",
     swapButton:"DIESEN TAUSCH ANFRAGEN",
     warning:"Hinweis zum Dienstplan",
+    retryLoad:"Erneut versuchen",
     warningText:"Einige Dienständerungen konnten nicht geladen werden. Der Dienstplan bleibt unverändert. Laden Sie die Seite neu.",
   },
 } as const
