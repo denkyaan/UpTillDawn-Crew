@@ -3,6 +3,7 @@ import {createServer} from 'node:http'
 import {readFile} from 'node:fs/promises'
 import {join,resolve} from 'node:path'
 import {chromium} from 'playwright'
+import {builtBrowserChunkEvidence} from '../tooling/chromium-source-evidence.mjs'
 
 const db='http://127.0.0.1:54321'
 assert.equal(process.env.BOT_SUPABASE_URL,db,'DISPOSABLE_CI_DATABASE_REQUIRED')
@@ -18,17 +19,24 @@ const translations={
  en:['Your profile details were saved','It was not possible to confirm','Reload profile'],
  de:['Deine Profildaten wurden gespeichert','Es konnte nicht bestätigt werden','Profil neu laden'],
 }
+const readRetry={nl:'Opnieuw proberen',fr:'Réessayer',en:'Try again',de:'Erneut versuchen'}
+const readOnly=process.env.UPT_PROFILE_READ_ONLY==='1'
 const png=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAACklEQVR42mMAAQAABQABDQottAAAAABJRU5ErkJggg==','base64')
 const original=actorId+'/old.png', concurrent=actorId+'/from-another-device.png'
 let origin
 const server=createServer(async(req,res)=>{
  const {pathname}=new URL(req.url,origin), asset=pathname.startsWith('/assets/')||pathname.includes('.')?pathname:'/index.html'
- const types={js:'application/javascript',css:'text/css',html:'text/html',json:'application/json'}
+ const types={js:'application/javascript; charset=utf-8',css:'text/css; charset=utf-8',html:'text/html; charset=utf-8',json:'application/json'}
  try{res.setHeader('content-type',types[asset.split('.').at(-1)]||'application/octet-stream');res.end(await readFile(join(root,asset)))}
  catch{res.statusCode=404;res.end()}
 })
 await new Promise(r=>server.listen(0,'127.0.0.1',r))
 origin='http://127.0.0.1:'+server.address().port
+const profilePaths=['/settings','/portals/promotion/profile','/portals/administration/profile']
+const profileEvidence=process.env.UPT_LOCAL_ROUTE_SOURCE_MAP==='1'?new Map(profilePaths.map((path,i)=>[path,builtBrowserChunkEvidence({
+ root:resolve(import.meta.dirname,'../..'),dist:root,origin,fixture:'profile-routed-read-recovery-'+(i+1),
+ tracked:['app/(app)'+path+'/page.tsx'],
+})])):null
 let browser
 try{
  browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||undefined,args:['--no-sandbox']})
@@ -40,7 +48,7 @@ try{
     await ctx.addCookies([{name:'sb-127-auth-token',value:'base64-'+encode(session),url:origin},
      {name:'uptilldawn-language',value:locale,url:origin},{name:'uptilldawn-language-source',value:'account',url:origin}])
     await ctx.routeWebSocket('**/*',ws=>ws.close())
-    let storedPhoto=original,mode='preference',storedName='Fixture Person',deleted=[],updates=[],uploaded=[]
+    let storedPhoto=original,mode='preference',storedName='Fixture Person',deleted=[],updates=[],uploaded=[],failedRead='',adminProfile=false
     const media=new Set([original,concurrent]),signedReads=[]
     const headers={'access-control-allow-origin':origin,'access-control-allow-headers':'*','access-control-allow-methods':'GET,POST,DELETE,HEAD,OPTIONS'}
     await ctx.route('**/*',async r=>{
@@ -49,6 +57,7 @@ try{
      if(loc.origin!==db)return r.fulfill({status:404,json:{}})
      const respond=(status,json)=>r.fulfill({status,json,headers})
      if(method==='OPTIONS')return r.fulfill({status:204,headers})
+     if(key===failedRead)return r.fulfill({status:503,json:{code:'PGRST000',message:'PRIVATE diagnostic'},headers:{...headers,'retry-after':'0','access-control-expose-headers':'Retry-After'}})
      if(loc.pathname.startsWith('/storage/v1/object/')){
       const storage=decodeURIComponent(loc.pathname)
       if(storage.startsWith('/storage/v1/object/sign/profile-photos/')){
@@ -85,11 +94,11 @@ try{
      if(key==='upt_set_own_workplace_preference'&&mode==='preference')return respond(400,{code:'P0001',message:'PRIVATE preference rejected'})
      const profile={id:actorId,email:actor.email,full_name:storedName,home_address:'Fixture Street 42',phone_number:'0400000000',
       date_of_birth:'1994-01-01',national_register_number:'00000000000',iban:'BE00000000000000',profile_photo_url:storedPhoto}
-     let json=key==='upt_current_session_context'?[{...profile,role:'staff',effective_role:'staff',approved:true,account_blocked:false,is_owner:false,verified_email:actor.email}]:
+     let json=key==='upt_current_session_context'?[{...profile,role:adminProfile?'admin':'staff',effective_role:adminProfile?'admin':'staff',approved:true,account_blocked:false,is_owner:false,verified_email:actor.email}]:
       loc.pathname==='/auth/v1/user'?actor:
-      key==='upt_is_admin'||key==='upt_current_is_owner'?false:
+      key==='upt_is_admin'?adminProfile:key==='upt_current_is_owner'?false:
       key==='upt_can_manage_administration'?true:
-      key==='upt_my_portal_assignments'?[{portal:'administration',role:'administrative_staff',approved:true,revoked_at:null}]:
+      key==='upt_my_portal_assignments'?[{portal:'administration',role:'administrative_staff',approved:true,revoked_at:null},{portal:'promotion',role:'promoter',approved:true,revoked_at:null},{portal:'events',role:'event_staff',approved:true,revoked_at:null}]:
       ['upt_chat_unread_total','upt_notification_badge_count'].includes(key)?0:
       key==='upt_own_profile_details'?[profile]:
       key==='upt_own_workplace_preference'?workplace:
@@ -107,6 +116,43 @@ try{
     const photo=form.locator('input[name=photo]')
     const loadPhoto=()=>photo.setInputFiles({name:'fixture.png',mimeType:'image/png',buffer:png})
     const notice=form.locator('[data-profile-save-recovery]')
+    if(!old){
+     for(const path of profilePaths){
+      const evidence=profileEvidence?.get(path)
+      const url=path+'?source=profile'
+      for(const [key,reason] of [['upt_own_profile_details','profile'],['upt_own_workplace_preference','workplace'],['upt_profile_workplace_options','workplace']]){
+       failedRead=key
+       await evidence?.start(page)
+       await goto(url)
+       const warning=page.locator('[data-profile-read-feedback="'+reason+'"]')
+       await warning.getByRole('alert').waitFor()
+       assert.equal(await form.count(),0)
+       assert.doesNotMatch(await warning.textContent(),/PRIVATE diagnostic/)
+       failedRead=''
+       await evidence?.finish(page)
+       await evidence?.start(page)
+       await touch(warning.getByRole('link',{name:readRetry[locale],exact:true}))
+       await photo.waitFor()
+       assert.equal(await form.locator('select[name="preferred_workplace"]').inputValue(),workplace)
+       assert.equal(page.url(),origin+url)
+       assert.deepEqual(updates,[])
+       assert.deepEqual(uploaded,[])
+       assert.deepEqual(deleted,[])
+       await evidence?.finish(page)
+      }
+     }
+     adminProfile=true
+     failedRead='upt_profile_workplace_options'
+     await goto('/settings')
+     await photo.waitFor()
+     assert.equal(await form.locator('select[name="preferred_workplace"]').count(),0)
+     assert.equal(await page.locator('[data-profile-read-feedback]').count(),0)
+     assert.deepEqual(updates,[])
+     adminProfile=false
+     failedRead=''
+     console.log('PASS profile/workplace read recovery in all three profile routes',locale,mobile?'mobile':'desktop')
+     if(readOnly)return
+    }
     await goto('/settings')
     await loadPhoto()
     await touch(save)
@@ -172,4 +218,5 @@ try{
   }))
   if(old)break
  }
+ for(const evidence of profileEvidence?.values()??[])evidence?.write()
 }finally{await browser?.close();await new Promise(r=>server.close(r))}
