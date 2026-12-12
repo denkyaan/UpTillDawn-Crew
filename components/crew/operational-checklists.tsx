@@ -18,6 +18,13 @@ import {
   type OperationalChecklist,
 } from '@/lib/checklists'
 
+const operationalCopy = {
+  nl: { heading: 'Operationele checklists', read: 'Checklists konden niet worden geladen.', items: 'Checklistpunten konden niet worden geladen.', retry: 'Opnieuw proberen', create: 'Nieuwe checklist', workplace: 'Werkplek', choose: 'Kies een werkplek', kind: 'Soort checklist', kinds: { opening: 'Opstart', closing: 'Sluiting', safety: 'Veiligheid', custom: 'Aangepast' }, nameLabel: 'Checklistnaam', descriptionLabel: 'Omschrijving (optioneel)', descriptionHelp: 'Beschrijf wat het team met deze checklist moet controleren.', submit: 'Checklist aanmaken', photo: 'Bewijsfoto', photoHelp: 'Kies een JPEG-, PNG- of WebP-foto van maximaal 10 MB.' },
+  en: { heading: 'Operational checklists', read: 'Could not load checklists.', items: 'Could not load checklist items.', retry: 'Try again', create: 'New checklist', workplace: 'Workplace', choose: 'Choose a workplace', kind: 'Checklist type', kinds: { opening: 'Opening', closing: 'Closing', safety: 'Safety', custom: 'Custom' }, nameLabel: 'Checklist name', descriptionLabel: 'Description (optional)', descriptionHelp: 'Describe what the team should check with this checklist.', submit: 'Create checklist', photo: 'Evidence photo', photoHelp: 'Choose a JPEG, PNG or WebP photo up to 10 MB.' },
+  fr: { heading: 'Checklists opérationnelles', read: 'Impossible de charger les checklists.', items: 'Impossible de charger les points de la checklist.', retry: 'Réessayer', create: 'Nouvelle checklist', workplace: 'Poste de travail', choose: 'Choisir un poste', kind: 'Type de checklist', kinds: { opening: 'Ouverture', closing: 'Fermeture', safety: 'Sécurité', custom: 'Personnalisé' }, nameLabel: 'Nom de la checklist', descriptionLabel: 'Description (facultative)', descriptionHelp: 'Indiquez les points que l’équipe doit contrôler avec cette checklist.', submit: 'Créer la checklist', photo: 'Photo justificative', photoHelp: 'Choisissez une photo JPEG, PNG ou WebP de 10 Mo maximum.' },
+  de: { heading: 'Betriebliche Checklisten', read: 'Checklisten konnten nicht geladen werden.', items: 'Checklistenpunkte konnten nicht geladen werden.', retry: 'Erneut versuchen', create: 'Neue Checkliste', workplace: 'Arbeitsplatz', choose: 'Arbeitsplatz auswählen', kind: 'Checklistenart', kinds: { opening: 'Öffnung', closing: 'Schließung', safety: 'Sicherheit', custom: 'Benutzerdefiniert' }, nameLabel: 'Name der Checkliste', descriptionLabel: 'Beschreibung (optional)', descriptionHelp: 'Beschreibe, was das Team mit dieser Checkliste prüfen soll.', submit: 'Checkliste erstellen', photo: 'Nachweisfoto', photoHelp: 'Wähle ein JPEG-, PNG- oder WebP-Foto mit höchstens 10 MB.' },
+} as const
+
 export type ChecklistWorkplaceOption={
   id:string
   eventId:string
@@ -59,6 +66,12 @@ export async function OperationalChecklistPanel({
   locale?:SupportedUiLocale
   templatesExpanded?:boolean
 }){
+  const copy=operationalCopy[locale]
+  const readFailure=(what:'read'|'items')=><section data-operational-checklist-error="true" data-no-translate className="rounded-2xl border p-4">
+    <h2 className="text-xl font-black">{copy.heading}</h2>
+    <p role="status" className="mt-2 text-sm text-muted-foreground">{copy[what]}</p>
+    <a href="" className="inline-flex py-2 font-semibold underline">{copy.retry}</a>
+  </section>
   const s=await createClient()
   const deadline=AbortSignal.timeout(7000)
   // Read only allowed checklist rows before looking up related labels.
@@ -81,12 +94,7 @@ export async function OperationalChecklistPanel({
       .order('title').abortSignal(deadline):{data:[],error:null},
   ])
 
-  if(error){
-    return <section data-operational-checklist-error="true" className="rounded-2xl border p-4">
-      <h2 className="text-xl font-black">Operationele checklists</h2>
-      <p className="mt-2 text-sm text-muted-foreground">Checklists konden niet worden geladen.</p>
-    </section>
-  }
+  if(error)return readFailure('read')
 
   const visibleChecklists=(checklists||[]).filter(row=>(!kinds||kinds.includes(row.kind as ChecklistKind)) &&
     (!scope||(row.event_id===scope.eventId&&(!scope.workplaceId||row.workplace_id===scope.workplaceId))))
@@ -104,12 +112,7 @@ export async function OperationalChecklistPanel({
   const workplacesById=new Map(workplaceRows.map(row=>[row.id,row]))
   const eventsById=new Map(eventRows.map(row=>[row.id,row.name]))
 
-  if(itemError){
-    return <section data-operational-checklist-error="true" className="rounded-2xl border p-4">
-      <h2 className="text-xl font-black">Operationele checklists</h2>
-      <p className="mt-2 text-sm text-muted-foreground">Checklistpunten konden niet worden geladen.</p>
-    </section>
-  }
+  if(itemError)return readFailure('items')
 
   const photoUrls=await signedWorkMedia((items||[]).flatMap(item=>item.photo_path?[item.photo_path]:[]),
     (paths,seconds)=>s.storage.from('work-media').createSignedUrls(paths,seconds))
@@ -124,22 +127,25 @@ export async function OperationalChecklistPanel({
       workplaces={workplaceOptions.map(option=>({...option,catalogWorkplaceId:workplacesById.get(option.id)?.catalog_workplace_id??null}))}
       templates={templates||[]} failed={Boolean(templateError)} locale={locale} expanded={templatesExpanded}/>}
 
-    {canManage&&workplaceOptions.length>0&&<details className="rounded-xl border p-3">
-      <summary className="cursor-pointer font-semibold">Nieuwe checklist</summary>
+    {canManage&&workplaceOptions.length>0&&<details data-checklist-create data-no-translate className="rounded-xl border p-3">
+      <summary className="cursor-pointer font-semibold">{copy.create}</summary>
       <form action={createOperationalChecklist} className="mt-3 grid gap-2 md:grid-cols-2">
-        <select name="workplace_id" required className="rounded-lg border bg-background p-3">
-          <option value="">Werkplek…</option>
-          {workplaceOptions.map(option=><option key={option.id} value={option.id}>{option.label}</option>)}
-        </select>
-        <select name="kind" defaultValue={kinds?.[0]||"opening"} className="rounded-lg border bg-background p-3">
-          {(!kinds||kinds.includes("opening"))&&<option value="opening">Opstart</option>}
-          {(!kinds||kinds.includes("closing"))&&<option value="closing">Sluiting</option>}
-          {(!kinds||kinds.includes("safety"))&&<option value="safety">Veiligheid</option>}
-          {(!kinds||kinds.includes("custom"))&&<option value="custom">Custom</option>}
-        </select>
-        <input name="title" required maxLength={200} placeholder="Checklistnaam" className="rounded-lg border bg-background p-3"/>
-        <textarea name="description" maxLength={2000} placeholder="Omschrijving (optioneel)" className="rounded-lg border bg-background p-3"/>
-        <button className="rounded-lg bg-violet-600 p-3 font-bold text-white md:col-span-2">CHECKLIST AANMAKEN</button>
+        <label className="grid gap-1">{copy.workplace}
+          <select name="workplace_id" aria-label={copy.workplace} required defaultValue="" className="rounded-lg border bg-background p-3">
+            <option value="">{copy.choose}</option>
+            {workplaceOptions.map(option=><option key={option.id} value={option.id}>{option.label}</option>)}
+          </select>
+        </label>
+        <label className="grid gap-1">{copy.kind}
+          <select name="kind" aria-label={copy.kind} defaultValue={kinds?.[0]||"opening"} className="rounded-lg border bg-background p-3">
+            {(['opening','closing','safety','custom'] as const).filter(kind=>!kinds||kinds.includes(kind))
+              .map(kind=><option key={kind} value={kind}>{copy.kinds[kind]}</option>)}
+          </select>
+        </label>
+        <label className="grid gap-1">{copy.nameLabel}<input name="title" required maxLength={200} className="rounded-lg border bg-background p-3"/></label>
+        <label className="grid gap-1">{copy.descriptionLabel}<textarea name="description" aria-label={copy.descriptionLabel} aria-describedby="checklist-description-help" maxLength={2000} className="rounded-lg border bg-background p-3"/></label>
+        <p id="checklist-description-help" className="text-xs text-muted-foreground md:col-span-2">{copy.descriptionHelp}</p>
+        <button className="rounded-lg bg-violet-600 p-3 font-bold text-white md:col-span-2">{copy.submit}</button>
       </form>
     </details>}
 
@@ -204,7 +210,12 @@ export async function OperationalChecklistPanel({
                   {!completed&&!done&&<form action={completeOperationalChecklistItem} className="mt-3 grid gap-2 sm:grid-cols-[minmax(0,1fr)_auto]">
                     <input type="hidden" name="item_id" value={item.id}/>
                     {item.requires_photo
-                      ? <input name="photo" type="file" required accept="image/jpeg,image/png,image/webp" className="rounded-lg border bg-background p-2"/>
+                      ? <div data-no-translate className="grid gap-1">
+                         <label htmlFor={'checklist-photo-'+item.id}>{copy.photo}</label>
+                         <input id={'checklist-photo-'+item.id} name="photo" type="file" required
+                           aria-describedby={'checklist-photo-help-'+item.id} accept="image/jpeg,image/png,image/webp" className="rounded-lg border bg-background p-2"/>
+                         <span id={'checklist-photo-help-'+item.id} className="text-xs text-muted-foreground">{copy.photoHelp}</span>
+                       </div>
                       : <span className="self-center text-xs text-muted-foreground">Geen foto vereist.</span>}
                     <button className="rounded-lg bg-emerald-600 px-4 py-3 font-bold text-white">PUNT VOLTOOIEN</button>
                   </form>}

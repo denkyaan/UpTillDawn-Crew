@@ -19,7 +19,7 @@ const events=[record(one,'Synthetic Alpha'),record(two,'Synthetic Beta')]
 const postOne='6ebe57fe-949f-4e31-bb5f-da5b0456de88',postTwo='6cebaa98-4a05-4d49-a0ac-5dd31f8afbed'
 const evidence=process.env.UPT_LOCAL_ROUTE_SOURCE_MAP==='1'?builtBrowserChunkEvidence({
  root:resolve(import.meta.dirname,'../..'),dist:root,origin,fixture:'routed-briefing-scope',
- tracked:['components/crew/assignment-scope-fields.tsx','components/crew/checklist-template-panel.tsx'],
+ tracked:['components/crew/assignment-scope-fields.tsx','components/crew/checklist-template-panel.tsx','components/crew/operational-checklists.tsx'],
 }):null
 const labels={
  nl:['Het gekozen evenement of de werkplek is niet beschikbaar. Er wordt geen ander evenement geopend.','Opnieuw proberen'],
@@ -43,6 +43,14 @@ const templateCopy={
 }
 const lists=posts.map(({id,event_id},i)=>({id:i?'c-two':'c-one',workplace_id:id,event_id,kind:'opening',
  title:i?'Checklist Bravo':'Checklist Alpha',status:'open',created_at:'2034-01-01T10:00:00Z'}))
+const checklistHealthCopy={
+ nl:['Nieuwe checklist','Werkplek','Soort checklist','Checklistnaam','Omschrijving (optioneel)','Bewijsfoto','Checklists konden niet worden geladen.','Checklistpunten konden niet worden geladen.'],
+ en:['New checklist','Workplace','Checklist type','Checklist name','Description (optional)','Evidence photo','Could not load checklists.','Could not load checklist items.'],
+ fr:['Nouvelle checklist','Poste de travail','Type de checklist','Nom de la checklist','Description (facultative)','Photo justificative','Impossible de charger les checklists.','Impossible de charger les points de la checklist.'],
+ de:['Neue Checkliste','Arbeitsplatz','Checklistenart','Name der Checkliste','Beschreibung (optional)','Nachweisfoto','Checklisten konnten nicht geladen werden.','Checklistenpunkte konnten nicht geladen werden.'],
+}
+const photoItem={id:'fixture-check-photo',checklist_id:'c-two',label:'Fixture required checklist photo',required:true,requires_photo:true,
+ sort_order:1,completed_at:null,completed_by:null,photo_path:null}
 const server=createServer(async(req,res)=>{
  const {pathname}=new URL(req.url,origin), asset=pathname.startsWith('/assets/')||pathname.includes('.')?pathname:'/index.html'
  const types={js:'application/javascript; charset=utf-8',css:'text/css',html:'text/html; charset=utf-8',json:'application/json'}
@@ -62,7 +70,7 @@ try{
     await ctx.addCookies([{name:'sb-127-auth-token',value:'base64-'+encode(session),url:origin},
      {name:'uptilldawn-language',value:locale,url:origin},{name:'uptilldawn-language-source',value:'account',url:origin}])
     await ctx.routeWebSocket('**/*',ws=>ws.close())
-    let role='admin', outage=false,templateMode='normal'
+    let role='admin', outage=false,templateMode='normal',checklistMode='normal'
     const [templateField,notMatched,templateFailed]=templateCopy[locale]
     const reads=[],writes=[]
     const headers={'access-control-allow-origin':origin,'access-control-allow-headers':'*','access-control-allow-methods':'GET,POST,HEAD,OPTIONS'}
@@ -71,6 +79,9 @@ try{
      if(loc.origin===origin&&!loc.pathname.startsWith('/api'))return r.continue()
      if(loc.origin!==database)return r.fulfill({status:404,json:{}})
      if(method==='OPTIONS')return r.fulfill({status:204,headers})
+     if((key==='operational_checklists'&&checklistMode==='list')||(key==='checklist_items'&&checklistMode==='items'))
+      return r.fulfill({status:503,json:{code:'PGRST000',message:'PRIVATE diagnostic'},
+       headers:{...headers,'retry-after':'0','access-control-expose-headers':'Retry-After'}})
      if(key==='operational_checklists')reads.push([loc.searchParams.get('event_id'),loc.searchParams.get('workplace_id')])
      if(method==='POST'&&/checklist.*(set|create|complete|apply)|briefing.*create/.test(key))writes.push(key)
      if(key==='operational_checklist_templates'&&templateMode==='outage')return r.fulfill({status:503,json:{code:'PGRST000',message:'PRIVATE diagnostic'},
@@ -87,7 +98,7 @@ try{
       key==='event_members'?[{event_id:two,user_id:actorId}]:
       key==='events'?(role==='admin'?events:[events[1]]):
       key==='workplaces'?(role==='admin'?posts:[posts[1]]):
-      key==='operational_checklists'?lists:key==='operational_checklist_templates'?(templateMode==='foreign'?[templates[1]]:templates):[]
+      key==='operational_checklists'?lists:key==='checklist_items'?[photoItem]:key==='operational_checklist_templates'?(templateMode==='foreign'?[templates[1]]:templates):[]
      // An extra row deliberately proves UI validation as well as the actual query's event filter.
      if((r.request().headers().accept||'').includes('application/vnd.pgrst.object')&&Array.isArray(json))json=json[0]??null
      return r.fulfill({status:200,json,headers})
@@ -175,6 +186,47 @@ try{
      assert.deepEqual(writes,[])
     }
     if(!old){
+     const [newLabel,workplaceLabel,kindLabel,titleLabel,descriptionLabel,photoLabel,readFailed,itemsFailed]=checklistHealthCopy[locale]
+     const exact=origin+'/briefings?event='+two+'&workplace='+postTwo
+     await evidence?.start(page)
+     await goto(exact)
+     const create=checklist.locator('[data-checklist-create]')
+     await touch(create.getByText(newLabel,{exact:true}))
+     const workplace=create.getByLabel(workplaceLabel,{exact:true})
+     const kind=create.getByLabel(kindLabel,{exact:true})
+     const title=create.getByLabel(titleLabel,{exact:true})
+     const description=create.getByLabel(descriptionLabel,{exact:true})
+     assert.deepEqual(await workplace.locator('option').evaluateAll(nodes=>nodes.map(node=>node.value)),['',postTwo])
+     await workplace.selectOption(postTwo)
+     await kind.selectOption('safety')
+     await title.fill('Synthetic scoped checklist')
+     await description.fill('Only the fixture workplace')
+     const createForm=create.locator('form')
+     assert.deepEqual(await createForm.evaluate(node=>Object.fromEntries(new FormData(node))),{
+      workplace_id:postTwo,kind:'safety',title:'Synthetic scoped checklist',description:'Only the fixture workplace',
+     })
+     assert.ok(await description.getAttribute('aria-describedby'))
+     const photo=checklist.getByLabel(photoLabel,{exact:true})
+     assert.equal(await photo.getAttribute('accept'),'image/jpeg,image/png,image/webp')
+     assert.ok(await photo.getAttribute('aria-describedby'))
+     assert.equal(await photo.evaluate(node=>node.validity.valueMissing),true)
+     assert.deepEqual(writes,[])
+     await evidence?.finish(page)
+     const failure=page.locator('[data-operational-checklist-error]')
+     for(const [mode,description] of [['list',readFailed],['items',itemsFailed]]){
+      checklistMode=mode
+      await evidence?.start(page)
+      await goto(exact)
+      await failure.getByRole('status').getByText(description,{exact:true}).waitFor()
+      assert.equal(await checklist.count(),0)
+      assert.doesNotMatch(await failure.textContent(),/PRIVATE/)
+      await evidence?.finish(page)
+      checklistMode='normal'
+      await touch(failure.getByRole('link',{name:retry,exact:true}))
+      await checklist.getByText('Checklist Bravo',{exact:true}).waitFor()
+      assert.equal(page.url(),exact)
+      assert.deepEqual(writes,[])
+     }
      role='responsible_lead'
      reads.length=0
      await goto(origin+'/briefings?event='+one)

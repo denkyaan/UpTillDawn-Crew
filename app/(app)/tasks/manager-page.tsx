@@ -256,6 +256,7 @@ export default async function Page({searchParams}:{searchParams?:Promise<{event?
       userId={user.id}
       canManage={false}
       workplaceOptions={[]}
+      locale={locale}
     />}
 
     {!manager&&<InventoryPanel
