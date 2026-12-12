@@ -3,11 +3,22 @@ import {createServer} from 'node:http'
 import {readFile} from 'node:fs/promises'
 import {join,resolve} from 'node:path'
 import {chromium} from 'playwright'
+import {builtBrowserChunkEvidence} from '../tooling/chromium-source-evidence.mjs'
 
 const port=55435, origin='http://127.0.0.1:'+port, database='http://127.0.0.1:54321'
 assert.equal(process.env.BOT_SUPABASE_URL,database,'DISPOSABLE_CI_DATABASE_REQUIRED')
 const root=resolve(process.env.QA_OFFICE_STATIC_ROOT||new URL('../dist',import.meta.url).pathname)
 
+const evidence=process.env.UPT_LOCAL_ROUTE_SOURCE_MAP==='1'?builtBrowserChunkEvidence({
+ root:resolve(import.meta.dirname,'../..'),dist:root,origin,fixture:'promotion-assignment-routed',
+ tracked:['app/(app)/portals/promotion/tasks/page.tsx'],
+}):null
+const recoveryCopy={
+ nl:['Bewijsfoto','Je promotietoegang kon niet worden gecontroleerd. Probeer opnieuw voordat je een taak start of bewijs indient.','Opnieuw proberen'],
+ en:['Evidence photo','Could not check your promotion access. Try again before starting a task or submitting evidence.','Try again'],
+ fr:['Photo justificative','Impossible de vérifier votre accès à la promotion. Réessayez avant de démarrer une tâche ou d’envoyer une preuve.','Réessayer'],
+ de:['Nachweisfoto','Dein Promotionzugriff konnte nicht geprüft werden. Versuche es erneut, bevor du eine Aufgabe startest oder einen Nachweis einreichst.','Erneut versuchen'],
+}
 const actorId='8bf9ce34-a2c7-4a1f-bfff-76b309e31be4', eventId='77aa86bc-306a-4f69-be21-2fcff741642d'
 const actor={id:actorId,email:'office@example.invalid',aud:'authenticated',role:'authenticated',app_metadata:{},user_metadata:{},identities:[],created_at:'2026-01-01T00:00:00Z'}
 const profile={id:actorId,role:'staff',effective_role:'staff',approved:true,account_blocked:false,is_owner:false,full_name:'Fictieve medewerker',email:actor.email,verified_email:actor.email}
@@ -17,7 +28,7 @@ const session={access_token:encode({alg:'HS256'})+'.'+encode({sub:actorId,exp:ex
 const server=createServer(async(req,res)=>{
  const {pathname}=new URL(req.url,origin)
  const asset=pathname.startsWith('/assets/')||pathname.includes('.')?pathname:'/index.html'
- const types={js:'application/javascript',css:'text/css',html:'text/html',json:'application/json'}
+ const types={js:'application/javascript; charset=utf-8',css:'text/css',html:'text/html; charset=utf-8',json:'application/json'}
  try{res.setHeader('content-type',types[asset.split('.').at(-1)]||'application/octet-stream');res.end(await readFile(join(root,asset)))}
  catch{res.statusCode=404;res.end()}
 })
@@ -34,7 +45,7 @@ const fixtures=[
  {id:'82bc7c55-3b08-49dc-bcf2-bcceaa4c80d8',portal_scope:'event_operations',status:'NOT STARTED',title:'QA crew task',event:eventId},
  {id:'92bc7c55-3b08-49dc-bcf2-bcceaa4c80d8',portal_scope:null,status:'IN PROGRESS',title:'QA older event work',event:eventId},
  {id:'a2bc7c55-3b08-49dc-bcf2-bcceaa4c80d8',portal_scope:null,status:'IN PROGRESS',title:'QA known general promo',event:null},
-].map(x=>({...x,confirmed_at:null,created_at:'2026-01-01T10:00:00Z',tasks:{id:x.id,title:x.title,description:'',event_id:x.event,updated_at:'2026-01-01T10:00:00Z',promotion_only:x.event===null}}))
+].map(x=>({...x,confirmed_at:x.title==='QA known general promo'?'2026-01-02T10:00:00Z':null,created_at:'2026-01-01T10:00:00Z',tasks:{id:x.id,title:x.title,description:'',event_id:x.event,updated_at:'2026-01-01T10:00:00Z',promotion_only:x.event===null}}))
 let browser
 try{
  browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||undefined,args:['--no-sandbox']})
@@ -43,7 +54,7 @@ try{
   try{
    await ctx.addCookies([{name:'sb-127-auth-token',value:'base64-'+encode(session),url:origin},{name:'uptilldawn-language',value:locale,url:origin},{name:'uptilldawn-language-source',value:'account',url:origin}])
    await ctx.routeWebSocket('**/*',ws=>ws.close())
-   let summary=0,lists=0,writes=0
+   let summary=0,lists=0,writes=0,restriction='normal'
    await ctx.route('**/*',async r=>{
     const loc=new URL(r.request().url()), method=r.request().method(), key=loc.pathname.split('/').at(-1)
     if(loc.origin===origin&&!loc.pathname.startsWith('/api'))return r.continue()
@@ -58,8 +69,10 @@ try{
     }
     if(key==='upt_my_promotion_assignment_summary')summary++
     if(key==='upt_start_promotion_task'||key==='upt_submit_promotion_evidence')writes++
+    if(key==='upt_promotion_is_blocked'&&restriction==='unknown')return r.fulfill({status:503,json:{code:'PGRST000',message:'PRIVATE diagnostic'},
+     headers:{...headers,'retry-after':'0','access-control-expose-headers':'Retry-After'}})
     let json=key==='upt_current_session_context'?[profile]:loc.pathname==='/auth/v1/user'?actor:
-     key==='upt_is_admin'?false:key==='upt_promotion_is_blocked'?false:
+     key==='upt_is_admin'?false:key==='upt_promotion_is_blocked'?restriction==='blocked':
      key==='upt_my_portal_assignments'?[{portal:'promotion',role:'promoter',approved:true,revoked_at:null},{portal:'administration',role:'administrative_staff',approved:true,revoked_at:null}]:
      key==='upt_chat_unread_total'||key==='upt_notification_badge_count'?0:
      key==='upt_my_promotion_assignment_summary'?[{not_started:1,in_progress:1,unclassified:1}]:
@@ -72,6 +85,7 @@ try{
    await page.getByText(words[2]+': 1',{exact:true}).waitFor()
    const count=page.getByRole('region',{name:words[3],exact:true})
    assert.equal(await count.getByText('2',{exact:true}).count(),1)
+   await evidence?.start(page)
    await page.locator('a[href="/portals/promotion/tasks"]').last().click()
    await page.waitForURL(path)
    await page.getByRole('heading',{name:words[0],exact:true}).waitFor()
@@ -81,7 +95,35 @@ try{
    assert.equal(await page.locator('form input[name=assignment_id]').count(),3)
    assert.ok(summary>0&&lists>0)
    assert.equal(writes,0)
+   const [photo,notVerified,retryLabel]=recoveryCopy[locale]
+   const upload=page.getByLabel(photo,{exact:true})
+   await upload.waitFor()
+   assert.ok(await upload.getAttribute('aria-describedby'))
+   assert.equal(await upload.evaluate(node=>node.validity.valueMissing),true)
+   await evidence?.finish(page)
+   restriction='unknown'
+   await evidence?.start(page)
+   await page.reload()
+   await page.getByRole('alert').getByText(notVerified,{exact:true}).waitFor()
+   const retry=page.getByRole('link',{name:retryLabel,exact:true})
+   assert.equal(await page.locator('form input[name=assignment_id]').count(),0)
+   assert.doesNotMatch(await page.getByRole('alert').innerText(),/PRIVATE/)
+   await evidence?.finish(page)
+   restriction='normal'
+   await (mobile?retry.tap():retry.click())
+   await upload.waitFor()
+   assert.equal(page.url(),path)
+   restriction='blocked'
+   await evidence?.start(page)
+   await page.reload()
+   await page.getByRole('alert').waitFor()
+   assert.equal(await retry.count(),0)
+   assert.equal(await page.locator('form input[name=assignment_id]').count(),0)
+   assert.equal(await page.getByRole('alert').getByText(notVerified,{exact:true}).count(),0)
+   assert.equal(writes,0)
+   await evidence?.finish(page)
    console.log(JSON.stringify({locale,mobile,scopedList:true,knownGeneral:true,legacyClearlySeparate:true,countsExcludeCrew:true}))
   }finally{await ctx.close()}
  }
+ evidence?.write()
 }finally{await browser?.close();await new Promise(r=>server.close(r))}

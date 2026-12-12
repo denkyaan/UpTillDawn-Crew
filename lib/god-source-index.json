@@ -5636,80 +5636,94 @@
   },
   {
     "file": "app/(app)/portals/promotion/tasks/page.tsx",
-    "line": 62,
+    "line": 86,
     "kind": "functie",
     "label": "PromotionTasks",
     "handler": "PromotionTasks"
   },
   {
     "file": "app/(app)/portals/promotion/tasks/page.tsx",
-    "line": 82,
+    "line": 124,
     "kind": "Link",
     "label": "← {t.back}",
     "handler": "href=\"/portals/promotion\""
   },
   {
     "file": "app/(app)/portals/promotion/tasks/page.tsx",
-    "line": 83,
+    "line": 125,
     "kind": "h1",
     "label": "{t.title}",
     "handler": ""
   },
   {
     "file": "app/(app)/portals/promotion/tasks/page.tsx",
-    "line": 88,
+    "line": 129,
+    "kind": "a",
+    "label": "{recovery.retry}",
+    "handler": "href=\"\""
+  },
+  {
+    "file": "app/(app)/portals/promotion/tasks/page.tsx",
+    "line": 132,
     "kind": "h2",
     "label": "{item.tasks?.title??\"—\"}",
     "handler": ""
   },
   {
     "file": "app/(app)/portals/promotion/tasks/page.tsx",
-    "line": 88,
+    "line": 132,
     "kind": "form",
-    "label": "{t.start}",
+    "label": "{item.status===\"NOT STARTED\"?t.start:({nl:\"Wijzigingen bevestigen\",fr:\"Confirmer les modifications\",en:\"Confirm changes\",de:\"Änderungen bestätigen\"} as const)[locale]}",
     "handler": "action={changePromotionTaskStatus}"
   },
   {
     "file": "app/(app)/portals/promotion/tasks/page.tsx",
-    "line": 88,
+    "line": 132,
     "kind": "input",
     "label": "",
     "handler": ""
   },
   {
     "file": "app/(app)/portals/promotion/tasks/page.tsx",
-    "line": 88,
-    "kind": "button",
-    "label": "{t.start}",
-    "handler": ""
-  },
-  {
-    "file": "app/(app)/portals/promotion/tasks/page.tsx",
-    "line": 88,
+    "line": 132,
     "kind": "form",
-    "label": "{({nl:\"Bewijs indienen\",fr:\"Envoyer la preuve\",en:\"Submit evidence\",de:\"Nachweis senden\"} as const)[locale]} {(()=>{const status=evidenceRows.find(e=>e.assignment_id===item.id)?.ve",
+    "label": "{recovery.photo} {recovery.help} {({nl:\"Bewijs indienen\",fr:\"Envoyer la preuve\",en:\"Submit evidence\",de:\"Nachweis senden\"} as const)[locale]} {(()=>{const status=evidenceByAssignme",
     "handler": "action={submitPromotionEvidence}"
   },
   {
     "file": "app/(app)/portals/promotion/tasks/page.tsx",
-    "line": 88,
+    "line": 132,
     "kind": "input",
     "label": "",
     "handler": ""
   },
   {
     "file": "app/(app)/portals/promotion/tasks/page.tsx",
-    "line": 88,
+    "line": 134,
     "kind": "input",
     "label": "",
     "handler": ""
   },
   {
     "file": "app/(app)/portals/promotion/tasks/page.tsx",
-    "line": 88,
+    "line": 137,
     "kind": "button",
     "label": "{({nl:\"Bewijs indienen\",fr:\"Envoyer la preuve\",en:\"Submit evidence\",de:\"Nachweis senden\"} as const)[locale]}",
     "handler": ""
+  },
+  {
+    "file": "app/(app)/portals/promotion/tasks/page.tsx",
+    "line": 138,
+    "kind": "Link",
+    "label": "{({nl:\"Vorige\",fr:\"Précédent\",en:\"Previous\",de:\"Zurück\"} as const)[locale]}",
+    "handler": "href={`/portals/promotion/tasks?page=${page-1}`}"
+  },
+  {
+    "file": "app/(app)/portals/promotion/tasks/page.tsx",
+    "line": 138,
+    "kind": "Link",
+    "label": "{({nl:\"Volgende\",fr:\"Suivant\",en:\"Next\",de:\"Weiter\"} as const)[locale]}",
+    "handler": "href={`/portals/promotion/tasks?page=${page+1}`}"
   },
   {
     "file": "app/(app)/portals/roles/page.tsx",
@@ -8051,199 +8065,248 @@
   },
   {
     "file": "components/administration/operational-work-queue.tsx",
-    "line": 45,
+    "line": 61,
     "kind": "functie",
     "label": "OperationalWorkQueue",
     "handler": "OperationalWorkQueue"
   },
   {
     "file": "components/administration/operational-work-queue.tsx",
-    "line": 50,
+    "line": 70,
     "kind": "h2",
     "label": "{t.title}",
     "handler": ""
   },
   {
     "file": "components/administration/operational-work-queue.tsx",
-    "line": 51,
+    "line": 72,
+    "kind": "a",
+    "label": "{availability.retry}",
+    "handler": "href=\"\""
+  },
+  {
+    "file": "components/administration/operational-work-queue.tsx",
+    "line": 88,
+    "kind": "h2",
+    "label": "{t.title}",
+    "handler": ""
+  },
+  {
+    "file": "components/administration/operational-work-queue.tsx",
+    "line": 89,
     "kind": "form",
     "label": "{t.name} {t.deadline} {t.event} {t.none} {events.map(e=> {e.name} )} {t.details} {t.create}",
     "handler": "action={saveCase}"
   },
   {
     "file": "components/administration/operational-work-queue.tsx",
-    "line": 51,
+    "line": 89,
     "kind": "input",
     "label": "",
     "handler": ""
   },
   {
     "file": "components/administration/operational-work-queue.tsx",
-    "line": 52,
+    "line": 90,
     "kind": "input",
     "label": "",
     "handler": ""
   },
   {
     "file": "components/administration/operational-work-queue.tsx",
-    "line": 53,
+    "line": 91,
     "kind": "input",
     "label": "",
     "handler": ""
   },
   {
     "file": "components/administration/operational-work-queue.tsx",
-    "line": 54,
+    "line": 92,
     "kind": "select",
     "label": "{t.none} {events.map(e=> {e.name} )}",
     "handler": ""
   },
   {
     "file": "components/administration/operational-work-queue.tsx",
-    "line": 55,
+    "line": 93,
     "kind": "textarea",
     "label": "",
     "handler": ""
   },
   {
     "file": "components/administration/operational-work-queue.tsx",
-    "line": 56,
+    "line": 94,
     "kind": "button",
     "label": "{t.create}",
     "handler": ""
   },
   {
     "file": "components/administration/operational-work-queue.tsx",
-    "line": 59,
+    "line": 96,
+    "kind": "Link",
+    "label": "{value==='all'?t.all:t[value]}",
+    "handler": "href={pageHref(1,value)}"
+  },
+  {
+    "file": "components/administration/operational-work-queue.tsx",
+    "line": 98,
+    "kind": "a",
+    "label": "{workQueueAvailability[locale].retry}",
+    "handler": "href=\"\""
+  },
+  {
+    "file": "components/administration/operational-work-queue.tsx",
+    "line": 100,
+    "kind": "Link",
+    "label": "{missingCaseCopy[locale][1]}",
+    "handler": "href={pageHref(1,'all')}"
+  },
+  {
+    "file": "components/administration/operational-work-queue.tsx",
+    "line": 101,
     "kind": "form",
     "label": "{t.name} {t.deadline} {t.details} {t.save}",
     "handler": "action={saveCase}"
   },
   {
     "file": "components/administration/operational-work-queue.tsx",
-    "line": 59,
+    "line": 101,
     "kind": "input",
     "label": "",
     "handler": ""
   },
   {
     "file": "components/administration/operational-work-queue.tsx",
-    "line": 59,
+    "line": 101,
     "kind": "input",
     "label": "",
     "handler": ""
   },
   {
     "file": "components/administration/operational-work-queue.tsx",
-    "line": 59,
+    "line": 101,
     "kind": "input",
     "label": "",
     "handler": ""
   },
   {
     "file": "components/administration/operational-work-queue.tsx",
-    "line": 59,
+    "line": 101,
     "kind": "input",
     "label": "",
     "handler": ""
   },
   {
     "file": "components/administration/operational-work-queue.tsx",
-    "line": 59,
+    "line": 101,
     "kind": "input",
     "label": "",
     "handler": ""
   },
   {
     "file": "components/administration/operational-work-queue.tsx",
-    "line": 59,
+    "line": 101,
     "kind": "input",
     "label": "",
     "handler": ""
   },
   {
     "file": "components/administration/operational-work-queue.tsx",
-    "line": 59,
+    "line": 101,
     "kind": "textarea",
     "label": "",
     "handler": ""
   },
   {
     "file": "components/administration/operational-work-queue.tsx",
-    "line": 59,
+    "line": 101,
     "kind": "button",
     "label": "{t.save}",
     "handler": ""
   },
   {
     "file": "components/administration/operational-work-queue.tsx",
-    "line": 60,
+    "line": 102,
     "kind": "form",
-    "label": "{['open','rejected'].includes(row.status)&& {t.submit} } {row.status==='submitted'&&access.user.realIsAdmin&& {t.approve} {t.reject} } {row.status==='approved'&& {t.complete} }",
+    "label": "{['open','rejected'].includes(row.status)&& {t.submit} } {row.status==='submitted'&&access.user.realIsAdmin&& {t.reason} {t.approve} {t.reject} } {row.status==='approved'&& {t.comp",
     "handler": "action={saveCase}"
   },
   {
     "file": "components/administration/operational-work-queue.tsx",
-    "line": 60,
+    "line": 102,
     "kind": "input",
     "label": "",
     "handler": ""
   },
   {
     "file": "components/administration/operational-work-queue.tsx",
-    "line": 60,
+    "line": 102,
     "kind": "input",
     "label": "",
     "handler": ""
   },
   {
     "file": "components/administration/operational-work-queue.tsx",
-    "line": 60,
+    "line": 102,
     "kind": "input",
     "label": "",
     "handler": ""
   },
   {
     "file": "components/administration/operational-work-queue.tsx",
-    "line": 60,
+    "line": 102,
     "kind": "input",
     "label": "",
     "handler": ""
   },
   {
     "file": "components/administration/operational-work-queue.tsx",
-    "line": 61,
+    "line": 103,
     "kind": "button",
     "label": "{t.submit}",
     "handler": ""
   },
   {
     "file": "components/administration/operational-work-queue.tsx",
-    "line": 62,
+    "line": 104,
     "kind": "input",
     "label": "",
     "handler": ""
   },
   {
     "file": "components/administration/operational-work-queue.tsx",
-    "line": 62,
+    "line": 104,
     "kind": "button",
     "label": "{t.approve}",
     "handler": ""
   },
   {
     "file": "components/administration/operational-work-queue.tsx",
-    "line": 62,
+    "line": 104,
     "kind": "button",
     "label": "{t.reject}",
     "handler": ""
   },
   {
     "file": "components/administration/operational-work-queue.tsx",
-    "line": 63,
+    "line": 105,
     "kind": "button",
     "label": "{t.complete}",
     "handler": ""
+  },
+  {
+    "file": "components/administration/operational-work-queue.tsx",
+    "line": 111,
+    "kind": "Link",
+    "label": "{t.previous}",
+    "handler": "href={pageHref(currentPage-1)}"
+  },
+  {
+    "file": "components/administration/operational-work-queue.tsx",
+    "line": 112,
+    "kind": "Link",
+    "label": "{t.next}",
+    "handler": "href={pageHref(currentPage+1)}"
   },
   {
     "file": "components/administration/peppol-document-fields.tsx",
