@@ -182,6 +182,7 @@ const mappedRouteSources=[
  'components/administration/live-register-catalog.tsx',
  'components/crew/assignment-scope-fields.tsx',
  'components/crew/checklist-template-panel.tsx',
+ 'components/crew/operational-checklists.tsx',
  'components/administration/artist-contract-roster.tsx',
  'app/(app)/portals/administration/modules/contracts/page.tsx',
  'app/(app)/portals/administration/modules/[slug]/page.tsx',
