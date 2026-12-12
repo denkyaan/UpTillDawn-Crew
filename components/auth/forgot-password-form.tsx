@@ -71,7 +71,7 @@ export default function ForgotPasswordForm({ initialError = null }: { initialErr
         ) : (
           <>
             {error && (
-              <div className="flex items-start gap-3 rounded-xl border border-destructive/30 bg-destructive/5 p-3">
+              <div role="alert" className="flex items-start gap-3 rounded-xl border border-destructive/30 bg-destructive/5 p-3">
                 <AlertCircle className="h-5 w-5 shrink-0 text-destructive mt-0.5" />
                 <p className="text-sm text-destructive">{error}</p>
               </div>

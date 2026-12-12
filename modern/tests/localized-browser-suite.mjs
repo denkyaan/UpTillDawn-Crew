@@ -10,6 +10,7 @@ const files=[
   'modern/tests/qa-sales-filter-retry-browser.mjs',
   'modern/tests/qa-role-navigation-languages-browser.mjs',
   'modern/tests/qa-main-route-recovery-browser.mjs',
+  'modern/tests/qa-account-recovery-browser.mjs',
   'modern/tests/qa-notification-dismiss-keyboard-browser.mjs',
   'modern/tests/qa-notification-inbox-recovery-browser.mjs',
   'modern/tests/qa-office-document-scope-browser.mjs',

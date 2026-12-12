@@ -44,7 +44,7 @@ export default function ResetPasswordPage(){
       <div className="text-center"><h1 className="text-xl font-bold">Nieuw wachtwoord</h1><p className="text-sm text-muted-foreground">Gebruik minstens {PASSWORD_MIN_LENGTH} tekens met kleine letter, hoofdletter, cijfer en symbool.</p></div>
     </CardHeader>
     <CardContent className="space-y-4">
-      {error&&<div className="flex gap-2 rounded-xl border border-destructive/30 bg-destructive/5 p-3 text-sm text-destructive"><AlertCircle className="h-5 w-5 shrink-0"/>{error}</div>}
+      {error&&<div role="alert" className="flex gap-2 rounded-xl border border-destructive/30 bg-destructive/5 p-3 text-sm text-destructive"><AlertCircle className="h-5 w-5 shrink-0"/>{error}</div>}
       {success&&<div className="flex gap-2 rounded-xl border border-green-500/30 bg-green-500/5 p-3 text-sm text-green-600"><CheckCircle2 className="h-5 w-5 shrink-0"/>{success}</div>}
       <form onSubmit={submit} className="space-y-4">
         <div className="space-y-1.5">
