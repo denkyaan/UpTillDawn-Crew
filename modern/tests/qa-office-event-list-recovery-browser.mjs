@@ -72,6 +72,11 @@ try{
      key==='events'&&state==='paged'?pagedEvents.slice(Number(loc.searchParams.get('offset')||0),Number(loc.searchParams.get('offset')||0)+Number(loc.searchParams.get('limit')||101)):
      key==='admin_operational_obligations'?[{id:caseId,title:'Fictional existing case',status:'open',details:'Fixture note',due_at:'2026-01-04T00:00:00Z',review_note:null,created_by:id,updated_at:'2026-01-02T00:00:00Z'}]:[]
     if((r.request().headers().accept||'').includes('application/vnd.pgrst.object')&&Array.isArray(json))json=json[0]??null
+    if(key==='events'&&Array.isArray(json)){
+     const offset=Number(loc.searchParams.get('offset')||0),total=state==='paged'?pagedEvents.length:json.length
+     const range=(json.length?`${offset}-${offset+json.length-1}`:'*')+'/'+total
+     return r.fulfill({json,headers:{...headers,'content-range':range,'access-control-expose-headers':'Content-Range'}})
+    }
     return r.fulfill({json,headers:{...headers,'content-range':'0-0/1'}})
    })
    const p=await ctx.newPage()
