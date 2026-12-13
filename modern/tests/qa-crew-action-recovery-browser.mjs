@@ -36,12 +36,17 @@ const {outputFiles}=await build({...plan.buildOptions,absWorkingDir:root,jsx:'au
   b.onLoad({filter:/.*/,namespace:'crew-fixture'},({path})=>({contents:path==='next/navigation'?
    'export const useRouter=()=>({refresh:()=>window.refresh()})':path==='@/lib/crew-queue'?
    'export const enqueue=async(...args)=>{window.queued.push(args)}':`
-   export const createClient=()=>({rpc:async(name,args)=>{
-    window.calls.push({name,args})
-    if(window.behavior==='reject')throw Error('fixture transport stopped')
-    if(window.behavior==='hold')await new Promise(r=>{window.release=r})
-    if(window.behavior==='error')return {error:{message:'fixture denied'}}
-    window.last=name;return {error:null}
+   export const createClient=()=>({rpc:(name,args)=>{
+    const run=async()=>{
+     window.calls.push({name,args})
+     if(window.behavior==='reject')throw Error('fixture transport stopped')
+     if(window.behavior==='hold')await new Promise(r=>{window.release=r})
+     if(window.behavior==='error')return {status:403,error:{message:'fixture denied'}}
+     if(window.behavior==='unknown')return {status:503,error:{message:'fixture unconfirmed'}}
+     window.last=name;return {error:null}
+    }
+    const request={then(resolve,reject){return run().then(resolve,reject)},abortSignal(signal){window.lastSignal=signal;return request}}
+    return request
    }})
    `}))
  }}],define:{'process.env.NODE_ENV':'"production"'}})
@@ -51,6 +56,13 @@ const labels={
  en:['CONFIRM TASK','Could not confirm the task.','IN PROGRESS','COMPLETED','Could not save the change.','ACKNOWLEDGE','MARK RESOLVED','Incident acknowledged.','Resolved','Could not confirm the action.'],
  fr:['CONFIRMER LA TÂCHE','Impossible de confirmer la tâche.','EN COURS','TERMINÉE','Impossible d’enregistrer la modification.','ACCUSER RÉCEPTION','MARQUER COMME RÉSOLU','Réception de l’incident confirmée.','Résolu','Impossible de confirmer l’action.'],
  de:['AUFGABE BESTÄTIGEN','Die Aufgabe konnte nicht bestätigt werden.','IN ARBEIT','ABGESCHLOSSEN','Änderung konnte nicht gespeichert werden.','BESTÄTIGEN','ALS GELÖST MARKIEREN','Vorfall bestätigt.','Gelöst','Die Aktion konnte nicht bestätigt werden.'],
+}
+const priorIncidentDeadline=process.env.UPT_INCIDENT_DEADLINE_BEFORE==='1',onlyIncidentDeadline=process.env.UPT_INCIDENT_DEADLINE_ONLY==='1'||priorIncidentDeadline
+const incidentDeadlineCopy={
+ nl:['Actie niet bevestigd. Controleer eerst de status.','Status controleren'],
+ en:['Action not confirmed. Check the status first.','Check status'],
+ fr:['Action non confirmée. Vérifiez d’abord le statut.','Vérifier le statut'],
+ de:['Aktion nicht bestätigt. Prüfe zuerst den Status.','Status prüfen'],
 }
 const browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||undefined,args:['--no-sandbox']})
 try{
@@ -89,6 +101,45 @@ try{
      await page.evaluate(()=>{const release=window.release;delete window.release;release()})
     }
 
+    const checkIncidentDeadline=async()=>{
+     await page.clock.install()
+     await stage('hold')
+     await tap(incidentButton)
+     await page.waitForFunction(()=>window.calls.length===1)
+     await page.clock.fastForward(11_000)
+     if(priorIncidentDeadline){
+      assert.equal(await incidentButton.isDisabled(),true)
+      assert.equal(await incident.locator('[data-incident-action-recheck]').count(),0)
+      console.log('Reproduced incident stuck without a retry route after deadline',locale,mobile?'mobile':'desktop')
+      return
+     }
+     const [message,checkLabel]=incidentDeadlineCopy[locale]
+     await alert(incident,message).waitFor()
+     const check=incident.getByRole('link',{name:checkLabel,exact:true})
+     await check.waitFor()
+     assert.equal(await incidentButton.isDisabled(),true)
+     assert.equal(await resolveButton.isDisabled(),true)
+     assert.equal(await page.evaluate(()=>window.lastSignal.aborted),true)
+     await page.evaluate(()=>{const release=window.release;delete window.release;release()})
+     assert.equal(await page.evaluate(()=>window.refreshCount),0,'late acknowledgement must not change displayed state')
+     assert.equal((await calls()).length,1)
+     await tap(check)
+     await incidentButton.waitFor()
+     assert.equal(await incidentButton.isEnabled(),true)
+     assert.equal((await calls()).length,0,'checking the current page never resends an incident action')
+     await stage('unknown')
+     await tap(resolveButton)
+     await alert(incident,message).waitFor()
+     assert.equal(await incidentButton.isDisabled(),true)
+     assert.equal(await resolveButton.isDisabled(),true)
+     assert.equal((await calls()).length,1)
+     assert.equal(await page.evaluate(()=>window.refreshCount),0)
+     await tap(check)
+     await incidentButton.waitFor()
+     assert.equal((await calls()).length,0)
+     console.log('PASS incident deadline offers read-only recheck',locale,mobile?'mobile':'desktop')
+    }
+    if(onlyIncidentDeadline){await checkIncidentDeadline();continue}
     await taskButton.waitFor()
     assert.equal(await task.locator('output').textContent(),inProgress)
     await stage('reject')
@@ -136,6 +187,9 @@ try{
      ...Array.from({length:2},()=>({name:'upt_acknowledge_incident',args:{p_incident:'incident-fixture'}})),
      ...Array.from({length:2},()=>({name:'upt_resolve_incident',args:{p_incident:'incident-fixture'}})),
     ])
+    await page.reload({waitUntil:'domcontentloaded'})
+    await incidentButton.waitFor()
+    await checkIncidentDeadline()
     await evidence?.finish(page)
     console.log('PASS local task and incident action recovery',locale,mobile?'mobile':'desktop')
    }finally{await page.close()}

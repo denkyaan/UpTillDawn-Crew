@@ -4,6 +4,7 @@ import { useRef, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { createClient } from '@/lib/supabase/crew-client'
 
+import { withRequestDeadline } from '@/lib/request-deadline'
 import type { SupportedUiLocale } from '@/lib/locale-preferences'
 
 const incidentCopy = {
@@ -13,30 +14,44 @@ const incidentCopy = {
   de: { acknowledge: 'BESTÄTIGEN', resolve: 'ALS GELÖST MARKIEREN', done: 'Gelöst', acknowledged: 'Vorfall bestätigt.', resolved: 'Vorfall gelöst.', failed: 'Die Aktion konnte nicht bestätigt werden.' },
 } as const
 
+const incidentRecheckCopy={
+  nl:['Actie niet bevestigd. Controleer eerst de status.','Status controleren'],
+  en:['Action not confirmed. Check the status first.','Check status'],
+  fr:['Action non confirmée. Vérifiez d’abord le statut.','Vérifier le statut'],
+  de:['Aktion nicht bestätigt. Prüfe zuerst den Status.','Status prüfen'],
+} as const
+const incidentActionDeadlineMs=10_000
 const incidentOutcome = { ack: 'acknowledged', done: 'resolved', error: 'failed' } as const
 
 export function IncidentControls({ id, status, resolved, locale }: { id: string; status: string; resolved: boolean; locale: SupportedUiLocale }) {
   const router = useRouter()
   const [busy, setBusy] = useState(false)
+  const [needsRecheck, setNeedsRecheck] = useState(false)
   const [message, setMessage] = useState<'acknowledged' | 'resolved' | 'failed' | null>(null)
   const request = useRef(false)
   const copy = incidentCopy[locale]
+  const [unconfirmed,checkStatus]=incidentRecheckCopy[locale]
 
   async function run(kind: 'acknowledge' | 'resolve') {
-    if (request.current) return
+    if (request.current||needsRecheck) return
     request.current = true
     setBusy(true)
     setMessage(null)
     try {
       const s = createClient()
-      const result = kind === 'acknowledge'
-        ? await s.rpc('upt_acknowledge_incident', { p_incident: id })
-        : await s.rpc('upt_resolve_incident', { p_incident: id })
-      if (result.error) throw result.error
+      const result=await withRequestDeadline(incidentActionDeadlineMs,signal=>(kind==='acknowledge'
+        ?s.rpc('upt_acknowledge_incident',{p_incident:id})
+        :s.rpc('upt_resolve_incident',{p_incident:id})).abortSignal(signal))
+      if(result.error&&(result.status===0||result.status===408||result.status>=500)){
+        setNeedsRecheck(true)
+        return
+      }
+      if(result.error)throw result.error
       setMessage(kind === 'acknowledge' ? incidentOutcome.ack : incidentOutcome.done)
       router.refresh()
-    } catch {
-      setMessage(incidentOutcome.error)
+    } catch(error) {
+      if(error instanceof Error&&error.name==='TimeoutError')setNeedsRecheck(true)
+      else setMessage(incidentOutcome.error)
     } finally {
       request.current = false
       setBusy(false)
@@ -47,9 +62,13 @@ export function IncidentControls({ id, status, resolved, locale }: { id: string;
 
   return <div data-no-translate className="mt-3 space-y-2">
     <div className="flex flex-wrap gap-2">
-      {status === 'open' && <button disabled={busy} className="rounded-lg border px-3 py-2 font-semibold" onClick={() => void run('acknowledge')}>{copy.acknowledge}</button>}
-      <button disabled={busy} className="rounded-lg bg-emerald-700 px-3 py-2 font-semibold text-white" onClick={() => void run('resolve')}>{copy.resolve}</button>
+      {status === 'open' && <button disabled={busy||needsRecheck} className="rounded-lg border px-3 py-2 font-semibold" onClick={() => void run('acknowledge')}>{copy.acknowledge}</button>}
+      <button disabled={busy||needsRecheck} className="rounded-lg bg-emerald-700 px-3 py-2 font-semibold text-white" onClick={() => void run('resolve')}>{copy.resolve}</button>
     </div>
+    {needsRecheck&&<div data-incident-action-recheck className="space-y-2">
+      <p role="alert" className="text-sm text-muted-foreground">{unconfirmed}</p>
+      <a href="" className="inline-flex rounded-lg border px-3 py-2">{checkStatus}</a>
+    </div>}
     {message && <p role={message === 'failed' ? 'alert' : 'status'} className="text-sm text-muted-foreground">{copy[message]}</p>}
   </div>
 }

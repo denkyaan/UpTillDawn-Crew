@@ -336,6 +336,15 @@ failure leaves the current list usable and offers a retry without switching
 portals. The manager fixture checks the 501st scoped assignment, context
 restrictions and retry; the existing Staff task view is exercised separately.
 
+### Incident form labels and uncertain actions
+
+The real incident form retains visible, localized labels for event, workplace,
+people and description. The interface fixture tests their accessible names in
+four languages on mobile and desktop. If an acknowledgement or resolution
+cannot be confirmed within its deadline, both controls stop accepting requests.
+The retry link reopens the existing report without replaying the action.
+A late reply does not overwrite that warning or refresh the report.
+
 ### Push settings and sign-out recovery
 
 A browser fixture mounts the original push controls and sign-out button.

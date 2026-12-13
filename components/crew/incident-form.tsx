@@ -32,18 +32,27 @@ type WorkplaceContext = {
   workplace_name: string
 }
 
+const fieldLabels={
+ nl:{event:'Evenement',workplace:'Werkplek (optioneel)',people:'Betrokken personen (optioneel)',message:'Wat is er aan de hand?'},
+ fr:{event:'Événement',workplace:'Poste de travail (facultatif)',people:'Personnes impliquées (facultatif)',message:'Que se passe-t-il ?'},
+ en:{event:'Event',workplace:'Workplace (optional)',people:'People involved (optional)',message:'What is happening?'},
+ de:{event:'Veranstaltung',workplace:'Arbeitsplatz (optional)',people:'Beteiligte Personen (optional)',message:'Was ist passiert?'},
+} as const
+
 export function IncidentForm({
   userId,
   events,
   contexts,
   defaultEventId,
   defaultWorkplaceId,
+  locale='nl',
 }: {
   userId: string
   events: EventOption[]
   contexts: WorkplaceContext[]
   defaultEventId?: string
   defaultWorkplaceId?: string
+  locale?: keyof typeof fieldLabels
 }) {
   const [busy,setBusy]=useState(false)
   const submitting=useRef(false)
@@ -53,6 +62,7 @@ export function IncidentForm({
   const [file,setFile]=useState<File|null>(null)
   const [fileKey,setFileKey]=useState(0)
   const router=useRouter()
+  const labels=fieldLabels[locale]
 
   return <form className="space-y-3 rounded-2xl border border-red-500 p-5" onSubmit={async e=>{
     e.preventDefault()
@@ -93,6 +103,8 @@ export function IncidentForm({
     }finally{submitting.current=false;setBusy(false)}
   }}>
     <h2 className="text-xl font-black text-red-400">URGENT MELDEN</h2>
+    <label className="grid gap-1 text-sm">
+      <span data-no-translate>{labels.event}</span>
     <select name="event" required value={eventId} onChange={e=>{
       const next=e.target.value
       setEventId(next)
@@ -101,12 +113,16 @@ export function IncidentForm({
       <option value="">Selecteer evenement</option>
       {events.map(e=><option key={e.id} value={e.id}>{e.name}</option>)}
     </select>
+    </label>
+    <label className="grid gap-1 text-sm">
+      <span data-no-translate>{labels.workplace}</span>
     <select name="workplace" value={workplaceId} onChange={e=>setWorkplaceId(e.target.value)} className="w-full rounded-lg border bg-background p-3">
       <option value="">Geen specifieke werkplek</option>
       {contexts.filter(context=>!eventId||context.event_id===eventId).map(context=>
         <option key={`${context.event_id}:${context.workplace_id}`} value={context.workplace_id}>{context.workplace_name}</option>
       )}
     </select>
+    </label>
     <div className="grid gap-2 md:grid-cols-2">
       <label className="grid gap-1 text-sm">Categorie
         <select name="category" defaultValue="general" className="rounded-lg border bg-background p-3">
@@ -119,8 +135,14 @@ export function IncidentForm({
         </select>
       </label>
     </div>
-    <input name="people_involved" maxLength={2000} placeholder="Betrokken personen (optioneel)" className="w-full rounded-lg border bg-background p-3"/>
-    <textarea name="message" required maxLength={4000} placeholder="Wat is er aan de hand?" className="min-h-28 w-full rounded-lg border bg-background p-3"/>
+    <label className="grid gap-1 text-sm">
+      <span data-no-translate>{labels.people}</span>
+      <input name="people_involved" maxLength={2000} className="w-full rounded-lg border bg-background p-3"/>
+    </label>
+    <label className="grid gap-1 text-sm">
+      <span data-no-translate>{labels.message}</span>
+      <textarea name="message" required maxLength={4000} className="min-h-28 w-full rounded-lg border bg-background p-3"/>
+    </label>
     <label className="block text-sm">Optionele foto of video
       <input key={fileKey} type="file" accept="image/jpeg,image/png,image/webp,video/mp4,video/webm,video/quicktime" onChange={e=>setFile(e.target.files?.[0]||null)} className="mt-1 block w-full rounded-lg border bg-background p-3"/>
       <span className="mt-1 block text-xs text-muted-foreground">Foto maximaal 10 MB · video maximaal 50 MB.</span>
