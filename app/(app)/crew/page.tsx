@@ -1,3 +1,5 @@
+
+import {operationalClock} from '@/lib/events/operational-clock'
 import Image from 'next/image'
 import { createClient } from '@/lib/supabase/crew-server'
 import { redirect } from 'next/navigation'
@@ -22,7 +24,8 @@ export default async function Page({searchParams}:{searchParams?:Promise<{user?:
   if(!current)redirect('/login')
   const s=await createClient()
   const isAdmin=current.isAdmin===true
-  const t=crewDirectoryCopy[await requestUiLocale()]
+  const locale=await requestUiLocale()
+  const t=crewDirectoryCopy[locale]
   const retryLink=<a href="" className="inline-flex rounded-lg border px-3 py-2 text-sm font-semibold" data-no-translate>{t.retry}</a>
 
   if(!isAdmin){
@@ -106,7 +109,7 @@ export default async function Page({searchParams}:{searchParams?:Promise<{user?:
 
         {next&&<div className="mt-4 rounded-xl border p-3 text-sm">
           <b>Volgende shift</b>
-          <p className="text-muted-foreground">{next.events?.name||'Evenement'} · {next.workplaces?.name||'Werkplek'} · {new Date(next.scheduled_start).toLocaleString('nl-BE')}</p>
+          <p className="text-muted-foreground">{next.events?.name||'Evenement'} · {next.workplaces?.name||'Werkplek'} · {operationalClock(next.scheduled_start,locale)}</p>
         </div>}
 
         <details className="mt-4 rounded-xl border p-3">
@@ -118,7 +121,7 @@ export default async function Page({searchParams}:{searchParams?:Promise<{user?:
             <div><dt className="text-muted-foreground">Rijksregisternummer</dt><dd>{person.national_register_number||'—'}</dd></div>
             <div><dt className="text-muted-foreground">IBAN</dt><dd>{person.iban||'—'}</dd></div>
           </dl>
-          {future.length>0&&<div className="mt-4 space-y-2"><b className="text-sm">Komende shifts</b>{future.slice(0,5).map(shift=><div key={shift.id} className="rounded-lg border p-2 text-xs"><b>{shift.events?.name||'Evenement'} · {shift.workplaces?.name||'Werkplek'}</b><p className="text-muted-foreground">{new Date(shift.scheduled_start).toLocaleString('nl-BE')} → {new Date(shift.scheduled_end).toLocaleString('nl-BE')} · {shift.role_name}</p></div>)}</div>}
+          {future.length>0&&<div className="mt-4 space-y-2"><b className="text-sm">Komende shifts</b>{future.slice(0,5).map(shift=><div key={shift.id} className="rounded-lg border p-2 text-xs"><b>{shift.events?.name||'Evenement'} · {shift.workplaces?.name||'Werkplek'}</b><p className="text-muted-foreground">{operationalClock(shift.scheduled_start,locale)} → {operationalClock(shift.scheduled_end,locale)} · {shift.role_name}</p></div>)}</div>}
         </details>
 
 

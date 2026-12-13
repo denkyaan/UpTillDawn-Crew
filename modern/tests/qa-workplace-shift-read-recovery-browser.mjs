@@ -35,7 +35,7 @@ const work={id:postId,name:'Fictieve werkplek',event_id:eventId,sort_order:1,is_
 const shift={id:shiftId,event_id:eventId,workplace_id:postId,user_id:actorId,role_name:'Fixture shift',shift_kind:'event',status:'scheduled',
  response_status:'accepted',scheduled_start:'2034-01-02T10:00:00Z',scheduled_end:event.end_at}
 const historicalShift={...shift,id:'635fed14-00f9-4add-ae55-000000000008',role_name:'Historical fixture shift',
- scheduled_start:'2023-01-01T10:00:00Z',scheduled_end:'2023-01-01T18:00:00Z'}
+ scheduled_start:'2023-07-01T10:00:00Z',scheduled_end:'2023-07-01T18:00:00Z'}
 const candidateId='635fed14-00f9-4add-ae55-000000000009'
 const knownRequest={id:'635fed14-00f9-4add-ae55-000000000004',type:'replacement',shift_id:historicalShift.id,requester_id:actorId,requester_name:'Verified shift request fixture',
  status:'pending',replacement_response:'pending',reason:'Fixture only',source_scheduled_start:historicalShift.scheduled_start,source_scheduled_end:historicalShift.scheduled_end,
@@ -49,7 +49,7 @@ const copy={
 const browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||undefined,args:['--no-sandbox']})
 try{
  for(const [locale,[title,retry]] of Object.entries(copy))for(const mobile of [false,true]){
- const ctx=await browser.newContext({locale,serviceWorkers:'block',viewport:{width:mobile?390:1280,height:844},isMobile:mobile,hasTouch:mobile})
+ const ctx=await browser.newContext({locale,timezoneId:mobile?'America/New_York':'Pacific/Honolulu',serviceWorkers:'block',viewport:{width:mobile?390:1280,height:844},isMobile:mobile,hasTouch:mobile})
  try{
   await ctx.addCookies([{name:'sb-127-auth-token',value:'base64-'+encode(session),url:origin},{name:'uptilldawn-language',value:locale,url:origin},{name:'uptilldawn-language-source',value:'account',url:origin}])
   await ctx.routeWebSocket('**/*',ws=>ws.close())
@@ -77,6 +77,11 @@ try{
   const page=await ctx.newPage();page.setDefaultTimeout(7500)
   const url=origin+'/workplaces?event='+eventId+'&workplace='+postId
   const verified=page.locator('input[name="request_id"][value="'+knownRequest.id+'"]').first()
+  const shiftHours=async()=>{
+   const rows=await page.locator('article').filter({hasText:'Fixture shift'}).allTextContents()
+   return new Set(rows.flatMap(text=>[...text.matchAll(/\b(\d{2}):00:00\b/g)].map(([,hour])=>hour)))
+  }
+
   for(const [failure,admin] of [['upt_shift_change_requests',true],['upt_claimable_shifts',false],['upt_shift_change_candidates',false]]){
    stage=failure
    isAdmin=admin
@@ -96,9 +101,22 @@ try{
    await verified.waitFor({state:'attached'})
    assert.equal(await warning.count(),0)
    assert.equal(page.url(),url)
+   if(admin){
+    await page.getByText('Fixture shift',{exact:false}).first().waitFor({state:'attached'})
+    const winter=await shiftHours()
+    assert.ok(winter.has('11'),JSON.stringify([...winter]))
+    assert.ok([...winter].every(hour=>['11','12','19','20'].includes(hour)),JSON.stringify([...winter]))
+   }
+
    await evidence?.finish(page)
   }
   await page.getByText('Historical fixture shift',{exact:false}).first().waitFor()
+  // The same instant must not drift between the planner and change controls.
+  // Winter and summer use the event venue clock, even on a travelling device.
+  const summer=await shiftHours()
+  assert.ok(summer.has('12')&&summer.has('20'),JSON.stringify([...summer]))
+  assert.ok([...summer].every(hour=>['11','12','19','20'].includes(hour)),JSON.stringify([...summer]))
+
   const futureForm=page.locator('form').filter({has:page.locator('input[name="shift_id"][value="'+shiftId+'"]')})
    .filter({has:page.locator('select[name="replacement_user_id"]')})
   const choices=futureForm.locator('select[name="replacement_user_id"]')

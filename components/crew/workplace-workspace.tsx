@@ -1,3 +1,5 @@
+
+import {operationalClock} from '@/lib/events/operational-clock'
 import {CatalogNumberField} from '@/components/crew/workplace-catalog-inventory'
 import { createClient } from '@/lib/supabase/crew-server'
 import { addWorkplace,assignResponsible,demoteResponsibleToStaff,updateWorkplace } from '@/lib/actions/uptilldawn'
@@ -584,7 +586,7 @@ export async function WorkplaceWorkspace({searchParams,workspace="crew"}:{search
               {targetNeed>0&&<p className="mt-2 text-xs text-muted-foreground">Tot {targetNeed} extra medewerker(s) nodig om het doel tijdens alle evenementuren te halen.</p>}
               {staffingGaps.length>0&&<div className="mt-2 space-y-1 rounded-lg border border-amber-500/30 bg-amber-500/5 p-2 text-xs text-muted-foreground">
                 <p className="font-semibold text-amber-700">Onderbezetting tijdens deze uren</p>
-                {staffingGaps.slice(0,3).map(gap=><p key={`staff:${gap.startsAt}:${gap.endsAt}`}>{new Date(gap.startsAt).toLocaleString('nl-BE')} → {new Date(gap.endsAt).toLocaleString('nl-BE')} · {gap.assignedStaff}/{workplace.minimum_staff}</p>)}
+                {staffingGaps.slice(0,3).map(gap=><p key={`staff:${gap.startsAt}:${gap.endsAt}`}>{operationalClock(gap.startsAt,locale)} → {operationalClock(gap.endsAt,locale)} · {gap.assignedStaff}/{workplace.minimum_staff}</p>)}
                 {staffingGaps.length>3&&<p>+ {staffingGaps.length-3} extra onderbezette periode(s)</p>}
               </div>}
               {overCapacity.length>0&&<p className="mt-2 text-xs font-semibold text-red-600">{overCapacity.length} periode(s) overschrijden de ingestelde maximumbezetting.</p>}
@@ -598,7 +600,7 @@ export async function WorkplaceWorkspace({searchParams,workspace="crew"}:{search
               </div>
               {coverageGaps.length>0&&<div className="mt-2 space-y-1 rounded-lg border border-amber-500/30 bg-amber-500/5 p-2 text-xs text-muted-foreground">
                 <p className="font-semibold text-amber-700">Geen verantwoordelijke dekking tijdens deze uren</p>
-                {coverageGaps.slice(0,3).map(gap=><p key={`${gap.startsAt}:${gap.endsAt}`}>{new Date(gap.startsAt).toLocaleString('nl-BE')} → {new Date(gap.endsAt).toLocaleString('nl-BE')}</p>)}
+                {coverageGaps.slice(0,3).map(gap=><p key={`${gap.startsAt}:${gap.endsAt}`}>{operationalClock(gap.startsAt,locale)} → {operationalClock(gap.endsAt,locale)}</p>)}
                 {coverageGaps.length>3&&<p>+ {coverageGaps.length-3} extra dekkingsgat(en)</p>}
               </div>}
               {responsiblePeople.length
