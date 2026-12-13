@@ -88,7 +88,7 @@ export function StaffRegisterShiftPanel({actorId,scope,locale,loadCatalogue,load
    <h3 className="font-bold">{title}</h3>
    {report==='loading'?<p role="status">{checking}</p>:report===null?<p role="status">{unavailable}</p>:<>
     <dl className="grid grid-cols-2 gap-2">
-     <div><dt>{cash}</dt><dd data-staff-shift-cash>{euro(report.totals.bookedCashCents)}</dd></div>
+     {scope.station!=='bar'&&<div><dt>{cash}</dt><dd data-staff-shift-cash>{euro(report.totals.bookedCashCents)}</dd></div>}
      {scope.station==='merch'&&<div><dt>{before}</dt><dd data-staff-shift-before>{euro(report.totals.originalCashSalesCents)}</dd></div>}
      {scope.station==='tokens'&&<div><dt>{issued}</dt><dd data-staff-shift-vouchers>{vouchers(report.totals.issuedHalfUnits)}</dd></div>}
      {scope.station==='bar'&&<div><dt>{accepted}</dt><dd data-staff-shift-vouchers>{vouchers(report.totals.redeemedHalfUnits)}</dd></div>}
