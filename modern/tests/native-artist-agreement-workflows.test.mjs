@@ -68,12 +68,12 @@ function fixture({admin=false,reads=[],results=[]}={}){
  return {db,changes,rpcs,verify(){assert.deepEqual(unexpected,[]);assert.deepEqual(readQueue,[]);assert.deepEqual(resultQueue,[])}}
 }
 const bookingColumns=Object.keys(agreement).join(',')
-async function run(f,name,fields,status=200){
+async function run(f,name,fields,status=200,config={}){
  const id=source+name,form=new FormData()
  for(const [k,v] of Object.entries(fields))form.set(k,v)
  const body=new FormData();body.set('_id',id);body.set('_args',JSON.stringify(encode([form],body)))
  const result=await finalAgreementsResponse(new Request(origin+'/api/migration/actions',{method:'POST',
-  headers:{Origin:origin,'Sec-Fetch-Site':'same-origin'},body}),f.db,id)
+  headers:{Origin:origin,'Sec-Fetch-Site':'same-origin'},body}),f.db,id,config)
  f.verify()
  assert.equal(result.status,status)
  return result.json()
@@ -155,4 +155,65 @@ test('cancellation calls the prepared-request operation for the matching booking
    cancelledAllowed?[['upt_cancel_artist_signature_preparation',{p_request_id:requestId}]]:[])
   assert.deepEqual(f.changes,[])
  }
+})
+
+test('signing refresh reads a matching remote envelope without changing the local agreement or ledger',async t=>{
+ const cfg={DOCUMENSO_API_KEY:'synthetic-fixture-key',DOCUMENSO_BASE_URL:'https://app.documenso.com'}
+ const args={booking_id:booking,version_id:versionId,version:'3'}
+ let status='COMPLETED',type='application/json',id='fixture-envelope'
+ const request=t.mock.method(globalThis,'fetch',async(url,init)=>{
+  assert.equal(url,'https://app.documenso.com/api/v2/envelope/fixture-envelope')
+  assert.equal(init.method,undefined)
+  assert.equal(init.cache,'no-store')
+  assert.equal(init.redirect,'error')
+  assert.equal(init.headers.Accept,'application/json')
+  assert.equal(init.headers.Authorization,'synthetic-fixture-key')
+  assert.equal(init.signal.aborted,false)
+  // Two local chunks exercise body decoding, not the live provider.
+  const body=JSON.stringify({id,status}),encodeText=new TextEncoder()
+  return new Response(new ReadableStream({start(controller){
+   controller.enqueue(encodeText.encode(body.slice(0,12)))
+   controller.enqueue(encodeText.encode(body.slice(12)))
+   controller.close()
+  }}),{headers:{'Content-Type':type}})
+ })
+ const end=(ledgerStatus='sent')=>fixture({reads:[
+  ['admin_artist_agreement_versions','id',{id:versionId},
+   [['eq','id',versionId],['eq','booking_id',booking],['eq','version_number',3],['not','approved_at','is',null]]],
+  ['administration_contract_signing_requests','document_id,document_version,envelope_id,status',
+   {document_id:versionId,document_version:3,envelope_id:'fixture-envelope',status:ledgerStatus},
+   [['eq','document_type','artist'],['eq','document_id',versionId],['eq','document_version',3]]],
+ ]})
+ const completed=end()
+ assert.deepEqual(await run(completed,'refreshSigning',args,200,cfg),{redirect})
+ assert.deepEqual(completed.changes,[])
+ assert.equal(request.mock.callCount(),1)
+ status='PENDING'
+ const terminal=end('completed')
+ assert.equal((await run(terminal,'refreshSigning',args,422,cfg)).code,'action_failed')
+ assert.deepEqual(terminal.changes,[])
+ id='another-fixture-envelope'
+ const mismatch=end()
+ assert.equal((await run(mismatch,'refreshSigning',args,422,cfg)).code,'action_failed')
+ assert.deepEqual(mismatch.changes,[])
+ type='text/html'
+ const malformed=end()
+ assert.equal((await run(malformed,'refreshSigning',args,422,cfg)).code,'action_failed')
+ assert.deepEqual(malformed.changes,[])
+ assert.equal(request.mock.callCount(),4)
+})
+
+test('an unfinished approval or unconfigured signing connection skips the provider read entirely',async t=>{
+ const request=t.mock.method(globalThis,'fetch',async()=>assert.fail('provider read should have been skipped'))
+ const args={booking_id:booking,version_id:versionId,version:'3'}
+ const versionRead=['admin_artist_agreement_versions','id',{id:versionId}]
+ const missingApproval=fixture({reads:[[versionRead[0],versionRead[1],null]]})
+ assert.equal((await run(missingApproval,'refreshSigning',args,422)).code,'action_failed')
+ const unconfigured=fixture({reads:[versionRead,[
+  'administration_contract_signing_requests','document_id,document_version,envelope_id,status',
+  {document_id:versionId,document_version:3,envelope_id:'fixture-envelope',status:'sent'},
+ ]]})
+ assert.equal((await run(unconfigured,'refreshSigning',args,422)).code,'action_failed')
+ assert.equal(request.mock.callCount(),0)
+ for(const f of [missingApproval,unconfigured])assert.deepEqual(f.changes,[])
 })

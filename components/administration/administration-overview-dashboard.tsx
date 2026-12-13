@@ -16,33 +16,50 @@ const copy={
  de:{title:"Verwaltungsarbeitsplatz",intro:"Aktive Vorgänge, kommende Veranstaltungen und vorrangige Aufgaben. Jede Funktion hat eine feste Verwaltungsseite.",hours:"Stunden zur Prüfung",stock:"Inventarabweichungen",contracts:"Offene DJ-Verträge",finance:"Finanzielle Nachverfolgung",rosters:"Dienstpläne zur Freigabe",notices:"Ungelesene Meldungen",events:"Kommende Veranstaltungen",recentHours:"Eingereichte Stundenzettel",stockIssues:"Fehlende oder beschädigte Artikel",contractCases:"Verträge und DJ-Nachverfolgung",financialCases:"Finanzvorgänge",nextEvents:"Veranstaltungsplanung",noHours:"Keine eingereichten Stundenzettel.",noStock:"Keine Bestandsabweichungen.",noContracts:"Keine offenen Vertragsakten.",noFinance:"Keine offenen Finanzvorgänge.",noEvents:"Keine kommenden Veranstaltungen.",error:"Daten derzeit nicht verfügbar.",submitted:"Eingereicht",missing:"Fehlend",damaged:"Beschädigt",event:"Veranstaltung",staff:"Mitarbeiter",open:"Öffnen",manageHours:"Stunden verwalten",manageStock:"Inventar verwalten",manageFinance:"Rechnungen verwalten",manageEvents:"Veranstaltungen verwalten",manageContracts:"Verträge verwalten",createContract:"Neuer Vertrag",createEvent:"Neue Veranstaltung"},
 } as const
 
+const overviewUnavailable={data:null,count:null,error:true} as const
+function boundedOverviewRead<T>(request:PromiseLike<T>,signal:AbortSignal,deadline:Promise<typeof overviewUnavailable>):PromiseLike<T|typeof overviewUnavailable>{
+ return {then(resolve,reject){
+  const read=signal.aborted?Promise.resolve(overviewUnavailable):Promise.race([
+   Promise.resolve(request).catch(()=>overviewUnavailable),deadline,
+  ])
+  return read.then(resolve,reject)
+ }}
+}
+
 /** Operational work pulse, not a duplicate directory of modules. Individual
  * pending records link to their owning workflow; no function is reimplemented
  * here. Each query is RLS-scoped to the signed-in user's Administration rights. */
 async function loadOverviewData(db:ReturnType<typeof createClient>,currentUserId:string){
  const now=new Date().toISOString()
- // Bound the nine independent PostgREST reads to three simultaneous requests.
- // Without a shared deadline, one stalled query keeps the SSR skeleton visible.
- // PostgREST turns an aborted request into a non-null .error; the existing
- // hasDataError/priority rendering then shows "status unavailable", never 0.
+ // Shares one deadline across the initial reads and optional labels. Only the
+ // affected statuses become unknown, even if a transport ignores abort.
  const overviewSignal=browserTimeoutSignal(12_000)
- const [hours,inventory,contracts,financial,rosters,notifications,events,draftDocuments,automationRuns]=await boundedQueries([
-  db.from("timesheets").select("id,event_id,user_id,submitted_at",{count:"exact"}).eq("status","submitted").order("submitted_at",{ascending:false}).limit(5).abortSignal(overviewSignal),
-  db.from("inventory_items").select("id,name,missing_quantity,damaged_quantity",{count:"exact"}).or("missing_quantity.gt.0,damaged_quantity.gt.0").order("name").limit(5).abortSignal(overviewSignal),
-  db.from("admin_artist_bookings").select("id,artist_name,status,follow_up_at",{count:"exact"}).in("status",["enquiry","negotiating"]).order("created_at",{ascending:false}).limit(5).abortSignal(overviewSignal),
-  db.from("admin_financial_documents").select("id,kind,status,document_number,gross_amount,currency",{count:"exact"}).in("status",["review","issued","approved"]).order("created_at",{ascending:false}).limit(5).abortSignal(overviewSignal),
-  db.from("admin_roster_proposals").select("id,status",{count:"exact"}).eq("status","submitted").limit(1).abortSignal(overviewSignal),
-  db.from("crew_notifications").select("id",{count:"exact",head:true}).eq("user_id",currentUserId??"00000000-0000-0000-0000-000000000000").is("read_at",null).abortSignal(overviewSignal),
-  db.from("events").select("id,name,start_at,status",{count:"exact"}).neq("status","archived").gte("end_at",now).order("start_at").limit(5).abortSignal(overviewSignal),
-  db.from("admin_financial_documents").select("id",{count:"exact",head:true}).eq("status","draft").abortSignal(overviewSignal),
-  (db as unknown as SupabaseClient).from("admin_automation_runs").select("completed_at,error_code,delivered").order("completed_at",{ascending:false}).limit(1).abortSignal(overviewSignal)
- ],3)
- const labels=!hours.error&&hours.data?.length
-  ?await db.rpc("upt_administration_timesheet_labels",{p_timesheet_ids:hours.data.map(row=>row.id)}).abortSignal(overviewSignal)
-  :null
-
- return {hours,inventory,contracts,financial,rosters,notifications,events,draftDocuments,automationRuns,labels}
+ let expire:()=>void=()=>{}
+ const deadline=new Promise<typeof overviewUnavailable>(resolve=>{
+  expire=()=>resolve(overviewUnavailable)
+  overviewSignal.addEventListener("abort",expire,{once:true})
+ })
+ const read=<T,>(query:PromiseLike<T>)=>boundedOverviewRead(query,overviewSignal,deadline)
+ try{
+  const [hours,inventory,contracts,financial,rosters,notifications,events,draftDocuments,automationRuns]=await boundedQueries([
+   read(db.from("timesheets").select("id,event_id,user_id,submitted_at",{count:"exact"}).eq("status","submitted").order("submitted_at",{ascending:false}).limit(5).abortSignal(overviewSignal)),
+   read(db.from("inventory_items").select("id,name,missing_quantity,damaged_quantity",{count:"exact"}).or("missing_quantity.gt.0,damaged_quantity.gt.0").order("name").limit(5).abortSignal(overviewSignal)),
+   read(db.from("admin_artist_bookings").select("id,artist_name,status,follow_up_at",{count:"exact"}).in("status",["enquiry","negotiating"]).order("created_at",{ascending:false}).limit(5).abortSignal(overviewSignal)),
+   read(db.from("admin_financial_documents").select("id,kind,status,document_number,gross_amount,currency",{count:"exact"}).in("status",["review","issued","approved"]).order("created_at",{ascending:false}).limit(5).abortSignal(overviewSignal)),
+   read(db.from("admin_roster_proposals").select("id,status",{count:"exact"}).eq("status","submitted").limit(1).abortSignal(overviewSignal)),
+   read(db.from("crew_notifications").select("id",{count:"exact",head:true}).eq("user_id",currentUserId??"00000000-0000-0000-0000-000000000000").is("read_at",null).abortSignal(overviewSignal)),
+   read(db.from("events").select("id,name,start_at,status",{count:"exact"}).neq("status","archived").gte("end_at",now).order("start_at").limit(5).abortSignal(overviewSignal)),
+   read(db.from("admin_financial_documents").select("id",{count:"exact",head:true}).eq("status","draft").abortSignal(overviewSignal)),
+   read((db as unknown as SupabaseClient).from("admin_automation_runs").select("completed_at,error_code,delivered").order("completed_at",{ascending:false}).limit(1).abortSignal(overviewSignal))
+  ],3)
+  if([hours,inventory,contracts,financial,rosters,notifications,events,draftDocuments,automationRuns].every(result=>result.error))return null
+  const labels=!hours.error&&hours.data?.length
+   ?await read(db.rpc("upt_administration_timesheet_labels",{p_timesheet_ids:hours.data.map(row=>row.id)}).abortSignal(overviewSignal))
+   :null
+  return {hours,inventory,contracts,financial,rosters,notifications,events,draftDocuments,automationRuns,labels}
+ }finally{overviewSignal.removeEventListener("abort",expire)}
 }
+
 const retryCopy={
  nl:["Opnieuw laden","Statussen opnieuw laden…"],
  fr:["Recharger","Rechargement des statuts…"],

@@ -41,7 +41,23 @@ try{
   const ctx=await browser.newContext({locale,serviceWorkers:'block',viewport:{width:mobile?390:1280,height:844},isMobile:mobile,hasTouch:mobile})
   try{
    await ctx.addCookies([{name:'sb-127-auth-token',value:'base64-'+encode(session),url:origin},{name:'uptilldawn-language',value:locale,url:origin},{name:'uptilldawn-language-source',value:'account',url:origin}])
-   await ctx.addInitScript(()=>Object.defineProperty(AbortSignal,'timeout',{value:undefined}))
+   await ctx.addInitScript(()=>{
+    Object.defineProperty(AbortSignal,'timeout',{value:undefined})
+    const timer=setTimeout.bind(window),nativeFetch=fetch.bind(window)
+    window.setTimeout=(fn,m,...args)=>timer(fn,m===12000?1600:m===16000?2200:m,...args)
+    window.fixturePausedFinanceReads=0
+    window.fetch=(input,init)=>{
+     const raw=input instanceof Request?input.url:String(input)
+     const url=new URL(raw,location.href)
+     if(window.fixturePauseAllStatus&&/^\/rest\/v1\/(?:timesheets|inventory_items|admin_artist_bookings|admin_financial_documents|admin_roster_proposals|crew_notifications|events|admin_automation_runs)$/.test(url.pathname))
+      return new Promise(()=>{})
+     if(window.fixturePauseFinance&&url.pathname.endsWith('/admin_financial_documents')&&url.searchParams.get('status')==='eq.draft'){
+      window.fixturePausedFinanceReads++
+      return new Promise(()=>{})
+     }
+     return nativeFetch(input,init)
+    }
+   })
    await ctx.routeWebSocket('**/*',ws=>ws.close())
    let stage='unknown',financeReads=0,writes=0
    await ctx.route('**/*',async r=>{
@@ -84,6 +100,26 @@ try{
    assert.equal(await finance.getByText('—',{exact:true}).count(),1)
    assert.equal(await home.getByText('Fictieve voorraad',{exact:false}).count(),1)
    assert.equal(await home.getByText(allClear,{exact:true}).count(),0)
+   await page.evaluate(()=>{window.fixturePauseFinance=true})
+   await (mobile?reload.tap():reload.click())
+   await page.waitForFunction(()=>window.fixturePausedFinanceReads===1)
+   await reload.and(home.locator('button:not([disabled])')).waitFor()
+   await finance.getByText(unavailable,{exact:true}).waitFor()
+   await home.getByText('Fictieve voorraad',{exact:false}).waitFor()
+   assert.equal(await finance.getByText('—',{exact:true}).count(),1)
+   assert.equal(await home.getByText(allClear,{exact:true}).count(),0)
+   assert.equal(await home.locator('[data-administration-priority]').count(),7)
+   await page.evaluate(()=>{window.fixturePauseFinance=false;window.fixturePauseAllStatus=true})
+   await (mobile?reload.tap():reload.click())
+   const loading=page.locator('[data-administration-overview-loading]')
+   const recover=loading.getByRole('button',{name:retry,exact:true})
+   await recover.waitFor()
+   assert.equal(await loading.locator('[data-administration-priority]').count(),7)
+   assert.equal(await home.count(),0)
+   await page.evaluate(()=>{window.fixturePauseAllStatus=false})
+   await (mobile?recover.tap():recover.click())
+   await reload.waitFor()
+   await home.getByText('Fictieve voorraad',{exact:false}).waitFor()
    const initial=financeReads
    stage='broken'
    await (mobile?reload.tap():reload.click())
@@ -104,7 +140,7 @@ try{
    assert.equal(new URL(page.url()).pathname,'/admin')
    assert.equal(writes,0)
    await evidence?.finish(page)
-   console.log('PASS Office overview: unknown count, failed same-page retry, then confirmed zero',locale,mobile?'mobile':'desktop')
+   console.log('PASS Office overview: unknown count, one stalled read preserves other statuses, same-page retry, then confirmed zero',locale,mobile?'mobile':'desktop')
   }finally{await ctx.close()}
  }
  evidence?.write()
