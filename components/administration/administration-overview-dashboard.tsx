@@ -295,7 +295,7 @@ export function AdministrationOverviewDashboard({locale,currentUserId,admin}:{lo
   {/* The extended subtab catalog runs 20 independent live queries. Isolate it
       from the primary work pulse so a slow secondary RPC cannot hold the
       page-level loading boundary, header, or primary actions hostage. */}
-  {!pending&&<Suspense fallback={<section aria-label={w.operations} data-administration-status-loading="true" role="status" className="rounded-2xl border bg-card p-4 text-sm text-muted-foreground">
+  {(!pending||snapshot)&&<Suspense fallback={<section aria-label={w.operations} data-administration-status-loading="true" role="status" className="rounded-2xl border bg-card p-4 text-sm text-muted-foreground">
    {({nl:"Aanvullende onderdeelstatussen laden…",fr:"Chargement des statuts complémentaires…",en:"Loading additional section statuses…",de:"Weitere Bereichsstatus werden geladen…"} as const)[locale]}
   </section>}>
    <AdministrationSubtabStatus locale={locale} admin={admin}/>

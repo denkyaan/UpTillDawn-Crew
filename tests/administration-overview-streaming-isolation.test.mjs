@@ -10,6 +10,7 @@ test('primary Administration overview retains its seven priorities and loads met
  assert.match(dashboard,/import \{Suspense,useEffect,useMemo,useState\} from "react"/)
  assert.match(dashboard,/<main data-administration-overview-ready=\{pending\?undefined:"true"\} data-administration-overview-partial=\{pending\?"true":undefined\}/)
  assert.match(dashboard,/<Suspense fallback=\{<section/)
+ assert.match(dashboard,/\{\(!pending\|\|snapshot\)&&<Suspense/, "A refresh must not remount ancillary status reads")
  assert.ok(dashboard.includes('<AdministrationSubtabStatus locale={locale} admin={admin}/>'))
  assert.ok(extra.includes('"use client"'))
  assert.ok(extra.includes('from "@/lib/supabase/crew-client"'))
