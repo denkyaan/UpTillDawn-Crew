@@ -317,6 +317,8 @@ for(const [locale,[all,next,previous,unavailable,missingTotals]] of draftOnly||p
    if(key==='events'){
     const exact=url.searchParams.get('id')
     json=exact==='eq.'+denied?[]:exact==='eq.'+older||exact==='in.('+older+')'?[old]:[visible]
+    if((r.request().headers().prefer||'').includes('count=exact'))
+     return r.fulfill({status:200,json,headers:{...headers,'content-range':json.length?'0-0/1':'*/0','access-control-expose-headers':'Content-Range'}})
    }
    if(key==='upt_administration_inventory_discrepancy_summary'){
     const scope=url.searchParams.get('p_event')

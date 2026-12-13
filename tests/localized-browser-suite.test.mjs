@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import {mkdtemp,rm,writeFile} from 'node:fs/promises'
 import {join} from 'node:path'
 import {tmpdir} from 'node:os'
-import {collectChecks,collectLocalizedBrowserSuites,executeSuite,localizedBrowserSuites,localizedSalesLocales,validLocalizedEvidence} from '../modern/tests/localized-browser-suite.mjs'
+import {collectChecks,collectLocalizedBrowserSuites,executeSuite,localizedBrowserShardLocales,localizedBrowserSuites,localizedSalesLocales,validLocalizedEvidence} from '../modern/tests/localized-browser-suite.mjs'
 
 test('parallel fixture lanes never overlap a shared local port and do not skip after a failure',async()=>{
  const entries=[{id:'one',portGroup:'55000'},{id:'same',portGroup:'55000'},{id:'independent',portGroup:null},{id:'timeout',portGroup:null}]
@@ -28,8 +28,8 @@ test('parallel fixture lanes never overlap a shared local port and do not skip a
 test('localized results require the exact fixtures, commit, run, attempt and successful execution',()=>{
  const binding={sha:'a'.repeat(40),run:'123',attempt:'2'}
  const record={version:1,scope:'disposable-localized-browser-controls',validatedSha:binding.sha,compiledSha:binding.sha,runId:binding.run,runAttempt:binding.attempt,
-  suites:localizedBrowserSuites.map(({id})=>({id,status:'pass',durationMs:5,...(id==='qa-sales-filter-retry-browser.mjs'?
-   {shards:localizedSalesLocales.map(locale=>({locale,status:'pass',durationMs:5}))}:{})}))}
+  suites:localizedBrowserSuites.map(({id})=>({id,status:'pass',durationMs:5,...(localizedBrowserShardLocales(id).length?
+   {shards:localizedBrowserShardLocales(id).map(locale=>({locale,status:'pass',durationMs:5}))}:{})}))}
  assert.equal(validLocalizedEvidence(record,binding),true)
  for(const rejected of [{...record,compiledSha:'b'.repeat(40)},{...record,runAttempt:'1'},{...record,scope:'other'},{...record,suites:record.suites.slice(1)},
   {...record,suites:[record.suites[1],...record.suites.slice(1)]},{...record,suites:[{...record.suites[0],status:'fail'},...record.suites.slice(1)]}])
@@ -39,7 +39,7 @@ test('localized results require the exact fixtures, commit, run, attempt and suc
 test('each Sales locale uses a separate port, and all four outcomes are required',async()=>{
  const started=[]
  const count=await collectLocalizedBrowserSuites(4,async suite=>{
-  if(!suite.locale)return 'pass'
+  if(suite.parentId!=='qa-sales-filter-retry-browser.mjs')return 'pass'
   started.push([suite.locale,suite.portGroup])
   return suite.locale==='fr'?'fail':'pass'
  })
@@ -66,7 +66,7 @@ test('a Sales process that exits zero needs all four fixed-locale case markers',
  const folder=await mkdtemp(join(tmpdir(),'upt-local-sales-proof-'))
  try{
   const file=join(folder,'fixture.mjs')
-  const suite={id:'sales/fr',locale:'fr',portGroup:'55328',file}
+  const suite={id:'qa-sales-filter-retry-browser.mjs/fr',parentId:'qa-sales-filter-retry-browser.mjs',locale:'fr',portGroup:'55328',file}
   const marker=(device,portal)=>"console.log('LOCAL_SALES_CASE fr "+device+" "+portal+" pass');"
   const first=marker('desktop','admin')+marker('desktop','office')+marker('mobile','office')
   await writeFile(file,first)

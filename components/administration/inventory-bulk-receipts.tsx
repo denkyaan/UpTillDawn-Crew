@@ -1,15 +1,16 @@
 import {randomUUID} from 'node:crypto'
 import type {SupabaseClient} from '@supabase/supabase-js'
 import {administrationAccess} from '@/lib/administration/access'
+import {readCompleteRowPages} from '@/lib/complete-row-pages'
 import {inventoryReceiptRowsComplete,proposeExactInventoryReceipts} from '@/lib/administration/inventory-receipt-matching'
 import {InventoryBulkReceiptForm} from '@/components/administration/inventory-bulk-receipt-form'
 import type {SupportedUiLocale} from '@/lib/locale-preferences'
 
 const copy={
- nl:{heading:'Bulkontvangst van aankoopfacturen',intro:'Stel voor om meerdere goedgekeurde aankoopregels met identieke materiaalnamen in één transactie te ontvangen. Alleen Admin kan bevestigen.',none:'Geen veilige, exacte materiaalovereenkomsten. Gebruik de individuele ontvangst onderaan.',unavailable:'Ontvangsthistoriek of inventaris is niet volledig beschikbaar. Bulkverwerking is uitgeschakeld.',limit:'Er zijn meer dan 50 voorstellen. De eerste 50 kunnen apart worden ontvangen.',from:'Factuur',count:'Voorgestelde regels'},
- fr:{heading:'Réception groupée des achats',intro:'Proposez la réception de plusieurs lignes approuvées dont les noms correspondent exactement aux articles. Seul Admin peut confirmer.',none:'Aucune correspondance exacte. Utilisez la réception individuelle ci-dessous.',unavailable:'Les données de réception ou d’inventaire sont incomplètes. Le traitement groupé est désactivé.',limit:'Plus de 50 propositions. Les 50 premières peuvent être reçues séparément.',from:'Facture',count:'Lignes proposées'},
- en:{heading:'Bulk purchase invoice receipt',intro:'Propose receiving multiple approved purchase lines with exactly matching inventory item names in one transaction. Admin approval is required.',none:'No safe, exact matches found. Use the individual receipt below.',unavailable:'Receipt history or inventory data is incomplete. Bulk processing has been disabled.',limit:'More than 50 suggestions; the first 50 can be received in a separate batch.',from:'Invoice',count:'Suggested lines'},
- de:{heading:'Sammelwareneingang aus Rechnungen',intro:'Mehrere genehmigte Rechnungspositionen mit exakt passenden Materialnamen in einer Transaktion übernehmen. Nur Admin kann bestätigen.',none:'Keine eindeutigen Übereinstimmungen. Einzelbuchungen unten verwenden.',unavailable:'Wareneingänge oder Inventardaten sind unvollständig. Sammelbuchung ist deaktiviert.',limit:'Mehr als 50 Vorschläge. Die ersten 50 können separat gebucht werden.',from:'Rechnung',count:'Vorgeschlagene Positionen'},
+ nl:{heading:'Bulkontvangst van aankoopfacturen',intro:'Stel voor om meerdere goedgekeurde aankoopregels met identieke materiaalnamen in één transactie te ontvangen. Alleen Admin kan bevestigen.',none:'Geen veilige, exacte materiaalovereenkomsten. Gebruik de individuele ontvangst onderaan.',unavailable:'Ontvangsthistoriek of inventaris is niet volledig beschikbaar. Bulkverwerking is uitgeschakeld.',limit:'Er zijn meer dan 50 voorstellen. De eerste 50 kunnen apart worden ontvangen.',from:'Factuur',count:'Voorgestelde regels',retry:'Opnieuw proberen'},
+ fr:{heading:'Réception groupée des achats',intro:'Proposez la réception de plusieurs lignes approuvées dont les noms correspondent exactement aux articles. Seul Admin peut confirmer.',none:'Aucune correspondance exacte. Utilisez la réception individuelle ci-dessous.',unavailable:'Les données de réception ou d’inventaire sont incomplètes. Le traitement groupé est désactivé.',limit:'Plus de 50 propositions. Les 50 premières peuvent être reçues séparément.',from:'Facture',count:'Lignes proposées',retry:'Réessayer'},
+ en:{heading:'Bulk purchase invoice receipt',intro:'Propose receiving multiple approved purchase lines with exactly matching inventory item names in one transaction. Admin approval is required.',none:'No safe, exact matches found. Use the individual receipt below.',unavailable:'Receipt history or inventory data is incomplete. Bulk processing has been disabled.',limit:'More than 50 suggestions; the first 50 can be received in a separate batch.',from:'Invoice',count:'Suggested lines',retry:'Try again'},
+ de:{heading:'Sammelwareneingang aus Rechnungen',intro:'Mehrere genehmigte Rechnungspositionen mit exakt passenden Materialnamen in einer Transaktion übernehmen. Nur Admin kann bestätigen.',none:'Keine eindeutigen Übereinstimmungen. Einzelbuchungen unten verwenden.',unavailable:'Wareneingänge oder Inventardaten sind unvollständig. Sammelbuchung ist deaktiviert.',limit:'Mehr als 50 Vorschläge. Die ersten 50 können separat gebucht werden.',from:'Rechnung',count:'Vorgeschlagene Positionen',retry:'Erneut versuchen'},
 } as const
 
 export default async function InventoryBulkReceipts({locale}:{locale:SupportedUiLocale}){
@@ -23,12 +24,12 @@ export default async function InventoryBulkReceipts({locale}:{locale:SupportedUi
   .not('event_id','is',null).order('created_at',{ascending:false}).limit(100)
  const ids=(invoices.data??[]).map(row=>row.id)
  if(invoices.error||!ids.length)return null
+ const eventIds=[...new Set((invoices.data??[]).map(row=>row.event_id))]
  const [lines,items]=await Promise.all([
   db.from('admin_financial_lines')
    .select('id,document_id,description,quantity',{count:'exact'}).in('document_id',ids).order('id').limit(500),
-  db.from('inventory_items').select('id,event_id,name',{count:'exact'})
-   .in('event_id',[...new Set((invoices.data??[]).map(row=>row.event_id))])
-   .eq('is_active',true).order('name').limit(500),
+  readCompleteRowPages((from,to)=>db.from('inventory_items').select('id,event_id,name',{count:'exact'})
+   .in('event_id',eventIds).eq('is_active',true).order('id').range(from,to), row=>row?.id).catch(()=>null),
  ])
  const lineIds=(lines.data??[]).map(row=>row.id)
  const receipts=lineIds.length?await db.from('admin_inventory_receipts')
@@ -36,22 +37,23 @@ export default async function InventoryBulkReceipts({locale}:{locale:SupportedUi
   {data:[],error:null,count:0}
  // PostgREST may cap rows below our requested limit. Never propose a
  // receipt unless the filtered inventory and its full history agree.
- const complete=[lines,items,receipts].every(inventoryReceiptRowsComplete)
+ const complete=[lines,receipts].every(inventoryReceiptRowsComplete)&&items!==null&&
+  items.every(row=>eventIds.includes(row.event_id)&&typeof row.name==='string')
  const completeReceipts=(receipts.data??[]).map(row=>({...row,quantity:Number(row.quantity)}))
  const suggested=complete?(invoices.data??[]).flatMap(invoice=>{
   const proposals=proposeExactInventoryReceipts(
    {id:invoice.id,event_id:invoice.event_id},
    (lines.data??[]).filter(row=>row.document_id===invoice.id)
     .map(row=>({...row,quantity:Number(row.quantity)})),
-   (items.data??[]).filter(row=>row.event_id===invoice.event_id),
+   (items??[]).filter(row=>row.event_id===invoice.event_id),
    completeReceipts,
   )
   return proposals.length?[{invoice,proposals}]:[]
  }):[]
- return <section className="space-y-4 rounded-2xl border border-violet-500/40 p-5">
+ return <section id="inventory-bulk-receipts" className="space-y-4 rounded-2xl border border-violet-500/40 p-5">
   <div><h2 className="text-lg font-semibold">{t.heading}</h2>
    <p className="mt-1 text-sm text-muted-foreground">{t.intro}</p></div>
-  {!complete?<p role="alert" className="text-sm">{t.unavailable}</p>:
+  {!complete?<div><p role="alert" className="text-sm">{t.unavailable}</p><a href="" className="text-sm underline">{t.retry}</a></div>:
    suggested.map(({invoice,proposals})=>{
     return <details key={invoice.id} className="rounded-xl border p-4">
      <summary className="cursor-pointer font-semibold">
