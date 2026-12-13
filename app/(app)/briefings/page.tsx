@@ -12,7 +12,7 @@ import { OperationalChecklistPanel } from '@/components/crew/operational-checkli
 import { PlatformAiAssistant } from '@/components/admin/platform-ai-assistant'
 import type { Tables } from '@/types/crew-database'
 import { RoleGuideBriefing } from '@/components/crew/role-guide-briefing'
-import { signedWorkMedia } from '@/lib/crew/signed-work-media'
+import { signedWorkMediaWithExpiry } from '@/lib/crew/signed-work-media'
 import { requestUiLocale } from '@/lib/server-locale'
 import { briefingScopeCopy } from '@/lib/events/briefing-scope-copy'
 
@@ -70,15 +70,14 @@ export default async function Page({searchParams}:{searchParams?:Promise<{event?
  const eventNames=new Map(events.map(event=>[event.id,event.name]))
  const attachments:Tables<'work_attachments'>[]=[];const briefingIds=visibleBriefs.map(item=>item.id),personalIds=visiblePersonal.map(item=>item.id)
  if(briefingIds.length){const {data}=await s.from('work_attachments').select('*').in('briefing_id',briefingIds).order('created_at');attachments.push(...(data||[]))}if(personalIds.length){const {data}=await s.from('work_attachments').select('*').in('personal_instruction_id',personalIds).order('created_at');attachments.push(...(data||[]))}
- const attachmentsExpireAt=Date.now()+295000
- const signedAttachments=signedWorkMedia(attachments.map(attachment=>attachment.storage_path),(paths,seconds)=>s.storage.from('work-media').createSignedUrls(paths,seconds))
+ const signedAttachments=signedWorkMediaWithExpiry(attachments.map(attachment=>attachment.storage_path),(paths,seconds)=>s.storage.from('work-media').createSignedUrls(paths,seconds))
  const briefingPhotos=(id:string)=>attachments.filter(item=>item.briefing_id===id),instructionPhotos=(id:string)=>attachments.filter(item=>item.personal_instruction_id===id)
  const checklistOptions=manager?workplaces.map(workplace=>({
   id:workplace.id,
   eventId:workplace.event_id,
   label:`${eventNames.get(workplace.event_id)||'Evenement'} — ${workplace.name}`,
  })):[]
- const [photoUrls,locale]=await Promise.all([signedAttachments,requestUiLocale()])
+ const [{urls:photoUrls,expiresAt:attachmentsExpireAt},locale]=await Promise.all([signedAttachments,requestUiLocale()])
  const checklistLoading={
   nl:'Operationele checklists laden…',fr:'Chargement des listes de contrôle opérationnelles…',
   en:'Loading operational checklists…',de:'Operative Checklisten werden geladen…',

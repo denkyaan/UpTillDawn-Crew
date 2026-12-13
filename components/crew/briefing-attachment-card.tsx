@@ -1,7 +1,7 @@
 'use client'
 
 import {useEffect,useRef,useState} from 'react'
-import {signedWorkMedia} from '@/lib/crew/signed-work-media'
+import {signedWorkMediaWithExpiry} from '@/lib/crew/signed-work-media'
 import type {SupportedUiLocale} from '@/lib/locale-preferences'
 import {createClient} from '@/lib/supabase/crew-client'
 
@@ -34,13 +34,12 @@ export function BriefingAttachmentCard({path,mime,locale,initial}:{path:string;m
   pending.current=true
   setLoading(true)
   try{
-   const startedAt=Date.now()
-   const urls=await signedWorkMedia([path],async(_paths,seconds)=>{
+   const {urls,expiresAt}=await signedWorkMediaWithExpiry([path],async(_paths,seconds)=>{
     const {data,error}=await createClient().storage.from('work-media').createSignedUrl(path,seconds)
     return {data:data?[{path,signedUrl:data.signedUrl}]:null,error}
    },5000)
    const url=urls.get(path)
-   if(url)setLink({url,expiresAt:startedAt+295000})
+   if(url)setLink({url,expiresAt})
   }finally{
    pending.current=false
    setLoading(false)

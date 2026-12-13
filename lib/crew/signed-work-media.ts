@@ -1,4 +1,6 @@
 type SignedRow={path?:string|null;signedUrl?:string|null;error?:string|null}
+const expiresInSeconds=300
+const expirySafetyMs=5000
 type SignWorkMedia=(paths:string[],seconds:number)=>Promise<{data:SignedRow[]|null;error:unknown}>
 
 /** Media is optional for reading an instruction. Never block its text or
@@ -18,7 +20,7 @@ export async function signedWorkMedia(
   for(let offset=0;offset<paths.length&&!expired;offset+=80){
    const batch=paths.slice(offset,offset+80)
    let result:Awaited<ReturnType<SignWorkMedia>>
-   try{result=await sign(batch,300)}catch{continue}
+   try{result=await sign(batch,expiresInSeconds)}catch{continue}
    if(expired||result.error||!result.data)continue
    const allowed=new Set(batch)
    for(const row of result.data)
@@ -28,4 +30,10 @@ export async function signedWorkMedia(
  try{await Promise.race([collect(),stop])}
  finally{if(timer!==undefined)clearTimeout(timer)}
  return urls
+}
+
+/** Use issuance start, not React render time or image load time. */
+export async function signedWorkMediaWithExpiry(paths:readonly string[],sign:SignWorkMedia,timeoutMs?:number){
+ const expiresAt=Date.now()+expiresInSeconds*1000-expirySafetyMs
+ return {urls:await signedWorkMedia(paths,sign,timeoutMs),expiresAt}
 }

@@ -1,6 +1,6 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
-import {signedWorkMedia} from '../lib/crew/signed-work-media.ts'
+import {signedWorkMedia,signedWorkMediaWithExpiry} from '../lib/crew/signed-work-media.ts'
 
 test('signs only authorized input paths, once in bounded batches',async()=>{
  const paths=Array.from({length:81},(_,i)=>'briefings/'+i)
@@ -24,4 +24,17 @@ test('returns promptly even if Storage hangs; late links cannot change rendered 
  deliver({error:null,data:[{path:'briefings/a',signedUrl:'late'}]})
  await new Promise(resolve=>setImmediate(resolve))
  assert.equal(urls.size,0)
+})
+
+test('private links use the signing start and expire before the Storage token',async t=>{
+ let clock=10_000
+ t.mock.method(Date,'now',()=>clock)
+ const result=await signedWorkMediaWithExpiry(['fixture/photo'],async(paths,seconds)=>{
+  assert.deepEqual(paths,['fixture/photo'])
+  assert.equal(seconds,300)
+  clock+=1_500
+  return {error:null,data:[{path:paths[0],signedUrl:'private:fixture/photo'}]}
+ })
+ assert.equal(result.expiresAt,305_000)
+ assert.equal(result.urls.get('fixture/photo'),'private:fixture/photo')
 })
