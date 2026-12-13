@@ -4,11 +4,14 @@ import {AdministrationUnavailable} from "@/components/administration/administrat
 import type { SupabaseClient } from "@supabase/supabase-js"
 import { revalidatePath } from "next/cache"
 import { redirect } from "next/navigation"
+import Link from "next/link"
 import { requestUiLocale } from "@/lib/server-locale"
 import { parseBrusselsRosterTime } from "@/lib/administration/roster-local-time"
 import {readCompleteRowPages} from "@/lib/complete-row-pages"
 const route="/portals/administration/rosters"
 const adminRoute="/admin/management/rosters"
+const proposalPageSize=100
+export type RosterSearchParams=Promise<{page?:string|string[]}>
 async function context(){
  const access=await administrationPageAccess()
  if(!access.ok){
@@ -92,7 +95,13 @@ async function changeStatus(form:FormData){
  revalidatePath(adminRoute)
 }
 export const dynamic="force-dynamic"
-export default async function RostersPage({workspace="administration"}:{workspace?:WorkflowWorkspace}={}){
+export default async function RostersPage({workspace="administration",searchParams}:{workspace?:WorkflowWorkspace;searchParams?:RosterSearchParams}={}){
+ const rawPage=(await searchParams)?.page
+ const maxPage=999_999
+ const page=typeof rawPage==="string"&&/^[1-9]\d{0,5}$/.test(rawPage)?Number(rawPage):1
+ const first=(page-1)*proposalPageSize
+ const listPath=workspace==="admin"?adminRoute:route
+ const pageHref=(target:number)=>target===1?listPath:listPath+"?page="+target
  const access=await administrationPageAccess()
  if(!access.ok){
   if(access.status===503)return <AdministrationUnavailable locale={await requestUiLocale()}/>
@@ -119,12 +128,18 @@ export default async function RostersPage({workspace="administration"}:{workspac
   en:['Could not load roster proposals.','Could not load workplaces or crew members.'],
   de:['Dienstplanvorschläge konnten nicht geladen werden.','Arbeitsplätze oder Mitarbeiter konnten nicht geladen werden.'],
  }[locale]
+ const pagination={
+  nl:['Roostervoorstellen bladeren','Vorige','Volgende','Pagina','Geen voorstellen op deze pagina.'],
+  fr:['Parcourir les propositions de planning','Précédent','Suivant','Page','Aucune proposition sur cette page.'],
+  en:['Browse roster proposals','Previous','Next','Page','No proposals on this page.'],
+  de:['Dienstplanvorschläge durchblättern','Zurück','Weiter','Seite','Keine Vorschläge auf dieser Seite.'],
+ }[locale]
  const timeLabel=(iso:string)=>new Intl.DateTimeFormat(locale,{timeZone:"Europe/Brussels",dateStyle:"short",timeStyle:"short"}).format(new Date(iso))
  const [events,proposals,shifts,staff,workplaces]=await Promise.all([
   readCompleteRowPages((from,to)=>db.from("events").select("id,name",{count:"exact"}).order("id").range(from,to),row=>row?.id).catch(()=>null),
   (db as unknown as SupabaseClient).from("admin_roster_proposals")
-   .select("id,title,details,status,proposed_start,proposed_end,created_by,review_note,event_id,target_shift_id,applied_at,plan_kind,planned_user_id,planned_workplace_id,planned_role_name,planned_shift_kind,planned_overlap_allowed,created_shift_id")
-   .order("created_at",{ascending:false}).limit(100),
+   .select("id,title,details,status,proposed_start,proposed_end,created_by,review_note,event_id,target_shift_id,applied_at,plan_kind,planned_user_id,planned_workplace_id,planned_role_name,planned_shift_kind,planned_overlap_allowed,created_shift_id",{count:"exact"})
+   .order("created_at",{ascending:false}).order("id",{ascending:false}).range(first,first+proposalPageSize-1),
   (db as unknown as SupabaseClient).rpc("upt_admin_roster_shift_options"),
   (db as unknown as SupabaseClient).rpc("upt_admin_roster_staff_options"),
   (db as unknown as SupabaseClient).rpc("upt_admin_roster_workplace_options")
@@ -132,6 +147,10 @@ export default async function RostersPage({workspace="administration"}:{workspac
  const eventNameOrder=new Intl.Collator(locale)
  const availableEvents=events?.every(event=>typeof event.name==='string')?events.sort((a,b)=>eventNameOrder.compare(a.name,b.name)):null
  const proposalsFailed=Boolean(proposals.error)||!Array.isArray(proposals.data)
+ const previousPage=proposals.data?.length?page-1:1
+ const hasNext=page<maxPage&&!proposalsFailed&&(typeof proposals.count==="number"
+  ?first+proposalPageSize<proposals.count
+  :proposals.data?.length===proposalPageSize)
  const shiftsFailed=Boolean(shifts.error)||!Array.isArray(shifts.data)
  const staffFailed=Boolean(staff.error)||!Array.isArray(staff.data)
  const workplacesFailed=Boolean(workplaces.error)||!Array.isArray(workplaces.data)
@@ -161,7 +180,12 @@ export default async function RostersPage({workspace="administration"}:{workspac
     </div>
     <a className="underline" href="">{availabilityCopy.retry}</a>
    </div>}
-   {proposalsFailed?null:!proposals.data?.length?<p>{l.empty}</p>:proposals.data.map(p=>{
+   {(page>1||hasNext)&&<nav aria-label={pagination[0]} data-no-translate className="flex flex-wrap items-center justify-between gap-2 rounded-lg border p-3 text-sm">
+    {page>1&&<Link prefetch={false} className="rounded border px-3 py-2" href={pageHref(previousPage)}>{pagination[1]}</Link>}
+    <span aria-current="page">{pagination[3]} {page}</span>
+    {hasNext&&<Link prefetch={false} className="rounded border px-3 py-2" href={pageHref(page+1)}>{pagination[2]}</Link>}
+   </nav>}
+   {proposalsFailed?null:!proposals.data?.length?<p>{page>1?pagination[4]:l.empty}</p>:proposals.data.map(p=>{
    const available=rosterShifts.filter(shift=>shift.event_id===p.event_id)
    const chosen=available.find(shift=>shift.id===p.target_shift_id)
    const staffFor=rosterStaff.filter(person=>person.event_id===p.event_id)
@@ -216,6 +240,7 @@ export default async function RostersPage({workspace="administration"}:{workspac
    {p.status==="approved"&&(creating||Boolean(p.target_shift_id))&&!p.applied_at&&(user.realIsAdmin||user.isOwner)&&<form action={shiftAction}><input type="hidden" name="id" value={p.id}/><button name="action" value="apply" className="rounded-lg bg-violet-600 px-3 py-2 text-sm text-white">{l.apply}</button></form>}
    {p.status==="draft"&&(canSubmit&&!optionsFailed?<form action={changeStatus}><input type="hidden" name="id" value={p.id}/><button name="action" value="submit" className="rounded-lg bg-violet-600 px-4 py-2 text-sm text-white">{l.submit}</button></form>:<p className="text-xs text-amber-500">{optionsFailed||optionCap?l.error:staleCandidate?availabilityCopy.candidate:l.mustLink}</p>)}
    {p.status==="submitted"&&(user.realIsAdmin||user.isOwner)&&p.created_by!==user.id&&<form action={changeStatus} className="flex flex-wrap gap-2"><input type="hidden" name="id" value={p.id}/><label className="grid min-w-48 flex-1 gap-1 text-sm">{l.note}<input name="note" className="rounded-lg border bg-background p-2"/></label><button name="action" value="approve" className="rounded-lg bg-violet-600 px-3 py-2 text-sm text-white">{l.approve}</button><button name="action" value="reject" className="rounded-lg border px-3 py-2 text-sm">{l.reject}</button></form>}
-  </article>})}</section>
+  </article>})}
+  </section>
  </main>
 }

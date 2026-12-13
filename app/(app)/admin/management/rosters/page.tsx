@@ -1,7 +1,7 @@
-import RostersPage from "@/app/(app)/portals/administration/rosters/page"
+import RostersPage,{type RosterSearchParams} from "@/app/(app)/portals/administration/rosters/page"
 
 export const dynamic = "force-dynamic"
 
-export default function Page(){
- return RostersPage({workspace:"admin"})
+export default function Page({searchParams}:{searchParams?:RosterSearchParams}={}){
+ return RostersPage({searchParams,workspace:"admin"})
 }
