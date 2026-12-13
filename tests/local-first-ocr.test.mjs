@@ -17,6 +17,92 @@ test("local OCR refuses malformed or mismatched inputs before any browser assets
  await assert.rejects(recognizeLocally(invalid,"ita"),/local_ocr_invalid_language/)
 })
 
+test("stalled local OCR ends and discards late results; the same file can be read again",async t=>{
+ const original=globalThis.window
+ const image=new File([Uint8Array.of(137,80,78,71,13,10,26,10,0,0,0,0)],"local.png",{type:"image/png"})
+ let finish,terminated=0,calls=0
+ const started=Promise.withResolvers()
+ globalThis.window={Tesseract:{createWorker:async(_language,_mode,opts)=>{
+  const first=calls++===0
+  return {
+   recognize:async()=>{
+    if(!first)return {data:{text:" Fresh local OCR result ",confidence:94}}
+    started.resolve()
+    return new Promise(resolve=>{finish=()=>{
+     opts.logger({progress:1})
+     resolve({data:{text:"Discard this late result",confidence:80}})
+    }})
+   },
+   terminate:async()=>{terminated++},
+  }
+ }}}
+ t.mock.timers.enable({apis:["setTimeout"]})
+ try{
+  const statuses=[]
+  const pending=recognizeLocally(image,"nld",(_progress,status)=>statuses.push(status))
+  const rejected=assert.rejects(pending,{name:"TimeoutError"})
+  await started.promise
+  t.mock.timers.tick(180_000)
+  await rejected
+  assert.equal(terminated,1)
+  finish()
+  assert.deepEqual(await recognizeLocally(image,"nld"),{text:"Fresh local OCR result",pages:1,confidence:94,kind:"image"})
+  assert.equal(terminated,2)
+  assert.deepEqual(statuses,["loading"],"late OCR callbacks cannot update the interrupted run")
+ }finally{if(original===undefined)delete globalThis.window;else globalThis.window=original}
+})
+test("a local OCR worker that finishes starting after the timeout is released without processing the file",async t=>{
+ const original=globalThis.window
+ const image=new File([Uint8Array.of(137,80,78,71,13,10,26,10,0,0,0,0)],"local.png",{type:"image/png"})
+ const started=Promise.withResolvers(),created=Promise.withResolvers(),closed=Promise.withResolvers()
+ let attempted=false
+ globalThis.window={Tesseract:{createWorker:async()=>{started.resolve();return created.promise}}}
+ t.mock.timers.enable({apis:["setTimeout"]})
+ try{
+  const pending=recognizeLocally(image,"eng")
+  const rejected=assert.rejects(pending,{name:"TimeoutError"})
+  await started.promise
+  t.mock.timers.tick(180_000)
+  await rejected
+  created.resolve({recognize:async()=>{attempted=true},terminate:async()=>closed.resolve()})
+  await closed.promise
+  assert.equal(attempted,false)
+ }finally{if(original===undefined)delete globalThis.window;else globalThis.window=original}
+})
+test("stalled same-origin OCR asset is removed and a subsequent attempt loads it again",async t=>{
+ const oldWindow=globalThis.window,oldDocument=globalThis.document
+ const image=new File([Uint8Array.of(137,80,78,71,13,10,26,10,0,0,0,0)],"local.png",{type:"image/png"})
+ const appended=Promise.withResolvers()
+ let adds=0,removed=0
+ globalThis.window={}
+ globalThis.document={
+  createElement:()=>({remove:()=>removed++}),
+  head:{appendChild:script=>{
+   adds++
+   assert.equal(script.src,"/vendor/ocr/tesseract.min.js")
+   if(adds===1){appended.resolve();return}
+   window.Tesseract={createWorker:async()=>({
+    recognize:async()=>({data:{text:"Local retry succeeded",confidence:92}}),
+    terminate:async()=>{},
+   })}
+   script.onload()
+  }},
+ }
+ t.mock.timers.enable({apis:["setTimeout"]})
+ try{
+  const stalled=recognizeLocally(image,"nld")
+  const rejected=assert.rejects(stalled,{name:"TimeoutError"})
+  await appended.promise
+  t.mock.timers.tick(30_000)
+  await rejected
+  assert.equal(removed,1)
+  assert.equal((await recognizeLocally(image,"nld")).text,"Local retry succeeded")
+  assert.equal(adds,2)
+ }finally{
+  if(oldWindow===undefined)delete globalThis.window;else globalThis.window=oldWindow
+  if(oldDocument===undefined)delete globalThis.document;else globalThis.document=oldDocument
+ }
+})
 test("default finance OCR is local; no app key or upload endpoint is needed",()=>{
  const page=read("app/(app)/portals/administration/finance/page.tsx")
  const panel=read("components/administration/local-document-ocr-preview.tsx")
@@ -34,7 +120,7 @@ test("default finance OCR is local; no app key or upload endpoint is needed",()=
  assert.match(engine,/await worker\.recognize\(canvas\)/)
  assert.match(engine,/page\.getTextContent\(\)/)
  assert.match(engine,/document\.numPages>maxPages/)
- assert.match(engine,/await worker\.terminate\(\)/)
+ assert.match(engine,/await existing\.terminate\(\)/)
  assert.match(engine,/isEvalSupported:false/)
  assert.match(engine,/const asset="\/vendor\/ocr"/)
  for(const locale of ["nl:","fr:","en:","de:"])assert.ok(panel.includes(locale),locale)

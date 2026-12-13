@@ -39,6 +39,7 @@ const files=[
   'modern/tests/qa-time-records-pagination-browser.mjs',
   'modern/tests/qa-admin-rosters-timesheets-browser.mjs',
   'modern/tests/qa-admin-finance-workspace-browser.mjs',
+  'modern/tests/qa-finance-local-ocr-timeout-browser.mjs',
   'modern/tests/qa-banking-provider-report-recovery-browser.mjs',
   'modern/tests/qa-admin-logistics-permits-browser.mjs',
   'modern/tests/qa-early-start-review-recovery-browser.mjs',
