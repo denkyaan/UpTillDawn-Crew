@@ -42,6 +42,9 @@ const relatedRows={
  admin_financial_attachments:['attachments',200,{document_id:id,storage_path:'synthetic/visible.pdf',original_name:'Fixture retained attachment.pdf',sha256:'0'.repeat(64),created_at:'2026-03-08'},'Fixture retained attachment.pdf'],
 }
 const reloadRelated={nl:'Opnieuw laden',en:'Reload',fr:'Recharger',de:'Neu laden'}
+const originalsOnly=process.env.UPT_FINANCE_ORIGINALS_ONLY==='1'
+const originalLabels={nl:'Facturen opnieuw laden',en:'Reload invoices',fr:'Recharger les factures',de:'Rechnungen neu laden'}
+const originalExamples=Array.from({length:501},(_,i)=>({...invoice,id:fixtureId('b3',i),document_number:'Archived source '+(i+1),status:i%2?'paid':'issued'}))
 const catalogueCopy={
  nl:['Keuzelijsten opnieuw laden','Huidige relatie niet beschikbaar'],
  en:['Reload selection lists','Current counterparty unavailable'],
@@ -68,7 +71,8 @@ try{
   const page=await context.newPage()
   page.setDefaultTimeout(12_000)
   let draftSaves=0,unexpectedWrites=0,lineFixture=cataloguesOnly,incompleteLines=false,ledgerOutage=false
-  let relatedFixture=false,failedRelated='',failedScan=false,expandedAttachments=false
+  let relatedFixture=false,failedRelated='',failedScan=false,expandedAttachments=false,originalFixture=''
+  const originalReads=[]
   const relatedReads=[],scanReads=[]
   const catalogueReads=[]
   let failCatalogue=null
@@ -113,6 +117,16 @@ try{
      const outside=Array.from({length:500},(_,i)=>({...fullLine,id:'other-'+i,document_id:eventId,description:'Unrelated line'}))
      const rows=(scope?[fullLine,otherLine]:[...outside,fullLine,otherLine]).slice(start,start+(incompleteLines?1:limit))
      return r.fulfill({status:200,json:rows,headers:{...headers,'content-range':`${start}-${start+rows.length-1}/${scope?2:502}`}})
+    }
+    if(key==='admin_financial_documents'&&loc.searchParams.get('select')==='id,kind,status,document_number,gross_amount,currency'){
+     const scope=[loc.searchParams.get('kind'),loc.searchParams.get('status'),loc.searchParams.get('currency'),loc.searchParams.get('order')]
+     assert.deepEqual(scope,['in.(sales_invoice,purchase_invoice)','in.(approved,issued,paid)','eq.EUR','created_at.desc,id.asc'])
+     const offset=Number(loc.searchParams.get('offset')||0),limit=Number(loc.searchParams.get('limit')||500)
+     originalReads.push(offset)
+     const rows=originalFixture&&originalFixture!=='empty'?originalExamples:[]
+     const part=originalFixture==='short'&&offset>0?[]:rows.slice(offset,offset+limit)
+     const total=rows.length
+     return r.fulfill({status:200,json:part,headers:{...headers,'content-range':(part.length?`${offset}-${offset+part.length-1}`:'*')+'/'+total}})
     }
     if(relatedFixture&&Object.hasOwn(relatedRows,key)){
      const [kind,foreignCount,row]=relatedRows[key]
@@ -192,12 +206,53 @@ try{
     }
     lineFixture=false
    }
+   if(originalsOnly||(!cataloguesOnly&&!linesOnly&&!relatedOnly)){
+    const routes=originalsOnly?[finance,'/portals/administration/finance']:[(locale==='fr'||locale==='de')===mobile?finance:'/portals/administration/finance']
+    for(const target of routes){
+     const url=origin+target+'?fixture=finance'
+     lineFixture=true;originalFixture='complete';originalReads.length=0
+     await financeEvidence?.start(page)
+     await page.goto(url,{waitUntil:'domcontentloaded'})
+     const field=page.locator('select[name="original_invoice_id"]')
+     const form=page.locator('form').filter({has:field})
+     const type=form.locator('select[name="kind"]')
+     const creditChoice=type.locator('option[value="credit_note"]')
+     const archived=originalExamples.at(-1)
+     await field.selectOption(archived.id)
+     assert.equal(await field.inputValue(),archived.id)
+     assert.equal(await creditChoice.isDisabled(),false)
+     assert.equal(await page.locator('#finance-document-'+archived.id).count(),0)
+     assert.deepEqual(originalReads,[0,500])
+     originalFixture='short'
+     await page.reload({waitUntil:'domcontentloaded'})
+     const warning=page.locator('[data-original-invoices-unavailable]')
+     await warning.getByRole('alert').waitFor()
+     assert.equal(await field.isDisabled(),true)
+     assert.equal(await creditChoice.isDisabled(),true)
+     assert.equal(await form.locator('button[type="submit"]').isEnabled(),true)
+     originalFixture='complete'
+     await tap(warning.getByRole('link',{name:originalLabels[locale],exact:true}))
+     await field.selectOption(archived.id)
+     assert.equal(page.url(),url)
+     originalFixture='empty'
+     await page.reload({waitUntil:'domcontentloaded'})
+     await page.locator('[data-original-invoices-empty]').waitFor()
+     assert.equal(await warning.count(),0)
+     assert.equal(await creditChoice.isDisabled(),true)
+     assert.equal(draftSaves+unexpectedWrites,0)
+     await financeEvidence?.finish(page)
+     console.log('PASS older original invoices selectable with same-portal recovery',target,locale,mobile?'mobile':'desktop')
+    }
+    lineFixture=false;originalFixture=''
+    if(originalsOnly)continue
+   }
    if(relatedOnly||(!cataloguesOnly&&!linesOnly)){
     relatedFixture=true;lineFixture=true
     const routes=relatedOnly?[finance,'/portals/administration/finance']:[(locale==='fr'||locale==='de')===mobile?finance:'/portals/administration/finance']
     for(const target of routes){
-     const url=origin+target+'?fixture=finance#finance-document-list'
+     const url=origin+target+'?fixture=finance&related=1#finance-document-list'
      relatedReads.length=0
+     await financeEvidence?.start(page)
      const open=()=>page.goto(url,{waitUntil:'domcontentloaded'})
      await open()
      const record=page.locator('#finance-document-'+id)
@@ -220,7 +275,7 @@ try{
       failedRelated=''
       await tap(warning.getByRole('link',{name:reloadRelated[locale],exact:true}))
       await record.getByText(label,{exact:false}).first().waitFor()
-      assert.equal(new URL(page.url()).pathname+new URL(page.url()).search,target+'?fixture=finance')
+      assert.equal(new URL(page.url()).pathname+new URL(page.url()).search,target+'?fixture=finance&related=1')
      }
      failedScan=true
      await page.reload({waitUntil:'domcontentloaded'})
@@ -240,6 +295,7 @@ try{
       expandedAttachments=false
      }
      assert.equal(draftSaves+unexpectedWrites,0)
+     await financeEvidence?.finish(page)
      console.log('PASS scoped finance payments, reminders and attachments with independent recovery',target,locale,mobile?'mobile':'desktop')
     }
     relatedFixture=false;lineFixture=false

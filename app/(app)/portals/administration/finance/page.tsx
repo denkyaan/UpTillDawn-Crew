@@ -14,6 +14,7 @@ import { validateUploadSecurity, safeUploadName } from '@/lib/upload-security'
 import { financialAttachmentPayload } from '@/lib/administration/financial-attachment-integrity'
 import Link from 'next/link'
 import {parseDocumentBalanceEvidence} from '@/lib/administration/document-balance-evidence'
+import {creditNoteDraftCurrency,creditNoteSourceKinds,creditNoteSourceStatuses,creditNoteSourceOptionId,isCreditNoteSource} from '@/lib/administration/credit-note-source'
 import {boundedQueries} from '@/lib/administration/bounded-queries'
 import {readCompleteRowPages} from '@/lib/complete-row-pages'
 import { revalidatePath } from 'next/cache'
@@ -196,13 +197,13 @@ async function createDraft(formData:FormData) {
  const originalInvoiceId=String(formData.get('original_invoice_id')??'')
  if(kind==='credit_note'){
   if(!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(originalInvoiceId))redirect(location+'?error=1')
-  const {data:original}=await supabase.from('admin_financial_documents').select('id,kind,status').eq('id',originalInvoiceId).single()
-  if(!original||!['sales_invoice','purchase_invoice'].includes(original.kind)||!['approved','issued','paid'].includes(original.status))redirect(location+'?error=1')
+  const {data:original}=await supabase.from('admin_financial_documents').select('id,kind,status,currency').eq('id',originalInvoiceId).single()
+  if(!isCreditNoteSource(original))redirect(location+'?error=1')
  }
 
  const { error } = await supabase.from('admin_financial_documents').insert({
    kind, document_number:documentNumber || null, net_amount:net, tax_amount:tax, event_id:eventId||null,
-   notes:notes || null, status:'draft', currency:'EUR', counterparty_id:counterpartyId||null, issue_date:issueDate||null,due_date:dueDate||null,
+   notes:notes || null, status:'draft', currency:creditNoteDraftCurrency, counterparty_id:counterpartyId||null, issue_date:issueDate||null,due_date:dueDate||null,
    original_invoice_id:kind==='credit_note'?originalInvoiceId:null,
  })
  if (error) redirect(location+'?error=1')
@@ -614,7 +615,7 @@ export default async function FinancePage({searchParams,adminTool=false}:{search
  // choice that can look like an intentional blank. Keep them within the
  // same concurrent read budget as the other lazy query builders.
  const deferred=<T,>(read:()=>Promise<T>):PromiseLike<T>=>({then:(resolve,reject)=>read().then(resolve,reject)})
- const [{data:documents,error},counterparties,financeEvents]=await boundedQueries([
+ const [{data:documents,error},counterparties,financeEvents,originalInvoices]=await boundedQueries([
   noFinancialDocuments?Promise.resolve({data:[],error:null}):supabase.from('admin_financial_documents')
    .select('id,kind,document_number,net_amount,tax_amount,gross_amount,currency,status,created_at,original_invoice_id,due_date,issue_date,counterparty_id,notes,buyer_reference,order_reference,delivery_date,delivery_country')
    .order('created_at',{ascending:false}).limit(100),
@@ -623,6 +624,11 @@ export default async function FinancePage({searchParams,adminTool=false}:{search
    .order('name').order('id').range(from,to),party=>party?.id).catch(()=>null)),
   deferred(()=>readCompleteRowPages((from,to)=>supabase.from('events').select('id,name',{count:'exact'})
    .order('start_at',{ascending:false}).order('id').range(from,to),event=>event?.id).catch(()=>null)),
+  // The recent documents panel is not the list of eligible credit-note sources.
+  noFinancialDocuments?Promise.resolve([]):deferred(()=>readCompleteRowPages((from,to)=>
+   supabase.from('admin_financial_documents').select('id,kind,status,document_number,gross_amount,currency',{count:'exact'})
+    .in('kind',creditNoteSourceKinds).in('status',creditNoteSourceStatuses).eq('currency',creditNoteDraftCurrency).order('created_at',{ascending:false}).order('id').range(from,to),
+   creditNoteSourceOptionId).catch(()=>null)),
  ],3)
  const db=supabase as unknown as SupabaseClient
  const documentScope=(documents??[]).map(doc=>doc.id)
@@ -667,7 +673,13 @@ export default async function FinancePage({searchParams,adminTool=false}:{search
   if(verdict==='scan_failed')return uploadLabels[locale].scanFailed
   return uploadLabels[locale].scanPending
  }
- const originalInvoices=(documents??[]).filter(d=>['sales_invoice','purchase_invoice'].includes(d.kind)&&['approved','issued','paid'].includes(d.status))
+ const originalLabels=new Map((originalInvoices??[]).map(invoice=>[invoice.id,invoice.document_number]))
+ const originalCopy={
+  nl:['Oorspronkelijke facturen konden niet volledig worden geladen.','Facturen opnieuw laden','Er zijn geen geschikte EUR-facturen voor een creditnota.'],
+  fr:['Impossible de charger toutes les factures d’origine.','Recharger les factures','Aucune facture en EUR admissible pour un avoir.'],
+  en:['Original invoices could not all be loaded.','Reload invoices','There are no eligible EUR invoices for a credit note.'],
+  de:['Ursprüngliche Rechnungen konnten nicht vollständig geladen werden.','Rechnungen neu laden','Keine geeigneten EUR-Rechnungen für eine Gutschrift.'],
+ }[locale]
  const documentBalances=noFinancialDocuments?{data:[],error:null}:await (supabase as unknown as SupabaseClient).rpc('upt_administration_document_balances',{p_ids:(documents??[]).map(d=>d.id)})
  const balances=error||!Array.isArray(documents)||documentBalances.error?null:parseDocumentBalanceEvidence(documents.map(d=>d.id),documentBalances.data)
  // Only request invoice lines for the exact document set rendered here. An
@@ -763,9 +775,11 @@ export default async function FinancePage({searchParams,adminTool=false}:{search
    <h2 className="mb-4 text-lg font-bold">{t.new}</h2>
    <form action={createDraft} className="grid gap-3 sm:grid-cols-2">{workspaceField}
     <label className="space-y-1 text-sm">{({nl:'Evenement',fr:'Événement',en:'Event',de:'Veranstaltung'} as const)[locale]}<select name="event_id" disabled={financeEvents===null} className="block w-full rounded-lg border bg-background p-3"><option value="">—</option>{(financeEvents??[]).map(event=><option key={event.id} value={event.id}>{event.name}</option>)}</select></label>
-    <label className="space-y-1 text-sm">{t.kind}<select name="kind" required className="block w-full rounded-lg border bg-background p-3">{kindValues.map((kind,index)=><option key={kind} value={kind}>{documentKinds[locale][index]}</option>)}</select></label>
+    <label className="space-y-1 text-sm">{t.kind}<select name="kind" required className="block w-full rounded-lg border bg-background p-3">{kindValues.map((kind,index)=><option key={kind} value={kind} disabled={kind==='credit_note'&&!originalInvoices?.length}>{documentKinds[locale][index]}</option>)}</select></label>
     <label className="space-y-1 text-sm sm:col-span-2">{({nl:'Klant of leverancier',fr:'Client ou fournisseur',en:'Customer or supplier',de:'Kunde oder Lieferant'} as const)[locale]}<select name="counterparty_id" disabled={counterparties===null} className="block w-full rounded-lg border bg-background p-3"><option value="">—</option>{(counterparties??[]).map(party=><option key={party.id} value={party.id}>{party.name} · {party.kind}</option>)}</select></label>
-    <label className="space-y-1 text-sm sm:col-span-2">{({nl:'Oorspronkelijke factuur (verplicht bij creditnota)',fr:'Facture d’origine (obligatoire pour un avoir)',en:'Original invoice (required for credit note)',de:'Ursprüngliche Rechnung (bei Gutschrift erforderlich)'} as const)[locale]}<select name="original_invoice_id" className="block w-full rounded-lg border bg-background p-3"><option value="">—</option>{originalInvoices.map(invoice=><option key={invoice.id} value={invoice.id}>{invoice.document_number||invoice.id} · {money(Number(invoice.gross_amount))}</option>)}</select></label>
+    <label className="space-y-1 text-sm sm:col-span-2">{({nl:'Oorspronkelijke factuur (verplicht bij creditnota)',fr:'Facture d’origine (obligatoire pour un avoir)',en:'Original invoice (required for credit note)',de:'Ursprüngliche Rechnung (bei Gutschrift erforderlich)'} as const)[locale]}<select name="original_invoice_id" disabled={!originalInvoices?.length} className="block w-full rounded-lg border bg-background p-3"><option value="">—</option>{(originalInvoices??[]).map(invoice=><option key={invoice.id} value={invoice.id}>{invoice.document_number||invoice.id} · {new Intl.NumberFormat(locale,{style:"currency",currency:invoice.currency}).format(Number(invoice.gross_amount))}</option>)}</select></label>
+    {originalInvoices===null?<div className="sm:col-span-2 text-sm" data-original-invoices-unavailable><p role="alert">{originalCopy[0]}</p><a className="underline" href="">{originalCopy[1]}</a></div>:
+     originalInvoices.length===0&&<p className="sm:col-span-2 text-sm text-muted-foreground" data-original-invoices-empty>{originalCopy[2]}</p>}
     <label className="space-y-1 text-sm">{t.number}<input name="document_number" maxLength={100} className="block w-full rounded-lg border bg-background p-3"/></label>
     <label className="space-y-1 text-sm">{({nl:'Factuurdatum',fr:'Date de facture',en:'Issue date',de:'Rechnungsdatum'} as const)[locale]}<input type="date" name="issue_date" className="block w-full rounded-lg border bg-background p-3"/></label>
     <label className="space-y-1 text-sm">{({nl:'Vervaldatum',fr:'Date d’échéance',en:'Due date',de:'Fälligkeitsdatum'} as const)[locale]}<input type="date" name="due_date" className="block w-full rounded-lg border bg-background p-3"/></label>
@@ -789,7 +803,7 @@ export default async function FinancePage({searchParams,adminTool=false}:{search
     <a className="inline-block rounded-lg border px-3 py-2" href={retryHref}>{balanceStatus[locale][1]}</a>
    </div>:!documents?.length ? <p className="text-muted-foreground">{t.empty}</p> :
     <div className="space-y-3">{documents.map(d=><article key={d.id} id={"finance-document-"+d.id} className="flex scroll-mt-24 flex-wrap items-center justify-between gap-2 border-b pb-3">
-     <div><p className="font-semibold">{d.document_number || translatedLabel(kindLabels[locale],d.kind)}</p><p className="text-xs text-muted-foreground">{translatedLabel(kindLabels[locale],d.kind)} · {translatedLabel(statusLabels[locale],d.status)}{d.original_invoice_id&&<> · {({nl:'Factuur',fr:'Facture',en:'Invoice',de:'Rechnung'} as const)[locale]}: {documents?.find(invoice=>invoice.id===d.original_invoice_id)?.document_number||d.original_invoice_id}</>}</p></div>
+     <div><p className="font-semibold">{d.document_number || translatedLabel(kindLabels[locale],d.kind)}</p><p className="text-xs text-muted-foreground">{translatedLabel(kindLabels[locale],d.kind)} · {translatedLabel(statusLabels[locale],d.status)}{d.original_invoice_id&&<> · {({nl:'Factuur',fr:'Facture',en:'Invoice',de:'Rechnung'} as const)[locale]}: {documents?.find(invoice=>invoice.id===d.original_invoice_id)?.document_number||originalLabels.get(d.original_invoice_id)||d.original_invoice_id}</>}</p></div>
      <div className="w-full space-y-2">
       {d.status==='draft'&&lineList!==null&&['sales_invoice','purchase_invoice'].includes(d.kind)&&(()=>{
        const missing=[
