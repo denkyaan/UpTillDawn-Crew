@@ -31,7 +31,7 @@ const simple=[
   request:id,document:randomUUID(),confirm:"yes",rows:JSON.stringify([{line:randomUUID(),item:randomUUID(),quantity:1}])
  })],
  ["portal-roles.ts#changePortalRole",id=>({user_id:id,portal:"events",role:"event_staff",action:"approve"})],
- ["personnel-dual-roles.ts#savePersonnelRoleSlot",id=>({user_id:id,role_one:"staff",role_two:"promotion",save_slot:"1"})],
+ ["personnel-dual-roles.ts#savePersonnelRoleSlot",id=>({user_id:id,role_one:"staff",role_two:"promotion",save_slot:"1",roles_revision:"none"})],
  ["personnel.ts#setPersonnelBlock",id=>({user_id:id,blocked:"true",reason:"QA"})],
  ["personnel.ts#setPersonnelRole",id=>({user_id:id,role:"staff"})],
  ["uptilldawn.ts#approvePersonnelAccount",id=>({user_id:id,role:"staff"})],

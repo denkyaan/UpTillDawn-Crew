@@ -6676,6 +6676,17 @@ export type Database = {
         Args: { p_blocked: boolean; p_reason?: string; p_user: string }
         Returns: undefined
       }
+      upt_admin_set_personnel_roles_if_current: {
+        Args: {
+          p_confirm_head: boolean
+          p_expected_updated_at: string
+          p_role_one: string
+          p_role_two: string
+          p_save_slot: number
+          p_user: string
+        }
+        Returns: Json
+      }
       upt_admin_set_portal_role: {
         Args: {
           p_action: string

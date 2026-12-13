@@ -58,6 +58,7 @@ const productionRequiredContracts=Object.freeze([
  'paper_eco_cup_tariff_is_scoped',
  'paper_token_tariffs_are_scoped_and_checkout_dormant',
  'pending_register_layout_is_generation_bound',
+ 'personnel_role_revision_guard_is_signed_invoker',
  'private_chat_attachment_types_and_quarantine',
  'private_work_media_document_types',
  'promotion_assignment_scope_is_installed',

@@ -51,7 +51,8 @@ WITH release_migrations(version,name) AS (
     ('20261210164858','ordinary_staff_cashier'),
     ('20261210180749','deduplicate_workplace_event_name_index'),
     ('20261211011000','restrict_artist_signature_cancellation_execute'),
-    ('20261211135000','staff_event_capacity_read')
+    ('20261211135000','staff_event_capacity_read'),
+    ('20261213090305','personnel_role_revision_guard')
 ), installed_release_migrations(version) AS (
   SELECT required.version
   FROM release_migrations required
@@ -925,9 +926,18 @@ WITH release_migrations(version,name) AS (
       FROM pg_proc p WHERE p.oid=to_regprocedure(
        'public.upt_cancel_artist_signature_preparation(uuid)')),false)
   UNION ALL
+  SELECT 'personnel_role_revision_guard_is_signed_invoker', true,
+    coalesce((SELECT NOT p.prosecdef
+      AND has_function_privilege('authenticated', p.oid, 'EXECUTE')
+      AND NOT has_function_privilege('anon', p.oid, 'EXECUTE')
+      AND position('pg_advisory_xact_lock' IN pg_get_functiondef(p.oid)) > 0
+      AND position('p_expected_updated_at' IN pg_get_functiondef(p.oid)) > 0
+      FROM pg_proc p
+      WHERE p.oid=to_regprocedure('public.upt_admin_set_personnel_roles_if_current(uuid,text,text,boolean,timestamptz,integer)')),false)
+  UNION ALL
   SELECT 'main_tip_migration_in_history', false,
     EXISTS(SELECT 1 FROM installed_release_migrations
-      WHERE version='20261211135000')
+      WHERE version='20261213090305')
 )
 SELECT name,required,passed,
   CASE WHEN passed THEN 'PASS'

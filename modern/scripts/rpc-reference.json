@@ -31,7 +31,7 @@
     "upt_admin_set_personnel_block",
     "upt_admin_set_portal_role",
     "upt_admin_set_responsible_assignment",
-    "upt_admin_set_two_personnel_roles",
+    "upt_admin_set_personnel_roles_if_current",
     "upt_admin_settle_provider_bank_statement",
     "upt_admin_unblock_promotion",
     "upt_admin_update_event_task",

@@ -25,7 +25,7 @@ const people=[
   request:receiptRequest,document:event,confirm:"yes",rows:JSON.stringify([{line:workplace,item:task,quantity:2}])
  },"upt_admin_receive_inventory_batch"],
  ["portal-roles.ts#changePortalRole",{user_id:target,portal:"events",role:"event_staff",action:"approve"},"upt_admin_set_portal_role"],
- ["personnel-dual-roles.ts#savePersonnelRoleSlot",{user_id:target,role_one:"staff",role_two:"promotion",save_slot:"1"},"upt_admin_set_two_personnel_roles"],
+ ["personnel-dual-roles.ts#savePersonnelRoleSlot",{user_id:target,role_one:"staff",role_two:"promotion",save_slot:"1",roles_revision:"none"},"upt_admin_set_personnel_roles_if_current"],
  ["personnel.ts#setPersonnelBlock",{user_id:target,blocked:"true",reason:"QA"},"upt_admin_set_personnel_block"],
  ["personnel.ts#setPersonnelRole",{user_id:target,role:"staff"},"upt_admin_set_account"],
  ["uptilldawn.ts#approvePersonnelAccount",{user_id:target,role:"staff"},"upt_admin_set_account"],
@@ -242,6 +242,31 @@ async function peopleResult(name,fields,options){
  assert.equal(response.headers.get("cache-control"),"private, no-store")
  return {status:response.status,body:await response.json(),calls:calls.slice(1)}
 }
+test("stale role forms stop before refreshing or sending another write",async()=>{
+ const [name,fields,rpc]=people.find(([name])=>name.endsWith("#savePersonnelRoleSlot"))
+ const version="2026-12-13T08:17:22.198726+00:00"
+ for(const personnel_origin of ["admin","administration"]){
+  const failed=await peopleResult(name,{...fields,roles_revision:version,personnel_origin},{
+   rpcResults:{[rpc]:{error:{code:"40001"},data:null}},
+  })
+  assert.equal(failed.status,200)
+  assert.deepEqual(decode(failed.body.value,new FormData()),{error:null,reload:true})
+  assert.equal(failed.body.refresh,false)
+  assert.deepEqual(failed.calls.filter(x=>x[1]===rpc),[["rpc",rpc,{
+   p_user:target,p_role_one:"staff",p_role_two:"promotion",p_confirm_head:false,p_save_slot:1,p_expected_updated_at:version,
+  }]])
+  for(const old of ["","invalid",undefined]){
+   const f={...fields,personnel_origin}
+   if(old===undefined)delete f.roles_revision
+   else f.roles_revision=old
+   const response=await peopleResult(name,f)
+   assert.deepEqual(decode(response.body.value,new FormData()),{error:null,reload:true})
+   assert.equal(response.body.refresh,false)
+   assert.equal(response.calls.some(x=>x[1]===rpc),false)
+  }
+ }
+})
+
 const success=data=>({data,error:null})
 const failed=(code)=>({data:null,error:{code,message:"internal fixture details"}})
 
@@ -321,7 +346,7 @@ test("dual-role editing keeps explicit removal, confirmation and known recovery 
   })
   assert.equal(body.refresh,true)
   assert.deepEqual(decode(body.value,new FormData()),{error:message})
-  assert.deepEqual(calls,[["rpc",rpc,{p_user:target,p_role_one:"head",p_role_two:null,p_confirm_head:true}]])
+  assert.deepEqual(calls,[["rpc",rpc,{p_user:target,p_role_one:"head",p_role_two:null,p_confirm_head:true,p_save_slot:2,p_expected_updated_at:null}]])
  }
  for(const [one,two] of [
   ["staff","staff"],["staff","responsible_lead"],["responsible_lead","staff"],

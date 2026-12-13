@@ -44,7 +44,7 @@ test("all candidate RPCs are review-allowlisted without live credentials",()=>{
   assert.ok(metadata.requiredPublicRpcNames.includes(name),'Catalog/event SQL procedure not audited: '+name)
  for(const name of ['upt_admin_assign_event_promotion_task','upt_admin_classify_event_task_assignment','upt_admin_create_promotion_task','upt_admin_assign_promotion_task',
   'upt_admin_update_promotion_task','upt_remove_task_assignment','upt_admin_receive_inventory_batch',
-  'upt_admin_set_portal_role','upt_admin_set_two_personnel_roles','upt_admin_set_personnel_block',
+  'upt_admin_set_portal_role','upt_admin_set_personnel_roles_if_current','upt_admin_set_personnel_block',
   'upt_admin_set_account','upt_require_first_profile','upt_archive_event_document',
   'upt_remove_operational_checklist_item','upt_set_operational_checklist_item','upt_feature_allowed'])
   assert.ok(metadata.requiredPublicRpcNames.includes(name),'Megabundle SQL RPC needs explicit audit: '+name)
