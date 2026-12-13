@@ -43,13 +43,17 @@ try{
   de:['Aufgaben verwalten','Die Vorgänge sind vorübergehend nicht verfügbar.','Du hast keinen Zugriff auf diese Vorgänge.','Erneut versuchen'],
  }
  const title='Fictief dossier, tijdelijke toegangstest'
+ const catalogueOnly=process.env.UPT_WORK_QUEUE_EVENT_CATALOGUE_ONLY==='1'
+ const oldest='77aa86bc-306a-4f69-be21-2fcff741642e'
+ const eventChoices=Array.from({length:501},(_,n)=>n===500?{id:oldest,name:'Fixture older event'}:{id:'fixture-event-'+n,name:'Fixture newer event '+n})
+ const eventError={nl:'Evenementen konden niet worden geladen.',en:'Unable to load events.',fr:'Impossible de charger les événements.',de:'Veranstaltungen konnten nicht geladen werden.'}
  const originPath=origin+'/portals/administration/modules/tasks?case='+caseId+'&status=open'
  for(const [locale,[tasks,temporary,denial,retry]] of Object.entries(copies))for(const mobile of [false,true]){
   const ctx=await browser.newContext({locale,serviceWorkers:'block',viewport:{width:mobile?390:1280,height:844},isMobile:mobile,hasTouch:mobile})
   try{
    await ctx.addCookies([{name:'sb-127-auth-token',value:'base64-'+encode(session),url:origin},{name:'uptilldawn-language',value:locale,url:origin},{name:'uptilldawn-language-source',value:'account',url:origin}])
    await ctx.routeWebSocket('**/*',ws=>ws.close())
-   let stage='temporary', protectedReads=0,writes=0
+   let stage='temporary', protectedReads=0,writes=0,catalogue=false,brokenTail=false,kind='tasks'
    await ctx.route('**/*',async r=>{
     const loc=new URL(r.request().url()), method=r.request().method(), key=loc.pathname.split('/').at(-1)
     if(loc.origin===origin&&!loc.pathname.startsWith('/api'))return r.continue()
@@ -57,6 +61,15 @@ try{
     if(loc.origin!==database)return r.fulfill({status:404,json:{}})
     const headers={'access-control-allow-origin':origin,'access-control-allow-headers':'*','access-control-allow-methods':'GET,POST,HEAD,OPTIONS'}
     if(method==='OPTIONS')return r.fulfill({status:204,headers})
+    if(key==='events'&&loc.searchParams.get('select')==='id,name'&&loc.searchParams.get('order')?.startsWith('start_at')){
+     const offset=Number(loc.searchParams.get('offset')||0),limit=Number(loc.searchParams.get('limit')||100)
+     const list=catalogue?eventChoices:[]
+     const rows=list.slice(offset,offset+limit)
+     if(brokenTail&&offset>0)return r.fulfill({status:503,json:{code:'PGRST000',message:'PRIVATE diagnostic'},
+      headers:{...headers,'retry-after':'0','access-control-expose-headers':'Retry-After'}})
+     return r.fulfill({status:200,json:rows,headers:{...headers,'access-control-expose-headers':'Content-Range',
+      'content-range':(rows.length?`${offset}-${offset+rows.length-1}`:'*')+'/'+list.length}})
+    }
     if(key==='upt_can_manage_administration'&&stage==='temporary')return r.fulfill({status:503,json:{code:'PGRST000',message:'fixture role unavailable'},headers})
     let json=key==='upt_current_session_context'?[profile]:loc.pathname==='/auth/v1/user'?actor:
      key==='upt_is_admin'?true:key==='upt_can_manage_administration'?stage!=='denied':
@@ -65,7 +78,7 @@ try{
     if(key==='admin_operational_obligations'){
      protectedReads++
      assert.ok(['ready','readFault','missing','overview'].includes(stage))
-     assert.equal(loc.searchParams.get('kind'),'eq.tasks')
+     assert.equal(loc.searchParams.get('kind'),'eq.'+kind)
      assert.equal(loc.searchParams.get('id'),stage==='overview'?null:'eq.'+caseId)
      if(stage==='readFault')return r.fulfill({status:503,json:{code:'PGRST000',message:'PRIVATE diagnostic'},
       headers:{...headers,'retry-after':'0','access-control-expose-headers':'Retry-After'}})
@@ -76,6 +89,42 @@ try{
    })
    const page=await ctx.newPage()
    page.setDefaultTimeout(15000)
+   const checkCatalogue=async()=>{
+    catalogue=true
+    stage='overview'
+    const routes=['/portals/administration/modules/tasks','/portals/administration/modules/permits','/portals/administration/modules/logistics','/admin/management/permits','/admin/management/logistics']
+    for(const target of routes){
+     kind=target.split('/').at(-1)
+     const location=origin+target+'?status=open'
+     const queue=page.locator('#administration-work-queue')
+     const select=queue.locator('select[name="event"]')
+     await page.goto(location,{waitUntil:'domcontentloaded'})
+     await select.waitFor()
+     assert.equal(await select.locator(`option[value="${oldest}"]`).count(),1,'older events must remain selectable')
+     await select.selectOption(oldest)
+     assert.equal(await select.inputValue(),oldest)
+     brokenTail=true
+     await page.reload({waitUntil:'domcontentloaded'})
+     const alert=queue.getByRole('alert').filter({hasText:eventError[locale]})
+     await alert.waitFor()
+     assert.equal(await select.count(),0,'a partial catalogue must not enable an unlinked create')
+     await queue.getByText(title,{exact:true}).waitFor()
+     assert.doesNotMatch(await queue.textContent(),/PRIVATE/)
+     brokenTail=false
+     const link=queue.getByRole('link',{name:retry,exact:true})
+     await (mobile?link.tap():link.click())
+     await select.waitFor()
+     assert.equal(await select.locator(`option[value="${oldest}"]`).count(),1)
+     assert.equal(page.url(),location)
+     assert.equal(writes,0)
+     console.log('PASS work queue complete and partial event catalogue',target,locale,mobile?'mobile':'desktop')
+    }
+    catalogue=false;stage='temporary';kind='tasks';protectedReads=0
+   }
+   await evidence?.start(page)
+   await checkCatalogue()
+   await evidence?.finish(page)
+   if(catalogueOnly)continue
    await evidence?.start(page)
    await page.goto(originPath,{waitUntil:'domcontentloaded'})
    const queue=page.locator('#administration-work-queue'), button=page.getByRole('link',{name:tasks,exact:true})

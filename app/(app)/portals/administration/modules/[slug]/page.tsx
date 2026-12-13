@@ -10,6 +10,7 @@ import {EventChoiceReadFailure} from '@/components/administration/event-choice-r
 import {NotificationDismissButton} from "@/components/notification-dismiss-button"
 import {readAdministrationInventorySummary} from "@/lib/administration/inventory-discrepancy-summary"
 import {listPage} from "@/lib/list-query"
+import {readCompleteRowPages} from "@/lib/complete-row-pages"
 import {DateInput} from "@/components/crew/date-input"
 import {markAllNotificationsRead} from "@/lib/actions/uptilldawn"
 import { administrationNotificationHref } from "@/lib/administration/navigation"
@@ -241,7 +242,10 @@ export default async function AdministrationModulePage({params,searchParams,admi
   ?await supabase.rpc("upt_visible_operational_profiles",undefined,{get:true}).select("id,full_name").in("id",settingsUserIds)
   :null
  const settingsUserNames=new Map((settingsNames?.data??[]).map(row=>[row.id,row.full_name]))
- const workQueueEvents=["logistics","permits","tasks"].includes(slug)?await supabase.from("events").select("id,name").order("start_at",{ascending:false}).limit(100):null
+ const workQueueEvents=["logistics","permits","tasks"].includes(slug)
+  ?await readCompleteRowPages((from,to)=>supabase.from("events").select("id,name",{count:"exact"})
+   .order("start_at",{ascending:false,nullsFirst:false}).order("id").range(from,to),event=>event?.id).catch(()=>null)
+  :null
  const automationRuns=slug==="automations"?await (supabase as unknown as SupabaseClient).from("admin_automation_runs").select("id,completed_at,delivered,error_code").order("completed_at",{ascending:false}).limit(20):null
  const automationTaskRows=slug==="automations"?await supabase.from("tasks").select("id,title,status").order("id",{ascending:false}).limit(50):null
  const reportTimesheetRows=slug==="reports"?await supabase.from("timesheets").select("id,status").limit(100):null
@@ -383,7 +387,7 @@ export default async function AdministrationModulePage({params,searchParams,admi
    clearHref={adminTool?adminContractRegisterPath:"/portals/administration/modules/contracts"}
    createHref={eventId=>(adminTool?adminArtistRegisterPath:"/portals/administration/modules/artists")+"/new?contract=1"+(eventId?"&event="+encodeURIComponent(eventId):"")}
    agreementHref={(bookingId,eventId)=>adminTool?adminArtistDetail(eventId,bookingId,"agreement"):`/portals/administration/modules/artists/${bookingId}/agreement`}/>}
-  {["logistics","permits","tasks"].includes(slug)&&<OperationalWorkQueue kind={slug as "logistics"|"permits"|"tasks"} locale={locale} events={workQueueEvents?.error?null:workQueueEvents?.data??null} page={listPage(requestedPage,10000)} statusFilter={requestedCaseStatus} caseId={requestedCase} adminTool={adminTool}/>}
+  {["logistics","permits","tasks"].includes(slug)&&<OperationalWorkQueue kind={slug as "logistics"|"permits"|"tasks"} locale={locale} events={workQueueEvents} page={listPage(requestedPage,10000)} statusFilter={requestedCaseStatus} caseId={requestedCase} adminTool={adminTool}/>}
   {slug==="inventory"&&<InventoryBulkReceipts locale={locale}/>}
   {slug==="inventory"&&<InventoryReceipts locale={locale}/>}
 
