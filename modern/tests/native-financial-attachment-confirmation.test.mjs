@@ -1,0 +1,99 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import {createHash} from 'node:crypto'
+import {encode} from '../../lib/migration/wire.ts'
+import {finalFinanceResponse} from '../src/api/native-final-finance-actions.ts'
+
+const key=n=>'71000000-0000-4000-8000-'+String(n).padStart(12,'0')
+const [actor,id,document]=[key(1),key(2),key(3)]
+const origin='https://fixture.invalid'
+const action='app/(app)/portals/administration/finance/page.tsx#uploadFinancialAttachment'
+const payload='%PDF-1.7\nSynthetic invoice.\n%%EOF'
+const sha=createHash('sha256').update(payload).digest('hex')
+function fixture({commit=true,reply='lost',observed={}}={}){
+ const changes=[],reads=[],objects=new Set()
+ let row=null
+ const db={
+  auth:{getUser:async()=>({data:{user:{id:actor}},error:null})},
+  rpc:async(name)=>{
+   if(name==='upt_current_session_context')return {data:[{id:actor,role:'admin',effective_role:'admin',approved:true,account_blocked:false,is_owner:false}],error:null}
+   if(name==='upt_is_admin')return {data:true,error:null}
+   assert.fail('Unexpected RPC: '+name)
+  },
+  from(table){
+   let columns,filtered=[],deadline=false,retryDisabled=false
+   const q={
+    select(value){columns=value;return q},
+    eq(k,v){filtered.push([k,v]);return q},
+    limit:()=>q,
+    retry(value){retryDisabled=value===false;return q},
+    abortSignal(signal){deadline=signal instanceof AbortSignal;return q},
+    async maybeSingle(){
+     if(table==='admin_financial_documents')return {data:{id:document,status:'draft'},error:null}
+     assert.equal(table,'admin_financial_attachments')
+     reads.push({columns,filtered,retryDisabled,deadline})
+     if(columns==='id')return {data:null,error:null}
+     return {data:row?{...row,...observed}:null,error:null}
+    },
+    async insert(value){
+     assert.equal(table,'admin_financial_attachments');changes.push('link')
+     if(commit)row={id,...value}
+     assert.equal(value.sha256,sha)
+     if(reply==='throw')throw new Error('Synthetic transport disconnected after insert')
+     if(reply==='lost')return {error:{code:'502'}}
+     if(reply==='duplicate')return {error:{code:'23505'}}
+     return {error:null}
+    }
+   };return q
+  },
+  storage:{from(bucket){
+   assert.equal(bucket,'admin-financial-attachments')
+   return {async upload(path,bytes){
+    assert.equal(Buffer.from(bytes).toString(),payload);objects.add(path);changes.push('upload');return {error:null}
+   },async remove(paths){for(const path of paths)objects.delete(path);changes.push('remove');return {error:null}}}
+  }},
+ }
+ return {db,reads,changes,objects}
+}
+async function post(f,admin=false){
+ const fd=new FormData()
+ fd.set('document_id',document)
+ fd.set('file',new File([payload],'invoice.pdf',{type:'application/pdf'}))
+ if(admin)fd.set('admin_finance_workspace','admin')
+ const body=new FormData()
+ body.set('_id',action);body.set('_args',JSON.stringify(encode([fd],body)))
+ const result=await finalFinanceResponse(new Request(origin+'/api/migration/actions',{method:'POST',
+  headers:{Origin:origin,'Sec-Fetch-Site':'same-origin'},body}),f.db,action)
+ assert.equal(result.status,200)
+ return result.json()
+}
+test('a committed finance attachment survives a lost acknowledgement and its exact link is recovered',async()=>{
+ for(const [admin,reply] of [[false,'lost'],[true,'throw']]){
+  const f=fixture({reply})
+  const destination=admin?'/admin/management/finance':'/portals/administration/finance'
+  assert.deepEqual(await post(f,admin),{redirect:destination})
+  assert.deepEqual(f.changes,['upload','link'])
+  const [path]=f.objects
+  assert.ok(path.startsWith(actor+'/'))
+  assert.deepEqual(f.reads[1].filtered,[['document_id',document],['sha256',sha],['storage_path',path],['uploaded_by',actor]])
+  assert.equal(f.reads[1].retryDisabled,true)
+  assert.equal(f.reads[1].deadline,true)
+ }
+})
+test('unverified finance attachment reports uncertainty and never deletes possibly linked media',async()=>{
+ for(const options of [{commit:false},{observed:{size_bytes:1}},{observed:{storage_path:'different'}}]){
+  const f=fixture(options)
+  assert.deepEqual(await post(f),{redirect:'/portals/administration/finance?attachmentUnconfirmed=1'})
+  assert.deepEqual(f.changes,['upload','link'])
+  assert.equal(f.objects.size,1)
+ }
+})
+test('confirmed success needs no extra read and a definite concurrent duplicate still removes only its own new file',async()=>{
+ const saved=fixture({reply:'success'})
+ assert.deepEqual(await post(saved),{redirect:'/portals/administration/finance'})
+ assert.equal(saved.reads.length,1)
+ const duplicate=fixture({commit:false,reply:'duplicate'})
+ assert.deepEqual(await post(duplicate,true),{redirect:'/admin/management/finance?duplicate=1'})
+ assert.deepEqual(duplicate.changes,['upload','link','remove'])
+ assert.equal(duplicate.objects.size,0)
+})

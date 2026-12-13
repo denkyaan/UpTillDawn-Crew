@@ -39,7 +39,13 @@ test('finance upload stores the exact hashed bytes and applies a preflight and d
  assert.match(action,/\.upload\(path,payload\.bytes,\{contentType:validation\.mime,upsert:false\}\)/)
  assert.match(action,/sha256:payload\.sha256/)
  assert.match(action,/\.remove\(\[path\]\)/)
- assert.match(action,/linkError\.code==='23505'/)
+ assert.match(action,/confirmFinancialAttachment\(metadata/)
+ assert.match(action,/if\(outcome==='duplicate'\)[\s\S]*?\.remove\(\[path\]\)/)
+ assert.match(action,/if\(outcome==='unconfirmed'\)redirect\(location\+'\?attachmentUnconfirmed=1'\)/)
+ const confirmation=readFileSync('lib/administration/financial-attachment-confirmation.ts','utf8')
+ assert.match(confirmation,/result\.error\.code==='23505'/)
+ assert.match(confirmation,/\.eq\('document_id',attachment\.document_id\)\.eq\('sha256',attachment\.sha256\)/)
+ assert.match(confirmation,/\.eq\('storage_path',attachment\.storage_path\)\.eq\('uploaded_by',attachment\.uploaded_by\)/)
  for(const locale of ['nl','fr','en','de']){
   assert.match(source,new RegExp(locale+':\\{upload:'))
  }

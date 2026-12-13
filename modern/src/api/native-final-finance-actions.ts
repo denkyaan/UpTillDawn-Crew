@@ -1,3 +1,4 @@
+import {confirmFinancialAttachment} from "../../../lib/administration/financial-attachment-confirmation.ts"
 import {financeWorkspacePath,wantsAdminFinance} from "../../../lib/administration/finance-workspace.ts"
 import {parseInvoiceLineForm} from "../../../lib/administration/invoice-line-form.ts"
 // Source-exact finance actions — draft documents, counterparties, invoice lines,
@@ -380,15 +381,17 @@ export async function finalFinanceResponse(
     const path=actor.id+"/"+crypto.randomUUID()+"."+validation.extension
     const storage=client.storage.from("admin-financial-attachments")
     chk(await storage.upload(path,bytes,{contentType:validation.mime,upsert:false}))
-    const link=await client.from("admin_financial_attachments").insert({
+    const attachment={
      document_id:doc,storage_path:path,original_name:safeUploadName(file.name),
      mime_type:validation.mime,size_bytes:validation.size,uploaded_by:actor.id,
      sha256:sha
-    })
-    if(link.error){
-     await storage.remove([path])
-     return redirect(location+((link.error as {code?:string}).code==="23505"?"?duplicate=1":"?error=1"))
     }
+    const outcome=await confirmFinancialAttachment(client,attachment,()=>client.from("admin_financial_attachments").insert(attachment))
+    if(outcome==='duplicate'){
+     try{await storage.remove([path])}catch{/* The earlier document remains intact. */}
+     return redirect(location+"?duplicate=1")
+    }
+    if(outcome==='unconfirmed')return redirect(location+"?attachmentUnconfirmed=1")
     return save()
    }
    default:return failure(404,"unknown_action")
