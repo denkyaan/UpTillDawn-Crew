@@ -1,4 +1,4 @@
-import {execFileSync,spawnSync} from 'node:child_process'
+import {execFileSync,spawn,spawnSync} from 'node:child_process'
 import {mkdirSync,readFileSync,writeFileSync} from 'node:fs'
 import {isAbsolute,relative,resolve,sep} from 'node:path'
 import {fileURLToPath,pathToFileURL} from 'node:url'
@@ -123,10 +123,11 @@ export function coverageStatusArgs(reportPaths){
   ...reportPaths.map(path=>':(exclude,literal)'+path)]
 }
 
-function main(){
+async function main(){
  const flags=process.argv.slice(2)
- if(flags.some(x=>x!=='--require-complete-lines'&&!x.startsWith('--out='))||flags.filter(x=>x.startsWith('--out=')).length>1)
-  throw Error('Usage: npm run test:coverage -- [--out=directory] [--require-complete-lines]')
+ const standaloneFlags=['--require-complete-lines','--parallel-suites']
+ if(flags.some(x=>!standaloneFlags.includes(x)&&!x.startsWith('--out='))||flags.filter(x=>x.startsWith('--out=')).length>1||new Set(flags).size!==flags.length)
+  throw Error('Usage: npm run test:coverage -- [--out=directory] [--require-complete-lines] [--parallel-suites]')
  const help=execFileSync(process.execPath,['--help'],{encoding:'utf8'})
  if(!supportsCoverageRuntime(process.versions.node,help))
   throw Error('This coverage command needs Node.js 24.23.0 or newer with --test-coverage-include-all; regular tests are unchanged.')
@@ -141,7 +142,7 @@ function main(){
  const sourcePaths=git('ls-files','-z').split('\0')
  const scopeChanges=git(...statusArgs)
  mkdirSync(dir,{recursive:true})
- const run=(name,cwd,tests,patterns)=>{
+ const run=async(name,cwd,tests,patterns)=>{
   const lcov=resolve(dir,name+'.lcov'),log=resolve(dir,name+'.log')
   // Refuse to read leftovers when a suite fails before writing reports.
   writeFileSync(lcov,'')
@@ -151,17 +152,33 @@ function main(){
    '--test-reporter=spec','--test-reporter-destination='+log,
    '--test-reporter=lcov','--test-reporter-destination='+lcov,
    '--test','--test-concurrency=4',tests]
-  const result=spawnSync(process.execPath,args,{cwd,stdio:'inherit',timeout:300000})
+  const exitCode=await new Promise(resolve=>{
+   const child=spawn(process.execPath,args,{cwd,stdio:'inherit',timeout:300000})
+   child.on('error',error=>console.error(name+' coverage: '+error.message))
+   child.once('close',code=>resolve(code??1))
+  })
   const logText=readFileSync(log,'utf8')
-  return {name,cwd,lcov:readFileSync(lcov,'utf8'),exitCode:result.status??1,
+  return {name,cwd,lcov:readFileSync(lcov,'utf8'),exitCode,
    tests:Number(/^ℹ tests (\d+)/m.exec(logText)?.[1]??0),passed:Number(/^ℹ pass (\d+)/m.exec(logText)?.[1]??0)}
  }
- const original=run('original',root,'tests/**/*.test.mjs',[...coverageSourceRoots.map(p=>p+'/**/*.'+coverageExtensions),...standaloneAppScripts])
  const modern=resolve(root,'modern')
- const setup=spawnSync(process.execPath,['scripts/build-native-auth.mjs'],{cwd:modern,stdio:'inherit',timeout:60000})
- if(setup.status!==0)throw Error('Main Worker test preparation failed; no combined coverage report was issued.')
- const worker=run('worker',modern,'tests/*.test.mjs',['src/**/*.'+coverageExtensions,'../lib/**/*.'+coverageExtensions,...standaloneAppScripts.map(path=>'../'+path)])
- const results=[original,worker]
+ const original=()=>run('original',root,'tests/**/*.test.mjs',[...coverageSourceRoots.map(p=>p+'/**/*.'+coverageExtensions),...standaloneAppScripts])
+ const setupWorker=()=>{
+  const setup=spawnSync(process.execPath,['scripts/build-native-auth.mjs'],{cwd:modern,stdio:'inherit',timeout:60000})
+  if(setup.status!==0)throw Error('Main Worker test preparation failed; no combined coverage report was issued.')
+ }
+ const worker=()=>run('worker',modern,'tests/*.test.mjs',['src/**/*.'+coverageExtensions,'../lib/**/*.'+coverageExtensions,...standaloneAppScripts.map(path=>'../'+path)])
+ let results
+ // Default keeps the lower resource profile. The opt-in uses separate outputs
+ // and the same four test processes per suite; never overlap Worker generation.
+ if(flags.includes('--parallel-suites')){
+  setupWorker()
+  results=await Promise.all([original(),worker()])
+ }else{
+  const first=await original()
+  setupWorker()
+  results=[first,await worker()]
+ }
  const report=summarizeSourceLines({rootPath:root,files:sourcePaths,inputs:results})
  const complete=hasCompleteSourceLines(report,results)
  const branchesBySuite=summarizeSuiteBranches({rootPath:root,files:sourcePaths,inputs:results})
@@ -179,4 +196,4 @@ function main(){
   (flags.includes('--require-complete-lines')&&(!complete||!sameTree)))process.exitCode=1
 }
 
-if(process.argv[1]&&pathToFileURL(resolve(process.argv[1])).href===import.meta.url)main()
+if(process.argv[1]&&pathToFileURL(resolve(process.argv[1])).href===import.meta.url)await main()
