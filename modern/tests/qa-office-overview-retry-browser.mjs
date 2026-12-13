@@ -44,7 +44,7 @@ try{
    await ctx.addInitScript(()=>{
     Object.defineProperty(AbortSignal,'timeout',{value:undefined})
     const timer=setTimeout.bind(window),nativeFetch=fetch.bind(window)
-    window.setTimeout=(fn,m,...args)=>timer(fn,m===12000?1600:m===16000?2200:m,...args)
+    window.setTimeout=(fn,m,...args)=>timer(fn,location.search.includes('slowLabels=1')?m:m===12000?1600:m===16000?2200:m,...args)
     window.fixturePausedFinanceReads=0
     window.fetch=(input,init)=>{
      const raw=input instanceof Request?input.url:String(input)
@@ -60,6 +60,8 @@ try{
    })
    await ctx.routeWebSocket('**/*',ws=>ws.close())
    let stage='unknown',financeReads=0,labelReads=0,writes=0
+   let releaseLabels=()=>{}, markLabels=()=>{}
+   const labelsAsked=new Promise(resolve=>{markLabels=resolve})
    await ctx.route('**/*',async r=>{
     const loc=new URL(r.request().url()), method=r.request().method(), key=loc.pathname.split('/').at(-1)
     if(loc.origin===origin&&!loc.pathname.startsWith('/api'))return r.continue()
@@ -91,6 +93,7 @@ try{
     if(stage==='rich'&&key==='upt_administration_timesheet_labels'){
      labelReads++
      assert.deepEqual(r.request().postDataJSON(),{p_timesheet_ids:[caseId]})
+     await new Promise(resolve=>{releaseLabels=resolve;markLabels()})
      json=[{user_id:actorId,crew_name:'Fictieve naam bij uren',event_id:caseId,event_name:'Fictieve naam bij evenement'}]
     }
     if((r.request().headers().accept||'').includes('application/vnd.pgrst.object')&&Array.isArray(json))json=json[0]??null
@@ -145,7 +148,14 @@ try{
    assert.equal(await reload.count(),0)
    assert.equal(new URL(page.url()).pathname,'/portals/administration')
    stage='rich'
-   await page.goto(url,{waitUntil:'domcontentloaded'})
+   await page.goto(url+'?slowLabels=1',{waitUntil:'domcontentloaded'})
+   try{
+    await Promise.race([labelsAsked,page.waitForTimeout(5000).then(()=>{throw Error('Missing optional label request')})])
+    await home.waitFor({timeout:1800})
+    assert.equal(await home.locator('[data-administration-priority]').count(),7)
+    assert.equal(await home.locator('[data-administration-priority="timesheets"]').getByText('1',{exact:true}).count(),1)
+    assert.equal(await home.getByText('Fictieve naam bij uren · Fictieve naam bij evenement',{exact:true}).count(),0)
+   }finally{releaseLabels()}
    await home.getByText('Fictieve naam bij uren · Fictieve naam bij evenement',{exact:true}).waitFor()
    const upcoming=home.locator('li').filter({hasText:'Fictief programma stond klaar'})
    await upcoming.getByText(/19:35/).waitFor()
