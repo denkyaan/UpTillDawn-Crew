@@ -1,3 +1,4 @@
+import {featureForShellPath} from '../lib/app-shell-route-features.ts'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
@@ -12,7 +13,8 @@ test('inventory is a workplace-scoped role navigation feature', async () => {
   assert.ok(roles.includes('navRule("admin","inventory","Inventaris"'))
   assert.match(roles,/navRule\("responsible_lead","inventory","Inventaris",\d+,"assigned_workplace_role"\)/)
   assert.match(roles,/navRule\("staff","inventory","Inventaris",\d+,"assigned_workplace_role"\)/)
-  assert.ok(layout.includes('pathname.startsWith("/inventory")?"inventory"'))
+  assert.equal(featureForShellPath('/inventory'),'inventory')
+  assert.equal(featureForShellPath('/inventory/fixture'),'inventory')
   assert.ok(layout.includes('inventory:showInventory'))
 })
 

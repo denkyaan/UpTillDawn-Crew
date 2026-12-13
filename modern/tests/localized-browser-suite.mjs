@@ -11,6 +11,7 @@ const files=[
   'modern/tests/qa-role-navigation-languages-browser.mjs',
   'modern/tests/qa-main-route-recovery-browser.mjs',
   'modern/tests/qa-startup-recovery-browser.mjs',
+  'modern/tests/qa-locale-preference-storage-browser.mjs',
   'modern/tests/qa-account-recovery-browser.mjs',
   'modern/tests/qa-pending-approval-recovery-browser.mjs',
   'modern/tests/qa-notification-dismiss-keyboard-browser.mjs',

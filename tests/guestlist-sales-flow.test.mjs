@@ -1,3 +1,4 @@
+import {featureForShellPath} from '../lib/app-shell-route-features.ts'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {readFile} from 'node:fs/promises'
@@ -102,8 +103,8 @@ test('navigation exposes guestlist while Sales remains admin-only',async()=>{
   assert.doesNotMatch(roles,/navRule\("staff","sales"/)
   assert.doesNotMatch(roles,/navRule\("responsible_lead","sales"/)
   assert.match(roles,/navRule\("admin","sales","Sales"/)
-  assert.match(layout,/pathname\.startsWith\("\/guestlist"\)\?"guestlist"/)
-  assert.match(layout,/pathname\.startsWith\("\/sales"\)\?"sales"/)
+  assert.equal(featureForShellPath('/guestlist'), 'guestlist')
+  assert.equal(featureForShellPath('/sales'), 'sales')
   assert.match(layout,/guestlist:showGuestlist/)
   assert.match(layout,/const showSales=Boolean\(isAdmin\)&&feature\("sales",true\)/)
   assert.match(layout,/sales:showSales/)

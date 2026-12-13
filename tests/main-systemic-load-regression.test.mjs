@@ -51,7 +51,7 @@ test('Administration/Promotion shell reads only badges and active shift while pr
  assert.match(shell,/supabase\.rpc\("upt_chat_unread_total"\)/)
  assert.match(shell,/const featureCounts:Record<string,number>=\{\}/)
  assert.match(shell,/setContext\(\{assignedEvent:false,assignedWorkplaceRole:Boolean\(activeShifts\?\.length\)/)
- assert.match(shell,/function featureForNotificationLink\(/)
+ assert.match(shell,/featureForNotificationLink\(/)
 })
 
 test('all sixteen offline snapshots have one shared failure deadline, without deleting old local data',()=>{
