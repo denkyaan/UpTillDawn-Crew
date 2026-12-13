@@ -43,24 +43,24 @@ test('Admin AI scopes operations and validates legacy financial samples before m
    events:[20,selectedEvent],incidents:[50,selectedIncident],inventory_items:[100,selectedInventory],
    event_guestlist_entries:[500,selectedArtist],artist_backstage_checklists:[500,selectedBackstage],
   }
-  let modelAnswer='local fixture only',rejectModel=false,failedSource=null
+  let modelAnswer='local fixture only',rejectModel=false,failedSource=null,crowdedGuestlist=false,manyArtists=false
   const calls=[]
   const ai={run:async(_model,input)=>{posted=JSON.parse(input.messages[1].content);if(rejectModel)throw Error('local provider failure');return {response:modelAnswer}}}
   const db={
    rpc:async(name)=>failedSource===name?{error:{code:'unavailable'},data:null}:{error:null,data:name==='upt_is_admin'?true:[]},
    from(table){
-    let event,limit=Infinity,fields,scopeKey
+    let event,limit=Infinity,fields,scopeKey,entryType
     const orders=[]
-    const qb={select(value){fields=value;return qb},eq(key,value){if(key==='event_id'||key==='id'){event=value;scopeKey=key}return qb},neq(){return qb},is(){return qb},order(key){orders.push(key);return qb},
+    const qb={select(value){fields=value;return qb},eq(key,value){if(key==='event_id'||key==='id'){event=value;scopeKey=key}if(key==='entry_type')entryType=value;return qb},neq(){return qb},is(){return qb},order(key){orders.push(key);return qb},
      limit(n){limit=n;return qb},
      then(done){
       const selling=table==='sales_transactions',register=table==='sales_registers'
-      const error=failedSource===table||(selling&&saleError)||(register&&registerError)
+      const error=failedSource===table||(failedSource==='artist-only'&&entryType==='artist')||(selling&&saleError)||(register&&registerError)
       const scopedSource=contextRows[table]
-      const fixture=selling?[...other,...sales]:register?[...otherRegisters,...rows]:scopedSource?
+      const fixture=manyArtists&&table==='event_guestlist_entries'?Array.from({length:101},(_,i)=>({...selectedArtist,id:'artist-'+i})):crowdedGuestlist&&table==='event_guestlist_entries'?[...Array.from({length:500},(_,i)=>({id:'guest-'+i,event_id:current,name:'Regular guest',entry_type:'guest',spots_total:1,spots_checked_in:0})),selectedArtist]:selling?[...other,...sales]:register?[...otherRegisters,...rows]:scopedSource?
        [...Array.from({length:scopedSource[0]},(_,i)=>({id:table==='events'?newer+'-'+i:'unrelated-'+i,event_id:newer})),scopedSource[1]]:[]
-      calls.push({table,event,limit,orders,fields})
-      return done({data:error?null:fixture.filter(r=>!event||r[scopeKey]===event||(selling&&ignoreSalesScope)).slice(0,limit),error:error?{code:'unavailable'}:null})
+      calls.push({table,event,limit,orders,fields,entryType})
+      return done({data:error?null:fixture.filter(r=>(!event||r[scopeKey]===event||(selling&&ignoreSalesScope))&&(!entryType||r.entry_type===entryType)).slice(0,limit),error:error?{code:'unavailable'}:null})
      }}
     return qb
    },
@@ -107,6 +107,26 @@ test('Admin AI scopes operations and validates legacy financial samples before m
     assert.deepEqual(registerCall.orders,['event_id','workplace_id'])
     assert.equal(registerCall.limit,100)
    }
+   crowdedGuestlist=true
+   const crowded=await read()
+   assert.equal(crowded.guestlist.length,300)
+   assert.deepEqual(crowded.artistPresence,[{eventId:current,name:selectedArtist.name,present:true,checkedIn:1,totalSpots:1,backstage:true}])
+   assert.deepEqual(crowded.artistPresenceSample,{limit:100,truncated:false})
+   assert.equal(calls.find(x=>x.entryType==='artist').event,current)
+   assert.equal(calls.find(x=>x.entryType==='artist').limit,101)
+   failedSource='artist-only'
+   const artistOutage=await read()
+   assert.deepEqual(artistOutage.artistPresence,[])
+   assert.equal(artistOutage.artistPresenceSample,null)
+   assert.deepEqual(artistOutage.unavailableSources,['artistPresence'])
+   assert.equal(artistOutage.guestlist.length,300)
+   failedSource=null
+   crowdedGuestlist=false
+   manyArtists=true
+   const largeArtistList=await read()
+   assert.equal(largeArtistList.artistPresence.length,100)
+   assert.deepEqual(largeArtistList.artistPresenceSample,{limit:100,truncated:true})
+   manyArtists=false
    for(const locale of ['nl','fr','en','de']){
     for(const unusable of [undefined,'',' \n ']){
      modelAnswer=unusable
@@ -122,7 +142,7 @@ test('Admin AI scopes operations and validates legacy financial samples before m
     upt_operational_alerts:'operationalAlerts',upt_recovery_readiness:'recovery'})){
     failedSource=table
     const outage=await read()
-    assert.deepEqual(outage.unavailableSources,[source])
+    assert.deepEqual(outage.unavailableSources,source==='guestlist'?['guestlist','artistPresence']:[source])
     assert.equal(outage.sales[0].net,350)
    }
    failedSource=null

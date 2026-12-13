@@ -129,16 +129,18 @@ export async function nativeOperationalAdminAssistant(db:SupabaseClient,request:
   const incidentsQuery=db.from('incidents').select('event_id,workplace_id,status,urgency,category,created_at').is('resolved_at',null)
   const inventoryQuery=db.from('inventory_items').select('event_id,workplace_id,name,available_quantity,reorder_threshold,missing_quantity,damaged_quantity').eq('is_active',true)
   const guestlistQuery=db.from('event_guestlist_entries').select('id,event_id,name,entry_type,spots_total,spots_checked_in').eq('is_active',true)
+  const artistQuery=db.from('event_guestlist_entries').select('id,event_id,name,entry_type,spots_total,spots_checked_in').eq('is_active',true).eq('entry_type','artist')
   const backstageQuery=db.from('artist_backstage_checklists').select('event_id,guestlist_entry_id,drinks,drinks_ready,artist_received')
   const salesQuery=db.from('sales_transactions').select(operationalSalesFields)
   const registersQuery=db.from('sales_registers').select(operationalRegisterFields)
-  const [{data:events,error:eventsError},{data:alerts,error:alertsError},{data:incidents,error:incidentsError},{data:inventory,error:inventoryError},{data:recovery,error:recoveryError},{data:guestlist,error:guestlistError},{data:backstage,error:backstageError},{data:sales,error:salesError},{data:registers,error:registersError}]=await Promise.all([
+  const [{data:events,error:eventsError},{data:alerts,error:alertsError},{data:incidents,error:incidentsError},{data:inventory,error:inventoryError},{data:recovery,error:recoveryError},{data:guestlist,error:guestlistError},{data:artists,error:artistsError},{data:backstage,error:backstageError},{data:sales,error:salesError},{data:registers,error:registersError}]=await Promise.all([
     (eventId?eventsQuery.eq('id',eventId):eventsQuery).order('start_at').order('id').limit(20),
     db.rpc('upt_operational_alerts'),
     (eventId?incidentsQuery.eq('event_id',eventId):incidentsQuery).order('created_at',{ascending:false}).order('id').limit(50),
     (eventId?inventoryQuery.eq('event_id',eventId):inventoryQuery).order('event_id').order('id').limit(100),
     db.rpc('upt_recovery_readiness'),
     (eventId?guestlistQuery.eq('event_id',eventId):guestlistQuery).order('event_id').order('id').limit(500),
+    (eventId?artistQuery.eq('event_id',eventId):artistQuery).order('event_id').order('id').limit(101),
     (eventId?backstageQuery.eq('event_id',eventId):backstageQuery).order('event_id').order('guestlist_entry_id').limit(500),
     (eventId?salesQuery.eq('event_id',eventId):salesQuery).order('created_at',{ascending:false}).order('id').limit(operationalSalesLimit),
     (eventId?registersQuery.eq('event_id',eventId):registersQuery).order('event_id').order('workplace_id').limit(operationalRegisterLimit),
@@ -146,8 +148,8 @@ export async function nativeOperationalAdminAssistant(db:SupabaseClient,request:
 
   if(!ai)return Response.json({error:'AI is niet beschikbaar op deze omgeving.'},{status:503})
 
-  const artistPresence=(guestlist||[])
-    .filter(row=>row.entry_type==='artist')
+  const artistPresence=(artistsError?[]:artists||[])
+    .filter(row=>row.entry_type==='artist'&&(!eventId||row.event_id===eventId)).slice(0,100)
     .map(row=>({
       eventId:row.event_id,
       name:row.name,
@@ -168,14 +170,15 @@ export async function nativeOperationalAdminAssistant(db:SupabaseClient,request:
     openIncidents:inEvent(incidents||[]),
     inventoryExceptions:inEvent(inventory||[]).filter(i=>i.available_quantity<=i.reorder_threshold||i.missing_quantity>0||i.damaged_quantity>0),
     artistPresence:eventId?artistPresence.filter(row=>row.eventId===eventId):artistPresence,
+    artistPresenceSample:artistsError||!artists?null:{limit:100,truncated:artists.length>100},
     guestlist:inEvent(guestlist||[]).slice(0,300),
     backstageHospitality:inEvent(backstage||[]).slice(0,300),
     sales:salesSample,
     cashRegisters:registerSample,
     recovery,
-    unavailableSources:[['events',eventsError],['operationalAlerts',alertsError],['incidents',incidentsError],['inventory',inventoryError],['recovery',recoveryError],['guestlist',guestlistError],['backstage',backstageError],['sales',salesSample===null],['registers',registerSample===null]].filter(([,error])=>Boolean(error)).map(([name])=>name),
+    unavailableSources:[['events',eventsError],['operationalAlerts',alertsError],['incidents',incidentsError],['inventory',inventoryError],['recovery',recoveryError],['guestlist',guestlistError],['artistPresence',artistsError||!artists],['backstage',backstageError],['sales',salesSample===null],['registers',registerSample===null]].filter(([,error])=>Boolean(error)).map(([name])=>name),
     salesClassification:operationalSalesClassification,
-    dataLimitations:'Operational records and sales are capped samples, not exhaustive totals. Do not claim complete revenue, cash balance, inventory, guestlist or incident counts from these samples. Never infer success when a query is unavailable.',
+    dataLimitations:'Operational records and sales are capped samples, not exhaustive totals. Artist presence uses a separate artist-only sample. A missing artist or backstage status in a sample does not establish absence. Do not claim complete revenue, cash balance, inventory, guestlist or incident counts from these samples. Never infer success when a query is unavailable.',
   }
 
   try{
