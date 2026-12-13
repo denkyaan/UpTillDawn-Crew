@@ -17,6 +17,7 @@ import { declineRequiresReason } from '@/lib/crew-self-service'
 import {emergencyDialNumber} from '@/lib/emergency-mode'
 import { safeUploadName, validateUploadSecurity } from '@/lib/upload-security'
 import {confirmUploadedEventDocument,type DocumentDb} from '@/lib/crew/event-document-write-confirmation'
+import {confirmWorkAttachment,editWorkWithAttachments,WorkAttachmentUnconfirmed,type WorkAttachmentDb} from '@/lib/crew/work-attachment-confirmation'
 const uuid=z.string().uuid()
 const text=z.string().trim().min(1).max(200)
 async function adminClient(){
@@ -108,8 +109,11 @@ async function workPhotoFiles(fd: FormData) {
 }
 async function rollbackWorkPhotos(s:Awaited<ReturnType<typeof createClient>>,paths:string[]){
  if(!paths.length)return
- await s.from('work_attachments').delete().in('storage_path',paths)
- await s.storage.from('work-media').remove(paths)
+ try{
+  const {data,error}=await s.from('work_attachments').delete().in('storage_path',paths).select('storage_path')
+  const removed=error?[]:(data??[]).map(row=>row.storage_path).filter(path=>paths.includes(path))
+  if(removed.length)await s.storage.from('work-media').remove(removed)
+ }catch{/* Preserve files unless metadata deletion was confirmed. */}
 }
 async function uploadWorkPhotos(
  s:Awaited<ReturnType<typeof createClient>>,
@@ -129,23 +133,24 @@ async function uploadWorkPhotos(
    const storagePath=`${userId}/${target.type}/${target.id}/${crypto.randomUUID()}.${ext}`
    const {error:uploadError}=await s.storage.from('work-media').upload(storagePath,file,{contentType:file.type,upsert:false})
    if(uploadError) throw new Error('Media uploaden mislukt.')
-   uploaded.push(storagePath)
    const parent=target.type==='briefing'
     ? {briefing_id:target.id}
     : target.type==='instruction'
       ? {personal_instruction_id:target.id}
       : {task_id:target.id}
-   const {error:attachmentError}=await s.from('work_attachments').insert({
-    ...parent,
-    storage_path:storagePath,
-    mime_type:file.type,
-    uploaded_by:userId,
-   })
-   if(attachmentError) throw new Error('Media koppelen mislukt.')
+   const proof={scope:key,parent:target.id,path:storagePath,actor:userId,mime:file.type}
+   const status=await confirmWorkAttachment(s as unknown as WorkAttachmentDb,proof,()=>s.from('work_attachments').insert({
+    ...parent,storage_path:storagePath,mime_type:file.type,uploaded_by:userId,
+   }))
+   if(status==='rejected'){
+    try{await s.storage.from('work-media').remove([storagePath])}catch{/* Fresh unlinked object only. */}
+    throw new Error('Media koppelen mislukt.')
+   }
+   uploaded.push(storagePath)
   }
   return uploaded
  }catch(error){
-  await rollbackWorkPhotos(s,uploaded)
+  if(!(error instanceof WorkAttachmentUnconfirmed))await rollbackWorkPhotos(s,uploaded)
   throw error
  }
 }
@@ -672,7 +677,7 @@ export async function createBriefing(fd:FormData){
  }).select('id').single()
  check(error);if(!data)throw new Error('Instructie kon niet worden aangemaakt.')
  try{await uploadWorkPhotos(s,user.id,{type:'briefing',id:data.id},files)}
- catch(error){await s.from('briefings').delete().eq('id',data.id);throw error}
+ catch(error){if(!(error instanceof WorkAttachmentUnconfirmed))await s.from('briefings').delete().eq('id',data.id);throw error}
  await revalidatePath('/briefings')
 }
 export async function createPersonalInstruction(fd:FormData){
@@ -708,7 +713,7 @@ export async function createPersonalInstruction(fd:FormData){
  }).select('id').single()
  check(error);if(!data)throw new Error('Persoonlijke instructie kon niet worden aangemaakt.')
  try{await uploadWorkPhotos(s,user.id,{type:'instruction',id:data.id},files)}
- catch(error){await s.from('personal_instructions').delete().eq('id',data.id);throw error}
+ catch(error){if(!(error instanceof WorkAttachmentUnconfirmed))await s.from('personal_instructions').delete().eq('id',data.id);throw error}
  await revalidatePath('/briefings')
 }
 export async function updateBriefing(fd:FormData){
@@ -720,12 +725,13 @@ export async function updateBriefing(fd:FormData){
  await requireEventManager(s,user.id,profile.role,current.event_id)
  await requireFeature(s,profile.role,'briefings',current.event_id,current.workplace_id)
  const files=await workPhotoFiles(fd)
- const paths=await uploadWorkPhotos(s,user.id,{type:'briefing',id},files)
- const {error}=await s.from('briefings').update({
-  title:text.parse(fd.get('title')),
-  body:z.string().trim().min(1).max(CREW_BRIEFING_BODY_LIMIT).parse(fd.get('body')),
- }).eq('id',id)
- if(error){await rollbackWorkPhotos(s,paths);check(error)}
+ const changes={
+  title:text.parse(fd.get('title')),
+  body:z.string().trim().min(1).max(CREW_BRIEFING_BODY_LIMIT).parse(fd.get('body')),
+ }
+ const paths=await uploadWorkPhotos(s,user.id,{type:'briefing',id},files)
+ await editWorkWithAttachments(paths,()=>s.from('briefings').update(changes).eq('id',id),
+  ()=>rollbackWorkPhotos(s,paths))
  await revalidatePath('/briefings')
 }
 export async function updatePersonalInstruction(fd:FormData){
@@ -737,12 +743,13 @@ export async function updatePersonalInstruction(fd:FormData){
  await requireEventManager(s,user.id,profile.role,current.event_id)
  await requireFeature(s,profile.role,'briefings',current.event_id,current.workplace_id)
  const files=await workPhotoFiles(fd)
- const paths=await uploadWorkPhotos(s,user.id,{type:'instruction',id},files)
- const {error}=await s.from('personal_instructions').update({
-  title:text.parse(fd.get('title')),
-  body:z.string().trim().min(1).max(CREW_BRIEFING_BODY_LIMIT).parse(fd.get('body')),
- }).eq('id',id)
- if(error){await rollbackWorkPhotos(s,paths);check(error)}
+ const changes={
+  title:text.parse(fd.get('title')),
+  body:z.string().trim().min(1).max(CREW_BRIEFING_BODY_LIMIT).parse(fd.get('body')),
+ }
+ const paths=await uploadWorkPhotos(s,user.id,{type:'instruction',id},files)
+ await editWorkWithAttachments(paths,()=>s.from('personal_instructions').update(changes).eq('id',id),
+  ()=>rollbackWorkPhotos(s,paths))
  await revalidatePath('/briefings')
 }
 export async function createInventoryItem(fd:FormData){
@@ -1044,7 +1051,7 @@ export async function createTask(fd:FormData){
   }
   await uploadWorkPhotos(s,user.id,{type:'task',id:taskId},files)
  }catch(error){
-  await s.from('tasks').delete().eq('id',taskId)
+  if(!(error instanceof WorkAttachmentUnconfirmed))await s.from('tasks').delete().eq('id',taskId)
   throw error
  }
  await revalidatePath('/tasks')

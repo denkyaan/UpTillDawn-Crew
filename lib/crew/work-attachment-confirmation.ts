@@ -1,0 +1,68 @@
+import {parseAcceptLanguage,parseUiLocale} from '../locale-preferences.ts'
+import {withRequestDeadline} from '../request-deadline.ts'
+
+const copy={
+ nl:'Opslaan is niet bevestigd. Herlaad deze pagina en controleer de taak of instructie en de bijlagen voordat je opnieuw opslaat.',
+ fr:'L’enregistrement n’est pas confirmé. Actualisez cette page et vérifiez la tâche ou l’instruction et ses pièces jointes avant de réessayer.',
+ en:'Saving could not be confirmed. Reload this page and check the task or briefing and its attachments before saving again.',
+ de:'Das Speichern ist nicht bestätigt. Lade die Seite neu und prüfe die Aufgabe oder Anweisung und ihre Anhänge, bevor du erneut speicherst.',
+} as const
+export class WorkAttachmentUnconfirmed extends Error{
+ constructor(){super(copy.nl,{cause:'work_attachment_unconfirmed'});this.name='WorkAttachmentUnconfirmed'}
+}
+export function workAttachmentUnconfirmedResponse(request:Request){
+ const language=request.headers.get('cookie')?.split(';').map(part=>part.trim())
+  .find(part=>part.startsWith('uptilldawn-language='))?.slice('uptilldawn-language='.length)
+ const locale=parseUiLocale(language)??parseAcceptLanguage(request.headers.get('accept-language'))??'nl'
+ return Response.json({code:'work_attachment_unconfirmed',error:copy[locale]},
+  {status:409,headers:{'Cache-Control':'private, no-store'}})
+}
+const rejections=new Set(['23502','23503','23505','23514','42501'])
+function confirmedRejection(error:unknown){
+ return Boolean(error&&typeof error==='object'&&'code' in error&&typeof error.code==='string'&&rejections.has(error.code))
+}
+type ParentKey='briefing_id'|'personal_instruction_id'|'task_id'
+type Proof={scope:ParentKey;parent:string;path:string;actor:string;mime:string}
+type LinkResult={data:unknown;error:unknown}
+type Query={eq(column:string,value:string):Query;retry(enabled:boolean):Query;abortSignal(signal:AbortSignal):Query;maybeSingle():PromiseLike<LinkResult>}
+export type WorkAttachmentDb={from(relation:'work_attachments'):{select(fields:string):Query}}
+const idPattern=/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i
+
+/** A write may have committed even if the response did not arrive. Never
+ * destroy an uploaded object based on an absent or unverified lookup. */
+export async function confirmWorkAttachment(
+ db:WorkAttachmentDb,proof:Proof,insert:()=>PromiseLike<{error:unknown}>,
+):Promise<'saved'|'rejected'>{
+ try{
+  const result=await withRequestDeadline(8000,insert)
+  if(!result.error)return 'saved'
+  if(confirmedRejection(result.error))return 'rejected'
+ }catch{/* The transaction may have committed. */}
+ try{
+  const {data,error}=await withRequestDeadline(6000,signal=>db.from('work_attachments')
+   .select('id,'+proof.scope+',storage_path,uploaded_by,mime_type')
+   .eq(proof.scope,proof.parent).eq('storage_path',proof.path).eq('uploaded_by',proof.actor)
+   .retry(false).abortSignal(signal).maybeSingle())
+  const row=typeof data==='object'&&data!==null?data as Record<string,unknown>:null
+  if(!error&&row&&typeof row.id==='string'&&idPattern.test(row.id)&&
+   row[proof.scope]===proof.parent&&row.storage_path===proof.path&&
+   row.uploaded_by===proof.actor&&row.mime_type===proof.mime)return 'saved'
+ }catch{/* Keep the parent and object; do not silently retry. */}
+ throw new WorkAttachmentUnconfirmed()
+}
+
+export async function editWorkWithAttachments(
+ paths:readonly string[],edit:()=>PromiseLike<{error:unknown}>,cleanup:()=>Promise<unknown>,
+){
+ let result:{error:unknown}
+ try{result=await withRequestDeadline(8000,edit)}catch(error){
+  if(paths.length)throw new WorkAttachmentUnconfirmed()
+  throw error
+ }
+ if(!result.error)return
+ if(paths.length){
+  if(!confirmedRejection(result.error))throw new WorkAttachmentUnconfirmed()
+  await cleanup()
+ }
+ throw Error('Instruction update failed')
+}

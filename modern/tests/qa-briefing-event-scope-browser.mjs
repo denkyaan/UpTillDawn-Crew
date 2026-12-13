@@ -5,6 +5,7 @@ import {join,resolve} from 'node:path'
 import {chromium} from 'playwright'
 import {builtBrowserChunkEvidence} from '../tooling/chromium-source-evidence.mjs'
 
+const verifyUnconfirmed=process.env.UPT_BRIEFING_UNCONFIRMED_ONLY==='1'
 const port=55426, origin='http://127.0.0.1:'+port, database='http://127.0.0.1:54321'
 assert.equal(process.env.BOT_SUPABASE_URL,database,'DISPOSABLE_CI_DATABASE_REQUIRED')
 const root=resolve(process.env.QA_OFFICE_STATIC_ROOT||new URL('../dist',import.meta.url).pathname)
@@ -35,6 +36,12 @@ const templates=[
  {id:'template-unrelated',title:'Unrelated template',kind:'closing',catalog_workplace_id:firstCatalog},
  {id:'template-specific',title:'This workplace template',kind:'opening',catalog_workplace_id:secondCatalog},
 ]
+const unconfirmedCopy={
+ nl:'Opslaan is niet bevestigd.',
+ fr:'L’enregistrement n’est pas confirmé.',
+ en:'Saving could not be confirmed.',
+ de:'Das Speichern ist nicht bestätigt.',
+}
 const templateCopy={
  nl:['Checklisttemplate','Voor deze werkplek is geen passend template beschikbaar.','De checklisttemplates konden niet worden geladen. Vernieuw deze pagina en probeer opnieuw.'],
  en:['Checklist template','No matching template is available for this workplace.','Could not load checklist templates. Refresh this page and try again.'],
@@ -72,11 +79,18 @@ try{
     await ctx.routeWebSocket('**/*',ws=>ws.close())
     let role='admin', outage=false,templateMode='normal',checklistMode='normal'
     const [templateField,notMatched,templateFailed]=templateCopy[locale]
-    const reads=[],writes=[]
+    const reads=[],writes=[],actionPosts=[]
     const headers={'access-control-allow-origin':origin,'access-control-allow-headers':'*','access-control-allow-methods':'GET,POST,HEAD,OPTIONS'}
     await ctx.route('**/*',async r=>{
      const loc=new URL(r.request().url()), method=r.request().method(), key=loc.pathname.split('/').at(-1)
      if(loc.origin===origin&&!loc.pathname.startsWith('/api'))return r.continue()
+     if(verifyUnconfirmed&&loc.origin===origin&&method==='POST'&&loc.pathname==='/api/migration/actions'){
+      const id=r.request().headers()['x-uptilldawn-action-hint']
+      assert.equal(id,'lib/actions/uptilldawn.ts#createBriefing')
+      actionPosts.push(id)
+      return r.fulfill({status:409,json:{code:'work_attachment_unconfirmed',error:unconfirmedCopy[locale]}})
+     }
+
      if(loc.origin!==database)return r.fulfill({status:404,json:{}})
      if(method==='OPTIONS')return r.fulfill({status:204,headers})
      if((key==='operational_checklists'&&checklistMode==='list')||(key==='checklist_items'&&checklistMode==='items'))
@@ -110,6 +124,29 @@ try{
     const create=page.locator('form').filter({has:page.locator('[data-briefing-create]')})
     const chooser=create.locator('select[name=event_id]')
     const checklist=page.locator('[data-operational-checklist-ready]')
+    if(verifyUnconfirmed){
+     const target=origin+'/briefings?event='+two
+     await goto(target)
+     await chooser.waitFor()
+     await create.locator('input[name=title]').fill('Synthetic attachment test')
+     await create.locator('textarea[name=body]').fill('Refresh before trying again')
+     await create.locator('input[name=briefing_document]').setInputFiles({
+      name:'fixture.txt',mimeType:'text/plain',buffer:Buffer.from('Synthetic attachment test\nRefresh before trying again')
+     })
+     await create.locator('input[name=briefing_document]:not(:disabled)').waitFor()
+     await touch(create.locator('[data-briefing-create]'))
+     const boundary=page.locator('[data-app-error=true]')
+     await boundary.getByText(unconfirmedCopy[locale],{exact:true}).waitFor()
+     assert.equal(page.url(),target)
+     assert.equal(actionPosts.length,1)
+     await touch(boundary.locator('button').first())
+     await chooser.waitFor()
+     assert.equal(page.url(),target)
+     assert.equal(actionPosts.length,1,'reload may not resubmit an unconfirmed action')
+     assert.deepEqual(writes,[])
+     console.log('PASS uncertain attachment stays on the current briefing and refresh does not replay',locale,mobile?'mobile':'desktop')
+     return
+    }
     for(const path of paths){
      const target=origin+path+'?event='+unavailable
      reads.length=0
