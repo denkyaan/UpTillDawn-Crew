@@ -51,19 +51,23 @@ export default async function Page({searchParams,navigationBasePath='/timesheets
      </nav>}
    </div>
   </main>
- const eventOptions:{id:string;name:string}[]=[]
- let eventLoadError=false
- if(isAdmin){
-  const {data,error}=await s.from('events').select('id,name').order('start_at',{ascending:false}).limit(100)
-  eventLoadError=Boolean(error)||!Array.isArray(data)
-  eventOptions.push(...(Array.isArray(data)?data:[]).filter(row=>typeof row?.id==='string'&&EVENT_ID.test(row.id)&&typeof row.name==='string').map(row=>({id:row.id,name:row.name})))
- }else{
-  const {data,error}=await s.from('event_members').select('event_id,events(id,name)').eq('user_id',current.id).limit(100)
-  eventLoadError=Boolean(error)||!Array.isArray(data)
-  eventOptions.push(...(Array.isArray(data)?data:[]).flatMap(row=>row?.events&&row.events.id===row.event_id&&EVENT_ID.test(row.event_id)&&typeof row.events.name==='string'?[{id:row.events.id,name:row.events.name}]:[]))
- }
- if(eventLoadError)return unavailable(true)
- // Selected historical events can fall beyond the first 100 entries; resolve them separately.
+ const isEventOption=(row:{id:unknown;name:unknown}|null|undefined):row is {id:string;name:string}=>
+  typeof row?.id==='string'&&EVENT_ID.test(row.id)&&typeof row.name==='string'
+ const eventOptions=await (async()=>{
+  if(isAdmin){
+   const rows=await readCompleteRowPages((from,to)=>s.from('events').select('id,name',{count:'exact'})
+    .order('start_at',{ascending:false}).order('id').range(from,to),row=>isEventOption(row)?row.id:null)
+   return rows.filter(isEventOption)
+  }
+  const rows=await readCompleteRowPages((from,to)=>s.from('event_members').select('event_id,events(id,name)',{count:'exact'})
+   .eq('user_id',current.id).order('event_id').range(from,to),row=>
+    typeof row?.event_id==='string'&&EVENT_ID.test(row.event_id)&&
+    (row.events===null||(isEventOption(row.events)&&row.events.id===row.event_id))?row.event_id:null)
+  // A membership can remain present when RLS no longer exposes its event.
+  return rows.flatMap(row=>isEventOption(row.events)?[row.events]:[])
+ })().catch(()=>null)
+ if(!eventOptions)return unavailable(true)
+ // Recheck the exact selected event when it wasn't in the catalogue snapshot.
  if(requestedId&&!eventOptions.some(event=>event.id===requestedId)){
   if(isAdmin){
    const {data,error}=await s.from('events').select('id,name').eq('id',requestedId).maybeSingle()
