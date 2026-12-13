@@ -1,3 +1,4 @@
+import {workHoursExportShifts} from "../../../lib/work-hours-export-shifts.ts"
 // Native extraction of the ORIGINAL /api/uptilldawn/{export,sales-export}
 // browser endpoints. The source's signed admin RPCs, workbook columns, sheets,
 // calculation and audit are preserved. All reads remain user/RLS scoped.
@@ -171,9 +172,10 @@ export async function nativeWorkSessionsXlsx(db:SupabaseClient,userId:string):Pr
  const events=rows("events"),people=rows("profiles"),shifts=rows("shifts"),workplaces=rows("workplaces")
  const leads=rows("responsible_assignments"),checkins=rows("check_ins"),briefings=rows("briefings")
  const acks=rows("briefing_acknowledgements"),tasks=rows("tasks"),assignments=rows("task_assignments")
+ const exportShifts=workHoursExportShifts(sessions,shifts)
  let allocated:ReturnType<typeof allocateTime>
  try{
-  allocated=allocateTime(sessions.map(s=>({...s,workplace_id:shifts.find(shift=>shift.id===s.shift_id)?.workplace_id||null}) as TimeSession),
+  allocated=allocateTime(sessions.map(s=>({...s,workplace_id:exportShifts.startingWorkplace(s)}) as TimeSession),
    breaks as TimeBreak[],transitions as Transition[],Date.now())
   if(allocated.length>15999)throw Error("workbook_too_large")
  }catch{return fail("Tijdregistraties vereisen correctie voor export.",409)}
@@ -187,8 +189,7 @@ export async function nativeWorkSessionsXlsx(db:SupabaseClient,userId:string):Pr
  try{
   for(const row of allocated){
    const event=eventById.get(row.eventId),zone=str(event?.timezone)||"Europe/Brussels"
-   const shift=shifts.find(x=>x.user_id===row.userId&&x.event_id===row.eventId&&x.workplace_id===row.workplaceId&&
-     Date.parse(str(x.scheduled_start))<=row.start&&Date.parse(str(x.scheduled_end))>row.start)
+   const shift=exportShifts.forSegment(row)
    const format=(timestamp:number)=>new Intl.DateTimeFormat("nl-BE",{timeZone:zone,
     dateStyle:"short",timeStyle:"short"}).format(timestamp)
    const required=briefings.filter(b=>b.event_id===row.eventId&&b.required&&

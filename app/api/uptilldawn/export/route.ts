@@ -1,3 +1,4 @@
+import {workHoursExportShifts} from '@/lib/work-hours-export-shifts'
 import { NextResponse } from 'next/server'
 import ExcelJS from 'exceljs'
 import { createClient } from '@/lib/supabase/crew-server'
@@ -61,9 +62,10 @@ export async function GET() {
     return fail('Exportgegevens konden niet volledig worden geladen.', 503)
   }
 
+  const exportShifts=workHoursExportShifts(sessions,shifts)
   let rows
   try {
-    rows = allocateTime(sessions.map(x => ({ ...x, workplace_id: shifts.find(y => y.id === x.shift_id)?.workplace_id || null })), breaks, transitions, Date.now())
+    rows = allocateTime(sessions.map(x => ({ ...x, workplace_id: exportShifts.startingWorkplace(x) })), breaks, transitions, Date.now())
   } catch {
     return fail('Tijdregistraties vereisen correctie voor export.', 409)
   }
@@ -75,7 +77,7 @@ export async function GET() {
 
   for (const row of rows) {
     const event = events.find(e => e.id === row.eventId)
-    const shift = shifts.find(x => x.user_id === row.userId && x.event_id === row.eventId && x.workplace_id === row.workplaceId && Date.parse(x.scheduled_start) <= row.start && Date.parse(x.scheduled_end) > row.start)
+    const shift = exportShifts.forSegment(row)
     const zone = event?.timezone || 'Europe/Brussels'
     const date = (n: number) => new Intl.DateTimeFormat('nl-BE', { timeZone: zone, dateStyle: 'short', timeStyle: 'short' }).format(n)
     const required = briefings.filter(b => b.event_id === row.eventId && b.required && (!b.workplace_id || b.workplace_id === row.workplaceId))
