@@ -1,0 +1,120 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import {nativeBankStatementImport,nativeBankStatementReview,nativeProviderSettlementApprove} from '../src/api/native-bank-settlement-writes.ts'
+
+const key=n=>'71000000-0000-4000-8000-'+String(n).padStart(12,'0')
+const [bank,doc,payment,event,sale,refund]=Array.from({length:6},(_,i)=>key(i+1))
+const origin='https://fixture.invalid'
+const csvHeader='transaction_id,booked_on,direction,amount,currency,payment_reference,description\n'
+const csv=csvHeader+'bank-1,2028-02-29,credit,16.75,EUR,Ref 1,Payout\nbank-2,2028-02-28,debit,2.50,EUR,Ref 2,Cost\n'
+const statement={id:bank,direction:'credit',currency:'EUR',amount_cents:'1675',posted_payment_id:null,ignored_at:null}
+const entries=[
+ {id:sale,event_id:event,provider:'sumup',transaction_id:'fixture-paid',status:'paid',amount_cents:'2000',currency:'EUR'},
+ {id:refund,event_id:event,provider:'sumup',transaction_id:'fixture-refund',status:'refunded',amount_cents:200,currency:'EUR'},
+]
+function req(body){
+ const headers={Origin:origin,'Sec-Fetch-Site':'same-origin'}
+ if(body instanceof FormData)return new Request(origin+'/fixture',{method:'POST',headers,body})
+ return new Request(origin+'/fixture',{method:'POST',headers:{...headers,'Content-Type':'application/json'},body:JSON.stringify(body)})
+}
+function csvReq(text){
+ const f=new FormData()
+ f.set('file',new File([text],'fixture-bank.csv',{type:'text/csv'}))
+ return req(f)
+}
+function fixture({canApprove=true,roleError=null,importData={inserted:1,skipped:1},statementRow=statement,providerRows=entries,error=null}={}){
+ const calls=[],reads=[]
+ const db={
+  async rpc(name,args){
+   calls.push([name,args])
+   if(name==='upt_is_admin')return {data:canApprove,error:roleError}
+   return {data:name==='upt_admin_import_bank_statement_transactions'?importData:{confirmed:true},error}
+  },
+  from(table){
+   let cols
+   const filters=[]
+   const q={
+    select(value){cols=value;return q},
+    eq(k,v){filters.push([k,v]);return q},
+    in(k,v){filters.push([k,v]);return q},
+    async maybeSingle(){reads.push([table,cols,filters]);assert.equal(table,'admin_bank_statement_transactions');return {data:statementRow,error:null}},
+    then(y,n){reads.push([table,cols,filters]);assert.equal(table,'admin_provider_transactions');return Promise.resolve({data:providerRows,error:null}).then(y,n)}
+   };return q
+  }
+ }
+ return {db,calls,reads}
+}
+const auth=['upt_is_admin',undefined]
+
+test('bank CSV reports signed import totals and exact cents without posting an invoice payment',async()=>{
+ const f=fixture()
+ const result=await nativeBankStatementImport(f.db,csvReq(csv))
+ assert.equal(result.status,200)
+ assert.deepEqual(await result.json(),{result:{inserted:1,skipped:1},preview:{creditCents:1675,debitCents:250}})
+ assert.deepEqual(f.calls,[['upt_admin_import_bank_statement_transactions',{p_rows:[
+  {transactionId:'bank-1',bookedOn:'2028-02-29',direction:'credit',amountCents:1675,paymentReference:'Ref 1',description:'Payout'},
+  {transactionId:'bank-2',bookedOn:'2028-02-28',direction:'debit',amountCents:250,paymentReference:'Ref 2',description:'Cost'},
+ ]}]])
+ const incomplete=fixture({importData:{inserted:1,skipped:0}})
+ assert.equal((await nativeBankStatementImport(incomplete.db,csvReq(csv))).status,503)
+ const malformed=fixture()
+ assert.equal((await nativeBankStatementImport(malformed.db,csvReq(csv.replace('2028-02-29','2027-02-29')))).status,422)
+ assert.deepEqual(malformed.calls,[])
+})
+
+test('explicit review records only the selected operation, with a reason for ignoring a bank row',async()=>{
+ const cases=[
+  [{action:'post',documentId:doc},['upt_admin_post_bank_statement_payment',{p_statement:bank,p_document:doc}]],
+  [{action:'link',paymentId:payment},['upt_admin_link_existing_bank_statement_payment',{p_statement:bank,p_payment:payment}]],
+  [{action:'ignore',reason:'  Duplicate bank export row  '},['upt_admin_ignore_bank_statement',{p_statement:bank,p_reason:'Duplicate bank export row'}]],
+ ]
+ for(const [fields,call] of cases){
+  const f=fixture()
+  const result=await nativeBankStatementReview(f.db,req({statementId:bank,...fields}))
+  assert.equal(result.status,200)
+  assert.deepEqual(await result.json(),{result:{confirmed:true}})
+  assert.deepEqual(f.calls,[auth,call])
+ }
+ for(const [setup,status] of [[{canApprove:false},403],[{roleError:new Error('fixture unavailable')},503]]){
+  const f=fixture(setup)
+  assert.equal((await nativeBankStatementReview(f.db,req({statementId:bank,action:'post',documentId:doc}))).status,status)
+  assert.deepEqual(f.calls,[auth])
+ }
+})
+
+test('only an exact provider payout reconciles sales, refunds and fees; stale results remain explicit',async()=>{
+ const fields={statementId:bank,transactionIds:[sale,refund],feeCents:125,note:'  Review fixture deposit  '}
+ const f=fixture()
+ assert.equal((await nativeProviderSettlementApprove(f.db,req(fields))).status,200)
+ assert.deepEqual(f.calls,[auth,['upt_admin_settle_provider_bank_statement',{
+  p_statement:bank,p_transactions:[sale,refund],p_fee_cents:125,p_note:'Review fixture deposit'
+ }]])
+ assert.ok(f.reads.some(([table,,filters])=>table==='admin_provider_transactions'&&
+  JSON.stringify(filters)===JSON.stringify([['id',[sale,refund]],['provider',['eventix','sumup']]])))
+ for(const invalid of [{statementRow:{...statement,amount_cents:'1674'}},{providerRows:[entries[0]]},
+  {providerRows:[entries[0],{...entries[1],status:'pending'}]},{statementRow:{...statement,posted_payment_id:payment}}]){
+  const rejected=fixture(invalid)
+  assert.equal((await nativeProviderSettlementApprove(rejected.db,req(fields))).status,422)
+  assert.deepEqual(rejected.calls,[auth])
+ }
+ const already=fixture({error:{code:'23505'}})
+ const conflicted=await nativeProviderSettlementApprove(already.db,req(fields))
+ assert.equal(conflicted.status,409)
+ assert.deepEqual(await conflicted.json(),{error:'already_settled'})
+})
+
+test('concurrent duplicate bank import and already matched row do not display a success',async()=>{
+ for(const [dbCode,status,externalCode] of [
+  ['23505',409,'conflicting_transaction'],['42501',403,'access_denied'],
+ ]){
+  const f=fixture({error:{code:dbCode}})
+  const result=await nativeBankStatementImport(f.db,csvReq(csv))
+  assert.equal(result.status,status)
+  assert.deepEqual(await result.json(),{error:externalCode})
+ }
+ const already=fixture({error:{code:'23505'}})
+ const conflicted=await nativeBankStatementReview(already.db,req({statementId:bank,action:'link',paymentId:payment}))
+ assert.equal(conflicted.status,409)
+ assert.deepEqual(await conflicted.json(),{error:'already_resolved'})
+ assert.deepEqual(already.calls,[auth,['upt_admin_link_existing_bank_statement_payment',{p_statement:bank,p_payment:payment}]])
+})
