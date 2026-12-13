@@ -614,7 +614,7 @@ export default async function FinancePage({searchParams,adminTool=false}:{search
  // choice that can look like an intentional blank. Keep them within the
  // same concurrent read budget as the other lazy query builders.
  const deferred=<T,>(read:()=>Promise<T>):PromiseLike<T>=>({then:(resolve,reject)=>read().then(resolve,reject)})
- const [{data:documents,error},counterparties,financeEvents,{data:paymentRows},{data:reminderRows},{data:attachments}]=await boundedQueries([
+ const [{data:documents,error},counterparties,financeEvents]=await boundedQueries([
   noFinancialDocuments?Promise.resolve({data:[],error:null}):supabase.from('admin_financial_documents')
    .select('id,kind,document_number,net_amount,tax_amount,gross_amount,currency,status,created_at,original_invoice_id,due_date,issue_date,counterparty_id,notes,buyer_reference,order_reference,delivery_date,delivery_country')
    .order('created_at',{ascending:false}).limit(100),
@@ -623,21 +623,44 @@ export default async function FinancePage({searchParams,adminTool=false}:{search
    .order('name').order('id').range(from,to),party=>party?.id).catch(()=>null)),
   deferred(()=>readCompleteRowPages((from,to)=>supabase.from('events').select('id,name',{count:'exact'})
    .order('start_at',{ascending:false}).order('id').range(from,to),event=>event?.id).catch(()=>null)),
-  noFinancialDocuments?Promise.resolve({data:[],error:null}):(supabase as unknown as SupabaseClient).from('admin_financial_payments').select('id,document_id,amount,paid_on,bank_reference').order('created_at',{ascending:false}).limit(1000),
-  noFinancialDocuments?Promise.resolve({data:[],error:null}):(supabase as unknown as SupabaseClient).from('admin_payment_reminders').select('id,document_id,reminder_number,status,recipient_email,subject,body,created_at,revision').order('created_at',{ascending:false}).limit(500),
-  noFinancialDocuments?Promise.resolve({data:[],error:null}):(supabase as unknown as SupabaseClient).from('admin_financial_attachments').select('id,document_id,storage_path,original_name,sha256,created_at').order('created_at',{ascending:false}).limit(200),
  ],3)
- // RLS exposes only registered finance scan status to authorized staff.
- // A missing scanner or failed lookup must never render a download link.
- const storedPaths=(attachments??[]).map(a=>a.storage_path as string)
- const {data:attachmentScans,error:attachmentScanError}=storedPaths.length
-  ?await (supabase as unknown as SupabaseClient).from('upload_security_scans')
-    .select('storage_path,status').eq('bucket_id','admin-financial-attachments')
-    .in('storage_path',storedPaths).limit(200)
-  :{data:[],error:null}
- const attachmentVerdicts=new Map<string,string>((attachmentScans??[]).map(row=>[row.storage_path,row.status]))
+ const db=supabase as unknown as SupabaseClient
+ const documentScope=(documents??[]).map(doc=>doc.id)
+ const documentIds=new Set(documentScope)
+ // Only query related records for the displayed documents. An organization-wide
+ // cap can silently hide one invoice's existing details behind unrelated rows.
+ const readRelated=<T extends {id:string;document_id:string}>(table:string,columns:string,valid:(row:T)=>boolean=()=>true)=>deferred(async()=>{
+  if(error||!Array.isArray(documents))return null
+  if(!documentScope.length)return []
+  return readCompleteRowPages<T>((from,to)=>db.from(table).select(columns,{count:'exact'})
+   .in('document_id',documentScope).order('created_at',{ascending:false}).order('id').range(from,to),
+   row=>row&&documentIds.has(row.document_id)&&valid(row)?row.id:null).catch(()=>null)
+ })
+ type Payment={id:string;document_id:string;amount:number;paid_on:string;bank_reference:string|null}
+ type Reminder={id:string;document_id:string;reminder_number:number;status:string;recipient_email:string;subject:string;body:string;created_at:string;revision:number}
+ type Attachment={id:string;document_id:string;storage_path:string;original_name:string;sha256:string|null}
+ const [payments,reminders,attachments]=await boundedQueries([
+  readRelated<Payment>('admin_financial_payments','id,document_id,amount,paid_on,bank_reference'),
+  readRelated<Reminder>('admin_payment_reminders','id,document_id,reminder_number,status,recipient_email,subject,body,created_at,revision'),
+  readRelated<Attachment>('admin_financial_attachments','id,document_id,storage_path,original_name,sha256',
+   row=>typeof row.storage_path==='string'&&row.storage_path.length>0&&row.storage_path.length<=128&&typeof row.original_name==='string'),
+ ],3)
+ // A failed batch must not expose download links for the paths in that batch.
+ // Small batches keep the URL bounded as the number of attachments grows.
+ const storedPaths=[...new Set((attachments??[]).map(row=>row.storage_path))]
+ const attachmentVerdicts=new Map<string,string>()
+ // Leave a bounded number of Worker subrequests for the rest of the page.
+ const scanPaths=storedPaths.slice(0,420)
+ const unavailableScans=new Set(storedPaths.slice(scanPaths.length))
+ const scanBatches=Array.from({length:Math.ceil(scanPaths.length/35)},(_,index)=>scanPaths.slice(index*35,index*35+35))
+ await boundedQueries(scanBatches.map(paths=>deferred(async()=>{
+  const {data,error}=await db.from('upload_security_scans').select('storage_path,status')
+   .eq('bucket_id','admin-financial-attachments').in('storage_path',paths).limit(paths.length)
+  if(error||!Array.isArray(data))paths.forEach(path=>unavailableScans.add(path))
+  else for(const row of data)if(row&&paths.includes(row.storage_path))attachmentVerdicts.set(row.storage_path,row.status)
+ })),3)
  const attachmentScanLabel=(path:string)=>{
-  if(attachmentScanError)return uploadLabels[locale].scanUnavailable
+  if(unavailableScans.has(path))return uploadLabels[locale].scanUnavailable
   const verdict=attachmentVerdicts.get(path)
   if(verdict==='clean')return null
   if(verdict==='infected'||verdict==='suspicious')return uploadLabels[locale].scanBlocked
@@ -645,17 +668,13 @@ export default async function FinancePage({searchParams,adminTool=false}:{search
   return uploadLabels[locale].scanPending
  }
  const originalInvoices=(documents??[]).filter(d=>['sales_invoice','purchase_invoice'].includes(d.kind)&&['approved','issued','paid'].includes(d.status))
- const payments=(paymentRows??[]) as {id:string;document_id:string;amount:number;paid_on:string;bank_reference:string|null}[]
- const reminders=(reminderRows??[]) as {id:string;document_id:string;reminder_number:number;status:string;recipient_email:string;subject:string;body:string;created_at:string;revision:number}[]
  const documentBalances=noFinancialDocuments?{data:[],error:null}:await (supabase as unknown as SupabaseClient).rpc('upt_administration_document_balances',{p_ids:(documents??[]).map(d=>d.id)})
  const balances=error||!Array.isArray(documents)||documentBalances.error?null:parseDocumentBalanceEvidence(documents.map(d=>d.id),documentBalances.data)
  // Only request invoice lines for the exact document set rendered here. An
  // organization-wide cap could otherwise hide recent invoices behind old lines.
- const documentScope=(documents??[]).map(doc=>doc.id)
  const lines=balances&&documentScope.length?await readCompleteRowPages((from,to)=>supabase.from('admin_financial_lines')
   .select('id,document_id,description,quantity,unit_price,vat_rate,unit_code,vat_category,vat_exemption_reason,created_at',{count:'exact'})
   .in('document_id',documentScope).order('id').range(from,to),row=>row?.id).catch(()=>null):[]
- const documentIds=new Set(documentScope)
  const lineList=lines?.every(line=>documentIds.has(line.document_id)&&typeof line.created_at==='string')?lines.sort((a,b)=>a.created_at.localeCompare(b.created_at)):null
  const lineCopy={
   nl:['Factuurregels konden niet volledig worden geladen.','Factuurregels opnieuw laden'],
@@ -663,6 +682,14 @@ export default async function FinancePage({searchParams,adminTool=false}:{search
   en:['Invoice lines could not all be loaded.','Reload invoice lines'],
   de:['Nicht alle Rechnungspositionen konnten geladen werden.','Rechnungspositionen erneut laden'],
  }[locale]
+ const relatedCopy={
+  nl:['Betalingen konden niet volledig worden geladen.','Herinneringen konden niet volledig worden geladen.','Bijlagen konden niet volledig worden geladen.','Opnieuw laden'],
+  fr:['Impossible de charger tous les paiements.','Impossible de charger tous les rappels.','Impossible de charger toutes les pièces jointes.','Recharger'],
+  en:['Payments could not all be loaded.','Reminders could not all be loaded.','Attachments could not all be loaded.','Reload'],
+  de:['Zahlungen konnten nicht vollständig geladen werden.','Erinnerungen konnten nicht vollständig geladen werden.','Anhänge konnten nicht vollständig geladen werden.','Neu laden'],
+ }[locale]
+ const relatedWarning=(kind:'payments'|'reminders'|'attachments',index:0|1|2)=>
+  <div data-finance-related-unavailable={kind}><p role="alert">{relatedCopy[index]}</p><a className="underline" href="">{relatedCopy[3]}</a></div>
  const balance=(id:string)=>balances!.get(id)!
  const retryQuery=new URLSearchParams()
  for(const key of ['error','conflict','duplicate'] as const)if(params[key]==='1')retryQuery.set(key,'1')
@@ -783,8 +810,8 @@ export default async function FinancePage({searchParams,adminTool=false}:{search
       {['sales_invoice','purchase_invoice'].includes(d.kind)&&['approved','issued','paid'].includes(d.status)&&<div className="rounded-lg border p-3 text-xs">
        <p>{({nl:'Geregistreerde betalingen',fr:'Paiements enregistrés',en:'Recorded payments',de:'Erfasste Zahlungen'} as const)[locale]}: {money(paymentTotalFor(d.id))}</p>
        <p>{({nl:'Openstaand saldo',fr:'Solde restant',en:'Outstanding balance',de:'Offener Betrag'} as const)[locale]}: {money(outstandingFor(d.id))}</p>
-       {payments.filter(p=>p.document_id===d.id).map(p=><p key={p.id}>{p.paid_on} · {money(Number(p.amount))} {p.bank_reference||''}</p>)}
-       {outstandingFor(d.id)>0&&<form action={recordFinancialPayment} className="mt-2 grid gap-2 sm:grid-cols-4">{workspaceField}
+       {payments===null?relatedWarning('payments',0):payments.filter(p=>p.document_id===d.id).map(p=><p key={p.id}>{p.paid_on} · {money(Number(p.amount))} {p.bank_reference||''}</p>)}
+       {payments!==null&&outstandingFor(d.id)>0&&<form action={recordFinancialPayment} className="mt-2 grid gap-2 sm:grid-cols-4">{workspaceField}
         <input type="hidden" name="document_id" value={d.id}/>
         <input type="hidden" name="payment_id" value={randomUUID()}/>
         <input name="amount" aria-label={({nl:'Betalingsbedrag',fr:'Montant du paiement',en:'Payment amount',de:'Zahlungsbetrag'} as const)[locale]} type="number" min="0.01" step="0.01" required className="rounded border bg-background p-2"/>
@@ -795,9 +822,9 @@ export default async function FinancePage({searchParams,adminTool=false}:{search
       </div>}
       {eligiblePaymentReminder(d,today,outstandingFor(d.id))&&<div className="space-y-2 rounded-lg border p-3 text-xs">
        <h3 className="font-semibold">{({nl:'Betalingsherinneringen (geen automatische verzending)',fr:'Rappels de paiement (aucun envoi automatique)',en:'Payment reminders (no automatic sending)',de:'Zahlungserinnerungen (kein automatischer Versand)'} as const)[locale]}</h3>
-       {reminders.filter(r=>r.document_id===d.id).map(r=><div key={r.id} className="flex flex-wrap items-center gap-2"><span>#{r.reminder_number} · {r.subject} · {r.recipient_email} · {r.status}</span>{isAdmin&&r.status==='draft'&&(['approved','cancelled'] as const).map(status=><form key={status} action={updatePaymentReminder}><input type="hidden" name="reminder_id" value={r.id}/><input type="hidden" name="expected_revision" value={r.revision}/><input type="hidden" name="status" value={status}/><button type="submit" className="rounded border px-2 py-1">{status==='approved'?({nl:'Goedkeuren',fr:'Approuver',en:'Approve',de:'Genehmigen'} as const)[locale]:({nl:'Annuleren',fr:'Annuler',en:'Cancel',de:'Stornieren'} as const)[locale]}</button></form>)}</div>)}
-       {reminders.filter(r=>r.document_id===d.id&&r.status==='draft').map(r=><details key={r.id} className="rounded border p-2"><summary className="cursor-pointer text-xs">{({nl:'Herinneringsconcept bewerken',fr:'Modifier le brouillon de rappel',en:'Edit reminder draft',de:'Erinnerungsentwurf bearbeiten'} as const)[locale]} #{r.reminder_number}</summary><form action={editPaymentReminderDraft} className="mt-2 grid gap-2 sm:grid-cols-2">{workspaceField}<input type="hidden" name="reminder_id" value={r.id}/><input type="hidden" name="expected_revision" value={r.revision}/><input type="email" name="recipient_email" required maxLength={320} defaultValue={r.recipient_email} aria-label={({nl:'Ontvanger',fr:'Destinataire',en:'Recipient',de:'Empfänger'} as const)[locale]} className="rounded border bg-background p-2"/><input name="subject" required maxLength={200} defaultValue={r.subject} aria-label={({nl:'Onderwerp',fr:'Objet',en:'Subject',de:'Betreff'} as const)[locale]} className="rounded border bg-background p-2"/><textarea name="body" required maxLength={10000} defaultValue={r.body} rows={3} aria-label={({nl:'Bericht',fr:'Message',en:'Message',de:'Nachricht'} as const)[locale]} className="rounded border bg-background p-2 sm:col-span-2"/><button type="submit" className="rounded border border-violet-500 px-3 py-2 text-violet-400 sm:col-span-2">{({nl:'Concept opslaan',fr:'Enregistrer le brouillon',en:'Save draft',de:'Entwurf speichern'} as const)[locale]}</button></form></details>)}
-       {(()=>{
+       {reminders===null?relatedWarning('reminders',1):reminders.filter(r=>r.document_id===d.id).map(r=><div key={r.id} className="flex flex-wrap items-center gap-2"><span>#{r.reminder_number} · {r.subject} · {r.recipient_email} · {r.status}</span>{isAdmin&&r.status==='draft'&&(['approved','cancelled'] as const).map(status=><form key={status} action={updatePaymentReminder}><input type="hidden" name="reminder_id" value={r.id}/><input type="hidden" name="expected_revision" value={r.revision}/><input type="hidden" name="status" value={status}/><button type="submit" className="rounded border px-2 py-1">{status==='approved'?({nl:'Goedkeuren',fr:'Approuver',en:'Approve',de:'Genehmigen'} as const)[locale]:({nl:'Annuleren',fr:'Annuler',en:'Cancel',de:'Stornieren'} as const)[locale]}</button></form>)}</div>)}
+       {(reminders??[]).filter(r=>r.document_id===d.id&&r.status==='draft').map(r=><details key={r.id} className="rounded border p-2"><summary className="cursor-pointer text-xs">{({nl:'Herinneringsconcept bewerken',fr:'Modifier le brouillon de rappel',en:'Edit reminder draft',de:'Erinnerungsentwurf bearbeiten'} as const)[locale]} #{r.reminder_number}</summary><form action={editPaymentReminderDraft} className="mt-2 grid gap-2 sm:grid-cols-2">{workspaceField}<input type="hidden" name="reminder_id" value={r.id}/><input type="hidden" name="expected_revision" value={r.revision}/><input type="email" name="recipient_email" required maxLength={320} defaultValue={r.recipient_email} aria-label={({nl:'Ontvanger',fr:'Destinataire',en:'Recipient',de:'Empfänger'} as const)[locale]} className="rounded border bg-background p-2"/><input name="subject" required maxLength={200} defaultValue={r.subject} aria-label={({nl:'Onderwerp',fr:'Objet',en:'Subject',de:'Betreff'} as const)[locale]} className="rounded border bg-background p-2"/><textarea name="body" required maxLength={10000} defaultValue={r.body} rows={3} aria-label={({nl:'Bericht',fr:'Message',en:'Message',de:'Nachricht'} as const)[locale]} className="rounded border bg-background p-2 sm:col-span-2"/><button type="submit" className="rounded border border-violet-500 px-3 py-2 text-violet-400 sm:col-span-2">{({nl:'Concept opslaan',fr:'Enregistrer le brouillon',en:'Save draft',de:'Entwurf speichern'} as const)[locale]}</button></form></details>)}
+       {reminders!==null&&(()=>{
         const draft=paymentReminderDraft(locale,d.document_number,(counterparties??[]).find(p=>p.id===d.counterparty_id))
         return <form action={createPaymentReminder} className="grid gap-2 sm:grid-cols-2">{workspaceField}
         <input type="hidden" name="document_id" value={d.id}/>
@@ -808,7 +835,7 @@ export default async function FinancePage({searchParams,adminTool=false}:{search
        </form>
        })()}
       </div>}
-      {(attachments??[]).filter(a=>a.document_id===d.id).map(a=>{const scanLabel=attachmentScanLabel(a.storage_path);return <p key={a.id} className="text-xs text-muted-foreground">{uploadLabels[locale].attachments}: {scanLabel?<span className="inline-flex min-h-11 items-center break-all" title={scanLabel}>{a.original_name} · {scanLabel}</span>:<a href={'/api/administration/finance/attachments/'+a.id} className="inline-flex min-h-11 items-center break-all font-medium text-violet-700 underline underline-offset-2 dark:text-violet-300">{a.original_name}</a>}{a.sha256&&<span className="ml-2 font-mono" title={a.sha256}>{uploadLabels[locale].fingerprint}: {a.sha256.slice(0,12)}…</span>}</p>})}
+      {attachments===null?relatedWarning('attachments',2):attachments.filter(a=>a.document_id===d.id).map(a=>{const scanLabel=attachmentScanLabel(a.storage_path);return <p key={a.id} className="text-xs text-muted-foreground">{uploadLabels[locale].attachments}: {scanLabel?<span className="inline-flex min-h-11 items-center break-all" title={scanLabel}>{a.original_name} · {scanLabel}</span>:<a href={'/api/administration/finance/attachments/'+a.id} className="inline-flex min-h-11 items-center break-all font-medium text-violet-700 underline underline-offset-2 dark:text-violet-300">{a.original_name}</a>}{a.sha256&&<span className="ml-2 font-mono" title={a.sha256}>{uploadLabels[locale].fingerprint}: {a.sha256.slice(0,12)}…</span>}</p>})}
       {(lineList??[]).filter(line=>line.document_id===d.id).map(line=><div key={line.id} data-finance-line={line.id} className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground"><p>{line.description} · {line.quantity} × {money(Number(line.unit_price))} · {line.vat_rate}%</p>{d.status==='draft'&&<details className="w-full rounded border p-2"><summary className="cursor-pointer">{({nl:'Regel aanpassen',fr:'Modifier la ligne',en:'Edit line',de:'Position bearbeiten'} as const)[locale]}</summary><form action={updateInvoiceLine} className="mt-2 grid gap-2 sm:grid-cols-4">{workspaceField}<input type="hidden" name="document_id" value={d.id}/><input type="hidden" name="line_id" value={line.id}/><label>{({nl:'Omschrijving',fr:'Description',en:'Description',de:'Beschreibung'} as const)[locale]}<input name="description" required maxLength={500} defaultValue={line.description} className="block w-full rounded border bg-background p-2"/></label><label>{({nl:'Aantal',fr:'Quantité',en:'Quantity',de:'Menge'} as const)[locale]}<input name="quantity" type="number" step="0.001" min="0.001" max="100000" required defaultValue={line.quantity} className="block w-full rounded border bg-background p-2"/></label><label>{({nl:'Eenheidsprijs',fr:'Prix unitaire',en:'Unit price',de:'Einzelpreis'} as const)[locale]}<input name="unit_price" type="number" step="0.0001" min="0" max="999999999" required defaultValue={line.unit_price} className="block w-full rounded border bg-background p-2"/></label><label>{({nl:'Btw-percentage',fr:'Taux TVA',en:'VAT rate',de:'MwSt.-Satz'} as const)[locale]}<input name="vat_rate" type="number" step="0.01" min="0" max="100" required defaultValue={line.vat_rate} className="block w-full rounded border bg-background p-2"/></label><button type="submit" className="rounded border border-violet-500 px-3 py-2 text-violet-400 sm:col-span-4">{({nl:'Regel opslaan',fr:'Enregistrer la ligne',en:'Save line',de:'Position speichern'} as const)[locale]}</button></form></details>}{d.status==='draft'&&<form action={removeInvoiceLine}>{workspaceField}<input type="hidden" name="document_id" value={d.id}/><input type="hidden" name="line_id" value={line.id}/><button type="submit" className="rounded border px-2 py-1 text-red-400">{({nl:'Regel verwijderen',fr:'Supprimer la ligne',en:'Remove line',de:'Position entfernen'} as const)[locale]}</button></form>}</div>)}
       {d.status==='draft'&&lineList!==null&&<form action={addInvoiceLine} className="grid gap-2 rounded-lg border p-3 sm:grid-cols-5">{workspaceField}
        <input type="hidden" name="document_id" value={d.id}/>
