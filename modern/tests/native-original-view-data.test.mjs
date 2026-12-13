@@ -170,3 +170,40 @@ test("unknown IDs, oversized, invalid and cross-site requests never reach SQL",a
   request("no-such-id"),"",{})
  assert.equal(unknown.status,404)
 })
+
+test('Documenso readiness reports health without leaking, sending credentials or making writes',async t=>{
+ const endpoints=[]
+ t.mock.method(globalThis,'fetch',async(input,init)=>{
+  const url=new URL(input)
+  assert.equal(url.origin,'https://signing.example.invalid')
+  assert.equal(init?.method??'GET','GET')
+  assert.equal(init?.headers,undefined)
+  assert.equal(init.redirect,'error')
+  endpoints.push(url.pathname)
+  return Response.json({status:'ok',extra:'synthetic private diagnostic'})
+ })
+ const answer=await signingConnectionView({DOCUMENSO_BASE_URL:'https://signing.example.invalid/',DOCUMENSO_API_KEY:'synthetic secret'})
+ assert.deepEqual(endpoints.sort(),['/api/certificate-status','/api/health'])
+ assert.deepEqual(answer,{configured:true,healthy:true,certificateReady:true,reason:'ready'})
+})
+test('Documenso readiness never treats unavailable or oversized certificate data as verified',async t=>{
+ const env={DOCUMENSO_BASE_URL:'https://signing.example.invalid',DOCUMENSO_API_KEY:'synthetic secret'}
+ for(const [caseName,make,expected] of [
+  ['negative status',()=>Response.json({status:'not_ready'}),{healthy:true,reason:'certificate_missing'}],
+  ['missing body',()=>new Response(null),{healthy:true,reason:'certificate_missing'}],
+  ['invalid JSON',()=>new Response('{'),{healthy:true,reason:'certificate_missing'}],
+  ['oversized body',()=>new Response('x'.repeat(8193)),{healthy:true,reason:'certificate_missing'}],
+  ['oversized content length',()=>new Response('ignored',{headers:{'content-length':'8193'}}),{healthy:true,reason:'certificate_missing'}],
+  ['HTTP outage',()=>new Response(null,{status:503}),{healthy:false,reason:'unreachable'}],
+  ['network outage',()=>{throw Error('fixture outage')},{healthy:false,reason:'unreachable'}],
+ ]){
+  await t.test(caseName,async t=>{
+   t.mock.method(globalThis,'fetch',async input=>{
+    const url=new URL(input)
+    assert.equal(url.origin,'https://signing.example.invalid')
+    return url.pathname==='/api/health'?Response.json({status:'ok'}):make()
+   })
+   assert.deepEqual(await signingConnectionView(env),{configured:true,certificateReady:false,...expected})
+  })
+ }
+})

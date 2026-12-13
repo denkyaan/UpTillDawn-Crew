@@ -32,7 +32,7 @@ function post(id,fields={},opts={}){
    "X-UpTillDawn-Action-Hint":id},body
  })
 }
-function fixture({role="admin",admin=true,assignments=[],accountBlocked=false,roster=null,driverShift=null}={}){
+function fixture({role="admin",admin=true,assignments=[],accountBlocked=false,roster=null,driverShift=null,driverDetailsWrite,driverDetailsRead}={}){
  const calls=[]
  const user={id:actorId,role,effective_role:role,approved:true,
   account_blocked:accountBlocked,is_owner:false}
@@ -44,7 +44,11 @@ function fixture({role="admin",admin=true,assignments=[],accountBlocked=false,ro
    insert:value=>{calls.push(["insert",table,value]);return q},
    delete:()=>{calls.push(["delete",table]);return q},
    single:async()=>({data:table==="shifts"&&driverShift?driverShift:{id:subject,event_id:event,workplace_id:null,status:"draft"},error:null}),
-   maybeSingle:async()=>({data:table==="admin_roster_proposals"&&roster?roster:{id:subject,event_id:event,workplace_id:null,status:"draft"},error:null}),
+   retry:()=>q,abortSignal:()=>q,
+   maybeSingle:async()=>{
+    if(table==="driver_task_details"){calls.push(["read",table]);return driverDetailsRead?.()??{data:null,error:null}}
+    return {data:table==="admin_roster_proposals"&&roster?roster:{id:subject,event_id:event,workplace_id:null,status:"draft"},error:null}
+   },
    then:(resolve,reject)=>Promise.resolve({data:[{id:subject}],error:null}).then(resolve,reject)
   }
   return q
@@ -57,6 +61,7 @@ function fixture({role="admin",admin=true,assignments=[],accountBlocked=false,ro
    if(name==="upt_is_admin")return {data:admin,error:null}
    if(name==="upt_my_portal_assignments")return {data:assignments,error:null}
    if(name==="upt_create_assigned_task"&&driverShift)return {data:subject,error:null}
+   if(name==="upt_set_driver_task_details"&&driverDetailsWrite)return driverDetailsWrite(args)
    return {data:true,error:null}
   },
   from:table=>{calls.push(["from",table]);return query(table)},
@@ -247,6 +252,42 @@ test("Online Driver trip saves verified distance and rejects incomplete or impos
    assert.equal(detail.p_expected_km,label==="same location"?0:12.46)
    assert.equal(detail.p_notify_at,label==="same location"?"2026-07-18T18:14:00.000Z":"2026-07-18T17:50:00.000Z")
    assert.equal(detail.p_guestlist_entry,subject)
+  })
+ }
+})
+
+test("Driver detail confirmation never removes a potentially saved trip",async t=>{
+ const id=finalCrewActionIds.find(x=>x.endsWith("#createDriverTransportTask"))
+ const fields={shift_id:subject,direction:"pickup",passenger_name:"QA Passenger",passenger_phone:"0000",address:"Synthetic venue",
+  scheduled_at:"2026-07-18T20:30",manual_travel_minutes:"25",manual_route_km:"12.5",guestlist_entry_id:subject}
+ const driverShift={id:subject,event_id:event,workplace_id:subject,user_id:actorId,status:"scheduled",workplaces:{name:"Driver"},events:{}}
+ for(const [label,status,shouldDelete] of [
+  ["gateway lost confirmation",200,false],["transport rejected",200,false],["different details",409,false],
+  ["lookup unavailable",409,false],["definitive validation rejection",422,true],
+ ]){
+  await t.test(label,async()=>{
+   let detail
+   const f=fixture({driverShift,
+    driverDetailsWrite:args=>{
+     if(label==="definitive validation rejection")return {data:null,error:{code:"P0001"}}
+     detail={task_id:args.p_task,direction:args.p_direction,guestlist_entry_id:args.p_guestlist_entry,
+      scheduled_at:args.p_scheduled_at.replace(".000Z","+00:00"),notify_at:args.p_notify_at.replace(".000Z","+00:00"),
+      estimated_drive_minutes:args.p_estimated_drive_minutes,expected_km:String(args.p_expected_km)}
+     if(label==="transport rejected")throw Error("Fixture transport exception")
+     return {data:null,error:{code:"",message:"Gateway unavailable"}}
+    },
+    driverDetailsRead:()=>{
+     if(label==="lookup unavailable")throw Error("Fixture reading failed")
+     return {data:label==="different details"?{...detail,estimated_drive_minutes:27}:detail,error:null}
+    },
+   })
+   const result=await finalCrewActionResponse(post(id,fields),f.db,id)
+   assert.equal(f.calls.filter(x=>x[1]==="upt_set_driver_task_details").length,1)
+   assert.equal(f.calls.some(x=>x[0]==="delete"),shouldDelete)
+   assert.equal(f.calls.filter(x=>x[0]==="read"&&x[1]==="driver_task_details").length,shouldDelete?0:1)
+   assert.equal(result.status,status)
+   if(status===200)assert.equal((await result.json()).refresh,true)
+   if(status===409)assert.equal((await result.json()).code,"driver_trip_unconfirmed")
   })
  }
 })

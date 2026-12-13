@@ -7,13 +7,13 @@ const key=n=>'71000000-0000-4000-8000-'+String(n).padStart(12,'0')
 const [actor,doc,party,event,line,payment]=Array.from({length:6},(_,i)=>key(i+1))
 const base='/admin/management/finance'
 const origin='https://fixture.invalid'
-function fixture({kind='sales_invoice',status='draft',terms=30,partyKind='customer',paymentCount=1,credited='20.00',dueDate='2028-03-29',writeResult={data:[{id:doc}],error:null},paymentReads=[],payments=[{amount:'30.00'}]}={}){
+function fixture({kind='sales_invoice',status='draft',terms=30,partyKind='customer',paymentCount=1,credited='20.00',dueDate='2028-03-29',writeResult={data:[{id:doc}],error:null},paymentReads=[],payments=[{amount:'30.00'}],reminderDocument=doc,admin=true}={}){
  const changes=[],reads=[],pendingPayments=[...paymentReads]
  const db={
   auth:{getUser:async()=>({data:{user:{id:actor}},error:null})},
   rpc:async(name)=>{
    if(name==='upt_current_session_context')return {data:[{id:actor,effective_role:'admin',role:'admin',approved:true,account_blocked:false,is_owner:false}],error:null}
-   if(name==='upt_is_admin')return {data:true,error:null}
+   if(name==='upt_is_admin')return {data:admin,error:null}
    assert.fail('Unexpected RPC: '+name)
   },
   from(table){
@@ -32,6 +32,7 @@ function fixture({kind='sales_invoice',status='draft',terms=30,partyKind='custom
       assert.deepEqual(filters,[['id',payment]])
       return {data:pendingPayments.shift()??null,error:null}
      }
+     if(table==='admin_payment_reminders')return {data:reminderDocument?{document_id:reminderDocument}:null,error:null}
      const data={
       admin_financial_documents:{id:doc,kind,status,issue_date:'2028-02-28',counterparty_id:party,gross_amount:'100.00',due_date:dueDate},
       admin_counterparties:{id:party,kind:partyKind,payment_terms_days:terms},
@@ -55,14 +56,14 @@ function fixture({kind='sales_invoice',status='draft',terms=30,partyKind='custom
  }
  return {db,changes,reads}
 }
-async function run(f,action,fields){
+async function run(f,action,fields,status=200){
  const id='app/(app)/portals/administration/finance/page.tsx#'+action
  const form=new FormData()
  for(const [key,value] of Object.entries({admin_finance_workspace:'admin',...fields}))form.set(key,value)
  const body=new FormData();body.set('_id',id);body.set('_args',JSON.stringify(encode([form],body)))
  const result=await finalFinanceResponse(new Request(origin+'/api/migration/actions',{method:'POST',
   headers:{Origin:origin,'Sec-Fetch-Site':'same-origin'},body}),f.db,id)
- assert.equal(result.status,200)
+ assert.equal(result.status,status)
  return result.json()
 }
 test('draft due date uses the linked counterparty terms across a leap day, in the same workspace',async()=>{
@@ -171,4 +172,40 @@ test('invoice status becomes paid only when payments and credits exactly settle 
   assert.deepEqual(await run(f,'updateFinancialStatus',fields),{redirect:base+'?error=1'})
   assert.deepEqual(f.changes,[])
  }
+})
+
+test('overdue draft approval records the exact Admin and revision without sending a reminder',async()=>{
+ const reminder=key(9)
+ const f=fixture({status:'issued',dueDate:'2020-03-29'})
+ const result=await run(f,'updatePaymentReminder',{reminder_id:reminder,expected_revision:'2',status:'approved'})
+ assert.deepEqual(result,{redirect:base})
+ assert.equal(f.changes.length,1)
+ const [action,table,patch,filters]=f.changes[0]
+ assert.equal(action,'update')
+ assert.equal(table,'admin_payment_reminders')
+ assert.deepEqual(filters,[['id',reminder],['status','draft'],['revision',2]])
+ assert.deepEqual({...patch,approved_at:new Date(patch.approved_at).toISOString()},
+  {status:'approved',approved_by:actor,approved_at:patch.approved_at})
+})
+test('unverified or fully settled draft reminder cannot be approved',async()=>{
+ const fields={reminder_id:key(9),expected_revision:'2',status:'approved'}
+ for(const [options,result] of [
+  [{reminderDocument:null},'?conflict=1'],
+  [{credited:'70.00'},'?error=1'],
+  [{dueDate:'2099-12-31'},'?error=1'],
+ ]){
+  const f=fixture({status:'issued',dueDate:'2020-03-29',...options})
+  assert.deepEqual(await run(f,'updatePaymentReminder',fields),{redirect:base+result})
+  assert.deepEqual(f.changes,[])
+ }
+ const denied=fixture({status:'issued',dueDate:'2020-03-29',admin:false})
+ assert.equal((await run(denied,'updatePaymentReminder',fields,422)).code,'action_failed')
+ assert.deepEqual(denied.changes,[])
+})
+test('cancellation never sends a reminder or changes a newer draft revision',async()=>{
+ const reminder=key(9)
+ const f=fixture({writeResult:{data:[],error:null}})
+ assert.deepEqual(await run(f,'updatePaymentReminder',{reminder_id:reminder,expected_revision:'2',status:'cancelled'}),{redirect:base+'?conflict=1'})
+ assert.deepEqual(f.changes,[['update','admin_payment_reminders',{status:'cancelled'},[['id',reminder],['status','draft'],['revision',2]]]])
+ assert.deepEqual(f.reads,[])
 })
