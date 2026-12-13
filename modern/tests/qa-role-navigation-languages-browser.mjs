@@ -5,11 +5,15 @@ import {createServer} from 'node:http'
 import {readFile} from 'node:fs/promises'
 import {fileURLToPath} from 'node:url'
 import {chromium} from 'playwright'
+import {observedBrowserBundleEvidence} from '../tooling/chromium-source-evidence.mjs'
 const origin='http://127.0.0.1:55350'
 const database=process.env.UPT_UI_FIXTURE_DB_ORIGIN||'http://127.0.0.1:55351'
 assert.ok(['http://127.0.0.1:55351','http://127.0.0.1:54321'].includes(database),'ISOLATED_UI_FIXTURE_DATABASE_ONLY')
 if(database.endsWith(':54321'))assert.equal(process.env.BOT_SUPABASE_URL,database,'DISPOSABLE_CI_DATABASE_REQUIRED')
 const dist=process.env.QA_OFFICE_STATIC_ROOT||fileURLToPath(new URL('../dist',import.meta.url))
+const evidence=process.env.UPT_LOCAL_ROUTE_SOURCE_MAP==='all'?observedBrowserBundleEvidence({
+ root:fileURLToPath(new URL('../..',import.meta.url)),dist,origin,fixture:'role-navigation-languages',
+}):null
 const server=createServer(async(req,res)=>{
  const {pathname}=new URL(req.url,origin)
  const file=pathname.startsWith('/assets/')||pathname.includes('.')?pathname:'/index.html'
@@ -66,6 +70,7 @@ try{
     return r.fulfill({status,json:response,headers:{'access-control-allow-origin':origin,'access-control-allow-headers':'*','access-control-allow-methods':'GET,POST,HEAD,OPTIONS','content-range':'0-0/0'}})
    })
    const page=await ctx.newPage()
+   await evidence?.start(page)
    page.setDefaultTimeout(7500)
    const tapOrClick=locator=>mobile?locator.tap():locator.click()
    const app=page.locator('[data-app-shell-ready]')
@@ -145,7 +150,9 @@ try{
    await app.waitFor()
    assert.equal(await page.locator('html').getAttribute('lang'),language)
    assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+4),'no horizontal page overflow')
+   await evidence?.finish(page)
    console.log('PASS',language,mobile?'mobile':'desktop',role)
   }finally{await ctx.close()}
  }
+ evidence?.write()
 }finally{await browser?.close();server.close()}

@@ -1,3 +1,5 @@
+import {requestUiLocale} from '@/lib/server-locale'
+import {operationalClock} from '@/lib/events/operational-clock'
 import {browserTimeoutSignal} from '@/lib/browser-timeout-signal'
 import {adminDashboardHref,usesOfficeDashboard,type DashboardSearch} from '@/lib/admin-dashboard-workspace'
 import {eventCommandPath} from '@/lib/events/event-command-navigation'
@@ -28,7 +30,7 @@ export default async function Page({searchParams}:{searchParams?:Promise<Dashboa
  const dashboardStartedAt=dashboardTimestamp()
  const current=await getCurrentUser();if(!current?.isAdmin) redirect(office?'/portals/administration':'/')
  const authDurationMs=dashboardTimestamp()-dashboardStartedAt
- const s=await createClient();const now=new Date();const nowMs=now.getTime();const soon=new Date(nowMs+60*60*1000)
+ const [s,locale]=await Promise.all([createClient(),requestUiLocale()]);const now=new Date();const nowMs=now.getTime();const soon=new Date(nowMs+60*60*1000)
  const queriesStartedAt=dashboardTimestamp()
  // Throttle the 13 independent reads to protect the Main Worker.
  // A shared deadline prevents a stalled backend from hanging Admin SSR.
@@ -162,7 +164,7 @@ export default async function Page({searchParams}:{searchParams?:Promise<Dashboa
    {eventRows.filter(event=>Date.parse(event.end_at)>=nowMs).slice(0,6).map(event=>{
     const live=Date.parse(event.start_at)<=nowMs&&Date.parse(event.end_at)>=nowMs
     return <ContextLink key={event.id} href={eventCommandPath(office?'administration':'crew',event.id)} context={{eventId:event.id}} className="rounded-xl border p-4 hover:border-violet-500/60">
-     <div className="flex items-start justify-between gap-3"><div><p className="font-black">{event.name}</p><p className="text-xs text-muted-foreground">{new Date(event.start_at).toLocaleString('nl-BE')}</p></div><span className={`rounded-full border px-2 py-1 text-xs font-black ${live?'border-emerald-500/50 text-emerald-500':'text-muted-foreground'}`}>{live?'LOPEND':'VOLGEND'}</span></div>
+     <div className="flex items-start justify-between gap-3"><div><p className="font-black">{event.name}</p><p className="text-xs text-muted-foreground">{operationalClock(event.start_at,locale)}</p></div><span className={`rounded-full border px-2 py-1 text-xs font-black ${live?'border-emerald-500/50 text-emerald-500':'text-muted-foreground'}`}>{live?'LOPEND':'VOLGEND'}</span></div>
      <p className="mt-3 text-sm font-semibold text-violet-400">Open command center →</p>
     </ContextLink>
    })}

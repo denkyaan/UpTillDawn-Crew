@@ -1,5 +1,7 @@
 "use client"
 
+import {operationalClock} from '@/lib/events/operational-clock'
+import type {SupportedUiLocale} from '@/lib/locale-preferences'
 import Link from "next/link"
 import { useActionState, useMemo, useRef, useState } from "react"
 import {eventCommandPath,type EventCommandWorkspace} from "@/lib/events/event-command-navigation"
@@ -35,13 +37,14 @@ function RestoreButton({event}:{event:ArchivedEventSummary}){
   </>
 }
 
-export function ArchiveCenter({events,workspace="crew",focusedEventId}:{events:ArchivedEventSummary[];workspace?:EventCommandWorkspace;focusedEventId?:string}){
+export function ArchiveCenter({events,locale,workspace="crew",focusedEventId}:{events:ArchivedEventSummary[];locale:SupportedUiLocale;workspace?:EventCommandWorkspace;focusedEventId?:string}){
   const [query,setQuery]=useState("")
   const filtered=useMemo(()=>{
     const needle=query.trim().toLocaleLowerCase()
     if(!needle)return events
-    return events.filter(event=>[event.name,event.venue||"",event.address||"",new Date(event.startAt).toLocaleDateString("nl-BE"),event.archivedAt?new Date(event.archivedAt).toLocaleDateString("nl-BE"):""].join(" ").toLocaleLowerCase().includes(needle))
-  },[events,query])
+    const searchDate=(value:string)=>[operationalClock(value,locale),new Date(value).toLocaleDateString("nl-BE",{timeZone:"Europe/Brussels"})]
+    return events.filter(event=>[event.name,event.venue||"",event.address||"",...searchDate(event.startAt),...(event.archivedAt?searchDate(event.archivedAt):[])].join(" ").toLocaleLowerCase().includes(needle))
+  },[events,locale,query])
   return <section className="space-y-4 rounded-2xl border p-4">
     <div className="flex flex-wrap items-end justify-between gap-3">
       <div><p className="text-xs font-black uppercase tracking-[.2em] text-violet-400">ARCHIEF</p><h2 className="text-xl font-black">Evenementenarchief</h2><p className="text-sm text-muted-foreground">Historische evenementen blijven leesbaar en kunnen door een admin worden hersteld.</p></div>
@@ -50,8 +53,8 @@ export function ArchiveCenter({events,workspace="crew",focusedEventId}:{events:A
     <input type="search" value={query} onChange={event=>setQuery(event.target.value)} placeholder="Zoek op naam, locatie of datum…" className="w-full rounded-xl border bg-background p-3"/>
     {!filtered.length?<p className="rounded-xl border border-dashed p-4 text-sm text-muted-foreground">Geen gearchiveerde evenementen gevonden.</p>:<div className="grid gap-3">
       {filtered.map(event=><article key={event.id} data-archived-event-id={event.id} className={event.id===focusedEventId?"rounded-xl border border-violet-500/70 p-4":"rounded-xl border p-4"}>
-        <div className="flex flex-wrap items-start justify-between gap-3"><div><h3 className="text-lg font-black">{event.name}</h3><p className="text-sm text-muted-foreground">{new Date(event.startAt).toLocaleString('nl-BE')} → {new Date(event.endAt).toLocaleString('nl-BE')}</p>{(event.venue||event.address)&&<p className="text-sm text-muted-foreground">{event.venue||event.address}</p>}</div><span className="rounded-full border px-3 py-1 text-xs font-black">Gearchiveerd</span></div>
-        <div className="mt-3 grid gap-2 text-sm md:grid-cols-2"><p><b>Gearchiveerd op:</b> {event.archivedAt?new Date(event.archivedAt).toLocaleString('nl-BE'):'Onbekend'}</p><p><b>Door:</b> {event.archivedByName||'Onbekend'}</p><p><b>Vorige status:</b> {event.preArchiveStatus||'Onbekend'}</p>{event.archiveReason&&<p><b>Reden:</b> {event.archiveReason}</p>}</div>
+        <div className="flex flex-wrap items-start justify-between gap-3"><div><h3 className="text-lg font-black">{event.name}</h3><p className="text-sm text-muted-foreground">{operationalClock(event.startAt,locale)} → {operationalClock(event.endAt,locale)}</p>{(event.venue||event.address)&&<p className="text-sm text-muted-foreground">{event.venue||event.address}</p>}</div><span className="rounded-full border px-3 py-1 text-xs font-black">Gearchiveerd</span></div>
+        <div className="mt-3 grid gap-2 text-sm md:grid-cols-2"><p><b>Gearchiveerd op:</b> {event.archivedAt?operationalClock(event.archivedAt,locale):'Onbekend'}</p><p><b>Door:</b> {event.archivedByName||'Onbekend'}</p><p><b>Vorige status:</b> {event.preArchiveStatus||'Onbekend'}</p>{event.archiveReason&&<p><b>Reden:</b> {event.archiveReason}</p>}</div>
         <div className="mt-4 flex flex-wrap gap-2"><Link prefetch={false} href={eventCommandPath(workspace,event.id)} className="rounded-xl border px-3 py-2 text-sm font-bold">Historische gegevens bekijken</Link><RestoreButton event={event}/></div>
       </article>)}
     </div>}

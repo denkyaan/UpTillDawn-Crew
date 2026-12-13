@@ -4,7 +4,8 @@ import {readFile} from 'node:fs/promises'
 import {join,resolve} from 'node:path'
 import {chromium} from 'playwright'
 
-const port=55431, origin='http://127.0.0.1:'+port, database='http://127.0.0.1:54321'
+const clockOnly=process.env.UPT_OFFICE_EVENT_CLOCK_ONLY==='1'
+const port=clockOnly?55433:55431, origin='http://127.0.0.1:'+port, database='http://127.0.0.1:54321'
 assert.equal(process.env.BOT_SUPABASE_URL,database,'DISPOSABLE_CI_DATABASE_REQUIRED')
 const root=resolve(process.env.QA_OFFICE_STATIC_ROOT||new URL('../dist',import.meta.url).pathname)
 
@@ -28,6 +29,9 @@ let browser
 try {
  browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||undefined,args:['--no-sandbox']})
  const record={id:eventId,name:'Fictief evenement',status:'draft',startAt:'2035-01-01T10:00:00Z',endAt:'2035-01-01T12:00:00Z',ended:false,registrationDeadline:null,maxJoiners:null}
+ const summerRecord={...record,id:'66aa86bc-306a-4f69-be21-2fcff741642d',name:'Fictief zomerevenement',startAt:'2035-07-01T10:00:00Z',endAt:'2035-07-01T12:00:00Z'}
+ const archivedRecord={...summerRecord,id:'55aa86bc-306a-4f69-be21-2fcff741642d',name:'Fictief archiefevenement',status:'archived'}
+ const eventRow=({id,name,status,startAt,endAt})=>({id,name,status,created_by:actorId,start_at:startAt,end_at:endAt,venue:'Fictieve zaal',address:null,archived_at:status==='archived'?'2035-07-02T10:00:00Z':null})
  const snapshot={event:record,staffing:{workplaces:0,responsibles:0,targetStaff:0,scheduledCrew:0,confirmedMembers:0,waitlist:0},briefing:{required:0,acknowledged:0},checklists:{openingTotal:0,openingCompleted:0,closingTotal:0,closingCompleted:0},inventory:{items:0,lowStock:0,missing:0,damaged:0,assets:0,consumables:0},operations:{openIncidents:0,activeSessions:0,guestlistEntries:0,guestSpots:0,guestCheckedIn:0},sales:{netCents:0,merchCents:0,tokenCents:0},readiness:{responsiblesReady:false,staffingReady:false,briefingReady:false,openingReady:false,inventoryReady:false,noOpenIncidents:true}}
  const bookingId='b452994d-64ce-4861-bd1f-44d0dfc29791'
  const foreign='e7253bbc-eedc-4c62-9cd9-a4ca2cee8a08', version='d23526bc-fd6a-4b6c-b703-210227d243eb'
@@ -43,7 +47,7 @@ try {
   de:['Künstler und Vertragsakten','Neuer DJ-Vertrag','Entwurf der Buchungsvereinbarung','Interne Buchungsnotizen ändern','Prüfung vor Unterzeichnung'],
  }
  for(const [locale,words] of Object.entries(chapter))for(const mobile of [false,true]){
-  const ctx=await browser.newContext({locale,serviceWorkers:'block',viewport:{width:mobile?390:1280,height:844},isMobile:mobile,hasTouch:mobile})
+  const ctx=await browser.newContext({locale,serviceWorkers:'block',timezoneId:clockOnly?'America/New_York':undefined,viewport:{width:mobile?390:1280,height:844},isMobile:mobile,hasTouch:mobile})
   try{
    await ctx.addCookies([{name:'sb-127-auth-token',value:'base64-'+encode(session),url:origin},{name:'uptilldawn-language',value:locale,url:origin},{name:'uptilldawn-language-source',value:'account',url:origin}])
    await ctx.routeWebSocket('**/*',ws=>ws.close())
@@ -105,7 +109,7 @@ try {
      key==='upt_event_command_snapshot'?snapshot:
      key==='upt_admin_event_lifecycle_get'?{}:
      key==='upt_event_readiness_details'?{missingResponsibles:[],missingBriefings:[],missingOpeningChecklists:[]}:
-     key==='events'?(officeEventMode==='no-events'?[]:[{id:eventId,name:record.name,status:record.status,created_by:actorId,start_at:record.startAt,end_at:record.endAt,venue:'Fictieve zaal'}]):
+     key==='events'?(officeEventMode==='no-events'?[]:(clockOnly?[record,summerRecord,archivedRecord].filter(row=>!(row.status==='archived'&&loc.searchParams.get('status')==='neq.archived')):[record]).map(eventRow)):
      key==='admin_artist_bookings'&&id!=='eq.'+foreign?[book]:
      key==='admin_artist_agreement_versions'?[{id:version,version_number:1,created_at:'2026-12-05T10:00:00Z',approved_at:'2026-12-05T11:00:00Z',created_by:actorId,snapshot:{}}]:[]
     if((r.request().headers().accept||'').includes('application/vnd.pgrst.object')&&Array.isArray(json)){
@@ -121,6 +125,39 @@ try {
    })
    const page=await ctx.newPage();page.setDefaultTimeout(7500)
    const click=locator=>mobile?locator.tap():locator.click()
+   if(clockOnly){
+    const belgian=new Intl.DateTimeFormat({nl:'nl-BE',fr:'fr-BE',en:'en-GB',de:'de-DE'}[locale],{dateStyle:'short',timeStyle:'medium',timeZone:'Europe/Brussels'})
+    const label=(instant)=>belgian.format(new Date(instant))
+    const requireTime=async(locator,instant,screen)=>{
+     assert.ok((await locator.innerText()).includes(label(instant)),screen+' must show '+label(instant)+' in venue time and the selected language')
+    }
+    await page.goto(origin+'/portals/administration/modules/events',{waitUntil:'domcontentloaded'})
+    for(const entry of [record,summerRecord]){
+     const row=page.locator('main li').filter({hasText:entry.name}).filter({hasText:'Fictieve zaal'})
+     await requireTime(row.locator('p').first(),entry.startAt,'Administration event register')
+    }
+    await page.goto(origin+path,{waitUntil:'domcontentloaded'})
+    const commandHeader=page.locator('main > header').filter({has:page.getByRole('heading',{name:record.name,exact:true})})
+    await requireTime(commandHeader,record.startAt,'Event dossier start')
+    await requireTime(commandHeader,record.endAt,'Event dossier end')
+    await page.goto(origin+'/admin',{waitUntil:'domcontentloaded'})
+    for(const entry of [record,summerRecord]){
+     const card=page.locator('a[href^="'+('/events/'+entry.id+'/command')+'"]').filter({hasText:entry.name})
+     await requireTime(card,entry.startAt,'Admin overview')
+    }
+    await page.goto(origin+'/events?event='+archivedRecord.id,{waitUntil:'domcontentloaded'})
+    const archive=page.locator('[data-archived-event-id="'+archivedRecord.id+'"]')
+    await requireTime(archive,archivedRecord.startAt,'Archive start')
+    await requireTime(archive,archivedRecord.endAt,'Archive end')
+    const archiveSearch=page.locator('main section > input[type=search]').first()
+    await archiveSearch.fill('not a matching event')
+    await archive.waitFor({state:'detached'})
+    await archiveSearch.fill(new Date(archivedRecord.startAt).toLocaleDateString('nl-BE',{timeZone:'Europe/Brussels'}))
+    await archive.waitFor({state:'visible'})
+    assert.equal(inserts+updates,0)
+    console.log(JSON.stringify({locale,mobile,officeEventRegisterClock:true,dossierClock:true,adminOverviewClock:true,archiveClock:true}))
+    continue
+   }
    const artists='/admin/management/artists',contracts='/admin/management/contracts'
    await page.goto(origin+artists,{waitUntil:'domcontentloaded'})
    await click(page.locator('a[href="'+artists+'/new"]'))
@@ -205,8 +242,22 @@ try {
     const content=page.locator('main[data-booking-create="contract"][data-booking-create-state="'+state+'"]')
     await content.getByRole(state==='retry'?'alert':'status').waitFor()
     assert.equal(await content.locator('form').count(),0)
-    if(state==='no-events')assert.equal(await content.getByRole('status').getByRole('link').getAttribute('href'),'/portals/administration/modules/events?create=1#administration-event-draft')
-    else assert.equal(await content.getByRole('alert').getByRole('link').getAttribute('href'),'')
+    if(state==='no-events'){
+     const eventDraft='/portals/administration/modules/events?create=1#administration-event-draft'
+     const prerequisite=content.getByRole('status').getByRole('link')
+     assert.equal(await prerequisite.getAttribute('href'),eventDraft)
+     await click(prerequisite)
+     await page.waitForURL(origin+eventDraft)
+     const draft=page.locator('#administration-event-draft[open]')
+     await draft.locator('input[name=name]').waitFor()
+     await page.goBack({waitUntil:'domcontentloaded'})
+     await page.waitForURL(origin+officeNew)
+     const backToContracts=content.locator('[data-booking-create-back]')
+     assert.equal(await backToContracts.getAttribute('href'),officeContracts)
+     await click(backToContracts)
+     await page.waitForURL(origin+officeContracts)
+     await page.getByRole('heading',{name:words[0],exact:true}).waitFor()
+    }else assert.equal(await content.getByRole('alert').getByRole('link').getAttribute('href'),'')
    }
    officeEventMode='ready'
    assert.equal(inserts,3,'read-only office journeys do not submit any form')
