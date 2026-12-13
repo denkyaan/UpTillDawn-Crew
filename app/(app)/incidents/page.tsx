@@ -8,6 +8,7 @@ import { nlStatus } from '@/lib/ui-nl'
 import { redirect } from 'next/navigation'
 import { getCurrentUser } from '@/lib/actions/auth'
 import {requestUiLocale} from '@/lib/server-locale'
+import {readCompleteRowPages} from '@/lib/complete-row-pages'
 import {incidentDossierCopy} from '@/lib/events/incident-dossier-copy'
 
 export const dynamic='force-dynamic'
@@ -51,7 +52,8 @@ export default async function Page({searchParams,officeHelp=false,promotionHelp=
   const eventQuery=s.from('events').select('id,name,address').neq('status','archived')
   if(dossierEvent)eventQuery.eq('id',dossierEvent).limit(1)
   if(!dossierEvent||!isAdmin)eventQuery.lte('start_at',now).gte('end_at',now)
-  const incidentQuery=s.from('incidents').select('id,user_id,reporter_id,message,status,created_at,acknowledged_at,resolved_at,escalated_at,escalation_reason,event_id,workplace_id,photo_path,category,urgency,people_involved,action_taken',dossier?{count:'exact'}:undefined).order('created_at',{ascending:false}).limit(100)
+  const incidentColumns='id,user_id,reporter_id,message,status,created_at,acknowledged_at,resolved_at,escalated_at,escalation_reason,event_id,workplace_id,photo_path,category,urgency,people_involved,action_taken'
+  const incidentQuery=s.from('incidents').select(incidentColumns,dossier?{count:'exact'}:undefined).order('created_at',{ascending:false}).limit(100)
   if(dossierEvent)incidentQuery.eq('event_id',dossierEvent)
   const ownShifts=s.from('shifts').select('id,event_id,workplace_id,scheduled_start,scheduled_end,events(name),workplaces(name)')
     .eq('user_id',user.id).neq('status','cancelled').neq('response_status','declined').lte('scheduled_start',now).gte('scheduled_end',now).order('scheduled_start')
@@ -111,7 +113,7 @@ export default async function Page({searchParams,officeHelp=false,promotionHelp=
   }
 
   const listFailed=Boolean(error||responsibleRead.error||!Array.isArray(incidents))
-  let visibleIncidents=(listFailed?[]:incidents??[]).filter(incident=>{
+  const canShowIncident=(incident:NonNullable<typeof incidents>[number])=>{
     if(!incident.event_id||!activeEventIds.has(incident.event_id)||(dossierEvent&&incident.event_id!==dossierEvent))return false
     if(isAdmin)return true
     if(isResponsible)return Boolean(incident.workplace_id&&responsiblePairs.has(`${incident.event_id}:${incident.workplace_id}`))
@@ -119,12 +121,41 @@ export default async function Page({searchParams,officeHelp=false,promotionHelp=
        !activeShifts.some(shift=>shift.event_id===incident.event_id&&shift.workplace_id===incident.workplace_id)&&
        !(currentContext?.event_id===incident.event_id&&currentContext?.workplace_id===incident.workplace_id))return false
     return incident.reporter_id===user.id||incident.user_id===user.id
-  })
+  }
+  let visibleIncidents=(listFailed?[]:incidents??[]).filter(canShowIncident)
   const scopedFocus=(i:typeof visibleIncidents[number])=>Boolean(
     (params.event&&i.event_id===params.event)||(params.workplace&&i.workplace_id===params.workplace)
     ||(params.user&&(i.reporter_id===params.user||i.user_id===params.user)))
   const requestedIncident=notificationTargetId(params.incident)
-  const exactIncident=findResponsibleNotificationTarget(visibleIncidents,requestedIncident,params,i=>i)
+  let exactIncident=findResponsibleNotificationTarget(visibleIncidents,requestedIncident,params,i=>i)
+  let targetReadFailed=false
+  let olderSelectionIncluded=false
+  if(!listFailed&&requestedIncident&&!exactIncident&&!visibleIncidents.some(row=>row.id===requestedIncident)){
+    // Resolve the link only inside a verified event/workplace scope. The
+    // requested incident ID is never passed to the database.
+    const expectedEvent=dossierEvent??notificationTargetId(params.event)
+    const expectedWorkplace=notificationTargetId(params.workplace)
+    const permittedWorkplace=!isResponsible||Boolean(expectedWorkplace&&responsiblePairs.has(`${expectedEvent}:${expectedWorkplace}`))
+    if(expectedEvent&&activeEventIds.has(expectedEvent)&&permittedWorkplace&&(params.workplace===undefined||expectedWorkplace)){
+      const scopedRows=await readCompleteRowPages((from,to)=>{
+        const query=s.from('incidents').select(incidentColumns,{count:'exact'}).eq('event_id',expectedEvent)
+        if(expectedWorkplace)query.eq('workplace_id',expectedWorkplace)
+        if(!manager)query.or(`reporter_id.eq.${user.id},user_id.eq.${user.id}`)
+        return query.order('id').range(from,to)
+      },row=>row&&row.event_id===expectedEvent&&(!expectedWorkplace||row.workplace_id===expectedWorkplace)?row.id:null).catch(()=>null)
+      if(!scopedRows)targetReadFailed=true
+      else {
+        const allowed=findResponsibleNotificationTarget(scopedRows.filter(canShowIncident),requestedIncident,params,i=>i)
+        if(allowed){exactIncident=allowed;visibleIncidents.push(allowed);olderSelectionIncluded=true}
+      }
+    }
+  }
+  const targetLoadCopy={
+    nl:'De gekozen melding kon niet worden geladen.',
+    fr:'Impossible de charger le signalement sélectionné.',
+    en:'The selected report could not be loaded.',
+    de:'Die ausgewählte Meldung konnte nicht geladen werden.',
+  }[locale]
   const incidentAnchor=!listFailed&&exactIncident?'incident-'+exactIncident.id:null
   visibleIncidents=[...visibleIncidents].sort((a,b)=>{
     const score=(incident:typeof visibleIncidents[number])=>Number(Boolean(params.event&&incident.event_id===params.event))*4+Number(Boolean(params.workplace&&incident.workplace_id===params.workplace))*2+Number(Boolean(params.user&&(incident.reporter_id===params.user||incident.user_id===params.user)))
@@ -155,10 +186,16 @@ export default async function Page({searchParams,officeHelp=false,promotionHelp=
   const emergencyInfo=emergencyEvent?emergencyByEvent.get(emergencyEvent.id)||null:null
 
   const signedMedia=new Map<string,string>()
-  await Promise.all(visibleIncidents.filter(i=>i.photo_path).map(async i=>{
-    const {data:signed}=await s.storage.from('incident-photos').createSignedUrl(i.photo_path!,300)
-    if(signed?.signedUrl)signedMedia.set(i.id,signed.signedUrl)
-  }))
+  const paths=[...new Set(visibleIncidents.flatMap(row=>row.photo_path?[row.photo_path]:[]))]
+  for(let offset=0;offset<paths.length;offset+=50){
+    const batch=paths.slice(offset,offset+50)
+    const allowedPaths=new Set(batch)
+    const {data:signed,error:signError}=await s.storage.from('incident-photos').createSignedUrls(batch,300)
+    if(signError||!signed)continue
+    for(const item of signed){
+      if(!item.error&&item.path&&item.signedUrl&&allowedPaths.has(item.path))signedMedia.set(item.path,item.signedUrl)
+    }
+  }
 
   return <main className="mx-auto max-w-4xl space-y-5 p-4 pb-28 md:p-8">
     <div><h1 className="text-3xl font-black" data-no-translate={scopedHelp||undefined}>{scopedHelp?helpCopy.heading:manager?'Help':'Urgent melden'}</h1>{manager&&<p className="text-sm text-muted-foreground">Behandel hulpvragen en incidenten op urgentie. Niet erkende meldingen worden automatisch geëscaleerd en blijven volledig auditbaar.</p>}</div>
@@ -179,7 +216,7 @@ export default async function Page({searchParams,officeHelp=false,promotionHelp=
     {scopedEvent&&<div data-incident-dossier data-no-translate className="rounded-xl border p-4">
       <h2 className="font-bold">{dossierCopy.heading}: {scopedEvent.name}</h2>
       <a href="?" className="underline">{dossierCopy.overview}</a>
-      {(incidentCount??0)>100&&<p role="status">{dossierCopy.capped}</p>}
+      {(incidentCount??0)>100&&<p role="status">{olderSelectionIncluded?dossierCopy.cappedWithSelection:dossierCopy.capped}</p>}
     </div>}
     {!isAdmin&&!dossier&&<IncidentForm
       userId={user.id}
@@ -192,7 +229,10 @@ export default async function Page({searchParams,officeHelp=false,promotionHelp=
 
     <h2 className="text-xl font-bold">{manager?'Open help oproepen':'Mijn help oproepen'}</h2>
     {incidentAnchor&&<ResponsibleNotificationFocus anchor={incidentAnchor}/>}
-    {!listFailed&&params.incident!==undefined&&!incidentAnchor&&<p role="status" className="rounded-xl border p-3 text-sm text-muted-foreground">{responsibleNotificationUnavailable[locale]}</p>}
+    {targetReadFailed&&<section data-incident-target-retry data-no-translate className="space-y-2 rounded-xl border p-3">
+      <p role="alert">{targetLoadCopy}</p><a href="" className="inline-flex rounded-xl border px-4 py-3 font-semibold">{dossierCopy.retry}</a>
+    </section>}
+    {!listFailed&&!targetReadFailed&&params.incident!==undefined&&!incidentAnchor&&<p role="status" className="rounded-xl border p-3 text-sm text-muted-foreground">{responsibleNotificationUnavailable[locale]}</p>}
     {listFailed
       ? retryRead('list')
       : !visibleIncidents.length
@@ -214,7 +254,7 @@ export default async function Page({searchParams,officeHelp=false,promotionHelp=
             {i.escalated_at&&<p className="mt-1 text-sm font-semibold text-red-600">Na 5 minuten zonder erkenning geëscaleerd naar admin · {new Date(i.escalated_at).toLocaleString('nl-BE')}</p>}
             {i.acknowledged_at&&<p className="text-sm text-muted-foreground">Erkend: {new Date(i.acknowledged_at).toLocaleString('nl-BE')}</p>}
             {i.resolved_at&&<p className="text-sm text-muted-foreground">Opgelost: {new Date(i.resolved_at).toLocaleString('nl-BE')}</p>}
-            {i.photo_path&&<IncidentMedia url={signedMedia.get(i.id)} video={isVideo(i.photo_path)} locale={locale}/>}
+            {i.photo_path&&<IncidentMedia url={signedMedia.get(i.photo_path)} video={isVideo(i.photo_path)} locale={locale}/>}
             {manager&&<IncidentControls id={i.id} status={i.status} resolved={Boolean(i.resolved_at)} locale={locale}/>}
           </article>})}
   </main>
