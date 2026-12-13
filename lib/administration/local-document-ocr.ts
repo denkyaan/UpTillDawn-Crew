@@ -2,6 +2,7 @@
  * Self-hosted, client-side OCR: documents never leave the browser.
  * All worker, WASM, PDF and traineddata assets come from same-origin /vendor/ocr.
  */
+import {withRequestDeadline} from "../request-deadline.ts"
 import {verifiedOcrFileType} from "./cloudmersive-ocr.ts"
 
 export type LocalOcrLang="nld"|"fra"|"eng"|"deu"
@@ -25,7 +26,7 @@ type PdfDocument={
 }
 type PdfModule={
  GlobalWorkerOptions:{workerSrc:string}
- getDocument:(source:{data:Uint8Array;isEvalSupported:boolean;disableAutoFetch:boolean;disableStream:boolean})=>{promise:Promise<PdfDocument>}
+ getDocument:(source:{data:Uint8Array;isEvalSupported:boolean;disableAutoFetch:boolean;disableStream:boolean})=>{promise:Promise<PdfDocument>;destroy:()=>Promise<void>}
 }
 declare global {
  interface Window {Tesseract?:TesseractGlobal}
@@ -40,14 +41,17 @@ let tesseractPromise:Promise<TesseractGlobal>|null=null
 let pdfPromise:Promise<PdfModule>|null=null
 
 function addScript(src:string):Promise<void>{
- return new Promise((resolve,reject)=>{
+ return withRequestDeadline(30_000,signal=>new Promise((resolve,reject)=>{
   const script=document.createElement("script")
+  const cleanup=()=>{script.onload=null;script.onerror=null;signal.removeEventListener("abort",failed)}
+  const failed=()=>{cleanup();script.remove();reject(new Error("local_ocr_assets_unavailable"))}
   script.async=true
   script.src=src
-  script.onload=()=>resolve()
-  script.onerror=()=>{script.remove();reject(new Error("local_ocr_assets_unavailable"))}
+  script.onload=()=>{cleanup();resolve()}
+  script.onerror=failed
+  signal.addEventListener("abort",failed,{once:true})
   document.head.appendChild(script)
- })
+ }))
 }
 async function loadTesseract():Promise<TesseractGlobal>{
  if(window.Tesseract)return window.Tesseract
@@ -85,6 +89,12 @@ export async function recognizeLocally(
  isCancelled?:()=>boolean,
  options?:{maxBytes?:number},
 ):Promise<LocalOcrResult>{
+ return withRequestDeadline(180_000,signal=>recognizeWithDeadline(file,language,signal,onProgress,isCancelled,options))
+}
+async function recognizeWithDeadline(
+ file:File,language:LocalOcrLang,signal:AbortSignal,
+ onProgress?:(progress:number,status:string)=>void,isCancelled?:()=>boolean,options?:{maxBytes?:number},
+):Promise<LocalOcrResult>{
  // Finance retains its 5 MB limit; explicit briefing import may accept 20 MB.
  const limit=options?.maxBytes===20*1024*1024?20*1024*1024:maxBytes
  if(!file||file.size<8||file.size>limit)throw new Error("local_ocr_invalid_file")
@@ -92,19 +102,34 @@ export async function recognizeLocally(
  const signature=new Uint8Array(await file.slice(0,8).arrayBuffer())
  const type=verifiedOcrFileType(signature,file.type,file.name)
  if(!type)throw new Error("local_ocr_unsupported_file")
- const cancelled=()=>{if(isCancelled?.())throw new Error("local_ocr_cancelled")}
- const tesseract=await loadTesseract()
- cancelled()
+ const cancelled=()=>{if(signal.aborted||isCancelled?.())throw new Error("local_ocr_cancelled")}
+ const notify=(progress:number,status:string)=>{if(!signal.aborted&&!isCancelled?.())onProgress?.(progress,status)}
  let worker:TesseractWorker|null=null
+ let releasePdf:(()=>Promise<void>)|null=null
+ let canvas:HTMLCanvasElement|null=null
+ const stopWorker=async()=>{
+  const existing=worker;worker=null
+  if(existing)try{await existing.terminate()}catch{}
+ }
+ const stopPdf=async()=>{
+  const release=releasePdf;releasePdf=null
+  if(release)try{await release()}catch{}
+ }
+ const clearCanvas=()=>{if(canvas){canvas.width=0;canvas.height=0;canvas=null}}
+ const abort=()=>{clearCanvas();void stopWorker();void stopPdf()}
+ signal.addEventListener("abort",abort,{once:true})
  const values:number[]=[]
  try{
+  cancelled()
   if(type!=="application/pdf"){
-   onProgress?.(0,"loading")
+   notify(0,"loading")
+   const tesseract=await loadTesseract()
+   cancelled()
    worker=await tesseract.createWorker(language,1,{
     workerPath:asset+"/worker.min.js",
     corePath:asset+"/core",
     langPath:asset+"/lang",
-    logger:message=>onProgress?.(progressValue(message.progress),"recognizing"),
+    logger:message=>notify(progressValue(message.progress),"recognizing"),
    })
    cancelled()
    const data=(await worker.recognize(file)).data
@@ -112,24 +137,28 @@ export async function recognizeLocally(
    if(Number.isFinite(data.confidence))values.push(data.confidence)
    const result=safeResult(data.text||"",1,values,"image")
    if(!result.text)throw new Error("local_ocr_no_text")
-   onProgress?.(1,"done")
+   notify(1,"done")
    return result
   }
-  onProgress?.(0,"reading_pdf")
+  notify(0,"reading_pdf")
   const pdfjs=await loadPdf()
+  const data=new Uint8Array(await file.arrayBuffer())
   cancelled()
-  const document=await pdfjs.getDocument({
-   data:new Uint8Array(await file.arrayBuffer()),
-   isEvalSupported:false,disableAutoFetch:true,disableStream:true,
-  }).promise
+  const task=pdfjs.getDocument({data,isEvalSupported:false,disableAutoFetch:true,disableStream:true})
+  releasePdf=()=>task.destroy()
+  const document=await task.promise
+  // If the loading task ignored cancellation, release the acquired document too.
+  releasePdf=()=>document.destroy()
   try{
+   cancelled()
    if(document.numPages<1||document.numPages>maxPages)throw new Error("local_ocr_pdf_pages_exceeded")
    const texts:string[]=[]
    for(let n=1;n<=document.numPages;n++){
     cancelled()
-    onProgress?.((n-1)/document.numPages,"reading_pdf")
+    notify((n-1)/document.numPages,"reading_pdf")
     const page=await document.getPage(n)
     const textItems=await page.getTextContent()
+    cancelled()
     const plain=textItems.items.map(item=>typeof item.str==="string"?item.str:"").filter(Boolean).join(" ").trim()
     // Scanned pages generally have no selectable text. Native PDF text
     // extraction is faster, exact, and does not invoke Tesseract.
@@ -137,18 +166,20 @@ export async function recognizeLocally(
      texts.push(plain)
     }else{
      if(!worker){
+      const tesseract=await loadTesseract()
+      cancelled()
       worker=await tesseract.createWorker(language,1,{
        workerPath:asset+"/worker.min.js",
        corePath:asset+"/core",
        langPath:asset+"/lang",
-       logger:msg=>onProgress?.(((n-1)+progressValue(msg.progress))/document.numPages,"recognizing"),
+       logger:msg=>notify(((n-1)+progressValue(msg.progress))/document.numPages,"recognizing"),
       })
      }
      cancelled()
      const base=page.getViewport({scale:1})
      const ratio=Math.min(2,Math.sqrt(2_800_000/(base.width*base.height)))
      const viewport=page.getViewport({scale:Math.max(0.5,ratio)})
-     const canvas=documentGlobalCanvas()
+     canvas=documentGlobalCanvas()
      canvas.width=Math.max(1,Math.ceil(viewport.width))
      canvas.height=Math.max(1,Math.ceil(viewport.height))
      const context=canvas.getContext("2d",{willReadFrequently:true})
@@ -156,19 +187,22 @@ export async function recognizeLocally(
      await page.render({canvasContext:context,viewport,canvas}).promise
      cancelled()
      const scan=(await worker.recognize(canvas)).data
+     cancelled()
      texts.push(scan.text||plain)
      if(Number.isFinite(scan.confidence))values.push(scan.confidence)
-     canvas.width=0;canvas.height=0
+     clearCanvas()
     }
-    onProgress?.(n/document.numPages,"reading_pdf")
+    notify(n/document.numPages,"reading_pdf")
    }
    const result=safeResult(texts.join("\n\n"),document.numPages,values,"pdf")
    if(!result.text)throw new Error("local_ocr_no_text")
-   onProgress?.(1,"done")
+   notify(1,"done")
    return result
-  }finally{await document.destroy()}
+  }finally{await stopPdf()}
  }finally{
-  if(worker)await worker.terminate().catch(()=>{})
+  signal.removeEventListener("abort",abort)
+  clearCanvas()
+  await Promise.all([stopPdf(),stopWorker()])
  }
 }
 function documentGlobalCanvas(){return window.document.createElement("canvas")}

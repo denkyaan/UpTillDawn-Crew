@@ -15,6 +15,7 @@ const copy={
   file:"Factuur, bon of PDF (JPG, PNG of PDF · max. 5 MB)",language:"Taal document",start:"Document lokaal lezen",busy:"Document verwerken…",
   reading_pdf:"PDF lokaal lezen…",loading:"OCR-engine laden…",recognizing:"Tekst herkennen…",
   result:"Gevonden tekst · controle verplicht",pages:"Pagina's",copy:"Kopieer tekst",copied:"Gekopieerd",
+  timeout:"Lokaal lezen duurde te lang.",
   error:"Lokaal lezen mislukt. Probeer een scherpe foto of een PDF met selecteerbare tekst.",
   invalid:"Kies een geldige JPG, PNG of PDF van maximaal 5 MB.",
   tooMany:"Deze PDF bevat meer dan 12 pagina's. Splits het document in kleinere bestanden.",
@@ -28,6 +29,7 @@ const copy={
   file:"Facture, reçu ou PDF (JPG, PNG ou PDF · 5 Mo max.)",language:"Langue du document",start:"Lire localement",busy:"Traitement…",
   reading_pdf:"Lecture locale du PDF…",loading:"Chargement du moteur OCR…",recognizing:"Reconnaissance du texte…",
   result:"Texte trouvé · vérification obligatoire",pages:"Pages",copy:"Copier le texte",copied:"Copié",
+  timeout:"Délai de lecture dépassé.",
   error:"Lecture locale impossible. Essayez une photo plus nette ou un PDF contenant du texte sélectionnable.",
   invalid:"Choisissez une image JPG, PNG ou un PDF de 5 Mo maximum.",
   tooMany:"Ce PDF contient plus de 12 pages. Divisez-le en fichiers plus petits.",
@@ -41,6 +43,7 @@ const copy={
   file:"Invoice, receipt or PDF (JPG, PNG or PDF · max 5 MB)",language:"Document language",start:"Read document locally",busy:"Processing…",
   reading_pdf:"Reading PDF locally…",loading:"Loading OCR engine…",recognizing:"Recognizing text…",
   result:"Extracted text · review required",pages:"Pages",copy:"Copy text",copied:"Copied",
+  timeout:"Reading timed out.",
   error:"Local recognition failed. Try a clearer photo or a PDF containing selectable text.",
   invalid:"Select a valid JPG, PNG or PDF file up to 5 MB.",
   tooMany:"This PDF exceeds 12 pages. Split it into smaller files.",
@@ -54,6 +57,7 @@ const copy={
   file:"Rechnung, Beleg oder PDF (JPG, PNG oder PDF · max. 5 MB)",language:"Dokumentsprache",start:"Dokument lokal lesen",busy:"Verarbeitung…",
   reading_pdf:"PDF lokal lesen…",loading:"OCR-Engine laden…",recognizing:"Texterkennung…",
   result:"Erkannter Text · Prüfung erforderlich",pages:"Seiten",copy:"Text kopieren",copied:"Kopiert",
+  timeout:"Zeitlimit beim Lesen erreicht.",
   error:"Lokales Lesen fehlgeschlagen. Ein schärferes Foto oder PDF mit auswählbarem Text versuchen.",
   invalid:"Gültige JPG-, PNG- oder PDF-Datei bis 5 MB wählen.",
   tooMany:"Dieses PDF hat mehr als 12 Seiten. In kleinere Dateien aufteilen.",
@@ -103,7 +107,7 @@ export default function LocalDocumentOcrPreview({locale,invoices=[]}:{locale:Sup
   }catch(e){
    if(run===revision.current){
     const reason=e instanceof Error?e.message:""
-    if(reason!=="local_ocr_cancelled")setError(reason==="local_ocr_pdf_pages_exceeded"?t.tooMany:reason==="local_ocr_no_text"?t.empty:reason.includes("invalid")||reason.includes("unsupported")?t.invalid:t.error)
+    if(reason!=="local_ocr_cancelled")setError(e instanceof Error&&e.name==="TimeoutError"?t.timeout:reason==="local_ocr_pdf_pages_exceeded"?t.tooMany:reason==="local_ocr_no_text"?t.empty:reason.includes("invalid")||reason.includes("unsupported")?t.invalid:t.error)
    }
   }finally{if(run===revision.current)setBusy(false)}
  }
