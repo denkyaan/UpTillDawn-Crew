@@ -4,27 +4,69 @@ import {build} from 'esbuild'
 import {chromium} from 'playwright'
 import {browserEvidencePlan} from '../tooling/chromium-source-evidence.mjs'
 
+function makeZip(files){
+ const local=[],central=[]
+ let offset=0
+ for(const [name,source] of files){
+  const filename=Buffer.from(name)
+  const uncompressed=Buffer.from(source)
+  const compressed=uncompressed
+  const header=Buffer.alloc(30)
+  header.writeUInt32LE(0x04034b50,0)
+  header.writeUInt16LE(20,4)
+  header.writeUInt16LE(0,8)
+  header.writeUInt32LE(compressed.length,18)
+  header.writeUInt32LE(uncompressed.length,22)
+  header.writeUInt16LE(filename.length,26)
+  local.push(header,filename,compressed)
+  const entry=Buffer.alloc(46)
+  entry.writeUInt32LE(0x02014b50,0)
+  entry.writeUInt16LE(20,4)
+  entry.writeUInt16LE(20,6)
+  entry.writeUInt16LE(0,10)
+  entry.writeUInt32LE(compressed.length,20)
+  entry.writeUInt32LE(uncompressed.length,24)
+  entry.writeUInt16LE(filename.length,28)
+  entry.writeUInt32LE(offset,42)
+  central.push(entry,filename)
+  offset+=header.length+filename.length+compressed.length
+ }
+ const directory=Buffer.concat(central)
+ const end=Buffer.alloc(22)
+ end.writeUInt32LE(0x06054b50,0)
+ end.writeUInt16LE(files.length,8)
+ end.writeUInt16LE(files.length,10)
+ end.writeUInt32LE(directory.length,12)
+ end.writeUInt32LE(offset,16)
+ return Buffer.concat([...local,directory,end])
+}
+const png=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRysAAAAASUVORK5CYII=','base64')
+const docx={name:'images.docx',mimeType:'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+ buffer:makeZip([['word/document.xml','<w:p><w:r><w:t>Office title</w:t></w:r></w:p>'],
+  ...Array.from({length:5},(_,i)=>['word/media/embedded-'+i+'.png',png])])}
+const manual={name:'manual.png',mimeType:'image/png',buffer:png}
 const root=resolve(import.meta.dirname,'../..')
 const origin='http://127.0.0.1:39599',bundleUrl=origin+'/bundle.js'
 const copy={
- nl:['Dit bestand opnieuw lezen','Tekst te lang'],
- fr:['Relire ce fichier','Texte trop long'],
- en:['Read this file again','Text too long'],
- de:['Diese Datei erneut lesen','Text zu lang'],
+ nl:['Dit bestand opnieuw lezen','Tekst te lang','Importbijlagen losmaken (tekst behouden)','Te veel bijlagen'],
+ fr:['Relire ce fichier','Texte trop long','Retirer les pièces jointes importées (garder le texte)','Trop de pièces jointes'],
+ en:['Read this file again','Text too long','Remove imported attachments (keep text)','Too many attachments'],
+ de:['Diese Datei erneut lesen','Text zu lang','Importierte Anhänge entfernen (Text behalten)','Zu viele Anhänge'],
 }
-const plan=browserEvidencePlan({root,fixture:'briefing-import-form',tracked:['components/crew/briefing-analysis-fields.tsx','lib/briefing-local-import.ts'],bundleUrl})
+const plan=browserEvidencePlan({root,fixture:'briefing-import-form',tracked:['components/crew/briefing-media-input.tsx','components/crew/briefing-analysis-fields.tsx','lib/briefing-local-import.ts'],bundleUrl})
 const {outputFiles}=await build({...plan.buildOptions,absWorkingDir:root,bundle:true,write:false,jsx:'automatic',
  stdin:{resolveDir:root,loader:'tsx',contents:`
  import {createRoot} from 'react-dom/client'
  import {BriefingAnalysisFields} from './components/crew/briefing-analysis-fields'
+ import {BriefingMediaInput} from './components/crew/briefing-media-input'
  const locale=new URL(location.href).searchParams.get('locale')
  document.cookie='uptilldawn-language='+locale
  window.submitted=[]
  createRoot(document.querySelector('main')).render(<form onSubmit={event=>{
   event.preventDefault()
   const data=new FormData(event.currentTarget)
-  window.submitted.push([data.get('body'),data.get('briefing_document')?.name])
- }}><BriefingAnalysisFields defaultTitle="Existing title" defaultBody="Existing instructions"/><button type="submit">Save fixture</button></form>)
+  window.submitted.push([data.get('body'),data.get('briefing_document')?.name,data.getAll('photos').filter(f=>f.size>0).map(f=>f.name)])
+ }}><BriefingAnalysisFields defaultTitle="Existing title" defaultBody="Existing instructions"/><BriefingMediaInput/><button type="submit">Save fixture</button></form>)
  `},
  plugins:[{name:'fixture-ocr',setup(b){
   b.onResolve({filter:/^\.\/administration\/local-document-ocr\.ts$/},()=>({path:'ocr-fixture',namespace:'stub'}))
@@ -40,7 +82,7 @@ const {outputFiles}=await build({...plan.buildOptions,absWorkingDir:root,bundle:
 const bundle=outputFiles.find(file=>!file.path.endsWith('.map')),evidence=plan.track(outputFiles)
 const browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||undefined,args:['--no-sandbox']})
 try{
- for(const [locale,[retry,warning]] of Object.entries(copy))for(const mobile of [false,true]){
+ for(const [locale,[retry,warning,remove,mediaWarning]] of Object.entries(copy))for(const mobile of [false,true]){
   const page=await browser.newPage({locale,viewport:{width:mobile?390:1280,height:844},isMobile:mobile,hasTouch:mobile,serviceWorkers:'block'})
   try{
    page.setDefaultTimeout(2800)
@@ -74,9 +116,34 @@ try{
    assert.equal(await body.evaluate(input=>input.checkValidity()),true)
    await (mobile?save.tap():save.click())
    assert.deepEqual(await page.evaluate(()=>window.submitted.map(([s,name])=>[s.length,name])),[[20_000,'original.pdf']])
+   await input.setInputFiles(docx)
+   await page.waitForFunction(()=>document.querySelector('input[type=file][name=photos][aria-hidden]')?.files?.length===5)
+   const media=page.locator('input[type=file][name=photos]:not([aria-hidden])')
+   await media.setInputFiles(manual)
+   const tooMany=page.getByRole('alert').filter({hasText:mediaWarning})
+   await tooMany.waitFor()
+   assert.equal(await media.evaluate(input=>input.validity.customError),true)
+   await (mobile?save.tap():save.click())
+   assert.equal(await page.evaluate(()=>window.submitted.length),1,'over-budget attachments must not submit')
+   assert.equal(await input.evaluate(field=>field.files[0]?.name),'images.docx')
+   assert.equal(await media.evaluate(field=>field.files[0]?.name),'manual.png')
+   await media.setInputFiles([])
+   await tooMany.waitFor({state:'hidden'})
+   assert.equal(await media.evaluate(input=>input.checkValidity()),true)
+   await (mobile?save.tap():save.click())
+   assert.deepEqual(await page.evaluate(()=>window.submitted[1]),
+    ['Office title','images.docx',Array.from({length:5},(_,i)=>'embedded-'+i+'.png')])
+   await media.setInputFiles(manual)
+   await tooMany.waitFor()
+   const detach=page.getByRole('button',{name:remove,exact:true})
+   await (mobile?detach.tap():detach.click())
+   await tooMany.waitFor({state:'hidden'})
+   assert.equal(await body.inputValue(),'Office title')
+   await (mobile?save.tap():save.click())
+   assert.deepEqual(await page.evaluate(()=>window.submitted[2]),['Office title','',['manual.png']])
    assert.deepEqual(unexpected,[])
    await evidence?.finish(page)
-   console.log(JSON.stringify({locale,mobile,retriedSameFile:true,oversizeBlocked:true,exactMaximumAccepted:true,externalRequests:0}))
+   console.log(JSON.stringify({locale,mobile,retriedSameFile:true,oversizeBlocked:true,exactMaximumAccepted:true,attachmentBudgetVerified:true,retainedTextAndManualFile:true,externalRequests:0}))
   }finally{await page.close()}
  }
  evidence?.write()

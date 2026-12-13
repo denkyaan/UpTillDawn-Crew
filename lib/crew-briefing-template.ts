@@ -1,4 +1,5 @@
 export const CREW_BRIEFING_BODY_LIMIT = 20_000
+export const CREW_ATTACHMENT_BATCH_LIMIT = 6
 
 /** Editable structure inspired by the supplied ACIDELICS crewbriefing; no event-specific rules are assumed. */
 export const CREW_BRIEFING_TEMPLATE_TITLE = "Crewbriefing – [evenement]"
