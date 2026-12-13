@@ -4,6 +4,7 @@ import assert from 'node:assert/strict'
 import {createServer} from 'node:http'
 import {build} from 'esbuild'
 import {chromium} from 'playwright'
+import {browserEvidencePlan} from '../modern/tooling/chromium-source-evidence.mjs'
 
 const fixture={
  name:'driver-recovery-isolated-fixture',setup(b){
@@ -25,7 +26,7 @@ const fixture={
  b.onResolve({filter:/.*/},a=>a.path in stubs?{path:a.path,namespace:'driver-fx'}:undefined)
  b.onLoad({filter:/.*/,namespace:'driver-fx'},({path})=>({contents:stubs[path],loader:'tsx',resolveDir:process.cwd()}))
 }}
-const {outputFiles}=await build({stdin:{sourcefile:'fixture.tsx',resolveDir:process.cwd(),loader:'tsx',contents:`
+const buildFixture=buildOptions=>build({...buildOptions,stdin:{sourcefile:'fixture.tsx',resolveDir:process.cwd(),loader:'tsx',contents:`
  import {createRoot} from 'react-dom/client'
  import Operations from './app/(app)/operations/operations-client'
  const {ride,status}=JSON.parse(document.body.dataset.state)
@@ -38,8 +39,9 @@ const {outputFiles}=await build({stdin:{sourcefile:'fixture.tsx',resolveDir:proc
 `},jsx:'automatic',bundle:true,write:false,platform:'browser',plugins:[fixture]})
 let ride=null,status='planned',failPhase='driving',access=true
 const mutations=[]
+let bundle
 const server=createServer(async(req,res)=>{
- if(req.url==='/fixture.js'){res.setHeader('content-type','text/javascript');return res.end(outputFiles[0].contents)}
+ if(req.url==='/fixture.js'){res.setHeader('content-type','text/javascript');return res.end(bundle.contents)}
  if(req.method==='POST'){
   let data=''
   for await(const part of req)data+=part
@@ -70,28 +72,65 @@ const server=createServer(async(req,res)=>{
 })
 await new Promise(r=>server.listen(0,'127.0.0.1',r));let browser
 try{
+ const base='http://127.0.0.1:'+server.address().port
+ const evidencePlan=browserEvidencePlan({root:process.cwd(),fixture:'driver-trip-location-recovery',
+  tracked:['app/(app)/operations/operations-client.tsx'],bundleUrl:base+'/fixture.js'})
+ const {outputFiles}=await buildFixture(evidencePlan.buildOptions)
+ bundle=outputFiles.find(file=>!file.path.endsWith('.map'))
+ const evidence=evidencePlan.track(outputFiles)
  browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||undefined,args:['--no-sandbox','--disable-dev-shm-usage']})
- const page=await browser.newPage({viewport:{width:390,height:844},hasTouch:true,locale:'nl-BE',geolocation:{latitude:50.9,longitude:4.7},permissions:['geolocation']})
+ const localeCopy={
+  nl:['Gps-locatie niet beschikbaar.','PAUZE STARTEN','AANGEKOMEN BIJ PERSOON','TERUGRIT STARTEN','RIT STARTEN','Rit selecteren'],
+  en:['GPS location unavailable.','PAUZE STARTEN','ARRIVED AT PERSON','START RETURN TRIP','START DRIVING','Select trip'],
+  fr:['Position GPS indisponible.','PAUZE STARTEN','ARRIVÉ CHEZ LA PERSONNE','DÉMARRER LE RETOUR','DÉMARRER LE TRAJET','Sélectionner le trajet'],
+  de:['GPS-Standort nicht verfügbar.','PAUZE STARTEN','BEI PERSON ANGEKOMMEN','RÜCKFAHRT STARTEN','FAHRT STARTEN','Fahrt auswählen'],
+ }
+ for(const [locale,copy] of Object.entries(localeCopy))for(const mobile of [false,true]){
+ ride=null;status='planned';failPhase='driving';access=true;mutations.length=0
+ const page=await browser.newPage({viewport:{width:mobile?390:1280,height:844},isMobile:mobile,hasTouch:mobile,locale,timezoneId:'America/New_York',geolocation:{latitude:50.9,longitude:4.7},permissions:['geolocation']})
+ const activate=control=>mobile?control.tap():control.click()
+ try{
  await page.addInitScript(() => {
+  const nativeTimeout=window.setTimeout.bind(window)
+  window.setTimeout=(fn,delay,...args)=>nativeTimeout(fn,delay===12000?120:delay,...args)
   const fix=()=>({timestamp:Date.now(),coords:{latitude:50.9,longitude:4.7,accuracy:10}})
   Object.defineProperty(navigator,'geolocation',{value:{
-   getCurrentPosition:(success)=>queueMicrotask(()=>success(fix())),
+   getCurrentPosition:(success,failure)=>{
+    if(window.fixtureGpsMode==='stall'){window.finishFixtureGps=()=>success(fix());return}
+    if(window.fixtureGpsMode==='unavailable')throw Error('Fixture location not available')
+    if(window.fixtureGpsMode==='denied'){queueMicrotask(()=>failure({code:1,message:'Permission denied'}));return}
+    queueMicrotask(()=>success(fix()))
+   },
    watchPosition:(success)=>{queueMicrotask(()=>success(fix()));return 1},
    clearWatch:()=>{},
   }})
  })
  page.setDefaultTimeout(7500)
- const base='http://127.0.0.1:'+server.address().port
  await page.route('**/*',r=>new URL(r.request().url()).origin===base?r.continue():r.abort())
+ await evidence?.start(page)
  await page.goto(base+'/operations')
- const start=page.getByRole('button',{name:'START DRIVING'})
+ const start=page.getByRole('button',{name:copy[4],exact:true})
+ const trip=page.getByRole('combobox',{name:copy[5],exact:true})
+ assert.match(await trip.getByRole('option',{name:/QA/}).textContent(),/06:15/,'Use Brussels event time even when device timezone differs')
  const resume=page.locator('[data-action="driver-recover-start"]')
  const finish=page.locator('[data-action="driver-recover-stop"]')
- const tapAndRead=async control=>{await Promise.all([page.waitForNavigation({waitUntil:'domcontentloaded'}),control.tap()])}
+ const tapAndRead=async control=>{await Promise.all([page.waitForNavigation({waitUntil:'domcontentloaded'}),activate(control)])}
+ const assertMissingGps=async(control,mode)=>{
+  const prior=mutations.length
+  await page.evaluate(value=>{window.fixtureGpsMode=value},mode)
+  await activate(control)
+  await page.getByText(copy[0],{exact:false}).waitFor({timeout:2500})
+  assert.equal(await control.isEnabled(),true,'Location failure must release the correct control')
+  await page.evaluate(()=>{window.finishFixtureGps?.();window.finishFixtureGps=undefined;window.fixtureGpsMode=undefined})
+  assert.equal(mutations.length,prior,'No driver write before a usable fix, including a late callback')
+ }
+ await assertMissingGps(start,'stall')
+ await assertMissingGps(start,'denied')
+ await assertMissingGps(start,'unavailable')
  await tapAndRead(start)
  await resume.waitFor()
  assert.equal(await start.count(),0)
- assert.equal(await page.getByRole('button',{name:'PAUZE STARTEN'}).isDisabled(),true)
+ assert.equal(await page.getByRole('button',{name:copy[1]}).isDisabled(),true)
  await page.reload()
  await resume.waitFor()
  access=false
@@ -101,10 +140,12 @@ try{
  assert.equal(mutations.length,before,'wrong user or revoked assignment cannot recover')
  access=true
  await tapAndRead(resume)
- await tapAndRead(page.getByRole('button',{name:'AANGEKOMEN BIJ PERSOON'}))
- await tapAndRead(page.getByRole('button',{name:'TERUGRIT STARTEN'}))
+ await tapAndRead(page.getByRole('button',{name:copy[2]}))
+ await tapAndRead(page.getByRole('button',{name:copy[3]}))
  failPhase='completed'
- await tapAndRead(page.getByRole('button',{name:/STOP DRIVING/}))
+ const stop=page.getByRole('button',{name:/^(STOP DRIVING|STOPPE? DRIVING|ARRÊT.*DRIVING)/})
+ await assertMissingGps(stop,'stall')
+ await tapAndRead(stop)
  await finish.waitFor()
  await page.reload()
  await finish.waitFor()
@@ -115,5 +156,9 @@ try{
  assert.equal(mutations.filter(([rpc])=>rpc==='/rpc/upt_start_driving').length,1)
  assert.equal(mutations.filter(([rpc])=>rpc==='/rpc/upt_stop_driving').length,1)
  assert.equal(mutations.filter(([rpc,p])=>rpc==='/rpc/upt_driver_set_trip_status'&&p.p_status==='completed').length,2)
- console.log('Driver mobile recovery: START and STOP second writes fail, reload and continue, cross-user denied, no repeated time write.')
+ await evidence?.finish(page)
+ console.log(`Driver ${locale} ${mobile?'mobile':'desktop'}: GPS stall/denial releases Start or Stop with no write; retry and partial-save recovery pass.`)
+ }finally{await page.close()}
+ }
+ evidence?.write()
 }finally{await browser?.close();await new Promise(r=>server.close(r))}
