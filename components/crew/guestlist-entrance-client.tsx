@@ -98,7 +98,13 @@ export function GuestlistEntranceClient({
         table:'event_guestlist_entries',
         filter:'event_id=eq.'+eventId,
       },payload=>{
-        const track=(id:string)=>observed.current.set(id,(observed.current.get(id)??0)+1)
+        const track=(id:string)=>{
+          observed.current.set(id,(observed.current.get(id)??0)+1)
+          setUnconfirmed(current=>{
+            const old=current[id]
+            return old?.verified===undefined?current:{...current,[id]:{...old,state:'concurrent',verified:undefined}}
+          })
+        }
         if(payload.eventType==='DELETE'){
           const old=payload.old as {id?:string}
           if(old.id){track(old.id);setEntries(current=>current.filter(entry=>entry.id!==old.id))}
@@ -221,9 +227,9 @@ export function GuestlistEntranceClient({
   }
 
   function acknowledge(entryId:string,review:Unconfirmed){
-    if(!canCheckIn||pendingRef.current)return
+    if(!canCheckIn||pendingRef.current||review.verified!==(observed.current.get(entryId)??0))return
     setUnconfirmed(current=>{
-      if(current[entryId]!==review||review.verified!==(observed.current.get(entryId)??0))return current
+      if(current[entryId]!==review)return current
       const next={...current}
       delete next[entryId]
       return next
@@ -316,7 +322,7 @@ export function GuestlistEntranceClient({
                 className="rounded-lg border px-3 py-2 font-semibold disabled:opacity-50">
                 {pendingEntry===entry.id?t.busy:t.retry}
               </button>
-              {uncertain.verified===(observed.current.get(entry.id)??0)&&<>
+              {uncertain.verified!==undefined&&<>
                 <p>{reviewCopy[locale][0]}</p>
                 <button type="button" disabled={!canCheckIn||pendingEntry!==null}
                   onClick={()=>acknowledge(entry.id,uncertain)} className="rounded-lg border px-3 py-2 font-semibold disabled:opacity-50">
