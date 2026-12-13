@@ -11,7 +11,7 @@ const request=(id,args=[],headers={})=>new Request(origin+"/api/migration/view-d
  method:"POST",headers:{Origin:origin,"Content-Type":"application/json",...headers},
  body:JSON.stringify({id,args})
 })
-function fixture({portal=true,granted=true}={}){
+function fixture({portal=true,granted=true,eventOptions=[{id:other,name:"Rave"}],eventFailure=false}={}){
  const calls=[]
  const db={rpc:async(name,args)=>{
   calls.push([name,args])
@@ -25,9 +25,20 @@ function fixture({portal=true,granted=true}={}){
   throw Error("Unexpected RPC "+name)
  },from:(table)=>{
   calls.push(["from",table])
-  if(table==="events")return {select:()=>({order:()=>({limit:async()=>({
-   data:[{id:other,name:"Rave"}],error:null
-  })})})}
+  if(table==="events")return {select:(fields,options)=>{
+   assert.equal(fields,"id,name");assert.deepEqual(options,{count:"exact"})
+   return {order:(first,direction)=>{
+    assert.equal(first,"start_at");assert.deepEqual(direction,{ascending:false,nullsFirst:false})
+    return {order:second=>{
+     assert.equal(second,"id")
+     return {range:async(from,to)=>{
+      calls.push(["eventRange",from,to])
+      if(eventFailure&&from>=500)return {data:null,count:null,error:{message:"Private dummy detail"}}
+      return {data:eventOptions.slice(from,to+1),count:eventOptions.length,error:null}
+     }}
+    }}
+   }}
+  }}
   if(table==="admin_artist_agreement_versions")return {select:()=>({
    eq:()=>({eq:()=>({maybeSingle:async()=>({
     data:{id:other,version_number:2,approved_at:null},error:null
@@ -99,6 +110,18 @@ test("Administration integration view returns only scoped public metadata",async
  assert.deepEqual(data.oauthReady,{sumup:true,peppol:true})
  assert.ok(!JSON.stringify(data).includes(env.UPT_INTEGRATION_ENCRYPTION_KEY))
  assert.ok(f.calls.some(([name])=>name==="upt_can_manage_integrations"))
+})
+test("Weeztix options include older events without confusing a partial read with an empty catalogue",async()=>{
+ const entries=Array.from({length:501},(_,n)=>({id:'c42d7bb5-b058-41fd-97c3-777fea459'+String(n).padStart(3,'0'),name:'Fictional event '+(n+1)}))
+ const load=async f=>(await (await nativeOriginalViewData(f.db,identity,request("external-services-view",[[{id:"weeztix"}]]),"",{})).json()).value
+ const complete=fixture({eventOptions:entries})
+ assert.deepEqual((await load(complete)).events,{data:entries,error:null})
+ assert.deepEqual(complete.calls.filter(([name])=>name==="eventRange"),[["eventRange",0,499],["eventRange",500,999]])
+ assert.deepEqual((await load(fixture({eventOptions:entries,eventFailure:true}))).events,{data:null,error:true})
+ assert.deepEqual((await load(fixture({eventOptions:[]}))).events,{data:[],error:null})
+ const denied=fixture({granted:false,eventOptions:entries})
+ assert.equal((await load(denied)).events,null)
+ assert.ok(!denied.calls.some(([name])=>name==="from"))
 })
 test("signing connection remains not configured without private server values",async()=>{
  const f=fixture()

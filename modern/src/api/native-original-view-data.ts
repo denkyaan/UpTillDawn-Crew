@@ -3,6 +3,7 @@
 // Original source: app/api/migration/view-data/route.ts (six read-only IDs).
 import type {SupabaseClient} from "@supabase/supabase-js"
 import {parseCookieHeader} from "@supabase/ssr"
+import {readCompleteRowPages} from "../../../lib/complete-row-pages.ts"
 import {boundedMigrationJson} from "../../../lib/migration/bounded-json.ts"
 import {canOpenPortal,type PortalAssignment} from "../../../lib/portal-access.ts"
 import {integrationServicesForWorkspace} from "../../../lib/administration/integration-placement.ts"
@@ -70,9 +71,9 @@ async function externalServicesView(
  }
  let events:{data:unknown;error:boolean|null}|null=null
  if(access&&services.some(service=>service.id==="weeztix")){
-  const result=await db.from("events").select("id,name")
-   .order("start_at",{ascending:false}).limit(100)
-  events={data:result.data,error:result.error?true:null}
+  events=await readCompleteRowPages((from,to)=>db.from("events").select("id,name",{count:"exact"})
+   .order("start_at",{ascending:false,nullsFirst:false}).order("id").range(from,to), row=>row?.id)
+   .then(data=>({data,error:null})).catch(()=>({data:null,error:true}))
  }
  return {
   access:{ok:access},lookup,events,
