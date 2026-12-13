@@ -22,7 +22,8 @@ const groups=[
 ]
 function post(id,fields={},opts={}){
  const fd=new FormData()
- for(const [key,value] of Object.entries(fields))fd.append(key,value)
+ for(const [key,value] of Object.entries(fields))
+  for(const entry of Array.isArray(value)?value:[value])fd.append(key,entry)
  const body=new FormData()
  body.set("_id",opts.idOverride||id)
  body.set("_args",JSON.stringify(encode(opts.noForm?[]:[fd],body)))
@@ -307,4 +308,20 @@ test('general and personal briefing saves share the form limit and never silentl
   assert.equal(rejected.status,422,name)
   assert.equal(invalid.calls.some(x=>['insert','update','delete','upload'].includes(x[0])),false,name)
  }
+})
+
+test('briefing shares six slots between document and any photos; overage writes nothing',async()=>{
+ const id=finalCrewActionIds.find(x=>x.endsWith('#createBriefing'))
+ const png=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRysAAAAASUVORK5CYII=','base64')
+ const photos=Array.from({length:6},(_,n)=>new File([png],'p'+n+'.png',{type:'image/png'}))
+ const fields={event_id:event,title:'Attachment limit fixture',body:'Exact counts',briefing_document:new File(['Fixture'],'file.txt',{type:'text/plain'})}
+ const accepted=fixture()
+ assert.equal((await finalCrewActionResponse(post(id,{...fields,photos:photos.slice(0,5)}),accepted.db,id)).status,200)
+ assert.equal(accepted.calls.filter(x=>x[0]==='upload').length,6)
+ const inserts=accepted.calls.filter(x=>x[0]==='insert'&&x[1]==='work_attachments')
+ assert.equal(inserts.length,6)
+ assert.equal(inserts.filter(x=>x[2].mime_type==='text/plain').length,1)
+ const rejected=fixture()
+ assert.equal((await finalCrewActionResponse(post(id,{...fields,photos}),rejected.db,id)).status,422)
+ assert.equal(rejected.calls.some(x=>['insert','update','delete','upload'].includes(x[0])),false)
 })

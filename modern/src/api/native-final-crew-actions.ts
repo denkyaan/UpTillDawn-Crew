@@ -1,4 +1,4 @@
-import {CREW_BRIEFING_BODY_LIMIT} from "../../../lib/crew-briefing-template.ts"
+import {CREW_ATTACHMENT_BATCH_LIMIT,CREW_BRIEFING_BODY_LIMIT} from "../../../lib/crew-briefing-template.ts"
 import {parseAcceptLanguage,parseUiLocale} from "../../../lib/locale-preferences.ts"
 import {parseBrusselsRosterTime} from "../../../lib/administration/roster-local-time.ts"
 import {confirmUploadedEventDocument,eventDocumentUnconfirmedResponse,EventDocumentUnconfirmed} from "../../../lib/crew/event-document-write-confirmation.ts"
@@ -69,7 +69,7 @@ async function workplaceEvent(fd:FormData,db:MegaDb,checkActive=false){
 async function attachments(fd:FormData){
  const files=[...fd.getAll("photos"),fd.get("briefing_document")]
   .filter((v):v is File=>v instanceof File&&v.size>0)
- if(files.length>6)throw Error("Maximum six attachments")
+ if(files.length>CREW_ATTACHMENT_BATCH_LIMIT)throw Error("Maximum six attachments")
  for(const file of files){
   await validateUploadSecurity(file)
   if(!fileExtension[file.type])throw Error("Unsupported attachment")

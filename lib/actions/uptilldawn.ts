@@ -1,7 +1,7 @@
 'use server'
 
 import {getCurrentUser} from '@/lib/actions/auth'
-import {CREW_BRIEFING_BODY_LIMIT} from '@/lib/crew-briefing-template'
+import {CREW_ATTACHMENT_BATCH_LIMIT,CREW_BRIEFING_BODY_LIMIT} from '@/lib/crew-briefing-template'
 import {parseBrusselsRosterTime} from '@/lib/administration/roster-local-time'
 import {ADMINISTRATION_PERSONNEL_PATH,isAdministrationPersonnelAction,personnelActionReturn} from '@/lib/personnel-workspace'
 import {notificationInboxIntent} from '@/lib/notification-inbox-intent'
@@ -102,7 +102,7 @@ const photoTypes = new Map([
 ])
 async function workPhotoFiles(fd: FormData) {
  const files=[...fd.getAll('photos'),fd.get('briefing_document')].filter((value):value is File=>value instanceof File&&value.size>0)
- if(files.length>6)throw new Error('Je kunt maximaal 6 bijlagen toevoegen.')
+ if(files.length>CREW_ATTACHMENT_BATCH_LIMIT)throw new Error('Je kunt maximaal 6 bijlagen toevoegen.')
  for(const file of files)await validateUploadSecurity(file)
  return files
 }
