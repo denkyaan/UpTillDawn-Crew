@@ -4,6 +4,14 @@ import {readFile} from 'node:fs/promises'
 import {join,resolve} from 'node:path'
 import {chromium} from 'playwright'
 
+const registerOnly=process.env.UPT_ARTIST_REGISTER_ONLY==='1'
+const registerBefore=process.env.UPT_ARTIST_REGISTER_BEFORE==='1'
+const registerWords={
+ nl:['Volgende','Vorige','Opnieuw proberen'],
+ fr:['Suivant','Précédent','Réessayer'],
+ en:['Next','Previous','Try again'],
+ de:['Weiter','Zurück','Erneut versuchen'],
+}
 const historyOnly=process.env.UPT_ARTIST_HISTORY_ONLY==='1'
 const historyCopy={
  nl:['Communicatiegeschiedenis kon niet worden geladen.','Geschiedenis opnieuw laden','Oudere berichten','Nieuwere berichten'],
@@ -53,13 +61,14 @@ try {
   en:['Artists and contract cases','New DJ contract','Booking agreement draft','Edit internal booking notes','Pre-signing checks'],
   de:['Künstler und Vertragsakten','Neuer DJ-Vertrag','Entwurf der Buchungsvereinbarung','Interne Buchungsnotizen ändern','Prüfung vor Unterzeichnung'],
  }
- for(const [locale,words] of Object.entries(chapter))for(const mobile of [false,true]){
+ for(const [locale,words] of Object.entries(chapter))for(const mobile of registerBefore?[false]:[false,true]){
   const ctx=await browser.newContext({locale,serviceWorkers:'block',timezoneId:clockOnly||historyOnly?'America/New_York':undefined,viewport:{width:mobile?390:1280,height:844},isMobile:mobile,hasTouch:mobile})
   try{
    await ctx.addCookies([{name:'sb-127-auth-token',value:'base64-'+encode(session),url:origin},{name:'uptilldawn-language',value:locale,url:origin},{name:'uptilldawn-language-source',value:'account',url:origin}])
    await ctx.routeWebSocket('**/*',ws=>ws.close())
    let inserts=0,updates=0,leadReads=0,outsideNavigations=0,protectedReads=0,allowed=true
-   let officeEventMode='ready',historyFailure=false
+   let officeEventMode='ready',historyFailure=false,registerActive=false,registerOutage=''
+   const registerReads=[]
    const historyReads=[]
    const book={id:bookingId,artist_name:'QA Artist',event_id:eventId,agency_contact_id:null,fee_amount:null,performance_at:null,status:'enquiry',currency:'EUR',internal_notes:null,updated_at:'2026-12-05T12:23:00Z'}
    const fakeDb={
@@ -107,6 +116,20 @@ try {
     const headers={'access-control-allow-origin':origin,'access-control-allow-headers':'*','access-control-allow-methods':'GET,POST,HEAD,OPTIONS'}
     if(method==='OPTIONS')return r.fulfill({status:204,headers})
     const id=loc.searchParams.get('id'),event=loc.searchParams.get('event_id')
+    if(registerActive&&key==='admin_artist_bookings'&&!id){
+     const isFollow=loc.searchParams.has('follow_up_at')
+     const keyName=isFollow?'followups':'bookings'
+     if(registerOutage===keyName)return r.fulfill({status:503,json:{message:'PRIVATE diagnostic'},headers:{...headers,'retry-after':'0','access-control-expose-headers':'Retry-After'}})
+     const count=isFollow?101:31
+     const offset=Number(loc.searchParams.get('offset')||0),limit=Number(loc.searchParams.get('limit')||1000)
+     registerReads.push([keyName,offset,limit,loc.searchParams.get('order')])
+     const json=Array.from({length:count},(_,index)=>({...book,
+      id:(isFollow?'82000000':'83000000')+'-0000-4000-8000-'+String(index+1).padStart(12,'0'),
+      artist_name:(isFollow?'Fixture follow-up ':'Fixture booking ')+String(index+1).padStart(3,'0'),
+      follow_up_at:isFollow?'2035-09-10T10:00:00Z':null,
+     })).slice(offset,offset+limit)
+     return r.fulfill({status:200,json,headers})
+    }
     if(historyOnly&&key==='admin_artist_booking_communications'){
      assert.equal(loc.searchParams.get('booking_id'),'eq.'+bookingId)
      const offset=Number(loc.searchParams.get('offset')||0),limit=Number(loc.searchParams.get('limit')||100)
@@ -143,6 +166,57 @@ try {
    })
    const page=await ctx.newPage();page.setDefaultTimeout(7500)
    const click=locator=>mobile?locator.tap():locator.click()
+   if(!historyOnly&&!clockOnly){
+    registerActive=true
+    const [next,previous,retry]=registerWords[locale]
+    for(const target of ['/admin/management/artists','/portals/administration/modules/artists']){
+     const booking=page.locator('[data-artist-booking-register]')
+     const follow=page.locator('[data-artist-follow-up-register]')
+     if(registerBefore){
+      await page.goto(origin+target+'?bookingPage=2&followUpPage=2')
+      await page.getByText('Fixture booking 001',{exact:true}).waitFor()
+      await page.getByText('Fixture follow-up 001',{exact:true}).waitFor()
+      assert.equal(await page.getByText('Fixture booking 031',{exact:true}).count(),0)
+      assert.equal(await page.getByText('Fixture follow-up 101',{exact:true}).count(),0)
+      console.log('Reproduced prior fixed booking and follow-up cutoffs',target)
+      continue
+     }
+     await page.goto(origin+target)
+     await booking.getByText('Fixture booking 001',{exact:true}).waitFor()
+     await follow.getByText('Fixture follow-up 001',{exact:true}).waitFor()
+     await click(booking.getByRole('link',{name:next,exact:true}))
+     await booking.getByText('Fixture booking 031',{exact:true}).waitFor()
+     assert.equal(new URL(page.url()).searchParams.get('bookingPage'),'2')
+     await click(follow.getByRole('link',{name:next,exact:true}))
+     const lastFollow=follow.getByText('Fixture follow-up 101',{exact:true})
+     const lastBooking=booking.getByText('Fixture booking 031',{exact:true})
+     await lastFollow.waitFor()
+     await lastBooking.waitFor()
+     assert.equal(new URL(page.url()).searchParams.get('followUpPage'),'2')
+     assert.equal(new URL(page.url()).pathname,target)
+     registerOutage='followups'
+     await page.reload()
+     await lastBooking.waitFor()
+     const recovery=follow.getByRole('link',{name:retry,exact:true})
+     await recovery.waitFor()
+     assert.doesNotMatch(await follow.textContent(),/PRIVATE/)
+     registerOutage=''
+     await click(recovery)
+     await lastFollow.waitFor()
+     await lastBooking.waitFor()
+     await click(booking.getByRole('link',{name:previous,exact:true}))
+     await booking.getByText('Fixture booking 001',{exact:true}).waitFor()
+     await lastFollow.waitFor()
+     assert.equal(new URL(page.url()).pathname,target)
+     assert.ok(registerReads.some(([kind,offset,limit,order])=>kind==='bookings'&&offset===30&&limit===31&&order==='created_at.desc,id.desc'))
+     assert.ok(registerReads.some(([kind,offset,limit,order])=>kind==='followups'&&offset===100&&limit===101&&order==='follow_up_at.asc,id.asc'))
+     assert.equal(inserts+updates,0)
+     console.log('PASS older DJ bookings and follow-ups recover independently on the same route',target,locale,mobile?'mobile':'desktop')
+    }
+    registerActive=false
+    outsideNavigations=0
+    if(registerOnly||registerBefore)continue
+   }
    if(historyOnly){
     const [warn,retry,older,newer]=historyCopy[locale]
     for(const target of ['/portals/administration/modules/artists/'+bookingId,view('booking')]){

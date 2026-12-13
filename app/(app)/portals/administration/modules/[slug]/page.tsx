@@ -192,10 +192,32 @@ function RelationshipRegister({locale,rows,page,adminTool}:{locale:keyof typeof 
  </section>
 }
 
-export default async function AdministrationModulePage({params,searchParams,adminTool=false}:{params:Promise<{slug:string}>;searchParams?:Promise<{event?:string;page?:string;status?:string;case?:string;invoiceKind?:string;invoiceStatus?:string;invoicePage?:string;invoiceNumber?:string;invoiceFrom?:string;invoiceTo?:string;invoiceOverdue?:string;invoiceSort?:string;notificationPage?:string;create?:string;draft?:string}>;adminTool?:boolean}){
+const artistPageSize={bookingPage:30,followUpPage:100} as const
+const artistMaxPage=10000
+const artistPageCopy={
+ nl:{heading:'DJ-registerpagina’s',previous:'Vorige',next:'Volgende',retry:'Opnieuw proberen',bookings:'Boekingen konden niet worden geladen.',followups:'Opvolgingen konden niet worden geladen.'},
+ fr:{heading:'Pages du registre DJ',previous:'Précédent',next:'Suivant',retry:'Réessayer',bookings:'Impossible de charger les réservations.',followups:'Impossible de charger les suivis.'},
+ en:{heading:'DJ register pages',previous:'Previous',next:'Next',retry:'Try again',bookings:'Bookings could not be loaded.',followups:'Follow-ups could not be loaded.'},
+ de:{heading:'Seiten des DJ-Registers',previous:'Zurück',next:'Weiter',retry:'Erneut versuchen',bookings:'Buchungen konnten nicht geladen werden.',followups:'Nachverfolgungen konnten nicht geladen werden.'},
+} as const
+type ArtistListPage=keyof typeof artistPageSize
+function ArtistRegisterNavigation({kind,locale,page,received,href}:{kind:ArtistListPage;locale:keyof typeof ui;page:number;received:number|null;href:(value:number)=>string}){
+ const copy=artistPageCopy[locale]
+ if(received===null)return <div data-no-translate className="mt-2 space-y-2">
+  <p role="status" className="text-sm text-muted-foreground">{kind==='bookingPage'?copy.bookings:copy.followups}</p>
+  <a href={href(page)} className="inline-flex rounded-lg border px-3 py-2 text-sm">{copy.retry}</a>
+ </div>
+ if(page<=1&&received<=artistPageSize[kind])return null
+ return <nav data-no-translate aria-label={copy.heading} className="mt-3 flex flex-wrap gap-2">
+  {page>1&&<Link prefetch={false} href={href(page-1)} className="rounded-lg border px-3 py-2 text-sm">{copy.previous}</Link>}
+  {page<artistMaxPage&&received>artistPageSize[kind]&&<Link prefetch={false} href={href(page+1)} className="rounded-lg border px-3 py-2 text-sm">{copy.next}</Link>}
+ </nav>
+}
+
+export default async function AdministrationModulePage({params,searchParams,adminTool=false}:{params:Promise<{slug:string}>;searchParams?:Promise<{event?:string;page?:string;bookingPage?:string;followUpPage?:string;status?:string;case?:string;invoiceKind?:string;invoiceStatus?:string;invoicePage?:string;invoiceNumber?:string;invoiceFrom?:string;invoiceTo?:string;invoiceOverdue?:string;invoiceSort?:string;notificationPage?:string;create?:string;draft?:string}>;adminTool?:boolean}){
  const {slug}=await params
  if(adminTool&&!(["staff","reports","automations","marketing","logistics","permits","inventory","ticketing","documents","sponsors","artists","contracts","invoices","banking"] as readonly string[]).includes(slug))notFound()
- const {event:requestedEvent,page:requestedPage,status:requestedCaseStatus,case:requestedCase,invoiceKind,invoiceStatus,invoicePage,invoiceNumber,invoiceFrom,invoiceTo,invoiceOverdue,invoiceSort,notificationPage,create:requestedCreate,draft:requestedDraft}=await (searchParams??Promise.resolve({event:undefined,page:undefined,status:undefined,case:undefined,invoiceKind:undefined,invoiceStatus:undefined,invoicePage:undefined,invoiceNumber:undefined,invoiceFrom:undefined,invoiceTo:undefined,invoiceOverdue:undefined,invoiceSort:undefined,notificationPage:undefined,create:undefined,draft:undefined}))
+ const {event:requestedEvent,page:requestedPage,bookingPage,followUpPage,status:requestedCaseStatus,case:requestedCase,invoiceKind,invoiceStatus,invoicePage,invoiceNumber,invoiceFrom,invoiceTo,invoiceOverdue,invoiceSort,notificationPage,create:requestedCreate,draft:requestedDraft}=await (searchParams??Promise.resolve({event:undefined,page:undefined,bookingPage:undefined,followUpPage:undefined,status:undefined,case:undefined,invoiceKind:undefined,invoiceStatus:undefined,invoicePage:undefined,invoiceNumber:undefined,invoiceFrom:undefined,invoiceTo:undefined,invoiceOverdue:undefined,invoiceSort:undefined,notificationPage:undefined,create:undefined,draft:undefined}))
  const adminModule=administrationModules.find(item=>item.slug===slug&&slug!=="dashboard"&&slug!=="finance")
  if(!adminModule)notFound()
  if(slug==="contacts")redirect("/portals/administration/counterparties")
@@ -326,8 +348,25 @@ export default async function AdministrationModulePage({params,searchParams,admi
  const unreadNotificationCount=slug==="notifications"?await supabase.from("crew_notifications").select("id",{count:"exact",head:true}).eq("user_id",current.id).neq("kind","error_report").is("read_at",null):null
  const notificationHasNext=!notificationRows?.error&&(notificationRows?.data?.length??0)>notificationPageSize
  const visibleNotifications=notificationRows?.error?[]:(notificationRows?.data?.slice(0,notificationPageSize)??[])
- const artistBookings=slug==="artists"?await supabase.from("admin_artist_bookings").select("id,artist_name,status,event_id,performance_at,fee_amount,currency,follow_up_at").order("created_at",{ascending:false}).limit(30):null
- const artistFollowUps=slug==="artists"?await supabase.from("admin_artist_bookings").select("id,artist_name,status,follow_up_at,event_id").not("follow_up_at","is",null).in("status",["enquiry","negotiating"]).order("follow_up_at",{ascending:true}).limit(100):null
+ const artistPages={bookingPage:listPage(bookingPage,artistMaxPage),followUpPage:listPage(followUpPage,artistMaxPage)}
+ const artistBookingOffset=(artistPages.bookingPage-1)*artistPageSize.bookingPage
+ const followUpOffset=(artistPages.followUpPage-1)*artistPageSize.followUpPage
+ const [artistBookings,artistFollowUps]=slug==="artists"?await Promise.all([
+  supabase.from("admin_artist_bookings").select("id,artist_name,status,event_id,performance_at,fee_amount,currency,follow_up_at")
+   .order("created_at",{ascending:false}).order("id",{ascending:false}).range(artistBookingOffset,artistBookingOffset+artistPageSize.bookingPage),
+  supabase.from("admin_artist_bookings").select("id,artist_name,status,follow_up_at,event_id").not("follow_up_at","is",null)
+   .in("status",["enquiry","negotiating"]).order("follow_up_at").order("id").range(followUpOffset,followUpOffset+artistPageSize.followUpPage),
+ ]):[null,null]
+ const artistRegisterHref=(kind:ArtistListPage,page:number)=>{
+  const pages={...artistPages,[kind]:page}
+  const query=new URLSearchParams()
+  const event=eventArtistId(requestedEvent)
+  if(event)query.set('event',event)
+  if(pages.bookingPage>1)query.set('bookingPage',String(pages.bookingPage))
+  if(pages.followUpPage>1)query.set('followUpPage',String(pages.followUpPage))
+  const search=query.toString()
+  return (adminTool?adminArtistRegisterPath:'/portals/administration/modules/artists')+(search?'?'+search:'')
+ }
  const artistNow=new Date().getTime()
   const liveRecords = slug==="inventory"&&!inventoryScopeUnavailable
     ? await (selectedEvent?supabase.from("inventory_items").select("id,name,missing_quantity,damaged_quantity,event_id").eq("event_id",selectedEvent):supabase.from("inventory_items").select("id,name,missing_quantity,damaged_quantity,event_id")).order("id").range(inventoryStart,inventoryStart+inventoryPageSize-1)
@@ -529,10 +568,10 @@ export default async function AdministrationModulePage({params,searchParams,admi
   </section>}
   {slug==="artists"&&<section className="rounded-2xl border bg-card p-5">
    <Link prefetch={false} href={(adminTool?adminArtistRegisterPath:"/portals/administration/modules/artists")+"/new"} className="mb-3 inline-flex rounded-xl bg-violet-600 px-4 py-2 text-sm font-semibold text-white">{({nl:"DJ-boeking toevoegen",fr:"Ajouter une réservation DJ",en:"Add DJ booking",de:"DJ-Buchung hinzufügen"} as const)[locale]}</Link>
-   <div className="mb-5 rounded-xl border p-4">
+   <div data-artist-follow-up-register className="mb-5 rounded-xl border p-4">
     <h3 className="font-semibold">{({nl:"Openstaande DJ-opvolgingen",fr:"Suivis DJ en attente",en:"Pending DJ follow-ups",de:"Offene DJ-Nachverfolgungen"} as const)[locale]}</h3>
-    {artistFollowUps?.error?<p role="status" className="mt-2 text-sm text-muted-foreground">{({nl:"Opvolgingen konden niet worden geladen.",fr:"Impossible de charger les suivis.",en:"Follow-ups could not be loaded.",de:"Nachverfolgungen konnten nicht geladen werden."} as const)[locale]}</p>
-    :artistFollowUps?.data?.length?<ul className="mt-3 divide-y">{artistFollowUps.data.map(item=>{
+    {artistFollowUps?.error?null
+    :artistFollowUps?.data?.length?<ul className="mt-3 divide-y">{artistFollowUps.data.slice(0,artistPageSize.followUpPage).map(item=>{
      const overdue=!!item.follow_up_at&&new Date(item.follow_up_at).getTime()<artistNow
      const detailHref=adminTool?adminArtistDetail(item.event_id,item.id,"booking"):`/portals/administration/modules/artists/${item.id}`
      return <li key={item.id} className="flex flex-wrap items-center justify-between gap-3 py-2 text-sm">
@@ -540,11 +579,15 @@ export default async function AdministrationModulePage({params,searchParams,admi
       <span className={overdue?"font-semibold text-red-500":"text-muted-foreground"}>{overdue?({nl:"Achterstallig",fr:"En retard",en:"Overdue",de:"Überfällig"} as const)[locale]:({nl:"Gepland",fr:"Planifié",en:"Scheduled",de:"Geplant"} as const)[locale]} · {item.follow_up_at?new Intl.DateTimeFormat(({nl:"nl-BE",fr:"fr-BE",en:"en-GB",de:"de-DE"} as const)[locale],{dateStyle:"medium",timeStyle:"short",timeZone:"Europe/Brussels"}).format(new Date(item.follow_up_at)):"—"}</span>
      </li>
     })}</ul>:<p className="mt-2 text-sm text-muted-foreground">{({nl:"Geen openstaande opvolgingen.",fr:"Aucun suivi en attente.",en:"No pending follow-ups.",de:"Keine offenen Nachverfolgungen."} as const)[locale]}</p>}
+    <ArtistRegisterNavigation kind="followUpPage" locale={locale} page={artistPages.followUpPage} received={artistFollowUps?.error?null:artistFollowUps?.data?.length??0} href={page=>artistRegisterHref('followUpPage',page)}/>
    </div>
+   <div data-artist-booking-register>
    <h2 className="text-lg font-semibold">{({nl:"DJ-boekingsregister",fr:"Registre des réservations DJ",en:"DJ booking register",de:"DJ-Buchungsregister"} as const)[locale]}</h2>
-   {artistBookings?.error?<p role="status" className="mt-3 text-sm text-muted-foreground">{({nl:"Boekingen konden niet worden geladen. Controleer of de databasemigratie is toegepast.",fr:"Impossible de charger les réservations. Vérifiez la migration de la base de données.",en:"Bookings could not be loaded. Check whether the database migration has been applied.",de:"Buchungen konnten nicht geladen werden. Prüfen Sie, ob die Datenbankmigration angewendet wurde."} as const)[locale]}</p>
-   :artistBookings?.data?.length?<ul className="mt-3 divide-y">{artistBookings.data.map(booking=>{const href=adminTool?adminArtistDetail(booking.event_id,booking.id,"booking"):`/portals/administration/modules/artists/${booking.id}`;return <li key={booking.id} className="flex flex-wrap items-center justify-between gap-3 py-3 text-sm"><div>{href?<Link prefetch={false} href={href} className="font-semibold text-violet-400 hover:underline">{booking.artist_name}</Link>:<span className="font-semibold">{booking.artist_name}</span>}<p className="text-muted-foreground">{booking.performance_at?new Intl.DateTimeFormat(({nl:"nl-BE",fr:"fr-BE",en:"en-GB",de:"de-DE"} as const)[locale],{dateStyle:"medium",timeStyle:"short",timeZone:"Europe/Brussels"}).format(new Date(booking.performance_at)):"—"}</p></div><span className="rounded-full border px-3 py-1 text-xs">{({enquiry:({nl:"Aanvraag",fr:"Demande",en:"Enquiry",de:"Anfrage"} as const)[locale],negotiating:({nl:"Onderhandeling",fr:"Négociation",en:"Negotiating",de:"Verhandlung"} as const)[locale],confirmed:({nl:"Bevestigd",fr:"Confirmé",en:"Confirmed",de:"Bestätigt"} as const)[locale],cancelled:({nl:"Geannuleerd",fr:"Annulé",en:"Cancelled",de:"Storniert"} as const)[locale]} as Record<string,string>)[booking.status]??booking.status}</span></li>})}</ul>
+   {artistBookings?.error?null
+   :artistBookings?.data?.length?<ul className="mt-3 divide-y">{artistBookings.data.slice(0,artistPageSize.bookingPage).map(booking=>{const href=adminTool?adminArtistDetail(booking.event_id,booking.id,"booking"):`/portals/administration/modules/artists/${booking.id}`;return <li key={booking.id} className="flex flex-wrap items-center justify-between gap-3 py-3 text-sm"><div>{href?<Link prefetch={false} href={href} className="font-semibold text-violet-400 hover:underline">{booking.artist_name}</Link>:<span className="font-semibold">{booking.artist_name}</span>}<p className="text-muted-foreground">{booking.performance_at?new Intl.DateTimeFormat(({nl:"nl-BE",fr:"fr-BE",en:"en-GB",de:"de-DE"} as const)[locale],{dateStyle:"medium",timeStyle:"short",timeZone:"Europe/Brussels"}).format(new Date(booking.performance_at)):"—"}</p></div><span className="rounded-full border px-3 py-1 text-xs">{({enquiry:({nl:"Aanvraag",fr:"Demande",en:"Enquiry",de:"Anfrage"} as const)[locale],negotiating:({nl:"Onderhandeling",fr:"Négociation",en:"Negotiating",de:"Verhandlung"} as const)[locale],confirmed:({nl:"Bevestigd",fr:"Confirmé",en:"Confirmed",de:"Bestätigt"} as const)[locale],cancelled:({nl:"Geannuleerd",fr:"Annulé",en:"Cancelled",de:"Storniert"} as const)[locale]} as Record<string,string>)[booking.status]??booking.status}</span></li>})}</ul>
    :<p className="mt-3 text-sm text-muted-foreground">{({nl:"Nog geen DJ-boekingen geregistreerd.",fr:"Aucune réservation DJ enregistrée.",en:"No DJ bookings registered yet.",de:"Noch keine DJ-Buchungen erfasst."} as const)[locale]}</p>}
+   <ArtistRegisterNavigation kind="bookingPage" locale={locale} page={artistPages.bookingPage} received={artistBookings?.error?null:artistBookings?.data?.length??0} href={page=>artistRegisterHref('bookingPage',page)}/>
+   </div>
   </section>}
   {slug==="artists"&&<section className="rounded-2xl border bg-card p-5">
    <h2 className="text-lg font-semibold">{({nl:"DJ-bookings voorbereiden",fr:"Préparer les réservations DJ",en:"Prepare DJ bookings",de:"DJ-Buchungen vorbereiten"} as const)[locale]}</h2>
