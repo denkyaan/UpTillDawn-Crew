@@ -106,6 +106,11 @@ try {
      key==='admin_artist_bookings'&&loc.searchParams.get('id')==='eq.'+booking?[bookingRow]:
      key==='admin_counterparties'?[partner]:[]
     if((r.request().headers().accept||'').includes('application/vnd.pgrst.object')&&Array.isArray(json))json=json[0]??null
+    if(Array.isArray(json)&&(r.request().headers().prefer||'').includes('count=exact')){
+     const start=Number(loc.searchParams.get('offset')||0)
+     return r.fulfill({status:200,json,headers:{...headers,'content-range':(json.length?`${start}-${start+json.length-1}`:'*')+'/'+json.length,
+      'access-control-expose-headers':'Content-Range'}})
+    }
     return r.fulfill({status:200,json,headers})
    })
    const page=await ctx.newPage();page.setDefaultTimeout(7500)

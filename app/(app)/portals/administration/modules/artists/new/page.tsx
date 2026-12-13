@@ -1,3 +1,4 @@
+import {readArtistBookingOptions} from "@/lib/administration/artist-booking-options"
 import {administrationPageAccess} from "@/lib/administration/page-access"
 import {AdministrationUnavailable} from "@/components/administration/administration-unavailable"
 import Link from "next/link"
@@ -87,10 +88,11 @@ export default async function NewArtistBooking({params:routeParams,searchParams,
   en:{unavailable:"The selected event is unavailable. Choose another event.",temporary:"Booking details could not be loaded.",retry:"Try again",choose:"Choose another event"},
   de:{unavailable:"Die gewählte Veranstaltung ist nicht verfügbar. Wähle eine andere Veranstaltung.",temporary:"Die Buchungsdaten konnten nicht geladen werden.",retry:"Erneut versuchen",choose:"Andere Veranstaltung wählen"},
  } as const)[locale]
- const eventQuery=db.from("events").select("id,name")
- const events=requestedEvent&&!scope?{data:[],error:null}:await (scope?eventQuery.eq("id",scope).limit(1):eventQuery.order("start_at",{ascending:false}).limit(100))
+ const events=requestedEvent&&!scope?{data:[],error:null}:scope
+  ?await db.from("events").select("id,name").eq("id",scope).limit(1)
+  :await readArtistBookingOptions(db,"event")
  const [agencies,bookings]=!events.error&&events.data?.length?await Promise.all([
-  db.from("admin_counterparties").select("id,name").in("kind",["supplier","both"]).order("name").limit(100),
+  readArtistBookingOptions(db,"agency"),
   db.from("admin_artist_bookings").select("id").limit(1)
  ]):[null,null]
  const localPath=adminTool?adminArtistRegisterPath:path
