@@ -1,5 +1,6 @@
 "use client"
 import {browserTimeoutSignal} from '@/lib/browser-timeout-signal'
+import {withRequestDeadline} from '@/lib/request-deadline'
 import Link from "next/link"
 import {Suspense,useEffect,useMemo,useState} from "react"
 import {boundedQueries} from "@/lib/administration/bounded-queries"
@@ -48,17 +49,19 @@ async function loadOverviewData(db:ReturnType<typeof createClient>,currentUserId
    read(db.from("admin_financial_documents").select("id,kind,status,document_number,gross_amount,currency",{count:"exact"}).in("status",["review","issued","approved"]).order("created_at",{ascending:false}).limit(5).abortSignal(overviewSignal)),
    read(db.from("admin_roster_proposals").select("id,status",{count:"exact"}).eq("status","submitted").limit(1).abortSignal(overviewSignal)),
    read(db.from("crew_notifications").select("id",{count:"exact",head:true}).eq("user_id",currentUserId??"00000000-0000-0000-0000-000000000000").is("read_at",null).abortSignal(overviewSignal)),
-   read(db.from("events").select("id,name,start_at,status",{count:"exact"}).neq("status","archived").gte("end_at",now).order("start_at").limit(5).abortSignal(overviewSignal)),
+   read(db.from("events").select("id,name,start_at,status").neq("status","archived").gte("end_at",now).order("start_at").limit(5).abortSignal(overviewSignal)),
    read(db.from("admin_financial_documents").select("id",{count:"exact",head:true}).eq("status","draft").abortSignal(overviewSignal)),
    read((db as unknown as SupabaseClient).from("admin_automation_runs").select("completed_at,error_code,delivered").order("completed_at",{ascending:false}).limit(1).abortSignal(overviewSignal))
   ],3)
   if([hours,inventory,contracts,financial,rosters,notifications,events,draftDocuments,automationRuns].every(result=>result.error))return null
-  const labels=!hours.error&&hours.data?.length
-   ?await read(db.rpc("upt_administration_timesheet_labels",{p_timesheet_ids:hours.data.map(row=>row.id)}).abortSignal(overviewSignal))
-   :null
-  return {hours,inventory,contracts,financial,rosters,notifications,events,draftDocuments,automationRuns,labels}
+  return {hours,inventory,contracts,financial,rosters,notifications,events,draftDocuments,automationRuns}
  }finally{overviewSignal.removeEventListener("abort",expire)}
 }
+
+function readOverviewLabels(db:ReturnType<typeof createClient>,ids:string[],signal:AbortSignal){
+ return db.rpc("upt_administration_timesheet_labels",{p_timesheet_ids:ids}).abortSignal(signal)
+}
+type OverviewLabels=Awaited<ReturnType<typeof readOverviewLabels>>|typeof overviewUnavailable|null
 
 const retryCopy={
  nl:["Opnieuw laden","Statussen opnieuw laden…"],
@@ -73,6 +76,7 @@ export function AdministrationOverviewDashboard({locale,currentUserId,admin}:{lo
  const db=useMemo(()=>createClient(),[])
  const [snapshot,setSnapshot]=useState<Awaited<ReturnType<typeof loadOverviewData>>|null>(null)
  const [loadFailed,setLoadFailed]=useState(false)
+ const [labels,setLabels]=useState<OverviewLabels>(null)
  const [attempt,setAttempt]=useState(0)
  const [refreshing,setRefreshing]=useState(false)
  const [retryLabel,refreshLabel]=retryCopy[locale]
@@ -80,6 +84,7 @@ export function AdministrationOverviewDashboard({locale,currentUserId,admin}:{lo
  const retryButton=<button type="button" className="rounded-lg border px-3 py-2 text-sm" disabled={refreshing} onClick={reload}>{retryLabel}</button>
  useEffect(()=>{
   let active=true
+  const labelRequest=new AbortController()
   // The PostgREST abort signal alone is not a guaranteed UI deadline when
   // Supabase Auth or the network stalls. Settle into a truthful unavailable
   // state rather than displaying the skeleton forever.
@@ -89,11 +94,17 @@ export function AdministrationOverviewDashboard({locale,currentUserId,admin}:{lo
   })
   void Promise.race([loadOverviewData(db,currentUserId).catch(()=>null),hardStop]).then(result=>{
    if(!active)return
-   if(result){setSnapshot(result);setLoadFailed(false)}
-   else {setSnapshot(null);setLoadFailed(true)}
+   setLabels(null)
+   if(result){
+    setSnapshot(result);setLoadFailed(false)
+    // Current counts and links do not depend on these secondary display names.
+    const ids=result.hours.error?[]:(result.hours.data??[]).map(row=>row.id)
+    if(ids.length)void withRequestDeadline(6000,signal=>readOverviewLabels(db,ids,signal),labelRequest.signal)
+     .then(labels=>{if(active)setLabels(labels)},()=>{if(active)setLabels(overviewUnavailable)})
+   }else {setSnapshot(null);setLoadFailed(true)}
    setRefreshing(false)
   })
-  return()=>{active=false}
+  return()=>{active=false;labelRequest.abort()}
  },[db,currentUserId,attempt])
  // Even during a slow RLS read, give users their existing seven real workflow
  // destinations. Never invent zero counts or claim fresh data while loading.
@@ -122,7 +133,7 @@ export function AdministrationOverviewDashboard({locale,currentUserId,admin}:{lo
    </section>
   </main>
  }
- const {hours,inventory,contracts,financial,rosters,notifications,events,draftDocuments,automationRuns,labels}=snapshot
+ const {hours,inventory,contracts,financial,rosters,notifications,events,draftDocuments,automationRuns}=snapshot
  const staffNames=new Map((labels?.data??[]).map(row=>[row.user_id,row.crew_name]))
  const eventNames=new Map((labels?.data??[]).map(row=>[row.event_id,row.event_name]))
  const t=copy[locale]
