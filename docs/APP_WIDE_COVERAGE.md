@@ -484,3 +484,13 @@ content in chunks observed by the fixture, including verified zero-hit
 sources. Unvisited bundles remain unmeasured, not covered. The broad maps
 are local diagnostics, never release artifacts; the canonical source
 inventory is also not a line- or branch-coverage result.
+
+### Local document and inventory browser checks
+
+The localized browser scheduler splits the existing document/inventory
+scope suite by language and requires both desktop and mobile to finish in
+each shard. A failed, missing, or repeated language cannot count as a
+passing combined result. The Administration inventory fixture returns
+the same exact catalogue count headers as PostgREST; omission or partial
+catalogue responses remain errors in the application and are tested
+separately. These checks use only disposable loopback browser fixtures.

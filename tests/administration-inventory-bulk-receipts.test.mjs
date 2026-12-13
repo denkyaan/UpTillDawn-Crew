@@ -83,7 +83,7 @@ test('UI keeps individual inventory receipts and localized review-before-post in
  assert.match(server,/proposeExactInventoryReceipts/)
  assert.match(server,/\.limit\(500\)/)
  assert.match(server,/\.limit\(1000\)/)
- assert.match(server,/\[lines,items,receipts\]\.every\(inventoryReceiptRowsComplete\)/)
+ assert.match(server,/\[lines,receipts\]\.every\(inventoryReceiptRowsComplete\)\s*&&\s*items!==null/)
  assert.equal([...server.matchAll(/count:'exact'/g)].length,3)
  assert.match(server,/proposals\.slice\(0,50\)/)
  assert.match(form,/useActionState/)

@@ -5,7 +5,12 @@ import {join,resolve} from 'node:path'
 import {chromium} from 'playwright'
 import {builtBrowserChunkEvidence} from '../tooling/chromium-source-evidence.mjs'
 
-const port=55415, origin='http://127.0.0.1:'+port, database='http://127.0.0.1:54321'
+const chosenLocale=process.env.UPT_DOCUMENT_SCOPE_BROWSER_LOCALE
+const shardLocales=['nl','en','fr','de']
+const port=chosenLocale?Number(process.env.UPT_DOCUMENT_SCOPE_BROWSER_PORT):55415
+if(chosenLocale&&(!shardLocales.includes(chosenLocale)||port!==55620+shardLocales.indexOf(chosenLocale)))
+ throw Error('DOCUMENT_SCOPE_SHARD_INVALID')
+const origin='http://127.0.0.1:'+port, database='http://127.0.0.1:54321'
 assert.equal(process.env.BOT_SUPABASE_URL,database,'DISPOSABLE_CI_DATABASE_REQUIRED')
 const root=resolve(process.env.QA_OFFICE_STATIC_ROOT||new URL('../dist',import.meta.url).pathname)
 const evidence=process.env.UPT_LOCAL_ROUTE_SOURCE_MAP==='1'?builtBrowserChunkEvidence({
@@ -46,7 +51,7 @@ try{
  const completeEvents=Array.from({length:501},(_,n)=>n===500?{id:eventId,name:'Fictief ouder'}:{id:n===0?listedId:'fixture-event-'+n,name:'Fixture event '+n})
  const eventError={nl:'Evenementen konden niet worden geladen.',en:'Unable to load events.',fr:'Impossible de charger les événements.',de:'Veranstaltungen konnten nicht geladen werden.'}
  const path=origin+'/portals/administration/modules/documents'
- for(const [locale,[title,unavailable]] of Object.entries(copies))for(const mobile of [false,true]){
+ for(const [locale,[title,unavailable]] of Object.entries(copies).filter(([lang])=>!chosenLocale||lang===chosenLocale))for(const mobile of [false,true]){
   const ctx=await browser.newContext({locale,serviceWorkers:'block',viewport:{width:mobile?390:1280,height:844},isMobile:mobile,hasTouch:mobile})
   try{
    await ctx.addCookies([{name:'sb-127-auth-token',value:'base64-'+encode(session),url:origin},{name:'uptilldawn-language',value:locale,url:origin},{name:'uptilldawn-language-source',value:'account',url:origin}])

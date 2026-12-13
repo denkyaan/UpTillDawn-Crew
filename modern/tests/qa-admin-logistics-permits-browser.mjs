@@ -27,7 +27,7 @@ await new Promise(r=>server.listen(0,'127.0.0.1',r))
 const origin='http://127.0.0.1:'+server.address().port
 const receiptEvidence=process.env.UPT_LOCAL_ROUTE_SOURCE_MAP==='1'?builtBrowserChunkEvidence({
  root:resolve(import.meta.dirname,'../..'),dist:root,origin,fixture:'inventory-receipt-routed',
- tracked:['components/administration/inventory-receipts.tsx','lib/administration/inventory-receipt-remaining.ts'],
+ tracked:['components/administration/inventory-bulk-receipts.tsx','components/administration/inventory-receipts.tsx','lib/administration/inventory-receipt-remaining.ts'],
 }):null
 const caseId='b2750f5e-ca56-4d3e-83cf-63ccaeb2a722'
 const receiptOnly=process.env.UPT_INVENTORY_RECEIPT_ONLY==='1'
@@ -54,7 +54,7 @@ try{
   const page=await context.newPage()
   page.setDefaultTimeout(12_000)
   const writes=[]
-  let receiptFixture=receiptOnly, badReceiptHistory=false
+  let receiptFixture=receiptOnly, badReceiptHistory=false, badCataloguePage=false
   const headers={'access-control-allow-origin':origin,'access-control-allow-headers':'*','access-control-allow-methods':'GET,POST,HEAD,OPTIONS','access-control-expose-headers':'Content-Range'}
   try{
    await context.addCookies([{name:'sb-127-auth-token',value:'base64-'+encode(session),url:origin},{name:'uptilldawn-language',value:locale,url:origin},{name:'uptilldawn-language-source',value:'account',url:origin}])
@@ -71,7 +71,8 @@ try{
     if(method==='OPTIONS')return r.fulfill({status:204,headers})
     if(receiptFixture&&key==='inventory_items'&&loc.searchParams.get('select')==='id,event_id,name'){
      const offset=Number(loc.searchParams.get('offset')||0),limit=Number(loc.searchParams.get('limit')||500)
-     const all=Array.from({length:501},(_,n)=>({id:n===500?fixtureItem:'other-stock-'+n,event_id:event.id,name:n===500?'Fixture equipment':'Other stock '+n,is_active:true}))
+     const all=Array.from({length:501},(_,n)=>({id:n===500?fixtureItem:'other-stock-'+n,event_id:event.id,name:n===500?'Fixture Partly Received':'Other stock '+n,is_active:true}))
+     if(badCataloguePage&&offset>=500)return r.fulfill({status:503,json:{code:'PGRST000',message:'PRIVATE diagnostic'},headers:{...headers,'retry-after':'0','access-control-expose-headers':'Retry-After'}})
      const rows=all.slice(offset,offset+limit)
      const range=(rows.length?`${offset}-${offset+rows.length-1}`:'*')+'/'+all.length
      return r.fulfill({status:200,json:rows,headers:{...headers,'content-range':range}})
@@ -107,6 +108,13 @@ try{
     await page.goto(landing,{waitUntil:'domcontentloaded'})
     const panel=page.locator('#inventory-receipts')
     const openInvoice=async()=>await tap(panel.locator('summary').filter({hasText:'Fixture Purchase'}))
+    const bulkForm=page.locator('form[data-bulk-inventory-receipt]')
+    const bulkPanel=bulkForm.locator('xpath=ancestor::section[1]')
+    const openBulk=async()=>await tap(bulkPanel.locator('summary').filter({hasText:'Fixture Purchase'}))
+    await openBulk()
+    assert.equal(await bulkForm.locator('li').count(),1)
+    assert.equal(await bulkForm.locator('li b').textContent(),'5')
+    assert.match(await bulkForm.locator('li').innerText(),/Fixture Partly Received → Fixture Partly Received/)
     await openInvoice()
     const lines=receiptLines.map(line=>panel.getByText(line.description,{exact:false}).locator('..'))
     const quantity=lines[0].locator('input[name="quantity"]')
@@ -114,7 +122,7 @@ try{
     assert.equal(await quantity.getAttribute('max'),'5','already received units must not remain bookable')
     const options=lines[0].locator('select[name="item"] option')
     assert.equal(await options.count(),501,'inventory items beyond the first REST page must remain usable')
-    assert.equal(await options.filter({hasText:'Fixture equipment'}).getAttribute('value'),fixtureItem)
+    assert.equal(await options.filter({hasText:'Fixture Partly Received'}).getAttribute('value'),fixtureItem)
     assert.equal(await lines[1].locator('button').count(),0)
     await lines[1].getByText(receiptLabels[locale][0],{exact:true}).waitFor()
     assert.equal(await lines[2].locator('button').count(),0)
@@ -128,6 +136,19 @@ try{
     await panel.waitFor()
     await openInvoice()
     assert.equal(await quantity.getAttribute('max'),'5')
+    assert.equal(new URL(page.url()).pathname,target)
+    assert.equal(new URL(page.url()).searchParams.get('fixture'),'receipt')
+    assert.equal(writes.length,before)
+    badCataloguePage=true
+    await page.reload({waitUntil:'domcontentloaded'})
+    const bulkFailure=page.locator('#inventory-bulk-receipts')
+    await bulkFailure.locator('[role="alert"]').waitFor()
+    assert.equal(await bulkFailure.locator('form').count(),0)
+    assert.equal(await bulkFailure.getByText('PRIVATE diagnostic',{exact:false}).count(),0)
+    badCataloguePage=false
+    await tap(bulkFailure.locator('a').first())
+    await openBulk()
+    assert.equal(await bulkForm.locator('li b').textContent(),'5')
     assert.equal(new URL(page.url()).pathname,target)
     assert.equal(new URL(page.url()).searchParams.get('fixture'),'receipt')
     assert.equal(writes.length,before)

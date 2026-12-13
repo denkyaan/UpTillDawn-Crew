@@ -47,16 +47,20 @@ test('the writable browser build stays private and reports no release permission
 
 test('the draft PR full local bundle cannot be green with missing, stale or failed localized browser evidence',async()=>{
  const {includeExactCandidateEvidence}=await import('./main-parity-bundle-report.mjs')
- const {localizedBrowserSuites,localizedSalesLocales}=await import('./localized-browser-suite.mjs')
+ const {localizedBrowserSuites,localizedBrowserShardLocales}=await import('./localized-browser-suite.mjs')
  const report=assembleMainParityBundle({...binding,outcomes})
  const valid={version:1,scope:'disposable-localized-browser-controls',validatedSha:report.sha,compiledSha:report.sha,runId:report.run,runAttempt:report.attempt,
-  suites:localizedBrowserSuites.map(({id})=>({id,status:'pass',durationMs:5,...(id==='qa-sales-filter-retry-browser.mjs'?
-   {shards:localizedSalesLocales.map(locale=>({locale,status:'pass',durationMs:5}))}:{})}))}
+  suites:localizedBrowserSuites.map(({id})=>({id,status:'pass',durationMs:5,...(localizedBrowserShardLocales(id).length?
+   {shards:localizedBrowserShardLocales(id).map(locale=>({locale,status:'pass',durationMs:5}))}:{})}))}
  for(const input of [{},{localizedOutcome:'failure',localized:valid},{localizedOutcome:'success',localized:{...valid,runAttempt:'90'}}]){
   const rejected=includeExactCandidateEvidence(report,{localizedRequired:true,...input})
   assert.equal(rejected.isolatedBundlePassed,false)
   assert.equal(rejected.exactCandidate.localizedBrowserControls,false)
  }
+ const missingDocumentLocale=structuredClone(valid)
+ missingDocumentLocale.suites.find(x=>x.id==='qa-office-document-scope-browser.mjs').shards.pop()
+ assert.equal(includeExactCandidateEvidence(report,{localizedRequired:true,localizedOutcome:'success',localized:missingDocumentLocale})
+  .exactCandidate.localizedBrowserControls,false)
  const green=includeExactCandidateEvidence(report,{localizedRequired:true,localizedOutcome:'success',localized:valid})
  assert.equal(green.isolatedBundlePassed,true)
  assert.equal(green.mainCutoverAllowed,false)
@@ -79,4 +83,19 @@ test('required packaged cashier evidence needs exact Worker proof and an explici
  assert.equal(green.isolatedBundlePassed,true)
  assert.equal(green.exactCandidate.packedRegisterWorkerd,true)
  assert.equal(green.mainCutoverAllowed,false)
+})
+
+test('localized document checks keep four independent shards without dropping a locale',async()=>{
+ const {collectLocalizedBrowserSuites}=await import('./localized-browser-suite.mjs')
+ const parent='qa-office-document-scope-browser.mjs'
+ const executed=[]
+ const results=await collectLocalizedBrowserSuites(4,suite=>{
+  if(suite.parentId===parent)executed.push([suite.locale,suite.portGroup])
+  return suite.parentId===parent&&suite.locale==='fr'?'timeout':'pass'
+ })
+ assert.deepEqual(executed.sort(),[['de','55623'],['en','55621'],['fr','55622'],['nl','55620']])
+ const summary=results.find(row=>row.id===parent)
+ assert.equal(summary.status,'timeout')
+ assert.equal(summary.shards.length,4)
+ assert.equal(summary.shards.find(row=>row.locale==='fr').status,'timeout')
 })

@@ -100,9 +100,12 @@ const portGroups={
 const key=file=>file.split('/').at(-1)
 export const localizedBrowserSuites=Object.freeze(files.map(file=>Object.freeze({id:key(file),file,portGroup:portGroups[key(file)]??null})))
 const salesId='qa-sales-filter-retry-browser.mjs'
+const documentId='qa-office-document-scope-browser.mjs'
 export const localizedSalesLocales=Object.freeze(['nl','en','fr','de'])
-const salesShards=localizedSalesLocales.map((locale,index)=>Object.freeze({
- locale,portGroup:String(55326+index),id:salesId+'/'+locale,
+const byLocale=new Map([[salesId,55326],[documentId,55620]])
+export function localizedBrowserShardLocales(id){return byLocale.has(id)?localizedSalesLocales:[]}
+const shardsFor=id=>localizedBrowserShardLocales(id).map((locale,index)=>({
+ locale,portGroup:String(byLocale.get(id)+index),id:id+'/'+locale,parentId:id,
 }))
 const scope='disposable-localized-browser-controls'
 const bound=(sha,run,attempt)=>/^[a-f0-9]{40}$/.test(sha)&&/^[1-9]\d{0,17}$/.test(run)&&/^[1-9]\d{0,3}$/.test(attempt)
@@ -133,18 +136,18 @@ export async function collectChecks(suites,parallel,execute){
 }
 
 export async function collectLocalizedBrowserSuites(parallel,execute=executeSuite){
- const plan=localizedBrowserSuites.flatMap(suite=>suite.id===salesId
-  ?salesShards.map(shard=>({...suite,...shard})): [suite])
+ const plan=localizedBrowserSuites.flatMap(suite=>byLocale.has(suite.id)
+  ?shardsFor(suite.id).map(shard=>({...suite,...shard})): [suite])
  const result=await collectChecks(plan,parallel,execute)
  const byId=new Map(result.map(row=>[row.id,row]))
  return localizedBrowserSuites.map(suite=>{
-  if(suite.id!==salesId)return byId.get(suite.id)
-  const shards=salesShards.map(({id,locale})=>{
+  if(!byLocale.has(suite.id))return byId.get(suite.id)
+  const shards=shardsFor(suite.id).map(({id,locale})=>{
    const {status,durationMs}=byId.get(id)
    return {locale,status,durationMs}
   })
   const status=shards.every(row=>row.status==='pass')?'pass':shards.some(row=>row.status==='timeout')?'timeout':'fail'
-  return {id:salesId,status,durationMs:Math.max(...shards.map(row=>row.durationMs)),shards}
+  return {id:suite.id,status,durationMs:Math.max(...shards.map(row=>row.durationMs)),shards}
  }).sort((a,b)=>a.id.localeCompare(b.id,'en'))
 }
 
@@ -156,23 +159,27 @@ export function validLocalizedEvidence(value,{sha,run,attempt}){
  const expected=new Set(localizedBrowserSuites.map(s=>s.id))
  return value.suites.every(row=>{
   if(!passed(row)||!expected.delete(row.id))return false
-  if(row.id!==salesId)return true
-  const locales=new Set(localizedSalesLocales)
+  if(!byLocale.has(row.id))return true
+  const locales=new Set(localizedBrowserShardLocales(row.id))
   return Array.isArray(row.shards)&&row.shards.length===locales.size&&
    row.shards.every(shard=>passed(shard)&&locales.delete(shard.locale))
  })
 }
 
 // Print only fixed names/outcomes and a source line when we can identify it.
-const suiteTimeout=suite=>suite.id==='qa-office-event-dossier-browser.mjs'?660_000:suite.locale?540_000:300_000
+const suiteTimeout=suite=>suite.id==='qa-office-event-dossier-browser.mjs'?660_000:suite.parentId===salesId?540_000:300_000
 export function executeSuite(suite,timeoutMs=suiteTimeout(suite)){
  return new Promise(resolve=>{
   let stderr='',stdout='',timedOut=false,forceStop
   const env={...process.env}
-  if(suite.locale){
+  if(suite.parentId===salesId){
    delete env.UPT_SALES_EXPORT_BROWSER_ONLY
    env.UPT_SALES_SCOPE_BROWSER_LOCALE=suite.locale
    env.UPT_SALES_SCOPE_BROWSER_PORT=suite.portGroup
+  }else if(suite.parentId===documentId){
+   delete env.UPT_DOCUMENT_EVENT_CATALOGUE_ONLY
+   env.UPT_DOCUMENT_SCOPE_BROWSER_LOCALE=suite.locale
+   env.UPT_DOCUMENT_SCOPE_BROWSER_PORT=suite.portGroup
   }
   const child=spawn(process.execPath,[suite.file],{env,stdio:['ignore',suite.locale?'pipe':'ignore','pipe']})
   const observed=new Set()
@@ -182,6 +189,15 @@ export function executeSuite(suite,timeoutMs=suiteTimeout(suite)){
    const lines=(stdout+data).split('\n')
    stdout=lines.pop().slice(-1024)
    for(const line of lines){
+    if(suite.parentId===documentId){
+     const result=/^PASS Document denial, scoped read recovery and Admin inventory filters\/pagination: (nl|en|fr|de) (desktop|mobile)$/.exec(line)
+     if(result&&result[1]===suite.locale){
+      lastStage=result.slice(1).join(':')
+      observed.add(result[2])
+      console.log('LOCAL_BROWSER_STAGE',suite.id,lastStage)
+     }
+     continue
+    }
     const stage=/^LOCAL_SALES_CASE (nl|en|fr|de) (desktop|mobile) (admin|office) (start|download|price-list|register-balance|review-closure|pass)$/.exec(line)
     if(!stage||stage[1]!==suite.locale)continue
     lastStage=stage.slice(1).join(':')
@@ -208,8 +224,9 @@ export function executeSuite(suite,timeoutMs=suiteTimeout(suite)){
     console.log('LOCAL_BROWSER_FAILURE',suite.id,reason,position?position[1]+':'+position[2]:'no-source-line',
      ...(suite.locale?[lastStage]:[]))
    }
-   const complete=!suite.locale||observed.size===4
-   if(code===0&&!complete)console.log('LOCAL_BROWSER_FAILURE',suite.id,'missing-four-case-evidence',lastStage)
+   const expected=suite.parentId===documentId?2:suite.parentId===salesId?4:0
+   const complete=observed.size===expected
+   if(code===0&&!complete)console.log('LOCAL_BROWSER_FAILURE',suite.id,'missing-shard-evidence',lastStage)
    resolve(timedOut?'timeout':code===0&&complete?'pass':'fail')
   })
  })
