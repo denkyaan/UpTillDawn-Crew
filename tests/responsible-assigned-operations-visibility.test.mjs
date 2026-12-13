@@ -64,3 +64,20 @@ test('Staff and Responsible workplace-scoped routes wait for signed context with
  assert.match(browser,/workplace\.waitFor\(\{state:'visible',timeout:20_000\}\)/)
  assert.match(browser,/Expected the assigned Responsible workplace/)
 })
+
+test('an open work session keeps only permitted Operations visible after scheduled end',()=>{
+ const context={...outside,activeWorkSession:true}
+ for(const role of ['staff','responsible_lead']){
+  const rule=operations(role)
+  assert.equal(ruleMatches(rule,context),true)
+  assert.equal(ruleUsable(rule,context),true)
+  assert.equal(ruleMatches({...rule,visible:false},context),false)
+  assert.equal(ruleUsable({...rule,enabled:false},context),false)
+  assert.equal(ruleMatches({...rule,condition_key:'never'},context),false)
+  for(const key of ['tasks','incidents']){
+   const other=getDefaultRoleUiRules(role).find(r=>r.feature_key===key)
+   assert.equal(ruleMatches(other,context),false)
+  }
+  assert.equal(ruleMatches(rule,{...context,activeWorkSession:false}),false)
+ }
+})

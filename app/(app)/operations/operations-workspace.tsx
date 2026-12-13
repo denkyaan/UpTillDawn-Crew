@@ -105,6 +105,15 @@ export async function OperationsWorkspace({searchParams,workspace='crew'}:{searc
   const hasResponsibleAssignment=isResponsible&&responsibleEventRows.length>0
   if(!isAdmin&&!personalWork&&!hasResponsibleAssignment&&!current.isEditMode)redirect(operationsDestination(workspace,'events'))
 
+  const sessionShift=session.data?.shift_id?(shifts.data||[]).find(row=>row.id===session.data?.shift_id):null
+  // The scheduled chooser omits elapsed shifts. An open work session may outlive that schedule.
+  const verifiedSessionShift=!sessionShift&&session.data?.shift_id
+    ?await s.from('shifts').select('id,user_id,event_id,workplace_id')
+      .eq('id',session.data.shift_id).eq('user_id',current.id).eq('event_id',session.data.event_id)
+      .neq('status','cancelled').maybeSingle()
+    :null
+  const activeShift=sessionShift??verifiedSessionShift?.data
+
   const scopedAssignments=!isAdmin&&manager
     ? await s.from('responsible_assignments').select('event_id,workplace_id').eq('user_id',current.id).in('event_id',operationalEventIds)
     : {data:[],error:null}
@@ -113,6 +122,7 @@ export async function OperationsWorkspace({searchParams,workspace='crew'}:{searc
   const scopedWorkplaceIds=new Set([
     ...(shifts.data||[]).map(shift=>shift.workplace_id),
     ...responsibleScope.map(row=>row.workplace_id),
+    ...(activeShift?[activeShift.workplace_id]:[]),
   ])
   const scopedWorkplaces=isAdmin
     ? [...(workplaces.data||[])].sort((a,b)=>Number(b.id===params.workplace)-Number(a.id===params.workplace))
@@ -131,7 +141,6 @@ export async function OperationsWorkspace({searchParams,workspace='crew'}:{searc
   const summary=personalWork&&session.data
     ? await s.rpc('upt_work_session_time_summary',{p_work_session:session.data.id})
     : null
-  const activeShift=session.data?.shift_id?(shifts.data||[]).find(row=>row.id===session.data?.shift_id):null
   const activeWorkplace=activeShift?(workplaces.data||[]).find(row=>row.id===activeShift.workplace_id):null
   const isDriverSession=Boolean(session.data&&activeWorkplace&&/driver/i.test(activeWorkplace.name))
   const driverEvent=isDriverSession&&session.data?(candidateEvents||[]).find(event=>event.id===session.data?.event_id):null
@@ -282,6 +291,7 @@ export async function OperationsWorkspace({searchParams,workspace='crew'}:{searc
         focusHandoverId={params.handover}
       />
     </div>}
+    {verifiedSessionShift?.error&&readRetry('driver-shift',workReadFailure,true)}
     <OperationsClient
     workspace={workspace}
     userId={current.id}

@@ -177,7 +177,7 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
     ]=await boundedQueries([
       supabase.from("events").select("id,start_at,end_at,status").neq("status","archived").gte("end_at",nowIso).abortSignal(badgeSignal),
       supabase.from("event_members").select("event_id,event_role").eq("user_id",user.id).abortSignal(badgeSignal),
-      supabase.from("shifts").select("event_id,workplace_id,scheduled_start,scheduled_end,status").eq("user_id",user.id).neq("status","cancelled").abortSignal(badgeSignal),
+      supabase.from("shifts").select("event_id,workplace_id,scheduled_start,scheduled_end,work_sessions(id)").eq("user_id",user.id).neq("status","cancelled").eq("work_sessions.user_id",user.id).is("work_sessions.ended_at",null).abortSignal(badgeSignal),
       supabase.from("responsible_assignments").select("event_id,workplace_id").eq("user_id",user.id).abortSignal(badgeSignal),
       ...badgeQueries,
     ],3)
@@ -193,7 +193,8 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
     const assignedWorkplaceRole=(shifts||[]).length>0||(responsibleAssignments||[]).length>0
     const activeResponsibleAssignment=activeUiRole==="responsible_lead"&&
       hasActiveResponsibleAssignment(eventRows,responsibleAssignments||[],nowMs)
-    setContext({assignedEvent,assignedWorkplaceRole,eventActive,shiftActive,activeResponsibleAssignment})
+    setContext({assignedEvent,assignedWorkplaceRole,eventActive,shiftActive,activeResponsibleAssignment,
+      activeWorkSession:shifts?.some(shift=>shift.work_sessions?.length)})
     if(workplaceContextKey&&!shiftsError&&!responsibleAssignmentsError){
       setVerifiedWorkplaceContext({key:workplaceContextKey,assigned:assignedWorkplaceRole})
     }
