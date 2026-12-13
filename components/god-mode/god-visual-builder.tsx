@@ -2,14 +2,16 @@
 
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import {LANGUAGE_APPLIED_EVENT,initialUiLocale,parseUiLocale,type SupportedUiLocale} from '@/lib/locale-preferences'
+import {withRequestDeadline} from '@/lib/request-deadline'
+import {requestTimeoutMs} from '@/lib/request-timeout-policy'
 import targets from '@/lib/god-source-index.json'
 import type { SourceTarget } from '@/lib/god-studio'
 
 const previewText={
- nl:{page:"Voorbeeldpagina",switchFailed:"Rolvoorbeeld kon niet worden geopend.",unavailable:"De actieve voorbeeldrol kon niet worden opgehaald.",nested:"Dit onderdeel heeft ingesloten knoppen of pictogrammen. Gebruik een codevoorstel om de tekst aan te passen zonder functies te verwijderen.",restoreRole:'Oorspronkelijke rol herstellen',retry:'Opnieuw verbinden',device:'Schermformaat',mobile:'Mobiel',tablet:'Tablet',desktop:'Desktop',fit:'Passend · 100% bekijken',actual:'Ware grootte · passend bekijken',preview:'preview',note:'De preview gebruikt een echte viewport van',warning:'Kies 100% om op kleine schermen horizontaal te inspecteren. Rolwissels wijzigen tijdelijk je actieve testrol; kies Admin om die opnieuw in te stellen.'},
- fr:{page:"Page de prévisualisation",switchFailed:"Impossible d’ouvrir l’aperçu de ce rôle.",unavailable:"Le rôle actif de prévisualisation est indisponible.",nested:"Cet élément contient des boutons ou des icônes. Utilisez une proposition de code pour modifier le texte sans supprimer les fonctions.",restoreRole:'Rétablir le rôle initial',retry:'Réessayer',device:'Format d’écran',mobile:'Mobile',tablet:'Tablette',desktop:'Ordinateur',fit:'Adapté · afficher à 100 %',actual:'Taille réelle · ajuster',preview:'aperçu',note:"L’aperçu utilise une largeur réelle de",warning:"Affichez 100 % pour inspecter horizontalement sur les petits écrans. Changer de rôle modifie temporairement le rôle de test actif ; sélectionnez Admin pour le rétablir."},
- en:{page:"Preview page",switchFailed:"Unable to open this role preview.",unavailable:"The active preview role could not be loaded.",nested:"This element contains nested controls or icons. Use a code proposal to change its text without removing functionality.",restoreRole:'Restore original role',retry:'Retry connection',device:'Screen size',mobile:'Mobile',tablet:'Tablet',desktop:'Desktop',fit:'Fit · view at 100%',actual:'Actual size · fit',preview:'preview',note:'The preview uses a real viewport width of',warning:'Choose 100% to inspect horizontally on smaller screens. Role switching temporarily changes your active test role; select Admin to restore it.'},
- de:{page:"Vorschauseite",switchFailed:"Rollenvorschau konnte nicht geöffnet werden.",unavailable:"Die aktive Vorschaurolle konnte nicht geladen werden.",nested:"Dieses Element enthält verschachtelte Schaltflächen oder Symbole. Verwende einen Codevorschlag, um den Text ohne Funktionsverlust zu ändern.",restoreRole:'Ursprüngliche Rolle wiederherstellen',retry:'Erneut verbinden',device:'Bildschirmgröße',mobile:'Mobil',tablet:'Tablet',desktop:'Desktop',fit:'Einpassen · 100 % anzeigen',actual:'Originalgröße · einpassen',preview:'Vorschau',note:'Die Vorschau verwendet eine echte Ansichtsbreite von',warning:'Auf kleinen Bildschirmen lässt sich bei 100 % horizontal prüfen. Ein Rollenwechsel ändert vorübergehend die aktive Testrolle; Admin stellt sie wieder her.'},
+ nl:{page:"Voorbeeldpagina",switchFailed:"Rolvoorbeeld kon niet worden geopend.",unavailable:"De actieve voorbeeldrol kon niet worden opgehaald.",nested:"Dit onderdeel heeft ingesloten knoppen of pictogrammen. Gebruik een codevoorstel om de tekst aan te passen zonder functies te verwijderen.",restoreRole:'Oorspronkelijke rol herstellen',retry:'Opnieuw verbinden',device:'Schermformaat',mobile:'Mobiel',tablet:'Tablet',desktop:'Desktop',fit:'Passend · 100% bekijken',actual:'Ware grootte · passend bekijken',preview:'preview',note:'De preview gebruikt een echte viewport van',warning:'Kies 100% om op kleine schermen horizontaal te inspecteren. Rolwissels wijzigen tijdelijk je actieve testrol; kies Admin om die opnieuw in te stellen.',textReadonly:'Tekst kan niet worden bewerkt voor dit soort veld.',sampleText:'Vul een voorbeeldwaarde in. Bestaande invoer wordt niet overgenomen.',loading:'Voorbeeldrol laden…'},
+ fr:{page:"Page de prévisualisation",switchFailed:"Impossible d’ouvrir l’aperçu de ce rôle.",unavailable:"Le rôle actif de prévisualisation est indisponible.",nested:"Cet élément contient des boutons ou des icônes. Utilisez une proposition de code pour modifier le texte sans supprimer les fonctions.",restoreRole:'Rétablir le rôle initial',retry:'Réessayer',device:'Format d’écran',mobile:'Mobile',tablet:'Tablette',desktop:'Ordinateur',fit:'Adapté · afficher à 100 %',actual:'Taille réelle · ajuster',preview:'aperçu',note:"L’aperçu utilise une largeur réelle de",warning:"Affichez 100 % pour inspecter horizontalement sur les petits écrans. Changer de rôle modifie temporairement le rôle de test actif ; sélectionnez Admin pour le rétablir.",textReadonly:'Le texte ne peut pas être modifié pour ce type de champ.',sampleText:'Saisissez une valeur de test. La saisie existante n’est pas reprise.',loading:'Chargement du rôle de prévisualisation…'},
+ en:{page:"Preview page",switchFailed:"Unable to open this role preview.",unavailable:"The active preview role could not be loaded.",nested:"This element contains nested controls or icons. Use a code proposal to change its text without removing functionality.",restoreRole:'Restore original role',retry:'Retry connection',device:'Screen size',mobile:'Mobile',tablet:'Tablet',desktop:'Desktop',fit:'Fit · view at 100%',actual:'Actual size · fit',preview:'preview',note:'The preview uses a real viewport width of',warning:'Choose 100% to inspect horizontally on smaller screens. Role switching temporarily changes your active test role; select Admin to restore it.',textReadonly:'Text cannot be edited for this field type.',sampleText:'Enter a sample value. Existing input is not copied.',loading:'Loading preview role…'},
+ de:{page:"Vorschauseite",switchFailed:"Rollenvorschau konnte nicht geöffnet werden.",unavailable:"Die aktive Vorschaurolle konnte nicht geladen werden.",nested:"Dieses Element enthält verschachtelte Schaltflächen oder Symbole. Verwende einen Codevorschlag, um den Text ohne Funktionsverlust zu ändern.",restoreRole:'Ursprüngliche Rolle wiederherstellen',retry:'Erneut verbinden',device:'Bildschirmgröße',mobile:'Mobil',tablet:'Tablet',desktop:'Desktop',fit:'Einpassen · 100 % anzeigen',actual:'Originalgröße · einpassen',preview:'Vorschau',note:'Die Vorschau verwendet eine echte Ansichtsbreite von',warning:'Auf kleinen Bildschirmen lässt sich bei 100 % horizontal prüfen. Ein Rollenwechsel ändert vorübergehend die aktive Testrolle; Admin stellt sie wieder her.',textReadonly:'Bei diesem Feldtyp kann kein Text bearbeitet werden.',sampleText:'Gib einen Beispielwert ein. Bestehende Eingaben werden nicht übernommen.',loading:'Vorschaurolle wird geladen…'},
 } as const
 
 type Role = 'staff' | 'responsible_lead' | 'admin'
@@ -18,6 +20,8 @@ const CSS_PX_UNIT='px'
 
 type Selected = {
   text: string
+  baseline: string
+  textMode: "sample"|"label"|"fixed"
   tag: string
   aria: string
   selector: string
@@ -99,6 +103,14 @@ function selectorFor(element: HTMLElement) {
   return element.tagName.toLowerCase()+classes
 }
 
+function textControl(element:HTMLElement):HTMLInputElement|HTMLTextAreaElement|null{
+  // DOM constructors in the preview iframe are different from the host window.
+  if(element.tagName==='TEXTAREA')return element as HTMLTextAreaElement
+  if(element.tagName!=='INPUT')return null
+  const input=element as HTMLInputElement
+  return ['text','search','email','tel','url','button','reset','submit'].includes(input.type)?input:null
+}
+
 export function GodVisualBuilder({
   onOpenSource,
   onPrepareAi,
@@ -119,6 +131,7 @@ export function GodVisualBuilder({
   const [availableWidth,setAvailableWidth] = useState(390)
   const [selected,setSelected] = useState<Selected|null>(null)
   const [text,setText] = useState('')
+  const [textEdited,setTextEdited] = useState(false)
   const [fontSize,setFontSize] = useState('')
   const [width,setWidth] = useState('')
   const [height,setHeight] = useState('')
@@ -139,6 +152,7 @@ export function GodVisualBuilder({
   const [status,setStatus] = useState('')
   const [frameKey,setFrameKey] = useState(0)
   const [roleReady,setRoleReady] = useState(false)
+  const [roleLookupFailed,setRoleLookupFailed] = useState(false)
   const [roleChanging,setRoleChanging] = useState(false)
   const originalRoleRef=useRef<Role|null>(null)
   const activeRoleRef=useRef<Role|null>(null)
@@ -158,21 +172,26 @@ export function GodVisualBuilder({
   },[])
   useEffect(()=>{
     const controller=new AbortController()
-    void fetch('/api/god/preview-role',{cache:'no-store',signal:controller.signal})
-      .then(async response=>{
-        const data=await response.json().catch(()=>({})) as {role?:Role;error?:string}
-        if(!response.ok||!data.role||!['staff','responsible_lead','admin'].includes(data.role))throw Error(data.error||t.unavailable)
+    void withRequestDeadline(requestTimeoutMs('interactive'),async signal=>{
+      const response=await fetch('/api/god/preview-role',{cache:'no-store',signal})
+      const data=await response.json().catch(()=>({})) as {role?:Role}
+      if(!response.ok||!data.role||!['staff','responsible_lead','admin'].includes(data.role))throw Error('preview_role_unavailable')
+      return data.role
+    },controller.signal)
+      .then(current=>{
         if(controller.signal.aborted)return
-        if(originalRoleRef.current===null){originalRoleRef.current=data.role;setOriginalRole(data.role)}
-        activeRoleRef.current=data.role
-        setRole(data.role)
-        setPath(roleHome[data.role])
+        if(originalRoleRef.current===null){originalRoleRef.current=current;setOriginalRole(current)}
+        activeRoleRef.current=current
+        setRole(current)
+        setPath(roleHome[current])
         setFrameKey(key=>key+1)
         setRoleReady(true)
       })
-      .catch(error=>{if(!controller.signal.aborted)setStatus(error instanceof Error?error.message:t.unavailable)})
+      .catch(()=>{if(!controller.signal.aborted)setRoleLookupFailed(true)})
     return()=>controller.abort()
-  },[roleReload,t.unavailable])
+    // Locale changes translate the current view; only an explicit retry
+    // should re-read the role and navigate the preview to its start page.
+  },[roleReload])
   // Preview roles are temporary. Restore the pre-preview role when leaving the
   // Builder; keepalive is best effort on tab close, the explicit restore button
   // below is the reliable path while the app is still open.
@@ -236,14 +255,21 @@ export function GodVisualBuilder({
         if(!target)return
         doc.querySelectorAll('[data-god-selected="true"]').forEach(el=>el.removeAttribute('data-god-selected'))
         target.setAttribute('data-god-selected','true')
-        const next={
-          text:(target.textContent||'').trim().replace(/\s+/g,' ').slice(0,160),
-          tag:target.tagName.toLowerCase(),
+        // Never pull a form value into the inspector or into a code proposal.
+        const tag=target.tagName.toLowerCase()
+        const field=tag==='input'||tag==='textarea'||tag==='select'
+        const baseline=field?'':(target.textContent||'').trim()
+        const next:Selected={
+          text:baseline.replace(/\s+/g,' ').slice(0,160),
+          baseline,
+          textMode:field?(textControl(target)?'sample':'fixed'):'label',
+          tag,
           aria:target.getAttribute('aria-label')||'',
           selector:selectorFor(target),
         }
         setSelected(next)
-        setText((target.textContent||'').trim())
+        setText(baseline)
+        setTextEdited(false)
         setFontSize(target.style.fontSize)
         setWidth(target.style.width)
         setHeight(target.style.height)
@@ -268,20 +294,24 @@ export function GodVisualBuilder({
     return doc.querySelector('[data-god-selected="true"]') as HTMLElement|null
   }
 
+  const textChanged=selected?.textMode==='sample'?textEdited:selected?.textMode==='label'&&text!==selected.baseline
+
   function applyPreview(){
     const element=selectedElement()
     if(!element){setStatus('Selecteer eerst een onderdeel in de preview.');return}
-    if(element instanceof HTMLInputElement || element instanceof HTMLTextAreaElement){
-      element.value=text
-      element.setAttribute('value',text)
-    }else if(text!==selected?.text){
-      // Replacing the textContent of a React component with nested nodes
-      // would delete icons and their listeners in the live preview.
-      if(element.childElementCount>0){
-        setStatus(t.nested)
-        return
+    if(textChanged){
+      if(selected?.textMode==='sample'){
+        const control=textControl(element)
+        if(!control){setStatus(t.textReadonly);return}
+        control.value=text
+      }else{
+        // Replacing nested textContent would delete icons and their listeners.
+        if(element.childElementCount>0){
+          setStatus(t.nested)
+          return
+        }
+        element.textContent=text
       }
-      element.textContent=text
     }
     element.style.fontSize=fontSize
     element.style.width=width
@@ -308,7 +338,7 @@ export function GodVisualBuilder({
     return [
       `Pas in God Mode het geselecteerde element aan op pagina ${path} voor rol ${roleLabels[role]}.`,
       `Element: ${selected.tag}, selector-indicatie: ${selected.selector}, huidige tekst: "${selected.text}".`,
-      text!==selected.text?`Nieuwe tekst: "${text}".`:'',
+      textChanged?`Nieuwe tekst: "${text}".`:'',
       fontSize?`Font-size: ${fontSize}.`:'',
       width?`Breedte: ${width}.`:'',
       height?`Hoogte: ${height}.`:'',
@@ -376,7 +406,10 @@ export function GodVisualBuilder({
           </div>
         </div>
       </div>
-      {!roleReady&&<button type="button" onClick={()=>{setStatus('');setRoleReload(n=>n+1)}} className="rounded-lg border px-4 py-2 text-sm font-bold">{t.retry}</button>}
+      {!roleReady&&(roleLookupFailed?<div className="space-y-2">
+        <p role="alert">{t.unavailable}</p>
+        <button type="button" onClick={()=>{setRoleLookupFailed(false);setRoleReload(n=>n+1)}} className="rounded-lg border px-4 py-2 text-sm font-bold">{t.retry}</button>
+      </div>:<p role="status">{t.loading}</p>)}
       {status&&<p role="status" className="rounded-xl border border-violet-500/40 p-3 text-sm">{status}</p>}
     </section>
 
@@ -387,7 +420,10 @@ export function GodVisualBuilder({
           <h2 className="font-black">{selected?selected.text||selected.tag:'Klik een element in de preview'}</h2>
           {selected&&<p className="mt-1 break-all font-mono text-[11px] text-muted-foreground">{selected.selector}</p>}
         </div>
-        <label className="block text-xs">Tekst<textarea value={text} onChange={e=>setText(e.target.value)} rows={3} className="mt-1 w-full rounded-lg border bg-background p-2 text-sm"/></label>
+        <label className="block text-xs">Tekst<textarea disabled={!selected||selected.textMode==='fixed'} value={text} onChange={e=>{setText(e.target.value);setTextEdited(true)}} rows={3} className="mt-1 w-full rounded-lg border bg-background p-2 text-sm"/>
+          {selected?.textMode==='fixed'&&<span>{t.textReadonly}</span>}
+          {selected?.textMode==='sample'&&<span>{t.sampleText}</span>}
+        </label>
         <div className="grid grid-cols-2 gap-2">
           <label className="text-xs">Breedte<input value={width} onChange={e=>setWidth(e.target.value)} placeholder="100% / 320px" className="mt-1 w-full rounded-lg border bg-background p-2"/></label>
           <label className="text-xs">Hoogte<input value={height} onChange={e=>setHeight(e.target.value)} placeholder="auto / 48px" className="mt-1 w-full rounded-lg border bg-background p-2"/></label>
