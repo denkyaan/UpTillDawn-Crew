@@ -4,6 +4,7 @@ import {z} from "zod"
 import {batchWriteOutcome,inspectInventoryBatch,type BulkReceiptState} from "../../../lib/administration/inventory-batch-outcome.ts"
 import {encode} from "../../../lib/migration/wire.ts"
 import {isAdministrationPersonnelAction,personnelActionReturn} from "../../../lib/personnel-workspace.ts"
+import {expectedPersonnelRoleRevision} from "../../../lib/personnel-role-revision.ts"
 import type {NativeAdminActionDb} from "./native-admin-actions.ts"
 import {parseMegaRequest,hasAdminRole,approvedAdmin,uuid,option,done,redirect,failure} from "./native-mega-helpers.ts"
 
@@ -48,14 +49,14 @@ function rolePair(fd:FormData){
  const first=firstRole.parse(fd.get("role_one"))
  const raw=String(fd.get("role_two")||"")
  const second=raw&&raw!=="none"?firstRole.parse(raw):null
- z.enum(["1","2"]).parse(fd.get("save_slot"))
+ const slot=z.enum(["1","2"]).parse(fd.get("save_slot"))
  if(first===second)throw Error("Duplicate personnel roles")
  if((first==="staff"&&second==="responsible_lead")||
   (first==="responsible_lead"&&second==="staff")||
   (leadership.has(first)&&second!==null&&leadership.has(second))||
   (first==="administration"&&second!==null&&leadership.has(second))||
   (second==="administration"&&leadership.has(first)))throw Error("Invalid role pairing")
- return {p_role_one:first,p_role_two:second,p_confirm_head:fd.get("confirm_head")==="yes"}
+ return {p_role_one:first,p_role_two:second,p_confirm_head:fd.get("confirm_head")==="yes",p_save_slot:Number(slot)}
 }
 function inventoryRows(fd:FormData){
  if(fd.get("intent")!=="check"&&fd.get("confirm")!=="yes")throw Error("Confirm required")
@@ -76,6 +77,9 @@ function inventoryRows(fd:FormData){
 }
 const receiptOutcome=(state:BulkReceiptState)=>Response.json(
  {value:encode(state,new FormData()),refresh:false},{headers:{"Cache-Control":"private, no-store"}},
+)
+const roleReloadOutcome=()=>Response.json(
+ {value:encode({error:null,reload:true},new FormData()),refresh:false},{headers:{"Cache-Control":"private, no-store"}},
 )
 export async function megaPeopleResponse(req:Request,db:NativeAdminActionDb,selected:MegaPeopleActionId):Promise<Response>{
  const stateIndex=selected==="lib/actions/admin-inventory-batch.ts#receiveAdminInventoryBatch"||
@@ -171,12 +175,15 @@ export async function megaPeopleResponse(req:Request,db:NativeAdminActionDb,sele
     if(actor.account_blocked&&!actor.is_owner)
      return done({error:"Je hebt geen toestemming om rollen te wijzigen."})
     try{
+     const revision=expectedPersonnelRoleRevision(fd.get("roles_revision"))
+     if(revision===undefined)return roleReloadOutcome()
      const target=uuid(fd.get("user_id")),pair=rolePair(fd)
-     const {error}=await client.rpc("upt_admin_set_two_personnel_roles",{
-      p_user:target,...pair
+     const {error}=await client.rpc("upt_admin_set_personnel_roles_if_current",{
+      p_user:target,...pair,p_expected_updated_at:revision
      })
      if(error){
       const code=(error as {code?:string}).code
+      if(code==="40001")return roleReloadOutcome()
       return done({error:code==="23514"?"Draag eerst de Hoofdadminrechten over.":
        code==="42501"?"Alleen de Hoofdadmin kan deze wijziging uitvoeren.":
        code==="23505"?"Deze leidinggevende functie is al toegewezen.":

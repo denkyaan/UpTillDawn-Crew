@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {readFileSync} from 'node:fs'
+import {expectedPersonnelRoleRevision,personnelRoleRevision} from '../lib/personnel-role-revision.ts'
 const read=p=>readFileSync(new URL('../'+p,import.meta.url),'utf8')
 test('role assignment screen contains two separate form saves and optional second role',()=>{
  const page=read('components/admin/personnel-approvals.tsx')
@@ -13,7 +14,8 @@ test('role assignment screen contains two separate form saves and optional secon
  assert.match(component,/name="role_two"/)
  assert.match(component,/value="none"/)
  assert.match(component,/PersonnelTwoRoleEditor/)
- assert.match(action,/upt_admin_set_two_personnel_roles/)
+ assert.match(action,/upt_admin_set_personnel_roles_if_current/)
+ assert.match(component,/name="roles_revision" value=\{revision\}/)
  assert.match(action,/confirm_head/)
  for(const loc of ['nl:','fr:','en:','de:'])assert.ok(component.includes(loc))
 })
@@ -45,4 +47,13 @@ test('Admin portal chooser never exposes a second role mutation entry',()=>{
  const legacy=read('app/(app)/portals/roles/page.tsx')
  assert.match(chooser,/!current\.realIsAdmin&&<Link href="\/portals\/roles"/)
  assert.match(legacy,/if\(current\.realIsAdmin && current\.approved && !current\.account_blocked\)redirect\('\/personnel'\)/)
+})
+
+test('role snapshot versions are deliberate and do not lose database precision',()=>{
+ const exact='2026-12-13T08:18:00.111112+00:00'
+ assert.equal(personnelRoleRevision(exact),exact)
+ assert.equal(expectedPersonnelRoleRevision(exact),exact)
+ assert.equal(expectedPersonnelRoleRevision('none'),null)
+ for(const value of [null,undefined,'','22','2026-12-13','2026-13-13T09:00:00Z','infinity','now','2026-12-13T08:18:00.1111123Z'])
+  assert.equal(expectedPersonnelRoleRevision(value),undefined)
 })

@@ -3,6 +3,7 @@
 import {useActionState,useState} from 'react'
 import {PendingSubmitButton} from '@/components/ui/pending-submit-button'
 import {savePersonnelRoleSlot,type RoleSaveState} from '@/lib/actions/personnel-dual-roles'
+import {personnelRoleRecoveryCopy} from '@/lib/personnel-role-revision'
 import type {SupportedUiLocale} from '@/lib/locale-preferences'
 
 const roleLabels={
@@ -23,8 +24,9 @@ function conflict(one:AssignableRole,two:AssignableRole|null){
  return false
 }
 const initialState:RoleSaveState={error:null}
-export function PersonnelTwoRoleEditor({userId,roleOne,roleTwo,locale,origin='admin'}:{userId:string;roleOne:AssignableRole;roleTwo:AssignableRole|null;locale:SupportedUiLocale;origin?:'admin'|'administration'}){
+export function PersonnelTwoRoleEditor({userId,roleOne,roleTwo,revision,locale,origin='admin'}:{userId:string;roleOne:AssignableRole;roleTwo:AssignableRole|null;revision:string;locale:SupportedUiLocale;origin?:'admin'|'administration'}){
  const t=roleLabels[locale]
+ const copy=personnelRoleRecoveryCopy[locale]
  const [one,setOne]=useState<AssignableRole>(roleOne)
  const [two,setTwo]=useState<AssignableRole|'none'>(roleTwo??'none')
  const [firstState,firstAction,firstPending]=useActionState(savePersonnelRoleSlot,initialState)
@@ -35,6 +37,7 @@ export function PersonnelTwoRoleEditor({userId,roleOne,roleTwo,locale,origin='ad
    <form action={firstAction} className="grid content-start gap-2 rounded-lg border p-3">
     <input type="hidden" name="user_id" value={userId}/>
     <input type="hidden" name="personnel_origin" value={origin}/>
+    <input type="hidden" name="roles_revision" value={revision}/>
     <input type="hidden" name="role_two" value={roleTwo??'none'}/>
     <input type="hidden" name="save_slot" value="1"/>
     <label className="grid gap-1 text-sm font-semibold">{t.first}
@@ -43,12 +46,13 @@ export function PersonnelTwoRoleEditor({userId,roleOne,roleTwo,locale,origin='ad
      </select>
     </label>
     {one==='head'&&roleOne!=='head'&&<label className="flex items-start gap-2 text-xs"><input type="checkbox" name="confirm_head" value="yes" required/>{t.confirm}</label>}
-    <PendingSubmitButton pendingLabel="…" disabled={firstPending||conflict(one,roleTwo)} className="rounded-lg bg-violet-600 px-3 py-2 font-bold text-white">{t.save}</PendingSubmitButton>
-    {firstState.error&&<p role="alert" className="text-xs text-red-500">{firstState.error}</p>}
+    <PendingSubmitButton pendingLabel="…" disabled={firstPending||firstState.reload||secondState.reload||conflict(one,roleTwo)} className="rounded-lg bg-violet-600 px-3 py-2 font-bold text-white">{t.save}</PendingSubmitButton>
+    {firstState.reload?<div data-no-translate className="space-y-1 text-xs"><p role="alert">{copy.stale}</p><a href="" className="underline">{copy.reload}</a></div>:firstState.error&&<p role="alert" className="text-xs text-red-500">{firstState.error}</p>}
    </form>
    <form action={secondAction} className="grid content-start gap-2 rounded-lg border p-3">
     <input type="hidden" name="user_id" value={userId}/>
     <input type="hidden" name="personnel_origin" value={origin}/>
+    <input type="hidden" name="roles_revision" value={revision}/>
     <input type="hidden" name="role_one" value={roleOne}/>
     <input type="hidden" name="save_slot" value="2"/>
     <label className="grid gap-1 text-sm font-semibold">{t.second}
@@ -58,8 +62,8 @@ export function PersonnelTwoRoleEditor({userId,roleOne,roleTwo,locale,origin='ad
      </select>
     </label>
     {two==='head'&&roleTwo!=='head'&&<label className="flex items-start gap-2 text-xs"><input type="checkbox" name="confirm_head" value="yes" required/>{t.confirm}</label>}
-    <PendingSubmitButton pendingLabel="…" disabled={secondPending||conflict(roleOne,two==='none'?null:two)} className="rounded-lg bg-violet-600 px-3 py-2 font-bold text-white">{t.save}</PendingSubmitButton>
-    {secondState.error&&<p role="alert" className="text-xs text-red-500">{secondState.error}</p>}
+    <PendingSubmitButton pendingLabel="…" disabled={secondPending||firstState.reload||secondState.reload||conflict(roleOne,two==='none'?null:two)} className="rounded-lg bg-violet-600 px-3 py-2 font-bold text-white">{t.save}</PendingSubmitButton>
+    {secondState.reload?<div data-no-translate className="space-y-1 text-xs"><p role="alert">{copy.stale}</p><a href="" className="underline">{copy.reload}</a></div>:secondState.error&&<p role="alert" className="text-xs text-red-500">{secondState.error}</p>}
    </form>
   </div>
  </section>

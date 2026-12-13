@@ -5,7 +5,9 @@ import { approvePersonnelAccount } from '@/lib/actions/uptilldawn'
 import { nlRole } from '@/lib/ui-nl'
 import { PendingSubmitButton } from '@/components/ui/pending-submit-button'
 import {PersonnelTwoRoleEditor,type AssignableRole} from '@/components/admin/personnel-two-role-editor'
-import type {SupabaseClient} from '@supabase/supabase-js'
+import {readCompleteRowPages} from '@/lib/complete-row-pages'
+import {browserTimeoutSignal} from '@/lib/browser-timeout-signal'
+import {personnelRoleRevision,personnelRoleRecoveryCopy} from '@/lib/personnel-role-revision'
 import {requestUiLocale} from '@/lib/server-locale'
 import {translateQaBotName} from '@/lib/ui-translation-catalog-app'
 
@@ -16,27 +18,39 @@ export async function PersonnelApprovals({params,origin='admin'}:{params:Personn
   if(!current?.isAdmin)return null
   const s=await createClient()
   const locale=await requestUiLocale()
-  const [{data,error},{data:activeAssignments},{data:leadership},{data:storedRoles}]=await Promise.all([
+  const [{data,error},roleReads]=await Promise.all([
    s.rpc('upt_admin_personnel_details_v2'),
-   s.from('portal_role_assignments').select('user_id,portal,role,approved,revoked_at').eq('approved',true).is('revoked_at',null).limit(5000),
-   (s as unknown as SupabaseClient).from('upt_organization_leadership').select('slot,user_id'),
-   (s as unknown as SupabaseClient).from('upt_personnel_role_slots').select('user_id,role_one,role_two')
+   Promise.all([
+    readCompleteRowPages((from,to)=>s.from('portal_role_assignments').select('user_id,portal,role',{count:'exact'})
+     .eq('approved',true).is('revoked_at',null).in('portal',['promotion','administration'])
+     .in('role',['promoter','administrative_staff']).order('user_id').order('portal').order('role')
+     .range(from,to).abortSignal(browserTimeoutSignal(8000)),row=>row.user_id+':'+row.portal+':'+row.role),
+    readCompleteRowPages((from,to)=>s.from('upt_organization_leadership').select('slot,user_id',{count:'exact'})
+     .order('slot').range(from,to).abortSignal(browserTimeoutSignal(8000)),row=>row.slot),
+    readCompleteRowPages((from,to)=>s.from('upt_personnel_role_slots').select('user_id,role_one,role_two,updated_at',{count:'exact'})
+     .order('user_id').range(from,to).abortSignal(browserTimeoutSignal(8000)),row=>row.user_id),
+   ]).catch(()=>null)
   ])
-  type Leader={slot:string;user_id:string}
-  type Slots={user_id:string;role_one:AssignableRole;role_two:AssignableRole|null}
-  const positions=(leadership??[]) as Leader[]
-  const savedRoles=(storedRoles??[]) as Slots[]
+  const copy=personnelRoleRecoveryCopy[locale]
+  const roleUnavailable=<div data-no-translate className="space-y-2 rounded-xl border p-3">
+    <p role="alert">{copy.unavailable}</p><a href="" className="underline">{copy.reload}</a>
+  </div>
   const approved=(data||[]).filter(person=>person.approved)
-  const rolePair=(person:(typeof approved)[number]):{one:AssignableRole;two:AssignableRole|null}=>{
+  const rolePair=(person:(typeof approved)[number]):{one:AssignableRole;two:AssignableRole|null;revision:string}|null=>{
+    if(!roleReads)return null
+    const [activeAssignments,positions,savedRoles]=roleReads
     const saved=savedRoles.find(row=>row.user_id===person.id)
-    if(saved)return {one:saved.role_one,two:saved.role_two}
+    if(saved){
+     const revision=personnelRoleRevision(saved.updated_at)
+     return revision?{one:saved.role_one as AssignableRole,two:saved.role_two as AssignableRole|null,revision}:null
+    }
     const slot=positions.find(row=>row.user_id===person.id)?.slot
     const one:AssignableRole=slot==='head'?'head':slot==='left_hand'?'left_hand':slot==='right_hand'?'right_hand'
       :person.role==='admin'&&person.id===current.id?'head':person.role==='responsible_lead'?'responsible_lead':'staff'
-    const matches=(activeAssignments||[]).filter(row=>row.user_id===person.id&&row.approved&&!row.revoked_at)
+    const matches=activeAssignments.filter(row=>row.user_id===person.id)
     const two:AssignableRole|null=matches.some(row=>row.portal==='promotion'&&row.role==='promoter')?'promotion'
       :slot?null:matches.some(row=>row.portal==='administration'&&row.role==='administrative_staff')?'administration':null
-    return {one,two}
+    return {one,two,revision:'none'}
   }
   const pending=(data||[]).filter(person=>!person.approved).sort((a,b)=>Number(b.id===params.user)-Number(a.id===params.user))
 
@@ -99,12 +113,13 @@ export async function PersonnelApprovals({params,origin='admin'}:{params:Personn
     <section className="space-y-4" aria-label="Rollen en bevoegdheden">
       <header><h2 className="text-xl font-bold">Rollen en bevoegdheden</h2>
       <p className="text-sm text-muted-foreground">Alle goedgekeurde medewerkers hebben hier één of maximaal twee rollen. Hoofdadmin, Linkerhand en Rechterhand beheer je met dezelfde twee rolvelden — zonder extra beheermenu.</p></header>
+      {!roleReads&&roleUnavailable}
       {approved.map(person=>{
        const role=rolePair(person)
        return <article key={person.id} id={person.id===params.user?'approval-user-focus':undefined} className="space-y-2 rounded-2xl border p-4">
         <div><h3 className="font-bold">{translateQaBotName(person.full_name,locale)||'Naam ontbreekt'}</h3>
          <p className="break-all text-xs text-muted-foreground">{person.email||'Geen e-mail'}</p></div>
-        <details className="rounded-xl border p-3" open={person.id===params.user?true:undefined}><summary className="cursor-pointer text-sm font-semibold">Rollen beheren · {role.one}{role.two?` + ${role.two}`:""}</summary><PersonnelTwoRoleEditor userId={person.id} roleOne={role.one} roleTwo={role.two} locale={locale} origin={origin}/></details>
+        {role?<details className="rounded-xl border p-3" open={person.id===params.user?true:undefined}><summary className="cursor-pointer text-sm font-semibold">Rollen beheren · {role.one}{role.two?` + ${role.two}`:""}</summary><PersonnelTwoRoleEditor key={role.revision} userId={person.id} roleOne={role.one} roleTwo={role.two} revision={role.revision} locale={locale} origin={origin}/></details>:roleReads?roleUnavailable:null}
        </article>
       })}
     </section>

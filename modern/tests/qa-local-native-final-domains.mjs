@@ -1,6 +1,7 @@
 // Remaining positive acceptance tests. All writes use signed original-action
 // handlers; local SQL is reserved for fixture prerequisites and private evidence.
 import assert from 'node:assert/strict'
+import {decode} from '../../lib/migration/wire.ts'
 import {nativeAdminActionResponse as admin} from '../src/api/native-admin-actions.ts'
 import {nativeWaveTwoActionResponse as platformAction} from '../src/api/native-platform-actions.ts'
 import {nativeWaveThreeActionResponse as shiftAction} from '../src/api/native-event-shift-actions.ts'
@@ -89,11 +90,15 @@ export async function runFinalDomains(c){
   const who=await c.actor('bot-11-staff-en',false,false)
   const id='lib/actions/personnel-dual-roles.ts#savePersonnelRoleSlot'
   await verified(id,async()=>{
-   const fields={user_id:who.id,role_one:'staff',role_two:'promotion',save_slot:'2'}
+   const stored=await read(a.from('upt_personnel_role_slots').select('updated_at').eq('user_id',who.id),'DUAL_ROLE_REVISION')
+   const fields={user_id:who.id,role_one:'staff',role_two:'promotion',save_slot:'2',roles_revision:stored[0]?.updated_at??'none'}
    const result=await invoke(people,head,id,fields,{state:true})
    assert.ok(result.data.redirect?.includes('feedback=roles_saved'))
    const row=await one(a.from('upt_personnel_role_slots').select('role_one,role_two').eq('user_id',who.id),'DUAL_ROLE')
    assert.deepEqual(row,{role_one:'staff',role_two:'promotion'})
+   const stale=await invoke(people,head,id,{...fields,role_one:'responsible_lead',role_two:'none',save_slot:'1'},{state:true})
+   assert.equal(stale.data.refresh,false)
+   assert.deepEqual(decode(stale.data.value,new FormData()),{error:null,reload:true})
    const conflict=await invoke(people,head,id,{...fields,role_two:'responsible_lead'},{state:true})
    assert.ok(!conflict.data.redirect?.includes('feedback=roles_saved'))
    assert.deepEqual(await one(a.from('upt_personnel_role_slots').select('role_one,role_two').eq('user_id',who.id),'DUAL_ROLE_UNCHANGED'),row)

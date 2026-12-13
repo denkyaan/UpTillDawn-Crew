@@ -138,6 +138,40 @@ try{
  await query("insert into upt_organization_leadership(slot,user_id,managed_portal_grant) values('right_hand',$1,true)",[legacy])
  await actor(head);await query("select public.upt_leadership_assign('right_hand',null)")
  await actor(legacy);assert.equal(await hasAccess(),false,'legacy leadership-generated role is revoked when slot is removed')
+ // Apply the original table read policy to the synthetic schema before exercising the new invoker RPC.
+ await db.exec(`reset role;
+  alter table public.upt_personnel_role_slots enable row level security;
+  grant select on public.upt_personnel_role_slots to authenticated;
+  create policy upt_personnel_role_slots_admin_read on public.upt_personnel_role_slots
+    for select to authenticated using (public.upt_is_admin() or user_id=(select auth.uid()));`)
+ await db.exec(await readFile(new URL('../supabase/migrations/20261213090305_personnel_role_revision_guard.sql',import.meta.url),'utf8'))
+ const revision=(await query("select updated_at::text from public.upt_personnel_role_slots where user_id=$1",[rep])).rows[0].updated_at
+ const save=(first,second,expected,slot=1)=>query(
+  "select public.upt_admin_set_personnel_roles_if_current($1,$2,$3,false,$4,$5)",[rep,first,second,expected,slot])
+ const savedPair=()=>query("select role_one,role_two,updated_at::text from public.upt_personnel_role_slots where user_id=$1",[rep]).then(r=>r.rows[0])
+ const auditCount=()=>query("select count(*)::int as n from public.upt_audit_logs where entity_id=$1 and action='PERSONNEL_TWO_ROLES_CHANGED'",[rep]).then(r=>r.rows[0].n)
+ const startAudits=await auditCount()
+ await actor(head)
+ await assert.rejects(save('staff','promotion',null,2),{code:'40001'})
+ await save('staff','promotion',revision,2)
+ const updated=await savedPair()
+ assert.notEqual(updated.updated_at,revision)
+ assert.equal(updated.role_two,'promotion')
+ await assert.rejects(save('responsible_lead',null,revision),{code:'40001'})
+ await assert.rejects(save('responsible_lead',null,updated.updated_at),{code:'40001'})
+ assert.deepEqual(await savedPair(),updated)
+ await save('responsible_lead','promotion',updated.updated_at)
+ const final=await savedPair()
+ assert.equal(final.role_one,'responsible_lead')
+ assert.equal(final.role_two,'promotion')
+ for(const id of [null,staff,blocked,left]){
+  await actor(id)
+  await assert.rejects(save('staff',null,final.updated_at),{code:'42501'})
+ }
+ await db.exec('reset role')
+ assert.deepEqual(await savedPair(),final)
+ assert.equal(await auditCount(),startAudits+2,'only the two confirmed saves may write audit rows')
+ console.log('Personnel roles: stale revision and changed untouched slot rejected, second role retained, no unauthorized or duplicate writes.')
  // Re-run the exact CI lifecycle SQL with the original profile guard and
  // synthetic auth profile provisioning, entirely inside disposable PGlite.
  await db.exec(`reset role;
