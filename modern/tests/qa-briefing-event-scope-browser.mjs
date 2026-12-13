@@ -163,8 +163,14 @@ try{
       const draft=article.locator('textarea[name=body]')
       await draft.fill('Unsaved edit')
       await article.getByText(unavailable,{exact:true}).waitFor({timeout:3500})
-      await touch(article.getByRole('button',{name:reload,exact:true}))
-      await article.getByRole('button',{name:reload,exact:true}).waitFor()
+      const retryButton=article.getByRole('button',{name:reload,exact:true})
+      const [denied]=await Promise.all([
+       page.waitForResponse(response=>response.request().method()==='POST'&&
+        new URL(response.url()).pathname==='/storage/v1/object/sign/work-media/'+photoFixture.storage_path),
+       touch(retryButton),
+      ])
+      assert.equal(denied.status(),403)
+      await retryButton.and(article.locator('button:not(:disabled)')).waitFor()
       assert.equal(mediaAttempts,1)
       assert.doesNotMatch(await article.textContent(),/PRIVATE/)
       await touch(article.getByRole('button',{name:reload,exact:true}))
