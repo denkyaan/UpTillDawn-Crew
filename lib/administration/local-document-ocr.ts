@@ -165,6 +165,7 @@ async function recognizeWithDeadline(
     if(plain.length>=32){
      texts.push(plain)
     }else{
+     const {viewport,width,height}=boundedPdfViewport(page)
      if(!worker){
       const tesseract=await loadTesseract()
       cancelled()
@@ -176,12 +177,9 @@ async function recognizeWithDeadline(
       })
      }
      cancelled()
-     const base=page.getViewport({scale:1})
-     const ratio=Math.min(2,Math.sqrt(2_800_000/(base.width*base.height)))
-     const viewport=page.getViewport({scale:Math.max(0.5,ratio)})
      canvas=documentGlobalCanvas()
-     canvas.width=Math.max(1,Math.ceil(viewport.width))
-     canvas.height=Math.max(1,Math.ceil(viewport.height))
+     canvas.width=width
+     canvas.height=height
      const context=canvas.getContext("2d",{willReadFrequently:true})
      if(!context)throw new Error("local_ocr_canvas_unavailable")
      await page.render({canvasContext:context,viewport,canvas}).promise
@@ -204,5 +202,24 @@ async function recognizeWithDeadline(
   clearCanvas()
   await Promise.all([stopPdf(),stopWorker()])
  }
+}
+const maxCanvasEdge=4096
+const maxCanvasPixels=2_800_000
+function boundedPdfViewport(page:PdfPage){
+ const base=page.getViewport({scale:1})
+ if(!Number.isFinite(base.width)||!Number.isFinite(base.height)||base.width<=0||base.height<=0)
+  throw new Error("local_ocr_pdf_dimensions_invalid")
+ // Leave room for rounding both edges up. A minimum scale would make large
+ // pages exceed the pixel budget and stall constrained devices again.
+ const available=maxCanvasPixels-2*maxCanvasEdge-1
+ const scale=Math.min(2,Math.sqrt(available/base.width/base.height),(maxCanvasEdge-1)/base.width,(maxCanvasEdge-1)/base.height)
+ if(!Number.isFinite(scale)||scale<=0)
+  throw new Error("local_ocr_pdf_dimensions_invalid")
+ const viewport=page.getViewport({scale})
+ const width=Math.ceil(viewport.width),height=Math.ceil(viewport.height)
+ if(!Number.isFinite(width)||!Number.isFinite(height)||width<1||height<1||
+    width>maxCanvasEdge||height>maxCanvasEdge||width*height>maxCanvasPixels)
+  throw new Error("local_ocr_pdf_dimensions_invalid")
+ return {viewport,width,height}
 }
 function documentGlobalCanvas(){return window.document.createElement("canvas")}
