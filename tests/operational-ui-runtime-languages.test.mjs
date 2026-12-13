@@ -9,9 +9,9 @@ const hook=registerHooks({resolve(specifier,context,nextResolve){
 }})
 let runtime,system
 try{
- const module=await import('../lib/ui-translation-runtime.ts')
- runtime=module.translateRuntimeUi
- system=module.translateSystemMessage
+ const translations=await import('../lib/ui-translation-runtime.ts')
+ runtime=translations.translateRuntimeUi
+ system=translations.translateSystemMessage
 }finally{hook.deregister()}
 
 const locales=['nl','fr','en','de']
