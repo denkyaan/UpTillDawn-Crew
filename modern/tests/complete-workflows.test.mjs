@@ -5,16 +5,18 @@ import {workflowCopy} from "../src/shared/workflow-copy.ts"
 import {languages} from "../src/shared/i18n.ts"
 import {validReviewReason,validateCheckinDecision} from "../src/shared/approval-validation.ts"
 const read=p=>readFileSync(new URL("../src/"+p,import.meta.url),"utf8")
-test("mounted promotion proof uses an owned started assignment and cleans up failed registration",()=>{
+test("mounted promotion proof uses an owned started assignment and preserves photos after uncertain registration",()=>{
  const src=read("api/native-final-operations-actions.ts")
  const screen=readFileSync(new URL("../../app/(app)/portals/promotion/tasks/page.tsx",import.meta.url),"utf8")
  assert.ok(src.includes('db.storage.from("work-media").upload(path,file'))
  assert.ok(src.includes('crypto.subtle.digest("SHA-256",bytes)'))
- assert.ok(src.includes('p_assignment:id,p_storage_path:proof.path,p_sha256:proof.hash'))
+ assert.ok(src.includes('p_assignment:subject,p_storage_path:proof.path,p_sha256:proof.hash'))
  assert.ok(src.includes('rpc("upt_submit_promotion_evidence"'))
  assert.ok(src.includes('.eq("id",id).eq("user_id",actor.id).maybeSingle()'))
  assert.ok(src.includes('assignment.status!=="IN PROGRESS"'))
- assert.ok(src.includes('client.storage.from("work-media").remove([proof.path])'))
+ assert.ok(src.includes('confirmPromotionPhoto(client,actor.id,id,false,proof)'))
+ assert.ok(src.includes('promotion_photo_unconfirmed'))
+ assert.ok(!src.includes('client.storage.from("work-media").remove([proof.path])'))
  assert.ok(screen.includes("action={submitPromotionEvidence}"))
  assert.ok(screen.includes('accept="image/png,image/jpeg,image/webp"'))
  assert.ok(screen.includes("file.size>10*1024*1024"))
