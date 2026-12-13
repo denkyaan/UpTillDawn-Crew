@@ -30,6 +30,12 @@ const olderFixtures=Array.from({length:100},(_,i)=>({
  ...incident('8c89a000-0000-4000-8000-'+String(i+1).padStart(12,'0'),two,'Synthetic recent incident '+i),
  photo_path:i<2?recentPhoto:null,
 }))
+const intakeLabels={
+ nl:['Evenement','Werkplek (optioneel)','Betrokken personen (optioneel)','Wat is er aan de hand?'],
+ en:['Event','Workplace (optional)','People involved (optional)','What is happening?'],
+ fr:['Événement','Poste de travail (facultatif)','Personnes impliquées (facultatif)','Que se passe-t-il ?'],
+ de:['Veranstaltung','Arbeitsplatz (optional)','Beteiligte Personen (optional)','Was ist passiert?'],
+}
 const labels={nl:'Opnieuw proberen',fr:'Réessayer',en:'Try again',de:'Erneut versuchen'}
 const server=createServer(async(req,res)=>{
  const {pathname}=new URL(req.url,origin), asset=pathname.startsWith('/assets/')||pathname.includes('.')?pathname:'/index.html'
@@ -251,6 +257,15 @@ try{
     outage='incidents'
     await start(target)
     await page.locator('form textarea[name="message"]').waitFor()
+    const form=page.locator('form').filter({has:page.locator('[data-action="incident-submit"]')})
+    const [eventLabel,workplaceLabel,peopleLabel,descriptionLabel]=intakeLabels[locale]
+    for(const [name,label,role] of [['event',eventLabel,'combobox'],['workplace',workplaceLabel,'combobox'],
+      ['people_involved',peopleLabel,'textbox'],['message',descriptionLabel,'textbox']]){
+     const control=form.getByRole(role,{name:label,exact:true})
+     assert.equal(await control.getAttribute('name'),name)
+     assert.equal(await control.locator('xpath=ancestor::label').count(),1)
+    }
+
     await recover(target,'list')
     outage='event_emergency_information'
     await start(target)

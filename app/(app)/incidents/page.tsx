@@ -221,6 +221,7 @@ export default async function Page({searchParams,officeHelp=false,promotionHelp=
       {(incidentCount??0)>100&&<p role="status">{olderSelectionIncluded?dossierCopy.cappedWithSelection:dossierCopy.capped}</p>}
     </div>}
     {!isAdmin&&!dossier&&<IncidentForm
+      locale={locale}
       userId={user.id}
       events={(events||[]).filter(event=>activeShifts.some(shift=>shift.event_id===event.id)||
         promotionHelp&&event.id===currentContext?.event_id)}
