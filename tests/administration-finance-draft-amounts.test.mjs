@@ -41,18 +41,17 @@ test('financial attachment uploads require canonical UUIDs and editable document
  assert.ok(action.includes("upsert:false"))
 })
 
-test('failed financial attachment metadata insert cleans up uploaded private storage object',()=>{
+test('finance cleans its new private object only after a definite duplicate rejection',()=>{
  const start=source.indexOf('async function uploadFinancialAttachment(')
  const end=source.indexOf('\nexport const dynamic',start)
  const action=source.slice(start,end)
- assert.ok(action.includes("if(linkError){"))
- assert.ok(action.includes(".from('admin-financial-attachments').remove([path])"))
- assert.ok(action.indexOf(".remove([path])")>action.indexOf("if(linkError){"))
- // The new workflow distinguishes duplicate fingerprints from unrelated
- // metadata failures; every failure path must clean private storage first.
- const cleanup=action.indexOf(".remove([path])",action.indexOf("if(linkError){"))
- const result=action.indexOf("redirect(location+'?'",action.indexOf("if(linkError){"))
- assert.ok(cleanup>=0&&result>cleanup)
+ const duplicate=action.indexOf("if(outcome==='duplicate')")
+ const cleanup=action.indexOf(".from('admin-financial-attachments').remove([path])")
+ const unconfirmed=action.indexOf("if(outcome==='unconfirmed')")
+ assert.ok(action.indexOf('confirmFinancialAttachment(')<duplicate)
+ assert.ok(duplicate>=0&&cleanup>duplicate&&unconfirmed>cleanup)
+ assert.equal((action.match(/\.remove\(\[path\]\)/g)||[]).length,1)
+ assert.match(action,/if\(outcome==='unconfirmed'\)redirect\(location\+'\?attachmentUnconfirmed=1'\)/)
 })
 
 test('adding invoice lines validates the complete canonical document UUID',()=>{
