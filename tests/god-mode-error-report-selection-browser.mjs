@@ -25,7 +25,7 @@ const reports=ids.map((id,i)=>({
  id,route:'/fixture/'+i,error_name:'Incident '+String.fromCharCode(65+i),error_message:'synthetic only '+i,
  status:'needs_maker',reported_count:1,last_reported_at:'2026-01-01T00:00:00Z',created_at:'2026-01-01T00:00:00Z',
 }))
-let posts=[],closed=[],readMode='ok',closureMode='ok',reportReads=0
+let posts=[],closed=[],readMode='ok',closureMode='ok',reportReads=0,exactReads=[]
 const server=createServer(async(req,res)=>{
  const url=new URL(req.url,'http://127.0.0.1')
  const json=(value,code=200)=>{res.statusCode=code;res.setHeader('content-type','application/json');return res.end(JSON.stringify(value))}
@@ -36,12 +36,14 @@ const server=createServer(async(req,res)=>{
  }
  if(url.pathname==='/api/god/error-reports'&&req.method==='GET'){
   if(url.searchParams.has('id')){
-   assert.equal(url.searchParams.get('id'),ids[0])
+   const id=url.searchParams.get('id')
+   assert.ok(ids.includes(id))
+   exactReads.push(id)
    if (readMode==='down'||readMode==='exact-down')return json({error:'fixture exact unavailable'},503)
    if (readMode==='closed')return json({report:null})
    if (readMode==='mismatch')return json({report:reports[1]})
    if (readMode==='slow')await new Promise(r=>setTimeout(r,700))
-   return json({report:reports[0]})
+   return json({report:reports.find(report=>report.id===id)})
   }
   reportReads++
   if(readMode==='down')return json({error:'fixture list unavailable'},503)
@@ -120,15 +122,29 @@ try{
   await tap(page.getByRole('article').filter({hasText:'Incident B'}).getByRole('button',{name:'AI OPLOSSEN',exact:true}))
   await link(ids[1]).waitFor()
   await prompt.fill('Explicit direction about incident B only')
+  const beforeSelectionRefresh=exactReads.length
   await refresh()
+  assert.deepEqual(exactReads.slice(beforeSelectionRefresh),[ids[1]],'refresh only verifies the manually selected incident')
   assert.equal(await link(ids[0]).count(),0,'refresh must not rebind the prompt to the stale notification link')
   await link(ids[1]).waitFor()
+  readMode='exact-down'
+  const beforeUnavailable=exactReads.length
+  await refresh()
+  assert.deepEqual(exactReads.slice(beforeUnavailable),[ids[1]])
+  await page.getByText(copy[1],{exact:true}).waitFor()
+  await link(ids[1]).waitFor()
+  assert.equal(await prompt.inputValue(),'Explicit direction about incident B only')
+  readMode='old'
+  await refresh()
+  assert.equal(await page.getByText(copy[1],{exact:true}).count(),0)
   const before=posts.length
   await tap(page.getByRole('button',{name:executeName,exact:true}))
   await page.getByText('Fixture only',{exact:true}).waitFor()
   assert.deepEqual(posts.slice(before),[{message:'Explicit direction about incident B only',errorReportId:ids[1]}])
   await tap(page.getByRole('button',{name:'Loskoppelen',exact:true}))
+  const afterDetach=exactReads.length
   await refresh()
+  assert.equal(exactReads.length,afterDetach,'an explicitly disconnected incident is not verified again')
   assert.equal(await link(ids[0]).count()+await link(ids[1]).count(),0,'an explicitly disconnected incident stays disconnected')
   await visit('closed')
   await page.getByText(copy[0],{exact:true}).waitFor()
