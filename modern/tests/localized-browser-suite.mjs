@@ -86,6 +86,7 @@ const files=[
   'modern/tests/qa-offline-urgent-receipt-browser.mjs',
   'modern/tests/qa-offline-worker-cache-refresh-browser.mjs',
   'modern/tests/qa-local-weeztix-camera.mjs',
+  'modern/tests/qa-entrance-camera-start-recovery-browser.mjs',
 ]
 const portGroups={
   'qa-office-transient-access-browser.mjs':'55320',
