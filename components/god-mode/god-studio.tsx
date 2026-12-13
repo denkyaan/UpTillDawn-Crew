@@ -14,6 +14,7 @@ import {LANGUAGE_APPLIED_EVENT,initialUiLocale,parseUiLocale,type SupportedUiLoc
 import {editablePath,summarizeChanges,type SourceChange,type SourceEntry,type SourceTarget} from '@/lib/god-studio'
 import {humanizeAppError} from '@/lib/client-error-message'
 import {withRequestDeadline} from '@/lib/request-deadline'
+import {readGodStudioHistory,type GodHistoryCommit as Commit,type GodHistoryPull as Pull} from '@/lib/god-studio-history'
 import {translateGodUi} from '@/lib/ui-translation-catalog-god'
 import {makerIncidentPrompt,pendingMakerIncidents,validExactMakerReport} from '@/lib/god-mode-error-triage'
 import targets from '@/lib/god-source-index.json'
@@ -47,6 +48,12 @@ const releaseChecksCopy={
  en:{check:'View tests',refresh:'Refresh status',loading:'Loading test status…',failed:'Test status could not be confirmed. Try again.',empty:'No tests found for this version yet.',log:'open log'},
  fr:{check:'Voir les tests',refresh:'Actualiser le statut',loading:'Chargement du statut des tests…',failed:'Statut des tests non confirmé. Réessayez.',empty:'Aucun test trouvé pour cette version.',log:'ouvrir le journal'},
  de:{check:'Tests ansehen',refresh:'Status aktualisieren',loading:'Teststatus wird geladen…',failed:'Teststatus nicht bestätigt. Versuche es erneut.',empty:'Für diese Version wurden noch keine Tests gefunden.',log:'Protokoll öffnen'},
+} as const
+const historyFailureCopy={
+ nl:'De versiegeschiedenis kon niet worden gecontroleerd. Kies Status vernieuwen om het opnieuw te proberen.',
+ en:'Version history could not be verified. Select Refresh status to retry.',
+ fr:'L’historique des versions n’a pas pu être vérifié. Sélectionnez Actualiser le statut pour réessayer.',
+ de:'Der Versionsverlauf konnte nicht geprüft werden. Wähle Status aktualisieren, um es erneut zu versuchen.',
 } as const
 const managedGitHubCopy={
  nl:{on:'De server leest GitHub zonder persoonlijk token. Schrijftoegang staat hier los van.',pending:'De beheerde verbinding is ingesteld, maar lezen is nog niet bevestigd.',invalid:'De GitHub-instelling op de server is onvolledig of hoort bij een andere omgeving.',absent:'Op deze server is geen beheerde GitHub-leestoegang ingesteld.',unavailable:'GitHub kon tijdelijk niet worden gelezen.',limited:'GitHub beperkt de aanvragen. Probeer het later opnieuw.',check:'GitHub-status opnieuw controleren'},
@@ -103,8 +110,6 @@ const githubStatusCopy={
  de:{personal:'Persönliche GitHub-Verbindung',setup:'Persönlichen Token einrichten',link:'GitHub verbinden',unlink:'Trennen',saved:'Persönlicher GitHub-Token gespeichert.',linked:'verbunden',unlinked:'nicht verbunden',unknown:'Status nicht bestätigt',unverified:'Ein GitHub-Token ist gespeichert. Sein Zugriff konnte noch nicht geprüft werden. Du kannst ihn trotzdem ersetzen oder trennen.'},
 } as const
 type Proposal={number:number;url:string;sha:string;branch:string}
-type Commit={sha:string;html_url:string;commit:{message:string;author:{date:string}}}
-type Pull={number:number;html_url:string;title:string;head:{sha:string;ref:string}}
 type Run={id:number;name:string;head_sha:string;status:string;conclusion:string|null;html_url:string}
 type PullChecks={number:number;sha:string}&({state:'loading'|'failed'}|{state:'loaded';runs:Run[]})
 type RecoveryReport={
@@ -203,6 +208,7 @@ export function GodStudio(){
   const [verificationNote,setVerificationNote]=useState('')
   const [proposal,setProposal]=useState<Proposal|null>(null)
   const [history,setHistory]=useState<Commit[]>([])
+  const [historyState,setHistoryState]=useState<'idle'|'loading'|'ready'|'failed'>('idle')
   const [pulls,setPulls]=useState<Pull[]>([])
   const [pullChecks,setPullChecks]=useState<PullChecks|null>(null)
   const [credential,setCredential]=useState('')
@@ -394,8 +400,13 @@ export function GodStudio(){
     }
   }
   async function loadHistory(){
-    setPullChecks(null)
-    const data=await api<{commits:Commit[];pulls:Pull[]}>('/api/god/source?action=history');setHistory(data.commits);setPulls(data.pulls)
+    setPullChecks(null);setHistoryState('loading')
+    try{
+      const data=await withRequestDeadline(12_000,signal=>api<unknown>('/api/god/source?action=history',undefined,'GET',signal))
+      const verified=readGodStudioHistory(data)
+      if(!verified)throw Error('Unconfirmed history')
+      setHistory(verified.commits);setPulls(verified.pulls);setHistoryState('ready')
+    }catch{setHistoryState('failed')}
   }
   async function askAi(){
     const selected=Array.from(new Set([path,...changes.map(c=>c.path)])).filter(Boolean)
@@ -643,6 +654,7 @@ export function GodStudio(){
     {tab==='sql'&&<GodSqlEditor key={environment} environment={environment}/>}
     {tab==='roles'&&<GodModeEditor/>}
     {tab==='versions'&&<section className="space-y-4"><h2 className="text-xl font-black">Versies, tests & publicatie</h2><p className="text-sm text-muted-foreground">Concept → automatische tests → publiceren op main → Cloudflare-build. Bij een mislukte build blijft de vorige appversie live. Databasewijzigingen staan los van broncodeherstel.</p><button disabled={busy} onClick={()=>void action(loadHistory)} className="rounded-xl border px-4 py-2">{checksCopy.refresh}</button>
+      {historyState==='failed'&&<p role="status" className="rounded border border-amber-500/40 p-3 text-sm">{historyFailureCopy[locale]}</p>}
       {proposal&&<a href={proposal.url} target="_blank" rel="noreferrer" className="block text-violet-400 underline">Laatst opgeslagen voorstel #{proposal.number}</a>}
       {pulls.map(p=>{
         const result=pullChecks?.number===p.number&&pullChecks.sha===p.head.sha?pullChecks:null
@@ -651,7 +663,7 @@ export function GodStudio(){
           <p className="font-mono text-xs">{p.head.sha.slice(0,8)}</p>
           <div className="flex flex-wrap gap-2">
             <button type="button" disabled={busy} onClick={()=>void action(()=>loadPullChecks(p))} className="rounded-xl border px-4 py-2">{checksCopy.check}</button>
-            <button disabled={busy||!connected} onClick={()=>void action(async()=>{const data=await api<{notice:string}>('/api/god/source',{action:'publish',number:p.number,sha:p.head.sha});setMessage(data.notice);await loadHistory();await load()})} className="rounded-xl bg-violet-600 px-4 py-2 font-bold text-white disabled:opacity-50">Geteste versie publiceren</button>
+            <button disabled={busy||!connected||historyState!=='ready'} onClick={()=>void action(async()=>{const data=await api<{notice:string}>('/api/god/source',{action:'publish',number:p.number,sha:p.head.sha});setMessage(data.notice);await loadHistory();await load()})} className="rounded-xl bg-violet-600 px-4 py-2 font-bold text-white disabled:opacity-50">Geteste versie publiceren</button>
           </div>
           {result&&<div role="status" className="space-y-2 text-sm">
             {result.state==='loading'?checksCopy.loading:result.state==='failed'?checksCopy.failed:
@@ -659,7 +671,7 @@ export function GodStudio(){
           </div>}
         </article>
       })}
-      <h3 className="pt-3 font-black">Broncodegeschiedenis</h3>{history.map(c=><article key={c.sha} className="flex flex-wrap items-center justify-between gap-3 rounded-xl border p-3"><div><a href={c.html_url} target="_blank" rel="noreferrer" className="text-sm font-bold underline">{c.commit.message.split('\n')[0]}</a><p className="text-xs text-muted-foreground">{c.sha.slice(0,8)} · {new Date(c.commit.author.date).toLocaleString('nl-BE')}</p></div><button disabled={busy||!connected} onClick={()=>setRestore(c.sha)} className="rounded border px-3 py-2 text-xs">Herstelvoorstel</button></article>)}{restore&&<div className="space-y-2 rounded-xl border border-amber-500 p-4"><p>Broncode naar {restore.slice(0,8)} herstellen? Dit maakt een nieuw voorstel dat eerst getest moet worden. Gegevens worden niet teruggezet.</p><button disabled={busy} onClick={()=>void action(async()=>{const data=await api<{proposal:Proposal}>('/api/god/source',{action:'restore',target:restore,base});setProposal(data.proposal);setRestore('');await loadHistory()})} className="rounded bg-violet-600 px-4 py-2 text-white">Herstelvoorstel maken</button><button onClick={()=>setRestore('')} className="ml-2 rounded border px-4 py-2">Annuleren</button></div>}</section>}
+      <h3 className="pt-3 font-black">Broncodegeschiedenis</h3>{history.map(c=><article key={c.sha} className="flex flex-wrap items-center justify-between gap-3 rounded-xl border p-3"><div><a href={c.html_url} target="_blank" rel="noreferrer" className="text-sm font-bold underline">{c.commit.message.split('\n')[0]}</a><p className="text-xs text-muted-foreground">{c.sha.slice(0,8)} · {new Date(c.commit.author.date).toLocaleString('nl-BE')}</p></div><button disabled={busy||!connected||historyState!=='ready'} onClick={()=>setRestore(c.sha)} className="rounded border px-3 py-2 text-xs">Herstelvoorstel</button></article>)}{restore&&<div className="space-y-2 rounded-xl border border-amber-500 p-4"><p>Broncode naar {restore.slice(0,8)} herstellen? Dit maakt een nieuw voorstel dat eerst getest moet worden. Gegevens worden niet teruggezet.</p><button disabled={busy||historyState!=='ready'} onClick={()=>void action(async()=>{const data=await api<{proposal:Proposal}>('/api/god/source',{action:'restore',target:restore,base});setProposal(data.proposal);setRestore('');await loadHistory()})} className="rounded bg-violet-600 px-4 py-2 text-white">Herstelvoorstel maken</button><button onClick={()=>setRestore('')} className="ml-2 rounded border px-4 py-2">Annuleren</button></div>}</section>}
     {tab==='connections'&&<section className="space-y-5"><h2 className="text-xl font-black">{tabNames[locale].connections}</h2><p className="text-sm text-muted-foreground">{dbAccess.intro}</p><div className="space-y-3 rounded-xl border p-4"><h3 className="font-bold">GitHub</h3><p className="text-sm">{githubStatusCopy[locale].personal} · {connected?githubStatusCopy[locale].linked:githubCredentialStored===false?githubStatusCopy[locale].unlinked:githubStatusCopy[locale].unknown}</p>{githubCredentialStored&&!connected&&<p role="status" className="text-sm text-amber-600 dark:text-amber-400">{githubCredentialDenied?rejectedGitHubKey[locale]:githubStatusCopy[locale].unverified}</p>}{(managedGitHubRead||managedGitHubSetup)&&<p role="status" className="text-sm">{managedGitHubCopy[locale][managedGitHubRead?'on':managedGitHubSetup==='configured'?'pending':managedGitHubSetup==='invalid'?'invalid':'absent']}</p>}{githubReadFailure&&<p role="status" className="text-sm">{managedGitHubCopy[locale][githubReadFailure]}</p>}<button type="button" disabled={githubChecking||busy} onClick={()=>{setMessage('');setGitHubChecking(true);setGitHubChecks(n=>n+1)}} className="rounded border px-3 py-2 text-sm">{managedGitHubCopy[locale].check}</button><a href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noreferrer" className="block text-sm text-violet-400 underline">{githubStatusCopy[locale].setup}</a><input aria-label={translateGodUi('Persoonlijke GitHub-sleutel',locale)} type="password" autoComplete="off" value={credential} onChange={e=>setCredential(e.target.value)} placeholder={translateGodUi('Persoonlijke GitHub-sleutel',locale)} className="w-full rounded-xl border bg-background p-3"/><div className="flex gap-2"><button disabled={busy||!credential} onClick={()=>void action(async()=>{await api('/api/god/connection',{credential});githubCredentialVersion.current++;setCredential('');setConnected(true);setGithubCredentialDenied(false);setGithubCredentialStored(true);setMessage(githubStatusCopy[locale].saved)})} className="rounded-xl bg-violet-600 px-4 py-2 text-white">{githubStatusCopy[locale].link}</button><button disabled={busy||!githubCredentialStored} onClick={()=>void action(async()=>{await api('/api/god/connection',undefined,'DELETE');githubCredentialVersion.current++;setConnected(false);setGithubCredentialDenied(false);setGithubCredentialStored(false)})} className="rounded-xl border px-4 py-2">{githubStatusCopy[locale].unlink}</button></div></div>
       <ManagedDatabaseChecks key={environment} locale={locale} environment={environment}/>
       <details className="space-y-3 rounded-xl border p-4">

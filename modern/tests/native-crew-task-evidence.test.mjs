@@ -1,0 +1,91 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import {encode} from '../../lib/migration/wire.ts'
+import {finalCrewActionResponse} from '../src/api/native-final-crew-actions.ts'
+
+const key=n=>'71000000-0000-4000-8000-'+String(n).padStart(12,'0')
+const [actor,event,workplace,first,second,task,briefing]=Array.from({length:7},(_,i)=>key(i+1))
+const origin='https://fixture.invalid'
+function request(action,fields){
+ const id='lib/actions/uptilldawn.ts#'+action
+ const form=new FormData()
+ for(const [name,value] of fields)form.append(name,value)
+ const body=new FormData();body.set('_id',id);body.set('_args',JSON.stringify(encode([form],body)))
+ return [new Request(origin+'/api/migration/actions',{method:'POST',headers:{Origin:origin,'Sec-Fetch-Site':'same-origin','X-UpTillDawn-Action-Hint':id},body}),id]
+}
+function fixture({unavailable=false,assignmentFails=false,updateFails=false}={}){
+ const changes=[],reads=[]
+ const db={
+  auth:{getUser:async()=>({data:{user:{id:actor}},error:null})},
+  rpc:async(name,args)=>{
+   if(name==='upt_current_session_context')return {data:[{id:actor,approved:true,role:'admin',effective_role:'admin',is_owner:false,account_blocked:false}],error:null}
+   if(name==='upt_is_admin')return {data:true,error:null}
+   if(name==='upt_create_assigned_task'){changes.push([name,args]);return {data:task,error:null}}
+   if(name==='upt_assign_task'){changes.push([name,args]);return {data:null,error:assignmentFails?{message:'ordinary assignment failure'}:null}}
+   assert.fail('Unexpected RPC: '+name)
+  },
+  from(table){
+   let operation='read',filters=[],payload
+   const q={
+    select:()=>q,eq:(key,value)=>{filters.push([key,value]);return q},
+    in:(key,value)=>{filters.push([key,value]);return q},
+    update(value){operation='update';payload=value;return q},
+    insert(value){operation='insert';payload=value;return q},
+    delete(){operation='delete';return q},
+    single:async()=>{
+     if(operation==='insert'){
+      changes.push([operation,table,payload]); assert.equal(table,'briefings')
+      return {data:{id:briefing},error:null}
+     }
+     reads.push([table,filters])
+     assert.ok(['workplaces','briefings'].includes(table))
+     return {data:{event_id:event,is_active:true,workplace_id:workplace},error:null}
+    },
+    then(resolve,reject){
+     if(operation!=='read'){
+      changes.push([operation,table,payload,filters])
+      return Promise.resolve({error:operation==='update'&&updateFails?{message:'fixture unavailable'}:null}).then(resolve,reject)
+     }
+     reads.push([table,filters])
+     assert.ok(['event_members','event_availability'].includes(table))
+     const data=table==='event_availability'&&unavailable?[{user_id:first}]:[{user_id:first},{user_id:second}]
+     return Promise.resolve({data,error:null}).then(resolve,reject)
+    }
+   };return q
+  }
+ }
+ return {db,changes,reads}
+}
+const taskFields=[['event_id',event],['workplace_id',workplace],['title','  Tafel opbouwen  '],
+ ['description','Materiaal klaarzetten'],['user_id',first],['user_id',first],['user_id',second]]
+async function call(f,action,fields){
+ const [req,id]=request(action,fields)
+ return finalCrewActionResponse(req,f.db,id)
+}
+test('crew task writes exactly one assignment per available attendee in the workplace',async()=>{
+ const f=fixture()
+ assert.equal((await call(f,'createTask',taskFields)).status,200)
+ assert.deepEqual(f.changes,[
+  ['upt_create_assigned_task',{p_event:event,p_workplace:workplace,p_user:first,p_title:'Tafel opbouwen',p_description:'Materiaal klaarzetten'}],
+  ['upt_assign_task',{p_task:task,p_user:second}]
+ ])
+ for(const table of ['event_members','event_availability'])assert.ok(f.reads.some(([name,filters])=>name===table&&filters.some(([field,value])=>field==='event_id'&&value===event)))
+})
+test('unavailable crew receives nothing; failed second assignment cleans up the incomplete task',async()=>{
+ const f=fixture({unavailable:true})
+ assert.equal((await call(f,'createTask',taskFields)).status,422)
+ assert.deepEqual(f.changes,[])
+ const w=fixture({assignmentFails:true})
+ assert.equal((await call(w,'createTask',taskFields)).status,422)
+ assert.deepEqual(w.changes.at(-1),['delete','tasks',undefined,[['id',task]]])
+})
+test('new briefing stays on its workplace event and an edit checks the exact briefing ID',async()=>{
+ const f=fixture()
+ const fields=[['title','  Crew briefing '],['body',' Veiligheidsinstructies lezen ']]
+ assert.equal((await call(f,'createBriefing',[...fields,['workplace_id',workplace]])).status,200)
+ assert.deepEqual(f.changes,[['insert','briefings',{event_id:event,workplace_id:workplace,title:'Crew briefing',body:'Veiligheidsinstructies lezen',created_by:actor}]])
+ const w=fixture({updateFails:true})
+ assert.equal((await call(w,'updateBriefing',[...fields,['id',briefing]])).status,422)
+ assert.deepEqual(w.reads,[['briefings',[['id',briefing]]]])
+ assert.deepEqual(w.changes,[['update','briefings',{title:'Crew briefing',body:'Veiligheidsinstructies lezen'},[['id',briefing]]]])
+})

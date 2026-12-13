@@ -108,6 +108,13 @@ const managedWords={
  fr:['Le serveur lit GitHub','La connexion gérée est configurée'],
  de:['Der Server liest GitHub','Die verwaltete Verbindung ist eingerichtet'],
 }
+const historyOnly=process.env.UPT_GOD_HISTORY_ONLY==='1'
+const historyWords={
+ nl:['Versies & CI','Status vernieuwen','De versiegeschiedenis kon niet worden gecontroleerd. Kies Status vernieuwen om het opnieuw te proberen.'],
+ en:['Versions & CI','Refresh status','Version history could not be verified. Select Refresh status to retry.'],
+ fr:['Versions & CI','Actualiser le statut','L’historique des versions n’a pas pu être vérifié. Sélectionnez Actualiser le statut pour réessayer.'],
+ de:['Versionen & CI','Status aktualisieren','Der Versionsverlauf konnte nicht geprüft werden. Wähle Status aktualisieren, um es erneut zu versuchen.'],
+}
 const statusWords={
  nl:['GitHub-status opnieuw controleren','De GitHub-instelling op de server is onvolledig','GitHub kon tijdelijk niet worden gelezen.','GitHub beperkt de aanvragen.','Op deze server is geen beheerde GitHub-leestoegang ingesteld.'],
  en:['Check GitHub status again','The server’s GitHub configuration is incomplete','GitHub reads are temporarily unavailable.','GitHub is limiting requests.','Managed GitHub reads are not configured on this server.'],
@@ -126,6 +133,54 @@ try{
   page.setDefaultTimeout(5000)
   page.on('pageerror',error=>console.error('fixture page error:',error.message))
   const tap=target=>mobile?target.tap():target.click()
+  if(historyOnly){
+   const [release,refresh,failed]=historyWords[locale]
+   const origin='http://127.0.0.1:'+server.address().port
+   const historyUrl=origin+'/api/god/source?action=history'
+   let mode='stalled',reads=0,unexpected=0,releaseRequest=()=>{}
+   managedMode='on';stored=false
+   await page.clock.install()
+   await page.route('**/api/god/**',async route=>{
+    const req=route.request()
+    if(req.method()!=='GET'||new URL(req.url()).origin!==origin){unexpected++;return route.abort()}
+    if(req.url()!==historyUrl)return route.continue()
+    reads++
+    if(mode==='stalled'){
+     await new Promise(resolve=>{releaseRequest=resolve})
+     return route.abort().catch(()=>{})
+    }
+    const pulls=mode==='invalid'?null:[pull(mode==='new' ? 209 : 208,'a')]
+    await route.fulfill({json:{commits:[],pulls}})
+   })
+   try{
+    await page.goto(origin+'/?locale='+locale)
+    const pending=page.waitForRequest(req=>req.url()===historyUrl)
+    await tap(page.getByRole('button',{name:release,exact:true}))
+    await pending
+    const reload=page.getByRole('button',{name:refresh,exact:true})
+    assert.equal(await reload.isDisabled(),true)
+    await page.clock.fastForward(12_500)
+    await reload.and(page.locator('button:not([disabled])')).waitFor({timeout:3000})
+    await page.getByText(failed,{exact:true}).waitFor()
+    assert.equal(reads,1,'history read is not automatically repeated')
+    releaseRequest()
+    mode='ready'
+    await tap(reload)
+    await page.getByRole('link',{name:'#208 Fixture 208',exact:true}).waitFor()
+    mode='invalid'
+    await tap(reload)
+    await page.getByText(failed,{exact:true}).waitFor()
+    assert.equal(await page.getByRole('link',{name:'#208 Fixture 208',exact:true}).count(),1)
+    mode='new'
+    await tap(reload)
+    await page.getByRole('link',{name:'#209 Fixture 209',exact:true}).waitFor()
+    assert.equal(await page.getByRole('link',{name:'#208 Fixture 208',exact:true}).count(),0)
+    assert.equal(reads,4)
+    assert.equal(unexpected,0,'Recovery must never submit a proposal or publish')
+    console.log('PASS stalled or invalid God Mode history can be refreshed without publishing',locale,mobile?'mobile':'desktop')
+   }finally{releaseRequest();await page.close()}
+   continue
+  }
   for(const [initial,mode] of [[true,"off"],[false,"off"],[false,"on"],[false,"unavailable"],[false,"storage:on"],[false,"storage:down"],[false,"invalid"]]){
    stored=initial;managedMode=mode
    const before=[statusReads,sourceReads,disconnects]
