@@ -30,18 +30,26 @@ const mappingErrors={
  fr:'Impossible de charger les associations. Réessayez.',
  de:'Zuordnungen konnten nicht geladen werden. Versuche es erneut.',
 }
-const scenarios=process.env.UPT_PROVIDER_DEADLINE_ONLY==='1'?[true]:[false,true]
+const unknownLabels={
+ nl:'Opslag kon niet worden bevestigd.',
+ en:'The save could not be confirmed.',
+ fr:'L’enregistrement n’a pas pu être confirmé.',
+ de:'Die Speicherung konnte nicht bestätigt werden.',
+}
+const scenarios=process.env.UPT_PROVIDER_WRITE_ONLY==='1'?['write']
+ :process.env.UPT_PROVIDER_DEADLINE_ONLY==='1'?['read']:['first','read','write']
 const source='transaction_id,external_event_id,category,sale_reference,status,amount,currency,occurred_at\nBAR-1,RAVE-OLD,bar,ORDER-1,paid,8.00,EUR,2026-12-05T12:00:00Z\n'
 let browser
 try{
  browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||undefined,args:['--no-sandbox']})
  for(const [locale,[title,fileLabel,record,download,retry]] of Object.entries(labels)){
-  for(const deadlineOnly of scenarios)for(const mobile of [false,true]){
+  for(const variant of scenarios)for(const mobile of [false,true]){
+   const deadlineOnly=variant==='read',writeOnly=variant==='write'
    const page=await browser.newPage({viewport:mobile?{width:390,height:844}:{width:1280,height:800},hasTouch:mobile})
-   let imports=0,reportReads=0,mappingReads=0,reportUp=deadlineOnly,mappingUp=true
-   let mappingStalled=deadlineOnly,reportStalled=false
+   let imports=0,reportReads=0,mappingReads=0,reportUp=deadlineOnly||writeOnly,mappingUp=true
+   let mappingStalled=deadlineOnly,reportStalled=false,importResponse='normal'
    try{
-    if(deadlineOnly)await page.addInitScript(()=>{
+    if(deadlineOnly||writeOnly)await page.addInitScript(()=>{
      const fetchResponse=window.fetch.bind(window)
      window.fetch=async(...args)=>{
       const response=await fetchResponse(...args)
@@ -50,7 +58,7 @@ try{
       return response
      }
      const startTimer=window.setTimeout.bind(window)
-     window.setTimeout=(callback,delay,...args)=>startTimer(callback,delay===8500?550:delay,...args)
+     window.setTimeout=(callback,delay,...args)=>startTimer(callback,delay===8500||delay===20000?550:delay,...args)
     })
     await page.route('**/api/administration/provider-mappings',async route=>{
      assert.equal(route.request().method(),'GET')
@@ -65,7 +73,10 @@ try{
       const submitted=await new Response(req.postDataBuffer(),{headers:{'content-type':req.headers()['content-type']}}).formData()
       assert.equal(submitted.get('mappingId'),row.id)
       assert.equal(await submitted.get('file').text(),source)
-      return route.fulfill({json:{result:{inserted:1,skipped:0}}})
+      if(importResponse==='body')return route.fulfill({json:{result:{inserted:1,skipped:0}},headers:{'x-fixture-stall':'body'}})
+      if(importResponse==='invalid')return route.fulfill({json:{result:{inserted:1,skipped:1}}})
+      if(importResponse==='gateway')return route.fulfill({status:503,json:{}})
+      return route.fulfill({json:{result:writeOnly?{inserted:0,skipped:1}:{inserted:1,skipped:0}}})
      }
      assert.equal(route.request().method(),'GET')
      reportReads++
@@ -103,6 +114,34 @@ try{
      assert.match(await file.inputValue(),/fixture\.csv$/)
      assert.deepEqual({mappingReads,reportReads,imports},{mappingReads:2,reportReads:3,imports:0})
      console.log('PASS provider read deadlines',locale,mobile?'mobile':'desktop')
+     continue
+    }
+    if(writeOnly){
+     const file=panel.getByLabel(fileLabel,{exact:true})
+     const recordButton=panel.getByRole('button',{name:record,exact:true})
+     const feedback=panel.locator('[data-provider-import-feedback]')
+     const unknown=feedback.filter({hasText:unknownLabels[locale]})
+     const click=async locator=>mobile?locator.tap():locator.click()
+     await file.setInputFiles({name:'fixture.csv',mimeType:'text/csv',buffer:Buffer.from(source)})
+     for(const [index,response] of ['body','invalid','gateway'].entries()){
+      importResponse=response
+      if(response==='body')await recordButton.evaluate(button=>{button.click();button.click()})
+      else await click(recordButton)
+      await unknown.waitFor({timeout:2000})
+      assert.match(await file.inputValue(),/fixture\.csv$/)
+      assert.equal(imports,index+1,'there is only one upload per deliberate click')
+      assert.equal(reportReads,1,'an unconfirmed receipt does not imply a new report')
+     }
+     await click(panel.getByRole('button',{name:retry,exact:true}))
+     await panel.getByRole('link',{name:download,exact:true}).waitFor()
+     assert.equal(imports,3,'checking the report never sends another import')
+     importResponse='normal'
+     await click(recordButton)
+     await feedback.filter({hasText:': 0'}).filter({hasText:': 1'}).waitFor()
+     assert.equal(imports,4)
+     assert.equal(await unknown.count(),0)
+     assert.match(await file.inputValue(),/fixture\.csv$/)
+     console.log('PASS provider import confirmation recovery',locale,mobile?'mobile':'desktop')
      continue
     }
     await panel.getByRole('alert').waitFor()

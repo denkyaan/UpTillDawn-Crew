@@ -8,6 +8,13 @@ import {translateAppExtraUi} from "@/lib/ui-translation-catalog-app-extra"
 import {withRequestDeadline} from "@/lib/request-deadline"
 
 const readDeadlineMs=8500
+const importDeadlineMs=20_000
+const unconfirmedImportCopy={
+ nl:"Opslag kon niet worden bevestigd. Controleer het rapport vóór je hetzelfde bestand opnieuw probeert.",
+ fr:"L’enregistrement n’a pas pu être confirmé. Vérifiez le rapport avant de réessayer avec le même fichier.",
+ en:"The save could not be confirmed. Check the report before retrying the same file.",
+ de:"Die Speicherung konnte nicht bestätigt werden. Prüfe den Bericht, bevor du dieselbe Datei erneut versuchst.",
+} as const
 
 type Mapping={id:string;provider:"eventix"|"sumup"|"eventpay";external_event_id:string;event_id:string;enabled:boolean}
 type Overview={report:SalesReconciliationReport;transactionCount:number;eventPayRecordedCoverage:RecordedEventPayCoverage[]}
@@ -67,7 +74,7 @@ async function readOverview(signal:AbortSignal):Promise<Overview>{
 }
 
 export default function ProviderTransactionWorkspace({locale,events}:{locale:SupportedUiLocale;events:{id:string;name:string}[]}){
- const t=copy[locale],eventPay=eventPayCopy[locale],revision=useRef(0)
+ const t=copy[locale],eventPay=eventPayCopy[locale],revision=useRef(0),importLock=useRef(false)
  const [retryReport,reportFailed,recordingUnknown]=reportCopy[locale]
  const [mappings,setMappings]=useState<Mapping[]>([]),[mappingId,setMappingId]=useState("")
  const [report,setReport]=useState<{status:"loading"|"failed"}|{status:"ready";overview:Overview}>({status:"loading"})
@@ -115,18 +122,27 @@ export default function ProviderTransactionWorkspace({locale,events}:{locale:Sup
   }catch{if(version===revision.current)setFeedback(t.invalid)}
  }
  async function save(){
-  if(loading||failure||busy||!selected||!file||!preview||preview.errors.length||!preview.rows.length)return
+  if(loading||failure||busy||importLock.current||!selected||!file||!preview||preview.errors.length||!preview.rows.length)return
+  importLock.current=true
   setBusy(true);setFeedback("")
   const form=new FormData()
   form.set("mappingId",selected.id);form.set("file",file)
+  const unconfirmed=()=>setFeedback(unconfirmedImportCopy[locale])
   try{
-   const response=await fetch("/api/administration/provider-transactions",{method:"POST",body:form})
-   const body=await response.json().catch(()=>({}))
-   if(!response.ok){setFeedback(response.status===409||response.status===403?t.conflict:t.error);return}
-   if(!body.result||!Number.isSafeInteger(body.result.inserted)||!Number.isSafeInteger(body.result.skipped)){setFeedback(t.error);return}
-   setFeedback(t.saved+": "+body.result.inserted+" · "+t.skipped+": "+body.result.skipped)
+   const {status,result}=await withRequestDeadline(importDeadlineMs,async signal=>{
+    const response=await fetch("/api/administration/provider-transactions",{method:"POST",body:form,signal})
+    if(!response.ok)return {status:response.status,result:null}
+    const body=await response.json() as {result?:{inserted?:unknown;skipped?:unknown}}|null
+    return {status:response.status,result:body?.result}
+   })
+   if(status===408||status>=500){unconfirmed();return}
+   if(status<200||status>=300){setFeedback(status===409||status===403?t.conflict:t.error);return}
+   const {inserted,skipped}=result??{}
+   if(typeof inserted!=="number"||typeof skipped!=="number"||!Number.isSafeInteger(inserted)||!Number.isSafeInteger(skipped)||
+    inserted<0||skipped<0||inserted+skipped!==preview.rows.length){unconfirmed();return}
+   setFeedback(t.saved+": "+inserted+" · "+t.skipped+": "+skipped)
    reloadReport()
-  }catch{setFeedback(t.error)}finally{setBusy(false)}
+  }catch{unconfirmed()}finally{importLock.current=false;setBusy(false)}
  }
  const example=selected
   ?"transaction_id,external_event_id,category,sale_reference,status,amount,currency,occurred_at\n"
