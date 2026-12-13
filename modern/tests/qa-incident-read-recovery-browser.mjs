@@ -22,6 +22,12 @@ const incident=(id,event_id,message)=>({id,event_id,workplace_id:workplace,messa
  status:'open',created_at:'2034-01-01T10:00:00Z',category:'other',urgency:'normal'})
 const alpha=incident('6ebe57fe-949f-4e31-bb5f-da5b0456de88',one,'Synthetic incident Alpha')
 const bravo=incident('482657fe-949f-4e31-bb5f-da5b0456de88',two,'Synthetic incident Bravo')
+const priorTargetOnly=process.env.UPT_INCIDENT_TARGET_BEFORE==='1', targetOnly=process.env.UPT_INCIDENT_TARGET_ONLY==='1'||priorTargetOnly
+const olderPhoto='fixture/older.png',recentPhoto='fixture/recent.png'
+const olderFixtures=Array.from({length:100},(_,i)=>({
+ ...incident('8c89a000-0000-4000-8000-'+String(i+1).padStart(12,'0'),two,'Synthetic recent incident '+i),
+ photo_path:i<2?recentPhoto:null,
+}))
 const labels={nl:'Opnieuw proberen',fr:'Réessayer',en:'Try again',de:'Erneut versuchen'}
 const server=createServer(async(req,res)=>{
  const {pathname}=new URL(req.url,origin), asset=pathname.startsWith('/assets/')||pathname.includes('.')?pathname:'/index.html'
@@ -46,7 +52,8 @@ try{
     await ctx.addCookies([{name:'sb-127-auth-token',value:'base64-'+encode(session),url:origin},
      {name:'uptilldawn-language',value:locale,url:origin},{name:'uptilldawn-language-source',value:'account',url:origin}])
     await ctx.routeWebSocket('**/*',ws=>ws.close())
-    let role='admin', outage='', noContext=false
+    let role='admin', outage='', noContext=false, targetCase='', mediaError=''
+    const targetReads=[],signedBatches=[]
     const writes=[]
     const headers={'access-control-allow-origin':origin,'access-control-allow-headers':'*','access-control-allow-methods':'GET,POST,HEAD,OPTIONS'}
     const shift={id:'fixture-shift',event_id:two,workplace_id:workplace,scheduled_start:'2025-01-01T00:00:00Z',
@@ -56,6 +63,15 @@ try{
      if(loc.origin===origin&&!loc.pathname.startsWith('/api'))return r.continue()
      if(loc.origin!==database)return r.fulfill({status:404,json:{}})
      if(method==='OPTIONS')return r.fulfill({status:204,headers})
+     if(loc.pathname==='/storage/v1/object/sign/incident-photos'&&method==='POST'){
+      const {paths,expiresIn}=r.request().postDataJSON()
+      assert.equal(expiresIn,300)
+      assert.ok(paths.length<=50&&paths.length===new Set(paths).size)
+      signedBatches.push(paths)
+      return r.fulfill({status:200,json:paths.map(path=>({path,signedURL:'/object/sign/incident-photos/'+path,...(path===mediaError?{error:'PRIVATE media'}:{})})),headers})
+     }
+     if(loc.pathname.startsWith('/storage/v1/object/sign/incident-photos/')&&method==='GET')
+      return r.fulfill({status:200,body:Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRysAAAAASUVORK5CYII=','base64'),contentType:'image/png',headers})
      const exact=loc.searchParams.get('id')
      if(outage==='shifts'&&key==='shifts'&&loc.searchParams.get('select')?.includes('events(name),workplaces(name)'))
       return r.fulfill({status:503,json:{code:'PGRST000',message:'PRIVATE diagnostic'},headers:{...headers,'retry-after':'0','access-control-expose-headers':'Retry-After'}})
@@ -66,6 +82,21 @@ try{
      if(key==='incidents'){
       const incoming=loc.searchParams.get('event_id')
       if(outage==='incidents')return r.fulfill({status:503,json:{code:'PGRST000',message:'PRIVATE diagnostic'},headers:{...headers,'retry-after':'0','access-control-expose-headers':'Retry-After'}})
+      if(targetCase&&loc.searchParams.get('order')==='id.asc'){
+       assert.equal(exact,null,'the notification ID must not be sent to the database')
+       assert.equal(incoming,'eq.'+two)
+       assert.equal(loc.searchParams.get('workplace_id'),'eq.'+workplace)
+       assert.equal(loc.searchParams.get('or'),role==='staff'?'(reporter_id.eq.'+actorId+',user_id.eq.'+actorId+')':null)
+       const offset=Number(loc.searchParams.get('offset')||0)
+       targetReads.push([incoming,offset])
+       const old={...bravo,photo_path:olderPhoto,...(targetCase==='outside'?{user_id:unavailable,reporter_id:unavailable}:{})}
+       const rows=offset===0?Array.from({length:500},(_,index)=>
+        ({...olderFixtures[index%100],id:'e193b000-0000-4000-8000-'+String(index+1).padStart(12,'0')})):
+        targetCase==='failed'?[]:[old]
+       return r.fulfill({status:200,json:rows,headers:{...headers,'access-control-expose-headers':'Content-Range',
+        'content-range':(rows.length?`${offset}-${offset+rows.length-1}`:'*')+'/501'}})
+      }
+      if(targetCase)return r.fulfill({status:200,json:olderFixtures,headers:{...headers,'access-control-expose-headers':'Content-Range','content-range':'0-99/101'}})
       const rows=incoming==='eq.'+unavailable?[]:[alpha,bravo] // extra row verifies defensive scope in the rendered output
       return r.fulfill({status:200,json:rows,headers:{...headers,'access-control-expose-headers':'content-range','content-range':rows.length?'0-1/2':'*/0'}})
      }
@@ -112,6 +143,74 @@ try{
     }
     const target=origin+'/incidents'+query
     const office=origin+'/portals/administration/modules/incidents'+query+'&help=1'
+    if(!before){
+     const scenarios=[['admin',target],['admin',office],['responsible_lead',target],['staff',target],['admin',target+'&scope=dossier']]
+     const chosen=targetOnly?scenarios:[scenarios[(Object.keys(labels).indexOf(locale)+Number(mobile))%scenarios.length]]
+     for(const [activeRole,base] of chosen){
+      role=activeRole;targetCase='older'
+      const url=base+'&older='+role
+      targetReads.length=0;signedBatches.length=0
+      await evidence?.start(page)
+      await goto(url)
+      const newest=page.getByText('Synthetic recent incident 0',{exact:true})
+      await newest.waitFor()
+      if(priorTargetOnly){
+       assert.equal(await list.count(),0)
+       assert.deepEqual(targetReads,[])
+       console.log('Reproduced older incident link falling outside the recent list',locale,mobile?'mobile':'desktop',role,new URL(url).pathname)
+       continue
+      }
+      await list.waitFor()
+      assert.equal(page.url(),url)
+      assert.deepEqual(targetReads,[['eq.'+two,0],['eq.'+two,500]])
+      const image=list.locator('img')
+      await image.waitFor()
+      assert.ok((await image.getAttribute('src')).endsWith('/incident-photos/'+olderPhoto))
+      assert.deepEqual(signedBatches,[[olderPhoto,recentPhoto]])
+      if(targetOnly&&locale==='nl'&&!mobile&&activeRole==='admin'&&base===target){
+       mediaError=olderPhoto;signedBatches.length=0
+       await page.reload({waitUntil:'domcontentloaded'})
+       await list.waitFor()
+       assert.equal(await image.count(),0,'do not render a URL supplied alongside a storage error')
+       assert.deepEqual(signedBatches,[[olderPhoto,recentPhoto]])
+       mediaError=''
+      }
+      targetCase='failed';targetReads.length=0;signedBatches.length=0
+      await page.reload({waitUntil:'domcontentloaded'})
+      const panel=page.locator('[data-incident-target-retry]')
+      await panel.getByRole('alert').waitFor()
+      await newest.waitFor()
+      assert.equal(await list.count(),0)
+      assert.deepEqual(signedBatches,[[recentPhoto]])
+      assert.doesNotMatch(await panel.textContent(),/PRIVATE/)
+      targetCase='older'
+      await touch(panel.getByRole('link',{name:retry,exact:true}))
+      await list.waitFor()
+      assert.equal(page.url(),url)
+      assert.deepEqual(targetReads,[['eq.'+two,0],['eq.'+two,500],['eq.'+two,0],['eq.'+two,500]])
+      if(activeRole==='staff'){
+       targetCase='outside';signedBatches.length=0
+       await page.reload({waitUntil:'domcontentloaded'})
+       await newest.waitFor()
+       assert.equal(await list.count(),0)
+       assert.equal(await panel.count(),0)
+       assert.deepEqual(signedBatches,[[recentPhoto]])
+      }
+      if(activeRole==='responsible_lead'){
+       targetCase='older';targetReads.length=0
+       const outside=new URL(url)
+       outside.searchParams.set('workplace',unavailable)
+       await goto(outside.href)
+       await newest.waitFor()
+       assert.equal(await list.count(),0)
+       assert.deepEqual(targetReads,[],'do not look up incidents for a workplace outside the signed assignment')
+      }
+      await evidence?.finish(page)
+      console.log('PASS older incident link and isolated same-route retry',locale,mobile?'mobile':'desktop',role,new URL(url).pathname)
+     }
+     targetCase='';role='admin'
+     if(targetOnly){assert.deepEqual(writes,[]);return}
+    }
     outage='incidents'
     await start(target)
     if(before){

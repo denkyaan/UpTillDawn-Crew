@@ -315,6 +315,16 @@ Run `UPT_FINANCE_ORIGINALS_ONLY=1 node modern/tests/qa-admin-finance-workspace-b
 against the loopback build to check the 501st option, partial catalogue recovery
 and usability of ordinary draft forms, without creating any financial documents.
 
+### Older incident links and work scope
+
+The real incident and Office Help routes recover a named incident beyond the
+recent list by reading complete pages only inside the verified event and work
+scope. The browser fixture checks the 501st report, preserving the visible
+recent list during a retry and ignoring links outside a responsible assignment.
+The notification ID is never passed to the database. Visible photos are signed
+in short deduplicated batches, and hidden reports contribute no storage paths.
+Test data and requests stay local; no incident is filed or updated.
+
 ### Push settings and sign-out recovery
 
 A browser fixture mounts the original push controls and sign-out button.
