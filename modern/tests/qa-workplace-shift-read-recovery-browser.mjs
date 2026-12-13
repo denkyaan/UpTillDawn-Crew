@@ -33,9 +33,12 @@ const event={id:eventId,name:'Fictief evenement',start_at:'2026-12-01T10:00:00Z'
 const work={id:postId,name:'Fictieve werkplek',event_id:eventId,sort_order:1,is_active:true,minimum_staff:0,target_staff:1,maximum_staff:3,
  default_shift_start:null,default_shift_end:null}
 const shift={id:shiftId,event_id:eventId,workplace_id:postId,user_id:actorId,role_name:'Fixture shift',shift_kind:'event',status:'scheduled',
- response_status:'accepted',scheduled_start:event.start_at,scheduled_end:event.end_at}
-const knownRequest={id:'635fed14-00f9-4add-ae55-000000000004',type:'replacement',shift_id:shiftId,requester_id:actorId,requester_name:'Verified shift request fixture',
- status:'pending',replacement_response:'pending',reason:'Fixture only',source_scheduled_start:event.start_at,source_scheduled_end:event.end_at,
+ response_status:'accepted',scheduled_start:'2034-01-02T10:00:00Z',scheduled_end:event.end_at}
+const historicalShift={...shift,id:'635fed14-00f9-4add-ae55-000000000008',role_name:'Historical fixture shift',
+ scheduled_start:'2023-01-01T10:00:00Z',scheduled_end:'2023-01-01T18:00:00Z'}
+const candidateId='635fed14-00f9-4add-ae55-000000000009'
+const knownRequest={id:'635fed14-00f9-4add-ae55-000000000004',type:'replacement',shift_id:historicalShift.id,requester_id:actorId,requester_name:'Verified shift request fixture',
+ status:'pending',replacement_response:'pending',reason:'Fixture only',source_scheduled_start:historicalShift.scheduled_start,source_scheduled_end:historicalShift.scheduled_end,
  source_role_name:'Fixture shift',source_workplace_name:work.name,is_stale:false}
 const copy={
  nl:['Planningwaarschuwing','Opnieuw proberen'],
@@ -50,6 +53,7 @@ try{
  try{
   await ctx.addCookies([{name:'sb-127-auth-token',value:'base64-'+encode(session),url:origin},{name:'uptilldawn-language',value:locale,url:origin},{name:'uptilldawn-language-source',value:'account',url:origin}])
   await ctx.routeWebSocket('**/*',ws=>ws.close())
+  const candidateReads=[]
   let stage='',isAdmin=false,writes=0
   await ctx.route('**/*',async r=>{
    const loc=new URL(r.request().url()), method=r.request().method(), key=loc.pathname.split('/').at(-1)
@@ -58,13 +62,15 @@ try{
    if(loc.origin!==database)return r.fulfill({status:404,json:{}})
    const headers={'access-control-allow-origin':origin,'access-control-allow-headers':'*','access-control-allow-methods':'GET,POST,HEAD,OPTIONS','access-control-expose-headers':'Retry-After','retry-after':'0'}
    if(method==='OPTIONS')return r.fulfill({status:204,headers})
+   if(key==='upt_shift_change_candidates'||key==='upt_swap_candidates')candidateReads.push([key,r.request().postDataJSON().p_shift])
    if(stage===key)return r.fulfill({status:503,json:{code:'PGRST000',message:'PRIVATE diagnostic'},headers})
    const mode=isAdmin?'admin':'staff'
    let json=key==='upt_current_session_context'?[{...profile,role:mode,effective_role:mode}]:loc.pathname==='/auth/v1/user'?actor:
     key==='upt_is_admin'?isAdmin:key==='upt_my_portal_assignments'?[{portal:'events',role:'event_staff',approved:true,revoked_at:null}]:
     key==='upt_chat_unread_total'||key==='upt_notification_badge_count'?0:
-    key==='events'?[event]:key==='workplaces'?[work]:key==='shifts'?[shift]:
-    key==='upt_visible_operational_profiles'?[{id:actorId,full_name:profile.full_name,role:mode}]:key==='upt_shift_change_requests'?[knownRequest]:[]
+    key==='events'?[event]:key==='workplaces'?[work]:key==='shifts'?[shift,historicalShift]:
+    key==='upt_visible_operational_profiles'?[{id:actorId,full_name:profile.full_name,role:mode}]:key==='upt_shift_change_requests'?[knownRequest]:
+    key==='upt_shift_change_candidates'&&r.request().postDataJSON().p_shift===shiftId?[{user_id:candidateId,full_name:'Future cover fixture'}]:[]
    if((r.request().headers().accept||'').includes('application/vnd.pgrst.object')&&Array.isArray(json))json=json[0]??null
    return r.fulfill({status:200,json,headers})
   })
@@ -92,6 +98,17 @@ try{
    assert.equal(page.url(),url)
    await evidence?.finish(page)
   }
+  await page.getByText('Historical fixture shift',{exact:false}).first().waitFor()
+  const futureForm=page.locator('form').filter({has:page.locator('input[name="shift_id"][value="'+shiftId+'"]')})
+   .filter({has:page.locator('select[name="replacement_user_id"]')})
+  const choices=futureForm.locator('select[name="replacement_user_id"]')
+  await choices.waitFor({state:'attached'})
+  assert.equal(await choices.locator('option[value="'+candidateId+'"]').textContent(),'Future cover fixture')
+  assert.equal(await page.locator('form').filter({has:page.locator('input[name="shift_id"][value="'+historicalShift.id+'"]')})
+   .locator('select[name="replacement_user_id"]').count(),0)
+  assert.deepEqual([...new Set(candidateReads.map(([key,id])=>key+':'+id))].sort(),
+   ['upt_shift_change_candidates:'+shiftId,'upt_swap_candidates:'+shiftId],
+   'keep the past shift visible but never send customer-visible candidate reads for it')
   assert.equal(writes,0)
   console.log('PASS workplace shift read failures recover on the same event/workplace',locale,mobile?'mobile':'desktop')
  }finally{await ctx.close()}

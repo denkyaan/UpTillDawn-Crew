@@ -340,8 +340,13 @@ export async function WorkplaceWorkspace({searchParams,workspace="crew"}:{search
   }))
 
   if(!isAdmin){
+    // Both server reads accept future own shifts only. Keep the roster
+    // history, but don't fetch offers that the server would never return.
+    const visibleWorkplaces=new Set(workplaces.map(workplace=>workplace.id))
+    const now=Date.parse(requestNow)
     const ownCandidateShifts=plannerShifts.filter(shift=>
-      shift.userId===user.id&&shift.status!=='cancelled'&&shift.responseStatus!=='declined'
+      shift.userId===user.id&&shift.status!=='cancelled'&&shift.responseStatus!=='declined'&&
+      visibleWorkplaces.has(shift.workplaceId)&&Date.parse(shift.scheduledStart)>now
     )
     const candidateResults=await Promise.all(ownCandidateShifts.map(async shift=>{
       const [replacementResult,swapResult]=await Promise.all([
