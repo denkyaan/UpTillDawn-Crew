@@ -186,7 +186,7 @@ try{
    await fallback.addInitScript(()=>{window.fixtureBrokenReportRealtime=true})
    const errors=[]
    fallback.on('pageerror',error=>errors.push(error.message))
-   let submissions=0,reads=0
+   let submissions=0,reads=0,resolved=false
    await fallback.route('**/*',async route=>{
     const url=new URL(route.request().url())
     if(url.origin!==origin)return route.abort()
@@ -197,7 +197,8 @@ try{
     }
     assert.equal(url.searchParams.get('id'),id)
     reads++
-    return route.fulfill({json:{report:{id,status:'failed',auto_action:'none',maker_action_required:false,updated_at:new Date().toISOString()}}})
+    return route.fulfill({json:{report:{id,status:resolved?'resolved':language==='fr'?'needs_maker':'failed',auto_action:'none',
+      maker_action_required:!resolved&&language==='fr',updated_at:resolved?'2026-12-13T08:01:00Z':'2026-12-13T08:00:00Z'}}})
    })
    await coverage?.start(fallback)
    await fallback.goto(origin+'/events')
@@ -216,10 +217,16 @@ try{
    await fallback.getByRole('button',{name:label,exact:true}).click()
    await fallback.getByRole('button',{name:labels.send,exact:true}).click()
    await fallback.getByRole('status').filter({hasText:labels.unresolved}).waitFor()
-   assert.equal(await fallback.getByRole('button',{name:labels.again,exact:true}).isEnabled(),true)
+   assert.equal(await fallback.getByRole('button',{name:labels.recheck,exact:true}).isEnabled(),true)
    assert.equal(submissions,1)
    assert.equal(reads,1)
    assert.deepEqual(await fallback.evaluate(()=>window.fixtureReportChannels),{opened:1,closed:1})
+   resolved=true
+   await fallback.getByRole('button',{name:labels.recheck,exact:true}).click({timeout:1500})
+   await fallback.getByRole('status').filter({hasText:labels.resolved}).waitFor()
+   assert.equal(submissions,1,'Checking the existing report must not create another submission')
+   assert.equal(reads,2)
+   assert.equal(await fallback.getByRole('button',{name:labels.recheck,exact:true}).count(),0)
    assert.deepEqual(errors,[],'optional realtime failure never opens another error boundary')
    await coverage?.finish(fallback)
    console.log('PASS saved report follow-up without realtime',language)
@@ -258,11 +265,11 @@ try{
  await page.getByRole('status').filter({hasText:'oplossing is nog niet bevestigd'}).waitFor()
  assert.match(report.ai_summary,/nog niet onafhankelijk geverifieerd/)
  assert.equal(await page.getByRole('button',{name:'PAGINA HANDMATIG HERLADEN'}).count(),0)
- assert.equal(await page.getByRole('button',{name:'OPNIEUW MELDEN',exact:true}).isEnabled(),true)
+ assert.equal(await page.getByRole('button',{name:errorReportStatusCopy.nl.recheck,exact:true}).isEnabled(),true)
  for(const [language,label,status] of [
-  ['fr','SIGNALER À NOUVEAU','Aucune correction n’a encore été confirmée.'],
-  ['en','REPORT AGAIN','A fix has not been confirmed yet.'],
-  ['de','ERNEUT MELDEN','Eine Korrektur wurde noch nicht bestätigt.'],
+  ['fr',errorReportStatusCopy.fr.recheck,'Aucune correction n’a encore été confirmée.'],
+  ['en',errorReportStatusCopy.en.recheck,'A fix has not been confirmed yet.'],
+  ['de',errorReportStatusCopy.de.recheck,'Eine Korrektur wurde noch nicht bestätigt.'],
  ]){
   await page.evaluate(lang=>{document.documentElement.lang=lang;window.dispatchEvent(new Event('uptilldawn-language-applied'))},language)
   await page.getByRole('button',{name:label,exact:true}).waitFor()

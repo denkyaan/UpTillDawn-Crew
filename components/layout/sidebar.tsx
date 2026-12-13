@@ -16,12 +16,10 @@ import {adminAdministrationGroupKeys,adminAdministrationLabel} from "@/lib/admin
 
 export function AppSidebar({
   chatMissed=0,incidentMissed=0,taskMissed=0,notificationFeatureCounts={},
-  showOperations=false,showEvents=false,showTasks=false,showBriefings=false,showShifts=false,showWorkplaces=false,showIncidents=false,
-  featureOrder=[],featureLabels={},featureVisibility={},
+  featureOrder=[],featureLabels={},featureVisibility,
 }:{
   chatMissed?:number;incidentMissed?:number;taskMissed?:number;notificationFeatureCounts?:Record<string,number>;
-  showOperations?:boolean;showEvents?:boolean;showTasks?:boolean;showBriefings?:boolean;showShifts?:boolean;showWorkplaces?:boolean;showIncidents?:boolean;
-  featureOrder?:string[];featureLabels?:Record<string,string>;featureVisibility?:Record<string,boolean>;
+  featureOrder?:string[];featureLabels?:Record<string,string>;featureVisibility:Record<string,boolean>;
 }) {
  const pathname=usePathname()
  const router=useRouter()
@@ -36,13 +34,6 @@ export function AppSidebar({
    if(!roles.some(r=>i.roles.includes(r))) return false
    if(i.key==="shifts") return false
    if(Object.prototype.hasOwnProperty.call(featureVisibility,i.key)&&!featureVisibility[i.key]) return false
-   if(i.key==="operations") return showOperations
-   if(i.key==="events") return showEvents
-   if(i.key==="tasks") return showTasks
-   if(i.key==="briefings") return showBriefings
-   if(i.key==="workplaces") return showWorkplaces
-   if(i.key==="shifts") return showShifts
-   if(i.key==="incidents") return showIncidents
    return true
  }).sort((a,b)=>(order.get(a.key)??999)-(order.get(b.key)??999))
 

@@ -36,7 +36,6 @@ export default function Error({
         errorName={error.name||'Error'}
         stackTrace={error.stack||error.digest||''}
         source="boundary"
-        onRetry={reset}
         compact
       />
     </div>

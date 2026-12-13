@@ -134,6 +134,14 @@ try{
   await page.getByText(copy[1],{exact:true}).waitFor()
   await link(ids[1]).waitFor()
   assert.equal(await prompt.inputValue(),'Explicit direction about incident B only')
+  const execute=page.getByRole('button',{name:executeName,exact:true})
+  assert.equal(await execute.isDisabled(),true,'Do not submit an AI proposal with an unchecked existing incident')
+  readMode='closed'
+  await refresh()
+  await page.getByText(copy[0],{exact:true}).waitFor()
+  assert.equal(await execute.isDisabled(),true,'A closed report cannot silently become an unlinked proposal')
+  assert.equal(await prompt.inputValue(),'Explicit direction about incident B only')
+  await link(ids[1]).waitFor()
   readMode='old'
   await refresh()
   assert.equal(await page.getByText(copy[1],{exact:true}).count(),0)
