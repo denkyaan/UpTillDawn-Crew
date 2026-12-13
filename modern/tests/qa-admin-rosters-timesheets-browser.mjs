@@ -30,6 +30,7 @@ const rosterPath=adminAdministrationHref('admin-rosters'), timesheetsPath=adminA
 const rosterOnly=process.env.UPT_ROSTER_CATALOGUE_ONLY==='1'
 const recoveryOnly=process.env.UPT_ROSTER_RECOVERY_ONLY==='1'
 const recoveryPart=process.env.UPT_ROSTER_RECOVERY_PART
+const pagingOnly=process.env.UPT_ROSTER_PAGING_ONLY==='1'
 const rosterEvidence=process.env.UPT_LOCAL_ROUTE_SOURCE_MAP==='1'?builtBrowserChunkEvidence({
  root:resolve(import.meta.dirname,'../..'),dist:root,origin,fixture:'administration-roster-routed',
  tracked:['app/(app)/portals/administration/rosters/page.tsx'],
@@ -50,6 +51,12 @@ const recoveryCopy={
  en:['Could not load roster proposals.','Could not load eligible shifts.','Could not load workplaces or crew members.','Try again'],
  de:['Dienstplanvorschläge konnten nicht geladen werden.','Verfügbare Schichten konnten nicht geladen werden.','Arbeitsplätze oder Mitarbeiter konnten nicht geladen werden.','Erneut versuchen'],
 }
+const pagingCopy={
+ nl:['Vorige','Volgende','Geen voorstellen op deze pagina.'],
+ fr:['Précédent','Suivant','Aucune proposition sur cette page.'],
+ en:['Previous','Next','No proposals on this page.'],
+ de:['Zurück','Weiter','Keine Vorschläge auf dieser Seite.'],
+}
 let browser
 try{
  browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||undefined,args:['--no-sandbox']})
@@ -57,7 +64,7 @@ try{
   const context=await browser.newContext({locale,viewport:{width:mobile?390:1280,height:844},serviceWorkers:'block',isMobile:mobile,hasTouch:mobile})
   const page=await context.newPage()
   page.setDefaultTimeout(12_000)
-  let rosterWrites=0,reviewWrites=0,reviewed=false,catalogueOutage=false,restoreStaff=false,catalogueFixture=false,existingShiftFixture=false,failedRosterRead=""
+  let rosterWrites=0,reviewWrites=0,reviewed=false,catalogueOutage=false,restoreStaff=false,catalogueFixture=false,existingShiftFixture=false,pagingFixture=false,failedRosterRead=""
   const headers={'access-control-allow-origin':origin,'access-control-allow-headers':'*','access-control-allow-methods':'GET,POST,HEAD,OPTIONS','access-control-expose-headers':'Content-Range'}
   try{
    await context.addCookies([{name:'sb-127-auth-token',value:'base64-'+encode(session),url:origin},{name:'uptilldawn-language',value:locale,url:origin},{name:'uptilldawn-language-source',value:'account',url:origin}])
@@ -76,6 +83,16 @@ try{
      assert.deepEqual(r.request().postDataJSON(),{p_timesheet:sheetId,p_approve:true})
      reviewWrites++;reviewed=true
      return r.fulfill({status:200,json:true,headers})
+    }
+    if(pagingFixture&&key==='admin_roster_proposals'){
+     const offset=Number(loc.searchParams.get('offset')||0),limit=Number(loc.searchParams.get('limit')||100)
+     const rows=Array.from({length:101},(_,index)=>({
+      id:'roster-fixture-'+index,title:index===100?'Fixture oldest proposal':'Fixture current proposal '+index,
+      status:index===100?'submitted':'approved',event_id:eventId,created_by:staffId,
+      proposed_start:'2035-01-01T10:00:00Z',proposed_end:'2035-01-01T12:00:00Z',
+     })).slice(offset,offset+limit)
+     const range=(rows.length?`${offset}-${offset+rows.length-1}`:'*')+'/101'
+     return r.fulfill({status:200,json:rows,headers:{...headers,'content-range':range}})
     }
     if(failedRosterRead&&key===failedRosterRead)
      return r.fulfill({status:503,json:{code:'PGRST000',message:'PRIVATE diagnostic'},headers:{...headers,'retry-after':'0','access-control-expose-headers':'Retry-After'}})
@@ -141,6 +158,34 @@ try{
      console.log('PASS roster complete event list, same-portal retry and unavailable candidate recovery',route,locale,mobile?'mobile':'desktop')
     }
     catalogueFixture=false
+   }
+   if(!rosterOnly&&!recoveryOnly){
+    pagingFixture=true
+    const [previous,next,emptyPage]=pagingCopy[locale]
+    for(const route of [rosterPath,'/portals/administration/rosters']){
+     await page.goto(origin+route,{waitUntil:'domcontentloaded'})
+     const oldest=page.locator('article').filter({hasText:'Fixture oldest proposal'})
+     await page.getByText('Fixture current proposal 0',{exact:true}).waitFor()
+     assert.equal(await oldest.count(),0)
+     await tap(page.getByRole('link',{name:next,exact:true}))
+     await page.waitForURL(origin+route+'?page=2')
+     await oldest.waitFor()
+     assert.equal(await oldest.locator('button[value="approve"]').count(),1)
+     assert.equal(await page.getByRole('link',{name:next,exact:true}).count(),0)
+     await tap(page.getByRole('link',{name:previous,exact:true}))
+     await page.waitForURL(origin+route)
+     await page.getByText('Fixture current proposal 0',{exact:true}).waitFor()
+     assert.equal(await oldest.count(),0)
+     await page.goto(origin+route+'?page=3',{waitUntil:'domcontentloaded'})
+     await page.getByText(emptyPage,{exact:true}).waitFor()
+     await tap(page.getByRole('link',{name:previous,exact:true}))
+     await page.waitForURL(origin+route)
+     await page.getByText('Fixture current proposal 0',{exact:true}).waitFor()
+     assert.equal(rosterWrites,0)
+     console.log('PASS roster old proposal remains reachable',route,locale,mobile?'mobile':'desktop')
+    }
+    pagingFixture=false
+    if(pagingOnly)continue
    }
    if(!rosterOnly){
     existingShiftFixture=true
