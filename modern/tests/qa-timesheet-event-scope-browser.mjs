@@ -25,6 +25,8 @@ const statusCopy={
  fr:{submitted:'Soumis',approved:'Approuvé',rejected:'Refusé',locked:'Verrouillé'},
  de:{submitted:'Eingereicht',approved:'Genehmigt',rejected:'Abgelehnt',locked:'Gesperrt'},
 }
+const catalogueBefore=process.env.UPT_TIMESHEET_CATALOGUE_BEFORE==='1', catalogueOnly=process.env.UPT_TIMESHEET_CATALOGUE_ONLY==='1'||catalogueBefore
+const catalogueRows=[first,...Array.from({length:499},(_,i)=>({id:'aa3c6350-dda9-4edd-b100-'+String(i+1).padStart(12,'0'),name:'Fixture event '+(i+2)})),previous]
 const truncationOnly=process.env.UPT_TIMESHEET_TRUNCATION_ONLY==='1'
 const priorDriver=process.env.UPT_TIMESHEET_DRIVER_BEFORE==='1', driverOnly=process.env.UPT_TIMESHEET_DRIVER_ONLY==='1'||priorDriver
 const driverWarning={
@@ -58,7 +60,7 @@ let browser
 try{
  browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||undefined,args:['--no-sandbox']})
  const old=process.env.UPT_TIMESHEET_BEFORE==='1'
- const paths=['/timesheets','/portals/administration/timesheets']
+ const paths=['/timesheets','/portals/administration/timesheets','/admin/management/timesheets']
  for(const [locale,[missing,retry]] of Object.entries(labels)){
   await Promise.all((old||priorDriver||actionBefore?[false]:[false,true]).map(async mobile=>{
    const ctx=await browser.newContext({locale,serviceWorkers:'block',viewport:{width:mobile?390:1280,height:844},isMobile:mobile,hasTouch:mobile})
@@ -66,7 +68,7 @@ try{
     await ctx.addCookies([{name:'sb-127-auth-token',value:'base64-'+encode(session),url:origin},
      {name:'uptilldawn-language',value:locale,url:origin},{name:'uptilldawn-language-source',value:'account',url:origin}])
     await ctx.routeWebSocket('**/*',ws=>ws.close())
-    let role='admin', outage=false, wrongCatalogue=false, wrongRows=false, missingPage=false, cappedSheets=false
+    let catalogueCase='',role='admin', outage=false, wrongCatalogue=false, wrongRows=false, missingPage=false, cappedSheets=false
     let driverCase='off', actionStatus=null, actionExpected=null, actionTest=false, staleAcknowledgement=false, resolveOnNavigation=false
     const reads=[],writes=[],workOffsets=[],timesheetOffsets=[]
     const headers={'access-control-allow-origin':origin,'access-control-allow-headers':'*','access-control-allow-methods':'GET,POST,HEAD,OPTIONS'}
@@ -116,6 +118,12 @@ try{
      const id=selected?loc.searchParams.get('id')?.slice(3):event
      if((selected||membership)&&id&&outage)return r.fulfill({status:503,json:{code:'PGRST000',message:'PRIVATE diagnostic'},
       headers:{...headers,'retry-after':'0','access-control-expose-headers':'Retry-After'}})
+     if((selected||membership)&&!id&&(loc.searchParams.get('select')??'').includes('name')){
+      if(membership)assert.equal(loc.searchParams.get('user_id'),'eq.'+actorId)
+      const rows=catalogueCase?catalogueRows:[first],offset=Number(loc.searchParams.get('offset')||0),limit=Number(loc.searchParams.get('limit')||1000)
+      const data=catalogueCase==='short'&&offset>0?[]:rows.slice(offset,offset+limit)
+      return r.fulfill({status:200,json:membership?data.map(row=>({event_id:row.id,events:row})):data,headers:{...headers,'content-range':(data.length?`${offset}-${offset+data.length-1}`:'*')+'/'+rows.length,'access-control-expose-headers':'Content-Range'}})
+     }
      const record=wrongCatalogue&&id?first:id===historical?previous:id?undefined:first
      let json=key==='upt_current_session_context'?[{id:actorId,role,effective_role:role,approved:true,account_blocked:false,is_owner:false,full_name:'Fictieve medewerker',email:actor.email,verified_email:actor.email}]:
       loc.pathname==='/auth/v1/user'?actor:
@@ -136,10 +144,45 @@ try{
     const blocked=page.locator('[data-timesheet-scope-unavailable]')
     const submit=page.locator('[data-action="timesheet-submit"]')
     for(const path of paths){
-     const isOffice=path.startsWith('/portals')
+     const isAdminReview=path.startsWith('/admin/')
+     if(isAdminReview&&!catalogueOnly&&(old||actionOnly||driverOnly||truncationOnly))continue
+     const isOffice=path!=='/timesheets'
      role=isOffice?'admin':'staff'
      const urlFor=id=>origin+path+'?event='+id+(isOffice?'&mode=review':'')
      const target=urlFor(unavailable), exact=urlFor(historical)
+     if(catalogueOnly||(!old&&!actionOnly&&!driverOnly&&!truncationOnly)){
+      catalogueCase='full'
+      const initial=origin+path+(isOffice?'?mode=review':'')
+      await goto(initial)
+      await submit.waitFor()
+      const historicalLink=page.getByRole('link',{name:previous.name,exact:true})
+      if(catalogueBefore){
+       assert.equal(await historicalLink.count(),0)
+       assert.equal(await page.getByRole('link',{name:'Fixture event 101',exact:true}).count(),0)
+       console.log('Reproduced missing visible historical event beyond first 100',locale,mobile?'mobile':'desktop',path)
+       continue
+      }
+      await touch(historicalLink)
+      await page.waitForURL(exact)
+      await page.getByRole('link',{name:previous.name,exact:true}).and(page.locator('[aria-current="page"]')).waitFor()
+      assert.deepEqual(writes,[])
+      catalogueCase='short'
+      reads.length=0
+      await goto(exact)
+      const retryLink=blocked.getByRole('link',{name:retry,exact:true})
+      await retryLink.waitFor()
+      assert.equal(await submit.count(),0)
+      assert.deepEqual(reads,[])
+      catalogueCase='full'
+      await touch(retryLink)
+      await submit.waitFor()
+      assert.equal(page.url(),exact)
+      assert.deepEqual(writes,[])
+      console.log(locale,mobile?'mobile':'desktop','timesheet event 501 is selectable; incomplete reads recover safely',path)
+      catalogueCase=''
+      reads.length=0
+      if(catalogueOnly||isAdminReview)continue
+     }
      if(truncationOnly||(!old&&!actionOnly&&!driverOnly)){
       cappedSheets=true
       timesheetOffsets.length=0
