@@ -32,6 +32,15 @@ try{
   en:['Event documents and attachments','The selected event is unavailable. Choose another event or try again.'],
   de:['Veranstaltungsdokumente und Anhänge','Die ausgewählte Veranstaltung ist nicht verfügbar. Wähle eine andere Veranstaltung oder versuche es erneut.'],
  }
+ const catalogueOnly=process.env.UPT_TICKETING_EVENT_CATALOGUE_ONLY==='1'
+ const oldest='77aa86bc-306a-4f69-be21-2fcff741642e'
+ const catalogue=Array.from({length:501},(_,n)=>({id:n===500?oldest:'ticket-fixture-'+n,name:'Fixture ticket event '+n,status:'draft',start_at:'2034-01-02T10:00:00Z'}))
+ const recovery={
+  nl:['Evenementen konden niet worden geladen.','Opnieuw proberen'],
+  fr:['Impossible de charger les événements.','Réessayer'],
+  en:['Unable to load events.','Try again'],
+  de:['Veranstaltungen konnten nicht geladen werden.','Erneut versuchen'],
+ }
  const listedId='2398592a-cb8d-4c43-b2b7-bb070754d5cf', forbiddenId='39b5abdd-744e-44cf-afb5-027a14cabf7e'
  const path=origin+'/admin/management/documents'
  for(const [locale,[title,unavailable]] of Object.entries(copies))for(const mobile of [false,true]){
@@ -42,7 +51,7 @@ try{
    const exactReads=[],docReads=[],workplaceReads=[]
    const ticketPath=origin+'/admin/management/ticketing'
    const seenPortals=[]
-   let writes=0
+   let writes=0,ticketCatalogue=false,brokenTail=false
    await ctx.route('**/*',async r=>{
     const loc=new URL(r.request().url()), method=r.request().method(), key=loc.pathname.split('/').at(-1)
     if(loc.origin===origin&&!loc.pathname.startsWith('/api'))return r.continue()
@@ -55,6 +64,15 @@ try{
     if(loc.origin!==database)return r.fulfill({status:404,json:{}})
     const headers={'access-control-allow-origin':origin,'access-control-allow-headers':'*','access-control-allow-methods':'GET,POST,HEAD,OPTIONS'}
     if(method==='OPTIONS')return r.fulfill({status:204,headers})
+    if(key==='events'&&loc.searchParams.get('select')==='id,name,status,start_at'){
+     const offset=Number(loc.searchParams.get('offset')||0),limit=Number(loc.searchParams.get('limit')||50)
+     const list=ticketCatalogue?catalogue:[{id:listedId,name:'Fictief recent',status:'draft',start_at:'2034-01-02T10:00:00Z'}]
+     const rows=list.slice(offset,offset+limit)
+     if(brokenTail&&offset>0)return r.fulfill({status:503,json:{code:'PGRST000',message:'PRIVATE diagnostic'},
+      headers:{...headers,'retry-after':'0','access-control-expose-headers':'Retry-After'}})
+     return r.fulfill({status:200,json:rows,headers:{...headers,'access-control-expose-headers':'Content-Range',
+      'content-range':(rows.length?`${offset}-${offset+rows.length-1}`:'*')+'/'+list.length}})
+    }
     const exact=key==='events'?loc.searchParams.get('id'):null
     if(exact&&!exactReads.includes(exact.toLowerCase()))exactReads.push(exact.toLowerCase())
     if(key==='workplaces')workplaceReads.push(loc.searchParams.get('event_id'))
@@ -72,6 +90,43 @@ try{
    page.on('framenavigated',frame=>{if(frame===page.mainFrame()&&frame.url().startsWith(origin+'/portals/'))seenPortals.push(frame.url())})
    const select=page.locator('select[name="event"]')
    const panel=page.getByRole('heading',{name:title,exact:true})
+   const checkCatalogue=async()=>{
+    ticketCatalogue=true
+    const [warn,retry]=recovery[locale]
+    for(const target of ['/admin/management/ticketing','/portals/administration/modules/ticketing']){
+     const location=origin+target+'?fixture=tickets'
+     const section=page.locator('section').filter({has:page.locator('a[download="ticket-sales-example.csv"]')})
+     const eventSelect=section.locator('select')
+     await page.goto(location,{waitUntil:'domcontentloaded'})
+     await eventSelect.waitFor()
+     assert.equal(await eventSelect.locator(`option[value="${oldest}"]`).count(),1,'older ticket events must remain selectable')
+     const options=page.locator(`select:has(option[value="${oldest}"])`)
+     assert.equal(await options.count(),2,'import and provider mapping offer the same verified event list')
+     await eventSelect.selectOption(oldest)
+     assert.equal(await eventSelect.inputValue(),oldest)
+     const row='external_id,event_id,quantity,gross_amount,currency,sold_at\nFIXTURE-OLDER,'+oldest+',2,30.00,EUR,2026-10-30T20:00:00+01:00\n'
+     await section.locator('input[type="file"]').setInputFiles({name:'fixture.csv',mimeType:'text/csv',buffer:Buffer.from(row)})
+     await section.getByRole('button').and(section.locator('button:not(:disabled)')).waitFor()
+     brokenTail=true
+     await page.reload({waitUntil:'domcontentloaded'})
+     await page.getByRole('alert').filter({hasText:warn}).waitFor()
+     assert.equal(await eventSelect.count(),0)
+     assert.equal(await options.count(),0)
+     assert.equal(await page.getByText('PRIVATE diagnostic').count(),0)
+     brokenTail=false
+     const retryLink=page.getByRole('link',{name:retry,exact:true})
+     await (mobile?retryLink.tap():retryLink.click())
+     await eventSelect.waitFor()
+     assert.equal(await options.count(),2)
+     assert.equal(page.url(),location)
+     assert.equal(writes,0)
+     console.log('PASS ticket event catalogue and same-portal retry',target,locale,mobile?'mobile':'desktop')
+    }
+    seenPortals.length=0
+    ticketCatalogue=false
+   }
+   await checkCatalogue()
+   if(catalogueOnly)continue
    const opened=path+'?event='+eventId.toUpperCase()
    await page.goto(opened,{waitUntil:'domcontentloaded'})
    await panel.waitFor()

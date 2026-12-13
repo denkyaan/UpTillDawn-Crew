@@ -233,7 +233,10 @@ export default async function AdministrationModulePage({params,searchParams,admi
  const financialRows=financeRelated.has(slug)?await supabase.from("admin_financial_documents").select("id,kind,status,gross_amount,due_date").order("due_date",{ascending:false}).limit(50):null
  const counterpartyRows=slug==="sponsors"?await supabase.from("admin_counterparties").select("id,name,kind").order("name",{ascending:true}).limit(100):null
  const movementRows=slug==="logistics"?await supabase.from("inventory_movements").select("*").limit(50):null
- const ticketEventRows=slug==="ticketing"?await supabase.from("events").select("id,name,status,start_at").order("start_at",{ascending:false,nullsFirst:false}).order("id",{ascending:true}).limit(50):null
+ const ticketEvents=slug==="ticketing"
+  ?await readCompleteRowPages((from,to)=>supabase.from("events").select("id,name,status,start_at",{count:"exact"})
+   .order("start_at",{ascending:false,nullsFirst:false}).order("id").range(from,to),event=>event?.id).catch(()=>null)
+  :null
  const permitEventRows=slug==="permits"?await supabase.from("events").select("id,name,status,start_at").order("start_at",{ascending:false}).limit(50):null
  const marketingEventRows=slug==="marketing"?await supabase.from("events").select("id,name,status,start_at").order("start_at",{ascending:false}).limit(50):null
  const settingsAssignmentRows=slug==="settings"?await supabase.from("portal_role_assignments").select("id,user_id,approved,revoked_at").eq("portal","administration").order("created_at",{ascending:false}).order("id").limit(50):null
@@ -391,13 +394,13 @@ export default async function AdministrationModulePage({params,searchParams,admi
   {slug==="inventory"&&<InventoryBulkReceipts locale={locale}/>}
   {slug==="inventory"&&<InventoryReceipts locale={locale}/>}
 
-  {slug==="ticketing"&&!ticketEventRows?.error&&<ProviderMappingManager locale={locale} events={(ticketEventRows?.data??[]).map(event=>({id:event.id,name:event.name}))}/>}
-  {slug==="ticketing"&&<TicketSalesOverview locale={locale} events={ticketEventRows?.data??[]}/>}
-  {slug==="ticketing"&&!ticketEventRows?.error&&<TicketImportPreview events={(ticketEventRows?.data??[]).map(event=>({id:event.id,name:event.name}))} locale={locale}/>}
-  {slug==="ticketing"&&!ticketEventRows?.error&&<MappedTicketImportPreview events={(ticketEventRows?.data??[]).map(event=>({id:event.id,name:event.name}))} locale={locale}/>}
+  {slug==="ticketing"&&ticketEvents!==null&&<ProviderMappingManager locale={locale} events={ticketEvents}/>}
+  {slug==="ticketing"&&<TicketSalesOverview locale={locale} events={ticketEvents??[]}/>}
+  {slug==="ticketing"&&ticketEvents!==null&&<TicketImportPreview events={ticketEvents} locale={locale}/>}
+  {slug==="ticketing"&&ticketEvents!==null&&<MappedTicketImportPreview events={ticketEvents} locale={locale}/>}
   {slug==="ticketing"&&<section className="rounded-2xl border bg-card p-5">
-   <h2 className="text-lg font-semibold">{({nl:"Evenementen voor ticketopvolging",fr:"Événements pour le suivi des billets",en:"Events for ticket tracking",de:"Veranstaltungen zur Ticketverfolgung"} as const)[locale]}</h2>
-   {ticketEventRows?.error?<p role="alert" className="mt-3 text-sm text-muted-foreground">{({nl:"Evenementen konden niet worden geladen.",fr:"Impossible de charger les événements.",en:"Unable to load events.",de:"Veranstaltungen konnten nicht geladen werden."} as const)[locale]}</p>:ticketEventRows?.data?.length?<ul className="mt-3 divide-y">{ticketEventRows.data.map(item=><li key={item.id} className="flex flex-wrap justify-between gap-2 py-3 text-sm"><span className="font-medium">{item.name}</span><span className="text-muted-foreground">{item.status}</span></li>)}</ul>:<p className="mt-3 text-sm text-muted-foreground">{({nl:"Geen evenementen gevonden.",fr:"Aucun événement.",en:"No events found.",de:"Keine Veranstaltungen gefunden."} as const)[locale]}</p>}
+   <h2 className="text-lg font-semibold">{({nl:"Recente evenementen voor ticketopvolging",fr:"Événements récents pour le suivi des billets",en:"Recent events for ticket tracking",de:"Aktuelle Veranstaltungen zur Ticketverfolgung"} as const)[locale]}</h2>
+   {ticketEvents===null?<EventChoiceReadFailure locale={locale}/>:ticketEvents.length?<ul className="mt-3 divide-y">{ticketEvents.slice(0,50).map(item=><li key={item.id} className="flex flex-wrap justify-between gap-2 py-3 text-sm"><span className="font-medium">{item.name}</span><span className="text-muted-foreground">{item.status}</span></li>)}</ul>:<p className="mt-3 text-sm text-muted-foreground">{({nl:"Geen evenementen gevonden.",fr:"Aucun événement.",en:"No events found.",de:"Keine Veranstaltungen gefunden."} as const)[locale]}</p>}
   </section>}
   {slug==="logistics"&&<section className="rounded-2xl border bg-card p-5">
    {canUseAdminTools&&<nav className="mb-3 flex flex-wrap gap-2">

@@ -7,7 +7,8 @@ test('administration tasks have deterministic ordering before limiting rows',()=
  assert.match(source,/taskRows\?\.error/)
 })
 
-test('administration events have a stable secondary sort for equal start dates',()=>{
+test('ticket events keep stable ordering across the complete catalogue and limit only the recent list',()=>{
  const source=readFileSync('app/(app)/portals/administration/modules/[slug]/page.tsx','utf8')
- assert.match(source,/from\("events"\)\.select\("id,name,status,start_at"\)\.order\("start_at",\{ascending:false,nullsFirst:false\}\)\.order\("id",\{ascending:true\}\)\.limit\(50\)/)
+ assert.match(source,/const ticketEvents=slug==="ticketing"\s*\?await readCompleteRowPages\(\(from,to\)=>supabase\.from\("events"\)\.select\("id,name,status,start_at",\{count:"exact"\}\)\s*\.order\("start_at",\{ascending:false,nullsFirst:false\}\)\.order\("id"\)\.range\(from,to\)/)
+ assert.match(source,/ticketEvents\.slice\(0,50\)\.map/)
 })
