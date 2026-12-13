@@ -138,7 +138,7 @@ async function uploadWorkPhotos(
     : target.type==='instruction'
       ? {personal_instruction_id:target.id}
       : {task_id:target.id}
-   const proof={scope:key,parent:target.id,path:storagePath,actor:userId,mime:file.type}
+   const proof={scope:key,parent:target.id,path:storagePath,actor:userId,mime:file.type} as const
    const status=await confirmWorkAttachment(s as unknown as WorkAttachmentDb,proof,()=>s.from('work_attachments').insert({
     ...parent,storage_path:storagePath,mime_type:file.type,uploaded_by:userId,
    }))

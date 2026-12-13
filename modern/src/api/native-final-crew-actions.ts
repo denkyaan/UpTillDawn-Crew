@@ -96,7 +96,7 @@ async function uploadWorkFiles(db:MegaDb,user:string,target:WorkTarget,files:Fil
   for(const file of files){
    const path=user+"/"+target.type+"/"+target.id+"/"+crypto.randomUUID()+"."+fileExtension[file.type]
    check(await db.storage.from("work-media").upload(path,file,{contentType:file.type,upsert:false}))
-   const proof={scope:key,parent:target.id,path,actor:user,mime:file.type}
+   const proof={scope:key,parent:target.id,path,actor:user,mime:file.type} as const
    const status=await confirmWorkAttachment(db,proof,()=>db.from("work_attachments").insert({
     [key]:target.id,storage_path:path,mime_type:file.type,uploaded_by:user
    }))
