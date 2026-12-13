@@ -31,7 +31,7 @@ test('Offline snapshot work remains mounted in authenticated App layout but does
  assert.match(deferred,/\{ssr:false\}/)
  assert.match(deferred,/<OfflineSync userId=\{userId\}\/>/)
  assert.match(offline,/syncOfflineContent\(/)
- assert.match(offline,/const snapshotSignal=AbortSignal\.timeout\(12_000\)/)
+ assert.match(offline,/const snapshotSignal=browserTimeoutSignal\(12_000\)/)
  assert.match(offline,/snapshotResults\.some\(\(result,index\)=>index!==4&&Boolean\(result\.error\)\)/)
  assert.match(offline,/replaceOfflineDocuments\(userId,reconciled\.documents\)/)
 })

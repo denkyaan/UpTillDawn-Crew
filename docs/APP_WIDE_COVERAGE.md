@@ -345,6 +345,15 @@ cannot be confirmed within its deadline, both controls stop accepting requests.
 The retry link reopens the existing report without replaying the action.
 A late reply does not overwrite that warning or refresh the report.
 
+### Browser request deadlines
+
+The signed-in Admin and Administration dashboard fixtures remove only the
+newer static AbortSignal timeout method. Both dashboards must still load in
+all four languages on desktop and mobile, and the office retry must remain
+read-only and in the same portal. Browser deadline fallbacks keep the existing
+request limits; shell badge reads share a timer that is cleared after the read.
+The fixture simulates a missing browser feature, not a physical Safari device.
+
 ### Push settings and sign-out recovery
 
 A browser fixture mounts the original push controls and sign-out button.

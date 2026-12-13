@@ -7,7 +7,7 @@ const shell=readFileSync('components/layout/app-layout.tsx','utf8')
 const promotionNav=readFileSync('components/promotion/promotion-bottom-nav.tsx','utf8')
 
 test('Main: the full offline snapshot still includes all 16 RLS-protected reads, but only two run simultaneously',()=>{
- const start=offline.indexOf('const snapshotSignal=AbortSignal.timeout(12_000)')
+ const start=offline.indexOf('const snapshotSignal=browserTimeoutSignal(12_000)')
  const end=offline.indexOf('],2)',start)
  assert.ok(start>=0&&end>start)
  const snapshot=offline.slice(start,end)
@@ -35,7 +35,7 @@ test('Main: unread badges remain interactive, while start and periodic refresh a
  assert.match(shell,/const focus=\(\)=>safeRefresh\(\)/)
  assert.match(shell,/const chatRead=\(\)=>safeRefresh\(true\)/)
  assert.match(shell,/refreshInFlight\.current=true/)
- assert.match(shell,/finally\{refreshInFlight\.current=false\}/)
+ assert.match(shell,/finally\{clearTimeout\(badgeTimer\);refreshInFlight\.current=false\}/)
 })
 
 test('Main: promotion navbar still navigates correctly without speculative server requests',()=>{

@@ -1,4 +1,5 @@
 "use client"
+import {browserTimeoutSignal} from '@/lib/browser-timeout-signal'
 import {useEffect,useMemo,useState} from "react"
 import Link from "next/link"
 import {ChevronRight} from "lucide-react"
@@ -53,10 +54,10 @@ async function boundedQueries<const T extends readonly unknown[]>(queries:T,limi
  * No service is treated as connected just because a settings page exists. */
 async function loadSubtabStatuses(db:ReturnType<typeof createClient>,admin:boolean){
  const raw=db as unknown as SupabaseClient
- const statusSignal=AbortSignal.timeout(8_000)
+ const statusSignal=browserTimeoutSignal(8_000)
  // Unlike an AbortSignal alone, a hard stop also covers an adapter that never
  // settles after abort. Any unknown metrics remain explicitly unavailable.
- const hardStopSignal=AbortSignal.timeout(10_000)
+ const hardStopSignal=browserTimeoutSignal(10_000)
  const timedOut=new Promise<null>(resolve=>{
   if(hardStopSignal.aborted){resolve(null);return}
   hardStopSignal.addEventListener("abort",()=>resolve(null),{once:true})

@@ -69,5 +69,5 @@ test('briefing instructions and signed operational checklists have independent l
  assert.match(read(file),/manager&&checklistOptions\.length>0&&<div data-briefing-checklists="true">/)
  assert.match(clientSource(file),/jsx\)\(Suspense|_jsx\(Suspense/)
  assert.match(clientSource(file),/jsx\)\(OperationalChecklistPanel|_jsx\(OperationalChecklistPanel/)
- assert.match(read('components/crew/operational-checklists.tsx'),/AbortSignal\.timeout\(7000\)/)
+ assert.match(read('components/crew/operational-checklists.tsx'),/browserTimeoutSignal\(7000\)/)
 })

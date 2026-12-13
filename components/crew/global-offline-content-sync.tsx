@@ -1,5 +1,6 @@
 'use client'
 
+import {browserTimeoutSignal} from '@/lib/browser-timeout-signal'
 import {useEffect} from 'react'
 import {createClient} from '@/lib/supabase/crew-client'
 import {boundedQueries} from '@/lib/administration/bounded-queries'
@@ -97,7 +98,7 @@ export function GlobalOfflineContentSync({userId}:{userId:string}){
     return false
    }
    const existing=await loadOfflineDocuments(userId)
-   const fileSignal=AbortSignal.timeout(25_000)
+   const fileSignal=browserTimeoutSignal(25_000)
    const reconciled=await collectOfflineCriticalDocuments(userId,result.data,existing,
     path=>s.storage.from('work-media').download(path,{}, {signal:fileSignal,cache:'no-store'}),active)
    if(!reconciled||!active())return false
@@ -125,7 +126,7 @@ export function GlobalOfflineContentSync({userId}:{userId:string}){
     }
     syncing=true
     let stale=true
-    try{stale=await syncDocuments(await documentManifest(AbortSignal.timeout(12_000)))}
+    try{stale=await syncDocuments(await documentManifest(browserTimeoutSignal(12_000)))}
     catch{/* retain existing snapshot, without extending freshness */}
     finally{syncing=false;releaseLease()}
     if(stale)scheduleDocumentRetry()
@@ -163,7 +164,7 @@ export function GlobalOfflineContentSync({userId}:{userId:string}){
    // A stalled Supabase/PostgREST gateway must not leave all sixteen
    // background snapshot reads in flight for minutes. Preserve the existing
    // IndexedDB snapshot and backoff on failure; healthy requests are unchanged.
-   const snapshotSignal=AbortSignal.timeout(12_000)
+   const snapshotSignal=browserTimeoutSignal(12_000)
    const snapshotResults=await boundedQueries([
     s.from('briefings').select('id,title,body,version,event_id').order('created_at',{ascending:false}).abortSignal(snapshotSignal),
     s.from('personal_instructions').select('id,title,body,version,event_id').eq('user_id',userId).order('created_at',{ascending:false}).abortSignal(snapshotSignal),

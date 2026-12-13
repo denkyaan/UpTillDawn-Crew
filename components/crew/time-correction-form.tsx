@@ -1,5 +1,6 @@
 'use client'
 
+import {browserTimeoutSignal} from '@/lib/browser-timeout-signal'
 import {useId,useRef,useState} from 'react'
 import {useRouter} from 'next/navigation'
 import {createClient} from '@/lib/supabase/crew-client'
@@ -58,7 +59,7 @@ export function TimeCorrectionForm({targetType,targetId,startedAt,endedAt,locale
     try{
       const {data,error}=await createClient().rpc('upt_admin_correct_time',{
         p_target_type:targetType,p_target_id:targetId,p_field_name:field,p_corrected_value:proposed,p_reason:reason.trim(),
-      }).abortSignal(AbortSignal.timeout(requestTimeoutMs('interactive')))
+      }).abortSignal(browserTimeoutSignal(requestTimeoutMs('interactive')))
       if(error||typeof data!=='string'||!uuid.test(data))throw new Error('Unconfirmed time correction')
       setReading({...current,[field]:proposed,initialStart:startedAt,initialEnd:endedAt})
       setMessage(t.saved);setRaw('');setReason('');setOccurrence(undefined)
@@ -74,7 +75,7 @@ export function TimeCorrectionForm({targetType,targetId,startedAt,endedAt,locale
     try{
       const table=targetType==='work_session'?'work_sessions':'break_sessions'
       const {data,error}=await createClient().from(table).select('id,started_at,ended_at')
-       .eq('id',targetId).abortSignal(AbortSignal.timeout(requestTimeoutMs('interactive'))).maybeSingle()
+       .eq('id',targetId).abortSignal(browserTimeoutSignal(requestTimeoutMs('interactive'))).maybeSingle()
       if(error||!data||data.id!==targetId||!stamp(data.started_at)||
          data.ended_at!==null&&(!stamp(data.ended_at)||Date.parse(data.ended_at)<=Date.parse(data.started_at)))throw new Error('Unconfirmed time record')
       setReading({started_at:data.started_at,ended_at:data.ended_at,initialStart:startedAt,initialEnd:endedAt})

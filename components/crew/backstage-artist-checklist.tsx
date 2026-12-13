@@ -1,5 +1,6 @@
 'use client'
 
+import {browserTimeoutSignal} from '@/lib/browser-timeout-signal'
 import { useCallback,useEffect,useRef,useState,useTransition } from 'react'
 import { createClient } from '@/lib/supabase/crew-client'
 import { activeUiLocale, LANGUAGE_APPLIED_EVENT, type SupportedUiLocale } from '@/lib/locale-preferences'
@@ -209,7 +210,7 @@ export function BackstageArtistChecklist({
           p_entry:row.guestlist_entry_id,
           p_drinks_ready:kind==='drinks'?value:null,
           p_artist_received:kind==='received'?value:null,
-        }).abortSignal(AbortSignal.timeout(requestTimeoutMs('interactive')))
+        }).abortSignal(browserTimeoutSignal(requestTimeoutMs('interactive')))
         if(result.error)throw new Error('Backstage checklist save not confirmed')
         if(revision.current!==before){await refresh();return}
         setRows(current=>current.map(item=>item.guestlist_entry_id===row.guestlist_entry_id?{
