@@ -199,13 +199,14 @@ export async function runFinalDomains(c){
   const post=await newPost(e,'Driver QA')
   await member(e,alternate)
   const shift=await createShift(e,post,alternate,'Driver shift')
-  const fields={shift_id:shift.id,direction:'pickup',passenger_name:prefix+' Passenger',passenger_phone:'000000000',address:'Synthetic QA location',scheduled_at:e.start_at,manual_travel_minutes:'25',manual_route_km:'12.5'}
+  const fields={shift_id:shift.id,direction:'pickup',passenger_name:prefix+' Passenger',passenger_phone:'000000000',address:'Synthetic QA location',scheduled_at:'2034-07-18T20:30',manual_travel_minutes:'25',manual_route_km:'12.5'}
   await verified(crew('createDriverTransportTask'),async()=>{
    await denied(finalCrew,staff,crew('createDriverTransportTask'),fields)
    await invoke(finalCrew,head,crew('createDriverTransportTask'),fields)
    const task=await one(a.from('tasks').select('id,workplace_id').eq('event_id',e.id).eq('title','Ophalen · '+fields.passenger_name),'DRIVER_TASK')
    const row=await one(a.from('driver_task_details').select('direction,passenger_name,estimated_drive_minutes,expected_km,scheduled_at,notify_at').eq('task_id',task.id),'DRIVER_DETAILS')
    assert.equal(row.direction,'pickup');assert.equal(row.passenger_name,fields.passenger_name);assert.equal(row.estimated_drive_minutes,25);assert.equal(Number(row.expected_km),12.5)
+   assert.equal(new Date(row.scheduled_at).toISOString(),'2034-07-18T18:30:00.000Z')
    assert.equal(Date.parse(row.scheduled_at)-Date.parse(row.notify_at),40*60000)
   })
  })

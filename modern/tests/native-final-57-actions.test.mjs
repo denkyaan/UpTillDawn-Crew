@@ -32,7 +32,7 @@ function post(id,fields={},opts={}){
    "X-UpTillDawn-Action-Hint":id},body
  })
 }
-function fixture({role="admin",admin=true,assignments=[],accountBlocked=false,roster=null}={}){
+function fixture({role="admin",admin=true,assignments=[],accountBlocked=false,roster=null,driverShift=null}={}){
  const calls=[]
  const user={id:actorId,role,effective_role:role,approved:true,
   account_blocked:accountBlocked,is_owner:false}
@@ -43,7 +43,7 @@ function fixture({role="admin",admin=true,assignments=[],accountBlocked=false,ro
    update:value=>{calls.push(["update",table,value]);return q},
    insert:value=>{calls.push(["insert",table,value]);return q},
    delete:()=>{calls.push(["delete",table]);return q},
-   single:async()=>({data:{id:subject,event_id:event,workplace_id:null,status:"draft"},error:null}),
+   single:async()=>({data:table==="shifts"&&driverShift?driverShift:{id:subject,event_id:event,workplace_id:null,status:"draft"},error:null}),
    maybeSingle:async()=>({data:table==="admin_roster_proposals"&&roster?roster:{id:subject,event_id:event,workplace_id:null,status:"draft"},error:null}),
    then:(resolve,reject)=>Promise.resolve({data:[{id:subject}],error:null}).then(resolve,reject)
   }
@@ -56,6 +56,7 @@ function fixture({role="admin",admin=true,assignments=[],accountBlocked=false,ro
    if(name==="upt_current_session_context")return {data:[user],error:null}
    if(name==="upt_is_admin")return {data:admin,error:null}
    if(name==="upt_my_portal_assignments")return {data:assignments,error:null}
+   if(name==="upt_create_assigned_task"&&driverShift)return {data:subject,error:null}
    return {data:true,error:null}
   },
   from:table=>{calls.push(["from",table]);return query(table)},
@@ -174,5 +175,25 @@ test('signed native roster actions refresh their current source view rather than
   assert.equal(response.refresh,true)
   assert.equal(response.redirect,undefined)
   assert.equal(f.calls.filter(x=>x[0]==='rpc'&&x[1]===rpc).length,1)
+ }
+})
+
+test("Driver bookings persist the Belgian wall clock and reject DST gaps or ambiguous times before writing",async()=>{
+ const id=finalCrewActionIds.find(x=>x.endsWith("#createDriverTransportTask"))
+ const driverShift={id:subject,event_id:event,workplace_id:subject,user_id:actorId,status:"scheduled",workplaces:{name:"Driver"},events:{}}
+ for(const [local,scheduled,notice] of [
+  ["2026-07-18T20:30","2026-07-18T18:30:00.000Z","2026-07-18T17:50:00.000Z"],
+  ["2026-12-19T20:30","2026-12-19T19:30:00.000Z","2026-12-19T18:50:00.000Z"],
+  ["2026-03-29T02:30",null,null],["2026-10-25T02:30",null,null],["2026-02-30T12:00",null,null],
+ ]){
+  const f=fixture({driverShift})
+  const request=post(id,{shift_id:subject,direction:"pickup",passenger_name:"QA Passenger",passenger_phone:"0000",
+   address:"Synthetic QA location",scheduled_at:local,manual_travel_minutes:"25",manual_route_km:"12.5"})
+  const response=await finalCrewActionResponse(request,f.db,id)
+  assert.equal(response.status,scheduled?200:422,local)
+  const detail=f.calls.find(x=>x[1]==="upt_set_driver_task_details")?.[2]
+  assert.equal(detail?.p_scheduled_at??null,scheduled,local)
+  assert.equal(detail?.p_notify_at??null,notice,local)
+  assert.equal(f.calls.filter(x=>x[1]==="upt_create_assigned_task").length,scheduled?1:0,local)
  }
 })
