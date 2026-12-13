@@ -203,6 +203,7 @@ export default async function Page({searchParams,officeHelp=false,promotionHelp=
     <div><h1 className="text-3xl font-black" data-no-translate={scopedHelp||undefined}>{scopedHelp?helpCopy.heading:manager?'Help':'Urgent melden'}</h1>{manager&&<p className="text-sm text-muted-foreground">Behandel hulpvragen en incidenten op urgentie. Niet erkende meldingen worden automatisch geëscaleerd en blijven volledig auditbaar.</p>}</div>
     {!dossier&&emergencyError&&retryRead('emergency')}
     {emergencyEvent&&!emergencyError&&<EmergencyInformationPanel
+      locale={locale}
       info={{
         eventId:emergencyEvent.id,
         eventName:emergencyEvent.name,

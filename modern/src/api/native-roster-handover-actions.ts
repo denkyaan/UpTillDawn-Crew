@@ -2,6 +2,7 @@
 // availability, responsible handovers and emergency contacts.
 // Main/production behavior is unchanged: published write gate remains OFF.
 import {z} from "zod"
+import {emergencyDialNumber} from "../../../lib/emergency-mode.ts"
 import {boundedMigrationForm} from "../../../lib/migration/bounded-form.ts"
 import {decode,encode} from "../../../lib/migration/wire.ts"
 import type {NativeAdminActionDb} from "./native-admin-actions.ts"
@@ -69,15 +70,18 @@ export function originalRosterCommand(id:NativeRosterActionId,fd:FormData):Comma
     p_shift_kind:shiftKind.parse(fd.get("shift_kind")||"event"),
    }}
   }
-  case "lib/actions/uptilldawn.ts#updateEventEmergencyInformation":
+  case "lib/actions/uptilldawn.ts#updateEventEmergencyInformation":{
+   const phone=String(fd.get("emergency_number")||"").trim()
+   if(!emergencyDialNumber(phone))throw Error("One emergency number is required")
    return {rpc:"upt_upsert_event_emergency_information",args:{
     p_event:uuid.parse(fd.get("event_id")),
-    p_emergency_number:String(fd.get("emergency_number")||"").trim().slice(0,40),
+    p_emergency_number:phone,
     p_first_aid_contact:optional(fd,"first_aid_contact",300),
     p_security_contact:optional(fd,"security_contact",300),
     p_assembly_point:optional(fd,"assembly_point",500),
     p_procedure:optional(fd,"procedure",5000)
    }}
+  }
   case "lib/actions/uptilldawn.ts#saveShiftHandover":{
    const incomingRaw=String(fd.get("incoming_user_id")||"").trim()
    const incoming=incomingRaw?uuid.parse(incomingRaw):undefined
