@@ -1,3 +1,4 @@
+import {parseAcceptLanguage,parseUiLocale} from "../../../lib/locale-preferences.ts"
 import {parseBrusselsRosterTime} from "../../../lib/administration/roster-local-time.ts"
 import {confirmUploadedEventDocument,eventDocumentUnconfirmedResponse,EventDocumentUnconfirmed} from "../../../lib/crew/event-document-write-confirmation.ts"
 // Final native action bundle — original crew briefings, personal instructions,
@@ -239,6 +240,20 @@ async function routeEstimate(key:string,from:{latitude:number;longitude:number},
   throw Error("No valid route estimate")
  return {minutes:Math.max(1,Math.ceil(props.time/60)),kilometers:Math.round(props.distance/10)/100}
 }
+class DriverTripUnconfirmed extends Error{}
+const driverTripCopy={
+ nl:"Opslag niet bevestigd. Controleer Taken vóór je opnieuw probeert.",
+ fr:"Enregistrement non confirmé. Vérifiez les tâches avant de réessayer.",
+ en:"Save unconfirmed. Check Tasks before retrying.",
+ de:"Speichern nicht bestätigt. Prüfe die Aufgaben vor einem neuen Versuch.",
+} as const
+function driverTripUnconfirmed(request:Request){
+ const language=request.headers.get("cookie")?.split(";").map(x=>x.trim())
+  .find(x=>x.startsWith("uptilldawn-language="))?.slice("uptilldawn-language=".length)
+ const locale=parseUiLocale(language)??parseAcceptLanguage(request.headers.get("accept-language"))??"nl"
+ return Response.json({code:"driver_trip_unconfirmed",error:driverTripCopy[locale]},
+  {status:409,headers:{"Cache-Control":"private, no-store"}})
+}
 async function driver(fd:FormData,db:MegaDb,a:AuthContext,geoKeySource:string|(()=>Promise<string>)){
  if(!await approvedAdmin(db,a))throw Error("Admin privilege required")
  const shiftId=uuid(fd.get("shift_id"))
@@ -284,12 +299,38 @@ async function driver(fd:FormData,db:MegaDb,a:AuthContext,geoKeySource:string|((
  })
  if(insertError||!created)throw Error("Driver task creation failed")
  const id=uuid(created)
- try{check(await db.rpc("upt_set_driver_task_details",{
-  p_task:id,p_direction:direction,p_passenger_name:passenger,p_passenger_phone:phone,
-  p_address:address,p_scheduled_at:scheduled.toISOString(),
-  p_estimated_drive_minutes:minutes,p_notify_at:notify,p_expected_km:kilometers,
-  p_guestlist_entry:guestId
- }))}catch(e){await db.from("tasks").delete().eq("id",id);throw e}
+ let timer:ReturnType<typeof setTimeout>|undefined
+ let rejected=false
+ try{
+  const result=await Promise.race([
+   db.rpc("upt_set_driver_task_details",{
+    p_task:id,p_direction:direction,p_passenger_name:passenger,p_passenger_phone:phone,
+    p_address:address,p_scheduled_at:scheduled.toISOString(),
+    p_estimated_drive_minutes:minutes,p_notify_at:notify,p_expected_km:kilometers,
+    p_guestlist_entry:guestId
+   }),
+   new Promise<null>(resolve=>{timer=setTimeout(()=>resolve(null),8000)}),
+  ])
+  if(result&&!result.error)return
+  const error=result?.error
+  // Only an explicit database rejection proves the details did not commit.
+  rejected=!!error&&"code" in error&&
+   ["P0001","22023","23503","23514","42501"].includes(String(error.code))
+ }catch{/* An interrupted response says nothing about commit status. */}
+ finally{clearTimeout(timer)}
+ if(rejected){
+  check(await db.from("tasks").delete().eq("id",id))
+  throw Error("Driver trip rejected")
+ }
+ try{
+  const {data:row,error}=await db.from("driver_task_details")
+   .select("task_id,direction,guestlist_entry_id,scheduled_at,notify_at,estimated_drive_minutes,expected_km")
+   .eq("task_id",id).retry(false).abortSignal(AbortSignal.timeout(6000)).maybeSingle()
+  if(!error&&row?.task_id===id&&row.direction===direction&&row.guestlist_entry_id===guestId&&
+     Date.parse(row.scheduled_at)===scheduled.getTime()&&Date.parse(row.notify_at)===Date.parse(notify)&&
+     row.estimated_drive_minutes===minutes&&row.expected_km!=null&&Number(row.expected_km)===kilometers)return
+ }catch{/* No deletion or retry when the saved result cannot be established. */}
+ throw new DriverTripUnconfirmed()
 }
 export async function finalCrewActionResponse(
  req:Request,db:NativeAdminActionDb,selected:FinalCrewActionId,
@@ -316,6 +357,7 @@ export async function finalCrewActionResponse(
   return done()
  }catch(error){
   if(error instanceof EventDocumentUnconfirmed)return eventDocumentUnconfirmedResponse(req)
+  if(error instanceof DriverTripUnconfirmed)return driverTripUnconfirmed(req)
   return failure(422,"action_failed")
  }
 }
