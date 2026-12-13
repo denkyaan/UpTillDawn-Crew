@@ -1,6 +1,7 @@
 'use server'
 
 import {getCurrentUser} from '@/lib/actions/auth'
+import {parseBrusselsRosterTime} from '@/lib/administration/roster-local-time'
 import {ADMINISTRATION_PERSONNEL_PATH,isAdministrationPersonnelAction,personnelActionReturn} from '@/lib/personnel-workspace'
 import {notificationInboxIntent} from '@/lib/notification-inbox-intent'
 import { createClient } from '@/lib/supabase/crew-server'
@@ -1285,8 +1286,7 @@ export async function createDriverTransportTask(fd:FormData){
  const guestlistEntryId=guestlistRaw?uuid.parse(guestlistRaw):undefined
  const passengerPhone=text.parse(fd.get('passenger_phone'))
  const address=z.string().trim().min(1).max(500).parse(fd.get("address"))
- const scheduledAt=new Date(String(fd.get('scheduled_at')||''))
- if(Number.isNaN(scheduledAt.getTime()))throw new Error('Geef een geldig tijdstip.')
+ const scheduledAt=parseBrusselsRosterTime(String(fd.get('scheduled_at')||''))
  const {data:shift,error:shiftError}=await s.from('shifts')
   .select('id,event_id,workplace_id,user_id,status,workplaces(name),events(address,latitude,longitude)')
   .eq('id',shiftId).single()
@@ -1324,7 +1324,7 @@ export async function createDriverTransportTask(fd:FormData){
  }
  const notifyAt=new Date(scheduledAt.getTime()-(driveMinutes+15)*60_000).toISOString()
  const title=direction==='pickup'?`Ophalen · ${passengerName}`:`Afzetten · ${passengerName}`
- const description=`${passengerPhone} · ${address} · ${scheduledAt.toLocaleString('nl-BE')}`
+ const description=`${passengerPhone} · ${address} · ${scheduledAt.toLocaleString('nl-BE',{timeZone:'Europe/Brussels'})}`
  const {data:taskId,error:taskError}=await s.rpc('upt_create_assigned_task',{
   p_event:shift.event_id,p_workplace:shift.workplace_id,p_user:shift.user_id,p_title:title,p_description:description,
  })

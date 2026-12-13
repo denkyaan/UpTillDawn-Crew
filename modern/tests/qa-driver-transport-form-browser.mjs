@@ -12,7 +12,7 @@ const evidencePlan=browserEvidencePlan({root,fixture:'driver-transport-form',
  tracked:['components/crew/driver-transport-form.tsx'],bundleUrl})
 const stubs={
  '@/lib/locale-preferences':'export const activeUiLocale=()=>document.documentElement.lang; export const LANGUAGE_APPLIED_EVENT="fixture-language"',
- '@/lib/actions/uptilldawn':'export async function createDriverTransportTask(fields){window.fixtureSubmissions.push(Object.fromEntries(fields))}',
+ '@/lib/actions/uptilldawn':'export async function createDriverTransportTask(fields){window.fixtureSubmissions.push(Object.fromEntries(fields));if(window.fixtureReject){await new Promise(r=>window.finishFixture=r);throw Error("Fixture confirmation lost")}}',
 }
 const {outputFiles}=await build({...evidencePlan.buildOptions,absWorkingDir:root,write:false,bundle:true,jsx:'automatic',
  stdin:{resolveDir:root,loader:'tsx',contents:`
@@ -35,6 +35,12 @@ const labels={
  fr:['Ajouter un trajet chauffeur','Sens du trajet','Associer un artiste (facultatif)','Nom de la personne','Numéro de téléphone','Adresse de prise en charge/dépôt','AJOUTER LE TRAJET'],
  en:['Add driver trip','Trip direction','Link artist (optional)','Person name','Phone number','Pickup/drop-off address','ADD TRIP'],
  de:['Fahrerfahrt hinzufügen','Fahrtrichtung','Künstler verknüpfen (optional)','Name der Person','Telefonnummer','Abhol-/Absetzadresse','FAHRT HINZUFÜGEN'],
+}
+const notices={
+ nl:['Kies een geldig, eenduidig tijdstip in Brussel.','Opslag niet bevestigd. Controleer Taken vóór je opnieuw probeert.','Rit opgeslagen.'],
+ fr:['Choisissez une heure valide et sans ambiguïté à Bruxelles.','Enregistrement non confirmé. Vérifiez les tâches avant de réessayer.','Trajet enregistré.'],
+ en:['Choose a valid, unambiguous Brussels time.','Save unconfirmed. Check Tasks before retrying.','Trip saved.'],
+ de:['Wähle eine gültige, eindeutige Brüsseler Uhrzeit.','Speichern nicht bestätigt. Prüfe die Aufgaben vor einem neuen Versuch.','Fahrt gespeichert.'],
 }
 const browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||undefined,args:['--no-sandbox']})
 try{
@@ -84,12 +90,33 @@ try{
    assert.equal(await form.getByLabel(copy[4],{exact:true}).count(),1)
    await phone.fill('000000000')
    await form.getByRole('combobox',{name:copy[5],exact:true}).fill('Fixture street 5')
-   await form.locator('input[name="scheduled_at"]').fill('2026-12-19T20:30')
+   const scheduled=form.locator('input[name="scheduled_at"]')
    await direction.selectOption('dropoff')
    const submit=form.getByRole('button',{name:copy[6],exact:true})
-   await (mobile?submit.tap():submit.click())
-   await page.waitForFunction(()=>window.fixtureSubmissions.length===1)
-   const [sent]=await page.evaluate(()=>window.fixtureSubmissions)
+   const tap=()=>mobile?submit.tap():submit.click()
+   for(const time of ['2026-03-29T02:30','2026-10-25T02:30']){
+    await scheduled.fill(time)
+    await tap()
+    await form.getByRole('alert').filter({hasText:notices[locale][0]}).waitFor()
+    assert.equal(await page.evaluate(()=>window.fixtureSubmissions.length),0)
+    assert.equal(await name.inputValue(),'Fixture passenger')
+   }
+   await scheduled.fill('2026-12-19T20:30')
+   await page.evaluate(()=>window.fixtureReject=true)
+   await tap()
+   await page.waitForFunction(()=>typeof window.finishFixture==='function')
+   assert.equal(await submit.isDisabled(),true)
+   await form.evaluate(el=>el.requestSubmit())
+   assert.equal(await page.evaluate(()=>window.fixtureSubmissions.length),1)
+   await page.evaluate(()=>{window.fixtureReject=false;window.finishFixture()})
+   await form.getByRole('alert').filter({hasText:notices[locale][1]}).waitFor()
+   assert.equal(await submit.isEnabled(),true)
+   assert.equal(await scheduled.inputValue(),'2026-12-19T20:30')
+   assert.equal(await phone.inputValue(),'000000000')
+   await tap()
+   await form.getByRole('status').filter({hasText:notices[locale][2]}).waitFor()
+   const [lost,sent]=await page.evaluate(()=>window.fixtureSubmissions)
+   assert.deepEqual(lost,sent)
    for(const [key,value] of Object.entries({shift_id:shiftId,direction:'dropoff',guestlist_entry_id:'',
     passenger_name:'Fixture passenger',passenger_phone:'000000000',address:'Fixture street 5',
     scheduled_at:'2026-12-19T20:30',manual_travel_minutes:'24',manual_route_km:'18.5'}))
@@ -110,7 +137,7 @@ try{
    assert.equal(await name.inputValue(),'','A new unlinked draft cannot inherit the selected artist name')
    assert.deepEqual(errors,[])
    await evidence?.finish(page)
-   console.log(JSON.stringify({locale,mobile,labels:true,artistDetached:true,manualEstimateRestored:true,localSubmit:true}))
+   console.log(JSON.stringify({locale,mobile,labels:true,artistDetached:true,manualEstimateRestored:true,dstValidation:true,unconfirmedDraftRetained:true,localSubmit:true}))
   }finally{await page.close()}
  }
  evidence?.write()

@@ -1,3 +1,4 @@
+import {parseBrusselsRosterTime} from "../../../lib/administration/roster-local-time.ts"
 import {confirmUploadedEventDocument,eventDocumentUnconfirmedResponse,EventDocumentUnconfirmed} from "../../../lib/crew/event-document-write-confirmation.ts"
 // Final native action bundle — original crew briefings, personal instructions,
 // assigned tasks, event documents and driver trips. The deployed Main QA Worker
@@ -245,8 +246,8 @@ async function driver(fd:FormData,db:MegaDb,a:AuthContext,geoKeySource:string|((
  const phone=title.parse(fd.get("passenger_phone"))
  const address=z.string().trim().min(1).max(500).parse(fd.get("address"))
  const guest=String(fd.get("guestlist_entry_id")||"").trim()
- const scheduled=new Date(String(fd.get("scheduled_at")||""))
- if(!Number.isFinite(scheduled.getTime()))throw Error("Invalid trip date")
+ const localTime=String(fd.get("scheduled_at")||"")
+ const scheduled=parseBrusselsRosterTime(localTime)
  const {data:shift,error}=await db.from("shifts")
   .select("id,event_id,workplace_id,user_id,status,workplaces(name),events(address,latitude,longitude)")
   .eq("id",shiftId).single()
@@ -274,7 +275,7 @@ async function driver(fd:FormData,db:MegaDb,a:AuthContext,geoKeySource:string|((
  }
  const notify=new Date(scheduled.getTime()-(minutes+15)*60000).toISOString()
  const taskTitle=(direction==="pickup"?"Ophalen · ":"Afzetten · ")+passenger
- const description=phone+" · "+address+" · "+scheduled.toLocaleString("nl-BE")
+ const description=phone+" · "+address+" · "+scheduled.toLocaleString("nl-BE",{timeZone:"Europe/Brussels"})
  const {data:created,error:insertError}=await db.rpc("upt_create_assigned_task",{
   p_event:shift.event_id,p_workplace:shift.workplace_id,p_user:shift.user_id,
   p_title:taskTitle,p_description:description
