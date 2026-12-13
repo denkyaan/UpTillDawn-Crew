@@ -9,6 +9,7 @@ import { redirect } from 'next/navigation'
 import { getCurrentUser } from '@/lib/actions/auth'
 import {requestUiLocale} from '@/lib/server-locale'
 import {readCompleteRowPages} from '@/lib/complete-row-pages'
+import {incidentMetadataLabel,incidentTimeFormatter} from '@/lib/events/incident-presentation'
 import {incidentDossierCopy} from '@/lib/events/incident-dossier-copy'
 
 export const dynamic='force-dynamic'
@@ -21,6 +22,7 @@ export default async function Page({searchParams,officeHelp=false,promotionHelp=
   const params=!promotionHelp&&searchParams?await searchParams:{}
   const locale=await requestUiLocale()
   const helpCopy=officeHelpCopy[locale]
+  const incidentTime=incidentTimeFormatter(locale)
   const s=await createClient()
   const current=await getCurrentUser()
   if(!current)return null
@@ -248,12 +250,12 @@ export default async function Page({searchParams,officeHelp=false,promotionHelp=
                 {i.escalated_at&&!i.resolved_at&&<span className="rounded-full border border-red-500/50 bg-red-500/10 px-2 py-1 text-xs font-black text-red-600">GEËSCALEERD</span>}
               </div>
             </div>
-            <p className="mt-2 text-sm text-muted-foreground">{new Date(i.created_at).toLocaleString('nl-BE')} · {i.category} · {i.urgency}</p>
+            <p data-incident-metadata data-no-translate className="mt-2 text-sm text-muted-foreground">{incidentTime(i.created_at)} · {incidentMetadataLabel(i.category,locale)} · {incidentMetadataLabel(i.urgency,locale)}</p>
             {i.people_involved&&<p className="mt-1 text-sm text-muted-foreground">Betrokken: {i.people_involved}</p>}
             {i.action_taken&&<p className="mt-1 text-sm text-muted-foreground">Actie: {i.action_taken}</p>}
-            {i.escalated_at&&<p className="mt-1 text-sm font-semibold text-red-600">Na 5 minuten zonder erkenning geëscaleerd naar admin · {new Date(i.escalated_at).toLocaleString('nl-BE')}</p>}
-            {i.acknowledged_at&&<p className="text-sm text-muted-foreground">Erkend: {new Date(i.acknowledged_at).toLocaleString('nl-BE')}</p>}
-            {i.resolved_at&&<p className="text-sm text-muted-foreground">Opgelost: {new Date(i.resolved_at).toLocaleString('nl-BE')}</p>}
+            {i.escalated_at&&<p className="mt-1 text-sm font-semibold text-red-600">Na 5 minuten zonder erkenning geëscaleerd naar admin · {incidentTime(i.escalated_at)}</p>}
+            {i.acknowledged_at&&<p className="text-sm text-muted-foreground">Erkend: {incidentTime(i.acknowledged_at)}</p>}
+            {i.resolved_at&&<p className="text-sm text-muted-foreground">Opgelost: {incidentTime(i.resolved_at)}</p>}
             {i.photo_path&&<IncidentMedia url={signedMedia.get(i.photo_path)} video={isVideo(i.photo_path)} locale={locale}/>}
             {manager&&<IncidentControls id={i.id} status={i.status} resolved={Boolean(i.resolved_at)} locale={locale}/>}
           </article>})}

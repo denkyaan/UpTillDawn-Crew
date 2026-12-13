@@ -3,6 +3,7 @@ import { findResponsibleNotificationTarget, notificationTargetId, responsibleNot
 import { requestUiLocale } from '@/lib/server-locale'
 import { createTask, removeTaskAssignment } from '@/lib/actions/uptilldawn'
 import { createClient } from '@/lib/supabase/crew-server'
+import { readCompleteRowPages } from '@/lib/complete-row-pages'
 import { boundedQueries } from '@/lib/administration/bounded-queries'
 import { TaskControls } from '@/components/crew/task-controls'
 import { taskStatusLabel } from '@/lib/crew-task-copy'
@@ -97,24 +98,49 @@ export default async function Page({searchParams}:{searchParams?:Promise<{event?
       .map(row => row.workplace_id),
   )
 
-  let visibleAssignments = (data || []).filter(item=>Boolean(item.tasks?.event_id))
-  if (!isAdmin && isResponsible) {
-    visibleAssignments = visibleAssignments.filter(item => {
-      const task = item.tasks
-      if (!task?.event_id) return false
-      if (item.user_id === user.id && activeShiftEventIds.has(task.event_id)) return true
-      return Boolean(task.workplace_id && activeResponsibleWorkplaceIds.has(task.workplace_id))
-    })
-  } else if (!isAdmin) {
-    visibleAssignments = visibleAssignments.filter(item =>
-      item.user_id === user.id
-      && Boolean(item.tasks?.event_id && activeShiftEventIds.has(item.tasks.event_id)),
-    )
+  const canShowAssignment=(item:NonNullable<typeof data>[number])=>{
+    const task=item.tasks
+    if(!task?.event_id)return false
+    if(isAdmin)return true
+    if(item.user_id===user.id&&activeShiftEventIds.has(task.event_id))return true
+    return Boolean(isResponsible&&task.workplace_id&&activeResponsibleWorkplaceIds.has(task.workplace_id))
   }
+  let visibleAssignments=(data||[]).filter(canShowAssignment)
   const requestedTask=notificationTargetId(params.task)
-  const exactAssignment=findResponsibleNotificationTarget(visibleAssignments,requestedTask,params,item=>item.tasks)
+  let exactAssignment=findResponsibleNotificationTarget(visibleAssignments,requestedTask,params,item=>item.tasks)
+  let targetReadFailed=false
+  if(!error&&requestedTask&&!exactAssignment){
+    const event=notificationTargetId(params.event)
+    const workplace=notificationTargetId(params.workplace)
+    const activeResponsibility=isResponsible&&Boolean(workplace&&activeShiftWorkplaceIds.has(workplace)&&
+      responsibleAssignmentsForRole.some(row=>row.event_id===event&&row.workplace_id===workplace))
+    const permittedEvent=event&&(isAdmin?Boolean(events?.some(row=>row.id===event)):activeResponsibility||activeShiftEventIds.has(event))
+    if(permittedEvent&&event&&(params.workplace===undefined||workplace)){
+      // Only read an authorized event/workplace roster; never look up the
+      // requested task ID separately or broaden the current user's scope.
+      const assignments=await readCompleteRowPages((from,to)=>{
+        const query=s.from('task_assignments')
+          .select('id,user_id,status,confirmed_at,tasks!inner(id,title,description,event_id,workplace_id,updated_at)',{count:'exact'})
+          .or('portal_scope.is.null,portal_scope.eq.event_operations').eq('tasks.event_id',event)
+        if(workplace)query.eq('tasks.workplace_id',workplace)
+        if(!isAdmin&&!activeResponsibility)query.eq('user_id',user.id)
+        return query.order('id').range(from,to)
+      },row=>row?.tasks?.event_id===event&&(!workplace||row.tasks.workplace_id===workplace)?row.id:null).catch(()=>null)
+      if(!assignments)targetReadFailed=true
+      else {
+        const match=findResponsibleNotificationTarget(assignments.filter(canShowAssignment),requestedTask,params,item=>item.tasks)
+        if(match){exactAssignment=match;if(!visibleAssignments.some(row=>row.id===match.id))visibleAssignments.push(match)}
+      }
+    }
+  }
+  const targetLoadCopy={
+    nl:['De gekozen taak kon niet worden geladen.','Opnieuw proberen'],
+    en:['The selected task could not be loaded.','Try again'],
+    fr:['Impossible de charger la tâche sélectionnée.','Réessayer'],
+    de:['Die ausgewählte Aufgabe konnte nicht geladen werden.','Erneut versuchen'],
+  }[locale]
   const taskAnchor=!error&&exactAssignment&&requestedTask?'task-'+requestedTask:null
-  const unavailableCopy=params.task!==undefined&&!taskAnchor&&!error
+  const unavailableCopy=params.task!==undefined&&!taskAnchor&&!error&&!targetReadFailed
     ?responsibleNotificationUnavailable[locale]
     :null
   visibleAssignments=[...visibleAssignments].sort((a,b)=>{
@@ -267,6 +293,9 @@ export default async function Page({searchParams}:{searchParams?:Promise<{event?
     />}
 
     {taskAnchor&&<ResponsibleNotificationFocus anchor={taskAnchor}/>}
+    {targetReadFailed&&<section data-task-target-retry data-no-translate className="space-y-2 rounded-xl border p-3">
+      <p role="alert">{targetLoadCopy[0]}</p><a href="" className="inline-flex rounded-lg border px-3 py-2">{targetLoadCopy[1]}</a>
+    </section>}
     {unavailableCopy&&<p role="status" className="rounded-xl border p-3 text-sm text-muted-foreground">{unavailableCopy}</p>}
     {error
       ? <p>Taken konden niet worden geladen.</p>

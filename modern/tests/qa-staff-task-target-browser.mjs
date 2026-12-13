@@ -19,6 +19,8 @@ const translations={
  en:'This notification is not available in your current work context. Available items are shown below.',
  de:'Diese Meldung ist in deinem aktuellen Arbeitskontext nicht verfügbar. Unten findest du die verfügbaren Einträge.',
 }
+const managerOnly=process.env.UPT_MANAGER_TASK_TARGET_ONLY==='1'
+const managerRetry={nl:'Opnieuw proberen',en:'Try again',fr:'Réessayer',de:'Erneut versuchen'}
 const confirmLabels={nl:'TAAK BEVESTIGEN',en:'CONFIRM TASK',fr:'CONFIRMER LA TÂCHE',de:'AUFGABE BESTÄTIGEN'}
 const path=(task=target,eventId=event,workplace=post)=>'/tasks?event='+eventId+'&workplace='+workplace+'&task='+task+'#task-'+task
 const task=(taskId,eventId,title,portal_scope='event_operations',user_id=actorId)=>({
@@ -49,7 +51,8 @@ try{
     await ctx.addCookies([{name:'sb-127-auth-token',value:'base64-'+encode(session),url:origin},
      {name:'uptilldawn-language',value:locale,url:origin},{name:'uptilldawn-language-source',value:'account',url:origin}])
     await ctx.routeWebSocket('**/*',ws=>ws.close())
-    let shiftMode='both',assignmentOutage=false
+    let role='staff',shiftMode='both',assignmentOutage=false,managerCase=''
+    const managerReads=[]
     const reads=[],actions=[]
     const headers={'access-control-allow-origin':origin,'access-control-allow-headers':'*','access-control-allow-methods':'GET,POST,HEAD,OPTIONS'}
     await ctx.route('**/*',async r=>{
@@ -62,15 +65,29 @@ try{
      const shift=(event_id)=>({event_id,workplace_id:post,scheduled_start:locTime(-1800000),scheduled_end:locTime(1800000)})
      if(key==='task_assignments'&&assignmentOutage)return r.fulfill({status:503,json:{code:'PGRST000',message:'PRIVATE diagnostic'},
       headers:{...headers,'retry-after':'0','access-control-expose-headers':'Retry-After'}})
-     let json=key==='upt_current_session_context'?[{id:actorId,role:'staff',effective_role:'staff',approved:true,account_blocked:false,is_owner:false,full_name:'Fictieve medewerker',email:actor.email,verified_email:actor.email}]:
+     if(managerCase&&key==='task_assignments'&&loc.searchParams.get('select')?.includes('tasks!inner')){
+      assert.equal(loc.searchParams.get('id'),null,'never perform a notification-ID lookup')
+      assert.equal(loc.searchParams.get('tasks.event_id'),'eq.'+event)
+      assert.equal(loc.searchParams.get('tasks.workplace_id'),'eq.'+post)
+      assert.equal(loc.searchParams.get('or'),'(portal_scope.is.null,portal_scope.eq.event_operations)')
+      const offset=Number(loc.searchParams.get('offset')||0)
+      managerReads.push(offset)
+      const rows=offset===0?Array.from({length:500},(_,i)=>({...task(id(i+1500),event,'Fixture scoped task '+i),id:id(i+2500)})):
+       managerCase==='short'?[]:[tasks[1]]
+      return r.fulfill({status:200,json:rows,headers:{...headers,'access-control-expose-headers':'Content-Range',
+       'content-range':(rows.length?`${offset}-${offset+rows.length-1}`:'*')+'/501'}})
+     }
+     let json=key==='upt_current_session_context'?[{id:actorId,role,effective_role:role,approved:true,account_blocked:false,is_owner:false,full_name:'Fictieve medewerker',email:actor.email,verified_email:actor.email}]:
       loc.pathname==='/auth/v1/user'?actor:
-      ['upt_is_admin','upt_can_manage_administration'].includes(key)?false:
+      ['upt_is_admin','upt_can_manage_administration'].includes(key)?role==='admin':
       ['upt_chat_unread_total','upt_notification_badge_count'].includes(key)?1:
       key==='crew_notifications'?[{id:note,title:'Fixture inbox task',body:null,link:path(),kind:'task_assignment',created_at:locTime(0),read_at:null}]:
       key==='event_members'?[{event_id:event}]:
-      key==='events'?[{id:event,end_at:locTime(7200000)},{id:other,end_at:locTime(7200000)}]:
+      key==='events'?[{id:event,name:'Fixture event',start_at:locTime(-7200000),end_at:locTime(7200000)},{id:other,name:'Other event',start_at:locTime(-7200000),end_at:locTime(7200000)}]:
       key==='shifts'?(shiftMode==='both'?[shift(event),shift(other)]:[shift(other)]):
-      key==='task_assignments'?tasks:
+      key==='responsible_assignments'?[{event_id:event,workplace_id:post}]:
+      key==='workplaces'?[{id:post,event_id:event,name:'Fixture post',events:{name:'Fixture event'}}]:
+      key==='task_assignments'?(managerCase?[tasks[0]]:tasks):
       key==='operational_checklists'?[sheet(check,event,'Fixture current checklist'),sheet(foreignCheck,other,'Fixture other checklist')]:[]
      if((r.request().headers().accept||'').includes('application/vnd.pgrst.object')&&Array.isArray(json))json=json[0]??null
      return r.fulfill({status:200,json,headers})
@@ -80,6 +97,38 @@ try{
     const goto=url=>page.goto(origin+url,{waitUntil:'domcontentloaded'}),touch=link=>mobile?link.tap():link.click()
     const blocked=page.locator('[data-staff-task-target-unavailable]')
     const taskArticle=page.locator('#task-'+target)
+    const checkManager=async()=>{
+     const roles=managerOnly?['admin','responsible_lead']:[(locale==='fr'||locale==='de')===mobile?'admin':'responsible_lead']
+     for(const managerRole of roles){
+      role=managerRole;managerCase='complete';managerReads.length=0
+      const url=path().replace('#','&case='+managerRole+'#')
+      await goto(url)
+      await taskArticle.waitFor()
+      assert.equal(page.url(),origin+url)
+      assert.deepEqual(managerReads,[0,500])
+      managerCase='short';managerReads.length=0
+      await page.reload({waitUntil:'domcontentloaded'})
+      const panel=page.locator('[data-task-target-retry]')
+      await panel.getByRole('alert').waitFor()
+      await page.getByText('Fixture ordinary task',{exact:true}).waitFor()
+      assert.equal(await taskArticle.count(),0)
+      managerCase='complete'
+      await touch(panel.getByRole('link',{name:managerRetry[locale],exact:true}))
+      await taskArticle.waitFor()
+      assert.equal(page.url().split('#')[0],(origin+url).split('#')[0])
+      await page.waitForFunction(taskId=>document.activeElement?.id==='task-'+taskId,target)
+      assert.deepEqual(managerReads,[0,500,0,500])
+      managerReads.length=0
+      const unavailable=path(target,id(90),post)
+      await goto(unavailable)
+      await page.getByText(missing,{exact:true}).waitFor()
+      assert.equal(await taskArticle.count(),0)
+      assert.deepEqual(managerReads,[])
+      assert.deepEqual(actions,[])
+      console.log(locale,mobile?'mobile':'desktop','manager task link and retry remain scoped',role)
+     }
+    }
+    if(managerOnly){await checkManager();return}
     await goto('/notifications')
     const notification=page.getByRole('article').filter({hasText:'Fixture inbox task'}).locator('a[href^="/tasks?"]')
     await notification.waitFor()
@@ -138,6 +187,7 @@ try{
     assert.equal(page.url(),origin+path())
     assert.deepEqual(actions,[])
     console.log(locale,mobile?'mobile':'desktop','signed inbox tap, exact task focus, same-role event checks and retry')
+    await checkManager()
    }finally{await ctx.close()}
   }))
   if(old)break

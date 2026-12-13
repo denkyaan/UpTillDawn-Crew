@@ -323,7 +323,18 @@ scope. The browser fixture checks the 501st report, preserving the visible
 recent list during a retry and ignoring links outside a responsible assignment.
 The notification ID is never passed to the database. Visible photos are signed
 in short deduplicated batches, and hidden reports contribute no storage paths.
-Test data and requests stay local; no incident is filed or updated.
+Test data and requests stay local; no incident is filed or updated. The same fixture checks localized
+category/urgency labels and Brussels incident timestamps on a browser
+configured for another time zone.
+
+### Manager task links beyond the initial assignment list
+
+The real task route for administrators and responsible leads can recover an
+omitted assignment from a complete, verified event/workplace roster without
+passing the notification's task ID to the database. A temporary scoped read
+failure leaves the current list usable and offers a retry without switching
+portals. The manager fixture checks the 501st scoped assignment, context
+restrictions and retry; the existing Staff task view is exercised separately.
 
 ### Push settings and sign-out recovery
 
