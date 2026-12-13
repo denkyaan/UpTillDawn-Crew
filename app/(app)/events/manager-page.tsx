@@ -127,7 +127,7 @@ export default async function Page({searchParams,workspace='crew'}:{searchParams
   const emergencyByEvent=new Map((emergencyResult.data||[]).map(row=>[row.event_id,row]))
 
   const focusedArchiveId=archivedEvents.find(event=>event.id===params.event)?.id
-  const archiveCenter=user.isAdmin?<AdminOnly><ArchiveCenter workspace={workspace} focusedEventId={focusedArchiveId} events={archivedEvents.map(event=>({id:event.id,name:event.name,venue:event.venue,address:event.address,startAt:event.start_at,endAt:event.end_at,archivedAt:event.archived_at,archivedByName:event.archived_by?peopleById.get(event.archived_by)?.full_name||null:null,archiveReason:event.archive_reason,preArchiveStatus:event.pre_archive_status}))}/></AdminOnly>:null
+  const archiveCenter=user.isAdmin?<AdminOnly><ArchiveCenter locale={locale} workspace={workspace} focusedEventId={focusedArchiveId} events={archivedEvents.map(event=>({id:event.id,name:event.name,venue:event.venue,address:event.address,startAt:event.start_at,endAt:event.end_at,archivedAt:event.archived_at,archivedByName:event.archived_by?peopleById.get(event.archived_by)?.full_name||null:null,archiveReason:event.archive_reason,preArchiveStatus:event.pre_archive_status}))}/></AdminOnly>:null
 
   return <main id="eventbeheer" className="scroll-mt-24 space-y-6 p-4 md:p-8">
     <div>

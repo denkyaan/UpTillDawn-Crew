@@ -1,3 +1,4 @@
+import {operationalClock} from '@/lib/events/operational-clock'
 import {financeWorkspacePath,invoiceWorkspacePath} from "@/lib/administration/finance-workspace"
 import {adminArtistRegisterPath,adminContractRegisterPath,eventArtistId,eventArtistWorkspacePath} from "@/lib/events/event-artist-workspace"
 import {ArtistContractRoster} from "@/components/administration/artist-contract-roster"
@@ -477,7 +478,7 @@ export default async function AdministrationModulePage({params,searchParams,admi
    {requestedDraft&&!selectedDraft&&<p role="status" className="mt-3 text-sm text-muted-foreground">{({nl:"Dit concept is niet beschikbaar. Probeer opnieuw of open een concept uit het register.",fr:"Ce brouillon est indisponible. Réessayez ou ouvrez un brouillon du registre.",en:"This draft is unavailable. Try again or open a draft in the register.",de:"Dieser Entwurf ist nicht verfügbar. Versuche es erneut oder öffne einen Entwurf im Register."} as const)[locale]}</p>}
    {registerEvents.length?<ul className="mt-3 divide-y">{registerEvents.map(item=><li key={item.id} className="space-y-2 py-3 text-sm">
      <div className="flex flex-wrap justify-between gap-2"><span className="font-medium">{item.name}</span><span className="text-muted-foreground">{item.status}</span></div>
-     <p className="text-xs text-muted-foreground">{item.venue||"—"} · {new Date(item.start_at).toLocaleString(locale==="nl"?"nl-BE":locale==="fr"?"fr-BE":locale==="de"?"de-DE":"en-GB")}</p>
+     <p className="text-xs text-muted-foreground">{item.venue||"—"} · {operationalClock(item.start_at,locale)}</p>
      {canUseAdminTools&&<Link prefetch={false} href={eventCommandPath('administration',item.id)} className="inline-flex rounded-lg border px-3 py-2 text-sm font-semibold">{({nl:'Dossier en checklist',fr:'Dossier et liste de contrôle',en:'Event dossier and checklist',de:'Veranstaltungsakte und Checkliste'} as const)[locale]}</Link>}
      {item.status==="draft"&&(item.created_by===current.id||current.isOwner||current.realIsAdmin)&&<details className="rounded-lg border p-3" open={item.id===selectedDraft?.id?true:undefined}>
       <summary className="cursor-pointer font-semibold text-violet-400">{({nl:"Concept aanpassen",fr:"Modifier le brouillon",en:"Edit draft",de:"Entwurf bearbeiten"} as const)[locale]}</summary>

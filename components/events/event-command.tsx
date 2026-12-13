@@ -1,3 +1,4 @@
+import {operationalClock} from '@/lib/events/operational-clock'
 import Link from 'next/link'
 import {redirect} from 'next/navigation'
 import {getCurrentUser} from '@/lib/actions/auth'
@@ -100,7 +101,7 @@ export async function EventCommand({params,workspace='crew'}:{params:Promise<{id
    <div>
     <p className="text-xs font-black uppercase tracking-[.2em] text-violet-400">EVENT COMMAND CENTER</p>
     <h1 className="text-3xl font-black">{snapshot.event.name}</h1>
-    <p className="text-sm text-muted-foreground">{new Date(snapshot.event.startAt).toLocaleString('nl-BE')} → {new Date(snapshot.event.endAt).toLocaleString('nl-BE')}</p>
+    <p className="text-sm text-muted-foreground">{operationalClock(snapshot.event.startAt,locale)} → {operationalClock(snapshot.event.endAt,locale)}</p>
     {archived&&<span className="mt-2 inline-flex rounded-full border px-3 py-1 text-xs font-black">Gearchiveerd · alleen-lezen</span>}
    </div>
    <div className="flex flex-wrap gap-2">
@@ -127,7 +128,7 @@ export async function EventCommand({params,workspace='crew'}:{params:Promise<{id
     {alerts.map(alert=><article key={alert.id} className="rounded-xl border p-3">
      <div className="flex items-start justify-between gap-2">
       <b>{alert.kind.replaceAll('-',' ')}</b>
-      <span className="text-xs text-muted-foreground">{new Date(alert.detected_at).toLocaleString('nl-BE')}</span>
+      <span className="text-xs text-muted-foreground">{operationalClock(alert.detected_at,locale)}</span>
      </div>
      {alert.workplace_id&&<p className="text-sm text-muted-foreground">{workplaceNames.get(alert.workplace_id)||'Werkplek'}</p>}
      {alert.active_staff!==null&&<p className="mt-1 text-sm">Bezetting: {alert.active_staff}/{alert.minimum_staff??<span data-no-translate>{alertCopy.unknown}</span>}</p>}
