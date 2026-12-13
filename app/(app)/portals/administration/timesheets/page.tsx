@@ -20,7 +20,7 @@ import {nlStatus} from '@/lib/ui-nl'
 
 export const dynamic='force-dynamic'
 
-type Search={event?:string;user?:string;status?:string;page?:string;mode?:string}
+type Search={event?:string;user?:string;status?:string;page?:string;mode?:string;session_page?:string;audit_page?:string}
 
 export default async function AdministrationTimesheets({searchParams,workspace="administration"}:{searchParams:Promise<Search>;workspace?:WorkflowWorkspace}){
  const access=await administrationAccess()
@@ -58,7 +58,7 @@ export default async function AdministrationTimesheets({searchParams,workspace="
    <div className="mx-auto max-w-6xl px-5 pt-5">
     <Link href={href(null,1,eventFilter,null)} className="inline-flex rounded-lg border px-4 py-2 text-sm font-semibold">{t.back}</Link>
    </div>
-   {await TimeRecordsPage()}
+   {await TimeRecordsPage({searchParams,returnHref:modeHref("corrections",eventFilter)})}
   </div>
  }
  if(canReview&&params.mode==='review'){

@@ -1,3 +1,6 @@
+import Link from 'next/link'
+import {readCompleteRowPages} from '@/lib/complete-row-pages'
+import {translateRuntimeUi} from '@/lib/ui-translation-runtime'
 import { redirect } from 'next/navigation'
 import { createClient } from '@/lib/supabase/crew-server'
 import { TimeCorrectionForm } from '@/components/crew/time-correction-form'
@@ -15,50 +18,73 @@ function durationLabel(seconds:number){
   return `${sign}${String(hours).padStart(2,'0')}:${String(minutes).padStart(2,'0')}`
 }
 
-export default async function Page() {
+const PAGE_SIZE=100
+type Search={session_page?:string;audit_page?:string}
+function pageNumber(value:unknown){
+  if(typeof value!=='string'||!/^[1-9]\d{0,3}$/.test(value))return 1
+  return Number(value)
+}
+function verifiedPage(data:unknown,count:number|null,offset:number){
+  return Array.isArray(data)&&count!==null&&Number.isSafeInteger(count)&&count>=0&&data.length===Math.min(PAGE_SIZE,Math.max(0,count-offset))
+}
+
+export default async function Page({searchParams,returnHref='/admin/time-records'}:{searchParams?:Promise<Search>;returnHref?:string}={}) {
   const s = await createClient()
   const current = await getCurrentUser()
   if (!current) redirect('/login')
   if (!current.isAdmin) redirect('/')
   const locale=await requestUiLocale()
+  const text=(value:string)=>translateRuntimeUi(value,locale)
+  const recordsLabel=({nl:'Tijdregistraties',fr:'Enregistrements de temps',en:'Time records',de:'Zeiterfassungen'})[locale]
+  const auditLabel=text('Recente correctiegeschiedenis')
+  const pageLabel=({nl:'Pagina',fr:'Page',en:'Page',de:'Seite'})[locale]
   const format=(value:string)=>brusselsRecordedTime(value,{nl:'nl-BE',fr:'fr-BE',en:'en-GB',de:'de-DE'}[locale])
-  const now = new Date().getTime()
-  const { data: sessions, error: sessionsError } = await s
-    .from('work_sessions')
-    .select('id,user_id,event_id,shift_id,started_at,ended_at')
-    .order('started_at', { ascending: false })
-    .limit(100)
-
-  if (sessionsError) return <main className="p-8">Tijdregistraties konden niet worden geladen.</main>
-
-  const sessionIds = (sessions || []).map(session => session.id)
-  const shiftIds = [...new Set((sessions || []).map(session=>session.shift_id).filter((id):id is string=>Boolean(id)))]
-  const breaksPromise = sessionIds.length
-    ? s.from('break_sessions').select('id,work_session_id,user_id,started_at,ended_at').in('work_session_id', sessionIds).order('started_at', { ascending: false })
-    : Promise.resolve({ data: [], error: null })
-  const shiftsPromise = shiftIds.length
-    ? s.from('shifts').select('id,scheduled_start,scheduled_end').in('id',shiftIds)
-    : Promise.resolve({data:[],error:null})
-
-  const [
-    { data: breaks, error: breaksError },
-    { data: shifts, error: shiftsError },
-    { data: people, error: peopleError },
-    { data: events, error: eventsError },
-    { data: corrections, error: correctionsError },
-  ] = await Promise.all([
-    breaksPromise,
-    shiftsPromise,
-    s.rpc('upt_visible_operational_profiles',undefined,{get:true}).select('id,full_name'),
-    s.from('events').select('id,name'),
-    s.from('time_corrections').select('id,user_id,field_name,original_value,corrected_value,reason,corrected_at').order('corrected_at', { ascending: false }).limit(100),
+  const params=await searchParams??{}
+  const sessionPage=pageNumber(params.session_page),auditPage=pageNumber(params.audit_page)
+  const fromSession=(sessionPage-1)*PAGE_SIZE,fromAudit=(auditPage-1)*PAGE_SIZE
+  const href=(session=sessionPage,audit=auditPage)=>{
+    const [path,query]=returnHref.split('?')
+    const next=new URLSearchParams(query)
+    if(session>1)next.set('session_page',String(session))
+    if(audit>1)next.set('audit_page',String(audit))
+    const search=next.toString()
+    return path+(search?'?'+search:'')
+  }
+  const now=new Date().getTime()
+  const [sessionResult,correctionResult]=await Promise.all([
+    s.from('work_sessions').select('id,user_id,event_id,shift_id,started_at,ended_at',{count:'exact'})
+      .order('started_at',{ascending:false}).order('id',{ascending:false}).range(fromSession,fromSession+PAGE_SIZE-1),
+    s.from('time_corrections').select('id,user_id,field_name,original_value,corrected_value,reason,corrected_at',{count:'exact'})
+      .order('corrected_at',{ascending:false}).order('id',{ascending:false}).range(fromAudit,fromAudit+PAGE_SIZE-1),
   ])
-
-  if (breaksError || shiftsError || peopleError || eventsError || correctionsError) return <main className="p-8">Tijdregistraties konden niet volledig worden geladen.</main>
-
-  const name = (id: string) => people?.find(person => person.id === id)?.full_name || 'Personeelslid'
-  const fieldName = (value: string) => value === 'started_at' ? 'Starttijd' : value === 'ended_at' ? 'Eindtijd' : value
-  const eventName = (id: string) => events?.find(event => event.id === id)?.name || 'Evenement'
+  const sessionsOk=!sessionResult.error&&verifiedPage(sessionResult.data,sessionResult.count,fromSession)
+  const correctionsOk=!correctionResult.error&&verifiedPage(correctionResult.data,correctionResult.count,fromAudit)
+  const sessions=sessionsOk?(sessionResult.data??[]):[]
+  const corrections=correctionsOk?(correctionResult.data??[]):[]
+  const sessionIds=sessions.map(session=>session.id)
+  const shiftIds=[...new Set(sessions.map(session=>session.shift_id).filter((id):id is string=>Boolean(id)))]
+  const userIds=[...new Set([...sessions,...corrections].map(row=>row.user_id))]
+  const eventIds=[...new Set(sessions.map(session=>session.event_id))]
+  const [{data:breaks,error:breaksError},{data:shifts,error:shiftsError},{data:people,error:peopleError},{data:events,error:eventsError}]=await Promise.all([
+    sessionIds.length?readCompleteRowPages((from,to)=>s.from('break_sessions').select('id,work_session_id,user_id,started_at,ended_at',{count:'exact'})
+      .in('work_session_id',sessionIds).order('id').range(from,to),row=>row.id)
+      .then(data=>({data,error:false}),()=>({data:[],error:true})):Promise.resolve({data:[],error:false}),
+    shiftIds.length?s.from('shifts').select('id,scheduled_start,scheduled_end').in('id',shiftIds):Promise.resolve({data:[],error:null}),
+    userIds.length?s.rpc('upt_visible_operational_profiles',undefined,{get:true}).select('id,full_name').in('id',userIds):Promise.resolve({data:[],error:null}),
+    eventIds.length?s.from('events').select('id,name').in('id',eventIds):Promise.resolve({data:[],error:null}),
+  ])
+  const sessionsUnavailable=!sessionsOk||breaksError||shiftsError||peopleError||eventsError
+  const auditUnavailable=!correctionsOk||peopleError
+  const name=(id:string)=>people?.find(person=>person.id===id)?.full_name||text('Personeelslid')
+  const fieldName=(value:string)=>value==='started_at'?text('Starttijd'):value==='ended_at'?text('Eindtijd'):value
+  const eventName=(id:string)=>events?.find(event=>event.id===id)?.name||text('Evenement')
+  const failure=(value:string)=><div role="alert" className="space-y-2"><p>{text(value)}</p><a className="inline-block rounded-lg border px-3 py-2" href={href()}>{text('Opnieuw proberen')}</a></div>
+  const pager=(page:number,total:number,link:(page:number)=>string,label:string)=>page>1||page*PAGE_SIZE<total
+    ?<nav aria-label={label} className="flex items-center justify-between gap-3">
+      {page>1?<Link prefetch={false} href={link(page-1)} className="rounded-lg border px-3 py-2">{text('Vorige')}</Link>:<span/>}
+      <span>{pageLabel} {page}</span>
+      {page<9999&&page*PAGE_SIZE<total?<Link prefetch={false} href={link(page+1)} className="rounded-lg border px-3 py-2">{text('Volgende')}</Link>:<span/>}
+     </nav>:null
 
   return <main className="mx-auto max-w-6xl space-y-6 p-4 pb-28 md:p-8">
     <div>
@@ -69,8 +95,9 @@ export default async function Page() {
       <p className="font-bold">Overuren t.o.v. planning</p>
       <p className="text-muted-foreground">Dit is een operationele vergelijking van netto gewerkte tijd met de geplande shiftduur. Het is geen loonberekening of wettelijke kwalificatie van overuren.</p>
     </section>
-    <section className="space-y-4">
-      {(sessions || []).map(session => {
+    <section aria-label={recordsLabel} className="space-y-4">
+      {sessionsUnavailable?failure(sessionsOk?'Tijdregistraties konden niet volledig worden geladen.':'Tijdregistraties konden niet worden geladen.'):<>
+      {sessions.map(session => {
         const ownBreaks=(breaks||[]).filter(pause=>pause.work_session_id===session.id)
         const shift=shifts?.find(row=>row.id===session.shift_id)
         const end=session.ended_at?Date.parse(session.ended_at):now
@@ -89,11 +116,16 @@ export default async function Page() {
           {ownBreaks.map(pause => <div key={pause.id} className="ml-4 mt-3"><p className="text-sm font-semibold">Pauze</p><TimeCorrectionForm targetType="break_session" targetId={pause.id} startedAt={pause.started_at} endedAt={pause.ended_at} locale={locale}/></div>)}
         </article>
       })}
-      {!sessions?.length && <p className="rounded-xl border p-4 text-muted-foreground">Nog geen tijdregistraties.</p>}
+      {!sessions.length&&<p className="rounded-xl border p-4 text-muted-foreground">Nog geen tijdregistraties.</p>}
+      {pager(sessionPage,sessionResult.count??0,page=>href(page),recordsLabel)}
+      </>}
     </section>
-    <section className="space-y-2">
+    <section aria-label={auditLabel} className="space-y-2">
       <h2 className="text-xl font-bold">Recente correctiegeschiedenis</h2>
-      {(corrections || []).map(correction => <article key={correction.id} className="rounded-xl border p-3 text-sm"><p className="font-semibold">{name(correction.user_id)} · {fieldName(correction.field_name)}</p><p>{format(correction.original_value)} → {format(correction.corrected_value)}</p><p className="text-muted-foreground">{correction.reason} · {format(correction.corrected_at)}</p></article>)}
+      {auditUnavailable?failure('Tijdregistraties konden niet volledig worden geladen.'):<>
+      {corrections.map(correction => <article key={correction.id} className="rounded-xl border p-3 text-sm"><p className="font-semibold">{name(correction.user_id)} · {fieldName(correction.field_name)}</p><p>{format(correction.original_value)} → {format(correction.corrected_value)}</p><p className="text-muted-foreground">{correction.reason} · {format(correction.corrected_at)}</p></article>)}
+      {pager(auditPage,correctionResult.count??0,page=>href(sessionPage,page),auditLabel)}
+      </>}
     </section>
   </main>
 }
