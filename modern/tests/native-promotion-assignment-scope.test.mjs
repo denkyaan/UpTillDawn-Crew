@@ -59,3 +59,120 @@ for(const operation of ['changePromotionTaskStatus','submitPromotionEvidence'])t
  assert.equal(response.status,422)
  assert.deepEqual(writes,[])
 })
+
+const task='22a29b08-f5b3-4f40-8ae4-c0d8c652a063', event='32a29b08-f5b3-4f40-8ae4-c0d8c652a063'
+const crew='42a29b08-f5b3-4f40-8ae4-c0d8c652a063'
+function administrationFixture({eventTask={id:task,event_id:event,promotion_only:false},
+ assignmentRow={task_id:task,portal_scope:'promotion'},member={user_id:crew},approved={id:crew}}={}){
+ const reads=[],writes=[]
+ function query(table,record){
+  const read={table,columns:'',filters:[]}
+  const chain={
+   select(columns){read.columns=columns;return chain},
+   eq(key,value){read.filters.push([key,value]);return chain},
+   async maybeSingle(){reads.push(read);return record instanceof Error?{data:null,error:record}:{data:record,error:null}},
+  }
+  return chain
+ }
+ const db={
+  auth:{getUser:async()=>({data:{user:{id:person}},error:null})},
+  rpc(name,params){
+   if(name==='upt_current_session_context')return Promise.resolve({data:[{id:person,role:'admin',effective_role:'admin',approved:true,account_blocked:false,is_owner:false}],error:null})
+   if(name==='upt_is_admin')return Promise.resolve({data:true,error:null})
+   if(name==='upt_admin_profiles')return query(name,approved)
+   writes.push([name,params])
+   return Promise.resolve({data:null,error:null})
+  },
+  from(table){
+   if(table==='event_members')return query(table,member)
+   if(table==='tasks')return query(table,eventTask)
+   if(table==='task_assignments')return query(table,assignmentRow)
+   throw new Error('Unexpected read: '+table)
+  },
+ }
+ return {db,reads,writes}
+}
+test('promotion assignment uses the selected event and one approved member',async()=>{
+ const {db,reads,writes}=administrationFixture()
+ const action=adminSource+'assignPromotionTask'
+ const response=await finalOperationsActionResponse(request(action,{task_id:task,user_id:crew}),db,action)
+ assert.equal(response.status,200)
+ assert.deepEqual(reads,[
+  {table:'tasks',columns:'id,event_id',filters:[['id',task]]},
+  {table:'event_members',columns:'user_id',filters:[['event_id',event],['user_id',crew]]},
+  {table:'upt_admin_profiles',columns:'id',filters:[['id',crew],['approved',true]]},
+ ])
+ assert.deepEqual(writes,[['upt_admin_assign_event_promotion_task',{p_task:task,p_user:crew}]])
+})
+test('promotion assignment stops without writing if the task or signed member view is unavailable',async()=>{
+ const action=adminSource+'assignPromotionTask'
+ for(const [changes,readCount] of [
+  [{eventTask:{id:task,event_id:null,promotion_only:true}},1],
+  [{eventTask:new Error('Task temporarily unavailable')},1],
+  [{member:null},3],
+  [{approved:null},3],
+  [{approved:new Error('Profiles temporarily unavailable')},3],
+ ]){
+  const {db,reads,writes}=administrationFixture(changes)
+  const response=await finalOperationsActionResponse(request(action,{task_id:task,user_id:crew}),db,action)
+  assert.equal(response.status,422)
+  assert.equal(reads.length,readCount)
+  assert.deepEqual(writes,[])
+ }
+})
+test('promotion removal follows the selected assignment and allows only promotion context',async()=>{
+ const action=adminSource+'removePromotionAssignment'
+ for(const [changes,allowed,readCount] of [
+  [{},true,2],
+  [{eventTask:{id:task,event_id:null,promotion_only:true}},true,2],
+  [{eventTask:{id:task,event_id:null,promotion_only:false}},false,2],
+  [{eventTask:new Error('Task temporarily unavailable')},false,2],
+  [{assignmentRow:{task_id:task,portal_scope:'event_operations'}},false,1],
+  [{assignmentRow:null},false,1],
+ ]){
+  const {db,reads,writes}=administrationFixture(changes)
+  const response=await finalOperationsActionResponse(request(action,{assignment_id:assignment}),db,action)
+  assert.equal(response.status,allowed?200:422)
+  assert.equal(reads.length,readCount)
+  assert.deepEqual(reads[0].filters,[['id',assignment]])
+  if(readCount===2)assert.deepEqual(reads[1].filters,[['id',task]])
+  assert.deepEqual(writes,allowed?[['upt_remove_task_assignment',{p_assignment:assignment}]]:[])
+ }
+})
+
+test('event task form updates and removes only the requested event record',async()=>{
+ const source='app/(app)/admin/management/event-tasks/page.tsx#'
+ for(const [name,fields,changes,expected] of [
+  ['updateAssignment',{operation:'remove',assignment_id:assignment},{},['upt_remove_task_assignment',{p_assignment:assignment}]],
+  ['updateAssignment',{task_id:task,user_id:crew},{},['upt_assign_task',{p_task:task,p_user:crew}]],
+  ['updateAssignment',{task_id:task,user_id:crew},{eventTask:{id:task,event_id:null}},null],
+  ['editEventTask',{task_id:task,title:'  Crew arrival  ',description:' Preserved detail '},{},
+   ['upt_admin_update_event_task',{p_task:task,p_title:'Crew arrival',p_description:' Preserved detail '}]],
+  ['editEventTask',{task_id:task,title:'Crew arrival',description:'x'.repeat(4001)},{},null],
+ ]){
+  const {db,reads,writes}=administrationFixture(changes)
+  const action=source+name
+  const response=await finalOperationsActionResponse(request(action,fields),db,action)
+  assert.equal(response.status,expected?200:422)
+  assert.deepEqual(writes,expected?[expected]:[])
+  assert.deepEqual(reads,fields.user_id?[{table:'tasks',columns:'event_id',filters:[['id',task]]}]:[])
+ }
+})
+test('promotion discipline accepts only explicit valid reasons and evidence statuses',async()=>{
+ const source='app/(app)/portals/administration/promotion-discipline/page.tsx#'
+ for(const [name,fields,expected] of [
+  ['unblock',{reason:' Log reconciliation complete ',user:crew},['upt_admin_unblock_promotion',{p_user:crew,p_reason:'Log reconciliation complete'}]],
+  ['unblock',{reason:'  short  ',user:crew},null],
+  ['reviewEvidence',{status:'inconclusive',reason:'Source not readable',evidence_id:assignment},
+   ['upt_admin_review_promotion_evidence',{p_evidence:assignment,p_status:'inconclusive',p_details:'Source not readable'}]],
+  ['reviewEvidence',{status:'accepted',reason:'Source not readable',evidence_id:assignment},null],
+  ['reviewEvidence',{status:'verified',reason:'bad',evidence_id:assignment},null],
+ ]){
+  const {db,reads,writes}=administrationFixture()
+  const action=source+name
+  const response=await finalOperationsActionResponse(request(action,fields),db,action)
+  assert.equal(response.status,expected?200:422)
+  assert.deepEqual(reads,[])
+  assert.deepEqual(writes,expected?[expected]:[])
+ }
+})
