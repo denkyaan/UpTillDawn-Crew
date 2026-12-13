@@ -1,3 +1,4 @@
+import {operationalClock} from '@/lib/events/operational-clock'
 import type { SupportedUiLocale } from '@/lib/locale-preferences'
 import {
   cancelShiftChange,
@@ -60,7 +61,6 @@ export type ClaimableShift={
 
 export const shiftChangeCopy={
   nl:{
-    format:"nl-BE",
     heading:"Shiftwijzigingen",
     intro:"Vervanging, ruil en open diensten verlopen met expliciete bevestiging en Admin-goedkeuring.",
     pending:"Open aanvragen",
@@ -105,7 +105,6 @@ export const shiftChangeCopy={
     warningText:"Niet alle shiftwijzigingen konden worden geladen. Je bestaande planning blijft behouden. Vernieuw de pagina.",
   },
   en:{
-    format:"en-GB",
     heading:"Shift changes",
     intro:"Cover, swaps and open shifts require confirmation and admin approval.",
     pending:"Open requests",
@@ -150,7 +149,6 @@ export const shiftChangeCopy={
     warningText:"Some shift changes could not load. Your schedule is unchanged. Refresh the page.",
   },
   fr:{
-    format:"fr-BE",
     heading:"Modifications de service",
     intro:"Les remplacements, échanges et services ouverts nécessitent une confirmation et l’approbation d’un administrateur.",
     pending:"Demandes en cours",
@@ -195,7 +193,6 @@ export const shiftChangeCopy={
     warningText:"Certaines modifications n’ont pas pu être chargées. Le planning reste inchangé. Actualisez la page.",
   },
   de:{
-    format:"de-DE",
     heading:"Dienständerungen",
     intro:"Vertretungen, Diensttausch und offene Dienste erfordern eine Bestätigung und die Genehmigung der Administration.",
     pending:"Offene Anfragen",
@@ -258,10 +255,6 @@ function statusLabel(row:ShiftChangeRequestView,c:ShiftChangeCopy){
   return c.waitingAdmin
 }
 
-function fmt(value:string,c:ShiftChangeCopy){
-  return new Date(value).toLocaleString(c.format)
-}
-
 export function ShiftChangeCenter({
   locale,
   userId,
@@ -304,9 +297,9 @@ export function ShiftChangeCenter({
           <div className="flex flex-wrap items-start justify-between gap-3">
             <div>
               <p className="font-bold">{typeLabel(row.type,c)} · {row.sourceWorkplaceName}</p>
-              <p className="text-sm text-muted-foreground">{fmt(row.sourceScheduledStart,c)} → {fmt(row.sourceScheduledEnd,c)} · {row.sourceRoleName}</p>
+              <p className="text-sm text-muted-foreground">{operationalClock(row.sourceScheduledStart,locale)} → {operationalClock(row.sourceScheduledEnd,locale)} · {row.sourceRoleName}</p>
               <p className="mt-1 text-sm">{row.requesterName}{row.replacementName?' → '+row.replacementName:''}</p>
-              {row.type==='swap'&&row.targetScheduledStart&&<p className="text-sm text-muted-foreground">{c.swapShift}: {row.targetWorkplaceName||c.workplace} · {fmt(row.targetScheduledStart,c)} → {fmt(row.targetScheduledEnd||row.targetScheduledStart,c)}</p>}
+              {row.type==='swap'&&row.targetScheduledStart&&<p className="text-sm text-muted-foreground">{c.swapShift}: {row.targetWorkplaceName||c.workplace} · {operationalClock(row.targetScheduledStart,locale)} → {operationalClock(row.targetScheduledEnd||row.targetScheduledStart,locale)}</p>}
               <p className="mt-2 text-sm text-muted-foreground">{c.reason}: {row.reason}</p>
               {row.decisionReason&&<p className="mt-1 text-sm text-muted-foreground">{row.decisionReason}</p>}
             </div>
@@ -354,7 +347,7 @@ export function ShiftChangeCenter({
       <div className="mt-3 space-y-3">
         {claimableShifts.map(shift=><article key={shift.shiftId} className="rounded-lg border p-3">
           <p className="font-bold">{shift.eventName} · {shift.workplaceName}</p>
-          <p className="text-sm text-muted-foreground">{fmt(shift.scheduledStart,c)} → {fmt(shift.scheduledEnd,c)} · {shift.roleName}</p>
+          <p className="text-sm text-muted-foreground">{operationalClock(shift.scheduledStart,locale)} → {operationalClock(shift.scheduledEnd,locale)} · {shift.roleName}</p>
           <form action={claimOpenShift} className="mt-3 grid items-end gap-2 sm:grid-cols-[minmax(0,1fr)_auto]">
             <input type="hidden" name="shift_id" value={shift.shiftId}/>
             <label className="grid gap-1">{c.claimReason}<input name="reason" required minLength={3} maxLength={500} defaultValue={c.available} className="rounded-lg border bg-background p-3"/></label>
@@ -418,7 +411,7 @@ export function OwnShiftChangeControls({
           <input type="hidden" name="target_shift_id" value={candidate.targetShiftId}/>
           <input type="hidden" name="replacement_user_id" value={candidate.userId}/>
           <p className="text-sm font-semibold">{candidate.fullName} · {candidate.workplaceName}</p>
-          <p className="text-xs text-muted-foreground">{fmt(candidate.scheduledStart,c)} → {fmt(candidate.scheduledEnd,c)} · {candidate.roleName}</p>
+          <p className="text-xs text-muted-foreground">{operationalClock(candidate.scheduledStart,locale)} → {operationalClock(candidate.scheduledEnd,locale)} · {candidate.roleName}</p>
           <label className="grid gap-1">{c.swapReason}<textarea name="reason" required minLength={3} maxLength={500} className="min-h-20 rounded-lg border bg-background p-3"/></label>
           <button className="rounded-lg border p-3 font-bold">{c.swapButton}</button>
         </form>)}

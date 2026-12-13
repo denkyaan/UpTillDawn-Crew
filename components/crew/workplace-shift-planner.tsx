@@ -1,3 +1,5 @@
+
+import {operationalClock} from '@/lib/events/operational-clock'
 import type { SupportedUiLocale } from '@/lib/locale-preferences'
 import {DateInput} from '@/components/crew/date-input'
 import {assignAvailableCrewShift,cancelShift,confirmShift,declineShift,reassignShift,updateShift} from '@/lib/actions/uptilldawn'
@@ -113,7 +115,7 @@ export function WorkplaceShiftPlanner({
      <div>
       <p className="font-semibold">{nameById.get(shift.userId)||'Personeelslid'}</p>
       <p className="text-sm text-muted-foreground">
-       {new Date(shift.scheduledStart).toLocaleString('nl-BE')} → {new Date(shift.scheduledEnd).toLocaleString('nl-BE')}
+       {operationalClock(shift.scheduledStart,locale)} → {operationalClock(shift.scheduledEnd,locale)}
       </p>
       <p className="text-xs text-muted-foreground">
        {shift.shiftKind==='setup'?'Opbouw':shift.shiftKind==='breakdown'?'Afbouw':'Evenement'} · {shift.roleName}

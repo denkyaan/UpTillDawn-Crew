@@ -1,5 +1,7 @@
 "use client"
 
+import {operationalClock} from '@/lib/events/operational-clock'
+
 import {browserTimeoutSignal} from '@/lib/browser-timeout-signal'
 import {useEffect,useMemo,useState} from "react"
 import Link from "next/link"
@@ -131,7 +133,7 @@ function AvailabilityForm({event,previous,locale,onSaved,nowMs}:{event:EventRow;
   try{await setEventAvailability(fd);onSaved()}catch{setFailure(true)}finally{setSaving(false)}
  }
  return <section className="space-y-3">
-  <p className="text-sm">{t.deadline}: {new Date(registrationDeadline).toLocaleString(locale==="nl"?"nl-BE":locale)}</p>
+  <p className="text-sm">{t.deadline}: {operationalClock(registrationDeadline,locale)}</p>
   {registrationOpen?<form action={submit} className="grid gap-3 rounded-xl border p-3 md:grid-cols-3">
    <input type="hidden" name="event_id" value={event.id}/>
    {([
@@ -213,7 +215,7 @@ export function StaffEventsClient({userId,focusEvent}:{userId:string;focusEvent?
  },[db,userId,revision])
  const t=textCopy[locale]
  const sorted=useMemo(()=>[...events].sort((a,b)=>Number(b.id===focusEvent)-Number(a.id===focusEvent)||Date.parse(a.start_at)-Date.parse(b.start_at)),[events,focusEvent])
- const date=(iso:string)=>new Date(iso).toLocaleString(locale==="nl"?"nl-BE":locale)
+ const date=(iso:string)=>operationalClock(iso,locale)
  return <main id="eventbeheer" className="space-y-5 p-4 pb-24 md:p-8">
   <header><h1 className="text-3xl font-black">{t.title}</h1><p className="mt-1 text-sm text-muted-foreground">{t.subtitle}</p></header>
   {loading?<p role="status">{t.loading}</p>:null}

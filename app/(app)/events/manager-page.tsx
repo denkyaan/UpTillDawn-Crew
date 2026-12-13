@@ -1,3 +1,5 @@
+
+import {operationalClock} from '@/lib/events/operational-clock'
 import Link from 'next/link'
 import { DateInput } from '@/components/crew/date-input'
 import { AdminOnly } from '@/components/auth/admin-only'
@@ -240,7 +242,7 @@ export default async function Page({searchParams,workspace='crew'}:{searchParams
           <div className="flex items-start justify-between gap-3">
             <div>
               <h2 className="text-xl font-bold">{event.name}</h2>
-              <p className="text-sm text-muted-foreground">{event.venue||'Locatie nog niet ingesteld'} · {new Date(event.start_at).toLocaleString('nl-BE')} · {nlStatus(event.status)}</p>
+              <p className="text-sm text-muted-foreground">{event.venue||'Locatie nog niet ingesteld'} · {operationalClock(event.start_at,locale)} · {nlStatus(event.status)}</p>
               {event.address&&<p className="text-xs text-muted-foreground">{event.address}</p>}
               {event.max_joiners!==null&&<p className="text-xs font-semibold text-muted-foreground">{confirmedCount}/{event.max_joiners} bevestigd{capacityFull?' · VOL':''}</p>}
             </div>
@@ -295,7 +297,7 @@ export default async function Page({searchParams,workspace='crew'}:{searchParams
           />
 
           {!user.isAdmin&&<div className="rounded-xl border p-3 text-sm">
-            <p><span className="font-semibold">Aanmelddeadline:</span> {new Date(registrationDeadline).toLocaleString('nl-BE')}</p>
+            <p><span className="font-semibold">Aanmelddeadline:</span> {operationalClock(registrationDeadline,locale)}</p>
             {!registrationOpen&&<p className="mt-1 font-semibold text-amber-600">Aanmelddeadline verstreken. Je kunt dit evenement nog bekijken, maar niet meer joinen.</p>}
             {capacityFull&&<p className="mt-1 font-semibold text-amber-600">Maximum aantal bevestigde deelnemers bereikt. Als er een plaats vrijkomt, krijgt de wachtlijst voorrang.</p>}
           </div>}
@@ -336,7 +338,7 @@ export default async function Page({searchParams,workspace='crew'}:{searchParams
           </form>}
 
           {!user.isAdmin&&started&&assigned&&<div className="rounded-xl border border-violet-500/30 bg-violet-500/5 p-3 text-sm">
-            <p className="text-muted-foreground">Na afloop blijft de eventchat beschikbaar tot {chatUntil.toLocaleString('nl-BE')}.</p>
+            <p className="text-muted-foreground">Na afloop blijft de eventchat beschikbaar tot {operationalClock(chatUntil,locale)}.</p>
             <Link prefetch={false} href="/chat" className="mt-2 inline-block rounded-lg bg-violet-600 px-3 py-2 font-bold text-white">Chats openen</Link>
           </div>}
 
@@ -391,7 +393,7 @@ export default async function Page({searchParams,workspace='crew'}:{searchParams
                         {existingShifts.map(shift=>{
                           const workplace=eventWorkplaces.find(item=>item.id===shift.workplace_id)
                           return <p key={shift.id}>
-                            {workplace?.name||'Werkplek'} · {shift.shift_kind==='setup'?'Opbouw':shift.shift_kind==='breakdown'?'Afbouw':'Evenement'} · {shift.role_name} · {new Date(shift.scheduled_start).toLocaleString('nl-BE')} → {new Date(shift.scheduled_end).toLocaleString('nl-BE')}
+                            {workplace?.name||'Werkplek'} · {shift.shift_kind==='setup'?'Opbouw':shift.shift_kind==='breakdown'?'Afbouw':'Evenement'} · {shift.role_name} · {operationalClock(shift.scheduled_start,locale)} → {operationalClock(shift.scheduled_end,locale)}
                           </p>
                         })}
                       </div>}
