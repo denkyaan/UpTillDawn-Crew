@@ -30,6 +30,17 @@ const id='bbb16c71-1399-436e-a5ea-a2f3eacc965d'
 const invoice={id,kind:'sales_invoice',status:'draft',gross_amount:10,net_amount:10,tax_amount:0,currency:'EUR',
  document_number:'INVOICE-FIXTURE',issue_date:'2026-03-08',due_date:'2026-04-08',created_at:'2026-03-08T10:00:00Z'}
 const linesOnly=process.env.UPT_FINANCE_LINES_ONLY==='1'
+const cataloguesOnly=process.env.UPT_FINANCE_CATALOGUES_ONLY==='1'
+const fixtureId=(prefix,i)=>prefix+'000000-0000-4000-8000-'+String(i).padStart(12,'0')
+const eventChoices=Array.from({length:501},(_,i)=>({id:fixtureId('a8',i),name:'Fixture event '+i}))
+const partyChoices=Array.from({length:501},(_,i)=>({id:fixtureId('a9',i),name:'Fixture counterparty '+i,kind:'customer'}))
+const olderEvent=eventChoices.at(-1),olderParty=partyChoices.at(-1)
+const catalogueCopy={
+ nl:['Keuzelijsten opnieuw laden','Huidige relatie niet beschikbaar'],
+ en:['Reload selection lists','Current counterparty unavailable'],
+ fr:['Recharger les listes','Contact actuel indisponible'],
+ de:['Auswahllisten neu laden','Aktueller Geschäftspartner nicht verfügbar'],
+}
 const financeEvidence=process.env.UPT_LOCAL_ROUTE_SOURCE_MAP==='1'?builtBrowserChunkEvidence({
  root:resolve(import.meta.dirname,'../..'),dist:root,origin,fixture:'finance-lines-routed',
  tracked:['app/(app)/portals/administration/finance/page.tsx'],
@@ -49,7 +60,9 @@ try{
   const context=await browser.newContext({locale,viewport:{width:mobile?390:1280,height:844},serviceWorkers:'block',isMobile:mobile,hasTouch:mobile})
   const page=await context.newPage()
   page.setDefaultTimeout(12_000)
-  let draftSaves=0,unexpectedWrites=0,lineFixture=false,incompleteLines=false,ledgerOutage=false
+  let draftSaves=0,unexpectedWrites=0,lineFixture=cataloguesOnly,incompleteLines=false,ledgerOutage=false
+  const catalogueReads=[]
+  let failCatalogue=null
   const headers={'access-control-allow-origin':origin,'access-control-allow-headers':'*','access-control-allow-methods':'GET,POST,HEAD,OPTIONS','access-control-expose-headers':'Content-Range'}
   try{
    await context.addCookies([{name:'sb-127-auth-token',value:'base64-'+encode(session),url:origin},{name:'uptilldawn-language',value:locale,url:origin},{name:'uptilldawn-language-source',value:'account',url:origin}])
@@ -75,6 +88,15 @@ try{
     if(loc.origin===origin&&method==='POST')unexpectedWrites++
     if(loc.origin!==database)return r.fulfill({status:404,json:{}})
     if(method==='OPTIONS')return r.fulfill({status:204,headers})
+    if(cataloguesOnly&&(key==='events'&&loc.searchParams.get('select')==='id,name'||
+       key==='admin_counterparties'&&loc.searchParams.get('select')?.includes('payment_terms_days'))){
+     const rows=key==='events'?eventChoices:partyChoices
+     const offset=Number(loc.searchParams.get('offset')||0),limit=Number(loc.searchParams.get('limit')||500)
+     catalogueReads.push([key,offset,loc.searchParams.get('order')])
+     const pageRows=rows.slice(offset,offset+limit)
+     if(failCatalogue===key&&offset===500)return r.fulfill({status:200,json:[],headers:{...headers,'content-range':'*/501'}})
+     return r.fulfill({status:200,json:pageRows,headers:{...headers,'content-range':`${offset}-${offset+pageRows.length-1}/501`}})
+    }
     if(lineFixture&&ledgerOutage&&key==='upt_administration_finance_summary')return r.fulfill({status:503,json:{code:'PGRST000',message:'PRIVATE diagnostic'},headers:{...headers,'retry-after':'0','access-control-expose-headers':'Retry-After'}})
     if(lineFixture&&key==='admin_financial_lines'){
      const scope=loc.searchParams.get('document_id'),start=Number(loc.searchParams.get('offset')||0),limit=Number(loc.searchParams.get('limit')||500)
@@ -89,7 +111,7 @@ try{
      key==='events'?[event]:
      key==='upt_administration_finance_summary'?{documents:lineFixture?'1':'0',drafts:lineFixture?'1':'0',paid_cents:'0',outstanding_cents:'0',overdue_cents:'0',overdue_1_30:'0',overdue_31_60:'0',overdue_61_plus:'0'}:
      lineFixture&&key==='upt_administration_document_balances'?[{id,paid_cents:'0',credited_cents:'0',outstanding_cents:'1000'}]:
-     key==='admin_financial_documents'&&loc.searchParams.get('kind')!=='eq.credit_note'?[invoice]:[]
+     key==='admin_financial_documents'&&loc.searchParams.get('kind')!=='eq.credit_note'?[cataloguesOnly?{...invoice,counterparty_id:olderParty.id}:invoice]:[]
     if((r.request().headers().accept||'').includes('application/vnd.pgrst.object')&&Array.isArray(json))json=json[0]??null
     return r.fulfill({status:200,json,headers:{...headers,'content-range':Array.isArray(json)&&json.length===0?'*/0':'0-0/'+(Array.isArray(json)?json.length:1)}})
    })
@@ -141,6 +163,51 @@ try{
      console.log('PASS finance lines are scoped and incomplete data can be reloaded',target,locale,mobile?'mobile':'desktop')
     }
     lineFixture=false
+   }
+   if(cataloguesOnly){
+    const target=[finance,'/portals/administration/finance'][Number((locale==='nl'||locale==='fr')===mobile)]
+    const read=()=>page.goto(origin+target,{waitUntil:'domcontentloaded'})
+    const draft=page.locator('form').filter({has:page.locator('select[name="event_id"]')})
+    const linkForm=page.locator('form').filter({has:page.locator('input[name="document_id"][value="'+id+'"]')})
+     .filter({has:page.locator('select[name="counterparty_id"]')})
+    const savedParty=linkForm.locator('select[name="counterparty_id"]')
+    const invalid=page.locator('[data-finance-catalogue-unavailable]')
+    const chooseEvent=draft.locator('select[name="event_id"]')
+    const chooseParty=draft.locator('select[name="counterparty_id"]')
+    await read()
+    await chooseEvent.selectOption(olderEvent.id)
+    await chooseParty.selectOption(olderParty.id)
+    assert.equal(await savedParty.inputValue(),olderParty.id)
+    assert.ok(catalogueReads.some(([kind,offset,order])=>kind==='events'&&offset===500&&order==='start_at.desc,id.asc'))
+    assert.ok(catalogueReads.some(([kind,offset,order])=>kind==='admin_counterparties'&&offset===500&&order==='name.asc,id.asc'))
+    failCatalogue='events'
+    await read()
+    await invalid.getByRole('alert').waitFor()
+    assert.equal(await chooseEvent.isDisabled(),true)
+    assert.equal(await chooseEvent.locator('option').count(),1)
+    assert.equal(await draft.locator('button[type="submit"]').isDisabled(),true)
+    assert.equal(await savedParty.inputValue(),olderParty.id,'a separate event outage must not clear the confirmed relationship')
+    assert.equal(await linkForm.getByRole('button').isEnabled(),true)
+    failCatalogue='admin_counterparties'
+    await tap(invalid.getByRole('link',{name:catalogueCopy[locale][0],exact:true}))
+    await page.waitForFunction(()=>document.querySelector('select[name="event_id"]')?.disabled===false)
+    await invalid.getByRole('alert').waitFor()
+    assert.equal(await chooseParty.isDisabled(),true)
+    assert.equal(await draft.locator('button[type="submit"]').isDisabled(),true)
+    assert.equal(await savedParty.inputValue(),olderParty.id)
+    assert.equal(await savedParty.locator('option:checked').textContent(),catalogueCopy[locale][1])
+    assert.equal(await linkForm.getByRole('button').isDisabled(),true)
+    failCatalogue=null
+    await tap(invalid.getByRole('link',{name:catalogueCopy[locale][0],exact:true}))
+    await invalid.waitFor({state:'detached'})
+    await chooseEvent.selectOption(olderEvent.id)
+    await chooseParty.selectOption(olderParty.id)
+    assert.equal(await savedParty.inputValue(),olderParty.id)
+    assert.equal(await linkForm.getByRole('button').isEnabled(),true)
+    assert.equal(new URL(page.url()).pathname,target)
+    assert.equal(draftSaves+unexpectedWrites,0)
+    console.log('PASS finance catalogue pagination, linked draft preserved and same-portal recovery',target,locale,mobile?'mobile':'desktop')
+    continue
    }
    await financeEvidence?.start(page)
    await checkLines(linesOnly?[finance,'/portals/administration/finance']:[finance])
