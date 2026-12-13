@@ -59,7 +59,7 @@ try{
     }
    })
    await ctx.routeWebSocket('**/*',ws=>ws.close())
-   let stage='unknown',financeReads=0,writes=0
+   let stage='unknown',financeReads=0,labelReads=0,writes=0
    await ctx.route('**/*',async r=>{
     const loc=new URL(r.request().url()), method=r.request().method(), key=loc.pathname.split('/').at(-1)
     if(loc.origin===origin&&!loc.pathname.startsWith('/api'))return r.continue()
@@ -82,6 +82,17 @@ try{
      json=[{id:caseId,name:'Fictieve geplande gebeurtenis',start_at:'2034-01-02T18:35:00Z',end_at:'2034-01-02T21:00:00Z',status:'published'}]
     if(stage==='unknown'&&key==='inventory_items'&&method==='GET')
      json=[{id:caseId,name:'Fictieve voorraad',missing_quantity:3,damaged_quantity:0}]
+    if(stage==='rich'&&key==='timesheets'&&method==='GET'){
+     json=[{id:caseId,event_id:caseId,user_id:actorId,submitted_at:'2034-01-02T18:35:00Z'}]
+     headers['content-range']='*/1'
+    }
+    if(stage==='rich'&&key==='events'&&method==='GET')
+     json=[{id:caseId,name:'Fictief programma stond klaar',start_at:'2034-01-02T18:35:00Z',end_at:'2034-01-02T21:00:00Z',status:'published'}]
+    if(stage==='rich'&&key==='upt_administration_timesheet_labels'){
+     labelReads++
+     assert.deepEqual(r.request().postDataJSON(),{p_timesheet_ids:[caseId]})
+     json=[{user_id:actorId,crew_name:'Fictieve naam bij uren',event_id:caseId,event_name:'Fictieve naam bij evenement'}]
+    }
     if((r.request().headers().accept||'').includes('application/vnd.pgrst.object')&&Array.isArray(json))json=json[0]??null
     return r.fulfill({status:200,json,headers})
    })
@@ -133,6 +144,12 @@ try{
    assert.equal(await notices.getByText('0',{exact:true}).count(),1)
    assert.equal(await reload.count(),0)
    assert.equal(new URL(page.url()).pathname,'/portals/administration')
+   stage='rich'
+   await page.goto(url,{waitUntil:'domcontentloaded'})
+   await home.getByText('Fictieve naam bij uren · Fictieve naam bij evenement',{exact:true}).waitFor()
+   const upcoming=home.locator('li').filter({hasText:'Fictief programma stond klaar'})
+   await upcoming.getByText(/19:35/).waitFor()
+   assert.equal(labelReads,1)
    stage='legacy-admin'
    await page.goto(origin+'/admin',{waitUntil:'domcontentloaded'})
    await page.getByText('Fictieve geplande gebeurtenis',{exact:true}).first().waitFor()
