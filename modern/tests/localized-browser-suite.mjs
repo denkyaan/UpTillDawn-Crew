@@ -80,6 +80,7 @@ const files=[
   'modern/tests/qa-admin-artist-workspace-browser.mjs',
   'modern/tests/qa-promotion-assignment-scope-browser.mjs',
   'modern/tests/qa-promotion-reference-catalogue-browser.mjs',
+  'modern/tests/qa-promotion-review-pages-browser.mjs',
   'modern/tests/qa-sync-discard-browser.mjs',
   'modern/tests/qa-local-error-report-browser.mjs',
   'modern/tests/qa-maker-overview-evidence-browser.mjs',

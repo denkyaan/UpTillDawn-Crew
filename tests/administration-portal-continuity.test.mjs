@@ -30,7 +30,7 @@ test('promotion moderation returns to its source, and standalone templates do no
  const catalogue=file('app/(app)/portals/administration/modules/inventory/page.tsx','utf8')
  assert.match(page,/entry="administration"/)
  assert.match(page,/entry==="admin"\?"\/admin\/management":"\/portals\/administration\/modules\/marketing"/)
- assert.match(admin,/<PromotionDisciplinePage entry="admin"\/>/)
+ assert.match(admin,/<PromotionDisciplinePage entry="admin" searchParams=\{searchParams\}\/>/)
  assert.doesNotMatch(template,/\/portals\/administration\/modules\/inventory\?scope=standard/)
  assert.match(template,/upt_register_layout_library_save/)
  assert.match(template,/stockIndependent/)
