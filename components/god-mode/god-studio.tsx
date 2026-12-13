@@ -291,12 +291,13 @@ export function GodStudio(){
   },[databaseChecks,localEnvironment])
   const readErrorReports=useCallback((cancel?:AbortSignal)=>{
     const read=++incidentRead.current
+    let missingId:string|null=null
     const isCurrent=()=>!cancel?.aborted&&read===incidentRead.current
     const requested=new URLSearchParams(window.location.search).get('error-report')
     const recent=withRequestDeadline(15_000,signal=>api<{reports:RecoveryReport[]}>('/api/god/error-reports?limit=60',undefined,'GET',signal),cancel).then(data=>{
       if(!isCurrent())return
       if(!Array.isArray(data?.reports))throw new Error('Foutrapporten ontbreken.')
-      setErrorReports(pendingMakerIncidents(data.reports))
+      setErrorReports(pendingMakerIncidents(data.reports).filter(report=>report.id!==missingId))
       setErrorReportsStatus('ready')
     }).catch(()=>{
       if(isCurrent())setErrorReportsStatus('error')
@@ -316,7 +317,12 @@ export function GodStudio(){
       if(!validExactMakerReport(data?.report,id))throw new Error('Onbevestigd foutrapport.')
       linkedReportId.current=data.report?.id??null
       setLinkedReport(data.report)
+      if(!data.report){
+        missingId=id.toLowerCase()
+        setErrorReports(current=>current.filter(report=>report.id!==missingId))
+      }
       if(!offerLink){
+        setIncidentLinkStatus(data.report?'idle':'missing')
         if(!data.report)setSelectedErrorReport(current=>current===id?null:current)
         return
       }
@@ -326,7 +332,7 @@ export function GodStudio(){
       setSelectedErrorReport(data.report.id)
       setTextAiPrompt(makerIncidentPrompt(data.report))
     }).catch(()=>{
-      if(isCurrent()&&offerLink&&!incidentIntent.current)setIncidentLinkStatus('error')
+      if(isCurrent()&&(offerLink?!incidentIntent.current:linkedReportId.current===id))setIncidentLinkStatus('error')
     })
     return Promise.all([recent,exact]).then(()=>{})
   },[])
@@ -411,6 +417,8 @@ export function GodStudio(){
 
   function selectErrorReport(id:string,prompt:string){
     incidentIntent.current=true
+    linkedReportId.current=id
+    setLinkedReport(current=>current?.id===id?current:errorReports.find(report=>report.id===id)??null)
     setIncidentLinkStatus('idle')
     setSelectedErrorReport(id)
     setTextAiPrompt(prompt)
@@ -419,6 +427,8 @@ export function GodStudio(){
 
   function detachErrorReport(clearPrompt=false){
     incidentIntent.current=true
+    linkedReportId.current=null
+    setLinkedReport(null)
     setIncidentLinkStatus('idle')
     setSelectedErrorReport(null)
     if(clearPrompt&&selectedErrorReport){setTextAiPrompt('');setTextAiResult(null)}
