@@ -1,3 +1,4 @@
+import {nativeProviderSettlementRegister} from '@/modern/src/api/native-bank-settlement-registers'
 import {NextResponse} from 'next/server'
 import type {SupabaseClient} from '@supabase/supabase-js'
 import {administrationAccess,sameOrigin} from '@/lib/administration/access'
@@ -28,47 +29,7 @@ async function boundedJson(request:Request,maxBytes=32_000):Promise<unknown>{
 export async function GET(){
  const access=await administrationAccess()
  if(!access.ok)return reply({error:'access_denied'},access.status)
- const db=asDb(access.db)
- const [banks,provider,settlements,links,permission]=await Promise.all([
-  db.from('admin_bank_statement_transactions')
-   .select('id,booked_on,transaction_id,amount_cents,payment_reference,direction,currency,posted_payment_id,ignored_at',{count:'exact'})
-   .eq('direction','credit').is('posted_payment_id',null).is('ignored_at',null)
-   .order('booked_on',{ascending:false}).range(0,999),
-  db.from('admin_provider_transactions')
-   .select('id,event_id,provider,transaction_id,status,amount_cents,currency',{count:'exact'})
-    .in('provider',['eventix','sumup']).in('status',['paid','refunded']).order('occurred_at',{ascending:false}).range(0,1999),
-  db.from('admin_provider_bank_settlements')
-   .select('id,bank_statement_id,provider,event_id,gross_cents,fee_cents,payout_cents,note,approved_at',{count:'exact'})
-   .order('approved_at',{ascending:false}).range(0,999),
-  db.from('admin_provider_bank_settlement_items')
-   .select('provider_transaction_id',{count:'exact'}).range(0,1999),
-  access.db.rpc('upt_is_admin')
- ])
- if(banks.error||provider.error||settlements.error||links.error||permission.error||
-    banks.data===null||provider.data===null||settlements.data===null||links.data===null||
-    banks.count===null||provider.count===null||settlements.count===null||links.count===null||
-    banks.count>1000||provider.count>2000||settlements.count>1000||links.count>2000||
-    banks.data.length!==banks.count||provider.data.length!==provider.count||
-    settlements.data.length!==settlements.count||links.data.length!==links.count)
-  return reply({error:'settlement_register_incomplete'},503)
- try{
-  const settledBanks=new Set(settlements.data.map(row=>row.bank_statement_id))
-  const settledTransactions=new Set(links.data.map(row=>row.provider_transaction_id))
-  const bankStatements=banks.data.filter(row=>!settledBanks.has(row.id)).map(row=>{
-   const amount=parseCents(row.amount_cents)
-   if(amount===null||amount===0||!uuid.test(row.id)||row.currency!=='EUR')throw Error('Invalid bank row')
-   return {id:row.id,booked_on:row.booked_on,transaction_id:row.transaction_id,
-    amount_cents:amount,payment_reference:row.payment_reference}
-  })
-  const transactions=provider.data.filter(row=>!settledTransactions.has(row.id)).map(row=>{
-   const amount=parseCents(row.amount_cents)
-   if(amount===null||amount===0||!uuid.test(row.id)||!uuid.test(row.event_id)||row.currency!=='EUR'||
-      !['eventix','sumup'].includes(row.provider)||!['paid','refunded'].includes(row.status))throw Error('Invalid provider row')
-   return {id:row.id,event_id:row.event_id,provider:row.provider,
-    transaction_id:row.transaction_id,status:row.status,amount_cents:amount}
-  })
-  return reply({bankStatements,transactions,settlements:settlements.data,canApprove:permission.data===true})
- }catch{return reply({error:'invalid_settlement_register'},503)}
+ return nativeProviderSettlementRegister(asDb(access.db))
 }
 export async function POST(request:Request){
  if(!sameOrigin(request))return reply({error:'forbidden'},403)
