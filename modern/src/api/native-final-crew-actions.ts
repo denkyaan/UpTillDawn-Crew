@@ -234,9 +234,10 @@ async function routeEstimate(key:string,from:{latitude:number;longitude:number},
  const query=new URLSearchParams({waypoints:from.latitude+","+from.longitude+"|"+to.latitude+","+to.longitude,mode:"drive"})
  const data=await geoapify(key,"routing",query)
  const props=data.features?.[0]?.properties
- if(!Number.isFinite(props?.time)||props.time<0)throw Error("No route estimate")
- const dist=Number.isFinite(props.distance)?props.distance:0
- return {minutes:Math.max(1,Math.ceil(props.time/60)),kilometers:Math.max(0,Math.round(dist/10)/100)}
+ if(!Number.isFinite(props?.time)||props.time<0||props.time>1440*60||
+    !Number.isFinite(props.distance)||props.distance<0||props.distance>2000*1000)
+  throw Error("No valid route estimate")
+ return {minutes:Math.max(1,Math.ceil(props.time/60)),kilometers:Math.round(props.distance/10)/100}
 }
 async function driver(fd:FormData,db:MegaDb,a:AuthContext,geoKeySource:string|(()=>Promise<string>)){
  if(!await approvedAdmin(db,a))throw Error("Admin privilege required")
@@ -246,6 +247,7 @@ async function driver(fd:FormData,db:MegaDb,a:AuthContext,geoKeySource:string|((
  const phone=title.parse(fd.get("passenger_phone"))
  const address=z.string().trim().min(1).max(500).parse(fd.get("address"))
  const guest=String(fd.get("guestlist_entry_id")||"").trim()
+ const guestId=guest?uuid(guest):null
  const localTime=String(fd.get("scheduled_at")||"")
  const scheduled=parseBrusselsRosterTime(localTime)
  const {data:shift,error}=await db.from("shifts")
@@ -286,7 +288,7 @@ async function driver(fd:FormData,db:MegaDb,a:AuthContext,geoKeySource:string|((
   p_task:id,p_direction:direction,p_passenger_name:passenger,p_passenger_phone:phone,
   p_address:address,p_scheduled_at:scheduled.toISOString(),
   p_estimated_drive_minutes:minutes,p_notify_at:notify,p_expected_km:kilometers,
-  p_guestlist_entry:guest?uuid(guest):null
+  p_guestlist_entry:guestId
  }))}catch(e){await db.from("tasks").delete().eq("id",id);throw e}
 }
 export async function finalCrewActionResponse(
