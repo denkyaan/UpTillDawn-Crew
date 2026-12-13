@@ -1,3 +1,4 @@
+import {CREW_BRIEFING_BODY_LIMIT} from "../../../lib/crew-briefing-template.ts"
 import {parseAcceptLanguage,parseUiLocale} from "../../../lib/locale-preferences.ts"
 import {parseBrusselsRosterTime} from "../../../lib/administration/roster-local-time.ts"
 import {confirmUploadedEventDocument,eventDocumentUnconfirmedResponse,EventDocumentUnconfirmed} from "../../../lib/crew/event-document-write-confirmation.ts"
@@ -27,7 +28,7 @@ export const finalCrewActionAllowed=(id:string|null):id is FinalCrewActionId=>
  typeof id==="string"&&registered.has(id)
 
 const title=z.string().trim().min(1).max(200)
-const longText=z.string().trim().min(1).max(20000)
+const longText=z.string().trim().min(1).max(CREW_BRIEFING_BODY_LIMIT)
 const fileExtension:Record<string,string>={
  "image/jpeg":"jpg","image/png":"png","image/webp":"webp",
  "video/mp4":"mp4","video/webm":"webm","video/quicktime":"mov",

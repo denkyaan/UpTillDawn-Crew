@@ -1,3 +1,5 @@
+export const CREW_BRIEFING_BODY_LIMIT = 20_000
+
 /** Editable structure inspired by the supplied ACIDELICS crewbriefing; no event-specific rules are assumed. */
 export const CREW_BRIEFING_TEMPLATE_TITLE = "Crewbriefing – [evenement]"
 
