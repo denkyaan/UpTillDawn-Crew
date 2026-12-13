@@ -7,7 +7,9 @@ const page=readFileSync('app/(app)/portals/administration/modules/[slug]/page.ts
 test('inventory keeps selected older events accessible and labeled',()=>{
  assert.match(page,/const candidateEvent=slug==="inventory"&&typeof requestedEvent==="string"/)
  assert.match(page,/\.eq\("id",candidateEvent\)\.maybeSingle\(\)/)
- assert.match(page,/const selectedEvent=listedEvent\?\.id\?\?olderEvent\?\.data\?\.id\?\?null/)
+ assert.match(page,/const confirmedInventoryEvent=listedEvent\?\?\(!olderEvent\?\.error&&olderEvent\?\.data\?\.id===candidateEvent\?olderEvent\.data:null\)/)
+ assert.match(page,/const selectedEvent=confirmedInventoryEvent\?\.id\?\?null/)
+ assert.match(page,/data-inventory-event-picker/)
  assert.match(page,/inventoryEventChoices\.map\(event=>/)
  assert.match(page,/const inventoryEventNames=new Map\(\[\.\.\.inventoryEventChoices,/)
 })

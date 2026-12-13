@@ -42,6 +42,9 @@ try{
   en:['All events','Next','Previous'],de:['Alle Veranstaltungen','Weiter','Zurück'],
  }
  const listedId='2398592a-cb8d-4c43-b2b7-bb070754d5cf', forbiddenId='39b5abdd-744e-44cf-afb5-027a14cabf7e'
+ const catalogueOnly=process.env.UPT_DOCUMENT_EVENT_CATALOGUE_ONLY==='1'
+ const completeEvents=Array.from({length:501},(_,n)=>n===500?{id:eventId,name:'Fictief ouder'}:{id:n===0?listedId:'fixture-event-'+n,name:'Fixture event '+n})
+ const eventError={nl:'Evenementen konden niet worden geladen.',en:'Unable to load events.',fr:'Impossible de charger les événements.',de:'Veranstaltungen konnten nicht geladen werden.'}
  const path=origin+'/portals/administration/modules/documents'
  for(const [locale,[title,unavailable]] of Object.entries(copies))for(const mobile of [false,true]){
   const ctx=await browser.newContext({locale,serviceWorkers:'block',viewport:{width:mobile?390:1280,height:844},isMobile:mobile,hasTouch:mobile})
@@ -49,7 +52,7 @@ try{
    await ctx.addCookies([{name:'sb-127-auth-token',value:'base64-'+encode(session),url:origin},{name:'uptilldawn-language',value:locale,url:origin},{name:'uptilldawn-language-source',value:'account',url:origin}])
    await ctx.routeWebSocket('**/*',ws=>ws.close())
    const exactReads=[],docReads=[],workplaceReads=[],inventoryReads=[]
-   let writes=0, failure='', adminMode=false
+   let writes=0, failure='', adminMode=false, catalogue=false,brokenTail=false
    await ctx.route('**/*',async r=>{
     const loc=new URL(r.request().url()), method=r.request().method(), key=loc.pathname.split('/').at(-1)
     if(loc.origin===origin&&!loc.pathname.startsWith('/api'))return r.continue()
@@ -69,6 +72,15 @@ try{
     if((key==='events'&&(failure==='events'&&exact===null||failure==='exact'&&Boolean(exact)))||
        (key==='workplaces'&&failure==='workplaces')||(key==='admin_financial_documents'&&failure==='finance'))
       return r.fulfill({status:503,json:{code:'PGRST000',message:'PRIVATE diagnostic'},headers:{...headers,'retry-after':'0','access-control-expose-headers':'Retry-After'}})
+    if(key==='events'&&exact===null&&loc.searchParams.get('select')==='id,name'&&loc.searchParams.get('order')?.startsWith('start_at')){
+     const offset=Number(loc.searchParams.get('offset')||0),limit=Number(loc.searchParams.get('limit')||100)
+     const list=catalogue?completeEvents:[{id:listedId,name:'Fictief recent'}]
+     const rows=list.slice(offset,offset+limit)
+     if(brokenTail&&offset>0)return r.fulfill({status:503,json:{code:'PGRST000',message:'PRIVATE diagnostic'},
+      headers:{...headers,'retry-after':'0','access-control-expose-headers':'Retry-After'}})
+     return r.fulfill({json:rows,headers:{...headers,'access-control-expose-headers':'Content-Range',
+      'content-range':(rows.length?`${offset}-${offset+rows.length-1}`:'*')+'/'+list.length}})
+    }
     const inventoryRows=key!=='inventory_items'||loc.searchParams.get('offset')==='100'?[]:Array.from({length:100},(_,i)=>({id:actorId.slice(0,-4)+String(i).padStart(4,'0'),name:'Material fixture '+i,event_id:listedId,missing_quantity:0,damaged_quantity:0}))
     let json=key==='upt_current_session_context'?[adminMode?{...profile,role:'admin',effective_role:'admin'}:profile]:loc.pathname==='/auth/v1/user'?actor:
      key==='upt_is_admin'?adminMode:key==='upt_can_manage_administration'?true:
@@ -82,6 +94,53 @@ try{
    page.setDefaultTimeout(7500)
    const select=page.locator('select[name="event"]')
    const panel=page.getByRole('heading',{name:title,exact:true})
+   const runCatalogue=async()=>{
+    catalogue=true
+    const routes=['/portals/administration/modules/documents','/admin/management/documents','/portals/administration/modules/inventory','/admin/management/inventory']
+    for(const target of routes){
+     adminMode=target.startsWith('/admin/')
+     const isInventory=target.endsWith('/inventory')
+     const base=origin+target
+     const scoped=base+'?event='+eventId
+     const choice=isInventory?page.locator('form[data-inventory-event-picker] select[name="event"]'):select
+     await page.goto(base,{waitUntil:'domcontentloaded'})
+     await choice.waitFor({timeout:12000})
+     assert.equal(await choice.locator(`option[value="${eventId}"]`).count(),1,'older events must be directly selectable')
+     await choice.selectOption(eventId)
+     const form=isInventory?page.locator('form[data-inventory-event-picker]'):page.locator('form').filter({has:choice})
+     await (mobile?form.getByRole('button').tap():form.getByRole('button').click())
+     await page.waitForURL(scoped)
+     if(isInventory)await page.getByRole('link',{name:'Fictief ouder',exact:true}).and(page.locator('[aria-current="page"]')).waitFor()
+     else await panel.waitFor()
+     brokenTail=true
+     await page.reload({waitUntil:'domcontentloaded'})
+     const retryLink=page.getByRole('link',{name:retryCopy[locale],exact:true})
+     await retryLink.waitFor()
+     assert.equal(await page.getByText('PRIVATE diagnostic').count(),0)
+     if(isInventory){
+      await page.getByRole('alert').filter({hasText:eventError[locale]}).waitFor()
+      assert.equal(await choice.count(),0)
+      await page.getByRole('link',{name:'Fictief ouder',exact:true}).and(page.locator('[aria-current="page"]')).waitFor()
+     }else{
+      await panel.waitFor()
+      assert.equal(await choice.inputValue(),eventId)
+      assert.equal(await choice.locator('option:not([value=""])').count(),1)
+     }
+     brokenTail=false
+     await (mobile?retryLink.tap():retryLink.click())
+     await choice.waitFor()
+     assert.equal(await choice.locator(`option[value="${eventId}"]`).count(),1)
+     assert.equal(page.url(),scoped)
+     assert.equal(writes,0)
+     console.log('PASS older catalogue and scoped fallback',target,locale,mobile?'mobile':'desktop')
+    }
+    catalogue=false;adminMode=false
+    exactReads.length=0;docReads.length=0;workplaceReads.length=0;inventoryReads.length=0
+   }
+   await evidence?.start(page)
+   await runCatalogue()
+   await evidence?.finish(page)
+   if(catalogueOnly)continue
    const opened=path+'?event='+eventId.toUpperCase()
    await evidence?.start(page)
    await page.goto(opened,{waitUntil:'domcontentloaded'})
