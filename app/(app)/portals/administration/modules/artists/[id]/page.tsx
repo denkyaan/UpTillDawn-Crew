@@ -1,3 +1,5 @@
+import {BookingCommunicationHistory} from "@/components/administration/booking-communication-history"
+import {bookingCommunicationPage} from "@/lib/administration/booking-communication-pages"
 import {readArtistBookingOptions} from "@/lib/administration/artist-booking-options"
 import {eventArtistFormEvent,eventArtistId,eventArtistContextField,eventArtistWorkspacePath} from "@/lib/events/event-artist-workspace"
 import {administrationPageAccess} from "@/lib/administration/page-access"
@@ -86,7 +88,7 @@ async function updateBooking(form:FormData){
  redirect(adminEvent?eventArtistWorkspacePath(adminEvent,{view:"booking",bookingId:id}):edit?`${base}/${id}`:base)
 }
 export const dynamic="force-dynamic"
-export default async function BookingDetail({params}:{params:Promise<{id:string;adminArtistEvent?:string}>}){
+export default async function BookingDetail({params,searchParams}:{params:Promise<{id:string;adminArtistEvent?:string}>;searchParams?:Promise<{historyPage?:string}>}){
  const {id,adminArtistEvent}=await params
  const adminEvent=eventArtistId(adminArtistEvent)
  if(!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id))notFound()
@@ -103,8 +105,8 @@ export default async function BookingDetail({params}:{params:Promise<{id:string;
  const [eventResult,agencyResult]=await Promise.all([db.from("events").select("name,start_at").eq("id",booking.event_id).maybeSingle(),booking.agency_contact_id?db.from("admin_counterparties").select("name,email").eq("id",booking.agency_contact_id).maybeSingle():Promise.resolve({data:null})])
  const event=eventResult.data
  const agency=agencyResult.data
- const {data:communications,error:communicationError}=await db.from("admin_artist_booking_communications").select("id,kind,details,actor_id,created_at").eq("booking_id",id).order("created_at",{ascending:false}).limit(100)
- if(communicationError)throw new Error("Communication history could not be loaded")
+ const historyPage=bookingCommunicationPage((await searchParams)?.historyPage)
+ const historyRoot=adminEvent?eventArtistWorkspacePath(adminEvent,{view:"booking",bookingId:id}):base+"/"+id
  const locale=await requestUiLocale()
  const editableDetails=["enquiry","negotiating"].includes(booking.status)
  const availableAgencies=editableDetails?await readArtistBookingOptions(db,"agency"):null
@@ -142,7 +144,9 @@ export default async function BookingDetail({params}:{params:Promise<{id:string;
   </section>
   <form action={recordCommunication} className="grid gap-3 rounded-2xl border bg-card p-5">
    <h2 className="text-lg font-semibold">{labels.history}</h2>
-   {(communications?.length||logEntries.length>0)&&<ol className="max-h-64 space-y-2 overflow-auto rounded-lg border p-3 text-xs">{(communications??[]).map(entry=><li key={entry.id} className="whitespace-pre-wrap break-words border-b pb-2">{new Date(entry.created_at).toLocaleString()} · {entry.kind} · {entry.actor_id}: {entry.details}</li>)}{logEntries.slice().reverse().map((entry,index)=><li key={index} className="whitespace-pre-wrap break-words border-b pb-2 last:border-0">{entry}</li>)}</ol>}
+   <BookingCommunicationHistory key={booking.id+":"+historyPage} id={booking.id} locale={locale}
+    page={historyPage} root={historyRoot} legacy={logEntries}
+    kinds={{email_sent:labels.sent,reply_received:labels.reply,follow_up:labels.followup}}/>
    <input type="hidden" name="id" value={booking.id}/>
    {adminEvent&&<input type="hidden" name={eventArtistContextField} value={adminEvent}/>}
    <label className="text-sm font-semibold">{labels.kind}<select name="kind" className="mt-1 w-full rounded-lg border bg-background p-3"><option value="email_sent">{labels.sent}</option><option value="reply_received">{labels.reply}</option><option value="follow_up">{labels.followup}</option></select></label>

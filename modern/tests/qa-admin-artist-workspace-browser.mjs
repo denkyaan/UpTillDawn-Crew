@@ -4,6 +4,13 @@ import {readFile} from 'node:fs/promises'
 import {join,resolve} from 'node:path'
 import {chromium} from 'playwright'
 
+const historyOnly=process.env.UPT_ARTIST_HISTORY_ONLY==='1'
+const historyCopy={
+ nl:['Communicatiegeschiedenis kon niet worden geladen.','Geschiedenis opnieuw laden','Oudere berichten','Nieuwere berichten'],
+ fr:['Impossible de charger l’historique des communications.','Recharger l’historique','Messages plus anciens','Messages plus récents'],
+ en:['Communication history could not be loaded.','Reload history','Older messages','Newer messages'],
+ de:['Der Kommunikationsverlauf konnte nicht geladen werden.','Verlauf neu laden','Ältere Nachrichten','Neuere Nachrichten'],
+}
 const clockOnly=process.env.UPT_OFFICE_EVENT_CLOCK_ONLY==='1'
 const port=clockOnly?55433:55431, origin='http://127.0.0.1:'+port, database='http://127.0.0.1:54321'
 assert.equal(process.env.BOT_SUPABASE_URL,database,'DISPOSABLE_CI_DATABASE_REQUIRED')
@@ -47,12 +54,13 @@ try {
   de:['Künstler und Vertragsakten','Neuer DJ-Vertrag','Entwurf der Buchungsvereinbarung','Interne Buchungsnotizen ändern','Prüfung vor Unterzeichnung'],
  }
  for(const [locale,words] of Object.entries(chapter))for(const mobile of [false,true]){
-  const ctx=await browser.newContext({locale,serviceWorkers:'block',timezoneId:clockOnly?'America/New_York':undefined,viewport:{width:mobile?390:1280,height:844},isMobile:mobile,hasTouch:mobile})
+  const ctx=await browser.newContext({locale,serviceWorkers:'block',timezoneId:clockOnly||historyOnly?'America/New_York':undefined,viewport:{width:mobile?390:1280,height:844},isMobile:mobile,hasTouch:mobile})
   try{
    await ctx.addCookies([{name:'sb-127-auth-token',value:'base64-'+encode(session),url:origin},{name:'uptilldawn-language',value:locale,url:origin},{name:'uptilldawn-language-source',value:'account',url:origin}])
    await ctx.routeWebSocket('**/*',ws=>ws.close())
    let inserts=0,updates=0,leadReads=0,outsideNavigations=0,protectedReads=0,allowed=true
-   let officeEventMode='ready'
+   let officeEventMode='ready',historyFailure=false
+   const historyReads=[]
    const book={id:bookingId,artist_name:'QA Artist',event_id:eventId,agency_contact_id:null,fee_amount:null,performance_at:null,status:'enquiry',currency:'EUR',internal_notes:null,updated_at:'2026-12-05T12:23:00Z'}
    const fakeDb={
     auth:{getUser:async()=>({data:{user:actor},error:null})},
@@ -99,6 +107,16 @@ try {
     const headers={'access-control-allow-origin':origin,'access-control-allow-headers':'*','access-control-allow-methods':'GET,POST,HEAD,OPTIONS'}
     if(method==='OPTIONS')return r.fulfill({status:204,headers})
     const id=loc.searchParams.get('id'),event=loc.searchParams.get('event_id')
+    if(historyOnly&&key==='admin_artist_booking_communications'){
+     assert.equal(loc.searchParams.get('booking_id'),'eq.'+bookingId)
+     const offset=Number(loc.searchParams.get('offset')||0),limit=Number(loc.searchParams.get('limit')||100)
+     historyReads.push([offset,limit,loc.searchParams.get('order')])
+     if(historyFailure)return r.fulfill({status:400,json:{code:'PGRST100',message:'fixture communication read failure'},headers})
+     return r.fulfill({status:200,json:Array.from({length:53},(_,index)=>({
+      id:'99000000-0000-4000-8000-'+String(index+1).padStart(12,'0'),
+      kind:'reply_received',actor_id:actorId,details:'Fixture communication '+(index+1),created_at:'2035-07-12T13:00:00Z',
+     })).slice(offset,offset+limit),headers})
+    }
     if(key==='events'&&officeEventMode==='retry')return r.fulfill({status:400,json:{code:'PGRST100',message:'fixture read error'},headers})
     if(key==='admin_artist_bookings'||key==='events')protectedReads++
     if(key==='admin_artist_bookings'&&id==='eq.'+foreign){assert.equal(event,'eq.'+eventId);leadReads++}
@@ -125,6 +143,49 @@ try {
    })
    const page=await ctx.newPage();page.setDefaultTimeout(7500)
    const click=locator=>mobile?locator.tap():locator.click()
+   if(historyOnly){
+    const [warn,retry,older,newer]=historyCopy[locale]
+    for(const target of ['/portals/administration/modules/artists/'+bookingId,view('booking')]){
+     historyFailure=true
+     await page.goto(origin+target,{waitUntil:'domcontentloaded'})
+     await page.getByRole('heading',{name:'QA Artist',exact:true}).waitFor()
+     const history=page.locator('[data-booking-communication-history]')
+     const bookingForm=page.locator('form').filter({has:page.locator('textarea[name=rider_notes]')})
+     await history.getByRole('alert').getByText(warn,{exact:true}).waitFor()
+     const rider=bookingForm.locator('textarea[name=rider_notes]')
+     assert.equal(await rider.isEnabled(),true)
+     await rider.fill('Fixture unsaved rider')
+     assert.equal(await history.locator('li').count(),0)
+     historyFailure=false
+     await click(history.getByRole('button',{name:retry,exact:true}))
+     await history.getByText('Fixture communication 50',{exact:true}).waitFor()
+     assert.equal(await rider.inputValue(),'Fixture unsaved rider')
+     assert.equal(await history.locator('li').count(),50)
+     assert.equal(await history.getByText('Fixture communication 51',{exact:true}).count(),0)
+     await click(history.getByRole('link',{name:older,exact:true}))
+     const olderUrl=new URL(page.url())
+     assert.equal(olderUrl.searchParams.get('historyPage'),'2')
+     assert.equal(olderUrl.pathname,new URL(origin+target).pathname)
+     assert.equal(olderUrl.searchParams.get('booking'),new URL(origin+target).searchParams.get('booking'))
+     await history.getByText('Fixture communication 53',{exact:true}).waitFor()
+     assert.equal(await history.locator('li').count(),3)
+     assert.equal(await history.locator('time').first().getAttribute('datetime'),'2035-07-12T13:00:00Z')
+     assert.match(await history.locator('time').first().textContent(),/15:00/)
+     assert.equal(await history.getByRole('link',{name:newer,exact:true}).count(),1)
+     assert.equal(await history.getByRole('link',{name:older,exact:true}).count(),0)
+     historyFailure=true
+     await page.reload({waitUntil:'domcontentloaded'})
+     await history.getByRole('alert').getByText(warn,{exact:true}).waitFor()
+     historyFailure=false
+     await click(history.getByRole('button',{name:retry,exact:true}))
+     await history.getByText('Fixture communication 53',{exact:true}).waitFor()
+     assert.equal(new URL(page.url()).searchParams.get('historyPage'),'2')
+     assert.ok(historyReads.some(([offset,limit,order])=>offset===50&&limit===51&&order==='created_at.desc,id.desc'))
+     assert.equal(inserts+updates,0)
+     console.log('PASS booking history retry, older entries and unchanged booking form',target,locale,mobile?'mobile':'desktop')
+    }
+    continue
+   }
    if(clockOnly){
     const belgian=new Intl.DateTimeFormat({nl:'nl-BE',fr:'fr-BE',en:'en-GB',de:'de-DE'}[locale],{dateStyle:'short',timeStyle:'medium',timeZone:'Europe/Brussels'})
     const label=(instant)=>belgian.format(new Date(instant))
