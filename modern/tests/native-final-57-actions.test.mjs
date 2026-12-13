@@ -291,3 +291,20 @@ test("Driver detail confirmation never removes a potentially saved trip",async t
   })
  }
 })
+
+test('general and personal briefing saves share the form limit and never silently truncate',async()=>{
+ for(const [name,table] of [['createBriefing','briefings'],['createPersonalInstruction','personal_instructions'],
+  ['updateBriefing','briefings'],['updatePersonalInstruction','personal_instructions']]){
+  const id=finalCrewActionIds.find(x=>x.endsWith('#'+name))
+  const fields={id:subject,event_id:event,user_id:actorId,title:'Long instruction fixture'}
+  const body='a'.repeat(20_000)
+  const valid=fixture()
+  const accepted=await finalCrewActionResponse(post(id,{...fields,body}),valid.db,id)
+  assert.equal(accepted.status,200,name)
+  assert.deepEqual(valid.calls.filter(x=>['insert','update'].includes(x[0])).map(x=>[x[1],x[2].body]),[[table,body]],name)
+  const invalid=fixture()
+  const rejected=await finalCrewActionResponse(post(id,{...fields,body:body+'b'}),invalid.db,id)
+  assert.equal(rejected.status,422,name)
+  assert.equal(invalid.calls.some(x=>['insert','update','delete','upload'].includes(x[0])),false,name)
+ }
+})

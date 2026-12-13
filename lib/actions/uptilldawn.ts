@@ -1,6 +1,7 @@
 'use server'
 
 import {getCurrentUser} from '@/lib/actions/auth'
+import {CREW_BRIEFING_BODY_LIMIT} from '@/lib/crew-briefing-template'
 import {parseBrusselsRosterTime} from '@/lib/administration/roster-local-time'
 import {ADMINISTRATION_PERSONNEL_PATH,isAdministrationPersonnelAction,personnelActionReturn} from '@/lib/personnel-workspace'
 import {notificationInboxIntent} from '@/lib/notification-inbox-intent'
@@ -666,7 +667,7 @@ export async function createBriefing(fd:FormData){
   event_id:eventId,
   workplace_id:workplaceId,
   title:text.parse(fd.get('title')),
-  body:z.string().trim().min(1).max(20000).parse(fd.get('body')),
+  body:z.string().trim().min(1).max(CREW_BRIEFING_BODY_LIMIT).parse(fd.get('body')),
   created_by:user.id,
  }).select('id').single()
  check(error);if(!data)throw new Error('Instructie kon niet worden aangemaakt.')
@@ -702,7 +703,7 @@ export async function createPersonalInstruction(fd:FormData){
   workplace_id:workplaceId,
   user_id:targetUser,
   title:text.parse(fd.get('title')),
-  body:z.string().trim().min(1).max(20000).parse(fd.get('body')),
+  body:z.string().trim().min(1).max(CREW_BRIEFING_BODY_LIMIT).parse(fd.get('body')),
   created_by:user.id,
  }).select('id').single()
  check(error);if(!data)throw new Error('Persoonlijke instructie kon niet worden aangemaakt.')
@@ -722,7 +723,7 @@ export async function updateBriefing(fd:FormData){
  const paths=await uploadWorkPhotos(s,user.id,{type:'briefing',id},files)
  const {error}=await s.from('briefings').update({
   title:text.parse(fd.get('title')),
-  body:z.string().trim().min(1).max(20000).parse(fd.get('body')),
+  body:z.string().trim().min(1).max(CREW_BRIEFING_BODY_LIMIT).parse(fd.get('body')),
  }).eq('id',id)
  if(error){await rollbackWorkPhotos(s,paths);check(error)}
  await revalidatePath('/briefings')
@@ -739,7 +740,7 @@ export async function updatePersonalInstruction(fd:FormData){
  const paths=await uploadWorkPhotos(s,user.id,{type:'instruction',id},files)
  const {error}=await s.from('personal_instructions').update({
   title:text.parse(fd.get('title')),
-  body:z.string().trim().min(1).max(20000).parse(fd.get('body')),
+  body:z.string().trim().min(1).max(CREW_BRIEFING_BODY_LIMIT).parse(fd.get('body')),
  }).eq('id',id)
  if(error){await rollbackWorkPhotos(s,paths);check(error)}
  await revalidatePath('/briefings')
