@@ -23,18 +23,39 @@ const labels={
  fr:['Paiements et remboursements fournisseur','CSV transactions (max. 1 Mo, 500 lignes)','Enregistrer les transactions','CSV rapprochement','Recharger le rapport'],
  de:['Anbieterzahlungen und Rückerstattungen','Transaktions-CSV (max. 1 MB, 500 Zeilen)','Transaktionen erfassen','Abgleich CSV','Bericht neu laden'],
 }
+const refreshLabels={nl:'Koppelingen vernieuwen',en:'Refresh mappings',fr:'Actualiser les associations',de:'Zuordnungen aktualisieren'}
+const mappingErrors={
+ nl:'Koppelingen konden niet worden geladen. Probeer opnieuw.',
+ en:'Could not load mappings. Try again.',
+ fr:'Impossible de charger les associations. Réessayez.',
+ de:'Zuordnungen konnten nicht geladen werden. Versuche es erneut.',
+}
+const scenarios=process.env.UPT_PROVIDER_DEADLINE_ONLY==='1'?[true]:[false,true]
 const source='transaction_id,external_event_id,category,sale_reference,status,amount,currency,occurred_at\nBAR-1,RAVE-OLD,bar,ORDER-1,paid,8.00,EUR,2026-12-05T12:00:00Z\n'
 let browser
 try{
  browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||undefined,args:['--no-sandbox']})
  for(const [locale,[title,fileLabel,record,download,retry]] of Object.entries(labels)){
-  for(const mobile of [false,true]){
+  for(const deadlineOnly of scenarios)for(const mobile of [false,true]){
    const page=await browser.newPage({viewport:mobile?{width:390,height:844}:{width:1280,height:800},hasTouch:mobile})
-   let imports=0,reportReads=0,mappingReads=0,reportUp=false,mappingUp=true
+   let imports=0,reportReads=0,mappingReads=0,reportUp=deadlineOnly,mappingUp=true
+   let mappingStalled=deadlineOnly,reportStalled=false
    try{
+    if(deadlineOnly)await page.addInitScript(()=>{
+     const fetchResponse=window.fetch.bind(window)
+     window.fetch=async(...args)=>{
+      const response=await fetchResponse(...args)
+      if(response.headers.get('x-fixture-stall')==='fetch')return new Promise(()=>{})
+      if(response.headers.get('x-fixture-stall')==='body')response.json=()=>new Promise(()=>{})
+      return response
+     }
+     const startTimer=window.setTimeout.bind(window)
+     window.setTimeout=(callback,delay,...args)=>startTimer(callback,delay===8500?550:delay,...args)
+    })
     await page.route('**/api/administration/provider-mappings',async route=>{
      assert.equal(route.request().method(),'GET')
      mappingReads++
+     if(mappingStalled)return route.fulfill({json:{mappings:[row]},headers:{'x-fixture-stall':'body'}})
      return route.fulfill(mappingUp?{json:{mappings:[row],canActivate:true}}:{status:503})
     })
     await page.route('**/api/administration/provider-transactions',async route=>{
@@ -48,6 +69,7 @@ try{
      }
      assert.equal(route.request().method(),'GET')
      reportReads++
+     if(reportStalled)return route.fulfill({json:{},headers:{'x-fixture-stall':'fetch'}})
      if(!reportUp)return route.fulfill({status:503,json:{error:'reconciliation_unavailable_or_too_large'}})
      return route.fulfill({json:{transactionCount:1,
       report:{events:[],totals:{bar:800,merch:0,tokens:0,tickets:0,topups:0},exceptions:{conflicts:[],unmatched:[],duplicates:[],pending:[]}},
@@ -55,6 +77,34 @@ try{
     })
     await page.goto(origin+'/?locale='+locale)
     const panel=page.getByRole('region',{name:title})
+    if(deadlineOnly){
+     const file=panel.getByLabel(fileLabel,{exact:true})
+     const link=panel.getByRole('link',{name:download,exact:true})
+     const retryReport=panel.getByRole('button',{name:retry,exact:true})
+     const click=async locator=>mobile?locator.tap():locator.click()
+     await link.waitFor()
+     await panel.getByRole('alert').filter({hasText:mappingErrors[locale]}).waitFor({timeout:2000})
+     assert.equal(await file.count(),0,'unconfirmed mappings must not allow a CSV import')
+     mappingStalled=false
+     await click(panel.getByRole('button',{name:refreshLabels[locale],exact:true}))
+     await file.waitFor({timeout:2000})
+     assert.equal(reportReads,1,'mapping recovery must not discard an independently confirmed report')
+     await link.waitFor()
+     await file.setInputFiles({name:'fixture.csv',mimeType:'text/csv',buffer:Buffer.from(source)})
+     reportStalled=true
+     await click(retryReport)
+     await panel.locator('[data-provider-report-state="failed"]').waitFor({timeout:2000})
+     assert.equal(await link.count(),0,'unconfirmed report cannot download')
+     assert.match(await file.inputValue(),/fixture\.csv$/)
+     assert.equal(await panel.getByRole('button',{name:record,exact:true}).isEnabled(),true)
+     reportStalled=false
+     await click(retryReport)
+     await link.waitFor({timeout:2000})
+     assert.match(await file.inputValue(),/fixture\.csv$/)
+     assert.deepEqual({mappingReads,reportReads,imports},{mappingReads:2,reportReads:3,imports:0})
+     console.log('PASS provider read deadlines',locale,mobile?'mobile':'desktop')
+     continue
+    }
     await panel.getByRole('alert').waitFor()
     const file=panel.getByLabel(fileLabel,{exact:true})
     await file.waitFor({timeout:1500})
