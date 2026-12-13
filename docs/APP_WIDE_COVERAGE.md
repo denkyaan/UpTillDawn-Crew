@@ -302,6 +302,19 @@ in the four languages. The larger scan fixture verifies that names remain visibl
 beyond the per-page scan budget and unverified attachments have no download
 link. No real payment, email, attachment download or provider is involved.
 
+### Original invoices for credit notes
+
+The original-invoice selector has its own complete, stable catalogue of eligible
+EUR sales and purchase invoices, independent of the recent-document list. An
+incomplete read temporarily disables only the credit-note choice and provides
+a retry on the same route; a confirmed empty catalogue has its own explanation.
+The draft action uses the same eligibility rules as the selector and the
+existing database constraint. The app already creates these drafts in EUR.
+
+Run `UPT_FINANCE_ORIGINALS_ONLY=1 node modern/tests/qa-admin-finance-workspace-browser.mjs`
+against the loopback build to check the 501st option, partial catalogue recovery
+and usability of ordinary draft forms, without creating any financial documents.
+
 ### Push settings and sign-out recovery
 
 A browser fixture mounts the original push controls and sign-out button.

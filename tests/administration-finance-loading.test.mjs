@@ -1,3 +1,4 @@
+import {creditNoteDraftCurrency,creditNoteSourceKinds,creditNoteSourceStatuses,creditNoteSourceOptionId} from '../lib/administration/credit-note-source.ts'
 import {financeWorkspaceField,financeWorkspacePath} from '../lib/administration/finance-workspace.ts'
 import test from 'node:test'
 import assert from 'node:assert/strict'
@@ -21,6 +22,7 @@ function financePage(db){
  const actions=Object.fromEntries([...source.matchAll(/async function (\w+)\(/g)].map(match=>[match[1],()=>null]))
  runInNewContext(compiled,{
   ...actions,exports:exported,require,boundedQueries,readCompleteRowPages,eligiblePaymentReminder,financeWorkspaceField,financeWorkspacePath,parseDocumentBalanceEvidence,URLSearchParams,
+  creditNoteDraftCurrency,creditNoteSourceKinds,creditNoteSourceStatuses,creditNoteSourceOptionId,
   financeAccess:async()=>({supabase:db,isAdmin:true}),requestUiLocale:async()=> 'en',
   Link:()=>null,PeppolDocumentFields:()=>null,InvoiceLineCsvImport:()=>null,CloudmersiveOcrPreview:()=>null,LocalDocumentOcrPreview:()=>null,BillingAddressFields:()=>null,peppolFieldLabels,localeIndex,
  })
@@ -146,4 +148,42 @@ test('document balances match each exact identity and validate all three cent am
   assert.equal(parseDocumentBalanceEvidence(ids,data),null)
  }
  assert.equal(parseDocumentBalanceEvidence([a.id,a.id],[a,a]),null)
+})
+
+test('credit-note invoice choices use their own eligible, complete catalogue',async()=>{
+ const originalRows=Array.from({length:501},(_,index)=>({
+  id:'60000000-0000-4000-8000-'+String(index+1).padStart(12,'0'),
+  kind:'sales_invoice',status:'issued',currency:'EUR',gross_amount:10,document_number:'Archived source '+(index+1),
+ }))
+ const archive=originalRows.at(-1),selections=[]
+ let incomplete=false
+ const db={
+  rpc:name=>Promise.resolve({data:name==='upt_administration_finance_summary'?{...summary,documents:'501'}:[],error:null}),
+  from:name=>{
+   const result={data:[],count:0,error:null}
+   let isCatalogue=false
+   return query(result,undefined,(method,args)=>{
+    if(name!=='admin_financial_documents')return
+    if(method==='select')isCatalogue=args[0]==='id,kind,status,document_number,gross_amount,currency'
+    if(!isCatalogue)return
+    if(method==='in')selections.push([args[0],Array.from(args[1])])
+    if(method==='eq')selections.push(args)
+    if(method==='range'){
+     const [from,to]=args
+     result.count=originalRows.length
+     result.data=incomplete&&from>0?[]:originalRows.slice(from,to+1)
+    }
+   })
+  },
+ }
+ const page=financePage(db)
+ const full=JSON.stringify(await page({searchParams:Promise.resolve({})}))
+ assert.ok(full.includes(archive.id))
+ assert.deepEqual(selections.slice(0,3),[['kind',['sales_invoice','purchase_invoice']],['status',['approved','issued','paid']],['currency','EUR']])
+ incomplete=true
+ const short=JSON.stringify(await page({searchParams:Promise.resolve({})}))
+ assert.ok(short.includes('data-original-invoices-unavailable'))
+ assert.ok(!short.includes(archive.id))
+ assert.match(short,/"value":"credit_note","disabled":true/)
+ assert.match(short,/"value":"sales_invoice","disabled":false/)
 })
