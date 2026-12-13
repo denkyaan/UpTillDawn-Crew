@@ -6,6 +6,8 @@ import {createClient} from "@/lib/supabase/crew-client"
 import {signedDirectoryPhotoUrls} from "@/lib/crew/signed-directory-photo-urls"
 import {translateQaBotName} from "@/lib/ui-translation-catalog-app"
 import {activeUiLocale,LANGUAGE_APPLIED_EVENT,type SupportedUiLocale} from "@/lib/locale-preferences"
+import {withRequestDeadline} from "@/lib/request-deadline"
+import {requestTimeoutMs} from "@/lib/request-timeout-policy"
 import {AdministrationPrivateChatButton} from "@/components/administration/administration-private-chat-button"
 
 const copy={
@@ -38,10 +40,11 @@ export function AdministrationPersonnelClient({initialLocale,currentUserId}:{
   return()=>removeEventListener(LANGUAGE_APPLIED_EVENT,update)
  },[])
  useEffect(()=>{
-  let live=true
+  const scope=new AbortController()
   async function load(){
-   const {data,error:directoryError}=await db.rpc("upt_crew_directory")
-   if(!live)return
+   const {data,error:directoryError}=await withRequestDeadline(requestTimeoutMs('interactive'),
+    signal=>db.rpc("upt_crew_directory").abortSignal(signal),scope.signal)
+   if(scope.signal.aborted)return
    if(directoryError){
     setError(true);setMembers([]);setPhotos({});setLoading(false)
     return
@@ -55,11 +58,11 @@ export function AdministrationPersonnelClient({initialLocale,currentUserId}:{
    // browser session, not via the Cloudflare Worker. Private bucket RLS
    // applies; invalid photo paths are omitted without exposing a fallback.
    const signed=await signedDirectoryPhotoUrls(directory,
-    (paths,expiresIn)=>db.storage.from("profile-photos").createSignedUrls(paths,expiresIn))
-   if(live)setPhotos(signed)
+    (paths,expiresIn)=>db.storage.from("profile-photos").createSignedUrls(paths,expiresIn),scope.signal)
+   if(!scope.signal.aborted)setPhotos(signed)
   }
-  void load().catch(()=>{if(live){setError(true);setLoading(false)}})
-  return()=>{live=false}
+  void load().catch(()=>{if(!scope.signal.aborted){setError(true);setMembers([]);setPhotos({});setLoading(false)}})
+  return()=>scope.abort()
  },[db,refreshKey])
  const sorted=useMemo(()=>[...members].sort((a,b)=>
   translateQaBotName(a.full_name??"",locale).localeCompare(
