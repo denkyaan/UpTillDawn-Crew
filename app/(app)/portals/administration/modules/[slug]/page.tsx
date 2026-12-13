@@ -163,6 +163,35 @@ function payrollSection(locale:keyof typeof ui,events:readonly {id:string;name:s
  </nav>}</section>
 }
 
+const relationshipPageSize=100
+const relationshipMaxPage=10000
+const relationshipCopy={
+ nl:{heading:'Relatieregister',failed:'Relaties konden niet worden geladen.',retry:'Opnieuw proberen',empty:'Geen relaties op deze pagina.',manage:'Relaties beheren',previous:'Vorige',next:'Volgende',customer:'Klant',supplier:'Leverancier',both:'Klant en leverancier',unknown:'Onbekend type'},
+ fr:{heading:'Registre des relations',failed:'Impossible de charger les contacts.',retry:'Réessayer',empty:'Aucun contact sur cette page.',manage:'Gérer les contacts',previous:'Précédent',next:'Suivant',customer:'Client',supplier:'Fournisseur',both:'Client et fournisseur',unknown:'Type inconnu'},
+ en:{heading:'Relationship register',failed:'Unable to load relationships.',retry:'Try again',empty:'No relationships on this page.',manage:'Manage relationships',previous:'Previous',next:'Next',customer:'Customer',supplier:'Supplier',both:'Customer and supplier',unknown:'Unknown type'},
+ de:{heading:'Kontaktregister',failed:'Kontakte konnten nicht geladen werden.',retry:'Erneut versuchen',empty:'Keine Kontakte auf dieser Seite.',manage:'Kontakte verwalten',previous:'Zurück',next:'Weiter',customer:'Kunde',supplier:'Lieferant',both:'Kunde und Lieferant',unknown:'Unbekannter Typ'},
+} as const
+
+function RelationshipRegister({locale,rows,page,adminTool}:{locale:keyof typeof ui;rows:readonly {id:string;name:string;kind:string}[]|null;page:number;adminTool:boolean}){
+ const copy=relationshipCopy[locale]
+ const route=adminTool?'/admin/management/sponsors':'/portals/administration/modules/sponsors'
+ const pageHref=(target:number)=>route+(target>1?'?page='+target:'')
+ return <section data-sponsor-register data-no-translate className="rounded-2xl border bg-card p-5">
+  <h2 className="text-lg font-semibold">{copy.heading}</h2>
+  {rows===null?<div className="mt-3 space-y-2">
+   <p role="status" className="text-sm text-muted-foreground">{copy.failed}</p>
+   <a href={pageHref(page)} className="inline-flex rounded-lg border px-3 py-2 text-sm">{copy.retry}</a>
+  </div>:rows.length?<ul className="mt-3 divide-y">{rows.slice(0,relationshipPageSize).map(item=><li key={item.id} className="flex flex-wrap justify-between gap-2 py-3 text-sm">
+   <span className="font-medium">{item.name}</span><span className="text-muted-foreground">{item.kind==='customer'||item.kind==='supplier'||item.kind==='both'?copy[item.kind]:copy.unknown}</span>
+  </li>)}</ul>:<p className="mt-3 text-sm text-muted-foreground">{copy.empty}</p>}
+  {rows!==null&&(page>1||rows.length>relationshipPageSize)&&<nav aria-label={copy.heading} className="mt-3 flex flex-wrap gap-2">
+   {page>1&&<Link prefetch={false} href={pageHref(page-1)} className="rounded-lg border px-3 py-2 text-sm">{copy.previous}</Link>}
+   {page<relationshipMaxPage&&rows.length>relationshipPageSize&&<Link prefetch={false} href={pageHref(page+1)} className="rounded-lg border px-3 py-2 text-sm">{copy.next}</Link>}
+  </nav>}
+  <Link prefetch={false} href={adminTool?'/admin/management/counterparties':'/portals/administration/counterparties'} className="mt-4 inline-flex rounded-lg border px-4 py-2 text-sm font-semibold">{copy.manage}</Link>
+ </section>
+}
+
 export default async function AdministrationModulePage({params,searchParams,adminTool=false}:{params:Promise<{slug:string}>;searchParams?:Promise<{event?:string;page?:string;status?:string;case?:string;invoiceKind?:string;invoiceStatus?:string;invoicePage?:string;invoiceNumber?:string;invoiceFrom?:string;invoiceTo?:string;invoiceOverdue?:string;invoiceSort?:string;notificationPage?:string;create?:string;draft?:string}>;adminTool?:boolean}){
  const {slug}=await params
  if(adminTool&&!(["staff","reports","automations","marketing","logistics","permits","inventory","ticketing","documents","sponsors","artists","contracts","invoices","banking"] as readonly string[]).includes(slug))notFound()
@@ -239,7 +268,10 @@ export default async function AdministrationModulePage({params,searchParams,admi
  const documentScopeUnavailable=slug==="documents"&&Boolean(requestedEvent)&&!documentScopeReadFailed&&!confirmedDocumentEvent
  const documentWorkplaceRows=documentEventId?await supabase.from("workplaces").select("id,name").eq("event_id",documentEventId).order("name"):null
  const financialRows=financeRelated.has(slug)?await supabase.from("admin_financial_documents").select("id,kind,status,gross_amount,due_date").order("due_date",{ascending:false}).limit(50):null
- const counterpartyRows=slug==="sponsors"?await supabase.from("admin_counterparties").select("id,name,kind").order("name",{ascending:true}).limit(100):null
+ const relationshipPage=listPage(requestedPage,relationshipMaxPage)
+ const relationshipOffset=(relationshipPage-1)*relationshipPageSize
+ const counterpartyRows=slug==="sponsors"?await supabase.from("admin_counterparties").select("id,name,kind")
+  .order("name").order("id").range(relationshipOffset,relationshipOffset+relationshipPageSize):null
  const movementRows=slug==="logistics"?await supabase.from("inventory_movements").select("*").limit(50):null
  const ticketEvents=slug==="ticketing"
   ?await readCompleteRowPages((from,to)=>supabase.from("events").select("id,name,status,start_at",{count:"exact"})
@@ -427,11 +459,7 @@ export default async function AdministrationModulePage({params,searchParams,admi
    {movementRows?.error?<p role="alert" className="mt-3 text-sm text-muted-foreground">{({nl:"Bewegingen konden niet worden geladen.",fr:"Impossible de charger les mouvements.",en:"Unable to load movements.",de:"Bewegungen konnten nicht geladen werden."} as const)[locale]}</p>:movementRows?.data?.length?<p className="mt-3 text-sm">{movementRows.data.length} {({nl:"recente bewegingen beschikbaar",fr:"mouvements récents disponibles",en:"recent movements available",de:"aktuelle Bewegungen verfügbar"} as const)[locale]}</p>:<p className="mt-3 text-sm text-muted-foreground">{({nl:"Geen inventarisbewegingen gevonden.",fr:"Aucun mouvement de stock.",en:"No inventory movements found.",de:"Keine Lagerbewegungen gefunden."} as const)[locale]}</p>}
    <Link prefetch={false} href={adminTool?"/admin/management/inventory":"/portals/administration/modules/inventory"} className="mt-4 inline-flex rounded-lg border px-4 py-2 text-sm font-semibold">{({nl:"Inventaris openen",fr:"Ouvrir le stock",en:"Open inventory",de:"Inventar öffnen"} as const)[locale]}</Link>
   </section>}
-  {(slug==="contacts"||slug==="sponsors")&&<section className="rounded-2xl border bg-card p-5">
-   <h2 className="text-lg font-semibold">{({nl:"Relatieregister",fr:"Registre des relations",en:"Relationship register",de:"Kontaktregister"} as const)[locale]}</h2>
-   {counterpartyRows?.error?<p role="alert" className="mt-3 text-sm text-muted-foreground">{({nl:"Relaties konden niet worden geladen.",fr:"Impossible de charger les contacts.",en:"Unable to load relationships.",de:"Kontakte konnten nicht geladen werden."} as const)[locale]}</p>:counterpartyRows?.data?.length?<ul className="mt-3 divide-y">{counterpartyRows.data.map(item=><li key={item.id} className="flex flex-wrap justify-between gap-2 py-3 text-sm"><span className="font-medium">{item.name}</span><span className="text-muted-foreground">{item.kind}</span></li>)}</ul>:<p className="mt-3 text-sm text-muted-foreground">{({nl:"Geen relaties gevonden.",fr:"Aucun contact trouvé.",en:"No relationships found.",de:"Keine Kontakte gefunden."} as const)[locale]}</p>}
-   <Link prefetch={false} href={adminTool?"/admin/management/counterparties":"/portals/administration/counterparties"} className="mt-4 inline-flex rounded-lg border px-4 py-2 text-sm font-semibold">{({nl:"Relaties beheren",fr:"Gérer les contacts",en:"Manage relationships",de:"Kontakte verwalten"} as const)[locale]}</Link>
-  </section>}
+  {slug==="sponsors"&&<RelationshipRegister locale={locale} rows={counterpartyRows?.error?null:counterpartyRows?.data??[]} page={relationshipPage} adminTool={adminTool}/>}
   {slug==="documents"&&<section className="space-y-4 rounded-2xl border bg-card p-5">
    <h2 className="text-lg font-semibold">{({nl:"Eventdocumenten en bijlagen",fr:"Documents d’événement et pièces jointes",en:"Event documents and attachments",de:"Veranstaltungsdokumente und Anhänge"} as const)[locale]}</h2>
    <p className="text-sm text-muted-foreground">{({nl:"Gebruik de bestaande beveiligde documentbibliotheek. Een bijlage wordt pas toegankelijk na de veiligheidscontrole en volgens de rol- en eventrechten.",fr:"Utilisez la bibliothèque sécurisée existante. Une pièce jointe n’est disponible qu’après contrôle de sécurité et selon les droits du rôle et de l’événement.",en:"Use the existing protected document library. Attachments are released only after security checks and within event/role permissions.",de:"Die bestehende geschützte Dokumentbibliothek verwenden. Anhänge werden erst nach der Sicherheitsprüfung und gemäß Rollen- und Veranstaltungsrechten freigegeben."} as const)[locale]}</p>

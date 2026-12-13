@@ -2,6 +2,6 @@ import AdministrationModulePage from "@/app/(app)/portals/administration/modules
 
 export const dynamic = "force-dynamic"
 
-export default function Page(){
- return AdministrationModulePage({params:Promise.resolve({slug:"sponsors"}),adminTool:true})
+export default function Page({searchParams}:{searchParams?:Promise<{page?:string}>}){
+ return AdministrationModulePage({params:Promise.resolve({slug:"sponsors"}),searchParams,adminTool:true})
 }
