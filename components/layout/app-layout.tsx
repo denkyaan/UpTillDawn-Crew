@@ -12,6 +12,7 @@ import { createClient } from "@/lib/supabase/crew-client"
 import {boundedQueries} from "@/lib/administration/bounded-queries"
 import { useAuth } from "@/lib/providers"
 import { getDefaultRoleUiRules, hasActiveResponsibleAssignment, ruleMatches, ruleUsable, type RoleUiContext, type RoleUiRule } from "@/lib/role-ui"
+import {featureForNotificationLink,featureForShellPath} from "@/lib/app-shell-route-features"
 import { LANGUAGE_APPLIED_EVENT, activeUiLocale, type SupportedUiLocale } from "@/lib/locale-preferences"
 
 // Both AI panels are closed on ordinary page loads. Keep their client-only
@@ -28,29 +29,6 @@ function CountBadge({ count }: { count: number }) {
 }
 
 const emptyContext:RoleUiContext={assignedEvent:false,assignedWorkplaceRole:false,eventActive:false,shiftActive:false}
-
-function featureForNotificationLink(link:string|null){
-  if(!link)return null
-  if(link.startsWith("/events"))return "events"
-  if(link.startsWith("/operations"))return "operations"
-  if(link.startsWith("/workplaces"))return "workplaces"
-  if(link.startsWith("/inventory"))return "inventory"
-  if(link.startsWith("/guestlist"))return "guestlist"
-  if(link.startsWith("/sales"))return "sales"
-  if(link.startsWith("/shifts"))return "workplaces"
-  if(link.startsWith("/briefings"))return "briefings"
-  if(link.startsWith("/tasks"))return "tasks"
-  if(link.startsWith("/chat"))return "chat"
-  if(link.startsWith("/crew"))return "crew"
-  if(link.startsWith("/incidents"))return "incidents"
-  if(link.startsWith("/exports"))return "exports"
-  if(link.startsWith("/personnel"))return "personnel"
-  if(link.startsWith("/admin/platform")||link.startsWith("/control-center"))return "platform"
-  if(link.startsWith("/settings"))return "settings"
-  if(link==="/"||link.startsWith("/admin"))return "overview"
-  return null
-}
-
 
 export function AppLayout({ children }: { children: React.ReactNode }) {
   const pathname=usePathname()
@@ -96,26 +74,7 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
   const order=effectiveRules.map(rule=>rule.feature_key)
   const labels=Object.fromEntries(effectiveRules.map(rule=>[rule.feature_key,rule.label]))
 
-  const personalRoute=pathname.startsWith("/settings")||pathname.startsWith("/notifications")||pathname.startsWith("/portals")
-  const currentFeature=
-    personalRoute?null:
-    pathname==="/"||pathname==="/admin"?"overview":
-    pathname.startsWith("/events")?"events":
-    pathname.startsWith("/operations")?"operations":
-    pathname.startsWith("/workplaces")?"workplaces":
-    pathname.startsWith("/inventory")?"inventory":
-    pathname.startsWith("/guestlist")?"guestlist":
-    pathname.startsWith("/sales")?"sales":
-    pathname.startsWith("/shifts")?"workplaces":
-    pathname.startsWith("/briefings")?"briefings":
-    pathname.startsWith("/tasks")?"tasks":
-    pathname.startsWith("/chat")?"chat":
-    pathname.startsWith("/crew")?"crew":
-    pathname.startsWith("/incidents")?"incidents":
-    pathname.startsWith("/exports")?"exports":
-    pathname.startsWith("/personnel")?"personnel":
-    pathname.startsWith("/settings")?"settings":
-    null
+  const currentFeature=featureForShellPath(pathname)
   const currentRule=currentFeature?ruleMap.get(currentFeature):undefined
   // Every Staff or Responsible feature gated on a workplace assignment
   // must wait for signed context before displaying a denial. Explicit hidden

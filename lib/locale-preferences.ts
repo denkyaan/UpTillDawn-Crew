@@ -33,14 +33,16 @@ export function deviceUiLocale():SupportedUiLocale{
   return 'nl'
 }
 
+function readPreference(key:string){
+  try{return window.localStorage.getItem(key)}catch{}
+}
+
 export function storedUiLocale():SupportedUiLocale|null{
-  if(typeof window==='undefined')return null
-  return parseUiLocale(window.localStorage.getItem(LANGUAGE_STORAGE_KEY))
+  return parseUiLocale(readPreference(LANGUAGE_STORAGE_KEY))
 }
 
 export function storedUiLocaleSource():LocaleSource|null{
-  if(typeof window==='undefined')return null
-  const source=window.localStorage.getItem(LANGUAGE_SOURCE_KEY)
+  const source=readPreference(LANGUAGE_SOURCE_KEY)
   return source==='manual'||source==='device'?source:null
 }
 
@@ -57,16 +59,20 @@ export function initialUiLocaleSource():LocaleSource{
 }
 
 export function persistUiLocale(locale:SupportedUiLocale,source:LocaleSource){
-  if(typeof window==='undefined')return
-  window.localStorage.setItem(LANGUAGE_STORAGE_KEY,locale)
-  window.localStorage.setItem(LANGUAGE_SOURCE_KEY,source)
-  document.cookie=`${LANGUAGE_STORAGE_KEY}=${locale}; path=/; max-age=31536000; samesite=lax`
-  document.cookie=`${LANGUAGE_SOURCE_KEY}=${source}; path=/; max-age=31536000; samesite=lax`
+  const suffix='; path=/; max-age=31536000; samesite=lax'
+  try{
+    window.localStorage.setItem(LANGUAGE_STORAGE_KEY,locale)
+    window.localStorage.setItem(LANGUAGE_SOURCE_KEY,source)
+  }catch{}
+  try{
+    document.cookie=LANGUAGE_STORAGE_KEY+'='+locale+suffix
+    document.cookie=LANGUAGE_SOURCE_KEY+'='+source+suffix
+  }catch{}
 }
 
 export function requestUiLocale(locale:SupportedUiLocale){
   persistUiLocale(locale,'manual')
-  window.dispatchEvent(new CustomEvent<SupportedUiLocale>(LANGUAGE_CHANGE_EVENT,{detail:locale}))
+  globalThis.window?.dispatchEvent(new CustomEvent(LANGUAGE_CHANGE_EVENT,{detail:locale}))
 }
 
 export function activeUiLocale():SupportedUiLocale{

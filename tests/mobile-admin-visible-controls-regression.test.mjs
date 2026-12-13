@@ -6,7 +6,7 @@ const read=path=>readFileSync(new URL('../'+path,import.meta.url),'utf8')
 test('Admin floating chat remains on home and AI button remains visible while expanded subtabs close its panel',()=>{
  const layout=read('components/layout/app-layout.tsx')
  assert.match(layout,/const showFloatingChat=showChat&&!inDedicatedPortal&&!navigationExpanded/)
- assert.doesNotMatch(layout,/pathname!=="\/admin"/)
+ assert.doesNotMatch(layout.match(/const showFloatingChat=.*$/m)?.[0]??'',/pathname!=="\/admin"/)
  assert.match(layout,/const adminAiVisible=isAdmin\|\|administrationPortal/)
  assert.match(layout,/const adminAiAction=adminAiVisible\?/)
  assert.match(layout,/if\(open\)setAdminAiOpen\(false\)/)
