@@ -3,6 +3,8 @@
 import {useCallback,useEffect,useRef,useState} from "react"
 import {Camera,CameraOff,ExternalLink,ScanLine} from "lucide-react"
 import {activeUiLocale,LANGUAGE_APPLIED_EVENT,type SupportedUiLocale} from "@/lib/locale-preferences"
+import {withRequestDeadline} from "@/lib/request-deadline"
+import {requestTimeoutMs} from "@/lib/request-timeout-policy"
 import {WEEZTIX_CODE_CHANGED,WEEZTIX_SCANNER_LINKS,validWeeztixBarcode} from "@/lib/weeztix-scanner"
 
 type QRReader=(data:Uint8ClampedArray,width:number,height:number,options?:{inversionAttempts?:string})=>{data:string}|null
@@ -22,15 +24,27 @@ const unboundCameraResult={
 } as const
 const visibleForMs=720
 
-function loadQrDecoder():Promise<QRReader>{
+function loadQrDecoder(signal:AbortSignal):Promise<QRReader>{
  const existing=(window as QRWindow).jsQR
  if(existing)return Promise.resolve(existing)
  return new Promise((resolve,reject)=>{
   const script=document.createElement("script")
+  const finish=()=>{
+   signal.removeEventListener("abort",cancel)
+   script.onload=null;script.onerror=null
+  }
+  const fail=(reason:unknown)=>{finish();script.remove();reject(reason)}
+  const cancel=()=>fail(signal.reason)
   script.src="/vendor/jsqr-1.4.0.js"
   script.async=true
-  script.onload=()=>{const qr=(window as QRWindow).jsQR;if(qr)resolve(qr);else reject(new Error("qr_decoder_missing"))}
-  script.onerror=()=>reject(new Error("qr_decoder_load_failed"))
+  script.onload=()=>{
+   const qr=(window as QRWindow).jsQR
+   if(!qr){fail(new Error("qr_decoder_missing"));return}
+   finish();resolve(qr)
+  }
+  script.onerror=()=>fail(new Error("qr_decoder_load_failed"))
+  if(signal.aborted){cancel();return}
+  signal.addEventListener("abort",cancel,{once:true})
   document.head.append(script)
  })
 }
@@ -46,6 +60,7 @@ export function WeeztixScannerPanel({eventName,eventId,workplaceId,canManage=fal
  const video=useRef<HTMLVideoElement>(null)
  const canvas=useRef<HTMLCanvasElement>(null)
  const media=useRef<MediaStream|null>(null)
+ const starting=useRef<AbortController|null>(null)
  const detachCameraEnd=useRef<(()=>void)|null>(null)
  const frame=useRef<number|null>(null)
  const lastDecode=useRef(0)
@@ -69,7 +84,8 @@ export function WeeztixScannerPanel({eventName,eventId,workplaceId,canManage=fal
   if(video.current)video.current.srcObject=null
  },[])
  const stop=useCallback(()=>{
-  forgetView();releaseCamera();setCameraActive(false)
+  const attempt=starting.current;starting.current=null;attempt?.abort()
+  forgetView();releaseCamera();setCameraActive(false);setCameraLoading(false)
  },[forgetView,releaseCamera])
  useEffect(()=>{
   mounted.current=true
@@ -78,6 +94,7 @@ export function WeeztixScannerPanel({eventName,eventId,workplaceId,canManage=fal
   return ()=>{
    mounted.current=false
    document.removeEventListener("visibilitychange",onVisibility)
+   const attempt=starting.current;starting.current=null;attempt?.abort()
    releaseCamera()
   }
  },[forgetView,releaseCamera])
@@ -145,41 +162,51 @@ export function WeeztixScannerPanel({eventName,eventId,workplaceId,canManage=fal
   nextFrame()
  },[send,forgetView])
  async function start(){
-  if(cameraLoading||cameraActive)return
+  if(starting.current||cameraActive)return
+  const attempt=new AbortController()
+  starting.current=attempt
   lastCameraCode.current=""
   setCameraLoading(true);setCameraProblem(false);setResult(null)
   try{
-   decoder.current=await loadQrDecoder()
-   if(!mounted.current)return
-   const stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:"environment"},width:{ideal:1280}},audio:false})
-   if(!mounted.current){stream.getTracks().forEach(track=>track.stop());return}
-   media.current=stream
-   const tracks=stream.getVideoTracks()
-   const onCameraEnded=()=>{
-    if(!mounted.current||media.current!==stream)return
-    stop();setCameraProblem(true)
-   }
-   for(const track of tracks)track.addEventListener("ended",onCameraEnded)
-   detachCameraEnd.current=()=>{for(const track of tracks)track.removeEventListener("ended",onCameraEnded)}
-   if(!tracks.some(track=>track.readyState==="live"))throw new Error("camera_ended")
-   if(!video.current)throw new Error("video_missing")
-   video.current.srcObject=stream
-   await video.current.play()
-   if(!mounted.current||media.current!==stream)return
-   setCameraActive(true)
-   tick()
-  }catch{stop();if(mounted.current)setCameraProblem(true)}
-  finally{if(mounted.current)setCameraLoading(false)}
+   await withRequestDeadline(requestTimeoutMs("background"),async signal=>{
+    const qr=await loadQrDecoder(signal)
+    if(signal.aborted||starting.current!==attempt)return
+    const stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:"environment"},width:{ideal:1280}},audio:false})
+    if(signal.aborted||starting.current!==attempt){stream.getTracks().forEach(track=>track.stop());return}
+    decoder.current=qr
+    media.current=stream
+    const tracks=stream.getVideoTracks()
+    const onCameraEnded=()=>{
+     if(!mounted.current||media.current!==stream)return
+     stop();setCameraProblem(true)
+    }
+    for(const track of tracks)track.addEventListener("ended",onCameraEnded)
+    detachCameraEnd.current=()=>{for(const track of tracks)track.removeEventListener("ended",onCameraEnded)}
+    if(!tracks.some(track=>track.readyState==="live"))throw new Error("camera_ended")
+    if(!video.current)throw new Error("video_missing")
+    video.current.srcObject=stream
+    await video.current.play()
+    if(signal.aborted||media.current!==stream)return
+    setCameraActive(true)
+    tick()
+   },attempt.signal)
+  }catch{
+   if(starting.current===attempt&&mounted.current){stop();setCameraProblem(true)}
+  }finally{
+   if(starting.current===attempt){starting.current=null;if(mounted.current)setCameraLoading(false)}
+  }
  }
+
  const t=copy[locale]
  const errorText=result?.code==="input_changed"?WEEZTIX_CODE_CHANGED[locale]:result?.code==="camera_result_unbound"?unboundCameraResult[locale]:result?.code==="invalid_request"?t.invalid:result?.code==="not_configured"?t.noConfig:result?.code==="forbidden"||result?.code==="unauthorized"?t.forbidden:result?.code==="ticket_not_found"?t.notFound:result?.code==="provider_rejected"?t.rejected:t.offline
  return <section data-weeztix-scanner className="mt-3 space-y-3 rounded-xl border p-4" aria-label={t.title}>
   <div className="flex items-start gap-2"><ScanLine className="mt-0.5 h-5 w-5 shrink-0" aria-hidden="true"/><div><h2 className="font-semibold">{t.title}</h2><p className="text-sm text-muted-foreground">{eventName}</p></div></div>
   <p className="text-sm">{t.detail}</p>
   <div className="flex flex-wrap gap-2">
-   {!cameraActive?<button type="button" onClick={()=>void start()} disabled={cameraLoading||sending} className="inline-flex min-h-11 items-center gap-2 rounded-lg bg-violet-700 px-4 py-2 font-semibold text-white disabled:opacity-50"><Camera size={18}/>{cameraLoading?t.cameraLoading:t.camera}</button>:<button type="button" onClick={stop} className="inline-flex min-h-11 items-center gap-2 rounded-lg border px-4 py-2 font-semibold"><CameraOff size={18}/>{t.stop}</button>}
+   {!cameraActive&&!cameraLoading?<button type="button" onClick={()=>void start()} disabled={sending} className="inline-flex min-h-11 items-center gap-2 rounded-lg bg-violet-700 px-4 py-2 font-semibold text-white disabled:opacity-50"><Camera size={18}/>{t.camera}</button>:<button type="button" onClick={stop} className="inline-flex min-h-11 items-center gap-2 rounded-lg border px-4 py-2 font-semibold"><CameraOff size={18}/>{t.stop}</button>}
    {canManage&&<a href={WEEZTIX_SCANNER_LINKS.dashboard} target="_blank" rel="noopener noreferrer" className="inline-flex min-h-11 items-center gap-2 rounded-lg border px-3 py-2 text-sm">{t.setup}<ExternalLink size={15}/></a>}
   </div>
+  {cameraLoading&&<p role="status">{t.cameraLoading}</p>}
   <div className={cameraActive?"overflow-hidden rounded-xl bg-black":"hidden"}><video ref={video} className="w-full max-h-80 object-contain" playsInline muted autoPlay aria-label={t.ready}/></div>
   <canvas ref={canvas} className="hidden" aria-hidden="true"/>
   {cameraActive&&<p className="text-sm text-muted-foreground">{t.ready}</p>}
