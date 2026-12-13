@@ -42,11 +42,12 @@ test('finance limits register reads to three simultaneous queries and waits for 
  let active=0,peak=0,documentsReturned=false,balanceRequested=false
  const id='10000000-0000-4000-8000-000000000001'
  const document={id,kind:'sales_invoice',status:'void',gross_amount:10,currency:'EUR',document_number:'FIXTURE'}
- let lineScope=null
+ const scoped=new Map()
+ const related=['admin_financial_lines','admin_financial_payments','admin_payment_reminders','admin_financial_attachments']
  function load(name){
   const result={data:name==='upt_administration_finance_summary'?{...summary,documents:'1'}:name==='admin_financial_documents'?[document]:[],error:null,count:0}
   return query(result,resolve=>{
-   if(name==='admin_financial_lines')assert.equal(documentsReturned,true)
+   if(related.includes(name))assert.equal(documentsReturned,true)
    started.add(name)
    active++
    peak=Math.max(peak,active)
@@ -56,7 +57,7 @@ test('finance limits register reads to three simultaneous queries and waits for 
     resolve(result)
    },8)
   },(key,args)=>{
-   if(name==='admin_financial_lines'&&key==='in')lineScope=[args[0],Array.from(args[1])]
+   if(related.includes(name)&&key==='in')scoped.set(name,[args[0],Array.from(args[1])])
   })
  }
  const db={from:load,rpc:(name,args)=>{
@@ -75,7 +76,18 @@ test('finance limits register reads to three simultaneous queries and waits for 
  assert.equal(peak,3,'Finance reads must use at most three concurrent PostgREST requests')
  assert.equal(active,0,'Finance queries were still in flight after render')
  assert.equal(balanceRequested,true)
- assert.deepEqual(lineScope,['document_id',[id]])
+ for(const table of related)assert.deepEqual(scoped.get(table),['document_id',[id]])
+})
+
+test('an empty ledger does not issue any document-related reads',async()=>{
+ const queried=[]
+ const db={
+  from:name=>{queried.push(name);return query({data:[],count:0,error:null})},
+  rpc:name=>{queried.push(name);return Promise.resolve({data:summary,error:null})},
+ }
+ const result=await financePage(db)({searchParams:Promise.resolve({})})
+ assert.ok(result)
+ assert.deepEqual(queried.sort(),['admin_counterparties','events','upt_administration_finance_summary'])
 })
 
 test('a failed document-balance lookup suppresses document controls while leaving exact ledger totals',async()=>{

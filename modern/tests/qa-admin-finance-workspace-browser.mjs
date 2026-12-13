@@ -35,6 +35,13 @@ const fixtureId=(prefix,i)=>prefix+'000000-0000-4000-8000-'+String(i).padStart(1
 const eventChoices=Array.from({length:501},(_,i)=>({id:fixtureId('a8',i),name:'Fixture event '+i}))
 const partyChoices=Array.from({length:501},(_,i)=>({id:fixtureId('a9',i),name:'Fixture counterparty '+i,kind:'customer'}))
 const olderEvent=eventChoices.at(-1),olderParty=partyChoices.at(-1)
+const relatedOnly=process.env.UPT_FINANCE_RELATED_ONLY==='1'
+const relatedRows={
+ admin_financial_payments:['payments',1000,{document_id:id,amount:2,paid_on:'2026-03-08',bank_reference:'Fixture retained payment'},'Fixture retained payment'],
+ admin_payment_reminders:['reminders',500,{document_id:id,reminder_number:1,subject:'Fixture retained reminder',recipient_email:'qa@example.invalid',status:'draft',body:'Only synthetic.',revision:1,created_at:'2026-03-08'},'Fixture retained reminder'],
+ admin_financial_attachments:['attachments',200,{document_id:id,storage_path:'synthetic/visible.pdf',original_name:'Fixture retained attachment.pdf',sha256:'0'.repeat(64),created_at:'2026-03-08'},'Fixture retained attachment.pdf'],
+}
+const reloadRelated={nl:'Opnieuw laden',en:'Reload',fr:'Recharger',de:'Neu laden'}
 const catalogueCopy={
  nl:['Keuzelijsten opnieuw laden','Huidige relatie niet beschikbaar'],
  en:['Reload selection lists','Current counterparty unavailable'],
@@ -61,6 +68,8 @@ try{
   const page=await context.newPage()
   page.setDefaultTimeout(12_000)
   let draftSaves=0,unexpectedWrites=0,lineFixture=cataloguesOnly,incompleteLines=false,ledgerOutage=false
+  let relatedFixture=false,failedRelated='',failedScan=false,expandedAttachments=false
+  const relatedReads=[],scanReads=[]
   const catalogueReads=[]
   let failCatalogue=null
   const headers={'access-control-allow-origin':origin,'access-control-allow-headers':'*','access-control-allow-methods':'GET,POST,HEAD,OPTIONS','access-control-expose-headers':'Content-Range'}
@@ -105,13 +114,32 @@ try{
      const rows=(scope?[fullLine,otherLine]:[...outside,fullLine,otherLine]).slice(start,start+(incompleteLines?1:limit))
      return r.fulfill({status:200,json:rows,headers:{...headers,'content-range':`${start}-${start+rows.length-1}/${scope?2:502}`}})
     }
+    if(relatedFixture&&Object.hasOwn(relatedRows,key)){
+     const [kind,foreignCount,row]=relatedRows[key]
+     const scope=loc.searchParams.get('document_id'),limit=Number(loc.searchParams.get('limit')||1000)
+     const offset=Number(loc.searchParams.get('offset')||0)
+     relatedReads.push([kind,scope,offset,loc.searchParams.get('order')])
+     const rows=[...Array.from({length:scope?0:foreignCount},(_,i)=>({...row,id:fixtureId('b0',i),document_id:eventId})),
+      {...row,id:fixtureId('b1',1)}]
+     if(expandedAttachments&&kind==='attachments')for(let i=1;i<=420;i++)rows.push({...row,id:fixtureId('b2',i),
+      storage_path:'synthetic/batch-'+i+'.pdf',original_name:'Fixture bulk attachment '+i+'.pdf'})
+     const part=kind===failedRelated?[]:rows.slice(offset,offset+limit)
+     return r.fulfill({status:200,json:part,headers:{...headers,'content-range':(part.length?`${offset}-${offset+part.length-1}`:'*')+'/'+rows.length}})
+    }
+    if(relatedFixture&&key==='upload_security_scans'){
+     assert.equal(loc.searchParams.get('bucket_id'),'eq.admin-financial-attachments')
+     if(failedScan)return r.fulfill({status:503,json:{code:'PGRST000',message:'PRIVATE diagnostic'},headers:{...headers,'retry-after':'0','access-control-expose-headers':'Retry-After'}})
+     const paths=loc.searchParams.get('storage_path').slice(4,-1).split(',')
+     scanReads.push(paths.length)
+     return r.fulfill({status:200,json:paths.map(storage_path=>({storage_path,status:'clean'})),headers})
+    }
     let json=key==='upt_current_session_context'?[profile]:loc.pathname==='/auth/v1/user'?actor:
      key==='upt_is_admin'||key==='upt_can_manage_administration'?true:
      key==='upt_chat_unread_total'||key==='upt_notification_badge_count'?0:
      key==='events'?[event]:
      key==='upt_administration_finance_summary'?{documents:lineFixture?'1':'0',drafts:lineFixture?'1':'0',paid_cents:'0',outstanding_cents:'0',overdue_cents:'0',overdue_1_30:'0',overdue_31_60:'0',overdue_61_plus:'0'}:
-     lineFixture&&key==='upt_administration_document_balances'?[{id,paid_cents:'0',credited_cents:'0',outstanding_cents:'1000'}]:
-     key==='admin_financial_documents'&&loc.searchParams.get('kind')!=='eq.credit_note'?[cataloguesOnly?{...invoice,counterparty_id:olderParty.id}:invoice]:[]
+     lineFixture&&key==='upt_administration_document_balances'?[{id,paid_cents:relatedFixture?'200':'0',credited_cents:'0',outstanding_cents:relatedFixture?'800':'1000'}]:
+     key==='admin_financial_documents'&&loc.searchParams.get('kind')!=='eq.credit_note'?[relatedFixture?{...invoice,status:'issued'}:cataloguesOnly?{...invoice,counterparty_id:olderParty.id}:invoice]:[]
     if((r.request().headers().accept||'').includes('application/vnd.pgrst.object')&&Array.isArray(json))json=json[0]??null
     return r.fulfill({status:200,json,headers:{...headers,'content-range':Array.isArray(json)&&json.length===0?'*/0':'0-0/'+(Array.isArray(json)?json.length:1)}})
    })
@@ -163,6 +191,59 @@ try{
      console.log('PASS finance lines are scoped and incomplete data can be reloaded',target,locale,mobile?'mobile':'desktop')
     }
     lineFixture=false
+   }
+   if(relatedOnly||(!cataloguesOnly&&!linesOnly)){
+    relatedFixture=true;lineFixture=true
+    const routes=relatedOnly?[finance,'/portals/administration/finance']:[(locale==='fr'||locale==='de')===mobile?finance:'/portals/administration/finance']
+    for(const target of routes){
+     const url=origin+target+'?fixture=finance#finance-document-list'
+     relatedReads.length=0
+     const open=()=>page.goto(url,{waitUntil:'domcontentloaded'})
+     await open()
+     const record=page.locator('#finance-document-'+id)
+     const attachment=record.locator('a[href^="/api/administration/finance/attachments/"]')
+     await attachment.waitFor()
+     for(const [kind,,,label] of Object.values(relatedRows)){
+      await record.getByText(label,{exact:false}).first().waitFor()
+      assert.deepEqual(relatedReads.filter(e=>e[0]===kind),[[kind,'in.('+id+')',0,'created_at.desc,id.asc']])
+     }
+     for(const [kind,,,label] of Object.values(relatedRows)){
+      failedRelated=kind
+      await page.reload({waitUntil:'domcontentloaded'})
+      const warning=record.locator('[data-finance-related-unavailable="'+kind+'"]')
+      await warning.getByRole('alert').waitFor()
+      assert.equal(await record.getByText(label,{exact:false}).count(),0)
+      for(const [other,,,otherLabel] of Object.values(relatedRows))if(other!==kind)
+       await record.getByText(otherLabel,{exact:false}).first().waitFor()
+      if(kind==='payments')assert.equal(await record.locator('form input[name="payment_id"]').count(),0)
+      if(kind==='reminders')assert.equal(await record.locator('form textarea[name="body"]').count(),0)
+      failedRelated=''
+      await tap(warning.getByRole('link',{name:reloadRelated[locale],exact:true}))
+      await record.getByText(label,{exact:false}).first().waitFor()
+      assert.equal(new URL(page.url()).pathname+new URL(page.url()).search,target+'?fixture=finance')
+     }
+     failedScan=true
+     await page.reload({waitUntil:'domcontentloaded'})
+     await record.getByText('Fixture retained attachment.pdf',{exact:false}).waitFor()
+     assert.equal(await attachment.count(),0)
+     failedScan=false
+     await page.reload({waitUntil:'domcontentloaded'})
+     await attachment.waitFor()
+     if(relatedOnly&&locale==='nl'&&!mobile&&target===finance){
+      expandedAttachments=true;scanReads.length=0
+      await page.reload({waitUntil:'domcontentloaded'})
+      const finalAttachment=record.getByText('Fixture bulk attachment 420.pdf',{exact:false})
+      await finalAttachment.waitFor()
+      assert.equal(await finalAttachment.locator('xpath=ancestor::a').count(),0)
+      assert.match(await finalAttachment.textContent(),/Scanstatus niet beschikbaar/)
+      assert.deepEqual(scanReads,Array(12).fill(35))
+      expandedAttachments=false
+     }
+     assert.equal(draftSaves+unexpectedWrites,0)
+     console.log('PASS scoped finance payments, reminders and attachments with independent recovery',target,locale,mobile?'mobile':'desktop')
+    }
+    relatedFixture=false;lineFixture=false
+    if(relatedOnly)continue
    }
    if(cataloguesOnly){
     const target=[finance,'/portals/administration/finance'][Number((locale==='nl'||locale==='fr')===mobile)]

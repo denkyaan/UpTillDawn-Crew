@@ -287,6 +287,21 @@ line-dependent controls when a response is incomplete, and offer a retry
 without changing portal. A temporary ledger-summary failure also offers a
 same-page retry. The fixture writes no finance or invoice records.
 
+### Payments, reminder drafts and attachments in Finance
+
+The browser fixture loads the actual Admin and Administration finance pages.
+Synthetic unrelated records exceed the old listing caps, but must not hide a
+displayed invoice's payment, reminder draft or attachment. Each list must
+retry independently on the same route; a partial payment or reminder list must
+not invite another booking or draft, and an unavailable scan must not yield a
+download link. The exact balance remains available from its own verified read.
+
+Run `UPT_FINANCE_RELATED_ONLY=1 node modern/tests/qa-admin-finance-workspace-browser.mjs`
+against the normal loopback build to exercise both portals on desktop and mobile
+in the four languages. The larger scan fixture verifies that names remain visible
+beyond the per-page scan budget and unverified attachments have no download
+link. No real payment, email, attachment download or provider is involved.
+
 ### Push settings and sign-out recovery
 
 A browser fixture mounts the original push controls and sign-out button.
