@@ -8,9 +8,16 @@ import {chromium} from 'playwright'
 
 const dist=process.env.QA_OFFICE_STATIC_ROOT||fileURLToPath(new URL('../dist',import.meta.url))
 const manifest=JSON.parse(await readFile(resolve(dist,'.vite/manifest.json'),'utf8'))
+const chooser='[data-portal-chooser]'
+const email='input[type="email"]'
 const stops={
- auth:['/login','src/screens/original-auth.tsx'],
- app:['/events','src/screens/original-application.tsx'],
+ auth:['/login','src/screens/original-auth.tsx',chooser],
+ app:['/events','src/screens/original-application.tsx',chooser,'/login'],
+ signup:['/signup','../app/(auth)/signup/page.tsx',email],
+ forgot:['/forgot-password','../components/auth/forgot-password-form.tsx',email],
+ reset:['/auth/reset-password','../app/auth/reset-password/page.tsx','input[name="password"]'],
+ verify:['/verify-email','../app/(auth)/verify-email/verify-email-client.tsx',email],
+ approval:['/pending-approval','../app/(auth)/pending-approval/page.tsx',chooser,'/login'],
 }
 const languages={
  nl:['De app opent niet.','Opnieuw proberen'],
@@ -33,7 +40,7 @@ const origin='http://127.0.0.1:'+server.address().port
 let browser
 try{
  browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||undefined,args:['--no-sandbox']})
- for(const [language,[heading,retry]] of Object.entries(languages))for(const mobile of [false,true])for(const [kind,[route,key]] of Object.entries(stops)){
+ for(const [language,[heading,retry]] of Object.entries(languages))for(const mobile of [false,true])for(const [kind,[route,key,visible,redirect]] of Object.entries(stops)){
   const context=await browser.newContext({locale:language,serviceWorkers:'block',viewport:{width:mobile?390:1280,height:840},isMobile:mobile,hasTouch:mobile})
   try{
    const failedPath='/'+manifest[key].file
@@ -63,10 +70,10 @@ try{
     page.waitForRequest(req=>req.isNavigationRequest()&&req.url()===location.split('#')[0]),
     recovery.getByRole('button',{name:retry,exact:true}).click(),
    ])
-   // A valid auth screen returns. The protected entry still redirects anonymous visitors.
-   await page.locator('[data-portal-chooser]').waitFor()
-   assert.equal(new URL(page.url()).pathname,'/login')
-   if(kind==='auth')assert.equal(page.url(),location)
+   // Auth recovery must not change the route's normal session checks.
+   await page.locator(visible).first().waitFor()
+   if(redirect)assert.equal(new URL(page.url()).pathname,redirect)
+   else assert.equal(page.url(),location)
    assert.equal(reads,2)
    assert.equal(requestsAtRetry,1)
    await recovery.waitFor({state:'hidden'})
