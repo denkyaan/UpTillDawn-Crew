@@ -24,6 +24,13 @@ const server=createServer(async(req,res)=>{
 })
 await new Promise(r=>server.listen(0,'127.0.0.1',r))
 const origin='http://127.0.0.1:'+server.address().port
+const clipboardBefore=process.env.UPT_OCR_CLIPBOARD_BEFORE==='1'
+const clipboardCopy={
+ nl:['Kopieer tekst','Gekopieerd','Kopiëren lukte niet. Selecteer de tekst en kopieer die handmatig.'],
+ fr:['Copier le texte','Copié','La copie a échoué. Sélectionnez le texte et copiez-le manuellement.'],
+ en:['Copy text','Copied','Could not copy. Select the text and copy it manually.'],
+ de:['Text kopieren','Kopiert','Kopieren fehlgeschlagen. Markiere den Text und kopiere ihn manuell.'],
+}
 const labels={
  nl:['Factuur of bon lezen · lokaal op je toestel','Document lokaal lezen','Lokaal lezen duurde te lang.'],
  fr:['Lire une facture ou un reçu · sur cet appareil','Lire localement','Délai de lecture dépassé.'],
@@ -33,7 +40,7 @@ const labels={
 let browser
 try{
  browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||undefined,args:['--no-sandbox']})
- for(const [locale,[title,label,timeout]] of Object.entries(labels))for(const mobile of [false,true]){
+ for(const [locale,[title,label,timeout]] of Object.entries(labels))for(const mobile of clipboardBefore?[false]:[false,true]){
   const ctx=await browser.newContext({locale,viewport:{width:mobile?390:1280,height:844},serviceWorkers:'block',isMobile:mobile,hasTouch:mobile})
   const page=await ctx.newPage()
   try{
@@ -43,6 +50,13 @@ try{
    await page.addInitScript(()=>{
     const timer=window.setTimeout.bind(window)
     window.setTimeout=(callback,delay,...args)=>timer(callback,delay===180_000?330:delay,...args)
+    window.ocrClipboardCalls=0
+    window.ocrClipboardAllowed=false
+    Object.defineProperty(navigator,'clipboard',{configurable:true,value:{writeText:async text=>{
+     window.ocrClipboardCalls++
+     if(!window.ocrClipboardAllowed)throw new DOMException('Denied in fixture','NotAllowedError')
+     window.ocrCopiedText=text
+    }}})
     window.ocrWorkerRuns=0
     window.ocrStoppedWorkers=0
     window.Tesseract={createWorker:async()=>{
@@ -64,8 +78,8 @@ try{
        numPages:1,
        getPage:async()=>({
         getTextContent:async()=>({items:window.ocrScanPdf?[]:[{str:'Synthetic selectable PDF text needs no image OCR worker.'}]}),
-        getViewport:({scale})=>({width:200*scale,height:120*scale}),
-        render:({canvas})=>{window.ocrPdfCanvas=canvas;return {promise:Promise.resolve()}},
+        getViewport:({scale})=>({width:(window.ocrWidePdf?12000:200)*scale,height:(window.ocrWidePdf?8000:120)*scale}),
+        render:({canvas})=>{window.ocrPdfCanvas=canvas;window.ocrRenderedDimensions=[canvas.width,canvas.height];return {promise:Promise.resolve()}},
        }),
        destroy:async()=>{window.ocrClosedPdf=(window.ocrClosedPdf||0)+1},
       }),
@@ -112,17 +126,37 @@ try{
     assert.equal(await section.locator('textarea[readonly]').inputValue(),'Synthetic locally read invoice text')
     assert.equal(await section.getByRole('alert').count(),0)
     assert.equal(await page.evaluate(()=>window.ocrStoppedWorkers),2)
+    const [copy,copied,copyFailed]=clipboardCopy[locale]
+    const copyButton=section.getByRole('button',{name:copy,exact:true})
+    await tap(copyButton)
+    await page.waitForFunction(()=>window.ocrClipboardCalls===1)
+    if(clipboardBefore){
+     assert.equal(await section.getByText(copyFailed,{exact:true}).count(),0)
+     assert.equal(await section.getByRole('button',{name:copied,exact:true}).count(),0)
+     console.log('Reproduced prior silent clipboard denial',path,locale)
+     continue
+    }
+    await section.getByText(copyFailed,{exact:true}).waitFor()
+    const result=section.locator('textarea[readonly]')
+    assert.deepEqual(await result.evaluate(node=>[node.selectionStart,node.selectionEnd]),[0,'Synthetic locally read invoice text'.length])
+    await page.evaluate(()=>{window.ocrClipboardAllowed=true})
+    await tap(copyButton)
+    await section.getByRole('button',{name:copied,exact:true}).waitFor()
+    assert.equal(await page.evaluate(()=>window.ocrCopiedText),'Synthetic locally read invoice text')
+    assert.equal(await section.getByText(copyFailed,{exact:true}).count(),0)
     await file.setInputFiles({name:'fixture.pdf',mimeType:'application/pdf',buffer:Buffer.from('%PDF-1.7\nfixture')})
     await tap(start)
     await section.locator('textarea[readonly]').waitFor({timeout:15000})
     assert.equal(await section.locator('textarea[readonly]').inputValue(),'Synthetic selectable PDF text needs no image OCR worker.')
     assert.deepEqual(await page.evaluate(()=>[window.ocrWorkerRuns,window.ocrClosedPdf]),[2,1])
-    await page.evaluate(()=>{window.ocrScanPdf=true})
+    await page.evaluate(()=>{window.ocrScanPdf=true;window.ocrWidePdf=true})
     await file.setInputFiles({name:'scan.pdf',mimeType:'application/pdf',buffer:Buffer.from('%PDF-1.7\nfixture')})
     await tap(start)
     await section.locator('textarea[readonly]').waitFor({timeout:15000})
     assert.equal(await section.locator('textarea[readonly]').inputValue(),'Synthetic locally read invoice text')
     assert.deepEqual(await page.evaluate(()=>[window.ocrWorkerRuns,window.ocrStoppedWorkers,window.ocrClosedPdf,window.ocrPdfCanvas.width,window.ocrPdfCanvas.height]),[3,3,2,0,0])
+    const [width,height]=await page.evaluate(()=>window.ocrRenderedDimensions)
+    assert.ok(width*height<=2_800_000&&width<=4096&&height<=4096)
     assert.equal(page.url(),target)
     assert.equal(changes+unexpected,0,'The local file must never be uploaded or sent to external OCR')
     console.log('PASS local OCR timeout recovery and same-file retry',path,locale,mobile?'mobile':'desktop')

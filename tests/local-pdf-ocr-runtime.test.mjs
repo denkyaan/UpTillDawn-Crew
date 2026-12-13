@@ -1,0 +1,100 @@
+import assert from 'node:assert/strict'
+import {registerHooks} from 'node:module'
+import test from 'node:test'
+import {recognizeLocally} from '../lib/administration/local-document-ocr.ts'
+
+const scope=Symbol.for('upt.local-pdf-ocr.fixture')
+const stub='data:text/javascript,'+encodeURIComponent(`export const GlobalWorkerOptions={};
+export function getDocument(input){return globalThis[Symbol.for('upt.local-pdf-ocr.fixture')](input)}`)
+const hook=registerHooks({resolve(specifier,context,nextResolve){
+ if(specifier==='/vendor/ocr/pdf.min.mjs')return {url:stub,shortCircuit:true}
+ return nextResolve(specifier,context)
+}})
+test.after(()=>hook.deregister())
+
+const file=new File(['%PDF-1.7\nSynthetic invoice'], 'fixture.pdf',{type:'application/pdf'})
+const longText='Fixture invoice has selectable text and needs no recognition.'
+function fixture(t,pages,{canvas=true}={}){
+ const receipts=[],canvases=[]
+ const old=globalThis.window
+ globalThis.window={Tesseract:{createWorker:async(lang,mode,options)=>{
+  receipts.push(['worker',lang,mode,options.workerPath,options.langPath])
+  return {
+   recognize:async image=>{
+    receipts.push(['recognize',image.width,image.height])
+    options.logger({progress:2})
+    return {data:{text:'  Synthetic scan  ',confidence:91}}
+   },
+   terminate:async()=>receipts.push(['terminate']),
+  }
+ }},document:{createElement:tag=>{
+  assert.equal(tag,'canvas')
+  const result={width:0,height:0,getContext:()=>canvas?{}:null}
+  canvases.push(result)
+  return result
+ }}}
+ globalThis[scope]=input=>{
+  assert.ok(input.data instanceof Uint8Array)
+  for(const key of ['isEvalSupported','disableAutoFetch','disableStream'])
+   assert.equal(input[key],key==='isEvalSupported'?false:true)
+  return {promise:Promise.resolve({numPages:pages.length,
+   getPage:async n=>{
+    const p=pages[n-1]
+    return {getTextContent:async()=>({items:p.text?[{str:p.text},{}]:[]}),
+     getViewport:({scale})=>({width:p.width*scale,height:p.height*scale}),
+     render:({canvas})=>{receipts.push(['render',canvas.width,canvas.height]);return {promise:Promise.resolve()}},
+    }
+   },
+   destroy:async()=>receipts.push(['release-document']),
+  }),destroy:async()=>receipts.push(['release-loading-task'])}
+ }
+ t.after(()=>{if(old===undefined)delete globalThis.window;else globalThis.window=old;delete globalThis[scope]})
+ return {receipts,canvases}
+}
+
+test('selectable PDF text never starts OCR or allocates a canvas',async t=>{
+ const f=fixture(t,[{text:longText,width:100,height:100}])
+ assert.deepEqual(await recognizeLocally(file,'nld'),{text:longText,pages:1,confidence:null,kind:'pdf'})
+ assert.deepEqual(f.receipts,[['release-document']])
+ assert.deepEqual(f.canvases,[])
+})
+
+test('oversized scanned PDF pages stay within a fixed pixel and edge budget',async t=>{
+ const f=fixture(t,[{text:longText,width:100,height:100},{width:12000,height:8000},{width:10000,height:300}])
+ const progress=[]
+ assert.deepEqual(await recognizeLocally(file,'fra',(value,status)=>progress.push([value,status])),
+  {text:longText+'\n\n  Synthetic scan  \n\n  Synthetic scan',pages:3,confidence:91,kind:'pdf'})
+ const rendered=f.receipts.filter(([kind])=>kind==='render')
+ assert.equal(rendered.length,2)
+ for(const [,width,height] of rendered){
+  assert.ok(width*height<=2_800_000,'canvas to OCR must fit the documented pixel budget')
+  assert.ok(width<=4096&&height<=4096,'very wide or tall pages must fit the renderer')
+ }
+ assert.equal(f.receipts.filter(([kind])=>kind==='worker').length,1)
+ assert.equal(f.receipts.filter(([kind])=>kind==='release-document').length,1)
+ assert.deepEqual(f.canvases.map(c=>[c.width,c.height]),[[0,0],[0,0]])
+ assert.ok(progress.every(([n])=>n>=0&&n<=1))
+ assert.deepEqual(progress.at(-1),[1,'done'])
+})
+
+test('a PDF outside the page limit is released without rendering',async t=>{
+ const f=fixture(t,Array.from({length:13},()=>({width:100,height:100})))
+ await assert.rejects(recognizeLocally(file,'eng'),/local_ocr_pdf_pages_exceeded/)
+ assert.deepEqual(f.receipts,[['release-document']])
+})
+
+test('unavailable scan canvas releases the local worker and document',async t=>{
+ const f=fixture(t,[{width:100,height:100}],{canvas:false})
+ await assert.rejects(recognizeLocally(file,'deu'),/local_ocr_canvas_unavailable/)
+ assert.equal(f.receipts.filter(([kind])=>kind==='render').length,0)
+ assert.ok(f.receipts.some(([kind])=>kind==='terminate'))
+ assert.ok(f.receipts.some(([kind])=>kind==='release-document'))
+ assert.deepEqual(f.canvases.map(c=>[c.width,c.height]),[[0,0]])
+})
+
+test('invalid page dimensions fail before allocating either a canvas or OCR worker',async t=>{
+ const f=fixture(t,[{width:0,height:8000}])
+ await assert.rejects(recognizeLocally(file,'nld'),/local_ocr_pdf_dimensions_invalid/)
+ assert.deepEqual(f.receipts,[['release-document']])
+ assert.deepEqual(f.canvases,[])
+})
