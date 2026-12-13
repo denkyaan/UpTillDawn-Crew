@@ -21,7 +21,9 @@ const workplace='6cebaa98-4a05-4d49-a0ac-5dd31f8afbed'
 const incident=(id,event_id,message)=>({id,event_id,workplace_id:workplace,message,user_id:actorId,reporter_id:actorId,
  status:'open',created_at:'2034-01-01T10:00:00Z',category:'other',urgency:'normal'})
 const alpha=incident('6ebe57fe-949f-4e31-bb5f-da5b0456de88',one,'Synthetic incident Alpha')
-const bravo=incident('482657fe-949f-4e31-bb5f-da5b0456de88',two,'Synthetic incident Bravo')
+const bravo={...incident('482657fe-949f-4e31-bb5f-da5b0456de88',two,'Synthetic incident Bravo'),
+ category:'technical',urgency:'high',created_at:'2034-01-02T18:35:00Z',acknowledged_at:'2034-01-02T18:41:00Z'}
+const metadata={nl:'Technisch · Hoog',fr:'Technique · Élevée',en:'Technical · High',de:'Technisch · Hoch'}
 const priorTargetOnly=process.env.UPT_INCIDENT_TARGET_BEFORE==='1', targetOnly=process.env.UPT_INCIDENT_TARGET_ONLY==='1'||priorTargetOnly
 const olderPhoto='fixture/older.png',recentPhoto='fixture/recent.png'
 const olderFixtures=Array.from({length:100},(_,i)=>({
@@ -47,7 +49,7 @@ try{
  const before=process.env.UPT_INCIDENT_RECOVERY_BEFORE==='1'
  for(const [locale,retry] of Object.entries(labels)){
   await Promise.all((before?[false]:[false,true]).map(async mobile=>{
-   const ctx=await browser.newContext({locale,serviceWorkers:'block',viewport:{width:mobile?390:1280,height:844},isMobile:mobile,hasTouch:mobile})
+   const ctx=await browser.newContext({locale,timezoneId:'America/New_York',serviceWorkers:'block',viewport:{width:mobile?390:1280,height:844},isMobile:mobile,hasTouch:mobile})
    try{
     await ctx.addCookies([{name:'sb-127-auth-token',value:'base64-'+encode(session),url:origin},
      {name:'uptilldawn-language',value:locale,url:origin},{name:'uptilldawn-language-source',value:'account',url:origin}])
@@ -123,7 +125,15 @@ try{
     const goto=url=>page.goto(url,{waitUntil:'domcontentloaded'}), touch=target=>mobile?target.tap():target.click()
     const query='?event='+two+'&workplace='+workplace+'&incident='+bravo.id
     const list=page.locator('#incident-'+bravo.id)
-    const online=async target=>{await list.waitFor();assert.equal(page.url(),target)}
+    const verifyMetadata=async()=>{
+     const heading=list.locator('[data-incident-metadata]')
+     await heading.waitFor()
+     const text=await heading.textContent()
+     assert.ok(text.includes(metadata[locale]),text)
+     assert.match(text,/19:35/)
+     assert.match(await list.innerText(),/19:41/)
+    }
+    const online=async target=>{await list.waitFor();assert.equal(page.url(),target);await verifyMetadata()}
     const start=async target=>{await evidence?.start(page);await goto(target)}
     const recover=async (target,kind)=>{
      const panel=page.locator('[data-incident-read-retry="'+kind+'"]')
@@ -163,6 +173,7 @@ try{
       await list.waitFor()
       assert.equal(page.url(),url)
       assert.deepEqual(targetReads,[['eq.'+two,0],['eq.'+two,500]])
+      await verifyMetadata()
       const image=list.locator('img')
       await image.waitFor()
       assert.ok((await image.getAttribute('src')).endsWith('/incident-photos/'+olderPhoto))
