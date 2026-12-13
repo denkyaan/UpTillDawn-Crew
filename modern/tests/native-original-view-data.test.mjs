@@ -11,7 +11,7 @@ const request=(id,args=[],headers={})=>new Request(origin+"/api/migration/view-d
  method:"POST",headers:{Origin:origin,"Content-Type":"application/json",...headers},
  body:JSON.stringify({id,args})
 })
-function fixture({portal=true,granted=true,eventOptions=[{id:other,name:"Rave"}],eventFailure=false}={}){
+function fixture({portal=true,granted=true,eventOptions=[{id:other,name:"Rave"}],eventFailure=false,signingRow=null,approvedAt=null}={}){
  const calls=[]
  const db={rpc:async(name,args)=>{
   calls.push([name,args])
@@ -41,12 +41,12 @@ function fixture({portal=true,granted=true,eventOptions=[{id:other,name:"Rave"}]
   }}
   if(table==="admin_artist_agreement_versions")return {select:()=>({
    eq:()=>({eq:()=>({maybeSingle:async()=>({
-    data:{id:other,version_number:2,approved_at:null},error:null
+    data:{id:other,version_number:2,approved_at:approvedAt},error:null
    })})})
   })}
   if(table==="administration_contract_signing_requests")return {select:()=>({
    eq:()=>({eq:()=>({eq:()=>({maybeSingle:async()=>({
-    data:null,error:null
+    data:signingRow,error:null
    })})})})
   })}
   throw Error("Unexpected table "+table)
@@ -205,5 +205,24 @@ test('Documenso readiness never treats unavailable or oversized certificate data
    })
    assert.deepEqual(await signingConnectionView(env),{configured:true,certificateReady:false,...expected})
   })
+ }
+})
+
+
+test("approved signing ledger reports the saved phase without dispatching or claiming downloadable proof",async()=>{
+ const record={document_type:"artist",document_id:other,document_version:2,document_sha256:"a".repeat(64),signed_pdf_path:null}
+ for(const [status,envelope_id,extra] of [
+  ["draft",null,["envelope_missing"]],
+  ["draft","fixture-envelope",[]],
+  ["sent","fixture-envelope",["not_draft"]],
+  ["completed","fixture-envelope",["not_draft"]],
+ ]){
+  const f=fixture({signingRow:{...record,status,envelope_id},approvedAt:"2034-01-02T13:00:00Z"})
+  const res=await nativeOriginalViewData(f.db,identity,request("artist-signing-preflight",[
+   {bookingId:uuid,agreementVersionId:other}]),"",{})
+  assert.equal(res.status,200)
+  assert.deepEqual(await res.json(),{value:{ready:false,reasons:[...extra,"dispatch_disabled","archive_verification_required"],status}})
+  assert.deepEqual(f.calls,[["upt_my_portal_assignments",undefined],
+   ["from","admin_artist_agreement_versions"],["from","administration_contract_signing_requests"]])
  }
 })
