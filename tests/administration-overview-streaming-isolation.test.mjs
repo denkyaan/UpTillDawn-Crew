@@ -8,7 +8,7 @@ const browser=readFileSync('scripts/e2e-seven-main-bots.mjs','utf8')
 
 test('primary Administration overview retains its seven priorities and loads metrics through browser RLS',()=>{
  assert.match(dashboard,/import \{Suspense,useEffect,useMemo,useState\} from "react"/)
- assert.match(dashboard,/<main data-administration-overview-ready="true"/)
+ assert.match(dashboard,/<main data-administration-overview-ready=\{pending\?undefined:"true"\} data-administration-overview-partial=\{pending\?"true":undefined\}/)
  assert.match(dashboard,/<Suspense fallback=\{<section/)
  assert.ok(dashboard.includes('<AdministrationSubtabStatus locale={locale} admin={admin}/>'))
  assert.ok(extra.includes('"use client"'))
@@ -58,7 +58,7 @@ test('Administration initial page is available without Worker-side database fan-
  assert.match(dashboard,/"use client"/)
  assert.match(dashboard,/from "@\/lib\/supabase\/crew-client"/)
  assert.doesNotMatch(dashboard,/from "@\/lib\/supabase\/crew-server"/)
- assert.match(dashboard,/loadOverviewData\(db,currentUserId\)/)
+ assert.match(dashboard,/loadOverviewData\(db,currentUserId,progress=>\{if\(active&&!settled\)setPartial\(progress\)/)
  assert.match(dashboard,/data-administration-overview-loading="true"/)
  assert.match(dashboard,/setSnapshot\(result\)/)
  assert.match(portal,/currentUserId=\{current\.id\}/)
