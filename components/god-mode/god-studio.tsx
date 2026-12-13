@@ -61,6 +61,12 @@ const sourceFileCopy={
  fr:{loading:'Chargement du fichier…',failed:'Le fichier n’a pas pu être chargé.',retry:'Recharger le fichier'},
  de:{loading:'Datei wird geladen…',failed:'Die Datei konnte nicht geladen werden.',retry:'Datei erneut laden'},
 } as const
+const sourceImportCopy={
+ nl:{failed:'Concept niet geïmporteerd: de bronbestanden konden niet worden geladen.',retry:'Concept opnieuw importeren'},
+ en:{failed:'Draft not imported: the source files could not be loaded.',retry:'Retry draft import'},
+ fr:{failed:'Brouillon non importé : impossible de charger les fichiers source.',retry:'Réimporter le brouillon'},
+ de:{failed:'Entwurf nicht importiert: Die Quelldateien konnten nicht geladen werden.',retry:'Entwurf erneut importieren'},
+} as const
 const managedGitHubCopy={
  nl:{on:'De server leest GitHub zonder persoonlijk token. Schrijftoegang staat hier los van.',pending:'De beheerde verbinding is ingesteld, maar lezen is nog niet bevestigd.',invalid:'De GitHub-instelling op de server is onvolledig of hoort bij een andere omgeving.',absent:'Op deze server is geen beheerde GitHub-leestoegang ingesteld.',unavailable:'GitHub kon tijdelijk niet worden gelezen.',limited:'GitHub beperkt de aanvragen. Probeer het later opnieuw.',check:'GitHub-status opnieuw controleren'},
  fr:{on:'Le serveur lit GitHub sans jeton personnel. L’accès en écriture reste distinct.',pending:'La connexion gérée est configurée, mais la lecture n’est pas encore vérifiée.',invalid:'La configuration GitHub du serveur est incomplète ou vise un autre environnement.',absent:'L’accès géré à GitHub n’est pas configuré sur ce serveur.',unavailable:'La lecture de GitHub est temporairement indisponible.',limited:'GitHub limite les requêtes. Réessayez plus tard.',check:'Revérifier le statut GitHub'},
@@ -227,6 +233,7 @@ export function GodStudio(){
   const [restore,setRestore]=useState('')
   const requestId=useRef(0)
   const uploadRef=useRef<HTMLInputElement>(null)
+  const [failedImport,setFailedImport]=useState<File|null>(null)
   const changes=Object.entries(drafts).filter(([file,content])=>content===null||!files.some(f=>f.path===file)||content!==originals[file]).map(([file,content])=>({path:file,content}))
   const fileReady=Object.hasOwn(originals,path)||Object.hasOwn(drafts,path)
   const value=drafts[path]===null?'':drafts[path]??originals[path]??''
@@ -385,11 +392,23 @@ export function GodStudio(){
     const url=URL.createObjectURL(blob);const link=document.createElement('a');link.href=url;link.download='god-mode-concept.json';link.click();URL.revokeObjectURL(url)
   }
   async function importDraft(file:File){
+    setFailedImport(null)
     const {changeSetSchema}=await import('@/lib/god-studio')
     const data=changeSetSchema.parse(JSON.parse(await file.text()))
     if(data.base!==base)throw new Error('Dit concept hoort bij een andere bronversie. Vergelijk de code voordat je wijzigingen overneemt.')
     const missing=data.changes.filter(c=>originals[c.path]===undefined&&files.some(f=>f.path===c.path))
-    const loaded=await Promise.all(missing.map(async c=>[c.path,(await api<{content:string}>(`/api/god/source?action=file&path=${encodeURIComponent(c.path)}&ref=${base}`)).content] as const))
+    let loaded:ReadonlyArray<readonly [string,string]>
+    try{
+      const result=await withRequestDeadline(12_000,signal=>Promise.allSettled(missing.map(async c=>{
+        const item=await api<{content:string}>(`/api/god/source?action=file&path=${encodeURIComponent(c.path)}&ref=${data.base}`,undefined,'GET',signal)
+        if(typeof item?.content!=='string')throw Error('Unconfirmed source file')
+        return [c.path,item.content] as const
+      })))
+      loaded=result.map(item=>{
+        if(item.status==='rejected')throw item.reason
+        return item.value
+      })
+    }catch{setFailedImport(file);return}
     if(!pinManualBase(data.base))throw new Error('Dit concept hoort bij een andere bronversie. Vergelijk de code voordat je wijzigingen overneemt.')
     setOriginals(current=>({...current,...Object.fromEntries(loaded)}));setDrafts(current=>({...current,...Object.fromEntries(data.changes.map(c=>[c.path,c.content]))}));setTitle(data.title)
   }
@@ -655,7 +674,11 @@ export function GodStudio(){
     </section>}
     {tab==='automations'&&<GodAutomationBuilder onPrepareAi={prepareAiFromBuilder}/>}
     {tab==='source'&&<div className="space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-2"><p className="text-sm text-muted-foreground">Volledige broncode · {base.slice(0,8)||'laden…'} · {changes.length} conceptwijzigingen</p><div className="flex gap-2"><button onClick={exportDraft} disabled={!changes.length} className="rounded-xl border px-3 py-2 text-sm">Concept downloaden</button><button onClick={()=>uploadRef.current?.click()} className="rounded-xl border px-3 py-2 text-sm">Concept importeren</button><input ref={uploadRef} type="file" accept="application/json" hidden onChange={e=>{const file=e.target.files?.[0];if(file)void action(()=>importDraft(file));e.target.value=''}}/></div></div>
+      <div className="flex flex-wrap items-center justify-between gap-2"><p className="text-sm text-muted-foreground">Volledige broncode · {base.slice(0,8)||'laden…'} · {changes.length} conceptwijzigingen</p><div className="flex gap-2"><button onClick={exportDraft} disabled={!changes.length} className="rounded-xl border px-3 py-2 text-sm">Concept downloaden</button><button disabled={busy} onClick={()=>uploadRef.current?.click()} className="rounded-xl border px-3 py-2 text-sm">Concept importeren</button><input ref={uploadRef} type="file" accept="application/json" disabled={busy} hidden onChange={e=>{const file=e.target.files?.[0];if(file)void action(()=>importDraft(file));e.target.value=''}}/></div></div>
+      {failedImport&&<div className="space-y-2 rounded-xl border p-4">
+        <p role="status">{sourceImportCopy[locale].failed}</p>
+        <button type="button" disabled={busy} onClick={()=>void action(()=>importDraft(failedImport))} className="rounded border px-3 py-2 text-sm">{sourceImportCopy[locale].retry}</button>
+      </div>}
       <div className="grid min-w-0 gap-4 lg:grid-cols-[260px_minmax(0,1fr)]"><aside className="space-y-3 rounded-xl border p-3"><input aria-label="Bestand zoeken" placeholder="Bestand of map zoeken…" value={search} onChange={e=>setSearch(e.target.value)} className="w-full rounded-lg border bg-background p-2 text-sm"/><div className="max-h-[55vh] overflow-auto">{Array.from(new Set([...files.map(f=>f.path),...Object.keys(drafts)])).filter(f=>f.toLowerCase().includes(search.toLowerCase())).sort().map(file=><button key={file} disabled={!base||busy} onClick={()=>void open(file)} className={`block w-full break-all rounded p-2 text-left font-mono text-xs ${path===file?'bg-violet-600 text-white':'hover:bg-muted'}`}>{Object.hasOwn(drafts,file)?'● ':''}{file}</button>)}</div><input aria-label="Nieuw bestandspad" placeholder="components/nieuwe-knop.tsx" value={newPath} onChange={e=>setNewPath(e.target.value)} className="w-full rounded-lg border bg-background p-2 text-xs"/><button disabled={busy||!base} onClick={addFile} className="w-full rounded-lg border p-2 text-sm font-bold">Bestand toevoegen</button></aside><section className="min-w-0 space-y-3">{path?<><div className="flex flex-wrap items-center justify-between gap-2"><h2 className="break-all font-mono text-sm">{path}</h2><button disabled={busy||!fileReady} onClick={()=>{if(!fileReady||!pinManualBase())return;setDrafts(current=>({...current,[path]:null}));setMessage('Verwijdering staat klaar in je concept; pas definitief na publicatie.')}} className="rounded border border-red-500/50 px-3 py-2 text-xs text-red-500">Bestand verwijderen</button></div>{!fileReady?<div className="space-y-2 rounded-xl border p-4">
         <p role="status">{fileRead?.path===path&&fileRead.state==='loading'?sourceFileCopy[locale].loading:sourceFileCopy[locale].failed}</p>
         <button type="button" disabled={busy||!base||fileRead?.path===path&&fileRead.state==='loading'} onClick={()=>void open(path,line)} className="rounded border px-3 py-2 text-sm">{sourceFileCopy[locale].retry}</button>

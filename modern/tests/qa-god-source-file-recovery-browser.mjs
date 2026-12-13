@@ -6,7 +6,7 @@ import {browserEvidencePlan} from '../tooling/chromium-source-evidence.mjs'
 
 const root=resolve(import.meta.dirname,'../..')
 const origin='http://127.0.0.1:39599',bundleUrl=origin+'/bundle.js'
-const file='components/fixture.tsx',base='a'.repeat(40)
+const file='components/fixture.tsx',importFile='components/import-fixture.tsx',base='a'.repeat(40)
 const plan=browserEvidencePlan({root,fixture:'god-source-file-recovery',tracked:['components/god-mode/god-studio.tsx','lib/request-deadline.ts'],bundleUrl})
 const {outputFiles}=await build({...plan.buildOptions,absWorkingDir:root,write:false,bundle:true,jsx:'automatic',
  stdin:{resolveDir:root,loader:'tsx',contents:`
@@ -16,18 +16,18 @@ const {outputFiles}=await build({...plan.buildOptions,absWorkingDir:root,write:f
  `},define:{'process.env.NODE_ENV':'"production"','process.env.NEXT_PUBLIC_SUPABASE_URL':'"https://npbjrtiolqperdgljnhi.supabase.co"'}})
 const bundle=outputFiles.find(entry=>!entry.path.endsWith('.map')),evidence=plan.track(outputFiles)
 const words={
- nl:['Programmering','Bestand ophalen…','Het bestand kon niet worden geladen.','Bestand opnieuw ophalen'],
- en:['Programming','Loading file…','The file could not be loaded.','Retry loading file'],
- fr:['Programmation','Chargement du fichier…','Le fichier n’a pas pu être chargé.','Recharger le fichier'],
- de:['Programmierung','Datei wird geladen…','Die Datei konnte nicht geladen werden.','Datei erneut laden'],
+ nl:['Programmering','Bestand ophalen…','Het bestand kon niet worden geladen.','Bestand opnieuw ophalen','Concept niet geïmporteerd: de bronbestanden konden niet worden geladen.','Concept opnieuw importeren'],
+ en:['Programming','Loading file…','The file could not be loaded.','Retry loading file','Draft not imported: the source files could not be loaded.','Retry draft import'],
+ fr:['Programmation','Chargement du fichier…','Le fichier n’a pas pu être chargé.','Recharger le fichier','Brouillon non importé : impossible de charger les fichiers source.','Réimporter le brouillon'],
+ de:['Programmierung','Datei wird geladen…','Die Datei konnte nicht geladen werden.','Datei erneut laden','Entwurf nicht importiert: Die Quelldateien konnten nicht geladen werden.','Entwurf erneut importieren'],
 }
 const browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||undefined,args:['--no-sandbox','--disable-background-networking']})
 try{
- for(const [locale,[programming,loading,failed,retry]] of Object.entries(words))for(const mobile of [false,true]){
+ for(const [locale,[programming,loading,failed,retry,importFailed,importRetry]] of Object.entries(words))for(const mobile of [false,true]){
   const page=await browser.newPage({locale,viewport:{width:mobile?390:1280,height:844},isMobile:mobile,hasTouch:mobile})
   try{
    page.setDefaultTimeout(7500)
-   let requested=0,writes=0,unexpected=0
+   let requested=0,importRequested=0,writes=0,unexpected=0
    await page.addInitScript(()=>{
     const timer=window.setTimeout.bind(window)
     window.setTimeout=(fn,ms,...args)=>timer(fn,ms===12000?1800:ms,...args)
@@ -36,8 +36,8 @@ try{
     const url=new URL(r.request().url()),action=url.searchParams.get('action')
     if(url.origin!==origin){unexpected++;return r.abort()}
     if(r.request().method()!=='GET'){writes++;return r.abort()}
-    if(url.href===bundleUrl)return r.fulfill({contentType:'text/javascript',body:Buffer.from(bundle.contents)})
-    if(url.pathname==='/god-mode')return r.fulfill({contentType:'text/html',body:`<!doctype html><html lang="${locale}"><meta name="viewport" content="width=device-width, initial-scale=1"><main></main><script>window.process={env:{NODE_ENV:"production"}}</script><script src="/bundle.js"></script></html>`})
+    if(url.href===bundleUrl)return r.fulfill({contentType:'text/javascript; charset=utf-8',body:Buffer.from(bundle.contents)})
+    if(url.pathname==='/god-mode')return r.fulfill({contentType:'text/html',body:`<!doctype html><html lang="${locale}"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><main></main><script>window.process={env:{NODE_ENV:"production"}}</script><script src="/bundle.js"></script></html>`})
     if(url.pathname==='/api/god/sql')return r.fulfill({json:{environment:'main',connected:true}})
     if(url.pathname==='/api/god/error-reports')return r.fulfill({json:{reports:[]}})
     if(url.pathname!=='/api/god/source'){
@@ -46,14 +46,20 @@ try{
     }
     if(action==='connection-status')return r.fulfill({json:{credentialStored:true,managedReadStatus:'configured'}})
     if(action==='file'){
-     assert.equal(url.searchParams.get('path'),file)
      assert.equal(url.searchParams.get('ref'),base)
+     if(url.searchParams.get('path')===importFile){
+      importRequested++
+      if(importRequested===1)return
+      if(importRequested===2)return r.fulfill({json:{}})
+      return r.fulfill({json:{content:'export const oldValue = 5;'}})
+     }
+     assert.equal(url.searchParams.get('path'),file)
      requested++
      if(requested===1)return
      if(requested===2)return r.fulfill({json:{content:null}})
      return r.fulfill({json:{content:'export const fixtureValue = 7;'}})
     }
-    return r.fulfill({json:{head:base,files:[{path:file}],connected:true,managedReadConnected:true}})
+    return r.fulfill({json:{head:base,files:[{path:file},{path:importFile}],connected:true,managedReadConnected:true}})
    })
    await evidence?.start(page)
    await page.goto(origin+'/god-mode',{waitUntil:'domcontentloaded'})
@@ -80,10 +86,31 @@ try{
    assert.equal(await remove.isEnabled(),true)
    assert.equal(await propose.isEnabled(),true)
    assert.equal(requested,3)
+   await page.locator('input[type=file]').setInputFiles({
+    name:'fixture-draft.json',mimeType:'application/json',
+    buffer:Buffer.from(JSON.stringify({base,title:'Fixture import',changes:[
+     {path:file,content:'export const fixtureValue = 10;'},
+     {path:importFile,content:'export const importedValue = 25;'},
+    ]})),
+   })
+   await page.getByText(importFailed,{exact:true}).waitFor()
+   const retryImport=page.getByRole('button',{name:importRetry,exact:true})
+   const importNew=page.getByRole('button',{name:'Concept importeren',exact:true})
+   assert.equal(await importNew.isEnabled(),true)
+   await page.locator('.cm-content').getByText('7',{exact:true}).waitFor()
+   await retryImport.click()
+   await page.getByText(importFailed,{exact:true}).waitFor()
+   await page.locator('.cm-content').getByText('7',{exact:true}).waitFor()
+   await retryImport.click()
+   await retryImport.waitFor({state:'hidden'})
+   await page.locator('.cm-content').getByText('10',{exact:true}).waitFor()
+   await page.getByRole('button',{name:'● '+importFile,exact:true}).click()
+   await page.locator('.cm-content').getByText('importedValue',{exact:true}).waitFor()
+   assert.equal(importRequested,3)
    assert.equal(writes,0)
    assert.equal(unexpected,0)
    await evidence?.finish(page)
-   console.log('PASS source file stalled read, invalid response and manual recovery',locale,mobile?'mobile':'desktop')
+   console.log('PASS source file and draft import: stalled read, invalid response and manual recovery',locale,mobile?'mobile':'desktop')
   }finally{await page.close()}
  }
  evidence?.write()
