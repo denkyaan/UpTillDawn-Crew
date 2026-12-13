@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
+import { emergencyInformationIsUsable, emergencyCacheKey } from '../lib/emergency-mode.ts'
 
 test('inventory foundation tracks operational conditions and stock', async () => {
   const source = await readFile(new URL('../lib/inventory.ts', import.meta.url), 'utf8')
@@ -21,10 +22,11 @@ test('document access supports role audiences and offline critical documents', a
   assert.match(source, /offlineCritical === true/)
 })
 
-test('emergency mode requires minimum offline-safe event information', async () => {
-  const source = await readFile(new URL('../lib/emergency-mode.ts', import.meta.url), 'utf8')
-  assert.match(source, /eventName\.trim\(\)/)
-  assert.match(source, /eventAddress\.trim\(\)/)
-  assert.match(source, /emergencyNumber\.trim\(\)/)
-  assert.match(source, /uptilldawn:emergency:/)
+test('emergency mode requires minimum offline-safe event information', () => {
+  const valid={eventName:'Event',eventAddress:'Venue',emergencyNumber:'112',updatedAt:0}
+  assert.equal(emergencyInformationIsUsable(valid),true)
+  for(const field of ['eventName','eventAddress','emergencyNumber'])
+    assert.equal(emergencyInformationIsUsable({...valid,[field]:' '}),false)
+  assert.equal(emergencyInformationIsUsable({...valid,emergencyNumber:'112 of 101'}),false)
+  assert.equal(emergencyCacheKey('event-id'),'uptilldawn:emergency:event-id')
 })

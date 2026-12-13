@@ -13,6 +13,7 @@ import { fetchFacebookEventInfo } from '@/lib/facebook-event'
 import { responsibleHasConflict } from '@/lib/responsible-coverage'
 import { workplaceCapacityIsValid } from '@/lib/workplace-capacity'
 import { declineRequiresReason } from '@/lib/crew-self-service'
+import {emergencyDialNumber} from '@/lib/emergency-mode'
 import { safeUploadName, validateUploadSecurity } from '@/lib/upload-security'
 import {confirmUploadedEventDocument,type DocumentDb} from '@/lib/crew/event-document-write-confirmation'
 const uuid=z.string().uuid()
@@ -1239,9 +1240,11 @@ export async function archiveEventDocument(fd:FormData){
 
 export async function updateEventEmergencyInformation(fd:FormData){
  const {s}=await adminClient()
+ const phone=String(fd.get('emergency_number')||'').trim()
+ if(!emergencyDialNumber(phone))throw new Error('Vul één geldig noodnummer in.')
  const {error}=await s.rpc('upt_upsert_event_emergency_information',{
   p_event:uuid.parse(fd.get('event_id')),
-  p_emergency_number:String(fd.get('emergency_number')||'').trim().slice(0,40),
+  p_emergency_number:phone,
   p_first_aid_contact:String(fd.get('first_aid_contact')||'').trim().slice(0,300)||undefined,
   p_security_contact:String(fd.get('security_contact')||'').trim().slice(0,300)||undefined,
   p_assembly_point:String(fd.get('assembly_point')||'').trim().slice(0,500)||undefined,

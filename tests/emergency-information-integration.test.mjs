@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import {
   emergencyCacheKey,
+  emergencyDialNumber,
   emergencyInformationIsUsable,
 } from '../lib/emergency-mode.ts'
 
@@ -99,9 +100,15 @@ test('emergency information is cached per user and rendered in the private offli
   assert.match(sw,/const CACHE='uptilldawn-public-v[0-9]+'/)
 })
 
-test('emergency telephone links retain digits and optional leading plus only', async () => {
-  const panel=await readFile(new URL('../components/crew/emergency-information-panel.tsx',import.meta.url),'utf8')
-  const sanitiserLine=panel.split('\n').find(line=>line.includes('const cleaned=value.replace'))
-  assert.equal(sanitiserLine,String.raw`  const cleaned=value.replace(/[^+\d]/g,'')`)
-  assert.match(panel,/tel:/)
+test('one plain or conventionally formatted number produces one dial target',()=>{
+ for(const [input,expected] of [
+  ['112','112'],[' +32 2 123 45 67 ','+3221234567'],['02-123.45.67','021234567'],['(02) 123 45 67','021234567'],
+  ['0032 2 123 45 67','003221234567'],['+32 (0)2 123 45 67',null],['+',null],['abc',null],
+ ]) assert.equal(emergencyDialNumber(input),expected,input)
+})
+
+test('ambiguous contacts are not marked as usable emergency telephone numbers',()=>{
+ for(const emergencyNumber of ['112 of 101','112 / 101','112 101','call 112','+32 (0)2 123 45 67']){
+  assert.equal(emergencyInformationIsUsable({eventName:'Festival',eventAddress:'Fixture hall',emergencyNumber,updatedAt:1}),false,emergencyNumber)
+ }
 })

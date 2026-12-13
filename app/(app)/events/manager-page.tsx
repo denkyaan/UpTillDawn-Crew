@@ -271,6 +271,7 @@ export default async function Page({searchParams,workspace='crew'}:{searchParams
           </div>
           {!user.isAdmin&&assigned&&<Link prefetch={false} href={'/briefings?event='+encodeURIComponent(event.id)} className="inline-flex rounded-xl border px-3 py-2 text-sm font-bold">Briefing</Link>}
           <EmergencyInformationPanel
+            locale={locale}
             compact
             canEdit={user.isAdmin}
             info={{

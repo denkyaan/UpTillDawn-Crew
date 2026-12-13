@@ -158,3 +158,13 @@ test("public Main-QA Worker strictly blocks all seven actions before reaching DB
   assert.deepEqual(await response.json(),{error:"migration_writes_disabled"})
  }
 })
+
+test('emergency editing never stores an ambiguous contact or truncates it into a number',async()=>{
+ const key=id('updateEventEmergencyInformation')
+ for(const emergency_number of ['112 of 101','112 / 101','112 101','+32 (0)2 123 45 67','1'.repeat(41)]){
+  const f=fixture()
+  const response=await nativeRosterActionResponse(post(key,{event_id:event,emergency_number}),f.db,key)
+  assert.equal(response.status,422,emergency_number)
+  assert.ok(!f.calls.some(([rpc])=>rpc==='upt_upsert_event_emergency_information'))
+ }
+})

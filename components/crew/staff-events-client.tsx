@@ -242,7 +242,7 @@ export function StaffEventsClient({userId,focusEvent}:{userId:string;focusEvent?
       <Link prefetch={false} href={"/timesheets?event="+encodeURIComponent(event.id)} className="rounded-lg border px-3 py-2">{t.timesheets}</Link>
       {assignedToEvent?<Link prefetch={false} href={"/briefings?event="+encodeURIComponent(event.id)} className="rounded-lg border px-3 py-2">{t.briefing}</Link>:null}
      </nav>
-     <EmergencyInformationPanel compact canEdit={false} info={{
+     <EmergencyInformationPanel compact canEdit={false} locale={locale} info={{
        eventId:event.id,eventName:event.name,eventAddress:event.address||"",
        emergencyNumber:info?.emergency_number||"",firstAidContact:info?.first_aid_contact||null,
        securityContact:info?.security_contact||null,assemblyPoint:info?.assembly_point||null,
