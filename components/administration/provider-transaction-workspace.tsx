@@ -1,8 +1,7 @@
 "use client"
 import {useEffect,useRef,useState,type ChangeEvent} from "react"
 import {validateProviderTransactionCsv} from "@/lib/administration/provider-transaction-import"
-import type {RecordedEventPayCoverage} from "@/lib/administration/provider-transaction-report"
-import type {SalesReconciliationReport} from "@/lib/administration/sales-reconciliation-report"
+import type {readProviderTransactionOverview} from "@/lib/administration/provider-transaction-overview"
 import type {SupportedUiLocale} from "@/lib/locale-preferences"
 import {translateAppExtraUi} from "@/lib/ui-translation-catalog-app-extra"
 import {withRequestDeadline} from "@/lib/request-deadline"
@@ -17,7 +16,7 @@ const unconfirmedImportCopy={
 } as const
 
 type Mapping={id:string;provider:"eventix"|"sumup"|"eventpay";external_event_id:string;event_id:string;enabled:boolean}
-type Overview={report:SalesReconciliationReport;transactionCount:number;eventPayRecordedCoverage:RecordedEventPayCoverage[]}
+type Overview=ReturnType<typeof readProviderTransactionOverview>
 const copy={
  nl:{title:"Providerbetalingen en terugbetalingen",walletLiability:"EventPay-kaartopladingen · prepaid verplichting, geen omzet",bar:"Bar",eventpayName:"EventPay",intro:"Importeer genormaliseerde Eventix/SumUp/EventPay-transacties via een actieve evenementkoppeling. Dit is een gecontroleerd providerregister, geen bankafschrift of boekhoudkundige betaling. Facturen, kassa en voorraad worden niet automatisch gewijzigd.",refresh:"Koppelingen vernieuwen",mapping:"Actieve koppeling",file:"Transactie-CSV (max. 1 MB, 500 regels)",template:"CSV-sjabloon downloaden",emptyMapping:"Er zijn geen actieve evenementkoppelingen. Activeer eerst een koppeling onder Ticketing.",loading:"Transacties laden…",failed:"Koppelingen konden niet worden geladen. Probeer opnieuw.",invalid:"Ongeldig bestand. Controleer de regels en het externe evenement-ID.",valid:"Import gecontroleerd",rows:"Regels",paid:"Betaald volgens provider",refund:"Terugbetaald volgens provider",pending:"In behandeling",import:"Transacties registreren",busy:"Transacties opslaan…",saved:"Nieuwe transacties",skipped:"Bestaande regels overgeslagen",conflict:"Import geweigerd: koppeling gewijzigd of bestaande transactie heeft afwijkende gegevens. Geen gedeeltelijke import.",error:"Import mislukt; geen bevestigde opslag.",report:"Afstemming providertransacties",total:"Netto omzet volgens provider (zonder opladingen)",tx:"Transactiestatussen",events:"Per evenement",tickets:"Tickets",merch:"Merch",tokens:"Tokens",exceptions:"Uitzonderingen ter controle",unmatched:"Niet gematcht",conflicts:"Conflicten",duplicates:"Duplicaten",download:"Afstemming CSV",downloadExceptions:"Uitzonderingen CSV",noRecords:"Er zijn nog geen providertransacties opgeslagen.",limited:"Dit rapport verifieert geïmporteerde transacties onderling. Het bevestigt geen ontvangen bankuitbetalingen of automatisch geboekte omzet.",normalizedFormat:"EventPay: gebruik het genormaliseerde CSV-sjabloon na controle tegen het officiële transactieoverzicht. Geen ruwe kaartcodes of wallet-ID’s importeren. Bar en Merch zijn omzet; topups zijn tegoedverplichtingen. Dit start geen betalingen."},
  fr:{title:"Paiements et remboursements fournisseur",walletLiability:"Recharges EventPay · solde prépayé, pas du chiffre d’affaires",bar:"Bar",eventpayName:"EventPay",intro:"Importez les transactions normalisées Eventix/SumUp/EventPay via une association active. Il s’agit d’un registre de transactions, pas d’un relevé bancaire ni d’un paiement comptabilisé. Les factures, les caisses et le stock ne sont pas modifiés.",refresh:"Actualiser les associations",mapping:"Association active",file:"CSV transactions (max. 1 Mo, 500 lignes)",template:"Télécharger le modèle CSV",emptyMapping:"Aucune association active. Activez d’abord une association dans Billetterie.",loading:"Chargement des transactions…",failed:"Impossible de charger les associations. Réessayez.",invalid:"Fichier incorrect. Vérifiez les lignes et l’ID événement externe.",valid:"Import vérifié",rows:"Lignes",paid:"Payé selon le fournisseur",refund:"Remboursé selon le fournisseur",pending:"En attente",import:"Enregistrer les transactions",busy:"Enregistrement…",saved:"Nouvelles transactions",skipped:"Lignes existantes ignorées",conflict:"Import refusé : association modifiée ou transaction contradictoire. Aucun import partiel.",error:"Import échoué ; aucun enregistrement confirmé.",report:"Rapprochement fournisseur",total:"Ventes nettes selon le fournisseur (hors recharges)",tx:"Statuts des transactions",events:"Par événement",tickets:"Billets",merch:"Merch",tokens:"Jetons",exceptions:"Exceptions à vérifier",unmatched:"Non rapprochées",conflicts:"Conflits",duplicates:"Doublons",download:"CSV rapprochement",downloadExceptions:"CSV exceptions",noRecords:"Aucune transaction enregistrée.",limited:"Ce rapport compare les transactions importées entre elles. Il ne confirme aucun versement bancaire ni revenu comptabilisé automatiquement.",normalizedFormat:"EventPay : utilisez le modèle CSV normalisé après contrôle du relevé officiel. Ne téléversez aucun code de carte ni identifiant de wallet. Bar et Merch relèvent des ventes ; topups sont des avoirs prépayés. Aucun paiement n’est lancé."},
@@ -57,20 +56,10 @@ async function readMappings(signal:AbortSignal):Promise<Mapping[]>{
 async function readOverview(signal:AbortSignal):Promise<Overview>{
  const response=await fetch("/api/administration/provider-transactions",{cache:"no-store",signal})
  if(!response.ok)throw Error("Provider report unavailable")
- const reportValue:unknown=await response.json()
- if(!reportValue||typeof reportValue!=="object")throw Error("Invalid report")
- const overview=reportValue as Overview
- if(!overview.report||!Array.isArray(overview.report.events)
-  ||!overview.report.exceptions||!overview.report.totals||!Number.isSafeInteger(overview.transactionCount))
-  throw Error("Invalid report totals")
- if(!Array.isArray(overview.eventPayRecordedCoverage)||overview.eventPayRecordedCoverage.some(row=>
-  !row||typeof row.eventId!=="string"||!uuid.test(row.eventId)||!Number.isSafeInteger(row.count)||row.count<1||
-  typeof row.lastTransactionAt!=="string"||!Number.isFinite(Date.parse(row.lastTransactionAt))||
-  (row.lastRecordedAt!==null&&(typeof row.lastRecordedAt!=="string"||!Number.isFinite(Date.parse(row.lastRecordedAt))))
- ))throw Error("Invalid EventPay recording coverage")
- if(new Set(overview.eventPayRecordedCoverage.map(row=>row.eventId)).size!==overview.eventPayRecordedCoverage.length)
-  throw Error("Duplicate EventPay event coverage")
- return overview
+ const [value,{readProviderTransactionOverview}]=await Promise.all([
+  response.json(),import("@/lib/administration/provider-transaction-overview")
+ ])
+ return readProviderTransactionOverview(value)
 }
 
 export default function ProviderTransactionWorkspace({locale,events}:{locale:SupportedUiLocale;events:{id:string;name:string}[]}){

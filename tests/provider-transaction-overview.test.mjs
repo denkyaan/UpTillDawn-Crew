@@ -1,0 +1,34 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import {readProviderTransactionOverview} from '../lib/administration/provider-transaction-overview.ts'
+import {reportProviderTransactions,eventPayRecordedCoverage} from '../lib/administration/provider-transaction-report.ts'
+
+const eventId='00000000-0000-4000-8000-000000000001'
+const row={id:'00000000-0000-4000-8000-000000000002',event_id:eventId,provider:'eventpay',
+ transaction_id:'T1',category:'bar',sale_reference:'R1',status:'paid',amount_cents:800,currency:'EUR',
+ occurred_at:'2026-12-10T20:00:00Z',imported_at:'2026-12-10T20:01:00Z'}
+const actual=rows=>({transactionCount:rows.length,report:reportProviderTransactions(rows),eventPayRecordedCoverage:eventPayRecordedCoverage(rows)})
+test('provider overview accepts the actual report contract for empty and populated results',()=>{
+ const cancelled={...row,imported_at:undefined}
+ for(const payload of [actual([]),actual([row]),actual([cancelled])]){
+  assert.equal(readProviderTransactionOverview(payload),payload)
+ }
+})
+test('provider overview rejects partial reports before any financial figure is rendered',()=>{
+ for(const failure of [
+  value=>{value.report=null},value=>{value.transactionCount=-1},value=>{value.report.totals.bar=null},
+  value=>{value.report.totals.tickets=Number.MAX_SAFE_INTEGER},
+  value=>{value.report.exceptions.conflicts=null},value=>{value.report.exceptions.pending=[{}]},
+  value=>{value.report.events=[null]},value=>{value.report.events[0].eventId='unknown'},
+  value=>{value.report.events[0].refundedCents=null},
+  value=>{value.report.events.push(value.report.events[0])},
+  value=>{value.eventPayRecordedCoverage=null},value=>{value.eventPayRecordedCoverage[0].count=0},
+  value=>{value.eventPayRecordedCoverage[0].lastTransactionAt=null},
+  value=>{value.eventPayRecordedCoverage[0].lastRecordedAt='not a date'},
+  value=>{value.eventPayRecordedCoverage.push(value.eventPayRecordedCoverage[0])},
+ ]){
+  const payload=actual([row])
+  failure(payload)
+  assert.throws(()=>readProviderTransactionOverview(payload),/Invalid/)
+ }
+})
