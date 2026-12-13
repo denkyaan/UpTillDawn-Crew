@@ -27,7 +27,7 @@ export default function Error({
   return <main data-app-error="true" className="space-y-4 p-8">
     <div>
       <h1 className="text-2xl font-bold">{heading}</h1>
-      <p>{help}</p>
+      <p>{error.cause==='work_attachment_unconfirmed'?error.message:help}</p>
     </div>
     <div className="flex flex-wrap gap-2">
       <button type="button" onClick={reset} className="rounded-xl border p-3">{retry}</button>

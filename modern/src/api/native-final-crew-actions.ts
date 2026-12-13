@@ -1,3 +1,4 @@
+import {confirmWorkAttachment,editWorkWithAttachments,WorkAttachmentUnconfirmed,workAttachmentUnconfirmedResponse} from "../../../lib/crew/work-attachment-confirmation.ts"
 import {CREW_ATTACHMENT_BATCH_LIMIT,CREW_BRIEFING_BODY_LIMIT} from "../../../lib/crew-briefing-template.ts"
 import {parseAcceptLanguage,parseUiLocale} from "../../../lib/locale-preferences.ts"
 import {parseBrusselsRosterTime} from "../../../lib/administration/roster-local-time.ts"
@@ -79,8 +80,11 @@ async function attachments(fd:FormData){
 type WorkTarget={type:"briefing"|"instruction"|"task";id:string}
 async function cleanup(db:MegaDb,paths:string[]){
  if(!paths.length)return
- await db.from("work_attachments").delete().in("storage_path",paths)
- await db.storage.from("work-media").remove(paths)
+ try{
+  const {data,error}=await db.from("work_attachments").delete().in("storage_path",paths).select("storage_path")
+  const removed=error?[]:(data??[]).map((row:{storage_path:string})=>row.storage_path).filter((path:string)=>paths.includes(path))
+  if(removed.length)await db.storage.from("work-media").remove(removed)
+ }catch{/* Preserve files unless metadata deletion was confirmed. */}
 }
 async function uploadWorkFiles(db:MegaDb,user:string,target:WorkTarget,files:File[]){
  if(!files.length)return [] as string[]
@@ -92,14 +96,18 @@ async function uploadWorkFiles(db:MegaDb,user:string,target:WorkTarget,files:Fil
   for(const file of files){
    const path=user+"/"+target.type+"/"+target.id+"/"+crypto.randomUUID()+"."+fileExtension[file.type]
    check(await db.storage.from("work-media").upload(path,file,{contentType:file.type,upsert:false}))
-   uploaded.push(path)
-   const {error:linkError}=await db.from("work_attachments").insert({
+   const proof={scope:key,parent:target.id,path,actor:user,mime:file.type} as const
+   const status=await confirmWorkAttachment(db,proof,()=>db.from("work_attachments").insert({
     [key]:target.id,storage_path:path,mime_type:file.type,uploaded_by:user
-   })
-   if(linkError)throw Error("Attachment metadata rejected")
+   }))
+   if(status==="rejected"){
+    try{await db.storage.from("work-media").remove([path])}catch{/* Fresh unlinked object only. */}
+    throw Error("Attachment metadata rejected")
+   }
+   uploaded.push(path)
   }
   return uploaded
- }catch(e){await cleanup(db,uploaded);throw e}
+ }catch(e){if(!(e instanceof WorkAttachmentUnconfirmed))await cleanup(db,uploaded);throw e}
 }
 async function briefing(fd:FormData,db:MegaDb,a:AuthContext,action:string){
  const personal=action.includes("PersonalInstruction")
@@ -134,11 +142,10 @@ async function briefing(fd:FormData,db:MegaDb,a:AuthContext,action:string){
   if(error||!data)throw Error("Instruction insertion failed")
   id=uuid(data.id)
   try{await uploadWorkFiles(db,a.id,{type:personal?"instruction":"briefing",id},files)}
-  catch(e){await db.from(table).delete().eq("id",id);throw e}
+  catch(e){if(!(e instanceof WorkAttachmentUnconfirmed))await db.from(table).delete().eq("id",id);throw e}
  }else{
   const paths=await uploadWorkFiles(db,a.id,{type:personal?"instruction":"briefing",id:id!},files)
-  const {error}=await db.from(table).update(changes).eq("id",id)
-  if(error){await cleanup(db,paths);throw Error("Instruction update failed")}
+  await editWorkWithAttachments(paths,()=>db.from(table).update(changes).eq("id",id),()=>cleanup(db,paths))
  }
 }
 async function task(fd:FormData,db:MegaDb,a:AuthContext){
@@ -178,7 +185,7 @@ async function task(fd:FormData,db:MegaDb,a:AuthContext){
  try{
   for(const user of others)check(await db.rpc("upt_assign_task",{p_task:id,p_user:user}))
   await uploadWorkFiles(db,a.id,{type:"task",id},files)
- }catch(e){await db.from("tasks").delete().eq("id",id);throw e}
+ }catch(e){if(!(e instanceof WorkAttachmentUnconfirmed))await db.from("tasks").delete().eq("id",id);throw e}
 }
 async function document(fd:FormData,db:MegaDb,a:AuthContext,priceList:boolean){
  manager(a)
@@ -357,6 +364,7 @@ export async function finalCrewActionResponse(
   }
   return done()
  }catch(error){
+  if(error instanceof WorkAttachmentUnconfirmed)return workAttachmentUnconfirmedResponse(req)
   if(error instanceof EventDocumentUnconfirmed)return eventDocumentUnconfirmedResponse(req)
   if(error instanceof DriverTripUnconfirmed)return driverTripUnconfirmed(req)
   return failure(422,"action_failed")

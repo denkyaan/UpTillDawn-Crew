@@ -1,0 +1,129 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import {encode} from '../../lib/migration/wire.ts'
+import {finalCrewActionResponse} from '../src/api/native-final-crew-actions.ts'
+
+const key=n=>'91000000-0000-4000-8000-'+String(n).padStart(12,'0')
+const [actor,event,parent,person,record]=[1,2,3,4,5].map(key)
+const origin='https://fixture.invalid'
+function fixture({reported='lost',observed={},commit=true,updateError=null}={}){
+ const changes=[],reads=[],objects=new Set()
+ let attachment=null
+ const db={
+  auth:{getUser:async()=>({data:{user:{id:actor}},error:null})},
+  async rpc(name){
+   if(name==='upt_current_session_context')return {data:[{id:actor,role:'admin',effective_role:'admin',approved:true,account_blocked:false,is_owner:false}],error:null}
+   if(name==='upt_create_assigned_task'){changes.push(['insert','tasks']);return {data:parent,error:null}}
+   assert.fail('Unexpected RPC '+name)
+  },
+  from(table){
+   let mode='read',filters=[],columns,value,aborted=false,noRetry=false
+   const q={
+    select(arg){columns=arg;return q},
+    eq(k,v){filters.push([k,v]);return q},
+    in(k,v){filters.push([k,v]);return q},
+    insert(v){mode='insert';value=v;return q},
+    delete(){mode='delete';return q},
+    update(v){mode='update';value=v;return q},
+    retry(flag){noRetry=flag===false;return q},
+    abortSignal(signal){aborted=signal instanceof AbortSignal;return q},
+    async single(){
+     if(mode==='insert'){changes.push([mode,table]);return {data:{id:parent},error:null}}
+     return {data:{id:parent,event_id:event,workplace_id:null},error:null}
+    },
+    async maybeSingle(){
+     if(table==='event_members')return {data:{user_id:person},error:null}
+     assert.equal(table,'work_attachments')
+     reads.push({filters,columns,aborted,noRetry})
+     return {data:attachment?{...attachment,...observed}:null,error:null}
+    },
+    then(resolve,reject){
+     async function answer(){
+      if(mode==='insert'&&table==='work_attachments'){
+       changes.push([mode,table])
+       if(commit)attachment={id:record,...value}
+       if(reported==='throw')throw new Error('Temporary fixture transport failure')
+       return {error:reported==='lost'?{code:'502'}:reported==='reject'?{code:'42501'}:null}
+      }
+      if(mode==='update'){changes.push([mode,table]);return {error:updateError}}
+      if(mode==='delete'){
+       changes.push([mode,table])
+       return {data:attachment?[{storage_path:attachment.storage_path}]:[],error:null}
+      }
+      if(table==='event_members'||table==='event_availability')return {data:[{user_id:person}],error:null}
+      return {data:[],count:0,error:null}
+     }
+     return answer().then(resolve,reject)
+    }
+   }
+   return q
+  },
+  storage:{from(bucket){
+   assert.equal(bucket,'work-media')
+   return {async upload(path){objects.add(path);changes.push(['upload',bucket]);return {error:null}},
+    async remove(paths){for(const path of paths)objects.delete(path);changes.push(['remove',bucket]);return {error:null}}}
+  }},
+ }
+ return {db,reads,objects,changes}
+}
+async function post(f,name,locale='nl'){
+ const id='lib/actions/uptilldawn.ts#'+name
+ const data=new FormData()
+ for(const [k,v] of Object.entries({id:parent,event_id:event,user_id:person,title:'Synthetic briefing',body:'Synthetic dependency'}))data.set(k,v)
+ data.set('briefing_document',new File(['Test only'],'fixture.txt',{type:'text/plain'}))
+ const body=new FormData()
+ body.set('_id',id);body.set('_args',JSON.stringify(encode([data],body)))
+ return finalCrewActionResponse(new Request(origin+'/api/migration/actions',{method:'POST',
+  headers:{Origin:origin,'Sec-Fetch-Site':'same-origin','Accept-Language':locale},body}),f.db,id)
+}
+test('lost attachment acknowledgements recover an exact existing signed link without deleting or replaying',async()=>{
+ for(const [name,type,k,reported] of [
+  ['createBriefing','briefing','briefing_id','lost'],
+  ['createPersonalInstruction','instruction','personal_instruction_id','throw'],
+  ['createTask','task','task_id','lost'],
+  ['updateBriefing','briefing','briefing_id','lost'],
+ ]){
+  const f=fixture({reported})
+  const result=await post(f,name)
+  assert.equal(result.status,200,name)
+  assert.equal((await result.json()).refresh,true,name)
+  assert.equal(f.changes.filter(([verb,table])=>verb==='insert'&&table==='work_attachments').length,1)
+  assert.equal(f.changes.some(([verb])=>verb==='remove'||verb==='delete'),false)
+  const [path]=f.objects
+  assert.ok(path.startsWith(actor+'/'+type+'/'+parent+'/'))
+  assert.deepEqual(f.reads[0].filters,[[k,parent],['storage_path',path],['uploaded_by',actor]])
+  assert.equal(f.reads[0].noRetry,true)
+  assert.equal(f.reads[0].aborted,true)
+ }
+})
+test('unverified attachment leaves both the item and its uploaded file alone, with same-page recovery text',async()=>{
+ const expected={nl:/niet bevestigd/,fr:/pas confirm/,en:/not be confirmed/,de:/nicht bestätigt/}
+ for(const [locale,pattern] of Object.entries(expected)){
+  const f=fixture({observed:{mime_type:'image/png'}})
+  const result=await post(f,'createTask',locale)
+  assert.equal(result.status,409)
+  const answer=await result.json()
+  assert.equal(answer.code,'work_attachment_unconfirmed')
+  assert.match(answer.error,pattern)
+  assert.equal(f.objects.size,1)
+  assert.equal(f.changes.some(([verb])=>verb==='remove'||verb==='delete'),false)
+ }
+})
+test('a later unconfirmed briefing edit cannot delete an acknowledged attachment',async()=>{
+ const f=fixture({reported:'success',updateError:{code:'502'}})
+ const result=await post(f,'updateBriefing')
+ assert.equal(result.status,409)
+ assert.equal((await result.json()).code,'work_attachment_unconfirmed')
+ assert.equal(f.objects.size,1)
+ assert.equal(f.changes.some(([verb])=>verb==='remove'||verb==='delete'),false)
+})
+
+test('definite rejection rolls back only the new unlinked file and fresh briefing',async()=>{
+ const f=fixture({commit:false,reported:'reject'})
+ const result=await post(f,'createBriefing')
+ assert.equal(result.status,422)
+ assert.deepEqual(f.changes,[['insert','briefings'],['upload','work-media'],['insert','work_attachments'],
+  ['remove','work-media'],['delete','briefings']])
+ assert.deepEqual(f.reads,[])
+ assert.equal(f.objects.size,0)
+})

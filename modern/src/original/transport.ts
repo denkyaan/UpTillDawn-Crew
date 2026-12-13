@@ -6,7 +6,7 @@ export async function invokeOriginalAction(id:string,args:unknown[]):Promise<unk
  // multipart body and the original admin/RLS grants before any write.
  const response=await fetch('/api/migration/actions',{method:'POST',body,headers:{'X-UpTillDawn-Action-Hint':id},credentials:'same-origin',redirect:'error'})
  const result=await response.json()
- if(!response.ok)throw Error(result.error||'De actie kon niet worden uitgevoerd.')
+ if(!response.ok)throw Error(result.error||'De actie kon niet worden uitgevoerd.',{cause:result.code})
  if(typeof result.redirect==='string'){
   if(!result.redirect.startsWith('/')||result.redirect.startsWith('//')||result.redirect.includes('\\'))throw Error('Invalid action redirect')
   if(id.startsWith('lib/actions/auth.ts#')||id.startsWith('lib/actions/god-mode.ts#'))window.location.assign(result.redirect)

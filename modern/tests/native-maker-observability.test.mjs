@@ -127,3 +127,60 @@ test("Main-QA Worker anonymous GETs for the three native routes never proxy to N
  }
  assert.equal(sourceCalls,0)
 })
+
+test('Main platform logs use only the signed read-only source and bounded visible messages',async t=>{
+ const f=fixture({secret:'synthetic-management-token'})
+ const requested=[]
+ t.mock.method(globalThis,'fetch',async(url,options)=>{
+  requested.push([new URL(url),options])
+  return Response.json({result:[
+   {timestamp:'2035-01-01T10:00:00Z',source:'edge_logs',event_message:'a'.repeat(2200)},
+   {timestamp:'2035-01-01T10:01:00Z',source:'not-supported',event_message:'must not appear'},
+   {timestamp:'2035-01-01T10:02:00Z',source:'auth_logs',event_message:null},
+   null,
+   {timestamp:0,source:'postgres_logs',event_message:'invalid fixture time type'},
+  ]})
+ })
+ const response=await makerObservabilityResponse(f.db,request('/api/god/platform-logs?environment=main&limit=5'),cookie,env,'/api/god/platform-logs')
+ assert.equal(response.status,200)
+ assert.equal(response.headers.get('cache-control'),'no-store')
+ assert.deepEqual(await response.json(),{
+  environment:'main',source:'supabase-management',readOnly:true,windowMinutes:60,logs:[
+   {timestamp:'2035-01-01T10:00:00Z',source:'edge_logs',message:'a'.repeat(1800)},
+   {timestamp:'2035-01-01T10:02:00Z',source:'auth_logs',message:''},
+  ],
+ })
+ assert.equal(requested.length,1)
+ const [[url,options]]=requested
+ assert.equal(url.origin,'https://api.supabase.com')
+ assert.equal(url.pathname,'/v1/projects/npbjrtiolqperdgljnhi/analytics/endpoints/logs')
+ assert.equal(url.searchParams.get('sql'),'select timestamp,source,event_message from logs order by timestamp desc limit 5')
+ assert.equal(Date.parse(url.searchParams.get('iso_timestamp_end'))-Date.parse(url.searchParams.get('iso_timestamp_start')),3600000)
+ assert.equal(options.method,undefined)
+ assert.deepEqual(f.calls.map(x=>x[0]),['upt_god_session_valid','upt_god_database_secret'])
+})
+test('unavailable Main platform logs report unknown, not fake empty results or credential text',async t=>{
+ const token='synthetic-management-token'
+ const statuses=[
+  [()=>new Response(token,{status:403}),403,/analytics:read/],
+  [()=>new Response(token,{status:503}),503,/momenteel niet beschikbaar/],
+  [()=>Response.json({error:token}),502,/geen geldige gegevens/],
+  [()=>new Response('not json'),502,/onverwacht formaat/],
+  [()=>new Response('{}',{headers:{'content-length':'1000001'}}),502,/onverwacht formaat/],
+  [()=>new Response(new Uint8Array(1000001)),502,/onverwacht formaat/],
+  [()=>new Response(null),502,/onverwacht formaat/],
+ ]
+ let responseFixture=()=>assert.fail('provider called before fixture selected')
+ const mock=t.mock.method(globalThis,'fetch',async()=>responseFixture())
+ for(const [fixtureResponse,status,message] of statuses){
+  responseFixture=fixtureResponse
+  const f=fixture({secret:token})
+  const result=await makerObservabilityResponse(f.db,request('/api/god/platform-logs?environment=main'),cookie,env,'/api/god/platform-logs')
+  assert.equal(result.status,status)
+  const text=await result.text()
+  assert.match(JSON.parse(text).error,message)
+  assert.ok(!text.includes(token))
+  assert.equal(JSON.parse(text).logs,undefined)
+ }
+ assert.equal(mock.mock.callCount(),statuses.length)
+})
