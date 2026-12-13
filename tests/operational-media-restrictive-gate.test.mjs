@@ -23,5 +23,7 @@ test('incident image and video controls show a localized non-clickable unavailab
  assert.match(page,/mediaUnavailable/)
  assert.match(page,/if\(!url\)return <span role="status"/)
  for(const locale of ['nl:','fr:','en:','de:'])assert.ok(page.includes(locale))
- assert.match(page,/createSignedUrl\(i\.photo_path!,300\)/)
+ assert.match(page,/new Set\(visibleIncidents\.flatMap\(row=>row\.photo_path/)
+ assert.match(page,/\.createSignedUrls\(batch,300\)/)
+ assert.match(page,/if\(!item\.error&&item\.path&&item\.signedUrl&&allowedPaths\.has\(item\.path\)\)/)
 })
