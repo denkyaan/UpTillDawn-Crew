@@ -26,14 +26,27 @@ await new Promise(r=>server.listen(0,'127.0.0.1',r))
 const origin='http://127.0.0.1:'+server.address().port
 const pathOf=adminAdministrationHref('admin-counterparties')
 const contact='b2750f5e-ca56-4d3e-83cf-63ccaeb2a722'
+const beforeRegister=process.env.UPT_SPONSOR_BEFORE==='1'
+const registerOnly=process.env.UPT_SPONSOR_REGISTER_ONLY==='1'
+const registerFixture=Array.from({length:101},(_,index)=>({
+ id:'fixture-register-'+index,name:'Fixture relationship '+String(index+1).padStart(3,'0'),kind:'supplier',
+}))
+const copy={
+ nl:['Volgende','Vorige','Opnieuw proberen','Leverancier'],
+ fr:['Suivant','Précédent','Réessayer','Fournisseur'],
+ en:['Next','Previous','Try again','Supplier'],
+ de:['Weiter','Zurück','Erneut versuchen','Lieferant'],
+}
+
 let browser
 try{
  browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||undefined,args:['--no-sandbox']})
- for(const locale of ['nl','fr','en','de'])for(const mobile of [false,true]){
+ for(const locale of beforeRegister?['nl']:['nl','fr','en','de'])for(const mobile of beforeRegister?[false]:[false,true]){
   const context=await browser.newContext({locale,viewport:{width:mobile?390:1280,height:844},serviceWorkers:'block',isMobile:mobile,hasTouch:mobile})
   const page=await context.newPage()
   page.setDefaultTimeout(12_000)
-  const writes=[]
+  const writes=[],registerReads=[]
+  let testRegister=false,registerOutage=false
   const headers={'access-control-allow-origin':origin,'access-control-allow-headers':'*','access-control-allow-methods':'GET,POST,HEAD,OPTIONS','access-control-expose-headers':'Content-Range'}
   try{
    await context.addCookies([{name:'sb-127-auth-token',value:'base64-'+encode(session),url:origin},{name:'uptilldawn-language',value:locale,url:origin},{name:'uptilldawn-language-source',value:'account',url:origin}])
@@ -58,6 +71,12 @@ try{
      key==='events'?[event]:
      key==='admin_counterparties'?[{id:contact,name:'Fixture Supplier',kind:'supplier',vat_number:null,
       enterprise_number:null,email:'fixture@example.invalid',street_address:null,postal_code:null,city:null,country_code:null}]:[]
+    if(testRegister&&key==='admin_counterparties'){
+     if(registerOutage)return r.fulfill({status:503,json:{message:'PRIVATE diagnostic'},headers:{...headers,'retry-after':'0','access-control-expose-headers':'Retry-After'}})
+     const offset=Number(loc.searchParams.get('offset')||'0'),limit=Number(loc.searchParams.get('limit')||'1000')
+     registerReads.push({offset,limit,order:loc.searchParams.get('order')})
+     json=registerFixture.slice(offset,offset+limit)
+    }
     if((r.request().headers().accept||'').includes('application/vnd.pgrst.object')&&Array.isArray(json))json=json[0]??null
     return r.fulfill({status:200,json,headers:{...headers,'content-range':'0-0/'+(Array.isArray(json)?json.length:1)}})
    })
@@ -74,6 +93,49 @@ try{
    }
    const otherPortals=[]
    page.on('framenavigated',frame=>{if(frame===page.mainFrame()&&frame.url().startsWith(origin+'/portals/'))otherPortals.push(frame.url())})
+   testRegister=true
+   for(const base of ['/admin/management/sponsors','/portals/administration/modules/sponsors']){
+    const [next,previous,retry,kind]=copy[locale]
+    const section=page.locator('[data-sponsor-register]')
+    if(beforeRegister){
+     await page.goto(origin+base+'?page=2')
+     await page.locator('main').getByText('Fixture relationship 001',{exact:true}).waitFor()
+     assert.equal(await page.locator('main').getByText('Fixture relationship 101',{exact:true}).count(),0)
+     assert.ok(registerReads.some(row=>row.offset===0&&row.limit===100))
+     console.log('Reproduced prior 100-row cutoff ignoring page=2',base)
+     continue
+    }
+    await page.goto(origin+base)
+    await section.getByText('Fixture relationship 001',{exact:true}).waitFor({timeout:4000})
+    assert.equal(await section.getByText('Fixture relationship 101',{exact:true}).count(),0)
+    assert.equal(await section.getByText(kind,{exact:true}).count(),100)
+    await tap(section.getByRole('link',{name:next,exact:true}))
+    await page.waitForURL(u=>u.pathname===base&&u.searchParams.get('page')==='2')
+    const result=section.getByText('Fixture relationship 101',{exact:true})
+    try{await result.waitFor({timeout:4500})}catch(error){
+     console.error('Register fixture trace',JSON.stringify(registerReads.slice(-10)),(await section.textContent())?.slice(0,420))
+     throw error
+    }
+    assert.equal(await section.getByRole('link',{name:next,exact:true}).count(),0)
+    registerOutage=true
+    await page.reload()
+    const retryLink=section.getByRole('link',{name:retry,exact:true})
+    await retryLink.waitFor()
+    assert.doesNotMatch(await section.textContent(),/PRIVATE/)
+    registerOutage=false
+    await tap(retryLink)
+    await result.waitFor()
+    assert.equal(page.url(),origin+base+'?page=2')
+    await tap(section.getByRole('link',{name:previous,exact:true}))
+    await page.waitForURL(u=>u.pathname===base&&!u.searchParams.has('page'))
+    assert.ok(registerReads.some(row=>row.offset===100&&row.limit===101&&row.order==='name.asc,id.asc'))
+    assert.deepEqual(writes,[])
+    console.log('PASS older relationships and same-portal retry',base,locale,mobile?'mobile':'desktop')
+   }
+   testRegister=false
+   registerReads.length=0
+   otherPortals.length=0
+   if(registerOnly||beforeRegister)continue
    await page.goto(origin+'/admin')
    await page.locator('main h1.font-black').waitFor({state:'visible'})
    await open('support','admin-sponsors')
