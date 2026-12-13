@@ -25,6 +25,14 @@ const server=createServer(async(req,res)=>{
 })
 await new Promise(r=>server.listen(0,'127.0.0.1',r))
 const origin='http://127.0.0.1:'+server.address().port
+const labelsOnly=process.env.UPT_BANK_PROVIDER_LABELS_ONLY==='1'
+const labelCopy={
+ nl:['Evenementnamen zijn niet beschikbaar.','Evenementnamen opnieuw laden'],
+ fr:['Les noms des événements sont indisponibles.','Recharger les noms des événements'],
+ en:['Event names are unavailable.','Reload event names'],
+ de:['Eventnamen sind nicht verfügbar.','Eventnamen neu laden'],
+}
+const oldMappedName='Fixture older mapped event'
 const settlementOnly=process.env.UPT_BANK_SETTLEMENT_ONLY==='1'
 const longHistory=process.env.UPT_BANK_SETTLEMENT_LONG_HISTORY==='1'
 const rows=Array.from({length:501},(_,n)=>({id:'10000000-0000-4000-8000-'+(n+1).toString(16).padStart(12,'0'),
@@ -43,7 +51,7 @@ const settlementCopy={
  de:['Anbieterauszahlungen mit Bankgutschriften abgleichen','Aktualisieren','Register unvollständig oder nicht verfügbar.','Keine verfügbaren Bank- oder Anbietertransaktionen.'],
 }
 const labels={nl:'Overzicht opnieuw laden',en:'Reload report',fr:'Recharger le rapport',de:'Bericht neu laden'}
-const mapping={id:'09f2211b-304a-4862-949d-fa6ecf150fd9',provider:'eventpay',external_event_id:'RAVE-FIXTURE',event_id:eventId,enabled:true}
+const mapping={id:'09f2211b-304a-4862-949d-fa6ecf150fd9',provider:'eventpay',external_event_id:'RAVE-FIXTURE',event_id:labelsOnly?previousEventId:eventId,enabled:true}
 const source='transaction_id,external_event_id,category,sale_reference,status,amount,currency,occurred_at\nTEST-1,RAVE-FIXTURE,bar,ORDER-1,paid,8.00,EUR,2026-12-05T12:00:00Z\n'
 const totals={bar:800,merch:0,tokens:0,tickets:0,topups:0}
 let browser
@@ -57,7 +65,7 @@ try{
    if(settlementOnly)await page.clock.install()
    await ctx.addCookies([{name:'sb-127-auth-token',value:'base64-'+encode(session),url:origin},{name:'uptilldawn-language',value:locale,url:origin},{name:'uptilldawn-language-source',value:'account',url:origin}])
    await ctx.routeWebSocket('**/*',ws=>ws.close())
-   let changes=0,mode='ready',reportReads=0,settlementReads=0
+   let changes=0,mode='ready',reportReads=0,settlementReads=0,eventLabelReads=0,labelFailure=false
    await ctx.route('**/*',async r=>{
     const loc=new URL(r.request().url()),method=r.request().method(),key=loc.pathname.split('/').at(-1)
     if(loc.origin===origin&&!loc.pathname.startsWith('/api'))return r.continue()
@@ -78,17 +86,24 @@ try{
     if(loc.origin===origin&&method==='GET'&&key==='provider-transactions'){
      reportReads++
      const exceptions={conflicts:mode==='partial'?null:[],unmatched:[],duplicates:[],pending:[]}
-     const report={events:[{eventId,netCents:totals,paidCents:totals,refundedCents:{...totals,bar:0},acceptedTransactions:1}],exceptions,totals,acceptedCount:1}
+     const report={events:[{eventId:labelsOnly?previousEventId:eventId,netCents:totals,paidCents:totals,refundedCents:{...totals,bar:0},acceptedTransactions:1}],exceptions,totals,acceptedCount:1}
      return r.fulfill({json:{report,transactionCount:1,eventPayRecordedCoverage:[]}})
     }
     if((loc.origin===origin&&method==='POST')||(loc.origin===database&&(method==='PATCH'||method==='DELETE'||method==='PUT'||method==='POST'&&!loc.pathname.startsWith('/rest/v1/rpc/')))){changes++}
     if(loc.origin!==database)return r.fulfill({status:404,json:{}})
     const headers={'access-control-allow-origin':origin,'access-control-allow-headers':'*','access-control-allow-methods':'GET,POST,HEAD,OPTIONS'}
     if(method==='OPTIONS')return r.fulfill({status:204,headers})
+    if(labelsOnly&&key==='events'&&loc.searchParams.get('id')?.startsWith('in.')){
+     assert.equal(loc.searchParams.get('id'),'in.('+previousEventId+')')
+     assert.equal(loc.searchParams.get('select'),'id,name')
+     eventLabelReads++
+     if(labelFailure)return r.fulfill({status:503,json:{code:'PGRST000',message:'PRIVATE diagnostic'},headers})
+     return r.fulfill({status:200,json:[{id:previousEventId,name:oldMappedName}],headers})
+    }
     let json=key==='upt_current_session_context'?[profile]:loc.pathname==='/auth/v1/user'?actor:
      key==='upt_is_admin'||key==='upt_can_manage_administration'?true:
      key==='upt_chat_unread_total'||key==='upt_notification_badge_count'?0:
-     key==='events'?[event,{...event,id:previousEventId,name:'Fictief vorig evenement'}]:[]
+     key==='events'?(labelsOnly?[event]:[event,{...event,id:previousEventId,name:'Fictief vorig evenement'}]):[]
     if((r.request().headers().accept||'').includes('application/vnd.pgrst.object')&&Array.isArray(json))json=json[0]??null
     return r.fulfill({status:200,json,headers})
    })
@@ -97,6 +112,7 @@ try{
 
    for(const path of ['/admin/management/banking','/portals/administration/modules/banking']){
     mode='ready'
+    labelFailure=labelsOnly
     const before=reportReads
     const target=origin+path+'?fixture=finance'
     await evidence?.start(page)
@@ -195,6 +211,23 @@ try{
     const tap=target=>mobile?target.tap({timeout:15000}):target.click({timeout:15000})
     await link.waitFor({timeout:15000})
     await file.setInputFiles({name:'fixture.csv',mimeType:'text/csv',buffer:Buffer.from(source)})
+    if(labelsOnly){
+     const [labelWarn,labelRetry]=labelCopy[locale]
+     await workspace.getByText(labelWarn,{exact:true}).waitFor()
+     const scopedBefore=eventLabelReads
+     labelFailure=false
+     await tap(workspace.getByRole('button',{name:labelRetry,exact:true}))
+     await workspace.getByRole('option',{name:new RegExp(oldMappedName)}).waitFor({state:'attached'})
+     await workspace.getByText(oldMappedName,{exact:true}).waitFor()
+     assert.equal(eventLabelReads,scopedBefore+1)
+     assert.equal(reportReads,before+1,'retrying labels must not reload the report')
+     assert.match(await file.inputValue(),/fixture\.csv$/)
+     assert.equal(await workspace.getByText(labelWarn,{exact:true}).count(),0)
+     assert.equal(page.url(),target)
+     assert.equal(changes,0)
+     console.log('PASS older event names and independent retry with CSV retained',path,locale,mobile?'mobile':'desktop')
+     continue
+    }
     mode='partial'
     await tap(retryReport)
     await report.getByRole('alert').waitFor({timeout:15000})
