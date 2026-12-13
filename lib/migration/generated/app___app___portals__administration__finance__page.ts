@@ -8,6 +8,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { randomUUID } from "node:crypto";
 import { validateUploadSecurity, safeUploadName } from "@/lib/upload-security";
 import { financialAttachmentPayload } from "@/lib/administration/financial-attachment-integrity";
+import { creditNoteDraftCurrency, isCreditNoteSource } from "@/lib/administration/credit-note-source";
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { getCurrentUser } from "@/lib/actions/auth";
@@ -156,13 +157,13 @@ export async function createDraft(formData: FormData) {
     if (kind === 'credit_note') {
         if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(originalInvoiceId))
             redirect(location + '?error=1');
-        const { data: original } = await supabase.from('admin_financial_documents').select('id,kind,status').eq('id', originalInvoiceId).single();
-        if (!original || !['sales_invoice', 'purchase_invoice'].includes(original.kind) || !['approved', 'issued', 'paid'].includes(original.status))
+        const { data: original } = await supabase.from('admin_financial_documents').select('id,kind,status,currency').eq('id', originalInvoiceId).single();
+        if (!isCreditNoteSource(original))
             redirect(location + '?error=1');
     }
     const { error } = await supabase.from('admin_financial_documents').insert({
         kind, document_number: documentNumber || null, net_amount: net, tax_amount: tax, event_id: eventId || null,
-        notes: notes || null, status: 'draft', currency: 'EUR', counterparty_id: counterpartyId || null, issue_date: issueDate || null, due_date: dueDate || null,
+        notes: notes || null, status: 'draft', currency: creditNoteDraftCurrency, counterparty_id: counterpartyId || null, issue_date: issueDate || null, due_date: dueDate || null,
         original_invoice_id: kind === 'credit_note' ? originalInvoiceId : null,
     });
     if (error)
