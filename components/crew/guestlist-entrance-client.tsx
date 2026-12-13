@@ -22,13 +22,25 @@ export type GuestlistEntry={
 }
 
 type Count = { checked: number; total: number }
-type Unconfirmed = { previous: number; expected: number; state: 'unknown' | 'unavailable' | 'same' | 'concurrent' }
+type Unconfirmed = { previous: number; expected: number; state: 'unknown' | 'unavailable' | 'same' | 'concurrent'; verified?:number }
 
 const recoveryCopy = {
   nl:{retry:'Status opnieuw ophalen',busy:'Status ophalen…',unknown:'De wijziging is mogelijk verwerkt. Controleer eerst de status voordat je opnieuw boekt.',unavailable:'De actuele status kon niet worden opgehaald. Er is niets opnieuw geboekt.',same:'De teller is ongewijzigd. Controleer met de verantwoordelijke wie binnen is voordat je opnieuw registreert.',concurrent:'De teller kwam anders uit dan verwacht of wijzigde tijdens het ophalen. Controleer de huidige status opnieuw.',totals:'Minstens één registratie is onbevestigd. Het overzicht toont de laatst opgehaalde aantallen.'},
   en:{retry:'Refresh guest status',busy:'Checking guest status…',unknown:'The change may have gone through. Check the current status before registering again.',unavailable:'Could not check the current status. No check-in was repeated.',same:'The count has not changed. Check with the shift lead who is inside before registering again.',concurrent:'The count was different from expected or changed during the check. Refresh the current status again.',totals:'At least one change is unconfirmed. The overview shows the last observed counts.'},
   fr:{retry:'Actualiser le statut',busy:'Vérification du statut…',unknown:'La modification a peut-être été enregistrée. Vérifiez le statut avant de recommencer.',unavailable:'Impossible de récupérer le statut actuel. Aucun pointage n’a été renvoyé.',same:'Le compteur est inchangé. Vérifiez avec le responsable qui est entré avant de réessayer.',concurrent:'Le compteur diffère du résultat attendu ou a changé pendant la vérification. Actualisez le statut.',totals:'Au moins une modification reste non confirmée. L’aperçu indique les derniers nombres observés.'},
   de:{retry:'Gästestatus aktualisieren',busy:'Status wird geprüft…',unknown:'Die Änderung wurde möglicherweise gespeichert. Prüfe den Status vor einer erneuten Buchung.',unavailable:'Der aktuelle Status konnte nicht gelesen werden. Keine Buchung wurde wiederholt.',same:'Der Zähler ist unverändert. Kläre mit der Schichtleitung, wer bereits eingelassen wurde.',concurrent:'Der Zähler weicht vom erwarteten Stand ab oder änderte sich während der Prüfung. Rufe den Status erneut ab.',totals:'Mindestens eine Änderung ist unbestätigt. Die Übersicht zeigt die zuletzt ermittelten Zahlen.'},
+} as const
+const reviewCopy={
+ nl:['Controleer het getoonde aantal met de verantwoordelijke. Vrijgeven wijzigt de telling niet.','Aantal gecontroleerd, knoppen vrijgeven'],
+ en:['Check the displayed count with the shift lead. Enabling the controls does not change it.','Count checked, enable controls'],
+ fr:['Vérifiez le compteur affiché avec le responsable. Réactiver les commandes ne le modifie pas.','Compteur vérifié, réactiver les commandes'],
+ de:['Prüfe den angezeigten Zähler mit der Schichtleitung. Die Freigabe ändert ihn nicht.','Zähler geprüft, Bedienelemente freigeben'],
+} as const
+const fields={
+ nl:['Gastnaam','Type gast','Aantal plaatsen','Notitie (optioneel)','Zoek in de gastenlijst'],
+ fr:['Nom de l’invité','Type d’invité','Nombre de places','Note (facultative)','Rechercher dans la liste des invités'],
+ en:['Guest name','Guest type','Number of places','Note (optional)','Search the guest list'],
+ de:['Gastname','Gasttyp','Anzahl der Plätze','Notiz (optional)','Gästeliste durchsuchen'],
 } as const
 
 function validCounts(checked:unknown,total:unknown):Count|null {
@@ -180,7 +192,7 @@ export function GuestlistEntranceClient({
     pendingRef.current=true
     const observedBefore=observed.current.get(entry.id)
     setPendingEntry(entry.id)
-    const update=(state:Unconfirmed['state'])=>setUnconfirmed(current=>({...current,[entry.id]:{...previous,state}}))
+    const update=(state:Unconfirmed['state'],verified?:number)=>setUnconfirmed(current=>({...current,[entry.id]:{...previous,state,verified}}))
     try{
       const s=createClient()
       const {data,error}=await bounded('interactive',signal=>s.from('event_guestlist_entries')
@@ -194,7 +206,7 @@ export function GuestlistEntranceClient({
       setEntries(current=>current.map(item=>item.id===entry.id?{
         ...item,spots_checked_in:count.checked,spots_total:count.total,last_checked_in_at:lastCheckedIn,
       }:item))
-      if(count.checked!==previous.expected){update(count.checked===previous.previous?'same':'concurrent');return}
+      if(count.checked!==previous.expected){update(count.checked===previous.previous?'same':'concurrent',observedBefore??0);return}
       setUnconfirmed(current=>{
         const next={...current}
         delete next[entry.id]
@@ -206,6 +218,16 @@ export function GuestlistEntranceClient({
       pendingRef.current=false
       setPendingEntry(null)
     }
+  }
+
+  function acknowledge(entryId:string,review:Unconfirmed){
+    if(!canCheckIn||pendingRef.current)return
+    setUnconfirmed(current=>{
+      if(current[entryId]!==review||review.verified!==(observed.current.get(entryId)??0))return current
+      const next={...current}
+      delete next[entryId]
+      return next
+    })
   }
 
   return <section className="space-y-4">
@@ -221,6 +243,7 @@ export function GuestlistEntranceClient({
 
     <div className="sticky top-0 z-10 space-y-2 rounded-2xl border bg-background/95 p-3 backdrop-blur">
       <input
+        aria-label={fields[locale][4]}
         value={query}
         onChange={event=>setQuery(event.target.value)}
         placeholder="Zoek naam, artiest, guest of notitie…"
@@ -293,19 +316,34 @@ export function GuestlistEntranceClient({
                 className="rounded-lg border px-3 py-2 font-semibold disabled:opacity-50">
                 {pendingEntry===entry.id?t.busy:t.retry}
               </button>
+              {uncertain.verified===(observed.current.get(entry.id)??0)&&<>
+                <p>{reviewCopy[locale][0]}</p>
+                <button type="button" disabled={!canCheckIn||pendingEntry!==null}
+                  onClick={()=>acknowledge(entry.id,uncertain)} className="rounded-lg border px-3 py-2 font-semibold disabled:opacity-50">
+                  {reviewCopy[locale][1]}
+                </button>
+              </>}
             </div>}
 
             {canManage&&<details className="mt-3 rounded-xl border p-3">
               <summary className="cursor-pointer text-sm font-semibold">Beheren</summary>
               <form action={updateGuestlistEntry} className="mt-3 grid gap-2 sm:grid-cols-2">
                 <input type="hidden" name="entry_id" value={entry.id}/>
-                <input name="name" required maxLength={240} defaultValue={entry.name} className="rounded-lg border bg-background p-2"/>
-                <select name="entry_type" defaultValue={entry.entry_type} className="rounded-lg border bg-background p-2">
-                  <option value="guest">Guest</option>
-                  <option value="artist">Artiest</option>
-                </select>
-                <input name="spots" type="number" min={Math.max(1,entry.spots_checked_in)} max="100" defaultValue={entry.spots_total} className="rounded-lg border bg-background p-2"/>
-                <input name="notes" maxLength={2000} defaultValue={entry.notes||''} placeholder="Notitie" className="rounded-lg border bg-background p-2"/>
+                <label className="grid gap-1"><span data-no-translate>{fields[locale][0]}</span>
+                  <input name="name" required maxLength={240} defaultValue={entry.name} className="min-w-0 rounded-lg border bg-background p-2"/>
+                </label>
+                <label className="grid gap-1"><span data-no-translate>{fields[locale][1]}</span>
+                  <select name="entry_type" aria-label={fields[locale][1]} defaultValue={entry.entry_type} className="min-w-0 rounded-lg border bg-background p-2">
+                    <option value="guest">Guest</option>
+                    <option value="artist">Artiest</option>
+                  </select>
+                </label>
+                <label className="grid gap-1"><span data-no-translate>{fields[locale][2]}</span>
+                  <input name="spots" type="number" min={Math.max(1,entry.spots_checked_in)} max="100" defaultValue={entry.spots_total} className="min-w-0 rounded-lg border bg-background p-2"/>
+                </label>
+                <label className="grid gap-1"><span data-no-translate>{fields[locale][3]}</span>
+                  <input name="notes" maxLength={2000} defaultValue={entry.notes||''} className="min-w-0 rounded-lg border bg-background p-2"/>
+                </label>
                 <button className="rounded-lg border px-3 py-2 font-bold sm:col-span-2">WIJZIGINGEN OPSLAAN</button>
               </form>
               <form action={removeGuestlistEntry} className="mt-2">
