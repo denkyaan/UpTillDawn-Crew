@@ -5,6 +5,8 @@ import type {readProviderTransactionOverview} from "@/lib/administration/provide
 import type {SupportedUiLocale} from "@/lib/locale-preferences"
 import {translateAppExtraUi} from "@/lib/ui-translation-catalog-app-extra"
 import {withRequestDeadline} from "@/lib/request-deadline"
+import {createClient} from "@/lib/supabase/crew-client"
+import {providerEventNameKey,readProviderEventNames} from "@/lib/administration/provider-event-names"
 
 const readDeadlineMs=8500
 const importDeadlineMs=20_000
@@ -37,6 +39,12 @@ const reportCopy={
  fr:['Recharger le rapport','Le rapport de transactions n’est pas confirmé. L’import CSV reste disponible si l’association est confirmée.','Les dernières transactions enregistrées ne sont pas confirmées.'],
  de:['Bericht neu laden','Der Transaktionsbericht konnte nicht bestätigt werden. Der CSV-Import bleibt bei bestätigter Zuordnung verfügbar.','Die zuletzt erfassten Transaktionen konnten nicht bestätigt werden.'],
 } as const
+const labelCopy={
+ nl:["Evenementnamen zijn niet beschikbaar.","Evenementnamen opnieuw laden"],
+ fr:["Les noms des événements sont indisponibles.","Recharger les noms des événements"],
+ en:["Event names are unavailable.","Reload event names"],
+ de:["Eventnamen sind nicht verfügbar.","Eventnamen neu laden"],
+} as const
 async function readMappings(signal:AbortSignal):Promise<Mapping[]>{
  const response=await fetch("/api/administration/provider-mappings",{cache:"no-store",signal})
  if(!response.ok)throw Error("Provider mappings unavailable")
@@ -62,7 +70,7 @@ async function readOverview(signal:AbortSignal):Promise<Overview>{
  return readProviderTransactionOverview(value)
 }
 
-export default function ProviderTransactionWorkspace({locale,events}:{locale:SupportedUiLocale;events:{id:string;name:string}[]}){
+export default function ProviderTransactionWorkspace({locale}:{locale:SupportedUiLocale}){
  const t=copy[locale],eventPay=eventPayCopy[locale],revision=useRef(0),importLock=useRef(false)
  const [retryReport,reportFailed,recordingUnknown]=reportCopy[locale]
  const [mappings,setMappings]=useState<Mapping[]>([]),[mappingId,setMappingId]=useState("")
@@ -92,13 +100,28 @@ export default function ProviderTransactionWorkspace({locale,events}:{locale:Sup
   return ()=>controller.abort()
  },[reportVersion])
  const overview=report.status==="ready"?report.overview:null
+ const eventRows=overview?.report.events.slice(0,50)??[]
+ const labelKey=providerEventNameKey([...mappings.map(mapping=>mapping.event_id),...eventRows.map(event=>event.eventId)])
+ const [labelResult,setLabelResult]=useState<{key:string;names:Map<string,string>|null}|null>(null)
+ const [labelVersion,setLabelVersion]=useState(0)
+ useEffect(()=>{
+  if(!labelKey)return
+  const controller=new AbortController()
+  const db=createClient()
+  void withRequestDeadline(readDeadlineMs,signal=>readProviderEventNames(labelKey,ids=>
+   db.from("events").select("id,name").in("id",ids).retry(false).abortSignal(signal)),controller.signal)
+   .then(names=>{if(!controller.signal.aborted)setLabelResult({key:labelKey,names})},
+    ()=>{if(!controller.signal.aborted)setLabelResult({key:labelKey,names:null})})
+  return ()=>controller.abort()
+ },[labelKey,labelVersion])
+ const labels=labelResult?.key===labelKey?labelResult.names:undefined
  const selected=mappings.find(m=>m.id===mappingId)??null
  const preview=selected&&csv!==null?validateProviderTransactionCsv(csv,selected.event_id,selected.external_event_id,500,selected.provider):null
  const money=(cents:number)=>new Intl.NumberFormat(locale,{style:"currency",currency:"EUR"}).format(cents/100)
  const recorded=selected?.provider==="eventpay"
   ?overview?.eventPayRecordedCoverage.find(row=>row.eventId===selected.event_id):null
  const dateTime=(value:string)=>new Intl.DateTimeFormat(locale,{dateStyle:"short",timeStyle:"short",timeZone:"Europe/Brussels"}).format(new Date(value))
- const eventName=(id:string)=>events.find(e=>e.id===id)?.name??id
+ const eventName=(id:string)=>labels?.get(id)??id
  function resetFile(){revision.current++;setFile(null);setCsv(null);setFeedback("")}
  async function chooseFile(event:ChangeEvent<HTMLInputElement>){
   const next=event.target.files?.[0],version=++revision.current
@@ -154,6 +177,10 @@ export default function ProviderTransactionWorkspace({locale,events}:{locale:Sup
   <header className="space-y-2"><h2 className="text-lg font-semibold">{t.title}</h2>
    <p className="text-sm text-muted-foreground">{t.intro}</p></header>
   <button type="button" disabled={loading||busy} onClick={()=>{resetFile();setLoading(true);setFailure(false);setMappingVersion(version=>version+1)}} className="rounded-lg border px-3 py-2 text-sm disabled:opacity-50">{t.refresh}</button>
+  {labels===null&&<div className="space-y-2" data-no-translate>
+   <p role="alert" className="text-sm text-destructive">{labelCopy[locale][0]}</p>
+   <button type="button" className="rounded-lg border px-3 py-2 text-sm" onClick={()=>{setLabelResult(null);setLabelVersion(value=>value+1)}}>{labelCopy[locale][1]}</button>
+  </div>}
   {loading&&<p role="status">{t.loading}</p>}
   {failure&&<p role="alert" className="text-sm text-destructive">{t.failed}</p>}
   {!loading&&!failure&&selected&&<div className="space-y-3 rounded-xl border p-3">
@@ -200,7 +227,7 @@ export default function ProviderTransactionWorkspace({locale,events}:{locale:Sup
      <p className="font-semibold">{t[category]}</p><p className="text-xl font-bold">{money(overview.report.totals[category])}</p>
     </div>)}</div>
     <h4 className="font-semibold">{t.events}</h4>
-    <ul className="divide-y rounded-xl border">{overview.report.events.slice(0,50).map(event=><li key={event.eventId} className="space-y-1 p-3 text-sm">
+    <ul className="divide-y rounded-xl border">{eventRows.map(event=><li key={event.eventId} className="space-y-1 p-3 text-sm">
      <strong>{eventName(event.eventId)}</strong>
      <p>{categories.map(c=>t[c]+": "+money(event.netCents[c])).join(" · ")}</p>
      <p className="text-muted-foreground">{t.walletLiability}: {money(event.netCents.topups)}</p>
