@@ -4,6 +4,7 @@ import { getCurrentUser } from '@/lib/actions/auth'
 import { ManagerOnly } from '@/components/auth/manager-only'
 import { StaffAvailability, StaffUnavailableMessage } from '@/components/auth/staff-availability'
 import { BriefingAnalysisFields } from '@/components/crew/briefing-analysis-fields'
+import { BriefingAttachmentCard } from '@/components/crew/briefing-attachment-card'
 import { BriefingMediaInput } from '@/components/crew/briefing-media-input'
 import { acknowledgeBriefing, acknowledgeInstruction, createBriefing, createPersonalInstruction, updateBriefing, updatePersonalInstruction } from '@/lib/actions/uptilldawn'
 import { AssignmentScopeFields, type AssignmentEvent, type AssignmentMembership, type AssignmentPerson, type AssignmentWorkplace } from '@/components/crew/assignment-scope-fields'
@@ -11,47 +12,16 @@ import { OperationalChecklistPanel } from '@/components/crew/operational-checkli
 import { PlatformAiAssistant } from '@/components/admin/platform-ai-assistant'
 import type { Tables } from '@/types/crew-database'
 import { RoleGuideBriefing } from '@/components/crew/role-guide-briefing'
-import { signedWorkMedia } from '@/lib/crew/signed-work-media'
+import { signedWorkMediaWithExpiry } from '@/lib/crew/signed-work-media'
 import { requestUiLocale } from '@/lib/server-locale'
 import { briefingScopeCopy } from '@/lib/events/briefing-scope-copy'
 
-function PhotoGallery({rows,urls}:{rows:Tables<'work_attachments'>[];urls:Map<string,string>}){
+function PhotoGallery({rows,urls,locale,expiresAt}:{rows:Tables<'work_attachments'>[];urls:Map<string,string>;locale:Awaited<ReturnType<typeof requestUiLocale>>;expiresAt:number}){
  if(!rows.length)return null
  return <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
   {rows.map(row=>{
    const url=urls.get(row.storage_path)
-   if(!url)return null
-
-   if(row.mime_type?.startsWith('video/')){
-    return <video key={row.id} src={url} controls playsInline className="h-48 w-full rounded-xl border bg-black object-contain"/>
-   }
-
-   if(row.mime_type?.startsWith('image/')){
-    return <a key={row.id} href={url} target="_blank" rel="noreferrer" className="overflow-hidden rounded-xl border bg-black/10">
-     {/* eslint-disable-next-line @next/next/no-img-element */}
-     <img src={url} alt="Media bij instructie" className="h-36 w-full object-cover"/>
-    </a>
-   }
-
-   const type =
-    row.mime_type==='application/pdf'?'PDF':
-    row.mime_type?.includes('wordprocessingml')?'DOCX':
-    row.mime_type?.includes('presentationml')?'PPTX':
-    row.mime_type?.includes('spreadsheetml')?'XLSX':
-    row.mime_type==='text/csv'?'CSV':
-    row.mime_type==='text/plain'?'TXT':
-    'Document'
-
-   return <a
-    key={row.id}
-    href={url}
-    target="_blank"
-    rel="noreferrer"
-    className="flex min-h-28 flex-col justify-between rounded-xl border bg-card p-4 hover:bg-muted"
-   >
-    <span className="text-xs font-bold uppercase tracking-wider text-muted-foreground">{type}</span>
-    <span className="font-bold">Document openen</span>
-   </a>
+   return <BriefingAttachmentCard key={row.id+':'+row.storage_path+':'+(url||'')} path={row.storage_path} mime={row.mime_type} locale={locale} initial={url?{url,expiresAt}:null}/>
   })}
  </div>
 }
@@ -100,14 +70,14 @@ export default async function Page({searchParams}:{searchParams?:Promise<{event?
  const eventNames=new Map(events.map(event=>[event.id,event.name]))
  const attachments:Tables<'work_attachments'>[]=[];const briefingIds=visibleBriefs.map(item=>item.id),personalIds=visiblePersonal.map(item=>item.id)
  if(briefingIds.length){const {data}=await s.from('work_attachments').select('*').in('briefing_id',briefingIds).order('created_at');attachments.push(...(data||[]))}if(personalIds.length){const {data}=await s.from('work_attachments').select('*').in('personal_instruction_id',personalIds).order('created_at');attachments.push(...(data||[]))}
- const signedAttachments=signedWorkMedia(attachments.map(attachment=>attachment.storage_path),(paths,seconds)=>s.storage.from('work-media').createSignedUrls(paths,seconds))
+ const signedAttachments=signedWorkMediaWithExpiry(attachments.map(attachment=>attachment.storage_path),(paths,seconds)=>s.storage.from('work-media').createSignedUrls(paths,seconds))
  const briefingPhotos=(id:string)=>attachments.filter(item=>item.briefing_id===id),instructionPhotos=(id:string)=>attachments.filter(item=>item.personal_instruction_id===id)
  const checklistOptions=manager?workplaces.map(workplace=>({
   id:workplace.id,
   eventId:workplace.event_id,
   label:`${eventNames.get(workplace.event_id)||'Evenement'} — ${workplace.name}`,
  })):[]
- const [photoUrls,locale]=await Promise.all([signedAttachments,requestUiLocale()])
+ const [{urls:photoUrls,expiresAt:attachmentsExpireAt},locale]=await Promise.all([signedAttachments,requestUiLocale()])
  const checklistLoading={
   nl:'Operationele checklists laden…',fr:'Chargement des listes de contrôle opérationnelles…',
   en:'Loading operational checklists…',de:'Operative Checklisten werden geladen…',
@@ -123,6 +93,6 @@ export default async function Page({searchParams}:{searchParams?:Promise<{event?
   </Suspense>
  </div>}
  {error&&<p>Instructies konden niet worden geladen.</p>}{!manager&&assignedEventIds.size>0&&!hasStaffInstruction&&<p className="rounded-xl border p-4 text-muted-foreground">Nog geen instructies voor jouw evenement.</p>}
- {visibleBriefs.map(briefing=><StaffAvailability key={briefing.id} available={staffCanReadBriefing(briefing)}><article className="space-y-3 rounded-xl border p-4"><h2 className="text-xl font-bold">{briefing.title} · v{briefing.version}</h2><p className="whitespace-pre-wrap">{briefing.body}</p><PhotoGallery rows={briefingPhotos(briefing.id)} urls={photoUrls}/>{manager?<ManagerOnly><form action={updateBriefing} className="grid gap-2 border-t pt-3"><input type="hidden" name="id" value={briefing.id}/><input name="title" defaultValue={briefing.title} required className="border bg-background p-2"/><textarea name="body" defaultValue={briefing.body} required className="border bg-background p-2"/><BriefingMediaInput/><button className="rounded-lg border p-2">Wijzig instructie + nieuwe bevestiging</button></form></ManagerOnly>:acks?.some(ack=>ack.briefing_id===briefing.id&&ack.version===briefing.version)?<p>INSTRUCTIE GELEZEN</p>:<form action={acknowledgeBriefing}><input type="hidden" name="id" value={briefing.id}/><button className="rounded-xl border p-3">INSTRUCTIE GELEZEN</button></form>}</article></StaffAvailability>)}
- {visiblePersonal.map(instruction=><StaffAvailability key={instruction.id} available={staffCanReadInstruction(instruction)}><article className="space-y-3 rounded-xl border border-violet-500 p-4"><h2 className="text-xl font-bold">Persoonlijk: {instruction.title} · v{instruction.version}</h2><p className="whitespace-pre-wrap">{instruction.body}</p><PhotoGallery rows={instructionPhotos(instruction.id)} urls={photoUrls}/>{manager?<ManagerOnly><form action={updatePersonalInstruction} className="grid gap-2 border-t pt-3"><input type="hidden" name="id" value={instruction.id}/><input name="title" defaultValue={instruction.title} required className="border bg-background p-2"/><textarea name="body" defaultValue={instruction.body} required className="border bg-background p-2"/><BriefingMediaInput/><button className="rounded-lg border p-2">Wijzig instructie + nieuwe bevestiging</button></form></ManagerOnly>:packs?.some(ack=>ack.instruction_id===instruction.id&&ack.version===instruction.version)?<p>Gelezen</p>:<form action={acknowledgeInstruction}><input type="hidden" name="id" value={instruction.id}/><button className="rounded-xl border p-3">Gelezen bevestigen</button></form>}</article></StaffAvailability>)}</main>
+ {visibleBriefs.map(briefing=><StaffAvailability key={briefing.id} available={staffCanReadBriefing(briefing)}><article className="space-y-3 rounded-xl border p-4"><h2 className="text-xl font-bold">{briefing.title} · v{briefing.version}</h2><p className="whitespace-pre-wrap">{briefing.body}</p><PhotoGallery rows={briefingPhotos(briefing.id)} urls={photoUrls} locale={locale} expiresAt={attachmentsExpireAt}/>{manager?<ManagerOnly><form action={updateBriefing} className="grid gap-2 border-t pt-3"><input type="hidden" name="id" value={briefing.id}/><input name="title" defaultValue={briefing.title} required className="border bg-background p-2"/><textarea name="body" defaultValue={briefing.body} required className="border bg-background p-2"/><BriefingMediaInput/><button className="rounded-lg border p-2">Wijzig instructie + nieuwe bevestiging</button></form></ManagerOnly>:acks?.some(ack=>ack.briefing_id===briefing.id&&ack.version===briefing.version)?<p>INSTRUCTIE GELEZEN</p>:<form action={acknowledgeBriefing}><input type="hidden" name="id" value={briefing.id}/><button className="rounded-xl border p-3">INSTRUCTIE GELEZEN</button></form>}</article></StaffAvailability>)}
+ {visiblePersonal.map(instruction=><StaffAvailability key={instruction.id} available={staffCanReadInstruction(instruction)}><article className="space-y-3 rounded-xl border border-violet-500 p-4"><h2 className="text-xl font-bold">Persoonlijk: {instruction.title} · v{instruction.version}</h2><p className="whitespace-pre-wrap">{instruction.body}</p><PhotoGallery rows={instructionPhotos(instruction.id)} urls={photoUrls} locale={locale} expiresAt={attachmentsExpireAt}/>{manager?<ManagerOnly><form action={updatePersonalInstruction} className="grid gap-2 border-t pt-3"><input type="hidden" name="id" value={instruction.id}/><input name="title" defaultValue={instruction.title} required className="border bg-background p-2"/><textarea name="body" defaultValue={instruction.body} required className="border bg-background p-2"/><BriefingMediaInput/><button className="rounded-lg border p-2">Wijzig instructie + nieuwe bevestiging</button></form></ManagerOnly>:packs?.some(ack=>ack.instruction_id===instruction.id&&ack.version===instruction.version)?<p>Gelezen</p>:<form action={acknowledgeInstruction}><input type="hidden" name="id" value={instruction.id}/><button className="rounded-xl border p-3">Gelezen bevestigen</button></form>}</article></StaffAvailability>)}</main>
 }
