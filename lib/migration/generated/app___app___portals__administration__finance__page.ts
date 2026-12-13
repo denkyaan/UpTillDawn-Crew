@@ -1,5 +1,6 @@
 // Generated from app/(app)/portals/administration/finance/page.tsx by modern/scripts/generate-original-actions.mjs. Do not edit.
 import "server-only"
+import { confirmFinancialAttachment, type FinancialAttachmentDb } from "@/lib/administration/financial-attachment-confirmation";
 import { canUseAdminFinance, financeWorkspaceField, financeWorkspacePath, officeFinancePath, adminFinancePath } from "@/lib/administration/finance-workspace";
 import { parseInvoiceLineForm } from "@/lib/administration/invoice-line-form";
 import { eligiblePaymentReminder, overdueCustomerInvoice, validReminderRecipient } from "@/lib/administration/payment-reminder-draft";
@@ -610,19 +611,22 @@ export async function uploadFinancialAttachment(formData: FormData) {
     const { error: uploadError } = await supabase.storage.from('admin-financial-attachments').upload(path, payload.bytes, { contentType: validation.mime, upsert: false });
     if (uploadError)
         redirect(location + '?error=1');
-    const { error: linkError } = await (supabase as unknown as SupabaseClient).from('admin_financial_attachments').insert({
+    const attachment = {
         document_id: documentId, storage_path: path, original_name: safeUploadName(file.name),
         mime_type: validation.mime, size_bytes: validation.size, uploaded_by: user.id,
         sha256: payload.sha256,
-    });
-    if (linkError) {
-        // Never leave orphan storage objects when metadata registration fails,
-        // including the race where another request inserted the same checksum.
-        const { error: cleanupError } = await supabase.storage.from('admin-financial-attachments').remove([path]);
-        if (cleanupError)
-            console.error('[Finance] attachment cleanup failed', cleanupError.message);
-        redirect(location + '?' + (linkError.code === '23505' ? 'duplicate=1' : 'error=1'));
+    };
+    const metadata = supabase as unknown as SupabaseClient;
+    const outcome = await confirmFinancialAttachment(metadata as unknown as FinancialAttachmentDb, attachment, () => metadata.from('admin_financial_attachments').insert(attachment));
+    if (outcome === 'duplicate') {
+        try {
+            await supabase.storage.from('admin-financial-attachments').remove([path]);
+        }
+        catch { /* Earlier file remains intact. */ }
+        redirect(location + '?duplicate=1');
     }
+    if (outcome === 'unconfirmed')
+        redirect(location + '?attachmentUnconfirmed=1');
     revalidatePath(officeFinancePath);
     revalidatePath(adminFinancePath);
     redirect(location);

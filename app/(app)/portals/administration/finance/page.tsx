@@ -1,3 +1,4 @@
+import {confirmFinancialAttachment,type FinancialAttachmentDb} from '@/lib/administration/financial-attachment-confirmation'
 import {canUseAdminFinance,financeWorkspaceField,financeWorkspacePath,officeFinancePath,adminFinancePath} from "@/lib/administration/finance-workspace"
 import {AdministrationUnavailable} from "@/components/administration/administration-unavailable"
 import {parseInvoiceLineForm} from '@/lib/administration/invoice-line-form'
@@ -41,10 +42,10 @@ const documentKinds = {
 const kindValues = ['purchase_invoice','sales_invoice','expense','credit_note','quote'] as const
 
 const uploadLabels = {
- nl:{upload:'Bijlage toevoegen',file:'Factuur, bestelbon of betalingsbewijs (PDF of afbeelding, max. 20 MB)',attachments:'Bijlagen',failed:'Bijlage kon niet worden opgeslagen.',duplicate:'Dit bestand is al als bijlage bij dit document opgeslagen; er is geen tweede kopie toegevoegd.',fingerprint:'SHA-256',scanPending:'Wacht op veiligheidsscan',scanFailed:'Scan mislukt; contacteer beheerder',scanBlocked:'Bijlage geblokkeerd',scanUnavailable:'Scanstatus niet beschikbaar'},
- fr:{upload:'Ajouter une pièce jointe',file:'Facture, bon de commande ou preuve de paiement (PDF ou image, 20 Mo max.)',attachments:'Pièces jointes',failed:'Impossible d’enregistrer le fichier.',duplicate:'Ce fichier est déjà joint à ce document. Aucune deuxième copie n’a été enregistrée.',fingerprint:'SHA-256',scanPending:'En attente du contrôle de sécurité',scanFailed:'Échec du scan ; contactez un administrateur',scanBlocked:'Pièce jointe bloquée',scanUnavailable:'État du scan indisponible'},
- en:{upload:'Attach document',file:'Invoice, purchase order or payment proof (PDF or image, max 20 MB)',attachments:'Attachments',failed:'Attachment could not be saved.',duplicate:'This file is already attached to this document. No duplicate copy was saved.',fingerprint:'SHA-256',scanPending:'Awaiting security scan',scanFailed:'Scan failed; contact an administrator',scanBlocked:'Attachment blocked',scanUnavailable:'Scan status unavailable'},
- de:{upload:'Beleg hinzufügen',file:'Rechnung, Bestellung oder Zahlungsnachweis (PDF oder Bild, max. 20 MB)',attachments:'Anhänge',failed:'Anhang konnte nicht gespeichert werden.',duplicate:'Diese Datei ist bereits angehängt. Es wurde keine zweite Kopie gespeichert.',fingerprint:'SHA-256',scanPending:'Warten auf Sicherheitsprüfung',scanFailed:'Scan fehlgeschlagen; Admin kontaktieren',scanBlocked:'Anhang gesperrt',scanUnavailable:'Scanstatus nicht verfügbar'},
+ nl:{upload:'Bijlage toevoegen',file:'Factuur, bestelbon of betalingsbewijs (PDF of afbeelding, max. 20 MB)',attachments:'Bijlagen',failed:'Bijlage kon niet worden opgeslagen.',duplicate:'Dit bestand is al als bijlage bij dit document opgeslagen; er is geen tweede kopie toegevoegd.',unconfirmed:'Opslaan van de bijlage is niet bevestigd. Controleer de bijlagenlijst van dit document voordat je opnieuw uploadt.',fingerprint:'SHA-256',scanPending:'Wacht op veiligheidsscan',scanFailed:'Scan mislukt; contacteer beheerder',scanBlocked:'Bijlage geblokkeerd',scanUnavailable:'Scanstatus niet beschikbaar'},
+ fr:{upload:'Ajouter une pièce jointe',file:'Facture, bon de commande ou preuve de paiement (PDF ou image, 20 Mo max.)',attachments:'Pièces jointes',failed:'Impossible d’enregistrer le fichier.',duplicate:'Ce fichier est déjà joint à ce document. Aucune deuxième copie n’a été enregistrée.',unconfirmed:'L’enregistrement de la pièce jointe n’est pas confirmé. Vérifiez la liste des pièces jointes de ce document avant de réessayer.',fingerprint:'SHA-256',scanPending:'En attente du contrôle de sécurité',scanFailed:'Échec du scan ; contactez un administrateur',scanBlocked:'Pièce jointe bloquée',scanUnavailable:'État du scan indisponible'},
+ en:{upload:'Attach document',file:'Invoice, purchase order or payment proof (PDF or image, max 20 MB)',attachments:'Attachments',failed:'Attachment could not be saved.',duplicate:'This file is already attached to this document. No duplicate copy was saved.',unconfirmed:'Saving the attachment could not be confirmed. Check this document’s attachment list before uploading again.',fingerprint:'SHA-256',scanPending:'Awaiting security scan',scanFailed:'Scan failed; contact an administrator',scanBlocked:'Attachment blocked',scanUnavailable:'Scan status unavailable'},
+ de:{upload:'Beleg hinzufügen',file:'Rechnung, Bestellung oder Zahlungsnachweis (PDF oder Bild, max. 20 MB)',attachments:'Anhänge',failed:'Anhang konnte nicht gespeichert werden.',duplicate:'Diese Datei ist bereits angehängt. Es wurde keine zweite Kopie gespeichert.',unconfirmed:'Das Speichern des Anhangs ist nicht bestätigt. Prüfe die Anhänge dieses Dokuments, bevor du die Datei erneut hochlädst.',fingerprint:'SHA-256',scanPending:'Warten auf Sicherheitsprüfung',scanFailed:'Scan fehlgeschlagen; Admin kontaktieren',scanBlocked:'Anhang gesperrt',scanUnavailable:'Scanstatus nicht verfügbar'},
 } as const
 const balanceStatus={
  nl:['Documentstanden konden niet volledig worden gecontroleerd.','Opnieuw controleren'],
@@ -570,25 +571,26 @@ async function uploadFinancialAttachment(formData:FormData) {
  const path=user.id+'/'+randomUUID()+'.'+validation.extension
  const {error:uploadError}=await supabase.storage.from('admin-financial-attachments').upload(path,payload.bytes,{contentType:validation.mime,upsert:false})
  if(uploadError) redirect(location+'?error=1')
- const {error:linkError}=await (supabase as unknown as SupabaseClient).from('admin_financial_attachments').insert({
+ const attachment={
   document_id:documentId,storage_path:path,original_name:safeUploadName(file.name),
   mime_type:validation.mime,size_bytes:validation.size,uploaded_by:user.id,
   sha256:payload.sha256,
- })
- if(linkError){
-  // Never leave orphan storage objects when metadata registration fails,
-  // including the race where another request inserted the same checksum.
-  const {error:cleanupError}=await supabase.storage.from('admin-financial-attachments').remove([path])
-  if(cleanupError)console.error('[Finance] attachment cleanup failed',cleanupError.message)
-  redirect(location+'?'+(linkError.code==='23505'?'duplicate=1':'error=1'))
  }
+ const metadata=supabase as unknown as SupabaseClient
+ const outcome=await confirmFinancialAttachment(metadata as unknown as FinancialAttachmentDb,attachment,
+  ()=>metadata.from('admin_financial_attachments').insert(attachment))
+ if(outcome==='duplicate'){
+  try{await supabase.storage.from('admin-financial-attachments').remove([path])}catch{/* Earlier file remains intact. */}
+  redirect(location+'?duplicate=1')
+ }
+ if(outcome==='unconfirmed')redirect(location+'?attachmentUnconfirmed=1')
  revalidatePath(officeFinancePath)
  revalidatePath(adminFinancePath)
  redirect(location)
 }
 
 export const dynamic = 'force-dynamic'
-export default async function FinancePage({searchParams,adminTool=false}:{searchParams:Promise<{error?:string;conflict?:string;duplicate?:string}>;adminTool?:boolean}) {
+export default async function FinancePage({searchParams,adminTool=false}:{searchParams:Promise<{error?:string;conflict?:string;duplicate?:string;attachmentUnconfirmed?:string}>;adminTool?:boolean}) {
  const access=await financeAccess(adminTool)
  const workspaceField=adminTool?<input type="hidden" name={financeWorkspaceField} value="admin"/>:null
  const locale = await requestUiLocale()
@@ -704,7 +706,7 @@ export default async function FinancePage({searchParams,adminTool=false}:{search
   <div data-finance-related-unavailable={kind}><p role="alert">{relatedCopy[index]}</p><a className="underline" href="">{relatedCopy[3]}</a></div>
  const balance=(id:string)=>balances!.get(id)!
  const retryQuery=new URLSearchParams()
- for(const key of ['error','conflict','duplicate'] as const)if(params[key]==='1')retryQuery.set(key,'1')
+ for(const key of ['error','conflict','duplicate','attachmentUnconfirmed'] as const)if(params[key]==='1')retryQuery.set(key,'1')
  const retryHref=financeWorkspacePath(adminTool)+(retryQuery.size?'?'+retryQuery.toString():'')
  const catalogueCopy={
   nl:['Evenementen of relaties konden niet volledig worden geladen. Laad de keuzelijsten opnieuw vóór je opslaat.','Keuzelijsten opnieuw laden','Huidige relatie niet beschikbaar'],
@@ -789,6 +791,7 @@ export default async function FinancePage({searchParams,adminTool=false}:{search
     <button type="submit" disabled={!catalogueReady} className="rounded-lg bg-violet-600 px-4 py-3 font-semibold text-white disabled:opacity-50">{t.save}</button>
    </form>
    {params.error==='1' && <p role="alert" className="mt-3 text-sm text-red-400">{t.error}</p>}
+   {params.attachmentUnconfirmed==='1' && <p role="alert" className="mt-3 text-sm text-amber-500">{uploadLabels[locale].unconfirmed}</p>}
    {params.duplicate==='1' && <p role="status" className="mt-3 text-sm text-amber-500">{uploadLabels[locale].duplicate}</p>}
    {params.conflict==='1' && <p role="alert" className="mt-3 text-sm text-red-400">{({nl:'Dit concept is intussen gewijzigd. Controleer de nieuwste inhoud voordat je opnieuw opslaat of goedkeurt.',fr:'Ce brouillon a été modifié entre-temps. Vérifiez son contenu actuel avant de l’enregistrer ou de l’approuver.',en:'This draft has changed. Review the latest content before saving or approving it again.',de:'Dieser Entwurf wurde inzwischen geändert. Prüfe den aktuellen Inhalt, bevor du ihn erneut speicherst oder genehmigst.'} as const)[locale]}</p>}
   </section>

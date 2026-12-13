@@ -29,6 +29,13 @@ const finance='/admin/management/finance',invoices='/admin/management/invoices',
 const id='bbb16c71-1399-436e-a5ea-a2f3eacc965d'
 const invoice={id,kind:'sales_invoice',status:'draft',gross_amount:10,net_amount:10,tax_amount:0,currency:'EUR',
  document_number:'INVOICE-FIXTURE',issue_date:'2026-03-08',due_date:'2026-04-08',created_at:'2026-03-08T10:00:00Z'}
+const attachmentConfirmationOnly=process.env.UPT_FINANCE_ATTACHMENT_CONFIRMATION_ONLY==='1'
+const attachmentConfirmation={
+ nl:'Opslaan van de bijlage is niet bevestigd.',
+ fr:'L’enregistrement de la pièce jointe n’est pas confirmé.',
+ en:'Saving the attachment could not be confirmed.',
+ de:'Das Speichern des Anhangs ist nicht bestätigt.',
+}
 const linesOnly=process.env.UPT_FINANCE_LINES_ONLY==='1'
 const cataloguesOnly=process.env.UPT_FINANCE_CATALOGUES_ONLY==='1'
 const fixtureId=(prefix,i)=>prefix+'000000-0000-4000-8000-'+String(i).padStart(12,'0')
@@ -157,6 +164,17 @@ try{
     if((r.request().headers().accept||'').includes('application/vnd.pgrst.object')&&Array.isArray(json))json=json[0]??null
     return r.fulfill({status:200,json,headers:{...headers,'content-range':Array.isArray(json)&&json.length===0?'*/0':'0-0/'+(Array.isArray(json)?json.length:1)}})
    })
+   if(attachmentConfirmationOnly){
+    for(const target of [finance,'/portals/administration/finance']){
+     const url=origin+target+'?attachmentUnconfirmed=1'
+     await page.goto(url,{waitUntil:'domcontentloaded'})
+     await page.getByRole('alert').filter({hasText:attachmentConfirmation[locale]}).waitFor()
+     assert.equal(page.url(),url,'stay in the exact workspace when confirming an attachment')
+     assert.equal(draftSaves+unexpectedWrites,0)
+     console.log('PASS attachment confirmation warning in the same workspace',target,locale,mobile?'mobile':'desktop')
+    }
+    continue
+   }
    const tap=target=>mobile?target.tap({timeout:15_000}):target.click({timeout:15_000})
    const path=target=>page.waitForURL(u=>u.pathname===target,{timeout:12_000})
    const nav=mobile?page.locator('nav').filter({has:page.locator('#role-navigation-subtabs')}):page.locator('aside nav')
