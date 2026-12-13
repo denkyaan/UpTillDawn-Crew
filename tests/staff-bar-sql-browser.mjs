@@ -445,9 +445,16 @@ export async function exerciseStaffRegisterBrowser({actorId,scope,privateBackend
     const formattedVouchers=halves=>new Intl.NumberFormat(language).format(halves/2)
     async function verifyShiftTotal(receipt){
      const verified=page.locator('[data-staff-shift-total="verified"]')
-     const expectedCash=formattedCash(previousTotals.bookedCashCents+(receipt?.cashCents??0))
-     await verified.locator('[data-staff-shift-cash]').filter({hasText:expectedCash}).waitFor()
-     assert.equal(await verified.locator('[data-staff-shift-cash]').textContent(),expectedCash)
+     await verified.waitFor()
+     if(merch||tokens){
+      const expectedCash=formattedCash(previousTotals.bookedCashCents+(receipt?.cashCents??0))
+      await verified.locator('[data-staff-shift-cash]').filter({hasText:expectedCash}).waitFor()
+      assert.equal(await verified.locator('[data-staff-shift-cash]').textContent(),expectedCash)
+     }else{
+      const expectedVouchers=formattedVouchers(previousTotals.redeemedHalfUnits+(receipt?.redeemedHalfUnits??0))
+      await verified.locator('[data-staff-shift-vouchers]').filter({hasText:expectedVouchers}).waitFor()
+      assert.equal(await verified.locator('[data-staff-shift-cash]').count(),0,'paper-voucher checkout has no cash total')
+     }
      if(merch)assert.equal(await verified.locator('[data-staff-shift-before]').textContent(),
       formattedCash(previousTotals.originalCashSalesCents+(receipt?.originalCents??0)))
      else assert.equal(await verified.locator('[data-staff-shift-vouchers]').textContent(),
@@ -1011,7 +1018,11 @@ export async function exerciseStaffRegisterBrowser({actorId,scope,privateBackend
       await activate(button(retry))
       await register().getByText(recorded,{exact:true}).waitFor()
       assert.equal(await page.locator('[data-staff-'+station+'-receipt]').textContent(),committed.receiptId)
-      assert.equal(await page.locator('[data-staff-shift-cash]').textContent(),formattedCash(0),'the recovered receipt belongs to the old shift')
+      if(merch||tokens)assert.equal(await page.locator('[data-staff-shift-cash]').textContent(),formattedCash(0),'the recovered receipt belongs to the old shift')
+      else{
+       assert.equal(await page.locator('[data-staff-shift-vouchers]').textContent(),formattedVouchers(0),'the recovered receipt belongs to the old shift')
+       assert.equal(await page.locator('[data-staff-shift-cash]').count(),0)
+      }
       await activate(button(next))
       await tile().waitFor()
       assert.deepEqual(calls,['discover','discover','receipt','receipt','receipt','catalogue'])
