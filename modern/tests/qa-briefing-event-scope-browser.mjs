@@ -5,6 +5,7 @@ import {join,resolve} from 'node:path'
 import {chromium} from 'playwright'
 import {builtBrowserChunkEvidence} from '../tooling/chromium-source-evidence.mjs'
 
+const verifyMedia=process.env.UPT_BRIEFING_MEDIA_ONLY==='1'
 const verifyUnconfirmed=process.env.UPT_BRIEFING_UNCONFIRMED_ONLY==='1'
 const port=55426, origin='http://127.0.0.1:'+port, database='http://127.0.0.1:54321'
 assert.equal(process.env.BOT_SUPABASE_URL,database,'DISPOSABLE_CI_DATABASE_REQUIRED')
@@ -56,6 +57,14 @@ const checklistHealthCopy={
  fr:['Nouvelle checklist','Poste de travail','Type de checklist','Nom de la checklist','Description (facultative)','Photo justificative','Impossible de charger les checklists.','Impossible de charger les points de la checklist.'],
  de:['Neue Checkliste','Arbeitsplatz','Checklistenart','Name der Checkliste','Beschreibung (optional)','Nachweisfoto','Checklisten konnten nicht geladen werden.','Checklistenpunkte konnten nicht geladen werden.'],
 }
+const briefingId='23465119-46ae-4a56-a8ca-f7ac330aee7e'
+const photoFixture={id:'fixture-briefing-photo',briefing_id:briefingId,storage_path:'fixture/briefing.png',mime_type:'image/png'}
+const mediaCopy={
+ nl:['Bijlage niet beschikbaar.','Bijlage opnieuw laden','Foto bij instructie'],
+ en:['Attachment unavailable.','Reload attachment','Instruction photo'],
+ fr:['Pièce jointe indisponible.','Recharger la pièce jointe','Photo de l’instruction'],
+ de:['Anhang nicht verfügbar.','Anhang neu laden','Foto zur Anweisung'],
+}
 const photoItem={id:'fixture-check-photo',checklist_id:'c-two',label:'Fixture required checklist photo',required:true,requires_photo:true,
  sort_order:1,completed_at:null,completed_by:null,photo_path:null}
 const server=createServer(async(req,res)=>{
@@ -77,7 +86,7 @@ try{
     await ctx.addCookies([{name:'sb-127-auth-token',value:'base64-'+encode(session),url:origin},
      {name:'uptilldawn-language',value:locale,url:origin},{name:'uptilldawn-language-source',value:'account',url:origin}])
     await ctx.routeWebSocket('**/*',ws=>ws.close())
-    let role='admin', outage=false,templateMode='normal',checklistMode='normal'
+    let role='admin', outage=false,templateMode='normal',checklistMode='normal',mediaAttempts=0,mediaActive=false
     const [templateField,notMatched,templateFailed]=templateCopy[locale]
     const reads=[],writes=[],actionPosts=[]
     const headers={'access-control-allow-origin':origin,'access-control-allow-headers':'*','access-control-allow-methods':'GET,POST,HEAD,OPTIONS'}
@@ -93,6 +102,21 @@ try{
 
      if(loc.origin!==database)return r.fulfill({status:404,json:{}})
      if(method==='OPTIONS')return r.fulfill({status:204,headers})
+     if(mediaActive&&loc.pathname.includes('/storage/v1/object/sign/work-media')){
+      const signed='/object/sign/work-media/'+photoFixture.storage_path+'?token=fixture-only'
+      if(method==='POST'){
+       if(loc.pathname.endsWith('/work-media')){
+        assert.deepEqual(r.request().postDataJSON().paths,[photoFixture.storage_path])
+        return r.fulfill({status:200,json:[{path:photoFixture.storage_path,error:'PRIVATE signing diagnostic'}],headers})
+       }
+       assert.equal(loc.pathname,'/storage/v1/object/sign/work-media/'+photoFixture.storage_path)
+       mediaAttempts++
+       return r.fulfill({status:mediaAttempts===1?403:200,json:mediaAttempts===1?{message:'PRIVATE signing diagnostic'}:{signedURL:signed},headers})
+      }
+      assert.equal(method,'GET')
+      assert.equal(loc.searchParams.get('token'),'fixture-only')
+      return r.fulfill({status:200,contentType:'image/png',body:Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZsAAAAASUVORK5CYII=','base64'),headers})
+     }
      if((key==='operational_checklists'&&checklistMode==='list')||(key==='checklist_items'&&checklistMode==='items'))
       return r.fulfill({status:503,json:{code:'PGRST000',message:'PRIVATE diagnostic'},
        headers:{...headers,'retry-after':'0','access-control-expose-headers':'Retry-After'}})
@@ -110,6 +134,8 @@ try{
       ['upt_chat_unread_total','upt_notification_badge_count'].includes(key)?0:
       key==='responsible_assignments'?[{event_id:two,workplace_id:postTwo}]:
       key==='event_members'?[{event_id:two,user_id:actorId}]:
+      mediaActive&&key==='briefings'?[{id:briefingId,event_id:two,workplace_id:postTwo,title:'Fixture briefing with photo',body:'Read these instructions',version:1}]:
+      mediaActive&&key==='work_attachments'?[photoFixture]:
       key==='events'?(role==='admin'?events:[events[1]]):
       key==='workplaces'?(role==='admin'?posts:[posts[1]]):
       key==='operational_checklists'?lists:key==='checklist_items'?[photoItem]:key==='operational_checklist_templates'?(templateMode==='foreign'?[templates[1]]:templates):[]
@@ -124,6 +150,36 @@ try{
     const create=page.locator('form').filter({has:page.locator('[data-briefing-create]')})
     const chooser=create.locator('select[name=event_id]')
     const checklist=page.locator('[data-operational-checklist-ready]')
+    if(!old&&!verifyUnconfirmed){
+     mediaActive=true
+     for(const path of paths){
+      mediaAttempts=0
+      const target=origin+path+'?event='+two+'&workplace='+postTwo
+      await goto(target)
+      await chooser.waitFor()
+      const article=page.locator('article').filter({hasText:'Fixture briefing with photo'})
+      await article.locator('p.whitespace-pre-wrap').filter({hasText:'Read these instructions'}).waitFor()
+      const [unavailable,reload,photo]=mediaCopy[locale]
+      const draft=article.locator('textarea[name=body]')
+      await draft.fill('Unsaved edit')
+      await article.getByText(unavailable,{exact:true}).waitFor({timeout:3500})
+      await touch(article.getByRole('button',{name:reload,exact:true}))
+      await article.getByRole('button',{name:reload,exact:true}).waitFor()
+      assert.equal(mediaAttempts,1)
+      assert.doesNotMatch(await article.textContent(),/PRIVATE/)
+      await touch(article.getByRole('button',{name:reload,exact:true}))
+      const image=article.getByRole('img',{name:photo,exact:true})
+      await image.waitFor()
+      await page.waitForFunction(()=>Array.from(document.images).some(img=>img.src.includes('/fixture/briefing.png')&&img.naturalWidth===1))
+      assert.equal(await draft.inputValue(),'Unsaved edit')
+      assert.equal(page.url(),target)
+      assert.equal(mediaAttempts,2)
+      assert.deepEqual(writes,[])
+      console.log('PASS scoped attachment retry preserves briefing edit',path,locale,mobile?'mobile':'desktop')
+     }
+     mediaActive=false
+     if(verifyMedia)return
+    }
     if(verifyUnconfirmed){
      const target=origin+'/briefings?event='+two
      await goto(target)

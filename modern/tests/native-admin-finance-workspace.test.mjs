@@ -130,3 +130,98 @@ test('Operational work queue creates a Brussels deadline and rejects a conflicti
  assert.equal(invalid.status,422)
  assert.equal(writes.length,2)
 })
+
+const approveBilling='components/administration/billing-profile.tsx#approve'
+const revision='2035-09-10T12:00:00.123456Z'
+const syntheticBase='01234567'
+const enterprise=syntheticBase+String(97-Number(syntheticBase)%97).padStart(2,'0')
+const billingRecord={singleton:true,updated_at:revision,name:'Fixture organisation',street_address:'Fixture street 1',
+ postal_code:'1000',city:'Fixture city',country_code:'BE',enterprise_number:enterprise,
+ vat_number:'BE'+enterprise,peppol_endpoint:'0208:'+enterprise,iban:'',tax_registration:''}
+function profileFixture({profile=billingRecord,writeRows=[{singleton:true}],readError=null,writeError=null,role='admin'}={}){
+ const changes=[],reads=[]
+ const actor={id,role,effective_role:role,approved:true,account_blocked:false,is_owner:false}
+ const db={auth:{getUser:async()=>({data:{user:{id}},error:null})},
+  rpc:async name=>({data:name==='upt_current_session_context'?[actor]:name==='upt_is_admin'?role==='admin':null,error:null}),
+  from(table){
+   assert.equal(table,'admin_billing_profile')
+   let columns,changeset
+   const filters=[]
+   const q={select(value){columns=value;return q},eq(k,v){filters.push([k,v]);return q},
+    update(value){changeset=value;return q},
+    async maybeSingle(){reads.push({columns,filters});return {data:profile,error:readError}},
+    then(ok,bad){changes.push({columns,filters,changeset});return Promise.resolve({data:writeRows,error:writeError}).then(ok,bad)},
+   }
+   return q
+  }}
+ return {db,reads,changes}
+}
+test('billing approval is recorded only for exactly the validated current revision',async()=>{
+ const f=profileFixture()
+ const res=await finalAdminDetailsResponse(request(approveBilling,{version:revision,admin_finance_workspace:'admin'}),f.db,approveBilling)
+ assert.equal(res.status,200)
+ assert.equal((await res.json()).refresh,true)
+ assert.deepEqual(f.reads,[{columns:'*',filters:[['singleton',true]]}])
+ assert.equal(f.changes.length,1)
+ const [write]=f.changes
+ assert.deepEqual(write.filters,[['singleton',true],['updated_at',revision]])
+ assert.equal(write.columns,'singleton')
+ assert.equal(write.changeset.approved_by,id)
+ assert.ok(Number.isFinite(Date.parse(write.changeset.approved_at)))
+ assert.deepEqual(Object.keys(write.changeset),['approved_by','approved_at'])
+})
+test('invalid, expired and unwritable billing profiles do not appear approved in either workspace',async()=>{
+ for(const [options,version,expectsWrite] of [
+  [{profile:null},revision,false],
+  [{readError:new Error('Synthetic read failure')},revision,false],
+  [{},'old-revision',false],
+  [{profile:{...billingRecord,peppol_endpoint:''}},revision,false],
+  [{writeRows:[]},revision,true],
+  [{writeError:{code:'503'}},revision,true],
+ ]){
+  for(const admin of [false,true]){
+   const f=profileFixture(options)
+   const fields={version,...(admin?{admin_finance_workspace:'admin'}:{})}
+   const res=await finalAdminDetailsResponse(request(approveBilling,fields),f.db,approveBilling)
+   assert.deepEqual(await res.json(),{redirect:(admin?'/admin/management/finance/billing':'/portals/administration/modules/settings')+'?billing=error'})
+   assert.equal(f.changes.length,expectsWrite?1:0)
+  }
+ }
+ const officeNoApproval=profileFixture({role:'staff'})
+ assert.equal((await finalAdminDetailsResponse(request(approveBilling,{version:revision}),officeNoApproval.db,approveBilling)).status,422)
+ assert.deepEqual(officeNoApproval.reads,[])
+ assert.deepEqual(officeNoApproval.changes,[])
+})
+
+test('finance contact updates stay in the selected workspace and never pretend a missing row saved',async()=>{
+ const action='app/(app)/portals/administration/finance/page.tsx#updateCounterparty'
+ for(const [admin,writeRows] of [[false,[{id}]],[true,[{id}]],[false,[]]]){
+  const actor={id,role:'admin',effective_role:'admin',approved:true,account_blocked:false,is_owner:false}
+  const writes=[]
+  const db={
+   auth:{getUser:async()=>({data:{user:{id}},error:null})},
+   rpc:async name=>({data:name==='upt_current_session_context'?[actor]:name==='upt_is_admin'?true:null,error:null}),
+   from(table){
+    assert.equal(table,'admin_counterparties')
+    let value,columns
+    const filters=[]
+    const q={update(patch){value=patch;return q},eq(k,v){filters.push([k,v]);return q},
+     select(fields){columns=fields;return q},
+     then(ok,bad){writes.push({value,columns,filters});return Promise.resolve({data:writeRows,error:null}).then(ok,bad)},
+    }
+    return q
+   }
+  }
+  const fields={counterparty_id:id,name:' Synthetic partner ',kind:'supplier',country_code:' be ',email:'test@example.invalid',
+   payment_terms_days:'30',...(admin?{admin_finance_workspace:'admin'}:{})}
+  const response=await finalFinanceResponse(request(action,fields),db,action)
+  assert.deepEqual(await response.json(),{redirect:(admin?'/admin/management/finance':'/portals/administration/finance')+(writeRows.length?'':'?error=1')})
+  assert.deepEqual(writes,[{value:{name:'Synthetic partner',kind:'supplier',email:'test@example.invalid',street_address:null,
+   postal_code:null,city:null,country_code:'BE',iban:null,bic:null,payment_terms_days:30,vat_number:null,
+   enterprise_number:null,peppol_endpoint:null},columns:'id',filters:[['id',id]]}])
+  writes.length=0
+  assert.deepEqual(await (await finalFinanceResponse(request(action,{...fields,payment_terms_days:'366'}),db,action)).json(),
+   {redirect:(admin?'/admin/management/finance':'/portals/administration/finance')+'?error=1'})
+  assert.deepEqual(writes,[])
+ }
+})
