@@ -83,6 +83,8 @@ try{
      key==='upt_chat_unread_total'||key==='upt_notification_badge_count'?0:
      key==='events'?(exact===null?[{id:listedId,name:'Fictief recent'}]:exact==='eq.'+eventId?[{id:eventId,name:'Fictief ouder'}]:[]):[]
     if((r.request().headers().accept||'').includes('application/vnd.pgrst.object')&&Array.isArray(json))json=json[0]??null
+    if(key==='events'&&exact===null&&Array.isArray(json))
+     return r.fulfill({status:200,json,headers:{...headers,'access-control-expose-headers':'Content-Range','content-range':(json.length?`0-${json.length-1}`:'*')+'/'+json.length}})
     return r.fulfill({status:200,json,headers})
    })
    const page=await ctx.newPage()

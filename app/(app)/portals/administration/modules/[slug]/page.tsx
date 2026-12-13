@@ -204,29 +204,36 @@ export default async function AdministrationModulePage({params,searchParams,admi
  const inventoryPage=typeof requestedPage==="string"&&/^[1-9][0-9]{0,3}$/.test(requestedPage)&&Number.isSafeInteger(parsedPage)?parsedPage:1
  const inventoryPageSize=100
  const inventoryStart=(inventoryPage-1)*inventoryPageSize
- const inventoryFilterEvents=slug==="inventory" ? await supabase.from("events").select("id,name").order("start_at",{ascending:false}).limit(100) : null
+ const inventoryFilterEvents=slug==="inventory"?await readCompleteRowPages((from,to)=>
+  supabase.from("events").select("id,name",{count:"exact"}).order("start_at",{ascending:false,nullsFirst:false}).order("id").range(from,to),
+  event=>event?.id).catch(()=>null):null
  const candidateEvent=slug==="inventory"&&typeof requestedEvent==="string"&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(requestedEvent)?requestedEvent.toLowerCase():null
- const listedEvent=candidateEvent?inventoryFilterEvents?.data?.find(event=>event.id===candidateEvent):null
+ const listedEvent=candidateEvent?inventoryFilterEvents?.find(event=>event.id===candidateEvent):null
  const olderEvent=candidateEvent&&!listedEvent?await supabase.from("events").select("id,name").eq("id",candidateEvent).maybeSingle():null
- const selectedEvent=listedEvent?.id??olderEvent?.data?.id??null
+ const confirmedInventoryEvent=listedEvent??(!olderEvent?.error&&olderEvent?.data?.id===candidateEvent?olderEvent.data:null)
+ const selectedEvent=confirmedInventoryEvent?.id??null
  const inventoryPath=adminTool?"/admin/management/inventory":"/portals/administration/modules/inventory"
  const inventoryScopeUnavailable=slug==="inventory"&&Boolean(requestedEvent)&&!selectedEvent
- const inventoryEventChoices=[...(inventoryFilterEvents?.data??[]),...(olderEvent?.data?[olderEvent.data]:[])]
+ const useInventoryPicker=(inventoryFilterEvents?.length??0)>100
+ const inventoryShortcuts=inventoryFilterEvents?.slice(0,useInventoryPicker?20:100)??[]
+ const inventoryEventChoices=[...inventoryShortcuts,...(confirmedInventoryEvent&&!inventoryShortcuts.some(event=>event.id===confirmedInventoryEvent.id)?[confirmedInventoryEvent]:[])]
  const inventorySummaryResponse=slug==="inventory"&&!inventoryScopeUnavailable
   ? await supabase.rpc("upt_administration_inventory_discrepancy_summary",selectedEvent?{p_event:selectedEvent}:{},{get:true})
   : null
  const inventorySummary=inventorySummaryResponse?.error?null:readAdministrationInventorySummary(inventorySummaryResponse?.data)
- const documentEventRows=slug==="documents"?await supabase.from("events").select("id,name").order("start_at",{ascending:false}).limit(100):null
+ const documentEvents=slug==="documents"?await readCompleteRowPages((from,to)=>
+  supabase.from("events").select("id,name",{count:"exact"}).order("start_at",{ascending:false,nullsFirst:false}).order("id").range(from,to),
+  event=>event?.id).catch(()=>null):null
  const requestedDocumentId=slug==="documents"&&typeof requestedEvent==="string"&&/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(requestedEvent)
   ?requestedEvent.toLowerCase():null
- const listedDocumentEvent=requestedDocumentId?documentEventRows?.data?.find(event=>event.id===requestedDocumentId):null
+ const listedDocumentEvent=requestedDocumentId?documentEvents?.find(event=>event.id===requestedDocumentId):null
  // Old saved event/document links are still meaningful outside the latest 100.
  // Resolve only the requested ID through the signed event scope; never widen.
  const olderDocumentEvent=requestedDocumentId&&!listedDocumentEvent
   ?await supabase.from("events").select("id,name").eq("id",requestedDocumentId).maybeSingle():null
  const confirmedDocumentEvent=listedDocumentEvent??(!olderDocumentEvent?.error&&olderDocumentEvent?.data?.id===requestedDocumentId?olderDocumentEvent.data:null)
  const documentEventId=confirmedDocumentEvent?.id??null
- const documentEventChoices=[...(documentEventRows?.data??[]),...(!listedDocumentEvent&&confirmedDocumentEvent?[confirmedDocumentEvent]:[])]
+ const documentEventChoices=[...(documentEvents??[]),...(!listedDocumentEvent&&confirmedDocumentEvent?[confirmedDocumentEvent]:[])]
  const documentScopeReadFailed=Boolean(olderDocumentEvent?.error)
  const documentScopeUnavailable=slug==="documents"&&Boolean(requestedEvent)&&!documentScopeReadFailed&&!confirmedDocumentEvent
  const documentWorkplaceRows=documentEventId?await supabase.from("workplaces").select("id,name").eq("event_id",documentEventId).order("name"):null
@@ -299,6 +306,10 @@ export default async function AdministrationModulePage({params,searchParams,admi
   : null
  const inventoryEventNames=new Map([...inventoryEventChoices,...(inventoryEvents?.data??[])].map(event=>[event.id,event.name]))
  const locale=await requestUiLocale()
+ const inventoryPickerCopy={
+  nl:['Kies uit alle evenementen','Filter toepassen'],fr:['Choisir parmi tous les événements','Appliquer le filtre'],
+  en:['Choose from all events','Apply filter'],de:['Aus allen Veranstaltungen wählen','Filter anwenden'],
+ }[locale]
  const pontoSetupAccess=slug==="banking"?await integrationManagementAccess():null
  const u=ui[locale]
  const documentRetryLabel=({nl:"Opnieuw proberen",fr:"Réessayer",en:"Try again",de:"Erneut versuchen"} as const)[locale]
@@ -425,11 +436,11 @@ export default async function AdministrationModulePage({params,searchParams,admi
    <h2 className="text-lg font-semibold">{({nl:"Eventdocumenten en bijlagen",fr:"Documents d’événement et pièces jointes",en:"Event documents and attachments",de:"Veranstaltungsdokumente und Anhänge"} as const)[locale]}</h2>
    <p className="text-sm text-muted-foreground">{({nl:"Gebruik de bestaande beveiligde documentbibliotheek. Een bijlage wordt pas toegankelijk na de veiligheidscontrole en volgens de rol- en eventrechten.",fr:"Utilisez la bibliothèque sécurisée existante. Une pièce jointe n’est disponible qu’après contrôle de sécurité et selon les droits du rôle et de l’événement.",en:"Use the existing protected document library. Attachments are released only after security checks and within event/role permissions.",de:"Die bestehende geschützte Dokumentbibliothek verwenden. Anhänge werden erst nach der Sicherheitsprüfung und gemäß Rollen- und Veranstaltungsrechten freigegeben."} as const)[locale]}</p>
    {documentScopeUnavailable&&<p role="alert" className="text-sm text-red-500" data-no-translate>{unavailableDocumentEvent[locale]}</p>}
-   {(documentEventRows?.error||documentScopeReadFailed||documentWorkplaceRows?.error)&&<div className="space-y-2" data-no-translate>
+   {(documentEvents===null||documentScopeReadFailed||documentWorkplaceRows?.error)&&<div className="space-y-2" data-no-translate>
     <p role="alert" className="text-sm text-red-500">{u.notAvailable}</p>
     <a href="" className="inline-flex rounded-lg border px-3 py-2 text-sm font-semibold">{documentRetryLabel}</a>
    </div>}
-   {(!documentEventRows?.error||documentEventChoices.length>0)&&<form method="get" className="flex flex-wrap items-end gap-3">
+   {(documentEvents!==null||documentEventChoices.length>0)&&<form method="get" className="flex flex-wrap items-end gap-3">
     <label className="grid flex-1 gap-1 text-sm">{({nl:"Kies een evenement",fr:"Choisissez un événement",en:"Choose an event",de:"Veranstaltung wählen"} as const)[locale]}
      <select name="event" defaultValue={documentEventId??""} className="rounded-lg border bg-background p-3" required><option value="">{({nl:"Evenement kiezen…",fr:"Choisir un événement…",en:"Select an event…",de:"Veranstaltung auswählen…"} as const)[locale]}</option>{documentEventChoices.map(event=><option key={event.id} value={event.id}>{event.name}</option>)}</select>
     </label>
@@ -523,12 +534,21 @@ export default async function AdministrationModulePage({params,searchParams,admi
     {(current.realIsAdmin||current.isOwner)&&<Link prefetch={false} href={adminTool?"/admin/management/promotion-discipline":"/portals/administration/promotion-discipline"} className="rounded-lg border px-4 py-2 text-sm font-semibold hover:border-violet-400">{({nl:"Strikes en blokkeringen",fr:"Avertissements et blocages",en:"Strikes and restrictions",de:"Verwarnungen und Sperren"} as const)[locale]}</Link>}
    </div>
   </section>}
-  {inventoryScopeUnavailable&&<p role="status" data-inventory-scope-unavailable="true" className="rounded-xl border p-4 text-sm">
+  {inventoryScopeUnavailable&&!olderEvent?.error&&<p role="status" data-inventory-scope-unavailable="true" className="rounded-xl border p-4 text-sm">
    {({nl:"Dit evenement is niet beschikbaar. Kies een ander evenement of open alle materialen.",fr:"Cet événement n’est pas disponible. Choisissez un autre événement ou ouvrez tous les articles.",en:"This event is unavailable. Choose another event or open all items.",de:"Diese Veranstaltung ist nicht verfügbar. Wähle eine andere Veranstaltung oder öffne alle Artikel."} as const)[locale]}
   </p>}
   {slug==="inventory"&&<section className="rounded-2xl border bg-card p-5" data-no-translate>
    <h2 className="text-lg font-semibold">{({nl:"Filter op evenement",fr:"Filtrer par événement",en:"Filter by event",de:"Nach Veranstaltung filtern"} as const)[locale]}</h2>
-   {inventoryFilterEvents?.error&&<p className="mt-2 text-sm text-muted-foreground">{({nl:"Evenementen konden niet worden geladen.",fr:"Impossible de charger les événements.",en:"Events could not be loaded.",de:"Veranstaltungen konnten nicht geladen werden."} as const)[locale]}</p>}
+   {(inventoryFilterEvents===null||olderEvent?.error)&&<EventChoiceReadFailure locale={locale}/>}
+   {useInventoryPicker&&inventoryFilterEvents&&<form method="get" action={inventoryPath} data-inventory-event-picker className="mt-3 flex flex-wrap items-end gap-3">
+    <label className="grid flex-1 gap-1 text-sm">{inventoryPickerCopy[0]}
+     <select name="event" defaultValue={selectedEvent??""} required className="rounded-lg border bg-background p-2">
+      <option value="" disabled>{inventoryPickerCopy[0]}</option>
+      {inventoryFilterEvents.map(event=><option key={event.id} value={event.id}>{event.name}</option>)}
+     </select>
+    </label>
+    <button className="rounded-lg border px-3 py-2 text-sm font-semibold">{inventoryPickerCopy[1]}</button>
+   </form>}
    <div className="mt-3 flex flex-wrap gap-2">
     <Link prefetch={false} href={inventoryPath} aria-current={!selectedEvent&&!inventoryScopeUnavailable?"page":undefined} className={`rounded-lg border px-3 py-2 text-sm ${!selectedEvent&&!inventoryScopeUnavailable?"border-violet-500 font-semibold":"hover:border-violet-400"}`}>{({nl:"Alle evenementen",fr:"Tous les événements",en:"All events",de:"Alle Veranstaltungen"} as const)[locale]}</Link>
     {inventoryEventChoices.map(event=><Link prefetch={false} key={event.id} href={`${inventoryPath}?event=${encodeURIComponent(event.id)}`} aria-current={selectedEvent===event.id?"page":undefined} className={`rounded-lg border px-3 py-2 text-sm ${selectedEvent===event.id?"border-violet-500 font-semibold":"hover:border-violet-400"}`}>{event.name}</Link>)}
