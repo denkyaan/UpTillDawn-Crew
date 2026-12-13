@@ -1,3 +1,4 @@
+import {browserTimeoutSignal} from '../browser-timeout-signal.ts'
 import type {SupabaseClient} from '@supabase/supabase-js'
 import type {Database} from '@/types/crew-database'
 import {signedWorkMedia} from '../crew/signed-work-media.ts'
@@ -17,7 +18,7 @@ export async function readPriceListFiles(db:SupabaseClient<Database>,eventId:str
    .select('id,event_id,workplace_id,kind,is_active,title,file_name,storage_path',{count:'exact'})
    .eq('event_id',eventId).eq('kind','technical').eq('is_active',true).like('title','Prijslijst ·%')
    .in('workplace_id',[...desks]).order('created_at',{ascending:false}).order('id').limit(maxDocuments)
-   .abortSignal(AbortSignal.timeout(6000))
+   .abortSignal(browserTimeoutSignal(6000))
   if(error||!Array.isArray(data)||data.length>maxDocuments)return unavailablePriceListFiles
   const seen=new Set<string>()
   const rows:Array<Omit<File,'url'>&{path:string}>=[]

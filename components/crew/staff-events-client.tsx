@@ -1,5 +1,6 @@
 "use client"
 
+import {browserTimeoutSignal} from '@/lib/browser-timeout-signal'
 import {useEffect,useMemo,useState} from "react"
 import Link from "next/link"
 import {useRouter} from "next/navigation"
@@ -59,7 +60,7 @@ function EventDocuments({eventId,locale}:{eventId:string;locale:SupportedUiLocal
   let alive=true
   void(async()=>{
    try{
-    const result=await db.from("event_documents").select("id,title,kind,description,file_name,file_size_bytes,storage_path,offline_critical,audience,workplace_id").eq("event_id",eventId).eq("is_active",true).order("created_at",{ascending:false}).abortSignal(AbortSignal.timeout(12_000))
+    const result=await db.from("event_documents").select("id,title,kind,description,file_name,file_size_bytes,storage_path,offline_critical,audience,workplace_id").eq("event_id",eventId).eq("is_active",true).order("created_at",{ascending:false}).abortSignal(browserTimeoutSignal(12_000))
     if(result.error)throw result.error
     const data=(result.data??[]) as Document[]
     if(!alive)return
@@ -177,7 +178,7 @@ export function StaffEventsClient({userId,focusEvent}:{userId:string;focusEvent?
   let alive=true
   void(async()=>{
    try{
-    const signal=AbortSignal.timeout(14_000)
+    const signal=browserTimeoutSignal(14_000)
     // These remain per-user RLS-protected requests: no elevated API keys and
     // no route-specific Worker SSR, only the verified server layout.
     const [ev,mem,sh,avail,info]=await boundedQueries([
@@ -202,7 +203,7 @@ export function StaffEventsClient({userId,focusEvent}:{userId:string;focusEvent?
     const limited=visible.filter(e=>e.max_joiners!==null).map(e=>e.id)
     if(limited.length){
      try{
-      const result=await db.rpc("upt_event_staff_capacity",{p_event_ids:limited}).abortSignal(AbortSignal.timeout(6000))
+      const result=await db.rpc("upt_event_staff_capacity",{p_event_ids:limited}).abortSignal(browserTimeoutSignal(6000))
       if(alive&&!result.error)setCounts(new Map((result.data??[]).map(row=>[row.event_id,row.confirmed])))
      }catch{/* Leave the limit visible without inventing a confirmed total. */}
     }

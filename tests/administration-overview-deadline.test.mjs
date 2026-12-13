@@ -4,7 +4,7 @@ import {readFileSync} from 'node:fs'
 const dashboard=readFileSync('components/administration/administration-overview-dashboard.tsx','utf8')
 
 test('Administration overview has a shared deadline across every data and label request',()=>{
- assert.match(dashboard,/const overviewSignal=AbortSignal\.timeout\(12_000\)/)
+ assert.match(dashboard,/const overviewSignal=browserTimeoutSignal\(12_000\)/)
  const querySection=dashboard.slice(dashboard.indexOf('const [hours,inventory,contracts,financial,rosters,notifications,events,draftDocuments,automationRuns]'),dashboard.indexOf('const labels='))
  assert.equal((querySection.match(/\.abortSignal\(overviewSignal\)/g)||[]).length,9)
  assert.match(dashboard,/upt_administration_timesheet_labels[\s\S]*?\.abortSignal\(overviewSignal\)/)

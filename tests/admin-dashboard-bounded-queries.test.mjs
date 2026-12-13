@@ -5,7 +5,7 @@ import {boundedQueries} from '../lib/administration/bounded-queries.ts'
 const source=readFileSync('app/(app)/admin/page.tsx','utf8')
 
 test('Admin thirteen concurrent reads have one deadline and a four-request cap',()=>{
- assert.match(source,/const adminOverviewSignal=AbortSignal\.timeout\(15_000\)/)
+ assert.match(source,/const adminOverviewSignal=browserTimeoutSignal\(15_000\)/)
  assert.match(source,/\[events,sessions,pendingIns,pendingOuts,incidents,assignments,shifts,profiles,workplaces,syncIssues,responsibleAssignments,pendingProfiles,operationalAlerts\]=await boundedQueries\(\[/)
  const batch=source.slice(source.indexOf(']=await boundedQueries(['),source.indexOf('],4)'))
  assert.equal((batch.match(/\.abortSignal\(adminOverviewSignal\)/g)||[]).length,13)

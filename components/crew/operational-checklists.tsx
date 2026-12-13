@@ -1,3 +1,4 @@
+import {browserTimeoutSignal} from '@/lib/browser-timeout-signal'
 import { signedWorkMedia } from '@/lib/crew/signed-work-media'
 import { createClient } from '@/lib/supabase/crew-server'
 import { ChecklistTemplatePanel } from './checklist-template-panel'
@@ -73,7 +74,7 @@ export async function OperationalChecklistPanel({
     <a href="" className="inline-flex py-2 font-semibold underline">{copy.retry}</a>
   </section>
   const s=await createClient()
-  const deadline=AbortSignal.timeout(7000)
+  const deadline=browserTimeoutSignal(7000)
   // Read only allowed checklist rows before looking up related labels.
   // PostgREST relationship embedding makes this read depend on both
   // unrelated RLS joins even when there are no matching checklists.

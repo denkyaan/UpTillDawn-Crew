@@ -20,8 +20,8 @@ test('primary Administration overview retains its seven priorities and loads met
 })
 
 test('20 secondary subtab queries have an 8s AbortSignal and an independent 10s hard stop',()=>{
- assert.match(extra,/const statusSignal=AbortSignal\.timeout\(8_000\)/)
- assert.match(extra,/const hardStopSignal=AbortSignal\.timeout\(10_000\)/)
+ assert.match(extra,/const statusSignal=browserTimeoutSignal\(8_000\)/)
+ assert.match(extra,/const hardStopSignal=browserTimeoutSignal\(10_000\)/)
  assert.match(extra,/hardStopSignal\.addEventListener\("abort",\(\)=>resolve\(null\),\{once:true\}\)/)
  assert.match(extra,/Promise\.race\(\[/)
  assert.match(extra,/boundedQueries\(\[/)
@@ -50,7 +50,7 @@ test('Administration secondary metrics use a maximum four-request pool while ret
  assert.match(extra,/cursor\+\+/)
  assert.match(extra,/boundedQueries\(\[/)
  assert.match(extra,/\],4\)\.catch\(\(\)=>null\)/)
- assert.match(extra,/const hardStopSignal=AbortSignal\.timeout\(10_000\)/)
+ assert.match(extra,/const hardStopSignal=browserTimeoutSignal\(10_000\)/)
 })
 
 test('Administration initial page is available without Worker-side database fan-out',()=>{

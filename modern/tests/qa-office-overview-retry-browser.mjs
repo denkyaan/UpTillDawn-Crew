@@ -41,6 +41,7 @@ try{
   const ctx=await browser.newContext({locale,serviceWorkers:'block',viewport:{width:mobile?390:1280,height:844},isMobile:mobile,hasTouch:mobile})
   try{
    await ctx.addCookies([{name:'sb-127-auth-token',value:'base64-'+encode(session),url:origin},{name:'uptilldawn-language',value:locale,url:origin},{name:'uptilldawn-language-source',value:'account',url:origin}])
+   await ctx.addInitScript(()=>Object.defineProperty(AbortSignal,'timeout',{value:undefined}))
    await ctx.routeWebSocket('**/*',ws=>ws.close())
    let stage='unknown',financeReads=0,writes=0
    await ctx.route('**/*',async r=>{
@@ -61,6 +62,8 @@ try{
      key==='upt_is_admin'||key==='upt_can_manage_administration'?true:
      key==='upt_my_portal_assignments'?[{portal:'administration',role:'administrative_staff',approved:true,revoked_at:null}]:
      key==='upt_chat_unread_total'||key==='upt_notification_badge_count'?0:[]
+    if(stage==='legacy-admin'&&key==='events'&&method==='GET')
+     json=[{id:caseId,name:'Fictieve geplande gebeurtenis',start_at:'2034-01-02T18:35:00Z',end_at:'2034-01-02T21:00:00Z',status:'published'}]
     if(stage==='unknown'&&key==='inventory_items'&&method==='GET')
      json=[{id:caseId,name:'Fictieve voorraad',missing_quantity:3,damaged_quantity:0}]
     if((r.request().headers().accept||'').includes('application/vnd.pgrst.object')&&Array.isArray(json))json=json[0]??null
@@ -94,6 +97,11 @@ try{
    assert.equal(await notices.getByText('0',{exact:true}).count(),1)
    assert.equal(await reload.count(),0)
    assert.equal(new URL(page.url()).pathname,'/portals/administration')
+   stage='legacy-admin'
+   await page.goto(origin+'/admin',{waitUntil:'domcontentloaded'})
+   await page.getByText('Fictieve geplande gebeurtenis',{exact:true}).first().waitFor()
+   assert.equal(await page.locator('[data-app-error]').count(),0)
+   assert.equal(new URL(page.url()).pathname,'/admin')
    assert.equal(writes,0)
    await evidence?.finish(page)
    console.log('PASS Office overview: unknown count, failed same-page retry, then confirmed zero',locale,mobile?'mobile':'desktop')

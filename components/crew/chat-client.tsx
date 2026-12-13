@@ -1,5 +1,6 @@
 'use client'
 
+import {browserTimeoutSignal} from '@/lib/browser-timeout-signal'
 import {withRequestDeadline} from '@/lib/request-deadline'
 /* eslint-disable @next/next/no-img-element */
 // Regression contract: Enter = nieuwe regel · verzenden gebeurt met de knop.
@@ -217,7 +218,7 @@ export function ChatClient({channels,defaultChannelId,userId,crewDirectory,isAdm
       typingLastAttempt=Date.now()
       try{
         const {data,error}=await supabase.rpc('upt_chat_typing_users',{p_channel:channelId})
-          .abortSignal(AbortSignal.timeout(7000))
+          .abortSignal(browserTimeoutSignal(7000))
         if(!alive)return
         if(error){typingRetryAfter=Date.now()+15_000;return}
         const entries=new Map<string,{name:string;expires:number}>()
@@ -275,7 +276,7 @@ export function ChatClient({channels,defaultChannelId,userId,crewDirectory,isAdm
       void supabase.removeChannel(signal)
       void supabase.removeChannel(summaries)
       if(navigator.onLine)
-        void supabase.rpc('upt_set_chat_typing',{p_channel:channelId,p_active:false}).abortSignal(AbortSignal.timeout(5000))
+        void supabase.rpc('upt_set_chat_typing',{p_channel:channelId,p_active:false}).abortSignal(browserTimeoutSignal(5000))
     }
   // eslint-disable-next-line react-hooks/exhaustive-deps
   },[effectiveSelected])
@@ -333,7 +334,7 @@ export function ChatClient({channels,defaultChannelId,userId,crewDirectory,isAdm
       inFlight=true;lastAttempt=Date.now()
       try{
         const {data,error}=await db.from('messages').select('*').eq('channel_id',channelId)
-          .order('created_at',{ascending:false}).order('id',{ascending:false}).limit(100).abortSignal(AbortSignal.timeout(9000))
+          .order('created_at',{ascending:false}).order('id',{ascending:false}).limit(100).abortSignal(browserTimeoutSignal(9000))
         if(!alive)return
         if(error){setStatus('Berichten konden niet worden geladen.');return}
         const ordered=((data||[]) as Tables<'messages'>[]).reverse()
@@ -343,14 +344,14 @@ export function ChatClient({channels,defaultChannelId,userId,crewDirectory,isAdm
         const replyTargets:Record<string,Tables<'messages'>>={}
         if(missingReplyIds.length){
           const {data:replyRows}=await db.from('messages').select('*').in('id',missingReplyIds)
-            .abortSignal(AbortSignal.timeout(9000))
+            .abortSignal(browserTimeoutSignal(9000))
           for(const row of (replyRows||[]) as Tables<'messages'>[])replyTargets[row.id]=row
         }
         const grouped:Record<string,Attachment[]>={}
         if(ids.length){
           const {data:rows}=await db.from('message_attachments')
             .select('message_id,storage_path,mime_type').in('message_id',ids)
-            .abortSignal(AbortSignal.timeout(9000))
+            .abortSignal(browserTimeoutSignal(9000))
           const now=Date.now()
           for(const [path,entry] of signedCache)if(entry.expires<=now)signedCache.delete(path)
           const paths=[...new Set((rows||[]).map(row=>row.storage_path).filter((path):path is string=>Boolean(path)))]
@@ -556,7 +557,7 @@ export function ChatClient({channels,defaultChannelId,userId,crewDirectory,isAdm
     stateLastAttemptRef.current=now
     try{
       const {data,error}=await createClient().rpc('upt_chat_channel_summaries')
-        .abortSignal(AbortSignal.timeout(8000))
+        .abortSignal(browserTimeoutSignal(8000))
       if(error||!data){stateFailureRef.current++;return}
       stateFailureRef.current=0
       setChannelStates(Object.fromEntries((data as ChatSummary[]).map(item=>[item.channel_id,item])))
@@ -578,7 +579,7 @@ export function ChatClient({channels,defaultChannelId,userId,crewDirectory,isAdm
     readLastAttemptRef.current[effectiveSelected]=nowMs
     const s=createClient()
     const {error}=await s.rpc('upt_mark_chat_read',{p_channel:effectiveSelected})
-      .abortSignal(AbortSignal.timeout(7000))
+      .abortSignal(browserTimeoutSignal(7000))
     if(error)return
     const now=new Date().toISOString()
     setChannelStates(previous=>{
@@ -595,7 +596,7 @@ export function ChatClient({channels,defaultChannelId,userId,crewDirectory,isAdm
     if(active&&now-typingThrottleRef.current<1200)return
     if(active)typingThrottleRef.current=now
     const s=createClient()
-    void s.rpc('upt_set_chat_typing',{p_channel:effectiveSelected,p_active:active}).abortSignal(AbortSignal.timeout(6000))
+    void s.rpc('upt_set_chat_typing',{p_channel:effectiveSelected,p_active:active}).abortSignal(browserTimeoutSignal(6000))
     if(typingStopTimerRef.current)window.clearTimeout(typingStopTimerRef.current)
     if(active)typingStopTimerRef.current=window.setTimeout(()=>void setTyping(false),2500)
   }

@@ -61,7 +61,7 @@ test('notification polling avoids concurrent request storms without removing bad
  assert.match(layout,/attemptAt-lastRefreshAttemptAt\.current<20_000/)
  assert.match(layout,/400\+seed%6500/)
  assert.match(layout,/refreshInFlight\.current=true/)
- assert.match(layout,/finally\{refreshInFlight\.current=false\}/)
+ assert.match(layout,/finally\{clearTimeout\(badgeTimer\);refreshInFlight\.current=false\}/)
  assert.match(layout,/document\.visibilityState==='hidden'/)
  assert.match(layout,/\]=await boundedQueries\(\[/)
  assert.match(layout,/\],3\)/)

@@ -1,4 +1,5 @@
 "use client"
+import {browserTimeoutSignal} from '@/lib/browser-timeout-signal'
 import Link from "next/link"
 import {Suspense,useEffect,useMemo,useState} from "react"
 import {boundedQueries} from "@/lib/administration/bounded-queries"
@@ -24,7 +25,7 @@ async function loadOverviewData(db:ReturnType<typeof createClient>,currentUserId
  // Without a shared deadline, one stalled query keeps the SSR skeleton visible.
  // PostgREST turns an aborted request into a non-null .error; the existing
  // hasDataError/priority rendering then shows "status unavailable", never 0.
- const overviewSignal=AbortSignal.timeout(12_000)
+ const overviewSignal=browserTimeoutSignal(12_000)
  const [hours,inventory,contracts,financial,rosters,notifications,events,draftDocuments,automationRuns]=await boundedQueries([
   db.from("timesheets").select("id,event_id,user_id,submitted_at",{count:"exact"}).eq("status","submitted").order("submitted_at",{ascending:false}).limit(5).abortSignal(overviewSignal),
   db.from("inventory_items").select("id,name,missing_quantity,damaged_quantity",{count:"exact"}).or("missing_quantity.gt.0,damaged_quantity.gt.0").order("name").limit(5).abortSignal(overviewSignal),
@@ -65,7 +66,7 @@ export function AdministrationOverviewDashboard({locale,currentUserId,admin}:{lo
   // The PostgREST abort signal alone is not a guaranteed UI deadline when
   // Supabase Auth or the network stalls. Settle into a truthful unavailable
   // state rather than displaying the skeleton forever.
-  const stop=AbortSignal.timeout(16_000)
+  const stop=browserTimeoutSignal(16_000)
   const hardStop=new Promise<null>(resolve=>{
    stop.addEventListener("abort",()=>resolve(null),{once:true})
   })

@@ -116,12 +116,14 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
     if(!force&&attemptAt-lastRefreshAttemptAt.current<20_000)return
     lastRefreshAttemptAt.current=attemptAt
     refreshInFlight.current=true
+    const badgeController=new AbortController()
+    const badgeTimer=setTimeout(()=>badgeController.abort(),9_000)
     try{
     const now=new Date()
     const nowIso=now.toISOString()
     // Keep routine nav badges responsive during Supabase gateway timeouts.
     // Failed reads must settle; they must not accumulate on the next focus.
-    const badgeSignal=AbortSignal.timeout(9_000)
+    const badgeSignal=badgeController.signal
     const incidentKey=`uptilldawn-last-incidents-view:${user.id}`
     const taskKey=`uptilldawn-last-tasks-view:${user.id}`
     let incidentSince=window.localStorage.getItem(incidentKey)
@@ -133,6 +135,19 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
     // memberships, responsible assignments, incident and task directory.
     // Preserve role UI and the chat/notification freshness while avoiding
     // >8 PostgREST calls on every portal focus or tab refresh.
+    const badgeQueries=[
+      supabase.rpc("upt_chat_unread_total").abortSignal(badgeSignal),
+      supabase.from("crew_notifications").select("id,link,kind").eq("user_id",user.id).is("read_at",null).limit(500).abortSignal(badgeSignal),
+    ] as const
+    const applyNotificationBadges=(rows: {link:string|null}[]|null)=>{
+      setNotificationMissed(rows?.length||0)
+      const featureCounts:Record<string,number>={}
+      for(const row of rows||[]){
+        const key=featureForNotificationLink(row.link)
+        if(key)featureCounts[key]=(featureCounts[key]||0)+1
+      }
+      setNotificationFeatureCounts(featureCounts)
+    }
     const dedicatedPortal=pathname.startsWith("/portals/promotion")||
       pathname.startsWith("/portals/administration")
     if(dedicatedPortal){
@@ -141,24 +156,15 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
         {data:unreadNotifications},
         {data:activeShifts},
       ]=await boundedQueries([
-        supabase.rpc("upt_chat_unread_total").abortSignal(badgeSignal),
-        supabase.from("crew_notifications").select("id,link,kind")
-          .eq("user_id",user.id).is("read_at",null).limit(500).abortSignal(badgeSignal),
+        ...badgeQueries,
         supabase.from("shifts").select("scheduled_start,scheduled_end")
           .eq("user_id",user.id).neq("status","cancelled")
           .lte("scheduled_start",nowIso).gte("scheduled_end",nowIso).limit(1).abortSignal(badgeSignal),
       ],2)
-      const noticeRows=unreadNotifications||[]
       setChatMissed(Number(chatUnreadTotal||0))
-      setNotificationMissed(noticeRows.length)
-      const featureCounts:Record<string,number>={}
-      for(const notice of noticeRows){
-        const key=featureForNotificationLink(notice.link)
-        if(key)featureCounts[key]=(featureCounts[key]||0)+1
-      }
-      setNotificationFeatureCounts(featureCounts)
-      setContext({assignedEvent:false,assignedWorkplaceRole:Boolean(activeShifts?.length),
-        eventActive:Boolean(activeShifts?.length),shiftActive:Boolean(activeShifts?.length)})
+      applyNotificationBadges(unreadNotifications)
+      const shiftActive=Boolean(activeShifts?.length)
+      setContext({assignedEvent:false,assignedWorkplaceRole:shiftActive,eventActive:shiftActive,shiftActive})
       return
     }
     const [
@@ -173,41 +179,27 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
       supabase.from("event_members").select("event_id,event_role").eq("user_id",user.id).abortSignal(badgeSignal),
       supabase.from("shifts").select("event_id,workplace_id,scheduled_start,scheduled_end,status").eq("user_id",user.id).neq("status","cancelled").abortSignal(badgeSignal),
       supabase.from("responsible_assignments").select("event_id,workplace_id").eq("user_id",user.id).abortSignal(badgeSignal),
-      supabase.rpc("upt_chat_unread_total").abortSignal(badgeSignal),
-      supabase.from("crew_notifications").select("id,link,kind").eq("user_id",user.id).is("read_at",null).limit(500).abortSignal(badgeSignal),
+      ...badgeQueries,
     ],3)
-    const notificationRows=unreadNotifications||[]
-    setNotificationMissed(notificationRows.length)
-    const featureCounts:Record<string,number>={}
-    for(const notification of notificationRows){
-      const key=featureForNotificationLink(notification.link)
-      if(key)featureCounts[key]=(featureCounts[key]||0)+1
-    }
-    setNotificationFeatureCounts(featureCounts)
+    applyNotificationBadges(unreadNotifications)
 
     const eventRows=events||[]
-    const memberIds=new Set((memberships||[]).map(x=>x.event_id))
-    const assignedEvent=eventRows.some(e=>
-      memberIds.has(e.id)
-      || (shifts||[]).some(shift=>shift.event_id===e.id)
-      || (responsibleAssignments||[]).some(assignment=>assignment.event_id===e.id)
-    ) || (shifts||[]).some(shift=>Date.parse(shift.scheduled_end)>=now.getTime())
-    const eventActive=eventRows.some(e=>
-      (memberIds.has(e.id)||(shifts||[]).some(shift=>shift.event_id===e.id)||(responsibleAssignments||[]).some(assignment=>assignment.event_id===e.id))
-      && Date.parse(e.start_at)<=now.getTime()
-      && Date.parse(e.end_at)>=now.getTime()
-    )
-    const shiftActive=(shifts||[]).some(s=>Date.parse(s.scheduled_start)<=now.getTime()&&Date.parse(s.scheduled_end)>=now.getTime())
+    const assignedIds=new Set([...(memberships||[]),...(shifts||[]),...(responsibleAssignments||[])].map(row=>row.event_id))
+    const nowMs=now.getTime()
+    const assignedEvent=eventRows.some(e=>assignedIds.has(e.id))||
+      (shifts||[]).some(shift=>Date.parse(shift.scheduled_end)>=nowMs)
+    const eventActive=eventRows.some(e=>assignedIds.has(e.id)&&Date.parse(e.start_at)<=nowMs&&Date.parse(e.end_at)>=nowMs)
+    const shiftActive=(shifts||[]).some(s=>Date.parse(s.scheduled_start)<=nowMs&&Date.parse(s.scheduled_end)>=nowMs)
     const assignedWorkplaceRole=(shifts||[]).length>0||(responsibleAssignments||[]).length>0
     const activeResponsibleAssignment=activeUiRole==="responsible_lead"&&
-      hasActiveResponsibleAssignment(eventRows,responsibleAssignments||[],now.getTime())
+      hasActiveResponsibleAssignment(eventRows,responsibleAssignments||[],nowMs)
     setContext({assignedEvent,assignedWorkplaceRole,eventActive,shiftActive,activeResponsibleAssignment})
     if(workplaceContextKey&&!shiftsError&&!responsibleAssignmentsError){
       setVerifiedWorkplaceContext({key:workplaceContextKey,assigned:assignedWorkplaceRole})
     }
 
     const activeShiftRows=(shifts||[]).filter(shift=>
-      Date.parse(shift.scheduled_start)<=now.getTime()&&Date.parse(shift.scheduled_end)>=now.getTime()
+      Date.parse(shift.scheduled_start)<=nowMs&&Date.parse(shift.scheduled_end)>=nowMs
     )
     const activeShiftEventIds=new Set(activeShiftRows.map(shift=>shift.event_id))
     const activeShiftWorkplaceIds=new Set(activeShiftRows.map(shift=>shift.workplace_id))
@@ -253,7 +245,7 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
         .gt("created_at",incidentSince)
       setIncidentMissed(count??0)
     }else setIncidentMissed(0)
-    }finally{refreshInFlight.current=false}
+    }finally{clearTimeout(badgeTimer);refreshInFlight.current=false}
   },[activeUiRole,pathname,supabase,user,workplaceContextKey])
 
   useEffect(()=>{

@@ -1,5 +1,6 @@
 "use client"
 
+import {browserTimeoutSignal} from '@/lib/browser-timeout-signal'
 import {useEffect,useMemo,useState} from "react"
 import Link from "next/link"
 import {useRouter} from "next/navigation"
@@ -52,7 +53,7 @@ export function StaffTasksClient({userId,context}:{userId:string;context?:TaskCo
   let alive=true
   void(async()=>{
    try{
-    const signal=AbortSignal.timeout(14_000)
+    const signal=browserTimeoutSignal(14_000)
     // First enforce the same active-shift and open membership gates as the
     // original server task view. All reads use signed browser JWT and RLS.
     const [events,memberships,shifts]=await boundedQueries([
