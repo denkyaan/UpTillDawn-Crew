@@ -219,3 +219,30 @@ test("original XLSX routes are registered and require signed SSR cookie context"
  assert.equal(sales.status,401)
  assert.equal(hours.status,401)
 })
+
+test('hours export keeps the shift linked to an early arrival and does not label a moved segment as cancelled work',async()=>{
+ const person='44444444-4444-4444-8444-444444444444'
+ const bar='55555555-5555-4555-8555-555555555555',merch='66666666-6666-4666-8666-666666666666'
+ const hour=n=>'2026-11-20T'+String(n).padStart(2,'0')+':00:00Z'
+ const session='77777777-7777-4777-8777-777777777777',assigned='88888888-8888-4888-8888-888888888888'
+ const common={event_id:eventId,user_id:person,status:'scheduled'}
+ const db=fakeDb({tables:{
+  events:[{id:eventId,name:'Historic fixture',timezone:'Europe/Brussels'}],
+  workplaces:[{id:bar,name:'Bar'},{id:merch,name:'Merch'}],
+  work_sessions:[{id:session,...common,shift_id:assigned,started_at:hour(18),ended_at:hour(23)}],
+  workplace_transitions:[{id:eventId,work_session_id:session,from_workplace_id:bar,to_workplace_id:merch,confirmed_at:hour(21)}],
+  shifts:[
+   {...common,id:'00000000-0000-4000-8000-000000000001',workplace_id:bar,role_name:'Other overlapping roster',scheduled_start:hour(18),scheduled_end:hour(20)},
+   {...common,id:'00000000-0000-4000-8000-000000000002',workplace_id:merch,role_name:'Cancelled roster',status:'cancelled',scheduled_start:hour(20),scheduled_end:hour(23)},
+   {...common,id:assigned,workplace_id:bar,role_name:'Assigned bar role',scheduled_start:hour(19),scheduled_end:hour(23)},
+   {...common,id:'99999999-9999-4999-8999-999999999999',workplace_id:merch,role_name:'Verified merch role',scheduled_start:hour(20),scheduled_end:hour(23)},
+  ],
+ }})
+ const res=await nativeWorkSessionsXlsx(db,person)
+ assert.equal(res.status,200)
+ assert.equal(db.calls.at(-1),'upt_audit_export')
+ const sheet=parts(new Uint8Array(await res.arrayBuffer())).get('xl/worksheets/sheet1.xml').content
+ assert.match(sheet,/<c r="E2"[^>]*><is><t[^>]*>Assigned bar role<\/t>/)
+ assert.match(sheet,/<c r="E3"[^>]*><is><t[^>]*>Verified merch role<\/t>/)
+ assert.doesNotMatch(sheet,/Other overlapping roster|Cancelled roster/)
+})
