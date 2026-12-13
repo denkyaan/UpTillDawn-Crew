@@ -1,5 +1,6 @@
 import {execFileSync,spawn,spawnSync} from 'node:child_process'
 import {mkdirSync,readFileSync,writeFileSync} from 'node:fs'
+import {availableParallelism} from 'node:os'
 import {isAbsolute,relative,resolve,sep} from 'node:path'
 import {fileURLToPath,pathToFileURL} from 'node:url'
 import {coverageExtensions,coverageSourceRoots,isMainOwnedSource as sourceFile,standaloneAppScripts} from './main-coverage-source-inventory.mjs'
@@ -123,6 +124,13 @@ export function coverageStatusArgs(reportPaths){
   ...reportPaths.map(path=>':(exclude,literal)'+path)]
 }
 
+// Keep the low-resource profile and the existing four/four distribution on
+// smaller runners. On nine available CPU lanes, the original suite has the
+// longest tail; give it seven test processes while the Worker uses two.
+export function coverageSuiteWorkers(parallel,available=availableParallelism()){
+ return parallel&&available>=9?{original:7,worker:2}:{original:4,worker:4}
+}
+
 async function main(){
  const flags=process.argv.slice(2)
  const standaloneFlags=['--require-complete-lines','--parallel-suites']
@@ -142,6 +150,8 @@ async function main(){
  const sourcePaths=git('ls-files','-z').split('\0')
  const scopeChanges=git(...statusArgs)
  mkdirSync(dir,{recursive:true})
+ const parallel=flags.includes('--parallel-suites')
+ const workers=coverageSuiteWorkers(parallel)
  const run=async(name,cwd,tests,patterns)=>{
   const lcov=resolve(dir,name+'.lcov'),log=resolve(dir,name+'.log')
   // Refuse to read leftovers when a suite fails before writing reports.
@@ -151,7 +161,7 @@ async function main(){
    ...patterns.map(p=>'--test-coverage-include='+p),
    '--test-reporter=spec','--test-reporter-destination='+log,
    '--test-reporter=lcov','--test-reporter-destination='+lcov,
-   '--test','--test-concurrency=4',tests]
+   '--test','--test-concurrency='+workers[name],tests]
   const exitCode=await new Promise(resolve=>{
    const child=spawn(process.execPath,args,{cwd,stdio:'inherit',timeout:300000})
    child.on('error',error=>console.error(name+' coverage: '+error.message))
@@ -169,9 +179,9 @@ async function main(){
  }
  const worker=()=>run('worker',modern,'tests/*.test.mjs',['src/**/*.'+coverageExtensions,'../lib/**/*.'+coverageExtensions,...standaloneAppScripts.map(path=>'../'+path)])
  let results
- // Default keeps the lower resource profile. The opt-in uses separate outputs
- // and the same four test processes per suite; never overlap Worker generation.
- if(flags.includes('--parallel-suites')){
+ // Default keeps the lower resource profile. Parallel runs use separate
+ // outputs and never overlap Worker generation.
+ if(parallel){
   setupWorker()
   results=await Promise.all([original(),worker()])
  }else{

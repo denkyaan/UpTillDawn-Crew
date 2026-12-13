@@ -5,7 +5,7 @@ import {mkdtempSync,mkdirSync,rmSync,writeFileSync} from 'node:fs'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import {isMainOwnedSource} from '../scripts/main-coverage-source-inventory.mjs'
-import {coverageReportPaths,coverageStatusArgs,hasCompleteSourceLines,summarizeSourceLines,summarizeSuiteBranches,supportsCoverageRuntime} from '../scripts/main-source-coverage.mjs'
+import {coverageSuiteWorkers,coverageReportPaths,coverageStatusArgs,hasCompleteSourceLines,summarizeSourceLines,summarizeSuiteBranches,supportsCoverageRuntime} from '../scripts/main-source-coverage.mjs'
 
 const rootPath='/fixture/main'
 const read=(files,inputs)=>summarizeSourceLines({rootPath,files,inputs})
@@ -108,4 +108,12 @@ test('includes canonical runtime JavaScript and offline scripts without double-c
  assert.equal(r.summary.trackedFiles,2)
  assert.equal(r.summary.filesWithoutLineRecords,1)
  assert.equal(r.byDirectory.public.filesWithoutLineRecords,1)
+})
+
+
+test('parallel coverage balances both complete suites only where nine worker processes fit',()=>{
+ assert.deepEqual(coverageSuiteWorkers(true,9),{original:7,worker:2})
+ assert.deepEqual(coverageSuiteWorkers(true,16),{original:7,worker:2})
+ assert.deepEqual(coverageSuiteWorkers(true,8),{original:4,worker:4})
+ assert.deepEqual(coverageSuiteWorkers(false,9),{original:4,worker:4})
 })
