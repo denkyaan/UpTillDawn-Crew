@@ -24,11 +24,13 @@ test("auth recovery and enrollment use exactly the original components in lazy r
   ["ForgotPasswordForm","@/components/auth/forgot-password-form",'/forgot-password','screen=<ForgotPasswordForm initialError=']
  ]
  for(const [component,path,route,render] of children){
-  assert.ok(originalAuth.includes(component+'=lazy(()=>import("'+path+'"))'),"eager route: "+route)
+  assert.ok(originalAuth.includes(component+'=lazy(()=>import("'+path+'").catch(recoverScreen))'),"route must stay lazy and recover on chunk failure: "+route)
   assert.ok(originalAuth.includes('pathname==="'+route+'"'),"missing route: "+route)
   assert.ok(originalAuth.includes(render),"changed source JSX: "+route)
   assert.ok(!originalAuth.includes('import '+component+' from '),"eager static import regression: "+component)
  }
+ assert.ok(originalAuth.includes('const recoverScreen=()=>({default:StartupRecovery})'))
+ assert.ok(originalAuth.includes('return failed?<StartupRecovery/>:content'))
  assert.ok(main.includes('<Suspense fallback={null}>')&&main.includes('<OriginalAuth/>'))
  assert.ok(originalAuth.includes("<AuthLayout>{screen}</AuthLayout>"))
 })
