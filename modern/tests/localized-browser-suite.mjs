@@ -77,6 +77,7 @@ const files=[
   'modern/tests/qa-local-error-report-browser.mjs',
   'modern/tests/qa-maker-overview-evidence-browser.mjs',
   'modern/tests/qa-god-visual-frame-text-browser.mjs',
+  'modern/tests/qa-god-visual-role-recovery-browser.mjs',
   'tests/god-mode-cross-environment-incident-browser.mjs',
   'modern/tests/qa-chromium-zero-hit-browser.mjs',
   'modern/tests/qa-offline-shell-actions-browser.mjs',
