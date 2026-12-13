@@ -1,3 +1,4 @@
+import {parseAcceptLanguage,parseUiLocale} from "../../../lib/locale-preferences.ts"
 import {administrationDraftLocation} from "../../../lib/administration/event-draft-location.ts"
 import {administrationDraftReturnPath} from "../../../lib/administration/event-draft-return.ts"
 import {notificationInboxIntent} from "../../../lib/notification-inbox-intent.ts"
@@ -62,6 +63,48 @@ async function photo(db:MegaDb,actor:string,file:File,type:"promotion"|"promotio
  const path=actor+"/"+type+"/"+crypto.randomUUID()+"."+security.extension
  chk(await db.storage.from("work-media").upload(path,file,{contentType:file.type,upsert:false}))
  return {path,hash}
+}
+
+class PromotionPhotoUnconfirmed extends Error{}
+const promotionPhotoCopy={
+ nl:"Opslag van de foto is niet bevestigd. Vernieuw deze pagina en controleer de fotolijst voordat je opnieuw uploadt.",
+ fr:"L’enregistrement de la photo n’est pas confirmé. Actualisez cette page et vérifiez la liste des photos avant de réessayer.",
+ en:"Photo saving could not be confirmed. Refresh this page and check the photo list before uploading again.",
+ de:"Das Speichern des Fotos ist nicht bestätigt. Lade diese Seite neu und prüfe die Fotoliste vor einem weiteren Upload.",
+} as const
+function promotionPhotoResponse(request:Request){
+ const language=request.headers.get("cookie")?.split(";").map(x=>x.trim())
+  .find(x=>x.startsWith("uptilldawn-language="))?.slice("uptilldawn-language=".length)
+ const locale=parseUiLocale(language)??parseAcceptLanguage(request.headers.get("accept-language"))??"nl"
+ return Response.json({code:"promotion_photo_unconfirmed",error:promotionPhotoCopy[locale]},
+  {status:409,headers:{"Cache-Control":"private, no-store"}})
+}
+async function confirmPromotionPhoto(db:MegaDb,actor:string,subject:string,reference:boolean,proof:{path:string;hash:string}){
+ const table=reference?"promotion_reference_media":"promotion_evidence"
+ const expected={
+  [reference?"task_id":"assignment_id"]:subject,
+  [reference?"created_by":"submitted_by"]:actor,
+  storage_path:proof.path,
+  [reference?"sha256":"evidence_sha256"]:proof.hash,
+ }
+ let timer:ReturnType<typeof setTimeout>|undefined
+ try{
+  const result=await Promise.race([
+   reference?db.rpc("upt_admin_register_promotion_reference",{p_task:subject,p_path:proof.path,p_sha256:proof.hash}):
+    db.rpc("upt_submit_promotion_evidence",{p_assignment:subject,p_storage_path:proof.path,p_sha256:proof.hash}),
+   new Promise<null>(resolve=>{timer=setTimeout(()=>resolve(null),8000)}),
+  ])
+  if(result&&!result.error&&typeof result.data==="string"&&uuid(result.data))return
+ }catch{/* The upload may already be linked to committed metadata. */}
+ finally{clearTimeout(timer)}
+ try{
+  let query=db.from(table).select("id,"+Object.keys(expected).join(","))
+  for(const [key,value] of Object.entries(expected))query=query.eq(key,value)
+  const {data,error}=await query.retry(false).abortSignal(AbortSignal.timeout(6000)).maybeSingle()
+  if(!error&&data&&typeof data.id==="string"&&uuid(data.id)&&
+     Object.entries(expected).every(([key,value])=>data[key]===value))return
+ }catch{/* No deletion or replay after an uncertain result. */}
+ throw new PromotionPhotoUnconfirmed()
 }
 
 export async function finalOperationsActionResponse(
@@ -150,9 +193,7 @@ export async function finalOperationsActionResponse(
     const task=uuid(fd.get("task_id")),file=fd.get("reference")
     if(!(file instanceof File))throw Error("Reference image required")
     const proof=await photo(client,actor.id,file,"promotion-reference")
-    try{chk(await client.rpc("upt_admin_register_promotion_reference",{
-     p_task:task,p_path:proof.path,p_sha256:proof.hash
-    }))}catch(e){await client.storage.from("work-media").remove([proof.path]);throw e}
+    await confirmPromotionPhoto(client,actor.id,task,true,proof)
     break
    }
    case "changePromotionTaskStatus":
@@ -173,9 +214,7 @@ export async function finalOperationsActionResponse(
      const file=fd.get("evidence")
      if(!(file instanceof File))throw Error("Evidence photo required")
      const proof=await photo(client,actor.id,file,"promotion")
-     try{chk(await client.rpc("upt_submit_promotion_evidence",{
-      p_assignment:id,p_storage_path:proof.path,p_sha256:proof.hash
-     }))}catch(e){await client.storage.from("work-media").remove([proof.path]);throw e}
+     await confirmPromotionPhoto(client,actor.id,id,false,proof)
     }
     break
    }
@@ -256,5 +295,8 @@ export async function finalOperationsActionResponse(
    default:return failure(404,"unknown_action")
   }
   return done()
- }catch{return failure(422,"action_failed")}
+ }catch(error){
+  if(error instanceof PromotionPhotoUnconfirmed)return promotionPhotoResponse(req)
+  return failure(422,"action_failed")
+ }
 }
