@@ -28,6 +28,8 @@ await new Promise(r=>server.listen(0,'127.0.0.1',r))
 const origin='http://127.0.0.1:'+server.address().port
 const rosterPath=adminAdministrationHref('admin-rosters'), timesheetsPath=adminAdministrationHref('admin-timesheets')
 const rosterOnly=process.env.UPT_ROSTER_CATALOGUE_ONLY==='1'
+const recoveryOnly=process.env.UPT_ROSTER_RECOVERY_ONLY==='1'
+const recoveryPart=process.env.UPT_ROSTER_RECOVERY_PART
 const rosterEvidence=process.env.UPT_LOCAL_ROUTE_SOURCE_MAP==='1'?builtBrowserChunkEvidence({
  root:resolve(import.meta.dirname,'../..'),dist:root,origin,fixture:'administration-roster-routed',
  tracked:['app/(app)/portals/administration/rosters/page.tsx'],
@@ -35,11 +37,18 @@ const rosterEvidence=process.env.UPT_LOCAL_ROUTE_SOURCE_MAP==='1'?builtBrowserCh
 const permittedId='05574bc2-a83e-4e00-b07a-2d55bb63b374'
 const postId='b67211d4-be27-4529-ac55-a699f725bea5'
 const draftId='a03ea317-41a3-4ba2-96d2-62910e5d7ccb'
+const shiftId='1931c441-028e-46ff-9e83-6216b09097d0'
 const catalogueCopy={
  nl:['Evenementen konden niet worden geladen.','Opnieuw proberen','Voorleggen aan Admin','Het gekozen personeelslid of de werkplek is niet meer beschikbaar. Maak een nieuwe keuze.'],
  fr:['Impossible de charger les événements.','Réessayer','Soumettre','Le membre du personnel ou le poste choisi n’est plus disponible. Faites un nouveau choix.'],
  en:['Unable to load events.','Try again','Submit to Admin','The selected staff member or workplace is no longer available. Choose again.'],
  de:['Veranstaltungen konnten nicht geladen werden.','Erneut versuchen','Einreichen','Der gewählte Mitarbeiter oder Arbeitsplatz ist nicht mehr verfügbar. Wähle erneut.'],
+}
+const recoveryCopy={
+ nl:['Roostervoorstellen konden niet worden geladen.','De beschikbare shifts konden niet worden geladen.','Werkposten of personeelsleden konden niet worden geladen.','Opnieuw proberen'],
+ fr:['Impossible de charger les propositions de planning.','Impossible de charger les services disponibles.','Impossible de charger les postes ou les membres du personnel.','Réessayer'],
+ en:['Could not load roster proposals.','Could not load eligible shifts.','Could not load workplaces or crew members.','Try again'],
+ de:['Dienstplanvorschläge konnten nicht geladen werden.','Verfügbare Schichten konnten nicht geladen werden.','Arbeitsplätze oder Mitarbeiter konnten nicht geladen werden.','Erneut versuchen'],
 }
 let browser
 try{
@@ -48,7 +57,7 @@ try{
   const context=await browser.newContext({locale,viewport:{width:mobile?390:1280,height:844},serviceWorkers:'block',isMobile:mobile,hasTouch:mobile})
   const page=await context.newPage()
   page.setDefaultTimeout(12_000)
-  let rosterWrites=0,reviewWrites=0,reviewed=false,catalogueOutage=false,restoreStaff=false,catalogueFixture=false
+  let rosterWrites=0,reviewWrites=0,reviewed=false,catalogueOutage=false,restoreStaff=false,catalogueFixture=false,existingShiftFixture=false,failedRosterRead=""
   const headers={'access-control-allow-origin':origin,'access-control-allow-headers':'*','access-control-allow-methods':'GET,POST,HEAD,OPTIONS','access-control-expose-headers':'Content-Range'}
   try{
    await context.addCookies([{name:'sb-127-auth-token',value:'base64-'+encode(session),url:origin},{name:'uptilldawn-language',value:locale,url:origin},{name:'uptilldawn-language-source',value:'account',url:origin}])
@@ -68,6 +77,8 @@ try{
      reviewWrites++;reviewed=true
      return r.fulfill({status:200,json:true,headers})
     }
+    if(failedRosterRead&&key===failedRosterRead)
+     return r.fulfill({status:503,json:{code:'PGRST000',message:'PRIVATE diagnostic'},headers:{...headers,'retry-after':'0','access-control-expose-headers':'Retry-After'}})
     if(catalogueFixture&&key==='events'&&loc.searchParams.get('select')==='id,name'){
      if(catalogueOutage)return r.fulfill({status:503,json:{code:'PGRST000',message:'PRIVATE diagnostic'},headers:{...headers,'retry-after':'0','access-control-expose-headers':'Retry-After'}})
      const offset=Number(loc.searchParams.get('offset')||0),limit=Number(loc.searchParams.get('limit')||1000)
@@ -80,6 +91,8 @@ try{
      key==='upt_is_admin'||key==='upt_can_manage_administration'?true:
      key==='upt_chat_unread_total'||key==='upt_notification_badge_count'?0:
      key==='events'?[event]:
+     existingShiftFixture&&key==='admin_roster_proposals'?[{id:draftId,title:'Fixture existing shift proposal',status:'draft',event_id:eventId,proposed_start:'2035-01-01T10:00:00Z',proposed_end:'2035-01-01T12:00:00Z',target_shift_id:shiftId}]:
+     existingShiftFixture&&key==='upt_admin_roster_shift_options'?[{id:shiftId,event_id:eventId,scheduled_start:'2035-01-01T10:00:00Z',scheduled_end:'2035-01-01T12:00:00Z'}]:
      catalogueFixture&&key==='admin_roster_proposals'?[{id:draftId,title:'Fixture unavailable crew',status:'draft',event_id:eventId,proposed_start:'2035-01-01T10:00:00Z',proposed_end:'2035-01-01T12:00:00Z',plan_kind:'create',planned_user_id:staffId,planned_workplace_id:postId,planned_role_name:'Crew',planned_shift_kind:'event'}]:
      catalogueFixture&&key==='upt_admin_roster_staff_options'?[{event_id:eventId,user_id:permittedId,full_name:'Fixture available crew'},...(restoreStaff?[{event_id:eventId,user_id:staffId,full_name:'Fixture original crew'}]:[])]:
      catalogueFixture&&key==='upt_admin_roster_workplace_options'?[{event_id:eventId,workplace_id:postId,name:'Fixture post'}]:
@@ -128,6 +141,48 @@ try{
      console.log('PASS roster complete event list, same-portal retry and unavailable candidate recovery',route,locale,mobile?'mobile':'desktop')
     }
     catalogueFixture=false
+   }
+   if(!rosterOnly){
+    existingShiftFixture=true
+    catalogueFixture=true
+    restoreStaff=true
+    const [proposalError,shiftError,candidateError,retry]=recoveryCopy[locale]
+    const rosterReads=[
+     ['admin_roster_proposals',proposalError],['upt_admin_roster_shift_options',shiftError],
+     ['upt_admin_roster_staff_options',candidateError],['upt_admin_roster_workplace_options',candidateError],
+    ]
+    const reads=recoveryOnly&&recoveryPart==='candidates'?rosterReads.slice(2):rosterReads
+    for(const route of [rosterPath,'/portals/administration/rosters']){
+     const url=origin+route+'?fixture=reads'
+     for(const [table,message] of reads){
+      failedRosterRead=table
+      await page.goto(url,{waitUntil:'domcontentloaded'})
+      const alert=page.getByRole('alert').filter({hasText:message})
+      await alert.waitFor()
+      assert.equal(await page.getByText('PRIVATE diagnostic').count(),0)
+      const draft=page.locator('article').filter({hasText:'Fixture existing shift proposal'})
+      const submit=draft.getByRole('button',{name:catalogueCopy[locale][2],exact:true})
+      if(table==='admin_roster_proposals')assert.equal(await draft.count(),0)
+      else{
+       await draft.waitFor()
+       if(table==='upt_admin_roster_shift_options'){
+        assert.equal(await submit.count(),0,'no submission while the linked shift is unavailable')
+       }else{
+        await submit.waitFor()
+        assert.equal(await draft.locator('select[name="staff"]').count(),0,'do not render incomplete new-shift options')
+       }
+      }
+      failedRosterRead=''
+      await tap(page.getByRole('link',{name:retry,exact:true}).first())
+      await submit.waitFor()
+      await alert.waitFor({state:'hidden'})
+      assert.equal(page.url(),url)
+      assert.equal(rosterWrites,0)
+      console.log('PASS roster read recovery',table,route,locale,mobile?'mobile':'desktop')
+     }
+    }
+    existingShiftFixture=false
+    if(recoveryOnly)continue
    }
    await rosterEvidence?.start(page)
    await checkRoster(rosterOnly?[rosterPath,'/portals/administration/rosters']:[rosterPath])

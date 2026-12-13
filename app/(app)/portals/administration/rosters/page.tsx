@@ -113,6 +113,12 @@ export default async function RostersPage({workspace="administration"}:{workspac
   en:{events:'Unable to load events.',empty:'Create an event before proposing a roster.',retry:'Try again',candidate:'The selected staff member or workplace is no longer available. Choose again.'},
   de:{events:'Veranstaltungen konnten nicht geladen werden.',empty:'Erstelle zuerst eine Veranstaltung, um einen Dienstplan vorzuschlagen.',retry:'Erneut versuchen',candidate:'Der gewählte Mitarbeiter oder Arbeitsplatz ist nicht mehr verfügbar. Wähle erneut.'},
  }[locale]
+ const readCopy={
+  nl:['Roostervoorstellen konden niet worden geladen.','Werkposten of personeelsleden konden niet worden geladen.'],
+  fr:['Impossible de charger les propositions de planning.','Impossible de charger les postes ou les membres du personnel.'],
+  en:['Could not load roster proposals.','Could not load workplaces or crew members.'],
+  de:['Dienstplanvorschläge konnten nicht geladen werden.','Arbeitsplätze oder Mitarbeiter konnten nicht geladen werden.'],
+ }[locale]
  const timeLabel=(iso:string)=>new Intl.DateTimeFormat(locale,{timeZone:"Europe/Brussels",dateStyle:"short",timeStyle:"short"}).format(new Date(iso))
  const [events,proposals,shifts,staff,workplaces]=await Promise.all([
   readCompleteRowPages((from,to)=>db.from("events").select("id,name",{count:"exact"}).order("id").range(from,to),row=>row?.id).catch(()=>null),
@@ -125,9 +131,14 @@ export default async function RostersPage({workspace="administration"}:{workspac
  ])
  const eventNameOrder=new Intl.Collator(locale)
  const availableEvents=events?.every(event=>typeof event.name==='string')?events.sort((a,b)=>eventNameOrder.compare(a.name,b.name)):null
- const rosterShifts=(shifts.data??[]) as {id:string;event_id:string;scheduled_start:string;scheduled_end:string}[]
- const rosterStaff=(staff.data??[]) as {user_id:string;event_id:string;full_name:string}[]
- const rosterWorkplaces=(workplaces.data??[]) as {workplace_id:string;event_id:string;name:string}[]
+ const proposalsFailed=Boolean(proposals.error)||!Array.isArray(proposals.data)
+ const shiftsFailed=Boolean(shifts.error)||!Array.isArray(shifts.data)
+ const staffFailed=Boolean(staff.error)||!Array.isArray(staff.data)
+ const workplacesFailed=Boolean(workplaces.error)||!Array.isArray(workplaces.data)
+ const candidatesFailed=staffFailed||workplacesFailed
+ const rosterShifts=(shiftsFailed?[]:shifts.data) as {id:string;event_id:string;scheduled_start:string;scheduled_end:string}[]
+ const rosterStaff=(staffFailed?[]:staff.data) as {user_id:string;event_id:string;full_name:string}[]
+ const rosterWorkplaces=(workplacesFailed?[]:workplaces.data) as {workplace_id:string;event_id:string;name:string}[]
  return <main className="mx-auto w-full max-w-5xl space-y-5 p-4 sm:p-6">
   <header><h1 className="text-2xl font-bold">{l.heading}</h1><p className="mt-2 text-sm text-muted-foreground">{l.intro}</p></header>
   {availableEvents===null?<div className="space-y-2 rounded-lg border p-3"><p role="alert">{availabilityCopy.events}</p><a className="underline" href="">{availabilityCopy.retry}</a></div>:
@@ -141,7 +152,16 @@ export default async function RostersPage({workspace="administration"}:{workspac
    <label className="text-sm sm:col-span-2">{l.details}<textarea name="details" maxLength={2000} className="mt-1 w-full rounded-lg border bg-background p-3"/></label>
    <button disabled={!availableEvents?.length} className="rounded-xl bg-violet-600 px-4 py-3 font-semibold text-white sm:col-span-2">{l.create}</button>
   </form>
-  <section className="space-y-3">{shifts.error&&<p role="alert" className="rounded-lg border border-amber-500/50 p-3 text-sm">{l.shiftsError}</p>}{proposals.error?<p>{l.error}</p>:!proposals.data?.length?<p>{l.empty}</p>:proposals.data.map(p=>{
+  <section className="space-y-3">
+   {(proposalsFailed||shiftsFailed||candidatesFailed)&&<div className="space-y-2 rounded-lg border p-3 text-sm" data-no-translate>
+    <div role="alert">
+     {proposalsFailed&&<p>{readCopy[0]}</p>}
+     {shiftsFailed&&<p>{l.shiftsError}</p>}
+     {candidatesFailed&&<p>{readCopy[1]}</p>}
+    </div>
+    <a className="underline" href="">{availabilityCopy.retry}</a>
+   </div>}
+   {proposalsFailed?null:!proposals.data?.length?<p>{l.empty}</p>:proposals.data.map(p=>{
    const available=rosterShifts.filter(shift=>shift.event_id===p.event_id)
    const chosen=available.find(shift=>shift.id===p.target_shift_id)
    const staffFor=rosterStaff.filter(person=>person.event_id===p.event_id)
@@ -150,9 +170,7 @@ export default async function RostersPage({workspace="administration"}:{workspac
    const plannedStaff=staffFor.find(person=>person.user_id===p.planned_user_id)
    const plannedPost=workplacesFor.find(post=>post.workplace_id===p.planned_workplace_id)
    const canSubmit=creating?Boolean(plannedStaff&&plannedPost&&p.planned_role_name&&p.planned_shift_kind):Boolean(chosen)
-   const optionsFailed=creating
-    ?Boolean(staff.error||workplaces.error||!Array.isArray(staff.data)||!Array.isArray(workplaces.data))
-    :Boolean(shifts.error||!Array.isArray(shifts.data))
+   const optionsFailed=creating?candidatesFailed:shiftsFailed
    // The existing option RPCs cap their output. Do not call a missing
    // option retired when it may be beyond that cap.
    const optionCap=creating?rosterStaff.length>=1000||rosterWorkplaces.length>=1000:rosterShifts.length>=1000
@@ -163,12 +181,12 @@ export default async function RostersPage({workspace="administration"}:{workspac
    <div className="flex justify-between gap-3"><strong>{p.title}</strong><span className="text-xs text-violet-400">{l[p.status as keyof typeof l]??p.status}</span></div>
    <p className="text-sm text-muted-foreground">{timeLabel(p.proposed_start)} – {timeLabel(p.proposed_end)}</p>
    {p.details&&<p className="text-sm">{p.details}</p>}{p.review_note&&<p className="text-sm">{p.review_note}</p>}
-   {p.status==="draft"&&(available.length&&!shifts.error?<form action={shiftAction} className="flex flex-wrap gap-2"><input type="hidden" name="id" value={p.id}/><label className="grid min-w-48 flex-1 gap-1 text-sm">{l.chooseShift}<select required name="shift" defaultValue={chosen?.id??""} className="rounded-lg border bg-background p-2"><option value="" disabled>{l.chooseShift}</option>{available.map(x=><option key={x.id} value={x.id}>{timeLabel(x.scheduled_start)} – {timeLabel(x.scheduled_end)}</option>)}</select></label><button name="action" value="target" className="rounded-lg border px-3 py-2 text-sm">{l.target}</button></form>:!shifts.error&&!creating?<p className="text-sm text-amber-500">{l.noShifts}</p>:null)}
+   {p.status==="draft"&&(available.length&&!shiftsFailed?<form action={shiftAction} className="flex flex-wrap gap-2"><input type="hidden" name="id" value={p.id}/><label className="grid min-w-48 flex-1 gap-1 text-sm">{l.chooseShift}<select required name="shift" defaultValue={chosen?.id??""} className="rounded-lg border bg-background p-2"><option value="" disabled>{l.chooseShift}</option>{available.map(x=><option key={x.id} value={x.id}>{timeLabel(x.scheduled_start)} – {timeLabel(x.scheduled_end)}</option>)}</select></label><button name="action" value="target" className="rounded-lg border px-3 py-2 text-sm">{l.target}</button></form>:!shiftsFailed&&!creating?<p className="text-sm text-amber-500">{l.noShifts}</p>:null)}
    {p.status==="draft"&&!creating&&chosen&&<p className="text-xs text-muted-foreground">{l.linked}: {timeLabel(chosen.scheduled_start)} – {timeLabel(chosen.scheduled_end)}</p>}
    {p.status==="draft"&&<section className="space-y-2 rounded-lg border p-3">
     <h3 className="font-semibold">{l.newHeading}</h3>
     <p className="text-xs text-muted-foreground">{l.newIntro}</p>
-    {staff.error||workplaces.error?<p role="alert" className="text-sm text-amber-500">{l.error}</p>:
+    {candidatesFailed?null:
      staffFor.length&&workplacesFor.length?<form action={planNewShift} className="grid gap-2 sm:grid-cols-2">
       <input type="hidden" name="id" value={p.id}/>
       <label className="grid gap-1 text-sm">{l.staff}
