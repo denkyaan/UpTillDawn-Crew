@@ -1,0 +1,111 @@
+import assert from 'node:assert/strict'
+import {createServer} from 'node:http'
+import {readFile} from 'node:fs/promises'
+import {join,resolve} from 'node:path'
+import {chromium} from 'playwright'
+
+const db='http://127.0.0.1:54321'
+assert.equal(process.env.BOT_SUPABASE_URL,db,'DISPOSABLE_CI_DATABASE_REQUIRED')
+const root=resolve(process.env.QA_OFFICE_STATIC_ROOT||new URL('../dist',import.meta.url).pathname)
+const id=(n)=>'9523a056-e505-4a43-8c17-'+String(n).padStart(12,'0')
+const [uid,event,post,shift,work,trip,ride]=Array.from({length:7},(_,i)=>id(i+1))
+const actor={id:uid,email:'qa@example.invalid',aud:'authenticated',role:'authenticated',app_metadata:{},user_metadata:{},identities:[],created_at:'2026-01-01T00:00:00Z'}
+const encode=o=>Buffer.from(JSON.stringify(o)).toString('base64url'), expires_at=Math.floor(Date.now()/1000)+3600
+const session={access_token:encode({alg:'HS256'})+'.'+encode({sub:uid,exp:expires_at,role:'authenticated',aal:'aal1'})+'.fixture',
+ token_type:'bearer',refresh_token:'fixture-refresh',expires_at,expires_in:3600,user:actor}
+const time=delta=>new Date(Date.now()+delta).toISOString()
+const activeEvent={id:event,name:'Driver fixture event',status:'active',start_at:time(-3600000),end_at:time(3600000),latitude:50.9,longitude:4.7}
+const pastShift={id:shift,event_id:event,user_id:uid,workplace_id:post,status:'confirmed',scheduled_start:time(-3600000),scheduled_end:time(-1800000)}
+const workSession={id:work,event_id:event,user_id:uid,shift_id:shift,started_at:time(-3500000),ended_at:null}
+const stop={nl:'STOP DRIVING · TERUG OP EVENT',en:'STOP DRIVING · BACK AT EVENT',fr:'STOP DRIVING · RETOUR À L’ÉVÉNEMENT',de:'STOP DRIVING · ZURÜCK AM EVENT'}
+const retry={nl:'Opnieuw proberen',en:'Try again',fr:'Réessayer',de:'Erneut versuchen'}
+const type={js:'text/javascript',css:'text/css',html:'text/html',json:'application/json'}
+const server=createServer(async(req,res)=>{
+ const path=new URL(req.url,'http://127.0.0.1').pathname
+ const asset=path.startsWith('/assets/')||path.includes('.')?path:'/index.html'
+ try{res.setHeader('content-type',type[asset.split('.').at(-1)]||'application/octet-stream');res.end(await readFile(join(root,asset)))}
+ catch{res.statusCode=404;res.end()}
+})
+await new Promise(r=>server.listen(0,'127.0.0.1',r))
+const origin='http://127.0.0.1:'+server.address().port
+let browser
+try{
+ browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||undefined,args:['--no-sandbox']})
+ const old=process.env.UPT_DRIVER_SHIFT_BEFORE==='1'
+ for(const [locale,stopLabel] of Object.entries(old?{nl:stop.nl}:stop)){
+  await Promise.all((old?[false]:[false,true]).map(async mobile=>{
+   const ctx=await browser.newContext({locale,serviceWorkers:'block',viewport:{width:mobile?390:1280,height:844},isMobile:mobile,hasTouch:mobile})
+   try{
+    await ctx.addCookies([{name:'sb-127-auth-token',value:'base64-'+encode(session),url:origin},
+     {name:'uptilldawn-language',value:locale,url:origin},{name:'uptilldawn-language-source',value:'account',url:origin}])
+    await ctx.routeWebSocket('**/*',ws=>ws.close())
+    let mode='known',driverReads=0,badScope=0
+    const exactShiftQueries=[],writes=[]
+    const headers={'access-control-allow-origin':origin,'access-control-allow-headers':'*','access-control-allow-methods':'GET,POST,HEAD,OPTIONS'}
+    await ctx.route('**/*',async r=>{
+     const loc=new URL(r.request().url()), method=r.request().method(), key=loc.pathname.split('/').at(-1)
+     if(loc.origin===origin&&!loc.pathname.startsWith('/api'))return r.continue()
+     if(loc.origin!==db)return r.fulfill({status:404,json:{}})
+     if(method==='OPTIONS')return r.fulfill({status:204,headers})
+     if(method!=='GET'&&method!=='HEAD'&&method!=='OPTIONS'&&!key.startsWith('upt_'))writes.push(key)
+     if(/upt_(start_driving|stop_driving|driver_set_trip_status)/.test(key))writes.push(key)
+     if(key==='driver_sessions')driverReads++
+     let data=loc.pathname==='/auth/v1/user'?actor:
+      key==='upt_current_session_context'?[{id:uid,role:'staff',effective_role:'staff',approved:true,account_blocked:false,is_owner:false,full_name:'Fictieve medewerker',email:actor.email,verified_email:actor.email}]:
+      ['upt_is_admin','upt_can_manage_administration'].includes(key)?false:
+      ['upt_chat_unread_total','upt_notification_badge_count'].includes(key)?0:
+      key==='events'?[activeEvent]:
+      key==='work_sessions'?mode==='closed'?[]:[workSession]:
+      key==='shifts'&&!loc.searchParams.has('scheduled_end')?[{...pastShift,
+       ...(loc.searchParams.get('select')?.includes('work_sessions(')?{work_sessions:mode==='closed'?[]:[{id:work}]}:{})}]:
+      key==='event_members'?[{event_id:event}]:
+      key==='workplaces'?[{id:post,event_id:event,name:'Driver'}]:
+      key==='driver_sessions'?[{id:ride,task_id:trip,user_id:uid,work_session_id:work,event_id:event,started_at:time(-3000000),ended_at:null}]:
+      key==='task_assignments'?[{task_id:trip}]:
+      key==='driver_task_details'?[{task_id:trip,status:'returning',direction:'pickup',passenger_name:'Fixture rider',address:'Fixture street',scheduled_at:time(-3000000)}]:[]
+     if(key==='shifts'&&loc.searchParams.get('id')){
+      exactShiftQueries.push(loc.search)
+      const q=loc.searchParams
+      if(q.get('id')!=='eq.'+shift||q.get('user_id')!=='eq.'+uid||q.get('event_id')!=='eq.'+event)badScope++
+      if(mode==='outage')return r.fulfill({status:503,json:{code:'PGRST000',message:'fixture unavailable'},headers:{...headers,'retry-after':'0','access-control-expose-headers':'Retry-After'}})
+      data=mode==='missing'?[]:[pastShift]
+     }
+     return r.fulfill({status:200,json:data,headers:{...headers,'access-control-expose-headers':'Content-Range','content-range':Array.isArray(data)&&data.length?'0-'+(data.length-1)+'/'+data.length:'*/0'}})
+    })
+    const page=await ctx.newPage()
+    page.setDefaultTimeout(7500)
+    await page.goto(origin+'/operations')
+    const stopButton=page.getByRole('button',{name:stopLabel,exact:true})
+    if(old){
+     await page.locator('[data-feature-hidden="true"]').waitFor()
+     assert.equal(await stopButton.count(),0)
+     assert.equal(driverReads,0)
+     throw Error('CONFIRMED_OPEN_DRIVER_RIDE_DISAPPEARS_AFTER_SCHEDULED_END')
+    }
+    await stopButton.waitFor()
+    assert.equal(exactShiftQueries.length,1)
+    assert.equal(badScope,0)
+    assert.ok(driverReads>0)
+    mode='outage'
+    await page.reload()
+    const warning=page.locator('[data-operations-read-retry="driver-shift"]')
+    await warning.waitFor()
+    assert.equal(await stopButton.count(),0)
+    mode='known'
+    await warning.getByRole('link',{name:retry[locale],exact:true}).click()
+    await stopButton.waitFor()
+    mode='missing'
+    await page.reload()
+    await page.getByRole('main').waitFor()
+    assert.equal(await stopButton.count(),0)
+    assert.equal(badScope,0)
+    mode='closed'
+    await page.reload()
+    await page.locator('[data-feature-hidden="true"], [data-app-shell-ready="true"]').first().waitFor()
+    assert.equal(await stopButton.count(),0)
+    assert.deepEqual(writes,[])
+    console.log(`Driver active past scheduled shift: ${locale} ${mobile?'mobile':'desktop'}; exact own shift, retry, no foreign or live writes`)
+   }finally{await ctx.close()}
+  }))
+ }
+}finally{await browser?.close();await new Promise(r=>server.close(r))}

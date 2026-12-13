@@ -29,6 +29,7 @@ export type RoleUiContext = {
   eventActive: boolean
   shiftActive: boolean
   activeResponsibleAssignment?: boolean
+  activeWorkSession?: boolean
 }
 
 export function hasActiveResponsibleAssignment(
@@ -58,8 +59,8 @@ export function ruleMatches(
     case "shift_active":
       // Operations already scopes monitoring to the assigned workplace on
       // the server. Do not treat this as a shift for any other feature.
-      return context.shiftActive||(rule.role==="responsible_lead"&&rule.feature_key==="operations"
-        &&context.activeResponsibleAssignment===true)
+      return context.shiftActive||(rule.feature_key==="operations"&&
+        (context.activeWorkSession===true||(rule.role==="responsible_lead"&&context.activeResponsibleAssignment===true)))
     case "never": return false
     default: return false
   }
