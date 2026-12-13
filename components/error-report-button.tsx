@@ -34,7 +34,6 @@ export function ErrorReportButton({
   errorName?:string
   stackTrace?:string
   source?:ErrorSource
-  onRetry?:()=>void
   compact?:boolean
 }){
   const [busy,setBusy]=useState(false)
@@ -173,22 +172,22 @@ export function ErrorReportButton({
     }
   }
 
-  const canRefreshStatus=reportId!==null&&message===errorReportMessage.unavailable
+  const canRefreshStatus=reportId!==null&&(message===errorReportMessage.unavailable||message===errorReportMessage.unresolved)
   function refreshStatus(){
     if(!canRefreshStatus||busy)return
     setBusy(true)
     setMessage(errorReportMessage.confirmed)
+    setReport(null)
     setFollowUpRevision(revision=>revision+1)
   }
 
-  const action=report?.auto_action
-  const canApply=report?.status==='failed'&&action==='reload'
+  const canApply=report?.status==='failed'&&report.auto_action==='reload'
 
 
   return <div data-no-translate className={compact?'space-y-2':'space-y-3'}>
     <button
       type="button"
-      onClick={()=>{if(canRefreshStatus)refreshStatus();else void submit()}}
+      onClick={canRefreshStatus?refreshStatus:submit}
       disabled={busy}
       className={compact
         ? 'rounded-lg border border-amber-500/50 px-3 py-2 text-sm font-bold'
@@ -202,9 +201,7 @@ export function ErrorReportButton({
       {report?.maker_action_required&&<p className="mt-2 font-semibold text-amber-500">{copy.manual}</p>}
       {canApply&&<button
         type="button"
-        onClick={()=>{
-          if(action==='reload')window.location.reload()
-        }}
+        onClick={()=>window.location.reload()}
         className="mt-3 rounded-lg bg-violet-600 px-3 py-2 font-bold text-white"
       >{copy.reload}</button>}
     </div>}

@@ -21,6 +21,7 @@ const bundle=await build({stdin:{sourcefile:'fixture.tsx',resolveDir:process.cwd
 `},jsx:'automatic',bundle:true,write:false,platform:'browser',define:{'process.env.NODE_ENV':'"production"'}})
 const desks=windows.map(({workplaceId,station})=>({workplaceId,station}))
 let mode='missing',saved=null,writes=[],planCalls=[],changeCalls=[],active=[]
+let temporarilyFailList=false
 const server=createServer(async(req,res)=>{
  if(req.url==='/fixture.js'){res.setHeader('content-type','text/javascript');return res.end(bundle.outputFiles[0].contents)}
  if(req.method!=='POST'){res.setHeader('content-type','text/html');return res.end('<!doctype html><meta name="viewport" content="width=device-width"><main></main><script src="/fixture.js"></script>')}
@@ -30,6 +31,11 @@ const server=createServer(async(req,res)=>{
  assert.equal(args.p_event,scope.eventId)
  if(name==='upt_own_register_admin_drawer_windows'){
   assert.equal(args.p_workplace,null)
+  if(temporarilyFailList){
+   const failure=temporarilyFailList;temporarilyFailList=false
+   if(failure==='stall'){const snapshot=[...active];setTimeout(()=>output({status:'listed',...scope,windows:snapshot,hasOrphans:true,desks}),420);return}
+   return output(null,{code:'transport'})
+  }
   return output({status:'listed',...scope,windows:mode==='missing'?[]:active,hasOrphans:true,desks})
  }
  if(name==='upt_own_register_admin_plan_drawer'){
@@ -54,8 +60,8 @@ const server=createServer(async(req,res)=>{
    if(correcting)active.push({id:args.p_change,workplaceId:args.p_workplace,station:args.p_station,startsAt:args.p_start,endsAt:args.p_end,canChange:true})
   }
   if(n===1)return output(null,{code:'transport'})
-  if(n===2)assert.deepEqual(args,changeCalls[0])
-  if(n===3){assert.equal(args.p_start,null);assert.equal(args.p_end,null)}
+  if(n===2){assert.deepEqual(args,changeCalls[0]);temporarilyFailList=true}
+  if(n===3){assert.equal(args.p_start,null);assert.equal(args.p_end,null);temporarilyFailList='stall'}
   return output(result)
  }
  assert.equal(name,'upt_own_register_admin_drawer_count')
@@ -91,6 +97,10 @@ try{
   try{
    await context.route('**/*',r=>new URL(r.request().url()).origin===url?r.continue():r.abort())
    const page=await context.newPage()
+   await page.addInitScript(()=>{
+    const schedule=window.setTimeout.bind(window)
+    window.setTimeout=(fn,milliseconds,...args)=>schedule(fn,milliseconds===7000?100:milliseconds,...args)
+   })
    mode='missing';saved=null;writes=[];planCalls=[];changeCalls=[];active=[...windows]
    const route=url+(mobile?'/portals/administration/sales':'/sales')+'?locale='+locale
    await page.goto(route)
@@ -143,13 +153,23 @@ try{
    await planner.getByRole('checkbox').check();await sendChange.click()
    await planner.getByRole('alert').waitFor()
    assert.equal(await planner.getByRole('checkbox').isEnabled(),false)
-   await sendChange.click();await page.locator('[data-drawer-change-notice=corrected]').waitFor()
+   await sendChange.click();await page.locator('[data-drawer-change-notice=corrected]').waitFor({timeout:2000})
+   await page.getByRole('alert').waitFor()
+   assert.equal(await sendChange.count(),0,'An acknowledged change is never offered again after a list read fails')
+   assert.equal(await select.count(),0,'The stale drawer periods must not remain selectable')
+   await list.click()
+   assert.equal(changeCalls.length,2,'Reloading only reads the period list')
    assert.equal(await select.locator('option[value="'+planCalls[2].p_window+'"]').count(),0)
    await select.selectOption(changeCalls[1].p_change)
    await page.locator('[data-drawer-change=cancel]').click()
    assert.equal(await sendChange.isEnabled(),false)
    await planner.getByRole('checkbox').check();await sendChange.click()
    await page.locator('[data-drawer-change-notice=cancelled]').waitFor()
+   await page.getByRole('alert').waitFor()
+   assert.equal(await select.count(),0,'A pending refresh cannot put a cancelled period back on screen')
+   assert.equal(await list.isEnabled(),true,'List refresh times out independently from an acknowledged cancellation')
+   await list.click()
+   assert.equal(changeCalls.length,3,'A timed-out read never resends an acknowledged change')
    assert.equal(await select.locator('option[value="'+changeCalls[1].p_change+'"]').count(),0)
    assert.equal(page.url(),route)
    console.log('PASS ordinary drawer',locale,mobile?'mobile':'desktop')

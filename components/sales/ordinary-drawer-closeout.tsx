@@ -2,6 +2,7 @@
 
 import {useId,useRef,useState,type FormEvent} from 'react'
 import {createClient} from '@/lib/supabase/crew-client'
+import {withRequestDeadline} from '@/lib/request-deadline'
 import {compareOwnCashCount,ownCashCountAmount} from '@/lib/sales/own-cash-count'
 import {changeCopy,OrdinaryDrawerPlanner,type PlanOutcome} from './ordinary-drawer-planner'
 import {exactDrawerChange,exactPlannedDrawer,type DrawerChange,parseDrawerListing,parseDrawerResult,type DrawerListing,type DrawerResult,type DrawerScope,type DrawerWindow} from '@/lib/sales/ordinary-drawer-closeout'
@@ -11,6 +12,12 @@ const copy={
  en:['Close cash drawer','Select an exact drawer period for Tokens or Merchandise. Count physical cash only, not vouchers or card payments.','Load drawer periods','Drawer period','Select a drawer period','Review count','The own register is not active.','No drawer period has been configured for this selection.','Some cash receipts have no drawer period. They are not included in the count.','This drawer period is still open. Try again after it ends.','This period contains unassigned cash receipts. The count cannot be confirmed.','The list or count is too large to show reliably.','The result could not be verified. Review the count again before saving anything.','Recorded cash','Counted opening cash','Counted closing cash','Enter euros and up to two decimals, without thousands separators. Enter 0 only if the amount is actually zero.','I counted one separate drawer. No cash moved in or out apart from the sales shown.','Expected in drawer','Difference: counted minus expected','Confirm final count','Count saved','Saved count','Tokens','Merchandise'],
  fr:['Clôturer la caisse','Choisissez une période de caisse précise pour les jetons ou les produits dérivés. Comptez uniquement les espèces, pas les bons ni les paiements par carte.','Charger les périodes de caisse','Période de caisse','Choisir une période de caisse','Vérifier le comptage','La caisse interne n’est pas active.','Aucune période de caisse n’a été configurée pour cette sélection.','Certains reçus en espèces ne sont associés à aucune période. Ils sont exclus du comptage.','Cette période de caisse est encore ouverte. Réessayez après sa fermeture.','Cette période contient des reçus non attribués. Le comptage ne peut pas être confirmé.','La liste ou le comptage est trop volumineux pour être affiché de manière fiable.','Le résultat n’a pas pu être vérifié. Vérifiez à nouveau le comptage avant tout enregistrement.','Espèces enregistrées','Fonds compté à l’ouverture','Fonds compté à la clôture','Saisissez des euros avec deux décimales au maximum, sans séparateur de milliers. Saisissez 0 uniquement si le montant est réellement nul.','J’ai compté un seul tiroir distinct. Aucun mouvement d’espèces en dehors des ventes affichées.','Espèces attendues en caisse','Écart : compté moins attendu','Confirmer le comptage définitif','Comptage enregistré','Comptage enregistré','Jetons','Produits dérivés'],
  de:['Barkasse abschließen','Wähle einen genauen Kassenzeitraum für Token oder Merch. Zähle nur Bargeld, keine Bons oder Kartenzahlungen.','Kassenzeiträume laden','Kassenzeitraum','Kassenzeitraum wählen','Zählung prüfen','Die eigene Kasse ist nicht aktiv.','Für diese Auswahl ist kein Kassenzeitraum eingerichtet.','Einige Barbelege wurden keinem Kassenzeitraum zugeordnet. Sie sind in der Zählung nicht enthalten.','Dieser Kassenzeitraum ist noch offen. Versuche es nach Ablauf erneut.','Dieser Zeitraum enthält nicht zugeordnete Barbelege. Die Zählung kann nicht bestätigt werden.','Die Liste oder Zählung ist zu groß für eine zuverlässige Anzeige.','Das Ergebnis konnte nicht geprüft werden. Prüfe die Zählung erneut, bevor du etwas speicherst.','Gebuchtes Bargeld','Gezählter Anfangsbestand','Gezählter Endbestand','Gib Euro mit höchstens zwei Nachkommastellen ein, ohne Tausendertrennzeichen. Gib 0 nur ein, wenn der Betrag tatsächlich null ist.','Ich habe eine separate Kasse gezählt. Außer den gezeigten Verkäufen gab es keine Bargeldbewegungen.','Erwarteter Kassenbestand','Differenz: gezählt minus erwartet','Zählung endgültig bestätigen','Zählung gespeichert','Gespeicherte Zählung','Token','Merch'],
+} as const
+const reloadAfterChange={
+ nl:'De lijst kon niet worden ververst. Laad de kasvensters opnieuw.',
+ en:'The list could not be refreshed. Load the drawer periods again.',
+ fr:'Impossible d’actualiser la liste. Rechargez les périodes de caisse.',
+ de:'Die Liste konnte nicht aktualisiert werden. Lade die Kassenzeiträume erneut.',
 } as const
 
 type DrawerRpc=(name:'upt_own_register_admin_drawer_windows'|'upt_own_register_admin_drawer_count'|'upt_own_register_admin_plan_drawer'|'upt_own_register_admin_change_drawer',args:Record<string,string|number|boolean|null>)=>PromiseLike<{data:unknown;error:unknown}>
@@ -47,17 +54,25 @@ export function OrdinaryDrawerCloseout({scope,locale,names,rpc}:{
   lock.current=true;setBusy(true);setFailed(false)
   try{await work()}catch{setFailed(true)}finally{lock.current=false;setBusy(false)}
  }
- async function sendRpc(name:Parameters<DrawerRpc>[0],args:Parameters<DrawerRpc>[1]){
-  const send=rpc??((name,args)=>{
-   const client=createClient()
-   return (client.rpc.bind(client) as unknown as DrawerRpc)(name,args)
-  })
-  return send(name,args)
+ async function sendRpc(name:Parameters<DrawerRpc>[0],args:Parameters<DrawerRpc>[1],signal?:AbortSignal){
+  if(rpc)return rpc(name,args)
+  const client=createClient()
+  const run=client.rpc.bind(client) as unknown as (...args:Parameters<DrawerRpc>)=>ReturnType<typeof client.rpc>
+  const query=run(name,args)
+  return signal?query.abortSignal(signal):query
  }
- async function call(name:Parameters<DrawerRpc>[0],args:Parameters<DrawerRpc>[1]){
-  const response=await sendRpc(name,args)
+ async function call(name:Parameters<DrawerRpc>[0],args:Parameters<DrawerRpc>[1],signal?:AbortSignal){
+  const response=await sendRpc(name,args,signal)
   if(response.error)throw new Error('drawer_unavailable')
   return response.data
+ }
+ async function readListing(){
+  const data=await withRequestDeadline(7000,signal=>call('upt_own_register_admin_drawer_windows',{
+   p_event:scope.eventId,p_workplace:scope.workplaceId,
+  },signal))
+  const next=parseDrawerListing(data,scope)
+  if(!next)throw new Error('drawer_list_unavailable')
+  return next
  }
  async function plan(window:DrawerWindow){
   if(lock.current)return 'unverified' as const
@@ -96,23 +111,19 @@ export function OrdinaryDrawerCloseout({scope,locale,names,rpc}:{
     return 'unverified'
    }
    if(!exactDrawerChange(response.data,scope.eventId,attempt))return 'unverified'
-   const updated=parseDrawerListing(await call('upt_own_register_admin_drawer_windows',{
-    p_event:scope.eventId,p_workplace:scope.workplaceId,
-   }),scope)
-   if(!updated)throw new Error('drawer_unverified')
-   setListing(updated);setEdit(null);select('');clearCount()
+   // The exact receipt confirms the change. A separate read failure must not make it retryable.
+   setListing(null);setEdit(null);select('');clearCount()
    setChangeNotice(replacement?'corrected':'cancelled')
+   try{
+    setListing(await readListing())
+   }catch{setFailed(true)}
    return 'saved'
   }finally{lock.current=false;setBusy(false)}
  }
  async function load(){
   await request(async()=>{
    clearCount();setListing(null);select('');setEdit(null);setChangeNotice(null)
-   const next=parseDrawerListing(await call('upt_own_register_admin_drawer_windows',{
-    p_event:scope.eventId,p_workplace:scope.workplaceId,
-   }),scope)
-   if(!next)throw new Error('drawer_invalid_response')
-   setListing(next)
+   setListing(await readListing())
   })
  }
  async function preview(){
@@ -172,7 +183,7 @@ export function OrdinaryDrawerCloseout({scope,locale,names,rpc}:{
   {status==='window-open'&&<p role="status">{text[9]}</p>}
   {status==='unattributed-history'&&<p role="alert">{text[10]}</p>}
   {(listing?.status==='limit-exceeded'||status==='limit-exceeded')&&<p role="alert">{text[11]}</p>}
-  {failed&&<p role="alert">{text[12]}</p>}
+  {failed&&<p role="alert">{changeNotice&&!listing?reloadAfterChange[locale]:text[12]}</p>}
   {result?.status==='ready'&&<form className="space-y-3" onSubmit={confirm}>
    <fieldset disabled={busy} className="space-y-2">
     <legend>{text[13]}: <strong>{money(result.bookedCents)}</strong></legend>

@@ -195,6 +195,7 @@ export function GodStudio(){
   const [incidentLinkStatus,setIncidentLinkStatus]=useState<'idle'|'loading'|'missing'|'error'>('idle')
   const visibleErrorReports=linkedReport&&!errorReports.some(report=>report.id===linkedReport.id)?[linkedReport,...errorReports]:errorReports
   const [selectedErrorReport,setSelectedErrorReport]=useState<string|null>(null)
+  const incidentUnverified=selectedErrorReport!==null&&incidentLinkStatus!=='idle'
   const incidentIntent=useRef(false)
   const incidentRead=useRef(0)
   const [verifyReportId,setVerifyReportId]=useState<string|null>(null)
@@ -315,7 +316,8 @@ export function GodStudio(){
     const exact=withRequestDeadline(15_000,signal=>api<{report:RecoveryReport|null}>('/api/god/error-reports?id='+id.toLowerCase(),undefined,'GET',signal),cancel).then(data=>{
       if(!isCurrent()||(offerLink?incidentIntent.current:linkedReportId.current!==id))return
       if(!validExactMakerReport(data?.report,id))throw new Error('Onbevestigd foutrapport.')
-      linkedReportId.current=data.report?.id??null
+      // An existing draft stays linked until deliberately detached, even if its incident has closed.
+      linkedReportId.current=data.report?.id??(offerLink?null:id)
       setLinkedReport(data.report)
       if(!data.report){
         missingId=id.toLowerCase()
@@ -323,7 +325,6 @@ export function GodStudio(){
       }
       if(!offerLink){
         setIncidentLinkStatus(data.report?'idle':'missing')
-        if(!data.report)setSelectedErrorReport(current=>current===id?null:current)
         return
       }
       incidentIntent.current=true
@@ -416,6 +417,7 @@ export function GodStudio(){
   }
 
   function selectErrorReport(id:string,prompt:string){
+    if(incidentUnverified&&id===selectedErrorReport)return
     incidentIntent.current=true
     linkedReportId.current=id
     setLinkedReport(current=>current?.id===id?current:errorReports.find(report=>report.id===id)??null)
@@ -435,6 +437,7 @@ export function GodStudio(){
   }
 
   async function executeTextAi(){
+    if(incidentUnverified)throw new Error(incidentLinkCopy[locale][incidentLinkStatus])
     const prompt=textAiPrompt.trim()
     if(!prompt)throw new Error('Beschrijf eerst wat de AI moet uitvoeren.')
     if(changes.length)throw new Error('Er staan al conceptwijzigingen klaar. Sla ze eerst op, exporteer ze of maak ze ongedaan voordat je een nieuwe AI-uitvoering start.')
@@ -573,7 +576,7 @@ export function GodStudio(){
         />
         <button
           type="button"
-          disabled={busy||!textAiPrompt.trim()||changes.length>0||!proposalReadReady}
+          disabled={busy||incidentUnverified||!textAiPrompt.trim()||changes.length>0||!proposalReadReady}
           onClick={()=>void action(executeTextAi)}
           className="w-full rounded-xl bg-violet-600 p-3 font-black text-white disabled:opacity-50"
         >{busy?proposalReadCopy[locale][3]:proposalReadCopy[locale][2]}</button>
@@ -609,7 +612,7 @@ export function GodStudio(){
           {report.ai_summary&&<p className="text-sm"><b>AI-diagnose:</b> {report.ai_summary}</p>}
           {report.maker_action&&<p className="rounded-lg border border-amber-500/30 p-3 text-sm"><b>Makeractie:</b> {report.maker_action}</p>}
           <div className="flex flex-wrap gap-2">
-            <button type="button" disabled={busy} onClick={()=>{
+            <button type="button" disabled={busy||incidentUnverified&&selectedErrorReport===report.id} onClick={()=>{
               selectErrorReport(report.id,makerIncidentPrompt(report))
               window.scrollTo({top:0,behavior:'smooth'})
             }} className="rounded-lg bg-violet-600 px-3 py-2 text-sm font-bold text-white">AI OPLOSSEN</button>
