@@ -18,6 +18,18 @@ const session={access_token:encode({alg:'HS256'})+'.'+encode({sub:actorId,exp:ex
 const record=(id,name)=>({id,name,status:'published',start_at:new Date(Date.now()-3600000).toISOString(),end_at:new Date(Date.now()+3600000).toISOString()})
 const events=[record(one,'Synthetic Alpha'),record(two,'Synthetic Beta')]
 const workplace='6cebaa98-4a05-4d49-a0ac-5dd31f8afbed'
+const staff='6ebe57fe-949f-4e31-bb5f-da5b0456de88'
+const foreignWorkplace='0bcf6112-51f7-4e98-b6e7-6e9a1f2cfa0d'
+const ownShift='7de0be88-5a20-49bb-b37a-73e4a31aea7c'
+const ownSession='73ebf5c1-bc60-48b3-aeb4-2a5016763c16'
+const stopCopy={nl:'Stopuren aangevraagd',fr:'Heure de fin demandée',en:'Stop time requested',de:'Endzeit angefordert'}
+const approvalsOnly=process.env.UPT_OPERATIONS_PENDING_ONLY==='1'
+const fixtureApprovals=kind=>[
+ ...Array.from({length:101},(_,index)=>({id:kind+'-done-'+index,event_id:two,user_id:staff,workplace_id:workplace,status:'approved',
+  requested_at:new Date(Date.now()-(index+1)*100).toISOString(),reviewer_kind:'responsible'})),
+ {id:kind+'-earlier-pending',event_id:two,user_id:staff,workplace_id:workplace,status:'pending',
+  requested_at:new Date(Date.now()-60000).toISOString(),reviewer_kind:'responsible'},
+]
 const labels={
  nl:['Werkgegevens konden niet worden geladen. Probeer opnieuw.','Opnieuw proberen'],
  fr:['Les données de travail n’ont pas pu être chargées. Réessayez.','Réessayer'],
@@ -47,8 +59,8 @@ try{
     await ctx.addCookies([{name:'sb-127-auth-token',value:'base64-'+encode(session),url:origin},
      {name:'uptilldawn-language',value:locale,url:origin},{name:'uptilldawn-language-source',value:'account',url:origin}])
     await ctx.routeWebSocket('**/*',ws=>ws.close())
-    let role='admin', outage=''
-    const changes=[]
+    let role='admin', outage='',checkApprovals=false
+    const changes=[],reviewReads=[]
     const headers={'access-control-allow-origin':origin,'access-control-allow-headers':'*','access-control-allow-methods':'GET,POST,HEAD,OPTIONS'}
     await ctx.route('**/*',async r=>{
      const loc=new URL(r.request().url()), method=r.request().method(), key=loc.pathname.split('/').at(-1)
@@ -60,17 +72,43 @@ try{
        (key==='upt_shift_handovers'&&outage==='handover')||
        (key==='upt_manager_live_sessions'&&outage==='manager')||
        (key==='upt_operational_alerts'&&outage==='alerts')||
+       (key==='check_ins'&&outage==='review'&&loc.searchParams.get('status')==='eq.pending')||
        (key==='break_sessions'&&outage==='pause'&&loc.searchParams.get('select')==='*'&&loc.searchParams.has('user_id')))
       return r.fulfill({status:503,json:{code:'PGRST000',message:'PRIVATE diagnostic'},headers:{...headers,'retry-after':'0','access-control-expose-headers':'Retry-After'}})
-     if(['PATCH','PUT','DELETE'].includes(method)||(method==='POST'&&!loc.pathname.includes('/rpc/')))changes.push(key)
+     if(['PATCH','PUT','DELETE'].includes(method)||(method==='POST'&&(!loc.pathname.includes('/rpc/')||/^upt_decide_check_/.test(key))))changes.push(key)
      let json=key==='upt_current_session_context'?[{id:actorId,role,effective_role:role,approved:true,account_blocked:false,is_owner:false,full_name:'Fictieve medewerker',email:actor.email,verified_email:actor.email}]:
       loc.pathname==='/auth/v1/user'?actor:
       ['upt_is_admin','upt_can_manage_administration'].includes(key)?role==='admin':
       key==='upt_my_portal_assignments'?[{portal:'administration',role:'administrative_staff',approved:true,revoked_at:null},{portal:'events',role:'event_responsible',approved:true,revoked_at:null}]:
       ['upt_chat_unread_total','upt_notification_badge_count'].includes(key)?0:
       key==='responsible_assignments'?[{event_id:two,workplace_id:workplace}]:
+      checkApprovals&&role==='staff'&&key==='shifts'?[{id:ownShift,user_id:actorId,event_id:two,workplace_id:workplace,status:'active',
+       confirmed_at:events[1].start_at,scheduled_start:events[1].start_at,scheduled_end:events[1].end_at}]:
+      checkApprovals&&role==='staff'&&key==='work_sessions'?[{id:ownSession,user_id:actorId,event_id:two,shift_id:ownShift,started_at:events[1].start_at,ended_at:null}]:
       key==='workplaces'?[{id:workplace,event_id:two,name:'Fixture post B'}]:
       key==='events'?events:[]
+     if(checkApprovals&&['check_ins','check_outs'].includes(key)){
+      const selectedStatus=loc.searchParams.get('status')?.replace(/^eq\./,'')
+      const userFilter=loc.searchParams.get('user_id')
+      const workplaceFilter=loc.searchParams.get('workplace_id')
+      const reviewerFilter=loc.searchParams.get('or')
+      const order=loc.searchParams.get('order')
+      reviewReads.push({key,selectedStatus,userFilter,workplaceFilter,reviewerFilter,order})
+      const offset=Number(loc.searchParams.get('offset')||'0'),limit=Number(loc.searchParams.get('limit')||'1000')
+      const kind=key==='check_ins'?'in':'out'
+      const rows=fixtureApprovals(kind)
+      if(role==='staff')rows.push({...rows.at(-1),id:kind+'-own',user_id:actorId,shift_id:ownShift,
+      work_session_id:ownSession,status:kind==='in'?'approved':'pending'})
+      if(role==='responsible_lead'){
+       rows.push({...rows.at(-1),id:kind+'-admin-pending',reviewer_kind:'admin'})
+       rows.push({...rows.at(-2),id:kind+'-foreign-workplace-pending',workplace_id:foreignWorkplace})
+      }
+      json=rows.filter(row=>
+       (!selectedStatus||row.status===selectedStatus)&&
+       (!userFilter||(userFilter.startsWith('eq.')?row.user_id===userFilter.slice(3):row.user_id!==userFilter.slice(4)))&&
+       (!workplaceFilter||workplaceFilter.includes(row.workplace_id))&&
+       (!reviewerFilter||row.reviewer_kind!=='admin')).slice(offset,offset+limit)
+     }
      if((r.request().headers().accept||'').includes('application/vnd.pgrst.object')&&Array.isArray(json))json=json[0]??null
      return r.fulfill({status:200,json,headers})
     })
@@ -81,6 +119,38 @@ try{
     const target=origin+'/operations'+query
     const office=origin+'/portals/administration/modules/operations'+query
     const start=async path=>{await evidence?.start(page);await goto(path)}
+    if(!before){
+     checkApprovals=true
+     for(const [path,actorRole] of [[target,'admin'],[office,'admin'],[target,'responsible_lead']]){
+      role=actorRole
+      reviewReads.length=0
+      await goto(path)
+      await page.locator('#operations-approvals').waitFor()
+      await page.locator('#operations-approval-in-earlier-pending [data-action="in-approve"]').waitFor({timeout:4000})
+      await page.locator('#operations-approval-out-earlier-pending [data-action="out-approve"]').waitFor({timeout:4000})
+      assert.equal(await page.locator('#operations-approvals article').count(),2)
+      const pending=reviewReads.filter(row=>row.selectedStatus==='pending')
+      assert.equal(pending.length,2)
+      assert.ok(pending.every(row=>row.order==='requested_at.asc,id.asc'&&row.userFilter==='neq.'+actorId))
+      if(actorRole==='responsible_lead')assert.ok(pending.every(row=>row.workplaceFilter==='in.('+workplace+')'&&row.reviewerFilter.includes('reviewer_kind.neq.admin')))
+      assert.equal(page.url(),path)
+      assert.deepEqual(changes,[])
+      console.log('PASS older pending start and stop requests remain actionable',new URL(path).pathname,actorRole,locale,mobile?'mobile':'desktop')
+     }
+     role='staff'
+     reviewReads.length=0
+     await goto(target)
+     await page.locator('main').getByText(stopCopy[locale],{exact:true}).waitFor()
+     assert.equal(await page.locator('main a[href="/qr"]').count(),0,'an already pending stop is not offered a second time')
+     assert.equal(await page.locator('#operations-approvals').count(),0)
+     assert.equal(reviewReads.length,2)
+     assert.ok(reviewReads.every(row=>row.userFilter==='eq.'+actorId))
+     assert.deepEqual(changes,[])
+     console.log('PASS own approved start and pending stop remain scoped to staff',locale,mobile?'mobile':'desktop')
+     checkApprovals=false
+     role='admin'
+     if(approvalsOnly)return
+    }
     outage='events'
     await start(target)
     if(before){
@@ -117,7 +187,7 @@ try{
     await start(office)
     await recover(office,'operations')
     role='responsible_lead'
-    for(const [failure,kind] of [['scope','scope'],['handover','handover'],['manager','manager'],['alerts','alerts'],['pause','operations']]){
+    for(const [failure,kind] of [['scope','scope'],['handover','handover'],['manager','manager'],['alerts','alerts'],['pause','operations'],['review','operations']]){
      outage=failure
      await start(target)
      await recover(target,kind)

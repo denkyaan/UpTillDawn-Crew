@@ -5,6 +5,7 @@ import { visibleOperationsAlerts } from '@/lib/operations-alert-followup'
 import { redirect } from 'next/navigation'
 import OperationsClient from './operations-client'
 import {operationsDestination,type OperationsWorkspaceKind} from '@/lib/operations/workspace-navigation'
+import {pendingShiftReviews} from '@/lib/operations/pending-shift-review'
 import {requestUiLocale} from '@/lib/server-locale'
 import {translateRuntimeUi} from '@/lib/ui-translation-runtime'
 import type { Tables, Database } from '@/types/crew-database'
@@ -88,18 +89,20 @@ export async function OperationsWorkspace({searchParams,workspace='crew'}:{searc
   }
 
   const operationalEvents=(candidateEvents||[]).filter(event=>operationalEventIds.includes(event.id))
-  const [workplaces,pause,checkins,checkouts]=await Promise.all([
+  const personalWork=!isAdmin&&Boolean(shifts.data?.length||session.data)
+  const [workplaces,pause,ownCheckins,ownCheckouts]=await Promise.all([
     s.from('workplaces').select('*').in('event_id',operationalEventIds),
     s.from('break_sessions').select('*').eq('user_id',current.id).is('ended_at',null).maybeSingle(),
-    s.from('check_ins').select('*').in('event_id',operationalEventIds).order('requested_at',{ascending:false}).limit(100),
-    s.from('check_outs').select('*').in('event_id',operationalEventIds).order('requested_at',{ascending:false}).limit(100),
+    s.from('check_ins').select('*').in('event_id',operationalEventIds).eq('user_id',current.id)
+      .order('requested_at',{ascending:false}).order('id',{ascending:false}).limit(100),
+    session.data&&!isAdmin?s.from('check_outs').select('*').eq('event_id',session.data.event_id).eq('user_id',current.id)
+      .eq('status','pending').order('requested_at',{ascending:false}).order('id',{ascending:false}).limit(100):{data:[],error:null},
   ])
 
-  if([workplaces,pause,checkins,checkouts].some(query=>query.error)){
+  if([workplaces,pause,ownCheckins,ownCheckouts].some(query=>query.error)){
     return readRetry('operations',workReadFailure)
   }
 
-  const personalWork=!isAdmin&&Boolean(shifts.data?.length||session.data)
   // An assigned responsible lead may monitor their workplace without being
   // booked on a personal shift. Keep staff without a shift on /events.
   const hasResponsibleAssignment=isResponsible&&responsibleEventRows.length>0
@@ -127,16 +130,31 @@ export async function OperationsWorkspace({searchParams,workspace='crew'}:{searc
   const scopedWorkplaces=isAdmin
     ? [...(workplaces.data||[])].sort((a,b)=>Number(b.id===params.workplace)-Number(a.id===params.workplace))
     : (workplaces.data||[]).filter(workplace=>scopedWorkplaceIds.has(workplace.id))
-  const scopedCheckins=isAdmin
-    ? [...(checkins.data||[])].sort((a,b)=>Number(b.user_id===params.user||b.workplace_id===params.workplace)-Number(a.user_id===params.user||a.workplace_id===params.workplace))
-    : manager
-      ? (checkins.data||[]).filter(row=>row.user_id===current.id||scopedWorkplaceIds.has(row.workplace_id))
-      : (checkins.data||[]).filter(row=>row.user_id===current.id)
-  const scopedCheckouts=isAdmin
-    ? [...(checkouts.data||[])].sort((a,b)=>Number(b.user_id===params.user||b.workplace_id===params.workplace)-Number(a.user_id===params.user||a.workplace_id===params.workplace))
-    : manager
-      ? (checkouts.data||[]).filter(row=>row.user_id===current.id||Boolean(row.workplace_id&&scopedWorkplaceIds.has(row.workplace_id)))
-      : (checkouts.data||[]).filter(row=>row.user_id===current.id)
+  const pendingWorkplaceIds=[...scopedWorkplaceIds]
+  const showReviews=manager&&(isAdmin||pendingWorkplaceIds.length>0)
+  const noReviews={data:[],unavailable:false,hasMore:false}
+  const [pendingIns,pendingOuts]=showReviews?await Promise.all([
+    pendingShiftReviews((from,to)=>{
+      const query=s.from('check_ins').select('*').in('event_id',operationalEventIds).eq('status','pending').neq('user_id',current.id)
+      if(!isAdmin)query.in('workplace_id',pendingWorkplaceIds).or('reviewer_kind.neq.admin,reviewer_kind.is.null')
+      return query.order('requested_at').order('id').range(from,to)
+    }),
+    pendingShiftReviews((from,to)=>{
+      const query=s.from('check_outs').select('*').in('event_id',operationalEventIds).eq('status','pending').neq('user_id',current.id)
+      if(!isAdmin)query.in('workplace_id',pendingWorkplaceIds).or('reviewer_kind.neq.admin,reviewer_kind.is.null')
+      return query.order('requested_at').order('id').range(from,to)
+    }),
+  ]):[noReviews,noReviews]
+  if(pendingIns.unavailable||pendingOuts.unavailable)return readRetry('operations',workReadFailure)
+  const visibleReview=(row:{event_id:string;user_id:string;workplace_id:string|null;status:string;reviewer_kind:string|null})=>
+    row.status==='pending'&&row.user_id!==current.id&&operationalEventIds.includes(row.event_id)&&
+    (isAdmin||(row.workplace_id!==null&&scopedWorkplaceIds.has(row.workplace_id)&&row.reviewer_kind!=='admin'))
+  const scopedCheckins=[...(ownCheckins.data||[]),...pendingIns.data.filter(visibleReview)]
+  const scopedCheckouts=[...(ownCheckouts.data||[]),...pendingOuts.data.filter(visibleReview)]
+  const boundedReviews={nl:'Niet alle aanvragen staan op dit scherm. Handel de zichtbare aanvragen af en laad opnieuw.',
+    fr:'Toutes les demandes ne sont pas affichées. Traitez les demandes visibles, puis actualisez.',
+    en:'Not all requests are shown. Review the visible requests, then reload.',
+    de:'Nicht alle Anfragen werden angezeigt. Bearbeite die sichtbaren Anfragen und lade erneut.'}[locale]
 
   const summary=personalWork&&session.data
     ? await s.rpc('upt_work_session_time_summary',{p_work_session:session.data.id})
@@ -292,6 +310,7 @@ export async function OperationsWorkspace({searchParams,workspace='crew'}:{searc
       />
     </div>}
     {verifiedSessionShift?.error&&readRetry('driver-shift',workReadFailure,true)}
+    {(pendingIns.hasMore||pendingOuts.hasMore)&&readRetry('review-limit',boundedReviews,true)}
     <OperationsClient
     workspace={workspace}
     userId={current.id}
