@@ -26,9 +26,14 @@ const server=createServer(async(req,res)=>{
 await new Promise(r=>server.listen(0,'127.0.0.1',r))
 const origin='http://127.0.0.1:'+server.address().port
 const settlementOnly=process.env.UPT_BANK_SETTLEMENT_ONLY==='1'
+const longHistory=process.env.UPT_BANK_SETTLEMENT_LONG_HISTORY==='1'
+const rows=Array.from({length:501},(_,n)=>({id:'10000000-0000-4000-8000-'+(n+1).toString(16).padStart(12,'0'),
+ event_id:eventId,provider:'eventix',status:'paid',amount_cents:500,transaction_id:'T-'+(n+1)}))
+const bankId='20000000-0000-4000-8000-000000000001'
+const navigation={nl:['Vorige','Volgende'],fr:['Précédente','Suivante'],en:['Previous','Next'],de:['Zurück','Weiter']}
 const evidence=process.env.UPT_LOCAL_ROUTE_SOURCE_MAP==='1'?await builtBrowserChunkEvidence({
- root:resolve(import.meta.dirname,'../..'),dist:root,origin,fixture:settlementOnly?'provider-settlement-retry-routed':'provider-transaction-report-routed',
- tracked:settlementOnly?['components/administration/provider-bank-settlement-workspace.tsx','lib/request-deadline.ts']:
+ root:resolve(import.meta.dirname,'../..'),dist:root,origin,fixture:longHistory?'provider-settlement-page-routed':settlementOnly?'provider-settlement-retry-routed':'provider-transaction-report-routed',
+ tracked:settlementOnly||longHistory?['components/administration/provider-bank-settlement-workspace.tsx','lib/request-deadline.ts']:
   ['components/administration/provider-transaction-workspace.tsx','lib/administration/provider-transaction-overview.ts'],
 }):null
 const settlementCopy={
@@ -66,7 +71,8 @@ try{
       await new Promise(resolve=>{releaseSettlement=resolve})
       return r.abort().catch(()=>{})
      }
-     return r.fulfill({json:{bankStatements:[],transactions:[],settlements:[],canApprove:true}})
+     const bankStatements=longHistory?[{id:bankId,booked_on:'2026-12-01',transaction_id:'Fixture credit',amount_cents:1000,payment_reference:'Fixture only'}]:[]
+     return r.fulfill({json:{bankStatements,transactions:longHistory?rows:[],settlements:[],canApprove:true}})
     }
     if(loc.origin===origin&&method==='GET'&&key==='provider-mappings')return r.fulfill({json:{mappings:[mapping]}})
     if(loc.origin===origin&&method==='GET'&&key==='provider-transactions'){
@@ -94,6 +100,67 @@ try{
     const before=reportReads
     const target=origin+path+'?fixture=finance'
     await evidence?.start(page)
+    if(longHistory){
+     const [title]=settlementCopy[locale]
+     const [previous,next]=navigation[locale]
+     await page.goto(target,{waitUntil:'domcontentloaded'})
+     const section=page.getByRole('region',{name:title,exact:true})
+     const dropdowns=section.getByRole('combobox')
+     await dropdowns.first().selectOption(bankId)
+     await dropdowns.nth(1).selectOption('eventix|'+eventId)
+     const first=section.getByText('T-1 (paid)',{exact:true}).locator('xpath=..').getByRole('checkbox')
+     await first.check()
+     const forward=section.getByRole('button',{name:next,exact:true})
+     for(let current=2;current<=6;current++){
+      await forward.click()
+      await section.getByText(current+' / 6',{exact:true}).waitFor()
+     }
+     assert.equal(await forward.isDisabled(),true)
+     const final=section.getByText('T-501 (paid)',{exact:true}).locator('xpath=..').getByRole('checkbox')
+     await final.check()
+     await section.locator('textarea').fill('Verified fixture only')
+     const approval=section.getByRole('button').filter({hasText:/Admin/})
+     assert.equal(await approval.isEnabled(),true,'Both selected pages contribute to the two-row match')
+     const backward=section.getByRole('button',{name:previous,exact:true})
+     for(let current=5;current>=1;current--){
+      await backward.click()
+      await section.getByText(current+' / 6',{exact:true}).waitFor()
+     }
+     assert.equal(await backward.isDisabled(),true)
+     assert.equal(await first.isChecked(),true)
+     if(locale==='nl'&&!mobile&&path.startsWith('/admin/')){
+      // Select all on the first five pages while keeping only 500 selected.
+      // Remove the existing row 501 first; then ensure it can be selected
+      // again as soon as one other row is removed.
+      for(let current=2;current<=6;current++){
+       await forward.click()
+       await section.getByText(current+' / 6',{exact:true}).waitFor()
+      }
+      await final.uncheck()
+      for(let current=5;current>=1;current--){
+       await backward.click()
+       await section.getByText(current+' / 6',{exact:true}).waitFor()
+      }
+      for(let current=1;current<=5;current++){
+       await section.getByRole('checkbox',{name:'Getoonde pagina kiezen',exact:true}).check()
+       await forward.click()
+       await section.getByText((current+1)+' / 6',{exact:true}).waitFor()
+      }
+      assert.equal(await final.isDisabled(),true)
+      await backward.click()
+      await section.getByText('5 / 6',{exact:true}).waitFor()
+      await section.getByText('T-500 (paid)',{exact:true}).locator('xpath=..').getByRole('checkbox').uncheck()
+      await forward.click()
+      await section.getByText('6 / 6',{exact:true}).waitFor()
+      await final.check()
+      assert.equal(await final.isChecked(),true)
+     }
+     assert.equal(changes,0,'Paging and preview must never approve a settlement')
+     assert.equal(page.url(),target)
+     await evidence?.finish(page)
+     console.log('PASS provider row 501 reachable with selection across pages',path,locale,mobile?'mobile':'desktop')
+     continue
+    }
     if(settlementOnly){
      const [title,refresh,unavailable,empty]=settlementCopy[locale]
      const pending=page.waitForRequest(r=>r.url()===origin+'/api/administration/provider-settlements')
