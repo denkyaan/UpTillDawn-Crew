@@ -633,7 +633,7 @@ export default async function FinancePage({searchParams,adminTool=false}:{search
   if(error||!Array.isArray(documents))return null
   if(!documentScope.length)return []
   return readCompleteRowPages<T>((from,to)=>db.from(table).select(columns,{count:'exact'})
-   .in('document_id',documentScope).order('created_at',{ascending:false}).order('id').range(from,to),
+   .in('document_id',documentScope).order('created_at',{ascending:false}).order('id').range(from,to).overrideTypes<T[],{merge:false}>(),
    row=>row&&documentIds.has(row.document_id)&&valid(row)?row.id:null).catch(()=>null)
  })
  type Payment={id:string;document_id:string;amount:number;paid_on:string;bank_reference:string|null}
