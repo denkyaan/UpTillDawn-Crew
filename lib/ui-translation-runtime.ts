@@ -115,9 +115,10 @@ function translateSaleConfirmation(value:string,locale:ExtendedUiLocale){
   const match=value.match(/^(\d+) × (.+) verkocht · (cash|kaart) · (.+)$/i)
   if(!match)return null
   const [,quantity,name,payment,total]=match
-  if(locale==='fr')return `${quantity} × ${name} vendu · ${payment==='cash'?'espèces':'carte'} · ${total}`
-  if(locale==='en')return `${quantity} × ${name} sold · ${payment==='cash'?'cash':'card'} · ${total}`
-  if(locale==='de')return `${quantity} × ${name} verkauft · ${payment==='cash'?'bar':'Karte'} · ${total}`
+  const cash=payment.toLowerCase()==='cash'
+  if(locale==='fr')return `${quantity} × ${name} vendu · ${cash?'espèces':'carte'} · ${total}`
+  if(locale==='en')return `${quantity} × ${name} sold · ${cash?'cash':'card'} · ${total}`
+  if(locale==='de')return `${quantity} × ${name} verkauft · ${cash?'bar':'Karte'} · ${total}`
   return value
 }
 
@@ -328,7 +329,7 @@ export function translateSystemMessage(body:string,content:string|null|undefined
   if(marker){
     const index=Number(marker[1])-1
     const template=BIRTHDAY_SYSTEM_VARIANTS[locale]?.[index]
-    if(template)return template.replace('{name}',marker[2])
+    if(template)return template.replace('{name}',()=>marker[2])
   }
   return translateRuntimeUi(body,locale)
 }
