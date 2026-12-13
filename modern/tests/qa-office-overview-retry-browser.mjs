@@ -5,6 +5,7 @@ import {join,resolve} from 'node:path'
 import {chromium} from 'playwright'
 import {builtBrowserChunkEvidence} from '../tooling/chromium-source-evidence.mjs'
 
+const slowCoreOnly=process.env.UPT_OFFICE_SLOW_CORE_ONLY==='1'
 const port=55415, origin='http://127.0.0.1:'+port, database='http://127.0.0.1:54321'
 assert.equal(process.env.BOT_SUPABASE_URL,database,'DISPOSABLE_CI_DATABASE_REQUIRED')
 const root=resolve(process.env.QA_OFFICE_STATIC_ROOT||new URL('../dist',import.meta.url).pathname)
@@ -44,8 +45,9 @@ try{
    await ctx.addInitScript(()=>{
     Object.defineProperty(AbortSignal,'timeout',{value:undefined})
     const timer=setTimeout.bind(window),nativeFetch=fetch.bind(window)
-    window.setTimeout=(fn,m,...args)=>timer(fn,location.search.includes('slowLabels=1')?m:m===12000?1600:m===16000?2200:m,...args)
+    window.setTimeout=(fn,m,...args)=>timer(fn,location.search?m:m===12000?1600:m===16000?2200:m,...args)
     window.fixturePausedFinanceReads=0
+    window.fixturePauseFinance=location.search.includes("slowCore=1")
     window.fetch=(input,init)=>{
      const raw=input instanceof Request?input.url:String(input)
      const url=new URL(raw,location.href)
@@ -53,6 +55,7 @@ try{
       return new Promise(()=>{})
      if(window.fixturePauseFinance&&url.pathname.endsWith('/admin_financial_documents')&&url.searchParams.get('status')==='eq.draft'){
       window.fixturePausedFinanceReads++
+      if(location.search.includes("slowCore=1"))return new Promise(resolve=>{window.fixtureReleaseFinance=()=>resolve(nativeFetch(input,init))})
       return new Promise(()=>{})
      }
      return nativeFetch(input,init)
@@ -102,6 +105,24 @@ try{
    const page=await ctx.newPage()
    page.setDefaultTimeout(9500)
    const url=origin+'/portals/administration'
+   await page.goto(url+'?slowCore=1',{waitUntil:'domcontentloaded'})
+   await page.waitForFunction(()=>window.fixturePausedFinanceReads===1)
+   const early=page.locator('[data-administration-overview-partial="true"]')
+   await early.locator('[data-administration-priority="inventory"]').getByText('Fictieve voorraad',{exact:false}).waitFor({timeout:2200})
+   const pendingFinance=early.locator('[data-administration-priority="finance"]')
+   assert.equal(await pendingFinance.getByText('—',{exact:true}).count(),1)
+   assert.equal(await pendingFinance.getByText(unavailable,{exact:true}).count(),0)
+   assert.equal(await early.getByText(allClear,{exact:true}).count(),0)
+   assert.equal(await early.locator('[data-administration-priority]').count(),7)
+   assert.equal(await page.locator('[data-administration-overview-ready]').count(),0)
+   stage='ready'
+   await page.evaluate(()=>window.fixtureReleaseFinance())
+   await page.locator('[data-administration-overview-ready] [data-administration-priority="finance"]').getByText('0',{exact:true}).waitFor()
+   assert.equal(await early.count(),0)
+   assert.equal(writes,0)
+   console.log('PASS slow finance status does not block verified inventory or mark the overview settled early',locale,mobile?'mobile':'desktop')
+   if(slowCoreOnly)continue
+   stage='unknown'
    await evidence?.start(page)
    await page.goto(url,{waitUntil:'domcontentloaded'})
    const home=page.locator('[data-administration-overview-ready]')
