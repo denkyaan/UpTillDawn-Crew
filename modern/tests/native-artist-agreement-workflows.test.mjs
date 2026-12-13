@@ -1,0 +1,158 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import {encode} from '../../lib/migration/wire.ts'
+import {finalAgreementsResponse} from '../src/api/native-final-agreements-actions.ts'
+
+const key=n=>'71000000-0000-4000-8000-'+String(n).padStart(12,'0')
+const [actor,booking,event,agency,versionId,requestId,author]=Array.from({length:7},(_,i)=>key(i+1))
+const redirect='/portals/administration/modules/artists/'+booking+'/agreement'
+const adminRedirect='/events/'+event+'/command?artists=agreement&booking='+booking
+const signedAt='2020-06-11T12:00:00Z'
+const email='agent@example.invalid'
+const agreement={id:booking,artist_name:'Fixture Artist',status:'negotiating',event_id:event,agency_contact_id:agency,
+ performance_at:'2028-07-14T20:00:00Z',fee_amount:'1450.00',currency:'EUR',rider_notes:'Fixture rider',
+ agreement_payment_terms:'After performance',agreement_cancellation_terms:'As agreed',
+ agreement_liability_terms:'Fixture liability clause',agreement_governing_law:'Belgium'}
+const eventData={name:'Fixture event',start_at:'2028-07-14T18:00:00Z'}
+const agencyData={name:'Fixture agency',email}
+const source='app/(app)/portals/administration/modules/artists/[id]/agreement/page.tsx#'
+const origin='https://fixture.invalid'
+function fixture({admin=false,reads=[],results=[]}={}){
+ const changes=[],rpcs=[],unexpected=[]
+ const readQueue=reads.slice(),resultQueue=results.slice()
+ const db={
+  auth:{getUser:async()=>({data:{user:{id:actor}},error:null})},
+  rpc:async(name,params)=>{
+   rpcs.push([name,params])
+   if(name==='upt_current_session_context')return {data:[{
+    id:actor,approved:true,account_blocked:false,is_owner:false,role:admin?'admin':'staff',effective_role:admin?'admin':'staff'
+   }],error:null}
+   if(name==='upt_is_admin')return {data:admin,error:null}
+   if(name==='upt_my_portal_assignments')return {data:[{portal:'administration',role:'administrative_staff',approved:true,revoked_at:null}],error:null}
+   if(name==='upt_cancel_artist_signature_preparation')return {data:true,error:null}
+   unexpected.push(name);return {data:null,error:new Error('unexpected RPC')}
+  },
+  from(table){
+   let action='read',patch,columns
+   const filters=[]
+   const q={
+    select(value){columns=value;return q},
+    eq(k,v){filters.push(['eq',k,v]);return q},
+    in(k,v){filters.push(['in',k,v]);return q},
+    is(k,v){filters.push(['is',k,v]);return q},
+    not(k,op,v){filters.push(['not',k,op,v]);return q},
+    order(k,v){filters.push(['order',k,v]);return q},
+    limit(v){filters.push(['limit',v]);return q},
+    update(value){action='update';patch=value;return q},
+    insert(value){action='insert';patch=value;return q},
+    single:async()=>result(),
+    maybeSingle:async()=>result(),
+    then(resolve,reject){return Promise.resolve(result()).then(resolve,reject)}
+   }
+   function result(){
+    if(action!=='read'){
+     changes.push({action,table,patch,filters})
+     return resultQueue.shift()??{data:{id:versionId},error:null}
+    }
+    const next=readQueue.shift()
+    if(next?.[0]!==table||next?.[1]!==columns){
+     unexpected.push([table,columns])
+     return {data:null,error:new Error('unexpected read')}
+    }
+    if(next[3])assert.deepEqual(filters,next[3])
+    return {data:next[2],error:null}
+   }
+   return q
+  }
+ }
+ return {db,changes,rpcs,verify(){assert.deepEqual(unexpected,[]);assert.deepEqual(readQueue,[]);assert.deepEqual(resultQueue,[])}}
+}
+const bookingColumns=Object.keys(agreement).join(',')
+async function run(f,name,fields,status=200){
+ const id=source+name,form=new FormData()
+ for(const [k,v] of Object.entries(fields))form.set(k,v)
+ const body=new FormData();body.set('_id',id);body.set('_args',JSON.stringify(encode([form],body)))
+ const result=await finalAgreementsResponse(new Request(origin+'/api/migration/actions',{method:'POST',
+  headers:{Origin:origin,'Sec-Fetch-Site':'same-origin'},body}),f.db,id)
+ f.verify()
+ assert.equal(result.status,status)
+ return result.json()
+}
+
+test('complete agreement snapshots preserve agency, event and negotiated terms at the next revision',async()=>{
+ const reads=[
+  ['admin_artist_bookings','id,event_id',{id:booking,event_id:event},[['eq','id',booking],['eq','event_id',event]]],
+  ['admin_artist_bookings',bookingColumns,agreement,[['eq','id',booking],['eq','event_id',event]]],
+  ['admin_counterparties','name,email',agencyData,[['eq','id',agency]]],
+  ['events','name,start_at',eventData,[['eq','id',event]]],
+  ['admin_artist_agreement_versions','version_number',{version_number:4},[['eq','booking_id',booking],['order','version_number',{ascending:false}],['limit',1]]],
+ ]
+ for(const conflict of [false,true]){
+  const f=fixture({admin:true,reads,results:[{data:null,error:conflict?new Error('parallel fixture edit'):null}]})
+  const result=await run(f,'snapshotAgreement',{id:booking,admin_artist_event:event},conflict?422:200)
+  assert.deepEqual(conflict?result.code:result,conflict?'action_failed':{redirect:adminRedirect})
+  assert.deepEqual(f.changes,[{action:'insert',table:'admin_artist_agreement_versions',filters:[],patch:{
+   booking_id:booking,version_number:5,snapshot:{...agreement,agency_name:agencyData.name,agency_email:email,
+    event_name:eventData.name,event_start_at:eventData.start_at}
+  }}])
+ }
+})
+
+test('incomplete rider and missing event details do not produce a partial agreement snapshot',async()=>{
+ const missingRider=fixture({reads:[['admin_artist_bookings',bookingColumns,{...agreement,rider_notes:' '}]]})
+ assert.equal((await run(missingRider,'snapshotAgreement',{id:booking},422)).code,'action_failed')
+ assert.deepEqual(missingRider.changes,[])
+ const missingEvent=fixture({reads:[['admin_artist_bookings',bookingColumns,agreement],
+  ['admin_counterparties','name,email',agencyData],['events','name,start_at',null]]})
+ assert.equal((await run(missingEvent,'snapshotAgreement',{id:booking},422)).code,'action_failed')
+ assert.deepEqual(missingEvent.changes,[])
+})
+
+test('another admin can approve a pending revision; ordinary stale approvals do not overwrite it',async()=>{
+ const pending=['admin_artist_agreement_versions','id,created_by,approved_at',{id:versionId,created_by:author,approved_at:null},
+  [['eq','id',versionId],['eq','booking_id',booking]]]
+ for(const stale of [false,true]){
+  const f=fixture({admin:true,reads:[pending],results:[{data:stale?null:{id:versionId},error:null}]})
+  const response=await run(f,'approveAgreement',{id:booking,version_id:versionId},stale?422:200)
+  assert.deepEqual(stale?response.code:response,stale?'action_failed':{redirect})
+  const [{action,table,patch,filters}]=f.changes
+  assert.deepEqual({action,table,filters},{action:'update',table:'admin_artist_agreement_versions',
+   filters:[['eq','id',versionId],['eq','booking_id',booking],['is','approved_at',null]]})
+  assert.equal(patch.approved_by,actor)
+  assert.ok(Number.isFinite(Date.parse(patch.approved_at)))
+ }
+ const own=fixture({admin:true,reads:[[pending[0],pending[1],{id:versionId,created_by:actor,approved_at:null},pending[3]]]})
+ assert.equal((await run(own,'approveAgreement',{id:booking,version_id:versionId},422)).code,'action_failed')
+ assert.deepEqual(own.changes,[])
+})
+
+test('signature preparation stores a draft for the approved version and current agency, without sending',async()=>{
+ const verified={id:versionId,version_number:3,approved_at:signedAt}
+ const reads=[
+  ['admin_artist_agreement_versions','id,version_number,approved_at',verified,[['eq','id',versionId],['eq','booking_id',booking]]],
+  ['admin_artist_agreement_versions','id,version_number,approved_at',verified,[['eq','id',versionId],['eq','version_number',3]]],
+  ['admin_artist_bookings','agency_contact_id,status',{agency_contact_id:agency,status:'negotiating'}],
+  ['admin_counterparties','email',agencyData],
+ ]
+ const f=fixture({reads})
+ assert.deepEqual(await run(f,'prepareSignature',{id:booking,version_id:versionId,recipient_email:' AGENT@EXAMPLE.INVALID '}),{redirect})
+ assert.deepEqual(f.changes,[{action:'insert',table:'admin_artist_agreement_signature_requests',
+  patch:{agreement_version_id:versionId,recipient_email:email},filters:[]}])
+ const changed=fixture({reads:[reads[0],[reads[1][0],reads[1][1],{...verified,approved_at:'2020-06-12T12:00:00Z'},reads[1][3]]]})
+ assert.equal((await run(changed,'prepareSignature',{id:booking,version_id:versionId,recipient_email:email},422)).code,'action_failed')
+ assert.deepEqual(changed.changes,[])
+})
+
+test('cancellation calls the prepared-request operation for the matching booking only',async()=>{
+ const prepared=['admin_artist_agreement_signature_requests','id,agreement_version_id,status',
+  {id:requestId,agreement_version_id:versionId,status:'prepared'},[['eq','id',requestId]]]
+ const lookup=['admin_artist_agreement_versions','id',{id:versionId},[['eq','id',versionId],['eq','booking_id',booking]]]
+ for(const cancelledAllowed of [true,false]){
+  const f=fixture({reads:[prepared,cancelledAllowed?lookup:[lookup[0],lookup[1],null,lookup[3]]]})
+  const result=await run(f,'cancelSignaturePreparation',{id:booking,request_id:requestId},cancelledAllowed?200:422)
+  assert.deepEqual(cancelledAllowed?result:result.code,cancelledAllowed?{redirect}:'action_failed')
+  assert.deepEqual(f.rpcs.filter(([name])=>name.includes('signature')),
+   cancelledAllowed?[['upt_cancel_artist_signature_preparation',{p_request_id:requestId}]]:[])
+  assert.deepEqual(f.changes,[])
+ }
+})
