@@ -1,5 +1,6 @@
 "use client"
 import {useEffect,useMemo,useState} from 'react'
+import {withRequestDeadline} from '@/lib/request-deadline'
 import {parseEuroFee,previewProviderSettlement,type SettlementTransaction} from '@/lib/administration/provider-bank-settlement'
 import type {SupportedUiLocale} from '@/lib/locale-preferences'
 type Bank={id:string;booked_on:string;transaction_id:string;amount_cents:number;payment_reference:string}
@@ -16,6 +17,7 @@ export default function ProviderBankSettlementWorkspace({locale}:{locale:Support
  const t=copy[locale]
  const [data,setData]=useState<Data|null>(null)
  const [loading,setLoading]=useState(true)
+ const [readRevision,setReadRevision]=useState(0)
  const [error,setError]=useState(false)
  const [busy,setBusy]=useState(false)
  const [bankId,setBankId]=useState('')
@@ -24,18 +26,27 @@ export default function ProviderBankSettlementWorkspace({locale}:{locale:Support
  const [fee,setFee]=useState('0')
  const [note,setNote]=useState('')
  const [feedback,setFeedback]=useState('')
- async function refresh(signal?:AbortSignal){
+ function refresh(){
   setLoading(true);setError(false)
-  try{
+  setReadRevision(revision=>revision+1)
+ }
+ useEffect(()=>{
+  const controller=new AbortController()
+  void withRequestDeadline(8_500,async signal=>{
    const response=await fetch('/api/administration/provider-settlements',{cache:'no-store',signal})
    if(!response.ok)throw Error('Unavailable')
    const next:Data=await response.json()
    if(!Array.isArray(next.bankStatements)||!Array.isArray(next.transactions)||!Array.isArray(next.settlements)||typeof next.canApprove!=='boolean')throw Error('Invalid response')
-   if(!signal?.aborted){setData(next);setSelectedIds([]);setBankId('');setGroup('')}
-  }catch{if(!signal?.aborted){setData(null);setError(true)}}
-  finally{if(!signal?.aborted)setLoading(false)}
- }
- useEffect(()=>{const abort=new AbortController();void Promise.resolve().then(()=>refresh(abort.signal));return()=>abort.abort()},[])
+   return next
+  },controller.signal).then(next=>{
+   if(controller.signal.aborted)return
+   setData(next);setSelectedIds([]);setBankId('');setGroup('');setLoading(false)
+  }).catch(()=>{
+   if(controller.signal.aborted)return
+   setData(null);setError(true);setLoading(false)
+  })
+  return()=>controller.abort()
+ },[readRevision])
  const groups=useMemo(()=>[...new Set((data?.transactions??[]).map(row=>row.provider+'|'+row.event_id))].sort(),[data])
  const available=useMemo(()=>data?.transactions.filter(row=>row.provider+'|'+row.event_id===group).slice(0,500)??[],[data,group])
  const selected=useMemo(()=>available.filter(row=>selectedIds.includes(row.id)),[available,selectedIds])
@@ -45,18 +56,18 @@ export default function ProviderBankSettlementWorkspace({locale}:{locale:Support
  const valid=!!preview&&!!bank&&preview.payoutCents===bank.amount_cents&&note.trim().length>=10&&note.trim().length<=500
  const money=(cents:number)=>new Intl.NumberFormat(intl[locale],{style:'currency',currency:'EUR'}).format(cents/100)
  async function save(){
-  if(!data?.canApprove||!valid||!preview||!bank||busy||!window.confirm(t.confirm))return
+  if(!data?.canApprove||!valid||!preview||!bank||busy||loading||!window.confirm(t.confirm))return
   setBusy(true);setFeedback('')
   try{
    const response=await fetch('/api/administration/provider-settlements',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({statementId:bank.id,transactionIds:selectedIds,feeCents,note:note.trim()})})
    if(!response.ok)throw Error('Rejected')
    setNote('');setFee('0');setFeedback(t.saved)
-   await refresh()
+   refresh()
   }catch{setFeedback(t.failed)}finally{setBusy(false)}
  }
  return <section className="space-y-4 rounded-2xl border bg-card p-5" aria-label={t.title}>
   <h2 className="text-lg font-semibold">{t.title}</h2><p className="text-sm text-muted-foreground">{t.intro}</p>
-  <button type="button" className="rounded border px-3 py-2 text-sm" disabled={loading||busy} onClick={()=>void refresh()}>{t.load}</button>
+  <button type="button" className="rounded border px-3 py-2 text-sm" disabled={loading||busy} onClick={refresh}>{t.load}</button>
   {loading&&<p role="status">{t.loading}</p>}
   {error&&<p role="alert" className="text-sm text-destructive">{t.error}</p>}
   {feedback&&<p role="status" className="text-sm">{feedback}</p>}
@@ -85,7 +96,7 @@ export default function ProviderBankSettlementWorkspace({locale}:{locale:Support
     <label className="grid gap-1 text-sm">{t.note}<textarea minLength={10} maxLength={500} value={note} onChange={event=>setNote(event.target.value)} className="min-h-20 rounded-lg border bg-background p-3"/></label>
     {preview&&<div className="space-y-1 rounded-lg border p-3 text-sm"><p>{t.net}: {money(preview.providerNetCents)}</p><p>{t.fee}: {money(preview.feeCents)}</p><p>{t.payout}: <strong>{money(preview.payoutCents)}</strong></p>{bank&&<p>{t.actual}: <strong>{money(bank.amount_cents)}</strong></p>}</div>}
     {preview&&bank&&preview.payoutCents!==bank.amount_cents&&<p role="alert" className="text-sm text-amber-600">{t.mismatch}</p>}
-    <button type="button" disabled={!data.canApprove||!valid||busy} onClick={()=>void save()} className="rounded-lg bg-violet-600 px-4 py-3 text-sm font-semibold text-white disabled:opacity-50">{busy?t.busy:t.approve}</button>
+    <button type="button" disabled={!data.canApprove||!valid||busy||loading} onClick={()=>void save()} className="rounded-lg bg-violet-600 px-4 py-3 text-sm font-semibold text-white disabled:opacity-50">{busy?t.busy:t.approve}</button>
    </div>}
    <details className="rounded-lg border p-3"><summary className="cursor-pointer font-semibold">{t.history}: {data.settlements.length}</summary>
     {!data.settlements.length?<p className="mt-2 text-sm">{t.none}</p>:<ul className="mt-2 space-y-2">{data.settlements.map(item=><li key={item.id} className="rounded-lg border p-2 text-sm">{item.provider} · {item.event_id} · {money(Number(item.payout_cents))} · {item.approved_at.slice(0,10)}</li>)}</ul>}
