@@ -1,3 +1,4 @@
+import {readArtistBookingOptions} from "@/lib/administration/artist-booking-options"
 import {eventArtistFormEvent,eventArtistId,eventArtistContextField,eventArtistWorkspacePath} from "@/lib/events/event-artist-workspace"
 import {administrationPageAccess} from "@/lib/administration/page-access"
 import {AdministrationUnavailable} from "@/components/administration/administration-unavailable"
@@ -106,7 +107,7 @@ export default async function BookingDetail({params}:{params:Promise<{id:string;
  if(communicationError)throw new Error("Communication history could not be loaded")
  const locale=await requestUiLocale()
  const editableDetails=["enquiry","negotiating"].includes(booking.status)
- const availableAgencies=editableDetails?await db.from("admin_counterparties").select("id,name").in("kind",["supplier","both"]).order("name").limit(100):null
+ const availableAgencies=editableDetails?await readArtistBookingOptions(db,"agency"):null
  const agencyOptions=new Map((availableAgencies?.data??[]).map(row=>[row.id,row.name]))
  const detailLabels=({
   nl:{agency:"Agentschap (optioneel)",none:"Geen agentschap",time:"Optreden (datum en uur)",zone:"Tijdzone van je toestel",fee:"Afgesproken vergoeding (EUR)",hint:"Bijvoorbeeld 150,00. Laat leeg zolang er geen vergoeding is afgesproken.",unavailable:"De agentschappen konden niet worden geladen. Herlaad om boekingsgegevens te wijzigen.",retry:"Opnieuw proberen"},
