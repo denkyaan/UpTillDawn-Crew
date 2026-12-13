@@ -197,3 +197,56 @@ test("Driver bookings persist the Belgian wall clock and reject DST gaps or ambi
   assert.equal(f.calls.filter(x=>x[1]==="upt_create_assigned_task").length,scheduled?1:0,local)
  }
 })
+
+test("Driver booking validates the optional artist reference before creating a task",async()=>{
+ const id=finalCrewActionIds.find(x=>x.endsWith("#createDriverTransportTask"))
+ const f=fixture({driverShift:{id:subject,event_id:event,workplace_id:subject,user_id:actorId,status:"scheduled",workplaces:{name:"Driver"},events:{}}})
+ const request=post(id,{shift_id:subject,direction:"pickup",passenger_name:"QA Passenger",passenger_phone:"0000",
+  address:"Synthetic QA location",scheduled_at:"2026-07-18T20:30",manual_travel_minutes:"25",
+  manual_route_km:"12.5",guestlist_entry_id:"outdated-selection"})
+ assert.equal((await finalCrewActionResponse(request,f.db,id)).status,422)
+ assert.equal(f.calls.some(x=>x[1]==="upt_create_assigned_task"||x[0]==="delete"),false)
+})
+
+test("Online Driver trip saves verified distance and rejects incomplete or impossible estimates before creating a task",async(t)=>{
+ const id=finalCrewActionIds.find(x=>x.endsWith("#createDriverTransportTask"))
+ const fields={shift_id:subject,direction:"dropoff",passenger_name:"QA Passenger",passenger_phone:"0000",
+  address:"Synthetic destination",scheduled_at:"2026-07-18T20:30",use_online_route:"on",guestlist_entry_id:subject}
+ for(const [label,source,payload,status] of [
+  ["address fallback",{address:"Synthetic venue"},{time:1481,distance:12456},200],
+  ["event coordinates",{latitude:50.88,longitude:4.71},{time:1481,distance:12456},200],
+  ["same location",{latitude:50.88,longitude:4.71},{time:0,distance:0},200],
+  ["missing distance",{latitude:50.88,longitude:4.71},{time:1481},422],
+  ["negative distance",{latitude:50.88,longitude:4.71},{time:1481,distance:-10},422],
+  ["out-of-bounds duration",{latitude:50.88,longitude:4.71},{time:86401,distance:12000},422],
+  ["out-of-bounds distance",{latitude:50.88,longitude:4.71},{time:1481,distance:2000001},422],
+  ["unavailable provider",{latitude:50.88,longitude:4.71},null,422],
+ ]){
+  await t.test(label,async(t)=>{
+   const queries=[]
+   t.mock.method(globalThis,"fetch",async(input)=>{
+    const url=new URL(input)
+    assert.equal(url.origin,"https://api.geoapify.com")
+    assert.equal(url.searchParams.get("apiKey"),"fixture-only")
+    queries.push(url)
+    if(url.pathname.endsWith("/geocode/search"))return Response.json({results:[url.searchParams.get("text")==="Synthetic venue"?{lat:50.88,lon:4.71}:{lat:50.91,lon:4.78}]})
+    assert.equal(url.pathname,"/v1/routing")
+    assert.equal(url.searchParams.get("waypoints"),"50.88,4.71|50.91,4.78")
+    if(!payload)return new Response(null,{status:503})
+    return Response.json({features:[{properties:payload}]})
+   })
+   const f=fixture({driverShift:{id:subject,event_id:event,workplace_id:subject,user_id:actorId,status:"scheduled",workplaces:{name:"Driver"},events:source}})
+   const response=await finalCrewActionResponse(post(id,fields),f.db,id,async()=>"fixture-only")
+   assert.equal(response.status,status)
+   assert.equal(queries.length,source.address?3:2)
+   assert.equal(f.calls.filter(x=>x[1]==="upt_create_assigned_task").length,status===200?1:0)
+   assert.equal(f.calls.some(x=>x[0]==="delete"),false)
+   const detail=f.calls.find(x=>x[1]==="upt_set_driver_task_details")?.[2]
+   if(status!==200){assert.equal(detail,undefined);return}
+   assert.equal(detail.p_estimated_drive_minutes,label==="same location"?1:25)
+   assert.equal(detail.p_expected_km,label==="same location"?0:12.46)
+   assert.equal(detail.p_notify_at,label==="same location"?"2026-07-18T18:14:00.000Z":"2026-07-18T17:50:00.000Z")
+   assert.equal(detail.p_guestlist_entry,subject)
+  })
+ }
+})
