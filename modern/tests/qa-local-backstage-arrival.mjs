@@ -28,6 +28,7 @@ const mocks={
       let value={data,error:null,count:data.length}
       if(scenario==="down")value={data:null,error:{message:"HTTP 503"},count:null}
       if(scenario==="partial")value={data,error:null,count:data.length+1}
+      if(scenario==="hold"){(window.releases??=[]).push(()=>ok(value));return}
       Promise.resolve(value).then(ok,fail)
      }
     }
@@ -86,6 +87,21 @@ try{
    }
    await retry().and(page.locator("button:not([disabled])")).waitFor()
    assert.equal(await arrival().getAttribute("data-artist-arrival"),"expected")
+   const beforeRace=await page.evaluate(()=>window.reads.length)
+   await page.evaluate(()=>{window.readMode="hold"})
+   await retry().click()
+   await page.waitForFunction(()=>window.releases?.length===2)
+   const nowArrived={...initial,spots_checked_in:1}
+   await guest(nowArrived)
+   await page.evaluate(row=>{
+    window.readMode="ok";window.snapshotArtists=[row]
+    for(const release of window.releases.splice(0))release()
+   },nowArrived)
+   await retry().and(page.locator("button:not([disabled])")).waitFor()
+   assert.equal(await arrival().getAttribute("data-artist-arrival"),"arrived",
+     "a single live arrival during a successful snapshot must not leave the checklist unverified")
+   assert.equal(await page.evaluate(()=>window.reads.length),beforeRace+4,'one reread, not a second click or a write')
+   await guest(initial)
    await guest({...initial,event_id:otherEvent,spots_checked_in:1})
    assert.equal(await arrival().getAttribute("data-artist-arrival"),"expected")
    await guest({...initial,spots_checked_in:1})
@@ -108,6 +124,24 @@ try{
    assert.equal(await arrival().getAttribute("data-artist-arrival"),"unknown")
    await page.evaluate(row=>{window.readMode="ok";window.snapshotArtists=[row];window.connection("SUBSCRIBED")},initial)
    await card().locator('[data-artist-arrival="expected"]').waitFor()
+   const beforeRepeated=await page.evaluate(()=>window.reads.length)
+   await page.evaluate(()=>{window.readMode="hold";window.releases=[]})
+   await retry().click()
+   for(const count of [1,2]){
+    await page.waitForFunction(()=>window.releases?.length===2)
+    const update={...initial,spots_checked_in:count}
+    await guest(update)
+    await page.evaluate(row=>{
+     window.snapshotArtists=[row]
+     for(const release of window.releases.splice(0))release()
+    },update)
+   }
+   await retry().and(page.locator("button:not([disabled])")).waitFor()
+   assert.equal(await arrival().getAttribute("data-artist-arrival"),"unknown",'contended retry never asserts stale arrival')
+   assert.equal(await page.evaluate(()=>window.reads.length),beforeRepeated+4,'continuous arrivals never create a retry loop')
+   await page.evaluate(()=>{window.readMode="ok"})
+   await retry().click()
+   await card().locator('[data-artist-arrival="arrived"]').waitFor()
    const reads=await page.evaluate(()=>window.reads)
    assert.ok(reads.length>=8)
    assert.ok(reads.every(r=>r.filters.event_id===eventId))
