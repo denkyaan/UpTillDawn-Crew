@@ -48,6 +48,7 @@ try{
  }
  const listedId='2398592a-cb8d-4c43-b2b7-bb070754d5cf', forbiddenId='39b5abdd-744e-44cf-afb5-027a14cabf7e'
  const catalogueOnly=process.env.UPT_DOCUMENT_EVENT_CATALOGUE_ONLY==='1'
+ const deadlineOnly=process.env.UPT_DOCUMENT_DEADLINE_ONLY==='1'
  const completeEvents=Array.from({length:501},(_,n)=>n===500?{id:eventId,name:'Fictief ouder'}:{id:n===0?listedId:'fixture-event-'+n,name:'Fixture event '+n})
  const eventError={nl:'Evenementen konden niet worden geladen.',en:'Unable to load events.',fr:'Impossible de charger les événements.',de:'Veranstaltungen konnten nicht geladen werden.'}
  const path=origin+'/portals/administration/modules/documents'
@@ -57,7 +58,7 @@ try{
    await ctx.addCookies([{name:'sb-127-auth-token',value:'base64-'+encode(session),url:origin},{name:'uptilldawn-language',value:locale,url:origin},{name:'uptilldawn-language-source',value:'account',url:origin}])
    await ctx.routeWebSocket('**/*',ws=>ws.close())
    const exactReads=[],docReads=[],workplaceReads=[],inventoryReads=[]
-   let writes=0, failure='', adminMode=false, catalogue=false,brokenTail=false
+   let writes=0, failure='', adminMode=false, catalogue=false,brokenTail=false,hanging=''
    await ctx.route('**/*',async r=>{
     const loc=new URL(r.request().url()), method=r.request().method(), key=loc.pathname.split('/').at(-1)
     if(loc.origin===origin&&!loc.pathname.startsWith('/api'))return r.continue()
@@ -74,6 +75,8 @@ try{
     if(key==='workplaces')workplaceReads.push(loc.searchParams.get('event_id'))
     if(key==='event_documents')docReads.push(loc.searchParams.get('event_id'))
     if(key==='inventory_items')inventoryReads.push(loc.searchParams.get('event_id'))
+    if(hanging&&(hanging==='finance'&&key==='admin_financial_documents'||hanging==='workplaces'&&key==='workplaces'||
+      hanging==='catalogue'&&key==='events'&&!exact||hanging==='exact'&&key==='events'&&exact))return
     if((key==='events'&&(failure==='events'&&exact===null||failure==='exact'&&Boolean(exact)))||
        (key==='workplaces'&&failure==='workplaces')||(key==='admin_financial_documents'&&failure==='finance'))
       return r.fulfill({status:503,json:{code:'PGRST000',message:'PRIVATE diagnostic'},headers:{...headers,'retry-after':'0','access-control-expose-headers':'Retry-After'}})
@@ -86,7 +89,8 @@ try{
      return r.fulfill({json:rows,headers:{...headers,'access-control-expose-headers':'Content-Range',
       'content-range':(rows.length?`${offset}-${offset+rows.length-1}`:'*')+'/'+list.length}})
     }
-    const inventoryRows=key!=='inventory_items'||loc.searchParams.get('offset')==='100'?[]:Array.from({length:100},(_,i)=>({id:actorId.slice(0,-4)+String(i).padStart(4,'0'),name:'Material fixture '+i,event_id:listedId,missing_quantity:0,damaged_quantity:0}))
+    const offset=Number(loc.searchParams.get('offset')||0),limit=Number(loc.searchParams.get('limit')||101)
+    const inventoryRows=key==='inventory_items'?Array.from({length:101},(_,i)=>({id:actorId.slice(0,-4)+String(i).padStart(4,'0'),name:'Material fixture '+i,event_id:listedId,missing_quantity:0,damaged_quantity:0})).slice(offset,offset+limit):[]
     let json=key==='upt_current_session_context'?[adminMode?{...profile,role:'admin',effective_role:'admin'}:profile]:loc.pathname==='/auth/v1/user'?actor:
      key==='upt_is_admin'?adminMode:key==='upt_can_manage_administration'?true:
      key==='upt_my_portal_assignments'?[{portal:'administration',role:'administrative_staff',approved:true,revoked_at:null}]:
@@ -119,7 +123,8 @@ try{
      else await panel.waitFor()
      brokenTail=true
      await page.reload({waitUntil:'domcontentloaded'})
-     const retryLink=page.getByRole('link',{name:retryCopy[locale],exact:true})
+     const retryLink=(isInventory?page.getByRole('alert').filter({hasText:eventError[locale]}).locator('..'):page)
+      .getByRole('link',{name:retryCopy[locale],exact:true})
      await retryLink.waitFor()
      assert.equal(await page.getByText('PRIVATE diagnostic').count(),0)
      if(isInventory){
@@ -142,6 +147,54 @@ try{
     catalogue=false;adminMode=false
     exactReads.length=0;docReads.length=0;workplaceReads.length=0;inventoryReads.length=0
    }
+   const runDeadlines=async()=>{
+    await page.clock.install()
+    for(const admin of [false,true])for(const stage of ['finance','catalogue','exact','workplaces']){
+     adminMode=admin
+     hanging=stage
+     const target=(admin?origin+'/admin/management/documents':path)+'?event='+eventId
+     const docStart=docReads.length
+     const paperworkExpected=stage==='finance'||stage==='catalogue'
+     const paperwork=paperworkExpected?page.waitForRequest(request=>{
+      const loc=new URL(request.url())
+      return request.method()==='GET'&&loc.origin===database&&loc.pathname.endsWith('/event_documents')&&loc.searchParams.get('event_id')==='eq.'+eventId
+     }).catch(()=>null):null
+     const prerequisite=page.waitForResponse(response=>response.request().method()==='GET'&&new URL(response.url()).pathname.endsWith(stage==='finance'?'/workplaces':'/admin_financial_documents')).catch(()=>null)
+     const paused=page.waitForRequest(request=>{
+      if(request.method()!=='GET')return false
+      const loc=new URL(request.url()),key=loc.pathname.split('/').at(-1)
+      if(loc.origin!==database)return false
+      const id=loc.searchParams.get('id')
+      return stage==='finance'?key==='admin_financial_documents':stage==='workplaces'?key==='workplaces':
+       key==='events'&&(stage==='catalogue'?!id:id==='eq.'+eventId)
+     })
+     await evidence?.start(page)
+     await page.goto(target,{waitUntil:'domcontentloaded'})
+     await paused
+     assert.ok(await prerequisite,'other authorized section finished before advancing the clock')
+     await page.clock.fastForward(stage==='catalogue'?7000:5500)
+     await panel.waitFor()
+     const retry=page.getByRole('link',{name:retryCopy[locale],exact:true})
+     await retry.waitFor()
+     assert.equal(await retry.count(),1)
+     assert.equal(await page.getByText(unavailable,{exact:true}).count(),0,'unconfirmed is not inaccessible')
+     assert.equal(page.url(),target)
+     if(paperwork)assert.ok(await paperwork,'the selected documents were read after optional data stalled')
+     assert.deepEqual(docReads.slice(docStart),paperworkExpected?['eq.'+eventId]:[])
+     assert.equal(await select.inputValue(),stage==='exact'?'':eventId)
+     hanging=''
+     await (mobile?retry.tap():retry.click())
+     await retry.waitFor({state:'detached'})
+     await page.locator('select[name="event"] option:checked').filter({hasText:'Fictief ouder'}).waitFor({state:'attached'})
+     assert.equal(await select.inputValue(),eventId)
+     assert.equal(page.url(),target)
+     assert.equal(writes,0)
+     await evidence?.finish(page)
+     console.log('PASS stalled document read and same-page retry',stage,admin?'admin':'administration',locale,mobile?'mobile':'desktop')
+    }
+    adminMode=false
+   }
+   if(deadlineOnly){await runDeadlines();continue}
    await evidence?.start(page)
    await runCatalogue()
    await evidence?.finish(page)
@@ -198,12 +251,13 @@ try{
     assert.equal(page.url(),url)
     assert.equal(await retry.count(),0)
    }
+   await evidence?.finish(page)
+   await runDeadlines()
    adminMode=true
    const adminInventory='/admin/management/inventory'
    const [allEvents,next,previous]=filterCopy[locale]
    const followed=page.getByRole('link',{name:'Fictief recent',exact:true})
    const all=page.getByRole('link',{name:allEvents,exact:true})
-   await evidence?.finish(page)
    await evidence?.start(page)
    await page.goto(origin+adminInventory,{waitUntil:'domcontentloaded'})
    await followed.waitFor()
@@ -220,6 +274,8 @@ try{
    await page.waitForURL(second)
    const previousLink=page.getByRole('link',{name:previous,exact:true})
    await previousLink.waitFor()
+   await page.locator('#administration-live-records').getByText(/^Material fixture 100/).waitFor()
+   assert.equal(await nextLink.count(),0,'the genuine final item does not offer a third page')
    await (mobile?previousLink.tap():previousLink.click())
    await page.waitForURL(origin+adminInventory+'?page=1&event='+listedId)
    await all.waitFor()
