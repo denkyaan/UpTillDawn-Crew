@@ -55,31 +55,39 @@ export async function loadInventoryDocuments(workplaces:readonly {id:string;even
  const loaded=new Map<string,LoadedDocuments>()
  for(const workplace of workplaces)loaded.set(workplace.id,{documents:[],signedUrls:new Map(),locale,error:false})
  const byId=new Map(workplaces.map(row=>[row.id,row.event_id]))
- for(let start=0;start<workplaces.length;start+=50){
-  const ids=workplaces.slice(start,start+50).map(row=>row.id)
-  const batch:Tables<'event_documents'>[]=[]
-  let failed=false
-  for(let offset=0;;offset+=250){
-   const result=await s.from('event_documents').select('*').in('workplace_id',ids).eq('is_active',true)
-    .order('offline_critical',{ascending:false}).order('created_at',{ascending:false}).order('id',{ascending:false}).range(offset,offset+249)
-   if(result.error||!result.data){failed=true;break}
-   batch.push(...result.data)
-   if(result.data.length<250)break
+ const incomplete=new Set(workplaces.map(row=>row.id))
+ const confirmed:LoadedDocuments['documents']=[]
+ // The whole paged read has one deadline, regardless of how many posts
+ // are visible. A partial batch never looks like a complete empty list.
+ if(workplaces.length)await withRequestDeadline(6000,async signal=>{
+  for(let start=0;start<workplaces.length&&!signal.aborted;start+=50){
+   const ids=workplaces.slice(start,start+50).map(row=>row.id)
+   const batch:LoadedDocuments['documents']=[]
+   for(let offset=0;!signal.aborted;offset+=250){
+    const result=await s.from('event_documents').select('*').in('workplace_id',ids).eq('is_active',true)
+     .order('offline_critical',{ascending:false}).order('created_at',{ascending:false}).order('id',{ascending:false}).range(offset,offset+249).abortSignal(signal)
+    if(signal.aborted||result.error||!result.data)break
+    batch.push(...result.data)
+    if(result.data.length===250)continue
+    for(const id of ids)incomplete.delete(id)
+    for(const document of batch){
+     if(!document.workplace_id||byId.get(document.workplace_id)!==document.event_id||!ids.includes(document.workplace_id))continue
+     loaded.get(document.workplace_id)?.documents.push(document)
+     confirmed.push(document)
+    }
+    break
+   }
   }
-  if(failed){for(const id of ids)loaded.get(id)!.error=true;continue}
-  for(const document of batch){
-   if(!document.workplace_id||byId.get(document.workplace_id)!==document.event_id)continue
-   loaded.get(document.workplace_id)?.documents.push(document)
-  }
-  // Keep signing individual files so one denied object cannot grant access
-  // to another. Bound concurrent calls, including on Workers Free.
-  for(let offset=0;offset<batch.length;offset+=8){
-   await Promise.all(batch.slice(offset,offset+8).map(async document=>{
-    if(!document.workplace_id||byId.get(document.workplace_id)!==document.event_id)return
-    const {data:signed}=await s.storage.from('work-media').createSignedUrl(document.storage_path,600)
-    if(signed?.signedUrl)loaded.get(document.workplace_id)?.signedUrls.set(document.id,signed.signedUrl)
-   }))
-  }
+ }).catch(()=>{})
+ for(const id of incomplete)loaded.get(id)!.error=true
+ const {signedUrls,signingTimedOut}=await signEventDocuments(s,confirmed)
+ for(const document of confirmed){
+  const panel=loaded.get(document.workplace_id!)!
+  const url=signedUrls.get(document.id)
+  if(url)panel.signedUrls.set(document.id,url)
+ }
+ for(const panel of loaded.values()){
+  panel.signingTimedOut=new Set(panel.documents.filter(row=>signingTimedOut.has(row.id)).map(row=>row.id))
  }
  return loaded
 }
