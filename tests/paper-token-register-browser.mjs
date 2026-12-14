@@ -5,8 +5,10 @@ import {chromium} from 'playwright'
 
 const fixture={name:'paper-token-signed-fixture',setup(build){
  build.onResolve({filter:/^@\/lib\/supabase\/crew-client$/},()=>({path:'test-rpc',namespace:'fixture'}))
- build.onLoad({filter:/.*/,namespace:'fixture'},()=>({contents:`export const createClient=()=>({rpc:async(name,body)=>
-  (await fetch('/rpc/'+name,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(body)})).json()})`}))
+ build.onLoad({filter:/.*/,namespace:'fixture'},()=>({contents:`export const createClient=()=>({rpc:(name,body)=>{
+  const fetchRpc=async signal=>(await fetch('/rpc/'+name,{method:'POST',signal,headers:{'content-type':'application/json'},body:JSON.stringify(body)})).json()
+  return {then:(resolve,reject)=>fetchRpc().then(resolve,reject),abortSignal:fetchRpc}
+ }})`}))
 }}
 const {outputFiles}=await build({stdin:{sourcefile:'paper-token-fixture.tsx',resolveDir:process.cwd(),loader:'tsx',contents:`
  import {createRoot} from 'react-dom/client'

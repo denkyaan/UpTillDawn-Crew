@@ -1,6 +1,7 @@
 'use client'
 
 import {useEffect,useRef,useState} from 'react'
+import {withRequestDeadline} from '../../lib/request-deadline'
 import {createClient} from '@/lib/supabase/crew-client'
 import {tokenBasketFor,tokenQuote,validTokenAmounts,type TokenSettings} from '@/lib/venue/paper-token-register'
 import {ecoCupVoucherUnits} from '@/lib/venue/eco-cup-credit'
@@ -24,8 +25,11 @@ const copy={
  fr:['Chargement des paramètres des jetons…','Impossible de charger les paramètres des jetons.','Réessayer','Cet événement utilise EventPay. Ne configurez pas le prix par ticket ici.','Les paramètres des jetons sont verrouillés : l’événement a démarré, est terminé ou des tickets ont déjà été délivrés.'],
  de:['Token-Einstellungen werden geladen…','Token-Einstellungen konnten nicht geladen werden.','Erneut versuchen','Dieses Event verwendet EventPay. Lege den Bonpreis nicht hier fest.','Die Token-Einstellungen sind gesperrt: Das Event hat begonnen, ist beendet oder Bons wurden bereits ausgegeben.'],
 } as const
-const rpc=(name:string,args:Record<string,unknown>)=>
- (createClient().rpc as unknown as (name:string,args:Record<string,unknown>)=>PromiseLike<RpcResponse>)(name,args)
+const rpc=(name:string,args:Record<string,unknown>,signal?:AbortSignal)=>{
+ const request=(createClient().rpc as unknown as (name:string,args:Record<string,unknown>)=>
+  PromiseLike<RpcResponse>&{abortSignal:(signal:AbortSignal)=>PromiseLike<RpcResponse>})(name,args)
+ return signal?request.abortSignal(signal):request
+}
 const record=(x:unknown):x is Record<string,unknown>=>x!==null&&typeof x==='object'&&!Array.isArray(x)
 function parseTariff(data:unknown):Tariff|null{
  if(!record(data)||typeof data.revision!=='number'||!Number.isSafeInteger(data.revision)||data.revision<0||
@@ -54,15 +58,16 @@ export function PaperTokenSettingsWorkspace({event,locale}:{event:string;locale:
  const euro=(cents:number)=>new Intl.NumberFormat(locale,{style:'currency',currency:'EUR'}).format(cents/100)
  const [loading,error,retryText,eventpay,locked]=copy[locale]
  useEffect(()=>{
-  let mounted=true
+  const controller=new AbortController()
   void (async()=>{
    try{
-    const response=await rpc('upt_admin_paper_token_tariff_get',{p_event:event})
+    const response=await withRequestDeadline(5500,signal=>
+     rpc('upt_admin_paper_token_tariff_get',{p_event:event},signal),controller.signal)
     const received=response.error?null:parseTariff(response.data)
-    if(mounted)setLoad({tariff:received,failed:!received})
-   }catch{if(mounted)setLoad({tariff:null,failed:true})}
+    if(!controller.signal.aborted)setLoad({tariff:received,failed:!received})
+   }catch{if(!controller.signal.aborted)setLoad({tariff:null,failed:true})}
   })()
-  return ()=>{mounted=false}
+  return ()=>controller.abort()
  },[event,retry])
  if(!tariff)return failed?<p role="alert">{error} <button type="button" className="underline" onClick={()=>{setLoad({tariff:null,failed:false});setRetry(n=>n+1)}}>{retryText}</button></p>:<p role="status">{loading}</p>
  if(tariff.reason==='eventpay')return <p role="status">{eventpay}</p>
