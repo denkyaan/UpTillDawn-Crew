@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {readFileSync} from 'node:fs'
-import {parseCents,parseEuroFee,previewProviderSettlement} from '../lib/administration/provider-bank-settlement.ts'
+import {confirmsProviderSettlement,parseCents,parseEuroFee,previewProviderSettlement,reviewProviderSettlement} from '../lib/administration/provider-bank-settlement.ts'
 const read=path=>readFileSync(new URL('../'+path,import.meta.url),'utf8')
 const event='11111111-1111-4111-8111-111111111111'
 const tx=(id,status,amount_cents,provider='sumup',event_id=event)=>({id,transaction_id:'P-'+id,provider,event_id,status,amount_cents})
@@ -50,4 +50,28 @@ test('Banking shows Admin-only provider settlement with translated preview and c
  assert.match(ui,/window\.confirm/)
  assert.match(ui,/canApprove/)
  assert.match(ui,/setSelectedIds/)
+})
+test('the save is confirmed only by the exact matching settlement receipt',()=>{
+ const preview=previewProviderSettlement([a,b],125)
+ const result={id:'99999999-9999-4999-8999-999999999999',provider:'sumup',eventId:event,
+  providerNetCents:'4000',feeCents:125,payoutCents:3875,transactions:2}
+ assert.equal(confirmsProviderSettlement(result,preview),true)
+ for(const value of [null,5,{}, {...result,id:'unknown'},{...result,provider:'eventix'},{...result,eventId:'other'},
+  {...result,transactions:1},{...result,providerNetCents:3900},{...result,feeCents:0},{...result,payoutCents:3900}]){
+  assert.equal(confirmsProviderSettlement(value,preview),false)
+ }
+})
+test('on an uncertain write, only the same eligible bank and transaction scope can be reviewed again',()=>{
+ const bank={id:'bank',booked_on:'2026-11-01',amount_cents:3875,transaction_id:'ledger-row',payment_reference:'reference'}
+ const scope={bank,transactions:[a,b]}
+ const open={bankStatements:[bank],transactions:[b,a],settlements:[],canApprove:true}
+ assert.equal(reviewProviderSettlement(scope,open),'review')
+ assert.equal(reviewProviderSettlement(scope,{...open,settlements:[{bank_statement_id:'another-bank'}]}),'review')
+ assert.equal(reviewProviderSettlement(scope,{...open,bankStatements:[],settlements:[{bank_statement_id:bank.id}],canApprove:false}),'matched')
+ for(const input of [{...open,canApprove:false},{...open,bankStatements:[]},...[
+  {amount_cents:4000},{booked_on:'2026-11-02'},{transaction_id:'other'},{payment_reference:'other'}
+ ].map(change=>({...open,bankStatements:[{...bank,...change}]})),{...open,transactions:[a]},...[{provider:'eventix'},{event_id:'other'},
+  {status:'paid'},{amount_cents:600},{transaction_id:'other'}].map(change=>({...open,transactions:[a,{...b,...change}]}))]){
+  assert.equal(reviewProviderSettlement(scope,input),'changed')
+ }
 })
