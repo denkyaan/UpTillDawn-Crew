@@ -177,7 +177,7 @@ async function imageAsBoundedPng(file:File){
    context.drawImage(bitmap,0,0,canvas.width,canvas.height)
    const blob=await new Promise<Blob|null>(resolve=>canvas.toBlob(resolve,"image/png"))
    if(!blob||blob.size>MAX_FILE)throw Error("WebP conversion too large")
-   return new File([blob],file.name.replace(/\.webp$/i,".png"),{type:"image/png"})
+   return new File([blob],file.name.replace(/\.(?:jpe?g|webp)$/i,".png"),{type:"image/png"})
   }finally{canvas.width=0;canvas.height=0}
  }finally{bitmap.close()}
 }

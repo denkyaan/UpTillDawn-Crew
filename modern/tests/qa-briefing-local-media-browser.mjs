@@ -14,8 +14,12 @@ const {outputFiles}=await build({...plan.buildOptions,absWorkingDir:root,bundle:
  `},
  plugins:[{name:'fixture-ocr',setup(b){
   b.onResolve({filter:/^\.\/administration\/local-document-ocr\.ts$/},()=>({path:'ocr-fixture',namespace:'stub'}))
-  b.onLoad({filter:/.*/,namespace:'stub'},()=>({loader:'js',contents:`
+  b.onLoad({filter:/.*/,namespace:'stub'},()=>({resolveDir:root,loader:'js',contents:`
+   import {verifiedOcrFileType} from './lib/administration/cloudmersive-ocr.ts'
+
    export async function recognizeLocally(file,language,_progress,_signal,options){
+    const signature=new Uint8Array(await file.slice(0,8).arrayBuffer())
+    if(!verifiedOcrFileType(signature,file.type,file.name))throw Error('local_ocr_unsupported_file')
     let size=null
     if(file.type==='image/png'){
      const bitmap=await createImageBitmap(file)
@@ -51,7 +55,7 @@ try{
     canvas.width=2400;canvas.height=120
     const context=canvas.getContext('2d')
     context.fillStyle='purple';context.fillRect(0,0,canvas.width,canvas.height)
-    for(const [filename,mime] of [['preview.webp','image/webp'],['preview.jpg','image/jpeg'],['preview.png','image/png']]){
+    for(const [filename,mime] of [['preview.webp','image/webp'],['preview.jpg','image/jpeg'],['preview.jpeg','image/jpeg'],['preview.png','image/png']]){
      const image=await new Promise(r=>canvas.toBlob(r,mime))
      if(!image||image.type!==mime)throw Error('Missing fixture image encoder')
      outcomes.push(await window.importLocally(new File([image],filename,{type:mime}),locale))
@@ -64,14 +68,14 @@ try{
     return {ocr:window.ocr,outcomes,noDraft}
    },locale)
    assert.deepEqual(result.ocr.map(x=>[x.name,x.type,x.language,x.size,x.limit]),[
-    ...['preview.png','preview.jpg','preview.png'].map(name=>[name,'image/png',language,[2200,110],20*1024*1024]),
+    ...Array.from({length:4},()=>['preview.png','image/png',language,[2200,110],20*1024*1024]),
     ...Array.from({length:2},()=>['briefing.pdf','application/pdf',language,null,20*1024*1024]),
    ])
-   assert.deepEqual(result.outcomes,Array.from({length:4},()=>({title:'Fixture transcription',instructions:'Fixture transcription\nCheck labels before saving.',images:[]})))
+   assert.deepEqual(result.outcomes,Array.from({length:5},()=>({title:'Fixture transcription',instructions:'Fixture transcription\nCheck labels before saving.',images:[]})))
    assert.equal(result.noDraft,'No readable briefing text found')
    assert.deepEqual(unexpected,[])
    await evidence?.finish(page)
-   console.log(JSON.stringify({locale,mobile,realCanvasConversions:3,ocr:'local fixture only'}))
+   console.log(JSON.stringify({locale,mobile,realCanvasConversions:4,ocr:'local fixture only'}))
   }finally{await page.close()}
  }
  evidence?.write()
