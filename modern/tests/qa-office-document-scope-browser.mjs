@@ -274,7 +274,7 @@ try{
    await page.waitForURL(second)
    const previousLink=page.getByRole('link',{name:previous,exact:true})
    await previousLink.waitFor()
-   await page.getByText('Material fixture 100',{exact:true}).waitFor()
+   await page.locator('#administration-live-records').getByText(/^Material fixture 100/).waitFor()
    assert.equal(await nextLink.count(),0,'the genuine final item does not offer a third page')
    await (mobile?previousLink.tap():previousLink.click())
    await page.waitForURL(origin+adminInventory+'?page=1&event='+listedId)
