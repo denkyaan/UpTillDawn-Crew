@@ -150,8 +150,16 @@ try{
      assert.equal(await page.getByText(unrelated,{exact:true}).count(),0)
     }
     const query=(table)=>new URLSearchParams(reads.find(([key])=>key===table)?.[1]||'')
-    assert.equal(query('task_assignments').get('user_id'),'eq.'+actorId)
-    assert.equal(query('task_assignments').get('or'),'(portal_scope.is.null,portal_scope.eq.event_operations)')
+    // The inbox shell can read a badge count on the same table before the task
+    // route mounts. Identify the list by its projection, then verify every list request.
+    const taskListReads=reads.filter(([table])=>table==='task_assignments')
+      .map(([,search])=>new URLSearchParams(search))
+      .filter(query=>query.get('select')?.includes('portal_scope,status,confirmed_at,tasks('))
+    assert.ok(taskListReads.length,'the signed task list was requested')
+    for(const request of taskListReads){
+     assert.equal(request.get('user_id'),'eq.'+actorId)
+     assert.equal(request.get('or'),'(portal_scope.is.null,portal_scope.eq.event_operations)')
+    }
     assert.equal(query('operational_checklists').get('event_id'),'in.('+event+')')
     assert.ok(query('work_attachments').get('task_id')?.includes(target))
     assert.ok(!query('work_attachments').get('task_id')?.includes(foreign))

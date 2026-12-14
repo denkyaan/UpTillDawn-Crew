@@ -1,6 +1,7 @@
 "use client"
 
 import {browserTimeoutSignal} from '@/lib/browser-timeout-signal'
+import {withRequestDeadline} from '@/lib/request-deadline'
 import {useEffect,useMemo,useState} from "react"
 import Link from "next/link"
 import {useRouter} from "next/navigation"
@@ -10,6 +11,7 @@ import {ResponsibleNotificationFocus} from "@/components/responsible/responsible
 import {findResponsibleNotificationTarget,notificationTargetId,responsibleNotificationUnavailable} from "@/lib/responsible-notification-target"
 import {TaskControls} from "@/components/crew/task-controls"
 import {taskStatusLabel} from "@/lib/crew-task-copy"
+import {staffEquipmentLabel} from "@/lib/staff-equipment-copy"
 import {completeOperationalChecklistItem,reopenOperationalChecklistItem,requestInventorySettlement,cancelInventorySettlement} from "@/lib/actions/uptilldawn"
 import {activeUiLocale,LANGUAGE_APPLIED_EVENT,type SupportedUiLocale} from "@/lib/locale-preferences"
 
@@ -29,6 +31,13 @@ const translations={
  de:{title:"Aufgaben",loading:"Aufgaben und Material werden geladen…",failed:"Aufgaben konnten nicht geladen werden.",retry:"Erneut versuchen",wait:"Aufgaben sind ab Beginn deiner Schicht verfügbar.",noTasks:"Keine Aufgaben zugeteilt.",confirm:"Bestätigung ausstehend",check:"Betriebliche Checklisten",noCheck:"Keine Checklisten verfügbar.",done:"ERLEDIGT",open:"OFFEN",complete:"PUNKT ABSCHLIESSEN",reopen:"PUNKT WIEDER ÖFFNEN",required:"PFLICHT",photo:"FOTO ERFORDERLICH",proof:"Beweisfoto ansehen",material:"Mein Material",noMaterial:"Dir ist aktuell kein Material zugeteilt.",outstanding:"Ausstehend",pending:"Meldung wartet auf Prüfung",cancel:"MELDUNG STORNIEREN",note:"Notiz (optional)",quantity:"Menge bearbeiten",returned:"RÜCKGABE MELDEN",damaged:"SCHADEN MELDEN",missing:"VERLUST MELDEN",history:"Letzte Materialmeldungen",movements:"Letzte Materialbewegungen",submitError:"Änderung konnte nicht gespeichert werden.",stateError:"Status derzeit nicht verfügbar.",attachments:"Anhänge",openFile:"ÖFFNEN",filePending:"Anhang wartet auf Sicherheitsprüfung",waiting:"Bestätigung ausstehend",confirmed:"Bestätigt",event:"Event",workplace:"Arbeitsplatz",reload:"Aktualisieren"},
 } as const
 
+const equipmentCopy={
+ nl:['Een deel van de materiaalinformatie kon niet worden geladen.','Materiaal opnieuw laden'],
+ fr:['Impossible de charger certaines informations sur le matériel.','Recharger le matériel'],
+ en:['Could not load some equipment information.','Reload equipment information'],
+ de:['Einige Materialinformationen konnten nicht geladen werden.','Materialinformationen neu laden'],
+} as const
+
 export function StaffTasksClient({userId,context}:{userId:string;context?:TaskContext}){
  const db=useMemo(()=>createClient(),[])
  const router=useRouter()
@@ -45,6 +54,11 @@ export function StaffTasksClient({userId,context}:{userId:string;context?:TaskCo
  const [inventory,setInventory]=useState<Inventory[]>([])
  const [requests,setRequests]=useState<Request[]>([])
  const [movements,setMovements]=useState<Movement[]>([])
+ const [equipmentVerified,setEquipmentVerified]=useState<string|null>(null)
+ const [equipmentRetry,setEquipmentRetry]=useState(0)
+ const [equipmentFailed,setEquipmentFailed]=useState(false)
+ const [equipmentBusy,setEquipmentBusy]=useState(false)
+ const equipmentKey=JSON.stringify([userId,reload])
  const [attachments,setAttachments]=useState<Attachment[]>([])
  const [urls,setUrls]=useState<Record<string,string>>({})
  const [actionError,setActionError]=useState(false)
@@ -70,19 +84,17 @@ export function StaffTasksClient({userId,context}:{userId:string;context?:TaskCo
     if(!alive)return
     setHasOpenAssigned(open);setActive(current.length>0)
     if(!open||!current.length){
-     setAssignments([]);setChecklists([]);setChecklistItems([]);setIssues([]);setRequests([]);setMovements([]);setAttachments([])
+     setAssignments([]);setChecklists([]);setChecklistItems([]);setIssues([]);setRequests([]);setMovements([]);setAttachments([]);setEquipmentVerified(null)
      setLoading(false);setError(false);return
     }
     const eventIds=new Set(current.map(row=>row.event_id))
-    const [tasks,checks,issueRows,requestRows,materials,moveRows]=await boundedQueries([
+    const [tasks,checks,issueRows,requestRows]=await boundedQueries([
      db.from("task_assignments").select("id,user_id,portal_scope,status,confirmed_at,tasks(id,title,description,event_id,workplace_id)").eq("user_id",userId).or("portal_scope.is.null,portal_scope.eq.event_operations").order("created_at").abortSignal(signal),
      db.from("operational_checklists").select("id,event_id,workplace_id,title,description,kind,status").in("event_id",[...eventIds]).order("created_at",{ascending:false}).abortSignal(signal),
      db.from("inventory_issues").select("id,item_id,user_id,quantity,outstanding_quantity,issued_at,notes").eq("user_id",userId).order("issued_at",{ascending:false}).limit(200).abortSignal(signal),
      db.from("inventory_settlement_requests").select("id,issue_id,status,condition,quantity,notes,decision_note,user_id").eq("user_id",userId).order("created_at",{ascending:false}).limit(100).abortSignal(signal),
-     db.from("inventory_items").select("id,name").eq("is_active",true).order("name").abortSignal(signal),
-     db.from("inventory_movements").select("id,item_id,movement_type,notes,created_at,quantity").order("created_at",{ascending:false}).limit(10).abortSignal(signal),
     ],2)
-    if(tasks.error||checks.error||issueRows.error||requestRows.error||materials.error||moveRows.error)throw Error("Staff task read unavailable")
+    if(tasks.error||checks.error||issueRows.error||requestRows.error)throw Error("Staff task read unavailable")
     const ownTasks=(tasks.data??[]).filter(row=>row.user_id===userId&&
      (row.portal_scope===null||row.portal_scope==="event_operations")&&row.tasks?.event_id&&eventIds.has(row.tasks.event_id)) as Task[]
     const checkRows=(checks.data??[]).filter(row=>eventIds.has(row.event_id)) as Checklist[]
@@ -98,7 +110,7 @@ export function StaffTasksClient({userId,context}:{userId:string;context?:TaskCo
     if(!alive)return
     setAssignments(ownTasks);setChecklists(checkRows);setChecklistItems(itemRows)
     setIssues((issueRows.data??[]) as Issue[]);setRequests((requestRows.data??[]) as Request[])
-    setInventory((materials.data??[]) as Inventory[]);setMovements((moveRows.data??[]) as Movement[])
+    setInventory([]);setMovements([]);setEquipmentFailed(false);setEquipmentBusy(false);setEquipmentVerified(equipmentKey)
     setAttachments(fileRows)
     setLoading(false);setError(false)
     // Sign only the RLS-approved paths. Never expose a server service key.
@@ -113,8 +125,26 @@ export function StaffTasksClient({userId,context}:{userId:string;context?:TaskCo
    }catch{if(alive){setError(true);setLoading(false)}}
   })()
   return()=>{alive=false}
- },[db,userId,reload])
+ },[db,userId,reload,equipmentKey])
+ // Names and movement history are contextual, not authorization or open
+ // settlement state. Neither an outage nor a retry here should hide tasks.
+ useEffect(()=>{
+  if(!active||loading||error||equipmentVerified!==equipmentKey)return
+  const controller=new AbortController()
+  void Promise.all([
+   withRequestDeadline(3500,signal=>db.from("inventory_items").select("id,name").eq("is_active",true).order("name").retry(false).abortSignal(signal),controller.signal).catch(()=>null),
+   withRequestDeadline(3500,signal=>db.from("inventory_movements").select("id,item_id,movement_type,notes,created_at,quantity").order("created_at",{ascending:false}).limit(10).retry(false).abortSignal(signal),controller.signal).catch(()=>null),
+  ]).then(([materials,history])=>{
+   if(controller.signal.aborted)return
+   if(materials&&!materials.error)setInventory((materials.data??[]) as Inventory[])
+   if(history&&!history.error)setMovements((history.data??[]) as Movement[])
+   setEquipmentFailed(!materials||Boolean(materials.error)||!history||Boolean(history.error))
+   setEquipmentBusy(false)
+  })
+  return()=>controller.abort()
+ },[db,active,loading,error,equipmentVerified,equipmentKey,equipmentRetry])
  const t=translations[locale]
+ const [equipmentNotice,retryEquipment]=equipmentCopy[locale]
  const refresh=()=>{setReload(x=>x+1);router.refresh()}
  const submit=async(action:(fd:FormData)=>Promise<unknown>,fd:FormData)=>{
   setActionError(false)
@@ -168,11 +198,15 @@ export function StaffTasksClient({userId,context}:{userId:string;context?:TaskCo
     </article>)}
    </section>
    <section className="space-y-3 rounded-xl border p-4"><h2 className="text-xl font-bold">{t.material}</h2>
+    {equipmentVerified===equipmentKey&&equipmentFailed&&<div role="status" data-staff-equipment-retry className="text-sm text-muted-foreground" data-no-translate>
+      {equipmentNotice}{' '}<button type="button" className="underline" disabled={equipmentBusy}
+        onClick={()=>{setEquipmentBusy(true);setEquipmentRetry(n=>n+1)}}>{retryEquipment}</button>
+    </div>}
     {issues.filter(x=>x.outstanding_quantity>0).length===0?<p className="text-sm text-muted-foreground">{t.noMaterial}</p>:issues.filter(x=>x.outstanding_quantity>0).map(issue=><article key={issue.id} className="space-y-3 rounded-lg border p-3">
      <h3 className="font-semibold">{inventoryById.get(issue.item_id)||t.material}</h3>
      <p className="text-sm">{t.outstanding}: {issue.outstanding_quantity}/{issue.quantity}</p>
      {issue.notes?<p className="text-sm text-muted-foreground">{issue.notes}</p>:null}
-     {pending.has(issue.id)?<div><p className="text-sm">{t.pending}: {pending.get(issue.id)?.condition} · {pending.get(issue.id)?.quantity}</p>
+     {pending.has(issue.id)?<div><p className="text-sm">{t.pending}: {staffEquipmentLabel(locale,pending.get(issue.id)?.condition??"")} · {pending.get(issue.id)?.quantity}</p>
       <form action={fd=>submit(cancelInventorySettlement,fd)}>
        <input type="hidden" name="request_id" value={pending.get(issue.id)!.id}/>
        <button className="rounded-lg border px-3 py-2">{t.cancel}</button>
@@ -180,8 +214,8 @@ export function StaffTasksClient({userId,context}:{userId:string;context?:TaskCo
      </div>:<form action={fd=>submit(requestInventorySettlement,fd)} className="space-y-2">
       <input type="hidden" name="issue_id" value={issue.id}/>
       <div className="flex gap-2">
-       <input name="quantity" type="number" min="1" max={issue.outstanding_quantity} defaultValue={issue.outstanding_quantity} required aria-label={t.quantity} className="w-28 rounded border bg-background p-2"/>
-       <input name="notes" maxLength={1000} placeholder={t.note} className="flex-1 rounded border bg-background p-2"/>
+       <label className="grid gap-1 text-sm"><span>{t.quantity}</span><input name="quantity" type="number" min="1" max={issue.outstanding_quantity} defaultValue={issue.outstanding_quantity} required className="w-28 rounded border bg-background p-2"/></label>
+       <label className="grid min-w-0 flex-1 gap-1 text-sm"><span>{t.note}</span><input name="notes" maxLength={1000} className="min-w-0 rounded border bg-background p-2"/></label>
       </div>
       <div className="flex flex-wrap gap-2">
        <button name="condition" value="returned" className="rounded-lg border p-2">{t.returned}</button>
@@ -191,10 +225,10 @@ export function StaffTasksClient({userId,context}:{userId:string;context?:TaskCo
      </form>}
     </article>)}
     {requests.some(x=>x.status!=="pending")?<details className="rounded-lg border p-3"><summary>{t.history}</summary>
-     {requests.filter(x=>x.status!=="pending").slice(0,5).map(req=><p key={req.id} className="text-sm">{inventoryById.get(issues.find(i=>i.id===req.issue_id)?.item_id||"")||t.material} · {req.condition} · {req.quantity} · {req.status}</p>)}
+     {requests.filter(x=>x.status!=="pending").slice(0,5).map(req=><p key={req.id} className="text-sm">{inventoryById.get(issues.find(i=>i.id===req.issue_id)?.item_id||"")||t.material} · {staffEquipmentLabel(locale,req.condition)} · {req.quantity} · {staffEquipmentLabel(locale,req.status)}</p>)}
     </details>:null}
-    {movements.length>0?<details className="rounded-lg border p-3"><summary>{t.movements}</summary>
-     {movements.map(row=><p key={row.id} className="text-sm">{inventoryById.get(row.item_id)||t.material} · {row.movement_type} · {row.quantity} · {new Date(row.created_at).toLocaleString(locale)}</p>)}
+    {movements.length>0?<details data-staff-equipment-movements className="rounded-lg border p-3"><summary>{t.movements}</summary>
+     {movements.map(row=><p key={row.id} className="text-sm">{inventoryById.get(row.item_id)||t.material} · {staffEquipmentLabel(locale,row.movement_type)} · {row.quantity} · {new Date(row.created_at).toLocaleString(locale)}</p>)}
     </details>:null}
    </section>
    {actionError?<p role="alert" className="text-red-500">{t.submitError}</p>:null}

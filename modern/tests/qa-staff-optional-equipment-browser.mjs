@@ -1,0 +1,134 @@
+import assert from 'node:assert/strict'
+import {createServer} from 'node:http'
+import {readFile} from 'node:fs/promises'
+import {join,resolve} from 'node:path'
+import {chromium} from 'playwright'
+import {builtBrowserChunkEvidence} from '../tooling/chromium-source-evidence.mjs'
+
+const database='http://127.0.0.1:54321'
+assert.equal(process.env.BOT_SUPABASE_URL,database,'DISPOSABLE_CI_DATABASE_REQUIRED')
+const root=resolve(process.env.QA_OFFICE_STATIC_ROOT||new URL('../dist',import.meta.url).pathname)
+const id=(n)=>'9523a056-e505-4a43-8c17-'+String(n).padStart(12,'0')
+const [actorId,event,other,post,target,foreign,promo,regular,check,foreignCheck]=Array.from({length:10},(_,i)=>id(i+1))
+const actor={id:actorId,email:'qa@example.invalid',aud:'authenticated',role:'authenticated',app_metadata:{},user_metadata:{},identities:[],created_at:'2026-01-01T00:00:00Z'}
+const encode=o=>Buffer.from(JSON.stringify(o)).toString('base64url'), expires_at=Math.floor(Date.now()/1000)+3600
+const session={access_token:encode({alg:'HS256'})+'.'+encode({sub:actorId,exp:expires_at,role:'authenticated',aal:'aal1'})+'.fixture',
+ token_type:'bearer',refresh_token:'fixture-refresh',expires_at,expires_in:3600,user:actor}
+const path=(task=target,eventId=event,workplace=post)=>'/tasks?event='+eventId+'&workplace='+workplace+'&task='+task+'#task-'+task
+const task=(taskId,eventId,title,portal_scope='event_operations',user_id=actorId)=>({
+ id:id(100+Number(taskId.slice(-2))),user_id,portal_scope,status:'NOT STARTED',confirmed_at:null,
+ tasks:{id:taskId,title,description:null,event_id:eventId,workplace_id:post},
+})
+const tasks=[task(regular,event,'Fixture ordinary task',null),task(target,event,'Fixture notified task'),
+ task(foreign,other,'Fixture wrong event task'),task(promo,event,'Fixture promotion task','promotion'),task(id(50),event,'Fixture other user task','event_operations',id(51))]
+const locTime=(diff)=>new Date(Date.now()+diff).toISOString()
+const sheet=(checkId,eventId,title)=>({id:checkId,event_id:eventId,workplace_id:post,title,description:null,kind:'opening',status:'open'})
+const equipmentCopy={
+ nl:['Een deel van de materiaalinformatie kon niet worden geladen.','Materiaal opnieuw laden','Aantal verwerken','Uitgegeven'],
+ fr:['Impossible de charger certaines informations sur le matériel.','Recharger le matériel','Quantité à traiter','Distribué'],
+ en:['Could not load some equipment information.','Reload equipment information','Quantity','Issued'],
+ de:['Einige Materialinformationen konnten nicht geladen werden.','Materialinformationen neu laden','Menge bearbeiten','Ausgegeben'],
+}
+const issue=id(71),stock=id(72),movement=id(73)
+let origin
+const server=createServer(async(req,res)=>{
+ const {pathname}=new URL(req.url,origin), asset=pathname.startsWith('/assets/')||pathname.includes('.')?pathname:'/index.html'
+ const types={js:'application/javascript; charset=utf-8',css:'text/css',html:'text/html; charset=utf-8',json:'application/json'}
+ try{res.setHeader('content-type',types[asset.split('.').at(-1)]||'application/octet-stream');res.end(await readFile(join(root,asset)))}
+ catch{res.statusCode=404;res.end()}
+})
+await new Promise(r=>server.listen(0,'127.0.0.1',r))
+origin='http://127.0.0.1:'+server.address().port
+const evidence=process.env.UPT_BROWSER_EVIDENCE_ALL==='1'?builtBrowserChunkEvidence({
+ root:resolve(import.meta.dirname,'../..'),dist:root,origin,fixture:'staff-optional-equipment',allSources:true,
+}):null
+let browser
+try{
+ browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||undefined,args:['--no-sandbox']})
+ for(const locale of Object.keys(equipmentCopy)){
+  await Promise.all([false,true].map(async mobile=>{
+   const ctx=await browser.newContext({locale,serviceWorkers:'block',viewport:{width:mobile?390:1280,height:844},isMobile:mobile,hasTouch:mobile})
+   try{
+    await ctx.addCookies([{name:'sb-127-auth-token',value:'base64-'+encode(session),url:origin},
+     {name:'uptilldawn-language',value:locale,url:origin},{name:'uptilldawn-language-source',value:'account',url:origin}])
+    await ctx.routeWebSocket('**/*',ws=>ws.close())
+    let materialMode='unavailable',settlementOutage=false
+    const materialReads=[]
+    const reads=[],actions=[]
+    const headers={'access-control-allow-origin':origin,'access-control-allow-headers':'*','access-control-allow-methods':'GET,POST,HEAD,OPTIONS'}
+    await ctx.route('**/*',async r=>{
+     const loc=new URL(r.request().url()), method=r.request().method(), key=loc.pathname.split('/').at(-1)
+     if(loc.origin===origin&&!loc.pathname.startsWith('/api'))return r.continue()
+     if(loc.origin!==database)return r.fulfill({status:404,json:{}})
+     if(method==='OPTIONS')return r.fulfill({status:204,headers})
+     if(['task_assignments','operational_checklists','work_attachments','checklist_items'].includes(key))reads.push([key,loc.search])
+     if(method==='POST'&&/upt_(confirm_task_assignment|update_task_status)/.test(key))actions.push(key)
+     const shift=(event_id)=>({event_id,workplace_id:post,scheduled_start:locTime(-1800000),scheduled_end:locTime(1800000)})
+     if(['inventory_items','inventory_movements'].includes(key)){
+      materialReads.push(key)
+      if(key==='inventory_movements'&&materialMode==='unavailable'){
+       return r.fulfill({status:503,json:{code:'PGRST000',message:'fixture unavailable'},headers:{...headers,'retry-after':'0'}})
+      }
+      if(key==='inventory_movements'&&materialMode==='stalled')return
+     }
+     if(key==='inventory_settlement_requests'&&settlementOutage)
+      return r.fulfill({status:403,json:{code:'PGRST000',message:'fixture unavailable'},headers:{...headers,'retry-after':'0'}})
+     let json=key==='upt_current_session_context'?[{id:actorId,role:'staff',effective_role:'staff',approved:true,account_blocked:false,is_owner:false,full_name:'Fictieve medewerker',email:actor.email,verified_email:actor.email}]:
+      loc.pathname==='/auth/v1/user'?actor:
+      ['upt_is_admin','upt_can_manage_administration'].includes(key)?false:
+      ['upt_chat_unread_total','upt_notification_badge_count'].includes(key)?1:
+      key==='event_members'?[{event_id:event}]:
+      key==='events'?[{id:event,name:'Fixture event',start_at:locTime(-7200000),end_at:locTime(7200000)},{id:other,name:'Other event',start_at:locTime(-7200000),end_at:locTime(7200000)}]:
+      key==='shifts'?[shift(event),shift(other)]:
+      key==='task_assignments'?tasks:
+      key==='inventory_issues'?[{id:issue,item_id:stock,user_id:actorId,quantity:4,outstanding_quantity:3,notes:null}]:
+      key==='inventory_items'?[{id:stock,name:'Fixture assigned walkie'}]:
+      key==='inventory_movements'?[{id:movement,item_id:stock,movement_type:'issued',notes:null,created_at:locTime(0),quantity:4}]:
+      key==='operational_checklists'?[sheet(check,event,'Fixture current checklist'),sheet(foreignCheck,other,'Fixture other checklist')]:[]
+     if((r.request().headers().accept||'').includes('application/vnd.pgrst.object')&&Array.isArray(json))json=json[0]??null
+     return r.fulfill({status:200,json,headers})
+    })
+    const page=await ctx.newPage()
+    page.setDefaultTimeout(14000)
+    await evidence?.start(page)
+    const goto=url=>page.goto(origin+url,{waitUntil:'domcontentloaded'}),touch=link=>mobile?link.tap():link.click()
+    const [warn,retryMaterial,quantity,issued]=equipmentCopy[locale]
+    await goto(path())
+    const notice=page.getByRole('status').filter({hasText:warn})
+    const field=page.getByRole('spinbutton',{name:quantity,exact:true})
+    await notice.waitFor()
+    await page.getByText('Fixture notified task',{exact:true}).waitFor()
+    await page.getByText('Fixture current checklist',{exact:true}).waitFor()
+    await page.getByText('Fixture assigned walkie',{exact:true}).waitFor()
+    await field.fill('2')
+    const originalReads=reads.length
+    const beforeRetry=materialReads.length
+    materialMode='stalled'
+    await touch(notice.getByRole('button',{name:retryMaterial,exact:true}))
+    await page.waitForFunction(()=>document.querySelector('[data-staff-equipment-retry] button')?.disabled===true)
+    await notice.getByRole('button',{name:retryMaterial,exact:true}).and(page.locator('button:not(:disabled)')).waitFor()
+    assert.equal(await field.inputValue(),'2')
+    assert.equal(reads.length,originalReads,'the optional retry must not reload task data')
+    assert.ok(materialReads.length>beforeRetry)
+    materialMode='healthy'
+    await touch(notice.getByRole('button',{name:retryMaterial,exact:true}))
+    await notice.waitFor({state:'hidden'})
+    assert.equal(await field.inputValue(),'2')
+    const movementHistory=page.locator('[data-staff-equipment-movements]')
+    await touch(movementHistory.locator('summary'))
+    await movementHistory.getByText('Fixture assigned walkie · '+issued+' · 4',{exact:false}).waitFor()
+    assert.equal(page.url(),origin+path())
+    assert.equal(reads.length,originalReads)
+    assert.deepEqual(actions,[])
+    settlementOutage=true
+    await page.reload({waitUntil:'domcontentloaded'})
+    await page.locator('[data-staff-tasks-hydrated]').getByRole('alert').first().waitFor()
+    assert.equal(await field.count(),0,'unconfirmed settlement state cannot enable a material report')
+    assert.deepEqual(actions,[])
+    await evidence?.finish(page)
+    console.log('PASS optional equipment recovery leaves staff tasks and draft usable',locale,mobile?'mobile':'desktop')
+   }finally{await ctx.close()}
+  }))
+ }
+ evidence?.write()
+}finally{await browser?.close();await new Promise(r=>server.close(r))}
