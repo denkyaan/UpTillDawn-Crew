@@ -12,9 +12,10 @@ test('Admin floating chat remains on home and AI button remains visible while ex
  assert.match(layout,/if\(open\)setAdminAiOpen\(false\)/)
 })
 test('iPhone uses a screen-bounded AI panel, two-column subtabs and compact context',()=>{
- const [layout,nav,context]=['components/layout/app-layout.tsx','components/layout/mobile-nav.tsx','components/admin/admin-context-bar.tsx'].map(read)
- assert.match(layout,/fixed inset-x-3 top-/)
- assert.match(layout,/sm:absolute sm:inset-x-auto/)
+ const [layout,panel,nav,context]=['components/layout/app-layout.tsx','components/layout/admin-ai-panel.tsx','components/layout/mobile-nav.tsx','components/admin/admin-context-bar.tsx'].map(read)
+ assert.match(layout,/adminAiOpen&&<AdminAiPanel/)
+ assert.match(panel,/fixed inset-x-3 top-/)
+ assert.match(panel,/sm:absolute sm:inset-x-auto/)
  assert.match(nav,/grid-cols-3 gap-1\.5/)
  assert.match(nav,/selectedEntries\.map\(renderNavItem\)/)
  assert.match(nav,/rounded-lg border px-1 py-2 text-center/)
