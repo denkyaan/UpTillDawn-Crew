@@ -5,7 +5,7 @@ import assert from 'node:assert/strict'
 import {randomUUID} from 'node:crypto'
 import {mkdir,writeFile} from 'node:fs/promises'
 import {chromium} from 'playwright'
-import {roleTimeoutDom} from '../modern/tests/qa-role-timeout-diagnostics.mjs'
+import {publishedAssetFailure,roleTimeoutDom} from '../modern/tests/qa-role-timeout-diagnostics.mjs'
 import {mainAuditRequestAllowed} from './main-audit-readonly-transport.mjs'
 import {mainAuditLocale,mainAuditLocalePhase,mainAuditLocales,mainAuditRoleConcurrency,mainAuditSessionKey} from './main-audit-session-matrix.mjs'
 import {runRolePool,verifyExactCoverage} from '../modern/tests/qa-role-pool.mjs'
@@ -47,16 +47,18 @@ function scrub(error){
  const value=String(error?.message||error||'unknown')
  return value.split(password).join('[redacted]').replace(/Bearer\s+[A-Za-z0-9._-]+/gi,'Bearer [redacted]').slice(0,380)
 }
-async function recordFailure(page,role,locale,viewport,step,error,phase){
+async function recordFailure(page,role,locale,viewport,step,error,phase,failedAssets){
  const name=[role,locale,viewport.width,step].join('-').replace(/[^a-z0-9_-]/gi,'-')
  // The canonical live account may see Main records. Do not retain screenshots,
  // console strings or database error bodies in a public CI artifact.
  const screenshot=published?undefined:dir+'/'+name+'.png'
  if(screenshot)await page.screenshot({path:screenshot,fullPage:true,timeout:10000}).catch(()=>{})
- const diagnostic=published&&step==='allow-/chat'?await page.evaluate(roleTimeoutDom).catch(()=>null):null
+ const diagnostic=published&&(step.startsWith('allow-/')||step==='login-session')
+  ?await page.evaluate(roleTimeoutDom).catch(()=>null):null
  const issue={role,locale,viewport:viewport.width,step,
   description:published?(error?.name||'journey failed'):scrub(error),screenshot,...(diagnostic?{diagnostic}:{}),
-  ...(step==='administration-click-workflows'&&acceptedAdministrationPhases.has(phase)?{phase}:{})}
+  ...(step==='administration-click-workflows'&&acceptedAdministrationPhases.has(phase)?{phase}:{}),
+  ...(published&&failedAssets?.size?{failedAssets:[...failedAssets.values()]}:{})}
  errors.push(issue)
  console.error('FAIL '+JSON.stringify(issue))
 }
@@ -451,6 +453,7 @@ async function auditRole({index,role}){
    let auditStage='login-navigation'
    const browserErrors=[]
    const failedRequests=new Set()
+   const failedAssets=new Map()
    page.on('pageerror',error=>browserErrors.push(scrub(error)))
    page.on('response',response=>{
     if(!published||response.status()<500)return
@@ -460,6 +463,8 @@ async function auditRole({index,role}){
     const route=requestUrl.pathname.startsWith('/api/')?'api':
      response.request().isNavigationRequest()?'document':'asset'
     failedRequests.add(route+'-'+response.status())
+    const asset=publishedAssetFailure(requestUrl.pathname,response.request().resourceType(),response.status())
+    if(asset&&failedAssets.size<8)failedAssets.set(asset.resource+':'+asset.fingerprint+':'+asset.status,asset)
    })
    try{
     let signedIn=false
@@ -590,11 +595,11 @@ async function auditRole({index,role}){
       }catch(error){await recordFailure(page,role.role,locale,viewport,name,error)}
      }
      if(failedRequests.size)await recordFailure(page,role.role,locale,viewport,'same-origin-server-errors',
-      Object.assign(new Error('A Main request failed'),{name:[...failedRequests].sort().join(',')}))
+      Object.assign(new Error('A Main request failed'),{name:[...failedRequests].sort().join(',')}),undefined,failedAssets)
     }
     if(browserErrors.length)throw Error('Browser runtime exceptions: '+browserErrors.slice(0,3).join('; '))
    }catch(error){
-    await recordFailure(page,role.role,locale,viewport,published?auditStage:'login-or-runtime',error)
+    await recordFailure(page,role.role,locale,viewport,published?auditStage:'login-or-runtime',error,undefined,failedAssets)
    }
    }finally{
     await context.close()

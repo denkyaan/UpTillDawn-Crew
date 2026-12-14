@@ -169,11 +169,22 @@ jobs:
         with:
           node-version: 24
           cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            modern/package-lock.json
       - name: Install browser QA dependencies
+        shell: bash
         run: |
+          # Fail with a retained verdict rather than cancelling the whole audit
+          # while waiting on dependency mirrors. Keep all browser checks intact.
+          timeout --kill-after=10s 150s bash -euo pipefail <<'SETUP'
+          echo 'MAIN_QA_SETUP root-lockfile'
           npm ci --prefer-offline --no-audit --no-fund
+          echo 'MAIN_QA_SETUP browser-lockfile'
           npm --prefix modern ci --prefer-offline --no-audit --no-fund
-          npx playwright install --with-deps chromium
+          echo 'MAIN_QA_SETUP chromium'
+          npx --no-install playwright install --with-deps chromium
+          SETUP
       - name: Check published switching and public layout in four languages
         timeout-minutes: 4
         run: node modern/tests/browser-smoke.mjs --published-main
