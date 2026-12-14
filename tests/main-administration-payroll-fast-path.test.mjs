@@ -6,6 +6,7 @@ import ts from 'typescript'
 import {jsx,jsxs,Fragment} from 'react/jsx-runtime'
 import {renderToStaticMarkup} from 'react-dom/server'
 import {listPage} from '../lib/list-query.ts'
+import {withRequestDeadline} from '../lib/request-deadline.ts'
 
 const file='app/(app)/portals/administration/modules/[slug]/page.tsx'
 const source=readFileSync(file,'utf8')
@@ -31,7 +32,7 @@ function fixture({user=roles.right,canOpen=true,locale='nl',events=[{id:'sample-
    return table==='events'?query:{
     select(fields){calls.push('select:'+fields);return this},
     order(col,options){calls.push('order:'+col+':'+options.ascending);return this},
-    limit(n){calls.push('limit:'+n);return Promise.resolve({data:[]})},
+    limit(n){calls.push('limit:'+n);const response=Promise.resolve({data:[]});return Object.assign(response,{abortSignal(signal){assert.ok(signal instanceof AbortSignal);calls.push('abort-signal:'+table);return response}})},
    }
   }})},
   '@/lib/portal-access-server':{currentPortalAssignments:async()=>{calls.push('assignments');return {data:[],error:null}}},
@@ -41,6 +42,7 @@ function fixture({user=roles.right,canOpen=true,locale='nl',events=[{id:'sample-
   '@/lib/administration/invoice-filter-validation':{invoiceDateRange:()=>{if(slug==='staff')throw Error('INVOICE_INITIALIZED_ON_STAFF_ROUTE');return {from:null,to:null}}},
   '@/lib/administration/inventory-discrepancy-summary':{readAdministrationInventorySummary:()=>null},
   '@/lib/list-query':{listPage},
+  '@/lib/request-deadline':{withRequestDeadline},
  }
  const exports={}
  runInNewContext(compiled,{exports,require:name=>modules[name]??{}})
@@ -66,6 +68,7 @@ test('shared Admin reports, automations and marketing render existing data and s
    const html=await page.render()
    assert.ok(html.includes('href="'+(adminTool?'/admin':'/portals/administration')+'"'))
    assert.deepEqual(page.calls.filter(call=>call.startsWith('table:')).map(call=>call.slice(6)),expectedTables)
+   if(slug==='automations')assert.deepEqual(page.calls.filter(call=>call.startsWith('abort-signal:')),['abort-signal:admin_automation_runs','abort-signal:tasks'])
    if(slug==='marketing'){
     const prefix=adminTool?'/admin/management/':'/portals/administration/'
     const other=adminTool?'/portals/administration/':'/admin/management/'
