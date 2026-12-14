@@ -275,23 +275,31 @@ export default async function AdministrationModulePage({params,searchParams,admi
  const inventorySummaryRequest=slug==="inventory"&&!inventoryScopeUnavailable
   ? withRequestDeadline(7000,signal=>supabase.rpc("upt_administration_inventory_discrepancy_summary",selectedEvent?{p_event:selectedEvent}:{},{get:true}).abortSignal(signal)).catch(()=>null)
   : null
- const documentEvents=slug==="documents"?await readCompleteRowPages((from,to)=>
-  supabase.from("events").select("id,name",{count:"exact"}).order("start_at",{ascending:false,nullsFirst:false}).order("id").range(from,to),
-  event=>event?.id).catch(()=>null):null
+ // Both registers are scoped to this signed request, but financial data
+ // does not decide which event paperwork the operator can open.
+ const financialRequest=financeRelated.has(slug)?withRequestDeadline(5000,signal=>
+  supabase.from("admin_financial_documents").select("id,kind,status,gross_amount,due_date").order("due_date",{ascending:false}).limit(50).abortSignal(signal))
+  .catch(()=>({data:null,error:true})):null
+ const documentEvents=slug==="documents"?await withRequestDeadline(6500,signal=>readCompleteRowPages((from,to)=>
+  supabase.from("events").select("id,name",{count:"exact"}).order("start_at",{ascending:false,nullsFirst:false}).order("id").range(from,to).abortSignal(signal),
+  event=>event?.id)).catch(()=>null):null
  const requestedDocumentId=slug==="documents"&&typeof requestedEvent==="string"&&/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(requestedEvent)
   ?requestedEvent.toLowerCase():null
  const listedDocumentEvent=requestedDocumentId?documentEvents?.find(event=>event.id===requestedDocumentId):null
- // Old saved event/document links are still meaningful outside the latest 100.
- // Resolve only the requested ID through the signed event scope; never widen.
+ // Even with a stalled catalogue, resolve only the requested ID through the
+ // same signed event scope. A timed-out lookup never proves it is unavailable.
  const olderDocumentEvent=requestedDocumentId&&!listedDocumentEvent
-  ?await supabase.from("events").select("id,name").eq("id",requestedDocumentId).maybeSingle():null
+  ?await withRequestDeadline(4000,signal=>supabase.from("events").select("id,name").eq("id",requestedDocumentId).maybeSingle().abortSignal(signal))
+   .catch(()=>({data:null,error:true})):null
  const confirmedDocumentEvent=listedDocumentEvent??(!olderDocumentEvent?.error&&olderDocumentEvent?.data?.id===requestedDocumentId?olderDocumentEvent.data:null)
  const documentEventId=confirmedDocumentEvent?.id??null
  const documentEventChoices=[...(documentEvents??[]),...(!listedDocumentEvent&&confirmedDocumentEvent?[confirmedDocumentEvent]:[])]
  const documentScopeReadFailed=Boolean(olderDocumentEvent?.error)
  const documentScopeUnavailable=slug==="documents"&&Boolean(requestedEvent)&&!documentScopeReadFailed&&!confirmedDocumentEvent
- const documentWorkplaceRows=documentEventId?await supabase.from("workplaces").select("id,name").eq("event_id",documentEventId).order("name"):null
- const financialRows=financeRelated.has(slug)?await supabase.from("admin_financial_documents").select("id,kind,status,gross_amount,due_date").order("due_date",{ascending:false}).limit(50):null
+ const documentWorkplaceRows=documentEventId?await withRequestDeadline(4000,signal=>
+  supabase.from("workplaces").select("id,name").eq("event_id",documentEventId).order("name").abortSignal(signal))
+  .catch(()=>({data:null,error:true})):null
+ const financialRows=await financialRequest
  const relationshipPage=listPage(requestedPage,relationshipMaxPage)
  const relationshipOffset=(relationshipPage-1)*relationshipPageSize
  const counterpartyRows=slug==="sponsors"?await supabase.from("admin_counterparties").select("id,name,kind")
