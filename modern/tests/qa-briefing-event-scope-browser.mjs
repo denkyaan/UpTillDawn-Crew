@@ -5,6 +5,8 @@ import {join,resolve} from 'node:path'
 import {chromium} from 'playwright'
 import {builtBrowserChunkEvidence} from '../tooling/chromium-source-evidence.mjs'
 
+const verifyItemPages=process.env.UPT_BRIEFING_CHECKLIST_PAGES_ONLY==='1'
+const reproduceItemPages=verifyItemPages&&process.env.UPT_BRIEFING_CHECKLIST_PAGES_BEFORE==='1'
 const verifyMedia=process.env.UPT_BRIEFING_MEDIA_ONLY==='1'
 const verifyUnconfirmed=process.env.UPT_BRIEFING_UNCONFIRMED_ONLY==='1'
 const port=55426, origin='http://127.0.0.1:'+port, database='http://127.0.0.1:54321'
@@ -67,6 +69,10 @@ const mediaCopy={
 }
 const photoItem={id:'fixture-check-photo',checklist_id:'c-two',label:'Fixture required checklist photo',required:true,requires_photo:true,
  sort_order:1,completed_at:null,completed_by:null,photo_path:null}
+const manyItems=Array.from({length:201},(_,i)=>({...photoItem,
+ id:'fixture-check-page-'+i,label:i===200?'Last required checklist point':'Completed fixture point '+i,
+ sort_order:1,requires_photo:false,completed_at:i===200?null:'2034-01-01T10:00:00Z',completed_by:i===200?null:actorId,
+}))
 const server=createServer(async(req,res)=>{
  const {pathname}=new URL(req.url,origin), asset=pathname.startsWith('/assets/')||pathname.includes('.')?pathname:'/index.html'
  const types={js:'application/javascript; charset=utf-8',css:'text/css',html:'text/html; charset=utf-8',json:'application/json'}
@@ -88,7 +94,8 @@ try{
     await ctx.routeWebSocket('**/*',ws=>ws.close())
     let role='admin', outage=false,templateMode='normal',checklistMode='normal',mediaAttempts=0,mediaActive=false
     const [templateField,notMatched,templateFailed]=templateCopy[locale]
-    const reads=[],writes=[],actionPosts=[]
+    const reads=[],writes=[],actionPosts=[],itemWindows=[]
+    let failItemPage=false
     const headers={'access-control-allow-origin':origin,'access-control-allow-headers':'*','access-control-allow-methods':'GET,POST,HEAD,OPTIONS'}
     await ctx.route('**/*',async r=>{
      const loc=new URL(r.request().url()), method=r.request().method(), key=loc.pathname.split('/').at(-1)
@@ -116,6 +123,14 @@ try{
       assert.equal(method,'GET')
       assert.equal(loc.searchParams.get('token'),'fixture-only')
       return r.fulfill({status:200,contentType:'image/png',body:Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZsAAAAASUVORK5CYII=','base64'),headers})
+     }
+     if(verifyItemPages&&key==='checklist_items'){
+      assert.equal(method,'GET')
+      assert.equal(loc.searchParams.get('checklist_id'),'in.(c-two)')
+      const offset=Number(loc.searchParams.get('offset')||0),limit=Number(loc.searchParams.get('limit')||200)
+      itemWindows.push([offset,limit,loc.searchParams.get('order')])
+      if(failItemPage&&offset>=100)return r.fulfill({status:403,json:{code:'42501',message:'PRIVATE diagnostic'},headers})
+      return r.fulfill({status:200,json:manyItems.slice(offset,offset+Math.min(limit,200)),headers})
      }
      if((key==='operational_checklists'&&checklistMode==='list')||(key==='checklist_items'&&checklistMode==='items'))
       return r.fulfill({status:503,json:{code:'PGRST000',message:'PRIVATE diagnostic'},
@@ -150,6 +165,51 @@ try{
     const create=page.locator('form').filter({has:page.locator('[data-briefing-create]')})
     const chooser=create.locator('select[name=event_id]')
     const checklist=page.locator('[data-operational-checklist-ready]')
+    if(verifyItemPages){
+     for(const path of paths){
+      const target=origin+path+'?event='+two+'&workplace='+postTwo
+      itemWindows.length=0
+      await evidence?.start(page)
+      await goto(target)
+      const list=checklist.locator('article').filter({has:page.getByRole('heading',{name:'Checklist Bravo',exact:true})})
+      await list.waitFor()
+      const last=list.getByText('Last required checklist point',{exact:true})
+      const close=list.locator('div.border-t form button')
+      if(reproduceItemPages){
+       assert.equal(await last.count(),0)
+       assert.equal(await close.isEnabled(),true)
+       assert.deepEqual(itemWindows,[[0,200,'sort_order.asc']])
+      }else{
+       await last.waitFor()
+       assert.equal(await close.isDisabled(),true)
+       const item=list.locator('form').filter({has:page.locator('input[name=item_id][value=fixture-check-page-200]')})
+       assert.ok(await item.count()>0,'last item can be operated')
+       assert.deepEqual(itemWindows,[[0,100,'sort_order.asc,id.asc'],[100,100,'sort_order.asc,id.asc'],[200,100,'sort_order.asc,id.asc']])
+      }
+      assert.equal(page.url(),target)
+      assert.deepEqual(writes,[])
+      await evidence?.finish(page)
+      console.log(reproduceItemPages?'REPRO hidden required point and misleading close button':'PASS last required point visible; close stays disabled',path,locale,mobile?'mobile':'desktop')
+     }
+     if(!reproduceItemPages){
+      const target=origin+paths[0]+'?event='+two+'&workplace='+postTwo
+      failItemPage=true
+      await evidence?.start(page)
+      await goto(target)
+      const error=page.locator('[data-operational-checklist-error]')
+      await error.getByRole('status').getByText(checklistHealthCopy[locale][7],{exact:true}).waitFor()
+      assert.equal(await checklist.count(),0,'incomplete pages may not show completion controls')
+      assert.doesNotMatch(await error.textContent(),/PRIVATE/)
+      failItemPage=false
+      await touch(error.getByRole('link',{name:retry,exact:true}))
+      await checklist.getByText('Last required checklist point',{exact:true}).waitFor()
+      assert.equal(page.url(),target)
+      assert.deepEqual(writes,[])
+      await evidence?.finish(page)
+      console.log('PASS incomplete checklist page offers retry without action',locale,mobile?'mobile':'desktop')
+     }
+     return
+    }
     if(!old&&!verifyUnconfirmed){
      mediaActive=true
      for(const path of paths){

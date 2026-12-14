@@ -1,3 +1,5 @@
+import {withRequestDeadline} from '@/lib/request-deadline'
+import {readChecklistItemPages} from '@/lib/crew/checklist-item-pages'
 import {browserTimeoutSignal} from '@/lib/browser-timeout-signal'
 import { signedWorkMedia } from '@/lib/crew/signed-work-media'
 import { createClient } from '@/lib/supabase/crew-server'
@@ -102,20 +104,20 @@ export async function OperationalChecklistPanel({
   const checklistIds=visibleChecklists.map(row=>row.id)
   const eventIds=[...new Set(visibleChecklists.map(row=>row.event_id))]
   const workplaceIds=[...new Set([...workplaceOptions.map(option=>option.id),...visibleChecklists.map(row=>row.workplace_id)])]
-  const [workplaceRows,eventRows,{data:items,error:itemError}]=await Promise.all([
+  const [workplaceRows,eventRows,items]=await Promise.all([
     checklistLabels(workplaceIds,ids=>s.from('workplaces').select('id,name,catalog_workplace_id').in('id',ids).abortSignal(deadline),deadline),
     checklistLabels(eventIds,ids=>s.from('events').select('id,name').in('id',ids).abortSignal(deadline),deadline),
-    checklistIds.length?s.from('checklist_items')
+    checklistIds.length?withRequestDeadline(7000,signal=>readChecklistItemPages(checklistIds,(ids,from,to)=>s.from('checklist_items')
       .select('id,checklist_id,label,required,requires_photo,sort_order,completed_at,completed_by,photo_path')
-      .in('checklist_id',checklistIds)
-      .order('sort_order').abortSignal(deadline):{data:[],error:null},
+      .in('checklist_id',ids).order('sort_order').order('id').range(from,to).abortSignal(signal)),deadline)
+      .catch(()=>null):Promise.resolve([]),
   ])
   const workplacesById=new Map(workplaceRows.map(row=>[row.id,row]))
   const eventsById=new Map(eventRows.map(row=>[row.id,row.name]))
 
-  if(itemError)return readFailure('items')
+  if(!items)return readFailure('items')
 
-  const photoUrls=await signedWorkMedia((items||[]).flatMap(item=>item.photo_path?[item.photo_path]:[]),
+  const photoUrls=await signedWorkMedia(items.flatMap(item=>item.photo_path?[item.photo_path]:[]),
     (paths,seconds)=>s.storage.from('work-media').createSignedUrls(paths,seconds))
 
   return <section data-operational-checklist-ready="true" className="space-y-4 rounded-2xl border p-4">
@@ -153,7 +155,7 @@ export async function OperationalChecklistPanel({
     {!visibleChecklists.length
       ? <p className="rounded-xl border p-4 text-sm text-muted-foreground">Nog geen operationele checklists.</p>
       : <div className="grid gap-4">{visibleChecklists.map(checklist=>{
-          const checklistItems=(items||[]).filter(item=>item.checklist_id===checklist.id)
+          const checklistItems=items.filter(item=>item.checklist_id===checklist.id)
           const model:OperationalChecklist={
             id:checklist.id,
             kind:(['opening','closing','safety','custom'].includes(checklist.kind)?checklist.kind:'custom') as ChecklistKind,
