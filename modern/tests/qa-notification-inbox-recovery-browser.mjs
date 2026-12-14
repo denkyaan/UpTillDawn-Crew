@@ -5,6 +5,8 @@ import {join,resolve} from 'node:path'
 import {chromium} from 'playwright'
 import {builtBrowserChunkEvidence} from '../tooling/chromium-source-evidence.mjs'
 
+const verifyStall=process.env.UPT_INBOX_STALLED_READS_ONLY==='1'
+const reproduceStall=verifyStall&&process.env.UPT_INBOX_STALLED_READS_BEFORE==='1'
 const port=55441, origin='http://127.0.0.1:'+port, database='http://127.0.0.1:54321'
 assert.equal(process.env.BOT_SUPABASE_URL,database,'DISPOSABLE_CI_DATABASE_REQUIRED')
 const root=resolve(process.env.QA_OFFICE_STATIC_ROOT||new URL('../dist',import.meta.url).pathname)
@@ -50,6 +52,9 @@ try{
    await ctx.addCookies([{name:'sb-127-auth-token',value:'base64-'+encode(session),url:origin},{name:'uptilldawn-language',value:locale,url:origin},{name:'uptilldawn-language-source',value:'account',url:origin}])
    await ctx.routeWebSocket('**/*',ws=>ws.close())
    let stage='list-error',listReads=0,samples=0,writes=0
+   const pending=[]
+   const stall=r=>new Promise(resolve=>pending.push(async()=>{await r.abort().catch(()=>{});resolve()}))
+   const row={id:'8bf9ce34-a2c7-4a1f-bfff-76b309e31be5',title:'Fixture inbox row',body:null,kind:'task',link:null,read_at:null,created_at:'2026-03-08T10:00:00Z'}
    await ctx.route('**/*',async r=>{
     const loc=new URL(r.request().url()), method=r.request().method(), key=loc.pathname.split('/').at(-1)
     if(loc.origin===origin&&!loc.pathname.startsWith('/api'))return r.continue()
@@ -57,6 +62,7 @@ try{
     if(!['GET','HEAD'].includes(method)&&(loc.origin===origin||!loc.pathname.includes('/rpc/')||key==='upt_mark_notification_read'||key==='upt_manage_own_notification_inbox'))writes++
     if(loc.origin!==database)return r.fulfill({status:404,json:{}})
     const headers={'access-control-allow-origin':origin,'access-control-allow-headers':'*','access-control-expose-headers':'Retry-After','retry-after':'0'}
+    if(key==='upt_notification_badge_count'&&stage==='badge-stall')return stall(r)
     if(key==='crew_notifications'){
      const selection=loc.searchParams.get('select')
      assert.equal(loc.searchParams.get('user_id'),'eq.'+actorId)
@@ -71,6 +77,7 @@ try{
      if(sample){
       samples++
       assert.equal(loc.searchParams.get('limit'),'1')
+      if(stage==='sample-stall')return stall(r)
       if(stage==='sample-error')return r.fulfill({status:503,json:dbFailure,headers})
       const row={read_at:'2026-03-08T10:00:00Z'}
       return r.fulfill({status:200,json:(r.request().headers().accept||'').includes('application/vnd.pgrst.object')?row:[row],headers})
@@ -79,7 +86,7 @@ try{
      assert.equal(loc.searchParams.get('limit'),'51')
      assert.equal(loc.searchParams.get('read_at'),'is.null')
      if(stage==='list-error')return r.fulfill({status:503,json:dbFailure,headers})
-     return r.fulfill({status:200,json:[],headers})
+     return r.fulfill({status:200,json:stage==='badge-stall'?[row]:[],headers})
     }
     const json=key==='upt_current_session_context'?[profile]:loc.pathname==='/auth/v1/user'?actor:
      key==='upt_is_admin'?false:key==='upt_my_portal_assignments'?[{portal:'promotion',role:'promoter',approved:true,revoked_at:null},{portal:'events',role:'event_staff',approved:true,revoked_at:null}]:
@@ -92,6 +99,39 @@ try{
    const remove=inbox.getByRole('button',{name:removeLabel,exact:true})
    for(const path of ['/notifications','/portals/promotion/notifications']){
     const url=origin+path+'?view=unread'
+    if(verifyStall){
+     for(const kind of ['badge-stall','sample-stall']){
+      stage=kind
+      await evidence?.start(page)
+      await page.goto(url,{waitUntil:'domcontentloaded'})
+      for(let attempt=0;!pending.length&&attempt<120;attempt++)await new Promise(r=>setTimeout(r,25))
+      assert.ok(pending.length)
+      if(reproduceStall){
+       await assert.rejects(retry.waitFor({timeout:4200}),{name:'TimeoutError'})
+       assert.equal(await inbox.getByRole('heading',{name:row.title,exact:true}).count(),0)
+       assert.equal(await inbox.getByText(emptyLabel,{exact:true}).count(),0)
+      }else{
+       await inbox.getByRole('alert').getByText(summaryErrorCopy[locale],{exact:true}).waitFor({timeout:5000})
+       if(kind==='badge-stall'){
+        await inbox.getByRole('heading',{name:row.title,exact:true}).waitFor()
+        await remove.waitFor()
+       }else{
+        await inbox.getByText(emptyLabel,{exact:true}).waitFor()
+        assert.equal(await remove.count(),0)
+       }
+       stage='ok'
+       await (mobile?retry.tap():retry.click())
+       await remove.waitFor()
+       assert.equal(await retry.count(),0)
+       assert.equal(page.url(),url)
+      }
+      await evidence?.finish(page)
+      await Promise.all(pending.splice(0).map(stop=>stop()))
+      assert.equal(writes,0)
+      console.log(reproduceStall?'REPRO secondary inbox read blocks page':'PASS inbox recovers without treating an unknown count as zero',kind,path,locale,mobile?'mobile':'desktop')
+     }
+     continue
+    }
     stage='list-error'
     await evidence?.start(page)
     await page.goto(url,{waitUntil:'domcontentloaded'})

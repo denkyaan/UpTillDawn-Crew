@@ -1,4 +1,5 @@
 import {NotificationDismissButton} from "@/components/notification-dismiss-button"
+import {withRequestDeadline} from "@/lib/request-deadline"
 import {listPage} from "@/lib/list-query"
 import Link from 'next/link'
 import { createClient } from '@/lib/supabase/crew-server'
@@ -13,6 +14,10 @@ import { administrationNotificationHref } from '@/lib/administration/navigation'
 import { safeNotificationPath } from '@/lib/portal-access'
 
 export const dynamic = 'force-dynamic'
+const unconfirmedInboxRead={data:null,error:{code:'notification_inbox_read_unconfirmed'}}
+function boundedInboxRead<T>(build:(signal:AbortSignal)=>PromiseLike<T>){
+  return withRequestDeadline(3400,build).catch(()=>unconfirmedInboxRead)
+}
 
 function safeNotificationLink(value:string|null):string|null {
   if (!value) return null
@@ -37,8 +42,8 @@ export default async function Page({searchParams}:{searchParams?:Promise<{page?:
     .order('created_at',{ascending:false})
     .order('id',{ascending:false})
   const [{data,error},{data:badgeCount,error:badgeError}] = await Promise.all([
-    (selectedView==='unread'?notificationQuery.is('read_at',null):notificationQuery).range(offset,offset+pageSize),
-    s.rpc('upt_notification_badge_count'),
+    boundedInboxRead(signal=>(selectedView==='unread'?notificationQuery.is('read_at',null):notificationQuery).range(offset,offset+pageSize).abortSignal(signal)),
+    boundedInboxRead(signal=>s.rpc('upt_notification_badge_count').abortSignal(signal)),
   ])
 
   const hasNext=(data?.length??0)>pageSize
@@ -49,8 +54,8 @@ export default async function Page({searchParams}:{searchParams?:Promise<{page?:
   const hasVisibleRows=Boolean(visibleRows?.length)
   const visibleUnread=Boolean(visibleRows?.some(row=>!row.read_at))
   const inboxSampleResult=!error&&(!hasVisibleRows||(badgeError&&!visibleUnread))
-    ? await s.from('crew_notifications').select('read_at').eq('user_id',user.id)
-      .neq('kind','error_report').order('read_at',{ascending:true,nullsFirst:true}).limit(1).maybeSingle()
+    ? await boundedInboxRead(signal=>s.from('crew_notifications').select('read_at').eq('user_id',user.id)
+      .neq('kind','error_report').order('read_at',{ascending:true,nullsFirst:true}).abortSignal(signal).limit(1).maybeSingle())
     : null
   const inboxSample=inboxSampleResult?.error?null:inboxSampleResult?.data
   const inboxStatusError=Boolean(badgeError||inboxSampleResult?.error)
