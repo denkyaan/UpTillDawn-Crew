@@ -65,6 +65,7 @@ function translatePasswordPolicy(value:string,locale:ExtendedUiLocale){
     }
     return translateActionUi(part,locale)
   })
+  if(locale==='de')return `Das Passwort muss ${parts.join(', ')} enthalten.`
   const prefix=translateActionUi('Wachtwoord moet',locale)
   return locale==='nl'?value:`${prefix} ${parts.join(', ')}.`
 }
