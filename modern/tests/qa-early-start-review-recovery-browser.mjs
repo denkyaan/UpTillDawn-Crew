@@ -14,11 +14,23 @@ const mocks={
  '@/lib/crew-queue':'export async function enqueue(){throw Error("unexpected queue")}',
  '@/lib/crew-offline-snapshot':'export async function saveOperationsSnapshot(){}',
  '@/lib/supabase/crew-client':`export function createClient(){
-  return {rpc(name,args){window.calls.push({name,args});
-   if(window.mode==='throw')return Promise.reject(Error("Fixture sensitive transport data"));
-   if(window.mode==='denied')return Promise.resolve({error:{message:'Fixture validation denial'}});
-   return Promise.resolve({error:null});
-  }}
+  return {rpc(name,args){return {abortSignal(){
+   window.calls.push({name,args});
+   if(window.mode==='stall')return new Promise(()=>{});
+   if(window.mode==='wrong')return Promise.resolve({data:'other-review',error:null});
+   if(window.mode==='denied')return Promise.resolve({error:{code:'P0001',message:'Ongeldige gecorrigeerde starttijd.'}});
+   return Promise.resolve({data:args.p_review,error:null});
+  }}},from(table){return {select(){return this},eq(field,id){window.reads.push({table,field,id});return this},
+   abortSignal(){return this},maybeSingle(){
+    const base=window.review;
+    if(window.readMode==='stall')return new Promise(()=>{});
+    if(window.readMode==='fail')return Promise.resolve({data:null,error:{message:'Fixture internal data'}});
+    if(window.readMode==='other')return Promise.resolve({data:{...base,shift_id:'wrong-shift'}});
+    if(window.readMode==='malformed')return Promise.resolve({data:{...base,status:'adjusted',adjusted_start:'invalid'}});
+    if(window.readMode==='approved')return Promise.resolve({data:{...base,status:'approved'}});
+    if(window.readMode==='adjusted')return Promise.resolve({data:{...base,status:'adjusted',adjusted_start:'2026-12-05T05:30:00Z'}});
+    return Promise.resolve({data:base});
+   }}}}
  }`,
 }
 const {outputFiles}=await build({...plan.buildOptions,absWorkingDir:root,bundle:true,write:false,jsx:'automatic',
@@ -26,7 +38,8 @@ const {outputFiles}=await build({...plan.buildOptions,absWorkingDir:root,bundle:
  import {createRoot} from 'react-dom/client'
  import Operations from './app/(app)/operations/operations-client'
  const shift={id:'shift-fixture',event_id:'event-fixture',workplace_id:'place-fixture',role_name:'Bar',scheduled_start:'2026-12-19T23:30:00Z',scheduled_end:'2026-12-20T03:30:00Z'}
- const review={id:'review-fixture',requested_start:'2026-12-05T05:10:00Z',scheduled_start:'2026-12-05T06:00:00Z',reason:'Soundcheck',user_id:'fixture-worker'}
+ const review={id:'review-fixture',requested_start:'2026-12-05T05:10:00Z',scheduled_start:'2026-12-05T06:00:00Z',reason:'Soundcheck',user_id:'fixture-worker',shift_id:shift.id,work_session_id:'session-fixture',status:'pending',adjusted_start:null}
+ window.review=review
  createRoot(document.querySelector('main')).render(<Operations userId="admin" manager={false} personalWork={true}
   isAdmin summaryAsOf={Date.now()} activeBreak={null} checkins={[]} checkouts={[]} shifts={[shift]} workplaces={[{id:'place-fixture',event_id:'event-fixture',name:'Fixture Bar'}]} events={[{id:'event-fixture',name:'Fictional Venue'}]}
   liveSessions={[]} liveBreaks={[]} crewDirectory={[]} timeReviews={[review]} operationalAlerts={[]} activeSession={null} summary={null}/>)
@@ -36,14 +49,14 @@ const {outputFiles}=await build({...plan.buildOptions,absWorkingDir:root,bundle:
  }}]})
 const bundle=outputFiles.find(file=>!file.path.endsWith('.map')),evidence=plan.track(outputFiles)
 const words={
- nl:['Niet bevestigd','Aangepaste starttijd'],
- en:['Not confirmed','Adjusted start time'],
- fr:['Non confirmé','Heure de début ajustée'],
- de:['Nicht bestätigt','Angepasste Startzeit'],
+ nl:['Niet bevestigd','Aangepaste starttijd','GOEDKEUREN','TIJD AANPASSEN','Status controleren','Status niet beschikbaar','Nog open','Kies een geldige tijd','Vroegstart verwerkt','als verwerkt geregistreerd'],
+ en:['Not confirmed','Adjusted start time','APPROVE','ADJUST TIME','Check status','Status unavailable','Still pending','Choose a valid time','Early start reviewed','recorded as reviewed'],
+ fr:['Non confirmé','Heure de début ajustée','APPROUVER','AJUSTER L’HEURE','Vérifier le statut','Statut indisponible','Toujours en attente','Choisissez une heure valide','Début anticipé traité','enregistré comme traité'],
+ de:['Nicht bestätigt','Angepasste Startzeit','GENEHMIGEN','ZEIT ANPASSEN','Status prüfen','Status nicht verfügbar','Noch offen','Wähle eine gültige Uhrzeit','Frühstart bearbeitet','als bearbeitet erfasst'],
 }
 const browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||undefined,args:['--no-sandbox']})
 try{
- for(const [locale,[uncertain,label]] of Object.entries(words))for(const mobile of [false,true]){
+ for(const [locale,[uncertain,label,approval,adjustment,check,unavailable,pending,invalid,saved,processed]] of Object.entries(words))for(const mobile of [false,true]){
   const page=await browser.newPage({locale,timezoneId:mobile?'America/New_York':'UTC',viewport:{width:mobile?390:1280,height:844},isMobile:mobile,hasTouch:mobile})
   try{
    page.setDefaultTimeout(4500)
@@ -53,16 +66,17 @@ try{
     if(url===origin+'/operations')return r.fulfill({contentType:'text/html; charset=utf-8',body:'<!doctype html><html lang="'+locale+'"><meta name="viewport" content="width=device-width, initial-scale=1"><main></main><script src="/bundle.js"></script></html>'})
     return r.abort()
    })
-   await page.addInitScript(()=>{window.calls=[];window.refreshes=0;window.mode='throw'})
+   await page.addInitScript(()=>{window.calls=[];window.reads=[];window.refreshes=0;window.mode='stall';window.readMode='stall'})
    const uncaught=[]
    page.on('pageerror',error=>uncaught.push(error.message))
    await evidence?.start(page)
+   await page.clock.install()
    await page.goto(origin+'/operations')
    const tap=target=>mobile?target.tap():target.click()
    const area=page.locator('article').filter({hasText:'Soundcheck'})
-   const approve=area.getByRole('button',{name:'GOEDKEUREN',exact:true})
+   const approve=area.getByRole('button',{name:approval,exact:true})
    const date=area.getByLabel(label,{exact:true})
-   const adjust=area.getByRole('button',{name:'TIJD AANPASSEN',exact:true})
+   const adjust=area.getByRole('button',{name:adjustment,exact:true})
    const msg=area.getByRole('status')
    await approve.waitFor()
    assert.equal(await adjust.isDisabled(),true)
@@ -77,40 +91,79 @@ try{
    assert.match(await personal.innerText(),/00:30:00.*04:30:00/)
    await date.fill('2026-12-05T06:20')
    await adjust.evaluate(el=>{el.click();el.click()})
+   await page.waitForFunction(()=>window.calls.length===1)
+   await page.clock.fastForward(21000)
    await msg.filter({hasText:uncertain}).waitFor()
-   assert.equal(await adjust.isEnabled(),true)
+   const checkStatus=area.getByRole('button',{name:check,exact:true})
+   assert.equal(await approve.isDisabled(),true)
+   assert.equal(await adjust.isDisabled(),true)
    assert.equal(await date.inputValue(),'2026-12-05T06:20')
    assert.deepEqual(await page.evaluate(()=>window.calls),[{name:'upt_admin_review_early_start',args:{p_review:'review-fixture',p_start:'2026-12-05T05:20:00.000Z'}}])
-   assert.equal(await page.evaluate(()=>window.refreshes),1,'refresh without repeating the write after uncertain result')
-   assert.equal(await area.getByText('Fixture sensitive transport data',{exact:false}).count(),0)
+   assert.equal(await page.evaluate(()=>window.refreshes),0)
+   assert.equal(await page.evaluate(()=>window.reads.length),0,'never read or resend automatically')
+   await tap(checkStatus)
+   await page.waitForFunction(()=>window.reads.length===1)
+   await page.clock.fastForward(9000)
+   await msg.filter({hasText:unavailable}).waitFor()
+   for(const readMode of ['fail','other','malformed']){
+    await page.evaluate(mode=>window.readMode=mode,readMode)
+    await tap(checkStatus)
+    await msg.filter({hasText:unavailable}).waitFor()
+    assert.equal(await approve.isDisabled(),true)
+   }
+   await page.evaluate(()=>window.readMode='pending')
+   await tap(checkStatus)
+   await msg.filter({hasText:pending}).waitFor()
+   assert.equal(await adjust.isEnabled(),true)
+   assert.equal(await date.inputValue(),'2026-12-05T06:20')
+   assert.equal(await page.evaluate(()=>window.calls.length),1)
+   assert.deepEqual(await page.evaluate(()=>window.reads),Array(5).fill({table:'time_review_requests',field:'id',id:'review-fixture'}))
    await page.evaluate(()=>window.mode='denied')
    await tap(approve)
-   await msg.filter({hasText:'Fixture validation denial'}).waitFor()
+   await msg.filter({hasText:invalid}).waitFor()
    assert.equal(await approve.isEnabled(),true)
-   await page.evaluate(()=>window.mode='ok')
-   await tap(adjust)
-   await msg.filter({hasText:'Vroegstart verwerkt'}).waitFor()
-   assert.equal(await page.evaluate(()=>window.calls.length),3)
-   assert.equal(await page.evaluate(()=>window.refreshes),2)
    await date.fill('2026-03-29T02:30')
    await tap(adjust)
    await msg.waitFor()
-   assert.equal(await page.evaluate(()=>window.calls.length),3,'nonexistent spring time cannot submit')
+   assert.equal(await page.evaluate(()=>window.calls.length),2,'nonexistent spring time cannot submit')
    await date.fill('2026-10-25T02:30')
    await tap(adjust)
    const occurrence=area.getByRole('combobox')
    await occurrence.waitFor()
    assert.equal(await adjust.isDisabled(),true)
-   assert.equal(await page.evaluate(()=>window.calls.length),3,'ambiguous autumn time cannot submit without a choice')
+   assert.equal(await page.evaluate(()=>window.calls.length),2,'ambiguous autumn time cannot submit without a choice')
+   await page.evaluate(()=>window.mode='wrong')
    await occurrence.selectOption('earlier')
    await tap(adjust)
+   await msg.filter({hasText:uncertain}).waitFor()
    assert.equal((await page.evaluate(()=>window.calls)).at(-1).args.p_start,'2026-10-25T00:30:00.000Z')
+   assert.equal(await occurrence.inputValue(),'earlier')
+   await page.evaluate(()=>window.readMode='pending')
+   await tap(checkStatus)
+   await msg.filter({hasText:pending}).waitFor()
+   await page.evaluate(()=>window.mode='ok')
    await occurrence.selectOption('later')
    await tap(adjust)
+   await msg.filter({hasText:saved}).waitFor()
    assert.equal((await page.evaluate(()=>window.calls)).at(-1).args.p_start,'2026-10-25T01:30:00.000Z')
-   assert.equal(await page.evaluate(()=>window.calls.length),5)
-   assert.deepEqual(uncaught,[])
+   assert.equal(await page.evaluate(()=>window.calls.length),4)
+   assert.equal(await page.evaluate(()=>window.refreshes),1)
+   assert.equal(await approve.isDisabled(),true)
+   assert.equal(await checkStatus.count(),0)
    await evidence?.finish(page)
+   for(const mode of ['approved','adjusted']){
+    await page.reload()
+    await page.evaluate(readMode=>{window.mode='wrong';window.readMode=readMode},mode)
+    await tap(approve)
+    await msg.filter({hasText:uncertain}).waitFor()
+    await tap(checkStatus)
+    await msg.filter({hasText:processed}).waitFor()
+    assert.equal(await approve.isDisabled(),true)
+    assert.equal(await checkStatus.count(),0)
+    assert.equal(await page.evaluate(()=>window.calls.length),1)
+    assert.equal(await page.evaluate(()=>window.refreshes),0)
+   }
+   assert.deepEqual(uncaught,[])
    console.log(JSON.stringify({locale,mobile,exactLocalTime:true,adjustedTimeRetained:true,localOnly:true}))
   }finally{await page.close()}
  }
