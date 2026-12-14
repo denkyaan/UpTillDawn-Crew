@@ -91,8 +91,11 @@ export async function SalesReport({
     en:'Only sales within your existing access are shown. This is not the event-wide total.',
     de:'Es werden nur Verkäufe im Rahmen deiner bestehenden Zugriffsrechte angezeigt. Dies ist nicht die Gesamtsumme der Veranstaltung.',
   } as const
+  const eventRequested=params.event!==undefined
+  const requestedEvent=typeof params.event==='string'&&salesEventId.test(params.event)?params.event.toLowerCase():null
   let events:EventRow[]=[]
   let eventLoadError=false
+  const assignedEvents=new Set<string>()
 
   if(!templateRequested&&isAdmin){
     const {data,error}=await s
@@ -112,6 +115,7 @@ export async function SalesReport({
       ...(membersResult.data||[]).map(row=>row.event_id),
       ...(shiftsResult.data||[]).map(row=>row.event_id),
     ])]
+    for(const id of ids)assignedEvents.add(id)
     if(ids.length){
       const {data,error}=await s
         .from('events')
@@ -124,10 +128,29 @@ export async function SalesReport({
     }
   }
 
-  // An explicit URL may be stale, inaccessible, archived, or malformed.
+  // A capped event picker or assignment list must not make an older
+  // authorized link point to the wrong event or look permanently unavailable.
+  if(!templateRequested&&!eventLoadError&&requestedEvent&&!events.some(event=>event.id===requestedEvent)){
+    try{
+      let visible=isAdmin||assignedEvents.has(requestedEvent)
+      if(!visible){
+        const [membership,shift]=await Promise.all([
+          s.from('event_members').select('event_id').eq('user_id',current.id).eq('event_id',requestedEvent).limit(1),
+          s.from('shifts').select('event_id').eq('user_id',current.id).eq('event_id',requestedEvent).neq('status','cancelled').limit(1),
+        ])
+        eventLoadError=Boolean(membership.error||shift.error)
+        visible=!eventLoadError&&[...(membership.data||[]),...(shift.data||[])].some(row=>row.event_id===requestedEvent)
+      }
+      if(visible){
+        const {data,error}=await s.from('events').select('id,name,status,start_at')
+          .eq('id',requestedEvent).neq('status','archived').maybeSingle()
+        eventLoadError=Boolean(error)
+        if(!eventLoadError&&data?.id===requestedEvent&&data.status!=='archived')events=[...events,data as EventRow]
+      }
+    }catch{eventLoadError=true}
+  }
+
   // Never substitute another event in an editable catalogue or revenue view.
-  const eventRequested=params.event!==undefined
-  const requestedEvent=typeof params.event==='string'&&salesEventId.test(params.event)?params.event.toLowerCase():null
   const selected=eventRequested?events.find(event=>event.id===requestedEvent)??null:events[0]??null
   const unavailableEvent=!templateRequested&&eventRequested&&!selected&&!eventLoadError
   const eventPrompt={
