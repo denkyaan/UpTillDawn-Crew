@@ -6,7 +6,6 @@ import {AuthProvider,useAuth} from 'main-source/lib/providers.tsx'
 import {AdminSelectionProvider} from 'main-source/lib/admin-selection-context.tsx'
 import {LazyPwaRegister} from 'main-source/components/lazy-client-bootstraps.tsx'
 import {WorkspaceContinuity} from 'main-source/components/auth/workspace-continuity.tsx'
-import {SaveSuccessToaster} from 'main-source/components/save-success-toaster.tsx'
 import {Toaster} from 'main-source/components/ui/sonner.tsx'
 import {PushPermissionPrompt} from 'main-source/components/push-permission-prompt.tsx'
 import {FirstUseInstallPrompt} from 'main-source/components/first-use-install-prompt.tsx'
@@ -14,7 +13,7 @@ import {LocaleSync} from '@/components/locale-sync'
 import AppLayout from 'main-source/app/(app)/layout.tsx'
 import AdministrationLayout from 'main-source/app/(app)/portals/administration/layout.tsx'
 import PromotionLayout from 'main-source/app/(app)/portals/promotion/layout.tsx'
-import Loading from 'main-source/app/(app)/loading.tsx'
+import OriginalLoading from 'main-source/app/(app)/loading.tsx'
 import SettingsLoading from 'main-source/app/(app)/settings/loading.tsx'
 import OriginalError from 'main-source/app/(app)/error.tsx'
 import NotFound from '../original/not-found'
@@ -23,8 +22,11 @@ import {OriginalRequest,originalRoutePromise} from '../original/runtime'
 import {IncidentAccessRedirect} from '../original/incident-access-redirect'
 import {godModeEntryRedirect} from '../shared/god-mode-entry'
 import {needsRouteReload} from '../shared/route-load-recovery'
+import {ProtectedStartupRecovery} from '../shared/startup-recovery'
 import styles from '../app.css?inline'
 
+// Save notices are persisted in a cookie until the toaster reads them.
+const SaveSuccessToaster=lazy(()=>import('main-source/components/save-success-toaster.tsx').then(module=>({default:module.SaveSuccessToaster})))
 const pages=routes.map(r=>({...r,Page:lazy(r.load)}))
 class Boundary extends Component<{children:ReactNode;reset:()=>void;revision:string},{error:Error|null;revision:string}>{
  state={error:null as Error|null,revision:this.props.revision}
@@ -32,11 +34,24 @@ class Boundary extends Component<{children:ReactNode;reset:()=>void;revision:str
  static getDerivedStateFromError(error:Error){return {error}}
  render(){if(this.state.error?.message==='DOCUMENT_NOT_FOUND')return <NotFound/>;if(this.state.error?.message==='DOCUMENT_REDIRECT')return null;return this.state.error?<OriginalError error={this.state.error} reset={()=>{if(needsRouteReload(this.state.error)){window.location.reload();return}this.setState({error:null});this.props.reset()}}/>:this.props.children}
 }
+function Loading({settings=false}:{settings?:boolean}){
+ const [waitingTooLong,setWaitingTooLong]=useState(false)
+ useEffect(()=>{
+  const timeout=setTimeout(()=>setWaitingTooLong(true),9000)
+  return ()=>clearTimeout(timeout)
+ },[])
+ // Offer an explicit same-route retry without exposing protected content or
+ // interpreting a slow authorization read as a signed-out session.
+ if(waitingTooLong)return <div data-app-error="true" data-protected-route-recovery>
+  <ProtectedStartupRecovery/>
+ </div>
+ return settings?<SettingsLoading/>:<OriginalLoading/>
+}
 function Page({Screen,revision}:{Screen:ComponentType<Record<string,unknown>>;revision:string}){
  const values=useParams(),location=useLocation()
  const params=useMemo(()=>originalRoutePromise(Object.fromEntries(Object.entries(values).filter(([name])=>name!=='*'))),[values])
  const searchParams=useMemo(()=>originalRoutePromise(originalSearchParams(location.search)),[location.search])
- return <Boundary revision={revision} reset={()=>window.dispatchEvent(new Event('upt-source-refresh'))}><Suspense fallback={location.pathname==='/settings'?<SettingsLoading/>:<Loading/>}><Screen params={params} searchParams={searchParams}/></Suspense></Boundary>
+ return <Boundary revision={revision} reset={()=>window.dispatchEvent(new Event('upt-source-refresh'))}><Suspense fallback={<Loading settings={location.pathname==='/settings'}/>}><Screen params={params} searchParams={searchParams}/></Suspense></Boundary>
 }
 function AuthenticatedRoutes(){
  const location=useLocation(),auth=useAuth()
@@ -88,7 +103,7 @@ function AuthenticatedRoutes(){
 }
 export default function OriginalApplication(){
  return <ThemeProvider attribute="class" defaultTheme="dark" enableSystem disableTransitionOnChange><style>{styles}</style>
-  <AuthProvider><AdminSelectionProvider><WorkspaceContinuity/><LazyPwaRegister/><FirstUseInstallPrompt/><PushPermissionPrompt/><SaveSuccessToaster/><AuthenticatedRoutes/><Toaster richColors position="top-right"/></AdminSelectionProvider></AuthProvider>
+  <AuthProvider><AdminSelectionProvider><WorkspaceContinuity/><LazyPwaRegister/><FirstUseInstallPrompt/><PushPermissionPrompt/><Suspense fallback={null}><SaveSuccessToaster/></Suspense><AuthenticatedRoutes/><Toaster richColors position="top-right"/></AdminSelectionProvider></AuthProvider>
   <LocaleSync clientRendered/>
  </ThemeProvider>
 }

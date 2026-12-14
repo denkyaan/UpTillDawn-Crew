@@ -1,4 +1,4 @@
-import {deviceUiLocale} from '../../../lib/locale-preferences'
+import {activeUiLocale,deviceUiLocale,type SupportedUiLocale} from '../../../lib/locale-preferences'
 
 const copy={
  nl:['De app opent niet.','Opnieuw proberen'],
@@ -7,12 +7,18 @@ const copy={
  de:['Die App startet nicht.','Erneut versuchen'],
 } as const
 
-export function StartupRecovery(){
- // No route CSS or translations are guaranteed to have loaded yet.
- const language=deviceUiLocale()
+function Recovery({language}:{language:SupportedUiLocale}){
  const [heading,retry]=copy[language]
  return <main lang={language} data-startup-recovery>
   <h1 aria-live="polite">{heading}</h1>
   <button type="button" onClick={()=>location.reload()}>{retry}</button>
  </main>
+}
+
+export function StartupRecovery(){
+ // No route CSS or translations are guaranteed to have loaded yet.
+ return <Recovery language={deviceUiLocale()}/>
+}
+export function ProtectedStartupRecovery(){
+ return <Recovery language={activeUiLocale()}/>
 }
