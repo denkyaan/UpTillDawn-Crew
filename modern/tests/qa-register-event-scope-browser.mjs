@@ -44,6 +44,12 @@ const wording={
  fr:['L’événement sélectionné est indisponible. Choisissez un autre événement.','Prix par ticket (€)','Enregistrer les paramètres','Charger les paramètres enregistrés','Garder mon brouillon','Utiliser les paramètres enregistrés','Enregistré.','La version plus récente n’a pas pu être chargée. Votre brouillon est conservé.'],
  de:['Die gewählte Veranstaltung ist nicht verfügbar. Wähle eine andere Veranstaltung.','Preis pro Bon (€)','Einstellungen speichern','Gespeicherte Einstellungen laden','Meinen Entwurf behalten','Gespeicherte Einstellungen übernehmen','Gespeichert.','Die neuere Version konnte nicht geladen werden. Dein Entwurf bleibt erhalten.'],
 }
+const initialTariffCopy={
+ nl:['Tokeninstellingen laden…','Kon de tokeninstellingen niet laden.','Opnieuw'],
+ en:['Loading token settings…','Could not load token settings.','Retry'],
+ fr:['Chargement des paramètres des jetons…','Impossible de charger les paramètres des jetons.','Réessayer'],
+ de:['Token-Einstellungen werden geladen…','Token-Einstellungen konnten nicht geladen werden.','Erneut versuchen'],
+}
 const workplace='c3da1df0-9ba7-4eaf-92d0-f050092c479c',layout='a13a1df0-9ba7-4eaf-92d0-f050092c479c'
 const alternative='a13a1df0-9ba7-4eaf-92d0-f050092c479d'
 const generation='6be7114d-db40-4bfe-bcda-ef0547918ba0'
@@ -106,7 +112,7 @@ try{
      {name:'uptilldawn-language',value:locale,url:origin},{name:'uptilldawn-language-source',value:'account',url:origin}])
     await ctx.routeWebSocket('**/*',ws=>ws.close())
     const headers={'access-control-allow-origin':origin,'access-control-allow-headers':'*','access-control-allow-methods':'GET,POST,HEAD,OPTIONS'}
-    let revision=1,voucherCents=200,failRead=false,mode=null,locked=false,amounts=defaultSettings.amounts
+    let revision=1,voucherCents=200,failRead=false,stallTariff=false,mode=null,locked=false,amounts=defaultSettings.amounts
     const requests=[],saves=[],readRequests=[]
     let assigned=null,partialLayoutStatus=null;const layoutCalls=[]
     let showPhotos=false,photoMode='unavailable',malformedCatalogue=false,hangSnapshot=false
@@ -193,6 +199,7 @@ try{
      }
      if(key==='upt_admin_paper_token_tariff_get'){
       readRequests.push(args)
+      if(stallTariff)return
       if(failRead){status=503;json={code:'PGRST000',message:'fixture unavailable'}}
       else json=tariff()
      }
@@ -224,6 +231,25 @@ try{
      assert.deepEqual(requests.slice(start).filter(row=>['sales_transactions','upt_admin_paper_token_tariff_get',
       'upt_own_register_admin_snapshot','event_documents','workplaces'].includes(row.key)),[],'no data read for any fallback event')
     }
+
+    const [loadingTariff,unavailableTariff,retryTariff]=initialTariffCopy[locale]
+    const openTariff=path+'?tab=tokens&event='+eventId
+    stallTariff=true
+    const initialTariffReadCount=readRequests.length
+    await tariffEvidence?.start(page)
+    await go(openTariff)
+    await page.getByText(loadingTariff,{exact:true}).waitFor()
+    await page.getByText(unavailableTariff).waitFor()
+    assert.equal(await tariffField.count(),0)
+    assert.equal(readRequests.length,initialTariffReadCount+1,'no automatic replay of the stalled read')
+    stallTariff=false
+    await click(button(retryTariff))
+    await tariffField.waitFor()
+    assert.equal(await tariffField.inputValue(),'2.00')
+    assert.equal(page.url(),openTariff)
+    assert.deepEqual(readRequests.slice(initialTariffReadCount).map(row=>row.p_event),[eventId,eventId])
+    assert.equal(saves.length,0,'retry only reads the selected event tariff')
+    await tariffEvidence?.finish(page)
 
     // The operator must explicitly select an available event, with no silent write.
     await tariffEvidence?.start(page)
