@@ -157,8 +157,10 @@ export async function OperationsWorkspace({searchParams,workspace='crew'}:{searc
     en:'Not all requests are shown. Review the visible requests, then reload.',
     de:'Nicht alle Anfragen werden angezeigt. Bearbeite die sichtbaren Anfragen und lade erneut.'}[locale]
 
-  const summary=personalWork&&session.data
-    ? await s.rpc('upt_work_session_time_summary',{p_work_session:session.data.id})
+  // Summary reads are independent of the verified work session and ride controls.
+  const workSessionId=session.data?.id
+  const summaryRead=personalWork&&workSessionId
+    ? withRequestDeadline(3400,signal=>s.rpc('upt_work_session_time_summary',{p_work_session:workSessionId}).abortSignal(signal)).catch(()=>null)
     : null
   const activeWorkplace=activeShift?(workplaces.data||[]).find(row=>row.id===activeShift.workplace_id):null
   const isDriverSession=Boolean(session.data&&activeWorkplace&&/driver/i.test(activeWorkplace.name))
@@ -168,7 +170,7 @@ export async function OperationsWorkspace({searchParams,workspace='crew'}:{searc
     ?await Promise.all([
       s.from('driver_sessions').select(rideColumns).eq('work_session_id',session.data.id)
        .eq('user_id',current.id).eq('event_id',session.data.event_id).is('ended_at',null).maybeSingle(),
-      s.rpc('upt_driver_time_summary',{p_work_session:session.data.id}),
+      withRequestDeadline(3400,signal=>s.rpc('upt_driver_time_summary',{p_work_session:workSessionId!}).abortSignal(signal)).catch(()=>null),
       s.from('task_assignments').select('task_id,tasks!inner(event_id)').eq('user_id',current.id).eq('tasks.event_id',session.data.event_id),
     ]):[{data:null,error:null},null,{data:[],error:null}] as const
   const assignedDriverTaskIds=[...new Set((driverAssignments.data||[]).map(row=>row.task_id))]
@@ -302,6 +304,15 @@ export async function OperationsWorkspace({searchParams,workspace='crew'}:{searc
     }
   }
 
+  const summary=await summaryRead
+  const summariesUnavailable=Boolean((summaryRead&&(!summary||summary.error))||
+    (isDriverSession&&(!driverSummary||driverSummary.error)))
+  const summaryReadFailure={
+    nl:'De samenvatting van je tijden kon niet worden geladen. Je werk- en ritbediening blijft beschikbaar.',
+    en:'Your time summary could not be loaded. Work and driving controls are still available.',
+    fr:'Le récapitulatif de vos temps est indisponible. Les commandes de travail et de conduite restent accessibles.',
+    de:'Deine Zeitübersicht konnte nicht geladen werden. Die Bedienung für Arbeit und Fahrten bleibt verfügbar.',
+  }[locale]
   return <>
     {isAdmin&&<div className="mx-auto flex max-w-4xl flex-wrap gap-2 px-4 pt-4 md:px-8 md:pt-8">
       <Link id="tijdcorrecties" href={operationsDestination(workspace,'timeRecords')} className="scroll-mt-24 rounded-xl border px-4 py-3 text-sm font-bold">Tijdcorrecties</Link>
@@ -318,6 +329,7 @@ export async function OperationsWorkspace({searchParams,workspace='crew'}:{searc
         focusHandoverId={params.handover}
       />
     </div>}
+    {summariesUnavailable&&readRetry('time-summary',summaryReadFailure,true)}
     {verifiedSessionShift?.error&&readRetry('driver-shift',workReadFailure,true)}
     {(pendingIns.hasMore||pendingOuts.hasMore)&&readRetry('review-limit',boundedReviews,true)}
     {isAdmin&&timeReviewsUnavailable&&readRetry('early-reviews',timeReviewRetryNotice,true)}
@@ -334,7 +346,7 @@ export async function OperationsWorkspace({searchParams,workspace='crew'}:{searc
     manager={manager}
     isAdmin={isAdmin}
     personalWork={personalWork}
-    summary={summary?.data?.[0]||null}
+    summary={summary?.error?null:summary?.data?.[0]||null}
     summaryAsOf={nowDate.getTime()}
     liveSessions={liveSessions}
     liveBreaks={liveBreaks}
@@ -348,7 +360,7 @@ export async function OperationsWorkspace({searchParams,workspace='crew'}:{searc
     activeDriverSession={driverSession.data}
     endedDriverRides={endedDriverRides.data||[]}
     driverLoadFailed={driverLoadFailed}
-    driverSummary={driverSummary?.data?.[0]||null}
+    driverSummary={driverSummary?.error?null:driverSummary?.data?.[0]||null}
     driverTasks={driverTasks.data||[]}
     driverDashboard={driverDashboard}
     driverEventPoint={driverEvent?.latitude!=null&&driverEvent?.longitude!=null?{latitude:Number(driverEvent.latitude),longitude:Number(driverEvent.longitude)}:null}

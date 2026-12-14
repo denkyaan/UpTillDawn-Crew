@@ -17,6 +17,8 @@ const time=delta=>new Date(Date.now()+delta).toISOString()
 const activeEvent={id:event,name:'Driver fixture event',status:'active',start_at:time(-3600000),end_at:time(3600000),latitude:50.9,longitude:4.7}
 const pastShift={id:shift,event_id:event,user_id:uid,workplace_id:post,status:'confirmed',scheduled_start:time(-3600000),scheduled_end:time(-1800000)}
 const workSession={id:work,event_id:event,user_id:uid,shift_id:shift,started_at:time(-3500000),ended_at:null}
+const verifySummary=process.env.UPT_DRIVER_SUMMARY_STALL_ONLY==='1'
+const reproduceSummary=verifySummary&&process.env.UPT_DRIVER_SUMMARY_STALL_BEFORE==='1'
 const stop={nl:'STOP DRIVING · TERUG OP EVENT',en:'STOP DRIVING · BACK AT EVENT',fr:'STOP DRIVING · RETOUR À L’ÉVÉNEMENT',de:'STOP DRIVING · ZURÜCK AM EVENT'}
 const retry={nl:'Opnieuw proberen',en:'Try again',fr:'Réessayer',de:'Erneut versuchen'}
 const type={js:'text/javascript',css:'text/css',html:'text/html',json:'application/json'}
@@ -40,7 +42,7 @@ try{
      {name:'uptilldawn-language',value:locale,url:origin},{name:'uptilldawn-language-source',value:'account',url:origin}])
     await ctx.routeWebSocket('**/*',ws=>ws.close())
     let mode='known',driverReads=0,badScope=0
-    const exactShiftQueries=[],writes=[]
+    const exactShiftQueries=[],writes=[],held=[]
     const headers={'access-control-allow-origin':origin,'access-control-allow-headers':'*','access-control-allow-methods':'GET,POST,HEAD,OPTIONS'}
     await ctx.route('**/*',async r=>{
      const loc=new URL(r.request().url()), method=r.request().method(), key=loc.pathname.split('/').at(-1)
@@ -50,6 +52,14 @@ try{
      if(method!=='GET'&&method!=='HEAD'&&method!=='OPTIONS'&&!key.startsWith('upt_'))writes.push(key)
      if(/upt_(start_driving|stop_driving|driver_set_trip_status)/.test(key))writes.push(key)
      if(key==='driver_sessions')driverReads++
+     if(verifySummary&&['upt_work_session_time_summary','upt_driver_time_summary'].includes(key)){
+      assert.deepEqual(r.request().postDataJSON(),{p_work_session:work})
+      if(mode===key)return new Promise(resolve=>held.push(async()=>{await r.abort().catch(()=>{});resolve()}))
+      const read=key==='upt_driver_time_summary'
+       ?[{event_seconds:600,driving_seconds:1234,total_km:12.3}]
+       :[{work_session_id:work,gross_seconds:1234,break_seconds:100,break_balance_seconds:1000}]
+      return r.fulfill({status:200,json:read,headers})
+     }
      let data=loc.pathname==='/auth/v1/user'?actor:
       key==='upt_current_session_context'?[{id:uid,role:'staff',effective_role:'staff',approved:true,account_blocked:false,is_owner:false,full_name:'Fictieve medewerker',email:actor.email,verified_email:actor.email}]:
       ['upt_is_admin','upt_can_manage_administration'].includes(key)?false:
@@ -76,6 +86,35 @@ try{
     page.setDefaultTimeout(7500)
     await page.goto(origin+'/operations')
     const stopButton=page.getByRole('button',{name:stopLabel,exact:true})
+    if(verifySummary){
+     for(const scenario of ['upt_work_session_time_summary','upt_driver_time_summary']){
+      mode=scenario
+      await page.goto(origin+'/operations',{waitUntil:'domcontentloaded'})
+      for(let i=0;!held.length&&i<480;i++)await new Promise(r=>setTimeout(r,25))
+      assert.ok(held.length)
+      if(reproduceSummary){
+       await assert.rejects(stopButton.waitFor({timeout:4200}),{name:'TimeoutError'})
+      }else{
+       await stopButton.waitFor({timeout:5200})
+       const warning=page.locator('[data-operations-read-retry="time-summary"]')
+       await warning.waitFor()
+       const km=page.getByText('12.3 km',{exact:true})
+       assert.equal(await km.count(),scenario==='upt_driver_time_summary'?0:1)
+       mode='known'
+       const retryLink=warning.getByRole('link',{name:retry[locale],exact:true})
+       await (mobile?retryLink.tap():retryLink.click())
+       await km.waitFor()
+       await warning.waitFor({state:'detached'})
+       assert.equal(page.url(),origin+'/operations')
+       await stopButton.waitFor()
+      }
+      await Promise.all(held.splice(0).map(stop=>stop()))
+      assert.equal(badScope,0)
+      assert.deepEqual(writes,[])
+      console.log(reproduceSummary?'REPRO time summary blocks confirmed ride controls':'PASS driver can stop during summary outage and refresh in place',scenario,locale,mobile?'mobile':'desktop')
+     }
+     return
+    }
     if(old){
      await page.locator('[data-feature-hidden="true"]').waitFor()
      assert.equal(await stopButton.count(),0)
