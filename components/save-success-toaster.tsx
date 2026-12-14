@@ -23,16 +23,27 @@ function message(key:string){
   const normalized=(key in MESSAGES?key:'saved') as MessageKey
   return MESSAGES[normalized][localeKey()]
 }
+function pendingSaveNotice(){
+  return document.cookie.split('; ').find(item=>item.startsWith(COOKIE+'='))
+}
+function VisibleSaveNotice({value,acknowledge}:{value:string;acknowledge:()=>void}){
+  useEffect(acknowledge,[acknowledge])
+  return value
+}
 export function SaveSuccessToaster(){
   useEffect(()=>{
     const check=()=>{
-      const entry=document.cookie.split('; ').find(item=>item.startsWith(COOKIE+'='))
+      const entry=pendingSaveNotice()
       if(!entry)return
       const raw=entry.slice(COOKIE.length+1)
-      document.cookie=`${COOKIE}=; Max-Age=0; Path=/; SameSite=Lax`
       let key='saved'
       try{key=decodeURIComponent(raw||'saved')}catch{}
-      toast.success(message(key))
+      // A lazy toaster can miss its first notification. Acknowledge only
+      // when the message mounts, never while it is still queued.
+      const acknowledge=()=>{
+        if(pendingSaveNotice()===entry)document.cookie=`${COOKIE}=; Max-Age=0; Path=/; SameSite=Lax`
+      }
+      toast.success(<VisibleSaveNotice value={message(key)} acknowledge={acknowledge}/>,{id:COOKIE})
     }
     check()
     const timer=window.setInterval(check,350)
