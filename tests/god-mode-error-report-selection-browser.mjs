@@ -3,15 +3,23 @@ import {createServer} from 'node:http'
 import {build} from 'esbuild'
 import {chromium} from 'playwright'
 import {resolve} from 'node:path'
+import {browserEvidencePlan} from '../modern/tooling/chromium-source-evidence.mjs'
+
+const root=resolve(import.meta.dirname,'..')
+const port=39596,origin='http://127.0.0.1:'+port
+const plan=browserEvidencePlan({root,fixture:'maker-incident-closure-status',
+ tracked:['components/god-mode/god-studio.tsx','lib/request-deadline.ts'],bundleUrl:origin+'/fixture.js'})
+
 
 const {outputFiles}=await build({
+ outfile:'fixture.js',...plan.buildOptions,minify:true,
  stdin:{sourcefile:'god-incident-selection-fixture.tsx',resolveDir:process.cwd(),loader:'tsx',contents:`
   import {createRoot} from 'react-dom/client'
   import {GodStudio} from './components/god-mode/god-studio'
   createRoot(document.querySelector('main')).render(<GodStudio/>)
  `},
  define:{'process.env.NEXT_PUBLIC_SUPABASE_URL':'"http://127.0.0.1:54321"','process.env.NODE_ENV':'"development"'},
- bundle:true,jsx:'automatic',write:false,outfile:'fixture.js',
+ bundle:true,jsx:'automatic',write:false,
  plugins:[{name:'isolate-unrelated-maker-panels',setup(builder){
   const paths=/^(next\/dynamic|\.\/(god-mode-editor|god-visual-builder|god-automation-builder|god-data-editor|maker-overview|maker-logs|code-editor))$/
   builder.onResolve({filter:paths},args=>({path:args.path,namespace:'unused-panel'}))
@@ -20,16 +28,18 @@ const {outputFiles}=await build({
  }}],
 })
 const bundle=outputFiles.find(file=>file.path.endsWith('.js')).contents
+const evidence=plan.track(outputFiles)
 const ids=['40f46f8d-fa4f-4cab-bd35-ddc611a1d942','085269d9-ea47-4be6-a27b-980501b70d32']
 const reports=ids.map((id,i)=>({
  id,route:'/fixture/'+i,error_name:'Incident '+String.fromCharCode(65+i),error_message:'synthetic only '+i,
  status:'needs_maker',reported_count:1,last_reported_at:'2026-01-01T00:00:00Z',created_at:'2026-01-01T00:00:00Z',
 }))
 let posts=[],closed=[],readMode='ok',closureMode='ok',reportReads=0,exactReads=[]
+const beforeTimeout=process.env.UPT_GOD_INCIDENT_TIMEOUT_BEFORE==='1'
 const server=createServer(async(req,res)=>{
  const url=new URL(req.url,'http://127.0.0.1')
  const json=(value,code=200)=>{res.statusCode=code;res.setHeader('content-type','application/json');return res.end(JSON.stringify(value))}
- if(url.pathname==='/fixture.js'){res.setHeader('content-type','text/javascript');return res.end(bundle)}
+ if(url.pathname==='/fixture.js'){res.setHeader('content-type','text/javascript; charset=utf-8');return res.end(bundle)}
  if(url.pathname==='/api/god/sql')return json({connected:false})
  if(url.pathname==='/api/god/source'){
   return json({head:'a'.repeat(40),files:[],connected:true,credentialStored:true,managedReadStatus:'not-configured'})
@@ -54,6 +64,7 @@ const server=createServer(async(req,res)=>{
   for await(const part of req)chunks.push(part)
   const request=JSON.parse(Buffer.concat(chunks).toString())
   closed.push(request)
+  if(closureMode==='hung')return
   const result={ok:true,reportId:request.reportId,evidence:{runId:42,sha:'a'.repeat(40),environment:'main'}}
   if(closureMode==='conflict')return json({error:'Exact state was changed in the fixture.',code:'maker_report_changed'},409)
   if(closureMode==='wrong-report')return json({...result,reportId:ids[1]})
@@ -70,20 +81,26 @@ const server=createServer(async(req,res)=>{
  const locale=['nl','en','fr','de'].includes(url.searchParams.get('locale'))?url.searchParams.get('locale'):'nl'
  res.setHeader('content-type','text/html');res.end('<!doctype html><html lang="'+locale+'"><meta name="viewport" content="width=device-width, initial-scale=1"><main></main><script>window.process={env:{}}</script><script src="/fixture.js"></script>')
 })
-await new Promise(r=>server.listen(0,'127.0.0.1',r))
+await new Promise(r=>server.listen(port,'127.0.0.1',r))
 const recovery={nl:'AI & herstel',en:'AI & recovery',fr:'IA & réparation',de:'KI & Reparatur'}
 let browser
 try{
  browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||undefined,args:['--no-sandbox']})
  for(const locale of Object.keys(recovery))for(const mobile of [false,true]){
   const page=await browser.newPage({viewport:mobile?{width:390,height:844}:{width:1280,height:960},hasTouch:mobile,isMobile:mobile})
+  await page.addInitScript(()=>{
+   const real=window.setTimeout.bind(window)
+   window.setTimeout=(fn,ms,...args)=>real(fn,ms===20000?1150:ms,...args)
+  })
   if(mobile)await page.addInitScript(()=>{
    Object.defineProperty(AbortSignal,'any',{configurable:true,value:undefined})
    Object.defineProperty(AbortSignal,'timeout',{configurable:true,value:undefined})
   })
   page.setDefaultTimeout(5000)
+  await page.route('**/*',r=>new URL(r.request().url()).origin===origin?r.continue():r.abort())
+  await evidence?.start(page)
   const tap=target=>mobile?target.tap():target.click()
-  const visit=async mode=>{readMode=mode;await page.goto('http://127.0.0.1:'+server.address().port+'/?locale='+locale+'&error-report='+ids[0])}
+  const visit=async mode=>{readMode=mode;await page.goto(origin+'/?locale='+locale+'&error-report='+ids[0])}
   const link=id=>page.getByText('Foutrapport gekoppeld: '+id.slice(0,8),{exact:true})
   const [promptName,executeName]={
    nl:['AI tekstuitvoering opdracht','AI OPDRACHT UITVOEREN'],en:['AI change request','Run AI request'],
@@ -109,6 +126,25 @@ try{
   await refresh()
   assert.equal(await prompt.inputValue(),'A deliberate unrelated draft before the exact response')
   assert.equal(await link(ids[0]).count(),0)
+  if(beforeTimeout){
+   await visit('ok')
+   const panel=page.getByRole('article').filter({hasText:'Incident A'})
+   await tap(panel.getByRole('button',{name:'HERSTEL CONTROLEREN',exact:true}))
+   await panel.getByRole('textbox',{name:'Gedeployde commit-SHA'}).fill('a'.repeat(40))
+   await panel.getByRole('textbox',{name:'Reproductie- en herstelbewijs'}).fill('Fixture proof that is long enough to approve by hand.')
+   const confirm=panel.getByRole('button',{name:'BEVESTIG GECONTROLEERD HERSTEL',exact:true})
+   closureMode='hung'
+   const prior=closed.length
+   await tap(confirm)
+   await page.waitForTimeout(1450)
+   assert.equal(closed.length,prior+1)
+   assert.equal(await confirm.isDisabled(),true)
+   assert.equal(await panel.locator('[data-incident-closure-status]').count(),0)
+   await evidence?.finish(page)
+   await page.close()
+   console.log('Reproduced: missing closure response leaves the studio busy',locale,mobile?'mobile':'desktop')
+   continue
+  }
   await visit('mismatch')
   await page.getByText(copy[1],{exact:true}).waitFor()
   assert.equal(await link(ids[1]).count(),0)
@@ -168,12 +204,20 @@ try{
   const note='Local fixture: visibly repeated and checked the exact original path.'
   await page.getByRole('textbox',{name:'Reproductie- en herstelbewijs'}).fill(note)
   const message={
-   nl:'De afsluiting is niet bevestigd. Vernieuw de foutrapporten voordat je het opnieuw probeert.',
-   en:'Closure is not confirmed. Refresh the incident list before trying again.',
-   fr:'La clôture n’est pas confirmée. Actualisez la liste des signalements avant de réessayer.',
-   de:'Der Abschluss ist nicht bestätigt. Lade die Fehlerliste neu, bevor du es erneut versuchst.',
+   nl:'De afsluiting is niet bevestigd. Controleer eerst de afsluitstatus.',
+   en:'Closure is not confirmed. Check the closure status first.',
+   fr:'La clôture n’est pas confirmée. Vérifiez d’abord son statut.',
+   de:'Der Abschluss ist nicht bestätigt. Prüfe zuerst den Abschlussstatus.',
   }[locale]
-  for(const mode of ['conflict','wrong-report']){
+  const confirm=page.getByRole('button',{name:'BEVESTIG GECONTROLEERD HERSTEL',exact:true})
+  const status=page.locator('[data-incident-closure-status]')
+  const labels={
+   nl:['Afsluitstatus controleren','Het rapport is nog open. Je kunt het herstel opnieuw bevestigen.','Het rapport is niet meer open. De vorige afsluiting is niet bevestigd.'],
+   en:['Check closure status','The report is still open. You can confirm the fix again.','The report is no longer open. The previous closure was not confirmed.'],
+   fr:['Vérifier le statut de clôture','Le signalement est toujours ouvert. Vous pouvez confirmer à nouveau la correction.','Le signalement n’est plus ouvert. La clôture précédente n’a pas été confirmée.'],
+   de:['Abschlussstatus prüfen','Der Bericht ist noch offen. Du kannst die Korrektur erneut bestätigen.','Der Bericht ist nicht mehr offen. Der frühere Abschluss wurde nicht bestätigt.'],
+  }[locale]
+  for(const mode of ['conflict','wrong-report','hung']){
    closureMode=mode
    const prior=closed.length
    await tap(page.getByRole('button',{name:'BEVESTIG GECONTROLEERD HERSTEL',exact:true}))
@@ -182,8 +226,35 @@ try{
    assert.equal(await page.getByRole('textbox',{name:'Reproductie- en herstelbewijs'}).inputValue(),note)
    assert.equal(await link(ids[0]).count(),1)
    assert.equal(closed.length,prior+1,'an unconfirmed closure is not retried automatically')
-   await refresh()
+   assert.equal(await confirm.isDisabled(),true)
+   assert.equal(await status.textContent(),labels[0])
+   readMode='mismatch'
+   const first=exactReads.length
+   await tap(status)
+   await page.getByText(message,{exact:true}).waitFor()
+   assert.deepEqual(exactReads.slice(first),[ids[0]])
+   assert.equal(await confirm.isDisabled(),true,'a different report cannot unlock closure')
+   readMode='ok'
+   await tap(status)
+   await page.getByText(labels[1],{exact:true}).waitFor()
+   assert.equal(await confirm.isEnabled(),true)
+   assert.equal(await page.getByRole('textbox',{name:'Reproductie- en herstelbewijs'}).inputValue(),note)
+   assert.equal(closed.length,prior+1,'status verification is read-only')
   }
+  closureMode='wrong-report'
+  const priorMissing=closed.length
+  await tap(confirm)
+  await status.waitFor()
+  readMode='closed'
+  await tap(status)
+  await page.getByText(labels[2],{exact:true}).waitFor()
+  assert.equal(await page.getByRole('article').filter({hasText:'Incident A'}).count(),0)
+  assert.equal(closed.length,priorMissing+1,'an absent report never issues another closure request')
+  await visit('ok')
+  await link(ids[0]).waitFor()
+  await tap(page.getByRole('article').filter({hasText:'Incident A'}).getByRole('button',{name:'HERSTEL CONTROLEREN',exact:true}))
+  await page.getByRole('textbox',{name:'Gedeployde commit-SHA'}).fill('a'.repeat(40))
+  await page.getByRole('textbox',{name:'Reproductie- en herstelbewijs'}).fill(note)
   closureMode='ok'
   const priorClosed=closed.length
   await tap(page.getByRole('button',{name:'BEVESTIG GECONTROLEERD HERSTEL',exact:true}))
@@ -192,7 +263,9 @@ try{
   assert.equal(await page.getByRole('article').filter({hasText:'Incident A'}).count(),0)
   assert.equal(await link(ids[0]).count(),0)
   assert.deepEqual(closed.slice(priorClosed),[{action:'resolve',reportId:ids[0],sha:'a'.repeat(40),note}])
+  await evidence?.finish(page)
   await page.close()
   console.log('PASS God Mode incident context survives refresh, explicit unlink and status retry',locale,mobile?'mobile':'desktop')
  }
+ evidence?.write()
 }finally{await browser?.close();await new Promise(r=>server.close(r))}

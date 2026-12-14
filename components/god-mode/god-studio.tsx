@@ -98,10 +98,16 @@ const proposalReadCopy={
  de:['Die KI benötigt GitHub-Lesezugriff für einen Entwurf. Prüfe den Lesestatus unter Verbindungen.','KI-Änderungsauftrag','KI-Auftrag ausführen','Die KI erstellt einen Entwurf…','Beschreibe die Änderung. Die KI erstellt einen Entwurf; nichts wird veröffentlicht.'],
 } as const
 const incidentClosureUnconfirmed={
- nl:'De afsluiting is niet bevestigd. Vernieuw de foutrapporten voordat je het opnieuw probeert.',
- en:'Closure is not confirmed. Refresh the incident list before trying again.',
- fr:'La clôture n’est pas confirmée. Actualisez la liste des signalements avant de réessayer.',
- de:'Der Abschluss ist nicht bestätigt. Lade die Fehlerliste neu, bevor du es erneut versuchst.',
+ nl:'De afsluiting is niet bevestigd. Controleer eerst de afsluitstatus.',
+ en:'Closure is not confirmed. Check the closure status first.',
+ fr:'La clôture n’est pas confirmée. Vérifiez d’abord son statut.',
+ de:'Der Abschluss ist nicht bestätigt. Prüfe zuerst den Abschlussstatus.',
+} as const
+const closureStatusCopy={
+ nl:['Afsluitstatus controleren','Het rapport is nog open. Je kunt het herstel opnieuw bevestigen.','Het rapport is niet meer open. De vorige afsluiting is niet bevestigd.'],
+ en:['Check closure status','The report is still open. You can confirm the fix again.','The report is no longer open. The previous closure was not confirmed.'],
+ fr:['Vérifier le statut de clôture','Le signalement est toujours ouvert. Vous pouvez confirmer à nouveau la correction.','Le signalement n’est plus ouvert. La clôture précédente n’a pas été confirmée.'],
+ de:['Abschlussstatus prüfen','Der Bericht ist noch offen. Du kannst die Korrektur erneut bestätigen.','Der Bericht ist nicht mehr offen. Der frühere Abschluss wurde nicht bestätigt.'],
 } as const
 type GitHubSetup='not-configured'|'invalid'|'configured'
 type GitHubStatus={credentialStored:boolean|null;managedReadStatus?:GitHubSetup}
@@ -217,6 +223,7 @@ export function GodStudio(){
   const incidentIntent=useRef(false)
   const incidentRead=useRef(0)
   const [verifyReportId,setVerifyReportId]=useState<string|null>(null)
+  const [closureReviews,setClosureReviews]=useState<ReadonlySet<string>>(()=>new Set())
   const [verifiedReleaseSha,setVerifiedReleaseSha]=useState('')
   const [verificationNote,setVerificationNote]=useState('')
   const [proposal,setProposal]=useState<Proposal|null>(null)
@@ -513,25 +520,51 @@ export function GodStudio(){
     setMessage('AI tekstuitvoering is als concept klaargezet. Controleer de wijzigingen en publiceer pas na geslaagde tests.')
   }
 
+  function requireClosureStatus(reportId:string){
+    setClosureReviews(current=>new Set([...current,reportId]))
+    setMessage(incidentClosureUnconfirmed[locale])
+  }
+
+  async function checkClosureStatus(reportId:string){
+    try{
+      const data=await withRequestDeadline(12_000,signal=>api<{report:RecoveryReport|null}>(
+        '/api/god/error-reports?id='+encodeURIComponent(reportId),undefined,'GET',signal))
+      if(!validExactMakerReport(data?.report,reportId)){setMessage(incidentClosureUnconfirmed[locale]);return}
+      const report=data.report
+      setClosureReviews(current=>new Set([...current].filter(id=>id!==reportId)))
+      if(report){
+        setErrorReports(current=>current.some(row=>row.id===reportId)?current.map(row=>row.id===reportId?report:row):[report,...current])
+        if(linkedReportId.current===reportId){setLinkedReport(report);setIncidentLinkStatus('idle')}
+        setMessage(closureStatusCopy[locale][1])
+      }else{
+        setErrorReports(current=>current.filter(row=>row.id!==reportId))
+        if(linkedReportId.current===reportId){setLinkedReport(null);setIncidentLinkStatus('missing')}
+        setVerifyReportId(current=>current===reportId?null:current)
+        setMessage(closureStatusCopy[locale][2])
+      }
+    }catch{setMessage(incidentClosureUnconfirmed[locale])}
+  }
+
   async function resolveErrorReport(reportId:string){
+    if(closureReviews.has(reportId)){setMessage(incidentClosureUnconfirmed[locale]);return}
     if(!/^[a-f0-9]{40}$/i.test(verifiedReleaseSha.trim()))throw new Error('Geef de volledige SHA van de gecontroleerde, gedeployde versie in.')
     if(verificationNote.trim().length<30)throw new Error('Beschrijf de herhaalde test en het resultaat in minimaal 30 tekens.')
     const sha=verifiedReleaseSha.trim().toLowerCase()
     let result:{ok?:unknown;reportId?:unknown;evidence?:{runId:number;sha:string;environment:string}}
     try{
-      result=await api<typeof result>('/api/god/error-reports',{
+      result=await withRequestDeadline(20_000,signal=>api<typeof result>('/api/god/error-reports',{
         action:'resolve',reportId,sha,note:verificationNote.trim(),
-      })
+      },'POST',signal))
     }catch(error){
-      if(!(error instanceof MakerRequestError)||error.code==='maker_report_changed'){
-        setMessage(incidentClosureUnconfirmed[locale]);return
+      if(!(error instanceof MakerRequestError)||error.status===408||error.status>=500||error.code==='maker_report_changed'){
+        requireClosureStatus(reportId);return
       }
       throw error
     }
     const proof=result?.evidence
     if(result?.ok!==true||result.reportId!==reportId||proof?.sha!==sha||proof.environment!==localEnvironment||
        !Number.isSafeInteger(proof.runId)||proof.runId<=0){
-      setMessage(incidentClosureUnconfirmed[locale]);return
+      requireClosureStatus(reportId);return
     }
     if(linkedReportId.current===reportId){linkedReportId.current=null;setLinkedReport(null)}
     setErrorReports(current=>current.filter(report=>report.id!==reportId))
@@ -667,7 +700,8 @@ export function GodStudio(){
             <label className="block text-sm font-semibold">Reproductie- en herstelbewijs
               <textarea aria-label="Reproductie- en herstelbewijs" value={verificationNote} onChange={event=>setVerificationNote(event.target.value)} maxLength={4000} rows={3} className="mt-1 block w-full rounded border bg-background p-2 text-sm" placeholder="Welke fout kwam voor, welke stappen zijn herhaald en wat is het geteste resultaat?"/>
             </label>
-            <button type="button" disabled={busy||!/^[a-f0-9]{40}$/i.test(verifiedReleaseSha.trim())||verificationNote.trim().length<30} onClick={()=>void action(()=>resolveErrorReport(report.id))} className="rounded-lg border border-violet-500 px-3 py-2 text-sm font-bold disabled:opacity-50">BEVESTIG GECONTROLEERD HERSTEL</button>
+            {closureReviews.has(report.id)&&<button data-incident-closure-status type="button" disabled={busy} onClick={()=>void action(()=>checkClosureStatus(report.id))} className="rounded-lg border px-3 py-2 text-sm">{closureStatusCopy[locale][0]}</button>}
+            <button type="button" disabled={busy||closureReviews.has(report.id)||!/^[a-f0-9]{40}$/i.test(verifiedReleaseSha.trim())||verificationNote.trim().length<30} onClick={()=>void action(()=>resolveErrorReport(report.id))} className="rounded-lg border border-violet-500 px-3 py-2 text-sm font-bold disabled:opacity-50">BEVESTIG GECONTROLEERD HERSTEL</button>
           </div>}
         </article>)}
       </div>
