@@ -984,13 +984,13 @@ export function ChatClient({channels,defaultChannelId,userId,crewDirectory,isAdm
           </div>)}
       </div>}
       {privatePickerOpen&&<div className="absolute left-3 right-3 top-[4.5rem] z-50 rounded-2xl border bg-card p-3 shadow-2xl">
-        <div className="flex items-center justify-between gap-3"><div><p className="text-sm font-black">Nieuwe privéchat</p><p className="text-xs text-muted-foreground">Kies iemand om een privéchat te starten.</p></div><button type="button" onClick={()=>{privateOpening.cancel();setPrivatePickerOpen(false)}} className="rounded-full p-2"><X className="h-4 w-4"/></button></div>
-        <input value={privateSearch} onChange={event=>setPrivateSearch(event.target.value)} placeholder="Zoek persoon…" className="mt-3 w-full rounded-xl border bg-background px-3 py-2 text-sm"/>
+        <div className="flex items-center justify-between gap-3"><div><p className="text-sm font-black">{translateRuntimeUi('Nieuwe privéchat',uiLocale)}</p><p className="text-xs text-muted-foreground">{translateRuntimeUi('Kies iemand om een privéchat te starten.',uiLocale)}</p></div><button type="button" onClick={()=>{privateOpening.cancel();setPrivatePickerOpen(false)}} aria-label={translateRuntimeUi('Sluiten',uiLocale)} className="rounded-full p-2"><X aria-hidden="true" className="h-4 w-4"/></button></div>
+        <input value={privateSearch} onChange={event=>setPrivateSearch(event.target.value)} aria-label={translateRuntimeUi('Zoek persoon…',uiLocale)} placeholder={translateRuntimeUi('Zoek persoon…',uiLocale)} className="mt-3 w-full rounded-xl border bg-background px-3 py-2 text-sm"/>
         <div className="mt-2 max-h-64 overflow-y-auto">
           {privateCandidates.length?privateCandidates.map(member=><button key={member.id} type="button" disabled={busy} onClick={()=>void startPrivateChat(member.id)} className="flex w-full items-center gap-3 rounded-xl px-3 py-2 text-left hover:bg-muted disabled:opacity-50">
             <div className="h-9 w-9 shrink-0 overflow-hidden rounded-full border bg-muted">{profilePhotoUrls[member.id]?<img src={profilePhotoUrls[member.id]} alt="" className="h-full w-full object-cover"/>:<div className="flex h-full w-full items-center justify-center text-[10px] font-black">{(member.full_name||'').split(/\s+/).map(part=>part[0]).join('').slice(0,2).toUpperCase()}</div>}</div>
             <span className="min-w-0 flex-1 truncate text-sm font-bold">{member.full_name}</span>
-          </button>):<p className="px-3 py-4 text-sm text-muted-foreground">Geen personen gevonden.</p>}
+          </button>):<p className="px-3 py-4 text-sm text-muted-foreground">{translateRuntimeUi('Geen personen gevonden.',uiLocale)}</p>}
         </div>
       </div>}
     </header>
@@ -1078,9 +1078,9 @@ export function ChatClient({channels,defaultChannelId,userId,crewDirectory,isAdm
         <button type="button" onClick={()=>{draftRevision.current.reply+=1;setReplyTo(null);setPendingDraftReplyId(null)}} className="rounded-full p-1" aria-label={translateRuntimeUi('Antwoord verwijderen',uiLocale)}><X className="h-4 w-4"/></button>
       </div>}
 
-      {file&&<div className="mb-2 flex items-center justify-between rounded-xl border bg-card px-3 py-2 text-xs"><span className="truncate">{file.name}</span><button type="button" onClick={()=>{draftRevision.current.file+=1;setFile(null);draftFilesRef.current.delete(effectiveSelected);setFileKey(key=>key+1)}}><X className="h-4 w-4"/></button></div>}
+      {file&&<div className="mb-2 flex items-center justify-between rounded-xl border bg-card px-3 py-2 text-xs"><span className="truncate">{file.name}</span><button type="button" aria-label={translateRuntimeUi('Bestand verwijderen',uiLocale)} onClick={()=>{draftRevision.current.file+=1;setFile(null);draftFilesRef.current.delete(effectiveSelected);setFileKey(key=>key+1)}}><X aria-hidden="true" className="h-4 w-4"/></button></div>}
       <form className="flex items-end gap-2" onSubmit={event=>{event.preventDefault();void sendMessage()}}>
-        <label className="flex h-11 w-11 shrink-0 cursor-pointer items-center justify-center rounded-full border bg-card" aria-label="Bestand toevoegen"><Paperclip className="h-5 w-5"/><input key={fileKey} type="file" accept={ACCEPT} onChange={event=>{const nextFile=event.target.files?.[0]||null;draftRevision.current.file+=1;setFile(nextFile);draftFilesRef.current.set(effectiveSelected,nextFile)}} className="sr-only"/></label>
+        <label className="flex h-11 w-11 shrink-0 cursor-pointer items-center justify-center rounded-full border bg-card"><Paperclip aria-hidden="true" className="h-5 w-5"/><input key={fileKey} type="file" aria-label={translateRuntimeUi('Bestand toevoegen',uiLocale)} accept={ACCEPT} onChange={event=>{const nextFile=event.target.files?.[0]||null;draftRevision.current.file+=1;setFile(nextFile);draftFilesRef.current.set(effectiveSelected,nextFile)}} className="sr-only"/></label>
         <textarea
           ref={textareaRef}
           maxLength={4000}
@@ -1088,10 +1088,11 @@ export function ChatClient({channels,defaultChannelId,userId,crewDirectory,isAdm
           value={body}
           onChange={event=>{const value=event.target.value;draftRevision.current.body+=1;setBody(value);const present=new Set(mentionIdsForText(value,currentPeople,userId));setSelectedMentionIds(previous=>previous.filter(id=>present.has(id)));refreshMentionState(value,event.target.selectionStart);void setTyping(Boolean(value.trim()))}}
           onSelect={event=>refreshMentionState(body,event.currentTarget.selectionStart)}
-          placeholder="Typ een bericht…"
+          aria-label={translateRuntimeUi('Typ een bericht…',uiLocale)}
+          placeholder={translateRuntimeUi('Typ een bericht…',uiLocale)}
           className="max-h-32 min-h-11 min-w-0 flex-1 resize-none rounded-2xl border bg-card px-4 py-3 text-sm"
         />
-        <button data-action="chat-send" type="submit" disabled={busy||(!body.trim()&&!file)} className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-violet-600 text-white disabled:opacity-40"><Send className="h-5 w-5"/></button>
+        <button data-action="chat-send" type="submit" aria-label={translateRuntimeUi('Versturen',uiLocale)} disabled={busy||(!body.trim()&&!file)} className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-violet-600 text-white disabled:opacity-40"><Send aria-hidden="true" className="h-5 w-5"/></button>
       </form>
       <p className="mt-1 text-center text-[10px] text-muted-foreground">Enter = nieuwe regel · verzenden gebeurt met de knop.</p>
       {status&&<p role="status" className="mt-2 text-center text-xs text-muted-foreground">{status}</p>}
