@@ -131,7 +131,8 @@ export function ChatClient({channels,defaultChannelId,userId,crewDirectory,isAdm
   const [channelStates,setChannelStates]=useState<Record<string,ChatSummary>>(initialChannelStates)
   const [pinsByChannel,setPinsByChannel]=useState<Record<string,ChatPin[]>>({})
   const [typingUsers,setTypingUsers]=useState<string[]>([])
-  const [loadingOlder,setLoadingOlder]=useState(false)
+  const [olderRead,setOlderRead]=useState<{scope:string;phase:"loading"|"failed"}|null>(null)
+  const olderRequest=useRef<AbortController|null>(null)
   const [searchOpen,setSearchOpen]=useState(false)
   const [searchQuery,setSearchQuery]=useState('')
   const [searchSender,setSearchSender]=useState('')
@@ -190,6 +191,9 @@ export function ChatClient({channels,defaultChannelId,userId,crewDirectory,isAdm
   const effectiveSelected=selected&&channels.some(channel=>channel.id===selected)?selected:defaultChannelId||channels[0]?.id||''
   const current=cache[effectiveSelected]||{messages:EMPTY_MESSAGES,attachments:{},replyTargets:{},hasMore:false}
   const translationScope=JSON.stringify([userId,effectiveSelected])
+  const loadingOlder=olderRead?.scope===translationScope&&olderRead.phase==="loading"
+  const olderFailed=olderRead?.scope===translationScope&&olderRead.phase==="failed"
+  useEffect(()=>()=>{olderRequest.current?.abort();olderRequest.current=null},[translationScope])
   const currentReaders=readerState?.scope===translationScope?readerState:null
   useEffect(()=>{
     return()=>{
@@ -623,25 +627,31 @@ export function ChatClient({channels,defaultChannelId,userId,crewDirectory,isAdm
   }
 
   async function loadOlder(){
-    if(!effectiveSelected||loadingOlder||!current.hasMore||!current.messages.length)return
-    setLoadingOlder(true)
+    if(!effectiveSelected||olderRequest.current||!current.hasMore||!current.messages.length)return
+    const request=new AbortController()
+    olderRequest.current=request
+    setOlderRead({scope:translationScope,phase:"loading"})
     const list=messageListRef.current
     const previousHeight=list?.scrollHeight||0
     const oldest=current.messages[0]
     try{
+      const {older,olderAttachments,olderReplies}=await withRequestDeadline(8500,async signal=>{
       const s=createClient()
-      const {data,error}=await s.from('messages').select('*').eq('channel_id',effectiveSelected).or(olderChatHistoryFilter(oldest)).order('created_at',{ascending:false}).order('id',{ascending:false}).limit(100)
-      if(error)throw error
-      const older=((data||[]) as Tables<'messages'>[]).reverse()
+      const {data,error}=await s.from('messages').select('*').eq('channel_id',effectiveSelected).or(olderChatHistoryFilter(oldest)).order('created_at',{ascending:false}).order('id',{ascending:false}).limit(100).abortSignal(signal)
+      if(error||!Array.isArray(data))throw error||Error('CHAT_HISTORY_UNAVAILABLE')
+      if(signal.aborted)throw signal.reason
+      const older=(data as Tables<'messages'>[]).reverse()
       const ids=older.map(message=>message.id)
       const olderAttachments:Record<string,Attachment[]>={}
       const olderReplies:Record<string,Tables<'messages'>>={}
       if(ids.length){
-        const {data:attachmentRows}=await s.from('message_attachments').select('message_id,storage_path,mime_type').in('message_id',ids)
+        const {data:attachmentRows}=await s.from('message_attachments').select('message_id,storage_path,mime_type').in('message_id',ids).abortSignal(signal)
+        if(signal.aborted)throw signal.reason
         const paths=[...new Set((attachmentRows||[]).map(row=>row.storage_path).filter((path):path is string=>Boolean(path)))]
         const byPath=new Map<string,string>()
         for(let i=0;i<paths.length;i+=80){
           const {data:batch}=await s.storage.from('chat-attachments').createSignedUrls(paths.slice(i,i+80),300)
+          if(signal.aborted)throw signal.reason
           for(const item of batch||[])if(!item.error&&item.path&&item.signedUrl)byPath.set(item.path,item.signedUrl)
         }
         for(const row of attachmentRows||[]){
@@ -651,10 +661,15 @@ export function ChatClient({channels,defaultChannelId,userId,crewDirectory,isAdm
         const inBatch=new Set(ids)
         const replyIds=[...new Set(older.map(message=>message.reply_to_message_id).filter((id):id is string=>Boolean(id)&&!inBatch.has(id!)))]
         if(replyIds.length){
-          const {data:replyRows}=await s.from('messages').select('*').in('id',replyIds)
+          const {data:replyRows}=await s.from('messages').select('*').in('id',replyIds).abortSignal(signal)
+          if(signal.aborted)throw signal.reason
           for(const row of (replyRows||[]) as Tables<'messages'>[])olderReplies[row.id]=row
         }
       }
+      return {older,olderAttachments,olderReplies}
+      },request.signal)
+      if(olderRequest.current!==request)return
+      setOlderRead(null)
       setCache(previous=>{
         const existing=previous[effectiveSelected]||current
         return {...previous,[effectiveSelected]:{
@@ -666,11 +681,13 @@ export function ChatClient({channels,defaultChannelId,userId,crewDirectory,isAdm
         }}
       })
       requestAnimationFrame(()=>{
-        if(list)list.scrollTop=Math.max(0,list.scrollHeight-previousHeight)
+        if(list===messageListRef.current&&list?.dataset.chatHistoryChannel===effectiveSelected)list.scrollTop=Math.max(0,list.scrollHeight-previousHeight)
       })
     }catch{
-      setStatus('Oudere berichten konden niet worden geladen.')
-    }finally{setLoadingOlder(false)}
+      if(olderRequest.current===request)setOlderRead({scope:translationScope,phase:"failed"})
+    }finally{
+      if(olderRequest.current===request)olderRequest.current=null
+    }
   }
 
   async function ensureMessageVisible(messageId:string){
@@ -984,8 +1001,8 @@ export function ChatClient({channels,defaultChannelId,userId,crewDirectory,isAdm
       close={translateRuntimeUi('Sluiten',uiLocale)} onClose={()=>setMessageFocus(null)}>
       {activeMessageFocus.attachments.map((file,index)=><AttachmentView key={index} attachment={file} mine={false} uiLocale={uiLocale}/>)}
     </ChatFocusedMessage>}
-    <div ref={messageListRef} onScroll={event=>{if(event.currentTarget.scrollTop<80&&current.hasMore&&!loadingOlder)void loadOlder()}} className="flex-1 space-y-3 overflow-y-auto px-3 py-4 md:px-5">
-      {current.hasMore&&<div className="text-center"><button type="button" disabled={loadingOlder} onClick={()=>void loadOlder()} className="rounded-full border bg-card px-3 py-1.5 text-xs font-semibold">{loadingOlder?translateRuntimeUi('Oudere berichten laden…',uiLocale):translateRuntimeUi('Oudere berichten laden',uiLocale)}</button></div>}
+    <div ref={messageListRef} data-chat-history-channel={effectiveSelected} onScroll={event=>{if(event.currentTarget.scrollTop<80&&current.hasMore&&!loadingOlder&&!olderFailed)void loadOlder()}} className="flex-1 space-y-3 overflow-y-auto px-3 py-4 md:px-5">
+      {current.hasMore&&<div className="text-center">{olderFailed&&<p role="status" data-chat-older-error className="mb-1 text-xs text-muted-foreground">{translateRuntimeUi('Oudere berichten konden niet worden geladen.',uiLocale)}</p>}<button type="button" disabled={loadingOlder} onClick={()=>void loadOlder()} className="rounded-full border bg-card px-3 py-1.5 text-xs font-semibold">{loadingOlder?translateRuntimeUi('Oudere berichten laden…',uiLocale):translateRuntimeUi('Oudere berichten laden',uiLocale)}</button></div>}
       {!current.messages.length&&<p className="py-10 text-center text-sm text-muted-foreground">Nog geen berichten in deze chat.</p>}
       {current.messages.map(message=>{
         const isSystem=message.sender_id===null
