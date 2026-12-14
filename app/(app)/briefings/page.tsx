@@ -30,8 +30,33 @@ export default async function Page({searchParams}:{searchParams?:Promise<{event?
  const params=searchParams?await searchParams:{}
  const s=await createClient();const user=await getCurrentUser();if(!user)return null
  const isAdmin=user.role==='admin',isResponsible=user.role==='responsible_lead',manager=isAdmin||isResponsible
+ // Apply the requested scope before the database caps the ordered result.
+ // Keep the existing UI checks below: a query filter does not grant access.
+ const eventScope=typeof params.event==='string'?params.event:''
+ const workplaceScope=typeof params.workplace==='string'?params.workplace:''
+ const personScope=typeof params.user==='string'?params.user:''
+ const generalQuery=s.from('briefings').select('*').order('created_at',{ascending:false})
+ const personalQuery=s.from('personal_instructions').select('*').order('created_at',{ascending:false})
+ const eventWindowQuery=s.from('events').select('id').neq('status','archived').gte('end_at','now')
+ const ownMembershipQuery=s.from('event_members').select('event_id').eq('user_id',user.id)
+ if(eventScope){
+  generalQuery.eq('event_id',eventScope)
+  personalQuery.eq('event_id',eventScope)
+  eventWindowQuery.eq('id',eventScope)
+  ownMembershipQuery.eq('event_id',eventScope)
+ }
+ if(workplaceScope){
+  generalQuery.eq('workplace_id',workplaceScope)
+  personalQuery.eq('workplace_id',workplaceScope)
+ }
+ if(personScope)personalQuery.eq('user_id',personScope)
+ const eventChoices=s.from('events').select('id,name,start_at,end_at,timezone,address,venue,location')
+  .neq('status','archived').order('start_at')
+ const workplaceChoices=s.from('workplaces').select('id,name,event_id').eq('is_active',true).order('sort_order')
+ if(eventScope){eventChoices.eq('id',eventScope);workplaceChoices.eq('event_id',eventScope)}
+ if(workplaceScope)workplaceChoices.eq('id',workplaceScope)
  const [{data:briefs,error},{data:personal},{data:acks},{data:packs},{data:eventWindows},{data:ownMemberships},{data:activeEvents},{data:ownActiveShifts}]=await Promise.all([
-  s.from('briefings').select('*').order('created_at',{ascending:false}),s.from('personal_instructions').select('*').order('created_at',{ascending:false}),s.from('briefing_acknowledgements').select('*').eq('user_id',user.id),s.from('personal_instruction_acknowledgements').select('*').eq('user_id',user.id),s.from('events').select('id').neq('status','archived').gte('end_at','now'),s.from('event_members').select('event_id').eq('user_id',user.id),s.from('events').select('id').neq('status','archived').lte('start_at','now').gte('end_at','now').order('start_at'),s.from('shifts').select('event_id').eq('user_id',user.id).neq('status','cancelled').lte('scheduled_start','now').gte('scheduled_end','now').order('scheduled_start')])
+  generalQuery,personalQuery,s.from('briefing_acknowledgements').select('*').eq('user_id',user.id),s.from('personal_instruction_acknowledgements').select('*').eq('user_id',user.id),eventWindowQuery,ownMembershipQuery,s.from('events').select('id').neq('status','archived').lte('start_at','now').gte('end_at','now').order('start_at'),s.from('shifts').select('event_id').eq('user_id',user.id).neq('status','cancelled').lte('scheduled_start','now').gte('scheduled_end','now').order('scheduled_start')])
  const readableEventIds=new Set((eventWindows||[]).map(event=>event.id)),assignedEventIds=new Set((ownMemberships||[]).map(row=>row.event_id))
  const hasOpenAssignedEvent=[...assignedEventIds].some(id=>readableEventIds.has(id))
  const staffCanReadBriefing=(b:Tables<'briefings'>)=>assignedEventIds.has(b.event_id)&&readableEventIds.has(b.event_id)
@@ -43,8 +68,8 @@ export default async function Page({searchParams}:{searchParams?:Promise<{event?
  const hasStaffInstruction=visibleBriefs.length>0||visiblePersonal.length>0
  let scopeReadError=false
  let events:AssignmentEvent[]=[],workplaces:AssignmentWorkplace[]=[],people:AssignmentPerson[]=[],memberships:AssignmentMembership[]=[]
- if(isAdmin){const [{data:eventRows,error:eventError},{data:workplaceRows,error:workplaceError},{data:personRows},{data:eventMembers},{data:shiftRows}]=await Promise.all([s.from('events').select('id,name,start_at,end_at,timezone,address,venue,location').neq('status','archived').order('start_at'),s.from('workplaces').select('id,name,event_id').eq('is_active',true).order('sort_order'),s.rpc('upt_visible_operational_profiles',undefined,{get:true}).select('id,full_name').eq('approved',true).order('full_name'),s.from('event_members').select('event_id,user_id'),s.from('shifts').select('event_id,workplace_id,user_id').neq('status','cancelled')]);scopeReadError=scopeReadError||Boolean(eventError||workplaceError);events=eventRows||[];workplaces=workplaceRows||[];people=personRows||[];memberships=[...(eventMembers||[]).map(row=>({event_id:row.event_id,workplace_id:null,user_id:row.user_id})),...(shiftRows||[]).map(row=>({event_id:row.event_id,workplace_id:row.workplace_id,user_id:row.user_id}))]}
- else if(isResponsible){const {data:responsibleRows,error:responsibleError}=await s.from('responsible_assignments').select('event_id,workplace_id').eq('user_id',user.id);scopeReadError=Boolean(responsibleError);const eventIds=[...new Set((responsibleRows||[]).map(row=>row.event_id))],workplaceIds=[...new Set((responsibleRows||[]).map(row=>row.workplace_id))];if(eventIds.length&&workplaceIds.length){const [{data:eventRows,error:eventError},{data:workplaceRows,error:workplaceError}]=await Promise.all([s.from('events').select('id,name,start_at,end_at,timezone,address,venue,location').in('id',eventIds).neq('status','archived').gte('end_at','now').order('start_at'),s.from('workplaces').select('id,name,event_id').in('id',workplaceIds).eq('is_active',true).order('sort_order')]);scopeReadError=scopeReadError||Boolean(eventError||workplaceError);events=eventRows||[];workplaces=workplaceRows||[];const directories=await Promise.all((responsibleRows||[]).map(async row=>{const {data}=await s.rpc('upt_responsible_event_members',{p_event:row.event_id,p_workplace:row.workplace_id});return{eventId:row.event_id,workplaceId:row.workplace_id,people:data||[]}}));const uniquePeople=new Map<string,AssignmentPerson>();for(const directory of directories)for(const person of directory.people){uniquePeople.set(person.id,{id:person.id,full_name:person.full_name});memberships.push({event_id:directory.eventId,workplace_id:directory.workplaceId,user_id:person.id})}people=[...uniquePeople.values()].sort((a,b)=>(a.full_name||'').localeCompare(b.full_name||'','nl'))}}
+ if(isAdmin){const [{data:eventRows,error:eventError},{data:workplaceRows,error:workplaceError},{data:personRows},{data:eventMembers},{data:shiftRows}]=await Promise.all([eventChoices,workplaceChoices,s.rpc('upt_visible_operational_profiles',undefined,{get:true}).select('id,full_name').eq('approved',true).order('full_name'),s.from('event_members').select('event_id,user_id'),s.from('shifts').select('event_id,workplace_id,user_id').neq('status','cancelled')]);scopeReadError=scopeReadError||Boolean(eventError||workplaceError);events=eventRows||[];workplaces=workplaceRows||[];people=personRows||[];memberships=[...(eventMembers||[]).map(row=>({event_id:row.event_id,workplace_id:null,user_id:row.user_id})),...(shiftRows||[]).map(row=>({event_id:row.event_id,workplace_id:row.workplace_id,user_id:row.user_id}))]}
+ else if(isResponsible){const {data:responsibleRows,error:responsibleError}=await s.from('responsible_assignments').select('event_id,workplace_id').eq('user_id',user.id);scopeReadError=Boolean(responsibleError);const eventIds=[...new Set((responsibleRows||[]).map(row=>row.event_id))],workplaceIds=[...new Set((responsibleRows||[]).map(row=>row.workplace_id))];if(eventIds.length&&workplaceIds.length){const [{data:eventRows,error:eventError},{data:workplaceRows,error:workplaceError}]=await Promise.all([eventChoices.in('id',eventIds).gte('end_at','now'),workplaceChoices.in('id',workplaceIds)]);scopeReadError=scopeReadError||Boolean(eventError||workplaceError);events=eventRows||[];workplaces=workplaceRows||[];const directories=await Promise.all((responsibleRows||[]).map(async row=>{const {data}=await s.rpc('upt_responsible_event_members',{p_event:row.event_id,p_workplace:row.workplace_id});return{eventId:row.event_id,workplaceId:row.workplace_id,people:data||[]}}));const uniquePeople=new Map<string,AssignmentPerson>();for(const directory of directories)for(const person of directory.people){uniquePeople.set(person.id,{id:person.id,full_name:person.full_name});memberships.push({event_id:directory.eventId,workplace_id:directory.workplaceId,user_id:person.id})}people=[...uniquePeople.values()].sort((a,b)=>(a.full_name||'').localeCompare(b.full_name||'','nl'))}}
  const hasEventScope=params.event!==undefined
  const contextEventId=typeof params.event==='string'&&events.some(event=>event.id===params.event)?params.event:''
  const scopeWorkplaceId=typeof params.workplace==='string'&&workplaces.some(workplace=>workplace.id===params.workplace&&workplace.event_id===contextEventId)?params.workplace:''
