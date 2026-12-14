@@ -9,6 +9,7 @@ import { redirect } from 'next/navigation'
 import { getCurrentUser } from '@/lib/actions/auth'
 import {requestUiLocale} from '@/lib/server-locale'
 import {readCompleteRowPages} from '@/lib/complete-row-pages'
+import {withRequestDeadline} from '@/lib/request-deadline'
 import {incidentMetadataLabel,incidentTimeFormatter} from '@/lib/events/incident-presentation'
 import {incidentDossierCopy} from '@/lib/events/incident-dossier-copy'
 
@@ -189,15 +190,20 @@ export default async function Page({searchParams,officeHelp=false,promotionHelp=
 
   const signedMedia=new Map<string,string>()
   const paths=[...new Set(visibleIncidents.flatMap(row=>row.photo_path?[row.photo_path]:[]))]
-  for(let offset=0;offset<paths.length;offset+=50){
-    const batch=paths.slice(offset,offset+50)
-    const allowedPaths=new Set(batch)
-    const {data:signed,error:signError}=await s.storage.from('incident-photos').createSignedUrls(batch,300)
-    if(signError||!signed)continue
-    for(const item of signed){
-      if(!item.error&&item.path&&item.signedUrl&&allowedPaths.has(item.path))signedMedia.set(item.path,item.signedUrl)
+  let mediaReadFailed=false
+  // Optional media never makes an authorized incident or the Help form
+  // unavailable. Keep confirmed signed batches and ignore late responses.
+  if(paths.length)await withRequestDeadline(4200,async signal=>{
+    for(let offset=0;offset<paths.length&&!signal.aborted;offset+=50){
+      const batch=paths.slice(offset,offset+50)
+      const allowedPaths=new Set(batch)
+      const {data:signed,error:signError}=await s.storage.from('incident-photos').createSignedUrls(batch,300)
+      if(signal.aborted||signError||!signed)continue
+      for(const item of signed){
+        if(!item.error&&item.path&&item.signedUrl&&allowedPaths.has(item.path))signedMedia.set(item.path,item.signedUrl)
+      }
     }
-  }
+  }).catch(()=>{mediaReadFailed=true})
 
   return <main className="mx-auto max-w-4xl space-y-5 p-4 pb-28 md:p-8">
     <div><h1 className="text-3xl font-black" data-no-translate={scopedHelp||undefined}>{scopedHelp?helpCopy.heading:manager?'Help':'Urgent melden'}</h1>{manager&&<p className="text-sm text-muted-foreground">Behandel hulpvragen en incidenten op urgentie. Niet erkende meldingen worden automatisch geëscaleerd en blijven volledig auditbaar.</p>}</div>
@@ -232,6 +238,9 @@ export default async function Page({searchParams,officeHelp=false,promotionHelp=
     />}
 
     <h2 className="text-xl font-bold">{manager?'Open help oproepen':'Mijn help oproepen'}</h2>
+    {mediaReadFailed&&<section data-incident-media-retry data-no-translate className="space-y-2 rounded-xl border p-3">
+      <p role="status">{mediaRetryCopy[locale]}</p><a href="" className="inline-flex rounded-xl border px-4 py-3 font-semibold">{dossierCopy.retry}</a>
+    </section>}
     {incidentAnchor&&<ResponsibleNotificationFocus anchor={incidentAnchor}/>}
     {targetReadFailed&&<section data-incident-target-retry data-no-translate className="space-y-2 rounded-xl border p-3">
       <p role="alert">{targetLoadCopy}</p><a href="" className="inline-flex rounded-xl border px-4 py-3 font-semibold">{dossierCopy.retry}</a>
@@ -269,6 +278,13 @@ const officeHelpCopy={
  fr:{heading:'Demander de l’aide',noShift:'Aucun service actif',unavailable:'Vous pouvez demander de l’aide pendant votre service à un événement en cours.',load:'Impossible de charger le contexte de travail actuel.',listFailed:'Impossible de charger les signalements d’incident.',emergencyFailed:'Impossible de charger les informations d’urgence.'},
  en:{heading:'Request help',noShift:'No active shift',unavailable:'You can request help during your shift at an ongoing event.',load:'Unable to load your current work context.',listFailed:'Unable to load incident reports.',emergencyFailed:'Unable to load emergency information.'},
  de:{heading:'Hilfe anfordern',noShift:'Keine aktive Schicht',unavailable:'Du kannst während deiner Schicht bei einer laufenden Veranstaltung Hilfe anfordern.',load:'Der aktuelle Arbeitskontext konnte nicht geladen werden.',listFailed:'Vorfallmeldungen konnten nicht geladen werden.',emergencyFailed:'Notfallinformationen konnten nicht geladen werden.'},
+} as const
+
+const mediaRetryCopy={
+ nl:'De meldingen zijn beschikbaar. Niet alle bijlagen konden worden geladen.',
+ fr:'Les signalements sont disponibles. Certaines pièces jointes n’ont pas pu être chargées.',
+ en:'Reports are available. Some attachments could not load.',
+ de:'Die Meldungen sind verfügbar. Einige Anhänge konnten nicht geladen werden.'
 } as const
 
 const mediaUnavailable={
