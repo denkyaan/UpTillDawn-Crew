@@ -12,9 +12,9 @@ test("AI booking note proposal validates access and never writes",()=>{
  assert.match(api,/expectedNotes:booking\.internal_notes/)
 })
 test("AI note proposal requires review and separate explicit confirmation",()=>{
- assert.match(ui,/booking-notes\/propose/)
+ assert.match(ui,/jsonWithin<.*>\(notesPath\+"\/propose",20000/)
  assert.match(ui,/setNotes\(payload\.notes\)/)
- assert.match(ui,/payload\.expectedNotes!==booking\.internal_notes/)
+ assert.match(ui,/payload\.bookingId!==targetId\|\|payload\.expectedNotes!==booking\.internal_notes/)
  assert.match(ui,/confirmed:true/)
  assert.match(ui,/t\.preview/)
 })

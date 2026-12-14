@@ -4,6 +4,14 @@ import {readFile} from 'node:fs/promises'
 import {join,resolve} from 'node:path'
 import {chromium} from 'playwright'
 
+const notesBefore=process.env.UPT_BOOKING_NOTES_BEFORE==='1'
+const notesOnly=notesBefore||process.env.UPT_BOOKING_NOTES_ONLY==='1'
+const noteCopy={
+ nl:['Nieuwe interne notities','Bevestigen en opslaan','Notities opgeslagen.','Opnieuw laden','maar de boeking kon niet opnieuw worden geladen','Opslaan niet bevestigd'],
+ en:['New internal notes','Confirm and save','Notes saved.','Reload','but the booking could not be reloaded','Saving was not confirmed'],
+ fr:['Nouvelles notes internes','Confirmer et enregistrer','Notes enregistrées.','Recharger','mais la réservation n’a pas pu être rechargée','Enregistrement non confirmé'],
+ de:['Neue interne Notizen','Bestätigen und speichern','Notizen gespeichert.','Neu laden','aber die Buchung konnte nicht erneut geladen werden','Speichern nicht bestätigt'],
+}
 const registerOnly=process.env.UPT_ARTIST_REGISTER_ONLY==='1'
 const registerBefore=process.env.UPT_ARTIST_REGISTER_BEFORE==='1'
 const registerWords={
@@ -70,6 +78,7 @@ try {
    let officeEventMode='ready',historyFailure=false,registerActive=false,registerOutage=''
    const registerReads=[]
    const historyReads=[]
+   let noteMode='initial',noteReads=0,noteWrites=0
    const book={id:bookingId,artist_name:'QA Artist',event_id:eventId,agency_contact_id:null,fee_amount:null,performance_at:null,status:'enquiry',currency:'EUR',internal_notes:null,updated_at:'2026-12-05T12:23:00Z'}
    const fakeDb={
     auth:{getUser:async()=>({data:{user:actor},error:null})},
@@ -109,8 +118,28 @@ try {
      return r.fulfill({status:reply.status,body:await reply.text(),headers:{'content-type':reply.headers.get('content-type')}})
     }
     if(loc.origin===origin&&loc.pathname==='/api/administration/assistant/booking-notes'){
+     if(!notesOnly){
+      assert.equal(method,'GET');assert.equal(loc.searchParams.get('bookingId'),bookingId)
+      return r.fulfill({status:200,json:{booking:book,audit:[]}})
+     }
+     if(method==='POST'){
+      noteWrites++
+      const payload=r.request().postDataJSON()
+      assert.equal(payload.bookingId,bookingId)
+      assert.equal(payload.notes,'Fixture note')
+      assert.equal(payload.expectedNotes,null)
+      assert.equal(payload.confirmed,true)
+      if(noteMode==='write-stall')return
+      if(noteMode==='wrong-receipt')return r.fulfill({status:200,json:{saved:true,bookingId:foreign}})
+      noteMode='refresh-stall'
+      return r.fulfill({status:200,json:{saved:true,bookingId}})
+     }
      assert.equal(method,'GET');assert.equal(loc.searchParams.get('bookingId'),bookingId)
-     return r.fulfill({status:200,json:{booking:book,audit:[]}})
+     noteReads++
+     if(noteMode==='initial-stall'||noteMode==='refresh-stall')return
+     const row=noteMode==='wrong-booking'?{...book,id:foreign,artist_name:'Unrelated fixture'}:
+      noteMode==='confirmed'?{...book,internal_notes:'Fixture note'}:book
+     return r.fulfill({status:200,json:{booking:row,audit:[]}})
     }
     if(loc.origin!==database)return r.fulfill({status:404,json:{}})
     const headers={'access-control-allow-origin':origin,'access-control-allow-headers':'*','access-control-allow-methods':'GET,POST,HEAD,OPTIONS'}
@@ -166,6 +195,75 @@ try {
    })
    const page=await ctx.newPage();page.setDefaultTimeout(7500)
    const click=locator=>mobile?locator.tap():locator.click()
+   if(notesOnly){
+    const [label,submit,saved,reloadLabel,failed,uncertain]=noteCopy[locale]
+    await page.clock.install()
+    const exact=origin+view('notes')
+    const result=page.getByRole('status').filter({hasText:saved})
+    const notes=page.getByLabel(label,{exact:true})
+    const save=page.getByRole('button',{name:submit,exact:true})
+    const reload=page.getByRole('button',{name:reloadLabel,exact:true})
+    const until=async condition=>{
+     for(let i=0;i<60&&!condition();i++)await new Promise(r=>setTimeout(r,25))
+     assert.ok(condition())
+    }
+    await page.goto(exact)
+    await notes.fill('Fixture note')
+    await click(save)
+    await until(()=>noteReads===2)
+    if(notesBefore){
+     await page.clock.fastForward(31000)
+     assert.equal(await save.isDisabled(),true)
+     assert.equal(await result.count(),0)
+     assert.equal(await reload.count(),0)
+     assert.equal(noteWrites,1)
+     console.log('Reproduced confirmed save hidden by stalled refresh',locale,mobile?'mobile':'desktop')
+     continue
+    }
+    await result.waitFor()
+    await page.clock.fastForward(21000)
+    await reload.and(page.locator("button:not([disabled])")).waitFor()
+    assert.equal(noteWrites,1)
+    assert.equal(await reload.isEnabled(),true)
+    noteMode='wrong-booking'
+    await click(reload)
+    await page.getByRole('status').filter({hasText:failed}).waitFor()
+    assert.equal(await page.getByText('Unrelated fixture',{exact:true}).count(),0)
+    noteMode='confirmed'
+    await reload.and(page.locator('button:not([disabled])')).waitFor()
+    const prior=noteReads
+    await click(reload)
+    await until(()=>noteReads===prior+1)
+    await notes.waitFor()
+    assert.equal(await notes.inputValue(),'Fixture note')
+    assert.equal(noteWrites,1)
+    for(const mode of ['write-stall','wrong-receipt']){
+     noteMode='initial'
+     await page.reload()
+     await notes.fill('Fixture note')
+     noteMode=mode
+     const previous=noteWrites
+     await click(save)
+     await until(()=>noteWrites===previous+1)
+     if(mode==='write-stall')await page.clock.fastForward(21000)
+     await page.getByRole('alert').filter({hasText:uncertain}).waitFor()
+     assert.equal(await save.isDisabled(),true)
+     assert.equal(await notes.inputValue(),'Fixture note')
+     assert.equal(noteWrites,previous+1)
+     const beforeRecovery=noteReads
+     noteMode=mode==='wrong-receipt'?'confirmed':'initial'
+     await click(reload)
+     await until(()=>noteReads===beforeRecovery+1)
+     await page.getByRole('alert').filter({hasText:uncertain}).waitFor({state:'detached'})
+     assert.equal(await save.isEnabled(),mode==='write-stall')
+     assert.equal(await notes.inputValue(),'Fixture note')
+     assert.equal(noteWrites,previous+1)
+     assert.equal(page.url(),exact)
+    }
+    assert.equal(outsideNavigations,0)
+    console.log('PASS booking note receipt, isolated refresh retry and uncertain write lock',locale,mobile?'mobile':'desktop')
+    continue
+   }
    if(!historyOnly&&!clockOnly){
     registerActive=true
     const [next,previous,retry]=registerWords[locale]

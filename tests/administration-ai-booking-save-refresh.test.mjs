@@ -2,15 +2,19 @@ import test from "node:test"
 import assert from "node:assert/strict"
 import {readFileSync} from "node:fs"
 const editor=readFileSync("components/administration/administration-ai-booking-notes.tsx","utf8")
-test("confirmed booking note save reloads current booking and audit history",()=>{
- assert.match(editor,/if\(!result\.saved\)/)
- assert.match(editor,/const refreshed=|let refreshed:Response/)
- assert.match(editor,/encodeURIComponent\(targetId\)/)
- assert.match(editor,/setBooking\(latest\.booking\)/)
- assert.match(editor,/setAudit\(latest\.audit\?\?\[\]\)/)
- assert.match(editor,/setNotes\(editableNotes\(latest\.booking\.internal_notes\)\)/)
+const save=editor.slice(editor.indexOf('async function save()'),editor.indexOf('return <section'))
+test("confirmed booking note save reloads only the matching booking and audit history",()=>{
+ assert.match(save,/payload\?\.bookingId!==targetId\|\|payload\.saved!==true/)
+ assert.match(save,/jsonWithin<BookingRead>\(bookingPath\(targetId\),8000\)/)
+ assert.match(save,/verifiedBooking\(payload,targetId\)/)
+ assert.match(save,/if\(response\.ok&&row\)\{\s*setBooking\(row\);setNotes\(editableNotes\(row\.internal_notes\)\);setAudit\(auditRows\(payload\)\)/)
 })
-test("successful write is not presented as failed when follow-up refresh fails",()=>{
- assert.match(editor,/catch\{setBooking\(null\);setNotes\(""\);setSavedRefreshPending\(true\);setFeedback\(t\.success\);return\}/)
- assert.match(editor,/if\(!refreshed\.ok\)\{setBooking\(null\);setNotes\(""\);setSavedRefreshPending\(true\);setFeedback\(t\.success\);return\}/)
+test("successful write is visible before a stalled read and retry cannot replay the write",()=>{
+ const confirmed=save.indexOf('setSavedRefreshPending(true);setFeedback(t.success)')
+ const refresh=save.indexOf('jsonWithin<BookingRead>')
+ assert.ok(confirmed>=0&&confirmed<refresh)
+ assert.equal(save.match(/method:"POST"/g)?.length,1)
+ assert.match(save,/if\(!booking\|\|busy\|\|busyRef\.current\|\|conflict\|\|unconfirmed/)
+ assert.match(editor,/savedRefreshPending&&<button[^>]*onClick=\{\(\)=>void load\(id\)\}/)
+ assert.match(editor,/loadError=savedRefreshPending\?refreshError\[locale\]:t\.error/)
 })
