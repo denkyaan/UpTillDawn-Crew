@@ -18,33 +18,52 @@ const server=createServer((req,res)=>{
 await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve))
 const origin='http://127.0.0.1:'+server.address().port
 const labels={
- nl:['Koppelingen konden niet worden bevestigd.','Koppelingen opnieuw laden','Geen koppelingen','Koppeling toevoegen','Uitschakelen'],
- en:['Mappings could not be confirmed.','Reload mappings','No mappings','Add mapping','Disable'],
- fr:['Impossible de confirmer les associations.','Recharger les associations','Aucune association','Ajouter l’association','Désactiver'],
- de:['Zuordnungen konnten nicht bestätigt werden.','Zuordnungen neu laden','Keine Zuordnungen','Zuordnung hinzufügen','Deaktivieren'],
+ nl:['Koppelingen konden niet worden bevestigd.','Koppelingen opnieuw laden','Geen koppelingen','Koppeling toevoegen','Uitschakelen','Extern evenement-ID','Activeren'],
+ en:['Mappings could not be confirmed.','Reload mappings','No mappings','Add mapping','Disable','External event ID','Enable'],
+ fr:['Impossible de confirmer les associations.','Recharger les associations','Aucune association','Ajouter l’association','Désactiver','ID événement externe','Activer'],
+ de:['Zuordnungen konnten nicht bestätigt werden.','Zuordnungen neu laden','Keine Zuordnungen','Zuordnung hinzufügen','Deaktivieren','Externe Ereignis-ID','Aktivieren'],
 }
 let browser
 try{
  browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||undefined,args:['--no-sandbox']})
- for(const [locale,[failed,retry,empty,add,disable]] of Object.entries(labels)){
+ for(const [locale,[failed,retry,empty,add,disable,external,enable]] of Object.entries(labels)){
   for(const mobile of [false,true]){
    const page=await browser.newPage({viewport:mobile?{width:390,height:844}:{width:1280,height:800},hasTouch:mobile})
    if(mobile)await page.addInitScript(()=>{
     Object.defineProperty(AbortSignal,'any',{configurable:true,value:undefined})
     Object.defineProperty(AbortSignal,'timeout',{configurable:true,value:undefined})
    })
-   let reads=0,writes=0,isEnabled=true
+   let reads=0,writes=0,isEnabled=true,added=false
+   const pending=[]
+   await page.clock.install()
    try{
     await page.route('**/api/administration/provider-mappings**',async route=>{
-     if(route.request().method()!=='GET'){
-      assert.equal(route.request().method(),'PATCH')
-      assert.deepEqual(route.request().postDataJSON(),{enabled:false})
-      writes++;isEnabled=false
-      return route.fulfill({status:503})
+     const method=route.request().method()
+     if(method!=='GET'){
+      const input=route.request().postDataJSON()
+      writes++
+      if(writes===1){
+       assert.equal(method,'PATCH')
+       assert.deepEqual(input,{enabled:false})
+       isEnabled=false
+       return route.fulfill({status:503})
+      }
+      if(writes===2){
+       assert.equal(method,'POST')
+       assert.deepEqual(input,{provider:'eventix',eventId:event,externalEventId:'RAVE-NEW'})
+       added=true
+      }else{
+       assert.equal(writes,3,'no automatic replay of a stalled mutation')
+       assert.equal(method,'PATCH')
+       assert.deepEqual(input,{enabled:true})
+       isEnabled=true
+      }
+      await new Promise(resolve=>pending.push(resolve))
+      return route.fulfill({status:503}).catch(()=>{})
      }
      reads++
      if(reads===1)return route.fulfill({status:503,json:{error:'mapping_read_failed'}})
-     return route.fulfill({json:{mappings:[{...row,enabled:isEnabled}],canActivate:true}})
+     return route.fulfill({json:{mappings:[{...row,enabled:isEnabled},...(added?[{...row,id:'aaaabbbb-cccc-dddd-eeee-000000000003',provider:'eventix',external_event_id:'RAVE-NEW',enabled:false}]:[])],canActivate:true}})
     })
     await page.goto(origin+'/?locale='+locale)
     const alert=page.getByRole('alert')
@@ -66,7 +85,37 @@ try{
     await page.getByText('eventpay · RAVE-OLD · Fixture event',{exact:true}).waitFor()
     assert.equal(await toggle.count(),0,'only read retry confirms stored disabled state')
     assert.equal(reads,3);assert.equal(writes,1)
-   }finally{await page.close()}
+
+    const draft=page.getByLabel(external,{exact:true})
+    await draft.fill('RAVE-NEW')
+    const addButton=page.getByRole('button',{name:add,exact:true})
+    const duplicate=button=>button.evaluate(el=>{el.click();el.click()})
+    await duplicate(addButton)
+    for(let i=0;i<100&&writes<2;i++)await new Promise(r=>setTimeout(r,20))
+    assert.equal(writes,2)
+    assert.equal(await addButton.isDisabled(),true)
+    await page.clock.fastForward(12500)
+    await again.waitFor({timeout:2000})
+    assert.equal(await reads,3,'timeout does not initiate another read or write')
+    assert.equal(await writes,2)
+    assert.equal(await draft.inputValue(),'RAVE-NEW')
+    if(mobile)await again.tap();else await again.click()
+    await page.getByText('eventix · RAVE-NEW · Fixture event',{exact:true}).waitFor()
+    assert.equal(reads,4);assert.equal(writes,2)
+    assert.equal(await draft.inputValue(),'RAVE-NEW','explicit refresh does not erase the draft')
+
+    const original=page.getByRole('listitem').filter({hasText:'RAVE-OLD'})
+    await duplicate(original.getByRole('button',{name:enable,exact:true}))
+    for(let i=0;i<100&&writes<3;i++)await new Promise(r=>setTimeout(r,20))
+    assert.equal(writes,3)
+    await page.clock.fastForward(12500)
+    await again.waitFor({timeout:2000})
+    assert.equal(reads,4);assert.equal(writes,3)
+    assert.equal(await original.count(),0,'only a new read may confirm the previously stored status')
+    if(mobile)await again.tap();else await again.click()
+    await original.getByRole('button',{name:disable,exact:true}).waitFor()
+    assert.equal(reads,5);assert.equal(writes,3)
+   }finally{for(const release of pending)release();await page.close()}
   }
  }
  console.log('Provider mapping outage and read-only retry: 4 languages × mobile and desktop.')
