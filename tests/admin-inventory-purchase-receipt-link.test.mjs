@@ -9,7 +9,8 @@ const focus=read('components/administration/inventory-receipt-focus.tsx')
 const office=read('app/(app)/portals/administration/modules/[slug]/page.tsx')
 
 test('Admin Inventory offers a single localized contextual link, not a second receipt workflow',()=>{
- assert.match(admin,/const receiptLocale=isAdmin&&current\.realIsAdmin\?await requestUiLocale\(\):null/)
+ assert.match(admin,/const locale=await requestUiLocale\(\)/)
+ assert.match(admin,/const receiptLocale=isAdmin&&current\.realIsAdmin\?locale:null/)
  assert.equal([...admin.matchAll(/href="\/admin\/management\/inventory#inventory-receipts"/g)].length,1)
  assert.match(admin,/\{receiptLocale&&<Link prefetch=\{false\} href="\/admin\/management\/inventory#inventory-receipts"/)
  for(const copy of ['Aankopen ontvangen','Réceptionner les achats','Receive purchases','Einkäufe übernehmen'])assert.ok(admin.includes(copy))

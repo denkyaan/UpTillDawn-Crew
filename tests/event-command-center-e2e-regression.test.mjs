@@ -28,14 +28,17 @@ test('event lifecycle command center connects templates readiness operations and
 })
 
 test('inventory models assets separately and templates preserve asset identity data',async()=>{
-  const [materials,actions,assetMigration,templateMigration]=await Promise.all([
+  const [materials,copy,actions,assetMigration,templateMigration]=await Promise.all([
     read('components/crew/workplace-inventory-materials.tsx'),
+    read('lib/workplace-material-field-copy.ts'),
     read('lib/actions/uptilldawn.ts'),
     read('supabase/migrations/20260928213500_inventory_asset_details.sql'),
     read('supabase/migrations/20260928214000_event_template_asset_carryover.sql'),
   ])
-  for(const label of ['Herbruikbaar asset','Verbruiksartikel','Assetcode','Barcode','Serienummer']){
-    assert.ok(materials.includes(label),label)
+  for(const label of ['Herbruikbaar asset','Verbruiksartikel'])assert.ok(materials.includes(label),label)
+  for(const [field,key,label] of [['asset_code','assetCode','Assetcode'],['barcode','barcode','Barcode'],['serial_number','serial','Serienummer']]){
+    assert.ok(copy.includes(label),label)
+    assert.match(materials,new RegExp('copy\\.'+key+'}>\\s*<input[^>]*name="'+field+'"'))
   }
   assert.match(actions,/upt_set_inventory_asset_details/)
   assert.match(assetMigration,/inventory_serial_event_unique/)

@@ -30,7 +30,8 @@ export default async function InventoryPage({searchParams}:{searchParams?:Promis
   const isResponsible=current.role==='responsible_lead'
   const isStaff=current.role==='staff'
   if(!isAdmin&&!isResponsible&&!isStaff)redirect('/')
-  const receiptLocale=isAdmin&&current.realIsAdmin?await requestUiLocale():null
+  const locale=await requestUiLocale()
+  const receiptLocale=isAdmin&&current.realIsAdmin?locale:null
 
   const s=await createClient()
 
@@ -177,6 +178,7 @@ export default async function InventoryPage({searchParams}:{searchParams?:Promis
         materials={materials.filter(item=>item.workplace_id===workplace.id)}
         isAdmin={isAdmin}
         isResponsible={isResponsible}
+        locale={locale}
       />
 
       <EventDocumentsView
