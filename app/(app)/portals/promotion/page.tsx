@@ -1,4 +1,5 @@
 import {promotionRestrictionRecovery} from "@/lib/promotion-recovery-copy"
+import {withRequestDeadline} from "@/lib/request-deadline"
 import Link from "next/link"
 import {MessagesSquare,ClipboardCheck,ArrowUpRight,Clock3,CheckCircle2} from "lucide-react"
 import {redirect} from "next/navigation"
@@ -11,9 +12,13 @@ export default async function PromotionHome(){
  if(!current)redirect("/login")
  const locale=await requestUiLocale()
  const db=await createClient()
- const {data:blocked,error:blockError}=await db.rpc("upt_promotion_is_blocked" as never)
+ // Counts remain available when the separate restriction status is unknown.
+ const unavailable={data:null,error:true}
+ const [{data:blocked,error:blockError},{data:summary,error}]=await Promise.all([
+  withRequestDeadline(3400,signal=>db.rpc("upt_promotion_is_blocked" as never).abortSignal(signal)).catch(()=>unavailable),
+  withRequestDeadline(3400,signal=>db.rpc("upt_my_promotion_assignment_summary").abortSignal(signal).maybeSingle()).catch(()=>unavailable),
+ ])
  const restrictionUnavailable=blockError!==null||typeof blocked!=="boolean"
- const {data:summary,error}=await db.rpc("upt_my_promotion_assignment_summary").maybeSingle()
  const summaryUnavailable=error!==null||!summary
  const notStarted=summary?.not_started??0
  const inProgress=summary?.in_progress??0
