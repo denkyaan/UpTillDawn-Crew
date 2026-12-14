@@ -19,7 +19,10 @@ const translations={
  en:['Your profile details were saved','It was not possible to confirm','Reload profile'],
  de:['Deine Profildaten wurden gespeichert','Es konnte nicht bestätigt werden','Profil neu laden'],
 }
+const uploadUnconfirmed={nl:'De foto-upload is niet bevestigd',en:'The photo upload was not confirmed',fr:'L’envoi de la photo n’a pas été confirmé',de:'Das Hochladen des Fotos wurde nicht bestätigt'}
 const readRetry={nl:'Opnieuw proberen',fr:'Réessayer',en:'Try again',de:'Erneut versuchen'}
+const stallBefore=process.env.UPT_PROFILE_STALL_BEFORE==='1'
+const stallOnly=stallBefore||process.env.UPT_PROFILE_STALL_ONLY==='1'
 const readOnly=process.env.UPT_PROFILE_READ_ONLY==='1'
 const png=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAACklEQVR42mMAAQAABQABDQottAAAAABJRU5ErkJggg==','base64')
 const original=actorId+'/old.png', concurrent=actorId+'/from-another-device.png'
@@ -72,6 +75,7 @@ try{
        const path=storage.split('/profile-photos/')[1]
        assert.ok(path.startsWith(actorId+'/')&&path.endsWith('.png'))
        uploaded.push(path);media.add(path)
+       if(mode==='upload-stall')return
        return respond(200,{Key:'profile-photos/'+path,Id:'loopback'})
       }
       if(storage==='/storage/v1/object/profile-photos'&&method==='DELETE'){
@@ -88,9 +92,11 @@ try{
        assert.ok(media.has(body.p_profile_photo_path),'PROFILE_REF_MUST_EXIST_AT_COMMIT')
        storedPhoto=body.p_profile_photo_path
       }
+      if(mode==='stall')return
       if(mode==='uncertain')return respond(503,{code:'PGRST000',message:'PRIVATE diagnostic after profile commit'})
       return respond(200,null)
      }
+     if(key==='upt_set_own_workplace_preference'&&mode==='preference-stall')return
      if(key==='upt_set_own_workplace_preference'&&mode==='preference')return respond(400,{code:'P0001',message:'PRIVATE preference rejected'})
      const profile={id:actorId,email:actor.email,full_name:storedName,home_address:'Fixture Street 42',phone_number:'0400000000',
       date_of_birth:'1994-01-01',national_register_number:'00000000000',iban:'BE00000000000000',profile_photo_url:storedPhoto}
@@ -116,6 +122,68 @@ try{
     const photo=form.locator('input[name=photo]')
     const loadPhoto=()=>photo.setInputFiles({name:'fixture.png',mimeType:'image/png',buffer:png})
     const notice=form.locator('[data-profile-save-recovery]')
+    if(stallOnly){
+     await page.clock.install()
+     const evidence=profileEvidence?.get('/settings')
+     await evidence?.start(page)
+     for(const [state,path,expected,message] of [
+      ['stall','/settings','uncertain',uncertain],
+      ['preference-stall','/portals/administration/profile','partial',partial],
+     ]){
+      mode=state
+      await goto(path+'?source=profile')
+      await loadPhoto()
+      const before=updates.length
+      await touch(save)
+      for(let i=0;i<80&&updates.length===before;i++)await page.waitForTimeout(25)
+      assert.equal(updates.length,before+1)
+      if(state==='preference-stall'){
+       await page.waitForTimeout(200)
+      }
+      await page.clock.fastForward(31000)
+      if(stallBefore){
+       assert.equal(await save.isDisabled(),true)
+       assert.equal(await notice.count(),0)
+       assert.equal(updates.length,before+1)
+       assert.deepEqual(deleted,[])
+       console.log('Reproduced profile save blocked by an unresponsive request',state,locale,mobile?'mobile':'desktop')
+       continue
+      }
+      await notice.getByRole('alert').filter({hasText:message}).waitFor()
+      assert.equal(await notice.getAttribute('data-profile-save-recovery'),expected)
+      assert.equal(await save.isDisabled(),true)
+      assert.equal(storedPhoto,uploaded.at(-1))
+      assert.ok(media.has(storedPhoto))
+      assert.deepEqual(deleted,[])
+      await touch(notice.getByRole('button',{name:reload,exact:true}))
+      await photo.waitFor()
+      assert.equal(updates.length,before+1)
+      assert.equal(page.url(),origin+path+'?source=profile')
+      console.log('PASS profile save recovers without repeating a write or losing the photo',state,locale,mobile?'mobile':'desktop')
+     }
+     mode='upload-stall'
+     await goto('/settings?source=profile')
+     const priorUploads=uploaded.length,priorUpdates=updates.length,priorPhoto=storedPhoto
+     await loadPhoto()
+     await touch(save)
+     for(let i=0;i<80&&uploaded.length===priorUploads;i++)await page.waitForTimeout(25)
+     assert.equal(uploaded.length,priorUploads+1)
+     await page.clock.fastForward(31000)
+     if(stallBefore){
+      assert.equal(await save.isDisabled(),true)
+      console.log('Reproduced profile save blocked by an unresponsive photo upload',locale,mobile?'mobile':'desktop')
+     }else{
+      await form.getByRole('status').filter({hasText:uploadUnconfirmed[locale]}).waitFor()
+      assert.equal(await save.isEnabled(),true)
+      assert.equal(await photo.evaluate(input=>input.files.length),1)
+      console.log('PASS photo upload timeout keeps the selected photo and does not change the profile',locale,mobile?'mobile':'desktop')
+     }
+     assert.equal(updates.length,priorUpdates)
+     assert.equal(storedPhoto,priorPhoto)
+     assert.deepEqual(deleted,[])
+     if(!stallBefore)await evidence?.finish(page)
+     return
+    }
     if(!old){
      for(const path of profilePaths){
       const evidence=profileEvidence?.get(path)
@@ -218,5 +286,5 @@ try{
   }))
   if(old)break
  }
- for(const evidence of profileEvidence?.values()??[])evidence?.write()
+ if(stallOnly){if(!stallBefore)profileEvidence?.get('/settings')?.write()}else for(const evidence of profileEvidence?.values()??[])evidence?.write()
 }finally{await browser?.close();await new Promise(r=>server.close(r))}
