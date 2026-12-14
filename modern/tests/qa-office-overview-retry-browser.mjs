@@ -73,6 +73,7 @@ try{
     const headers={'access-control-allow-origin':origin,'access-control-allow-headers':'*','access-control-allow-methods':'GET,POST,HEAD,OPTIONS',
      'access-control-expose-headers':'content-range,retry-after'}
     if(method==='OPTIONS')return r.fulfill({status:204,headers})
+    if(stage==='stalled-history'&&key==='events'&&method==='GET'&&loc.searchParams.get('select')==='id'&&loc.searchParams.get('limit')==='1')return
     const prefer=r.request().headers().prefer||''
     const unreadOverview=key==='crew_notifications'&&method==='HEAD'&&loc.searchParams.get('user_id')==='eq.'+actorId
     const drafts=key==='admin_financial_documents'&&method==='HEAD'&&loc.searchParams.get('status')==='eq.draft'
@@ -185,6 +186,21 @@ try{
    await page.goto(origin+'/admin',{waitUntil:'domcontentloaded'})
    await page.getByText('Fictieve geplande gebeurtenis',{exact:true}).first().waitFor()
    assert.equal(await page.locator('[data-app-error]').count(),0)
+   assert.equal(new URL(page.url()).pathname,'/admin')
+   // A hung optional history probe must not block the protected dashboard.
+   // Known empty upcoming results remain distinct from unknown past activity.
+   stage='stalled-history'
+   await page.clock.install()
+   const historicalRequest=page.waitForRequest(request=>{
+    const loc=new URL(request.url())
+    return request.method()==='GET'&&loc.pathname.endsWith('/events')&&loc.searchParams.get('select')==='id'&&loc.searchParams.get('limit')==='1'
+   })
+   await page.goto(origin+'/admin',{waitUntil:'domcontentloaded'})
+   await historicalRequest
+   await page.clock.fastForward(4000)
+   await page.locator('main h1').waitFor()
+   await page.locator('main [role="status"][data-admin-overview-partial]').waitFor()
+   assert.equal(await page.getByRole('heading',{name:/Klaar voor je eerste echte evenement|Ready for your first real event|Prêt pour votre premier vrai événement|Bereit für dein erstes echtes Event/}).count(),0,'unknown history must not start first-use onboarding')
    assert.equal(new URL(page.url()).pathname,'/admin')
    assert.equal(writes,0)
    await evidence?.finish(page)

@@ -12,7 +12,12 @@ test('secondary dashboard lookups run concurrently and first-use only needs exis
 
 test('approved check-ins, historical existence and session breaks share one dependent parallel batch',()=>{
  assert.match(source,/const \[approvedChecks,historicalEventCheck,sessionBreaks\]=await Promise\.all\(\[/)
- assert.match(source,/relevantEventIds\.length\?s\.from\('check_ins'\)/)
- assert.match(source,/activeSessionIds\.length\?s\.from\('break_sessions'\)/)
+ assert.match(source,/relevantEventIds\.length\?readOverviewDetail\(signal=>s\.from\('check_ins'\)/)
+ assert.match(source,/activeSessionIds\.length\?readOverviewDetail\(signal=>s\.from\('break_sessions'\)[^\n]*\.in\('work_session_id',activeSessionIds\)[^\n]*\.abortSignal\(signal\)/)
  assert.match(source,/primaryOverviewSources=\[events,sessions,pendingIns,pendingOuts,incidents,assignments,shifts,profiles,workplaces,syncIssues,approvedChecks/)
+})
+
+test('dependent lookups reject an unavailable result instead of fabricating empty data',()=>{
+ assert.match(source,/withRequestDeadline\(3500,load\)\.catch\(\(\)=>\(\{data:null,error:new Error/)
+ assert.match(source,/failedOverviewSources>0&&<p role="status" data-admin-overview-partial/)
 })

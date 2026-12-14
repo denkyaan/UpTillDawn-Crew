@@ -1,6 +1,7 @@
 import {requestUiLocale} from '@/lib/server-locale'
 import {operationalClock} from '@/lib/events/operational-clock'
 import {browserTimeoutSignal} from '@/lib/browser-timeout-signal'
+import {withRequestDeadline} from '@/lib/request-deadline'
 import {adminDashboardHref,usesOfficeDashboard,type DashboardSearch} from '@/lib/admin-dashboard-workspace'
 import {eventCommandPath} from '@/lib/events/event-command-navigation'
 import { dashboardTimestamp } from '@/lib/admin-dashboard-timing'
@@ -17,6 +18,12 @@ import { AdminActionCenter, type ActionQueueItem } from '@/components/admin/acti
 import { FirstUseReadiness } from '@/components/admin/first-use-readiness'
 
 export const dynamic = 'force-dynamic'
+
+// Dependent detail reads cannot hold the whole overview open after the
+// primary batch has settled. Unconfirmed data stays explicitly unavailable.
+function readOverviewDetail<T extends {data:unknown;error:unknown}>(load:(signal:AbortSignal)=>PromiseLike<T>){
+ return withRequestDeadline(3500,load).catch(()=>({data:null,error:new Error('Overview detail unavailable')}))
+}
 
 function Stat({href,label,value,detail}:{href?:string;label:string;value:number|null;detail?:string}){
  const content=<><p className="text-sm text-muted-foreground">{label}</p><p className="mt-2 text-3xl font-black">{value===null?"—":value}</p>{value===null?<p className="mt-1 text-xs text-amber-500">Status tijdelijk niet beschikbaar</p>:detail&&<p className="mt-1 text-xs text-muted-foreground">{detail}</p>}</>
@@ -47,9 +54,9 @@ export default async function Page({searchParams}:{searchParams?:Promise<Dashboa
  const eventRows=events.data||[],sessionRows=sessions.data||[]
  const activeSessionIds=sessionRows.map(row=>row.id)
  const [approvedChecks,historicalEventCheck,sessionBreaks]=await Promise.all([
-  relevantEventIds.length?s.from('check_ins').select('user_id,event_id,workplace_id').eq('status','approved').in('event_id',relevantEventIds):Promise.resolve({data:[],error:null}),
-  events.error||eventRows.length?Promise.resolve(null):s.from('events').select('id').limit(1),
-  activeSessionIds.length?s.from('break_sessions').select('id,work_session_id,started_at,ended_at').in('work_session_id',activeSessionIds).order('started_at'):Promise.resolve({data:[],error:null}),
+  relevantEventIds.length?readOverviewDetail(signal=>s.from('check_ins').select('user_id,event_id,workplace_id').eq('status','approved').in('event_id',relevantEventIds).abortSignal(signal)):Promise.resolve({data:[],error:null}),
+  events.error||eventRows.length?Promise.resolve(null):readOverviewDetail(signal=>s.from('events').select('id').limit(1).abortSignal(signal)),
+  activeSessionIds.length?readOverviewDetail(signal=>s.from('break_sessions').select('id,work_session_id,started_at,ended_at').in('work_session_id',activeSessionIds).order('started_at').abortSignal(signal)):Promise.resolve({data:[],error:null}),
  ])
  const dependentQueriesDurationMs=dashboardTimestamp()-queriesStartedAt-initialQueriesDurationMs
  const primaryOverviewSources=[events,sessions,pendingIns,pendingOuts,incidents,assignments,shifts,profiles,workplaces,syncIssues,approvedChecks,responsibleAssignments,pendingProfiles,operationalAlerts]
@@ -62,7 +69,7 @@ export default async function Page({searchParams}:{searchParams?:Promise<Dashboa
  if(historicalEventCheck?.error)failedSourceNames.push('historicalEventCheck')
  const failedOverviewSources=failedSourceNames.length
  console.info('[admin-dashboard] data timings', { authDurationMs, initialQueriesDurationMs, dependentQueriesDurationMs, totalDataDurationMs:dashboardTimestamp()-dashboardStartedAt, failedSources:failedOverviewSources, failedSourceNames })
- const sessionBreakRows=sessionBreaks.data||[];const breaksBySession=new Map<string,typeof sessionBreakRows>();for(const item of sessionBreakRows){const group=breaksBySession.get(item.work_session_id)||[];group.push(item);breaksBySession.set(item.work_session_id,group)};const activeBreakRows=sessionBreakRows.filter(row=>!row.ended_at);const activeEvents=eventRows.filter(e=>Date.parse(e.start_at)<=nowMs&&Date.parse(e.end_at)>=nowMs);const approvedCheckKeys=new Set(checkRows.map(check=>`${check.user_id}:${check.event_id}:${check.workplace_id}`));const missing=shiftRows.filter(shift=>!approvedCheckKeys.has(`${shift.user_id}:${shift.event_id}:${shift.workplace_id}`));const people=new Map(profileRows.map(p=>[p.id,p]));const eventMap=new Map(eventRows.map(e=>[e.id,e]));const workplaceMap=new Map(workplaceRows.map(w=>[w.id,w]));const shiftMap=new Map(shiftRows.map(x=>[x.id,x]));const activeSessionByShift=new Map(sessionRows.filter(ws=>ws.shift_id).map(ws=>[ws.shift_id!,ws]));const responsibleKeys=new Set(responsibleRows.map(row=>`${row.workplace_id}:${row.user_id}`))
+ const sessionBreakRows=sessionBreaks.data||[];const breaksBySession=new Map<string,typeof sessionBreakRows>();for(const item of sessionBreakRows){const group=breaksBySession.get(item.work_session_id)||[];group.push(item);breaksBySession.set(item.work_session_id,group)};const activeBreakRows=sessionBreakRows.filter(row=>!row.ended_at);const activeEvents=eventRows.filter(e=>Date.parse(e.start_at)<=nowMs&&Date.parse(e.end_at)>=nowMs);const approvedCheckKeys=new Set(checkRows.map(check=>`${check.user_id}:${check.event_id}:${check.workplace_id}`));const missing=approvedChecks.error?[]:shiftRows.filter(shift=>!approvedCheckKeys.has(`${shift.user_id}:${shift.event_id}:${shift.workplace_id}`));const people=new Map(profileRows.map(p=>[p.id,p]));const eventMap=new Map(eventRows.map(e=>[e.id,e]));const workplaceMap=new Map(workplaceRows.map(w=>[w.id,w]));const shiftMap=new Map(shiftRows.map(x=>[x.id,x]));const activeSessionByShift=new Map(sessionRows.filter(ws=>ws.shift_id).map(ws=>[ws.shift_id!,ws]));const responsibleKeys=new Set(responsibleRows.map(row=>`${row.workplace_id}:${row.user_id}`))
  const activeEventIds=new Set(activeEvents.map(event=>event.id));const operationalAlertRows=alertRows.filter(alert=>activeEventIds.has(alert.event_id))
  const activePersonnel=sessionRows.flatMap(ws=>{const person=people.get(ws.user_id);const shift=ws.shift_id?shiftMap.get(ws.shift_id):undefined;if(!person||!shift)return [];const workplace=workplaceMap.get(shift.workplace_id);const isResponsible=responsibleKeys.has(`${shift.workplace_id}:${ws.user_id}`);const isOperationalPerson=isResponsible||person.role==='staff'||person.role==='responsible_lead';if(!isOperationalPerson)return [];return [{sessionId:ws.id,name:person.full_name||'Personeelslid',role:isResponsible?'Verantwoordelijke':'Personeel',title:shift.role_name||'Personeel',workplaceId:shift.workplace_id,workplaceName:workplace?.name||'Werkplek',startedAt:ws.started_at,breaks:(breaksBySession.get(ws.id)||[]).map(row=>({id:row.id,startedAt:row.started_at,endedAt:row.ended_at})),isResponsible}]})
  const activeShiftRows=shiftRows.filter(shift=>{const person=people.get(shift.user_id);const isResponsible=responsibleKeys.has(`${shift.workplace_id}:${shift.user_id}`);return Date.parse(shift.scheduled_start)<=nowMs&&Date.parse(shift.scheduled_end)>=nowMs&&Boolean(person)&&(isResponsible||person?.role==='staff'||person?.role==='responsible_lead')}).map(shift=>{const person=people.get(shift.user_id);const session=activeSessionByShift.get(shift.id);const sessionBreakList=session?(breaksBySession.get(session.id)||[]):[];return {shiftId:shift.id,name:person?.full_name||'Personeelslid',scheduledStart:shift.scheduled_start,actualStart:session?.started_at||null,status:(session?(sessionBreakList.some(row=>!row.ended_at)?'PAUZE':'WERKT'):'NIET GESTART') as 'WERKT'|'PAUZE'|'NIET GESTART',breaks:sessionBreakList.map(row=>({id:row.id,startedAt:row.started_at,endedAt:row.ended_at}))}}).sort((a,b)=>a.name.localeCompare(b.name,'nl'))
@@ -155,7 +162,7 @@ export default async function Page({searchParams}:{searchParams?:Promise<Dashboa
  }):actionQueue
  return <main className="mx-auto max-w-7xl space-y-7 p-4 pb-28 md:p-8"><RealtimeRefresh/><div className="flex flex-wrap items-end justify-between gap-3"><div><p className="text-xs font-bold tracking-[.2em] text-violet-400">UP TILL DAWN BEHEER</p><h1 className="text-3xl font-black">Operationeel command center</h1><p className="text-muted-foreground">Realtime serverstatus voor personeel, goedkeuringen, help oproepen, taken en synchronisatie.</p></div></div>
  {showFirstUse&&<FirstUseReadiness office={office} pendingApprovals={pendingProfileRows.length} approvedCrew={profileRows.length}/>}
- {failedOverviewSources>0&&<p role="status" className="rounded-xl border border-amber-500/50 p-3 text-sm text-muted-foreground">Een deel van de realtime beheergegevens is tijdelijk niet beschikbaar. De beschikbare onderdelen blijven bruikbaar.</p>}
+ {failedOverviewSources>0&&<p role="status" data-admin-overview-partial className="rounded-xl border border-amber-500/50 p-3 text-sm text-muted-foreground">Een deel van de realtime beheergegevens is tijdelijk niet beschikbaar. De beschikbare onderdelen blijven bruikbaar.</p>}
  <AdminActionCenter items={scopedActionQueue}/>
  <section className="space-y-3 rounded-2xl border p-4">
   <div className="flex items-center justify-between gap-3"><div><h2 className="text-xl font-bold">Event command centers</h2><p className="text-sm text-muted-foreground">Lopende en eerstvolgende evenementen met directe toegang tot readiness, briefing, inventory, guestlist en sales.</p></div></div>
