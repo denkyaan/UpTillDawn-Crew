@@ -14,6 +14,7 @@ import { EventDocumentsPanel } from '@/components/crew/event-documents-panel'
 import { nlStatus } from '@/lib/ui-nl'
 import { requestUiLocale } from '@/lib/server-locale'
 import { createClient } from '@/lib/supabase/crew-server'
+import {withRequestDeadline} from '@/lib/request-deadline'
 import { boundedQueries } from '@/lib/administration/bounded-queries'
 import { getCurrentUser } from '@/lib/actions/auth'
 import { applyEventTemplate, captureEventTemplate, createEvent } from '@/lib/actions/events'
@@ -26,6 +27,16 @@ import {
   updateEvent,
 } from '@/lib/actions/uptilldawn'
 
+const unconfirmedSetupRead={data:null,error:{code:'event_setup_read_unconfirmed'}}
+function boundedSetupRead<T>(build:(signal:AbortSignal)=>PromiseLike<T>){
+  return withRequestDeadline(3400,build).catch(()=>unconfirmedSetupRead)
+}
+const workplaceSetupCopy={
+ nl:{unavailable:'Werkplekken konden niet worden geladen. Probeer opnieuw vóór je een werkplek toevoegt of iemand toewijst.',nameLabel:'Naam werkplek',descriptionLabel:'Omschrijving (optioneel)',start:'Standaard beginuur',end:'Standaard einduur',zone:'Tijdzone van je toestel',help:'De uren van het evenement zijn alvast ingevuld. Pas ze aan als de standaarddienst afwijkt.'},
+ fr:{unavailable:'Impossible de charger les postes. Réessayez avant d’ajouter un poste ou d’affecter quelqu’un.',nameLabel:'Nom du poste',descriptionLabel:'Description (facultative)',start:'Heure de début par défaut',end:'Heure de fin par défaut',zone:'Fuseau horaire de votre appareil',help:'Les heures de l’événement sont préremplies. Modifiez-les si le service par défaut est différent.'},
+ en:{unavailable:'Could not load workplaces. Retry before adding a workplace or assigning someone.',nameLabel:'Workplace name',descriptionLabel:'Description (optional)',start:'Default start time',end:'Default end time',zone:'Your device’s time zone',help:'The event times are prefilled. Adjust them if the default shift uses different hours.'},
+ de:{unavailable:'Arbeitsplätze konnten nicht geladen werden. Versuche es erneut, bevor du einen Arbeitsplatz hinzufügst oder jemanden einteilst.',nameLabel:'Name des Arbeitsplatzes',descriptionLabel:'Beschreibung (optional)',start:'Standardbeginn',end:'Standardende',zone:'Zeitzone deines Geräts',help:'Die Veranstaltungszeiten sind vorausgefüllt. Passe sie an, wenn die Standardschicht andere Zeiten hat.'},
+} as const
 const input='rounded-lg border bg-background p-3'
 
 export default async function Page({searchParams,workspace='crew'}:{searchParams?:Promise<{event?:string;workplace_setup?:string}>;workspace?:EventCommandWorkspace}){
@@ -71,14 +82,14 @@ export default async function Page({searchParams,workspace='crew'}:{searchParams
     <Link prefetch={false} href={retryHref} replace className="rounded-lg border px-3 py-2 text-sm font-bold">{recoveryCopy.retry}</Link>
   </div>
   const templateResult=user.isAdmin
-    ? await s.from('event_templates').select('id,name,sections,source_event_id,created_at').order('updated_at',{ascending:false})
+    ? await boundedSetupRead(signal=>s.from('event_templates').select('id,name,sections,source_event_id,created_at').order('updated_at',{ascending:false}).abortSignal(signal))
     : {data:[],error:null}
   const peopleResult=user.isAdmin
     ? await s.rpc('upt_visible_operational_profiles',undefined,{get:true}).select('id,full_name,preferred_workplace_id').eq('approved',true).order('full_name')
     : {data:[],error:null}
   const [workplacesResult,adminShiftsResult]=user.isAdmin
     ? await Promise.all([
-        s.from('workplaces').select('id,event_id,name,is_active,catalog_workplace_id').order('sort_order'),
+        boundedSetupRead(signal=>s.from('workplaces').select('id,event_id,name,is_active,catalog_workplace_id').order('sort_order').abortSignal(signal)),
         s.from('shifts').select('id,event_id,workplace_id,user_id,role_name,scheduled_start,scheduled_end,status,shift_kind').order('scheduled_start'),
       ])
     : [{data:[],error:null},{data:[],error:null}]
@@ -88,7 +99,9 @@ export default async function Page({searchParams,workspace='crew'}:{searchParams
   const people=peopleResult.data||[]
   const activeEvents=events.filter(event=>event.status!=='archived')
   const archivedEvents=events.filter(event=>event.status==='archived').sort((a,b)=>Number(b.id===params.event)-Number(a.id===params.event)||Date.parse(b.archived_at||b.end_at)-Date.parse(a.archived_at||a.end_at))
-  const workplaces=workplacesResult.data||[]
+  const workplaceListKnown=!workplacesResult.error
+  const workplaces=workplaceListKnown?(workplacesResult.data||[]):[]
+  const workplaceCopy=workplaceSetupCopy[locale]
   const adminShifts=adminShiftsResult.data||[]
   const membershipsKnown=!membershipResult.error
   const availabilityKnown=!availabilityResult.error
@@ -154,6 +167,7 @@ export default async function Page({searchParams,workspace='crew'}:{searchParams
     {eventsResult.error&&retryRead(recoveryCopy.events)}
     {!eventsResult.error&&!membershipsKnown&&retryRead(recoveryCopy.members)}
     {!eventsResult.error&&!availabilityKnown&&retryRead(recoveryCopy.availability)}
+    {!eventsResult.error&&user.isAdmin&&!workplaceListKnown&&retryRead(workplaceCopy.unavailable)}
     {focusedArchiveId&&archiveCenter}
     {user.isAdmin&&<AdminOnly><form id="event-aanmaken" action={createEvent} className="grid scroll-mt-24 gap-3 rounded-2xl border p-4">
       <input type="hidden" name="event_workspace" value={workspace}/>
@@ -362,7 +376,7 @@ export default async function Page({searchParams,workspace='crew'}:{searchParams
           </div>}
 
           {user.isAdmin&&<AdminOnly><div className="space-y-4">
-            {(staffingKnown||!eventWorkplaces.length)&&<section className="space-y-3 rounded-xl border p-3">
+            {(staffingKnown||(workplaceListKnown&&!eventWorkplaces.length))&&<section className="space-y-3 rounded-xl border p-3">
               {staffingKnown&&<div className="flex items-center justify-between gap-2">
                 <div>
                   <h3 className="font-bold">Beschikbare mensen</h3>
@@ -371,13 +385,15 @@ export default async function Page({searchParams,workspace='crew'}:{searchParams
                 <span className="text-sm text-muted-foreground">{canRows.length}</span>
               </div>}
 
-              {!eventWorkplaces.length&&<div className="rounded-xl border border-amber-500/40 p-3">
+              {workplaceListKnown&&!eventWorkplaces.length&&<div className="rounded-xl border border-amber-500/40 p-3">
                 <p className="text-sm font-semibold">Maak eerst minstens één werkplek voor dit evenement.</p>
                 <form action={addWorkplace} className="mt-3 grid gap-2 md:grid-cols-2">
                   <input type="hidden" name="event_id" value={event.id}/>
-                  <input name="name" required maxLength={200} placeholder="Nieuwe werkplek" className={input}/>
-                  <input name="description" maxLength={1000} placeholder="Omschrijving (optioneel)" className={input}/>
-                  <input type="hidden" name="sort_order" value="0"/>
+                  <label data-no-translate className="grid gap-1 text-sm">{workplaceCopy.nameLabel}<input name="name" required maxLength={200} className={input}/></label>
+                  <label data-no-translate className="grid gap-1 text-sm">{workplaceCopy.descriptionLabel}<input name="description" maxLength={1000} className={input}/></label>
+                  <div data-no-translate><DateInput name="default_shift_start" initial={event.start_at} label={workplaceCopy.start} timeZoneLabel={workplaceCopy.zone}/></div>
+                  <div data-no-translate><DateInput name="default_shift_end" initial={event.end_at} label={workplaceCopy.end} timeZoneLabel={workplaceCopy.zone}/></div>
+                  <p data-no-translate className="text-sm text-muted-foreground md:col-span-2">{workplaceCopy.help}</p>
                   <button className="rounded-xl bg-violet-600 px-4 py-3 font-bold text-white md:col-span-2">WERKPLEK TOEVOEGEN</button>
                 </form>
               </div>}

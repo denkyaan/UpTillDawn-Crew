@@ -3,6 +3,10 @@ import {createServer} from 'node:http'
 import {readFile} from 'node:fs/promises'
 import {resolve} from 'node:path'
 import {chromium} from 'playwright'
+import {decode} from '../../lib/migration/wire.ts'
+
+const verifySetup=process.env.UPT_EVENT_WORKPLACE_SETUP_ONLY==='1'
+const reproduceSetup=verifySetup&&process.env.UPT_EVENT_WORKPLACE_SETUP_BEFORE==='1'
 
 const database='http://127.0.0.1:54321'
 assert.equal(process.env.BOT_SUPABASE_URL,database,'DISPOSABLE_CI_DATABASE_REQUIRED')
@@ -32,23 +36,49 @@ const copy={
  en:['Unable to load events.','Try again','Unable to load event templates.'],
  de:['Veranstaltungen konnten nicht geladen werden.','Erneut versuchen','Veranstaltungsvorlagen konnten nicht geladen werden.'],
 }
+const workplaceCopy={
+ nl:['Werkplekken konden niet worden geladen.','Naam werkplek','Omschrijving (optioneel)'],
+ fr:['Impossible de charger les postes.','Nom du poste','Description (facultative)'],
+ en:['Could not load workplaces.','Workplace name','Description (optional)'],
+ de:['Arbeitsplätze konnten nicht geladen werden.','Name des Arbeitsplatzes','Beschreibung (optional)'],
+}
 let browser
 try {
  browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||undefined,args:['--no-sandbox']})
  for(const [locale,[error,retry,templatesError]] of Object.entries(copy)){
   await Promise.all([false,true].map(async mobile=>{
    const ctx=await browser.newContext({locale,viewport:{width:mobile?390:1280,height:844},serviceWorkers:'block',isMobile:mobile,hasTouch:mobile})
-   let down=false,templatesDown=false,writes=0,admin=true
+   let down=false,templatesDown=false,writes=0,admin=true, stalled=null
+   const pending=[],submissions=[]
    try{
     await ctx.addCookies([{name:'sb-127-auth-token',value:'base64-'+encode(session),url:origin},{name:'uptilldawn-language',value:locale,url:origin},{name:'uptilldawn-language-source',value:'account',url:origin}])
     await ctx.routeWebSocket('**/*',ws=>ws.close())
     await ctx.route('**/*',async r=>{
      const loc=new URL(r.request().url()),method=r.request().method(),key=loc.pathname.split('/').at(-1)
      if(loc.origin===origin&&!loc.pathname.startsWith('/api'))return r.continue()
+     if(verifySetup&&loc.origin===origin&&method==='POST'&&loc.pathname==='/api/migration/actions'){
+      assert.equal(r.request().headers()['x-uptilldawn-action-hint'],'lib/actions/uptilldawn.ts#addWorkplace')
+      const body=await new Response(r.request().postDataBuffer(),{headers:{'content-type':r.request().headers()['content-type']}}).formData()
+      const [fields]=decode(JSON.parse(body.get('_args')),body)
+      assert.equal(fields.get('event_id'),eventId)
+      assert.equal(fields.get('name'),'Synthetic work station')
+      const hours=['default_shift_start','default_shift_end'].map(field=>fields.get(field))
+      submissions.push(hours)
+      if(reproduceSetup){
+       assert.deepEqual(hours,[null,null])
+       return r.fulfill({status:422,json:{error:'Fixture missing required workplace hours'}})
+      }
+      assert.deepEqual(hours,[event.start_at,event.end_at])
+      assert.equal(fields.get('sort_order'),null)
+      return r.fulfill({status:200,json:{value:['undefined']}})
+     }
      if((loc.origin===origin&&method==='POST')||(loc.origin===database&&(method==='PATCH'||method==='DELETE'||method==='PUT'||method==='POST'&&!loc.pathname.startsWith('/rest/v1/rpc/'))))writes++
      if(loc.origin!==database)return r.fulfill({status:404,json:{}})
      const headers={'access-control-allow-origin':origin,'access-control-allow-headers':'*','access-control-allow-methods':'GET,POST,HEAD,OPTIONS'}
      if(method==='OPTIONS')return r.fulfill({status:204,headers})
+     const exactWorkplaceList=key==='workplaces'&&loc.searchParams.get('select')?.includes('catalog_workplace_id')
+     if(stalled&&(key===stalled||stalled==='workspace'&&exactWorkplaceList))
+      return new Promise(resolve=>pending.push(async()=>{await r.abort().catch(()=>{});resolve()}))
      if((key==='events'&&down)||(key==='event_templates'&&templatesDown))return r.fulfill({status:400,headers,json:{code:'PGRST000',message:'PRIVATE diagnostic'}})
      const context=admin?profile:{...profile,role:'responsible_lead',effective_role:'responsible_lead'}
      const json=key==='upt_current_session_context'?[context]:loc.pathname==='/auth/v1/user'?actor:
@@ -59,7 +89,7 @@ try {
      const result=(r.request().headers().accept||'').includes('application/vnd.pgrst.object')&&Array.isArray(json)?json[0]??null:json
      return r.fulfill({status:200,json:result,headers})
     })
-    for(const mode of ['administration','admin','responsible']){
+    for(const mode of verifySetup?['administration','admin']:['administration','admin','responsible']){
      admin=mode!=='responsible'
      const office=mode==='administration'
      const path=(office?'/portals/administration/modules/events?view=management&':'/events?')+'event='+eventId+(admin?'&workplace_setup=retry':'')
@@ -71,6 +101,53 @@ try {
       down=false
       await page.goto(origin+path)
       await row.waitFor()
+      if(verifySetup){
+       const form=scope.locator('details[open] form').filter({has:page.locator('input[name=name]')}).filter({has:page.locator('input[name=description]')}).first()
+       await form.waitFor()
+       const [workplacesError,name,description]=workplaceCopy[locale]
+       if(!reproduceSetup){
+        assert.equal(await form.getByLabel(name,{exact:true}).count(),1)
+        assert.equal(await form.getByLabel(description,{exact:true}).count(),1)
+       }
+       await form.locator('input[name=name]').fill('Synthetic work station')
+       const [submitted]=await Promise.all([
+        page.waitForResponse(response=>response.request().headers()['x-uptilldawn-action-hint']==='lib/actions/uptilldawn.ts#addWorkplace'),
+        (mobile?form.getByRole('button').tap():form.getByRole('button').click()),
+       ])
+       assert.equal(submitted.status(),reproduceSetup?422:200)
+       await submitted.finished()
+       if(!reproduceSetup){
+        for(const [key,reason] of [['event_templates',templatesError],['workspace',workplacesError]]){
+         stalled=key
+         await page.goto(origin+path,{waitUntil:'domcontentloaded'})
+         for(let attempt=0;!pending.length&&attempt<100;attempt++)await new Promise(r=>setTimeout(r,25))
+         assert.ok(pending.length,'fixture must reach the stalled query')
+         await row.waitFor({timeout:5400})
+         const warning=scope.getByRole('alert').filter({hasText:reason})
+         const reload=warning.getByRole('link',{name:retry,exact:true})
+         await reload.waitFor()
+         assert.equal(await reload.getAttribute('href'),path)
+         if(key==='event_templates'){
+          assert.equal(await scope.locator('select[name=template_id]').isDisabled(),true)
+          assert.equal(await form.count(),1)
+         }else{
+          assert.equal(await form.count(),0)
+          assert.equal(await scope.locator('select[name=template_id]').isEnabled(),true)
+         }
+         stalled=null
+         await (mobile?reload.tap():reload.click())
+         await row.waitFor()
+         await form.waitFor()
+         await warning.waitFor({state:'detached'})
+         assert.equal(page.url(),origin+path)
+         await Promise.all(pending.splice(0).map(stop=>stop()))
+        }
+       }
+       assert.equal(writes,0)
+       assert.equal(submissions.length,office?1:2)
+       console.log(reproduceSetup?'REPRO actual workplace form submits no mandatory hours':'PASS workplace creation submits event hours; template/workplace outages recover separately',mode,locale,mobile?'mobile':'desktop')
+       continue
+      }
       down=true
       await page.reload()
       const alert=scope.getByRole('alert').filter({hasText:error})
