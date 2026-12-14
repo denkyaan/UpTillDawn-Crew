@@ -1,5 +1,6 @@
 'use server'
 
+import {assetMaintenanceTimestamp} from '@/lib/administration/asset-maintenance-clock'
 import { revalidatePath } from '@/lib/save-success'
 import {platformEventTemplateDestination} from '@/lib/events/event-command-navigation'
 import { redirect } from 'next/navigation'
@@ -170,7 +171,7 @@ export async function updateAssetMetadata(fd:FormData){
     p_barcode:String(fd.get('barcode')||'').trim().slice(0,200)||undefined,
     p_serial_number:String(fd.get('serial_number')||'').trim().slice(0,200)||undefined,
     p_location_label:String(fd.get('location_label')||'').trim().slice(0,300)||undefined,
-    p_maintenance_due_at:String(fd.get('maintenance_due_at')||'').trim()||undefined,
+    p_maintenance_due_at:assetMaintenanceTimestamp(fd.get('maintenance_due_at'),fd.get('maintenance_occurrence')),
     p_reorder_threshold:reorder,
     p_unit_cost_cents:unit?Math.round(z.coerce.number().min(0).max(10000000).parse(unit)*100):undefined,
     p_notes:String(fd.get('asset_notes')||'').trim().slice(0,4000)||undefined,

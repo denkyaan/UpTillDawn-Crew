@@ -1,3 +1,4 @@
+import {assetMaintenanceTimestamp} from '../../../lib/administration/asset-maintenance-clock.ts'
 import {notificationInboxIntent} from "../../../lib/notification-inbox-intent.ts"
 // Wave seven B: ten direct-table and post-RPC original admin/crew operations.
 // Source UI and server-side flag stay unchanged; real Main-QA writes disabled.
@@ -110,7 +111,7 @@ export async function megaOperationsResponse(
      p_barcode:option(fd,"barcode",200),
      p_serial_number:option(fd,"serial_number",200),
      p_location_label:option(fd,"location_label",300),
-     p_maintenance_due_at:option(fd,"maintenance_due_at",120),
+     p_maintenance_due_at:assetMaintenanceTimestamp(fd.get('maintenance_due_at'),fd.get('maintenance_occurrence')),
      p_reorder_threshold:reorder,
      p_unit_cost_cents:raw?toCents(raw):undefined,
      p_notes:option(fd,"asset_notes",4000)

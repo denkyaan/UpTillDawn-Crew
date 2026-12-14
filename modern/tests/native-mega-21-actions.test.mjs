@@ -1,4 +1,5 @@
 import test from "node:test"
+import {assetMaintenanceFields} from '../../lib/administration/asset-maintenance-clock.ts'
 import assert from "node:assert/strict"
 import {readFileSync} from "node:fs"
 import {decode,encode} from "../../lib/migration/wire.ts"
@@ -195,6 +196,38 @@ test("asset form uses only the audited RPC with exact arguments",async()=>{
  assert.equal(f.calls.some(x=>x[0]==="update"&&x[1]==="inventory_items"),false)
 })
 
+
+test("stored maintenance times preserve the Belgian calendar day and repeated autumn occurrence",()=>{
+ assert.deepEqual(assetMaintenanceFields(null),{value:"",occurrence:""})
+ assert.deepEqual(assetMaintenanceFields("invalid"),{value:"",occurrence:""})
+ assert.deepEqual(assetMaintenanceFields("2026-12-19T23:30:00Z"),{value:"2026-12-20T00:30",occurrence:""})
+ assert.deepEqual(assetMaintenanceFields("2026-07-19T22:30:00Z"),{value:"2026-07-20T00:30",occurrence:""})
+ assert.deepEqual(assetMaintenanceFields("2026-10-25T00:30:00Z"),{value:"2026-10-25T02:30",occurrence:"earlier"})
+ assert.deepEqual(assetMaintenanceFields("2026-10-25T01:30:00Z"),{value:"2026-10-25T02:30",occurrence:"later"})
+ assert.deepEqual(assetMaintenanceFields("1999-12-29T23:30:00Z"),{value:"1999-12-30T00:30",occurrence:""})
+})
+
+test("asset maintenance uses Belgian wall time and never guesses a repeated autumn hour",async()=>{
+ const name="platform.ts#updateAssetMetadata"
+ for(const [value,occurrence,expected] of [
+  ["2026-12-20T00:30","","2026-12-19T23:30:00.000Z"],
+  ["2026-07-20T00:30","","2026-07-19T22:30:00.000Z"],
+  ["2026-10-25T02:30","earlier","2026-10-25T00:30:00.000Z"],
+  ["2026-10-25T02:30","later","2026-10-25T01:30:00.000Z"],
+  ["","",undefined],
+ ]){
+  const f=fixture()
+  const response=await megaOperationsResponse(request(name,{item_id:task,maintenance_due_at:value,maintenance_occurrence:occurrence}),f.db,id(name))
+  assert.equal(response.status,200)
+  assert.equal(f.calls.find(x=>x[1]==="upt_update_inventory_asset_form")[2].p_maintenance_due_at,expected)
+ }
+ for(const [value,occurrence] of [["2026-03-29T02:30",""],["2026-10-25T02:30",""],["2026-10-25T02:30","third"]]){
+  const f=fixture()
+  const response=await megaOperationsResponse(request(name,{item_id:task,maintenance_due_at:value,maintenance_occurrence:occurrence}),f.db,id(name))
+  assert.notEqual(response.status,200)
+  assert.equal(f.calls.some(x=>x[1]==="upt_update_inventory_asset_form"),false)
+ }
+})
 
 test("real empty browser form reads exactly once; dismissal requires valid confirmation",async()=>{
  const name="uptilldawn.ts#markAllNotificationsRead",action=id(name)
