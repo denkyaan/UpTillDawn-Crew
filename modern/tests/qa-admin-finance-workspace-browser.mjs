@@ -36,6 +36,22 @@ const attachmentConfirmation={
  en:'Saving the attachment could not be confirmed.',
  de:'Das Speichern des Anhangs ist nicht bestätigt.',
 }
+const shellAiOnly=process.env.UPT_FINANCE_SHELL_AI_ONLY==='1'
+const shellAiLabels={
+ nl:['Administratie AI','Welke operationele problemen vragen aandacht?','Administratieve AI-assistent'],
+ fr:['IA administrative','Quels problèmes opérationnels demandent une attention ?','Assistant IA administratif'],
+ en:['Administration AI','Which operational issues need attention?','Administration AI assistant'],
+ de:['Verwaltungs-KI','Welche betrieblichen Probleme brauchen Aufmerksamkeit?','Verwaltungs-KI-Assistent'],
+}
+const panelAssets=shellAiOnly?Object.entries(JSON.parse(await readFile(resolve(root,'.vite/manifest.json'),'utf8')))
+ .filter(([path])=>path.split('?')[0].endsWith('/components/layout/admin-ai-panel.tsx')):[]
+if(shellAiOnly)assert.equal(panelAssets.length,1,'AI panel stays in a separate production chunk')
+const panelAsset=panelAssets[0]?.[1].file??null
+const ledgerDeadlineOnly=process.env.UPT_FINANCE_LEDGER_DEADLINE_ONLY==='1'
+const ledgerDeadlineBefore=ledgerDeadlineOnly&&process.env.UPT_FINANCE_LEDGER_DEADLINE_BEFORE==='1'
+const ledgerRetryCopy={
+ nl:'Opnieuw controleren',fr:'Vérifier à nouveau',en:'Check again',de:'Erneut prüfen',
+}
 const linesOnly=process.env.UPT_FINANCE_LINES_ONLY==='1'
 const cataloguesOnly=process.env.UPT_FINANCE_CATALOGUES_ONLY==='1'
 const fixtureId=(prefix,i)=>prefix+'000000-0000-4000-8000-'+String(i).padStart(12,'0')
@@ -70,6 +86,13 @@ const lineCopy={
  en:['Invoice lines could not all be loaded.','Reload invoice lines','Add invoice line'],
  de:['Nicht alle Rechnungspositionen konnten geladen werden.','Rechnungspositionen erneut laden','Rechnungsposition hinzufügen'],
 }
+async function expectValue(read,expected){
+ for(let attempt=0;attempt<80;attempt++){
+  if(read()===expected)return
+  await new Promise(resolve=>setTimeout(resolve,100))
+ }
+ assert.equal(read(),expected)
+}
 let browser
 try{
  browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||undefined,args:['--no-sandbox']})
@@ -77,6 +100,8 @@ try{
   const context=await browser.newContext({locale,viewport:{width:mobile?390:1280,height:844},serviceWorkers:'block',isMobile:mobile,hasTouch:mobile})
   const page=await context.newPage()
   page.setDefaultTimeout(12_000)
+  let panelLoads=0
+  let holdLedger=false,ledgerStarted=0,releaseLedger=()=>{}
   let draftSaves=0,unexpectedWrites=0,lineFixture=cataloguesOnly,incompleteLines=false,ledgerOutage=false
   let relatedFixture=false,failedRelated='',failedScan=false,expandedAttachments=false,originalFixture=''
   const originalReads=[]
@@ -85,10 +110,12 @@ try{
   let failCatalogue=null
   const headers={'access-control-allow-origin':origin,'access-control-allow-headers':'*','access-control-allow-methods':'GET,POST,HEAD,OPTIONS','access-control-expose-headers':'Content-Range'}
   try{
+   if(ledgerDeadlineOnly)await page.clock.install()
    await context.addCookies([{name:'sb-127-auth-token',value:'base64-'+encode(session),url:origin},{name:'uptilldawn-language',value:locale,url:origin},{name:'uptilldawn-language-source',value:'account',url:origin}])
    await context.routeWebSocket('**/*',ws=>ws.close())
    await context.route('**/*',async r=>{
     const loc=new URL(r.request().url()),method=r.request().method(),key=loc.pathname.split('/').at(-1)
+    if(panelAsset&&loc.origin===origin&&loc.pathname==='/'+panelAsset)panelLoads++
     if(loc.origin===origin&&!loc.pathname.startsWith('/api'))return r.continue()
     if(loc.origin===origin&&method==='POST'&&loc.pathname==='/api/migration/actions'){
      const action=r.request().headers()['x-uptilldawn-action-hint']
@@ -116,6 +143,11 @@ try{
      const pageRows=rows.slice(offset,offset+limit)
      if(failCatalogue===key&&offset===500)return r.fulfill({status:200,json:[],headers:{...headers,'content-range':'*/501'}})
      return r.fulfill({status:200,json:pageRows,headers:{...headers,'content-range':`${offset}-${offset+pageRows.length-1}/501`}})
+    }
+    if(ledgerDeadlineOnly&&holdLedger&&key==='upt_administration_finance_summary'){
+     ledgerStarted++
+     await new Promise(resolve=>{releaseLedger=resolve})
+     return r.abort().catch(()=>{})
     }
     if(lineFixture&&ledgerOutage&&key==='upt_administration_finance_summary')return r.fulfill({status:503,json:{code:'PGRST000',message:'PRIVATE diagnostic'},headers:{...headers,'retry-after':'0','access-control-expose-headers':'Retry-After'}})
     if(lineFixture&&key==='admin_financial_lines'){
@@ -164,6 +196,72 @@ try{
     if((r.request().headers().accept||'').includes('application/vnd.pgrst.object')&&Array.isArray(json))json=json[0]??null
     return r.fulfill({status:200,json,headers:{...headers,'content-range':Array.isArray(json)&&json.length===0?'*/0':'0-0/'+(Array.isArray(json)?json.length:1)}})
    })
+   if(shellAiOnly){
+    const [officeLabel,adminInput,officeTitle]=shellAiLabels[locale]
+    for(const target of [finance,'/portals/administration/finance']){
+     const url=origin+target
+     const loaded=panelLoads
+     await page.goto(url,{waitUntil:'domcontentloaded'})
+     const launcher=page.locator('button[aria-expanded].bg-violet-600').filter({has:page.locator('span[class="sm:hidden"]')})
+     await launcher.waitFor()
+     assert.equal(panelLoads,loaded,'the closed panel does not load its client chunk')
+     await (mobile?launcher.tap():launcher.click())
+     await page.getByPlaceholder(adminInput,{exact:true}).waitFor()
+     assert.ok(panelLoads>loaded,'opening the panel loads its client chunk')
+     const workspaceTabs=launcher.locator('xpath=..').locator('button[aria-pressed]')
+     assert.equal(await workspaceTabs.count(),2)
+     const officeTab=workspaceTabs.last()
+     assert.ok((await officeTab.textContent())?.trim(),officeLabel)
+     await (mobile?officeTab.tap():officeTab.click())
+     await page.getByRole('heading',{name:officeTitle,exact:true}).waitFor()
+     const adminTab=workspaceTabs.first()
+     await (mobile?adminTab.tap():adminTab.click())
+     await page.getByPlaceholder(adminInput,{exact:true}).waitFor()
+     await page.evaluate(()=>window.dispatchEvent(new CustomEvent('uptilldawn-navigation-expanded',{detail:{open:true}})))
+     await page.getByPlaceholder(adminInput,{exact:true}).waitFor({state:'detached'})
+     assert.equal(await launcher.getAttribute('aria-expanded'),'false')
+     assert.equal(page.url(),url)
+     assert.equal(draftSaves+unexpectedWrites,0)
+     console.log('PASS AI client panel stays lazy and keeps both workspaces',target,locale,mobile?'mobile':'desktop')
+    }
+    continue
+   }
+   if(ledgerDeadlineOnly){
+    for(const target of [finance,'/portals/administration/finance']){
+     const url=origin+target+'?fixture=ledger'
+     holdLedger=true
+     ledgerStarted=0
+     lineFixture=true
+     await financeEvidence?.start(page)
+     await page.goto(url,{waitUntil:'domcontentloaded'})
+     await expectValue(()=>ledgerStarted,1)
+     await page.clock.fastForward(8050)
+     const unavailable=page.locator('[data-finance-ledger-unavailable]')
+     if(ledgerDeadlineBefore){
+      assert.equal(await unavailable.count(),0)
+      assert.equal(await page.locator('#finance-document-'+id).count(),0)
+      holdLedger=false
+      releaseLedger()
+      await financeEvidence?.finish(page)
+      console.log('REPRO ledger view never offers retry after request stalls',target,locale,mobile?'mobile':'desktop')
+      continue
+     }
+     await unavailable.getByRole('alert').waitFor()
+     assert.equal(await page.locator('#finance-document-'+id).count(),0)
+     assert.equal(page.url(),url)
+     holdLedger=false
+     releaseLedger()
+     const retry=unavailable.getByRole('link',{name:ledgerRetryCopy[locale],exact:true})
+     await (mobile?retry.tap():retry.click())
+     await page.locator('#finance-document-'+id).waitFor()
+     assert.equal(await unavailable.count(),0)
+     assert.equal(page.url(),url)
+     assert.equal(draftSaves+unexpectedWrites,0)
+     await financeEvidence?.finish(page)
+     console.log('PASS stalled ledger can recover without writes in the same portal',target,locale,mobile?'mobile':'desktop')
+    }
+    continue
+   }
    if(attachmentConfirmationOnly){
     for(const target of [finance,'/portals/administration/finance']){
      const url=origin+target+'?attachmentUnconfirmed=1'
@@ -406,7 +504,7 @@ try{
    assert.deepEqual(otherPortals,[])
    console.log('PASS Admin invoice filters/detail/Peppol/billing, bank-to-finance and sandbox contact save',locale,mobile?'mobile':'desktop')
   }catch(error){console.error('Admin-only finance fixture route',locale,mobile?'mobile':'desktop',new URL(page.url()).pathname);throw error}
-  finally{await context.close()}
+  finally{releaseLedger();await context.close()}
  }
  financeEvidence?.write()
 }finally{await browser?.close();await new Promise(r=>server.close(r))}

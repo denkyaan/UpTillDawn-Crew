@@ -16,6 +16,7 @@ import { financialAttachmentPayload } from '@/lib/administration/financial-attac
 import Link from 'next/link'
 import {parseDocumentBalanceEvidence} from '@/lib/administration/document-balance-evidence'
 import {creditNoteDraftCurrency,creditNoteSourceKinds,creditNoteSourceStatuses,creditNoteSourceOptionId,isCreditNoteSource} from '@/lib/administration/credit-note-source'
+import {withRequestDeadline} from '@/lib/request-deadline'
 import {boundedQueries} from '@/lib/administration/bounded-queries'
 import {readCompleteRowPages} from '@/lib/complete-row-pages'
 import { revalidatePath } from 'next/cache'
@@ -605,10 +606,11 @@ export default async function FinancePage({searchParams,adminTool=false}:{search
  // When the ledger contains no documents, payment, reminder, line, attachment
  // and document listings must also be empty: avoid five RLS/PostgREST reads.
  // Counterparty and event lookups remain live so new drafts work normally.
- const ledgerSummary=await (supabase as unknown as SupabaseClient).rpc('upt_administration_finance_summary')
- if(ledgerSummary.error||!ledgerSummary.data)return <main className="mx-auto max-w-5xl space-y-3 p-4 pb-28 md:p-8">
+ const ledgerSummary=await withRequestDeadline(7500,signal=>(supabase as unknown as SupabaseClient)
+  .rpc('upt_administration_finance_summary').abortSignal(signal)).catch(()=>null)
+ if(!ledgerSummary||ledgerSummary.error||!ledgerSummary.data)return <main className="mx-auto max-w-5xl space-y-3 p-4 pb-28 md:p-8">
   <h1 className="text-3xl font-black">{t.title}</h1>
-  <div data-finance-ledger-unavailable className="space-y-2 rounded-lg border p-3">
+  <div data-finance-ledger-unavailable data-no-translate className="space-y-2 rounded-lg border p-3">
    <p role="alert">{balanceStatus[locale][0]}</p><a className="underline" href="">{balanceStatus[locale][1]}</a>
   </div>
  </main>

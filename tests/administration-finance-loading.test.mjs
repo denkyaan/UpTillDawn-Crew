@@ -8,20 +8,21 @@ import {runInNewContext} from 'node:vm'
 import ts from 'typescript'
 import {peppolFieldLabels,localeIndex} from '../lib/administration/peppol-copy.ts'
 import {parseDocumentBalanceEvidence} from '../lib/administration/document-balance-evidence.ts'
+import {withRequestDeadline} from '../lib/request-deadline.ts'
 import {boundedQueries} from '../lib/administration/bounded-queries.ts'
 import {readCompleteRowPages} from '../lib/complete-row-pages.ts'
 import {eligiblePaymentReminder} from '../lib/administration/payment-reminder-draft.ts'
 
 const require=createRequire(import.meta.url)
 const source=readFileSync('app/(app)/portals/administration/finance/page.tsx','utf8')
-function financePage(db){
+function financePage(db,deadline=withRequestDeadline){
  const constants=source.slice(source.indexOf('const copy ='),source.indexOf('async function financeAccess('))
  const page=source.slice(source.indexOf('export default async function FinancePage('))
  const compiled=ts.transpileModule(constants+page,{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.CommonJS,jsx:ts.JsxEmit.ReactJSX}}).outputText
  const exported={}
  const actions=Object.fromEntries([...source.matchAll(/async function (\w+)\(/g)].map(match=>[match[1],()=>null]))
  runInNewContext(compiled,{
-  ...actions,exports:exported,require,boundedQueries,readCompleteRowPages,eligiblePaymentReminder,financeWorkspaceField,financeWorkspacePath,parseDocumentBalanceEvidence,URLSearchParams,
+  ...actions,exports:exported,require,boundedQueries,withRequestDeadline:deadline,readCompleteRowPages,eligiblePaymentReminder,financeWorkspaceField,financeWorkspacePath,parseDocumentBalanceEvidence,URLSearchParams,
   creditNoteDraftCurrency,creditNoteSourceKinds,creditNoteSourceStatuses,creditNoteSourceOptionId,
   financeAccess:async()=>({supabase:db,isAdmin:true}),requestUiLocale:async()=> 'en',
   Link:()=>null,PeppolDocumentFields:()=>null,InvoiceLineCsvImport:()=>null,CloudmersiveOcrPreview:()=>null,LocalDocumentOcrPreview:()=>null,BillingAddressFields:()=>null,peppolFieldLabels,localeIndex,
@@ -85,7 +86,7 @@ test('an empty ledger does not issue any document-related reads',async()=>{
  const queried=[]
  const db={
   from:name=>{queried.push(name);return query({data:[],count:0,error:null})},
-  rpc:name=>{queried.push(name);return Promise.resolve({data:summary,error:null})},
+  rpc:name=>{queried.push(name);return query({data:summary,error:null})},
  }
  const result=await financePage(db)({searchParams:Promise.resolve({})})
  assert.ok(result)
@@ -95,7 +96,7 @@ test('an empty ledger does not issue any document-related reads',async()=>{
 test('a failed document-balance lookup suppresses document controls while leaving exact ledger totals',async()=>{
  const db={
   from:()=>query({data:[],error:null}),
-  rpc:name=>Promise.resolve(name==='upt_administration_finance_summary'?{data:{...summary,documents:'1'},error:null}:{data:null,error:{message:'Denied'}}),
+  rpc:name=>query(name==='upt_administration_finance_summary'?{data:{...summary,documents:'1'},error:null}:{data:null,error:{message:'Denied'}}),
  }
  const result=await financePage(db)({searchParams:Promise.resolve({})})
  const tree=JSON.stringify(result)
@@ -108,13 +109,33 @@ test('a failed document-balance lookup suppresses document controls while leavin
 test('an unavailable ledger offers an in-place retry before querying more finance data',async()=>{
  const db={
   from:()=>assert.fail('document data must not load before the ledger is available'),
-  rpc:name=>{assert.equal(name,'upt_administration_finance_summary');return Promise.resolve({data:null,error:{message:'PRIVATE diagnostic'}})},
+  rpc:name=>{assert.equal(name,'upt_administration_finance_summary');return query({data:null,error:{message:'PRIVATE diagnostic'}})},
  }
  const result=await financePage(db)({searchParams:Promise.resolve({})})
  const tree=JSON.stringify(result)
  assert.match(tree,/data-finance-ledger-unavailable/)
  assert.match(tree,/href":""/)
  assert.doesNotMatch(tree,/PRIVATE diagnostic|Mark as paid/)
+})
+
+test('a stalled ledger aborts and renders the same in-place retry before other reads',async()=>{
+ let activeSignal
+ const db={
+  from:()=>assert.fail('document data must not load before the ledger is available'),
+  rpc:name=>{
+   assert.equal(name,'upt_administration_finance_summary')
+   return query(null,()=>{},(key,args)=>{
+    assert.equal(key,'abortSignal')
+    activeSignal=args[0]
+   })
+  },
+ }
+ const page=financePage(db,(ms,load)=>{assert.equal(ms,7500);return withRequestDeadline(15,load)})
+ const tree=JSON.stringify(await page({searchParams:Promise.resolve({})}))
+ assert.equal(activeSignal?.aborted,true)
+ assert.match(tree,/data-finance-ledger-unavailable/)
+ assert.match(tree,/href":""/)
+ assert.doesNotMatch(tree,/Mark as paid/)
 })
 
 test('empty RLS ledger renders without requesting document-scoped tables or balances',async()=>{
@@ -128,7 +149,7 @@ test('empty RLS ledger renders without requesting document-scoped tables or bala
   rpc:name=>{
    started.push(name)
    if(name==='upt_administration_document_balances')balances++
-   return Promise.resolve({data:name==='upt_administration_finance_summary'?summary:[],error:null})
+   return query({data:name==='upt_administration_finance_summary'?summary:[],error:null})
   },
  }
  const render=financePage(db)
@@ -158,7 +179,7 @@ test('credit-note invoice choices use their own eligible, complete catalogue',as
  const archive=originalRows.at(-1),selections=[]
  let incomplete=false
  const db={
-  rpc:name=>Promise.resolve({data:name==='upt_administration_finance_summary'?{...summary,documents:'501'}:[],error:null}),
+  rpc:name=>query({data:name==='upt_administration_finance_summary'?{...summary,documents:'501'}:[],error:null}),
   from:name=>{
    const result={data:[],count:0,error:null}
    let isCatalogue=false
