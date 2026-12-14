@@ -6,6 +6,7 @@ import { redirect } from 'next/navigation'
 import OperationsClient from './operations-client'
 import {operationsDestination,type OperationsWorkspaceKind} from '@/lib/operations/workspace-navigation'
 import {pendingShiftReviews} from '@/lib/operations/pending-shift-review'
+import {withRequestDeadline} from '@/lib/request-deadline'
 import {requestUiLocale} from '@/lib/server-locale'
 import {translateRuntimeUi} from '@/lib/ui-translation-runtime'
 import type { Tables, Database } from '@/types/crew-database'
@@ -188,16 +189,24 @@ export async function OperationsWorkspace({searchParams,workspace='crew'}:{searc
 
   const [timeReviews,operationalAlerts]=await Promise.all([
     isAdmin
-      ? s.from('time_review_requests').select('*').eq('status','pending').order('created_at')
+      ? withRequestDeadline(7500,signal=>s.from('time_review_requests').select('*').eq('status','pending')
+        .order('created_at').abortSignal(signal)).catch(()=>null)
       : Promise.resolve({data:[],error:null}),
     manager
       ? s.rpc('upt_operational_alerts')
       : Promise.resolve({data:[],error:null}),
   ])
 
-  if(timeReviews.error||operationalAlerts.error){
+  if(operationalAlerts.error){
     return readRetry('alerts','Operationele controles konden niet worden geladen. Probeer opnieuw.')
   }
+  const timeReviewsUnavailable=!timeReviews||Boolean(timeReviews.error)
+  const timeReviewRetryNotice={
+    nl:'Vroegstarts konden niet worden geladen. De andere werkgegevens zijn wel beschikbaar.',
+    en:'Early starts could not be loaded. Other work data is still available.',
+    fr:'Les débuts anticipés n’ont pas pu être chargés. Les autres données de travail restent disponibles.',
+    de:'Frühstarts konnten nicht geladen werden. Die anderen Arbeitsdaten sind weiterhin verfügbar.',
+  }[locale]
 
   type ManagerLiveSession=Database['public']['Functions']['upt_manager_live_sessions']['Returns'][number]
   let handoverScopes:HandoverScope[]=[]
@@ -311,6 +320,7 @@ export async function OperationsWorkspace({searchParams,workspace='crew'}:{searc
     </div>}
     {verifiedSessionShift?.error&&readRetry('driver-shift',workReadFailure,true)}
     {(pendingIns.hasMore||pendingOuts.hasMore)&&readRetry('review-limit',boundedReviews,true)}
+    {isAdmin&&timeReviewsUnavailable&&readRetry('early-reviews',timeReviewRetryNotice,true)}
     <OperationsClient
     workspace={workspace}
     userId={current.id}
@@ -329,7 +339,7 @@ export async function OperationsWorkspace({searchParams,workspace='crew'}:{searc
     liveSessions={liveSessions}
     liveBreaks={liveBreaks}
     crewDirectory={crewDirectory}
-    timeReviews={timeReviews.data||[]}
+    timeReviews={timeReviewsUnavailable?null:(timeReviews?.data||[])}
     operationalAlerts={visibleOperationsAlerts(operationalAlerts.data||[],isAdmin&&params.event&&candidateEventIds.includes(params.event)?params.event:null)}
     focusUserId={params.user||null}
     focusWorkplaceId={params.workplace||null}
