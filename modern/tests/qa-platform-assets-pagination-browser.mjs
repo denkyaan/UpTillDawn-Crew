@@ -1,0 +1,108 @@
+import assert from 'node:assert/strict'
+import {createServer} from 'node:http'
+import {readFile} from 'node:fs/promises'
+import {join,resolve} from 'node:path'
+import {chromium} from 'playwright'
+import {builtBrowserChunkEvidence} from '../tooling/chromium-source-evidence.mjs'
+
+let origin
+const database='http://127.0.0.1:54321'
+assert.equal(process.env.BOT_SUPABASE_URL,database,'DISPOSABLE_CI_DATABASE_REQUIRED')
+const root=resolve(process.env.QA_OFFICE_STATIC_ROOT||new URL('../dist',import.meta.url).pathname)
+const actorId='8bf9ce34-a2c7-4a1f-bfff-76b309e31be4', one='41c1d478-d738-4648-8824-f9ccf21ca701'
+const two='d4e22682-f91f-4d6e-85ea-677123ef9161'
+const actor={id:actorId,email:'qa@example.invalid',aud:'authenticated',role:'authenticated',app_metadata:{},user_metadata:{},identities:[],created_at:'2026-01-01T00:00:00Z'}
+const encode=o=>Buffer.from(JSON.stringify(o)).toString('base64url'), expires_at=Math.floor(Date.now()/1000)+3600
+const session={access_token:encode({alg:'HS256'})+'.'+encode({sub:actorId,exp:expires_at,role:'authenticated',aal:'aal1'})+'.fixture',
+ token_type:'bearer',refresh_token:'fixture-refresh',expires_at,expires_in:3600,user:actor}
+const record=(id,name)=>({id,name,status:'published',start_at:new Date(Date.now()-3600000).toISOString(),end_at:new Date(Date.now()+3600000).toISOString()})
+const events=[record(one,'Synthetic Alpha'),record(two,'Synthetic Beta')]
+const workplace='6cebaa98-4a05-4d49-a0ac-5dd31f8afbed'
+const locales=['nl','en','fr','de']
+const server=createServer(async(req,res)=>{
+ const {pathname}=new URL(req.url,origin), asset=pathname.startsWith('/assets/')||pathname.includes('.')?pathname:'/index.html'
+ const types={js:'application/javascript; charset=utf-8',css:'text/css',html:'text/html; charset=utf-8',json:'application/json'}
+ try{res.setHeader('content-type',types[asset.split('.').at(-1)]||'application/octet-stream');res.end(await readFile(join(root,asset)))}
+ catch{res.statusCode=404;res.end()}
+})
+await new Promise(r=>server.listen(0,'127.0.0.1',r))
+origin='http://127.0.0.1:'+server.address().port
+const evidence=process.env.UPT_LOCAL_ROUTE_SOURCE_MAP==='1'?builtBrowserChunkEvidence({
+ root:resolve(import.meta.dirname,'../..'),dist:root,origin,fixture:'platform-asset-pagination-recovery',
+ tracked:['components/admin/platform-workspace.tsx','components/admin/retry-platform-asset-page.tsx'],
+}):null
+let browser
+try{
+ browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||undefined,args:['--no-sandbox']})
+
+ for(const locale of locales){
+  await Promise.all([false,true].map(async mobile=>{
+   const ctx=await browser.newContext({locale,timezoneId:mobile?'America/New_York':'UTC',serviceWorkers:'block',viewport:{width:mobile?390:1280,height:844},isMobile:mobile,hasTouch:mobile})
+   try{
+    await ctx.addCookies([{name:'sb-127-auth-token',value:'base64-'+encode(session),url:origin},
+     {name:'uptilldawn-language',value:locale,url:origin},{name:'uptilldawn-language-source',value:'account',url:origin}])
+    await ctx.routeWebSocket('**/*',ws=>ws.close())
+    const unexpectedWrites=[],reads=[]
+    let failPage=false
+    const headers={'access-control-allow-origin':origin,'access-control-allow-headers':'*','access-control-allow-methods':'GET,POST,HEAD,OPTIONS'}
+    await ctx.route('**/*',async r=>{
+     const loc=new URL(r.request().url()),method=r.request().method(),key=loc.pathname.split('/').at(-1)
+     if(loc.origin===origin&&!loc.pathname.startsWith('/api'))return r.continue()
+     if(loc.origin!==database)return r.fulfill({status:404,json:{}})
+     if(method==='OPTIONS')return r.fulfill({status:204,headers})
+     if(['PATCH','PUT','DELETE'].includes(method)||(method==='POST'&&(!loc.pathname.includes('/rpc/')||key==='upt_update_inventory_asset_form')))unexpectedWrites.push(key)
+     const offset=Number(loc.searchParams.get('offset')??0), limit=Number(loc.searchParams.get('limit')??'21')
+     if(key==='inventory_items'){
+      reads.push({offset,limit,order:loc.searchParams.get('order')})
+      if(failPage&&offset===20)return r.fulfill({status:403,json:{code:'42501',message:'PRIVATE diagnostic'},headers})
+     }
+     let json=key==='upt_current_session_context'?[{id:actorId,role:'admin',effective_role:'admin',approved:true,account_blocked:false,is_owner:false,full_name:'Fictieve medewerker',email:actor.email,verified_email:actor.email}]:
+      loc.pathname==='/auth/v1/user'?actor:
+      ['upt_is_admin','upt_can_manage_administration'].includes(key)?true:
+      ['upt_chat_unread_total','upt_notification_badge_count'].includes(key)?0:
+      key==='inventory_items'?Array.from({length:21},(_,i)=>({id:'asset-'+i,event_id:two,workplace_id:workplace,name:'Synthetic Asset '+String(i+1).padStart(2,'0'),maintenance_due_at:null,available_quantity:1,total_quantity:1,reorder_threshold:0})).slice(offset,offset+limit):
+      key==='planning_recommendations'?[{id:'98d25261-18b5-48ec-993c-e106bff10564',event_id:two,workplace_id:workplace,role_name:'Fixture Capacity',scheduled_start:'2026-12-19T23:30:00Z',score:75,reasons:[]}]:
+      key==='workplaces'?[{id:workplace,event_id:two,name:'Fixture post B'}]:
+      key==='events'?events:
+      []
+     if((r.request().headers().accept||'').includes('application/vnd.pgrst.object')&&Array.isArray(json))json=json[0]??null
+     return r.fulfill({status:200,json,headers})
+    })
+    const page=await ctx.newPage()
+    page.setDefaultTimeout(7500)
+    await evidence?.start(page)
+    for(const path of ['/admin/platform','/portals/administration/modules/settings?platform=1']){
+     await page.goto(origin+path,{waitUntil:'domcontentloaded'})
+     const words={nl:['Volgende','Vorige','Opnieuw proberen'],en:['Next','Previous','Try again'],fr:['Suivant','Précédent','Réessayer'],de:['Weiter','Zurück','Erneut versuchen']}[locale]
+     const panel=page.locator('#platform-assets')
+     const asset20=panel.locator('summary').filter({hasText:'Synthetic Asset 20'})
+     const asset21=panel.locator('summary').filter({hasText:'Synthetic Asset 21'})
+     await asset20.waitFor()
+     assert.equal(await asset21.count(),0)
+     assert.equal(await panel.locator('details').count(),20)
+     failPage=true
+     await panel.getByRole('link',{name:words[0],exact:true}).click()
+     const failed=panel.getByRole('button',{name:words[2],exact:true})
+     await failed.waitFor()
+     assert.equal(await panel.getByText('PRIVATE diagnostic').count(),0)
+     assert.equal(await asset21.count(),0)
+     assert.equal(new URL(page.url()).searchParams.get('assetsPage'),'2')
+     assert.equal(new URL(page.url()).pathname,new URL(origin+path).pathname)
+     failPage=false
+     await failed.click()
+     await asset21.waitFor()
+     assert.equal(await asset20.count(),0)
+     assert.equal(new URL(page.url()).searchParams.get('assetsPage'),'2')
+     await panel.getByRole('link',{name:words[1],exact:true}).click()
+     await asset20.waitFor()
+     assert.ok(reads.some(query=>query.offset===20&&query.limit===21&&query.order==='name.asc,id.asc'))
+     assert.equal(new URL(page.url()).pathname,new URL(origin+path).pathname)
+    }
+    assert.deepEqual(unexpectedWrites,[])
+    await evidence?.finish(page)
+    console.log(JSON.stringify({locale,mobile,portals:2,asset21Reachable:true,localPageRetry:true,localOnly:true}))
+   }finally{await ctx.close()}
+  }))
+ }
+ evidence?.write()
+}finally{await browser?.close();await new Promise(r=>server.close(r))}

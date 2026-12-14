@@ -5,11 +5,11 @@ import BillingProfile from '@/components/administration/billing-profile'
 
 export const dynamic = "force-dynamic"
 
-export default async function Page({searchParams}:{searchParams:Promise<{billing?:string;audit?:string;platform?:string}>}){
+export default async function Page({searchParams}:{searchParams:Promise<{billing?:string;audit?:string;platform?:string;assetsPage?:string}>}){
  const params=await searchParams
  if(params.platform==="1")return <OfficeAdminOperation back="settings" render={async()=>{
   const {PlatformWorkspace}=await import('@/components/admin/platform-workspace')
-  return <PlatformWorkspace workspace="administration"/>
+  return <PlatformWorkspace workspace="administration" assetsPage={params.assetsPage}/>
  }}/>
  if(params.audit==="1")return <OfficeAdminOperation back="settings" render={AuditPage}/>
  let stage="workspace"
