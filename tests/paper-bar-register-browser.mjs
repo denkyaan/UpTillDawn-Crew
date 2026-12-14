@@ -9,6 +9,7 @@ const photo = 'data:image/svg+xml,%3Csvg xmlns="http://www.w3.org/2000/svg" widt
 const output = await build({stdin:{sourcefile:'paper-bar-fixture.tsx',resolveDir:process.cwd(),loader:'tsx',contents:`
 import {createRoot} from 'react-dom/client'
 import {PaperBarRegister,MerchTileRegister} from './components/crew/paper-bar-register'
+import {StaffBarCheckout} from './components/crew/staff-bar-checkout'
 import {RegisterCatalogEditor} from './components/administration/register-catalog-editor'
 import {RegisterPractice} from './tests/fixtures/register-practice'
 import {prepareRegisterCheckout} from './lib/venue/register-checkout-intent'
@@ -58,6 +59,22 @@ else if(query.get('screen')==='signed-keyboard')root.render(<PaperBarRegister lo
  products={[{id:'sample',name:'Sample',menu:'softs',vouchers:2,available:4}]}
  checkVouchers={()=>new Promise(resolve=>{window.completeCheck=()=>resolve('matching')})}
  recordOrder={async order=>{window.orders.push(order);return true}}/>)
+else if(query.get('screen')==='staff-bar'){
+ const fixtureId=n=>'00000000-0000-4000-8000-'+String(n).padStart(12,'0')
+ const scope={station:'bar',eventId:fixtureId(1),workplaceId:fixtureId(2),workSessionId:fixtureId(3)}
+ const tile={id:fixtureId(4),name:'Fixture cola',color:null,menu:'softs',price:1,available:4}
+ let saved
+ root.render(<><button type="button">Fixture control</button><StaffBarCheckout actorId={fixtureId(5)} scope={scope} locale={query.get('locale')||'nl'}
+  loadCatalogue={async()=>({...scope,tariff:{vouchersPerStrip:5,allowHalf:false},tiles:[tile]})}
+  transport={{
+   checkout:async intent=>{window.orders.push(intent);return new Promise(resolve=>{window.finishReceipt=()=>{
+    saved={...scope,requestId:intent.requestId,receiptId:fixtureId(6),redeemedHalfUnits:2,receivedHalfPieces:0,
+     lines:[{tileId:tile.id,label:tile.name,quantity:1,unitHalfUnits:2}]};
+    resolve({status:'found',receipt:saved})
+   }})},
+   receipt:async()=>saved?{status:'found',receipt:saved}:{status:'absent'},
+  }}/></>)
+}
 else if(query.get('screen')==='admin')root.render(<Catalog/>)
 else if(query.get('screen')==='merch')root.render(<MerchTileRegister locale={query.get('locale')||'nl'} products={[
  {id:'shirt',name:'Shirt',menu:'t-shirts',priceCents:1238,available:4},
@@ -176,6 +193,40 @@ try {
    locale+': precheck must not steal focus after the operator moves it')
   assert.equal(await desktop.evaluate(()=>window.orders.length),0)
   console.log('PASS signed bar keyboard precheck, count, receipt and next',locale)
+ }
+ const staffLabels={
+  nl:['Kassa Drank','Ontvangst geboekt','Volgende bestelling'],
+  en:['Drinks register','Checkout recorded','Next order'],
+  fr:['Caisse boissons','Encaissement enregistré','Commande suivante'],
+  de:['Getränkekasse','Buchung erfasst','Nächste Bestellung'],
+ }
+ for(const [locale,[title,recorded,next]] of Object.entries(staffLabels)){
+  const [,whole,,finish]=localeHalf[locale]
+  for(const moved of [false,true]){
+   await desktop.goto(url+'?screen=staff-bar&locale='+locale)
+   const button=name=>desktop.getByRole('button',{name,exact:true})
+   const tile=desktop.getByRole('button',{name:/^Fixture cola,/})
+   await tile.press('Enter')
+   await button(voucherCheckLabels[locale]).press('Enter')
+   await desktop.waitForFunction(label=>document.activeElement?.getAttribute('aria-label')===label,whole)
+   await desktop.keyboard.press('Enter')
+   await button(finish).press('Enter')
+   await desktop.waitForFunction(()=>typeof window.finishReceipt==='function')
+   if(moved)await button('Fixture control').focus()
+   await desktop.evaluate(()=>window.finishReceipt())
+   await desktop.locator('[data-staff-bar-receipt]').waitFor()
+   const target=moved?button('Fixture control'):desktop.getByText(recorded,{exact:true})
+   assert.equal(await target.evaluate(node=>node===document.activeElement),true,
+    locale+': committed receipt should take focus only if the checkout still owns it')
+   assert.equal(await desktop.evaluate(()=>window.orders.length),1)
+   await button(next).press('Enter')
+   await tile.waitFor()
+   const heading=desktop.getByRole('heading',{name:title,exact:true})
+   assert.equal(await heading.evaluate(node=>node===document.activeElement),true,
+    locale+': keyboard focus should return to the register on the next order')
+   assert.equal(await desktop.evaluate(()=>window.orders.length),1)
+  }
+  console.log('PASS staffed bar receipt and next-order keyboard focus',locale)
  }
  await desktop.goto(url)
  const cup=desktop.getByRole('button',{name:/^Cup/})

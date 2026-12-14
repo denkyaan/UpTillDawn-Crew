@@ -1,5 +1,6 @@
 'use client'
 
+import {useEffect,useRef} from 'react'
 import {PaperBarRegister,type BarOrder} from './paper-bar-register'
 import {StaffBarReceiptDetails} from './staff-register-receipt-details'
 import {useStaffRegister,type StaffRegisterProps} from './use-staff-register'
@@ -26,14 +27,26 @@ function BarSession(props:Props){
  const {locale}=props
  const {state,busy,retry:checkReceipt,verifyCatalogue,releaseTender,resolveInterruptedTender,submit,next:nextOrder,closeUnbooked}=useStaffRegister(props,receipt=>Boolean(receipt.barSummary))
  const [title,checking,unavailable,uncertain,retry,recorded,receiptLabel,next]=copy[locale]
+ const heading=useRef<HTMLHeadingElement>(null)
+ const receiptStatus=useRef<HTMLParagraphElement>(null)
+ const checkoutFocus=useRef<Element|null>(null)
+ useEffect(()=>{
+  if(state.kind!=='confirmed')return
+  const source=checkoutFocus.current
+  checkoutFocus.current=null
+  if(source&&!source.isConnected&&source.ownerDocument.activeElement===source.ownerDocument.body)
+   receiptStatus.current?.focus()
+ },[state.kind])
 
  function submitBar(order:BarOrder){
+  const active=heading.current?.ownerDocument.activeElement
+  checkoutFocus.current=active&&heading.current?.parentElement?.contains(active)?active:null
   return submit({station:'bar',receivedHalfUnits:2*order.collected,receivedHalfPieces:order.receivedHalfPieces,
    tiles:order.lines.map(line=>({tileId:line.productId,quantity:line.quantity,unitVouchers:line.price})),...(order.ecoCup?{ecoCup:order.ecoCup}:{})})
  }
 
  return <section aria-label={title} aria-busy={busy} className="space-y-3">
-  <h2 className="text-xl font-black">{title}</h2>
+  <h2 ref={heading} tabIndex={-1} className="text-xl font-black">{title}</h2>
   {state.kind==='checking'&&<p role="status">{checking}</p>}
   {state.kind==='tender-recovery'&&<StaffInterruptedTender locale={locale} paper={true} busy={busy} resolve={resolveInterruptedTender}/>}
   {(state.kind==='unavailable'||state.kind==='uncertain'||state.kind==='previous-session'||state.kind==='previous-session-closeable')&&<><p role="alert">{state.kind==='unavailable'?unavailable:uncertain}</p>
@@ -48,9 +61,9 @@ function BarSession(props:Props){
     lines.every(line=>latest.tiles.some(tile=>tile.id===line.productId&&tile.price===line.price&&tile.available>=line.quantity&&
      state.catalogue.tiles.some(original=>original.id===tile.id&&original.menu===tile.menu)))))}
    releaseTender={releaseTender} recordOrder={submitBar}/>}
-  {state.kind==='confirmed'&&<><p role="status">{recorded}</p>
+  {state.kind==='confirmed'&&<><p ref={receiptStatus} tabIndex={-1} role="status">{recorded}</p>
    <p>{receiptLabel}: <output data-staff-bar-receipt>{state.receipt.receiptId}</output></p>
    {state.receipt.barSummary&&<StaffBarReceiptDetails locale={locale} receipt={state.receipt.barSummary}/>}
-   <button type="button" disabled={busy} onClick={()=>void nextOrder()}>{next}</button></>}
+   <button type="button" disabled={busy} onClick={()=>{heading.current?.focus();void nextOrder()}}>{next}</button></>}
  </section>
 }
