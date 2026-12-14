@@ -184,6 +184,7 @@ export function ChatClient({channels,defaultChannelId,userId,crewDirectory,isAdm
   const draftFilesRef=useRef(new Map<string,File|null>())
   const initialDraftLoadedRef=useRef(false)
   const draftFallbackRef=useRef<ChatDraftFallback>(new Map())
+  const draftRevision=useRef({body:0,file:0,reply:0})
 
 
   const effectiveSelected=selected&&channels.some(channel=>channel.id===selected)?selected:defaultChannelId||channels[0]?.id||''
@@ -552,6 +553,7 @@ export function ChatClient({channels,defaultChannelId,userId,crewDirectory,isAdm
     const replacement=`@${person.full_name} `
     const next=body.slice(0,mentionState.start)+replacement+body.slice(mentionState.end)
     const cursor=mentionState.start+replacement.length
+    draftRevision.current.body+=1
     setBody(next)
     setSelectedMentionIds(previous=>previous.includes(person.id)?previous:[...previous,person.id])
     setMentionState(null)
@@ -797,6 +799,7 @@ export function ChatClient({channels,defaultChannelId,userId,crewDirectory,isAdm
   async function sendMessage(){
     const trimmed=body.trim()
     if(sendInFlight.current||busy||!effectiveSelected||(!trimmed&&!file))return
+    const submitted={...draftRevision.current}
     sendInFlight.current=true
     setBusy(true)
     setStatus(translateRuntimeUi('Verzenden…',uiLocale))
@@ -806,22 +809,32 @@ export function ChatClient({channels,defaultChannelId,userId,crewDirectory,isAdm
       const mentionIds=selectedMentionIds.filter(id=>presentMentionIds.has(id))
       if(file){
         await enqueueChatPhoto(userId,effectiveSelected,trimmed,file,replyId,mentionIds)
-        setBody('')
-        setFile(null)
-        setFileKey(key=>key+1)
         setStatus(navigator.onLine?'Bestand verzonden.':'Bestand is lokaal bewaard en wordt verzonden zodra je online bent.')
       }else{
         await enqueue(userId,'message',{channel_id:effectiveSelected,body:trimmed,reply_to_message_id:replyId,mention_ids:mentionIds})
-        setBody('')
         setStatus(translateRuntimeUi(navigator.onLine?'Verzonden.':'Bericht staat in de wachtrij.',uiLocale))
       }
-      setReplyTo(null)
-      setPendingDraftReplyId(null)
-      setMentionState(null)
-      setSelectedMentionIds([])
-      draftFilesRef.current.delete(effectiveSelected)
-      persistChatDraft(draftFallbackRef.current,chatDraftKey(userId,effectiveSelected),null)
-      void setTyping(false)
+      // Only clear the submitted values. Edits made while the queue was
+      // saving belong to the next message, even if they repeat the same text.
+      const current=draftRevision.current
+      const sameText=submitted.body===current.body
+      const sameFile=submitted.file===current.file
+      const sameReply=submitted.reply===current.reply
+      if(sameText){
+        setBody('')
+        setMentionState(null)
+        setSelectedMentionIds([])
+        void setTyping(false)
+      }
+      if(sameFile){
+        if(file){setFile(null);setFileKey(key=>key+1)}
+        draftFilesRef.current.delete(effectiveSelected)
+      }
+      if(sameReply){
+        setReplyTo(null)
+        setPendingDraftReplyId(null)
+      }
+      if(sameText&&sameFile&&sameReply)persistChatDraft(draftFallbackRef.current,chatDraftKey(userId,effectiveSelected),null)
       window.setTimeout(()=>void markCurrentRead(),250)
     }catch(error){
       const message=error instanceof Error?error.message:String(error||'')
@@ -1019,7 +1032,7 @@ export function ChatClient({channels,defaultChannelId,userId,crewDirectory,isAdm
                 {!moderated&&!isSystem&&message.body&&<button type="button" disabled={translating===translationKey} onClick={()=>translated!==undefined
                   ?setOriginalMessages(previous=>rememberChatTranslation(previous,originalKey,true))
                   :void translateMessage(message.id,message.body||'',cachedTranslation)} className="underline">{translateRuntimeUi(translated!==undefined?'Origineel':translating===translationKey?'Vertalen…':'Vertaal',uiLocale)}</button>}
-                {!moderated&&selectedChannel.name!=='Up Till Dawn · persoonlijk'&&<button type="button" onClick={()=>{setReplyTo(message);setPendingDraftReplyId(null);requestAnimationFrame(()=>textareaRef.current?.focus())}} className="font-semibold underline">{translateRuntimeUi('Antwoorden',uiLocale)}</button>}
+                {!moderated&&selectedChannel.name!=='Up Till Dawn · persoonlijk'&&<button type="button" onClick={()=>{draftRevision.current.reply+=1;setReplyTo(message);setPendingDraftReplyId(null);requestAnimationFrame(()=>textareaRef.current?.focus())}} className="font-semibold underline">{translateRuntimeUi('Antwoorden',uiLocale)}</button>}
                 {!moderated&&currentState?.can_pin&&<button type="button" onClick={()=>void togglePin(message.id,!isPinned)} className="font-semibold underline">{translateRuntimeUi(isPinned?'Pin verwijderen':'Vastpinnen',uiLocale)}</button>}
                 {isAdmin&&!moderated&&<button type="button" disabled={busy} onClick={()=>moderate(message.id)} className="underline">Modereer</button>}
               </div>
@@ -1045,18 +1058,18 @@ export function ChatClient({channels,defaultChannelId,userId,crewDirectory,isAdm
           <p className="font-bold">{translateRuntimeUi('Antwoord op',uiLocale)} {senderName(replyTo)}</p>
           <p className="mt-0.5 truncate text-muted-foreground">{replyTo.moderated_at?translateRuntimeUi('Bericht verwijderd door beheerder',uiLocale):(replyTo.body||'')}</p>
         </div>
-        <button type="button" onClick={()=>{setReplyTo(null);setPendingDraftReplyId(null)}} className="rounded-full p-1" aria-label={translateRuntimeUi('Antwoord verwijderen',uiLocale)}><X className="h-4 w-4"/></button>
+        <button type="button" onClick={()=>{draftRevision.current.reply+=1;setReplyTo(null);setPendingDraftReplyId(null)}} className="rounded-full p-1" aria-label={translateRuntimeUi('Antwoord verwijderen',uiLocale)}><X className="h-4 w-4"/></button>
       </div>}
 
-      {file&&<div className="mb-2 flex items-center justify-between rounded-xl border bg-card px-3 py-2 text-xs"><span className="truncate">{file.name}</span><button type="button" onClick={()=>{setFile(null);setFileKey(key=>key+1)}}><X className="h-4 w-4"/></button></div>}
+      {file&&<div className="mb-2 flex items-center justify-between rounded-xl border bg-card px-3 py-2 text-xs"><span className="truncate">{file.name}</span><button type="button" onClick={()=>{draftRevision.current.file+=1;setFile(null);draftFilesRef.current.delete(effectiveSelected);setFileKey(key=>key+1)}}><X className="h-4 w-4"/></button></div>}
       <form className="flex items-end gap-2" onSubmit={event=>{event.preventDefault();void sendMessage()}}>
-        <label className="flex h-11 w-11 shrink-0 cursor-pointer items-center justify-center rounded-full border bg-card" aria-label="Bestand toevoegen"><Paperclip className="h-5 w-5"/><input key={fileKey} type="file" accept={ACCEPT} onChange={event=>{const nextFile=event.target.files?.[0]||null;setFile(nextFile);draftFilesRef.current.set(effectiveSelected,nextFile)}} className="sr-only"/></label>
+        <label className="flex h-11 w-11 shrink-0 cursor-pointer items-center justify-center rounded-full border bg-card" aria-label="Bestand toevoegen"><Paperclip className="h-5 w-5"/><input key={fileKey} type="file" accept={ACCEPT} onChange={event=>{const nextFile=event.target.files?.[0]||null;draftRevision.current.file+=1;setFile(nextFile);draftFilesRef.current.set(effectiveSelected,nextFile)}} className="sr-only"/></label>
         <textarea
           ref={textareaRef}
           maxLength={4000}
           rows={2}
           value={body}
-          onChange={event=>{const value=event.target.value;setBody(value);const present=new Set(mentionIdsForText(value,currentPeople,userId));setSelectedMentionIds(previous=>previous.filter(id=>present.has(id)));refreshMentionState(value,event.target.selectionStart);void setTyping(Boolean(value.trim()))}}
+          onChange={event=>{const value=event.target.value;draftRevision.current.body+=1;setBody(value);const present=new Set(mentionIdsForText(value,currentPeople,userId));setSelectedMentionIds(previous=>previous.filter(id=>present.has(id)));refreshMentionState(value,event.target.selectionStart);void setTyping(Boolean(value.trim()))}}
           onSelect={event=>refreshMentionState(body,event.currentTarget.selectionStart)}
           placeholder="Typ een bericht…"
           className="max-h-32 min-h-11 min-w-0 flex-1 resize-none rounded-2xl border bg-card px-4 py-3 text-sm"
