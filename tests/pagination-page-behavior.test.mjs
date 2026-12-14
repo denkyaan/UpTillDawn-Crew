@@ -5,6 +5,7 @@ import {readFileSync} from 'node:fs'
 import {createRequire} from 'node:module'
 import {runInNewContext} from 'node:vm'
 import ts from 'typescript'
+import {withRequestDeadline} from '../lib/request-deadline.ts'
 import {listPage,escapeLikeSearch} from '../lib/list-query.ts'
 import {administrationModules,administrationCopy} from '../lib/administration/modules.ts'
 import {administrationWorkspaceIntro} from '../lib/administration/workspace-copy.ts'
@@ -42,6 +43,7 @@ function loadPage(path,db){
  const compiled=ts.transpileModule(source,{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.CommonJS,jsx:ts.JsxEmit.ReactJSX,esModuleInterop:true}}).outputText
  const moduleExports={exports:{}}
  const mocks={
+  '@/lib/request-deadline':{withRequestDeadline},
   '@/lib/list-query':{listPage,escapeLikeSearch},
   '@/lib/actions/auth':{getCurrentUser:async()=>user},
   '@/lib/supabase/crew-server':{createClient:async()=>db},
