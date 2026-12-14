@@ -75,8 +75,8 @@ const catalogueCopy={
  de:['Auswahllisten neu laden','Aktueller Geschäftspartner nicht verfügbar'],
 }
 const financeEvidence=process.env.UPT_LOCAL_ROUTE_SOURCE_MAP==='1'?builtBrowserChunkEvidence({
- root:resolve(import.meta.dirname,'../..'),dist:root,origin,fixture:'finance-lines-routed',
- tracked:['app/(app)/portals/administration/finance/page.tsx'],
+ root:resolve(import.meta.dirname,'../..'),dist:root,origin,fixture:shellAiOnly?'finance-lazy-ai-chrome-routed':'finance-lines-routed',
+ tracked:shellAiOnly?['components/layout/admin-ai-panel.tsx']:['app/(app)/portals/administration/finance/page.tsx'],
 }):null
 const fullLine={id:'ab82a3fe-203a-420f-9f67-9d26a0939814',document_id:id,description:'Fixture visible invoice line',quantity:1,unit_price:5,vat_rate:0,created_at:'2026-03-08T10:00:00Z'}
 const otherLine={...fullLine,id:'ab82a3fe-203a-420f-9f67-9d26a0939815',description:'Fixture second visible line'}
@@ -201,6 +201,7 @@ try{
     for(const target of [finance,'/portals/administration/finance']){
      const url=origin+target
      const loaded=panelLoads
+     await financeEvidence?.start(page)
      await page.goto(url,{waitUntil:'domcontentloaded'})
      const launcher=page.locator('button[aria-expanded].bg-violet-600').filter({has:page.locator('span[class="sm:hidden"]')})
      await launcher.waitFor()
@@ -222,6 +223,7 @@ try{
      assert.equal(await launcher.getAttribute('aria-expanded'),'false')
      assert.equal(page.url(),url)
      assert.equal(draftSaves+unexpectedWrites,0)
+     await financeEvidence?.finish(page)
      console.log('PASS AI client panel stays lazy and keeps both workspaces',target,locale,mobile?'mobile':'desktop')
     }
     continue

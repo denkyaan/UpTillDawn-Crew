@@ -22,7 +22,7 @@ test('invoice pagination has exclusive page boundaries and count-based next navi
 
 test('a stale event link remains distinct from all events and makes no inventory data reads',()=>{
  assert.match(page,/const inventoryScopeUnavailable=slug==="inventory"&&Boolean\(requestedEvent\)&&!selectedEvent/)
- assert.match(page,/const inventorySummaryResponse=slug==="inventory"&&!inventoryScopeUnavailable/)
+ assert.match(page,/const inventorySummaryRequest=slug==="inventory"&&!inventoryScopeUnavailable/)
  assert.match(page,/const liveRecords = slug==="inventory"&&!inventoryScopeUnavailable/)
  assert.match(page,/aria-current=\{!selectedEvent&&!inventoryScopeUnavailable\?"page":undefined\}/)
 })
