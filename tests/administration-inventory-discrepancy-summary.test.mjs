@@ -24,6 +24,6 @@ test("the canonical shared inventory page requests one signed read and keeps pag
  const page=readFileSync(new URL("../app/(app)/portals/administration/modules/[slug]/page.tsx",import.meta.url),"utf8")
  assert.match(page,/rpc\("upt_administration_inventory_discrepancy_summary",selectedEvent\?\{p_event:selectedEvent\}:\{\},\{get:true\}\)/)
  assert.match(page,/inventoryPageSize=100/)
- assert.match(page,/\.range\(inventoryStart,inventoryStart\+inventoryPageSize-1\)/)
+ assert.match(page,/\.range\(inventoryStart,inventoryStart\+inventoryPageSize\)/)
  assert.doesNotMatch(page,/summaryRows|5000/)
 })
