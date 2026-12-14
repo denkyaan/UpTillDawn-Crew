@@ -4,6 +4,9 @@ import {readFile} from 'node:fs/promises'
 import {join,resolve} from 'node:path'
 import {chromium} from 'playwright'
 import {builtBrowserChunkEvidence} from '../tooling/chromium-source-evidence.mjs'
+import {peppolCopy} from '../../lib/administration/peppol-copy.ts'
+const peppolBefore=process.env.UPT_PEPPOL_PREPARATION_BEFORE==='1',peppolOnly=peppolBefore||process.env.UPT_PEPPOL_PREPARATION_ONLY==='1'
+
 
 const importBefore=process.env.UPT_INVOICE_IMPORT_BEFORE==='1',importOnly=importBefore||process.env.UPT_INVOICE_IMPORT_ONLY==='1'
 const importCopy={
@@ -33,8 +36,8 @@ const server=createServer(async(req,res)=>{
 await new Promise(r=>server.listen(0,'127.0.0.1',r))
 origin='http://127.0.0.1:'+server.address().port
 const evidence=process.env.UPT_LOCAL_ROUTE_SOURCE_MAP==='1'?builtBrowserChunkEvidence({
- root:resolve(import.meta.dirname,'../..'),dist:root,origin,fixture:importOnly?'office-invoice-csv-recovery-routed':'office-invoice-detail-routed',
- tracked:[importOnly?'components/administration/invoice-line-csv-import.tsx':'app/(app)/portals/administration/modules/invoices/[id]/page.tsx'],
+ root:resolve(import.meta.dirname,'../..'),dist:root,origin,fixture:peppolOnly?'peppol-prepare-retry-routed':importOnly?'office-invoice-csv-recovery-routed':'office-invoice-detail-routed',
+ tracked:[peppolOnly?'components/administration/peppol-preparation.tsx':importOnly?'components/administration/invoice-line-csv-import.tsx':'app/(app)/portals/administration/modules/invoices/[id]/page.tsx'],
 }):null
 let browser
 try{
@@ -78,11 +81,27 @@ try{
    await ctx.routeWebSocket('**/*',ws=>ws.close())
    let writes=0, finance=importOnly, balanceCase=importOnly?'ready':'duplicate',detailCase=null,importMode='stall'
    const imports=[]
+   let peppolState='ready',peppolGets=0,peppolDownloads=0
    await ctx.route('**/*',async r=>{
     const loc=new URL(r.request().url()), method=r.request().method(), key=loc.pathname.split('/').at(-1)
     if(loc.origin===origin&&!loc.pathname.startsWith('/api'))return r.continue()
     if(loc.origin===origin&&loc.pathname==='/api/migration/view-data'&&method==='POST'){
      const body=r.request().postDataJSON(); assert.equal(body.id,'external-services');return r.fulfill({status:200,json:{value:[]}})
+    }
+    if(peppolOnly&&loc.origin===origin&&loc.pathname==='/api/administration/peppol/prepare'){
+     if(method==='GET'){
+      assert.equal(loc.searchParams.get('documentId'),first.id)
+      peppolGets++
+      if(peppolState==='held')return
+      if(peppolState==='unavailable')return r.fulfill({status:503,json:{error:'fixture only'}})
+      if(peppolState==='unready')return r.fulfill({json:{ready:false,issues:[{path:'buyer.name',code:'required'}]}})
+      return r.fulfill({json:{ready:true,issues:[]}})
+     }
+     assert.equal(method,'POST')
+     assert.deepEqual(r.request().postDataJSON(),{documentId:first.id})
+     peppolDownloads++
+     if(peppolState==='not-xml')return r.fulfill({status:200,json:{unexpected:true}})
+     return r.fulfill({contentType:'application/xml; charset=utf-8',body:'<Invoice>Local fixture only</Invoice>'})
     }
     if(importOnly&&loc.origin===origin&&loc.pathname==='/api/administration/finance/invoice-lines/import'){
      assert.equal(method,'POST')
@@ -134,6 +153,7 @@ try{
      return r.fulfill({status:200,json:balanceCase==='duplicate'?[first,first]:balanceCase==='wrong'?[first,{...second,id:g(999)}]:
       balanceCase==='malformed'?[first,{...second,outstanding_cents:'invalid'}]:balanceCase==='settled'?[first,{...second,paid_cents:'1000',outstanding_cents:'0'}]:[second,first],headers})
     }
+    if(peppolOnly&&key==='admin_financial_documents')return r.fulfill({json:data[0],headers})
     const balanceSet=finance&&['upt_administration_finance_summary','admin_financial_documents'].includes(key)
     let json=balanceSet?(key==='upt_administration_finance_summary'?summary:data):key==='upt_current_session_context'?[profile]:loc.pathname==='/auth/v1/user'?actor:
      key==='upt_is_admin'||key==='upt_can_manage_administration'?true:
@@ -146,6 +166,62 @@ try{
    })
    const page=await ctx.newPage(), invoices='/portals/administration/modules/invoices'
    page.setDefaultTimeout(7500)
+   if(peppolOnly){
+    const t=peppolCopy[locale]
+    await page.addInitScript(()=>{const timer=window.setTimeout.bind(window);window.setTimeout=(fn,ms,...args)=>timer(fn,ms===12000?850:ms,...args)})
+    const tap=x=>mobile?x.tap():x.click()
+    for(const base of ['/admin/management/invoices/','/portals/administration/modules/invoices/']){
+     const url=origin+base+first.id+'/peppol?source=fixture'
+     peppolState='ready'
+     await evidence?.start(page)
+     await page.goto(url,{waitUntil:'domcontentloaded'})
+     const panel=page.getByRole('region',{name:t.title,exact:true})
+     const check=panel.getByRole('button',{name:t.check,exact:true}), download=panel.getByRole('button',{name:t.download,exact:true})
+     await tap(check)
+     await download.waitFor()
+     peppolState='unavailable'
+     await tap(check)
+     await panel.getByRole('alert').getByText(t.error,{exact:true}).waitFor()
+     if(peppolBefore){
+      assert.equal(await download.isEnabled(),true,'old export stays enabled after an unsuccessful recheck')
+      peppolState='held'
+      await tap(check)
+      await panel.getByRole('button',{name:t.pending,exact:true}).waitFor()
+      await assert.rejects(check.waitFor({timeout:1250}),{name:'TimeoutError'})
+      assert.equal(peppolDownloads,0)
+      console.log('Reproduced stale XML readiness and stalled data check',base,locale,mobile)
+      continue
+     }
+     assert.equal(await download.count(),0)
+     peppolState='held'
+     await tap(check)
+     await panel.getByText(t.error,{exact:true}).waitFor()
+     assert.equal(await download.count(),0)
+     peppolState='unready'
+     await tap(check)
+     await panel.getByText(t.missing,{exact:true}).waitFor()
+     assert.equal(await download.count(),0)
+     peppolState='ready'
+     await tap(check)
+     await download.waitFor()
+     peppolState='not-xml'
+     await tap(download)
+     await panel.getByText(t.error,{exact:true}).waitFor()
+     assert.equal(await download.count(),0)
+     peppolState='ready'
+     await tap(check)
+     const file=page.waitForEvent('download')
+     await tap(download)
+     assert.equal((await file).suggestedFilename(),'peppol-'+first.id+'.xml')
+     assert.equal(page.url(),url)
+     await evidence?.finish(page)
+     console.log('PASS Peppol check recovers; only a verified XML response downloads',base,locale,mobile)
+    }
+    assert.equal(writes,0)
+    assert.equal(peppolGets,peppolBefore?6:12)
+    assert.equal(peppolDownloads,peppolBefore?0:4)
+    continue
+   }
    if(importOnly){
     const [title,submit,unknown,retryImport,alreadyImported]=importCopy[locale]
     const path='/portals/administration/finance?source=csv'
@@ -324,5 +400,5 @@ try{
    console.log('PASS documentary balances and retry scoped to financial administration',locale,mobile?'mobile':'desktop')
   }finally{await ctx.close()}
  }
- if(!importBefore)evidence?.write()
+ if(!importBefore&&!peppolBefore)evidence?.write()
 }finally{await browser?.close();await new Promise(r=>server.close(r))}
