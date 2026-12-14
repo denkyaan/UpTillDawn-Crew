@@ -1,0 +1,99 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import {registerHooks} from 'node:module'
+import {verifiedOcrFileType} from '../lib/administration/cloudmersive-ocr.ts'
+
+const marker='__uptBriefingFixtureRecognize'
+const stub='data:text/javascript,'+encodeURIComponent('export const recognizeLocally=(...args)=>globalThis.'+marker+'(...args)')
+const hook=registerHooks({resolve(specifier,context,nextResolve){
+ if(specifier==='./administration/local-document-ocr.ts'&&context.parentURL?.endsWith('/lib/briefing-local-import.ts'))
+  return nextResolve(stub,context)
+ return nextResolve(specifier,context)
+}})
+let importBriefingLocally
+try{({importBriefingLocally}=await import('../lib/briefing-local-import.ts'))}
+finally{hook.deregister()}
+
+const png=[137,80,78,71,13,10,26,10]
+const jpeg=[255,216,255,224,1,2,3,4]
+const webp=[82,73,70,70,4,0,0,0,87,69,66,80]
+const file=(name,type,signature)=>new File([new Uint8Array(signature)],name,{type})
+
+function browserFixture(t,{width=4400,height=2200,context=true,converted=new Blob([new Uint8Array(png)],{type:'image/png'}),text='Fixture briefing\nVeilige ingang'}={}){
+ const calls=[]
+ const bitmap={width,height,close:()=>calls.push(['close'])}
+ const canvas={width:0,height:0,
+  getContext(kind){calls.push(['context',kind]);return context?{drawImage:(...args)=>calls.push(['draw',...args])}:null},
+  toBlob(callback,type){calls.push(['encode',type,this.width,this.height]);callback(converted)},
+ }
+ t.mock.method(globalThis,'createImageBitmap',async value=>{calls.push(['decode',value]);return bitmap})
+ t.mock.method(globalThis.document,'createElement',name=>{calls.push(['element',name]);return canvas})
+ t.mock.method(globalThis,marker,async (...args)=>{
+  calls.push(['recognize',...args])
+  const source=args[0],signature=new Uint8Array(await source.slice(0,8).arrayBuffer())
+  if(!verifiedOcrFileType(signature,source.type,source.name))throw Error('local_ocr_unsupported_file')
+  return {text}
+ })
+ return {calls,canvas,bitmap}
+}
+
+// Node has no canvas or browser decoder; install only the rendering primitives
+// needed by the real import implementation and keep OCR local and synthetic.
+const unused=()=>{throw Error('Missing local browser fixture')}
+for(const [key,value] of [['createImageBitmap',unused],['document',{createElement:unused}],[marker,unused]])if(!(key in globalThis))
+ Object.defineProperty(globalThis,key,{value,writable:true,configurable:true})
+
+test('image briefing imports downsize recognized formats and send the PNG to the selected local OCR language',async t=>{
+ const cases=[
+  ['nl','nld',file('crew.webp','image/webp',webp),'crew.png'],
+  ['fr','fra',file('crew.png','image/png',png),'crew.png'],
+  ['en','eng',file('crew.jpg','image/jpeg',jpeg),'crew.png'],
+  ['de','deu',file('crew.jpeg','image/jpeg',jpeg),'crew.png'],
+ ]
+ for(const [locale,language,original,encodedName] of cases){
+  await t.test(locale,async sub=>{
+   const {calls,bitmap,canvas}=browserFixture(sub)
+   assert.deepEqual(await importBriefingLocally(original,locale),{title:'Fixture briefing',instructions:'Fixture briefing\nVeilige ingang',images:[]})
+   assert.deepEqual(calls[0],['decode',original])
+   assert.deepEqual(calls.find(c=>c[0]==='draw'),['draw',bitmap,0,0,2200,1100])
+   assert.deepEqual(calls.find(c=>c[0]==='encode'),['encode','image/png',2200,1100])
+   assert.equal(calls.filter(c=>c[0]==='close').length,1)
+   const [,source,selected,,,limits]=calls.find(c=>c[0]==='recognize')
+   assert.equal(source.type,'image/png')
+   assert.equal(source.name,encodedName)
+   assert.notEqual(source,original)
+   assert.equal(selected,language)
+   assert.deepEqual(limits,{maxBytes:20*1024*1024})
+   assert.deepEqual([canvas.width,canvas.height],[0,0])
+  })
+ }
+})
+
+test('oversized decodes and missing canvas or output release resources without running OCR',async t=>{
+ const original=file('crew.webp','image/webp',webp)
+ for(const [label,opts,error] of [
+  ['too many decoded pixels',{width:9000,height:9000},/Image dimensions too large/],
+  ['missing 2D context',{context:false},/Canvas unavailable/],
+  ['failed image encoding',{converted:null},/conversion too large/],
+ ]){
+  await t.test(label,async sub=>{
+   const {calls,canvas}=browserFixture(sub,opts)
+   await assert.rejects(importBriefingLocally(original,'en'),error)
+   assert.equal(calls.filter(c=>c[0]==='close').length,1)
+   assert.equal(calls.some(c=>c[0]==='recognize'),false)
+   assert.deepEqual([canvas.width,canvas.height],[0,0])
+  })
+ }
+})
+
+test('invalid file signatures stop before decode while a PDF goes straight to the local reader',async t=>{
+ const {calls}=browserFixture(t)
+ await assert.rejects(importBriefingLocally(file('crew.gif','image/png',png),'nl'),/Invalid image signature/)
+ assert.deepEqual(calls,[])
+ const pdf=new File(['%PDF-fixture'],'crew.pdf',{type:'application/pdf'})
+ assert.equal((await importBriefingLocally(pdf,'de')).title,'Fixture briefing')
+ assert.equal(calls.length,1)
+ assert.equal(calls[0][0],'recognize')
+ assert.equal(calls[0][1],pdf)
+ assert.equal(calls[0][2],'deu')
+})
