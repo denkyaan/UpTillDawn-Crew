@@ -20,6 +20,13 @@ const translations={
  de:'Diese Meldung ist in deinem aktuellen Arbeitskontext nicht verfügbar. Unten findest du die verfügbaren Einträge.',
 }
 const managerOnly=process.env.UPT_MANAGER_TASK_TARGET_ONLY==='1'
+const reproduceTaskForm=process.env.UPT_MANAGER_TASK_FORM_BEFORE==='1'
+const taskFormCopy={
+ nl:['Taaknaam','Gebruik een korte, herkenbare naam.','Omschrijving (optioneel)','Beschrijf wat er moet gebeuren en tegen wanneer.'],
+ en:['Task name','Use a short, recognisable name.','Description (optional)','Describe what needs to happen and by when.'],
+ fr:['Nom de la tâche','Choisissez un nom court et facile à reconnaître.','Description (facultative)','Indiquez ce qui doit être fait et pour quand.'],
+ de:['Aufgabenname','Verwende einen kurzen, eindeutigen Namen.','Beschreibung (optional)','Beschreibe, was bis wann erledigt werden soll.'],
+}
 const managerRetry={nl:'Opnieuw proberen',en:'Try again',fr:'Réessayer',de:'Erneut versuchen'}
 const confirmLabels={nl:'TAAK BEVESTIGEN',en:'CONFIRM TASK',fr:'CONFIRMER LA TÂCHE',de:'AUFGABE BESTÄTIGEN'}
 const path=(task=target,eventId=event,workplace=post)=>'/tasks?event='+eventId+'&workplace='+workplace+'&task='+task+'#task-'+task
@@ -104,6 +111,22 @@ try{
       const url=path().replace('#','&case='+managerRole+'#')
       await goto(url)
       await taskArticle.waitFor()
+      const [name,nameHelp,description,descriptionHelp]=taskFormCopy[locale]
+      const titleField=page.locator('input[name="title"]')
+      const detailField=page.locator('textarea[name="description"]')
+      await titleField.waitFor()
+      await detailField.waitFor()
+      assert.equal(await titleField.getAttribute('required'),'')
+      assert.equal(await detailField.getAttribute('required'),null)
+      if(reproduceTaskForm){
+       assert.equal(await titleField.getAttribute('aria-describedby'),null)
+       assert.equal(await detailField.getAttribute('aria-describedby'),null)
+      }else{
+       await page.getByRole('textbox',{name,exact:true}).waitFor()
+       await page.getByRole('textbox',{name:description,exact:true}).waitFor()
+       assert.equal(await page.locator('#'+await titleField.getAttribute('aria-describedby')).textContent(),nameHelp)
+       assert.equal(await page.locator('#'+await detailField.getAttribute('aria-describedby')).textContent(),descriptionHelp)
+      }
       assert.equal(page.url(),origin+url)
       assert.deepEqual(managerReads,[0,500])
       managerCase='short';managerReads.length=0

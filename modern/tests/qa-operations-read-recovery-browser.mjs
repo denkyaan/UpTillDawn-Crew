@@ -24,6 +24,13 @@ const ownShift='7de0be88-5a20-49bb-b37a-73e4a31aea7c'
 const ownSession='73ebf5c1-bc60-48b3-aeb4-2a5016763c16'
 const stopCopy={nl:'Stopuren aangevraagd',fr:'Heure de fin demandée',en:'Stop time requested',de:'Endzeit angefordert'}
 const approvalsOnly=process.env.UPT_OPERATIONS_PENDING_ONLY==='1'
+const reproduceApprovalField=process.env.UPT_OPERATIONS_APPROVAL_FIELD_BEFORE==='1'
+const approvalFieldCopy={
+ nl:['Reden voor afwijzing','Alleen verplicht als je de aanvraag afwijst.'],
+ en:['Reason for rejection','Only required if you reject the request.'],
+ fr:['Motif du refus','Obligatoire uniquement si vous refusez la demande.'],
+ de:['Ablehnungsgrund','Nur erforderlich, wenn du den Antrag ablehnst.'],
+}
 const fixtureApprovals=kind=>[
  ...Array.from({length:101},(_,index)=>({id:kind+'-done-'+index,event_id:two,user_id:staff,workplace_id:workplace,status:'approved',
   requested_at:new Date(Date.now()-(index+1)*100).toISOString(),reviewer_kind:'responsible'})),
@@ -143,7 +150,30 @@ try{
       await page.locator('#operations-approvals').waitFor()
       await page.locator('#operations-approval-in-earlier-pending [data-action="in-approve"]').waitFor({timeout:4000})
       await page.locator('#operations-approval-out-earlier-pending [data-action="out-approve"]').waitFor({timeout:4000})
-      assert.equal(await page.locator('#operations-approvals article').count(),2)
+      const approvalCards=page.locator('#operations-approvals article')
+      assert.equal(await approvalCards.count(),2)
+      const [reasonLabel,reasonHelp]=approvalFieldCopy[locale]
+      for(const row of await approvalCards.all()){
+       const input=row.getByRole('textbox')
+       if(reproduceApprovalField){
+        assert.equal(await row.locator('label').count(),0)
+        assert.equal(await input.getAttribute('aria-describedby'),null)
+        continue
+       }
+       await row.getByRole('textbox',{name:reasonLabel,exact:true}).waitFor()
+       await row.getByText(reasonHelp,{exact:true}).waitFor()
+       const helpId=await input.getAttribute('aria-describedby')
+       assert.ok(helpId)
+       assert.equal(await row.locator('[id="'+helpId+'"]').textContent(),reasonHelp)
+       const reject=row.getByRole('button').nth(1)
+       assert.equal(await reject.isEnabled(),false)
+       await input.fill(' ')
+       assert.equal(await reject.isEnabled(),false)
+       await input.fill('Synthetic reason')
+       assert.equal(await reject.isEnabled(),true)
+       await input.clear()
+       assert.equal(await reject.isEnabled(),false)
+      }
       const pending=reviewReads.filter(row=>row.selectedStatus==='pending')
       assert.equal(pending.length,2)
       assert.ok(pending.every(row=>row.order==='requested_at.asc,id.asc'&&row.userFilter==='neq.'+actorId))

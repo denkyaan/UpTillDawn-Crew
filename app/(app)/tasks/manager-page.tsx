@@ -20,6 +20,13 @@ import { OperationalChecklistPanel } from '@/components/crew/operational-checkli
 import { InventoryPanel } from '@/components/crew/inventory-panel'
 
 
+const taskFormCopy={
+ nl:['Taaknaam','Gebruik een korte, herkenbare naam.','Omschrijving (optioneel)','Beschrijf wat er moet gebeuren en tegen wanneer.'],
+ en:['Task name','Use a short, recognisable name.','Description (optional)','Describe what needs to happen and by when.'],
+ fr:['Nom de la tâche','Choisissez un nom court et facile à reconnaître.','Description (facultative)','Indiquez ce qui doit être fait et pour quand.'],
+ de:['Aufgabenname','Verwende einen kurzen, eindeutigen Namen.','Beschreibung (optional)','Beschreibe, was bis wann erledigt werden soll.'],
+} as const
+
 type CrewOption = { id: string; full_name: string | null }
 type WorkplaceOption = { id: string; name: string; event_id: string; events: { name: string } | null }
 
@@ -28,6 +35,7 @@ export default async function Page({searchParams}:{searchParams?:Promise<{event?
   const current = await getCurrentUser()
   if (!current) return null
   const locale=await requestUiLocale()
+  const [taskName,taskNameHelp,taskDescription,taskDescriptionHelp]=taskFormCopy[locale]
   // Staff task status, checklists and equipment now run through browser
   // RLS; never SSR the large manager form/checklist tree on Workers Free.
   const s = await createClient()
@@ -268,8 +276,18 @@ export default async function Page({searchParams}:{searchParams?:Promise<{event?
         defaultWorkplaceId={params.workplace||''}
         defaultPersonId={params.user||''}
       />
-      <input name="title" required maxLength={200} placeholder="Taaknaam" className="border bg-background p-3"/>
-      <textarea name="description" maxLength={4000} placeholder="Omschrijving" className="border bg-background p-3 md:col-span-2"/>
+      <div data-no-translate className="grid gap-1 text-sm">
+        <label className="grid gap-1"><span>{taskName}</span>
+          <input name="title" required maxLength={200} aria-describedby="new-task-name-help" className="border bg-background p-3"/>
+        </label>
+        <span id="new-task-name-help" className="text-xs text-muted-foreground">{taskNameHelp}</span>
+      </div>
+      <div data-no-translate className="grid gap-1 text-sm md:col-span-2">
+        <label className="grid gap-1"><span>{taskDescription}</span>
+          <textarea name="description" maxLength={4000} aria-describedby="new-task-description-help" className="border bg-background p-3"/>
+        </label>
+        <span id="new-task-description-help" className="text-xs text-muted-foreground">{taskDescriptionHelp}</span>
+      </div>
       <label className="grid gap-1 text-sm md:col-span-2">
         Foto&apos;s of video&apos;s
         <input name="photos" type="file" accept="image/jpeg,image/png,image/webp,video/mp4,video/webm,video/quicktime" multiple className="rounded-lg border bg-background p-2"/>
