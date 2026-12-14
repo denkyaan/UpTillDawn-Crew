@@ -8,7 +8,7 @@ import { FacebookEventField } from '@/components/events/facebook-event-field'
 import { ArchiveEventButton } from '@/components/events/archive-event-button'
 import { ArchiveCenter } from '@/components/events/archive-center'
 import { ContextLink } from '@/components/admin/context-link'
-import {eventCommandPath,eventCommandDestination,type EventCommandWorkspace} from '@/lib/events/event-command-navigation'
+import {eventCommandPath,eventCommandDestination,eventWorkplaceRecoveryPath,type EventCommandWorkspace} from '@/lib/events/event-command-navigation'
 import { EmergencyInformationPanel } from '@/components/crew/emergency-information-panel'
 import { EventDocumentsPanel } from '@/components/crew/event-documents-panel'
 import { nlStatus } from '@/lib/ui-nl'
@@ -57,6 +57,19 @@ export default async function Page({searchParams,workspace='crew'}:{searchParams
     de:{saved:"Veranstaltung gespeichert. Die Standardarbeitsplätze und ihr Bestand konnten nicht kopiert werden.",retry:"Standardarbeitsplätze erneut anwenden",help:"Dadurch wird keine weitere Veranstaltung erstellt. Die aktuellen Vorgaben werden auf verknüpfte Arbeitsplätze angewendet."},
   }[locale]
   const checklistLabel=user.isAdmin?({nl:"Dossier & checklist",en:"Dossier & checklist",fr:"Dossier et checklist",de:"Dossier und Checkliste"})[locale]:"COMMAND CENTER"
+  const recoveryCopy={
+    nl:{events:'Evenementen konden niet worden geladen.',templates:'De evenementsjablonen konden niet worden geladen.',retry:'Opnieuw proberen'},
+    fr:{events:'Impossible de charger les événements.',templates:'Impossible de charger les modèles d’événement.',retry:'Réessayer'},
+    en:{events:'Unable to load events.',templates:'Unable to load event templates.',retry:'Try again'},
+    de:{events:'Veranstaltungen konnten nicht geladen werden.',templates:'Veranstaltungsvorlagen konnten nicht geladen werden.',retry:'Erneut versuchen'},
+  }[locale]
+  const retryHref=params.event
+    ? eventWorkplaceRecoveryPath(workspace,params.event,params.workplace_setup==='retry')
+    : workspace==='administration'?eventCommandDestination(workspace,'events')+'?view=management':eventCommandDestination(workspace,'events')
+  const retryRead=(message:string)=><div role="alert" className="flex flex-wrap items-center gap-3 rounded-xl border border-amber-500/60 p-3">
+    <p>{message}</p>
+    <Link href={retryHref} prefetch={false} replace className="rounded-lg border px-3 py-2 text-sm font-bold">{recoveryCopy.retry}</Link>
+  </div>
   const templateResult=user.isAdmin
     ? await s.from('event_templates').select('id,name,sections,source_event_id,created_at').order('updated_at',{ascending:false})
     : {data:[],error:null}
@@ -71,7 +84,7 @@ export default async function Page({searchParams,workspace='crew'}:{searchParams
     : [{data:[],error:null},{data:[],error:null}]
 
   const nowMs=new Date().getTime()
-  const events=eventsResult.data||[]
+  const events=eventsResult.error?[]:eventsResult.data||[]
   const people=peopleResult.data||[]
   const activeEvents=events.filter(event=>event.status!=='archived')
   const archivedEvents=events.filter(event=>event.status==='archived').sort((a,b)=>Number(b.id===params.event)-Number(a.id===params.event)||Date.parse(b.archived_at||b.end_at)-Date.parse(a.archived_at||a.end_at))
@@ -135,6 +148,7 @@ export default async function Page({searchParams,workspace='crew'}:{searchParams
       <p className="text-sm text-muted-foreground">Beheer de volledige eventlevenscyclus: planning, briefing, readiness, documenten, afsluiting en archief. Klik op een evenement om de context mee te nemen naar andere modules.</p>
     </div>
 
+    {eventsResult.error&&retryRead(recoveryCopy.events)}
     {focusedArchiveId&&archiveCenter}
     {user.isAdmin&&<AdminOnly><form id="event-aanmaken" action={createEvent} className="grid scroll-mt-24 gap-3 rounded-2xl border p-4">
       <input type="hidden" name="event_workspace" value={workspace}/>
@@ -166,27 +180,27 @@ export default async function Page({searchParams,workspace='crew'}:{searchParams
       <div className="grid gap-4 xl:grid-cols-2">
         <form action={captureEventTemplate} className="grid gap-2 rounded-xl border p-3">
           <b>Template maken van bestaand event</b>
-          <select name="event_id" required className={input}><option value="">Bron-event…</option>{activeEvents.map(event=><option key={event.id} value={event.id}>{event.name}</option>)}</select>
+          <select name="event_id" disabled={Boolean(eventsResult.error)} required className={input}><option value="">Bron-event…</option>{activeEvents.map(event=><option key={event.id} value={event.id}>{event.name}</option>)}</select>
           <input name="template_name" required minLength={3} maxLength={200} placeholder="Templatenaam" className={input}/>
           <div className="grid grid-cols-2 gap-2 text-sm">
             {['workplaces','briefing','tasks','checklists','inventory'].map(section=><label key={section} className="flex items-center gap-2 rounded-lg border p-2"><input type="checkbox" name={'section_'+section} defaultChecked/>{section}</label>)}
           </div>
-          <button className="rounded-xl bg-violet-600 p-3 font-bold text-white">TEMPLATE OPSLAAN</button>
+          <button disabled={Boolean(eventsResult.error)} className="rounded-xl bg-violet-600 p-3 font-bold text-white disabled:opacity-50">TEMPLATE OPSLAAN</button>
         </form>
         <form action={applyEventTemplate} className="grid gap-2 rounded-xl border p-3">
           <input type="hidden" name="event_workspace" value={workspace}/>
           <b>Nieuw event vanuit template</b>
-          <select name="template_id" required className={input}><option value="">Template…</option>{(templateResult.data||[]).map(template=><option key={template.id} value={template.id}>{template.name}</option>)}</select>
+          {templateResult.error&&retryRead(recoveryCopy.templates)}
+          <select name="template_id" disabled={Boolean(templateResult.error)} required className={input}><option value="">Template…</option>{(templateResult.error?[]:templateResult.data||[]).map(template=><option key={template.id} value={template.id}>{template.name}</option>)}</select>
           <input name="name" required maxLength={200} placeholder="Naam nieuw evenement" className={input}/>
           <DateInput name="start_at" required/>
           <DateInput name="end_at" required/>
           <GeoapifyPlaceFields withCoordinates={false}/>
-          <button className="rounded-xl bg-violet-600 p-3 font-bold text-white">EVENT VAN TEMPLATE MAKEN</button>
+          <button disabled={Boolean(templateResult.error)} className="rounded-xl bg-violet-600 p-3 font-bold text-white disabled:opacity-50">EVENT VAN TEMPLATE MAKEN</button>
         </form>
       </div>
     </section></AdminOnly>}
 
-    {eventsResult.error&&<p>Evenementen konden niet worden geladen.</p>}
     {!eventsResult.error&&!visibleEvents.length&&<p className="rounded-xl border p-4 text-muted-foreground">Geen evenementen beschikbaar.</p>}
 
     <div className="space-y-3">{visibleEvents.map(event=>{
