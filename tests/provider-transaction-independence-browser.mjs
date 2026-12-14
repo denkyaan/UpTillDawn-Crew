@@ -10,7 +10,7 @@ const compiled=await build({stdin:{sourcefile:'mapping-recovery.tsx',resolveDir:
  import {createRoot} from 'react-dom/client'
  import ProviderTransactionWorkspace from './components/administration/provider-transaction-workspace'
  createRoot(document.querySelector('#root')).render(<ProviderTransactionWorkspace locale={new URLSearchParams(location.search).get('locale')} events={[{id:'${event}',name:'Fixture event'}]}/>)
-`},jsx:'automatic',bundle:true,write:false})
+`},jsx:'automatic',bundle:true,write:false,define:{'process.env.NEXT_PUBLIC_SUPABASE_URL':'location.origin','process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY':JSON.stringify('sb_publishable_loopback_only')}})
 const server=createServer((req,res)=>{
  if(req.url==='/fixture.js'){res.setHeader('content-type','text/javascript');return res.end(compiled.outputFiles[0].contents)}
  res.end('<!doctype html><meta name="viewport" content="width=device-width, initial-scale=1"><div id="root"></div><script src="/fixture.js"></script>')
@@ -36,18 +36,18 @@ const unknownLabels={
  fr:'L’enregistrement n’a pas pu être confirmé.',
  de:'Die Speicherung konnte nicht bestätigt werden.',
 }
-const scenarios=process.env.UPT_PROVIDER_WRITE_ONLY==='1'?['write']
- :process.env.UPT_PROVIDER_DEADLINE_ONLY==='1'?['read']:['first','read','write']
+const scenarios=process.env.UPT_PROVIDER_MAPPING_RETENTION_ONLY==='1'?['retention']:process.env.UPT_PROVIDER_WRITE_ONLY==='1'?['write']
+ :process.env.UPT_PROVIDER_DEADLINE_ONLY==='1'?['read']:['first','read','write','retention']
 const source='transaction_id,external_event_id,category,sale_reference,status,amount,currency,occurred_at\nBAR-1,RAVE-OLD,bar,ORDER-1,paid,8.00,EUR,2026-12-05T12:00:00Z\n'
 let browser
 try{
  browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||undefined,args:['--no-sandbox']})
  for(const [locale,[title,fileLabel,record,download,retry]] of Object.entries(labels)){
   for(const variant of scenarios)for(const mobile of [false,true]){
-   const deadlineOnly=variant==='read',writeOnly=variant==='write'
+   const deadlineOnly=variant==='read',writeOnly=variant==='write',retentionOnly=variant==='retention'
    const page=await browser.newPage({viewport:mobile?{width:390,height:844}:{width:1280,height:800},hasTouch:mobile})
-   let imports=0,reportReads=0,mappingReads=0,reportUp=deadlineOnly||writeOnly,mappingUp=true
-   let mappingStalled=deadlineOnly,reportStalled=false,importResponse='normal'
+   let imports=0,reportReads=0,mappingReads=0,reportUp=deadlineOnly||writeOnly||retentionOnly,mappingUp=true
+   let mappingStalled=deadlineOnly,reportStalled=false,importResponse='normal',externalId=row.external_event_id
    try{
     if(deadlineOnly||writeOnly)await page.addInitScript(()=>{
      const fetchResponse=window.fetch.bind(window)
@@ -60,11 +60,16 @@ try{
      const startTimer=window.setTimeout.bind(window)
      window.setTimeout=(callback,delay,...args)=>startTimer(callback,delay===8500||delay===20000?550:delay,...args)
     })
+    await page.route('**/rest/v1/events?*',async route=>{
+     assert.equal(route.request().method(),'GET')
+     assert.equal(new URL(route.request().url()).searchParams.get('id'),'in.('+event+')')
+     return route.fulfill({json:[{id:event,name:'Fixture event'}]})
+    })
     await page.route('**/api/administration/provider-mappings',async route=>{
      assert.equal(route.request().method(),'GET')
      mappingReads++
      if(mappingStalled)return route.fulfill({json:{mappings:[row]},headers:{'x-fixture-stall':'body'}})
-     return route.fulfill(mappingUp?{json:{mappings:[row],canActivate:true}}:{status:503})
+     return route.fulfill(mappingUp?{json:{mappings:[{...row,external_event_id:externalId}],canActivate:true}}:{status:503})
     })
     await page.route('**/api/administration/provider-transactions',async route=>{
      if(route.request().method()==='POST'){
@@ -142,6 +147,40 @@ try{
      assert.equal(await unknown.count(),0)
      assert.match(await file.inputValue(),/fixture\.csv$/)
      console.log('PASS provider import confirmation recovery',locale,mobile?'mobile':'desktop')
+     continue
+    }
+    if(retentionOnly){
+     const file=panel.getByLabel(fileLabel,{exact:true})
+     const input=panel.locator('input[type="file"]')
+     const refresh=panel.getByRole('button',{name:refreshLabels[locale],exact:true})
+     const click=locator=>mobile?locator.tap():locator.click()
+     const record=panel.getByRole('button',{name:labels[locale][2],exact:true})
+     await file.waitFor()
+     await file.setInputFiles({name:'fixture.csv',mimeType:'text/csv',buffer:Buffer.from(source)})
+     await record.and(panel.locator('button:not([disabled])')).waitFor()
+     await click(refresh)
+     await record.and(panel.locator('button:not([disabled])')).waitFor()
+     assert.match(await file.inputValue(),/fixture\.csv$/,'confirmed same mapping must retain the selected CSV')
+     assert.equal(mappingReads,2)
+     mappingUp=false
+     await click(refresh)
+     await panel.getByRole('alert').filter({hasText:mappingErrors[locale]}).waitFor()
+     assert.equal(await input.isVisible(),false)
+     assert.equal(await input.isDisabled(),true)
+     assert.equal(await record.count(),0,'unverified mapping cannot expose the import action')
+     assert.match(await input.inputValue(),/fixture\.csv$/,'temporarily unavailable mapping must not lose the local file')
+     mappingUp=true
+     await click(refresh)
+     await record.and(panel.locator('button:not([disabled])')).waitFor()
+     assert.match(await file.inputValue(),/fixture\.csv$/)
+     externalId='RAVE-CHANGED'
+     await click(refresh)
+     await panel.getByRole('combobox').locator('option').filter({hasText:externalId}).waitFor({state:'attached'})
+     assert.equal(await record.isDisabled(),true,'a changed mapping cannot reuse the old staged CSV')
+     assert.equal(await file.inputValue(),'','the old file input must also be cleared')
+     assert.equal(reportReads,1)
+     assert.equal(imports,0)
+     console.log('PASS staged CSV survives unchanged or temporarily unavailable mappings and never imports to a changed mapping',locale,mobile?'mobile':'desktop')
      continue
     }
     await panel.getByRole('alert').waitFor()

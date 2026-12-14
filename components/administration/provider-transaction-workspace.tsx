@@ -1,5 +1,5 @@
 "use client"
-import {useEffect,useRef,useState,type ChangeEvent} from "react"
+import {useCallback,useEffect,useRef,useState,type ChangeEvent} from "react"
 import {validateProviderTransactionCsv} from "@/lib/administration/provider-transaction-import"
 import type {readProviderTransactionOverview} from "@/lib/administration/provider-transaction-overview"
 import type {SupportedUiLocale} from "@/lib/locale-preferences"
@@ -78,6 +78,8 @@ export default function ProviderTransactionWorkspace({locale}:{locale:SupportedU
  const [reportVersion,setReportVersion]=useState(0),[mappingVersion,setMappingVersion]=useState(0)
  const [loading,setLoading]=useState(true),[failure,setFailure]=useState(false),[busy,setBusy]=useState(false)
  const [file,setFile]=useState<File|null>(null),[csv,setCsv]=useState<string|null>(null),[feedback,setFeedback]=useState("")
+ const mappingBeforeRefresh=useRef<Mapping|null>(null)
+ const resetFile=useCallback(()=>{revision.current++;setFile(null);setCsv(null);setFeedback("")},[])
  function reloadReport(){
   setReport({status:"loading"})
   setReportVersion(version=>version+1)
@@ -86,12 +88,16 @@ export default function ProviderTransactionWorkspace({locale}:{locale:SupportedU
   const controller=new AbortController()
   void withRequestDeadline(readDeadlineMs,readMappings,controller.signal).then(result=>{
    if(controller.signal.aborted)return
+   const previous=mappingBeforeRefresh.current
+   mappingBeforeRefresh.current=null
+   if(previous&&!result.some(m=>m.id===previous.id&&m.provider===previous.provider&&
+      m.event_id===previous.event_id&&m.external_event_id===previous.external_event_id))resetFile()
    setMappings(result)
    setMappingId(previous=>result.some(m=>m.id===previous)?previous:result[0]?.id??"")
    setFailure(false);setLoading(false)
   }).catch(()=>{if(!controller.signal.aborted){setFailure(true);setLoading(false)}})
   return ()=>controller.abort()
- },[mappingVersion])
+ },[mappingVersion,resetFile])
  useEffect(()=>{
   const controller=new AbortController()
   void withRequestDeadline(readDeadlineMs,readOverview,controller.signal).then(overview=>{
@@ -122,7 +128,6 @@ export default function ProviderTransactionWorkspace({locale}:{locale:SupportedU
   ?overview?.eventPayRecordedCoverage.find(row=>row.eventId===selected.event_id):null
  const dateTime=(value:string)=>new Intl.DateTimeFormat(locale,{dateStyle:"short",timeStyle:"short",timeZone:"Europe/Brussels"}).format(new Date(value))
  const eventName=(id:string)=>labels?.get(id)??id
- function resetFile(){revision.current++;setFile(null);setCsv(null);setFeedback("")}
  async function chooseFile(event:ChangeEvent<HTMLInputElement>){
   const next=event.target.files?.[0],version=++revision.current
   setFile(null);setCsv(null);setFeedback("")
@@ -176,16 +181,16 @@ export default function ProviderTransactionWorkspace({locale}:{locale:SupportedU
  return <section className="space-y-4 rounded-2xl border bg-card p-5" aria-label={t.title}>
   <header className="space-y-2"><h2 className="text-lg font-semibold">{t.title}</h2>
    <p className="text-sm text-muted-foreground">{t.intro}</p></header>
-  <button type="button" disabled={loading||busy} onClick={()=>{resetFile();setLoading(true);setFailure(false);setMappingVersion(version=>version+1)}} className="rounded-lg border px-3 py-2 text-sm disabled:opacity-50">{t.refresh}</button>
+  <button type="button" disabled={loading||busy} onClick={()=>{mappingBeforeRefresh.current=selected;setLoading(true);setFailure(false);setMappingVersion(version=>version+1)}} className="rounded-lg border px-3 py-2 text-sm disabled:opacity-50">{t.refresh}</button>
   {labels===null&&<div className="space-y-2" data-no-translate>
    <p role="alert" className="text-sm text-destructive">{labelCopy[locale][0]}</p>
    <button type="button" className="rounded-lg border px-3 py-2 text-sm" onClick={()=>{setLabelResult(null);setLabelVersion(value=>value+1)}}>{labelCopy[locale][1]}</button>
   </div>}
   {loading&&<p role="status">{t.loading}</p>}
   {failure&&<p role="alert" className="text-sm text-destructive">{t.failed}</p>}
-  {!loading&&!failure&&selected&&<div className="space-y-3 rounded-xl border p-3">
+  {selected&&<div hidden={loading||failure} className="space-y-3 rounded-xl border p-3">
    <label className="grid gap-1 text-sm">{t.mapping}
-    <select value={mappingId} disabled={busy} onChange={e=>{resetFile();setMappingId(e.target.value)}} className="w-full rounded-lg border bg-background p-2">
+    <select value={mappingId} disabled={busy||loading||failure} onChange={e=>{resetFile();setMappingId(e.target.value)}} className="w-full rounded-lg border bg-background p-2">
      {mappings.map(m=><option value={m.id} key={m.id}>{m.provider==="eventix"?"Eventix":m.provider==="eventpay"?t.eventpayName:"SumUp"} · {m.external_event_id} · {eventName(m.event_id)}</option>)}
     </select></label>
    {selected.provider==="eventpay"&&<aside className="space-y-1 rounded-lg border p-3 text-sm" aria-label={eventPay.mode}>
@@ -197,13 +202,13 @@ export default function ProviderTransactionWorkspace({locale}:{locale:SupportedU
     </dl>:<p>{overview?eventPay.none:recordingUnknown}</p>}
    </aside>}
    <label className="grid gap-1 text-sm">{t.file}
-    <input key={mappingId} type="file" accept=".csv,text/csv" disabled={busy} onChange={chooseFile} className="max-w-full rounded-lg border p-2"/>
+    <input key={JSON.stringify([selected.id,selected.provider,selected.event_id,selected.external_event_id])} type="file" accept=".csv,text/csv" disabled={busy||loading||failure} onChange={chooseFile} className="max-w-full rounded-lg border p-2"/>
    </label>
    <a href={"data:text/csv;charset=utf-8,"+encodeURIComponent(example)} download="provider-transactions-example.csv" className="inline-block text-sm text-violet-400 underline">{t.template}</a>
    {preview&&<div role="status" className="text-sm">{preview.errors.length
     ?<p>{t.invalid} ({preview.errors.slice(0,20).map(e=>e.line).join(", ")})</p>
     :<p>{t.valid}: {t.rows} {preview.rows.length} · {t.paid}: {money(preview.paidCents)} · {t.refund}: {money(preview.refundedCents)} · {t.pending}: {preview.pendingCount}</p>}</div>}
-   <button type="button" disabled={busy||!file||!preview||preview.errors.length>0||!preview.rows.length} onClick={()=>void save()} className="rounded-lg bg-violet-600 px-4 py-2 font-semibold text-white disabled:opacity-50">{busy?t.busy:t.import}</button>
+   <button type="button" disabled={busy||loading||failure||!file||!preview||preview.errors.length>0||!preview.rows.length} onClick={()=>void save()} className="rounded-lg bg-violet-600 px-4 py-2 font-semibold text-white disabled:opacity-50">{busy?t.busy:t.import}</button>
    {feedback&&<p role="status" className="text-sm" data-provider-import-feedback>{feedback}</p>}
   </div>}
   {!loading&&!mappings.length&&!failure&&<p className="text-sm">{t.emptyMapping}</p>}
