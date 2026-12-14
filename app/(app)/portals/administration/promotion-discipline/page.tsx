@@ -8,6 +8,7 @@ import {createClient} from "@/lib/supabase/crew-server"
 import {requestUiLocale} from "@/lib/server-locale"
 import {readCompleteRowPages} from "@/lib/complete-row-pages"
 import {withRequestDeadline} from "@/lib/request-deadline"
+import {signedWorkMedia} from "@/lib/crew/signed-work-media"
 export const dynamic="force-dynamic"
 const messages={
  nl:{title:"Promotieblokkeringen",intro:"Beheer strikes en hef blokkeringen op met een geregistreerde reden.",empty:"Geen sancties geregistreerd.",user:"Gebruiker",strikes:"Strikes",blocks:"Blokkeringen",until:"Geblokkeerd tot",permanent:"Definitief geblokkeerd",active:"Actief",reason:"Reden voor opheffing (minimaal 10 tekens)",unblock:"Blokkering opheffen",back:"Administratie",error:"Gegevens konden niet worden geladen.",retry:"Opnieuw proberen",noTask:"Er zijn geen taken om een referentie aan te koppelen."},
@@ -99,13 +100,10 @@ export default async function PromotionDisciplinePage({entry="administration",se
   .range(first,first+reviewPageSize)
  const pendingRows=(pendingEvidence??[]).slice(0,reviewPageSize) as unknown as {id:string;assignment_id:string;submitted_by:string;submitted_at:string;verification_status:string;verification_details:Record<string,unknown>;storage_path:string}[]
  const nextPage=!pendingError&&(pendingEvidence?.length??0)>reviewPageSize&&page<reviewMaxPage
- // Storage signed URLs are short-lived and never expose the private bucket publicly.
- const evidenceLinks=await Promise.all(pendingRows.map(async e=>{
-  if(!e.storage_path)return {id:e.id,url:null}
-  const {data:signed}=await db.storage.from("work-media").createSignedUrl(e.storage_path,300)
-  return {id:e.id,url:signed?.signedUrl??null}
- }))
- const evidenceUrlById=new Map(evidenceLinks.map(e=>[e.id,e.url]))
+ // Link issuance is optional and bounded. Load proof and reference links
+ // independently using the same private, user-scoped bucket.
+ const sign=(paths:string[],seconds:number)=>db.storage.from("work-media").createSignedUrls(paths,seconds)
+ const proofLinks=signedWorkMedia(pendingRows.map(row=>row.storage_path),sign)
  // References are loaded only for the tasks associated with the visible evidence.
  // This avoids losing an older campaign's reference to a global result limit.
  const evidenceAssignmentIds=[...new Set(pendingRows.map(e=>e.assignment_id))]
@@ -117,12 +115,7 @@ export default async function PromotionDisciplinePage({entry="administration",se
   ?await db.from("promotion_reference_media" as never).select("id,task_id,storage_path,created_at").in("task_id",referenceTaskIds).order("created_at",{ascending:false}).limit(500)
   :{data:[],error:null}
  const references=(referenceRows??[]) as unknown as {id:string;task_id:string;storage_path:string;created_at:string}[]
- const referenceLinks=await Promise.all(references.map(async r=>{
-  if(!r.storage_path)return {id:r.id,url:null}
-  const {data:signed}=await db.storage.from("work-media").createSignedUrl(r.storage_path,300)
-  return {id:r.id,url:signed?.signedUrl??null}
- }))
- const referenceUrlById=new Map(referenceLinks.map(r=>[r.id,r.url]))
+ const referenceLinks=signedWorkMedia(references.map(row=>row.storage_path),sign)
  // A reference can be attached to a task regardless of its age. Do not
  // render a truncated or unverified list as a complete set of choices.
  const taskRows=await readCompleteRowPages((from,to)=>db.from("tasks").select("id,title",{count:"exact"})
@@ -140,11 +133,19 @@ export default async function PromotionDisciplinePage({entry="administration",se
  for(const reference of references){
   referenceIdsByTask.set(reference.task_id,[...(referenceIdsByTask.get(reference.task_id)??[]),reference.id])
  }
- const {data,error}=await restrictions
+ const [proofUrls,referenceUrlsByPath,{data,error}]=await Promise.all([proofLinks,referenceLinks,restrictions])
+ const evidenceUrlById=new Map(pendingRows.map(row=>[row.id,proofUrls.get(row.storage_path)]))
+ const referenceUrlById=new Map(references.map(row=>[row.id,referenceUrlsByPath.get(row.storage_path)]))
+ const mediaIncomplete=pendingRows.some(row=>row.storage_path&&!evidenceUrlById.get(row.id))||
+  references.some(row=>row.storage_path&&!referenceUrlById.get(row.id))
+
  const rows=(data??[]) as {user_id:string;strikes:number;suspension_count:number;blocked_until:string|null;permanently_blocked:boolean}[]
  return <main className="mx-auto max-w-4xl space-y-5 p-4 sm:p-6">
  <Link href={entry==="admin"?"/admin/management":"/portals/administration/modules/marketing"} className="text-sm text-violet-400">← {entry==="admin"?"Admin":t.back}</Link>
- <h1 className="text-2xl font-bold">{t.title}</h1><section className="space-y-2 rounded-xl border p-4"><h2 className="font-semibold">{({nl:"Bewijs in afwachting van controle",fr:"Preuves en attente de vérification",en:"Evidence awaiting verification",de:"Nachweise zur Überprüfung"} as const)[locale]}</h2>{pendingError?<div><p role="alert">{t.error}</p><a className="underline" href={reviewHref(page)}>{t.retry}</a></div>:pendingRows.length===0?<p className="text-sm text-muted-foreground">{page>1?reviewCopy.emptyPage:({nl:"Geen openstaande bewijzen.",fr:"Aucune preuve en attente.",en:"No pending evidence.",de:"Keine offenen Nachweise."} as const)[locale]}</p>:<ul className="space-y-2">{pendingRows.map(e=><li key={e.id} className="rounded-lg border p-2 text-xs"><p className="font-semibold">{evidenceTaskByAssignment.get(e.assignment_id)??e.assignment_id}</p><p className="break-all text-muted-foreground">{e.submitted_by} · {e.assignment_id}</p><p>{e.verification_status} · {new Date(e.submitted_at).toLocaleString(locale)}</p><p>{String(e.verification_details?.reference_check??"—")}</p><p className="text-amber-600">{({nl:"Niet automatisch geverifieerd: publicatiebewijs en inhoud vereisen onafhankelijke controle.",fr:"Non vérifié automatiquement : la publication et le contenu exigent une vérification indépendante.",en:"Not automatically verified: publication and content require independent review.",de:"Nicht automatisch verifiziert: Veröffentlichung und Inhalt erfordern eine unabhängige Prüfung."} as const)[locale]}</p>{(referenceIdsByTask.get(evidenceTaskIdByAssignment.get(e.assignment_id)??"")??[]).map(refId=>referenceUrlById.get(refId)?<span key={refId} className="ml-3"><a href={referenceUrlById.get(refId)??"#"} target="_blank" rel="noopener noreferrer" className="text-violet-400 underline">{({nl:"Bijhorende referentie (5 min)",fr:"Référence associée (5 min)",en:"Matching reference (5 min)",de:"Zugehörige Referenz (5 Min.)"} as const)[locale]}</a></span>:null)}{evidenceUrlById.get(e.id)&&(referenceIdsByTask.get(evidenceTaskIdByAssignment.get(e.assignment_id)??"")??[]).some(refId=>referenceUrlById.has(refId))&&<PromotionVisualReview locale={locale} evidenceUrl={evidenceUrlById.get(e.id)!} referenceUrls={(referenceIdsByTask.get(evidenceTaskIdByAssignment.get(e.assignment_id)??"")??[]).map(refId=>referenceUrlById.get(refId)).filter((url):url is string=>Boolean(url))}/>} {evidenceUrlById.get(e.id)&&<a href={evidenceUrlById.get(e.id)??"#"} target="_blank" rel="noopener noreferrer" className="text-violet-400 underline">{({nl:"Screenshot bekijken (5 min)",fr:"Voir la capture (5 min)",en:"View screenshot (5 min)",de:"Screenshot ansehen (5 Min.)"} as const)[locale]}</a>}<form action={reviewEvidence} className="mt-3 space-y-2 rounded-lg border p-2">
+ <h1 className="text-2xl font-bold">{t.title}</h1>{mediaIncomplete&&<aside className="space-y-1 rounded-xl border p-3 text-sm text-amber-600">
+  <p role="alert">{({nl:"Niet alle privélinks naar afbeeldingen zijn beschikbaar.",fr:"Certains liens privés vers les images sont indisponibles.",en:"Some private image links are unavailable.",de:"Einige private Bildlinks sind nicht verfügbar."} as const)[locale]}</p>
+  <a className="underline" href={reviewHref(page)}>{t.retry}</a>
+ </aside>}<section className="space-y-2 rounded-xl border p-4"><h2 className="font-semibold">{({nl:"Bewijs in afwachting van controle",fr:"Preuves en attente de vérification",en:"Evidence awaiting verification",de:"Nachweise zur Überprüfung"} as const)[locale]}</h2>{pendingError?<div><p role="alert">{t.error}</p><a className="underline" href={reviewHref(page)}>{t.retry}</a></div>:pendingRows.length===0?<p className="text-sm text-muted-foreground">{page>1?reviewCopy.emptyPage:({nl:"Geen openstaande bewijzen.",fr:"Aucune preuve en attente.",en:"No pending evidence.",de:"Keine offenen Nachweise."} as const)[locale]}</p>:<ul className="space-y-2">{pendingRows.map(e=><li key={e.id} className="rounded-lg border p-2 text-xs"><p className="font-semibold">{evidenceTaskByAssignment.get(e.assignment_id)??e.assignment_id}</p><p className="break-all text-muted-foreground">{e.submitted_by} · {e.assignment_id}</p><p>{e.verification_status} · {new Date(e.submitted_at).toLocaleString(locale)}</p><p>{String(e.verification_details?.reference_check??"—")}</p><p className="text-amber-600">{({nl:"Niet automatisch geverifieerd: publicatiebewijs en inhoud vereisen onafhankelijke controle.",fr:"Non vérifié automatiquement : la publication et le contenu exigent une vérification indépendante.",en:"Not automatically verified: publication and content require independent review.",de:"Nicht automatisch verifiziert: Veröffentlichung und Inhalt erfordern eine unabhängige Prüfung."} as const)[locale]}</p>{(referenceIdsByTask.get(evidenceTaskIdByAssignment.get(e.assignment_id)??"")??[]).map(refId=>referenceUrlById.get(refId)?<span key={refId} className="ml-3"><a href={referenceUrlById.get(refId)??"#"} target="_blank" rel="noopener noreferrer" className="text-violet-400 underline">{({nl:"Bijhorende referentie (5 min)",fr:"Référence associée (5 min)",en:"Matching reference (5 min)",de:"Zugehörige Referenz (5 Min.)"} as const)[locale]}</a></span>:null)}{evidenceUrlById.get(e.id)&&(referenceIdsByTask.get(evidenceTaskIdByAssignment.get(e.assignment_id)??"")??[]).some(refId=>referenceUrlById.has(refId))&&<PromotionVisualReview locale={locale} evidenceUrl={evidenceUrlById.get(e.id)!} referenceUrls={(referenceIdsByTask.get(evidenceTaskIdByAssignment.get(e.assignment_id)??"")??[]).map(refId=>referenceUrlById.get(refId)).filter((url):url is string=>Boolean(url))}/>} {evidenceUrlById.get(e.id)&&<a href={evidenceUrlById.get(e.id)??"#"} target="_blank" rel="noopener noreferrer" className="text-violet-400 underline">{({nl:"Screenshot bekijken (5 min)",fr:"Voir la capture (5 min)",en:"View screenshot (5 min)",de:"Screenshot ansehen (5 Min.)"} as const)[locale]}</a>}<form action={reviewEvidence} className="mt-3 space-y-2 rounded-lg border p-2">
  <input type="hidden" name="evidence_id" value={e.id}/>
  <label className="block">{({nl:"Beoordeling",fr:"Décision",en:"Review decision",de:"Prüfentscheidung"} as const)[locale]}
  <select name="status" required defaultValue="" className="mt-1 w-full rounded border bg-background p-2">
