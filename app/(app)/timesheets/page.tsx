@@ -5,6 +5,7 @@ import {getCurrentUser} from '@/lib/actions/auth'
 import {requestUiLocale} from '@/lib/server-locale'
 import TimesheetControls from '@/components/crew/timesheet-controls'
 import {readCompleteRowPages} from '@/lib/complete-row-pages'
+import {withRequestDeadline} from '@/lib/request-deadline'
 import {summarizeTimesheetDriving} from '@/lib/crew/timesheet-driving-totals'
 import {translateUiExtension} from '@/lib/ui-translation-extensions'
 export const dynamic='force-dynamic'
@@ -106,17 +107,23 @@ export default async function Page({searchParams,navigationBasePath='/timesheets
   de:{event:'Event',driving:'Fahrzeit',total:'Gesamt',rides:'Fahrten',recorded:'Erfasste km',unmeasured:'nicht gemessen',unknown:'Fahrzeit und Kilometer konnten nicht vollständig geprüft werden.'},
  }[locale]
  const [driverTotals,profileRows]=await Promise.all([
-  (async()=>{
+  withRequestDeadline(5000,async signal=>{
    const drives=[]
-   for(const ids of batches(visibleUserIds))drives.push(...await readCompleteRowPages((from,to)=>s.from('driver_sessions').select('id,event_id,work_session_id,user_id,started_at,ended_at,actual_km',{count:'exact'}).eq('event_id',eventId).in('user_id',ids).order('id').range(from,to),row=>row?.id))
+   for(const ids of batches(visibleUserIds)){
+    if(signal.aborted)return null
+    drives.push(...await readCompleteRowPages((from,to)=>s.from('driver_sessions').select('id,event_id,work_session_id,user_id,started_at,ended_at,actual_km',{count:'exact'}).eq('event_id',eventId).in('user_id',ids).order('id').range(from,to).abortSignal(signal),row=>row?.id))
+   }
    if(drives.length===0)return []
    const drivers=[...new Set(drives.map(row=>row.user_id))]
    const visible=new Set(visibleUserIds)
    if(drives.some(row=>row.event_id!==eventId||!visible.has(row.user_id)))return null
    const work=[]
-   for(const ids of batches(drivers))work.push(...await readCompleteRowPages((from,to)=>s.from('work_sessions').select('id,event_id,user_id,started_at,ended_at',{count:'exact'}).eq('event_id',eventId).in('user_id',ids).order('id').range(from,to),row=>row?.id))
+   for(const ids of batches(drivers)){
+    if(signal.aborted)return null
+    work.push(...await readCompleteRowPages((from,to)=>s.from('work_sessions').select('id,event_id,user_id,started_at,ended_at',{count:'exact'}).eq('event_id',eventId).in('user_id',ids).order('id').range(from,to).abortSignal(signal),row=>row?.id))
+   }
    return summarizeTimesheetDriving(work,drives,eventId,drivers)
-  })().catch(()=>null),
+  }).catch(()=>null),
   (async()=>{
    const result=[]
    // Keep each GET URL small, including when the team spans several result pages.
