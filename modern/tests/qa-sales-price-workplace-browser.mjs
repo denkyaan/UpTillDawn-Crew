@@ -1,0 +1,108 @@
+// Exact built Main candidate with synthetic signed roles and loopback RPCs only.
+// No credentials, real records, payments or hosted mutations.
+import assert from 'node:assert/strict'
+import {createServer} from 'node:http'
+import {fileURLToPath} from 'node:url'
+import {readFile} from 'node:fs/promises'
+import {chromium} from 'playwright'
+import {resolve} from 'node:path'
+import {builtBrowserChunkEvidence} from '../tooling/chromium-source-evidence.mjs'
+
+let origin
+const database=process.env.UPT_UI_FIXTURE_DB_ORIGIN||'http://127.0.0.1:55321'
+assert.ok(['http://127.0.0.1:55321','http://127.0.0.1:54321'].includes(database))
+if(database.endsWith(':54321'))assert.equal(process.env.BOT_SUPABASE_URL,database,'DISPOSABLE_CI_DATABASE_REQUIRED')
+const id='41c1d478-d738-4648-8824-f9ccf21ca701',eventId='d4e22682-f91f-4d6e-85ea-677123ef9161'
+const archived='0bcf6112-51f7-4e98-b6e7-6e9a1f2cfa0d',expires=Math.floor(Date.now()/1000)+3600
+const actor={id,email:'head@example.invalid',aud:'authenticated',role:'authenticated',app_metadata:{},user_metadata:{},identities:[],created_at:'2026-01-01T00:00:00Z'}
+const profile={id,role:'admin',effective_role:'admin',approved:true,account_blocked:false,is_owner:false,full_name:'Fictieve beheerder',email:actor.email,verified_email:actor.email}
+const encode=o=>Buffer.from(JSON.stringify(o)).toString('base64url')
+const session={access_token:encode({alg:'HS256'})+'.'+encode({sub:id,exp:expires,role:'authenticated',aal:'aal1'})+'.fixture',
+ token_type:'bearer',refresh_token:'fixture-refresh',expires_at:expires,expires_in:3600,user:actor}
+
+const root=process.env.QA_OFFICE_STATIC_ROOT||fileURLToPath(new URL('../dist',import.meta.url))
+const server=createServer(async(req,res)=>{
+ const {pathname}=new URL(req.url,origin)
+ const file=pathname.startsWith('/assets/')||pathname.includes('.')?pathname:'/index.html'
+ const types={js:'application/javascript; charset=utf-8',css:'text/css',html:'text/html; charset=utf-8',json:'application/json'}
+ try{res.setHeader('content-type',types[file.split('.').at(-1)]||'application/octet-stream');res.end(await readFile(root+file))}
+ catch{res.statusCode=404;res.end()}
+})
+await new Promise(r=>server.listen(0,'127.0.0.1',r))
+origin='http://127.0.0.1:'+server.address().port
+const authz=[{portal:'administration',role:'administrative_staff',approved:true,revoked_at:null}]
+const event={id:eventId,name:'Synthetic event',status:'draft',start_at:'2034-01-03T19:00:00Z'}
+const drinks='84359cfb-67c5-4579-8994-efc8b7b589c8'
+const custom='84359cfb-67c5-4579-8994-efc8b7b589c9'
+const inactive='84359cfb-67c5-4579-8994-efc8b7b589ca'
+const names={nl:'Drank',en:'Drinks',fr:'Boissons',de:'Getränke'}
+const evidence=process.env.UPT_LOCAL_ROUTE_SOURCE_MAP==='1'?builtBrowserChunkEvidence({
+ root:resolve(import.meta.dirname,'../..'),dist:root,origin,fixture:'sales-price-workplace-names-routed',
+ tracked:['components/sales/sales-report.tsx','components/sales/price-list-files.tsx'],
+}):null
+let browser
+try{
+ browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||undefined,args:['--no-sandbox']})
+ const only=process.env.UPT_PRICE_WORKPLACE_LOCALE
+ if(only)assert.ok(Object.hasOwn(names,only))
+ for(const [locale,drinkName] of Object.entries(names)){
+  if(only&&only!==locale)continue
+  await Promise.all([false,true].map(async mobile=>{
+   const ctx=await browser.newContext({locale,serviceWorkers:'block',viewport:{width:mobile?390:1280,height:844},isMobile:mobile,hasTouch:mobile})
+   try{
+    await ctx.addCookies([{name:'sb-127-auth-token',value:'base64-'+encode(session),url:origin},
+     {name:'uptilldawn-language',value:locale,url:origin},{name:'uptilldawn-language-source',value:'account',url:origin}])
+    await ctx.routeWebSocket('**/*',ws=>ws.close())
+    const docs=[],writes=[]
+    const headers={'access-control-allow-origin':origin,'access-control-allow-headers':'*','access-control-allow-methods':'GET,POST,HEAD,OPTIONS',
+      'access-control-expose-headers':'Content-Range, Retry-After','retry-after':'0'}
+    await ctx.route('**/*',async r=>{
+     const url=new URL(r.request().url()),method=r.request().method(),key=url.pathname.split('/').at(-1)
+     if(url.origin===origin&&method==='GET'&&!url.pathname.startsWith('/api'))return r.continue()
+     if(url.origin!==database)return r.fulfill({status:404,json:{}})
+     if(method==='OPTIONS')return r.fulfill({status:204,headers})
+     if(!['GET','HEAD'].includes(method)&&!(method==='POST'&&url.pathname.startsWith('/rest/v1/rpc/upt_')&&!url.pathname.match(/create|save|archive|update|delete/)))writes.push([method,key])
+     if(key==='event_documents')docs.push([url.searchParams.get('event_id'),url.searchParams.get('workplace_id')])
+     let data=key==='upt_current_session_context'?[profile]:url.pathname==='/auth/v1/user'?actor:
+      ['upt_is_admin','upt_is_approved','upt_can_manage_administration'].includes(key)?true:
+      key==='upt_my_portal_assignments'?authz:key==='event_members'?[{event_id:eventId}]:
+      key==='events'?[event]:key==='workplaces'?[{id:drinks,name:drinkName,is_active:true},
+       {id:custom,name:'Foxtrot',is_active:true},{id:inactive,name:'Merch old',is_active:false}]:[]
+     if((r.request().headers().accept||'').includes('application/vnd.pgrst.object')&&Array.isArray(data))data=data[0]??null
+     return r.fulfill({status:200,json:data,headers:{...headers,...(['event_documents','sales_transactions'].includes(key)?{'content-range':'*/0'}:{})}})
+    })
+    for(const portal of ['/sales','/portals/administration/sales']){
+     const page=await ctx.newPage();page.setDefaultTimeout(7500)
+     await evidence?.start(page)
+     const base=origin+portal+'?event='+eventId
+     const panel=page.locator('[data-tour="price-lists"]')
+     const go=async(target)=>{
+      await page.goto(target,{waitUntil:'domcontentloaded'})
+      await panel.waitFor()
+      assert.equal(page.url(),target)
+     }
+     await go(base)
+     await panel.getByRole('heading',{name:drinkName,exact:true}).waitFor()
+     assert.equal(await panel.locator('[name=price_list_text]').count(),1)
+     assert.equal(await panel.getByRole('heading',{name:'Foxtrot',exact:true}).count(),0)
+     assert.equal(await panel.getByRole('heading',{name:'Merch old',exact:true}).count(),0)
+     assert.deepEqual(docs.at(-1),['eq.'+eventId,'in.('+drinks+')'])
+     await go(base+'&workplace='+custom)
+     await panel.getByRole('heading',{name:'Foxtrot',exact:true}).waitFor()
+     assert.equal(await panel.locator('[name=price_list_text]').count(),1)
+     assert.equal(await panel.getByRole('heading',{name:drinkName,exact:true}).count(),0)
+     assert.deepEqual(docs.at(-1),['eq.'+eventId,'in.('+custom+')'])
+     const before=docs.length
+     await go(base+'&workplace='+inactive)
+     assert.equal(await panel.locator('[name=price_list_text]').count(),0)
+     assert.equal(docs.length,before)
+     assert.deepEqual(writes,[])
+     await evidence?.finish(page)
+     console.log('PASS price lists for localized Drinks and selected custom active workplaces',locale,mobile?'mobile':'desktop',portal)
+     await page.close()
+    }
+   }finally{await ctx.close()}
+  }))
+ }
+ evidence?.write()
+}finally{await browser?.close();await new Promise(r=>server.close(r))}
