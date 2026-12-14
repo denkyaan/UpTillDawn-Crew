@@ -99,6 +99,7 @@ const files=[
   'modern/tests/qa-local-weeztix-camera.mjs',
   'modern/tests/qa-weeztix-event-options-browser.mjs',
   'modern/tests/qa-entrance-camera-start-recovery-browser.mjs',
+  'modern/tests/qa-entrance-camera-draft-browser.mjs',
 ]
 const portGroups={
   'qa-office-transient-access-browser.mjs':'55320',
