@@ -5,6 +5,7 @@ import {revalidatePath} from "next/cache"
 import {getCurrentUser} from "@/lib/actions/auth"
 import {createClient} from "@/lib/supabase/crew-server"
 import {eventTasksHref,eventTasksUseOfficeContext,officeEventTasksPath,officeEventTasksView} from "@/lib/event-tasks-workspace"
+import {withRequestDeadline} from "@/lib/request-deadline"
 import {requestUiLocale} from "@/lib/server-locale"
 
 export const dynamic="force-dynamic"
@@ -20,6 +21,13 @@ const officeIntro={
  fr:'Créez ou modifiez les tâches événementielles et suivez les affectations depuis Administration.',
  en:'Create or edit event tasks and track assignments from Administration.',
  de:'Veranstaltungsaufgaben in der Verwaltung erstellen, bearbeiten und Zuweisungen verfolgen.',
+} as const
+
+const eventScopeCopy={
+ nl:['Het gekozen evenement is niet beschikbaar.','Het gekozen evenement kon niet worden gecontroleerd.','Opnieuw proberen'],
+ fr:['L’événement sélectionné est indisponible.','Impossible de vérifier l’événement sélectionné.','Réessayer'],
+ en:['The selected event is unavailable.','Could not verify the selected event.','Try again'],
+ de:['Das ausgewählte Event ist nicht verfügbar.','Das ausgewählte Event konnte nicht überprüft werden.','Erneut versuchen'],
 } as const
 
 const uuid=/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i
@@ -67,13 +75,28 @@ export default async function AdminEventTasks({searchParams}:{searchParams:Promi
  const t=copy[locale]
  const page=typeof params.page==="string"&&/^[1-9]\d{0,3}$/.test(params.page)?Number(params.page):1
  const db=await createClient()
- const {data:events,error:eventsError}=await db.from("events").select("id,name").order("start_at",{ascending:false}).limit(300)
- const eventIds=new Set((events??[]).map(event=>event.id))
+ const {data:listedEvents,error:eventsError}=await db.from("events").select("id,name").order("start_at",{ascending:false}).limit(300)
  const requestedEvent=typeof params.event==="string"&&params.event.length>0?params.event:null
- const event=requestedEvent&&eventIds.has(requestedEvent)?requestedEvent:null
+ const listedMatch=(listedEvents??[]).find(row=>row.id===requestedEvent)
+ // The recent chooser is not authoritative for an older event linked from its dossier.
+ const exactEvent=requestedEvent&&uuid.test(requestedEvent)&&!listedMatch
+  ?await withRequestDeadline(7500,signal=>db.from("events").select("id,name").eq("id",requestedEvent).abortSignal(signal).maybeSingle())
+   .catch(()=>({data:null,error:true}))
+  :null
+ const matchedEvent=listedMatch??(exactEvent?.data?.id===requestedEvent?exactEvent.data:null)
+ const event=matchedEvent?.id??null
+ if(requestedEvent&&!event){
+  const [unavailable,unverified,retry]=eventScopeCopy[locale]
+  return <main className="mx-auto max-w-4xl space-y-4 p-4 md:p-8" data-no-translate>
+   <h1 className="text-2xl font-bold">{t.title}</h1>
+   <p role="status">{exactEvent?.error?unverified:unavailable}</p>
+   {exactEvent?.error&&<a href={eventTasksHref(office,page,requestedEvent)} className="inline-flex rounded-lg border px-3 py-2">{retry}</a>}
+   <Link href={eventTasksHref(office)} prefetch={false} className="inline-flex rounded-lg border px-3 py-2">{t.clear}</Link>
+  </main>
+ }
+ const events=matchedEvent&&!listedMatch?[matchedEvent,...(listedEvents??[])]:listedEvents
  let query=db.from("tasks").select("id,title,description,event_id,created_at").not("event_id","is",null)
  if(event)query=query.eq("event_id",event)
- if(requestedEvent&&!event)query=query.eq("event_id",requestedEvent)
  const {data,error}=await query.order("created_at",{ascending:false}).order("id",{ascending:false}).range((page-1)*30,page*30)
  const eventNames=new Map((events??[]).map(item=>[item.id,item.name]))
  const rows=(data??[]).slice(0,30)
