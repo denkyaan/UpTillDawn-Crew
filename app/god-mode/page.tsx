@@ -15,6 +15,13 @@ const pageText={
  de:{active:'Aktive Umgebung',main:'Änderungen zuerst auf Main testen',production:'Produktion erfordert separate Freigabe',normal:'Normale App öffnen',logout:'God Mode abmelden',security:'Upload-Sicherheit · Prüfungen und Audit',retry:'Erneut versuchen'},
 } as const
 
+const sessionUnavailable={
+ nl:'De God Mode-sessie kon niet worden gecontroleerd.',
+ fr:'Impossible de vérifier la session God Mode.',
+ en:'The God Mode session could not be verified.',
+ de:'Die God-Mode-Sitzung konnte nicht geprüft werden.',
+} as const
+
 export const dynamic='force-dynamic'
 
 export default async function GodModePage(){
@@ -24,7 +31,17 @@ export default async function GodModePage(){
   const token=(await cookies()).get('uptilldawn-god-session')?.value
   if(!token)redirect('/god-mode/login')
   const s=await createClient()
-  const {data:valid}=await s.rpc('upt_god_session_valid',{p_token:token})
+  const {data:valid,error:sessionError}=await withRequestDeadline(3400,signal=>{
+    const check=s.rpc('upt_god_session_valid',{p_token:token})
+    return check.abortSignal?.(signal)??check
+  }).catch(()=>({data:null,error:true}))
+  if(sessionError||typeof valid!=='boolean')return <main className="min-h-screen bg-background p-4 md:p-8">
+    <section className="mx-auto max-w-2xl space-y-4 rounded-xl border p-5">
+      <h1 className="text-xl font-black">God Mode</h1>
+      <p role="alert" data-no-translate>{sessionUnavailable[locale]}</p>
+      <a href="" data-no-translate className="inline-flex rounded-lg border px-3 py-2 font-semibold">{t.retry}</a>
+    </section>
+  </main>
   if(valid!==true)redirect('/god-mode/login')
   const {data:securityRows,error:securityError}=await withRequestDeadline(3400,signal=>{
     const audit=s.rpc('upt_god_upload_security_audit',{p_token:token,p_limit:200})
