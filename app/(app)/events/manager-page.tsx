@@ -58,10 +58,10 @@ export default async function Page({searchParams,workspace='crew'}:{searchParams
   }[locale]
   const checklistLabel=user.isAdmin?({nl:"Dossier & checklist",en:"Dossier & checklist",fr:"Dossier et checklist",de:"Dossier und Checkliste"})[locale]:"COMMAND CENTER"
   const recoveryCopy={
-    nl:{events:'Evenementen konden niet worden geladen.',templates:'De evenementsjablonen konden niet worden geladen.',retry:'Opnieuw proberen'},
-    fr:{events:'Impossible de charger les événements.',templates:'Impossible de charger les modèles d’événement.',retry:'Réessayer'},
-    en:{events:'Unable to load events.',templates:'Unable to load event templates.',retry:'Try again'},
-    de:{events:'Veranstaltungen konnten nicht geladen werden.',templates:'Veranstaltungsvorlagen konnten nicht geladen werden.',retry:'Erneut versuchen'},
+    nl:{events:'Evenementen konden niet worden geladen.',templates:'De evenementsjablonen konden niet worden geladen.',members:'Bevestigde deelnemers konden niet worden geladen.',availability:'De beschikbaarheid kon niet worden geladen.',retry:'Opnieuw proberen'},
+    fr:{events:'Impossible de charger les événements.',templates:'Impossible de charger les modèles d’événement.',members:'Impossible de charger les participants confirmés.',availability:'Impossible de charger les disponibilités.',retry:'Réessayer'},
+    en:{events:'Unable to load events.',templates:'Unable to load event templates.',members:'Unable to load confirmed participants.',availability:'Unable to load availability.',retry:'Try again'},
+    de:{events:'Veranstaltungen konnten nicht geladen werden.',templates:'Veranstaltungsvorlagen konnten nicht geladen werden.',members:'Bestätigte Teilnehmende konnten nicht geladen werden.',availability:'Die Verfügbarkeit konnte nicht geladen werden.',retry:'Erneut versuchen'},
   }[locale]
   const retryHref=params.event
     ? eventWorkplaceRecoveryPath(workspace,params.event,params.workplace_setup==='retry')
@@ -90,8 +90,11 @@ export default async function Page({searchParams,workspace='crew'}:{searchParams
   const archivedEvents=events.filter(event=>event.status==='archived').sort((a,b)=>Number(b.id===params.event)-Number(a.id===params.event)||Date.parse(b.archived_at||b.end_at)-Date.parse(a.archived_at||a.end_at))
   const workplaces=workplacesResult.data||[]
   const adminShifts=adminShiftsResult.data||[]
-  const memberships=membershipResult.data||[]
-  const availability=availabilityResult.data||[]
+  const membershipsKnown=!membershipResult.error
+  const availabilityKnown=!availabilityResult.error
+  const staffingKnown=membershipsKnown&&availabilityKnown
+  const memberships=membershipsKnown?membershipResult.data||[]:[]
+  const availability=availabilityKnown?availabilityResult.data||[]:[]
   // start_at is already present on every fetched event; no second event query.
   const startedEventIds=new Set(events.filter(event=>Date.parse(event.start_at)<=nowMs).map(event=>event.id))
   const assignedEventIds=new Set([
@@ -149,6 +152,8 @@ export default async function Page({searchParams,workspace='crew'}:{searchParams
     </div>
 
     {eventsResult.error&&retryRead(recoveryCopy.events)}
+    {!eventsResult.error&&!membershipsKnown&&retryRead(recoveryCopy.members)}
+    {!eventsResult.error&&!availabilityKnown&&retryRead(recoveryCopy.availability)}
     {focusedArchiveId&&archiveCenter}
     {user.isAdmin&&<AdminOnly><form id="event-aanmaken" action={createEvent} className="grid scroll-mt-24 gap-3 rounded-2xl border p-4">
       <input type="hidden" name="event_workspace" value={workspace}/>
@@ -209,7 +214,7 @@ export default async function Page({searchParams,workspace='crew'}:{searchParams
       const registrationDeadline=event.registration_deadline||event.start_at
       const registrationOpen=event.status!=='archived'&&nowMs<Date.parse(registrationDeadline)
       const confirmedCount=confirmedCounts.get(event.id)||0
-      const capacityFull=event.max_joiners!==null&&confirmedCount>=event.max_joiners
+      const capacityFull=membershipsKnown&&event.max_joiners!==null&&confirmedCount>=event.max_joiners
       const myAvailability=ownAvailabilityByEvent.get(event.id)
       const myResponse=myAvailability?.response
       const eventWorkplaces=user.isAdmin?workplacesByEvent.get(event.id)||[]:[]
@@ -218,7 +223,7 @@ export default async function Page({searchParams,workspace='crew'}:{searchParams
         if(!preferred)return 'Geen voorkeur'
         return eventWorkplaces.find(workplace=>workplace.catalog_workplace_id===preferred)?.name||'Andere voorkeur'
       }
-      const canRows=user.isAdmin
+      const canRows=user.isAdmin&&staffingKnown
         ? (availabilityByEvent.get(event.id)||[])
             .filter(row=>row.response==='can'||row.setup_available===true||row.breakdown_available===true)
             .sort((a,b)=>{
@@ -258,7 +263,7 @@ export default async function Page({searchParams,workspace='crew'}:{searchParams
               <h2 className="text-xl font-bold">{event.name}</h2>
               <p className="text-sm text-muted-foreground">{event.venue||'Locatie nog niet ingesteld'} · {operationalClock(event.start_at,locale)} · {nlStatus(event.status)}</p>
               {event.address&&<p className="text-xs text-muted-foreground">{event.address}</p>}
-              {event.max_joiners!==null&&<p className="text-xs font-semibold text-muted-foreground">{confirmedCount}/{event.max_joiners} bevestigd{capacityFull?' · VOL':''}</p>}
+              {membershipsKnown&&event.max_joiners!==null&&<p className="text-xs font-semibold text-muted-foreground">{confirmedCount}/{event.max_joiners} bevestigd{capacityFull?' · VOL':''}</p>}
             </div>
             {!started&&<span className="rounded-full border px-2 py-1 text-xs font-bold">Toekomstig</span>}
             {started&&!ended&&<span className="rounded-full border border-emerald-500/50 px-2 py-1 text-xs font-bold text-emerald-600">LOPEND</span>}
@@ -316,7 +321,7 @@ export default async function Page({searchParams,workspace='crew'}:{searchParams
             {capacityFull&&<p className="mt-1 font-semibold text-amber-600">Maximum aantal bevestigde deelnemers bereikt. Als er een plaats vrijkomt, krijgt de wachtlijst voorrang.</p>}
           </div>}
 
-          {!user.isAdmin&&registrationOpen&&<section className="space-y-3">
+          {!user.isAdmin&&availabilityKnown&&registrationOpen&&<section className="space-y-3">
             <p className="font-semibold">Beschikbaarheid bevestigen</p>
             <form action={setEventAvailability} className="grid gap-3 rounded-xl border p-3 md:grid-cols-3">
               <input type="hidden" name="event_id" value={event.id}/>
@@ -339,7 +344,7 @@ export default async function Page({searchParams,workspace='crew'}:{searchParams
             </form>
           </section>}
 
-          {!user.isAdmin&&!registrationOpen&&!ended&&(assigned||myResponse==='can')&&<form action={setEventAvailability} className="rounded-xl border border-amber-500/40 p-3">
+          {!user.isAdmin&&availabilityKnown&&!registrationOpen&&!ended&&(assigned||myResponse==='can')&&<form action={setEventAvailability} className="rounded-xl border border-amber-500/40 p-3">
             <input type="hidden" name="event_id" value={event.id}/>
             <input type="hidden" name="response" value="cannot"/>
             <input type="hidden" name="setup_available" value="no"/>
@@ -357,14 +362,14 @@ export default async function Page({searchParams,workspace='crew'}:{searchParams
           </div>}
 
           {user.isAdmin&&<AdminOnly><div className="space-y-4">
-            <section className="space-y-3 rounded-xl border p-3">
-              <div className="flex items-center justify-between gap-2">
+            {(staffingKnown||!eventWorkplaces.length)&&<section className="space-y-3 rounded-xl border p-3">
+              {staffingKnown&&<div className="flex items-center justify-between gap-2">
                 <div>
                   <h3 className="font-bold">Beschikbare mensen</h3>
                   <p className="text-sm text-muted-foreground">Wijs hier meteen een werkplek, diensturen en functie toe.</p>
                 </div>
                 <span className="text-sm text-muted-foreground">{canRows.length}</span>
-              </div>
+              </div>}
 
               {!eventWorkplaces.length&&<div className="rounded-xl border border-amber-500/40 p-3">
                 <p className="text-sm font-semibold">Maak eerst minstens één werkplek voor dit evenement.</p>
@@ -377,7 +382,7 @@ export default async function Page({searchParams,workspace='crew'}:{searchParams
                 </form>
               </div>}
 
-              {canRows.length
+              {staffingKnown&&(canRows.length
                 ? <div className="space-y-3">{canRows.map(row=>{
                     const person=peopleById.get(row.user_id)
                     const alreadyAdded=memberKeys.has(`${event.id}:${row.user_id}`)
@@ -442,8 +447,8 @@ export default async function Page({searchParams,workspace='crew'}:{searchParams
                       </form>}
                     </article>
                   })}</div>
-                : <p className="text-sm text-muted-foreground">Nog niemand heeft beschikbaarheid bevestigd.</p>}
-            </section>
+                : <p className="text-sm text-muted-foreground">Nog niemand heeft beschikbaarheid bevestigd.</p>)}
+            </section>}
 
             <details className="rounded-xl border p-3">
               <summary className="cursor-pointer font-semibold">Alle informatie bewerken</summary>
