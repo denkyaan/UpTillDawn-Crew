@@ -11,6 +11,7 @@ import {GlobalRegisterTemplate} from '@/components/administration/global-registe
 import {PlatformAiAssistant} from '@/components/admin/platform-ai-assistant'
 import {brusselsRecordedTime} from '@/lib/administration/roster-local-time'
 import {withRequestDeadline} from '@/lib/request-deadline'
+import {browserTimeoutSignal} from '@/lib/browser-timeout-signal'
 import {requestUiLocale} from '@/lib/server-locale'
 import {translateAppExtraUi} from '@/lib/ui-translation-catalog-app-extra'
 import {integrationManagementAccess} from '@/lib/administration/integration-management-access'
@@ -265,9 +266,9 @@ export async function SalesReport({
         .order('created_at',{ascending:false}).order('id',{ascending:false})
         .range(0,999)
       const unavailableLedger={data:null,error:true,count:null}
-      const ledgerDeadline=Date.now()+5200
+      const ledgerDeadline=browserTimeoutSignal(5200)
       const firstPage=await withRequestDeadline(5200,signal=>(selectedWorkplaceId?firstQuery.eq('workplace_id',selectedWorkplaceId):firstQuery)
-        .abortSignal(signal)).catch(()=>unavailableLedger)
+        .abortSignal(signal),ledgerDeadline).catch(()=>unavailableLedger)
       transactionLoadError ||= Boolean(firstPage.error)
       transactionCount=firstPage.count
       if(!Array.isArray(firstPage.data)||transactionCount!==null&&
@@ -298,10 +299,8 @@ export async function SalesReport({
             .eq('event_id',selected.id)
             .order('created_at',{ascending:false}).order('id',{ascending:false})
             .range(offset,Math.min(offset+999,transactionCount-1))
-          const remaining=ledgerDeadline-Date.now()
-          if(remaining<=0){transactionLoadError=true;break}
-          const next=await withRequestDeadline(remaining,signal=>(selectedWorkplaceId?pageQuery.eq('workplace_id',selectedWorkplaceId):pageQuery)
-            .abortSignal(signal)).catch(()=>unavailableLedger)
+          const next=await withRequestDeadline(5200,signal=>(selectedWorkplaceId?pageQuery.eq('workplace_id',selectedWorkplaceId):pageQuery)
+            .abortSignal(signal),ledgerDeadline).catch(()=>unavailableLedger)
           const expected=Math.min(1000,transactionCount-offset)
           if(next.error||!Array.isArray(next.data)||next.count!==transactionCount||next.data.length!==expected){
             transactionLoadError=true
