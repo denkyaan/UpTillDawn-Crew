@@ -24,7 +24,8 @@ const server=createServer(async(req,res)=>{
 })
 await new Promise(r=>server.listen(0,'127.0.0.1',r))
 const origin='http://127.0.0.1:'+server.address().port
-const visualBefore=process.env.UPT_PROMOTION_VISUAL_BEFORE==='1',visualOnly=visualBefore||process.env.UPT_PROMOTION_VISUAL_ONLY==='1'
+const signingOnly=process.env.UPT_PROMOTION_SIGNING_ONLY==='1'
+const visualBefore=process.env.UPT_PROMOTION_VISUAL_BEFORE==='1',visualOnly=signingOnly||visualBefore||process.env.UPT_PROMOTION_VISUAL_ONLY==='1'
 const proof='fixture-proof.png',slow='fixture-slow.png',fast='fixture-good.png'
 const picture=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAYAAABzenr0AAAAVElEQVR4AcXBQRHAMAzAMM83CMVR/jhCaAORh6XnnPOxMDNsSExiEpOYxCQmMYlJTGISk5jEJCaxd2bYuPeyITGJSUxiEpOYxCQmMYlJTGISk5jEfg/7BvPKoy+9AAAAAElFTkSuQmCC','base64')
 const partialVisualCopy={
@@ -39,9 +40,15 @@ const visualCopy={
  en:['Compare images','Comparing…','Visual similarity','Comparison unavailable.'],
  de:['Bilder vergleichen','Vergleich läuft…','Visuelle Ähnlichkeit','Vergleich nicht möglich.'],
 }
+const signingCopy={
+ nl:'Niet alle privélinks naar afbeeldingen zijn beschikbaar.',
+ fr:'Certains liens privés vers les images sont indisponibles.',
+ en:'Some private image links are unavailable.',
+ de:'Einige private Bildlinks sind nicht verfügbar.',
+}
 const visualEvidence=visualOnly&&!visualBefore&&process.env.UPT_LOCAL_ROUTE_SOURCE_MAP==='1'?builtBrowserChunkEvidence({
- root:resolve(import.meta.dirname,'../..'),dist:root,origin,fixture:'promotion-visual-timeout-routed',
- tracked:['components/promotion-visual-review.tsx'],
+ root:resolve(import.meta.dirname,'../..'),dist:root,origin,fixture:signingOnly?'promotion-signing-recovery-routed':'promotion-visual-timeout-routed',
+ tracked:signingOnly?['app/(app)/portals/administration/promotion-discipline/page.tsx','lib/crew/signed-work-media.ts']:['components/promotion-visual-review.tsx'],
 }):null
 
 const item=(index)=>({id:'c9b9e8c1-398d-41c6-81c4-3c33d9305'+String(index).padStart(3,'0'),assignment_id:eventId,submitted_by:actorId,submitted_at:'2034-01-02T18:35:00Z',verification_status:'pending',verification_details:{reference_check:'Fictional evidence '+index},storage_path:null})
@@ -63,10 +70,24 @@ try{
    let mode='ready',writes=0
    const observed=[]
    let visualPage=null
-   let imageMode='held-reference';const imageReads=[]
+   let imageMode='held-reference',signingMode='ready';const imageReads=[],signedBatches=[]
    await ctx.route('**/*',async r=>{
     const loc=new URL(r.request().url()),method=r.request().method(),key=loc.pathname.split('/').at(-1)
     if(loc.origin===origin&&!loc.pathname.startsWith('/api'))return r.continue()
+    if(visualOnly&&loc.origin===database&&loc.pathname==='/storage/v1/object/sign/work-media'){
+     if(r.request().frame().page()!==visualPage)return r.abort()
+     const headers={'access-control-allow-origin':origin,'access-control-allow-headers':'*','access-control-allow-methods':'GET,POST,OPTIONS'}
+     if(method==='OPTIONS')return r.fulfill({status:204,headers})
+     assert.equal(method,'POST')
+     const {paths,expiresIn}=r.request().postDataJSON()
+     assert.equal(expiresIn,300)
+     assert.ok(paths.every(path=>[proof,slow,fast].includes(path)))
+     const isProof=paths.includes(proof)
+     assert.deepEqual(paths,isProof?[proof]:[slow,fast])
+     signedBatches.push(isProof?'proof':'reference')
+     if(signingMode==='held-proof'&&isProof||signingMode==='held-references'&&!isProof)return
+     return r.fulfill({headers,json:paths.map(path=>({path,signedURL:'/object/sign/work-media/'+path+'?token=fixture-only'}))})
+    }
     if(visualOnly&&loc.origin===database&&loc.pathname.includes('/storage/v1/object/sign/work-media/')){
      if(r.request().frame().page()!==visualPage)return r.abort()
      const headers={'access-control-allow-origin':origin,'access-control-allow-headers':'*','access-control-allow-methods':'GET,POST,OPTIONS'}
@@ -78,8 +99,8 @@ try{
       if(imageMode==='missing-references'&&key!==proof)return r.fulfill({status:404,headers})
       return r.fulfill({contentType:'image/png',body:picture,headers})
      }
-     assert.equal(method,'POST')
-     return r.fulfill({json:{signedURL:'/object/sign/work-media/'+key+'?token=fixture-only'},headers})
+     assert.equal(method,'GET')
+     return r.abort()
     }
     if((loc.origin===origin&&method==='POST')||(loc.origin===database&&(method==='PATCH'||method==='DELETE'||method==='PUT'||method==='POST'&&(!loc.pathname.startsWith('/rest/v1/rpc/')||key==='upt_admin_review_promotion_evidence'))))writes++
     if(loc.origin!==database)return r.fulfill({status:404,json:{}})
@@ -114,7 +135,9 @@ try{
      visualPage=page
      imageMode='held-reference'
      imageReads.length=0
-     const url=origin+path+'?fixture=visual'
+     signingMode=signingOnly?'held-proof':'ready'
+     signedBatches.length=0
+     const url=origin+path+(signingOnly?'?reviewPage=2':'?fixture=visual')
      await visualEvidence?.start(page)
      await page.goto(url)
      const [compare,busy,score,error]=visualCopy[locale]
@@ -122,6 +145,38 @@ try{
      const compareBusy=page.getByRole('button',{name:busy,exact:true})
      const result=page.getByText(score+': 100%',{exact:true})
      const unavailable=page.getByRole('alert').filter({hasText:error})
+     if(signingOnly){
+      const row=page.getByText('Fictional evidence 1',{exact:true})
+      const note=page.getByRole('alert').filter({hasText:signingCopy[locale]})
+      const retryMedia=note.locator('xpath=..').getByRole('link',{name:retry,exact:true})
+      const proofLink=page.locator('a[href*="'+proof+'"]')
+      const healthyReference=row.locator('xpath=ancestor::li[1]').locator('a[href*="'+fast+'"]')
+      await row.waitFor()
+      await note.waitFor()
+      await healthyReference.waitFor()
+      assert.equal(await proofLink.count(),0)
+      assert.equal(await retryComparison.count(),0)
+      assert.ok(signedBatches.includes('proof')&&signedBatches.includes('reference'))
+      assert.equal(await retryMedia.getAttribute('href'),path+'?reviewPage=2')
+      signingMode='held-references'
+      await tap(retryMedia)
+      await note.waitFor()
+      await proofLink.waitFor()
+      assert.equal(await healthyReference.count(),0)
+      assert.equal(await result.count(),0)
+      signingMode='ready'
+      imageMode='ready'
+      await tap(retryMedia)
+      await note.waitFor({state:'hidden'})
+      await proofLink.waitFor()
+      await healthyReference.waitFor()
+      await result.waitFor()
+      assert.equal(page.url(),url)
+      assert.equal(writes,0)
+      await visualEvidence?.finish(page)
+      console.log('PASS page-two review survives independent private-link stalls and recovers',path,locale,mobile)
+      continue
+     }
      await compareBusy.waitFor()
      if(visualBefore){
       await assert.rejects(result.waitFor({timeout:1100}),{name:'TimeoutError'})

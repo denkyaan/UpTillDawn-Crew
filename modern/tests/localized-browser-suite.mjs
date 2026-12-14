@@ -91,6 +91,7 @@ const files=[
   'modern/tests/qa-promotion-assignment-scope-browser.mjs',
   'modern/tests/qa-promotion-reference-catalogue-browser.mjs',
   'modern/tests/qa-promotion-review-pages-browser.mjs',
+  'modern/tests/qa-promotion-signing-recovery-browser.mjs',
   'modern/tests/qa-promotion-restriction-recovery-browser.mjs',
   'modern/tests/qa-sync-discard-browser.mjs',
   'modern/tests/qa-local-error-report-browser.mjs',
