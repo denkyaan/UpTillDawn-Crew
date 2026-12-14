@@ -134,6 +134,50 @@ try{
      await switchChannel(0)
      assert.equal(await compose.inputValue(),'','sent draft must not reappear after failed persistent removal')
     }
+    if(!before){
+     await page.evaluate(()=>{
+      const marked=new WeakSet()
+      const originalPut=IDBObjectStore.prototype.put
+      IDBObjectStore.prototype.put=function(value,...args){
+       if(window.fixtureHoldChat&&this.name==='operations'&&value?.type==='message')marked.add(this.transaction)
+       return originalPut.call(this,value,...args)
+      }
+      const original=Object.getOwnPropertyDescriptor(IDBTransaction.prototype,'oncomplete')
+      Object.defineProperty(IDBTransaction.prototype,'oncomplete',{...original,set(callback){
+       return original.set.call(this,marked.has(this)?function(event){
+        window.releaseFixtureSend=()=>{window.releaseFixtureSend=null;callback.call(this,event)}
+       }:callback)
+      }})
+     })
+     const delaySend=async body=>{
+      await page.evaluate(()=>{window.fixtureHoldChat=true})
+      await compose.fill(body)
+      await page.locator('[data-action="chat-send"]').click()
+      await page.waitForFunction(()=>typeof window.releaseFixtureSend==='function')
+     }
+     const release=async()=>{
+      await page.evaluate(()=>{window.fixtureHoldChat=false;window.releaseFixtureSend()})
+      await page.getByText(queueStatus[locale],{exact:true}).waitFor()
+     }
+     const sent='Earlier fixture message'
+     const next='New draft while saving'
+     await delaySend(sent)
+     await compose.fill(next)
+     const file=page.locator('section form input[type="file"]')
+     await file.setInputFiles({name:'new-draft.txt',mimeType:'text/plain',buffer:Buffer.from('New unsent fixture attachment')})
+     await release()
+     assert.equal(await compose.inputValue(),next,'queue completion cannot erase new text')
+     assert.equal(await page.getByText('new-draft.txt',{exact:true}).count(),1,'new attachment belongs to the next message')
+     const fileChip=page.locator('div').filter({has:page.getByText('new-draft.txt',{exact:true})}).filter({has:page.locator('button[type="button"]')}).last()
+     await fileChip.getByRole('button').click()
+     assert.equal(await page.getByText('new-draft.txt',{exact:true}).count(),0)
+     await delaySend(next)
+     await compose.fill('Transient edit')
+     await compose.fill(next)
+     await release()
+     assert.equal(await compose.inputValue(),next,'retyping exactly the previous text is still a new draft')
+     assert.deepEqual((await read()).filter(op=>op.type==='message').map(op=>op.payload.body).sort(),[message,sent,next].sort())
+    }
     assert.deepEqual(writes,[])
     console.log(before?'Reproduced synchronous double submission queueing the same chat message twice':'PASS chat queues one message on a synchronous double submission',locale,width)
    }finally{await ctx.close()}
