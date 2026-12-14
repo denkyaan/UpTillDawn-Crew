@@ -10,6 +10,7 @@ import {PaperTokenSettingsWorkspace} from '@/components/administration/paper-tok
 import {GlobalRegisterTemplate} from '@/components/administration/global-register-template'
 import {PlatformAiAssistant} from '@/components/admin/platform-ai-assistant'
 import {brusselsRecordedTime} from '@/lib/administration/roster-local-time'
+import {withRequestDeadline} from '@/lib/request-deadline'
 import {requestUiLocale} from '@/lib/server-locale'
 import {translateAppExtraUi} from '@/lib/ui-translation-catalog-app-extra'
 import {integrationManagementAccess} from '@/lib/administration/integration-management-access'
@@ -382,16 +383,22 @@ export async function SalesReport({
   // Force another read rather than scrolling to a stale section.
   const salesReadRetry=openOwnReport?<ReloadRegisterReport label={salesCopy.retry}/>:
     <a className="underline" href={salesRetryHref}>{salesCopy.retry}</a>
-  const reportRpc=s.rpc as unknown as (name:'upt_own_register_admin_report',args:{p_event:string;p_workplace:string|null})=>PromiseLike<{data:unknown;error:unknown}>
-  const report=openOwnReport&&selected&&canOpenCatalogue&&canShowSales?await (async()=>{
-    try{return await reportRpc.call(s,'upt_own_register_admin_report',{p_event:selected.id,p_workplace:selectedWorkplaceId})}
-    catch{return null}
-  })():null
+  type ReportRead=PromiseLike<{data:unknown;error:unknown}>
+  const reportRpc=s.rpc as unknown as (name:'upt_own_register_admin_report',args:{p_event:string;p_workplace:string|null})=>
+    ReportRead&{abortSignal?:(signal:AbortSignal)=>ReportRead}
+  const report=openOwnReport&&selected&&canOpenCatalogue&&canShowSales
+    ?await withRequestDeadline(3400,signal=>{
+      const query=reportRpc.call(s,'upt_own_register_admin_report',{p_event:selected.id,p_workplace:selectedWorkplaceId})
+      return query.abortSignal?.(signal)??query
+    }).catch(()=>null):null
   const ownReport=report&&!report.error&&selected?parseOwnRegisterAdminReport(report.data,selected.id,selectedWorkplaceId):null
   const receiptResult=selected&&selectedWorkplaceId&&receiptId&&ownReport&&ownReport!=='inactive'
     ?await (async()=>{
       try{
-        const {data,error}=await s.rpc('upt_own_register_admin_receipt',{p_event:selected.id,p_workplace:selectedWorkplaceId,p_receipt:receiptId})
+        const {data,error}=await withRequestDeadline(3400,signal=>{
+          const query=s.rpc('upt_own_register_admin_receipt',{p_event:selected.id,p_workplace:selectedWorkplaceId,p_receipt:receiptId})
+          return query.abortSignal?.(signal)??query
+        })
         if(error)return {unavailable:true,evidence:null}
         // A confirmed absence is not an unavailable or mismatched response.
         if(data===null)return {unavailable:false,evidence:null}
