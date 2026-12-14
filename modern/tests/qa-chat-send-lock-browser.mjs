@@ -15,6 +15,7 @@ const session={access_token:encode({alg:'HS256'})+'.'+encode({sub:actorId,exp:ex
  token_type:'bearer',refresh_token:'fixture-refresh',expires_at,expires_in:3600,user:actor}
 const before=process.env.UPT_CHAT_SEND_BEFORE==='1'
 const locales=['nl','fr','en','de']
+const queueStatus={nl:'Bericht staat in de wachtrij.',fr:'Le message est en file d’attente.',en:'Message is queued.',de:'Nachricht ist in der Warteschlange.'}
 const channel={id:'f1800831-50e7-4af4-8e38-fe7e905b8ddb',kind:'organization',name:'Algemene chat evenementen',created_at:'2026-01-01T00:00:00Z'}
 const promo={...channel,id:'f1800831-50e7-4af4-8e38-fe7e905b8ddd',name:'Algemene chat promotie'}
 const profile={id:actorId,full_name:'Fixture Responsible',role:'responsible_lead',effective_role:'responsible_lead',approved:true,account_blocked:false,is_owner:false,verified_email:actor.email}
@@ -73,7 +74,33 @@ try{
     })
     await page.goto(target,{waitUntil:'domcontentloaded'})
     const compose=page.locator('section textarea[maxlength="4000"]')
-    await compose.fill('Fixture queued harmless test message')
+    const message='Fixture queued harmless test message'
+    await compose.waitFor()
+    if(!before){
+     await page.evaluate(()=>{
+      const keys='uptilldawn-chat-draft:'
+      const original=Storage.prototype
+      for(const method of ['setItem','removeItem']){
+       const stored=original[method]
+       original[method]=function(key,...args){
+        if(key.startsWith(keys))throw new DOMException('Fixture quota denied for chat drafts','QuotaExceededError')
+        return stored.call(this,key,...args)
+       }
+      }
+     })
+    }
+    await compose.fill(message)
+    const switchChannel=async index=>{
+     await page.locator('section > header button').first().click()
+     await page.locator('section > header .z-40 button').filter({has:page.locator('span.truncate')}).nth(index).click()
+    }
+    if(!before){
+     await switchChannel(1)
+     assert.equal(await compose.inputValue(),'','another channel cannot see the previous draft')
+     await compose.fill('Second channel draft')
+     await switchChannel(0)
+     assert.equal(await compose.inputValue(),message,'first channel keeps its own draft in this tab')
+    }
     await page.evaluate(()=>Object.defineProperty(navigator,'onLine',{configurable:true,value:false}))
     const read=()=>page.evaluate(async()=>await new Promise((resolve,reject)=>{
      const request=indexedDB.open('uptilldawn-operations',2)
@@ -100,6 +127,13 @@ try{
     const payloads=(await read()).filter(op=>op.type==='message'&&op.payload.body==='Fixture queued harmless test message')
     assert.equal(payloads.length,before?2:1)
     assert.equal(payloads[0].payload.channel_id,channel.id)
+    if(!before){
+     await page.getByText(queueStatus[locale],{exact:true}).waitFor()
+     await switchChannel(1)
+     assert.equal(await compose.inputValue(),'Second channel draft')
+     await switchChannel(0)
+     assert.equal(await compose.inputValue(),'','sent draft must not reappear after failed persistent removal')
+    }
     assert.deepEqual(writes,[])
     console.log(before?'Reproduced synchronous double submission queueing the same chat message twice':'PASS chat queues one message on a synchronous double submission',locale,width)
    }finally{await ctx.close()}
