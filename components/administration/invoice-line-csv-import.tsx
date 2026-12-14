@@ -1,5 +1,6 @@
 "use client"
 
+import {withRequestDeadline} from '@/lib/request-deadline'
 import {useRef,useState,type ChangeEvent} from "react"
 import {useRouter} from "next/navigation"
 import {invoiceCsvHeader,validateInvoiceLinesCsv} from "@/lib/administration/invoice-line-csv"
@@ -13,16 +14,25 @@ const translations={
  de:{title:"Rechnungspositionen gesammelt importieren",intro:"Normierte CSV-Positionen in einen bestehenden EUR-Rechnungsentwurf übernehmen. Positionen werden ergänzt, nicht ersetzt. Originalrechnung und Beträge vor Freigabe prüfen. Keine OCR-Erkennung.",document:"Rechnungsentwurf",choose:"Entwurf auswählen",file:"CSV mit Rechnungspositionen (max. 100 KB, 100 Zeilen)",template:"CSV-Beispiel herunterladen",preview:"Vorschau",count:"Positionen",net:"Berechneter Nettobetrag",tax:"Berechnete MwSt.",description:"Beschreibung",quantity:"Menge",price:"Stückpreis",vat:"MwSt. %",submit:"Positionen ergänzen",busy:"Importiere…",saved:"Neue Positionen ergänzt",skipped:"Identische Datei bereits importiert: keine doppelten Positionen",invalid:"Ungültige CSV. Spalten und Zeilennummern prüfen.",failed:"Import abgelehnt. Rechnung und Positionen wurden nicht teilweise geändert.",empty:"Zuerst EUR-Einkaufs- oder Verkaufsrechnungsentwurf erstellen.",note:"Bestandsänderungen erfordern gesonderte Admin-Freigabe und Wareneingang.",confirm:"Diese geprüften Positionen zum gewählten Entwurf hinzufügen?",loading:"Datei wird gelesen…"}
 } as const
 
+const recoveryCopy={
+ nl:{unknown:'Resultaat van de import niet bevestigd. Controleer het concept of probeer opnieuw met precies hetzelfde bestand.',retry:'Opnieuw proberen met hetzelfde bestand',abandon:'Andere import kiezen',confirm:'Dit importresultaat blijft onbevestigd. Controleer eerst het concept voordat je een ander bestand importeert.'},
+ en:{unknown:'Import outcome not confirmed. Check the draft or retry with exactly the same file.',retry:'Retry with the same file',abandon:'Choose another import',confirm:'This import remains unconfirmed. Check the draft before importing a different file.'},
+ fr:{unknown:'Résultat de l’import non confirmé. Vérifiez le brouillon ou réessayez avec exactement le même fichier.',retry:'Réessayer avec le même fichier',abandon:'Choisir un autre import',confirm:'Cet import reste non confirmé. Vérifiez le brouillon avant d’importer un autre fichier.'},
+ de:{unknown:'Importergebnis nicht bestätigt. Prüfe den Entwurf oder versuche es mit genau derselben Datei erneut.',retry:'Mit derselben Datei erneut versuchen',abandon:'Anderen Import wählen',confirm:'Dieser Import bleibt unbestätigt. Prüfe den Entwurf vor dem Import einer anderen Datei.'},
+} as const
+const definitiveRejection=new Set(['forbidden','access_denied','invalid_or_too_large_upload','invalid_import_request','invalid_file_encoding','invalid_invoice_lines'])
+
 const template=invoiceCsvHeader+"\n\"Merchandising T-shirts\",10,12.50,21\n\"Venue supplies\",2,45.00,21\n"
 export default function InvoiceLineCsvImport({locale,drafts}:{locale:SupportedUiLocale;drafts:Draft[]}){
- const t=translations[locale],router=useRouter()
- const inputRef=useRef<HTMLInputElement|null>(null),revision=useRef(0)
+ const t=translations[locale],safe=recoveryCopy[locale],router=useRouter()
+ const inputRef=useRef<HTMLInputElement|null>(null),revision=useRef(0),working=useRef(false)
  const [documentId,setDocumentId]=useState("")
  const [file,setFile]=useState<File|null>(null)
  const [csv,setCsv]=useState<string|null>(null)
  const [reading,setReading]=useState(false),[busy,setBusy]=useState(false)
  const [requestId,setRequestId]=useState("")
  const [message,setMessage]=useState("")
+ const [unconfirmed,setUnconfirmed]=useState(false)
  const preview=csv===null?null:validateInvoiceLinesCsv(csv)
  const money=(cents:number)=>new Intl.NumberFormat(locale==='en'?'en-BE':locale==='de'?'de-BE':locale==='fr'?'fr-BE':'nl-BE',{style:'currency',currency:'EUR'}).format(cents/100)
  async function selectedFile(event:ChangeEvent<HTMLInputElement>){
@@ -39,36 +49,46 @@ export default function InvoiceLineCsvImport({locale,drafts}:{locale:SupportedUi
   }catch{if(id===revision.current)setMessage(t.invalid)}
   finally{if(id===revision.current)setReading(false)}
  }
- async function submit(){
-  if(!documentId||!file||!requestId||!preview?.rows.length||preview.errors.length||busy)return
+ function clearFile(){
+  revision.current++;setFile(null);setCsv(null);setRequestId("")
+  if(inputRef.current)inputRef.current.value=""
+ }
+ async function submit(retry=false){
+  if(!documentId||!file||!requestId||!preview?.rows.length||preview.errors.length||working.current||unconfirmed!==retry)return
   if(!window.confirm(t.confirm))return
+  working.current=true
   setBusy(true);setMessage("")
   const form=new FormData()
   form.set("documentId",documentId);form.set("requestId",requestId);form.set("file",file)
   try{
-   const response=await fetch("/api/administration/finance/invoice-lines/import",{method:"POST",body:form})
-   const result=await response.json().catch(()=>({}))
-   if(!response.ok||!Number.isSafeInteger(result.inserted)||!Number.isSafeInteger(result.skipped)){
+   const {response,result}=await withRequestDeadline(20000,async signal=>{
+    const response=await fetch("/api/administration/finance/invoice-lines/import",{method:"POST",body:form,signal})
+    const result=await response.json().catch(()=>null)
+    return {response,result}
+   })
+   if(!retry&&!response.ok&&response.status<500&&definitiveRejection.has(result?.error)){
     setMessage(t.failed);return
    }
+   if(!response.ok||result?.documentId!==documentId||!Number.isSafeInteger(result.inserted)||!Number.isSafeInteger(result.skipped)||
+     result.inserted<0||result.skipped<0||result.inserted+result.skipped!==preview.rows.length)throw new Error()
    setMessage(result.inserted?t.saved+": "+result.inserted:t.skipped)
-   revision.current++;setFile(null);setCsv(null);setRequestId("")
-   if(inputRef.current)inputRef.current.value=""
+   setUnconfirmed(false);clearFile()
    router.refresh()
-  }catch{setMessage(t.failed)}finally{setBusy(false)}
+  }catch{setUnconfirmed(true)}
+  finally{working.current=false;setBusy(false)}
  }
  return <section className="space-y-3 rounded-2xl border bg-card p-5" aria-label={t.title}>
   <h2 className="text-lg font-bold">{t.title}</h2>
   <p className="text-sm text-muted-foreground">{t.intro}</p>
   {!drafts.length?<p role="status" className="text-sm">{t.empty}</p>:<>
    <label className="grid gap-1 text-sm">{t.document}
-    <select value={documentId} onChange={e=>{setDocumentId(e.target.value);setRequestId(csv?crypto.randomUUID():"");setMessage("")}} className="rounded-lg border bg-background p-2">
+    <select value={documentId} disabled={busy||unconfirmed} onChange={e=>{setDocumentId(e.target.value);setRequestId(csv?crypto.randomUUID():"");setMessage("")}} className="rounded-lg border bg-background p-2">
      <option value="">{t.choose}</option>
      {drafts.map(d=><option key={d.id} value={d.id}>{d.label}</option>)}
     </select>
    </label>
    <label className="grid gap-1 text-sm">{t.file}
-    <input ref={inputRef} type="file" accept=".csv,text/csv" disabled={busy} onChange={selectedFile} className="max-w-full rounded-lg border p-2"/>
+    <input ref={inputRef} type="file" accept=".csv,text/csv" disabled={busy||unconfirmed} onChange={selectedFile} className="max-w-full rounded-lg border p-2"/>
    </label>
    <a className="inline-flex text-sm text-violet-400 underline" href={"data:text/csv;charset=utf-8,"+encodeURIComponent(template)} download="invoice-lines-example.csv">{t.template}</a>
    {reading&&<p role="status" className="text-sm">{t.loading}</p>}
@@ -79,8 +99,15 @@ export default function InvoiceLineCsvImport({locale,drafts}:{locale:SupportedUi
       <tbody>{preview.rows.slice(0,5).map((row,i)=><tr key={i} className="border-t"><td className="p-2">{row.description}</td><td className="p-2">{row.quantity}</td><td className="p-2">{row.unitPrice}</td><td className="p-2">{row.vatRate}</td></tr>)}</tbody></table></div>
     </>}
    </div>}
-   <button type="button" disabled={!documentId||!file||!preview?.rows.length||Boolean(preview.errors.length)||busy||reading} onClick={()=>void submit()} className="rounded-lg bg-violet-600 px-4 py-2 font-semibold text-white disabled:opacity-50">{busy?t.busy:t.submit}</button>
+   <button type="button" disabled={!documentId||!file||!preview?.rows.length||Boolean(preview.errors.length)||busy||reading||unconfirmed} onClick={()=>void submit()} className="rounded-lg bg-violet-600 px-4 py-2 font-semibold text-white disabled:opacity-50">{busy?t.busy:t.submit}</button>
   </>}
+  {unconfirmed&&<div data-no-translate className="space-y-2 rounded-lg border p-3 text-sm">
+   <p role="alert">{safe.unknown}</p>
+   <div className="flex flex-wrap gap-2">
+    <button type="button" disabled={busy} onClick={()=>void submit(true)} className="rounded-lg border px-3 py-2">{safe.retry}</button>
+    <button type="button" disabled={busy} onClick={()=>{if(window.confirm(safe.confirm)){setUnconfirmed(false);setMessage("");clearFile()}}} className="rounded-lg border px-3 py-2">{safe.abandon}</button>
+   </div>
+  </div>}
   {message&&<p role="status" className="text-sm">{message}</p>}
   <p className="text-xs text-muted-foreground">{t.note}</p>
  </section>
