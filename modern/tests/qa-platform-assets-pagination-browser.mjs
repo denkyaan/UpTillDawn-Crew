@@ -19,6 +19,15 @@ const record=(id,name)=>({id,name,status:'published',start_at:new Date(Date.now(
 const events=[record(one,'Synthetic Alpha'),record(two,'Synthetic Beta')]
 const workplace='6cebaa98-4a05-4d49-a0ac-5dd31f8afbed'
 const locales=['nl','en','fr','de']
+const badgeOnly=process.env.UPT_PLATFORM_AUTOMATION_BADGE_ONLY==='1'
+const badgeCopy={
+ nl:'1/1 actief · 1 controle(s) nakijken',
+ en:'1/1 active · 1 check(s) to review',
+ fr:'1/1 actif · 1 contrôle(s) à vérifier',
+ de:'1/1 aktiv · 1 Prüfung(en) kontrollieren',
+}
+const badgeRule={automation_key:'fixture-rule',label:'Fixture control',description:'Fixture only',enabled:true,trigger_key:'runtime_check',action_key:'create_alert',delay_minutes:0,reminder_minutes:null,escalation_minutes:null,audience:'admin',channels:['in_app'],cooldown_minutes:0,max_retries:1,last_run_at:null,settings:{managed:'built_in'}}
+
 const server=createServer(async(req,res)=>{
  const {pathname}=new URL(req.url,origin), asset=pathname.startsWith('/assets/')||pathname.includes('.')?pathname:'/index.html'
  const types={js:'application/javascript; charset=utf-8',css:'text/css',html:'text/html; charset=utf-8',json:'application/json'}
@@ -28,8 +37,8 @@ const server=createServer(async(req,res)=>{
 await new Promise(r=>server.listen(0,'127.0.0.1',r))
 origin='http://127.0.0.1:'+server.address().port
 const evidence=process.env.UPT_LOCAL_ROUTE_SOURCE_MAP==='1'?builtBrowserChunkEvidence({
- root:resolve(import.meta.dirname,'../..'),dist:root,origin,fixture:'platform-asset-pagination-recovery',
- tracked:['components/admin/platform-workspace.tsx','components/admin/retry-platform-asset-page.tsx'],
+ root:resolve(import.meta.dirname,'../..'),dist:root,origin,fixture:badgeOnly?'platform-automation-badge-localization':'platform-asset-pagination-recovery',
+ tracked:badgeOnly?['components/admin/automation-manager.tsx']:['components/admin/platform-workspace.tsx','components/admin/retry-platform-asset-page.tsx'],
 }):null
 let browser
 try{
@@ -43,7 +52,7 @@ try{
      {name:'uptilldawn-language',value:locale,url:origin},{name:'uptilldawn-language-source',value:'account',url:origin}])
     await ctx.routeWebSocket('**/*',ws=>ws.close())
     const unexpectedWrites=[],reads=[]
-    let failPage=false
+    let failPage=false,healthyRule=false
     const headers={'access-control-allow-origin':origin,'access-control-allow-headers':'*','access-control-allow-methods':'GET,POST,HEAD,OPTIONS'}
     await ctx.route('**/*',async r=>{
      const loc=new URL(r.request().url()),method=r.request().method(),key=loc.pathname.split('/').at(-1)
@@ -60,6 +69,7 @@ try{
       loc.pathname==='/auth/v1/user'?actor:
       ['upt_is_admin','upt_can_manage_administration'].includes(key)?true:
       ['upt_chat_unread_total','upt_notification_badge_count'].includes(key)?0:
+      key==='automation_rules'&&badgeOnly?[{...badgeRule,last_run_at:healthyRule?new Date().toISOString():null}]:
       key==='inventory_items'?Array.from({length:21},(_,i)=>({id:'asset-'+i,event_id:two,workplace_id:workplace,name:'Synthetic Asset '+String(i+1).padStart(2,'0'),maintenance_due_at:null,available_quantity:1,total_quantity:1,reorder_threshold:0})).slice(offset,offset+limit):
       key==='planning_recommendations'?[{id:'98d25261-18b5-48ec-993c-e106bff10564',event_id:two,workplace_id:workplace,role_name:'Fixture Capacity',scheduled_start:'2026-12-19T23:30:00Z',score:75,reasons:[]}]:
       key==='workplaces'?[{id:workplace,event_id:two,name:'Fixture post B'}]:
@@ -71,6 +81,22 @@ try{
     const page=await ctx.newPage()
     page.setDefaultTimeout(7500)
     await evidence?.start(page)
+    if(badgeOnly){
+     const path='/admin/platform'
+     await page.goto(origin+path,{waitUntil:'domcontentloaded'})
+     const panel=page.locator('#automatiseringen')
+     await panel.getByText('Fixture control',{exact:true}).waitFor()
+     await panel.getByText(badgeCopy[locale],{exact:true}).waitFor()
+     healthyRule=true
+     await page.reload({waitUntil:'domcontentloaded'})
+     await panel.getByText(badgeCopy[locale].split(' · ')[0],{exact:true}).waitFor()
+     assert.equal(await panel.getByText(badgeCopy[locale],{exact:true}).count(),0)
+     assert.equal(page.url(),origin+path)
+     assert.deepEqual(unexpectedWrites,[])
+     await evidence?.finish(page)
+     console.log('PASS automation status counts and follow-up are localized',locale,mobile?'mobile':'desktop')
+     return
+    }
     for(const path of ['/admin/platform','/portals/administration/modules/settings?platform=1']){
      await page.goto(origin+path,{waitUntil:'domcontentloaded'})
      const words={nl:['Volgende','Vorige','Opnieuw proberen'],en:['Next','Previous','Try again'],fr:['Suivant','Précédent','Réessayer'],de:['Weiter','Zurück','Erneut versuchen']}[locale]
