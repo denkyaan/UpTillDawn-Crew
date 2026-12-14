@@ -5,6 +5,8 @@ import {join,resolve} from 'node:path'
 import {chromium} from 'playwright'
 import {decode} from '../../lib/migration/wire.ts'
 
+const verifyDossierStalls=process.env.UPT_DOSSIER_STALL_ONLY==='1'
+const reproduceDossierStalls=verifyDossierStalls&&process.env.UPT_DOSSIER_STALL_BEFORE==='1'
 const port=55413, origin='http://127.0.0.1:'+port, database='http://127.0.0.1:54321'
 assert.equal(process.env.BOT_SUPABASE_URL,database,'DISPOSABLE_CI_DATABASE_REQUIRED')
 const root=resolve(process.env.QA_OFFICE_STATIC_ROOT||new URL('../dist',import.meta.url).pathname)
@@ -50,6 +52,8 @@ try{
    await ctx.routeWebSocket('**/*',ws=>ws.close())
    const correctionLabels={nl:['Open kassacorrecties','Bekijk kassacorrecties','Geen open kassacorrecties.'],fr:['Corrections de caisse en attente','Voir les corrections de caisse','Aucune correction de caisse en attente.'],en:['Pending register corrections','View register corrections','No pending register corrections.'],de:['Offene Kassenkorrekturen','Kassenkorrekturen ansehen','Keine offenen Kassenkorrekturen.']}[locale]
    let stage='snapshot-down',writes=0,closeRequests=0,reportReads=new Set(),alertRole='admin',alertReads=0,registerReads=0
+   const pending=[]
+   const stall=r=>new Promise(resolve=>pending.push(async()=>{await r.abort().catch(()=>{});resolve()}))
    const headers={'access-control-allow-origin':origin,'access-control-allow-headers':'*','access-control-allow-methods':'GET,POST,HEAD,OPTIONS'}
    await ctx.route('**/*',async r=>{
     const loc=new URL(r.request().url()), method=r.request().method(), key=loc.pathname.split('/').at(-1)
@@ -76,6 +80,7 @@ try{
      assert.ok(!stage.startsWith('close-')&&!['snapshot-down','denied','register-archived'].includes(stage),'no register read outside the authorized closed dossier')
      const input=r.request().postDataJSON()
      assert.deepEqual(input,stage==='register-correction'&&Object.hasOwn(input,'p_workplace')?{p_event:eventId,p_workplace:null}:{p_event:eventId})
+     if(stage==='register-stalled')return stall(r)
      if(stage==='register-down')return r.fulfill({status:503,json:{code:'PGRST000',message:'PRIVATE diagnostic'},headers:{...headers,'retry-after':'0','access-control-expose-headers':'Retry-After'}})
      const empty=station(0,0,0,0,0)
      const entry=stage==='register-paper-mismatch'?{...report,outstandingHalfUnits:null,paperBalance:{state:'review',recordedIssuedVouchers:11,legacyCollectedVouchers:1}}:stage==='register-wrong-event'?{...report,eventId:actorId}:stage==='register-zero'?{...report,...empty,outstandingHalfUnits:0,stations:{tokens:empty,bar:empty,merch:empty}}:report
@@ -100,6 +105,7 @@ try{
      assert.match(r.request().headers().prefer,/count=exact/)
      const alert={id:'65a4977a-4b9b-4373-b97c-ff16936e3064',event_id:eventId,kind:'understaffed',
       detected_at:record.startAt,workplace_id:null,active_staff:2,minimum_staff:null,observed_minutes:null,threshold_minutes:null}
+     if(stage==='alerts-stalled')return stall(r)
      if(stage==='alerts-down')return r.fulfill({status:503,json:{code:'PGRST000',message:'PRIVATE diagnostic'},headers:{...headers,'retry-after':'0','access-control-expose-headers':'Retry-After'}})
      const rows=stage==='alerts-ready'||stage==='alerts-partial'?[alert]:
       stage==='alerts-foreign'?[{...alert,event_id:'696dc3a6-d4a7-4292-9eef-f9200dcad539'}]:[]
@@ -137,6 +143,39 @@ try{
    })
    const page=await ctx.newPage(),path=origin+'/portals/administration/modules/events/'+eventId+'/command'
    page.setDefaultTimeout(15000)
+   if(verifyDossierStalls){
+    for(const [suffix,scenario,unconfirmed,restored] of [
+     ['/portals/administration/modules/events/','register-stalled','[data-event-register-total="unavailable"]','[data-event-register-total="verified"]'],
+     ['/events/','alerts-stalled','[data-event-alerts="unverified"]','[data-event-alerts="verified"]'],
+    ]){
+     stage=scenario
+     const target=origin+suffix+eventId+'/command'
+     await page.goto(target,{waitUntil:'domcontentloaded'})
+     for(let i=0;!pending.length&&i<120;i++)await new Promise(r=>setTimeout(r,25))
+     assert.ok(pending.length)
+     const heading=page.getByRole('heading',{name:record.name,exact:true})
+     if(reproduceDossierStalls){
+      await assert.rejects(heading.waitFor({timeout:4200}),{name:'TimeoutError'})
+     }else{
+      await heading.waitFor({timeout:5000})
+      await page.getByRole('heading',{name:reportTitle,exact:true}).waitFor()
+      const warning=page.locator(unconfirmed)
+      await warning.getByRole('status').waitFor()
+      assert.equal(await page.locator(restored).count(),0)
+      const recover=warning.getByRole('link')
+      assert.equal(new URL(await recover.getAttribute('href'),origin).href,target)
+      stage=scenario==='register-stalled'?'register-verified':'alerts-ready'
+      await (mobile?recover.tap():recover.click())
+      await page.locator(restored).waitFor()
+      assert.equal(page.url(),target)
+      assert.equal(await warning.count(),0)
+     }
+     await Promise.all(pending.splice(0).map(stop=>stop()))
+     assert.equal(writes,0)
+     console.log(reproduceDossierStalls?'REPRO optional read hides dossier':'PASS dossier stays open and scoped retry restores delayed section',scenario,locale,mobile?'mobile':'desktop')
+    }
+    continue
+   }
    await page.goto(path,{waitUntil:'domcontentloaded'})
    await page.getByRole('heading',{name:temporary,exact:true}).waitFor()
    assert.equal(page.url(),path)

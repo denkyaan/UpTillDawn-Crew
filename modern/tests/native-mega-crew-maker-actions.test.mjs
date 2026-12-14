@@ -297,3 +297,43 @@ test("invalid shift role is rejected before any membership or shift write",async
  assert.equal(result.status,422)
  assert.equal(f.calls.some(([kind,rpc])=>kind==="insert"||rpc==="upt_assign_available_crew_shift"),false)
 })
+
+test("workplace creation computes the next order within the selected event",async()=>{
+ const name="uptilldawn.ts#addWorkplace"
+ for(const [prior,expected] of [[null,0],[{sort_order:40},50],[{sort_order:9997},10000]]){
+  const f=fixture(), original=f.db.from, reads=[]
+  f.db.from=table=>{
+   const q=original(table)
+   if(table!=="workplaces")return q
+   return {...q,
+    select:(...args)=>{reads.push(["select",...args]);return {
+     eq:(...args)=>{reads.push(["eq",...args]);return {
+      order:(...args)=>{reads.push(["order",...args]);return {
+       limit:(...args)=>{reads.push(["limit",...args]);return {maybeSingle:async()=>({data:prior,error:null})}}
+      }}
+     }}
+    }},
+   }
+  }
+  const r=await megaCrewEventResponse(post(name,{event_id:event,name:"Inkom",default_shift_start:start,default_shift_end:end}),f.db,id(name))
+  assert.equal(r.status,200)
+  assert.deepEqual(reads,[["select","sort_order"],["eq","event_id",event],["order","sort_order",{ascending:false}],["limit",1]])
+  const inserts=f.calls.filter(x=>x[0]==="insert")
+  assert.equal(inserts.length,1)
+  assert.deepEqual([inserts[0][1],inserts[0][2].event_id,inserts[0][2].sort_order],["workplaces",event,expected])
+ }
+})
+
+test("workplace creation never inserts if the event sequence cannot be verified",async()=>{
+ const name="uptilldawn.ts#addWorkplace", f=fixture(), original=f.db.from
+ f.db.from=table=>{
+  const q=original(table)
+  if(table==="workplaces")q.maybeSingle=async()=>({data:null,error:{message:"PRIVATE internal diagnostic"}})
+  return q
+ }
+ const r=await megaCrewEventResponse(post(name,{event_id:event,name:"Inkom",default_shift_start:start,default_shift_end:end}),f.db,id(name))
+ assert.equal(r.status,422)
+ assert.doesNotMatch(await r.text(),/PRIVATE/)
+ assert.ok(f.calls.some(x=>x[0]==="from"&&x[1]==="workplaces"))
+ assert.equal(f.calls.some(x=>x[0]==="insert"),false)
+})

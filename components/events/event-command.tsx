@@ -8,6 +8,7 @@ import {ArchiveEventButton} from '@/components/events/archive-event-button'
 import {PlatformAiAssistant} from '@/components/admin/platform-ai-assistant'
 import {EventLifecyclePanel} from '@/components/events/event-lifecycle-panel'
 import {automaticEventSteps,closingChecklistEvidence,parseEventConfirmations,type EventStep,type ManualConfirmation} from '@/lib/events/event-lifecycle-checklist'
+import {withRequestDeadline} from '@/lib/request-deadline'
 import {requestUiLocale} from '@/lib/server-locale'
 import {AdministrationUnavailable} from '@/components/administration/administration-unavailable'
 import {completeEventReportRows,dossierRetryCopy,endReportCopy,eventAlertCopy,exactOperationalAlerts,mayRetryEventDossier,parseEventCommandSnapshot,parseEventReadinessDetails,recordedGrossMinutes} from '@/lib/events/event-dossier-readiness'
@@ -15,6 +16,11 @@ import {parseOwnRegisterAdminReport,type OwnRegisterAdminReport} from '@/lib/sal
 import {EventRegisterTotal} from '@/components/events/event-register-total'
 import {legacyEventRevenueLabel} from '@/lib/events/event-register-copy'
 import {eventCommandDestination,eventCommandPath,type EventCommandWorkspace} from '@/lib/events/event-command-navigation'
+
+const unconfirmedRead={data:null,count:null,error:{code:'event_dossier_read_unconfirmed'}}
+function boundedDossierRead<T>(build:(signal:AbortSignal)=>PromiseLike<T>){
+ return withRequestDeadline(3400,build).catch(()=>unconfirmedRead)
+}
 
 const money=(cents:number)=>new Intl.NumberFormat('nl-BE',{style:'currency',currency:'EUR'}).format(Number(cents||0)/100)
 
@@ -37,15 +43,17 @@ export async function EventCommand({params,workspace='crew'}:{params:Promise<{id
  const s=await createClient()
  const isAdmin=current.isAdmin===true
  const readsAlerts=isAdmin||current.role==='responsible_lead'
- const getLifecycle=s.rpc as unknown as (name:'upt_admin_event_lifecycle_get',args:{p_event:string})=>PromiseLike<{
-  data:Partial<Record<EventStep,ManualConfirmation>>|null;error:unknown
- }>
+ const getLifecycle=s.rpc as unknown as (name:'upt_admin_event_lifecycle_get',args:{p_event:string})=>{
+  abortSignal(signal:AbortSignal):PromiseLike<{
+   data:Partial<Record<EventStep,ManualConfirmation>>|null;error:unknown
+  }>
+ }
  const [{data,error},{data:detailData,error:detailError},alertRead,{data:workplaceRows},manual,locale]=await Promise.all([
-  s.rpc('upt_event_command_snapshot',{p_event:id}),
-  s.rpc('upt_event_readiness_details',{p_event:id}),
-  readsAlerts?s.rpc('upt_operational_alerts',undefined,{get:true,count:'exact'}).eq('event_id',id):null,
-  s.from('workplaces').select('id,name').eq('event_id',id),
-  isAdmin?getLifecycle.call(s,'upt_admin_event_lifecycle_get',{p_event:id}):null,
+  boundedDossierRead(signal=>s.rpc('upt_event_command_snapshot',{p_event:id}).abortSignal(signal)),
+  boundedDossierRead(signal=>s.rpc('upt_event_readiness_details',{p_event:id}).abortSignal(signal)),
+  readsAlerts?boundedDossierRead(signal=>s.rpc('upt_operational_alerts',undefined,{get:true,count:'exact'}).eq('event_id',id).abortSignal(signal)):null,
+  boundedDossierRead(signal=>s.from('workplaces').select('id,name').eq('event_id',id).abortSignal(signal)),
+  isAdmin?boundedDossierRead(signal=>getLifecycle.call(s,'upt_admin_event_lifecycle_get',{p_event:id}).abortSignal(signal)):null,
   requestUiLocale(),
  ])
  if(error&&!mayRetryEventDossier(error))redirect(events)
@@ -71,20 +79,18 @@ export async function EventCommand({params,workspace='crew'}:{params:Promise<{id
  const archived=snapshot.event.status==='archived'
  const confirmations=manual?.error?null:parseEventConfirmations(manual?.data)
  const closing=isAdmin&&snapshot.event.ended===true?await Promise.all([
-  s.from('workplaces').select('id',{count:'exact'}).eq('event_id',id).eq('is_active',true),
-  s.from('operational_checklists').select('id,workplace_id,status',{count:'exact'}).eq('event_id',id).eq('kind','closing'),
+  boundedDossierRead(signal=>s.from('workplaces').select('id',{count:'exact'}).eq('event_id',id).eq('is_active',true).abortSignal(signal)),
+  boundedDossierRead(signal=>s.from('operational_checklists').select('id,workplace_id,status',{count:'exact'}).eq('event_id',id).eq('kind','closing').abortSignal(signal)),
  ]).then(([posts,lists])=>closingChecklistEvidence(posts,lists,snapshot)):undefined
  const closed=snapshot.event.status==='closed'||archived
  let register:OwnRegisterAdminReport|'inactive'|'archived'|null=null
  let postEvent:{plannedCrew:number|null;attendedCrew:number|null;grossMinutes:number|null;hasOpenSession:boolean;incidentCount:number|null}|null=null
  if(isAdmin&&closed){
   const [plannedRead,sessionsRead,incidentsRead,registerResult]=await Promise.all([
-   s.from('shifts').select('user_id',{count:'exact'}).eq('event_id',id).neq('status','cancelled').neq('response_status','declined'),
-   s.from('work_sessions').select('user_id,started_at,ended_at',{count:'exact'}).eq('event_id',id),
-   s.from('incidents').select('id',{count:'exact',head:true}).eq('event_id',id),
-   archived||snapshot.event.id!==id?null:(async()=>{
-    try{return await s.rpc('upt_own_register_admin_report',{p_event:id})}catch{return null}
-   })(),
+   boundedDossierRead(signal=>s.from('shifts').select('user_id',{count:'exact'}).eq('event_id',id).neq('status','cancelled').neq('response_status','declined').abortSignal(signal)),
+   boundedDossierRead(signal=>s.from('work_sessions').select('user_id,started_at,ended_at',{count:'exact'}).eq('event_id',id).abortSignal(signal)),
+   boundedDossierRead(signal=>s.from('incidents').select('id',{count:'exact',head:true}).eq('event_id',id).abortSignal(signal)),
+   archived||snapshot.event.id!==id?null:boundedDossierRead(signal=>s.rpc('upt_own_register_admin_report',{p_event:id}).abortSignal(signal)),
   ])
   register=archived?'archived':registerResult&&!registerResult.error?parseOwnRegisterAdminReport(registerResult.data,id,null):null
   const planned=completeEventReportRows(plannedRead)
