@@ -119,6 +119,7 @@ export function AddressAutocomplete({
         // close a newly focused list or abort its debounced lookup.
         window.clearTimeout(blurTimer.current)
         if(resumeOnRefocus.current){resumeOnRefocus.current=false;setRetry(n=>n+1)}
+        if(!focused&&onlineLookup&&typedDraft.current){setEdited(true);setLookupDone(false)}
         setFocused(true)
       }}
       onBlur={endFocus}

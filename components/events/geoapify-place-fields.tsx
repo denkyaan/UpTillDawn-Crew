@@ -99,7 +99,8 @@ export function GeoapifyPlaceFields({
     resumeOnRefocus.current=false
     if(focused===field){if(resume)setRetry(n=>n+1);return}
     setFocused(field)
-    setEdited(false)
+    setEdited(onlineLookup&&typedField.current===field)
+    setLookupDone(false)
     setLoading(false)
     setSuggestions([])
     setActiveIndex(-1)

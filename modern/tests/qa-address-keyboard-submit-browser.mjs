@@ -10,8 +10,8 @@ const stubs={
  '@/lib/locale-preferences':'export const activeUiLocale=()=>document.documentElement.lang; export const LANGUAGE_APPLIED_EVENT="fixture-language"',
  '@/lib/address-suggestions':`
   export const addressLookupProviderNotice={nl:"",fr:"",en:"",de:""}
-  export function fetchAddressSuggestions(query,locale){
-   return new Promise(resolve=>window.fixture.requests.push({query,locale,resolve}))
+  export function fetchAddressSuggestions(query,locale,signal){
+   return new Promise(resolve=>window.fixture.requests.push({query,locale,resolve,abort:()=>signal.aborted}))
   }`,
 }
 const {outputFiles}=await build({...evidencePlan.buildOptions,bundle:true,absWorkingDir:root,write:false,jsx:'automatic',
@@ -36,14 +36,14 @@ const bundle=outputFiles.find(file=>!file.path.endsWith('.map'))
 const evidence=evidencePlan.track(outputFiles)
 const browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||undefined,headless:true,args:['--no-sandbox']})
 try{
- for(const lang of ['nl','fr','en','de']){
-  const page=await browser.newPage({viewport:lang==='nl'||lang==='de'?{width:390,height:844}:{width:1280,height:800}})
+ for(const lang of ['nl','fr','en','de'])for(const mobile of [false,true]){
+  const page=await browser.newPage({viewport:mobile?{width:390,height:844}:{width:1280,height:800},isMobile:mobile,hasTouch:mobile})
   await evidence?.start(page)
   const errors=[]
   page.on('pageerror',e=>errors.push(e.message))
   await page.route('http://127.0.0.1:39589/**',route=>route.fulfill(route.request().url().endsWith('/bundle.js')
    ?{contentType:'text/javascript; charset=utf-8',body:Buffer.from(bundle.contents)}
-   :{contentType:'text/html; charset=utf-8',body:'<!doctype html><html lang="'+lang+'"><main></main><script src="/bundle.js"></script></html>'}))
+   :{contentType:'text/html; charset=utf-8',body:'<!doctype html><html lang="'+lang+'"><meta name="viewport" content="width=device-width, initial-scale=1"><main></main><script src="/bundle.js"></script></html>'}))
   await page.goto('http://127.0.0.1:39589/events')
   await page.getByRole('checkbox').check()
   const address=page.locator('[data-qa-control="event-place-address"]')
@@ -122,8 +122,38 @@ try{
   assert.equal(await saves(),0,'Selecting after a retry must not submit')
   await page.getByRole('button',{name:'Save fixture'}).click()
   assert.deepEqual(await page.evaluate(()=>window.fixture.submits),[{address:'Third address 30'}])
+  // Leaving long enough for the popup to close must not require retyping a
+  // query on return. A superseded response must not replace the fresh result.
+  for(const shared of [false,true]){
+   await page.goto('http://127.0.0.1:39589/events'+(shared?'?simple=1':''))
+   await page.getByRole('checkbox').check()
+   const box=shared?page.getByRole('combobox'):page.locator('[data-qa-control="event-place-address"]')
+   const other=shared?page.getByRole('button',{name:'Save fixture'}):page.locator('[data-qa-control="event-place-venue"]')
+   await box.fill('Return to this street')
+   await page.waitForFunction(()=>window.fixture.requests.length===1)
+   await other.focus()
+   await page.waitForFunction(()=>window.fixture.requests[0].abort())
+   await page.waitForTimeout(160) // beyond the intentional touch blur grace
+   await box.focus()
+   await page.waitForFunction(()=>window.fixture.requests.length===2,undefined,{timeout:1600})
+   assert.equal(await page.evaluate(()=>window.fixture.requests[1].query),'Return to this street')
+   await page.evaluate(()=>{
+    const make=formatted=>({kind:'found',suggestions:[{id:formatted,name:formatted,formatted,latitude:50.1,longitude:4.2,resultType:'ngi-address'}]})
+    window.fixture.requests[0].resolve(make('Stale street 1'))
+    window.fixture.requests[1].resolve(make('Current street 20'))
+   })
+   await page.getByRole('option').getByText('Current street 20',{exact:true}).first().waitFor()
+   assert.equal(await page.getByText('Stale street 1',{exact:true}).count(),0)
+   await box.press('ArrowDown');await box.press('Enter')
+   assert.equal(await box.inputValue(),'Current street 20')
+   assert.equal(await saves(),0)
+   await other.focus();await page.waitForTimeout(160);await box.focus()
+   await page.waitForTimeout(350)
+   assert.equal(await page.evaluate(()=>window.fixture.requests.length),2,'a selected address must not be sent again')
+  }
   assert.deepEqual(errors,[])
   await evidence?.finish(page)
+  console.log(JSON.stringify({lang,mobile,eventAndSharedRefocus:true,staleResponseIgnored:true,selectedAddressNotResent:true}))
   await page.close()
  }
  evidence?.write()
