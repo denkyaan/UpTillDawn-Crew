@@ -1,10 +1,13 @@
 'use client'
 
-import { useState } from 'react'
+import { useId, useState } from 'react'
 import { showSaveSuccess } from '@/lib/client-save-success'
 import { humanizeAppError } from '@/lib/client-error-message'
+import { guestlistFieldCopy } from '@/lib/events/guestlist-scope-copy'
+import type { SupportedUiLocale } from '@/lib/locale-preferences'
 
-export function GuestlistImportForm({eventId}:{eventId:string}){
+export function GuestlistImportForm({eventId,locale='nl'}:{eventId:string;locale?:SupportedUiLocale}){
+  const fields=guestlistFieldCopy[locale],helpId=useId()
   const [busy,setBusy]=useState(false)
   const [message,setMessage]=useState('')
 
@@ -30,14 +33,17 @@ export function GuestlistImportForm({eventId}:{eventId:string}){
   }
 
   return <form action={submit} className="grid gap-2">
-    <input
-      type="file"
-      name="file"
-      required
-      accept=".pdf,.docx,.xlsx,.xls,.xlsm,.xlsb,.ods,.odt,.numbers,.csv,.txt,.jpg,.jpeg,.png,.webp,application/pdf,text/csv,text/plain,image/jpeg,image/png,image/webp"
-      className="rounded-lg border bg-background p-3"
-    />
-    <p className="text-xs text-muted-foreground">Upload PDF, Word, Excel, OpenDocument, Numbers, CSV, TXT of een foto. Naam, artiest/guest, spots, drank en hospitality worden automatisch herkend. PDF/Word/foto wordt veilig naar tekst omgezet en door de AI uitgelezen.</p>
+    <label className="grid gap-1 text-sm font-semibold">{fields.file}
+      <input
+        type="file"
+        aria-describedby={helpId}
+        name="file"
+        required
+        accept=".pdf,.docx,.xlsx,.xls,.xlsm,.xlsb,.ods,.odt,.numbers,.csv,.txt,.jpg,.jpeg,.png,.webp,application/pdf,text/csv,text/plain,image/jpeg,image/png,image/webp"
+        className="rounded-lg border bg-background p-3 font-normal"
+      />
+    </label>
+    <p id={helpId} className="text-xs text-muted-foreground">{fields.fileHelp}</p>
     <button disabled={busy} className="rounded-xl border px-4 py-3 font-bold">{busy?'IMPORTEREN…':'DOCUMENT IMPORTEREN'}</button>
     {message&&<p className="rounded-lg border p-2 text-sm">{message}</p>}
   </form>

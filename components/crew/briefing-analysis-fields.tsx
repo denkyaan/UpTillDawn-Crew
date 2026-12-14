@@ -17,6 +17,12 @@ const recoveryCopy={
  en:{remove:'Remove imported attachments (keep text)',retry:'Read this file again',tooLong:'Text too long. Shorten the instructions to {limit} characters or fewer to save. The text was not automatically shortened to that limit.'},
  de:{remove:'Importierte Anhänge entfernen (Text behalten)',retry:'Diese Datei erneut lesen',tooLong:'Text zu lang. Kürze die Anweisungen zum Speichern auf höchstens {limit} Zeichen. Der Text wurde nicht automatisch auf diese Länge gekürzt.'},
 } as const
+const fieldLabels={
+ nl:{file:'Briefingbestand',body:'Instructies',bodyHelp:'Beschrijf wat de crew moet weten vóór en tijdens de shift.'},
+ fr:{file:'Fichier du briefing',body:'Instructions',bodyHelp:'Décrivez ce que l’équipe doit savoir avant et pendant le service.'},
+ en:{file:'Briefing file',body:'Instructions',bodyHelp:'Describe what the crew needs to know before and during the shift.'},
+ de:{file:'Briefingdatei',body:'Anweisungen',bodyHelp:'Beschreibe, was die Crew vor und während der Schicht wissen muss.'},
+} as const
 const ACCEPT='.pdf,.docx,.pptx,.xlsx,.txt,.csv,image/jpeg,image/png,image/webp'
 export function BriefingAnalysisFields({defaultTitle='',defaultBody='',bodyPlaceholder='Algemene instructie',eventName,eventContexts=[],workplaceContexts=[]}:{defaultTitle?:string;defaultBody?:string;bodyPlaceholder?:string;eventName?:string;eventContexts?:Array<{id:string}&CrewBriefingEventContext>;workplaceContexts?:Array<{id:string;event_id:string;name:string}>}){
  const [locale,setLocale]=useState<SupportedUiLocale>('nl')
@@ -25,7 +31,8 @@ export function BriefingAnalysisFields({defaultTitle='',defaultBody='',bodyPlace
  const [title,setTitle]=useState(defaultTitle),[body,setBody]=useState(defaultBody),[busy,setBusy]=useState(false),[message,setMessage]=useState(''),extractedRef=useRef<HTMLInputElement>(null)
  const [importFailed,setImportFailed]=useState(false),[hasSource,setHasSource]=useState(false)
  const fileRef=useRef<HTMLInputElement>(null),bodyRef=useRef<HTMLTextAreaElement>(null)
- const issueId=useId()
+ const issueId=useId(),formatId=useId(),bodyHelpId=useId()
+ const fields=fieldLabels[locale]
  const recovery=recoveryCopy[locale]
  const lengthError=body.trim().length>CREW_BRIEFING_BODY_LIMIT?
   recovery.tooLong.replace('{limit}',new Intl.NumberFormat(locale).format(CREW_BRIEFING_BODY_LIMIT)):''
@@ -72,9 +79,11 @@ export function BriefingAnalysisFields({defaultTitle='',defaultBody='',bodyPlace
   <div className="grid gap-2 rounded-xl border border-dashed p-4">
    <div className="font-semibold">{t.importHeading}</div>
    <div className="text-xs text-muted-foreground">{t.importDescription}</div>
-   <input ref={fileRef} name="briefing_document" type="file" accept={ACCEPT} disabled={busy} className="rounded-lg border bg-background p-2" onChange={event=>{const file=event.target.files?.[0];if(file){setHasSource(true);void analyze(file)}else removeImport()}}/>
+   <label className="grid gap-1 text-sm font-semibold"><span>{fields.file}</span>
+   <input ref={fileRef} name="briefing_document" aria-describedby={formatId} type="file" accept={ACCEPT} disabled={busy} className="rounded-lg border bg-background p-2" onChange={event=>{const file=event.target.files?.[0];if(file){setHasSource(true);void analyze(file)}else removeImport()}}/>
+   </label>
    <input ref={extractedRef} name="photos" type="file" multiple className="hidden" tabIndex={-1} aria-hidden="true"/>
-   <span className="text-xs text-muted-foreground">{t.importFormats}</span>
+   <span id={formatId} className="text-xs text-muted-foreground">{t.importFormats}</span>
    <OfflineOcrPrepButton locale={locale}/>
    {message&&<span role="status" className="text-xs">{message}</span>}
    {hasSource&&<button type="button" className="justify-self-start rounded-lg border px-3 py-2 text-sm" disabled={busy} onClick={removeImport}>{recovery.remove}</button>}
@@ -82,8 +91,9 @@ export function BriefingAnalysisFields({defaultTitle='',defaultBody='',bodyPlace
     onClick={()=>{const file=fileRef.current?.files?.[0];if(file)void analyze(file)}}>{recovery.retry}</button>}
   </div>
   <button type="button" className="rounded-lg border px-3 py-2 text-sm font-semibold" onClick={event=>{if((title.trim()||body.trim())&&!window.confirm(t.confirm))return;const form=event.currentTarget.closest('form');const data=form?new FormData(form):null;const workplaceId=String(data?.get('workplace_id')||'');const selectedEventId=String(data?.get('event_id')||'');const workplace=workplaceContexts.find(item=>item.id===workplaceId&&(!selectedEventId||item.event_id===selectedEventId));const eventId=selectedEventId||workplace?.event_id||'';const context=eventContexts.find(item=>item.id===eventId);const draft=generateCrewBriefingDraft({...context,name:context?.name||(!selectedEventId?eventName:undefined),workplace:workplace?.name});setTitle(draft.title);setBody(draft.body);setMessage(t.success)}}>{t.button}</button>
-  <input name="title" required placeholder={t.titlePlaceholder} className="border bg-background p-3" value={title} onChange={event=>setTitle(event.target.value)}/>
-  <textarea ref={bodyRef} name="body" required aria-invalid={Boolean(lengthError)} aria-describedby={lengthError?issueId:undefined} placeholder={bodyPlaceholder} className="min-h-28 border bg-background p-3" value={body} onChange={event=>setBody(event.target.value)}/>
+  <label className="grid gap-1 text-sm font-semibold"><span>{t.titlePlaceholder}</span><input name="title" required className="border bg-background p-3 font-normal" value={title} onChange={event=>setTitle(event.target.value)}/></label>
+  <label className="grid gap-1 text-sm font-semibold"><span>{fields.body}</span><textarea ref={bodyRef} name="body" required aria-invalid={Boolean(lengthError)} aria-describedby={lengthError?bodyHelpId+' '+issueId:bodyHelpId} placeholder={bodyPlaceholder} className="min-h-28 border bg-background p-3 font-normal" value={body} onChange={event=>setBody(event.target.value)}/></label>
+  <p id={bodyHelpId} className="text-xs text-muted-foreground">{fields.bodyHelp}</p>
   {lengthError&&<p id={issueId} role="alert" className="text-sm text-red-400" data-no-translate>{lengthError}</p>}
   {(title.trim()||body.trim())&&<div role="status" aria-live="polite" className={`rounded-lg border p-3 text-sm ${review.ready?'border-emerald-500/40 bg-emerald-500/10':'border-amber-500/40 bg-amber-500/10'}`}> <strong>{review.ready?t.ready:t.review}</strong>{!review.ready&&<ul className="mt-2 list-disc pl-5">{review.issues.includes('title')&&<li>{t.titleMissing}</li>}{review.issues.includes('body')&&<li>{t.bodyMissing}</li>}{unresolved.map(item=><li key={item}>{item}</li>)}</ul>}</div>}
  </>

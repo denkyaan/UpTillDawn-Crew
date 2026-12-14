@@ -53,6 +53,12 @@ const copy={
  en:['Read this file again','Text too long','Remove imported attachments (keep text)','Too many attachments'],
  de:['Diese Datei erneut lesen','Text zu lang','Importierte Anhänge entfernen (Text behalten)','Zu viele Anhänge'],
 }
+const fieldLabels={
+ nl:['Briefingbestand','Titel','Instructies'],
+ fr:['Fichier du briefing','Titre','Instructions'],
+ en:['Briefing file','Title','Instructions'],
+ de:['Briefingdatei','Titel','Anweisungen'],
+}
 const plan=browserEvidencePlan({root,fixture:'briefing-import-form',tracked:['components/crew/briefing-media-input.tsx','components/crew/briefing-analysis-fields.tsx','lib/briefing-local-import.ts'],bundleUrl})
 const {outputFiles}=await build({...plan.buildOptions,absWorkingDir:root,bundle:true,write:false,jsx:'automatic',
  stdin:{resolveDir:root,loader:'tsx',contents:`
@@ -96,7 +102,14 @@ try{
    await page.addInitScript(()=>{window.ocr=[]})
    await evidence?.start(page)
    await page.goto(origin+'/briefing?locale='+locale)
-   const input=page.locator('input[name=briefing_document]'), body=page.locator('textarea[name=body]')
+   const [fileLabel,titleLabel,bodyLabel]=fieldLabels[locale]
+   const input=page.getByLabel(fileLabel,{exact:true}), body=page.getByRole('textbox',{name:bodyLabel,exact:true})
+   await input.waitFor()
+   assert.equal(await page.getByRole('textbox',{name:titleLabel,exact:true}).inputValue(),'Existing title')
+   assert.equal(await body.inputValue(),'Existing instructions')
+   assert.equal(await page.getByText(bodyLabel,{exact:true}).isVisible(),true)
+   assert.match(await input.evaluate(control=>document.getElementById(control.getAttribute('aria-describedby')).textContent),/20/)
+   assert.ok((await body.evaluate(control=>document.getElementById(control.getAttribute('aria-describedby')).textContent)).length>20)
    await input.setInputFiles({name:'original.pdf',mimeType:'application/pdf',buffer:Buffer.from('%PDF-1.7')})
    await page.waitForFunction(()=>window.ocr.length===1)
    assert.equal(await body.inputValue(),'Existing instructions')
