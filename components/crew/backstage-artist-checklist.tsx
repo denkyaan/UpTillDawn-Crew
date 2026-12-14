@@ -1,6 +1,6 @@
 'use client'
 
-import {browserTimeoutSignal} from '@/lib/browser-timeout-signal'
+import {withRequestDeadline} from '@/lib/request-deadline'
 import { useCallback,useEffect,useRef,useState,useTransition } from 'react'
 import { createClient } from '@/lib/supabase/crew-client'
 import { activeUiLocale, LANGUAGE_APPLIED_EVENT, type SupportedUiLocale } from '@/lib/locale-preferences'
@@ -214,11 +214,11 @@ export function BackstageArtistChecklist({
         const patch=s.rpc as unknown as (name:'upt_backstage_artist_checklist_update',args:{
           p_entry:string;p_drinks_ready:boolean|null;p_artist_received:boolean|null
         })=>{abortSignal:(signal:AbortSignal)=>PromiseLike<{error:unknown}>}
-        const result=await patch.call(s,'upt_backstage_artist_checklist_update',{
+        const result=await withRequestDeadline(requestTimeoutMs('interactive'),signal=>patch.call(s,'upt_backstage_artist_checklist_update',{
           p_entry:row.guestlist_entry_id,
           p_drinks_ready:kind==='drinks'?value:null,
           p_artist_received:kind==='received'?value:null,
-        }).abortSignal(browserTimeoutSignal(requestTimeoutMs('interactive')))
+        }).abortSignal(signal))
         if(result.error)throw new Error('Backstage checklist save not confirmed')
         if(revision.current!==before){await refresh();return}
         setRows(current=>current.map(item=>item.guestlist_entry_id===row.guestlist_entry_id?{

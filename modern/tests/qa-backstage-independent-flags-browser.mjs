@@ -3,11 +3,18 @@ import {createServer} from 'node:http'
 import {readFile} from 'node:fs/promises'
 import {join,resolve} from 'node:path'
 import {chromium} from 'playwright'
+import {builtBrowserChunkEvidence} from '../tooling/chromium-source-evidence.mjs'
 
-const port=55467, origin='http://127.0.0.1:'+port, database='http://127.0.0.1:54321'
+const writeBefore=process.env.UPT_BACKSTAGE_WRITE_BEFORE==='1'
+const stallWrite=writeBefore||process.env.UPT_BACKSTAGE_STALL_WRITE==='1'
+const port=stallWrite?55468:55467, origin='http://127.0.0.1:'+port, database='http://127.0.0.1:54321'
 assert.equal(process.env.BOT_SUPABASE_URL,database,'DISPOSABLE_CI_DATABASE_REQUIRED')
 const root=resolve(process.env.QA_OFFICE_STATIC_ROOT||new URL('../dist',import.meta.url).pathname)
 
+const evidence=process.env.UPT_LOCAL_ROUTE_SOURCE_MAP==='1'?builtBrowserChunkEvidence({
+ root:resolve(import.meta.dirname,'../..'),dist:root,origin,fixture:stallWrite?'backstage-stalled-write':'backstage-independent-flags',
+ tracked:['components/crew/backstage-artist-checklist.tsx'],
+}):null
 const actorId='8bf9ce34-a2c7-4a1f-bfff-76b309e31be4'
 const actor={id:actorId,email:'office@example.invalid',aud:'authenticated',role:'authenticated',app_metadata:{},user_metadata:{},identities:[],created_at:'2026-01-01T00:00:00Z'}
 const profile={id:actorId,role:'responsible_lead',effective_role:'responsible_lead',approved:true,account_blocked:false,is_owner:false,full_name:'Fictieve medewerker',email:actor.email,verified_email:actor.email}
@@ -71,6 +78,7 @@ try{
       // Commit drinks, then return an uncertain network response.
       checklist.artist_received=true
       checklist.drinks_ready=true
+      if(stallWrite)return
       return r.fulfill({status:503,json:{message:"PRIVATE transport detail"},headers})
      }
      assert.deepEqual(args,{p_entry:rowId,p_drinks_ready:null,p_artist_received:false})
@@ -95,6 +103,24 @@ try{
    const page=await ctx.newPage(),errors=[]
    page.on("pageerror",error=>errors.push(error.message))
    page.setDefaultTimeout(13_000)
+   if(stallWrite){
+    await page.clock.install()
+    await page.addInitScript(()=>{
+     const nativeFetch=window.fetch.bind(window)
+     window.stalledBackstageRequests=0
+     window.fetch=(input,init)=>{
+      const url=input instanceof Request?input.url:String(input)
+      if(url.endsWith('/rpc/upt_backstage_artist_checklist_update')&&window.stalledBackstageRequests===0){
+       ++window.stalledBackstageRequests
+       // The request can be committed even if the client's fetch promise never settles.
+       void nativeFetch(input,init).catch(()=>{})
+       return new Promise(()=>{})
+      }
+      return nativeFetch(input,init)
+     }
+    })
+   }
+   await evidence?.start(page)
    await page.goto(origin+"/guestlist?event="+event,{waitUntil:"domcontentloaded"})
    const arrival=page.locator("[data-artist-arrival]")
    const refresh=page.getByRole("button",{name:retry,exact:true})
@@ -113,6 +139,19 @@ try{
    assert.equal(await drinks.isChecked(),false);assert.equal(await received.isChecked(),false)
    const readsBefore=checklistReads
    await tap(drinks)
+   if(stallWrite){
+    for(let i=0;i<60&&updates.length===0;i++)await page.waitForTimeout(25)
+    assert.equal(updates.length,1)
+    await page.clock.fastForward(31000)
+    if(writeBefore){
+     assert.equal(await drinks.isDisabled(),true)
+     assert.equal(await received.isDisabled(),true)
+     assert.equal(checklistReads,readsBefore)
+     assert.equal(await page.locator('[data-checklist-save-unconfirmed]').count(),0)
+     console.log("Reproduced locked backstage toggles after an unresponsive write",locale,mobile?"mobile":"desktop")
+     continue
+    }
+   }
    const uncertain=page.locator('[data-checklist-save-unconfirmed]')
    await uncertain.waitFor()
    assert.doesNotMatch(await uncertain.textContent(),/PRIVATE/)
@@ -127,7 +166,9 @@ try{
    assert.equal(await drinks.isChecked(),true,"clearing artist receipt cannot clear drinks")
    assert.equal(updates.length,2)
    assert.deepEqual(errors,[])
+   await evidence?.finish(page)
    console.log("PASS independent backstage checklist toggles and safe read after lost response",locale,mobile?"mobile":"desktop")
   }finally{await ctx.close()}
  }
+ if(!writeBefore)evidence?.write()
 }finally{await browser?.close();await new Promise(r=>server.close(r))}
