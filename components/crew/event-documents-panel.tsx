@@ -1,5 +1,6 @@
 import { createClient } from '@/lib/supabase/crew-server'
 import { requestUiLocale } from '@/lib/server-locale'
+import { withRequestDeadline } from '@/lib/request-deadline'
 import { translateRuntimeUi } from '@/lib/ui-translation-runtime'
 import { archiveEventDocument, createEventDocument, createInventoryTextEntry } from '@/lib/actions/uptilldawn'
 import { shouldCacheDocumentOffline, type EventDocumentKind } from '@/lib/document-access'
@@ -41,6 +42,7 @@ type DocumentPanelProps={
 type LoadedDocuments={
  documents:Tables<'event_documents'>[]
  signedUrls:Map<string,string>
+ signingTimedOut?:ReadonlySet<string>
  locale:Awaited<ReturnType<typeof requestUiLocale>>
  error:boolean
 }
@@ -82,6 +84,32 @@ export async function loadInventoryDocuments(workplaces:readonly {id:string;even
  return loaded
 }
 
+const documentReadCopy={
+ nl:{heading:'Documenten',list:'Documenten konden niet worden geladen.',links:'Sommige bestandslinks konden niet worden geladen.',link:'Bestandslink tijdelijk niet beschikbaar',retry:'Opnieuw proberen'},
+ en:{heading:'Documents',list:'Documents could not load.',links:'Some file links could not load.',link:'File link temporarily unavailable',retry:'Try again'},
+ fr:{heading:'Documents',list:'Impossible de charger les documents.',links:'Impossible de charger certains liens.',link:'Lien temporairement indisponible',retry:'Réessayer'},
+ de:{heading:'Dokumente',list:'Dokumente konnten nicht geladen werden.',links:'Einige Dateilinks konnten nicht geladen werden.',link:'Dateilink vorübergehend nicht verfügbar',retry:'Erneut versuchen'},
+} as const
+
+async function signEventDocuments(s:Awaited<ReturnType<typeof createClient>>,documents:LoadedDocuments['documents']){
+ const signedUrls=new Map<string,string>()
+ const signingTimedOut=new Set(documents.map(row=>row.id))
+ if(documents.length)try{
+  await withRequestDeadline(4200,async signal=>{
+   for(let offset=0;offset<documents.length&&!signal.aborted;offset+=8){
+    await Promise.all(documents.slice(offset,offset+8).map(async document=>{
+     try{
+      const {data}=await s.storage.from('work-media').createSignedUrl(document.storage_path,600)
+      if(!signal.aborted&&data?.signedUrl)signedUrls.set(document.id,data.signedUrl)
+     }catch{/* No signed value was confirmed. Retain the restricted file state. */}
+     if(!signal.aborted)signingTimedOut.delete(document.id)
+    }))
+   }
+  })
+ }catch{/* Retain confirmed links; ignore late responses from the timed-out batch. */}
+ return {signedUrls,signingTimedOut}
+}
+
 export async function EventDocumentsPanel({
   eventId,
   canManage,
@@ -98,24 +126,21 @@ export async function EventDocumentsPanel({
     .eq('event_id',eventId)
     .eq('is_active',true)
   if(workplaceId)query=query.eq('workplace_id',workplaceId)
-  const {data,error}=await query
-    .order('offline_critical',{ascending:false})
-    .order('created_at',{ascending:false})
-
-  const documents=(data||[]) as Tables<'event_documents'>[]
-  const signedUrls=new Map<string,string>()
-  if(!error)await Promise.all(documents.map(async document=>{
-    const {data:signed}=await s.storage.from('work-media').createSignedUrl(document.storage_path,600)
-    if(signed?.signedUrl)signedUrls.set(document.id,signed.signedUrl)
-  }))
-  return <EventDocumentsView eventId={eventId} canManage={canManage} allowEventWide={allowEventWide} workplaceOptions={workplaceOptions} showTextEntry={showTextEntry} loaded={{documents,signedUrls,locale,error:!!error}}/>
+  const {data,error}=await withRequestDeadline(6000,signal=>query
+   .order('offline_critical',{ascending:false}).order('created_at',{ascending:false}).abortSignal(signal))
+   .catch(()=>({data:null,error:true}))
+  const documents=error?[]:(data??[]).filter(row=>row.event_id===eventId&&(!workplaceId||row.workplace_id===workplaceId))
+  const links=await signEventDocuments(s,documents)
+  return <EventDocumentsView eventId={eventId} canManage={canManage} allowEventWide={allowEventWide} workplaceOptions={workplaceOptions} showTextEntry={showTextEntry} loaded={{documents,...links,locale,error:!!error}}/>
 }
 
 export function EventDocumentsView({eventId,canManage,allowEventWide,workplaceOptions,showTextEntry=false,loaded}:DocumentPanelProps&{loaded:LoadedDocuments}){
-  const {documents,signedUrls,locale,error}=loaded
-  if(error)return <section className="rounded-2xl border p-4">
-    <h2 className="text-xl font-black">Documenten</h2>
-    <p className="mt-2 text-sm text-muted-foreground">Documenten konden niet worden geladen.</p>
+  const {documents,signedUrls,signingTimedOut,locale,error}=loaded
+  const recovery=documentReadCopy[locale]
+  if(error)return <section className="rounded-2xl border p-4" data-no-translate data-event-document-read-failure>
+    <h2 className="text-xl font-black">{recovery.heading}</h2>
+    <p role="alert" className="mt-2 text-sm text-muted-foreground">{recovery.list}</p>
+    <a href="" className="text-sm font-semibold underline">{recovery.retry}</a>
   </section>
   const workplaceById=new Map(workplaceOptions.map(item=>[item.id,item.label]))
 
@@ -173,6 +198,10 @@ export function EventDocumentsView({eventId,canManage,allowEventWide,workplaceOp
       </form>
     </details>}
 
+    {signingTimedOut?.size?<div className="text-sm text-muted-foreground" data-no-translate data-event-document-link-failure>
+      <p role="status">{recovery.links}</p>
+      <a href="" className="font-semibold underline">{recovery.retry}</a>
+    </div>:null}
     {!documents.length
       ? <p className="rounded-xl border p-4 text-sm text-muted-foreground">Geen toegankelijke documenten voor dit evenement.</p>
       : <div className="grid gap-3">{documents.map(document=>{
@@ -194,7 +223,7 @@ export function EventDocumentsView({eventId,canManage,allowEventWide,workplaceOp
                 <p className="mt-2 text-xs text-muted-foreground">{document.file_name} · {formatBytes(Number(document.file_size_bytes))}</p>
               </div>
               <div className="flex flex-wrap gap-2">
-                {url?<a href={url} target="_blank" rel="noreferrer" className="rounded-lg border px-3 py-2 text-sm font-bold">OPENEN</a>:<span role="status" className="rounded-lg border border-amber-500/30 px-3 py-2 text-sm">{translateRuntimeUi("Bijlage wacht op veiligheidscontrole",locale)}</span>}
+                {url?<a href={url} target="_blank" rel="noreferrer" className="rounded-lg border px-3 py-2 text-sm font-bold">OPENEN</a>:<span role="status" className="rounded-lg border border-amber-500/30 px-3 py-2 text-sm">{signingTimedOut?.has(document.id)?recovery.link:translateRuntimeUi("Bijlage wacht op veiligheidscontrole",locale)}</span>}
                 {canManage&&<form action={archiveEventDocument}>
                   <input type="hidden" name="document_id" value={document.id}/>
                   <button className="rounded-lg border border-red-500/40 px-3 py-2 text-sm font-bold text-red-600">VERWIJDEREN</button>

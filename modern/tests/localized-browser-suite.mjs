@@ -19,6 +19,7 @@ const files=[
   'modern/tests/qa-notification-dismiss-keyboard-browser.mjs',
   'modern/tests/qa-notification-inbox-recovery-browser.mjs',
   'modern/tests/qa-office-document-scope-browser.mjs',
+  'modern/tests/qa-event-document-link-deadline-browser.mjs',
   'tests/provider-mapping-recovery-browser.mjs',
   'tests/mapped-ticket-import-recovery-browser.mjs',
   'tests/bank-statement-refresh-recovery-browser.mjs',
