@@ -2,31 +2,17 @@
 
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from "react"
 
-export type AdminSelection={
-  eventId:string|null
-  workplaceId:string|null
-  userId:string|null
-  shiftId:string|null
-  focus:string|null
-}
-type Patch=Partial<AdminSelection>
+import {EMPTY_ADMIN_SELECTION as EMPTY,mergeAdminSelection,restoreAdminSelection,type AdminSelection,type AdminSelectionPatch as Patch} from './admin-selection'
+export type {AdminSelection} from './admin-selection'
+
 type Value={
   selection:AdminSelection
   setSelection:(patch:Patch)=>void
   clearSelection:()=>void
   href:(base:string,patch?:Patch)=>string
 }
-const EMPTY:AdminSelection={eventId:null,workplaceId:null,userId:null,shiftId:null,focus:null}
 const KEY="uptilldawn-admin-selection-v1"
 const Context=createContext<Value|null>(null)
-
-function selectionId(value:unknown){
-  return typeof value==="string"&&/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(value)?value.toLowerCase():null
-}
-function checkedSelection(value:AdminSelection):AdminSelection{
-  return {...value,eventId:selectionId(value.eventId),workplaceId:selectionId(value.workplaceId),
-    userId:selectionId(value.userId),shiftId:selectionId(value.shiftId)}
-}
 
 function selectionFromUrl():AdminSelection{
   const {pathname,search}=window.location
@@ -62,20 +48,16 @@ export function AdminSelectionProvider({children}:{children:React.ReactNode}){
   useEffect(()=>{
     queueMicrotask(()=>{
       const fromUrl=selectionFromUrl()
-      let saved:Patch={}
-      try{
-        const stored=window.localStorage.getItem(KEY)
-        const candidate=stored?JSON.parse(stored):null
-        if(candidate&&typeof candidate==="object"&&!Array.isArray(candidate))saved=candidate
-      }catch{}
-      setState(checkedSelection({...EMPTY,...saved,...Object.fromEntries(Object.entries(fromUrl).filter(([,value])=>value!==null))}))
+      let saved:unknown
+      try{saved=JSON.parse(window.localStorage.getItem(KEY)||'null')}catch{}
+      setState(restoreAdminSelection(saved,Object.fromEntries(Object.entries(fromUrl).filter(([,value])=>value!==null))))
     })
   },[])
 
   const setSelection=useCallback((patch:Patch)=>{
     setState(current=>{
-      const next=checkedSelection({...current,...patch})
-      try{window.localStorage.setItem(KEY,JSON.stringify(next))}catch{}
+      const next=mergeAdminSelection(current,patch)
+      try{window.localStorage.setItem(KEY,JSON.stringify({...next,scoped:1}))}catch{}
       return next
     })
   },[])
@@ -95,7 +77,7 @@ export function AdminSelectionProvider({children}:{children:React.ReactNode}){
     try{window.localStorage.removeItem(KEY)}catch{}
   },[])
 
-  const href=useCallback((base:string,patch:Patch={})=>encodeHref(base,checkedSelection({...selection,...patch})),[selection])
+  const href=useCallback((base:string,patch:Patch={})=>encodeHref(base,mergeAdminSelection(selection,patch)),[selection])
   const value=useMemo(()=>({selection,setSelection,clearSelection,href}),[selection,setSelection,clearSelection,href])
   return <Context.Provider value={value}>{children}</Context.Provider>
 }
