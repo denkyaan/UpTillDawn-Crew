@@ -89,7 +89,8 @@ try{
      return r.fulfill({json:rows,headers:{...headers,'access-control-expose-headers':'Content-Range',
       'content-range':(rows.length?`${offset}-${offset+rows.length-1}`:'*')+'/'+list.length}})
     }
-    const inventoryRows=key!=='inventory_items'||loc.searchParams.get('offset')==='100'?[]:Array.from({length:100},(_,i)=>({id:actorId.slice(0,-4)+String(i).padStart(4,'0'),name:'Material fixture '+i,event_id:listedId,missing_quantity:0,damaged_quantity:0}))
+    const offset=Number(loc.searchParams.get('offset')||0),limit=Number(loc.searchParams.get('limit')||101)
+    const inventoryRows=key==='inventory_items'?Array.from({length:101},(_,i)=>({id:actorId.slice(0,-4)+String(i).padStart(4,'0'),name:'Material fixture '+i,event_id:listedId,missing_quantity:0,damaged_quantity:0})).slice(offset,offset+limit):[]
     let json=key==='upt_current_session_context'?[adminMode?{...profile,role:'admin',effective_role:'admin'}:profile]:loc.pathname==='/auth/v1/user'?actor:
      key==='upt_is_admin'?adminMode:key==='upt_can_manage_administration'?true:
      key==='upt_my_portal_assignments'?[{portal:'administration',role:'administrative_staff',approved:true,revoked_at:null}]:
@@ -257,7 +258,6 @@ try{
    const [allEvents,next,previous]=filterCopy[locale]
    const followed=page.getByRole('link',{name:'Fictief recent',exact:true})
    const all=page.getByRole('link',{name:allEvents,exact:true})
-   await evidence?.finish(page)
    await evidence?.start(page)
    await page.goto(origin+adminInventory,{waitUntil:'domcontentloaded'})
    await followed.waitFor()
@@ -274,6 +274,8 @@ try{
    await page.waitForURL(second)
    const previousLink=page.getByRole('link',{name:previous,exact:true})
    await previousLink.waitFor()
+   await page.getByText('Material fixture 100',{exact:true}).waitFor()
+   assert.equal(await nextLink.count(),0,'the genuine final item does not offer a third page')
    await (mobile?previousLink.tap():previousLink.click())
    await page.waitForURL(origin+adminInventory+'?page=1&event='+listedId)
    await all.waitFor()
