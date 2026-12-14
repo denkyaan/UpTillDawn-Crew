@@ -5,6 +5,8 @@ import {join,resolve} from 'node:path'
 import {chromium} from 'playwright'
 import {builtBrowserChunkEvidence} from '../tooling/chromium-source-evidence.mjs'
 
+const verifyEventContext=process.env.UPT_BRIEFING_EVENT_CONTEXT_ONLY==='1'
+const reproduceEventContext=verifyEventContext&&process.env.UPT_BRIEFING_EVENT_CONTEXT_BEFORE==='1'
 const verifyScopedInstructions=process.env.UPT_BRIEFING_SCOPED_INSTRUCTIONS_ONLY==='1'
 const verifyItemPages=process.env.UPT_BRIEFING_CHECKLIST_PAGES_ONLY==='1'
 const reproduceItemPages=verifyItemPages&&process.env.UPT_BRIEFING_CHECKLIST_PAGES_BEFORE==='1'
@@ -209,6 +211,57 @@ try{
     const create=page.locator('form').filter({has:page.locator('[data-briefing-create]')})
     const chooser=create.locator('select[name=event_id]')
     const checklist=page.locator('[data-operational-checklist-ready]')
+    if(verifyEventContext){
+     await page.addInitScript(({one,two,postOne,actorId})=>{
+      if(new URLSearchParams(location.search).get('event')===two&&location.pathname.endsWith('/events'))
+       localStorage.setItem('uptilldawn-admin-selection-v1',JSON.stringify(location.search.includes('legacy_scope=1')
+        ?{eventId:two,workplaceId:postOne,userId:actorId,shiftId:null,focus:'inventory'}
+        :{eventId:one,workplaceId:postOne,userId:actorId,shiftId:null,focus:'inventory',scoped:1}))
+     },{one,two,postOne,actorId})
+     for(const [managerPath,briefingPath] of [
+      ['/events?event='+two,'/briefings'],
+      ['/portals/administration/modules/events?view=management&event='+two,'/portals/administration/modules/briefings'],
+     ])for(const legacy of [false,true]){
+      await evidence?.start(page)
+      await goto(origin+managerPath+(legacy?'&legacy_scope=1':''))
+      const link=page.locator('#eventbeheer details[open] a[href^="'+briefingPath+'"]').first()
+      await link.waitFor()
+      if(reproduceEventContext)await page.waitForFunction(({briefingPath,postOne})=>{
+       const a=document.querySelector('#eventbeheer details[open] a[href^="'+briefingPath+'"]')
+       return a&&new URL(a.href).searchParams.get('workplace')===postOne
+      },{briefingPath,postOne})
+      else await page.waitForFunction(()=>Array.from(document.querySelectorAll('a')).some(a=>{
+       const url=new URL(a.href)
+       return url.searchParams.get('focus')==='briefing'&&url.searchParams.has('event')
+      }))
+      await touch(link)
+      await page.waitForURL(url=>url.pathname===briefingPath&&url.searchParams.get('event')===two)
+      assert.equal(new URL(page.url()).searchParams.get('event'),two)
+      assert.equal(new URL(page.url()).pathname,briefingPath)
+      if(reproduceEventContext){
+       await blocked.waitFor()
+       assert.equal(new URL(page.url()).searchParams.get('workplace'),postOne)
+      }else{
+       await chooser.waitFor()
+       await checklist.waitFor()
+       const params=new URL(page.url()).searchParams
+       assert.equal(params.has('workplace'),false)
+       assert.equal(params.has('user'),false)
+       assert.equal(params.get('focus'),'briefing')
+       assert.equal(await chooser.inputValue(),two)
+       assert.equal(await blocked.count(),0)
+       await goto(origin+briefingPath+'?event='+two+'&workplace='+postTwo)
+       await checklist.waitFor()
+       assert.equal(await blocked.count(),0)
+       assert.equal(new URL(page.url()).searchParams.get('workplace'),postTwo)
+       assert.equal(await chooser.inputValue(),two)
+      }
+      assert.deepEqual(writes,[])
+      await evidence?.finish(page)
+      console.log(reproduceEventContext?'REPRO old workplace blocks a new event briefing':'PASS a different event clears stale context; explicit workplace scope still works',managerPath,legacy?'legacy':'current',locale,mobile?'mobile':'desktop')
+     }
+     return
+    }
     if(verifyAttachmentList){
      for(const path of paths){
       attachmentsStalled=true
