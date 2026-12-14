@@ -5,6 +5,8 @@ import {eventCommandPath,type EventCommandWorkspace} from '@/lib/events/event-co
 import {administrationRoute} from '@/lib/administration/navigation'
 import {operationalClock} from '@/lib/events/operational-clock'
 import {AssetMaintenanceField} from '@/components/admin/asset-maintenance-field'
+import {RetryPlatformAssetPage} from '@/components/admin/retry-platform-asset-page'
+import {withRequestDeadline} from '@/lib/request-deadline'
 import {requestUiLocale} from '@/lib/server-locale'
 import { redirect } from 'next/navigation'
 import { getCurrentUser } from '@/lib/actions/auth'
@@ -74,7 +76,17 @@ const releaseTexts={
  }
 } as const
 
-export async function PlatformWorkspace({workspace='crew'}:{workspace?:EventCommandWorkspace}){
+const assetPageText={
+ nl:{nav:'Paginering inventaris',prev:'Vorige',next:'Volgende',page:'Pagina',none:'Geen inventarisitems op deze pagina.',failed:'Inventaris kon niet worden geladen.',retry:'Opnieuw proberen'},
+ en:{nav:'Inventory pagination',prev:'Previous',next:'Next',page:'Page',none:'No inventory items on this page.',failed:'Inventory could not be loaded.',retry:'Try again'},
+ fr:{nav:'Pagination de l’inventaire',prev:'Précédent',next:'Suivant',page:'Page',none:'Aucun article d’inventaire sur cette page.',failed:'Impossible de charger l’inventaire.',retry:'Réessayer'},
+ de:{nav:'Inventarseiten',prev:'Zurück',next:'Weiter',page:'Seite',none:'Keine Inventarartikel auf dieser Seite.',failed:'Das Inventar konnte nicht geladen werden.',retry:'Erneut versuchen'},
+} as const
+const assetPageSize=20
+
+export async function PlatformWorkspace({workspace='crew',assetsPage}:{workspace?:EventCommandWorkspace;assetsPage?:string}){
+  const assetPage=assetsPage&&/^[1-9]\d{0,6}$/.test(assetsPage)?Number(assetsPage):1
+  const assetOffset=(assetPage-1)*assetPageSize
   const office=workspace==='administration'
   const inventoryHref=office?administrationRoute('inventory'):'/inventory'
   const eventManagerHref=office?administrationRoute('events')+'?view=management':'/events'
@@ -83,6 +95,8 @@ export async function PlatformWorkspace({workspace='crew'}:{workspace?:EventComm
   if(!current?.isAdmin)redirect(office?administrationRoute('settings'):'/')
   const locale=await requestUiLocale()
   const t=releaseTexts[locale]
+  const assets=assetPageText[locale]
+  const assetLink=(page:number)=>(office?administrationRoute('settings')+'?platform=1&':'/admin/platform?')+'assetsPage='+page+'#platform-assets'
   const s=await createClient()
   const now=new Date().toISOString()
 
@@ -99,13 +113,15 @@ export async function PlatformWorkspace({workspace='crew'}:{workspace?:EventComm
     s.from('configuration_versions').select('id,kind,note,created_at').order('created_at',{ascending:false}).limit(10),
     s.rpc('upt_admin_personnel_details_v2'),
     s.from('workplaces').select('id,event_id,name').eq('is_active',true).order('name'),
-    s.from('inventory_items').select('id,event_id,workplace_id,name,asset_code,barcode,serial_number,location_label,maintenance_due_at,reorder_threshold,unit_cost_cents,asset_notes,available_quantity,total_quantity,missing_quantity,damaged_quantity').eq('is_active',true).order('name').limit(200),
+    withRequestDeadline(7500,signal=>s.from('inventory_items').select('id,event_id,workplace_id,name,asset_code,barcode,serial_number,location_label,maintenance_due_at,reorder_threshold,unit_cost_cents,asset_notes,available_quantity,total_quantity,missing_quantity,damaged_quantity').eq('is_active',true).order('name').order('id').range(assetOffset,assetOffset+assetPageSize).abortSignal(signal)).catch(()=>null),
     s.from('event_report_snapshots').select('id,event_id,snapshot,generated_at,generation_kind').order('generated_at',{ascending:false}).limit(20),
     s.rpc('upt_recovery_readiness'),
     s.from('automation_rules').select('automation_key,label,description,enabled,trigger_key,action_key,delay_minutes,reminder_minutes,escalation_minutes,audience,channels,auto_action,audit_enabled,cooldown_minutes,max_retries,last_run_at,settings').order('automation_key'),
     s.rpc('upt_admin_release_readiness_snapshot'),
   ])
 
+  const assetUnavailable=!inventoryResult||Boolean(inventoryResult.error)
+  const inventoryPage=inventoryResult?.data??[]
   const loadProblems=[
     eventsResult.error&&'evenementen',
     recommendationsResult.error&&'planning',
@@ -116,7 +132,6 @@ export async function PlatformWorkspace({workspace='crew'}:{workspace?:EventComm
     versionsResult.error&&'configuratieversies',
     profilesResult.error&&'personeel',
     workplacesResult.error&&'werkplekken',
-    inventoryResult.error&&'inventaris',
     reportsResult.error&&'rapportage',
     recoveryResult.error&&'recovery',
     releaseResult.error&&'releasecontrole',
@@ -233,9 +248,16 @@ export async function PlatformWorkspace({workspace='crew'}:{workspace?:EventComm
         {(reportsResult.data||[]).slice(0,5).map(r=><div key={r.id} className="rounded-xl border p-3 text-sm"><b>{eventName.get(r.event_id)||'Evenement'}</b><p className="text-xs text-muted-foreground"><time dateTime={r.generated_at}>{operationalClock(r.generated_at,locale)}</time> · {r.generation_kind}</p></div>)}
       </article>
 
-      <article className="space-y-3 rounded-2xl border p-4">
+      <article id="platform-assets" className="scroll-mt-24 space-y-3 rounded-2xl border p-4">
         <div><h2 className="text-xl font-black">{platformModuleHelp('assets').label}</h2><p className="text-sm text-muted-foreground">{platformModuleHelp('assets').description}</p></div>
-        {(inventoryResult.data||[]).slice(0,20).map(item=><details key={item.id} className="rounded-xl border p-3"><summary className="cursor-pointer font-semibold">{item.name} · {item.available_quantity}/{item.total_quantity}</summary><form action={updateAssetMetadata} className="mt-3 grid gap-2 sm:grid-cols-2"><input type="hidden" name="item_id" value={item.id}/><input name="asset_code" defaultValue={item.asset_code||''} placeholder="Assetcode" className={input}/><input name="barcode" defaultValue={item.barcode||''} placeholder="Barcode / QR" className={input}/><input name="serial_number" defaultValue={item.serial_number||''} placeholder="Serienummer" className={input}/><input name="location_label" defaultValue={item.location_label||''} placeholder="Locatie" className={input}/><AssetMaintenanceField key={item.maintenance_due_at??'none'} stored={item.maintenance_due_at} locale={locale}/><input name="reorder_threshold" type="number" min="0" defaultValue={item.reorder_threshold} className={input}/><input name="unit_cost" type="number" min="0" step="0.01" defaultValue={item.unit_cost_cents==null?'':item.unit_cost_cents/100} placeholder="Eenheidskost €" className={input}/><input name="asset_notes" defaultValue={item.asset_notes||''} placeholder="Assetnotitie" className={input}/><button className="rounded-xl border p-3 font-bold sm:col-span-2">ASSET OPSLAAN</button></form></details>)}
+        {assetUnavailable?<div data-no-translate className="space-y-2"><p role="status">{assets.failed}</p><RetryPlatformAssetPage label={assets.retry}/></div>:
+          !inventoryPage.length&&<p data-no-translate className="text-sm text-muted-foreground">{assets.none}</p>}
+        {inventoryPage.slice(0,assetPageSize).map(item=><details key={item.id} className="rounded-xl border p-3"><summary className="cursor-pointer font-semibold">{item.name} · {item.available_quantity}/{item.total_quantity}</summary><form action={updateAssetMetadata} className="mt-3 grid gap-2 sm:grid-cols-2"><input type="hidden" name="item_id" value={item.id}/><input name="asset_code" defaultValue={item.asset_code||''} placeholder="Assetcode" className={input}/><input name="barcode" defaultValue={item.barcode||''} placeholder="Barcode / QR" className={input}/><input name="serial_number" defaultValue={item.serial_number||''} placeholder="Serienummer" className={input}/><input name="location_label" defaultValue={item.location_label||''} placeholder="Locatie" className={input}/><AssetMaintenanceField key={item.maintenance_due_at??'none'} stored={item.maintenance_due_at} locale={locale}/><input name="reorder_threshold" type="number" min="0" defaultValue={item.reorder_threshold} className={input}/><input name="unit_cost" type="number" min="0" step="0.01" defaultValue={item.unit_cost_cents==null?'':item.unit_cost_cents/100} placeholder="Eenheidskost €" className={input}/><input name="asset_notes" defaultValue={item.asset_notes||''} placeholder="Assetnotitie" className={input}/><button className="rounded-xl border p-3 font-bold sm:col-span-2">ASSET OPSLAAN</button></form></details>)}
+        {(assetPage>1||inventoryPage.length>assetPageSize)&&<nav data-no-translate aria-label={assets.nav} className="flex flex-wrap items-center gap-3 text-sm">
+          {assetPage>1&&<Link className="rounded-lg border px-3 py-2" href={assetLink(assetPage-1)}>{assets.prev}</Link>}
+          <span>{assets.page} {assetPage}</span>
+          {!assetUnavailable&&inventoryPage.length>assetPageSize&&<Link className="rounded-lg border px-3 py-2" href={assetLink(assetPage+1)}>{assets.next}</Link>}
+        </nav>}
       </article>
     </section>
 
