@@ -5,6 +5,7 @@ import {join,resolve} from 'node:path'
 import {chromium} from 'playwright'
 import {builtBrowserChunkEvidence} from '../tooling/chromium-source-evidence.mjs'
 
+const verifyScopedInstructions=process.env.UPT_BRIEFING_SCOPED_INSTRUCTIONS_ONLY==='1'
 const verifyItemPages=process.env.UPT_BRIEFING_CHECKLIST_PAGES_ONLY==='1'
 const reproduceItemPages=verifyItemPages&&process.env.UPT_BRIEFING_CHECKLIST_PAGES_BEFORE==='1'
 const verifyMedia=process.env.UPT_BRIEFING_MEDIA_ONLY==='1'
@@ -96,6 +97,7 @@ try{
     const [templateField,notMatched,templateFailed]=templateCopy[locale]
     const reads=[],writes=[],actionPosts=[],itemWindows=[]
     let failItemPage=false
+    const instructionScopes=[]
     const headers={'access-control-allow-origin':origin,'access-control-allow-headers':'*','access-control-allow-methods':'GET,POST,HEAD,OPTIONS'}
     await ctx.route('**/*',async r=>{
      const loc=new URL(r.request().url()), method=r.request().method(), key=loc.pathname.split('/').at(-1)
@@ -123,6 +125,13 @@ try{
       assert.equal(method,'GET')
       assert.equal(loc.searchParams.get('token'),'fixture-only')
       return r.fulfill({status:200,contentType:'image/png',body:Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZsAAAAASUVORK5CYII=','base64'),headers})
+     }
+     if(verifyScopedInstructions&&['briefings','personal_instructions'].includes(key)){
+      const [eventId,workplaceId,personId]=['event_id','workplace_id','user_id'].map(name=>loc.searchParams.get(name))
+      instructionScopes.push([key,eventId,workplaceId,personId])
+      const target={id:briefingId,event_id:two,workplace_id:postTwo,user_id:actorId,title:key==='briefings'?'Older scoped briefing':'Older scoped personal instruction',body:'Instructions for this event',version:1}
+      const crowded=Array.from({length:200},(_,i)=>({id:'archived-brief-'+i,event_id:one,workplace_id:postOne,title:'Other event briefing '+i,body:'Other event',version:1}))
+      return r.fulfill({status:200,json:eventId==='eq.'+two&&workplaceId==='eq.'+postTwo?[target]:crowded,headers})
      }
      if(verifyItemPages&&key==='checklist_items'){
       assert.equal(method,'GET')
@@ -165,6 +174,24 @@ try{
     const create=page.locator('form').filter({has:page.locator('[data-briefing-create]')})
     const chooser=create.locator('select[name=event_id]')
     const checklist=page.locator('[data-operational-checklist-ready]')
+    if(verifyScopedInstructions){
+     for(const path of paths){
+      instructionScopes.length=0
+      const target=origin+path+'?event='+two+'&workplace='+postTwo+'&user='+actorId
+      await evidence?.start(page)
+      await goto(target)
+      await page.getByRole('heading',{name:'Older scoped briefing · '+(locale==='de'?'V1':'v1'),exact:true}).waitFor()
+      await page.getByRole('heading',{name:/Older scoped personal instruction/}).waitFor()
+      assert.equal(await page.getByRole('heading',{name:/Other event briefing/}).count(),0)
+      assert.ok(instructionScopes.some(([key,e,w,u])=>key==='briefings'&&e==='eq.'+two&&w==='eq.'+postTwo&&u===null))
+      assert.ok(instructionScopes.some(([key,e,w,u])=>key==='personal_instructions'&&e==='eq.'+two&&w==='eq.'+postTwo&&u==='eq.'+actorId))
+      assert.equal(page.url(),target)
+      assert.deepEqual(writes,[])
+      await evidence?.finish(page)
+      console.log('PASS older selected-event instructions reach both scoped panels',path,locale,mobile?'mobile':'desktop')
+     }
+     return
+    }
     if(verifyItemPages){
      for(const path of paths){
       const target=origin+path+'?event='+two+'&workplace='+postTwo
