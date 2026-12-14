@@ -13,6 +13,8 @@ import { lateMinutes, noShowGraceMinutes } from '@/lib/no-show-policy'
 import {findOperationalAlertApproval,operationalAlertFollowup,operationalAlertPhase} from '@/lib/operations-alert-followup'
 import {operationsAlertHref,type OperationsWorkspaceKind} from '@/lib/operations/workspace-navigation'
 import {activeUiLocale,LANGUAGE_APPLIED_EVENT,type SupportedUiLocale} from '@/lib/locale-preferences'
+import {operationalClock} from '@/lib/events/operational-clock'
+import {parseBrusselsRosterTime,RosterTimeError,type BrusselsClockOccurrence} from '@/lib/administration/roster-local-time'
 class DriverLocationUnavailable extends Error{}
 const driverLocationMessage={
  nl:'Gps-locatie niet beschikbaar. Controleer je locatiemachtiging en probeer opnieuw.',
@@ -118,7 +120,7 @@ export default function OperationsClient(p:Props){
   ?<div className="rounded-xl border border-amber-500/40 bg-amber-500/10 p-4"><p className="font-semibold">Stopuren aangevraagd</p><p className="mt-1 text-sm">Je teller blijft doorlopen. Bij goedkeuring wordt de stoptijd teruggezet naar {new Date(pendingStop.requested_at).toLocaleTimeString('nl-BE',{hour:'2-digit',minute:'2-digit'})}.</p></div>
   :<Link className="block w-full rounded-xl bg-red-700 p-4 text-center font-bold text-white" href="/qr">STOPUREN AANVRAGEN</Link>}
  </section>}
- {p.personalWork&&<section className="space-y-3"><h2 className="text-xl font-bold">Mijn diensten</h2>{!p.shifts.length&&<p>Er zijn geen diensten toegewezen binnen het huidige startvenster.</p>}{p.shifts.map(shift=>{const checkin=p.checkins.find(row=>row.user_id===p.userId&&(row.shift_id===shift.id||(row.shift_id===null&&row.event_id===shift.event_id&&row.workplace_id===shift.workplace_id)));return <article key={shift.id} className="space-y-3 rounded-2xl border p-4"><h3 className="font-bold">{p.events.find(e=>e.id===shift.event_id)?.name} · {p.workplaces.find(w=>w.id===shift.workplace_id)?.name}</h3><p>{new Date(shift.scheduled_start).toLocaleString('nl-BE')} → {new Date(shift.scheduled_end).toLocaleString('nl-BE')}</p><p>Shift: {shift.confirmed_at?'bevestigd':'wacht op bevestiging'}</p><p>Starturen: {checkin?nlStatus(checkin.status):'nog niet aangevraagd'}</p>
+ {p.personalWork&&<section className="space-y-3"><h2 className="text-xl font-bold">Mijn diensten</h2>{!p.shifts.length&&<p>Er zijn geen diensten toegewezen binnen het huidige startvenster.</p>}{p.shifts.map(shift=>{const checkin=p.checkins.find(row=>row.user_id===p.userId&&(row.shift_id===shift.id||(row.shift_id===null&&row.event_id===shift.event_id&&row.workplace_id===shift.workplace_id)));return <article key={shift.id} className="space-y-3 rounded-2xl border p-4"><h3 className="font-bold">{p.events.find(e=>e.id===shift.event_id)?.name} · {p.workplaces.find(w=>w.id===shift.workplace_id)?.name}</h3><p>{operationalClock(shift.scheduled_start,followupLocale)} → {operationalClock(shift.scheduled_end,followupLocale)}</p><p>Shift: {shift.confirmed_at?'bevestigd':'wacht op bevestiging'}</p><p>Starturen: {checkin?nlStatus(checkin.status):'nog niet aangevraagd'}</p>
  {checkin?.status==='rejected'&&<p className="rounded-xl border border-red-500/40 bg-red-500/10 p-3 text-sm">Afgewezen{checkin.notes?`: ${checkin.notes}`:''}. Dien bij je effectieve start opnieuw een aanvraag in.</p>}
  {checkin?.status==='pending'&&<p className="rounded-xl border border-amber-500/40 bg-amber-500/10 p-3 text-sm">Wacht op goedkeuring door {checkin.reviewer_kind==='admin'?'admin':'de verantwoordelijke'}.</p>}
  {!p.activeSession&&(!checkin||checkin.status==='rejected')&&<Link className="block w-full rounded-xl bg-violet-600 p-4 text-center font-bold text-white" href="/qr">STARTUREN AANVRAGEN</Link>}
@@ -175,20 +177,30 @@ function OperationalAlertCard({workspace,alert,workplaces,crewDirectory,alertNow
 }
 
 const earlyReviewFeedback={
- nl:{uncertain:'Niet bevestigd. Controleer eerst of de vroegstart nog openstaat.',start:'Aangepaste starttijd'},
- en:{uncertain:'Not confirmed. First check whether the early start is still pending.',start:'Adjusted start time'},
- fr:{uncertain:'Non confirmé. Vérifiez d’abord si le début anticipé est encore en attente.',start:'Heure de début ajustée'},
- de:{uncertain:'Nicht bestätigt. Prüfe zuerst, ob der Frühstart noch offen ist.',start:'Angepasste Startzeit'},
+ nl:{uncertain:'Niet bevestigd. Controleer eerst of de vroegstart nog openstaat.',start:'Aangepaste starttijd',requested:'Aangevraagd',planned:'Gepland',hint:'Vul de Belgische tijd in, ook als je toestel een andere tijdzone gebruikt.',invalid:'Kies een geldige starttijd.',missing:'Dit uur bestaat niet door de omschakeling naar zomertijd. Kies een ander uur.',ambiguous:'Dit uur komt twee keer voor. Kies welk van de twee je bedoelt.',occurrence:'Kies het juiste uur',earlier:'Eerste keer (zomertijd, UTC+2)',later:'Tweede keer (wintertijd, UTC+1)',pick:'Maak een keuze'},
+ en:{uncertain:'Not confirmed. First check whether the early start is still pending.',start:'Adjusted start time',requested:'Requested',planned:'Scheduled',hint:'Enter Belgian time, even if your device uses another time zone.',invalid:'Choose a valid start time.',missing:'This time does not exist when the clocks move forward. Choose another time.',ambiguous:'This time occurs twice. Choose which occurrence you mean.',occurrence:'Choose the correct occurrence',earlier:'First occurrence (summer time, UTC+2)',later:'Second occurrence (winter time, UTC+1)',pick:'Select an occurrence'},
+ fr:{uncertain:'Non confirmé. Vérifiez d’abord si le début anticipé est encore en attente.',start:'Heure de début ajustée',requested:'Demandé',planned:'Planifié',hint:'Saisissez l’heure belge, même si votre appareil utilise un autre fuseau horaire.',invalid:'Choisissez une heure de début valide.',missing:'Cette heure n’existe pas lors du passage à l’heure d’été. Choisissez une autre heure.',ambiguous:'Cette heure existe deux fois. Indiquez laquelle vous souhaitez.',occurrence:'Choisir la bonne occurrence',earlier:'Première occurrence (heure d’été, UTC+2)',later:'Deuxième occurrence (heure d’hiver, UTC+1)',pick:'Choisir une occurrence'},
+ de:{uncertain:'Nicht bestätigt. Prüfe zuerst, ob der Frühstart noch offen ist.',start:'Angepasste Startzeit',requested:'Beantragt',planned:'Geplant',hint:'Gib die belgische Uhrzeit ein, auch wenn dein Gerät eine andere Zeitzone verwendet.',invalid:'Wähle eine gültige Startzeit.',missing:'Diese Uhrzeit gibt es bei der Umstellung auf Sommerzeit nicht. Wähle eine andere Uhrzeit.',ambiguous:'Diese Uhrzeit kommt zweimal vor. Wähle, welche du meinst.',occurrence:'Richtige Uhrzeit wählen',earlier:'Erstes Mal (Sommerzeit, UTC+2)',later:'Zweites Mal (Winterzeit, UTC+1)',pick:'Eine Uhrzeit wählen'},
 } as const
 function EarlyReviewControls({review,name,locale}:{review:Tables<'time_review_requests'>;name:string;locale:SupportedUiLocale}){
  const router=useRouter()
  const s=useMemo(()=>createClient(),[])
  const [busy,setBusy]=useState(false),[message,setMessage]=useState(''),[adjusted,setAdjusted]=useState('')
- const submitting=useRef(false)
+ const [occurrence,setOccurrence]=useState<BrusselsClockOccurrence|''>('')
+ const [needsOccurrence,setNeedsOccurrence]=useState(false)
+ const submitting=useRef(false),t=earlyReviewFeedback[locale],hintId='early-review-time-'+review.id
  async function submit(value?:string){
   if(submitting.current)return
-  const parsed=value?new Date(value):null
-  if(value&&(!parsed||Number.isNaN(parsed.getTime()))){setMessage('Kies een geldige starttijd.');return}
+  let parsed:Date|undefined
+  if(value){
+   try{parsed=parseBrusselsRosterTime(value,occurrence||undefined)}
+   catch(error){
+    const reason=error instanceof RosterTimeError?error.reason:'invalid'
+    setNeedsOccurrence(reason==='ambiguous')
+    setMessage(t[reason])
+    return
+   }
+  }
   submitting.current=true
   setBusy(true);setMessage('')
   try{
@@ -198,11 +210,38 @@ function EarlyReviewControls({review,name,locale}:{review:Tables<'time_review_re
   }catch{
    // A missing response cannot prove failure or success; refresh the
    // server-owned pending list without automatically repeating the write.
-   setMessage(earlyReviewFeedback[locale].uncertain)
+   setMessage(t.uncertain)
    router.refresh()
   }finally{submitting.current=false;setBusy(false)}
  }
- return <article className="space-y-3 rounded-xl border border-amber-500/40 p-4"><div><p className="font-bold">{name}</p><p className="text-sm text-muted-foreground">Aangevraagd: {new Date(review.requested_start).toLocaleString('nl-BE')} · gepland: {new Date(review.scheduled_start).toLocaleString('nl-BE')}</p><p className="mt-2 text-sm">Reden: {review.reason}</p></div><div className="grid gap-2 md:grid-cols-[1fr_auto_auto]"><input type="datetime-local" aria-label={earlyReviewFeedback[locale].start} value={adjusted} onChange={event=>setAdjusted(event.target.value)} className="rounded-lg border bg-background p-3"/><button disabled={busy} className="rounded-lg border p-3 font-bold" onClick={()=>submit()}>GOEDKEUREN</button><button disabled={busy||!adjusted} className="rounded-lg bg-violet-600 p-3 font-bold text-white disabled:opacity-50" onClick={()=>submit(adjusted)}>TIJD AANPASSEN</button></div>{message&&<p role="status" className="text-sm">{message}</p>}</article>
+ return <article className="space-y-3 rounded-xl border border-amber-500/40 p-4">
+  <div>
+   <p className="font-bold">{name}</p>
+   <p className="text-sm text-muted-foreground">{t.requested}: <time dateTime={review.requested_start}>{operationalClock(review.requested_start,locale)}</time> · {t.planned}: <time dateTime={review.scheduled_start}>{operationalClock(review.scheduled_start,locale)}</time></p>
+   <p className="mt-2 text-sm">Reden: {review.reason}</p>
+  </div>
+  <div className="grid gap-2 md:grid-cols-[1fr_auto_auto]">
+   <div className="space-y-1">
+    <input type="datetime-local" aria-label={t.start} aria-describedby={hintId} disabled={busy} value={adjusted} onChange={event=>{
+     setAdjusted(event.target.value);setOccurrence('');setNeedsOccurrence(false);setMessage('')
+    }} className="rounded-lg border bg-background p-3"/>
+    <p id={hintId} className="text-xs text-muted-foreground">{t.hint}</p>
+    {needsOccurrence&&<label className="grid gap-1 text-sm">{t.occurrence}
+     <select disabled={busy} value={occurrence} onChange={event=>{
+      const choice=event.target.value
+      setOccurrence(choice==='earlier'||choice==='later'?choice:'')
+     }} className="rounded-lg border bg-background p-3">
+      <option value="">{t.pick}</option>
+      <option value="earlier">{t.earlier}</option>
+      <option value="later">{t.later}</option>
+     </select>
+    </label>}
+   </div>
+   <button disabled={busy} className="rounded-lg border p-3 font-bold" onClick={()=>submit()}>GOEDKEUREN</button>
+   <button disabled={busy||!adjusted||(needsOccurrence&&!occurrence)} className="rounded-lg bg-violet-600 p-3 font-bold text-white disabled:opacity-50" onClick={()=>submit(adjusted)}>TIJD AANPASSEN</button>
+  </div>
+  {message&&<p role="status" className="text-sm">{message}</p>}
+ </article>
 }
 
 function formatDigital(totalSeconds:number){
