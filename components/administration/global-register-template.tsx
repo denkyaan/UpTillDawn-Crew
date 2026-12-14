@@ -2,6 +2,7 @@
 
 import {useEffect,useRef,useState} from 'react'
 import {createClient} from '@/lib/supabase/crew-client'
+import {withRequestDeadline} from '../../lib/request-deadline'
 import {normalizeCatalogDraft,type CatalogTile} from '../../lib/venue/register-catalog'
 import {registerPhotoJpeg} from '../../lib/venue/register-photo'
 import {RegisterCatalogEditor} from './register-catalog-editor'
@@ -21,8 +22,8 @@ type LayoutTile=CatalogTile&{stockName?:string;photo?:string;matchState?:MatchSt
 type TileRow={id:string;name:string;stockName?:string|null;menu:string;description:string;color:string|null;price:number;hasPhoto:boolean;matchState?:MatchState}
 type LayoutDraft={key:string;id:string|null;name:string;revision:number|null;isDefault:boolean;tiles:LayoutTile[];dirty:boolean}
 type Library={station:Station;layouts:LayoutSummary[];draft:LayoutDraft}
-type Status='failed'|'error'|'conflict'|'saved'|'selected'|'size'|'unconfirmed'
-const layoutStatus={failed:"failed", error:"error", size:"size", conflict:"conflict", saved:"saved", selected:"selected", unconfirmed:"unconfirmed"} as const
+type Status='failed'|'read'|'error'|'conflict'|'saved'|'selected'|'size'|'unconfirmed'
+const layoutStatus={failed:"failed", read:"read", error:"error", size:"size", conflict:"conflict", saved:"saved", selected:"selected", unconfirmed:"unconfirmed"} as const
 
 const layoutRpcs={
  list:'upt_register_layout_library_list',
@@ -41,25 +42,34 @@ function confirmedSave(value:unknown,expected:{p_layout:string|null;p_name:strin
 }
 const blank=():LayoutDraft=>({key:crypto.randomUUID(),id:null,name:'',revision:null,isDefault:false,tiles:[],dirty:false})
 
-async function rpc(name:keyof typeof layoutRpcs,args:Record<string,unknown>){
- return (createClient().rpc as unknown as (name:string,args:Record<string,unknown>)=>PromiseLike<{data:unknown;error:{code?:string}|null}>)(layoutRpcs[name],args)
+type RpcResponse={data:unknown;error:{code?:string}|null}
+const layoutReadDeadline=7000
+async function rpc(name:keyof typeof layoutRpcs,args:Record<string,unknown>,signal?:AbortSignal){
+ const request=(createClient().rpc as unknown as (name:string,args:Record<string,unknown>)=>
+  PromiseLike<RpcResponse>&{abortSignal:(signal:AbortSignal)=>PromiseLike<RpcResponse>})(layoutRpcs[name],args)
+ return signal?request.abortSignal(signal):request
 }
 
-async function list(station:Station):Promise<LayoutSummary[]>{
- const response=await rpc('list',{p_station:station})
+async function list(station:Station,parent?:AbortSignal):Promise<LayoutSummary[]>{
+ const response=await withRequestDeadline(layoutReadDeadline,signal=>rpc('list',{p_station:station},signal),parent)
  if(response.error||!Array.isArray(response.data))throw Error('layout library unavailable')
  return response.data as LayoutSummary[]
 }
 
-async function load(id:string,station:Station):Promise<LayoutDraft>{
- const response=await rpc('load',{p_layout:id})
+function load(id:string,station:Station,parent?:AbortSignal){
+ return withRequestDeadline(layoutReadDeadline,signal=>readLayout(id,station,signal),parent)
+}
+
+async function readLayout(id:string,station:Station,signal:AbortSignal):Promise<LayoutDraft>{
+ const response=await rpc('load',{p_layout:id},signal)
  if(response.error||!response.data||typeof response.data!=='object')throw Error('template unavailable')
  const layout=response.data as LayoutSummary&{station:Station;tiles:TileRow[]}
  if(layout.id!==id||layout.station!==station||!Array.isArray(layout.tiles))throw Error('layout scope mismatch')
  const ids=layout.tiles.filter(row=>row.hasPhoto).map(row=>row.id)
  const pictures:Record<string,string>={}
  for(let offset=0;offset<ids.length;offset+=16){
-  const photo=await rpc('photos',{p_layout:id,p_items:ids.slice(offset,offset+16)})
+  if(signal.aborted)throw signal.reason
+  const photo=await rpc('photos',{p_layout:id,p_items:ids.slice(offset,offset+16)},signal)
   if(!photo.error&&photo.data&&typeof photo.data==='object'){
    for(const [tile,value] of Object.entries(photo.data)){
     if(typeof value==='string'&&value.length<=87384&&/^[A-Za-z0-9+/]+={0,2}$/.test(value))pictures[tile]='data:image/jpeg;base64,'+value
@@ -88,16 +98,16 @@ export function GlobalRegisterTemplate({locale}:{locale:Locale}){
  const draft=current?.draft
  const mustReload=status==='conflict'||status==='unconfirmed'
  useEffect(()=>{
-  let active=true
+  const controller=new AbortController()
   void (async()=>{
    try{
-    const layouts=await list(station)
+    const layouts=await list(station,controller.signal)
     const chosen=layouts.find(x=>x.isDefault)??layouts[0]
-    const initial=chosen?await load(chosen.id,station):blank()
-    if(active)setLibrary({station,layouts,draft:initial})
-   }catch{if(active)setStatus(layoutStatus.failed)}
+    const initial=chosen?await load(chosen.id,station,controller.signal):blank()
+    if(!controller.signal.aborted)setLibrary({station,layouts,draft:initial})
+   }catch{if(!controller.signal.aborted)setStatus(layoutStatus.failed)}
   })()
-  return ()=>{active=false}
+  return ()=>controller.abort()
  },[station,refresh])
  useEffect(()=>{
   if(!draft?.dirty&&!editing)return
@@ -123,7 +133,7 @@ export function GlobalRegisterTemplate({locale}:{locale:Locale}){
   try{
    const next=id?await load(id,station):blank()
    setEditing(false);setLibrary({...current,draft:next})
-  }catch{setStatus(layoutStatus.error)}
+  }catch{setStatus(layoutStatus.read)}
   finally{busy.current=false;setPending(false)}
  }
  async function save(){
@@ -174,7 +184,7 @@ export function GlobalRegisterTemplate({locale}:{locale:Locale}){
    {(['bar','merch'] as const).map((id,i)=><button type="button" key={id} disabled={pending} aria-pressed={station===id}
     className="rounded border px-3 py-2 aria-pressed:border-violet-500 aria-pressed:font-bold" onClick={()=>switchStation(id)}>{copy.stations[i]}</button>)}
   </div>
-  {status&&<div role={['saved','selected'].includes(status)?'status':'alert'}>{copy[status]} {['failed','conflict','unconfirmed'].includes(status)&&
+  {status&&<div role={['saved','selected'].includes(status)?'status':'alert'}>{status==='read'?copy.failed:copy[status]} {['failed','conflict','unconfirmed'].includes(status)&&
    <button disabled={pending} type="button" className="underline" onClick={reload}>{copy.reload}</button>}</div>}
   {!draft&&status!=='failed'&&<p role="status">{copy.loading}</p>}
   {draft&&current&&<>

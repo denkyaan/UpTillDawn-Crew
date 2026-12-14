@@ -18,8 +18,10 @@ const writes=[],saveAttempts=[]
 let sequence=0
 const fixture={name:'register-layouts-fixture',setup(b){
  b.onResolve({filter:/^@\/lib\/supabase\/crew-client$/},()=>({path:'test-rpc',namespace:'register'}))
- b.onLoad({filter:/.*/,namespace:'register'},()=>({contents:`export const createClient=()=>({rpc:async(name,body)=>
-  (await fetch('/rpc/'+name,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(body)})).json()})`}))
+ b.onLoad({filter:/.*/,namespace:'register'},()=>({contents:`export const createClient=()=>({rpc:(name,body)=>{
+  const run=async signal=>(await fetch('/rpc/'+name,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(body),signal})).json()
+  return {then:(resolve,reject)=>run().then(resolve,reject),abortSignal:run}
+ }})`}))
 }}
 const {outputFiles}=await build({stdin:{sourcefile:'register-layout-fixture.tsx',resolveDir:process.cwd(),loader:'tsx',contents:`
  import {createRoot} from 'react-dom/client'
@@ -241,6 +243,58 @@ try{
    await page.close()
   }
  }
+ // A stalled read must not leave the editor stuck on its loader or disable the
+ // previous draft permanently. Stall a real browser request without touching any provider.
+ for(const [locale,fieldLabel,selection,reloadLabel,failed] of [
+  ['nl','Naam van de indeling','Opgeslagen indeling','Opnieuw laden','Kon de indeling niet laden.'],
+  ['en','Layout name','Saved layout','Reload','Could not load the layout.'],
+  ['fr','Nom du modèle','Modèle enregistré','Recharger','Impossible de charger le modèle.'],
+  ['de','Name der Vorlage','Gespeicherte Vorlage','Neu laden','Vorlage konnte nicht geladen werden.'],
+ ]){
+  for(const isMobile of [false,true]){
+   stores.bar.splice(0,stores.bar.length,
+    {id:'first-layout',name:'First fixture',station:'bar',isDefault:true,revision:1,tiles:[]},
+    {id:'second-layout',name:'Second fixture',station:'bar',isDefault:false,revision:1,tiles:[]})
+   const page=await browser.newPage({viewport:{width:isMobile?390:1280,height:850},isMobile,hasTouch:isMobile})
+   const field=page.getByLabel(fieldLabel,{exact:true})
+   const chooser=page.getByRole('combobox',{name:selection,exact:true})
+   const writesBefore=writes.length
+   await evidence?.start(page)
+   await page.clock.install()
+   const listPattern='**/rpc/upt_register_layout_library_list'
+   await page.route(listPattern,()=>{})
+   const listStarts=page.waitForRequest(listPattern)
+   await page.goto(url+'?locale='+locale)
+   await listStarts
+   await page.clock.fastForward(8000)
+   const alert=page.getByRole('alert')
+   await alert.waitFor({timeout:2000})
+   assert.ok((await alert.textContent()).startsWith(failed))
+   await page.unroute(listPattern)
+   const reload=page.getByRole('button',{name:reloadLabel,exact:true})
+   await (isMobile?reload.tap():reload.click())
+   await field.waitFor()
+   assert.equal(await field.inputValue(),'First fixture')
+   const readPattern='**/rpc/upt_register_layout_library_load'
+   await page.route(readPattern,()=>{})
+   const readStarts=page.waitForRequest(readPattern)
+   await chooser.selectOption('second-layout')
+   await readStarts
+   await page.clock.fastForward(8000)
+   await alert.waitFor({timeout:2000})
+   assert.ok((await alert.textContent()).startsWith(failed))
+   assert.equal(await field.inputValue(),'First fixture')
+   assert.equal(await chooser.isEnabled(),true)
+   await page.unroute(readPattern)
+   await chooser.selectOption('second-layout')
+   await page.waitForFunction(label=>Array.from(document.querySelectorAll('input')).some(input=>input.value===label),'Second fixture')
+   assert.equal(await page.getByRole('alert').count(),0)
+   assert.equal(writes.length,writesBefore)
+   await evidence?.finish(page)
+   await page.close()
+  }
+ }
+ console.log('PASS stalled template list and selection recover without writes in four languages on desktop and mobile.')
  evidence?.write()
  console.log('PASS unconfirmed layout revision preserves draft and requires read-only verification in four languages on desktop and mobile.')
  console.log('Named register layout browser: no event or stock, explicit save, two named layouts, default, separate stations, JPEG/color, touch reorder, reload, stale draft retained.')
