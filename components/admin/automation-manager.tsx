@@ -51,7 +51,7 @@ export function AutomationManager({rules,observedAt}:{rules:AutomationRuleView[]
         <h2 className="text-2xl font-black">Automatiseringen</h2>
         <p className="mt-1 max-w-3xl text-sm text-muted-foreground">Beheer automatische controles, reminders en escalaties vanuit één plaats. Kritieke beslissingen zoals accountgoedkeuring, financiële correcties en verwijderingen blijven altijd handmatig.</p>
       </div>
-      <span className="rounded-full border px-3 py-2 text-xs font-black">{activeCount}/{rules.length} actief{staleCount>0?` · ${staleCount} controle(s) nakijken`:''}</span>
+      <span className="rounded-full border px-3 py-2 text-xs font-black">{activeCount}/{rules.length} actief{staleCount>0&&<> · {staleCount} controle(s) nakijken</>}</span>
     </div>
 
     <div className="grid gap-2">
