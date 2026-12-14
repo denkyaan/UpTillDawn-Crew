@@ -5,6 +5,13 @@ import {join,resolve} from 'node:path'
 import {chromium} from 'playwright'
 import {builtBrowserChunkEvidence} from '../tooling/chromium-source-evidence.mjs'
 
+const importBefore=process.env.UPT_INVOICE_IMPORT_BEFORE==='1',importOnly=importBefore||process.env.UPT_INVOICE_IMPORT_ONLY==='1'
+const importCopy={
+ nl:['Factuurregels in één keer importeren','Regels toevoegen aan concept','Resultaat van de import niet bevestigd','Opnieuw proberen met hetzelfde bestand','Identiek bestand eerder geïmporteerd'],
+ en:['Import invoice lines in bulk','Add lines to draft','Import outcome not confirmed','Retry with the same file','Identical file already imported'],
+ fr:['Importer les lignes de facture en une fois','Ajouter les lignes au brouillon','Résultat de l’import non confirmé','Réessayer avec le même fichier','Fichier identique déjà importé'],
+ de:['Rechnungspositionen gesammelt importieren','Positionen ergänzen','Importergebnis nicht bestätigt','Mit derselben Datei erneut versuchen','Identische Datei bereits importiert'],
+}
 let origin
 const database='http://127.0.0.1:54321'
 assert.equal(process.env.BOT_SUPABASE_URL,database,'DISPOSABLE_CI_DATABASE_REQUIRED')
@@ -26,8 +33,8 @@ const server=createServer(async(req,res)=>{
 await new Promise(r=>server.listen(0,'127.0.0.1',r))
 origin='http://127.0.0.1:'+server.address().port
 const evidence=process.env.UPT_LOCAL_ROUTE_SOURCE_MAP==='1'?builtBrowserChunkEvidence({
- root:resolve(import.meta.dirname,'../..'),dist:root,origin,fixture:'office-invoice-detail-routed',
- tracked:['app/(app)/portals/administration/modules/invoices/[id]/page.tsx'],
+ root:resolve(import.meta.dirname,'../..'),dist:root,origin,fixture:importOnly?'office-invoice-csv-recovery-routed':'office-invoice-detail-routed',
+ tracked:[importOnly?'components/administration/invoice-line-csv-import.tsx':'app/(app)/portals/administration/modules/invoices/[id]/page.tsx'],
 }):null
 let browser
 try{
@@ -42,7 +49,7 @@ try{
   fr:['Les soldes des documents n’ont pas pu être vérifiés.','Vérifier à nouveau','Marquer comme payé','Annuler','Solde restant'],
   de:['Die Dokumentensalden konnten nicht vollständig geprüft werden.','Erneut prüfen','Als bezahlt markieren','Stornieren','Offener Betrag'],
  }
- const data=records.slice(0,2).map((d,i)=>({...d,status:'issued',document_number:'BALANCE-FIXTURE-'+(i+1),net_amount:10,tax_amount:0,
+ const data=records.slice(0,2).map((d,i)=>({...d,status:importOnly?'draft':'issued',document_number:'BALANCE-FIXTURE-'+(i+1),net_amount:10,tax_amount:0,
   counterparty_id:null,created_at:'2026-03-08T10:00:00Z',original_invoice_id:null,notes:null}))
  const first={id:data[0].id,paid_cents:'0',credited_cents:'0',outstanding_cents:'1000'}
  const second={id:data[1].id,paid_cents:'200',credited_cents:'0',outstanding_cents:'800'}
@@ -69,12 +76,23 @@ try{
   try{
    await ctx.addCookies([{name:'sb-127-auth-token',value:'base64-'+encode(session),url:origin},{name:'uptilldawn-language',value:locale,url:origin},{name:'uptilldawn-language-source',value:'account',url:origin}])
    await ctx.routeWebSocket('**/*',ws=>ws.close())
-   let writes=0, finance=false, balanceCase='duplicate',detailCase=null
+   let writes=0, finance=importOnly, balanceCase=importOnly?'ready':'duplicate',detailCase=null,importMode='stall'
+   const imports=[]
    await ctx.route('**/*',async r=>{
     const loc=new URL(r.request().url()), method=r.request().method(), key=loc.pathname.split('/').at(-1)
     if(loc.origin===origin&&!loc.pathname.startsWith('/api'))return r.continue()
     if(loc.origin===origin&&loc.pathname==='/api/migration/view-data'&&method==='POST'){
      const body=r.request().postDataJSON(); assert.equal(body.id,'external-services');return r.fulfill({status:200,json:{value:[]}})
+    }
+    if(importOnly&&loc.origin===origin&&loc.pathname==='/api/administration/finance/invoice-lines/import'){
+     assert.equal(method,'POST')
+     const request=new Request(loc,{method,headers:r.request().headers(),body:r.request().postDataBuffer()})
+     const form=await request.formData(),file=form.get('file')
+     imports.push({documentId:form.get('documentId'),requestId:form.get('requestId'),filename:file.name,contents:await file.text()})
+     if(importMode==='stall')return
+     if(importMode==='wrong')return r.fulfill({status:200,json:{documentId:second.id,inserted:1,skipped:0}})
+     if(importMode==='bad-count')return r.fulfill({status:200,json:{documentId:first.id,inserted:-1,skipped:2}})
+     return r.fulfill({status:200,json:{documentId:first.id,inserted:0,skipped:1}})
     }
     if(!['GET','HEAD','OPTIONS'].includes(method)&&(loc.pathname.startsWith('/api/')||(loc.pathname.startsWith('/rest/v1/')&&!loc.pathname.includes('/rpc/'))))writes++
     if(loc.origin!==database){console.error('UNMAPPED',loc.pathname,loc.search,r.request().postData());return r.fulfill({status:404,json:{}})}
@@ -128,6 +146,61 @@ try{
    })
    const page=await ctx.newPage(), invoices='/portals/administration/modules/invoices'
    page.setDefaultTimeout(7500)
+   if(importOnly){
+    const [title,submit,unknown,retryImport,alreadyImported]=importCopy[locale]
+    const path='/portals/administration/finance?source=csv'
+    const panel=page.getByRole('region',{name:title,exact:true})
+    const chooser=panel.locator('select'),fileInput=panel.locator('input[type=file]')
+    const submitButton=panel.getByRole('button',{name:submit,exact:true})
+    const csv='description,quantity,unit_price,vat_rate\nFixture line,1,1.00,21\n'
+    const tap=x=>mobile?x.tap():x.click()
+    const until=async count=>{for(let i=0;i<80&&imports.length<count;i++)await page.waitForTimeout(25);assert.equal(imports.length,count)}
+    page.on('dialog',dialog=>dialog.accept())
+    await page.clock.install()
+    await evidence?.start(page)
+    await page.goto(origin+path,{waitUntil:'domcontentloaded'})
+    await chooser.selectOption(first.id)
+    await fileInput.setInputFiles({name:'fixture-lines.csv',mimeType:'text/csv',buffer:Buffer.from(csv)})
+    await submitButton.and(page.locator('button:not([disabled])')).waitFor()
+    await tap(submitButton)
+    await until(1)
+    await page.clock.fastForward(31000)
+    if(importBefore){
+     assert.equal(await fileInput.isDisabled(),true)
+     assert.equal(await panel.getByRole('alert').count(),0)
+     assert.equal(imports.length,1)
+     console.log('Reproduced CSV import frozen on a lost response',locale,mobile?'mobile':'desktop')
+     continue
+    }
+    const warning=panel.getByRole('alert').filter({hasText:unknown})
+    await warning.waitFor()
+    const again=panel.getByRole('button',{name:retryImport,exact:true})
+    assert.equal(await fileInput.isDisabled(),true)
+    assert.equal(await chooser.isDisabled(),true)
+    assert.equal(await fileInput.evaluate(e=>e.files[0]?.name),'fixture-lines.csv')
+    assert.equal(imports.length,1)
+    for(const mode of ['wrong','bad-count']){
+     importMode=mode
+     const before=imports.length
+     await tap(again)
+     await until(before+1)
+     await again.and(page.locator('button:not([disabled])')).waitFor()
+     await warning.waitFor()
+     assert.equal(await fileInput.evaluate(e=>e.files[0]?.name),'fixture-lines.csv')
+    }
+    importMode='verified'
+    await tap(again)
+    await until(4)
+    await warning.waitFor({state:'detached'})
+    await panel.getByRole('status').filter({hasText:alreadyImported}).waitFor()
+    await page.waitForFunction(()=>document.querySelector('input[type=file][accept=".csv,text/csv"]')?.files.length===0)
+    assert.deepEqual(imports,Array(4).fill({documentId:first.id,requestId:imports[0].requestId,filename:'fixture-lines.csv',contents:csv}))
+    assert.equal(page.url(),origin+path)
+    assert.equal(writes,0)
+    await evidence?.finish(page)
+    console.log('PASS CSV import retains the exact draft/file and retries only on request',locale,mobile?'mobile':'desktop')
+    continue
+   }
    if(!balanceBefore){
     const detail='/portals/administration/modules/invoices/'+first.id
     const [retry,incomplete,unavailable,outstanding]=detailLabels[locale]
@@ -251,5 +324,5 @@ try{
    console.log('PASS documentary balances and retry scoped to financial administration',locale,mobile?'mobile':'desktop')
   }finally{await ctx.close()}
  }
- evidence?.write()
+ if(!importBefore)evidence?.write()
 }finally{await browser?.close();await new Promise(r=>server.close(r))}
