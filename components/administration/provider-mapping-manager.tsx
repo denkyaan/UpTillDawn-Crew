@@ -1,16 +1,16 @@
 "use client"
 
 import {withRequestDeadline} from '@/lib/request-deadline'
-import {useEffect,useState} from "react"
+import {useEffect,useRef,useState} from "react"
 import type {SupportedUiLocale} from "@/lib/locale-preferences"
 type Mapping={id:string;provider:"eventix"|"sumup"|"eventpay";external_event_id:string;event_id:string;enabled:boolean}
 type EventChoice={id:string;name:string}
 const providerNames={eventix:"Eventix",sumup:"SumUp",eventpay:"EventPay"} as const
 const copy={
- nl:{title:"Evenementkoppelingen beheren",event:"Evenement",external:"Extern evenement-ID",provider:"Provider",add:"Koppeling toevoegen",enable:"Activeren",disable:"Uitschakelen",empty:"Geen koppelingen",loading:"Koppelingen laden…",approval:"Alleen bevoegde Admin- of Administratiegebruikers kunnen koppelingen activeren.",error:"Bewerking mislukt. Controleer je rechten en de database.",notice:"Een actieve koppeling start nog geen automatische synchronisatie.",readError:"Koppelingen konden niet worden bevestigd.",retry:"Koppelingen opnieuw laden"},
- fr:{title:"Gérer les associations d’événements",event:"Événement",external:"ID événement externe",provider:"Fournisseur",add:"Ajouter l’association",enable:"Activer",disable:"Désactiver",empty:"Aucune association",loading:"Chargement…",approval:"Seuls les utilisateurs autorisés Admin ou Administration peuvent activer les associations.",error:"Échec de l’opération. Vérifiez vos droits et la base de données.",notice:"Une association active ne lance pas encore la synchronisation automatique.",readError:"Impossible de confirmer les associations.",retry:"Recharger les associations"},
- en:{title:"Manage event mappings",event:"Event",external:"External event ID",provider:"Provider",add:"Add mapping",enable:"Enable",disable:"Disable",empty:"No mappings",loading:"Loading mappings…",approval:"Only authorized Admin or Administration users can activate mappings.",error:"Operation failed. Check your permissions and database.",notice:"Enabling a mapping does not start automatic synchronization yet.",readError:"Mappings could not be confirmed.",retry:"Reload mappings"},
- de:{title:"Ereigniszuordnungen verwalten",event:"Ereignis",external:"Externe Ereignis-ID",provider:"Anbieter",add:"Zuordnung hinzufügen",enable:"Aktivieren",disable:"Deaktivieren",empty:"Keine Zuordnungen",loading:"Zuordnungen laden…",approval:"Nur berechtigte Admin- oder Verwaltungsbenutzer können Zuordnungen aktivieren.",error:"Vorgang fehlgeschlagen. Prüfen Sie Rechte und Datenbank.",notice:"Eine aktive Zuordnung startet noch keine automatische Synchronisierung.",readError:"Zuordnungen konnten nicht bestätigt werden.",retry:"Zuordnungen neu laden"}
+ nl:{title:"Evenementkoppelingen beheren",event:"Evenement",external:"Extern evenement-ID",provider:"Provider",add:"Koppeling toevoegen",enable:"Activeren",disable:"Uitschakelen",empty:"Geen koppelingen",loading:"Koppelingen laden…",approval:"Alleen bevoegde Admin- of Administratiegebruikers kunnen koppelingen activeren.",error:"Bewerking niet bevestigd. Laad de koppelingen eerst opnieuw.",notice:"Een actieve koppeling start nog geen automatische synchronisatie.",readError:"Koppelingen konden niet worden bevestigd.",retry:"Koppelingen opnieuw laden"},
+ fr:{title:"Gérer les associations d’événements",event:"Événement",external:"ID événement externe",provider:"Fournisseur",add:"Ajouter l’association",enable:"Activer",disable:"Désactiver",empty:"Aucune association",loading:"Chargement…",approval:"Seuls les utilisateurs autorisés Admin ou Administration peuvent activer les associations.",error:"L’opération n’est pas confirmée. Rechargez d’abord les associations.",notice:"Une association active ne lance pas encore la synchronisation automatique.",readError:"Impossible de confirmer les associations.",retry:"Recharger les associations"},
+ en:{title:"Manage event mappings",event:"Event",external:"External event ID",provider:"Provider",add:"Add mapping",enable:"Enable",disable:"Disable",empty:"No mappings",loading:"Loading mappings…",approval:"Only authorized Admin or Administration users can activate mappings.",error:"Operation not confirmed. Reload the mappings first.",notice:"Enabling a mapping does not start automatic synchronization yet.",readError:"Mappings could not be confirmed.",retry:"Reload mappings"},
+ de:{title:"Ereigniszuordnungen verwalten",event:"Ereignis",external:"Externe Ereignis-ID",provider:"Anbieter",add:"Zuordnung hinzufügen",enable:"Aktivieren",disable:"Deaktivieren",empty:"Keine Zuordnungen",loading:"Zuordnungen laden…",approval:"Nur berechtigte Admin- oder Verwaltungsbenutzer können Zuordnungen aktivieren.",error:"Vorgang nicht bestätigt. Lade die Zuordnungen zuerst neu.",notice:"Eine aktive Zuordnung startet noch keine automatische Synchronisierung.",readError:"Zuordnungen konnten nicht bestätigt werden.",retry:"Zuordnungen neu laden"}
 } as const
 async function getMappings(signal:AbortSignal){
  const response=await fetch("/api/administration/provider-mappings",{cache:"no-store",signal})
@@ -39,8 +39,33 @@ export default function ProviderMappingManager({locale,events}:{locale:Supported
    .finally(()=>{if(!controller.signal.aborted)setLoading(false)})
   return ()=>controller.abort()
  },[])
- async function add(e:React.FormEvent){e.preventDefault();if(busy||loading||readFailed||!events.some(event=>event.id===eventId))return;setBusy(true);setError(false);try{const response=await fetch("/api/administration/provider-mappings",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({provider,eventId,externalEventId})});if(!response.ok)throw Error();if(await refresh())setExternalEventId("")}catch{setError(true);setReadFailed(true)}finally{setBusy(false)}}
- async function toggle(mapping:Mapping){if(busy||!canActivate)return;if(loading||readFailed)return;setBusy(true);setError(false);try{const response=await fetch("/api/administration/provider-mappings/"+encodeURIComponent(mapping.id),{method:"PATCH",headers:{"Content-Type":"application/json"},body:JSON.stringify({enabled:!mapping.enabled})});if(!response.ok)throw Error();await refresh()}catch{setError(true);setReadFailed(true)}finally{setBusy(false)}}
+ const writing=useRef(false)
+ async function writeMapping(path:string,method:"POST"|"PATCH",body:Record<string,string|boolean>){
+  if(writing.current||busy||loading||readFailed)return false
+  writing.current=true;setBusy(true);setError(false)
+  try{
+   const response=await withRequestDeadline(12000,signal=>fetch(path,{
+    method,signal,headers:{"Content-Type":"application/json"},body:JSON.stringify(body),
+   }))
+   if(!response.ok)throw Error()
+   return await refresh()
+  }catch{
+   // A timed-out acknowledgement is not proof the change did not save.
+   setError(true);setReadFailed(true)
+   return false
+  }finally{writing.current=false;setBusy(false)}
+ }
+ async function add(e:React.FormEvent){
+  e.preventDefault()
+  if(!events.some(event=>event.id===eventId))return
+  const submitted=externalEventId
+  if(await writeMapping("/api/administration/provider-mappings","POST",{provider,eventId,externalEventId:submitted}))
+   setExternalEventId(current=>current===submitted?"":current)
+ }
+ async function toggle(mapping:Mapping){
+  if(!canActivate)return
+  await writeMapping("/api/administration/provider-mappings/"+encodeURIComponent(mapping.id),"PATCH",{enabled:!mapping.enabled})
+ }
  return <section className="space-y-3 rounded-2xl border bg-card p-5"><h2 className="text-lg font-semibold">{t.title}</h2><p className="text-sm text-muted-foreground">{t.notice}</p>
  <form onSubmit={add} className="flex flex-wrap items-end gap-3">
  <label className="flex flex-col gap-1 text-sm">{t.provider}<select className="rounded border bg-background p-2" value={provider} onChange={e=>setProvider(e.target.value as "eventix"|"sumup"|"eventpay")}><option value="eventix">{providerNames.eventix}</option><option value="sumup">{providerNames.sumup}</option><option value="eventpay">{providerNames.eventpay}</option></select></label>
