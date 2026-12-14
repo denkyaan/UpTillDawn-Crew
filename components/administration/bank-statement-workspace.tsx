@@ -1,6 +1,7 @@
 "use client"
-import {useEffect,useRef,useState,type ChangeEvent} from "react"
+import {useCallback,useEffect,useRef,useState,type ChangeEvent} from "react"
 import {validateBankStatementCsv,findExistingBankPaymentCandidates,type ExistingBankLedgerPayment} from "@/lib/administration/bank-statement-import"
+import {withRequestDeadline} from "@/lib/request-deadline"
 import type {SupportedUiLocale} from "@/lib/locale-preferences"
 
 type Statement={
@@ -31,32 +32,43 @@ async function fetchWorkspace(signal?:AbortSignal):Promise<Data>{
 }
 export default function BankStatementWorkspace({locale}:{locale:SupportedUiLocale}){
  const t=translations[locale],revision=useRef(0)
+ const fileInput=useRef<HTMLInputElement>(null),readController=useRef<AbortController|null>(null)
  const [workspace,setWorkspace]=useState<Data|null>(null)
  const [loading,setLoading]=useState(true),[error,setError]=useState(false),[busy,setBusy]=useState(false)
  const [file,setFile]=useState<File|null>(null),[csv,setCsv]=useState<string|null>(null)
  const [feedback,setFeedback]=useState(""),[selected,setSelected]=useState<Record<string,string>>({})
  const [reasons,setReasons]=useState<Record<string,string>>({}),[page,setPage]=useState(1)
- useEffect(()=>{
+ const refresh=useCallback(async()=>{
+  readController.current?.abort()
   const controller=new AbortController()
-  void fetchWorkspace(controller.signal).then(data=>{
-   if(controller.signal.aborted)return
-   setWorkspace(data);setLoading(false);setError(false)
-  }).catch(()=>{if(!controller.signal.aborted){setLoading(false);setError(true)}})
-  return ()=>controller.abort()
- },[])
- async function refresh(){
+  readController.current=controller
   setLoading(true)
-  try{setWorkspace(await fetchWorkspace());setError(false)}
-  catch{setError(true)}finally{setLoading(false)}
- }
+  try{
+   const data=await withRequestDeadline(8500,fetchWorkspace,controller.signal)
+   if(readController.current===controller){setWorkspace(data);setError(false)}
+  }catch{if(readController.current===controller)setError(true)}
+  finally{
+   if(readController.current===controller){readController.current=null;setLoading(false)}
+  }
+ },[])
  // A safe provider import only inserts pending bank rows. Refresh this existing
  // reconciliation list rather than adding a second transaction dashboard.
  useEffect(()=>{
+  let active=true
   const onImported=()=>void refresh()
+  queueMicrotask(()=>{if(active&&!readController.current)onImported()})
   window.addEventListener("uptilldawn-ponto-imported",onImported)
-  return()=>window.removeEventListener("uptilldawn-ponto-imported",onImported)
- },[])
- function resetFile(){revision.current++;setFile(null);setCsv(null);setFeedback("")}
+  return()=>{
+   active=false
+   const controller=readController.current
+   readController.current=null;controller?.abort()
+   window.removeEventListener("uptilldawn-ponto-imported",onImported)
+  }
+ },[refresh])
+ function resetFile(){
+  revision.current++;setFile(null);setCsv(null);setFeedback("")
+  if(fileInput.current)fileInput.current.value=""
+ }
  async function chooseFile(event:ChangeEvent<HTMLInputElement>){
   const current=++revision.current,chosen=event.target.files?.[0]
   setFile(null);setCsv(null);setFeedback("")
@@ -72,7 +84,7 @@ export default function BankStatementWorkspace({locale}:{locale:SupportedUiLocal
  const preview=csv===null?null:validateBankStatementCsv(csv)
  const money=(value:number)=>new Intl.NumberFormat(locale,{style:"currency",currency:"EUR"}).format(value/100)
  async function importFile(){
-  if(!file||!preview||preview.errors.length||!preview.rows.length||busy)return
+  if(!file||!preview||preview.errors.length||!preview.rows.length||busy||loading||error||readController.current)return
   setBusy(true);setFeedback("")
   const form=new FormData();form.set("file",file)
   try{
@@ -87,7 +99,7 @@ export default function BankStatementWorkspace({locale}:{locale:SupportedUiLocal
   }catch{setFeedback(t.error)}finally{setBusy(false)}
  }
  async function decide(action:"post"|"ignore"|"link",entry:Statement,paymentId?:string){
-  if(!workspace?.canApprove||busy)return
+  if(!workspace?.canApprove||busy||loading||error||readController.current)return
   const docId=selected[entry.id],reason=(reasons[entry.id]??"").trim()
   if(action==="post"&&!docId)return
   if(action==="link"&&!paymentId)return
@@ -120,19 +132,19 @@ export default function BankStatementWorkspace({locale}:{locale:SupportedUiLocal
  return <section className="space-y-4 rounded-2xl border bg-card p-5" aria-label={t.title}>
   <h2 className="text-lg font-semibold">{t.title}</h2>
   <p className="text-sm text-muted-foreground">{t.intro}</p>
-  <button type="button" disabled={busy||loading} onClick={()=>{resetFile();void refresh()}} className="rounded-lg border px-3 py-2 text-sm disabled:opacity-50">{t.refresh}</button>
+  <button type="button" disabled={busy||loading} onClick={()=>void refresh()} className="rounded-lg border px-3 py-2 text-sm disabled:opacity-50">{t.refresh}</button>
   {loading&&<p role="status">{t.refresh}…</p>}
   {error&&<p role="alert" className="text-sm text-destructive">{t.error}</p>}
-  {!loading&&!error&&<div className="space-y-3 rounded-xl border p-3">
+  <div className="space-y-3 rounded-xl border p-3">
    <label className="grid gap-1 text-sm">{t.upload}
-    <input type="file" accept=".csv,text/csv" disabled={busy} onChange={chooseFile} className="max-w-full rounded-lg border p-2"/>
+    <input ref={fileInput} type="file" accept=".csv,text/csv" disabled={busy||loading||error} onChange={chooseFile} className="max-w-full rounded-lg border p-2"/>
    </label>
    <a href={"data:text/csv;charset=utf-8,"+encodeURIComponent(example)} download="bank-statement-example.csv" className="text-sm text-violet-400 underline">{t.template}</a>
    {preview&&<div role="status" className="text-sm">{preview.errors.length
     ?<p>{t.invalid} ({preview.errors.slice(0,20).map(row=>row.line).join(", ")})</p>
     :<p>{t.valid}: {t.rows} {preview.rows.length} · {t.credit}: {money(preview.creditCents)} · {t.debit}: {money(preview.debitCents)}</p>}</div>}
-   <button type="button" disabled={busy||!file||!preview||preview.errors.length>0||!preview.rows.length} onClick={()=>void importFile()} className="rounded-lg bg-violet-600 px-4 py-2 font-semibold text-white disabled:opacity-50">{busy?t.saving:t.save}</button>
-  </div>}
+   <button type="button" disabled={busy||loading||error||!file||!preview||preview.errors.length>0||!preview.rows.length} onClick={()=>void importFile()} className="rounded-lg bg-violet-600 px-4 py-2 font-semibold text-white disabled:opacity-50">{busy?t.saving:t.save}</button>
+  </div>
   {feedback&&<p role="status" className="text-sm">{feedback}</p>}
   {workspace&&!error&&<div className="space-y-3">
    <div className="grid grid-cols-2 gap-3 sm:grid-cols-5 text-sm">
@@ -159,21 +171,21 @@ export default function BankStatementWorkspace({locale}:{locale:SupportedUiLocal
       {isIgnored&&<p className="break-words">{entry.ignored_reason}</p>}
       {!isPosted&&!isIgnored&&!isProvider&&workspace.canApprove&&<div className="space-y-2">
        {existing.length>0&&<p className="text-amber-600">{existing.length>1?t.ambiguousExisting:t.possibleDuplicate}</p>}
-       {linkCandidate&&<button type="button" disabled={busy} onClick={()=>void decide("link",entry,linkCandidate.id)} className="rounded-lg border border-emerald-600 px-3 py-2 font-semibold disabled:opacity-50">{t.linkExisting}: {linkCandidate.documentNumber}</button>}
+       {linkCandidate&&<button type="button" disabled={busy||loading} onClick={()=>void decide("link",entry,linkCandidate.id)} className="rounded-lg border border-emerald-600 px-3 py-2 font-semibold disabled:opacity-50">{t.linkExisting}: {linkCandidate.documentNumber}</button>}
        {candidates.length>0?<label className="grid gap-1">{t.select}
         <select value={selected[entry.id]??""} onChange={e=>setSelected(prev=>({...prev,[entry.id]:e.target.value}))}
-         disabled={busy} className="w-full rounded-lg border bg-background p-2">
+         disabled={busy||loading} className="w-full rounded-lg border bg-background p-2">
          <option value="">—</option>
          {candidates.map(invoice=><option key={invoice.id} value={invoice.id}>{invoice.number} · {t.outstanding}: {money(invoice.outstandingCents)}</option>)}
         </select>
        </label>:<p className="text-muted-foreground">{t.noCandidate}</p>}
-       <button type="button" disabled={busy||existing.length>0||!candidates.some(invoice=>invoice.id===selected[entry.id])} onClick={()=>void decide("post",entry)} className="rounded-lg border border-violet-500 px-3 py-2 font-semibold disabled:opacity-50">{busy?t.approving:t.approve}</button>
+       <button type="button" disabled={busy||loading||existing.length>0||!candidates.some(invoice=>invoice.id===selected[entry.id])} onClick={()=>void decide("post",entry)} className="rounded-lg border border-violet-500 px-3 py-2 font-semibold disabled:opacity-50">{busy?t.approving:t.approve}</button>
        <label className="grid gap-1">{t.ignoredReason}
-        <input value={reasons[entry.id]??""} maxLength={500} disabled={busy}
+        <input value={reasons[entry.id]??""} maxLength={500} disabled={busy||loading}
          onChange={e=>setReasons(prev=>({...prev,[entry.id]:e.target.value}))}
          className="w-full rounded-lg border bg-background p-2"/>
        </label>
-       <button type="button" disabled={busy||(reasons[entry.id]??"").trim().length<5} onClick={()=>void decide("ignore",entry)} className="rounded-lg border px-3 py-2 disabled:opacity-50">{t.ignore}</button>
+       <button type="button" disabled={busy||loading||(reasons[entry.id]??"").trim().length<5} onClick={()=>void decide("ignore",entry)} className="rounded-lg border px-3 py-2 disabled:opacity-50">{t.ignore}</button>
       </div>}
      </li>
     })}</ol>
