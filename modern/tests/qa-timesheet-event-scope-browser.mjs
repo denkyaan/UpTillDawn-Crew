@@ -28,7 +28,8 @@ const statusCopy={
 const catalogueBefore=process.env.UPT_TIMESHEET_CATALOGUE_BEFORE==='1', catalogueOnly=process.env.UPT_TIMESHEET_CATALOGUE_ONLY==='1'||catalogueBefore
 const catalogueRows=[first,...Array.from({length:499},(_,i)=>({id:'aa3c6350-dda9-4edd-b100-'+String(i+1).padStart(12,'0'),name:'Fixture event '+(i+2)})),previous]
 const truncationOnly=process.env.UPT_TIMESHEET_TRUNCATION_ONLY==='1'
-const priorDriver=process.env.UPT_TIMESHEET_DRIVER_BEFORE==='1', driverOnly=process.env.UPT_TIMESHEET_DRIVER_ONLY==='1'||priorDriver
+const driverDeadlineOnly=process.env.UPT_TIMESHEET_DRIVER_DEADLINE_ONLY==='1'
+const priorDriver=process.env.UPT_TIMESHEET_DRIVER_BEFORE==='1', driverOnly=process.env.UPT_TIMESHEET_DRIVER_ONLY==='1'||priorDriver||driverDeadlineOnly
 const driverWarning={
  nl:'Rijtijd en kilometers konden niet volledig worden gecontroleerd.',
  fr:'Impossible de vérifier complètement les temps de conduite et les kilomètres.',
@@ -105,6 +106,7 @@ try{
      }
      if(driverCase!=='off'&&['work_sessions','driver_sessions'].includes(key)){
       const isWork=key==='work_sessions'
+      if(driverCase==='hung-work'&&isWork||driverCase==='hung-rides'&&!isWork)return
       if(driverCase==='work-error'&&isWork||driverCase==='ride-error'&&!isWork)return r.fulfill({status:503,json:{code:'PGRST000',message:'PRIVATE diagnostic'},headers:{...headers,'retry-after':'0','access-control-expose-headers':'Retry-After'}})
       const offset=Number(loc.searchParams.get('offset')||0), limit=Number(loc.searchParams.get('limit')||500)
       if(isWork)workOffsets.push(offset)
@@ -143,6 +145,7 @@ try{
     const goto=url=>page.goto(url,{waitUntil:'domcontentloaded'}), touch=target=>mobile?target.tap():target.click()
     const blocked=page.locator('[data-timesheet-scope-unavailable]')
     const submit=page.locator('[data-action="timesheet-submit"]')
+    let driverClock=false
     for(const path of paths){
      const isAdminReview=path.startsWith('/admin/')
      if(isAdminReview&&!catalogueOnly&&(old||actionOnly||driverOnly||truncationOnly))continue
@@ -256,6 +259,31 @@ try{
      }
      if(driverOnly||!old){
       const warning=page.getByText(driverWarning[locale],{exact:true}), report=page.locator('[data-timesheet-driver-totals]')
+      if(!priorDriver){
+       if(!driverClock){await page.clock.install();driverClock=true}
+       for(const [problem,table] of [['hung-rides','driver_sessions'],['hung-work','work_sessions']]){
+        driverCase=problem
+        const held=page.waitForRequest(request=>{
+         const url=new URL(request.url())
+         return url.pathname.endsWith('/'+table)&&url.searchParams.get('event_id')==='eq.'+historical
+        })
+        await goto(exact)
+        await held
+        await page.clock.fastForward(5500)
+        await warning.waitFor()
+        await submit.waitFor()
+        assert.equal(await report.count(),0)
+        assert.equal(page.url(),exact)
+        driverCase='ok'
+        await touch(page.locator('[data-timesheet-driver-unavailable]').getByRole('link',{name:retry,exact:true}))
+        await report.waitFor()
+        assert.equal(await warning.count(),0)
+        assert.equal(page.url(),exact)
+        assert.deepEqual(writes,[])
+        console.log('PASS stalled driving reads preserve the selected timesheet',problem,path,locale,mobile?'mobile':'desktop')
+       }
+       if(driverDeadlineOnly){driverCase='off';continue}
+      }
       driverCase='work-error'
       await goto(exact)
       if(priorDriver){
