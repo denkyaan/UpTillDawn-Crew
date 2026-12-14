@@ -55,7 +55,7 @@ const labels={
 const browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||undefined,args:['--no-sandbox']})
 try{
  for(const [locale,copy] of Object.entries(labels))for(const mobile of [false,true]){
-  const page=await browser.newPage({locale,timezoneId:'Europe/Brussels',viewport:{width:mobile?390:1280,height:844},isMobile:mobile,hasTouch:mobile})
+  const page=await browser.newPage({locale,timezoneId:mobile?'America/New_York':'UTC',viewport:{width:mobile?390:1280,height:844},isMobile:mobile,hasTouch:mobile})
   try{
    page.setDefaultTimeout(4500)
    await page.route('**/*',route=>{
@@ -70,7 +70,8 @@ try{
    const click=control=>mobile?control.tap():control.click()
    const button=(area,index)=>area.getByRole('button',{name:copy[index],exact:true})
    await crew.getByRole('heading',{name:copy[0],exact:true}).waitFor()
-   const date=await page.evaluate(l=>new Date('2026-12-19T20:30:00Z').toLocaleString(l),copy[14])
+   const date=await page.evaluate(l=>new Intl.DateTimeFormat(l,{dateStyle:'short',timeStyle:'medium',timeZone:'Europe/Brussels'}).format(new Date('2026-12-19T20:30:00Z')),copy[14])
+   assert.match(date,/21:30:00/)
    assert.ok((await crew.innerText()).includes(date))
    assert.equal(await empty.locator('*').count(),0)
    assert.equal(await already.locator('form').count(),0)
