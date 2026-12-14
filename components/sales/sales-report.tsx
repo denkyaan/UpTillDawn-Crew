@@ -224,8 +224,11 @@ export async function SalesReport({
     const workplaces=workplaceResult.data||[]
     selectedWorkplaceId=workplaces.find(row=>row.id===requestedWorkplace)?.id??null
     workplaceUnavailable=workplaceRequested&&!workplaceLoadError&&!selectedWorkplaceId
-    salesWorkplaces=workplaces.filter(row=>row.is_active===true&&/bar|toog|counter|comptoir|theke|merch|token|jeton/i.test(row.name))
-    if(selectedWorkplaceId)salesWorkplaces=salesWorkplaces.filter(row=>row.id===selectedWorkplaceId)
+    // In the event summary show recognized sales workplaces. An explicitly
+    // selected active workplace has verified event scope and may be renamed.
+    salesWorkplaces=workplaces.filter(row=>row.is_active===true&&(selectedWorkplaceId
+      ?row.id===selectedWorkplaceId
+      :/bar|toog|counter|comptoir|theke|merch|token|jeton|\b(?:drank|drinks|boissons|getränke|getraenke)\b/i.test(row.name)))
     workplaceNames=new Map(workplaces.map(row=>[row.id,row.name]))
 
     if(!workplaceUnavailable&&!workplaceLoadError){
