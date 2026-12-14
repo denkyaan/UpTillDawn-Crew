@@ -8,6 +8,7 @@ import {pathToFileURL} from 'node:url'
 const files=[
   'modern/tests/qa-office-event-dossier-browser.mjs',
   'modern/tests/qa-sales-filter-retry-browser.mjs',
+  'modern/tests/qa-sales-ledger-timeout-browser.mjs',
   'modern/tests/qa-sales-price-workplace-browser.mjs',
   'modern/tests/qa-sales-exact-event-browser.mjs',
   'modern/tests/qa-role-navigation-languages-browser.mjs',

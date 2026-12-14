@@ -11,6 +11,7 @@ import {disposableMainRegisterProfile} from '../scripts/main-writable-release-pr
 const port=Number(process.env.UPT_SALES_SCOPE_BROWSER_PORT||55324)
 assert.ok(Number.isInteger(port)&&port>=55324&&port<=55339)
 const verifyStall=process.env.UPT_SALES_STALLED_READS_ONLY==='1'
+const verifyLedgerStall=process.env.UPT_SALES_LEDGER_READS_ONLY==='1'
 const reproduceStall=verifyStall&&process.env.UPT_SALES_STALLED_READS_BEFORE==='1'
 const origin='http://127.0.0.1:'+port
 const packaged=process.env.UPT_SALES_PACKAGED_FIXTURE==='1'
@@ -248,6 +249,17 @@ try{
       return r.fulfill({status:200,json:priceMode==='empty'?[]:[doc],headers:{...headers,'content-range':priceMode==='empty'?'*/0':'0-0/1'}})
      }
      if(key==='sales_transactions')salesReads.push([url.searchParams.get('event_id'),url.searchParams.get('workplace_id')])
+     if(verifyLedgerStall&&outage==='held-'+key&&['sales_transactions','workplaces'].includes(key)&&url.searchParams.get('event_id')==='eq.'+eventId)return stall(r)
+     if(verifyLedgerStall&&key==='sales_transactions'&&['held-later-ledger','complete-later-ledger'].includes(outage)){
+      assert.equal(url.searchParams.get('event_id'),'eq.'+eventId)
+      assert.equal(url.searchParams.get('workplace_id'),'eq.'+workplace)
+      const later=Number(url.searchParams.get('offset'))===1000
+      if(later&&outage==='held-later-ledger')return stall(r)
+      const rows=Array.from({length:later?1:1000},(_,i)=>({id:'ledger-fixture-'+(later?1000:i),event_id:eventId,workplace_id:workplace,
+       product_name:'Fixture paged sale',created_at:recordedAt,transaction_type:'sale',sale_category:'merch',payment_method:'cash',quantity:1,unit_price_cents:100,total_cents:100}))
+      return r.fulfill({status:200,json:rows,headers:{...headers,'content-range':later?'1000-1000/1001':'0-999/1001'}})
+     }
+
      if(outage==='events'&&key==='events'||outage==='places'&&key==='workplaces'||outage==='sales'&&key==='sales_transactions'){
       return r.fulfill({status:503,json:{code:'PGRST000',message:'fixture unavailable'},headers})
      }
@@ -280,6 +292,58 @@ try{
      const blocked=base+'&workplace='+archived
      const scoped=base+'&workplace='+workplace
      salesReads=[];documentReads=0;outage=''
+     if(verifyLedgerStall){
+      for(const check of ['workplaces','sales_transactions']){
+       outage='held-'+check
+       const ledgerReadsBefore=salesReads.length
+       const priceReadsBefore=documentReads
+       await go(scoped)
+       for(let i=0;!held.length&&i<120;i++)await new Promise(r=>setTimeout(r,25))
+       assert.ok(held.length)
+       await page.locator('[data-sales-report]').waitFor()
+       const warning=page.getByRole('alert').getByText(check==='workplaces'?scopeError:salesError,{exact:false})
+       await warning.waitFor()
+       assert.equal(await page.locator('[data-sales-transaction-count]').count(),0)
+       assert.equal(await page.getByText(empty,{exact:true}).count(),0)
+       if(check==='workplaces'){
+        assert.equal(salesReads.length,ledgerReadsBefore)
+        assert.equal(documentReads,priceReadsBefore)
+       }else{
+        assert.deepEqual(salesReads.at(-1),['eq.'+eventId,'eq.'+workplace])
+        assert.ok(documentReads>priceReadsBefore)
+       }
+       outage=''
+       await click(page.getByRole('link',{name:retry,exact:true}))
+       await page.getByText(empty,{exact:true}).waitFor()
+       assert.equal(page.url(),scoped)
+       assert.deepEqual(salesReads.at(-1),['eq.'+eventId,'eq.'+workplace])
+       await Promise.all(held.splice(0).map(stop=>stop()))
+       assert.deepEqual(writes,[])
+       assert.deepEqual(reviewWrites,[])
+       assert.deepEqual(closureWrites,[])
+       console.log('PASS held legacy sales read preserves scope, totals warning and local retry',check,portal,locale,mobile?'mobile':'desktop')
+      }
+      if(locale==='nl'&&!mobile&&portal==='/sales'){
+       outage='held-later-ledger'
+       await go(scoped)
+       for(let i=0;!held.length&&i<120;i++)await new Promise(r=>setTimeout(r,25))
+       assert.ok(held.length)
+       const warning=page.getByRole('alert').getByText(salesError,{exact:false})
+       await warning.waitFor()
+       await page.getByText('Fixture paged sale × 1',{exact:true}).first().waitFor()
+       assert.equal(await page.locator('[data-legacy-amount="gross"]').count(),0)
+       assert.equal(await page.locator('[data-sales-transaction-count]').count(),0)
+       outage='complete-later-ledger'
+       await click(page.getByRole('link',{name:retry,exact:true}))
+       await page.locator('[data-legacy-amount="gross"]').waitFor()
+       assert.equal(page.url(),scoped)
+       assert.deepEqual(writes,[])
+       await Promise.all(held.splice(0).map(stop=>stop()))
+       console.log('PASS timed-out later ledger page keeps valid rows without an invented total')
+      }
+      checked++
+      continue
+     }
      if(verifyStall){
       for(const check of ['report','receipt']){
        reportMode=check==='report'?'stall':'confirmed'
