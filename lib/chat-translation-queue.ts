@@ -19,8 +19,8 @@ export function createChatTranslationQueue(now=Date.now,timeoutMs=12_000){
   const successes=new Map<string,string>()
   const failures=new Map<string,number>()
   let queued:Job[]=[]
-  let active:{key:string;result:Promise<string>}|null=null
-  let manualPending=false
+  let active:{key:string;result:Promise<string>;abort:(reason:Error)=>void}|null=null
+  let scope=0,manualScope:number|null=null
 
   function boundedSet<V>(map:Map<string,V>,key:string,value:V){
     map.delete(key)
@@ -30,27 +30,33 @@ export function createChatTranslationQueue(now=Date.now,timeoutMs=12_000){
   }
   function execute(job:Job){
     const controller=new AbortController()
-    let timer:ReturnType<typeof setTimeout>
-    const timeout=new Promise<never>((_,reject)=>{
-      timer=setTimeout(()=>{controller.abort();reject(new Error('CHAT_TRANSLATION_TIMEOUT'))},timeoutMs)
+    const started=scope
+    let abort!:(reason:Error)=>void
+    const stopped=new Promise<never>((_,reject)=>{
+      abort=reason=>{reject(reason);controller.abort(reason)}
     })
+    const timer=setTimeout(()=>abort(new Error('CHAT_TRANSLATION_TIMEOUT')),timeoutMs)
     const result=Promise.race([
-      Promise.resolve().then(()=>job.run(controller.signal)),timeout,
+      Promise.resolve().then(()=>{
+        if(controller.signal.aborted)throw controller.signal.reason
+        return job.run(controller.signal)
+      }),stopped,
     ]).finally(()=>clearTimeout(timer)).then(value=>{
+      if(scope!==started)throw new Error('CHAT_TRANSLATION_SCOPE_CHANGED')
       boundedSet(successes,job.key,value)
       failures.delete(job.key)
       return value
     },error=>{
-      boundedSet(failures,job.key,now())
+      if(scope===started)boundedSet(failures,job.key,now())
       throw error
     })
-    active={key:job.key,result}
-    const finish=()=>{active=null;pump()}
+    active={key:job.key,result,abort}
+    const finish=()=>{if(active?.result===result)active=null;pump()}
     void result.then(finish,finish)
     return result
   }
   function pump(){
-    if(active||manualPending)return
+    if(active||manualScope!==null)return
     while(queued.length){
       const job=queued.shift()!
       const value=successes.get(job.key)
@@ -62,6 +68,14 @@ export function createChatTranslationQueue(now=Date.now,timeoutMs=12_000){
     }
   }
   return {
+    resetScope(){
+      scope++
+      queued=[]
+      manualScope=null
+      const previous=active
+      active=null
+      previous?.abort(new Error('CHAT_TRANSLATION_SCOPE_CHANGED'))
+    },
     replaceAutomatic(jobs:Job[]){
       queued=jobs.slice(0,20)
       pump()
@@ -70,13 +84,15 @@ export function createChatTranslationQueue(now=Date.now,timeoutMs=12_000){
       const value=successes.get(job.key)
       if(value!==undefined)return value
       if(active?.key===job.key)return active.result
-      if(manualPending)throw new Error('CHAT_TRANSLATION_BUSY')
-      manualPending=true
+      if(manualScope!==null)throw new Error('CHAT_TRANSLATION_BUSY')
+      const started=scope
+      manualScope=started
       try{
         if(active)await active.result.catch(()=>{})
+        if(scope!==started)throw new Error('CHAT_TRANSLATION_SCOPE_CHANGED')
         queued=queued.filter(item=>item.key!==job.key)
         return await execute(job)
-      }finally{manualPending=false;pump()}
+      }finally{if(manualScope===started)manualScope=null;pump()}
     },
   }
 }

@@ -37,3 +37,73 @@ test('incoming chat messages translate automatically into the selected app langu
   assert.match(chat,/translationQueue\.replaceAutomatic\(current\.messages\.slice\(-20\)/)
   assert.match(chat,/liveTranslateText\(text,uiLocale,signal\)/)
 })
+
+function browserApis(t,detector,translator){
+ for(const [name,value] of [['LanguageDetector',detector],['Translator',translator]]){
+  const before=Object.getOwnPropertyDescriptor(globalThis,name)
+  Object.defineProperty(globalThis,name,{value,configurable:true})
+  t.after(()=>{if(before)Object.defineProperty(globalThis,name,before);else delete globalThis[name]})
+ }
+}
+
+test('local translation normalizes both detection cases and avoids the server when it succeeds',async t=>{
+ const {liveTranslateText}=await import('../lib/browser-live-translation.ts')
+ const translations=[]
+ browserApis(t,{create:async()=>({detect:async text=>[{detectedLanguage:text==='same'?' EN_us ':' FR-fr '}]})},{
+  create:async lang=>({translate:async text=>{translations.push([lang,text]);return 'local result'}}),
+ })
+ const fetch=t.mock.method(globalThis,'fetch',()=>assert.fail('local translation should not call the server'))
+ assert.equal(await liveTranslateText('same','en'),'same')
+ assert.equal(await liveTranslateText('different','de'),'local result')
+ assert.deepEqual(translations,[[{sourceLanguage:'fr',targetLanguage:'de'},'different']])
+ assert.equal(fetch.mock.callCount(),0)
+})
+
+for(const [kind,detector] of [
+ ['unsupported browser',undefined],
+ ['no detected language',{create:async()=>({detect:async()=>[]})}],
+ ['local translation error',{create:async()=>{throw Error('offline model unavailable')}}],
+]){
+ test(kind+' uses the existing same-origin translation fallback with the caller signal',async t=>{
+  const {liveTranslateText}=await import('../lib/browser-live-translation.ts')
+  browserApis(t,detector,{create:async()=>assert.fail('a missing source language has no local translator')})
+  const signal=new AbortController().signal
+  const fetch=t.mock.method(globalThis,'fetch',(path,options)=>{
+   assert.equal(path,'/api/translate-chat')
+   assert.equal(options.method,'POST')
+   assert.equal(options.signal,signal)
+   assert.deepEqual(JSON.parse(options.body),{text:'fictieve tekst',targetLanguage:'fr'})
+   return new Response(JSON.stringify({translated:'texte fictif'}))
+  })
+  assert.equal(await liveTranslateText('fictieve tekst','fr',signal),'texte fictif')
+  assert.equal(fetch.mock.callCount(),1)
+ })
+}
+
+test('a late local translation after cancellation does not trigger a fallback request',async t=>{
+ const {liveTranslateText}=await import('../lib/browser-live-translation.ts')
+ const controller=new AbortController()
+ browserApis(t,{create:async()=>({detect:async()=>{
+  controller.abort()
+  return [{detectedLanguage:'nl'}]
+ }})},{create:async()=>assert.fail('the language already matches')})
+ const fetch=t.mock.method(globalThis,'fetch',()=>assert.fail('cancelled text must stay local'))
+ await assert.rejects(liveTranslateText('fictieve tekst','nl',controller.signal),{message:'LIVE_TRANSLATION_UNAVAILABLE'})
+ assert.equal(fetch.mock.callCount(),0)
+})
+
+test('fallback refuses absent or malformed translated text and reports service errors',async t=>{
+ const {liveTranslateText}=await import('../lib/browser-live-translation.ts')
+ browserApis(t,undefined,undefined)
+ for(const makeResponse of [
+  ()=>new Response(null,{status:503}),
+  ()=>new Response(JSON.stringify({translated:'   '})),
+  ()=>new Response(JSON.stringify({translated:8})),
+  ()=>new Response('not json'),
+  ()=>{throw Error('network unavailable')},
+ ]){
+  const stub=t.mock.method(globalThis,'fetch',makeResponse)
+  try{await assert.rejects(liveTranslateText('fictieve tekst','en'),{message:'LIVE_TRANSLATION_UNAVAILABLE'})}
+  finally{stub.mock.restore()}
+ }
+})

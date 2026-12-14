@@ -779,7 +779,7 @@ export function ChatClient({channels,defaultChannelId,userId,crewDirectory,isAdm
     translatedScopeRef.current=scopedLocale
     return()=>{
       translatedScopeRef.current=''
-      translationQueue.replaceAutomatic([])
+      translationQueue.resetScope()
     }
   },[scopedLocale,translationQueue])
 
@@ -932,7 +932,7 @@ export function ChatClient({channels,defaultChannelId,userId,crewDirectory,isAdm
       <div className="flex items-center gap-2">
         <button type="button" onClick={()=>setPickerOpen(open=>!open)} className="flex min-w-0 flex-1 items-center gap-3 rounded-2xl p-1 text-left hover:bg-muted/60">
           <ChannelAvatar src={channelImages[selectedChannel.id]}/>
-          <div className="min-w-0 flex-1"><p className="truncate text-base font-black">{channelName(selectedChannel)}</p><p className="text-xs text-muted-foreground">Tik om van chat te wisselen</p></div>
+          <div className="min-w-0 flex-1"><p className="truncate text-base font-black">{channelName(selectedChannel)}</p><p className="text-xs text-muted-foreground">{translateRuntimeUi('Tik om van chat te wisselen',uiLocale)}</p></div>
           <ChevronDown className={`h-5 w-5 shrink-0 ${pickerOpen?'rotate-180':''}`}/>
         </button>
         <button type="button" onClick={()=>{if(privatePickerOpen)privateOpening.cancel();setPrivatePickerOpen(!privatePickerOpen);setPickerOpen(false)}} className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border bg-card" aria-label={translateRuntimeUi('Nieuwe privéchat',uiLocale)} title={translateRuntimeUi('Nieuwe privéchat',uiLocale)}><MessageCirclePlus className="h-5 w-5"/></button>
@@ -975,11 +975,11 @@ export function ChatClient({channels,defaultChannelId,userId,crewDirectory,isAdm
         <div className="mt-2 max-h-52 overflow-y-auto">{searchResults.length?searchResults.map(result=><button key={result.id} type="button" onClick={()=>{void ensureMessageVisible(result.id);setSearchOpen(false)}} className="block w-full rounded-xl px-3 py-2 text-left hover:bg-muted"><span className="block truncate text-sm font-semibold">{result.body||translateRuntimeUi('Bestand',uiLocale)}</span><span className="text-[10px] text-muted-foreground">{result.sender_id?directory.get(result.sender_id)?.full_name||translateRuntimeUi('Personeelslid',uiLocale):'Up Till Dawn'} · {new Date(result.created_at).toLocaleString()}</span></button>):<p className="px-3 py-3 text-sm text-muted-foreground">{translateRuntimeUi('Geen zoekresultaten.',uiLocale)}</p>}</div>
       </div>}
       {pickerOpen&&<div className="absolute left-3 right-3 top-[4.5rem] z-40 max-h-[65vh] overflow-y-auto rounded-2xl border bg-card p-2 shadow-2xl">
-        <div className="flex items-center justify-between px-2 py-1"><p className="text-sm font-black">Gesprekken</p><button type="button" onClick={()=>setPickerOpen(false)} className="rounded-full p-2"><X className="h-4 w-4"/></button></div>
+        <div className="flex items-center justify-between px-2 py-1"><p className="text-sm font-black">{translateRuntimeUi('Gesprekken',uiLocale)}</p><button type="button" onClick={()=>setPickerOpen(false)} aria-label={translateRuntimeUi('Sluiten',uiLocale)} className="rounded-full p-2"><X className="h-4 w-4"/></button></div>
         {[[privateChannels,'Privégesprekken'],[organizationChannels,'Algemeen'],[eventChannels,'Evenementen'],[workplaceChannels,'Werkplekken']]
           .filter(([group])=>(group as Tables<'chat_channels'>[]).length>0)
           .map(([group,label])=><div key={label as string} className="mt-2">
-            <p className="px-2 py-1 text-[11px] font-bold uppercase tracking-[.16em] text-muted-foreground">{label as string}</p>
+            <p className="px-2 py-1 text-[11px] font-bold uppercase tracking-[.16em] text-muted-foreground">{translateRuntimeUi(label as string,uiLocale)}</p>
             {(group as Tables<'chat_channels'>[]).map(channel=><ChannelButton key={channel.id} channel={channel} selected={effectiveSelected} onChoose={chooseChannel} disabled={busy&&sendInFlight.current} name={channelName(channel)} image={channelImages[channel.id]} unread={Number(channelStates[channel.id]?.unread_count||0)} mentions={Number(channelStates[channel.id]?.mention_count||0)}/>)}
           </div>)}
       </div>}

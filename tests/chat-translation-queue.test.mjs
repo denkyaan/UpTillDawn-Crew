@@ -69,3 +69,27 @@ test('see original is independent of cached text and feeds automatic selection',
  assert.equal(Object.keys(cache).length,160)
  assert.equal(cache[key('0')],undefined)
 })
+
+test('changing conversation cancels both active and waiting translations without delaying the new scope',async()=>{
+ const q=createChatTranslationQueue()
+ let oldSignal,releaseOld,oldDone=false
+ q.replaceAutomatic([job('old-active',signal=>{
+  oldSignal=signal
+  return new Promise(resolve=>{releaseOld=resolve})
+ },()=>{oldDone=true})])
+ await settle()
+ let staleManualRuns=0
+ const oldManual=q.manual(job('old-manual',async()=>{staleManualRuns++;return 'old'}))
+ const cancelled=assert.rejects(oldManual,{message:'CHAT_TRANSLATION_SCOPE_CHANGED'})
+ q.resetScope()
+ let resolveNew
+ const delivered=new Promise(resolve=>{resolveNew=resolve})
+ q.replaceAutomatic([job('new-active',async()=>'current',resolveNew)])
+ assert.equal(await delivered,'current')
+ await cancelled
+ assert.equal(oldSignal.aborted,true)
+ assert.equal(staleManualRuns,0)
+ releaseOld('too late')
+ await settle()
+ assert.equal(oldDone,false)
+})
