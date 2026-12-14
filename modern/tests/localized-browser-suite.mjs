@@ -11,6 +11,7 @@ const files=[
   'modern/tests/qa-sales-price-workplace-browser.mjs',
   'modern/tests/qa-sales-exact-event-browser.mjs',
   'modern/tests/qa-role-navigation-languages-browser.mjs',
+  'modern/tests/qa-protected-route-timeout-browser.mjs',
   'modern/tests/qa-main-route-recovery-browser.mjs',
   'modern/tests/qa-startup-recovery-browser.mjs',
   'modern/tests/qa-locale-preference-storage-browser.mjs',
