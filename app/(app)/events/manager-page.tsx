@@ -68,7 +68,7 @@ export default async function Page({searchParams,workspace='crew'}:{searchParams
     : workspace==='administration'?eventCommandDestination(workspace,'events')+'?view=management':eventCommandDestination(workspace,'events')
   const retryRead=(message:string)=><div role="alert" className="flex flex-wrap items-center gap-3 rounded-xl border border-amber-500/60 p-3">
     <p>{message}</p>
-    <Link href={retryHref} prefetch={false} replace className="rounded-lg border px-3 py-2 text-sm font-bold">{recoveryCopy.retry}</Link>
+    <Link prefetch={false} href={retryHref} replace className="rounded-lg border px-3 py-2 text-sm font-bold">{recoveryCopy.retry}</Link>
   </div>
   const templateResult=user.isAdmin
     ? await s.from('event_templates').select('id,name,sections,source_event_id,created_at').order('updated_at',{ascending:false})
