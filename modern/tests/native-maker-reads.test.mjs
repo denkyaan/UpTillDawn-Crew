@@ -126,6 +126,26 @@ test("legacy God view DTO requires owner, rejects unknown RPC, keeps no-token fa
  assert.deepEqual(await audit.json(),{value:{data:[{status:"clean"}],error:null}})
  assert.deepEqual(ok.calls.at(-1),["upt_god_upload_security_audit",{p_token:"maker-token",p_limit:200}])
 })
+test("stalled signed upload audit is cancelled and stays unknown, not an empty success",async t=>{
+ t.mock.timers.enable({apis:["setTimeout"]})
+ const f=fixture(),rpc=f.db.rpc
+ let started=false,signal
+ f.db.rpc=(name,args)=>{
+  if(name!=="upt_god_upload_security_audit")return rpc(name,args)
+  assert.deepEqual(args,{p_token:"maker-token",p_limit:200})
+  started=true
+  return {abortSignal:value=>{signal=value;return new Promise(()=>{})}}
+ }
+ const response=godSourceReadResponse(f.db,cookie,["upt_god_upload_security_audit"])
+ while(!started)await Promise.resolve()
+ assert.equal(signal.aborted,false)
+ t.mock.timers.tick(3400)
+ const result=await response
+ assert.equal(signal.aborted,true)
+ assert.equal(result.status,503)
+ assert.equal(result.headers.get("cache-control"),"private, no-store")
+ assert.deepEqual(await result.json(),{error:"view_data_unavailable"})
+})
 test("error report GET preserves original approval, UUID and private RLS result",async()=>{
  const no=fixture({approved:false})
  const rejected=await userErrorReportReadResponse(no.db,get("/api/error-reports?id="+validId))

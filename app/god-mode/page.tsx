@@ -5,13 +5,14 @@ import { createClient } from '@/lib/supabase/crew-server'
 import { GodStudio } from '@/components/god-mode/god-studio'
 import { UploadSecurityAudit } from '@/components/god-mode/upload-security-audit'
 import {requiredGodEnvironment} from '@/lib/god-mode-environments'
+import {withRequestDeadline} from '@/lib/request-deadline'
 import {requestUiLocale} from '@/lib/server-locale'
 
 const pageText={
- nl:{active:'Actieve omgeving',main:'Wijzigingen eerst op Main testen',production:'Productie vereist afzonderlijke vrijgave',normal:'Normale app openen',logout:'God Mode afmelden',security:'Uploadbeveiliging · audit en scans'},
- fr:{active:'Environnement actif',main:"Tester les changements sur Main d’abord",production:'La production requiert une validation séparée',normal:"Ouvrir l’application",logout:'Quitter God Mode',security:'Sécurité des fichiers · analyses et audit'},
- en:{active:'Active environment',main:'Test changes on Main first',production:'Production requires separate approval',normal:'Open normal app',logout:'Sign out of God Mode',security:'Upload security · audit and scans'},
- de:{active:'Aktive Umgebung',main:'Änderungen zuerst auf Main testen',production:'Produktion erfordert separate Freigabe',normal:'Normale App öffnen',logout:'God Mode abmelden',security:'Upload-Sicherheit · Prüfungen und Audit'},
+ nl:{active:'Actieve omgeving',main:'Wijzigingen eerst op Main testen',production:'Productie vereist afzonderlijke vrijgave',normal:'Normale app openen',logout:'God Mode afmelden',security:'Uploadbeveiliging · audit en scans',retry:'Opnieuw proberen'},
+ fr:{active:'Environnement actif',main:"Tester les changements sur Main d’abord",production:'La production requiert une validation séparée',normal:"Ouvrir l’application",logout:'Quitter God Mode',security:'Sécurité des fichiers · analyses et audit',retry:'Réessayer'},
+ en:{active:'Active environment',main:'Test changes on Main first',production:'Production requires separate approval',normal:'Open normal app',logout:'Sign out of God Mode',security:'Upload security · audit and scans',retry:'Try again'},
+ de:{active:'Aktive Umgebung',main:'Änderungen zuerst auf Main testen',production:'Produktion erfordert separate Freigabe',normal:'Normale App öffnen',logout:'God Mode abmelden',security:'Upload-Sicherheit · Prüfungen und Audit',retry:'Erneut versuchen'},
 } as const
 
 export const dynamic='force-dynamic'
@@ -25,8 +26,11 @@ export default async function GodModePage(){
   const s=await createClient()
   const {data:valid}=await s.rpc('upt_god_session_valid',{p_token:token})
   if(valid!==true)redirect('/god-mode/login')
-  const admin=await createClient()
-  const {data:securityRows,error:securityError}=await admin.rpc('upt_god_upload_security_audit',{p_token:token,p_limit:200})
+  const {data:securityRows,error:securityError}=await withRequestDeadline(3400,signal=>{
+    const audit=s.rpc('upt_god_upload_security_audit',{p_token:token,p_limit:200})
+    // The browser bridge can return a plain promise instead of a PostgREST builder.
+    return audit.abortSignal?.(signal)??audit
+  }).catch(()=>({data:null,error:true}))
 
   return <main className="min-h-screen bg-background p-4 pb-16 md:p-8">
     <div className="mx-auto max-w-[1600px] space-y-6">
@@ -43,7 +47,10 @@ export default async function GodModePage(){
       <GodStudio/>
       <details className="rounded-2xl border bg-card/40 p-3">
         <summary className="cursor-pointer px-2 py-3 text-sm font-bold">{t.security} ({securityError?'?':(securityRows||[]).length})</summary>
-        <div className="mt-3"><UploadSecurityAudit rows={securityRows||[]} unavailable={Boolean(securityError)}/></div>
+        <div className="mt-3 space-y-3">
+          <UploadSecurityAudit rows={securityError?[]:securityRows||[]} unavailable={Boolean(securityError)}/>
+          {securityError&&<a href="" className="inline-flex rounded-lg border px-3 py-2 text-sm font-semibold">{t.retry}</a>}
+        </div>
       </details>
     </div>
   </main>
