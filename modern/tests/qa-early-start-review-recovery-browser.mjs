@@ -25,9 +25,10 @@ const {outputFiles}=await build({...plan.buildOptions,absWorkingDir:root,bundle:
  stdin:{resolveDir:root,loader:'tsx',contents:`
  import {createRoot} from 'react-dom/client'
  import Operations from './app/(app)/operations/operations-client'
- const review={id:'review-fixture',requested_start:'2026-12-05T05:10:00Z',planned_start:'2026-12-05T06:00:00Z',reason:'Soundcheck',user_id:'fixture-worker'}
- createRoot(document.querySelector('main')).render(<Operations userId="admin" manager={false} personalWork={false}
-  isAdmin summaryAsOf={Date.now()} activeBreak={null} checkins={[]} checkouts={[]} shifts={[]} workplaces={[]} events={[]}
+ const shift={id:'shift-fixture',event_id:'event-fixture',workplace_id:'place-fixture',role_name:'Bar',scheduled_start:'2026-12-19T23:30:00Z',scheduled_end:'2026-12-20T03:30:00Z'}
+ const review={id:'review-fixture',requested_start:'2026-12-05T05:10:00Z',scheduled_start:'2026-12-05T06:00:00Z',reason:'Soundcheck',user_id:'fixture-worker'}
+ createRoot(document.querySelector('main')).render(<Operations userId="admin" manager={false} personalWork={true}
+  isAdmin summaryAsOf={Date.now()} activeBreak={null} checkins={[]} checkouts={[]} shifts={[shift]} workplaces={[{id:'place-fixture',event_id:'event-fixture',name:'Fixture Bar'}]} events={[{id:'event-fixture',name:'Fictional Venue'}]}
   liveSessions={[]} liveBreaks={[]} crewDirectory={[]} timeReviews={[review]} operationalAlerts={[]} activeSession={null} summary={null}/>)
  `},define:{'process.env.NODE_ENV':'"production"'},plugins:[{name:'fixture-transport',setup(b){
   b.onResolve({filter:/.*/},a=>a.path in mocks?{path:a.path,namespace:'stub'}:undefined)
@@ -43,7 +44,7 @@ const words={
 const browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||undefined,args:['--no-sandbox']})
 try{
  for(const [locale,[uncertain,label]] of Object.entries(words))for(const mobile of [false,true]){
-  const page=await browser.newPage({locale,timezoneId:'Europe/Brussels',viewport:{width:mobile?390:1280,height:844},isMobile:mobile,hasTouch:mobile})
+  const page=await browser.newPage({locale,timezoneId:mobile?'America/New_York':'UTC',viewport:{width:mobile?390:1280,height:844},isMobile:mobile,hasTouch:mobile})
   try{
    page.setDefaultTimeout(4500)
    await page.route('**/*',r=>{
@@ -65,6 +66,15 @@ try{
    const msg=area.getByRole('status')
    await approve.waitFor()
    assert.equal(await adjust.isDisabled(),true)
+   const hint=area.locator('p[id="early-review-time-review-fixture"]')
+   assert.equal(await date.getAttribute('aria-describedby'),await hint.getAttribute('id'))
+   assert.match(await hint.textContent(),/Belgi|belge/i)
+   const asked=area.locator('time[datetime="2026-12-05T05:10:00Z"]')
+   const planned=area.locator('time[datetime="2026-12-05T06:00:00Z"]')
+   assert.match(await asked.textContent(),/06:10:00/)
+   assert.match(await planned.textContent(),/07:00:00/)
+   const personal=page.locator('article').filter({hasText:'Fictional Venue'})
+   assert.match(await personal.innerText(),/00:30:00.*04:30:00/)
    await date.fill('2026-12-05T06:20')
    await adjust.evaluate(el=>{el.click();el.click()})
    await msg.filter({hasText:uncertain}).waitFor()
@@ -82,6 +92,23 @@ try{
    await msg.filter({hasText:'Vroegstart verwerkt'}).waitFor()
    assert.equal(await page.evaluate(()=>window.calls.length),3)
    assert.equal(await page.evaluate(()=>window.refreshes),2)
+   await date.fill('2026-03-29T02:30')
+   await tap(adjust)
+   await msg.waitFor()
+   assert.equal(await page.evaluate(()=>window.calls.length),3,'nonexistent spring time cannot submit')
+   await date.fill('2026-10-25T02:30')
+   await tap(adjust)
+   const occurrence=area.getByRole('combobox')
+   await occurrence.waitFor()
+   assert.equal(await adjust.isDisabled(),true)
+   assert.equal(await page.evaluate(()=>window.calls.length),3,'ambiguous autumn time cannot submit without a choice')
+   await occurrence.selectOption('earlier')
+   await tap(adjust)
+   assert.equal((await page.evaluate(()=>window.calls)).at(-1).args.p_start,'2026-10-25T00:30:00.000Z')
+   await occurrence.selectOption('later')
+   await tap(adjust)
+   assert.equal((await page.evaluate(()=>window.calls)).at(-1).args.p_start,'2026-10-25T01:30:00.000Z')
+   assert.equal(await page.evaluate(()=>window.calls.length),5)
    assert.deepEqual(uncaught,[])
    await evidence?.finish(page)
    console.log(JSON.stringify({locale,mobile,exactLocalTime:true,adjustedTimeRetained:true,localOnly:true}))
