@@ -289,7 +289,7 @@ export default async function AdministrationModulePage({params,searchParams,admi
  // Even with a stalled catalogue, resolve only the requested ID through the
  // same signed event scope. A timed-out lookup never proves it is unavailable.
  const olderDocumentEvent=requestedDocumentId&&!listedDocumentEvent
-  ?await withRequestDeadline(4000,signal=>supabase.from("events").select("id,name").eq("id",requestedDocumentId).maybeSingle().abortSignal(signal))
+  ?await withRequestDeadline(4000,signal=>supabase.from("events").select("id,name").eq("id",requestedDocumentId).abortSignal(signal).maybeSingle())
    .catch(()=>({data:null,error:true})):null
  const confirmedDocumentEvent=listedDocumentEvent??(!olderDocumentEvent?.error&&olderDocumentEvent?.data?.id===requestedDocumentId?olderDocumentEvent.data:null)
  const documentEventId=confirmedDocumentEvent?.id??null

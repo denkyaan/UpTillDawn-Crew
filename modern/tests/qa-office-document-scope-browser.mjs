@@ -122,7 +122,8 @@ try{
      else await panel.waitFor()
      brokenTail=true
      await page.reload({waitUntil:'domcontentloaded'})
-     const retryLink=page.getByRole('link',{name:retryCopy[locale],exact:true})
+     const retryLink=(isInventory?page.getByRole('alert').filter({hasText:eventError[locale]}).locator('..'):page)
+      .getByRole('link',{name:retryCopy[locale],exact:true})
      await retryLink.waitFor()
      assert.equal(await page.getByText('PRIVATE diagnostic').count(),0)
      if(isInventory){

@@ -25,5 +25,7 @@ test("the canonical shared inventory page requests one signed read and keeps pag
  assert.match(page,/rpc\("upt_administration_inventory_discrepancy_summary",selectedEvent\?\{p_event:selectedEvent\}:\{\},\{get:true\}\)/)
  assert.match(page,/inventoryPageSize=100/)
  assert.match(page,/\.range\(inventoryStart,inventoryStart\+inventoryPageSize\)/)
- assert.doesNotMatch(page,/summaryRows|5000/)
+ // Guard against reintroducing a capped mass inventory read, not unrelated
+ // numerical timeouts in the shared documents section.
+ assert.doesNotMatch(page,/summaryRows|\.limit\(5_?000\)|\.range\(0,\s*4_?999\)/)
 })
