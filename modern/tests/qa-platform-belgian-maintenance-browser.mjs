@@ -1,0 +1,99 @@
+import assert from 'node:assert/strict'
+import {createServer} from 'node:http'
+import {readFile} from 'node:fs/promises'
+import {join,resolve} from 'node:path'
+import {chromium} from 'playwright'
+import {builtBrowserChunkEvidence} from '../tooling/chromium-source-evidence.mjs'
+
+let origin
+const database='http://127.0.0.1:54321'
+assert.equal(process.env.BOT_SUPABASE_URL,database,'DISPOSABLE_CI_DATABASE_REQUIRED')
+const root=resolve(process.env.QA_OFFICE_STATIC_ROOT||new URL('../dist',import.meta.url).pathname)
+const actorId='8bf9ce34-a2c7-4a1f-bfff-76b309e31be4', one='41c1d478-d738-4648-8824-f9ccf21ca701'
+const two='d4e22682-f91f-4d6e-85ea-677123ef9161'
+const actor={id:actorId,email:'qa@example.invalid',aud:'authenticated',role:'authenticated',app_metadata:{},user_metadata:{},identities:[],created_at:'2026-01-01T00:00:00Z'}
+const encode=o=>Buffer.from(JSON.stringify(o)).toString('base64url'), expires_at=Math.floor(Date.now()/1000)+3600
+const session={access_token:encode({alg:'HS256'})+'.'+encode({sub:actorId,exp:expires_at,role:'authenticated',aal:'aal1'})+'.fixture',
+ token_type:'bearer',refresh_token:'fixture-refresh',expires_at,expires_in:3600,user:actor}
+const record=(id,name)=>({id,name,status:'published',start_at:new Date(Date.now()-3600000).toISOString(),end_at:new Date(Date.now()+3600000).toISOString()})
+const events=[record(one,'Synthetic Alpha'),record(two,'Synthetic Beta')]
+const workplace='6cebaa98-4a05-4d49-a0ac-5dd31f8afbed'
+const locales=['nl','en','fr','de']
+const server=createServer(async(req,res)=>{
+ const {pathname}=new URL(req.url,origin), asset=pathname.startsWith('/assets/')||pathname.includes('.')?pathname:'/index.html'
+ const types={js:'application/javascript; charset=utf-8',css:'text/css',html:'text/html; charset=utf-8',json:'application/json'}
+ try{res.setHeader('content-type',types[asset.split('.').at(-1)]||'application/octet-stream');res.end(await readFile(join(root,asset)))}
+ catch{res.statusCode=404;res.end()}
+})
+await new Promise(r=>server.listen(0,'127.0.0.1',r))
+origin='http://127.0.0.1:'+server.address().port
+const evidence=process.env.UPT_LOCAL_ROUTE_SOURCE_MAP==='1'?builtBrowserChunkEvidence({
+ root:resolve(import.meta.dirname,'../..'),dist:root,origin,fixture:'platform-belgian-maintenance-clock',
+ tracked:['components/admin/platform-workspace.tsx','components/admin/asset-maintenance-field.tsx'],
+}):null
+let browser
+try{
+ browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||undefined,args:['--no-sandbox']})
+
+ for(const locale of locales){
+  await Promise.all([false,true].map(async mobile=>{
+   const ctx=await browser.newContext({locale,timezoneId:mobile?'America/New_York':'UTC',serviceWorkers:'block',viewport:{width:mobile?390:1280,height:844},isMobile:mobile,hasTouch:mobile})
+   try{
+    await ctx.addCookies([{name:'sb-127-auth-token',value:'base64-'+encode(session),url:origin},
+     {name:'uptilldawn-language',value:locale,url:origin},{name:'uptilldawn-language-source',value:'account',url:origin}])
+    await ctx.routeWebSocket('**/*',ws=>ws.close())
+    const unexpectedWrites=[]
+    const headers={'access-control-allow-origin':origin,'access-control-allow-headers':'*','access-control-allow-methods':'GET,POST,HEAD,OPTIONS'}
+    await ctx.route('**/*',async r=>{
+     const loc=new URL(r.request().url()),method=r.request().method(),key=loc.pathname.split('/').at(-1)
+     if(loc.origin===origin&&!loc.pathname.startsWith('/api'))return r.continue()
+     if(loc.origin!==database)return r.fulfill({status:404,json:{}})
+     if(method==='OPTIONS')return r.fulfill({status:204,headers})
+     if(['PATCH','PUT','DELETE'].includes(method)||(method==='POST'&&(!loc.pathname.includes('/rpc/')||key==='upt_update_inventory_asset_form')))unexpectedWrites.push(key)
+     let json=key==='upt_current_session_context'?[{id:actorId,role:'admin',effective_role:'admin',approved:true,account_blocked:false,is_owner:false,full_name:'Fictieve medewerker',email:actor.email,verified_email:actor.email}]:
+      loc.pathname==='/auth/v1/user'?actor:
+      ['upt_is_admin','upt_can_manage_administration'].includes(key)?true:
+      ['upt_chat_unread_total','upt_notification_badge_count'].includes(key)?0:
+      key==='inventory_items'?[{id:'218ee511-fb10-4474-a4fd-bd91c91d31f7',event_id:two,workplace_id:workplace,name:'Synthetic Mixer',maintenance_due_at:'2026-12-19T23:30:00Z',available_quantity:1,total_quantity:1,reorder_threshold:0}]:
+      key==='planning_recommendations'?[{id:'98d25261-18b5-48ec-993c-e106bff10564',event_id:two,workplace_id:workplace,role_name:'Fixture Capacity',scheduled_start:'2026-12-19T23:30:00Z',score:75,reasons:[]}]:
+      key==='workplaces'?[{id:workplace,event_id:two,name:'Fixture post B'}]:
+      key==='events'?events:
+      []
+     if((r.request().headers().accept||'').includes('application/vnd.pgrst.object')&&Array.isArray(json))json=json[0]??null
+     return r.fulfill({status:200,json,headers})
+    })
+    const page=await ctx.newPage()
+    page.setDefaultTimeout(7500)
+    await evidence?.start(page)
+    for(const path of ['/admin/platform','/portals/administration/modules/settings?platform=1']){
+     await page.goto(origin+path,{waitUntil:'domcontentloaded'})
+     const panel=page.locator('details').filter({hasText:'Synthetic Mixer'})
+     const item=panel.locator('summary')
+     await item.click()
+     const field=panel.locator('input[name="maintenance_due_at"]')
+     assert.equal(await field.inputValue(),'2026-12-20T00:30')
+     assert.equal(await panel.locator('label').first().getAttribute('for'),await field.getAttribute('id'))
+     const recommendation=page.locator('time[datetime="2026-12-19T23:30:00Z"]')
+     assert.match(await recommendation.innerText(),/00:30/)
+     await field.fill('2026-03-29T02:30')
+     assert.equal(await field.evaluate(e=>e.validity.valid),false)
+     await field.fill('2026-10-25T02:30')
+     const choice=panel.locator('select[name="maintenance_occurrence"]')
+     await choice.waitFor()
+     assert.equal(await choice.evaluate(e=>e.validity.valid),false)
+     await choice.selectOption('later')
+     assert.deepEqual(await panel.locator('form').evaluate(form=>{const values=new FormData(form);return [form.checkValidity(),values.get('maintenance_due_at'),values.get('maintenance_occurrence')]}),[true,'2026-10-25T02:30','later'])
+     await field.fill('2026-07-20T00:30')
+     assert.equal(await choice.count(),0)
+     assert.equal(await field.evaluate(e=>e.validity.valid),true)
+     assert.equal(page.url(),origin+path)
+     await evidence?.finish(page)
+     if(path==='/admin/platform')await evidence?.start(page)
+    }
+    assert.deepEqual(unexpectedWrites,[])
+    console.log(JSON.stringify({locale,mobile,portals:2,winterRollOver:true,springGapRejected:true,autumnChoice:true,localOnly:true}))
+   }finally{await ctx.close()}
+  }))
+ }
+ evidence?.write()
+}finally{await browser?.close();await new Promise(r=>server.close(r))}

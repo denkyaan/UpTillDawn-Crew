@@ -3,6 +3,8 @@ import Link from 'next/link'
 import { EXPECTED_DB_MIGRATION_VERSION } from '@/lib/release-baseline'
 import {eventCommandPath,type EventCommandWorkspace} from '@/lib/events/event-command-navigation'
 import {administrationRoute} from '@/lib/administration/navigation'
+import {operationalClock} from '@/lib/events/operational-clock'
+import {AssetMaintenanceField} from '@/components/admin/asset-maintenance-field'
 import {requestUiLocale} from '@/lib/server-locale'
 import { redirect } from 'next/navigation'
 import { getCurrentUser } from '@/lib/actions/auth'
@@ -198,7 +200,7 @@ export async function PlatformWorkspace({workspace='crew'}:{workspace?:EventComm
         {!recommendationsResult.data?.length&&<p className="text-sm text-muted-foreground">Geen open planningvoorstellen.</p>}
         {(recommendationsResult.data||[]).slice(0,12).map(r=><div key={r.id} className="rounded-xl border p-3">
           <p className="font-semibold">{profileName.get(r.recommended_user_id)} → {workplaceName.get(r.workplace_id)||'Werkplek'}</p>
-          <p className="text-xs text-muted-foreground">{eventName.get(r.event_id)} · score {r.score} · {new Date(r.scheduled_start).toLocaleString('nl-BE')}</p>
+          <p className="text-xs text-muted-foreground">{eventName.get(r.event_id)} · score {r.score} · <time dateTime={r.scheduled_start}>{operationalClock(r.scheduled_start,locale)}</time></p>
           <div className="mt-2 flex gap-2"><form action={applyPlanningRecommendation}><input type="hidden" name="recommendation_id" value={r.id}/><button className="rounded-lg bg-emerald-700 px-3 py-2 text-xs font-bold text-white">TOEPASSEN</button></form><form action={dismissPlanningRecommendation}><input type="hidden" name="recommendation_id" value={r.id}/><button className="rounded-lg border px-3 py-2 text-xs font-bold">AFWIJZEN</button></form></div>
         </div>)}
       </article>
@@ -228,12 +230,12 @@ export async function PlatformWorkspace({workspace='crew'}:{workspace?:EventComm
           <button className="rounded-xl bg-violet-600 p-3 font-bold text-white sm:col-span-2">KOSTENTARIEF OPSLAAN</button>
         </form>
         <p className="text-xs text-muted-foreground">Kosten blijven indicatieve operationele schattingen tot officiële loon- en toeslagregels zijn geconfigureerd.</p>
-        {(reportsResult.data||[]).slice(0,5).map(r=><div key={r.id} className="rounded-xl border p-3 text-sm"><b>{eventName.get(r.event_id)||'Evenement'}</b><p className="text-xs text-muted-foreground">{new Date(r.generated_at).toLocaleString('nl-BE')} · {r.generation_kind}</p></div>)}
+        {(reportsResult.data||[]).slice(0,5).map(r=><div key={r.id} className="rounded-xl border p-3 text-sm"><b>{eventName.get(r.event_id)||'Evenement'}</b><p className="text-xs text-muted-foreground"><time dateTime={r.generated_at}>{operationalClock(r.generated_at,locale)}</time> · {r.generation_kind}</p></div>)}
       </article>
 
       <article className="space-y-3 rounded-2xl border p-4">
         <div><h2 className="text-xl font-black">{platformModuleHelp('assets').label}</h2><p className="text-sm text-muted-foreground">{platformModuleHelp('assets').description}</p></div>
-        {(inventoryResult.data||[]).slice(0,20).map(item=><details key={item.id} className="rounded-xl border p-3"><summary className="cursor-pointer font-semibold">{item.name} · {item.available_quantity}/{item.total_quantity}</summary><form action={updateAssetMetadata} className="mt-3 grid gap-2 sm:grid-cols-2"><input type="hidden" name="item_id" value={item.id}/><input name="asset_code" defaultValue={item.asset_code||''} placeholder="Assetcode" className={input}/><input name="barcode" defaultValue={item.barcode||''} placeholder="Barcode / QR" className={input}/><input name="serial_number" defaultValue={item.serial_number||''} placeholder="Serienummer" className={input}/><input name="location_label" defaultValue={item.location_label||''} placeholder="Locatie" className={input}/><input name="maintenance_due_at" type="datetime-local" defaultValue={item.maintenance_due_at?new Date(item.maintenance_due_at).toISOString().slice(0,16):''} className={input}/><input name="reorder_threshold" type="number" min="0" defaultValue={item.reorder_threshold} className={input}/><input name="unit_cost" type="number" min="0" step="0.01" defaultValue={item.unit_cost_cents==null?'':item.unit_cost_cents/100} placeholder="Eenheidskost €" className={input}/><input name="asset_notes" defaultValue={item.asset_notes||''} placeholder="Assetnotitie" className={input}/><button className="rounded-xl border p-3 font-bold sm:col-span-2">ASSET OPSLAAN</button></form></details>)}
+        {(inventoryResult.data||[]).slice(0,20).map(item=><details key={item.id} className="rounded-xl border p-3"><summary className="cursor-pointer font-semibold">{item.name} · {item.available_quantity}/{item.total_quantity}</summary><form action={updateAssetMetadata} className="mt-3 grid gap-2 sm:grid-cols-2"><input type="hidden" name="item_id" value={item.id}/><input name="asset_code" defaultValue={item.asset_code||''} placeholder="Assetcode" className={input}/><input name="barcode" defaultValue={item.barcode||''} placeholder="Barcode / QR" className={input}/><input name="serial_number" defaultValue={item.serial_number||''} placeholder="Serienummer" className={input}/><input name="location_label" defaultValue={item.location_label||''} placeholder="Locatie" className={input}/><AssetMaintenanceField key={item.maintenance_due_at??'none'} stored={item.maintenance_due_at} locale={locale}/><input name="reorder_threshold" type="number" min="0" defaultValue={item.reorder_threshold} className={input}/><input name="unit_cost" type="number" min="0" step="0.01" defaultValue={item.unit_cost_cents==null?'':item.unit_cost_cents/100} placeholder="Eenheidskost €" className={input}/><input name="asset_notes" defaultValue={item.asset_notes||''} placeholder="Assetnotitie" className={input}/><button className="rounded-xl border p-3 font-bold sm:col-span-2">ASSET OPSLAAN</button></form></details>)}
       </article>
     </section>
 
@@ -294,7 +296,7 @@ export async function PlatformWorkspace({workspace='crew'}:{workspace?:EventComm
         </div>
         <div className="rounded-xl border p-3 text-sm"><b>{t.environments}</b><p className="mt-1 text-muted-foreground">{t.separation}</p></div>
         <div className="rounded-xl border p-3 text-sm"><b>Recovery readiness</b><pre className="mt-2 overflow-auto whitespace-pre-wrap text-xs text-muted-foreground">{JSON.stringify(recoveryResult.data,null,2)}</pre></div>
-        {(versionsResult.data||[]).map(v=><div key={v.id} className="rounded-xl border p-3 text-sm"><div className="flex flex-wrap items-center justify-between gap-2"><div><b>{v.kind}</b><p className="text-xs text-muted-foreground">{new Date(v.created_at).toLocaleString('nl-BE')} · {v.note||'zonder notitie'}</p></div><form action={restorePlatformConfiguration}><input type="hidden" name="version_id" value={v.id}/><button className="rounded-lg border border-amber-500/50 px-3 py-2 text-xs font-bold">CONFIGURATIE HERSTELLEN</button></form></div></div>)}
+        {(versionsResult.data||[]).map(v=><div key={v.id} className="rounded-xl border p-3 text-sm"><div className="flex flex-wrap items-center justify-between gap-2"><div><b>{v.kind}</b><p className="text-xs text-muted-foreground"><time dateTime={v.created_at}>{operationalClock(v.created_at,locale)}</time> · {v.note||'zonder notitie'}</p></div><form action={restorePlatformConfiguration}><input type="hidden" name="version_id" value={v.id}/><button className="rounded-lg border border-amber-500/50 px-3 py-2 text-xs font-bold">CONFIGURATIE HERSTELLEN</button></form></div></div>)}
       </article>
     </section>
   </main>
