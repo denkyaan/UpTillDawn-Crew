@@ -41,3 +41,38 @@ test('all field-help labels and descriptions have NL/FR/EN/DE runtime coverage',
   const missing=[...new Set(visible.filter(value=>/[A-Za-zÀ-ÿ]/.test(value)&&!covered.has(value)))].sort()
   assert.equal(missing.length,0,'Missing four-language field-help translations:\n'+missing.map(value=>'- '+value).join('\n'))
 })
+
+test('field and navigation help use exact known descriptions and safe fallbacks in the runtime',async()=>{
+  const [{fieldHelp,platformModuleHelp},{featureHelp,humanizeTechnicalKey}]=await Promise.all([
+    import('../lib/ui-field-help.ts'),import('../lib/ui-navigation-help.ts'),
+  ])
+  const {registerHooks}=await import('node:module')
+  const root=new URL('../',import.meta.url)
+  const hooks=registerHooks({resolve(specifier,context,next){
+    if(specifier.startsWith('@/lib/')&&context.parentURL?.startsWith(new URL('lib/',root).href))
+      return {url:new URL(specifier.slice(2)+'.ts',root).href,shortCircuit:true}
+    return next(specifier,context)
+  }})
+  let translateRuntimeUi
+  try{({translateRuntimeUi}=await import('../lib/ui-translation-runtime.ts'))}
+  finally{hooks.deregister()}
+  const fallback=fieldHelp('future_internal_column')
+  assert.equal(fallback.label,'Technisch veld')
+  assert.equal(fieldHelp('approved').label,'Goedgekeurd')
+  assert.equal(fieldHelp('enabled').label,'Bruikbaar')
+  assert.notEqual(fieldHelp('enabled').description,fieldHelp('visible').description)
+  assert.deepEqual(platformModuleHelp('status'),fieldHelp('status'),'known fallback stays specific')
+  assert.deepEqual(platformModuleHelp('future_internal_column'),fallback)
+  assert.equal(humanizeTechnicalKey('new_workplace_slot'),'New Workplace Slot')
+  const unknown=featureHelp('new_workplace_slot')
+  assert.equal(unknown.label,'New Workplace Slot')
+  assert.equal(featureHelp('new_workplace_slot','Werkpost').label,'Werkpost')
+  assert.equal(featureHelp('events','Unrelated custom label').label,'Evenementen')
+  for(const entry of [fallback,fieldHelp('approved'),fieldHelp('enabled'),featureHelp('events'),unknown,
+    ...['automations','planning','templates','reporting','assets','knowledge','qr','rollouts','recovery'].map(platformModuleHelp)]){
+    assert.ok(entry.label.trim()&&entry.description.trim())
+    const localized=['nl','fr','en','de'].map(locale=>translateRuntimeUi(entry.description,locale))
+    assert.equal(localized[0],entry.description)
+    assert.equal(new Set(localized).size,4,entry.label+' lacks a distinct description for one language')
+  }
+})
