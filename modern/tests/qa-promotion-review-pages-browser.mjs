@@ -4,6 +4,7 @@ import {readFile} from 'node:fs/promises'
 import {resolve} from 'node:path'
 import {chromium} from 'playwright'
 import {adminAdministrationHref} from '../../lib/admin-administration-navigation.ts'
+import {builtBrowserChunkEvidence} from '../tooling/chromium-source-evidence.mjs'
 
 const database='http://127.0.0.1:54321'
 assert.equal(process.env.BOT_SUPABASE_URL,database,'DISPOSABLE_CI_DATABASE_REQUIRED')
@@ -23,6 +24,26 @@ const server=createServer(async(req,res)=>{
 })
 await new Promise(r=>server.listen(0,'127.0.0.1',r))
 const origin='http://127.0.0.1:'+server.address().port
+const visualBefore=process.env.UPT_PROMOTION_VISUAL_BEFORE==='1',visualOnly=visualBefore||process.env.UPT_PROMOTION_VISUAL_ONLY==='1'
+const proof='fixture-proof.png',slow='fixture-slow.png',fast='fixture-good.png'
+const picture=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAYAAABzenr0AAAAVElEQVR4AcXBQRHAMAzAMM83CMVR/jhCaAORh6XnnPOxMDNsSExiEpOYxCQmMYlJTGISk5jEJCaxd2bYuPeyITGJSUxiEpOYxCQmMYlJTGISk5jEfg/7BvPKoy+9AAAAAElFTkSuQmCC','base64')
+const partialVisualCopy={
+ nl:'Niet alle referentiebeelden waren beschikbaar.',
+ fr:'Certaines images de référence étaient indisponibles.',
+ en:'Some reference images were unavailable.',
+ de:'Einige Referenzbilder waren nicht verfügbar.',
+}
+const visualCopy={
+ nl:['Beelden vergelijken','Vergelijking bezig…','Visuele overeenkomst','Vergelijking niet mogelijk.'],
+ fr:['Comparer les images','Comparaison en cours…','Similarité visuelle','Comparaison impossible.'],
+ en:['Compare images','Comparing…','Visual similarity','Comparison unavailable.'],
+ de:['Bilder vergleichen','Vergleich läuft…','Visuelle Ähnlichkeit','Vergleich nicht möglich.'],
+}
+const visualEvidence=visualOnly&&!visualBefore&&process.env.UPT_LOCAL_ROUTE_SOURCE_MAP==='1'?builtBrowserChunkEvidence({
+ root:resolve(import.meta.dirname,'../..'),dist:root,origin,fixture:'promotion-visual-timeout-routed',
+ tracked:['components/promotion-visual-review.tsx'],
+}):null
+
 const item=(index)=>({id:'c9b9e8c1-398d-41c6-81c4-3c33d9305'+String(index).padStart(3,'0'),assignment_id:eventId,submitted_by:actorId,submitted_at:'2034-01-02T18:35:00Z',verification_status:'pending',verification_details:{reference_check:'Fictional evidence '+index},storage_path:null})
 const items=Array.from({length:51},(_,i)=>item(i+1))
 const labels={
@@ -41,13 +62,33 @@ try{
    await ctx.routeWebSocket('**/*',ws=>ws.close())
    let mode='ready',writes=0
    const observed=[]
+   let visualPage=null
+   let imageMode='held-reference';const imageReads=[]
    await ctx.route('**/*',async r=>{
     const loc=new URL(r.request().url()),method=r.request().method(),key=loc.pathname.split('/').at(-1)
     if(loc.origin===origin&&!loc.pathname.startsWith('/api'))return r.continue()
+    if(visualOnly&&loc.origin===database&&loc.pathname.includes('/storage/v1/object/sign/work-media/')){
+     if(r.request().frame().page()!==visualPage)return r.abort()
+     const headers={'access-control-allow-origin':origin,'access-control-allow-headers':'*','access-control-allow-methods':'GET,POST,OPTIONS'}
+     assert.ok([proof,slow,fast].includes(key))
+     if(method==='OPTIONS')return r.fulfill({status:204,headers})
+     if(method==='GET'){
+      if(r.request().resourceType()==='fetch')imageReads.push(key)
+      if(r.request().resourceType()==='fetch'&&(imageMode==='held-reference'&&key===slow||imageMode==='held-proof'&&key===proof))return
+      if(imageMode==='missing-references'&&key!==proof)return r.fulfill({status:404,headers})
+      return r.fulfill({contentType:'image/png',body:picture,headers})
+     }
+     assert.equal(method,'POST')
+     return r.fulfill({json:{signedURL:'/object/sign/work-media/'+key+'?token=fixture-only'},headers})
+    }
     if((loc.origin===origin&&method==='POST')||(loc.origin===database&&(method==='PATCH'||method==='DELETE'||method==='PUT'||method==='POST'&&(!loc.pathname.startsWith('/rest/v1/rpc/')||key==='upt_admin_review_promotion_evidence'))))writes++
     if(loc.origin!==database)return r.fulfill({status:404,json:{}})
     const headers={'access-control-allow-origin':origin,'access-control-allow-headers':'*','access-control-allow-methods':'GET,POST,HEAD,OPTIONS','access-control-expose-headers':'content-range,retry-after'}
     if(method==='OPTIONS')return r.fulfill({status:204,headers})
+    if(visualOnly&&key==='promotion_evidence')return r.fulfill({json:[{...item(1),storage_path:proof}],headers:{...headers,'content-range':'0-0/1'}})
+    if(visualOnly&&key==='task_assignments')return r.fulfill({json:[{id:eventId,task_id:eventId}],headers})
+    if(visualOnly&&key==='promotion_reference_media')return r.fulfill({json:[{id:'ref1',task_id:eventId,storage_path:slow},{id:'ref2',task_id:eventId,storage_path:fast}],headers})
+    if(visualOnly&&key==='tasks')return r.fulfill({json:[{id:eventId,title:'Fixture campaign'}],headers:{...headers,'content-range':'0-0/1'}})
     if(key==='promotion_evidence'){
      const offset=Number(loc.searchParams.get('offset')||0),limit=Number(loc.searchParams.get('limit')||50)
      observed.push({offset,limit,order:loc.searchParams.get('order')})
@@ -60,10 +101,56 @@ try{
      key==='upt_chat_unread_total'||key==='upt_notification_badge_count'?0:[]
     return r.fulfill({status:200,json,headers:{...headers,'content-range':'*/0'}})
    })
-   const page=await ctx.newPage(),tap=target=>mobile?target.tap({timeout:8000}):target.click({timeout:8000})
+   let page=await ctx.newPage();const tap=target=>mobile?target.tap({timeout:8000}):target.click({timeout:8000})
    page.setDefaultTimeout(8000)
+   if(visualOnly)await page.addInitScript(()=>{const real=window.setTimeout.bind(window);window.setTimeout=(fn,ms,...a)=>real(fn,ms===3500?500:ms===12000?1800:ms,...a)})
+
    for(const path of [adminAdministrationHref('admin-promotion-discipline'),'/portals/administration/promotion-discipline']){
     mode='ready'
+    if(visualOnly){
+     await page.close()
+     page=await ctx.newPage()
+     page.setDefaultTimeout(8000)
+     visualPage=page
+     imageMode='held-reference'
+     imageReads.length=0
+     const url=origin+path+'?fixture=visual'
+     await visualEvidence?.start(page)
+     await page.goto(url)
+     const [compare,busy,score,error]=visualCopy[locale]
+     const retryComparison=page.getByRole('button',{name:compare,exact:true})
+     const compareBusy=page.getByRole('button',{name:busy,exact:true})
+     const result=page.getByText(score+': 100%',{exact:true})
+     const unavailable=page.getByRole('alert').filter({hasText:error})
+     await compareBusy.waitFor()
+     if(visualBefore){
+      await assert.rejects(result.waitFor({timeout:1100}),{name:'TimeoutError'})
+      assert.deepEqual(imageReads,[proof,slow])
+      assert.equal(await compareBusy.isDisabled(),true)
+      console.log('Reproduced held reference blocking a healthy comparison',path,locale,mobile)
+      continue
+     }
+     await result.waitFor()
+     await page.getByRole('status').getByText(partialVisualCopy[locale],{exact:true}).waitFor()
+     assert.deepEqual(imageReads,[proof,slow,fast])
+     imageMode='held-proof'
+     await tap(retryComparison)
+     await unavailable.waitFor()
+     assert.equal(await result.count(),0)
+     imageMode='missing-references'
+     await tap(retryComparison)
+     await unavailable.waitFor()
+     assert.equal(await result.count(),0)
+     imageMode='ready'
+     await tap(retryComparison)
+     await result.waitFor()
+     assert.equal(await page.getByText(partialVisualCopy[locale],{exact:true}).count(),0)
+     assert.equal(page.url(),url)
+     assert.equal(writes,0)
+     await visualEvidence?.finish(page)
+     console.log('PASS image review recovers safely without automatic verification',path,locale,mobile)
+     continue
+    }
     await page.goto(origin+path)
     const evidence=page.getByText('Fictional evidence 1',{exact:true})
     await evidence.waitFor()
@@ -100,4 +187,5 @@ try{
    }
   }finally{await ctx.close()}
  }
+ visualEvidence?.write()
 }finally{await browser?.close();await new Promise(r=>server.close(r))}
