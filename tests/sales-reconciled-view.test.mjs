@@ -39,6 +39,7 @@ test('Admin and Administration label old sales separately and never turn a filte
  const bundled={exports:{}}
  new Function('module','exports','require',outputFiles[0].text)(bundled,bundled.exports,createRequire(import.meta.url))
  const calls=[]
+ const boundedReads=new Set()
  let salesCountOverride
  const rows={
   events:[{id:event,name:'Mixed ledger',status:'completed',start_at:time}],
@@ -52,6 +53,7 @@ test('Admin and Administration label old sales separately and never turn a filte
    let result=rows[table]??[]
    const query={select:()=>query,eq(key,value){if(key==='workplace_id'||key==='is_active')result=result.filter(row=>row[key]===value);return query},
     order:()=>query,neq:()=>query,in:()=>query,range:()=>query,
+    abortSignal(signal){assert.ok(signal instanceof AbortSignal);boundedReads.add(table);return query},
     then(resolve){resolve({data:result,count:table==='sales_transactions'&&salesCountOverride!==undefined?salesCountOverride:result.length,error:null})}}
    return query
   },
@@ -89,6 +91,7 @@ test('Admin and Administration label old sales separately and never turn a filte
     assert.deepEqual(calls.at(-1),{p_event:event,p_workplace:workplace})
    }
   }
+  assert.deepEqual([...boundedReads].sort(),['sales_transactions','workplaces'])
   salesCountOverride=null
   assert.match(await page('administration',{event}),/Oude terugbetaling/,'valid visible rows survive when the exact total is absent')
   assert.doesNotMatch(await page('administration',{event}),/data-sales-transaction-count/)

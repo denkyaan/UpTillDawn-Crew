@@ -11,6 +11,7 @@ import {GlobalRegisterTemplate} from '@/components/administration/global-registe
 import {PlatformAiAssistant} from '@/components/admin/platform-ai-assistant'
 import {brusselsRecordedTime} from '@/lib/administration/roster-local-time'
 import {withRequestDeadline} from '@/lib/request-deadline'
+import {browserTimeoutSignal} from '@/lib/browser-timeout-signal'
 import {requestUiLocale} from '@/lib/server-locale'
 import {translateAppExtraUi} from '@/lib/ui-translation-catalog-app-extra'
 import {integrationManagementAccess} from '@/lib/administration/integration-management-access'
@@ -241,9 +242,9 @@ export async function SalesReport({
   if(selected&&!eventLoadError){
     // Resolve the workplace against the selected event BEFORE querying sales.
     // A stale workplace ID from another event must never produce a false €0 overview.
-    const workplaceResult=await s.from('workplaces')
+    const workplaceResult=await withRequestDeadline(3400,signal=>s.from('workplaces')
       .select('id,name,is_active')
-      .eq('event_id',selected.id)
+      .eq('event_id',selected.id).abortSignal(signal)).catch(()=>({data:null,error:true}))
     workplaceLoadError=Boolean(workplaceResult.error)
     const workplaces=workplaceResult.data||[]
     selectedWorkplaceId=workplaces.find(row=>row.id===requestedWorkplace)?.id??null
@@ -264,7 +265,10 @@ export async function SalesReport({
         .eq('event_id',selected.id)
         .order('created_at',{ascending:false}).order('id',{ascending:false})
         .range(0,999)
-      const firstPage=await (selectedWorkplaceId?firstQuery.eq('workplace_id',selectedWorkplaceId):firstQuery)
+      const unavailableLedger={data:null,error:true,count:null}
+      const ledgerDeadline=browserTimeoutSignal(5200)
+      const firstPage=await withRequestDeadline(5200,signal=>(selectedWorkplaceId?firstQuery.eq('workplace_id',selectedWorkplaceId):firstQuery)
+        .abortSignal(signal),ledgerDeadline).catch(()=>unavailableLedger)
       transactionLoadError ||= Boolean(firstPage.error)
       transactionCount=firstPage.count
       if(!Array.isArray(firstPage.data)||transactionCount!==null&&
@@ -295,7 +299,8 @@ export async function SalesReport({
             .eq('event_id',selected.id)
             .order('created_at',{ascending:false}).order('id',{ascending:false})
             .range(offset,Math.min(offset+999,transactionCount-1))
-          const next=await (selectedWorkplaceId?pageQuery.eq('workplace_id',selectedWorkplaceId):pageQuery)
+          const next=await withRequestDeadline(5200,signal=>(selectedWorkplaceId?pageQuery.eq('workplace_id',selectedWorkplaceId):pageQuery)
+            .abortSignal(signal),ledgerDeadline).catch(()=>unavailableLedger)
           const expected=Math.min(1000,transactionCount-offset)
           if(next.error||!Array.isArray(next.data)||next.count!==transactionCount||next.data.length!==expected){
             transactionLoadError=true
