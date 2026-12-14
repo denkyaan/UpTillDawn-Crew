@@ -3,6 +3,7 @@ import {createServer} from 'node:http'
 import {readFile} from 'node:fs/promises'
 import {join,resolve} from 'node:path'
 import {chromium} from 'playwright'
+import {builtBrowserChunkEvidence} from '../tooling/chromium-source-evidence.mjs'
 import {adminAdministrationLabel} from '../../lib/admin-administration-navigation.ts'
 
 const port=55419, origin='http://127.0.0.1:'+port, database='http://127.0.0.1:54321'
@@ -26,11 +27,21 @@ await new Promise(r=>server.listen(port,'127.0.0.1',r))
 let browser
 try{
  browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||undefined,args:['--no-sandbox']})
+ const salesEvidence=process.env.UPT_TICKET_IMPORT_ONLY==='1'&&process.env.UPT_LOCAL_ROUTE_SOURCE_MAP==='1'?
+  builtBrowserChunkEvidence({root:resolve(import.meta.dirname,'../..'),dist:root,origin,
+   fixture:'normalized-ticket-import-recovery',tracked:['components/administration/ticket-import-preview.tsx']}):null
  const copies={
   nl:['Eventdocumenten en bijlagen','Het gekozen evenement is niet beschikbaar. Kies een ander evenement of probeer het opnieuw.'],
   fr:['Documents d’événement et pièces jointes','L’événement sélectionné est indisponible. Choisissez un autre événement ou réessayez.'],
   en:['Event documents and attachments','The selected event is unavailable. Choose another event or try again.'],
   de:['Veranstaltungsdokumente und Anhänge','Die ausgewählte Veranstaltung ist nicht verfügbar. Wähle eine andere Veranstaltung oder versuche es erneut.'],
+ }
+ const salesBefore=process.env.UPT_TICKET_IMPORT_BEFORE==='1',salesOnly=salesBefore||process.env.UPT_TICKET_IMPORT_ONLY==='1'
+ const salesCopy={
+  nl:['Ticketverkoop opslaan is niet bevestigd','Opnieuw proberen met dezelfde gegevens','Opgeslagen'],
+  fr:['L’import des ventes n’est pas confirmé','Réessayer avec les mêmes données','Enregistrées'],
+  en:['Ticket import was not confirmed','Retry with the same details','Saved'],
+  de:['Der Ticketimport ist nicht bestätigt','Mit denselben Angaben erneut versuchen','Gespeichert'],
  }
  const catalogueOnly=process.env.UPT_TICKETING_EVENT_CATALOGUE_ONLY==='1'
  const oldest='77aa86bc-306a-4f69-be21-2fcff741642e'
@@ -51,13 +62,22 @@ try{
    const exactReads=[],docReads=[],workplaceReads=[]
    const ticketPath=origin+'/admin/management/ticketing'
    const seenPortals=[]
-   let writes=0,ticketCatalogue=false,brokenTail=false
+   let writes=0,ticketCatalogue=false,brokenTail=false,salesMode='stall'
+   const sales=[]
    await ctx.route('**/*',async r=>{
     const loc=new URL(r.request().url()), method=r.request().method(), key=loc.pathname.split('/').at(-1)
     if(loc.origin===origin&&!loc.pathname.startsWith('/api'))return r.continue()
     if(loc.origin===origin&&loc.pathname==='/api/migration/view-data'&&method==='POST'){
      assert.equal(r.request().postDataJSON().id,'external-services')
      return r.fulfill({status:200,json:{value:[]}})
+    }
+    if(salesOnly&&loc.origin===origin&&loc.pathname.endsWith('/ticketing/import')){
+     assert.equal(method,'POST')
+     const req=new Request(loc,{method,headers:r.request().headers(),body:r.request().postDataBuffer()})
+     const form=await req.formData(),file=form.get('file')
+     sales.push({eventId:form.get('eventId'),source:form.get('source'),filename:file.name,contents:await file.text()})
+     if(salesMode==='stall')return
+     return r.fulfill({status:200,json:{result:{id:listedId,inserted:salesMode==='invalid'?-1:0,skipped:salesMode==='invalid'?2:1}}})
     }
     if(method==='POST'&&(loc.pathname==='/api/migration/actions'||loc.pathname.endsWith('/ticketing/import')||key==='event_documents'))writes++
     if(loc.origin===origin&&loc.pathname.endsWith('/provider-mappings')&&method==='GET')return r.fulfill({status:200,json:{mappings:[]}})
@@ -128,6 +148,57 @@ try{
     ticketCatalogue=false
    }
    await checkCatalogue()
+   if(salesOnly){
+    const [unknown,retry,saved]=salesCopy[locale]
+    const section=page.locator('section').filter({has:page.locator('a[download="ticket-sales-example.csv"]')})
+    const chooser=section.locator('select'),source=section.locator('input:not([type=file])'),file=section.locator('input[type=file]')
+    const csv='external_id,event_id,quantity,gross_amount,currency,sold_at\nFIXTURE-001,'+listedId+',2,30.00,EUR,2026-10-30T20:00:00+01:00\n'
+    const tap=x=>mobile?x.tap():x.click()
+    const until=async count=>{for(let i=0;i<80&&sales.length<count;i++)await page.waitForTimeout(25);assert.equal(sales.length,count)}
+    page.on('dialog',dialog=>dialog.accept())
+    await page.clock.install()
+    await salesEvidence?.start(page)
+    for(const target of ['/admin/management/ticketing','/portals/administration/modules/ticketing']){
+     await page.goto(origin+target+'?source=fixture',{waitUntil:'domcontentloaded'})
+     await chooser.selectOption(listedId)
+     await file.setInputFiles({name:'ticket-fixture.csv',mimeType:'text/csv',buffer:Buffer.from(csv)})
+     const save=section.locator('button').first()
+     await save.and(section.locator('button:not([disabled])')).waitFor()
+     const before=sales.length
+     salesMode='stall'
+     await tap(save)
+     await until(before+1)
+     await page.clock.fastForward(31000)
+     if(salesBefore){
+      assert.equal(await file.isDisabled(),true)
+      assert.equal(await section.getByRole('alert').count(),0)
+      console.log('Reproduced ticket import frozen after response loss',target,locale,mobile?'mobile':'desktop')
+      continue
+     }
+     const warning=section.getByRole('alert').filter({hasText:unknown})
+     await warning.waitFor()
+     const again=section.getByRole('button',{name:retry,exact:true})
+     assert.equal(await file.isDisabled(),true)
+     assert.equal(await chooser.isDisabled(),true)
+     assert.equal(await source.isDisabled(),true)
+     assert.equal(await file.evaluate(e=>e.files[0]?.name),'ticket-fixture.csv')
+     salesMode='invalid'
+     await tap(again)
+     await until(before+2)
+     await again.and(section.locator('button:not([disabled])')).waitFor()
+     await warning.waitFor()
+     salesMode='valid'
+     await tap(again)
+     await until(before+3)
+     await section.getByRole('status').filter({hasText:saved}).waitFor()
+     assert.deepEqual(sales.slice(before),Array(3).fill({eventId:listedId,source:'eventix',filename:'ticket-fixture.csv',contents:csv}))
+     assert.equal(page.url(),origin+target+'?source=fixture')
+     assert.equal(writes,0)
+     console.log('PASS ticket import deadline and exact manual retry',target,locale,mobile?'mobile':'desktop')
+    }
+    await salesEvidence?.finish(page)
+    continue
+   }
    if(catalogueOnly)continue
    const opened=path+'?event='+eventId.toUpperCase()
    await page.goto(opened,{waitUntil:'domcontentloaded'})
@@ -180,4 +251,5 @@ try{
    console.log('PASS Admin exact and denied document events, event selector and ticket CSV preview:',locale,mobile?'mobile':'desktop')
   }finally{await ctx.close()}
  }
+ salesEvidence?.write()
 }finally{await browser?.close();await new Promise(r=>server.close(r))}

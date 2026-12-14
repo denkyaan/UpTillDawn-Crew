@@ -1,5 +1,6 @@
 "use client"
 
+import {verifiedImportReceipt} from '@/lib/administration/import-receipt'
 import {withRequestDeadline} from '@/lib/request-deadline'
 import {useRef,useState,type ChangeEvent} from "react"
 import {useRouter} from "next/navigation"
@@ -69,9 +70,9 @@ export default function InvoiceLineCsvImport({locale,drafts}:{locale:SupportedUi
    if(!retry&&!response.ok&&response.status<500&&definitiveRejection.has(result?.error)){
     setMessage(t.failed);return
    }
-   if(!response.ok||result?.documentId!==documentId||!Number.isSafeInteger(result.inserted)||!Number.isSafeInteger(result.skipped)||
-     result.inserted<0||result.skipped<0||result.inserted+result.skipped!==preview.rows.length)throw new Error()
-   setMessage(result.inserted?t.saved+": "+result.inserted:t.skipped)
+   const receipt=verifiedImportReceipt(result,preview.rows.length,{kind:"invoice-lines",documentId})
+   if(!response.ok||!receipt)throw new Error()
+   setMessage(receipt.inserted?t.saved+": "+receipt.inserted:t.skipped)
    setUnconfirmed(false);clearFile()
    router.refresh()
   }catch{setUnconfirmed(true)}
