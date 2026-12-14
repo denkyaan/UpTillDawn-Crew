@@ -36,6 +36,17 @@ const attachmentConfirmation={
  en:'Saving the attachment could not be confirmed.',
  de:'Das Speichern des Anhangs ist nicht bestätigt.',
 }
+const shellAiOnly=process.env.UPT_FINANCE_SHELL_AI_ONLY==='1'
+const shellAiLabels={
+ nl:['Administratie AI','Welke operationele problemen vragen aandacht?','Administratieve AI-assistent'],
+ fr:['IA administrative','Quels problèmes opérationnels demandent une attention ?','Assistant IA administratif'],
+ en:['Administration AI','Which operational issues need attention?','Administration AI assistant'],
+ de:['Verwaltungs-KI','Welche betrieblichen Probleme brauchen Aufmerksamkeit?','Verwaltungs-KI-Assistent'],
+}
+const panelAssets=shellAiOnly?Object.entries(JSON.parse(await readFile(resolve(root,'.vite/manifest.json'),'utf8')))
+ .filter(([path])=>path.split('?')[0].endsWith('/components/layout/admin-ai-panel.tsx')):[]
+if(shellAiOnly)assert.equal(panelAssets.length,1,'AI panel stays in a separate production chunk')
+const panelAsset=panelAssets[0]?.[1].file??null
 const ledgerDeadlineOnly=process.env.UPT_FINANCE_LEDGER_DEADLINE_ONLY==='1'
 const ledgerDeadlineBefore=ledgerDeadlineOnly&&process.env.UPT_FINANCE_LEDGER_DEADLINE_BEFORE==='1'
 const ledgerRetryCopy={
@@ -89,6 +100,7 @@ try{
   const context=await browser.newContext({locale,viewport:{width:mobile?390:1280,height:844},serviceWorkers:'block',isMobile:mobile,hasTouch:mobile})
   const page=await context.newPage()
   page.setDefaultTimeout(12_000)
+  let panelLoads=0
   let holdLedger=false,ledgerStarted=0,releaseLedger=()=>{}
   let draftSaves=0,unexpectedWrites=0,lineFixture=cataloguesOnly,incompleteLines=false,ledgerOutage=false
   let relatedFixture=false,failedRelated='',failedScan=false,expandedAttachments=false,originalFixture=''
@@ -103,6 +115,7 @@ try{
    await context.routeWebSocket('**/*',ws=>ws.close())
    await context.route('**/*',async r=>{
     const loc=new URL(r.request().url()),method=r.request().method(),key=loc.pathname.split('/').at(-1)
+    if(panelAsset&&loc.origin===origin&&loc.pathname==='/'+panelAsset)panelLoads++
     if(loc.origin===origin&&!loc.pathname.startsWith('/api'))return r.continue()
     if(loc.origin===origin&&method==='POST'&&loc.pathname==='/api/migration/actions'){
      const action=r.request().headers()['x-uptilldawn-action-hint']
@@ -183,6 +196,36 @@ try{
     if((r.request().headers().accept||'').includes('application/vnd.pgrst.object')&&Array.isArray(json))json=json[0]??null
     return r.fulfill({status:200,json,headers:{...headers,'content-range':Array.isArray(json)&&json.length===0?'*/0':'0-0/'+(Array.isArray(json)?json.length:1)}})
    })
+   if(shellAiOnly){
+    const [officeLabel,adminInput,officeTitle]=shellAiLabels[locale]
+    for(const target of [finance,'/portals/administration/finance']){
+     const url=origin+target
+     const loaded=panelLoads
+     await page.goto(url,{waitUntil:'domcontentloaded'})
+     const launcher=page.locator('button[aria-expanded].bg-violet-600').filter({has:page.locator('span[class="sm:hidden"]')})
+     await launcher.waitFor()
+     assert.equal(panelLoads,loaded,'the closed panel does not load its client chunk')
+     await (mobile?launcher.tap():launcher.click())
+     await page.getByPlaceholder(adminInput,{exact:true}).waitFor()
+     assert.ok(panelLoads>loaded,'opening the panel loads its client chunk')
+     const workspaceTabs=launcher.locator('xpath=..').locator('button[aria-pressed]')
+     assert.equal(await workspaceTabs.count(),2)
+     const officeTab=workspaceTabs.last()
+     assert.ok((await officeTab.textContent())?.trim(),officeLabel)
+     await (mobile?officeTab.tap():officeTab.click())
+     await page.getByRole('heading',{name:officeTitle,exact:true}).waitFor()
+     const adminTab=workspaceTabs.first()
+     await (mobile?adminTab.tap():adminTab.click())
+     await page.getByPlaceholder(adminInput,{exact:true}).waitFor()
+     await page.evaluate(()=>window.dispatchEvent(new CustomEvent('uptilldawn-navigation-expanded',{detail:{open:true}})))
+     await page.getByPlaceholder(adminInput,{exact:true}).waitFor({state:'detached'})
+     assert.equal(await launcher.getAttribute('aria-expanded'),'false')
+     assert.equal(page.url(),url)
+     assert.equal(draftSaves+unexpectedWrites,0)
+     console.log('PASS AI client panel stays lazy and keeps both workspaces',target,locale,mobile?'mobile':'desktop')
+    }
+    continue
+   }
    if(ledgerDeadlineOnly){
     for(const target of [finance,'/portals/administration/finance']){
      const url=origin+target+'?fixture=ledger'
