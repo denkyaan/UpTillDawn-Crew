@@ -26,6 +26,16 @@ const server=createServer(async(req,res)=>{
 await new Promise(r=>server.listen(0,'127.0.0.1',r))
 const origin='http://127.0.0.1:'+server.address().port
 const labelsOnly=process.env.UPT_BANK_PROVIDER_LABELS_ONLY==='1'
+const pontoOnly=process.env.UPT_BANK_PONTO_ACCOUNTS_ONLY==='1'
+const pontoBefore=process.env.UPT_BANK_PONTO_ACCOUNTS_BEFORE==='1'
+const pontoCopy={
+ nl:['Ponto · Banktransacties ophalen','Rekeningen laden…','Rekeningen ophalen mislukt. Controleer de Ponto-verbinding of banktoestemming.','Rekeningen vernieuwen','Banktransacties ophalen'],
+ fr:['Ponto · Importer les opérations bancaires','Chargement des comptes…',"Impossible de charger les comptes. Vérifiez Ponto ou l'autorisation bancaire.",'Actualiser les comptes','Importer les opérations'],
+ en:['Ponto · Import bank transactions','Loading accounts…','Could not load accounts. Check your Ponto connection or account consent.','Refresh accounts','Fetch bank transactions'],
+ de:['Ponto · Bankbuchungen abrufen','Konten werden geladen…','Konten konnten nicht geladen werden. Ponto-Zugang oder Zustimmung prüfen.','Konten aktualisieren','Bankbuchungen abrufen'],
+}
+const pontoAccounts=['123e4567-e89b-42d3-a456-426614174000','123e4567-e89b-42d3-a456-426614174001']
+
 const labelCopy={
  nl:['Evenementnamen zijn niet beschikbaar.','Evenementnamen opnieuw laden'],
  fr:['Les noms des événements sont indisponibles.','Recharger les noms des événements'],
@@ -40,8 +50,8 @@ const rows=Array.from({length:501},(_,n)=>({id:'10000000-0000-4000-8000-'+(n+1).
 const bankId='20000000-0000-4000-8000-000000000001'
 const navigation={nl:['Vorige','Volgende'],fr:['Précédente','Suivante'],en:['Previous','Next'],de:['Zurück','Weiter']}
 const evidence=process.env.UPT_LOCAL_ROUTE_SOURCE_MAP==='1'?await builtBrowserChunkEvidence({
- root:resolve(import.meta.dirname,'../..'),dist:root,origin,fixture:longHistory?'provider-settlement-page-routed':settlementOnly?'provider-settlement-retry-routed':'provider-transaction-report-routed',
- tracked:settlementOnly||longHistory?['components/administration/provider-bank-settlement-workspace.tsx','lib/request-deadline.ts']:
+ root:resolve(import.meta.dirname,'../..'),dist:root,origin,fixture:pontoOnly?'ponto-account-retry-routed':longHistory?'provider-settlement-page-routed':settlementOnly?'provider-settlement-retry-routed':'provider-transaction-report-routed',
+ tracked:pontoOnly?['components/administration/ponto-bank-import.tsx']:settlementOnly||longHistory?['components/administration/provider-bank-settlement-workspace.tsx','lib/request-deadline.ts']:
   ['components/administration/provider-transaction-workspace.tsx','lib/administration/provider-transaction-overview.ts'],
 }):null
 const settlementCopy={
@@ -63,15 +73,27 @@ try{
   let releaseSettlement=()=>{}
   try{
    if(settlementOnly)await page.clock.install()
+   if(pontoOnly)await page.addInitScript(()=>{
+    const real=window.setTimeout.bind(window)
+    window.setTimeout=(fn,ms,...args)=>real(fn,ms===12000?1250:ms,...args)
+   })
    await ctx.addCookies([{name:'sb-127-auth-token',value:'base64-'+encode(session),url:origin},{name:'uptilldawn-language',value:locale,url:origin},{name:'uptilldawn-language-source',value:'account',url:origin}])
    await ctx.routeWebSocket('**/*',ws=>ws.close())
    let changes=0,mode='ready',reportReads=0,settlementReads=0,eventLabelReads=0,labelFailure=false
+   let pontoMode='held',pontoReads=0
    await ctx.route('**/*',async r=>{
     const loc=new URL(r.request().url()),method=r.request().method(),key=loc.pathname.split('/').at(-1)
     if(loc.origin===origin&&!loc.pathname.startsWith('/api'))return r.continue()
     if(loc.origin===origin&&method==='POST'&&loc.pathname==='/api/migration/view-data'){
      const key=r.request().postDataJSON().id
      return r.fulfill({json:{value:key==='external-services-view'?{access:{ok:false},lookup:{available:false,rows:[]},events:null,oauthStorageReady:false,weeztixReady:false,oauthReady:{sumup:false,peppol:false}}:[]}})
+    }
+    if(pontoOnly&&loc.origin===origin&&loc.pathname==='/api/administration/integrations/ponto'){
+     if(method!=='GET'){changes++;return r.abort()}
+     pontoReads++
+     if(pontoMode==='held')return
+     if(pontoMode==='failed')return r.fulfill({status:503,json:{}})
+     return r.fulfill({json:{accounts:pontoAccounts.map(id=>({id}))}})
     }
     if(loc.origin===origin&&method==='GET'&&key==='provider-settlements'){
      settlementReads++
@@ -101,7 +123,7 @@ try{
      return r.fulfill({status:200,json:[{id:previousEventId,name:oldMappedName}],headers})
     }
     let json=key==='upt_current_session_context'?[profile]:loc.pathname==='/auth/v1/user'?actor:
-     key==='upt_is_admin'||key==='upt_can_manage_administration'?true:
+     key==='upt_is_admin'||key==='upt_can_manage_administration'||pontoOnly&&key==='upt_can_manage_integrations'?true:
      key==='upt_chat_unread_total'||key==='upt_notification_badge_count'?0:
      key==='events'?(labelsOnly?[event]:[event,{...event,id:previousEventId,name:'Fictief vorig evenement'}]):[]
     if((r.request().headers().accept||'').includes('application/vnd.pgrst.object')&&Array.isArray(json))json=json[0]??null
@@ -116,6 +138,50 @@ try{
     const before=reportReads
     const target=origin+path+'?fixture=finance'
     await evidence?.start(page)
+    if(pontoOnly){
+     pontoMode='held'
+     const [title,loading,failed,refreshName,importName]=pontoCopy[locale]
+     const panel=page.getByRole('region',{name:title,exact:true})
+     const press=control=>mobile?control.tap():control.click()
+     const beforePonto=pontoReads
+     await page.goto(target,{waitUntil:'domcontentloaded'})
+     await panel.getByText(loading,{exact:true}).waitFor()
+     if(pontoBefore){
+      await assert.rejects(panel.getByRole('alert').waitFor({timeout:1500}),{name:'TimeoutError'})
+      assert.equal(pontoReads,beforePonto+1)
+      assert.equal(await panel.getByRole('button',{name:refreshName,exact:true}).count(),0)
+      assert.equal(changes,0)
+      await evidence?.finish(page)
+      console.log('Reproduced: Ponto account lookup has no recovery while held',path,locale,mobile?'mobile':'desktop')
+      continue
+     }
+     await panel.getByRole('alert').getByText(failed,{exact:true}).waitFor()
+     const refreshButton=panel.getByRole('button',{name:refreshName,exact:true})
+     const importButton=panel.getByRole('button',{name:importName,exact:true})
+     assert.equal(await importButton.isDisabled(),true)
+     pontoMode='ready'
+     await press(refreshButton)
+     const selected=panel.getByRole('combobox')
+     await selected.waitFor()
+     assert.equal(await importButton.isEnabled(),true)
+     await selected.selectOption(pontoAccounts[1])
+     pontoMode='failed'
+     await press(refreshButton)
+     await panel.getByText(failed,{exact:true}).waitFor()
+     assert.equal(await importButton.isDisabled(),true)
+     assert.equal(await selected.isDisabled(),true)
+     pontoMode='ready'
+     await press(refreshButton)
+     await selected.waitFor()
+     assert.equal(await selected.inputValue(),pontoAccounts[1])
+     assert.equal(await importButton.isEnabled(),true)
+     assert.equal(pontoReads,beforePonto+4)
+     assert.equal(page.url(),target)
+     assert.equal(changes,0)
+     await evidence?.finish(page)
+     console.log('PASS Ponto account retries keep same portal and preserve a verified selection',path,locale,mobile?'mobile':'desktop')
+     continue
+    }
     if(longHistory){
      const [title]=settlementCopy[locale]
      const [previous,next]=navigation[locale]

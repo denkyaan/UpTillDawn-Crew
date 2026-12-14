@@ -2,6 +2,7 @@
 import {useEffect,useState,useSyncExternalStore} from "react"
 import type {SupportedUiLocale} from "@/lib/locale-preferences"
 import {activeUiLocale,LANGUAGE_APPLIED_EVENT} from "@/lib/locale-preferences"
+import {withRequestDeadline} from "@/lib/request-deadline"
 
 function subscribeLanguage(callback:()=>void){window.addEventListener(LANGUAGE_APPLIED_EVENT,callback);return()=>window.removeEventListener(LANGUAGE_APPLIED_EVENT,callback)}
 type Account={id:string}
@@ -19,17 +20,22 @@ export default function PontoBankImport({initialLocale}:{initialLocale:Supported
  const [accountId,setAccountId]=useState(""),[cursor,setCursor]=useState<string|null>(null)
  const [loading,setLoading]=useState(true),[busy,setBusy]=useState(false)
  const [issue,setIssue]=useState(""),[result,setResult]=useState<Result|null>(null)
+ const [accountsConfirmed,setAccountsConfirmed]=useState(false)
  async function loadAccounts(signal?:AbortSignal){
-  setLoading(true);setIssue("");setResult(null)
+  if(signal?.aborted)return
+  setLoading(true);setAccountsConfirmed(false);setIssue("");setResult(null)
   try{
-   const response=await fetch("/api/administration/integrations/ponto",{credentials:"same-origin",cache:"no-store",signal})
+   const {response,data}=await withRequestDeadline(12_000,async requestSignal=>{
+    const response=await fetch("/api/administration/integrations/ponto",{credentials:"same-origin",cache:"no-store",signal:requestSignal})
+    return {response,data:response.ok?await response.json() as unknown:null}
+   },signal)
    if(!response.ok){setIssue(response.status===409?"not_configured":"load_failed");return}
-   const data:unknown=await response.json()
    if(!data||typeof data!=="object"||!("accounts" in data)||!Array.isArray(data.accounts)||
       data.accounts.some((a:unknown)=>!a||typeof a!=="object"||!("id" in a)))throw Error("Invalid accounts")
    const valid=data.accounts as Account[]
    if(valid.some(a=>typeof a.id!=="string"||!idPattern.test(a.id)))throw Error("Invalid accounts")
    setAccounts(valid)
+   setAccountsConfirmed(true)
    setAccountId(previous=>valid.some(a=>a.id===previous)?previous:valid[0]?.id??"")
    setCursor(null)
   }catch{if(!signal?.aborted)setIssue("load_failed")}
@@ -37,7 +43,7 @@ export default function PontoBankImport({initialLocale}:{initialLocale:Supported
  }
  useEffect(()=>{const controller=new AbortController();void Promise.resolve().then(()=>loadAccounts(controller.signal));return()=>controller.abort()},[])
  async function importPage(){
-  if(!idPattern.test(accountId)||busy)return
+  if(!accountsConfirmed||!idPattern.test(accountId)||busy)return
   setBusy(true);setIssue("");setResult(null)
   try{
    const response=await fetch("/api/administration/integrations/ponto",{
@@ -67,13 +73,13 @@ export default function PontoBankImport({initialLocale}:{initialLocale:Supported
     {accounts.length>0&&<label className="block space-y-1 text-sm">
      <span>{t.account}</span>
      <select className="min-h-11 w-full rounded-lg border bg-background px-3" value={accountId}
-      disabled={busy} onChange={e=>{setAccountId(e.target.value);setCursor(null);setResult(null)}}>
+      disabled={busy||!accountsConfirmed} onChange={e=>{setAccountId(e.target.value);setCursor(null);setResult(null)}}>
       {accounts.map((a,index)=><option key={a.id} value={a.id}>{t.account} {index+1} · …{a.id.slice(-6)}</option>)}
      </select>
     </label>}
     {accounts.length===0&&!issue&&<p className="text-sm text-muted-foreground">{t.noAccount}</p>}
     <div className="flex flex-wrap gap-2">
-     <button type="button" disabled={busy||accounts.length===0||(result!==null&&result.nextCursor===null)}
+     <button type="button" disabled={busy||!accountsConfirmed||accounts.length===0||(result!==null&&result.nextCursor===null)}
       className="min-h-11 rounded-lg bg-violet-600 px-4 py-2 text-sm font-semibold text-white disabled:opacity-50"
       onClick={()=>void importPage()}>{busy?t.working:cursor?t.more:t.import}</button>
      <button type="button" disabled={busy} className="min-h-11 rounded-lg border px-3 py-2 text-xs font-medium"
