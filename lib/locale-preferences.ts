@@ -15,11 +15,16 @@ export function parseUiLocale(value:string|null|undefined):SupportedUiLocale|nul
 
 export function parseAcceptLanguage(value:string|null|undefined):SupportedUiLocale|null{
   if(!value)return null
+  let best:SupportedUiLocale|null=null, weight=0
   for(const part of value.split(',')){
-    const locale=parseUiLocale(part.split(';')[0])
-    if(locale)return locale
+    const [range,quality]=part.split(';')
+    const locale=parseUiLocale(range)
+    if(!locale)continue
+    const q=quality===undefined?1:Number(/^\s*q\s*=\s*(0(?:\.\d{0,3})?|1(?:\.0{0,3})?)\s*$/i.exec(quality)?.[1])
+    // q=0 is an explicit refusal. Keep header order for equal preferences.
+    if(q>weight){weight=q;best=locale}
   }
-  return null
+  return best
 }
 
 export function deviceUiLocale():SupportedUiLocale{
