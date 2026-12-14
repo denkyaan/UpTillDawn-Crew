@@ -10,6 +10,8 @@ import {disposableMainRegisterProfile} from '../scripts/main-writable-release-pr
 
 const port=Number(process.env.UPT_SALES_SCOPE_BROWSER_PORT||55324)
 assert.ok(Number.isInteger(port)&&port>=55324&&port<=55339)
+const verifyStall=process.env.UPT_SALES_STALLED_READS_ONLY==='1'
+const reproduceStall=verifyStall&&process.env.UPT_SALES_STALLED_READS_BEFORE==='1'
 const origin='http://127.0.0.1:'+port
 const packaged=process.env.UPT_SALES_PACKAGED_FIXTURE==='1'
 if(packaged)assert.equal(process.env.BOT_SUPABASE_URL,'http://127.0.0.1:54321','DISPOSABLE_CI_DATABASE_REQUIRED')
@@ -140,6 +142,8 @@ try{
     await ctx.routeWebSocket('**/*',ws=>ws.close())
     let closeMode=false,reviewClosed=false,closureWrites=[],olderReads=[],reviewWrites=[],reviewPending=false,receiptReads=[],receiptMode='exact',outage='',salesReads=[],documentReads=0,writes=[],registerReads=[],reportMode='inactive',priceMode='empty',priceReads=[],signReads=[],opened=[]
     let closeoutReads=[],closeoutStored=null
+    const held=[]
+    const stall=r=>new Promise(resolve=>held.push(async()=>{await r.abort().catch(()=>{});resolve()}))
     const headers={'access-control-allow-origin':origin,'access-control-allow-headers':'*','access-control-allow-methods':'GET,POST,HEAD,OPTIONS',
       'access-control-expose-headers':'Content-Range, Retry-After','retry-after':'0'}
     await ctx.route('**/*',async r=>{
@@ -203,6 +207,7 @@ try{
       const input=r.request().postDataJSON();receiptReads.push(input)
       const receiptId=reportMode==='many-cases'?reviewRows[10].receiptId:receiptRef
       assert.deepEqual(input,{p_event:eventId,p_workplace:workplace,p_receipt:receiptId})
+      if(receiptMode==='stall')return stall(r)
       if(receiptMode==='down')return r.fulfill({status:503,json:{message:'receipt test outage'},headers})
       if(receiptMode==='absent')return r.fulfill({status:200,json:null,headers})
       const receipt={eventId,workplaceId:receiptMode==='wrong-place'?archived:workplace,receiptId,station:'merch',
@@ -215,6 +220,7 @@ try{
       registerReads.push(input)
       assert.equal(input.p_event,eventId)
       assert.ok(input.p_workplace===null||input.p_workplace===workplace)
+      if(reportMode==='stall')return stall(r)
       if(reportMode==='inactive')return r.fulfill({status:200,json:{status:'not_active'},headers})
       const scoped=input.p_workplace!==null,empty=values(0,0,0,0,0),merch=reportMode==='many-cases'?values(22,1238,1240,0,0):reportMode==='cash-changed'?values(2,1338,1340,0,0):reportMode==='invalid-money'?values(1,1238,1500,0,0):values(1,1238,1240,0,0)
       const own=reportMode==='bar-only'?values(1,0,0,0,8):merch
@@ -274,6 +280,48 @@ try{
      const blocked=base+'&workplace='+archived
      const scoped=base+'&workplace='+workplace
      salesReads=[];documentReads=0;outage=''
+     if(verifyStall){
+      for(const check of ['report','receipt']){
+       reportMode=check==='report'?'stall':'confirmed'
+       receiptMode=check==='receipt'?'stall':'exact'
+       const target=scoped+'&registerReport=1&receipt='+receiptRef
+       await go(target)
+       for(let i=0;!held.length&&i<480;i++)await new Promise(r=>setTimeout(r,25))
+       assert.ok(held.length)
+       const wrapper=page.locator('[data-sales-report]')
+       const panel=page.locator('[data-own-register-report]')
+       const receipt=panel.locator('[data-own-register-receipt]')
+       const confirmed=receipt.locator('[data-own-register-receipt-confirmed]')
+       if(reproduceStall){
+        await assert.rejects(wrapper.waitFor({timeout:4200}),{name:'TimeoutError'})
+       }else{
+        await wrapper.waitFor({timeout:5500})
+        if(check==='report'){
+         await panel.getByText(reportCopy[locale][2],{exact:true}).waitFor()
+         assert.equal(await panel.locator('dd').count(),0)
+        }else{
+         await panel.locator('dd').first().waitFor()
+         await receipt.getByText(receiptLoadWords[locale][0],{exact:true}).waitFor()
+         assert.equal(await confirmed.count(),0)
+        }
+        reportMode='confirmed';receiptMode='exact'
+        const reload=check==='receipt'?receipt.getByRole('button',{name:receiptLoadWords[locale][1],exact:true})
+         :panel.getByRole('button',{name:cashReload[locale],exact:true})
+        await click(reload)
+        await confirmed.waitFor()
+        assert.equal(page.url(),target)
+        assert.match(await confirmed.textContent(),/Original Shirt/)
+       }
+       await Promise.all(held.splice(0).map(stop=>stop()))
+       assert.deepEqual(writes,[])
+       assert.deepEqual(reviewWrites,[])
+       assert.deepEqual(closureWrites,[])
+       console.log(reproduceStall?'REPRO secondary read hides register report':'PASS register remains scoped and retry restores the exact receipt',
+        check,portal,locale,mobile?'mobile':'desktop')
+      }
+      checked++
+      continue
+     }
      if(closeoutSurface){
       closeoutReads=[];closeoutStored=null;reportMode='confirmed'
       const path=scoped+'&registerReport=1'
