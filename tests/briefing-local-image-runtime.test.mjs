@@ -97,3 +97,31 @@ test('invalid file signatures stop before decode while a PDF goes straight to th
  assert.equal(calls[0][1],pdf)
  assert.equal(calls[0][2],'deu')
 })
+
+test('a late bitmap after timeout is closed without reaching canvas or OCR',async t=>{
+ const {calls,bitmap}=browserFixture(t)
+ const schedule=globalThis.setTimeout
+ t.mock.method(globalThis,'setTimeout',(fn,ms,...args)=>schedule(fn,ms===15_000?20:ms,...args))
+ let finish
+ const decoding=new Promise(resolve=>{finish=resolve})
+ t.mock.method(globalThis,'createImageBitmap',()=>decoding)
+ await assert.rejects(importBriefingLocally(file('crew.jpg','image/jpeg',jpeg),'en'),{name:'TimeoutError'})
+ finish(bitmap)
+ await new Promise(resolve=>setImmediate(resolve))
+ assert.deepEqual(calls,[['close']])
+})
+
+test('an encoding timeout clears the canvas and releases the bitmap once',async t=>{
+ const {calls,canvas}=browserFixture(t)
+ const schedule=globalThis.setTimeout
+ t.mock.method(globalThis,'setTimeout',(fn,ms,...args)=>schedule(fn,ms===15_000?20:ms,...args))
+ let finish
+ canvas.toBlob=callback=>{finish=callback}
+ await assert.rejects(importBriefingLocally(file('crew.jpg','image/jpeg',jpeg),'en'),{name:'TimeoutError'})
+ assert.equal(typeof finish,'function')
+ assert.deepEqual([canvas.width,canvas.height],[0,0])
+ finish(new Blob([new Uint8Array(png)],{type:'image/png'}))
+ await new Promise(resolve=>setImmediate(resolve))
+ assert.equal(calls.filter(c=>c[0]==='close').length,1)
+ assert.equal(calls.some(c=>c[0]==='recognize'),false)
+})

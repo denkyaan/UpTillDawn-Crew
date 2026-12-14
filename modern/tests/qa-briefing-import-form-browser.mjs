@@ -53,6 +53,7 @@ const copy={
  en:['Read this file again','Text too long','Remove imported attachments (keep text)','Too many attachments'],
  de:['Diese Datei erneut lesen','Text zu lang','Importierte Anhänge entfernen (Text behalten)','Zu viele Anhänge'],
 }
+const timeouts={nl:"Het lezen duurt te lang",fr:"La lecture prend trop de temps",en:"Reading is taking too long",de:"Das Lesen dauert zu lange"}
 const fieldLabels={
  nl:['Briefingbestand','Titel','Instructies'],
  fr:['Fichier du briefing','Titre','Instructions'],
@@ -154,9 +155,37 @@ try{
    assert.equal(await body.inputValue(),'Office title')
    await (mobile?save.tap():save.click())
    assert.deepEqual(await page.evaluate(()=>window.submitted[2]),['Office title','',['manual.png']])
+   const browserPng=await page.evaluate(()=>document.createElement('canvas').toDataURL('image/png').split(',')[1])
+   const scan={...manual,buffer:Buffer.from(browserPng,'base64')}
+   await page.evaluate(()=>{
+    const schedule=window.setTimeout.bind(window)
+    window.setTimeout=(fn,ms,...args)=>schedule(fn,ms===15_000?50:ms,...args)
+    window.fixtureDecoder=window.createImageBitmap
+    window.fixtureEncoder=HTMLCanvasElement.prototype.toBlob
+    window.createImageBitmap=()=>new Promise(()=>{})
+   })
+   for(const stage of ['decode','encode']){
+    if(stage==='encode')await page.evaluate(()=>{
+     window.createImageBitmap=window.fixtureDecoder
+     HTMLCanvasElement.prototype.toBlob=()=>{}
+    })
+    await input.setInputFiles(scan)
+    await button.waitFor()
+    assert.equal(await page.getByRole("status").filter({hasText:timeouts[locale]}).isVisible(),true)
+    assert.equal(await input.isEnabled(),true)
+    assert.equal(await input.evaluate(field=>field.files[0]?.name),'manual.png')
+    assert.equal(await body.inputValue(),'Office title')
+    assert.deepEqual(await page.evaluate(()=>window.ocr),['original.pdf','original.pdf'])
+   }
+   await page.evaluate(()=>{HTMLCanvasElement.prototype.toBlob=window.fixtureEncoder})
+   await (mobile?button.tap():button.click())
+   await page.waitForFunction(()=>window.ocr.length===3)
+   await alert.waitFor()
+   assert.equal(await input.isEnabled(),true)
+   assert.deepEqual(await page.evaluate(()=>window.ocr),['original.pdf','original.pdf','manual.png'])
    assert.deepEqual(unexpected,[])
    await evidence?.finish(page)
-   console.log(JSON.stringify({locale,mobile,retriedSameFile:true,oversizeBlocked:true,exactMaximumAccepted:true,attachmentBudgetVerified:true,retainedTextAndManualFile:true,externalRequests:0}))
+   console.log(JSON.stringify({locale,mobile,retriedSameFile:true,oversizeBlocked:true,exactMaximumAccepted:true,attachmentBudgetVerified:true,retainedTextAndManualFile:true,decoderAndEncoderTimeoutRetry:true,externalRequests:0}))
   }finally{await page.close()}
  }
  evidence?.write()

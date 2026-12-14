@@ -12,10 +12,10 @@ const templateLabels={
  de:{button:'Crewbriefing-Vorlage verwenden',confirm:'Vorhandenen Titel und Text durch die Crewbriefing-Vorlage ersetzen?',success:'Vorlage eingefügt. Ersetzen Sie vor der Veröffentlichung alle Felder in [ ] durch die korrekten Eventinformationen.',review:'Zu prüfende Felder',ready:'Briefing bereit zur Prüfung',titleMissing:'Titel fehlt',bodyMissing:'Anweisungen fehlen',importTitle:'Titel',importBody:'Anweisungen',importJoin:' und ',importDone:'importiert. Prüfen Sie das Briefing vor dem Speichern.',importImages:'eingebettete Bilder werden automatisch als Anhänge gespeichert. Prüfen Sie alles vor dem Speichern.',importEmpty:'Kein lesbarer Briefingtext gefunden. Prüfen Sie die Datei oder füllen Sie das Briefing manuell aus.',importReading:'Datei wird gelesen…',importFailed:'Analyse fehlgeschlagen.',importHeading:'Briefing importieren',importDescription:'Auf diesem Gerät offline und ohne externe KI-API importieren. Titel und Anweisungen vor dem Speichern prüfen.',importFormats:'PDF, DOCX, PPTX, XLSX, TXT, CSV, JPG, PNG oder WEBP · maximal 20 MB. Bilder aus DOCX-, PPTX- und XLSX-Dateien werden nach Möglichkeit automatisch angehängt.',titlePlaceholder:'Titel'}
 } as const
 const recoveryCopy={
- nl:{remove:'Importbijlagen losmaken (tekst behouden)',retry:'Dit bestand opnieuw lezen',tooLong:'Tekst te lang. Kort de instructies in tot maximaal {limit} tekens om op te slaan. De tekst is niet automatisch ingekort tot die limiet.'},
- fr:{remove:'Retirer les pièces jointes importées (garder le texte)',retry:'Relire ce fichier',tooLong:'Texte trop long. Réduisez les instructions à {limit} caractères maximum pour enregistrer. Le texte n’a pas été raccourci automatiquement à cette limite.'},
- en:{remove:'Remove imported attachments (keep text)',retry:'Read this file again',tooLong:'Text too long. Shorten the instructions to {limit} characters or fewer to save. The text was not automatically shortened to that limit.'},
- de:{remove:'Importierte Anhänge entfernen (Text behalten)',retry:'Diese Datei erneut lesen',tooLong:'Text zu lang. Kürze die Anweisungen zum Speichern auf höchstens {limit} Zeichen. Der Text wurde nicht automatisch auf diese Länge gekürzt.'},
+ nl:{timeout:'Het lezen duurt te lang. Probeer opnieuw of vul de briefing handmatig in.',remove:'Importbijlagen losmaken (tekst behouden)',retry:'Dit bestand opnieuw lezen',tooLong:'Tekst te lang. Kort de instructies in tot maximaal {limit} tekens om op te slaan. De tekst is niet automatisch ingekort tot die limiet.'},
+ fr:{timeout:'La lecture prend trop de temps. Réessayez ou remplissez le briefing manuellement.',remove:'Retirer les pièces jointes importées (garder le texte)',retry:'Relire ce fichier',tooLong:'Texte trop long. Réduisez les instructions à {limit} caractères maximum pour enregistrer. Le texte n’a pas été raccourci automatiquement à cette limite.'},
+ en:{timeout:'Reading is taking too long. Retry or fill in the briefing manually.',remove:'Remove imported attachments (keep text)',retry:'Read this file again',tooLong:'Text too long. Shorten the instructions to {limit} characters or fewer to save. The text was not automatically shortened to that limit.'},
+ de:{timeout:'Das Lesen dauert zu lange. Versuche es erneut oder fülle das Briefing manuell aus.',remove:'Importierte Anhänge entfernen (Text behalten)',retry:'Diese Datei erneut lesen',tooLong:'Text zu lang. Kürze die Anweisungen zum Speichern auf höchstens {limit} Zeichen. Der Text wurde nicht automatisch auf diese Länge gekürzt.'},
 } as const
 const fieldLabels={
  nl:{file:'Briefingbestand',body:'Instructies',bodyHelp:'Beschrijf wat de crew moet weten vóór en tijdens de shift.'},
@@ -71,7 +71,7 @@ export function BriefingAnalysisFields({defaultTitle='',defaultBody='',bodyPlace
    setMessage(extracted?importedParts+" "+t.importDone+" "+extracted+" "+t.importImages:importedParts+" "+t.importDone)
   }catch(error){
    const result={error:error instanceof Error?error.message:null}
-   setMessage(humanizeAppError(result.error||t.importFailed,locale))
+   setMessage(error instanceof DOMException&&error.name==='TimeoutError'?recovery.timeout:humanizeAppError(result.error||t.importFailed,locale))
    setImportFailed(true)
   }finally{setBusy(false)}
  }

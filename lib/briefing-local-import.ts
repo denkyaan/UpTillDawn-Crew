@@ -5,6 +5,8 @@
  */
 import {recognizeLocally,type LocalOcrLang} from "./administration/local-document-ocr.ts"
 
+import {withRequestDeadline} from "./request-deadline.ts"
+
 export type BriefingImportResult={title:string;instructions:string;images:File[]}
 const MAX_FILE=20*1024*1024
 const MAX_OFFICE_ENTRY=8*1024*1024
@@ -156,7 +158,8 @@ async function officeTextAndImages(file:File):Promise<{text:string;images:File[]
  }
  return {text,images}
 }
-async function imageAsBoundedPng(file:File){
+function imageAsBoundedPng(file:File){return withRequestDeadline(15_000,signal=>convertBriefingImage(file,signal))}
+async function convertBriefingImage(file:File,signal:AbortSignal){
  const head=new Uint8Array(await file.slice(0,12).arrayBuffer())
  const ext=file.name.toLowerCase().split(".").pop()
  const valid=file.type==="image/webp"?imageType(file.name,head)==="image/webp":
@@ -164,8 +167,10 @@ async function imageAsBoundedPng(file:File){
   file.type==="image/jpeg"?(ext==="jpg"||ext==="jpeg")&&head[0]===255&&head[1]===216&&head[2]===255:
   false
  if(!valid)throw Error("Invalid image signature")
+ signal.throwIfAborted()
  const bitmap=await createImageBitmap(file)
  try{
+  signal.throwIfAborted()
   if(!bitmap.width||!bitmap.height||bitmap.width*bitmap.height>32_000_000)throw Error("Image dimensions too large")
   const scale=Math.min(1,2200/Math.max(bitmap.width,bitmap.height))
   const canvas=document.createElement("canvas")
@@ -175,9 +180,17 @@ async function imageAsBoundedPng(file:File){
    const context=canvas.getContext("2d")
    if(!context)throw Error("Canvas unavailable")
    context.drawImage(bitmap,0,0,canvas.width,canvas.height)
-   const blob=await new Promise<Blob|null>(resolve=>canvas.toBlob(resolve,"image/png"))
-   if(!blob||blob.size>MAX_FILE)throw Error("WebP conversion too large")
-   return new File([blob],file.name.replace(/\.(?:jpe?g|webp)$/i,".png"),{type:"image/png"})
+   let cancel=()=>{}
+   try{
+    const blob=await new Promise<Blob|null>(resolve=>{
+     cancel=()=>resolve(null)
+     signal.addEventListener("abort",cancel,{once:true})
+     canvas.toBlob(resolve,"image/png")
+    })
+    signal.throwIfAborted()
+    if(!blob||blob.size>MAX_FILE)throw Error("Image conversion too large")
+    return new File([blob],file.name.replace(/\.(?:jpe?g|webp)$/i,".png"),{type:"image/png"})
+   }finally{signal.removeEventListener("abort",cancel)}
   }finally{canvas.width=0;canvas.height=0}
  }finally{bitmap.close()}
 }
