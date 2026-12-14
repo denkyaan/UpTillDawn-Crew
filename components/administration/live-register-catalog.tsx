@@ -2,6 +2,7 @@
 
 import {useCallback,useEffect,useRef,useState} from 'react'
 import {createClient} from '@/lib/supabase/crew-client'
+import {withRequestDeadline} from '../../lib/request-deadline'
 import type {CatalogTile} from '../../lib/venue/register-catalog'
 import {readRegisterCatalogSnapshot} from '../../lib/venue/register-catalog-snapshot'
 import {registerPhotoJpeg} from '../../lib/venue/register-photo'
@@ -36,9 +37,12 @@ type RpcName='upt_own_register_admin_snapshot'|'upt_own_register_admin_photos'|'
  'upt_register_layout_library_list'|'upt_register_layout_event_assign'|'upt_register_layout_event_change_pending'|'upt_register_layout_event_status'|'upt_register_layout_event_recheck'
 type RpcArgs=Record<string,string|string[]|number|boolean|null>
 
-async function rpc(name:RpcName,args:RpcArgs):Promise<{data:unknown;error:unknown}>{
+type RpcResponse={data:unknown;error:unknown}
+async function rpc(name:RpcName,args:RpcArgs,signal?:AbortSignal):Promise<RpcResponse>{
  // These narrow RPCs ship together with the private register migrations.
- return (createClient().rpc as unknown as (name:RpcName,args:RpcArgs)=>PromiseLike<{data:unknown;error:unknown}>)(name,args)
+ const request=(createClient().rpc as unknown as (name:RpcName,args:RpcArgs)=>
+  PromiseLike<RpcResponse>&{abortSignal:(signal:AbortSignal)=>PromiseLike<RpcResponse>})(name,args)
+ return signal?request.abortSignal(signal):request
 }
 
 const photoCopy={
@@ -48,32 +52,38 @@ const photoCopy={
  de:['Einige Kachelfotos sind nicht verfügbar.','Fotos erneut laden'],
 } as const
 
-async function loadPhotos(event:string,workplace:string,ids:string[]):Promise<Record<string,string>>{
+async function loadPhotos(event:string,workplace:string,ids:string[],parent?:AbortSignal):Promise<Record<string,string>>{
  const photos:Record<string,string>={}
- // Bounded batches avoid oversized responses and browser connection bursts.
- for(let offset=0;offset<ids.length;offset+=16){
-  const batch=ids.slice(offset,offset+16)
-  try{
-   const photo=await rpc('upt_own_register_admin_photos',{p_event:event,p_workplace:workplace,p_tiles:batch})
-   if(photo.error||!layoutRecord(photo.data))continue
-   for(const id of batch){
-    const value=photo.data[id]
-    if(typeof value==='string'&&value.length<=87384&&/^\/9j\/[A-Za-z0-9+/]+={0,2}$/.test(value))
-     photos[id]='data:image/jpeg;base64,'+value
+ if(!ids.length)return photos
+ // Optional media never makes an otherwise confirmed catalogue unavailable.
+ // A single deadline covers the batches; already collected photos are kept.
+ try{
+  await withRequestDeadline(4200,async signal=>{
+   for(let offset=0;offset<ids.length&&!signal.aborted;offset+=16){
+    const batch=ids.slice(offset,offset+16)
+    try{
+     const photo=await rpc('upt_own_register_admin_photos',{p_event:event,p_workplace:workplace,p_tiles:batch},signal)
+     if(signal.aborted||photo.error||!layoutRecord(photo.data))continue
+     for(const id of batch){
+      const value=photo.data[id]
+      if(typeof value==='string'&&value.length<=87384&&/^\/9j\/[A-Za-z0-9+/]+={0,2}$/.test(value))
+       photos[id]='data:image/jpeg;base64,'+value
+     }
+    }catch{/* Leave only this batch missing so the same photos can be retried. */}
    }
-  }catch{/* Leave only this batch missing so the same photos can be retried. */}
- }
+  },parent)
+ }catch{/* Optional photos that missed the deadline remain manually retryable. */}
  return photos
 }
 
 type CatalogueResult={snapshot:Snapshot;tiles:CatalogTile[];missingPhotoIds:string[]}
-async function load(event:string,workplace:string):Promise<CatalogueResult>{
+async function load(event:string,workplace:string,parent?:AbortSignal):Promise<CatalogueResult>{
  const scope={p_event:event,p_workplace:workplace||null}
- const response=await rpc('upt_own_register_admin_snapshot',scope)
+ const response=await withRequestDeadline(7000,signal=>rpc('upt_own_register_admin_snapshot',scope,signal),parent)
  const snapshot=response.error?null:readRegisterCatalogSnapshot(response.data,workplace)
  if(!snapshot)throw Error('catalogue unavailable')
  const {tiles,photoIds}=snapshot
- const photos=await loadPhotos(event,workplace,photoIds)
+ const photos=await loadPhotos(event,workplace,photoIds,parent)
  return {snapshot,tiles:tiles.map(tile=>photos[tile.id]?{...tile,imageSrc:photos[tile.id]}:tile),
   missingPhotoIds:photoIds.filter(id=>!photos[id])}
 }
@@ -262,15 +272,15 @@ function EventRegisterCatalog({event,initialWorkplace,locale,workspace='administ
  const [title,stationLabel,choose,loading,failed,retry,unconfigured,eventpay,bar,merch,setup,dormant]=messages[locale]
  const [photosUnavailable,reloadPhotos]=photoCopy[locale]
  useEffect(()=>{
-  let active=true
-  void load(event,workplace).then(result=>{
-   if(!active)return
+  const controller=new AbortController()
+  void load(event,workplace,controller.signal).then(result=>{
+   if(controller.signal.aborted)return
    setChoices({event,workplaces:result.snapshot.workplaces})
    setState({workplace,result})
   }).catch(()=>{
-   if(active)setState(previous=>previous?.workplace===workplace&&previous.result?{...previous,failed:true}:{workplace,failed:true})
+   if(!controller.signal.aborted)setState(previous=>previous?.workplace===workplace&&previous.result?{...previous,failed:true}:{workplace,failed:true})
   })
-  return ()=>{active=false}
+  return ()=>controller.abort()
  },[event,workplace,refresh])
  const result=state?.workplace===workplace?state.result:undefined
  // A failed catalogue read says nothing about the known workplace choices.

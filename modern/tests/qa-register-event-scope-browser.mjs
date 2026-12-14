@@ -109,7 +109,7 @@ try{
     let revision=1,voucherCents=200,failRead=false,mode=null,locked=false,amounts=defaultSettings.amounts
     const requests=[],saves=[],readRequests=[]
     let assigned=null,partialLayoutStatus=null;const layoutCalls=[]
-    let showPhotos=false,photoMode='unavailable',malformedCatalogue=false
+    let showPhotos=false,photoMode='unavailable',malformedCatalogue=false,hangSnapshot=false
     const configureCalls=[],tileWrites=[]
     let tileEdit=null,rejectTileSave=false
     let checkoutFixture=null
@@ -126,6 +126,7 @@ try{
       key==='events'?[event]:key==='upt_own_register_admin_snapshot'?{workplaces:[],tiles:[],stock:[],mode:null,station:null}:[],
       contentRange
      if(key==='upt_own_register_admin_snapshot'){
+      if(hangSnapshot&&args?.p_workplace===failedDesk)return
       json={workplaces:[{id:workplace,name:'Synthetic bar'},{id:failedDesk,name:'Unavailable desk'}],tiles:[],stock:[],mode:'own',
        station:args?.p_workplace===workplace?'bar':null,canConfigure:false,canArchive:true,canEdit:args?.p_workplace===workplace}
       if(showPhotos&&args?.p_workplace===workplace){
@@ -168,6 +169,7 @@ try{
       else {tileEdit=args;json=true}
      }
      if(key==='upt_own_register_admin_photos'){
+      if(photoMode==='hang')return
       if(photoMode==='unavailable'){status=503;json={code:'PGRST000',message:'fixture photo unavailable'}}
       else if(photoMode==='wrong')json={[otherTile]:image}
       else json={[photoTile]:image}
@@ -293,8 +295,14 @@ try{
     const catalog=page.locator('[data-live-register-catalog]')
     const chooseWork=catalog.getByLabel(workLabel,{exact:true})
     const [catalogFailed,retryCatalog]=loadCatalogMessages[locale]
+    hangSnapshot=true
+    await page.clock.install()
+    const stalledCatalogue=page.waitForRequest(r=>r.url().endsWith('/upt_own_register_admin_snapshot')&&r.method()==='POST')
     await chooseWork.selectOption(failedDesk)
+    await stalledCatalogue
+    await page.clock.fastForward(8000)
     await catalog.getByRole('alert').getByText(catalogFailed,{exact:false}).waitFor()
+    hangSnapshot=false
     assert.equal(page.url(),registerUrl)
     assert.equal(await chooseWork.inputValue(),failedDesk)
     assert.deepEqual(await chooseWork.locator('option').evaluateAll(nodes=>nodes.map(node=>node.value)),['',workplace,failedDesk])
@@ -384,8 +392,13 @@ try{
     await registerEvidence?.finish(page)
     await registerEvidence?.start(page)
     showPhotos=true
+    photoMode='hang'
     await go(registerUrl)
+    const photoRead=()=>page.waitForRequest(r=>r.url().endsWith('/upt_own_register_admin_photos')&&r.method()==='POST')
+    const stalledPhoto=photoRead()
     await chooseWork.selectOption(workplace)
+    await stalledPhoto
+    await page.clock.fastForward(5000)
     const [photoWarning,reloadPhotos,tileName]=photoLabels[locale]
     const [saveRejected,tileColor,saveTileLabel]=catalogMutationLabels[locale]
     const warning=catalog.getByRole('alert').getByText(photoWarning,{exact:false})
@@ -396,6 +409,13 @@ try{
     await name.fill('Unsaved tile label')
     const photoRetryStart=requests.length
     const reload=catalog.getByRole('button',{name:reloadPhotos,exact:true})
+    const stalledRetry=photoRead()
+    await click(reload)
+    await stalledRetry
+    await page.clock.fastForward(5000)
+    await page.waitForFunction(()=>!document.querySelector('[data-register-photo-retry]')?.disabled)
+    assert.equal(await warning.count(),1)
+    assert.equal(await name.inputValue(),'Unsaved tile label')
     photoMode='wrong'
     await Promise.all([page.waitForResponse(response=>response.url().endsWith('/upt_own_register_admin_photos')),click(reload)])
     await page.waitForFunction(()=>!document.querySelector('[data-register-photo-retry]')?.disabled)
@@ -409,7 +429,7 @@ try{
     await tile.locator('img').evaluate(img=>img.decode())
     assert.equal(page.url(),registerUrl)
     assert.deepEqual(requests.slice(photoRetryStart).filter(x=>x.key.startsWith('upt_own_register_')).map(({key,args})=>({key,args})),
-     Array.from({length:2},()=>({key:'upt_own_register_admin_photos',args:{p_event:eventId,p_workplace:workplace,p_tiles:[photoTile]}})),
+     Array.from({length:3},()=>({key:'upt_own_register_admin_photos',args:{p_event:eventId,p_workplace:workplace,p_tiles:[photoTile]}})),
      'photo retry reads only the confirmed tile and never saves or reloads the catalog')
     // Changing visible tile details must require an explicit save. Refused
     // writes preserve the draft and give a save error rather than a load error.
