@@ -69,13 +69,18 @@ export function RegisterCatalogEditor({locale,tiles,inventory,saveTile,archiveTi
  const [photoState,setPhotoState]=useState<{file:File;src:string}|null>(null)
  const [preview,setPreview]=useState<'bar'|'merch'|null>(null)
  const editor=useRef<HTMLFormElement>(null)
+ const photoPicker=useRef<HTMLInputElement>(null)
  useEffect(()=>{if(draft?.fields.station)editor.current?.scrollIntoView({block:'nearest'})},[draft?.tileId,draft?.fields.station])
  useEffect(()=>{
   if(!photo)return
-  let active=true
-  void registerPhotoPreview(photo).then(src=>{if(active)setPhotoState({file:photo,src})})
-   .catch(()=>{if(active)setPhotoState({file:photo,src:''})})
-  return()=>{active=false}
+  const controller=new AbortController()
+  void registerPhotoPreview(photo,undefined,undefined,controller.signal)
+   .then(src=>{if(!controller.signal.aborted)setPhotoState({file:photo,src})})
+   .catch(()=>{if(!controller.signal.aborted){
+    if(photoPicker.current?.files?.[0]===photo)photoPicker.current.value=''
+    setPhotoState({file:photo,src:''})
+   }})
+  return()=>controller.abort()
  },[photo])
  const [pending,setPending]=useState(false)
  const [failed,setFailed]=useState(false)
@@ -174,7 +179,7 @@ export function RegisterCatalogEditor({locale,tiles,inventory,saveTile,archiveTi
     {(previewPhoto||(draft.tileId&&photoOf(draft.tileId)))&&
      // eslint-disable-next-line @next/next/no-img-element -- Local photo preview or authorized short-lived URL.
      <img className="size-20 rounded object-cover" alt="" src={previewPhoto||(draft.tileId?photoOf(draft.tileId):undefined)}/>}
-    <label>{upload}<input className="block w-full min-w-0" key={draft.tileId??draft.fields.station}
+    <label>{upload}<input ref={photoPicker} className="block w-full min-w-0" key={draft.tileId??draft.fields.station}
      type="file" accept={acceptCatalogPhoto} onChange={event=>{
       const selected=event.currentTarget.files?.[0]??null
       setPhoto(selected)

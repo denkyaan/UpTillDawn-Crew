@@ -94,6 +94,12 @@ const layouts={
 const photoTile='0901f1b3-fe6e-4d80-8d85-af1878919a03'
 const otherTile='6d0f0b4d-f0a4-4e29-aaac-f18a1bc5d167'
 const image='/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/2wBDAQkJCQwLDBgNDRgyIRwhMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjL/wAARCAACAAIDASIAAhEBAxEB/8QAFQABAQAAAAAAAAAAAAAAAAAAAAb/xAAUEAEAAAAAAAAAAAAAAAAAAAAA/8QAFAEBAAAAAAAAAAAAAAAAAAAABf/EABQRAQAAAAAAAAAAAAAAAAAAAAD/2gAMAwEAAhEDEQA/AJoA6Ff/2Q=='
+const localPhotoErrors={
+ nl:'Foto kan niet worden geopend. Kies een JPG, PNG of WebP tot 5 MB.',
+ en:'Could not open photo. Choose a JPG, PNG or WebP up to 5 MB.',
+ fr:'Photo illisible. Choisissez un JPG, PNG ou WebP de 5 Mo maximum.',
+ de:'Foto konnte nicht geöffnet werden. Wähle JPG, PNG oder WebP bis 5 MB.',
+}
 const photoLabels={
  nl:['Sommige tegelfoto’s zijn niet beschikbaar.','Foto’s opnieuw laden','Naam'],
  en:['Some tile photos are unavailable.','Reload photos','Name'],
@@ -461,6 +467,36 @@ try{
     // writes preserve the draft and give a save error rather than a load error.
     await catalog.getByLabel(tileColor,{exact:true}).fill('#0055aa')
     const saveTile=catalog.getByRole('button',{name:saveTileLabel,exact:true})
+    const localInput=catalog.locator('input[type=file]')
+    const localPhoto={name:'fixture.jpg',mimeType:'image/jpeg',buffer:Buffer.from(image,'base64')}
+    const decodeStarted=page.waitForFunction(()=>window.fixtureStalledPhoto===true)
+    await page.evaluate(()=>{
+     const decode=HTMLImageElement.prototype.decode
+     HTMLImageElement.prototype.decode=function(){
+      if(this.src.startsWith('blob:')){
+       HTMLImageElement.prototype.decode=decode
+       window.fixtureStalledPhoto=true
+       return new Promise(()=>{})
+      }
+      return decode.call(this)
+     }
+    })
+    await localInput.setInputFiles(localPhoto)
+    await decodeStarted
+    assert.equal(await saveTile.isDisabled(),true)
+    await page.clock.fastForward(5100)
+    const photoError=catalog.getByRole('alert').getByText(localPhotoErrors[locale],{exact:true})
+    await photoError.waitFor()
+    assert.equal(await localInput.inputValue(),'','the same file can now be chosen again')
+    assert.equal(await name.inputValue(),'Unsaved tile label')
+    assert.equal(await catalog.getByLabel(tileColor,{exact:true}).inputValue(),'#0055aa')
+    assert.equal(page.url(),registerUrl)
+    await localInput.setInputFiles(localPhoto)
+    await photoError.waitFor({state:'hidden'})
+    await page.waitForFunction(()=>Array.from(document.querySelectorAll('input[type=file]'))
+     .some(input=>input.closest('form')?.querySelector('button[type=submit]:enabled')))
+    assert.deepEqual(tileWrites,[],'local photo retry never saves the tile')
+    await localInput.setInputFiles([])
     const write={p_event:eventId,p_workplace:workplace,p_station:'bar',p_tile:photoTile,p_inventory:'fixture-water',
      p_menu:'softs',p_label:'Unsaved tile label',p_description:'',p_color:'#0055aa',p_price:1,p_photo_jpeg:null}
     assert.deepEqual(tileWrites,[])
