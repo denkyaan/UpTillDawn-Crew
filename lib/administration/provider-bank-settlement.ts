@@ -43,3 +43,35 @@ export function previewProviderSettlement(rows:readonly SettlementTransaction[],
  return {provider:first.provider,eventId:first.event_id,transactionCount:rows.length,
   providerNetCents:net,feeCents,payoutCents:net-feeCents}
 }
+
+export type SettlementBankCredit={
+ id:string;booked_on:string;transaction_id:string;amount_cents:number;payment_reference:string
+}
+export type SettlementReviewScope={
+ bank:SettlementBankCredit;transactions:readonly SettlementTransaction[]
+}
+
+/** HTTP success alone does not confirm the exact attempted reconciliation. */
+export function confirmsProviderSettlement(value:unknown,expected:SettlementPreview):boolean{
+ if(!value||typeof value!=='object')return false
+ const row=value as Record<string,unknown>
+ return typeof row.id==='string'&&uuid.test(row.id)&&row.provider===expected.provider&&row.eventId===expected.eventId&&
+  row.transactions===expected.transactionCount&&parseCents(row.providerNetCents)===expected.providerNetCents&&
+  parseCents(row.feeCents)===expected.feeCents&&parseCents(row.payoutCents)===expected.payoutCents
+}
+
+export function reviewProviderSettlement(scope:SettlementReviewScope,register:{
+ bankStatements:readonly SettlementBankCredit[];transactions:readonly SettlementTransaction[];
+ settlements:readonly {bank_statement_id?:string}[];canApprove:boolean
+}):'matched'|'review'|'changed'{
+ if(register.settlements.some(row=>row?.bank_statement_id===scope.bank.id))return 'matched'
+ const bank=register.bankStatements.find(row=>row?.id===scope.bank.id)
+ if(!register.canApprove||!bank||bank.amount_cents!==scope.bank.amount_cents||bank.booked_on!==scope.bank.booked_on||
+  bank.transaction_id!==scope.bank.transaction_id||bank.payment_reference!==scope.bank.payment_reference)return 'changed'
+ const current=new Map(register.transactions.filter(Boolean).map(row=>[row.id,row]))
+ return scope.transactions.every(previous=>{
+  const row=current.get(previous.id)
+  return row&&row.provider===previous.provider&&row.event_id===previous.event_id&&row.status===previous.status&&
+   row.amount_cents===previous.amount_cents&&row.transaction_id===previous.transaction_id
+ })?'review':'changed'
+}
