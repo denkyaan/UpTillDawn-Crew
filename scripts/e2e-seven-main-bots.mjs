@@ -47,7 +47,7 @@ function scrub(error){
  const value=String(error?.message||error||'unknown')
  return value.split(password).join('[redacted]').replace(/Bearer\s+[A-Za-z0-9._-]+/gi,'Bearer [redacted]').slice(0,380)
 }
-async function recordFailure(page,role,locale,viewport,step,error){
+async function recordFailure(page,role,locale,viewport,step,error,phase){
  const name=[role,locale,viewport.width,step].join('-').replace(/[^a-z0-9_-]/gi,'-')
  // The canonical live account may see Main records. Do not retain screenshots,
  // console strings or database error bodies in a public CI artifact.
@@ -55,7 +55,8 @@ async function recordFailure(page,role,locale,viewport,step,error){
  if(screenshot)await page.screenshot({path:screenshot,fullPage:true,timeout:10000}).catch(()=>{})
  const diagnostic=published&&step==='allow-/chat'?await page.evaluate(roleTimeoutDom).catch(()=>null):null
  const issue={role,locale,viewport:viewport.width,step,
-  description:published?(error?.name||'journey failed'):scrub(error),screenshot,...(diagnostic?{diagnostic}:{})}
+  description:published?(error?.name||'journey failed'):scrub(error),screenshot,...(diagnostic?{diagnostic}:{}),
+  ...(step==='administration-click-workflows'&&acceptedAdministrationPhases.has(phase)?{phase}:{})}
  errors.push(issue)
  console.error('FAIL '+JSON.stringify(issue))
 }
@@ -263,13 +264,27 @@ async function assertAdminBookingPrerequisite(page,role,locale,viewport){
  mark(role,locale,viewport,'admin-contract-prerequisite-opens-event-form',target)
 }
 
-async function assertAdministrationClickWorkflows(page,role,locale,viewport){
+const acceptedAdministrationPhases=new Set([
+ 'overview-ready','navigation-visible','priority-links','event-draft','contract-roster','contract-create',
+ 'contract-event-prerequisite','contract-return',
+ ...administrationNavigationGroups.filter(group=>group.key!=='overview').flatMap(group=>[
+  'tab-open-'+group.key,'tab-links-'+group.key,'tab-close-'+group.key,
+ ]),
+ ...['banking','events','contracts'].flatMap(slug=>[
+  'link-visible-'+slug,'route-commit-'+slug,'route-ready-'+slug,'overview-return-'+slug,
+ ]),
+])
+
+async function assertAdministrationClickWorkflows(page,role,locale,viewport,phase){
+ phase('overview-ready')
  await assertAllowed(page,'/portals/administration')
+ phase('navigation-visible')
  const buttons=page.locator('nav [data-administration-category]')
  await buttons.first().waitFor({state:'visible',timeout:25000})
  const actualGroups=await buttons.evaluateAll(nodes=>nodes.map(node=>node.getAttribute('data-administration-category')))
  assert.deepEqual(actualGroups,administrationNavigationGroups.map(group=>group.key),
   'Administration is missing or duplicating navigation categories')
+ phase('priority-links')
  const pulse=page.locator('[data-administration-overview-ready="true"]')
  const priorities=await pulse.locator('[data-administration-priority]').evaluateAll(nodes=>
   nodes.map(node=>({key:node.getAttribute('data-administration-priority'),href:node.getAttribute('href')})))
@@ -281,16 +296,19 @@ async function assertAdministrationClickWorkflows(page,role,locale,viewport){
  mark(role,locale,viewport,'administration-primary-actions','/portals/administration')
 
  for(const group of administrationNavigationGroups.filter(group=>group.key!=='overview')){
+  phase('tab-open-'+group.key)
   const button=page.locator('nav [data-administration-category="'+group.key+'"]')
   await button.click()
   const region=page.locator('#administration-subtabs')
   await region.waitFor({state:'visible',timeout:15000})
+  phase('tab-links-'+group.key)
   const found=await region.locator('[data-administration-subtab]').evaluateAll(nodes=>
    nodes.map(node=>({slug:node.getAttribute('data-administration-subtab'),href:node.getAttribute('href')})))
   const expected=group.slugs.filter(slug=>slug!=='promotion-discipline'||role==='head_admin')
   assert.deepEqual(found.map(entry=>entry.slug),expected,'Wrong or duplicate subtab in '+group.key)
   assert.deepEqual(found.map(entry=>entry.href),expected.map(administrationRoute),
    'Subtab targets must use their existing canonical pages')
+  phase('tab-close-'+group.key)
   await button.click()
   await region.waitFor({state:'detached',timeout:15000})
   mark(role,locale,viewport,'administration-toggle-'+group.key,'/portals/administration')
@@ -301,15 +319,18 @@ async function assertAdministrationClickWorkflows(page,role,locale,viewport){
   {category:'planning',slug:'events'},
   {category:'planning',slug:'contracts'},
  ]){
+  phase('link-visible-'+slug)
   await page.locator('nav [data-administration-category="'+category+'"]').click()
   const link=page.locator('[data-administration-subtab="'+slug+'"]')
   await link.waitFor({state:'visible',timeout:15000})
   const href=await link.getAttribute('href')
   assert.equal(href,administrationRoute(slug),'Incorrect '+slug+' subtab destination')
+  phase('route-commit-'+slug)
   await Promise.all([
    page.waitForURL(target=>target.pathname===href,{waitUntil:'commit',timeout:40000}),
    link.click({noWaitAfter:true,timeout:20000}),
   ])
+  phase('route-ready-'+slug)
   await page.locator('#administration-subtabs').waitFor({state:'detached',timeout:15000})
   await page.locator('main h1').first().waitFor({state:'visible',timeout:30000})
   assert.equal(page.url(),url(href),'Subtab click did not stay on its Administration route')
@@ -319,6 +340,7 @@ async function assertAdministrationClickWorkflows(page,role,locale,viewport){
   mark(role,locale,viewport,'administration-click-'+slug,href)
 
   if(slug==='events'){
+   phase('event-draft')
    const draft=page.locator('#administration-event-draft')
    await draft.waitFor({state:'visible',timeout:15000})
    if(!(await draft.evaluate(node=>node.hasAttribute('open'))))await draft.locator('summary').click()
@@ -329,6 +351,7 @@ async function assertAdministrationClickWorkflows(page,role,locale,viewport){
    mark(role,locale,viewport,'administration-event-draft-form',href)
   }
   if(slug==='contracts'){
+   phase('contract-roster')
    const roster=page.locator('[data-contract-roster-state]')
    await roster.waitFor({state:'visible',timeout:15000}).catch(()=>{
     throw Object.assign(new Error('Contract roster did not render'),{name:'ContractRosterNotVisible'})
@@ -340,6 +363,7 @@ async function assertAdministrationClickWorkflows(page,role,locale,viewport){
    await create.waitFor({state:'visible',timeout:15000}).catch(()=>{
     throw Object.assign(new Error('Create contract link did not render'),{name:'ContractCreateLinkNotVisible'})
    })
+   phase('contract-create')
    await Promise.all([
     page.waitForURL(target=>target.pathname==='/portals/administration/modules/artists/new'
      &&target.searchParams.get('contract')==='1',{waitUntil:'commit',timeout:40000}),
@@ -368,6 +392,7 @@ async function assertAdministrationClickWorkflows(page,role,locale,viewport){
     const eventDraft='/portals/administration/modules/events?create=1#administration-event-draft'
     const eventLink=contentMain.getByRole('status').getByRole('link')
     assert.equal(await eventLink.getAttribute('href'),eventDraft)
+    phase('contract-event-prerequisite')
     await Promise.all([
      page.waitForURL(url(eventDraft),{waitUntil:'commit',timeout:30000}),
      eventLink.click({timeout:15000}),
@@ -377,6 +402,7 @@ async function assertAdministrationClickWorkflows(page,role,locale,viewport){
     await page.goBack({waitUntil:'commit',timeout:30000})
     await contentMain.locator('a[data-booking-create-back]').waitFor({state:'visible',timeout:15000})
    }
+   phase('contract-return')
    const back=contentMain.locator('a[data-booking-create-back]')
    assert.equal(await back.getAttribute('href'),href,'Back must return to the Contracts list, not Artist bookings')
    await Promise.all([
@@ -386,6 +412,7 @@ async function assertAdministrationClickWorkflows(page,role,locale,viewport){
    await create.waitFor({state:'visible',timeout:15000})
    mark(role,locale,viewport,'administration-contract-return',href)
   }
+  phase('overview-return-'+slug)
   try{
    const home=page.locator('nav a[data-administration-category="overview"]')
    await home.waitFor({state:'visible',timeout:15000})
@@ -533,10 +560,11 @@ async function auditRole({index,role}){
     }
     if(role.role==='head_admin'||role.role==='administration'||
       published&&(role.role==='left_hand'||role.role==='right_hand')){
+     let administrationPhase
      try{
-      await assertAdministrationClickWorkflows(page,role.role,locale,viewport)
+      await assertAdministrationClickWorkflows(page,role.role,locale,viewport,phase=>{administrationPhase=phase})
      }catch(error){
-      await recordFailure(page,role.role,locale,viewport,'administration-click-workflows',error)
+      await recordFailure(page,role.role,locale,viewport,'administration-click-workflows',error,administrationPhase)
      }
     }
     for(const path of role.denied){

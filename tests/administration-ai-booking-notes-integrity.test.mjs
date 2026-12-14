@@ -11,7 +11,7 @@ test("booking notes API protects immutable communication history and skips no-op
 })
 test("booking notes UI rejects stale AI proposals and handles unchanged responses",()=>{
  assert.match(editor,/selectionRef\.current!==targetId/)
- assert.match(editor,/result\.unchanged/)
+ assert.match(editor,/payload\.unchanged===true&&payload\.saved===false/)
  assert.match(editor,/notes===editableNotes\(booking\.internal_notes\)/)
  assert.match(editor,/confirmed:true/)
 })

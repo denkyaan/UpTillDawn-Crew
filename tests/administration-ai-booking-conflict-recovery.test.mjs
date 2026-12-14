@@ -6,9 +6,9 @@ const proposal=readFileSync("app/api/administration/assistant/booking-notes/prop
 test("booking editor exposes recovery after optimistic concurrency conflict",()=>{
  assert.match(ui,/response\.status===409/)
  assert.match(ui,/setConflict\(true\)/)
- assert.match(ui,/conflict&&<div role="alert"/)
+ assert.match(ui,/\(conflict\|\|unconfirmed\)&&<div role="alert"/)
  assert.match(ui,/void load\(booking\.id\)/)
- assert.match(ui,/busy\|\|conflict\|\|notes===editableNotes/)
+ assert.match(ui,/busy\|\|conflict\|\|unconfirmed\|\|notes===editableNotes/)
 })
 test("booking editor can discard draft and proposal reports no changes",()=>{
  assert.match(ui,/setNotes\(editableNotes\(booking\.internal_notes\)\)/)

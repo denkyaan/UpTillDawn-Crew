@@ -2,6 +2,8 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {readFileSync} from 'node:fs'
 import {spawnSync} from 'node:child_process'
+import {runInNewContext} from 'node:vm'
+import {administrationNavigationGroups} from '../lib/administration/navigation.ts'
 const script='scripts/e2e-seven-main-bots.mjs'
 const source=readFileSync(script,'utf8')
 
@@ -150,4 +152,23 @@ test('HTTP 503 and Cloudflare 1102 on login are classified immediately as Worker
  assert.match(loader,/Cloudflare Worker 1102 resource exhaustion/)
  assert.match(loader,/Main Worker returned HTTP 503/)
  assert.ok(loader.indexOf('response?.status()===503')<loader.indexOf("body').waitFor"),'Resource check must happen before hydration waits')
+})
+
+test('live Administration audit failure keeps only a known substep and omits private details',async()=>{
+ const phases=source.slice(source.indexOf('const acceptedAdministrationPhases='),source.indexOf('async function assertAdministrationClickWorkflows'))
+ const recorder=source.slice(source.indexOf('async function recordFailure'),source.indexOf('async function goto'))
+ const errors=[],logs=[]
+ const record=runInNewContext(phases+recorder+';recordFailure',{
+  administrationNavigationGroups,published:true,errors,console:{error:entry=>logs.push(entry)},
+  scrub(){throw Error('Live audit must not read raw error details')},
+ })
+ const page=new Proxy({},{get(){throw Error('Live Administration failure must not collect page contents')}})
+ await record(page,'right_hand','en',{width:390},'administration-click-workflows',
+  {name:'TimeoutError',message:'PRIVATE-NOT-FOR-LOGS'},'overview-ready')
+ await record(page,'right_hand','en',{width:390},'administration-click-workflows',
+  {name:'TimeoutError',message:'PRIVATE-NOT-FOR-LOGS'},'https://private.example/session')
+ assert.equal(errors[0].phase,'overview-ready')
+ assert.equal(errors[0].description,'TimeoutError')
+ assert.equal(errors[1].phase,undefined)
+ assert.doesNotMatch(logs.join('\n'),/PRIVATE-NOT-FOR-LOGS|private\.example|screenshot/)
 })
