@@ -4,13 +4,16 @@ import {readFile} from 'node:fs/promises'
 import {join,resolve} from 'node:path'
 import {chromium} from 'playwright'
 import {builtBrowserChunkEvidence} from '../tooling/chromium-source-evidence.mjs'
+import {materialFieldCopy} from '../../lib/workplace-material-field-copy.ts'
 
 const port=55423,site='http://127.0.0.1:'+port,db='http://127.0.0.1:54321'
 assert.equal(process.env.BOT_SUPABASE_URL,db,'DISPOSABLE_CI_DATABASE_REQUIRED')
 const dist=resolve(process.env.QA_OFFICE_STATIC_ROOT||new URL('../dist',import.meta.url).pathname)
 const evidence=process.env.UPT_LOCAL_ROUTE_SOURCE_MAP==='1'?builtBrowserChunkEvidence({
  root:resolve(import.meta.dirname,'../..'),dist,origin:site,fixture:'inventory-document-deadline',
- tracked:['components/crew/event-documents-panel.tsx','app/(app)/inventory/page.tsx'],
+ tracked:process.env.UPT_INVENTORY_MATERIAL_LABELS_ONLY==='1'
+  ?['components/crew/workplace-inventory-materials.tsx','lib/workplace-material-field-copy.ts','app/(app)/inventory/page.tsx']
+  :['components/crew/event-documents-panel.tsx','app/(app)/inventory/page.tsx'],
 }):null
 const server=createServer(async(req,res)=>{
  const {pathname}=new URL(req.url,site),asset=pathname.startsWith('/assets/')||pathname.includes('.')?pathname:'/index.html'
@@ -27,6 +30,8 @@ const session={access_token:encode({alg:'HS256'})+'.'+encode({sub:uid,exp:ex,rol
 const workplace='ae2331f8-a3ff-4072-9805-75289af461f6'
 const docs=['held','ready'].map(filename=>({id:'doc-'+filename,title:'Fixture '+filename+' document',event_id:event,workplace_id:workplace,audience:'employee',
  offline_critical:false,kind:'briefing',storage_path:'fixture-event/'+filename+'.pdf',file_name:filename+'.pdf',file_size_bytes:3000,is_active:true}))
+const probeMaterialLabels=process.env.UPT_INVENTORY_MATERIAL_LABELS_BEFORE==='1'
+const testMaterialLabels=process.env.UPT_INVENTORY_MATERIAL_LABELS_ONLY==='1'
 const translations={
  nl:['Opnieuw proberen','Bestandslink tijdelijk niet beschikbaar'],
  en:['Try again','File link temporarily unavailable'],
@@ -36,15 +41,15 @@ const translations={
 let browser
 try{
  browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||undefined,args:['--no-sandbox']})
- for(const [locale,[retryLabel,heldCopy]] of Object.entries(translations))for(const mobile of [false,true])for(const admin of [false,true]){
+ for(const [locale,[retryLabel,heldCopy]] of Object.entries(translations))for(const mobile of [false,true])for(const role of testMaterialLabels?['admin','staff','responsible_lead']:['staff','admin']){
+  const admin=role==='admin'
   const context=await browser.newContext({locale,viewport:{width:mobile?390:1280,height:844},isMobile:mobile,hasTouch:mobile,serviceWorkers:'block'})
   try{
    const target=site+'/inventory?event='+event+'&workplace='+workplace
-   const role=admin?'admin':'staff'
    const profile={id:uid,role,effective_role:role,approved:true,account_blocked:false,is_owner:false,full_name:'Fictieve medewerker',email:actor.email,verified_email:actor.email}
    await context.addCookies([{name:'sb-127-auth-token',value:'base64-'+encode(session),url:site},{name:'uptilldawn-language',value:locale,url:site},{name:'uptilldawn-language-source',value:'account',url:site}])
    await context.routeWebSocket('**/*',ws=>ws.close())
-   let phase='held-list',writes=0
+   let phase=testMaterialLabels?'available':'held-list',writes=0
    const opened=[]
    await context.route('**/*',async r=>{
     const loc=new URL(r.request().url()),method=r.request().method(),key=loc.pathname.split('/').at(-1)
@@ -76,7 +81,7 @@ try{
      key==='events'?[selected]:key==='event_documents'?docs:
      key==='responsible_assignments'?[]:key==='shifts'?[{event_id:event,workplace_id:workplace,scheduled_start:'2026-01-01T00:00:00Z',scheduled_end:'2099-01-01T00:00:00Z',work_sessions:[]}]:
      key==='workplaces'?[{id:workplace,event_id:event,name:'Fixture assigned workplace',is_active:true}]:
-     key==='inventory_items'?[{id:'controlled-material',event_id:event,workplace_id:workplace,name:'Fixture available material',category:'other',item_kind:'stock',total_quantity:3,available_quantity:3,issued_quantity:0,damaged_quantity:0,missing_quantity:0}]:
+     key==='inventory_items'?[{id:'controlled-material',event_id:event,workplace_id:workplace,name:'Fixture available material',category:'other',item_kind:testMaterialLabels?'asset':'stock',total_quantity:testMaterialLabels?5:3,available_quantity:3,issued_quantity:0,damaged_quantity:testMaterialLabels?1:0,missing_quantity:testMaterialLabels?1:0}]:
      key==='upt_chat_unread_total'||key==='upt_notification_badge_count'?0:[]
     if(key==='events')headers['content-range']='0-0/1'
     if((r.request().headers().accept||'').includes('application/vnd.pgrst.object')&&Array.isArray(json))json=json[0]??null
@@ -97,10 +102,87 @@ try{
    const list=step('/event_documents')
    await page.goto(target,{waitUntil:'domcontentloaded'})
    await list
+   if(testMaterialLabels){
+    const materialScope=page.locator('#inventory-'+workplace)
+    const fields=materialFieldCopy[locale]
+    const open=async form=>{
+     const details=form.locator('xpath=ancestor::details[1]')
+     if(await details.count())await click(details.locator('summary'))
+    }
+    const check=async (form,names)=>{
+     await form.waitFor()
+     for(const [name,key,type='textbox'] of names){
+      const field=form.locator('[name="'+name+'"]')
+      const [label,help]=fields[key]
+      await form.getByRole(type,{name:label,exact:true}).waitFor()
+      const id=await field.getAttribute('aria-describedby')
+      assert.ok(id)
+      assert.equal(await form.locator('[id="'+id+'"]').textContent(),help)
+     }
+    }
+    const formWith=(selector)=>materialScope.locator('form').filter({has:page.locator(selector)})
+    const create=formWith('input[name="name"]')
+    const asset=formWith('input[name="asset_code"]')
+    const repair=formWith('input[name="condition"][value="damaged"]')
+    const found=formWith('input[name="condition"][value="missing"]')
+    const restock=formWith('input[name="item_id"]').filter({has:page.locator('input[name="quantity"]')})
+     .filter({hasNot:page.locator('[name="condition"],[name="phase"]')})
+    const openIssue=formWith('input[name="phase"][value="opening"]')
+    const closeIssue=formWith('input[name="phase"][value="closing"]')
+    await materialScope.getByText('Fixture available material',{exact:true}).first().waitFor()
+    if(admin){
+     await open(create)
+     await check(create,[['name','name'],['category','category'],['item_kind','kind','combobox'],['quantity','quantity','spinbutton']])
+     assert.equal(await create.locator('[name="name"]').getAttribute('required'),'')
+     await open(asset)
+     await check(asset,[['item_kind','kind','combobox'],['asset_code','assetCode'],['barcode','barcode'],['serial_number','serial']])
+     for(const [form,note] of [[restock,'note'],[repair,'note'],[found,'recovery']]){
+      await check(form,[['quantity','quantity','spinbutton'],['notes',note]])
+     }
+     assert.equal(await repair.locator('[name="quantity"]').getAttribute('max'),'1')
+     assert.equal(await found.locator('[name="quantity"]').getAttribute('max'),'1')
+    }else{
+     for(const form of [create,asset,restock,repair,found])assert.equal(await form.count(),0)
+    }
+    if(role==='responsible_lead'){
+     for(const form of [openIssue,closeIssue]){
+      await open(form)
+      await check(form,[['condition','condition','combobox'],['quantity','quantity','spinbutton'],['notes','note']])
+      assert.equal(await form.locator('[name="quantity"]').getAttribute('max'),'3')
+     }
+    }else for(const form of [openIssue,closeIssue])assert.equal(await form.count(),0)
+    assert.equal(writes,0)
+    assert.equal(page.url(),target)
+    await evidence?.finish(page)
+    console.log('PASS material form labels, scope and unchanged limits',role,locale,mobile?'mobile':'desktop')
+    continue
+   }
    await page.clock.fastForward(6500)
    await listRetry.waitFor()
    await page.getByText('Fixture available material',{exact:true}).waitFor()
    assert.deepEqual(opened,[])
+   if(probeMaterialLabels){
+    const materialScope=page.locator('#inventory-'+workplace)
+    const creation=materialScope.locator('form').filter({has:page.locator('input[name="name"]')})
+    const restock=materialScope.locator('form').filter({has:page.locator('input[name="item_id"]')}).filter({has:page.locator('input[name="quantity"]')})
+    if(admin){
+     assert.equal(await creation.count(),1)
+     for(const name of ['name','category','item_kind','quantity']){
+      const field=creation.locator('[name="'+name+'"]')
+      assert.equal(await field.count(),1)
+      assert.equal(await field.evaluate(x=>x.labels.length),0)
+      assert.equal(await field.getAttribute('aria-describedby'),null)
+     }
+     assert.equal(await restock.count(),1)
+     assert.equal(await restock.locator('[name="quantity"]').evaluate(x=>x.labels.length),0)
+    }else{
+     assert.equal(await creation.count(),0)
+     assert.equal(await restock.count(),0)
+    }
+    assert.equal(writes,0)
+    console.log('Material form baseline',role,locale,mobile?'mobile':'desktop')
+    continue
+   }
    phase='held-link'
    const sign=step('/held.pdf')
    const healthy=page.waitForResponse(r=>new URL(r.url()).pathname.endsWith('/ready.pdf'))
