@@ -5,6 +5,8 @@ import {join,resolve} from 'node:path'
 import {chromium} from 'playwright'
 import {builtBrowserChunkEvidence} from '../tooling/chromium-source-evidence.mjs'
 
+const verifyStalledReads=process.env.UPT_PROMOTION_STALLED_READS_ONLY==='1'
+const reproduceStalledReads=verifyStalledReads&&process.env.UPT_PROMOTION_STALLED_READS_BEFORE==='1'
 const port=55435, origin='http://127.0.0.1:'+port, database='http://127.0.0.1:54321'
 assert.equal(process.env.BOT_SUPABASE_URL,database,'DISPOSABLE_CI_DATABASE_REQUIRED')
 const root=resolve(process.env.QA_OFFICE_STATIC_ROOT||new URL('../dist',import.meta.url).pathname)
@@ -13,7 +15,7 @@ const evidence=process.env.UPT_LOCAL_ROUTE_SOURCE_MAP==='1'?builtBrowserChunkEvi
  root:resolve(import.meta.dirname,'../..'),dist:root,origin,fixture:'promotion-assignment-routed',
  tracked:['app/(app)/portals/promotion/tasks/page.tsx'],
 }):null
-const homeEvidence=process.env.UPT_LOCAL_ROUTE_SOURCE_MAP==='1'?builtBrowserChunkEvidence({
+const homeEvidence=!verifyStalledReads&&process.env.UPT_LOCAL_ROUTE_SOURCE_MAP==='1'?builtBrowserChunkEvidence({
  root:resolve(import.meta.dirname,'../..'),dist:root,origin,fixture:'promotion-home-read-recovery-routed',
  tracked:['app/(app)/portals/promotion/page.tsx'],
 }):null
@@ -65,6 +67,7 @@ try{
    await ctx.addCookies([{name:'sb-127-auth-token',value:'base64-'+encode(session),url:origin},{name:'uptilldawn-language',value:locale,url:origin},{name:'uptilldawn-language-source',value:'account',url:origin}])
    await ctx.routeWebSocket('**/*',ws=>ws.close())
    let summary=0,lists=0,writes=0,restriction='normal',failure=''
+   const pending=[]
    await ctx.route('**/*',async r=>{
     const loc=new URL(r.request().url()), method=r.request().method(), key=loc.pathname.split('/').at(-1)
     if(loc.origin===origin&&!loc.pathname.startsWith('/api'))return r.continue()
@@ -81,6 +84,14 @@ try{
     if(key==='upt_start_promotion_task'||key==='upt_submit_promotion_evidence')writes++
     if(key==='upt_promotion_is_blocked'&&restriction==='unknown')return r.fulfill({status:503,json:{code:'PGRST000',message:'PRIVATE diagnostic'},
      headers:{...headers,'retry-after':'0','access-control-expose-headers':'Retry-After'}})
+    if((failure==='assignments-stall'&&key==='task_assignments')||(failure==='evidence-stall'&&key==='promotion_evidence')){
+     assert.equal(method,'GET')
+     if(key==='promotion_evidence'){
+      assert.equal(loc.searchParams.get('submitted_by'),'eq.'+actorId)
+      assert.ok(!loc.searchParams.get('assignment_id').includes(fixtures[1].id))
+     }
+     return new Promise(resolve=>pending.push(async()=>{await r.abort().catch(()=>{});resolve()}))
+    }
     if((failure==='assignments'&&key==='task_assignments')||(failure==='evidence'&&key==='promotion_evidence'))return r.fulfill({status:503,json:{code:'PGRST000',message:'PRIVATE diagnostic'},headers:{...headers,'retry-after':'0','access-control-expose-headers':'Retry-After'}})
     let json=key==='upt_current_session_context'?[profile]:loc.pathname==='/auth/v1/user'?actor:
      key==='upt_is_admin'?false:key==='upt_promotion_is_blocked'?restriction==='blocked':
@@ -92,6 +103,43 @@ try{
     return r.fulfill({status:200,json,headers})
    })
    const page=await ctx.newPage();page.setDefaultTimeout(7500)
+   if(verifyStalledReads){
+    const url=path+'?page=2'
+    for(const [stage,text] of [['assignments-stall',readErrors[locale][0]],['evidence-stall',readErrors[locale][1]]]){
+     failure=stage
+     await evidence?.start(page)
+     await page.goto(url,{waitUntil:'domcontentloaded'})
+     for(let i=0;!pending.length&&i<120;i++)await new Promise(r=>setTimeout(r,25))
+     assert.ok(pending.length)
+     const heading=page.getByRole('heading',{name:words[0],exact:true})
+     const task=page.getByRole('heading',{name:'QA known general promo',exact:true})
+     if(reproduceStalledReads){
+      await assert.rejects(heading.waitFor({timeout:4200}),{name:'TimeoutError'})
+     }else{
+      await heading.waitFor({timeout:5000})
+      const warning=page.getByRole('alert').getByText(text,{exact:true})
+      await warning.waitFor()
+      if(stage==='assignments-stall'){
+       assert.equal(await task.count(),0)
+       assert.equal(await page.locator('form input[name=assignment_id]').count(),0)
+      }else{
+       await task.waitFor()
+       assert.equal(await page.locator('form input[name=assignment_id]').count(),3)
+      }
+      failure=''
+      const retry=page.getByRole('link',{name:recoveryCopy[locale][2],exact:true})
+      await (mobile?retry.tap():retry.click())
+      await task.waitFor()
+      await warning.waitFor({state:'detached'})
+      assert.equal(page.url(),url)
+     }
+     assert.equal(writes,0)
+     await Promise.all(pending.splice(0).map(stop=>stop()))
+     await evidence?.finish(page)
+     console.log(reproduceStalledReads?'REPRO stalled read blocks promotion tasks':'PASS promotion tasks keep same page and distinguish unavailable data',stage,locale,mobile?'mobile':'desktop')
+    }
+    continue
+   }
    await homeEvidence?.start(page)
    await page.goto(home,{waitUntil:'domcontentloaded'})
    await page.getByText(words[2]+': 1',{exact:true}).waitFor()

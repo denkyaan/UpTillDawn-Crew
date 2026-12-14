@@ -1,5 +1,6 @@
 import {promotionRestrictionRecovery} from "@/lib/promotion-recovery-copy"
 import {PromotionUnavailable} from "@/components/promotion/promotion-unavailable"
+import {withRequestDeadline} from "@/lib/request-deadline"
 import {listPage} from "@/lib/list-query"
 import {PendingSubmitButton} from "@/components/ui/pending-submit-button"
 import {PromotionPublicationLinks} from "@/components/promotion/promotion-publication-links"
@@ -12,6 +13,10 @@ import {redirect} from "next/navigation"
 import {revalidatePath} from "next/cache"
 import {canOpenPortal,type PortalAssignment} from "@/lib/portal-access"
 export const dynamic="force-dynamic"
+const unconfirmedTaskRead={data:null,error:{code:"promotion_task_read_unconfirmed"}}
+function boundedTaskRead<T>(build:(signal:AbortSignal)=>PromiseLike<T>){
+ return withRequestDeadline(3400,build).catch(()=>unconfirmedTaskRead)
+}
 const labels={
  nl:{title:"Promotietaken",intro:"Bekijk je toegewezen promotieopdrachten. Taken buiten evenementen blijven beschikbaar.",empty:"Geen promotietaken toegewezen.",error:"Taken kunnen momenteel niet worden geladen.",status:"Status",start:"Start",complete:"Voltooien",history:"Taakhistoriek",back:"Terug naar promotie"},
  fr:{title:"Tâches promotionnelles",intro:"Consultez vos missions promotionnelles, même hors événement.",empty:"Aucune tâche promotionnelle attribuée.",error:"Impossible de charger les tâches.",status:"Statut",start:"Commencer",complete:"Terminer",history:"Historique des tâches",back:"Retour à la promotion"},
@@ -115,11 +120,11 @@ export default async function PromotionTasks({searchParams}:{searchParams:Promis
  const rawPage=(await searchParams).page??"1"
  const page=listPage(rawPage,9999)
  const offset=(page-1)*100
- const {data,error}=await db.from("task_assignments").select("id,status,confirmed_at,created_at,portal_scope,tasks!inner(id,title,description,event_id,updated_at,promotion_only)").eq("user_id",user.id).or("portal_scope.is.null,portal_scope.eq.promotion").order("portal_scope",{ascending:false,nullsFirst:false}).order("created_at",{ascending:false}).order("id",{ascending:false}).range(offset,offset+100)
+ const {data,error}=await boundedTaskRead(signal=>db.from("task_assignments").select("id,status,confirmed_at,created_at,portal_scope,tasks!inner(id,title,description,event_id,updated_at,promotion_only)").eq("user_id",user.id).or("portal_scope.is.null,portal_scope.eq.promotion").order("portal_scope",{ascending:false,nullsFirst:false}).order("created_at",{ascending:false}).order("id",{ascending:false}).range(offset,offset+100).abortSignal(signal))
  const legacyText=({nl:"Oudere evenementopdracht: type nog niet bevestigd",fr:"Ancienne mission événementielle : type non confirmé",en:"Earlier event assignment: type not confirmed",de:"Älterer Veranstaltungsauftrag: Typ nicht bestätigt"} as const)[locale]
  const visibleAssignmentIds=(data??[]).slice(0,100).map(item=>item.id)
- const {data:evidence,error:evidenceError}=visibleAssignmentIds.length?await db.from("promotion_evidence" as never).select("assignment_id,verification_status,verification_details,submitted_at").eq("submitted_by",user.id).in("assignment_id",visibleAssignmentIds).order("submitted_at",{ascending:false}).limit(1000):{data:[],error:null}
- const evidenceRows=(evidence??[]) as unknown as {assignment_id:string;verification_status:string;verification_details:unknown;submitted_at:string}[]
+ const {data:evidence,error:evidenceError}=!error&&visibleAssignmentIds.length?await boundedTaskRead(signal=>db.from("promotion_evidence" as never).select("assignment_id,verification_status,verification_details,submitted_at").eq("submitted_by",user.id).in("assignment_id",visibleAssignmentIds).order("submitted_at",{ascending:false}).limit(1000).abortSignal(signal)):{data:[],error:null}
+ const evidenceRows=(evidenceError?[]:evidence??[]) as unknown as {assignment_id:string;verification_status:string;verification_details:unknown;submitted_at:string}[]
  const evidenceByAssignment=new Map<string,typeof evidenceRows>()
  for(const entry of evidenceRows){const history=evidenceByAssignment.get(entry.assignment_id)??[];history.push(entry);evidenceByAssignment.set(entry.assignment_id,history)}
  return <main className="mx-auto max-w-4xl space-y-5 p-4 sm:p-6">
