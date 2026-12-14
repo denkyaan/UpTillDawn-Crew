@@ -12,9 +12,10 @@ import { OperationalChecklistPanel } from '@/components/crew/operational-checkli
 import { PlatformAiAssistant } from '@/components/admin/platform-ai-assistant'
 import type { Tables } from '@/types/crew-database'
 import { RoleGuideBriefing } from '@/components/crew/role-guide-briefing'
+import { withRequestDeadline } from '@/lib/request-deadline'
 import { signedWorkMediaWithExpiry } from '@/lib/crew/signed-work-media'
 import { requestUiLocale } from '@/lib/server-locale'
-import { briefingScopeCopy } from '@/lib/events/briefing-scope-copy'
+import { briefingAttachmentListCopy, briefingScopeCopy } from '@/lib/events/briefing-scope-copy'
 
 function PhotoGallery({rows,urls,locale,expiresAt}:{rows:Tables<'work_attachments'>[];urls:Map<string,string>;locale:Awaited<ReturnType<typeof requestUiLocale>>;expiresAt:number}){
  if(!rows.length)return null
@@ -93,10 +94,23 @@ export default async function Page({searchParams}:{searchParams?:Promise<{event?
  const eventContexts=events.map(event=>{const row=event as AssignmentEvent & {start_at?:string;end_at?:string;timezone?:string;address?:string|null;venue?:string|null;location?:string|null};const timezone=row.timezone||'Europe/Brussels';const format=(value?:string,options?:Intl.DateTimeFormatOptions)=>{if(!value)return undefined;const date=new Date(value);if(Number.isNaN(date.getTime()))return undefined;try{return new Intl.DateTimeFormat('nl-BE',{timeZone:timezone,...options}).format(date)}catch{return new Intl.DateTimeFormat('nl-BE',{timeZone:'Europe/Brussels',...options}).format(date)}};return {id:event.id,name:event.name,date:format(row.start_at,{day:'2-digit',month:'2-digit',year:'numeric'}),startTime:format(row.start_at,{hour:'2-digit',minute:'2-digit',hour12:false}),endTime:format(row.end_at,{hour:'2-digit',minute:'2-digit',hour12:false}),endDate:format(row.end_at,{day:'2-digit',month:'2-digit',year:'numeric'}),address:row.address||row.venue||row.location||undefined}})
  const workplaceContexts=workplaces.map(workplace=>({id:workplace.id,event_id:workplace.event_id,name:workplace.name}))
  const eventNames=new Map(events.map(event=>[event.id,event.name]))
- const attachments:Tables<'work_attachments'>[]=[];const briefingIds=visibleBriefs.map(item=>item.id),personalIds=visiblePersonal.map(item=>item.id)
- if(briefingIds.length){const {data}=await s.from('work_attachments').select('*').in('briefing_id',briefingIds).order('created_at');attachments.push(...(data||[]))}if(personalIds.length){const {data}=await s.from('work_attachments').select('*').in('personal_instruction_id',personalIds).order('created_at');attachments.push(...(data||[]))}
+ async function attachmentList(key:'briefing_id'|'personal_instruction_id',ids:string[]){
+  if(!ids.length)return []
+  try{
+   const {data,error}=await withRequestDeadline(3200,signal=>s.from('work_attachments')
+    .select('*').in(key,ids).order('created_at').abortSignal(signal))
+   if(error||!data)return null
+   const allowed=new Set(ids)
+   return data.filter(row=>allowed.has(row[key]??''))
+  }catch{return null}
+ }
+ const [generalAttachments,personalAttachments]=await Promise.all([
+  attachmentList('briefing_id',visibleBriefs.map(item=>item.id)),
+  attachmentList('personal_instruction_id',visiblePersonal.map(item=>item.id)),
+ ])
+ const attachments=[...(generalAttachments??[]),...(personalAttachments??[])]
  const signedAttachments=signedWorkMediaWithExpiry(attachments.map(attachment=>attachment.storage_path),(paths,seconds)=>s.storage.from('work-media').createSignedUrls(paths,seconds))
- const briefingPhotos=(id:string)=>attachments.filter(item=>item.briefing_id===id),instructionPhotos=(id:string)=>attachments.filter(item=>item.personal_instruction_id===id)
+ const briefingPhotos=(id:string)=>(generalAttachments??[]).filter(item=>item.briefing_id===id),instructionPhotos=(id:string)=>(personalAttachments??[]).filter(item=>item.personal_instruction_id===id)
  const checklistOptions=manager?workplaces.map(workplace=>({
   id:workplace.id,
   eventId:workplace.event_id,
@@ -118,6 +132,9 @@ export default async function Page({searchParams}:{searchParams?:Promise<{event?
   </Suspense>
  </div>}
  {error&&<p>Instructies konden niet worden geladen.</p>}{!manager&&assignedEventIds.size>0&&!hasStaffInstruction&&<p className="rounded-xl border p-4 text-muted-foreground">Nog geen instructies voor jouw evenement.</p>}
+ {(!generalAttachments||!personalAttachments)&&<p role="status" data-briefing-attachment-list-unavailable data-no-translate className="rounded-xl border p-4">
+  {briefingAttachmentListCopy[locale]} <a href="" className="font-semibold underline">{briefingScopeCopy[locale].retry}</a>
+ </p>}
  {visibleBriefs.map(briefing=><StaffAvailability key={briefing.id} available={staffCanReadBriefing(briefing)}><article className="space-y-3 rounded-xl border p-4"><h2 className="text-xl font-bold">{briefing.title} · v{briefing.version}</h2><p className="whitespace-pre-wrap">{briefing.body}</p><PhotoGallery rows={briefingPhotos(briefing.id)} urls={photoUrls} locale={locale} expiresAt={attachmentsExpireAt}/>{manager?<ManagerOnly><form action={updateBriefing} className="grid gap-2 border-t pt-3"><input type="hidden" name="id" value={briefing.id}/><input name="title" defaultValue={briefing.title} required className="border bg-background p-2"/><textarea name="body" defaultValue={briefing.body} required className="border bg-background p-2"/><BriefingMediaInput/><button className="rounded-lg border p-2">Wijzig instructie + nieuwe bevestiging</button></form></ManagerOnly>:acks?.some(ack=>ack.briefing_id===briefing.id&&ack.version===briefing.version)?<p>INSTRUCTIE GELEZEN</p>:<form action={acknowledgeBriefing}><input type="hidden" name="id" value={briefing.id}/><button className="rounded-xl border p-3">INSTRUCTIE GELEZEN</button></form>}</article></StaffAvailability>)}
  {visiblePersonal.map(instruction=><StaffAvailability key={instruction.id} available={staffCanReadInstruction(instruction)}><article className="space-y-3 rounded-xl border border-violet-500 p-4"><h2 className="text-xl font-bold">Persoonlijk: {instruction.title} · v{instruction.version}</h2><p className="whitespace-pre-wrap">{instruction.body}</p><PhotoGallery rows={instructionPhotos(instruction.id)} urls={photoUrls} locale={locale} expiresAt={attachmentsExpireAt}/>{manager?<ManagerOnly><form action={updatePersonalInstruction} className="grid gap-2 border-t pt-3"><input type="hidden" name="id" value={instruction.id}/><input name="title" defaultValue={instruction.title} required className="border bg-background p-2"/><textarea name="body" defaultValue={instruction.body} required className="border bg-background p-2"/><BriefingMediaInput/><button className="rounded-lg border p-2">Wijzig instructie + nieuwe bevestiging</button></form></ManagerOnly>:packs?.some(ack=>ack.instruction_id===instruction.id&&ack.version===instruction.version)?<p>Gelezen</p>:<form action={acknowledgeInstruction}><input type="hidden" name="id" value={instruction.id}/><button className="rounded-xl border p-3">Gelezen bevestigen</button></form>}</article></StaffAvailability>)}</main>
 }
