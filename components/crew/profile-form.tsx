@@ -1,5 +1,6 @@
 'use client'
 
+import {withRequestDeadline} from '@/lib/request-deadline'
 import { useEffect, useRef, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { toast } from 'sonner'
@@ -21,6 +22,13 @@ const SAVE_RECOVERY = {
   fr:{partial:'Les données du profil ont été enregistrées, mais une étape suivante n’a pas été confirmée.',uncertain:'L’enregistrement de la modification n’a pas pu être confirmé.',retry:'Recharger le profil',rejected:'La modification a été refusée. Vérifiez les données saisies et réessayez.',help:'Rechargez votre profil pour vérifier ce qui a été enregistré avant de réessayer.'},
   en:{partial:'Your profile details were saved, but a later step was not confirmed.',uncertain:'It was not possible to confirm whether the change was saved.',retry:'Reload profile',rejected:'The profile change was rejected. Check your entries and try again.',help:'Reload your profile to check what was saved before you try again.'},
   de:{partial:'Deine Profildaten wurden gespeichert, aber ein weiterer Schritt wurde nicht bestätigt.',uncertain:'Es konnte nicht bestätigt werden, ob die Änderung gespeichert wurde.',retry:'Profil neu laden',rejected:'Die Profiländerung wurde abgelehnt. Prüfe deine Eingaben und versuche es erneut.',help:'Lade dein Profil neu, um vor einem weiteren Speicherversuch zu prüfen, was gespeichert wurde.'},
+} as const
+
+const PHOTO_UNCONFIRMED={
+  nl:'De foto-upload is niet bevestigd. Je profiel is niet gewijzigd. Probeer opnieuw.',
+  en:'The photo upload was not confirmed. Your profile was not changed. Try again.',
+  fr:'L’envoi de la photo n’a pas été confirmé. Votre profil n’a pas été modifié. Réessayez.',
+  de:'Das Hochladen des Fotos wurde nicht bestätigt. Dein Profil wurde nicht geändert. Versuche es erneut.',
 } as const
 
 export function ProfileForm({
@@ -49,11 +57,12 @@ export function ProfileForm({
   const router = useRouter()
 
   useEffect(() => {
-    let alive=true
-    void createClient().rpc('upt_current_profile_completion').then(({data})=>{
-      if(alive)setRequiredCompletion(Boolean(data?.[0]?.required&&!data[0].completed))
-    })
-    return()=>{alive=false}
+    const lifecycle=new AbortController()
+    void withRequestDeadline(8000,signal=>createClient().rpc('upt_current_profile_completion').abortSignal(signal),lifecycle.signal)
+      .then(({data})=>{
+        if(!lifecycle.signal.aborted&&data?.length===1)setRequiredCompletion(Boolean(data[0]?.required&&!data[0].completed))
+      },()=>{})
+    return()=>{lifecycle.abort()}
   }, [])
 
   return <form data-own-profile-form className="space-y-4" onSubmit={async e => {
@@ -66,6 +75,7 @@ export function ProfileForm({
     const s = createClient()
     const file = form.get('photo')
     let uploadedPath: string | null = null
+    let uploadConfirmed = false
     let profileAttempted = false
     let profileSaved = false
     let profileRejected = false
@@ -77,16 +87,20 @@ export function ProfileForm({
         const ext = extByType[file.type]
         if (!ext) throw new Error('Gebruik een JPG-, PNG- of WEBP-foto.')
         uploadedPath = `${id}/${crypto.randomUUID()}.${ext}`
-        const { error: uploadError } = await s.storage.from('profile-photos').upload(uploadedPath, file, {
-          contentType: file.type,
-          upsert: false,
-        })
-        if (uploadError) throw new Error('Profielfoto uploaden mislukt.')
+        const path=uploadedPath
+        try {
+          const {error}=await withRequestDeadline(20000,()=>s.storage.from('profile-photos').upload(path,file,{
+            contentType:file.type,
+            upsert:false,
+          }))
+          if(error)throw new Error()
+          uploadConfirmed=true
+        } catch {throw new Error(PHOTO_UNCONFIRMED[locale])}
       }
 
       const value = (name: string) => String(form.get(name) || '').trim()
       profileAttempted = true
-      const { error, status } = await s.rpc('upt_update_own_profile', {
+      const { error, status } = await withRequestDeadline(20000,signal=>s.rpc('upt_update_own_profile', {
         p_full_name: value('name'),
         p_home_address: value('address') || undefined,
         p_phone_number: value('phone') || undefined,
@@ -95,7 +109,7 @@ export function ProfileForm({
         p_iban: value('iban') || undefined,
         // The server preserves its current photo when we did not upload one.
         p_profile_photo_path: uploadedPath || undefined,
-      })
+      }).abortSignal(signal))
       if (error) {
         // These explicit PostgreSQL validation responses rolled back the update;
         // unlike a transport error, the user can correct the form immediately.
@@ -107,10 +121,10 @@ export function ProfileForm({
       if(!isAdminProfile){
         const preferred=value('preferred_workplace')
         const preferredName=workplaceOptions.find(option=>option.id===preferred)?.name||''
-        const {error:preferenceError}=await s.rpc(
+        const {error:preferenceError}=await withRequestDeadline(12000,signal=>s.rpc(
           'upt_set_own_workplace_preference',
           preferred?{p_workplace:preferred}:{},
-        )
+        ).abortSignal(signal))
         if(preferenceError)throw new Error('Werkplekvoorkeur opslaan mislukt.')
         try {
           if(preferredName)sessionStorage.setItem('uptilldawn-training-preferred-workplace',preferredName)
@@ -120,12 +134,12 @@ export function ProfileForm({
         try { sessionStorage.removeItem('uptilldawn-training-preferred-workplace') } catch { /* Optional local preference. */ }
       }
 
-      const {data:completion,error:completionError}=await s.rpc('upt_current_profile_completion')
+      const {data:completion,error:completionError}=await withRequestDeadline(8000,signal=>s.rpc('upt_current_profile_completion').abortSignal(signal))
       const state=completion?.[0]
       if(completionError||completion?.length!==1||typeof state?.required!=='boolean'||typeof state.completed!=='boolean')
         throw new Error('Profielvoltooiing niet bevestigd.')
       if(state.required&&!state.completed){
-        const {data:complete,error:completeError}=await s.rpc('upt_mark_own_profile_complete')
+        const {data:complete,error:completeError}=await withRequestDeadline(12000,signal=>s.rpc('upt_mark_own_profile_complete').abortSignal(signal))
         if(completeError||complete!==true)throw new Error('Profielvoltooiing niet bevestigd.')
         setRequiredCompletion(false)
         window.dispatchEvent(new Event('uptilldawn-profile-completed'))
@@ -137,8 +151,10 @@ export function ProfileForm({
     } catch (error) {
       // A transport failure can come after the update committed. Never remove an
       // image once it might have been referenced by the profile update.
-      if (uploadedPath && (!profileAttempted||profileRejected)) {
-        try { await s.storage.from('profile-photos').remove([uploadedPath]) } catch { /* Best effort; it has no profile reference. */ }
+      if (uploadedPath && uploadConfirmed && (!profileAttempted||profileRejected)) {
+        const path=uploadedPath
+        try { await withRequestDeadline(3500,()=>s.storage.from('profile-photos').remove([path])) }
+        catch { /* Best effort; it has no profile reference. */ }
       }
       if(profileAttempted&&!profileRejected)setRecovery(profileSaved?'partial':'uncertain')
       else setMsg(error instanceof Error ? error.message : 'Opslaan mislukt.')
