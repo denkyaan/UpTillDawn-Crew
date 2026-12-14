@@ -92,36 +92,44 @@ export function BackstageArtistChecklist({
     readRef.current?.abort()
     const controller=new AbortController()
     readRef.current=controller
-    const before=revision.current
     let timeout: ReturnType<typeof setTimeout>|undefined
     setRefreshing(true)
     try{
       const s=createClient()
-      const queries=Promise.all([
-        s.from('event_guestlist_entries').select('id,event_id,name,entry_type,is_active,spots_checked_in',{count:'exact'})
-          .eq('event_id',eventId).eq('entry_type','artist').eq('is_active',true).abortSignal(controller.signal),
-        s.from('artist_backstage_checklists').select('guestlist_entry_id,event_id,drinks,hospitality_notes,drinks_ready,artist_received,drinks_ready_at,artist_received_at',{count:'exact'})
-          .eq('event_id',eventId).abortSignal(controller.signal),
-      ])
-      const [guest,checklist]=await Promise.race([
-        queries,
-        new Promise<never>((_,reject)=>{
-          timeout=setTimeout(()=>{reject(new Error('Backstage snapshot timed out'));controller.abort()},requestTimeoutMs('interactive'))
-        }),
-      ])
-      if(readRef.current!==controller||controller.signal.aborted)return
-      if(guest.error||checklist.error||!Array.isArray(guest.data)||!Array.isArray(checklist.data)||
-         guest.count!==guest.data.length||checklist.count!==checklist.data.length||
-         !guest.data.every(artist=>isArtist(artist,eventId))||!checklist.data.every(row=>isChecklist(row,eventId))||
-         new Set(guest.data.map(artist=>artist.id)).size!==guest.data.length||
-         new Set(checklist.data.map(row=>row.guestlist_entry_id)).size!==checklist.data.length||
-         revision.current!==before){
-        setSource('unknown')
+      const deadline=new Promise<never>((_,reject)=>{
+        timeout=setTimeout(()=>{reject(new Error('Backstage snapshot timed out'));controller.abort()},requestTimeoutMs('interactive'))
+      })
+      for(let attempt=0;attempt<2;attempt++){
+        const before=revision.current
+        const queries=Promise.all([
+          s.from('event_guestlist_entries').select('id,event_id,name,entry_type,is_active,spots_checked_in',{count:'exact'})
+            .eq('event_id',eventId).eq('entry_type','artist').eq('is_active',true).abortSignal(controller.signal),
+          s.from('artist_backstage_checklists').select('guestlist_entry_id,event_id,drinks,hospitality_notes,drinks_ready,artist_received,drinks_ready_at,artist_received_at',{count:'exact'})
+            .eq('event_id',eventId).abortSignal(controller.signal),
+        ])
+        const [guest,checklist]=await Promise.race([queries,deadline])
+        if(readRef.current!==controller||controller.signal.aborted)return
+        if(guest.error||checklist.error||!Array.isArray(guest.data)||!Array.isArray(checklist.data)||
+           guest.count!==guest.data.length||checklist.count!==checklist.data.length||
+           !guest.data.every(artist=>isArtist(artist,eventId))||!checklist.data.every(row=>isChecklist(row,eventId))||
+           new Set(guest.data.map(artist=>artist.id)).size!==guest.data.length||
+           new Set(checklist.data.map(row=>row.guestlist_entry_id)).size!==checklist.data.length){
+          setSource('unknown')
+          return
+        }
+        // Never overwrite live changes with a snapshot that started earlier.
+        // One reread shares the original deadline; persistent contention
+        // still needs confirmation instead of claiming stale results are live.
+        if(revision.current!==before){
+          if(attempt===0)continue
+          setSource('unknown')
+          return
+        }
+        setArrivals(guest.data)
+        setRows(checklist.data)
+        setSource(live.current?'live':'snapshot')
         return
       }
-      setArrivals(guest.data)
-      setRows(checklist.data)
-      setSource(live.current?'live':'snapshot')
     }catch{
       if(readRef.current===controller)setSource('unknown')
     }finally{
