@@ -5,6 +5,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { createClient } from '@/lib/supabase/crew-client'
 import { humanizeAppError } from '@/lib/client-error-message'
 import { activeUiLocale, LANGUAGE_APPLIED_EVENT, type SupportedUiLocale } from '@/lib/locale-preferences'
+import { operationalClock } from '@/lib/events/operational-clock'
 import { qrAttendanceCopy } from '@/lib/qr-attendance-copy'
 
 type RequestKind = 'start' | 'stop'
@@ -172,7 +173,7 @@ export default function QrShiftRequest({ initialLocale = 'nl' }: { initialLocale
     {!busy && !error && !mustCheck && result?.action === 'outside_window' && <section className="rounded-2xl border p-5">
       <h2 className="font-bold">{t.outside}</h2>
       <p className="mt-2">{result.nextStart ? t.nextOutside : t.noNext}</p>
-      {result.nextStart && <p className="mt-2">{t.start}: {new Date(result.nextStart).toLocaleString(`${locale}-BE`)}</p>}
+      {result.nextStart && <p className="mt-2">{t.start}: <time dateTime={result.nextStart}>{operationalClock(result.nextStart,locale)}</time></p>}
       <Link className="mt-4 inline-block underline" href="/operations">{t.openHours}</Link>
     </section>}
 

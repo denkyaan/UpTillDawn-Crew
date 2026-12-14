@@ -20,6 +20,8 @@ const mocks={
    if(name!=="upt_qr_request")throw Error("unexpected rpc")
    if(scenario()==="malformed"&&window.calls.length===1)return {data:{action:"confirm_required",kind:"shift",items:[]},error:null}
    if(scenario()==="unavailable"&&window.calls.length===1)throw Error("network error")
+   if(scenario()==="outside-winter")return {data:{action:"outside_window",next_start:"2026-12-19T23:30:00Z"},error:null}
+   if(scenario()==="outside-summer")return {data:{action:"outside_window",next_start:"2026-07-14T22:30:00Z"},error:null}
    if(["outside","malformed","unavailable"].includes(scenario()))return {data:{action:"outside_window",next_start:null},error:null}
    if(scenario()==="remote-stop"){
     if(window.requested)return {data:{action:"pending",kind:"stop",request_id:id},error:null}
@@ -98,8 +100,9 @@ try{
   de:{main:"Meine Arbeitszeiten",outside:"Keine Anfrage möglich",retry:"Status erneut prüfen",pending:"Anfrage wird geprüft",sent:"Anfrage gesendet",link:"Meine Arbeitszeiten öffnen"},
  }
  const shift="c7710611-3244-4a2d-900f-05e51a651785"
+ const regional={nl:"nl-BE",fr:"fr-BE",en:"en-GB",de:"de-DE"}
  for(const [language,t] of Object.entries(words))for(const {name,...options} of [{name:"desktop",viewport:{width:1280,height:900}},{name:"mobile",viewport:{width:390,height:844},isMobile:true,hasTouch:true}]){
-  const ctx=await browser.newContext({...options,locale:language+"-BE"})
+  const ctx=await browser.newContext({...options,locale:language+"-BE",timezoneId:name==="mobile"?"America/New_York":"UTC"})
   await ctx.route("**/*",route=>new URL(route.request().url()).origin===origin?route.continue():route.abort("blockedbyclient"))
   await ctx.addInitScript(()=>{
    window.locationAttempts=0
@@ -131,6 +134,20 @@ try{
   await heading(t.main).waitFor()
   await heading(t.outside).waitFor()
   assert.deepEqual(await calls(),[{name:"upt_qr_request",args:undefined}])
+  for(const [scenario,instant] of [["outside-winter","2026-12-19T23:30:00Z"],["outside-summer","2026-07-14T22:30:00Z"]]){
+   await view(scenario)
+   await heading(t.outside).waitFor()
+   const expected=await page.evaluate(([value,regional])=>new Intl.DateTimeFormat(regional,{
+    dateStyle:"short",timeStyle:"medium",timeZone:"Europe/Brussels",
+   }).format(new Date(value)),[instant,regional[language]])
+   assert.match(expected,/00:30:00/,"both dates cross to the Belgian next day")
+   const time=page.locator("time")
+   await time.waitFor()
+   assert.equal(await time.textContent(),expected)
+   assert.equal(await time.getAttribute("datetime"),instant)
+   assert.deepEqual(await calls(),[{name:"upt_qr_request",args:undefined}])
+   await assertLocationUnused()
+  }
   for(const name of ["malformed","unavailable"]){
    await view(name)
    await retry().waitFor()
