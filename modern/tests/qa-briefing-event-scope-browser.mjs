@@ -8,6 +8,8 @@ import {builtBrowserChunkEvidence} from '../tooling/chromium-source-evidence.mjs
 const verifyScopedInstructions=process.env.UPT_BRIEFING_SCOPED_INSTRUCTIONS_ONLY==='1'
 const verifyItemPages=process.env.UPT_BRIEFING_CHECKLIST_PAGES_ONLY==='1'
 const reproduceItemPages=verifyItemPages&&process.env.UPT_BRIEFING_CHECKLIST_PAGES_BEFORE==='1'
+const verifyAttachmentList=process.env.UPT_BRIEFING_ATTACHMENT_LIST_ONLY==='1'
+const reproduceAttachmentList=verifyAttachmentList&&process.env.UPT_BRIEFING_ATTACHMENT_LIST_BEFORE==='1'
 const verifyMedia=process.env.UPT_BRIEFING_MEDIA_ONLY==='1'
 const verifyUnconfirmed=process.env.UPT_BRIEFING_UNCONFIRMED_ONLY==='1'
 const port=55426, origin='http://127.0.0.1:'+port, database='http://127.0.0.1:54321'
@@ -68,6 +70,14 @@ const mediaCopy={
  fr:['Pièce jointe indisponible.','Recharger la pièce jointe','Photo de l’instruction'],
  de:['Anhang nicht verfügbar.','Anhang neu laden','Foto zur Anweisung'],
 }
+const attachmentListCopy={
+ nl:'Sommige bijlagen konden niet worden geladen. De instructies blijven beschikbaar.',
+ en:'Some attachments could not be loaded. The instructions are still available.',
+ fr:'Certaines pièces jointes n’ont pas pu être chargées. Les instructions restent disponibles.',
+ de:'Einige Anhänge konnten nicht geladen werden. Die Anweisungen bleiben verfügbar.',
+}
+const personalId='2d4d62fa-6922-4c45-ae99-fd61c7afec8c'
+const personalPhoto={id:'fixture-personal-photo',personal_instruction_id:personalId,storage_path:'fixture/personal.png',mime_type:'image/png'}
 const photoItem={id:'fixture-check-photo',checklist_id:'c-two',label:'Fixture required checklist photo',required:true,requires_photo:true,
  sort_order:1,completed_at:null,completed_by:null,photo_path:null}
 const manyItems=Array.from({length:201},(_,i)=>({...photoItem,
@@ -96,7 +106,8 @@ try{
     let role='admin', outage=false,templateMode='normal',checklistMode='normal',mediaAttempts=0,mediaActive=false
     const [templateField,notMatched,templateFailed]=templateCopy[locale]
     const reads=[],writes=[],actionPosts=[],itemWindows=[]
-    let failItemPage=false
+    let failItemPage=false, attachmentsStalled=false
+    const attachmentReads=[], pendingAttachmentRoutes=[]
     const instructionScopes=[]
     const headers={'access-control-allow-origin':origin,'access-control-allow-headers':'*','access-control-allow-methods':'GET,POST,HEAD,OPTIONS'}
     await ctx.route('**/*',async r=>{
@@ -111,7 +122,31 @@ try{
 
      if(loc.origin!==database)return r.fulfill({status:404,json:{}})
      if(method==='OPTIONS')return r.fulfill({status:204,headers})
-     if(mediaActive&&loc.pathname.includes('/storage/v1/object/sign/work-media')){
+     if(verifyAttachmentList&&key==='work_attachments'){
+      assert.equal(method,'GET')
+      const general=loc.searchParams.get('briefing_id')
+      const personal=loc.searchParams.get('personal_instruction_id')
+      assert.deepEqual([general,personal],general?['in.('+briefingId+')',null]:[null,'in.('+personalId+')'])
+      attachmentReads.push(general?'general':'personal')
+      if(general&&attachmentsStalled)return new Promise(resolve=>pendingAttachmentRoutes.push(async()=>{await r.abort().catch(()=>{});resolve()}))
+      return r.fulfill({status:200,json:general?[photoFixture]:[personalPhoto],headers})
+     }
+     if(verifyAttachmentList&&key==='personal_instructions')return r.fulfill({status:200,json:[{
+      id:personalId,event_id:two,workplace_id:postTwo,user_id:actorId,title:'Fixture personal instructions',body:'Personal instructions remain visible',version:1,
+     }],headers})
+     if((mediaActive||verifyAttachmentList)&&loc.pathname.includes('/storage/v1/object/sign/work-media')){
+      if(verifyAttachmentList){
+       const paths=attachmentsStalled?[personalPhoto.storage_path]:[photoFixture.storage_path,personalPhoto.storage_path]
+       if(method==='POST'){
+        assert.equal(loc.pathname,'/storage/v1/object/sign/work-media')
+        assert.deepEqual(r.request().postDataJSON().paths,paths)
+        return r.fulfill({status:200,json:paths.map(path=>({path,signedURL:'/object/sign/work-media/'+path+'?token=fixture-only'})),headers})
+       }
+       assert.equal(method,'GET')
+       assert.ok(paths.some(path=>loc.pathname.endsWith('/'+path)))
+       assert.equal(loc.searchParams.get('token'),'fixture-only')
+       return r.fulfill({status:200,contentType:'image/png',body:Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZsAAAAASUVORK5CYII=','base64'),headers})
+      }
       const signed='/object/sign/work-media/'+photoFixture.storage_path+'?token=fixture-only'
       if(method==='POST'){
        if(loc.pathname.endsWith('/work-media')){
@@ -158,7 +193,7 @@ try{
       ['upt_chat_unread_total','upt_notification_badge_count'].includes(key)?0:
       key==='responsible_assignments'?[{event_id:two,workplace_id:postTwo}]:
       key==='event_members'?[{event_id:two,user_id:actorId}]:
-      mediaActive&&key==='briefings'?[{id:briefingId,event_id:two,workplace_id:postTwo,title:'Fixture briefing with photo',body:'Read these instructions',version:1}]:
+      (mediaActive||verifyAttachmentList)&&key==='briefings'?[{id:briefingId,event_id:two,workplace_id:postTwo,title:'Fixture briefing with photo',body:'Read these instructions',version:1}]:
       mediaActive&&key==='work_attachments'?[photoFixture]:
       key==='events'?(role==='admin'?events:[events[1]]):
       key==='workplaces'?(role==='admin'?posts:[posts[1]]):
@@ -174,6 +209,47 @@ try{
     const create=page.locator('form').filter({has:page.locator('[data-briefing-create]')})
     const chooser=create.locator('select[name=event_id]')
     const checklist=page.locator('[data-operational-checklist-ready]')
+    if(verifyAttachmentList){
+     for(const path of paths){
+      attachmentsStalled=true
+      attachmentReads.length=0
+      const target=origin+path+'?event='+two+'&workplace='+postTwo
+      await evidence?.start(page)
+      await goto(target)
+      await page.waitForFunction(()=>document.readyState!=='loading')
+      for(let attempt=0;!attachmentReads.includes('general')&&attempt<100;attempt++)await new Promise(r=>setTimeout(r,25))
+      assert.ok(attachmentReads.includes('general'))
+      const instruction=page.locator('article p.whitespace-pre-wrap').filter({hasText:'Read these instructions'})
+      if(reproduceAttachmentList){
+       await assert.rejects(instruction.waitFor({timeout:4300}),{name:'TimeoutError'})
+       assert.deepEqual(attachmentReads,['general'])
+       console.log('REPRO stalled attachment list hides briefing text',path,locale,mobile?'mobile':'desktop')
+       await evidence?.finish(page)
+       await Promise.all(pendingAttachmentRoutes.splice(0).map(stop=>stop()))
+       continue
+      }
+      await instruction.waitFor({timeout:4700})
+      await page.locator('article p.whitespace-pre-wrap').filter({hasText:'Personal instructions remain visible'}).waitFor()
+      await page.waitForFunction(()=>Array.from(document.images).some(img=>img.src.includes('/fixture/personal.png')&&img.naturalWidth===1))
+      await checklist.waitFor()
+      assert.deepEqual([...attachmentReads].sort(),['general','personal'])
+      const alert=page.locator('[data-briefing-attachment-list-unavailable]')
+      await alert.waitFor()
+      assert.ok((await alert.innerText()).startsWith(attachmentListCopy[locale]))
+      assert.equal(page.url(),target)
+      attachmentsStalled=false
+      await touch(alert.getByRole('link',{name:retry,exact:true}))
+      await instruction.waitFor()
+      await page.waitForFunction(()=>Array.from(document.images).some(img=>img.src.includes('/fixture/briefing.png')&&img.naturalWidth===1))
+      assert.equal(page.url(),target)
+      await alert.waitFor({state:'detached'})
+      assert.deepEqual(writes,[])
+      await evidence?.finish(page)
+      await Promise.all(pendingAttachmentRoutes.splice(0).map(stop=>stop()))
+      console.log('PASS attachment list recovery preserves instructions and scope',path,locale,mobile?'mobile':'desktop')
+     }
+     return
+    }
     if(verifyScopedInstructions){
      for(const path of paths){
       instructionScopes.length=0
