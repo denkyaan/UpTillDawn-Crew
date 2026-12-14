@@ -100,10 +100,9 @@ export default async function PromotionTasks({searchParams}:{searchParams:Promis
  const t=labels[locale]
  const recovery=promotionRestrictionRecovery[locale]
  const photoCopy=promotionEvidenceCopy[locale]
- const {data:promotionBlocked,error:promotionBlockError}=await db.rpc("upt_promotion_is_blocked" as never)
- // Fail closed when the restriction check cannot be completed.
- const restrictionUnavailable=promotionBlockError!==null||typeof promotionBlocked!=="boolean"
- const isPromotionBlocked=restrictionUnavailable||promotionBlocked!==false
+ // The independent restriction check must finish before offering any write,
+ // but it must not prevent an entitled person from reading their assignments.
+ const restrictionRead=boundedTaskRead(signal=>db.rpc("upt_promotion_is_blocked" as never).abortSignal(signal))
  const precheckLabels={nl:{exact_file_match:"Bestand identiek aan referentie; publicatie niet bevestigd",no_exact_file_match:"Geen exacte bestandsovereenkomst; controle nodig",no_reference:"Geen officieel referentiemateriaal beschikbaar"},fr:{exact_file_match:"Fichier identique à la référence ; publication non confirmée",no_exact_file_match:"Aucune correspondance exacte ; vérification requise",no_reference:"Aucune référence officielle disponible"},en:{exact_file_match:"File matches reference; publication not verified",no_exact_file_match:"No exact file match; review needed",no_reference:"No official reference available"},de:{exact_file_match:"Datei entspricht der Referenz; Veröffentlichung nicht bestätigt",no_exact_file_match:"Keine exakte Übereinstimmung; Prüfung nötig",no_reference:"Kein offizielles Referenzmaterial verfügbar"}} as const
  const evidenceStatusLabels={
   nl:{pending:"In afwachting",verified:"Geverifieerd",rejected:"Afgewezen",inconclusive:"Verder onderzoek nodig"},
@@ -124,6 +123,9 @@ export default async function PromotionTasks({searchParams}:{searchParams:Promis
  const legacyText=({nl:"Oudere evenementopdracht: type nog niet bevestigd",fr:"Ancienne mission événementielle : type non confirmé",en:"Earlier event assignment: type not confirmed",de:"Älterer Veranstaltungsauftrag: Typ nicht bestätigt"} as const)[locale]
  const visibleAssignmentIds=(data??[]).slice(0,100).map(item=>item.id)
  const {data:evidence,error:evidenceError}=!error&&visibleAssignmentIds.length?await boundedTaskRead(signal=>db.from("promotion_evidence" as never).select("assignment_id,verification_status,verification_details,submitted_at").eq("submitted_by",user.id).in("assignment_id",visibleAssignmentIds).order("submitted_at",{ascending:false}).limit(1000).abortSignal(signal)):{data:[],error:null}
+ const {data:promotionBlocked,error:promotionBlockError}=await restrictionRead
+ const restrictionUnavailable=promotionBlockError!==null||typeof promotionBlocked!=="boolean"
+ const isPromotionBlocked=restrictionUnavailable||promotionBlocked!==false
  const evidenceRows=(evidenceError?[]:evidence??[]) as unknown as {assignment_id:string;verification_status:string;verification_details:unknown;submitted_at:string}[]
  const evidenceByAssignment=new Map<string,typeof evidenceRows>()
  for(const entry of evidenceRows){const history=evidenceByAssignment.get(entry.assignment_id)??[];history.push(entry);evidenceByAssignment.set(entry.assignment_id,history)}

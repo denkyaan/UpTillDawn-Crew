@@ -18,7 +18,11 @@ function database(target){
  const calls=[]
  const db={
   auth:{getUser:async()=>({data:{user:{id:userId}},error:null})},
-  rpc:name=>name==='upt_admin_promotion_task_members'?{order(){return this},range:async()=>({data:[],error:null,count:0})}:Promise.resolve({data:name==='upt_promotion_is_blocked'?false:name==='upt_notification_badge_count'?0:[],error:null}),
+  rpc:name=>{
+   if(name==='upt_admin_promotion_task_members')return {order(){return this},range:async()=>({data:[],error:null,count:0})}
+   if(name==='upt_promotion_is_blocked')return {abortSignal(signal){assert.ok(signal instanceof AbortSignal);return Promise.resolve({data:false,error:null})}}
+   return Promise.resolve({data:name==='upt_notification_badge_count'?0:[],error:null})
+  },
   from:table=>{
    const operations=[]
    const query=new Proxy({}, {get(_target,key){

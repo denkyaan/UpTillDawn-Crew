@@ -6,8 +6,10 @@ import {chromium} from 'playwright'
 import {builtBrowserChunkEvidence} from '../tooling/chromium-source-evidence.mjs'
 
 const verifyStalledReads=process.env.UPT_PROMOTION_STALLED_READS_ONLY==='1'
+const verifyRestrictionReads=process.env.UPT_PROMOTION_RESTRICTION_READS_ONLY==='1'
+const reproduceRestrictionReads=verifyRestrictionReads&&process.env.UPT_PROMOTION_RESTRICTION_READS_BEFORE==='1'
 const reproduceStalledReads=verifyStalledReads&&process.env.UPT_PROMOTION_STALLED_READS_BEFORE==='1'
-const port=55435, origin='http://127.0.0.1:'+port, database='http://127.0.0.1:54321'
+const port=verifyRestrictionReads?55436:55435, origin='http://127.0.0.1:'+port, database='http://127.0.0.1:54321'
 assert.equal(process.env.BOT_SUPABASE_URL,database,'DISPOSABLE_CI_DATABASE_REQUIRED')
 const root=resolve(process.env.QA_OFFICE_STATIC_ROOT||new URL('../dist',import.meta.url).pathname)
 
@@ -84,8 +86,8 @@ try{
     if(key==='upt_start_promotion_task'||key==='upt_submit_promotion_evidence')writes++
     if(key==='upt_promotion_is_blocked'&&restriction==='unknown')return r.fulfill({status:503,json:{code:'PGRST000',message:'PRIVATE diagnostic'},
      headers:{...headers,'retry-after':'0','access-control-expose-headers':'Retry-After'}})
-    if((failure==='assignments-stall'&&key==='task_assignments')||(failure==='evidence-stall'&&key==='promotion_evidence')){
-     assert.equal(method,'GET')
+    if((failure==='assignments-stall'&&key==='task_assignments')||(failure==='evidence-stall'&&key==='promotion_evidence')||(failure==='restriction-stall'&&key==='upt_promotion_is_blocked')||(failure==='summary-stall'&&key==='upt_my_promotion_assignment_summary')){
+     assert.equal(method,key.startsWith('upt_')?'POST':'GET')
      if(key==='promotion_evidence'){
       assert.equal(loc.searchParams.get('submitted_by'),'eq.'+actorId)
       assert.ok(!loc.searchParams.get('assignment_id').includes(fixtures[1].id))
@@ -103,6 +105,53 @@ try{
     return r.fulfill({status:200,json,headers})
    })
    const page=await ctx.newPage();page.setDefaultTimeout(7500)
+   if(verifyRestrictionReads){
+    const summaryErrors={
+     nl:'Het takenoverzicht kon niet worden geladen.',
+     fr:'Impossible de charger les tâches.',
+     en:'Could not load assignments.',
+     de:'Aufgaben konnten nicht geladen werden.',
+    }
+    const task=page.getByRole('heading',{name:'QA known general promo',exact:true})
+    const count=page.getByRole('region',{name:words[3],exact:true})
+    for(const [url,stage] of [[path+'?page=2','restriction-stall'],[home,'restriction-stall'],[home,'summary-stall']]){
+     const tasks=url!==home
+     failure=stage
+     await (tasks?evidence:homeEvidence)?.start(page)
+     await page.goto(url,{waitUntil:'domcontentloaded'})
+     for(let i=0;!pending.length&&i<120;i++)await new Promise(r=>setTimeout(r,25))
+     assert.ok(pending.length)
+     if(reproduceRestrictionReads){
+      await assert.rejects((tasks?task:count).waitFor({timeout:1100}),{name:'TimeoutError'})
+     }else{
+      const localized=stage==='restriction-stall'?recoveryCopy[locale][1]:summaryErrors[locale]
+      const warning=page.getByRole('alert').getByText(localized,{exact:true})
+      await warning.waitFor()
+      if(tasks){
+       await task.waitFor()
+       assert.equal(await page.locator('form input[name=assignment_id]').count(),0)
+      }else{
+       await count.waitFor()
+       assert.equal(await count.getByText('2',{exact:true}).count(),stage==='restriction-stall'?1:0)
+       assert.equal(await count.getByText('—',{exact:true}).count(),stage==='summary-stall'?3:0)
+      }
+      failure=''
+      const retry=page.getByRole('link',{name:recoveryCopy[locale][2],exact:true})
+      await (mobile?retry.tap():retry.click())
+      await warning.waitFor({state:'detached'})
+      if(tasks){
+       await task.waitFor()
+       assert.equal(await page.locator('form input[name=assignment_id]').count(),3)
+      }else await count.getByText('2',{exact:true}).waitFor()
+      assert.equal(page.url(),url)
+     }
+     assert.equal(writes,0)
+     await Promise.all(pending.splice(0).map(stop=>stop()))
+     await (tasks?evidence:homeEvidence)?.finish(page)
+     console.log(reproduceRestrictionReads?'REPRO stalled read blocks promotion route':'PASS promotion keeps scope and recovers from held restriction or summary',stage,tasks?'tasks':'home',locale,mobile?'mobile':'desktop')
+    }
+    continue
+   }
    if(verifyStalledReads){
     const url=path+'?page=2'
     for(const [stage,text] of [['assignments-stall',readErrors[locale][0]],['evidence-stall',readErrors[locale][1]]]){
