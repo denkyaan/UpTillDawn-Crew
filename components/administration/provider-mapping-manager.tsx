@@ -40,12 +40,12 @@ export default function ProviderMappingManager({locale,events}:{locale:Supported
   return ()=>controller.abort()
  },[])
  const writing=useRef(false)
- async function writeMapping(path:string,method:"POST"|"PATCH",body:Record<string,string|boolean>){
+ async function writeMapping(path:string,request:{method:"POST"|"PATCH";body:string}){
   if(writing.current||busy||loading||readFailed)return false
   writing.current=true;setBusy(true);setError(false)
   try{
    const response=await withRequestDeadline(12000,signal=>fetch(path,{
-    method,signal,headers:{"Content-Type":"application/json"},body:JSON.stringify(body),
+    ...request,signal,headers:{"Content-Type":"application/json"},
    }))
    if(!response.ok)throw Error()
    return await refresh()
@@ -59,12 +59,12 @@ export default function ProviderMappingManager({locale,events}:{locale:Supported
   e.preventDefault()
   if(!events.some(event=>event.id===eventId))return
   const submitted=externalEventId
-  if(await writeMapping("/api/administration/provider-mappings","POST",{provider,eventId,externalEventId:submitted}))
+  if(await writeMapping("/api/administration/provider-mappings",{method:"POST",body:JSON.stringify({provider,eventId,externalEventId:submitted})}))
    setExternalEventId(current=>current===submitted?"":current)
  }
  async function toggle(mapping:Mapping){
-  if(!canActivate)return
-  await writeMapping("/api/administration/provider-mappings/"+encodeURIComponent(mapping.id),"PATCH",{enabled:!mapping.enabled})
+  if(busy||!canActivate)return
+  await writeMapping("/api/administration/provider-mappings/"+encodeURIComponent(mapping.id),{method:"PATCH",body:JSON.stringify({enabled:!mapping.enabled})})
  }
  return <section className="space-y-3 rounded-2xl border bg-card p-5"><h2 className="text-lg font-semibold">{t.title}</h2><p className="text-sm text-muted-foreground">{t.notice}</p>
  <form onSubmit={add} className="flex flex-wrap items-end gap-3">
