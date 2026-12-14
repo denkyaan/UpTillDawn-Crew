@@ -122,7 +122,8 @@ export function WeeztixScannerPanel({eventName,eventId,workplaceId,canManage=fal
     observation.current.code!==code||performance.now()-observation.current.seenAt>visibleForMs)){
     setResult({ok:false,code:"camera_result_unbound",camera})
    }else setResult({ok:admitted,code:data?.code||"provider_unavailable",camera})
-   setBarcode("")
+   // A camera result belongs to the scanned code, not to the manual draft.
+   if(!camera)setBarcode("")
   }catch{if(mounted.current)setResult({ok:false,code:revision===inputRevision.current?"provider_unavailable":"input_changed"})}
   finally{clearTimeout(deadline);busy.current=false;if(mounted.current)setSending(false)}
  },[eventId,workplaceId])
