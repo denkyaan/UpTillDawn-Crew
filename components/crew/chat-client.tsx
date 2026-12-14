@@ -26,6 +26,26 @@ type ChatSearchResult=Database['public']['Functions']['upt_search_chat_messages'
 type Attachment={url:string;mimeType:string|null}
 type ChannelCache={messages:Tables<'messages'>[];attachments:Record<string,Attachment[]>;replyTargets:Record<string,Tables<'messages'>>;hasMore:boolean}
 type MentionState={start:number;end:number;query:string}
+type ChatDraft={body?:string;replyId?:string|null;mentionIds?:string[]}
+type ChatDraftFallback=Map<string,ChatDraft|null>
+const chatDraftKey=(user:string,channel:string)=>`uptilldawn-chat-draft:${user}:${channel}`
+function readChatDraft(fallback:ChatDraftFallback,key:string):ChatDraft{
+ const remembered=fallback.get(key)
+ if(remembered!==undefined)return remembered??{}
+ try{return JSON.parse(window.localStorage.getItem(key)||'{}')??{}}
+ catch{return {}}
+}
+function persistChatDraft(fallback:ChatDraftFallback,key:string,draft:ChatDraft|null){
+ try{
+  if(draft&&(draft.body?.trim()||draft.replyId||draft.mentionIds?.length))window.localStorage.setItem(key,JSON.stringify(draft))
+  else window.localStorage.removeItem(key)
+  fallback.delete(key)
+ }catch{
+  // Restrict fallback storage to this mounted session; even a stale
+  // persisted draft must not reappear after a successful enqueue or clear.
+  fallback.set(key,draft)
+ }
+}
 const EMPTY_PEOPLE:ChatPerson[]=[]
 const EMPTY_MESSAGES:Tables<'messages'>[]=[]
 const ACCEPT='image/jpeg,image/png,image/webp,video/mp4,video/webm,video/quicktime,application/pdf,text/plain,text/csv,application/vnd.openxmlformats-officedocument.wordprocessingml.document,application/vnd.openxmlformats-officedocument.presentationml.presentation,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
@@ -163,6 +183,7 @@ export function ChatClient({channels,defaultChannelId,userId,crewDirectory,isAdm
   const readLastAttemptRef=useRef<Record<string,number>>({})
   const draftFilesRef=useRef(new Map<string,File|null>())
   const initialDraftLoadedRef=useRef(false)
+  const draftFallbackRef=useRef<ChatDraftFallback>(new Map())
 
 
   const effectiveSelected=selected&&channels.some(channel=>channel.id===selected)?selected:defaultChannelId||channels[0]?.id||''
@@ -285,7 +306,7 @@ export function ChatClient({channels,defaultChannelId,userId,crewDirectory,isAdm
     if(initialDraftLoadedRef.current||!effectiveSelected)return
     initialDraftLoadedRef.current=true
     try{
-      const stored=JSON.parse(window.localStorage.getItem(`uptilldawn-chat-draft:${userId}:${effectiveSelected}`)||'{}') as {body?:string;replyId?:string|null;mentionIds?:string[]}
+      const stored=readChatDraft(draftFallbackRef.current,chatDraftKey(userId,effectiveSelected))
       const nextBody=stored.body||''
       const nextReplyId=stored.replyId||null
       const nextMentionIds=Array.isArray(stored.mentionIds)?stored.mentionIds.filter(id=>typeof id==='string'):[]
@@ -424,8 +445,7 @@ export function ChatClient({channels,defaultChannelId,userId,crewDirectory,isAdm
   useEffect(()=>{
     if(!initialDraftLoadedRef.current||!effectiveSelected)return
     const payload={body,replyId:replyTo?.id||pendingDraftReplyId||null,mentionIds:selectedMentionIds}
-    if(payload.body.trim()||payload.replyId||payload.mentionIds.length)window.localStorage.setItem(`uptilldawn-chat-draft:${userId}:${effectiveSelected}`,JSON.stringify(payload))
-    else window.localStorage.removeItem(`uptilldawn-chat-draft:${userId}:${effectiveSelected}`)
+    persistChatDraft(draftFallbackRef.current,chatDraftKey(userId,effectiveSelected),payload)
   },[body,replyTo?.id,pendingDraftReplyId,selectedMentionIds,effectiveSelected,userId])
 
   useEffect(()=>{
@@ -474,14 +494,13 @@ export function ChatClient({channels,defaultChannelId,userId,crewDirectory,isAdm
   function saveDraft(channelId:string){
     if(!channelId)return
     const payload={body,replyId:replyTo?.id||pendingDraftReplyId||null,mentionIds:selectedMentionIds}
-    if(payload.body.trim()||payload.replyId||payload.mentionIds.length)window.localStorage.setItem(`uptilldawn-chat-draft:${userId}:${channelId}`,JSON.stringify(payload))
-    else window.localStorage.removeItem(`uptilldawn-chat-draft:${userId}:${channelId}`)
+    persistChatDraft(draftFallbackRef.current,chatDraftKey(userId,channelId),payload)
     draftFilesRef.current.set(channelId,file)
   }
 
   function restoreDraft(channelId:string){
     try{
-      const stored=JSON.parse(window.localStorage.getItem(`uptilldawn-chat-draft:${userId}:${channelId}`)||'{}') as {body?:string;replyId?:string|null;mentionIds?:string[]}
+      const stored=readChatDraft(draftFallbackRef.current,chatDraftKey(userId,channelId))
       setBody(stored.body||'')
       setSelectedMentionIds(Array.isArray(stored.mentionIds)?stored.mentionIds.filter(id=>typeof id==='string'):[])
       const restored=stored.replyId?messageLookup.get(stored.replyId)||null:null
@@ -801,7 +820,7 @@ export function ChatClient({channels,defaultChannelId,userId,crewDirectory,isAdm
       setMentionState(null)
       setSelectedMentionIds([])
       draftFilesRef.current.delete(effectiveSelected)
-      window.localStorage.removeItem(`uptilldawn-chat-draft:${userId}:${effectiveSelected}`)
+      persistChatDraft(draftFallbackRef.current,chatDraftKey(userId,effectiveSelected),null)
       void setTyping(false)
       window.setTimeout(()=>void markCurrentRead(),250)
     }catch(error){
