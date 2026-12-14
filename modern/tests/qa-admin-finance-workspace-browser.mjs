@@ -36,6 +36,11 @@ const attachmentConfirmation={
  en:'Saving the attachment could not be confirmed.',
  de:'Das Speichern des Anhangs ist nicht bestätigt.',
 }
+const ledgerDeadlineOnly=process.env.UPT_FINANCE_LEDGER_DEADLINE_ONLY==='1'
+const ledgerDeadlineBefore=ledgerDeadlineOnly&&process.env.UPT_FINANCE_LEDGER_DEADLINE_BEFORE==='1'
+const ledgerRetryCopy={
+ nl:'Opnieuw controleren',fr:'Vérifier à nouveau',en:'Check again',de:'Erneut prüfen',
+}
 const linesOnly=process.env.UPT_FINANCE_LINES_ONLY==='1'
 const cataloguesOnly=process.env.UPT_FINANCE_CATALOGUES_ONLY==='1'
 const fixtureId=(prefix,i)=>prefix+'000000-0000-4000-8000-'+String(i).padStart(12,'0')
@@ -70,6 +75,13 @@ const lineCopy={
  en:['Invoice lines could not all be loaded.','Reload invoice lines','Add invoice line'],
  de:['Nicht alle Rechnungspositionen konnten geladen werden.','Rechnungspositionen erneut laden','Rechnungsposition hinzufügen'],
 }
+async function expectValue(read,expected){
+ for(let attempt=0;attempt<80;attempt++){
+  if(read()===expected)return
+  await new Promise(resolve=>setTimeout(resolve,100))
+ }
+ assert.equal(read(),expected)
+}
 let browser
 try{
  browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||undefined,args:['--no-sandbox']})
@@ -77,6 +89,7 @@ try{
   const context=await browser.newContext({locale,viewport:{width:mobile?390:1280,height:844},serviceWorkers:'block',isMobile:mobile,hasTouch:mobile})
   const page=await context.newPage()
   page.setDefaultTimeout(12_000)
+  let holdLedger=false,ledgerStarted=0,releaseLedger=()=>{}
   let draftSaves=0,unexpectedWrites=0,lineFixture=cataloguesOnly,incompleteLines=false,ledgerOutage=false
   let relatedFixture=false,failedRelated='',failedScan=false,expandedAttachments=false,originalFixture=''
   const originalReads=[]
@@ -85,6 +98,7 @@ try{
   let failCatalogue=null
   const headers={'access-control-allow-origin':origin,'access-control-allow-headers':'*','access-control-allow-methods':'GET,POST,HEAD,OPTIONS','access-control-expose-headers':'Content-Range'}
   try{
+   if(ledgerDeadlineOnly)await page.clock.install()
    await context.addCookies([{name:'sb-127-auth-token',value:'base64-'+encode(session),url:origin},{name:'uptilldawn-language',value:locale,url:origin},{name:'uptilldawn-language-source',value:'account',url:origin}])
    await context.routeWebSocket('**/*',ws=>ws.close())
    await context.route('**/*',async r=>{
@@ -116,6 +130,11 @@ try{
      const pageRows=rows.slice(offset,offset+limit)
      if(failCatalogue===key&&offset===500)return r.fulfill({status:200,json:[],headers:{...headers,'content-range':'*/501'}})
      return r.fulfill({status:200,json:pageRows,headers:{...headers,'content-range':`${offset}-${offset+pageRows.length-1}/501`}})
+    }
+    if(ledgerDeadlineOnly&&holdLedger&&key==='upt_administration_finance_summary'){
+     ledgerStarted++
+     await new Promise(resolve=>{releaseLedger=resolve})
+     return r.abort().catch(()=>{})
     }
     if(lineFixture&&ledgerOutage&&key==='upt_administration_finance_summary')return r.fulfill({status:503,json:{code:'PGRST000',message:'PRIVATE diagnostic'},headers:{...headers,'retry-after':'0','access-control-expose-headers':'Retry-After'}})
     if(lineFixture&&key==='admin_financial_lines'){
@@ -164,6 +183,42 @@ try{
     if((r.request().headers().accept||'').includes('application/vnd.pgrst.object')&&Array.isArray(json))json=json[0]??null
     return r.fulfill({status:200,json,headers:{...headers,'content-range':Array.isArray(json)&&json.length===0?'*/0':'0-0/'+(Array.isArray(json)?json.length:1)}})
    })
+   if(ledgerDeadlineOnly){
+    for(const target of [finance,'/portals/administration/finance']){
+     const url=origin+target+'?fixture=ledger'
+     holdLedger=true
+     ledgerStarted=0
+     lineFixture=true
+     await financeEvidence?.start(page)
+     await page.goto(url,{waitUntil:'domcontentloaded'})
+     await expectValue(()=>ledgerStarted,1)
+     await page.clock.fastForward(8050)
+     const unavailable=page.locator('[data-finance-ledger-unavailable]')
+     if(ledgerDeadlineBefore){
+      assert.equal(await unavailable.count(),0)
+      assert.equal(await page.locator('#finance-document-'+id).count(),0)
+      holdLedger=false
+      releaseLedger()
+      await financeEvidence?.finish(page)
+      console.log('REPRO ledger view never offers retry after request stalls',target,locale,mobile?'mobile':'desktop')
+      continue
+     }
+     await unavailable.getByRole('alert').waitFor()
+     assert.equal(await page.locator('#finance-document-'+id).count(),0)
+     assert.equal(page.url(),url)
+     holdLedger=false
+     releaseLedger()
+     const retry=unavailable.getByRole('link',{name:ledgerRetryCopy[locale],exact:true})
+     await (mobile?retry.tap():retry.click())
+     await page.locator('#finance-document-'+id).waitFor()
+     assert.equal(await unavailable.count(),0)
+     assert.equal(page.url(),url)
+     assert.equal(draftSaves+unexpectedWrites,0)
+     await financeEvidence?.finish(page)
+     console.log('PASS stalled ledger can recover without writes in the same portal',target,locale,mobile?'mobile':'desktop')
+    }
+    continue
+   }
    if(attachmentConfirmationOnly){
     for(const target of [finance,'/portals/administration/finance']){
      const url=origin+target+'?attachmentUnconfirmed=1'
@@ -406,7 +461,7 @@ try{
    assert.deepEqual(otherPortals,[])
    console.log('PASS Admin invoice filters/detail/Peppol/billing, bank-to-finance and sandbox contact save',locale,mobile?'mobile':'desktop')
   }catch(error){console.error('Admin-only finance fixture route',locale,mobile?'mobile':'desktop',new URL(page.url()).pathname);throw error}
-  finally{await context.close()}
+  finally{releaseLedger();await context.close()}
  }
  financeEvidence?.write()
 }finally{await browser?.close();await new Promise(r=>server.close(r))}
