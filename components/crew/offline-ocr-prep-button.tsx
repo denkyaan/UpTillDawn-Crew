@@ -1,5 +1,5 @@
 "use client"
-import {useState} from "react"
+import {useEffect,useRef,useState} from "react"
 import type {SupportedUiLocale} from "@/lib/locale-preferences"
 import {prepareOfflineOcr} from "@/lib/offline-ocr-precache"
 import type {LocalOcrLang} from "@/lib/administration/local-document-ocr"
@@ -12,20 +12,27 @@ const copy={
 } as const
 
 export function OfflineOcrPrepButton({locale}:{locale:SupportedUiLocale}){
+ return <OfflineOcrLocaleButton key={locale} locale={locale}/>
+}
+function OfflineOcrLocaleButton({locale}:{locale:SupportedUiLocale}){
  const t=copy[locale]
  const languageByLocale:Record<SupportedUiLocale,LocalOcrLang>={nl:"nld",fr:"fra",en:"eng",de:"deu"}
  const [busy,setBusy]=useState(false)
  const [ready,setReady]=useState(false)
  const [error,setError]=useState(false)
  const [progress,setProgress]=useState(0)
+ const pending=useRef<AbortController|null>(null)
+ useEffect(()=>()=>{pending.current?.abort()},[])
  async function start(){
-  if(busy)return
+  if(pending.current)return
+  const attempt=new AbortController()
+  pending.current=attempt
   setBusy(true);setReady(false);setError(false);setProgress(0)
   try{
-   await prepareOfflineOcr(languageByLocale[locale],(done,total)=>setProgress(Math.round(done*100/total)))
-   setReady(true)
-  }catch{setError(true)}
-  finally{setBusy(false)}
+   await prepareOfflineOcr(languageByLocale[locale],(done,total)=>setProgress(Math.round(done*100/total)),attempt.signal)
+   if(!attempt.signal.aborted)setReady(true)
+  }catch{if(!attempt.signal.aborted)setError(true)}
+  finally{pending.current=null;if(!attempt.signal.aborted)setBusy(false)}
  }
  return <div className="flex flex-wrap items-center gap-2 text-xs">
   <button type="button" disabled={busy} onClick={()=>void start()} className="rounded-lg border px-3 py-2 font-semibold disabled:opacity-50">{busy?t.busy:t.button}</button>

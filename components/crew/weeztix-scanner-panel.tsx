@@ -22,6 +22,13 @@ const unboundCameraResult={
  fr:"Billet traité, mais plus visible. Vérifiez son statut actuel.",
  de:"Ticket verarbeitet, aber nicht mehr im Bild. Prüfe den aktuellen Ticketstatus.",
 } as const
+const noCameraFrames={
+ nl:'De camera geeft geen beeld meer. Start de camera opnieuw of voer de ticketcode handmatig in.',
+ fr:'La caméra ne fournit plus d’image. Redémarrez-la ou saisissez le code manuellement.',
+ en:'The camera is no longer providing images. Restart it or enter the ticket code manually.',
+ de:'Die Kamera liefert kein Bild mehr. Starte sie neu oder gib den Ticketcode manuell ein.',
+} as const
+const frameLossMs=8000
 const visibleForMs=720
 
 function loadQrDecoder(signal:AbortSignal):Promise<QRReader>{
@@ -56,7 +63,7 @@ export function WeeztixScannerPanel({eventName,eventId,workplaceId,canManage=fal
  const [barcode,setBarcode]=useState("")
  const [sending,setSending]=useState(false)
  const [result,setResult]=useState<{ok:boolean;code:string;camera?:boolean}|null>(null)
- const [cameraProblem,setCameraProblem]=useState(false)
+ const [cameraProblem,setCameraProblem]=useState<"unavailable"|"frames"|null>(null)
  const video=useRef<HTMLVideoElement>(null)
  const canvas=useRef<HTMLCanvasElement>(null)
  const media=useRef<MediaStream|null>(null)
@@ -64,6 +71,7 @@ export function WeeztixScannerPanel({eventName,eventId,workplaceId,canManage=fal
  const detachCameraEnd=useRef<(()=>void)|null>(null)
  const frame=useRef<number|null>(null)
  const lastDecode=useRef(0)
+ const livePicture=useRef({position:-1,lastAt:0})
  const lastAttempt=useRef<{barcode:string;at:number}>({barcode:"",at:0})
  const lastCameraCode=useRef("")
  const observation=useRef({code:"",revision:0,seenAt:0})
@@ -89,7 +97,7 @@ export function WeeztixScannerPanel({eventName,eventId,workplaceId,canManage=fal
  },[forgetView,releaseCamera])
  useEffect(()=>{
   mounted.current=true
-  const onVisibility=()=>{if(document.hidden)forgetView()}
+  const onVisibility=()=>{livePicture.current.lastAt=performance.now();if(document.hidden)forgetView()}
   document.addEventListener("visibilitychange",onVisibility)
   return ()=>{
    mounted.current=false
@@ -128,6 +136,7 @@ export function WeeztixScannerPanel({eventName,eventId,workplaceId,canManage=fal
   finally{clearTimeout(deadline);busy.current=false;if(mounted.current)setSending(false)}
  },[eventId,workplaceId])
  const tick=useCallback(()=>{
+  livePicture.current={position:-1,lastAt:performance.now()}
   function nextFrame(){
    if(!mounted.current||!media.current)return
    frame.current=requestAnimationFrame(nextFrame)
@@ -135,19 +144,27 @@ export function WeeztixScannerPanel({eventName,eventId,workplaceId,canManage=fal
    if(now-lastDecode.current<160)return
    lastDecode.current=now
    const v=video.current,c=canvas.current,qr=decoder.current
-   const unavailable=()=>{
-    if(now-observation.current.seenAt>visibleForMs)forgetView()
+   const clearOldView=()=>{if(now-observation.current.seenAt>visibleForMs)forgetView()}
+   const picture=livePicture.current
+   const missingFrame=()=>{
+    clearOldView()
+    if(now-picture.lastAt>=frameLossMs){stop();setCameraProblem("frames")}
    }
-   if(!v||!c||!qr||v.readyState<2||!v.videoWidth||document.hidden){unavailable();return}
+   if(document.hidden){picture.lastAt=now;forgetView();return}
+   if(!v||!c||!qr||v.readyState<2||!v.videoWidth||!v.videoHeight){missingFrame();return}
+   const position=v.getVideoPlaybackQuality?.().totalVideoFrames||v.currentTime
+   if(position===picture.position){missingFrame();return}
    const width=Math.min(v.videoWidth,720),height=Math.max(1,Math.round(width*v.videoHeight/v.videoWidth))
    c.width=width;c.height=height
    const ctx=c.getContext("2d",{willReadFrequently:true})
-   if(!ctx){unavailable();return}
-   ctx.drawImage(v,0,0,width,height)
-   const pixels=ctx.getImageData(0,0,width,height)
+   if(!ctx){missingFrame();return}
+   let pixels:ImageData
+   try{ctx.drawImage(v,0,0,width,height);pixels=ctx.getImageData(0,0,width,height)}
+   catch{missingFrame();return}
+   picture.position=position;picture.lastAt=now
    const detected=qr(pixels.data,width,height,{inversionAttempts:"attemptBoth"})
    const code=detected?.data.trim()
-   if(!code){unavailable();return}
+   if(!code){clearOldView();return}
    if(code!==observation.current.code)forgetView()
    if(!validWeeztixBarcode(code)){
     if(!busy.current)setResult({ok:false,code:"invalid_request"})
@@ -161,13 +178,13 @@ export function WeeztixScannerPanel({eventName,eventId,workplaceId,canManage=fal
    void send(code,observation.current.revision)
   }
   nextFrame()
- },[send,forgetView])
+ },[send,forgetView,stop])
  async function start(){
   if(starting.current||cameraActive)return
   const attempt=new AbortController()
   starting.current=attempt
-  lastCameraCode.current=""
-  setCameraLoading(true);setCameraProblem(false);setResult(null)
+  if(!cameraProblem)lastCameraCode.current=""
+  setCameraLoading(true);setCameraProblem(null);setResult(null)
   try{
    await withRequestDeadline(requestTimeoutMs("background"),async signal=>{
     const qr=await loadQrDecoder(signal)
@@ -179,7 +196,7 @@ export function WeeztixScannerPanel({eventName,eventId,workplaceId,canManage=fal
     const tracks=stream.getVideoTracks()
     const onCameraEnded=()=>{
      if(!mounted.current||media.current!==stream)return
-     stop();setCameraProblem(true)
+     stop();setCameraProblem("unavailable")
     }
     for(const track of tracks)track.addEventListener("ended",onCameraEnded)
     detachCameraEnd.current=()=>{for(const track of tracks)track.removeEventListener("ended",onCameraEnded)}
@@ -192,7 +209,7 @@ export function WeeztixScannerPanel({eventName,eventId,workplaceId,canManage=fal
     tick()
    },attempt.signal)
   }catch{
-   if(starting.current===attempt&&mounted.current){stop();setCameraProblem(true)}
+   if(starting.current===attempt&&mounted.current){stop();setCameraProblem("unavailable")}
   }finally{
    if(starting.current===attempt){starting.current=null;if(mounted.current)setCameraLoading(false)}
   }
@@ -211,7 +228,7 @@ export function WeeztixScannerPanel({eventName,eventId,workplaceId,canManage=fal
   <div className={cameraActive?"overflow-hidden rounded-xl bg-black":"hidden"}><video ref={video} className="w-full max-h-80 object-contain" playsInline muted autoPlay aria-label={t.ready}/></div>
   <canvas ref={canvas} className="hidden" aria-hidden="true"/>
   {cameraActive&&<p className="text-sm text-muted-foreground">{t.ready}</p>}
-  {cameraProblem&&<p role="alert" className="text-sm text-amber-500">{t.cameraError}</p>}
+  {cameraProblem&&<p role="alert" className="text-sm text-amber-500">{cameraProblem==="frames"?noCameraFrames[locale]:t.cameraError}</p>}
   <form className="flex flex-wrap items-end gap-2" onSubmit={e=>{e.preventDefault();void send(barcode)}}>
    <label className="min-w-0 flex-1 text-sm">{t.manual}<input className="mt-1 w-full min-h-11 rounded-lg border bg-background px-3" inputMode="text" autoComplete="off" maxLength={160} value={barcode} onChange={e=>{inputRevision.current++;setBarcode(e.target.value);setResult(null)}}/></label>
    <button type="submit" disabled={sending||!barcode.trim()} className="min-h-11 rounded-lg border px-3 py-2 font-semibold disabled:opacity-50">{t.submit}</button>

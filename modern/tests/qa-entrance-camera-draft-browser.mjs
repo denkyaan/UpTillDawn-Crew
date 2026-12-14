@@ -70,6 +70,12 @@ const copy={
  en:['Start camera','Stop camera','TICKET ACCEPTED · ADMIT','TICKET REJECTED · Do not admit without review.','Enter ticket barcode','Verify ticket'],
  de:['Kamera starten','Kamera stoppen','TICKET GÜLTIG · EINLASS','TICKET ABGELEHNT · Nicht ohne Prüfung einlassen.','Ticketcode eingeben','Ticket prüfen'],
 }
+const frameErrors={
+ nl:'De camera geeft geen beeld meer. Start de camera opnieuw of voer de ticketcode handmatig in.',
+ fr:'La caméra ne fournit plus d’image. Redémarrez-la ou saisissez le code manuellement.',
+ en:'The camera is no longer providing images. Restart it or enter the ticket code manually.',
+ de:'Die Kamera liefert kein Bild mehr. Starte sie neu oder gib den Ticketcode manuell ein.',
+}
 const tracked=['components/crew/weeztix-scanner-panel.tsx']
 const evidence=builtBrowserChunkEvidence({root:resolve(import.meta.dirname,'../..'),dist:root,origin,fixture:'entrance-camera-draft-routed',tracked})
 const browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||undefined,args:['--no-sandbox']})
@@ -105,6 +111,18 @@ try{
       return r.fulfill({status:200,json,headers})
      })
      await ctx.addInitScript(matrix=>{
+      const descriptor=Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype,'readyState')
+      Object.defineProperty(HTMLMediaElement.prototype,'readyState',{configurable:true,get(){
+       return window.qaNoFrames&&this instanceof HTMLVideoElement?1:descriptor.get.call(this)
+      }})
+      const time=Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype,'currentTime')
+      const quality=HTMLVideoElement.prototype.getVideoPlaybackQuality
+      Object.defineProperty(HTMLMediaElement.prototype,'currentTime',{...time,get(){
+       return window.qaFrozenPicture&&this instanceof HTMLVideoElement?window.qaFrozenPicture.time:time.get.call(this)
+      }})
+      HTMLVideoElement.prototype.getVideoPlaybackQuality=function(){
+       return window.qaFrozenPicture?{totalVideoFrames:window.qaFrozenPicture.frames}:quality.call(this)
+      }
       Object.defineProperty(navigator.mediaDevices,'getUserMedia',{value:async()=>{
        const canvas=document.createElement('canvas')
        canvas.width=canvas.height=290
@@ -123,6 +141,7 @@ try{
       }})
      },matrices[first])
      const page=await ctx.newPage();page.setDefaultTimeout(7500)
+     await page.clock.install()
      await evidence?.start(page)
      const url=origin+'/workplaces?event='+eventId+'&workplace='+postId
      await page.goto(url,{waitUntil:'domcontentloaded'})
@@ -136,9 +155,47 @@ try{
      await green.waitFor()
      assert.deepEqual(posted,[{eventId,workplaceId:postId,barcode:first}])
      assert.equal(await field.inputValue(),draft)
-     await page.evaluate(()=>{window.qaTicketVisible=false})
+     const activeButton=panel.getByRole('button',{name:close,exact:true})
+     const startButton=panel.getByRole('button',{name:open,exact:true})
+     const frameError=panel.getByRole('alert').getByText(frameErrors[locale],{exact:true})
+
+     // A short media interruption must clear obsolete approval but not kill a
+     // stream that resumes, lose the draft or repeat the same ticket request.
+     await page.evaluate(()=>{window.qaNoFrames=true})
+     await page.clock.fastForward(2500)
      await green.waitFor({state:'detached'})
-     await tap(panel.getByRole('button',{name:close,exact:true}))
+     assert.equal(await activeButton.isVisible(),true)
+     assert.equal(await frameError.count(),0)
+     await page.evaluate(()=>{window.qaNoFrames=false})
+     await page.clock.runFor(450)
+     assert.equal(await activeButton.isVisible(),true)
+     assert.equal(posted.length,1)
+     assert.equal(await field.inputValue(),draft)
+
+     await page.evaluate(role=>{
+      if(role==='staff')window.qaNoFrames=true
+      else{
+       const video=document.querySelector('[data-weeztix-scanner] video')
+       window.qaFrozenPicture={time:video.currentTime,frames:video.getVideoPlaybackQuality().totalVideoFrames}
+      }
+     },role)
+     await page.clock.runFor(350)
+     await page.clock.fastForward(9000)
+     await frameError.waitFor()
+     assert.equal(await page.evaluate(()=>window.qaTrack.readyState),'ended')
+     assert.equal(await startButton.isEnabled(),true)
+     assert.equal(await field.inputValue(),draft)
+     assert.equal(posted.length,1)
+
+     // Reopening never silently replays the ticket that was just checked.
+     await page.evaluate(()=>{window.qaNoFrames=false;window.qaFrozenPicture=null})
+     await tap(startButton)
+     await activeButton.waitFor()
+     await page.clock.runFor(500)
+     assert.equal(posted.length,1)
+     assert.equal(await green.count(),0)
+     assert.equal(await frameError.count(),0)
+     await tap(activeButton)
      assert.equal(await page.evaluate(()=>window.qaTrack.readyState),'ended')
      assert.equal(await field.inputValue(),draft)
      await tap(panel.getByRole('button',{name:verify,exact:true}))
@@ -148,7 +205,7 @@ try{
      assert.equal(page.url(),url)
      assert.equal(unexpected.filter(x=>x[2]!=='GET').length,0)
      await evidence?.finish(page)
-     console.log('PASS routed entrance camera preserves the separate manual ticket draft',locale,mobile?'mobile':'desktop',role)
+     console.log('PASS routed entrance camera frame recovery preserves the separate manual ticket draft',locale,mobile?'mobile':'desktop',role)
     }finally{await ctx.close()}
    }
   }))
