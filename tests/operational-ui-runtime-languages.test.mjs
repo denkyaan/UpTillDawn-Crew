@@ -100,3 +100,77 @@ test('shift reminders localize time windows while keeping the venue and QR follo
   if(!i)assert.equal(result,original)
  }
 })
+
+test('dynamic password rules preserve the minimum and use natural word order in all four languages',()=>{
+ const rows=[
+  [
+   'Wachtwoord moet minstens 14 tekens, een kleine letter, een hoofdletter bevatten.',
+   'Le mot de passe doit contenir au moins 14 caractères, une lettre minuscule, une lettre majuscule.',
+   'Password must contain at least 14 characters, a lowercase letter, an uppercase letter.',
+   'Das Passwort muss mindestens 14 Zeichen, einen Kleinbuchstaben, einen Großbuchstaben enthalten.',
+  ],
+  [
+   'Wachtwoord moet een hoofdletter bevatten.',
+   'Le mot de passe doit contenir une lettre majuscule.',
+   'Password must contain an uppercase letter.',
+   'Das Passwort muss einen Großbuchstaben enthalten.',
+  ],
+ ]
+ for(const variants of rows)for(const [i,locale] of locales.entries())assert.equal(runtime(variants[0],locale),variants[i])
+})
+
+test('localized review notifications preserve submitted fixture names and follow-up details',()=>{
+ const rows=[
+  ['Nieuw account wacht op goedkeuring: Fixture Élodie.','Un nouveau compte attend une approbation : Fixture Élodie.','A new account is awaiting approval: Fixture Élodie.','Ein neues Konto wartet auf Genehmigung: Fixture Élodie.'],
+  ['Driver is aangekomen op het evenement met artiest - Fixture DJ. Stel een backstage werkplek in.','Le chauffeur est arrivé à l’événement avec l’artiste - Fixture DJ. Configurez un poste backstage.','The driver arrived at the event with artist - Fixture DJ. Configure a backstage workplace.','Der Fahrer ist mit dem Künstler - Fixture DJ - am Event angekommen. Richte einen Backstage-Arbeitsplatz ein.'],
+  ['Driver is aangekomen op het evenement met artiest - Fixture DJ. Er is geen backstage manager toegewezen.','Le chauffeur est arrivé à l’événement avec l’artiste - Fixture DJ. Aucun responsable backstage n’est assigné.','The driver arrived at the event with artist - Fixture DJ. No backstage manager is assigned.','Der Fahrer ist mit dem Künstler - Fixture DJ - am Event angekommen. Es ist kein Backstage-Manager zugewiesen.'],
+ ]
+ for(const variants of rows)for(const [i,locale] of locales.entries())assert.equal(runtime(variants[0],locale),variants[i])
+})
+
+test('driver departure notices keep fixture details and distinguish pickup from drop-off',()=>{
+ const actions=[
+  ['Ophalen','Prise en charge','Pickup','Abholung'],
+  ['Afzetten','Dépose','Drop-off','Absetzen'],
+ ]
+ const travel=['rit ±27 min · 15 min vertrekmarge.','trajet ±27 min · marge de départ 15 min.','drive ±27 min · 15 min departure margin.','Fahrt ±27 Min. · 15 Min. Abfahrtsreserve.']
+ for(const names of actions)for(const [i,locale] of locales.entries()){
+  const body=(action,tail)=>'Fixture Event · '+action+': Fixture DJ · 000-00-00 · Fixture Venue · '+tail
+  assert.equal(runtime(body(names[0],travel[0]),locale),body(names[i],travel[i]))
+ }
+})
+
+test('personalized birthday and compound Error AI notices stay localized without modifying fixture names',()=>{
+ const rows=[
+  [
+   'Van harte gefeliciteerd met je verjaardag, Fixture Élodie!🥳 Laat het een fantastische dag zijn en maak er het beste van! 🎉🎉',
+   'Joyeux anniversaire, Fixture Élodie ! 🥳 Passe une journée fantastique et profite-en au maximum ! 🎉🎉',
+   'Happy birthday, Fixture Élodie! 🥳 Have a fantastic day and make the most of it! 🎉🎉',
+   'Herzlichen Glückwunsch zum Geburtstag, Fixture Élodie! 🥳 Hab einen fantastischen Tag und mach das Beste daraus! 🎉🎉',
+  ],
+  [
+   'Fixture · AI-foutanalyse klaar · Probeer het opnieuw.',
+   'Fixture · Analyse d’erreur IA terminée · Réessayez.',
+   'Fixture · AI error analysis complete · Please try again.',
+   'Fixture · KI-Fehleranalyse abgeschlossen · Bitte versuche es erneut.',
+  ],
+ ]
+ for(const variants of rows)for(const [i,locale] of locales.entries())assert.equal(runtime(variants[0],locale),variants[i])
+})
+
+test('admin access notices translate unavailable device details and preserve the fixture account and block length',()=>{
+ const rows=[
+  '3 mislukte admin-loginpogingen. Account: fixture@example.invalid. IP: 192.0.2.10. Locatie (benadering): onbekend. Apparaat/browser: onbekend. Login gedurende 15 minuten geblokkeerd.',
+  '3 tentatives de connexion administrateur ont échoué. Compte : fixture@example.invalid. IP : 192.0.2.10. Localisation (approximative) : inconnu. Appareil/navigateur : inconnu. Connexion bloquée pendant 15 minutes.',
+  '3 admin login attempts failed. Account: fixture@example.invalid. IP: 192.0.2.10. Location (approximate): unknown. Device/browser: unknown. Login blocked for 15 minutes.',
+  '3 Admin-Anmeldeversuche sind fehlgeschlagen. Konto: fixture@example.invalid. IP: 192.0.2.10. Standort (ungefähr): unbekannt. Gerät/Browser: unbekannt. Anmeldung für 15 Minuten gesperrt.',
+ ]
+ for(const [i,locale] of locales.entries())assert.equal(runtime(rows[0],locale),rows[i])
+})
+
+test('counted localized notices keep the prefix unchanged and do not translate an unknown label',()=>{
+ for(const [i,locale] of locales.entries()){
+  assert.equal(runtime('7 Meldingen',locale),'7 '+['Meldingen','Notifications','Notifications','Benachrichtigungen'][i])
+  assert.equal(runtime('7 Zeta fixture marker',locale),'7 Zeta fixture marker')
+ }
+})
