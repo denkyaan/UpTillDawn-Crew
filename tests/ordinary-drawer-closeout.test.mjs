@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {exactPlannedDrawer,parseDrawerListing,parseDrawerResult} from '../lib/sales/ordinary-drawer-closeout.ts'
+import {exactDrawerChange,exactPlannedDrawer,parseDrawerListing,parseDrawerResult} from '../lib/sales/ordinary-drawer-closeout.ts'
 
 const id=n=>'40000000-0000-4000-8000-'+String(n).padStart(12,'0')
 const scope={eventId:id(1),workplaceId:id(2)}
@@ -37,4 +37,21 @@ test('planned drawer returns exact scope and accepts an equivalent offset only f
  assert.equal(exactPlannedDrawer(response,scope.eventId,window),true)
  assert.equal(exactPlannedDrawer({...response,startsAt:'2026-10-25T01:05:00Z'},scope.eventId,window),false)
  assert.equal(exactPlannedDrawer({...response,station:'merch'},scope.eventId,window),false)
+})
+
+test('drawer changes confirm only the requested window and exact occurrence of the repeated hour',()=>{
+ const requestId=id(8)
+ const reply={eventId:scope.eventId,workplaceId:window.workplaceId,station:window.station,originalId:window.id,changeId:requestId}
+ const replacement={...window,startsAt:'2026-10-25T02:20:00+02:00',endsAt:'2026-10-25T02:25:00+01:00'}
+ const match=(value,expected=replacement)=>exactDrawerChange(value,scope.eventId,{original:window,requestId,replacement:expected})
+ const corrected={...reply,status:'corrected',startsAt:'2026-10-25T00:20:00Z',endsAt:'2026-10-25T01:25:00Z'}
+ assert.equal(match(corrected),true)
+ for(const change of [{eventId:id(6)},{workplaceId:id(6)},{station:'merch'},{originalId:id(6)},{changeId:id(6)},
+  {startsAt:'2026-10-25T02:20:00+01:00'},{endsAt:'2026-10-25T02:25:00+02:00'},{startsAt:'2026-10-25T02:20:00'}])
+  assert.equal(match({...corrected,...change}),false)
+ const cancelled={...reply,status:'cancelled',startsAt:null,endsAt:null}
+ assert.equal(match(cancelled,null),true)
+ assert.equal(match({...cancelled,endsAt:corrected.endsAt},null),false)
+ assert.equal(match(cancelled,replacement),false)
+ assert.equal(match(corrected,null),false)
 })
