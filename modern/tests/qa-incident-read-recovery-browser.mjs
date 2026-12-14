@@ -24,6 +24,8 @@ const alpha=incident('6ebe57fe-949f-4e31-bb5f-da5b0456de88',one,'Synthetic incid
 const bravo={...incident('482657fe-949f-4e31-bb5f-da5b0456de88',two,'Synthetic incident Bravo'),
  category:'technical',urgency:'high',created_at:'2034-01-02T18:35:00Z',acknowledged_at:'2034-01-02T18:41:00Z'}
 const metadata={nl:'Technisch · Hoog',fr:'Technique · Élevée',en:'Technical · High',de:'Technisch · Hoch'}
+const mediaDeadlineOnly=process.env.UPT_INCIDENT_MEDIA_DEADLINE_ONLY==='1'
+const mediaBefore=process.env.UPT_INCIDENT_MEDIA_BEFORE==='1'
 const priorTargetOnly=process.env.UPT_INCIDENT_TARGET_BEFORE==='1', targetOnly=process.env.UPT_INCIDENT_TARGET_ONLY==='1'||priorTargetOnly
 const olderPhoto='fixture/older.png',recentPhoto='fixture/recent.png'
 const olderFixtures=Array.from({length:100},(_,i)=>({
@@ -60,7 +62,7 @@ try{
     await ctx.addCookies([{name:'sb-127-auth-token',value:'base64-'+encode(session),url:origin},
      {name:'uptilldawn-language',value:locale,url:origin},{name:'uptilldawn-language-source',value:'account',url:origin}])
     await ctx.routeWebSocket('**/*',ws=>ws.close())
-    let role='admin', outage='', noContext=false, targetCase='', mediaError=''
+    let role='admin', outage='', noContext=false, targetCase='', mediaError='', mediaHeld=false
     const targetReads=[],signedBatches=[]
     const writes=[]
     const headers={'access-control-allow-origin':origin,'access-control-allow-headers':'*','access-control-allow-methods':'GET,POST,HEAD,OPTIONS'}
@@ -76,6 +78,7 @@ try{
       assert.equal(expiresIn,300)
       assert.ok(paths.length<=50&&paths.length===new Set(paths).size)
       signedBatches.push(paths)
+      if(mediaHeld)return
       return r.fulfill({status:200,json:paths.map(path=>({path,signedURL:'/object/sign/incident-photos/'+path,...(path===mediaError?{error:'PRIVATE media'}:{})})),headers})
      }
      if(loc.pathname.startsWith('/storage/v1/object/sign/incident-photos/')&&method==='GET')
@@ -159,6 +162,37 @@ try{
     }
     const target=origin+'/incidents'+query
     const office=origin+'/portals/administration/modules/incidents'+query+'&help=1'
+    if(!before&&!priorTargetOnly){
+     await page.clock.install()
+     for(const [activeRole,base] of [['staff',target],['admin',office]]){
+      role=activeRole;targetCase='older';mediaHeld=true;signedBatches.length=0
+      const media=page.waitForRequest(r=>r.method()==='POST'&&new URL(r.url()).pathname==='/storage/v1/object/sign/incident-photos')
+      await evidence?.start(page)
+      await goto(base)
+      await media
+      await page.clock.fastForward(mediaBefore?25000:4700)
+      const recoverMedia=page.locator('[data-incident-media-retry]').getByRole('link',{name:retry,exact:true})
+      if(mediaBefore){
+       assert.equal(await list.count(),0,'the known incident is blocked by optional media on the old build')
+       assert.equal(await recoverMedia.count(),0)
+      }else{
+       await recoverMedia.waitFor()
+       await online(base)
+       assert.equal(await list.locator('img,video').count(),0)
+       mediaHeld=false
+       await touch(recoverMedia)
+       await list.locator('img').waitFor()
+       assert.equal(await recoverMedia.count(),0)
+       assert.equal(page.url(),base)
+      }
+      assert.ok(signedBatches.length>0&&signedBatches.every(batch=>JSON.stringify(batch)===JSON.stringify([olderPhoto,recentPhoto])))
+      assert.deepEqual(writes,[])
+      await evidence?.finish(page)
+      console.log(mediaBefore?'REPRO stalled attachment suppresses incident after 25 seconds':'PASS optional incident media deadline and same-portal recovery',activeRole,locale,mobile?'mobile':'desktop')
+     }
+     mediaHeld=false;role='admin';targetCase='';signedBatches.length=0;targetReads.length=0
+     if(mediaDeadlineOnly||mediaBefore)return
+    }
     if(!before){
      const scenarios=[['admin',target],['admin',office],['responsible_lead',target],['staff',target],['admin',target+'&scope=dossier']]
      const chosen=targetOnly?scenarios:[scenarios[(Object.keys(labels).indexOf(locale)+Number(mobile))%scenarios.length]]
