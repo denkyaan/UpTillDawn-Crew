@@ -7,7 +7,7 @@ import {BackstageArtistChecklist,type ArtistChecklistRow} from '@/components/cre
 import {GuestlistImportForm} from '@/components/crew/guestlist-import-form'
 import {PlatformAiAssistant} from '@/components/admin/platform-ai-assistant'
 import {requestUiLocale} from '@/lib/server-locale'
-import {guestlistScopeCopy} from '@/lib/events/guestlist-scope-copy'
+import {guestlistFieldCopy,guestlistScopeCopy} from '@/lib/events/guestlist-scope-copy'
 
 export const dynamic='force-dynamic'
 
@@ -118,6 +118,7 @@ export default async function GuestlistPage({
     backstageWorkplaceId=settingsResult.data?.backstage_workplace_id||''
   }
 
+  const locale=await requestUiLocale(), fields=guestlistFieldCopy[locale]
   return <main className="mx-auto max-w-6xl space-y-6 p-4 pb-28 md:p-8">
     {guestlistLoadError&&<p className="rounded-2xl border border-amber-500/40 p-4 text-sm text-amber-600">Guestlist kon tijdelijk niet volledig worden geladen. De pagina blijft beschikbaar zodat je opnieuw kunt proberen.</p>}
     {backstageLoadError&&<p className="rounded-2xl border border-amber-500/40 p-4 text-sm text-amber-600">Backstage-checklist kon tijdelijk niet volledig worden geladen.</p>}
@@ -130,9 +131,11 @@ export default async function GuestlistPage({
         {workplaceContextName&&<p className="mt-2 inline-flex rounded-full border px-3 py-1 text-xs font-bold text-violet-400">Werkplekmodule: {workplaceContextName}</p>}
       </div>
       <form method="get" className="flex flex-col gap-2 sm:flex-row">
-        <select name="event" defaultValue={selected.id} className="min-w-0 flex-1 rounded-xl border bg-background p-3">
-          {events.map(event=><option key={event.id} value={event.id}>{event.name}</option>)}
-        </select>
+        <label className="grid min-w-0 flex-1 gap-1"><span className="text-sm font-semibold">{fields.event}</span>
+          <select name="event" defaultValue={selected.id} className="min-w-0 rounded-xl border bg-background p-3">
+            {events.map(event=><option key={event.id} value={event.id}>{event.name}</option>)}
+          </select>
+        </label>
         <button className="rounded-xl border px-4 py-3 font-bold">EVENEMENT OPENEN</button>
       </form>
     </header>
@@ -144,20 +147,34 @@ export default async function GuestlistPage({
         <h2 className="text-xl font-black">Guest of artiest toevoegen</h2>
         <form action={addGuestlistEntry} className="grid gap-2 sm:grid-cols-2">
           <input type="hidden" name="event_id" value={selected.id}/>
-          <input name="name" required maxLength={240} placeholder="Naam" className="rounded-lg border bg-background p-3"/>
-          <select name="entry_type" defaultValue="guest" className="rounded-lg border bg-background p-3">
-            <option value="guest">Guest</option>
-            <option value="artist">Artiest</option>
-          </select>
-          <input name="spots" type="number" min="1" max="100" defaultValue="1" required aria-label="Guest spots" className="rounded-lg border bg-background p-3"/>
-          <input name="notes" maxLength={2000} placeholder="Notitie (optioneel)" className="rounded-lg border bg-background p-3"/>
+          <label className="grid gap-1 text-sm font-semibold">{fields.name}
+            <input name="name" required maxLength={240} className="rounded-lg border bg-background p-3 font-normal"/>
+          </label>
+          <label className="grid gap-1 text-sm font-semibold">{fields.kind}
+            <select name="entry_type" defaultValue="guest" className="rounded-lg border bg-background p-3 font-normal">
+              <option value="guest">Guest</option>
+              <option value="artist">Artiest</option>
+            </select>
+          </label>
+          <div className="grid gap-1">
+            <label className="grid gap-1 text-sm font-semibold">{fields.spots}
+              <input name="spots" type="number" min="1" max="100" defaultValue="1" required aria-describedby="guestlist-spots-help" className="rounded-lg border bg-background p-3 font-normal"/>
+            </label>
+            <p id="guestlist-spots-help" className="text-xs text-muted-foreground">{fields.spotsHelp}</p>
+          </div>
+          <div className="grid gap-1">
+            <label className="grid gap-1 text-sm font-semibold">{fields.notes}
+              <input name="notes" maxLength={2000} aria-describedby="guestlist-notes-help" className="rounded-lg border bg-background p-3 font-normal"/>
+            </label>
+            <p id="guestlist-notes-help" className="text-xs text-muted-foreground">{fields.notesHelp}</p>
+          </div>
           <button className="rounded-xl bg-violet-600 p-3 font-bold text-white sm:col-span-2">TOEVOEGEN AAN GUESTLIST</button>
         </form>
       </article>
 
       <article className="space-y-3 rounded-2xl border p-4">
         <h2 className="text-xl font-black">Guestlist uit bestand</h2>
-        <GuestlistImportForm eventId={selected.id}/>
+        <GuestlistImportForm eventId={selected.id} locale={locale}/>
       </article>
 
       <article className="space-y-3 rounded-2xl border p-4 lg:col-span-2">
@@ -165,10 +182,12 @@ export default async function GuestlistPage({
         <p className="text-sm text-muted-foreground">Bij de eerste check-in van een artiest krijgt de verantwoordelijke van deze werkplek direct: “Artiest - naam, is aangekomen.” Dezelfde tekst wordt in de backstagechat geplaatst.</p>
         <form action={setBackstageWorkplace} className="flex flex-col gap-2 sm:flex-row">
           <input type="hidden" name="event_id" value={selected.id}/>
-          <select name="workplace_id" required defaultValue={backstageWorkplaceId} className="min-w-0 flex-1 rounded-xl border bg-background p-3">
-            <option value="">Backstage werkplek kiezen…</option>
-            {workplaces.map(workplace=><option key={workplace.id} value={workplace.id}>{workplace.name}</option>)}
-          </select>
+          <label className="grid min-w-0 flex-1 gap-1"><span className="text-sm font-semibold">{fields.backstage}</span>
+            <select name="workplace_id" required defaultValue={backstageWorkplaceId} className="min-w-0 rounded-xl border bg-background p-3">
+              <option value="">Backstage werkplek kiezen…</option>
+              {workplaces.map(workplace=><option key={workplace.id} value={workplace.id}>{workplace.name}</option>)}
+            </select>
+          </label>
           <button className="rounded-xl border px-4 py-3 font-bold">BACKSTAGE INSTELLEN</button>
         </form>
       </article>

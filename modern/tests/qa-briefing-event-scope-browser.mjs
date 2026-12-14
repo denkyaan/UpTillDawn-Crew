@@ -30,6 +30,12 @@ const evidence=process.env.UPT_LOCAL_ROUTE_SOURCE_MAP==='1'?builtBrowserChunkEvi
  root:resolve(import.meta.dirname,'../..'),dist:root,origin,fixture:'routed-briefing-scope',
  tracked:['components/crew/assignment-scope-fields.tsx','components/crew/checklist-template-panel.tsx','components/crew/operational-checklists.tsx'],
 }):null
+const assignmentLabels={
+ nl:['Evenement','Werkplek','Laat leeg om het hele evenement te kiezen.'],
+ fr:['Événement','Poste de travail','Laissez vide pour choisir l’ensemble de l’événement.'],
+ en:['Event','Workstation','Leave blank to choose the whole event.'],
+ de:['Veranstaltung','Arbeitsplatz','Lass das Feld leer, um die ganze Veranstaltung zu wählen.'],
+}
 const labels={
  nl:['Het gekozen evenement of de werkplek is niet beschikbaar. Er wordt geen ander evenement geopend.','Opnieuw proberen'],
  fr:['L’événement ou le poste sélectionné est indisponible. Aucun autre événement n’est ouvert.','Réessayer'],
@@ -453,6 +459,11 @@ try{
      await chooser.waitFor()
      assert.equal(await chooser.inputValue(),two)
      assert.deepEqual(await chooser.locator('option').evaluateAll(nodes=>nodes.map(node=>node.value)),['',two])
+     const [eventLabel,workplaceLabel,optionalHint]=assignmentLabels[locale]
+     assert.equal(await create.getByRole('combobox',{name:eventLabel,exact:true}).inputValue(),two)
+     const scopeField=create.getByRole('combobox',{name:workplaceLabel,exact:true})
+     assert.equal(await scopeField.inputValue(),postTwo)
+     assert.equal(await scopeField.evaluate(control=>document.getElementById(control.getAttribute('aria-describedby')).textContent),optionalHint)
      await checklist.getByText('Checklist Bravo',{exact:true}).waitFor()
      assert.equal(await checklist.getByText('Checklist Alpha',{exact:true}).count(),0)
      assert.ok(reads.length>0&&reads.every(([event,post])=>event==='eq.'+two&&post==='eq.'+postTwo))

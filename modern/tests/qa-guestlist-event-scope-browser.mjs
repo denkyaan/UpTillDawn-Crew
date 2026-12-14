@@ -21,6 +21,12 @@ const labels={
  en:['The selected event is unavailable. Choose another event.','Choose an event','Open event','Try again'],
  de:['Die gewählte Veranstaltung ist nicht verfügbar. Wähle eine andere Veranstaltung.','Veranstaltung wählen','Veranstaltung öffnen','Erneut versuchen'],
 }
+const labelled={
+ nl:['Evenement voor de guestlist','Naam gast of artiest','Type op de guestlist','Aantal plaatsen','Notitie (optioneel)','Werkplek voor backstage','Bestand voor de guestlist','Tel de gast of artiest zelf mee.'],
+ fr:['Événement de la liste d’invités','Nom de l’invité ou de l’artiste','Type sur la liste','Nombre de places','Note (facultative)','Poste pour les coulisses','Fichier de liste d’invités','Comptez aussi l’invité ou l’artiste.'],
+ en:['Guest list event','Guest or artist name','Guest list category','Number of places','Note (optional)','Backstage workstation','Guest list file','Include the guest or artist in the count.'],
+ de:['Veranstaltung der Gästeliste','Name des Gasts oder Künstlers','Kategorie der Gästeliste','Anzahl der Plätze','Notiz (optional)','Arbeitsplatz für den Backstage-Bereich','Datei für die Gästeliste','Zähle den Gast oder Künstler mit.'],
+}
 const server=createServer(async(req,res)=>{
  const {pathname}=new URL(req.url,origin), asset=pathname.startsWith('/assets/')||pathname.includes('.')?pathname:'/index.html'
  const types={js:'application/javascript',css:'text/css',html:'text/html',json:'application/json'}
@@ -93,6 +99,25 @@ try{
      assert.equal(new URL(page.url()).pathname,path)
      assert.equal(new URL(page.url()).searchParams.get('event'),two)
      assert.ok(reads.length>=2&&reads.every(([,id])=>id==='eq.'+two))
+     const [eventLabel,nameLabel,kindLabel,spotsLabel,notesLabel,backstageLabel,fileLabel,spotsHelp]=labelled[locale]
+     const eventField=page.getByRole('combobox',{name:eventLabel,exact:true})
+     const nameField=page.getByRole('textbox',{name:nameLabel,exact:true})
+     const kindField=page.getByRole('combobox',{name:kindLabel,exact:true})
+     const spotsField=page.getByRole('spinbutton',{name:spotsLabel,exact:true})
+     const notesField=page.getByRole('textbox',{name:notesLabel,exact:true})
+     await page.getByRole('combobox',{name:backstageLabel,exact:true}).waitFor()
+     await page.getByLabel(fileLabel,{exact:true}).waitFor()
+     assert.equal(await eventField.inputValue(),two)
+     assert.equal(await kindField.inputValue(),'guest')
+     assert.equal(await spotsField.inputValue(),'1')
+     assert.equal(await spotsField.evaluate(control=>document.getElementById(control.getAttribute('aria-describedby')).textContent),spotsHelp)
+     assert.ok((await notesField.getAttribute('aria-describedby')).length)
+     await nameField.fill('Fictieve gast')
+     await notesField.fill('Fictieve notitie')
+     assert.equal(await nameField.inputValue(),'Fictieve gast')
+     assert.equal(await notesField.inputValue(),'Fictieve notitie')
+     assert.equal(await page.getByText(nameLabel,{exact:true}).isVisible(),true)
+     assert.deepEqual(writes,[],'labels and editing fields do not save any guestlist records')
 
      outage=true
      reads.length=0
