@@ -1,3 +1,4 @@
+import {withRequestDeadline} from "../../../lib/request-deadline.ts"
 import {validExactMakerReport} from "../../../lib/god-mode-error-triage.ts"
 // Original Maker/God Mode read paths extracted from Next. Every request still
 // needs the original signed Supabase session, the private God session cookie
@@ -95,7 +96,10 @@ export async function godSourceReadResponse(db:ReadDb,cookieHeader:string,args:u
   if(!token)return Response.json({value:{data:fn==="upt_god_session_valid"?false:[],error:null}},{headers:{"Cache-Control":"private, no-store"}})
   const result=fn==="upt_god_session_valid"
    ?await db.rpc("upt_god_session_valid",{p_token:token})
-   :await db.rpc("upt_god_upload_security_audit",{p_token:token,p_limit:200})
+   :await withRequestDeadline(3400,signal=>{
+    const audit=db.rpc("upt_god_upload_security_audit",{p_token:token,p_limit:200})
+    return audit.abortSignal?.(signal)??audit
+   })
   return Response.json({value:{data:result.data,error:result.error?{message:"God Mode-gegevens niet beschikbaar"}:null}},{headers:{"Cache-Control":"private, no-store"}})
  }catch{return unavailable(503)}
 }
