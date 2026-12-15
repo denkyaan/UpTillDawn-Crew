@@ -20,6 +20,13 @@ const registerWords={
  en:['Next','Previous','Try again'],
  de:['Weiter','Zurück','Erneut versuchen'],
 }
+const contactOptionsOnly=process.env.UPT_ARTIST_CONTACT_OPTIONS_ONLY==='1'
+const contactOptionsCopy={
+ nl:'De evenement- of contactgegevens konden niet worden geladen.',
+ fr:'Impossible de charger les données de l’événement ou du contact.',
+ en:'Event or contact details could not be loaded.',
+ de:'Veranstaltungs- oder Kontaktdaten konnten nicht geladen werden.',
+}
 const optionsOnly=process.env.UPT_ARTIST_OPTIONS_ONLY==='1'
 const optionsCopy={
  nl:['De agentschappen konden niet worden geladen. Herlaad om boekingsgegevens te wijzigen.','De boekingsgegevens konden niet worden geladen.','Opnieuw proberen'],
@@ -85,9 +92,9 @@ try {
    let officeEventMode='ready',historyFailure=false,registerActive=false,registerOutage=''
    const registerReads=[]
    const historyReads=[]
-   let catalogueHold='',catalogueReads=0
+   let catalogueHold='',catalogueReads=0,contactHold='',contactReads=0
    let noteMode='initial',noteReads=0,noteWrites=0
-   const book={id:bookingId,artist_name:'QA Artist',event_id:eventId,agency_contact_id:null,fee_amount:null,performance_at:null,status:'enquiry',currency:'EUR',internal_notes:null,updated_at:'2026-12-05T12:23:00Z'}
+   const book={id:bookingId,artist_name:'QA Artist',event_id:eventId,agency_contact_id:contactOptionsOnly?version:null,fee_amount:null,performance_at:null,status:'enquiry',currency:'EUR',internal_notes:null,updated_at:'2026-12-05T12:23:00Z'}
    const fakeDb={
     auth:{getUser:async()=>({data:{user:actor},error:null})},
     rpc:async key=>key==='upt_current_session_context'?{data:[profile],error:null}:key==='upt_is_admin'?{data:true,error:null}:{data:[],error:null},
@@ -167,6 +174,14 @@ try {
      })).slice(offset,offset+limit)
      return r.fulfill({status:200,json,headers})
     }
+    const selection=loc.searchParams.get('select')
+    const isContactMetadata=key==='admin_counterparties'&&id==='eq.'+version&&selection==='name,email'
+    const isEventMetadata=key==='events'&&id==='eq.'+eventId&&selection==='name,start_at'
+    if(contactOptionsOnly&&((contactHold==='event'&&isEventMetadata)||(contactHold==='agency'&&isContactMetadata))){
+     contactReads++
+     return
+    }
+    if(contactOptionsOnly&&isContactMetadata)return r.fulfill({status:200,json:{name:'Fixture agency',email:'agency@example.invalid'},headers})
     if(optionsOnly&&key===catalogueHold&&(r.request().headers().prefer||'').includes('count=exact')){
      catalogueReads++
      return
@@ -207,6 +222,31 @@ try {
    })
    const page=await ctx.newPage();page.setDefaultTimeout(7500)
    const click=locator=>mobile?locator.tap():locator.click()
+   if(contactOptionsOnly){
+    await page.addInitScript(()=>{const timer=window.setTimeout.bind(window);window.setTimeout=(fn,ms,...a)=>timer(fn,ms===4200?500:ms,...a)})
+    for(const target of ['/portals/administration/modules/artists/'+bookingId,view('booking')])for(const field of ['event','agency']){
+     contactHold=field;contactReads=0
+     const url=origin+target
+     await page.goto(url,{waitUntil:'domcontentloaded'})
+     const status=page.getByText(contactOptionsCopy[locale],{exact:true})
+     await status.waitFor({timeout:4500})
+     assert.equal(contactReads,1)
+     await page.getByRole('heading',{name:'QA Artist',exact:true}).waitFor()
+     assert.equal(await page.locator('textarea[name="rider_notes"]').isEnabled(),true)
+     assert.equal(await page.locator('a[href^="mailto:"]').count(),0)
+     contactHold=''
+     await click(status.locator('..').getByRole('link',{name:optionsCopy[locale][2],exact:true}))
+     const draft=page.locator('a[href^="mailto:"]')
+     await draft.waitFor()
+     const href=await draft.getAttribute('href')
+     assert.ok(decodeURIComponent(href).includes('agency@example.invalid'))
+     assert.ok(decodeURIComponent(href).includes('Fictief evenement'))
+     assert.equal(page.url(),url)
+     assert.equal(inserts+updates,0)
+     console.log('PASS booking metadata timeout and retry',field,target,locale,mobile?'mobile':'desktop')
+    }
+    continue
+   }
    if(optionsOnly){
     const [warn,createWarn,retry]=optionsCopy[locale]
     await page.addInitScript(()=>{const timer=window.setTimeout.bind(window);window.setTimeout=(fn,ms,...a)=>timer(fn,ms===4200?500:ms,...a)})

@@ -1,3 +1,4 @@
+import {withRequestDeadline} from "@/lib/request-deadline"
 import {BookingCommunicationHistory} from "@/components/administration/booking-communication-history"
 import {bookingCommunicationPage} from "@/lib/administration/booking-communication-pages"
 import {readArtistBookingOptions} from "@/lib/administration/artist-booking-options"
@@ -102,14 +103,20 @@ export default async function BookingDetail({params,searchParams}:{params:Promis
  const bookingQuery=db.from("admin_artist_bookings").select("id,artist_name,status,rider_notes,internal_notes,event_id,agency_contact_id,performance_at,fee_amount,currency,follow_up_at,updated_at").eq("id",id)
  const {data:booking,error}=await (adminEvent?bookingQuery.eq("event_id",adminEvent):bookingQuery).single()
  if(error||!booking)notFound()
- const [eventResult,agencyResult]=await Promise.all([db.from("events").select("name,start_at").eq("id",booking.event_id).maybeSingle(),booking.agency_contact_id?db.from("admin_counterparties").select("name,email").eq("id",booking.agency_contact_id).maybeSingle():Promise.resolve({data:null})])
- const event=eventResult.data
- const agency=agencyResult.data
+ const editableDetails=["enquiry","negotiating"].includes(booking.status)
+ const agencyId=booking.agency_contact_id
+ const unavailable={data:null,error:true} as const
+ const [eventResult,agencyResult,availableAgencies]=await Promise.all([
+  withRequestDeadline(4200,signal=>db.from("events").select("name,start_at").eq("id",booking.event_id).retry(false).abortSignal(signal).maybeSingle()).catch(()=>unavailable),
+  agencyId?withRequestDeadline(4200,signal=>db.from("admin_counterparties").select("name,email").eq("id",agencyId).retry(false).abortSignal(signal).maybeSingle()).catch(()=>unavailable):{data:null,error:null},
+  editableDetails?readArtistBookingOptions(db,"agency"):null,
+ ])
+ const event=eventResult.error?null:eventResult.data
+ const agency=agencyResult.error?null:agencyResult.data
+ const communicationUnavailable=Boolean(eventResult.error||agencyResult.error)
  const historyPage=bookingCommunicationPage((await searchParams)?.historyPage)
  const historyRoot=adminEvent?eventArtistWorkspacePath(adminEvent,{view:"booking",bookingId:id}):base+"/"+id
  const locale=await requestUiLocale()
- const editableDetails=["enquiry","negotiating"].includes(booking.status)
- const availableAgencies=editableDetails?await readArtistBookingOptions(db,"agency"):null
  const agencyOptions=new Map((availableAgencies?.data??[]).map(row=>[row.id,row.name]))
  const detailLabels=({
   nl:{agency:"Agentschap (optioneel)",none:"Geen agentschap",time:"Optreden (datum en uur)",zone:"Tijdzone van je toestel",fee:"Afgesproken vergoeding (EUR)",hint:"Bijvoorbeeld 150,00. Laat leeg zolang er geen vergoeding is afgesproken.",unavailable:"De agentschappen konden niet worden geladen. Herlaad om boekingsgegevens te wijzigen.",retry:"Opnieuw proberen"},
@@ -127,7 +134,7 @@ export default async function BookingDetail({params,searchParams}:{params:Promis
  const date=booking.performance_at?new Intl.DateTimeFormat(({nl:"nl-BE",fr:"fr-BE",en:"en-GB",de:"de-DE"} as const)[locale],{dateStyle:"full",timeStyle:"short",timeZone:"Europe/Brussels"}).format(new Date(booking.performance_at)):null
  const subject=`Up Till Dawn — ${booking.artist_name} — ${event?.name??""} — ${labels[booking.status as "enquiry"|"negotiating"|"confirmed"|"cancelled"]}`
  const body=[`${booking.artist_name} — ${event?.name??""}`,date??"",`${labels.status}: ${labels[booking.status as "enquiry"|"negotiating"|"confirmed"|"cancelled"]}`,booking.fee_amount!=null?`${booking.fee_amount} ${booking.currency}`:"",booking.rider_notes??""].filter(Boolean).join("\n\n")
- const mailto=agency?.email&&/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(agency.email)?`mailto:${encodeURIComponent(agency.email)}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`:null
+ const mailto=!communicationUnavailable&&agency?.email&&/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(agency.email)?`mailto:${encodeURIComponent(agency.email)}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`:null
  const logEntries=(booking.internal_notes??"").split("\n").filter(line=>/^\[\d{4}-\d{2}-\d{2}T.*\] \[(email_sent|reply_received|follow_up)\] \[[0-9a-f-]{36}\] /.test(line))
  const editableNotes=(booking.internal_notes??"").split("\n").filter(line=>!logEntries.includes(line)).join("\n")
  const allowed:Record<string,("enquiry"|"negotiating"|"confirmed"|"cancelled")[]>={enquiry:["enquiry","negotiating","cancelled"],negotiating:["negotiating","confirmed","cancelled"],confirmed:["confirmed","cancelled"],cancelled:["cancelled"]}
@@ -137,7 +144,12 @@ export default async function BookingDetail({params,searchParams}:{params:Promis
   <section className="space-y-3 rounded-2xl border bg-card p-5">
    <h2 className="text-lg font-semibold">{labels.communication}</h2>
    <p className="text-sm">{labels.recipient}: {agency?.name??"—"} · {agency?.email??"—"}</p>
-   {mailto?<a href={mailto} className="inline-flex rounded-xl bg-violet-600 px-4 py-3 text-sm font-semibold text-white">{labels.draft}</a>:<p className="text-sm text-muted-foreground">{labels.noEmail} <Link href={adminEvent?eventArtistWorkspacePath(adminEvent,{view:"contacts",bookingId:booking.id}):"/portals/administration/contacts"} className="text-violet-400 underline">{labels.contacts}</Link></p>}
+   {communicationUnavailable?<div role="status" className="text-sm"><p>{({
+    nl:"De evenement- of contactgegevens konden niet worden geladen.",
+    fr:"Impossible de charger les données de l’événement ou du contact.",
+    en:"Event or contact details could not be loaded.",
+    de:"Veranstaltungs- oder Kontaktdaten konnten nicht geladen werden.",
+   } as const)[locale]}</p><a href="" className="text-violet-400 underline">{detailLabels.retry}</a></div>:mailto?<a href={mailto} className="inline-flex rounded-xl bg-violet-600 px-4 py-3 text-sm font-semibold text-white">{labels.draft}</a>:<p className="text-sm text-muted-foreground">{labels.noEmail} <Link href={adminEvent?eventArtistWorkspacePath(adminEvent,{view:"contacts",bookingId:booking.id}):"/portals/administration/contacts"} className="text-violet-400 underline">{labels.contacts}</Link></p>}
    <p className="text-xs text-muted-foreground">{labels.review}</p>
    <Link href={adminEvent?eventArtistWorkspacePath(adminEvent,{view:"notes",bookingId:booking.id}):`/portals/administration/modules/ai?bookingId=${booking.id}`} className="inline-flex rounded-xl border px-4 py-3 text-sm font-semibold">{({nl:"Notities met AI-werkruimte bewerken",fr:"Modifier les notes dans l’espace IA",en:"Edit notes in AI workspace",de:"Notizen im KI-Arbeitsbereich bearbeiten"} as const)[locale]}</Link>
    <Link href={adminEvent?eventArtistWorkspacePath(adminEvent,{view:"agreement",bookingId:booking.id}):`${base}/${booking.id}/agreement`} className="inline-flex rounded-xl border px-4 py-3 text-sm font-semibold">{({nl:"Boekingsafspraak voorbereiden",fr:"Préparer l’accord de réservation",en:"Prepare booking agreement",de:"Buchungsvereinbarung vorbereiten"} as const)[locale]}</Link>
