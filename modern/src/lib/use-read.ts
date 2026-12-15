@@ -16,7 +16,7 @@ export function useRead<T>(uid:string,kind:CachedKind,load:(signal:AbortSignal)=
   const timer=setTimeout(()=>controller.abort(),12_000)
   setState({scope,data:null,loading:true,stale:false,error:null})
   void readSnapshot<T>(uid,kind).then(saved=>{
-   if(!cancelled&&saved!==null)setState(current=>current.scope===scope&&current.data===null?{scope,data:saved,loading:true,stale:true,error:null}:current)
+   if(!cancelled&&saved!==null)setState(current=>current.scope===scope&&current.data===null?{...current,data:saved,stale:true}:current)
   }).catch(()=>{})
   void withReadBudget(controller.signal,()=>loader.current(controller.signal)).then(data=>{
    if(cancelled)return
