@@ -83,7 +83,7 @@ export default async function Page({searchParams,officeHelp=false,promotionHelp=
     {data:emergencyRows,error:emergencyError},
   ]=await Promise.all([
     eventQuery,
-    incidentQuery,
+    withRequestDeadline(5000,signal=>incidentQuery.abortSignal(signal)).catch(error=>({data:null,error,count:null})),
     promotionContext?.[0]??ownShifts,
     promotionContext?.[1]??currentWork,
     dossier?{data:[],error:null}:emergencyQuery,

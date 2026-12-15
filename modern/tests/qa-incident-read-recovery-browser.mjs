@@ -24,6 +24,8 @@ const alpha=incident('6ebe57fe-949f-4e31-bb5f-da5b0456de88',one,'Synthetic incid
 const bravo={...incident('482657fe-949f-4e31-bb5f-da5b0456de88',two,'Synthetic incident Bravo'),
  category:'technical',urgency:'high',created_at:'2034-01-02T18:35:00Z',acknowledged_at:'2034-01-02T18:41:00Z'}
 const metadata={nl:'Technisch · Hoog',fr:'Technique · Élevée',en:'Technical · High',de:'Technisch · Hoch'}
+const listDeadlineOnly=process.env.UPT_INCIDENT_LIST_DEADLINE_ONLY==='1'
+const listDeadlineBefore=process.env.UPT_INCIDENT_LIST_DEADLINE_BEFORE==='1'
 const mediaDeadlineOnly=process.env.UPT_INCIDENT_MEDIA_DEADLINE_ONLY==='1'
 const mediaBefore=process.env.UPT_INCIDENT_MEDIA_BEFORE==='1'
 const priorTargetOnly=process.env.UPT_INCIDENT_TARGET_BEFORE==='1', targetOnly=process.env.UPT_INCIDENT_TARGET_ONLY==='1'||priorTargetOnly
@@ -56,13 +58,15 @@ try{
  browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||undefined,args:['--no-sandbox']})
  const before=process.env.UPT_INCIDENT_RECOVERY_BEFORE==='1'
  for(const [locale,retry] of Object.entries(labels)){
-  await Promise.all((before?[false]:[false,true]).map(async mobile=>{
+  if(listDeadlineBefore&&locale!=='nl')continue
+  await Promise.all((before||listDeadlineBefore?[false]:[false,true]).map(async mobile=>{
    const ctx=await browser.newContext({locale,timezoneId:'America/New_York',serviceWorkers:'block',viewport:{width:mobile?390:1280,height:844},isMobile:mobile,hasTouch:mobile})
    try{
     await ctx.addCookies([{name:'sb-127-auth-token',value:'base64-'+encode(session),url:origin},
      {name:'uptilldawn-language',value:locale,url:origin},{name:'uptilldawn-language-source',value:'account',url:origin}])
     await ctx.routeWebSocket('**/*',ws=>ws.close())
     let role='admin', outage='', noContext=false, targetCase='', mediaError='', mediaHeld=false
+    let holdIncidentList=false
     const targetReads=[],signedBatches=[]
     const writes=[]
     const headers={'access-control-allow-origin':origin,'access-control-allow-headers':'*','access-control-allow-methods':'GET,POST,HEAD,OPTIONS'}
@@ -91,6 +95,7 @@ try{
      if(['responsible_assignments','event_emergency_information'].includes(outage)&&key===outage)
       return r.fulfill({status:503,json:{code:'PGRST000',message:'PRIVATE diagnostic'},headers:{...headers,'retry-after':'0','access-control-expose-headers':'Retry-After'}})
      if(key==='incidents'){
+      if(holdIncidentList&&loc.searchParams.get('order')==='created_at.desc')return
       const incoming=loc.searchParams.get('event_id')
       if(outage==='incidents')return r.fulfill({status:503,json:{code:'PGRST000',message:'PRIVATE diagnostic'},headers:{...headers,'retry-after':'0','access-control-expose-headers':'Retry-After'}})
       if(targetCase&&loc.searchParams.get('order')==='id.asc'){
@@ -162,6 +167,40 @@ try{
     }
     const target=origin+'/incidents'+query
     const office=origin+'/portals/administration/modules/incidents'+query+'&help=1'
+    if(listDeadlineOnly){
+     await page.clock.install()
+     const scenarios=[['staff',target],['admin',office]]
+     for(const [activeRole,base] of (listDeadlineBefore?scenarios.slice(0,1):scenarios)){
+      role=activeRole
+      holdIncidentList=true
+      const started=page.waitForRequest(r=>{
+       const u=new URL(r.url())
+       return u.pathname==='/rest/v1/incidents'&&u.searchParams.get('order')==='created_at.desc'
+      })
+      await start(base)
+      await started
+      await page.clock.fastForward(listDeadlineBefore?22000:6500)
+      const pending=page.locator('[data-incident-read-retry="list"]')
+      if(listDeadlineBefore){
+       await assert.rejects(pending.waitFor({timeout:2200}),{name:'TimeoutError'})
+       assert.equal(await list.count(),0)
+       console.log('REPRO held incident list has no same-route retry')
+       return
+      }
+      await pending.waitFor()
+      if(activeRole==='staff')await page.getByLabel(intakeLabels[locale][3],{exact:true}).waitFor()
+      assert.equal(await list.count(),0)
+      assert.equal(page.url(),base)
+      holdIncidentList=false
+      await touch(pending.getByRole('link',{name:retry,exact:true}))
+      await online(base)
+      assert.equal(await pending.count(),0)
+      assert.deepEqual(writes,[])
+      await evidence?.finish(page)
+      console.log('PASS incident list stall keeps intake available',activeRole,locale,mobile?'mobile':'desktop')
+     }
+     return
+    }
     if(!before&&!priorTargetOnly){
      await page.clock.install()
      for(const [activeRole,base] of [['staff',target],['admin',office]]){
