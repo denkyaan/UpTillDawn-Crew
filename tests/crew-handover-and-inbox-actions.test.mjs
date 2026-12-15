@@ -309,3 +309,91 @@ test('Next capacity rejection uses fixed translated copy for only the two known 
   'The maximum staffing for this workplace would be exceeded.','Die maximale Besetzung dieses Arbeitsplatzes wird überschritten.',
  ])
 })
+
+const inventoryItem=uuid(61),inventoryIssue=uuid(62),inventoryRequest=uuid(63),inventoryWorker=uuid(64)
+const inventoryWorkspaceRoutes=['/workplaces','/tasks','/operations']
+const inventoryNoticeRoutes=[...inventoryWorkspaceRoutes,'/notifications']
+const inventoryCases=[
+ ['createInventoryItem','upt_create_inventory_item','responsible_lead',
+  {workplace_id:base.workplace_id,name:'  Krat water  ',category:'  Drank  ',quantity:'12'},
+  {p_workplace:base.workplace_id,p_name:'Krat water',p_category:'Drank',p_quantity:12,p_item_kind:'consumable'},
+  [...inventoryWorkspaceRoutes,'/inventory']],
+ ['updateInventoryAssetDetails','upt_set_inventory_asset_details','admin',
+  {item_id:inventoryItem,item_kind:'asset',asset_code:'  K-17  ',barcode:'  ',serial_number:'  SN-32  '},
+  {p_item:inventoryItem,p_kind:'asset',p_asset_code:'K-17',p_barcode:undefined,p_serial_number:'SN-32'},
+  ['/inventory','/workplaces']],
+ ['reportWorkplaceInventoryCondition','upt_report_workplace_inventory_condition','responsible_lead',
+  {item_id:inventoryItem,phase:'closing',condition:'damaged',quantity:'2',notes:'  Foto volgt  '},
+  {p_item:inventoryItem,p_phase:'closing',p_condition:'damaged',p_quantity:2,p_notes:'Foto volgt'},
+  ['/inventory','/workplaces','/notifications']],
+ ['restockInventoryItem','upt_restock_inventory_item','admin',
+  {item_id:inventoryItem,quantity:'100000',notes:'  Levering  '},
+  {p_item:inventoryItem,p_quantity:100000,p_notes:'Levering'},[...inventoryWorkspaceRoutes,'/inventory']],
+ ['issueInventoryItem','upt_issue_inventory','responsible_lead',
+  {item_id:inventoryItem,user_id:inventoryWorker,quantity:'1'},
+  {p_item:inventoryItem,p_user:inventoryWorker,p_quantity:1,p_notes:undefined},inventoryNoticeRoutes],
+ ['settleInventoryIssue','upt_settle_inventory_issue','staff',
+  {issue_id:inventoryIssue,condition:'returned',quantity:'3'},
+  {p_issue:inventoryIssue,p_condition:'returned',p_quantity:3,p_notes:undefined},inventoryNoticeRoutes],
+ ['requestInventorySettlement','upt_request_inventory_settlement','staff',
+  {issue_id:inventoryIssue,condition:'missing',quantity:'2',notes:'  Niet meegeleverd  '},
+  {p_issue:inventoryIssue,p_condition:'missing',p_quantity:2,p_notes:'Niet meegeleverd'},inventoryNoticeRoutes],
+ ['cancelInventorySettlement','upt_cancel_inventory_settlement','staff',
+  {request_id:inventoryRequest},{p_request:inventoryRequest},inventoryWorkspaceRoutes],
+ ['decideInventorySettlement','upt_decide_inventory_settlement','admin',
+  {request_id:inventoryRequest,decision:'approved',note:'  '},
+  {p_request:inventoryRequest,p_decision:'approved'},inventoryNoticeRoutes],
+ ['decideInventorySettlement','upt_decide_inventory_settlement','responsible_lead',
+  {request_id:inventoryRequest,decision:'rejected',note:'  Nog niet binnen  '},
+  {p_request:inventoryRequest,p_decision:'rejected',p_note:'Nog niet binnen'},inventoryNoticeRoutes],
+ ['restoreInventoryQuantity','upt_restore_inventory_quantity','responsible_lead',
+  {item_id:inventoryItem,condition:'damaged',quantity:'4',notes:'  Gerepareerd  '},
+  {p_item:inventoryItem,p_condition:'damaged',p_quantity:4,p_notes:'Gerepareerd'},[...inventoryWorkspaceRoutes,'/inventory']],
+]
+test('Next inventory actions submit exact warehouse commands and refresh only the affected views',async()=>{
+ for(const [method,rpc,role,fields,args,expectedViews] of inventoryCases){
+  const calls=setup({role})
+  await actions[method](form(fields))
+  assert.deepEqual(calls,[[rpc,args]],method)
+  assert.deepEqual(state.effects,expectedViews,method)
+ }
+})
+test('Next inventory write failures do not refresh, replay or disclose diagnostics',async()=>{
+ for(const [method,rpc,role,fields,args] of inventoryCases){
+  const calls=setup({role,error:{code:'PGRST000',message:'Unverified storage status'}})
+  await assert.rejects(actions[method](form(fields)),{message:'Opslaan mislukt. Controleer je invoer en probeer opnieuw.'},method)
+  assert.deepEqual(calls,[[rpc,args]],method)
+  assert.deepEqual(state.effects,[],method)
+ }
+})
+test('Next inventory holds manager controls to effective roles and signed approved accounts',async()=>{
+ for(const [method,,role,fields] of inventoryCases){
+  const denied=[{actor:null,role},{approved:false,role},{blocked:true,role}]
+  if(role!=='staff')denied.push({role:'admin',effective:'staff'})
+  for(const options of denied){
+   const calls=setup(options)
+   await assert.rejects(actions[method](form(fields)),/Aanmelden|GOEDGEKEURD|toegang|verantwoordelijke/,method)
+   assert.deepEqual(calls,[],method)
+   assert.deepEqual(state.effects,[],method)
+  }
+ }
+})
+test('Next inventory rejects invalid condition, quantity, unselected recipient and empty rejection reason',async()=>{
+ for(const [method,role,fields] of [
+  ['createInventoryItem','admin',{workplace_id:base.workplace_id,name:' ',quantity:'12'}],
+  ['updateInventoryAssetDetails','admin',{item_id:inventoryItem,item_kind:'other'}],
+  ['reportWorkplaceInventoryCondition','admin',{item_id:inventoryItem,phase:'opening',condition:'returned',quantity:'1'}],
+  ['restockInventoryItem','admin',{item_id:inventoryItem,quantity:'100001'}],
+  ['issueInventoryItem','admin',{item_id:inventoryItem,user_id:'',quantity:'1'}],
+  ['settleInventoryIssue','staff',{issue_id:inventoryIssue,condition:'damaged',quantity:'1.5'}],
+  ['requestInventorySettlement','staff',{issue_id:inventoryIssue,condition:'missing',quantity:'0'}],
+  ['cancelInventorySettlement','staff',{request_id:''}],
+  ['decideInventorySettlement','admin',{request_id:inventoryRequest,decision:'rejected',note:'  a  '}],
+  ['restoreInventoryQuantity','admin',{item_id:inventoryItem,condition:'returned',quantity:'1'}],
+ ]){
+  const calls=setup({role})
+  await assert.rejects(actions[method](form(fields)),undefined,method)
+  assert.deepEqual(calls,[],method)
+  assert.deepEqual(state.effects,[],method)
+ }
+})
