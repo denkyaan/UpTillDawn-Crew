@@ -1,0 +1,242 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { registerHooks } from 'node:module'
+
+const a='10000000-0000-4000-8000-000000000001'
+const b='10000000-0000-4000-8000-000000000002'
+let client
+const clientUrl='data:text/javascript,export const createClient=()=>globalThis.__offlineCrewClient()'
+const hooks=registerHooks({resolve(specifier,context,next) {
+ if(context.parentURL?.endsWith('/lib/crew-queue.ts')){
+  if(specifier==='@/lib/supabase/crew-client')return {url:clientUrl,shortCircuit:true}
+  if(specifier==='@/lib/offline-sync-policy')return next(new URL('./offline-sync-policy.ts',context.parentURL).href,context)
+  if(specifier==='@/lib/upload-security')return {url:'data:text/javascript,export const validateUploadSecurity=async file=>({mime:file.type})',shortCircuit:true}
+ }
+ return next(specifier,context)
+}})
+const queue=await import('../lib/crew-queue.ts').finally(()=>hooks.deregister())
+const snapshots=await import('../lib/crew-offline-snapshot.ts')
+
+// Only the IndexedDB request/transaction surface used by these modules. Read
+// callbacks can queue additional writes before the transaction completes.
+function memoryIndexedDB(){
+ const databases=new Map()
+ const stores=name=>databases.get(name)
+ return {
+  stores,
+  open(name){
+   const request={}
+   queueMicrotask(()=>{
+    const fresh=!databases.has(name)
+    if(fresh)databases.set(name,new Map())
+    const schema=stores(name)
+    request.result={
+     objectStoreNames:{contains:key=>schema.has(key)},
+     createObjectStore(key,{keyPath}){schema.set(key,{keyPath,rows:new Map()})},
+     close(){},
+     transaction(names){
+      const tx={objectStore(key){
+       assert.ok([names].flat().includes(key))
+       const {keyPath,rows}=schema.get(key)
+       return {
+        put(value){rows.set(value[keyPath],structuredClone(value))},
+        delete(id){rows.delete(id)},
+        get(id){return read(()=>structuredClone(rows.get(id)))},
+        getAll(){return read(()=>structuredClone([...rows.values()]))},
+        getAllKeys(){return read(()=>[...rows.keys()])},
+       }
+      }}
+      function read(get){
+       const result={}
+       queueMicrotask(()=>{result.result=get();result.onsuccess?.()})
+       return result
+      }
+      setImmediate(()=>tx.oncomplete?.())
+      return tx
+     }
+    }
+    if(fresh)request.onupgradeneeded?.()
+    request.onsuccess?.()
+   })
+   return request
+  }
+ }
+}
+
+function setup(t){
+ const db=memoryIndexedDB(), net={onLine:false}
+ const ui=new EventTarget(), notifications=[]
+ let owner=a
+ const calls=[]
+ ui.addEventListener('crew-queue-change',()=>notifications.push('changed'))
+ for(const [key,value] of Object.entries({indexedDB:db,navigator:net,window:ui,__offlineCrewClient:()=>client})){
+  const previous=Object.getOwnPropertyDescriptor(globalThis,key)
+  Object.defineProperty(globalThis,key,{configurable:true,value})
+  t.after(()=>previous?Object.defineProperty(globalThis,key,previous):delete globalThis[key])
+ }
+ const ok={data:null,error:null}
+ client={
+  auth:{getUser:async()=>({data:{user:owner?{id:owner}:null},error:null})},
+  rpc:async(name,args)=>{calls.push([name,args]);return ok},
+  storage:{from:()=>({upload:async()=>ok,list:async()=>({data:[],error:null})})}
+ }
+ return {db,net,calls,notifications,ok,owner:value=>{owner=value}}
+}
+
+test('reconnect sends only the active user’s messages once with the original reply and mentions',async t=>{
+ const x=setup(t)
+ const id=await queue.enqueue(a,'message',{channel_id:'general',body:'Offline bericht',reply_to_message_id:'parent',mention_ids:['crew']})
+ const other=await queue.enqueue(b,'message',{channel_id:'other',body:'Offline'})
+ assert.equal(x.calls.length,0)
+ x.net.onLine=true
+ await Promise.all([queue.synchronize(a),queue.synchronize(a)])
+ assert.deepEqual(x.calls,[['upt_send_chat_message_operation_v2',{p_operation:id,p_channel:'general',p_body:'Offline bericht',p_reply_to:'parent',p_mention_ids:['crew']}]])
+ assert.deepEqual(await queue.queued(a),[])
+ assert.deepEqual((await queue.queued(b)).map(row=>row.id),[other])
+ assert.ok(x.notifications.length>=3)
+})
+
+test('interrupted response retains operation and subsequent pending work, retry uses the same ID',async t=>{
+ const x=setup(t)
+ const first=await queue.enqueue(a,'incident',{message:'Offline'})
+ const second=await queue.enqueue(a,'task',{id:'task'})
+ let replyLost=true
+ client.rpc=async(name,args)=>{x.calls.push([name,args]);if(replyLost)throw Error('offline');return x.ok}
+ x.net.onLine=true
+ await queue.synchronize(a)
+ assert.deepEqual((await queue.queued(a)).map(row=>[row.id,row.attempts]),[[first,1],[second,0]])
+ replyLost=false
+ await queue.synchronize(a)
+ assert.deepEqual(x.calls.map(([,args])=>args.p_id),[first,first,second])
+ assert.deepEqual(await queue.queued(a),[])
+})
+
+test('a refused time action blocks dependent time actions but not unrelated queued work',async t=>{
+ const x=setup(t)
+ const first=await queue.enqueue(a,'start_break',{})
+ const dependent=await queue.enqueue(a,'stop_break',{})
+ const incident=await queue.enqueue(a,'incident',{})
+ client.rpc=async(name,args)=>{x.calls.push([name,args]);return args.p_id===first?{error:{message:'conflict'}}:x.ok}
+ x.net.onLine=true
+ await queue.synchronize(a)
+ assert.deepEqual(x.calls.map(([,args])=>args.p_id),[first,incident])
+ assert.deepEqual((await queue.queued(a)).map(row=>[row.id,row.attempts]),[[first,1],[dependent,0]])
+ assert.equal(await queue.discardQueuedOperation(b,first),false)
+ assert.equal(await queue.discardQueuedOperation(a,first),true)
+ await queue.synchronize(a)
+ assert.deepEqual(await queue.queued(a),[])
+ await assert.rejects(queue.enqueue(a,'start_work',{}),/QR/)
+})
+
+test('offline photo replay keeps a failed attachment and reuses a stored file on retry',async t=>{
+ const x=setup(t)
+ const file=new File(['synthetic image payload'],'local.png',{type:'image/png'})
+ const id=await queue.enqueueChatPhoto(a,'general','Foto',file)
+ let uploads=0, confirms=0
+ client.storage.from=bucket=>{
+  assert.equal(bucket,'chat-attachments')
+  return {
+   upload:async(path,bytes,options)=>{
+    uploads++
+    assert.equal(path,a+'/'+id+'.png')
+    assert.deepEqual(bytes,new Uint8Array(await file.arrayBuffer()))
+    assert.equal(options.upsert,false)
+    return uploads===1?x.ok:{error:Error('already stored')}
+   },
+   list:async(folder,opts)=>{assert.equal(folder,a);assert.equal(opts.search,id+'.png');return {data:[{name:opts.search}],error:null}},
+  }
+ }
+ client.rpc=async(name,args)=>{
+  assert.equal(name,'upt_send_chat_photo_message_operation_v2')
+  assert.equal(args.p_operation,id)
+  confirms++
+  return confirms===1?{error:Error('connection lost')}:x.ok
+ }
+ x.net.onLine=true
+ await assert.rejects(queue.synchronizeUploads(a),/UPLOAD_SYNC_FAILED/)
+ assert.deepEqual((await queue.queuedUploads(a)).map(row=>[row.id,row.attempts]),[[id,1]])
+ await queue.synchronizeUploads(a)
+ assert.equal(confirms,2)
+ assert.deepEqual(await queue.queuedUploads(a),[])
+})
+
+test('a partial refresh keeps independent cached sections, and an authoritative empty refresh clears only its section',async t=>{
+ const x=setup(t)
+ await snapshots.saveOfflineBriefings(a,[{id:'briefing'}])
+ await snapshots.saveOfflineTasks(a,[{id:'task'}])
+ await snapshots.saveOfflineEmergency(a,[{event_id:'event'}])
+ await snapshots.saveOfflineBrowseData(a,[{id:'event'}],[{id:'bar'}],[{id:'roster'}])
+ await snapshots.saveOfflineOperationalData(a,[{id:'incident'}],[{id:'checklist'}],[{id:'stock'}],[{id:'issue'}])
+ await snapshots.saveOfflineKnowledge(a,[{id:'guide'}])
+ await snapshots.saveOfflineGuestlistAndSales(a,[{id:'guest'}],[{id:'sale'}])
+ await snapshots.saveOfflineTasks(b,[{id:'other'}])
+ await snapshots.saveOfflineTasks(a,[])
+ const content=x.db.stores('uptilldawn-offline-content').get('content').rows
+ assert.deepEqual(content.get(a),{userId:a,savedAt:content.get(a).savedAt,briefings:[{id:'briefing'}],tasks:[],emergency:[{event_id:'event'}],events:[{id:'event'}],workplaces:[{id:'bar'}],shifts:[{id:'roster'}],incidents:[{id:'incident'}],checklists:[{id:'checklist'}],inventoryItems:[{id:'stock'}],inventoryIssues:[{id:'issue'}],knowledge:[{id:'guide'}],guestlist:[{id:'guest'}],saleItems:[{id:'sale'}]})
+ assert.deepEqual(content.get(b).tasks,[{id:'other'}])
+})
+
+test('document replacement and logout clear only the appropriate user’s content and document cache',async t=>{
+ const x=setup(t)
+ const doc=(userId,id)=>({key:userId+':'+id,userId,id,blob:new Blob([id])})
+ await snapshots.replaceOfflineDocuments(a,[doc(a,'old')])
+ await snapshots.replaceOfflineDocuments(b,[doc(b,'kept')])
+ await snapshots.replaceOfflineDocuments(a,[doc(a,'new')])
+ assert.deepEqual((await snapshots.loadOfflineDocuments(a)).map(row=>row.id),['new'])
+ assert.equal(await (await snapshots.loadOfflineDocuments(a))[0].blob.text(),'new')
+ await snapshots.saveOfflineTasks(a,[{id:'mine'}])
+ await snapshots.saveOfflineTasks(b,[{id:'other'}])
+ await snapshots.saveOperationsSnapshot({version:1,userId:a,savedAt:100,events:[],workplaces:[],shifts:[],activeSession:null,activeBreak:null,checkins:[]})
+ await snapshots.clearOfflineIdentity()
+ await snapshots.clearOfflineIdentity()
+ assert.equal(x.db.stores('uptilldawn-offline-shell').get('meta').rows.has('activeUserId'),false)
+ assert.equal(x.db.stores('uptilldawn-offline-content').get('content').rows.has(a),false)
+ assert.deepEqual(await snapshots.loadOfflineDocuments(a),[])
+ assert.deepEqual((await snapshots.loadOfflineDocuments(b)).map(row=>row.id),['kept'])
+})
+
+test('after an authenticated session changes during reconnect, the remaining work is not submitted',async t=>{
+ const x=setup(t)
+ const first=await queue.enqueue(a,'task',{id:'first'})
+ const second=await queue.enqueue(a,'incident',{message:'Second'})
+ client.rpc=async(name,args)=>{
+  x.calls.push([name,args])
+  x.owner(b)
+  return x.ok
+ }
+ x.net.onLine=true
+ await assert.rejects(queue.synchronize(a),/SYNC_SESSION_MISMATCH/)
+ assert.deepEqual(x.calls.map(([,args])=>args.p_id),[first])
+ assert.deepEqual((await queue.queued(a)).map(row=>[row.id,row.attempts]),[[second,0]])
+ x.owner(a)
+ await queue.synchronize(a)
+ assert.deepEqual(x.calls.map(([,args])=>args.p_id),[first,second])
+ assert.deepEqual(await queue.queued(a),[])
+})
+
+test('incident photo waits for an incident ID before storing or attaching the file',async t=>{
+ const x=setup(t)
+ const file=new File(['synthetic incident attachment'],'incident.png',{type:'image/png'})
+ const id=await queue.enqueueIncidentPhoto(a,{message:'Offline'},file)
+ const [pending]=await queue.queuedUploads(a)
+ let acknowledged=false
+ client.rpc=async(name,args)=>{
+  x.calls.push([name,args])
+  if(name==='upt_sync_operation')return {...x.ok,data:acknowledged?{id:'confirmed-incident'}:null}
+  return x.ok
+ }
+ client.storage.from=bucket=>{
+  assert.equal(bucket,'incident-photos')
+  return {upload:async(path)=>{x.calls.push(['upload',path]);return x.ok}}
+ }
+ x.net.onLine=true
+ await assert.rejects(queue.synchronizeUploads(a),/Incident werd niet bevestigd/)
+ const incident=['upt_sync_operation',{p_id:pending.payload.incident_operation_id,p_type:'incident',p_payload:{message:'Offline'}}]
+ assert.deepEqual(x.calls,[incident])
+ assert.equal((await queue.queuedUploads(a))[0].id,id)
+ acknowledged=true
+ await queue.synchronize(a)
+ assert.deepEqual(x.calls,[incident,incident,['upload',pending.storagePath],
+  ['upt_attach_incident_photo',{p_operation:id,p_incident:'confirmed-incident',p_photo_path:pending.storagePath}]])
+ assert.deepEqual(await queue.queuedUploads(a),[])
+})
