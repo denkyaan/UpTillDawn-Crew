@@ -1,0 +1,181 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import {createHash} from 'node:crypto'
+import {registerHooks} from 'node:module'
+
+const loader=registerHooks({resolve(specifier,context,next){
+ if(context.parentURL?.includes('/lib/administration/')){
+  if(specifier==='server-only')return {url:'data:text/javascript,export {}',shortCircuit:true}
+  if(/^\.\/(contract-|documenso)/.test(specifier)&&!specifier.endsWith('.ts'))return next(specifier+'.ts',context)
+ }
+ return next(specifier,context)
+}})
+const dir='../lib/administration/'
+const {reconcileSigningState,checkContractSigningState}=await import(dir+'contract-signing-status.ts')
+const {inspectVerifiedSigningTransition}=await import(dir+'contract-signing-verified-transition.ts')
+const {advanceSigningLedger}=await import(dir+'contract-signing-ledger.ts')
+const {retryContractSigningSync}=await import(dir+'contract-signing-retry.ts')
+const {retrieveAndArchiveSignedContract}=await import(dir+'contract-signed-retrieve.ts')
+const {recoverSignedContractArchive}=await import(dir+'contract-signing-recovery.ts')
+const {getContractSigningStatus}=await import(dir+'documenso-envelope.ts')
+const {inspectContractServiceReadiness}=await import(dir+'contract-service-readiness.ts')
+loader.deregister()
+
+const pdf=new TextEncoder().encode('%PDF-1.7\nSynthetic completed agreement\n%%EOF\n')
+const envelopeId='recorded-fixture'
+const id='11111111-2222-4333-8444-555555555555'
+const identity={documentType:'artist',documentId:id,version:3}
+const record={...identity,sourceSha256:'c'.repeat(64),state:'sent',envelopeId,signedPdfPath:null}
+const completed={...record,state:'completed'}
+const pdfPath=`artist/${id}/v3/signed-${createHash('sha256').update(pdf).digest('hex')}.pdf`
+const json=(payload,init={})=>new Response(JSON.stringify(payload),{...init,headers:{'content-type':'application/json',...init.headers}})
+const pdfResponse=(body=pdf,headers={})=>new Response(body,{headers:{'content-type':'application/pdf',...headers}})
+function mockProvider(t,{status='COMPLETED',httpStatus,pdfResult,onRead}={}){
+ t.mock.method(globalThis,'fetch',async(input,init)=>{
+  const raw=typeof input==='string'?input:input.toString()
+  const url=new URL(raw)
+  assert.equal(url.origin,'https://signing.example.test')
+  assert.equal(init?.method??'GET','GET','fixtures never create or send signatures')
+  onRead?.(url.pathname,init)
+  if(url.pathname==='/api/health'||url.pathname==='/api/certificate-status')return json({status:'ok'})
+  assert.equal(init?.headers.Authorization,'synthetic-token')
+  if(url.pathname===`/api/v2/envelope/${envelopeId}`)return httpStatus?.()??json({id:envelopeId,status})
+  if(url.pathname===`/api/v2/envelope/download/${envelopeId}`)return pdfResult?.()??pdfResponse()
+  assert.fail('Unexpected provider request: '+url.pathname)
+ })
+ const old=[process.env.DOCUMENSO_BASE_URL,process.env.DOCUMENSO_API_KEY]
+ process.env.DOCUMENSO_BASE_URL='https://signing.example.test';process.env.DOCUMENSO_API_KEY='synthetic-token'
+ t.after(()=>['DOCUMENSO_BASE_URL','DOCUMENSO_API_KEY'].forEach((key,i)=>old[i]===undefined?delete process.env[key]:process.env[key]=old[i]))
+}
+function ledger(reads,{transitionOk=true,archiveOk=true}={}){
+ const changes=[],files=[]
+ return {changes,files,async load(key){assert.deepEqual(key,identity);assert.ok(reads.length);return reads.shift()},
+  async transition(change){changes.push(change);return transitionOk},
+  async recordSignedPdf(entry){files.push(entry);return archiveOk},
+  async attachEnvelope(){assert.fail('an existing envelope must not be reattached')},
+ }
+}
+function storage(initial=[]){
+ const objects=new Map(initial),uploads=[]
+ return {objects,uploads,client:{storage:{from(bucket){
+  assert.equal(bucket,'administration-contracts')
+  return {
+   async upload(path,bytes,options){assert.equal(options.upsert,false);uploads.push(path);objects.set(path,new Blob([bytes]));return {error:null}},
+   async download(path){return {data:objects.get(path)??null,error:null}}
+  }
+ }}}}
+}
+
+test('complete local-vs-remote signature state matrix and read-only transition proposal',async t=>{
+ mockProvider(t)
+ const tokens={DRAFT:'draft',PENDING:'sent',COMPLETED:'completed',REJECTED:'rejected',CANCELLED:'cancelled'}
+ const allowed={draft:Object.keys(tokens),sent:['PENDING','COMPLETED','REJECTED','CANCELLED'],completed:['COMPLETED'],rejected:['REJECTED'],cancelled:['CANCELLED']}
+ for(const [local,accepted] of Object.entries(allowed))for(const remote of [...Object.keys(tokens),'UNKNOWN']){
+  if(accepted.includes(remote))assert.equal(reconcileSigningState(local,remote),tokens[remote],local+'/'+remote)
+  else assert.throws(()=>reconcileSigningState(local,remote),/Unexpected signing state transition/,local+'/'+remote)
+ }
+ assert.equal(await checkContractSigningState({envelopeId,current:'sent'}),'completed')
+ for(const currentState of ['sent','completed']){
+  assert.deepEqual(await inspectVerifiedSigningTransition({persistedEnvelopeId:envelopeId,currentState}),
+   {envelopeId,previous:currentState,proposed:'completed',changed:currentState==='sent'})
+ }
+ await assert.rejects(inspectVerifiedSigningTransition({persistedEnvelopeId:'',currentState:'sent'}),/Invalid envelope/)
+})
+
+test('signature retry is a conditional transition and never advances a stale or unchanged record',async t=>{
+ mockProvider(t)
+ const expected={envelopeId,expectedState:'sent',nextState:'completed'}
+ const success=ledger([record,record])
+ assert.deepEqual(await retryContractSigningSync({record,ledger:success}),{state:'completed',updated:true})
+ assert.deepEqual(success.changes,[expected])
+ const unchanged=ledger([completed,completed])
+ assert.deepEqual(await retryContractSigningSync({record:completed,ledger:unchanged}),{state:'completed',updated:false})
+ await advanceSigningLedger({ledger:unchanged,envelopeId,expectedState:'completed',nextState:'completed'})
+ assert.deepEqual(unchanged.changes,[])
+ for(const [value,reads,pattern] of [
+  [{...record,envelopeId:null},[],/has no envelope/],
+  [record,[null],/ledger record changed/],
+  [record,[completed],/state changed/],
+  [record,[record,null],/changed during remote/],
+  [record,[record,{...record,signedPdfPath:pdfPath}],/changed during remote/],
+  [record,[record,{...record,sourceSha256:'different'}],/changed during remote/],
+ ]){
+  const fixture=ledger(reads)
+  await assert.rejects(retryContractSigningSync({record:value,ledger:fixture}),pattern)
+  assert.deepEqual(fixture.changes,[])
+ }
+ const conflict=ledger([record,record],{transitionOk:false})
+ await assert.rejects(retryContractSigningSync({record,ledger:conflict}),/changed concurrently/)
+ await assert.rejects(advanceSigningLedger({ledger:conflict,...expected}),/ledger conflict/)
+})
+
+test('invalid signature service responses do not turn into a reported state',async t=>{
+ let provide
+ mockProvider(t,{httpStatus:()=>provide()})
+ for(const [factory,pattern] of [
+  [()=>new Response('',{status:503}),/request failed/],
+  [()=>new Response('<html>',{headers:{'content-type':'text/html'}}),/non-JSON/],
+  [()=>json({}, {headers:{'content-length':'invalid'}}),/length invalid/],
+  [()=>json({}, {headers:{'content-length':'65537'}}),/length invalid/],
+  [()=>new Response('x'.repeat(65537),{headers:{'content-type':'application/json'}}),/too large/],
+  [()=>new Response('{',{headers:{'content-type':'application/json'}}),/Invalid Documenso JSON/],
+  [()=>json({id:'another-envelope',status:'COMPLETED'}),/Invalid Documenso status/],
+  [()=>json({id:envelopeId,status:'UNKNOWN'}),/Invalid Documenso status/],
+ ]){
+  provide=factory
+  await assert.rejects(getContractSigningStatus(envelopeId),pattern)
+ }
+ const r=await inspectContractServiceReadiness()
+ assert.equal(r.ready,false,'service availability does not authorize dispatch')
+ assert.ok(r.checks.find(c=>c.id==='documenso_reachable').ok)
+ assert.equal(r.checks.find(c=>c.id==='dispatch_enabled').ok,false)
+ assert.doesNotMatch(JSON.stringify(r),/synthetic-token/)
+})
+
+test('signed PDF recovery archives once, checks provenance and keeps concurrent results intact',async t=>{
+ let downloads=0
+ mockProvider(t,{pdfResult:()=>{downloads++;return pdfResponse()}})
+ const archive=storage()
+ const base={record:completed,client:archive.client,approvedVersionVerified:true}
+ const first=ledger([completed,completed,completed])
+ assert.deepEqual(await recoverSignedContractArchive({...base,ledger:first}),{path:pdfPath,recovered:true})
+ assert.equal(downloads,1)
+ assert.deepEqual(first.files,[{envelopeId,path:pdfPath}])
+ assert.deepEqual(archive.uploads,[pdfPath])
+ const existing={...completed,signedPdfPath:pdfPath}
+ const second=ledger([existing])
+ assert.deepEqual(await recoverSignedContractArchive({...base,record:existing,ledger:second}),{path:pdfPath,recovered:false})
+ assert.equal(downloads,1)
+ assert.deepEqual(second.files,[])
+ for(const [overrides,reads,pattern] of [
+  [{record},[],/not completed/],
+  [{approvedVersionVerified:false},[],/Approved version required/],
+  [{},[null],/changed/],
+  [{},[completed,null],/Stale signing/],
+  [{},[completed,existing],/already recorded/],
+ ]){
+  const fixture=ledger(reads)
+  await assert.rejects(recoverSignedContractArchive({...base,...overrides,ledger:fixture}),pattern)
+  assert.deepEqual(fixture.files,[])
+ }
+ assert.deepEqual(archive.uploads,[pdfPath])
+})
+
+test('signed file transport rejects incomplete content before the first archive write',async t=>{
+ let deliver
+ mockProvider(t,{pdfResult:()=>deliver()})
+ const archive=storage()
+ const base={...identity,persistedEnvelopeId:envelopeId,approvedVersionVerified:true,client:archive.client}
+ await assert.rejects(retrieveAndArchiveSignedContract({...base,approvedVersionVerified:false}),/not verified/)
+ for(const [factory,pattern] of [
+  [()=>new Response('not PDF'),/retrieval failed/],
+  [()=>pdfResponse(pdf,{'content-length':'broken'}),/Invalid signed PDF content length/],
+  [()=>pdfResponse(pdf,{'content-length':String(15*1024*1024+1)}),/exceeds size limit/],
+  [()=>pdfResponse(pdf.slice(0,4)),/too short/],
+  [()=>pdfResponse(new TextEncoder().encode('not a PDF')),/Invalid signed PDF header/],
+ ]){
+  deliver=factory
+  await assert.rejects(retrieveAndArchiveSignedContract(base),pattern)
+ }
+ assert.deepEqual(archive.uploads,[])
+})
