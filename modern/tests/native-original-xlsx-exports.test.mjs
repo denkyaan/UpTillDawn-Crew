@@ -246,3 +246,15 @@ test('hours export keeps the shift linked to an early arrival and does not label
  assert.match(sheet,/<c r="E3"[^>]*><is><t[^>]*>Verified merch role<\/t>/)
  assert.doesNotMatch(sheet,/Other overlapping roster|Cancelled roster/)
 })
+
+test('empty sale details stay blank without moving amounts or converting zero to missing',()=>{
+ const workbook=parts(buildXlsx([{name:'Kassarapport',rows:[
+  ['Naam','Niet beschikbaar','Opmerking','Bedrag','Werkplek'],
+  ['Fictieve verkoop',{value:null,style:1},{value:undefined,style:3},{value:0,style:1},'Bar & merch'],
+ ]}]))
+ const sheet=workbook.get('xl/worksheets/sheet1.xml').content
+ assert.doesNotMatch(sheet,/<c r="[BC]2"/)
+ assert.match(sheet,/<c r="D2" s="1"><v>0<\/v><\/c>/)
+ assert.match(sheet,/<c r="E2" t="inlineStr"><is><t xml:space="preserve">Bar &amp; merch<\/t>/)
+ assert.doesNotMatch(sheet,/undefined|null/)
+})
