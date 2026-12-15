@@ -213,6 +213,15 @@ export function GeoapifyPlaceFields({
     </div>
   }
 
+  const lookupRecovery=(field:Field)=>error&&onlineLookup&&focused===field&&(
+    <div data-address-lookup-failed className="text-xs">
+      <p role="status">{t.unavailable}</p>
+      <button id={retryId} type="button" className="font-bold underline"
+        onMouseDown={event=>event.preventDefault()} onBlur={blurField}
+        onClick={()=>{document.getElementById(field==="venue"?venueId:addressId)?.focus();setRetry(n=>n+1)}}>{tryAgain}</button>
+    </div>
+  )
+
   return <div data-no-translate className="grid gap-3 md:grid-cols-2">
     {!lookupUnavailable&&<label className="md:col-span-2 flex items-center gap-2 text-xs">
       <input type="checkbox" checked={onlineLookup} onChange={event=>{
@@ -250,6 +259,7 @@ export function GeoapifyPlaceFields({
         className="rounded-lg border bg-background p-3"
       />
       {suggestionList("venue")}
+      {lookupRecovery("venue")}
     </div>
 
     <div className="relative grid gap-1 text-sm">
@@ -273,6 +283,7 @@ export function GeoapifyPlaceFields({
         className="rounded-lg border bg-background p-3"
       />
       {suggestionList("address")}
+      {lookupRecovery("address")}
     </div>
 
     <input type="hidden" name="venue" value={venue}/>
@@ -294,12 +305,7 @@ export function GeoapifyPlaceFields({
         {" · "}
         © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer" className="underline">OpenStreetMap contributors</a>
       </span>}
-      {error&&onlineLookup&&<div data-address-lookup-failed className="basis-full">
-        <p role="status">{t.unavailable}</p>
-        <button id={retryId} type="button" className="font-bold underline"
-          onMouseDown={event=>event.preventDefault()} onBlur={blurField}
-          onClick={()=>{document.getElementById(focused==="venue"?venueId:addressId)?.focus();setRetry(n=>n+1)}}>{tryAgain}</button>
-      </div>}
+
     </div>
   </div>
 }
