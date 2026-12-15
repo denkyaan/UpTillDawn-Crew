@@ -23,6 +23,14 @@ const foreignWorkplace='0bcf6112-51f7-4e98-b6e7-6e9a1f2cfa0d'
 const ownShift='7de0be88-5a20-49bb-b37a-73e4a31aea7c'
 const ownSession='73ebf5c1-bc60-48b3-aeb4-2a5016763c16'
 const stopCopy={nl:'Stopuren aangevraagd',fr:'Heure de fin demandée',en:'Stop time requested',de:'Endzeit angefordert'}
+const liveOnly=process.env.UPT_OPERATIONS_LIVE_ONLY==='1'
+const liveBefore=process.env.UPT_OPERATIONS_LIVE_BEFORE==='1'
+const crewLiveNotice={
+ nl:['Live personeelstatus kon niet worden geladen. Probeer opnieuw.','Live pauzestatus kon niet worden geladen. Probeer opnieuw.'],
+ en:['Live staff status could not be loaded. Try again.','Live break status could not be loaded. Try again.'],
+ fr:['Le statut du personnel en direct n’a pas pu être chargé. Réessayez.','Le statut des pauses en direct n’a pas pu être chargé. Réessayez.'],
+ de:['Der Live-Personalstatus konnte nicht geladen werden. Versuche es erneut.','Der Live-Pausenstatus konnte nicht geladen werden. Versuche es erneut.'],
+}
 const approvalsOnly=process.env.UPT_OPERATIONS_PENDING_ONLY==='1'
 const reproduceApprovalField=process.env.UPT_OPERATIONS_APPROVAL_FIELD_BEFORE==='1'
 const approvalFieldCopy={
@@ -60,7 +68,7 @@ const server=createServer(async(req,res)=>{
 })
 await new Promise(r=>server.listen(0,'127.0.0.1',r))
 origin='http://127.0.0.1:'+server.address().port
-const evidence=process.env.UPT_LOCAL_ROUTE_SOURCE_MAP==='1'?builtBrowserChunkEvidence({
+const evidence=process.env.UPT_LOCAL_ROUTE_SOURCE_MAP?builtBrowserChunkEvidence({
  root:resolve(import.meta.dirname,'../..'),dist:root,origin,fixture:'operations-read-recovery-routed',
  tracked:['app/(app)/operations/operations-workspace.tsx'],
 }):null
@@ -69,13 +77,13 @@ try{
  browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||undefined,args:['--no-sandbox']})
  const before=process.env.UPT_OPERATIONS_WORK_BEFORE==='1'
  for(const [locale,[failed,retry]] of Object.entries(labels)){
-  await Promise.all((before?[false]:[false,true]).map(async mobile=>{
+  await Promise.all(((before||liveBefore)?[false]:[false,true]).map(async mobile=>{
    const ctx=await browser.newContext({locale,serviceWorkers:'block',viewport:{width:mobile?390:1280,height:844},isMobile:mobile,hasTouch:mobile})
    try{
     await ctx.addCookies([{name:'sb-127-auth-token',value:'base64-'+encode(session),url:origin},
      {name:'uptilldawn-language',value:locale,url:origin},{name:'uptilldawn-language-source',value:'account',url:origin}])
     await ctx.routeWebSocket('**/*',ws=>ws.close())
-    let role='admin', outage='',checkApprovals=false,earlyReads=0
+    let role='admin', outage='',checkApprovals=false,earlyReads=0,liveFixture=liveOnly
     const changes=[],reviewReads=[]
     const headers={'access-control-allow-origin':origin,'access-control-allow-headers':'*','access-control-allow-methods':'GET,POST,HEAD,OPTIONS'}
     await ctx.route('**/*',async r=>{
@@ -89,10 +97,12 @@ try{
       if(outage==='early-error')return r.fulfill({status:403,json:{code:'42501',message:'PRIVATE diagnostic'},headers})
       if(outage==='early-ready')return r.fulfill({status:200,json:[earlyReview],headers})
      }
+     if(key==='upt_manager_live_sessions'&&outage==='manager-hang')return
      if((key==='events'&&outage==='events'&&loc.searchParams.get('select')==='*'&&loc.searchParams.has('start_at'))||
        (key==='responsible_assignments'&&outage==='scope'&&loc.searchParams.get('select')==='event_id'&&loc.searchParams.has('event_id'))||
        (key==='upt_shift_handovers'&&outage==='handover')||
        (key==='upt_manager_live_sessions'&&outage==='manager')||
+       (key==='break_sessions'&&outage==='live-breaks'&&loc.searchParams.has('work_session_id'))||
        (key==='upt_operational_alerts'&&outage==='alerts')||
        (key==='check_ins'&&outage==='review'&&loc.searchParams.get('status')==='eq.pending')||
        (key==='break_sessions'&&outage==='pause'&&loc.searchParams.get('select')==='*'&&loc.searchParams.has('user_id')))
@@ -104,9 +114,14 @@ try{
       key==='upt_my_portal_assignments'?[{portal:'administration',role:'administrative_staff',approved:true,revoked_at:null},{portal:'events',role:'event_responsible',approved:true,revoked_at:null}]:
       ['upt_chat_unread_total','upt_notification_badge_count'].includes(key)?0:
       key==='responsible_assignments'?[{event_id:two,workplace_id:workplace}]:
-      checkApprovals&&role==='staff'&&key==='shifts'?[{id:ownShift,user_id:actorId,event_id:two,workplace_id:workplace,status:'active',
+      ((checkApprovals&&role==='staff')||liveFixture)&&key==='shifts'?[{id:ownShift,user_id:actorId,event_id:two,workplace_id:workplace,status:'active',
        confirmed_at:events[1].start_at,scheduled_start:events[1].start_at,scheduled_end:events[1].end_at}]:
-      checkApprovals&&role==='staff'&&key==='work_sessions'?[{id:ownSession,user_id:actorId,event_id:two,shift_id:ownShift,started_at:events[1].start_at,ended_at:null}]:
+      ((checkApprovals&&role==='staff')||liveFixture)&&key==='work_sessions'?[{id:ownSession,user_id:actorId,event_id:two,shift_id:ownShift,started_at:events[1].start_at,ended_at:null}]:
+      liveFixture&&key==='upt_shift_handovers'?[{id:unavailable,event_id:two,workplace_id:workplace,status:'ready',
+       outgoing_responsible_id:staff,incoming_responsible_id:actorId,created_at:events[1].start_at,updated_at:events[1].start_at}]:
+      liveFixture&&key==='upt_manager_live_sessions'?[{session_id:ownSession,event_id:two,user_id:actorId,workplace_name:'Fixture post B',started_at:events[1].start_at},
+       {session_id:unavailable,event_id:one,user_id:staff,workplace_name:'Synthetic outside scope',started_at:events[0].start_at}]:
+      liveFixture&&key==='break_sessions'&&loc.searchParams.has('work_session_id')?[{work_session_id:ownSession,ended_at:null}]:
       key==='workplaces'?[{id:workplace,event_id:two,name:'Fixture post B'}]:
       key==='events'?events:[]
      if(checkApprovals&&['check_ins','check_outs'].includes(key)){
@@ -141,6 +156,60 @@ try{
     const target=origin+'/operations'+query
     const office=origin+'/portals/administration/modules/operations'+query
     const start=async path=>{await evidence?.start(page);await goto(path)}
+    const checkLive=async()=>{
+     liveFixture=true
+     role='responsible_lead'
+     const ownControl=page.locator('button[data-action="break-start"]')
+     const accept=page.locator('#handover-'+unavailable+' form:has(input[name="handover_id"]) button')
+     const crew=page.locator('[data-operations-live-crew]')
+     const assertOtherControls=async()=>{
+      await ownControl.waitFor({timeout:9500})
+      assert.equal(await ownControl.isEnabled(),true)
+      await accept.waitFor()
+      assert.equal(await accept.isEnabled(),true)
+      await page.locator('#operations-approvals').waitFor()
+      assert.equal(page.url(),target)
+     }
+     for(const [failure,kind] of (liveBefore?[['manager','manager'],['live-breaks','breaks']]:[['manager-hang','manager'],['live-breaks','breaks']])){
+      outage=failure
+      const request=page.waitForRequest(req=>{
+       const url=new URL(req.url())
+       return url.origin===database&&(kind==='manager'
+        ?url.pathname.endsWith('/upt_manager_live_sessions')
+        :url.pathname.endsWith('/break_sessions')&&url.searchParams.has('work_session_id'))
+      },{timeout:45000})
+      await start(target)
+      await request
+      const panel=page.locator('[data-operations-read-retry="'+kind+'"]')
+      await panel.waitFor({timeout:16000})
+      if(liveBefore){
+       assert.equal(await ownControl.count(),0)
+       assert.equal(await accept.count(),0)
+       console.log('Reproduced missing personal controls and handover',failure,locale,mobile?'mobile':'desktop')
+       continue
+      }
+      await panel.getByRole('status').getByText(crewLiveNotice[locale][kind==='manager'?0:1],{exact:true}).waitFor()
+      await assertOtherControls()
+      assert.equal(await crew.locator('article').count(),kind==='manager'?0:1)
+      assert.equal(await crew.locator('[data-live-activity]').count(),0,'no guessed activity badge')
+      assert.equal(await crew.locator('[data-live-count]').count(),kind==='manager'?0:1,'unknown crew count is not zero')
+      assert.equal(await crew.locator('[data-live-empty]').count(),0,'unknown crew is not an empty crew')
+      assert.doesNotMatch(await panel.textContent(),/PRIVATE/)
+      if(kind==='breaks')assert.doesNotMatch(await crew.textContent(),/Synthetic outside scope/)
+      outage=''
+      await evidence?.finish(page)
+      await evidence?.start(page)
+      await touch(panel.getByRole('link',{name:retry,exact:true}))
+      await crew.locator('[data-live-activity="break"]').waitFor({timeout:45000})
+      await assertOtherControls()
+      assert.equal(await panel.count(),0)
+      assert.equal(await crew.locator('article').count(),1)
+      assert.deepEqual(changes,[])
+      await evidence?.finish(page)
+      console.log('PASS isolated live crew recovery preserves personal work and incoming handover',failure,locale,mobile?'mobile':'desktop')
+     }
+    }
+    if(liveOnly)return await checkLive()
     if(!before){
      checkApprovals=true
      for(const [path,actorRole] of [[target,'admin'],[office,'admin'],[target,'responsible_lead']]){
@@ -266,11 +335,12 @@ try{
      await start(target)
      await recover(target,kind)
     }
+    await checkLive()
     assert.deepEqual(changes,[])
     console.log('PASS work hours and shift handover recover on same route',locale,mobile?'mobile':'desktop')
    }finally{await ctx.close()}
   }))
-  if(before)break
+  if(before||liveBefore)break
  }
  evidence?.write()
 }finally{await browser?.close();await new Promise(r=>server.close(r))}

@@ -211,6 +211,9 @@ export async function OperationsWorkspace({searchParams,workspace='crew'}:{searc
   }[locale]
 
   type ManagerLiveSession=Database['public']['Functions']['upt_manager_live_sessions']['Returns'][number]
+  const liveRead=manager
+    ? withRequestDeadline(3400,signal=>s.rpc('upt_manager_live_sessions').abortSignal(signal)).catch(()=>null)
+    : null
   let handoverScopes:HandoverScope[]=[]
   let handoverCandidates:HandoverCandidate[]=[]
   let handovers:HandoverView[]=[]
@@ -278,26 +281,21 @@ export async function OperationsWorkspace({searchParams,workspace='crew'}:{searc
     }
   }
 
-  let liveSessions:ManagerLiveSession[]=[]
-  let liveBreaks:Tables<'break_sessions'>[]=[]
+  let liveSessions:ManagerLiveSession[]|null=null
+  let liveBreaks:Tables<'break_sessions'>[]|null=null
   let crewDirectory:Array<{id:string;full_name:string|null;phone_number:string|null;profile_photo_url:string|null}>=[]
 
   if(manager){
-    const liveResult=await s.rpc('upt_manager_live_sessions')
-    if(liveResult.error){
-      return readRetry('manager','Live personeelstatus kon niet worden geladen. Probeer opnieuw.')
-    }
-    liveSessions=(liveResult.data||[]).filter(row=>operationalEventIds.includes(row.event_id))
-    const liveSessionIds=liveSessions.map(row=>row.session_id)
-    if(liveSessionIds.length){
-      const breaksResult=await s.from('break_sessions')
-        .select('*')
-        .in('work_session_id',liveSessionIds)
-        .order('started_at')
-      if(breaksResult.error){
-        return readRetry('breaks','Live pauzestatus kon niet worden geladen. Probeer opnieuw.')
+    const liveResult=await liveRead
+    if(!liveResult?.error&&Array.isArray(liveResult?.data)){
+      liveSessions=liveResult.data.filter(row=>operationalEventIds.includes(row.event_id))
+      const liveSessionIds=liveSessions.map(row=>row.session_id)
+      if(!liveSessionIds.length)liveBreaks=[]
+      else{
+        const breaksResult=await withRequestDeadline(3400,signal=>s.from('break_sessions')
+          .select('*').in('work_session_id',liveSessionIds).order('started_at').abortSignal(signal)).catch(()=>null)
+        if(!breaksResult?.error&&Array.isArray(breaksResult?.data))liveBreaks=breaksResult.data
       }
-      liveBreaks=breaksResult.data||[]
     }
 
     if(isAdmin){
@@ -344,6 +342,9 @@ export async function OperationsWorkspace({searchParams,workspace='crew'}:{searc
     {verifiedSessionShift?.error&&readRetry('driver-shift',workReadFailure,true)}
     {(pendingIns.hasMore||pendingOuts.hasMore)&&readRetry('review-limit',boundedReviews,true)}
     {isAdmin&&timeReviewsUnavailable&&readRetry('early-reviews',timeReviewRetryNotice,true)}
+    {manager&&(liveSessions===null
+      ?readRetry('manager','Live personeelstatus kon niet worden geladen. Probeer opnieuw.',true)
+      :liveBreaks===null&&readRetry('breaks','Live pauzestatus kon niet worden geladen. Probeer opnieuw.',true))}
     <OperationsClient
     workspace={workspace}
     userId={current.id}
