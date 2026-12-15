@@ -4,6 +4,7 @@
 // credentials rather than the signed QA user's Supabase token.
 import {parseCookieHeader} from "@supabase/ssr"
 import {z} from "zod"
+import {isGodLogSnapshot} from "../../../lib/god-log-snapshot.ts"
 import type {SupabaseClient} from "@supabase/supabase-js"
 
 export type MakerObservabilityPath="/api/god/logs"|"/api/god/platform-logs"|"/api/god/cloudflare-logs"
@@ -96,7 +97,7 @@ async function logs(db:Db,token:string,request:Request,env:MakerObservabilityEnv
  if(target==="main"){
   const {data,error}=await db.rpc("upt_god_maker_log_snapshot",{p_token:token,p_limit:input.limit})
   if(error)throw new StudioError("De logfunctie van deze omgeving is nog niet beschikbaar.",503)
-  if(!data||typeof data!=="object")throw new StudioError("Onvolledige logregistratie.",503)
+  if(!isGodLogSnapshot(data,input.limit))throw new StudioError("Onvolledige logregistratie.",503)
   return studio({logs:data,environment:target,source:"authenticated environment"})
  }
  const {data:secret,error}=await db.rpc("upt_god_database_secret",{p_token:token})

@@ -1,0 +1,92 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import app from '../src/api/worker.ts'
+import {MAIN_ORIGIN,MAIN_QA_DATABASE} from '../src/api/runtime-scope.ts'
+
+const key=n=>'71000000-0000-4000-8000-'+String(n).padStart(12,'0')
+const actor=key(1)
+const database=new URL(MAIN_QA_DATABASE)
+const env={SUPABASE_URL:database.origin,SUPABASE_ANON_KEY:'sb_publishable_route_fixture',
+ UPT_MIGRATION_NATIVE_AUTH_ENABLED:'true',UPT_MIGRATION_RUNTIME_TARGET:'main-standalone',
+ UPT_MIGRATION_ALLOW_WRITES:'false'}
+const exp=Math.floor(Date.now()/1000)+3600
+const encode=value=>Buffer.from(JSON.stringify(value)).toString('base64url')
+const token=encode({alg:'HS256',typ:'JWT'})+'.'+encode({sub:actor,exp})+'.c3ludGhldGlj'
+const cookie='sb-'+database.hostname.split('.')[0]+'-auth-token=base64-'+encode({
+ access_token:token,refresh_token:'fixture-refresh',expires_at:exp,
+ user:{id:actor,app_metadata:{},user_metadata:{}}})
+const makerToken='isolated-maker-session-fixture'
+const empty={errors:[],audit:[],recovery:[]}
+const saved={audit:[{id:key(4),action:'fixture',entity_type:'event',created_at:'2026-01-01T10:00:00Z'}],
+ recovery:[{id:key(3),check_type:'fixture',status:'complete',checked_at:'2026-01-01T10:00:00Z'}],errors:[{id:key(2),error_name:'TypeError',route:'/events',
+ error_message:'Synthetic report',status:'open',reported_count:1,created_at:'2026-01-01T10:00:00Z'}]}
+function fixture(t,{snapshot=empty,validSession=true,owner=true}={}){
+ const previous=globalThis.fetch
+ const calls=[]
+ globalThis.fetch=async (input,init)=>{
+  const req=new Request(input,init)
+  const url=new URL(req.url)
+  assert.equal(url.origin,database.origin)
+  assert.equal(req.headers.get('authorization'),'Bearer '+token)
+  const name=url.pathname.split('/').at(-1)
+  calls.push(name)
+  if(url.pathname==='/auth/v1/user')return Response.json({id:actor,app_metadata:{},user_metadata:{}})
+  if(name==='upt_current_session_context')return Response.json([{id:actor,role:'staff',
+   approved:true,account_blocked:false,is_owner:owner}])
+  if(name==='upt_current_is_owner')return Response.json(owner)
+  if(name==='upt_god_login_owner')return Response.json(makerToken)
+  if(name==='upt_god_session_valid'||name==='upt_god_logout'){
+   assert.deepEqual(await req.json(),{p_token:makerToken})
+   return Response.json(validSession)
+  }
+  assert.equal(name,'upt_god_maker_log_snapshot')
+  assert.deepEqual(await req.json(),{p_token:makerToken,p_limit:20})
+  return Response.json(snapshot)
+ }
+ t.after(()=>{globalThis.fetch=previous})
+ const request=path=>app.request(new Request(MAIN_ORIGIN+path,{headers:path.startsWith('/api/v1/')?
+  {Authorization:'Bearer '+token}:{Cookie:cookie+'; uptilldawn-god-session='+makerToken}}),{},env)
+ return {request,calls}
+}
+const original='/api/god/logs?limit=20'
+const diagnostics='/api/v1/god/diagnostics'
+for(const [label,snapshot] of [
+ ['a missing source',{errors:[],audit:[]}],['an array instead of a snapshot',[]],
+ ['an incomplete row',{...empty,recovery:[null]}],
+ ['more rows than requested',{...empty,errors:Array.from({length:21},(_,i)=>({id:key(i+2)}))}]
+]){
+ test('Maker log routes distinguish '+label+' from a confirmed empty snapshot',async t=>{
+  const f=fixture(t,{snapshot})
+  for(const path of [original,diagnostics]){
+   const response=await f.request(path)
+   assert.equal(response.status,503,path)
+   const result=await response.json()
+   assert.equal(result.logs,undefined)
+   assert.equal(result.audit,undefined)
+   assert.equal(JSON.stringify(result).includes(makerToken),false)
+  }
+  assert.equal(f.calls.filter(x=>x==='upt_god_logout').length,1)
+ })
+}
+for(const [label,snapshot,n] of [['valid empty',empty,0],['available rows',saved,1]]){
+ test('Maker logs preserve '+label+' and diagnostics only show their summary',async t=>{
+  const f=fixture(t,{snapshot})
+  const response=await f.request(original)
+  assert.equal(response.status,200)
+  assert.deepEqual((await response.json()).logs,snapshot)
+  const diagnostic=await f.request(diagnostics)
+  assert.equal(diagnostic.status,200,JSON.stringify(f.calls))
+  const body=await diagnostic.json()
+  assert.equal(body.errors.length,n)
+  assert.equal(body.audit.length,n)
+  assert.equal(body.recovery.length,n)
+  assert.equal(JSON.stringify(body).includes('Synthetic report'),false)
+  assert.equal(JSON.stringify(body).includes(makerToken),false)
+  assert.equal(f.calls.at(-1),'upt_god_logout')
+ })
+}
+test('expired Maker session cannot open the exact log route',async t=>{
+ const f=fixture(t,{validSession:false})
+ assert.equal((await f.request(original)).status,401)
+ assert.deepEqual(f.calls,['upt_current_session_context','upt_god_session_valid'])
+})

@@ -50,6 +50,7 @@ import {nativeOriginalAdministrationOcr} from "./native-original-administration-
 import {nativeOriginalViewData} from "./native-original-view-data.ts"
 import {nativeMainOcrDiagnostic} from "./native-original-ocr-diagnostic.ts"
 import {nativeGodPreviewRolePost,nativeGodRulesPost} from "./native-maker-writes.ts"
+import {isGodLogSnapshot} from "../../../lib/god-log-snapshot.ts"
 import {makerObservabilityResponse} from "./native-maker-observability.ts"
 import {nativeMakerStudioReadResponse} from "./native-maker-studio-reads.ts"
 import {nativeIntegrationsSummary} from "./native-integration-read.ts"
@@ -787,20 +788,19 @@ app.get("/api/v1/god/diagnostics",async c=>{
  if(loginError||typeof token!=="string"||!token)return c.json({error:"maker_session_unavailable"},503)
  try{
   const {data:snapshot,error}=await actor.db.rpc("upt_god_maker_log_snapshot",{p_token:token,p_limit:20})
-  if(error||!snapshot||typeof snapshot!=="object"||Array.isArray(snapshot))
+  if(error||!isGodLogSnapshot(snapshot,20))
    return c.json({error:"diagnostics_unavailable"},503)
-  const row=snapshot as Record<string,unknown>
   // No raw stack traces, metadata, client context, secrets or personal IDs.
   return c.json({
-   audit:validList(row.audit).map(x=>({
+   audit:snapshot.audit.map(x=>({
     action:safeText(x.action,80),entityType:safeText(x.entity_type,80),
     at:safeText(x.created_at,60)
    })),
-   recovery:validList(row.recovery).map(x=>({
+   recovery:snapshot.recovery.map(x=>({
     type:safeText(x.check_type,80),status:safeText(x.status,45),
     at:safeText(x.checked_at,60)
    })),
-   errors:validList(row.errors).map(x=>({
+   errors:snapshot.errors.map(x=>({
     name:sanitizedMakerName(x.error_name),route:sanitizedMakerRoute(x.route),
     status:safeText(x.status,45),severity:sanitizedMakerSeverity(x.ai_severity),
     needsMaker:x.maker_action_required===true,

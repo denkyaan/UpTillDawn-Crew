@@ -1,4 +1,5 @@
 import {z} from 'zod'
+import {isGodLogSnapshot} from '@/lib/god-log-snapshot'
 import {authorizeStudio,StudioError,studioFailure,studioResponse} from '@/lib/god-studio-server'
 import {GOD_ENVIRONMENTS,currentGodEnvironment} from '@/lib/god-mode-environments'
 
@@ -32,7 +33,7 @@ export async function GET(request:Request){
   if(target===own){
    const {data,error}=await client.rpc('upt_god_maker_log_snapshot',{p_token:token,p_limit:limit})
    if(error)throw new StudioError('De logfunctie van deze omgeving is nog niet beschikbaar.',503)
-   if(!data||typeof data!=='object')throw new StudioError('Onvolledige logregistratie.',503)
+   if(!isGodLogSnapshot(data,limit))throw new StudioError('Onvolledige logregistratie.',503)
    return studioResponse({logs:data,environment:target,source:'authenticated environment'})
   }
   // Cross-environment diagnostics require the Maker's existing private
