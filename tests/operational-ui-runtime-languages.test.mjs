@@ -174,3 +174,16 @@ test('counted localized notices keep the prefix unchanged and do not translate a
   assert.equal(runtime('7 Zeta fixture marker',locale),'7 Zeta fixture marker')
  }
 })
+
+test('compound French and English controls preserve separators, padding and a custom event label',()=>{
+ assert.equal(runtime('  Oui · No → Fixture Élodie  ','fr'),'  Oui · Non → Fixture Élodie  ')
+ assert.equal(runtime('  Oui · No → Fixture Élodie  ','en'),'  Yes · No → Fixture Élodie  ')
+ assert.equal(runtime('Nee — Fixture Élodie: Ja','en'),'No — Fixture Élodie: Yes')
+ assert.equal(runtime('Fixture Élodie — Fixture DJ: Fixture Stage','fr'),'Fixture Élodie — Fixture DJ: Fixture Stage')
+})
+
+test('a compound shift action translates the label without altering the attached name',()=>{
+ const labels=['SHIFT BEVESTIGEN','CONFIRMER LE SERVICE','CONFIRM SHIFT','SCHICHT BESTÄTIGEN']
+ for(const [index,locale] of locales.entries())
+  assert.equal(runtime(labels[0]+' · Fixture Élodie',locale),labels[index]+' · Fixture Élodie')
+})

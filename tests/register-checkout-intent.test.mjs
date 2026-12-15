@@ -471,3 +471,43 @@ test('an unsubmitted tender is still visible and blocks tender after transfer to
  freshSignal.abort()
  assert.deepEqual(calls,[])
 })
+
+test('cancelling live, unsubmitted tender releases only the local physical marker',async()=>{
+ for(const station of Object.keys(order)){
+  const state=fake(),calls=[]
+  const transport={checkout:async()=>{calls.push('checkout');return {status:'absent'}},
+   receipt:async()=>{calls.push('receipt');return {status:'absent'}}}
+  const a=handoff(state,scope(station),transport),b=handoff(state,scope(station),transport)
+  assert.equal(a.releaseLiveTender(),true)
+  assert.equal(await a.beginTender(new AbortController().signal),true)
+  assert.equal(a.markTender(),true)
+  assert.equal(await b.beginTender(new AbortController().signal),false)
+  assert.equal(a.releaseLiveTender(),true)
+  assert.equal(a.hasTender(),false)
+  await new Promise(resolve=>setImmediate(resolve))
+  assert.equal(state.map.size,0)
+  assert.equal(await b.beginTender(new AbortController().signal),true)
+  b.endTender()
+  assert.deepEqual(calls,[])
+ }
+})
+
+test('cancelling live tender never discards a pending checkout or a marker storage could not remove',async()=>{
+ for(const situation of ['submitted','storage-offline']){
+  const state=fake(),calls=[]
+  const transport={checkout:async()=>{calls.push('checkout');return {status:'unavailable'}},
+   receipt:async()=>{calls.push('receipt');return {status:'absent'}}}
+  const storage=situation==='storage-offline'?{...state.storage,removeItem(){throw Error('Storage unavailable')}}:state.storage
+  const operation=handoff(state,scope(),transport,{storage})
+  assert.equal(await operation.beginTender(new AbortController().signal),true)
+  assert.equal(operation.markTender(),true)
+  if(situation==='submitted')assert.equal((await operation.submit(order.tokens,true)).status,'unverified')
+  const persisted=[...state.map]
+  assert.equal(operation.releaseLiveTender(),false)
+  assert.equal(operation.hasTender(),false)
+  assert.deepEqual([...state.map],persisted)
+  assert.deepEqual(calls,situation==='submitted'?['checkout']:[])
+  const reopened=handoff(state,scope(),transport)
+  assert.equal(await reopened.beginTender(new AbortController().signal),false)
+ }
+})
