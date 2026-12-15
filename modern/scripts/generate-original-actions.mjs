@@ -6,7 +6,9 @@ const entries=actionEntries()
 const groups=Map.groupBy(entries.filter(x=>x.inline),x=>x.file)
 const outputs=new Map()
 for(const [file,actions]of groups){
- const program=ts.createProgram([resolve(root,file)],{noResolve:true,target:ts.ScriptTarget.Latest,jsx:ts.JsxEmit.Preserve})
+ // Only this file’s declarations and import bindings are candidates for extraction.
+ // Ambient packages and standard library files cannot contribute generated declarations.
+ const program=ts.createProgram([resolve(root,file)],{noResolve:true,noLib:true,types:[],target:ts.ScriptTarget.Latest,jsx:ts.JsxEmit.Preserve})
  const ast=program.getSourceFile(resolve(root,file)),checker=program.getTypeChecker(),declarations=new Map()
  const bind=(name,node)=>{const symbol=checker.getSymbolAtLocation(name);if(symbol)declarations.set(symbol,node)}
  for(const node of ast.statements){
