@@ -125,8 +125,7 @@ test('notification clicks preserve admin context and smart alerts deep link to e
     read('supabase/migrations/20260929091000_notification_context_deeplinks.sql'),
   ])
   assert.match(page,/NotificationOpenLink/)
-  assert.match(link,/selectionFromHref/)
-  assert.match(link,/eventFromPath/)
+  assert.match(link,/adminSelectionFromLocation\(new URL\(target,window.location.href\)\)/)
   assert.match(migration,/responsible-missing.*\/workplaces/s)
   assert.match(migration,/briefing-unread.*\/briefings/s)
   assert.match(migration,/inventory-low.*\/inventory/s)

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import {EMPTY_ADMIN_SELECTION,mergeAdminSelection,restoreAdminSelection} from '../lib/admin-selection.ts'
+import {adminSelectionFromLocation,EMPTY_ADMIN_SELECTION,mergeAdminSelection,restoreAdminSelection} from '../lib/admin-selection.ts'
 
 const eventA='41c1d478-d738-4648-8824-f9ccf21ca701'
 const eventB='d4e22682-f91f-4d6e-85ea-677123ef9161'
@@ -35,4 +35,13 @@ test('legacy persisted cross-event associations are cleared, not adopted as trus
  assert.deepEqual(restoreAdminSelection({...saved,eventId:eventB},{eventId:eventB,workplaceId:workplaceB}),
   {...EMPTY_ADMIN_SELECTION,eventId:eventB,workplaceId:workplaceB})
  assert.deepEqual(restoreAdminSelection([saved],{}),EMPTY_ADMIN_SELECTION)
+})
+
+test('notification and page entry select the event in a command path over conflicting query details',()=>{
+ for(const root of ['/events','/portals/administration/modules/events']){
+  assert.deepEqual(adminSelectionFromLocation(new URL('https://fixture.invalid'+root+'/'+eventB+'/command?event='+eventA)),
+   {...EMPTY_ADMIN_SELECTION,eventId:eventB})
+ }
+ assert.deepEqual(adminSelectionFromLocation(new URL('https://fixture.invalid/events?event='+eventA+'&workplace='+workplaceA)),
+  {...EMPTY_ADMIN_SELECTION,eventId:eventA,workplaceId:workplaceA})
 })

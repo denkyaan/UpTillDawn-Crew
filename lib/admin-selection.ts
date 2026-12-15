@@ -26,3 +26,12 @@ export function restoreAdminSelection(raw:unknown,url:AdminSelectionPatch){
   const saved=value.eventId&&value.scoped!==1?{eventId:value.eventId}:value
   return mergeAdminSelection(mergeAdminSelection(EMPTY_ADMIN_SELECTION,saved),url)
 }
+
+export function adminSelectionFromLocation({pathname,search}:{pathname:string;search:string}):AdminSelection{
+  const params=new URLSearchParams(search)
+  const commandEvent=pathname.match(/^\/(?:portals\/administration\/modules\/)?events\/([0-9a-f-]{36})\/command\/?$/i)?.[1]??null
+  return {
+    eventId:commandEvent??params.get("event"),workplaceId:params.get("workplace"),
+    userId:params.get("user"),shiftId:params.get("shift"),focus:params.get("focus"),
+  }
+}
