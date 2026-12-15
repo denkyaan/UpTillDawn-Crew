@@ -77,8 +77,9 @@ export async function POST(request:Request){
   }
 
   const result=(data&&typeof data==='object'&&!Array.isArray(data)?data:{}) as {id?:unknown;deduplicated?:unknown}
-  const id=typeof result.id==='string'?result.id:null
-  if(!id)return Response.json({error:'Foutrapport kon niet worden opgeslagen.'},{status:500})
+  const receipt=z.string().uuid().safeParse(result.id)
+  if(!receipt.success)return Response.json({error:'Foutrapport kon niet worden opgeslagen.'},{status:500})
+  const id=receipt.data
 
   let ai:ErrorAiBinding|undefined
   let waitUntil:((promise:Promise<unknown>)=>void)|undefined

@@ -1,0 +1,101 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import app from '../src/api/worker.ts'
+import {MAIN_ORIGIN,MAIN_QA_DATABASE} from '../src/api/runtime-scope.ts'
+
+const key=n=>'71000000-0000-4000-8000-'+String(n).padStart(12,'0')
+const [actor,id,attempt]=[key(1),key(2),key(3)]
+const database=new URL(MAIN_QA_DATABASE)
+const env={SUPABASE_URL:database.origin,SUPABASE_ANON_KEY:'sb_publishable_route_fixture',
+ UPT_MIGRATION_NATIVE_AUTH_ENABLED:'true',UPT_MIGRATION_RUNTIME_TARGET:'main-standalone',
+ UPT_MIGRATION_ALLOW_WRITES:'true'}
+const exp=Math.floor(Date.now()/1000)+3600
+const encode=value=>Buffer.from(JSON.stringify(value)).toString('base64url')
+const token=encode({alg:'HS256',typ:'JWT'})+'.'+encode({sub:actor,exp})+'.synthetic'
+const cookie='sb-'+database.hostname.split('.')[0]+'-auth-token=base64-'+encode({
+ access_token:token,refresh_token:'fixture-refresh',expires_at:exp,
+ user:{id:actor,app_metadata:{},user_metadata:{}}})
+const path='/api/error-reports'
+function fixture(t,{receipt=id,approved=true,alreadyClaimed=false}={}){
+ const previous=globalThis.fetch
+ const jobs=[], calls=[]
+ let finish, saved=false
+ globalThis.fetch=async (input,init)=>{
+  const req=new Request(input,init)
+  const url=new URL(req.url)
+  assert.equal(url.origin,database.origin)
+  assert.equal(req.headers.get('authorization'),'Bearer '+token)
+  const name=url.pathname.split('/').at(-1)
+  calls.push(name)
+  if(name==='upt_current_session_context')return Response.json([{id:actor,role:'staff',
+   approved:true,account_blocked:false,is_owner:false}])
+  if(name==='upt_is_approved')return Response.json(approved)
+  if(name==='upt_report_client_error'){
+   assert.equal(req.method,'POST')
+   assert.equal((await req.json()).p_route,'/events')
+   saved=true
+   return Response.json({id:receipt,deduplicated:alreadyClaimed})
+  }
+  if(name==='upt_claim_error_report_ai'){
+   assert.equal((await req.json()).p_report,id)
+   return Response.json(alreadyClaimed?null:attempt)
+  }
+  if(name==='upt_finish_error_report_ai_attempt'){
+   finish=await req.json()
+   return Response.json(true)
+  }
+  assert.equal(name,'user_error_reports')
+  assert.equal(req.method,'GET')
+  assert.equal(url.searchParams.get('id'),'eq.'+id)
+  const row={id,route:'/events',error_name:'TypeError',error_message:'Synthetic event form failure',
+   source:'manual',reported_count:1}
+  if(url.searchParams.get('select').includes('reported_count'))return Response.json(row)
+  return Response.json(saved?[{id,status:finish?.p_status??'pending',resolved_at:null}]:[])
+ }
+ t.after(()=>{globalThis.fetch=previous})
+ const ctx={waitUntil(job){jobs.push(job)}}
+ const call=(method,withCookie=true)=>app.fetch(new Request(MAIN_ORIGIN+path+(method==='GET'?'?id='+id:''),{
+  method,headers:{...(withCookie?{Cookie:cookie}:{}),Origin:MAIN_ORIGIN,'Content-Type':'application/json'},
+  ...(method==='POST'?{body:JSON.stringify({route:'/events',errorMessage:'Synthetic event form failure'})}:{})
+ }),env,ctx)
+ return {call,calls,jobs,finish:()=>finish}
+}
+test('signed Main Error AI routes acknowledge a valid receipt and classify without confirming repair',async t=>{
+ const f=fixture(t)
+ const response=await f.call('POST')
+ assert.equal(response.status,202)
+ assert.equal((await response.json()).id,id)
+ assert.equal(f.jobs.length,1)
+ await Promise.all(f.jobs)
+ assert.equal(f.finish().p_attempt,attempt)
+ assert.equal(f.finish().p_report,id)
+ assert.notEqual(f.finish().p_status,'resolved')
+ const status=await f.call('GET')
+ assert.equal(status.status,200)
+ assert.deepEqual((await status.json()).report,{id,status:f.finish().p_status,resolved_at:null})
+})
+test('a report already claimed by another job is not classified or finished again',async t=>{
+ const f=fixture(t,{alreadyClaimed:true})
+ const response=await f.call('POST')
+ assert.equal(response.status,202)
+ assert.equal((await response.json()).deduplicated,true)
+ await Promise.all(f.jobs)
+ assert.equal(f.calls.filter(name=>name==='upt_claim_error_report_ai').length,1)
+ assert.equal(f.finish(),undefined)
+})
+test('signed Main Error AI routes never acknowledge an unusable report receipt',async t=>{
+ const f=fixture(t,{receipt:'not-a-report-id'})
+ const response=await f.call('POST')
+ assert.equal(response.status,500)
+ assert.equal((await response.json()).id,undefined)
+ assert.equal(f.jobs.length,0)
+})
+test('unapproved and unsigned reports never reach simulated report persistence',async t=>{
+ const f=fixture(t,{approved:false})
+ for(const signed of [true,false]){
+  const response=await f.call('POST',signed)
+  assert.equal(response.status,401)
+ }
+ assert.equal(f.calls.includes('upt_report_client_error'),false)
+ assert.equal(f.jobs.length,0)
+})
