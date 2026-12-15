@@ -106,3 +106,20 @@ test('Documenso never treats a different envelope or an unavailable provider as 
  await assert.rejects(docs.getContractSigningStatus('draft-fixture'),/non-JSON response/)
  assert.ok(calls.every(call=>call.url.origin==='https://sign.example.invalid'&&call.method===undefined))
 })
+
+test('contract status reads keep the selected envelope and reject an unrecognized status',async t=>{
+ useFixtureSigning(t)
+ const selected='draft-fixture'
+ const calls=localFetch(t,json({id:selected,status:'PENDING'}),json({id:selected,status:'REJECTED'}),
+  json({id:selected,status:'CANCELLED'}),json({id:'another-envelope',status:'COMPLETED'}),
+  json({id:selected,status:'UNKNOWN'}))
+ for(const status of ['PENDING','REJECTED','CANCELLED']){
+  assert.deepEqual(await docs.getContractSigningStatus(selected),{id:selected,status})
+ }
+ for(let index=0;index<2;index++){
+  await assert.rejects(docs.getContractSigningStatus(selected),/Invalid Documenso status/)
+ }
+ await assert.rejects(docs.getContractSigningStatus(''),/Invalid envelope ID/)
+ assert.equal(calls.length,5)
+ assert.ok(calls.every(call=>!call.method&&call.url.pathname==='/api/v2/envelope/'+selected&&!call.body))
+})
