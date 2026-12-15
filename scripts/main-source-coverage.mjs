@@ -131,11 +131,25 @@ export function coverageSuiteWorkers(parallel,available=availableParallelism()){
  return parallel&&available>=9?{original:7,worker:2}:{original:4,worker:4}
 }
 
+const defaultSuiteTimeoutMs=300_000
+const maxSuiteTimeoutMs=900_000
+
+export function coverageCliOptions(flags){
+ const standaloneFlags=['--require-complete-lines','--parallel-suites']
+ const valueFlags=['--out=','--suite-timeout-ms=']
+ if(flags.some(x=>!standaloneFlags.includes(x)&&!valueFlags.some(prefix=>x.startsWith(prefix)))||
+  valueFlags.some(prefix=>flags.filter(x=>x.startsWith(prefix)).length>1)||new Set(flags).size!==flags.length)
+  throw Error('Usage: npm run test:coverage -- [--out=directory] [--require-complete-lines] [--parallel-suites] [--suite-timeout-ms=300000..900000]')
+ const rawTimeout=flags.find(x=>x.startsWith('--suite-timeout-ms='))?.slice('--suite-timeout-ms='.length)
+ const suiteTimeoutMs=rawTimeout===undefined?defaultSuiteTimeoutMs:Number(rawTimeout)
+ if(rawTimeout!==undefined&&(!/^[1-9][0-9]{5}$/.test(rawTimeout)||suiteTimeoutMs<defaultSuiteTimeoutMs||suiteTimeoutMs>maxSuiteTimeoutMs))
+  throw Error('--suite-timeout-ms must be an integer from 300000 to 900000.')
+ return {suiteTimeoutMs}
+}
+
 async function main(){
  const flags=process.argv.slice(2)
- const standaloneFlags=['--require-complete-lines','--parallel-suites']
- if(flags.some(x=>!standaloneFlags.includes(x)&&!x.startsWith('--out='))||flags.filter(x=>x.startsWith('--out=')).length>1||new Set(flags).size!==flags.length)
-  throw Error('Usage: npm run test:coverage -- [--out=directory] [--require-complete-lines] [--parallel-suites]')
+ const {suiteTimeoutMs}=coverageCliOptions(flags)
  const help=execFileSync(process.execPath,['--help'],{encoding:'utf8'})
  if(!supportsCoverageRuntime(process.versions.node,help))
   throw Error('This coverage command needs Node.js 24.23.0 or newer with --test-coverage-include-all; regular tests are unchanged.')
@@ -163,9 +177,12 @@ async function main(){
    '--test-reporter=lcov','--test-reporter-destination='+lcov,
    '--test','--test-concurrency='+workers[name],tests]
   const exitCode=await new Promise(resolve=>{
-   const child=spawn(process.execPath,args,{cwd,stdio:'inherit',timeout:300000})
+   const child=spawn(process.execPath,args,{cwd,stdio:'inherit',timeout:suiteTimeoutMs})
    child.on('error',error=>console.error(name+' coverage: '+error.message))
-   child.once('close',code=>resolve(code??1))
+   child.once('close',(code,signal)=>{
+    if(signal)console.error(name+' coverage stopped ('+signal+'; suite limit '+suiteTimeoutMs+'ms)')
+    resolve(code??1)
+   })
   })
   const logText=readFileSync(log,'utf8')
   return {name,cwd,lcov:readFileSync(lcov,'utf8'),exitCode,

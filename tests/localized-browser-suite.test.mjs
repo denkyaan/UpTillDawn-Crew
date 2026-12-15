@@ -70,9 +70,11 @@ test('a Sales process that exits zero needs all four fixed-locale case markers',
   const marker=(device,portal)=>"console.log('LOCAL_SALES_CASE fr "+device+" "+portal+" pass');"
   const first=marker('desktop','admin')+marker('desktop','office')+marker('mobile','office')
   await writeFile(file,first)
-  assert.equal(await executeSuite(suite,1000),'fail')
+  // This case checks marker validation, not subprocess startup speed.
+  const fixtureDeadlineMs=10_000
+  assert.equal(await executeSuite(suite,fixtureDeadlineMs),'fail')
   await writeFile(file,first+marker('mobile','admin'))
-  assert.equal(await executeSuite(suite,1000),'pass')
+  assert.equal(await executeSuite(suite,fixtureDeadlineMs),'pass')
  }finally{await rm(folder,{recursive:true,force:true})}
 })
 

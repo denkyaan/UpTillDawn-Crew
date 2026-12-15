@@ -64,6 +64,9 @@ scripts in `public`. Canonical TypeScript and JavaScript sources are included;
 generated auth output, copied Worker assets, declarations and vendored code are
 not counted twice. The TypeScript-only baseline has a different denominator.
 Use `-- --out=another-directory` to keep multiple revisions side by side.
+On a busy machine, `-- --suite-timeout-ms=900000` extends the local budget per
+measured suite. The default remains 300000 ms; suite contents, per-test timeouts,
+and the coverage denominator do not change.
 
 Zero executions and missing instrumentation are different gaps. The percentage
 uses reported lines only. It is not interactive coverage or proof that Main is
