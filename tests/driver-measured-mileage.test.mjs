@@ -40,3 +40,26 @@ test("stop path does not borrow estimates or a track from a previous browser mou
  assert.match(totals,/row\.ended_at!==null&&km===null/)
  assert.doesNotMatch(timesheets+totals,/expected_km/)
 })
+
+test('late GPS samples cannot add detours or replace the latest valid fix',()=>{
+ const firstLeg=addDriverFix(startDriverMileage("ride-1",first),next)
+ const late={...first,latitude:51,timestamp:5000}
+ assert.equal(addDriverFix(firstLeg,late),firstLeg)
+ const finalFix={...next,latitude:50.903,timestamp:21000}
+ const track=addDriverFix(addDriverFix(firstLeg,late),finalFix)
+ assert.deepEqual(track.last,finalFix)
+ assert.equal(measuredDriverKm(track,"ride-1"),0.33)
+})
+
+test('inaccurate start or an interrupted trip stays unmeasured, even after GPS resumes',()=>{
+ const invalid=startDriverMileage("ride-1",{...first,accuracy:101})
+ assert.equal(addDriverFix(invalid,next),invalid)
+ assert.equal(measuredDriverKm(invalid,"ride-1"),undefined)
+ const firstLeg=addDriverFix(startDriverMileage("ride-1",first),next)
+ const exactBoundary={...next,latitude:50.903,timestamp:next.timestamp+60_000}
+ assert.equal(measuredDriverKm(addDriverFix(firstLeg,exactBoundary),"ride-1"),0.33)
+ const missing=addDriverFix(firstLeg,{...exactBoundary,timestamp:exactBoundary.timestamp+1})
+ const recovered={...exactBoundary,latitude:50.904,timestamp:exactBoundary.timestamp+1000}
+ assert.equal(addDriverFix(missing,recovered),missing)
+ assert.equal(measuredDriverKm(missing,"ride-1"),undefined)
+})
