@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict'
+import {fileURLToPath} from 'node:url'
+import {observedBrowserBundleEvidence} from '../tooling/chromium-source-evidence.mjs'
 import {createServer} from 'node:http'
 import {readFile} from 'node:fs/promises'
 import {join,resolve} from 'node:path'
@@ -32,6 +34,10 @@ await new Promise(r=>server.listen(0,'127.0.0.1',r))
 const origin='http://127.0.0.1:'+server.address().port
 let browser
 try{
+ const evidence=process.env.UPT_LOCAL_ROUTE_SOURCE_MAP==='all'?observedBrowserBundleEvidence({
+  root:fileURLToPath(new URL('../..',import.meta.url)),dist:root,origin,
+  fixture:verifySummary?'driver-summary-recovery':'driver-active-shift',
+ }):null
  browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||undefined,args:['--no-sandbox']})
  const old=process.env.UPT_DRIVER_SHIFT_BEFORE==='1'
  for(const [locale,stopLabel] of Object.entries(old?{nl:stop.nl}:stop)){
@@ -84,6 +90,7 @@ try{
     })
     const page=await ctx.newPage()
     page.setDefaultTimeout(7500)
+    await evidence?.start(page)
     await page.goto(origin+'/operations')
     const stopButton=page.getByRole('button',{name:stopLabel,exact:true})
     if(verifySummary){
@@ -96,6 +103,7 @@ try{
        await assert.rejects(stopButton.waitFor({timeout:4200}),{name:'TimeoutError'})
       }else{
        await stopButton.waitFor({timeout:5200})
+       assert.equal(await stopButton.isEnabled(),true)
        const warning=page.locator('[data-operations-read-retry="time-summary"]')
        await warning.waitFor()
        const km=page.getByText('12.3 km',{exact:true})
@@ -113,6 +121,7 @@ try{
       assert.deepEqual(writes,[])
       console.log(reproduceSummary?'REPRO time summary blocks confirmed ride controls':'PASS driver can stop during summary outage and refresh in place',scenario,locale,mobile?'mobile':'desktop')
      }
+     await evidence?.finish(page)
      return
     }
     if(old){
@@ -143,8 +152,10 @@ try{
     await page.locator('[data-feature-hidden="true"], [data-app-shell-ready="true"]').first().waitFor()
     assert.equal(await stopButton.count(),0)
     assert.deepEqual(writes,[])
+    await evidence?.finish(page)
     console.log(`Driver active past scheduled shift: ${locale} ${mobile?'mobile':'desktop'}; exact own shift, retry, no foreign or live writes`)
    }finally{await ctx.close()}
   }))
  }
+ evidence?.write()
 }finally{await browser?.close();await new Promise(r=>server.close(r))}
