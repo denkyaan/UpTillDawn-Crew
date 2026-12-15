@@ -86,7 +86,7 @@ export default async function Page({searchParams,officeHelp=false,promotionHelp=
     withRequestDeadline(5000,signal=>incidentQuery.abortSignal(signal)).catch(error=>({data:null,error,count:null})),
     promotionContext?.[0]??ownShifts,
     promotionContext?.[1]??currentWork,
-    dossier?{data:[],error:null}:emergencyQuery,
+    dossier?{data:[],error:null}:withRequestDeadline(4200,signal=>emergencyQuery.abortSignal(signal)).catch(error=>({data:null,error})),
   ])
 
   const scopedEvent=dossierEvent?(events||[]).find(event=>event.id===dossierEvent):null
