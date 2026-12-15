@@ -143,6 +143,32 @@ try{
    })
    const page=await ctx.newPage(),path=origin+'/portals/administration/modules/events/'+eventId+'/command'
    page.setDefaultTimeout(15000)
+   if(process.env.UPT_END_REPORT_RETRY_ONLY==='1'){
+    for(const target of [path,origin+'/events/'+eventId+'/command']){
+     stage='truncated'
+     await page.goto(target,{waitUntil:'domcontentloaded'})
+     const panel=page.locator('[data-event-end-report]')
+     await panel.getByRole('heading',{name:reportTitle,exact:true}).waitFor()
+     await panel.getByRole('status').waitFor()
+     assert.deepEqual((await panel.locator('b').allTextContents()).slice(0,4),['0',unknown,unknown,'4'])
+     const retryReport=panel.getByRole('link',{name:retry,exact:true})
+     await retryReport.waitFor({timeout:4000})
+     assert.equal(new URL(await retryReport.getAttribute('href'),origin).href,target)
+     stage='verified-empty'
+     await (mobile?retryReport.tap():retryReport.click())
+     await panel.getByRole('heading',{name:reportTitle,exact:true}).waitFor()
+     assert.deepEqual((await panel.locator('b').allTextContents()).slice(0,4).map(v=>v.match(/\d+/g)),[['0'],['0'],['0','0'],['0']])
+     assert.equal(await retryReport.count(),0)
+     assert.equal(page.url(),target)
+     assert.equal(writes,0)
+     stage='open-session'
+     await page.reload({waitUntil:'domcontentloaded'})
+     await panel.locator('[data-event-report-time]').getByRole('status').waitFor()
+     assert.equal(await retryReport.count(),0,'open session is not an outage')
+     console.log('PASS end report reload stays in dossier',target,locale,mobile?'mobile':'desktop')
+    }
+    continue
+   }
    if(verifyDossierStalls){
     for(const [suffix,scenario,unconfirmed,restored] of [
      ['/portals/administration/modules/events/','register-stalled','[data-event-register-total="unavailable"]','[data-event-register-total="verified"]'],

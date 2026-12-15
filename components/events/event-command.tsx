@@ -201,7 +201,7 @@ export async function EventCommand({params,workspace='crew'}:{params:Promise<{id
 
   {isAdmin&&postEvent&&<section className="rounded-2xl border p-5" data-event-end-report data-no-translate>
    <div><h2 className="text-xl font-black">{reportCopy.title}</h2><p className="text-sm text-muted-foreground">{reportCopy.summary}</p></div>
-   {([postEvent.plannedCrew,postEvent.attendedCrew,postEvent.incidentCount].includes(null)||(postEvent.grossMinutes===null&&!postEvent.hasOpenSession))&&<p role="status" className="mt-3 text-sm text-muted-foreground">{reportCopy.incomplete}</p>}
+   {([postEvent.plannedCrew,postEvent.attendedCrew,postEvent.incidentCount].includes(null)||(postEvent.grossMinutes===null&&!postEvent.hasOpenSession))&&<div className="mt-3 space-y-2"><p role="status" className="text-sm text-muted-foreground">{reportCopy.incomplete}</p><a className="inline-flex rounded-lg border px-3 py-2 font-semibold" href={dossierPath}>{retry}</a></div>}
    <div className="mt-4 grid gap-3 sm:grid-cols-2 xl:grid-cols-5">
     <div className="rounded-xl border p-3"><b>{postEvent.plannedCrew??reportCopy.unknown}</b><p className="text-xs text-muted-foreground">{reportCopy.planned}</p></div>
     <div className="rounded-xl border p-3"><b>{postEvent.attendedCrew??reportCopy.unknown}</b><p className="text-xs text-muted-foreground">{reportCopy.attended}</p></div>
