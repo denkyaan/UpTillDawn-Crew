@@ -64,7 +64,7 @@ function request(name,fields={},opts={}){
    "Sec-Fetch-Site":opts.site??"same-origin","X-UpTillDawn-Action-Hint":action},body
  })
 }
-function fixture({role="admin",effectiveRole=role,approved=true,blocked=false,owner=false,auth=true,error=null,rpcResults={},assignment}={}){
+function fixture({role="admin",effectiveRole=role,approved=true,blocked=false,owner=false,auth=true,error=null,rpcResults={},assignment,eventReceipt={id:event}}={}){
  const calls=[]
  const actor={id:user,role,approved,account_blocked:blocked,is_owner:owner,effective_role:effectiveRole}
  function query(table){
@@ -78,7 +78,7 @@ function fixture({role="admin",effectiveRole=role,approved=true,blocked=false,ow
     {tasks:{event_id:event,workplace_id:workplace}}:null,error}),
    maybeSingle:async()=>({data:table==="task_assignments"?
     (assignment===undefined?{tasks:{promotion_only:true,event_id:null}}:assignment):
-    table==="checklist_items"?{photo_path:null}:null,error}),
+    table==="checklist_items"?{photo_path:null}:table==="events"?eventReceipt:null,error}),
    then:(ok,no)=>Promise.resolve({
     data:table==="crew_notifications"?[]:null,error
    }).then(ok,no)
@@ -420,4 +420,20 @@ test("inventory receipt responses distinguish rejected, denied and ambiguous out
  const {body,calls}=await peopleResult(name,{...fields,confirm:""})
  assert.deepEqual(decode(body.value,new FormData()),{ok:false,count:0,code:"invalid"})
  assert.deepEqual(calls,[["rpc","upt_can_manage_administration",undefined]])
+})
+
+
+test("Main event edit returns success only on positive exact-row evidence",async()=>{
+ const [name,fields]=operations.find(([n])=>n.endsWith("#updateEvent"))
+ const action=id(name)
+ for(const [eventReceipt,status] of [[null,422],[{id:task},422],[{id:event},200]]){
+  const f=fixture({eventReceipt})
+  const response=await megaOperationsResponse(request(name,{...fields,latitude:"0",longitude:"4.5"}),f.db,action)
+  assert.equal(response.status,status)
+  const writes=f.calls.filter(x=>x[0]==="update"&&x[1]==="events")
+  assert.equal(writes.length,1)
+  assert.deepEqual([writes[0][2].latitude,writes[0][2].longitude],[0,4.5])
+  const envelope=await response.json()
+  assert.equal(envelope.refresh===true,status===200)
+ }
 })

@@ -30,18 +30,21 @@ const form=values=>{
 const base={event_id:uuid(1),workplace_id:uuid(2)}
 const routes=['/operations','/notifications']
 const inboxRoutes=['/notifications','/portals/administration/modules/notifications','/portals/promotion/notifications']
-function setup({actor=uuid(3),approved=true,blocked=false,role='responsible_lead',effective=null,error=null}={}){
+function setup({actor=uuid(3),approved=true,blocked=false,role='responsible_lead',effective=null,error=null,from,profiles}={}){
  state.effects=[]
  const calls=[]
  state.db={
   auth:{getUser:async()=>({data:{user:actor?{id:actor}:null}})},
-  rpc:async(name,args)=>{
+  rpc:(name,args)=>{
+   if(name==='upt_is_approved')return Promise.resolve({data:approved,error:null})
+   if(name==='upt_is_admin')return Promise.resolve({data:role==='admin',error:null})
+   if(name==='upt_admin_profiles'&&profiles)return profiles
    if(name==='upt_current_profile')return {data:[{approved,role,account_blocked:blocked}],error:null}
    if(name==='upt_current_effective_role')return {data:effective,error:null}
    calls.push([name,args])
    return {error}
   },
-  from(){throw Error('Unexpected unrestricted write')},
+  from(table){if(from)return from(table);throw Error('Unexpected unrestricted write')},
  }
  return calls
 }
@@ -102,4 +105,125 @@ test('Next inbox uses one distinct scoped action for reading, removal and bulk; 
  await assert.rejects(actions.markAllNotificationsRead(form({notification_action:'dismiss_all'})),/confirmation required/)
  assert.deepEqual(forbidden,[])
  assert.deepEqual(state.effects,[])
+})
+
+const start='2026-12-19T20:00:00+01:00',end='2026-12-20T05:30:00+01:00'
+const eventForm={...base,name:' Event with crew ',start_at:start,end_at:end,radius:'100',venue:' Stage ',address:' Fixture road ',latitude:'0',longitude:'4.52',max_joiners:'12'}
+const workplaceForm={...base,name:' Entrance ',default_shift_start:start,default_shift_end:end,minimum_staff:'1',target_staff:'2',maximum_staff:'4'}
+const assertNoWrite=()=>{throw Error('Unexpected database write')}
+function updateDb(table,id,receipt,calls){
+ return requested=>{
+  assert.equal(requested,table)
+  const result={data:receipt,error:null}
+  const chain={
+   select(fields){
+    calls.push(['select',fields])
+    return chain
+   },
+   eq(column,value){assert.deepEqual([column,value],['id',id]);return chain},
+   single:async()=>({data:{event_id:base.event_id},error:null}),
+   maybeSingle:async()=>result,
+   then(resolve,reject){return Promise.resolve(result).then(resolve,reject)},
+   update(row){calls.push(['update',row]);return chain},
+  }
+  return chain
+ }
+}
+test('Next event creation keeps a verified zero coordinate and writes explicit staff limit and cutoff',async()=>{
+ const rows=[]
+ setup({role:'admin',from:table=>{
+  assert.equal(table,'events')
+  return {insert:async row=>{rows.push(row);return {error:null}}}
+ }})
+ await actions.createEvent(form(eventForm))
+ assert.deepEqual(rows,[{name:'Event with crew',venue:'Stage',address:'Fixture road',latitude:0,longitude:4.52,
+  start_at:start,end_at:end,start_date:start,end_date:end,registration_deadline:start,max_joiners:12,
+  facebook_event_url:null,checkin_radius_m:100,created_by:uuid(3)}])
+ assert.deepEqual(state.effects,['/events'])
+})
+test('Next event create/update reject incomplete positions, past-end times and invalid participant limits before writing',async()=>{
+ for(const method of ['createEvent','updateEvent']){
+  for(const fields of [{longitude:''},{latitude:'91'},{registration_deadline:end},{end_at:start},{max_joiners:'0'}]){
+   setup({role:'admin',from:assertNoWrite})
+   await assert.rejects(actions[method](form({...eventForm,...fields})),error=>error.message!=='Unexpected database write')
+   assert.deepEqual(state.effects,[])
+  }
+ }
+})
+test('Next event update only confirms when the exact edited record is returned',async()=>{
+ for(const receipt of [null,{id:uuid(99)},{id:base.event_id}]){
+  const writes=[]
+  setup({role:'admin',from:updateDb('events',base.event_id,receipt,writes)})
+  const pending=actions.updateEvent(form(eventForm))
+  if(receipt?.id===base.event_id){
+   await pending
+   assert.deepEqual(state.effects,['/events'])
+  }else{
+   await assert.rejects(pending,/Opslaan mislukt/)
+   assert.deepEqual(state.effects,[])
+  }
+  assert.equal(writes.length,2)
+  assert.deepEqual(writes[1],['select','id'])
+  assert.deepEqual([writes[0][1].latitude,writes[0][1].longitude],[0,4.52])
+ }
+})
+test('Next workplace creation derives scoped order and rejects inverted staffing capacity',async()=>{
+ const writes=[]
+ const from=table=>{
+  assert.equal(table,'workplaces')
+  const query={select(fields){assert.equal(fields,'sort_order');return query},
+   eq(key,value){assert.deepEqual([key,value],['event_id',base.event_id]);return query},
+   order(key,options){assert.deepEqual([key,options],['sort_order',{ascending:false}]);return query},
+   limit(n){assert.equal(n,1);return query},maybeSingle:async()=>({data:{sort_order:30},error:null}),
+   insert:async row=>{writes.push(row);return {error:null}}}
+  return query
+ }
+ setup({role:'admin',from})
+ await assert.rejects(actions.addWorkplace(form({...workplaceForm,minimum_staff:'5'})),/Bezetting/)
+ assert.deepEqual(writes,[])
+ await actions.addWorkplace(form(workplaceForm))
+ assert.deepEqual(writes,[{event_id:base.event_id,name:'Entrance',description:null,sort_order:40,default_shift_start:start,default_shift_end:end,
+  is_active:true,minimum_staff:1,target_staff:2,maximum_staff:4}])
+ assert.deepEqual(state.effects,['/workplaces','/shifts'])
+})
+test('Next workplace edit must confirm the same row, even when the preliminary lookup found it',async()=>{
+ for(const receipt of [null,{id:base.workplace_id}]){
+  const writes=[]
+  setup({role:'admin',from:updateDb('workplaces',base.workplace_id,receipt,writes)})
+  const pending=actions.updateWorkplace(form({...workplaceForm,is_active:'on'}))
+  if(receipt){
+   await pending
+   assert.deepEqual(state.effects,['/workplaces','/shifts'])
+  }else{
+   await assert.rejects(pending,/Opslaan mislukt/)
+   assert.deepEqual(state.effects,[])
+  }
+  assert.equal(writes[0][1],'event_id')
+  assert.deepEqual(writes[2],['select','id'])
+ }
+})
+test('Next event participation is all-or-nothing for stale selections, deduplicates current choices and preserves roles',async()=>{
+ const ids=[uuid(8),uuid(9)]
+ function selection(result){
+  return {select:()=>selection(result),eq:()=>selection(result),in:async()=>({data:result,error:null})}
+ }
+ const f=form({event_id:base.event_id})
+ for(const id of [ids[0],...ids])f.append('user_id',id)
+ for(const stale of [true,false]){
+  const writes=[]
+  setup({role:'admin',profiles:selection(ids.map((id,i)=>({id,role:i===0?'responsible_lead':'staff'}))),
+   from:table=>table==='event_availability'?selection((stale?ids.slice(0,1):ids).map(user_id=>({user_id}))):
+    {upsert:async(rows,opts)=>{assert.equal(table,'event_members');writes.push([rows,opts]);return {error:null}}}})
+  const pending=actions.addAvailableEventMembers(f)
+  if(stale){
+   await assert.rejects(pending,/niet langer beschikbaar/)
+   assert.deepEqual(writes,[])
+   assert.deepEqual(state.effects,[])
+  }else{
+   await pending
+   assert.deepEqual(writes,[[ids.map((user_id,i)=>({event_id:base.event_id,user_id,event_role:i===0?'responsible_lead':'employee'})),
+    {onConflict:'event_id,user_id'}]])
+   assert.deepEqual(state.effects,['/events','/tasks','/briefings','/shifts','/workplaces'])
+  }
+ }
 })

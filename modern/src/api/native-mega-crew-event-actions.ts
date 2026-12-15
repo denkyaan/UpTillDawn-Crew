@@ -194,12 +194,13 @@ export async function megaCrewEventResponse(
     const {data,error}=await client.from("workplaces").select("event_id").eq("id",workplace).single()
     if(error||!data)throw Error("Workplace missing")
     const [start,end]=dates(fd,"default_shift_start","default_shift_end")
-    requireValid(await client.from("workplaces").update({
+    const {data:updated,error:updateError}=await client.from("workplaces").update({
      name:title.parse(fd.get("name")),description:option(fd,"description",1000)||null,
      sort_order:num().parse(fd.get("sort_order")||0),
      default_shift_start:start,default_shift_end:end,is_active:fd.get("is_active")==="on",
      ...capacities(fd)
-    }).eq("id",workplace))
+    }).eq("id",workplace).select("id").maybeSingle()
+    if(updateError||updated?.id!==workplace)throw Error("Workplace update unconfirmed")
     break
    }
    case "addEventMember":await addMember(fd,client,false);break

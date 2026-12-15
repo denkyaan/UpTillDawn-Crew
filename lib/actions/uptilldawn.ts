@@ -268,7 +268,7 @@ export async function updateWorkplace(fd:FormData){
  const [defaultShiftStart,defaultShiftEnd]=dates(fd,'default_shift_start','default_shift_end')
  const {data:workplace,error:workplaceError}=await s.from('workplaces').select('event_id').eq('id',workplaceId).single()
  check(workplaceError);if(!workplace)throw new Error('Werkplek niet gevonden.')
- const {error}=await s.from('workplaces').update({
+ const {data:updated,error}=await s.from('workplaces').update({
   name:text.parse(fd.get('name')),
   description:String(fd.get('description')||'').trim().slice(0,1000)||null,
   sort_order:z.coerce.number().int().min(0).max(10000).parse(fd.get('sort_order')||0),
@@ -276,8 +276,8 @@ export async function updateWorkplace(fd:FormData){
   default_shift_end:defaultShiftEnd,
   is_active:fd.get('is_active')==='on',
   ...capacity,
- }).eq('id',workplaceId)
- check(error);await revalidatePath('/workplaces');await revalidatePath('/shifts')
+ }).eq('id',workplaceId).select('id').maybeSingle()
+ check(error??(updated?.id!==workplaceId?{code:'CREW_UPDATE_UNCONFIRMED'}:null));await revalidatePath('/workplaces');await revalidatePath('/shifts')
 }
 export async function setEventAvailability(fd:FormData){
  const {s}=await approvedClient()
@@ -1268,7 +1268,8 @@ export async function updateEvent(fd:FormData){
  const maxJoiners=optionalPositiveInt(fd,'max_joiners')
  if(Date.parse(registrationDeadline)>Date.parse(start))throw new Error('De aanmelddeadline moet vóór of op de start van het evenement liggen.')
  const location=await eventLocation(fd)
- const {error}=await s.from('events').update({
+ const eventId=uuid.parse(fd.get('event_id'))
+ const {data:updated,error}=await s.from('events').update({
   name:text.parse(fd.get('name')),
   venue:location.venue,
   address:location.address,
@@ -1277,8 +1278,8 @@ export async function updateEvent(fd:FormData){
   registration_deadline:registrationDeadline,
   max_joiners:maxJoiners,
   checkin_radius_m:z.coerce.number().int().min(10).max(10000).parse(fd.get('radius')),
- }).eq('id',uuid.parse(fd.get('event_id')))
- check(error);await revalidatePath('/events')
+ }).eq('id',eventId).select('id').maybeSingle()
+ check(error??(updated?.id!==eventId?{code:'CREW_UPDATE_UNCONFIRMED'}:null));await revalidatePath('/events')
 }
 /** @deprecated Historical alias. Events are archived through the canonical archive RPC. */
 export async function deleteEvent(fd:FormData){

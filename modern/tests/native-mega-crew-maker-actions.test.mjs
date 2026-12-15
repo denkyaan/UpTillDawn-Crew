@@ -54,7 +54,7 @@ function post(name,values={},opts={}){
   },body
  })
 }
-function fixture({owner=false,admin=true,approved=true,blocked=false,verified=true,rpcError=null}={}){
+function fixture({owner=false,admin=true,approved=true,blocked=false,verified=true,rpcError=null,workplaceReceipt={id:workplace}}={}){
  const calls=[]
  const actor={id:user,role:"admin",approved,account_blocked:blocked,is_owner:owner,effective_role:"admin"}
  let deleted=false
@@ -73,7 +73,7 @@ function fixture({owner=false,admin=true,approved=true,blocked=false,verified=tr
    maybeSingle:async()=>({data:
     name==="event_availability"?{response:"can",setup_available:true,breakdown_available:true}:
     name==="event_members"?{user_id:target}:
-    name==="responsible_assignments"?{event_id:event,workplace_id:workplace,user_id:target}:null,
+    name==="responsible_assignments"?{event_id:event,workplace_id:workplace,user_id:target}:name==="workplaces"?workplaceReceipt:null,
     error:null}),
    then:(ok,no)=>{
     let data=null
@@ -336,4 +336,17 @@ test("workplace creation never inserts if the event sequence cannot be verified"
  assert.doesNotMatch(await r.text(),/PRIVATE/)
  assert.ok(f.calls.some(x=>x[0]==="from"&&x[1]==="workplaces"))
  assert.equal(f.calls.some(x=>x[0]==="insert"),false)
+})
+
+
+test("Main workplace edit does not count the preliminary existence read as update evidence",async()=>{
+ const [name,fields]=cases.find(([n])=>n.endsWith("#updateWorkplace"))
+ const action=id(name)
+ for(const [workplaceReceipt,status] of [[null,422],[{id:target},422],[{id:workplace},200]]){
+  const f=fixture({workplaceReceipt})
+  const response=await megaCrewEventResponse(post(name,fields),f.db,action)
+  assert.equal(response.status,status)
+  assert.equal(f.calls.filter(x=>x[0]==="update"&&x[1]==="workplaces").length,1)
+  assert.equal((await response.json()).refresh===true,status===200)
+ }
 })

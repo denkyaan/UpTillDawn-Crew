@@ -176,13 +176,14 @@ export async function megaOperationsResponse(
     if(Date.parse(deadlineDate)>Date.parse(start))throw Error("Invalid registration deadline")
     const max=String(fd.get("max_joiners")||"").trim()
     const maxJoiners=max?z.coerce.number().int().min(1).max(10000).parse(max):null
-    const {error}=await client.from("events").update({
+    const event=uuid(fd.get("event_id"))
+    const {data:updated,error}=await client.from("events").update({
      name:title.parse(fd.get("name")),...eventLocation(fd),
      start_at:start,end_at:end,start_date:start,end_date:end,
      registration_deadline:deadlineDate,max_joiners:maxJoiners,
      checkin_radius_m:z.coerce.number().int().min(10).max(10000).parse(fd.get("radius"))
-    }).eq("id",uuid(fd.get("event_id")))
-    if(error)throw Error("Event update rejected")
+    }).eq("id",event).select("id").maybeSingle()
+    if(error||updated?.id!==event)throw Error("Event update unconfirmed")
     return done()
    }
   }
