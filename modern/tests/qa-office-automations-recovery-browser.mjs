@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict'
+import {fileURLToPath} from 'node:url'
+import {observedBrowserBundleEvidence} from '../tooling/chromium-source-evidence.mjs'
 import {createServer} from 'node:http'
 import {readFile} from 'node:fs/promises'
 import {resolve} from 'node:path'
@@ -31,6 +33,9 @@ const markers={
 }
 let browser
 try{
+ const evidence=process.env.UPT_LOCAL_ROUTE_SOURCE_MAP==='all'?observedBrowserBundleEvidence({
+  root:fileURLToPath(new URL('../..',import.meta.url)),dist:root,origin,fixture:'office-automations-recovery',
+ }):null
  browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||undefined,args:['--no-sandbox']})
  for(const [locale,[taskTitle,historyTitle,retry,runLabel]] of Object.entries(markers))for(const mobile of [false,true]){
   const context=await browser.newContext({locale,viewport:{width:mobile?390:1280,height:844},serviceWorkers:'block',isMobile:mobile,hasTouch:mobile})
@@ -55,6 +60,7 @@ try{
    for(const path of [adminAdministrationHref('admin-automations'),'/portals/administration/modules/automations'])for(const stage of ['admin_automation_runs','tasks']){
     const page=await context.newPage()
     try{
+     await evidence?.start(page)
      hold=stage;reads=0
      const url=origin+path
      await page.addInitScript(()=>{const native=window.setTimeout.bind(window);window.setTimeout=(fn,ms,...a)=>native(fn,ms===4200?600:ms,...a)})
@@ -73,9 +79,11 @@ try{
      await history.waitFor()
      assert.equal(page.url(),url)
      assert.equal(writes,0)
+     await evidence?.finish(page)
      console.log('PASS automation overview isolates read failures and retries in the same portal',stage,path,locale,mobile)
     }finally{await page.close()}
    }
   }finally{await context.close()}
  }
+ evidence?.write()
 }finally{await browser?.close();server.close()}
