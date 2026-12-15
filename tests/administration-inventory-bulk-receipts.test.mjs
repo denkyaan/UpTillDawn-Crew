@@ -105,3 +105,10 @@ test('exact receipt counts detect a server response cap even at precisely 1000 r
  assert.equal(inventoryReceiptRowsComplete({data:null,error:null,count:0}),false)
  assert.equal(inventoryReceiptRowsComplete({data,error:{},count:1000}),false)
 })
+
+test('whitespace-only historical inventory names never match blank invoice descriptions',()=>{
+ const blankLine={id:'blank',document_id:'doc1',description:'\u00a0\n',quantity:4}
+ const blankItem={id:'blank-item',event_id:'event1',name:'\t'}
+ const [valid]=proposeExactInventoryReceipts(invoice,[lines[0]],items,[])
+ assert.deepEqual(proposeExactInventoryReceipts(invoice,[blankLine,lines[0]],[blankItem,...items],[]),[valid])
+})

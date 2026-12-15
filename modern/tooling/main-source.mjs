@@ -188,6 +188,8 @@ const mappedRouteSources=[
  'app/(app)/portals/administration/finance/page.tsx',
  'components/crew/timesheet-controls.tsx',
  'components/administration/inventory-receipts.tsx',
+ 'components/administration/inventory-bulk-receipts.tsx',
+ 'lib/administration/inventory-receipt-matching.ts',
  'lib/administration/inventory-receipt-remaining.ts',
  'app/(app)/settings/page.tsx',
  'app/(app)/portals/promotion/profile/page.tsx',
