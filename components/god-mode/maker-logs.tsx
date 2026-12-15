@@ -86,7 +86,9 @@ export function MakerLogs({onDiagnose,environment,externalDiagnosis=false}:{onDi
  const [cloudflareError,setCloudflareError]=useState(false)
  const [loading,setLoading]=useState(true)
  const [error,setError]=useState(false)
- const [generation,setGeneration]=useState(0)
+ const [appGeneration,setAppGeneration]=useState(0)
+ const [platformGeneration,setPlatformGeneration]=useState(0)
+ const [cloudflareGeneration,setCloudflareGeneration]=useState(0)
  const [source,setSource]=useState<Source|'all'>('all')
  const [search,setSearch]=useState('')
  const snapshot=snapshotState?.environment===environment?snapshotState.rows:null
@@ -113,7 +115,7 @@ export function MakerLogs({onDiagnose,environment,externalDiagnosis=false}:{onDi
    .then(logs=>{if(!controller.signal.aborted){setPlatformLogs({environment,logs});setPlatformError(false)}})
    .catch(()=>{if(!controller.signal.aborted){setPlatformLogs(null);setPlatformError(true)}})
   return()=>controller.abort()
- },[generation,environment])
+ },[platformGeneration,environment])
  useEffect(()=>{
   const controller=new AbortController()
   void readLogs('/api/god/cloudflare-logs?environment='+environment+'&limit=100',environment,controller.signal)
@@ -124,7 +126,7 @@ export function MakerLogs({onDiagnose,environment,externalDiagnosis=false}:{onDi
    .then(logs=>{if(!controller.signal.aborted){setCloudflareLogs({environment,logs});setCloudflareError(false)}})
    .catch(()=>{if(!controller.signal.aborted){setCloudflareLogs(null);setCloudflareError(true)}})
   return()=>controller.abort()
- },[generation,environment])
+ },[cloudflareGeneration,environment])
  useEffect(()=>{
   const controller=new AbortController()
   void readLogs('/api/god/logs?environment='+environment+'&limit=100',environment,controller.signal)
@@ -136,11 +138,17 @@ export function MakerLogs({onDiagnose,environment,externalDiagnosis=false}:{onDi
    .catch(()=>{if(!controller.signal.aborted){setSnapshot(null);setError(true)}})
    .finally(()=>{if(!controller.signal.aborted)setLoading(false)})
   return()=>controller.abort()
- },[generation,environment])
+ },[appGeneration,environment])
  const refresh=()=>{
-  setLoading(true);setError(false);setSnapshot(null)
-  setPlatformLogs(null);setPlatformError(false);setCloudflareLogs(null);setCloudflareError(false)
-  setGeneration(x=>x+1)
+  if(source==='all'||source==='platform'){
+   setPlatformLogs(null);setPlatformError(false);setPlatformGeneration(x=>x+1)
+  }
+  if(source==='all'||source==='cloudflare'){
+   setCloudflareLogs(null);setCloudflareError(false);setCloudflareGeneration(x=>x+1)
+  }
+  if(source!=='platform'&&source!=='cloudflare'){
+   setLoading(true);setError(false);setSnapshot(null);setAppGeneration(x=>x+1)
+  }
  }
  const rows=useMemo(()=>{
   const all=[
@@ -158,7 +166,7 @@ export function MakerLogs({onDiagnose,environment,externalDiagnosis=false}:{onDi
  return <section className="space-y-4">
   <div className="flex flex-wrap items-start justify-between gap-3">
    <div><h2 className="text-2xl font-black">{t.heading}</h2><p className="mt-1 text-sm text-muted-foreground">{environment==='production'?t.productionIntro:t.intro}</p></div>
-   <button type="button" disabled={loading||platformPending||cloudflarePending} onClick={refresh} className="rounded-xl border px-4 py-2 text-sm font-bold disabled:opacity-50">{t.refresh}</button>
+   <button type="button" disabled={relevantPending} onClick={refresh} className="rounded-xl border px-4 py-2 text-sm font-bold disabled:opacity-50">{t.refresh}</button>
   </div>
   <div className="grid gap-2 sm:grid-cols-6">
    {(['all','errors','recovery','audit','platform','cloudflare'] as const).map(kind=>
