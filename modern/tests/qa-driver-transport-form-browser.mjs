@@ -36,6 +36,7 @@ const labels={
  en:['Add driver trip','Trip direction','Link artist (optional)','Person name','Phone number','Pickup/drop-off address','ADD TRIP'],
  de:['Fahrerfahrt hinzufügen','Fahrtrichtung','Künstler verknüpfen (optional)','Name der Person','Telefonnummer','Abhol-/Absetzadresse','FAHRT HINZUFÜGEN'],
 }
+const savingLabels={nl:"Opslaan…",en:"Saving…",fr:"Enregistrement…",de:"Wird gespeichert…"}
 const notices={
  nl:['Kies een geldig, eenduidig tijdstip in Brussel.','Opslag niet bevestigd. Controleer Taken vóór je opnieuw probeert.','Rit opgeslagen.'],
  fr:['Choisissez une heure valide et sans ambiguïté à Bruxelles.','Enregistrement non confirmé. Vérifiez les tâches avant de réessayer.','Trajet enregistré.'],
@@ -107,12 +108,20 @@ try{
    await page.evaluate(()=>window.fixtureReject=true)
    await tap()
    await page.waitForFunction(()=>typeof window.finishFixture==='function')
-   assert.equal(await submit.isDisabled(),true)
+   assert.equal(await form.getByRole("button",{name:savingLabels[locale],exact:true}).isDisabled(),true)
+   assert.equal(await form.getAttribute("aria-busy"),"true")
+   for(const control of [direction,artist,name,phone,form.getByRole('combobox',{name:copy[5],exact:true}),online,minutes,km,scheduled]){
+    assert.equal(await control.isDisabled(),true,'The in-flight snapshot must not accept edits that would silently disappear')
+   }
+
    await form.evaluate(el=>el.requestSubmit())
    assert.equal(await page.evaluate(()=>window.fixtureSubmissions.length),1)
    await page.evaluate(()=>{window.fixtureReject=false;window.finishFixture()})
    await form.getByRole('alert').filter({hasText:notices[locale][1]}).waitFor()
    assert.equal(await submit.isEnabled(),true)
+   assert.equal(await name.isEnabled(),true)
+   assert.equal(await online.isEnabled(),true)
+   assert.equal(await name.inputValue(),'Fixture passenger')
    assert.equal(await scheduled.inputValue(),'2026-12-19T20:30')
    assert.equal(await phone.inputValue(),'000000000')
    await tap()
@@ -139,7 +148,7 @@ try{
    assert.equal(await name.inputValue(),'','A new unlinked draft cannot inherit the selected artist name')
    assert.deepEqual(errors,[])
    await evidence?.finish(page)
-   console.log(JSON.stringify({locale,mobile,labels:true,artistDetached:true,manualEstimateRestored:true,dstValidation:true,unconfirmedDraftRetained:true,localSubmit:true}))
+   console.log(JSON.stringify({locale,mobile,labels:true,artistDetached:true,manualEstimateRestored:true,dstValidation:true,unconfirmedDraftRetained:true,inFlightEditsPrevented:true,localSubmit:true}))
   }finally{await page.close()}
  }
  evidence?.write()

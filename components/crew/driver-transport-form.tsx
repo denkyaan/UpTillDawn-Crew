@@ -29,7 +29,8 @@ export function DriverTransportForm({shiftId,artists=[]}:{shiftId:string;artists
  useEffect(()=>{const f=()=>setL(activeUiLocale());f();addEventListener(LANGUAGE_APPLIED_EVENT,f);return()=>removeEventListener(LANGUAGE_APPLIED_EVENT,f)},[])
  return <details className="mt-3 rounded-lg border border-violet-500/30 p-3">
   <summary className="cursor-pointer font-semibold">{t(l,"Driver-rit toevoegen","Add driver trip","Ajouter un trajet chauffeur","Fahrerfahrt hinzufügen")}</summary>
-  <form key={formRevision} onSubmit={save} aria-busy={saving} className="mt-3 grid gap-2 md:grid-cols-2">
+  <form key={formRevision} onSubmit={save} aria-busy={saving} className="mt-3">
+   <fieldset disabled={saving} className="grid min-w-0 gap-2 md:grid-cols-2">
    <input type="hidden" name="shift_id" value={shiftId}/>
    <div className="grid gap-1 text-sm"><label htmlFor={id+"-direction"}>{t(l,"Ritrichting","Trip direction","Sens du trajet","Fahrtrichtung")}</label>
     <select id={id+"-direction"} name="direction" required defaultValue="pickup" className="rounded-lg border bg-background p-3"><option value="pickup">{t(l,"Ophalen","Pick up","Prendre en charge","Abholen")}</option><option value="dropoff">{t(l,"Afzetten","Drop off","Déposer","Absetzen")}</option></select>
@@ -56,7 +57,8 @@ export function DriverTransportForm({shiftId,artists=[]}:{shiftId:string;artists
     :notice==='time'
      ?t(l,"Kies een geldig, eenduidig tijdstip in Brussel.","Choose a valid, unambiguous Brussels time.","Choisissez une heure valide et sans ambiguïté à Bruxelles.","Wähle eine gültige, eindeutige Brüsseler Uhrzeit.")
      :t(l,"Opslag niet bevestigd. Controleer Taken vóór je opnieuw probeert.","Save unconfirmed. Check Tasks before retrying.","Enregistrement non confirmé. Vérifiez les tâches avant de réessayer.","Speichern nicht bestätigt. Prüfe die Aufgaben vor einem neuen Versuch.")}</p>}
-   <button disabled={saving} className="rounded-lg bg-violet-600 p-3 font-bold text-white md:col-span-2">{t(l,"RIT TOEVOEGEN","ADD TRIP","AJOUTER LE TRAJET","FAHRT HINZUFÜGEN")}</button>
+   <button className="rounded-lg bg-violet-600 p-3 font-bold text-white disabled:opacity-70 md:col-span-2">{saving?t(l,"Opslaan…","Saving…","Enregistrement…","Wird gespeichert…"):t(l,"RIT TOEVOEGEN","ADD TRIP","AJOUTER LE TRAJET","FAHRT HINZUFÜGEN")}</button>
+   </fieldset>
   </form>
  </details>
 }
