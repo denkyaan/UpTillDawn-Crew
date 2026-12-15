@@ -12,6 +12,16 @@ const actorId='00000000-0000-4000-8000-000000000001'
 const eventId='00000000-0000-4000-8000-000000000002'
 const workplace='00000000-0000-4000-8000-000000000003'
 const incoming='00000000-0000-4000-8000-000000000004'
+const second='00000000-0000-4000-8000-000000000005'
+const readyId='00000000-0000-4000-8000-000000000006'
+const draftId='00000000-0000-4000-8000-000000000007'
+const instant='2026-12-01T10:00:00Z'
+const readyRecord={id:readyId,event_id:eventId,workplace_id:workplace,status:'ready',created_at:instant,updated_at:instant,ready_at:instant,
+ outgoing_responsible_id:incoming,incoming_responsible_id:actorId,notes:'Already saved incoming note',open_task_ids:[],open_incident_ids:[]}
+const draftRecord={...readyRecord,id:draftId,status:'draft',ready_at:null,outgoing_responsible_id:actorId,incoming_responsible_id:incoming,
+ notes:'Already saved outgoing draft'}
+const retryLabels={nl:'Opnieuw proberen',fr:'Réessayer',en:'Try again',de:'Erneut versuchen'}
+
 const profile={id:actorId,role:'responsible_lead',effective_role:'responsible_lead',approved:true,account_blocked:false,is_owner:false,full_name:'Synthetic colleague'}
 const actor={id:actorId,email:'fixture@example.invalid',aud:'authenticated',role:'authenticated',app_metadata:{},user_metadata:{},identities:[],created_at:'2026-01-01T00:00:00Z'}
 const encode=x=>Buffer.from(JSON.stringify(x)).toString('base64url'),exp=Math.floor(Date.now()/1000)+3600
@@ -44,7 +54,7 @@ try{
     await ctx.addCookies([{name:'sb-127-auth-token',value:'base64-'+encode(session),url:origin},
      {name:'uptilldawn-language',value:locale,url:origin},{name:'uptilldawn-language-source',value:'account',url:origin}])
     await ctx.routeWebSocket('**/*',ws=>ws.close())
-    let hasCandidate=true
+    let hasCandidate=true,partialFixture=false,outage=''
     const actualWrites=[]
     const headers={'access-control-allow-origin':origin,'access-control-allow-headers':'*','access-control-allow-methods':'GET,POST,HEAD,OPTIONS'}
     await ctx.route('**/*',async r=>{
@@ -52,15 +62,20 @@ try{
      if(u.origin===origin&&method==='GET'&&!u.pathname.startsWith('/api'))return r.continue()
      if(u.origin!==database){if(u.origin===origin&&method==='POST')actualWrites.push(key);return r.fulfill({status:404,json:{}})}
      if(method==='OPTIONS')return r.fulfill({status:204,headers})
-     if(['PATCH','PUT','DELETE'].includes(method)||key==='upt_save_shift_handover'){
+     if(['PATCH','PUT','DELETE'].includes(method)||['upt_save_shift_handover','upt_accept_shift_handover'].includes(key)){
       actualWrites.push(key);return r.fulfill({status:405,json:{},headers})
      }
+     if(key==='upt_handover_candidates'&&outage==='candidates'&&(r.request().postDataJSON()?.p_workplace===workplace))
+      return r.fulfill({status:503,json:{code:'PGRST000',message:'PRIVATE diagnostic'},headers:{...headers,'retry-after':'0'}})
+     if(key==='upt_shift_handover_inventory_snapshots'&&outage==='materials')return
      let json=key==='upt_current_session_context'||key==='profiles'?[profile]:u.pathname==='/auth/v1/user'?actor:
       ['upt_is_admin','upt_can_manage_administration'].includes(key)?false:
       key==='upt_my_portal_assignments'?[{portal:'events',role:'event_responsible',approved:true,revoked_at:null}]:
       ['upt_chat_unread_total','upt_notification_badge_count'].includes(key)?0:
-      key==='responsible_assignments'?[{event_id:eventId,workplace_id:workplace}]:
-      key==='workplaces'?[{id:workplace,event_id:eventId,name:'Synthetic post'}]:
+      key==='responsible_assignments'?[{event_id:eventId,workplace_id:workplace},...(partialFixture?[{event_id:eventId,workplace_id:second}]:[])]:
+      key==='workplaces'?[{id:workplace,event_id:eventId,name:'Synthetic post'},...(partialFixture?[{id:second,event_id:eventId,name:'Second synthetic post'}]:[])]:
+      key==='upt_shift_handovers'&&partialFixture?[readyRecord,draftRecord]:
+      key==='upt_shift_handover_inventory_snapshots'&&partialFixture?[{handover_id:readyId,inventory_snapshot:{item_count:4,issued_quantity:2}}]:
       key==='events'?[event]:
       key==='upt_handover_candidates'&&hasCandidate?[{user_id:incoming,full_name:'Synthetic replacement'}]:[]
      if((r.request().headers().accept||'').includes('application/vnd.pgrst.object')&&Array.isArray(json))json=json[0]??null
@@ -113,7 +128,48 @@ try{
     assert.equal(page.url(),path)
     assert.deepEqual(actualWrites,[])
     await evidence?.finish(page)
-    console.log(JSON.stringify({locale,mobile,validReady:true,blankReadyBlocked:true,draftWithoutCandidate:true,localOnly:true}))
+    partialFixture=true
+    hasCandidate=true
+    const scope=id=>page.locator('details').filter({has:page.locator('summary[data-assigned-workplace-id="'+id+'"]')})
+    const firstScope=scope(workplace),secondScope=scope(second)
+    const readyArticle=page.locator('#handover-'+readyId)
+    const accept=readyArticle.locator('form:has(input[name="handover_id"]) button')
+    const firstNotes=firstScope.locator('textarea[name="notes"]')
+    const firstReady=firstScope.locator('button[name="mark_ready"][value="true"]')
+    const firstDraft=firstScope.locator('button[name="mark_ready"][value="false"]')
+    const secondReady=secondScope.locator('button[name="mark_ready"][value="true"]')
+    const retry=kind=>page.locator('[data-operations-read-retry="'+kind+'"]').getByRole('link',{name:retryLabels[locale],exact:true})
+    const showPartial=async kind=>{
+     outage=kind
+     await evidence?.start(page)
+     await page.goto(path,{waitUntil:'domcontentloaded'})
+     await accept.waitFor({timeout:9500})
+     assert.equal(await accept.isEnabled(),true,'confirmed incoming handovers remain actionable')
+     assert.equal(await firstNotes.inputValue(),'Already saved outgoing draft')
+     await secondScope.locator('summary').click()
+     await secondReady.waitFor()
+     assert.equal(await secondReady.isEnabled(),true,'other workstations remain actionable')
+    }
+    await showPartial('candidates')
+    assert.equal(await firstReady.isEnabled(),false)
+    assert.equal(await firstDraft.isEnabled(),false,'cannot overwrite a draft with an unknown candidate list')
+    await evidence?.finish(page)
+    outage=''
+    await change(retry('handover-candidates'))
+    await firstReady.waitFor()
+    assert.equal(await firstReady.isEnabled(),true)
+    assert.equal(await firstScope.locator('select[name="incoming_user_id"]').inputValue(),incoming)
+    assert.equal(page.url(),path)
+    await showPartial('materials')
+    assert.equal(await firstDraft.isEnabled(),true)
+    await evidence?.finish(page)
+    outage=''
+    await change(retry('handover-materials'))
+    await readyArticle.locator('a[href="/workplaces"]').waitFor()
+    assert.equal(page.url(),path)
+    assert.deepEqual(actualWrites,[])
+    console.log(JSON.stringify({locale,mobile,validReady:true,blankReadyBlocked:true,draftWithoutCandidate:true,
+     scopedCandidateRecovery:true,optionalMaterialRecovery:true,localOnly:true}))
    }finally{await ctx.close()}
   }))
  }

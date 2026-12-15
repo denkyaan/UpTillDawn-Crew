@@ -11,6 +11,7 @@ export type HandoverScope={
   eventName:string
   workplaceId:string
   workplaceName:string
+  candidatesUnavailable?:boolean
 }
 
 export type HandoverCandidate={
@@ -154,13 +155,15 @@ export function ShiftHandoverPanel({
       const options=candidates.filter(item=>item.eventId===scope.eventId&&item.workplaceId===scope.workplaceId)
       return <details key={scope.eventId+":"+scope.workplaceId} className="rounded-xl border p-3" open={Boolean(current)}>
         <summary data-assigned-workplace-id={scope.workplaceId} className="cursor-pointer font-semibold">{scope.eventName} · {scope.workplaceName}{current?" · "+(current.status==="ready"?"klaar":"concept"):""}</summary>
-        <form action={saveShiftHandover} className="mt-3 grid gap-3">
+        <form action={saveShiftHandover} className="mt-3">
+         <fieldset disabled={scope.candidatesUnavailable} className="grid gap-3">
           <input type="hidden" name="event_id" value={scope.eventId}/>
           <input type="hidden" name="workplace_id" value={scope.workplaceId}/>
           <label className="grid gap-1 text-sm">
             Inkomende verantwoordelijke
             <select name="incoming_user_id" required defaultValue={current?.incomingResponsibleId||""} className="rounded-lg border bg-background p-3">
               <option value="">Nog niet gekozen</option>
+              {scope.candidatesUnavailable&&current?.incomingResponsibleId&&<option value={current.incomingResponsibleId}>{current.incomingName||"Verantwoordelijke"}</option>}
               {options.map(option=><option key={option.userId} value={option.userId}>{option.fullName}</option>)}
             </select>
           </label>
@@ -176,11 +179,12 @@ export function ShiftHandoverPanel({
             <p className="rounded-lg border border-amber-500/40 bg-amber-500/5 p-3 text-sm">Snapshot: {current.openTaskIds.length} open taken · {current.openIncidentIds.length} open incidenten. Opnieuw klaarzetten vernieuwt de snapshot.</p>
             <InventorySnapshot snapshot={current.inventorySnapshot}/>
           </>}
-          {!options.length&&<p className="text-sm text-muted-foreground">Er is momenteel geen andere verantwoordelijke aan deze werkplek gekoppeld. Een concept kan wel worden opgeslagen.</p>}
+          {!scope.candidatesUnavailable&&!options.length&&<p className="text-sm text-muted-foreground">Er is momenteel geen andere verantwoordelijke aan deze werkplek gekoppeld. Een concept kan wel worden opgeslagen.</p>}
           <div className="grid gap-2 sm:grid-cols-2">
             <button name="mark_ready" value="false" formNoValidate className="rounded-lg border p-3 font-bold">CONCEPT OPSLAAN</button>
             <button name="mark_ready" value="true" disabled={!options.length} className="rounded-lg bg-violet-600 p-3 font-bold text-white disabled:opacity-50">KLAAR VOOR OVERDRACHT</button>
           </div>
+         </fieldset>
         </form>
       </details>
     })}

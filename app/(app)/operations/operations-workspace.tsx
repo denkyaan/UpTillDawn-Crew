@@ -215,6 +215,10 @@ export async function OperationsWorkspace({searchParams,workspace='crew'}:{searc
   let handoverCandidates:HandoverCandidate[]=[]
   let handovers:HandoverView[]=[]
   let handoversUnavailable=false
+  let handoverMaterialsUnavailable=false
+  function readHandover<T>(load:(signal:AbortSignal)=>PromiseLike<T>){
+    return withRequestDeadline(3400,load).catch(()=>null)
+  }
 
   if(isResponsible){
     handoverScopes=responsibleScope.map(scope=>({
@@ -225,17 +229,18 @@ export async function OperationsWorkspace({searchParams,workspace='crew'}:{searc
     }))
 
     const [handoverResult,snapshotResult,candidateResults]=await Promise.all([
-      s.rpc('upt_shift_handovers'),
-      s.rpc('upt_shift_handover_inventory_snapshots'),
-      Promise.all(responsibleScope.map(scope=>
-        s.rpc('upt_handover_candidates',{p_event:scope.event_id,p_workplace:scope.workplace_id})
-      )),
+      readHandover(signal=>s.rpc('upt_shift_handovers').abortSignal(signal)),
+      readHandover(signal=>s.rpc('upt_shift_handover_inventory_snapshots').abortSignal(signal)),
+      Promise.all(responsibleScope.map(scope=>readHandover(signal=>
+        s.rpc('upt_handover_candidates',{p_event:scope.event_id,p_workplace:scope.workplace_id}).abortSignal(signal)
+      ))),
     ])
 
-    handoversUnavailable=Boolean(handoverResult.error||snapshotResult.error||candidateResults.some(result=>result.error))
+    handoversUnavailable=Boolean(handoverResult?.error)||!Array.isArray(handoverResult?.data)
+    handoverMaterialsUnavailable=Boolean(snapshotResult?.error)||!Array.isArray(snapshotResult?.data)
     if(!handoversUnavailable){
-      const inventorySnapshots=new Map((snapshotResult.data||[]).map(row=>[row.handover_id,row.inventory_snapshot]))
-      handovers=(handoverResult.data||[])
+      const inventorySnapshots=new Map((handoverMaterialsUnavailable?[]:snapshotResult?.data??[]).map(row=>[row.handover_id,row.inventory_snapshot]))
+      handovers=(handoverResult?.data||[])
         .filter(row=>operationalEventIds.includes(row.event_id))
         .map(row=>({
           id:row.id,
@@ -259,7 +264,11 @@ export async function OperationsWorkspace({searchParams,workspace='crew'}:{searc
 
       handoverCandidates=candidateResults.flatMap((result,index)=>{
         const scope=responsibleScope[index]
-        return (result.data||[]).map(candidate=>({
+        if(result?.error||!Array.isArray(result?.data)){
+          handoverScopes[index].candidatesUnavailable=true
+          return []
+        }
+        return result.data.map(candidate=>({
           eventId:scope.event_id,
           workplaceId:scope.workplace_id,
           userId:candidate.user_id,
@@ -320,6 +329,8 @@ export async function OperationsWorkspace({searchParams,workspace='crew'}:{searc
       <span className="self-center text-xs text-muted-foreground">Werkuren, correcties en export horen bij dezelfde tijdregistratieworkflow.</span>
     </div>}
     {handoversUnavailable&&readRetry('handover','Shift overdrachten konden niet worden geladen. Probeer opnieuw.',true)}
+    {!handoversUnavailable&&handoverScopes.some(scope=>scope.candidatesUnavailable)&&readRetry('handover-candidates',workReadFailure,true)}
+    {!handoversUnavailable&&handoverMaterialsUnavailable&&readRetry('handover-materials','Materiaalgegevens konden niet worden geladen.',true)}
     {isResponsible&&!handoversUnavailable&&handoverScopes.length>0&&<div className="mx-auto max-w-4xl px-4 pt-4 md:px-8 md:pt-8">
       <ShiftHandoverPanel
         userId={current.id}
