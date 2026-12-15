@@ -159,7 +159,7 @@ export function ShiftHandoverPanel({
           <input type="hidden" name="workplace_id" value={scope.workplaceId}/>
           <label className="grid gap-1 text-sm">
             Inkomende verantwoordelijke
-            <select name="incoming_user_id" defaultValue={current?.incomingResponsibleId||""} className="rounded-lg border bg-background p-3">
+            <select name="incoming_user_id" required defaultValue={current?.incomingResponsibleId||""} className="rounded-lg border bg-background p-3">
               <option value="">Nog niet gekozen</option>
               {options.map(option=><option key={option.userId} value={option.userId}>{option.fullName}</option>)}
             </select>
@@ -178,7 +178,7 @@ export function ShiftHandoverPanel({
           </>}
           {!options.length&&<p className="text-sm text-muted-foreground">Er is momenteel geen andere verantwoordelijke aan deze werkplek gekoppeld. Een concept kan wel worden opgeslagen.</p>}
           <div className="grid gap-2 sm:grid-cols-2">
-            <button name="mark_ready" value="false" className="rounded-lg border p-3 font-bold">CONCEPT OPSLAAN</button>
+            <button name="mark_ready" value="false" formNoValidate className="rounded-lg border p-3 font-bold">CONCEPT OPSLAAN</button>
             <button name="mark_ready" value="true" disabled={!options.length} className="rounded-lg bg-violet-600 p-3 font-bold text-white disabled:opacity-50">KLAAR VOOR OVERDRACHT</button>
           </div>
         </form>
