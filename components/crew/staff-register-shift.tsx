@@ -95,7 +95,9 @@ export function StaffRegisterShiftPanel({actorId,scope,locale,loadCatalogue,load
     </dl>
     <p className="text-sm text-muted-foreground">{note}</p>
    </>}
-   {report!=='loading'&&<button className="rounded border px-3 py-1" type="button" onClick={()=>void refresh()}>{recheck}</button>}
+   {/* Keep the retry focused during a read; aria-disabled still permits focus. */}
+   <button className="rounded border px-3 py-1 aria-disabled:opacity-50" type="button" aria-disabled={report==='loading'}
+    onClick={()=>{if(report!=='loading'&&!active.current)void refresh()}}>{recheck}</button>
   </section>
   <StaffRegisterStation actorId={actorId} scope={scope} locale={locale} loadCatalogue={loadCatalogue} transport={operation}/>
  </>
