@@ -1,0 +1,192 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import {createHash} from 'node:crypto'
+import {registerHooks} from 'node:module'
+
+const tsImports=registerHooks({resolve(specifier,context,next){
+ if(specifier==='server-only'&&context.parentURL?.includes('/lib/administration/'))return {url:'data:text/javascript,export {}',shortCircuit:true}
+ if(specifier.startsWith('./contract-')&&!specifier.endsWith('.ts')&&context.parentURL?.includes('/lib/administration/')){
+  return next(specifier+'.ts',context)
+ }
+ return next(specifier,context)
+}})
+const {buildContractDocument}=await import('../lib/administration/contract-document.ts')
+const {canonicalContractBytes,contractSha256}=await import('../lib/administration/contract-integrity.ts')
+const {buildContractPdfManifest,encodeContractPdfManifest}=await import('../lib/administration/contract-pdf-manifest.ts')
+const {contractArchivePath,isContractArchivePath}=await import('../lib/administration/contract-archive.ts')
+const {checkContractDispatchReadiness}=await import('../lib/administration/contract-dispatch-readiness.ts')
+const {generateAndArchiveContract}=await import('../lib/administration/contract-generation-pipeline.ts')
+const {verifyArchivedContractPdf}=await import('../lib/administration/contract-archive-verify.ts')
+tsImports.deregister()
+
+const id='11111111-2222-4333-8444-555555555555'
+const pdf=new TextEncoder().encode('%PDF-1.7\nSynthetic fixture\n%%EOF\n')
+const hash=bytes=>createHash('sha256').update(bytes).digest('hex')
+const input={
+ documentId:id,documentType:'artist',version:3,eventName:'  Test   avond ',eventDate:'2026-01-03',
+ issuer:{name:' Test   Crew ',email:'CREW@EXAMPLE.TEST',country:' BE '},
+ recipient:{name:' Test artiest ',email:'ARTIST@EXAMPLE.TEST'},
+ terms:{Timing:' Start   22.00 ',Fee:' 500 EUR '},approvedAt:'2026-01-01T10:00:00Z',
+}
+
+test('approved contract yields an immutable manifest and a version-matched private archive name',async()=>{
+ for(const type of ['artist','staff']){
+  const document=buildContractDocument({...input,documentType:type})
+  const same=buildContractDocument({...input,documentType:type,terms:{Fee:'500 EUR',Timing:'Start 22.00'}})
+  assert.equal(document.reference,`${type}-${id}-v3`)
+  assert.equal(document.title,type==='artist'?'Artist performance agreement':'Staff engagement agreement')
+  assert.deepEqual(document.event,{name:'Test avond',date:'2026-01-03'})
+  assert.deepEqual(document.parties,{
+   issuer:{name:'Test Crew',email:'crew@example.test',country:'BE'},
+   recipient:{name:'Test artiest',email:'artist@example.test',country:null},
+  })
+  assert.deepEqual(document.clauses,[{heading:'Fee',body:'500 EUR'},{heading:'Timing',body:'Start 22.00'}])
+  const sourceSha256=await contractSha256(document)
+  const pdfSha256=hash(pdf)
+  assert.equal(sourceSha256,hash(canonicalContractBytes(document)))
+  assert.equal(await contractSha256(same),sourceSha256)
+  assert.notEqual(await contractSha256({...document,event:{...document.event,date:'2026-01-04'}}),sourceSha256)
+  const manifest=await buildContractPdfManifest(document,pdf)
+  assert.deepEqual(manifest,{schemaVersion:1,reference:document.reference,sourceSha256,pdfSha256,pdfSize:pdf.length,approvedAt:input.approvedAt})
+  assert.deepEqual(JSON.parse(new TextDecoder().decode(encodeContractPdfManifest(manifest))),manifest)
+  const version={documentType:type,documentId:id,version:3}
+  for(const [kind,digest,extension] of [['draft',pdfSha256,'pdf'],['signed',pdfSha256,'pdf'],['evidence',sourceSha256,'json']]){
+   const path=contractArchivePath({...version,kind,sha256:digest})
+   assert.equal(path,`${type}/${id}/v3/${kind}-${digest}.${extension}`)
+   assert.ok(isContractArchivePath(path))
+   assert.equal(isContractArchivePath(path+'.tmp'),false)
+  }
+  const record={...version,state:'draft',signedPdfPath:null,sourceSha256,envelopeId:'existing-envelope'}
+  assert.deepEqual(await checkContractDispatchReadiness({document,record,pdf,recipientEmail:' ARTIST@Example.Test '}),{ready:true,blockers:[]})
+ }
+})
+
+for(const [label,overrides,pattern] of [
+ ['ID',{documentId:'bad'},/Invalid contract ID/],
+ ['version',{version:0},/Invalid contract version/],
+ ['approval date',{approvedAt:''},/Invalid contract dates/],
+ ['event date',{eventDate:'yesterday'},/Invalid contract dates/],
+ ['future approval',{approvedAt:'2099-01-01'},/approval cannot be in the future/],
+ ['party email',{recipient:{...input.recipient,email:'invalid'}},/Invalid contract party email/],
+ ['empty clauses',{terms:{}},/Contract clauses required/],
+ ['blank event',{eventName:'  '},/Invalid contract field/],
+ ['oversized event',{eventName:'a'.repeat(241)},/Invalid contract field/],
+])test('contract document rejects '+label,()=>assert.throws(()=>buildContractDocument({...input,...overrides}),pattern))
+
+test('dispatch readiness rejects each incompatible proof without sending anything',async()=>{
+ const document=buildContractDocument(input)
+ const record={documentType:'artist',documentId:id,version:3,state:'draft',signedPdfPath:null,
+  sourceSha256:await contractSha256(document),envelopeId:'existing-envelope'}
+ const base={document,record,pdf,recipientEmail:'artist@example.test'}
+ for(const [changes,blockers] of [
+  [{record:{...record,version:2}},['identity']],
+  [{document:{...document,approvedAt:'2099-01-01'}},['approval','digest']],
+  [{document:{...document,approvedAt:'invalid'}},['approval','digest']],
+  [{record:{...record,sourceSha256:'0'.repeat(64)}},['digest']],
+  [{recipientEmail:'other@example.test'},['recipient']],
+  [{recipientEmail:'not-an-email'},['recipient']],
+  [{record:{...record,envelopeId:'invalid id'}},['envelope']],
+  [{record:{...record,state:'completed'}},['state']],
+  [{record:{...record,signedPdfPath:'already recorded'}},['state']],
+  [{pdf:null},['pdf']],
+  [{pdf:new Uint8Array(4)},['pdf']],
+  [{pdf:new Uint8Array(15*1024*1024+1)},['pdf']],
+  [{pdf:new Uint8Array(5)},['pdf']],
+  [{record:null},['identity','digest','envelope','state']],
+ ])assert.deepEqual(await checkContractDispatchReadiness({...base,...changes}),{ready:false,blockers})
+})
+
+test('incomplete or inconsistent archive artifacts cannot produce a validation manifest',async()=>{
+ const document=buildContractDocument(input)
+ for(const [bytes,pattern] of [
+  [new Uint8Array(),/Invalid contract PDF size/],
+  [new Uint8Array(15*1024*1024+1),/Invalid contract PDF size/],
+  [new TextEncoder().encode('HTML\n%%EOF'),/Invalid contract PDF header/],
+  [pdf.slice(0,-6),/Incomplete contract PDF/],
+ ])await assert.rejects(buildContractPdfManifest(document,bytes),pattern)
+ await assert.rejects(buildContractPdfManifest({...document,status:'sent'},pdf),/approval invalid/)
+ await assert.rejects(buildContractPdfManifest({...document,approvedAt:'invalid'},pdf),/approval invalid/)
+ const base={documentType:'artist',documentId:id,version:3,kind:'draft',sha256:hash(pdf)}
+ for(const [change,pattern] of [
+  [{documentId:'bad'},/document ID/], [{version:0},/version/],
+  [{sha256:'bad'},/digest/], [{kind:'other'},/category/], [{documentType:'other'},/category/],
+ ])assert.throws(()=>contractArchivePath({...base,...change}),pattern)
+ for(const path of [id,`other/${id}/v3/draft-${hash(pdf)}.pdf`,`artist/${id}/v0/draft-${hash(pdf)}.pdf`,
+  `artist/${id}/v9007199254740992/draft-${hash(pdf)}.pdf`,`artist/bad/v3/draft-${hash(pdf)}.pdf`]){
+  assert.equal(isContractArchivePath(path),false)
+ }
+})
+
+function fixtureArchive(){
+ const blobs=new Map(), operations=[]
+ const client={storage:{from(bucket){
+  assert.equal(bucket,'administration-contracts')
+  return {
+   async upload(path,bytes,options){
+    assert.equal(options.upsert,false)
+    assert.equal(options.cacheControl,'0')
+    assert.equal(options.contentType,path.endsWith('.json')?'application/json':'application/pdf')
+    operations.push(['upload',path])
+    if(blobs.has(path))return {error:'already archived'}
+    blobs.set(path,new Blob([bytes]))
+    return {error:null}
+   },
+   async download(path){
+    operations.push(['download',path])
+    return {data:blobs.get(path)??null,error:null}
+   },
+  }
+ }}}
+ return {client,blobs,operations}
+}
+
+test('PDF generation checks approval again after rendering and before the first write',async()=>{
+ const document=buildContractDocument(input)
+ const {client,operations}=fixtureArchive()
+ const base={document,client,documentType:'artist',documentId:id,version:3}
+ let approvals=0,renders=0
+ const render=async()=>{renders++;return pdf}
+ await assert.rejects(generateAndArchiveContract({...base,renderer:render}),/Trusted approval verification required/)
+ await assert.rejects(generateAndArchiveContract({...base,renderer:render,assertApprovedVersion:async()=>false}),/not verified/)
+ assert.equal(renders,0)
+ await assert.rejects(generateAndArchiveContract({...base,assertApprovedVersion:async()=>true,renderer:async()=>'<html>'}),/invalid output/)
+ await assert.rejects(generateAndArchiveContract({...base,renderer:render,assertApprovedVersion:async()=>++approvals===1}),/changed during rendering/)
+ assert.equal(approvals,2)
+ assert.equal(renders,1)
+ assert.deepEqual(operations,[])
+})
+
+test('verified archive round-trip is idempotent and rejects a missing or corrupted PDF',async()=>{
+ const document=buildContractDocument(input)
+ const {client,operations,blobs}=fixtureArchive()
+ const order=[]
+ const base={document,client,documentType:'artist',documentId:id,version:3,
+  assertApprovedVersion:async identity=>{
+   assert.deepEqual(identity,{documentType:'artist',documentId:id,version:3,approvedAt:input.approvedAt})
+   order.push('approved')
+   return true
+  },
+  renderer:async html=>{
+   assert.ok(html.includes(document.title))
+   assert.ok(html.includes('Not yet signed.'))
+   order.push('render')
+   return pdf
+  },
+ }
+ const archived=await generateAndArchiveContract(base)
+ assert.deepEqual(order,['approved','render','approved'])
+ assert.deepEqual(operations.filter(([op])=>op==='upload').map(([,path])=>path),[archived.pdfPath,archived.manifestPath])
+ assert.equal(archived.pdfSha256,hash(pdf))
+ assert.equal(blobs.size,2)
+ assert.deepEqual(await generateAndArchiveContract(base),archived)
+ assert.equal(blobs.size,2)
+ const verify=(changes={})=>verifyArchivedContractPdf({document,client,...archived,...changes})
+ await assert.rejects(verify({manifestPath:archived.pdfPath}),/Invalid archive file types/)
+ await assert.rejects(verify({document:{...document,reference:document.reference.replace('v3','v4')}}),/version mismatch/)
+ blobs.delete(archived.pdfPath)
+ await assert.rejects(verify(),/download failed/)
+ blobs.set(archived.pdfPath,new Blob([new TextEncoder().encode('%PDF-1.7\nIncorrect fixture\n%%EOF\n')]))
+ await assert.rejects(verify(),/integrity check failed/)
+ blobs.set(archived.pdfPath,new Blob([pdf.slice(0,-6)]))
+ await assert.rejects(verify(),/PDF invalid or incomplete/)
+})
