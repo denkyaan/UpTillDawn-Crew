@@ -22,12 +22,18 @@ try{
  const bundle=await build({...evidence.buildOptions,absWorkingDir:root,alias:{'@':root},nodePaths:[resolve(root,'modern/node_modules')],bundle:true,write:false,jsx:'automatic',
   stdin:{resolveDir:root,loader:'tsx',contents:`
    import {createRoot} from 'react-dom/client'
+   import {useState} from 'react'
    import {DateInput} from './components/crew/date-input'
    window.fixtureSubmissions=[]
-   createRoot(document.querySelector('main')).render(<form onSubmit={event=>{
+   function Fixture(){
+    const [saved,setSaved]=useState({})
+    window.updateFixtureDate=setSaved
+    return <form onSubmit={event=>{
     event.preventDefault()
     window.fixtureSubmissions.push(new FormData(event.currentTarget).get('start'))
-   }}><DateInput name="start"/><button>Save fixture</button></form>)
+   }}><DateInput name={saved.name??"start"} initial={saved.initial}/><button>Save fixture</button></form>
+   }
+   createRoot(document.querySelector('main')).render(<Fixture/>)
   `},define:{'process.env.NODE_ENV':'"production"'}})
  body=bundle.outputFiles.find(file=>!file.path.endsWith('.map')).contents
  const mapping=evidence.track(bundle.outputFiles)
@@ -82,9 +88,24 @@ try{
    assert.equal(await choice.count(),0)
    assert.equal(await status.count(),0)
    assert.equal(await hidden.inputValue(),'2026-12-01T21:30:00.000Z')
+   // A parent refresh may replace the stored date without unmounting the field.
+   await input.fill('2026-10-25T02:15')
+   await choice.waitFor()
+   await page.evaluate(()=>window.updateFixtureDate({initial:'2026-12-03T19:00:00.000Z'}))
+   await page.waitForFunction(()=>document.querySelector('[name=start]')?.value==='2026-12-03T19:00:00.000Z',undefined,{timeout:1600})
+   assert.equal(await choice.count(),0)
+   assert.equal(await input.inputValue(),'2026-12-03T20:00')
+   await save.click()
+   assert.deepEqual(await page.evaluate(()=>window.fixtureSubmissions),[later,'2026-12-03T19:00:00.000Z'])
+   await input.fill('2026-12-12T10:00')
+   await page.evaluate(()=>window.updateFixtureDate({initial:'2026-12-03T19:00:00.000Z'}))
+   assert.equal(await input.inputValue(),'2026-12-12T10:00','An unrelated render keeps local edits')
+   await page.evaluate(()=>window.updateFixtureDate({name:'end',initial:'2026-12-03T19:00:00.000Z'}))
+   await page.waitForFunction(()=>document.querySelector('[name=end]')?.value==='2026-12-03T19:00:00.000Z')
+   assert.equal(await input.inputValue(),'2026-12-03T20:00','A different field must not inherit the previous draft')
    assert.deepEqual(errors,[])
    await mapping?.finish(page)
-   console.log('PASS date validation and ambiguous hour keep their meaning after locale changes',mobile?'mobile':'desktop','NL/FR/EN/DE')
+   console.log('PASS date validation keeps locale and DST meaning; refreshed saved dates replace stale drafts',mobile?'mobile':'desktop','NL/FR/EN/DE')
   }finally{await page.close()}
  }
  mapping?.write()

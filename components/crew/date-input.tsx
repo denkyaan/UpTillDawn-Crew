@@ -14,7 +14,15 @@ function subscribeLanguage(update:()=>void){
  return()=>window.removeEventListener(LANGUAGE_APPLIED_EVENT,update)
 }
 
-export function DateInput({ name, initial, required = true,label,timeZoneLabel='Lokale tijd' }: { name: string; initial?: string; required?: boolean;label?:string;timeZoneLabel?:string }) {
+type DateInputProps={name:string;initial?:string;required?:boolean;label?:string;timeZoneLabel?:string}
+
+export function DateInput(props:DateInputProps){
+ // A refreshed stored date must replace the old draft and its DST choice,
+ // while locale and other unrelated updates keep the user's current edit.
+ return <EditableDateInput key={JSON.stringify([props.name,props.initial||''])} {...props}/>
+}
+
+function EditableDateInput({ name, initial, required = true,label,timeZoneLabel='Lokale tijd' }:DateInputProps) {
   const hintId=useId()
   const inputRef=useRef<HTMLInputElement>(null)
   const [invalid,setInvalid]=useState(false)
