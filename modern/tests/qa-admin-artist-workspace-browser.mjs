@@ -20,6 +20,13 @@ const registerWords={
  en:['Next','Previous','Try again'],
  de:['Weiter','Zurück','Erneut versuchen'],
 }
+const optionsOnly=process.env.UPT_ARTIST_OPTIONS_ONLY==='1'
+const optionsCopy={
+ nl:['De agentschappen konden niet worden geladen. Herlaad om boekingsgegevens te wijzigen.','De boekingsgegevens konden niet worden geladen.','Opnieuw proberen'],
+ fr:['Impossible de charger les agences. Rechargez pour modifier la réservation.','Impossible de charger les données de réservation.','Réessayer'],
+ en:['Agencies could not be loaded. Reload to edit the booking details.','Booking details could not be loaded.','Try again'],
+ de:['Die Agenturen konnten nicht geladen werden. Lade die Seite neu, um die Buchung zu bearbeiten.','Die Buchungsdaten konnten nicht geladen werden.','Erneut versuchen'],
+}
 const historyOnly=process.env.UPT_ARTIST_HISTORY_ONLY==='1'
 const historyCopy={
  nl:['Communicatiegeschiedenis kon niet worden geladen.','Geschiedenis opnieuw laden','Oudere berichten','Nieuwere berichten'],
@@ -78,6 +85,7 @@ try {
    let officeEventMode='ready',historyFailure=false,registerActive=false,registerOutage=''
    const registerReads=[]
    const historyReads=[]
+   let catalogueHold='',catalogueReads=0
    let noteMode='initial',noteReads=0,noteWrites=0
    const book={id:bookingId,artist_name:'QA Artist',event_id:eventId,agency_contact_id:null,fee_amount:null,performance_at:null,status:'enquiry',currency:'EUR',internal_notes:null,updated_at:'2026-12-05T12:23:00Z'}
    const fakeDb={
@@ -159,6 +167,10 @@ try {
      })).slice(offset,offset+limit)
      return r.fulfill({status:200,json,headers})
     }
+    if(optionsOnly&&key===catalogueHold&&(r.request().headers().prefer||'').includes('count=exact')){
+     catalogueReads++
+     return
+    }
     if(historyOnly&&key==='admin_artist_booking_communications'){
      assert.equal(loc.searchParams.get('booking_id'),'eq.'+bookingId)
      const offset=Number(loc.searchParams.get('offset')||0),limit=Number(loc.searchParams.get('limit')||100)
@@ -195,6 +207,36 @@ try {
    })
    const page=await ctx.newPage();page.setDefaultTimeout(7500)
    const click=locator=>mobile?locator.tap():locator.click()
+   if(optionsOnly){
+    const [warn,createWarn,retry]=optionsCopy[locale]
+    await page.addInitScript(()=>{const timer=window.setTimeout.bind(window);window.setTimeout=(fn,ms,...a)=>timer(fn,ms===4200?500:ms,...a)})
+    const scenarios=[
+     ['/portals/administration/modules/artists/'+bookingId,'admin_counterparties',false],
+     [view('booking'),'admin_counterparties',false],
+     ['/portals/administration/modules/artists/new','events',true],
+     [view('new'),'admin_counterparties',true],
+    ]
+    for(const [target,table,creating] of scenarios){
+     catalogueHold=table;catalogueReads=0
+     const url=origin+target
+     await page.goto(url,{waitUntil:'domcontentloaded'})
+     const status=page.getByText(creating?createWarn:warn,{exact:true})
+     await status.waitFor({timeout:4500})
+     assert.equal(catalogueReads,1)
+     assert.equal(await page.locator('select[name="agency_contact_id"]').count(),0)
+     if(!creating){
+      await page.getByRole('heading',{name:'QA Artist',exact:true}).waitFor()
+      assert.equal(await page.locator('textarea[name="rider_notes"]').isEnabled(),true)
+     }
+     catalogueHold=''
+     await click(status.locator('..').getByRole('link',{name:retry,exact:true}))
+     await page.locator('select[name="agency_contact_id"]').waitFor()
+     assert.equal(page.url(),url)
+     assert.equal(inserts+updates,0)
+     console.log('PASS booking catalogue timeout and same-page retry',target,locale,mobile?'mobile':'desktop')
+    }
+    continue
+   }
    if(notesOnly){
     const [label,submit,saved,reloadLabel,failed,uncertain]=noteCopy[locale]
     await page.clock.install()
