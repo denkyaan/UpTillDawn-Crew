@@ -1,5 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import {peppolInput} from '../../tests/fixtures/peppol-input.mjs'
 import app from '../src/api/worker.ts'
 import {MAIN_ORIGIN,MAIN_QA_DATABASE} from '../src/api/runtime-scope.ts'
 
@@ -8,6 +9,15 @@ const [actor, bank, invoice, payment, settledBank, sale, refund, event, settleme
 const prefix='/api/administration'
 const register=prefix+'/bank-statements', settlements=prefix+'/provider-settlements'
 const file=prefix+'/finance/attachments/'+attachment
+const peppol=prefix+'/peppol/prepare'
+const peppolInvoice={...peppolInput().document,id:invoice,counterparty_id:key(11)}
+const baseLine=peppolInput().lines[0]
+const cappedPayments=Array.from({length:1001},()=>({amount:'0.01'}))
+const manyLines=Array.from({length:1000},(_,i)=>({...baseLine,id:'line-'+i,quantity:'1',unit_price:'1',vat_rate:'21'}))
+const largeInvoice={...peppolInvoice,net_amount:'1000.00',tax_amount:'210.00',gross_amount:'1210.00'}
+const peppolRows={admin_financial_documents:[peppolInvoice],admin_financial_lines:[baseLine],admin_financial_payments:[],
+ admin_billing_profile:[{...peppolInput().seller,approved_by:actor,approved_at:'2028-01-01'}],
+ admin_counterparties:[peppolInput().buyer]}
 const storagePath=actor+'/fixture-invoice.pdf'
 const database=new URL(MAIN_QA_DATABASE)
 const env={SUPABASE_URL:database.origin,SUPABASE_ANON_KEY:'sb_publishable_route_fixture',
@@ -26,7 +36,7 @@ const transaction=(id,status,amount_cents)=>({id,event_id:event,provider:'sumup'
  status,amount_cents,currency:'EUR'})
 const ledger={id:settlement,bank_statement_id:settledBank,provider:'sumup',event_id:event,payout_cents:1875}
 const originalFetch=globalThis.fetch
-function readFixture(t,{grant=true,administrator=false,active=true,failure,missingCount,rows={},
+function readFixture(t,{grant=true,administrator=false,active=true,failure,missingCount,rows={},pageCap={},
  scan='clean',signed=true}={}){
  const calls=[]
  globalThis.fetch=async (input,init)=>{
@@ -35,7 +45,7 @@ function readFixture(t,{grant=true,administrator=false,active=true,failure,missi
   assert.equal(url.origin,database.origin,'Only mocked database traffic is expected')
   assert.equal(req.headers.get('authorization'),'Bearer '+token)
   const object=url.pathname.split('/').at(-1)
-  calls.push({object,url})
+  calls.push({object,url,prefer:req.headers.get('prefer')})
   if(failure===object)return Response.json({code:'fixture_unavailable',message:'Should not surface'},{status:400})
   if(url.pathname.startsWith('/rest/v1/rpc/')){
    assert.equal(req.method,'POST')
@@ -69,13 +79,15 @@ function readFixture(t,{grant=true,administrator=false,active=true,failure,missi
    admin_provider_bank_settlements:[ledger],
    admin_provider_bank_settlement_items:[{provider_transaction_id:sale}]
   }
-  assert.ok(Object.hasOwn(sources,object),object)
+  assert.ok(Object.hasOwn(sources,object)||Object.hasOwn(rows,object),object)
   const data=rows[object]??sources[object]
   const offset=Number(url.searchParams.get('offset')??0)
   const limit=Number(url.searchParams.get('limit')??data.length)
-  const page=data.slice(offset,offset+limit)
-  const contentRange=page.length?`${offset}-${offset+page.length-1}/${data.length}`:'*/'+data.length
-  return Response.json(page,{headers:missingCount===object?{}:{'content-range':contentRange}})
+  const page=data.slice(offset,offset+Math.min(limit,pageCap[object]??limit))
+  const total=req.headers.get('prefer')?.includes('count=exact')?data.length:'*'
+  const contentRange=page.length?`${offset}-${offset+page.length-1}/${total}`:'*/'+total
+  const singleton=(req.headers.get('accept')??'').includes('application/vnd.pgrst.object')
+  return Response.json(singleton?page[0]??null:page,{headers:missingCount===object?{}:{'content-range':contentRange}})
  }
  t.after(()=>{globalThis.fetch=originalFetch})
  return calls
@@ -209,4 +221,74 @@ test('Preparing an attachment with an invalid storage response returns a recover
  privateResponse(response)
  await assertFailure(response,503,'attachment_download_failed')
  assert.equal(calls.filter(x=>x.url.pathname.startsWith('/storage/')).length,1)
+})
+
+function downloadPeppol(){
+ return app.request(new Request(MAIN_ORIGIN+peppol,{method:'POST',
+  headers:{Cookie:cookie,Origin:MAIN_ORIGIN,'Sec-Fetch-Site':'same-origin','Content-Type':'application/json'},
+  body:JSON.stringify({documentId:invoice})}),{},env)
+}
+const inspectPeppol=()=>read(peppol+'?documentId='+invoice)
+for(const [label,overrides,cap,missingCount] of [
+ ['payment cap truncates an otherwise ready invoice',{admin_financial_payments:cappedPayments},{admin_financial_payments:1000}],
+ ['line cap hides a row that would alter the visible total',{admin_financial_documents:[largeInvoice],admin_financial_lines:[...manyLines,{...baseLine,id:'extra'}]},{admin_financial_lines:1000}],
+ ['payment count is unknown',{}, {},'admin_financial_payments'],
+ ['invoice line count is unknown',{}, {},'admin_financial_lines'],
+ ['a partial short page omits even one payment',{admin_financial_payments:[{amount:'1.00'},{amount:'2.00'}]},{admin_financial_payments:1}],
+]){
+ test('Main Peppol blocks preview and XML when '+label,async t=>{
+  const calls=readFixture(t,{rows:{...peppolRows,...overrides},pageCap:cap,missingCount})
+  for(const response of [await inspectPeppol(),await downloadPeppol()]){
+   privateResponse(response)
+   await assertFailure(response,503,'unavailable')
+   assert.equal(response.headers.get('content-disposition'),null)
+  }
+  for(const table of ['admin_financial_lines','admin_financial_payments']){
+   const fetches=calls.filter(x=>x.object===table)
+   assert.equal(fetches.length,2,'one bounded query per endpoint and table')
+   for(const request of fetches){
+    assert.equal(request.prefer,'count=exact')
+    assert.equal(request.url.searchParams.get('document_id'),'eq.'+invoice)
+    assert.equal(request.url.searchParams.get('limit'),'1000')
+   }
+  }
+ })
+}
+for(const [label,overrides,payable] of [
+ ['no payments',{},'24.20'],
+ ['ordinary payments',{admin_financial_payments:[{amount:'0.10'},{amount:'0.20'}]},'23.90'],
+ ['exactly one thousand payments',{admin_financial_payments:cappedPayments.slice(0,1000)},'14.20'],
+ ['exactly one thousand invoice lines',{admin_financial_documents:[largeInvoice],admin_financial_lines:manyLines},'1210.00'],
+]){
+ test('Main Peppol keeps ready preview and exact XML with '+label,async t=>{
+  readFixture(t,{rows:{...peppolRows,...overrides}})
+  const preview=await inspectPeppol()
+  privateResponse(preview)
+  assert.equal(preview.status,200)
+  assert.deepEqual(await preview.json(),{document:{id:invoice,number:peppolInvoice.document_number,kind:'sales_invoice',status:'approved'},ready:true,issues:[]})
+  const response=await downloadPeppol()
+  privateResponse(response)
+  assert.equal(response.status,200)
+  assert.equal(response.headers.get('content-type'),'application/xml; charset=utf-8')
+  assert.match(response.headers.get('content-disposition'),/attachment; filename="peppol-TEST-2026-001.xml"/)
+  const xml=await response.text()
+  assert.ok(xml.includes('<cbc:PayableAmount currencyID="EUR">'+payable+'</cbc:PayableAmount>'))
+ })
+}
+test('A complete invoice with no lines remains unready and does not return XML',async t=>{
+ readFixture(t,{rows:{...peppolRows,admin_financial_lines:[]}})
+ const pre=await inspectPeppol()
+ assert.equal(pre.status,200)
+ const value=await pre.json()
+ assert.equal(value.ready,false)
+ assert.ok(value.issues.some(x=>x.path==='lines'))
+ const download=await downloadPeppol()
+ assert.equal(download.status,422)
+ assert.equal(download.headers.get('content-disposition'),null)
+ assert.equal((await download.json()).ready,false)
+})
+test('A database read error cannot be mistaken for an empty list of payments',async t=>{
+ readFixture(t,{rows:peppolRows,failure:'admin_financial_payments'})
+ await assertFailure(await inspectPeppol(),503,'unavailable')
+ await assertFailure(await downloadPeppol(),503,'unavailable')
 })

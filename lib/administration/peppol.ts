@@ -4,6 +4,13 @@ export type PeppolParty={name:string;street_address:string;postal_code:string;ci
 export type PeppolLine={id:string;description:string;quantity:string|number;unit_price:string|number;vat_rate:string|number;unit_code?:string|null;vat_category?:string|null;vat_exemption_reason?:string|null}
 export type PeppolDocument={id:string;kind:string;status:string;document_number:string|null;issue_date:string|null;due_date:string|null;currency:string;net_amount:string|number;tax_amount:string|number;gross_amount:string|number;buyer_reference?:string|null;order_reference?:string|null;delivery_date?:string|null;delivery_country?:string|null;notes?:string|null}
 export type PeppolInput={document:PeppolDocument;seller:PeppolParty;buyer:PeppolParty;lines:PeppolLine[];payments?:(string|number)[];original?:{kind:string;status:string;document_number:string|null;issue_date:string|null;currency:string;counterparty_id:string|null}|null;counterparty_id?:string|null;profileApproved:boolean}
+
+export const peppolRowLimit=1000
+
+/** A bounded PostgREST response is usable only if the total proves no rows were omitted. */
+export function completePeppolRows<T>(result:{data:T[]|null;count:number|null;error:unknown}):result is {data:T[];count:number;error:null}{
+ return !result.error&&Array.isArray(result.data)&&result.count===result.data.length&&result.data.length<=peppolRowLimit
+}
 export type PeppolIssue={path:string;code:'required'|'invalid'|'mismatch'|'unsupported'|'approval'|'rounding'|'mixed_outside'}
 export const peppolVatCategories=['S','Z','E','AE','K','G','O'] as const
 const safeText=(value:unknown,max=500)=>typeof value==='string'&&value.length<=max&&!/[\u0000-\u0008\u000b\u000c\u000e-\u001f\ud800-\udfff\ufffe\uffff]/u.test(value)
@@ -88,7 +95,7 @@ export function preparePeppol(input:PeppolInput):{issues:PeppolIssue[];xml:strin
  for(const key of ['buyer_reference','order_reference','notes'] as const)if(doc[key]!=null&&!safeText(doc[key],key==='notes'?2000:200))add('document.'+key,'invalid')
  if(credit&&(!input.original||input.original.kind!=='sales_invoice'||!['approved','issued','paid'].includes(input.original.status)||!present(input.original.document_number)||!isoDate(input.original.issue_date)||input.original.currency!==doc.currency||input.original.counterparty_id!==input.counterparty_id))add('document.original_invoice','invalid')
  const lines:PreparedLine[]=[]
- if(!input.lines.length||input.lines.length>1000)add('lines','required')
+ if(!input.lines.length||input.lines.length>peppolRowLimit)add('lines','required')
  for(const [index,line] of input.lines.entries()){
   const path=`lines.${index+1}`
   if(!present(line.description))add(path+'.description','required')
