@@ -7,6 +7,7 @@ import {StaffEarlierRegisterTender} from './staff-earlier-register-tender'
 import {StaffEarlierRegisterReceipts} from './staff-earlier-register-receipts'
 import {readCurrentOperatorRegister} from '../../lib/venue/current-operator-register'
 import {GOD_ENVIRONMENTS} from '../../lib/god-mode-environments'
+import {withRequestDeadline} from '../../lib/request-deadline'
 import {earlierUnsubmittedTenders,type CheckoutScope,type RegisterCheckoutTransport} from '../../lib/venue/register-checkout-intent'
 import type {VoucherLocale} from '../../lib/venue/voucher-handout'
 
@@ -180,8 +181,7 @@ function Entry({actorId,cards,locale,ordinary=false,environment='main'}:Props){
    lastStartedAt=Date.now()
    if(fromRetry)setDiscoveryUnavailable(false)
    const current=()=>mounted&&active===controller
-   const timer=setTimeout(()=>controller.abort(),8000)
-   void discover(controller.signal).then(result=>{
+   void withRequestDeadline(8000,discover,controller.signal).then(result=>{
     if(!current()||controller.signal.aborted||openedRef.current)return
     if(result===registerNotAuthorized){
      setEndedReceipts(false);setDiscoveryUnavailable(false);setScope(null)
@@ -198,7 +198,6 @@ function Entry({actorId,cards,locale,ordinary=false,environment='main'}:Props){
     if(!current()||openedRef.current)return
     setScope(null);setOpened(false);setDiscoveryUnavailable(true);setEndedReceipts(false)
    }).finally(()=>{
-    clearTimeout(timer)
     if(current())active=null
    })
   }
