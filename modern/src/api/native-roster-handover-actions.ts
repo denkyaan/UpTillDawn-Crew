@@ -6,6 +6,7 @@ import {emergencyDialNumber} from "../../../lib/emergency-mode.ts"
 import {boundedMigrationForm} from "../../../lib/migration/bounded-form.ts"
 import {decode,encode} from "../../../lib/migration/wire.ts"
 import type {NativeAdminActionDb} from "./native-admin-actions.ts"
+import {capacityActionFailure} from "./native-mega-helpers.ts"
 
 export const nativeRosterAdminActionIds=[
  "lib/actions/uptilldawn.ts#createShift",
@@ -159,7 +160,7 @@ export async function nativeRosterActionResponse(
   }
   const cmd=originalRosterCommand(selected,args[0])
   const {error}=await db.rpc(cmd.rpc,cmd.args)
-  if(error)return fail(422,"action_failed")
+  if(error)return ((cmd.rpc==="upt_create_shift"||cmd.rpc==="upt_update_shift")?capacityActionFailure(error):null)??fail(422,"action_failed")
   return Response.json({value:encode(undefined,new FormData()),refresh:true},{headers:noStore})
  }catch{return fail(422,"action_failed")}
 }

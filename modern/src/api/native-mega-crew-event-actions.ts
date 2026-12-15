@@ -6,7 +6,7 @@ import {tryEventWorkplaceSetup} from "../../../lib/events/workplace-setup.ts"
 import {fetchFacebookEventInfo} from "../../../lib/facebook-event.ts"
 import {workplaceCapacityIsValid} from "../../../lib/workplace-capacity.ts"
 import type {NativeAdminActionDb} from "./native-admin-actions.ts"
-import {approvedAdmin,parseMegaRequest,uuid,option,done,failure,redirect} from "./native-mega-helpers.ts"
+import {approvedAdmin,parseMegaRequest,uuid,option,done,failure,redirect,capacityActionFailure} from "./native-mega-helpers.ts"
 
 export const megaCrewEventActionIds=[
  "lib/actions/events.ts#createEvent",
@@ -128,7 +128,7 @@ async function assignCrewShift(fd:FormData,db:any){
   p_event:event,p_workplace:workplace,p_user:target,p_role_name:roleName,
   p_start:start,p_end:end,p_overlap_allowed:fd.get("overlap_allowed")==="on",p_shift_kind:kind
  })
- if(error)throw Error("Shift creation failed")
+ return error
 }
 async function assignResponsible(fd:FormData,db:any){
  requireValid(await db.rpc("upt_admin_set_responsible_assignment",{
@@ -205,7 +205,11 @@ export async function megaCrewEventResponse(
    }
    case "addEventMember":await addMember(fd,client,false);break
    case "addAvailableEventMembers":await addMember(fd,client,true);break
-   case "assignAvailableCrewShift":await assignCrewShift(fd,client);break
+   case "assignAvailableCrewShift":{
+    const error=await assignCrewShift(fd,client)
+    if(error)return capacityActionFailure(error)??fail()
+    break
+   }
    case "assignResponsible":await assignResponsible(fd,client);break
    case "demoteResponsibleToStaff":await demoteResponsible(fd,client);break
    default:return failure(404,"unknown_action")

@@ -36,7 +36,7 @@ test('workplace mutations persist validated capacity settings and shift actions 
   assert.match(source, /maximum_staff/)
   assert.match(source, /workplaceCapacityIsValid/)
   assert.match(source, /shiftMutationCheck/)
-  assert.match(source, /Maximumbezetting/)
+  assert.match(source, /workplaceCapacityError\(error\)/)
   assert.match(source, /revalidatePath\('\/workplaces'\)/)
   const availableShift=source.slice(source.indexOf('export async function assignAvailableCrewShift('),source.indexOf('export async function assignResponsible('))
   assert.match(availableShift,/rpc\('upt_assign_available_crew_shift'/)

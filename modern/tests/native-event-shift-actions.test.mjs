@@ -163,3 +163,26 @@ test("public QA Worker rejects all 12 original actions BEFORE any source forward
   assert.deepEqual(await response.json(),{error:"migration_writes_disabled"})
  }
 })
+
+test('Main roster explains the exact database capacity conflict without exposing diagnostic text',async()=>{
+ for(const method of ['#reassignShift','#confirmShift','#decideShiftChange']){
+  const [name,fields,rpc]=cases.find(([n])=>n.endsWith(method))
+  const key=id(name)
+  for(const [code,message,expected] of [
+   ['P0001','Maximumbezetting wordt door de ruil overschreden.','workplace_capacity_exceeded'],
+   ['P0001','Maximumbezetting van deze werkplek wordt overschreden.','workplace_capacity_exceeded'],
+   ['P0001','Maximumbezetting met interne diagnose','action_failed'],
+   ['PGRST000','Maximumbezetting van deze werkplek wordt overschreden.','action_failed'],
+  ]){
+   const f=fixture({error:{code,message,details:'Private fixture details'}})
+   const result=await nativeWaveThreeActionResponse(post(key,fields),f.db,key)
+   assert.equal(result.status,422)
+   assert.equal(result.headers.get('cache-control'),'private, no-store')
+   const body=await result.json()
+   assert.deepEqual(body,expected==='workplace_capacity_exceeded'?
+    {code:expected,error:'Maximumbezetting van deze werkplek wordt overschreden.'}:
+    {code:expected,error:'De actie kon niet worden uitgevoerd. Probeer opnieuw.'})
+   assert.equal(f.calls.filter(call=>call[0]===rpc).length,1)
+  }
+ }
+})

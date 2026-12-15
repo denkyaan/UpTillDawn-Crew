@@ -350,3 +350,18 @@ test("Main workplace edit does not count the preliminary existence read as updat
   assert.equal((await response.json()).refresh===true,status===200)
  }
 })
+
+test('Main event planner gives the capacity reason when assigning available crew fails',async()=>{
+ const [name,fields]=cases.find(([name])=>name.endsWith('#assignAvailableCrewShift')),key=id(name)
+ const message='Maximumbezetting van deze werkplek wordt overschreden.'
+ for(const [rpcError,code,error] of [
+  [{code:'P0001',message,details:'Private fixture details'},'workplace_capacity_exceeded',message],
+  [{code:'P0001',message:'Private fixture message'},'action_failed','De actie kon niet worden uitgevoerd. Probeer opnieuw.'],
+ ]){
+  const f=fixture({rpcError})
+  const result=await megaCrewEventResponse(post(name,fields),f.db,key)
+  assert.equal(result.status,422)
+  assert.deepEqual(await result.json(),{code,error})
+  assert.equal(f.calls.filter(x=>x[0]==='rpc'&&x[1]==='upt_assign_available_crew_shift').length,1)
+ }
+})

@@ -1,6 +1,7 @@
 // Shared bounded, signed, source-exact action transport. Public writes are
 // ALWAYS blocked by worker.ts unless a QA-only private fixture opts in.
 import {boundedMigrationForm} from "../../../lib/migration/bounded-form.ts"
+import {workplaceCapacityError} from "../../../lib/workplace-capacity.ts"
 import {decode,encode} from "../../../lib/migration/wire.ts"
 import type {NativeAdminActionDb} from "./native-admin-actions.ts"
 
@@ -15,6 +16,11 @@ export type MegaDb=NativeAdminActionDb & {
 export const failure=(status:number,code:string)=>Response.json({
  error:"De actie kon niet worden uitgevoerd. Probeer opnieuw.",code
 },{status,headers:{"Cache-Control":"private, no-store"}})
+export function capacityActionFailure(error:{code?:unknown;message?:unknown}|null|undefined){
+ const notice=workplaceCapacityError(error)
+ return notice?Response.json({error:notice,code:"workplace_capacity_exceeded"},
+  {status:422,headers:{"Cache-Control":"private, no-store"}}):null
+}
 export const done=(result:unknown=undefined)=>Response.json({
  value:encode(result,new FormData()),refresh:true
 },{headers:{"Cache-Control":"private, no-store"}})

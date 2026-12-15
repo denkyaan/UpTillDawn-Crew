@@ -5,6 +5,7 @@ import {z} from "zod"
 import {boundedMigrationForm} from "../../../lib/migration/bounded-form.ts"
 import {decode,encode} from "../../../lib/migration/wire.ts"
 import type {NativeAdminActionDb} from "./native-admin-actions.ts"
+import {capacityActionFailure} from "./native-mega-helpers.ts"
 
 export const nativeEventAdminActionIds=[
  "lib/actions/events.ts#closeEvent",
@@ -154,7 +155,7 @@ export async function nativeWaveThreeActionResponse(
   }
   const command=originalWaveThreeCommand(selected,args[0])
   const {error}=await db.rpc(command.rpc,command.args)
-  if(error)return failure(422,"action_failed")
+  if(error)return ((command.rpc==="upt_confirm_shift"||command.rpc==="upt_reassign_shift"||command.rpc==="upt_decide_shift_change")?capacityActionFailure(error):null)??failure(422,"action_failed")
   return Response.json({value:encode(undefined,new FormData()),refresh:true},{headers:noStore})
  }catch{return failure(422,"action_failed")}
 }

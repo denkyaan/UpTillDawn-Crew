@@ -12,7 +12,7 @@ import { z } from 'zod'
 import { drivingRouteGeoapify, geocodeGeoapify } from '@/lib/geoapify'
 import { fetchFacebookEventInfo } from '@/lib/facebook-event'
 import { responsibleHasConflict } from '@/lib/responsible-coverage'
-import { workplaceCapacityIsValid } from '@/lib/workplace-capacity'
+import { workplaceCapacityError, workplaceCapacityIsValid } from '@/lib/workplace-capacity'
 import { declineRequiresReason } from '@/lib/crew-self-service'
 import {emergencyDialNumber} from '@/lib/emergency-mode'
 import { safeUploadName, validateUploadSecurity } from '@/lib/upload-security'
@@ -168,7 +168,8 @@ function workplaceCapacityValues(fd:FormData){
  return {minimum_staff:minimumStaff,target_staff:targetStaff,maximum_staff:maximumStaff}
 }
 function shiftMutationCheck(error:{code?:string;message?:string}|null){
- if(error?.message?.includes('Maximumbezetting'))throw new Error('Maximumbezetting van deze werkplek wordt overschreden.')
+ const notice=workplaceCapacityError(error)
+ if(notice)throw new Error(notice)
  check(error)
 }
 function dates(fd:FormData,start:string,end:string){

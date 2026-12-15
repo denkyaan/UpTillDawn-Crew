@@ -227,3 +227,85 @@ test('Next event participation is all-or-nothing for stale selections, deduplica
   }
  }
 })
+
+const shiftId=uuid(21),requestId=uuid(22),candidate=uuid(23),otherShift=uuid(24)
+const rosterForm={...base,shift_id:shiftId,request_id:requestId,user_id:candidate,replacement_user_id:candidate,target_shift_id:otherShift,
+ start,end,reason:'  Fixture scheduling reason  '}
+const shiftRoutes=['/shifts','/workplaces','/operations']
+const notifiedRoutes=[...shiftRoutes,'/notifications']
+const requestRoutes=['/shifts','/notifications']
+test('Next shift planning uses the intended signed command and preserves overlap and kind',async()=>{
+ const props={p_role_name:'Personeel',p_start:start,p_end:end,p_overlap_allowed:true,p_shift_kind:'setup'}
+ for(const [method,rpc,args,routes] of [
+  ['createShift','upt_create_shift',{p_workplace:base.workplace_id,p_user:candidate,...props},shiftRoutes],
+  ['updateShift','upt_update_shift',{p_shift:shiftId,...props},shiftRoutes],
+  ['assignAvailableCrewShift','upt_assign_available_crew_shift',{p_event:base.event_id,p_workplace:base.workplace_id,p_user:candidate,...props},
+   ['/events','/shifts','/workplaces','/operations','/tasks','/briefings']],
+  ['reassignShift','upt_reassign_shift',{p_shift:shiftId,p_user:candidate,p_reason:'Fixture scheduling reason'},notifiedRoutes],
+  ['cancelShift','upt_cancel_shift',{p_shift:shiftId},shiftRoutes],
+ ]){
+  const calls=setup({role:'admin'})
+  await actions[method](form({...rosterForm,shift_kind:'setup',overlap_allowed:'on',...(method==='cancelShift'?{reason:' '}: {})}))
+  assert.deepEqual(calls,[[rpc,args]],method)
+  assert.deepEqual(state.effects,routes,method)
+ }
+})
+test('Next shift responses and change requests send distinct commands and never replay on error',async()=>{
+ const why='Fixture scheduling reason'
+ for(const [method,extra,rpc,args,routes] of [
+  ['confirmShift',{},'upt_confirm_shift',{p_shift:shiftId},shiftRoutes],
+  ['declineShift',{},'upt_respond_shift',{p_shift:shiftId,p_response:'declined',p_reason:why},notifiedRoutes],
+  ['requestShiftReplacement',{},'upt_request_shift_change',{p_type:'replacement',p_shift:shiftId,p_replacement:candidate,p_reason:why},requestRoutes],
+  ['requestShiftSwap',{},'upt_request_shift_change',{p_type:'swap',p_shift:shiftId,p_replacement:candidate,p_target_shift:otherShift,p_reason:why},requestRoutes],
+  ['claimOpenShift',{},'upt_request_shift_change',{p_type:'claim-open-shift',p_shift:shiftId,p_reason:why},requestRoutes],
+  ['respondShiftChange',{response:'accepted'},'upt_respond_shift_change',{p_request:requestId,p_response:'accepted'},requestRoutes],
+  ['cancelShiftChange',{},'upt_cancel_shift_change',{p_request:requestId},requestRoutes],
+  ['decideShiftChange',{decision:'rejected'},'upt_decide_shift_change',{p_request:requestId,p_decision:'rejected',p_reason:why},notifiedRoutes],
+ ]){
+  const options={role:method==='decideShiftChange'?'admin':'staff'}
+  const fields={...rosterForm,...extra}
+  const failed=setup({...options,error:{code:'PGRST000'}})
+  await assert.rejects(actions[method](form(fields)),/Opslaan mislukt/,method)
+  assert.deepEqual(failed,[[rpc,args]],method)
+  assert.deepEqual(state.effects,[],method)
+  const success=setup(options)
+  await actions[method](form(fields))
+  assert.deepEqual(success,[[rpc,args]],method)
+  assert.deepEqual(state.effects,routes,method)
+ }
+})
+test('Next roster validation blocks invalid schedules and empty reasons before mutation',async()=>{
+ for(const [method,role,extra] of [
+  ['createShift','admin',{end:start}],
+  ['declineShift','staff',{reason:' '}],
+  ['requestShiftSwap','staff',{target_shift_id:''}],
+  ['claimOpenShift','staff',{reason:'  x  '}],
+  ['respondShiftChange','staff',{response:'changed'}],
+  ['decideShiftChange','admin',{decision:'rejected',reason:' '}],
+  ['reassignShift','staff',{}],
+ ]){
+  const calls=setup({role})
+  await assert.rejects(actions[method](form({...rosterForm,...extra})),undefined,method)
+  assert.deepEqual(calls,[],method)
+  assert.deepEqual(state.effects,[],method)
+ }
+})
+test('Next capacity rejection uses fixed translated copy for only the two known SQL messages',async()=>{
+ const fixed='Maximumbezetting van deze werkplek wordt overschreden.'
+ for(const [error,expected] of [
+  [{code:'P0001',message:fixed},fixed],
+  [{code:'P0001',message:'Maximumbezetting wordt door de ruil overschreden.'},fixed],
+  [{code:'P0001',message:'Maximumbezetting met interne diagnose'},'Opslaan mislukt. Controleer je invoer en probeer opnieuw.'],
+  [{code:'PGRST000',message:fixed},'Opslaan mislukt. Controleer je invoer en probeer opnieuw.'],
+ ]){
+  const calls=setup({role:'staff',error})
+  await assert.rejects(actions.confirmShift(form(rosterForm)),{message:expected})
+  assert.deepEqual(calls,[['upt_confirm_shift',{p_shift:shiftId}]])
+  assert.deepEqual(state.effects,[])
+ }
+ const {translateActionUi}=await import('../lib/ui-translation-catalog-actions.ts')
+ assert.deepEqual(['nl','fr','en','de'].map(locale=>translateActionUi(fixed,locale)),[
+  fixed,'L’effectif maximal de ce poste est dépassé.',
+  'The maximum staffing for this workplace would be exceeded.','Die maximale Besetzung dieses Arbeitsplatzes wird überschritten.',
+ ])
+})

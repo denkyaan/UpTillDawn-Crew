@@ -25,3 +25,11 @@ export function workplaceCapacityIsValid(capacity: WorkplaceCapacity): boolean {
     Number.isSafeInteger(capacity.targetStaff) && capacity.targetStaff >= capacity.minimumStaff &&
     (capacity.maximumStaff == null || (Number.isSafeInteger(capacity.maximumStaff) && capacity.maximumStaff >= capacity.targetStaff))
 }
+
+// PostgreSQL's expected capacity rejection is safe to translate. Never pass
+// arbitrary database messages, details or identifiers through to the screen.
+export function workplaceCapacityError(error:{code?:unknown;message?:unknown}|null|undefined){
+ if(error?.code!=='P0001')return null
+ const notice='Maximumbezetting van deze werkplek wordt overschreden.'
+ return error.message===notice||error.message==='Maximumbezetting wordt door de ruil overschreden.'?notice:null
+}

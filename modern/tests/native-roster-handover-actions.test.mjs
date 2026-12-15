@@ -168,3 +168,17 @@ test('emergency editing never stores an ambiguous contact or truncates it into a
   assert.ok(!f.calls.some(([rpc])=>rpc==='upt_upsert_event_emergency_information'))
  }
 })
+
+test('Main shift creation and editing expose capacity conflicts, not internal database details',async()=>{
+ const message='Maximumbezetting van deze werkplek wordt overschreden.'
+ for(const [name,fields,rpc] of cases.filter(([name])=>['createShift','updateShift','declineShift'].includes(name))){
+  const key=id(name),f=fixture({error:{code:'P0001',message,details:'Private fixture details'}})
+  const result=await nativeRosterActionResponse(post(key,fields),f.db,key)
+  assert.equal(result.status,422)
+  const body=await result.json()
+  assert.deepEqual(body,name==='declineShift'?
+   {code:'action_failed',error:'De actie kon niet worden uitgevoerd. Probeer opnieuw.'}:
+   {code:'workplace_capacity_exceeded',error:message})
+  assert.equal(f.calls.filter(call=>call[0]===rpc).length,1)
+ }
+})
