@@ -564,7 +564,7 @@ app.get("/api/administration/provider-settlements",c=>
 app.post("/api/administration/provider-settlements",c=>
  adminRoute(c.req.raw,c.env,db=>nativeProviderSettlementApprove(db,c.req.raw),true))
 app.get("/api/administration/finance/attachments/:id",c=>
- adminRoute(c.req.raw,c.env,db=>nativeFinancialAttachment(db,c.req.param("id"),c.env.SUPABASE_URL)))
+ adminRoute(c.req.raw,c.env,db=>nativeFinancialAttachment(db,c.req.param("id"),c.env.SUPABASE_URL,c.req.query("download")==="prepare")))
 app.get("/api/administration/peppol/prepare",c=>
  adminRoute(c.req.raw,c.env,db=>nativePeppolPreparation(db,c.req.raw,false)))
 // Read-only XML generation by POST; signed + CSRF checked, no database writes.

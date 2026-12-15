@@ -1,3 +1,4 @@
+import {financialAttachmentSignedLink} from "@/lib/administration/financial-attachment-download"
 import {administrationAccess} from '@/lib/administration/access'
 import {safeUploadName} from '@/lib/upload-security'
 
@@ -6,7 +7,7 @@ const headers={'Cache-Control':'private, no-store','Referrer-Policy':'no-referre
 const respond=(error:string,status:number)=>Response.json({error},{status,headers})
 
 /** Authorize every download under current user permissions before signing a private object. */
-export async function GET(_request:Request,{params}:{params:Promise<{id:string}>}){
+export async function GET(request:Request,{params}:{params:Promise<{id:string}>}){
  const access=await administrationAccess()
  if(!access.ok)return respond('access_denied',access.status)
  const {id}=await params
@@ -25,6 +26,9 @@ export async function GET(_request:Request,{params}:{params:Promise<{id:string}>
   return respond('attachment_blocked',410)
  if(scan?.status!=='clean')return respond('attachment_awaiting_security_scan',423)
  const {data,error:signError}=await access.db.storage.from('admin-financial-attachments').createSignedUrl(attachment.storage_path,60,{download:safeUploadName(attachment.original_name)})
- if(signError||!data?.signedUrl)return respond('attachment_download_failed',503)
- return new Response(null,{status:303,headers:{...headers,Location:data.signedUrl}})
+ const projectUrl=process.env.NEXT_PUBLIC_SUPABASE_URL
+ const link=projectUrl&&financialAttachmentSignedLink(data?.signedUrl,projectUrl)
+ if(signError||!link)return respond('attachment_download_failed',503)
+ if(new URL(request.url).searchParams.get('download')==='prepare')return Response.json({href:link.href},{headers})
+ return new Response(null,{status:303,headers:{...headers,Location:link.href}})
 }

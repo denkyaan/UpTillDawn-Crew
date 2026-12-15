@@ -59,6 +59,16 @@ const eventChoices=Array.from({length:501},(_,i)=>({id:fixtureId('a8',i),name:'F
 const partyChoices=Array.from({length:501},(_,i)=>({id:fixtureId('a9',i),name:'Fixture counterparty '+i,kind:'customer'}))
 const olderEvent=eventChoices.at(-1),olderParty=partyChoices.at(-1)
 const relatedOnly=process.env.UPT_FINANCE_RELATED_ONLY==='1'
+const downloadOnly=process.env.UPT_FINANCE_DOWNLOAD_ONLY==='1'
+const downloadBefore=downloadOnly&&process.env.UPT_FINANCE_DOWNLOAD_BEFORE==='1'
+const approvedDownload='https://storage.example.invalid/storage/v1/object/sign/admin-financial-attachments/private.pdf?token=fixture-only'
+const downloadFailure={
+ nl:'De bijlage kon niet worden gedownload. Probeer opnieuw.',
+ fr:'Impossible de télécharger la pièce jointe. Réessayez.',
+ en:'The attachment could not be downloaded. Try again.',
+ de:'Der Anhang konnte nicht heruntergeladen werden. Versuche es erneut.',
+}
+
 const relatedRows={
  admin_financial_payments:['payments',1000,{document_id:id,amount:2,paid_on:'2026-03-08',bank_reference:'Fixture retained payment'},'Fixture retained payment'],
  admin_payment_reminders:['reminders',500,{document_id:id,reminder_number:1,subject:'Fixture retained reminder',recipient_email:'qa@example.invalid',status:'draft',body:'Only synthetic.',revision:1,created_at:'2026-03-08'},'Fixture retained reminder'],
@@ -106,11 +116,12 @@ try{
   let relatedFixture=false,failedRelated='',failedScan=false,expandedAttachments=false,originalFixture=''
   const originalReads=[]
   const relatedReads=[],scanReads=[]
+  let downloadState="failed",downloadChecks=0,downloadFiles=0,releaseDownload=()=>{}
   const catalogueReads=[]
   let failCatalogue=null
   const headers={'access-control-allow-origin':origin,'access-control-allow-headers':'*','access-control-allow-methods':'GET,POST,HEAD,OPTIONS','access-control-expose-headers':'Content-Range'}
   try{
-   if(ledgerDeadlineOnly)await page.clock.install()
+   if(ledgerDeadlineOnly||downloadOnly&&!downloadBefore)await page.clock.install()
    await context.addCookies([{name:'sb-127-auth-token',value:'base64-'+encode(session),url:origin},{name:'uptilldawn-language',value:locale,url:origin},{name:'uptilldawn-language-source',value:'account',url:origin}])
    await context.routeWebSocket('**/*',ws=>ws.close())
    await context.route('**/*',async r=>{
@@ -131,6 +142,24 @@ try{
     if(loc.origin===origin&&method==='GET'&&loc.pathname.endsWith('/peppol/prepare')){
      assert.equal(loc.searchParams.get('documentId'),id)
      return r.fulfill({status:200,json:{ready:false,issues:[]}})
+    }
+    if(downloadOnly&&loc.origin===origin&&method==='GET'&&loc.pathname.includes('/finance/attachments/')){
+     assert.equal(loc.pathname,'/api/administration/finance/attachments/'+fixtureId('b1',1))
+     assert.equal(loc.searchParams.get('download'),downloadBefore?null:'prepare')
+     downloadChecks++
+     if(downloadState==='held') {
+      await new Promise(resolve=>{releaseDownload=resolve})
+      return r.fulfill({status:200,json:{href:approvedDownload}}).catch(()=>{})
+     }
+     if(downloadState==='broken')return r.fulfill({status:200,json:{}})
+     if(downloadState==='ready')return r.fulfill({status:200,json:{href:approvedDownload}})
+     return r.fulfill({status:503,json:{error:'attachment_download_failed'}})
+    }
+    if(downloadOnly&&r.request().url()===approvedDownload){
+     downloadFiles++
+     return r.fulfill({status:200,body:'%PDF-1.7 synthetic',headers:{
+      'Content-Type':'application/pdf','Content-Disposition':'attachment; filename="fixture-invoice.pdf"',
+     }})
     }
     if(loc.origin===origin&&method==='POST')unexpectedWrites++
     if(loc.origin!==database)return r.fulfill({status:404,json:{}})
@@ -196,6 +225,61 @@ try{
     if((r.request().headers().accept||'').includes('application/vnd.pgrst.object')&&Array.isArray(json))json=json[0]??null
     return r.fulfill({status:200,json,headers:{...headers,'content-range':Array.isArray(json)&&json.length===0?'*/0':'0-0/'+(Array.isArray(json)?json.length:1)}})
    })
+   const tap=target=>mobile?target.tap({timeout:15_000}):target.click({timeout:15_000})
+   if(downloadOnly){
+    relatedFixture=true;lineFixture=true
+    for(const target of [finance,'/portals/administration/finance']){
+     const url=origin+target+'?fixture=finance#finance-document-list'
+     await financeEvidence?.start(page)
+     await page.goto(url,{waitUntil:'domcontentloaded'})
+     const record=page.locator('#finance-document-'+id)
+     const link=record.getByRole('link',{name:'Fixture retained attachment.pdf',exact:true})
+     const failure=record.getByRole('alert').filter({hasText:downloadFailure[locale]})
+     const before=downloadChecks,filesBefore=downloadFiles
+     downloadState='failed'
+     await link.waitFor()
+     await Promise.all([page.waitForResponse(r=>r.url().includes('/finance/attachments/')&&r.status()===503),tap(link)])
+
+     if(downloadBefore){
+      await page.waitForURL(/\/api\/administration\/finance\/attachments\//)
+      assert.match(await page.locator('body').textContent(),/attachment_download_failed/)
+      console.log('REPRO attachment click replaces finance dossier with an API error',target,locale,mobile?'mobile':'desktop')
+      continue
+     }
+     await failure.waitFor()
+     assert.equal(page.url(),url)
+     await record.getByText('Fixture retained payment',{exact:false}).first().waitFor()
+     assert.equal(downloadFiles,filesBefore)
+     downloadState='held'
+     await tap(link)
+     await expectValue(()=>downloadChecks,before+2)
+     await tap(link)
+     assert.equal(downloadChecks,before+2,'Only one request while preparing the same file')
+     await page.clock.fastForward(10_000)
+     await failure.waitFor()
+     assert.equal(page.url(),url)
+     releaseDownload()
+     downloadState='broken'
+     await tap(link)
+     await expectValue(()=>downloadChecks,before+3)
+     await failure.waitFor()
+     assert.equal(downloadFiles,filesBefore,'Neither late nor incomplete responses initiate a download')
+     downloadState='ready'
+     const received=page.waitForEvent('download')
+     await tap(link)
+     const download=await received
+     assert.equal(download.suggestedFilename(),'fixture-invoice.pdf')
+     assert.equal(await download.failure(),null)
+     assert.equal(downloadFiles,filesBefore+1)
+     assert.equal(downloadChecks,before+4)
+     assert.equal(page.url(),url)
+     assert.equal(await failure.count(),0)
+     assert.equal(draftSaves+unexpectedWrites,0)
+     await financeEvidence?.finish(page)
+     console.log('PASS attachment prepare, same-page retry and actual download',target,locale,mobile?'mobile':'desktop')
+    }
+    continue
+   }
    if(shellAiOnly){
     const [officeLabel,adminInput,officeTitle]=shellAiLabels[locale]
     for(const target of [finance,'/portals/administration/finance']){
@@ -275,7 +359,6 @@ try{
     }
     continue
    }
-   const tap=target=>mobile?target.tap({timeout:15_000}):target.click({timeout:15_000})
    const path=target=>page.waitForURL(u=>u.pathname===target,{timeout:12_000})
    const nav=mobile?page.locator('nav').filter({has:page.locator('#role-navigation-subtabs')}):page.locator('aside nav')
    const group=key=>page.locator(`nav [data-role-category="${key}"]:visible`)
@@ -506,7 +589,7 @@ try{
    assert.deepEqual(otherPortals,[])
    console.log('PASS Admin invoice filters/detail/Peppol/billing, bank-to-finance and sandbox contact save',locale,mobile?'mobile':'desktop')
   }catch(error){console.error('Admin-only finance fixture route',locale,mobile?'mobile':'desktop',new URL(page.url()).pathname);throw error}
-  finally{releaseLedger();await context.close()}
+  finally{releaseLedger();releaseDownload();await context.close()}
  }
  financeEvidence?.write()
 }finally{await browser?.close();await new Promise(r=>server.close(r))}

@@ -3,6 +3,7 @@
 // and app/api/administration/peppol/prepare/route.ts. Both routes must be
 // authenticated by sourceReadSession BEFORE calling these functions.
 import type {SupabaseClient} from "@supabase/supabase-js"
+import {financialAttachmentSignedLink} from "../../../lib/administration/financial-attachment-download.ts"
 import {safeUploadName} from "../../../lib/upload-security.ts"
 import {readStrictJson} from "../../../lib/strict-json-body.ts"
 import {loadPeppolPreparation} from "./native-peppol-loader.ts"
@@ -27,7 +28,7 @@ export async function nativeAdministrationPermission(db:SupabaseClient){
  }catch{return 503}
 }
 export async function nativeFinancialAttachment(
- db:SupabaseClient,id:string,projectUrl:string
+ db:SupabaseClient,id:string,projectUrl:string,prepare=false
 ):Promise<Response>{
  if(!uuid.test(id))return error("invalid_attachment",422)
  try{
@@ -48,10 +49,9 @@ export async function nativeFinancialAttachment(
    })
   if(signError||!data?.signedUrl)return error("attachment_download_failed",503)
   // The storage client can turn a missing signedURL into a nonempty string.
-  const link=new URL(data.signedUrl)
-  if(link.origin!==new URL(projectUrl).origin||link.username||link.password||link.hash||
-     !link.pathname.startsWith("/storage/v1/object/sign/admin-financial-attachments/")||
-     !link.searchParams.get("token"))return error("attachment_download_failed",503)
+  const link=financialAttachmentSignedLink(data.signedUrl,projectUrl)
+  if(!link)return error("attachment_download_failed",503)
+  if(prepare)return Response.json({href:link.href},{headers:secureHeaders})
   return new Response(null,{status:303,headers:{...secureHeaders,Location:link.href}})
  }catch{return error("attachment_download_failed",503)}
 }
