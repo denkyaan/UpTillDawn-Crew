@@ -1,0 +1,191 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import app from '../src/api/worker.ts'
+import {MAIN_ORIGIN,MAIN_QA_DATABASE} from '../src/api/runtime-scope.ts'
+
+const key=n=>'71000000-0000-4000-8000-'+String(n).padStart(12,'0')
+const [actor, bank, invoice, payment, settledBank, sale, refund, event, settlement, attachment]=Array.from({length:10},(_,i)=>key(i+1))
+const prefix='/api/administration'
+const register=prefix+'/bank-statements', settlements=prefix+'/provider-settlements'
+const file=prefix+'/finance/attachments/'+attachment
+const storagePath=actor+'/fixture-invoice.pdf'
+const database=new URL(MAIN_QA_DATABASE)
+const env={SUPABASE_URL:database.origin,SUPABASE_ANON_KEY:'sb_publishable_route_fixture',
+ UPT_MIGRATION_NATIVE_AUTH_ENABLED:'true',UPT_MIGRATION_RUNTIME_TARGET:'main-standalone',
+ UPT_MIGRATION_ALLOW_WRITES:'false'}
+const epoch=()=>Math.floor(Date.now()/1000)
+const encode=value=>Buffer.from(JSON.stringify(value)).toString('base64url')
+const token=encode({alg:'HS256',typ:'JWT'})+'.'+encode({sub:actor,exp:epoch()+3600})+'.synthetic'
+const session={access_token:token,refresh_token:'fixture-refresh',expires_at:epoch()+3600,
+ user:{id:actor,app_metadata:{},user_metadata:{}}}
+const cookie='sb-'+database.hostname.split('.')[0]+'-auth-token=base64-'+encode(session)
+const credit=(id,n)=>({id,transaction_id:'fixture-deposit-'+n,booked_on:'2028-02-29',
+ direction:'credit',currency:'EUR',amount_cents:'1875',payment_reference:'Fixture payout',
+ posted_payment_id:null,ignored_at:null})
+const transaction=(id,status,amount_cents)=>({id,event_id:event,provider:'sumup',transaction_id:id,
+ status,amount_cents,currency:'EUR'})
+const ledger={id:settlement,bank_statement_id:settledBank,provider:'sumup',event_id:event,payout_cents:1875}
+const originalFetch=globalThis.fetch
+function readFixture(t,{grant=true,administrator=false,active=true,failure,missingCount,rows={},
+ scan='clean',signed=true}={}){
+ const calls=[]
+ globalThis.fetch=async (input,init)=>{
+  const req=new Request(input,init)
+  const url=new URL(req.url)
+  assert.equal(url.origin,database.origin,'Only mocked database traffic is expected')
+  assert.equal(req.headers.get('authorization'),'Bearer '+token)
+  const object=url.pathname.split('/').at(-1)
+  calls.push({object,url})
+  if(failure===object)return Response.json({code:'fixture_unavailable',message:'Should not surface'},{status:400})
+  if(url.pathname.startsWith('/rest/v1/rpc/')){
+   assert.equal(req.method,'POST')
+   if(object==='upt_current_session_context')return Response.json([{id:actor,role:administrator?'admin':'staff',
+    approved:active,account_blocked:!active,is_owner:false}])
+   if(object==='upt_can_manage_administration')return Response.json(grant)
+   if(object==='upt_is_admin')return Response.json(administrator)
+   throw Error('Unexpected non-read RPC: '+object)
+  }
+  if(url.pathname.startsWith('/storage/v1/object/sign/')){
+   assert.equal(req.method,'POST')
+   assert.equal(url.pathname,'/storage/v1/object/sign/admin-financial-attachments/'+storagePath)
+   assert.deepEqual(await req.json(),{expiresIn:60})
+   return Response.json(signed?{signedURL:'/object/sign/admin-financial-attachments/'+storagePath+'?token=fixture-only'}:{})
+  }
+  assert.equal(req.method,'GET')
+  if(object==='admin_financial_attachments'){
+   assert.equal(url.searchParams.get('id'),'eq.'+attachment)
+   return Response.json(rows[object]??[{storage_path:storagePath,original_name:'fixture-invoice.pdf'}])
+  }
+  if(object==='upload_security_scans'){
+   assert.equal(url.searchParams.get('storage_path'),'eq.'+storagePath)
+   return Response.json(scan===null?[]:[{status:scan}])
+  }
+  const sources={
+   admin_bank_statement_transactions:[credit(bank,1),credit(settledBank,2)],
+   admin_financial_documents:[{id:invoice,document_number:'FIX-01',status:'issued',kind:'sales_invoice',currency:'EUR'}],
+   admin_financial_payment_balances:[{document_id:invoice,outstanding_amount:'23.50'}],
+   admin_financial_payments:[{id:payment,document_id:invoice,amount:'1.25',paid_on:'2028-02-29',bank_reference:'OLD-1'}],
+   admin_provider_transactions:[transaction(sale,'paid','2200'),transaction(refund,'refunded',225)],
+   admin_provider_bank_settlements:[ledger],
+   admin_provider_bank_settlement_items:[{provider_transaction_id:sale}]
+  }
+  assert.ok(Object.hasOwn(sources,object),object)
+  const data=rows[object]??sources[object]
+  const offset=Number(url.searchParams.get('offset')??0)
+  const limit=Number(url.searchParams.get('limit')??data.length)
+  const page=data.slice(offset,offset+limit)
+  const contentRange=page.length?`${offset}-${offset+page.length-1}/${data.length}`:'*/'+data.length
+  return Response.json(page,{headers:missingCount===object?{}:{'content-range':contentRange}})
+ }
+ t.after(()=>{globalThis.fetch=originalFetch})
+ return calls
+}
+const read=(path,headers={Cookie:cookie})=>app.request(new Request(MAIN_ORIGIN+path,{headers}),{},env)
+async function assertFailure(response,status,error){
+ assert.equal(response.status,status)
+ assert.deepEqual(await response.json(),{error})
+ assert.equal(response.headers.get('location'),null)
+}
+function privateResponse(response){
+ assert.equal(response.headers.get('cache-control'),'private, no-store')
+ assert.equal(response.headers.get('x-content-type-options'),'nosniff')
+}
+for(const [label,setup,status,count] of [
+ ['blocked profile',{active:false},401,1],['missing administration grant',{grant:false},403,2],
+ ['permissions service unavailable',{failure:'upt_can_manage_administration'},503,2]
+]){
+ test('Main finance route grants: '+label,async t=>{
+  const calls=readFixture(t,setup)
+  for(const path of [register,settlements,file]){
+   const offset=calls.length
+   await assertFailure(await read(path),status,'access_denied')
+   assert.deepEqual(calls.slice(offset).map(x=>x.object),
+    ['upt_current_session_context','upt_can_manage_administration'].slice(0,count))
+  }
+ })
+}
+test('Main bank register shows exact cents and known settlement without offering approval to administration staff',async t=>{
+ const calls=readFixture(t)
+ const response=await read(register)
+ assert.equal(response.status,200)
+ privateResponse(response)
+ const value=await response.json()
+ assert.deepEqual(value.statements.map(x=>[x.id,x.amount_cents,x.provider_settled]),[[bank,1875,false],[settledBank,1875,true]])
+ assert.deepEqual(value.invoices,[{id:invoice,number:'FIX-01',kind:'sales_invoice',outstandingCents:2350}])
+ assert.deepEqual(value.existingPayments,[{id:payment,documentId:invoice,documentNumber:'FIX-01',
+  amountCents:125,paidOn:'2028-02-29',bankReference:'OLD-1',kind:'sales_invoice'}])
+ assert.equal(value.canApprove,false)
+ assert.equal(calls.find(x=>x.object==='admin_financial_payment_balances').url.searchParams.get('document_id'),'in.('+invoice+')')
+})
+for(const [setup,error] of [
+ [{missingCount:'admin_bank_statement_transactions'},'statement_or_invoice_data_unavailable'],
+ [{failure:'admin_financial_payment_balances'},'invoice_balance_data_unavailable'],
+ [{rows:{admin_financial_payments:[{id:payment,document_id:invoice,amount:'1.25',paid_on:'???',bank_reference:'OLD-1'}]}},
+  'invalid_bank_reconciliation_data']
+]){
+ test('Main bank route returns no totals on '+error,async t=>{
+  readFixture(t,setup)
+  const response=await read(register)
+  privateResponse(response)
+  await assertFailure(response,503,error)
+ })
+}
+test('Main provider settlement excludes already settled rows and preserves a refund in integer cents',async t=>{
+ const calls=readFixture(t,{administrator:true})
+ const response=await read(settlements)
+ privateResponse(response)
+ assert.equal(response.status,200)
+ const value=await response.json()
+ assert.deepEqual(value.bankStatements,[{id:bank,booked_on:'2028-02-29',
+  transaction_id:'fixture-deposit-1',amount_cents:1875,payment_reference:'Fixture payout'}])
+ assert.deepEqual(value.transactions,[{id:refund,event_id:event,provider:'sumup',transaction_id:refund,
+  status:'refunded',amount_cents:225}])
+ assert.deepEqual(value.settlements,[ledger])
+ assert.equal(value.canApprove,true)
+ assert.equal(calls.find(x=>x.object==='admin_bank_statement_transactions').url.searchParams.get('direction'),'eq.credit')
+})
+for(const [setup,error] of [
+ [{failure:'upt_is_admin'},'settlement_register_incomplete'],
+ [{missingCount:'admin_provider_bank_settlement_items'},'settlement_register_incomplete'],
+ [{rows:{admin_provider_transactions:[transaction(refund,'refunded','not-a-number')]}},'invalid_settlement_register']
+]){
+ test('Main provider settlement returns no totals on '+JSON.stringify(setup),async t=>{
+  readFixture(t,setup)
+  await assertFailure(await read(settlements),503,error)
+ })
+}
+for(const [setup,status,error] of [
+ [{rows:{admin_financial_attachments:[]}},404,'attachment_not_found'],
+ [{failure:'upload_security_scans'},503,'scan_status_unavailable'],
+ [{scan:'pending'},423,'attachment_awaiting_security_scan'],
+ [{scan:'suspicious'},410,'attachment_blocked']
+]){
+ test('Main attachment does not request a storage link: '+error,async t=>{
+  const calls=readFixture(t,setup)
+  const response=await read(file)
+  privateResponse(response)
+  await assertFailure(response,status,error)
+  assert.ok(!calls.some(x=>x.url.pathname.startsWith('/storage/')))
+ })
+}
+test('Main attachment returns only the short-lived download for a verified clean document',async t=>{
+ const calls=readFixture(t)
+ const response=await read(file)
+ privateResponse(response)
+ assert.equal(response.status,303)
+ assert.equal(response.headers.get('referrer-policy'),'no-referrer')
+ const location=new URL(response.headers.get('location'))
+ assert.equal(location.origin,database.origin)
+ assert.equal(location.pathname,'/storage/v1/object/sign/admin-financial-attachments/'+storagePath)
+ assert.equal(location.searchParams.get('token'),'fixture-only')
+ assert.equal(location.searchParams.get('download'),'fixture-invoice.pdf')
+ assert.equal(calls.filter(x=>x.url.pathname.startsWith('/storage/')).length,1)
+ assert.equal(await response.text(),'')
+})
+test('Main attachment exposes no download if storage signing does not return a URL',async t=>{
+ const calls=readFixture(t,{signed:false})
+ const response=await read(file)
+ privateResponse(response)
+ await assertFailure(response,503,'attachment_download_failed')
+ assert.equal(calls.filter(x=>x.url.pathname.startsWith('/storage/')).length,1)
+})

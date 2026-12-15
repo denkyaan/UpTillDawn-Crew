@@ -27,7 +27,7 @@ export async function nativeAdministrationPermission(db:SupabaseClient){
  }catch{return 503}
 }
 export async function nativeFinancialAttachment(
- db:SupabaseClient,id:string
+ db:SupabaseClient,id:string,projectUrl:string
 ):Promise<Response>{
  if(!uuid.test(id))return error("invalid_attachment",422)
  try{
@@ -47,8 +47,12 @@ export async function nativeFinancialAttachment(
     download:safeUploadName(attachment.original_name)
    })
   if(signError||!data?.signedUrl)return error("attachment_download_failed",503)
-  // Private storage alone signs the URL, only after metadata/scan/RLS agree.
-  return new Response(null,{status:303,headers:{...secureHeaders,Location:data.signedUrl}})
+  // The storage client can turn a missing signedURL into a nonempty string.
+  const link=new URL(data.signedUrl)
+  if(link.origin!==new URL(projectUrl).origin||link.username||link.password||link.hash||
+     !link.pathname.startsWith("/storage/v1/object/sign/admin-financial-attachments/")||
+     !link.searchParams.get("token"))return error("attachment_download_failed",503)
+  return new Response(null,{status:303,headers:{...secureHeaders,Location:link.href}})
  }catch{return error("attachment_download_failed",503)}
 }
 export async function nativePeppolPreparation(

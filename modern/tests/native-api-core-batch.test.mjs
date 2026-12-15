@@ -32,6 +32,7 @@ test("signed administrative guard checks Supabase RPC and rejects unknown grants
  assert.equal(await nativeAdministrationPermission({rpc:async()=>{throw Error("NO")}}),503)
 })
 test("attachment download verifies UUID, metadata RLS, clean scanner AND private signed URL",async()=>{
+ const privateLink="https://private.invalid/storage/v1/object/sign/admin-financial-attachments/"+uid+"/invoice.pdf?token=fixture-only"
  let signCalls=0
  const fixture=status=>({
   from:table=>q(table==="admin_financial_attachments"
@@ -42,20 +43,20 @@ test("attachment download verifies UUID, metadata RLS, clean scanner AND private
    return {createSignedUrl:async(path,ttl,opts)=>{
     signCalls++;assert.equal(path,uid+"/invoice.pdf");assert.equal(ttl,60)
     assert.equal(opts.download,"invoice.pdf")
-    return {data:{signedUrl:"https://private.invalid/short-lived"},error:null}
+    return {data:{signedUrl:privateLink},error:null}
    }}
   }}
  })
- const invalid=await nativeFinancialAttachment(fixture("clean"),"bad")
+ const invalid=await nativeFinancialAttachment(fixture("clean"),"bad","https://private.invalid")
  assert.equal(invalid.status,422);assert.equal(signCalls,0)
  for(const [status,expected] of [["pending",423],["infected",410],["suspicious",410],[null,423]]){
-  const response=await nativeFinancialAttachment(fixture(status),uid)
+  const response=await nativeFinancialAttachment(fixture(status),uid,"https://private.invalid")
   assert.equal(response.status,expected,status)
   assert.equal(signCalls,0)
  }
- const good=await nativeFinancialAttachment(fixture("clean"),uid)
+ const good=await nativeFinancialAttachment(fixture("clean"),uid,"https://private.invalid")
  assert.equal(good.status,303)
- assert.equal(good.headers.get("location"),"https://private.invalid/short-lived")
+ assert.equal(good.headers.get("location"),privateLink)
  assert.equal(signCalls,1)
 })
 test("Peppol XML export refuses missing or unsafe document ID and cross-site POST without querying",async()=>{
