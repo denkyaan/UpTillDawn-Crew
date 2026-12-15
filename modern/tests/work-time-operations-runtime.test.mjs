@@ -1,0 +1,189 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import {registerHooks} from 'node:module'
+import {assertUuid} from '../src/shared/workflow-contracts.ts'
+
+const event='10000000-0000-4000-8000-000000000001'
+const person='10000000-0000-4000-8000-000000000002'
+const work='10000000-0000-4000-8000-000000000003'
+const item='10000000-0000-4000-8000-000000000004'
+const bridge='globalThis.__workTimeRuntime'
+const hooks=registerHooks({resolve(specifier,ctx,next){
+ if(/\/(transactional-operations|break-operations|checkin-review)\.ts$/.test(ctx.parentURL??'')){
+  if(specifier==='./supabase')return {url:'data:text/javascript,export const supabase=()=>'+bridge+'.db',shortCircuit:true}
+  if(specifier==='./operational-writes')return {url:'data:text/javascript,export const verifyOwnSession=()=>'+bridge+'.verify();export const requireUuid=value=>'+bridge+'.uuid(value)',shortCircuit:true}
+  if(specifier.startsWith('../shared/'))return next(new URL(specifier+'.ts',ctx.parentURL).href,ctx)
+ }
+ return next(specifier,ctx)
+}})
+const ops=await import('../src/lib/transactional-operations.ts')
+const review=await import('../src/lib/checkin-review.ts')
+const pauses=await import('../src/lib/break-operations.ts')
+hooks.deregister()
+
+const ok={data:null,error:null}
+const failure={data:null,error:{message:'unconfirmed'}}
+const good=value=>({data:value,error:null})
+function setup(t){
+ const calls=[],online={onLine:true}
+ const state={active:true,responses:{},selection:ok}
+ globalThis.__workTimeRuntime={
+  verify:async()=>{calls.push({name:'verify'});if(!state.active)throw Error('authentication_required');return person},
+  uuid:assertUuid,
+  db:{
+   rpc(name,args){
+    const c={name,args};calls.push(c)
+    const value=()=>Promise.resolve(state.responses[name]??ok)
+    return {then:(yes,no)=>value().then(yes,no),abortSignal:signal=>{c.signal=signal;return value()}}
+   },
+   from(table){
+    const c={table,filters:[]};calls.push(c)
+    const q={select:value=>{c.select=value;return q},eq:(k,v)=>{c.filters.push([k,v]);return q},
+     order:(k,v)=>{c.order=[k,v];return q},limit:v=>{c.limit=v;return q},
+     abortSignal:signal=>{c.signal=signal;return Promise.resolve(state.selection)}}
+    return q
+   }
+  }
+ }
+ const orig=Object.getOwnPropertyDescriptor(globalThis,'navigator')
+ Object.defineProperty(globalThis,'navigator',{configurable:true,value:online})
+ t.after(()=>{delete globalThis.__workTimeRuntime;if(orig)Object.defineProperty(globalThis,'navigator',orig);else delete globalThis.navigator})
+ return {state,online,calls}
+}
+const sig=()=>new AbortController().signal
+
+for(const [fetch,table,order,error] of [
+ ['pendingReviewCheckins','check_ins','created_at','pending_checkins_unavailable'],
+ ['pendingReviewCheckouts','check_outs','requested_at','pending_checkouts_unavailable'],
+])test(fetch+' keeps the selected event and distinguishes no requests from a failed read',async t=>{
+ const x=setup(t),signal=sig(),existing={id:item,event_id:event,user_id:person}
+ x.state.selection=good([existing])
+ assert.deepEqual(await review[fetch](event,signal),[existing])
+ const first=x.calls[0]
+ assert.equal(first.table,table)
+ assert.deepEqual(first.filters,[['status','pending'],['event_id',event]])
+ assert.deepEqual(first.order,[order,{ascending:false}])
+ assert.equal(first.limit,60)
+ assert.equal(first.signal,signal)
+ x.state.selection=ok
+ assert.deepEqual(await review[fetch](null,signal),[])
+ assert.deepEqual(x.calls[1].filters,[['status','pending']])
+ x.state.selection=failure
+ await assert.rejects(review[fetch](event,signal),{message:error})
+})
+for(const [action,rpc,param,error] of [
+ ['decideAllowedCheckin','upt_decide_check_in','p_check_in','checkin_decision_rejected'],
+ ['decideAllowedCheckout','upt_decide_check_out','p_check_out','checkout_decision_rejected'],
+])test(action+' keeps approval separate from rejection and requires the rejection reason before writing',async t=>{
+ const x=setup(t),send=(...a)=>review[action](...a)
+ await assert.rejects(send(item,false,' '),{message:'checkin_rejection_reason_required'})
+ assert.deepEqual(x.calls,[])
+ await send(item,true,'Not forwarded')
+ await send(item,false,' Buiten afgesproken shift ')
+ assert.deepEqual(x.calls,[{name:'verify'},{name:rpc,args:{[param]:item,p_approve:true,p_notes:null}},{name:'verify'},{name:rpc,args:{[param]:item,p_approve:false,p_notes:'Buiten afgesproken shift'}}])
+ x.state.responses[rpc]=failure
+ await assert.rejects(send(item,true,''),{message:error})
+})
+test('break history stays scoped to the current session and preserves open breaks',async t=>{
+ const x=setup(t),signal=sig(),row={id:item,work_session_id:work,started_at:'2026-12-15T12:00:00Z',ended_at:null}
+ x.state.selection=good([row])
+ assert.deepEqual(await pauses.ownSessionBreaks(person,work,signal),[row])
+ assert.deepEqual(x.calls[0].filters,[['user_id',person],['work_session_id',work]])
+ assert.equal(x.calls[0].limit,30)
+ assert.equal(x.calls[0].signal,signal)
+ x.state.selection=ok
+ assert.deepEqual(await pauses.ownSessionBreaks(person,work,signal),[])
+ x.state.selection=failure
+ await assert.rejects(pauses.ownSessionBreaks(person,work,signal),{message:'break_history_unavailable'})
+})
+test('work summary rejects invalid totals instead of showing invented or stale payable time',async t=>{
+ const x=setup(t),signal=sig(),rpc='upt_work_session_time_summary'
+ const total={work_session_id:work,gross_seconds:5400,break_seconds:900,break_allowance_seconds:3600,regular_break_seconds:900,excess_break_seconds:0,break_balance_seconds:2700,net_payable_seconds:4500,active_break:false}
+ x.state.responses[rpc]=good([total])
+ assert.deepEqual(await pauses.ownSessionTimeSummary(work,signal),total)
+ assert.deepEqual(x.calls[0],{name:rpc,args:{p_work_session:work},signal})
+ for(const bad of [null,[],[{...total,work_session_id:item}],[total,total]]){
+  x.state.responses[rpc]=good(bad)
+  await assert.rejects(pauses.ownSessionTimeSummary(work,signal),{message:'time_summary_unavailable'})
+ }
+ for(const change of [{gross_seconds:-1},{break_seconds:'900'},{net_payable_seconds:1.9},{active_break:null}]){
+  x.state.responses[rpc]=good([{...total,...change}])
+  await assert.rejects(pauses.ownSessionTimeSummary(work,signal),{message:'invalid_time_summary'})
+ }
+})
+test('break start and stop report uncertainty and do not retry an unconfirmed action',async t=>{
+ const x=setup(t)
+ x.state.responses.upt_start_break=good(item)
+ assert.equal(await pauses.startOwnBreak(work),item)
+ await pauses.stopOwnBreak(item)
+ assert.deepEqual(x.calls,[{name:'verify'},{name:'upt_start_break',args:{p_work_session:work}},{name:'verify'},{name:'upt_stop_break',args:{p_break:item}}])
+ x.state.responses.upt_start_break=ok
+ x.state.responses.upt_stop_break=failure
+ await assert.rejects(pauses.startOwnBreak(work),{message:'break_start_unconfirmed'})
+ await assert.rejects(pauses.stopOwnBreak(item),{message:'break_stop_unconfirmed'})
+ assert.equal(x.calls.length,8)
+})
+test('QR return states remain distinct; offline and malformed inputs do not send a request',async t=>{
+ const x=setup(t),rpc='upt_qr_request'
+ x.online.onLine=false
+ await assert.rejects(ops.requestOwnQr(),{message:'qr_requires_online'})
+ x.online.onLine=true
+ for(const [args,error] of [[{remote:1},'invalid_remote'],[{contactConfirmed:'yes'},'invalid_contact'],[{earlyReason:'a'.repeat(501)},'invalid_early_reason']])
+  await assert.rejects(ops.requestOwnQr(args),{message:error})
+ assert.deepEqual(x.calls,[])
+ for(const action of ['outside_window','confirm_required','early_reason_required','contact','remote_required','pending','requested']){
+  x.state.responses[rpc]=good({action,kind:'start',request_id:item})
+  assert.deepEqual(await ops.requestOwnQr({remote:false,contactConfirmed:true,earlyReason:'  Klaar voor opbouw '}),{action,kind:'start',requestId:item,reviewer:null,nextStart:null,items:[]})
+  assert.deepEqual(x.calls.at(-1),{name:rpc,args:{p_remote:false,p_contact_confirmed:true,p_early_reason:'Klaar voor opbouw'}})
+ }
+ x.state.responses[rpc]=failure
+ await assert.rejects(ops.requestOwnQr(),{message:'qr_request_rejected'})
+ assert.deepEqual(x.calls.at(-1).args,{p_remote:false,p_contact_confirmed:null,p_early_reason:null})
+ x.state.responses[rpc]=good({action:'unexpected'})
+ await assert.rejects(ops.requestOwnQr(),{message:'invalid_qr_response'})
+})
+test('timesheet submission, review and locking send distinct decisions, with no silent retries',async t=>{
+ const x=setup(t)
+ x.state.responses.upt_submit_timesheet=good(item)
+ assert.equal(await ops.submitOwnTimesheet(event),item)
+ await ops.reviewAllowedTimesheet(item,true)
+ await ops.reviewAllowedTimesheet(item,false,' Uren controleren ')
+ await ops.lockApprovedTimesheet(item)
+ assert.deepEqual(x.calls.filter(c=>c.name!=='verify'),[
+  {name:'upt_submit_timesheet',args:{p_event:event}},
+  {name:'upt_review_timesheet',args:{p_timesheet:item,p_approve:true,p_reason:undefined}},
+  {name:'upt_review_timesheet',args:{p_timesheet:item,p_approve:false,p_reason:'Uren controleren'}},
+  {name:'upt_lock_timesheet',args:{p_timesheet:item}},
+ ])
+ await assert.rejects(ops.reviewAllowedTimesheet(item,false,' '),{message:'reason_required'})
+ await assert.rejects(ops.reviewAllowedTimesheet(item,'yes'),{message:'invalid_decision'})
+ assert.equal(x.calls.length,8)
+ for(const [rpc,fn,error] of [
+  ['upt_submit_timesheet',()=>ops.submitOwnTimesheet(event),'timesheet_submit_rejected'],
+  ['upt_review_timesheet',()=>ops.reviewAllowedTimesheet(item,true),'timesheet_review_rejected'],
+  ['upt_lock_timesheet',()=>ops.lockApprovedTimesheet(item),'timesheet_lock_rejected'],
+ ]){
+  x.state.responses[rpc]=failure
+  await assert.rejects(fn(),{message:error})
+ }
+ assert.equal(x.calls.length,14)
+})
+test('an incident retry uses the same local operation ID and never reports a missing receipt as confirmed',async t=>{
+ const x=setup(t),input={operationId:work,eventId:event,workplaceId:item,message:' Kapotte kraan ',category:'equipment',urgency:'normal'}
+ x.online.onLine=false
+ await assert.rejects(ops.submitOwnIncident(input),{message:'incident_requires_online'})
+ assert.deepEqual(x.calls,[])
+ x.online.onLine=true
+ x.state.responses.upt_sync_operation=good({})
+ await assert.rejects(ops.submitOwnIncident(input),{message:'incident_unconfirmed'})
+ x.state.responses.upt_sync_operation=good({id:item})
+ assert.equal(await ops.submitOwnIncident(input),item)
+ const expected={name:'upt_sync_operation',args:{p_id:work,p_type:'incident',p_payload:{event_id:event,workplace_id:item,message:'Kapotte kraan',category:'equipment',urgency:'normal'}}}
+ assert.deepEqual(x.calls,[{name:'verify'},expected,{name:'verify'},expected])
+})
+test('an expired normal session never submits subsequent work actions',async t=>{
+ const x=setup(t);x.state.active=false
+ for(const run of [()=>ops.requestOwnQr(),()=>ops.submitOwnTimesheet(event),()=>review.decideAllowedCheckin(item,true,''),()=>pauses.startOwnBreak(work)])
+  await assert.rejects(run(),{message:'authentication_required'})
+ assert.deepEqual(x.calls,Array.from({length:4},()=>({name:'verify'})))
+})
