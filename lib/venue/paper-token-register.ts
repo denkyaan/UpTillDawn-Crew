@@ -80,7 +80,8 @@ export function tokenQuote(settings:TokenSettings,basket:TokenBasket){
  if(typeof allowHalf!=='boolean'||!validStripSize(vouchersPerStrip)||!integerAmount(voucherCents)||!integerAmount(minimumCents)||!validTokenAmounts(amounts)||
    basket.length!==amounts.length||[...basket].some(n=>!Number.isSafeInteger(n)||n<0))return {status:'invalid' as const,totalCents:0,vouchers:null}
  const totalCents=basket.reduce((sum,n,i)=>sum+n*amounts[i],0)
- if(!Number.isSafeInteger(totalCents)||totalCents>maxOrderCents)return {status:'limit' as const,totalCents:0,vouchers:null}
+ if(!Number.isSafeInteger(totalCents)||totalCents>Math.min(maxOrderCents,voucherCents*maxTokenOrderVouchers)||
+   basket.some(n=>n>maxTokenTileQuantity))return {status:'limit' as const,totalCents:0,vouchers:null}
  // Tokens sells whole vouchers only. allowHalf controls how the bar accepts paper.
  const vouchers=totalCents%voucherCents===0?totalCents/voucherCents:null
  if(totalCents<minimumCents)return {status:'below-minimum' as const,totalCents,vouchers}

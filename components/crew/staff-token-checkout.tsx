@@ -89,7 +89,7 @@ function TokenBasket({tariff,locale,busy,verifyTender,releaseTender,submit}:{tar
   setSelection(previous=>{
    const next=changeTokenBasket(settings,previous.basket,index,delta)
    const unchanged=next[index]===previous.basket[index]
-   if(delta===1&&(unchanged||tokenCashQuote(tariff,next).status==='limit')){
+   if(delta===1&&unchanged){
     return previous.rejected?previous:{...previous,rejected:true}
    }
    return unchanged?previous:{basket:next,rejected:false}

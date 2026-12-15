@@ -107,3 +107,15 @@ test('settings admit a reachable purchase under real register voucher and per-ti
  assert.equal(inspectTokenSettings('0.02','19.99',['0.01','0.02'],'5').status,'ready')
  assert.deepEqual(inspectTokenSettings('0.02','19.99',['0.01'],'5'),{status:'unreachable'})
 })
+
+test('practice and settings preview respect the same hard order limits as checkout',()=>{
+ const small={voucherCents:1,vouchersPerStrip:5,allowHalf:true,minimumCents:1000,amounts:[1000,1]}
+ assert.deepEqual(tokenQuote(small,[1,0]),{status:'ready',totalCents:1000,vouchers:1000})
+ assert.deepEqual(tokenQuote(small,[1,1]),{status:'limit',totalCents:0,vouchers:null})
+ const capped=Object.freeze([1,0])
+ assert.equal(changeTokenBasket(small,capped,1,1),capped,'adding beyond the voucher limit keeps the current basket')
+ const perTile={voucherCents:2,vouchersPerStrip:5,allowHalf:false,minimumCents:1000,amounts:[1,2]}
+ assert.equal(tokenQuote(perTile,[999,1]).status,'not-divisible')
+ assert.equal(tokenQuote(perTile,[1000,0]).status,'limit')
+ assert.deepEqual(changeTokenBasket(perTile,[999,0],0,-1),[998,0])
+})

@@ -175,5 +175,20 @@ try{
  assert.equal(await checkout.isEnabled(),true)
 
 
+ await unit.fill('0.01')
+ await save.tap()
+ await settings.getByText('Saved.',{exact:true}).waitFor()
+ await tile('10.00').tap()
+ assert.equal(await total(),'€10.00')
+ assert.equal(await count(),'200 strips')
+ await tile('20.00').tap()
+ assert.equal(await total(),'€10.00')
+ assert.equal(await count(),'200 strips')
+ assert.equal(await checkout.isEnabled(),true)
+ await reg.getByRole('alert').getByText('Amount not added: order limit reached.').waitFor()
+ await reg.getByRole('button',{name:'Clear',exact:true}).tap()
+ assert.equal(await total(),'€0.00')
+ assert.equal(await reg.locator('[data-token-limit]').count(),0)
+
  console.log('Mobile Tokens: Administration form defaults and changes, touch add/hold, keyboard minus, minimum and exact voucher count; no payment or issuance.')
 }finally{await browser?.close();await new Promise(resolve=>server.close(resolve))}
