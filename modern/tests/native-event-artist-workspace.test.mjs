@@ -24,6 +24,24 @@ test('artist navigation stays at the exact Admin event and denies invalid explic
  assert.throws(()=>eventArtistFormEvent(form))
 })
 
+test('all artist subviews round-trip to the same event, booking and signing version',()=>{
+ const choices=[
+  {view:'list'},{view:'new'},
+  ...['booking','agreement','notes','contacts'].map(view=>({view,bookingId:booking})),
+  {view:'signing',bookingId:booking,versionId:other},
+ ]
+ for(const choice of choices){
+  const upper={...choice}
+  if(upper.bookingId)upper.bookingId=upper.bookingId.toUpperCase()
+  if(upper.versionId)upper.versionId=upper.versionId.toUpperCase()
+  const url=new URL(eventArtistWorkspacePath(event.toUpperCase(),upper),MAIN_ORIGIN)
+  assert.equal(url.pathname,'/events/'+event+'/command')
+  assert.deepEqual(eventArtistWorkspaceSelection(Object.fromEntries(url.searchParams)),choice)
+ }
+ assert.throws(()=>eventArtistWorkspacePath(event,{view:'contacts',bookingId:'unavailable'}),/Invalid artist workspace booking/)
+ assert.throws(()=>eventArtistWorkspacePath(event,{view:'signing',bookingId:booking,versionId:'unavailable'}),/Invalid artist workspace version/)
+})
+
 for(const variant of ['admin','owner','ordinary-office','unsigned-admin','wrong-event','hidden-event','wrong-event-response','duplicate','legacy-office','admin-register','admin-contract-register','office-claims-register','staff-mode-register']){
  test('signed creation in Admin artist workspace: '+variant,async()=>{
   const scope=variant==='wrong-event'?other:event
