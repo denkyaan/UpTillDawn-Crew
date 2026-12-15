@@ -55,7 +55,7 @@ try{
   const page=await context.newPage()
   page.setDefaultTimeout(12_000)
   const writes=[]
-  let receiptFixture=receiptOnly, badReceiptHistory=false, badCataloguePage=false
+  let receiptFixture=receiptOnly, badReceiptHistory=false, badCataloguePage=false, badBulkDocuments=false, documentReads=0, stalledBulkHistory=false
   const headers={'access-control-allow-origin':origin,'access-control-allow-headers':'*','access-control-allow-methods':'GET,POST,HEAD,OPTIONS','access-control-expose-headers':'Content-Range'}
   try{
    await context.addCookies([{name:'sb-127-auth-token',value:'base64-'+encode(session),url:origin},{name:'uptilldawn-language',value:locale,url:origin},{name:'uptilldawn-language-source',value:'account',url:origin}])
@@ -77,6 +77,12 @@ try{
      const rows=all.slice(offset,offset+limit)
      const range=(rows.length?`${offset}-${offset+rows.length-1}`:'*')+'/'+all.length
      return r.fulfill({status:200,json:rows,headers:{...headers,'content-range':range}})
+    }
+    if(receiptFixture&&badBulkDocuments&&key==='admin_financial_documents'&&loc.searchParams.get('select')==='id,document_number,event_id'&&++documentReads<=2)
+     return r.fulfill({status:400,json:{code:'PGRST000',message:'PRIVATE diagnostic'},headers})
+    if(receiptFixture&&stalledBulkHistory&&key==='admin_inventory_receipts'&&loc.searchParams.get('select')==='line_id,quantity'){
+     await new Promise(resolve=>{const timer=setTimeout(resolve,30000);timer.unref();page.once('close',()=>{clearTimeout(timer);resolve()})})
+     return r.abort().catch(()=>{})
     }
     if(receiptFixture&&badReceiptHistory&&key==='admin_inventory_receipts')return r.fulfill({status:503,json:{code:'PGRST000',message:'PRIVATE diagnostic'},headers:{...headers,'retry-after':'0','access-control-expose-headers':'Retry-After'}})
     let json=key==='upt_current_session_context'?[profile]:loc.pathname==='/auth/v1/user'?actor:
@@ -153,6 +159,33 @@ try{
     assert.equal(new URL(page.url()).pathname,target)
     assert.equal(new URL(page.url()).searchParams.get('fixture'),'receipt')
     assert.equal(writes.length,before)
+    if(process.env.UPT_BULK_RECEIPT_RECOVERY==='1'){
+     badBulkDocuments=true
+     documentReads=0
+     await page.reload({waitUntil:'domcontentloaded'})
+     await bulkFailure.locator('[role="alert"]').waitFor()
+     assert.equal(await bulkFailure.locator('form').count(),0)
+     assert.equal(await bulkFailure.getByText('PRIVATE diagnostic',{exact:false}).count(),0)
+     badBulkDocuments=false
+     await tap(bulkFailure.locator('a').first())
+     await openBulk()
+     assert.equal(await bulkForm.locator('li b').textContent(),'5')
+     if(locale==='en'&&!mobile&&target.startsWith('/admin/')){
+      stalledBulkHistory=true
+      await page.reload({waitUntil:'domcontentloaded'})
+      await bulkFailure.locator('[role="alert"]').waitFor({timeout:11000})
+      assert.equal(await bulkFailure.locator('form').count(),0)
+      await openInvoice()
+      assert.equal(await quantity.getAttribute('max'),'5','individual receipt remains available')
+      stalledBulkHistory=false
+      await tap(bulkFailure.locator('a').first())
+      await openBulk()
+      assert.equal(await bulkForm.locator('li b').textContent(),'5')
+     }
+     assert.equal(new URL(page.url()).pathname,target)
+     assert.equal(new URL(page.url()).searchParams.get('fixture'),'receipt')
+     assert.equal(writes.length,before)
+    }
     receiptFixture=false
     console.log('PASS inventory partial, fully received, fractional and same-route recovery',target,locale,mobile?'mobile':'desktop')
    }
