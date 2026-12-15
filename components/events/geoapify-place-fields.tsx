@@ -41,7 +41,7 @@ export function GeoapifyPlaceFields({
   const blurTimer=useRef<number|undefined>(undefined)
   const lookup=useRef<AbortController|null>(null)
   const resumeOnRefocus=useRef(false)
-  const typedField=useRef<Field|null>(null)
+  const typedFields=useRef(new Set<Field>())
   useEffect(()=>()=>window.clearTimeout(blurTimer.current),[])
   const [venue,setVenue]=useState(defaultVenue||"")
   const [address,setAddress]=useState(defaultAddress||"")
@@ -99,7 +99,7 @@ export function GeoapifyPlaceFields({
     resumeOnRefocus.current=false
     if(focused===field){if(resume)setRetry(n=>n+1);return}
     setFocused(field)
-    setEdited(onlineLookup&&typedField.current===field)
+    setEdited(onlineLookup&&typedFields.current.has(field))
     setLookupDone(false)
     setLoading(false)
     setSuggestions([])
@@ -109,7 +109,8 @@ export function GeoapifyPlaceFields({
 
   const editField=(field:Field,value:string)=>{
     lookup.current?.abort()
-    typedField.current=field
+    typedFields.current.delete(field)
+    typedFields.current.add(field)
     if(field==="venue")setVenue(value)
     else setAddress(value)
     if(field==="address"||!address.trim())clearLink()
@@ -144,8 +145,11 @@ export function GeoapifyPlaceFields({
   }
 
   const selectSuggestion=(suggestion:AddressSuggestion)=>{
-    typedField.current=null
-    if(focused==="venue"||!venue.trim())setVenue((suggestion.name||suggestion.addressLine1||suggestion.formatted).slice(0,200))
+    typedFields.current.delete("address")
+    if(focused==="venue"||!venue.trim()){
+      typedFields.current.delete("venue")
+      setVenue((suggestion.name||suggestion.addressLine1||suggestion.formatted).slice(0,200))
+    }
     setAddress(suggestion.formatted.slice(0,500))
     setEdited(false)
     if(withCoordinates){
@@ -173,7 +177,7 @@ export function GeoapifyPlaceFields({
     if(event.key==="Escape"&&onlineLookup&&edited){
       event.preventDefault()
       lookup.current?.abort()
-      typedField.current=null
+      if(focused)typedFields.current.delete(focused)
       setEdited(false);setSuggestions([]);setActiveIndex(-1);setLoading(false);setError(false);setLookupDone(false)
       return
     }
@@ -215,7 +219,7 @@ export function GeoapifyPlaceFields({
         lookup.current?.abort()
         const enabled=event.target.checked
         setOnlineLookup(enabled);setEdited(false);setSuggestions([]);setActiveIndex(-1);setError(false);setLoading(false);setLookupDone(false)
-        const field=typedField.current
+        const field=[...typedFields.current].at(-1)
         if(!enabled||!field)return
         const text=(field==="venue"?venue:address).trim()
         if(text.length<2||text.length>200)return

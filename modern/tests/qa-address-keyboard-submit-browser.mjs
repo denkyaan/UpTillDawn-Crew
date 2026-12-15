@@ -151,9 +151,36 @@ try{
    await page.waitForTimeout(350)
    assert.equal(await page.evaluate(()=>window.fixture.requests.length),2,'a selected address must not be sent again')
   }
+  // Each field owns its unresolved query independently.
+  await page.goto('http://127.0.0.1:39589/events')
+  await page.getByRole('checkbox').check()
+  await venue.fill('Original venue draft')
+  await page.waitForFunction(()=>window.fixture.requests.length===1)
+  await address.fill('Different address draft')
+  await page.waitForFunction(()=>window.fixture.requests.length===2)
+  await venue.focus()
+  await page.waitForFunction(()=>window.fixture.requests.length===3,undefined,{timeout:1600})
+  assert.deepEqual(await page.evaluate(()=>window.fixture.requests.map(r=>[r.query,r.abort()])),[
+   ['Original venue draft',true],['Different address draft',true],['Original venue draft',false],
+  ])
+  await address.focus()
+  await page.waitForFunction(()=>window.fixture.requests.length===4,undefined,{timeout:1600})
+  await page.evaluate(()=>window.fixture.requests[3].resolve({kind:'ok',suggestions:[{
+   id:'verified',name:'Fixture hall',formatted:'Different address 25',latitude:50.1,longitude:4.2,resultType:'ngi-address',
+  }]}))
+  await page.getByRole('option').waitFor()
+  await address.press('ArrowDown');await address.press('Enter')
+  assert.equal(await venue.inputValue(),'Original venue draft')
+  assert.equal(await address.inputValue(),'Different address 25')
+  await venue.focus()
+  await page.waitForFunction(()=>window.fixture.requests.length===5,undefined,{timeout:1600})
+  await address.focus()
+  await page.waitForTimeout(380)
+  assert.equal(await page.evaluate(()=>window.fixture.requests.length),5,'verified address must not be queried again')
+  assert.equal(await saves(),0)
   assert.deepEqual(errors,[])
   await evidence?.finish(page)
-  console.log(JSON.stringify({lang,mobile,eventAndSharedRefocus:true,staleResponseIgnored:true,selectedAddressNotResent:true}))
+  console.log(JSON.stringify({lang,mobile,eventAndSharedRefocus:true,staleResponseIgnored:true,selectedAddressNotResent:true,independentEventDrafts:true}))
   await page.close()
  }
  evidence?.write()
