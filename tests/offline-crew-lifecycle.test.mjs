@@ -4,6 +4,7 @@ import { registerHooks } from 'node:module'
 
 const a='10000000-0000-4000-8000-000000000001'
 const b='10000000-0000-4000-8000-000000000002'
+const receipt='10000000-0000-4000-8000-000000000003'
 let client
 const clientUrl='data:text/javascript,export const createClient=()=>globalThis.__offlineCrewClient()'
 const hooks=registerHooks({resolve(specifier,context,next) {
@@ -77,7 +78,7 @@ function setup(t){
  const ok={data:null,error:null}
  client={
   auth:{getUser:async()=>({data:{user:owner?{id:owner}:null},error:null})},
-  rpc:async(name,args)=>{calls.push([name,args]);return ok},
+  rpc:async(name,args)=>{calls.push([name,args]);return name==='upt_send_chat_message_operation_v2'?{...ok,data:receipt}:ok},
   storage:{from:()=>({upload:async()=>ok,list:async()=>({data:[],error:null})})}
  }
  return {db,net,calls,notifications,ok,owner:value=>{owner=value}}
@@ -94,6 +95,24 @@ test('reconnect sends only the active user’s messages once with the original r
  assert.deepEqual(await queue.queued(a),[])
  assert.deepEqual((await queue.queued(b)).map(row=>row.id),[other])
  assert.ok(x.notifications.length>=3)
+})
+
+test('an invalid offline chat receipt retains the message and retries with the same ID',async t=>{
+ const x=setup(t)
+ const id=await queue.enqueue(a,'message',{channel_id:'general',body:'Offline'})
+ const subsequent=await queue.enqueue(a,'task',{id:'task'})
+ let result={...x.ok,data:'pending'}
+ client.rpc=async(name,args)=>{x.calls.push([name,args]);return name==='upt_send_chat_message_operation_v2'?result:x.ok}
+ x.net.onLine=true
+ await queue.synchronize(a)
+ assert.deepEqual((await queue.queued(a)).map(row=>[row.id,row.attempts]),[[id,1],[subsequent,0]])
+ assert.deepEqual(x.calls.map(([name,args])=>[name,args.p_operation??args.p_id]),[['upt_send_chat_message_operation_v2',id]])
+ result={...x.ok,data:receipt}
+ await queue.synchronize(a)
+ assert.deepEqual(await queue.queued(a),[])
+ assert.deepEqual(x.calls.map(([name,args])=>[name,args.p_operation??args.p_id]),[
+  ['upt_send_chat_message_operation_v2',id],['upt_send_chat_message_operation_v2',id],['upt_sync_operation',subsequent],
+ ])
 })
 
 test('interrupted response retains operation and subsequent pending work, retry uses the same ID',async t=>{
@@ -128,7 +147,7 @@ test('a refused time action blocks dependent time actions but not unrelated queu
  await assert.rejects(queue.enqueue(a,'start_work',{}),/QR/)
 })
 
-test('offline photo replay keeps a failed attachment and reuses a stored file on retry',async t=>{
+test('offline photo replay keeps an unconfirmed attachment and reuses its stored file on retry',async t=>{
  const x=setup(t)
  const file=new File(['synthetic image payload'],'local.png',{type:'image/png'})
  const id=await queue.enqueueChatPhoto(a,'general','Foto',file)
@@ -150,7 +169,7 @@ test('offline photo replay keeps a failed attachment and reuses a stored file on
   assert.equal(name,'upt_send_chat_photo_message_operation_v2')
   assert.equal(args.p_operation,id)
   confirms++
-  return confirms===1?{error:Error('connection lost')}:x.ok
+  return {...x.ok,data:confirms===1?'pending':receipt}
  }
  x.net.onLine=true
  await assert.rejects(queue.synchronizeUploads(a),/UPLOAD_SYNC_FAILED/)
