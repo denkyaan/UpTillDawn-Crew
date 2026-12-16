@@ -4,6 +4,7 @@
 import {z} from "zod"
 import {boundedMigrationForm} from "../../../lib/migration/bounded-form.ts"
 import {decode,encode} from "../../../lib/migration/wire.ts"
+import {salesEuroToCents} from "../../../lib/sales/euro-amount.ts"
 
 export type NativeAdminActionDb={
  auth:{getUser:()=>Promise<{data:{user:{id:string}|null};error:unknown}>},
@@ -36,13 +37,6 @@ const failure=(status:number,code:string)=>Response.json(
  {error:"De actie kon niet worden uitgevoerd. Probeer opnieuw.",code},
  {status,headers:{"Cache-Control":"private, no-store"}}
 )
-function euroToCents(value:FormDataEntryValue|null):number{
- const normalized=String(value||"").trim().replace(",",".")
- const amount=Number(normalized)
- if(!Number.isFinite(amount)||amount<0||amount>100000)
-  throw Error("Geef een geldig bedrag.")
- return Math.round(amount*100)
-}
 function guestFields(fd:FormData){
  return {
   p_name:z.string().trim().min(1).max(240).parse(fd.get("name")),
@@ -81,14 +75,14 @@ export function originalAdminCommand(id:NativeAdminActionId,fd:FormData):Command
     p_item:uuid.parse(fd.get("item_id")),
     p_enabled:enabled,
     p_category:enabled?category.parse(fd.get("sale_category")):undefined,
-    p_price_cents:enabled?euroToCents(fd.get("price")):undefined
+    p_price_cents:enabled?salesEuroToCents(fd.get("price")):undefined
    }}
   }
   case "lib/actions/sales.ts#setOpeningCash":
    return {rpc:"upt_sales_set_opening_cash",args:{
     p_event:uuid.parse(fd.get("event_id")),
     p_workplace:uuid.parse(fd.get("workplace_id")),
-    p_opening_cash_cents:euroToCents(fd.get("opening_cash"))
+    p_opening_cash_cents:salesEuroToCents(fd.get("opening_cash"))
    }}
   case "lib/actions/sales.ts#refundSale":
    return {rpc:"upt_sales_refund",args:{

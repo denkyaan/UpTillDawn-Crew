@@ -162,3 +162,24 @@ test("missing action hint fails closed locally rather than escalating to origina
  assert.deepEqual(await result.json(),{error:"unknown_action"})
  assert.equal(forwarded,0)
 })
+
+test('blank sale amounts are not zero and non-decimal formats do not reach the sales RPC',async()=>{
+ for(const [name,fields,key] of [
+  ['configureSaleItem',{item_id:item,enabled:'on',sale_category:'merch'},'price'],
+  ['setOpeningCash',{event_id:event,workplace_id:workplace},'opening_cash'],
+ ]){
+  const id=prefix('sales.ts#'+name)
+  for(const amount of [undefined,'','   ','0x10','1e3','1.005']){
+   const f=stub()
+   const response=await nativeAdminActionResponse(request(id,amount===undefined?fields:{...fields,[key]:amount}),f.db,id)
+   assert.equal(response.status,422,id)
+   assert.ok(f.calls.every(([name])=>name==='upt_is_approved'||name==='upt_is_admin'))
+  }
+ }
+})
+test('the native sales facade preserves explicit zero and decimal comma',()=>{
+ const id=prefix('sales.ts#setOpeningCash')
+ const fields={event_id:event,workplace_id:workplace}
+ assert.equal(originalAdminCommand(id,form({...fields,opening_cash:'0'})).args.p_opening_cash_cents,0)
+ assert.equal(originalAdminCommand(id,form({...fields,opening_cash:'21,03'})).args.p_opening_cash_cents,2103)
+})

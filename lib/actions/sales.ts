@@ -3,6 +3,7 @@
 import { revalidatePath } from '@/lib/save-success'
 import {z} from 'zod'
 import {createClient} from '@/lib/supabase/crew-server'
+import {salesEuroToCents} from '@/lib/sales/euro-amount'
 
 const uuid=z.string().uuid()
 
@@ -18,13 +19,6 @@ async function adminClient(){
   return s
 }
 
-function euroToCents(value:FormDataEntryValue|null){
-  const normalized=String(value||'').trim().replace(',','.')
-  const amount=Number(normalized)
-  if(!Number.isFinite(amount)||amount<0||amount>100000)throw new Error('Geef een geldig bedrag.')
-  return Math.round(amount*100)
-}
-
 async function refresh(){
   await revalidatePath('/sales')
   await revalidatePath('/inventory')
@@ -38,7 +32,7 @@ export async function configureSaleItem(fd:FormData){
     p_item:uuid.parse(fd.get('item_id')),
     p_enabled:enabled,
     p_category:enabled?z.enum(['merch','token']).parse(fd.get('sale_category')):undefined,
-    p_price_cents:enabled?euroToCents(fd.get('price')):undefined,
+    p_price_cents:enabled?salesEuroToCents(fd.get('price')):undefined,
   })
   if(error)throw new Error(error.message)
   await refresh()
@@ -49,7 +43,7 @@ export async function setOpeningCash(fd:FormData){
   const {error}=await s.rpc('upt_sales_set_opening_cash',{
     p_event:uuid.parse(fd.get('event_id')),
     p_workplace:uuid.parse(fd.get('workplace_id')),
-    p_opening_cash_cents:euroToCents(fd.get('opening_cash')),
+    p_opening_cash_cents:salesEuroToCents(fd.get('opening_cash')),
   })
   if(error)throw new Error(error.message)
   await refresh()
