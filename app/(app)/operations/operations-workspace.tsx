@@ -166,6 +166,10 @@ export async function OperationsWorkspace({searchParams,workspace='crew'}:{searc
   const isDriverSession=Boolean(session.data&&activeWorkplace&&/driver/i.test(activeWorkplace.name))
   const driverEvent=isDriverSession&&session.data?(candidateEvents||[]).find(event=>event.id===session.data?.event_id):null
   const rideColumns='id,task_id,user_id,work_session_id,event_id,ended_at,started_at' as const
+  // Backstage transport status must not hold up the work and handover page.
+  const driverDashboardRead=manager?Promise.all(operationalEventIds.map(eventId=>
+    withRequestDeadline(3400,signal=>s.rpc('upt_driver_dashboard',{p_event:eventId}).abortSignal(signal)).catch(()=>null)
+  )):null
   const [driverSession,driverSummary,driverAssignments]=isDriverSession&&session.data
     ?await Promise.all([
       s.from('driver_sessions').select(rideColumns).eq('work_session_id',session.data.id)
@@ -186,8 +190,15 @@ export async function OperationsWorkspace({searchParams,workspace='crew'}:{searc
     :{data:[],error:null}
   const driverLoadFailed=Boolean(driverSession.error||driverAssignments.error||driverTasks.error||endedDriverRides.error)
 
-  const driverDashboards=manager?await Promise.all(operationalEventIds.map(eventId=>s.rpc('upt_driver_dashboard',{p_event:eventId}))):[]
-  const driverDashboard=driverDashboards.flatMap(result=>result.data||[])
+  const driverDashboards=await driverDashboardRead??[]
+  const driverDashboard=driverDashboards.flatMap(result=>!result?.error&&Array.isArray(result?.data)?result.data:[])
+  const driverDashboardUnavailable=driverDashboards.some(result=>Boolean(result?.error)||!Array.isArray(result?.data))
+  const driverDashboardRetryNotice={
+    nl:'Niet alle ritgegevens konden worden geladen. De getoonde ritgegevens zijn wel beschikbaar.',
+    en:'Some trip details could not be loaded. The displayed trip details are still available.',
+    fr:'Certaines données des trajets sont indisponibles. Les trajets affichés restent consultables.',
+    de:'Einige Fahrtdaten konnten nicht geladen werden. Die angezeigten Fahrtdaten sind weiterhin verfügbar.',
+  }[locale]
 
   const [timeReviews,operationalAlerts]=await Promise.all([
     isAdmin
@@ -359,6 +370,7 @@ export async function OperationsWorkspace({searchParams,workspace='crew'}:{searc
     {manager&&(liveSessions===null
       ?readRetry('manager','Live personeelstatus kon niet worden geladen. Probeer opnieuw.',true)
       :liveBreaks===null&&readRetry('breaks','Live pauzestatus kon niet worden geladen. Probeer opnieuw.',true))}
+    {driverDashboardUnavailable&&readRetry('driver-dashboard',driverDashboardRetryNotice,true)}
     {crewDirectoryUnavailable&&readRetry('directory',directoryRetryNotice,true)}
     <OperationsClient
     workspace={workspace}

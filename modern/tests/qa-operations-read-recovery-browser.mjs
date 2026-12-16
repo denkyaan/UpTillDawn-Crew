@@ -29,6 +29,13 @@ const alertNotice={
  fr:'Les contrôles opérationnels n’ont pas pu être chargés. Réessayez.',
  de:'Operative Kontrollen konnten nicht geladen werden. Versuche es erneut.',
 }
+const dashboardOnly=process.env.UPT_OPERATIONS_DASHBOARD_ONLY==='1'
+const dashboardNotice={
+ nl:'Niet alle ritgegevens konden worden geladen. De getoonde ritgegevens zijn wel beschikbaar.',
+ en:'Some trip details could not be loaded. The displayed trip details are still available.',
+ fr:'Certaines données des trajets sont indisponibles. Les trajets affichés restent consultables.',
+ de:'Einige Fahrtdaten konnten nicht geladen werden. Die angezeigten Fahrtdaten sind weiterhin verfügbar.',
+}
 const directoryOnly=process.env.UPT_OPERATIONS_DIRECTORY_ONLY==='1'
 const directoryBefore=process.env.UPT_OPERATIONS_DIRECTORY_BEFORE==='1'
 const directoryNotice={
@@ -99,8 +106,8 @@ try{
     await ctx.addCookies([{name:'sb-127-auth-token',value:'base64-'+encode(session),url:origin},
      {name:'uptilldawn-language',value:locale,url:origin},{name:'uptilldawn-language-source',value:'account',url:origin}])
     await ctx.routeWebSocket('**/*',ws=>ws.close())
-    let role='admin', outage='',checkApprovals=false,earlyReads=0,liveFixture=liveOnly,directoryFixture=false
-    const changes=[],reviewReads=[],directoryCalls=[]
+    let role='admin', outage='',checkApprovals=false,earlyReads=0,liveFixture=liveOnly,directoryFixture=false,dashboardFixture=false
+    const changes=[],reviewReads=[],directoryCalls=[],dashboardCalls=[]
     const headers={'access-control-allow-origin':origin,'access-control-allow-headers':'*','access-control-allow-methods':'GET,POST,HEAD,OPTIONS'}
     await ctx.route('**/*',async r=>{
      const loc=new URL(r.request().url()), method=r.request().method(), key=loc.pathname.split('/').at(-1)
@@ -112,6 +119,14 @@ try{
       if(outage==='early-hang')return
       if(outage==='early-error')return r.fulfill({status:403,json:{code:'42501',message:'PRIVATE diagnostic'},headers})
       if(outage==='early-ready')return r.fulfill({status:200,json:[earlyReview],headers})
+     }
+     if(dashboardFixture&&key==='upt_driver_dashboard'){
+      const id=r.request().postDataJSON()?.p_event
+      dashboardCalls.push(id)
+      if(id===two&&outage==='dashboard-hang')return
+      if(id===two&&outage==='dashboard-error')return r.fulfill({status:503,json:{code:'PGRST000',message:'PRIVATE diagnostic'},headers:{...headers,'retry-after':'0','access-control-expose-headers':'Retry-After'}})
+      const json=id===one||id===two?[{user_id:staff,driver_name:id===one?'Synthetic Driver A':'Synthetic Driver B',driving:true}]:[]
+      return r.fulfill({status:200,json,headers})
      }
      if(['upt_visible_operational_profiles','upt_responsible_crew_directory'].includes(key)){
       const scopes=r.request().postDataJSON()
@@ -320,6 +335,40 @@ try{
      }
      return
     }
+    const checkDashboard=async()=>{
+     dashboardFixture=true
+     liveFixture=true
+     for(const [nextRole,failure,dst] of [['responsible_lead','dashboard-hang',target],['admin','dashboard-error',origin+new URL(office).pathname]]){
+      role=nextRole
+      outage=failure
+      dashboardCalls.length=0
+      await start(dst)
+      const dashboard=page.locator('[data-operations-driver-dashboard]')
+      const recovery=page.locator('[data-operations-read-retry="driver-dashboard"]')
+      await recovery.getByRole('status').getByText(dashboardNotice[locale],{exact:true}).waitFor()
+      assert.doesNotMatch(await recovery.textContent(),/PRIVATE/)
+      await page.locator('#operations-approvals').waitFor()
+      assert.equal(page.url(),dst)
+      if(role==='responsible_lead'){
+       await page.locator('button[data-action="break-start"]:enabled').waitFor()
+       await page.locator('#handover-'+unavailable+' form:has(input[name="handover_id"]) button:enabled').waitFor()
+       assert.equal(await dashboard.count(),0)
+       assert.deepEqual([...new Set(dashboardCalls)],[two])
+      }else{
+       await dashboard.getByText('Synthetic Driver A',{exact:true}).waitFor()
+       assert.equal(await dashboard.getByText('Synthetic Driver B',{exact:true}).count(),0)
+       assert.deepEqual(new Set(dashboardCalls),new Set([one,two]))
+      }
+      outage=''
+      await touch(recovery.getByRole('link',{name:retry,exact:true}))
+      await dashboard.getByText('Synthetic Driver B',{exact:true}).waitFor()
+      await recovery.waitFor({state:'detached'})
+      assert.equal(page.url(),dst)
+      assert.deepEqual(changes,[])
+      console.log('PASS isolated driver dashboard recovery preserves verified sections',failure,locale,mobile?'mobile':'desktop')
+     }
+    }
+    if(dashboardOnly)return await checkDashboard()
     if(directoryOnly)return await checkDirectory()
     if(alertsOnly)return await checkAlerts()
     if(liveOnly)return await checkLive()
@@ -451,6 +500,7 @@ try{
     await checkLive()
     await checkAlerts()
     await checkDirectory()
+    await checkDashboard()
     assert.deepEqual(changes,[])
     console.log('PASS work hours and shift handover recover on same route',locale,mobile?'mobile':'desktop')
    }finally{await ctx.close()}
