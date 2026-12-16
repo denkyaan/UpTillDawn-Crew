@@ -87,9 +87,9 @@ function line(fd:FormData){
  return values
 }
 async function draft(db:MegaDb,doc:string,select="id,status"){
- const {data,error}=await db.from("admin_financial_documents").select(select)
+ const {data,error}=await db.from("admin_financial_documents").select(select.startsWith("id,")?select:"id,"+select)
   .eq("id",doc).maybeSingle()
- if(error||!data||data.status!=="draft")throw Error("Draft only")
+ if(error||data?.id!==doc||data.status!=="draft")throw Error("Draft only")
  return data
 }
 async function party(db:MegaDb,id:string,kind:string){
@@ -149,6 +149,8 @@ export async function finalFinanceResponse(
  const save=()=>redirect(location)
  const error=()=>redirect(location+"?error=1")
  const conflict=()=>redirect(location+"?conflict=1")
+ const draftWriteResult=(result:Awaited<ReturnType<typeof confirmFinanceWrite>>)=>
+  result==="saved"?save():result==="rejected"?error():redirect(location+"?draftUnconfirmed=1")
  const reminderResult=(result:Awaited<ReturnType<typeof confirmPaymentReminder>>)=>
   result==="saved"?save():result==="conflict"?conflict():result==="rejected"?error():redirect(location+"?reminderUnconfirmed=1")
  // A signed but unauthorized session must never return an apparently
@@ -209,17 +211,14 @@ export async function finalFinanceResponse(
     const doc=uuid(fd.get("document_id"))
     await draft(client,doc)
     if(name==="addInvoiceLine"){
-     chk(await client.from("admin_financial_lines").insert({document_id:doc,...line(fd)}))
-    }else if(name==="updateInvoiceLine"){
-     const result=await client.from("admin_financial_lines").update(line(fd))
-      .eq("id",uuid(fd.get("line_id"))).eq("document_id",doc).select("id")
-     one(result)
-    }else{
-     const result=await client.from("admin_financial_lines").delete()
-      .eq("id",uuid(fd.get("line_id"))).eq("document_id",doc).select("id")
-     one(result)
+     const id=crypto.randomUUID(),fields=line(fd)
+     return draftWriteResult(await confirmFinanceWrite(id,()=>client.from("admin_financial_lines").insert({id,document_id:doc,...fields}).select("id")))
     }
-    return save()
+    const id=uuid(fd.get("line_id"))
+    const fields=name==="updateInvoiceLine"?line(fd):null
+    return draftWriteResult(await confirmFinanceWrite(id,()=>(fields?
+     client.from("admin_financial_lines").update(fields):client.from("admin_financial_lines").delete())
+     .eq("id",id).eq("document_id",doc).select("id")))
    }
    case "updateDraftNotes":
    case "updateDraftDocumentNumber":{
@@ -227,9 +226,8 @@ export async function finalFinanceResponse(
     const raw=name==="updateDraftNotes"?str(fd,"notes"):str(fd,"document_number")
     const key=name==="updateDraftNotes"?"notes":"document_number"
     if(raw.length>(key==="notes"?2000:100))return error()
-    const result=await client.from("admin_financial_documents")
-     .update({[key]:raw||null}).eq("id",doc).eq("status","draft").select("id")
-    one(result);return save()
+    return draftWriteResult(await confirmFinanceWrite(doc,()=>client.from("admin_financial_documents")
+     .update({[key]:raw||null}).eq("id",doc).eq("status","draft").select("id")))
    }
    case "updateDraftCounterparty":{
     const doc=uuid(fd.get("document_id")),partyId=str(fd,"counterparty_id")
@@ -241,10 +239,9 @@ export async function finalFinanceResponse(
     const p=partyId?await party(client,uuid(partyId),existing.kind):null
     if(useTerms&&!p)throw Error('Counterparty required for payment terms')
     const due=useTerms?datesWithTerms(existing.issue_date,p!.payment_terms_days):undefined
-    const result=await client.from("admin_financial_documents")
+    return draftWriteResult(await confirmFinanceWrite(doc,()=>client.from("admin_financial_documents")
      .update({counterparty_id:partyId?uuid(partyId):null,...(useTerms?{due_date:due}:{} )})
-     .eq("id",doc).eq("status","draft").select("id")
-    one(result);return save()
+     .eq("id",doc).eq("status","draft").select("id")))
    }
    case "updateInvoiceDates":{
     const doc=uuid(fd.get("document_id")),issue=str(fd,"issue_date")
@@ -258,10 +255,9 @@ export async function finalFinanceResponse(
      const p=await party(client,uuid(existing.counterparty_id),existing.kind)
      due=datesWithTerms(issue,p.payment_terms_days)
     }
-    const result=await client.from("admin_financial_documents")
+    return draftWriteResult(await confirmFinanceWrite(doc,()=>client.from("admin_financial_documents")
      .update({issue_date:issue||null,due_date:due||null})
-     .eq("id",doc).eq("status","draft").select("id")
-    one(result);return save()
+     .eq("id",doc).eq("status","draft").select("id")))
    }
    case "createPaymentReminder":{
     const doc=uuid(fd.get("document_id")),recipient=str(fd,"recipient_email")

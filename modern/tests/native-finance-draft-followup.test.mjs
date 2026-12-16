@@ -88,7 +88,7 @@ test('new credit note is tied to an eligible original invoice, never a draft or 
  }
 })
 test('invoice line removal uses both line and draft document, never an issued invoice',async()=>{
- const fields={document_id:doc,line_id:line},f=fixture()
+ const fields={document_id:doc,line_id:line},f=fixture({writeResult:{data:[{id:line}],error:null}})
  assert.deepEqual(await run(f,'removeInvoiceLine',fields),{redirect:base})
  assert.deepEqual(f.changes,[['delete','admin_financial_lines',undefined,[['id',line],['document_id',doc]]]])
  const issued=fixture({status:'issued'})
@@ -280,5 +280,38 @@ test('draft financial documents only report success for one exact confirmed writ
   const f=fixture()
   assert.deepEqual(await run(f,'createDraft',fields),{redirect:base+'?error=1'})
   assert.deepEqual(f.changes,[])
+ }
+})
+
+
+const invoiceEditFields={description:'Fixture line',quantity:'2',unit_price:'5.00',vat_rate:'21'}
+test('invoice line and document actions leave no false success or retry on partial receipts',async()=>{
+ const actions=[
+  ['addInvoiceLine',invoiceEditFields],
+  ['updateInvoiceLine',{...invoiceEditFields,line_id:line}],
+  ['removeInvoiceLine',{line_id:line}],
+  ['updateDraftNotes',{notes:'Fixture text'}],
+  ['updateDraftDocumentNumber',{document_number:'FIXTURE-001'}],
+  ['updateDraftCounterparty',{counterparty_id:party,use_payment_terms:'on'}],
+  ['updateInvoiceDates',{issue_date:'2028-02-28',use_payment_terms:'on'}],
+ ]
+ for(const [admin_finance_workspace,path] of [['admin',base],['office','/portals/administration/finance']])
+ for(const [operation,fields] of actions){
+  const input={document_id:doc,admin_finance_workspace,...fields}
+  const good=fixture({writeResult:({payload})=>({data:[{id:payload?.id??fields.line_id??doc}],error:null})})
+  assert.deepEqual(await run(good,operation,input),{redirect:path})
+  assert.equal(good.changes.length,1)
+  for(const reply of [{data:[],error:null},{data:[{id:event}],error:null},()=>Promise.reject(Error('Fixture interrupted'))]){
+   const f=fixture({writeResult:reply})
+   assert.deepEqual(await run(f,operation,input),{redirect:path+'?draftUnconfirmed=1'})
+   assert.equal(f.changes.length,1)
+  }
+  if(operation.endsWith('InvoiceLine')||operation==='updateDraftCounterparty'||operation==='updateInvoiceDates'){
+   for(const options of [{invoiceRowId:event},{status:'issued'}]){
+    const f=fixture(options)
+    assert.deepEqual(await run(f,operation,input),{redirect:path+'?error=1'})
+    assert.deepEqual(f.changes,[])
+   }
+  }
  }
 })

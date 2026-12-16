@@ -141,3 +141,48 @@ test('the original draft action validates source identities, terms and the saved
   } finally {delete globalThis.__financeContactFixture}
  }
 })
+
+
+test('original invoice editing uses the exact draft and exact one-write receipt in both workspaces',async()=>{
+ const basics={description:'Fixture line',quantity:'2',unit_price:'5.00',vat_rate:'21'}
+ const modes=[
+  ['addInvoiceLine',basics,'admin_financial_lines'],
+  ['updateInvoiceLine',{...basics,line_id:other},'admin_financial_lines'],
+  ['removeInvoiceLine',{line_id:other},'admin_financial_lines'],
+  ['updateDraftCounterparty',{counterparty_id:other,use_payment_terms:'on'},'admin_financial_documents'],
+  ['updateDraftNotes',{notes:'Fixture notes'},'admin_financial_documents'],
+  ['updateDraftDocumentNumber',{document_number:'TEST001'},'admin_financial_documents'],
+  ['updateInvoiceDates',{issue_date:'2028-02-28',use_payment_terms:'on'},'admin_financial_documents'],
+ ]
+ for(const [workspace,base] of [['admin',admin],['office',office]])for(const [action,form,expectedTable] of modes)
+ for(const outcome of ['saved','unknown','wrong','rejected','transport']){
+  let writes=0
+  globalThis.__financeContactFixture={from(table){
+   let id,data,actionKind
+   const response=()=>({data:table==='admin_counterparties'?{id,kind:'both',payment_terms_days:30}:
+    {id,kind:'sales_invoice',status:'draft',issue_date:'2028-02-28',counterparty_id:other},error:null})
+   const q={select:()=>q,eq:(key,v)=>{if(key==='id')id=v;return q},
+    single:async()=>response(),maybeSingle:async()=>response(),
+    insert:(row)=>{data=row;actionKind='insert';return q},
+    update:(row)=>{data=row;actionKind='update';return q},
+    delete:()=>{actionKind='delete';return q},
+    then:(ok,bad)=>Promise.resolve().then(()=>{
+     assert.equal(table,expectedTable)
+     assert.ok(actionKind)
+     writes++
+     if(outcome==='transport')throw Error('Fixture interrupted')
+     return {data:outcome==='saved'?[{id:data?.id??id}]:outcome==='wrong'?[{id:'wrong-fixture-row'}]:null,
+      error:outcome==='rejected'?{code:'23514'}:null}
+    }).then(ok,bad),
+   }
+   return q
+  }}
+  const fd=new FormData()
+  for(const [key,value] of Object.entries({admin_finance_workspace:workspace,document_id:party,...form}))fd.set(key,value)
+  try {
+   const expected=base+(outcome==='saved'?'':outcome==='rejected'?'?error=1':'?draftUnconfirmed=1')
+   await assert.rejects(handlers[action](fd),{location:expected})
+   assert.equal(writes,1)
+  } finally {delete globalThis.__financeContactFixture}
+ }
+})

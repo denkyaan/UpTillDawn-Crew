@@ -61,7 +61,7 @@ test('adding invoice lines validates the complete canonical document UUID',()=>{
  const action=source.slice(start,end)
  assert.match(action,/const uuid=.*\{12\}\$\/i/)
  assert.match(action,/if\(!uuid\.test\(documentId\)/)
- assert.ok(action.includes("document.status!=='draft'"))
+ assert.match(action,/document\.status!=='draft'/)
 })
 
 test('invoice line create and update reject empty and over-precise numeric inputs',()=>{

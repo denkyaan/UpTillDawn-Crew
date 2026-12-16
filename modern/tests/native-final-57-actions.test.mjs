@@ -38,12 +38,12 @@ function fixture({role="admin",admin=true,assignments=[],accountBlocked=false,ro
  const user={id:actorId,role,effective_role:role,approved:true,
   account_blocked:accountBlocked,is_owner:false}
  const query=table=>{
-  let changedBriefing
+  let changedBriefing,financeLineId
   const q={
-   select:()=>q,eq:(key,value)=>{if(table==="task_assignments")calls.push(["eq",key,value]);return q},in:()=>q,is:()=>q,not:()=>q,
+   select:()=>q,eq:(key,value)=>{if(table==="task_assignments")calls.push(["eq",key,value]);if(table==="admin_financial_lines"&&key==="id")financeLineId=value;return q},in:()=>q,is:()=>q,not:()=>q,
    lte:()=>q,neq:()=>q,order:()=>q,limit:()=>q,
    update:value=>{calls.push(["update",table,value]);if(["briefings","personal_instructions"].includes(table))changedBriefing=value;return q},
-   insert:value=>{calls.push(["insert",table,value]);return q},
+   insert:value=>{calls.push(["insert",table,value]);if(table==="admin_financial_lines")financeLineId=value.id;return q},
    delete:()=>{calls.push(["delete",table]);return q},
    single:async()=>({data:table==="shifts"&&driverShift?driverShift:{id:subject,event_id:event,workplace_id:null,status:"draft"},error:null}),
    retry:()=>q,abortSignal:()=>q,
@@ -53,7 +53,7 @@ function fixture({role="admin",admin=true,assignments=[],accountBlocked=false,ro
     if(table==="driver_task_details"){calls.push(["read",table]);return driverDetailsRead?.()??{data:null,error:null}}
     return {data:table==="admin_roster_proposals"&&roster?roster:{id:subject,event_id:event,workplace_id:null,status:"draft"},error:null}
    },
-   then:(resolve,reject)=>Promise.resolve({data:taskRecipients.length&&["event_members","event_availability"].includes(table)?taskRecipients.map(user_id=>({user_id})):[{id:subject}],error:null}).then(resolve,reject)
+   then:(resolve,reject)=>Promise.resolve({data:taskRecipients.length&&["event_members","event_availability"].includes(table)?taskRecipients.map(user_id=>({user_id})):[{id:financeLineId??subject}],error:null}).then(resolve,reject)
   }
   return q
  }
@@ -160,7 +160,12 @@ test("native invoice draft saves exact line precision and rejects excess precisi
   assert.equal(res.status,200)
   assert.equal((await res.json()).redirect,"/portals/administration/finance")
   const expected={description:values.description,quantity:1.234,unit_price:0.0123,vat_rate:21.12}
-  if(verb==="insert")expected.document_id=subject
+  if(verb==="insert"){
+   const written=f.calls.find(x=>x[0]===verb&&x[1]==="admin_financial_lines")?.[2]
+   assert.match(written?.id,/^[a-f0-9-]{36}$/i)
+   expected.id=written.id
+   expected.document_id=subject
+  }
   assert.deepEqual(f.calls.filter(x=>x[0]===verb&&x[1]==="admin_financial_lines"),[[verb,"admin_financial_lines",expected]])
   const bad=fixture()
   const denied=await finalFinanceResponse(post(id,{...values,unit_price:"0.01234"}),bad.db,id)
