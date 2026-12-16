@@ -1,4 +1,4 @@
-import {platformOperationCopy,platformOverviewReadCopy} from '@/lib/administration/platform-operation-receipts'
+import {platformOperationCopy,platformSettingsCopy,platformOverviewReadCopy} from '@/lib/administration/platform-operation-receipts'
 import {ConfirmedWriteForm} from '@/components/crew/task-create-form'
 import {qrResourceRegistrationMessages,qrRegistrationFields} from '@/lib/qr-resource-registration'
 import { GeoapifyPlaceFields } from "@/components/events/geoapify-place-fields"
@@ -100,6 +100,7 @@ export async function PlatformWorkspace({workspace='crew',assetsPage}:{workspace
   const qrRegistrationCopy=qrResourceRegistrationMessages(locale)
   const qr=qrRegistrationFields[locale]
   const platformMessages=platformOperationCopy(locale)
+  const settingsMessages=platformSettingsCopy(locale)
   const platformRead=platformOverviewReadCopy[locale]
   const t=releaseTexts[locale]
   const assets=assetPageText[locale]
@@ -243,14 +244,13 @@ export async function PlatformWorkspace({workspace='crew',assetsPage}:{workspace
       <article id="platform-reporting" className="space-y-3 rounded-2xl border p-4">
         <div><h2 className="text-xl font-black">{platformModuleHelp('reporting').label}</h2><p className="text-sm text-muted-foreground">{platformModuleHelp('reporting').description}</p></div>
         <ConfirmedWriteForm createAction={generateEventReport} messages={platformMessages} className="flex flex-col gap-2 sm:flex-row" submitLabel="GENEREER RAPPORT" submitClassName="rounded-xl border px-4 py-3 font-bold" keepValues><select name="event_id" required className={input+' flex-1'}><option value="">Evenement…</option>{events.map(e=><option key={e.id} value={e.id}>{e.name}</option>)}</select></ConfirmedWriteForm>
-        <form action={savePayRate} className="grid gap-2 sm:grid-cols-2">
+        <ConfirmedWriteForm createAction={savePayRate} messages={settingsMessages} className="grid gap-2 sm:grid-cols-2" submitLabel="KOSTENTARIEF OPSLAAN" submitClassName="rounded-xl bg-violet-600 p-3 font-bold text-white sm:col-span-2">
           <select name="user_id" required className={input}><option value="">Personeelslid…</option>{(profilesResult.data||[]).map(p=><option key={p.id} value={p.id}>{p.full_name||'Personeelslid'}</option>)}</select>
           <input name="hourly_rate" type="number" min="0" step="0.01" required placeholder="Uurloon €" className={input}/>
           <input name="employer_multiplier" type="number" min="1" max="5" step="0.01" defaultValue="1" className={input}/>
           <input name="effective_from" type="date" required defaultValue={new Date().toISOString().slice(0,10)} className={input}/>
           <input name="notes" maxLength={1000} placeholder="Notitie (optioneel)" className={input+' sm:col-span-2'}/>
-          <button className="rounded-xl bg-violet-600 p-3 font-bold text-white sm:col-span-2">KOSTENTARIEF OPSLAAN</button>
-        </form>
+          </ConfirmedWriteForm>
         <p className="text-xs text-muted-foreground">Kosten blijven indicatieve operationele schattingen tot officiële loon- en toeslagregels zijn geconfigureerd.</p>
         {reportsResult.error?<div data-no-translate className="space-y-2"><p role="alert">{platformRead.reports}</p><RetryPlatformAssetPage label={platformMessages.refresh}/></div>:
          (reportsResult.data||[]).slice(0,5).map(r=><div key={r.id} className="rounded-xl border p-3 text-sm"><b>{eventName.get(r.event_id)||'Evenement'}</b><p className="text-xs text-muted-foreground"><time dateTime={r.generated_at}>{operationalClock(r.generated_at,locale)}</time> · {r.generation_kind}</p></div>)}
@@ -260,7 +260,7 @@ export async function PlatformWorkspace({workspace='crew',assetsPage}:{workspace
         <div><h2 className="text-xl font-black">{platformModuleHelp('assets').label}</h2><p className="text-sm text-muted-foreground">{platformModuleHelp('assets').description}</p></div>
         {assetUnavailable?<div data-no-translate className="space-y-2"><p role="status">{assets.failed}</p><RetryPlatformAssetPage label={assets.retry}/></div>:
           !inventoryPage.length&&<p data-no-translate className="text-sm text-muted-foreground">{assets.none}</p>}
-        {inventoryPage.slice(0,assetPageSize).map(item=><details key={item.id} className="rounded-xl border p-3"><summary className="cursor-pointer font-semibold">{item.name} · {item.available_quantity}/{item.total_quantity}</summary><form action={updateAssetMetadata} className="mt-3 grid gap-2 sm:grid-cols-2"><input type="hidden" name="item_id" value={item.id}/><input name="asset_code" defaultValue={item.asset_code||''} placeholder="Assetcode" className={input}/><input name="barcode" defaultValue={item.barcode||''} placeholder="Barcode / QR" className={input}/><input name="serial_number" defaultValue={item.serial_number||''} placeholder="Serienummer" className={input}/><input name="location_label" defaultValue={item.location_label||''} placeholder="Locatie" className={input}/><AssetMaintenanceField key={item.maintenance_due_at??'none'} stored={item.maintenance_due_at} locale={locale}/><input name="reorder_threshold" type="number" min="0" defaultValue={item.reorder_threshold} className={input}/><input name="unit_cost" type="number" min="0" step="0.01" defaultValue={item.unit_cost_cents==null?'':item.unit_cost_cents/100} placeholder="Eenheidskost €" className={input}/><input name="asset_notes" defaultValue={item.asset_notes||''} placeholder="Assetnotitie" className={input}/><button className="rounded-xl border p-3 font-bold sm:col-span-2">ASSET OPSLAAN</button></form></details>)}
+        {inventoryPage.slice(0,assetPageSize).map(item=><details key={item.id} className="rounded-xl border p-3"><summary className="cursor-pointer font-semibold">{item.name} · {item.available_quantity}/{item.total_quantity}</summary><ConfirmedWriteForm createAction={updateAssetMetadata} messages={settingsMessages} className="mt-3 grid gap-2 sm:grid-cols-2" submitLabel="ASSET OPSLAAN" submitClassName="rounded-xl border p-3 font-bold sm:col-span-2" keepValues><input type="hidden" name="item_id" value={item.id}/><input name="asset_code" defaultValue={item.asset_code||''} placeholder="Assetcode" className={input}/><input name="barcode" defaultValue={item.barcode||''} placeholder="Barcode / QR" className={input}/><input name="serial_number" defaultValue={item.serial_number||''} placeholder="Serienummer" className={input}/><input name="location_label" defaultValue={item.location_label||''} placeholder="Locatie" className={input}/><AssetMaintenanceField key={item.maintenance_due_at??'none'} stored={item.maintenance_due_at} locale={locale}/><input name="reorder_threshold" type="number" min="0" defaultValue={item.reorder_threshold} className={input}/><input name="unit_cost" type="number" min="0" step="0.01" defaultValue={item.unit_cost_cents==null?'':item.unit_cost_cents/100} placeholder="Eenheidskost €" className={input}/><input name="asset_notes" defaultValue={item.asset_notes||''} placeholder="Assetnotitie" className={input}/></ConfirmedWriteForm></details>)}
         {(assetPage>1||inventoryPage.length>assetPageSize)&&<nav data-no-translate aria-label={assets.nav} className="flex flex-wrap items-center gap-3 text-sm">
           {assetPage>1&&<Link className="rounded-lg border px-3 py-2" href={assetLink(assetPage-1)}>{assets.prev}</Link>}
           <span>{assets.page} {assetPage}</span>
@@ -272,15 +272,14 @@ export async function PlatformWorkspace({workspace='crew',assetsPage}:{workspace
     <section className="grid gap-5 xl:grid-cols-2">
       <article className="space-y-3 rounded-2xl border p-4">
         <div><h2 className="text-xl font-black">{platformModuleHelp('knowledge').label}</h2><p className="text-sm text-muted-foreground">{platformModuleHelp('knowledge').description}</p></div>
-        <form action={createKnowledgeArticle} className="grid gap-2">
+        <ConfirmedWriteForm createAction={createKnowledgeArticle} messages={settingsMessages} className="grid gap-2" submitLabel="ARTIKEL PUBLICEREN" submitClassName="rounded-xl bg-violet-600 p-3 font-bold text-white">
           <input name="title" required maxLength={200} placeholder="Titel" className={input}/>
           <input name="category" maxLength={120} placeholder="Categorie" className={input}/>
           <select name="event_id" className={input}><option value="">Algemeen artikel</option>{events.map(e=><option key={e.id} value={e.id}>{e.name}</option>)}</select>
           <select name="workplace_id" className={input}><option value="">Alle werkplekken</option>{(workplacesResult.data||[]).map(w=><option key={w.id} value={w.id}>{eventName.get(w.event_id)} — {w.name}</option>)}</select>
           <textarea name="body" required maxLength={20000} className={input+' min-h-28'} placeholder="Procedure of werkinstructie"/>
           <label className="flex items-center gap-2 text-sm"><input type="checkbox" name="offline_critical"/> Offline beschikbaar maken</label>
-          <button className="rounded-xl bg-violet-600 p-3 font-bold text-white">ARTIKEL PUBLICEREN</button>
-        </form>
+          </ConfirmedWriteForm>
         {(knowledgeResult.data||[]).slice(0,8).map(a=><div key={a.id} className="rounded-xl border p-3"><b>{a.title}</b><p className="text-xs text-muted-foreground">{a.category||'Algemeen'}{a.offline_critical?' · offline':''}</p></div>)}
       </article>
 

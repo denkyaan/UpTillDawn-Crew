@@ -90,11 +90,16 @@ function fixture({role="admin",effectiveRole=role,approved=true,blocked=false,ow
  }
  const db={
   auth:{getUser:async()=>({data:{user:auth?{id:user}:null},error:null})},
-  rpc:async(name,args)=>{
+  rpc:(name,args)=>{
    calls.push(["rpc",name,args])
+   if(name==="upt_update_inventory_asset_form"){
+    const reply=Object.hasOwn(rpcResults,name)?rpcResults[name]:{data:null,error}
+    return Object.assign(Promise.resolve(reply),{retry(v){calls.push(["asset-retry",v]);return this},abortSignal(signal){calls.push(["asset-signal",signal]);return this}})
+   }
+   return (async()=>{
    if(Object.hasOwn(rpcResults,name)){
     const result=rpcResults[name]
-    if(result instanceof Error)throw result
+    if(result instanceof Error)return Promise.reject(result)
     return result
    }
    if(name==="upt_current_session_context")return {data:[actor],error:null}
@@ -111,6 +116,7 @@ function fixture({role="admin",effectiveRole=role,approved=true,blocked=false,ow
    if(name==="upt_admin_assign_promotion_task")return {data:receiptRequest,error}
    if(name==="upt_admin_update_promotion_task")return {data:args.p_task,error}
    return {data:null,error}
+   })()
   },
   from:table=>{calls.push(["from",table]);return query(table)},
   storage:{from:bucket=>({remove:async(paths)=>{calls.push(["storage-remove",bucket,paths]);return {error:removalError}}})}
@@ -552,4 +558,25 @@ test("platform inserts recognize only their own receipt and never replay an unce
    }
   }
  }
+})
+
+test("asset metadata requires a void receipt, recognizes cents and never replays",async()=>{
+ const [name,fields]=operations.find(x=>x[0].endsWith("#updateAssetMetadata"))
+ const rpc="upt_update_inventory_asset_form"
+ for(const [data,error,status] of [[null,null,200],[{},null,409],[null,{code:"P0001"},422],[null,{code:"offline"},409]]){
+  const f=fixture({rpcResults:{[rpc]:{data,error}}})
+  const response=await megaOperationsResponse(request(name,{...fields,unit_cost:"21,05"}),f.db,id(name))
+  assert.equal(response.status,status)
+  const writes=f.calls.filter(c=>c[0]==="rpc"&&c[1]===rpc)
+  assert.equal(writes.length,1)
+  assert.equal(writes[0][2].p_unit_cost_cents,2105)
+  assert.deepEqual(f.calls.filter(c=>c[0]==="asset-retry"),[["asset-retry",false]])
+  assert.ok(f.calls.find(c=>c[0]==="asset-signal")?.[1] instanceof AbortSignal)
+  const result=await response.json()
+  assert.equal(result.value?decode(result.value,new FormData())?.saved:undefined,status===200?true:undefined)
+ }
+ const f=fixture()
+ const response=await megaOperationsResponse(request(name,{...fields,unit_cost:"21,005"}),f.db,id(name))
+ assert.equal(response.status,422)
+ assert.equal(f.calls.some(c=>c[0]==="rpc"&&c[1]===rpc),false)
 })

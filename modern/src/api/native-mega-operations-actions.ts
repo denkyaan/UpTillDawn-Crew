@@ -1,4 +1,4 @@
-import {confirmPlatformInsert,PlatformOperationFailure,platformOperationFailure} from '../../../lib/administration/platform-operation-receipts.ts'
+import {confirmPlatformInsert,PlatformOperationFailure,platformOperationFailure,platformOperationReceipt} from '../../../lib/administration/platform-operation-receipts.ts'
 import {salesEuroToCents} from '../../../lib/sales/euro-amount.ts'
 import {ChecklistItemMutationUnconfirmed,checklistItemMutationUnconfirmed,mutateChecklistItem} from "../../../lib/crew/checklist-item-mutation.ts"
 import {confirmTaskAssignmentRemoval,TaskRemovalUnconfirmed,taskRemovalUnconfirmed} from "../../../lib/crew/task-assignment-confirmation.ts"
@@ -31,8 +31,6 @@ export const megaOperationsAllowed=(id:string|null):id is MegaOperationsActionId
 const title=z.string().trim().min(1).max(200)
 const date=z.string().datetime({offset:true})
 const manager=(role:string)=>["admin","responsible_lead"].includes(role)
-const toCents=(raw:unknown,max=10000000)=>
- Math.round(z.coerce.number().min(0).max(max).parse(raw)*100)
 function optionalUuid(fd:FormData,key:string){
  const raw=String(fd.get(key)||"")
  return raw?uuid(raw):null
@@ -78,7 +76,7 @@ export async function megaOperationsResponse(
      currency:"EUR",effective_from:effective,notes:option(fd,"notes",1000)||null,
      created_by:actor.id
     }).select("id").retry(false).abortSignal(signal).maybeSingle())
-    return done()
+    return done({saved:true})
    }
    case "createKnowledgeArticle":{
     const body=z.string().trim().min(1).max(20000).parse(fd.get("body"))
@@ -91,7 +89,7 @@ export async function megaOperationsResponse(
      offline_critical:fd.get("offline_critical")==="on",is_published:true,
      created_by:actor.id
     }).select("id").retry(false).abortSignal(signal).maybeSingle())
-    return done()
+    return done({saved:true})
    }
    case "createQrResource":{
     await registerOperationalQr(fd,(workplace,signal)=>client.from("workplaces").select("id,event_id")
@@ -103,19 +101,25 @@ export async function megaOperationsResponse(
     const reorder=z.coerce.number().int().min(0).max(100000)
      .parse(fd.get("reorder_threshold")||0)
     const raw=String(fd.get("unit_cost")||"").trim()
-    const {error}=await client.rpc("upt_update_inventory_asset_form",{
+    const unitCost=raw?salesEuroToCents(raw,1_000_000_000):undefined
+    const dueAt=assetMaintenanceTimestamp(fd.get("maintenance_due_at"),fd.get("maintenance_occurrence"))
+    // The live signed client returns a PostgREST builder for this RPC.
+    // The portable shared contract only exposes its Promise interface.
+    type AssetRpcQuery={
+     retry:(value:false)=>{abortSignal:(signal:AbortSignal)=>PromiseLike<{data:unknown;error:unknown}>}
+    }
+    await platformOperationReceipt("upt_update_inventory_asset_form",null,signal=>(client.rpc("upt_update_inventory_asset_form",{
      p_item:uuid(fd.get("item_id")),
      p_asset_code:option(fd,"asset_code",120),
      p_barcode:option(fd,"barcode",200),
      p_serial_number:option(fd,"serial_number",200),
      p_location_label:option(fd,"location_label",300),
-     p_maintenance_due_at:assetMaintenanceTimestamp(fd.get('maintenance_due_at'),fd.get('maintenance_occurrence')),
+     p_maintenance_due_at:dueAt,
      p_reorder_threshold:reorder,
-     p_unit_cost_cents:raw?toCents(raw):undefined,
+     p_unit_cost_cents:unitCost,
      p_notes:option(fd,"asset_notes",4000)
-    })
-    if(error)throw Error("Asset update rejected")
-    return done()
+    }) as unknown as AssetRpcQuery).retry(false).abortSignal(signal))
+    return done({saved:true})
    }
    case "removeOperationalChecklistItem":
    case "reopenOperationalChecklistItem":{

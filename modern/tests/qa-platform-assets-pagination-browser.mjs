@@ -20,6 +20,7 @@ const events=[record(one,'Synthetic Alpha'),record(two,'Synthetic Beta')]
 const workplace='6cebaa98-4a05-4d49-a0ac-5dd31f8afbed'
 const locales=['nl','en','fr','de']
 const badgeOnly=process.env.UPT_PLATFORM_AUTOMATION_BADGE_ONLY==='1'
+const formsOnly=process.env.UPT_PLATFORM_SAVE_FORMS_ONLY==='1'
 const reportOnly=process.env.UPT_PLATFORM_REPORT_RECEIPTS_ONLY==='1'
 const badgeCopy={
  nl:'1/1 actief · 1 controle(s) nakijken',
@@ -54,11 +55,21 @@ try{
     await ctx.routeWebSocket('**/*',ws=>ws.close())
     const unexpectedWrites=[],reads=[]
     let failPage=false,healthyRule=false,reportUnavailable=reportOnly
-    const reportWrites=[]
+    const reportWrites=[],formWrites=[]
+    let assetKnown=false
     const headers={'access-control-allow-origin':origin,'access-control-allow-headers':'*','access-control-allow-methods':'GET,POST,HEAD,OPTIONS'}
     await ctx.route('**/*',async r=>{
      const loc=new URL(r.request().url()),method=r.request().method(),key=loc.pathname.split('/').at(-1)
      if(loc.origin===origin&&!loc.pathname.startsWith('/api'))return r.continue()
+     if(formsOnly&&loc.origin===origin&&loc.pathname==='/api/migration/actions'){
+      assert.equal(method,'POST')
+      const action=r.request().headers()['x-uptilldawn-action-hint']
+      assert.ok(['lib/actions/platform.ts#createKnowledgeArticle','lib/actions/platform.ts#savePayRate','lib/actions/platform.ts#updateAssetMetadata'].includes(action),action)
+      formWrites.push({action,body:r.request().postData()})
+      if(action.endsWith('#updateAssetMetadata')&&assetKnown)
+       return r.fulfill({status:422,json:{code:'platform_operation_rejected',error:'Fixture rejected'}})
+      return r.fulfill({status:409,json:{code:'platform_operation_unknown',error:'Fixture unconfirmed'}})
+     }
      if(reportOnly&&loc.origin===origin&&loc.pathname==='/api/migration/actions'){
       assert.equal(method,'POST')
       assert.equal(r.request().headers()['x-uptilldawn-action-hint'],'lib/actions/platform.ts#generateEventReport')
@@ -80,6 +91,7 @@ try{
       ['upt_is_admin','upt_can_manage_administration'].includes(key)?true:
       ['upt_chat_unread_total','upt_notification_badge_count'].includes(key)?0:
       key==='automation_rules'&&badgeOnly?[{...badgeRule,last_run_at:healthyRule?new Date().toISOString():null}]:
+      key==='upt_admin_personnel_details_v2'&&formsOnly?[{...actor,full_name:'Synthetic Crew'}]:
       key==='inventory_items'?Array.from({length:21},(_,i)=>({id:'asset-'+i,event_id:two,workplace_id:workplace,name:'Synthetic Asset '+String(i+1).padStart(2,'0'),maintenance_due_at:null,available_quantity:1,total_quantity:1,reorder_threshold:0})).slice(offset,offset+limit):
       key==='planning_recommendations'?[{id:'98d25261-18b5-48ec-993c-e106bff10564',event_id:two,workplace_id:workplace,role_name:'Fixture Capacity',scheduled_start:'2026-12-19T23:30:00Z',score:75,reasons:[]}]:
       key==='workplaces'?[{id:workplace,event_id:two,name:'Fixture post B'}]:
@@ -91,6 +103,47 @@ try{
     const page=await ctx.newPage()
     page.setDefaultTimeout(7500)
     await evidence?.start(page)
+    if(formsOnly){
+     const copy={
+      nl:['De wijziging is niet bevestigd.','De instelling is geweigerd.'],
+      fr:['La modification n’est pas confirmée.','Le paramètre a été refusé.'],
+      en:['The change is unconfirmed.','The setting was rejected.'],
+      de:['Die Änderung ist nicht bestätigt.','Die Einstellung wurde abgelehnt.'],
+     }[locale]
+     for(const path of ['/admin/platform','/portals/administration/modules/settings?platform=1']){
+      await page.goto(origin+path,{waitUntil:'domcontentloaded'})
+      const knowledge=page.locator('form').filter({has:page.locator('textarea[name="body"]')})
+      const rate=page.locator('form').filter({has:page.locator('input[name="hourly_rate"]')})
+      const row=page.locator('details').filter({has:page.locator('summary').filter({hasText:'Synthetic Asset 01'})})
+      await row.locator('summary').click()
+      const asset=row.locator('form')
+      await knowledge.locator('[name="title"]').fill('Synthetic article')
+      await knowledge.locator('[name="body"]').fill('Only fixture content')
+      await rate.locator('[name="user_id"]').selectOption(actorId)
+      await rate.locator('[name="hourly_rate"]').fill('21.05')
+      await asset.locator('[name="unit_cost"]').fill('12.50')
+      assetKnown=true
+      await asset.locator('button[type="submit"]').click()
+      await asset.getByRole('alert').filter({hasText:copy[1]}).waitFor()
+      assert.equal(await asset.locator('button[type="submit"]').isEnabled(),true)
+      assetKnown=false
+      const offset=formWrites.length
+      for(const [entry,field,wanted,action] of [
+       [knowledge,'title','Synthetic article','createKnowledgeArticle'],[rate,'hourly_rate','21.05','savePayRate'],[asset,'unit_cost','12.50','updateAssetMetadata'],
+      ]){
+       await entry.locator('button[type="submit"]').click()
+       await entry.getByRole('alert').filter({hasText:copy[0]}).waitFor()
+       assert.equal(await entry.locator('[name="'+field+'"]').inputValue(),wanted)
+       assert.equal(await entry.locator('button[type="submit"]').isDisabled(),true)
+       await entry.evaluate(el=>el.requestSubmit())
+       assert.equal(formWrites.slice(offset).filter(x=>x.action.endsWith('#'+action)).length,1)
+       assert.equal(page.url(),origin+path)
+      }
+      console.log('PASS platform form confirmation, same portal and no duplicate submit',locale,mobile?'mobile':'desktop',path)
+     }
+     assert.deepEqual(unexpectedWrites,[])
+     return
+    }
     if(reportOnly){
      const path='/admin/platform'
      await page.goto(origin+path,{waitUntil:'domcontentloaded'})

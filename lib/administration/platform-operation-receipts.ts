@@ -1,7 +1,7 @@
 import {parseAcceptLanguage,parseUiLocale,type SupportedUiLocale} from '../locale-preferences.ts'
 import {withRequestDeadline} from '../request-deadline.ts'
 
-const settingsOps=new Set(['upt_set_feature_rollout','upt_restore_platform_configuration','upt_save_automation_rule'])
+const settingsOps=new Set(['upt_set_feature_rollout','upt_restore_platform_configuration','upt_save_automation_rule','upt_update_inventory_asset_form'])
 const settingsRejected={
  nl:'De instelling is geweigerd. Controleer je invoer en laad het overzicht opnieuw.',
  fr:'Le paramètre a été refusé. Vérifiez la saisie et rechargez le tableau.',
@@ -26,6 +26,10 @@ export const platformOverviewReadCopy={
 export function platformOperationCopy(locale:SupportedUiLocale){
  const [saved,unknown,refresh,rejected]=copy[locale]
  return {saved,unknown,refresh,errors:{platform_operation_rejected:rejected}}
+}
+export function platformSettingsCopy(locale:SupportedUiLocale){
+ const messages=platformOperationCopy(locale)
+ return {...messages,errors:{platform_operation_rejected:settingsRejected[locale]}}
 }
 export class PlatformOperationFailure extends Error{
  readonly kind:'unknown'|'rejected'
@@ -55,7 +59,8 @@ function valid(options:string,data:unknown,event:unknown){
   case 'upt_dismiss_planning_recommendation':
   case 'upt_set_feature_rollout':
   case 'upt_restore_platform_configuration':
-  case 'upt_save_automation_rule':return data===null
+  case 'upt_save_automation_rule':
+  case 'upt_update_inventory_asset_form':return data===null
   case 'upt_generate_event_report':{
    if(typeof event!=='string'||!identifier.test(event)||!data||typeof data!=='object'||Array.isArray(data))return false
    const snapshot=data as Record<string,unknown>

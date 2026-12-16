@@ -114,7 +114,7 @@ for(const [name,table,fields] of [
    [()=>({data:null,error:{code:'23503'}}),'platform_operation_rejected'],
   ]){
    const f=setup({insertReceipt})
-   await assert.rejects(actions[name](input(fields)),{cause})
+   assert.deepEqual(await actions[name](input(fields)),{code:cause})
    assert.equal(f.calls.filter(c=>c[0]===table).length,1)
    assert.deepEqual(f.paths,[])
   }
@@ -134,4 +134,23 @@ test('missing or fractional cent hourly rate cannot create a payroll row',async(
   await assert.rejects(actions.savePayRate(input({user_id:id,effective_from:'2026-12-01',...fields})))
   assert.equal(f.calls.some(c=>c[0]==='staff_pay_rates'),false)
  }
+})
+
+test('asset metadata submits once and refreshes only on a confirmed void response',async()=>{
+ const fields={item_id:id,unit_cost:'315,15',reorder_threshold:'2'}
+ for(const [options,expect] of [
+  [{data:null},{saved:true}],[{data:{}},{code:'platform_operation_unknown'}],
+  [{data:null,error:{code:'P0001'}},{code:'platform_operation_rejected'}],
+  [{transport:()=>Promise.reject(Error('offline'))},{code:'platform_operation_unknown'}],
+ ]){
+  const f=setup(options)
+  assert.deepEqual(await actions.updateAssetMetadata(input(fields)),expect)
+  const r=f.calls.filter(c=>c[0]==='upt_update_inventory_asset_form')
+  assert.equal(r.length,1)
+  assert.equal(r[0][1].p_unit_cost_cents,31515)
+  assert.equal(f.paths.length>0,expect.saved===true)
+ }
+ const invalid=setup()
+ await assert.rejects(actions.updateAssetMetadata(input({...fields,unit_cost:'2,005'})))
+ assert.ok(!invalid.calls.some(c=>c[0]==='upt_update_inventory_asset_form'))
 })

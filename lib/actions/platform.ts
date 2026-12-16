@@ -62,6 +62,14 @@ export async function generateEventReport(fd:FormData){
  return saveOverviewOperation(fd,'upt_generate_event_report')
 }
 
+async function platformFormWrite(write:()=>Promise<unknown>){
+ try{await write();return {saved:true} as const}
+ catch(error){
+  if(error instanceof PlatformOperationFailure)return {code:String(error.cause)}
+  throw error
+ }
+}
+
 export async function savePayRate(fd:FormData){
   const {s,user}=await adminClient()
   const userId=uuid.parse(fd.get('user_id'))
@@ -69,7 +77,7 @@ export async function savePayRate(fd:FormData){
   const multiplier=z.coerce.number().min(1).max(5).parse(fd.get('employer_multiplier')||1)
   const effectiveFrom=z.string().date().parse(fd.get('effective_from'))
   const notes=String(fd.get('notes')||'').trim().slice(0,1000)||null
-  await confirmPlatformInsert((id,signal)=>s.from('staff_pay_rates').insert({
+  const result=await platformFormWrite(()=>confirmPlatformInsert((id,signal)=>s.from('staff_pay_rates').insert({
     id,
     user_id:userId,
     hourly_rate_cents:hourly,
@@ -78,8 +86,10 @@ export async function savePayRate(fd:FormData){
     effective_from:effectiveFrom,
     notes,
     created_by:user.id,
-  }).select('id').retry(false).abortSignal(signal).maybeSingle())
+  }).select('id').retry(false).abortSignal(signal).maybeSingle()))
+  if(!result.saved)return result
   await refresh()
+  return result
 }
 
 export async function createKnowledgeArticle(fd:FormData){
@@ -88,7 +98,7 @@ export async function createKnowledgeArticle(fd:FormData){
   const workplaceRaw=String(fd.get('workplace_id')||'')
   const title=z.string().trim().min(1).max(200).parse(fd.get('title'))
   const body=z.string().trim().min(1).max(20000).parse(fd.get('body'))
-  await confirmPlatformInsert((id,signal)=>s.from('knowledge_articles').insert({
+  const result=await platformFormWrite(()=>confirmPlatformInsert((id,signal)=>s.from('knowledge_articles').insert({
     id,
     event_id:eventRaw?uuid.parse(eventRaw):null,
     workplace_id:workplaceRaw?uuid.parse(workplaceRaw):null,
@@ -97,8 +107,10 @@ export async function createKnowledgeArticle(fd:FormData){
     offline_critical:fd.get('offline_critical')==='on',
     is_published:true,
     created_by:user.id,
-  }).select('id').retry(false).abortSignal(signal).maybeSingle())
+  }).select('id').retry(false).abortSignal(signal).maybeSingle()))
+  if(!result.saved)return result
   await refresh()
+  return result
 }
 
 export async function createQrResource(fd:FormData){
@@ -173,19 +185,22 @@ export async function updateAssetMetadata(fd:FormData){
   const id=uuid.parse(fd.get('item_id'))
   const reorder=z.coerce.number().int().min(0).max(100000).parse(fd.get('reorder_threshold')||0)
   const unit=String(fd.get('unit_cost')||'').trim()
-  const {error}=await s.rpc('upt_update_inventory_asset_form',{
+  const unitCost=unit?salesEuroToCents(unit,1_000_000_000):undefined
+  const dueAt=assetMaintenanceTimestamp(fd.get('maintenance_due_at'),fd.get('maintenance_occurrence'))
+  const result=await platformFormWrite(()=>platformOperationReceipt('upt_update_inventory_asset_form',null,signal=>s.rpc('upt_update_inventory_asset_form',{
     p_item:id,
     p_asset_code:String(fd.get('asset_code')||'').trim().slice(0,120)||undefined,
     p_barcode:String(fd.get('barcode')||'').trim().slice(0,200)||undefined,
     p_serial_number:String(fd.get('serial_number')||'').trim().slice(0,200)||undefined,
     p_location_label:String(fd.get('location_label')||'').trim().slice(0,300)||undefined,
-    p_maintenance_due_at:assetMaintenanceTimestamp(fd.get('maintenance_due_at'),fd.get('maintenance_occurrence')),
+    p_maintenance_due_at:dueAt,
     p_reorder_threshold:reorder,
-    p_unit_cost_cents:unit?Math.round(z.coerce.number().min(0).max(10000000).parse(unit)*100):undefined,
+    p_unit_cost_cents:unitCost,
     p_notes:String(fd.get('asset_notes')||'').trim().slice(0,4000)||undefined,
-  })
-  if(error)throw new Error('Assetgegevens konden niet worden opgeslagen.')
+  }).retry(false).abortSignal(signal)))
+  if(!result.saved)return result
   await refresh()
+  return result
 }
 
 
