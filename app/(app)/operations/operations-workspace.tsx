@@ -135,15 +135,15 @@ export async function OperationsWorkspace({searchParams,workspace='crew'}:{searc
   const showReviews=manager&&(isAdmin||pendingWorkplaceIds.length>0)
   const noReviews={data:[],unavailable:false,hasMore:false}
   const [pendingIns,pendingOuts]=showReviews?await Promise.all([
-    pendingShiftReviews((from,to)=>{
+    pendingShiftReviews((from,to,signal)=>{
       const query=s.from('check_ins').select('*').in('event_id',operationalEventIds).eq('status','pending').neq('user_id',current.id)
       if(!isAdmin)query.in('workplace_id',pendingWorkplaceIds).or('reviewer_kind.neq.admin,reviewer_kind.is.null')
-      return query.order('requested_at').order('id').range(from,to)
+      return query.order('requested_at').order('id').abortSignal(signal).range(from,to)
     }),
-    pendingShiftReviews((from,to)=>{
+    pendingShiftReviews((from,to,signal)=>{
       const query=s.from('check_outs').select('*').in('event_id',operationalEventIds).eq('status','pending').neq('user_id',current.id)
       if(!isAdmin)query.in('workplace_id',pendingWorkplaceIds).or('reviewer_kind.neq.admin,reviewer_kind.is.null')
-      return query.order('requested_at').order('id').range(from,to)
+      return query.order('requested_at').order('id').abortSignal(signal).range(from,to)
     }),
   ]):[noReviews,noReviews]
   if(pendingIns.unavailable||pendingOuts.unavailable)return readRetry('operations',workReadFailure)

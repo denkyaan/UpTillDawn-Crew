@@ -55,6 +55,7 @@ const crewLiveNotice={
  de:['Der Live-Personalstatus konnte nicht geladen werden. Versuche es erneut.','Der Live-Pausenstatus konnte nicht geladen werden. Versuche es erneut.'],
 }
 const approvalsOnly=process.env.UPT_OPERATIONS_PENDING_ONLY==='1'
+const approvalRecoveryOnly=process.env.UPT_OPERATIONS_PENDING_RECOVERY_ONLY==='1'
 const reproduceApprovalField=process.env.UPT_OPERATIONS_APPROVAL_FIELD_BEFORE==='1'
 const approvalFieldCopy={
  nl:['Reden voor afwijzing','Alleen verplicht als je de aanvraag afwijst.'],
@@ -136,6 +137,10 @@ try{
       if(directoryFixture)return r.fulfill({status:200,json:[{id:staff,full_name:'Synthetic Staff Name',phone_number:null,profile_photo_url:null}],headers})
      }
      if((key==='upt_manager_live_sessions'&&outage==='manager-hang')||(key==='upt_operational_alerts'&&outage==='alerts-hang'))return
+     if(key==='check_ins'&&loc.searchParams.get('status')==='eq.pending'){
+      if(outage==='pending-hang')return
+      if(outage==='pending-incomplete')return r.fulfill({status:200,json:{unexpected:true},headers})
+     }
      if((key==='events'&&outage==='events'&&loc.searchParams.get('select')==='*'&&loc.searchParams.has('start_at'))||
        (key==='responsible_assignments'&&outage==='scope'&&loc.searchParams.get('select')==='event_id'&&loc.searchParams.has('event_id'))||
        (key==='upt_shift_handovers'&&outage==='handover')||
@@ -195,6 +200,28 @@ try{
     const target=origin+'/operations'+query
     const office=origin+'/portals/administration/modules/operations'+query
     const start=async path=>{await evidence?.start(page);await goto(path)}
+    if(approvalRecoveryOnly){
+     checkApprovals=true
+     for(const [failure,path,portalRole] of [['pending-hang',target,'responsible_lead'],['pending-incomplete',office,'admin']]){
+      role=portalRole
+      outage=failure
+      await start(path)
+      const banner=page.locator('[data-operations-read-retry="operations"]')
+      const retryAction=banner.getByRole('link',{name:retry,exact:true})
+      await retryAction.waitFor({timeout:9500})
+      await banner.getByRole('status').getByText(failed,{exact:true}).waitFor()
+      assert.equal(await page.locator('#operations-approvals').count(),0)
+      assert.equal(page.url(),path)
+      outage=''
+      await touch(retryAction)
+      await page.locator('#operations-approvals').waitFor()
+      await banner.waitFor({state:'detached'})
+      assert.equal(page.url(),path)
+      assert.deepEqual(changes,[])
+      console.log('PASS pending approvals recover on the same route',failure,locale,mobile?'mobile':'desktop')
+     }
+     return
+    }
     const checkLive=async()=>{
      liveFixture=true
      role='responsible_lead'
