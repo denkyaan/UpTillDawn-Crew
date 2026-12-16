@@ -140,13 +140,13 @@ export function StaffTasksClient({userId,context}:{userId:string;context?:TaskCo
  useEffect(()=>{
   if(!active||loading||error||activeTaskKey!==taskKey)return
   const controller=new AbortController()
-  setInventory([]);setMovements([]);setEquipmentFailed(false);setEquipmentBusy(false)
   void loadStaffEquipmentStatus(userId,
    signal=>db.from("inventory_issues").select("id,item_id,user_id,quantity,outstanding_quantity,issued_at,notes").eq("user_id",userId).order("issued_at",{ascending:false}).limit(200).retry(false).abortSignal(signal),
    signal=>db.from("inventory_settlement_requests").select("id,issue_id,status,condition,quantity,notes,decision_note,user_id").eq("user_id",userId).order("created_at",{ascending:false}).limit(100).retry(false).abortSignal(signal),
    controller.signal,
   ).then(([issueRows,requestRows])=>{
    if(controller.signal.aborted)return
+   setInventory([]);setMovements([]);setEquipmentFailed(false);setEquipmentBusy(false)
    setIssues(issueRows);setRequests(requestRows);setEquipmentVerified(equipmentKey)
   },()=>{
    if(!controller.signal.aborted)setSettlementFailedKey(equipmentKey)
