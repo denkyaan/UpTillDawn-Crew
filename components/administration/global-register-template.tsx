@@ -44,10 +44,16 @@ const blank=():LayoutDraft=>({key:crypto.randomUUID(),id:null,name:'',revision:n
 
 type RpcResponse={data:unknown;error:{code?:string}|null}
 const layoutReadDeadline=7000
+const layoutWriteDeadline=15000
+const rejectedWrite=(code?:string)=>code==='22023'||code==='42501'
 async function rpc(name:keyof typeof layoutRpcs,args:Record<string,unknown>,signal?:AbortSignal){
  const request=(createClient().rpc as unknown as (name:string,args:Record<string,unknown>)=>
   PromiseLike<RpcResponse>&{abortSignal:(signal:AbortSignal)=>PromiseLike<RpcResponse>})(layoutRpcs[name],args)
  return signal?request.abortSignal(signal):request
+}
+
+function write(name:'save'|'pick',args:Record<string,unknown>){
+ return withRequestDeadline(layoutWriteDeadline,signal=>rpc(name,args,signal))
 }
 
 async function list(station:Station,parent?:AbortSignal):Promise<LayoutSummary[]>{
@@ -128,7 +134,7 @@ export function GlobalRegisterTemplate({locale}:{locale:Locale}){
   setLibrary(prev=>prev?.draft.key===key?{...prev,draft:change(prev.draft)}:prev)
  }
  async function choose(id:string|null){
-  if((id!==null&&draft?.id===id)||!current||!canLeave())return
+  if((id!==null&&draft?.id===id)||!current||mustReload||!canLeave())return
   busy.current=true;setPending(true);setStatus(null)
   try{
    const next=id?await load(id,station):blank()
@@ -145,9 +151,9 @@ export function GlobalRegisterTemplate({locale}:{locale:Locale}){
      description:tile.description,color:tile.color??null,price:tile.station==='bar'?tile.voucherPrice:tile.priceCents,
      ...(tile.photo?{photo:tile.photo}:{})}))}
    if(new TextEncoder().encode(JSON.stringify(payload)).length>2*1024*1024){setStatus(layoutStatus.size);return}
-   const response=await rpc('save',payload)
+   const response=await write('save',payload)
    if(response.error?.code==='40001'){setStatus(layoutStatus.conflict);return}
-   if(response.error)throw Error('layout not saved')
+   if(response.error){setStatus(rejectedWrite(response.error.code)?layoutStatus.error:layoutStatus.unconfirmed);return}
    const saved=confirmedSave(response.data,payload)
    if(!saved||(!payload.p_layout&&current.layouts.some(x=>x.id===saved.id))){
     // An ambiguous acknowledgement is not proof of failure or success. Keep
@@ -160,21 +166,24 @@ export function GlobalRegisterTemplate({locale}:{locale:Locale}){
    const verified=await load(saved.id,station).then(value=>({...value,key:draft.key})).catch(()=>fallback)
    setLibrary({station,layouts:[...layouts,saved].sort((a,b)=>a.name.localeCompare(b.name,locale)),draft:verified})
    setStatus(layoutStatus.saved)
-  }catch{setStatus(layoutStatus.error)}
+  }catch{setStatus(layoutStatus.unconfirmed)}
   finally{busy.current=false;setPending(false)}
  }
  async function pickDefault(){
-  if(!draft?.id||!current||draft.dirty||editing||draft.isDefault||busy.current)return
+  if(!draft?.id||!current||draft.dirty||editing||draft.isDefault||busy.current||mustReload)return
   busy.current=true;setPending(true);setStatus(null)
   try{
-   const response=await rpc('pick',{p_station:station,p_layout:draft.id})
-   if(response.error)throw Error('layout not set as default')
+   const response=await write('pick',{p_station:station,p_layout:draft.id})
+   if(response.error){setStatus(rejectedWrite(response.error.code)?layoutStatus.error:layoutStatus.unconfirmed);return}
    const layouts=await list(station)
    const matching=layouts.find(x=>x.id===draft.id)
-   if(!matching?.isDefault)throw Error('default missing')
-   setLibrary({station,layouts,draft:{...draft,...matching}})
+   if(matching?.isDefault!==true){setStatus(layoutStatus.unconfirmed);return}
+   // Setting the default does not replace the visible tiles. Never attach a
+   // colleague's newer revision to this stale tile draft.
+   if(matching.revision!==draft.revision||matching.name!==draft.name){setStatus(layoutStatus.conflict);return}
+   setLibrary({station,layouts,draft:{...draft,isDefault:true}})
    setStatus(layoutStatus.selected)
-  }catch{setStatus(layoutStatus.error)}
+  }catch{setStatus(layoutStatus.unconfirmed)}
   finally{busy.current=false;setPending(false)}
  }
 
@@ -189,15 +198,15 @@ export function GlobalRegisterTemplate({locale}:{locale:Locale}){
   {!draft&&status!=='failed'&&<p role="status">{copy.loading}</p>}
   {draft&&current&&<>
    <div className="flex flex-wrap items-end gap-3">
-    <label className="grid gap-1">{copy.choose}<select aria-label={copy.choose} value={draft.id??''} disabled={pending} className="rounded border bg-background p-2"
+    <label className="grid gap-1">{copy.choose}<select aria-label={copy.choose} value={draft.id??''} disabled={pending||mustReload} className="rounded border bg-background p-2"
      onChange={event=>void choose(event.currentTarget.value||null)}>
      <option value="">{copy.new}</option>
      {current.layouts.map(layout=><option key={layout.id} value={layout.id}>{layout.name}{layout.isDefault?' · '+copy.defaultLabel:''}</option>)}
     </select></label>
-    <button type="button" className="rounded border px-3 py-2" disabled={pending} onClick={()=>void choose(null)}>{copy.new}</button>
+    <button type="button" className="rounded border px-3 py-2" disabled={pending||mustReload} onClick={()=>void choose(null)}>{copy.new}</button>
     <label className="grid gap-1">{copy.name}<input value={draft.name} maxLength={80} disabled={pending} className="rounded border bg-background p-2"
      onChange={event=>{const name=event.currentTarget.value;update(draft.key,d=>({...d,name,dirty:true}));if(!mustReload)setStatus(null)}}/></label>
-    {draft.id&&<button type="button" className="rounded border px-3 py-2" disabled={pending||editing||draft.dirty||draft.isDefault}
+    {draft.id&&<button type="button" className="rounded border px-3 py-2" disabled={pending||editing||draft.dirty||draft.isDefault||mustReload}
      onClick={()=>void pickDefault()}>{draft.isDefault?copy.defaultLabel:copy.pick}</button>}
    </div>
    <div className="flex flex-wrap items-center gap-2">
