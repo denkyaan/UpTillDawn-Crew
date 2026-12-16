@@ -24,7 +24,7 @@ const stubs={
 }
 async function loadHandlers(){
  const {outputFiles}=await build({
-  stdin:{contents:`export { ${names.join(',')}, archiveEventDocument, removeTaskAssignment, removeOperationalChecklistItem, reopenOperationalChecklistItem } from './lib/actions/uptilldawn.ts';
+  stdin:{contents:`export { ${names.join(',')}, archiveEventDocument, createBriefing, createPersonalInstruction, removeTaskAssignment, removeOperationalChecklistItem, reopenOperationalChecklistItem } from './lib/actions/uptilldawn.ts';
    export {nativeWaveNineResponse as nativeText} from './modern/src/api/native-wave-nine-safe-actions.ts';
    export {finalCrewActionResponse as nativeFile} from './modern/src/api/native-final-crew-actions.ts';
    export {megaOperationsResponse as nativeArchive} from './modern/src/api/native-mega-operations-actions.ts';`,resolveDir:process.cwd()},
@@ -55,7 +55,7 @@ function fields(name,invalid=false){
 }
 function fixture(mode){
  const calls=[],uploads=new Set()
- let row=null,scope=null
+ let row=null,scope=null,workId=null
  const fetch=async(raw,options)=>{
   const url=new URL(raw)
   assert.equal(url.origin,server,'requests must stay isolated')
@@ -69,9 +69,31 @@ function fixture(mode){
   if(path.startsWith('/storage/v1/object/work-media/')){
    assert.equal(options.method,'POST')
    const object=path.split('/work-media/')[1]
-   assert.ok(object.startsWith(actor+'/document/'))
+   const scoped=mode.startsWith('instruction-')?actor+'/'+(mode.endsWith('personal')?'instruction':'briefing')+'/'+workId+'/':actor+'/document/'
+   assert.ok(object.startsWith(scoped))
    calls.push(['upload',object]);uploads.add(object)
    return Response.json({Key:'work-media/'+object})
+  }
+  if(mode.startsWith('instruction-')){
+   if(path.endsWith('/event_members'))return Response.json({user_id:foreign})
+   if(path.endsWith('/briefings')||path.endsWith('/personal_instructions')){
+    calls.push(['parent',path,options.method])
+    assert.equal(options.method,'POST')
+    const body=JSON.parse(options.body)
+    workId=body.id
+    assert.match(workId,/^[0-9a-f-]{36}$/)
+    assert.equal(body.created_by,actor)
+    assert.equal(body.event_id,event)
+    assert.equal(body.workplace_id,desk)
+    if(path.endsWith('/personal_instructions'))assert.equal(body.user_id,foreign)
+    if(mode.includes('interrupt'))throw Error('fixture interrupted')
+    return Response.json(mode.includes('wrong')?{id:receipt}:{id:workId})
+   }
+   if(path.endsWith('/work_attachments')){
+    if(options.method==='HEAD')return new Response(null,{headers:{'Content-Range':'*/0'}})
+    calls.push(['metadata'])
+    return Response.json(null)
+   }
   }
   if(path.endsWith('/checklist_items')){
    const item=mode==='checklist-wrong-row'?foreign:receipt
@@ -285,6 +307,27 @@ test('Checklist item removal and reopening do not delete scoped evidence after a
      assert.deepEqual(next.calls,calls)
     }finally{delete globalThis.__documentFixtureClient}
    }
+  }
+ }
+})
+
+
+test('original briefing and personal instruction only attach after their exact generated ID is confirmed',async()=>{
+ const handlers=await loadHandlers()
+ for(const [action,kind] of [['createBriefing','briefing'],['createPersonalInstruction','personal']]){
+  for(const outcome of ['exact','wrong','interrupt','invalid-input']){
+   const {db,calls,uploads}=fixture('instruction-'+outcome+'-'+kind)
+   const data=new FormData()
+   for(const [key,value] of Object.entries({event_id:event,workplace_id:desk,user_id:foreign,title:'Fixture instruction',body:'Fixture details'}))data.set(key,value)
+   data.set('briefing_document',new File(['Fixture'], 'fixture.txt',{type:'text/plain'}))
+   globalThis.__documentFixtureClient=db
+   try{
+    if(outcome==='exact')await handlers[action](data)
+    else if(outcome==='invalid-input'){data.set('title','');await assert.rejects(handlers[action](data),{name:'ZodError'})}
+    else await assert.rejects(handlers[action](data),{name:'WorkAttachmentUnconfirmed'})
+    assert.deepEqual(calls.map(x=>x[0]),outcome==='invalid-input'?[]:outcome==='exact'?['parent','upload','metadata']:['parent'])
+    assert.equal(uploads.size,outcome==='exact'?1:0)
+   }finally{delete globalThis.__documentFixtureClient}
   }
  }
 })

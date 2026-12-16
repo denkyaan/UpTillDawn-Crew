@@ -2,7 +2,7 @@
 import {priceListDocumentTitle} from '../../../lib/crew/price-list-document-title.ts'
 import {saveTaskAssignments,TaskSaveUnconfirmed,taskWriteUnconfirmed} from "../../../lib/crew/task-assignment-confirmation.ts"
 import {confirmDriverTripSave} from "../../../lib/operations/driver-trip-save-receipt.ts"
-import {confirmWorkAttachment,editWorkWithAttachments,WorkAttachmentUnconfirmed,workAttachmentUnconfirmedResponse} from "../../../lib/crew/work-attachment-confirmation.ts"
+import {confirmWorkAttachment,confirmWorkInstructionCreation,editWorkWithAttachments,WorkAttachmentUnconfirmed,workAttachmentUnconfirmedResponse} from "../../../lib/crew/work-attachment-confirmation.ts"
 import {CREW_ATTACHMENT_BATCH_LIMIT,CREW_BRIEFING_BODY_LIMIT} from "../../../lib/crew-briefing-template.ts"
 import {parseBrusselsRosterTime} from "../../../lib/administration/roster-local-time.ts"
 import {confirmUploadedEventDocument,eventDocumentUnconfirmedResponse,EventDocumentUnconfirmed} from "../../../lib/crew/event-document-write-confirmation.ts"
@@ -138,14 +138,13 @@ async function briefing(fd:FormData,db:MegaDb,a:AuthContext,action:string){
  }
  const changes={title:title.parse(fd.get("title")),body:longText.parse(fd.get("body"))}
  if(create){
-  const {data,error}=await db.from(table).insert({
-   event_id:event,workplace_id:workplace,...changes,created_by:a.id,
+  const parentId=crypto.randomUUID()
+  await confirmWorkInstructionCreation(parentId,signal=>db.from(table).insert({
+   id:parentId,event_id:event,workplace_id:workplace,...changes,created_by:a.id,
    ...(personal?{user_id:target}:{})
-  }).select("id").single()
-  if(error||!data)throw Error("Instruction insertion failed")
-  id=uuid(data.id)
-  try{await uploadWorkFiles(db,a.id,{type:personal?"instruction":"briefing",id},files)}
-  catch(e){if(!(e instanceof WorkAttachmentUnconfirmed))await db.from(table).delete().eq("id",id);throw e}
+  }).select("id").retry(false).abortSignal(signal).single())
+  try{await uploadWorkFiles(db,a.id,{type:personal?"instruction":"briefing",id:parentId},files)}
+  catch(e){if(!(e instanceof WorkAttachmentUnconfirmed))await db.from(table).delete().eq("id",parentId);throw e}
  }else{
   const paths=await uploadWorkFiles(db,a.id,{type:personal?"instruction":"briefing",id:id!},files)
   await editWorkWithAttachments(paths,{id:id!,...changes},signal=>db.from(table).update(changes)

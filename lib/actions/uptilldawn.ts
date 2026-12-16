@@ -26,7 +26,7 @@ import { declineRequiresReason } from '@/lib/crew-self-service'
 import {emergencyDialNumber} from '@/lib/emergency-mode'
 import { safeUploadName, validateUploadSecurity } from '@/lib/upload-security'
 import {archiveEventDocumentAndCleanup,confirmUploadedEventDocument,type DocumentDb} from '@/lib/crew/event-document-write-confirmation'
-import {confirmWorkAttachment,editWorkWithAttachments,WorkAttachmentUnconfirmed,type WorkAttachmentDb} from '@/lib/crew/work-attachment-confirmation'
+import {confirmWorkAttachment,confirmWorkInstructionCreation,editWorkWithAttachments,WorkAttachmentUnconfirmed,type WorkAttachmentDb} from '@/lib/crew/work-attachment-confirmation'
 const uuid=z.string().uuid()
 const text=z.string().trim().min(1).max(200)
 async function adminClient(){
@@ -579,16 +579,19 @@ export async function createBriefing(fd:FormData){
  }
  await requireEventManager(s,user.id,profile.role,eventId)
  await requireFeature(s,profile.role,'briefings',eventId,workplaceId)
- const {data,error}=await s.from('briefings').insert({
+ const title=text.parse(fd.get('title'))
+ const body=z.string().trim().min(1).max(CREW_BRIEFING_BODY_LIMIT).parse(fd.get('body'))
+ const id=crypto.randomUUID()
+ await confirmWorkInstructionCreation(id,signal=>s.from('briefings').insert({
+  id,
   event_id:eventId,
   workplace_id:workplaceId,
-  title:text.parse(fd.get('title')),
-  body:z.string().trim().min(1).max(CREW_BRIEFING_BODY_LIMIT).parse(fd.get('body')),
+  title,
+  body,
   created_by:user.id,
- }).select('id').single()
- check(error);if(!data)throw new Error('Instructie kon niet worden aangemaakt.')
- try{await uploadWorkPhotos(s,user.id,{type:'briefing',id:data.id},files)}
- catch(error){if(!(error instanceof WorkAttachmentUnconfirmed))await s.from('briefings').delete().eq('id',data.id);throw error}
+ }).select('id').retry(false).abortSignal(signal).single())
+ try{await uploadWorkPhotos(s,user.id,{type:'briefing',id},files)}
+ catch(error){if(!(error instanceof WorkAttachmentUnconfirmed))await s.from('briefings').delete().eq('id',id);throw error}
  await revalidatePath('/briefings')
 }
 export async function createPersonalInstruction(fd:FormData){
@@ -614,17 +617,20 @@ export async function createPersonalInstruction(fd:FormData){
   .eq('user_id',targetUser)
   .maybeSingle()
  check(memberError);if(!member)throw new Error('Selecteer personeel dat aan dit evenement is toegewezen.')
- const {data,error}=await s.from('personal_instructions').insert({
+ const title=text.parse(fd.get('title'))
+ const body=z.string().trim().min(1).max(CREW_BRIEFING_BODY_LIMIT).parse(fd.get('body'))
+ const id=crypto.randomUUID()
+ await confirmWorkInstructionCreation(id,signal=>s.from('personal_instructions').insert({
+  id,
   event_id:eventId,
   workplace_id:workplaceId,
   user_id:targetUser,
-  title:text.parse(fd.get('title')),
-  body:z.string().trim().min(1).max(CREW_BRIEFING_BODY_LIMIT).parse(fd.get('body')),
+  title,
+  body,
   created_by:user.id,
- }).select('id').single()
- check(error);if(!data)throw new Error('Persoonlijke instructie kon niet worden aangemaakt.')
- try{await uploadWorkPhotos(s,user.id,{type:'instruction',id:data.id},files)}
- catch(error){if(!(error instanceof WorkAttachmentUnconfirmed))await s.from('personal_instructions').delete().eq('id',data.id);throw error}
+ }).select('id').retry(false).abortSignal(signal).single())
+ try{await uploadWorkPhotos(s,user.id,{type:'instruction',id},files)}
+ catch(error){if(!(error instanceof WorkAttachmentUnconfirmed))await s.from('personal_instructions').delete().eq('id',id);throw error}
  await revalidatePath('/briefings')
 }
 export async function updateBriefing(fd:FormData){

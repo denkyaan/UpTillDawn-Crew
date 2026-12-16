@@ -6,7 +6,7 @@ import {finalCrewActionResponse} from '../src/api/native-final-crew-actions.ts'
 const key=n=>'91000000-0000-4000-8000-'+String(n).padStart(12,'0')
 const [actor,event,parent,person,record]=[1,2,3,4,5].map(key)
 const origin='https://fixture.invalid'
-function fixture({reported='lost',observed={},commit=true,updateError=null,updateReceipt="exact"}={}){
+function fixture({reported='lost',observed={},commit=true,updateError=null,updateReceipt="exact",creationReceipt="exact"}={}){
  const changes=[],reads=[],objects=new Set()
  let attachment=null
  const db={
@@ -28,7 +28,11 @@ function fixture({reported='lost',observed={},commit=true,updateError=null,updat
     retry(flag){noRetry=flag===false;return q},
     abortSignal(signal){aborted=signal instanceof AbortSignal;return q},
     async single(){
-     if(mode==='insert'){changes.push([mode,table]);return {data:{id:parent},error:null}}
+     if(mode==='insert'){
+      changes.push([mode,table,value.id]);assert.equal(noRetry&&aborted,true)
+      if(creationReceipt==='interrupted')throw Error('Fixture connection interrupted')
+      return {data:creationReceipt==='exact'?{id:value.id}:creationReceipt,error:null}
+     }
      return {data:{id:parent,event_id:event,workplace_id:null},error:null}
     },
     async maybeSingle(){
@@ -98,8 +102,9 @@ test('lost attachment acknowledgements recover an exact existing signed link wit
   assert.equal(f.changes.filter(([verb,table])=>verb==='insert'&&table==='work_attachments').length,1)
   assert.equal(f.changes.some(([verb])=>verb==='remove'||verb==='delete'),false)
   const [path]=f.objects
-  assert.ok(path.startsWith(actor+'/'+type+'/'+parent+'/'))
-  assert.deepEqual(f.reads[0].filters,[[k,parent],['storage_path',path],['uploaded_by',actor]])
+  const savedParent=name==='createBriefing'||name==='createPersonalInstruction'?f.changes[0][2]:parent
+  assert.ok(path.startsWith(actor+'/'+type+'/'+savedParent+'/'))
+  assert.deepEqual(f.reads[0].filters,[[k,savedParent],['storage_path',path],['uploaded_by',actor]])
   assert.equal(f.reads[0].noRetry,true)
   assert.equal(f.reads[0].aborted,true)
  }
@@ -130,7 +135,7 @@ test('definite rejection rolls back only the new unlinked file and fresh briefin
  const f=fixture({commit:false,reported:'reject'})
  const result=await post(f,'createBriefing')
  assert.equal(result.status,422)
- assert.deepEqual(f.changes,[['insert','briefings'],['upload','work-media'],['insert','work_attachments'],
+ assert.deepEqual(f.changes.map(x=>x.slice(0,2)),[['insert','briefings'],['upload','work-media'],['insert','work_attachments'],
   ['remove','work-media'],['delete','briefings']])
  assert.deepEqual(f.reads,[])
  assert.equal(f.objects.size,0)
@@ -148,5 +153,18 @@ test('briefing and personal instruction edits reject empty or mismatched saved r
   assert.equal(f.objects.size,1)
   assert.equal(f.changes.filter(([verb])=>verb==='update').length,1)
   assert.equal(f.changes.some(([verb])=>verb==='remove'||verb==='delete'),false)
+ }
+})
+
+
+test('unknown briefing creation leaves the selected scope alone and never uploads or rolls back',async()=>{
+ for(const name of ['createBriefing','createPersonalInstruction'])for(const creationReceipt of [null,{id:record},'interrupted']){
+  const f=fixture({creationReceipt})
+  const reply=await post(f,name)
+  assert.equal(reply.status,409)
+  assert.equal((await reply.json()).code,'work_attachment_unconfirmed')
+  assert.equal(f.changes.length,1,name)
+  assert.match(f.changes[0][2],/^[0-9a-f-]{36}$/)
+  assert.equal(f.objects.size,0)
  }
 })

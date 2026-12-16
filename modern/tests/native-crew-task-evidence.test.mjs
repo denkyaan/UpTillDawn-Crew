@@ -47,7 +47,7 @@ function fixture({unavailable=false,assignmentFails=false,assignmentUnknown=fals
     single:async()=>{
      if(operation==='insert'){
       changes.push([operation,table,payload]); assert.equal(table,'briefings')
-      return {data:{id:briefing},error:null}
+      return {data:{id:payload.id},error:null}
      }
      reads.push([table,filters])
      assert.ok(['workplaces','briefings'].includes(table))
@@ -103,7 +103,9 @@ test('new briefing stays on its workplace event and an edit checks the exact bri
  const f=fixture()
  const fields=[['title','  Crew briefing '],['body',' Veiligheidsinstructies lezen ']]
  assert.equal((await call(f,'createBriefing',[...fields,['workplace_id',workplace]])).status,200)
- assert.deepEqual(f.changes,[['insert','briefings',{event_id:event,workplace_id:workplace,title:'Crew briefing',body:'Veiligheidsinstructies lezen',created_by:actor}]])
+ const id=f.changes[0][2].id
+ assert.match(id,/^[0-9a-f-]{36}$/)
+ assert.deepEqual(f.changes,[['insert','briefings',{id,event_id:event,workplace_id:workplace,title:'Crew briefing',body:'Veiligheidsinstructies lezen',created_by:actor}]])
  const w=fixture({updateFails:true})
  assert.equal((await call(w,'updateBriefing',[...fields,['id',briefing]])).status,422)
  assert.deepEqual(w.reads,[['briefings',[['id',briefing]]]])
