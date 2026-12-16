@@ -142,3 +142,22 @@ test("both AI endpoints are isolated from legacy Worker for anonymous requests",
  }
  assert.equal(proxy,0)
 })
+
+test('Main code and edit proposals stop waiting once and never apply a late response',async t=>{
+ t.mock.timers.enable({apis:['setTimeout']})
+ for(const [path,payload] of [['/api/god/code-assistant',source],['/api/edit-assistant',edit]]){
+  const f=fixture(true)
+  let start,finish,called=0
+  const began=new Promise(resolve=>{start=resolve})
+  const pending=call(f,path,payload,{run:()=>{called++;start();return new Promise(resolve=>{finish=resolve})}})
+  await began
+  t.mock.timers.tick(18_000)
+  const response=await pending
+  assert.equal(response.status,504)
+  assert.equal(response.headers.get('cache-control'),'private, no-store')
+  assert.match((await response.json()).error,/niet op tijd/)
+  finish({response:{answer:'Late result',changes:[],patches:[]}})
+  assert.equal(called,1)
+  assert.ok(f.calls.every(([name])=>['upt_god_session_valid','upt_current_is_owner'].includes(name)))
+ }
+})

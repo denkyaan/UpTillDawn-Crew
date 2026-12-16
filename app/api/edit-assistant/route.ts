@@ -1,3 +1,4 @@
+import {awaitMakerProposal,MakerProposalWaitError} from "@/lib/maker-proposal-wait"
 import { getCloudflareContext } from "@opennextjs/cloudflare"
 import { z } from "zod"
 import { readStrictJson } from "@/lib/strict-json-body"
@@ -157,7 +158,8 @@ export async function POST(request:Request){
   ].join("\n")
 
   try{
-    const raw=await ai.run("@cf/meta/llama-3.3-70b-instruct-fp8-fast",{
+    const model=ai
+    const raw=await awaitMakerProposal(request,()=>model.run("@cf/meta/llama-3.3-70b-instruct-fp8-fast",{
       messages:[
         {role:"system",content:system},
         {role:"user",content:JSON.stringify({
@@ -173,7 +175,7 @@ export async function POST(request:Request){
       },
       max_tokens:700,
       temperature:0.1,
-    })
+    }))
 
     const result=normalizeAiResult(raw)
     if(!result){
@@ -189,6 +191,7 @@ export async function POST(request:Request){
       provider:"cloudflare-workers-ai",
     })
   }catch(error){
+    if(error instanceof MakerProposalWaitError)return Response.json({error:error.message},{status:error.status,headers:{"Cache-Control":"no-store"}})
     const message=error instanceof Error?error.message:"unknown"
     console.error("[Edit assistant] Workers AI request failed",{message})
     const quota=/neuron|quota|limit|capacity|429|3040/i.test(message)

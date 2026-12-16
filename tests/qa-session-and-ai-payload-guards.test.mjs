@@ -32,7 +32,9 @@ test('resource-heavy AI APIs must parse bounded JSON before database fan-out or 
   assert.ok(source.includes(`readStrictJson(request,${limit})`))
   assert.doesNotMatch(source,/await request\.json\(\)/)
   assert.match(source,/status:error instanceof Error&&error\.message==='too_large'\?413:400/)
-  assert.ok(source.indexOf(`readStrictJson(request,${limit})`)<source.indexOf('ai.run('))
+  const modelCall=source.search(/\b(?:ai|model)\.run\(/)
+  assert.ok(modelCall>=0)
+  assert.ok(source.indexOf(`readStrictJson(request,${limit})`)<modelCall)
  }
  assert.ok(admin.indexOf('readStrictJson(request,32_768)')<admin.indexOf("s.from('events')"))
  const firstAdministrationRead=administration.indexOf('db.from("admin_roster_proposals")')
