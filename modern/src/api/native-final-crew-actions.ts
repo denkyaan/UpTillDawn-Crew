@@ -1,8 +1,7 @@
-import {saveTaskAssignments,TaskSaveUnconfirmed} from "../../../lib/crew/task-assignment-confirmation.ts"
-import {confirmDriverTripSave,driverTripSaveCopy} from "../../../lib/operations/driver-trip-save-receipt.ts"
+import {saveTaskAssignments,TaskSaveUnconfirmed,taskWriteUnconfirmed} from "../../../lib/crew/task-assignment-confirmation.ts"
+import {confirmDriverTripSave} from "../../../lib/operations/driver-trip-save-receipt.ts"
 import {confirmWorkAttachment,editWorkWithAttachments,WorkAttachmentUnconfirmed,workAttachmentUnconfirmedResponse} from "../../../lib/crew/work-attachment-confirmation.ts"
 import {CREW_ATTACHMENT_BATCH_LIMIT,CREW_BRIEFING_BODY_LIMIT} from "../../../lib/crew-briefing-template.ts"
-import {parseAcceptLanguage,parseUiLocale} from "../../../lib/locale-preferences.ts"
 import {parseBrusselsRosterTime} from "../../../lib/administration/roster-local-time.ts"
 import {confirmUploadedEventDocument,eventDocumentUnconfirmedResponse,EventDocumentUnconfirmed} from "../../../lib/crew/event-document-write-confirmation.ts"
 // Final native action bundle — original crew briefings, personal instructions,
@@ -252,13 +251,6 @@ async function routeEstimate(key:string,from:{latitude:number;longitude:number},
  return {minutes:Math.max(1,Math.ceil(props.time/60)),kilometers:Math.round(props.distance/10)/100}
 }
 class DriverTripUnconfirmed extends Error{}
-function taskWriteUnconfirmed(request:Request,code:string){
- const language=request.headers.get("cookie")?.split(";").map(x=>x.trim())
-  .find(x=>x.startsWith("uptilldawn-language="))?.slice("uptilldawn-language=".length)
- const locale=parseUiLocale(language)??parseAcceptLanguage(request.headers.get("accept-language"))??"nl"
- return Response.json({code,error:driverTripSaveCopy[locale]},
-  {status:409,headers:{"Cache-Control":"private, no-store"}})
-}
 async function driver(fd:FormData,db:MegaDb,a:AuthContext,geoKeySource:string|(()=>Promise<string>)){
  if(!await approvedAdmin(db,a))throw Error("Admin privilege required")
  const shiftId=uuid(fd.get("shift_id"))
@@ -349,7 +341,7 @@ export async function finalCrewActionResponse(
   if(error instanceof WorkAttachmentUnconfirmed)return workAttachmentUnconfirmedResponse(req)
   if(error instanceof EventDocumentUnconfirmed)return eventDocumentUnconfirmedResponse(req)
   if(error instanceof DriverTripUnconfirmed)return taskWriteUnconfirmed(req,"driver_trip_unconfirmed")
-  if(error instanceof TaskSaveUnconfirmed)return taskWriteUnconfirmed(req,"task_save_unconfirmed")
+  if(error instanceof TaskSaveUnconfirmed)return taskWriteUnconfirmed(req)
   return failure(422,"action_failed")
  }
 }

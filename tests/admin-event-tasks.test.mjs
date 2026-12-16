@@ -47,7 +47,7 @@ test('admin task assignment changes require authorization and audited RPCs',()=>
  assert.ok(page.includes('upt_remove_task_assignment'))
  assert.ok(page.includes('revalidatePath("/admin/management/event-tasks")'))
  assert.ok(page.includes('assignmentOverflow'))
- assert.ok(page.includes('action={updateAssignment}'))
+ assert.ok(page.includes('createAction={updateAssignment}'))
 })
 
 test('admin assignment lists show staff names and fail closed on incomplete directory',()=>{
@@ -57,7 +57,7 @@ test('admin assignment lists show staff names and fail closed on incomplete dire
 })
 
 test('task editing uses authenticated audited RPC and bounded fields',()=>{
- assert.ok(page.includes('action={editEventTask}'))
+ assert.ok(page.includes('createAction={editEventTask}'))
  assert.ok(page.includes('upt_admin_update_event_task'))
  assert.ok(page.includes('title.length>200||description.length>4000'))
  assert.ok(page.includes('revalidatePath("/tasks")'))

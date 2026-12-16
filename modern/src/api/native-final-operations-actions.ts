@@ -1,3 +1,5 @@
+import {confirmAdditionalTaskAssignment,confirmEventTaskEdit,TaskSaveUnconfirmed,taskWriteUnconfirmed} from "../../../lib/crew/task-assignment-confirmation.ts"
+import {withRequestDeadline} from "../../../lib/request-deadline.ts"
 import {parseAcceptLanguage,parseUiLocale} from "../../../lib/locale-preferences.ts"
 import {administrationDraftLocation} from "../../../lib/administration/event-draft-location.ts"
 import {administrationDraftReturnPath} from "../../../lib/administration/event-draft-return.ts"
@@ -128,22 +130,36 @@ export async function finalOperationsActionResponse(
   switch(name){
    case "updateAssignment":{
     const remove=fd.get("operation")==="remove"
-    if(remove)chk(await client.rpc("upt_remove_task_assignment",{
-     p_assignment:uuid(fd.get("assignment_id"))
-    }))
-    else{
+    if(remove){
+     const assignment=uuid(fd.get("assignment_id"))
+     const target=await withRequestDeadline(6000,signal=>client.from("task_assignments")
+      .select("id,tasks(event_id)").eq("id",assignment).retry(false).abortSignal(signal).maybeSingle()) as
+      {data:{id?:unknown;tasks?:{event_id?:unknown}}|null;error:unknown}
+     if(target.error!==null||target.data?.id!==assignment||!target.data.tasks?.event_id)throw Error("Event task required")
+     const result=await withRequestDeadline(8000,()=>client.rpc("upt_remove_task_assignment",{p_assignment:assignment}))
+     if(result.error!==null||result.data!==null)throw new TaskSaveUnconfirmed()
+    }else{
      const task=uuid(fd.get("task_id")),user=uuid(fd.get("user_id"))
-     const {data,error}=await client.from("tasks").select("event_id").eq("id",task).maybeSingle()
-     if(error||!data?.event_id)throw Error("Event task required")
-     chk(await client.rpc("upt_assign_task",{p_task:task,p_user:user}))
+     const target=await withRequestDeadline(6000,signal=>client.from("tasks").select("id,event_id")
+      .eq("id",task).retry(false).abortSignal(signal).maybeSingle()) as {data:{id?:unknown;event_id?:unknown}|null;error:unknown}
+     if(target.error!==null||target.data?.id!==task||!target.data.event_id)throw Error("Event task required")
+     if(!await confirmAdditionalTaskAssignment(task,user,
+      (id,recipient)=>client.rpc("upt_assign_task",{p_task:id,p_user:recipient}),
+      (id,recipient,signal)=>client.from("task_assignments").select("id,task_id,user_id")
+       .eq("task_id",id).eq("user_id",recipient).retry(false).abortSignal(signal).maybeSingle(),
+     ))throw Error("Task assignment update failed")
     }
-    break
+    return done({saved:true})
    }
    case "editEventTask":{
     const task=uuid(fd.get("task_id")),title=str(fd,"title"),description=String(fd.get("description")||"")
     if(!title||title.length>200||description.length>4000)throw Error("Invalid task")
-    chk(await client.rpc("upt_admin_update_event_task",{p_task:task,p_title:title,p_description:description}))
-    break
+    if(!await confirmEventTaskEdit({id:task,title,description},
+     ()=>client.rpc("upt_admin_update_event_task",{p_task:task,p_title:title,p_description:description}),
+     signal=>client.from("tasks").select("id,event_id,title,description").eq("id",task)
+      .retry(false).abortSignal(signal).maybeSingle(),
+    ))throw Error("Task update failed")
+    return done({saved:true})
    }
    case "assignPromotionTask":{
     if(fd.get("operation")==="classify"){
@@ -301,6 +317,7 @@ export async function finalOperationsActionResponse(
   return done()
  }catch(error){
   if(error instanceof PromotionPhotoUnconfirmed)return promotionPhotoResponse(req)
+  if(error instanceof TaskSaveUnconfirmed)return taskWriteUnconfirmed(req)
   return failure(422,"action_failed")
  }
 }

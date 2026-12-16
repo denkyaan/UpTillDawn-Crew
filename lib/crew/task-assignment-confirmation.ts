@@ -1,3 +1,5 @@
+import {parseAcceptLanguage,parseUiLocale} from '../locale-preferences.ts'
+import {driverTripSaveCopy} from '../operations/driver-trip-save-receipt.ts'
 import {withRequestDeadline} from '../request-deadline.ts'
 
 type Result={data?:unknown;error?:unknown}
@@ -10,7 +12,13 @@ function rejected(error:unknown){
  return !!error&&typeof error==='object'&&'code' in error&&typeof error.code==='string'&&rejectionCodes.has(error.code)
 }
 export class TaskSaveUnconfirmed extends Error{
- constructor(){super('Opslag niet bevestigd. Controleer Taken vóór je opnieuw probeert.',{cause:'task_save_unconfirmed'})}
+ constructor(){super(driverTripSaveCopy.nl,{cause:'task_save_unconfirmed'})}
+}
+export function taskWriteUnconfirmed(request:Request,code='task_save_unconfirmed'){
+ const cookie=request.headers.get('cookie')?.split(';').map(part=>part.trim())
+  .find(part=>part.startsWith('uptilldawn-language='))?.slice('uptilldawn-language='.length)
+ const locale=parseUiLocale(cookie)??parseAcceptLanguage(request.headers.get('accept-language'))??'nl'
+ return Response.json({code,error:driverTripSaveCopy[locale]},{status:409,headers:{'Cache-Control':'private, no-store'}})
 }
 type TaskSave={
  create:()=>PromiseLike<Result>
@@ -29,6 +37,34 @@ async function receipt(write:()=>PromiseLike<Result>,timeout:number){
  return null
 }
 
+export async function confirmAdditionalTaskAssignment(
+ task:string,recipient:string,assign:TaskSave['assign'],read:TaskSave['read'],writeMs=8000,readMs=6000,
+){
+ const assignment=await receipt(()=>assign(task,recipient),writeMs)
+ if(assignment!==null)return assignment!==false
+ try{
+  const result=await withRequestDeadline(readMs,signal=>read(task,recipient,signal))
+  const row=result?.data as {id?:unknown;task_id?:unknown;user_id?:unknown}|null
+  if(result?.error===null&&isId(row?.id)&&row?.task_id===task&&row.user_id===recipient)return true
+ }catch{/* Stop without replaying the write. */}
+ throw new TaskSaveUnconfirmed()
+}
+
+type TaskEdit={id:string;title:string;description:string}
+export async function confirmEventTaskEdit(
+ target:TaskEdit,edit:()=>PromiseLike<Result>,read:(signal:AbortSignal)=>PromiseLike<Result>,writeMs=8000,readMs=6000,
+){
+ const result=await receipt(edit,writeMs)
+ if(result===target.id)return true
+ if(result===false)return false
+ try{
+  const current=await withRequestDeadline(readMs,read)
+  const row=current?.data as Partial<TaskEdit>&{event_id?:unknown}|null
+  if(current?.error===null&&row?.id===target.id&&isId(row.event_id)&&
+   row.title===target.title&&row.description===target.description)return true
+ }catch{/* Do not replay an update whose result is still unknown. */}
+ throw new TaskSaveUnconfirmed()
+}
 /** Do not compensate for an ambiguous write. The signed, exact read can
  * recover a lost assignment receipt; an empty or unreadable result cannot. */
 export async function saveTaskAssignments(others:readonly string[],io:TaskSave,writeMs=8000,readMs=6000){
@@ -44,15 +80,10 @@ export async function saveTaskAssignments(others:readonly string[],io:TaskSave,w
   throw new TaskSaveUnconfirmed()
  }
  for(const recipient of others){
-  const assignment=await receipt(()=>io.assign(task,recipient),writeMs)
-  if(assignment===false){await discard(task);throw Error('Opslaan mislukt. Controleer je invoer en probeer opnieuw.')}
-  if(assignment!==null)continue
-  try{
-   const result=await withRequestDeadline(readMs,signal=>io.read(task,recipient,signal))
-   const row=result?.data as {id?:unknown;task_id?:unknown;user_id?:unknown}|null
-   if(result?.error===null&&isId(row?.id)&&row?.task_id===task&&row.user_id===recipient)continue
-  }catch{/* Stop without replaying the write or removing the task. */}
-  throw new TaskSaveUnconfirmed()
+  if(!await confirmAdditionalTaskAssignment(task,recipient,io.assign,io.read,writeMs,readMs)){
+   await discard(task)
+   throw Error('Opslaan mislukt. Controleer je invoer en probeer opnieuw.')
+  }
  }
  try{await io.attach(task)}
  catch(error){

@@ -7,9 +7,9 @@ import type {SupportedUiLocale} from '@/lib/locale-preferences'
 const saved={nl:'Taak opgeslagen.',fr:'Tâche enregistrée.',en:'Task saved.',de:'Aufgabe gespeichert.'}
 const refresh={nl:'Taken opnieuw laden',fr:'Recharger les tâches',en:'Reload tasks',de:'Aufgaben neu laden'}
 
-export function TaskCreateForm({createAction,locale,children,className,submitLabel,submitClassName}:{
+export function TaskCreateForm({createAction,locale,children,className,submitLabel,submitClassName,keepValues=false}:{
  createAction:(form:FormData)=>Promise<unknown>;locale:SupportedUiLocale
- children:ReactNode;className:string;submitLabel:string;submitClassName:string
+ children:ReactNode;className:string;submitLabel:string;submitClassName:string;keepValues?:boolean
 }){
  const busy=useRef(false)
  const blocked=useRef(false)
@@ -24,7 +24,7 @@ export function TaskCreateForm({createAction,locale,children,className,submitLab
   try{
    const result=await createAction(data)
    if(result&&typeof result==='object'&&'saved' in result&&result.saved===true){
-    form.reset()
+    if(!keepValues)form.reset()
     setState('saved')
     return
    }

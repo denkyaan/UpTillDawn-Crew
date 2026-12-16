@@ -17,7 +17,7 @@ const {outputFiles}=await build({...plan.buildOptions,absWorkingDir:root,write:f
   return await new Promise((resolve,reject)=>{window.finish=resolve;window.fail=()=>reject(Error('Fixture interrupted request'))})
  }
  createRoot(document.querySelector('main')).render(<TaskCreateForm createAction={createAction}
-  locale={document.documentElement.lang} className="" submitLabel="Fixture submit" submitClassName="">
+  locale={document.documentElement.lang} keepValues={window.location.search.includes("edit=1")} className="" submitLabel="Fixture submit" submitClassName="">
   <input name="title" aria-label="Fixture title" required/>
   <select name="user_id" aria-label="Fixture recipients" multiple required>
    <option value="first">first</option><option value="second">second</option>
@@ -42,7 +42,7 @@ try{
    page.setDefaultTimeout(5000)
    const errors=[]
    page.on('pageerror',error=>errors.push(error.message))
-   const path=origin+'/tasks?event=fixture'
+   const path=origin+'/tasks?event=fixture'+(mobile?'&edit=1':'')
    await page.route('**/*',route=>{
     if(route.request().url()===bundleUrl)return route.fulfill({contentType:'text/javascript',body:Buffer.from(bundle.contents)})
     if(route.request().url()===path&&route.request().method()==='GET')return route.fulfill({contentType:'text/html',body:
@@ -67,7 +67,7 @@ try{
    assert.deepEqual(await page.evaluate(()=>window.submissions),[{title:'First fixture task',recipients:['first','second']}])
    await page.evaluate(()=>window.finish({saved:true}))
    await form.getByRole('status').filter({hasText:copy[0]}).waitFor()
-   assert.equal(await title.inputValue(),'')
+   assert.equal(await title.inputValue(),mobile?'First fixture task':'')
    await title.fill('Second fixture task')
    await people.selectOption(['first','second'])
    await click(submit)
