@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {registerHooks} from 'node:module'
+import {memoryDB} from './fixtures/in-memory-indexed-db.mjs'
 const bridge='globalThis.__offlineChatFixture'
 const auth='data:text/javascript,export const supabase=()=>({auth:{getUser:()=>'+bridge+'.user()}})'
 const writes='data:text/javascript,export const MIGRATION_WRITES_ENABLED=true;export const sendOwnChatMessage=(message)=>'+bridge+'.send(message)'
@@ -13,41 +14,6 @@ const hooks=registerHooks({resolve(specifier,context,next){
 }})
 const chat=await import('../src/lib/chat-outbox.ts')
 const cache=await import('../src/lib/local-cache.ts')
-function memoryDB(){
- const dbs=new Map()
- return {open(name){
-  const request={}
-  queueMicrotask(()=>{
-   const fresh=!dbs.has(name)
-   if(fresh)dbs.set(name,new Map())
-   const stores=dbs.get(name)
-   request.result={
-    objectStoreNames:{contains:k=>stores.has(k)},
-    createObjectStore(k,{keyPath}){stores.set(k,{keyPath,data:new Map()})},
-    transaction(k){
-     const {keyPath,data}=stores.get(k), tx={}
-     const req=fn=>{
-      const r=new EventTarget()
-      queueMicrotask(()=>{r.result=fn();r.onsuccess?.();r.dispatchEvent(new Event('success'))})
-      return r
-     }
-     tx.objectStore=()=>({
-      get:id=>req(()=>structuredClone(data.get(id))),
-      getAll:()=>req(()=>structuredClone([...data.values()])),
-      put:row=>req(()=>data.set(row[keyPath],structuredClone(row))),
-      delete:id=>req(()=>data.delete(id)),
-     })
-     setImmediate(()=>tx.oncomplete?.())
-     return tx
-    },
-    close(){},
-   }
-   if(fresh)request.onupgradeneeded?.()
-   request.onsuccess?.()
-  })
-  return request
- }}
-}
 function setup(t){
  const net={onLine:false}
  const session={user:async()=>({data:{user:{id:'crew'}}}),send:async()=>{}}
