@@ -1,6 +1,7 @@
 'use server'
 
 import {registerOperationalQr,QrRegistrationFailure,type QrRegistrationArgs} from '@/lib/qr-resource-registration'
+import {platformOperationReceipt,PlatformOperationFailure} from '@/lib/administration/platform-operation-receipts'
 import {assetMaintenanceTimestamp} from '@/lib/administration/asset-maintenance-clock'
 import { revalidatePath } from '@/lib/save-success'
 import {platformEventTemplateDestination} from '@/lib/events/event-command-navigation'
@@ -26,32 +27,38 @@ async function refresh(){
   for(const path of ['/admin/platform','/events','/shifts','/inventory','/operations'])await revalidatePath(path)
 }
 
+type OverviewOperation='upt_generate_planning_recommendations'|'upt_apply_planning_recommendation'|'upt_dismiss_planning_recommendation'|'upt_generate_event_report'
+async function saveOverviewOperation(fd:FormData,rpc:OverviewOperation){
+ const {s}=await adminClient()
+ const event=rpc==='upt_generate_planning_recommendations'||rpc==='upt_generate_event_report'
+ const id=uuid.parse(fd.get(event?'event_id':'recommendation_id'))
+ try{
+  await platformOperationReceipt(rpc,event?id:null,()=>{
+   switch(rpc){
+    case 'upt_generate_planning_recommendations':return s.rpc('upt_generate_planning_recommendations',{p_event:id})
+    case 'upt_apply_planning_recommendation':return s.rpc('upt_apply_planning_recommendation',{p_recommendation:id})
+    case 'upt_dismiss_planning_recommendation':return s.rpc('upt_dismiss_planning_recommendation',{p_recommendation:id})
+    case 'upt_generate_event_report':return s.rpc('upt_generate_event_report',{p_event:id})
+   }
+  })
+ }catch(error){
+  if(error instanceof PlatformOperationFailure)return {code:'platform_operation_'+error.kind}
+  throw error
+ }
+ await refresh()
+ return {saved:true} as const
+}
 export async function generatePlanningRecommendations(fd:FormData){
-  const {s}=await adminClient()
-  const {error}=await s.rpc('upt_generate_planning_recommendations',{p_event:uuid.parse(fd.get('event_id'))})
-  if(error)throw new Error(error.message)
-  await refresh()
+ return saveOverviewOperation(fd,'upt_generate_planning_recommendations')
 }
-
 export async function applyPlanningRecommendation(fd:FormData){
-  const {s}=await adminClient()
-  const {error}=await s.rpc('upt_apply_planning_recommendation',{p_recommendation:uuid.parse(fd.get('recommendation_id'))})
-  if(error)throw new Error(error.message)
-  await refresh()
+ return saveOverviewOperation(fd,'upt_apply_planning_recommendation')
 }
-
 export async function dismissPlanningRecommendation(fd:FormData){
-  const {s}=await adminClient()
-  const {error}=await s.rpc('upt_dismiss_planning_recommendation',{p_recommendation:uuid.parse(fd.get('recommendation_id'))})
-  if(error)throw new Error(error.message)
-  await refresh()
+ return saveOverviewOperation(fd,'upt_dismiss_planning_recommendation')
 }
-
 export async function generateEventReport(fd:FormData){
-  const {s}=await adminClient()
-  const {error}=await s.rpc('upt_generate_event_report',{p_event:uuid.parse(fd.get('event_id'))})
-  if(error)throw new Error(error.message)
-  await refresh()
+ return saveOverviewOperation(fd,'upt_generate_event_report')
 }
 
 export async function savePayRate(fd:FormData){

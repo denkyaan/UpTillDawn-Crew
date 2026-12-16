@@ -1,0 +1,68 @@
+import {parseAcceptLanguage,parseUiLocale,type SupportedUiLocale} from '../locale-preferences.ts'
+import {withRequestDeadline} from '../request-deadline.ts'
+
+const operations=new Set(['upt_generate_planning_recommendations','upt_apply_planning_recommendation',
+ 'upt_dismiss_planning_recommendation','upt_generate_event_report'])
+const copy={
+ nl:['Wijziging bevestigd.','De wijziging is niet bevestigd. Controleer het overzicht vóór je opnieuw probeert.','Overzicht opnieuw laden','De wijziging is geweigerd. Controleer of het evenement of voorstel nog beschikbaar is.'],
+ fr:['Modification confirmée.','La modification n’est pas confirmée. Vérifiez le tableau avant de réessayer.','Recharger le tableau','La modification a été refusée. Vérifiez si l’événement ou la proposition est toujours disponible.'],
+ en:['Change confirmed.','The change is unconfirmed. Check the overview before trying again.','Reload overview','The change was declined. Check whether the event or recommendation is still available.'],
+ de:['Änderung bestätigt.','Die Änderung ist nicht bestätigt. Prüfe zuerst die Übersicht.','Übersicht neu laden','Die Änderung wurde abgelehnt. Prüfe, ob das Event oder der Vorschlag noch verfügbar ist.'],
+} as const
+export const platformOverviewReadCopy={
+ nl:{planning:'Planningvoorstellen konden niet worden geladen.',reports:'Evenementrapporten konden niet worden geladen.'},
+ fr:{planning:'Impossible de charger les propositions de planning.',reports:'Impossible de charger les rapports d’événement.'},
+ en:{planning:'Could not load planning recommendations.',reports:'Could not load event reports.'},
+ de:{planning:'Planungsvorschläge konnten nicht geladen werden.',reports:'Eventberichte konnten nicht geladen werden.'},
+} as const
+export function platformOperationCopy(locale:SupportedUiLocale){
+ const [saved,unknown,refresh,rejected]=copy[locale]
+ return {saved,unknown,refresh,errors:{platform_operation_rejected:rejected}}
+}
+export class PlatformOperationFailure extends Error{
+ readonly kind:'unknown'|'rejected'
+ constructor(kind:'unknown'|'rejected'){
+  super(copy.nl[kind==='unknown'?1:3],{cause:'platform_operation_'+kind})
+  this.kind=kind
+ }
+}
+export function platformOperationFailure(request:Request,error:PlatformOperationFailure){
+ const cookie=request.headers.get('cookie')?.split(';').map(part=>part.trim())
+  .find(part=>part.startsWith('uptilldawn-language='))?.slice('uptilldawn-language='.length)
+ const locale=parseUiLocale(cookie)??parseAcceptLanguage(request.headers.get('accept-language'))??'nl'
+ return Response.json({code:error.cause,error:copy[locale][error.kind==='unknown'?1:3]},
+  {status:error.kind==='unknown'?409:422,headers:{'Cache-Control':'private, no-store'}})
+}
+const identifier=/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i
+const nonNegativeCount=(value:unknown)=>typeof value==='number'&&Number.isInteger(value)&&value>=0&&value<=2147483647
+function valid(options:string,data:unknown,event:unknown){
+ switch(options){
+  case 'upt_generate_planning_recommendations':return nonNegativeCount(data)
+  case 'upt_apply_planning_recommendation':return typeof data==='string'&&identifier.test(data)
+  case 'upt_dismiss_planning_recommendation':return data===null
+  case 'upt_generate_event_report':{
+   if(typeof event!=='string'||!identifier.test(event)||!data||typeof data!=='object'||Array.isArray(data))return false
+   const snapshot=data as Record<string,unknown>
+   return snapshot.eventId===event&&typeof snapshot.generatedAt==='string'&&Number.isFinite(Date.parse(snapshot.generatedAt))&&
+    nonNegativeCount(snapshot.plannedCrew)&&nonNegativeCount(snapshot.attendedCrew)&&snapshot.costEstimateOnly===true
+  }
+  default:return false
+ }
+}
+type Result={data?:unknown;error?:unknown}
+
+/** Confirm one normal signed Platform operation without replay or claiming a
+ * successful draft from a missing count, id, void receipt or event snapshot. */
+export async function platformOperationReceipt(
+ rpc:string,event:unknown,write:()=>PromiseLike<Result>,timeout=8000,
+){
+ if(!operations.has(rpc))throw new PlatformOperationFailure('rejected')
+ let result:Result
+ try{result=await withRequestDeadline(timeout,write)}
+ catch{throw new PlatformOperationFailure('unknown')}
+ if(result?.error===null&&valid(rpc,result.data,event))return result.data
+ if(['P0001','22023','23503','23514','42501'].includes(String((result?.error as {code?:unknown}|null)?.code)))
+  throw new PlatformOperationFailure('rejected')
+ throw new PlatformOperationFailure('unknown')
+}
+export const isPlatformOperation=(rpc:string)=>operations.has(rpc)

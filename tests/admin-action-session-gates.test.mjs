@@ -78,7 +78,7 @@ for(const [label,opts,status] of [
 
 test('with confirmed approval existing planning scope is preserved without retrying a refused operation',async t=>{
  const result=fixture(t,{})
- await assert.rejects(platform.generatePlanningRecommendations(fields),/fictional fixture/)
+ assert.deepEqual(await platform.generatePlanningRecommendations(fields),{code:'platform_operation_unknown'})
  assert.deepEqual(result.writes,[['upt_generate_planning_recommendations',{p_event:id}]])
  assert.deepEqual(result.reads,[])
 })

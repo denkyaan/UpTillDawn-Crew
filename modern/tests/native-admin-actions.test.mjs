@@ -42,7 +42,7 @@ function request(id,fields={},other={}){
   body:attachments
  })
 }
-function stub({approved=true,admin=true,authorized=true,rpcError=null,guestReceipt=entry}={}){
+function stub({approved=true,admin=true,authorized=true,rpcError=null,guestReceipt=entry,platformResult={}}={}){
  const calls=[]
  const db={
   auth:{getUser:async()=>({data:{user:authorized?{id:user}:null},error:null})},
@@ -50,7 +50,13 @@ function stub({approved=true,admin=true,authorized=true,rpcError=null,guestRecei
    calls.push([name,args])
    if(name==="upt_is_approved")return {data:approved,error:null}
    if(name==="upt_is_admin")return {data:admin,error:null}
-   return {data:name==="upt_guestlist_add_entry"?guestReceipt:null,error:rpcError}
+   const expected={
+    upt_generate_planning_recommendations:0,upt_apply_planning_recommendation:task,
+    upt_dismiss_planning_recommendation:null,upt_generate_event_report:{eventId:event,
+     generatedAt:"2034-01-03T08:00:00Z",plannedCrew:0,attendedCrew:0,costEstimateOnly:true}
+   }
+   const data=name==="upt_guestlist_add_entry"?guestReceipt:Object.hasOwn(platformResult,name)?platformResult[name]:expected[name]??null
+   return {data,error:rpcError}
   }
  }
  return {db,calls}
@@ -81,13 +87,29 @@ test("all 12 native administrator commands authenticate, check original admin RP
   const f=stub()
   const response=await nativeAdminActionResponse(request(id,fields),f.db,id)
   assert.equal(response.status,200,id)
-  assert.deepEqual(await response.json(),{value:["undefined"],refresh:true},id)
+  assert.deepEqual(await response.json(),{value:id.includes("platform.ts#")?encode({saved:true},new FormData()):["undefined"],refresh:true},id)
   assert.equal(response.headers.get("cache-control"),"private, no-store")
   assert.deepEqual(f.calls,[
    ["upt_is_approved",undefined],
    ["upt_is_admin",{uid:user}],
    [rpc,expected]
   ],id)
+ }
+})
+test("platform planning and reports never report a missing, mismatched or malformed result as saved",async()=>{
+ const values={
+  upt_generate_planning_recommendations:-1,upt_apply_planning_recommendation:"invalid-shift",
+  upt_dismiss_planning_recommendation:{unexpected:true},
+  upt_generate_event_report:{eventId:item,generatedAt:"2034-01-03T08:00:00Z",plannedCrew:0,attendedCrew:0,costEstimateOnly:true},
+ }
+ for(const [id,fields,rpc] of cases.filter(([name])=>name.includes("platform.ts#"))){
+  const f=stub({platformResult:{[rpc]:values[rpc]}})
+  const response=await nativeAdminActionResponse(request(id,fields),f.db,id)
+  assert.equal(response.status,409)
+  const body=await response.json()
+  assert.equal(body.code,"platform_operation_unknown")
+  assert.equal(body.refresh,undefined)
+  assert.equal(f.calls.filter(([name])=>name===rpc).length,1)
  }
 })
 test("guestlist creation without a verified row ID asks the operator to check the list before trying again",async()=>{

@@ -1,3 +1,4 @@
+import {platformOperationCopy,platformOverviewReadCopy} from '@/lib/administration/platform-operation-receipts'
 import {ConfirmedWriteForm} from '@/components/crew/task-create-form'
 import {qrResourceRegistrationMessages,qrRegistrationFields} from '@/lib/qr-resource-registration'
 import { GeoapifyPlaceFields } from "@/components/events/geoapify-place-fields"
@@ -98,6 +99,8 @@ export async function PlatformWorkspace({workspace='crew',assetsPage}:{workspace
   const locale=await requestUiLocale()
   const qrRegistrationCopy=qrResourceRegistrationMessages(locale)
   const qr=qrRegistrationFields[locale]
+  const platformMessages=platformOperationCopy(locale)
+  const platformRead=platformOverviewReadCopy[locale]
   const t=releaseTexts[locale]
   const assets=assetPageText[locale]
   const assetLink=(page:number)=>(office?administrationRoute('settings')+'?platform=1&':'/admin/platform?')+'assetsPage='+page+'#platform-assets'
@@ -109,7 +112,7 @@ export async function PlatformWorkspace({workspace='crew',assetsPage}:{workspace
     versionsResult,profilesResult,workplacesResult,inventoryResult,reportsResult,recoveryResult,automationResult,releaseResult,
   ]=await Promise.all([
     s.from('events').select('id,name,status,start_at,end_at,venue,address').neq('status','archived').order('start_at'),
-    s.from('planning_recommendations').select('id,event_id,workplace_id,recommended_user_id,role_name,scheduled_start,scheduled_end,score,reasons,status').eq('status','proposed').order('score',{ascending:false}).limit(100),
+    withRequestDeadline(3500,signal=>s.from('planning_recommendations').select('id,event_id,workplace_id,recommended_user_id,role_name,scheduled_start,scheduled_end,score,reasons,status').eq('status','proposed').order('score',{ascending:false}).limit(100).retry(false).abortSignal(signal)).catch(()=>({data:null,error:true} as const)),
     s.from('feature_rollouts').select('*').order('feature_key'),
     s.from('knowledge_articles').select('id,event_id,workplace_id,category,title,offline_critical,is_published,updated_at').order('updated_at',{ascending:false}).limit(30),
     s.from('qr_resources').select('id,code,event_id,workplace_id,resource_type,title,route,active').order('created_at',{ascending:false}).limit(30),
@@ -118,7 +121,7 @@ export async function PlatformWorkspace({workspace='crew',assetsPage}:{workspace
     s.rpc('upt_admin_personnel_details_v2'),
     s.from('workplaces').select('id,event_id,name').eq('is_active',true).order('name'),
     withRequestDeadline(7500,signal=>s.from('inventory_items').select('id,event_id,workplace_id,name,asset_code,barcode,serial_number,location_label,maintenance_due_at,reorder_threshold,unit_cost_cents,asset_notes,available_quantity,total_quantity,missing_quantity,damaged_quantity').eq('is_active',true).order('name').order('id').range(assetOffset,assetOffset+assetPageSize).abortSignal(signal)).catch(()=>null),
-    s.from('event_report_snapshots').select('id,event_id,snapshot,generated_at,generation_kind').order('generated_at',{ascending:false}).limit(20),
+    withRequestDeadline(3500,signal=>s.from('event_report_snapshots').select('id,event_id,snapshot,generated_at,generation_kind').order('generated_at',{ascending:false}).limit(20).retry(false).abortSignal(signal)).catch(()=>({data:null,error:true} as const)),
     s.rpc('upt_recovery_readiness'),
     s.from('automation_rules').select('automation_key,label,description,enabled,trigger_key,action_key,delay_minutes,reminder_minutes,escalation_minutes,audience,channels,auto_action,audit_enabled,cooldown_minutes,max_retries,last_run_at,settings').order('automation_key'),
     s.rpc('upt_admin_release_readiness_snapshot'),
@@ -210,17 +213,17 @@ export async function PlatformWorkspace({workspace='crew',assetsPage}:{workspace
     </section>
 
     <section className="grid gap-5 xl:grid-cols-2">
-      <article className="space-y-3 rounded-2xl border p-4">
+      <article id="platform-planning" className="space-y-3 rounded-2xl border p-4">
         <div><h2 className="text-xl font-black">{platformModuleHelp('planning').label}</h2><p className="text-sm text-muted-foreground">{platformModuleHelp('planning').description}</p></div>
-        <form action={generatePlanningRecommendations} className="flex flex-col gap-2 sm:flex-row">
+        <ConfirmedWriteForm createAction={generatePlanningRecommendations} messages={platformMessages} className="flex flex-col gap-2 sm:flex-row" submitLabel="GENEREER VOORSTELLEN" submitClassName="rounded-xl bg-violet-600 px-4 py-3 font-bold text-white" keepValues>
           <select name="event_id" required className={input+' flex-1'}><option value="">Evenement kiezen…</option>{events.map(e=><option key={e.id} value={e.id}>{e.name}</option>)}</select>
-          <button className="rounded-xl bg-violet-600 px-4 py-3 font-bold text-white">GENEREER VOORSTELLEN</button>
-        </form>
-        {!recommendationsResult.data?.length&&<p className="text-sm text-muted-foreground">Geen open planningvoorstellen.</p>}
-        {(recommendationsResult.data||[]).slice(0,12).map(r=><div key={r.id} className="rounded-xl border p-3">
+        </ConfirmedWriteForm>
+        {recommendationsResult.error?<div data-no-translate className="space-y-2"><p role="alert">{platformRead.planning}</p><RetryPlatformAssetPage label={platformMessages.refresh}/></div>:
+         !recommendationsResult.data?.length&&<p className="text-sm text-muted-foreground">Geen open planningvoorstellen.</p>}
+        {!recommendationsResult.error&&(recommendationsResult.data||[]).slice(0,12).map(r=><div key={r.id} className="rounded-xl border p-3">
           <p className="font-semibold">{profileName.get(r.recommended_user_id)} → {workplaceName.get(r.workplace_id)||'Werkplek'}</p>
           <p className="text-xs text-muted-foreground">{eventName.get(r.event_id)} · score {r.score} · <time dateTime={r.scheduled_start}>{operationalClock(r.scheduled_start,locale)}</time></p>
-          <div className="mt-2 flex gap-2"><form action={applyPlanningRecommendation}><input type="hidden" name="recommendation_id" value={r.id}/><button className="rounded-lg bg-emerald-700 px-3 py-2 text-xs font-bold text-white">TOEPASSEN</button></form><form action={dismissPlanningRecommendation}><input type="hidden" name="recommendation_id" value={r.id}/><button className="rounded-lg border px-3 py-2 text-xs font-bold">AFWIJZEN</button></form></div>
+          <div className="mt-2 flex gap-2"><ConfirmedWriteForm createAction={applyPlanningRecommendation} messages={platformMessages} submitLabel="TOEPASSEN" submitClassName="rounded-lg bg-emerald-700 px-3 py-2 text-xs font-bold text-white"><input type="hidden" name="recommendation_id" value={r.id}/></ConfirmedWriteForm><ConfirmedWriteForm createAction={dismissPlanningRecommendation} messages={platformMessages} submitLabel="AFWIJZEN" submitClassName="rounded-lg border px-3 py-2 text-xs font-bold"><input type="hidden" name="recommendation_id" value={r.id}/></ConfirmedWriteForm></div>
         </div>)}
       </article>
 
@@ -237,9 +240,9 @@ export async function PlatformWorkspace({workspace='crew',assetsPage}:{workspace
     </section>
 
     <section className="grid gap-5 xl:grid-cols-2">
-      <article className="space-y-3 rounded-2xl border p-4">
+      <article id="platform-reporting" className="space-y-3 rounded-2xl border p-4">
         <div><h2 className="text-xl font-black">{platformModuleHelp('reporting').label}</h2><p className="text-sm text-muted-foreground">{platformModuleHelp('reporting').description}</p></div>
-        <form action={generateEventReport} className="flex flex-col gap-2 sm:flex-row"><select name="event_id" required className={input+' flex-1'}><option value="">Evenement…</option>{events.map(e=><option key={e.id} value={e.id}>{e.name}</option>)}</select><button className="rounded-xl border px-4 py-3 font-bold">GENEREER RAPPORT</button></form>
+        <ConfirmedWriteForm createAction={generateEventReport} messages={platformMessages} className="flex flex-col gap-2 sm:flex-row" submitLabel="GENEREER RAPPORT" submitClassName="rounded-xl border px-4 py-3 font-bold" keepValues><select name="event_id" required className={input+' flex-1'}><option value="">Evenement…</option>{events.map(e=><option key={e.id} value={e.id}>{e.name}</option>)}</select></ConfirmedWriteForm>
         <form action={savePayRate} className="grid gap-2 sm:grid-cols-2">
           <select name="user_id" required className={input}><option value="">Personeelslid…</option>{(profilesResult.data||[]).map(p=><option key={p.id} value={p.id}>{p.full_name||'Personeelslid'}</option>)}</select>
           <input name="hourly_rate" type="number" min="0" step="0.01" required placeholder="Uurloon €" className={input}/>
@@ -249,7 +252,8 @@ export async function PlatformWorkspace({workspace='crew',assetsPage}:{workspace
           <button className="rounded-xl bg-violet-600 p-3 font-bold text-white sm:col-span-2">KOSTENTARIEF OPSLAAN</button>
         </form>
         <p className="text-xs text-muted-foreground">Kosten blijven indicatieve operationele schattingen tot officiële loon- en toeslagregels zijn geconfigureerd.</p>
-        {(reportsResult.data||[]).slice(0,5).map(r=><div key={r.id} className="rounded-xl border p-3 text-sm"><b>{eventName.get(r.event_id)||'Evenement'}</b><p className="text-xs text-muted-foreground"><time dateTime={r.generated_at}>{operationalClock(r.generated_at,locale)}</time> · {r.generation_kind}</p></div>)}
+        {reportsResult.error?<div data-no-translate className="space-y-2"><p role="alert">{platformRead.reports}</p><RetryPlatformAssetPage label={platformMessages.refresh}/></div>:
+         (reportsResult.data||[]).slice(0,5).map(r=><div key={r.id} className="rounded-xl border p-3 text-sm"><b>{eventName.get(r.event_id)||'Evenement'}</b><p className="text-xs text-muted-foreground"><time dateTime={r.generated_at}>{operationalClock(r.generated_at,locale)}</time> · {r.generation_kind}</p></div>)}
       </article>
 
       <article id="platform-assets" className="scroll-mt-24 space-y-3 rounded-2xl border p-4">

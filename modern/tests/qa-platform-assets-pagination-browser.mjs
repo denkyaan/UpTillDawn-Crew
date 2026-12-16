@@ -20,6 +20,7 @@ const events=[record(one,'Synthetic Alpha'),record(two,'Synthetic Beta')]
 const workplace='6cebaa98-4a05-4d49-a0ac-5dd31f8afbed'
 const locales=['nl','en','fr','de']
 const badgeOnly=process.env.UPT_PLATFORM_AUTOMATION_BADGE_ONLY==='1'
+const reportOnly=process.env.UPT_PLATFORM_REPORT_RECEIPTS_ONLY==='1'
 const badgeCopy={
  nl:'1/1 actief · 1 controle(s) nakijken',
  en:'1/1 active · 1 check(s) to review',
@@ -52,11 +53,18 @@ try{
      {name:'uptilldawn-language',value:locale,url:origin},{name:'uptilldawn-language-source',value:'account',url:origin}])
     await ctx.routeWebSocket('**/*',ws=>ws.close())
     const unexpectedWrites=[],reads=[]
-    let failPage=false,healthyRule=false
+    let failPage=false,healthyRule=false,reportUnavailable=reportOnly
+    const reportWrites=[]
     const headers={'access-control-allow-origin':origin,'access-control-allow-headers':'*','access-control-allow-methods':'GET,POST,HEAD,OPTIONS'}
     await ctx.route('**/*',async r=>{
      const loc=new URL(r.request().url()),method=r.request().method(),key=loc.pathname.split('/').at(-1)
      if(loc.origin===origin&&!loc.pathname.startsWith('/api'))return r.continue()
+     if(reportOnly&&loc.origin===origin&&loc.pathname==='/api/migration/actions'){
+      assert.equal(method,'POST')
+      assert.equal(r.request().headers()['x-uptilldawn-action-hint'],'lib/actions/platform.ts#generateEventReport')
+      reportWrites.push(r.request().postData())
+      return r.fulfill({status:409,json:{code:'platform_operation_unknown',error:'Fixture unconfirmed'}})
+     }
      if(loc.origin!==database)return r.fulfill({status:404,json:{}})
      if(method==='OPTIONS')return r.fulfill({status:204,headers})
      if(['PATCH','PUT','DELETE'].includes(method)||(method==='POST'&&(!loc.pathname.includes('/rpc/')||key==='upt_update_inventory_asset_form')))unexpectedWrites.push(key)
@@ -65,6 +73,8 @@ try{
       reads.push({offset,limit,order:loc.searchParams.get('order')})
       if(failPage&&offset===20)return r.fulfill({status:403,json:{code:'42501',message:'PRIVATE diagnostic'},headers})
      }
+     if(reportUnavailable&&['planning_recommendations','event_report_snapshots'].includes(key))
+      return r.fulfill({status:503,json:{code:'fixture',message:'PRIVATE diagnostic'},headers})
      let json=key==='upt_current_session_context'?[{id:actorId,role:'admin',effective_role:'admin',approved:true,account_blocked:false,is_owner:false,full_name:'Fictieve medewerker',email:actor.email,verified_email:actor.email}]:
       loc.pathname==='/auth/v1/user'?actor:
       ['upt_is_admin','upt_can_manage_administration'].includes(key)?true:
@@ -81,6 +91,38 @@ try{
     const page=await ctx.newPage()
     page.setDefaultTimeout(7500)
     await evidence?.start(page)
+    if(reportOnly){
+     const path='/admin/platform'
+     await page.goto(origin+path,{waitUntil:'domcontentloaded'})
+     const planning=page.locator('#platform-planning'),reporting=page.locator('#platform-reporting')
+     const copy={
+      nl:['Planningvoorstellen konden niet worden geladen.','Evenementrapporten konden niet worden geladen.','De wijziging is niet bevestigd.'],
+      en:['Could not load planning recommendations.','Could not load event reports.','The change is unconfirmed.'],
+      fr:['Impossible de charger les propositions de planning.','Impossible de charger les rapports d’événement.','La modification n’est pas confirmée.'],
+      de:['Planungsvorschläge konnten nicht geladen werden.','Eventberichte konnten nicht geladen werden.','Die Änderung ist nicht bestätigt.'],
+     }[locale]
+     await planning.getByRole('alert').filter({hasText:copy[0]}).waitFor()
+     await reporting.getByRole('alert').filter({hasText:copy[1]}).waitFor()
+     assert.equal(await page.getByText('PRIVATE diagnostic').count(),0)
+     reportUnavailable=false
+     await reporting.locator('button').last().click()
+     await reporting.getByRole('alert').filter({hasText:copy[1]}).waitFor({state:'hidden'})
+     assert.equal(page.url(),origin+path)
+     assert.equal(reportWrites.length,0)
+     const form=reporting.locator('form').filter({has:page.locator('select[name="event_id"]')})
+     await form.locator('select[name="event_id"]').selectOption(two)
+     await form.locator('button[type="submit"]').click()
+     await form.getByRole('alert').filter({hasText:copy[2]}).waitFor()
+     assert.equal(await form.locator('select[name="event_id"]').inputValue(),two)
+     assert.equal(await form.locator('button[type="submit"]').isDisabled(),true)
+     await form.evaluate(el=>el.requestSubmit())
+     assert.equal(reportWrites.length,1)
+     assert.ok(reportWrites[0].includes(two))
+     assert.deepEqual(unexpectedWrites,[])
+     await evidence?.finish(page)
+     console.log('PASS planning/report unavailable, same-portal retry and one report confirmation',locale,mobile?'mobile':'desktop')
+     return
+    }
     if(badgeOnly){
      const path='/admin/platform'
      await page.goto(origin+path,{waitUntil:'domcontentloaded'})

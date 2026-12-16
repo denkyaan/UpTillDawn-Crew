@@ -1,3 +1,4 @@
+import {isPlatformOperation,platformOperationReceipt,PlatformOperationFailure,platformOperationFailure} from "../../../lib/administration/platform-operation-receipts.ts"
 // First portable server-action wave. Exact original IDs, FormData names,
 // Zod validators and audited Supabase RPCs from lib/actions/{guestlist,sales,platform}.ts.
 // Never use a browser role or import Next.js, admin secrets or service-role keys.
@@ -138,6 +139,11 @@ export async function nativeAdminActionResponse(
   if(approvedError||adminError||approved!==true||isAdmin!==true)
    return failure(422,"action_failed")
   const command=originalAdminCommand(selected,args[0])
+  if(isPlatformOperation(command.rpc)){
+   await platformOperationReceipt(command.rpc,command.args.p_event,()=>db.rpc(command.rpc,command.args))
+   return Response.json({value:encode({saved:true},new FormData()),refresh:true},
+    {headers:{"Cache-Control":"private, no-store"}})
+  }
   const {data,error}=await db.rpc(command.rpc,command.args)
   if(error)return failure(422,"action_failed")
   if(command.rpc==="upt_guestlist_add_entry"&&!uuid.safeParse(data).success){
@@ -153,5 +159,8 @@ export async function nativeAdminActionResponse(
   const files=new FormData()
   return Response.json({value:encode(undefined,files),refresh:true},
    {headers:{"Cache-Control":"private, no-store"}})
- }catch{return failure(422,"action_failed")}
+ }catch(error){
+  if(error instanceof PlatformOperationFailure)return platformOperationFailure(request,error)
+  return failure(422,"action_failed")
+ }
 }
