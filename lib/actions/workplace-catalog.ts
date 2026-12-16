@@ -64,7 +64,7 @@ export async function createCatalogWorkplace(fd:FormData){
     p_target_staff:c.target,
     p_maximum_staff:c.maximum,
   }).abortSignal(signal))
-  if(!receipt)throw new Error('Toevoegen aan de standaardinventaris is geweigerd.')
+  if(!receipt)throw new Error('Opslaan mislukt. Controleer je invoer en probeer opnieuw.')
   await finishCatalogSave(s)
 }
 
@@ -93,7 +93,7 @@ export async function createCatalogItem(fd:FormData){
     p_category:String(fd.get('category')||'').trim().slice(0,120)||undefined,
     p_quantity:z.coerce.number().int().min(0).max(100000).parse(fd.get('quantity')||0),
   }).abortSignal(signal))
-  if(!receipt)throw new Error('Toevoegen aan de standaardinventaris is geweigerd.')
+  if(!receipt)throw new Error('Opslaan mislukt. Controleer je invoer en probeer opnieuw.')
   await finishCatalogSave(s)
 }
 

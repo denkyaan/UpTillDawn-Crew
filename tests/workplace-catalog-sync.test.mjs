@@ -94,7 +94,7 @@ for(const state of [{listError:true},{eventError:true}]){
 test('a refused catalog write or unauthorized retry does not execute event sync',async t=>{
  const state={primaryError:true}
  const f=fixture(t,state)
- await assert.rejects(actions.createCatalogWorkplace(catalog()),/standaardinventaris is geweigerd/)
+ await assert.rejects(actions.createCatalogWorkplace(catalog()),/Opslaan mislukt/)
  state.admin=false
  await assert.rejects(actions.syncCatalogToEvent(retry()),/Geen toegang/)
  assert.equal(f.calls.some(([name])=>name==='upt_sync_workplace_catalog_to_event'),false)

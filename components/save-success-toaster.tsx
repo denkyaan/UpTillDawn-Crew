@@ -21,12 +21,14 @@ function localeKey(){
   if(locale.startsWith('en'))return 'en' as const
   return 'nl' as const
 }
-function message(key:string){
-  const normalized=(key in MESSAGES?key:'saved') as MessageKey
-  return MESSAGES[normalized][localeKey()]
+function parseNotice(raw:string):MessageKey|null{
+  try{
+    const key=decodeURIComponent(raw)
+    return Object.hasOwn(MESSAGES,key)?key as MessageKey:null
+  }catch{return null}
 }
 function pendingSaveNotice(){
-  return document.cookie.split('; ').find(item=>item.startsWith(COOKIE+'='))
+  return document.cookie.split(';').map(item=>item.trimStart()).find(item=>item.startsWith(COOKIE+'='))
 }
 function VisibleSaveNotice({value,acknowledge}:{value:string;acknowledge:()=>void}){
   useEffect(acknowledge,[acknowledge])
@@ -38,15 +40,15 @@ export function SaveSuccessToaster(){
       const entry=pendingSaveNotice()
       if(!entry)return
       const raw=entry.slice(COOKIE.length+1)
-      let key='saved'
-      try{key=decodeURIComponent(raw||'saved')}catch{}
+      const key=parseNotice(raw)
       // A lazy toaster can miss its first notification. Acknowledge only
       // when the message mounts, never while it is still queued.
       const acknowledge=()=>{
         if(pendingSaveNotice()===entry)document.cookie=`${COOKIE}=; Max-Age=0; Path=/; SameSite=Lax`
       }
+      if(!key){acknowledge();return}
       const notify=key==='catalog_sync_incomplete'?toast.warning:toast.success
-      notify(<VisibleSaveNotice value={message(key)} acknowledge={acknowledge}/>,{id:COOKIE})
+      notify(<VisibleSaveNotice value={MESSAGES[key][localeKey()]} acknowledge={acknowledge}/>,{id:COOKIE})
     }
     check()
     const timer=window.setInterval(check,350)
