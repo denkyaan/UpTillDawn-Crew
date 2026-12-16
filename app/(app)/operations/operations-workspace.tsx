@@ -195,13 +195,11 @@ export async function OperationsWorkspace({searchParams,workspace='crew'}:{searc
         .order('created_at').abortSignal(signal)).catch(()=>null)
       : Promise.resolve({data:[],error:null}),
     manager
-      ? s.rpc('upt_operational_alerts')
+      ? withRequestDeadline(3400,signal=>s.rpc('upt_operational_alerts').abortSignal(signal)).catch(()=>null)
       : Promise.resolve({data:[],error:null}),
   ])
 
-  if(operationalAlerts.error){
-    return readRetry('alerts','Operationele controles konden niet worden geladen. Probeer opnieuw.')
-  }
+  const alertsUnavailable=manager&&(Boolean(operationalAlerts?.error)||!Array.isArray(operationalAlerts?.data))
   const timeReviewsUnavailable=!timeReviews||Boolean(timeReviews.error)
   const timeReviewRetryNotice={
     nl:'Vroegstarts konden niet worden geladen. De andere werkgegevens zijn wel beschikbaar.',
@@ -338,6 +336,7 @@ export async function OperationsWorkspace({searchParams,workspace='crew'}:{searc
         focusHandoverId={params.handover}
       />
     </div>}
+    {alertsUnavailable&&readRetry('alerts','Operationele controles konden niet worden geladen. Probeer opnieuw.',true)}
     {summariesUnavailable&&readRetry('time-summary',summaryReadFailure,true)}
     {verifiedSessionShift?.error&&readRetry('driver-shift',workReadFailure,true)}
     {(pendingIns.hasMore||pendingOuts.hasMore)&&readRetry('review-limit',boundedReviews,true)}
@@ -364,7 +363,7 @@ export async function OperationsWorkspace({searchParams,workspace='crew'}:{searc
     liveBreaks={liveBreaks}
     crewDirectory={crewDirectory}
     timeReviews={timeReviewsUnavailable?null:(timeReviews?.data||[])}
-    operationalAlerts={visibleOperationsAlerts(operationalAlerts.data||[],isAdmin&&params.event&&candidateEventIds.includes(params.event)?params.event:null)}
+    operationalAlerts={visibleOperationsAlerts(alertsUnavailable?[]:operationalAlerts?.data||[],isAdmin&&params.event&&candidateEventIds.includes(params.event)?params.event:null)}
     focusUserId={params.user||null}
     focusWorkplaceId={params.workplace||null}
     focusKind={params.focus||null}

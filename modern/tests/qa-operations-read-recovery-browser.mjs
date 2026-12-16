@@ -23,6 +23,14 @@ const foreignWorkplace='0bcf6112-51f7-4e98-b6e7-6e9a1f2cfa0d'
 const ownShift='7de0be88-5a20-49bb-b37a-73e4a31aea7c'
 const ownSession='73ebf5c1-bc60-48b3-aeb4-2a5016763c16'
 const stopCopy={nl:'Stopuren aangevraagd',fr:'Heure de fin demandée',en:'Stop time requested',de:'Endzeit angefordert'}
+const alertNotice={
+ nl:'Operationele controles konden niet worden geladen. Probeer opnieuw.',
+ en:'Operational checks could not be loaded. Try again.',
+ fr:'Les contrôles opérationnels n’ont pas pu être chargés. Réessayez.',
+ de:'Operative Kontrollen konnten nicht geladen werden. Versuche es erneut.',
+}
+const alertsOnly=process.env.UPT_OPERATIONS_ALERTS_ONLY==='1'
+const alertsBefore=process.env.UPT_OPERATIONS_ALERTS_BEFORE==='1'
 const liveOnly=process.env.UPT_OPERATIONS_LIVE_ONLY==='1'
 const liveBefore=process.env.UPT_OPERATIONS_LIVE_BEFORE==='1'
 const crewLiveNotice={
@@ -77,7 +85,7 @@ try{
  browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||undefined,args:['--no-sandbox']})
  const before=process.env.UPT_OPERATIONS_WORK_BEFORE==='1'
  for(const [locale,[failed,retry]] of Object.entries(labels)){
-  await Promise.all(((before||liveBefore)?[false]:[false,true]).map(async mobile=>{
+  await Promise.all(((before||liveBefore||alertsBefore)?[false]:[false,true]).map(async mobile=>{
    const ctx=await browser.newContext({locale,serviceWorkers:'block',viewport:{width:mobile?390:1280,height:844},isMobile:mobile,hasTouch:mobile})
    try{
     await ctx.addCookies([{name:'sb-127-auth-token',value:'base64-'+encode(session),url:origin},
@@ -97,7 +105,7 @@ try{
       if(outage==='early-error')return r.fulfill({status:403,json:{code:'42501',message:'PRIVATE diagnostic'},headers})
       if(outage==='early-ready')return r.fulfill({status:200,json:[earlyReview],headers})
      }
-     if(key==='upt_manager_live_sessions'&&outage==='manager-hang')return
+     if((key==='upt_manager_live_sessions'&&outage==='manager-hang')||(key==='upt_operational_alerts'&&outage==='alerts-hang'))return
      if((key==='events'&&outage==='events'&&loc.searchParams.get('select')==='*'&&loc.searchParams.has('start_at'))||
        (key==='responsible_assignments'&&outage==='scope'&&loc.searchParams.get('select')==='event_id'&&loc.searchParams.has('event_id'))||
        (key==='upt_shift_handovers'&&outage==='handover')||
@@ -117,6 +125,7 @@ try{
       ((checkApprovals&&role==='staff')||liveFixture)&&key==='shifts'?[{id:ownShift,user_id:actorId,event_id:two,workplace_id:workplace,status:'active',
        confirmed_at:events[1].start_at,scheduled_start:events[1].start_at,scheduled_end:events[1].end_at}]:
       ((checkApprovals&&role==='staff')||liveFixture)&&key==='work_sessions'?[{id:ownSession,user_id:actorId,event_id:two,shift_id:ownShift,started_at:events[1].start_at,ended_at:null}]:
+      liveFixture&&key==='upt_operational_alerts'?[{id:'synthetic-stock-alert',kind:'inventory-low',event_id:two,workplace_id:workplace}]:
       liveFixture&&key==='upt_shift_handovers'?[{id:unavailable,event_id:two,workplace_id:workplace,status:'ready',
        outgoing_responsible_id:staff,incoming_responsible_id:actorId,created_at:events[1].start_at,updated_at:events[1].start_at}]:
       liveFixture&&key==='upt_manager_live_sessions'?[{session_id:ownSession,event_id:two,user_id:actorId,workplace_name:'Fixture post B',started_at:events[1].start_at},
@@ -209,6 +218,51 @@ try{
       console.log('PASS isolated live crew recovery preserves personal work and incoming handover',failure,locale,mobile?'mobile':'desktop')
      }
     }
+    const checkAlerts=async()=>{
+     liveFixture=true
+     role='responsible_lead'
+     const ownControl=page.locator('button[data-action="break-start"]')
+     const accept=page.locator('#handover-'+unavailable+' form:has(input[name="handover_id"]) button')
+     const panel=page.locator('[data-operations-read-retry="alerts"]')
+     const list=page.locator('[data-operations-alerts]')
+     for(const failure of (alertsBefore?['alerts']:['alerts','alerts-hang'])){
+      outage=failure
+      const request=page.waitForRequest(req=>req.url().endsWith('/rpc/upt_operational_alerts'),{timeout:45000})
+      await start(target)
+      await request
+      await panel.waitFor({timeout:17000})
+      if(alertsBefore){
+       assert.equal(await accept.count(),0)
+       assert.equal(await ownControl.count(),0)
+       assert.equal(await page.locator('#operations-approvals').count(),0)
+       console.log('Reproduced alerts outage hiding other work sections')
+       return
+      }
+      const assertWork=async()=>{
+       await ownControl.waitFor()
+       await accept.waitFor()
+       await page.locator('#operations-approvals').waitFor()
+       assert.equal(await ownControl.isEnabled(),true)
+       assert.equal(await accept.isEnabled(),true)
+       assert.equal(page.url(),target)
+      }
+      await panel.getByRole('status').getByText(alertNotice[locale],{exact:true}).waitFor()
+      await assertWork()
+      assert.equal(await list.count(),0,'refresh must not present unverified warnings as a verified list')
+      assert.doesNotMatch(await panel.textContent(),/PRIVATE/)
+      outage=''
+      await evidence?.finish(page)
+      await evidence?.start(page)
+      await touch(panel.getByRole('link',{name:retry,exact:true}))
+      await list.locator('article').getByText('Fixture post B',{exact:true}).waitFor({timeout:45000})
+      assert.equal(await panel.count(),0)
+      await assertWork()
+      assert.deepEqual(changes,[])
+      await evidence?.finish(page)
+      console.log('PASS isolated warnings outage preserves work controls and confirmed handover',failure,locale,mobile?'mobile':'desktop')
+     }
+    }
+    if(alertsOnly)return await checkAlerts()
     if(liveOnly)return await checkLive()
     if(!before){
      checkApprovals=true
@@ -336,11 +390,12 @@ try{
      await recover(target,kind)
     }
     await checkLive()
+    await checkAlerts()
     assert.deepEqual(changes,[])
     console.log('PASS work hours and shift handover recover on same route',locale,mobile?'mobile':'desktop')
    }finally{await ctx.close()}
   }))
-  if(before||liveBefore)break
+  if(before||liveBefore||alertsBefore)break
  }
  evidence?.write()
 }finally{await browser?.close();await new Promise(r=>server.close(r))}

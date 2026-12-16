@@ -135,7 +135,7 @@ export default function OperationsClient(p:Props){
  {checkin?.status==='approved'&&!p.activeSession&&<p className="rounded-xl border border-emerald-500/40 bg-emerald-500/10 p-3 text-sm">Goedgekeurd. De werkregistratie wordt automatisch gestart.</p>}
  {p.activeSession?.event_id===shift.event_id&&p.activeSession.shift_id!==shift.id&&<button disabled={busy} className="w-full rounded-xl border p-4" onClick={()=>run(()=>work('transition',{session_id:p.activeSession!.id,workplace_id:shift.workplace_id}))}>NIEUWE WERKPLEK — OVERGANG BEVESTIGEN</button>}
  </article>})}</section>}
- {p.manager&&sortedAlerts.length>0&&<section className="space-y-3 rounded-2xl border border-amber-500/40 bg-amber-500/5 p-4" role="alert">
+ {p.manager&&sortedAlerts.length>0&&<section data-operations-alerts className="space-y-3 rounded-2xl border border-amber-500/40 bg-amber-500/5 p-4" role="alert">
   <div className="flex flex-wrap items-center justify-between gap-2"><div><h2 className="text-xl font-bold">Operationele waarschuwingen</h2><p className="text-sm text-muted-foreground">Live bezetting · start/stop-controle · pauzecontrole · no-show vanaf {noShowGraceMinutes()} min</p></div><span className="rounded-full border px-3 py-1 text-xs font-bold">{sortedAlerts.length} OPEN</span></div>
   {sortedAlerts.map(alert=><OperationalAlertCard key={alert.id} workspace={p.workspace??'crew'} alert={alert} workplaces={p.workplaces} crewDirectory={p.crewDirectory} alertNow={alertNow} locale={followupLocale} approvalId={findOperationalAlertApproval(alert,approvals)?.id??null} focused={alert.user_id===p.focusUserId||alert.workplace_id===p.focusWorkplaceId||alert.kind===p.focusKind}/>)}
  </section>}
