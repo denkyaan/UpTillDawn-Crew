@@ -21,7 +21,7 @@ const hook=registerHooks({resolve(id,ctx,next){
  }
  return next(id,ctx)
 }})
-const {forgotPassword,resendVerificationEmail,updatePassword,signUp,signIn,enterNormalAppFromMakerSession,getCurrentUser}=await import(source).finally(()=>hook.deregister())
+const {forgotPassword,resendVerificationEmail,updatePassword,signUp,signIn,signInAdmin,signOut,enterNormalAppFromMakerSession,getCurrentUser}=await import(source).finally(()=>hook.deregister())
 
 const origin='https://crew.fixture.invalid'
 const account='regular.member@example.test'
@@ -291,4 +291,41 @@ test('original Maker portal transition requires a confirmed current session befo
  })
  await assert.rejects(enterNormalAppFromMakerSession(loginForm('administration')),error=>error.digest?.includes(';/login/administration;'))
  assert.deepEqual(log.map(([op])=>op),['create','getUser'])
+})
+
+test('the Admin entry uses its own login route and never forwards an unverified workspace choice',async t=>{
+ const log=fixture(t,{loginAudit:true,signIn:{data:{user:null},error:{message:'Invalid login credentials'}}})
+ await assert.rejects(signInAdmin(loginForm('administration')),error=>{
+  const [kind,,url]=error.digest?.split(';')??[]
+  if(kind!=='NEXT_REDIRECT')return false
+  const next=new URL(url,origin)
+  return next.pathname==='/login/admin'&&!!next.searchParams.get('error')
+ })
+ assert.equal(log.some(([op])=>op==='set'),false)
+ assert.equal(log.filter(([op])=>op==='signIn').length,1)
+})
+
+test('verified owner entering via Admin lands in the Maker decision before a normal portal',async t=>{
+ const log=fixture(t,{loginAudit:true,upt_current_is_owner:{data:true,error:null}})
+ await assert.rejects(signInAdmin(loginForm('promotion')),error=>error.digest?.includes(';/maker-mode?portal=admin;'))
+ assert.deepEqual(log.filter(([action])=>action==='upt_set_admin_role_mode').map(([,args])=>args.p_role),['admin'])
+ assert.equal(fetch.mock.callCount(),0)
+})
+
+for(const [label,overrides,path,expectedRPCs] of [
+ ['unconfirmed owner status',{upt_current_is_owner:{data:true,error:{code:'503'}}},'/unauthorized',['upt_current_is_owner']],
+ ['ordinary account',{upt_current_is_owner:{data:false,error:null}},'/unauthorized',['upt_current_is_owner']],
+ ['wrong activated role',{upt_current_is_owner:{data:true,error:null},upt_set_admin_role_mode:{data:'staff',error:null}},
+  '/maker-mode?portal=administration&error=role-mode',['upt_current_is_owner','upt_set_admin_role_mode']],
+])test('Maker portal switch keeps local navigation blocked for '+label,async t=>{
+ const log=fixture(t,overrides)
+ await assert.rejects(enterNormalAppFromMakerSession(loginForm('administration')),error=>error.digest?.includes(';'+path+';'))
+ assert.deepEqual(log.map(([action])=>action),['create','getUser',...expectedRPCs])
+})
+
+test('ordinary sign-out clears four workspace preferences and returns to login',async t=>{
+ const log=fixture(t)
+ await assert.rejects(signOut(),error=>error.digest?.includes(';/login;'))
+ assert.deepEqual(log,[['create'],['signOut'],['cookies'],['delete','uptilldawn-admin-edit-mode'],
+  ['delete','uptilldawn-admin-edit-role'],['delete','uptilldawn-last-workspace'],['delete','uptilldawn-last-portal']])
 })
