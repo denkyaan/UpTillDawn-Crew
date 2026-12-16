@@ -1,0 +1,141 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import {registerHooks} from 'node:module'
+import {translateActionUi} from '../lib/ui-translation-catalog-actions.ts'
+
+const subject=new URL('../lib/actions/events.ts',import.meta.url).href
+const bridge='globalThis.__eventReceiptFixture'
+const hook=registerHooks({resolve(specifier,context,next){
+ if(context.parentURL!==subject)return next(specifier,context)
+ const fixtures={
+  '@/lib/supabase/crew-server':'export const createClient=async()=>'+bridge+'.db',
+  '@/lib/save-success':'export const revalidatePath=async path=>'+bridge+'.paths.push(path);export const markSaveSuccess=async event=>'+bridge+'.success.push(event)',
+  '@/lib/facebook-event':'export const fetchFacebookEventInfo=async url=>'+bridge+'.facebook(url)',
+  'next/navigation':'export const redirect=path=>{'+bridge+'.redirects.push(path);throw new Error("fixture_redirect")}'
+ }
+ if(fixtures[specifier])return {url:'data:text/javascript,'+fixtures[specifier],shortCircuit:true}
+ if(specifier.startsWith('@/lib/events/'))return next(new URL('../events/'+specifier.split('/').at(-1)+'.ts',subject).href,context)
+ return next(specifier,context)
+}})
+const actions=await import(subject).finally(()=>hook.deregister())
+
+const actor='10000000-0000-4000-8000-000000000001'
+const event='10000000-0000-4000-8000-000000000002'
+const template='10000000-0000-4000-8000-000000000003'
+const start='2026-12-20T20:00:00+01:00',end='2026-12-21T04:00:00+01:00'
+const fields={name:'Fixture event',start_at:start,end_at:end}
+const form=values=>{const f=new FormData();for(const [key,value]of Object.entries(values))f.set(key,value);return f}
+
+function fixture(t){
+ const calls=[],paths=[],success=[],redirects=[],imported=[]
+ const state={actor,approved:true,admin:true,insert:{data:{id:event},error:null},
+  applied:{data:event,error:null},setup:{data:null,error:null},responses:{},facebook:null}
+ globalThis.__eventReceiptFixture={paths,success,redirects,facebook:async url=>{imported.push(url);return state.facebook},db:{
+  auth:{getUser:async()=>({data:{user:state.actor?{id:state.actor}:null},error:null})},
+  rpc:async(name,args)=>{
+   calls.push([name,args])
+   if(name==='upt_is_approved')return {data:state.approved,error:null}
+   if(name==='upt_is_admin')return {data:state.admin,error:null}
+   if(name==='upt_apply_event_template_v2')return state.applied
+   if(name==='upt_sync_workplace_catalog_to_event'){if(state.setup instanceof Error)throw state.setup;return state.setup}
+   return state.responses[name]??{data:null,error:null}
+  },
+  from(table){return {insert(value){calls.push([table,value]);return {select(field){
+   assert.equal(field,'id');return {single:async()=>state.insert}
+  }}}}},
+ }}
+ t.after(()=>delete globalThis.__eventReceiptFixture)
+ return {state,calls,paths,success,redirects,imported}
+}
+
+test('invalid creation receipt is not a successful create and never starts workplace setup',async t=>{
+ const x=fixture(t)
+ for(const data of [{}, {id:'pending'},null]){
+  x.state.insert={data,error:null}
+  x.calls.length=0
+  await assert.rejects(actions.createEvent(form(fields)),/kon niet worden bevestigd/)
+  assert.equal(x.calls.filter(([name])=>name==='events').length,1)
+  assert.equal(x.calls.some(([name])=>name==='upt_sync_workplace_catalog_to_event'),false)
+  assert.deepEqual(x.paths,[])
+ }
+})
+test('unverified application of a template does not run follow-up writes or imply the event failed to save',async t=>{
+ const x=fixture(t)
+ for(const data of [null,'pending',{id:event}]){
+  x.state.applied={data,error:null}
+  x.calls.length=0
+  await assert.rejects(actions.applyEventTemplate(form({template_id:template,...fields})),/kon niet worden bevestigd/)
+  assert.equal(x.calls.filter(([name])=>name==='upt_apply_event_template_v2').length,1)
+  assert.equal(x.calls.some(([name])=>name==='upt_sync_workplace_catalog_to_event'),false)
+  assert.deepEqual(x.paths,[])
+ }
+})
+test('confirmed creation begins setup once and keeps recovery in the active portal',async t=>{
+ const x=fixture(t)
+ const deadline='2026-12-20T12:00:00+01:00'
+ x.state.setup=new Error('synthetic unavailable')
+ await assert.rejects(actions.createEvent(form({...fields,event_workspace:'administration',address:'Fixture street',latitude:'50.85',longitude:'4.35',registration_deadline:deadline,max_joiners:'12'})),/fixture_redirect/)
+ const [write]=x.calls.filter(([name])=>name==='events')
+ assert.equal(write[1].address,'Fixture street')
+ assert.equal(write[1].latitude,50.85)
+ assert.equal(write[1].longitude,4.35)
+ assert.equal(write[1].registration_deadline,deadline)
+ assert.equal(write[1].max_joiners,12)
+ assert.deepEqual(x.calls.filter(([name])=>name==='upt_sync_workplace_catalog_to_event'),[['upt_sync_workplace_catalog_to_event',{p_event:event}]])
+ assert.deepEqual(x.redirects,['/portals/administration/modules/events?view=management&event='+event+'&workplace_setup=retry'])
+})
+test('replacing a typed address with imported metadata never keeps old location coordinates',async t=>{
+ const x=fixture(t)
+ const link='https://example.invalid/synthetic-event'
+ x.state.facebook={name:'Imported fixture',venue:'Imported venue',address:'Imported address'}
+ await actions.createEvent(form({...fields,facebook_event_url:link,latitude:'50.5',longitude:'4.2'}))
+ const [write]=x.calls.filter(([name])=>name==='events')
+ assert.deepEqual(x.imported,[link])
+ assert.equal(write[1].name,'Imported fixture')
+ assert.equal(write[1].address,'Imported address')
+ assert.equal(write[1].latitude,null)
+ assert.equal(write[1].longitude,null)
+ assert.deepEqual(x.redirects,[])
+})
+test('invalid dates, a late deadline, incomplete coordinates and unauthorized users perform no event writes',async t=>{
+ const x=fixture(t)
+ await assert.rejects(actions.createEvent(form({...fields,end_at:start})),/Einde moet na begin/)
+ await assert.rejects(actions.createEvent(form({...fields,registration_deadline:end})),/aanmelddeadline/)
+ await assert.rejects(actions.createEvent(form({...fields,latitude:'51.0'})),/geldige locatie/)
+ await assert.rejects(actions.createEvent(form({name:'Fixture'})),/Vul start- en einduur/)
+ await assert.rejects(actions.applyEventTemplate(form({template_id:template,...fields,end_at:start})),/geldige evenementuren/)
+ x.state.admin=false
+ await assert.rejects(actions.createEvent(form(fields)),/Geen toegang/)
+ x.state.actor=null
+ await assert.rejects(actions.createEvent(form(fields)),/Aanmelden vereist/)
+ assert.ok(x.calls.every(([name])=>name==='upt_is_admin'||name==='upt_is_approved'))
+})
+test('template save, event close, archive and restore preserve precise inputs and success state',async t=>{
+ const x=fixture(t)
+ await assert.rejects(actions.captureEventTemplate(form({event_id:event,template_name:'Fixture template'})),/minstens één/)
+ await actions.captureEventTemplate(form({event_id:event,template_name:' Fixture template ',section_inventory:'on',section_tasks:'on'}))
+ await actions.applyEventTemplate(form({template_id:template,...fields,address:' New street ',venue:' Room A '}))
+ await actions.closeEvent(form({event_id:event,force:'on',reason:' Fixture reason '}))
+ await actions.archiveEvent(form({event_id:event}))
+ await actions.archiveEvent(form({event_id:event,force:'on',reason:' explicit '}))
+ await actions.restoreEvent(form({event_id:event,reason:' reopen '}))
+ assert.deepEqual(x.calls.find(([name])=>name==='upt_capture_event_template'),['upt_capture_event_template',{p_event:event,p_name:'Fixture template',p_sections:['tasks','inventory']}])
+ assert.deepEqual(x.calls.find(([name])=>name==='upt_apply_event_template_v2'),['upt_apply_event_template_v2',{p_template:template,p_name:fields.name,p_start:start,p_end:end,p_venue:'Room A',p_address:'New street'}])
+ assert.deepEqual(x.calls.find(([name])=>name==='upt_close_event'),['upt_close_event',{p_event:event,p_force:true,p_reason:'Fixture reason'}])
+ assert.deepEqual(x.calls.find(([name])=>name==='upt_force_archive_event'),['upt_force_archive_event',{p_event:event,p_reason:'explicit'}])
+ assert.deepEqual(x.calls.find(([name])=>name==='upt_restore_event'),['upt_restore_event',{p_event:event,p_reason:'reopen'}])
+ assert.deepEqual(x.success,['event_closed','event_archived','event_archived','event_restored'])
+ x.state.responses.upt_archive_event={data:null,error:{message:'fixture rejected archive'}}
+ x.state.responses.upt_restore_event={data:null,error:{message:'fixture rejected restore'}}
+ assert.deepEqual(await actions.archiveEventWithState({error:null},form({event_id:event})),{error:'fixture rejected archive'})
+ assert.deepEqual(await actions.restoreEventWithState({error:null},form({event_id:event})),{error:'fixture rejected restore'})
+ assert.deepEqual(x.success,['event_closed','event_archived','event_archived','event_restored'])
+})
+
+test('the uncertain-save advice tells users in all four languages to check the event list first',()=>{
+ const message='De opslag kon niet worden bevestigd. Controleer het evenementenoverzicht voordat je opnieuw opslaat.'
+ assert.equal(translateActionUi(message,'nl'),message)
+ assert.match(translateActionUi(message,'en'),/Check the events list before trying again/)
+ assert.match(translateActionUi(message,'fr'),/Vérifiez la liste des événements avant de réessayer/)
+ assert.match(translateActionUi(message,'de'),/Prüfe die Veranstaltungsliste, bevor du erneut speicherst/)
+})

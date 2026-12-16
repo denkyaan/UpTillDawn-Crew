@@ -9,6 +9,8 @@ import { createClient } from '@/lib/supabase/crew-server'
 import { fetchFacebookEventInfo } from '@/lib/facebook-event'
 
 const text=z.string().trim().min(1).max(200)
+const eventIdReceipt=z.string().uuid()
+const unconfirmedSave='De opslag kon niet worden bevestigd. Controleer het evenementenoverzicht voordat je opnieuw opslaat.'
 
 function optionalIso(fd:FormData,name:string){
  const raw=String(fd.get(name)||'').trim()
@@ -60,10 +62,12 @@ export async function createEvent(fd:FormData){
   image_url:imported?.imageUrl||null,
   checkin_radius_m:z.coerce.number().int().min(10).max(10000).parse(fd.get('radius')||100),created_by:user.id,
  }).select('id').single()
- if(error||!created){console.error('[Event create]',{code:error?.code});throw new Error('Evenement aanmaken mislukt.')}
- const setupComplete=await tryEventWorkplaceSetup(()=>s.rpc('upt_sync_workplace_catalog_to_event',{p_event:created.id}))
+ if(error){console.error('[Event create]',{code:error.code});throw new Error('Evenement aanmaken mislukt.')}
+ const receipt=eventIdReceipt.safeParse(created?.id)
+ if(!receipt.success)throw new Error(unconfirmedSave)
+ const setupComplete=await tryEventWorkplaceSetup(()=>s.rpc('upt_sync_workplace_catalog_to_event',{p_event:receipt.data}))
  await revalidatePath('/events');await revalidatePath('/chat');await revalidatePath('/workplaces');await revalidatePath('/inventory')
- if(!setupComplete)redirect(eventWorkplaceRecoveryPath(fd.get('event_workspace'),created.id,true))
+ if(!setupComplete)redirect(eventWorkplaceRecoveryPath(fd.get('event_workspace'),receipt.data,true))
 }
 
 export async function captureEventTemplate(fd:FormData){
@@ -89,10 +93,12 @@ export async function applyEventTemplate(fd:FormData){
  const {data,error}=await s.rpc('upt_apply_event_template_v2',{
   p_template:templateId,p_name:name,p_start:start,p_end:end,p_venue:venue,p_address:address,
  })
- if(error||!data)throw new Error(error?.message||'Template toepassen mislukt.')
- const setupComplete=await tryEventWorkplaceSetup(()=>s.rpc('upt_sync_workplace_catalog_to_event',{p_event:data}))
+ if(error)throw new Error(error.message||'Template toepassen mislukt.')
+ const receipt=eventIdReceipt.safeParse(data)
+ if(!receipt.success)throw new Error(unconfirmedSave)
+ const setupComplete=await tryEventWorkplaceSetup(()=>s.rpc('upt_sync_workplace_catalog_to_event',{p_event:receipt.data}))
  await revalidatePath('/events');await revalidatePath('/workplaces');await revalidatePath('/inventory');await revalidatePath('/briefings')
- if(!setupComplete)redirect(eventWorkplaceRecoveryPath(fd.get('event_workspace'),data,true))
+ if(!setupComplete)redirect(eventWorkplaceRecoveryPath(fd.get('event_workspace'),receipt.data,true))
 }
 
 export async function closeEvent(fd:FormData){
