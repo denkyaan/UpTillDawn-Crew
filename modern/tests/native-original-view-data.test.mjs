@@ -11,7 +11,7 @@ const request=(id,args=[],headers={})=>new Request(origin+"/api/migration/view-d
  method:"POST",headers:{Origin:origin,"Content-Type":"application/json",...headers},
  body:JSON.stringify({id,args})
 })
-function fixture({portal=true,granted=true,eventOptions=[{id:other,name:"Rave"}],eventFailure=false,signingRow=null,approvedAt=null}={}){
+function fixture({portal=true,granted=true,eventOptions=[{id:other,name:"Rave"}],eventFailure=false,signingRow=null,approvedAt=null,versionOverride={}}={}){
  const calls=[]
  const db={rpc:async(name,args)=>{
   calls.push([name,args])
@@ -39,16 +39,13 @@ function fixture({portal=true,granted=true,eventOptions=[{id:other,name:"Rave"}]
     }}
    }}
   }}
-  if(table==="admin_artist_agreement_versions")return {select:()=>({
-   eq:()=>({eq:()=>({maybeSingle:async()=>({
-    data:{id:other,version_number:2,approved_at:approvedAt},error:null
-   })})})
-  })}
-  if(table==="administration_contract_signing_requests")return {select:()=>({
-   eq:()=>({eq:()=>({eq:()=>({maybeSingle:async()=>({
-    data:signingRow,error:null
-   })})})})
-  })}
+  if(table==="admin_artist_agreement_versions"||table==="administration_contract_signing_requests"){
+   const q={select:()=>q,eq:()=>q,retry(value){assert.equal(value,false);return q},
+    abortSignal(signal){assert.ok(signal instanceof AbortSignal);return q},
+    maybeSingle:async()=>({data:table==="admin_artist_agreement_versions"?
+     {id:other,booking_id:uuid,version_number:2,approved_at:approvedAt,...versionOverride}:signingRow,error:null})}
+   return q
+  }
   throw Error("Unexpected table "+table)
  }}
  return {db,calls}
@@ -224,5 +221,15 @@ test("approved signing ledger reports the saved phase without dispatching or cla
   assert.deepEqual(await res.json(),{value:{ready:false,reasons:[...extra,"dispatch_disabled","archive_verification_required"],status}})
   assert.deepEqual(f.calls,[["upt_my_portal_assignments",undefined],
    ["from","admin_artist_agreement_versions"],["from","administration_contract_signing_requests"]])
+ }
+})
+
+test("preflight cannot read the signing ledger for an unconfirmed booking or version",async()=>{
+ for(const versionOverride of [{booking_id:other},{id:uuid},{version_number:0},{version_number:1.5}]){
+  const f=fixture({versionOverride})
+  const res=await nativeOriginalViewData(f.db,identity,request("artist-signing-preflight",[
+   {bookingId:uuid,agreementVersionId:other}]),"",{})
+  assert.equal(res.status,503)
+  assert.deepEqual(f.calls.slice(1),[["from","admin_artist_agreement_versions"]])
  }
 })

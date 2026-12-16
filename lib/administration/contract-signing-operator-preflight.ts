@@ -28,10 +28,12 @@ export async function getArtistSigningDispatchPreflight(input:{
    approved:user.approved,blocked:Boolean(user.account_blocked)
   }))throw new Error("Access denied")
  }
+ const bookingId=input.bookingId.toLowerCase(),versionId=input.agreementVersionId.toLowerCase()
  const {data:version,error}=await db.from("admin_artist_agreement_versions")
-  .select("id,version_number,approved_at").eq("id",input.agreementVersionId)
-  .eq("booking_id",input.bookingId).maybeSingle()
- if(error||!version)throw new Error("Agreement version not accessible")
+  .select("id,booking_id,version_number,approved_at").eq("id",versionId)
+  .eq("booking_id",bookingId).retry(false).abortSignal(AbortSignal.timeout(4500)).maybeSingle()
+ if(error||version?.id!==versionId||version.booking_id!==bookingId||
+  !Number.isSafeInteger(version.version_number)||version.version_number<1)throw new Error("Agreement version not accessible")
  const reasons:string[]=[]
  if(!version.approved_at)reasons.push("approval_missing")
  const ledger=await authorizedSigningLedger()

@@ -158,17 +158,19 @@ export async function signingConnectionView(env:Environment):Promise<unknown>{
 async function artistSigningPreflight(db:Db,input:unknown):Promise<unknown>{
  if(!input||typeof input!=="object"||Array.isArray(input))throw Error("input")
  const object=input as Record<string,unknown>
- const bookingId=object.bookingId,versionId=object.agreementVersionId
- if(typeof bookingId!=="string"||typeof versionId!=="string"||
-    !uuid.test(bookingId)||!uuid.test(versionId))throw Error("input")
+ const booking=object.bookingId,selectedVersion=object.agreementVersionId
+ if(typeof booking!=="string"||typeof selectedVersion!=="string"||
+    !uuid.test(booking)||!uuid.test(selectedVersion))throw Error("input")
+ const bookingId=booking.toLowerCase(),versionId=selectedVersion.toLowerCase()
  const version=await db.from("admin_artist_agreement_versions")
-  .select("id,version_number,approved_at").eq("id",versionId)
-  .eq("booking_id",bookingId).maybeSingle()
- if(version.error||!version.data)throw Error("version")
+  .select("id,booking_id,version_number,approved_at").eq("id",versionId)
+  .eq("booking_id",bookingId).retry(false).abortSignal(AbortSignal.timeout(4500)).maybeSingle()
+ if(version.error||version.data?.id!==versionId||version.data.booking_id!==bookingId||
+  !Number.isSafeInteger(version.data.version_number)||version.data.version_number<1)throw Error("version")
  const record=await db.from("administration_contract_signing_requests")
   .select("document_type,document_id,document_version,document_sha256,envelope_id,status,signed_pdf_path")
   .eq("document_type","artist").eq("document_id",version.data.id)
-  .eq("document_version",version.data.version_number).maybeSingle()
+  .eq("document_version",version.data.version_number).retry(false).abortSignal(AbortSignal.timeout(4500)).maybeSingle()
  if(record.error)throw Error("ledger")
  const row=record.data as Record<string,unknown>|null
  if(row&&(

@@ -4,6 +4,13 @@ import {readFile} from 'node:fs/promises'
 import {join,resolve} from 'node:path'
 import {chromium} from 'playwright'
 
+const signingOnly=process.env.UPT_SIGNING_RECOVERY_ONLY==='1'
+const signingCopy={
+ nl:['De ondertekenstatus kon niet worden gecontroleerd. Er is niets verzonden.','Opnieuw proberen','Verzending is nog geblokkeerd.'],
+ fr:['Impossible de vérifier le statut de signature. Rien n’a été envoyé.','Réessayer','L’envoi reste bloqué.'],
+ en:['Could not check the signing status. Nothing was sent.','Try again','Sending is still blocked.'],
+ de:['Der Signaturstatus konnte nicht geprüft werden. Es wurde nichts gesendet.','Erneut versuchen','Der Versand bleibt gesperrt.'],
+}
 const notesBefore=process.env.UPT_BOOKING_NOTES_BEFORE==='1'
 const notesOnly=notesBefore||process.env.UPT_BOOKING_NOTES_ONLY==='1'
 const noteCopy={
@@ -93,7 +100,7 @@ try {
    const registerReads=[]
    const historyReads=[]
    let catalogueHold='',catalogueReads=0,contactHold='',contactReads=0
-   let noteMode='initial',noteReads=0,noteWrites=0
+   let noteMode='initial',noteReads=0,noteWrites=0,signingOutage=signingOnly,signingReads=0
    const book={id:bookingId,artist_name:'QA Artist',event_id:eventId,agency_contact_id:contactOptionsOnly?version:null,fee_amount:null,performance_at:null,status:'enquiry',currency:'EUR',internal_notes:null,updated_at:'2026-12-05T12:23:00Z'}
    const fakeDb={
     auth:{getUser:async()=>({data:{user:actor},error:null})},
@@ -123,6 +130,11 @@ try {
     if(loc.origin===origin&&!loc.pathname.startsWith('/api'))return r.continue()
     if(loc.origin===origin&&loc.pathname==='/api/migration/view-data'&&method==='POST'){
      const key=r.request().postDataJSON().id
+     if(signingOnly&&key==='artist-signing-preflight'){
+      ++signingReads
+      assert.deepEqual(r.request().postDataJSON().args,[{bookingId,agreementVersionId:version}])
+      if(signingOutage)return r.fulfill({status:503,json:{error:'view_data_unavailable'}})
+     }
      return r.fulfill({status:200,json:{value:key==='external-services'?[{id:'documenso',state:'needs_setup'}]:key==='external-services-view'?{access:{ok:false},lookup:{available:false,rows:[]},events:null,oauthStorageReady:false,weeztixReady:false,oauthReady:{sumup:false,peppol:false}}:key==='artist-signing-preflight'?{status:null,reasons:['dispatch_disabled']}:key.includes('connection')?{configured:false,healthy:false}:false}})
     }
     if(loc.origin===origin&&loc.pathname==='/api/migration/actions'&&method==='POST'){
@@ -222,6 +234,25 @@ try {
    })
    const page=await ctx.newPage();page.setDefaultTimeout(7500)
    const click=locator=>mobile?locator.tap():locator.click()
+   if(signingOnly){
+    const [message,retry,blocked]=signingCopy[locale]
+    const target=origin+view('signing')
+    await page.goto(target,{waitUntil:'domcontentloaded'})
+    await page.getByRole('heading',{name:words[4],exact:true}).waitFor()
+    const failure=page.getByRole('alert').filter({hasText:message})
+    await failure.waitFor()
+    assert.equal(signingReads,1)
+    const button=failure.getByRole('link',{name:retry,exact:true})
+    assert.equal(await button.getAttribute('href'),view('signing'))
+    signingOutage=false
+    await click(button)
+    await page.getByText(blocked,{exact:true}).waitFor()
+    assert.equal(page.url(),target)
+    assert.equal(signingReads,2)
+    assert.deepEqual([inserts,updates,outsideNavigations],[0,0,0])
+    console.log(JSON.stringify({locale,mobile,signingRetrySamePortal:true,signingReadOnly:true}))
+    continue
+   }
    if(contactOptionsOnly){
     await page.addInitScript(()=>{const timer=window.setTimeout.bind(window);window.setTimeout=(fn,ms,...a)=>timer(fn,ms===4200?500:ms,...a)})
     for(const target of ['/portals/administration/modules/artists/'+bookingId,view('booking')])for(const field of ['event','agency']){
