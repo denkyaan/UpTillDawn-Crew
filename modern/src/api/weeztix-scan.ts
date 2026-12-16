@@ -73,10 +73,14 @@ function result(code:ScanResult["code"],status:number):{status:number;body:ScanR
 }
 async function readScoped(db:RpcDb,eventId:string,workplaceId:string,key:string):
  Promise<{value:Scoped|null;status:403|503|null}>{
- const {data,error}=await db.rpc("upt_weeztix_scan_secrets",{
+ let reply:Awaited<ReturnType<RpcDb["rpc"]>>
+ try{reply=await db.rpc("upt_weeztix_scan_secrets",{
   p_event_id:eventId,p_workplace_id:workplaceId
- })
- if(error)return {value:null,status:403}
+ })}catch{return {value:null,status:503}}
+ const {data,error}=reply
+ // Only the database's permission denial means the operator was refused.
+ // A lost connection cannot confirm permissions or trigger a provider scan.
+ if(error)return {value:null,status:typeof error==="object"&&"code" in error&&error.code==="42501"?403:503}
  if(!data||typeof data!=="object"||Array.isArray(data))return {value:null,status:503}
  const row=data as Record<string,unknown>
  if(row.configured===false)return {value:null,status:null}

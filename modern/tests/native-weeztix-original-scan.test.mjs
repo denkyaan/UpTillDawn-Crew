@@ -1,5 +1,6 @@
 import test from "node:test"
 import assert from "node:assert/strict"
+import {createClient} from "@supabase/supabase-js"
 import app from "../src/api/worker.ts"
 import {nativeWeeztixSourceScan} from "../src/api/native-weeztix-original-scan.ts"
 import {sealOAuthToken} from "../src/api/provider-oauth.ts"
@@ -140,4 +141,41 @@ test("old Main browser-facing Weeztix scan is disabled on deployed QA before pri
  assert.equal(r.status,503)
  assert.deepEqual(await r.json(),{error:"migration_writes_disabled"})
  assert.equal(forwarded,0)
+})
+
+test("signed entrance distinguishes a lost database connection from a refused workplace assignment",async t=>{
+ const provider=t.mock.method(globalThis,"fetch",async()=>new Response(null,{status:204}))
+ for(const rpc of [
+  async()=>{throw new TypeError("Simulated lost database connection")},
+  async()=>({data:null,error:{code:"",message:"Simulated database transport unavailable"}}),
+ ]){
+  const r=await nativeWeeztixSourceScan({rpc},identity,request(payload),env)
+  assert.equal(r.status,503)
+  assert.equal(r.headers.get("cache-control"),"private, no-store")
+  assert.deepEqual(await r.json(),{ok:false,code:"authorization_unavailable"})
+ }
+ const denied=await nativeWeeztixSourceScan({rpc:async()=>({data:null,error:{code:"42501"}})},identity,request(payload),env)
+ assert.equal(denied.status,403)
+ assert.deepEqual(await denied.json(),{ok:false,code:"forbidden"})
+ assert.equal(provider.mock.callCount(),0)
+})
+
+
+test("signed entrance reads outage status from the actual Supabase RPC adapter",async t=>{
+ const provider=t.mock.method(globalThis,"fetch",async()=>new Response(null,{status:204}))
+ let scopedReads=0
+ const db=createClient("https://database.fixture.invalid","local-publishable-fixture",{
+  auth:{persistSession:false,autoRefreshToken:false,detectSessionInUrl:false},
+  global:{fetch:async(url,init)=>{
+   scopedReads++
+   assert.equal(new URL(url).pathname,"/rest/v1/rpc/upt_weeztix_scan_secrets")
+   assert.deepEqual(JSON.parse(init.body),{p_event_id:event,p_workplace_id:workplace})
+   return Response.json({message:"Synthetic service downtime"},{status:503})
+  }},
+ })
+ const r=await nativeWeeztixSourceScan(db,identity,request(payload),env)
+ assert.equal(r.status,503)
+ assert.deepEqual(await r.json(),{ok:false,code:"authorization_unavailable"})
+ assert.equal(scopedReads,1)
+ assert.equal(provider.mock.callCount(),0)
 })
