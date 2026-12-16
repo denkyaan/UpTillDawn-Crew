@@ -18,7 +18,8 @@ test('Workers Free: persistent navigation remains clickable without speculative 
  }
  const contextLink=read('components/admin/context-link.tsx')
  assert.ok(contextLink.includes('prefetch={props.prefetch ?? false}'),'contextual links can explicitly opt into prefetch')
- assert.ok(contextLink.includes('admin.setSelection(context)'),'contextual navigation still preserves selection')
+ assert.match(contextLink,/admin\.setSelection\(adminSelectionFromLocation\(destination\)\)/)
+ assert.match(contextLink,/event\.defaultPrevented/)
  const menu=read('components/auth/login-form.tsx')
  assert.match(menu,/prefetch=\{false\} key=\{key\} href=/)
  assert.ok(menu.includes('onSubmit={nativeAction ? undefined : handleSubmit}'),'login form must still submit normally')

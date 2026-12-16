@@ -7,7 +7,7 @@ import {browserEvidencePlan} from '../tooling/chromium-source-evidence.mjs'
 const root=resolve(import.meta.dirname,'../..')
 const origin='http://127.0.0.1:39597',bundleUrl=origin+'/bundle.js'
 const plan=browserEvidencePlan({root,fixture:'notification-open-context',tracked:[
- 'components/admin/notification-open-link.tsx','lib/admin-selection-context.tsx','lib/admin-selection.ts'
+ 'components/admin/notification-open-link.tsx','components/admin/context-link.tsx','lib/admin-selection-context.tsx','lib/admin-selection.ts'
 ],bundleUrl})
 const a='41c1d478-d738-4648-8824-f9ccf21ca701',b='d4e22682-f91f-4d6e-85ea-677123ef9161'
 const original='/events/'+b+'/command'
@@ -19,6 +19,7 @@ const {outputFiles}=await build({...plan.buildOptions,absWorkingDir:root,write:f
  import {BrowserRouter,useLocation} from 'react-router-dom'
  import {AdminSelectionProvider,useAdminSelection} from './lib/admin-selection-context'
  import {NotificationOpenLink} from './components/admin/notification-open-link'
+ import {ContextLink} from './components/admin/context-link'
  const label={nl:'Openen',fr:'Ouvrir',en:'Open',de:'Öffnen'}[document.documentElement.lang]
  function Page(){
   const {selection}=useAdminSelection(),location=useLocation()
@@ -28,6 +29,9 @@ const {outputFiles}=await build({...plan.buildOptions,absWorkingDir:root,write:f
    <NotificationOpenLink href="${original}" target="_blank" rel="noopener">{label} 2</NotificationOpenLink>
    <NotificationOpenLink href="${original}" onClick={event=>event.preventDefault()}>{label} 3</NotificationOpenLink>
    <NotificationOpenLink href="/portals/promotion/tasks">{label} 4</NotificationOpenLink>
+   <ContextLink href={(location.pathname.startsWith("${office}")?"${office}":"")+"/operations?event=${b}&mode=review#hour-details"}>{label} 5</ContextLink>
+   <ContextLink href="${original}" context={{eventId:"${b}"}} onClick={event=>event.preventDefault()}>{label} 6</ContextLink>
+   <ContextLink href="${original}" context={{eventId:"${b}"}} target="_blank">{label} 7</ContextLink>
   </>
  }
  createRoot(document.querySelector('main')).render(<BrowserRouter><AdminSelectionProvider><Page/></AdminSelectionProvider></BrowserRouter>)
@@ -73,9 +77,28 @@ try{
     // History and selection can update before React commits Router's pathname.
     // Require the same exact rendered route after that commit, not a transient snapshot.
     await page.locator('[data-route]').getByText(target,{exact:true}).waitFor()
+    await page.goto(location)
+    await selection.getByText(a+'|'+workplace,{exact:true}).waitFor()
+    await tap(page.getByRole('link',{name:label+' 6',exact:true}))
+    assert.equal(await selection.textContent(),a+'|'+workplace)
+    const contextPopupPromise=page.waitForEvent('popup')
+    await tap(page.getByRole('link',{name:label+' 7',exact:true}))
+    const contextPopup=await contextPopupPromise
+    await contextPopup.waitForURL(origin+original+'?event='+b)
+    await contextPopup.close()
+    assert.equal(await selection.textContent(),a+'|'+workplace)
+    const contextLink=page.getByRole('link',{name:label+' 5',exact:true})
+    const linkHref=new URL(await contextLink.getAttribute('href'),origin)
+    assert.equal(linkHref.searchParams.get('event'),b)
+    assert.equal(linkHref.searchParams.get('mode'),'review')
+    assert.equal(linkHref.searchParams.has('workplace'),false)
+    await tap(contextLink)
+    await page.waitForURL(url=>url.pathname===prefix+'/operations'&&url.searchParams.get('event')===b&&url.hash==='#hour-details')
+    await selection.getByText(b+'|none',{exact:true}).waitFor()
+
    }
    await evidence?.finish(page)
-   console.log('PASS notifications preserve the right portal and event',lang,mobile?'mobile':'desktop')
+   console.log('PASS notifications and explicit admin links preserve the right portal and event',lang,mobile?'mobile':'desktop')
   }finally{await page.close()}
  }))
  evidence?.write()

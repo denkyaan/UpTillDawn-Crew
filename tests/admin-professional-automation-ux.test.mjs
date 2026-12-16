@@ -60,7 +60,9 @@ test('click context persists across modules and prefills the next relevant actio
     read('components/sales/sales-report.tsx'),
     read('app/(app)/incidents/page.tsx'),
   ])
-  for(const key of ['eventId','workplaceId','userId','shiftId','focus'])assert.ok(provider.includes(key))
+  assert.match(provider,/adminSelectionHref\(base,selection,patch\)/)
+  const source=await read('lib/admin-selection.ts')
+  for(const key of ['eventId','workplaceId','userId','shiftId','focus'])assert.ok(source.includes(key))
   assert.match(provider,/localStorage/)
   assert.match(contextLink,/setSelection/)
   assert.match(bar,/Context/)

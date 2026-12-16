@@ -45,3 +45,23 @@ test('notification and page entry select the event in a command path over confli
  assert.deepEqual(adminSelectionFromLocation(new URL('https://fixture.invalid/events?event='+eventA+'&workplace='+workplaceA)),
   {...EMPTY_ADMIN_SELECTION,eventId:eventA,workplaceId:workplaceA})
 })
+
+test('context href preserves the explicit destination event and its filters and anchor',async()=>{
+ const {adminSelectionHref}=await import('../lib/admin-selection.ts')
+ const route='/portals/administration/modules/banking'
+ const url=new URL(adminSelectionHref(route+'?mode=review&event='+eventB+'&workplace='+workplaceB+'#bank?details',saved),'https://fixture.invalid')
+ assert.equal(url.pathname,route)
+ assert.equal(url.searchParams.get('event'),eventB)
+ assert.equal(url.searchParams.get('workplace'),workplaceB)
+ assert.equal(url.searchParams.get('mode'),'review')
+ assert.equal(url.searchParams.has('user'),false)
+ assert.equal(url.searchParams.has('shift'),false)
+ assert.equal(url.hash,'#bank?details')
+})
+test('context href uses the command event in the path and respects deliberate clearing',async()=>{
+ const {adminSelectionHref}=await import('../lib/admin-selection.ts')
+ const command='/events/'+eventB+'/command'
+ assert.equal(adminSelectionHref(command+'?event='+eventA,saved),command+'?event='+eventB)
+ assert.equal(adminSelectionHref('/admin?event=&mode=review',saved),'/admin?mode=review')
+ assert.match(adminSelectionHref('/admin',saved),new RegExp('workplace='+workplaceA))
+})
