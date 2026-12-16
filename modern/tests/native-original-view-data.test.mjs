@@ -11,7 +11,7 @@ const request=(id,args=[],headers={})=>new Request(origin+"/api/migration/view-d
  method:"POST",headers:{Origin:origin,"Content-Type":"application/json",...headers},
  body:JSON.stringify({id,args})
 })
-function fixture({portal=true,granted=true,eventOptions=[{id:other,name:"Rave"}],eventFailure=false,signingRow=null,approvedAt=null,versionOverride={}}={}){
+function fixture({portal=true,granted=true,eventOptions=[{id:other,name:"Rave"}],eventFailure=false,signingRow=null,approvedAt=null,versionOverride={},list=async()=>({data:[{provider:"sumup",updated_at:"2026-01-01"}],error:null})}={}){
  const calls=[]
  const db={rpc:async(name,args)=>{
   calls.push([name,args])
@@ -19,7 +19,7 @@ function fixture({portal=true,granted=true,eventOptions=[{id:other,name:"Rave"}]
    portal:"administration",role:"administrative_staff",approved:true,revoked_at:null
   }]:[],error:null}
   if(name==="upt_can_manage_integrations")return {data:granted,error:null}
-  if(name==="upt_integration_credentials")return {data:[{provider:"sumup",updated_at:"2026-01-01"}],error:null}
+  if(name==="upt_integration_credentials")return list()
   if(name==="upt_god_session_valid")return {data:true,error:null}
   if(name==="upt_current_is_owner")return {data:true,error:null}
   throw Error("Unexpected RPC "+name)
@@ -31,11 +31,12 @@ function fixture({portal=true,granted=true,eventOptions=[{id:other,name:"Rave"}]
     assert.equal(first,"start_at");assert.deepEqual(direction,{ascending:false,nullsFirst:false})
     return {order:second=>{
      assert.equal(second,"id")
-     return {range:async(from,to)=>{
+     return {range:(from,to)=>({retry(enabled){assert.equal(enabled,false);return this},abortSignal:async signal=>{
+      assert.ok(signal instanceof AbortSignal)
       calls.push(["eventRange",from,to])
       if(eventFailure&&from>=500)return {data:null,count:null,error:{message:"Private dummy detail"}}
       return {data:eventOptions.slice(from,to+1),count:eventOptions.length,error:null}
-     }}
+     }})}
     }}
    }}
   }}
@@ -232,4 +233,17 @@ test("preflight cannot read the signing ledger for an unconfirmed booking or ver
   assert.equal(res.status,503)
   assert.deepEqual(f.calls.slice(1),[["from","admin_artist_agreement_versions"]])
  }
+})
+
+test("an unconfirmed integration record does not hold up the separate ticketing event read",async()=>{
+ const list=Promise.withResolvers()
+ const f=fixture({list:()=>list.promise})
+ const pending=nativeOriginalViewData(f.db,identity,request("external-services-view",[[{id:"weeztix"}]]),"",{})
+ try{
+  await new Promise(resolve=>setImmediate(resolve))
+  assert.ok(f.calls.some(([key])=>key==="eventRange"))
+ }finally{list.reject(Error("storage temporarily unavailable"))}
+ const {value}=await (await pending).json()
+ assert.deepEqual(value.lookup,{available:false,rows:[]})
+ assert.deepEqual(value.events,{data:[{id:other,name:"Rave"}],error:null})
 })

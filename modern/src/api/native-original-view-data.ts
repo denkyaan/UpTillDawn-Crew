@@ -3,6 +3,7 @@
 // Original source: app/api/migration/view-data/route.ts (six read-only IDs).
 import type {SupabaseClient} from "@supabase/supabase-js"
 import {parseCookieHeader} from "@supabase/ssr"
+import {withRequestDeadline} from "../../../lib/request-deadline.ts"
 import {readCompleteRowPages} from "../../../lib/complete-row-pages.ts"
 import {boundedMigrationJson} from "../../../lib/migration/bounded-json.ts"
 import {canOpenPortal,type PortalAssignment} from "../../../lib/portal-access.ts"
@@ -25,8 +26,9 @@ const uuid=/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i
 async function administrationAccess(db:Db,identity:VerifiedIdentity):Promise<number>{
  if(!identity.is_owner&&(!identity.approved||identity.account_blocked))return 403
  if(identity.is_owner||identity.role==="admin")return 200
- const {data,error}=await db.rpc("upt_my_portal_assignments")
- if(error)return 503
+ const result=await withRequestDeadline(4500,()=>db.rpc("upt_my_portal_assignments")).catch(()=>null)
+ if(!result||result.error)return 503
+ const {data}=result
  if(!canOpenPortal("administration",(Array.isArray(data)?data:[]) as PortalAssignment[],{
   approved:identity.approved,blocked:identity.account_blocked
  }))return 403
@@ -34,8 +36,8 @@ async function administrationAccess(db:Db,identity:VerifiedIdentity):Promise<num
 }
 async function integrationAccess(db:Db,administration:number):Promise<boolean>{
  if(administration!==200)return false
- const {data,error}=await db.rpc("upt_can_manage_integrations")
- return !error&&data===true
+ const result=await withRequestDeadline(4500,()=>db.rpc("upt_can_manage_integrations")).catch(()=>null)
+ return !!result&&!result.error&&result.data===true
 }
 function providerReady(env:Environment,key:string):boolean{
  return typeof env[key]==="string"&&Boolean(env[key]?.trim())
@@ -54,27 +56,26 @@ async function externalServicesView(
  administration:number
 ):Promise<unknown>{
  const access=await integrationAccess(db,administration)
- let lookup:{available:boolean;rows:{provider:string}[]}={available:false,rows:[]}
- if(access){
-  try{
-   const {data,error}=await db.rpc("upt_integration_credentials",{
-    p_action:"list",p_provider:null,p_ciphertext:null
-   })
-   if(error||!Array.isArray(data)||data.length>100)throw Error("unavailable")
-   const rows=data.map(entry=>{
-    if(!entry||typeof entry!=="object"||!isIntegrationProvider(entry.provider)||
-       typeof entry.updated_at!=="string")throw Error("invalid")
-    return {provider:entry.provider}
-   })
-   lookup={available:true,rows}
-  }catch{}
- }
- let events:{data:unknown;error:boolean|null}|null=null
- if(access&&services.some(service=>service.id==="weeztix")){
-  events=await readCompleteRowPages((from,to)=>db.from("events").select("id,name",{count:"exact"})
-   .order("start_at",{ascending:false,nullsFirst:false}).order("id").range(from,to), row=>row?.id)
-   .then(data=>({data,error:null})).catch(()=>({data:null,error:true}))
- }
+ const denied={available:false,rows:[]}
+ const lookupRead=access?withRequestDeadline(4500,async()=>{
+  const {data,error}=await db.rpc("upt_integration_credentials",{
+   p_action:"list",p_provider:null,p_ciphertext:null
+  })
+  if(error||!Array.isArray(data)||data.length>100)throw Error("unavailable")
+  const rows=data.map(entry=>{
+   if(!entry||typeof entry!=="object"||!isIntegrationProvider(entry.provider)||
+      typeof entry.updated_at!=="string")throw Error("invalid")
+   return {provider:entry.provider}
+  })
+  return {available:true,rows}
+ }).catch(()=>denied):denied
+ const eventsRead=access&&services.some(service=>service.id==="weeztix")
+  ?withRequestDeadline(4500,signal=>readCompleteRowPages((from,to)=>{
+   signal.throwIfAborted()
+   return db.from("events").select("id,name",{count:"exact"})
+    .order("start_at",{ascending:false,nullsFirst:false}).order("id").range(from,to).retry(false).abortSignal(signal)
+  },row=>row?.id)).then(data=>({data,error:null})).catch(()=>({data:null,error:true})):null
+ const [lookup,events]=await Promise.all([lookupRead,eventsRead])
  return {
   access:{ok:access},lookup,events,
   oauthStorageReady:access&&validMasterKey(env.UPT_INTEGRATION_ENCRYPTION_KEY),
