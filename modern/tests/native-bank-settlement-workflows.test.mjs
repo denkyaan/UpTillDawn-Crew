@@ -33,7 +33,9 @@ function fixture({canApprove=true,roleError=null,importData={inserted:1,skipped:
     upt_admin_link_existing_bank_statement_payment:{linked:true,paymentId:payment,documentId:doc},
     upt_admin_ignore_bank_statement:{ignored:true,statementId:bank},
    }
-   return {data:name==='upt_admin_import_bank_statement_transactions'?importData:reviews[name]??{confirmed:true},error}
+   const settlement={id:key(7),provider:'sumup',eventId:event,providerNetCents:1800,feeCents:125,payoutCents:1675,transactions:2}
+   return {data:name==='upt_admin_import_bank_statement_transactions'?importData:
+    name==='upt_admin_settle_provider_bank_statement'?settlement:reviews[name],error}
   },
   from(table){
    let cols
@@ -100,7 +102,7 @@ test('only an exact provider payout reconciles sales, refunds and fees; stale re
  for(const invalid of [{statementRow:{...statement,amount_cents:'1674'}},{providerRows:[entries[0]]},
   {providerRows:[entries[0],{...entries[1],status:'pending'}]},{statementRow:{...statement,posted_payment_id:payment}}]){
   const rejected=fixture(invalid)
-  assert.equal((await nativeProviderSettlementApprove(rejected.db,req(fields))).status,422)
+  assert.equal((await nativeProviderSettlementApprove(rejected.db,req(fields))).status,invalid.providerRows?.length===1?503:422)
   assert.deepEqual(rejected.calls,[auth])
  }
  const already=fixture({error:{code:'23505'}})

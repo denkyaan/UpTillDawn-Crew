@@ -44,6 +44,22 @@ export function previewProviderSettlement(rows:readonly SettlementTransaction[],
   providerNetCents:net,feeCents,payoutCents:net-feeCents}
 }
 
+/** Equal row counts are not evidence that the submitted records were read. */
+export function hasExactSettlementSources(statementId:string,bank:unknown,ids:readonly unknown[],rows:unknown):boolean{
+ if(!bank||typeof bank!=='object'||Array.isArray(bank)||!Array.isArray(rows)||rows.length!==ids.length)return false
+ const bankId=(bank as Record<string,unknown>).id
+ if(typeof bankId!=='string'||bankId.toLowerCase()!==statementId.toLowerCase())return false
+ const remaining=new Set<string>()
+ for(const id of ids){
+  if(typeof id!=='string'||!uuid.test(id)||remaining.has(id.toLowerCase()))return false
+  remaining.add(id.toLowerCase())
+ }
+ for(const row of rows){
+  if(!row||typeof row!=='object'||Array.isArray(row)||typeof row.id!=='string'||!remaining.delete(row.id.toLowerCase()))return false
+ }
+ return remaining.size===0
+}
+
 export type SettlementBankCredit={
  id:string;booked_on:string;transaction_id:string;amount_cents:number;payment_reference:string
 }

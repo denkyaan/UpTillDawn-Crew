@@ -2,7 +2,7 @@ import {nativeProviderSettlementRegister} from '@/modern/src/api/native-bank-set
 import {NextResponse} from 'next/server'
 import type {SupabaseClient} from '@supabase/supabase-js'
 import {administrationAccess,sameOrigin} from '@/lib/administration/access'
-import {parseCents,previewProviderSettlement,type SettlementTransaction} from '@/lib/administration/provider-bank-settlement'
+import {parseCents,previewProviderSettlement,confirmsProviderSettlement,hasExactSettlementSources,type SettlementTransaction} from '@/lib/administration/provider-bank-settlement'
 export const dynamic='force-dynamic'
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const reply=(payload:unknown,status=200)=>NextResponse.json(payload,{status,headers:{'Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff'}})
@@ -54,7 +54,9 @@ export async function POST(request:Request){
   db.from('admin_provider_transactions')
    .select('id,event_id,provider,transaction_id,status,amount_cents,currency').in('id',transactionIds as string[]).in('provider',['eventix','sumup'])
  ])
- if(bank.error||provider.error||!bank.data||!provider.data)return reply({error:'settlement_source_unavailable'},503)
+ if(bank.error||provider.error||!bank.data||!provider.data||
+   !hasExactSettlementSources(statementId,bank.data,transactionIds,provider.data))
+  return reply({error:'settlement_source_unavailable'},503)
  const entries:SettlementTransaction[]=[]
  for(const row of provider.data){
   const amount=parseCents(row.amount_cents)
@@ -76,5 +78,6 @@ export async function POST(request:Request){
  if(error)return reply({error:error.code==='23505'?'already_settled':
   error.code==='42501'?'admin_required':'settlement_rejected'},
   error.code==='23505'?409:error.code==='42501'?403:422)
+ if(!confirmsProviderSettlement(data,preview))return reply({error:'unexpected_settlement_result'},503)
  return reply({result:data})
 }

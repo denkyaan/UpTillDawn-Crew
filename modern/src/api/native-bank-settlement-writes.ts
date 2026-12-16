@@ -7,7 +7,7 @@ import {readStrictJson} from "../../../lib/strict-json-body.ts"
 import {verifiedBankReviewReceipt,type BankReviewIntent} from '../../../lib/administration/bank-statement-receipt.ts'
 import {verifiedImportReceipt} from '../../../lib/administration/import-receipt.ts'
 import {validateBankStatementCsv} from "../../../lib/administration/bank-statement-import.ts"
-import {parseCents,previewProviderSettlement,type SettlementTransaction} from "../../../lib/administration/provider-bank-settlement.ts"
+import {parseCents,previewProviderSettlement,confirmsProviderSettlement,hasExactSettlementSources,type SettlementTransaction} from "../../../lib/administration/provider-bank-settlement.ts"
 import {sameOriginMutation} from "./native-admin-document-routes.ts"
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const response=(body:unknown,status=200)=>Response.json(body,{status,headers:{
@@ -89,7 +89,9 @@ export async function nativeProviderSettlementApprove(db:SupabaseClient,request:
   db.from('admin_provider_transactions')
    .select('id,event_id,provider,transaction_id,status,amount_cents,currency').in('id',transactionIds as string[]).in('provider',['eventix','sumup'])
  ])
- if(bank.error||provider.error||!bank.data||!provider.data)return reply({error:'settlement_source_unavailable'},503)
+ if(bank.error||provider.error||!bank.data||!provider.data||
+   !hasExactSettlementSources(statementId,bank.data,transactionIds,provider.data))
+  return reply({error:'settlement_source_unavailable'},503)
  const entries:SettlementTransaction[]=[]
  for(const row of provider.data){
   const amount=parseCents(row.amount_cents)
@@ -111,6 +113,7 @@ export async function nativeProviderSettlementApprove(db:SupabaseClient,request:
  if(error)return reply({error:error.code==='23505'?'already_settled':
   error.code==='42501'?'admin_required':'settlement_rejected'},
   error.code==='23505'?409:error.code==='42501'?403:422)
+ if(!confirmsProviderSettlement(data,preview))return reply({error:'unexpected_settlement_result'},503)
  return reply({result:data})
 }
 
