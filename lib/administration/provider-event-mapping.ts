@@ -27,3 +27,16 @@ export function resolveProviderEvent(provider:Provider,externalEventId:string,ma
  const matches=mappings.filter(m=>m.enabled&&m.provider===provider&&m.externalEventId===externalEventId&&uuid.test(m.eventId))
  return matches.length===1?matches[0].eventId:null
 }
+
+export function confirmsProviderMappingCreation(value:unknown,expected:ProviderEventMapping):boolean{
+ if(!value||typeof value!=='object'||Array.isArray(value))return false
+ const row=value as Record<string,unknown>
+ return typeof row.id==='string'&&uuid.test(row.id)&&row.provider===expected.provider&&
+  row.external_event_id===expected.externalEventId&&typeof row.event_id==='string'&&
+  row.event_id.toLowerCase()===expected.eventId.toLowerCase()&&row.enabled===false
+}
+export function confirmsProviderMappingUpdate(value:unknown,id:string,enabled:boolean):boolean{
+ if(!value||typeof value!=='object'||Array.isArray(value))return false
+ const row=value as Record<string,unknown>
+ return typeof row.id==='string'&&uuid.test(row.id)&&row.id.toLowerCase()===id.toLowerCase()&&row.enabled===enabled
+}

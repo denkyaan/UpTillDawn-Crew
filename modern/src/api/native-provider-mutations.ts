@@ -2,7 +2,7 @@
 // Original source semantics and row-locking SQL RPC preserved; signed RLS
 // and upt_can_manage_administration are verified by Worker first.
 import type {SupabaseClient} from "@supabase/supabase-js"
-import {validateProviderEventMappings} from "../../../lib/administration/provider-event-mapping.ts"
+import {confirmsProviderMappingCreation,confirmsProviderMappingUpdate,validateProviderEventMappings} from "../../../lib/administration/provider-event-mapping.ts"
 import {validateProviderTransactionCsv} from "../../../lib/administration/provider-transaction-import.ts"
 import {readStrictJson} from "../../../lib/strict-json-body.ts"
 import {readBoundedFormData} from "../../../lib/bounded-form-data.ts"
@@ -24,8 +24,10 @@ export async function nativeProviderMappingCreate(db:SupabaseClient,actorId:stri
  const {data:event,error:eventError}=await db.from("events").select("id").eq("id",m.eventId).maybeSingle()
  if(eventError)return respond({error:"event_lookup_failed"},503)
  if(!event)return respond({error:"event_not_found"},422)
+ if(typeof event.id!=="string"||event.id.toLowerCase()!==m.eventId.toLowerCase())return respond({error:"event_lookup_failed"},503)
  const {data,error}=await db.from("admin_provider_event_mappings").insert({provider:m.provider,external_event_id:m.externalEventId,event_id:m.eventId,enabled:false,created_by:actorId}).select("id,provider,external_event_id,event_id,enabled").single()
  if(error)return respond({error:error.code==="23505"?"duplicate_mapping":"mapping_write_failed"},error.code==="23505"?409:503)
+ if(!confirmsProviderMappingCreation(data,m))return respond({error:"mapping_write_failed"},503)
  return respond({mapping:data},201)
 }
 
@@ -38,7 +40,7 @@ export async function nativeProviderMappingUpdate(db:SupabaseClient,id:string,re
  const input=body as Record<string,unknown>
  if(Object.keys(input).length!==1||typeof input.enabled!=="boolean")return reply({error:"invalid_payload"},422)
  const {data,error}=await db.from("admin_provider_event_mappings").update({enabled:input.enabled}).eq("id",id).select("id,enabled").maybeSingle()
- if(error)return reply({error:"mapping_update_failed"},503)
+ if(error||data!==null&&!confirmsProviderMappingUpdate(data,id,input.enabled))return reply({error:"mapping_update_failed"},503)
  return data?reply({mapping:data}):reply({error:"not_found"},404)
 }
 
