@@ -2,7 +2,8 @@ import {parseAcceptLanguage,parseUiLocale,type SupportedUiLocale} from '../local
 import {withRequestDeadline} from '../request-deadline.ts'
 
 const operations=new Set(['upt_generate_planning_recommendations','upt_apply_planning_recommendation',
- 'upt_dismiss_planning_recommendation','upt_generate_event_report'])
+ 'upt_dismiss_planning_recommendation','upt_generate_event_report','upt_snapshot_platform_configuration',
+ 'upt_capture_event_template','upt_apply_event_template'])
 const copy={
  nl:['Wijziging bevestigd.','De wijziging is niet bevestigd. Controleer het overzicht vóór je opnieuw probeert.','Overzicht opnieuw laden','De wijziging is geweigerd. Controleer of het evenement of voorstel nog beschikbaar is.'],
  fr:['Modification confirmée.','La modification n’est pas confirmée. Vérifiez le tableau avant de réessayer.','Recharger le tableau','La modification a été refusée. Vérifiez si l’événement ou la proposition est toujours disponible.'],
@@ -38,6 +39,9 @@ const nonNegativeCount=(value:unknown)=>typeof value==='number'&&Number.isIntege
 function valid(options:string,data:unknown,event:unknown){
  switch(options){
   case 'upt_generate_planning_recommendations':return nonNegativeCount(data)
+  case 'upt_snapshot_platform_configuration':
+  case 'upt_capture_event_template':
+  case 'upt_apply_event_template':
   case 'upt_apply_planning_recommendation':return typeof data==='string'&&identifier.test(data)
   case 'upt_dismiss_planning_recommendation':return data===null
   case 'upt_generate_event_report':{

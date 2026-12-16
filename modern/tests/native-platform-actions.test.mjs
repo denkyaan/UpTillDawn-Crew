@@ -26,6 +26,7 @@ const cases=[
  ["uptilldawn.ts#acknowledgeInstruction",{id:item},"upt_acknowledge_personal_instruction",{p_instruction:item}]
 ]
 const action=x=>"lib/actions/"+x
+const uuidResult=new Set(cases.slice(1,4).map(row=>row[0]))
 function fd(values={}){const f=new FormData();for(const [k,v]of Object.entries(values)){if(Array.isArray(v)){for(const x of v)f.append(k,x)}else f.set(k,v)}return f}
 function post(id,fields={},options={}){
  const files=new FormData()
@@ -71,10 +72,10 @@ test("11 second-wave exact original source IDs and RPC procedures are immutable"
 })
 test("7 admin and 4 member actions verify original approved role and signed user",async()=>{
  for(const [name,fields,rpc,args]of cases){
-  const id=action(name),f=fixture()
+  const id=action(name),f=fixture({data:uuidResult.has(name)?event:null})
   const result=await nativeWaveTwoActionResponse(post(id,fields),f.db,id)
   assert.equal(result.status,200,id)
-  assert.deepEqual(await result.json(),{value:["undefined"],refresh:true},id)
+  assert.deepEqual(await result.json(),name==="platform.ts#applyEventTemplate"?{redirect:"/events"}:{value:["undefined"],refresh:true},id)
   assert.equal(result.headers.get("cache-control"),"private, no-store")
   assert.deepEqual(f.calls,[
    ["upt_is_approved",undefined],
@@ -96,7 +97,8 @@ test("exact original event-template redirect only when SQL returns a new event U
  assert.equal(response.status,200)
  assert.deepEqual(await response.json(),{redirect:"/events"})
  const none=await nativeWaveTwoActionResponse(post(id,fields),fixture({data:null}).db,id)
- assert.deepEqual(await none.json(),{value:["undefined"],refresh:true})
+ assert.equal(none.status,409)
+ assert.equal((await none.json()).code,"platform_operation_unknown")
 })
 test("recovery reruns only catalog setup on the original event, clears the notice only on success",async()=>{
  const id=action("workplace-catalog.ts#syncCatalogToEvent")
@@ -117,8 +119,9 @@ test("all action DB errors are redacted and no success/refresh is fabricated",as
   const id=action(name)
   const db=fixture({error:{message:"private integration token leak"}})
   const response=await nativeWaveTwoActionResponse(post(id,fields),db.db,id)
-  assert.equal(response.status,422,id)
-  assert.deepEqual(await response.json(),{error:"De actie kon niet worden uitgevoerd. Probeer opnieuw.",code:"action_failed"})
+  assert.equal(response.status,uuidResult.has(name)?409:422,id)
+  if(uuidResult.has(name))assert.equal((await response.json()).code,"platform_operation_unknown")
+  else assert.deepEqual(await response.json(),{error:"De actie kon niet worden uitgevoerd. Probeer opnieuw.",code:"action_failed"})
  }
 })
 test("CSV, JSON and forged multipart requests cannot bypass original CSRF/session/ID/validation",async()=>{
@@ -171,4 +174,27 @@ test("template application returns to the Office only for the fixed, known works
  assert.equal(originalWaveTwoCommand(id,form).redirectOnData,"/events")
  assert.equal(originalWaveTwoCommand(id,form).rpc,rpc)
  assert.equal(originalWaveTwoCommand(id,form).args.p_template,args.p_template)
+})
+
+test('template capture, template creation and configuration snapshot never claim an unconfirmed save',async()=>{
+ for(const [name,fields,rpc] of cases.slice(1,4))for(const data of [null,undefined,true,{},'incorrect',[]]){
+  const id=action(name),f=fixture({data})
+  const response=await nativeWaveTwoActionResponse(post(id,fields,{headers:{'Accept-Language':'en'}}),f.db,id)
+  assert.equal(response.status,409)
+  const payload=await response.json()
+  assert.equal(payload.code,'platform_operation_unknown')
+  assert.match(payload.error,/unconfirmed/)
+  assert.equal(payload.redirect,undefined)
+  assert.equal(payload.refresh,undefined)
+  assert.equal(f.calls.filter(call=>call[0]===rpc).length,1)
+ }
+})
+test('template with a reversed or equal time range never starts a create',async()=>{
+ const [name,fields,rpc]=cases[3],id=action(name)
+ for(const end_at of [fields.start_at,'2026-11-24T18:00:00+02:00']){
+  const f=fixture({data:event})
+  const res=await nativeWaveTwoActionResponse(post(id,{...fields,end_at}),f.db,id)
+  assert.equal(res.status,422)
+  assert.equal(f.calls.some(call=>call[0]===rpc),false)
+ }
 })

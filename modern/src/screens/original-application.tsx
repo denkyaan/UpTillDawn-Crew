@@ -12,8 +12,6 @@ import {PushPermissionPrompt} from 'main-source/components/push-permission-promp
 import {FirstUseInstallPrompt} from 'main-source/components/first-use-install-prompt.tsx'
 import {LocaleSync} from '@/components/locale-sync'
 import AppLayout from 'main-source/app/(app)/layout.tsx'
-import AdministrationLayout from 'main-source/app/(app)/portals/administration/layout.tsx'
-import PromotionLayout from 'main-source/app/(app)/portals/promotion/layout.tsx'
 import OriginalLoading from 'main-source/app/(app)/loading.tsx'
 import SettingsLoading from 'main-source/app/(app)/settings/loading.tsx'
 import OriginalError from 'main-source/app/(app)/error.tsx'
@@ -25,6 +23,11 @@ import {godModeEntryRedirect} from '../shared/god-mode-entry'
 import {needsRouteReload} from '../shared/route-load-recovery'
 import {ProtectedStartupRecovery} from '../shared/startup-recovery'
 import styles from '../app.css?inline'
+
+// A dedicated portal still resolves its original permission-gated layout
+// before rendering any children; unrelated routes don't download the layout.
+const AdministrationLayout=lazy(()=>import('main-source/app/(app)/portals/administration/layout.tsx'))
+const PromotionLayout=lazy(()=>import('main-source/app/(app)/portals/promotion/layout.tsx'))
 
 // Save notices are persisted in a cookie until the toaster reads them.
 const SaveSuccessToaster=lazy(()=>import('main-source/components/save-success-toaster.tsx').then(module=>({default:module.SaveSuccessToaster})))

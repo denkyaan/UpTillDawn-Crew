@@ -1,3 +1,4 @@
+import {isPlatformOperation,platformOperationReceipt,PlatformOperationFailure,platformOperationFailure} from '../../../lib/administration/platform-operation-receipts.ts'
 // Independent second wave: exact IDs/field validation/RPC names from
 // lib/actions/platform.ts, workplace-catalog.ts, onboarding.ts and uptilldawn.ts.
 // The original Next.js actions and all visible UI remain unmodified.
@@ -65,15 +66,18 @@ export function originalWaveTwoCommand(id:NativeWaveTwoActionId,fd:FormData):Com
     p_name:text(3,200).parse(fd.get("name")),
     p_sections:fd.getAll("section").map(String)
    }}
-  case "lib/actions/platform.ts#applyEventTemplate":
+  case "lib/actions/platform.ts#applyEventTemplate":{
+   const start=z.string().datetime({offset:true}).parse(fd.get("start_at"))
+   const end=z.string().datetime({offset:true}).parse(fd.get("end_at"))
+   if(Date.parse(end)<=Date.parse(start))throw new PlatformOperationFailure('rejected')
    return {rpc:"upt_apply_event_template",args:{
     p_template:uuid.parse(fd.get("template_id")),
     p_name:text(1,200).parse(fd.get("name")),
-    p_start:z.string().datetime({offset:true}).parse(fd.get("start_at")),
-    p_end:z.string().datetime({offset:true}).parse(fd.get("end_at")),
+    p_start:start,p_end:end,
     p_venue:trimmed(fd,"venue",200),
     p_address:trimmed(fd,"address",500)
    },redirectOnData:platformEventTemplateDestination(fd.get("platform_origin"))}
+  }
   case "lib/actions/platform.ts#restorePlatformConfiguration":
    return {rpc:"upt_restore_platform_configuration",args:{p_version:uuid.parse(fd.get("version_id"))}}
   case "lib/actions/platform.ts#saveAutomationRule":{
@@ -139,12 +143,18 @@ export async function nativeWaveTwoActionResponse(
   if(selected==="lib/actions/workplace-catalog.ts#syncCatalogToEvent"&&args[0].get("catalog_sync_scope")==="future")
    return nativeCatalogSyncResponse(db,true)
   const command=originalWaveTwoCommand(selected,args[0])
-  const {data,error}=await db.rpc(command.rpc,command.args)
+  if(isPlatformOperation(command.rpc)){
+   await platformOperationReceipt(command.rpc,null,()=>db.rpc(command.rpc,command.args))
+   if(command.redirectOnData)return Response.json({redirect:command.redirectOnData},{headers:noStore})
+   return Response.json({value:encode(undefined,new FormData()),refresh:true},{headers:noStore})
+  }
+  const {error}=await db.rpc(command.rpc,command.args)
   if(error)return failure(422,"action_failed")
   if(selected==="lib/actions/workplace-catalog.ts#syncCatalogToEvent"&&args[0].get("workplace_setup")==="retry")
    return Response.json({redirect:eventWorkplaceRecoveryPath(args[0].get("event_workspace"),String(command.args.p_event),false)},{headers:noStore})
-  if(command.redirectOnData&&data)
-   return Response.json({redirect:command.redirectOnData},{headers:noStore})
   return Response.json({value:encode(undefined,new FormData()),refresh:true},{headers:noStore})
- }catch{return failure(422,"action_failed")}
+ }catch(error){
+  if(error instanceof PlatformOperationFailure)return platformOperationFailure(request,error)
+  return failure(422,"action_failed")
+ }
 }

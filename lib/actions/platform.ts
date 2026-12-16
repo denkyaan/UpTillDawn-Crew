@@ -130,22 +130,24 @@ export async function setFeatureRollout(fd:FormData){
   await refresh()
 }
 
+function withoutFalsePlatformSave(rpc:string,write:()=>PromiseLike<{data:unknown;error:unknown}>){
+ return platformOperationReceipt(rpc,null,write)
+}
+
 export async function snapshotPlatformConfiguration(fd:FormData){
   const {s}=await adminClient()
-  const {error}=await s.rpc('upt_snapshot_platform_configuration',{p_note:String(fd.get('note')||'').trim().slice(0,1000)||undefined})
-  if(error)throw new Error(error.message)
+  await withoutFalsePlatformSave('upt_snapshot_platform_configuration',()=>
+   s.rpc('upt_snapshot_platform_configuration',{p_note:String(fd.get('note')||'').trim().slice(0,1000)||undefined}))
   await refresh()
 }
 
 export async function captureEventTemplate(fd:FormData){
   const {s}=await adminClient()
   const sections=fd.getAll('section').map(String)
-  const {error}=await s.rpc('upt_capture_event_template',{
-    p_event:uuid.parse(fd.get('event_id')),
-    p_name:z.string().trim().min(3).max(200).parse(fd.get('name')),
-    p_sections:sections,
-  })
-  if(error)throw new Error(error.message)
+  const event=uuid.parse(fd.get('event_id'))
+  const name=z.string().trim().min(3).max(200).parse(fd.get('name'))
+  await withoutFalsePlatformSave('upt_capture_event_template',()=>
+   s.rpc('upt_capture_event_template',{p_event:event,p_name:name,p_sections:sections}))
   await refresh()
 }
 
@@ -153,17 +155,16 @@ export async function applyEventTemplate(fd:FormData){
   const {s}=await adminClient()
   const start=z.string().datetime({offset:true}).parse(fd.get('start_at'))
   const end=z.string().datetime({offset:true}).parse(fd.get('end_at'))
-  const {data,error}=await s.rpc('upt_apply_event_template',{
-    p_template:uuid.parse(fd.get('template_id')),
-    p_name:z.string().trim().min(1).max(200).parse(fd.get('name')),
-    p_start:start,
-    p_end:end,
+  if(Date.parse(end)<=Date.parse(start))throw Error('Einde moet na begin liggen.')
+  const template=uuid.parse(fd.get('template_id'))
+  const name=z.string().trim().min(1).max(200).parse(fd.get('name'))
+  await withoutFalsePlatformSave('upt_apply_event_template',()=>s.rpc('upt_apply_event_template',{
+    p_template:template,p_name:name,p_start:start,p_end:end,
     p_venue:String(fd.get('venue')||'').trim().slice(0,200)||undefined,
     p_address:String(fd.get('address')||'').trim().slice(0,500)||undefined,
-  })
-  if(error)throw new Error(error.message)
+  }))
   await refresh()
-  if(data)redirect(platformEventTemplateDestination(fd.get('platform_origin')))
+  redirect(platformEventTemplateDestination(fd.get('platform_origin')))
 }
 
 export async function updateAssetMetadata(fd:FormData){
