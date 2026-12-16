@@ -4,6 +4,7 @@ import {NextResponse} from 'next/server'
 import {administrationAccess,sameOrigin} from '@/lib/administration/access'
 import {validateInvoiceLinesCsv} from '@/lib/administration/invoice-line-csv'
 import {safeUploadName} from '@/lib/upload-security'
+import {verifiedImportReceipt} from '@/lib/administration/import-receipt'
 
 export const dynamic='force-dynamic'
 const uuid=/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i
@@ -62,9 +63,8 @@ export async function POST(request:Request){
  if(error)return reply({error:error.code==='23505'?'conflicting_import':
    error.code==='42501'?'access_denied':'import_rejected'},
    error.code==='23505'?409:error.code==='42501'?403:422)
- if(!data||!Number.isSafeInteger(data.inserted)||!Number.isSafeInteger(data.skipped)||
-   data.inserted+data.skipped!==parsed.rows.length||data.documentId!==documentId)
-  return reply({error:'invalid_import_result'},503)
- return reply({inserted:data.inserted,skipped:data.skipped,documentId,
+ const receipt=verifiedImportReceipt(data,parsed.rows.length,{kind:'invoice-lines',documentId})
+ if(!receipt)return reply({error:'invalid_import_result'},503)
+ return reply({...receipt,documentId,
   preview:{netCents:parsed.netCents,taxCents:parsed.taxCents}})
 }

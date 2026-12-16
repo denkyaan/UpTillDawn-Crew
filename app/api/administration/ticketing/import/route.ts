@@ -3,6 +3,7 @@ import {createHash} from "node:crypto"
 import type {SupabaseClient} from "@supabase/supabase-js"
 import {administrationAccess,sameOrigin} from "@/lib/administration/access"
 import {validateTicketSalesCsv} from "@/lib/administration/ticket-import"
+import {verifiedImportReceipt} from "@/lib/administration/import-receipt"
 
 export const dynamic="force-dynamic"
 const fail=(error:string,status:number)=>NextResponse.json({error},{status,headers:{"Cache-Control":"no-store"}})
@@ -50,5 +51,6 @@ export async function POST(request:Request){
   const code=error.code==="42501"?403:error.code==="23505"?409:422
   return fail(code===409?"conflicting_sale":"import_rejected",code)
  }
+ if(!verifiedImportReceipt(data,validation.rows.length,{kind:"ticket-sales"}))return fail("invalid_import_result",503)
  return NextResponse.json({result:data},{headers:{"Cache-Control":"private, no-store"}})
 }

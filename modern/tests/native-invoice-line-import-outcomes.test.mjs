@@ -77,7 +77,7 @@ test('ticket sales import applies the current mapped event and records normalize
   return new Request(MAIN_ORIGIN+'/api/administration/ticketing/import',{method:'POST',headers:{Origin:MAIN_ORIGIN,'Sec-Fetch-Site':'same-origin'},body})
  }
  let map={data:{id:requestId},error:null}
- let result={data:{inserted:1,replayed:0},error:null}
+ let result={data:{id:requestId,inserted:1,skipped:0,replayed:false},error:null}
  const db={from(table){
   assert.equal(table,'admin_provider_event_mappings')
   const q={select:()=>q,eq:(key,v)=>{matches.push([key,v]);return q},maybeSingle:async()=>map}
@@ -85,7 +85,7 @@ test('ticket sales import applies the current mapped event and records normalize
  },rpc:async(name,args)=>{writes.push([name,args]);return result}}
  const ok=await nativeTicketSalesImport(db,make())
  assert.equal(ok.status,200)
- assert.deepEqual(await ok.json(),{result:{inserted:1,replayed:0}})
+ assert.deepEqual(await ok.json(),{result:{id:requestId,inserted:1,skipped:0,replayed:false}})
  assert.deepEqual(matches,[['id',requestId],['provider','eventix'],['external_event_id',externalEventId],['event_id',documentId],['enabled',true]])
  assert.deepEqual(writes,[['upt_import_ticket_sales',{
   p_event:documentId,p_source:'eventix',p_sha256:createHash('sha256').update(mapped).digest('hex'),

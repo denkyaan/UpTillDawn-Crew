@@ -6,6 +6,7 @@ import type {SupabaseClient} from "@supabase/supabase-js"
 import {validateTicketSalesCsv} from "../../../lib/administration/ticket-import.ts"
 import {validateInvoiceLinesCsv} from "../../../lib/administration/invoice-line-csv.ts"
 import {safeUploadName} from "../../../lib/upload-security.ts"
+import {verifiedImportReceipt} from "../../../lib/administration/import-receipt.ts"
 import {sameOriginMutation} from "./native-admin-document-routes.ts"
 const uuid=/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i
 const fail=(error:string,status:number)=>Response.json({error},{status,headers:{"Cache-Control":"no-store"}})
@@ -60,10 +61,9 @@ export async function nativeInvoiceLinesImport(db:SupabaseClient,request:Request
  if(error)return reply({error:error.code==='23505'?'conflicting_import':
    error.code==='42501'?'access_denied':'import_rejected'},
    error.code==='23505'?409:error.code==='42501'?403:422)
- if(!data||!Number.isSafeInteger(data.inserted)||!Number.isSafeInteger(data.skipped)||
-   data.inserted+data.skipped!==parsed.rows.length||data.documentId!==documentId)
-  return reply({error:'invalid_import_result'},503)
- return reply({inserted:data.inserted,skipped:data.skipped,documentId,
+ const receipt=verifiedImportReceipt(data,parsed.rows.length,{kind:'invoice-lines',documentId})
+ if(!receipt)return reply({error:'invalid_import_result'},503)
+ return reply({...receipt,documentId,
   preview:{netCents:parsed.netCents,taxCents:parsed.taxCents}})
 }
 
@@ -109,6 +109,7 @@ export async function nativeTicketSalesImport(db:SupabaseClient,request:Request)
   const code=error.code==="42501"?403:error.code==="23505"?409:422
   return fail(code===409?"conflicting_sale":"import_rejected",code)
  }
+ if(!verifiedImportReceipt(data,validation.rows.length,{kind:"ticket-sales"}))return fail("invalid_import_result",503)
  return Response.json({result:data},{headers:{"Cache-Control":"private, no-store"}})
 }
 
