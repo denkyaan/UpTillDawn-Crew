@@ -5,9 +5,10 @@
 import {inflateRawSync} from "node:zlib"
 import type {SupabaseClient} from "@supabase/supabase-js"
 import {validateUploadSecurity} from "../../../lib/upload-security.ts"
+import {GUESTLIST_DOCUMENT_UNREADABLE,GuestlistDocumentUnavailable,readGuestlistDocumentText,requestGuestlistDocumentProvider,withGuestlistDocumentDeadline} from "../../../lib/events/guestlist-document-read.ts"
 import {readBoundedFormData} from "../../../lib/bounded-form-data.ts"
 import {parseGuestlistDelimited} from "../../../lib/events/guestlist-delimited.ts"
-import {guestlistImportReceipt,missingGuestlistImportReceipt} from "../../../lib/events/guestlist-import-receipt.ts"
+import {confirmGuestlistImport,missingGuestlistImportReceipt} from "../../../lib/events/guestlist-import-receipt.ts"
 import {requestHasSameOrigin} from "../../../lib/request-origin.ts"
 
 type Row=Record<string,string>
@@ -167,14 +168,18 @@ function checkedAIEntry(value:unknown):Entry|null{
   drinks:typeof x.drinks==="string"?x.drinks.trim():"",
   hospitality_notes:typeof x.hospitality_notes==="string"?x.hospitality_notes.trim():""}
 }
-async function richDocument(file:File,ai:GuestlistAI):Promise<Entry[]>{
- if(!ai.toMarkdown)throw Error("AI-documentimport is tijdelijk niet beschikbaar.")
- const converted=await ai.toMarkdown({name:file.name,
-  blob:new Blob([await file.arrayBuffer()],{type:file.type||"application/octet-stream"})},
-  {conversionOptions:{output:{format:"text"},pdf:{metadata:false}}})
- const first=Array.isArray(converted)?converted[0]:converted
- if(!first||first.format==="error"||!first.data?.trim())throw Error(first?.error||"Document kon niet naar tekst worden omgezet.")
- const output=await ai.run("@cf/meta/llama-3.3-70b-instruct-fp8-fast",{
+async function richDocument(file:File,ai:GuestlistAI,signal:AbortSignal):Promise<Entry[]>{
+ const toMarkdown=ai.toMarkdown?.bind(ai)
+ if(!toMarkdown)throw new GuestlistDocumentUnavailable()
+ const bytes=await file.arrayBuffer()
+ signal.throwIfAborted()
+ const converted=await requestGuestlistDocumentProvider(()=>toMarkdown({name:file.name,
+  blob:new Blob([bytes],{type:file.type||"application/octet-stream"})},
+  {conversionOptions:{output:{format:"text"},pdf:{metadata:false}}}))
+ signal.throwIfAborted()
+ const extracted=readGuestlistDocumentText(converted)
+ if(!extracted)throw Error(GUESTLIST_DOCUMENT_UNREADABLE)
+ const output=await requestGuestlistDocumentProvider(()=>ai.run("@cf/meta/llama-3.3-70b-instruct-fp8-fast",{
   messages:[
    {role:"system",content:[
     "Je extraheert uitsluitend een guestlist uit documenttekst.",
@@ -187,9 +192,10 @@ async function richDocument(file:File,ai:GuestlistAI):Promise<Entry[]>{
     "Laat notes, drinks en hospitality_notes null als ze niet in de bron staan.",
     "Maximaal 1000 regels."
    ].join("\n")},
-   {role:"user",content:first.data.slice(0,120_000)}
+   {role:"user",content:extracted}
   ],response_format:{type:"json_object"},max_tokens:7000,temperature:0
- })
+ }))
+ signal.throwIfAborted()
  let decoded:unknown=(output as {response?:unknown})?.response??output
  if(typeof decoded==="string"){try{decoded=JSON.parse(decoded)}catch{decoded=null}}
  if(!decoded||typeof decoded!=="object"||Array.isArray(decoded))throw Error("AI kon geen geldige guestlist uit dit document halen.")
@@ -200,7 +206,7 @@ async function richDocument(file:File,ai:GuestlistAI):Promise<Entry[]>{
  if(result.some(x=>x===null))throw Error("AI kon geen geldige guestlist uit dit document halen.")
  return result as Entry[]
 }
-async function uploadRows(file:File,ai:GuestlistAI|undefined):Promise<Entry[]>{
+async function uploadRows(file:File,ai:GuestlistAI|undefined,signal:AbortSignal):Promise<Entry[]>{
  const ext=file.name.toLowerCase()
  if(file.size>MAX_FILE)throw Error("Bestand is groter dan 10 MB.")
  if(ext.endsWith(".xlsx")){const rows=await nativeGuestlistXlsx(file);if(rows.length)return rows}
@@ -208,8 +214,8 @@ async function uploadRows(file:File,ai:GuestlistAI|undefined):Promise<Entry[]>{
   const rows=matrixRows(parseGuestlistDelimited(await file.text()));if(rows.length)return rows
  }
  if(richExt.some(extension=>ext.endsWith(extension))){
-  if(!ai)throw Error("AI-documentimport is tijdelijk niet beschikbaar.")
-  return richDocument(file,ai)
+  if(!ai)throw new GuestlistDocumentUnavailable()
+  return withGuestlistDocumentDeadline(deadline=>richDocument(file,ai,deadline),signal)
  }
  throw Error("Gebruik PDF, DOCX, XLS/XLSX, ODS/ODT, Numbers, CSV, TXT, JPG, PNG of WEBP.")
 }
@@ -219,11 +225,12 @@ export async function nativeGuestlistImport(db:Pick<SupabaseClient,"rpc">,userId
   db.rpc("upt_is_approved"),db.rpc("upt_is_admin",{uid:userId})
  ])
  if(aerr||ierr)return reply({error:"Geen toegang."},503)
- if(!approved||!admin)return reply({error:"Geen toegang."},403)
+ if(approved!==true||admin!==true)return reply({error:"Geen toegang."},403)
  let form:FormData
  try{form=await readBoundedFormData(request,MAX_REQUEST)}
- catch(error){return reply({error:error instanceof Error&&error.message==="too_large"?
-  "Bestand is groter dan 10 MB.":"Ongeldig importbestand."},400)}
+ catch(error){return error instanceof Error&&error.message==="too_large"
+  ?reply({error:"Bestand is groter dan 10 MB."},413)
+  :reply({error:"Ongeldig importbestand."},400)}
  const eventId=form.get("event_id"),file=form.get("file")
  if(typeof eventId!=="string"||!uuid.test(eventId)||!(file instanceof File))
   return reply({error:"Evenement en bestand zijn verplicht."},400)
@@ -232,16 +239,15 @@ export async function nativeGuestlistImport(db:Pick<SupabaseClient,"rpc">,userId
     "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
     "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"].includes(file.type))
    await validateUploadSecurity(file)
-  const rows=await uploadRows(file,ai)
+  const rows=await uploadRows(file,ai,request.signal)
   if(rows.length===0)return reply({error:"Geen bruikbare guestlistregels gevonden."},400)
   if(rows.length>1000)return reply({error:"Maximaal 1000 regels per import."},400)
-  const {data,error}=await db.rpc("upt_guestlist_import",{
+  const result=await confirmGuestlistImport(()=>db.rpc("upt_guestlist_import",{
    p_event:eventId,p_entries:rows,p_source_document:file.name.slice(0,255)
-  })
-  if(error)return reply({error:"Guestlist kon niet worden geïmporteerd."},400)
-  const receipt=guestlistImportReceipt(data,rows.length)
-  return receipt?reply(receipt):reply({error:missingGuestlistImportReceipt},502)
+  }),rows.length,request.signal)
+  if(result.kind==="rejected")return reply({error:"Guestlist kon niet worden geïmporteerd."},400)
+  return result.kind==="confirmed"?reply(result.receipt):reply({error:missingGuestlistImportReceipt},502)
  }catch(error){
-  return reply({error:error instanceof Error?error.message:"Guestlist kon niet worden geïmporteerd."},400)
+  return reply({error:error instanceof Error?error.message:"Guestlist kon niet worden geïmporteerd."},error instanceof GuestlistDocumentUnavailable?503:400)
  }
 }

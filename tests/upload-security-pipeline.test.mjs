@@ -31,5 +31,5 @@ test('managed documents and work media share central validation',()=>{
 
 test('guestlist validates supported binary uploads before parsing',()=>{
  assert.match(guestlist,/validateUploadSecurity\(file\)/)
- assert.ok(guestlist.indexOf('validateUploadSecurity(file)')<guestlist.indexOf('const entries=await parseUpload(file)'))
+ assert.ok(guestlist.indexOf('validateUploadSecurity(file)')<guestlist.indexOf('const entries=await parseUpload(file,request.signal)'))
 })

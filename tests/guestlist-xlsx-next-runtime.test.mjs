@@ -21,7 +21,7 @@ test('signed Guestlist import reads ordinary XLSX and quoted CSV without moving 
  const hooks=registerHooks({resolve(id,context,nextResolve){
   if(context.parentURL!==next.href&&context.parentURL!==worker.href)return nextResolve(id,context)
   if(id==='@/lib/supabase/crew-server')return bridge('export const createClient=async()=>globalThis.__guestlistSpreadsheetDb')
-  if(id==='@opennextjs/cloudflare')return bridge('export const getCloudflareContext=()=>null')
+  if(id==='@opennextjs/cloudflare')return bridge('export const getCloudflareContext=()=>({env:{AI:globalThis.__guestlistSpreadsheetAI}})')
   if(id==='@/lib/upload-security'||id.endsWith('/lib/upload-security.ts'))
    return bridge('export const validateUploadSecurity=async(file)=>globalThis.__guestlistSpreadsheetScan(file)')
   if(id.startsWith('@/lib/'))return nextResolve(new URL(id.slice(6)+'.ts',lib).href,context)
@@ -31,7 +31,7 @@ test('signed Guestlist import reads ordinary XLSX and quoted CSV without moving 
  const [{POST},{nativeGuestlistImport}]=await Promise.all([import(next.href),import(worker.href)]).finally(()=>hooks.deregister())
  const fileName='guestlist-test.xlsx',writes=[]
  let validated=false,approved=true,expectedFileName=fileName,expectedMime=mime
- let receipt={inserted:1,duplicates:0,supplemented:0}
+ let receipt={inserted:1,duplicates:0,supplemented:0},dbFailure=null
  globalThis.__guestlistSpreadsheetScan=async file=>{assert.equal(file.name,expectedFileName);assert.equal(file.type,expectedMime);validated=true}
  globalThis.__guestlistSpreadsheetDb={
   auth:{getUser:async()=>({data:{user:{id:event}}})},
@@ -41,6 +41,8 @@ test('signed Guestlist import reads ordinary XLSX and quoted CSV without moving 
    assert.equal(name,'upt_guestlist_import')
    assert.equal(validated,true)
    writes.push(input)
+   if(dbFailure==='transport')throw Error('private fixture write error')
+   if(dbFailure)return {data:null,error:{code:dbFailure,message:'private fixture database error'}}
    return {data:receipt}
   },
  }
@@ -86,6 +88,64 @@ test('signed Guestlist import reads ordinary XLSX and quoted CSV without moving 
    const existing=await submit(request('Naam;Plaatsen\nFictieve gast;2'))
    assert.equal(existing.status,200,label)
    assert.deepEqual(await existing.json(),receipt)
+   for(const [code,status] of [['transport',502],['PGRST000',502],['P0001',400]]){
+    dbFailure=code;validated=false
+    const before=writes.length
+    const result=await submit(request('Naam;Plaatsen\nFictieve gast;2'))
+    assert.equal(result.status,status,label)
+    assert.equal((await result.text()).includes('private fixture'),false,label)
+    assert.equal(writes.length,before+1,label)
+   }
+   dbFailure=null
+  }
+  const empty=new Request(origin+'/api/guestlist/import',{method:'POST',body:'not a form'})
+  const malformedBody=await POST(empty)
+  assert.equal(malformedBody.status,400)
+  assert.deepEqual(await malformedBody.json(),{error:'Ongeldig importbestand.'})
+  expectedFileName='fixture.pdf';expectedMime='application/pdf'
+  const source='Fictieve artiest, 4 plaatsen. Geen echte gastgegevens.'
+  const parsed={entries:[{name:'Fictieve artiest',type:'artist',spots:4,notes:null,drinks:null,hospitality_notes:null}]}
+  for(const name of ['Next','Main']){
+   for(const scenario of ['good','plain-object','conversion-error','conversion-invalid','provider-down','model-down','invalid-model','aborted']){
+    const effects=[]
+    const controller=new AbortController()
+    const ai={
+     toMarkdown:async (file,options)=>{
+      effects.push('convert')
+      assert.equal(file.name,expectedFileName)
+      assert.equal(options.conversionOptions.pdf.metadata,false)
+      if(scenario==='conversion-error')return {format:'error',error:'private fixture diagnostic'}
+      if(scenario==='conversion-invalid')return {format:'text',data:{private:'fixture'}}
+      if(scenario==='provider-down')throw Error('private fixture connection detail')
+      if(scenario==='aborted')controller.abort()
+      return [{format:'text',data:source}]
+     },
+     run:async (_model,input)=>{
+      effects.push('model')
+      assert.deepEqual(input.messages[1],{role:'user',content:source})
+      if(scenario==='model-down')throw Error('private fixture model detail')
+      if(scenario==='invalid-model')return {response:'not valid JSON'}
+      return scenario==='plain-object'?parsed:{response:JSON.stringify(parsed)}
+     },
+    }
+    globalThis.__guestlistSpreadsheetAI=ai
+    const before=writes.length
+    receipt={inserted:1,duplicates:0,supplemented:0}
+    const body=new FormData()
+    body.set('event_id',event)
+    body.set('file',new File(['%PDF-fake-local-only'],expectedFileName,{type:expectedMime}))
+    const req=new Request(origin+'/api/guestlist/import',{method:'POST',headers:{origin},body,signal:controller.signal})
+    const result=name==='Next'?await POST(req):await nativeGuestlistImport(globalThis.__guestlistSpreadsheetDb,event,req,ai)
+    const ok=['good','plain-object'].includes(scenario)
+    const temporary=['provider-down','model-down','aborted'].includes(scenario)
+    assert.equal(result.status,ok?200:temporary?503:400,name+' '+scenario)
+    assert.match(result.headers.get('cache-control'),/no-store/)
+    assert.equal((await result.text()).includes('private fixture'),false)
+    assert.deepEqual(effects,([ 'conversion-error','conversion-invalid','provider-down','aborted'].includes(scenario))?['convert']:['convert','model'])
+    assert.equal(writes.length,before+(ok?1:0),name+' '+scenario)
+    if(ok)assert.deepEqual(writes.at(-1),{p_event:event,p_source_document:expectedFileName,
+      p_entries:[{name:'Fictieve artiest',type:'artist',spots:'4',notes:'',drinks:'',hospitality_notes:''}]})
+   }
   }
   const knownWrites=writes.length
   approved=false;validated=false
@@ -95,5 +155,6 @@ test('signed Guestlist import reads ordinary XLSX and quoted CSV without moving 
  }finally{
   delete globalThis.__guestlistSpreadsheetDb
   delete globalThis.__guestlistSpreadsheetScan
+  delete globalThis.__guestlistSpreadsheetAI
  }
 })

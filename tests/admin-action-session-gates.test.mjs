@@ -68,7 +68,10 @@ for(const [label,opts,status] of [
  test('admin operations keep all downstream calls blocked after '+label,async t=>{
   const result=fixture(t,opts)
   for(const [command,invoke,api] of commands){
-   if(api)assert.equal((await invoke()).status,status,command)
+   if(api){
+    const expected=command==='guest list import'&&opts.approved?.error?503:status
+    assert.equal((await invoke()).status,expected,command)
+   }
    else await assert.rejects(invoke(),status===401?/Aanmelden vereist/:/Geen toegang/,command)
   }
   assert.deepEqual(result.writes,[])

@@ -1,0 +1,28 @@
+import {withRequestDeadline} from '../request-deadline.ts'
+
+export const GUESTLIST_DOCUMENT_UNAVAILABLE='AI-documentimport is tijdelijk niet beschikbaar.'
+export const GUESTLIST_DOCUMENT_UNREADABLE='Document kon niet naar tekst worden omgezet.'
+export class GuestlistDocumentUnavailable extends Error{
+ constructor(){super(GUESTLIST_DOCUMENT_UNAVAILABLE)}
+}
+
+export async function withGuestlistDocumentDeadline<T>(
+ run:(signal:AbortSignal)=>Promise<T>,signal?:AbortSignal,budget=12_000,
+):Promise<T>{
+ return withRequestDeadline(budget,run,signal).catch(error=>{
+  if(error instanceof DOMException&&(error.name==='AbortError'||error.name==='TimeoutError'))throw new GuestlistDocumentUnavailable()
+  throw error
+ })
+}
+
+export async function requestGuestlistDocumentProvider<T>(request:()=>Promise<T>):Promise<T>{
+ try{return await request()}catch{throw new GuestlistDocumentUnavailable()}
+}
+
+/** Cope with unavailable or malformed conversion output before model use. */
+export function readGuestlistDocumentText(converted:unknown):string|null{
+ const result=Array.isArray(converted)?converted[0]:converted
+ if(!result||typeof result!=='object'||!('format' in result)||(result.format!=='markdown'&&result.format!=='text')||
+  !('data' in result)||typeof result.data!=='string'||!result.data.trim())return null
+ return result.data.slice(0,120_000)
+}
