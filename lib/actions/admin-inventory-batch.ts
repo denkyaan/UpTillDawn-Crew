@@ -39,12 +39,17 @@ export async function receiveAdminInventoryBatch(
  if(check)return inspectInventoryBatch(request,document,rows,access.user.id,
   (ids,doc)=>access.db.from('admin_financial_lines').select('id,document_id').eq('document_id',doc).in('id',ids),
   (ids,actor)=>access.db.from('admin_inventory_receipts').select('request_id,line_id,item_id,quantity,received_by').eq('received_by',actor).in('request_id',ids))
+ let result:BulkReceiptState
  try{
   const {data,error}=await access.db.rpc('upt_admin_receive_inventory_batch' as never,{
    p_request:request,p_document:document,p_rows:rows,
   } as never)
-  const result=batchWriteOutcome(data,error,rows.length)
-  if(result.ok)revalidatePath('/portals/administration/modules/inventory')
-  return result
+  result=batchWriteOutcome(data,error,rows.length)
  }catch{return batchWriteOutcome(null,null,rows.length)}
+ // Refreshing cached screens is separate from the already confirmed booking.
+ if(result.ok){
+  try{revalidatePath('/portals/administration/modules/inventory')}
+  catch{/* A cache error must not turn a confirmed receipt into a retry. */}
+ }
+ return result
 }
