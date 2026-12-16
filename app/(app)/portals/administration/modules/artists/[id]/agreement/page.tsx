@@ -1,6 +1,7 @@
 import {eventArtistFormEvent,eventArtistId,eventArtistContextField,eventArtistWorkspacePath} from "@/lib/events/event-artist-workspace"
 import {AdministrationUnavailable} from "@/components/administration/administration-unavailable"
 import Link from "next/link"
+import {SigningStatusCheck} from "@/components/administration/signing-status-check"
 import { revalidatePath } from "next/cache"
 import { notFound, redirect } from "next/navigation"
 import { getCurrentUser } from "@/lib/actions/auth"
@@ -171,14 +172,13 @@ async function refreshSigning(form:FormData){
   if(error)throw Error("Administration access temporarily unavailable")
   if(!canOpenPortal("administration",(data??[]) as PortalAssignment[],{approved:user.approved,blocked:Boolean(user.account_blocked)}))redirect("/portals")
  }
- const adminEvent=await verifiedAdminEvent(form,db,user,bookingId)
- const {data:approved}=await db.from("admin_artist_agreement_versions").select("id")
+ await verifiedAdminEvent(form,db,user,bookingId)
+ const {data:approved,error:approvalError}=await db.from("admin_artist_agreement_versions").select("id")
   .eq("id",versionId).eq("booking_id",bookingId).eq("version_number",version)
   .not("approved_at","is",null).maybeSingle()
- if(!approved)throw new Error("Approved agreement version required")
- await refreshContractSigningStatus({documentType:"artist",documentId:versionId,version})
- revalidatePath(base+"/"+bookingId+"/agreement")
- redirect(adminEvent?eventArtistWorkspacePath(adminEvent,{view:"agreement",bookingId:bookingId}):base+"/"+bookingId+"/agreement")
+ if(approvalError||approved?.id!==versionId)throw new Error("Approved agreement version required")
+ const result=await refreshContractSigningStatus({documentType:"artist",documentId:versionId,version})
+ return {bookingId,versionId,version,...result}
 }
 const base="/portals/administration/modules/artists"
 export default async function AgreementDraft({params}:{params:Promise<{id:string;adminArtistEvent?:string}>}){
@@ -277,14 +277,10 @@ export default async function AgreementDraft({params}:{params:Promise<{id:string
    {(versions??[]).filter(version=>Boolean(version.approved_at)).map(version=><form key={version.id} action={prepareSignature} className="flex flex-wrap items-end gap-2 rounded-lg border p-3"><input type="hidden" name="id" value={booking.id}/>{adminEvent&&<input type="hidden" name={eventArtistContextField} value={adminEvent}/>}<input type="hidden" name="version_id" value={version.id}/><label className="flex-1 text-sm">{({nl:"Ontvanger",fr:"Destinataire",en:"Recipient",de:"Empfänger"} as const)[locale]} · {version.version_number}<input type="email" name="recipient_email" required maxLength={320} defaultValue={agencyResult.data?.email??""} className="mt-1 w-full rounded-lg border bg-background p-2"/></label><button className="rounded-lg border px-3 py-2 text-sm font-semibold">{({nl:"Voorbereiden",fr:"Préparer",en:"Prepare",de:"Vorbereiten"} as const)[locale]}</button></form>)}
    <div className="space-y-2 text-sm" aria-label={({nl:"Ondertekenstatus Documenso",fr:"Statut de signature Documenso",en:"Documenso signing status",de:"Documenso-Signaturstatus"} as const)[locale]}>
     {signingRows.map(record=><div key={record.document_id} className="rounded-lg border p-3">
-     <p className="font-semibold">{({nl:"Ondertekenstatus",fr:"État de signature",en:"Signing status",de:"Signaturstatus"} as const)[locale]} · v{record.document_version}: {record.status}</p>
+     <p className="font-semibold" data-signing-ledger-state={record.status}>{({nl:"Ondertekenstatus",fr:"État de signature",en:"Signing status",de:"Signaturstatus"} as const)[locale]} · v{record.document_version}: {record.status}</p>
      <p className="text-muted-foreground">{record.signed_pdf_path?({nl:"Ondertekend document gearchiveerd",fr:"Document signé archivé",en:"Signed document archived",de:"Signiertes Dokument archiviert"} as const)[locale]:({nl:"Nog geen ondertekend document in archief",fr:"Aucun document signé archivé",en:"No signed document archived yet",de:"Noch kein signiertes Dokument archiviert"} as const)[locale]}</p>
-     {record.envelope_id&&<form action={refreshSigning} className="mt-2">
-      <input type="hidden" name="booking_id" value={booking.id}/>{adminEvent&&<input type="hidden" name={eventArtistContextField} value={adminEvent}/>}
-      <input type="hidden" name="version_id" value={record.document_id}/>
-      <input type="hidden" name="version" value={record.document_version}/>
-      <button className="rounded-lg border px-3 py-2 font-semibold">{({nl:"Status vernieuwen",fr:"Actualiser le statut",en:"Refresh status",de:"Status aktualisieren"} as const)[locale]}</button>
-     </form>}
+     {record.envelope_id&&<SigningStatusCheck refreshAction={refreshSigning} locale={locale}
+      bookingId={booking.id} versionId={record.document_id} version={record.document_version} adminEvent={adminEvent}/> }
     </div>)}
    </div>
    <ul className="space-y-1 text-sm">{(signatureRequests??[]).map(request=><li key={request.id} className="rounded-lg border p-2">{request.recipient_email} · {new Date(request.created_at).toLocaleDateString()} · {request.status==="cancelled"?({nl:"Geannuleerd",fr:"Annulé",en:"Cancelled",de:"Storniert"} as const)[locale]:({nl:"Voorbereid",fr:"Préparé",en:"Prepared",de:"Vorbereitet"} as const)[locale]}{request.status==="prepared"&&<form action={cancelSignaturePreparation} className="mt-2"><input type="hidden" name="id" value={booking.id}/>{adminEvent&&<input type="hidden" name={eventArtistContextField} value={adminEvent}/>}<input type="hidden" name="request_id" value={request.id}/><button className="rounded-lg border px-3 py-2">{({nl:"Voorbereiding annuleren",fr:"Annuler la préparation",en:"Cancel preparation",de:"Vorbereitung stornieren"} as const)[locale]}</button></form>}</li>)}</ul>

@@ -11,7 +11,7 @@ const uuid='00000000-0000-4000-8000-000000000001'
 const transient={data:null,error:{code:'PGRST000'}}
 const staff={id:uuid,approved:true,account_blocked:false,isOwner:false,isAdmin:false,realIsAdmin:false}
 const protectedPaths=new Set()
-function extract(path,grants=transient,role=staff,additionalExport=''){
+function extract(path,grants=transient,role=staff,additionalExport='',overrides={}){
  const source=readFileSync(root+path,'utf8')+additionalExport
  const js=ts.transpileModule(source,{compilerOptions:{
   target:ts.ScriptTarget.ES2022,jsx:ts.JsxEmit.ReactJSX,module:ts.ModuleKind.CommonJS,
@@ -35,7 +35,7 @@ function extract(path,grants=transient,role=staff,additionalExport=''){
   'react/jsx-runtime':{jsx:(type,props)=>({type,props})},
  }
  const exports={}
- runInNewContext(js,{exports,require:name=>bindings[name]??{},Response,URL,FormData})
+ runInNewContext(js,{exports,require:name=>overrides[name]??bindings[name]??{},Response,URL,FormData})
  return {exports,unavailable}
 }
 
@@ -78,4 +78,36 @@ test('private print and archive do not expose data or redirect on a temporary ba
   await assert.rejects(extract(file,transient,null).exports.GET(...args),{message:'REDIRECT:/login'})
  }
  assert.equal(protectedPaths.size,0)
+})
+
+test('original signed agreement action returns its observed state to the current form without redirect or revalidation',async()=>{
+ const booking='00000000-0000-4000-8000-000000000033'
+ const versionId='00000000-0000-4000-8000-000000000044'
+ const filter=[],reads=[]
+ const db={
+  from:table=>{
+   assert.equal(table,'admin_artist_agreement_versions')
+   const query={
+    select:(...args)=>{filter.push(['select',...args]);return query},
+    eq:(...args)=>{filter.push(['eq',...args]);return query},
+    not:(...args)=>{filter.push(['not',...args]);return query},
+    maybeSingle:async()=>({data:{id:versionId},error:null}),
+   }
+   return query
+  },
+ }
+ const {exports}=extract('modules/artists/[id]/agreement/page.tsx',transient,{...staff,isAdmin:true,realIsAdmin:true},'\nexport { refreshSigning }\n',{
+  '@/lib/supabase/crew-server':{createClient:async()=>db},
+  '@/lib/administration/contract-signing-refresh':{refreshContractSigningStatus:async input=>{
+   reads.push({...input});return {state:'sent',remoteState:'completed',requiresReconciliation:true}
+  }},
+  'next/cache':{revalidatePath:()=>assert.fail('read-only observation should not revalidate the route')},
+ })
+ const form=new FormData()
+ form.set('booking_id',booking);form.set('version_id',versionId);form.set('version','2')
+ assert.deepEqual({...await exports.refreshSigning(form)},
+  {bookingId:booking,versionId,version:2,state:'sent',remoteState:'completed',requiresReconciliation:true})
+ assert.deepEqual(filter,[['select','id'],['eq','id',versionId],['eq','booking_id',booking],
+  ['eq','version_number',2],['not','approved_at','is',null]])
+ assert.deepEqual(reads,[{documentType:'artist',documentId:versionId,version:2}])
 })

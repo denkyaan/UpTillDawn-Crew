@@ -1,3 +1,4 @@
+import {reconcileSigningState} from "../../../lib/administration/contract-signing-observation.ts"
 import {eventArtistFormEvent,eventArtistWorkspacePath} from "../../../lib/events/event-artist-workspace.ts"
 // Native artist-agreement actions. Server-side identity and RLS remain
 // authoritative, and remote signing status is read-only, never auto-approved.
@@ -160,14 +161,14 @@ export async function finalAgreementsResponse(
    const {data:approved,error}=await client.from("admin_artist_agreement_versions")
     .select("id").eq("id",version).eq("booking_id",booking)
     .eq("version_number",sequence).not("approved_at","is",null).maybeSingle()
-   if(error||!approved)throw Error("Unapproved version")
+   if(error||approved?.id!==version)throw Error("Unapproved version")
    // The source refresh is intentionally read-only. Default-deny ledger RLS
    // must not be bypassed with a service-role secret.
    const {data:row,error:ledgerError}=await client.from("administration_contract_signing_requests")
     .select("document_id,document_version,envelope_id,status")
     .eq("document_type","artist").eq("document_id",version)
     .eq("document_version",sequence).maybeSingle()
-   if(ledgerError||!row?.envelope_id)throw Error("Signing envelope unavailable")
+   if(ledgerError||!row?.envelope_id||row.document_id!==version||row.document_version!==sequence)throw Error("Signing envelope unavailable")
    const base=(config.DOCUMENSO_BASE_URL||"https://app.documenso.com").replace(/\/$/,"")
    const url=new URL(base)
    if(url.protocol!=="https:"||url.username||url.password||url.pathname!=="/"||url.search||url.hash||url.port||
@@ -204,15 +205,10 @@ export async function finalAgreementsResponse(
    if(remote?.id!==row.envelope_id||
       !["DRAFT","PENDING","COMPLETED","REJECTED","CANCELLED"].includes(remote?.status))
     throw Error("Signing envelope mismatch")
-   const next:Record<string,readonly string[]>={
-    draft:["DRAFT","PENDING","COMPLETED","REJECTED","CANCELLED"],
-    sent:["PENDING","COMPLETED","REJECTED","CANCELLED"],
-    completed:["COMPLETED"],rejected:["REJECTED"],cancelled:["CANCELLED"]
-   }
-   if(!next[row.status]?.includes(remote.status))throw Error("Unexpected signing transition")
-   // Do not persist a provider-reported transition until the separate
-   // verified ledger reconciliation transaction has been deployed.
-   return updated(booking)
+   const observed=reconcileSigningState(row.status,remote.status)
+   // Expose the confirmed read, but do not persist a provider transition.
+   return done({bookingId:booking,versionId:version,version:sequence,state:row.status,
+    remoteState:observed,requiresReconciliation:observed!==row.status},false)
   }
   return failure(404,"unknown_action")
  }catch{return failure(422,"action_failed")}

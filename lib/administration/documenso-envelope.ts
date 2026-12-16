@@ -87,8 +87,8 @@ export async function getContractSigningStatus(id:string):Promise<{
 }>{
  if(!/^[a-zA-Z0-9_-]{1,128}$/.test(id))throw new Error("Invalid envelope ID")
  const data=await request("/envelope/"+encodeURIComponent(id))
- if(!data||typeof data!=="object"||!("id" in data)||data.id!==id||!("status" in data)||
-  !["DRAFT","PENDING","COMPLETED","REJECTED","CANCELLED"].includes(String(data.status))){
+ if(!data||typeof data!=="object"||!("id" in data)||data.id!==id||!("status" in data)||typeof data.status!=="string"||
+  !["DRAFT","PENDING","COMPLETED","REJECTED","CANCELLED"].includes(data.status)){
   throw new Error("Invalid Documenso status")
  }
  return {id,status:data.status as "DRAFT"|"PENDING"|"COMPLETED"|"REJECTED"|"CANCELLED"}

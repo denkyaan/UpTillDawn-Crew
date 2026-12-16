@@ -223,14 +223,13 @@ export async function refreshSigning(form: FormData) {
         if (!canOpenPortal("administration", (data ?? []) as PortalAssignment[], { approved: user.approved, blocked: Boolean(user.account_blocked) }))
             redirect("/portals");
     }
-    const adminEvent = await verifiedAdminEvent(form, db, user, bookingId);
-    const { data: approved } = await db.from("admin_artist_agreement_versions").select("id")
+    await verifiedAdminEvent(form, db, user, bookingId);
+    const { data: approved, error: approvalError } = await db.from("admin_artist_agreement_versions").select("id")
         .eq("id", versionId).eq("booking_id", bookingId).eq("version_number", version)
         .not("approved_at", "is", null).maybeSingle();
-    if (!approved)
+    if (approvalError || approved?.id !== versionId)
         throw new Error("Approved agreement version required");
-    await refreshContractSigningStatus({ documentType: "artist", documentId: versionId, version });
-    revalidatePath(base + "/" + bookingId + "/agreement");
-    redirect(adminEvent ? eventArtistWorkspacePath(adminEvent, { view: "agreement", bookingId: bookingId }) : base + "/" + bookingId + "/agreement");
+    const result = await refreshContractSigningStatus({ documentType: "artist", documentId: versionId, version });
+    return { bookingId, versionId, version, ...result };
 }
 const base = "/portals/administration/modules/artists";

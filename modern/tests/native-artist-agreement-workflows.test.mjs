@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {encode} from '../../lib/migration/wire.ts'
+import {encode,decode} from '../../lib/migration/wire.ts'
 import {finalAgreementsResponse} from '../src/api/native-final-agreements-actions.ts'
 
 const key=n=>'71000000-0000-4000-8000-'+String(n).padStart(12,'0')
@@ -185,7 +185,10 @@ test('signing refresh reads a matching remote envelope without changing the loca
    [['eq','document_type','artist'],['eq','document_id',versionId],['eq','document_version',3]]],
  ]})
  const completed=end()
- assert.deepEqual(await run(completed,'refreshSigning',args,200,cfg),{redirect})
+ const result=await run(completed,'refreshSigning',args,200,cfg)
+ assert.equal(result.redirect,undefined)
+ assert.equal(result.refresh,false)
+ assert.deepEqual(decode(result.value,new FormData()),{bookingId:booking,versionId,version:3,state:'sent',remoteState:'completed',requiresReconciliation:true})
  assert.deepEqual(completed.changes,[])
  assert.equal(request.mock.callCount(),1)
  status='PENDING'

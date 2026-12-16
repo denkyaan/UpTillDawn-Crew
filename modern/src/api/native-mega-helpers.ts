@@ -21,8 +21,8 @@ export function capacityActionFailure(error:{code?:unknown;message?:unknown}|nul
  return notice?Response.json({error:notice,code:"workplace_capacity_exceeded"},
   {status:422,headers:{"Cache-Control":"private, no-store"}}):null
 }
-export const done=(result:unknown=undefined)=>Response.json({
- value:encode(result,new FormData()),refresh:true
+export const done=(result:unknown=undefined,refresh=true)=>Response.json({
+ value:encode(result,new FormData()),refresh
 },{headers:{"Cache-Control":"private, no-store"}})
 export const redirect=(to:string)=>Response.json({redirect:to},{
  headers:{"Cache-Control":"private, no-store"}

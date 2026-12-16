@@ -113,7 +113,8 @@ test('invalid signature service responses do not turn into a reported state',asy
  let provide
  mockProvider(t,{httpStatus:()=>provide()})
  for(const [factory,pattern] of [
-  [()=>new Response('',{status:503}),/request failed/],
+  [()=>json({id:envelopeId,status:['PENDING']}),/Invalid Documenso status/],
+ [()=>new Response('',{status:503}),/request failed/],
   [()=>new Response('<html>',{headers:{'content-type':'text/html'}}),/non-JSON/],
   [()=>json({}, {headers:{'content-length':'invalid'}}),/length invalid/],
   [()=>json({}, {headers:{'content-length':'65537'}}),/length invalid/],
