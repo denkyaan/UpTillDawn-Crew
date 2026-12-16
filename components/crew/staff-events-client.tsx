@@ -149,7 +149,7 @@ function AvailabilityForm({event,previous,member,locale,onSaved,nowMs}:{event:Ev
     ["response",t.event,previous?.response==="can",previous?.response==="cannot","can","cannot"],
     ["setup_available",t.setup,previous?.setup_available===true,previous?.setup_available===false,"yes","no"],
     ["breakdown_available",t.breakdown,previous?.breakdown_available===true,previous?.breakdown_available===false,"yes","no"],
-   ] as const).map(([name,label,yes,no,yesValue,noValue])=><fieldset key={name} className="space-y-2" onChange={name==="response"?e=>setDeclining((e.target as HTMLInputElement).value==="cannot"):undefined}>
+   ] as const).map(([name,label,yes,no,yesValue,noValue])=><fieldset key={name} className="space-y-2" onChange={name==="response"?e=>setDeclining(e.target instanceof HTMLInputElement&&e.target.value==="cannot"):undefined}>
     <legend className="text-sm font-semibold">{label}</legend>
     <label className="flex gap-2"><input required type="radio" name={name} value={yesValue} defaultChecked={yes}/>{t.yes}</label>
     <label className="flex gap-2"><input required type="radio" name={name} value={noValue} defaultChecked={no}/>{t.no}</label>
