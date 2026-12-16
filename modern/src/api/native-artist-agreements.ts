@@ -59,7 +59,8 @@ export async function nativeArtistContractArchive(
  const {data:version,error}=await db.from("admin_artist_agreement_versions")
   .select("id,version_number,approved_at")
   .eq("id",versionId).eq("booking_id",id).maybeSingle()
- if(error||!version?.approved_at)return missing()
+ if(error&&error.code!=="42501")return Response.json({error:"contract_read_unavailable"},{status:503,headers:{"Cache-Control":"private, no-store"}})
+ if(error||!version?.approved_at||version.id!==versionId.toLowerCase())return missing()
  const path=new URL(request.url).searchParams.get("path")
  if(!path||!isContractArchivePath(path))return missing()
  const prefix="artist/"+versionId+"/v"+version.version_number+"/"
@@ -80,7 +81,8 @@ export async function nativeArtistContractPrint(
  const {data:version,error}=await db.from("admin_artist_agreement_versions")
   .select("id,version_number,snapshot,approved_at")
   .eq("id",versionId).eq("booking_id",id).maybeSingle()
- if(error||!version?.approved_at)return missing()
+ if(error&&error.code!=="42501")return Response.json({error:"contract_read_unavailable"},{status:503,headers:{"Cache-Control":"private, no-store"}})
+ if(error||!version?.approved_at||version.id!==versionId.toLowerCase())return missing()
  const snapshot:unknown=version.snapshot
  if(!snapshot||typeof snapshot!=="object"||Array.isArray(snapshot))return missing()
  const values=snapshot as Record<string,unknown>

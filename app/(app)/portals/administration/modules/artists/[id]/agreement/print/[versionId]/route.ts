@@ -23,7 +23,8 @@ export async function GET(_request:Request,{params}:{params:Promise<{id:string;v
  }
  const {data:version,error}=await db.from("admin_artist_agreement_versions")
   .select("id,version_number,snapshot,approved_at").eq("id",versionId).eq("booking_id",id).maybeSingle()
- if(error||!version?.approved_at)notFound()
+ if(error&&error.code!=="42501")return Response.json({error:"contract_read_unavailable"},{status:503,headers:{"Cache-Control":"private, no-store"}})
+ if(error||!version?.approved_at||version.id!==versionId.toLowerCase())notFound()
  const snapshot=version.snapshot
  if(!snapshot||typeof snapshot!=="object"||Array.isArray(snapshot))notFound()
  const values=snapshot as Record<string,unknown>
@@ -37,21 +38,23 @@ export async function GET(_request:Request,{params}:{params:Promise<{id:string;v
  if(Object.values(terms).some(value=>!value))notFound()
  const fee=typeof values.fee_amount==="number"?values.fee_amount:null
  if(fee!==null)terms.payment+="\nAgreed fee: "+fee+" "+str("currency")
- const doc=buildContractDocument({
-  documentId:version.id,documentType:"artist",version:version.version_number,
-  eventName:str("event_name"),eventDate:str("event_start_at"),
-  issuer:{name:"Up Till Dawn",email:process.env.CONTRACT_ISSUER_EMAIL??"contracts@uptilldawn.be"},
-  recipient:{name:str("agency_name"),email:str("agency_email")},
-  terms,approvedAt:version.approved_at
- })
- const digest=await contractSha256(doc)
- const html=renderContractPrintHtml(doc)
- return new Response(html,{headers:{
-  "Content-Type":"text/html; charset=utf-8",
-  "Cache-Control":"private, no-store",
-  "Content-Security-Policy":"default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
-  "X-Content-Type-Options":"nosniff",
-  "X-Contract-SHA256":digest,
-  "Content-Disposition":'inline; filename="agreement-'+version.version_number+'.html"'
- }})
+ try{
+  const doc=buildContractDocument({
+   documentId:version.id,documentType:"artist",version:version.version_number,
+   eventName:str("event_name"),eventDate:str("event_start_at"),
+   issuer:{name:"Up Till Dawn",email:process.env.CONTRACT_ISSUER_EMAIL??"contracts@uptilldawn.be"},
+   recipient:{name:str("agency_name"),email:str("agency_email")},
+   terms,approvedAt:version.approved_at
+  })
+  const digest=await contractSha256(doc)
+  const html=renderContractPrintHtml(doc)
+  return new Response(html,{headers:{
+   "Content-Type":"text/html; charset=utf-8",
+   "Cache-Control":"private, no-store",
+   "Content-Security-Policy":"default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+   "X-Content-Type-Options":"nosniff",
+   "X-Contract-SHA256":digest,
+   "Content-Disposition":'inline; filename="agreement-'+version.version_number+'.html"'
+  }})
+ }catch{notFound()}
 }

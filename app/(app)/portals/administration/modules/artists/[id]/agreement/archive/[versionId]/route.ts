@@ -23,7 +23,8 @@ export async function GET(request:Request,{params}:{params:Promise<{id:string;ve
  }
  const {data:version,error}=await db.from("admin_artist_agreement_versions")
   .select("id,version_number,approved_at").eq("id",versionId).eq("booking_id",id).maybeSingle()
- if(error||!version?.approved_at)notFound()
+ if(error&&error.code!=="42501")return Response.json({error:"contract_read_unavailable"},{status:503,headers:{"Cache-Control":"private, no-store"}})
+ if(error||!version?.approved_at||version.id!==versionId.toLowerCase())notFound()
  const path=new URL(request.url).searchParams.get("path")
  if(!path||!isContractArchivePath(path))notFound()
  const prefix="artist/"+versionId+"/v"+version.version_number+"/"
