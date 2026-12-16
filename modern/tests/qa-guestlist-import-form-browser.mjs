@@ -9,8 +9,9 @@ import {nativeGuestlistImport} from "../src/api/native-original-guestlist.ts"
 const root=resolve(import.meta.dirname,"../.."),event="370dbffb-de3c-47b6-a400-f1ee2102be38"
 const origin="http://127.0.0.1:39751"
 const plan=browserEvidencePlan({root,fixture:"guestlist-import-form",tracked:["components/crew/guestlist-import-form.tsx"],bundleUrl:origin+"/fixture.js"})
-const built=await build({...plan.buildOptions,stdin:{contents:`import React from "react";import {createRoot} from "react-dom/client";import {GuestlistImportForm} from "./components/crew/guestlist-import-form";createRoot(document.querySelector("#root")).render(React.createElement(GuestlistImportForm,{eventId:${JSON.stringify(event)}}))`,resolveDir:root,loader:"tsx"},alias:{"@":root},nodePaths:[resolve(root,"modern/node_modules")],jsx:"automatic",bundle:true,write:false,platform:"browser",logLevel:"silent"})
+const built=await build({...plan.buildOptions,stdin:{contents:`import React from "react";import {createRoot} from "react-dom/client";import {GuestlistImportForm} from "./components/crew/guestlist-import-form";createRoot(document.querySelector("#root")).render(React.createElement(GuestlistImportForm,{eventId:${JSON.stringify(event)},locale:document.documentElement.lang}))`,resolveDir:root,loader:"tsx"},alias:{"@":root},nodePaths:[resolve(root,"modern/node_modules")],jsx:"automatic",bundle:true,write:false,platform:"browser",logLevel:"silent"})
 const submits=[],writes=[]
+let receiptMode="valid"
 const evidence=plan.track(built.outputFiles),bundle=built.outputFiles.find(file=>!file.path.endsWith(".map"))
 const server=createServer(async(req,res)=>{
  try{
@@ -26,7 +27,7 @@ const server=createServer(async(req,res)=>{
    const response=await nativeGuestlistImport({rpc:async(name,args)=>{
     if(name==="upt_is_approved"||name==="upt_is_admin")return {data:true,error:null}
     assert.equal(name,"upt_guestlist_import");writes.push(args)
-    return {data:{inserted:1},error:null}
+    return receiptMode==="missing"?{data:{inserted:1},error:null}:{data:{inserted:1,duplicates:0,supplemented:0},error:null}
    }},event,request)
    res.statusCode=response.status;res.setHeader("Content-Type","application/json; charset=utf-8");return res.end(await response.text())
   }
@@ -38,26 +39,28 @@ const server=createServer(async(req,res)=>{
 })
 await new Promise(ok=>server.listen(39751,"127.0.0.1",ok))
 const labels={nl:"Ongeldig CSV- of tekstbestand. Controleer de aanhalingstekens.",fr:"Fichier CSV ou texte invalide. Vérifiez les guillemets.",en:"Invalid CSV or text file. Check the quotation marks.",de:"Ungültige CSV- oder Textdatei. Prüfen Sie die Anführungszeichen."}
-const offline={
- nl:"Je bent momenteel offline. Controleer je internetverbinding en probeer opnieuw.",
- fr:"Tu es hors ligne. Vérifie ta connexion Internet et réessaie.",
- en:"You are offline. Check your internet connection and try again.",
- de:"Du bist offline. Prüfe deine Internetverbindung und versuche es erneut.",
+const recovery={
+ nl:["De import is niet bevestigd. Controleer de guestlist voordat je opnieuw importeert.","Guestlist opnieuw laden"],
+ fr:["L’importation n’est pas confirmée. Vérifiez la liste des invités avant de réimporter.","Recharger la liste des invités"],
+ en:["The import was not confirmed. Check the guest list before importing again.","Reload guest list"],
+ de:["Der Import wurde nicht bestätigt. Prüfe die Gästeliste vor einem erneuten Import.","Gästeliste neu laden"],
 }
+
 let browser
 try{
  browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH||undefined,args:["--no-sandbox"]})
  for(const [locale,feedback] of Object.entries(labels))for(const mobile of [false,true]){
   const context=await browser.newContext({locale,viewport:{width:mobile?390:1280,height:844},isMobile:mobile,hasTouch:mobile})
   try{
-   let offlineOnce=true
+   let breakTransport=true,malformSuccess=false
    await context.route("**/*",route=>{
     const url=new URL(route.request().url())
     if(url.origin!==origin)return route.abort("blockedbyclient")
-    if(offlineOnce&&url.pathname==="/api/guestlist/import"){
-     offlineOnce=false
+    if(breakTransport&&url.pathname==="/api/guestlist/import"){
+     breakTransport=false
      return route.abort("internetdisconnected")
     }
+    if(malformSuccess&&url.pathname==="/api/guestlist/import")return route.fulfill({json:{inserted:1}})
     return route.continue()
    })
    const page=await context.newPage()
@@ -69,7 +72,17 @@ try{
    const file=page.locator('input[type="file"]'),button=page.getByRole("button",{name:"DOCUMENT IMPORTEREN",exact:true}),startWrites=writes.length,startSubmits=submits.length
    await file.setInputFiles({name:"guestlist.csv",mimeType:"text/csv",buffer:Buffer.from('name,spots\nGood,2\n"unclosed,1')})
    await button.click()
-   await page.getByText(offline[locale],{exact:true}).waitFor()
+   const [uncertain,check]=recovery[locale]
+   const reloadFromUncertain=async()=>{
+    await page.getByText(uncertain,{exact:true}).waitFor()
+    assert.equal(await button.isEnabled(),false)
+    assert.equal(await file.isEnabled(),false)
+    const reload=page.waitForNavigation()
+    await page.getByRole("button",{name:check,exact:true}).click()
+    await reload
+    assert.equal(page.url(),view)
+   }
+   await reloadFromUncertain()
    assert.equal(writes.length,startWrites)
    assert.equal(submits.length,startSubmits)
    await file.setInputFiles({name:"guestlist.csv",mimeType:"text/csv",buffer:Buffer.from('name,spots\nGood,2\n"unclosed,1')})
@@ -77,16 +90,32 @@ try{
    await page.getByText(feedback,{exact:true}).waitFor()
    assert.equal(writes.length,startWrites)
    assert.equal(submits.length,startSubmits+1)
+   const validFile={name:"guestlist.csv",mimeType:"text/csv",buffer:Buffer.from('name;spots;notes\r\n"DJ; Duo";2;"Quiet\r\nRoom"')}
+   malformSuccess=true
+   await file.setInputFiles(validFile)
+   await button.click()
+   await reloadFromUncertain()
+   assert.equal(writes.length,startWrites)
+   assert.equal(submits.length,startSubmits+1)
+   malformSuccess=false
+   receiptMode="missing"
+   await file.setInputFiles(validFile)
+   await button.click()
+   await reloadFromUncertain()
+   assert.equal(writes.length,startWrites+1)
+   assert.equal(submits.length,startSubmits+2)
+   receiptMode="valid"
    await evidence?.finish(page)
-   await file.setInputFiles({name:"guestlist.csv",mimeType:"text/csv",buffer:Buffer.from('name;spots;notes\r\n"DJ; Duo";2;"Quiet\r\nRoom"')})
+   await file.setInputFiles(validFile)
    const reload=page.waitForNavigation()
    await button.click()
    await reload
    assert.equal(page.url(),view)
-   assert.equal(submits.length,startSubmits+2)
-   assert.deepEqual(writes.slice(startWrites),[{p_event:event,p_source_document:"guestlist.csv",p_entries:[{
+   assert.equal(submits.length,startSubmits+3)
+   const confirmed={p_event:event,p_source_document:"guestlist.csv",p_entries:[{
     name:"DJ; Duo",type:"guest",spots:"2",notes:"Quiet\r\nRoom",drinks:"",hospitality_notes:"",
-   }]}])
+   }]}
+   assert.deepEqual(writes.slice(startWrites),[confirmed,confirmed])
    assert.deepEqual(errors,[])
    console.log("PASS Main guestlist import form",locale,mobile?"mobile":"desktop")
   }finally{await context.close()}

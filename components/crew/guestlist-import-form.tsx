@@ -1,33 +1,62 @@
 'use client'
 
-import { useId, useState } from 'react'
+import { useId, useRef, useState } from 'react'
 import { showSaveSuccess } from '@/lib/client-save-success'
 import { humanizeAppError } from '@/lib/client-error-message'
 import { guestlistFieldCopy } from '@/lib/events/guestlist-scope-copy'
+import {GUESTLIST_DOCUMENT_UNAVAILABLE} from '@/lib/events/guestlist-document-read'
+import {guestlistImportCounts} from '@/lib/events/guestlist-import-receipt'
+import {withRequestDeadline} from '@/lib/request-deadline'
 import type { SupportedUiLocale } from '@/lib/locale-preferences'
+
+const checkImportCopy={
+ nl:{check:'Guestlist opnieuw laden',uncertain:'De import is niet bevestigd. Controleer de guestlist voordat je opnieuw importeert.'},
+ fr:{check:'Recharger la liste des invités',uncertain:'L’importation n’est pas confirmée. Vérifiez la liste des invités avant de réimporter.'},
+ en:{check:'Reload guest list',uncertain:'The import was not confirmed. Check the guest list before importing again.'},
+ de:{check:'Gästeliste neu laden',uncertain:'Der Import wurde nicht bestätigt. Prüfe die Gästeliste vor einem erneuten Import.'},
+} as const
 
 export function GuestlistImportForm({eventId,locale='nl'}:{eventId:string;locale?:SupportedUiLocale}){
   const fields=guestlistFieldCopy[locale],helpId=useId()
   const [busy,setBusy]=useState(false)
+  const [checkFirst,setCheckFirst]=useState(false)
+  const locked=useRef(false)
+  const copy=checkImportCopy[locale]
   const [message,setMessage]=useState('')
 
   async function submit(formData:FormData){
-    if(busy)return
+    if(locked.current||checkFirst)return
+    if(typeof navigator!=='undefined'&&!navigator.onLine){
+      setMessage(humanizeAppError(new TypeError('Failed to fetch')))
+      return
+    }
+    locked.current=true
     setBusy(true);setMessage('')
+    const requireCheck=()=>{setCheckFirst(true);setMessage(copy.uncertain)}
+    let release=true
     try{
       formData.set('event_id',eventId)
-      const response=await fetch('/api/guestlist/import',{method:'POST',body:formData})
-      const payload=await response.json().catch(()=>null) as {inserted?:number;duplicates?:number;supplemented?:number;error?:string}|null
+      const {response,payload}=await withRequestDeadline(25_000,async signal=>{
+        const response=await fetch('/api/guestlist/import',{method:'POST',body:formData,signal})
+        return {response,payload:await response.json().catch(()=>null)}
+      })
+      const notStarted=response.status===503&&
+        (payload?.error===GUESTLIST_DOCUMENT_UNAVAILABLE||payload?.error==='Geen toegang.')
+      if(response.status>=500&&!notStarted){release=false;requireCheck();return}
       if(!response.ok){
         setMessage(humanizeAppError(payload?.error||'Guestlist kon niet worden geïmporteerd.'))
         return
       }
-      setMessage(`Import klaar · ${payload?.inserted||0} nieuw · ${payload?.duplicates||0} bestaand · ${payload?.supplemented||0} aangevuld`)
+      const confirmed=guestlistImportCounts(payload)
+      if(!confirmed||confirmed.inserted+confirmed.duplicates===0){release=false;requireCheck();return}
+      release=false
       showSaveSuccess()
       window.location.reload()
-    }catch(error){
-      setMessage(humanizeAppError(error))
+    }catch{
+      release=false
+      requireCheck()
     }finally{
+      if(release)locked.current=false
       setBusy(false)
     }
   }
@@ -38,13 +67,15 @@ export function GuestlistImportForm({eventId,locale='nl'}:{eventId:string;locale
         type="file"
         aria-describedby={helpId}
         name="file"
+        disabled={busy||checkFirst}
         required
         accept=".pdf,.docx,.xlsx,.xls,.xlsm,.xlsb,.ods,.odt,.numbers,.csv,.txt,.jpg,.jpeg,.png,.webp,application/pdf,text/csv,text/plain,image/jpeg,image/png,image/webp"
         className="rounded-lg border bg-background p-3 font-normal"
       />
     </label>
     <p id={helpId} className="text-xs text-muted-foreground">{fields.fileHelp}</p>
-    <button disabled={busy} className="rounded-xl border px-4 py-3 font-bold">{busy?'IMPORTEREN…':'DOCUMENT IMPORTEREN'}</button>
-    {message&&<p className="rounded-lg border p-2 text-sm">{message}</p>}
+    <button disabled={busy||checkFirst} className="rounded-xl border px-4 py-3 font-bold">{busy?'IMPORTEREN…':'DOCUMENT IMPORTEREN'}</button>
+    {message&&<p role="status" className="rounded-lg border p-2 text-sm">{message}</p>}
+    {checkFirst&&<button type="button" onClick={()=>window.location.reload()} className="rounded-xl border px-4 py-3 font-bold">{copy.check}</button>}
   </form>
 }

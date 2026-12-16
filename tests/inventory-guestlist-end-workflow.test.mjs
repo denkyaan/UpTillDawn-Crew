@@ -37,7 +37,9 @@ test('guestlist end workflow supports manual entry document import search artist
  assert.match(client,/spots_checked_in/)
  assert.match(client,/upt_guestlist_checkin/)
  assert.match(client,/entry_type==='artist'/)
- assert.match(importer,/humanizeAppError\(error\)/)
+ assert.match(importer,/humanizeAppError\(payload\?\.error/)
+ assert.match(importer,/const confirmed=guestlistImportCounts\(payload\)/)
+ assert.match(importer,/if\(!confirmed\|\|confirmed.inserted\+confirmed.duplicates===0\)\{release=false;requireCheck\(\);return\}/)
 })
 
 test('inventory and guestlist user-facing static text stays under four-language release gate',async()=>{
