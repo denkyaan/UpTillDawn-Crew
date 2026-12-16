@@ -27,10 +27,16 @@ function input(fields){
  for(const [a,b] of Object.entries(fields)){if(Array.isArray(b)){for(const value of b)form.append(a,value)}else form.set(a,b)}
  return form
 }
-function setup({data=created,error=null,approved=true,admin=true,transport}={}){
+function setup({data=created,error=null,approved=true,admin=true,transport,insertReceipt}={}){
  const calls=[],paths=[],redirects=[]
  const client={
   auth:{getUser:async()=>({data:{user:{id}},error:null})},
+  from:table=>({insert(row){
+   calls.push([table,row])
+   return {select(columns){assert.equal(columns,'id');return this},retry(value){assert.equal(value,false);return this},
+    abortSignal(signal){assert.ok(signal instanceof AbortSignal);return this},
+    maybeSingle:async()=>insertReceipt?insertReceipt(row):{data:{id:row.id},error:null}}
+  }}),
   rpc:(name,args)=>{
    calls.push([name,args])
    if(name==='upt_is_approved')return Promise.resolve({data:approved,error:null})
@@ -95,3 +101,37 @@ for(const [action,rpc,fields] of settings){
   if(action==='saveAutomationRule')assert.deepEqual(confirmed.calls.find(call=>call[0]===rpc)[1].p_channels,['push','in_app'])
  })
 }
+
+for(const [name,table,fields] of [
+ ['savePayRate','staff_pay_rates',{user_id:id,effective_from:'2026-12-01',hourly_rate:'21,05'}],
+ ['createKnowledgeArticle','knowledge_articles',{title:'  Safety  ',body:'  Evacuation instructions  ',event_id:id}],
+]){
+ test(name+' verifies exact insertion before the overview refreshes',async()=>{
+  for(const [insertReceipt,cause] of [
+   [()=>({data:null,error:null}),'platform_operation_unknown'],
+   [()=>({data:{id:created},error:null}),'platform_operation_unknown'],
+   [()=>{throw Error('transport interrupted')},'platform_operation_unknown'],
+   [()=>({data:null,error:{code:'23503'}}),'platform_operation_rejected'],
+  ]){
+   const f=setup({insertReceipt})
+   await assert.rejects(actions[name](input(fields)),{cause})
+   assert.equal(f.calls.filter(c=>c[0]===table).length,1)
+   assert.deepEqual(f.paths,[])
+  }
+  const f=setup()
+  await actions[name](input(fields))
+  const rows=f.calls.filter(c=>c[0]===table)
+  assert.equal(rows.length,1)
+  assert.equal(rows[0][1].created_by,id)
+  if(name==='savePayRate')assert.equal(rows[0][1].hourly_rate_cents,2105)
+  else assert.equal(rows[0][1].title,'Safety')
+  assert.ok(f.paths.includes('/admin/platform'))
+ })
+}
+test('missing or fractional cent hourly rate cannot create a payroll row',async()=>{
+ for(const fields of [{},{hourly_rate:''},{hourly_rate:'  '},{hourly_rate:'1,005'}]){
+  const f=setup()
+  await assert.rejects(actions.savePayRate(input({user_id:id,effective_from:'2026-12-01',...fields})))
+  assert.equal(f.calls.some(c=>c[0]==='staff_pay_rates'),false)
+ }
+})

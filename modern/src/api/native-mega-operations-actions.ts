@@ -1,3 +1,5 @@
+import {confirmPlatformInsert,PlatformOperationFailure,platformOperationFailure} from '../../../lib/administration/platform-operation-receipts.ts'
+import {salesEuroToCents} from '../../../lib/sales/euro-amount.ts'
 import {ChecklistItemMutationUnconfirmed,checklistItemMutationUnconfirmed,mutateChecklistItem} from "../../../lib/crew/checklist-item-mutation.ts"
 import {confirmTaskAssignmentRemoval,TaskRemovalUnconfirmed,taskRemovalUnconfirmed} from "../../../lib/crew/task-assignment-confirmation.ts"
 import {registerOperationalQr,QrRegistrationFailure,qrRegistrationFailure} from "../../../lib/qr-resource-registration.ts"
@@ -66,29 +68,29 @@ export async function megaOperationsResponse(
  try{
   switch(id){
    case "savePayRate":{
-    const hourly=z.coerce.number().min(0).max(100000).parse(fd.get("hourly_rate"))
+    const hourly=salesEuroToCents(fd.get("hourly_rate"))
     const multiplier=z.coerce.number().min(1).max(5).parse(fd.get("employer_multiplier")||1)
     const effective=z.string().date().parse(fd.get("effective_from"))
-    const {error}=await client.from("staff_pay_rates").insert({
-     user_id:uuid(fd.get("user_id")),hourly_rate_cents:Math.round(hourly*100),
+    await confirmPlatformInsert((id,signal)=>client.from("staff_pay_rates").insert({
+     id,
+     user_id:uuid(fd.get("user_id")),hourly_rate_cents:hourly,
      employer_cost_multiplier_bps:Math.round(multiplier*10000),
      currency:"EUR",effective_from:effective,notes:option(fd,"notes",1000)||null,
      created_by:actor.id
-    })
-    if(error)throw Error("Pay rate insert rejected")
+    }).select("id").retry(false).abortSignal(signal).maybeSingle())
     return done()
    }
    case "createKnowledgeArticle":{
     const body=z.string().trim().min(1).max(20000).parse(fd.get("body"))
-    const {error}=await client.from("knowledge_articles").insert({
+    await confirmPlatformInsert((id,signal)=>client.from("knowledge_articles").insert({
+     id,
      event_id:optionalUuid(fd,"event_id"),
      workplace_id:optionalUuid(fd,"workplace_id"),
      category:option(fd,"category",120)||null,
      title:title.parse(fd.get("title")),body,
      offline_critical:fd.get("offline_critical")==="on",is_published:true,
      created_by:actor.id
-    })
-    if(error)throw Error("Knowledge insert rejected")
+    }).select("id").retry(false).abortSignal(signal).maybeSingle())
     return done()
    }
    case "createQrResource":{
@@ -181,6 +183,7 @@ export async function megaOperationsResponse(
   }
   return failure(404,"unknown_action")
  }catch(error){
+  if(error instanceof PlatformOperationFailure)return platformOperationFailure(req,error)
   if(error instanceof ChecklistItemMutationUnconfirmed)return checklistItemMutationUnconfirmed(req,error)
   if(error instanceof TaskRemovalUnconfirmed)return taskRemovalUnconfirmed(req)
   if(error instanceof EventDocumentArchiveUnconfirmed)return eventDocumentArchiveUnconfirmedResponse(req,error)

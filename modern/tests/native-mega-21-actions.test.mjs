@@ -65,19 +65,21 @@ function request(name,fields={},opts={}){
    "Sec-Fetch-Site":opts.site??"same-origin","X-UpTillDawn-Action-Hint":action},body
  })
 }
-function fixture({role="admin",effectiveRole=role,approved=true,blocked=false,owner=false,auth=true,error=null,rpcResults={},removalError=null,assignment,checklistRow,eventReceipt={id:event}}={}){
+function fixture({role="admin",effectiveRole=role,approved=true,blocked=false,owner=false,auth=true,error=null,rpcResults={},removalError=null,assignment,checklistRow,eventReceipt={id:event},platformInsert}={}){
  const calls=[]
  const actor={id:user,role,approved,account_blocked:blocked,is_owner:owner,effective_role:effectiveRole}
  function query(table){
+  let inserted
+  const platform=["staff_pay_rates","knowledge_articles"].includes(table)
   const q={
-   select:()=>q,eq:()=>q,neq:()=>q,is:()=>q,lte:()=>q,retry:()=>q,abortSignal:()=>q,
+   select:()=>q,eq:()=>q,neq:()=>q,is:()=>q,lte:()=>q,retry:value=>{if(platform)calls.push(["retry",value]);return q},abortSignal:signal=>{if(platform)calls.push(["signal",signal]);return q},
    in:()=>q,order:()=>q,limit:()=>q,
-   insert:(data)=>{calls.push(["insert",table,data]);return q},
+   insert:(data)=>{inserted=data;calls.push(["insert",table,data]);return q},
    update:(data)=>{calls.push(["update",table,data]);return q},
    delete:()=>{calls.push(["delete",table]);return q},
    single:async()=>({data:table==="task_assignments"?
     (assignment===undefined?{id:task,tasks:{event_id:event,workplace_id:workplace}}:assignment):null,error}),
-   maybeSingle:async()=>({data:table==="task_assignments"?
+   maybeSingle:async()=>platform?(platformInsert?platformInsert(inserted):{data:{id:inserted?.id},error}):({data:table==="task_assignments"?
     (assignment===undefined?{tasks:{promotion_only:true,event_id:null}}:assignment):
     table==="checklist_items"?(checklistRow===undefined?{id:task,photo_path:null}:checklistRow):table==="events"?eventReceipt:null,error}),
    then:(ok,no)=>Promise.resolve({
@@ -511,5 +513,43 @@ test("an uncertain checklist write never removes its evidence photo",async()=>{
   assert.equal(response.status,409)
   assert.equal(f.calls.filter(call=>call[0]==="rpc"&&call[1]===rpc).length,1)
   assert.equal(f.calls.filter(call=>call[0]==="storage-remove").length,0)
+ }
+})
+
+test("pay rates require explicit cent-accurate input and do not write invalid amounts",async()=>{
+ const [name,fields]=operations[0]
+ for(const [amount,cents] of [[undefined,null],["",null],[" ",null],["4.005",null],["-2",null],["100000,01",null],["0",0],["21,50",2150],["100000",10000000]]){
+  const f=fixture(),form={...fields}
+  if(amount===undefined)delete form.hourly_rate
+  else form.hourly_rate=amount
+  const result=await megaOperationsResponse(request(name,form),f.db,id(name))
+  const writes=f.calls.filter(x=>x[0]==="insert")
+  assert.equal(result.status,cents===null?422:200,amount)
+  assert.equal(writes.length,cents===null?0:1,amount)
+  if(cents!==null)assert.equal(writes[0][2].hourly_rate_cents,cents)
+ }
+})
+test("platform inserts recognize only their own receipt and never replay an uncertain write",async()=>{
+ for(const [name,fields] of operations.slice(0,2)){
+  for(const [receipt,status] of [
+   [row=>({data:{id:row.id},error:null}),200],
+   [()=>({data:null,error:null}),409],
+   [()=>({data:{id:event},error:null}),409],
+   [row=>({data:{id:row.id}}),409],
+   [()=>({data:null,error:{code:"23503"}}),422],
+   [()=>{throw new Error("disconnected")},409],
+  ]){
+   const f=fixture({platformInsert:receipt})
+   const res=await megaOperationsResponse(request(name,fields),f.db,id(name))
+   assert.equal(res.status,status,name)
+   assert.equal(f.calls.filter(x=>x[0]==="insert").length,1)
+   assert.deepEqual(f.calls.filter(x=>x[0]==="retry"),[["retry",false]])
+   assert.ok(f.calls.find(x=>x[0]==="signal")?.[1] instanceof AbortSignal)
+   if(status!==200){
+    const body=await res.json()
+    assert.equal(body.code,status===409?"platform_operation_unknown":"platform_operation_rejected")
+    assert.equal(body.refresh,undefined)
+   }
+  }
  }
 })

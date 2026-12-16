@@ -82,3 +82,18 @@ export async function platformOperationReceipt(
  throw new PlatformOperationFailure('unknown')
 }
 export const isPlatformOperation=(rpc:string)=>operations.has(rpc)
+
+/** Confirm the exact new row without enabling SDK retries on an uncertain insert. */
+export async function confirmPlatformInsert(
+ write:(id:string,signal:AbortSignal)=>PromiseLike<Result>,timeout=8000,
+){
+ const id=crypto.randomUUID()
+ let result:Result
+ try{result=await withRequestDeadline(timeout,signal=>write(id,signal))}
+ catch{throw new PlatformOperationFailure('unknown')}
+ const row=result?.data
+ if(result?.error===null&&row&&typeof row==='object'&&!Array.isArray(row)&&'id' in row&&row.id===id)return
+ if(['22023','23502','23503','23505','23514','42501'].includes(String((result?.error as {code?:unknown}|null)?.code)))
+  throw new PlatformOperationFailure('rejected',true)
+ throw new PlatformOperationFailure('unknown')
+}

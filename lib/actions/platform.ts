@@ -1,7 +1,8 @@
 'use server'
 
 import {registerOperationalQr,QrRegistrationFailure,type QrRegistrationArgs} from '@/lib/qr-resource-registration'
-import {platformOperationReceipt,PlatformOperationFailure} from '@/lib/administration/platform-operation-receipts'
+import {confirmPlatformInsert,platformOperationReceipt,PlatformOperationFailure} from '@/lib/administration/platform-operation-receipts'
+import {salesEuroToCents} from '@/lib/sales/euro-amount'
 import {assetMaintenanceTimestamp} from '@/lib/administration/asset-maintenance-clock'
 import { revalidatePath } from '@/lib/save-success'
 import {platformEventTemplateDestination} from '@/lib/events/event-command-navigation'
@@ -64,20 +65,20 @@ export async function generateEventReport(fd:FormData){
 export async function savePayRate(fd:FormData){
   const {s,user}=await adminClient()
   const userId=uuid.parse(fd.get('user_id'))
-  const hourly=z.coerce.number().min(0).max(100000).parse(fd.get('hourly_rate'))
+  const hourly=salesEuroToCents(fd.get('hourly_rate'))
   const multiplier=z.coerce.number().min(1).max(5).parse(fd.get('employer_multiplier')||1)
   const effectiveFrom=z.string().date().parse(fd.get('effective_from'))
   const notes=String(fd.get('notes')||'').trim().slice(0,1000)||null
-  const {error}=await s.from('staff_pay_rates').insert({
+  await confirmPlatformInsert((id,signal)=>s.from('staff_pay_rates').insert({
+    id,
     user_id:userId,
-    hourly_rate_cents:Math.round(hourly*100),
+    hourly_rate_cents:hourly,
     employer_cost_multiplier_bps:Math.round(multiplier*10000),
     currency:'EUR',
     effective_from:effectiveFrom,
     notes,
     created_by:user.id,
-  })
-  if(error)throw new Error('Kostentarief kon niet worden opgeslagen.')
+  }).select('id').retry(false).abortSignal(signal).maybeSingle())
   await refresh()
 }
 
@@ -87,7 +88,8 @@ export async function createKnowledgeArticle(fd:FormData){
   const workplaceRaw=String(fd.get('workplace_id')||'')
   const title=z.string().trim().min(1).max(200).parse(fd.get('title'))
   const body=z.string().trim().min(1).max(20000).parse(fd.get('body'))
-  const {error}=await s.from('knowledge_articles').insert({
+  await confirmPlatformInsert((id,signal)=>s.from('knowledge_articles').insert({
+    id,
     event_id:eventRaw?uuid.parse(eventRaw):null,
     workplace_id:workplaceRaw?uuid.parse(workplaceRaw):null,
     category:String(fd.get('category')||'').trim().slice(0,120)||null,
@@ -95,8 +97,7 @@ export async function createKnowledgeArticle(fd:FormData){
     offline_critical:fd.get('offline_critical')==='on',
     is_published:true,
     created_by:user.id,
-  })
-  if(error)throw new Error('Kennisartikel kon niet worden opgeslagen.')
+  }).select('id').retry(false).abortSignal(signal).maybeSingle())
   await refresh()
 }
 
