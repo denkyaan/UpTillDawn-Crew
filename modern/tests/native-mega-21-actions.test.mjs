@@ -35,7 +35,7 @@ const people=[
 const operations=[
  ["platform.ts#savePayRate",{user_id:target,hourly_rate:"21.50",employer_multiplier:"1.5",effective_from:"2026-12-01"},"staff_pay_rates"],
  ["platform.ts#createKnowledgeArticle",{title:"Safety",body:"Emergency exit",offline_critical:"on"},"knowledge_articles"],
- ["platform.ts#createQrResource",{resource_type:"workplace",title:"Crew QR",route:"/workplaces"},"qr_resources"],
+ ["platform.ts#createQrResource",{resource_type:"workplace",title:"Crew QR",route:"/workplaces"},"upt_create_qr_resource"],
  ["platform.ts#updateAssetMetadata",{item_id:task,asset_code:"TEST",reorder_threshold:"2",unit_cost:"3.5"},"upt_update_inventory_asset_form"],
  ["uptilldawn.ts#removeOperationalChecklistItem",{item_id:task},"upt_remove_operational_checklist_item"],
  ["uptilldawn.ts#reopenOperationalChecklistItem",{item_id:task},"upt_set_operational_checklist_item"],
@@ -99,6 +99,7 @@ function fixture({role="admin",effectiveRole=role,approved=true,blocked=false,ow
    if(name==="upt_can_manage_administration")return {data:role==="admin"||owner,error:null}
    if(name==="upt_admin_pending_profiles")return {data:[],error}
    if(name==="upt_require_first_profile")return {data:null,error}
+   if(name==="upt_create_qr_resource")return {data:"a".repeat(20),error}
    if(name==="upt_admin_set_personnel_roles_if_current")return {data:{roleOne:args.p_role_one,roleTwo:args.p_role_two},error}
    if(name==="upt_admin_receive_inventory_batch")return {data:1,error}
    if(name==="upt_manage_own_notification_inbox")return {data:0,error}
@@ -139,7 +140,7 @@ test("all 21 signed actions run their original command/write family with a mock 
   assert.ok(result.redirect||result.refresh,name)
   if(operation==="crew_notifications"){
    assert.ok(f.calls.some(x=>x[0]==="from"&&x[1]===operation),name)
-  }else if(["staff_pay_rates","knowledge_articles","qr_resources","inventory_items","events"].includes(operation)){
+  }else if(["staff_pay_rates","knowledge_articles","inventory_items","events"].includes(operation)){
    assert.ok(f.calls.some(x=>["insert","update"].includes(x[0])&&x[1]===operation),name)
   }else{
    assert.ok(f.calls.some(x=>x[0]==="rpc"&&x[1]===operation),name)

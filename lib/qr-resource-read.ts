@@ -1,3 +1,4 @@
+import {qrResourceRoute} from './qr-resource-registration.ts'
 import {withRequestDeadline} from './request-deadline.ts'
 import {qrSignedSession,type QrSessionRead} from './qr-entry-read.ts'
 
@@ -21,8 +22,9 @@ export async function readQrResource(
    if(!value.data||typeof value.data!=='object'||Array.isArray(value.data))return {status:'unavailable'}
    const route=(value.data as {route?:unknown}).route
    if(typeof route!=='string')return {status:'unavailable'}
-   if(!route.startsWith('/')||route.startsWith('//')||route.includes('://'))return {status:'missing'}
-   return {status:'ready',route}
+   const destination=qrResourceRoute(route)
+   if(!destination)return {status:'missing'}
+   return {status:'ready',route:destination}
   })
  }catch{return {status:'unavailable'}}
 }

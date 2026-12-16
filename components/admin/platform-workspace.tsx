@@ -1,3 +1,5 @@
+import {ConfirmedWriteForm} from '@/components/crew/task-create-form'
+import {qrResourceRegistrationMessages,qrRegistrationFields} from '@/lib/qr-resource-registration'
 import { GeoapifyPlaceFields } from "@/components/events/geoapify-place-fields"
 import Link from 'next/link'
 import { EXPECTED_DB_MIGRATION_VERSION } from '@/lib/release-baseline'
@@ -94,6 +96,8 @@ export async function PlatformWorkspace({workspace='crew',assetsPage}:{workspace
   const current=await getCurrentUser()
   if(!current?.isAdmin)redirect(office?administrationRoute('settings'):'/')
   const locale=await requestUiLocale()
+  const qrRegistrationCopy=qrResourceRegistrationMessages(locale)
+  const qr=qrRegistrationFields[locale]
   const t=releaseTexts[locale]
   const assets=assetPageText[locale]
   const assetLink=(page:number)=>(office?administrationRoute('settings')+'?platform=1&':'/admin/platform?')+'assetsPage='+page+'#platform-assets'
@@ -278,14 +282,13 @@ export async function PlatformWorkspace({workspace='crew',assetsPage}:{workspace
 
       <article className="space-y-3 rounded-2xl border p-4">
         <div><h2 className="text-xl font-black">{platformModuleHelp('qr').label}</h2><p className="text-sm text-muted-foreground">{platformModuleHelp('qr').description}</p></div>
-        <form action={createQrResource} className="grid gap-2">
-          <input name="title" required maxLength={200} placeholder="QR-titel" className={input}/>
-          <select name="resource_type" className={input} defaultValue="workplace">{['workplace','inventory','document','checklist','task','knowledge'].map(x=><option key={x} value={x}>{x}</option>)}</select>
-          <select name="event_id" className={input}><option value="">Geen specifiek evenement</option>{events.map(e=><option key={e.id} value={e.id}>{e.name}</option>)}</select>
-          <select name="workplace_id" className={input}><option value="">Geen specifieke werkplek</option>{(workplacesResult.data||[]).map(w=><option key={w.id} value={w.id}>{eventName.get(w.event_id)} — {w.name}</option>)}</select>
-          <input name="route" required placeholder="/inventory" className={input}/>
-          <button className="rounded-xl border p-3 font-bold">QR-RESOURCE AANMAKEN</button>
-        </form>
+        <ConfirmedWriteForm createAction={createQrResource} messages={qrRegistrationCopy} className="grid gap-2" submitLabel="QR-RESOURCE AANMAKEN" submitClassName="rounded-xl border p-3 font-bold">
+          <label className="grid gap-1">{qr.title}<input name="title" required maxLength={200} className={input}/></label>
+          <label className="grid gap-1">{qr.type}<select name="resource_type" className={input} defaultValue="workplace">{['workplace','inventory','document','checklist','task','knowledge'].map((x,i)=><option key={x} value={x}>{qr.types[i]}</option>)}</select></label>
+          <label className="grid gap-1">{qr.event}<select name="event_id" className={input}><option value="">Geen specifiek evenement</option>{events.map(e=><option key={e.id} value={e.id}>{e.name}</option>)}</select></label>
+          <label className="grid gap-1">{qr.workplace}<select name="workplace_id" className={input}><option value="">Geen specifieke werkplek</option>{(workplacesResult.data||[]).map(w=><option key={w.id} value={w.id}>{eventName.get(w.event_id)} — {w.name}</option>)}</select></label>
+          <label className="grid gap-1">{qr.route}<input name="route" required maxLength={500} placeholder="/inventory" className={input}/><span className="text-xs text-muted-foreground">{qr.help}</span></label>
+        </ConfirmedWriteForm>
         {(qrResult.data||[]).slice(0,8).map(q=><div key={q.id} className="rounded-xl border p-3"><b>{q.title}</b><p className="break-all text-xs text-muted-foreground">{'/q/'+q.code+' → '+q.route}</p></div>)}
       </article>
     </section>

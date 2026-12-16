@@ -1,5 +1,6 @@
 'use server'
 
+import {registerOperationalQr,QrRegistrationFailure,type QrRegistrationArgs} from '@/lib/qr-resource-registration'
 import {assetMaintenanceTimestamp} from '@/lib/administration/asset-maintenance-clock'
 import { revalidatePath } from '@/lib/save-success'
 import {platformEventTemplateDestination} from '@/lib/events/event-command-navigation'
@@ -93,22 +94,20 @@ export async function createKnowledgeArticle(fd:FormData){
 }
 
 export async function createQrResource(fd:FormData){
-  const {s,user}=await adminClient()
-  const eventRaw=String(fd.get('event_id')||'')
-  const workplaceRaw=String(fd.get('workplace_id')||'')
-  const resourceRaw=String(fd.get('resource_id')||'')
-  const {error}=await s.from('qr_resources').insert({
-    event_id:eventRaw?uuid.parse(eventRaw):null,
-    workplace_id:workplaceRaw?uuid.parse(workplaceRaw):null,
-    resource_type:z.enum(['workplace','inventory','document','checklist','task','knowledge']).parse(fd.get('resource_type')),
-    resource_id:resourceRaw?uuid.parse(resourceRaw):null,
-    title:z.string().trim().min(1).max(200).parse(fd.get('title')),
-    route:z.string().trim().min(1).max(500).parse(fd.get('route')),
-    active:true,
-    created_by:user.id,
-  })
-  if(error)throw new Error('QR-resource kon niet worden aangemaakt.')
+  const {s}=await adminClient()
+  // The SQL function accepts null optional UUIDs. The generated RPC type
+  // represents the PostgreSQL argument types without nullable variants.
+  type CreateQr=(name:'upt_create_qr_resource',args:QrRegistrationArgs)=>PromiseLike<{data:unknown;error:unknown}>
+  const create=s.rpc.bind(s) as unknown as CreateQr
+  try{
+   await registerOperationalQr(fd,(workplace,signal)=>s.from('workplaces').select('id,event_id')
+    .eq('id',workplace).retry(false).abortSignal(signal).maybeSingle(),args=>create('upt_create_qr_resource',args))
+  }catch(error){
+   if(error instanceof QrRegistrationFailure)return {code:'qr_registration_'+error.kind}
+   throw error
+  }
   await refresh()
+  return {saved:true} as const
 }
 
 export async function setFeatureRollout(fd:FormData){

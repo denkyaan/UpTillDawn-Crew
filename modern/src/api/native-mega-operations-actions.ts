@@ -1,3 +1,4 @@
+import {registerOperationalQr,QrRegistrationFailure,qrRegistrationFailure} from "../../../lib/qr-resource-registration.ts"
 import {assetMaintenanceTimestamp} from '../../../lib/administration/asset-maintenance-clock.ts'
 import {confirmedNotificationInboxCount,notificationInboxIntent} from "../../../lib/notification-inbox-intent.ts"
 // Wave seven B: ten direct-table and post-RPC original admin/crew operations.
@@ -88,18 +89,10 @@ export async function megaOperationsResponse(
     return done()
    }
    case "createQrResource":{
-    const resource=z.enum(["workplace","inventory","document","checklist","task","knowledge"])
-     .parse(fd.get("resource_type"))
-    const {error}=await client.from("qr_resources").insert({
-     event_id:optionalUuid(fd,"event_id"),
-     workplace_id:optionalUuid(fd,"workplace_id"),
-     resource_type:resource,resource_id:optionalUuid(fd,"resource_id"),
-     title:title.parse(fd.get("title")),
-     route:z.string().trim().min(1).max(500).parse(fd.get("route")),
-     active:true,created_by:actor.id
-    })
-    if(error)throw Error("QR insert rejected")
-    return done()
+    await registerOperationalQr(fd,(workplace,signal)=>client.from("workplaces").select("id,event_id")
+     .eq("id",workplace).retry(false).abortSignal(signal).maybeSingle(),
+    args=>client.rpc("upt_create_qr_resource",args))
+    return done({saved:true})
    }
    case "updateAssetMetadata":{
     const reorder=z.coerce.number().int().min(0).max(100000)
@@ -189,5 +182,8 @@ export async function megaOperationsResponse(
    }
   }
   return failure(404,"unknown_action")
- }catch{return failure(422,"action_failed")}
+ }catch(error){
+  if(error instanceof QrRegistrationFailure)return qrRegistrationFailure(req,error)
+  return failure(422,"action_failed")
+ }
 }
