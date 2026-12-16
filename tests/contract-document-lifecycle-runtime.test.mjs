@@ -16,6 +16,7 @@ const {buildContractPdfManifest,encodeContractPdfManifest}=await import('../lib/
 const {contractArchivePath,isContractArchivePath}=await import('../lib/administration/contract-archive.ts')
 const {checkContractDispatchReadiness}=await import('../lib/administration/contract-dispatch-readiness.ts')
 const {generateAndArchiveContract}=await import('../lib/administration/contract-generation-pipeline.ts')
+const {generateAndArchiveApprovedArtistContract}=await import('../lib/administration/contract-approval-verifier.ts')
 const {verifyArchivedContractPdf}=await import('../lib/administration/contract-archive-verify.ts')
 tsImports.deregister()
 
@@ -189,4 +190,70 @@ test('verified archive round-trip is idempotent and rejects a missing or corrupt
  await assert.rejects(verify(),/integrity check failed/)
  blobs.set(archived.pdfPath,new Blob([pdf.slice(0,-6)]))
  await assert.rejects(verify(),/PDF invalid or incomplete/)
+})
+
+function fixtureArtistApproval(calls,replies){
+ return {from(table){
+  assert.equal(table,'admin_artist_agreement_versions')
+  const query={
+   select(columns){assert.equal(columns,'id,version_number,approved_at');return query},
+   eq(key,value){calls.push([key,value]);return query},
+   async maybeSingle(){return replies.shift()},
+  }
+  return query
+ }}
+}
+
+test('artist archive entry checks persisted approval twice and verifies both stored files',async()=>{
+ const document=buildContractDocument(input)
+ const {client,operations}=fixtureArchive()
+ const calls=[]
+ const approval={data:{id,version_number:3,approved_at:input.approvedAt},error:null}
+ const result=await generateAndArchiveApprovedArtistContract({
+  document,documentId:id,version:3,renderer:async()=>pdf,storageClient:client,
+  approvalClient:fixtureArtistApproval(calls,[approval,approval]),
+ })
+ assert.deepEqual(calls,[['id',id],['version_number',3],['id',id],['version_number',3]])
+ assert.deepEqual(operations,[
+  ['upload',result.pdfPath],['upload',result.manifestPath],
+  ['download',result.pdfPath],['download',result.manifestPath],
+ ])
+})
+
+test('artist archive entry never renders on a mismatched persisted version',async()=>{
+ const {client,operations}=fixtureArchive()
+ let renders=0
+ const approval={data:{id,version_number:4,approved_at:input.approvedAt},error:null}
+ await assert.rejects(generateAndArchiveApprovedArtistContract({
+  document:buildContractDocument(input),documentId:id,version:3,renderer:async()=>{renders++;return pdf},
+  storageClient:client,approvalClient:fixtureArtistApproval([],[approval]),
+ }),/Approved contract version not verified/)
+ assert.equal(renders,0)
+ assert.deepEqual(operations,[])
+})
+
+test('artist archive entry leaves storage untouched when persisted approval changes during rendering',async()=>{
+ const {client,operations}=fixtureArchive()
+ const approval={data:{id,version_number:3,approved_at:input.approvedAt},error:null}
+ const removed={data:{...approval.data,approved_at:null},error:null}
+ await assert.rejects(generateAndArchiveApprovedArtistContract({
+  document:buildContractDocument(input),documentId:id,version:3,renderer:async()=>pdf,
+  storageClient:client,approvalClient:fixtureArtistApproval([],[approval,removed]),
+ }),/Contract approval changed during rendering/)
+ assert.deepEqual(operations,[])
+})
+
+test('artist archive entry never confirms an upload that cannot be read back',async()=>{
+ const document=buildContractDocument(input)
+ const uploads=[]
+ const storageClient={storage:{from(){return {
+  async upload(path){uploads.push(path);return {error:null}},
+  async download(){return {data:null,error:null}},
+ }}}}
+ const approval={data:{id,version_number:3,approved_at:input.approvedAt},error:null}
+ await assert.rejects(generateAndArchiveApprovedArtistContract({
+  document,documentId:id,version:3,renderer:async()=>pdf,storageClient,
+  approvalClient:fixtureArtistApproval([],[approval,approval]),
+ }),/Contract archive download failed/)
+ assert.equal(uploads.length,2)
 })

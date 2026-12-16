@@ -15702,7 +15702,7 @@
   },
   {
     "file": "lib/administration/contract-generation-pipeline.ts",
-    "line": 18,
+    "line": 17,
     "kind": "functie",
     "label": "generateAndArchiveContract",
     "handler": "generateAndArchiveContract"
@@ -15755,13 +15755,6 @@
     "kind": "functie",
     "label": "renderContractPrintHtml",
     "handler": "renderContractPrintHtml"
-  },
-  {
-    "file": "lib/administration/contract-render-and-archive.ts",
-    "line": 13,
-    "kind": "functie",
-    "label": "renderAndArchiveApprovedContract",
-    "handler": "renderAndArchiveApprovedContract"
   },
   {
     "file": "lib/administration/contract-service-readiness.ts",
@@ -15884,7 +15877,7 @@
   },
   {
     "file": "lib/administration/contract-signing-supabase.ts",
-    "line": 46,
+    "line": 61,
     "kind": "functie",
     "label": "authorizedSigningLedger",
     "handler": "authorizedSigningLedger"

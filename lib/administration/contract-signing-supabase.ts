@@ -19,7 +19,7 @@ type SigningRow={
  signed_pdf_path:string|null
 }
 const map=(row:SigningRow):SigningRecord=>{
- if(!["artist","staff"].includes(row.document_type)||
+ if(!row||!["artist","staff"].includes(row.document_type)||
   !/^[0-9a-f-]{36}$/i.test(row.document_id)||
   !Number.isSafeInteger(row.document_version)||row.document_version<1||
   !/^[a-f0-9]{64}$/.test(row.document_sha256)||
@@ -38,6 +38,21 @@ const map=(row:SigningRow):SigningRecord=>{
  })
 }
 
+const ROW_ID=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+
+// An empty representation is a confirmed no-op. Missing, malformed or
+// conflicting data is uncertainty, not success or a signal to replay a write.
+function confirmedMutation(data:unknown,expected:Readonly<Record<string,unknown>>):number{
+ if(!Array.isArray(data))throw new Error("Signing ledger mutation receipt not confirmed")
+ if(data.length===0)return 0
+ const row=data[0] as Record<string,unknown>|null
+ if(data.length!==1||!row||typeof row.id!=="string"||!ROW_ID.test(row.id)||
+  Object.entries(expected).some(([field,value])=>row[field]!==value)){
+  throw new Error("Signing ledger mutation receipt not confirmed")
+ }
+ return 1
+}
+
 /**
  * Uses the authenticated session only. The signing ledger currently has
  * default-deny RLS; operations will fail closed until a reviewed database
@@ -54,15 +69,21 @@ export async function authorizedSigningLedger(){
    ).eq("document_type",documentType).eq("document_id",documentId)
     .eq("document_version",version).maybeSingle()
    if(error)throw new Error("Signing ledger read denied")
-   return data?map(data as unknown as SigningRow):null
+   if(data===null)return null
+   const record=map(data as unknown as SigningRow)
+   if(record.documentType!==documentType||record.documentId.toLowerCase()!==documentId.toLowerCase()||
+    record.version!==version)throw new Error("Signing ledger identity mismatch")
+   return record
   },
   async attach(input){
    const {data,error}=await table().update({envelope_id:input.envelopeId,updated_at:new Date().toISOString()})
     .eq("document_type",input.documentType).eq("document_id",input.documentId)
     .eq("document_version",input.version).eq("document_sha256",input.sourceSha256)
-    .is("envelope_id",null).eq("status","draft").select("id")
+    .is("envelope_id",null).eq("status","draft")
+    .select("id,document_type,document_id,document_version,document_sha256,envelope_id,status")
    if(error)throw new Error("Signing envelope attachment denied")
-   return data?.length??0
+   return confirmedMutation(data,{document_type:input.documentType,document_id:input.documentId.toLowerCase(),
+    document_version:input.version,document_sha256:input.sourceSha256,envelope_id:input.envelopeId,status:"draft"})
   },
   async change(input){
    if(input.expectedState===input.nextState)throw new Error("Signing status transition must change state")
@@ -70,17 +91,17 @@ export async function authorizedSigningLedger(){
    if(input.nextState==="completed")changes.completed_at=new Date().toISOString()
    if(input.nextState==="sent")changes.dispatched_at=new Date().toISOString()
    const {data,error}=await table().update(changes)
-    .eq("envelope_id",input.envelopeId).eq("status",input.expectedState).is("signed_pdf_path",null).select("id")
+    .eq("envelope_id",input.envelopeId).eq("status",input.expectedState).is("signed_pdf_path",null).select("id,envelope_id,status,signed_pdf_path")
    if(error)throw new Error("Signing state transition denied")
-   return data?.length??0
+   return confirmedMutation(data,{envelope_id:input.envelopeId,status:input.nextState,signed_pdf_path:null})
   },
   async saveSignedPdf(envelopeId,path){
    const {data,error}=await table().update({
     signed_pdf_path:path,updated_at:new Date().toISOString()
    }).eq("envelope_id",envelopeId).eq("status","completed")
-    .is("signed_pdf_path",null).select("id")
+    .is("signed_pdf_path",null).select("id,envelope_id,status,signed_pdf_path")
    if(error)throw new Error("Signed PDF ledger update denied")
-   return data?.length??0
+   return confirmedMutation(data,{envelope_id:envelopeId,status:"completed",signed_pdf_path:path})
   }
  }
  return createSigningLedger(store)

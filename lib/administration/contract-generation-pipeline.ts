@@ -2,7 +2,6 @@ import "server-only"
 import type {ContractDocument} from "./contract-document"
 import {renderContractPrintHtml} from "./contract-print"
 import {archiveApprovedContractPdf} from "./contract-pdf-archive"
-import {verifyArchivedContractPdf} from "./contract-archive-verify"
 import type {ArchiveStorageClient} from "./contract-archive-server"
 import type {ContractArchiveDocumentType} from "./contract-archive"
 
@@ -38,9 +37,7 @@ export async function generateAndArchiveContract(input:{
  // Rendering is asynchronous: recheck persisted approval before the first storage write.
  const stillApproved=await assertApprovedVersion({documentType,documentId,version,approvedAt:document.approvedAt})
  if(stillApproved!==true)throw new Error("Contract approval changed during rendering")
- const archived=await archiveApprovedContractPdf({document,documentType,documentId,version,pdf,client})
- await verifyArchivedContractPdf({
-  document,pdfPath:archived.pdfPath,manifestPath:archived.manifestPath,client
- })
- return archived
+ // The archive writer already verifies the contents of both immutable objects
+ // via read-back before returning. Dispatch verifies independently later.
+ return archiveApprovedContractPdf({document,documentType,documentId,version,pdf,client})
 }
