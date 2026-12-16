@@ -42,7 +42,7 @@ function request(id,fields={},other={}){
   body:attachments
  })
 }
-function stub({approved=true,admin=true,authorized=true,rpcError=null}={}){
+function stub({approved=true,admin=true,authorized=true,rpcError=null,guestReceipt=entry}={}){
  const calls=[]
  const db={
   auth:{getUser:async()=>({data:{user:authorized?{id:user}:null},error:null})},
@@ -50,7 +50,7 @@ function stub({approved=true,admin=true,authorized=true,rpcError=null}={}){
    calls.push([name,args])
    if(name==="upt_is_approved")return {data:approved,error:null}
    if(name==="upt_is_admin")return {data:admin,error:null}
-   return {data:null,error:rpcError}
+   return {data:name==="upt_guestlist_add_entry"?guestReceipt:null,error:rpcError}
   }
  }
  return {db,calls}
@@ -88,6 +88,29 @@ test("all 12 native administrator commands authenticate, check original admin RP
    ["upt_is_admin",{uid:user}],
    [rpc,expected]
   ],id)
+ }
+})
+test("guestlist creation without a verified row ID asks the operator to check the list before trying again",async()=>{
+ const [id,fields,rpc]=cases[0]
+ for(const guestReceipt of [null,"","record unknown"]){
+  const f=stub({guestReceipt})
+  const response=await nativeAdminActionResponse(request(id,fields),f.db,id)
+  assert.equal(response.status,409)
+  const data=await response.json()
+  assert.equal(data.code,"guestlist_add_unconfirmed")
+  assert.match(data.error,/Controleer eerst de gastenlijst/)
+  assert.equal(data.refresh,undefined)
+  assert.equal(f.calls.filter(([name])=>name===rpc).length,1)
+ }
+})
+test("the unconfirmed guestlist message is localized in all four supported languages",async()=>{
+ const [id,fields]=cases[0]
+ for(const [locale,pattern] of [["nl",/Controleer eerst de gastenlijst/],["en",/Check the guest list/],
+  ["fr",/Vérifiez la liste des invités/],["de",/Prüfe zuerst die Gästeliste/]]){
+  const f=stub({guestReceipt:null})
+  const response=await nativeAdminActionResponse(request(id,fields,{headers:{"Accept-Language":locale}}),f.db,id)
+  assert.equal(response.status,409)
+  assert.match((await response.json()).error,pattern)
  }
 })
 test("revoked admin, unapproved user and expired authentication never reach a mutating RPC",async()=>{

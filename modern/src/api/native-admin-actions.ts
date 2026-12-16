@@ -5,6 +5,8 @@ import {z} from "zod"
 import {boundedMigrationForm} from "../../../lib/migration/bounded-form.ts"
 import {decode,encode} from "../../../lib/migration/wire.ts"
 import {salesEuroToCents} from "../../../lib/sales/euro-amount.ts"
+import {parseAcceptLanguage,parseUiLocale} from "../../../lib/locale-preferences.ts"
+import {GUESTLIST_CREATE_UNCONFIRMED} from "../../../lib/guestlist-create-receipt-copy.ts"
 
 export type NativeAdminActionDb={
  auth:{getUser:()=>Promise<{data:{user:{id:string}|null};error:unknown}>},
@@ -136,8 +138,17 @@ export async function nativeAdminActionResponse(
   if(approvedError||adminError||approved!==true||isAdmin!==true)
    return failure(422,"action_failed")
   const command=originalAdminCommand(selected,args[0])
-  const {error}=await db.rpc(command.rpc,command.args)
+  const {data,error}=await db.rpc(command.rpc,command.args)
   if(error)return failure(422,"action_failed")
+  if(command.rpc==="upt_guestlist_add_entry"&&!uuid.safeParse(data).success){
+   const language=request.headers.get("cookie")?.split(";").map(value=>value.trim())
+    .find(value=>value.startsWith("uptilldawn-language="))?.slice("uptilldawn-language=".length)
+   const locale=parseAcceptLanguage(request.headers.get("accept-language"))??parseUiLocale(language)??"nl"
+   return Response.json({
+    error:GUESTLIST_CREATE_UNCONFIRMED[locale],
+    code:"guestlist_add_unconfirmed"
+   },{status:409,headers:{"Cache-Control":"private, no-store"}})
+  }
   // React SPA uses this same refresh signal after every original Next action.
   const files=new FormData()
   return Response.json({value:encode(undefined,files),refresh:true},

@@ -3,19 +3,21 @@
 import { revalidatePath } from '@/lib/save-success'
 import { z } from 'zod'
 import { createClient } from '@/lib/supabase/crew-server'
+import { requestUiLocale } from '@/lib/server-locale'
+import { GUESTLIST_CREATE_UNCONFIRMED } from '@/lib/guestlist-create-receipt-copy'
 
 const uuid=z.string().uuid()
 const type=z.enum(['artist','guest'])
 
 async function adminClient(){
   const s=await createClient()
-  const {data:{user}}=await s.auth.getUser()
-  if(!user)throw new Error('Aanmelden vereist.')
-  const [{data:approved},{data:isAdmin}]=await Promise.all([
+  const {data:{user},error:sessionError}=await s.auth.getUser()
+  if(sessionError||!user)throw new Error('Aanmelden vereist.')
+  const [{data:approved,error:approvalError},{data:isAdmin,error:adminError}]=await Promise.all([
     s.rpc('upt_is_approved'),
     s.rpc('upt_is_admin',{uid:user.id}),
   ])
-  if(!approved||!isAdmin)throw new Error('Geen toegang.')
+  if(approvalError||adminError||approved!==true||isAdmin!==true)throw new Error('Geen toegang.')
   return s
 }
 
@@ -26,7 +28,7 @@ async function refresh(){
 
 export async function addGuestlistEntry(fd:FormData){
   const s=await adminClient()
-  const {error}=await s.rpc('upt_guestlist_add_entry',{
+  const {data,error}=await s.rpc('upt_guestlist_add_entry',{
     p_event:uuid.parse(fd.get('event_id')),
     p_name:z.string().trim().min(1).max(240).parse(fd.get('name')),
     p_entry_type:type.parse(fd.get('entry_type')),
@@ -34,6 +36,9 @@ export async function addGuestlistEntry(fd:FormData){
     p_notes:String(fd.get('notes')||'').trim().slice(0,2000)||undefined,
   })
   if(error)throw new Error(error.message)
+  if(!uuid.safeParse(data).success){
+    throw new Error(GUESTLIST_CREATE_UNCONFIRMED[await requestUiLocale()])
+  }
   await refresh()
 }
 

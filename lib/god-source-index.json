@@ -14939,35 +14939,35 @@
   },
   {
     "file": "lib/actions/guestlist.ts",
-    "line": 27,
+    "line": 29,
     "kind": "functie",
     "label": "addGuestlistEntry",
     "handler": "addGuestlistEntry"
   },
   {
     "file": "lib/actions/guestlist.ts",
-    "line": 40,
+    "line": 45,
     "kind": "functie",
     "label": "updateGuestlistEntry",
     "handler": "updateGuestlistEntry"
   },
   {
     "file": "lib/actions/guestlist.ts",
-    "line": 53,
+    "line": 58,
     "kind": "functie",
     "label": "removeGuestlistEntry",
     "handler": "removeGuestlistEntry"
   },
   {
     "file": "lib/actions/guestlist.ts",
-    "line": 60,
+    "line": 65,
     "kind": "functie",
     "label": "setBackstageWorkplace",
     "handler": "setBackstageWorkplace"
   },
   {
     "file": "lib/actions/guestlist.ts",
-    "line": 70,
+    "line": 75,
     "kind": "functie",
     "label": "setArtistHospitality",
     "handler": "setArtistHospitality"
