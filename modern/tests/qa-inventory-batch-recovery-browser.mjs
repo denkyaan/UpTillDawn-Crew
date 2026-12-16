@@ -36,6 +36,12 @@ const labels={
  fr:['Réceptionner tous les articles proposés','La mise à jour du stock n’est pas confirmée. Vérifiez d’abord si cette réception a été enregistrée.','Vérifier la réception','Lignes reçues: 2','Reconfirmer la même réception'],
  de:['Alle vorgeschlagenen Artikel übernehmen','Die Bestandsbuchung ist nicht bestätigt. Prüfe zuerst, ob dieser Wareneingang bereits gebucht wurde.','Wareneingang prüfen','Erhaltene Positionen: 2','Denselben Wareneingang erneut bestätigen'],
 }
+const manualReadLabels={
+ nl:['Aankoopgegevens konden niet worden geladen.','Ontvangsten konden niet worden gecontroleerd.','Opnieuw proberen','Ontvangst boeken'],
+ en:['Unable to load purchase records.','Unable to verify receipts.','Try again','Record receipt'],
+ fr:['Impossible de charger les achats.','Impossible de vérifier les réceptions.','Réessayer','Enregistrer la réception'],
+ de:['Einkäufe konnten nicht geladen werden.','Wareneingänge konnten nicht geprüft werden.','Erneut versuchen','Eingang buchen'],
+}
 let browser
 try{
  browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||undefined,args:['--no-sandbox']})
@@ -44,7 +50,8 @@ try{
   try{
    await context.addCookies([{name:'sb-127-auth-token',value:'base64-'+to64(session),url:origin},{name:'uptilldawn-language',value:locale,url:origin},{name:'uptilldawn-language-source',value:'account',url:origin}])
    await context.routeWebSocket('**/*',ws=>ws.close())
-   let stage='post',writes=0,reads=0,committed=[],original=null
+   let stage='post',manualRead='',stalls=0,writes=0,reads=0,committed=[],original=null
+   const pending=[]
    const missingFirst=locale==='en'||locale==='de'
    const authz=[{portal:'administration',role:'administrative_staff',approved:true,revoked_at:null}]
    const db={
@@ -82,6 +89,12 @@ try{
     },
    }
    const headers={'access-control-allow-origin':origin,'access-control-allow-headers':'*','access-control-allow-methods':'GET,POST,HEAD,OPTIONS','access-control-expose-headers':'Content-Range'}
+   const isManualRead=req=>{
+    const url=new URL(req.url()),key=url.pathname.split('/').at(-1),select=url.searchParams.get('select')
+    return url.origin===database&&req.method()==='GET'&&(
+     manualRead==='lines'&&key==='admin_financial_lines'&&select==='id,document_id,description,quantity'&&!req.headers().prefer?.includes('count=exact')||
+     manualRead==='history'&&key==='admin_inventory_receipts'&&select==='request_id,line_id,quantity')
+   }
    await context.route('**/*',async r=>{
     const req=r.request(),url=new URL(req.url()),method=req.method(),key=url.pathname.split('/').at(-1)
     if(url.origin===origin&&!url.pathname.startsWith('/api'))return r.continue()
@@ -97,6 +110,12 @@ try{
     }
     if(url.origin!==database)return r.fulfill({status:404,json:{}})
     if(method==='OPTIONS')return r.fulfill({status:204,headers})
+    if(isManualRead(req)){
+     assert.equal(method,'GET')
+     stalls++
+     console.log("Simulated pending individual inventory read",manualRead,locale,mobile?"mobile":"desktop")
+     return new Promise(resolve=>pending.push(async()=>{await r.abort().catch(()=>{});resolve()}))
+    }
     const data=key==='upt_current_session_context'?[profile]:url.pathname==='/auth/v1/user'?actor:
      ['upt_is_admin','upt_is_approved','upt_can_manage_administration'].includes(key)?true:
      key==='upt_my_portal_assignments'?authz:key==='events'?[{id:eventId,name:'Fixture concert',status:'draft',start_at:'2034-01-01T19:00:00Z'}]:
@@ -109,7 +128,35 @@ try{
    const page=await context.newPage()
    page.setDefaultTimeout(7500)
    const tap=target=>mobile?target.tap():target.click()
-   await page.goto(origin+route,{waitUntil:'domcontentloaded'})
+   const [loadError,historyError,readRetry,recordReceipt]=manualReadLabels[locale]
+   const manual=page.locator('#inventory-receipts')
+   const bulk=page.locator('#inventory-bulk-receipts')
+   const manualForm=manual.getByRole('button',{name:recordReceipt,exact:true})
+   for(const kind of ['lines','history']){
+    manualRead=kind
+    const before=stalls
+    const request=page.waitForRequest(isManualRead,{timeout:15000})
+    await page.goto(origin+route,{waitUntil:'domcontentloaded'})
+    await request
+    await manual.getByRole('alert').filter({hasText:kind==='lines'?loadError:historyError}).waitFor({timeout:6000})
+    assert.equal(stalls,before+1)
+    assert.equal(await manualForm.count(),0)
+    await bulk.locator('summary').filter({hasText:'BULK-A'}).waitFor()
+    if(kind==='history'){
+     await tap(manual.locator('summary').filter({hasText:/^BULK-A$/}))
+     await manual.getByText('Fixture cola · 2',{exact:true}).waitFor()
+    }
+    manualRead=''
+    await tap(manual.getByRole('link',{name:readRetry,exact:true}))
+    await manual.locator('summary').filter({hasText:/^BULK-A$/}).waitFor()
+    await Promise.all(pending.splice(0).map(stop=>stop()))
+    await tap(manual.locator('summary').filter({hasText:/^BULK-A$/}))
+    await manualForm.first().waitFor()
+    assert.equal(await manual.getByRole('alert').count(),0)
+    assert.equal(page.url(),origin+route)
+    assert.equal(writes,0)
+   }
+   console.log('PASS individual inventory read recovery',locale,mobile?'mobile':'desktop')
    await tap(page.locator('summary').filter({hasText:/^.+: BULK-A/}))
    const form=page.locator('[data-bulk-inventory-receipt]')
    await tap(form.getByRole('checkbox'))
