@@ -36,6 +36,14 @@ const attachmentConfirmation={
  en:'Saving the attachment could not be confirmed.',
  de:'Das Speichern des Anhangs ist nicht bestätigt.',
 }
+const csvOnly=process.env.UPT_FINANCE_CSV_ONLY==='1'
+const csvBefore=csvOnly&&process.env.UPT_FINANCE_CSV_BEFORE==='1'
+const csvCopy={
+ nl:['Financieel CSV-overzicht tijdelijk niet beschikbaar.','Dit overzicht bevat te veel records voor één export.'],
+ fr:['Le rapport financier CSV est temporairement indisponible.','Ce rapport contient trop de données pour un seul export.'],
+ en:['The finance CSV report is temporarily unavailable.','This report contains too many records for one export.'],
+ de:['Der Finanzbericht als CSV ist vorübergehend nicht verfügbar.','Dieser Bericht enthält zu viele Datensätze für einen einzigen Export.'],
+}
 const shellAiOnly=process.env.UPT_FINANCE_SHELL_AI_ONLY==='1'
 const shellAiLabels={
  nl:['Administratie AI','Welke operationele problemen vragen aandacht?','Administratieve AI-assistent'],
@@ -107,10 +115,12 @@ let browser
 try{
  browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||undefined,args:['--no-sandbox']})
  for(const locale of ['nl','fr','en','de'])for(const mobile of [false,true]){
+  if(csvBefore&&(locale!=='nl'||mobile))continue
   const context=await browser.newContext({locale,viewport:{width:mobile?390:1280,height:844},serviceWorkers:'block',isMobile:mobile,hasTouch:mobile})
   const page=await context.newPage()
   page.setDefaultTimeout(12_000)
   let panelLoads=0
+  let csvState='failed',csvReads=0,releaseCsv=()=>{}
   let holdLedger=false,ledgerStarted=0,releaseLedger=()=>{}
   let draftSaves=0,unexpectedWrites=0,lineFixture=cataloguesOnly,incompleteLines=false,ledgerOutage=false
   let relatedFixture=false,failedRelated='',failedScan=false,expandedAttachments=false,originalFixture=''
@@ -121,12 +131,22 @@ try{
   let failCatalogue=null
   const headers={'access-control-allow-origin':origin,'access-control-allow-headers':'*','access-control-allow-methods':'GET,POST,HEAD,OPTIONS','access-control-expose-headers':'Content-Range'}
   try{
-   if(ledgerDeadlineOnly||downloadOnly&&!downloadBefore)await page.clock.install()
+   if(ledgerDeadlineOnly||downloadOnly&&!downloadBefore||csvOnly&&!csvBefore)await page.clock.install()
    await context.addCookies([{name:'sb-127-auth-token',value:'base64-'+encode(session),url:origin},{name:'uptilldawn-language',value:locale,url:origin},{name:'uptilldawn-language-source',value:'account',url:origin}])
    await context.routeWebSocket('**/*',ws=>ws.close())
    await context.route('**/*',async r=>{
     const loc=new URL(r.request().url()),method=r.request().method(),key=loc.pathname.split('/').at(-1)
     if(panelAsset&&loc.origin===origin&&loc.pathname==='/'+panelAsset)panelLoads++
+    if(csvOnly&&loc.origin===origin&&method==='GET'&&loc.pathname==='/api/administration/finance/export'){
+     csvReads++
+     if(csvState==='limited')return r.fulfill({status:413,json:{error:'fixture_limit'}})
+     if(csvState==='invalid')return r.fulfill({status:200,json:{reference:'not CSV'}})
+     if(csvState==='held')await new Promise(resolve=>{releaseCsv=resolve})
+     if(csvState==='held'||csvState==='ready')return r.fulfill({status:200,body:'"Name";"Paid"\r\n"Fictief";"7.50"\r\n',headers:{
+      'content-type':'text/csv; charset=utf-8','content-disposition':'attachment; filename="administration-finance.csv"',
+     }})
+     return r.fulfill({status:503,json:{error:'fixture_ledger_unavailable'}})
+    }
     if(loc.origin===origin&&!loc.pathname.startsWith('/api'))return r.continue()
     if(loc.origin===origin&&method==='POST'&&loc.pathname==='/api/migration/actions'){
      const action=r.request().headers()['x-uptilldawn-action-hint']
@@ -226,6 +246,58 @@ try{
     return r.fulfill({status:200,json,headers:{...headers,'content-range':Array.isArray(json)&&json.length===0?'*/0':'0-0/'+(Array.isArray(json)?json.length:1)}})
    })
    const tap=target=>mobile?target.tap({timeout:15_000}):target.click({timeout:15_000})
+   if(csvOnly){
+    for(const target of [finance,'/portals/administration/finance']){
+     const url=origin+target+'?fixture=finance#finance-document-list'
+     csvState='failed'
+     const before=csvReads
+     await page.goto(url,{waitUntil:'domcontentloaded'})
+     const link=page.locator('a[href="/api/administration/finance/export"]')
+     await link.waitFor()
+     const failure=page.getByRole('alert').filter({hasText:csvCopy[locale][0]})
+     const limited=page.getByRole('alert').filter({hasText:csvCopy[locale][1]})
+     await Promise.all([page.waitForResponse(r=>r.url().endsWith('/api/administration/finance/export')),tap(link)])
+     if(csvBefore){
+      await page.waitForURL(/\/api\/administration\/finance\/export$/)
+      assert.match(await page.locator('body').textContent(),/fixture_ledger_unavailable/)
+      console.log('REPRO financial export replaces the selected finance view with JSON',target)
+      continue
+     }
+     await failure.waitFor()
+     assert.equal(page.url(),url)
+     csvState='held'
+     const held=page.waitForRequest(r=>r.url().endsWith('/api/administration/finance/export'))
+     await tap(link)
+     await held
+     await expectValue(()=>csvReads,before+2)
+     await tap(link)
+     assert.equal(csvReads,before+2,'the same in-flight export is never sent twice')
+     await page.clock.fastForward(30_001)
+     await failure.waitFor()
+     assert.equal(page.url(),url)
+     releaseCsv()
+     csvState='limited'
+     await tap(link)
+     await limited.waitFor()
+     assert.equal(page.url(),url)
+     csvState='invalid'
+     await tap(link)
+     await failure.waitFor()
+     assert.equal(page.url(),url)
+     csvState='ready'
+     const pendingFile=page.waitForEvent('download')
+     await tap(link)
+     const file=await pendingFile
+     assert.equal(file.suggestedFilename(),'administration-finance.csv')
+     assert.match(await readFile(await file.path(),'utf8'),/"Fictief";"7\.50"/)
+     assert.equal(page.url(),url)
+     assert.equal(await failure.count()+await limited.count(),0)
+     assert.equal(csvReads,before+5)
+     assert.equal(draftSaves+unexpectedWrites,0)
+     console.log('PASS finance CSV recovery and exact download without leaving',target,locale,mobile?'mobile':'desktop')
+    }
+    continue
+   }
    if(downloadOnly){
     relatedFixture=true;lineFixture=true
     for(const target of [finance,'/portals/administration/finance']){

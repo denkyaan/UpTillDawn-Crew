@@ -18,7 +18,9 @@ test('financial export requires authenticated portal access and paginates',()=>{
 test('dashboard shows overdue buckets and export link',()=>{
  assert.match(page,/agingCounts/)
  assert.match(page,/upt_administration_finance_summary/)
- assert.match(page,/\/api\/administration\/finance\/export/)
+ assert.match(page,/<FinanceCsvDownload locale=\{locale\}/)
+ const link=readFileSync('components/administration/finance-csv-download.tsx','utf8')
+ assert.match(link,/<VerifiedCsvDownload href="\/api\/administration\/finance\/export" filename="administration-finance\.csv"/)
 })
 
 test('export reconciles approved credit notes and payments without treating draft credits as settled',()=>{

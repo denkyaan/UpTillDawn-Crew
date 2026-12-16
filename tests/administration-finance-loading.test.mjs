@@ -25,7 +25,7 @@ function financePage(db,deadline=withRequestDeadline){
   ...actions,exports:exported,require,boundedQueries,withRequestDeadline:deadline,readCompleteRowPages,eligiblePaymentReminder,financeWorkspaceField,financeWorkspacePath,parseDocumentBalanceEvidence,URLSearchParams,
   creditNoteDraftCurrency,creditNoteSourceKinds,creditNoteSourceStatuses,creditNoteSourceOptionId,
   financeAccess:async()=>({supabase:db,isAdmin:true}),requestUiLocale:async()=> 'en',
-  Link:()=>null,PeppolDocumentFields:()=>null,InvoiceLineCsvImport:()=>null,CloudmersiveOcrPreview:()=>null,LocalDocumentOcrPreview:()=>null,BillingAddressFields:()=>null,peppolFieldLabels,localeIndex,
+  Link:()=>null,FinanceCsvDownload:()=>null,PeppolDocumentFields:()=>null,InvoiceLineCsvImport:()=>null,CloudmersiveOcrPreview:()=>null,LocalDocumentOcrPreview:()=>null,BillingAddressFields:()=>null,peppolFieldLabels,localeIndex,
  })
  return exported.default
 }
@@ -90,6 +90,7 @@ test('an empty ledger does not issue any document-related reads',async()=>{
  }
  const result=await financePage(db)({searchParams:Promise.resolve({})})
  assert.ok(result)
+ assert.match(JSON.stringify(result),/Export finance CSV report/)
  assert.deepEqual(queried.sort(),['admin_counterparties','events','upt_administration_finance_summary'])
 })
 
