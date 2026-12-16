@@ -3,6 +3,7 @@ import { inflateRawSync } from 'node:zlib'
 import { NextResponse } from 'next/server'
 import { createClient } from '@/lib/supabase/crew-server'
 import { validateUploadSecurity } from '@/lib/upload-security'
+import { readBoundedFormData } from '@/lib/bounded-form-data'
 
 export const runtime = 'nodejs'
 const MAX_FILE_SIZE = 20 * 1024 * 1024
@@ -55,7 +56,12 @@ export async function POST(request:Request){
  const supabase=await createClient();const {data:{user}}=await supabase.auth.getUser();if(!user)return NextResponse.json({error:'Niet ingelogd.'},{status:401})
  const session=await supabase.rpc('upt_current_session_context')
  if(session.error||!canImportBriefing(user.id,session.data))return NextResponse.json({error:'Geen toegang.'},{status:403})
- const form=await request.formData(),file=form.get('file');if(!(file instanceof File))return NextResponse.json({error:'Geen bestand ontvangen.'},{status:400})
+ let form:FormData
+ try{form=await readBoundedFormData(request,MAX_FILE_SIZE+131072)}
+ catch(error){return NextResponse.json({error:'Ongeldig of te groot briefingbestand.'},{
+  status:error instanceof Error&&error.message==='too_large'?413:400
+ })}
+ const file=form.get('file');if(!(file instanceof File))return NextResponse.json({error:'Geen bestand ontvangen.'},{status:400})
  const prefix=OFFICE_TYPES.get(file.type);if(!prefix)return NextResponse.json({images:[]})
  if(file.size<=0||file.size>MAX_FILE_SIZE)return NextResponse.json({error:'Bestand is leeg of groter dan 20 MB.'},{status:400})
  try{await validateUploadSecurity(file)}catch{return NextResponse.json({error:'Ongeldig of onveilig briefingbestand.'},{status:400})}
