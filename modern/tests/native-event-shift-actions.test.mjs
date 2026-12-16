@@ -42,11 +42,11 @@ function post(key,fields={},opt={}){
  return new Request(origin+"/api/migration/actions",{
   method:"POST",headers:{
    Origin:opt.origin??origin,"Sec-Fetch-Site":opt.site??"same-origin",
-   "X-UpTillDawn-Action-Hint":key
+   "X-UpTillDawn-Action-Hint":key,"Accept-Language":opt.locale??"nl"
   },body:fd
  })
 }
-function fixture({hasUser=true,approved=true,blocked=false,admin=true,error=null}={}){
+function fixture({hasUser=true,approved=true,blocked=false,admin=true,error=null,lifecycleReply}={}){
  const calls=[]
  const db={
   auth:{getUser:async()=>({data:{user:hasUser?{id:user}:null},error:null})},
@@ -55,6 +55,7 @@ function fixture({hasUser=true,approved=true,blocked=false,admin=true,error=null
    if(name==="upt_is_approved")return {data:approved,error:null}
    if(name==="upt_is_admin")return {data:admin,error:null}
    if(name==="upt_current_profile")return {data:[{approved,account_blocked:blocked}],error:null}
+   if(name.endsWith("_event")&&lifecycleReply!==undefined)return lifecycleReply
    return {data:null,error}
   }
  }
@@ -146,7 +147,7 @@ test("malformed, unapproved, forged-origin and spoofed signed action IDs fail cl
 })
 test("all database errors are redacted; no success response or system secrets leak",async()=>{
  for(const [name,fields] of cases){
-  const key=id(name),f=fixture({error:{message:"PRIVATE TOKEN: forbidden"}})
+  const key=id(name),f=fixture({error:{code:"P0001",message:"PRIVATE TOKEN: forbidden"}})
   const response=await nativeWaveThreeActionResponse(post(key,fields),f.db,key)
   assert.equal(response.status,422,name)
   assert.deepEqual(await response.json(),{
@@ -183,6 +184,23 @@ test('Main roster explains the exact database capacity conflict without exposing
     {code:expected,error:'Maximumbezetting van deze werkplek wordt overschreden.'}:
     {code:expected,error:'De actie kon niet worden uitgevoerd. Probeer opnieuw.'})
    assert.equal(f.calls.filter(call=>call[0]===rpc).length,1)
+  }
+ }
+})
+
+test("missing lifecycle acknowledgement returns localized uncertainty rather than refreshing",async()=>{
+ const messages={nl:"De opslag kon niet worden bevestigd",fr:"L’enregistrement n’est pas confirmé",en:"Saving was not confirmed",de:"Das Speichern ist nicht bestätigt"}
+ for(const [name,fields,rpc] of cases.slice(0,3)){
+  for(const locale of Object.keys(messages)){
+   const key=id(name),f=fixture({lifecycleReply:{data:null}})
+   const response=await nativeWaveThreeActionResponse(post(key,fields,{locale}),f.db,key)
+   assert.equal(response.status,409)
+   assert.equal(response.headers.get('cache-control'),'private, no-store')
+   const outcome=await response.json()
+   assert.equal(outcome.code,"event_configuration_unconfirmed")
+   assert.ok(outcome.error.startsWith(messages[locale]))
+   assert.equal(outcome.refresh,undefined)
+   assert.equal(f.calls.filter(([key])=>key===rpc).length,1)
   }
  }
 })

@@ -5,7 +5,7 @@ import { z } from 'zod'
 import { redirect } from 'next/navigation'
 import { eventWorkplaceRecoveryPath } from '@/lib/events/event-command-navigation'
 import { tryEventWorkplaceSetup } from '@/lib/events/workplace-setup'
-import {confirmEventConfiguration} from '@/lib/events/event-configuration-receipt'
+import {confirmEventConfiguration,confirmEventLifecycle} from '@/lib/events/event-configuration-receipt'
 import { createClient } from '@/lib/supabase/crew-server'
 import { fetchFacebookEventInfo } from '@/lib/facebook-event'
 
@@ -105,8 +105,8 @@ export async function closeEvent(fd:FormData){
  const eventId=z.string().uuid().parse(fd.get('event_id'))
  const force=fd.get('force')==='on'
  const reason=String(fd.get('reason')||'').trim()||undefined
- const {error}=await s.rpc('upt_close_event',{p_event:eventId,p_force:force,p_reason:reason})
- if(error)throw new Error(error.message||'Evenement afsluiten mislukt.')
+ const result=await confirmEventLifecycle(()=>s.rpc('upt_close_event',{p_event:eventId,p_force:force,p_reason:reason}))
+ if(!result.confirmed)throw new Error(result.message||'Evenement afsluiten mislukt.')
  await revalidatePath('/events');await revalidatePath('/admin')
  await markSaveSuccess('event_closed')
 }
@@ -116,10 +116,10 @@ export async function archiveEvent(fd:FormData){
  const eventId=z.string().uuid().parse(fd.get('event_id'))
  const force=fd.get('force')==='on'
  const reason=String(fd.get('reason')||'').trim()
- const result=force
-  ? await s.rpc('upt_force_archive_event',{p_event:eventId,p_reason:reason})
-  : await s.rpc('upt_archive_event',{p_event:eventId})
- if(result.error)throw new Error(result.error.message||'Evenement archiveren mislukt.')
+ const result=await confirmEventLifecycle(()=>force
+  ? s.rpc('upt_force_archive_event',{p_event:eventId,p_reason:reason})
+  : s.rpc('upt_archive_event',{p_event:eventId}))
+ if(!result.confirmed)throw new Error(result.message||'Evenement archiveren mislukt.')
  await revalidatePath('/events');await revalidatePath('/admin')
  await markSaveSuccess('event_archived')
 }
@@ -128,8 +128,8 @@ export async function restoreEvent(fd:FormData){
  const {s}=await adminClient()
  const eventId=z.string().uuid().parse(fd.get('event_id'))
  const reason=String(fd.get('reason')||'').trim()||undefined
- const {error}=await s.rpc('upt_restore_event',{p_event:eventId,p_reason:reason})
- if(error)throw new Error(error.message||'Evenement herstellen mislukt.')
+ const result=await confirmEventLifecycle(()=>s.rpc('upt_restore_event',{p_event:eventId,p_reason:reason}))
+ if(!result.confirmed)throw new Error(result.message||'Evenement herstellen mislukt.')
  await revalidatePath('/events');await revalidatePath('/admin')
  await markSaveSuccess('event_restored')
 }

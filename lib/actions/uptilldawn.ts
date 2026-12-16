@@ -8,7 +8,7 @@ import {mutateChecklistItem} from '@/lib/crew/checklist-item-mutation'
 
 import {confirmInventoryWrite} from '@/lib/crew/inventory-write-receipt'
 import {requireChecklistCreation} from '@/lib/crew/checklist-creation-receipt'
-import {confirmEventConfiguration} from '@/lib/events/event-configuration-receipt'
+import {confirmEventConfiguration,confirmEventLifecycle} from '@/lib/events/event-configuration-receipt'
 import {confirmChecklistCompletion,ChecklistCompletionFailure} from '@/lib/crew/checklist-completion-result'
 import {confirmTaskAssignmentRemoval,saveTaskAssignments} from '@/lib/crew/task-assignment-confirmation'
 import {confirmDriverTripSave,driverTripSaveCopy} from '@/lib/operations/driver-trip-save-receipt'
@@ -1061,7 +1061,13 @@ export async function markAllNotificationsRead(fd?:FormData){
  await revalidatePath('/portals/administration/modules/notifications')
  await revalidatePath('/portals/promotion/notifications')
 }
-export async function archiveEvent(fd:FormData){const {s}=await adminClient();const {error}=await s.rpc('upt_archive_event',{p_event:uuid.parse(fd.get('event_id'))});check(error);await revalidatePath('/events');await markSaveSuccess('event_archived')}
+export async function archiveEvent(fd:FormData){
+ const {s}=await adminClient()
+ const eventId=uuid.parse(fd.get('event_id'))
+ const result=await confirmEventLifecycle(()=>s.rpc('upt_archive_event',{p_event:eventId}))
+ if(!result.confirmed)throw new Error('Evenement archiveren mislukt.')
+ await revalidatePath('/events');await markSaveSuccess('event_archived')
+}
 export async function duplicateEvent(fd:FormData){
  const {s}=await adminClient()
  const [start,end]=dates(fd,'start_at','end_at')
@@ -1215,8 +1221,9 @@ export async function updateEvent(fd:FormData){
 export async function deleteEvent(fd:FormData){
  const {s}=await adminClient()
  const eventId=uuid.parse(fd.get('event_id'))
- const {error}=await s.rpc('upt_archive_event',{p_event:eventId})
- check(error);await revalidatePath('/events');await revalidatePath('/admin');await markSaveSuccess('event_archived')
+ const result=await confirmEventLifecycle(()=>s.rpc('upt_archive_event',{p_event:eventId}))
+ if(!result.confirmed)throw new Error('Evenement archiveren mislukt.')
+ await revalidatePath('/events');await revalidatePath('/admin');await markSaveSuccess('event_archived')
 }
 
 export async function createDriverTransportTask(fd:FormData){

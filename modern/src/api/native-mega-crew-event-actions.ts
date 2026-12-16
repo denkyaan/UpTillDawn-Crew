@@ -1,3 +1,4 @@
+import {confirmEventLifecycle,EventConfigurationUnconfirmed,eventConfigurationUnconfirmedMessage} from '../../../lib/events/event-configuration-receipt.ts'
 // Eighth source-exact original action wave: event creation, safe staffing,
 // responsible coverage and lifecycle state. Same screens; QA writes disabled.
 import {z} from "zod"
@@ -163,9 +164,14 @@ export async function megaCrewEventResponse(
      fd.get("force")==="on"?
       {rpc:"upt_force_archive_event",args:{p_event:event,p_reason:reason}}:
       {rpc:"upt_archive_event",args:{p_event:event}}
-    const {error}=await client.rpc(command.rpc,command.args)
-    return done({error:error?
-     action==="restoreEventWithState"?"Evenement herstellen mislukt.":"Evenement archiveren mislukt.":null})
+    try{
+     const result=await confirmEventLifecycle(()=>client.rpc(command.rpc,command.args),{signal:req.signal})
+     return result.confirmed?done({error:null}):done({error:
+      action==="restoreEventWithState"?"Evenement herstellen mislukt.":"Evenement archiveren mislukt."},false)
+    }catch(error){
+     if(!(error instanceof EventConfigurationUnconfirmed))throw error
+     return done({error:eventConfigurationUnconfirmedMessage(req)},false)
+    }
    }
    case "addWorkplace":{
     const event=uuid(fd.get("event_id"))

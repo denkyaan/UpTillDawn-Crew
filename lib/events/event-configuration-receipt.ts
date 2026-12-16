@@ -26,10 +26,41 @@ export async function confirmEventConfiguration(
  throw new EventConfigurationUnconfirmed()
 }
 
-export function eventConfigurationUnconfirmedResponse(request:Request){
+export function eventConfigurationUnconfirmedMessage(request:Request){
  const cookie=request.headers.get('cookie')?.split(';').map(value=>value.trim())
   .find(value=>value.startsWith('uptilldawn-language='))?.slice('uptilldawn-language='.length)
  const locale=parseUiLocale(cookie)??parseAcceptLanguage(request.headers.get('accept-language'))??'nl'
- return Response.json({code:'event_configuration_unconfirmed',error:messages[locale]},
+ return messages[locale]
+}
+
+export function eventConfigurationUnconfirmedResponse(request:Request){
+ return Response.json({code:'event_configuration_unconfirmed',error:eventConfigurationUnconfirmedMessage(request)},
   {status:409,headers:{'Cache-Control':'private, no-store'}})
+}
+
+type EventLifecycleReply={data?:unknown;error?:unknown}
+type EventLifecycleRequest=PromiseLike<EventLifecycleReply>&{
+ retry?:(enabled:boolean)=>EventLifecycleRequest
+ abortSignal?:(signal:AbortSignal)=>EventLifecycleRequest
+}
+
+/** Existing lifecycle procedures return void. A lost reply is not a failed
+ * transaction, and the caller must not repeat a close/archive/restore. */
+export async function confirmEventLifecycle(
+ write:()=>EventLifecycleRequest,{signal,budget=8000}:{signal?:AbortSignal;budget?:number}={},
+):Promise<{confirmed:true}|{confirmed:false;message?:string}>{
+ try{
+  const reply=await withRequestDeadline(budget,deadline=>{
+   const request=write()
+   const once=request.retry?.(false)??request
+   return once.abortSignal?.(deadline)??once
+  },signal)
+  if(reply?.error===null&&'data' in reply&&(reply.data===null||reply.data===undefined))return {confirmed:true}
+  const error=reply?.error
+  if(error&&typeof error==='object'&&'code' in error&&typeof error.code==='string'&&rejected.has(error.code)){
+   const message='message' in error&&typeof error.message==='string'?error.message:undefined
+   return {confirmed:false,message}
+  }
+ }catch{/* A transport interruption never confirms the write or its rejection. */}
+ throw new EventConfigurationUnconfirmed()
 }

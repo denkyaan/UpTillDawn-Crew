@@ -43,7 +43,7 @@ function fixture(t){
    if(reply instanceof Error)throw reply
    return reply??{data:null,error:null}
    })()
-   return Object.assign(pending,{abortSignal(signal){assert.ok(signal instanceof AbortSignal);return pending}})
+   return Object.assign(pending,{retry(value){assert.equal(value,false);return pending},abortSignal(signal){assert.ok(signal instanceof AbortSignal);return pending}})
   },
   from(table){return {insert(value){calls.push([table,value]);return {select(field){
    assert.equal(field,'id');return {single:async()=>state.insert}
@@ -146,8 +146,8 @@ test('template save, event close, archive and restore preserve precise inputs an
  assert.deepEqual(x.calls.find(([name])=>name==='upt_force_archive_event'),['upt_force_archive_event',{p_event:event,p_reason:'explicit'}])
  assert.deepEqual(x.calls.find(([name])=>name==='upt_restore_event'),['upt_restore_event',{p_event:event,p_reason:'reopen'}])
  assert.deepEqual(x.success,['event_closed','event_archived','event_archived','event_restored'])
- x.state.responses.upt_archive_event={data:null,error:{message:'fixture rejected archive'}}
- x.state.responses.upt_restore_event={data:null,error:{message:'fixture rejected restore'}}
+ x.state.responses.upt_archive_event={data:null,error:{code:'P0001',message:'fixture rejected archive'}}
+ x.state.responses.upt_restore_event={data:null,error:{code:'P0001',message:'fixture rejected restore'}}
  assert.deepEqual(await actions.archiveEventWithState({error:null},form({event_id:event})),{error:'fixture rejected archive'})
  assert.deepEqual(await actions.restoreEventWithState({error:null},form({event_id:event})),{error:'fixture rejected restore'})
  assert.deepEqual(x.success,['event_closed','event_archived','event_archived','event_restored'])
@@ -159,4 +159,24 @@ test('the uncertain-save advice tells users in all four languages to check the e
  assert.match(translateActionUi(message,'en'),/Check the events list before trying again/)
  assert.match(translateActionUi(message,'fr'),/Vérifiez la liste des événements avant de réessayer/)
  assert.match(translateActionUi(message,'de'),/Prüfe die Veranstaltungsliste, bevor du erneut speicherst/)
+})
+
+test('event lifecycle never announces an unconfirmed close, archive or restore, and does not replay',async t=>{
+ const subject=fixture(t)
+ const input=form({event_id:event,force:'on',reason:'synthetic explicit reason'})
+ const regular=form({event_id:event})
+ const invalid=[{data:null},{data:{id:event},error:null},{error:null},new Error('connection lost'),{data:null,error:{code:'PGRST000'}}]
+ for(const [method,rpc,fields] of [
+  ['closeEvent','upt_close_event',input],['archiveEvent','upt_archive_event',regular],
+  ['archiveEvent','upt_force_archive_event',input],['restoreEvent','upt_restore_event',regular]
+ ]){
+  for(const outcome of invalid){
+   subject.state.responses[rpc]=outcome
+   subject.calls.length=0;subject.paths.length=0
+   await assert.rejects(actions[method](fields),{name:'EventConfigurationUnconfirmed'})
+   assert.deepEqual(subject.paths,[])
+   assert.deepEqual(subject.success,[])
+   assert.equal(subject.calls.filter(([name])=>name===rpc).length,1)
+  }
+ }
 })

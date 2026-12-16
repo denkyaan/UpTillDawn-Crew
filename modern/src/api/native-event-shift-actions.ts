@@ -1,3 +1,4 @@
+import {confirmEventLifecycle,EventConfigurationUnconfirmed,eventConfigurationUnconfirmedResponse} from '../../../lib/events/event-configuration-receipt.ts'
 // Third independent, disabled-by-default server-action wave: event lifecycle
 // and self-service shift changes. Exact original source IDs and Supabase RPCs.
 // Never trust a browser role or expose privileged service-role credentials.
@@ -154,8 +155,13 @@ export async function nativeWaveThreeActionResponse(
     return failure(422,"action_failed")
   }
   const command=originalWaveThreeCommand(selected,args[0])
+  if(selected.startsWith("lib/actions/events.ts#")){
+   const result=await confirmEventLifecycle(()=>db.rpc(command.rpc,command.args),{signal:request.signal})
+   if(!result.confirmed)return failure(422,"action_failed")
+   return Response.json({value:encode(undefined,new FormData()),refresh:true},{headers:noStore})
+  }
   const {error}=await db.rpc(command.rpc,command.args)
   if(error)return ((command.rpc==="upt_confirm_shift"||command.rpc==="upt_reassign_shift"||command.rpc==="upt_decide_shift_change")?capacityActionFailure(error):null)??failure(422,"action_failed")
   return Response.json({value:encode(undefined,new FormData()),refresh:true},{headers:noStore})
- }catch{return failure(422,"action_failed")}
+ }catch(error){return error instanceof EventConfigurationUnconfirmed?eventConfigurationUnconfirmedResponse(request):failure(422,"action_failed")}
 }

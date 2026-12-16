@@ -90,7 +90,7 @@ function post(key,fields={},options={}){
 function fixture({
  signed=true,approved=true,admin=true,blocked=false,role="responsible_lead",
  effectiveRole=role,events=[{id:event},{id:other}],workplaceEvent=event,
- businessError=null,createdEvent=created,createdChecklist=created,createdCatalogEntry=created,catalogError=null,futureError=null
+ businessError=null,createdEvent=created,createdChecklist=created,createdCatalogEntry=created,catalogError=null,futureError=null,archiveReply
 }={}){
  const calls=[]
  const db={
@@ -105,6 +105,7 @@ function fixture({
    if(["upt_create_workplace_catalog","upt_create_workplace_catalog_item"].includes(name))return {data:businessError?null:createdCatalogEntry,error:businessError}
    if(name==="upt_create_operational_checklist")return {data:businessError?null:createdChecklist,error:businessError}
    if(["upt_apply_event_template_v2","upt_capture_event_template","upt_duplicate_event"].includes(name))return {data:businessError?null:createdEvent,error:businessError}
+   if(name==="upt_archive_event"&&archiveReply!==undefined)return archiveReply
    return {data:null,error:businessError&&name!=="upt_sync_workplace_catalog_to_event"?businessError:null}
   },
   from:table=>{
@@ -344,3 +345,19 @@ for(const [name,fields,rpc] of cases.filter(([, ,rpc])=>rpc.startsWith("upt_crea
   assert.deepEqual(calls.map(([operation])=>operation),["upt_is_approved","upt_is_admin",rpc])
  })
 }
+
+test("both older archive aliases refuse an unexpected or unconfirmed database acknowledgement",async()=>{
+ for(const [name,fields,rpc] of cases.slice(7,9)){
+  const key=id(name)
+  for(const reply of [{data:null},{error:null},{data:{id:event},error:null}]){
+   const f=fixture({archiveReply:reply})
+   const response=await nativeCatalogActionResponse(post(key,fields,{locale:"en"}),f.db,key)
+   assert.equal(response.status,409)
+   const body=await response.json()
+   assert.equal(body.code,"event_configuration_unconfirmed")
+   assert.match(body.error,/Check the event list/)
+   assert.equal(body.refresh,undefined)
+   assert.equal(f.calls.filter(([name])=>name===rpc).length,1)
+  }
+ }
+})

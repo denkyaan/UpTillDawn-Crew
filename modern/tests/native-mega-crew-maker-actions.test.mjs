@@ -1,7 +1,7 @@
 import test from "node:test"
 import assert from "node:assert/strict"
 import {readFileSync} from "node:fs"
-import {encode} from "../../lib/migration/wire.ts"
+import {decode,encode} from "../../lib/migration/wire.ts"
 import app from "../src/api/worker.ts"
 import {megaCrewEventActionIds,megaCrewEventAllowed,megaCrewEventResponse} from "../src/api/native-mega-crew-event-actions.ts"
 import {megaMakerActionIds,megaMakerAllowed,megaMakerResponse,originalGodLogout} from "../src/api/native-mega-maker-actions.ts"
@@ -54,7 +54,7 @@ function post(name,values={},opts={}){
   },body
  })
 }
-function fixture({owner=false,admin=true,approved=true,blocked=false,verified=true,rpcError=null,workplaceReceipt={id:workplace}}={}){
+function fixture({owner=false,admin=true,approved=true,blocked=false,verified=true,rpcError=null,workplaceReceipt={id:workplace},lifecycleReply}={}){
  const calls=[]
  const actor={id:user,role:"admin",approved,account_blocked:blocked,is_owner:owner,effective_role:"admin"}
  let deleted=false
@@ -100,6 +100,7 @@ function fixture({owner=false,admin=true,approved=true,blocked=false,verified=tr
    if(name==="upt_god_login_owner")return {data:"qa-synthetic-owner-token",error:null}
    if(name==="upt_god_logout")return {data:null,error:null}
    if(name==="upt_sync_workplace_catalog_to_event"&&rpcError instanceof Error)throw rpcError
+   if(lifecycleReply!==undefined&&["upt_archive_event","upt_force_archive_event","upt_restore_event"].includes(name))return lifecycleReply
    return {data:null,error:rpcError}
   },
   from:name=>{calls.push(["from",name]);return queries(name)}
@@ -368,5 +369,21 @@ test('Main event planner gives the capacity reason when assigning available crew
   assert.equal(result.status,422)
   assert.deepEqual(await result.json(),{code,error})
   assert.equal(f.calls.filter(x=>x[0]==='rpc'&&x[1]==='upt_assign_available_crew_shift').length,1)
+ }
+})
+
+test("event detail keeps its current workspace and error instead of refreshing after a missing lifecycle confirmation",async()=>{
+ for(const [action,input,rpc] of [
+  ["events.ts#archiveEventWithState",{event_id:event},"upt_archive_event"],
+  ["events.ts#archiveEventWithState",{event_id:event,force:"on",reason:"QA reason"},"upt_force_archive_event"],
+  ["events.ts#restoreEventWithState",{event_id:event},"upt_restore_event"],
+ ]){
+  const f=fixture({lifecycleReply:{data:null}})
+  const outcome=await megaCrewEventResponse(post(action,input,{cookie:"uptilldawn-language=de"}),f.db,id(action))
+  assert.equal(outcome.status,200)
+  const body=await outcome.json()
+  assert.equal(body.refresh,false)
+  assert.match(decode(body.value,new FormData()).error,/Veranstaltungsliste/)
+  assert.equal(f.calls.filter(item=>item[1]===rpc).length,1)
  }
 })

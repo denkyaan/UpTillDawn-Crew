@@ -5,7 +5,7 @@ import {ChecklistCreationUnconfirmed,checklistCreationUnconfirmedResponse,requir
 import {z} from "zod"
 import {eventWorkplaceRecoveryPath} from "../../../lib/events/event-command-navigation.ts"
 import {nativeCatalogSyncResponse} from "./native-workplace-catalog-sync.ts"
-import {confirmEventConfiguration,eventConfigurationUnconfirmedResponse,EventConfigurationUnconfirmed} from "../../../lib/events/event-configuration-receipt.ts"
+import {confirmEventConfiguration,confirmEventLifecycle,eventConfigurationUnconfirmedResponse,EventConfigurationUnconfirmed} from "../../../lib/events/event-configuration-receipt.ts"
 import {confirmWorkplaceCatalogCreation,WorkplaceCatalogCreationUnconfirmed,workplaceCatalogCreationUnconfirmedResponse} from "../../../lib/events/workplace-catalog-creation-receipt.ts"
 import {tryEventWorkplaceSetup} from "../../../lib/events/workplace-setup.ts"
 import {boundedMigrationForm} from "../../../lib/migration/bounded-form.ts"
@@ -191,7 +191,9 @@ export async function nativeCatalogActionResponse(
    command.args.p_event=await workplaceEvent(db,command.args.p_workplace as string)
   const newConfiguration=command.rpc==="upt_duplicate_event"||command.rpc==="upt_capture_event_template"||command.rpc==="upt_apply_event_template_v2"
   const newCatalogEntry=command.rpc==="upt_create_workplace_catalog"||command.rpc==="upt_create_workplace_catalog_item"
-  const outcome=newCatalogEntry
+  const outcome=command.rpc==="upt_archive_event"
+   ?{data:null,error:!(await confirmEventLifecycle(()=>db.rpc(command.rpc,command.args),{signal:request.signal})).confirmed}
+   :newCatalogEntry
    ?{data:await confirmWorkplaceCatalogCreation(signal=>{
     const pending=db.rpc(command.rpc,command.args)
     return (pending as typeof pending&{abortSignal?:(signal:AbortSignal)=>typeof pending}).abortSignal?.(signal)??pending
