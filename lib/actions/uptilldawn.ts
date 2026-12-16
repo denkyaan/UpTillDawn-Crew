@@ -14,7 +14,7 @@ import {confirmDriverTripSave,driverTripSaveCopy} from '@/lib/operations/driver-
 import {getCurrentUser} from '@/lib/actions/auth'
 import {CREW_ATTACHMENT_BATCH_LIMIT,CREW_BRIEFING_BODY_LIMIT} from '@/lib/crew-briefing-template'
 import {parseBrusselsRosterTime} from '@/lib/administration/roster-local-time'
-import {ADMINISTRATION_PERSONNEL_PATH,isAdministrationPersonnelAction,personnelActionReturn} from '@/lib/personnel-workspace'
+import {ADMINISTRATION_PERSONNEL_PATH,confirmedPersonnelAccountWrite,isAdministrationPersonnelAction,nextPendingPersonnelId,personnelActionReturn} from '@/lib/personnel-workspace'
 import {confirmedNotificationInboxCount,notificationInboxIntent} from '@/lib/notification-inbox-intent'
 import { createClient } from '@/lib/supabase/crew-server'
 import { markSaveSuccess, revalidatePath } from '@/lib/save-success'
@@ -533,16 +533,19 @@ export async function approvePersonnelAccount(fd:FormData){
  const id=uuid.parse(fd.get('user_id'))
  const role=z.enum(['responsible_lead','staff']).parse(fd.get('role')||'staff')
  if(id===user.id)throw new Error('Je eigen beheeraccount is al goedgekeurd.')
- const {error}=await s.rpc('upt_admin_set_account',{p_user:id,p_approved:true,p_role:role})
- check(error)
- const {error:profileGateError}=await s.rpc('upt_require_first_profile',{p_user:id})
- check(profileGateError)
- const {data:next}=await s.rpc('upt_admin_pending_profiles').select('id').neq('id',id).order('updated_at').limit(1).maybeSingle()
+ const approval=await s.rpc('upt_admin_set_account',{p_user:id,p_approved:true,p_role:role})
+ if(!confirmedPersonnelAccountWrite(approval))throw new Error('Controleer de accountstatus in het personeelsoverzicht voordat je opnieuw opslaat.')
+ const profileGate=await s.rpc('upt_require_first_profile',{p_user:id})
+ if(!confirmedPersonnelAccountWrite(profileGate))throw new Error('Het account is goedgekeurd, maar de verplichte profielstap kon niet worden bevestigd. Controleer het personeelsoverzicht.')
+ let next:string|undefined
+ try{
+  next=nextPendingPersonnelId(await s.rpc('upt_admin_pending_profiles').select('id').neq('id',id).order('updated_at').limit(1).maybeSingle(),id)
+ }catch{/* Optional navigation must not undo a confirmed approval. */}
  await revalidatePath('/personnel')
  await revalidatePath(ADMINISTRATION_PERSONNEL_PATH)
  await revalidatePath('/crew')
  await revalidatePath('/notifications')
- redirect(personnelActionReturn(origin,'approved',next?.id))
+ redirect(personnelActionReturn(origin,'approved',next))
 }
 
 export async function setAccountStatus(fd:FormData){
@@ -554,8 +557,8 @@ export async function setAccountStatus(fd:FormData){
   const approved=status==='approved'
   const role=z.enum(['admin','responsible_lead','staff']).parse(fd.get('role')||'staff')
   if(id===user.id && (!approved||role!=='admin'))throw new Error('Je kunt je eigen beheerderstoegang hier niet intrekken.')
-  const {error}=await s.rpc('upt_admin_set_account',{p_user:id,p_approved:approved,p_role:role})
-  check(error)
+  const receipt=await s.rpc('upt_admin_set_account',{p_user:id,p_approved:approved,p_role:role})
+  if(!confirmedPersonnelAccountWrite(receipt))feedback='role_error'
  }catch{
   feedback='role_error'
  }

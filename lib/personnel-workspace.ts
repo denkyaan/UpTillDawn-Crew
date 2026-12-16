@@ -15,3 +15,17 @@ export function personnelActionReturn(
  }
  return (office?ADMINISTRATION_PERSONNEL_PATH:'/personnel')+'?'+query
 }
+
+// These existing SQL mutations return void. A missing error field is not a receipt.
+export function confirmedPersonnelAccountWrite(reply:unknown):boolean{
+ return reply!==null&&typeof reply==='object'&&'error' in reply&&reply.error===null
+}
+
+export function nextPendingPersonnelId(reply:unknown,current:string):string|undefined{
+ if(!confirmedPersonnelAccountWrite(reply)||!reply||typeof reply!=='object'||!('data' in reply))return
+ const rows=Array.isArray(reply.data)?reply.data:[reply.data]
+ for(const row of rows){
+  if(!row||typeof row!=='object'||!('id' in row)||typeof row.id!=='string')continue
+  if(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(row.id)&&row.id.toLowerCase()!==current.toLowerCase())return row.id
+ }
+}

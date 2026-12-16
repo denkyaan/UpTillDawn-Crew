@@ -580,3 +580,30 @@ test("asset metadata requires a void receipt, recognizes cents and never replays
  assert.equal(response.status,422)
  assert.equal(f.calls.some(c=>c[0]==="rpc"&&c[1]===rpc),false)
 })
+
+test("personnel approval ignores unavailable or malformed optional next-profile navigation",async()=>{
+ const [name,fields,rpc]=people[9]
+ for(const pending of [
+  new Error("queue unavailable"),{data:[{id:event}],error:{code:"timeout"}},
+  success([{id:"not-a-profile-id"},{id:target}]),{data:[{id:event}]}
+ ]){
+  const {body,calls}=await peopleResult(name,{...fields,personnel_origin:"administration"},{
+   rpcResults:{upt_admin_pending_profiles:pending}
+  })
+  assert.deepEqual(body,{redirect:"/portals/administration/personnel?view=approvals&feedback=approved"})
+  assert.equal(calls.filter(([,id])=>id===rpc).length,1)
+ }
+})
+
+test("personnel account mutations require acknowledgement before proceeding",async()=>{
+ const [name,fields,rpc]=people[9]
+ for(const [step,last] of [[rpc,rpc],["upt_require_first_profile","upt_require_first_profile"]]){
+  const {status,body,calls}=await peopleResult(name,fields,{rpcResults:{[step]:{data:null}}})
+  assert.equal(status,422)
+  assert.equal(body.redirect,undefined)
+  assert.equal(calls.at(-1)[1],last)
+ }
+ const [statusName,statusFields]=people[10]
+ const {body}=await peopleResult(statusName,statusFields,{rpcResults:{[rpc]:{data:null}}})
+ assert.deepEqual(body,{redirect:"/personnel?feedback=role_error"})
+})

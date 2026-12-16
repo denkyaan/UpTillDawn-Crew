@@ -4,7 +4,7 @@ import {z} from "zod"
 import {batchWriteOutcome,inspectInventoryBatch,type BulkReceiptState} from "../../../lib/administration/inventory-batch-outcome.ts"
 import {encode} from "../../../lib/migration/wire.ts"
 import {promotionTaskWriteFeedback} from "../../../lib/administration/promotion-task-receipt.ts"
-import {isAdministrationPersonnelAction,personnelActionReturn} from "../../../lib/personnel-workspace.ts"
+import {confirmedPersonnelAccountWrite,isAdministrationPersonnelAction,nextPendingPersonnelId,personnelActionReturn} from "../../../lib/personnel-workspace.ts"
 import {confirmedPersonnelRolePair,expectedPersonnelRoleRevision} from "../../../lib/personnel-role-revision.ts"
 import type {NativeAdminActionDb} from "./native-admin-actions.ts"
 import {parseMegaRequest,hasAdminRole,approvedAdmin,uuid,option,done,redirect,failure} from "./native-mega-helpers.ts"
@@ -212,16 +212,17 @@ export async function megaPeopleResponse(req:Request,db:NativeAdminActionDb,sele
     const target=uuid(fd.get("user_id")),requested=z.enum(["responsible_lead","staff"]).parse(fd.get("role")||"staff")
     if(target===actor.id)throw Error("No self approval")
     if(!await approvedAdmin(client,actor))return failure(422,"action_failed")
-    const {error}=await client.rpc("upt_admin_set_account",{
+    const approval=await client.rpc("upt_admin_set_account",{
      p_user:target,p_approved:true,p_role:requested
     })
-    if(error)throw Error("Approval failed")
-    const {error:firstProfileError}=await client.rpc("upt_require_first_profile",{p_user:target})
-    if(firstProfileError)throw Error("Profile gate failed")
-    const {data:pending}=await client.rpc("upt_admin_pending_profiles")
-    // The RPC itself returns the safe pending projection in updated_at order.
-    const next=Array.isArray(pending)?pending.find(row=>typeof row?.id==="string"&&row.id!==target):null
-    return redirect(personnelActionReturn(personnelOrigin,"approved",next?.id))
+    if(!confirmedPersonnelAccountWrite(approval))throw Error("Approval unconfirmed")
+    const profileGate=await client.rpc("upt_require_first_profile",{p_user:target})
+    if(!confirmedPersonnelAccountWrite(profileGate))throw Error("Profile gate unconfirmed")
+    let next:string|undefined
+    try{next=nextPendingPersonnelId(await client.rpc("upt_admin_pending_profiles"),target)}catch{
+     // A temporary queue outage does not invalidate the confirmed approval.
+    }
+    return redirect(personnelActionReturn(personnelOrigin,"approved",next))
    }
    case "setAccountStatus":{
     let feedback="role_saved"
@@ -232,10 +233,10 @@ export async function megaPeopleResponse(req:Request,db:NativeAdminActionDb,sele
      const requested=role.parse(fd.get("role")||"staff")
      if(target===actor.id&&(status!=="approved"||requested!=="admin"))
       throw Error("No self demotion")
-     const {error}=await client.rpc("upt_admin_set_account",{
+     const receipt=await client.rpc("upt_admin_set_account",{
       p_user:target,p_approved:status==="approved",p_role:requested
      })
-     if(error)throw Error("Account mutation failed")
+     if(!confirmedPersonnelAccountWrite(receipt))feedback="role_error"
     }catch{feedback="role_error"}
     return redirect("/personnel?feedback="+feedback)
    }
