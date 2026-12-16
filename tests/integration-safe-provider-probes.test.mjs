@@ -42,7 +42,7 @@ test("Provider diagnostics use only documented read-only API calls, avoid secret
  assert.match(server,/pontoReadOnlyJson\(path:string,token:string/)
  assert.match(route,/integrationManagementAccess\(\)/)
  assert.match(route,/requestHasSameOrigin\(request\)/)
- assert.match(route,/getManagedIntegrationConfig\(access\.db,value as ConnectionProvider\)/)
+ assert.match(route,/getManagedIntegrationConfig\(access\.db,value\)/)
  assert.match(route,/scope:value==="banking"\?"bank_accounts_read_only":"credentials_only"/)
  assert.match(route,/value!=="peppol"/)
  assert.match(panel,/service\.id==="peppol"/)

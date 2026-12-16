@@ -67,8 +67,8 @@ test("no provider tokens are returned from GET, save or disconnect browser respo
 
 test("server-side provider tests prefer encrypted in-app configuration, not only Cloudflare keys",()=>{
  const route=src("app/api/admin/provider-connection-check/route.ts")
- assert.match(route,/getManagedIntegrationConfig\(access\.db,value as ConnectionProvider\)/)
- assert.match(route,/checkProviderConnection\(value as ConnectionProvider,environment\)/)
+ assert.match(route,/getManagedIntegrationConfig\(access\.db,value\)/)
+ assert.match(route,/checkProviderConnection\(value,environment\)/)
  assert.match(route,/integrationManagementAccess/)
  assert.match(route,/integration_storage_unavailable/)
 })
