@@ -161,3 +161,20 @@ test("external-service retry does not start when the first response used the rem
  t.mock.timers.tick(1800)
  assert.equal(count,1)
 })
+
+test("a second failed integration read is final; ordinary and non-transient reads do not retry",async t=>{
+ t.mock.timers.enable({apis:["setTimeout"]})
+ for(const [id,status,count] of [
+  ["external-services-view",502,2],["external-services-view",503,2],
+  ["external-services-view",504,2],["external-services-view",401,1],
+  ["external-services-view",429,1],["portal-preference",503,1],
+ ]){
+  const fetch=t.mock.method(globalThis,"fetch",async()=>({ok:false,status}))
+  const check=assert.rejects(invokeOriginalRead(id,[]),/gegevens konden niet worden geladen/)
+  for(let i=0;i<5;i++)await Promise.resolve()
+  t.mock.timers.tick(1800)
+  await check
+  assert.equal(fetch.mock.callCount(),count,id+" / "+status)
+  fetch.mock.restore()
+ }
+})
