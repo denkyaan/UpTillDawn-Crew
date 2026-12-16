@@ -16,7 +16,7 @@ const hook=registerHooks({resolve(id,s,next){
  if(id.startsWith('@/'))return next(new URL('../'+id.slice(2)+'.ts',import.meta.url).href,s)
  return next(id,s)
 }})
-const {createTask}=await import('../lib/actions/uptilldawn.ts').finally(()=>hook.deregister())
+const {createTask,removeTaskAssignment}=await import('../lib/actions/uptilldawn.ts').finally(()=>hook.deregister())
 
 const key=n=>'10000000-0000-4000-8000-'+String(n).padStart(12,'0')
 const [actor,event,workplace,task,first,second,assignment]=[1,2,3,4,5,6,7].map(key)
@@ -115,3 +115,99 @@ test('original task form preserves responsible workplace and availability checks
  assert.equal(f.calls.find(([name])=>name==='upt_create_assigned_task')[1].p_workplace,workplace)
  assert.deepEqual(f.effects,['/tasks'])
 })
+
+function removalFixture(t,{role='admin',read=ok({id:assignment,tasks:{event_id:event,workplace_id:workplace}}),
+ responsibility=ok({workplace_id:workplace}),feature=ok(true),removed=ok(null)}={}){
+ const calls=[],effects=[]
+ t.mock.method(console,'error',()=>{})
+ t.mock.method(globalThis,'fetch',()=>{throw Error('Network forbidden in this fixture')})
+ globalThis.taskOriginalFixture={effects,db:{
+  auth:{getUser:async()=>({data:{user:{id:actor}},error:null})},
+  rpc:async(name,args)=>{
+   if(name==='upt_current_profile')return ok([{approved:true,account_blocked:false,role}])
+   if(name==='upt_current_effective_role')return ok(role)
+   calls.push([name,args])
+   if(name==='upt_feature_allowed')return feature
+   assert.equal(name,'upt_remove_task_assignment')
+   return removed
+  },
+  from:table=>{
+   const filters=[]
+   const query={
+    select(fields){calls.push(['select',table,fields]);return query},
+    eq(key,value){filters.push([key,value]);return query},
+    async single(){
+     assert.equal(table,'task_assignments')
+     assert.deepEqual(filters,[['id',assignment]])
+     return read
+    },
+    async maybeSingle(){
+     assert.equal(table,'responsible_assignments')
+     assert.deepEqual(filters,[['event_id',event],['workplace_id',workplace],['user_id',actor]])
+     return responsibility
+    }
+   }
+   return query
+  },
+ }}
+ t.after(()=>delete globalThis.taskOriginalFixture)
+ return {calls,effects,run:()=>{
+  const form=new FormData()
+  form.set('assignment_id',assignment)
+  return removeTaskAssignment(form)
+ }}
+}
+
+test('original admin removes the confirmed assignment once, then refreshes Tasks',async t=>{
+ const f=removalFixture(t)
+ await f.run()
+ assert.deepEqual(f.calls,[
+  ['select','task_assignments','id,tasks(event_id,workplace_id)'],
+  ['upt_remove_task_assignment',{p_assignment:assignment}],
+ ])
+ assert.deepEqual(f.effects,['/tasks'])
+})
+
+test('original responsible removes only after existing workplace and feature checks',async t=>{
+ const f=removalFixture(t,{role:'responsible_lead'})
+ await f.run()
+ assert.deepEqual(f.calls,[
+  ['select','task_assignments','id,tasks(event_id,workplace_id)'],
+  ['select','responsible_assignments','workplace_id'],
+  ['upt_feature_allowed',{p_feature:'tasks',p_event:event,p_workplace:workplace}],
+  ['upt_remove_task_assignment',{p_assignment:assignment}],
+ ])
+ assert.deepEqual(f.effects,['/tasks'])
+})
+
+for(const [label,options,expected] of [
+ ['ordinary crew',{role:'staff'},/Geen toegang/],
+ ['unavailable task lookup',{read:offline},/Opslaan mislukt/],
+ ['missing task lookup',{read:ok(null)},/promotiebeheer/],
+ ['different assignment lookup',{read:ok({id:first,tasks:{event_id:event,workplace_id:workplace}})},/promotiebeheer/],
+ ['promotion task',{read:ok({id:assignment,tasks:{event_id:null,workplace_id:null}})},/promotiebeheer/],
+ ['responsible without workplace',{role:'responsible_lead',read:ok({id:assignment,tasks:{event_id:event,workplace_id:null}})},/eigen toegewezen werkplek/],
+ ['missing responsible assignment',{role:'responsible_lead',responsibility:ok(null)},/eigen toegewezen werkplek/],
+ ['unreadable responsible assignment',{role:'responsible_lead',responsibility:offline},/Opslaan mislukt/],
+ ['feature disabled',{role:'responsible_lead',feature:ok(false)},/voor jouw rol/],
+]){
+ test('original task-assignment removal stops at '+label+' without submitting a change',async t=>{
+  const f=removalFixture(t,options)
+  await assert.rejects(f.run(),expected)
+  assert.equal(f.calls.filter(([method])=>method==='upt_remove_task_assignment').length,0)
+  assert.deepEqual(f.effects,[])
+ })
+}
+
+for(const [label,result,message] of [
+ ['rejected',{data:null,error:{code:'P0001'}},/kon niet worden verwijderd/],
+ ['interrupted',offline,/Verwijdering niet bevestigd/],
+ ['unexpected body',ok({removed:true}),/Verwijdering niet bevestigd/],
+]){
+ test('original task-assignment removal never refreshes or replays an '+label+' write',async t=>{
+  const f=removalFixture(t,{removed:result})
+  await assert.rejects(f.run(),message)
+  assert.equal(f.calls.filter(([method])=>method==='upt_remove_task_assignment').length,1)
+  assert.deepEqual(f.effects,[])
+ })
+}
