@@ -66,7 +66,10 @@ test('Admin uses the same searchable list and can enter event review while admin
 test('payroll export is event-scoped, approved-or-locked-only, and stays in administration',()=>{
  assert.match(admin,/upt_administration_payroll_export_readiness',\{p_event:eventFilter\}/)
  assert.match(admin,/readiness\.state==='ready'/)
- assert.match(admin,/\/api\/administration\/payroll\/export\?event=/)
+ assert.match(admin,/<PayrollDownload key=\{eventFilter\} event=\{eventFilter\} locale=\{locale\}/)
+ const component=readFileSync('components/administration/payroll-download.tsx','utf8')
+ assert.match(component,/\/api\/administration\/payroll\/export\?event='\+encodeURIComponent\(event\)/)
+ assert.match(component,/click\.preventDefault\(\)/)
  assert.match(admin,/payrollResult&&!payrollResult\.error/)
  assert.match(admin,/eventNames\.get\(eventFilter\)/)
  assert.match(admin,/profileNames\.get\(userFilter\)/)

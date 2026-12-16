@@ -23,7 +23,10 @@ const id='41c1d478-d738-4648-8824-f9ccf21ca701',eventId='41c1d478-d738-4648-8824
 const signed={id,email:'fixture@example.invalid',aud:'authenticated',role:'authenticated',app_metadata:{},user_metadata:{},identities:[],created_at:'2026-01-01T00:00:00Z'}
 const encode=x=>Buffer.from(JSON.stringify(x)).toString('base64url'),exp=Math.floor(Date.now()/1000)+3600
 const sess={access_token:encode({alg:'HS256'})+'.'+encode({sub:id,exp,role:'authenticated',aal:'aal1'})+'.fixture',token_type:'bearer',refresh_token:'fixture-refresh',expires_at:exp,expires_in:3600,user:signed}
+const noApproved={nl:'Dit evenement heeft geen goedgekeurde uren om te exporteren.',fr:'Aucune heure approuvée à exporter pour cet événement.',en:'This event has no approved hours to export.',de:'Für diese Veranstaltung gibt es keine genehmigten Stunden zum Exportieren.'}
 const pagedOnly=process.env.UPT_PAYROLL_PAGINATION_ONLY==='1'
+const downloadOnly=process.env.UPT_PAYROLL_DOWNLOAD_ONLY==='1'
+const feedback={nl:'Loonexport tijdelijk niet beschikbaar.',fr:'Export de paie temporairement indisponible.',en:'Payroll export temporarily unavailable.',de:'Lohnexport vorübergehend nicht verfügbar.'}
 const pageControls={
  nl:['Volgende','Vorige'],fr:['Suivant','Précédent'],en:['Next','Previous'],de:['Weiter','Zurück'],
 }
@@ -50,9 +53,18 @@ try{
   try{
    await ctx.addCookies([{name:'sb-127-auth-token',value:'base64-'+encode(sess),url:origin},{name:'uptilldawn-language',value:lang,url:origin},{name:'uptilldawn-language-source',value:'account',url:origin}])
    await ctx.routeWebSocket('**/*',ws=>ws.close())
-   let adminMode=false,state='error',reads=0,unexpectedWrites=0
+   let adminMode=false,state='error',reads=0,unexpectedWrites=0,downloads=0,downloadState='blocked'
    await ctx.route('**/*',async r=>{
     const loc=new URL(r.request().url()),method=r.request().method(),key=loc.pathname.split('/').at(-1)
+    if(downloadOnly&&loc.origin===origin&&loc.pathname==='/api/administration/payroll/export'){
+     assert.equal(method,'GET')
+     assert.equal(loc.searchParams.get('event'),eventId)
+     downloads++
+     if(downloadState==='blocked')return r.fulfill({status:409,json:{error:'payroll_unavailable',diagnostic:'PRIVATE diagnostic'}})
+     if(downloadState==='empty')return r.fulfill({status:422,json:{error:'no_approved_timesheets'}})
+     if(downloadState==='not-csv')return r.fulfill({status:200,json:{legacy:'Not CSV'}})
+     return r.fulfill({status:200,body:'"Name";"Time"\r\n"Fictional";"1"\r\n',headers:{'content-type':'text/csv; charset=utf-8','content-disposition':'attachment; filename="approved-payroll-'+eventId+'.csv"'}})
+    }
     if(loc.origin===origin&&!loc.pathname.startsWith('/api'))return r.continue()
     if(loc.origin!==database)return r.fulfill({status:404,json:{}})
     const headers={'access-control-allow-origin':origin,'access-control-allow-headers':'*','access-control-allow-methods':'GET,POST,HEAD,OPTIONS'}
@@ -65,6 +77,7 @@ try{
     const role=adminMode?'admin':'staff'
     const profile={id,role,effective_role:role,full_name:'Fictieve gebruiker',approved:true,account_blocked:false,is_owner:false,verified_email:signed.email}
     let json=key==='upt_current_session_context'?[profile]:loc.pathname==='/auth/v1/user'?signed:
+     key==='upt_administration_payroll_export_readiness'?{state:'ready',approved:1,submitted:0,rejected:0,sessions:1}:
      key==='upt_is_admin'?adminMode:key==='upt_can_manage_administration'?true:key==='upt_current_profile_completion'?[{required:false,completed:true}]:
      ['upt_chat_unread_total','upt_notification_badge_count'].includes(key)?0:
      key==='upt_my_portal_assignments'?[{portal:'administration',role:'administrative_staff',approved:true,revoked_at:null}]:
@@ -84,14 +97,46 @@ try{
    const tap=target=>mobile?target.tap():target.click()
    for(const role of ['administration','admin']){
     adminMode=role==='admin'
-    for(const slug of (pagedOnly?['staff']:availableRoutes)){
+    for(const slug of (downloadOnly?['staff','timesheets']:pagedOnly?['staff']:availableRoutes)){
      if(adminMode&&slug==='tasks')continue
-     const path=adminMode?'/admin/management/'+(slug==='staff'?'payroll':slug):'/portals/administration/modules/'+slug
-     const target=origin+path+(slug==='staff'?'?view=confirm':'?status=open&page=1')
-     const scope=slug==='staff'?p.locator('section').filter({has:p.getByRole('heading',{name:payroll,exact:true})}):p.locator('#administration-work-queue')
+     const path=adminMode?'/admin/management/'+(slug==='staff'?'payroll':slug):slug==='timesheets'?'/portals/administration/timesheets':'/portals/administration/modules/'+slug
+     const target=origin+path+(slug==='staff'?'?view=confirm':slug==='timesheets'?'?event='+eventId:'?status=open&page=1')
+     const scope=slug==='staff'?p.locator('section').filter({has:p.getByRole('heading',{name:payroll,exact:true})}):slug==='timesheets'?p.locator('section[data-payroll-status="ready"]'):p.locator('#administration-work-queue')
      const retryLink=scope.getByRole('link',{name:retry,exact:true})
      const events=scope.locator('select[name="event"]')
      const exportLink=scope.locator('a[href^="/api/administration/payroll/export"]')
+     if(downloadOnly){
+      state='ready'
+      downloadState='blocked'
+      const before=downloads
+      await p.goto(target,{waitUntil:'domcontentloaded'})
+      await exportLink.waitFor()
+      const failed=p.waitForResponse(r=>r.url().includes('/api/administration/payroll/export'))
+      await tap(exportLink)
+      await failed
+      assert.equal(p.url(),target,'a failed export must not navigate away from payroll')
+      const status=scope.getByRole('alert').filter({hasText:feedback[lang]})
+      await status.waitFor()
+      assert.equal(await p.getByText('PRIVATE diagnostic',{exact:false}).count(),0)
+      downloadState='empty'
+      await tap(exportLink)
+      await scope.getByRole('alert').filter({hasText:noApproved[lang]}).waitFor()
+      downloadState='not-csv'
+      await tap(exportLink)
+      await status.waitFor()
+      assert.equal(p.url(),target)
+      downloadState='valid'
+      const filePromise=p.waitForEvent('download')
+      await tap(exportLink)
+      const file=await filePromise
+      assert.equal(file.suggestedFilename(),'approved-payroll-'+eventId+'.csv')
+      assert.equal((await readFile(await file.path(),'utf8')).includes('"Fictional";"1"'),true)
+      assert.equal(p.url(),target)
+      assert.equal(await status.count(),0)
+      assert.equal(downloads-before,4)
+      console.log('PASS payroll download recovery',lang,mobile?'mobile':'desktop',role,slug)
+      continue
+     }
      if(slug==='staff'){
       state='paged'
       await evidence?.start(p)

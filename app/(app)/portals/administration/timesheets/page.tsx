@@ -1,3 +1,4 @@
+import {PayrollDownload} from '@/components/administration/payroll-download'
 import {AdministrationUnavailable} from "@/components/administration/administration-unavailable"
 import Link from 'next/link'
 import {redirect} from 'next/navigation'
@@ -120,7 +121,7 @@ export default async function AdministrationTimesheets({searchParams,workspace="
    {!readiness?<p role="alert" className="text-sm">{payroll.unavailable}</p>:<>
     {readiness.state==='ready'
      ?<div className="flex flex-wrap items-center gap-2">
-      <a href={'/api/administration/payroll/export?event='+encodeURIComponent(eventFilter)} className="inline-block rounded-lg bg-violet-600 px-4 py-2 text-sm font-semibold text-white">{payroll.download}</a>
+      <PayrollDownload key={eventFilter} event={eventFilter} locale={locale} className="rounded-lg bg-violet-600 px-4 py-2 text-sm font-semibold text-white">{payroll.download}</PayrollDownload>
       <span className="text-sm text-muted-foreground">{payroll.sessions}: {formatCount(readiness.sessions)}</span>
      </div>
      :<p className="text-sm">{payroll[readiness.state]}</p>}

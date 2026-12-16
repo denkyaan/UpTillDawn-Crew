@@ -24,6 +24,7 @@ function fixture({user=roles.right,canOpen=true,locale='nl',events=[{id:'sample-
   'react/jsx-runtime':{jsx,jsxs,Fragment},
   'next/link':{__esModule:true,default:({prefetch,...props})=>{assert.equal(prefetch,false);return jsx('a',props)}},
   'next/navigation':{redirect,notFound:()=>{throw Error('NOT_FOUND')}},
+  '@/components/administration/payroll-download':{PayrollDownload:({event,children})=>jsx('a',{href:'/api/administration/payroll/export?event='+encodeURIComponent(event),children})},
   '@/lib/actions/auth':{getCurrentUser:async()=>user},
   '@/lib/server-locale':{requestUiLocale:async()=>locale},
   '@/lib/supabase/crew-server':{createClient:async()=>({from(table){
