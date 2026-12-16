@@ -55,15 +55,24 @@ const mocks={
   const client={rpc:(name,args)=>({abortSignal:()=>rpc(name,args)})}
   export function createClient(){return client}
  `,
+ "@/lib/server-locale":'export async function requestUiLocale(){return new URLSearchParams(location.search).get("locale")??"nl"}',
  "@/lib/supabase/crew-server":`
-  export async function createClient(){return {
-   auth:{getUser:async()=>({data:{user:location.search==="?anon"?null:{id:"fixture-user"}}})},
-   rpc:async(name,args)=>{
-    window.calls.push({name,args})
-    if(location.search==="?missing")return {data:null,error:null}
-    return {data:{route:"/inventory"},error:null}
+  export async function createClient(){
+   const mode=new URLSearchParams(location.search).get("mode")
+   return {
+    auth:{getUser:async()=>{
+     if(mode==="session-outage")return {data:{user:null},error:{status:503}}
+     return {data:{user:location.search==="?anon"||mode==="anonymous"?null:{id:"fixture-user"}}}
+    }},
+    rpc(name,args){
+     window.calls.push({name,args})
+     if(name==="upt_current_profile")return {abortSignal:async()=>mode==="profile-outage"?{data:null,error:{code:"offline"}}:
+      {data:[{id:"fixture-user",approved:mode!=="unapproved",account_blocked:false}],error:null}}
+     if(location.search==="?missing")return Promise.resolve({data:null,error:null})
+     return Promise.resolve({data:{route:"/inventory"},error:null})
+    }
    }
-  }}
+  }
  `
 }
 let javascript
@@ -81,13 +90,17 @@ try{
  import {createRoot} from "react-dom/client"
  import Attendance from "./components/crew/qr-shift-request"
  import ResourcePage from "./app/q/[code]/page"
+ import QrEntryPage from "./app/qr/page"
  window.calls=[]
  if(location.pathname==="/qr")createRoot(document.querySelector("#root")).render(React.createElement(Attendance))
+ else if(location.pathname==="/entry")QrEntryPage().then(element=>createRoot(document.querySelector("#root")).render(element)).catch(error=>{
+  document.querySelector("#root").textContent=error.to??"unexpected_error"
+ })
  else ResourcePage({params:Promise.resolve({code:"crew-fixture-inventory"})}).catch(error=>{
   document.querySelector("#root").textContent=error.to??"unexpected_error"
  })
 `,resolveDir:root,loader:"tsx"},plugins:[{name:"fixture-rpcs",setup(plugin){
- plugin.onResolve({filter:/^(next\/(link|navigation)|@\/lib\/supabase\/crew-(client|server))$/},args=>({path:args.path,namespace:"fixture"}))
+ plugin.onResolve({filter:/^(next\/(link|navigation)|@\/lib\/supabase\/crew-(client|server)|@\/lib\/server-locale)$/},args=>({path:args.path,namespace:"fixture"}))
  plugin.onLoad({filter:/.*/,namespace:"fixture"},args=>({contents:mocks[args.path],resolveDir:root,loader:"js"}))
 }}],alias:{"@":root},nodePaths:[resolve(root,"modern/node_modules")],jsx:"automatic",bundle:true,write:false,platform:"browser",logLevel:"silent"})
  javascript=fixture.outputFiles.find(file=>!file.path.endsWith(".map")).contents
@@ -129,6 +142,30 @@ try{
    assert.equal(call.name,"upt_qr_request")
    assert.equal(call.args?.p_contact_confirmed,undefined)
    assert.notEqual(call.args?.p_remote,true)
+  }
+  const validateEntry=process.env.UPT_QR_ENTRY_ONLY==="1"
+  if(validateEntry){
+   for(const [mode,profileLookups] of [["session-outage",0],["profile-outage",1]]){
+    const target=origin+"/entry?mode="+mode+"&locale="+language
+    await page.goto(target)
+    await page.getByRole("alert").getByText(qrAttendanceCopy[language].unavailable,{exact:true}).waitFor()
+    assert.equal(await page.getByRole("link",{name:t.retry,exact:true}).getAttribute("href"),"/qr")
+    assert.equal(page.url(),target)
+    assert.equal((await calls()).length,profileLookups)
+    assert.ok((await calls()).every(call=>call.name==="upt_current_profile"))
+   }
+   for(const [mode,destination] of [["anonymous","/login?next=/qr"],["unapproved","/unauthorized"]]){
+    await page.goto(origin+"/entry?mode="+mode+"&locale="+language)
+    await page.getByText(destination,{exact:true}).waitFor()
+    assert.ok((await calls()).every(call=>call.name==="upt_current_profile"))
+   }
+   await page.goto(origin+"/entry?mode=approved&case=outside&locale="+language)
+   await heading(t.outside).waitFor()
+   assert.deepEqual((await calls()).map(call=>call.name),["upt_current_profile","upt_qr_request"])
+   assert.deepEqual(errors,[])
+   await ctx.close()
+   console.log("PASS QR entry handles temporary access reads, normal denial and approved controls",language,name)
+   continue
   }
   await view("outside")
   await heading(t.main).waitFor()
