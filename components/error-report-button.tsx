@@ -85,29 +85,25 @@ export function ErrorReportButton({
       try{
         await withRequestDeadline(5000,async signal=>{
           const response=await fetch('/api/error-reports?id='+reportId,{cache:'no-store',signal})
-          if(response.ok){
-            const data=await response.json()
-            if(!signal.aborted)accept(data?.report)
-          }
+          const data=response.ok?await response.json():null
+          if(!signal.aborted)accept(data?.report)
         },stop.signal)
       }catch{/* An unavailable status check must not report a new error. */}
-      if(!stop.signal.aborted)timer=window.setTimeout(()=>void poll(),4000)
+      if(!stop.signal.aborted)timer=window.setTimeout(poll,4000)
     }
-    timer=window.setTimeout(()=>void poll(),0)
+    const finish=()=>{
+      stop.abort()
+      window.clearTimeout(timer)
+      remove()
+    }
+    timer=window.setTimeout(poll,0)
     const timeout=window.setTimeout(()=>{
       if(stop.signal.aborted)return
-      stop.abort()
-      if(timer!==undefined)window.clearTimeout(timer)
-      remove()
+      finish()
       setBusy(false)
       setMessage(errorReportMessage.unavailable)
     },45000)
-    return()=>{
-      stop.abort()
-      window.clearTimeout(timeout)
-      if(timer!==undefined)window.clearTimeout(timer)
-      remove()
-    }
+    return()=>{window.clearTimeout(timeout);finish()}
   },[reportId,terminal,followUpRevision])
 
   async function submit(){

@@ -16912,20 +16912,6 @@
     "handler": "fetchFacebookEventInfo"
   },
   {
-    "file": "lib/feature-flags.ts",
-    "line": 32,
-    "kind": "functie",
-    "label": "isFeatureEnabled",
-    "handler": "isFeatureEnabled"
-  },
-  {
-    "file": "lib/feature-flags.ts",
-    "line": 42,
-    "kind": "functie",
-    "label": "rolloutEnabled",
-    "handler": "rolloutEnabled"
-  },
-  {
     "file": "lib/focus-management.ts",
     "line": 10,
     "kind": "functie",
@@ -17680,20 +17666,6 @@
     "kind": "functie",
     "label": "onboardingIsComplete",
     "handler": "onboardingIsComplete"
-  },
-  {
-    "file": "lib/operational-alert-policy.ts",
-    "line": 35,
-    "kind": "functie",
-    "label": "evaluateOperationalAlerts",
-    "handler": "evaluateOperationalAlerts"
-  },
-  {
-    "file": "lib/operational-alert-policy.ts",
-    "line": 63,
-    "kind": "functie",
-    "label": "highestAlertSeverity",
-    "handler": "highestAlertSeverity"
   },
   {
     "file": "lib/operations-alerts.ts",
