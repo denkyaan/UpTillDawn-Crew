@@ -1,3 +1,4 @@
+import {awaitMakerProposal,MakerProposalWaitError} from "../../../lib/maker-proposal-wait.ts"
 // Native original God Mode natural-language source proposals. This route
 // never commits/publishes changes or contacts a Production database.
 // It inspects a single pinned Main revision and loads source targets directly
@@ -122,16 +123,16 @@ export async function nativeMakerTextExecution(
   const body=requestSchema.safeParse(await makerRequestBody(request,16_384))
   if(!body.success)return makerJson({error:"Ongeldige AI-opdracht."},400)
   const {credential}=await godProposalReadCredential(()=>keyFor(db,token),env,env.SUPABASE_URL)
-  const version=await makerGithubRead("/git/ref/heads/main",credential) as
+  const version=await awaitMakerProposal(request,signal=>makerGithubRead("/git/ref/heads/main",credential,signal)) as
    {object?:{sha?:unknown}}
   const parsedHead=headSchema.safeParse(version?.object?.sha)
   if(!parsedHead.success)throw new MakerExecutionError("GitHub Main kon niet worden geverifieerd.",503)
   const head=parsedHead.data
-  const data=await makerGithubRead("/git/trees/"+head+"?recursive=1",credential) as Tree
+  const data=await awaitMakerProposal(request,signal=>makerGithubRead("/git/trees/"+head+"?recursive=1",credential,signal)) as Tree
   if(!data||!Array.isArray(data.tree)||data.truncated)
    throw new MakerExecutionError("De repositorylijst is onvolledig. Vernieuw de GitHub-koppeling.",409)
-  const targetRaw=await makerGithubRead(
-   "/contents/lib/god-source-index.json?ref="+head,credential)
+  const targetRaw=await awaitMakerProposal(request,signal=>makerGithubRead(
+   "/contents/lib/god-source-index.json?ref="+head,credential,signal))
   const targetJson=textFromGithub(targetRaw,1_000_000)
   let parsedTargets:unknown
   try{parsedTargets=JSON.parse(targetJson)}
@@ -146,7 +147,7 @@ export async function nativeMakerTextExecution(
   if(!relevant.length)
    throw new MakerExecutionError("Er kon geen relevante broncontext worden gevonden.",422)
   const aiEngine=model(ai)
-  const selectionRaw=await aiEngine.run("@cf/meta/llama-3.3-70b-instruct-fp8-fast",{
+  const selectionRaw=await awaitMakerProposal(request,()=>aiEngine.run("@cf/meta/llama-3.3-70b-instruct-fp8-fast",{
    messages:[
     {role:"system",content:[
      "Je selecteert bronbestanden voor de Up Till Dawn God Mode programmeerassistent.",
@@ -157,19 +158,20 @@ export async function nativeMakerTextExecution(
     ].join(" ")},
     {role:"user",content:JSON.stringify({request:body.data.message,candidates:relevant})}
    ],response_format:{type:"json_object"},max_tokens:1200,temperature:.05
-  })
+  }))
   const chosen=selection.safeParse(parseModelReply(selectionRaw))
   if(!chosen.success)
    throw new MakerExecutionError("De AI kon geen geldige bronselectie maken.",502)
   const exists=new Set(data.tree.filter(x=>x.type==="blob").map(x=>x.path))
-  const picked=[...new Set(chosen.data.paths)].filter(path=>exists.has(path))
-  if(!picked.length)
-   throw new MakerExecutionError("De geselecteerde bronbestanden bestaan niet meer op main.",409)
+  const picked=[...new Set(chosen.data.paths)]
+  const offered=new Set(relevant.map(candidate=>candidate.path))
+  if(picked.some(path=>!offered.has(path)))
+   throw new MakerExecutionError("De AI koos een bestand buiten de aangeboden broncontext.",409)
   const files:Array<{path:string;content:string}>=[]
   let size=0
   for(const path of picked){
-   const response=await makerGithubRead("/contents/"+path.split("/").map(encodeURIComponent).join("/")+
-    "?ref="+head,credential)
+   const response=await awaitMakerProposal(request,signal=>makerGithubRead("/contents/"+path.split("/").map(encodeURIComponent).join("/")+
+    "?ref="+head,credential,signal))
    const text=textFromGithub(response,MAX_SOURCE_BYTES)
    const bytes=new TextEncoder().encode(text).length
    if(size+bytes>MAX_CONTEXT_BYTES)continue
@@ -178,7 +180,7 @@ export async function nativeMakerTextExecution(
   if(!files.length)
    throw new MakerExecutionError("De geselecteerde broncontext is te groot.",413)
   const prefix=migrationPrefix()
-  const answer=await aiEngine.run("@cf/meta/llama-3.3-70b-instruct-fp8-fast",{
+  const answer=await awaitMakerProposal(request,()=>aiEngine.run("@cf/meta/llama-3.3-70b-instruct-fp8-fast",{
    messages:[
     {role:"system",content:[
      "Je bent de AI tekstuitvoering van Up Till Dawn God Mode.",
@@ -198,7 +200,7 @@ export async function nativeMakerTextExecution(
      request:body.data.message,base:head,files
     })}
    ],response_format:{type:"json_object"},max_tokens:8000,temperature:.1
-  })
+  }))
   const result=proposal.safeParse(parseModelReply(answer))
   if(!result.success)
    throw new MakerExecutionError("De AI gaf geen geldig uitvoervoorstel.",502)
@@ -222,6 +224,7 @@ export async function nativeMakerTextExecution(
   }
   // Mark an error report only after the proposal passes ALL source and model
   // validations; the database separately checks Maker authorization.
+  if(request.signal.aborted)throw new MakerProposalWaitError(408)
   if(body.data.errorReportId){
    const {error}=await db.rpc("upt_god_error_report_mark_working",{
     p_token:token,p_report:body.data.errorReportId
@@ -232,6 +235,7 @@ export async function nativeMakerTextExecution(
    changes:result.data.changes,selectedFiles:files.map(x=>x.path),
    sourceSelection:chosen.data.answer})
  }catch(error){
+  if(error instanceof MakerProposalWaitError)return makerJson({error:error.message},error.status)
   if(error instanceof ManagedGodGitHubError)return makerJson({error:error.message},503)
   return makerError(error)
  }

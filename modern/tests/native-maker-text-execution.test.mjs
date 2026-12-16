@@ -190,3 +190,33 @@ test("deploy candidate denies Maker text-execution before any GitHub/AI or Main 
  assert.deepEqual(await response.json(),{error:"migration_writes_disabled"})
  assert.equal(original,0)
 })
+
+test('Maker model selection cannot read an existing but unoffered file',async()=>{
+ const outside='docs/unrelated-samples.md'
+ const f=makeDb(),n=network({tree:[file,outside]})
+ const seen=[]
+ try{
+  const result=await call(f,{message:"Fix Admin crash"},aiEngine({selected:[file,outside],seen}))
+  assert.equal(result.status,409)
+  assert.equal(seen.length,1)
+  assert.ok(!n.seen.some(x=>x.url.endsWith(outside+'?ref='+SHA)))
+  assert.deepEqual(f.calls.map(x=>x.name),['upt_god_session_valid','upt_god_repository_secret'])
+ }finally{n.restore()}
+})
+test('disconnecting during AI selection ignores the late reply and does not mark a Maker incident',async()=>{
+ const f=makeDb(),n=network(),controller=new AbortController()
+ const report="33333333-3333-4333-8333-333333333333"
+ const req=new Request(requests({message:'Fix Admin crash',errorReportId:report}),{signal:controller.signal})
+ const calls=[]
+ try{
+  const result=await nativeMakerTextExecution(f.db,req,token,{SUPABASE_URL:qa},{run:async(_,args)=>{
+   calls.push(args)
+   controller.abort()
+   return {response:{answer:'Late reply',paths:[file]}}
+  }})
+  assert.equal(result.status,408)
+  assert.equal(calls.length,1)
+  assert.deepEqual(f.calls.map(x=>x.name),['upt_god_session_valid','upt_god_repository_secret'])
+  assert.equal(n.seen.filter(entry=>entry.url.includes('/contents/')).length,1)
+ }finally{n.restore()}
+})

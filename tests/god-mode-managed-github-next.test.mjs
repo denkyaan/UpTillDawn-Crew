@@ -238,6 +238,21 @@ test('Next Maker source and SQL metadata use local read-only access without exte
   assert.equal(sourceReads.filter(url=>url.includes('/git/ref/')).length,1,'review does not overwrite the draft base with a fresh Main head')
   assert.equal((await GET(request('?purpose=proposal&ref=invalid'))).status,400)
   assert.equal(sourceReads.length,5)
+  const controller=new AbortController()
+  let cancelledCalls=0
+  globalThis.__makerBindings={...bindings,AI:{async run(){
+   cancelledCalls++
+   controller.abort()
+   return {response:{answer:'Late response',paths:[draftFile]}}
+  }}}
+  const beforeSource=sourceReads.length
+  const stopped=await TEXT(new Request('https://crew.uptilldawn.workers.dev/api/god/text-execution',{
+   method:'POST',headers:{'Content-Type':'application/json'},signal:controller.signal,
+   body:JSON.stringify({message:'Pas de titel in layout aan.'})
+  }))
+  assert.equal(stopped.status,408)
+  assert.equal(cancelledCalls,1)
+  assert.equal(sourceReads.length-beforeSource,2,'a late answer must not start any source content reads')
   globalThis.__makerBindings=bindings
   globalThis.__makerRpc=draftPrior
   assert.ok(names.includes('upt_god_session_valid'))
