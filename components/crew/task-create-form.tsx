@@ -7,13 +7,21 @@ import type {SupportedUiLocale} from '@/lib/locale-preferences'
 const saved={nl:'Taak opgeslagen.',fr:'Tâche enregistrée.',en:'Task saved.',de:'Aufgabe gespeichert.'}
 const refresh={nl:'Taken opnieuw laden',fr:'Recharger les tâches',en:'Reload tasks',de:'Aufgaben neu laden'}
 
-export function TaskCreateForm({createAction,locale,children,className,submitLabel,submitClassName,keepValues=false}:{
- createAction:(form:FormData)=>Promise<unknown>;locale:SupportedUiLocale
- children:ReactNode;className:string;submitLabel:string;submitClassName:string;keepValues?:boolean
-}){
+type WriteFormProps={
+ createAction:(form:FormData)=>Promise<unknown>;children:ReactNode;className?:string
+ submitLabel:string;submitClassName:string;keepValues?:boolean
+}
+type FormMessages={saved:string;unknown:string;refresh:string;errors?:Readonly<Record<string,string>>}
+type Feedback='ready'|'saving'|'saved'|'unconfirmed'|{error:string}
+
+export function TaskCreateForm({locale,...props}:WriteFormProps&{locale:SupportedUiLocale}){
+ return <ConfirmedWriteForm {...props} messages={{saved:saved[locale],unknown:driverTripSaveCopy[locale],refresh:refresh[locale]}}/>
+}
+
+export function ConfirmedWriteForm({createAction,children,className,submitLabel,submitClassName,keepValues=false,messages}:WriteFormProps&{messages:FormMessages}){
  const busy=useRef(false)
  const blocked=useRef(false)
- const [state,setState]=useState<'ready'|'saving'|'saved'|'unconfirmed'>('ready')
+ const [state,setState]=useState<Feedback>('ready')
  async function submit(event:FormEvent<HTMLFormElement>){
   event.preventDefault()
   if(busy.current||blocked.current)return
@@ -21,6 +29,7 @@ export function TaskCreateForm({createAction,locale,children,className,submitLab
   const data=new FormData(form)
   busy.current=true
   setState('saving')
+  let code:unknown
   try{
    const result=await createAction(data)
    if(result&&typeof result==='object'&&'saved' in result&&result.saved===true){
@@ -28,18 +37,26 @@ export function TaskCreateForm({createAction,locale,children,className,submitLab
     setState('saved')
     return
    }
-  }catch{/* An interrupted request does not prove that the task was not created. */}
-  finally{busy.current=false}
+   if(result&&typeof result==='object'&&'code' in result)code=result.code
+  }catch(error){
+   if(error instanceof Error)code=error.cause
+  }finally{busy.current=false}
+  if(typeof code==='string'&&messages.errors&&Object.hasOwn(messages.errors,code)){
+   setState({error:messages.errors[code]})
+   return
+  }
+  // An interrupted request does not prove that the change was rejected.
   blocked.current=true
   setState('unconfirmed')
  }
  return <form method="post" onSubmit={submit} className={className} aria-busy={state==='saving'}>
   <fieldset className="contents" disabled={state==='saving'}>{children}</fieldset>
   <button type="submit" className={submitClassName} disabled={state==='saving'||state==='unconfirmed'}>{submitLabel}</button>
-  {state==='saved'&&<p data-no-translate role="status" className="md:col-span-2">{saved[locale]}</p>}
+  {state==='saved'&&<p data-no-translate role="status" className="md:col-span-2">{messages.saved}</p>}
+  {typeof state==='object'&&<p data-no-translate role="alert" className="md:col-span-2">{state.error}</p>}
   {state==='unconfirmed'&&<div data-no-translate className="space-y-2 md:col-span-2">
-   <p role="alert">{driverTripSaveCopy[locale]}</p>
-   <button type="button" className="underline" onClick={()=>window.location.reload()}>{refresh[locale]}</button>
+   <p role="alert">{messages.unknown}</p>
+   <button type="button" className="underline" onClick={()=>window.location.reload()}>{messages.refresh}</button>
   </div>}
  </form>
 }

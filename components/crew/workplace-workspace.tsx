@@ -1,3 +1,5 @@
+import {ConfirmedWriteForm} from '@/components/crew/task-create-form'
+import {responsibleAssignmentFormCopy} from '@/lib/crew/responsible-assignment-result'
 
 import {operationalClock} from '@/lib/events/operational-clock'
 import {CatalogNumberField} from '@/components/crew/workplace-catalog-inventory'
@@ -44,6 +46,7 @@ export async function WorkplaceWorkspace({searchParams,workspace="crew"}:{search
   const params=searchParams?await searchParams:{}
   const contextHref=(slug:string)=>workspace==="administration"?administrationRoute(slug):"/"+slug
   const locale=await requestUiLocale()
+  const responsibilityCopy=responsibleAssignmentFormCopy(locale)
   const s=await createClient()
   const current=await getCurrentUser()
   if(!current)return null
@@ -610,11 +613,10 @@ export async function WorkplaceWorkspace({searchParams,workspace="crew"}:{search
                         {person.full_name||'Naam ontbreekt'}{person.id===user.id?' (jij)':''}
                       </span>
                       {isAdmin&&person.role==='responsible_lead'&&<AdminOnly>
-                        <form action={demoteResponsibleToStaff}>
+                        <ConfirmedWriteForm createAction={demoteResponsibleToStaff} messages={responsibilityCopy} submitLabel="PERSONEEL MAKEN" submitClassName="rounded-lg border px-3 py-2 text-xs font-bold">
                           <input type="hidden" name="workplace_id" value={workplace.id}/>
                           <input type="hidden" name="user_id" value={person.id}/>
-                          <button className="rounded-lg border px-3 py-2 text-xs font-bold">PERSONEEL MAKEN</button>
-                        </form>
+                          </ConfirmedWriteForm>
                       </AdminOnly>}
                     </div>
                   )}</div>
@@ -637,7 +639,7 @@ export async function WorkplaceWorkspace({searchParams,workspace="crew"}:{search
                 : <p className="mt-2 text-sm text-muted-foreground">Nog niemand ingepland op deze werkplek.</p>}
             </section>
 
-            {isAdmin&&crew.length>0&&<AdminOnly><form action={assignResponsible} className="flex flex-col gap-2 sm:flex-row">
+            {isAdmin&&crew.length>0&&<AdminOnly><ConfirmedWriteForm createAction={assignResponsible} messages={responsibilityCopy} className="flex flex-col gap-2 sm:flex-row" submitLabel="VERANTWOORDELIJKHEID TOEWIJZEN" submitClassName="rounded-lg border px-3 py-2 font-semibold">
               <input type="hidden" name="workplace_id" value={workplace.id}/>
               <select name="user_id" required className="min-w-0 flex-1 rounded-lg border bg-background p-2">
                 <option value="">Kies toegewezen persoon…</option>
@@ -648,8 +650,7 @@ export async function WorkplaceWorkspace({searchParams,workspace="crew"}:{search
                   </option>
                 })}
               </select>
-              <button className="rounded-lg border px-3 py-2 font-semibold">VERANTWOORDELIJKHEID TOEWIJZEN</button>
-            </form></AdminOnly>}
+              </ConfirmedWriteForm></AdminOnly>}
           </div>
         </article>
       })}

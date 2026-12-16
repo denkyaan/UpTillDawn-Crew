@@ -1,6 +1,7 @@
 // Eighth source-exact original action wave: event creation, safe staffing,
 // responsible coverage and lifecycle state. Same screens; QA writes disabled.
 import {z} from "zod"
+import {confirmResponsibleAssignment,ResponsibleAssignmentFailure,responsibleAssignmentFailure} from "../../../lib/crew/responsible-assignment-result.ts"
 import {eventWorkplaceRecoveryPath} from "../../../lib/events/event-command-navigation.ts"
 import {tryEventWorkplaceSetup} from "../../../lib/events/workplace-setup.ts"
 import {fetchFacebookEventInfo} from "../../../lib/facebook-event.ts"
@@ -130,14 +131,10 @@ async function assignCrewShift(fd:FormData,db:any){
  })
  return error
 }
-async function assignResponsible(fd:FormData,db:any){
- requireValid(await db.rpc("upt_admin_set_responsible_assignment",{
-  p_workplace:uuid(fd.get("workplace_id")),p_user:uuid(fd.get("user_id")),p_assign:true
- }))
-}
-async function demoteResponsible(fd:FormData,db:any){
- requireValid(await db.rpc("upt_admin_set_responsible_assignment",{
-  p_workplace:uuid(fd.get("workplace_id")),p_user:uuid(fd.get("user_id")),p_assign:false
+async function setResponsible(fd:FormData,db:NativeAdminActionDb,assign:boolean){
+ const workplace=uuid(fd.get("workplace_id")),user=uuid(fd.get("user_id"))
+ await confirmResponsibleAssignment(()=>db.rpc("upt_admin_set_responsible_assignment",{
+  p_workplace:workplace,p_user:user,p_assign:assign,
  }))
 }
 export async function megaCrewEventResponse(
@@ -210,12 +207,13 @@ export async function megaCrewEventResponse(
     if(error)return capacityActionFailure(error)??fail()
     break
    }
-   case "assignResponsible":await assignResponsible(fd,client);break
-   case "demoteResponsibleToStaff":await demoteResponsible(fd,client);break
+   case "assignResponsible":await setResponsible(fd,client,true);return done({saved:true})
+   case "demoteResponsibleToStaff":await setResponsible(fd,client,false);return done({saved:true})
    default:return failure(404,"unknown_action")
   }
   return done()
- }catch{
+ }catch(error){
+  if(error instanceof ResponsibleAssignmentFailure)return responsibleAssignmentFailure(req,error)
   if(selected.endsWith("WithState"))
    return done({error:selected.includes("restore")?"Evenement herstellen mislukt.":"Evenement archiveren mislukt."})
   return fail()

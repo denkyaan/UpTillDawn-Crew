@@ -180,10 +180,15 @@ test("event creation preserves exactly one save and focuses recovery on transpor
 test("responsible assignment and demotion use exactly one atomic signed RPC and fail closed",async()=>{
  for(const [name,assign] of [["uptilldawn.ts#assignResponsible",true],["uptilldawn.ts#demoteResponsibleToStaff",false]]){
   const fields={workplace_id:workplace,user_id:target},action=id(name)
-  for(const options of [{},{admin:false},{rpcError:{message:"rejected"}}]){
+  for(const options of [{},{admin:false},{rpcError:{code:"P0001",message:"rejected"}},{rpcError:{code:"FETCH_ERROR",message:"private fixture details"}}]){
    const f=fixture(options)
    const r=await megaCrewEventResponse(post(name,fields),f.db,action)
-   assert.equal(r.status,options.admin===false||options.rpcError?422:200,name)
+   assert.equal(r.status,options.rpcError?.code==="FETCH_ERROR"?409:options.admin===false||options.rpcError?422:200,name)
+   if(r.status===409){
+    const body=await r.json()
+    assert.equal(body.code,"responsible_assignment_unknown")
+    assert.doesNotMatch(body.error,/private fixture details/)
+   }
    assert.deepEqual(f.calls.filter(x=>x[0]==="rpc"&&x[1]==="upt_admin_set_responsible_assignment"),
     options.admin===false?[]:[["rpc","upt_admin_set_responsible_assignment",{p_workplace:workplace,p_user:target,p_assign:assign}]],name)
    assert.equal(f.calls.some(x=>["from","insert","update","upsert","delete"].includes(x[0])||

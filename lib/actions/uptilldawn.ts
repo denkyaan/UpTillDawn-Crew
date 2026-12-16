@@ -13,7 +13,7 @@ import { redirect } from 'next/navigation'
 import { z } from 'zod'
 import { drivingRouteGeoapify, geocodeGeoapify } from '@/lib/geoapify'
 import { fetchFacebookEventInfo } from '@/lib/facebook-event'
-import { responsibleHasConflict } from '@/lib/responsible-coverage'
+import {confirmResponsibleAssignment,ResponsibleAssignmentFailure} from '@/lib/crew/responsible-assignment-result'
 import { workplaceCapacityError, workplaceCapacityIsValid } from '@/lib/workplace-capacity'
 import { declineRequiresReason } from '@/lib/crew-self-service'
 import {emergencyDialNumber} from '@/lib/emergency-mode'
@@ -357,131 +357,32 @@ export async function assignAvailableCrewShift(fd:FormData){
  shiftMutationCheck(error)
  await revalidatePath('/events');await revalidatePath('/shifts');await revalidatePath('/workplaces');await revalidatePath('/operations');await revalidatePath('/tasks');await revalidatePath('/briefings')
 }
+async function setResponsibleAssignment(fd:FormData,assign:boolean){
+ const {s}=await adminClient()
+ const workplace=uuid.parse(fd.get('workplace_id'))
+ const user=uuid.parse(fd.get('user_id'))
+ try{
+  await confirmResponsibleAssignment(()=>s.rpc('upt_admin_set_responsible_assignment',{
+   p_workplace:workplace,p_user:user,p_assign:assign,
+  }))
+ }catch(error){
+  if(error instanceof ResponsibleAssignmentFailure)return {code:'responsible_assignment_'+error.kind}
+  throw error
+ }
+ await revalidatePath('/workplaces')
+ await revalidatePath('/events')
+ await revalidatePath('/operations')
+ await revalidatePath('/tasks')
+ await revalidatePath('/briefings')
+ await revalidatePath('/personnel')
+ if(!assign)await revalidatePath('/')
+ return {saved:true} as const
+}
 export async function assignResponsible(fd:FormData){
- const {s,user}=await adminClient()
- const workplace_id=uuid.parse(fd.get('workplace_id'))
- const user_id=uuid.parse(fd.get('user_id'))
- const [
-  {data:p,error:profileError},
-  {data:w,error:wError},
-  {data:assignedShifts,error:shiftError},
-  {data:allUserShifts,error:allUserShiftsError},
-  {data:responsibleAssignments,error:responsibleAssignmentsError},
- ]=await Promise.all([
-  s.rpc('upt_admin_profiles').select('approved,role').eq('id',user_id).single(),
-  s.from('workplaces').select('event_id,is_active').eq('id',workplace_id).single(),
-  s.from('shifts').select('workplace_id,scheduled_start,scheduled_end').eq('workplace_id',workplace_id).eq('user_id',user_id).neq('status','cancelled').neq('response_status','declined'),
-  s.from('shifts').select('workplace_id,scheduled_start,scheduled_end').eq('user_id',user_id).neq('status','cancelled').neq('response_status','declined'),
-  s.from('responsible_assignments').select('workplace_id').eq('user_id',user_id),
- ])
- check(profileError);check(wError);check(shiftError);check(allUserShiftsError);check(responsibleAssignmentsError)
- if(!w||!w.is_active)throw new Error('Werkplek niet gevonden of niet actief.')
- if(!p?.approved)throw new Error('Selecteer een goedgekeurd personeelslid.')
- if(!assignedShifts?.length)throw new Error('Deze persoon heeft geen dienst op deze werkplek.')
-
- const otherResponsibleWorkplaces=new Set(
-  (responsibleAssignments||[])
-   .map(row=>row.workplace_id)
-   .filter(id=>id!==workplace_id)
- )
- const existingResponsibleIntervals=(allUserShifts||[])
-  .filter(shift=>otherResponsibleWorkplaces.has(shift.workplace_id))
-  .map(shift=>({
-   userId:user_id,
-   workplaceId:shift.workplace_id,
-   startsAt:Date.parse(shift.scheduled_start),
-   endsAt:Date.parse(shift.scheduled_end),
-  }))
- for(const shift of assignedShifts){
-  const candidate={
-   userId:user_id,
-   workplaceId:workplace_id,
-   startsAt:Date.parse(shift.scheduled_start),
-   endsAt:Date.parse(shift.scheduled_end),
-  }
-  if(responsibleHasConflict(candidate,existingResponsibleIntervals)){
-   throw new Error('Deze persoon is tijdens deze dienst al verantwoordelijk op een andere werkplek.')
-  }
- }
-
- if(p.role==='staff'){
-  const {error:roleError}=await s.rpc('upt_admin_set_account',{
-   p_user:user_id,
-   p_approved:true,
-   p_role:'responsible_lead',
-  })
-  check(roleError)
- }
- const eventRole=p.role==='admin'?'admin':'responsible_lead'
- const {error:membershipError}=await s.from('event_members').upsert({
-  event_id:w.event_id,
-  user_id,
-  event_role:eventRole,
- },{onConflict:'event_id,user_id'})
- check(membershipError)
- const {error}=await s.from('responsible_assignments').upsert({
-  event_id:w.event_id,
-  workplace_id,
-  user_id,
-  assigned_by:user.id,
- },{onConflict:'workplace_id,user_id'})
- check(error)
- await revalidatePath('/workplaces');await revalidatePath('/events');await revalidatePath('/tasks');await revalidatePath('/briefings');await revalidatePath('/operations');await revalidatePath('/personnel')
+ return await setResponsibleAssignment(fd,true)
 }
 export async function demoteResponsibleToStaff(fd:FormData){
- const {s}=await adminClient()
- const workplaceId=uuid.parse(fd.get('workplace_id'))
- const userId=uuid.parse(fd.get('user_id'))
- const [
-  {data:workplace,error:workplaceError},
-  {data:profile,error:profileError},
-  {data:assignment,error:assignmentError},
- ]=await Promise.all([
-  s.from('workplaces').select('event_id').eq('id',workplaceId).single(),
-  s.rpc('upt_admin_profiles').select('role,approved').eq('id',userId).single(),
-  s.from('responsible_assignments').select('event_id,workplace_id,user_id').eq('workplace_id',workplaceId).eq('user_id',userId).maybeSingle(),
- ])
- check(workplaceError);check(profileError);check(assignmentError)
- if(!workplace||!assignment)throw new Error('Verantwoordelijke toewijzing niet gevonden.')
- if(profile?.role==='admin')throw new Error('Een beheerder kan hier niet naar personeel worden omgezet.')
- const {error:deleteError}=await s.from('responsible_assignments')
-  .delete()
-  .eq('workplace_id',workplaceId)
-  .eq('user_id',userId)
- check(deleteError)
- const [{data:eventAssignments,error:eventAssignmentsError},{data:allAssignments,error:allAssignmentsError}]=await Promise.all([
-  s.from('responsible_assignments').select('workplace_id').eq('event_id',workplace.event_id).eq('user_id',userId).limit(1),
-  s.from('responsible_assignments').select('workplace_id').eq('user_id',userId).limit(1),
- ])
- check(eventAssignmentsError);check(allAssignmentsError)
- if(!eventAssignments?.length){
-  const {error:membershipError}=await s.from('event_members')
-   .update({event_role:'employee'})
-   .eq('event_id',workplace.event_id)
-   .eq('user_id',userId)
-   .eq('event_role','responsible_lead')
-  check(membershipError)
- }
- if(profile?.role==='responsible_lead'&&!allAssignments?.length){
-  const {error:roleError}=await s.rpc('upt_admin_set_account',{
-   p_user:userId,
-   p_approved:profile.approved===true,
-   p_role:'staff',
-  })
-  check(roleError)
-  const {error:membershipsError}=await s.from('event_members')
-   .update({event_role:'employee'})
-   .eq('user_id',userId)
-   .eq('event_role','responsible_lead')
-  check(membershipsError)
- }
- await revalidatePath('/workplaces')
- await revalidatePath('/events')
- await revalidatePath('/operations')
- await revalidatePath('/tasks')
- await revalidatePath('/briefings')
- await revalidatePath('/personnel')
- await revalidatePath('/')
+ return await setResponsibleAssignment(fd,false)
 }
 export async function createShift(fd:FormData){
  const {s}=await adminClient()
