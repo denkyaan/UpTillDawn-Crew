@@ -26,10 +26,10 @@ function crossSite(request:Request){
 
 async function authenticatedClient(){
   const s=await createClient()
-  const {data:{user}}=await s.auth.getUser()
-  if(!user)return {s,user:null,approved:false}
-  const {data:approved}=await s.rpc('upt_is_approved')
-  return {s,user,approved:approved===true}
+  const {data:{user},error:sessionError}=await s.auth.getUser()
+  if(sessionError||!user)return {s,user:null,approved:false}
+  const {data:approved,error:approvalError}=await s.rpc('upt_is_approved')
+  return {s,user,approved:!approvalError&&approved===true}
 }
 
 export async function GET(request:Request){
@@ -46,7 +46,8 @@ export async function GET(request:Request){
     .maybeSingle()
 
   if(error)return Response.json({error:'Foutrapport kon niet worden geladen.'},{status:500})
-  if(!data)return Response.json({error:'Foutrapport niet gevonden.'},{status:404})
+  if(!data||typeof data.id!=='string'||data.id.toLowerCase()!==id.toLowerCase())
+    return Response.json({error:'Foutrapport niet gevonden.'},{status:404})
   return Response.json({report:data},{headers:{'Cache-Control':'no-store'}})
 }
 

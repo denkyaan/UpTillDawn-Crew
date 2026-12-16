@@ -1,0 +1,137 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import {registerHooks} from 'node:module'
+
+const source=new URL('../app/api/error-reports/route.ts',import.meta.url).href
+const slot=Symbol.for('upt.error-report.route.fixture')
+const state='globalThis[Symbol.for("upt.error-report.route.fixture")]'
+const bridge=(script)=>({url:'data:text/javascript,'+encodeURIComponent(script),shortCircuit:true})
+const imports=registerHooks({resolve(id,context,next){
+ if(context.parentURL===source){
+  if(id==='@opennextjs/cloudflare')return bridge('export const getCloudflareContext=()=>'+state+'.context()')
+  if(id==='@/lib/supabase/crew-server')return bridge('export const createClient=async()=>'+state+'.db')
+  if(id==='@/lib/error-report-ai')return bridge('export const processErrorReport=(...args)=>'+state+'.process(...args)')
+  if(id==='@/lib/strict-json-body'||id==='@/lib/error-ai-diagnostic-context')return next(new URL('../../../lib/'+id.split('/').at(-1)+'.ts',source).href,context)
+ }
+ return next(id,context)
+}})
+const {GET,POST}=await import(source).finally(()=>imports.deregister())
+
+const actor={id:'11111111-2222-4333-8444-555555555555'}
+const report='22222222-3333-4444-8555-666666666666'
+const unsought='33333333-4444-4555-8666-777777777777'
+const origin='https://crew.fixture.invalid'
+const valid={route:'/personnel?private=fixture',errorMessage:'Synthetic report error'}
+function request(method,body,options={}){
+ return new Request(origin+'/api/error-reports'+(options.query??''),{
+  method,headers:{origin:options.origin??origin,'content-type':'application/json'},
+  ...(method==='POST'?{body:typeof body==='string'?body:JSON.stringify(body)}:{}),
+ })
+}
+function fixture(t,opts={}){
+ const calls=[],jobs=[],scheduled=[]
+ const db={
+  auth:{getUser:async()=>opts.auth??{data:{user:actor},error:null}},
+  rpc:async(name,args)=>{
+   calls.push([name,args])
+   if(name==='upt_is_approved')return opts.approval??{data:true,error:null}
+   return opts.saved??{data:{id:report,deduplicated:true},error:null}
+  },
+  from(table){
+   calls.push(['from',table])
+   return {select:()=>({eq:(key,id)=>{calls.push(['filter',key,id]);return {
+    maybeSingle:async()=>opts.read??{data:{id:report,status:'reported'},error:null},
+   }}})}
+  },
+ }
+ const ai={fixture:true}
+ globalThis[slot]={db,context:()=>{
+  if(opts.noContext)throw Error('Local runtime')
+  return {env:{AI:ai},ctx:{waitUntil:promise=>scheduled.push(promise)}}
+ },process:async (...args)=>{jobs.push(args)}}
+ t.after(()=>delete globalThis[slot])
+ return {calls,jobs,scheduled,db,ai}
+}
+for(const [title,options,status,calls] of [
+ ['a missing signed account',{auth:{data:{user:null},error:null}},401,0],
+ ['a failed session check',{auth:{data:{user:actor},error:{message:'unavailable'}}},401,0],
+ ['a failed approval check',{approval:{data:true,error:{message:'unavailable'}}},401,1],
+ ['a denied approval',{approval:{data:false,error:null}},401,1],
+]){
+ test('error report intake handles '+title+' before loading or storing reports',async t=>{
+  const f=fixture(t,options)
+  assert.equal((await POST(request('POST',valid))).status,status)
+  assert.equal(f.calls.length,calls)
+  assert.deepEqual(f.jobs,[])
+ })
+}
+
+test('error report intake does not proceed across an unrelated origin',async t=>{
+ const f=fixture(t)
+ assert.equal((await POST(request('POST',valid,{origin:'https://other.fixture.invalid'}))).status,403)
+ assert.deepEqual(f.calls,[])
+})
+
+for(const [title,input,status] of [
+ ['malformed JSON','{not json',400],
+ ['malformed report fields',{route:'/',errorMessage:''},400],
+ ['a report above the byte limit',JSON.stringify({...valid,errorMessage:'x'.repeat(32768)}),413],
+]){
+ test('error report intake refuses '+title+' without saving or starting analysis',async t=>{
+  const f=fixture(t)
+  assert.equal((await POST(request('POST',input))).status,status)
+  assert.equal(f.calls.length,1)
+  assert.deepEqual(f.jobs,[])
+ })
+}
+
+test('a valid report is scoped, strips query details and schedules once after exact acknowledgement',async t=>{
+ const f=fixture(t)
+ const response=await POST(request('POST',valid))
+ assert.equal(response.status,202)
+ assert.equal(response.headers.get('cache-control'),'no-store')
+ assert.deepEqual(f.calls[1],['upt_report_client_error',{
+  p_route:'/personnel',p_error_name:'',p_error_message:valid.errorMessage,p_stack_trace:undefined,p_source:'manual',p_client_context:{},
+ }])
+ assert.equal((await response.json()).id,report)
+ assert.deepEqual(f.jobs,[[f.db,report,f.ai]])
+ assert.equal(f.scheduled.length,1)
+ await f.scheduled[0]
+})
+
+test('normal local execution reports only the exact stored ID even without a Cloudflare context',async t=>{
+ const f=fixture(t,{noContext:true})
+ assert.equal((await POST(request('POST',valid))).status,202)
+ assert.equal(f.jobs[0][1],report)
+ assert.equal(f.scheduled.length,0)
+})
+
+for(const [title,saved,status] of [
+ ['a rejected write',{data:null,error:{message:'fixture'}},400],
+ ['a missing write receipt',{data:null,error:null},500],
+ ['an invalid write receipt',{data:{id:'unknown'},error:null},500],
+]){
+ test('report intake never analyzes '+title,async t=>{
+  const f=fixture(t,{saved})
+  assert.equal((await POST(request('POST',valid))).status,status)
+  assert.equal(f.calls.length,2)
+  assert.deepEqual(f.jobs,[])
+ })
+}
+
+for(const [title,options,query,status] of [
+ ['invalid ID',{},'?id=wrong',400],
+ ['an unavailable read',{read:{data:null,error:{message:'fixture error'}}},'?id='+report,500],
+ ['a missing record',{read:{data:null,error:null}},'?id='+report,404],
+ ['a different record',{read:{data:{id:unsought,status:'reported'},error:null}},'?id='+report,404],
+ ['the requested record',{},'?id='+report,200],
+]){
+ test('the status lookup handles '+title+' without another write or analysis',async t=>{
+  const f=fixture(t,options)
+  const result=await GET(request('GET',null,{query}))
+  assert.equal(result.status,status)
+  if(status===200)assert.equal((await result.json()).report.id,report)
+  if(status!==400)assert.deepEqual(f.calls.at(-1),['filter','id',report])
+  assert.deepEqual(f.jobs,[])
+ })
+}
