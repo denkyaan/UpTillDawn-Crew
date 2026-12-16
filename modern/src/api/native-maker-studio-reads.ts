@@ -1,3 +1,4 @@
+import {readGodProviderHistory} from '../../../lib/god-studio-history.ts'
 import {readGodSourceFile} from '../../../lib/god-source-file.ts'
 import {GOD_SESSION_UNAVAILABLE,godSessionState} from "../../../lib/god-session-check.ts"
 import {readGodSourceWorkflowChecks} from "../../../lib/god-studio-workflow-checks.ts"
@@ -159,14 +160,9 @@ async function sourceRead(db:Db,token:string,request:Request,env:Env){
    github.read("/commits?sha=main&per_page=30"),
    github.read("/pulls?state=open&per_page=100")
   ])
-  if(!Array.isArray(commits)||!Array.isArray(pulls))
-   throw new StudioError("De versiegeschiedenis kon niet worden geladen.",503)
-  return reply({commits,pulls:pulls.filter(p=>{
-   if(!p||typeof p!=="object")return false
-   const head=(p as {head?:{ref?:string;repo?:{full_name?:string}}}).head
-   return head?.repo?.full_name===STUDIO_REPOSITORY&&
-    typeof head?.ref==="string"&&head.ref.startsWith("god-mode/")
-  })})
+  const history=readGodProviderHistory(commits,pulls,STUDIO_REPOSITORY)
+  if(!history)throw new StudioError("De versiegeschiedenis kon niet worden geladen.",503)
+  return reply(history)
  }
  if(action==="checks"){
   let sha:string

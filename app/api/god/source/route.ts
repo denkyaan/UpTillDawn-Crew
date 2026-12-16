@@ -1,3 +1,4 @@
+import {readGodProviderHistory} from '@/lib/god-studio-history'
 import {readGodSourceWorkflowChecks} from '@/lib/god-studio-workflow-checks'
 import {godEvidenceReadCredential,godPersonalWriteStatus,godProposalReadCredential,godGitHubConnectionStatus} from '@/lib/god-managed-github-read'
 import { z } from 'zod'
@@ -61,9 +62,13 @@ export async function GET(request: Request) {
     }
     if (action === 'history') {
       const {reader}=await sourceReader()
-      const commits = await reader.read<{sha: string; html_url: string; commit: {message: string; author: {date: string}}}[]>('/commits?sha=main&per_page=30')
-      const pulls = await reader.read<Pull[]>('/pulls?state=open&per_page=100')
-      return studioResponse({commits, pulls: pulls.filter(p => p.head.repo?.full_name === STUDIO_REPOSITORY && p.head.ref.startsWith('god-mode/'))})
+      const [commits,pulls]=await Promise.all([
+        reader.read<unknown>('/commits?sha=main&per_page=30'),
+        reader.read<unknown>('/pulls?state=open&per_page=100'),
+      ])
+      const history=readGodProviderHistory(commits,pulls,STUDIO_REPOSITORY)
+      if(!history)throw new StudioError('De versiegeschiedenis kon niet worden geladen.',503)
+      return studioResponse(history)
     }
     if (action === 'checks') {
       const sha = shaSchema.parse(params.get('sha'))

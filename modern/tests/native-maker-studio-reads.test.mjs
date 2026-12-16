@@ -137,13 +137,13 @@ test("incomplete GitHub source responses are retryable without exposing or accep
  }finally{globalThis.fetch=original}
 })
 test("history and workflow checks preserve source DTO and only retain God Mode PRs",async()=>{
- const f=fixture()
+ const f=fixture(),repoUrl="https://github.com/denkyaan/UpTillDawn-Crew"
  const original=globalThis.fetch
  globalThis.fetch=async (url)=>{
   const path=String(url)
-  if(path.includes("/commits?"))return Response.json([{sha,commit:{message:"ok"}}])
+  if(path.includes("/commits?"))return Response.json([{sha,html_url:repoUrl+"/commit/"+sha,commit:{message:"ok",author:{date:"2026-12-13T16:00:00Z",email:"fixture@example.test"}}}])
   if(path.includes("/pulls?"))return Response.json([
-   {number:2,head:{ref:"god-mode/preview",repo:{full_name:"denkyaan/UpTillDawn-Crew"}}},
+   {number:2,html_url:repoUrl+"/pull/2",title:"Review",head:{sha,ref:"god-mode/preview",repo:{full_name:"denkyaan/UpTillDawn-Crew"}}},
    {number:3,head:{ref:"feature/unrelated",repo:{full_name:"denkyaan/UpTillDawn-Crew"}}},
    {number:4,head:{ref:"god-mode/evil",repo:{full_name:"external/repo"}}}
   ])
@@ -158,7 +158,8 @@ test("history and workflow checks preserve source DTO and only retain God Mode P
   const history=await call(f,"/api/god/source?action=history")
   assert.equal(history.status,200)
   const body=await history.json()
-  assert.deepEqual(body.pulls.map(x=>x.number),[2])
+  assert.deepEqual(body.pulls,[{number:2,html_url:repoUrl+"/pull/2",title:"Review",head:{sha,ref:"god-mode/preview"}}])
+  assert.equal(JSON.stringify(body).includes("fixture@example.test"),false)
   const checks=await call(f,"/api/god/source?action=checks&sha="+sha)
   assert.equal(checks.status,200)
   const runs=(await checks.json()).runs
@@ -166,6 +167,14 @@ test("history and workflow checks preserve source DTO and only retain God Mode P
   assert.deepEqual(Object.keys(runs[0]).sort(),
    ["id","name","path","head_sha","status","conclusion","html_url","run_attempt"].sort())
   assert.equal((await call(f,"/api/god/source?action=checks&sha=invalid")).status,400)
+  for(const [commits,pulls,status] of [[[],[],200],[{message:"unavailable"},[],503],[[],[{}],503]]){
+   globalThis.fetch=async url=>Response.json(String(url).includes("/commits?")?commits:pulls)
+   const response=await call(f,"/api/god/source?action=history")
+   assert.equal(response.status,status)
+   assert.equal(response.headers.get("cache-control"),"no-store")
+   if(status===200)assert.deepEqual(await response.json(),{commits:[],pulls:[]})
+   else assert.equal(Object.hasOwn(await response.json(),"commits"),false)
+  }
  }finally{globalThis.fetch=original}
 })
 test("GitHub authentication errors fail closed with no credential in response",async()=>{

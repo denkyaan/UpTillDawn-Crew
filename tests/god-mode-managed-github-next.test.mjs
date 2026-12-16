@@ -189,6 +189,22 @@ test('Next Maker source and SQL metadata use local read-only access without exte
   }
   assert.equal(personalRead,0)
   assert.equal(requests.length,4)
+  const repoUrl='https://github.com/denkyaan/UpTillDawn-Crew'
+  const date='2026-12-13T16:00:00Z'
+  const commit={sha,html_url:repoUrl+'/commit/'+sha,commit:{message:'Fixture',author:{date}}}
+  const pull={number:2,html_url:repoUrl+'/pull/2',title:'Review',head:{sha,ref:'god-mode/review'}}
+  for(const malformed of [false,true]){
+   globalThis.fetch=async (url,options)=>{
+    assert.equal(options.method,'GET')
+    return Response.json(url.includes('/commits?')
+     ?[commit]
+     :malformed?{message:'unavailable'}:[{...pull,head:{...pull.head,repo:{full_name:'denkyaan/UpTillDawn-Crew'}}}])
+   }
+   const history=await GET(request('?action=history'))
+   assert.equal(history.status,malformed?503:200)
+   if(malformed)assert.equal(Object.hasOwn(await history.json(),'pulls'),false)
+   else assert.deepEqual(await history.json(),{commits:[commit],pulls:[pull]})
+  }
   globalThis.fetch=overviewFetch
   requests=[]
   globalThis.__makerBindings={...bindings,MAKER_GITHUB_ENVIRONMENT:'main'}
