@@ -1,6 +1,7 @@
 'use client'
 
 import {useEffect,useRef,useState} from 'react'
+import {withRequestDeadline} from '../../lib/request-deadline'
 import {readOperatorCatalogue,type OperatorCatalogue} from '../../lib/venue/operator-register-catalogue'
 import {earlierUnsubmittedTenders,createRegisterCheckoutHandoff,type CheckoutScope,type RegisterCheckoutTransport,type RegisterReceipt,type RegisterOrder} from '../../lib/venue/register-checkout-intent'
 
@@ -19,18 +20,11 @@ export function useStaffRegister<S extends CheckoutScope['station']>({actorId,sc
  const running=useRef(false)
 
  async function readCatalogue(signal:AbortSignal):Promise<Catalogue<S>|null>{
-  const request=new AbortController()
-  const cancel=()=>request.abort()
-  signal.addEventListener('abort',cancel,{once:true})
-  let timer:ReturnType<typeof setTimeout>|undefined
   try{
-   const data=await Promise.race([loadCatalogue(scope,request.signal),new Promise<null>(resolve=>{
-    timer=setTimeout(()=>{resolve(null);cancel()},8000)
-   })])
+   const data=await withRequestDeadline(8000,request=>loadCatalogue(scope,request),signal)
    const catalogue=readOperatorCatalogue(scope,data)
    return !signal.aborted&&catalogue?.station===scope.station?catalogue as Catalogue<S>:null
   }catch{return null}
-  finally{clearTimeout(timer);signal.removeEventListener('abort',cancel)}
  }
 
  async function load(signal:AbortSignal){
