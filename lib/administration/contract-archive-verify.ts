@@ -10,7 +10,7 @@ export async function verifyArchivedContractPdf(input:{
  pdfPath:string
  manifestPath:string
  client:ArchiveStorageClient
-}):Promise<{valid:true;manifest:ContractPdfManifest}>{
+}):Promise<{valid:true;manifest:ContractPdfManifest;pdf:Uint8Array}>{
  const {document,pdfPath,manifestPath,client}=input
  if(!isContractArchivePath(pdfPath)||!isContractArchivePath(manifestPath)||!pdfPath.endsWith(".pdf")||!manifestPath.endsWith(".json"))throw new Error("Invalid archive file types")
  const prefix=document.reference.replace(/^(artist|staff)-([0-9a-f-]{36})-v([1-9][0-9]*)$/i,(_match,type:string,id:string,version:string)=>type+"/"+id+"/v"+version+"/")
@@ -39,5 +39,5 @@ export async function verifyArchivedContractPdf(input:{
   actual.approvedAt!==expected.approvedAt){
   throw new Error("Contract archive manifest mismatch")
  }
- return {valid:true,manifest:expected}
+ return {valid:true,manifest:expected,pdf}
 }
