@@ -1,3 +1,4 @@
+import {confirmHandoverWrite,handoverUnconfirmedResponse} from '../../../lib/operations/handover-save-receipt.ts'
 import {confirmEmergencySave,EmergencySaveUnconfirmed,emergencySaveUnconfirmedResponse} from '../../../lib/events/emergency-save-confirmation.ts'
 // Fifth extracted original server-action wave: scheduling, attendance
 // availability, responsible handovers and emergency contacts.
@@ -160,18 +161,22 @@ export async function nativeRosterActionResponse(
    }
   }
   const cmd=originalRosterCommand(selected,args[0])
+  const once=(signal:AbortSignal)=>{
+   const pending=db.rpc(cmd.rpc,cmd.args)
+   type OptionalTransport=typeof pending&{
+    retry?:(enabled:boolean)=>OptionalTransport
+    abortSignal?:(signal:AbortSignal)=>OptionalTransport
+   }
+   const transport=pending as OptionalTransport
+   const single=transport.retry?.(false)??transport
+   return single.abortSignal?.(signal)??single
+  }
   if(cmd.rpc==="upt_upsert_event_emergency_information"){
-   const saved=await confirmEmergencySave(signal=>{
-    const request=db.rpc(cmd.rpc,cmd.args)
-    type OptionalTransport=typeof request&{
-     retry?:(enabled:boolean)=>OptionalTransport
-     abortSignal?:(signal:AbortSignal)=>OptionalTransport
-    }
-    const pending=request as OptionalTransport
-    const once=pending.retry?.(false)??pending
-    return once.abortSignal?.(signal)??once
-   },{signal:request.signal})
-   if(!saved)return fail(422,"action_failed")
+   if(!await confirmEmergencySave(once,{signal:request.signal}))return fail(422,"action_failed")
+  }else if(cmd.rpc==="upt_save_shift_handover"||cmd.rpc==="upt_accept_shift_handover"){
+   const result=await confirmHandoverWrite(cmd.rpc==="upt_save_shift_handover"?"save":"accept",once,{signal:request.signal})
+   if(result==="unconfirmed")return handoverUnconfirmedResponse(request)
+   if(result==="rejected")return fail(422,"action_failed")
   }else{
    const {error}=await db.rpc(cmd.rpc,cmd.args)
    if(error)return ((cmd.rpc==="upt_create_shift"||cmd.rpc==="upt_update_shift")?capacityActionFailure(error):null)??fail(422,"action_failed")

@@ -43,8 +43,8 @@ function setup({actor=uuid(3),approved=true,blocked=false,role='responsible_lead
    if(name==='upt_current_profile')return {data:[{approved,role,account_blocked:blocked}],error:null}
    if(name==='upt_current_effective_role')return {data:effective,error:null}
    calls.push([name,args])
-   if(stockReceipts.has(name)){
-    const pending=Promise.resolve({error,data:error?null:uuid(70)})
+   if(stockReceipts.has(name)||name==='upt_save_shift_handover'||name==='upt_accept_shift_handover'){
+    const pending=Promise.resolve({error,data:error||name==='upt_accept_shift_handover'?null:uuid(70)})
     return Object.assign(pending,{retry(value){assert.equal(value,false);return this},abortSignal(signal){assert.ok(signal instanceof AbortSignal);return this}})
    }
    return {error,data:name==='upt_manage_own_notification_inbox'?inboxCount:undefined}
@@ -81,10 +81,12 @@ test('Next handover acceptance requires a signed approved responsible; rejected 
   assert.deepEqual(state.effects,[])
  }
  const command=['upt_accept_shift_handover',{p_handover:uuid(5)}]
- const failed=setup({error:{code:'PGRST000'}})
- await assert.rejects(actions.acceptShiftHandover(form({handover_id:uuid(5)})),/Opslaan mislukt/)
- assert.deepEqual(failed,[command])
- assert.deepEqual(state.effects,[])
+ for(const [code,message] of [['P0001',/Opslaan mislukt/],['PGRST000',/Wijziging niet bevestigd/]]){
+  const failed=setup({error:{code}})
+  await assert.rejects(actions.acceptShiftHandover(form({handover_id:uuid(5)})),message)
+  assert.deepEqual(failed,[command])
+  assert.deepEqual(state.effects,[])
+ }
  const success=setup()
  await actions.acceptShiftHandover(form({handover_id:uuid(5)}))
  assert.deepEqual(success,[command])

@@ -39,7 +39,7 @@ function post(key,fields={},options={}){
   },body
  })
 }
-function fixture({signed=true,approved=true,blocked=false,admin=true,role="responsible_lead",effectiveRole=role,error=null,emergencyReceipt={data:null,error}}={}){
+function fixture({signed=true,approved=true,blocked=false,admin=true,role="responsible_lead",effectiveRole=role,error=null,emergencyReceipt={data:null,error},saveReceipt={data:handover,error},acceptReceipt={data:null,error}}={}){
  const calls=[]
  const db={
   auth:{getUser:async()=>({data:{user:signed?{id:user}:null},error:null})},
@@ -50,6 +50,8 @@ function fixture({signed=true,approved=true,blocked=false,admin=true,role="respo
    if(name==="upt_current_profile")return {data:[{approved,account_blocked:blocked,role}],error:null}
    if(name==="upt_current_effective_role")return {data:effectiveRole,error:null}
    if(name==="upt_upsert_event_emergency_information")return emergencyReceipt
+   if(name==="upt_save_shift_handover")return saveReceipt
+   if(name==="upt_accept_shift_handover")return acceptReceipt
    return {data:null,error}
   }
  }
@@ -195,5 +197,30 @@ test("Main emergency save reports an unknown result in all languages without rep
   assert.equal(body.code,"emergency_save_unconfirmed")
   assert.match(body.error,text)
   assert.equal(f.calls.filter(([rpc])=>rpc==="upt_upsert_event_emergency_information").length,1)
+ }
+})
+
+test("handover save and accept never refresh after a partial or malformed acknowledgement",async()=>{
+ const replies=[
+  ["saveReceipt",cases[3],{data:null,error:null}],
+  ["saveReceipt",cases[3],{data:handover}],
+  ["saveReceipt",cases[3],{data:"not-a-handover",error:null}],
+  ["acceptReceipt",cases[4],{data:null}],
+  ["acceptReceipt",cases[4],{data:handover,error:null}],
+  ["acceptReceipt",cases[4],{data:null,error:{code:"504",message:"fixture internal details"}}],
+ ]
+ const messages={nl:"Wijziging niet bevestigd",fr:"Modification non confirmée",en:"Change not confirmed",de:"Änderung nicht bestätigt"}
+ for(const locale of Object.keys(messages)){
+  for(const [option,[name,fields,rpc],reply] of replies){
+   const key=id(name),f=fixture({[option]:reply})
+   const response=await nativeRosterActionResponse(post(key,fields,{locale}),f.db,key)
+   assert.equal(response.status,409)
+   assert.equal(response.headers.get("cache-control"),"private, no-store")
+   const outcome=await response.json()
+   assert.equal(outcome.code,"handover_write_unconfirmed")
+   assert.ok(outcome.error.startsWith(messages[locale]))
+   assert.equal(outcome.refresh,undefined)
+   assert.equal(f.calls.filter(call=>call[0]===rpc).length,1)
+  }
  }
 })

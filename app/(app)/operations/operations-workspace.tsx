@@ -392,6 +392,7 @@ export async function OperationsWorkspace({searchParams,workspace='crew'}:{searc
         candidates={handoverCandidates}
         handovers={handovers}
         focusHandoverId={params.handover}
+        locale={locale}
       />
     </div>}
     {alertsUnavailable&&readRetry('alerts','Operationele controles konden niet worden geladen. Probeer opnieuw.',true)}
