@@ -35,6 +35,13 @@ const settlementCopy={
  en:['Equipment status is unavailable.','Check equipment status again'],
  de:['Der Materialstatus ist nicht verfügbar.','Materialstatus erneut prüfen'],
 }
+const mediaCopy={
+ nl:['Sommige bijlagen of bewijsfoto’s zijn nu niet beschikbaar.','Bijlagelinks opnieuw ophalen','Bekijk bewijsfoto'],
+ fr:['Certaines pièces jointes ou photos ne sont pas disponibles pour le moment.','Recharger les liens des pièces jointes','Voir la photo'],
+ en:['Some attachments or evidence photos are unavailable right now.','Reload attachment links','View evidence photo'],
+ de:['Einige Anhänge oder Beweisfotos sind zurzeit nicht verfügbar.','Links zu Anhängen neu laden','Beweisfoto ansehen'],
+}
+const attachmentPath='fixture/task-note.html',photoPath='fixture/proof.html'
 const issue=id(71),stock=id(72),movement=id(73)
 let origin
 const server=createServer(async(req,res)=>{
@@ -58,7 +65,8 @@ try{
     await ctx.addCookies([{name:'sb-127-auth-token',value:'base64-'+encode(session),url:origin},
      {name:'uptilldawn-language',value:locale,url:origin},{name:'uptilldawn-language-source',value:'account',url:origin}])
     await ctx.routeWebSocket('**/*',ws=>ws.close())
-    let materialMode='unavailable',settlementMode='healthy'
+    let materialMode='unavailable',settlementMode='healthy',mediaMode='stalled'
+    const mediaReads=[],openedMedia=[]
     let settlementReads=0
     const materialReads=[]
     const reads=[],actions=[]
@@ -68,6 +76,21 @@ try{
      if(loc.origin===origin&&!loc.pathname.startsWith('/api'))return r.continue()
      if(loc.origin!==database)return r.fulfill({status:404,json:{}})
      if(method==='OPTIONS')return r.fulfill({status:204,headers})
+     if(loc.pathname==='/storage/v1/object/sign/work-media'&&method==='POST'){
+      const input=r.request().postDataJSON()
+      assert.equal(input.expiresIn,300)
+      assert.deepEqual(input.paths,[attachmentPath,photoPath])
+      mediaReads.push(mediaMode)
+      if(mediaMode==='stalled')return
+      return r.fulfill({status:200,headers,json:input.paths.map(path=>mediaMode==='partial'&&path===photoPath
+       ?{path,error:'not available',signedURL:null}
+       :{path,error:null,signedURL:'/object/sign/work-media/'+path+'?token=fixture'})})
+     }
+     if(loc.pathname==='/storage/v1/object/sign/work-media/'+photoPath&&method==='GET'){
+      assert.equal(loc.searchParams.get('token'),'fixture')
+      openedMedia.push(photoPath)
+      return r.fulfill({status:200,headers,contentType:'text/html',body:'<main>Fixture proof file</main>'})
+     }
      if(['task_assignments','operational_checklists','work_attachments','checklist_items'].includes(key))reads.push([key,loc.search])
      if(method==='POST'&&/upt_(confirm_task_assignment|update_task_status|request_inventory_settlement|cancel_inventory_settlement)/.test(key))actions.push(key)
      const shift=(event_id)=>({event_id,workplace_id:post,scheduled_start:locTime(-1800000),scheduled_end:locTime(1800000)})
@@ -92,6 +115,8 @@ try{
       key==='events'?[{id:event,name:'Fixture event',start_at:locTime(-7200000),end_at:locTime(7200000)},{id:other,name:'Other event',start_at:locTime(-7200000),end_at:locTime(7200000)}]:
       key==='shifts'?[shift(event),shift(other)]:
       key==='task_assignments'?tasks:
+      key==='work_attachments'?[{id:id(74),task_id:target,storage_path:attachmentPath,mime_type:'text/html'}]:
+      key==='checklist_items'?[{id:id(75),checklist_id:check,label:'Fixture completed item',required:true,requires_photo:true,completed_at:locTime(-1000),completed_by:actorId,photo_path:photoPath}]:
       key==='inventory_issues'?[{id:issue,item_id:stock,user_id:actorId,quantity:4,outstanding_quantity:3,notes:null}]:
       key==='inventory_items'?[{id:stock,name:'Fixture assigned walkie'}]:
       key==='inventory_movements'?[{id:movement,item_id:stock,movement_type:'issued',notes:null,created_at:locTime(0),quantity:4}]:
@@ -113,6 +138,30 @@ try{
     await page.getByText('Fixture assigned walkie',{exact:true}).waitFor()
     await field.fill('2')
     const originalReads=reads.length
+    const [mediaWarning,retryMedia,proof]=mediaCopy[locale]
+    const links=page.locator('[data-staff-media-retry]')
+    const mediaNotice=links.filter({hasText:mediaWarning})
+    const linkRetry=mediaNotice.getByRole('button',{name:retryMedia,exact:true})
+    const proofLink=page.getByRole('link',{name:proof,exact:true})
+    await mediaNotice.waitFor({timeout:8000})
+    assert.equal(await proofLink.count(),0)
+    mediaMode='partial'
+    await touch(linkRetry)
+    const attachment=page.locator('a[href$="'+attachmentPath+'?token=fixture"]')
+    await attachment.waitFor()
+    await mediaNotice.waitFor()
+    assert.equal(await proofLink.count(),0)
+    mediaMode='healthy'
+    await touch(linkRetry)
+    await proofLink.waitFor()
+    await mediaNotice.waitFor({state:'hidden'})
+    assert.deepEqual(mediaReads,['stalled','partial','healthy'])
+    const [popup]=await Promise.all([page.waitForEvent('popup'),touch(proofLink)])
+    await popup.getByText('Fixture proof file',{exact:true}).waitFor()
+    await popup.close()
+    assert.deepEqual(openedMedia,[photoPath])
+    assert.equal(await field.inputValue(),'2')
+    assert.equal(reads.length,originalReads,'the attachment retry must not reload task data')
     const beforeRetry=materialReads.length
     materialMode='stalled'
     await touch(notice.getByRole('button',{name:retryMaterial,exact:true}))

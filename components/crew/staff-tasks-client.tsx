@@ -12,6 +12,7 @@ import {findResponsibleNotificationTarget,notificationTargetId,responsibleNotifi
 import {TaskControls} from "@/components/crew/task-controls"
 import {taskStatusLabel} from "@/lib/crew-task-copy"
 import {staffEquipmentLabel} from "@/lib/staff-equipment-copy"
+import {signedWorkMediaWithExpiry} from "@/lib/crew/signed-work-media"
 import {loadStaffEquipmentStatus} from "@/lib/staff-equipment-status"
 import {completeOperationalChecklistItem,reopenOperationalChecklistItem,requestInventorySettlement,cancelInventorySettlement} from "@/lib/actions/uptilldawn"
 import {activeUiLocale,LANGUAGE_APPLIED_EVENT,type SupportedUiLocale} from "@/lib/locale-preferences"
@@ -26,11 +27,19 @@ type Movement={id:string;item_id:string;movement_type:string;notes:string|null;c
 type Inventory={id:string;name:string}
 type Attachment={id:string;task_id:string;storage_path:string;mime_type:string|null}
 const translations={
- nl:{title:"Taken",loading:"Taken en werkmateriaal laden…",failed:"Taken konden niet worden geladen.",retry:"Opnieuw proberen",wait:"Taken zijn beschikbaar vanaf de start van je toegewezen shift.",noTasks:"Geen toegewezen taken.",confirm:"Wacht op bevestiging",check:"Operationele checklists",noCheck:"Geen checklists beschikbaar.",done:"KLAAR",open:"OPEN",complete:"PUNT VOLTOOIEN",reopen:"PUNT HEROPENEN",required:"VERPLICHT",photo:"FOTO VERPLICHT",proof:"Bekijk bewijsfoto",material:"Mijn materiaal",noMaterial:"Er staat momenteel geen materiaal op jouw naam.",outstanding:"Uitstaand",pending:"Melding wacht op controle",cancel:"MELDING ANNULEREN",note:"Notitie (optioneel)",quantity:"Aantal verwerken",returned:"RETOUR MELDEN",damaged:"BESCHADIGD MELDEN",missing:"VERMIST MELDEN",history:"Recente materiaalmeldingen",movements:"Recente materiaalmutaties",submitError:"Wijziging kon niet worden opgeslagen.",stateError:"Huidige status is tijdelijk niet beschikbaar.",attachments:"Bijlagen",openFile:"OPENEN",filePending:"Bijlage wacht op veiligheidscontrole",waiting:"Wacht op bevestiging",confirmed:"Bevestigd",event:"Evenement",workplace:"Werkplek",reload:"Vernieuwen"},
- fr:{title:"Tâches",loading:"Chargement des tâches et du matériel…",failed:"Impossible de charger les tâches.",retry:"Réessayer",wait:"Les tâches sont disponibles à partir du début de votre service.",noTasks:"Aucune tâche assignée.",confirm:"En attente de confirmation",check:"Checklists opérationnelles",noCheck:"Aucune checklist disponible.",done:"TERMINÉ",open:"OUVERT",complete:"TERMINER LE POINT",reopen:"ROUVRIR LE POINT",required:"OBLIGATOIRE",photo:"PHOTO OBLIGATOIRE",proof:"Voir la photo",material:"Mon matériel",noMaterial:"Aucun matériel à votre nom.",outstanding:"En attente",pending:"Déclaration en attente de validation",cancel:"ANNULER LA DÉCLARATION",note:"Note (facultatif)",quantity:"Quantité à traiter",returned:"SIGNALER UN RETOUR",damaged:"SIGNALER UN DOMMAGE",missing:"SIGNALER UNE PERTE",history:"Déclarations récentes",movements:"Mouvements récents",submitError:"Impossible d'enregistrer la modification.",stateError:"État temporairement indisponible.",attachments:"Pièces jointes",openFile:"OUVRIR",filePending:"Pièce jointe en attente de validation",waiting:"En attente de confirmation",confirmed:"Confirmé",event:"Événement",workplace:"Poste",reload:"Actualiser"},
- en:{title:"Tasks",loading:"Loading tasks and equipment…",failed:"Could not load tasks.",retry:"Try again",wait:"Tasks are available once your assigned shift starts.",noTasks:"No assigned tasks.",confirm:"Awaiting confirmation",check:"Operational checklists",noCheck:"No checklists available.",done:"DONE",open:"OPEN",complete:"COMPLETE ITEM",reopen:"REOPEN ITEM",required:"REQUIRED",photo:"PHOTO REQUIRED",proof:"View evidence photo",material:"My equipment",noMaterial:"No equipment assigned to you.",outstanding:"Outstanding",pending:"Report waiting for review",cancel:"CANCEL REPORT",note:"Note (optional)",quantity:"Quantity",returned:"REPORT RETURN",damaged:"REPORT DAMAGE",missing:"REPORT MISSING",history:"Recent equipment reports",movements:"Recent equipment movements",submitError:"Could not save change.",stateError:"Current status unavailable.",attachments:"Attachments",openFile:"OPEN",filePending:"Attachment awaiting security scan",waiting:"Awaiting confirmation",confirmed:"Confirmed",event:"Event",workplace:"Workplace",reload:"Refresh"},
- de:{title:"Aufgaben",loading:"Aufgaben und Material werden geladen…",failed:"Aufgaben konnten nicht geladen werden.",retry:"Erneut versuchen",wait:"Aufgaben sind ab Beginn deiner Schicht verfügbar.",noTasks:"Keine Aufgaben zugeteilt.",confirm:"Bestätigung ausstehend",check:"Betriebliche Checklisten",noCheck:"Keine Checklisten verfügbar.",done:"ERLEDIGT",open:"OFFEN",complete:"PUNKT ABSCHLIESSEN",reopen:"PUNKT WIEDER ÖFFNEN",required:"PFLICHT",photo:"FOTO ERFORDERLICH",proof:"Beweisfoto ansehen",material:"Mein Material",noMaterial:"Dir ist aktuell kein Material zugeteilt.",outstanding:"Ausstehend",pending:"Meldung wartet auf Prüfung",cancel:"MELDUNG STORNIEREN",note:"Notiz (optional)",quantity:"Menge bearbeiten",returned:"RÜCKGABE MELDEN",damaged:"SCHADEN MELDEN",missing:"VERLUST MELDEN",history:"Letzte Materialmeldungen",movements:"Letzte Materialbewegungen",submitError:"Änderung konnte nicht gespeichert werden.",stateError:"Status derzeit nicht verfügbar.",attachments:"Anhänge",openFile:"ÖFFNEN",filePending:"Anhang wartet auf Sicherheitsprüfung",waiting:"Bestätigung ausstehend",confirmed:"Bestätigt",event:"Event",workplace:"Arbeitsplatz",reload:"Aktualisieren"},
+ nl:{title:"Taken",loading:"Taken en werkmateriaal laden…",failed:"Taken konden niet worden geladen.",retry:"Opnieuw proberen",wait:"Taken zijn beschikbaar vanaf de start van je toegewezen shift.",noTasks:"Geen toegewezen taken.",confirm:"Wacht op bevestiging",check:"Operationele checklists",noCheck:"Geen checklists beschikbaar.",done:"KLAAR",open:"OPEN",complete:"PUNT VOLTOOIEN",reopen:"PUNT HEROPENEN",required:"VERPLICHT",photo:"FOTO VERPLICHT",proof:"Bekijk bewijsfoto",material:"Mijn materiaal",noMaterial:"Er staat momenteel geen materiaal op jouw naam.",outstanding:"Uitstaand",pending:"Melding wacht op controle",cancel:"MELDING ANNULEREN",note:"Notitie (optioneel)",quantity:"Aantal verwerken",returned:"RETOUR MELDEN",damaged:"BESCHADIGD MELDEN",missing:"VERMIST MELDEN",history:"Recente materiaalmeldingen",movements:"Recente materiaalmutaties",submitError:"Wijziging kon niet worden opgeslagen.",stateError:"Huidige status is tijdelijk niet beschikbaar.",attachments:"Bijlagen",openFile:"OPENEN",waiting:"Wacht op bevestiging",confirmed:"Bevestigd",event:"Evenement",workplace:"Werkplek",reload:"Vernieuwen"},
+ fr:{title:"Tâches",loading:"Chargement des tâches et du matériel…",failed:"Impossible de charger les tâches.",retry:"Réessayer",wait:"Les tâches sont disponibles à partir du début de votre service.",noTasks:"Aucune tâche assignée.",confirm:"En attente de confirmation",check:"Checklists opérationnelles",noCheck:"Aucune checklist disponible.",done:"TERMINÉ",open:"OUVERT",complete:"TERMINER LE POINT",reopen:"ROUVRIR LE POINT",required:"OBLIGATOIRE",photo:"PHOTO OBLIGATOIRE",proof:"Voir la photo",material:"Mon matériel",noMaterial:"Aucun matériel à votre nom.",outstanding:"En attente",pending:"Déclaration en attente de validation",cancel:"ANNULER LA DÉCLARATION",note:"Note (facultatif)",quantity:"Quantité à traiter",returned:"SIGNALER UN RETOUR",damaged:"SIGNALER UN DOMMAGE",missing:"SIGNALER UNE PERTE",history:"Déclarations récentes",movements:"Mouvements récents",submitError:"Impossible d'enregistrer la modification.",stateError:"État temporairement indisponible.",attachments:"Pièces jointes",openFile:"OUVRIR",waiting:"En attente de confirmation",confirmed:"Confirmé",event:"Événement",workplace:"Poste",reload:"Actualiser"},
+ en:{title:"Tasks",loading:"Loading tasks and equipment…",failed:"Could not load tasks.",retry:"Try again",wait:"Tasks are available once your assigned shift starts.",noTasks:"No assigned tasks.",confirm:"Awaiting confirmation",check:"Operational checklists",noCheck:"No checklists available.",done:"DONE",open:"OPEN",complete:"COMPLETE ITEM",reopen:"REOPEN ITEM",required:"REQUIRED",photo:"PHOTO REQUIRED",proof:"View evidence photo",material:"My equipment",noMaterial:"No equipment assigned to you.",outstanding:"Outstanding",pending:"Report waiting for review",cancel:"CANCEL REPORT",note:"Note (optional)",quantity:"Quantity",returned:"REPORT RETURN",damaged:"REPORT DAMAGE",missing:"REPORT MISSING",history:"Recent equipment reports",movements:"Recent equipment movements",submitError:"Could not save change.",stateError:"Current status unavailable.",attachments:"Attachments",openFile:"OPEN",waiting:"Awaiting confirmation",confirmed:"Confirmed",event:"Event",workplace:"Workplace",reload:"Refresh"},
+ de:{title:"Aufgaben",loading:"Aufgaben und Material werden geladen…",failed:"Aufgaben konnten nicht geladen werden.",retry:"Erneut versuchen",wait:"Aufgaben sind ab Beginn deiner Schicht verfügbar.",noTasks:"Keine Aufgaben zugeteilt.",confirm:"Bestätigung ausstehend",check:"Betriebliche Checklisten",noCheck:"Keine Checklisten verfügbar.",done:"ERLEDIGT",open:"OFFEN",complete:"PUNKT ABSCHLIESSEN",reopen:"PUNKT WIEDER ÖFFNEN",required:"PFLICHT",photo:"FOTO ERFORDERLICH",proof:"Beweisfoto ansehen",material:"Mein Material",noMaterial:"Dir ist aktuell kein Material zugeteilt.",outstanding:"Ausstehend",pending:"Meldung wartet auf Prüfung",cancel:"MELDUNG STORNIEREN",note:"Notiz (optional)",quantity:"Menge bearbeiten",returned:"RÜCKGABE MELDEN",damaged:"SCHADEN MELDEN",missing:"VERLUST MELDEN",history:"Letzte Materialmeldungen",movements:"Letzte Materialbewegungen",submitError:"Änderung konnte nicht gespeichert werden.",stateError:"Status derzeit nicht verfügbar.",attachments:"Anhänge",openFile:"ÖFFNEN",waiting:"Bestätigung ausstehend",confirmed:"Bestätigt",event:"Event",workplace:"Arbeitsplatz",reload:"Aktualisieren"},
 } as const
+
+const mediaCopy={
+ nl:['Bijlagelinks ophalen…','Sommige bijlagen of bewijsfoto’s zijn nu niet beschikbaar.','Bijlagelinks opnieuw ophalen'],
+ fr:['Chargement des liens des pièces jointes…','Certaines pièces jointes ou photos ne sont pas disponibles pour le moment.','Recharger les liens des pièces jointes'],
+ en:['Loading attachment links…','Some attachments or evidence photos are unavailable right now.','Reload attachment links'],
+ de:['Links zu Anhängen werden geladen…','Einige Anhänge oder Beweisfotos sind zurzeit nicht verfügbar.','Links zu Anhängen neu laden'],
+} as const
+const noMedia=new Map<string,string>()
 
 const settlementCopy={
  nl:['Materiaalstatus laden…','De materiaalstatus is niet beschikbaar. Een melding maken of annuleren kan pas na controle.','Materiaalstatus opnieuw controleren'],
@@ -72,7 +81,13 @@ export function StaffTasksClient({userId,context}:{userId:string;context?:TaskCo
  const equipmentKey=JSON.stringify([taskKey,settlementRetry])
  const [settlementFailedKey,setSettlementFailedKey]=useState<string|null>(null)
  const [attachments,setAttachments]=useState<Attachment[]>([])
- const [urls,setUrls]=useState<Record<string,string>>({})
+ const [mediaRetry,setMediaRetry]=useState(0)
+ const [signedMedia,setSignedMedia]=useState<{scope:string;attempt:number;urls:Map<string,string>;expiresAt:number}|null>(null)
+ const paths=useMemo(()=>[...new Set([
+  ...attachments.map(x=>x.storage_path),...checklistItems.map(x=>x.photo_path||""),
+ ].filter(Boolean))],[attachments,checklistItems])
+ const currentMedia=activeTaskKey===taskKey&&signedMedia?.scope===taskKey?signedMedia:null
+ const urls=currentMedia?.urls??noMedia
  const [actionError,setActionError]=useState(false)
  useEffect(()=>{const f=()=>setLocale(activeUiLocale());f();window.addEventListener(LANGUAGE_APPLIED_EVENT,f);return()=>window.removeEventListener(LANGUAGE_APPLIED_EVENT,f)},[])
  useEffect(()=>{
@@ -115,26 +130,34 @@ export function StaffTasksClient({userId,context}:{userId:string;context?:TaskCo
      idsForTask.length?db.from("work_attachments").select("id,task_id,storage_path,mime_type").in("task_id",idsForTask).order("created_at").abortSignal(signal):Promise.resolve({data:[],error:null}),
     ],2)
     if(itemsResult.error||filesResult.error)throw Error("Task attachments/checklist unavailable")
-    const fileRows=(filesResult.data??[]) as Attachment[]
-    const itemRows=(itemsResult.data??[]) as Item[]
+    const fileRows=((filesResult.data??[]) as Attachment[]).filter(row=>idsForTask.includes(row.task_id))
+    const itemRows=((itemsResult.data??[]) as Item[]).filter(row=>idsForCheck.includes(row.checklist_id))
     if(!alive)return
     setAssignments(ownTasks);setChecklists(checkRows);setChecklistItems(itemRows)
     setActiveTaskKey(taskKey)
     setAttachments(fileRows)
     setLoading(false);setError(false)
-    // Sign only the RLS-approved paths. Never expose a server service key.
-    const paths=[...new Set([...fileRows.map(x=>x.storage_path),...itemRows.map(x=>x.photo_path||"")].filter(Boolean))]
-    const signed:Record<string,string>={}
-    for(let n=0;n<paths.length;n+=80){
-     const response=await db.storage.from("work-media").createSignedUrls(paths.slice(n,n+80),300)
-     if(response.error)continue
-     for(const row of response.data??[])if(row.path&&row.signedUrl&&paths.includes(row.path))signed[row.path]=row.signedUrl
-    }
-    if(alive)setUrls(signed)
    }catch{if(alive){setError(true);setLoading(false)}}
   })()
   return()=>{alive=false}
  },[db,userId,taskKey])
+ // The issued paths belong to the currently verified tasks and checklists.
+ // Independent link recovery never reloads tasks or bypasses Storage access.
+ useEffect(()=>{
+  if(!active||loading||error||activeTaskKey!==taskKey||!paths.length)return
+  let alive=true, expiry:ReturnType<typeof setTimeout>|undefined
+  const result=signedWorkMediaWithExpiry(paths,
+   (batch,seconds)=>db.storage.from("work-media").createSignedUrls(batch,seconds),3500)
+   .catch(()=>({urls:noMedia,expiresAt:0}))
+  void result.then(({urls,expiresAt})=>{
+   if(!alive)return
+   const snapshot={scope:taskKey,attempt:mediaRetry,urls,expiresAt}
+   setSignedMedia(snapshot)
+   if(urls.size)expiry=setTimeout(()=>setSignedMedia(current=>current===snapshot
+    ?{...snapshot,urls:noMedia}:current),Math.max(0,expiresAt-Date.now()))
+  })
+  return()=>{alive=false;clearTimeout(expiry)}
+ },[db,active,loading,error,activeTaskKey,taskKey,paths,mediaRetry])
  // An unverified material read must not take working tasks and checklists down.
  // Recheck only signed reads; the retry never resubmits a material report.
  useEffect(()=>{
@@ -173,6 +196,12 @@ export function StaffTasksClient({userId,context}:{userId:string;context?:TaskCo
  const t=translations[locale]
  const [equipmentNotice,retryEquipment]=equipmentCopy[locale]
  const [settlementLoading,settlementNotice,retrySettlement]=settlementCopy[locale]
+ const [mediaLoading,mediaUnavailable,retryMedia]=mediaCopy[locale]
+ const mediaInFlight=currentMedia?.attempt!==mediaRetry
+ const renewMedia=()=>setMediaRetry(n=>n+1)
+ const mediaLinkClick=(event:React.MouseEvent<HTMLAnchorElement>)=>{
+  if(!currentMedia||Date.now()>=currentMedia.expiresAt){event.preventDefault();if(!mediaInFlight)renewMedia()}
+ }
  const refresh=()=>{setReload(x=>x+1);router.refresh()}
  const submit=async(action:(fd:FormData)=>Promise<unknown>,fd:FormData)=>{
   setActionError(false)
@@ -195,14 +224,17 @@ export function StaffTasksClient({userId,context}:{userId:string;context?:TaskCo
   {!loading&&!error&&!hasOpenAssigned?<p className="text-muted-foreground">{t.wait} <Link prefetch={false} href="/events" className="underline">{t.event}</Link></p>:null}
   {!loading&&!error&&hasOpenAssigned&&!active?<p className="rounded-xl border p-4 text-muted-foreground">{t.wait}</p>:null}
   {!loading&&!error&&active?<div className="space-y-5">
+   {activeTaskKey===taskKey&&paths.length>0&&(mediaInFlight||paths.some(path=>!urls.has(path)))?<p role="status" data-staff-media-retry data-no-translate className="text-sm text-muted-foreground">
+    {mediaInFlight?mediaLoading:<>{mediaUnavailable}{' '}<button type="button" className="underline" onClick={renewMedia}>{retryMedia}</button></>}
+   </p>:null}
    {liveTasks.length===0?<p>{t.noTasks}</p>:liveTasks.map(row=><article key={row.id} id={row===exact&&anchor?anchor:undefined} tabIndex={row===exact?-1:undefined} className="scroll-mt-24 space-y-3 rounded-xl border p-4">
     <h2 className="font-bold">{row.tasks?.title}</h2>
     <p className="whitespace-pre-wrap text-sm">{row.tasks?.description}</p>
     <p className="text-xs text-muted-foreground">{row.confirmed_at?t.confirmed:t.waiting} · {taskStatusLabel(locale,row.status)}</p>
     {attachments.filter(x=>x.task_id===row.tasks?.id).length>0?<div className="flex flex-wrap gap-2">
-     {attachments.filter(x=>x.task_id===row.tasks?.id).map(att=>urls[att.storage_path]
-      ?<a key={att.id} href={urls[att.storage_path]} target="_blank" rel="noreferrer" className="rounded-lg border px-3 py-2 text-sm">{t.openFile}</a>
-      :<span key={att.id} className="text-xs text-muted-foreground">{t.filePending}</span>)}
+     {attachments.filter(x=>x.task_id===row.tasks?.id).map(att=>urls.has(att.storage_path)
+      ?<a key={att.id} href={urls.get(att.storage_path)} onClick={mediaLinkClick} target="_blank" rel="noreferrer" className="rounded-lg border px-3 py-2 text-sm">{t.openFile}</a>
+      :null)}
     </div>:null}
     <TaskControls id={row.id} userId={userId} confirmed={Boolean(row.confirmed_at)} locale={locale} onSaved={refresh}/>
    </article>)}
@@ -212,7 +244,7 @@ export function StaffTasksClient({userId,context}:{userId:string;context?:TaskCo
      {checklistItems.filter(item=>item.checklist_id===check.id).map(item=><div key={item.id} className="space-y-2 rounded-lg border p-3">
       <p className={item.completed_at?"line-through opacity-70":"font-semibold"}>{item.label}</p>
       <p className="text-xs">{item.required?t.required:""} {item.requires_photo?t.photo:""} {item.completed_at?t.done:t.open}</p>
-      {item.photo_path&&urls[item.photo_path]?<a className="underline text-sm" href={urls[item.photo_path]} target="_blank" rel="noreferrer">{t.proof}</a>:null}
+      {item.photo_path&&urls.has(item.photo_path)?<a className="underline text-sm" href={urls.get(item.photo_path)} onClick={mediaLinkClick} target="_blank" rel="noreferrer">{t.proof}</a>:null}
       {check.status!=="completed"&&!item.completed_at?<form action={fd=>submit(completeOperationalChecklistItem,fd)} className="flex flex-wrap gap-2">
        <input type="hidden" name="item_id" value={item.id}/>
        {item.requires_photo?<input type="file" name="photo" required accept="image/jpeg,image/png,image/webp" className="rounded border p-2"/>:null}
