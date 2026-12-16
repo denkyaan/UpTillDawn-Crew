@@ -107,3 +107,42 @@ test('fallback refuses absent or malformed translated text and reports service e
   finally{stub.mock.restore()}
  }
 })
+
+test('a stalled local language detector falls back once and its late reply cannot start a second translation',async t=>{
+ const {liveTranslateText}=await import('../lib/browser-live-translation.ts')
+ t.mock.timers.enable({apis:['setTimeout']})
+ let release
+ const slow=new Promise(resolve=>{release=resolve})
+ let localCalls=0
+ browserApis(t,{create:async()=>({detect:()=>slow})},{create:async()=>{
+  localCalls++
+  return {translate:async()=>'late local result'}
+ }})
+ const fetch=t.mock.method(globalThis,'fetch',async()=>Response.json({translated:'texte de test'}))
+ const result=liveTranslateText('fictieve tekst','fr')
+ await new Promise(setImmediate)
+ t.mock.timers.tick(3000)
+ await new Promise(setImmediate)
+ assert.equal(fetch.mock.callCount(),1)
+ assert.equal(await result,'texte de test')
+ release([{detectedLanguage:'nl'}])
+ await new Promise(setImmediate)
+ assert.equal(localCalls,0)
+ assert.equal(fetch.mock.callCount(),1)
+})
+
+test('leaving the chat while the local detector is stalled never sends its text to the fallback',async t=>{
+ const {liveTranslateText}=await import('../lib/browser-live-translation.ts')
+ t.mock.timers.enable({apis:['setTimeout']})
+ browserApis(t,{create:async()=>({detect:()=>new Promise(()=>{})})},{create:async()=>null})
+ const fetch=t.mock.method(globalThis,'fetch',()=>assert.fail('cancelled text must stay local'))
+ const controller=new AbortController()
+ const result=liveTranslateText('fictieve tekst','fr',controller.signal)
+ let outcome
+ void result.then(()=>{outcome='translated'},error=>{outcome=error.message})
+ await new Promise(setImmediate)
+ controller.abort()
+ await new Promise(setImmediate)
+ assert.equal(outcome,'LIVE_TRANSLATION_UNAVAILABLE')
+ assert.equal(fetch.mock.callCount(),0)
+})

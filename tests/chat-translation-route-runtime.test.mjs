@@ -1,0 +1,75 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import {registerHooks} from 'node:module'
+import {nativeTranslateChat} from '../modern/src/api/native-push-translation.ts'
+
+const source=new URL('../app/api/translate-chat/route.ts',import.meta.url).href
+const doubles={
+ '@opennextjs/cloudflare':'export const getCloudflareContext=()=>({env:{AI:globalThis.__translationFixture.ai}})',
+ '@/lib/actions/auth':'export const getCurrentUser=async()=>globalThis.__translationFixture.user',
+}
+const hook=registerHooks({resolve(id,ctx,next){
+ if(ctx.parentURL===source){
+  if(doubles[id])return {url:'data:text/javascript,'+encodeURIComponent(doubles[id]),shortCircuit:true}
+  if(id.startsWith('@/'))return next(new URL('../'+id.slice(2)+'.ts',import.meta.url).href,ctx)
+ }
+ return next(id,ctx)
+}})
+const {POST}=await import(source).finally(()=>hook.deregister())
+const origin='https://chat.fixture.invalid'
+function translatedRequest(locale='fr',controller){
+ return new Request(origin+'/api/translate-chat',{method:'POST',
+  headers:{Origin:origin,'Content-Type':'application/json'},signal:controller?.signal,
+  body:JSON.stringify({targetLanguage:locale,text:'  Fictieve tekst @Alex 🎵  '})})
+}
+async function run(runtime,ai,locale,controller){
+ const request=translatedRequest(locale,controller)
+ if(runtime==='Main')return nativeTranslateChat(request,ai)
+ globalThis.__translationFixture={ai,user:{approved:true,account_blocked:false}}
+ try{return await POST(request)}finally{delete globalThis.__translationFixture}
+}
+for(const runtime of ['Main','Next']){
+ test(runtime+' translates ordinary fixture text into the requested four-language target',async()=>{
+  for(const [code,language] of [['nl','Dutch'],['fr','French'],['en','English'],['de','German']]){
+   const calls=[]
+   const response=await run(runtime,{run:async(model,input)=>{calls.push({model,input});return {response:'  Fixture @Alex 🎵  '}}},code)
+   assert.equal(response.status,200)
+   assert.equal(response.headers.get('cache-control'),'no-store')
+   assert.deepEqual(await response.json(),{translated:'Fixture @Alex 🎵'})
+   assert.equal(calls.length,1)
+   assert.match(calls[0].input.messages[0].content,new RegExp(language))
+   assert.deepEqual(JSON.parse(calls[0].input.messages[1].content),{message:'Fictieve tekst @Alex 🎵'})
+  }
+ })
+ test(runtime+' does not mistake an unavailable or empty translation service for a successful translation',async()=>{
+  for(const [provider,expected] of [
+   [undefined,503],[{run:async()=>{throw Error('fixture offline')}},503],
+   [{run:async()=>({response:'  '})},502],
+  ]){
+   const response=await run(runtime,provider)
+   assert.equal(response.status,expected)
+   assert.equal(typeof (await response.json()).error,'string')
+  }
+ })
+ test(runtime+' stops waiting for stalled or abandoned requests without replaying and accepts a new request',async t=>{
+  t.mock.timers.enable({apis:['setTimeout']})
+  for(const cancel of [false,true]){
+   let resolveProvider, response, count=0
+   const controller=new AbortController()
+   const pending=run(runtime,{run(){count++;return new Promise(resolve=>{resolveProvider=resolve})}},'fr',controller)
+   void pending.then(value=>{response=value})
+   await new Promise(setImmediate)
+   assert.equal(count,1)
+   if(cancel)controller.abort()
+   else t.mock.timers.tick(8000)
+   await new Promise(setImmediate)
+   assert.equal(response?.status,503,'return control without waiting for the delayed provider')
+   resolveProvider({response:'Late answer'})
+   await new Promise(setImmediate)
+   assert.equal(count,1)
+   assert.equal((await response.json()).translated,undefined)
+  }
+  const retried=await run(runtime,{run:async()=>({response:'Nieuwe test'})})
+  assert.deepEqual(await retried.json(),{translated:'Nieuwe test'})
+ })
+}

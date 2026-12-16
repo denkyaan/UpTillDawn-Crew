@@ -1,3 +1,4 @@
+import {withRequestDeadline} from "@/lib/request-deadline"
 import { getCloudflareContext } from '@opennextjs/cloudflare'
 import { z } from 'zod'
 import { getCurrentUser } from '@/lib/actions/auth'
@@ -31,7 +32,7 @@ export async function POST(request:Request){
   if(!ai)return Response.json({error:'Vertaling is tijdelijk niet beschikbaar.'},{status:503})
 
   try{
-    const raw=await ai.run('@cf/meta/llama-3.1-8b-instruct-fast',{
+    const raw=await withRequestDeadline(8000,()=>ai.run('@cf/meta/llama-3.1-8b-instruct-fast',{
       messages:[
         {
           role:'system',
@@ -41,7 +42,7 @@ export async function POST(request:Request){
       ],
       max_tokens:1800,
       temperature:0,
-    })
+    }),request.signal)
     const translated=(raw as {response?:unknown})?.response
     if(typeof translated!=='string'||!translated.trim()){
       return Response.json({error:'Vertaling gaf geen resultaat.'},{status:502})
