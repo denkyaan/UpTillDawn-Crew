@@ -14,7 +14,7 @@ test("mounted notification routes preserve scoped reads and audited inbox action
  assert.match(page,/const pageSize=50/)
  assert.match(page,/\.range\(offset,offset\+pageSize\)/)
  assert.match(page,/\.limit\(1\)\.maybeSingle\(\)/)
- assert.match(page,/badgeError\?null:badgeCount\?\?0/)
+ assert.match(page,/badgeError\?null:confirmedPushUnreadCount\(badgeCount\)/)
  assert.match(page,/safeNotificationLink\(n\.link\)/)
  assert.match(page,/action=\{markNotificationRead\}/)
  assert.match(page,/action=\{markAllNotificationsRead\}/)

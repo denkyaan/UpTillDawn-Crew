@@ -1,3 +1,4 @@
+import {confirmedPushUnreadCount} from "@/lib/push-security"
 import {NotificationDismissButton} from "@/components/notification-dismiss-button"
 import {withRequestDeadline} from "@/lib/request-deadline"
 import {listPage} from "@/lib/list-query"
@@ -41,28 +42,28 @@ export default async function Page({searchParams}:{searchParams?:Promise<{page?:
     .neq('kind', 'error_report')
     .order('created_at',{ascending:false})
     .order('id',{ascending:false})
-  const [{data,error},{data:badgeCount,error:badgeError}] = await Promise.all([
+  const [{data,error:readError},{data:badgeCount,error:badgeError}] = await Promise.all([
     boundedInboxRead(signal=>(selectedView==='unread'?notificationQuery.is('read_at',null):notificationQuery).range(offset,offset+pageSize).abortSignal(signal)),
     boundedInboxRead(signal=>s.rpc('upt_notification_badge_count').abortSignal(signal)),
   ])
 
-  const hasNext=(data?.length??0)>pageSize
-  const visibleRows=data?.slice(0,pageSize)
+  const error=Boolean(readError||!Array.isArray(data))
+  const hasNext=Array.isArray(data)&&data.length>pageSize
+  const visibleRows=Array.isArray(data)?data.slice(0,pageSize):null
+  // Preserve the device badge until a successful signed count is confirmed.
+  const unreadCount=badgeError?null:confirmedPushUnreadCount(badgeCount)
   // An empty Unread page does not mean the inbox is empty. Keep the
   // remove-all action reachable immediately after the user marks everything
   // read, and when they open an out-of-range page. RLS hides dismissed rows.
   const hasVisibleRows=Boolean(visibleRows?.length)
   const visibleUnread=Boolean(visibleRows?.some(row=>!row.read_at))
-  const inboxSampleResult=!error&&(!hasVisibleRows||(badgeError&&!visibleUnread))
+  const inboxSampleResult=!error&&(!hasVisibleRows||(unreadCount===null&&!visibleUnread))
     ? await boundedInboxRead(signal=>s.from('crew_notifications').select('read_at').eq('user_id',user.id)
       .neq('kind','error_report').order('read_at',{ascending:true,nullsFirst:true}).abortSignal(signal).limit(1).maybeSingle())
     : null
   const inboxSample=inboxSampleResult?.error?null:inboxSampleResult?.data
-  const inboxStatusError=Boolean(badgeError||inboxSampleResult?.error)
+  const inboxStatusError=Boolean(unreadCount===null||inboxSampleResult?.error)
   const inboxHasRows=hasVisibleRows||Boolean(inboxSample)
-  // A transient count failure is not an empty inbox. Preserve the existing
-  // device badge until a successful signed count is available again.
-  const unreadCount=badgeError?null:badgeCount??0
   const canMarkAllRead=(unreadCount??0)>0||visibleUnread||inboxSample?.read_at===null
   const scope=params.scope==='administration'?'administration':params.scope==='promotion'?'promotion':null
   const prefix=scope==='administration'?'/portals/administration/modules/notifications':scope==='promotion'?'/portals/promotion/notifications':'/notifications'

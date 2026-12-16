@@ -6,6 +6,7 @@ import {chromium} from 'playwright'
 import {megaOperationsResponse} from '../src/api/native-mega-operations-actions.ts'
 import {builtBrowserChunkEvidence} from '../tooling/chromium-source-evidence.mjs'
 
+const verifyPayload=process.env.UPT_INBOX_INVALID_PAYLOADS_ONLY==='1'
 const verifyStall=process.env.UPT_INBOX_STALLED_READS_ONLY==='1'
 const reproduceStall=verifyStall&&process.env.UPT_INBOX_STALLED_READS_BEFORE==='1'
 const port=55441, origin='http://127.0.0.1:'+port, database='http://127.0.0.1:54321'
@@ -110,11 +111,13 @@ try{
      listReads++
      assert.equal(loc.searchParams.get('limit'),'51')
      assert.equal(loc.searchParams.get('read_at'),'is.null')
+     if(stage==='list-missing')return r.fulfill({status:200,json:null,headers})
      if(stage==='list-error')return r.fulfill({status:503,json:dbFailure,headers})
-     return r.fulfill({status:200,json:['badge-stall','bulk-row'].includes(stage)?[row]:[],headers})
+     return r.fulfill({status:200,json:['badge-stall','bulk-row','badge-missing'].includes(stage)?[row]:[],headers})
     }
     const json=key==='upt_current_session_context'?[profile]:loc.pathname==='/auth/v1/user'?actor:
      key==='upt_is_admin'?false:key==='upt_my_portal_assignments'?[{portal:'promotion',role:'promoter',approved:true,revoked_at:null},{portal:'events',role:'event_staff',approved:true,revoked_at:null}]:
+     key==='upt_notification_badge_count'&&stage==='badge-missing'?null:
      key==='upt_chat_unread_total'||key==='upt_notification_badge_count'?0:[]
     return r.fulfill({status:200,json,headers})
    })
@@ -124,6 +127,30 @@ try{
    const remove=inbox.getByRole('button',{name:removeLabel,exact:true})
    for(const path of ['/notifications','/portals/promotion/notifications']){
     const url=origin+path+'?view=unread'
+    if(verifyPayload){
+     stage='badge-missing'
+     await page.goto(url,{waitUntil:'domcontentloaded'})
+     await inbox.getByRole('alert').getByText(summaryErrorCopy[locale],{exact:true}).waitFor()
+     await inbox.getByRole('heading',{name:row.title,exact:true}).waitFor()
+     assert.equal(await inbox.locator('a[aria-current="page"]').getByText(/\(0\)/).count(),0)
+     stage='ok'
+     await (mobile?retry.tap():retry.click())
+     await remove.waitFor()
+     assert.match(await inbox.locator('a[aria-current="page"]').textContent(),/\(0\)/)
+     assert.equal(await retry.count(),0)
+     stage='list-missing'
+     await page.reload({waitUntil:'domcontentloaded'})
+     await retry.waitFor()
+     assert.equal(await inbox.getByText(emptyLabel,{exact:true}).count(),0)
+     assert.equal(await remove.count(),0)
+     stage='ok'
+     await (mobile?retry.tap():retry.click())
+     await inbox.getByText(emptyLabel,{exact:true}).waitFor()
+     assert.equal(page.url(),url)
+     assert.equal(writes,0)
+     console.log('PASS invalid inbox payload recovery',path,locale,mobile?'mobile':'desktop')
+     continue
+    }
     if(verifyStall){
      for(const kind of ['badge-stall','sample-stall']){
       stage=kind
