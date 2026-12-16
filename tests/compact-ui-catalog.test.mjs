@@ -86,3 +86,36 @@ test('translated catalog exports and lookup results are unchanged for every supp
  assert.ok(lookups>=12000)
  t.diagnostic(lookups+' exact locale/key lookups matched across '+files.length+' catalogs')
 })
+
+test('base FR/EN compaction preserves repeated values and all actual lookups',()=>{
+ const file='lib/ui-translations.ts'
+ const source=readFileSync(file,'utf8')
+ const compiled=compactTranslationRows(source,file)
+ assert.ok(compiled)
+ const original=evaluate(source),result=evaluate(compiled)
+ assert.deepEqual(Object.keys(result),Object.keys(original))
+ assert.equal(JSON.stringify(result.UI_TRANSLATIONS),JSON.stringify(original.UI_TRANSLATIONS))
+ for(const [key,row] of Object.entries(original.UI_TRANSLATIONS)){
+  for(const text of [key,row.fr,row.en]){
+   for(const locale of ['nl','fr','en']){
+    assert.equal(result.translateUiText(text,locale),original.translateUiText(text,locale))
+   }
+  }
+ }
+})
+
+test('collapsed equal literal values retain each row shape and field order',()=>{
+ const rows=Array.from({length:9},(_,i)=>{
+  const label=JSON.stringify('Trilingual repeated value with punctuation '+i+' !')
+  return 'row'+i+':{fr:'+label+',en:'+label+',de:"Wert '+i+'"}'
+ })
+ const source='export const rows={'+rows.join(',')+'};'
+ const compiled=compactTranslationRows(source,'lib/ui-translation-runtime.ts')
+ assert.match(compiled,/const __uptUiRow\d+=\(fr,de\)=>\(\{fr,en:fr,de\}\)/)
+ const a=evaluate(source).rows,b=evaluate(compiled).rows
+ assert.equal(JSON.stringify(b),JSON.stringify(a))
+ assert.deepEqual(Object.keys(b.row0),['fr','en','de'])
+ b.row0.en='changed after compilation'
+ assert.equal(b.row0.fr,a.row0.fr)
+ assert.equal(b.row1.en,a.row1.en)
+})

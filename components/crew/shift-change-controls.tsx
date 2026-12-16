@@ -9,6 +9,7 @@ import {
   respondShiftChange,
 } from '@/lib/actions/uptilldawn'
 import { shiftChangeIsReadyForApproval, type ShiftChangeType } from '@/lib/shift-change-requests'
+import {ShiftRequestForm} from './shift-request-form'
 
 export type ShiftChangeRequestView={
   id:string
@@ -348,11 +349,11 @@ export function ShiftChangeCenter({
         {claimableShifts.map(shift=><article key={shift.shiftId} className="rounded-lg border p-3">
           <p className="font-bold">{shift.eventName} · {shift.workplaceName}</p>
           <p className="text-sm text-muted-foreground">{operationalClock(shift.scheduledStart,locale)} → {operationalClock(shift.scheduledEnd,locale)} · {shift.roleName}</p>
-          <form action={claimOpenShift} className="mt-3 grid items-end gap-2 sm:grid-cols-[minmax(0,1fr)_auto]">
+          <ShiftRequestForm locale={locale} action={claimOpenShift} className="mt-3 grid items-end gap-2 sm:grid-cols-[minmax(0,1fr)_auto]">
             <input type="hidden" name="shift_id" value={shift.shiftId}/>
             <label className="grid gap-1">{c.claimReason}<input name="reason" required minLength={3} maxLength={500} defaultValue={c.available} className="rounded-lg border bg-background p-3"/></label>
             <button className="rounded-lg bg-violet-600 px-4 py-3 font-bold text-white">{c.claimButton}</button>
-          </form>
+          </ShiftRequestForm>
         </article>)}
       </div>
     </details>}
@@ -393,7 +394,7 @@ export function OwnShiftChangeControls({
   return <details className="mt-3 rounded-lg border p-3">
     <summary className="cursor-pointer text-sm font-semibold">{c.requestChange}</summary>
     <div className="mt-3 grid gap-4 lg:grid-cols-2">
-      {replacementCandidates.length>0&&<form action={requestShiftReplacement} className="grid gap-2 rounded-lg border p-3">
+      {replacementCandidates.length>0&&<ShiftRequestForm locale={locale} action={requestShiftReplacement} className="grid gap-2 rounded-lg border p-3">
         <p className="font-semibold">{c.coverTitle}</p>
         <input type="hidden" name="shift_id" value={shiftId}/>
         <label className="grid gap-1">{c.colleague}<select aria-label={c.colleague} name="replacement_user_id" required className="rounded-lg border bg-background p-3">
@@ -402,11 +403,11 @@ export function OwnShiftChangeControls({
         </select></label>
         <label className="grid gap-1">{c.coverReason}<textarea name="reason" required minLength={3} maxLength={500} className="min-h-20 rounded-lg border bg-background p-3"/></label>
         <button className="rounded-lg border p-3 font-bold">{c.coverButton}</button>
-      </form>}
+      </ShiftRequestForm>}
 
       {swapCandidates.length>0&&<div className="grid gap-2 rounded-lg border p-3">
         <p className="font-semibold">{c.swapTitle}</p>
-        {swapCandidates.map(candidate=><form key={candidate.targetShiftId} action={requestShiftSwap} className="grid gap-2 rounded-lg border p-3">
+        {swapCandidates.map(candidate=><ShiftRequestForm locale={locale} key={candidate.targetShiftId} action={requestShiftSwap} className="grid gap-2 rounded-lg border p-3">
           <input type="hidden" name="shift_id" value={shiftId}/>
           <input type="hidden" name="target_shift_id" value={candidate.targetShiftId}/>
           <input type="hidden" name="replacement_user_id" value={candidate.userId}/>
@@ -414,7 +415,7 @@ export function OwnShiftChangeControls({
           <p className="text-xs text-muted-foreground">{operationalClock(candidate.scheduledStart,locale)} → {operationalClock(candidate.scheduledEnd,locale)} · {candidate.roleName}</p>
           <label className="grid gap-1">{c.swapReason}<textarea name="reason" required minLength={3} maxLength={500} className="min-h-20 rounded-lg border bg-background p-3"/></label>
           <button className="rounded-lg border p-3 font-bold">{c.swapButton}</button>
-        </form>)}
+        </ShiftRequestForm>)}
       </div>}
     </div>
   </details>
