@@ -1,4 +1,6 @@
-export {confirmGodCredentialWrite as confirmGodGithubConnectionWrite} from './god-credential-write.ts'
+import {confirmGodCredentialWrite} from './god-credential-write.ts'
+
+export const confirmGodGithubConnectionWrite=confirmGodCredentialWrite
 
 export const GOD_GITHUB_CONNECTION_UNCONFIRMED='github_connection_unconfirmed'
 
