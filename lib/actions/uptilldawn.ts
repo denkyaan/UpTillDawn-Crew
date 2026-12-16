@@ -1,5 +1,7 @@
 'use server'
 
+import {confirmEmergencySave} from '@/lib/events/emergency-save-confirmation'
+
 import {priceListDocumentTitle} from '@/lib/crew/price-list-document-title'
 import {mutateChecklistItem} from '@/lib/crew/checklist-item-mutation'
 
@@ -1170,15 +1172,15 @@ export async function updateEventEmergencyInformation(fd:FormData){
  const {s}=await adminClient()
  const phone=String(fd.get('emergency_number')||'').trim()
  if(!emergencyDialNumber(phone))throw new Error('Vul één geldig noodnummer in.')
- const {error}=await s.rpc('upt_upsert_event_emergency_information',{
+ const saved=await confirmEmergencySave(signal=>s.rpc('upt_upsert_event_emergency_information',{
   p_event:uuid.parse(fd.get('event_id')),
   p_emergency_number:phone,
   p_first_aid_contact:String(fd.get('first_aid_contact')||'').trim().slice(0,300)||undefined,
   p_security_contact:String(fd.get('security_contact')||'').trim().slice(0,300)||undefined,
   p_assembly_point:String(fd.get('assembly_point')||'').trim().slice(0,500)||undefined,
   p_procedure:String(fd.get('procedure')||'').trim().slice(0,5000)||undefined,
- })
- check(error)
+ }).retry(false).abortSignal(signal))
+ if(!saved)throw new Error('Opslaan mislukt. Controleer je invoer en probeer opnieuw.')
  await revalidatePath('/events');await revalidatePath('/incidents');await revalidatePath('/')
 }
 export async function updateEvent(fd:FormData){

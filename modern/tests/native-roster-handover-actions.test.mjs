@@ -35,11 +35,11 @@ function post(key,fields={},options={}){
  return new Request(origin+"/api/migration/actions",{
   method:"POST",headers:{
    Origin:options.origin??origin,"Sec-Fetch-Site":options.site??"same-origin",
-   "X-UpTillDawn-Action-Hint":key
+   "X-UpTillDawn-Action-Hint":key,"Accept-Language":options.locale??"nl"
   },body
  })
 }
-function fixture({signed=true,approved=true,blocked=false,admin=true,role="responsible_lead",effectiveRole=role,error=null}={}){
+function fixture({signed=true,approved=true,blocked=false,admin=true,role="responsible_lead",effectiveRole=role,error=null,emergencyReceipt={data:null,error}}={}){
  const calls=[]
  const db={
   auth:{getUser:async()=>({data:{user:signed?{id:user}:null},error:null})},
@@ -49,6 +49,7 @@ function fixture({signed=true,approved=true,blocked=false,admin=true,role="respo
    if(name==="upt_is_admin")return {data:admin,error:null}
    if(name==="upt_current_profile")return {data:[{approved,account_blocked:blocked,role}],error:null}
    if(name==="upt_current_effective_role")return {data:effectiveRole,error:null}
+   if(name==="upt_upsert_event_emergency_information")return emergencyReceipt
    return {data:null,error}
   }
  }
@@ -141,7 +142,7 @@ test("malformed payloads, forged action identifiers, invalid shifts and incomple
 })
 test("real RPC failures do not leak metadata or claim success",async()=>{
  for(const [name,fields]of cases){
-  const key=id(name),f=fixture({error:{message:"PRIVATE_TOKEN_MUST_NOT_LEAK"}})
+  const key=id(name),f=fixture({error:{code:"P0001",message:"PRIVATE_TOKEN_MUST_NOT_LEAK"}})
   const response=await nativeRosterActionResponse(post(key,fields),f.db,key)
   assert.equal(response.status,422)
   assert.deepEqual(await response.json(),{
@@ -180,5 +181,19 @@ test('Main shift creation and editing expose capacity conflicts, not internal da
    {code:'action_failed',error:'De actie kon niet worden uitgevoerd. Probeer opnieuw.'}:
    {code:'workplace_capacity_exceeded',error:message})
   assert.equal(f.calls.filter(call=>call[0]===rpc).length,1)
+ }
+})
+
+test("Main emergency save reports an unknown result in all languages without replay",async()=>{
+ const key=id("updateEventEmergencyInformation")
+ for(const [locale,text] of [["nl",/noodinformatie/],["fr",/informations d’urgence/],["en",/emergency information/],["de",/Notfallinformationen/]]){
+  const f=fixture({emergencyReceipt:{error:null}})
+  const result=await nativeRosterActionResponse(post(key,{event_id:event,emergency_number:"112"},{locale}),f.db,key)
+  assert.equal(result.status,409)
+  assert.equal(result.headers.get("cache-control"),"private, no-store")
+  const body=await result.json()
+  assert.equal(body.code,"emergency_save_unconfirmed")
+  assert.match(body.error,text)
+  assert.equal(f.calls.filter(([rpc])=>rpc==="upt_upsert_event_emergency_information").length,1)
  }
 })

@@ -35,7 +35,7 @@ export async function confirmWorkAttachment(
 ):Promise<'saved'|'rejected'>{
  try{
   const result=await withRequestDeadline(8000,insert)
-  if(!result.error)return 'saved'
+  if(result.error===null)return 'saved'
   if(confirmedRejection(result.error))return 'rejected'
  }catch{/* The transaction may have committed. */}
  try{
@@ -44,7 +44,7 @@ export async function confirmWorkAttachment(
    .eq(proof.scope,proof.parent).eq('storage_path',proof.path).eq('uploaded_by',proof.actor)
    .retry(false).abortSignal(signal).maybeSingle())
   const row=typeof data==='object'&&data!==null?data as Record<string,unknown>:null
-  if(!error&&row&&typeof row.id==='string'&&idPattern.test(row.id)&&
+  if(error===null&&row&&typeof row.id==='string'&&idPattern.test(row.id)&&
    row[proof.scope]===proof.parent&&row.storage_path===proof.path&&
    row.uploaded_by===proof.actor&&row.mime_type===proof.mime)return 'saved'
  }catch{/* Keep the parent and object; do not silently retry. */}

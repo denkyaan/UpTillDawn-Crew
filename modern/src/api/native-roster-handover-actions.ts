@@ -1,3 +1,4 @@
+import {confirmEmergencySave,EmergencySaveUnconfirmed,emergencySaveUnconfirmedResponse} from '../../../lib/events/emergency-save-confirmation.ts'
 // Fifth extracted original server-action wave: scheduling, attendance
 // availability, responsible handovers and emergency contacts.
 // Main/production behavior is unchanged: published write gate remains OFF.
@@ -159,8 +160,22 @@ export async function nativeRosterActionResponse(
    }
   }
   const cmd=originalRosterCommand(selected,args[0])
-  const {error}=await db.rpc(cmd.rpc,cmd.args)
-  if(error)return ((cmd.rpc==="upt_create_shift"||cmd.rpc==="upt_update_shift")?capacityActionFailure(error):null)??fail(422,"action_failed")
+  if(cmd.rpc==="upt_upsert_event_emergency_information"){
+   const saved=await confirmEmergencySave(signal=>{
+    const request=db.rpc(cmd.rpc,cmd.args)
+    type OptionalTransport=typeof request&{
+     retry?:(enabled:boolean)=>OptionalTransport
+     abortSignal?:(signal:AbortSignal)=>OptionalTransport
+    }
+    const pending=request as OptionalTransport
+    const once=pending.retry?.(false)??pending
+    return once.abortSignal?.(signal)??once
+   },{signal:request.signal})
+   if(!saved)return fail(422,"action_failed")
+  }else{
+   const {error}=await db.rpc(cmd.rpc,cmd.args)
+   if(error)return ((cmd.rpc==="upt_create_shift"||cmd.rpc==="upt_update_shift")?capacityActionFailure(error):null)??fail(422,"action_failed")
+  }
   return Response.json({value:encode(undefined,new FormData()),refresh:true},{headers:noStore})
- }catch{return fail(422,"action_failed")}
+ }catch(error){return error instanceof EmergencySaveUnconfirmed?emergencySaveUnconfirmedResponse(request):fail(422,"action_failed")}
 }
