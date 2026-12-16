@@ -125,6 +125,58 @@ test('Next Maker source and SQL metadata use local read-only access without exte
     }
    }
   }finally{globalThis.__makerRpc=baseRpc;globalThis.fetch=baseFetch}
+  const sqlRpc=globalThis.__makerRpc, sqlFetch=globalThis.fetch
+  const sqlToken='fixture-sql-token-not-real'
+  const manage=body=>SQLPOST(new Request('https://fixture.test/api/god/sql',{
+   method:'POST',body:JSON.stringify(body),
+  }))
+  let probe=[{database:'fixture_db'}],probeStatus=201
+  try{
+   globalThis.fetch=async(url,options)=>{
+    assert.equal(url,'https://api.supabase.com/v1/projects/eakoavcieossazqzplke/database/query')
+    assert.equal(options.headers.Authorization,'Bearer '+sqlToken)
+    assert.deepEqual(JSON.parse(options.body),{query:'select current_database() as database',read_only:true})
+    return Response.json(probe,{status:probeStatus})
+   }
+   const stored=globalThis.__makerRpc
+   let writes=0,receipt={data:null,error:null}
+   globalThis.__makerRpc=async(name,args)=>{
+    if(!['upt_god_database_connect','upt_god_database_disconnect'].includes(name))return stored(name,args)
+    writes++
+    assert.deepEqual(args,name.endsWith('_disconnect')?{p_token:'good-cookie'}:{p_token:'good-cookie',p_secret:sqlToken})
+    if(receipt instanceof Error)throw receipt
+    return receipt
+   }
+   const credentials={action:'connect',credential:sqlToken}
+   probe={error:sqlToken};probeStatus=500
+   const rejected=await manage(credentials)
+   assert.equal(rejected.status,503)
+   assert.ok(!(await rejected.text()).includes(sqlToken))
+   probeStatus=201
+   for(const invalid of [{},null,[],[{database:[]}]]){
+    probe=invalid
+    assert.equal((await manage(credentials)).status,503)
+   }
+   assert.equal(writes,0)
+   probe=[{database:'fixture_db'}]
+   for(const payload of [credentials,{action:'disconnect'}]){
+    let localWrites=writes
+    for(const result of [{data:null,error:null},{},{error:null},{data:1,error:null},new Error(sqlToken)]){
+     receipt=result
+     const response=await manage(payload)
+     const body=await response.json()
+     assert.equal(writes,++localWrites)
+     if(result.data===null){
+      assert.equal(response.status,200)
+      assert.deepEqual(body,{ok:true,environment:'production'})
+     }else{
+      assert.equal(response.status,503)
+      assert.equal(body.code,'sql_credential_unconfirmed')
+      assert.ok(!JSON.stringify(body).includes(sqlToken))
+     }
+    }
+   }
+  }finally{globalThis.__makerRpc=sqlRpc;globalThis.fetch=sqlFetch}
   const status=await GET(request('?action=connection-status'))
   assert.deepEqual(await status.json(),{credentialStored:false,managedReadStatus:'configured'})
   const lookup=globalThis.__makerRpc

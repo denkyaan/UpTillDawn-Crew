@@ -11,7 +11,7 @@ const request=(path,body,headers={})=>new Request(origin+path,{
  method:"POST",headers:{Origin:origin,"Content-Type":"application/json",...headers},
  body:JSON.stringify(body)
 })
-function fixture({session=true,secret="private-fixture-credential",credentialError=null,databaseSecret="db-management-credential"}={}){
+function fixture({session=true,secret="private-fixture-credential",credentialError=null,databaseSecret="db-management-credential",sqlReceipt={data:null,error:null}}={}){
  const calls=[]
  const db={rpc:(name,args)=>{
   calls.push({name,args})
@@ -22,8 +22,11 @@ function fixture({session=true,secret="private-fixture-credential",credentialErr
    return q
   }
   if(name==="upt_god_database_secret")return {data:databaseSecret,error:null}
-  if(["upt_god_database_connect","upt_god_database_disconnect"].includes(name))
-   return {data:true,error:null}
+  if(["upt_god_database_connect","upt_god_database_disconnect"].includes(name)){
+   const q={retry(enabled){assert.equal(enabled,false);return q},
+    abortSignal(signal){assert.equal(signal.aborted,false);return sqlReceipt instanceof Error?Promise.reject(sqlReceipt):Promise.resolve(sqlReceipt)}}
+   return q
+  }
   throw Error("Unexpected RPC: "+name)
  }}
  return {db,calls}
@@ -103,6 +106,37 @@ test("SQL connect probes its real QA project read-only before storing management
   assert.equal((await sql(disconnected,{action:"disconnect"})).status,200)
   assert.ok(disconnected.calls.some(x=>x.name==="upt_god_database_disconnect"))
  }finally{globalThis.fetch=old}
+})
+test("SQL token writes require a confirmed read-only probe and actual storage receipt",async()=>{
+ const original=globalThis.fetch,credential="fixture-sql-credential-not-real"
+ let next
+ globalThis.fetch=async(url,init)=>{
+  assert.equal(url,"https://api.supabase.com/v1/projects/"+qa.split("//")[1].split(".")[0]+"/database/query")
+  assert.deepEqual(JSON.parse(init.body),{query:"select current_database() as database",read_only:true})
+  return Response.json(next)
+ }
+ try{
+  for(const invalid of [{},[],[{database:""}],[{database:1}],[{database:"a"},{database:"b"}],[{database:"fixture_db",oversized:"a".repeat(4096)}]]){
+   next=invalid
+   const f=fixture()
+   const r=await sql(f,{action:"connect",credential})
+   assert.ok(r.status>=500)
+   assert.equal(f.calls.filter(x=>x.name.includes("database_connect")).length,0)
+  }
+  next=[{database:"fixture_db"}]
+  for(const action of ["connect","disconnect"]){
+   for(const sqlReceipt of [{},{error:null},{data:false,error:null},{data:null,error:{message:credential}},new Error(credential)]){
+    const f=fixture({sqlReceipt})
+    const r=await sql(f,action==="connect"?{action,credential}:{action})
+    assert.equal(r.status,503)
+    const body=await r.json()
+    assert.equal(body.code,"sql_credential_unconfirmed")
+    assert.equal(body.ok,undefined)
+    assert.ok(!JSON.stringify(body).includes(credential))
+    assert.equal(f.calls.filter(x=>x.name==="upt_god_database_"+action).length,1)
+   }
+  }
+ }finally{globalThis.fetch=original}
 })
 test("GitHub source input validation rejects unsafe paths, duplicate changes and oversized batches without GitHub writes",async()=>{
  const f=fixture()

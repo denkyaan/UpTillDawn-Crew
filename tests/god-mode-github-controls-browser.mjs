@@ -183,6 +183,74 @@ try{
    continue
   }
   {
+   const sqlWords={
+    nl:['Geavanceerde SQL-toegang','SQL koppelen','SQL-sleutel verwijderen','SQL-sleutelstatus opnieuw controleren','De wijziging is niet bevestigd. Controleer eerst opnieuw de SQL-sleutelstatus.','SQL-sleutel opgeslagen.','Geen beheersleutel opgeslagen'],
+    en:['Advanced SQL access','Connect SQL','Remove SQL token','Check SQL token status again','The change was not confirmed. Check the SQL token status again first.','SQL token saved.','No management token saved'],
+    fr:['Accès SQL avancé','Connecter SQL','Supprimer le jeton SQL','Revérifier le statut du jeton SQL','La modification n’est pas confirmée. Vérifiez d’abord le statut du jeton SQL.','Jeton SQL enregistré.','Aucun jeton de gestion enregistré'],
+    de:['Erweiterter SQL-Zugriff','SQL verbinden','SQL-Token entfernen','SQL-Tokenstatus erneut prüfen','Die Änderung ist nicht bestätigt. Prüfe zuerst erneut den SQL-Tokenstatus.','SQL-Token gespeichert.','Kein Verwaltungstoken gespeichert'],
+   }
+   const [section,connectName,disconnectName,refreshName,uncertain,success,unlinked]=sqlWords[locale]
+   const origin='http://127.0.0.1:'+server.address().port
+   const key='fixture-sql-token-not-real',writes=[]
+   let mode='other',unexpected=0
+   managedMode='on';stored=false;sqlStatusMode='absent'
+   await page.route('**/*',async route=>{
+    const req=route.request(),url=new URL(req.url())
+    if(url.origin!==origin){unexpected++;return route.abort()}
+    if(url.pathname!=='/api/god/sql'||req.method()==='GET')return route.continue()
+    assert.equal(req.method(),'POST')
+    const value=req.postDataJSON();writes.push(value.action)
+    assert.deepEqual(value,value.action==='connect'?{action:'connect',credential:key}:{action:'disconnect'})
+    if(mode==='other')return route.fulfill({json:{ok:true,environment:'production'}})
+    if(mode==='lost')return route.abort()
+    sqlStatusMode=value.action==='connect'?'saved':'absent'
+    return route.fulfill({json:{ok:true,environment:'main'}})
+   })
+   try{
+    await page.goto(origin+'/?locale='+locale)
+    await tap(page.getByRole('button',{name:advanced,exact:true}))
+    if(mobile)await page.getByRole('combobox',{name:advanced,exact:true}).selectOption('connections')
+    else await tap(page.getByRole('button',{name:connections,exact:true}))
+    await tap(page.locator('summary').filter({hasText:section}))
+    const token=page.locator('details[open] input[type=password]')
+    const connect=page.getByRole('button',{name:connectName,exact:true})
+    const disconnect=page.getByRole('button',{name:disconnectName,exact:true})
+    const refresh=page.getByRole('button',{name:refreshName,exact:true})
+    await token.fill(key)
+    await tap(connect)
+    await page.getByText(uncertain,{exact:true}).waitFor()
+    assert.equal(await token.inputValue(),key)
+    assert.equal(await connect.isDisabled(),true)
+    assert.equal(await page.getByText(success,{exact:true}).count(),0)
+    sqlStatusMode='other'
+    await tap(refresh)
+    await refresh.and(page.locator('button:not([disabled])')).waitFor()
+    assert.equal(await connect.isDisabled(),true)
+    assert.deepEqual(writes,['connect'])
+    sqlStatusMode='absent';mode='exact'
+    await tap(refresh)
+    await tap(connect)
+    await page.getByText(success,{exact:true}).waitFor()
+    assert.equal(await token.inputValue(),'')
+    mode='lost'
+    await tap(disconnect)
+    await page.getByText(uncertain,{exact:true}).waitFor()
+    assert.equal(await disconnect.isDisabled(),true)
+    assert.deepEqual(writes,['connect','connect','disconnect'])
+    mode='exact'
+    await tap(refresh)
+    await disconnect.and(page.locator('button:not([disabled])')).waitFor()
+    assert.deepEqual(writes,['connect','connect','disconnect'])
+    await tap(disconnect)
+    await page.locator('[data-god-sql-token-status]').and(page.getByText(unlinked,{exact:true})).waitFor()
+    assert.deepEqual(writes,['connect','connect','disconnect','disconnect'])
+    assert.equal(page.url(),origin+'/?locale='+locale)
+    assert.equal(unexpected,0)
+    console.log('PASS SQL token confirmation and status for the local environment',locale,mobile?'mobile':'desktop')
+   }finally{await page.unroute('**/*')}
+   if(process.env.UPT_GOD_SQL_WRITE_ONLY==='1'){await page.close();continue}
+  }
+  {
    const connectionWords={
     nl:['GitHub koppelen','Ontkoppelen','De wijziging is niet bevestigd. Vernieuw eerst de GitHub-status.','Persoonlijke GitHub-sleutel opgeslagen.'],
     en:['Connect GitHub','Disconnect','The change was not confirmed. Refresh the GitHub status first.','Personal GitHub token saved.'],

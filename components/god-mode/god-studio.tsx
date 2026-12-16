@@ -15,6 +15,7 @@ import {editablePath,summarizeChanges,type SourceChange,type SourceEntry,type So
 import {humanizeAppError} from '@/lib/client-error-message'
 import {withRequestDeadline} from '@/lib/request-deadline'
 import {confirmedGodGithubConnectionReply,GOD_GITHUB_CONNECTION_UNCONFIRMED} from '@/lib/god-github-connection-receipt'
+import {confirmedGodSqlCredentialReply} from '@/lib/god-managed-sql'
 import {readGodSourceWorkflowChecks,type GodSourceWorkflowRun} from '@/lib/god-studio-workflow-checks'
 import {readGodStudioHistory,type GodHistoryCommit as Commit,type GodHistoryPull as Pull} from '@/lib/god-studio-history'
 import {translateGodUi} from '@/lib/ui-translation-catalog-god'
@@ -86,6 +87,12 @@ const databaseStatusCopy={
  en:{checking:'Checking SQL token status…',again:'Check SQL token status again'},
  fr:{checking:'Vérification du statut du jeton SQL…',again:'Revérifier le statut du jeton SQL'},
  de:{checking:'SQL-Tokenstatus wird geprüft…',again:'SQL-Tokenstatus erneut prüfen'},
+} as const
+const databaseChangeUnconfirmed={
+ nl:'De wijziging is niet bevestigd. Controleer eerst opnieuw de SQL-sleutelstatus.',
+ fr:'La modification n’est pas confirmée. Vérifiez d’abord le statut du jeton SQL.',
+ en:'The change was not confirmed. Check the SQL token status again first.',
+ de:'Die Änderung ist nicht bestätigt. Prüfe zuerst erneut den SQL-Tokenstatus.',
 } as const
 const incidentLinkCopy={
   nl:{refresh:'Vernieuwen',loading:'Gekoppeld foutrapport controleren…',missing:'Het gekoppelde foutrapport is niet meer open in deze omgeving.',error:'Het gekoppelde foutrapport kon niet worden gecontroleerd. Kies Vernieuwen om het opnieuw te proberen.'},
@@ -208,6 +215,8 @@ export function GodStudio(){
   const [databaseChecking,setDatabaseChecking]=useState(true)
   const [databaseChecks,setDatabaseChecks]=useState(0)
   const databaseCredentialVersion=useRef(0)
+  const [databaseChangePending,setDatabaseChangePending]=useState(false)
+  const databaseWriteInFlight=useRef(false)
   const [path,setPath]=useState('')
   const [fileRead,setFileRead]=useState<{path:string;state:'loading'|'failed'}|null>(null)
   const [line,setLine]=useState(1)
@@ -308,6 +317,28 @@ export function GodStudio(){
       })
     }finally{githubWriteInFlight.current=false}
   }
+  async function changeDatabaseConnection(disconnect:boolean){
+    if(databaseWriteInFlight.current||busy||databaseChecking||databaseChangePending)return
+    databaseWriteInFlight.current=true
+    try{
+      await action(async()=>{
+        try{
+          const result=await withRequestDeadline(31_000,signal=>api<unknown>(
+            '/api/god/sql',disconnect?{action:'disconnect'}:{action:'connect',credential:databaseKey},'POST',signal,
+          ))
+          if(!confirmedGodSqlCredentialReply(result,localEnvironment))throw new Error()
+          databaseCredentialVersion.current++
+          setDatabaseConnected(!disconnect)
+          if(!disconnect){setDatabaseKey('');setMessage(dbAccess.saved)}
+        }catch(error){
+          if(error instanceof MakerRequestError&&[400,401,403,413,429].includes(error.status))throw error
+          databaseCredentialVersion.current++
+          setDatabaseConnected(null);setDatabaseChangePending(true)
+          setMessage(databaseChangeUnconfirmed[locale])
+        }
+      })
+    }finally{databaseWriteInFlight.current=false}
+  }
   const proposalReadReady=managedGitHubRead||managedGitHubSetup==='configured'||connected&&managedGitHubSetup!=='invalid'
   async function load(){
     const version=githubCredentialVersion.current
@@ -349,7 +380,10 @@ export function GodStudio(){
     const version=databaseCredentialVersion.current
     const isCurrent=()=>!controller.signal.aborted&&databaseCredentialVersion.current===version
     void withRequestDeadline(8_000,signal=>api<{connected:unknown;environment?:unknown}>('/api/god/sql',undefined,'GET',signal),controller.signal).then(data=>{
-      if(isCurrent())setDatabaseConnected(data?.environment===localEnvironment&&typeof data.connected==='boolean'?data.connected:null)
+      if(!isCurrent())return
+      const confirmed=data?.environment===localEnvironment&&typeof data.connected==='boolean'
+      setDatabaseConnected(confirmed?data.connected as boolean:null)
+      if(confirmed)setDatabaseChangePending(false)
     }).catch(()=>{if(isCurrent())setDatabaseConnected(null)})
       .finally(()=>{if(isCurrent())setDatabaseChecking(false)})
     return()=>controller.abort()
@@ -786,12 +820,12 @@ export function GodStudio(){
         <summary className="cursor-pointer font-bold">{dbAccess.heading}</summary>
         <p className="text-sm">{dbAccess.help}</p>
         <p className="text-sm" role="status" data-god-sql-token-status>{databaseChecking?databaseStatusCopy[locale].checking:databaseConnected===null?dbAccess.unknown:databaseConnected?dbAccess.linked:dbAccess.unlinked}</p>
-        <button type="button" disabled={busy||databaseChecking} onClick={()=>{setDatabaseChecking(true);setDatabaseChecks(count=>count+1)}} className="rounded-xl border px-4 py-2">{databaseStatusCopy[locale].again}</button>
+        <button type="button" disabled={busy||databaseChecking} onClick={()=>{setMessage('');setDatabaseChecking(true);setDatabaseChecks(count=>count+1)}} className="rounded-xl border px-4 py-2">{databaseStatusCopy[locale].again}</button>
         <a href="https://supabase.com/dashboard/account/tokens" target="_blank" rel="noreferrer" className="block text-sm text-violet-400 underline">{dbAccess.link}</a>
         <label className="block text-sm">{dbAccess.token}<input type="password" autoComplete="off" value={databaseKey} onChange={e=>setDatabaseKey(e.target.value)} className="w-full rounded-xl border bg-background p-3"/></label>
         <div className="flex flex-wrap gap-2">
-          <button type="button" disabled={busy||databaseChecking||!databaseKey} onClick={()=>void action(async()=>{await api('/api/god/sql',{action:'connect',credential:databaseKey});databaseCredentialVersion.current++;setDatabaseKey('');setDatabaseConnected(true);setMessage(dbAccess.saved)})} className="rounded-xl bg-violet-600 px-4 py-2 text-white">{dbAccess.connect}</button>
-          <button type="button" disabled={busy||databaseChecking||databaseConnected!==true} onClick={()=>void action(async()=>{await api('/api/god/sql',{action:'disconnect'});databaseCredentialVersion.current++;setDatabaseConnected(false)})} className="rounded-xl border px-4 py-2">{dbAccess.disconnect}</button>
+          <button type="button" disabled={busy||databaseChecking||databaseChangePending||!databaseKey} onClick={()=>void changeDatabaseConnection(false)} className="rounded-xl bg-violet-600 px-4 py-2 text-white">{dbAccess.connect}</button>
+          <button type="button" disabled={busy||databaseChecking||databaseChangePending||databaseConnected!==true} onClick={()=>void changeDatabaseConnection(true)} className="rounded-xl border px-4 py-2">{dbAccess.disconnect}</button>
         </div>
       </details></section>}
     </>}
